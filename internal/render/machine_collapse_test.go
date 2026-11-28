@@ -67,18 +67,18 @@ func TestMachineHeaderButtonMatchesConnectionAndWidth(t *testing.T) {
 	for _, width := range []int{26, 18, 17, 14, 13, 11, 10, 7, 6, 2} {
 		continuousWidth(in, width)
 		for _, tc := range []struct {
-			status, button string
-			snapshot       *Input
+			status, icon, button string
+			snapshot             *Input
 		}{
-			{"disconnected", "[connect]", nil},
-			{"connecting", "[disconnect]", nil},
-			{"online", "[disconnect]", nil},
-			{"online", "[new]", &in},
-			{"reconnecting", "[disconnect]", &in},
-			{"needs attention", "[disconnect]", &in},
-			{"awaiting approval", "[disconnect]", nil},
-			{machine.ApprovalStopped, "[disconnect]", nil},
-			{"disconnected", "[connect]", nil},
+			{"disconnected", "○", "[connect]", nil},
+			{"connecting", "◌", "[disconnect]", nil},
+			{"online", "◌", "[disconnect]", nil},
+			{"online", "●", "[new]", &in},
+			{"reconnecting", "◌", "[disconnect]", &in},
+			{"needs attention", "!", "[disconnect]", &in},
+			{"awaiting approval", "!", "[disconnect]", nil},
+			{machine.ApprovalStopped, "!", "[disconnect]", nil},
+			{"disconnected", "○", "[connect]", nil},
 		} {
 			remote := &m.Groups[1]
 			remote.Status, remote.Input = tc.status, tc.snapshot
@@ -107,11 +107,7 @@ func TestMachineHeaderButtonMatchesConnectionAndWidth(t *testing.T) {
 				label.WriteString(frame.Cell(x, header.Y).Content)
 			}
 			heading := strings.TrimSuffix(label.String(), tc.button)
-			icon := "●"
-			if tc.status == "disconnected" {
-				icon = "○"
-			}
-			if got, want := strings.Contains(heading, icon), header.W-button.W >= 2; got != want {
+			if got, want := strings.Contains(heading, tc.icon), header.W-button.W >= 2; got != want {
 				t.Fatalf("width=%d status=%q unexpected icon visibility in %q", width, tc.status, heading)
 			}
 			if header.W <= len(tc.button) {

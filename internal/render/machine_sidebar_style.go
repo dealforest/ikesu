@@ -2,6 +2,7 @@ package render
 
 import (
 	"image/color"
+	"math"
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
@@ -26,6 +27,34 @@ func machineSidebarTint(base, text color.Color, percent uint32) color.Color {
 	return color.RGBA{R: blend(br, tr), G: blend(bg, tg), B: blend(bb, tb), A: 255}
 }
 
+func machineStatusLuminance(c color.Color) float64 {
+	r, g, b, _ := c.RGBA()
+	linear := func(channel uint32) float64 {
+		v := float64(channel) / 65535
+		if v <= 0.04045 {
+			return v / 12.92
+		}
+		return math.Pow((v+0.055)/1.055, 2.4)
+	}
+	return 0.2126*linear(r) + 0.7152*linear(g) + 0.0722*linear(b)
+}
+
+func machineStatusColor(fg, bg, onDark, onLight color.Color) color.Color {
+	// Keep the theme color when the icon has at least 3:1 contrast against the band.
+	background := machineStatusLuminance(bg) + 0.05
+	if fg != nil {
+		foreground := machineStatusLuminance(fg) + 0.05
+		if max(foreground, background) >= 3*min(foreground, background) {
+			return fg
+		}
+	}
+	// Both fallback shades reach 3:1 at the crossover (0.19 luminance).
+	if background < 0.24 {
+		return onDark
+	}
+	return onLight
+}
+
 func drawMachineHeader(f *Frame, rect layout.Rect, labelEnd int, group MachineGroup, collapsed bool) uv.Style {
 	p := f.Palette
 	var bg, fg, muted color.Color = ansi.IndexedColor(7), ansi.IndexedColor(0), ansi.IndexedColor(8)
@@ -43,12 +72,22 @@ func drawMachineHeader(f *Frame, rect layout.Rect, labelEnd int, group MachineGr
 	x = f.Text(x, rect.Y, foldGlyph(collapsed), style, labelEnd)
 	statusText := group.Status
 	if remote {
-		glyph, iconColor := "●", p.Yellow
+		glyph := "!"
+		var iconColor color.Color
 		switch {
-		case group.Status == "online" && group.Input != nil && !group.AwaitingSnapshot:
-			iconColor, statusText = p.Green, ""
 		case group.Status == "disconnected":
 			glyph, iconColor, statusText = "○", muted, ""
+		case group.Status == "online" && group.Input != nil && !group.AwaitingSnapshot:
+			glyph, statusText = "●", ""
+			iconColor = machineStatusColor(p.Green, bg, ansi.TrueColor(0xb5ed9d), ansi.TrueColor(0x16411b))
+		default:
+			iconColor = machineStatusColor(p.Yellow, bg, ansi.TrueColor(0xffdf83), ansi.TrueColor(0x553100))
+			switch group.Status {
+			case "online", "connecting", "reconnecting":
+				// The transport can be online before the current list arrives.
+				// The dotted circle has neutral East Asian Width and occupies one cell.
+				glyph, statusText = "◌", ""
+			}
 		}
 		if labelEnd-x >= 2 {
 			x++
@@ -57,11 +96,7 @@ func drawMachineHeader(f *Frame, rect layout.Rect, labelEnd int, group MachineGr
 	}
 	x = f.Text(x+1, rect.Y, truncate(group.Label, labelEnd-x-1), style, labelEnd)
 	if remote && statusText != "" && x+1 < labelEnd {
-		textColor := muted
-		if statusText == "connecting" || statusText == "reconnecting" {
-			textColor = p.Yellow
-		}
-		f.Text(x+1, rect.Y, truncate(statusText, labelEnd-x-1), uv.Style{Fg: textColor, Bg: style.Bg}, labelEnd)
+		f.Text(x+1, rect.Y, truncate(statusText, labelEnd-x-1), uv.Style{Fg: muted, Bg: style.Bg}, labelEnd)
 	}
 	return style
 }

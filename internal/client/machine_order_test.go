@@ -110,16 +110,21 @@ printf '%s\n' '{"id":"sidebar-move","result":{}}'
 			for x := hit.Rect.X; x < hit.Rect.X+hit.Rect.W; x++ {
 				row.WriteString(screen.CellAt(x, hit.Rect.Y).Content)
 			}
+			e := m.endpoints[hit.Machine]
 			var prefix string
 			switch {
 			case hit.Machine == "local":
 				prefix = " ▾ "
-			case m.endpoints[hit.Machine].status == "disconnected":
+			case e.status == "disconnected":
 				prefix = " ▸ ○ "
-			default:
+			case e.status == "online" && e.snapshot != nil:
 				prefix = " ▾ ● "
+			case e.status == "connecting" || e.status == "reconnecting" || e.status == "online":
+				prefix = " ▾ ◌ "
+			default:
+				prefix = " ▾ ! "
 			}
-			if label := m.endpoints[hit.Machine].profile.Label; !strings.HasPrefix(row.String(), prefix+label) {
+			if !strings.HasPrefix(row.String(), prefix+e.profile.Label) {
 				t.Fatalf("header hit for %s points to %q", hit.Machine, row.String())
 			}
 			if hit.Right {

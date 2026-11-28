@@ -9,6 +9,7 @@ import (
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/kazuph/ikesu/internal/cellwidth"
 	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/machine"
 	"github.com/kazuph/ikesu/internal/model"
@@ -17,6 +18,7 @@ import (
 func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 	t.Parallel()
 	local, remote := continuousInput(t, true, true), continuousInput(t, true, true)
+	local.SidebarConfig.Theme.Name = "kanagawa"
 	local.State.Workspaces[0].Name, local.State.Workspaces[0].Section = "ikesu", model.SectionFavorite
 	local.State.Workspaces[1].Name, local.State.Workspaces[1].Section = "dotfiles", model.SectionWork
 	remote.State.Workspaces[0].Name, remote.State.Workspaces[0].Section = "api", model.SectionFavorite
@@ -24,8 +26,9 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 	m := MachineSidebar{Active: "local", Groups: []MachineGroup{
 		{ID: "local", Label: "Local", Status: "online", Input: &local},
 		{ID: "online", Label: "m4-local", Status: "online", Input: &remote},
-		{ID: "offline", Label: "m4-remote", Status: "disconnected"},
 		{ID: "connecting", Label: "m4-office", Status: "connecting"},
+		{ID: "approval", Label: "Gate", Status: "awaiting approval"},
+		{ID: "offline", Label: "m4-remote", Status: "disconnected"},
 	}}
 	for _, width := range []int{44, 24, 18, 10, 2} {
 		continuousWidth(local, width)
@@ -36,7 +39,7 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 			indent = 2
 		}
 		left := map[string]int{}
-		var headings strings.Builder
+		var rightHeadings strings.Builder
 		lastContent := area.Y - 1
 		kinds := map[SidebarRowKind]bool{}
 		for _, hit := range m.Hits {
@@ -47,6 +50,13 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 			if hit.Right {
 				if hit.Row.Kind == RowJob && (x != local.State.RightSidebarArea().X+1 || f.Cell(x, y).Content == "│") {
 					t.Fatalf("width=%d right job row is indented: %+v", width, hit)
+				}
+				if hit.Fold && (width == 44 || width == 24) {
+					var row strings.Builder
+					for col := x; col < x+hit.Rect.W; col++ {
+						row.WriteString(f.Cell(col, y).Content)
+					}
+					rightHeadings.WriteString(strings.TrimRight(row.String(), " ") + "\n")
 				}
 				continue
 			}
@@ -62,10 +72,6 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 				if x != area.X || hit.Rect.W != area.W || y != wantY {
 					t.Fatalf("width=%d band misplaced: %+v, want y=%d", width, hit, wantY)
 				}
-				for col := x; col < x+hit.Rect.W; col++ {
-					headings.WriteString(f.Cell(col, y).Content)
-				}
-				headings.WriteByte('\n')
 				if y > area.Y {
 					for col := x; col < x+area.W; col++ {
 						if got := f.Cell(col, y-1).Content; got != " " {
@@ -116,7 +122,7 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 			}
 			lastContent = y
 		}
-		if len(left) != 4 || !kinds[RowSection] || kinds[RowRule] || !kinds[RowWorkspace] || !kinds[RowGit] || kinds[RowCardBlank] {
+		if len(left) != len(m.Groups) || !kinds[RowSection] || kinds[RowRule] || !kinds[RowWorkspace] || !kinds[RowGit] || kinds[RowCardBlank] {
 			t.Fatalf("width=%d missing headings or card rows: %v %v", width, left, kinds)
 		}
 		if width == 44 || width == 24 {
@@ -131,12 +137,12 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 			if strings.ContainsAny(sample.String(), "─▌") {
 				t.Fatalf("unexpected divider or marker:\n%s", sample.String())
 			}
-			for _, want := range []string{" ▾ Local", " ▾ ● m4-local", " ▸ ○ m4-remote", " ▾ ● m4-of", "favorites", "work", "spaces", "[new]", "[connect]", "[disconnect]"} {
+			for _, want := range []string{" ▾ Local", " ▾ ● m4-local", " ▸ ○ m4-remote", " ▾ ◌ m4-of", " ▾ ! Gate", "favorites", "work", "spaces", "[new]", "[connect]", "[disconnect]"} {
 				if !strings.Contains(sample.String(), want) {
 					t.Fatalf("missing %q in:\n%s", want, sample.String())
 				}
 			}
-			t.Logf("multi-machine headings width=%d:\n%s", width, headings.String())
+			t.Logf("Kanagawa width=%d left sidebar:\n%sright headings:\n%s", width, sample.String(), rightHeadings.String())
 		}
 	}
 }
@@ -208,18 +214,19 @@ func TestMachineBandStatusColorsMatchAcrossSidebars(t *testing.T) {
 		awaiting     bool
 	}{
 		{status: "online", want: "▾ ● Mini", input: &in},
-		{status: "online", want: "▾ ● Mini online"},
-		{status: "online", want: "▾ ● Mini online", input: &in, awaiting: true},
+		{status: "online", want: "▾ ◌ Mini"},
+		{status: "online", want: "▾ ◌ Mini", input: &in, awaiting: true},
 		{status: "disconnected", want: "▸ ○ Mini"},
-		{status: "connecting", want: "▾ ● Mini connecting"},
-		{status: "reconnecting", want: "▾ ● Mini reconnecting", input: &in},
-		{status: "needs attention", want: "▾ ● Mini needs attention"},
-		{status: "awaiting approval", want: "▾ ● Mini awaiting approval"},
-		{status: machine.ApprovalStopped, want: "▾ ● Mini " + machine.ApprovalStopped},
-		{status: "承認待ち。クリックで承認ページを開く", want: "▾ ● Mini 承認待ち。クリックで承認ページを開く"},
+		{status: "connecting", want: "▾ ◌ Mini"},
+		{status: "reconnecting", want: "▾ ◌ Mini", input: &in},
+		{status: "needs attention", want: "▾ ! Mini needs attention"},
+		{status: "awaiting approval", want: "▾ ! Mini awaiting approval"},
+		{status: machine.ApprovalStopped, want: "▾ ! Mini " + machine.ApprovalStopped},
+		{status: "承認待ち。クリックで承認ページを開く", want: "▾ ! Mini 承認待ち。クリックで承認ページを開く"},
 	}
 	for _, theme := range config.ThemeNames {
 		in.SidebarConfig.Theme.Name = theme
+		colors := map[string]color.Color{}
 		for _, tc := range cases {
 			m := MachineSidebar{Active: "local", Groups: []MachineGroup{
 				{ID: "local", Label: "Local", Status: "online", Input: &in},
@@ -252,31 +259,56 @@ func TestMachineBandStatusColorsMatchAcrossSidebars(t *testing.T) {
 					continue
 				}
 				name, icon := f.Cell(x+5, y), f.Cell(x+3, y)
-				expected := f.Palette.Yellow
-				switch {
-				case tc.want == "▾ ● Mini":
-					expected = f.Palette.Green
-				case tc.status == "disconnected":
-					expected = f.Palette.Subtle
+				if name.Style.Attrs&uv.AttrBold == 0 || icon.Style.Attrs&uv.AttrBold != 0 || icon.Style.Bg != name.Style.Bg ||
+					icon.Width != 1 || cellwidth.String(icon.Content) != 1 || icon.Style.Fg == nil {
+					t.Fatalf("theme=%s status=%q right=%t name=%+v icon=%+v", theme, tc.status, hit.Right, name, icon)
+				}
+				if tc.status == "disconnected" {
+					muted := f.Palette.Subtle
 					if theme == "terminal" {
-						expected = ansi.IndexedColor(8)
+						muted = ansi.IndexedColor(8)
 					}
+					if icon.Style.Fg != muted {
+						t.Fatalf("theme=%s right=%t disconnected icon color=%v, want %v", theme, hit.Right, icon.Style.Fg, muted)
+					}
+					checkMachineColorSeparation(t, theme, icon.Style.Fg, icon.Style.Bg)
+					continue
 				}
-				if name.Style.Attrs&uv.AttrBold == 0 || icon.Style.Fg != expected || icon.Style.Attrs&uv.AttrBold != 0 {
-					t.Fatalf("theme=%s status=%q right=%t name=%+v icon=%+v, want icon color %v", theme, tc.status, hit.Right, name.Style, icon.Style, expected)
+				fg, bg := machineStatusLuminance(icon.Style.Fg)+0.05, machineStatusLuminance(icon.Style.Bg)+0.05
+				if ratio := max(fg, bg) / min(fg, bg); ratio < 3 {
+					t.Fatalf("theme=%s status=%q right=%t icon %s has %.2f:1 contrast against %s", theme, tc.status, hit.Right, machineColorHex(icon.Style.Fg), ratio, machineColorHex(icon.Style.Bg))
 				}
-				r, g, b, _ := icon.Style.Fg.RGBA()
-				br, bg, bb, _ := icon.Style.Bg.RGBA()
-				dr, dg, db := int(r/257)-int(br/257), int(g/257)-int(bg/257), int(b/257)-int(bb/257)
-				// Require visible color separation even for the one-cell icon.
-				if dr*dr+dg*dg+db*db < 60*60 {
-					t.Fatalf("theme=%s status=%q icon %s is too close to band %s", theme, tc.status, machineColorHex(icon.Style.Fg), machineColorHex(icon.Style.Bg))
+				kind := icon.Content
+				if kind == "!" {
+					kind = "◌" // Approval and connection attempts share the warning color.
 				}
+				if prev := colors[kind]; prev != nil && prev != icon.Style.Fg {
+					t.Fatalf("theme=%s status=%q right=%t icon color=%v, want %v", theme, tc.status, hit.Right, icon.Style.Fg, prev)
+				}
+				colors[kind] = icon.Style.Fg
 			}
 			if bands[false] != 2 || bands[true] != 2 {
 				t.Fatalf("theme=%s status=%q drew %v bands, want two on each side", theme, tc.status, bands)
 			}
 		}
+		green, warning := colors["●"], colors["◌"]
+		gr, gg, gb, _ := green.RGBA()
+		wr, wg, wb, _ := warning.RGBA()
+		if gg <= max(gr, gb) || min(wr, wg) <= wb {
+			t.Fatalf("theme=%s online=%s and connecting=%s lost their green and yellow hues", theme, machineColorHex(green), machineColorHex(warning))
+		}
+		checkMachineColorSeparation(t, theme, green, warning)
+		t.Logf("%s online=%s connecting=%s", theme, machineColorHex(green), machineColorHex(warning))
+	}
+}
+
+func checkMachineColorSeparation(t *testing.T, theme string, a, b color.Color) {
+	t.Helper()
+	r, g, bl, _ := a.RGBA()
+	br, bg, bb, _ := b.RGBA()
+	dr, dg, db := int(r/257)-int(br/257), int(g/257)-int(bg/257), int(bl/257)-int(bb/257)
+	if dr*dr+dg*dg+db*db < 60*60 {
+		t.Fatalf("theme=%s colors %s and %s are too similar", theme, machineColorHex(a), machineColorHex(b))
 	}
 }
 
