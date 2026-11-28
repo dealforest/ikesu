@@ -124,7 +124,7 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 					if group.ID != m.Oyagoi.Machine || group.Input == nil {
 						continue
 					}
-					// The HQ card has the same lines as the space's card in its section.
+					// The HQ card uses the endpoint's configured card density.
 					card := func(wi int) {
 						for _, row := range WorkspaceCardRows(group.Input.State, group.Input.SidebarConfig, wi) {
 							rows = append(rows, machineRow{group: gi, row: row, hqWorkspace: row.Kind != RowBlank})
@@ -175,9 +175,8 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 					cardGaps = 0
 					rows = append(rows, machineRow{group: gi, gap: true, indented: indent > 0})
 				case RowCardBlank:
-					if in.WorkspacePreviews[in.State.Workspaces[row.Ws].ID] == "" {
-						continue
-					}
+					// Preview updates must not move the following cards or their hit targets.
+					continue
 				case RowBlank:
 					// Keep configured spacing only between visible cards.
 					if rows[len(rows)-1].row.isWorkspaceCard() {

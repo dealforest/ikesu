@@ -229,30 +229,36 @@ func TestMachineBandStatusColorsMatchAcrossSidebars(t *testing.T) {
 	}
 }
 
-func TestMachineSidebarKeepsNonemptyCardPreview(t *testing.T) {
+func TestMachineSidebarRowsStayFixedWhenWorkspacePreviewsArrive(t *testing.T) {
 	t.Parallel()
-	in := continuousInput(t, true, false)
-	continuousWidth(in, 44)
-	workspace := in.State.ActiveWorkspace().ID
-	in.WorkspacePreviews = map[int]string{workspace: "terminal preview"}
+	local, remote := continuousInput(t, true, false), continuousInput(t, true, false)
 	m := MachineSidebar{Active: "local", Groups: []MachineGroup{
-		{ID: "local", Label: "Local", Input: &in},
-		{ID: "remote", Label: "Mini", Status: "disconnected"},
+		{ID: "local", Label: "Local", Input: &local},
+		{ID: "remote", Label: "Mini", Status: "online", Input: &remote},
 	}}
-	f := ComposeMachines(in, &m).Frame
-	for _, hit := range m.Hits {
-		if !hit.Right && hit.Machine == "local" && hit.Row.Kind == RowCardBlank && hit.Workspace == workspace {
-			var line strings.Builder
-			for x := hit.Rect.X; x < hit.Rect.X+hit.Rect.W; x++ {
-				line.WriteString(f.Cell(x, hit.Rect.Y).Content)
+	for _, width := range []int{44, 18, 2} {
+		continuousWidth(local, width)
+		local.WorkspacePreviews, remote.WorkspacePreviews = nil, nil
+		before := ComposeMachines(local, &m).Frame
+		hits := append([]MachineHit(nil), m.Hits...)
+
+		// The last Local card can receive its first preview after the remote
+		// cards have already been painted and become clickable.
+		local.WorkspacePreviews = map[int]string{local.State.Workspaces[1].ID: "local terminal output"}
+		remote.WorkspacePreviews = map[int]string{remote.State.Workspaces[0].ID: "remote terminal output"}
+		after := ComposeMachines(local, &m).Frame
+		if !reflect.DeepEqual(m.Hits, hits) {
+			t.Fatalf("width=%d: previews changed sidebar hit targets", width)
+		}
+		area := SidebarWorkspaceRect(local.State)
+		for y := area.Y; y < area.Y+area.H; y++ {
+			for x := area.X; x < area.X+area.W; x++ {
+				if !reflect.DeepEqual(after.Cell(x, y), before.Cell(x, y)) {
+					t.Fatalf("width=%d: previews changed sidebar cell at %d,%d", width, x, y)
+				}
 			}
-			if strings.TrimSpace(line.String()) != "terminal preview" || f.Cell(hit.Rect.X, hit.Rect.Y).Style.Bg == nil {
-				t.Fatalf("selected preview missing or changed: %q", line.String())
-			}
-			return
 		}
 	}
-	t.Fatal("preview hit missing")
 }
 
 func machineColorHex(c color.Color) string {
