@@ -85,7 +85,7 @@ func TestMachineSidebarKeepsOriginalIDsAndOnlySelectedEndpointAccent(t *testing.
 		}
 		out := ComposeMachines(active, &machines)
 		text := screenText(t, out, 160, 45)
-		for _, want := range []string{"Local real", "Remote real", "▾ Local", "▾ ● Mini test"} {
+		for _, want := range []string{"Local real", "Remote real", "▾   Local", "▾ ● Mini test"} {
 			if !strings.Contains(text, want) {
 				t.Fatal("missing machine/sidebar content", want)
 			}
@@ -128,7 +128,7 @@ func TestMachineSidebarScrollRetainsHeadingsAndFullCardWidth(t *testing.T) {
 	for _, scenario := range []struct{ offset, remoteHeader, firstCard, secondHeader int }{{0, 8, 0, -1}, {3, 6, 1, -1}, {12, 6, 4, 15}} {
 		m.Scroll = scenario.offset
 		out := ComposeMachines(local, &m)
-		if out.Frame.Cell(1, 2).Content != "▾" || out.Frame.Cell(2, 4).Content != "▾" {
+		if out.Frame.Cell(0, 2).Content != "▾" || out.Frame.Cell(2, 4).Content != "▾" {
 			t.Fatal("Local section heading scrolled out")
 		}
 		found := false
@@ -140,7 +140,7 @@ func TestMachineSidebarScrollRetainsHeadingsAndFullCardWidth(t *testing.T) {
 			if !hit.IsHeaderButton() {
 				wantX := area.X
 				if !hit.Header {
-					wantX += 2
+					wantX++
 				}
 				if hit.Rect.X != wantX || hit.Rect.X+hit.Rect.W != area.X+area.W {
 					t.Fatal("scrolling changed the machine row's horizontal bounds", hit)
@@ -163,7 +163,7 @@ func TestMachineSidebarScrollRetainsHeadingsAndFullCardWidth(t *testing.T) {
 			t.Fatal("remote cards disappeared")
 		}
 		if scenario.secondHeader >= 0 {
-			if out.Frame.Cell(1, scenario.secondHeader).Content != "▾" {
+			if out.Frame.Cell(0, scenario.secondHeader).Content != "▾" {
 				t.Fatal("second machine heading missing")
 			}
 		}
@@ -241,7 +241,7 @@ func TestPendingMachineSectionHighlightsOnlyItsTargetWithoutSelectingRemote(t *t
 			t.Fatal("pending section move selected a hidden Remote card")
 		}
 		if hit.Machine == "remote" && hit.Row.Kind == RowWorkspace && remoteState.Workspaces[hit.Row.Ws].SidebarSection() == model.SectionWork {
-			cell := out.Frame.Cell(hit.Rect.X, hit.Rect.Y-1)
+			cell := out.Frame.Cell(hit.Rect.X+1, hit.Rect.Y-1)
 			if cell.Content != "▾" || cell.Style.UnderlineColor != out.Frame.Palette.Accent {
 				t.Fatal("pending section move has no insertion underline below its heading", cell.Style)
 			}
@@ -269,7 +269,7 @@ func TestMachineInsertionBeforeCardPreservesCards(t *testing.T) {
 				continue
 			}
 			found = true
-			if f.Cell(hit.Rect.X-2, hit.Rect.Y-1).Content != "│" {
+			if f.Cell(hit.Rect.X-1, hit.Rect.Y-1).Content != "│" {
 				t.Fatal("insertion line erased the guide")
 			}
 			for x := hit.Rect.X; x < hit.Rect.X+hit.Rect.W; x++ {

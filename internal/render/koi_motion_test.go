@@ -229,14 +229,14 @@ func TestKoiMotionStaysClearOfMachineHeadersAndGuides(t *testing.T) {
 	for _, fish := range frame.KoiScene.Mini {
 		found := false
 		for _, hit := range machines.Hits {
-			if hit.Right || hit.New || hit.Rect.Y != fish.Rect.Y {
+			if hit.Right || hit.IsHeaderButton() || (hit.Rect.Y != fish.Rect.Y && hit.Rect.Y != fish.Rect.Y+1) {
 				continue
 			}
-			if hit.Header {
+			if hit.Header && hit.Rect.Y == fish.Rect.Y {
 				t.Fatal("mini fish on machine header", fish)
 			}
-			if hit.Row.Kind == RowSection && hit.Row.Section != model.SectionNone {
-				if hit.Rect.X < 2 || fish.Lane.X <= hit.Rect.X {
+			if hit.Row.Kind == RowSection && hit.Row.Section != model.SectionNone && hit.Rect.Y == fish.Rect.Y+1 {
+				if hit.Rect.X != 1 || fish.Lane.X != hit.Rect.X {
 					t.Fatalf("mini lane crosses the guide: fish=%+v hit=%+v", fish, hit)
 				}
 				sectionFish++
@@ -245,7 +245,7 @@ func TestKoiMotionStaysClearOfMachineHeadersAndGuides(t *testing.T) {
 			}
 		}
 		if !found {
-			t.Fatal("mini outside machine or colored section band", fish)
+			t.Fatal("mini outside the section spacer", fish)
 		}
 	}
 	if sectionFish != 2 {

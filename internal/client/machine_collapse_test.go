@@ -43,7 +43,7 @@ func readCollapseView(t *testing.T, h *rightMachineHarness) collapseView {
 		switch {
 		case hit.Machine == "remote" && hit.Header:
 			view.header, found = hit, true
-			view.glyph = frame.Cell(hit.Rect.X+1, hit.Rect.Y).Content
+			view.glyph = frame.Cell(hit.Rect.X, hit.Rect.Y).Content
 		case hit.Machine == "remote" && hit.New:
 			view.newHit = true
 		case hit.Machine == "remote" && hit.Row.Kind != render.RowRule:
@@ -86,7 +86,7 @@ func TestMachineHeaderClickCollapsesAndExpandsRealRemoteSpaces(t *testing.T) {
 			break
 		}
 	}
-	if target.Workspace == 0 || target.Rect.X != 2 {
+	if target.Workspace == 0 || target.Rect.X != 1 {
 		t.Fatalf("indented remote workspace row missing: %+v", target)
 	}
 	clickCell(t, h, target.Rect.X, target.Rect.Y)
@@ -140,7 +140,7 @@ func TestMachineHeaderClickCollapsesAndExpandsRealRemoteSpaces(t *testing.T) {
 	}
 
 	// Expand by clicking the ▾/▸ glyph itself.
-	clickCell(t, h, collapsed.header.Rect.X+1, collapsed.header.Rect.Y)
+	clickCell(t, h, collapsed.header.Rect.X, collapsed.header.Rect.Y)
 	expanded := readCollapseView(t, h)
 	if expanded.glyph != "▾" || len(expanded.remoteRows) != len(selected.remoteRows) {
 		t.Fatalf("expanded glyph=%q rows=%d want %d", expanded.glyph, len(expanded.remoteRows), len(selected.remoteRows))
@@ -275,11 +275,16 @@ func TestRightMachineHeaderClickFoldsAgentRows(t *testing.T) {
 	if before["remote"] == 0 || before["local"] == 0 {
 		t.Fatalf("fixture needs agent rows on both machines: %+v", before)
 	}
-	if got := frame.Cell(header.Rect.X+1, header.Rect.Y).Content; got != "▾" {
+	if got := frame.Cell(header.Rect.X, header.Rect.Y).Content; got != "▾" {
 		t.Fatalf("open glyph = %q", got)
 	}
-	if len(gaps) != 1 || gaps[0].Y != header.Rect.Y-1 || frame.Cell(gaps[0].X, gaps[0].Y).Content != " " {
-		t.Fatalf("missing blank row above the remote heading: %+v", gaps)
+	if len(gaps) != 3 || gaps[1].Y != header.Rect.Y-1 || gaps[2].Y != header.Rect.Y+1 {
+		t.Fatalf("missing spacers around the remote heading: %+v", gaps)
+	}
+	for _, gap := range gaps {
+		if frame.Cell(gap.X, gap.Y).Content != " " {
+			t.Fatalf("spacer contains text: %+v", gap)
+		}
 	}
 	// A rule takes a row but is not a target: the row at the same place in
 	// the server's own list (an agent or a job) must not get the click.
@@ -303,7 +308,7 @@ func TestRightMachineHeaderClickFoldsAgentRows(t *testing.T) {
 	// A press in a pane released over a rule still sends the release, so the
 	// pane that got the press is not left holding the mouse.
 	pane := m.endpoints[m.active].snapshot.State.DisplayPaneRects()[0].Rect
-	for _, ev := range []string{fmt.Sprintf("\x1b[<0;%d;%dM", pane.X+3, pane.Y+3), fmt.Sprintf("\x1b[<0;%d;%dm", gaps[0].X+3, gaps[0].Y+1)} {
+	for _, ev := range []string{fmt.Sprintf("\x1b[<0;%d;%dM", pane.X+3, pane.Y+3), fmt.Sprintf("\x1b[<0;%d;%dm", gaps[1].X+3, gaps[1].Y+1)} {
 		if err := m.input(mouseEvent(t, ev)); err != nil {
 			t.Fatal(err)
 		}
@@ -323,7 +328,7 @@ func TestRightMachineHeaderClickFoldsAgentRows(t *testing.T) {
 	if pond := render.KoiSceneFor(frame, snap, &m.sidebar).ClickPond; pond.H > 0 && pond.Y <= folded.Rect.Y {
 		t.Fatalf("pond %+v covers the last band %+v", pond, folded)
 	}
-	if got := frame.Cell(folded.Rect.X+1, folded.Rect.Y).Content; got != "▸" {
+	if got := frame.Cell(folded.Rect.X, folded.Rect.Y).Content; got != "▸" {
 		t.Fatalf("folded glyph = %q", got)
 	}
 	if after["remote"] != 0 || after["local"] != before["local"] {

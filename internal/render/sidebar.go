@@ -422,7 +422,10 @@ func SectionNewRect(x, y, w int) layout.Rect {
 	}
 	return layout.Rect{X: x + w - 5, Y: y, W: 5, H: 1}
 }
-func drawSidebarRowContent(f *Frame, s *model.AppState, in Input, r SidebarRow, ix, y, iw int) {
+func drawSidebarRowContent(f *Frame, s *model.AppState, in Input, r SidebarRow, ix, y, iw int, machineAligned bool) {
+	if iw <= 0 {
+		return
+	}
 	border := uv.Style{Fg: f.Palette.Dim}
 	switch r.Kind {
 	case RowTitle:
@@ -444,7 +447,7 @@ func drawSidebarRowContent(f *Frame, s *model.AppState, in Input, r SidebarRow, 
 	case RowSep:
 		drawRightSidebarHeader(f, s, in, y)
 	case RowJob:
-		drawJobRow(f, in, r.Line, ix, y, iw)
+		drawJobRow(f, in, r.Line, ix, y, iw, machineAligned && iw+machineGuideWidth+1 <= model.SidebarNormalDefault)
 	case RowWorkspace, RowGit, RowCardBlank:
 		if rows := in.SidebarConfig.UI.Sidebar.Spaces.Rows; len(rows) > 0 {
 			line := 0
@@ -519,8 +522,13 @@ func drawSidebarRowContent(f *Frame, s *model.AppState, in Input, r SidebarRow, 
 			return
 		}
 		x := ix + 1
+		nameIndent := 0
 		if ws.Worktree != nil && ws.Worktree.IsLinkedWorktree {
-			x += 2
+			if machineAligned {
+				nameIndent = 2
+			} else {
+				x += 2
+			}
 		}
 		g := wsGlyph(s, r.Ws, in)
 		if g.Rune == " " {
@@ -539,6 +547,7 @@ func drawSidebarRowContent(f *Frame, s *model.AppState, in Input, r SidebarRow, 
 		if in.ServerUI {
 			dots = nil
 		}
+		x += nameIndent
 		f.Text(x, y, truncate(name, iw-(x-ix)-len(dots)), sty, ix+iw-len(dots))
 		for i, d := range dots {
 			f.Set(ix+iw-len(dots)+i, y, "●", uv.Style{Fg: f.ThemeColor(d.Color), Bg: sty.Bg})

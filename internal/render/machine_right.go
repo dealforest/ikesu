@@ -33,7 +33,7 @@ type machineRightRow struct {
 }
 
 func (m *MachineSidebar) rightRows(active Input) []machineRightRow {
-	rows := []machineRightRow{{separator: true, row: SidebarRow{Kind: RowRule}}}
+	var rows []machineRightRow
 	limit := max(model.SidebarMinDefault, active.State.RightSidebarArea().W) - 1
 
 	for gi, group := range m.Groups {
@@ -69,6 +69,9 @@ func (m *MachineSidebar) rightRows(active Input) []machineRightRow {
 		} else {
 			source = RightAgentRows(*group.Input)
 		}
+		if len(source) > 0 {
+			rows = append(rows, machineRightRow{group: gi, separator: true, row: SidebarRow{Kind: RowBlank}})
+		}
 		for _, row := range source {
 			rows = append(rows, machineRightRow{group: gi, row: row})
 		}
@@ -80,12 +83,9 @@ func (m *MachineSidebar) drawRight(f *Frame, active Input) {
 	if active.State.RightSidebarArea().W == 0 {
 		return
 	}
-	// Keep the sidebar's top rule aligned with the pane's top border.
-	// The rows keep these places at every width; where a narrow agents header
-	// wraps its sort button onto that row, the button is drawn over the row and
-	// the row's hit stops short of it, so the button still takes its clicks.
-	area.Y--
-	area.H++
+	// The top rule shares the pane's top border row and stays above the
+	// scrolling content. At narrow widths it also leaves room for Sort.
+	rule := layout.Rect{X: area.X, Y: area.Y - 1, W: area.W, H: 1}
 	// A narrow sidebar shows a copy of the default-width one, so the header
 	// that is seen is the default-width header.
 	shown := active.State
@@ -93,26 +93,29 @@ func (m *MachineSidebar) drawRight(f *Frame, active Input) {
 		shown = sidebarReferenceInput(active).State
 	}
 	sort := RightSidebarHeaderFor(active.State, active.State.RightSidebarArea().Y).Sort
-	if seen := RightSidebarHeaderFor(shown, shown.RightSidebarArea().Y).Sort; active.JobsPanel || seen.Y != area.Y || seen.W == 0 {
-		sort = layout.Rect{}
-	}
 	rows := m.rightRows(active)
 	m.RightMaxScroll = max(0, len(rows)-area.H)
 	m.RightScroll = max(0, min(m.RightScroll, m.RightMaxScroll))
+	f.Fill(rule.X, rule.Y, rule.W, 1, "─", uv.Style{Fg: f.Palette.Dim, Bg: f.Palette.PopupBG})
+	if seen := RightSidebarHeaderFor(shown, shown.RightSidebarArea().Y).Sort; !active.JobsPanel && seen.Y == rule.Y && seen.W > 0 {
+		rule.W = max(0, sort.X-rule.X)
+		f.Fill(sort.X-1, sort.Y, sort.W+1, 1, " ", uv.Style{Fg: f.Palette.Text, Bg: f.Palette.PopupBG})
+		f.Text(sort.X, sort.Y, SidebarAgentSortLabel(active.State), uv.Style{Fg: f.Palette.Dim, Attrs: uv.AttrBold}, sort.X+sort.W)
+	}
+	m.Hits = append(m.Hits, MachineHit{Right: true, Rule: true, Row: SidebarRow{Kind: RowRule}, Rect: rule})
 	f.Fill(area.X, area.Y, area.W, area.H, " ", uv.Style{Fg: f.Palette.Text, Bg: f.Palette.PopupBG})
+	aligned := area.W >= model.SidebarMinDefault
+	x, width := area.X, area.W
+	if aligned {
+		x, width = x+machineGuideWidth, width-machineGuideWidth
+	}
 	for n := 0; n < area.H && n+m.RightScroll < len(rows); n++ {
 		entry := rows[n+m.RightScroll]
 		group := m.Groups[entry.group]
 		y := area.Y + n
 		hit := MachineHit{Machine: group.ID, Row: entry.row, Header: entry.header, Fold: entry.fold, Rule: entry.separator, Right: true, Rect: layout.Rect{X: area.X, Y: y, W: area.W, H: 1}}
-		if sort.W > 0 && y == sort.Y {
-			hit.Rect.W = max(0, sort.X-area.X)
-		}
 		m.Hits = append(m.Hits, hit)
 		if entry.separator {
-			if entry.row.Kind == RowRule {
-				f.Fill(area.X, y, area.W, 1, "─", uv.Style{Fg: f.Palette.Dim, Bg: f.Palette.PopupBG})
-			}
 			continue
 		}
 		if entry.header {
@@ -125,15 +128,10 @@ func (m *MachineSidebar) drawRight(f *Frame, active Input) {
 		}
 		in := *group.Input
 
-		drawSidebarRow(f, in.State, in, entry.row, area.X, y, area.W, false)
-		machineRowBackground(f, area.X, y, area.W)
+		drawSidebarRowContent(f, in.State, in, entry.row, x, y, width, aligned)
+		machineRowBackground(f, x, y, width)
 		if in.SidebarConfig.UI.TransparentSidebarCards {
-			clearSidebarCardBackground(f, in.State, entry.row, area.X, y, area.W)
+			clearSidebarCardBackground(f, in.State, entry.row, x, y, width)
 		}
-	}
-	if sort.W > 0 {
-		// The wrapped sort button stays on top of the row it shares.
-		f.Fill(sort.X-1, sort.Y, sort.W+1, 1, " ", uv.Style{Fg: f.Palette.Text, Bg: f.Palette.PopupBG})
-		f.Text(sort.X, sort.Y, SidebarAgentSortLabel(active.State), uv.Style{Fg: f.Palette.Dim, Attrs: uv.AttrBold}, sort.X+sort.W)
 	}
 }

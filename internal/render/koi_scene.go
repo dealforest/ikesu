@@ -1,10 +1,12 @@
 package render
 
 import (
-	"github.com/kazuph/ikesu/internal/layout"
 	"math"
 	"sort"
 	"strconv"
+
+	"github.com/kazuph/ikesu/internal/layout"
+	"github.com/kazuph/ikesu/internal/model"
 )
 
 // KoiAgent IDs include the endpoint so identical pane IDs never alias.
@@ -87,7 +89,7 @@ func KoiSceneFor(f *Frame, in Input, machines *MachineSidebar) KoiScene {
 	}
 	grouped := machines != nil && len(machines.Groups) > 1
 	if grouped {
-		last = 2
+		last = view.Agents.Rect.Y
 		for _, hit := range machines.Hits {
 			if hit.Right {
 				last = max(last, hit.Rect.Y+hit.Rect.H)
@@ -101,6 +103,16 @@ func KoiSceneFor(f *Frame, in Input, machines *MachineSidebar) KoiScene {
 	a.H -= RightSidebarPanelRect(s, in.RightSidebarPanel).H
 	scene.ClickPond = layout.Rect{X: a.X + 1, Y: last, W: max(0, a.W-1), H: max(0, a.Y+a.H-last)}
 	scene.Pond = layout.Rect{X: a.X + 1, Y: a.Y, W: max(0, a.W-1), H: a.H}
+	if grouped {
+		// Leave the toolbar, its rule, and the list's status column clear.
+		scene.Pond = view.Agents.Rect
+		prefix := 2
+		if a.W > model.SidebarMinDefault {
+			prefix = machineStatusColumn + 1
+		}
+		scene.Pond.X += prefix
+		scene.Pond.W = max(0, scene.Pond.W-prefix)
+	}
 	agents := KoiAgentsFor(in, machines)
 	for i := range agents {
 		agents[i].Glow = in.KoiGlow[agents[i].ID]
@@ -122,10 +134,20 @@ func KoiSceneFor(f *Frame, in Input, machines *MachineSidebar) KoiScene {
 				return
 			}
 			start, width := rect.X+1, rect.W-1
+			y := rect.Y
+			if grouped {
+				// The spacer above the section has room for fish while
+				// keeping the guide, text, and the [new] button clear.
+				y--
+				start, width = rect.X, rect.W
+				if !machineInsertionRowBlank(f, start, y, start+width) {
+					return
+				}
+			}
 			if width < 8 {
 				return
 			}
-			band := koiBand{ID: key, Lane: layout.Rect{X: start, Y: rect.Y, W: width, H: 1}, Capacity: width / 8}
+			band := koiBand{ID: key, Lane: layout.Rect{X: start, Y: y, W: width, H: 1}, Capacity: width / 8}
 			for wi, ws := range src.State.Workspaces {
 				if ws.SidebarSection() != row.Section {
 					continue

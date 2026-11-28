@@ -114,13 +114,13 @@ printf '%s\n' '{"id":"sidebar-move","result":{}}'
 			var prefix string
 			switch {
 			case hit.Machine == "local":
-				prefix = " ▾ "
+				prefix = "▾   "
 			case e.status == "disconnected":
-				prefix = " ▸ ○ "
+				prefix = "▸ ○ "
 			case e.status == "connecting" || e.status == "reconnecting" || e.status == "online":
-				prefix = " ▾ ● "
+				prefix = "▾ ● "
 			default:
-				prefix = " ▾ ! "
+				prefix = "▾ ! "
 			}
 			if !strings.HasPrefix(row.String(), prefix+e.profile.Label) {
 				t.Fatalf("header hit for %s points to %q", hit.Machine, row.String())
@@ -180,7 +180,7 @@ printf '%s\n' '{"id":"sidebar-move","result":{}}'
 		t.Fatal("second right band click did not expand the mini right list")
 	}
 	source := workspaceHit(0)
-	if source.Rect.X != 2 {
+	if source.Rect.X != 1 {
 		t.Fatalf("workspace drag source is not on the indented card: %+v", source)
 	}
 	for _, suffix := range []string{"M", "m"} {

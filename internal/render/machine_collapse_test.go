@@ -39,7 +39,7 @@ func TestMachineHeaderGlyphsVisibleAtEveryWidth(t *testing.T) {
 				}
 				want := " " + fold + " ●"
 				switch w {
-				case 4:
+				case 26, 4:
 					want = fold + " ●"
 				case 3:
 					want = fold + "●"

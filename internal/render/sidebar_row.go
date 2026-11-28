@@ -6,7 +6,5 @@ func drawSidebarRow(f *Frame, s *model.AppState, in Input, r SidebarRow, x, y, w
 	if scrollbar && r.Kind != RowSep {
 		w--
 	}
-	if w > 0 {
-		drawSidebarRowContent(f, s, in, r, x, y, w)
-	}
+	drawSidebarRowContent(f, s, in, r, x, y, w, false)
 }

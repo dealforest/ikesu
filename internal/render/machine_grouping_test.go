@@ -37,7 +37,7 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 		area := SidebarViewForInput(local).Workspace.Rect
 		indent := 0
 		if width > 18 {
-			indent = 2
+			indent = 1
 		}
 		left := map[string]int{}
 		var rightHeadings strings.Builder
@@ -84,7 +84,7 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 				kinds[hit.Row.Kind] = true
 				guide := f.Cell(area.X, y)
 				if hit.Machine == "offline" || x != area.X+indent || hit.Rect.W != area.W-indent ||
-					(indent == 2 && (guide.Content != "│" || guide.Style.Fg != f.Palette.Dim || f.Cell(area.X+1, y).Content != " ")) ||
+					(indent == 1 && (guide.Content != "│" || guide.Style.Fg != f.Palette.Dim)) ||
 					(indent == 0 && guide.Content == "│") {
 					t.Fatalf("width=%d wrong guide or row geometry: %+v, cell=%+v", width, hit, guide)
 				}
@@ -100,7 +100,7 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 							t.Fatalf("width=%d group gap contains text: %+v", width, hit)
 						}
 					}
-					if f.Cell(x, y).Style.Fg != f.Palette.Dim {
+					if f.Cell(x+indent, y).Style.Fg != f.Palette.Dim {
 						t.Fatalf("width=%d group fold glyph is not muted: %+v", width, hit)
 					}
 					if button := hit.SectionNew; button.W > 0 {
@@ -138,7 +138,7 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 			if strings.ContainsAny(sample.String(), "─▌") {
 				t.Fatalf("unexpected divider or marker:\n%s", sample.String())
 			}
-			for _, want := range []string{" ▾ Local", " ▾ ● m4-local", " ▸ ○ m4-remote", " ▾ ● m4-of", " ▾ ! Gate", "favorites", "work", "spaces", "[new]", "[connect]", "[disconnect]"} {
+			for _, want := range []string{"▾   Local", "▾ ● m4-local", "▸ ○ m4-remote", "▾ ● m4-", "▾ ! Gate", "favorites", "work", "spaces", "[new]", "[connect]", "[disconnect]"} {
 				if !strings.Contains(sample.String(), want) {
 					t.Fatalf("missing %q in:\n%s", want, sample.String())
 				}
@@ -261,7 +261,7 @@ func TestMachineBandStatusColorsMatchAcrossSidebars(t *testing.T) {
 					}
 					want := tc.want
 					if hit.Machine == "local" {
-						want = "▾ Local"
+						want = "▾   Local"
 					}
 					if got := strings.TrimSpace(row.String()); got != want {
 						t.Fatalf("theme=%s status=%q right=%t heading=%q, want %q", theme, tc.status, hit.Right, got, want)
@@ -269,7 +269,7 @@ func TestMachineBandStatusColorsMatchAcrossSidebars(t *testing.T) {
 					if hit.Machine == "local" {
 						continue
 					}
-					name, icon := f.Cell(x+5, y), f.Cell(x+3, y)
+					name, icon := f.Cell(x+4, y), f.Cell(x+2, y)
 					if name.Style.Attrs&uv.AttrBold == 0 || icon.Style.Attrs&uv.AttrBold != 0 || icon.Style.Bg != name.Style.Bg ||
 						icon.Width != 1 || cellwidth.String(icon.Content) != 1 || icon.Style.Fg == nil {
 						t.Fatalf("theme=%s status=%q right=%t name=%+v icon=%+v", theme, tc.status, hit.Right, name, icon)
@@ -392,7 +392,7 @@ func TestMachineSidebarKeepsLocalOnlyAndHQLayout(t *testing.T) {
 		switch {
 		case hit.Header:
 			bands++
-			if f.Cell(hit.Rect.X+1, hit.Rect.Y).Content != "▸" {
+			if f.Cell(hit.Rect.X, hit.Rect.Y).Content != "▸" {
 				t.Fatalf("folded heading missing fold glyph: %+v", hit)
 			}
 		case hit.Oyagoi || hit.OyagoiHeading:

@@ -10,6 +10,13 @@ import (
 	"github.com/kazuph/ikesu/internal/model"
 )
 
+// Columns are relative to the content edge, after the right sidebar divider.
+const (
+	machineGuideWidth   = 1
+	machineStatusColumn = machineGuideWidth + 1
+	machineLabelColumn  = machineStatusColumn + 2
+)
+
 // These fills survive the common sidebar background pass. Only the band
 // marks an area for the koi painter to avoid.
 type machineHeaderBackground struct{ color.Color }
@@ -65,8 +72,9 @@ func drawMachineHeader(f *Frame, rect layout.Rect, labelEnd int, group MachineGr
 	f.Fill(rect.X, rect.Y, rect.W, 1, " ", style)
 	x := rect.X
 	remote := group.ID != "local"
-	// Drop padding and the gap before the icon as the heading narrows.
-	if labelEnd-x >= 4 || !remote && labelEnd-x >= 2 {
+	aligned := rect.W >= model.SidebarMinDefault
+	// Keep the compact layout used by narrow sidebar crops.
+	if !aligned && (labelEnd-x >= 4 || !remote && labelEnd-x >= 2) {
 		x++
 	}
 	x = f.Text(x, rect.Y, foldGlyph(collapsed), style, labelEnd)
@@ -93,24 +101,35 @@ func drawMachineHeader(f *Frame, rect layout.Rect, labelEnd int, group MachineGr
 				iconColor = machineStatusColor(p.Yellow, bg, ansi.TrueColor(0xffdf83), ansi.TrueColor(0x553100))
 			}
 		}
-		if labelEnd-x >= 2 {
+		if aligned && labelEnd-rect.X > machineStatusColumn {
+			x = rect.X + machineStatusColumn
+		} else if labelEnd-x >= 2 {
 			x++
 		}
 		x = f.Text(x, rect.Y, glyph, uv.Style{Fg: iconColor, Bg: style.Bg}, labelEnd)
 	}
-	x = f.Text(x+1, rect.Y, truncate(group.Label, labelEnd-x-1), style, labelEnd)
+	labelX := x + 1
+	if aligned {
+		labelX = rect.X + machineLabelColumn
+	}
+	x = f.Text(labelX, rect.Y, truncate(group.Label, labelEnd-labelX), style, labelEnd)
 	if remote && statusText != "" && x+1 < labelEnd {
 		f.Text(x+1, rect.Y, truncate(statusText, labelEnd-x-1), uv.Style{Fg: muted, Bg: style.Bg}, labelEnd)
 	}
 	return style
 }
 
-func drawMachineSection(f *Frame, in Input, section model.Section, x, y, width int) layout.Rect {
+func drawMachineSection(f *Frame, in Input, section model.Section, x, y, width int, guided bool) layout.Rect {
 	label := section.Label()
 	end := x + width
+	foldX := x
+	if guided {
+		foldX = x - machineGuideWidth + machineStatusColumn
+	}
+	labelX := foldX + 2
 	style := uv.Style{Fg: f.Palette.Dim, Bg: f.Palette.PopupBG}
 	var button layout.Rect
-	if width >= 2+ansi.StringWidth(label)+6 {
+	if end-labelX >= ansi.StringWidth(label)+6 {
 		button = SectionNewRect(x, y, width)
 		end = button.X - 1
 		f.Text(button.X, y, "[new]", style, x+width)
@@ -120,8 +139,8 @@ func drawMachineSection(f *Frame, in Input, section model.Section, x, y, width i
 		style.Attrs = uv.AttrBold
 		style.Underline = uv.UnderlineSingle
 	}
-	f.Text(x, y, foldGlyph(in.State.CollapsedSections[section]), style, end)
-	f.Text(x+2, y, truncate(label, end-x-2), style, end)
+	f.Text(foldX, y, foldGlyph(in.State.CollapsedSections[section]), style, end)
+	f.Text(labelX, y, truncate(label, end-labelX), style, end)
 	return button
 }
 

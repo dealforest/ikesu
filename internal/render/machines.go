@@ -128,7 +128,7 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 	area := SidebarWorkspaceRect(s)
 	indent := 0
 	if grouped && s.SidebarArea().W > model.SidebarMinDefault {
-		indent = 2
+		indent = machineGuideWidth
 	}
 	rows := []machineRow{}
 	if m.Oyagoi != nil {
@@ -286,6 +286,9 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 			if width > len(button) {
 				labelEnd -= len(button)
 				buttonHit.Rect = layout.Rect{X: labelEnd, Y: y, W: len(button), H: 1}
+				if width >= model.SidebarMinDefault {
+					labelEnd--
+				}
 			}
 			style := drawMachineHeader(f, hit.Rect, labelEnd, group, group.isCollapsed(m.Collapsed), m.connectionDim())
 			if buttonHit.Rect.W > 0 {
@@ -311,9 +314,9 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 			}
 			row := entry.row
 			if grouped && row.Kind == RowSection {
-				hit.SectionNew = drawMachineSection(f, in, row.Section, x, y, width)
+				hit.SectionNew = drawMachineSection(f, in, row.Section, x, y, width, entry.indented)
 			} else {
-				drawSidebarRow(f, &state, in, row, x, y, width, false)
+				drawSidebarRowContent(f, &state, in, row, x, y, width, entry.indented)
 				if row.Kind == RowSection {
 					hit.SectionNew = SectionNewRect(x, y, width)
 				}
