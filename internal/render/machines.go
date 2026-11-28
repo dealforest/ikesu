@@ -2,6 +2,7 @@ package render
 
 import (
 	"fmt"
+	"time"
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
@@ -16,6 +17,21 @@ type MachineGroup struct {
 	Input                     *Input
 	// Input may still hold a snapshot from a previous connection.
 	AwaitingSnapshot bool
+}
+
+const MachineConnectionBlinkInterval = 500 * time.Millisecond
+
+func (g MachineGroup) ConnectionPending() bool {
+	if g.ID == "local" {
+		return false
+	}
+	switch g.Status {
+	case "connecting", "reconnecting":
+		return true
+	case "online":
+		return g.Input == nil || g.AwaitingSnapshot
+	}
+	return false
 }
 
 func (g MachineGroup) isCollapsed(folded map[string]bool) bool {
@@ -59,10 +75,16 @@ type MachineSidebar struct {
 	DropMachine    string
 	DropIndex      *int
 	DropSection    model.Section
+	// ConnectionBlinkTime sets the blink phase for both sidebars.
+	ConnectionBlinkTime time.Time
 	// Collapsed hides a machine's space rows; only the client remembers it.
 	Collapsed map[string]bool
 	// RightCollapsed hides a machine's agent or job rows in the right list.
 	RightCollapsed map[string]bool
+}
+
+func (m *MachineSidebar) connectionDim() bool {
+	return time.Duration(m.ConnectionBlinkTime.Nanosecond()) >= MachineConnectionBlinkInterval
 }
 
 type Oyagoi struct {
@@ -265,7 +287,7 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 				labelEnd -= len(button)
 				buttonHit.Rect = layout.Rect{X: labelEnd, Y: y, W: len(button), H: 1}
 			}
-			style := drawMachineHeader(f, hit.Rect, labelEnd, group, group.isCollapsed(m.Collapsed))
+			style := drawMachineHeader(f, hit.Rect, labelEnd, group, group.isCollapsed(m.Collapsed), m.connectionDim())
 			if buttonHit.Rect.W > 0 {
 				style.Underline = uv.UnderlineSingle
 				f.Text(buttonHit.Rect.X, y, button, style, x+width)

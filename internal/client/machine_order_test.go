@@ -117,10 +117,8 @@ printf '%s\n' '{"id":"sidebar-move","result":{}}'
 				prefix = " ▾ "
 			case e.status == "disconnected":
 				prefix = " ▸ ○ "
-			case e.status == "online" && e.snapshot != nil:
-				prefix = " ▾ ● "
 			case e.status == "connecting" || e.status == "reconnecting" || e.status == "online":
-				prefix = " ▾ ◌ "
+				prefix = " ▾ ● "
 			default:
 				prefix = " ▾ ! "
 			}

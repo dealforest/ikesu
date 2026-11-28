@@ -55,7 +55,7 @@ func machineStatusColor(fg, bg, onDark, onLight color.Color) color.Color {
 	return onLight
 }
 
-func drawMachineHeader(f *Frame, rect layout.Rect, labelEnd int, group MachineGroup, collapsed bool) uv.Style {
+func drawMachineHeader(f *Frame, rect layout.Rect, labelEnd int, group MachineGroup, collapsed, connectionDim bool) uv.Style {
 	p := f.Palette
 	var bg, fg, muted color.Color = ansi.IndexedColor(7), ansi.IndexedColor(0), ansi.IndexedColor(8)
 	if p.PanelBG != nil && p.Text != nil {
@@ -74,19 +74,23 @@ func drawMachineHeader(f *Frame, rect layout.Rect, labelEnd int, group MachineGr
 	if remote {
 		glyph := "!"
 		var iconColor color.Color
+		pending := group.ConnectionPending()
 		switch {
 		case group.Status == "disconnected":
 			glyph, iconColor, statusText = "○", muted, ""
-		case group.Status == "online" && group.Input != nil && !group.AwaitingSnapshot:
+		case group.Status == "online" && !pending:
 			glyph, statusText = "●", ""
 			iconColor = machineStatusColor(p.Green, bg, ansi.TrueColor(0xb5ed9d), ansi.TrueColor(0x16411b))
 		default:
-			iconColor = machineStatusColor(p.Yellow, bg, ansi.TrueColor(0xffdf83), ansi.TrueColor(0x553100))
-			switch group.Status {
-			case "online", "connecting", "reconnecting":
-				// The transport can be online before the current list arrives.
-				// The dotted circle has neutral East Asian Width and occupies one cell.
-				glyph, statusText = "◌", ""
+			if pending {
+				glyph, statusText = "●", ""
+			}
+			if pending && connectionDim {
+				// Use charcoal where it reaches 3:1, and muted gray on darker bands.
+				charcoal := ansi.TrueColor(0x080808)
+				iconColor = machineStatusColor(charcoal, bg, ansi.TrueColor(0xb0b0b0), charcoal)
+			} else {
+				iconColor = machineStatusColor(p.Yellow, bg, ansi.TrueColor(0xffdf83), ansi.TrueColor(0x553100))
 			}
 		}
 		if labelEnd-x >= 2 {

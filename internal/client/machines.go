@@ -416,11 +416,13 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 			}
 		case <-alarm:
 			now := time.Now()
-			if m.koiVisible && !m.paintQueued && !m.koiNext.IsZero() && !now.Before(m.koiNext) && m.nextDeadline().Equal(m.koiNext) {
-				if err := m.paintKoi(now); err != nil {
-					return pumpDone
+			if m.koiVisible && !m.paintQueued && next.Equal(m.koiNext) {
+				if blink := m.machineConnectionBlinkDeadline(); blink.IsZero() || now.Before(blink) {
+					if err := m.paintKoi(now); err != nil {
+						return pumpDone
+					}
+					continue
 				}
-				continue
 			}
 			m.advance(now)
 			if err := m.paint(); err != nil {
@@ -453,6 +455,7 @@ func (m *machineClient) nextDeadline() time.Time {
 		}
 	}
 	include(m.noticeUntil)
+	include(m.machineConnectionBlinkDeadline())
 	if !m.paintQueued {
 		include(m.koiNext)
 	}
@@ -474,6 +477,22 @@ func (m *machineClient) nextDeadline() time.Time {
 		}
 	}
 	return next
+}
+
+func (m *machineClient) machineConnectionBlinkDeadline() time.Time {
+	active := m.endpoints[m.active]
+	if m.paintQueued || m.sidebar.ConnectionBlinkTime.IsZero() || active == nil || active.snapshot == nil {
+		return time.Time{}
+	}
+	for _, id := range m.order {
+		if e := m.endpoints[id]; e != nil && e.machineGroup(id).ConnectionPending() {
+			// Base the deadline on the last frame so another event cannot skip a
+			// color change by waking the loop just after a blink boundary.
+			interval := render.MachineConnectionBlinkInterval
+			return m.sidebar.ConnectionBlinkTime.Truncate(interval).Add(interval)
+		}
+	}
+	return time.Time{}
 }
 
 func (m *machineClient) deferUpgrade() {

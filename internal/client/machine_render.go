@@ -41,6 +41,17 @@ func (m *machineClient) displayMachineOrder() []string {
 	return order
 }
 
+func (e *managedEndpoint) machineGroup(id string) render.MachineGroup {
+	input := e.snapshot
+	if !e.profile.Enabled {
+		input = nil
+	}
+	return render.MachineGroup{
+		ID: id, Label: e.profile.Label, Status: e.status, Reason: e.reason, Input: input,
+		AwaitingSnapshot: e.snapshotAttempt != e.attempt,
+	}
+}
+
 func (m *machineClient) paint() error {
 	defer benchstage.Span("client.paint")()
 	if m.inputBatch || m.outputFence.Waiting(time.Now()) {
@@ -122,17 +133,10 @@ func (m *machineClient) paint() error {
 		}
 	}
 	for _, id := range m.displayMachineOrder() {
-		group := m.endpoints[id]
-		input := group.snapshot
-		if !group.profile.Enabled {
-			input = nil
-		}
-		m.sidebar.Groups = append(m.sidebar.Groups, render.MachineGroup{
-			ID: id, Label: group.profile.Label, Status: group.status, Reason: group.reason, Input: input,
-			AwaitingSnapshot: group.snapshotAttempt != group.attempt,
-		})
+		m.sidebar.Groups = append(m.sidebar.Groups, m.endpoints[id].machineGroup(id))
 	}
-	m.koiClock.ApplyFrame(&in, m.koiInput, &m.sidebar, time.Now(), tui.FossilExpiry())
+	m.sidebar.ConnectionBlinkTime = time.Now()
+	m.koiClock.ApplyFrame(&in, m.koiInput, &m.sidebar, m.sidebar.ConnectionBlinkTime, tui.FossilExpiry())
 
 	var composed *render.Output
 	if len(m.sidebar.Groups) == 1 && e.connection != nil && m.sidebar.Oyagoi == nil {

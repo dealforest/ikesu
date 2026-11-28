@@ -71,10 +71,10 @@ func TestMachineHeaderButtonMatchesConnectionAndWidth(t *testing.T) {
 			snapshot             *Input
 		}{
 			{"disconnected", "○", "[connect]", nil},
-			{"connecting", "◌", "[disconnect]", nil},
-			{"online", "◌", "[disconnect]", nil},
+			{"connecting", "●", "[disconnect]", nil},
+			{"online", "●", "[disconnect]", nil},
 			{"online", "●", "[new]", &in},
-			{"reconnecting", "◌", "[disconnect]", &in},
+			{"reconnecting", "●", "[disconnect]", &in},
 			{"needs attention", "!", "[disconnect]", &in},
 			{"awaiting approval", "!", "[disconnect]", nil},
 			{machine.ApprovalStopped, "!", "[disconnect]", nil},
