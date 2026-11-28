@@ -54,7 +54,7 @@ type MachineHit struct {
 	OyagoiHeading bool
 	// Fold is the right list's ▾/▸ heading; a left click folds the machine.
 	Fold bool
-	// Rule is a right-list separator: it takes a row and swallows clicks.
+	// Rule marks a right-list spacer that swallows clicks.
 	Rule bool
 }
 
@@ -132,7 +132,10 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 	}
 	rows := []machineRow{}
 	if m.Oyagoi != nil {
-		rows = append(rows, machineRow{oyagoi: true}, machineRow{row: SidebarRow{Kind: RowRule}})
+		rows = append(rows, machineRow{oyagoi: true})
+		if !grouped {
+			rows = append(rows, machineRow{row: SidebarRow{Kind: RowRule}})
+		}
 		if m.Oyagoi.Machine != "" && !m.Oyagoi.Collapsed {
 			if m.Oyagoi.Offline {
 				label := m.Oyagoi.Machine
@@ -151,6 +154,9 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 					// The HQ card uses the endpoint's configured card density.
 					card := func(wi int) {
 						for _, row := range WorkspaceCardRows(group.Input.State, group.Input.SidebarConfig, wi) {
+							if grouped && row.Kind == RowBlank {
+								continue
+							}
 							rows = append(rows, machineRow{group: gi, row: row, hqWorkspace: row.Kind != RowBlank})
 						}
 					}
@@ -167,7 +173,9 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 				}
 			}
 		}
-		if rows[len(rows)-1].row.Kind != RowRule {
+		if grouped {
+			rows = append(rows, machineRow{gap: true})
+		} else if rows[len(rows)-1].row.Kind != RowRule {
 			rows = append(rows, machineRow{row: SidebarRow{Kind: RowRule}})
 		}
 	}

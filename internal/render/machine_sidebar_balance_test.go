@@ -101,22 +101,23 @@ func TestMachineSidebarBalance(t *testing.T) {
 			in.JobsPanel = false
 			plain := ComposeMachines(in, m).Frame
 			checkMachineSidebarBalanceKoi(t, plain, in, m)
+			checkMachineSidebarBalancePluginRules(t, in, m)
 
 			in.State.Rows = 19
 			m.RightScroll = 2 // The first working agent now starts the list.
 			scrolled := ComposeMachines(in, m).Frame
 			a := in.State.RightSidebarArea()
 			for x := a.X + 1; x < a.X+a.W; x++ {
-				if got := scrolled.Cell(x, a.Y+1).Content; got != "─" {
-					t.Fatalf("scrolled list overwrote the top rule at column %d: %q", x-a.X+1, got)
+				if got := scrolled.Cell(x, a.Y+1).Content; got != " " {
+					t.Fatalf("scrolled list overwrote the fixed row at column %d: %q", x-a.X+1, got)
 				}
 			}
 			if got := scrolled.Cell(a.X+3, a.Y+2).Content; got != workingRune(in.Spin) {
 				t.Fatalf("first scrolled agent status = %q", got)
 			}
 			for _, hit := range m.Hits {
-				if hit.Right && hit.Rect.Y == a.Y+1 && !hit.Rule {
-					t.Fatalf("scrolled content captured a click on the top rule: %+v", hit)
+				if hit.Right && hit.Rect.Y == a.Y+1 && (!hit.Rule || hit.Row.Kind != RowBlank) {
+					t.Fatalf("scrolled content captured a click on the fixed row: %+v", hit)
 				}
 			}
 			if os.Getenv("MACHINE_SIDEBAR_DUMP") != "" {
@@ -144,6 +145,17 @@ func checkMachineSidebarBalance(t *testing.T, f *Frame, in Input, m *MachineSide
 		r := hit.Rect
 		if hit.Header {
 			bands[hit.Right]++
+			if bands[hit.Right] > 1 {
+				y := r.Y - 1
+				blank := strings.TrimSpace(machineSidebarBalanceLine(f, r.X, y, r.W)) == ""
+				spaced := y == prev.Rect.Y+1
+				if hit.Right {
+					spaced = y == prev.Rect.Y && prev.Rule && prev.Row.Kind == RowBlank
+				}
+				if !blank || !spaced {
+					t.Fatalf("expected one blank row before machine %s (right=%t)", hit.Machine, hit.Right)
+				}
+			}
 			for x := r.X; x < r.X+r.W; x++ {
 				if got := f.Cell(x, r.Y).Style.Bg; got != band {
 					t.Fatalf("band background at (%d,%d) = %v", x, r.Y, got)
@@ -226,9 +238,36 @@ func checkMachineSidebarBalance(t *testing.T, f *Frame, in Input, m *MachineSide
 	for _, a := range []layout.Rect{left, right} {
 		for y := a.Y; y < a.Y+a.H; y++ {
 			for x := a.X; x < a.X+a.W; x++ {
-				if f.Cell(x, y).Content == workingRune(in.Spin) && !spinners[image.Pt(x, y)] {
+				switch f.Cell(x, y).Content {
+				case "─":
+					t.Fatalf("sidebar rule at (%d,%d)", x, y)
+				case workingRune(in.Spin):
+					if spinners[image.Pt(x, y)] {
+						continue
+					}
 					t.Fatalf("spinner in an unrelated cell (%d,%d)", x, y)
 				}
+			}
+		}
+	}
+}
+
+func checkMachineSidebarBalancePluginRules(t *testing.T, in Input, m *MachineSidebar) {
+	t.Helper()
+	p := &SidebarPanel{Rules: true, Sections: []SidebarPanelSection{
+		{Title: "Usage", Lines: []SidebarPanelLine{{Text: "plugin output"}}},
+		{Title: "Checks", Collapsed: true},
+	}}
+	s := *in.State
+	s.SidebarPanelRows = SidebarPanelRows(p, s.SidebarArea().H-5)
+	in.State, in.SidebarPanel, in.RightSidebarPanel = &s, p, p
+	local := Compose(in).Frame
+	grouped := ComposeMachines(in, m).Frame
+	for _, r := range []layout.Rect{leftSidebarPanelRect(&s), RightSidebarPanelRect(&s, p)} {
+		for y := r.Y; y < r.Y+r.H; y++ {
+			want := strings.ReplaceAll(machineSidebarBalanceLine(local, r.X, y, r.W), "─", " ")
+			if got := machineSidebarBalanceLine(grouped, r.X, y, r.W); got != want {
+				t.Fatalf("plugin panel row at %d,%d = %q, want %q", r.X, y, got, want)
 			}
 		}
 	}

@@ -326,7 +326,7 @@ func drawSidebar(f *Frame, s *model.AppState, in Input) {
 
 	view := SidebarViewForInput(in)
 	for _, pos := range view.Rows {
-		if pos.Right {
+		if pos.Right || in.hideSidebarRules && pos.Row.Kind == RowRule {
 			continue
 		}
 		width := iw

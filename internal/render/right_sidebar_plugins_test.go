@@ -38,12 +38,18 @@ func TestRightSidebarPluginReservesRowsForAgentsJobsAndKoi(t *testing.T) {
 		for _, sidebar := range []*MachineSidebar{nil, machines} {
 			f := ComposeMachines(in, sidebar).Frame
 			var heading strings.Builder
-			// A rule, the heading, a rule, then the lines.
+			// Both layouts use the same heading and body rows.
 			for x := reserved.X; x < reserved.X+reserved.W; x++ {
 				heading.WriteString(f.Cell(x, reserved.Y+1).Content)
 			}
-			if got := f.Cell(reserved.X, reserved.Y).Content; got != "─" {
-				t.Fatalf("no rule above the heading: %q", got)
+			want := "─"
+			if sidebar != nil {
+				want = " "
+			}
+			for _, y := range []int{reserved.Y, reserved.Y + 2} {
+				if got := f.Cell(reserved.X, y).Content; got != want {
+					t.Fatalf("plugin separator at row %d = %q, want %q", y, got, want)
+				}
 			}
 			if !strings.Contains(heading.String(), "Right plugin") {
 				t.Fatalf("right plugin heading = %q", heading.String())

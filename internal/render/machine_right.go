@@ -83,9 +83,8 @@ func (m *MachineSidebar) drawRight(f *Frame, active Input) {
 	if active.State.RightSidebarArea().W == 0 {
 		return
 	}
-	// The top rule shares the pane's top border row and stays above the
-	// scrolling content. At narrow widths it also leaves room for Sort.
-	rule := layout.Rect{X: area.X, Y: area.Y - 1, W: area.W, H: 1}
+	// The fixed row stays above the scrolling list and can hold a wrapped Sort button.
+	fixed := layout.Rect{X: area.X, Y: area.Y - 1, W: area.W, H: 1}
 	// A narrow sidebar shows a copy of the default-width one, so the header
 	// that is seen is the default-width header.
 	shown := active.State
@@ -96,13 +95,12 @@ func (m *MachineSidebar) drawRight(f *Frame, active Input) {
 	rows := m.rightRows(active)
 	m.RightMaxScroll = max(0, len(rows)-area.H)
 	m.RightScroll = max(0, min(m.RightScroll, m.RightMaxScroll))
-	f.Fill(rule.X, rule.Y, rule.W, 1, "─", uv.Style{Fg: f.Palette.Dim, Bg: f.Palette.PopupBG})
-	if seen := RightSidebarHeaderFor(shown, shown.RightSidebarArea().Y).Sort; !active.JobsPanel && seen.Y == rule.Y && seen.W > 0 {
-		rule.W = max(0, sort.X-rule.X)
-		f.Fill(sort.X-1, sort.Y, sort.W+1, 1, " ", uv.Style{Fg: f.Palette.Text, Bg: f.Palette.PopupBG})
+	f.Fill(fixed.X, fixed.Y, fixed.W, 1, " ", uv.Style{Fg: f.Palette.Text, Bg: f.Palette.PopupBG})
+	if seen := RightSidebarHeaderFor(shown, shown.RightSidebarArea().Y).Sort; !active.JobsPanel && seen.Y == fixed.Y && seen.W > 0 {
+		fixed.W = max(0, sort.X-fixed.X)
 		f.Text(sort.X, sort.Y, SidebarAgentSortLabel(active.State), uv.Style{Fg: f.Palette.Dim, Attrs: uv.AttrBold}, sort.X+sort.W)
 	}
-	m.Hits = append(m.Hits, MachineHit{Right: true, Rule: true, Row: SidebarRow{Kind: RowRule}, Rect: rule})
+	m.Hits = append(m.Hits, MachineHit{Right: true, Rule: true, Row: SidebarRow{Kind: RowBlank}, Rect: fixed})
 	f.Fill(area.X, area.Y, area.W, area.H, " ", uv.Style{Fg: f.Palette.Text, Bg: f.Palette.PopupBG})
 	aligned := area.W >= model.SidebarMinDefault
 	x, width := area.X, area.W

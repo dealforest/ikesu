@@ -55,9 +55,8 @@ type sidebarPanelRow struct {
 	line    int
 }
 
-// sidebarPanelRowList lays the sections out like the space list's machine
-// headings: each heading sits between two rules, and a folded section's
-// lower rule is shared with the next heading.
+// sidebarPanelRowList reserves both rule rows around each heading when Rules
+// is set. A folded section shares its lower rule row with the next heading.
 func sidebarPanelRowList(p *SidebarPanel) []sidebarPanelRow {
 	var rows []sidebarPanelRow
 	for i, sec := range p.Sections {
@@ -135,10 +134,10 @@ func SidebarPanelHeadings(p *SidebarPanel, r layout.Rect) []SidebarPanelHeading 
 }
 
 func drawSidebarPanel(f *Frame, s *model.AppState, in Input) {
-	drawSidebarPanelAt(f, in.SidebarPanel, leftSidebarPanelRect(s))
+	drawSidebarPanelAt(f, in.SidebarPanel, leftSidebarPanelRect(s), in.hideSidebarRules)
 }
 
-func drawSidebarPanelAt(f *Frame, p *SidebarPanel, r layout.Rect) {
+func drawSidebarPanelAt(f *Frame, p *SidebarPanel, r layout.Rect, hideRules bool) {
 	if p == nil || r.H <= 0 {
 		return
 	}
@@ -148,7 +147,10 @@ func drawSidebarPanelAt(f *Frame, p *SidebarPanel, r layout.Rect) {
 		y, sec := r.Y+i, p.Sections[row.section]
 		switch {
 		case row.rule:
-			f.Fill(x, y, w, 1, "─", uv.Style{Fg: f.Palette.Dim})
+			// Preserve the row positions used by the endpoint for plugin clicks.
+			if !hideRules {
+				f.Fill(x, y, w, 1, "─", uv.Style{Fg: f.Palette.Dim})
+			}
 		case row.heading:
 			drawSectionHeading(f, x, y, w, sec.Title, sec.Collapsed, false, false)
 		default:

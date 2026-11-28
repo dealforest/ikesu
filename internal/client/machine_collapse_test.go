@@ -262,7 +262,7 @@ func TestRightMachineHeaderClickFoldsAgentRows(t *testing.T) {
 			if !hit.Header && !hit.Rule {
 				rows[hit.Machine]++
 			}
-			if hit.Rule && hit.Row.Kind == render.RowBlank {
+			if hit.Rule && hit.Machine != "" {
 				gaps = append(gaps, hit.Rect)
 			}
 		}

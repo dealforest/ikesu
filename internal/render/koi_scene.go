@@ -104,7 +104,7 @@ func KoiSceneFor(f *Frame, in Input, machines *MachineSidebar) KoiScene {
 	scene.ClickPond = layout.Rect{X: a.X + 1, Y: last, W: max(0, a.W-1), H: max(0, a.Y+a.H-last)}
 	scene.Pond = layout.Rect{X: a.X + 1, Y: a.Y, W: max(0, a.W-1), H: a.H}
 	if grouped {
-		// Leave the toolbar, its rule, and the list's status column clear.
+		// Leave the toolbar, fixed row, and list status column clear.
 		scene.Pond = view.Agents.Rect
 		prefix := 2
 		if a.W > model.SidebarMinDefault {

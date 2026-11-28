@@ -381,34 +381,45 @@ func TestMachineSidebarKeepsLocalOnlyAndHQLayout(t *testing.T) {
 	}
 	m.Oyagoi = &Oyagoi{Machine: "local", Workspace: in.State.Workspaces[0].ID, HideOriginal: true}
 	plain := ComposeMachines(in, &m).Frame
+	var plainHQ []MachineHit
+	for _, hit := range m.Hits {
+		if hit.Oyagoi || hit.OyagoiHeading {
+			plainHQ = append(plainHQ, hit)
+		}
+	}
 	m.Groups = append(m.Groups, MachineGroup{ID: "remote", Label: "Remote", Status: "online", Input: &in})
 	m.Collapsed = map[string]bool{"local": true, "remote": true}
 	f := ComposeMachines(in, &m).Frame
-	bands, hqRows := 0, 0
+	bands, hqRows, lastHQ := 0, 0, -1
 	for _, hit := range m.Hits {
 		if hit.Right || hit.IsHeaderButton() {
 			continue
 		}
 		switch {
 		case hit.Header:
+			if bands == 0 && hit.Rect.Y != lastHQ+2 {
+				t.Fatalf("expected one blank row between HQ and Local: %+v", hit)
+			}
 			bands++
 			if f.Cell(hit.Rect.X, hit.Rect.Y).Content != "▸" {
 				t.Fatalf("folded heading missing fold glyph: %+v", hit)
 			}
 		case hit.Oyagoi || hit.OyagoiHeading:
-			hqRows++
+			if hqRows >= len(plainHQ) || hqRows > 0 && hit.Rect.Y != lastHQ+1 {
+				t.Fatalf("unexpected HQ row: %+v", hit)
+			}
 			for x := hit.Rect.X; x < hit.Rect.X+hit.Rect.W; x++ {
-				if *plain.Cell(x, hit.Rect.Y) != *f.Cell(x, hit.Rect.Y) {
-					t.Fatalf("grouping changed the HQ row at %d,%d", x, hit.Rect.Y)
+				if *plain.Cell(x, plainHQ[hqRows].Rect.Y) != *f.Cell(x, hit.Rect.Y) {
+					t.Fatalf("grouping changed the HQ content at %d,%d", x, hit.Rect.Y)
 				}
 			}
+			lastHQ = hit.Rect.Y
+			hqRows++
 		default:
-			if hit.Row.Kind != RowRule || bands > 0 {
-				t.Fatalf("folded machine kept a child row: %+v", hit)
-			}
+			t.Fatalf("unexpected row with folded machines: %+v", hit)
 		}
 	}
-	if bands != 2 || hqRows < 2 {
+	if bands != 2 || hqRows != len(plainHQ) || hqRows < 2 {
 		t.Fatalf("bands=%d HQ rows=%d", bands, hqRows)
 	}
 }
