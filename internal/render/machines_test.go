@@ -125,20 +125,26 @@ func TestMachineSidebarScrollRetainsHeadingsAndFullCardWidth(t *testing.T) {
 		remote.State.Apply(model.CmdNewWorkspace{Cwd: t.TempDir(), NoFocus: true})
 	}
 	m := MachineSidebar{Active: "local", Groups: []MachineGroup{{ID: "local", Input: &local}, {ID: "remote", Label: "Mini test", Input: &remote}, {ID: "second", Label: "Second mini", Input: &second}}}
-	for _, scenario := range []struct{ offset, remoteHeader, firstCard, secondHeader int }{{0, 8, 0, -1}, {3, 5, 0, -1}, {12, 5, 3, 17}} {
+	for _, scenario := range []struct{ offset, remoteHeader, firstCard, secondHeader int }{{0, 9, 0, -1}, {3, 6, 0, -1}, {12, 6, 3, 19}} {
 		m.Scroll = scenario.offset
 		out := ComposeMachines(local, &m)
-		if out.Frame.Cell(0, 2).Content != "▾" {
+		if out.Frame.Cell(1, 2).Content != "▾" || out.Frame.Cell(2, 3).Content != "▾" {
 			t.Fatal("Local section heading scrolled out")
 		}
 		found := false
 		for _, hit := range m.Hits {
 			area := SidebarViewForInput(local).Workspace.Rect
-			if hit.Rect.X != area.X || hit.Rect.Y >= area.Y+area.H {
+			if hit.Right || hit.Rect.Y >= area.Y+area.H {
 				continue
 			}
-			if !hit.New && hit.Rect.W != 25 {
-				t.Fatal("scrollbar narrowed machine hit area", hit)
+			if !hit.IsHeaderButton() {
+				wantX := area.X
+				if !hit.Header {
+					wantX += 2
+				}
+				if hit.Rect.X != wantX || hit.Rect.X+hit.Rect.W != area.X+area.W {
+					t.Fatal("scrolling changed the machine row's horizontal bounds", hit)
+				}
 			}
 			if hit.Header && hit.Machine == "remote" && hit.Rect.Y != scenario.remoteHeader {
 				t.Fatal("machine heading moved with cards", hit, scenario)
@@ -157,7 +163,7 @@ func TestMachineSidebarScrollRetainsHeadingsAndFullCardWidth(t *testing.T) {
 			t.Fatal("remote cards disappeared")
 		}
 		if scenario.secondHeader >= 0 {
-			if out.Frame.Cell(0, scenario.secondHeader).Content != "▾" {
+			if out.Frame.Cell(1, scenario.secondHeader).Content != "▾" {
 				t.Fatal("second machine heading missing")
 			}
 		}
@@ -182,7 +188,7 @@ func TestMachineSidebarDropIndicatorUsesRemoteGroupCoordinates(t *testing.T) {
 		t.Fatal("remote card hit area missing")
 	}
 	area := SidebarViewForInput(remote).Workspace.Rect
-	for x := area.X; x < area.X+area.W; x++ {
+	for x := area.X + 2; x < area.X+area.W; x++ {
 		cell := out.Frame.Cell(x, last+1)
 		if cell.Content != "─" || !reflect.DeepEqual(cell.Style.Fg, out.Frame.Palette.Accent) {
 			t.Fatal("remote insertion line missing", x, last+1, cell)
@@ -190,12 +196,12 @@ func TestMachineSidebarDropIndicatorUsesRemoteGroupCoordinates(t *testing.T) {
 	}
 	machines.Active = "local"
 	out = ComposeMachines(local, &machines)
-	if out.Frame.Cell(area.X, last+1).Content == "─" {
+	if out.Frame.Cell(area.X+2, last+1).Content == "─" {
 		t.Fatal("hidden remote drag leaked into Local")
 	}
 	machines.DropMachine, machines.DropIndex = "remote", &drop
 	out = ComposeMachines(local, &machines)
-	if out.Frame.Cell(area.X, last+1).Content != "─" {
+	if out.Frame.Cell(area.X+2, last+1).Content != "─" {
 		t.Fatal("pending remote drop indicator was not drawn while Local remains selected")
 	}
 }
@@ -257,13 +263,16 @@ func TestMachineInsertionBeforeCardUsesPrecedingBlankRow(t *testing.T) {
 	out := ComposeMachines(remote, &m)
 	for _, hit := range m.Hits {
 		if hit.Machine == "remote" && hit.Workspace != 0 && hit.Row.Kind == RowWorkspace && hit.Row.Ws == drop {
-			for x := 0; x < hit.Rect.W; x++ {
+			if out.Frame.Cell(hit.Rect.X-2, hit.Rect.Y-1).Content != "│" {
+				t.Fatal("insertion line erased the guide")
+			}
+			for x := hit.Rect.X; x < hit.Rect.X+hit.Rect.W; x++ {
 				c := out.Frame.Cell(x, hit.Rect.Y-1)
 				if c.Content != "─" || !reflect.DeepEqual(c.Style.Fg, out.Frame.Palette.Accent) {
 					t.Fatal("insertion line is not on preceding card gap", x, hit, c)
 				}
 			}
-			if out.Frame.Cell(0, hit.Rect.Y).Content == "─" {
+			if out.Frame.Cell(hit.Rect.X, hit.Rect.Y).Content == "─" {
 				t.Fatal("insertion line erased target workspace name")
 			}
 			return

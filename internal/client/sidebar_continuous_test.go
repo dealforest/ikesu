@@ -142,7 +142,7 @@ func sidebarContinuousTwoServersEveryCell(t *testing.T, right, upperHalf bool) {
 			case render.RowJob:
 				glyph = "●"
 			}
-			x := min(1, width-2)
+			x := hit.Rect.X + min(1, width-2)
 			if right {
 				x = in.State.RightSidebarArea().X + min(2, width-1)
 			}

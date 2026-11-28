@@ -39,6 +39,8 @@ type KoiScene struct {
 	Mini      []KoiFish
 	Ripple    *KoiRipple
 	Active    bool
+	// Right-side bands split the visible part of a swimming fish or ripple.
+	machineBands []int
 }
 
 func KoiAgentsFor(in Input, machines *MachineSidebar) []KoiAgent {
@@ -83,14 +85,15 @@ func KoiSceneFor(f *Frame, in Input, machines *MachineSidebar) KoiScene {
 			last = max(last, p.Y+1)
 		}
 	}
-	buttonStarts := map[int]int{}
-	if machines != nil && len(machines.Groups) > 1 {
+	grouped := machines != nil && len(machines.Groups) > 1
+	if grouped {
 		last = 2
 		for _, hit := range machines.Hits {
 			if hit.Right {
 				last = max(last, hit.Rect.Y+hit.Rect.H)
-			} else if hit.IsHeaderButton() {
-				buttonStarts[hit.Rect.Y] = hit.Rect.X
+				if hit.Fold {
+					scene.machineBands = append(scene.machineBands, hit.Rect.Y)
+				}
 			}
 		}
 	}
@@ -114,17 +117,17 @@ func KoiSceneFor(f *Frame, in Input, machines *MachineSidebar) KoiScene {
 	scene.Active = scene.Active || scene.Ripple != nil
 	left := s.SidebarArea()
 	if left.W > 1 && !in.Dragging && in.Copied == "" {
-		band := func(src Input, key string, row SidebarRow, header bool, y int) {
-			if !header && row.Kind != RowSection {
+		band := func(src Input, key string, row SidebarRow, rect layout.Rect) {
+			if row.Kind != RowSection {
 				return
 			}
-			start, width := left.X+1, left.W-2
+			start, width := rect.X+1, rect.W-1
 			if width < 8 {
 				return
 			}
-			band := koiBand{ID: key, Lane: layout.Rect{X: start, Y: y, W: width, H: 1}, Capacity: width / 8}
+			band := koiBand{ID: key, Lane: layout.Rect{X: start, Y: rect.Y, W: width, H: 1}, Capacity: width / 8}
 			for wi, ws := range src.State.Workspaces {
-				if !header && ws.SidebarSection() != row.Section {
+				if ws.SidebarSection() != row.Section {
 					continue
 				}
 				if src.State.WorktreeHidden(wi) {
@@ -146,21 +149,22 @@ func KoiSceneFor(f *Frame, in Input, machines *MachineSidebar) KoiScene {
 			}
 			scene.Bands = append(scene.Bands, band)
 		}
-		if machines != nil && len(machines.Groups) > 1 {
+		if grouped {
 			for _, hit := range machines.Hits {
-				if hit.Right || hit.IsHeaderButton() {
+				if hit.Right || hit.Row.Kind != RowSection {
 					continue
 				}
 				for _, g := range machines.Groups {
 					if g.ID == hit.Machine && g.Input != nil {
-						band(*g.Input, "mini:"+g.ID+":"+string(hit.Row.Section), hit.Row, hit.Header, hit.Rect.Y)
+						band(*g.Input, "mini:"+g.ID+":"+string(hit.Row.Section), hit.Row, hit.Rect)
+						break
 					}
 				}
 			}
 		} else {
 			for _, p := range view.Rows {
 				if !p.Right {
-					band(in, "mini:local:"+string(p.Row.Section), p.Row, false, p.Y)
+					band(in, "mini:local:"+string(p.Row.Section), p.Row, layout.Rect{X: left.X, Y: p.Y, W: left.W - 1, H: 1})
 				}
 			}
 		}
@@ -169,22 +173,18 @@ func KoiSceneFor(f *Frame, in Input, machines *MachineSidebar) KoiScene {
 	for _, band := range scene.Bands {
 		seen[band.ID] = true
 	}
-	for _, m := range in.KoiMotion {
+	for id, m := range in.KoiMotion {
 		if left.W > 1 && !in.Dragging && in.Copied == "" && m.Group != "" && !seen[m.Group] {
+			// A former section's coordinates can now belong to a machine band.
+			if grouped {
+				delete(in.KoiMotion, id)
+				continue
+			}
 			scene.Bands = append(scene.Bands, koiBand{ID: m.Group, Lane: m.Pond})
 			seen[m.Group] = true
 		}
 	}
-	for i := range scene.Bands {
-		band := &scene.Bands[i]
-		// Leave room for the current button even when fish are leaving an old band.
-		if end, ok := buttonStarts[band.Lane.Y]; ok && end < band.Lane.X+band.Lane.W {
-			band.Lane.W = max(0, end-band.Lane.X)
-			band.Capacity = min(band.Capacity, band.Lane.W/8)
-			if band.Capacity == 0 {
-				band.Agents = nil
-			}
-		}
+	for _, band := range scene.Bands {
 		scene.Mini = append(scene.Mini, koiResidentsFor(band.Agents, band.Capacity, band.Lane, in, band.ID, 6, 1)...)
 	}
 	return scene

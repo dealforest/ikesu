@@ -336,9 +336,8 @@ func (m *machineClient) input(event input.Event) error {
 					return nil
 				}
 				if hit.Rule {
-					// A press on a rule does nothing (the row under it on the server is
-					// another one). A release or motion of a gesture that started
-					// elsewhere still goes to the server, so a pane gets its release.
+					// A press on a separator must stay local. Forward a release or
+					// motion from a gesture that started elsewhere to the endpoint.
 					if event.Kind == input.KindMouseClick {
 						m.suppressRelease = true
 						return nil
@@ -471,10 +470,10 @@ func (m *machineClient) input(event input.Event) error {
 				}
 				return m.sidebarInput(hit, event)
 			}
-			// The machine list composes several servers, so its empty rows (under
-			// folded or short machines) are not the server's own rows there.
+			// The composed list owns the gaps and guides as well as the cards.
 			if event.Kind == input.KindMouseClick && len(m.sidebar.Groups) > 1 {
-				if contains(list.X, list.Y, list.W, list.H, event.Mouse.X, event.Mouse.Y) {
+				spaces := render.SidebarWorkspaceRect(active.snapshot.State)
+				if list.Contains(event.Mouse.X, event.Mouse.Y) || spaces.Contains(event.Mouse.X, event.Mouse.Y) {
 					m.suppressRelease = true
 					return nil
 				}

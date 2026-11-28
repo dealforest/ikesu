@@ -218,14 +218,14 @@ func TestKoiMotionMiniLifecycleAndNamespace(t *testing.T) {
 	}
 }
 
-func TestKoiMotionMachineHeaderAndSectionBandCounts(t *testing.T) {
+func TestKoiMotionStaysClearOfMachineHeadersAndGuides(t *testing.T) {
 	in := koiFixture(t, 1)
 	in.State.Workspaces[0].Section = model.SectionWork
 	in.Panes[1].Status.Key = "working"
 	remote := in
 	machines := MachineSidebar{Groups: []MachineGroup{{ID: "local", Label: "local", Input: &in}, {ID: "remote", Label: "mini", Input: &remote}}, Active: "local"}
 	frame := ComposeMachines(in, &machines).Frame
-	headerFish, sectionFish := 0, 0
+	sectionFish := 0
 	for _, fish := range frame.KoiScene.Mini {
 		found := false
 		for _, hit := range machines.Hits {
@@ -233,11 +233,12 @@ func TestKoiMotionMachineHeaderAndSectionBandCounts(t *testing.T) {
 				continue
 			}
 			if hit.Header {
-				headerFish++
-				found = true
-				break
+				t.Fatal("mini fish on machine header", fish)
 			}
 			if hit.Row.Kind == RowSection && hit.Row.Section != model.SectionNone {
+				if hit.Rect.X < 2 || fish.Lane.X <= hit.Rect.X {
+					t.Fatalf("mini lane crosses the guide: fish=%+v hit=%+v", fish, hit)
+				}
 				sectionFish++
 				found = true
 				break
@@ -247,8 +248,17 @@ func TestKoiMotionMachineHeaderAndSectionBandCounts(t *testing.T) {
 			t.Fatal("mini outside machine or colored section band", fish)
 		}
 	}
-	if headerFish != 1 || sectionFish != 2 {
-		t.Fatal("wrong number of working-workspace fish per band", headerFish, sectionFish)
+	if sectionFish != 2 {
+		t.Fatal("wrong number of working-workspace fish per band", sectionFish)
+	}
+	in.KoiMotion = map[string]koiMotion{}
+	for _, hit := range machines.Hits {
+		if !hit.Right && hit.Header {
+			in.KoiMotion["old"] = koiMotion{Group: "mini:old:work", Pond: hit.Rect, Agent: KoiAgent{ID: "old"}}
+		}
+	}
+	if scene := KoiSceneFor(frame, in, &machines); in.KoiMotion["old"].Group != "" {
+		t.Fatalf("former section lane was retained: %+v", scene.Bands)
 	}
 }
 

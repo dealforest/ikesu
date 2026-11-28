@@ -50,9 +50,9 @@ func drawKoiRippleGraphics(f *Frame, scene KoiScene, in Input) {
 	img := koiRippleCached(koiRingGeometry(scene, in.KoiCellW, in.KoiCellH))
 	g := Graphic{Koi: true, Pane: koiRipplePane, Placement: kitty.Placement{Image: img, X: fish.Rect.X, Y: fish.Rect.Y, Cols: fish.Rect.W, Rows: fish.Rect.H, Z: 400}}
 	visible := image.Rect(fish.Rect.X, fish.Rect.Y, fish.Rect.X+fish.Rect.W, fish.Rect.Y+fish.Rect.H).Intersect(image.Rect(scene.Pond.X, scene.Pond.Y, scene.Pond.X+scene.Pond.W, scene.Pond.Y+scene.Pond.H))
-	if !visible.Empty() {
-		f.Graphics = append(f.Graphics, cropGraphic(g, visible))
-	}
+	koiVisibleStrips(visible, scene.machineBands, 1, func(strip image.Rectangle) {
+		f.Graphics = append(f.Graphics, cropGraphic(g, strip))
+	})
 }
 func drawKoiRippleOctants(f *Frame, scene KoiScene) {
 	fish, ok := koiRippleFish(scene)
@@ -64,6 +64,9 @@ func drawKoiRippleOctants(f *Frame, scene KoiScene) {
 		for cx := 0; cx < fish.Rect.W; cx++ {
 			c := f.Cell(fish.Rect.X+cx, fish.Rect.Y+cy)
 			if c == nil || c.Content != " " {
+				continue
+			}
+			if _, band := c.Style.Bg.(machineHeaderBackground); band {
 				continue
 			}
 			mask := 0

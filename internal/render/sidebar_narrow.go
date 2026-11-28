@@ -131,14 +131,12 @@ func (m *MachineSidebar) draw(f *Frame, in Input) {
 				rows[hit.Rect.Y] = hit.Row
 			}
 		}
-		var keepRows map[int]bool
-		if !right && in.State.SidebarArea().W < model.SidebarMinDefault {
-			// Machine header buttons and their hit targets use the actual width.
-			keepRows = map[int]bool{}
-			for _, hit := range m.Hits {
-				if !hit.Right && hit.Header {
-					keepRows[hit.Rect.Y] = true
-				}
+		keepRows := map[int]bool{}
+		for _, hit := range m.Hits {
+			// Left buttons use the actual width. In a one-cell right list,
+			// keep the fold glyph that takes the place of the band marker.
+			if hit.Right == right && (!right && hit.Header || right && hit.Fold && hit.Rect.W == 1) {
+				keepRows[hit.Rect.Y] = true
 			}
 		}
 		copyNarrowSidebar(f, ref, in, reference, right, rows, keepRows)

@@ -59,10 +59,14 @@ func TestSidebarContinuousRowsAndStatusAtEveryWidth(t *testing.T) {
 					expected := SidebarViewForInput(in).Rows
 					statusRows := map[bool]map[int]bool{false: {}, true: {}}
 					leftMachineHeaders := map[int]bool{}
+					rightMachineHeaders := map[int]bool{}
 					if machine {
 						for _, hit := range machines.Hits {
 							if hit.Header && !hit.Right {
 								leftMachineHeaders[hit.Rect.Y] = true
+							}
+							if hit.Right && hit.Fold {
+								rightMachineHeaders[hit.Rect.Y] = true
 							}
 							if !hit.Header && !hit.IsHeaderButton() {
 								statusRows[hit.Right][hit.Rect.Y] = hit.Row.Kind == RowWorkspace || hit.Row.Kind == RowAgent && hit.Row.Line == 0 || hit.Row.Kind == RowJob
@@ -118,6 +122,9 @@ func TestSidebarContinuousRowsAndStatusAtEveryWidth(t *testing.T) {
 									}
 									want := reference.Cell(rx+skip+col, y)
 									if !right && leftMachineHeaders[y] {
+										want = actualWidth.Cell(x+col, y)
+									}
+									if right && width == 2 && rightMachineHeaders[y] {
 										want = actualWidth.Cell(x+col, y)
 									}
 									if !reflect.DeepEqual(f.Cell(x+col, y), want) {

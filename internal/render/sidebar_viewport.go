@@ -33,12 +33,16 @@ func SidebarViewFor(s *model.AppState, panes map[int]*PaneSnap, cfg config.Confi
 	return sidebarViewFor(s, panes, cfg, workspaceScroll, agentScroll, serverUI, selected, nil)
 }
 
+// SidebarWorkspaceRect is the scrollable space list, excluding its title and footer.
+func SidebarWorkspaceRect(s *model.AppState) layout.Rect {
+	a := s.SidebarArea()
+	return layout.Rect{X: a.X, Y: a.Y + 2, W: max(0, a.W-1), H: max(0, SidebarSplitY(s)-a.Y-3-s.SidebarPanelRows)}
+}
+
 func sidebarViewFor(s *model.AppState, panes map[int]*PaneSnap, cfg config.Config, workspaceScroll, agentScroll int, serverUI bool, selected *int, rightPanel *SidebarPanel) SidebarView {
 	a := s.SidebarArea()
-	iw := max(0, a.W-1)
-	mid := SidebarSplitY(s)
 	view := SidebarView{
-		Workspace: SidebarViewport{Rect: layout.Rect{X: a.X, Y: a.Y + 2, W: iw, H: max(0, mid-a.Y-3-s.SidebarPanelRows)}},
+		Workspace: SidebarViewport{Rect: SidebarWorkspaceRect(s)},
 		Agents:    SidebarViewport{Rect: RightSidebarListRect(s, rightPanel)},
 	}
 	if serverUI {

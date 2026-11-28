@@ -324,10 +324,21 @@ func TestKoiFinalMachineOutputAndAllThemes(t *testing.T) {
 				}
 				in.Koi = true
 				scene := KoiSceneFor(plain.Frame, in, machines)
-				if len(scene.Fish) != 4 || len(scene.Mini) != 3 {
+				if len(scene.Fish) != 4 || len(scene.Mini) != 2 {
 					t.Fatalf("missing fish %s %t %t pond=%d mini=%d", theme, server, transparent, len(scene.Fish), len(scene.Mini))
 				}
 				painted := ComposeMachines(in, machines)
+				for _, hit := range machines.Hits {
+					if !hit.Header {
+						continue
+					}
+					y := hit.Rect.Y
+					for x := hit.Rect.X; x < hit.Rect.X+hit.Rect.W; x++ {
+						if *plain.Frame.Cell(x, y) != *painted.Frame.Cell(x, y) {
+							t.Fatalf("octants overlap machine band at %d,%d", x, y)
+						}
+					}
+				}
 				for _, mini := range scene.Mini {
 					changed := 0
 					for x := mini.Rect.X; x < mini.Rect.X+mini.Rect.W; x++ {
@@ -356,8 +367,28 @@ func TestKoiFinalMachineOutputAndAllThemes(t *testing.T) {
 				in.KoiKitty = true
 				in.KoiCellW, in.KoiCellH = 8, 16
 				graphic := ComposeMachines(in, machines)
-				if len(graphic.Frame.Graphics) != 7 {
-					t.Fatal("missing final machine graphics", len(graphic.Frame.Graphics))
+				pond, minis := 0, 0
+				for _, g := range graphic.Frame.Graphics {
+					if g.Pane == koiMiniPane {
+						minis++
+					}
+					if g.Pane != koiPondPane {
+						continue
+					}
+					pond++
+					top := g.Placement.Y*in.KoiCellH + g.Placement.OffsetY
+					height := g.Placement.Rows * in.KoiCellH
+					if !g.Source.Empty() {
+						height = g.Source.Dy()
+					}
+					for _, y := range scene.machineBands {
+						if top < (y+1)*in.KoiCellH && top+height > y*in.KoiCellH {
+							t.Fatalf("kitty graphic overlaps machine band at row %d: %+v", y, g)
+						}
+					}
+				}
+				if pond < 4 || minis != 2 {
+					t.Fatalf("missing final machine graphics: pond=%d mini=%d", pond, minis)
 				}
 			}
 		}

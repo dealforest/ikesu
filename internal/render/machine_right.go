@@ -24,25 +24,23 @@ func RightAgentRows(in Input) []SidebarRow {
 }
 
 type machineRightRow struct {
-	group  int
-	row    SidebarRow
-	header bool
-	fold   bool // the ▾/▸ heading, not an approval line under it
-	rule   bool
-	text   string
+	group     int
+	row       SidebarRow
+	header    bool
+	fold      bool // the ▾/▸ heading, not an approval line under it
+	separator bool
+	text      string
 }
 
 func (m *MachineSidebar) rightRows(active Input) []machineRightRow {
-	var rows []machineRightRow
+	rows := []machineRightRow{{separator: true, row: SidebarRow{Kind: RowRule}}}
 	limit := max(model.SidebarMinDefault, active.State.RightSidebarArea().W) - 1
 
 	for gi, group := range m.Groups {
-		// Like the space list's machine headings, each heading sits between two
-		// rules; a folded machine's lower rule is shared with the next heading.
-		if len(rows) == 0 || !rows[len(rows)-1].rule {
-			rows = append(rows, machineRightRow{group: gi, rule: true})
+		if gi > 0 {
+			rows = append(rows, machineRightRow{group: gi, separator: true, row: SidebarRow{Kind: RowBlank}})
 		}
-		rows = append(rows, machineRightRow{group: gi, header: true, fold: true, text: group.Label + ": " + group.Status}, machineRightRow{group: gi, rule: true})
+		rows = append(rows, machineRightRow{group: gi, header: true, fold: true, text: group.Label + ": " + group.Status})
 		if group.Reason != "" && (group.Status == "awaiting approval" || group.Status == "承認待ち。クリックで承認ページを開く") {
 			for _, text := range []string{group.Status, group.Reason} {
 				line, width := "", 0
@@ -60,7 +58,7 @@ func (m *MachineSidebar) rightRows(active Input) []machineRightRow {
 				rows = append(rows, machineRightRow{group: gi, header: true, text: line})
 			}
 		}
-		if group.Input == nil || m.RightCollapsed[group.ID] {
+		if group.Input == nil || group.isCollapsed(m.RightCollapsed) {
 			continue
 		}
 		var source []SidebarRow
@@ -82,8 +80,7 @@ func (m *MachineSidebar) drawRight(f *Frame, active Input) {
 	if active.State.RightSidebarArea().W == 0 {
 		return
 	}
-	// The list opens with a rule. Start it on the row under the header (the
-	// pane's top border row) so its rules line up with the space list's rules.
+	// Keep the sidebar's top rule aligned with the pane's top border.
 	// The rows keep these places at every width; where a narrow agents header
 	// wraps its sort button onto that row, the button is drawn over the row and
 	// the row's hit stops short of it, so the button still takes its clicks.
@@ -107,30 +104,23 @@ func (m *MachineSidebar) drawRight(f *Frame, active Input) {
 		entry := rows[n+m.RightScroll]
 		group := m.Groups[entry.group]
 		y := area.Y + n
-		hit := MachineHit{Machine: group.ID, Row: entry.row, Header: entry.header, Fold: entry.fold, Rule: entry.rule, Right: true, Rect: layout.Rect{X: area.X, Y: y, W: area.W, H: 1}}
+		hit := MachineHit{Machine: group.ID, Row: entry.row, Header: entry.header, Fold: entry.fold, Rule: entry.separator, Right: true, Rect: layout.Rect{X: area.X, Y: y, W: area.W, H: 1}}
 		if sort.W > 0 && y == sort.Y {
 			hit.Rect.W = max(0, sort.X-area.X)
 		}
 		m.Hits = append(m.Hits, hit)
-		if entry.rule {
-			f.Fill(area.X, y, area.W, 1, "─", uv.Style{Fg: f.Palette.Dim, Bg: f.Palette.PopupBG})
+		if entry.separator {
+			if entry.row.Kind == RowRule {
+				f.Fill(area.X, y, area.W, 1, "─", uv.Style{Fg: f.Palette.Dim, Bg: f.Palette.PopupBG})
+			}
 			continue
 		}
 		if entry.header {
-			if area.W <= 1 {
-				continue
-			}
 			if entry.fold {
-				// Drawn like the space list's machine headings.
-				glyph := "▾"
-				if m.RightCollapsed[group.ID] {
-					glyph = "▸"
-				}
-				f.Text(area.X, y, glyph, uv.Style{Fg: f.Palette.Accent, Bg: f.Palette.PopupBG}, area.X+area.W)
-				f.Text(area.X+2, y, truncate(entry.text, max(0, area.W-2)), uv.Style{Fg: f.Palette.Dim, Bg: f.Palette.PopupBG, Attrs: uv.AttrBold}, area.X+area.W)
-				continue
+				drawMachineHeader(f, hit.Rect, hit.Rect.X+hit.Rect.W, entry.text, group.isCollapsed(m.RightCollapsed))
+			} else {
+				f.Text(area.X, y, entry.text, uv.Style{Fg: f.Palette.Text, Bg: f.Palette.PopupBG}, area.X+area.W)
 			}
-			f.Text(area.X, y, entry.text, uv.Style{Fg: f.Palette.Text, Bg: f.Palette.PopupBG}, area.X+area.W)
 			continue
 		}
 		in := *group.Input

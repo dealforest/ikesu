@@ -73,6 +73,10 @@ func applyPersistentBackground(f *Frame, in Input, tabs []layout.Rect) {
 				cell.Style.Bg = nil
 				continue
 			}
+			if band, ok := cell.Style.Bg.(machineHeaderBackground); ok {
+				cell.Style.Bg = band.Color
+				continue
+			}
 			// Tab chips keep their semantic fill, including the selected accent.
 			// The rest of the strip still uses the common background.
 			tab := false

@@ -109,7 +109,11 @@ printf '%s\n' '{"id":"sidebar-move","result":{}}'
 			for x := hit.Rect.X; x < hit.Rect.X+hit.Rect.W; x++ {
 				row.WriteString(screen.CellAt(x, hit.Rect.Y).Content)
 			}
-			if label := m.endpoints[hit.Machine].profile.Label; !strings.HasPrefix(row.String(), "▾ "+label) {
+			glyph := "▌▾ "
+			if m.endpoints[hit.Machine].status == "disconnected" {
+				glyph = "▌▸ "
+			}
+			if label := m.endpoints[hit.Machine].profile.Label; !strings.HasPrefix(row.String(), glyph+label) {
 				t.Fatalf("header hit for %s points to %q", hit.Machine, row.String())
 			}
 			if hit.Right {
@@ -123,8 +127,8 @@ printf '%s\n' '{"id":"sidebar-move","result":{}}'
 				cycle = append(cycle, target.machine)
 			}
 		}
-		if !slices.Equal(left, want[1:]) || !slices.Equal(right, want) || !slices.Equal(cycle, wantCycle) {
-			t.Fatalf("left %v, right %v, keys %v; want %v, %v, %v", left, right, cycle, want[1:], want, wantCycle)
+		if !slices.Equal(left, want) || !slices.Equal(right, want) || !slices.Equal(cycle, wantCycle) {
+			t.Fatalf("left %v, right %v, keys %v; want %v, %v, %v", left, right, cycle, want, want, wantCycle)
 		}
 	}
 	assertOrder([]string{"local", "ready-z", "mini", "trying", "approval", "retry", "attention", "stale", "cut-z", "cut-a"}, []string{"local", "ready-z", "mini", "approval"})
@@ -147,6 +151,17 @@ printf '%s\n' '{"id":"sidebar-move","result":{}}'
 		}
 	}
 	source := workspaceHit(0)
+	if source.Rect.X != 2 {
+		t.Fatalf("workspace drag source is not on the indented card: %+v", source)
+	}
+	for _, suffix := range []string{"M", "m"} {
+		if err := m.input(mouseEvent(t, fmt.Sprintf("\x1b[<0;1;%d%s", source.Rect.Y+1, suffix))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if m.drag != nil || m.pending != nil {
+		t.Fatalf("guide click selected a card: drag=%+v pending=%+v", m.drag, m.pending)
+	}
 	mouse(source, 0, "M")
 	if m.drag == nil || m.drag.workspace != source.Workspace {
 		t.Fatalf("press on %+v did not select the drag source: %+v", source, m.drag)
@@ -198,6 +213,23 @@ printf '%s\n' '{"id":"sidebar-move","result":{}}'
 		if !hit.Right && hit.Machine == "mini" && hit.Workspace != 0 {
 			t.Fatalf("folded workspace kept a hit: %+v", hit)
 		}
+	}
+	m.forms = tui.NewMachineForms(ctx, m.catalogPath(), func(fn func()) { fn() })
+	found := false
+	for _, hit := range m.sidebar.Hits {
+		if !hit.Right && hit.Header && hit.Machine == "cut-z" {
+			found = true
+			mouse(hit, 2, "M")
+			view := *mini.snapshot
+			m.forms.Overlay(&view)
+			if view.Menu == nil || view.Menu.Sel != 0 || view.Menu.Items[0].Label != "connect" {
+				t.Fatalf("right-click on the disconnected band opened the wrong menu: %+v", view.Menu)
+			}
+			break
+		}
+	}
+	if !found {
+		t.Fatal("disconnected machine band missing after the reorder")
 	}
 	if got, err := os.ReadFile(m.catalogPath()); err != nil || !bytes.Equal(got, saved) || !slices.Equal(m.order, savedOrder) {
 		t.Fatalf("saved machine order changed: %v, %s, %v", m.order, got, err)
