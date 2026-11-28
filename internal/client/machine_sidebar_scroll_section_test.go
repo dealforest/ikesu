@@ -45,6 +45,17 @@ func TestMachineSidebarWheelIgnoresHorizontalAndClamps(t *testing.T) {
 
 	left := state.SidebarArea()
 	x, y := left.X+2, left.Y+left.H-1 // bottom row (outside Hits)
+	for _, wheel := range []struct {
+		button uv.MouseButton
+		want   int
+	}{{uv.MouseWheelDown, 3}, {uv.MouseWheelUp, 0}} {
+		if err := m.input(input.Event{Kind: input.KindMouseWheel, Mouse: uv.Mouse{X: x, Y: y, Button: wheel.button}}); err != nil {
+			t.Fatal(err)
+		}
+		if m.sidebar.Scroll != wheel.want {
+			t.Fatalf("wheel %v scroll=%d, want %d", wheel.button, m.sidebar.Scroll, wheel.want)
+		}
+	}
 
 	// Horizontal trackpad wheel ticks must NOT scroll down or vibrate.
 	for _, btn := range []uv.MouseButton{uv.MouseWheelLeft, uv.MouseWheelRight} {
@@ -161,7 +172,7 @@ func TestMachineSidebarSectionToggleAndNewWhenScrolled(t *testing.T) {
 	}
 
 	// Click on `[new]` on the `▸ spaces [new]` row -> enqueues workspace_new with section="none".
-	newRect := render.SectionNewRect(spacesHit.Rect.X, spacesHit.Rect.Y, spacesHit.Rect.W)
+	newRect := spacesHit.SectionNew
 	if newRect.W == 0 {
 		t.Fatal("expected non-empty SectionNewRect")
 	}
@@ -213,4 +224,33 @@ func TestMachineSidebarSectionToggleAndNewWhenScrolled(t *testing.T) {
 		}
 		conn.queueMu.Unlock()
 	}
+
+	// At this width the right end of the heading has room for a click, but
+	// the renderer suppresses [new] to leave room for the section name.
+	conn.writer.methods = endpoint.Current().Methods
+	state.SidebarMin, state.SidebarSize = 2, 12
+	if err := m.paint(); err != nil {
+		t.Fatal(err)
+	}
+	for _, hit := range m.sidebar.Hits {
+		if hit.Right || hit.Machine != "local" || hit.Row.Kind != render.RowSection || hit.Row.Section != model.SectionNone {
+			continue
+		}
+		if hit.SectionNew.W != 0 || hit.Rect.W != 11 {
+			t.Fatalf("unexpected narrow section hit: %+v", hit)
+		}
+		conn.queueMu.Lock()
+		conn.queue = conn.queue[:0]
+		conn.queueMu.Unlock()
+		if err := m.input(input.Event{Kind: input.KindMouseClick, Mouse: uv.Mouse{X: hit.Rect.X + hit.Rect.W - 1, Y: hit.Rect.Y, Button: uv.MouseLeft}}); err != nil {
+			t.Fatal(err)
+		}
+		conn.queueMu.Lock()
+		defer conn.queueMu.Unlock()
+		if len(conn.queue) != 1 || conn.queue[0].Type != "section_toggle" || conn.queue[0].Section == nil || *conn.queue[0].Section != string(model.SectionNone) {
+			t.Fatalf("hidden [new] intercepted section fold: %+v", conn.queue)
+		}
+		return
+	}
+	t.Fatal("narrow spaces heading missing after scrolling")
 }

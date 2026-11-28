@@ -1,10 +1,13 @@
 package render
 
 import (
+	"fmt"
+	"image/color"
 	"reflect"
 	"strings"
 	"testing"
 
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/model"
@@ -22,7 +25,7 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 		{ID: "online", Label: "m4-local", Status: "online", Input: &remote},
 		{ID: "offline", Label: "m4-remote", Status: "disconnected"},
 	}}
-	for _, width := range []int{44, 18, 10, 2} {
+	for _, width := range []int{44, 24, 18, 10, 2} {
 		continuousWidth(local, width)
 		f := ComposeMachines(local, &m).Frame
 		area := SidebarViewForInput(local).Workspace.Rect
@@ -35,6 +38,9 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 		kinds := map[SidebarRowKind]bool{}
 		for _, hit := range m.Hits {
 			x, y := hit.Rect.X, hit.Rect.Y
+			if hit.Header && f.Cell(x, y).Content == "▌" {
+				t.Fatalf("width=%d band still has a marker: %+v", width, hit)
+			}
 			if hit.Right {
 				if hit.Row.Kind == RowJob && (x != local.State.RightSidebarArea().X+1 || f.Cell(x, y).Content == "│") {
 					t.Fatalf("width=%d right job row is indented: %+v", width, hit)
@@ -68,13 +74,45 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 					(indent == 0 && guide.Content == "│") {
 					t.Fatalf("width=%d wrong guide or row geometry: %+v, cell=%+v", width, hit, guide)
 				}
+				wantY := lastContent + 1
+				if hit.Row.Kind == RowSection {
+					wantY++
+					gap := f.Cell(area.X, y-1)
+					if indent > 0 && (gap.Content != "│" || gap.Style.Fg != f.Palette.Dim) {
+						t.Fatalf("width=%d group gap is missing its guide: %+v", width, hit)
+					}
+					for col := x; col < x+hit.Rect.W; col++ {
+						if f.Cell(col, y-1).Content != " " {
+							t.Fatalf("width=%d group gap contains text: %+v", width, hit)
+						}
+					}
+					if f.Cell(x, y).Style.Fg != f.Palette.Dim {
+						t.Fatalf("width=%d group fold glyph is not muted: %+v", width, hit)
+					}
+					if button := hit.SectionNew; button.W > 0 {
+						for i, ch := range "[new]" {
+							cell := f.Cell(button.X+i, y)
+							if cell.Content != string(ch) || cell.Style.Fg != f.Palette.Dim {
+								t.Fatalf("width=%d group button missing or too prominent: %+v", width, hit)
+							}
+						}
+					} else if width >= 24 {
+						t.Fatalf("width=%d group button missing despite available room: %+v", width, hit)
+					}
+				}
+				if y != wantY {
+					t.Fatalf("width=%d unexpected row spacing: %+v, want y=%d", width, hit, wantY)
+				}
+				if hit.Workspace != 0 && f.Cell(x, y).Content == "▌" {
+					t.Fatalf("width=%d card still has a marker: %+v", width, hit)
+				}
 			}
 			lastContent = y
 		}
-		if len(left) != 3 || !kinds[RowSection] || !kinds[RowRule] || !kinds[RowWorkspace] || !kinds[RowGit] || !kinds[RowCardBlank] {
+		if len(left) != 3 || !kinds[RowSection] || kinds[RowRule] || !kinds[RowWorkspace] || !kinds[RowGit] || kinds[RowCardBlank] {
 			t.Fatalf("width=%d missing headings or card rows: %v %v", width, left, kinds)
 		}
-		if width == 44 {
+		if width == 44 || width == 24 {
 			var sample strings.Builder
 			for y := area.Y; y <= lastContent; y++ {
 				var row strings.Builder
@@ -83,17 +121,20 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 				}
 				sample.WriteString(strings.TrimRight(row.String(), " ") + "\n")
 			}
-			for _, want := range []string{"▌▾ Local", "▌▾ m4-local ● online", "▌▸ m4-remote disconnected", "favorites", "work", "spaces", "[new]", "[connect]"} {
+			if strings.ContainsAny(sample.String(), "─▌") {
+				t.Fatalf("unexpected divider or marker:\n%s", sample.String())
+			}
+			for _, want := range []string{" ▾ Local", " ▾ m4-local ●", " ▸ m4-remote", "favorites", "work", "spaces", "[new]", "[connect]"} {
 				if !strings.Contains(sample.String(), want) {
 					t.Fatalf("missing %q in:\n%s", want, sample.String())
 				}
 			}
-			t.Logf("multi-machine sidebar:\n%s", sample.String())
+			t.Logf("multi-machine sidebar width=%d:\n%s", width, sample.String())
 		}
 	}
 }
 
-func TestMachineHeaderBandUsesDistinctThemeColor(t *testing.T) {
+func TestMachineSidebarBackgroundsUseDistinctThemeColors(t *testing.T) {
 	t.Parallel()
 	in := continuousInput(t, true, false)
 	continuousWidth(in, 40)
@@ -103,37 +144,123 @@ func TestMachineHeaderBandUsesDistinctThemeColor(t *testing.T) {
 	}}
 	for _, name := range config.ThemeNames {
 		in.SidebarConfig.Theme.Name = name
+		in.SidebarConfig.UI.TransparentSidebarCards = true
 		for _, opaque := range []bool{false, true} {
 			in.SidebarConfig.UI.OpaqueBackground = opaque
 			f := ComposeMachines(in, &m).Frame
-			want := f.Palette.Surface
-			switch name {
-			case "terminal":
-				want = ansi.IndexedColor(7)
-			case "solarized-light":
-				want = f.Palette.Overlay1
-			}
-			if want == nil || want == f.Palette.PopupBG || want == f.Palette.PanelBG {
-				t.Fatalf("theme=%s band background %v matches a sidebar background", name, want)
-			}
-			bands := 0
+			area := SidebarWorkspaceRect(in.State)
+			band := f.Cell(area.X, area.Y).Style.Bg
+			ground := f.Cell(area.X, area.Y+1).Style.Bg
+			var selection color.Color
+			bands, selectedRows := 0, 0
 			for _, hit := range m.Hits {
-				if !hit.Header {
-					continue
-				}
-				bands++
-				for x := hit.Rect.X; x < hit.Rect.X+hit.Rect.W; x++ {
-					cell := f.Cell(x, hit.Rect.Y)
-					if cell.Style.Bg != want || cell.Style.Fg == want {
-						t.Fatalf("theme=%s opaque=%t wrong band color at (%d,%d): %+v, want background %v", name, opaque, x, hit.Rect.Y, cell, want)
+				switch {
+				case hit.Header:
+					bands++
+					for x := hit.Rect.X; x < hit.Rect.X+hit.Rect.W; x++ {
+						cell := f.Cell(x, hit.Rect.Y)
+						if cell.Style.Bg != band || cell.Style.Fg == band {
+							t.Fatalf("theme=%s opaque=%t wrong band colors at (%d,%d): %+v", name, opaque, x, hit.Rect.Y, cell.Style)
+						}
+					}
+				case !hit.Right && hit.Workspace == in.State.ActiveWorkspace().ID:
+					selectedRows++
+					selection = f.Cell(hit.Rect.X, hit.Rect.Y).Style.Bg
+					for x := hit.Rect.X; x < hit.Rect.X+hit.Rect.W; x++ {
+						if cell := f.Cell(x, hit.Rect.Y); cell.Style.Bg != selection || cell.Content == "▌" {
+							t.Fatalf("theme=%s opaque=%t wrong selection at (%d,%d): %+v", name, opaque, x, hit.Rect.Y, cell.Style)
+						}
 					}
 				}
 			}
-			if bands != 4 {
-				t.Fatalf("theme=%s drew %d machine bands, want 4", name, bands)
+			if bands != 4 || selectedRows != 2 || band == nil || selection == nil || band == selection || band == ground || selection == ground {
+				t.Fatalf("theme=%s opaque=%t bands=%d selection rows=%d band=%v selection=%v sidebar=%v", name, opaque, bands, selectedRows, band, selection, ground)
+			}
+			if opaque {
+				for _, pair := range [][2]color.Color{{band, selection}, {band, ground}, {selection, ground}} {
+					r1, g1, b1, _ := pair[0].RGBA()
+					r2, g2, b2, _ := pair[1].RGBA()
+					dr, dg, db := int(r1/257)-int(r2/257), int(g1/257)-int(g2/257), int(b1/257)-int(b2/257)
+					if dr*dr+dg*dg+db*db < 20*20 {
+						t.Fatalf("theme=%s backgrounds %s and %s are too similar", name, machineColorHex(pair[0]), machineColorHex(pair[1]))
+					}
+				}
+				t.Logf("%s %s %s %s", name, machineColorHex(band), machineColorHex(selection), machineColorHex(ground))
 			}
 		}
 	}
+}
+
+func TestMachineBandStatusColorsMatchAcrossSidebars(t *testing.T) {
+	t.Parallel()
+	in := continuousInput(t, true, false)
+	continuousWidth(in, 44)
+	for _, status := range []string{"online", "connecting", "reconnecting", "disconnected"} {
+		m := MachineSidebar{Active: "local", Groups: []MachineGroup{
+			{ID: "local", Label: "Local", Input: &in},
+			{ID: "remote", Label: "Mini", Status: status},
+		}}
+		f := ComposeMachines(in, &m).Frame
+		var expected color.Color
+		glyph := status[:1]
+		switch status {
+		case "online":
+			glyph, expected = "●", f.Palette.Green
+		case "connecting", "reconnecting":
+			expected = f.Palette.Yellow
+		case "disconnected":
+			expected = f.Palette.Subtle
+		}
+		bands := 0
+		for _, hit := range m.Hits {
+			if hit.Machine != "remote" || !hit.Header {
+				continue
+			}
+			bands++
+			name := f.Cell(hit.Rect.X+3, hit.Rect.Y)
+			state := f.Cell(hit.Rect.X+8, hit.Rect.Y)
+			if name.Content != "M" || name.Style.Attrs&uv.AttrBold == 0 || state.Content != glyph || state.Style.Fg != expected || state.Style.Attrs&uv.AttrBold != 0 {
+				t.Fatalf("status=%q right=%t name=%q style=%+v state=%q style=%+v", status, hit.Right, name.Content, name.Style, state.Content, state.Style)
+			}
+		}
+		if bands != 2 {
+			t.Fatalf("status=%q drew %d remote bands, want 2", status, bands)
+		}
+	}
+}
+
+func TestMachineSidebarKeepsNonemptyCardPreview(t *testing.T) {
+	t.Parallel()
+	in := continuousInput(t, true, false)
+	continuousWidth(in, 44)
+	workspace := in.State.ActiveWorkspace().ID
+	in.WorkspacePreviews = map[int]string{workspace: "terminal preview"}
+	m := MachineSidebar{Active: "local", Groups: []MachineGroup{
+		{ID: "local", Label: "Local", Input: &in},
+		{ID: "remote", Label: "Mini", Status: "disconnected"},
+	}}
+	f := ComposeMachines(in, &m).Frame
+	for _, hit := range m.Hits {
+		if !hit.Right && hit.Machine == "local" && hit.Row.Kind == RowCardBlank && hit.Workspace == workspace {
+			var line strings.Builder
+			for x := hit.Rect.X; x < hit.Rect.X+hit.Rect.W; x++ {
+				line.WriteString(f.Cell(x, hit.Rect.Y).Content)
+			}
+			if strings.TrimSpace(line.String()) != "terminal preview" || f.Cell(hit.Rect.X, hit.Rect.Y).Style.Bg == nil {
+				t.Fatalf("selected preview missing or changed: %q", line.String())
+			}
+			return
+		}
+	}
+	t.Fatal("preview hit missing")
+}
+
+func machineColorHex(c color.Color) string {
+	if index, ok := c.(ansi.IndexedColor); ok {
+		return fmt.Sprintf("ANSI%d", index)
+	}
+	r, g, b, _ := c.RGBA()
+	return fmt.Sprintf("#%02X%02X%02X", r/257, g/257, b/257)
 }
 
 func TestMachineSidebarKeepsLocalOnlyAndHQLayout(t *testing.T) {

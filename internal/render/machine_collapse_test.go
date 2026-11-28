@@ -29,8 +29,8 @@ func TestMachineHeaderGlyphVisibleAtEveryWidth(t *testing.T) {
 				found = true
 				x := hit.Rect.X
 				if w > 2 {
-					if got := f.Cell(x, hit.Rect.Y).Content; got != "▌" {
-						t.Fatalf("width=%d header marker=%q", w, got)
+					if got := f.Cell(x, hit.Rect.Y).Content; got != " " {
+						t.Fatalf("width=%d header left padding=%q", w, got)
 					}
 					x++
 				}

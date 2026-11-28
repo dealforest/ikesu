@@ -109,9 +109,9 @@ printf '%s\n' '{"id":"sidebar-move","result":{}}'
 			for x := hit.Rect.X; x < hit.Rect.X+hit.Rect.W; x++ {
 				row.WriteString(screen.CellAt(x, hit.Rect.Y).Content)
 			}
-			glyph := "▌▾ "
+			glyph := " ▾ "
 			if m.endpoints[hit.Machine].status == "disconnected" {
-				glyph = "▌▸ "
+				glyph = " ▸ "
 			}
 			if label := m.endpoints[hit.Machine].profile.Label; !strings.HasPrefix(row.String(), glyph+label) {
 				t.Fatalf("header hit for %s points to %q", hit.Machine, row.String())
@@ -149,6 +149,26 @@ printf '%s\n' '{"id":"sidebar-move","result":{}}'
 		if err := m.input(mouseEvent(t, raw)); err != nil {
 			t.Fatal(err)
 		}
+	}
+	var rightHeader render.MachineHit
+	for _, hit := range m.sidebar.Hits {
+		if hit.Right && hit.Fold && hit.Machine == "mini" {
+			rightHeader = hit
+			break
+		}
+	}
+	if rightHeader.Machine == "" {
+		t.Fatal("right mini heading is missing")
+	}
+	mouse(rightHeader, 0, "M")
+	mouse(rightHeader, 0, "m")
+	if !m.sidebar.RightCollapsed["mini"] || m.sidebar.RightCollapsed["local"] || m.sidebar.Collapsed["mini"] {
+		t.Fatal("right band click did not fold only the mini right list")
+	}
+	mouse(rightHeader, 0, "M")
+	mouse(rightHeader, 0, "m")
+	if m.sidebar.RightCollapsed["mini"] {
+		t.Fatal("second right band click did not expand the mini right list")
 	}
 	source := workspaceHit(0)
 	if source.Rect.X != 2 {

@@ -133,9 +133,9 @@ func (m *MachineSidebar) draw(f *Frame, in Input) {
 		}
 		keepRows := map[int]bool{}
 		for _, hit := range m.Hits {
-			// Left buttons use the actual width. In a one-cell right list,
-			// keep the fold glyph that takes the place of the band marker.
-			if hit.Right == right && (!right && hit.Header || right && hit.Fold && hit.Rect.W == 1) {
+			// Left machine and group buttons use the actual width. The
+			// right band's fold glyph uses the first cell at width one.
+			if hit.Right == right && (!right && (hit.Header || len(m.Groups) > 1 && hit.Row.Kind == RowSection) || right && hit.Fold && hit.Rect.W == 1) {
 				keepRows[hit.Rect.Y] = true
 			}
 		}

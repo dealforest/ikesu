@@ -40,7 +40,7 @@ func (m *MachineSidebar) rightRows(active Input) []machineRightRow {
 		if gi > 0 {
 			rows = append(rows, machineRightRow{group: gi, separator: true, row: SidebarRow{Kind: RowBlank}})
 		}
-		rows = append(rows, machineRightRow{group: gi, header: true, fold: true, text: group.Label + ": " + group.Status})
+		rows = append(rows, machineRightRow{group: gi, header: true, fold: true})
 		if group.Reason != "" && (group.Status == "awaiting approval" || group.Status == "承認待ち。クリックで承認ページを開く") {
 			for _, text := range []string{group.Status, group.Reason} {
 				line, width := "", 0
@@ -117,7 +117,7 @@ func (m *MachineSidebar) drawRight(f *Frame, active Input) {
 		}
 		if entry.header {
 			if entry.fold {
-				drawMachineHeader(f, hit.Rect, hit.Rect.X+hit.Rect.W, entry.text, group.isCollapsed(m.RightCollapsed))
+				drawMachineHeader(f, hit.Rect, hit.Rect.X+hit.Rect.W, group, group.isCollapsed(m.RightCollapsed))
 			} else {
 				f.Text(area.X, y, entry.text, uv.Style{Fg: f.Palette.Text, Bg: f.Palette.PopupBG}, area.X+area.W)
 			}

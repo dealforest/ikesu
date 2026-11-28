@@ -46,12 +46,16 @@ type SidebarRow struct {
 	Continuation bool
 }
 
+func foldGlyph(collapsed bool) string {
+	if collapsed {
+		return "▸"
+	}
+	return "▾"
+}
+
 func drawSectionHeading(f *Frame, x, y, width int, label string, collapsed, dragging, showNew bool) {
 	style := uv.Style{Fg: f.Palette.Dim, Attrs: uv.AttrBold}
-	arrow := "▾"
-	if collapsed {
-		arrow = "▸"
-	}
+	arrow := foldGlyph(collapsed)
 	if dragging {
 		style = uv.Style{Fg: f.Palette.SurfDim, Bg: f.Palette.Accent, Attrs: uv.AttrBold}
 		f.Fill(x, y, width, 1, " ", style)

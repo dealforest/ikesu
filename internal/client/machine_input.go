@@ -425,8 +425,7 @@ func (m *machineClient) input(event input.Event) error {
 					if event.Mouse.Button == uv.MouseLeft {
 						e := m.endpoints[hit.Machine]
 						if e.connection != nil {
-							newRect := render.SectionNewRect(hit.Rect.X, hit.Rect.Y, hit.Rect.W)
-							if newRect.W > 0 && contains(newRect.X, newRect.Y, newRect.W, newRect.H, event.Mouse.X, event.Mouse.Y) {
+							if hit.SectionNew.Contains(event.Mouse.X, event.Mouse.Y) {
 								m.suppressRelease = true
 								return m.createSectionWorkspace(hit.Machine, hit.Row.Section)
 							}

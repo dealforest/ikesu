@@ -2,7 +2,6 @@ package render
 
 import (
 	"fmt"
-	"image/color"
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
@@ -22,10 +21,12 @@ func (g MachineGroup) isCollapsed(folded map[string]bool) bool {
 }
 
 type MachineHit struct {
-	Machine       string
-	Workspace     int
-	Row           SidebarRow
-	Rect          layout.Rect
+	Machine   string
+	Workspace int
+	Row       SidebarRow
+	Rect      layout.Rect
+	// SectionNew is the visible [new] button within a group heading.
+	SectionNew    layout.Rect
 	Header, New   bool
 	Connect       bool
 	Disconnect    bool
@@ -156,13 +157,39 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 		if group.Input == nil || grouped && group.isCollapsed(m.Collapsed) {
 			continue
 		}
-		source := SidebarRows(group.Input.State, group.Input.Panes, group.Input.SidebarConfig)
+		in := group.Input
+		source := SidebarRows(in.State, in.Panes, in.SidebarConfig)
+		cardGaps := 0
 		for _, row := range source[2:] {
 			if row.Kind == RowSep {
 				break
 			}
-			if m.Oyagoi != nil && m.Oyagoi.HideOriginal && group.ID == m.Oyagoi.Machine && (row.Kind == RowWorkspace || row.Kind == RowGit || row.Kind == RowCardBlank) && group.Input.State.Workspaces[row.Ws].ID == m.Oyagoi.Workspace {
+			if m.Oyagoi != nil && m.Oyagoi.HideOriginal && group.ID == m.Oyagoi.Machine && row.isWorkspaceCard() && in.State.Workspaces[row.Ws].ID == m.Oyagoi.Workspace {
 				continue
+			}
+			if grouped {
+				switch row.Kind {
+				case RowRule:
+					continue
+				case RowSection:
+					cardGaps = 0
+					rows = append(rows, machineRow{group: gi, gap: true, indented: indent > 0})
+				case RowCardBlank:
+					if in.WorkspacePreviews[in.State.Workspaces[row.Ws].ID] == "" {
+						continue
+					}
+				case RowBlank:
+					// Keep configured spacing only between visible cards.
+					if rows[len(rows)-1].row.isWorkspaceCard() {
+						cardGaps = in.SidebarConfig.UI.Sidebar.Spaces.RowGap
+					}
+					continue
+				case RowWorkspace:
+					for range cardGaps {
+						rows = append(rows, machineRow{group: gi, row: SidebarRow{Kind: RowBlank}, indented: indent > 0})
+					}
+					cardGaps = 0
+				}
 			}
 			rows = append(rows, machineRow{group: gi, row: row, indented: indent > 0})
 		}
@@ -188,10 +215,6 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 		if y >= area.Y+area.H {
 			break
 		}
-		if entry.gap {
-			y++
-			continue
-		}
 		fixed := entry.fixed()
 		if !fixed && skip > 0 {
 			skip--
@@ -206,6 +229,10 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 		if entry.indented {
 			f.Set(x, y, "│", uv.Style{Fg: f.Palette.Dim, Bg: f.Palette.PopupBG})
 			x, width = x+indent, width-indent
+		}
+		if entry.gap {
+			y++
+			continue
 		}
 		hit := MachineHit{Machine: group.ID, Row: entry.row, Rect: layout.Rect{X: x, Y: y, W: width, H: 1}, Header: entry.header, Oyagoi: entry.hqWorkspace}
 		if entry.oyagoi {
@@ -237,15 +264,7 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 				labelEnd -= len(button)
 				buttonHit.Rect = layout.Rect{X: labelEnd, Y: y, W: len(button), H: 1}
 			}
-			label := group.Label
-			if group.ID != "local" && group.Status != "" {
-				status := group.Status
-				if status == "online" {
-					status = "● online"
-				}
-				label += " " + status
-			}
-			style := drawMachineHeader(f, hit.Rect, labelEnd, label, group.isCollapsed(m.Collapsed))
+			style := drawMachineHeader(f, hit.Rect, labelEnd, group, group.isCollapsed(m.Collapsed))
 			if buttonHit.Rect.W > 0 {
 				style.Underline = uv.UnderlineSingle
 				f.Text(buttonHit.Rect.X, y, button, style, x+width)
@@ -267,14 +286,26 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 			if group.ID == m.DropMachine && m.DropSection != "" {
 				in.DragSection = m.DropSection
 			}
-			drawSidebarRow(f, &state, in, entry.row, x, y, width, false)
+			row := entry.row
+			if grouped && row.Kind == RowSection {
+				hit.SectionNew = drawMachineSection(f, in, row.Section, x, y, width)
+			} else {
+				drawSidebarRow(f, &state, in, row, x, y, width, false)
+				if row.Kind == RowSection {
+					hit.SectionNew = SectionNewRect(x, y, width)
+				}
+			}
 			machineRowBackground(f, x, y, width)
 			if in.SidebarConfig.UI.TransparentSidebarCards {
-				clearSidebarCardBackground(f, &state, entry.row, x, y, width)
+				clearSidebarCardBackground(f, &state, row, x, y, width)
 			}
-			switch entry.row.Kind {
-			case RowWorkspace, RowGit, RowCardBlank:
-				hit.Workspace = state.Workspaces[entry.row.Ws].ID
+			if row.isWorkspaceCard() {
+				hit.Workspace = state.Workspaces[row.Ws].ID
+				selected := row.Ws == state.Active || in.SelectedWorkspace != nil && *in.SelectedWorkspace == row.Ws
+				dragged := in.Dragging && in.DraggedWorkspace == row.Ws
+				if grouped && !entry.hqWorkspace && (selected || dragged) {
+					drawMachineSelection(f, x, y, width)
+				}
 			}
 		}
 		m.Hits = append(m.Hits, hit)
@@ -294,20 +325,22 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 			drop := *dropIndex
 			if entry.row.Kind == RowWorkspace && entry.row.Ws == drop {
 				dropX, dropBoundary = x, y
-				if group.ID == m.DropMachine && m.DropSection == "" && len(m.Hits) > 1 {
+				if !grouped && group.ID == m.DropMachine && m.DropSection == "" && len(m.Hits) > 1 {
 					previous := m.Hits[len(m.Hits)-2]
 					if previous.Machine == group.ID && previous.Row.Kind == RowCardBlank && previous.Rect.Y == y-1 {
 						dropBoundary = previous.Rect.Y
 					}
 				}
 				dropAtWorkspace = true
-			} else if !dropAtWorkspace && (entry.row.Kind == RowWorkspace || entry.row.Kind == RowGit || entry.row.Kind == RowCardBlank) && entry.row.Ws == drop-1 {
+			} else if !dropAtWorkspace && entry.row.isWorkspaceCard() && entry.row.Ws == drop-1 {
 				dropX, dropBoundary = x, y+1
 			}
 		}
 		y++
 	}
-	if dropBoundary >= area.Y && dropBoundary < area.Y+area.H {
+	if grouped && dropBoundary >= area.Y && dropBoundary <= area.Y+area.H {
+		drawMachineInsertion(f, area, dropX, dropBoundary, dropAtWorkspace)
+	} else if dropBoundary >= area.Y && dropBoundary < area.Y+area.H {
 		for x := dropX; x < area.X+area.W; x++ {
 			if cell := f.Cell(x, dropBoundary); cell != nil {
 				style := cell.Style
@@ -316,40 +349,10 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 			}
 		}
 	}
-
 }
 
-// The common sidebar background pass preserves explicitly painted machine bands.
-type machineHeaderBackground struct{ color.Color }
-
-func drawMachineHeader(f *Frame, rect layout.Rect, labelEnd int, label string, collapsed bool) uv.Style {
-	p := f.Palette
-	bg, fg := p.Surface, p.Text
-	marker := p.Accent
-	if bg == nil || bg == p.PopupBG || bg == p.PanelBG || bg == (transparentSurfaceBackground{}) {
-		// Solarized Light's Surface matches PanelBG. Use Overlay1 with
-		// the sidebar background as its contrasting text color.
-		bg, fg = p.Overlay1, p.PopupBG
-		if fg == nil {
-			// The terminal theme uses the host defaults for Text and Surface.
-			bg, fg = p.Subtle, ansi.IndexedColor(0)
-		}
-		marker = fg
-	}
-	style := uv.Style{Fg: fg, Bg: machineHeaderBackground{bg}, Attrs: uv.AttrBold}
-	f.Fill(rect.X, rect.Y, rect.W, 1, " ", style)
-	x := rect.X
-	if labelEnd-x >= 2 {
-		f.Set(x, rect.Y, "▌", uv.Style{Fg: marker, Bg: style.Bg})
-		x++
-	}
-	glyph := "▾"
-	if collapsed {
-		glyph = "▸"
-	}
-	f.Text(x, rect.Y, glyph, style, labelEnd)
-	f.Text(x+2, rect.Y, truncate(label, labelEnd-x-2), style, labelEnd)
-	return style
+func (r SidebarRow) isWorkspaceCard() bool {
+	return r.Kind == RowWorkspace || r.Kind == RowGit || r.Kind == RowCardBlank
 }
 
 func (m *MachineSidebar) drawPaneStatus(f *Frame, in Input, out *Output) {

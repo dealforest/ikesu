@@ -58,12 +58,12 @@ func TestSidebarContinuousRowsAndStatusAtEveryWidth(t *testing.T) {
 					reference, machines := draw()
 					expected := SidebarViewForInput(in).Rows
 					statusRows := map[bool]map[int]bool{false: {}, true: {}}
-					leftMachineHeaders := map[int]bool{}
+					leftMachineHeadings := map[int]bool{}
 					rightMachineHeaders := map[int]bool{}
 					if machine {
 						for _, hit := range machines.Hits {
-							if hit.Header && !hit.Right {
-								leftMachineHeaders[hit.Rect.Y] = true
+							if !hit.Right && (hit.Header || hit.Row.Kind == RowSection) {
+								leftMachineHeadings[hit.Rect.Y] = true
 							}
 							if hit.Right && hit.Fold {
 								rightMachineHeaders[hit.Rect.Y] = true
@@ -82,7 +82,7 @@ func TestSidebarContinuousRowsAndStatusAtEveryWidth(t *testing.T) {
 						f, actual := draw()
 						var actualWidth *Frame
 						if machine {
-							// Machine buttons occupy the right edge at the actual width.
+							// Machine and group buttons use the actual available width.
 							actualWidth = NewFrame(f.W, f.H)
 							actualWidth.Palette = f.Palette
 							actual.drawExpanded(actualWidth, in)
@@ -121,7 +121,7 @@ func TestSidebarContinuousRowsAndStatusAtEveryWidth(t *testing.T) {
 										continue
 									}
 									want := reference.Cell(rx+skip+col, y)
-									if !right && leftMachineHeaders[y] {
+									if !right && leftMachineHeadings[y] {
 										want = actualWidth.Cell(x+col, y)
 									}
 									if right && width == 2 && rightMachineHeaders[y] {
