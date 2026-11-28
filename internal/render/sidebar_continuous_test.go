@@ -1,12 +1,16 @@
 package render
 
 import (
-	"github.com/kazuph/ikesu/internal/teststate"
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/kazuph/ikesu/internal/config"
+	"github.com/kazuph/ikesu/internal/layout"
 	"github.com/kazuph/ikesu/internal/model"
+	"github.com/kazuph/ikesu/internal/teststate"
 )
 
 func continuousInput(t *testing.T, server, jobs bool) Input {
@@ -166,6 +170,91 @@ func TestMachineSidebarContinuousRowsAtEveryWidth(t *testing.T) {
 			} else if !reflect.DeepEqual(got, expected) {
 				t.Fatalf("jobs=%t width=%d changes machine targets/rows\ngot=%+v\nwant=%+v", jobs, w, got, expected)
 			}
+		}
+	}
+}
+
+func TestMachineSidebarRightHitsMatchRenderedRows(t *testing.T) {
+	t.Parallel()
+	for _, width := range []int{26, 37, 44, 72} {
+		for _, jobs := range []bool{false, true} {
+			t.Run(fmt.Sprintf("width=%d/jobs=%t", width, jobs), func(t *testing.T) {
+				t.Parallel()
+				local, remote := continuousInput(t, true, jobs), continuousInput(t, true, jobs)
+				for _, in := range []*Input{&local, &remote} {
+					in.State.RightSidebarSize = width
+				}
+				local.Panes[1].Status.Rune = "○"
+				remote.Panes[1].Status.Rune = "◆"
+				remote.Panes[2].Status.Rune = "●"
+				local.Panes[1].DisplayAgent, local.Panes[2].DisplayAgent = "local-one", "local-two"
+				remote.Panes[1].DisplayAgent, remote.Panes[2].DisplayAgent = "remote-one", "remote-two"
+				remote.Jobs[0].Label, remote.Jobs[1].Label = "REMOTE1", "REMOTE2"
+				m := MachineSidebar{Active: "local", Groups: []MachineGroup{
+					{ID: "local", Label: "Local", Status: "online", Input: &local},
+					{ID: "remote", Label: "Remote", Status: "online", Input: &remote},
+				}}
+				frame := ComposeClient(local, &m, "test", false).Frame
+				var hits []MachineHit
+				for _, hit := range m.Hits {
+					if hit.Right && !hit.Rule {
+						hits = append(hits, hit)
+					}
+				}
+				const statusColumn, machineNameColumn = 3, 5 // Exclude the divider.
+				area := local.State.RightSidebarArea()
+				y := area.Y + 2 // Tabs and the fixed row are above the list.
+				checkHit := func(machine string, row SidebarRow, header bool) MachineHit {
+					t.Helper()
+					if len(hits) == 0 {
+						t.Fatalf("missing hit for %s row %+v at y=%d", machine, row, y)
+					}
+					hit := hits[0]
+					hits = hits[1:]
+					want := layout.Rect{X: area.X + 1, Y: y, W: width - 1, H: 1}
+					if hit.Machine != machine || hit.Row != row || hit.Header != header || hit.Fold != header || hit.Rect != want {
+						t.Fatalf("hit %+v, want machine=%s row=%+v header=%t rect=%+v", hit, machine, row, header, want)
+					}
+					y++
+					return hit
+				}
+				for _, group := range m.Groups {
+					heading := checkHit(group.ID, SidebarRow{}, true)
+					name := machineSidebarBalanceLine(frame, area.X+machineNameColumn, heading.Rect.Y, len(group.Label))
+					if fold := frame.Cell(heading.Rect.X, heading.Rect.Y).Content; fold != "▾" || name != group.Label {
+						t.Fatalf("heading at %+v rendered fold=%q name=%q", heading, fold, name)
+					}
+					y++ // Blank row below the band.
+					if jobs {
+						for i, job := range group.Input.Jobs {
+							hit := checkHit(group.ID, SidebarRow{Kind: RowJob, Line: i}, false)
+							x := area.X + statusColumn
+							line := machineSidebarBalanceLine(frame, x, hit.Rect.Y, area.X+width-x)
+							want := [...]string{"run ", "done "}[i]
+							if !strings.HasPrefix(line, want) || !strings.Contains(line, job.Label) {
+								t.Fatalf("job at %+v rendered %q, want status %q and label %q", hit, line, want, job.Label)
+							}
+						}
+					} else {
+						for _, row := range RightAgentRows(*group.Input) {
+							hit := checkHit(group.ID, row, false)
+							x := area.X + statusColumn
+							pane := group.Input.Panes[row.Pane]
+							want := pane.Status.Rune
+							if row.Line != 0 {
+								want = pane.DisplayAgent
+							}
+							if got := machineSidebarBalanceLine(frame, x, hit.Rect.Y, utf8.RuneCountInString(want)); got != want {
+								t.Fatalf("agent at %+v rendered %q at column %d, want %q", hit, got, statusColumn, want)
+							}
+						}
+					}
+					y++ // Blank row between machines.
+				}
+				if len(hits) != 0 {
+					t.Fatalf("unexpected right hits: %+v", hits)
+				}
+			})
 		}
 	}
 }
