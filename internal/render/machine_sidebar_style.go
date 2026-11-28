@@ -35,33 +35,33 @@ func drawMachineHeader(f *Frame, rect layout.Rect, labelEnd int, group MachineGr
 	style := uv.Style{Fg: fg, Bg: machineHeaderBackground{bg}, Attrs: uv.AttrBold}
 	f.Fill(rect.X, rect.Y, rect.W, 1, " ", style)
 	x := rect.X
-	if labelEnd-x >= 2 {
+	remote := group.ID != "local"
+	// Drop padding and the gap before the icon as the heading narrows.
+	if labelEnd-x >= 4 || !remote && labelEnd-x >= 2 {
 		x++
 	}
-	f.Text(x, rect.Y, foldGlyph(collapsed), style, labelEnd)
-	x = f.Text(x+2, rect.Y, truncate(group.Label, labelEnd-x-2), style, labelEnd)
-	if group.ID == "local" || group.Status == "" || x+1 >= labelEnd {
-		return style
-	}
-	status := style
-	status.Attrs = 0
-	x++
-	switch group.Status {
-	case "online":
-		status.Fg = p.Green
-		x = f.Text(x, rect.Y, "●", status, labelEnd)
-		if labelEnd-x >= len(" online") {
-			status.Fg = fg
-			f.Text(x, rect.Y, " online", status, labelEnd)
+	x = f.Text(x, rect.Y, foldGlyph(collapsed), style, labelEnd)
+	statusText := group.Status
+	if remote {
+		glyph, iconColor := "●", p.Yellow
+		switch {
+		case group.Status == "online" && group.Input != nil && !group.AwaitingSnapshot:
+			iconColor, statusText = p.Green, ""
+		case group.Status == "disconnected":
+			glyph, iconColor, statusText = "○", muted, ""
 		}
-	case "connecting", "reconnecting":
-		status.Fg = p.Yellow
-		f.Text(x, rect.Y, truncate(group.Status, labelEnd-x), status, labelEnd)
-	default:
 		if labelEnd-x >= 2 {
-			status.Fg = muted
-			f.Text(x, rect.Y, truncate(group.Status, labelEnd-x), status, labelEnd)
+			x++
 		}
+		x = f.Text(x, rect.Y, glyph, uv.Style{Fg: iconColor, Bg: style.Bg}, labelEnd)
+	}
+	x = f.Text(x+1, rect.Y, truncate(group.Label, labelEnd-x-1), style, labelEnd)
+	if remote && statusText != "" && x+1 < labelEnd {
+		textColor := muted
+		if statusText == "connecting" || statusText == "reconnecting" {
+			textColor = p.Yellow
+		}
+		f.Text(x+1, rect.Y, truncate(statusText, labelEnd-x-1), uv.Style{Fg: textColor, Bg: style.Bg}, labelEnd)
 	}
 	return style
 }

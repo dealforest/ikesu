@@ -8,38 +8,50 @@ import (
 	"github.com/kazuph/ikesu/internal/machine"
 )
 
-// At every sidebar width the remote machine header that keeps a click target
-// also shows its ▾/▸ in the composed frame, including the one-column case.
-func TestMachineHeaderGlyphVisibleAtEveryWidth(t *testing.T) {
+func TestMachineHeaderGlyphsVisibleAtEveryWidth(t *testing.T) {
+	t.Parallel()
 	in := continuousInput(t, true, false)
 	for _, collapsed := range []bool{false, true} {
-		want := "▾"
+		fold := "▾"
 		if collapsed {
-			want = "▸"
+			fold = "▸"
 		}
-		m := MachineSidebar{Groups: []MachineGroup{{ID: "local", Label: "LOCAL", Input: &in}, {ID: "remote", Label: "REMOTE", Input: &in}}, Active: "local", Collapsed: map[string]bool{"remote": collapsed}}
-		for _, w := range []int{26, 18, 10, 5, 3, 2} {
+		collapse := map[string]bool{"remote": collapsed}
+		m := MachineSidebar{
+			Groups: []MachineGroup{
+				{ID: "local", Label: "LOCAL", Input: &in},
+				{ID: "remote", Label: "REMOTE", Status: "online", Input: &in},
+			},
+			Active: "local", Collapsed: collapse, RightCollapsed: collapse,
+		}
+		for _, w := range []int{26, 18, 10, 5, 4, 3, 2} {
 			continuousWidth(in, w)
 			f := ComposeMachines(in, &m).Frame
-			found := false
+			seen := map[bool]bool{}
 			for _, hit := range m.Hits {
-				if hit.Right || !hit.Header || hit.Machine != "remote" {
+				if !hit.Header || hit.Machine != "remote" {
 					continue
 				}
-				found = true
-				x := hit.Rect.X
-				if w > 2 {
-					if got := f.Cell(x, hit.Rect.Y).Content; got != " " {
-						t.Fatalf("width=%d header left padding=%q", w, got)
-					}
-					x++
+				seen[hit.Right] = true
+				var row strings.Builder
+				for x := hit.Rect.X; x < hit.Rect.X+hit.Rect.W; x++ {
+					row.WriteString(f.Cell(x, hit.Rect.Y).Content)
 				}
-				if got := f.Cell(x, hit.Rect.Y).Content; got != want {
-					t.Fatalf("collapsed=%t width=%d header W=%d shows %q, want %q", collapsed, w, hit.Rect.W, got, want)
+				want := " " + fold + " ●"
+				switch w {
+				case 4:
+					want = fold + " ●"
+				case 3:
+					want = fold + "●"
+				case 2:
+					want = fold
+				}
+				if !strings.HasPrefix(row.String(), want) {
+					t.Fatalf("collapsed=%t width=%d right=%t heading=%q, want prefix %q", collapsed, w, hit.Right, row.String(), want)
 				}
 			}
-			if !found {
-				t.Fatalf("collapsed=%t width=%d remote header target missing", collapsed, w)
+			if !seen[false] || !seen[true] {
+				t.Fatalf("collapsed=%t width=%d remote header target missing: %v", collapsed, w, seen)
 			}
 		}
 	}
@@ -93,6 +105,14 @@ func TestMachineHeaderButtonMatchesConnectionAndWidth(t *testing.T) {
 			var label strings.Builder
 			for x := header.X; x < header.X+header.W; x++ {
 				label.WriteString(frame.Cell(x, header.Y).Content)
+			}
+			heading := strings.TrimSuffix(label.String(), tc.button)
+			icon := "●"
+			if tc.status == "disconnected" {
+				icon = "○"
+			}
+			if got, want := strings.Contains(heading, icon), header.W-button.W >= 2; got != want {
+				t.Fatalf("width=%d status=%q unexpected icon visibility in %q", width, tc.status, heading)
 			}
 			if header.W <= len(tc.button) {
 				if button.W != 0 || strings.ContainsAny(label.String(), "[]") {

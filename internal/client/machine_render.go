@@ -127,7 +127,10 @@ func (m *machineClient) paint() error {
 		if !group.profile.Enabled {
 			input = nil
 		}
-		m.sidebar.Groups = append(m.sidebar.Groups, render.MachineGroup{ID: id, Label: group.profile.Label, Status: group.status, Reason: group.reason, Input: input})
+		m.sidebar.Groups = append(m.sidebar.Groups, render.MachineGroup{
+			ID: id, Label: group.profile.Label, Status: group.status, Reason: group.reason, Input: input,
+			AwaitingSnapshot: group.snapshotAttempt != group.attempt,
+		})
 	}
 	m.koiClock.ApplyFrame(&in, m.koiInput, &m.sidebar, time.Now(), tui.FossilExpiry())
 

@@ -124,7 +124,7 @@ func TestSidebarContinuousRowsAndStatusAtEveryWidth(t *testing.T) {
 									if !right && leftMachineHeadings[y] {
 										want = actualWidth.Cell(x+col, y)
 									}
-									if right && width == 2 && rightMachineHeaders[y] {
+									if right && width <= 4 && rightMachineHeaders[y] {
 										want = actualWidth.Cell(x+col, y)
 									}
 									if !reflect.DeepEqual(f.Cell(x+col, y), want) {

@@ -14,6 +14,8 @@ import (
 type MachineGroup struct {
 	ID, Label, Status, Reason string
 	Input                     *Input
+	// Input may still hold a snapshot from a previous connection.
+	AwaitingSnapshot bool
 }
 
 func (g MachineGroup) isCollapsed(folded map[string]bool) bool {

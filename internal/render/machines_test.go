@@ -85,7 +85,7 @@ func TestMachineSidebarKeepsOriginalIDsAndOnlySelectedEndpointAccent(t *testing.
 		}
 		out := ComposeMachines(active, &machines)
 		text := screenText(t, out, 160, 45)
-		for _, want := range []string{"Local real", "Remote real", "▾ Local", "▾ Mini test ● online"} {
+		for _, want := range []string{"Local real", "Remote real", "▾ Local", "▾ ● Mini test"} {
 			if !strings.Contains(text, want) {
 				t.Fatal("missing machine/sidebar content", want)
 			}

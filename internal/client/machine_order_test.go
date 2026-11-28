@@ -54,6 +54,7 @@ printf '%s\n' '{"id":"sidebar-move","result":{}}'
 	local.profile.Label = "Local"
 	local.snapshot.State.Cols, local.snapshot.State.Rows = m.size.Cols, m.size.Rows
 	mini.snapshot.State.Cols, mini.snapshot.State.Rows = m.size.Cols, m.size.Rows
+	local.snapshot.State.SidebarSize, mini.snapshot.State.SidebarSize = 30, 30
 	var profiles []machine.Profile
 	savedOrder := []string{"local"}
 	for _, entry := range []struct {
@@ -109,11 +110,16 @@ printf '%s\n' '{"id":"sidebar-move","result":{}}'
 			for x := hit.Rect.X; x < hit.Rect.X+hit.Rect.W; x++ {
 				row.WriteString(screen.CellAt(x, hit.Rect.Y).Content)
 			}
-			glyph := " ▾ "
-			if m.endpoints[hit.Machine].status == "disconnected" {
-				glyph = " ▸ "
+			var prefix string
+			switch {
+			case hit.Machine == "local":
+				prefix = " ▾ "
+			case m.endpoints[hit.Machine].status == "disconnected":
+				prefix = " ▸ ○ "
+			default:
+				prefix = " ▾ ● "
 			}
-			if label := m.endpoints[hit.Machine].profile.Label; !strings.HasPrefix(row.String(), glyph+label) {
+			if label := m.endpoints[hit.Machine].profile.Label; !strings.HasPrefix(row.String(), prefix+label) {
 				t.Fatalf("header hit for %s points to %q", hit.Machine, row.String())
 			}
 			if hit.Right {

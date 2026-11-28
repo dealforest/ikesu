@@ -102,7 +102,7 @@ func TestMachineHeaderClickCollapsesAndExpandsRealRemoteSpaces(t *testing.T) {
 	connection, status, workspaces := remote.connection, remote.status, len(remote.snapshot.State.Workspaces)
 
 	// Collapse by clicking the machine name.
-	clickCell(t, h, selected.header.Rect.X+3, selected.header.Rect.Y)
+	clickCell(t, h, selected.header.Rect.X+5, selected.header.Rect.Y)
 	collapsed := readCollapseView(t, h)
 	if collapsed.glyph != "▸" {
 		t.Fatalf("collapsed header glyph=%q", collapsed.glyph)
@@ -140,7 +140,7 @@ func TestMachineHeaderClickCollapsesAndExpandsRealRemoteSpaces(t *testing.T) {
 	}
 
 	// Expand by clicking the ▾/▸ glyph itself.
-	clickCell(t, h, collapsed.header.Rect.X, collapsed.header.Rect.Y)
+	clickCell(t, h, collapsed.header.Rect.X+1, collapsed.header.Rect.Y)
 	expanded := readCollapseView(t, h)
 	if expanded.glyph != "▾" || len(expanded.remoteRows) != len(selected.remoteRows) {
 		t.Fatalf("expanded glyph=%q rows=%d want %d", expanded.glyph, len(expanded.remoteRows), len(selected.remoteRows))
