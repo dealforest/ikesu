@@ -295,12 +295,12 @@ func TestIdleKeepReasons(t *testing.T) {
 func TestIdleDialogExplainsChecksAndMemory(t *testing.T) {
 	day := int64(48 * time.Hour)
 	d := idleDialog{entries: []idleEntry{
-		{label: "localhost", pane: endpoint.IdlePane{ID: 3, AgeNanos: day, MemoryKiB: 300 * 1024}, selected: true},
+		{label: "Local", pane: endpoint.IdlePane{ID: 3, AgeNanos: day, MemoryKiB: 300 * 1024}, selected: true},
 		{label: "mini", pane: endpoint.IdlePane{ID: 4, AgeNanos: day, MemoryKiB: 212 * 1024}, keep: "入力途中の文字がある"},
 	}}
 	box := d.dialog(200)
 	text := box.Detail + "\n" + strings.Join(box.Lines, "\n")
-	for _, want := range []string{"マージとは関係ありません", "worktree・ブランチ・ファイルは消しません", "該当 2 個 · [x] 閉じる 1 個 · [ ] 残す 1 個", "メモリ（RSS 合計の目安）: 約 300 MiB", "> [x] p3 · localhost", "300 MiB", "[ ] p4 [残す:入力途中] · mini", "p3: 閉じる（待機中か完了で、入力途中の文字がない）"} {
+	for _, want := range []string{"マージとは関係ありません", "worktree・ブランチ・ファイルは消しません", "該当 2 個 · [x] 閉じる 1 個 · [ ] 残す 1 個", "メモリ（RSS 合計の目安）: 約 300 MiB", "> [x] p3 · Local", "300 MiB", "[ ] p4 [残す:入力途中] · mini", "p3: 閉じる（待機中か完了で、入力途中の文字がない）"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %q in\n%s", want, text)
 		}
@@ -331,7 +331,7 @@ func TestIdleDialogEmptyListSaysSoAndEnterCloses(t *testing.T) {
 }
 
 func TestIdleDialogShowsEachMachineWhileLoading(t *testing.T) {
-	machines := []idleMachine{{"local", "localhost"}, {"mini", "Mac mini"}, {"old", "Old"}}
+	machines := []idleMachine{{"local", "Local"}, {"mini", "Mac mini"}, {"old", "Old"}}
 	d := idleDialog{loading: true, machines: machines, pending: map[string]int{"mini": 1}, status: map[string]string{"local": "✓", "mini": "…", "old": "✗"}}
 	if got := d.dialog(200); !strings.Contains(got.Detail, "済み 2/3 · Mac mini … · Old ✗") || got.Confirm != "close" || !got.ContinueOnly {
 		t.Fatalf("%+v", got)

@@ -86,6 +86,7 @@ func TestOyagoiPendingInputNeverReachesReusedWorkspaceActualPTYReview(t *testing
 func TestOyagoiOfflineUnsetKeepsNewerSelectionActualPTYReview(t *testing.T) {
 	h := newRightMachineHarness(t)
 	m := h.m
+	m.settings.config.UI.MachineSidebarStyle = "rules"
 	m.forms = tui.NewMachineForms(m.ctx, m.catalogPath(), func(fn func()) { fn() })
 	defer m.forms.Close()
 	m.oyagoiStore.path = filepath.Join(t.TempDir(), "oyagoi.json")
@@ -351,7 +352,7 @@ func TestOyagoiTwoViewersShareExplicitSelectionsActualPTY(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stream.Close()
-	second.endpoints["local"] = &managedEndpoint{profile: machine.Profile{ID: "local", Label: "localhost", Session: first.session, Enabled: true}, connection: connection, ctx: first.ctx, status: "online"}
+	second.endpoints["local"] = &managedEndpoint{profile: machine.Profile{ID: "local", Label: "Local", Session: first.session, Enabled: true}, connection: connection, ctx: first.ctx, status: "online"}
 	go connection.writeQueued(first.ctx)
 	go func() {
 		for {

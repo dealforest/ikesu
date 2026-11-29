@@ -13,6 +13,9 @@ import (
 func TestOnlineMachineNewButtonRequestsWorkspace(t *testing.T) {
 	t.Parallel()
 	m := searchFixture(t)
+	cfg := m.endpoints["local"].snapshot.SidebarConfig
+	cfg.UI.MachineSidebarStyle = "bands"
+	m.settings = &localSettings{config: &cfg}
 	out, err := os.CreateTemp(t.TempDir(), "viewer")
 	if err != nil {
 		t.Fatal(err)

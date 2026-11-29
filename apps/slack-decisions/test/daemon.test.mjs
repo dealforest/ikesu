@@ -122,7 +122,7 @@ async function feedAndSettle(daemon, event, ms = 300) {
   await new Promise((r) => setTimeout(r, ms));
 }
 
-const LOCAL = { id: "local", label: "localhost" };
+const LOCAL = { id: "local", label: "Local" };
 
 test("pending body updates reuse the post and a resolved decision cannot be revived", async () => {
   const fake = await new FakeSlack().start();

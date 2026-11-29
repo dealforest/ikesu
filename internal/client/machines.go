@@ -111,6 +111,9 @@ type machineClient struct {
 	koiInput           render.Input
 	koiScene           render.KoiScene
 
+	sidebarStylePreview  string
+	sidebarStylePrompted bool
+
 	workspaceKeyReleases map[rune]bool
 
 	clientVersion     string
@@ -220,18 +223,7 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 	}
 	m.held = settings.retryHeld
 	settings.retryHeld = nil
-	m.forms = tui.NewMachineForms(ctx, m.catalogPath(), func(fn func()) { m.post(ctx, endpointEvent{formUpdate: fn}) })
-	m.forms.SetMachineRequester(func(action string) error {
-		if action == "idle_panes" {
-			m.openIdlePanes()
-			return nil
-		}
-		if action == endpoint.PruneWorkspaces {
-			m.openPruneWorkspaces()
-			return nil
-		}
-		return fmt.Errorf("unsupported action: %s", action)
-	})
+	m.initMachineForms()
 	defer m.forms.Close()
 	defer func() { _, _ = out.Write(m.frames.RestoreCursor()) }()
 	defer m.inputSource.Prefix(false, false)

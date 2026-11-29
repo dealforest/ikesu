@@ -27,6 +27,7 @@ func (a *App) paintKoi(now time.Time) {
 	}
 	a.koiClock.Apply(&in, nil, now, fossilExpiry)
 	frame := render.AnimateKoi(a.koiScene, in)
+	a.koiClock.AcceptFrame(frame.KoiScene)
 	a.koiInput = in
 	data := a.enc.KoiFrame(frame, a.koiAnchor.AnchorX, a.koiAnchor.AnchorY, a.koiAnchor.AnchorVisible)
 	if len(data) > 0 {

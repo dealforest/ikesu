@@ -329,13 +329,13 @@ func drawSidebar(f *Frame, s *model.AppState, in Input) {
 	ranks := spaceRanks(in)
 	maxNumber := 0
 	for _, row := range view.workspaceRows {
-		if row.Kind == RowWorkspace {
+		if in.groupedSidebars && row.Kind == RowWorkspace {
 			maxNumber = max(maxNumber, ranks.number(s, row))
 		}
 	}
 	numberWidth := len(strconv.Itoa(maxNumber))
 	for _, pos := range view.Rows {
-		if pos.Right || in.groupedSidebars && pos.Row.Kind == RowRule {
+		if pos.Right || in.bandedSidebars && pos.Row.Kind == RowRule {
 			continue
 		}
 		width := iw
@@ -457,7 +457,7 @@ func drawSidebarRowContent(f *Frame, s *model.AppState, in Input, r SidebarRow, 
 	case RowSep:
 		drawRightSidebarHeader(f, s, in, y)
 	case RowJob:
-		drawJobRow(f, in, r.Line, ix, y, iw, machineAligned && iw+machineGuideWidth+1 <= model.SidebarNormalDefault)
+		drawJobRow(f, in, r.Line, ix, y, iw, (machineAligned || in.groupedSidebars && !in.bandedSidebars) && iw+machineGuideWidth+1 <= model.SidebarNormalDefault)
 	case RowWorkspace, RowGit, RowCardBlank:
 		if rows := in.SidebarConfig.UI.Sidebar.Spaces.Rows; len(rows) > 0 {
 			line := 0

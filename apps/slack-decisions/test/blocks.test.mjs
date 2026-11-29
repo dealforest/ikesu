@@ -10,7 +10,7 @@ import {
 
 for (const kind of [undefined, "agent_prompt"]) {
 const test = (name, run) => nodeTest(`${name} (${kind || "legacy kind"})`, run);
-const LOCAL = { id: "local", label: "localhost" };
+const LOCAL = { id: "local", label: "Local" };
 
 const SLACK_HARD_LIMIT = 3000;
 

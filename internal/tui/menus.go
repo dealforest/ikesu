@@ -298,6 +298,7 @@ func (a *App) mainMenuItems() []render.MenuItem {
 				base = append(base, item)
 			}
 		}
+		machines = append(machines, render.MenuItem{Label: SidebarStyleMenu})
 		items = append(append(base, render.MenuItem{Separator: true}), machines...)
 	}
 	return items
@@ -546,11 +547,15 @@ func (a *App) activateMenu(i int) {
 			m.actions[i]()
 		}
 	case menuMain:
-		if a.clientMachines && m.m.Items[i].Label != "koi: on" && m.m.Items[i].Label != "koi: off" && m.m.Items[i].Label != "add machine..." && m.m.Items[i].Label != "remove machine..." && m.m.Items[i].Label != "delete idle panes…" && m.m.Items[i].Label != menuPruneWorkspaces {
+		if a.clientMachines && m.m.Items[i].Label != "koi: on" && m.m.Items[i].Label != "koi: off" && m.m.Items[i].Label != "add machine..." && m.m.Items[i].Label != "remove machine..." && m.m.Items[i].Label != "delete idle panes…" && m.m.Items[i].Label != menuPruneWorkspaces && m.m.Items[i].Label != SidebarStyleMenu {
 			a.machineError(fmt.Errorf("machine is disconnected; select a connected space to use %s", m.m.Items[i].Label))
 			return
 		}
 		switch m.m.Items[i].Label {
+		case SidebarStyleMenu:
+			if err := a.machineRequest(SidebarStyleAction); err != nil {
+				a.machineError(err)
+			}
 		case menuPruneWorkspaces:
 			if a.machineRequest == nil {
 				a.openLocalPrune()

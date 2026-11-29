@@ -91,6 +91,7 @@ func (m *machineClient) paint() error {
 	if err := m.inputSource.Prefix(in.Prefix, in.SidebarConfig.Experimental.SwitchASCIIInputSourceInPrefix); err != nil {
 		m.notify("input source: " + err.Error())
 	}
+	m.applyMachineSidebarStyle(&in)
 	if m.forms != nil {
 		m.forms.Overlay(&in)
 	}
@@ -151,6 +152,7 @@ func (m *machineClient) paint() error {
 		composed = m.composer.ComposeClient(in, &m.sidebar, m.clientVersion, m.notice != "")
 	}
 	m.koiInput, m.koiScene = in, composed.Frame.KoiScene
+	m.koiClock.AcceptFrame(m.koiScene)
 	m.koiRetained = composed.Frame.W != m.size.Cols || composed.Frame.H != m.size.Rows
 	m.koiVisible = !m.koiRetained && !m.blurred && composed.Frame.KoiActive
 	if !m.koiVisible {

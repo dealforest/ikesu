@@ -1,6 +1,7 @@
 package render
 
 import (
+	"maps"
 	"math"
 	"testing"
 	"time"
@@ -187,6 +188,7 @@ func TestKoiMotionMiniLifecycleAndNamespace(t *testing.T) {
 	now := time.Unix(100, 0)
 	clock.Apply(&in, nil, now, 15*time.Second)
 	frame := Compose(in).Frame
+	clock.AcceptFrame(frame.KoiScene)
 	if len(frame.KoiScene.Mini) != 1 {
 		t.Fatal("mini missing")
 	}
@@ -197,6 +199,7 @@ func TestKoiMotionMiniLifecycleAndNamespace(t *testing.T) {
 	for tick := 1; tick <= 120; tick++ {
 		clock.Apply(&in, nil, now.Add(time.Duration(tick)*KoiInterval), 15*time.Second)
 		frame = AnimateKoi(frame.KoiScene, in)
+		clock.AcceptFrame(frame.KoiScene)
 	}
 	if len(frame.KoiScene.Fish) != 1 || len(frame.KoiScene.Mini) != 1 {
 		t.Fatal("pond and band identities mixed")
@@ -206,12 +209,14 @@ func TestKoiMotionMiniLifecycleAndNamespace(t *testing.T) {
 	}
 	in.Panes[1].Status.Key = "idle"
 	frame = Compose(in).Frame
+	clock.AcceptFrame(frame.KoiScene)
 	if len(frame.KoiScene.Mini) != 1 || !clock.motion[mini.Agent.ID].Leaving {
 		t.Fatal("mini vanished on idle")
 	}
 	for tick := 121; tick <= 400; tick++ {
 		clock.Apply(&in, nil, now.Add(time.Duration(tick)*KoiInterval), 15*time.Second)
 		frame = AnimateKoi(frame.KoiScene, in)
+		clock.AcceptFrame(frame.KoiScene)
 	}
 	if len(frame.KoiScene.Mini) != 0 {
 		t.Fatal("departed mini retained")
@@ -231,8 +236,15 @@ func TestKoiMotionDropsFormerGroupLaneInMachineSidebar(t *testing.T) {
 			in.KoiMotion["old"] = koiMotion{Group: "mini:old:work", Pond: hit.Rect, Agent: KoiAgent{ID: "old"}}
 		}
 	}
-	if scene := KoiSceneFor(in, &machines); in.KoiMotion["old"].Group != "" {
-		t.Fatalf("former section lane was retained: %+v", scene.Bands)
+	before := maps.Clone(in.KoiMotion)
+	scene := KoiSceneFor(in, &machines)
+	if len(before) == 0 || !maps.Equal(before, in.KoiMotion) {
+		t.Fatalf("render changed motion: before=%v after=%v", before, in.KoiMotion)
+	}
+	for _, band := range scene.Bands {
+		if band.ID == "mini:old:work" {
+			t.Fatal("render reused a former lane")
+		}
 	}
 }
 

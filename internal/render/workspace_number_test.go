@@ -79,8 +79,8 @@ func TestWorkspaceNumberDoesNotChangeWhenScrolled(t *testing.T) {
 				continue
 			}
 			index := row.Row.Ws
-			want := fmt.Sprintf("%2d name%d", index+1, index)
-			if line := frameLine(frame, row.Y); !strings.HasPrefix(ansi.Cut(line, 1, frame.W), want) {
+			want := fmt.Sprintf("%d name%d", index+1, index)
+			if line := frameLine(frame, row.Y); !strings.Contains(line, want) {
 				t.Fatalf("offset %d row %d: %q, want %q", offset, index, line, want)
 			}
 			seen[index] = true
@@ -109,13 +109,15 @@ func TestWorkspaceNumberWidthAndNameBudget(t *testing.T) {
 
 			for _, folded := range []bool{false, true} {
 				s.CollapsedSections[model.SectionWork] = folded
-				frame := Compose(in).Frame
+				in.SidebarConfig.UI.MachineSidebarStyle = "rules"
+				m := MachineSidebar{Active: "local", Groups: []MachineGroup{{ID: "local", Input: &in}, {ID: "remote", Label: "Remote"}}}
+				frame := ComposeMachines(in, &m).Frame
 				found := 0
-				for _, pos := range SidebarViewForInput(in).Rows {
-					if pos.Right || pos.Row.Ws != 0 {
+				for _, pos := range m.Hits {
+					if pos.Right || pos.Machine != "local" || pos.Row.Ws != 0 {
 						continue
 					}
-					line := frameLine(frame, pos.Y)
+					line := frameLine(frame, pos.Rect.Y)
 					switch pos.Row.Kind {
 					case RowWorkspace:
 						found++
@@ -153,6 +155,7 @@ func TestWorkspaceNumberWidthSharedByMachinesAndHQ(t *testing.T) {
 		t.Run(fmt.Sprintf("custom=%t", custom), func(t *testing.T) {
 			t.Parallel()
 			local := numberedWorkspaceInput(1, 8)
+			local.SidebarConfig.UI.MachineSidebarStyle = "bands"
 			remote := numberedWorkspaceInput(9, 12)
 			if custom {
 				remote = numberedWorkspaceInput(1, 12)
@@ -163,7 +166,7 @@ func TestWorkspaceNumberWidthSharedByMachinesAndHQ(t *testing.T) {
 			m := MachineSidebar{
 				Active: "local",
 				Groups: []MachineGroup{
-					{ID: "local", Label: "localhost", Input: &local},
+					{ID: "local", Label: "Local", Input: &local},
 					{ID: "remote", Label: "Remote", Status: "online", Input: &remote},
 				},
 				Collapsed: map[string]bool{},

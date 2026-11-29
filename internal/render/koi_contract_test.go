@@ -302,6 +302,7 @@ func TestKoiFinalMachineOutputAndAllThemes(t *testing.T) {
 		for _, server := range []bool{false, true} {
 			for _, transparent := range []bool{false, true} {
 				in := koiFixture(t, 2)
+				in.SidebarConfig.UI.MachineSidebarStyle = "bands"
 				in.ServerUI = server
 				in.SidebarConfig.Theme.Name = theme
 				in.SidebarConfig.UI.TransparentSidebarCards = transparent
@@ -406,11 +407,12 @@ func TestKoiFinalMachineOutputAndAllThemes(t *testing.T) {
 func TestKoiAndRippleCrossRightMachineHeading(t *testing.T) {
 	t.Parallel()
 	in := koiFixture(t, 2)
+	in.SidebarConfig.UI.MachineSidebarStyle = "bands"
 	continuousWidth(in, 26)
 	in.State.Rows = 40
 	in.Koi = false
 	m := &MachineSidebar{Active: "local", Groups: []MachineGroup{
-		{ID: "local", Label: "localhost", Input: &in},
+		{ID: "local", Label: "Local", Input: &in},
 		{ID: "remote", Label: "m4█鯉", Status: "wait"},
 	}}
 	plain := ComposeMachines(in, m).Frame
@@ -509,6 +511,7 @@ func TestKoiMachineHeadersKeepWorkingSpacesVisible(t *testing.T) {
 		t.Run(strconv.Itoa(width), func(t *testing.T) {
 			t.Parallel()
 			in := koiFixture(t, 4)
+			in.SidebarConfig.UI.MachineSidebarStyle = "bands"
 			continuousWidth(in, width)
 			in.State.Apply(model.CmdNewWorkspace{NoFocus: true})
 			in.State.Apply(model.CmdNewWorkspace{NoFocus: true})
@@ -523,7 +526,7 @@ func TestKoiMachineHeadersKeepWorkingSpacesVisible(t *testing.T) {
 			}
 			m := &MachineSidebar{
 				Groups: []MachineGroup{
-					{ID: "local", Label: "localhost", Input: &in},
+					{ID: "local", Label: "Local", Input: &in},
 					{ID: "expanded", Label: "mini", Status: "online", Input: &in},
 					{ID: "collapsed", Label: "m4", Status: "online", Input: &in},
 				},
@@ -598,6 +601,7 @@ func TestKoiMachineHeadersKeepWorkingSpacesVisible(t *testing.T) {
 func TestKoiMachineHeaderLaneStartsAfterText(t *testing.T) {
 	t.Parallel()
 	in := koiFixture(t, 1)
+	in.SidebarConfig.UI.MachineSidebarStyle = "bands"
 	in.Panes[1].Status.Key = "working"
 	for _, tc := range []struct {
 		width         int
@@ -614,7 +618,7 @@ func TestKoiMachineHeaderLaneStartsAfterText(t *testing.T) {
 	} {
 		continuousWidth(in, tc.width)
 		m := &MachineSidebar{Active: "local", Groups: []MachineGroup{
-			{ID: "local", Label: "localhost", Input: &in},
+			{ID: "local", Label: "Local", Input: &in},
 			{ID: "remote", Label: tc.label, Status: tc.status, Input: &in},
 		}}
 		f := ComposeMachines(in, m).Frame
@@ -651,11 +655,12 @@ func TestKoiNarrowSectionLaneFitsOneFish(t *testing.T) {
 	t.Parallel()
 	for _, width := range []int{15, 16, 18} {
 		in := koiFixture(t, 1)
+		in.SidebarConfig.UI.MachineSidebarStyle = "bands"
 		continuousWidth(in, width)
 		in.State.Workspaces[0].Section = model.SectionNone
 		in.Panes[1].Status.Key = "working"
 		m := &MachineSidebar{Active: "local", Groups: []MachineGroup{
-			{ID: "local", Label: "localhost", Input: &in},
+			{ID: "local", Label: "Local", Input: &in},
 			{ID: "remote", Label: "mini", Status: "online", Input: &in},
 		}}
 		f := ComposeMachines(in, m).Frame

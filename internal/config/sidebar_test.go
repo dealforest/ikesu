@@ -58,3 +58,24 @@ func TestG2GeneratedDefaultConfig(t *testing.T) {
 		t.Fatal(c)
 	}
 }
+
+func TestMachineSidebarStyleConfig(t *testing.T) {
+	for _, tc := range []struct {
+		body, raw, effective string
+		warns                bool
+	}{
+		{"", "", MachineSidebarRules, false},
+		{"[ui]\nmachine_sidebar_style=''", "", MachineSidebarRules, false},
+		{"[ui]\nmachine_sidebar_style='rules'", MachineSidebarRules, MachineSidebarRules, false},
+		{"[ui]\nmachine_sidebar_style='bands'", MachineSidebarBands, MachineSidebarBands, false},
+		{"[ui]\nmachine_sidebar_style='unknown'", "", MachineSidebarRules, true},
+	} {
+		c, err := Decode([]byte(tc.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.UI.MachineSidebarStyle != tc.raw || c.MachineSidebarStyle() != tc.effective || (c.Warning() != "") != tc.warns {
+			t.Fatalf("%q: raw=%q effective=%q warning=%q", tc.body, c.UI.MachineSidebarStyle, c.MachineSidebarStyle(), c.Warning())
+		}
+	}
+}

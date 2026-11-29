@@ -123,6 +123,7 @@ func TestKoiRevision2SmoothClickAndRelease(t *testing.T) {
 	clock.Apply(&in, nil, now, 15*time.Second)
 	frame := Compose(in).Frame
 	scene := frame.KoiScene
+	clock.AcceptFrame(scene)
 	x, y := scene.Pond.X+scene.Pond.W/2, scene.Pond.Y+scene.Pond.H/2
 	if clock.Click(scene, true, x, scene.Pond.Y-1, now) {
 		t.Fatal("list/header consumed")
@@ -142,6 +143,7 @@ func TestKoiRevision2SmoothClickAndRelease(t *testing.T) {
 	for tick := 1; tick <= 120; tick++ {
 		clock.Apply(&in, nil, now.Add(time.Duration(tick)*KoiInterval), 15*time.Second)
 		next := AnimateKoi(scene, in).KoiScene
+		clock.AcceptFrame(next)
 		for i, f := range next.Fish {
 			a, b := koiPixelPosition(scene.Fish[i], 8, 16), koiPixelPosition(f, 8, 16)
 			limit := 2.0

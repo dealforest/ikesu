@@ -2,6 +2,7 @@ package render
 
 import (
 	"github.com/kazuph/ikesu/internal/layout"
+	"maps"
 	"math"
 	"sort"
 	"time"
@@ -163,6 +164,8 @@ func koiMotionPose(agent KoiAgent, pond layout.Rect, in Input, w, h int) KoiFish
 // pane grid or server snapshot is composed on a decoration tick.
 func AnimateKoi(scene KoiScene, in Input) *Frame {
 	next := scene
+	in.KoiMotion = maps.Clone(in.KoiMotion)
+	next.motion = in.KoiMotion
 	populateKoiPond(&next, in)
 	populateKoiMini(&next, in)
 	f := &Frame{KoiScene: next}

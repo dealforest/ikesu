@@ -6,6 +6,7 @@ import (
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/layout"
 	"github.com/kazuph/ikesu/internal/model"
 )
@@ -74,7 +75,8 @@ func drawMachineHeader(f *Frame, in Input, hit MachineHit, labelEnd int, group M
 	bg, muted := bandBG, bandMuted
 	terminalDefault := false
 	style := uv.Style{Fg: p.Text, Bg: p.PopupBG, Attrs: uv.AttrBold}
-	if hit.Right {
+	bands := in.SidebarConfig.MachineSidebarStyle() == config.MachineSidebarBands
+	if hit.Right || !bands {
 		bg = persistentBackground(in.SidebarConfig)
 		if bg == nil {
 			bg = ThemePalette(in.SidebarConfig.ThemeName()).PopupBG
@@ -102,13 +104,13 @@ func drawMachineHeader(f *Frame, in Input, hit MachineHit, labelEnd int, group M
 	}
 	x := rect.X
 	remote := group.ID != "local"
-	aligned := rect.W >= model.SidebarMinDefault
+	aligned := bands && rect.W >= model.SidebarMinDefault
 	statusColumn, labelColumn := machineStatusColumn, 4
 	if aligned && labelEnd-rect.X >= 6+ansi.StringWidth(group.Label) {
 		statusColumn, labelColumn = 3, 6
 	}
 	// Keep the compact layout used by narrow sidebar crops.
-	if !aligned && (labelEnd-x >= 4 || !remote && labelEnd-x >= 2) {
+	if bands && !aligned && (labelEnd-x >= 4 || !remote && labelEnd-x >= 2) {
 		x++
 	}
 	x = f.Text(x, rect.Y, foldGlyph(collapsed), style, labelEnd)

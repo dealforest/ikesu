@@ -54,6 +54,7 @@ func sidebarContinuousTwoServersEveryCell(t *testing.T, right, upperHalf bool) {
 	}
 	h := newRightMachineHarness(t)
 	m := h.m
+	m.settings.config.UI.MachineSidebarStyle = "bands"
 	h.modes(0, 0, 240, 60)
 	type row struct {
 		Machine       string
@@ -125,7 +126,7 @@ func sidebarContinuousTwoServersEveryCell(t *testing.T, right, upperHalf bool) {
 		if !reflect.DeepEqual(got, expected) {
 			t.Fatalf("side=%s width=%d changes endpoint/row/order/Y\ngot=%+v\nwant=%+v", side, width, got, expected)
 		}
-		in := *m.endpoints[m.active].snapshot
+		in := m.koiInput
 		f := render.ComposeClient(in, &m.sidebar, "test", false).Frame
 		for _, hit := range m.sidebar.Hits {
 			if hit.Right != right || hit.New || hit.Header || hit.Rule { // a rule has no row to compare

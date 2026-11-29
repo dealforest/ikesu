@@ -47,6 +47,9 @@ printf '%s\n' '{"id":"sidebar-move","result":{}}'
 	}
 	defer out.Close()
 	m := cycleFixture(t)
+	var cfg config.Config
+	cfg.UI.MachineSidebarStyle = "bands"
+	m.settings = &localSettings{config: &cfg}
 	m.session, m.out = "display-order", out
 	m.events = make(chan endpointEvent, 4)
 	m.size = tui.Winsize{Cols: 160, Rows: 70}
@@ -55,7 +58,7 @@ printf '%s\n' '{"id":"sidebar-move","result":{}}'
 	mini.snapshot.State.Workspaces[0].Section = model.SectionFavorite
 	mini.snapshot.State.Apply(model.CmdNewWorkspace{NoFocus: true})
 	mini.snapshot.State.Active = 1
-	local.profile.Label = "localhost"
+	local.profile.Label = "Local"
 	local.snapshot.State.Cols, local.snapshot.State.Rows = m.size.Cols, m.size.Rows
 	mini.snapshot.State.Cols, mini.snapshot.State.Rows = m.size.Cols, m.size.Rows
 	local.snapshot.State.SidebarSize, mini.snapshot.State.SidebarSize = 30, 30

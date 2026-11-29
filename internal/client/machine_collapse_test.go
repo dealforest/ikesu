@@ -73,6 +73,7 @@ func clickCell(t *testing.T, h *rightMachineHarness, x, y int) {
 func TestMachineHeaderClickCollapsesAndExpandsRealRemoteSpaces(t *testing.T) {
 	h := newRightMachineHarness(t)
 	m := h.m
+	m.settings.config.UI.MachineSidebarStyle = "bands"
 	h.modes(0, 0, 160, 35)
 	before := readCollapseView(t, h)
 	if before.glyph != "▾" || !before.newHit || len(before.remoteRows) == 0 {
@@ -246,11 +247,12 @@ func TestMachineHeaderInOneColumnSidebarShowsToggle(t *testing.T) {
 func TestRightMachineHeaderClickFoldsAgentRows(t *testing.T) {
 	h := newRightMachineHarness(t)
 	m := h.m
+	m.settings.config.UI.MachineSidebarStyle = "bands"
 	h.modes(0, 0, 160, 35)
 	var gaps []layout.Rect
 	read := func() (header render.MachineHit, rows map[string]int, frame *render.Frame) {
 		gaps = gaps[:0]
-		frame = render.ComposeClient(*m.endpoints[m.active].snapshot, &m.sidebar, "test", false).Frame
+		frame = render.ComposeClient(m.koiInput, &m.sidebar, "test", false).Frame
 		rows = map[string]int{}
 		for _, hit := range m.sidebar.Hits {
 			if !hit.Right {

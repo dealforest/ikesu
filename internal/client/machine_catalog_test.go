@@ -38,9 +38,13 @@ func TestMachineConnectionButtonsStartAndStopAttempt(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &machineClient{session: "catalog-test", active: "local", out: out, ctx: ctx, events: make(chan endpointEvent, 1),
 		settings: &localSettings{}, size: tui.Winsize{Cols: 120, Rows: 45}, endpoints: map[string]*managedEndpoint{
-			"local": {profile: machine.Profile{ID: "local", Label: "localhost", Enabled: true}, snapshot: &render.Input{State: model.New(t.TempDir(), 120, 45)}},
+			"local": {profile: machine.Profile{ID: "local", Label: "Local", Enabled: true}, snapshot: &render.Input{State: model.New(t.TempDir(), 120, 45)}},
 		}}
 	koi := true
+	var cfg config.Config
+	cfg.UI.MachineSidebarStyle = "bands"
+	cfg.UI.Koi = &koi
+	m.settings.config = &cfg
 	m.endpoints["local"].snapshot.SidebarConfig.UI.Koi = &koi
 	defer func() { cancel(); m.workers.Wait() }()
 	m.forms = tui.NewMachineForms(ctx, m.catalogPath(), nil)

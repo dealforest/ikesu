@@ -29,6 +29,7 @@ type machineRightRow struct {
 	header    bool
 	fold      bool // the ▾/▸ heading, not an approval line under it
 	separator bool
+	rule      bool
 	text      string
 }
 
@@ -36,13 +37,20 @@ func (m *MachineSidebar) rightRows(active Input) []machineRightRow {
 	var rows []machineRightRow
 	limit := max(model.SidebarMinDefault, active.State.RightSidebarArea().W) - 1
 
+	bands := active.SidebarConfig.MachineSidebarStyle() == config.MachineSidebarBands
 	for gi, group := range m.Groups {
-		if gi > 0 {
+		if bands && gi > 0 {
 			for range machineGapRows {
 				rows = append(rows, machineRightRow{group: gi, separator: true, row: SidebarRow{Kind: RowBlank}})
 			}
 		}
+		if !bands && (len(rows) == 0 || !rows[len(rows)-1].rule) {
+			rows = append(rows, machineRightRow{group: gi, rule: true})
+		}
 		rows = append(rows, machineRightRow{group: gi, header: true, fold: true})
+		if !bands {
+			rows = append(rows, machineRightRow{group: gi, rule: true})
+		}
 		if group.Reason != "" && (group.Status == "awaiting approval" || group.Status == "承認待ち。クリックで承認ページを開く") {
 			for _, text := range []string{group.Status, group.Reason} {
 				line, width := "", 0
@@ -82,8 +90,16 @@ func (m *MachineSidebar) drawRight(f *Frame, active Input) {
 	if active.State.RightSidebarArea().W == 0 {
 		return
 	}
-	// The fixed row stays above the scrolling list and can hold a wrapped Sort button.
+	bands := active.SidebarConfig.MachineSidebarStyle() == config.MachineSidebarBands
+	if !bands {
+		area.Y--
+		area.H++
+	}
 	fixed := layout.Rect{X: area.X, Y: area.Y - 1, W: area.W, H: 1}
+	sortRow := area.Y
+	if bands {
+		sortRow = fixed.Y
+	}
 	// A narrow sidebar shows a copy of the default-width one, so the header
 	// that is seen is the default-width header.
 	shown := active.State
@@ -94,14 +110,18 @@ func (m *MachineSidebar) drawRight(f *Frame, active Input) {
 	rows := m.rightRows(active)
 	m.RightMaxScroll = max(0, len(rows)-area.H)
 	m.RightScroll = max(0, min(m.RightScroll, m.RightMaxScroll))
-	f.Fill(fixed.X, fixed.Y, fixed.W, 1, " ", uv.Style{Fg: f.Palette.Text, Bg: f.Palette.PopupBG})
-	if seen := RightSidebarHeaderFor(shown, shown.RightSidebarArea().Y).Sort; !active.JobsPanel && seen.Y == fixed.Y && seen.W > 0 {
-		fixed.W = max(0, sort.X-fixed.X)
-		f.Text(sort.X, sort.Y, SidebarAgentSortLabel(active.State), uv.Style{Fg: f.Palette.Dim, Attrs: uv.AttrBold}, sort.X+sort.W)
+	if seen := RightSidebarHeaderFor(shown, shown.RightSidebarArea().Y).Sort; active.JobsPanel || seen.Y != sortRow || seen.W == 0 {
+		sort = layout.Rect{}
 	}
-	m.Hits = append(m.Hits, MachineHit{Right: true, Rule: true, Row: SidebarRow{Kind: RowBlank}, Rect: fixed})
+	if bands {
+		f.Fill(fixed.X, fixed.Y, fixed.W, 1, " ", uv.Style{Fg: f.Palette.Text, Bg: f.Palette.PopupBG})
+		if sort.W > 0 {
+			fixed.W = max(0, sort.X-fixed.X)
+		}
+		m.Hits = append(m.Hits, MachineHit{Right: true, Rule: true, Row: SidebarRow{Kind: RowBlank}, Rect: fixed})
+	}
 	f.Fill(area.X, area.Y, area.W, area.H, " ", uv.Style{Fg: f.Palette.Text, Bg: f.Palette.PopupBG})
-	aligned := area.W >= model.SidebarMinDefault
+	aligned := bands && area.W >= model.SidebarMinDefault
 	x, width := area.X, area.W
 	if aligned {
 		x, width = x+machineGuideWidth, width-machineGuideWidth
@@ -110,8 +130,15 @@ func (m *MachineSidebar) drawRight(f *Frame, active Input) {
 		entry := rows[n+m.RightScroll]
 		group := m.Groups[entry.group]
 		y := area.Y + n
-		hit := MachineHit{Machine: group.ID, Row: entry.row, Header: entry.header, Fold: entry.fold, Rule: entry.separator, Right: true, Rect: layout.Rect{X: area.X, Y: y, W: area.W, H: 1}}
+		hit := MachineHit{Machine: group.ID, Row: entry.row, Header: entry.header, Fold: entry.fold, Rule: entry.separator || entry.rule, Right: true, Rect: layout.Rect{X: area.X, Y: y, W: area.W, H: 1}}
+		if !bands && sort.W > 0 && y == sort.Y {
+			hit.Rect.W = max(0, sort.X-area.X)
+		}
 		m.Hits = append(m.Hits, hit)
+		if entry.rule {
+			f.Fill(area.X, y, area.W, 1, "─", uv.Style{Fg: f.Palette.Dim, Bg: f.Palette.PopupBG})
+			continue
+		}
 		if entry.separator {
 			continue
 		}
@@ -124,11 +151,18 @@ func (m *MachineSidebar) drawRight(f *Frame, active Input) {
 			continue
 		}
 		in := *group.Input
+		in.groupedSidebars, in.bandedSidebars = true, bands
 
 		drawSidebarRowContent(f, in.State, in, entry.row, x, y, width, aligned, sidebarSpaceNumber{})
 		machineRowBackground(f, x, y, width)
 		if in.SidebarConfig.UI.TransparentSidebarCards {
 			clearSidebarCardBackground(f, in.State, entry.row, x, y, width)
 		}
+	}
+	if sort.W > 0 {
+		if !bands {
+			f.Fill(sort.X-1, sort.Y, sort.W+1, 1, " ", uv.Style{Fg: f.Palette.Text, Bg: f.Palette.PopupBG})
+		}
+		f.Text(sort.X, sort.Y, SidebarAgentSortLabel(active.State), uv.Style{Fg: f.Palette.Dim, Attrs: uv.AttrBold}, sort.X+sort.W)
 	}
 }

@@ -1,6 +1,7 @@
 package client
 
 import (
+	"github.com/kazuph/ikesu/internal/config"
 	"os"
 	"testing"
 
@@ -96,6 +97,9 @@ func TestMachineSidebarWheelIgnoresHorizontalAndClamps(t *testing.T) {
 func TestMachineSidebarWorkspaceKeysCrossSectionBoundary(t *testing.T) {
 	t.Parallel()
 	m := cycleFixture(t)
+	cfg := m.endpoints["local"].snapshot.SidebarConfig
+	cfg.UI.MachineSidebarStyle = "bands"
+	m.settings = &localSettings{config: &cfg}
 	out, err := os.CreateTemp(t.TempDir(), "viewer")
 	if err != nil {
 		t.Fatal(err)
@@ -176,6 +180,10 @@ func TestMachineSidebarSectionToggleAndNewWhenScrolled(t *testing.T) {
 			"remote": {profile: machine.Profile{ID: "remote", Enabled: true}, snapshot: snapshot},
 		},
 	}
+	var cfg config.Config
+	cfg.UI.MachineSidebarStyle = "bands"
+	cfg.UI.Koi = &koi
+	m.settings.config = &cfg
 	// Scroll to the bottom so `▸ spaces [new]` is visible in client Hits while outside server viewport (SidebarScroll=0).
 	if err := m.paint(); err != nil {
 		t.Fatal(err)

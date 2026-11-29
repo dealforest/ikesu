@@ -76,6 +76,7 @@ func applyPersistentBackground(f *Frame, in Input, tabs []layout.Rect) {
 			}
 		}
 	}
+	left, right := s.SidebarArea(), s.RightSidebarArea()
 	_, customSurface := in.SidebarConfig.Theme.Custom["surface0"]
 	for y := 0; y < f.H; y++ {
 		for x := 0; x < f.W; x++ {
@@ -138,6 +139,10 @@ func applyPersistentBackground(f *Frame, in Input, tabs []layout.Rect) {
 				continue
 			}
 			cell.Style.Bg = bg
+			// Bands draw their own selection fills and explicit underlines.
+			if in.bandedSidebars && (left.Contains(x, y) || right.Contains(x, y)) {
+				continue
+			}
 			if !(s.Mobile() && in.MobileSwitcher) && isHighlighted && cell.Content != " " && cell.Content != "" {
 				cell.Style.Underline = uv.UnderlineSingle
 			}

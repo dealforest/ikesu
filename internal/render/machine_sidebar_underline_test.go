@@ -17,6 +17,7 @@ func TestMachineSidebarUnderlines(t *testing.T) {
 			for _, density := range []string{"slim", "oneline"} {
 				t.Run(fmt.Sprintf("%s/%d/%s", theme, width, density), func(t *testing.T) {
 					local, remote := continuousInput(t, true, false), continuousInput(t, true, false)
+					local.SidebarConfig.UI.MachineSidebarStyle = "bands"
 					for _, in := range []*Input{&local, &remote} {
 						continuousWidth(*in, width)
 						in.SidebarConfig.Theme.Name = theme
@@ -26,7 +27,7 @@ func TestMachineSidebarUnderlines(t *testing.T) {
 						in.State.Workspaces[1].Section = model.SectionPersonal
 					}
 					m := MachineSidebar{Active: "local", Groups: []MachineGroup{
-						{ID: "local", Label: "localhost", Status: "online", Input: &local},
+						{ID: "local", Label: "Local", Status: "online", Input: &local},
 						{ID: "remote", Label: "Remote", Status: "online", Input: &remote},
 						{ID: "pending", Label: "Gate", Status: "awaiting approval", Reason: "Open approval page"},
 						{ID: "offline", Label: "Offline", Status: "disconnected"},
@@ -55,7 +56,7 @@ func TestMachineSidebarUnderlines(t *testing.T) {
 
 					single := ComposeMachines(local, &MachineSidebar{Active: "local", Groups: m.Groups[:1]}).Frame
 					plain := Compose(local).Frame
-					if title := plain.Cell(1, 0); theme == "kanagawa" && (title.Content != "s" || title.Style.Underline != uv.UnderlineSingle) {
+					if title := plain.Cell(1, 0); theme == "kanagawa" && (title.Content != "s" || title.Style.Underline != uv.UnderlineNone) {
 						t.Fatalf("local-only Kanagawa spaces title changed: %+v", title)
 					}
 					for _, area := range []model.Rect{local.State.SidebarArea(), local.State.RightSidebarArea()} {

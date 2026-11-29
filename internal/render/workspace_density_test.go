@@ -94,7 +94,7 @@ func TestHQCardHasTheSameLinesAsItsSection(t *testing.T) {
 		local := Input{ServerUI: true, State: testState(160, 45)}
 		remote := Input{ServerUI: true, State: testState(160, 45), Git: map[int]GitStatus{0: {Branch: "hqbranch"}}}
 		remote.State.WorkspaceDensity = density
-		m := MachineSidebar{Active: "local", Groups: []MachineGroup{{ID: "local", Label: "localhost", Input: &local}, {ID: "remote", Label: "Remote", Input: &remote}}, Oyagoi: &Oyagoi{Machine: "remote", Workspace: remote.State.Workspaces[0].ID, HideOriginal: true}}
+		m := MachineSidebar{Active: "local", Groups: []MachineGroup{{ID: "local", Label: "Local", Input: &local}, {ID: "remote", Label: "Remote", Input: &remote}}, Oyagoi: &Oyagoi{Machine: "remote", Workspace: remote.State.Workspaces[0].ID, HideOriginal: true}}
 		text := screenText(t, ComposeMachines(local, &m), 160, 45)
 		var kinds []SidebarRowKind
 		for _, h := range m.Hits {

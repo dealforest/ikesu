@@ -1,0 +1,101 @@
+package render
+
+import (
+	"fmt"
+	"reflect"
+	"testing"
+
+	"github.com/kazuph/ikesu/internal/layout"
+)
+
+func TestMachineSidebarModesAtWidths(t *testing.T) {
+	for _, width := range []int{18, 26, 40} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			in := continuousInput(t, true, false)
+			continuousWidth(in, width)
+			m := MachineSidebar{Active: "local", Groups: []MachineGroup{
+				{ID: "local", Label: "Local", Input: &in},
+				{ID: "remote", Label: "Remote", Status: "online", Input: &in},
+				{ID: "offline", Label: "Offline", Status: "disconnected"},
+			}, Collapsed: map[string]bool{"remote": true}, RightCollapsed: map[string]bool{"remote": true}}
+			unset := ComposeMachines(in, &m).Frame
+			unsetHits := append([]MachineHit(nil), m.Hits...)
+			for _, style := range []string{"rules", "bands"} {
+				in.SidebarConfig.UI.MachineSidebarStyle = style
+				f := ComposeMachines(in, &m).Frame
+				if style == "rules" && (!reflect.DeepEqual(unsetHits, m.Hits) || !reflect.DeepEqual(unset.Cells, f.Cells)) {
+					t.Fatal("explicit rules differs from unset")
+				}
+				if style == "rules" {
+					left, right := in.State.SidebarArea(), in.State.RightSidebarArea()
+					y := left.Y + 1
+					if f.Cell(left.X, y).Content != "─" || f.Cell(right.X+1, y).Content != "─" {
+						t.Fatalf("first rules not aligned at row %d", y)
+					}
+				}
+				headings := [2]int{}
+				for _, hit := range m.Hits {
+					if !hit.Header || hit.Machine != "remote" {
+						continue
+					}
+					side := 0
+					if hit.Right {
+						side = 1
+					}
+					headings[side]++
+					x, y := hit.Rect.X, hit.Rect.Y
+					if style == "rules" {
+						for _, offset := range []int{-1, 1} {
+							if f.Cell(x, y+offset).Content != "─" {
+								t.Fatalf("%s right=%t missing rule at %d", style, hit.Right, y+offset)
+							}
+						}
+						for _, next := range m.Hits {
+							if next.Header && next.Machine == "offline" && next.Right == hit.Right && next.Rect.Y != y+2 {
+								t.Fatalf("collapsed boundary not shared: remote=%d offline=%d", y, next.Rect.Y)
+							}
+						}
+					} else {
+						if f.Cell(x, y+1).Content != " " {
+							t.Fatal("band separator is not blank")
+						}
+						if !hit.Right {
+							bg := f.Cell(x, y).Style.Bg
+							if bg == nil || bg == f.Cell(x, y+1).Style.Bg {
+								t.Fatal("band fill indistinguishable from gap")
+							}
+							for col := x; col < x+hit.Rect.W; col++ {
+								if f.Cell(col, y).Style.Bg != bg {
+									t.Fatalf("band fill stops at %d", col)
+								}
+							}
+						}
+					}
+				}
+				if headings != [2]int{1, 1} {
+					t.Fatalf("remote headings=%v", headings)
+				}
+			}
+		})
+	}
+}
+
+func TestKoiRippleGraphicStaysInsidePond(t *testing.T) {
+	for _, grouped := range []bool{false, true} {
+		pond := layout.Rect{X: 10, Y: 8, W: 9, H: 7}
+		scene := KoiScene{Pond: pond, grouped: grouped, Ripple: &KoiRipple{X: 10, Y: 8, Time: 0.45}}
+		frame := NewFrame(30, 20)
+		drawKoiRippleGraphics(frame, scene, Input{KoiCellW: 9, KoiCellH: 17})
+		if len(frame.Graphics) != 1 {
+			t.Fatal("missing ripple")
+		}
+		p := frame.Graphics[0].Placement
+		z := 400
+		if grouped {
+			z = -1
+		}
+		if p.X < pond.X || p.Y < pond.Y || p.X+p.Cols > pond.X+pond.W || p.Y+p.Rows > pond.Y+pond.H || p.Z != z {
+			t.Fatalf("grouped=%t pond=%+v placement=%+v", grouped, pond, p)
+		}
+	}
+}

@@ -21,6 +21,7 @@ func machineSidebarBalanceInput(t *testing.T, width int) (Input, *MachineSidebar
 [theme]
 name = "kanagawa"
 [ui]
+machine_sidebar_style = "bands"
 sidebar_width = %d
 workspace_panel_density = "slim"
 agent_panel_scope = "all"
@@ -69,7 +70,7 @@ show_agent_labels_on_pane_borders = true
 	local := makeInput([3]string{"ikesu-sidebar-layout", "dotfiles", "release-check"})
 	remote := makeInput([3]string{"api-integration", "web-dashboard", "remote-build"})
 	m := &MachineSidebar{Active: "local", Groups: []MachineGroup{
-		{ID: "local", Label: "localhost", Status: "online", Input: &local},
+		{ID: "local", Label: "Local", Status: "online", Input: &local},
 		{ID: "online", Label: "m4-local", Status: "online", Input: &remote},
 		{ID: "connecting", Label: "m4-office", Status: "connecting"},
 		{ID: "offline", Label: "m4-remote", Status: "disconnected"},
@@ -87,7 +88,7 @@ func TestMachineSidebarBalance(t *testing.T) {
 			base := ComposeMachines(in, m).Frame
 			checkMachineSidebarBalance(t, base, in, m)
 			if os.Getenv("MACHINE_SIDEBAR_DUMP") != "" {
-				t.Log("localhost, online, disconnected")
+				t.Log("Local, online, disconnected")
 				dumpMachineSidebarBalance(t, base, in, m)
 				t.Log("with connecting machine")
 			}
@@ -187,6 +188,7 @@ func TestKoiMachineHeadingSamples(t *testing.T) {
 			// Fish enter through the right edge, over the button.
 			in.KoiMotion = map[string]koiMotion{}
 			kitty := ComposeMachines(in, m).Frame
+			in.KoiMotion = kitty.KoiScene.motion
 			in.KoiTime += KoiInterval.Seconds()
 			tick := AnimateKoi(kitty.KoiScene, in)
 			sectionOverlap, connectOverlap := false, false
@@ -260,7 +262,7 @@ func checkMachineSidebarBalance(t *testing.T, f *Frame, in Input, m *MachineSide
 			}
 			labelInitial := "m"
 			if hit.Machine == "local" {
-				labelInitial = "l"
+				labelInitial = "L"
 			}
 			if got := f.Cell(r.X+labelColumn, r.Y).Content; got != labelInitial {
 				t.Fatalf("machine name starts with %q at the label column", got)

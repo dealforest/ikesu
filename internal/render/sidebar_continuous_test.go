@@ -46,6 +46,7 @@ func TestSidebarContinuousRowsAndStatusAtEveryWidth(t *testing.T) {
 			for _, custom := range []bool{false, true} {
 				for _, machine := range []bool{false, true} {
 					in := continuousInput(t, server, jobs)
+					in.SidebarConfig.UI.MachineSidebarStyle = "bands"
 					if custom {
 						in.SidebarConfig.UI.Sidebar.Spaces.Rows = [][]config.SidebarToken{{{Token: "workspace"}}}
 						in.SidebarConfig.UI.Sidebar.Agents.Rows = [][]config.SidebarToken{{{Token: "workspace"}}}
@@ -157,6 +158,7 @@ func TestMachineSidebarContinuousRowsAtEveryWidth(t *testing.T) {
 			t.Run(fmt.Sprintf("jobs=%t/folded=%t", jobs, folded), func(t *testing.T) {
 				t.Parallel()
 				local, remote := continuousInput(t, true, jobs), continuousInput(t, true, jobs)
+				local.SidebarConfig.UI.MachineSidebarStyle = "bands"
 				for _, in := range []*Input{&local, &remote} {
 					in.State.Workspaces[0].Section = model.SectionFavorite
 					in.State.Workspaces[1].Section = model.SectionWork
@@ -165,7 +167,7 @@ func TestMachineSidebarContinuousRowsAtEveryWidth(t *testing.T) {
 					remote.State.Apply(model.CmdToggleSection{Section: model.SectionFavorite})
 				}
 				m := MachineSidebar{Active: "local", Groups: []MachineGroup{
-					{ID: "local", Label: "localhost", Status: "online", Input: &local},
+					{ID: "local", Label: "Local", Status: "online", Input: &local},
 					{ID: "remote", Label: "Remote", Status: "online", Input: &remote},
 				}, Oyagoi: &Oyagoi{Machine: "local", Workspace: local.State.Workspaces[0].ID}}
 				rows := func() []row {
@@ -218,6 +220,7 @@ func TestMachineSidebarRightHitsMatchRenderedRows(t *testing.T) {
 			t.Run(fmt.Sprintf("width=%d/jobs=%t", width, jobs), func(t *testing.T) {
 				t.Parallel()
 				local, remote := continuousInput(t, true, jobs), continuousInput(t, true, jobs)
+				local.SidebarConfig.UI.MachineSidebarStyle = "bands"
 				for _, in := range []*Input{&local, &remote} {
 					in.State.RightSidebarSize = width
 				}
@@ -228,7 +231,7 @@ func TestMachineSidebarRightHitsMatchRenderedRows(t *testing.T) {
 				remote.Panes[1].DisplayAgent, remote.Panes[2].DisplayAgent = "remote-one", "remote-two"
 				remote.Jobs[0].Label, remote.Jobs[1].Label = "REMOTE1", "REMOTE2"
 				m := MachineSidebar{Active: "local", Groups: []MachineGroup{
-					{ID: "local", Label: "localhost", Status: "online", Input: &local},
+					{ID: "local", Label: "Local", Status: "online", Input: &local},
 					{ID: "remote", Label: "Remote", Status: "online", Input: &remote},
 				}}
 				frame := ComposeClient(local, &m, "test", false).Frame

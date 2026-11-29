@@ -70,7 +70,7 @@ func TestMachineACKBrokenPipeDrainsRestartAndExit(t *testing.T) {
 			defer output.Close()
 			ctx, cancel := context.WithCancel(context.Background())
 			c := config.Config{}
-			m := &machineClient{ctx: ctx, session: "shutdown", settings: &localSettings{config: &c}, active: "local", order: []string{"local"}, size: tui.Winsize{Cols: 80, Rows: 24}, out: output, events: make(chan endpointEvent), endpoints: map[string]*managedEndpoint{"local": {profile: machine.Profile{ID: "local", Label: "localhost", Enabled: true}}}}
+			m := &machineClient{ctx: ctx, session: "shutdown", settings: &localSettings{config: &c}, active: "local", order: []string{"local"}, size: tui.Winsize{Cols: 80, Rows: 24}, out: output, events: make(chan endpointEvent), endpoints: map[string]*managedEndpoint{"local": {profile: machine.Profile{ID: "local", Label: "Local", Enabled: true}}}}
 			defer func() { cancel(); m.workers.Wait() }()
 			m.start("local", client)
 			var hello msg

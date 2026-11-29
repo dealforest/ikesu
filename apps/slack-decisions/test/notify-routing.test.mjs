@@ -8,7 +8,7 @@ import { SlackClient, SlackDecisionsDaemon, notifyPlan } from "../slack-decision
 import { FakeSlack, waitUntil } from "./fakes.mjs";
 import { TestClock } from "./clock.mjs";
 
-const LOCAL = { id: "local", label: "localhost" };
+const LOCAL = { id: "local", label: "Local" };
 const MIN = 60_000;
 const CFG = { enabled: true, reach_timeout_ms: 30_000, warnings: [], channels: [
   { id: "mac-panel", send: "now", after_ms: 0, fallback_for: [] },

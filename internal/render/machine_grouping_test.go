@@ -19,6 +19,7 @@ import (
 func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 	t.Parallel()
 	local, remote := continuousInput(t, true, true), continuousInput(t, true, true)
+	local.SidebarConfig.UI.MachineSidebarStyle = "bands"
 	local.SidebarConfig.Theme.Name = "kanagawa"
 	local.State.Workspaces[0].Name, local.State.Workspaces[0].Section = "ikesu", model.SectionFavorite
 	local.State.Workspaces[1].Name, local.State.Workspaces[1].Section = "dotfiles", model.SectionWork
@@ -26,7 +27,7 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 	remote.State.Workspaces[1].Name = "web"
 	remote.State.Apply(model.CmdToggleSection{Section: model.SectionFavorite})
 	m := MachineSidebar{Active: "local", Groups: []MachineGroup{
-		{ID: "local", Label: "localhost", Status: "online", Input: &local},
+		{ID: "local", Label: "Local", Status: "online", Input: &local},
 		{ID: "online", Label: "m4-local", Status: "online", Input: &remote},
 		{ID: "connecting", Label: "m4-office", Status: "connecting"},
 		{ID: "approval", Label: "Gate", Status: "awaiting approval"},
@@ -145,7 +146,7 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 			if strings.ContainsAny(sample.String(), "─▌") {
 				t.Fatalf("unexpected divider or marker:\n%s", sample.String())
 			}
-			bands := []string{"▾     localhost", "▾  ●  m4-local", "▾  !  Gate"}
+			bands := []string{"▾     Local", "▾  ●  m4-local", "▾  !  Gate"}
 			if width == 44 {
 				bands = append(bands, "▸  ○  m4-remote", "▾  ●  m4-office")
 			} else {
@@ -164,9 +165,10 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 func TestMachineSidebarBackgroundsUseDistinctThemeColors(t *testing.T) {
 	t.Parallel()
 	in := continuousInput(t, true, false)
+	in.SidebarConfig.UI.MachineSidebarStyle = "bands"
 	continuousWidth(in, 40)
 	m := MachineSidebar{Active: "local", Groups: []MachineGroup{
-		{ID: "local", Label: "localhost", Status: "online", Input: &in},
+		{ID: "local", Label: "Local", Status: "online", Input: &in},
 		{ID: "remote", Label: "Remote", Status: "disconnected"},
 	}}
 	for _, name := range config.ThemeNames {
@@ -230,6 +232,7 @@ func TestMachineSidebarBackgroundsUseDistinctThemeColors(t *testing.T) {
 func TestMachineHeadingStatusColorsAcrossThemes(t *testing.T) {
 	t.Parallel()
 	in := continuousInput(t, true, false)
+	in.SidebarConfig.UI.MachineSidebarStyle = "bands"
 	continuousWidth(in, 64)
 	cases := []struct {
 		status, want string
@@ -258,7 +261,7 @@ func TestMachineHeadingStatusColorsAcrossThemes(t *testing.T) {
 				colors := map[bool]map[string]color.Color{false: {}, true: {}}
 				for _, tc := range cases {
 					m := MachineSidebar{Active: "local", Groups: []MachineGroup{
-						{ID: "local", Label: "localhost", Status: "online", Input: &in},
+						{ID: "local", Label: "Local", Status: "online", Input: &in},
 						{ID: "remote", Label: "Mini", Status: tc.status, Input: tc.input, AwaitingSnapshot: tc.awaiting},
 					}}
 					var hits []MachineHit
@@ -287,7 +290,7 @@ func TestMachineHeadingStatusColorsAcrossThemes(t *testing.T) {
 							}
 							want := tc.want
 							if hit.Machine == "local" {
-								want = "▾     localhost"
+								want = "▾     Local"
 							}
 							if got := strings.TrimSpace(row.String()); got != want {
 								t.Fatalf("theme=%s status=%q right=%t heading=%q, want %q", theme, tc.status, hit.Right, got, want)
@@ -378,8 +381,9 @@ func checkMachineColorSeparation(t *testing.T, theme string, a, b color.Color) {
 func TestMachineSidebarRowsStayFixedWhenWorkspacePreviewsArrive(t *testing.T) {
 	t.Parallel()
 	local, remote := continuousInput(t, true, false), continuousInput(t, true, false)
+	local.SidebarConfig.UI.MachineSidebarStyle = "bands"
 	m := MachineSidebar{Active: "local", Groups: []MachineGroup{
-		{ID: "local", Label: "localhost", Input: &local},
+		{ID: "local", Label: "Local", Input: &local},
 		{ID: "remote", Label: "Mini", Status: "online", Input: &remote},
 	}}
 	for _, width := range []int{44, 18, 2} {
@@ -418,8 +422,9 @@ func machineColorHex(c color.Color) string {
 func TestMachineSidebarKeepsLocalOnlyAndHQLayout(t *testing.T) {
 	t.Parallel()
 	in := continuousInput(t, true, false)
+	in.SidebarConfig.UI.MachineSidebarStyle = "bands"
 	continuousWidth(in, 26)
-	m := MachineSidebar{Active: "local", Groups: []MachineGroup{{ID: "local", Label: "localhost", Input: &in}}}
+	m := MachineSidebar{Active: "local", Groups: []MachineGroup{{ID: "local", Label: "Local", Input: &in}}}
 	if got, want := ComposeMachines(in, &m), Compose(in); !reflect.DeepEqual(got, want) || len(m.Hits) != 0 {
 		t.Fatal("Local-only rendering or hit targets changed")
 	}

@@ -25,6 +25,13 @@ func (a *KoiAnimation) ApplyFrame(in *Input, previous Input, machines *MachineSi
 	}
 }
 
+// AcceptFrame retains the motion calculated by the presented frame.
+func (a *KoiAnimation) AcceptFrame(scene KoiScene) {
+	if scene.motion != nil {
+		a.motion = scene.motion
+	}
+}
+
 func (a *KoiAnimation) Apply(in *Input, machines *MachineSidebar, now time.Time, expiry time.Duration) {
 	if a.epoch.IsZero() {
 		a.epoch = now

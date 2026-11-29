@@ -1,6 +1,7 @@
 package render
 
 import (
+	"maps"
 	"math"
 	"sort"
 	"strconv"
@@ -46,6 +47,7 @@ type KoiScene struct {
 	Ripple    *KoiRipple
 	Active    bool
 	grouped   bool
+	motion    map[string]koiMotion
 }
 
 func KoiAgentsFor(in Input, machines *MachineSidebar) []KoiAgent {
@@ -110,6 +112,8 @@ func KoiSceneFor(in Input, machines *MachineSidebar) KoiScene {
 	if !in.Koi || !in.SidebarConfig.KoiEnabled() || in.Menu != nil || in.Dialog != nil || in.Help != nil || in.Settings != nil || in.Navigator != nil || in.State.Mobile() {
 		return scene
 	}
+	in.KoiMotion = maps.Clone(in.KoiMotion)
+	scene.motion = in.KoiMotion
 	s := in.State
 	view := SidebarViewForInput(in)
 	last := view.Agents.Rect.Y
@@ -212,7 +216,7 @@ func KoiSceneFor(in Input, machines *MachineSidebar) KoiScene {
 		if showMini && m.Group != "" && !seen[m.Group] {
 			// A former section's coordinates can now belong to a machine band.
 			if grouped {
-				delete(in.KoiMotion, id)
+				delete(scene.motion, id)
 				continue
 			}
 			scene.Bands = append(scene.Bands, koiBand{ID: m.Group, Lane: m.Pond})

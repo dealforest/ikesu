@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/base64"
 	"fmt"
-	"maps"
 	"os"
 	"reflect"
 	"regexp"
@@ -27,15 +26,14 @@ import (
 func checkKoiAtButton(t *testing.T, m *machineClient, button layout.Rect) {
 	t.Helper()
 	in := m.koiInput
-	in.KoiMotion = maps.Clone(in.KoiMotion)
-	in.KoiTime += render.KoiInterval.Seconds()
+	m.koiClock.Apply(&in, &m.sidebar, m.sidebar.ConnectionBlinkTime.Add(render.KoiInterval), tui.FossilExpiry())
 	for _, fish := range render.AnimateKoi(m.koiScene, in).KoiScene.Mini {
 		x := button.X + button.W - 1
 		if fish.Lane.Contains(x, button.Y) && fish.X < float64(x+1) && fish.X+float64(fish.Rect.W) > float64(x) {
 			return
 		}
 	}
-	t.Fatalf("no koi crossing button: %+v", button)
+	t.Fatalf("no koi crossing button: %+v mini=%+v", button, m.koiScene.Mini)
 }
 
 func TestKoiClockStopsWhenOffEmptyHiddenOrFull(t *testing.T) {
