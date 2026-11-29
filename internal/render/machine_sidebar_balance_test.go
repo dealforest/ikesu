@@ -313,7 +313,12 @@ func checkMachineSidebarBalanceKoi(t *testing.T, plain *Frame, in Input, m *Mach
 	a := in.State.RightSidebarArea()
 	in.KoiRipple = &KoiRipple{X: float64(a.X + a.W/2), Y: 30, Start: 2.4, Time: 3}
 	octants := ComposeMachines(in, m).Frame
+	leftLanes := map[int]layout.Rect{}
 	for _, band := range octants.KoiScene.Bands {
+		if band.onMachineHeader {
+			leftLanes[band.Lane.Y] = band.Lane
+			continue
+		}
 		found := false
 		for _, hit := range m.Hits {
 			if !hit.Right && hit.Row.Kind == RowSection && band.ID == "mini:"+hit.Machine+":"+string(hit.Row.Section) {
@@ -331,8 +336,11 @@ func checkMachineSidebarBalanceKoi(t *testing.T, plain *Frame, in Input, m *Mach
 	for _, area := range []layout.Rect{in.State.SidebarArea(), a} {
 		for y := area.Y; y < area.Y+area.H; y++ {
 			for x := area.X; x < area.X+area.W; x++ {
-				c := plain.Cell(x, y)
-				if (c.Content != " " || c.Style.Bg == band) && *c != *octants.Cell(x, y) {
+				c, painted := plain.Cell(x, y), octants.Cell(x, y)
+				lane := leftLanes[y]
+				onLeftLane := x >= lane.X && x < lane.X+lane.W
+				if c.Style.Bg == band && c.Style.Bg != painted.Style.Bg ||
+					(c.Content != " " || c.Width != 1 || c.Style.Bg == band && !onLeftLane) && *c != *painted {
 					t.Fatalf("octant koi changed protected cell (%d,%d): %q", x, y, c.Content)
 				}
 			}
@@ -362,7 +370,9 @@ func checkMachineSidebarBalanceKoi(t *testing.T, plain *Frame, in Input, m *Mach
 			for row := y / ch; row < (y+h+ch-1)/ch; row++ {
 				for col := x / cw; col < (x+w+cw-1)/cw; col++ {
 					c := plain.Cell(col, row)
-					if c == nil || c.Style.Bg == band || c.Content == "│" || c.Content == workingRune(in.Spin) ||
+					lane := leftLanes[row]
+					onLeftLane := g.Pane == koiMiniPane && col >= lane.X && col < lane.X+lane.W
+					if c == nil || c.Style.Bg == band && !onLeftLane || c.Content == "│" || c.Content == workingRune(in.Spin) ||
 						g.Pane == koiMiniPane && c.Content != " " || g.Pane != koiMiniPane && row < a.Y+2 {
 						t.Fatalf("Kitty decoration overlays cell (%d,%d): %+v, placement=%+v", col, row, c, p)
 					}

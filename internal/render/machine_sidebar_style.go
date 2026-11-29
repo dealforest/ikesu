@@ -17,8 +17,8 @@ const (
 	machineLabelColumn  = machineStatusColumn + 2
 )
 
-// These fills survive the common sidebar background pass. Only the band
-// marks an area for the koi painter to avoid.
+// These fills survive the common sidebar background pass. The band also
+// marks cells reserved for machine header koi.
 type machineHeaderBackground struct{ color.Color }
 type machineSelectionBackground struct{ color.Color }
 
@@ -62,7 +62,7 @@ func machineStatusColor(fg, bg, onDark, onLight color.Color) color.Color {
 	return onLight
 }
 
-func drawMachineHeader(f *Frame, rect layout.Rect, labelEnd int, group MachineGroup, collapsed, connectionDim bool) uv.Style {
+func drawMachineHeader(f *Frame, rect layout.Rect, labelEnd int, group MachineGroup, collapsed, connectionDim bool) (uv.Style, int) {
 	p := f.Palette
 	var bg, fg, muted color.Color = ansi.IndexedColor(7), ansi.IndexedColor(0), ansi.IndexedColor(8)
 	if p.PanelBG != nil && p.Text != nil {
@@ -112,11 +112,16 @@ func drawMachineHeader(f *Frame, rect layout.Rect, labelEnd int, group MachineGr
 	if aligned {
 		labelX = rect.X + machineLabelColumn
 	}
-	x = f.Text(labelX, rect.Y, truncate(group.Label, labelEnd-labelX), style, labelEnd)
-	if remote && statusText != "" && x+1 < labelEnd {
-		f.Text(x+1, rect.Y, truncate(statusText, labelEnd-x-1), uv.Style{Fg: muted, Bg: style.Bg}, labelEnd)
+	label := truncate(group.Label, labelEnd-labelX)
+	contentEnd := x
+	x = f.Text(labelX, rect.Y, label, style, labelEnd)
+	if label != "" {
+		contentEnd = x
 	}
-	return style
+	if remote && statusText != "" && x+1 < labelEnd {
+		contentEnd = f.Text(x+1, rect.Y, truncate(statusText, labelEnd-x-1), uv.Style{Fg: muted, Bg: style.Bg}, labelEnd)
+	}
+	return style, contentEnd
 }
 
 func drawMachineSection(f *Frame, in Input, section model.Section, x, y, width int, guided bool) layout.Rect {

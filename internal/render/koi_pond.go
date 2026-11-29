@@ -164,10 +164,7 @@ func koiMotionPose(agent KoiAgent, pond layout.Rect, in Input, w, h int) KoiFish
 func AnimateKoi(scene KoiScene, in Input) *Frame {
 	next := scene
 	populateKoiPond(&next, in)
-	next.Mini = nil
-	for _, band := range scene.Bands {
-		next.Mini = append(next.Mini, koiResidentsFor(band.Agents, band.Capacity, band.Lane, in, band.ID, 6, 1)...)
-	}
+	populateKoiMini(&next, in)
 	f := &Frame{KoiScene: next}
 	for _, fish := range next.Fish {
 		f.KoiActive = f.KoiActive || fish.Swimming || fish.Agent.State == "blocked" || fish.Agent.Glow

@@ -16,19 +16,21 @@ type KoiAgent struct {
 	Glow      bool
 }
 type KoiFish struct {
-	Agent          KoiAgent
-	Rect           layout.Rect
-	Lane           layout.Rect
-	X, Y           float64
-	Direction, Wag int
-	Depth          float64
-	Swimming       bool
+	Agent           KoiAgent
+	Rect            layout.Rect
+	Lane            layout.Rect
+	X, Y            float64
+	Direction, Wag  int
+	Depth           float64
+	Swimming        bool
+	onMachineHeader bool
 }
 type koiBand struct {
-	ID       string
-	Lane     layout.Rect
-	Agents   []KoiAgent
-	Capacity int
+	ID              string
+	Lane            layout.Rect
+	Agents          []KoiAgent
+	Capacity        int
+	onMachineHeader bool
 }
 
 type KoiScene struct {
@@ -129,27 +131,13 @@ func KoiSceneFor(f *Frame, in Input, machines *MachineSidebar) KoiScene {
 	scene.Active = scene.Active || scene.Ripple != nil
 	left := s.SidebarArea()
 	if left.W > 1 && !in.Dragging && in.Copied == "" {
-		band := func(src Input, key string, row SidebarRow, rect layout.Rect) {
-			if row.Kind != RowSection {
+		addBand := func(src Input, key string, lane layout.Rect, section model.Section, header bool) {
+			if lane.W < 8 {
 				return
 			}
-			start, width := rect.X+1, rect.W-1
-			y := rect.Y
-			if grouped {
-				// The spacer above the section has room for fish while
-				// keeping the guide, text, and the [new] button clear.
-				y--
-				start, width = rect.X, rect.W
-				if !machineInsertionRowBlank(f, start, y, start+width) {
-					return
-				}
-			}
-			if width < 8 {
-				return
-			}
-			band := koiBand{ID: key, Lane: layout.Rect{X: start, Y: y, W: width, H: 1}, Capacity: width / 8}
+			band := koiBand{ID: key, Lane: lane, Capacity: lane.W / 8, onMachineHeader: header}
 			for wi, ws := range src.State.Workspaces {
-				if ws.SidebarSection() != row.Section {
+				if !header && ws.SidebarSection() != section {
 					continue
 				}
 				if src.State.WorktreeHidden(wi) {
@@ -173,20 +161,34 @@ func KoiSceneFor(f *Frame, in Input, machines *MachineSidebar) KoiScene {
 		}
 		if grouped {
 			for _, hit := range machines.Hits {
-				if hit.Right || hit.Row.Kind != RowSection {
+				if hit.Right || !(hit.Header || hit.Row.Kind == RowSection) {
 					continue
+				}
+				lane, key := hit.koiLane, "mini:"+hit.Machine+":header"
+				if hit.Header {
+					if in.Copy != nil {
+						continue
+					}
+				} else {
+					// The spacer keeps the guide, heading, and section button clear.
+					lane = hit.Rect
+					lane.Y--
+					if !machineInsertionRowBlank(f, lane.X, lane.Y, lane.X+lane.W) {
+						continue
+					}
+					key = "mini:" + hit.Machine + ":" + string(hit.Row.Section)
 				}
 				for _, g := range machines.Groups {
 					if g.ID == hit.Machine && g.Input != nil {
-						band(*g.Input, "mini:"+g.ID+":"+string(hit.Row.Section), hit.Row, hit.Rect)
+						addBand(*g.Input, key, lane, hit.Row.Section, hit.Header)
 						break
 					}
 				}
 			}
 		} else {
 			for _, p := range view.Rows {
-				if !p.Right {
-					band(in, "mini:local:"+string(p.Row.Section), p.Row, layout.Rect{X: left.X, Y: p.Y, W: left.W - 1, H: 1})
+				if !p.Right && p.Row.Kind == RowSection {
+					addBand(in, "mini:local:"+string(p.Row.Section), layout.Rect{X: left.X + 1, Y: p.Y, W: left.W - 2, H: 1}, p.Row.Section, false)
 				}
 			}
 		}
@@ -206,10 +208,19 @@ func KoiSceneFor(f *Frame, in Input, machines *MachineSidebar) KoiScene {
 			seen[m.Group] = true
 		}
 	}
-	for _, band := range scene.Bands {
-		scene.Mini = append(scene.Mini, koiResidentsFor(band.Agents, band.Capacity, band.Lane, in, band.ID, 6, 1)...)
-	}
+	populateKoiMini(&scene, in)
 	return scene
+}
+
+func populateKoiMini(scene *KoiScene, in Input) {
+	scene.Mini = nil
+	for _, band := range scene.Bands {
+		fish := koiResidentsFor(band.Agents, band.Capacity, band.Lane, in, band.ID, 6, 1)
+		for i := range fish {
+			fish[i].onMachineHeader = band.onMachineHeader
+		}
+		scene.Mini = append(scene.Mini, fish...)
+	}
 }
 
 func koiPose(agent KoiAgent, lane layout.Rect, width int, t float64) KoiFish {

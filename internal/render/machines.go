@@ -58,6 +58,8 @@ type MachineHit struct {
 	Fold bool
 	// Rule marks a right-list spacer that swallows clicks.
 	Rule bool
+	// koiLane is the space between the left header text and its button.
+	koiLane layout.Rect
 }
 
 func (h MachineHit) IsHeaderButton() bool {
@@ -315,12 +317,16 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 					labelEnd--
 				}
 			}
-			style := drawMachineHeader(f, hit.Rect, labelEnd, group, group.isCollapsed(m.Collapsed), m.connectionDim())
+			style, contentEnd := drawMachineHeader(f, hit.Rect, labelEnd, group, group.isCollapsed(m.Collapsed), m.connectionDim())
+			koiEnd := x + width
 			if buttonHit.Rect.W > 0 {
+				koiEnd = buttonHit.Rect.X - 1
 				style.Underline = uv.UnderlineSingle
 				f.Text(buttonHit.Rect.X, y, button, style, x+width)
 				m.Hits = append(m.Hits, buttonHit)
 			}
+			koiStart := contentEnd + 1
+			hit.koiLane = layout.Rect{X: koiStart, Y: y, W: max(0, koiEnd-koiStart), H: 1}
 		} else if entry.row.Kind == RowRule {
 			drawSidebarRow(f, active.State, active, entry.row, x, y, width, false)
 			machineRowBackground(f, x, y, width)

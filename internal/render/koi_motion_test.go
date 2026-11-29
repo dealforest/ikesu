@@ -218,7 +218,7 @@ func TestKoiMotionMiniLifecycleAndNamespace(t *testing.T) {
 	}
 }
 
-func TestKoiMotionStaysClearOfMachineHeadersAndGuides(t *testing.T) {
+func TestKoiMotionSectionFishStayClearOfMachineHeadersAndGuides(t *testing.T) {
 	in := koiFixture(t, 1)
 	in.State.Workspaces[0].Section = model.SectionWork
 	in.Panes[1].Status.Key = "working"
@@ -227,6 +227,9 @@ func TestKoiMotionStaysClearOfMachineHeadersAndGuides(t *testing.T) {
 	frame := ComposeMachines(in, &machines).Frame
 	sectionFish := 0
 	for _, fish := range frame.KoiScene.Mini {
+		if fish.onMachineHeader {
+			continue
+		}
 		found := false
 		for _, hit := range machines.Hits {
 			if hit.Right || hit.IsHeaderButton() || (hit.Rect.Y != fish.Rect.Y && hit.Rect.Y != fish.Rect.Y+1) {
