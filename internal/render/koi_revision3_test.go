@@ -125,6 +125,7 @@ func TestKoiRev3RippleAndGatherRespondFaster(t *testing.T) {
 	var clock KoiAnimation
 	clock.Apply(&in, nil, now, 15*time.Second)
 	scene := Compose(in).Frame.KoiScene
+	clock.AcceptFrame(scene)
 	if !clock.Click(scene, true, scene.Pond.X+scene.Pond.W/2, scene.Pond.Y+scene.Pond.H/2, now) {
 		t.Fatal("click rejected")
 	}
@@ -150,6 +151,7 @@ func TestKoiRev3GatherAccelerationIsBoundedAndStopsSmoothly(t *testing.T) {
 	var clock KoiAnimation
 	clock.Apply(&in, nil, now, 15*time.Second)
 	scene := Compose(in).Frame.KoiScene
+	clock.AcceptFrame(scene)
 	x, y := scene.Pond.X+scene.Pond.W/2, scene.Pond.Y+scene.Pond.H/2
 	distance := func(f KoiFish) float64 { return math.Hypot((f.X+5-float64(x)-.5)*8, (f.Y+2.5-float64(y)-.5)*16) / 2 }
 	initial := map[string]float64{}
@@ -166,6 +168,7 @@ func TestKoiRev3GatherAccelerationIsBoundedAndStopsSmoothly(t *testing.T) {
 	for tick := 1; tick <= int(KoiAttractionLifetime/KoiInterval.Seconds()); tick++ {
 		clock.Apply(&in, nil, now.Add(time.Duration(tick)*KoiInterval), 15*time.Second)
 		next := AnimateKoi(scene, in).KoiScene
+		clock.AcceptFrame(next)
 		for _, f := range next.Fish {
 			m, old := clock.motion[f.Agent.ID], previous[f.Agent.ID]
 			if m.Speed > 1/KoiFreeDotInterval.Seconds()*KoiAttractionSpeedLimit+1e-9 {

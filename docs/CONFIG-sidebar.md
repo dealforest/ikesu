@@ -16,6 +16,15 @@ agent_panel_scope = "all"
 
 `workspace_panel_density` は `full` / `slim` / `oneline`、`agent_panel_scope` は `all` / `sort`。ヘッダーのトグルで設定へ保存し、full → slim → oneline の順に切り替わります。各スペースは、full では3行（名前／タブの札とgit情報／先頭タブの先頭ペインの中身1行）、slim では2行（名前／タブの札とgit情報）、oneline では名前の1行だけです。2行目は、そのスペースの実際のタブ名を状態の印と一緒に文字だけで並べ、その後ろにgit情報を出します（背景は塗りません）。中身の1行は、エージェントの入力欄（❯ や › で始まる行）のすぐ上の文、入力欄が無ければ一番下の空でない行です。slimのクリック対象は名前行のみです。worktreeの子は1行です。HQ に置いたスペースも、元の区分と同じ行数で出ます。sortはBlocked、未確認Idle、Working、確認済みIdle、Unknownの順で、同順位の順序を保持します。旧 `current` 値はallとして扱います。
 
+複数マシンのサイドバーの見た目は `[ui] machine_sidebar_style` で選びます。
+`"rules"` は見出しを横線で囲み、`"bands"` は帯と字下げでマシンやグループを区別します。
+キーを省くか空文字列にすると未選択になり、表示には `rules` を使います。
+PC で未選択のまま複数マシン表示を起動すると、初回案内の後に選択画面が開きます。
+
+メインメニューの `sidebar style…` では、上下キーやマウスでプレビューし、Enter または `apply` で保存します。
+Android の bridge 画面では選択画面は開かず、PC の設定に従います。PC が未選択の場合は `rules` を使います。
+Esc で取り消すと最新の保存値に戻ります。ファイルを手で編集した場合は `reload config` で反映します。
+
 workspaceのsectionは `favorite` / `work` / `personal` / `none`。表示順はfavorites、work、personal、spacesです。空sectionは表示せず、折りたたんだsectionのworkspaceとagentを隠します。次／前workspace移動は表示順、番号選択は元の配列順です。
 
 `ikesu --default-config` は上記の既定設定例を標準出力へ出します。

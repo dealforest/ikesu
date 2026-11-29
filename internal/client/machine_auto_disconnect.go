@@ -23,7 +23,7 @@ func (e *managedEndpoint) autoDisconnectDeadline(after time.Duration) time.Time 
 func (m *machineClient) autoDisconnect(id string, after time.Duration) {
 	e := m.endpoints[id]
 	reason := fmt.Sprintf("automatically disconnected after %s: %s", after, cmp.Or(e.reason, "no connection established"))
-	m.stopEndpoint(id, "disconnected", reason)
+	m.stopEndpoint(id, reason, true)
 	e.autoDisconnected = true
 	m.syncCatalogOyagoi()
 	m.showMachineFailure(e, "")

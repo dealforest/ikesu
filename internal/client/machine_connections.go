@@ -16,6 +16,7 @@ import (
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/endpoint"
 	"github.com/kazuph/ikesu/internal/render"
+	"github.com/kazuph/ikesu/internal/tui"
 )
 
 func (m *machineClient) post(ctx context.Context, event endpointEvent) bool {
@@ -388,6 +389,8 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 			break
 		}
 		e.snapshot = message.snapshot
+		e.snapshotFromPreviousEndpoint = false
+		e.disconnectedKoiSpaces = nil
 		e.snapshotAttempt = e.attempt
 		if err := m.validateOyagoiSnapshot(event.id); err != nil {
 			m.notify(err.Error())
@@ -503,10 +506,10 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 		if event.id != m.active {
 			break
 		}
-		if message.MachineAction == "idle_panes" {
-			m.openIdlePanes()
-		} else if message.MachineAction == endpoint.PruneWorkspaces {
-			m.openPruneWorkspaces()
+		if message.MachineAction == "idle_panes" || message.MachineAction == endpoint.PruneWorkspaces || message.MachineAction == tui.SidebarStyleAction {
+			if err := m.machineFormRequest(message.MachineAction); err != nil {
+				m.notify(err.Error())
+			}
 		} else if message.MachineAction == "oyagoi:toggle" {
 			if err := m.oyagoiStore.toggleCollapsed(); err != nil {
 				m.notify(err.Error())

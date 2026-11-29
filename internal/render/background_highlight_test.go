@@ -11,7 +11,7 @@ import (
 
 func TestSidebarUnderlinesOnlyHighlightInSharedBackgroundTheme(t *testing.T) {
 	for _, theme := range []string{"tokyo-night", "catppuccin"} {
-		for _, mode := range []string{"single", "machines"} {
+		for _, mode := range []string{"single", "machines", "machines-rules"} {
 			t.Run(theme+"/"+mode, func(t *testing.T) {
 				s := model.New(t.TempDir(), 120, 32)
 				s.SidebarVisible = true
@@ -20,6 +20,9 @@ func TestSidebarUnderlinesOnlyHighlightInSharedBackgroundTheme(t *testing.T) {
 				s.ActiveWorkspace().CustomName = true
 				cfg := config.Config{}
 				cfg.Theme.Name = theme
+				if mode == "machines-rules" {
+					cfg.UI.MachineSidebarStyle = config.MachineSidebarRules
+				}
 				in := Input{State: s, SidebarConfig: cfg}
 
 				var f *Frame

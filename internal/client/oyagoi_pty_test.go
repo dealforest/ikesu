@@ -86,6 +86,7 @@ func TestOyagoiPendingInputNeverReachesReusedWorkspaceActualPTYReview(t *testing
 func TestOyagoiOfflineUnsetKeepsNewerSelectionActualPTYReview(t *testing.T) {
 	h := newRightMachineHarness(t)
 	m := h.m
+	m.settings.config.UI.MachineSidebarStyle = "rules"
 	m.forms = tui.NewMachineForms(m.ctx, m.catalogPath(), func(fn func()) { fn() })
 	defer m.forms.Close()
 	m.oyagoiStore.path = filepath.Join(t.TempDir(), "oyagoi.json")

@@ -1,8 +1,11 @@
 package render
 
 import (
-	"github.com/kazuph/ikesu/internal/layout"
+	"maps"
+	"strings"
 	"time"
+
+	"github.com/kazuph/ikesu/internal/layout"
 )
 
 // KoiAnimation belongs to a presenter, never to the shared server snapshot.
@@ -23,6 +26,25 @@ func (a *KoiAnimation) ApplyFrame(in *Input, previous Input, machines *MachineSi
 			in.KoiRipple.Time = in.KoiTime
 		}
 	}
+}
+
+// AcceptFrame retains the motion calculated by the presented frame.
+func (a *KoiAnimation) AcceptFrame(scene KoiScene) {
+	if scene.motion != nil {
+		a.motion = scene.motion
+	}
+}
+
+// ForgetMachine removes residents from a replaced connection target.
+func (a *KoiAnimation) ForgetMachine(machine string) {
+	prefix := machine + ":"
+	miniPrefix := "mini:" + prefix
+	maps.DeleteFunc(a.motion, func(id string, _ koiMotion) bool {
+		return strings.HasPrefix(id, prefix) || strings.HasPrefix(id, miniPrefix)
+	})
+	maps.DeleteFunc(a.done, func(id string, _ time.Time) bool {
+		return strings.HasPrefix(id, prefix)
+	})
 }
 
 func (a *KoiAnimation) Apply(in *Input, machines *MachineSidebar, now time.Time, expiry time.Duration) {

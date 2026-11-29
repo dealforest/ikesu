@@ -3,13 +3,14 @@ package client
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/kazuph/ikesu/internal/teststate"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
 
+	"github.com/kazuph/ikesu/internal/model"
 	"github.com/kazuph/ikesu/internal/render"
+	"github.com/kazuph/ikesu/internal/teststate"
 )
 
 // Walks the left sidebar's upper widths using two real servers and PTYs.
@@ -53,6 +54,7 @@ func sidebarContinuousTwoServersEveryCell(t *testing.T, right, upperHalf bool) {
 	}
 	h := newRightMachineHarness(t)
 	m := h.m
+	m.settings.config.UI.MachineSidebarStyle = "bands"
 	h.modes(0, 0, 240, 60)
 	type row struct {
 		Machine       string
@@ -124,7 +126,7 @@ func sidebarContinuousTwoServersEveryCell(t *testing.T, right, upperHalf bool) {
 		if !reflect.DeepEqual(got, expected) {
 			t.Fatalf("side=%s width=%d changes endpoint/row/order/Y\ngot=%+v\nwant=%+v", side, width, got, expected)
 		}
-		in := *m.endpoints[m.active].snapshot
+		in := m.koiInput
 		f := render.ComposeClient(in, &m.sidebar, "test", false).Frame
 		for _, hit := range m.sidebar.Hits {
 			if hit.Right != right || hit.New || hit.Header || hit.Rule { // a rule has no row to compare
@@ -142,9 +144,16 @@ func sidebarContinuousTwoServersEveryCell(t *testing.T, right, upperHalf bool) {
 			case render.RowJob:
 				glyph = "●"
 			}
-			x := min(1, width-2)
+			x := hit.Rect.X + min(1, width-2)
 			if right {
-				x = in.State.RightSidebarArea().X + min(2, width-1)
+				// The right divider precedes the content columns. Grouped
+				// rows use column 3 from width 19 and retain the compact
+				// layout at smaller widths (column 2, clipped to fit).
+				column := 2
+				if width > model.SidebarMinDefault {
+					column = 3
+				}
+				x = in.State.RightSidebarArea().X + min(column, width-1)
 			}
 			if glyph != "" && f.Cell(x, hit.Rect.Y).Content != glyph {
 				t.Fatalf("side=%s width=%d machine=%s row=%+v Y=%d status=%q want=%q", side, width, hit.Machine, hit.Row, hit.Rect.Y, f.Cell(x, hit.Rect.Y).Content, glyph)

@@ -16,6 +16,7 @@ import (
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/machine"
+	"github.com/kazuph/ikesu/internal/model"
 	"github.com/kazuph/ikesu/internal/render"
 )
 
@@ -262,5 +263,144 @@ func TestMachineAutoDisconnectIsPerViewerAndConnectRestarts(t *testing.T) {
 	}
 	if failed.autoDisconnected || failed.attempt != attempt+1 || failed.profile.ConnectRevision != 1 {
 		t.Fatalf("an explicit catalog connect after a legacy rewrite did not restart the viewer: %+v", failed)
+	}
+}
+
+func TestDisconnectedHeadingRetainsLastWorkingSpaces(t *testing.T) {
+	for _, mode := range []string{"manual", "automatic"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv("IKESU_STATE_DIR", t.TempDir())
+			cfg, err := config.Decode([]byte("[ui]\nkoi=true\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.Remote.AutoDisconnectAfter = time.Minute
+			s := model.New(t.TempDir(), 160, 40)
+			s.SidebarVisible, s.SidebarSize = true, 40
+			ws := s.ActiveWorkspace()
+			pid := ws.TabRef().Layout.Focused()
+			lastSnapshot := &render.Input{State: s, Panes: map[int]*render.PaneSnap{
+				pid: {Agent: "codex", Status: render.StatusGlyph{Key: "working"}},
+			}}
+			m := &machineClient{session: "disconnected-koi", active: "local", settings: &localSettings{config: &cfg}, endpoints: map[string]*managedEndpoint{"local": {}}}
+			catalog := machine.Catalog{Path: m.catalogPath()}
+			profile, err := catalog.AddVerified("host", "Remote", "default")
+			if err != nil {
+				t.Fatal(err)
+			}
+			e := &managedEndpoint{profile: profile, status: "online", snapshot: lastSnapshot, attempt: 1, snapshotAttempt: 1}
+			m.endpoints[profile.ID] = e
+			if mode == "manual" {
+				if _, err := catalog.Change(profile.ID, "disable", "", nil); err != nil {
+					t.Fatal(err)
+				}
+				if err := m.syncMachineCatalog(); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				now := time.Now()
+				m.failAt(profile.ID, errors.New("connection lost"), now)
+				e.attempt++ // A retry has started without a fresh snapshot.
+				m.advance(now.Add(cfg.Remote.AutoDisconnectAfter))
+			}
+			if e.snapshot != nil || e.status != "disconnected" || len(e.disconnectedKoiSpaces) != 1 || e.disconnectedKoiSpaces[0] != ws.ID {
+				t.Fatalf("%s disconnect lost working space %d: %+v", mode, ws.ID, e)
+			}
+			for _, style := range []string{"rules", "bands"} {
+				in := render.Input{State: s, SidebarConfig: cfg, Koi: true}
+				in.SidebarConfig.UI.MachineSidebarStyle = style
+				ms := render.MachineSidebar{Active: "local", Groups: []render.MachineGroup{
+					{ID: "local", Label: "Local", Input: &in}, e.machineGroup(profile.ID),
+				}}
+				fish := render.ComposeMachines(in, &ms).Frame.KoiScene.Mini
+				want := fmt.Sprintf("mini:%s:header:%d", profile.ID, ws.ID)
+				if len(fish) != 1 || fish[0].Agent.ID != want {
+					t.Errorf("%s %s: want %q in the heading, got %v", mode, style, want, fish)
+				}
+			}
+		})
+	}
+}
+
+func TestReplacementMachineAutoDisconnectDoesNotReusePreviousKoi(t *testing.T) {
+	for _, field := range []string{"target", "session"} {
+		t.Run(field, func(t *testing.T) {
+			t.Setenv("IKESU_STATE_DIR", t.TempDir())
+			configPath := filepath.Join(t.TempDir(), "invalid.toml")
+			if err := os.WriteFile(configPath, []byte("["), 0600); err != nil {
+				t.Fatal(err)
+			}
+			// Make the replacement connection fail before invoking SSH.
+			t.Setenv(config.EnvVar, configPath)
+			cfg, err := config.Decode([]byte("[ui]\nkoi=true\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.Remote.AutoDisconnectAfter = time.Minute
+			ctx, cancel := context.WithCancel(context.Background())
+			m := &machineClient{ctx: ctx, session: "replaced-koi", settings: &localSettings{config: &cfg}, events: make(chan endpointEvent, 1), endpoints: map[string]*managedEndpoint{"local": {}}}
+			defer func() { cancel(); m.workers.Wait() }()
+			catalog := machine.Catalog{Path: m.catalogPath()}
+			profile, err := catalog.AddVerified("host-a", "Remote", "session-a")
+			if err != nil {
+				t.Fatal(err)
+			}
+			state := model.New(t.TempDir(), 160, 40)
+			state.SidebarVisible, state.SidebarSize = true, 40
+			pid := state.ActiveWorkspace().TabRef().Layout.Focused()
+			oldSnapshot := render.Input{State: state, Koi: true, SidebarConfig: cfg, Panes: map[int]*render.PaneSnap{pid: {Agent: "codex", Status: render.StatusGlyph{Key: "working"}}}}
+			e := &managedEndpoint{profile: profile, status: "online", snapshot: &oldSnapshot, attempt: 1, snapshotAttempt: 1}
+			m.endpoints[profile.ID], m.active = e, profile.ID
+			local := render.Input{State: state, Koi: true, SidebarConfig: cfg}
+			renderView := func(in render.Input) render.KoiScene {
+				t.Helper()
+				sidebar := render.MachineSidebar{Active: m.active, Groups: []render.MachineGroup{{ID: "local", Label: "Local", Input: &local}, e.machineGroup(profile.ID)}}
+				m.koiClock.Apply(&in, &sidebar, time.Now(), time.Minute)
+				scene := render.ComposeMachines(in, &sidebar).Frame.KoiScene
+				m.koiClock.AcceptFrame(scene)
+				return scene
+			}
+			if scene := renderView(oldSnapshot); len(scene.Mini) == 0 {
+				t.Fatal("old heading has no working resident")
+			}
+			if field == "target" {
+				profile.Target = "host-b"
+			} else {
+				profile.Session = "session-b"
+			}
+			data, err := json.Marshal([]machine.Profile{profile})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = os.WriteFile(catalog.Path, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err = m.syncMachineCatalog(); err != nil {
+				t.Fatal(err)
+			}
+			if m.active != profile.ID || e.snapshot != &oldSnapshot || e.profile != profile {
+				t.Fatal("catalog replacement did not preserve the active pane during handoff")
+			}
+			select {
+			case failure := <-m.events:
+				if failure.err == nil || failure.attempt != e.attempt {
+					t.Fatalf("replacement failure: %+v", failure)
+				}
+				m.failAt(failure.id, failure.err, time.Now())
+			case <-time.After(3 * time.Second):
+				t.Fatal("replacement failure not observed")
+			}
+			m.advance(e.autoDisconnectDeadline(cfg.Remote.AutoDisconnectAfter))
+			if !e.autoDisconnected || e.status != "disconnected" || m.active != "local" || len(e.disconnectedKoiSpaces) != 0 {
+				t.Fatalf("replacement acquired the outgoing machine's working spaces: %+v", e)
+			}
+			for _, style := range []string{"rules", "bands"} {
+				in := local
+				in.SidebarConfig.UI.MachineSidebarStyle = style
+				if fish := renderView(in).Mini; len(fish) != 0 {
+					t.Errorf("%s: outgoing machine's fish survived on replacement heading: %v", style, fish)
+				}
+			}
+		})
 	}
 }

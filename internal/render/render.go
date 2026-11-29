@@ -157,6 +157,9 @@ type Input struct {
 	SidebarConfig      config.Config
 	SidebarPanel       *SidebarPanel // the usage and plugin block at the bottom of the left sidebar
 	RightSidebarPanel  *SidebarPanel
+	groupedSidebars    bool
+	bandedSidebars     bool
+	leftSidebarCrop    int
 	WorkspaceTokens    map[int]map[string]string
 	Panes              map[int]*PaneSnap
 	Scroll             map[int]int
@@ -338,12 +341,14 @@ func composeInto(in Input, machines *MachineSidebar, version string, notice bool
 	}
 	out := &Output{Frame: f, AnchorX: s.Cols - 1, AnchorY: s.Rows - 1}
 
+	in.groupedSidebars = machines != nil && len(machines.Groups) > 1
+	in.bandedSidebars = in.groupedSidebars && in.SidebarConfig.MachineSidebarStyle() == config.MachineSidebarBands
 	drawSidebar(f, s, in)
 	drawRightSidebar(f, s, in)
 	if machines != nil {
 		machines.draw(f, in)
 	}
-	drawSidebarPanelAt(f, in.RightSidebarPanel, RightSidebarPanelRect(s, in.RightSidebarPanel))
+	drawSidebarPanelAt(f, in.RightSidebarPanel, RightSidebarPanelRect(s, in.RightSidebarPanel), in.bandedSidebars)
 	drawKoiDecoration(f, in, machines)
 	drawTabBar(f, s, in, out)
 	previewPalette := f.Palette

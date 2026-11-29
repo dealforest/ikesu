@@ -35,15 +35,26 @@ func TestRightSidebarPluginReservesRowsForAgentsJobsAndKoi(t *testing.T) {
 			}
 		}
 		machines := &MachineSidebar{Groups: []MachineGroup{{ID: "one", Input: &in}, {ID: "two", Input: &in}}, RightScroll: 100}
-		for _, sidebar := range []*MachineSidebar{nil, machines} {
+		for _, tc := range []struct {
+			sidebar *MachineSidebar
+			style   string
+		}{{nil, ""}, {machines, ""}, {machines, "rules"}, {machines, "bands"}} {
+			in.SidebarConfig.UI.MachineSidebarStyle = tc.style
+			sidebar := tc.sidebar
 			f := ComposeMachines(in, sidebar).Frame
 			var heading strings.Builder
-			// A rule, the heading, a rule, then the lines.
+			// Both layouts use the same heading and body rows.
 			for x := reserved.X; x < reserved.X+reserved.W; x++ {
 				heading.WriteString(f.Cell(x, reserved.Y+1).Content)
 			}
-			if got := f.Cell(reserved.X, reserved.Y).Content; got != "─" {
-				t.Fatalf("no rule above the heading: %q", got)
+			want := "─"
+			if tc.style == "bands" {
+				want = " "
+			}
+			for _, y := range []int{reserved.Y, reserved.Y + 2} {
+				if got := f.Cell(reserved.X, y).Content; got != want {
+					t.Fatalf("plugin separator at row %d = %q, want %q", y, got, want)
+				}
 			}
 			if !strings.Contains(heading.String(), "Right plugin") {
 				t.Fatalf("right plugin heading = %q", heading.String())
@@ -72,6 +83,7 @@ func TestRightSidebarPluginReservesRowsForAgentsJobsAndKoi(t *testing.T) {
 func TestJobsFramesKeepOnlyMiniKoi(t *testing.T) {
 	for _, retained := range []bool{false, true} {
 		in := koiFixture(t, 1)
+		in.SidebarConfig.UI.MachineSidebarStyle = "bands"
 		in.Panes[1].Status.Key = "working"
 		in.KoiKitty, in.KoiCellW, in.KoiCellH = true, 8, 16
 		in.SidebarConfig.UI.TransparentSidebarCards = true
@@ -81,6 +93,7 @@ func TestJobsFramesKeepOnlyMiniKoi(t *testing.T) {
 		var clock KoiAnimation
 		clock.Apply(&in, nil, now, time.Minute)
 		scene := Compose(in).Frame.KoiScene
+		clock.AcceptFrame(scene)
 		if !clock.Click(scene, true, scene.ClickPond.X, scene.ClickPond.Y, now) {
 			t.Fatal("could not set up ripple in agents view")
 		}
@@ -140,6 +153,7 @@ func TestJobsFramesKeepOnlyMiniKoi(t *testing.T) {
 func TestRightSidebarPluginGeometryAtNormalAndCompactWidths(t *testing.T) {
 	for _, compact := range []bool{false, true} {
 		in := koiFixture(t, 5)
+		in.SidebarConfig.UI.MachineSidebarStyle = "bands"
 		in.State.SidebarMin, in.State.RightSidebarSize = 16, 16
 		if compact {
 			in.State.RightSidebarMode, in.State.RightSidebarSize = "compact", 0
@@ -177,6 +191,7 @@ func TestRightSidebarPluginGeometryAtNormalAndCompactWidths(t *testing.T) {
 
 func TestSidebarPluginANSIRejectsMalformedDecorationOnBothSides(t *testing.T) {
 	in := koiFixture(t, 0)
+	in.SidebarConfig.UI.MachineSidebarStyle = "bands"
 	in.State.SidebarPanelRows = 4
 	p := &SidebarPanel{Rules: true, Sections: []SidebarPanelSection{{Key: "probe", Title: "Probe", Lines: []SidebarPanelLine{
 		{Text: "\x1bmA\x1b[?31mB\x1b[123\x1b[32mC\x1b[0mD\x1b["},

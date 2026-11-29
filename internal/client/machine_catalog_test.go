@@ -40,12 +40,25 @@ func TestMachineConnectionButtonsStartAndStopAttempt(t *testing.T) {
 		settings: &localSettings{}, size: tui.Winsize{Cols: 120, Rows: 45}, endpoints: map[string]*managedEndpoint{
 			"local": {profile: machine.Profile{ID: "local", Label: "Local", Enabled: true}, snapshot: &render.Input{State: model.New(t.TempDir(), 120, 45)}},
 		}}
+	koi := true
+	var cfg config.Config
+	cfg.UI.MachineSidebarStyle = "bands"
+	cfg.UI.Koi = &koi
+	m.settings.config = &cfg
+	m.endpoints["local"].snapshot.SidebarConfig.UI.Koi = &koi
 	defer func() { cancel(); m.workers.Wait() }()
+	m.forms = tui.NewMachineForms(ctx, m.catalogPath(), nil)
+	t.Cleanup(m.forms.Close)
 	catalog := machine.Catalog{Path: m.catalogPath()}
-	profile, err := catalog.AddVerified("host", "Remote", "default")
+	profile, err := catalog.AddVerified("host", "m4-remote", "default")
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The last snapshot before disconnect had a working agent.
+	snapshot := &render.Input{State: model.New(t.TempDir(), 120, 45), Panes: map[int]*render.PaneSnap{
+		1: {Agent: "codex", Status: render.StatusGlyph{Key: "working"}},
+	}}
+	m.endpoints[profile.ID] = &managedEndpoint{profile: profile, status: "online", snapshot: snapshot}
 	if _, err := catalog.Change(profile.ID, "disable", "", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -70,12 +83,26 @@ func TestMachineConnectionButtonsStartAndStopAttempt(t *testing.T) {
 		return target
 	}
 	connect := button()
+	checkKoiAtButton(t, m, connect.Rect)
+	if remote.snapshot != nil {
+		t.Fatal("disconnected endpoint retained a full snapshot")
+	}
 	drawn, err := os.ReadFile(out.Name())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !connect.Connect || !strings.Contains(ansi.Strip(string(drawn)), "[connect]") {
 		t.Fatal("missing disconnected machine heading or connect button")
+	}
+	if err := m.input(mouseEvent(t, fmt.Sprintf("\x1b[<2;%d;%dM", connect.Rect.X+connect.Rect.W, connect.Rect.Y+1))); err != nil {
+		t.Fatal(err)
+	}
+	menu := m.koiInput.Menu
+	if menu == nil || len(menu.Items) != 4 || menu.Sel != 0 || menu.Items[0].Label != "connect" {
+		t.Fatalf("right-click over the koi did not open the machine menu: %+v", menu)
+	}
+	if err := m.input(searchKey(27, 0, "")); err != nil {
+		t.Fatal(err)
 	}
 	click := func(x, y int) {
 		t.Helper()
@@ -86,12 +113,12 @@ func TestMachineConnectionButtonsStartAndStopAttempt(t *testing.T) {
 		}
 	}
 	click(0, connect.Rect.Y)
-	if !m.sidebar.Collapsed[profile.ID] || remote.profile.Enabled || remote.attempt != 0 {
+	if !m.sidebar.Collapsed[profile.ID] || remote.profile.Enabled || remote.attempt != 1 {
 		t.Fatal("disconnected heading click did not just collapse the group")
 	}
 	remote.retry = retryPolicy{delay: remoteRetryLimit, next: time.Now().Add(remoteRetryLimit)}
 	click(connect.Rect.X+connect.Rect.W-1, connect.Rect.Y)
-	if !catalog.Load()[0].Enabled || !remote.profile.Enabled || remote.status != "connecting" || remote.attempt != 1 || remote.retry.delay != 0 || !remote.retry.next.IsZero() || m.pending != nil {
+	if !catalog.Load()[0].Enabled || !remote.profile.Enabled || remote.status != "connecting" || remote.attempt != 2 || remote.retry.delay != 0 || !remote.retry.next.IsZero() || m.pending != nil {
 		t.Fatalf("connect did not start a fresh background attempt: %+v", remote)
 	}
 	attemptContext := remote.ctx
@@ -100,12 +127,13 @@ func TestMachineConnectionButtonsStartAndStopAttempt(t *testing.T) {
 	if !disconnect.Disconnect {
 		t.Fatalf("connecting machine has wrong button: %+v", disconnect)
 	}
+	checkKoiAtButton(t, m, disconnect.Rect)
 	click(disconnect.Rect.X+disconnect.Rect.W-1, disconnect.Rect.Y)
 	if saved := catalog.Load(); len(saved) != 1 || saved[0].Enabled {
 		t.Fatalf("disconnect was not saved: %+v", saved)
 	}
 	m.advance(time.Now())
-	if remote.profile.Enabled || remote.status != "disconnected" || remote.attempt != 2 ||
+	if remote.profile.Enabled || remote.status != "disconnected" || remote.attempt != 3 ||
 		attemptContext.Err() == nil || remote.retry != (retryPolicy{}) {
 		t.Fatalf("disconnect did not stop the attempt and retries: %+v", remote)
 	}

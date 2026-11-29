@@ -56,10 +56,15 @@ func TestSidebarStatusReferenceCells(t *testing.T) {
 							in.SidebarConfig.UI.Sidebar.Agents.Rows = [][]config.SidebarToken{{{Token: "state_icon"}, {Token: "pane"}, {Token: "workspace"}}}
 							in.SidebarConfig.UI.TransparentSidebarCards = true
 						}
-						for _, machine := range []bool{false, true} {
+						for _, style := range []string{"", "rules", "bands"} {
+							machine := style != ""
 							key := fmt.Sprintf("server-%t_jobs-%t_overflow-%t_custom-%t_machine-%t_width-%d", server, jobs, overflow, custom, machine, width)
 							var f *Frame
 							if machine {
+								if style == "rules" {
+									key += "_style-rules"
+								}
+								in.SidebarConfig.UI.MachineSidebarStyle = style
 								m := MachineSidebar{Active: "local", Groups: []MachineGroup{{ID: "local", Label: "Local", Status: "online", Input: &in}, {ID: "remote", Label: "Remote", Status: "awaiting approval", Reason: "https://example.invalid/approval/full-url?confirm=one", Input: &in}}}
 								f = ComposeMachines(in, &m).Frame
 							} else {

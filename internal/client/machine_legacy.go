@@ -5,9 +5,10 @@ import (
 	"os"
 
 	"github.com/kazuph/ikesu/internal/endpoint"
+	"github.com/kazuph/ikesu/internal/machine"
 )
 
-const machineSidebarUnsupported = "endpoint_action_unsupported: machine sidebar requires a Local server with client rendering; Local input remains available"
+const machineSidebarUnsupported = "endpoint_action_unsupported: machine sidebar requires client rendering on " + machine.LocalLabel + ". Local input remains available"
 
 func (m *machineClient) legacyLocal() bool {
 	e := m.endpoints["local"]

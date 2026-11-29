@@ -6,7 +6,7 @@ import (
 )
 
 // Narrow panels retain the v0.2.5 expanded layout at width 18. Only its
-// visible columns are copied; layout and token budgeting never see the crop.
+// visible columns are copied. Multi-digit cards budget names to the crop.
 func sidebarReferenceInput(in Input) Input {
 	s := *in.State
 	s.SidebarMin = min(s.SidebarMin, model.SidebarMinDefault)
@@ -14,6 +14,7 @@ func sidebarReferenceInput(in Input) Input {
 		s.SidebarMax = max(s.SidebarMax, model.SidebarMinDefault)
 	}
 	if s.SidebarArea().W > 0 && s.SidebarArea().W < model.SidebarMinDefault {
+		in.leftSidebarCrop = s.SidebarArea().W
 		s.SidebarVisible, s.SidebarSize = true, model.SidebarMinDefault
 	}
 	if s.RightSidebarArea().W > 0 && s.RightSidebarArea().W < model.SidebarMinDefault {
@@ -134,14 +135,13 @@ func (m *MachineSidebar) draw(f *Frame, in Input) {
 				rows[hit.Rect.Y] = hit.Row
 			}
 		}
-		var keepRows map[int]bool
-		if !right && in.State.SidebarArea().W < model.SidebarMinDefault {
-			// Machine header buttons and their hit targets use the actual width.
-			keepRows = map[int]bool{}
-			for _, hit := range m.Hits {
-				if !hit.Right && hit.Header {
-					keepRows[hit.Rect.Y] = true
-				}
+		keepRows := map[int]bool{}
+		for _, hit := range m.Hits {
+			// Left machine and group buttons use the actual width. The
+			// right heading needs its actual width to fit the fold glyph
+			// and status icon when their usual padding would be clipped.
+			if hit.Right == right && (!right && (hit.Header || len(m.Groups) > 1 && hit.Row.Kind == RowSection) || right && hit.Fold && hit.Rect.W < 4) {
+				keepRows[hit.Rect.Y] = true
 			}
 		}
 		copyNarrowSidebar(f, ref, in, reference, right, rows, keepRows)

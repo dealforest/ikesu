@@ -12,6 +12,7 @@ import (
 	"github.com/kazuph/ikesu/internal/endpoint"
 	"github.com/kazuph/ikesu/internal/input"
 	"github.com/kazuph/ikesu/internal/layout"
+	"github.com/kazuph/ikesu/internal/machine"
 	"github.com/kazuph/ikesu/internal/model"
 	"github.com/kazuph/ikesu/internal/render"
 	"github.com/kazuph/ikesu/internal/worktree"
@@ -342,7 +343,7 @@ func checkPruneRevision(ctx context.Context, root string, candidate endpoint.Pru
 const standalonePruneGeneration = "standalone"
 
 func (a *App) openLocalPrune() {
-	a.prune = NewPruneDialog("Local", []string{"Local"})
+	a.prune = NewPruneDialog(machine.LocalLabel, []string{machine.LocalLabel})
 	a.dirty = true
 }
 
@@ -364,7 +365,7 @@ func (a *App) localPruneInput(ev input.Event) {
 			a.DoContext(ctx, func() {
 				if a.prune == d {
 					a.pruneCancel = nil
-					d.AddScan("local", "Local", result)
+					d.AddScan("local", machine.LocalLabel, result)
 					d.Ready()
 					a.dirty = true
 				}
@@ -382,7 +383,7 @@ func (a *App) localPruneInput(ev input.Event) {
 			result := a.PruneExec(context.Background(), standalonePruneGeneration, request, noPruneViewers, func() bool { return a.prune == d })
 			a.Do(func() {
 				for _, outcome := range result.Outcomes {
-					d.AddOutcome("Local", names[outcome.Workspace], outcome)
+					d.AddOutcome(machine.LocalLabel, names[outcome.Workspace], outcome)
 				}
 				d.Complete()
 				a.dirty = true

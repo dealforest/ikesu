@@ -50,7 +50,7 @@ func TestSidebarPanelDrawsPluginLinesWithColorsAboveFooter(t *testing.T) {
 	if len(heads) != 2 || heads[0].Rect.Y != fr.Y-8 || heads[1].Rect.Y != fr.Y-3 {
 		t.Fatalf("headings = %+v", heads)
 	}
-	// Each heading sits between two rules, like the space list's machine headings.
+	// Each heading sits between two rules.
 	for _, y := range []int{fr.Y - 9, fr.Y - 7, fr.Y - 4, fr.Y - 2} {
 		if line := strings.TrimSpace(frameLine(f, y)); !strings.HasPrefix(line, "────") {
 			t.Fatalf("row %d is not a rule: %q\n%s", y, line, text)
@@ -79,7 +79,7 @@ func TestSidebarPanelKeepsHeadingInTinyHeights(t *testing.T) {
 	for _, h := range []int{1, 2, 3} {
 		f := NewFrame(40, 10)
 		r := layout.Rect{X: 0, Y: 2, W: 30, H: h}
-		drawSidebarPanelAt(f, panel, r)
+		drawSidebarPanelAt(f, panel, r, false)
 		heads := SidebarPanelHeadings(panel, r)
 		if len(heads) != 1 {
 			t.Fatalf("height %d: headings = %+v", h, heads)

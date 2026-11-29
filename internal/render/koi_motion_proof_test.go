@@ -41,10 +41,10 @@ func TestKoiMotionCrowdedSidebarProof(t *testing.T) {
 	var clock KoiAnimation
 	now := time.Unix(100, 0)
 	clock.Apply(&in, nil, now, 15*time.Second)
-	Compose(in)
+	clock.AcceptFrame(Compose(in).Frame.KoiScene)
 	for tick := 1; tick <= 120; tick++ {
 		clock.Apply(&in, nil, now.Add(time.Duration(tick)*KoiInterval), 15*time.Second)
-		Compose(in)
+		clock.AcceptFrame(Compose(in).Frame.KoiScene)
 	}
 	frame := Compose(in).Frame
 	if !reflect.DeepEqual(plain.Cells, frame.Cells) {

@@ -49,12 +49,14 @@ func TestKoiVerticalMotionSmoothAcrossCellSizesAndBackgrounds(t *testing.T) {
 				clock.Apply(&in, nil, now, 15*time.Second)
 				frame := Compose(in).Frame
 				scene := frame.KoiScene
+				clock.AcceptFrame(scene)
 
 				for tick := 1; tick <= 160 && clock.motion["local:1"].Entering; tick++ {
 					now = now.Add(KoiInterval)
 					clock.Apply(&in, nil, now, 15*time.Second)
 					frame = AnimateKoi(scene, in)
 					scene = frame.KoiScene
+					clock.AcceptFrame(scene)
 				}
 				if clock.motion["local:1"].Entering {
 					t.Fatalf("%s/%s/%dx%d: fish did not finish entering", bg.name, state, cw, ch)
@@ -71,6 +73,7 @@ func TestKoiVerticalMotionSmoothAcrossCellSizesAndBackgrounds(t *testing.T) {
 					clock.Apply(&in, nil, now, 15*time.Second)
 					frame = AnimateKoi(scene, in)
 					scene = frame.KoiScene
+					clock.AcceptFrame(scene)
 					if len(scene.Fish) != 1 {
 						t.Fatalf("%s/%s/%dx%d tick=%d: fish count=%d", bg.name, state, cw, ch, tick, len(scene.Fish))
 					}
@@ -190,6 +193,7 @@ func TestKoiVerticalOctantsMoveAcrossBackgrounds(t *testing.T) {
 		for tick := 0; tick <= 60; tick++ {
 			clock.Apply(&in, nil, now.Add(time.Duration(tick)*KoiInterval), 15*time.Second)
 			out := Compose(in)
+			clock.AcceptFrame(out.Frame.KoiScene)
 			if len(out.Frame.KoiScene.Fish) != 1 {
 				t.Fatalf("transparent=%t tick=%d: missing octant fish", transparent, tick)
 			}

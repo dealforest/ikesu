@@ -5,6 +5,7 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/kazuph/ikesu/internal/layout"
+	"github.com/kazuph/ikesu/internal/machine"
 	"github.com/kazuph/ikesu/internal/model"
 )
 
@@ -286,7 +287,7 @@ func drawMobile(f *Frame, in Input, out *Output) {
 				name = WorkspaceDisplayName(s.Workspaces[row.Ws], in.Panes)
 			}
 			if in.ServerUI {
-				name = "Local · " + name
+				name = machine.LocalLabel + " · " + name
 			}
 			f.Text(5, y, truncate(name, max(0, s.Cols-5)), uv.Style{Fg: f.Palette.Text, Bg: bg, Attrs: uv.AttrBold}, s.Cols)
 		case RowMobileForeignOyagoi:
