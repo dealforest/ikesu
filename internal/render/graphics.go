@@ -11,7 +11,10 @@ import (
 )
 
 type Graphic struct {
-	Koi       bool `json:"-"`
+	Koi bool `json:"-"`
+	// Natural places the image at its own pixel size instead of fitting it into the
+	// placement's cell span, which then only records the footprint.
+	Natural   bool `json:"-"`
 	Pane      int
 	Placement kitty.Placement
 	Source    image.Rectangle
