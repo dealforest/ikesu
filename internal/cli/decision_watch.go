@@ -134,10 +134,23 @@ func (r *runner) decisionWatch(args []string) int {
 	}
 	defer func() { cancel(); workers.Wait() }()
 	encoder := json.NewEncoder(r.out())
+	var checkEntry <-chan time.Time
+	entry, watchUpgrade := currentDecisionWatchEntry(r.o.Version)
+	if watchUpgrade {
+		ticker := time.NewTicker(decisionWatchUpgradeInterval)
+		defer ticker.Stop()
+		checkEntry = ticker.C
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return 0
+		case <-checkEntry:
+			// Only the server manages delivery. The successor will read its
+			// current state, and this loop has already flushed any line it wrote.
+			if entry.changed(ctx) {
+				return 0
+			}
 		case line := <-lines:
 			if err := encoder.Encode(line); err != nil {
 				cancel()

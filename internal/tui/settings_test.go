@@ -2,6 +2,7 @@ package tui
 
 import (
 	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/input"
 	"github.com/kazuph/ikesu/internal/model"
@@ -134,14 +135,25 @@ func TestSettingsShrinkingKeepsSelectedThemeVisibleAndMouseAligned(t *testing.T)
 		t.Fatal("first visible theme click used the unscrolled index")
 	}
 }
-func TestG8SidebarHasNoUpdateAttentionOrWhatsNew(t *testing.T) {
+func TestUpgradeIsExplicitAndSidebarHasNoUpdateAttention(t *testing.T) {
 	teststate.Lock(t)
 	a := specRuntimeApp(t)
 	a.openMainMenu(0, 0)
+	upgradeItems := 0
 	for _, item := range a.menu.m.Items {
-		if strings.Contains(strings.ToLower(item.Label), "update") || strings.Contains(strings.ToLower(item.Label), "what's new") {
-			t.Fatal("disabled update menu", item)
+		if item.Label == api.UpgradeJobLabel {
+			upgradeItems++
+			if !item.Disabled {
+				t.Fatal("upgrade enabled without a server hook")
+			}
+			continue
 		}
+		if strings.Contains(strings.ToLower(item.Label), "update") || strings.Contains(strings.ToLower(item.Label), "what's new") {
+			t.Fatal("unexpected update menu item", item)
+		}
+	}
+	if upgradeItems != 1 {
+		t.Fatalf("explicit upgrade menu items: got %d, want 1", upgradeItems)
 	}
 	frame := render.Compose(render.Input{State: a.st}).Frame
 	for y := 0; y < frame.H; y++ {

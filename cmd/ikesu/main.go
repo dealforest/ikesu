@@ -150,7 +150,7 @@ dispatch:
 			}
 			fallthrough
 		case "session", "status", "guard", "decision", "config", "wait", "plugin", "tb", "mac-dialog", "pane", "workspace", "worktree", "tab",
-			"send", "inbox", "msg", "run", "log", "agent", "machine",
+			"send", "inbox", "msg", "run", "log", "agent", "machine", "upgrade",
 			"help", "--help", "-h", "__pane-run":
 			os.Exit(cli.Run(args, cli.Options{
 				Session:  session,

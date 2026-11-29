@@ -18,12 +18,6 @@ import (
 
 const decisionSSHAuthPrefix = "To authenticate, visit:"
 
-func (r *runner) remoteDecisionBinary() string {
-	if bin := r.o.getenv("IKESU_MACHINE_REMOTE_BINARY"); bin != "" {
-		return bin
-	}
-	return "ikesu"
-}
 func decisionAuthReason(line string) (string, bool) {
 	_, url, ok := strings.Cut(line, decisionSSHAuthPrefix)
 	if !ok {
@@ -84,7 +78,7 @@ func (r *runner) decisionMachineCommand(command string, args []string) (bool, in
 		fmt.Fprintln(r.errOut(), err)
 		return true, 1
 	}
-	cmd := childenv.Command("ssh", machine.ForwardArgs(p, r.remoteDecisionBinary(), append([]string{"decision", command}, clean...))...)
+	cmd := childenv.Command("ssh", machine.ForwardArgs(p, r.remoteMachineBinary(), append([]string{"decision", command}, clean...))...)
 	cmd.Stdout, cmd.Stderr = r.out(), r.errOut()
 	if err := cmd.Run(); err != nil {
 		if e, ok := err.(*exec.ExitError); ok {
@@ -130,7 +124,7 @@ func (r *runner) watchRemote(ctx context.Context, p machine.Profile, owner func(
 func (r *runner) watchRemoteConnection(ctx context.Context, p machine.Profile, owner func() decisionMachine, lines chan<- decisionWatchLine, deliveries map[string]api.Decision) remoteWatchResult {
 	child, stop := context.WithCancel(ctx)
 	defer stop()
-	cmd := childenv.CommandContext(child, "ssh", machine.ForwardArgs(p, r.remoteDecisionBinary(), []string{"decision", "watch"})...)
+	cmd := childenv.CommandContext(child, "ssh", machine.ForwardArgs(p, r.remoteMachineBinary(), []string{"decision", "watch"})...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return remoteWatchResult{reason: err.Error()}
@@ -228,7 +222,7 @@ func (r *runner) watchRemoteConnection(ctx context.Context, p machine.Profile, o
 		}
 		if line.Event == "machine_up" {
 			for id, previous := range deliveries {
-				get := childenv.CommandContext(child, "ssh", machine.ForwardArgs(p, r.remoteDecisionBinary(), []string{"decision", "get", id})...)
+				get := childenv.CommandContext(child, "ssh", machine.ForwardArgs(p, r.remoteMachineBinary(), []string{"decision", "get", id})...)
 				raw, err := get.Output()
 				var response api.Response
 				var result api.DecisionResult

@@ -16,6 +16,7 @@ func (m *machineClient) initMachineForms() {
 		m.post(m.ctx, endpointEvent{formUpdate: fn})
 	})
 	m.forms.SetNativeMenus(m.nativeSidebarMenus())
+	m.forms.SetUpgradeHook(m.startUpgradeJob)
 	m.forms.SetMachineRequester(m.machineFormRequest)
 	m.forms.SetConfigEditor(func(edit config.Edit, done func(config.Config, error)) {
 		m.enqueueConfigEdit(pendingConfigEdit{edit: edit, done: done})

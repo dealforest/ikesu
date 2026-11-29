@@ -379,7 +379,7 @@ func (s *Server) reconcileJobResults(store *dispatch.Store, jobs []dispatch.Job)
 			continue
 		}
 		body := ""
-		if job.Completion != "none" {
+		if job.Completion != "none" && job.Completion != upgradeJobCompletion {
 			body = fmt.Sprintf("[ikesu run] exit=%d label=%s job=%s details: ikesu log %s", result.ExitCode, labelOrDash(job.Label), job.ID, job.ID)
 			if job.Completion == "full" {
 				if tail := readLogTail(job.LogPath, 40); tail != "" {

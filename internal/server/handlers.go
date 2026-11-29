@@ -363,6 +363,12 @@ func (s *Server) dispatchOnLoop(req *api.Request) api.Response {
 		}
 		return s.agentRestore(req.ID, p)
 
+	case api.MethodUpgradeStart:
+		var p api.UpgradeStartParams
+		if err := req.DecodeParams(&p); err != nil {
+			return api.Failure(req.ID, api.ErrInvalidRequest, err.Error())
+		}
+		return s.startUpgradeJob(req.ID, p.Machines)
 	case api.MethodRunStart:
 		var p api.RunStartParams
 		if err := req.DecodeParams(&p); err != nil {

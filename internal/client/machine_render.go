@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/benchstage"
 	"github.com/kazuph/ikesu/internal/cellwidth"
 	"github.com/kazuph/ikesu/internal/render"
@@ -100,6 +101,12 @@ func (m *machineClient) paint() error {
 	}
 	if m.prune != nil {
 		in.Dialog, in.Menu = m.prune.dialog.Render(m.pruneArea()), nil
+	}
+	if m.active != "local" {
+		if local := m.endpoints["local"]; local != nil && local.snapshot != nil && local.snapshot.Toast != nil &&
+			strings.HasPrefix(local.snapshot.Toast.Title, api.UpgradeJobLabel+" ") {
+			in.Toast = local.snapshot.Toast
+		}
 	}
 	if m.idleToast != "" {
 		in.Toast = &render.Toast{Title: m.idleToast}

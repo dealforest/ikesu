@@ -285,6 +285,7 @@ func (a *App) mainMenuItems() []render.MenuItem {
 	}
 	items := []render.MenuItem{
 		{Label: "new workspace"}, {Label: "new tab"}, {Separator: true}, {Label: "delete idle panes…"}, {Label: menuPruneWorkspaces}, {Separator: true}, {Label: "settings"}, {Label: "keybinds"}, {Label: "reload config"}, {Label: koiLabel}, {Label: "sidebar narrow"}, {Label: "sidebar normal"}, {Label: "sidebar wide"}, {Separator: true}, {Label: "restore agents...", Disabled: a.restoreHook == nil}, {Label: menuReopenSpace, Disabled: a.closedSpaceReopen == nil}, {Separator: true}, {Label: "detach", Disabled: a.detacher == nil}, {Separator: true}, {Label: "add machine..."}, {Label: "remove machine..."}, {Separator: true}, {Label: "stop server"}, {Label: "restart", Disabled: a.restartHook == nil},
+		{Label: api.UpgradeJobLabel, Disabled: a.upgradeHook == nil && a.machineRequest == nil},
 	}
 	if !a.sidebarConfig.UI.NativeMenus {
 		items = append(items[:7], append([]render.MenuItem{{Label: "Android pairing QR..."}}, items[7:]...)...)
@@ -549,7 +550,7 @@ func (a *App) activateMenu(i int) {
 			m.actions[i]()
 		}
 	case menuMain:
-		if a.clientMachines && m.m.Items[i].Label != "koi: on" && m.m.Items[i].Label != "koi: off" && m.m.Items[i].Label != "add machine..." && m.m.Items[i].Label != "remove machine..." && m.m.Items[i].Label != "delete idle panes…" && m.m.Items[i].Label != menuPruneWorkspaces && m.m.Items[i].Label != SidebarStyleMenu {
+		if a.clientMachines && m.m.Items[i].Label != "koi: on" && m.m.Items[i].Label != "koi: off" && m.m.Items[i].Label != "add machine..." && m.m.Items[i].Label != "remove machine..." && m.m.Items[i].Label != "delete idle panes…" && m.m.Items[i].Label != menuPruneWorkspaces && m.m.Items[i].Label != SidebarStyleMenu && m.m.Items[i].Label != api.UpgradeJobLabel {
 			a.machineError(fmt.Errorf("machine is disconnected; select a connected space to use %s", m.m.Items[i].Label))
 			return
 		}
@@ -606,6 +607,14 @@ func (a *App) activateMenu(i int) {
 			a.openQuitDialog()
 		case "restart":
 			a.openRestartDialog()
+		case api.UpgradeJobLabel:
+			if a.machineRequest != nil && !a.clientMachines {
+				if err := a.machineRequest(upgradeMenuAction); err != nil {
+					a.machineError(err)
+				}
+			} else if a.upgradeHook != nil {
+				a.openUpgradeDialog()
+			}
 		}
 	}
 

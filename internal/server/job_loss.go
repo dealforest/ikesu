@@ -96,7 +96,7 @@ func (s *Server) recoverLostJob(store *dispatch.Store, job dispatch.Job, m jobRu
 		fmt.Fprintf(os.Stderr, "ikesu job %s: %s\n", job.ID, reason)
 	}
 	body := ""
-	if job.Completion != "none" {
+	if job.Completion != "none" && job.Completion != upgradeJobCompletion {
 		body = fmt.Sprintf("[ikesu run] exit=unknown label=%s job=%s details: ikesu log %s reason: %s", labelOrDash(job.Label), job.ID, job.ID, reason)
 		if job.Completion == "full" {
 			if tail := readLogTail(job.LogPath, 40); tail != "" {

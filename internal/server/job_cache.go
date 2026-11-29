@@ -12,6 +12,7 @@ import (
 const jobCleanupInterval = 10 * time.Minute
 const jobActiveRefresh = time.Second
 const jobIdleRefresh = 10 * time.Second
+const jobRecentCompletion = time.Minute
 
 type jobCache struct {
 	mu     sync.RWMutex
@@ -40,7 +41,7 @@ func jobDatabaseStamp(session string) [2]databaseStamp {
 
 func jobsRefreshInterval(jobs []dispatch.Job, now time.Time) time.Duration {
 	for _, job := range jobs {
-		if job.Status == "queued" || job.Status == "running" || job.Status == "cancelling" || job.FinishedMs != nil && now.Sub(time.UnixMilli(*job.FinishedMs)) <= time.Minute {
+		if job.Status == "queued" || job.Status == "running" || job.Status == "cancelling" || job.FinishedMs != nil && now.Sub(time.UnixMilli(*job.FinishedMs)) <= jobRecentCompletion {
 			return jobActiveRefresh
 		}
 	}
@@ -125,8 +126,13 @@ func (s *Server) jobCacheLoop(stop <-chan struct{}, done chan<- struct{}) {
 		s.jobCache.mu.Lock()
 		s.jobCache.jobs, s.jobCache.alive, s.jobCache.readAt, s.jobCache.err = jobs, alive, now, nil
 		s.jobCache.mu.Unlock()
+		notice := nextUpgradeNotice(jobs)
+		if notice != nil {
+			interval = jobActiveRefresh
+		}
 		s.app.Do(func() {
 			s.app.RefreshJobs()
+			s.deliverUpgradeNotice(notice)
 			if changed {
 				s.flushAllMail()
 			}

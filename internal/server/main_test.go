@@ -163,6 +163,9 @@ func isolatedRunPattern(pattern, parent, child string) string {
 }
 
 func TestMain(m *testing.M) {
+	if os.Getenv(watchUpgradeTestExec) == "1" {
+		os.Exit(runWatchUpgradeTestChild())
+	}
 	if len(os.Args) == 6 && os.Args[1] == "--test-drop-handoff-final" {
 		if err := relayHandoffUntilRunning(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)

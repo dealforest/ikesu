@@ -23,6 +23,7 @@ type toastView struct {
 	title, body, kind string
 	position          string
 	explicit          bool
+	upgrade           bool
 	target            int // pane id; <0 = no target
 	until             time.Time
 	showAt            time.Time
@@ -47,6 +48,12 @@ func (a *App) ShowToast(title, body, kind string, target int) {
 		a.toast.shown = false
 	}
 	a.dirty = true
+}
+
+// ShowUpgradeToast publishes one job notification on the app loop.
+func (a *App) ShowUpgradeToast(title, body, kind string) {
+	a.ShowToast(title, body, kind, -1)
+	a.toast.upgrade = true
 }
 
 // DismissToast removes the visible toast. Call on the app loop.

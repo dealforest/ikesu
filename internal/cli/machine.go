@@ -30,6 +30,13 @@ Enable and disable are aliases for connect and disconnect.
 Removing or disconnecting a machine leaves its remote sessions running.
 `
 
+func (r *runner) remoteMachineBinary() string {
+	if bin := r.o.getenv("IKESU_MACHINE_REMOTE_BINARY"); bin != "" {
+		return bin
+	}
+	return "ikesu"
+}
+
 func (r *runner) catalog() machine.Catalog {
 	return machine.Catalog{Path: filepath.Join(filepath.Dir(r.socketPath()), "machines.json")}
 }
@@ -159,11 +166,7 @@ func ForwardMachine(ref string, args []string, o Options) int {
 		fmt.Fprintln(r.errOut(), "error:", err)
 		return 1
 	}
-	bin := o.getenv("IKESU_MACHINE_REMOTE_BINARY")
-	if bin == "" {
-		bin = "ikesu"
-	}
-	cmd := childenv.Command("ssh", machine.ForwardArgs(p, bin, args)...)
+	cmd := childenv.Command("ssh", machine.ForwardArgs(p, r.remoteMachineBinary(), args)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, r.out(), r.errOut()
 	if err := cmd.Run(); err != nil {
 		if e, ok := err.(*exec.ExitError); ok {

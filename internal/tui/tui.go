@@ -234,7 +234,8 @@ type App struct {
 	quitHook            func()              // runs on the loop right before Run returns
 	availHook           func(pid int)       // pane status changed; server flushes mail
 	changeHook          func()              // persistent state changed; server coalesces saves
-	restartHook         func()              // main menu "Restart server…" (server mode only)
+	upgradeHook         func([]api.UpgradeMachine) error
+	restartHook         func() // main menu "Restart server…" (server mode only)
 	snapshotHook        func(int) (string, error)
 	standaloneRestart   bool
 	sessionCwds         map[int]string // derived once from the pane snapshots of a session read

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/kazuph/ikesu/internal/api"
 )
 
 const JobRetention = 24 * time.Hour
@@ -29,7 +31,7 @@ func (s *Store) CleanupJobs(now time.Time, logDir string, alive func(int) bool) 
 			s.db.Exec("ROLLBACK")
 		}
 	}()
-	st, err := s.queryLocked(`SELECT id, status, runner_pid, created_at, finished_at, log_path FROM dispatches WHERE kind='command'`)
+	st, err := s.queryLocked(`SELECT id, status, runner_pid, created_at, finished_at, log_path, completion FROM dispatches WHERE kind='command'`)
 	if err != nil {
 		return err
 	}
@@ -58,6 +60,11 @@ func (s *Store) CleanupJobs(now time.Time, logDir string, alive func(int) bool) 
 			remove = false
 		}
 		log := st.ColumnText(5)
+		if !active && log != "" && st.ColumnText(6) == api.UpgradeJobCompletion {
+			if _, err := os.Stat(log + api.UpgradeNotifiedSuffix); err != nil {
+				remove = false
+			}
+		}
 		if active && st.ColumnInt64(2) > 0 && log != "" {
 			// A detached runner owns these files until terminal collection commits.
 			// This also protects them when that DB transaction is temporarily rejected.
