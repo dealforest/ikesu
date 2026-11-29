@@ -8,12 +8,10 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
 
-	"github.com/charmbracelet/x/ansi"
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/endpoint"
 	"github.com/kazuph/ikesu/internal/input"
@@ -158,7 +156,7 @@ type machineClient struct {
 	blurred           bool
 	notice            string
 	noticeUntil       time.Time
-	remoteProbeToast  *render.Toast
+	machineToast      *render.Toast
 	forms             *tui.MachineForms
 	idle              *idleDialog
 	prune             *machinePrune
@@ -491,7 +489,7 @@ func (m *machineClient) advance(now time.Time) {
 	m.traceProbeTimeout(now)
 	if !m.noticeUntil.IsZero() && !now.Before(m.noticeUntil) {
 		m.notice = ""
-		m.remoteProbeToast = nil
+		m.machineToast = nil
 		m.idleToast = ""
 		m.noticeUntil = time.Time{}
 	}
@@ -499,9 +497,11 @@ func (m *machineClient) advance(now time.Time) {
 		m.pending.keys = nil
 	}
 	if m.pending != nil && !now.Before(m.pending.deadline) {
-		m.endpoints[m.pending.id].reason = "machine switch timed out"
-		if m.drag != nil && m.drag.started {
+		e := m.endpoints[m.pending.id]
+		if e.reason == "" && m.drag != nil && m.drag.started {
 			m.notify("the space could not be moved: its machine is not ready")
+		} else {
+			m.notifySwitchFailure(e, "machine switch timed out")
 		}
 		m.drag = nil
 		m.pending = nil
@@ -537,7 +537,5 @@ func (m *machineClient) advanceRemoteProbe(id string, c *endpointConnection, now
 	e := m.endpoints[id]
 	// The retired transport may still have events queued, including its EOF.
 	e.attempt++
-	reason := ansi.Strip(e.reason)
-	m.remoteProbeToast = &render.Toast{Title: e.profile.Label, Body: strings.Join(strings.Fields(reason), " ")}
-	m.noticeUntil = time.Now().Add(connectionNotice)
+	m.showMachineFailure(e, "")
 }

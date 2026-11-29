@@ -57,7 +57,7 @@ func (m *machineClient) paint() error {
 		m.forms.Overlay(&in)
 	}
 	if m.idle != nil {
-		in.Dialog, in.Menu = m.idle.dialog(), nil
+		in.Dialog, in.Menu = m.idle.dialog(m.size.Cols), nil
 	}
 	if m.prune != nil {
 		in.Dialog, in.Menu = m.prune.dialog.Render(m.pruneArea()), nil
@@ -65,8 +65,8 @@ func (m *machineClient) paint() error {
 	if m.idleToast != "" {
 		in.Toast = &render.Toast{Title: m.idleToast}
 	}
-	if m.remoteProbeToast != nil {
-		in.Toast = m.remoteProbeToast
+	if m.machineToast != nil {
+		in.Toast = m.machineToast
 	}
 	if m.approvalCanOpen(e) {
 		e.guardApproval.focus(fmt.Sprintf("p%d", e.snapshot.State.FocusedPane()))
@@ -80,7 +80,7 @@ func (m *machineClient) paint() error {
 	runawayToast, runawayDialog := m.overlayRunaway(&in)
 	m.sidebar.PaneStatus = nil
 	if e.connection == nil {
-		m.sidebar.PaneStatus = []string{e.profile.Label + ": " + e.status, e.reason, "手元のspaceは使える"}
+		m.sidebar.PaneStatus = []string{e.profile.Label + ": " + e.status, machineDisplayReason(e), "手元のspaceは使える"}
 	}
 	m.sidebar.Groups = m.sidebar.Groups[:0]
 	m.sidebar.Active = m.active
@@ -102,11 +102,7 @@ func (m *machineClient) paint() error {
 		if !group.profile.Enabled {
 			input = nil
 		}
-		reason := group.reason
-		if group.status == "awaiting approval" {
-			reason = group.approval
-		}
-		m.sidebar.Groups = append(m.sidebar.Groups, render.MachineGroup{ID: id, Label: group.profile.Label, Status: group.status, Reason: reason, Input: input})
+		m.sidebar.Groups = append(m.sidebar.Groups, render.MachineGroup{ID: id, Label: group.profile.Label, Status: group.status, Reason: machineDisplayReason(group), Input: input})
 	}
 	m.koiClock.ApplyFrame(&in, m.koiInput, &m.sidebar, time.Now(), tui.FossilExpiry())
 
