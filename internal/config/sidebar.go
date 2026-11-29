@@ -26,6 +26,19 @@ func (c Config) SidebarBounds() (lo, hi, normal int, err error) {
 	normal = max(lo, min(hi, normal))
 	return
 }
+
+const (
+	MachineSidebarRules = "rules"
+	MachineSidebarBands = "bands"
+)
+
+func (c Config) MachineSidebarStyle() string {
+	if c.UI.MachineSidebarStyle == MachineSidebarBands {
+		return MachineSidebarBands
+	}
+	return MachineSidebarRules
+}
+
 func (c Config) WorkspaceDensity() string {
 	switch c.UI.WorkspacePanelDensity {
 	case "slim", "oneline":

@@ -17,8 +17,9 @@ import (
 // MachineForms shares the native form controls without owning a model or PTYs.
 // The caller serializes post callbacks with input and closes its parent context.
 type MachineForms struct {
-	app    *App
-	cancel context.CancelFunc
+	app          *App
+	sidebarStyle *sidebarStylePicker
+	cancel       context.CancelFunc
 }
 
 func NewMachineForms(ctx context.Context, catalog string, post func(func())) *MachineForms {
@@ -47,6 +48,10 @@ func (f *MachineForms) Open(action string, state *model.AppState) error {
 func (f *MachineForms) Input(event input.Event, state *model.AppState) bool {
 	a := f.app
 	a.st = state
+	if f.sidebarStyle != nil {
+		f.sidebarStyleInput(event)
+		return true
+	}
 	if a.dialog == nil && a.menu == nil {
 		return false
 	}
@@ -115,7 +120,19 @@ func (f *MachineForms) SetMachineRequester(request func(string) error) {
 	f.app.machineRequest = request
 }
 
+func (f *MachineForms) SetNativeMenus(native bool) {
+	f.app.sidebarConfig.UI.NativeMenus = native
+	if native {
+		f.sidebarStyle = nil
+	}
+}
+
 func (f *MachineForms) Overlay(in *render.Input) {
+	if f.sidebarStyle != nil {
+		dialog := f.sidebarStyle.dialog()
+		in.Dialog, in.Menu, in.Help, in.Settings = &dialog, nil, nil, nil
+		return
+	}
 	if f.app.dialog != nil {
 		d := f.app.dialog.d
 		in.Dialog, in.Menu, in.Help, in.Settings = &d, nil, nil, nil

@@ -1,6 +1,7 @@
 package render
 
 import (
+	"maps"
 	"math"
 	"testing"
 	"time"
@@ -187,6 +188,7 @@ func TestKoiMotionMiniLifecycleAndNamespace(t *testing.T) {
 	now := time.Unix(100, 0)
 	clock.Apply(&in, nil, now, 15*time.Second)
 	frame := Compose(in).Frame
+	clock.AcceptFrame(frame.KoiScene)
 	if len(frame.KoiScene.Mini) != 1 {
 		t.Fatal("mini missing")
 	}
@@ -197,6 +199,7 @@ func TestKoiMotionMiniLifecycleAndNamespace(t *testing.T) {
 	for tick := 1; tick <= 120; tick++ {
 		clock.Apply(&in, nil, now.Add(time.Duration(tick)*KoiInterval), 15*time.Second)
 		frame = AnimateKoi(frame.KoiScene, in)
+		clock.AcceptFrame(frame.KoiScene)
 	}
 	if len(frame.KoiScene.Fish) != 1 || len(frame.KoiScene.Mini) != 1 {
 		t.Fatal("pond and band identities mixed")
@@ -206,49 +209,42 @@ func TestKoiMotionMiniLifecycleAndNamespace(t *testing.T) {
 	}
 	in.Panes[1].Status.Key = "idle"
 	frame = Compose(in).Frame
+	clock.AcceptFrame(frame.KoiScene)
 	if len(frame.KoiScene.Mini) != 1 || !clock.motion[mini.Agent.ID].Leaving {
 		t.Fatal("mini vanished on idle")
 	}
 	for tick := 121; tick <= 400; tick++ {
 		clock.Apply(&in, nil, now.Add(time.Duration(tick)*KoiInterval), 15*time.Second)
 		frame = AnimateKoi(frame.KoiScene, in)
+		clock.AcceptFrame(frame.KoiScene)
 	}
 	if len(frame.KoiScene.Mini) != 0 {
 		t.Fatal("departed mini retained")
 	}
 }
 
-func TestKoiMotionMachineHeaderAndSectionBandCounts(t *testing.T) {
+func TestKoiMotionDropsFormerGroupLaneInMachineSidebar(t *testing.T) {
 	in := koiFixture(t, 1)
 	in.State.Workspaces[0].Section = model.SectionWork
 	in.Panes[1].Status.Key = "working"
 	remote := in
 	machines := MachineSidebar{Groups: []MachineGroup{{ID: "local", Label: "local", Input: &in}, {ID: "remote", Label: "mini", Input: &remote}}, Active: "local"}
-	frame := ComposeMachines(in, &machines).Frame
-	headerFish, sectionFish := 0, 0
-	for _, fish := range frame.KoiScene.Mini {
-		found := false
-		for _, hit := range machines.Hits {
-			if hit.Right || hit.New || hit.Rect.Y != fish.Rect.Y {
-				continue
-			}
-			if hit.Header {
-				headerFish++
-				found = true
-				break
-			}
-			if hit.Row.Kind == RowSection && hit.Row.Section != model.SectionNone {
-				sectionFish++
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Fatal("mini outside machine or colored section band", fish)
+	ComposeMachines(in, &machines)
+	in.KoiMotion = map[string]koiMotion{}
+	for _, hit := range machines.Hits {
+		if !hit.Right && hit.Header {
+			in.KoiMotion["old"] = koiMotion{Group: "mini:old:work", Pond: hit.Rect, Agent: KoiAgent{ID: "old"}}
 		}
 	}
-	if headerFish != 1 || sectionFish != 2 {
-		t.Fatal("wrong number of working-workspace fish per band", headerFish, sectionFish)
+	before := maps.Clone(in.KoiMotion)
+	scene := KoiSceneFor(in, &machines)
+	if len(before) == 0 || !maps.Equal(before, in.KoiMotion) {
+		t.Fatalf("render changed motion: before=%v after=%v", before, in.KoiMotion)
+	}
+	for _, band := range scene.Bands {
+		if band.ID == "mini:old:work" {
+			t.Fatal("render reused a former lane")
+		}
 	}
 }
 

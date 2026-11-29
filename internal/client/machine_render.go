@@ -42,6 +42,19 @@ func (m *machineClient) displayMachineOrder() []string {
 	return order
 }
 
+func (e *managedEndpoint) machineGroup(id string) render.MachineGroup {
+	input := e.snapshot
+	if !e.profile.Enabled || id != "local" && e.snapshotAttempt != e.attempt {
+		input = nil
+	}
+	return render.MachineGroup{
+		ID: id, Label: e.profile.Label, Status: e.status, Reason: machineDisplayReason(e), Input: input,
+		InputStalled:          e.connection != nil && e.connection.inputStalled(),
+		AwaitingSnapshot:      e.snapshotAttempt != e.attempt,
+		DisconnectedKoiSpaces: e.disconnectedKoiSpaces,
+	}
+}
+
 func (m *machineClient) paint() error {
 	defer benchstage.Span("client.paint")()
 	if m.inputBatch || m.outputFence.Waiting(time.Now()) {
@@ -79,6 +92,7 @@ func (m *machineClient) paint() error {
 	if err := m.inputSource.Prefix(in.Prefix, in.SidebarConfig.Experimental.SwitchASCIIInputSourceInPrefix); err != nil {
 		m.notify("input source: " + err.Error())
 	}
+	m.applyMachineSidebarStyle(&in)
 	if m.forms != nil {
 		m.forms.Overlay(&in)
 	}
@@ -132,15 +146,10 @@ func (m *machineClient) paint() error {
 		}
 	}
 	for _, id := range m.displayMachineOrder() {
-		group := m.endpoints[id]
-		input := group.snapshot
-		// Cached Local rows remain selectable during a live handoff.
-		if !group.profile.Enabled || id != "local" && group.snapshotAttempt != group.attempt {
-			input = nil
-		}
-		m.sidebar.Groups = append(m.sidebar.Groups, render.MachineGroup{ID: id, Label: group.profile.Label, Status: group.status, Reason: machineDisplayReason(group), Input: input, InputStalled: group.connection != nil && group.connection.inputStalled()})
+		m.sidebar.Groups = append(m.sidebar.Groups, m.endpoints[id].machineGroup(id))
 	}
-	m.koiClock.ApplyFrame(&in, m.koiInput, &m.sidebar, time.Now(), tui.FossilExpiry())
+	m.sidebar.ConnectionBlinkTime = time.Now()
+	m.koiClock.ApplyFrame(&in, m.koiInput, &m.sidebar, m.sidebar.ConnectionBlinkTime, tui.FossilExpiry())
 
 	var composed *render.Output
 	if len(m.sidebar.Groups) == 1 && e.connection != nil && m.sidebar.Oyagoi == nil {
@@ -150,6 +159,7 @@ func (m *machineClient) paint() error {
 		composed = m.composer.ComposeClient(in, &m.sidebar, m.clientVersion, m.notice != "")
 	}
 	m.koiInput, m.koiScene = in, composed.Frame.KoiScene
+	m.koiClock.AcceptFrame(m.koiScene)
 	m.koiRetained = composed.Frame.W != m.size.Cols || composed.Frame.H != m.size.Rows
 	m.koiVisible = !m.koiRetained && !m.blurred && composed.Frame.KoiActive
 	if !m.koiVisible {

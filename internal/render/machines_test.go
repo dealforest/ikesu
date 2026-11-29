@@ -75,7 +75,9 @@ func TestMachineSidebarKeepsOriginalIDsAndOnlySelectedEndpointAccent(t *testing.
 		state.State.Workspaces[0].CustomName = true
 	}
 	local := Input{ServerUI: true, State: localState}
+	local.SidebarConfig.UI.MachineSidebarStyle = "bands"
 	remote := Input{ServerUI: true, State: remoteState}
+	remote.SidebarConfig.UI.MachineSidebarStyle = "bands"
 	machines := MachineSidebar{Groups: []MachineGroup{{ID: "local", Label: "Local", Status: "online", Input: &local}, {ID: "m-original", Label: "Mini test", Status: "online", Input: &remote}}, Active: "local"}
 	for _, selected := range []string{"local", "m-original"} {
 		machines.Active = selected
@@ -85,7 +87,7 @@ func TestMachineSidebarKeepsOriginalIDsAndOnlySelectedEndpointAccent(t *testing.
 		}
 		out := ComposeMachines(active, &machines)
 		text := screenText(t, out, 160, 45)
-		for _, want := range []string{"Local real", "Remote real", "▾ Mini test", "Local: online", "Mini test: online"} {
+		for _, want := range []string{"Local real", "Remote real", "▾     Local", "▾  ●  Mini test"} {
 			if !strings.Contains(text, want) {
 				t.Fatal("missing machine/sidebar content", want)
 			}
@@ -104,8 +106,8 @@ func TestMachineSidebarKeepsOriginalIDsAndOnlySelectedEndpointAccent(t *testing.
 				t.Fatal("machine workspace ID was rewritten", hit)
 			}
 			cell := out.Frame.Cell(hit.Rect.X, hit.Rect.Y)
-			if (cell.Content == "▌") != (machine == selected) {
-				t.Fatal("accent leaked across endpoints", machine, selected, cell)
+			if (cell.Style.Bg != nil) != (machine == selected) || cell.Content == "▌" {
+				t.Fatal("wrong background selection across endpoints", machine, selected, cell.Style)
 			}
 		}
 	}
@@ -121,24 +123,34 @@ func TestMachineSidebarKeepsOriginalIDsAndOnlySelectedEndpointAccent(t *testing.
 
 func TestMachineSidebarScrollRetainsHeadingsAndFullCardWidth(t *testing.T) {
 	local, remote, second := Input{ServerUI: true, State: testState(160, 23)}, Input{ServerUI: true, State: testState(160, 23)}, Input{ServerUI: true, State: testState(160, 23)}
+	local.SidebarConfig.UI.MachineSidebarStyle = "bands"
 	for i := 0; i < 5; i++ {
 		remote.State.Apply(model.CmdNewWorkspace{Cwd: t.TempDir(), NoFocus: true})
 	}
 	m := MachineSidebar{Active: "local", Groups: []MachineGroup{{ID: "local", Input: &local}, {ID: "remote", Label: "Mini test", Input: &remote}, {ID: "second", Label: "Second mini", Input: &second}}}
-	for _, scenario := range []struct{ offset, remoteHeader, firstCard, secondHeader int }{{0, 8, 0, -1}, {3, 5, 0, -1}, {12, 5, 3, 17}} {
+	for _, scenario := range []struct{ offset, remoteHeader, firstCard, secondHeader int }{{0, 9, 0, -1}, {3, 7, 1, -1}, {11, 7, 5, 15}, {15, 7, 5, 15}} {
 		m.Scroll = scenario.offset
 		out := ComposeMachines(local, &m)
-		if out.Frame.Cell(0, 2).Content != "▾" {
+		if m.MaxScroll != 11 || m.Scroll != min(scenario.offset, m.MaxScroll) {
+			t.Fatalf("scroll=%d max=%d at offset %d, want clamped to 11", m.Scroll, m.MaxScroll, scenario.offset)
+		}
+		if out.Frame.Cell(0, 2).Content != "▾" || out.Frame.Cell(2, 4).Content != "▾" {
 			t.Fatal("Local section heading scrolled out")
 		}
 		found := false
 		for _, hit := range m.Hits {
 			area := SidebarViewForInput(local).Workspace.Rect
-			if hit.Rect.X != area.X || hit.Rect.Y >= area.Y+area.H {
+			if hit.Right || hit.Rect.Y >= area.Y+area.H {
 				continue
 			}
-			if !hit.New && hit.Rect.W != 25 {
-				t.Fatal("scrollbar narrowed machine hit area", hit)
+			if !hit.IsHeaderButton() {
+				wantX := area.X
+				if !hit.Header {
+					wantX++
+				}
+				if hit.Rect.X != wantX || hit.Rect.X+hit.Rect.W != area.X+area.W {
+					t.Fatal("scrolling changed the machine row's horizontal bounds", hit)
+				}
 			}
 			if hit.Header && hit.Machine == "remote" && hit.Rect.Y != scenario.remoteHeader {
 				t.Fatal("machine heading moved with cards", hit, scenario)
@@ -153,7 +165,7 @@ func TestMachineSidebarScrollRetainsHeadingsAndFullCardWidth(t *testing.T) {
 				t.Fatal("next group clipped or misplaced", hit, scenario)
 			}
 		}
-		if !found {
+		if !found && scenario.firstCard >= 0 {
 			t.Fatal("remote cards disappeared")
 		}
 		if scenario.secondHeader >= 0 {
@@ -166,15 +178,19 @@ func TestMachineSidebarScrollRetainsHeadingsAndFullCardWidth(t *testing.T) {
 
 func TestMachineSidebarDropIndicatorUsesRemoteGroupCoordinates(t *testing.T) {
 	localState, remoteState := testState(160, 45), testState(160, 45)
+	remoteState.Workspaces[0].Section = model.SectionFavorite
+	remoteState.Apply(model.CmdNewWorkspace{Cwd: t.TempDir(), NoFocus: true})
 	remoteState.Apply(model.CmdNewWorkspace{Cwd: t.TempDir(), NoFocus: true})
 	local, remote := Input{ServerUI: true, State: localState}, Input{ServerUI: true, State: remoteState}
-	drop := 2
-	remote.Dragging, remote.DraggedWorkspace, remote.DropIndex = true, 0, &drop
+	remote.SidebarConfig.UI.MachineSidebarStyle = "bands"
+	local.SidebarConfig.UI.MachineSidebarStyle = "bands"
+	drop := 3
+	remote.Dragging, remote.DraggedWorkspace, remote.DropIndex = true, 1, &drop
 	machines := MachineSidebar{Groups: []MachineGroup{{ID: "local", Input: &local}, {ID: "remote", Input: &remote}}, Active: "remote"}
 	out := ComposeMachines(remote, &machines)
 	last := -1
 	for _, hit := range machines.Hits {
-		if hit.Machine == "remote" && hit.Row.Ws == 1 && (hit.Row.Kind == RowWorkspace || hit.Row.Kind == RowGit || hit.Row.Kind == RowCardBlank) {
+		if hit.Machine == "remote" && hit.Row.Ws == 2 && hit.Row.isWorkspaceCard() {
 			last = max(last, hit.Rect.Y)
 		}
 	}
@@ -182,7 +198,7 @@ func TestMachineSidebarDropIndicatorUsesRemoteGroupCoordinates(t *testing.T) {
 		t.Fatal("remote card hit area missing")
 	}
 	area := SidebarViewForInput(remote).Workspace.Rect
-	for x := area.X; x < area.X+area.W; x++ {
+	for x := area.X + 2; x < area.X+area.W; x++ {
 		cell := out.Frame.Cell(x, last+1)
 		if cell.Content != "─" || !reflect.DeepEqual(cell.Style.Fg, out.Frame.Palette.Accent) {
 			t.Fatal("remote insertion line missing", x, last+1, cell)
@@ -190,12 +206,12 @@ func TestMachineSidebarDropIndicatorUsesRemoteGroupCoordinates(t *testing.T) {
 	}
 	machines.Active = "local"
 	out = ComposeMachines(local, &machines)
-	if out.Frame.Cell(area.X, last+1).Content == "─" {
+	if out.Frame.Cell(area.X+2, last+1).Content == "─" {
 		t.Fatal("hidden remote drag leaked into Local")
 	}
 	machines.DropMachine, machines.DropIndex = "remote", &drop
 	out = ComposeMachines(local, &machines)
-	if out.Frame.Cell(area.X, last+1).Content != "─" {
+	if out.Frame.Cell(area.X+2, last+1).Content != "─" {
 		t.Fatal("pending remote drop indicator was not drawn while Local remains selected")
 	}
 }
@@ -204,9 +220,13 @@ func TestPendingMachineSectionHighlightsOnlyItsTargetWithoutSelectingRemote(t *t
 	localState, remoteState := testState(160, 45), testState(160, 45)
 	remoteState.Apply(model.CmdNewWorkspace{Cwd: t.TempDir(), NoFocus: true, Section: model.SectionWork})
 	local, remote := Input{ServerUI: true, State: localState}, Input{ServerUI: true, State: remoteState}
+	local.SidebarConfig.UI.MachineSidebarStyle = "bands"
 	machines := MachineSidebar{Groups: []MachineGroup{{ID: "local", Input: &local}, {ID: "remote", Input: &remote}}, Active: "local", DropMachine: "remote", DropSection: model.SectionWork}
+	plainMachines := machines
+	plainMachines.DropMachine, plainMachines.DropSection = "", ""
+	plain := ComposeMachines(local, &plainMachines).Frame
 	out := ComposeMachines(local, &machines)
-	found := false
+	found, insertionFound := false, false
 	for _, hit := range machines.Hits {
 		if hit.Machine == "remote" && hit.Row.Kind == RowSection && hit.Row.Section == model.SectionWork {
 			found = true
@@ -235,41 +255,70 @@ func TestPendingMachineSectionHighlightsOnlyItsTargetWithoutSelectingRemote(t *t
 			t.Fatal("pending section move selected a hidden Remote card")
 		}
 		if hit.Machine == "remote" && hit.Row.Kind == RowWorkspace && remoteState.Workspaces[hit.Row.Ws].SidebarSection() == model.SectionWork {
+			insertionFound = true
+			y := hit.Rect.Y - 1
+			if out.Frame.Cell(hit.Rect.X-1, y).Content != "│" {
+				t.Fatal("pending section move erased the guide")
+			}
 			for x := hit.Rect.X; x < hit.Rect.X+hit.Rect.W; x++ {
-				cell := out.Frame.Cell(x, hit.Rect.Y)
-				if cell.Content != "─" || !reflect.DeepEqual(cell.Style.Fg, out.Frame.Palette.Accent) {
-					t.Fatal("pending section move has no insertion line at its target", x)
+				cell := out.Frame.Cell(x, y)
+				if base := plain.Cell(x, y); cell.Content != base.Content || cell.Width != base.Width {
+					t.Fatalf("insertion line obscured the group heading at %d,%d: %+v", x, y, cell)
+				}
+				if cell.Width != 0 && (cell.Style.Underline != uv.UnderlineSingle || cell.Style.UnderlineColor != out.Frame.Palette.Accent) {
+					t.Fatalf("pending section move has no insertion underline at %d,%d: %+v", x, y, cell)
 				}
 			}
 		}
 	}
-	if !found || remote.DragSection != "" || localState.Active != 0 || remoteState.Active != 0 {
+	if !found || !insertionFound || remote.DragSection != "" || localState.Active != 0 || remoteState.Active != 0 {
 		t.Fatal("missing target or composition mutated endpoint navigation")
 	}
 }
 
-func TestMachineInsertionBeforeCardUsesPrecedingBlankRow(t *testing.T) {
+func TestMachineInsertionBeforeCardPreservesCards(t *testing.T) {
 	local, remote := Input{ServerUI: true, State: testState(160, 45)}, Input{ServerUI: true, State: testState(160, 45)}
+	remote.SidebarConfig.UI.MachineSidebarStyle = "bands"
+	local.SidebarConfig.UI.MachineSidebarStyle = "bands"
 	remote.State.Apply(model.CmdNewWorkspace{Cwd: t.TempDir(), NoFocus: true})
 	remote.State.Apply(model.CmdNewWorkspace{Cwd: t.TempDir(), NoFocus: true})
 	drop := 1
-	m := MachineSidebar{Active: "remote", Groups: []MachineGroup{{ID: "local", Input: &local}, {ID: "remote", Input: &remote}}, DropMachine: "remote", DropIndex: &drop}
-	out := ComposeMachines(remote, &m)
-	for _, hit := range m.Hits {
-		if hit.Machine == "remote" && hit.Workspace != 0 && hit.Row.Kind == RowWorkspace && hit.Row.Ws == drop {
-			for x := 0; x < hit.Rect.W; x++ {
-				c := out.Frame.Cell(x, hit.Rect.Y-1)
-				if c.Content != "─" || !reflect.DeepEqual(c.Style.Fg, out.Frame.Palette.Accent) {
-					t.Fatal("insertion line is not on preceding card gap", x, hit, c)
+	for _, gap := range []int{0, 1} {
+		remote.SidebarConfig.UI.Sidebar.Spaces.RowGap = gap
+		m := MachineSidebar{Active: "remote", Groups: []MachineGroup{{ID: "local", Input: &local}, {ID: "remote", Input: &remote}}}
+		plain := ComposeMachines(remote, &m).Frame
+		m.DropMachine, m.DropIndex = "remote", &drop
+		f := ComposeMachines(remote, &m).Frame
+		found := false
+		for _, hit := range m.Hits {
+			if hit.Machine != "remote" || hit.Workspace == 0 || hit.Row.Kind != RowWorkspace || hit.Row.Ws != drop {
+				continue
+			}
+			found = true
+			if f.Cell(hit.Rect.X-1, hit.Rect.Y-1).Content != "│" {
+				t.Fatal("insertion line erased the guide")
+			}
+			for x := hit.Rect.X; x < hit.Rect.X+hit.Rect.W; x++ {
+				c := f.Cell(x, hit.Rect.Y-1)
+				switch gap {
+				case 0:
+					if c.Content != plain.Cell(x, hit.Rect.Y-1).Content || c.Style.UnderlineColor != f.Palette.Accent {
+						t.Fatal("insertion underline lost or obscured preceding card", x, hit, c)
+					}
+				case 1:
+					if c.Content != "─" || c.Style.Fg != f.Palette.Accent {
+						t.Fatal("insertion line is not on preceding card gap", x, hit, c)
+					}
+				}
+				if *f.Cell(x, hit.Rect.Y) != *plain.Cell(x, hit.Rect.Y) {
+					t.Fatal("insertion indicator obscured destination card", x, hit)
 				}
 			}
-			if out.Frame.Cell(0, hit.Rect.Y).Content == "─" {
-				t.Fatal("insertion line erased target workspace name")
-			}
-			return
+		}
+		if !found {
+			t.Fatal("target workspace missing")
 		}
 	}
-	t.Fatal("target workspace missing")
 }
 
 func TestMachineInputStallAppearsBelowHeadingAndOnActivePane(t *testing.T) {
@@ -311,5 +360,55 @@ func TestMachineInputStallAppearsBelowHeadingAndOnActivePane(t *testing.T) {
 				t.Fatalf("stall status overwrote pane content at %d,%d", x, row)
 			}
 		}
+	}
+}
+
+func TestMachineRulesSidebarScrollRetainsHeadingsAndFullCardWidth(t *testing.T) {
+	for _, style := range []string{"", "rules"} {
+		t.Run("style="+style, func(t *testing.T) {
+			local, remote, second := Input{ServerUI: true, State: testState(160, 23)}, Input{ServerUI: true, State: testState(160, 23)}, Input{ServerUI: true, State: testState(160, 23)}
+			local.SidebarConfig.UI.MachineSidebarStyle = style
+			for i := 0; i < 5; i++ {
+				remote.State.Apply(model.CmdNewWorkspace{Cwd: t.TempDir(), NoFocus: true})
+			}
+			m := MachineSidebar{Active: "local", Groups: []MachineGroup{{ID: "local", Input: &local}, {ID: "remote", Label: "Mini test", Input: &remote}, {ID: "second", Label: "Second mini", Input: &second}}}
+			for _, scenario := range []struct{ offset, remoteHeader, firstCard, secondHeader int }{{0, 8, 0, -1}, {3, 5, 0, -1}, {12, 5, 3, 17}} {
+				m.Scroll = scenario.offset
+				out := ComposeMachines(local, &m)
+				if out.Frame.Cell(0, 2).Content != "▾" {
+					t.Fatal("Local section heading scrolled out")
+				}
+				found := false
+				for _, hit := range m.Hits {
+					area := SidebarViewForInput(local).Workspace.Rect
+					if hit.Rect.X != area.X || hit.Rect.Y >= area.Y+area.H {
+						continue
+					}
+					if !hit.New && hit.Rect.W != 25 {
+						t.Fatal("scrollbar narrowed machine hit area", hit)
+					}
+					if hit.Header && hit.Machine == "remote" && hit.Rect.Y != scenario.remoteHeader {
+						t.Fatal("machine heading moved with cards", hit, scenario)
+					}
+					if hit.Workspace != 0 && hit.Row.Kind == RowWorkspace && hit.Machine == "remote" && !found {
+						if hit.Row.Ws != scenario.firstCard {
+							t.Fatal("wrong first visible card", hit, scenario)
+						}
+						found = true
+					}
+					if hit.Header && hit.Machine == "second" && hit.Rect.Y != scenario.secondHeader {
+						t.Fatal("next group clipped or misplaced", hit, scenario)
+					}
+				}
+				if !found {
+					t.Fatal("remote cards disappeared")
+				}
+				if scenario.secondHeader >= 0 {
+					if out.Frame.Cell(0, scenario.secondHeader).Content != "▾" {
+						t.Fatal("second machine heading missing")
+					}
+				}
+			}
+		})
 	}
 }

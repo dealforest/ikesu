@@ -2,6 +2,7 @@ package render
 
 import (
 	"github.com/kazuph/ikesu/internal/layout"
+	"maps"
 	"math"
 	"sort"
 	"time"
@@ -159,15 +160,14 @@ func koiMotionPose(agent KoiAgent, pond layout.Rect, in Input, w, h int) KoiFish
 	return KoiFish{Agent: agent, Rect: layout.Rect{X: int(x), Y: int(y), W: w, H: h}, Lane: pond, X: x, Y: y, Direction: direction, Wag: wag, Depth: depth, Swimming: swimming}
 }
 
-// AnimateKoi reuses the last composition's proven empty regions. No UI model,
+// AnimateKoi reuses the last composition's swim lanes. No UI model,
 // pane grid or server snapshot is composed on a decoration tick.
 func AnimateKoi(scene KoiScene, in Input) *Frame {
 	next := scene
+	in.KoiMotion = maps.Clone(in.KoiMotion)
+	next.motion = in.KoiMotion
 	populateKoiPond(&next, in)
-	next.Mini = nil
-	for _, band := range scene.Bands {
-		next.Mini = append(next.Mini, koiResidentsFor(band.Agents, band.Capacity, band.Lane, in, band.ID, 6, 1)...)
-	}
+	populateKoiMini(&next, in)
 	f := &Frame{KoiScene: next}
 	for _, fish := range next.Fish {
 		f.KoiActive = f.KoiActive || fish.Swimming || fish.Agent.State == "blocked" || fish.Agent.Glow

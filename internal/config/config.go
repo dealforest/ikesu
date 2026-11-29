@@ -104,6 +104,7 @@ type Config struct {
 		SidebarStartCollapsed         bool          `toml:"sidebar_start_collapsed"`
 		OpaqueBackground              bool          `toml:"opaque_background"`
 		TransparentSidebarCards       bool          `toml:"transparent_sidebar_cards"`
+		MachineSidebarStyle           string        `toml:"machine_sidebar_style"`
 		WorkspacePanelDensity         string        `toml:"workspace_panel_density"`
 		AgentPanelScope               string        `toml:"agent_panel_scope"`
 		AgentPanelSort                string        `toml:"agent_panel_sort"`

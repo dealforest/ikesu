@@ -233,7 +233,7 @@ func drawConfiguredAgent(f *Frame, s *model.AppState, in Input, r SidebarRow, co
 	}
 	drawTokens(f, x+1, y, max(0, w-1), tokens)
 }
-func drawConfiguredSpace(f *Frame, s *model.AppState, in Input, r SidebarRow, configured []config.SidebarToken, x, y, w int) {
+func drawConfiguredSpace(f *Frame, s *model.AppState, in Input, r SidebarRow, configured []config.SidebarToken, x, y, w int, number sidebarSpaceNumber) {
 	ws := s.Workspaces[r.Ws]
 	base := uv.Style{Fg: f.Palette.Text}
 	if r.Ws == s.Active || (in.Dragging && r.Ws == in.DraggedWorkspace) || (in.SelectedWorkspace != nil && *in.SelectedWorkspace == r.Ws) {
@@ -261,11 +261,10 @@ func drawConfiguredSpace(f *Frame, s *model.AppState, in Input, r SidebarRow, co
 			if v.text == "" || ws.CustomName {
 				v.text = WorkspaceDisplayName(ws, in.Panes)
 			}
-			for rank, index := range s.VisibleWorkspaceOrder() {
-				if index == r.Ws {
-					tokens = append(tokens, styledToken{name: "workspace_number", text: fmt.Sprint(rank + 1), style: tokenStyle(t, uv.Style{Fg: f.Palette.Dim, Bg: base.Bg, Attrs: uv.AttrBold}), fixed: true})
-					break
-				}
+			if number.value > 0 {
+				w = in.numberedSpaceWidth(x, w, number.width)
+				padding, digits := number.parts()
+				tokens = append(tokens, styledToken{name: "workspace_number", text: padding + digits, style: tokenStyle(t, uv.Style{Fg: f.Palette.Dim, Bg: base.Bg, Attrs: uv.AttrBold}), fixed: true})
 			}
 		case "branch":
 			v.text = in.Git[r.Ws].Branch

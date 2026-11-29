@@ -28,7 +28,7 @@ func TestParityJobsObservedRunningAndExitRow(t *testing.T) {
 			col = Green
 		}
 		drawJobRow(f, Input{Jobs: []JobRow{{Label: "PARITY_JOB", Status: tc.status,
-			CallerPane: "p1", Elapsed: "0s", ExitCode: tc.exit, Color: col}}}, 0, 0, 0, 25)
+			CallerPane: "p1", Elapsed: "0s", ExitCode: tc.exit, Color: col}}}, 0, 0, 0, 25, false)
 		got := ""
 		for _, c := range f.Cells {
 			got += c.Content
@@ -51,7 +51,7 @@ func TestEndpointJobRowUsesPanelBackgroundIndependentlyOfCardFlag(t *testing.T) 
 			f := NewFrame(25, 1)
 			f.Palette = CustomPalette("tokyo-night", map[string]string{"panel_bg": value, "surface_dim": "#16161e"})
 			drawJobRow(f, Input{ServerUI: endpoint, Jobs: []JobRow{{Status: "cancelled", Color: Red,
-				CallerPane: "p1", Elapsed: "0s", Label: "PARITY_"}}}, 0, 0, 0, 25)
+				CallerPane: "p1", Elapsed: "0s", Label: "PARITY_"}}}, 0, 0, 0, 25, false)
 			want := f.Palette.SurfDim
 			if endpoint {
 				want = f.Palette.PopupBG

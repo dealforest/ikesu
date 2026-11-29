@@ -24,6 +24,8 @@ import (
 )
 
 type managedEndpoint struct {
+	snapshotFromPreviousEndpoint bool
+
 	runawayAlerts    []endpoint.RunawayAlert
 	oyagoiProjection *oyagoiProjection
 	oyagoiCheck      *oyagoiSelection
@@ -45,6 +47,7 @@ type managedEndpoint struct {
 	retry                    retryPolicy
 	status, reason, approval string
 	snapshot                 *render.Input
+	disconnectedKoiSpaces    []int
 	epoch                    uint64
 	requestAck               bool
 	hostKbdFlags             int
@@ -109,6 +112,9 @@ type machineClient struct {
 	koiRetained        bool
 	koiInput           render.Input
 	koiScene           render.KoiScene
+
+	sidebarStylePreview        string
+	sidebarStyleStartupChecked bool
 
 	workspaceKeyReleases map[rune]bool
 
@@ -210,7 +216,7 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 	}
 	defer m.trace.Close()
 	m.koiKitty = kitty.SupportsImages(in, out)
-	m.endpoints["local"] = &managedEndpoint{profile: machine.Profile{ID: "local", Label: "Local", Session: session, Enabled: true}}
+	m.endpoints["local"] = &managedEndpoint{profile: machine.Profile{ID: "local", Label: machine.LocalLabel, Session: session, Enabled: true}}
 	if len(settings.retryLocal) != 0 {
 		m.endpoints["local"].restarting = true
 		m.endpoints["local"].resumeInput = true
@@ -219,19 +225,7 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 	}
 	m.held = settings.retryHeld
 	settings.retryHeld = nil
-	m.forms = tui.NewMachineForms(ctx, m.catalogPath(), func(fn func()) { m.post(ctx, endpointEvent{formUpdate: fn}) })
-	m.forms.SetUpgradeHook(m.startUpgradeJob)
-	m.forms.SetMachineRequester(func(action string) error {
-		if action == "idle_panes" {
-			m.openIdlePanes()
-			return nil
-		}
-		if action == endpoint.PruneWorkspaces {
-			m.openPruneWorkspaces()
-			return nil
-		}
-		return fmt.Errorf("unsupported action: %s", action)
-	})
+	m.initMachineForms()
 	defer m.forms.Close()
 	defer func() { _, _ = out.Write(m.frames.RestoreCursor()) }()
 	defer m.inputSource.Prefix(false, false)
@@ -411,11 +405,13 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 			}
 		case <-alarm:
 			now := time.Now()
-			if m.koiVisible && !m.paintQueued && !m.koiNext.IsZero() && !now.Before(m.koiNext) && m.nextDeadline().Equal(m.koiNext) {
-				if err := m.paintKoi(now); err != nil {
-					return pumpDone
+			if m.koiVisible && !m.paintQueued && next.Equal(m.koiNext) {
+				if blink := m.machineConnectionBlinkDeadline(); blink.IsZero() || now.Before(blink) {
+					if err := m.paintKoi(now); err != nil {
+						return pumpDone
+					}
+					continue
 				}
-				continue
 			}
 			m.advance(now)
 			if err := m.paint(); err != nil {
@@ -463,6 +459,7 @@ func (m *machineClient) nextDeadline() time.Time {
 		}
 	}
 	include(m.noticeUntil)
+	include(m.machineConnectionBlinkDeadline())
 	if !m.paintQueued {
 		include(m.koiNext)
 	}
@@ -487,6 +484,22 @@ func (m *machineClient) nextDeadline() time.Time {
 		}
 	}
 	return next
+}
+
+func (m *machineClient) machineConnectionBlinkDeadline() time.Time {
+	active := m.endpoints[m.active]
+	if m.paintQueued || m.sidebar.ConnectionBlinkTime.IsZero() || active == nil || active.snapshot == nil {
+		return time.Time{}
+	}
+	for _, id := range m.order {
+		if e := m.endpoints[id]; e != nil && e.machineGroup(id).ConnectionPending() {
+			// Base the deadline on the last frame so another event cannot skip a
+			// color change by waking the loop just after a blink boundary.
+			interval := render.MachineConnectionBlinkInterval
+			return m.sidebar.ConnectionBlinkTime.Truncate(interval).Add(interval)
+		}
+	}
+	return time.Time{}
 }
 
 func (m *machineClient) deferUpgrade() {

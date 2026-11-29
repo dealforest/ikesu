@@ -282,6 +282,7 @@ func (a *App) drawAt(started time.Time) {
 	}
 	out := render.ComposeClient(in, nil, a.clientVersion, false)
 	a.koiScene = out.Frame.KoiScene
+	a.koiClock.AcceptFrame(a.koiScene)
 	a.koiLocalActive = out.Frame.KoiActive && !a.windowBlurred
 	a.koiInput = in
 	a.koiAnchor = *out

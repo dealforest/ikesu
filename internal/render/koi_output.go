@@ -2,13 +2,15 @@ package render
 
 import (
 	"bytes"
-	"github.com/kazuph/ikesu/internal/kitty"
 	"image"
 	"image/color"
 	"image/draw"
 	"image/png"
 	"math"
+	"math/bits"
 	"sync/atomic"
+
+	"github.com/kazuph/ikesu/internal/kitty"
 )
 
 const (
@@ -121,8 +123,14 @@ func drawKoiOctants(f *Frame, fish KoiFish) {
 			if cell == nil || cell.Width != 1 {
 				continue
 			}
+			if _, band := cell.Style.Bg.(machineHeaderBackground); band {
+				continue
+			}
 			oldMask := -1
 			if cell.Content != " " {
+				if _, heading := cell.Style.Fg.(machineHeadingForeground); heading {
+					continue
+				}
 				for i, r := range octantRunes {
 					if cell.Content == string(r) {
 						oldMask = i
@@ -209,7 +217,14 @@ func drawKoiRowOctants(f *Frame, fish KoiFish) {
 			if cell == nil || cell.Width != 1 {
 				continue
 			}
+			_, band := cell.Style.Bg.(machineHeaderBackground)
+			if band && !fish.onMachineHeading {
+				continue
+			}
 			if cell.Content != " " {
+				if _, heading := cell.Style.Fg.(machineHeadingForeground); heading {
+					continue
+				}
 				found := false
 				for _, r := range octantRunes {
 					found = found || cell.Content == string(r)
@@ -229,17 +244,23 @@ func drawKoiRowOctants(f *Frame, fish KoiFish) {
 			draw.Draw(block, block.Bounds(), image.NewUniform(bg), image.Point{}, draw.Src)
 			draw.Draw(block, block.Bounds(), sprite, image.Pt(x*2, y*4), draw.Over)
 			var px [8]color.RGBA
-			visible := false
+			var spriteMask uint8
 			for i := range px {
 				px[i] = block.RGBAAt(i%2, i/2)
-				visible = visible || sprite.RGBAAt(x*2+i%2, y*4+i/2).A != 0
+				if sprite.RGBAAt(x*2+i%2, y*4+i/2).A != 0 {
+					spriteMask |= 1 << i
+				}
 			}
-			if !visible {
+			if spriteMask == 0 {
 				continue
 			}
-			fg, back, mask := twoColorOctant(px)
 			style := cell.Style
-			style.Fg, style.Bg = fg, back
+			mask := int(spriteMask)
+			if fish.onMachineHeading {
+				style.Fg = px[bits.TrailingZeros8(spriteMask)]
+			} else {
+				style.Fg, style.Bg, mask = twoColorOctant(px)
+			}
 			f.Set(fish.Rect.X+x, fish.Rect.Y+y, string(octantRunes[mask]), style)
 		}
 	}

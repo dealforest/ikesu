@@ -7,6 +7,7 @@ import (
 
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/machine"
+	"github.com/kazuph/ikesu/internal/render"
 )
 
 func (m *machineClient) catalogPath() string {
@@ -45,10 +46,14 @@ func (m *machineClient) syncMachineCatalog() error {
 		changedEndpoint := !exists || profile.Target != e.profile.Target || profile.Session != e.profile.Session
 		if changedEndpoint {
 			e.selection = nil
+			e.disconnectedKoiSpaces = nil
+			// The active pane may still show the old snapshot during the switch.
+			e.snapshotFromPreviousEndpoint = true
+			m.koiClock.ForgetMachine(id)
 		}
 		switch {
 		case exists && !profile.Enabled && (changedEndpoint || e.profile.Enabled || id == m.active):
-			m.stopEndpoint(id, "disconnected", "machine is disconnected")
+			m.stopEndpoint(id, "machine is disconnected", !changedEndpoint)
 			e.autoDisconnected = false
 		case !exists:
 			m.retireEndpoint(id, "removed", "machine was removed")
@@ -102,8 +107,11 @@ func (m *machineClient) syncCatalogOyagoi() {
 	}
 }
 
-func (m *machineClient) stopEndpoint(id string, status, reason string) {
-	m.retireEndpoint(id, status, reason)
+func (m *machineClient) stopEndpoint(id, reason string, sameEndpoint bool) {
+	if e := m.endpoints[id]; sameEndpoint && e.snapshot != nil && !e.snapshotFromPreviousEndpoint {
+		e.disconnectedKoiSpaces = render.WorkingKoiSpaces(e.snapshot, "")
+	}
+	m.retireEndpoint(id, "disconnected", reason)
 	if id == m.active {
 		m.showLocalAfterDisconnect()
 		m.endpoints[id].snapshot = nil

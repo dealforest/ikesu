@@ -56,7 +56,7 @@ func SidebarAgentSortRect(s *model.AppState, y int) layout.Rect {
 	return RightSidebarHeaderFor(s, y).Sort
 }
 
-func drawJobRow(f *Frame, in Input, index, x, y, width int) {
+func drawJobRow(f *Frame, in Input, index, x, y, width int, compact bool) {
 	if index < 0 || index >= len(in.Jobs) {
 		return
 	}
@@ -81,8 +81,12 @@ func drawJobRow(f *Frame, in Input, index, x, y, width int) {
 		bg = f.Palette.PopupBG
 	}
 	// jobs-panel captures place state/caller/elapsed/label at cells 1/6/13/18.
+	caller, elapsed := "%-7s", "%4s "
+	if compact {
+		caller, elapsed = "%-3s ", "%2s "
+	}
 	x = f.Text(x, y, fmt.Sprintf(" %-4s ", status), uv.Style{Fg: f.ThemeColor(j.Color), Bg: bg}, limit)
-	x = f.Text(x, y, fmt.Sprintf("%-7s", j.CallerPane), uv.Style{Fg: f.Palette.Subtle, Bg: bg}, limit)
-	x = f.Text(x, y, fmt.Sprintf("%4s ", j.Elapsed), uv.Style{Fg: f.Palette.Dim, Bg: bg}, limit)
+	x = f.Text(x, y, fmt.Sprintf(caller, j.CallerPane), uv.Style{Fg: f.Palette.Subtle, Bg: bg}, limit)
+	x = f.Text(x, y, fmt.Sprintf(elapsed, j.Elapsed), uv.Style{Fg: f.Palette.Dim, Bg: bg}, limit)
 	f.Text(x, y, j.Label, uv.Style{Fg: f.Palette.Text, Bg: bg}, limit)
 }

@@ -25,6 +25,7 @@ func (m *machineClient) paintKoi(now time.Time) error {
 	}
 	m.koiClock.Apply(&in, &m.sidebar, now, tui.FossilExpiry())
 	frame := render.AnimateKoi(m.koiScene, in)
+	m.koiClock.AcceptFrame(frame.KoiScene)
 	m.koiInput = in
 	data := m.frames.KoiFrame(frame, m.regions.AnchorX, m.regions.AnchorY, m.regions.AnchorVisible)
 	m.koiVisible = !m.blurred && frame.KoiActive
