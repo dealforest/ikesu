@@ -32,29 +32,33 @@ func (c Catalog) Ensure() error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	return c.update(func(_ []Profile) ([]Profile, error) {
-		data, err := os.ReadFile(c.Path)
-		if os.IsNotExist(err) {
-			return []Profile{}, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		var profiles []Profile
-		if err := json.Unmarshal(data, &profiles); err != nil {
-			return nil, err
-		}
-		return profiles, nil
-	})
+	return c.update(func(_ []Profile) ([]Profile, error) { return c.Read() })
+}
+
+func (c Catalog) Read() ([]Profile, error) {
+	data, err := os.ReadFile(c.Path)
+	if os.IsNotExist(err) {
+		return []Profile{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	profiles := []Profile{}
+	if err := json.Unmarshal(data, &profiles); err != nil {
+		return nil, err
+	}
+	if profiles == nil {
+		profiles = []Profile{}
+	}
+	return profiles, nil
 }
 
 func (c Catalog) Load() []Profile {
-	b, err := os.ReadFile(c.Path)
-	p := []Profile{}
-	if err != nil || json.Unmarshal(b, &p) != nil || p == nil {
+	profiles, err := c.Read()
+	if err != nil {
 		return []Profile{}
 	}
-	return p
+	return profiles
 }
 
 func Resolve(profiles []Profile, ref string, enabled bool) (Profile, error) {
