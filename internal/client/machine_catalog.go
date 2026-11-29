@@ -76,6 +76,7 @@ func (m *machineClient) syncMachineCatalog() error {
 				e.status, e.reason = "removed", "machine was removed"
 			}
 			m.idleDisconnect(id, errors.New(e.reason))
+			m.runawayDisconnect(id)
 			if exists && !profile.Enabled && id == m.active {
 				m.showLocalAfterDisconnect()
 			}

@@ -76,7 +76,7 @@ func TestMachineAutoDisconnectDeadlineAndPersistence(t *testing.T) {
 				if tc.after == 0 {
 					time.Sleep(10*time.Minute - time.Since(since))
 					m.advance(time.Now())
-					if !catalog.Load()[0].Enabled || remote.status != "reconnecting" || m.failureToast != nil || !m.nextDeadline().Equal(retryAt) {
+					if !catalog.Load()[0].Enabled || remote.status != "reconnecting" || m.machineToast != nil || !m.nextDeadline().Equal(retryAt) {
 						t.Fatalf("auto-disconnect with zero changed the machine or retry: %+v", remote)
 					}
 					time.Sleep(time.Until(retryAt))
@@ -101,8 +101,8 @@ func TestMachineAutoDisconnectDeadlineAndPersistence(t *testing.T) {
 				if len(saved) != 1 || saved[0].Enabled || remote.profile != saved[0] || remote.status != "disconnected" || remote.retry != (retryPolicy{}) || remote.attempt != attempt+1 {
 					t.Fatalf("deadline did not save the disconnect and stop retrying: profile=%+v state=%+v", saved, remote)
 				}
-				if m.failureToast == nil || !strings.Contains(m.failureToast.Title, "Remote: automatically disconnected") || !strings.Contains(m.failureToast.Body, lastReason) {
-					t.Fatalf("disconnect notice did not include the reason: %+v", m.failureToast)
+				if m.machineToast == nil || !strings.Contains(m.machineToast.Title, "Remote: automatically disconnected") || !strings.Contains(m.machineToast.Body, lastReason) {
+					t.Fatalf("disconnect notice did not include the reason: %+v", m.machineToast)
 				}
 				if !m.nextDeadline().Equal(m.noticeUntil) {
 					t.Fatal("a disconnected machine still has a connection deadline")

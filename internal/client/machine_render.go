@@ -65,8 +65,8 @@ func (m *machineClient) paint() error {
 	if m.idleToast != "" {
 		in.Toast = &render.Toast{Title: m.idleToast}
 	}
-	if m.failureToast != nil {
-		in.Toast = m.failureToast
+	if m.machineToast != nil {
+		in.Toast = m.machineToast
 	}
 	if m.approvalCanOpen(e) {
 		e.guardApproval.focus(fmt.Sprintf("p%d", e.snapshot.State.FocusedPane()))
@@ -80,7 +80,7 @@ func (m *machineClient) paint() error {
 	runawayToast, runawayDialog := m.overlayRunaway(&in)
 	m.sidebar.PaneStatus = nil
 	if e.connection == nil {
-		m.sidebar.PaneStatus = []string{e.profile.Label + ": " + e.status, e.reason, "手元のspaceは使える"}
+		m.sidebar.PaneStatus = []string{e.profile.Label + ": " + e.status, machineDisplayReason(e), "手元のspaceは使える"}
 	}
 	m.sidebar.Groups = m.sidebar.Groups[:0]
 	m.sidebar.Active = m.active
@@ -99,10 +99,11 @@ func (m *machineClient) paint() error {
 	for _, id := range m.order {
 		group := m.endpoints[id]
 		input := group.snapshot
-		if !group.profile.Enabled {
+		// Cached Local rows remain selectable during a live handoff.
+		if !group.profile.Enabled || id != "local" && group.snapshotAttempt != group.attempt {
 			input = nil
 		}
-		m.sidebar.Groups = append(m.sidebar.Groups, render.MachineGroup{ID: id, Label: group.profile.Label, Status: group.status, Reason: group.reason, Input: input})
+		m.sidebar.Groups = append(m.sidebar.Groups, render.MachineGroup{ID: id, Label: group.profile.Label, Status: group.status, Reason: machineDisplayReason(group), Input: input})
 	}
 	m.koiClock.ApplyFrame(&in, m.koiInput, &m.sidebar, time.Now(), tui.FossilExpiry())
 
