@@ -75,6 +75,9 @@ func TestMachineHeaderClickCollapsesAndExpandsRealRemoteSpaces(t *testing.T) {
 	m := h.m
 	m.settings.config.UI.MachineSidebarStyle = "bands"
 	h.modes(0, 0, 160, 35)
+	if err := m.paint(); err != nil {
+		t.Fatal(err)
+	}
 	before := readCollapseView(t, h)
 	if before.glyph != "▾" || !before.newHit || len(before.remoteRows) == 0 {
 		t.Fatalf("expanded header glyph=%q new=%t rows=%d", before.glyph, before.newHit, len(before.remoteRows))

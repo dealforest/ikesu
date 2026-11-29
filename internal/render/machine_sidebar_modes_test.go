@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/kazuph/ikesu/internal/layout"
+	"github.com/kazuph/ikesu/internal/model"
 )
 
 func TestMachineSidebarModesAtWidths(t *testing.T) {
@@ -127,5 +128,32 @@ func TestMachineSidebarCompactJobsInBothStyles(t *testing.T) {
 		if seen != 2 {
 			t.Fatalf("%s visible jobs=%d, want 2", style, seen)
 		}
+	}
+}
+
+func TestMachineSidebarStylesShowHeadingKoi(t *testing.T) {
+	for _, style := range []string{"rules", "bands"} {
+		t.Run(style, func(t *testing.T) {
+			in := koiFixture(t, 1)
+			continuousWidth(in, 40)
+			in.SidebarConfig.UI.MachineSidebarStyle = style
+			in.State.Workspaces[0].Section = model.SectionWork
+			in.Panes[1].Status.Key = "working"
+			m := MachineSidebar{Active: "local", Groups: []MachineGroup{
+				{ID: "local", Label: "Local", Input: &in},
+				{ID: "remote", Label: "Remote", Status: "online", Input: &in},
+				{ID: "offline", Label: "Offline", Status: "disconnected", DisconnectedKoiSpaces: []int{1}},
+			}}
+			scene := ComposeMachines(in, &m).Frame.KoiScene
+			seen := map[string]bool{}
+			for _, fish := range scene.Mini {
+				seen[fish.Agent.ID] = true
+			}
+			for _, id := range []string{"mini:local:work:1", "mini:remote:header:1", "mini:offline:header:1"} {
+				if !seen[id] {
+					t.Errorf("missing %s in %v", id, seen)
+				}
+			}
+		})
 	}
 }
