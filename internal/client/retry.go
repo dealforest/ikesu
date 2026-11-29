@@ -15,19 +15,34 @@ const (
 	sshApprovalWait   = 30 * time.Minute
 )
 
+// Probe often enough to detect a stalled remote in about 30 seconds, leaving
+// most of that window for a busy server or a slow SSH link to reply.
+const (
+	remoteProbeInterval = 10 * time.Second
+	remoteProbeTimeout  = 20 * time.Second
+)
+
 type retryPolicy struct {
-	next, connectedAt time.Time
-	delay             time.Duration
-	attention, manual bool
+	next, connectedAt, offlineSince time.Time
+	delay                           time.Duration
+	attention, manual               bool
+}
+
+func (p *retryPolicy) started(now time.Time) {
+	if p.offlineSince.IsZero() {
+		p.offlineSince = now
+	}
 }
 
 func (p *retryPolicy) connected(now time.Time) {
 	p.connectedAt = now
+	p.offlineSince = time.Time{}
 	p.next = time.Time{}
 	p.attention, p.manual = false, false
 }
 
 func (p *retryPolicy) failed(now time.Time, local, attention bool) {
+	p.started(now)
 	if !p.connectedAt.IsZero() && now.Sub(p.connectedAt) >= stableConnection {
 		p.delay = 0
 	}

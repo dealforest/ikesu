@@ -1,9 +1,8 @@
 package client
 
 import (
-	"encoding/json"
+	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 
 	"github.com/kazuph/ikesu/internal/api"
@@ -15,15 +14,16 @@ func (m *machineClient) catalogPath() string {
 }
 
 func (m *machineClient) refreshMachineCatalog() error {
-	data, err := os.ReadFile(m.catalogPath())
-	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("machine catalog: %w", err)
+	if err := m.syncMachineCatalog(); err != nil {
+		return err
 	}
-	var profiles []machine.Profile
-	if err == nil {
-		if err = json.Unmarshal(data, &profiles); err != nil {
-			return fmt.Errorf("machine catalog: %w", err)
-		}
+	return m.paint()
+}
+
+func (m *machineClient) syncMachineCatalog() error {
+	profiles, err := (machine.Catalog{Path: m.catalogPath()}).Read()
+	if err != nil {
+		return fmt.Errorf("machine catalog: %w", err)
 	}
 	next := map[string]machine.Profile{}
 	order := []string{"local"}
@@ -42,60 +42,108 @@ func (m *machineClient) refreshMachineCatalog() error {
 			continue
 		}
 		profile, exists := next[id]
-		if !exists || profile.Target != e.profile.Target || profile.Session != e.profile.Session {
+		changedEndpoint := !exists || profile.Target != e.profile.Target || profile.Session != e.profile.Session
+		if changedEndpoint {
 			e.selection = nil
 		}
-		if !exists || !profile.Enabled || profile.Target != e.profile.Target || profile.Session != e.profile.Session {
-			if m.pending != nil && m.pending.id == id {
-				m.pending = nil
-			}
-			if m.drag != nil && m.drag.id == id {
-				m.drag = nil
-			}
-			if e.cancel != nil {
-				e.cancel()
-			}
-			m.pruneDisconnect(id)
-			e.attempt++
-			e.connection = nil
-			e.retry = retryPolicy{}
-			e.removed = !exists
-			if exists {
-				e.status, e.reason = "disabled", "machine is disabled"
-			} else {
-				e.status, e.reason = "removed", "machine was removed"
-			}
+		switch {
+		case exists && !profile.Enabled && (changedEndpoint || e.profile.Enabled || id == m.active):
+			m.stopEndpoint(id, "disconnected", "machine is disconnected")
+			e.autoDisconnected = false
+		case !exists:
+			m.retireEndpoint(id, "removed", "machine was removed")
+			e.removed = true
 			if id != m.active {
-				e.snapshot = nil
-			}
-			if !exists && id != m.active {
 				delete(m.endpoints, id)
 			}
+		case changedEndpoint:
+			reason := "machine is disconnected"
+			if e.autoDisconnected {
+				reason = e.reason
+			}
+			m.retireEndpoint(id, "disconnected", reason)
 		}
 	}
 	m.order = order
 	for _, profile := range profiles {
 		e := m.endpoints[profile.ID]
 		if e == nil {
-			e = &managedEndpoint{profile: profile, status: "disabled"}
+			e = &managedEndpoint{profile: profile, status: "disconnected", reason: "machine is disconnected"}
 			m.endpoints[profile.ID] = e
 		}
 		wasEnabled := e.profile.Enabled
+		if profile.Enabled && (!wasEnabled || profile.ConnectRevision != e.profile.ConnectRevision) {
+			e.autoDisconnected = false
+		}
 		e.profile = profile
 		e.removed = false
-		if profile.Enabled && (!wasEnabled || e.status == "disabled") {
-			if !m.legacyLocal() {
-				m.start(profile.ID, nil)
+		if profile.Enabled && !e.autoDisconnected && (!wasEnabled || e.status == "disconnected") {
+			if m.legacyLocal() {
+				e.status, e.reason = "unsupported", machineSidebarUnsupported
+				continue
 			}
+			e.reason = ""
+			e.retry = retryPolicy{}
+			m.start(profile.ID, nil)
 		}
 		if !profile.Enabled {
-			e.status = "disabled"
+			e.status = "disconnected"
 		}
 	}
+	m.syncCatalogOyagoi()
+	return nil
+}
+
+func (m *machineClient) syncCatalogOyagoi() {
 	for id := range m.endpoints {
 		if err := m.syncOyagoi(id); err != nil {
 			m.notify(err.Error())
 		}
 	}
-	return m.paint()
+}
+
+func (m *machineClient) stopEndpoint(id string, status, reason string) {
+	m.retireEndpoint(id, status, reason)
+	if id == m.active {
+		m.showLocalAfterDisconnect()
+		m.endpoints[id].snapshot = nil
+	}
+}
+
+func (m *machineClient) retireEndpoint(id string, status, reason string) {
+	e := m.endpoints[id]
+	if m.pending != nil && m.pending.id == id {
+		m.pending = nil
+	}
+	if m.drag != nil && m.drag.id == id {
+		m.drag = nil
+	}
+	if e.cancel != nil {
+		e.cancel()
+	}
+	m.pruneDisconnect(id)
+	e.attempt++
+	e.connection = nil
+	e.retry = retryPolicy{}
+	e.status, e.reason, e.approval = status, reason, ""
+	m.idleDisconnect(id, errors.New(reason))
+	m.runawayDisconnect(id)
+	if id != m.active {
+		e.snapshot = nil
+	}
+}
+
+func (m *machineClient) showLocalAfterDisconnect() {
+	m.active = "local"
+	m.pending = nil
+	m.drag = nil
+	m.tabFeedback = nil
+	m.held = nil
+	m.regions = nil
+	local := m.endpoints["local"]
+	if local.connection == nil {
+		return
+	}
+	_ = local.connection.enqueue(resizeMessage(m.size))
+	m.showMachineViewer(local)
 }

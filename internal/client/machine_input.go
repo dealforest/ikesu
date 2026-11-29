@@ -149,6 +149,11 @@ func (m *machineClient) input(event input.Event) error {
 	case input.KindMouseClick, input.KindMouseRelease, input.KindMouseMotion, input.KindMouseWheel:
 		cell := m.mouse.CellEvent(event, m.size).Mouse
 		if event.Mouse.X < 0 || event.Mouse.Y < 0 || cell.X >= m.size.Cols || cell.Y >= m.size.Rows {
+			if event.Kind == input.KindMouseRelease && m.drag != nil && !m.drag.divider && m.drag.started && !m.drag.released {
+				m.drag = nil
+				m.suppressRelease = false
+				return m.paint()
+			}
 			return nil
 		}
 	}
@@ -333,6 +338,22 @@ func (m *machineClient) input(event input.Event) error {
 						})
 						return m.paint()
 					}
+					if e := m.endpoints[hit.Machine]; hit.Machine != "local" && e != nil && e.connection == nil && event.Kind == input.KindMouseClick && event.Mouse.Button == uv.MouseLeft {
+						return m.rejectOfflineSwitch(e)
+					}
+					return nil
+				}
+				if hit.Rule {
+					// A press on a rule does nothing (the row under it on the server is
+					// another one). A release or motion of a gesture that started
+					// elsewhere still goes to the server, so a pane gets its release.
+					if event.Kind == input.KindMouseClick {
+						m.suppressRelease = true
+						return nil
+					}
+					break
+				}
+				if hit.Machine != "" && m.endpoints[hit.Machine] == nil {
 					return nil
 				}
 				if hit.Right && !hit.Header {
@@ -341,24 +362,45 @@ func (m *machineClient) input(event input.Event) error {
 				if event.Kind == input.KindMouseWheel {
 					return nil
 				}
-				if (hit.Header || hit.New) && hit.Machine != "local" && event.Kind == input.KindMouseClick && event.Mouse.Button == uv.MouseRight {
+				if (hit.Header || hit.IsHeaderButton()) && hit.Machine != "local" && event.Kind == input.KindMouseClick && event.Mouse.Button == uv.MouseRight {
 					m.forms.OpenMachine(m.endpoints[hit.Machine].profile, active.snapshot.State, event.Mouse.X, event.Mouse.Y)
 					return m.paint()
 				}
+				if (hit.Connect || hit.Disconnect) && event.Kind == input.KindMouseClick && event.Mouse.Button == uv.MouseLeft {
+					m.suppressRelease = true
+					profile := m.endpoints[hit.Machine].profile
+					catalog := machine.Catalog{Path: m.catalogPath()}
+					action := "enable"
+					if hit.Disconnect {
+						action = "disable"
+					}
+					if _, err := catalog.Change(profile.ID, action, "", &profile); err != nil {
+						return err
+					}
+					return m.refreshMachineCatalog()
+				}
 				if hit.New && event.Kind == input.KindMouseClick && event.Mouse.Button == uv.MouseLeft {
 					m.suppressRelease = true
+					if hit.Machine != "local" && m.endpoints[hit.Machine].connection == nil {
+						return m.paint()
+					}
 					return m.createWorkspace(hit.Machine)
 				}
 				if hit.Header && event.Kind == input.KindMouseClick {
-					// The left list's ▾/▸ header folds that machine's space rows.
-					toggled := !hit.Right && event.Mouse.Button == uv.MouseLeft
+					// A ▾/▸ header folds that machine's rows: space rows on the left,
+					// agent or job rows on the right.
+					toggled := (!hit.Right || hit.Fold) && event.Mouse.Button == uv.MouseLeft
 					if toggled {
-						if m.sidebar.Collapsed == nil {
-							m.sidebar.Collapsed = map[string]bool{}
+						folded := &m.sidebar.Collapsed
+						if hit.Right {
+							folded = &m.sidebar.RightCollapsed
 						}
-						m.sidebar.Collapsed[hit.Machine] = !m.sidebar.Collapsed[hit.Machine]
+						if *folded == nil {
+							*folded = map[string]bool{}
+						}
+						(*folded)[hit.Machine] = !(*folded)[hit.Machine]
 					}
-					if !m.endpoints[hit.Machine].profile.Enabled {
+					if e := m.endpoints[hit.Machine]; !e.profile.Enabled || e.autoDisconnected {
 						m.suppressRelease = true
 						if toggled {
 							return m.paint()
@@ -408,9 +450,14 @@ func (m *machineClient) input(event input.Event) error {
 						}
 					}
 				}
+				if hit.Workspace != 0 && event.Kind == input.KindMouseClick && (event.Mouse.Button == uv.MouseLeft || event.Mouse.Button == uv.MouseRight) {
+					if e := m.endpoints[hit.Machine]; hit.Machine != "local" && e.connection == nil {
+						return m.rejectOfflineSwitch(e)
+					}
+				}
 				if hit.Workspace != 0 && hit.Machine != m.active && event.Kind == input.KindMouseClick && event.Mouse.Button == uv.MouseRight {
 					e := m.endpoints[hit.Machine]
-					if e.connection == nil || e.snapshot == nil {
+					if e.snapshot == nil {
 						return fmt.Errorf("endpoint_action_unsupported: workspace sidebar target unavailable")
 					}
 					m.suppressRelease = true
@@ -439,6 +486,14 @@ func (m *machineClient) input(event input.Event) error {
 					return nil
 				}
 				return m.sidebarInput(hit, event)
+			}
+			// The machine list composes several servers, so its empty rows (under
+			// folded or short machines) are not the server's own rows there.
+			if event.Kind == input.KindMouseClick && len(m.sidebar.Groups) > 1 {
+				if contains(list.X, list.Y, list.W, list.H, event.Mouse.X, event.Mouse.Y) {
+					m.suppressRelease = true
+					return nil
+				}
 			}
 		}
 	}

@@ -1107,6 +1107,8 @@ func (s *Server) attach(conn net.Conn) {
 		c.viewer.SetContinuousSidebarRows(endpoint.Allows(available, 1, hello.Methods, "sidebar_continuous"))
 		c.viewer.SetRightSidebarPlugins(endpoint.Allows(available, 1, hello.Methods, endpoint.RightSidebarPlugins) &&
 			endpoint.Allows(available, 1, s.endpointPeer.Methods, endpoint.RightSidebarPlugins))
+		c.viewer.SetSidebarPanelRules(endpoint.Allows(available, 1, hello.Methods, endpoint.SidebarPanelRules) &&
+			endpoint.Allows(available, 1, s.endpointPeer.Methods, endpoint.SidebarPanelRules))
 		if hello.Visible != nil && !*hello.Visible {
 			c.viewer.SetVisible(s.app, false)
 		}
@@ -1162,6 +1164,7 @@ func (s *Server) attach(conn net.Conn) {
 	defer s.dropConn(c)
 	pruneCtx, cancelPrune := context.WithCancel(context.Background())
 	defer cancelPrune()
+	var idleCancel context.CancelFunc // the running idle-pane memory sample
 	var pendingInput *clientMsg
 	var bufferedInputErr error
 	for {
@@ -1196,10 +1199,23 @@ func (s *Server) attach(conn net.Conn) {
 		case endpoint.PruneScan, endpoint.PruneExec:
 			s.pruneDisplayRequest(pruneCtx, c, m)
 		case "idle_panes":
+			// A newer request (the dialog reopened) or a disconnect stops the
+			// previous memory sample, so at most one ps runs per display.
+			if idleCancel != nil {
+				idleCancel()
+			}
+			idleCtx, cancel := context.WithCancel(pruneCtx)
+			idleCancel = cancel
+			request := m.IdleRequest
 			s.app.Do(func() {
 				list := c.viewer.IdlePanes(s.app)
 				list.ServerGeneration = s.generation
-				c.post(clientMsg{Type: "idle_panes_result", IdleRequest: m.IdleRequest, IdlePanes: &list})
+				roots := s.idlePaneRoots(list)
+				// One ps run outside the app loop; the list goes out either way.
+				go func() {
+					measureIdleMemory(idleCtx, roots, &list)
+					c.post(clientMsg{Type: "idle_panes_result", IdleRequest: request, IdlePanes: &list})
+				}()
 			})
 		case "idle_delete":
 			s.app.Do(func() {

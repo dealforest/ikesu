@@ -1,20 +1,45 @@
 package client
 
-import "github.com/kazuph/ikesu/internal/benchstage"
-
 import (
+	"cmp"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
 	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/kazuph/ikesu/internal/benchstage"
 	"github.com/kazuph/ikesu/internal/cellwidth"
 	"github.com/kazuph/ikesu/internal/render"
 	"github.com/kazuph/ikesu/internal/tui"
 )
+
+func (m *machineClient) displayMachineOrder() []string {
+	if len(m.order) < 2 {
+		return m.order
+	}
+	// Start from the catalog order on every call to preserve it within each tier.
+	order := slices.Clone(m.order)
+	rank := func(id string) int {
+		if id == "local" {
+			return 0
+		}
+		if e := m.endpoints[id]; e != nil {
+			switch {
+			case e.status == "online" && e.connection != nil:
+				return 1
+			case e.status == "disconnected":
+				return 3
+			}
+		}
+		return 2
+	}
+	slices.SortStableFunc(order, func(a, b string) int { return cmp.Compare(rank(a), rank(b)) })
+	return order
+}
 
 func (m *machineClient) paint() error {
 	defer benchstage.Span("client.paint")()
@@ -57,13 +82,16 @@ func (m *machineClient) paint() error {
 		m.forms.Overlay(&in)
 	}
 	if m.idle != nil {
-		in.Dialog, in.Menu = m.idle.dialog(), nil
+		in.Dialog, in.Menu = m.idle.dialog(m.size.Cols), nil
 	}
 	if m.prune != nil {
 		in.Dialog, in.Menu = m.prune.dialog.Render(m.pruneArea()), nil
 	}
 	if m.idleToast != "" {
 		in.Toast = &render.Toast{Title: m.idleToast}
+	}
+	if m.machineToast != nil {
+		in.Toast = m.machineToast
 	}
 	if m.approvalCanOpen(e) {
 		e.guardApproval.focus(fmt.Sprintf("p%d", e.snapshot.State.FocusedPane()))
@@ -77,7 +105,7 @@ func (m *machineClient) paint() error {
 	runawayToast, runawayDialog := m.overlayRunaway(&in)
 	m.sidebar.PaneStatus = nil
 	if e.connection == nil {
-		m.sidebar.PaneStatus = []string{e.profile.Label + ": " + e.status, e.reason, "手元のspaceは使える"}
+		m.sidebar.PaneStatus = []string{e.profile.Label + ": " + e.status, machineDisplayReason(e), "手元のspaceは使える"}
 	}
 	m.sidebar.Groups = m.sidebar.Groups[:0]
 	m.sidebar.Active = m.active
@@ -93,13 +121,14 @@ func (m *machineClient) paint() error {
 			m.sidebar.DropIndex = &m.drag.drop
 		}
 	}
-	for _, id := range m.order {
+	for _, id := range m.displayMachineOrder() {
 		group := m.endpoints[id]
 		input := group.snapshot
-		if !group.profile.Enabled {
+		// Cached Local rows remain selectable during a live handoff.
+		if !group.profile.Enabled || id != "local" && group.snapshotAttempt != group.attempt {
 			input = nil
 		}
-		m.sidebar.Groups = append(m.sidebar.Groups, render.MachineGroup{ID: id, Label: group.profile.Label, Status: group.status, Reason: group.reason, Input: input})
+		m.sidebar.Groups = append(m.sidebar.Groups, render.MachineGroup{ID: id, Label: group.profile.Label, Status: group.status, Reason: machineDisplayReason(group), Input: input})
 	}
 	m.koiClock.ApplyFrame(&in, m.koiInput, &m.sidebar, time.Now(), tui.FossilExpiry())
 

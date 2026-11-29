@@ -9,6 +9,8 @@ import (
 	"io"
 	"strconv"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/kazuph/ikesu/internal/endpoint"
 	"github.com/kazuph/ikesu/internal/latency"
@@ -37,6 +39,14 @@ type endpointConnection struct {
 	wake      chan struct{}
 	changed   chan struct{}
 	boot      string
+
+	// Owned by the machine supervisor after the connection is published.
+	remoteProbeAt      time.Time
+	remoteProbePending bool
+	lastRecv           time.Time
+
+	// Set by the writer only after the complete request was sent.
+	probeSentAt atomic.Int64
 }
 
 func connectEndpoint(stream io.ReadWriteCloser, remote bool, size tui.Winsize, settings *localSettings, fileTransport string, selection *endpoint.ViewSelection) (*endpointConnection, error) {
