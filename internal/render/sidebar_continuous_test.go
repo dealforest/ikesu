@@ -145,41 +145,68 @@ func TestSidebarContinuousRowsAndStatusAtEveryWidth(t *testing.T) {
 }
 
 func TestMachineSidebarContinuousRowsAtEveryWidth(t *testing.T) {
+	t.Parallel()
+	type row struct {
+		Machine       string
+		Row           SidebarRow
+		Y             int
+		Right, Header bool
+	}
 	for _, jobs := range []bool{false, true} {
-		in := continuousInput(t, true, jobs)
-		m := MachineSidebar{Groups: []MachineGroup{{ID: "local", Label: "LOCAL", Input: &in}, {ID: "remote", Label: "REMOTE", Input: &in}}, Active: "local"}
-		type row struct {
-			Machine       string
-			Row           SidebarRow
-			Y             int
-			Right, Header bool
-		}
-		var expected []row
-		for _, w := range []int{18, 17, 10, 5, 3, 2, 26} {
-			continuousWidth(in, w)
-			ComposeMachines(in, &m)
-			var got []row
-			var previous SidebarRowKind
-			spacers := 0
-			for _, hit := range m.Hits {
-				if hit.IsHeaderButton() {
-					continue
+		for _, folded := range []bool{false, true} {
+			t.Run(fmt.Sprintf("jobs=%t/folded=%t", jobs, folded), func(t *testing.T) {
+				t.Parallel()
+				local, remote := continuousInput(t, true, jobs), continuousInput(t, true, jobs)
+				for _, in := range []*Input{&local, &remote} {
+					in.State.Workspaces[0].Section = model.SectionFavorite
+					in.State.Workspaces[1].Section = model.SectionWork
 				}
-				y := hit.Rect.Y
-				if !hit.Right && w >= 19 {
-					if hit.Row.Kind == RowWorkspace && previous == RowSection {
-						spacers++
+				if folded {
+					remote.State.Apply(model.CmdToggleSection{Section: model.SectionFavorite})
+				}
+				m := MachineSidebar{Active: "local", Groups: []MachineGroup{
+					{ID: "local", Label: "Local", Status: "online", Input: &local},
+					{ID: "remote", Label: "Remote", Status: "online", Input: &remote},
+				}, Oyagoi: &Oyagoi{Machine: "local", Workspace: local.State.Workspaces[0].ID}}
+				rows := func() []row {
+					ComposeMachines(local, &m)
+					var result []row
+					for _, hit := range m.Hits {
+						if !hit.IsHeaderButton() {
+							result = append(result, row{hit.Machine, hit.Row, hit.Rect.Y, hit.Right, hit.Header})
+						}
 					}
-					y -= spacers
-					previous = hit.Row.Kind
+					return result
 				}
-				got = append(got, row{hit.Machine, hit.Row, y, hit.Right, hit.Header})
-			}
-			if w == 18 {
-				expected = got
-			} else if !reflect.DeepEqual(got, expected) {
-				t.Fatalf("jobs=%t width=%d changes machine targets/rows\ngot=%+v\nwant=%+v", jobs, w, got, expected)
-			}
+				s := local.State
+				lo, upper, normal := s.SidebarBounds()
+				continuousWidth(local, normal)
+				want := rows()
+				for _, right := range []bool{false, true} {
+					continuousWidth(local, normal)
+					for width := upper; width >= model.SidebarCollapsedWidth; width-- {
+						if right {
+							s.RightSidebarSize = width
+							s.RightSidebarMode = ""
+							if width < lo {
+								s.RightSidebarMode = "compact"
+							}
+						} else {
+							s.SidebarSize, s.SidebarVisible = width, width >= lo
+						}
+						actual := s.SidebarArea().W
+						if right {
+							actual = s.RightSidebarArea().W
+						}
+						if actual != width {
+							t.Fatalf("right=%t: got width %d, want %d", right, actual, width)
+						}
+						if got := rows(); !reflect.DeepEqual(got, want) {
+							t.Fatalf("right=%t width=%d changes machine/row/order/Y\ngot=%+v\nwant=%+v", right, width, got, want)
+						}
+					}
+				}
+			})
 		}
 	}
 }
