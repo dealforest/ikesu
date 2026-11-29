@@ -1,11 +1,40 @@
 package client
 
 import (
+	"cmp"
 	"fmt"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/x/ansi"
 	"github.com/kazuph/ikesu/internal/endpoint"
 	"github.com/kazuph/ikesu/internal/render"
-	"time"
 )
+
+func (m *machineClient) rejectOfflineSwitch(e *managedEndpoint) error {
+	m.suppressRelease = true
+	m.pending = nil
+	m.drag = nil
+	m.notifySwitchFailure(e, cmp.Or(e.status, "machine is not connected"))
+	return m.paint()
+}
+
+func (m *machineClient) notifySwitchFailure(e *managedEndpoint, fallback string) {
+	m.showMachineFailure(e, fallback)
+}
+
+func machineDisplayReason(e *managedEndpoint) string {
+	if e.status == "awaiting approval" {
+		return e.approval
+	}
+	return e.reason
+}
+
+func (m *machineClient) showMachineFailure(e *managedEndpoint, fallback string) {
+	reason := ansi.Strip(cmp.Or(machineDisplayReason(e), fallback))
+	m.machineToast = &render.Toast{Title: e.profile.Label, Body: strings.Join(strings.Fields(reason), " ")}
+	m.noticeUntil = time.Now().Add(connectionNotice)
+}
 
 func (m *machineClient) requestPending() {
 	if m.pending == nil {

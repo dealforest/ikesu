@@ -157,6 +157,7 @@ type machineClient struct {
 	blurred           bool
 	notice            string
 	noticeUntil       time.Time
+	machineToast      *render.Toast
 	forms             *tui.MachineForms
 	idle              *idleDialog
 	prune             *machinePrune
@@ -463,6 +464,9 @@ func (m *machineClient) nextDeadline() time.Time {
 		}
 	}
 	for _, e := range m.endpoints {
+		if e.connection != nil {
+			include(e.connection.remoteProbeAt)
+		}
 		include(e.retry.next)
 		include(e.upgradeRetryAt)
 	}
@@ -486,6 +490,7 @@ func (m *machineClient) advance(now time.Time) {
 	m.traceProbeTimeout(now)
 	if !m.noticeUntil.IsZero() && !now.Before(m.noticeUntil) {
 		m.notice = ""
+		m.machineToast = nil
 		m.idleToast = ""
 		m.noticeUntil = time.Time{}
 	}
@@ -493,9 +498,11 @@ func (m *machineClient) advance(now time.Time) {
 		m.pending.keys = nil
 	}
 	if m.pending != nil && !now.Before(m.pending.deadline) {
-		m.endpoints[m.pending.id].reason = "machine switch timed out"
-		if m.drag != nil && m.drag.started {
+		e := m.endpoints[m.pending.id]
+		if e.reason == "" && m.drag != nil && m.drag.started {
 			m.notify("the space could not be moved: its machine is not ready")
+		} else {
+			m.notifySwitchFailure(e, "machine switch timed out")
 		}
 		m.drag = nil
 		m.pending = nil
@@ -507,5 +514,54 @@ func (m *machineClient) advance(now time.Time) {
 			}
 			m.start(id, nil)
 		}
+		if c := e.connection; c != nil && !c.remoteProbeAt.IsZero() && !now.Before(c.remoteProbeAt) {
+			m.advanceRemoteProbe(id, c, now)
+		}
 	}
+}
+
+func (c *endpointConnection) resetRemoteProbe() {
+	c.remoteProbePending = false
+	c.probeSentAt.Store(0)
+	c.remoteProbeAt = c.lastRecv.Add(remoteProbeInterval)
+}
+
+func (m *machineClient) advanceRemoteProbe(id string, c *endpointConnection, now time.Time) {
+	var err error
+	if c.remoteProbePending {
+		sent := c.probeSentAt.Load()
+		if sent == 0 {
+			// The writer can be blocked on earlier input. SSH supervises the transport.
+			c.remoteProbeAt = now.Add(remoteProbeTimeout)
+			return
+		}
+		sentAt := time.Unix(0, sent)
+		if c.lastRecv.After(sentAt) {
+			c.resetRemoteProbe()
+			return
+		}
+		if deadline := sentAt.Add(remoteProbeTimeout); now.Before(deadline) {
+			c.remoteProbeAt = deadline
+			return
+		}
+		err = fmt.Errorf("remote ikesu not responding for %s", remoteProbeTimeout)
+	} else {
+		if next := c.lastRecv.Add(remoteProbeInterval); now.Before(next) {
+			c.remoteProbeAt = next
+			return
+		}
+		// Workspace 0 is a read-only query that responds even without pane activity.
+		c.probeSentAt.Store(0)
+		err = c.enqueue(msg{Type: "oyagoi_check"})
+		if err == nil {
+			c.remoteProbePending = true
+			c.remoteProbeAt = now.Add(remoteProbeTimeout)
+			return
+		}
+	}
+	m.failAt(id, err, now)
+	e := m.endpoints[id]
+	// The retired transport may still have events queued, including its EOF.
+	e.attempt++
+	m.showMachineFailure(e, "")
 }
