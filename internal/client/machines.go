@@ -156,7 +156,7 @@ type machineClient struct {
 	blurred           bool
 	notice            string
 	noticeUntil       time.Time
-	switchToast       *render.Toast
+	machineToast      *render.Toast
 	forms             *tui.MachineForms
 	idle              *idleDialog
 	prune             *machinePrune
@@ -486,7 +486,7 @@ func (m *machineClient) advance(now time.Time) {
 	m.traceProbeTimeout(now)
 	if !m.noticeUntil.IsZero() && !now.Before(m.noticeUntil) {
 		m.notice = ""
-		m.switchToast = nil
+		m.machineToast = nil
 		m.idleToast = ""
 		m.noticeUntil = time.Time{}
 	}

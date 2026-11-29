@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/endpoint"
 	"github.com/kazuph/ikesu/internal/input"
 	"github.com/kazuph/ikesu/internal/machine"
@@ -38,7 +40,7 @@ func TestOfflineMachineSpaceClickKeepsLocalInputFlowing(t *testing.T) {
 				remote.reason = ""
 			}
 			if status == "awaiting approval" {
-				remote.approval = "https://example.invalid/approval"
+				remote.approval = "https://example.invalid/approval; browser: could not open"
 			}
 			m := &machineClient{active: "local", order: []string{"local", "remote"}, out: out, size: tui.Winsize{Cols: 120, Rows: 45}, settings: &localSettings{}, endpoints: map[string]*managedEndpoint{
 				"local":  {profile: machine.Profile{ID: "local", Enabled: true}, connection: local, snapshot: snapshot},
@@ -67,9 +69,29 @@ func TestOfflineMachineSpaceClickKeepsLocalInputFlowing(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			wantReason := remote.reason
+			wantReason := machineDisplayReason(remote)
 			if wantReason == "" {
 				wantReason = status
+			}
+			if m.machineToast == nil || m.machineToast.Body != wantReason {
+				t.Fatalf("toast=%+v want %q", m.machineToast, wantReason)
+			}
+			if status == "awaiting approval" {
+				m.active = "remote"
+				if err := m.paint(); err != nil {
+					t.Fatal(err)
+				}
+				if m.sidebar.Groups[1].Reason != remote.approval || m.sidebar.PaneStatus[1] != remote.approval {
+					t.Fatalf("approval reasons differ: groups=%+v pane=%v", m.sidebar.Groups, m.sidebar.PaneStatus)
+				}
+				m.active = "local"
+				m.event(endpointEvent{id: "remote", err: fmt.Errorf("SSH failed after approval")})
+				if err := m.input(mouseEvent(t, click)); err != nil {
+					t.Fatal(err)
+				}
+				if m.machineToast == nil || m.machineToast.Body != "SSH failed after approval" {
+					t.Fatalf("latest SSH failure missing: %+v", m.machineToast)
+				}
 			}
 			if m.regions.ToastRect.W == 0 || !strings.Contains(ansi.Strip(string(rendered)), wantReason) {
 				t.Fatalf("connection reason %q missing from terminal output", wantReason)
@@ -103,8 +125,8 @@ func TestMachineSwitchTimeoutKeepsConnectionReason(t *testing.T) {
 	remote := &managedEndpoint{status: "needs attention", reason: reason}
 	m := &machineClient{active: "local", pending: &pendingMachine{id: "remote", deadline: deadline}, endpoints: map[string]*managedEndpoint{"remote": remote}}
 	m.advance(deadline)
-	if m.pending != nil || m.active != "local" || remote.reason != reason || m.switchToast == nil || m.switchToast.Body != reason {
-		t.Fatalf("timeout replaced the connection reason or left the switch pending: reason=%q toast=%+v pending=%+v", remote.reason, m.switchToast, m.pending)
+	if m.pending != nil || m.active != "local" || remote.reason != reason || m.machineToast == nil || m.machineToast.Body != reason {
+		t.Fatalf("timeout replaced the connection reason or left the switch pending: reason=%q toast=%+v pending=%+v", remote.reason, m.machineToast, m.pending)
 	}
 }
 
@@ -212,5 +234,58 @@ func TestPendingMachineInputLimitsExpireWithoutChangingSelection(t *testing.T) {
 	m.advance(start.Add(machineSwitchWait))
 	if m.pending != nil || m.active != "local" || len(m.held) != 0 {
 		t.Fatal("failed switch leaked held input")
+	}
+}
+
+func TestOfflineLocalSpaceClickReconnectsAndSelects(t *testing.T) {
+	h := newRightMachineHarness(t)
+	m := h.m
+	t.Setenv("IKESU_STATE_DIR", filepath.Dir(h.dirs["local"]))
+	local, remote := m.endpoints["local"], m.endpoints["remote"]
+	// Switch to the remote while retaining Local's last sidebar snapshot.
+	m.pending = &pendingMachine{id: "remote", workspace: remote.snapshot.State.ActiveWorkspace().ID, deadline: time.Now().Add(machineSwitchWait)}
+	m.requestPending()
+	h.until("remote selected", func() bool { return m.active == "remote" })
+	if err := local.connection.stream.Close(); err != nil {
+		t.Fatal(err)
+	}
+	local.connection = nil
+	local.attempt++
+	if err := m.paint(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(api.ClientSocketPath(api.SessionDir(m.session)), h.dirs["local"]+"/") {
+		t.Fatal("reconnection would dial outside the test session")
+	}
+	var target render.MachineHit
+	for _, hit := range m.sidebar.Hits {
+		if hit.Machine == "local" && hit.Workspace != 0 {
+			target = hit
+			break
+		}
+	}
+	if target.Workspace == 0 {
+		t.Fatal("cached Local workspace missing")
+	}
+	beforeAttempt, beforeInput := local.attempt, remote.connection.lastSentInput()
+	click := fmt.Sprintf("\x1b[<0;%d;%dM", target.Rect.X+1, target.Rect.Y+1)
+	if err := m.input(mouseEvent(t, click)); err != nil {
+		t.Fatal(err)
+	}
+	if local.attempt != beforeAttempt+1 || m.pending == nil || m.pending.id != "local" || m.pending.workspace != target.Workspace {
+		t.Fatalf("Local was not queued for selection: attempt=%d pending=%+v", local.attempt, m.pending)
+	}
+	if err := m.input(input.Event{Kind: input.KindKey, Raw: []byte("x")}); err != nil {
+		t.Fatal(err)
+	}
+	if remote.connection.lastSentInput() != beforeInput {
+		t.Fatal("key went to the remote endpoint")
+	}
+	h.until("Local workspace selected", func() bool {
+		return m.active == "local" && m.pending == nil && local.connection != nil &&
+			local.snapshot.State.ActiveWorkspace().ID == target.Workspace
+	})
+	if remote.connection.lastSentInput() != beforeInput {
+		t.Fatal("remote endpoint received input during the switch")
 	}
 }

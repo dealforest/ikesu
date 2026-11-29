@@ -15,13 +15,24 @@ func (m *machineClient) rejectOfflineSwitch(e *managedEndpoint) error {
 	m.suppressRelease = true
 	m.pending = nil
 	m.drag = nil
-	m.notifySwitchFailure(e, cmp.Or(e.approval, e.status, "machine is not connected"))
+	m.notifySwitchFailure(e, cmp.Or(e.status, "machine is not connected"))
 	return m.paint()
 }
 
 func (m *machineClient) notifySwitchFailure(e *managedEndpoint, fallback string) {
-	reason := ansi.Strip(cmp.Or(e.reason, fallback))
-	m.switchToast = &render.Toast{Title: e.profile.Label, Body: strings.Join(strings.Fields(reason), " ")}
+	m.showMachineFailure(e, fallback)
+}
+
+func machineDisplayReason(e *managedEndpoint) string {
+	if e.status == "awaiting approval" {
+		return e.approval
+	}
+	return e.reason
+}
+
+func (m *machineClient) showMachineFailure(e *managedEndpoint, fallback string) {
+	reason := ansi.Strip(cmp.Or(machineDisplayReason(e), fallback))
+	m.machineToast = &render.Toast{Title: e.profile.Label, Body: strings.Join(strings.Fields(reason), " ")}
 	m.noticeUntil = time.Now().Add(connectionNotice)
 }
 
