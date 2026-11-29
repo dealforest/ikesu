@@ -196,7 +196,7 @@ func (v *Viewer) Resize(a *App, cols, rows, xp, yp int) {
 	v.cols, v.rows = cols, rows
 	v.with(a, func(ui *App) {
 		ui.enc.Reset()
-		ui.SetCellPixels(xp, yp)
+		ui.resetCellPixels(xp, yp)
 		ui.setScreenPixels(xp, yp)
 		v.takeSizeIfAvailable(a)
 		ui.syncLayout()

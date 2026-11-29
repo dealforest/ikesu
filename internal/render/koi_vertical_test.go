@@ -156,6 +156,12 @@ func TestKoiPondBottomBoundaryNoCropAcrossCellSizes(t *testing.T) {
 }
 
 func TestKoiVerticalOctantsMoveAcrossBackgrounds(t *testing.T) {
+	octantMaskByRune := make(map[string]int, 255)
+	for mask := 1; mask < len(octantRunes); mask++ {
+		if octantRunes[mask] != 0 {
+			octantMaskByRune[string(octantRunes[mask])] = mask
+		}
+	}
 	for _, transparent := range []bool{true, false} {
 		in := koiFixture(t, 1)
 		in.State.Cols, in.State.Rows = 160, 62
@@ -169,10 +175,18 @@ func TestKoiVerticalOctantsMoveAcrossBackgrounds(t *testing.T) {
 			in.SidebarConfig.UI.TransparentSidebarCards = false
 			in.SidebarConfig.Theme.Custom = map[string]string{"panel_bg": "#181825"}
 		}
+		plainIn := in
+		plainIn.Koi = false
+		plain := Compose(plainIn)
+
 		var clock KoiAnimation
 		now := time.Unix(100, 0)
 		moved := 0
+		movedDots := 0
+		sawColors := false
 		var prevY float64
+		var prevDotY float64
+		hasPrevDotY := false
 		for tick := 0; tick <= 60; tick++ {
 			clock.Apply(&in, nil, now.Add(time.Duration(tick)*KoiInterval), 15*time.Second)
 			out := Compose(in)
@@ -184,9 +198,46 @@ func TestKoiVerticalOctantsMoveAcrossBackgrounds(t *testing.T) {
 				moved++
 			}
 			prevY = y
+
+			sumY := 0.0
+			dots := 0
+			for cy := 0; cy < in.State.Rows; cy++ {
+				for cx := 0; cx < in.State.Cols; cx++ {
+					cell := out.Frame.Cell(cx, cy)
+					mask, ok := octantMaskByRune[cell.Content]
+					if !ok || cell == plain.Frame.Cell(cx, cy) || cell.Style.Fg == nil {
+						continue
+					}
+					if transparent && cell.Style.Bg != nil {
+						t.Fatalf("transparent=%t tick=%d (%d,%d): octant cell got non-nil bg %v", transparent, tick, cx, cy, cell.Style.Bg)
+					}
+					if !transparent && cell.Style.Bg == nil {
+						t.Fatalf("transparent=%t tick=%d (%d,%d): opaque octant cell missing bg", transparent, tick, cx, cy)
+					}
+					sawColors = true
+					for bit := 0; bit < 8; bit++ {
+						if mask&(1<<bit) != 0 {
+							sumY += float64(cy*4 + bit/2)
+							dots++
+						}
+					}
+				}
+			}
+			if dots == 0 {
+				t.Fatalf("transparent=%t tick=%d: no rendered octant cells with ink color", transparent, tick)
+			}
+			dotY := sumY / float64(dots)
+			if hasPrevDotY && math.Abs(dotY-prevDotY) > 1e-6 {
+				movedDots++
+			}
+			prevDotY = dotY
+			hasPrevDotY = true
 		}
 		if moved == 0 {
 			t.Fatalf("transparent=%t: octant fish did not move vertically", transparent)
+		}
+		if !sawColors || movedDots == 0 {
+			t.Fatalf("transparent=%t: rendered octant cells did not move vertically (sawColors=%t movedDots=%d)", transparent, sawColors, movedDots)
 		}
 	}
 }

@@ -427,11 +427,18 @@ func (a *App) applyResize(sz winsize) {
 		a.turnScreen(sz.Xpixel, sz.Ypixel)
 	}
 	beforeW, beforeH := a.cellW, a.cellH
-	a.SetCellPixels(sz.Xpixel, sz.Ypixel)
+	a.resetCellPixels(sz.Xpixel, sz.Ypixel)
 	if a.cellW != beforeW || a.cellH != beforeH {
 		a.syncLayout()
 	}
 	a.queryCellSize()
+}
+
+func (a *App) resetCellPixels(xp, yp int) {
+	a.cellW = 0
+	a.cellH = 0
+	a.cellExact = false
+	a.SetCellPixels(xp, yp)
 }
 
 // SetCellPixels records the host terminal's pixel geometry so SGR 1016

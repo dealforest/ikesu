@@ -49,6 +49,7 @@ func (m *hostMouseState) Geometry(size tui.Winsize) {
 }
 
 func (m *hostMouseState) Resize(size tui.Winsize) {
+	m.cellW, m.cellH = 0, 0
 	m.cellExact = false
 	m.Geometry(size)
 }

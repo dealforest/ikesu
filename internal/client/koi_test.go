@@ -2,9 +2,11 @@ package client
 
 import (
 	"bytes"
+	"encoding/base64"
 	"fmt"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/kazuph/ikesu/internal/config"
+	"github.com/kazuph/ikesu/internal/endpoint"
 	"github.com/kazuph/ikesu/internal/input"
 	"github.com/kazuph/ikesu/internal/machine"
 	"github.com/kazuph/ikesu/internal/model"
@@ -536,5 +538,170 @@ func TestKoiResizeRequeriesCellSizeAndAppliesReply(t *testing.T) {
 	}
 	if m.koiInput.KoiCellW != 16 || m.koiInput.KoiCellH != 32 {
 		t.Fatalf("paint after font resize lost new cell size: %dx%d", m.koiInput.KoiCellW, m.koiInput.KoiCellH)
+	}
+}
+
+func TestKoiClientResizeInvalidatesStaleExactAcrossZeroPartialAndLate14t(t *testing.T) {
+	cols, rows := 80, 32
+	state := model.New(t.TempDir(), cols, rows)
+	state.SidebarVisible = true
+	state.SidebarSize = 26
+	state.RightSidebarSize = 30
+	snapshot := render.Input{State: state, Panes: map[int]*render.PaneSnap{1: {Agent: "codex", Status: render.StatusGlyph{Key: "working"}}}}
+	koi := true
+	snapshot.SidebarConfig.UI.Koi = &koi
+	file, err := os.CreateTemp(t.TempDir(), "output")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	m := &machineClient{
+		active: "local", order: []string{"local"}, out: file, koiKitty: true,
+		size:      tui.Winsize{Cols: cols, Rows: rows, Xpixel: cols * 10, Ypixel: rows * 20},
+		settings:  &localSettings{},
+		endpoints: map[string]*managedEndpoint{"local": {snapshot: &snapshot, profile: machine.Profile{ID: "local", Enabled: true}}},
+	}
+	var framer input.Framer
+	feedRaw := func(raw string) {
+		t.Helper()
+		for _, ev := range framer.Push([]byte(raw)) {
+			if err := m.input(ev); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	paintNow := func() {
+		t.Helper()
+		m.outputFence.Accept([]byte("\x1b[0n"))
+		if err := m.paint(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	feedRaw("\x1b[6;28;14t")
+	paintNow()
+	if m.mouse.cellW != 14 || m.mouse.cellH != 28 || !m.mouse.cellExact {
+		t.Fatalf("initial exact=%dx%d exact=%t want 14x28 true", m.mouse.cellW, m.mouse.cellH, m.mouse.cellExact)
+	}
+
+	// Zero-pixel resize drops stale exact size immediately, then uses late 14t.
+	if err := m.handleResize(tui.Winsize{Cols: cols, Rows: rows, Xpixel: 0, Ypixel: 0}); err != nil {
+		t.Fatal(err)
+	}
+	if m.mouse.cellW != 0 || m.mouse.cellH != 0 || m.mouse.cellExact || m.koiInput.KoiCellW != 0 || m.koiInput.KoiCellH != 0 {
+		t.Fatalf("zero resize kept stale cell size: mouse=%dx%d exact=%t koi=%dx%d", m.mouse.cellW, m.mouse.cellH, m.mouse.cellExact, m.koiInput.KoiCellW, m.koiInput.KoiCellH)
+	}
+	feedRaw("\x1b[4;640;1280t")
+	paintNow()
+	if m.mouse.cellW != 16 || m.mouse.cellH != 20 || m.mouse.cellExact || m.koiInput.KoiCellW != 16 || m.koiInput.KoiCellH != 20 {
+		t.Fatalf("late 14t after zero resize: mouse=%dx%d exact=%t koi=%dx%d want 16x20 false", m.mouse.cellW, m.mouse.cellH, m.mouse.cellExact, m.koiInput.KoiCellW, m.koiInput.KoiCellH)
+	}
+
+	// Missing Y axis drops old exact height instead of mixing with new X.
+	feedRaw("\x1b[6;28;14t")
+	if err := m.handleResize(tui.Winsize{Cols: cols, Rows: rows, Xpixel: cols * 12, Ypixel: 0}); err != nil {
+		t.Fatal(err)
+	}
+	if m.mouse.cellW != 12 || m.mouse.cellH != 0 || m.mouse.cellExact || m.koiInput.KoiCellW != 12 || m.koiInput.KoiCellH != 0 {
+		t.Fatalf("partial-X resize kept stale height: mouse=%dx%d exact=%t koi=%dx%d want 12x0 false", m.mouse.cellW, m.mouse.cellH, m.mouse.cellExact, m.koiInput.KoiCellW, m.koiInput.KoiCellH)
+	}
+	feedRaw("\x1b[4;640;960t")
+	paintNow()
+	if m.mouse.cellW != 12 || m.mouse.cellH != 20 || m.koiInput.KoiCellW != 12 || m.koiInput.KoiCellH != 20 {
+		t.Fatalf("late 14t after partial-X resize: mouse=%dx%d koi=%dx%d want 12x20", m.mouse.cellW, m.mouse.cellH, m.koiInput.KoiCellW, m.koiInput.KoiCellH)
+	}
+
+	// Missing X axis drops old exact width instead of mixing with new Y.
+	feedRaw("\x1b[6;28;14t")
+	if err := m.handleResize(tui.Winsize{Cols: cols, Rows: rows, Xpixel: 0, Ypixel: rows * 22}); err != nil {
+		t.Fatal(err)
+	}
+	if m.mouse.cellW != 0 || m.mouse.cellH != 22 || m.mouse.cellExact || m.koiInput.KoiCellW != 0 || m.koiInput.KoiCellH != 22 {
+		t.Fatalf("partial-Y resize kept stale width: mouse=%dx%d exact=%t koi=%dx%d want 0x22 false", m.mouse.cellW, m.mouse.cellH, m.mouse.cellExact, m.koiInput.KoiCellW, m.koiInput.KoiCellH)
+	}
+	feedRaw("\x1b[4;704;800t")
+	paintNow()
+	if m.mouse.cellW != 10 || m.mouse.cellH != 22 || m.koiInput.KoiCellW != 10 || m.koiInput.KoiCellH != 22 {
+		t.Fatalf("late 14t after partial-Y resize: mouse=%dx%d koi=%dx%d want 10x22", m.mouse.cellW, m.mouse.cellH, m.koiInput.KoiCellW, m.koiInput.KoiCellH)
+	}
+}
+
+func TestKoiIdleDialogDoesNotSwallowCellSizeReport(t *testing.T) {
+	cols, rows := 160, 40
+	state := model.New(t.TempDir(), cols, rows)
+	state.SidebarVisible = true
+	state.SidebarSize = 26
+	state.RightSidebarSize = 30
+	snapshot := render.Input{State: state, Panes: map[int]*render.PaneSnap{1: {Agent: "codex", Status: render.StatusGlyph{Key: "working"}}}}
+	koi := true
+	snapshot.SidebarConfig.UI.Koi = &koi
+	file, err := os.CreateTemp(t.TempDir(), "output")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	peer := endpoint.Current()
+	conn := &endpointConnection{writer: &writer{available: peer.Generation, methods: peer.Methods}, wake: make(chan struct{}, 1)}
+	m := &machineClient{
+		active: "local", order: []string{"local"}, out: file, koiKitty: true,
+		size:      tui.Winsize{Cols: cols, Rows: rows, Xpixel: cols * 10, Ypixel: rows * 20},
+		settings:  &localSettings{},
+		endpoints: map[string]*managedEndpoint{"local": {snapshot: &snapshot, connection: conn, profile: machine.Profile{ID: "local", Enabled: true}}},
+	}
+	if err := m.paint(); err != nil {
+		t.Fatal(err)
+	}
+	m.outputFence.Accept([]byte("\x1b[0n"))
+	m.idle = &idleDialog{pending: map[string]int{}, status: map[string]string{}, loading: true}
+
+	// Simulate resize while idle dialog is open, followed by CSI 16t reply.
+	if err := m.handleResize(tui.Winsize{Cols: 140, Rows: 35, Xpixel: 140 * 14, Ypixel: 35*28 + 70}); err != nil {
+		t.Fatal(err)
+	}
+	if m.mouse.cellW != 14 || m.mouse.cellH != 30 {
+		t.Fatalf("fallback cell size while idle open=%dx%d want 14x30", m.mouse.cellW, m.mouse.cellH)
+	}
+	var framer input.Framer
+	for _, ev := range framer.Push([]byte("\x1b[6;28;14t")) {
+		if err := m.input(ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if m.mouse.cellW != 14 || m.mouse.cellH != 28 || !m.mouse.cellExact {
+		t.Fatalf("16t report ignored while idle dialog open: mouse=%dx%d exact=%t", m.mouse.cellW, m.mouse.cellH, m.mouse.cellExact)
+	}
+	if m.koiInput.KoiCellW != 14 || m.koiInput.KoiCellH != 28 {
+		t.Fatalf("koi cell size not updated while idle dialog open: %dx%d", m.koiInput.KoiCellW, m.koiInput.KoiCellH)
+	}
+
+	conn.queueMu.Lock()
+	var forwarded bytes.Buffer
+	for _, item := range conn.queue {
+		if item.Type == "input" {
+			decoded, err := base64.StdEncoding.DecodeString(item.Data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			forwarded.Write(decoded)
+		}
+	}
+	conn.queueMu.Unlock()
+	if !bytes.Contains(forwarded.Bytes(), []byte("\x1b[6;28;14t")) {
+		t.Fatalf("16t report was not forwarded to Viewer while idle dialog open: %q", forwarded.String())
+	}
+
+	// Close idle dialog with Escape and ensure exact cell size persists on paint.
+	if err := m.input(input.Event{Kind: input.KindKey, Key: uv.Key{Code: uv.KeyEscape}}); err != nil {
+		t.Fatal(err)
+	}
+	if m.idle != nil {
+		t.Fatal("idle dialog did not close on Escape")
+	}
+	m.outputFence.Accept([]byte("\x1b[0n"))
+	if err := m.paint(); err != nil {
+		t.Fatal(err)
+	}
+	if m.mouse.cellW != 14 || m.mouse.cellH != 28 || m.koiInput.KoiCellW != 14 || m.koiInput.KoiCellH != 28 {
+		t.Fatalf("cell size lost after closing idle dialog: mouse=%dx%d koi=%dx%d", m.mouse.cellW, m.mouse.cellH, m.koiInput.KoiCellW, m.koiInput.KoiCellH)
 	}
 }

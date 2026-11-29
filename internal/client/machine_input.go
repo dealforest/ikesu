@@ -125,16 +125,24 @@ func eventBytes(event input.Event) []byte {
 
 func (m *machineClient) input(event input.Event) error {
 	defer benchstage.Span("client.input")()
-	if m.idle != nil && m.idleInput(event) {
+	beforeW, beforeH := m.mouse.cellW, m.mouse.cellH
+	if pixelSize, ok := event.Report.(uv.PixelSizeEvent); ok {
+		if pixelSize.Width > 0 {
+			m.size.Xpixel = pixelSize.Width
+		}
+		if pixelSize.Height > 0 {
+			m.size.Ypixel = pixelSize.Height
+		}
+	}
+	m.mouse.Report(event.Report, m.size)
+	if m.mouse.cellW != beforeW || m.mouse.cellH != beforeH {
+		m.koiInput.KoiCellW, m.koiInput.KoiCellH = m.mouse.cellW, m.mouse.cellH
+	}
+	if m.idle != nil && event.Kind != input.KindTerminalReport && m.idleInput(event) {
 		return m.paint()
 	}
 	if consumed, err := m.graphicsFileReply(event.Raw); consumed || err != nil {
 		return err
-	}
-	beforeW, beforeH := m.mouse.cellW, m.mouse.cellH
-	m.mouse.Report(event.Report, m.size)
-	if (m.mouse.cellW != beforeW || m.mouse.cellH != beforeH) && m.mouse.cellW > 0 && m.mouse.cellH > 0 {
-		m.koiInput.KoiCellW, m.koiInput.KoiCellH = m.mouse.cellW, m.mouse.cellH
 	}
 	if m.outputFence.Accept(event.Raw) {
 		m.traceProbeReply()
