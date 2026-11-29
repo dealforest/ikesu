@@ -48,7 +48,8 @@ func (e *managedEndpoint) machineGroup(id string) render.MachineGroup {
 	}
 	return render.MachineGroup{
 		ID: id, Label: e.profile.Label, Status: e.status, Reason: e.reason, Input: input,
-		AwaitingSnapshot: e.snapshotAttempt != e.attempt,
+		AwaitingSnapshot:      e.snapshotAttempt != e.attempt,
+		DisconnectedKoiSpaces: e.disconnectedKoiSpaces,
 	}
 }
 

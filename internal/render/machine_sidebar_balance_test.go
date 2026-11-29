@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"image"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/layout"
 	"github.com/kazuph/ikesu/internal/model"
@@ -138,6 +140,73 @@ func TestMachineSidebarBalance(t *testing.T) {
 			if os.Getenv("MACHINE_SIDEBAR_DUMP") != "" {
 				t.Log("short screen, right scroll=2")
 				dumpMachineSidebarBalance(t, scrolled, in, m)
+			}
+		})
+	}
+}
+
+func TestKoiMachineHeadingSamples(t *testing.T) {
+	t.Parallel()
+	for _, width := range []int{26, 44} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			t.Parallel()
+			in, m := machineSidebarBalanceInput(t, width)
+			m.Groups = append(m.Groups[:2], m.Groups[3])
+			m.Groups[2].DisconnectedKoiSpaces = []int{1}
+			plain := ComposeMachines(in, m).Frame
+			hits := append([]MachineHit(nil), m.Hits...)
+			scrollLimit := m.MaxScroll
+			checkMachineSidebarBalanceKoi(t, plain, in, m)
+
+			in.Koi, in.KoiTime = true, 5
+			painted := ComposeMachines(in, m).Frame
+			if !reflect.DeepEqual(hits, m.Hits) || m.MaxScroll != scrollLimit {
+				t.Fatal("koi changed row spacing or hit targets")
+			}
+			var connect layout.Rect
+			for _, hit := range hits {
+				if hit.Connect {
+					connect = hit.Rect
+				}
+			}
+			visible := false
+			for _, fish := range painted.KoiScene.Mini {
+				if fish.Agent.ID != "mini:offline:header:1" {
+					continue
+				}
+				for x := fish.Lane.X; x < connect.X; x++ {
+					visible = visible || *plain.Cell(x, connect.Y) != *painted.Cell(x, connect.Y)
+				}
+			}
+			if !visible {
+				t.Fatal("no visible cell koi on m4-remote")
+			}
+			in.KoiKitty, in.KoiCellW, in.KoiCellH = true, 8, 16
+			// Fish enter through the right edge, over the button.
+			in.KoiMotion = map[string]koiMotion{}
+			kitty := ComposeMachines(in, m).Frame
+			in.KoiTime += KoiInterval.Seconds()
+			tick := AnimateKoi(kitty.KoiScene, in)
+			sectionOverlap, connectOverlap := false, false
+			for _, g := range tick.Graphics {
+				if g.Pane != koiMiniPane {
+					continue
+				}
+				connectOverlap = connectOverlap || connect.Contains(g.Placement.X, g.Placement.Y)
+				for _, hit := range hits {
+					sectionOverlap = sectionOverlap || hit.SectionNew.Contains(g.Placement.X, g.Placement.Y)
+				}
+			}
+			if !connectOverlap || !sectionOverlap {
+				t.Fatalf("Kitty koi did not cross buttons: connect=%t group=%t", connectOverlap, sectionOverlap)
+			}
+			area := SidebarWorkspaceRect(in.State)
+			for _, frame := range []*Frame{plain, painted} {
+				var rows []string
+				for y := area.Y; y <= connect.Y; y++ {
+					rows = append(rows, strings.TrimRight(machineSidebarBalanceLine(frame, area.X, y, area.W), " "))
+				}
+				t.Logf("koi=%t\n%s", frame == painted, strings.Join(rows, "\n"))
 			}
 		})
 	}
@@ -314,17 +383,28 @@ func checkMachineSidebarBalanceKoi(t *testing.T, plain *Frame, in Input, m *Mach
 	in.KoiRipple = &KoiRipple{X: float64(a.X + a.W/2), Y: 30, Start: 2.4, Time: 3}
 	octants := ComposeMachines(in, m).Frame
 	leftLanes := map[int]layout.Rect{}
+	buttons := map[int]layout.Rect{}
+	for _, hit := range m.Hits {
+		if !hit.Right && hit.IsHeaderButton() {
+			buttons[hit.Rect.Y] = hit.Rect
+		}
+		if !hit.Right && hit.SectionNew.W > 0 {
+			buttons[hit.Rect.Y] = hit.SectionNew
+		}
+	}
 	for _, band := range octants.KoiScene.Bands {
-		if band.onMachineHeader {
-			leftLanes[band.Lane.Y] = band.Lane
+		leftLanes[band.Lane.Y] = band.Lane
+		if strings.HasSuffix(band.ID, ":header") {
 			continue
 		}
 		found := false
 		for _, hit := range m.Hits {
 			if !hit.Right && hit.Row.Kind == RowSection && band.ID == "mini:"+hit.Machine+":"+string(hit.Row.Section) {
 				found = true
-				if band.Lane.Y != hit.Rect.Y-1 || band.Lane.X != hit.Rect.X {
-					t.Fatalf("koi lane is outside the row immediately above its group: lane=%+v hit=%+v", band.Lane, hit)
+				start := hit.Rect.X + 4 + ansi.StringWidth(hit.Row.Section.Label())
+				want := layout.Rect{X: start, Y: hit.Rect.Y, W: hit.Rect.X + hit.Rect.W - start, H: 1}
+				if band.Lane != want || band.Capacity != max(1, want.W/8) || !want.Contains(hit.SectionNew.X, hit.Rect.Y) {
+					t.Fatalf("group koi lane = %+v, want %+v across button %+v", band, want, hit.SectionNew)
 				}
 			}
 		}
@@ -333,14 +413,16 @@ func checkMachineSidebarBalanceKoi(t *testing.T, plain *Frame, in Input, m *Mach
 		}
 	}
 	band := machineSidebarTint(plain.Palette.PanelBG, plain.Palette.Text, 32)
-	for _, area := range []layout.Rect{in.State.SidebarArea(), a} {
+	left := in.State.SidebarArea()
+	for _, area := range []layout.Rect{left, a} {
 		for y := area.Y; y < area.Y+area.H; y++ {
 			for x := area.X; x < area.X+area.W; x++ {
 				c, painted := plain.Cell(x, y), octants.Cell(x, y)
 				lane := leftLanes[y]
 				onLeftLane := x >= lane.X && x < lane.X+lane.W
-				if c.Style.Bg == band && c.Style.Bg != painted.Style.Bg ||
-					(c.Content != " " || c.Width != 1 || c.Style.Bg == band && !onLeftLane) && *c != *painted {
+				preserveBackground := area == left || c.Style.Bg == band
+				protected := c.Content != " " || c.Width != 1 || preserveBackground && !onLeftLane
+				if preserveBackground && c.Style.Bg != painted.Style.Bg || protected && *c != *painted {
 					t.Fatalf("octant koi changed protected cell (%d,%d): %q", x, y, c.Content)
 				}
 			}
@@ -373,7 +455,8 @@ func checkMachineSidebarBalanceKoi(t *testing.T, plain *Frame, in Input, m *Mach
 					lane := leftLanes[row]
 					onLeftLane := g.Pane == koiMiniPane && col >= lane.X && col < lane.X+lane.W
 					if c == nil || c.Style.Bg == band && !onLeftLane || c.Content == "│" || c.Content == workingRune(in.Spin) ||
-						g.Pane == koiMiniPane && c.Content != " " || g.Pane != koiMiniPane && row < a.Y+2 {
+						g.Pane == koiMiniPane && (!onLeftLane || c.Content != " " && !buttons[row].Contains(col, row) || p.Z >= 0) ||
+						g.Pane != koiMiniPane && row < a.Y+2 {
 						t.Fatalf("Kitty decoration overlays cell (%d,%d): %+v, placement=%+v", col, row, c, p)
 					}
 				}

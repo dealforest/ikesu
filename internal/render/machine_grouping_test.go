@@ -92,7 +92,7 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 				wantY := lastContent + 1
 				if hit.Row.Kind == RowSection {
 					wantY++
-					if indent > 0 && !lastWasBand {
+					if !lastWasBand {
 						wantY++
 					}
 					for row := lastContent + 1; row < y; row++ {

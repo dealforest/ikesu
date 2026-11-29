@@ -18,21 +18,21 @@ type KoiAgent struct {
 	Glow      bool
 }
 type KoiFish struct {
-	Agent           KoiAgent
-	Rect            layout.Rect
-	Lane            layout.Rect
-	X, Y            float64
-	Direction, Wag  int
-	Depth           float64
-	Swimming        bool
-	onMachineHeader bool
+	Agent            KoiAgent
+	Rect             layout.Rect
+	Lane             layout.Rect
+	X, Y             float64
+	Direction, Wag   int
+	Depth            float64
+	Swimming         bool
+	onMachineHeading bool
 }
 type koiBand struct {
-	ID              string
-	Lane            layout.Rect
-	Agents          []KoiAgent
-	Capacity        int
-	onMachineHeader bool
+	ID               string
+	Lane             layout.Rect
+	Agents           []KoiAgent
+	Capacity         int
+	onMachineHeading bool
 }
 
 type KoiScene struct {
@@ -78,7 +78,35 @@ func KoiAgentsFor(in Input, machines *MachineSidebar) []KoiAgent {
 	return agents
 }
 
-func KoiSceneFor(f *Frame, in Input, machines *MachineSidebar) KoiScene {
+// WorkingKoiSpaces returns visible working workspace IDs. An empty section
+// includes all groups, including folded ones.
+func WorkingKoiSpaces(src *Input, section model.Section) []int {
+	var ids []int
+	if src == nil || src.State == nil {
+		return ids
+	}
+	for wi, ws := range src.State.Workspaces {
+		if (section != "" && ws.SidebarSection() != section) || src.State.WorktreeHidden(wi) {
+			continue
+		}
+		working := false
+		for _, tab := range ws.Tabs {
+			for _, pid := range tab.Layout.PaneIDs() {
+				if p := src.Panes[pid]; p != nil && p.Agent != "" && p.Status.Key == "working" {
+					working = true
+					break
+				}
+			}
+			if working {
+				ids = append(ids, ws.ID)
+				break
+			}
+		}
+	}
+	return ids
+}
+
+func KoiSceneFor(in Input, machines *MachineSidebar) KoiScene {
 	var scene KoiScene
 	if !in.Koi || !in.SidebarConfig.KoiEnabled() || in.Menu != nil || in.Dialog != nil || in.Help != nil || in.Settings != nil || in.Navigator != nil || in.State.Mobile() {
 		return scene
@@ -132,36 +160,24 @@ func KoiSceneFor(f *Frame, in Input, machines *MachineSidebar) KoiScene {
 	}
 	scene.Active = scene.Active || scene.Ripple != nil
 	left := s.SidebarArea()
-	if left.W > 1 && !in.Dragging && in.Copied == "" {
-		addBand := func(src Input, key string, lane layout.Rect, section model.Section, header bool) {
+	showMini := left.W > 1 && !in.Dragging && in.Copied == "" &&
+		(!grouped || in.Copy == nil && machines.DropMachine == "")
+	if showMini {
+		addBand := func(key string, lane layout.Rect, src *Input, section model.Section, disconnectedSpaces []int) {
 			capacity := lane.W / 8
-			if header && lane.W >= koiMiniWidth {
+			if grouped && lane.W >= koiMiniWidth {
 				capacity = max(1, capacity)
 			}
 			if capacity == 0 {
 				return
 			}
-			band := koiBand{ID: key, Lane: lane, Capacity: capacity, onMachineHeader: header}
-			for wi, ws := range src.State.Workspaces {
-				if !header && ws.SidebarSection() != section {
-					continue
-				}
-				if src.State.WorktreeHidden(wi) {
-					continue
-				}
-				working := false
-				for _, tab := range ws.Tabs {
-					for _, pid := range tab.Layout.PaneIDs() {
-						if p := src.Panes[pid]; p != nil && p.Agent != "" && p.Status.Key == "working" {
-							working = true
-						}
-					}
-				}
-				if !working {
-					continue
-				}
-				agent := KoiAgent{ID: key + ":" + itoa(ws.ID), State: "working", Seed: ws.ID}
-				band.Agents = append(band.Agents, agent)
+			band := koiBand{ID: key, Lane: lane, Capacity: capacity, onMachineHeading: grouped}
+			ids := disconnectedSpaces
+			if src != nil {
+				ids = WorkingKoiSpaces(src, section)
+			}
+			for _, id := range ids {
+				band.Agents = append(band.Agents, KoiAgent{ID: key + ":" + itoa(id), State: "working", Seed: id})
 			}
 			scene.Bands = append(scene.Bands, band)
 		}
@@ -170,31 +186,23 @@ func KoiSceneFor(f *Frame, in Input, machines *MachineSidebar) KoiScene {
 				if hit.Right || !(hit.Header || hit.Row.Kind == RowSection) {
 					continue
 				}
-				lane, key := hit.koiLane, "mini:"+hit.Machine+":header"
-				if hit.Header {
-					if in.Copy != nil {
-						continue
-					}
-				} else {
-					// The spacer keeps the guide, heading, and section button clear.
-					lane = hit.Rect
-					lane.Y--
-					if !machineInsertionRowBlank(f, lane.X, lane.Y, lane.X+lane.W) {
-						continue
-					}
-					key = "mini:" + hit.Machine + ":" + string(hit.Row.Section)
-				}
 				for _, g := range machines.Groups {
-					if g.ID == hit.Machine && g.Input != nil {
-						addBand(*g.Input, key, lane, hit.Row.Section, hit.Header)
-						break
+					if g.ID != hit.Machine {
+						continue
 					}
+					key := "mini:" + hit.Machine + ":"
+					if hit.Header {
+						addBand(key+"header", hit.koiLane, g.Input, "", g.DisconnectedKoiSpaces)
+					} else {
+						addBand(key+string(hit.Row.Section), hit.koiLane, g.Input, hit.Row.Section, nil)
+					}
+					break
 				}
 			}
 		} else {
 			for _, p := range view.Rows {
 				if !p.Right && p.Row.Kind == RowSection {
-					addBand(in, "mini:local:"+string(p.Row.Section), layout.Rect{X: left.X + 1, Y: p.Y, W: left.W - 2, H: 1}, p.Row.Section, false)
+					addBand("mini:local:"+string(p.Row.Section), layout.Rect{X: left.X + 1, Y: p.Y, W: left.W - 2, H: 1}, &in, p.Row.Section, nil)
 				}
 			}
 		}
@@ -204,7 +212,7 @@ func KoiSceneFor(f *Frame, in Input, machines *MachineSidebar) KoiScene {
 		seen[band.ID] = true
 	}
 	for id, m := range in.KoiMotion {
-		if left.W > 1 && !in.Dragging && in.Copied == "" && m.Group != "" && !seen[m.Group] {
+		if showMini && m.Group != "" && !seen[m.Group] {
 			// A former section's coordinates can now belong to a machine band.
 			if grouped {
 				delete(in.KoiMotion, id)
@@ -223,7 +231,7 @@ func populateKoiMini(scene *KoiScene, in Input) {
 	for _, band := range scene.Bands {
 		fish := koiResidentsFor(band.Agents, band.Capacity, band.Lane, in, band.ID, koiMiniWidth, 1)
 		for i := range fish {
-			fish[i].onMachineHeader = band.onMachineHeader
+			fish[i].onMachineHeading = band.onMachineHeading
 		}
 		scene.Mini = append(scene.Mini, fish...)
 	}
@@ -263,7 +271,7 @@ func itoa(n int) string { // IDs only, not user-facing labels.
 
 func drawKoiDecoration(f *Frame, in Input, machines *MachineSidebar) {
 	f.hideKoiPond = in.JobsPanel
-	scene := KoiSceneFor(f, in, machines)
+	scene := KoiSceneFor(in, machines)
 	f.KoiScene = scene
 	f.KoiActive = scene.Active || len(scene.Mini) > 0
 	if in.KoiKitty {

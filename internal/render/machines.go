@@ -17,6 +17,8 @@ type MachineGroup struct {
 	Input                     *Input
 	// Input may still hold a snapshot from a previous connection.
 	AwaitingSnapshot bool
+	// DisconnectedKoiSpaces holds last-known working spaces for the left band.
+	DisconnectedKoiSpaces []int
 }
 
 const MachineConnectionBlinkInterval = 500 * time.Millisecond
@@ -58,7 +60,7 @@ type MachineHit struct {
 	Fold bool
 	// Rule marks a right-list spacer that swallows clicks.
 	Rule bool
-	// koiLane is the space between the left header text and its button.
+	// koiLane starts after the left heading text and extends to the right edge.
 	koiLane layout.Rect
 }
 
@@ -219,7 +221,7 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 					cardGaps = 0
 					// The first section shares the spacer below the machine band.
 					gap := 1
-					if indent > 0 && !rows[len(rows)-1].header {
+					if !rows[len(rows)-1].header {
 						gap = 2
 					}
 					for range gap {
@@ -318,15 +320,13 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 				}
 			}
 			style, contentEnd := drawMachineHeader(f, hit.Rect, labelEnd, group, group.isCollapsed(m.Collapsed), m.connectionDim())
-			koiEnd := x + width
 			if buttonHit.Rect.W > 0 {
-				koiEnd = buttonHit.Rect.X - 1
 				style.Underline = uv.UnderlineSingle
 				f.Text(buttonHit.Rect.X, y, button, style, x+width)
 				m.Hits = append(m.Hits, buttonHit)
 			}
 			koiStart := contentEnd + 1
-			hit.koiLane = layout.Rect{X: koiStart, Y: y, W: max(0, koiEnd-koiStart), H: 1}
+			hit.koiLane = layout.Rect{X: koiStart, Y: y, W: max(0, x+width-koiStart), H: 1}
 		} else if entry.row.Kind == RowRule {
 			drawSidebarRow(f, active.State, active, entry.row, x, y, width, false)
 			machineRowBackground(f, x, y, width)
@@ -345,7 +345,7 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 			}
 			row := entry.row
 			if grouped && row.Kind == RowSection {
-				hit.SectionNew = drawMachineSection(f, in, row.Section, x, y, width, entry.indented)
+				hit.SectionNew, hit.koiLane = drawMachineSection(f, in, row.Section, x, y, width, entry.indented)
 			} else {
 				drawSidebarRowContent(f, &state, in, row, x, y, width, entry.indented)
 				if row.Kind == RowSection {

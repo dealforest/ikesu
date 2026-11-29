@@ -3,20 +3,38 @@ package client
 import (
 	"bytes"
 	"fmt"
-	uv "github.com/charmbracelet/ultraviolet"
-	"github.com/kazuph/ikesu/internal/config"
-	"github.com/kazuph/ikesu/internal/input"
-	"github.com/kazuph/ikesu/internal/machine"
-	"github.com/kazuph/ikesu/internal/model"
-	"github.com/kazuph/ikesu/internal/render"
-	"github.com/kazuph/ikesu/internal/tui"
+	"maps"
 	"os"
 	"reflect"
 	"regexp"
 	"strconv"
 	"testing"
 	"time"
+
+	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/kazuph/ikesu/internal/config"
+	"github.com/kazuph/ikesu/internal/input"
+	"github.com/kazuph/ikesu/internal/layout"
+	"github.com/kazuph/ikesu/internal/machine"
+	"github.com/kazuph/ikesu/internal/model"
+	"github.com/kazuph/ikesu/internal/render"
+	"github.com/kazuph/ikesu/internal/tui"
 )
+
+// A fish entering the lane through its right edge crosses the button first.
+func checkKoiAtButton(t *testing.T, m *machineClient, button layout.Rect) {
+	t.Helper()
+	in := m.koiInput
+	in.KoiMotion = maps.Clone(in.KoiMotion)
+	in.KoiTime += render.KoiInterval.Seconds()
+	for _, fish := range render.AnimateKoi(m.koiScene, in).KoiScene.Mini {
+		x := button.X + button.W - 1
+		if fish.Lane.Contains(x, button.Y) && fish.X < float64(x+1) && fish.X+float64(fish.Rect.W) > float64(x) {
+			return
+		}
+	}
+	t.Fatalf("no koi crossing button: %+v", button)
+}
 
 func TestKoiClockStopsWhenOffEmptyHiddenOrFull(t *testing.T) {
 	for _, condition := range []string{"visible", "off", "empty", "hidden", "full", "blurred", "idle"} {

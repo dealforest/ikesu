@@ -124,7 +124,7 @@ func drawMachineHeader(f *Frame, rect layout.Rect, labelEnd int, group MachineGr
 	return style, contentEnd
 }
 
-func drawMachineSection(f *Frame, in Input, section model.Section, x, y, width int, guided bool) layout.Rect {
+func drawMachineSection(f *Frame, in Input, section model.Section, x, y, width int, guided bool) (button, lane layout.Rect) {
 	label := section.Label()
 	end := x + width
 	foldX := x
@@ -133,7 +133,6 @@ func drawMachineSection(f *Frame, in Input, section model.Section, x, y, width i
 	}
 	labelX := foldX + 2
 	style := uv.Style{Fg: f.Palette.Dim, Bg: f.Palette.PopupBG}
-	var button layout.Rect
 	if end-labelX >= ansi.StringWidth(label)+6 {
 		button = SectionNewRect(x, y, width)
 		end = button.X - 1
@@ -144,9 +143,12 @@ func drawMachineSection(f *Frame, in Input, section model.Section, x, y, width i
 		style.Attrs = uv.AttrBold
 		style.Underline = uv.UnderlineSingle
 	}
-	f.Text(foldX, y, foldGlyph(in.State.CollapsedSections[section]), style, end)
-	f.Text(labelX, y, truncate(label, end-labelX), style, end)
-	return button
+	contentEnd := f.Text(foldX, y, foldGlyph(in.State.CollapsedSections[section]), style, end)
+	if label = truncate(label, end-labelX); label != "" {
+		contentEnd = f.Text(labelX, y, label, style, end)
+	}
+	start := contentEnd + 1
+	return button, layout.Rect{X: start, Y: y, W: max(0, x+width-start), H: 1}
 }
 
 func drawMachineSelection(f *Frame, x, y, width int) {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/machine"
+	"github.com/kazuph/ikesu/internal/render"
 )
 
 func (m *machineClient) catalogPath() string {
@@ -53,6 +54,9 @@ func (m *machineClient) syncMachineCatalog() error {
 		changedEndpoint := !exists || profile.Target != e.profile.Target || profile.Session != e.profile.Session
 		if changedEndpoint {
 			e.selection = nil
+			e.disconnectedKoiSpaces = nil
+		} else if !profile.Enabled && e.profile.Enabled && e.snapshot != nil {
+			e.disconnectedKoiSpaces = render.WorkingKoiSpaces(e.snapshot, "")
 		}
 		if changedEndpoint || (!profile.Enabled && (e.profile.Enabled || id == m.active)) {
 			if m.pending != nil && m.pending.id == id {

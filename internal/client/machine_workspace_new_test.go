@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/kazuph/ikesu/internal/endpoint"
+	"github.com/kazuph/ikesu/internal/render"
 )
 
 func TestOnlineMachineNewButtonRequestsWorkspace(t *testing.T) {
@@ -20,6 +21,7 @@ func TestOnlineMachineNewButtonRequestsWorkspace(t *testing.T) {
 	m.out = out
 	remote := m.endpoints["mini"]
 	remote.status = "online"
+	remote.snapshot.Panes = map[int]*render.PaneSnap{1: {Agent: "codex", Status: render.StatusGlyph{Key: "working"}}}
 	if err := m.paint(); err != nil {
 		t.Fatal(err)
 	}
@@ -30,6 +32,7 @@ func TestOnlineMachineNewButtonRequestsWorkspace(t *testing.T) {
 		if !hit.New {
 			t.Fatalf("online machine has wrong button: %+v", hit)
 		}
+		checkKoiAtButton(t, m, hit.Rect)
 		click := fmt.Sprintf("\x1b[<0;%d;%dM", hit.Rect.X+hit.Rect.W, hit.Rect.Y+1)
 		if err := m.input(mouseEvent(t, click)); err != nil {
 			t.Fatal(err)

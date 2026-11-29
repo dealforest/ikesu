@@ -325,7 +325,7 @@ func TestRightMachineHeaderClickFoldsAgentRows(t *testing.T) {
 	// The pond starts below the folded machine's band.
 	snap := *m.endpoints[m.active].snapshot
 	snap.Koi = true
-	if pond := render.KoiSceneFor(frame, snap, &m.sidebar).ClickPond; pond.H > 0 && pond.Y <= folded.Rect.Y {
+	if pond := render.KoiSceneFor(snap, &m.sidebar).ClickPond; pond.H > 0 && pond.Y <= folded.Rect.Y {
 		t.Fatalf("pond %+v covers the last band %+v", pond, folded)
 	}
 	if got := frame.Cell(folded.Rect.X, folded.Rect.Y).Content; got != "▸" {

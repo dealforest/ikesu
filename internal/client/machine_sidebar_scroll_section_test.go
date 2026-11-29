@@ -114,7 +114,11 @@ func TestMachineSidebarSectionToggleAndNewWhenScrolled(t *testing.T) {
 		},
 		wake: make(chan struct{}, 8),
 	}
-	snapshot := &render.Input{State: state, Panes: map[int]*render.PaneSnap{}}
+	snapshot := &render.Input{State: state, Panes: map[int]*render.PaneSnap{
+		1: {Agent: "codex", Status: render.StatusGlyph{Key: "working"}},
+	}}
+	koi := true
+	snapshot.SidebarConfig.UI.Koi = &koi
 	m := &machineClient{
 		active:   "local",
 		order:    []string{"local", "remote"},
@@ -176,9 +180,10 @@ func TestMachineSidebarSectionToggleAndNewWhenScrolled(t *testing.T) {
 	if newRect.W == 0 {
 		t.Fatal("expected non-empty SectionNewRect")
 	}
+	checkKoiAtButton(t, m, newRect)
 	if err := m.input(input.Event{
 		Kind:  input.KindMouseClick,
-		Mouse: uv.Mouse{X: newRect.X + 1, Y: newRect.Y, Button: uv.MouseLeft},
+		Mouse: uv.Mouse{X: newRect.X + newRect.W - 1, Y: newRect.Y, Button: uv.MouseLeft},
 	}); err != nil {
 		t.Fatalf("section [new] click failed: %v", err)
 	}

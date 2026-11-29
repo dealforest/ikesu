@@ -45,6 +45,7 @@ type managedEndpoint struct {
 	retry                    retryPolicy
 	status, reason, approval string
 	snapshot                 *render.Input
+	disconnectedKoiSpaces    []int
 	epoch                    uint64
 	requestAck               bool
 	hostKbdFlags             int

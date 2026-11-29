@@ -233,7 +233,7 @@ func drawKoiRowOctants(f *Frame, fish KoiFish) {
 				continue
 			}
 			_, band := cell.Style.Bg.(machineHeaderBackground)
-			if band && !fish.onMachineHeader {
+			if band && !fish.onMachineHeading {
 				continue
 			}
 			if cell.Content != " " {
@@ -268,7 +268,7 @@ func drawKoiRowOctants(f *Frame, fish KoiFish) {
 			}
 			style := cell.Style
 			mask := int(spriteMask)
-			if band {
+			if fish.onMachineHeading {
 				style.Fg = px[bits.TrailingZeros8(spriteMask)]
 			} else {
 				style.Fg, style.Bg, mask = twoColorOctant(px)

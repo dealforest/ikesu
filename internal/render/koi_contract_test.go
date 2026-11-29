@@ -119,7 +119,7 @@ func TestKoiNonDecorationCellsAndHitsRemainIdentical(t *testing.T) {
 						if groups != nil && !reflect.DeepEqual(hits, groups.Hits) {
 							t.Fatal("hit targets changed")
 						}
-						scene := KoiSceneFor(plain.Frame, in, groups)
+						scene := KoiSceneFor(in, groups)
 						decorated := func(x, y int) bool {
 							if len(scene.Fish) > 0 && x >= scene.Pond.X && x < scene.Pond.X+scene.Pond.W && y >= scene.Pond.Y && y < scene.Pond.Y+scene.Pond.H {
 								return true
@@ -219,13 +219,12 @@ func TestKoiStateFramesAndOctantPositions(t *testing.T) {
 	in := koiFixture(t, 1)
 	in.State.Workspaces[0].Section = model.SectionWork
 	in.Panes[1].Status.Key = "working"
-	f := NewFrame(in.State.Cols, in.State.Rows)
-	scene := KoiSceneFor(f, in, nil)
+	scene := KoiSceneFor(in, nil)
 	if len(scene.Mini) == 0 {
 		t.Fatal("working workspace has no mini")
 	}
 	in.Panes[1].Status.Key = "blocked"
-	if len(KoiSceneFor(f, in, nil).Mini) != 0 {
+	if len(KoiSceneFor(in, nil).Mini) != 0 {
 		t.Fatal("blocked workspace has mini")
 	}
 }
@@ -305,6 +304,7 @@ func TestKoiFinalMachineOutputAndAllThemes(t *testing.T) {
 				in.ServerUI = server
 				in.SidebarConfig.Theme.Name = theme
 				in.SidebarConfig.UI.TransparentSidebarCards = transparent
+				in.KoiTime = 5
 				in.State.Workspaces[0].Name = "鯉"
 				in.State.Workspaces[0].Section = model.SectionWork
 				in.Panes[1].Status.Key = "working"
@@ -326,7 +326,7 @@ func TestKoiFinalMachineOutputAndAllThemes(t *testing.T) {
 					t.Fatal("missing disconnect button")
 				}
 				in.Koi = true
-				scene := KoiSceneFor(plain.Frame, in, machines)
+				scene := KoiSceneFor(in, machines)
 				if len(scene.Fish) != 4 || len(scene.Mini) != 4 {
 					t.Fatalf("missing fish %s %t %t pond=%d mini=%d", theme, server, transparent, len(scene.Fish), len(scene.Mini))
 				}
@@ -357,8 +357,8 @@ func TestKoiFinalMachineOutputAndAllThemes(t *testing.T) {
 					if changed == 0 {
 						t.Fatal("machine mini erased", theme, server, transparent)
 					}
-					if mini.Lane.Y == button.Y && mini.Lane.X+mini.Lane.W > button.X-1 {
-						t.Fatal("machine mini lane overlaps disconnect button", mini.Lane, button)
+					if mini.Lane.Y == button.Y && mini.Lane.X+mini.Lane.W != button.X+button.W {
+						t.Fatal("machine mini lane does not reach across disconnect button", mini.Lane, button)
 					}
 				}
 				pondChanged := 0
@@ -482,7 +482,7 @@ func TestKoiMachineHeadersKeepWorkingSpacesVisible(t *testing.T) {
 							fish++
 						}
 					}
-					if want := min(2, lane.W/8); fish != want {
+					if want := min(2, max(1, lane.W/8)); fish != want {
 						t.Fatalf("%s Kitty koi = %d, want %d", hit.Machine, fish, want)
 					}
 				}
@@ -495,22 +495,22 @@ func TestKoiMachineHeadersKeepWorkingSpacesVisible(t *testing.T) {
 	}
 }
 
-func TestKoiMachineHeaderLaneReservesTextAndButtons(t *testing.T) {
+func TestKoiMachineHeaderLaneStartsAfterText(t *testing.T) {
 	t.Parallel()
 	in := koiFixture(t, 1)
 	in.Panes[1].Status.Key = "working"
 	for _, tc := range []struct {
 		width         int
 		label, status string
-		start, end    int
+		start         int
 	}{
-		{26, "mini-1", "online", 11, 19}, // Exactly eight columns.
-		{26, "mini-12", "online", 12, 19},
-		{26, "m4-local", "online", 13, 19},
-		{26, "m4-local1", "online", 14, 19},
-		{26, "m4-remote", "disconnected", 14, 15},
-		{44, "mini", "disconnected", 9, 33},
-		{44, "作業機", "paused", 18, 30},
+		{18, "mini1", "online", 11}, // Exactly six columns.
+		{18, "mini-1", "online", 12},
+		{18, "mini", "online", 10},
+		{26, "m4-local", "online", 13},
+		{26, "m4-remote", "disconnected", 14},
+		{44, "mini", "disconnected", 9},
+		{44, "作業機", "paused", 18},
 	} {
 		continuousWidth(in, tc.width)
 		m := &MachineSidebar{Active: "local", Groups: []MachineGroup{
@@ -523,7 +523,8 @@ func TestKoiMachineHeaderLaneReservesTextAndButtons(t *testing.T) {
 			if hit.Right || !hit.Header || hit.Machine != "remote" {
 				continue
 			}
-			want := layout.Rect{X: tc.start, Y: hit.Rect.Y, W: tc.end - tc.start, H: 1}
+			end := hit.Rect.X + hit.Rect.W
+			want := layout.Rect{X: tc.start, Y: hit.Rect.Y, W: end - tc.start, H: 1}
 			if hit.koiLane != want {
 				t.Fatalf("%s %s lane = %+v, want %+v", tc.label, tc.status, hit.koiLane, want)
 			}
@@ -531,7 +532,7 @@ func TestKoiMachineHeaderLaneReservesTextAndButtons(t *testing.T) {
 				found = found || fish.Lane == want
 			}
 		}
-		if found != (tc.end-tc.start >= 6) {
+		if found != (tc.width-1-tc.start >= 6) {
 			t.Fatalf("%s %s unexpected koi visibility %t", tc.label, tc.status, found)
 		}
 		for _, suppressed := range []Input{
@@ -539,73 +540,38 @@ func TestKoiMachineHeaderLaneReservesTextAndButtons(t *testing.T) {
 		} {
 			busy := in
 			busy.Dragging, busy.Copied, busy.Copy = suppressed.Dragging, suppressed.Copied, suppressed.Copy
-			for _, fish := range ComposeMachines(busy, m).Frame.KoiScene.Mini {
-				if fish.onMachineHeader {
-					t.Fatalf("machine header koi during drag or copy: %+v", fish)
-				}
+			if fish := ComposeMachines(busy, m).Frame.KoiScene.Mini; len(fish) != 0 {
+				t.Fatalf("left sidebar koi during drag or copy: %+v", fish)
 			}
 		}
 	}
 }
 
-func TestKoiMachineHeadersAtWidth26(t *testing.T) {
+func TestKoiNarrowSectionLaneFitsOneFish(t *testing.T) {
 	t.Parallel()
-	in := koiFixture(t, 2)
-	in.Panes[1].Status.Key, in.Panes[2].Status.Key = "working", "working"
-	in.Koi, in.KoiTime = false, 3
-	m := &MachineSidebar{
-		Active: "local",
-		Groups: []MachineGroup{
+	for _, width := range []int{15, 16, 18} {
+		in := koiFixture(t, 1)
+		continuousWidth(in, width)
+		in.State.Workspaces[0].Section = model.SectionNone
+		in.Panes[1].Status.Key = "working"
+		m := &MachineSidebar{Active: "local", Groups: []MachineGroup{
 			{ID: "local", Label: "Local", Input: &in},
-			{ID: "online", Label: "m4-local", Status: "online", Input: &in},
-			{ID: "offline", Label: "m4-remote", Status: "disconnected"},
-		},
-		Collapsed: map[string]bool{"online": true},
-	}
-	plain := ComposeMachines(in, m).Frame
-	in.Koi = true
-	painted := ComposeMachines(in, m).Frame
-	in.KoiKitty, in.KoiCellW, in.KoiCellH = true, 8, 16
-	kitty := ComposeMachines(in, m).Frame
-	tick := AnimateKoi(kitty.KoiScene, in)
-	checked := 0
-	for _, hit := range m.Hits {
-		if hit.Right || !hit.Header {
-			continue
-		}
-		checked++
-		lane, y := hit.koiLane, hit.Rect.Y
-		wantFish := 1
-		if hit.Machine == "offline" {
-			wantFish = 0
-		}
-		changed := false
-		for x := hit.Rect.X; x < hit.Rect.X+hit.Rect.W; x++ {
-			if *plain.Cell(x, y) != *painted.Cell(x, y) {
-				if x < lane.X || x >= lane.X+lane.W || plain.Cell(x, y).Content != " " {
-					t.Fatalf("%s koi changed a protected cell at %d,%d", hit.Machine, x, y)
-				}
-				changed = true
+			{ID: "remote", Label: "mini", Status: "online", Input: &in},
+		}}
+		f := ComposeMachines(in, m).Frame
+		var count int
+		for _, fish := range f.KoiScene.Mini {
+			if fish.Agent.ID != "mini:local:none:1" {
+				continue
+			}
+			count++
+			if fish.Lane.X != 9 || fish.Lane.W != width-10 || f.Cell(0, fish.Lane.Y).Content != "▾" {
+				t.Fatalf("width=%d wrong compact section lane: %+v", width, fish)
 			}
 		}
-		if changed != (wantFish > 0) {
-			t.Errorf("%s cell koi visible = %t, want %t", hit.Machine, changed, wantFish > 0)
+		if count != (width-10)/koiMiniWidth {
+			t.Fatalf("width=%d unexpected section koi count: %d", width, count)
 		}
-		for _, frame := range []*Frame{kitty, tick} {
-			fish := 0
-			for _, g := range frame.Graphics {
-				if g.Pane == koiMiniPane && g.Placement.Y == y {
-					fish++
-				}
-			}
-			if fish != wantFish {
-				t.Errorf("%s Kitty koi count = %d, want %d", hit.Machine, fish, wantFish)
-			}
-		}
-		t.Log(machineSidebarBalanceLine(painted, hit.Rect.X, y, hit.Rect.W))
-	}
-	if checked != 3 {
-		t.Fatalf("checked %d left bands, want 3", checked)
 	}
 }
 

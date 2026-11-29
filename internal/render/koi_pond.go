@@ -159,7 +159,7 @@ func koiMotionPose(agent KoiAgent, pond layout.Rect, in Input, w, h int) KoiFish
 	return KoiFish{Agent: agent, Rect: layout.Rect{X: int(x), Y: int(y), W: w, H: h}, Lane: pond, X: x, Y: y, Direction: direction, Wag: wag, Depth: depth, Swimming: swimming}
 }
 
-// AnimateKoi reuses the last composition's proven empty regions. No UI model,
+// AnimateKoi reuses the last composition's swim lanes. No UI model,
 // pane grid or server snapshot is composed on a decoration tick.
 func AnimateKoi(scene KoiScene, in Input) *Frame {
 	next := scene
