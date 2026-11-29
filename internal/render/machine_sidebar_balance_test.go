@@ -118,7 +118,7 @@ func TestMachineSidebarBalance(t *testing.T) {
 			checkMachineSidebarBalancePluginRules(t, in, m)
 
 			in.State.Rows = 19
-			m.RightScroll = 2 // The first working agent now starts the list.
+			m.RightScroll = 1 // The first working agent now starts the list.
 			scrolled := ComposeMachines(in, m).Frame
 			if want := listRows - RightSidebarListRect(in.State, in.RightSidebarPanel).H; m.RightMaxScroll != want {
 				t.Fatalf("right scroll limit = %d, want %d", m.RightMaxScroll, want)
@@ -138,7 +138,7 @@ func TestMachineSidebarBalance(t *testing.T) {
 				}
 			}
 			if os.Getenv("MACHINE_SIDEBAR_DUMP") != "" {
-				t.Log("short screen, right scroll=2")
+				t.Log("short screen, right scroll=1")
 				dumpMachineSidebarBalance(t, scrolled, in, m)
 			}
 		})
@@ -257,9 +257,21 @@ func checkMachineSidebarBalance(t *testing.T, f *Frame, in Input, m *MachineSide
 			if got := f.Cell(r.X+labelColumn, r.Y).Content; got != "L" && got != "m" {
 				t.Fatalf("machine name starts with %q at the label column", got)
 			}
+			if hit.Right {
+				want := "▾"
+				if hit.Machine == "offline" || m.RightCollapsed[hit.Machine] {
+					want = "▸"
+				}
+				if got := f.Cell(r.X, r.Y).Content; got != want || !hit.Fold {
+					t.Fatalf("right band fold at %+v = %q, want %q and a fold target", hit, got, want)
+				}
+			}
 		} else if hit.Right {
-			if prev.Header && (r.Y != prev.Rect.Y+2 || strings.TrimSpace(machineSidebarBalanceLine(f, r.X, r.Y-1, r.W)) != "") {
-				t.Fatalf("right band should have a spacer before its rows: %+v", hit)
+			if m.RightCollapsed[hit.Machine] {
+				t.Fatalf("folded right band still has a body row: %+v", hit)
+			}
+			if prev.Header && r.Y != prev.Rect.Y+1 {
+				t.Fatalf("first right row should immediately follow its band: %+v", hit)
 			}
 			switch hit.Row.Kind {
 			case RowAgent:
@@ -427,7 +439,8 @@ func checkMachineSidebarBalanceKoi(t *testing.T, plain *Frame, in Input, m *Mach
 				lane := leftLanes[y]
 				onLeftLane := x >= lane.X && x < lane.X+lane.W
 				preserveBackground := area == left || c.Style.Bg == band
-				protected := c.Content != " " || c.Width != 1 || preserveBackground && !onLeftLane
+				rightFixedOrStatus := area == a && (y <= a.Y+1 || x == a.X+3)
+				protected := c.Content != " " || c.Width != 1 || preserveBackground && !onLeftLane || rightFixedOrStatus
 				if preserveBackground && c.Style.Bg != painted.Style.Bg || protected && *c != *painted {
 					t.Fatalf("octant koi changed protected cell (%d,%d): %q", x, y, c.Content)
 				}
@@ -462,7 +475,7 @@ func checkMachineSidebarBalanceKoi(t *testing.T, plain *Frame, in Input, m *Mach
 					onLeftLane := g.Pane == koiMiniPane && col >= lane.X && col < lane.X+lane.W
 					if c == nil || c.Style.Bg == band && !onLeftLane || c.Content == "│" || c.Content == workingRune(in.Spin) ||
 						g.Pane == koiMiniPane && (!onLeftLane || c.Content != " " && !buttons[row].Contains(col, row) || p.Z >= 0) ||
-						g.Pane != koiMiniPane && row < a.Y+2 {
+						g.Pane != koiMiniPane && (row < a.Y+2 || col == a.X+3) {
 						t.Fatalf("Kitty decoration overlays cell (%d,%d): %+v, placement=%+v", col, row, c, p)
 					}
 				}

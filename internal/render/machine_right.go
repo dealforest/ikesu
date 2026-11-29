@@ -71,9 +71,6 @@ func (m *MachineSidebar) rightRows(active Input) []machineRightRow {
 		} else {
 			source = RightAgentRows(*group.Input)
 		}
-		if len(source) > 0 {
-			rows = append(rows, machineRightRow{group: gi, separator: true, row: SidebarRow{Kind: RowBlank}})
-		}
 		for _, row := range source {
 			rows = append(rows, machineRightRow{group: gi, row: row})
 		}

@@ -261,7 +261,6 @@ func TestMachineSidebarRightHitsMatchRenderedRows(t *testing.T) {
 					if fold := frame.Cell(heading.Rect.X, heading.Rect.Y).Content; fold != "▾" || name != group.Label {
 						t.Fatalf("heading at %+v rendered fold=%q name=%q", heading, fold, name)
 					}
-					y++ // Blank row below the band.
 					if jobs {
 						for i, job := range group.Input.Jobs {
 							hit := checkHit(group.ID, SidebarRow{Kind: RowJob, Line: i}, false)

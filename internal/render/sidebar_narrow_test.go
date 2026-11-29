@@ -72,8 +72,8 @@ func TestMachineNarrowSidebarUsesCompactRows(t *testing.T) {
 	in := Input{State: s, Panes: map[int]*PaneSnap{1: {Agent: "codex", Title: "TITLE", Label: "LABEL", Status: StatusGlyph{Rune: "●", Key: "idle"}}}}
 	m := MachineSidebar{Groups: []MachineGroup{{ID: "local", Label: "local", Input: &in}}}
 	rows := m.rightRows(in)
-	// The scrollable list starts with the heading, its spacer, and the agent.
-	if len(rows) != 3 || !rows[0].header || !rows[1].separator || rows[2].row.Kind != RowAgent {
+	// The first agent immediately follows the heading.
+	if len(rows) != 2 || !rows[0].header || rows[1].row.Kind != RowAgent {
 		t.Fatalf("narrow rows=%+v", rows)
 	}
 }

@@ -278,8 +278,8 @@ func TestRightMachineHeaderClickFoldsAgentRows(t *testing.T) {
 	if got := frame.Cell(header.Rect.X, header.Rect.Y).Content; got != "▾" {
 		t.Fatalf("open glyph = %q", got)
 	}
-	if len(gaps) != 4 || gaps[1].Y != header.Rect.Y-2 || gaps[2].Y != header.Rect.Y-1 || gaps[3].Y != header.Rect.Y+1 {
-		t.Fatalf("missing spacers around the remote heading: %+v", gaps)
+	if len(gaps) != 2 || gaps[0].Y != header.Rect.Y-2 || gaps[1].Y != header.Rect.Y-1 {
+		t.Fatalf("expected two spacers before the remote heading: %+v", gaps)
 	}
 	for _, gap := range gaps {
 		if frame.Cell(gap.X, gap.Y).Content != " " {
@@ -308,7 +308,7 @@ func TestRightMachineHeaderClickFoldsAgentRows(t *testing.T) {
 	// A press in a pane released over a rule still sends the release, so the
 	// pane that got the press is not left holding the mouse.
 	pane := m.endpoints[m.active].snapshot.State.DisplayPaneRects()[0].Rect
-	for _, ev := range []string{fmt.Sprintf("\x1b[<0;%d;%dM", pane.X+3, pane.Y+3), fmt.Sprintf("\x1b[<0;%d;%dm", gaps[1].X+3, gaps[1].Y+1)} {
+	for _, ev := range []string{fmt.Sprintf("\x1b[<0;%d;%dM", pane.X+3, pane.Y+3), fmt.Sprintf("\x1b[<0;%d;%dm", gaps[0].X+3, gaps[0].Y+1)} {
 		if err := m.input(mouseEvent(t, ev)); err != nil {
 			t.Fatal(err)
 		}
