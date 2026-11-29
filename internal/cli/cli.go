@@ -103,6 +103,8 @@ func Run(args []string, o Options) int {
 		return r.pluginCLI(args[1:])
 	case "machine":
 		return r.machineCLI(args[1:])
+	case "upgrade":
+		return r.upgradeCLI(args[1:])
 	case "pane":
 		return r.pane(args[1:])
 	case "worktree":

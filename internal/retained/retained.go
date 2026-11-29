@@ -71,13 +71,26 @@ func executableInvocation(arg string) (string, error) {
 
 // Retain publishes source without replacing any existing release.
 func Retain(source, version, home string) (string, error) {
+	return retain(source, version, home, true)
+}
+
+// RetainRelease requires the canonical version directory used by distribution.
+func RetainRelease(source, version, home string) (string, error) {
+	return retain(source, version, home, false)
+}
+
+func retain(source, version, home string, allowBuildSuffix bool) (string, error) {
 	data, err := os.ReadFile(source)
 	if err != nil {
 		return "", err
 	}
 	sum := sha256.Sum256(data)
 	base := filepath.Join(home, ".local", "lib", "ikesu", "releases")
-	for _, name := range []string{version, version + "+" + hex.EncodeToString(sum[:])[:12]} {
+	names := []string{version}
+	if allowBuildSuffix {
+		names = append(names, version+"+"+hex.EncodeToString(sum[:])[:12])
+	}
+	for _, name := range names {
 		dir := filepath.Join(base, name)
 		dest := filepath.Join(dir, "ikesu")
 		if err := privateDirs(home, []string{".local", "lib", "ikesu", "releases", name}); err != nil {
@@ -133,7 +146,10 @@ func Retain(source, version, home string) (string, error) {
 		}
 		return dest, nil
 	}
-	return "", fmt.Errorf("retained executable collision for %s", filepath.Join(base, version+"+"+hex.EncodeToString(sum[:])[:12], "ikesu"))
+	if allowBuildSuffix {
+		return "", fmt.Errorf("retained executable collision for %s", filepath.Join(base, names[1], "ikesu"))
+	}
+	return "", fmt.Errorf("refusing to overwrite immutable release %s", filepath.Join(base, version, "ikesu"))
 }
 
 func readRelease(path string) ([]byte, error) {

@@ -140,3 +140,6 @@ func Signal(target Target, root Identity, roots Roots, force bool) error {
 	}
 	return signalProcess(target, root, roots, sig)
 }
+
+// LookupProcess snapshots the kernel identity and parent of a live process.
+func LookupProcess(pid int) (Process, error) { return processInfo(pid) }
