@@ -106,9 +106,6 @@ func (m *machineClient) start(id string, supplied io.ReadWriteCloser) {
 				return
 			}
 		}
-		if id != "local" && endpoint.Allows(connection.writer.available, endpoint.MachineGeneration, connection.writer.methods, "oyagoi_check") {
-			connection.remoteProbeAt = time.Now().Add(remoteProbeInterval)
-		}
 		writing := make(chan struct{})
 		go func() {
 			defer close(writing)
@@ -273,6 +270,10 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 		}
 		e.runawayAlerts = nil
 		e.connection = event.connection
+		e.connection.lastRecv = time.Now()
+		if event.id != "local" && endpoint.Allows(e.connection.writer.available, endpoint.MachineGeneration, e.connection.writer.methods, "oyagoi_check") {
+			e.connection.remoteProbeAt = e.connection.lastRecv.Add(remoteProbeInterval)
+		}
 		e.oyagoiProjection = nil
 		e.oyagoiCheck = nil
 		if err := m.syncOyagoi(event.id); err != nil {
@@ -315,6 +316,9 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 		return 0, false
 	}
 	message := event.message
+	if c := e.connection; c != nil && message.Type != "" {
+		c.lastRecv = time.Now()
+	}
 	switch message.Type {
 	case endpoint.RunawayAlerts:
 		e.runawayAlerts = message.RunawayAlerts
@@ -334,10 +338,9 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 		_ = m.paint()
 	case "oyagoi_check_result":
 		// Workspace 0 with an empty generation is reserved here for the probe.
-		if message.Workspace == 0 && message.WorkspaceGeneration == "" && message.OyagoiExists != nil {
+		if message.Workspace == 0 && message.WorkspaceGeneration == "" {
 			if c := e.connection; c != nil && c.remoteProbePending {
-				c.remoteProbePending = false
-				c.remoteProbeAt = time.Now().Add(remoteProbeInterval)
+				c.resetRemoteProbe()
 			}
 			break
 		}

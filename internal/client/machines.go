@@ -519,13 +519,38 @@ func (m *machineClient) advance(now time.Time) {
 	}
 }
 
+func (c *endpointConnection) resetRemoteProbe() {
+	c.remoteProbePending = false
+	c.probeSentAt.Store(0)
+	c.remoteProbeAt = c.lastRecv.Add(remoteProbeInterval)
+}
+
 func (m *machineClient) advanceRemoteProbe(id string, c *endpointConnection, now time.Time) {
 	var err error
 	if c.remoteProbePending {
+		sent := c.probeSentAt.Load()
+		if sent == 0 {
+			// The writer can be blocked on earlier input. SSH supervises the transport.
+			c.remoteProbeAt = now.Add(remoteProbeTimeout)
+			return
+		}
+		sentAt := time.Unix(0, sent)
+		if c.lastRecv.After(sentAt) {
+			c.resetRemoteProbe()
+			return
+		}
+		if deadline := sentAt.Add(remoteProbeTimeout); now.Before(deadline) {
+			c.remoteProbeAt = deadline
+			return
+		}
 		err = fmt.Errorf("remote ikesu not responding for %s", remoteProbeTimeout)
 	} else {
-		// The read-only query returns a reply even for workspace 0 and when
-		// there is no pane output or user input on this connection.
+		if next := c.lastRecv.Add(remoteProbeInterval); now.Before(next) {
+			c.remoteProbeAt = next
+			return
+		}
+		// Workspace 0 is a read-only query that responds even without pane activity.
+		c.probeSentAt.Store(0)
 		err = c.enqueue(msg{Type: "oyagoi_check"})
 		if err == nil {
 			c.remoteProbePending = true
