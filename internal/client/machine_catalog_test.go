@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/endpoint"
 	"github.com/kazuph/ikesu/internal/input"
@@ -119,8 +121,13 @@ func TestMachineCatalogDisconnectReturnsToLocalAndStopsRetry(t *testing.T) {
 	now := time.Now()
 	peer := endpoint.Current()
 	local := &endpointConnection{writer: &writer{available: peer.Generation, methods: peer.Methods}}
-	m := &machineClient{session: "catalog-test", endpoints: map[string]*managedEndpoint{
-		"local": {connection: local},
+	out, err := os.CreateTemp(t.TempDir(), "terminal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	m := &machineClient{session: "catalog-test", out: out, size: tui.Winsize{Cols: 120, Rows: 45}, endpoints: map[string]*managedEndpoint{
+		"local": {connection: local, profile: machine.Profile{ID: "local", Enabled: true}, snapshot: &render.Input{State: model.New(t.TempDir(), 120, 45)}},
 	}}
 	catalog := machine.Catalog{Path: m.catalogPath()}
 	profile, err := catalog.AddVerified("host", "Remote", "default")
@@ -129,6 +136,7 @@ func TestMachineCatalogDisconnectReturnsToLocalAndStopsRetry(t *testing.T) {
 	}
 	m.active = profile.ID
 	m.pending = &pendingMachine{id: profile.ID, keys: []input.Event{{Kind: input.KindKey}}}
+	m.runawayInspect = runawaySelection{machine: profile.ID, id: "runaway-under-inspection"}
 	remote := &managedEndpoint{profile: profile, cancel: cancel, attempt: 1, retry: retryPolicy{next: now, delay: initialRetryDelay}}
 	m.endpoints[profile.ID] = remote
 	if _, err := catalog.Change(profile.ID, "disable", "", nil); err != nil {
@@ -143,9 +151,17 @@ func TestMachineCatalogDisconnectReturnsToLocalAndStopsRetry(t *testing.T) {
 	if remote.profile.Enabled || remote.status != "disconnected" || remote.reason != "machine is disconnected" {
 		t.Fatalf("unexpected disconnected state: %+v", remote)
 	}
-	if len(local.queue) != 2 || local.queue[0].Type != "resize" || local.queue[1].Type != "visibility" || local.queue[1].Visible == nil || !*local.queue[1].Visible {
+	if len(local.queue) < 2 || local.queue[0].Type != "resize" || local.queue[1].Type != "visibility" || local.queue[1].Visible == nil || !*local.queue[1].Visible {
 		t.Fatalf("Local viewer was not restored: %+v", local.queue)
 	}
+	beforeInput := len(local.queue)
+	if err := m.input(input.Event{Kind: input.KindKey, Raw: []byte("x")}); err != nil {
+		t.Fatal(err)
+	}
+	if m.runawayInspect.id != "" || len(local.queue) != beforeInput+1 || local.queue[beforeInput].Type != "input" || local.queue[beforeInput].Data != "eA==" {
+		t.Fatalf("runaway inspection prevented Local input: inspection=%+v queue=%+v", m.runawayInspect, local.queue)
+	}
+
 }
 
 func TestLocalReconnectThatStartedHiddenRestoresVisibleViewer(t *testing.T) {
@@ -198,5 +214,44 @@ func TestMachineCatalogInvalidJSONKeepsConnectionsAndSelection(t *testing.T) {
 	}
 	if ctx.Err() != nil || m.active != "remote" || m.endpoints["remote"] != remote || len(m.order) != 2 {
 		t.Fatal("invalid catalog changed selected endpoint or stopped its owned attempt")
+	}
+}
+
+func TestMachineReconnectHidesNewUntilFreshSnapshot(t *testing.T) {
+	h := newRightMachineHarness(t)
+	m := h.m
+	e := m.endpoints["remote"]
+	button := func() render.MachineHit {
+		t.Helper()
+		for _, hit := range m.sidebar.Hits {
+			if hit.Machine == "remote" && hit.IsHeaderButton() {
+				return hit
+			}
+		}
+		t.Fatal("missing remote header button")
+		return render.MachineHit{}
+	}
+	h.paintNow()
+	if !button().New {
+		t.Fatal("online remote missing [new]")
+	}
+	old := e.connection
+	if err := old.stream.Close(); err != nil {
+		t.Fatal(err)
+	}
+	stream, err := net.Dial("unix", api.ClientSocketPath(h.dirs["remote"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.start("remote", stream)
+	h.until("connection established before new snapshot", func() bool { return e.connection != nil })
+	h.paintNow()
+	if e.snapshot == nil || e.snapshotAttempt == e.attempt || !button().Disconnect {
+		t.Fatal("remote offered a new space before receiving the current inventory")
+	}
+	h.until("first snapshot of the new attempt", func() bool { return e.snapshotAttempt == e.attempt })
+	h.paintNow()
+	if !button().New {
+		t.Fatal("remote still lacks [new] after the new snapshot")
 	}
 }
