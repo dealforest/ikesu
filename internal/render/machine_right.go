@@ -128,7 +128,7 @@ func (m *MachineSidebar) drawRight(f *Frame, active Input) {
 		}
 		in := *group.Input
 
-		drawSidebarRowContent(f, in.State, in, entry.row, x, y, width, aligned)
+		drawSidebarRowContent(f, in.State, in, entry.row, x, y, width, aligned, sidebarSpaceNumber{})
 		machineRowBackground(f, x, y, width)
 		if in.SidebarConfig.UI.TransparentSidebarCards {
 			clearSidebarCardBackground(f, in.State, entry.row, x, y, width)

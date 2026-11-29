@@ -2,6 +2,7 @@ package render
 
 import (
 	"fmt"
+	"strconv"
 	"time"
 
 	uv "github.com/charmbracelet/ultraviolet"
@@ -112,6 +113,7 @@ type machineRow struct {
 	offline      bool
 	offlineLabel string
 	hqWorkspace  bool
+	spaceNumber  int
 }
 
 func (r machineRow) fixed() bool {
@@ -235,17 +237,35 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 			rows = append(rows, machineRow{group: gi, row: row, indented: indent > 0})
 		}
 	}
-	cards, lastCard := 0, 0
-	for _, entry := range rows {
+	cards, lastCard, maxNumber := 0, 0, 0
+	rankGroup := -1
+	var ranks sidebarSpaceRanks
+	for i := range rows {
+		entry := &rows[i]
 		if entry.fixed() {
 			continue
 		}
+		if entry.row.isWorkspaceCard() {
+			group := m.Groups[entry.group]
+			if rankGroup != entry.group {
+				in := *group.Input
+				state := *in.State
+				if group.ID != m.Active {
+					state.Active = -1
+				}
+				in.State = &state
+				ranks, rankGroup = spaceRanks(in), entry.group
+			}
+			entry.spaceNumber = ranks.number(group.Input.State, entry.row)
+		}
 		if entry.row.Kind == RowWorkspace {
+			maxNumber = max(maxNumber, entry.spaceNumber)
 			lastCard = 0
 		}
 		cards++
 		lastCard++
 	}
+	numberWidth := len(strconv.Itoa(maxNumber))
 	m.MaxScroll = min(max(0, len(rows)-area.H), max(0, cards-lastCard))
 	m.Scroll = max(0, min(m.Scroll, m.MaxScroll))
 	f.Fill(area.X, area.Y, area.W, area.H, " ", uv.Style{Fg: f.Palette.Text, Bg: f.Palette.PopupBG})
@@ -317,10 +337,11 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 			koiStart := contentEnd + 1
 			hit.koiLane = layout.Rect{X: koiStart, Y: y, W: max(0, x+width-koiStart), H: 1}
 		} else if entry.row.Kind == RowRule {
-			drawSidebarRow(f, active.State, active, entry.row, x, y, width, false)
+			drawSidebarRowContent(f, active.State, active, entry.row, x, y, width, false, sidebarSpaceNumber{})
 			machineRowBackground(f, x, y, width)
 		} else if group.Input != nil {
 			in := *group.Input
+			in.leftSidebarCrop = active.leftSidebarCrop
 			state := *in.State
 			in.State = &state
 			if group.ID != m.Active {
@@ -336,7 +357,12 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 			if grouped && row.Kind == RowSection {
 				hit.SectionNew, hit.koiLane = drawMachineSection(f, in, row.Section, x, y, width, entry.indented)
 			} else {
-				drawSidebarRowContent(f, &state, in, row, x, y, width, entry.indented)
+				number := sidebarSpaceNumber{value: entry.spaceNumber, width: numberWidth}
+				if entry.hqWorkspace && numberWidth > 1 {
+					// Match the guided cards' number column while keeping the HQ status column.
+					number.width += indent
+				}
+				drawSidebarRowContent(f, &state, in, row, x, y, width, entry.indented, number)
 				if row.Kind == RowSection {
 					hit.SectionNew = SectionNewRect(x, y, width)
 				}

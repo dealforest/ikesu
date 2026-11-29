@@ -6,7 +6,7 @@ import (
 )
 
 // Narrow panels retain the v0.2.5 expanded layout at width 18. Only its
-// visible columns are copied; layout and token budgeting never see the crop.
+// visible columns are copied. Multi-digit cards budget names to the crop.
 func sidebarReferenceInput(in Input) Input {
 	s := *in.State
 	s.SidebarMin = min(s.SidebarMin, model.SidebarMinDefault)
@@ -14,6 +14,7 @@ func sidebarReferenceInput(in Input) Input {
 		s.SidebarMax = max(s.SidebarMax, model.SidebarMinDefault)
 	}
 	if s.SidebarArea().W > 0 && s.SidebarArea().W < model.SidebarMinDefault {
+		in.leftSidebarCrop = s.SidebarArea().W
 		s.SidebarVisible, s.SidebarSize = true, model.SidebarMinDefault
 	}
 	if s.RightSidebarArea().W > 0 && s.RightSidebarArea().W < model.SidebarMinDefault {

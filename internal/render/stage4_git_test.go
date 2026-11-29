@@ -33,8 +33,8 @@ func TestStage4GitTokensSeparateCountsAndHideChildOrConnected(t *testing.T) {
 					}
 					in := Input{State: s, ServerUI: connected, SidebarConfig: cfg, Git: map[int]GitStatus{0: tc.git}}
 					f := NewFrame(25, 2)
-					drawConfiguredSpace(f, s, in, SidebarRow{Kind: RowWorkspace, Ws: 0}, cfg.UI.Sidebar.Spaces.Rows[0], 0, 0, 25)
-					drawConfiguredSpace(f, s, in, SidebarRow{Kind: RowGit, Ws: 0}, cfg.UI.Sidebar.Spaces.Rows[1], 0, 1, 25)
+					drawConfiguredSpace(f, s, in, SidebarRow{Kind: RowWorkspace, Ws: 0}, cfg.UI.Sidebar.Spaces.Rows[0], 0, 0, 25, sidebarSpaceNumber{})
+					drawConfiguredSpace(f, s, in, SidebarRow{Kind: RowGit, Ws: 0}, cfg.UI.Sidebar.Spaces.Rows[1], 0, 1, 25, sidebarSpaceNumber{})
 					for y, want := range []string{tc.status, tc.diff} {
 						var row strings.Builder
 						for x := 1; x < 25; x++ {

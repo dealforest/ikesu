@@ -158,6 +158,7 @@ type Input struct {
 	SidebarPanel       *SidebarPanel // the usage and plugin block at the bottom of the left sidebar
 	RightSidebarPanel  *SidebarPanel
 	hideSidebarRules   bool
+	leftSidebarCrop    int
 	WorkspaceTokens    map[int]map[string]string
 	Panes              map[int]*PaneSnap
 	Scroll             map[int]int

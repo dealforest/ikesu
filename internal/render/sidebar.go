@@ -9,6 +9,7 @@ import (
 	"github.com/kazuph/ikesu/internal/model"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -325,13 +326,22 @@ func drawSidebar(f *Frame, s *model.AppState, in Input) {
 	}
 
 	view := SidebarViewForInput(in)
+	ranks := spaceRanks(in)
+	maxNumber := 0
+	for _, row := range view.workspaceRows {
+		if row.Kind == RowWorkspace {
+			maxNumber = max(maxNumber, ranks.number(s, row))
+		}
+	}
+	numberWidth := len(strconv.Itoa(maxNumber))
 	for _, pos := range view.Rows {
 		if pos.Right || in.hideSidebarRules && pos.Row.Kind == RowRule {
 			continue
 		}
 		width := iw
 		bar := !in.ServerUI && pos.Y >= view.Workspace.Rect.Y && pos.Y < view.Workspace.Rect.Y+view.Workspace.Rect.H && view.Workspace.Total > view.Workspace.Rect.H
-		drawSidebarRow(f, s, in, pos.Row, ix, pos.Y, width, bar)
+		number := sidebarSpaceNumber{value: ranks.number(s, pos.Row), width: numberWidth}
+		drawSidebarRow(f, s, in, pos.Row, ix, pos.Y, width, bar, number)
 	}
 	if !in.ServerUI {
 		drawSidebarScrollbar(f, view.Workspace, (s.WorkspaceDensity == "slim" || s.WorkspaceDensity == "oneline") && in.SidebarConfig.UI.Sidebar.Spaces.Rows == nil)
@@ -422,7 +432,7 @@ func SectionNewRect(x, y, w int) layout.Rect {
 	}
 	return layout.Rect{X: x + w - 5, Y: y, W: 5, H: 1}
 }
-func drawSidebarRowContent(f *Frame, s *model.AppState, in Input, r SidebarRow, ix, y, iw int, machineAligned bool) {
+func drawSidebarRowContent(f *Frame, s *model.AppState, in Input, r SidebarRow, ix, y, iw int, machineAligned bool, number sidebarSpaceNumber) {
 	if iw <= 0 {
 		return
 	}
@@ -455,7 +465,7 @@ func drawSidebarRowContent(f *Frame, s *model.AppState, in Input, r SidebarRow, 
 				line = r.Line
 			}
 			if line < len(rows) {
-				drawConfiguredSpace(f, s, in, r, rows[line], ix, y, iw)
+				drawConfiguredSpace(f, s, in, r, rows[line], ix, y, iw, number)
 			}
 			return
 		}
@@ -536,8 +546,9 @@ func drawSidebarRowContent(f *Frame, s *model.AppState, in Input, r SidebarRow, 
 		}
 		x = f.Text(x, y, g.Rune, uv.Style{Fg: f.ThemeColor(g.Color), Bg: sty.Bg}, ix+iw)
 		idSpace := uv.Style{Fg: f.Palette.Dim, Bg: sty.Bg, Attrs: uv.AttrFaint}
-		x = f.Text(x, y, " ", idSpace, ix+iw)
-		x = f.Text(x, y, fmt.Sprint(ws.ID), uv.Style{Fg: f.Palette.Dim, Bg: sty.Bg, Attrs: uv.AttrBold}, ix+iw)
+		padding, digits := number.parts()
+		x = f.Text(x, y, " "+padding, idSpace, ix+iw)
+		x = f.Text(x, y, digits, uv.Style{Fg: f.Palette.Dim, Bg: sty.Bg, Attrs: uv.AttrBold}, ix+iw)
 		x = f.Text(x, y, " ", idSpace, ix+iw)
 		name := in.WorkspaceNames[r.Ws]
 		if name == "" || ws.CustomName {
@@ -548,7 +559,8 @@ func drawSidebarRowContent(f *Frame, s *model.AppState, in Input, r SidebarRow, 
 			dots = nil
 		}
 		x += nameIndent
-		f.Text(x, y, truncate(name, iw-(x-ix)-len(dots)), sty, ix+iw-len(dots))
+		nameEnd := ix + in.numberedSpaceWidth(ix, iw-len(dots), number.width)
+		f.Text(x, y, truncate(name, nameEnd-x), sty, nameEnd)
 		for i, d := range dots {
 			f.Set(ix+iw-len(dots)+i, y, "●", uv.Style{Fg: f.ThemeColor(d.Color), Bg: sty.Bg})
 		}

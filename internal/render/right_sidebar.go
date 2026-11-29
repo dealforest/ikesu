@@ -83,7 +83,7 @@ func drawRightSidebar(f *Frame, s *model.AppState, in Input) {
 		}
 		width := a.W - 1
 		bar := !in.ServerUI && view.Agents.Rect.W > 1 && view.Agents.Total > view.Agents.Rect.H
-		drawSidebarRow(f, s, in, pos.Row, a.X+1, pos.Y, width, bar)
+		drawSidebarRow(f, s, in, pos.Row, a.X+1, pos.Y, width, bar, sidebarSpaceNumber{})
 	}
 	drawRightSidebarHeader(f, s, in, 0)
 

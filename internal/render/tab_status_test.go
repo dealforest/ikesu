@@ -71,13 +71,13 @@ func TestWorkspaceStatusUsesFirstTabAcrossSurfaces(t *testing.T) {
 					t.Fatalf("workspace=%+v want=%+v", got, want)
 				}
 				f := NewFrame(160, 45)
-				drawSidebarRow(f, s, in, SidebarRow{Kind: RowWorkspace, Ws: 0}, 0, 0, 30, false)
+				drawSidebarRow(f, s, in, SidebarRow{Kind: RowWorkspace, Ws: 0}, 0, 0, 30, false, sidebarSpaceNumber{value: s.Workspaces[0].ID})
 				icon := first.Rune
 				if c := f.Cell(1, 0); c.Content != icon || !reflect.DeepEqual(c.Style.Fg, f.ThemeColor(first.Color)) {
 					t.Fatalf("sidebar=%+v", c)
 				}
 				f = NewFrame(160, 45)
-				drawConfiguredSpace(f, s, in, SidebarRow{Kind: RowWorkspace, Ws: 0}, []config.SidebarToken{{Token: "state_icon"}, {Token: "state_text"}}, 0, 0, 30)
+				drawConfiguredSpace(f, s, in, SidebarRow{Kind: RowWorkspace, Ws: 0}, []config.SidebarToken{{Token: "state_icon"}, {Token: "state_text"}}, 0, 0, 30, sidebarSpaceNumber{})
 				line := frameLine(f, 0)
 				if !strings.Contains(line, icon) || first.Key != "unknown" && !strings.Contains(line, first.Key) {
 					t.Fatalf("configured=%q", line)

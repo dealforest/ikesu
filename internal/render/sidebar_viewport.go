@@ -21,6 +21,7 @@ type SidebarPosition struct {
 type SidebarView struct {
 	Rows              []SidebarPosition
 	Workspace, Agents SidebarViewport
+	workspaceRows     []SidebarRow
 }
 
 // SidebarSplitY is retained as the workspace footer anchor; there is no panel split.
@@ -59,6 +60,7 @@ func sidebarViewFor(s *model.AppState, panes map[int]*PaneSnap, cfg config.Confi
 			break
 		}
 	}
+	view.workspaceRows = rows[2:sep]
 	view.Workspace.Total = max(0, sep-2)
 	clippedFirstCard := false
 	if !serverUI {
