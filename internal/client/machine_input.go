@@ -333,6 +333,9 @@ func (m *machineClient) input(event input.Event) error {
 						})
 						return m.paint()
 					}
+					if e := m.endpoints[hit.Machine]; hit.Machine != "local" && e != nil && e.connection == nil && event.Kind == input.KindMouseClick && event.Mouse.Button == uv.MouseLeft {
+						return m.rejectOfflineSwitch(e)
+					}
 					return nil
 				}
 				if hit.Rule {
@@ -344,6 +347,9 @@ func (m *machineClient) input(event input.Event) error {
 						return nil
 					}
 					break
+				}
+				if hit.Machine != "" && m.endpoints[hit.Machine] == nil {
+					return nil
 				}
 				if hit.Right && !hit.Header {
 					return m.rightMachineInput(hit, event)
@@ -423,9 +429,14 @@ func (m *machineClient) input(event input.Event) error {
 						}
 					}
 				}
+				if hit.Workspace != 0 && event.Kind == input.KindMouseClick && (event.Mouse.Button == uv.MouseLeft || event.Mouse.Button == uv.MouseRight) {
+					if e := m.endpoints[hit.Machine]; hit.Machine != "local" && e.connection == nil {
+						return m.rejectOfflineSwitch(e)
+					}
+				}
 				if hit.Workspace != 0 && hit.Machine != m.active && event.Kind == input.KindMouseClick && event.Mouse.Button == uv.MouseRight {
 					e := m.endpoints[hit.Machine]
-					if e.connection == nil || e.snapshot == nil {
+					if e.snapshot == nil {
 						return fmt.Errorf("endpoint_action_unsupported: workspace sidebar target unavailable")
 					}
 					m.suppressRelease = true
