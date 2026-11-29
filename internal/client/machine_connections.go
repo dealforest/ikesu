@@ -106,6 +106,9 @@ func (m *machineClient) start(id string, supplied io.ReadWriteCloser) {
 				return
 			}
 		}
+		if id != "local" && endpoint.Allows(connection.writer.available, endpoint.MachineGeneration, connection.writer.methods, "oyagoi_check") {
+			connection.remoteProbeAt = time.Now().Add(remoteProbeInterval)
+		}
 		writing := make(chan struct{})
 		go func() {
 			defer close(writing)
@@ -271,7 +274,7 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 		e.runawayAlerts = nil
 		e.connection = event.connection
 		e.connection.lastRecv = time.Now()
-		if event.id != "local" && endpoint.Allows(e.connection.writer.available, endpoint.MachineGeneration, e.connection.writer.methods, "oyagoi_check") {
+		if !e.connection.remoteProbeAt.IsZero() {
 			e.connection.remoteProbeAt = e.connection.lastRecv.Add(remoteProbeInterval)
 		}
 		e.oyagoiProjection = nil
