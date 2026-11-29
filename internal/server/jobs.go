@@ -59,6 +59,10 @@ func (s *Server) jobLogPath(jobID, label string) string {
 // runStart handles run.start: insert the row, spawn the detached process,
 // and hand execution and logging to a detached runner.
 func (s *Server) runStart(id string, p api.RunStartParams) api.Response {
+	return s.runStartJob(id, p, false)
+}
+
+func (s *Server) runStartJob(id string, p api.RunStartParams, upgrade bool) api.Response {
 	if len(p.Argv) == 0 || strings.TrimSpace(p.Argv[0]) == "" {
 		return api.Failure(id, api.ErrInvalidRequest, "argv must not be empty")
 	}
@@ -69,7 +73,9 @@ func (s *Server) runStart(id string, p api.RunStartParams) api.Response {
 	if completion == "" {
 		completion = "summary"
 	}
-	if completion != "summary" && completion != "full" && completion != "none" {
+	if upgrade {
+		completion = upgradeJobCompletion
+	} else if completion != "summary" && completion != "full" && completion != "none" {
 		return api.Failure(id, api.ErrInvalidRequest,
 			`completion must be "summary", "full", or "none"`)
 	}
@@ -78,7 +84,7 @@ func (s *Server) runStart(id string, p api.RunStartParams) api.Response {
 	callerAgent := ""
 	callerPane := ""
 	callerGeneration := ""
-	if p.CallerPane == "" && completion != "none" {
+	if p.CallerPane == "" && completion != "none" && !upgrade {
 		return api.Failure(id, api.ErrInvalidRequest, "caller pane is required; specify --caller <pane>")
 	}
 	if p.CallerPane != "" {

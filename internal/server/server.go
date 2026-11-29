@@ -663,6 +663,13 @@ func runEndpointWithClock(session, version string, peer endpoint.Peer, clock gra
 	})
 	s.app.SetChangeHook(s.markSessionDirty)
 	s.app.SetRestartHook(s.requestRestart)
+	s.app.SetUpgradeHook(func() error {
+		resp := s.startUpgradeJob("ui:upgrade:start")
+		if resp.Err != nil {
+			return resp.Err
+		}
+		return nil
+	})
 	s.app.SetRestoreHook(func(dryRun bool) { s.runAgentRestore(dryRun) })
 	s.app.SetPaneClosedHook(func(pid int) {
 		s.clearRunawayPane(pid)

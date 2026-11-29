@@ -192,6 +192,14 @@ trapの中のコマンドも判定する。EXIT（0）の本文は、Bashでもz
 
 切替後の登録は既存の plugin link と同じ登録経路を使う。失敗時はラッパーと current-version を戻す。登録を送る前の失敗では登録復元を書き込まない。送った後は、レジストリのロック内で自分の登録値と一致する時だけ前の登録を戻し、別操作の link・disable・unlink を保持して競合を返す。SIGINT/SIGTERM は準備中なら中止し、切替開始後なら切替または復元の安全な区切りまで待つ。SIGKILL と電源断は保証の対象外。
 
+## Homebrew 版の更新と画面の引き継ぎ
+
+- `ikesu upgrade [--session <名前>]… [--brew <絶対パス>]` は排他ロックを取り、現在の入口の実体を版別に保持する。`kazuph/tap` を fast-forward で取得し、Homebrew で導入した実体と tap の版を照合する。自動更新と旧 keg の掃除は無効にする。
+- 指定したセッションを引数の順に確認する。既定は `default`。停止中のセッションは起動せず、最新版のセッションは引き継ぎを省く。稼働中の旧版は live-handoff で入れ替え、版を再確認する。途中で失敗した場合はそこで止め、後続のセッションと入口を保つ。
+- 全セッションの確認後、`~/.local/bin/ikesu` を版別に保持した実体へのシンボリックリンクに原子的に切り替える。自分のユーザーが版別の実体から起動した旧版の `ikesu decision watch` に SIGTERM を送り、再起動を観察する。Homebrew・入口・各サーバーの版と監視の結果を出力する。
+- `--all-machines` は有効な SSH マシンを登録順に更新してから手元を更新する。接続できなかったマシンは最後に一覧にする。更新失敗で止まり、すでに成功した更新は保つ。旧版で `upgrade` が使えないマシンには初回に `scripts/ikesu-upgrade.sh` を使うよう表示する。
+- メインメニューの **update & auto reload** で更新順と対象を確認できる。確定すると手元のサーバーに背景ジョブを登録し、jobs に結果が残る。完了通知に成功・失敗と未更新マシンを表示する。手元の live-handoff 後は既存のクライアントの自動更新経路で画面を切り替える。
+
 ## Mac 判断パネル（0.4.1）
 
 表示接続は `client_view` で、実際に表示した `machine_id`（手元は `local`、リモートは保存済みID）、`session`、`workspace_id`、全タブの現在の `pane_ids`、端末フォーカス通知由来の `focused`（未通知はnull）を手元serverへ知らせる。`client.view.list` は `{type:"client_view_list",views:[...]}` を返し、`events.subscribe` の `client.view_changed` は更新・切断を通知する。切断した表示接続は一覧から消える。保存形式は追加しない。

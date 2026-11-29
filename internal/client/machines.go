@@ -220,6 +220,7 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 	m.held = settings.retryHeld
 	settings.retryHeld = nil
 	m.forms = tui.NewMachineForms(ctx, m.catalogPath(), func(fn func()) { m.post(ctx, endpointEvent{formUpdate: fn}) })
+	m.forms.SetUpgradeHook(m.startUpgradeJob)
 	m.forms.SetMachineRequester(func(action string) error {
 		if action == "idle_panes" {
 			m.openIdlePanes()

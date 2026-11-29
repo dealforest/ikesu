@@ -31,6 +31,8 @@ func (f *MachineForms) Open(action string, state *model.AppState) error {
 		f.app.addMachineDialog()
 	case "remove":
 		f.app.removeMachineMenu()
+	case upgradeMenuAction:
+		f.app.openUpgradeDialog()
 	case "menu":
 		f.app.openMainMenu(0, 0)
 		f.app.positionMainMenu(true)
@@ -102,6 +104,8 @@ func (f *MachineForms) CloseDialog() {
 		f.app.cancelDialog()
 	}
 }
+
+func (f *MachineForms) SetUpgradeHook(start func() error) { f.app.SetUpgradeHook(start) }
 
 func (f *MachineForms) SetMachineRequester(request func(string) error) {
 	f.app.machineRequest = request
