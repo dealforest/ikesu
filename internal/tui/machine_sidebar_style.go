@@ -20,8 +20,6 @@ const sidebarStyleConfirm = "apply"
 
 type sidebarStylePicker struct {
 	style  func() string
-	native bool
-	cursor int
 	saving bool
 	err    string
 }
@@ -33,31 +31,11 @@ func (p *sidebarStylePicker) selected() int {
 	return 0
 }
 
-func (f *MachineForms) OpenSidebarStyle(style func() string, state *model.AppState, native bool) {
+func (f *MachineForms) OpenSidebarStyle(style func() string, state *model.AppState) {
 	f.app.st = state
 	f.app.menu = nil
 	f.CloseDialog()
-	p := &sidebarStylePicker{style: style, native: native}
-	p.cursor = p.selected()
-	f.sidebarStyle = p
-}
-
-func (p *sidebarStylePicker) menu(state *model.AppState) render.Menu {
-	items := make([]render.MenuItem, 0, len(sidebarStyles)+1)
-	for i, style := range sidebarStyles {
-		item := render.MenuItem{Label: style, Detail: sidebarStyleDescriptions[i], Disabled: p.saving}
-		if i == p.selected() {
-			item.Status = "Previewing"
-		}
-		items = append(items, item)
-	}
-	confirm := render.MenuItem{Label: sidebarStyleConfirm, Detail: p.err, Disabled: p.saving}
-	if p.saving {
-		confirm.Status = "Saving…"
-	}
-	items = append(items, confirm)
-	area := state.PanesArea()
-	return render.Menu{Title: sidebarStyleTitle, Items: items, Sel: p.cursor, X: area.X, Y: area.Y, Hover: -1}
+	f.sidebarStyle = &sidebarStylePicker{style: style}
 }
 
 func (f *MachineForms) SetConfigEditor(editor func(config.Edit, func(config.Config, error))) {
@@ -95,32 +73,13 @@ func (f *MachineForms) sidebarStyleInput(event input.Event) {
 	case input.KindKey:
 		switch event.Key.Code {
 		case uv.KeyUp, uv.KeyDown:
-			if !p.native {
-				selectRow(1 - p.selected())
-				return
-			}
-			direction := 1
-			if event.Key.Code == uv.KeyUp {
-				direction = -1
-			}
-			count := len(sidebarStyles) + 1
-			p.cursor = (p.cursor + direction + count) % count
+			selectRow(1 - p.selected())
 		case uv.KeyEnter:
-			if p.native && p.cursor < len(sidebarStyles) {
-				selectRow(p.cursor)
-				// The native menu closes on a tap. Move its cursor to Apply so
-				// even reselecting the same style reopens the menu for confirmation.
-				p.cursor = len(sidebarStyles)
-			} else {
-				f.saveSidebarStyle()
-			}
+			f.saveSidebarStyle()
 		case uv.KeyEscape:
 			f.closeSidebarStyle()
 		}
 	case input.KindMouseClick, input.KindMouseMotion:
-		if p.native {
-			return
-		}
 		mouse := event.Mouse
 		d := p.dialog()
 		outer, cancel, confirm := render.DialogRects(&d, f.app.st.PanesArea())

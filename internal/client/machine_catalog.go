@@ -47,6 +47,9 @@ func (m *machineClient) syncMachineCatalog() error {
 		if changedEndpoint {
 			e.selection = nil
 			e.disconnectedKoiSpaces = nil
+			// The active pane may still show the old snapshot during the switch.
+			e.snapshotFromPreviousEndpoint = true
+			m.koiClock.ForgetMachine(id)
 		}
 		switch {
 		case exists && !profile.Enabled && (changedEndpoint || e.profile.Enabled || id == m.active):
@@ -105,7 +108,7 @@ func (m *machineClient) syncCatalogOyagoi() {
 }
 
 func (m *machineClient) stopEndpoint(id, reason string, sameEndpoint bool) {
-	if e := m.endpoints[id]; sameEndpoint && e.snapshot != nil {
+	if e := m.endpoints[id]; sameEndpoint && e.snapshot != nil && !e.snapshotFromPreviousEndpoint {
 		e.disconnectedKoiSpaces = render.WorkingKoiSpaces(e.snapshot, "")
 	}
 	m.retireEndpoint(id, "disconnected", reason)

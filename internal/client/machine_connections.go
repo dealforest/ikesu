@@ -389,6 +389,7 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 			break
 		}
 		e.snapshot = message.snapshot
+		e.snapshotFromPreviousEndpoint = false
 		e.disconnectedKoiSpaces = nil
 		e.snapshotAttempt = e.attempt
 		if err := m.validateOyagoiSnapshot(event.id); err != nil {

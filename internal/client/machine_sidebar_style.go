@@ -15,6 +15,7 @@ func (m *machineClient) initMachineForms() {
 	m.forms = tui.NewMachineForms(m.ctx, m.catalogPath(), func(fn func()) {
 		m.post(m.ctx, endpointEvent{formUpdate: fn})
 	})
+	m.forms.SetNativeMenus(m.nativeSidebarMenus())
 	m.forms.SetMachineRequester(m.machineFormRequest)
 	m.forms.SetConfigEditor(func(edit config.Edit, done func(config.Config, error)) {
 		m.enqueueConfigEdit(pendingConfigEdit{edit: edit, done: done})
@@ -28,6 +29,9 @@ func (m *machineClient) machineFormRequest(action string) error {
 	case endpoint.PruneWorkspaces:
 		m.openPruneWorkspaces()
 	case tui.SidebarStyleAction:
+		if m.nativeSidebarMenus() {
+			return nil
+		}
 		if e := m.endpoints[m.active]; e != nil && e.snapshot != nil && m.forms != nil {
 			m.sidebarStyleStartupChecked = true
 			m.openMachineSidebarStyle(e.snapshot.State)
@@ -56,12 +60,25 @@ func (m *machineClient) openMachineSidebarStyle(state *model.AppState) {
 	if m.savedMachineSidebarStyle() == config.MachineSidebarBands {
 		m.sidebarStylePreview = config.MachineSidebarBands
 	}
-	native := m.settings != nil && m.settings.config != nil && m.settings.config.UI.NativeMenus
-	m.forms.OpenSidebarStyle(func() string { return m.sidebarStylePreview }, state, native)
+	m.forms.OpenSidebarStyle(func() string { return m.sidebarStylePreview }, state)
+}
+
+func (m *machineClient) nativeSidebarMenus() bool {
+	return m.settings != nil && m.settings.config != nil && m.settings.config.UI.NativeMenus
 }
 
 func (m *machineClient) applyMachineSidebarStyle(in *render.Input) {
 	saved := m.savedMachineSidebarStyle()
+	in.SidebarConfig.UI.MachineSidebarStyle = saved
+	native := m.nativeSidebarMenus()
+	if m.forms != nil {
+		m.forms.SetNativeMenus(native)
+	}
+	if native {
+		m.sidebarStyleStartupChecked = true
+		m.sidebarStylePreview = ""
+		return
+	}
 	// StartOnboarding owns the first dialog when present.
 	ready := in.Dialog == nil && in.Menu == nil && in.Help == nil && in.Settings == nil
 	if m.forms != nil && !m.sidebarStyleStartupChecked && (saved != "" || ready) {
@@ -70,7 +87,6 @@ func (m *machineClient) applyMachineSidebarStyle(in *render.Input) {
 			m.openMachineSidebarStyle(in.State)
 		}
 	}
-	in.SidebarConfig.UI.MachineSidebarStyle = saved
 	if m.sidebarStylePreview != "" {
 		in.SidebarConfig.UI.MachineSidebarStyle = m.sidebarStylePreview
 	}

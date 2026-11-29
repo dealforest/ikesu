@@ -112,16 +112,17 @@ func (f *MachineForms) SetMachineRequester(request func(string) error) {
 	f.app.machineRequest = request
 }
 
+func (f *MachineForms) SetNativeMenus(native bool) {
+	f.app.sidebarConfig.UI.NativeMenus = native
+	if native {
+		f.sidebarStyle = nil
+	}
+}
+
 func (f *MachineForms) Overlay(in *render.Input) {
 	if f.sidebarStyle != nil {
-		in.Dialog, in.Menu, in.Help, in.Settings = nil, nil, nil, nil
-		if f.sidebarStyle.native {
-			menu := f.sidebarStyle.menu(in.State)
-			in.Menu = &menu
-		} else {
-			d := f.sidebarStyle.dialog()
-			in.Dialog = &d
-		}
+		dialog := f.sidebarStyle.dialog()
+		in.Dialog, in.Menu, in.Help, in.Settings = &dialog, nil, nil, nil
 		return
 	}
 	if f.app.dialog != nil {

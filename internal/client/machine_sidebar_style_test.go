@@ -1,8 +1,6 @@
 package client
 
 import (
-	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -180,6 +178,11 @@ func TestMachineSidebarRightSeparatorsSwallowClicks(t *testing.T) {
 
 func loadMachineSidebarFixture(t *testing.T, style string, native bool) (*rightMachineHarness, string) {
 	t.Helper()
+	return loadMachineSidebarFixtureWidth(t, style, native, 160)
+}
+
+func loadMachineSidebarFixtureWidth(t *testing.T, style string, native bool, cols int) (*rightMachineHarness, string) {
+	t.Helper()
 	var path string
 	h := newRightMachineHarnessConfigured(t, func(p string) string {
 		path = p
@@ -187,9 +190,12 @@ func loadMachineSidebarFixture(t *testing.T, style string, native bool) (*rightM
 	})
 	teststate.Setenv(t, config.EnvVar, path)
 	reloadMachineSidebarFixture(t, h, path, style, native)
+	h.modes(0, 0, cols, 35)
 	h.m.initMachineForms()
 	t.Cleanup(h.m.forms.Close)
-	h.modes(0, 0, 160, 35)
+	if err := h.m.paint(); err != nil {
+		t.Fatal(err)
+	}
 	return h, path
 }
 
@@ -265,88 +271,82 @@ func TestMachineSidebarReloadUnsetPromptsOnlyOnNextStartup(t *testing.T) {
 	}
 }
 
-func TestMachineSidebarNativeMenuTapPreviewsThenApplies(t *testing.T) {
-	h, _ := loadMachineSidebarFixture(t, "rules", true)
-	m := h.m
-	readMenu := func(offset int64) map[string]any {
-		t.Helper()
-		data, err := os.ReadFile(m.out.Name())
-		if err != nil {
-			t.Fatal(err)
-		}
-		matches := clientNativeOSC.FindAllSubmatch(data[offset:], -1)
-		for i := len(matches) - 1; i >= 0; i-- {
-			raw, err := base64.StdEncoding.DecodeString(string(matches[i][1]))
-			if err != nil {
+func TestMachineSidebarNativeMenuUsesPCStyleWithoutPicker(t *testing.T) {
+	for _, style := range []string{"rules", "bands"} {
+		t.Run(style, func(t *testing.T) {
+			h, _ := loadMachineSidebarFixture(t, style, true)
+			m := h.m
+			e := m.endpoints[m.active]
+			button := render.SidebarMenuRect(e.snapshot.State, true)
+			clickCell(t, h, button.X, button.Y)
+			h.until("Android main menu", func() bool { return e.snapshot.Menu != nil })
+			assertMenu := func(menu *render.Menu) {
+				t.Helper()
+				if menu == nil {
+					t.Fatal("missing main menu")
+				}
+				seenMachine := false
+				for _, item := range menu.Items {
+					if item.Label == tui.SidebarStyleMenu {
+						t.Fatal("Android menu offered sidebar style")
+					}
+					seenMachine = seenMachine || item.Label == "add machine..."
+				}
+				if !seenMachine {
+					t.Fatal("fixture did not open the machine-capable main menu")
+				}
+			}
+			assertMenu(e.snapshot.Menu)
+			if err := m.input(mouseEventKey(t, "\x1b")); err != nil {
 				t.Fatal(err)
 			}
-			var menu map[string]any
-			if err = json.Unmarshal(raw, &menu); err != nil {
+			h.until("main menu dismissed", func() bool { return e.snapshot.Menu == nil })
+			if err := m.forms.Open("menu", e.snapshot.State); err != nil {
 				t.Fatal(err)
 			}
-			if menu["kind"] == "menu" && menu["title"] == "Sidebar style" {
-				return menu
+			fallback := *e.snapshot
+			m.forms.Overlay(&fallback)
+			assertMenu(fallback.Menu)
+			m.forms.Input(mouseEventKey(t, "\x1b"), e.snapshot.State)
+
+			// An older server may still offer the command. The client also refuses it.
+			m.event(endpointEvent{id: m.active, attempt: e.attempt, message: msg{Type: "machine_menu", MachineAction: tui.SidebarStyleAction}})
+			in := m.koiInput
+			if in.Dialog != nil || in.Menu != nil || in.SidebarConfig.MachineSidebarStyle() != style || m.sidebarStylePreview != "" {
+				t.Fatalf("Android request opened a picker or changed %s: dialog=%v menu=%v style=%q", style, in.Dialog, in.Menu, in.SidebarConfig.MachineSidebarStyle())
 			}
-		}
-		t.Fatal("sidebar picker did not announce a native list")
-		return nil
+			frame := render.ComposeMachines(in, &m.sidebar).Frame
+			for _, hit := range m.sidebar.Hits {
+				if hit.Right || !hit.Header || hit.Machine != "remote" {
+					continue
+				}
+				r := hit.Rect
+				want := "─"
+				if style == "bands" {
+					want = " "
+				}
+				if got := frame.Cell(r.X, r.Y-1).Content; got != want {
+					t.Fatalf("PC style %s rendered incorrect separator %q", style, got)
+				}
+				return
+			}
+			t.Fatal("remote group missing from Android composition")
+		})
 	}
-	offset := func() int64 {
-		t.Helper()
-		n, err := m.out.Seek(0, 1)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return n
-	}
-	key := func(raw string) {
-		t.Helper()
-		if err := m.input(mouseEventKey(t, raw)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	begin := offset()
-	if err := m.machineFormRequest(tui.SidebarStyleAction); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.paint(); err != nil {
-		t.Fatal(err)
-	}
-	menu := readMenu(begin)
-	items := menu["items"].([]any)
-	if menu["sel"] != float64(0) || len(items) != 3 {
-		t.Fatalf("native list: %+v", menu)
-	}
-	for i, label := range []string{"rules", "bands", "apply"} {
-		if item := items[i].(map[string]any); item["label"] != label || item["disabled"] != false {
-			t.Fatalf("item %d: %+v", i, item)
-		}
-	}
-	// The Android list dispatches one arrow at a time, then Enter on the tapped row.
-	begin = offset()
-	key("\x1b[B")
-	if menu = readMenu(begin); menu["sel"] != float64(1) {
-		t.Fatalf("arrow did not reach bands: %+v", menu)
-	}
-	begin = offset()
-	key("\r")
-	menu = readMenu(begin)
-	if menu["sel"] != float64(2) || menu["items"].([]any)[1].(map[string]any)["status"] != "Previewing" {
-		t.Fatalf("bands tap did not return a preview and apply choice: %+v", menu)
-	}
-	c, err := config.Load()
-	if err != nil || c.UI.MachineSidebarStyle != "rules" || m.koiInput.SidebarConfig.MachineSidebarStyle() != "bands" {
-		t.Fatalf("preview persisted early or did not render: file=%q err=%v view=%q", c.UI.MachineSidebarStyle, err, m.koiInput.SidebarConfig.MachineSidebarStyle())
-	}
-	frame := render.ComposeMachines(m.koiInput, &m.sidebar).Frame
-	right := m.koiInput.State.RightSidebarArea()
-	if got := frame.Cell(right.X+1, right.Y+1).Content; got != " " {
-		t.Fatalf("bands preview did not replace rule: %q", got)
-	}
-	key("\r")
-	h.until("native apply saved", func() bool { return m.koiInput.Menu == nil && m.savedMachineSidebarStyle() == "bands" })
-	c, err = config.Load()
-	if err != nil || c.UI.MachineSidebarStyle != "bands" {
-		t.Fatalf("native apply did not write bands: %q %v", c.UI.MachineSidebarStyle, err)
+}
+
+func TestMachineSidebarNativeStartupUsesRulesAtBothWidths(t *testing.T) {
+	for _, cols := range []int{48, 160} {
+		t.Run(fmt.Sprint(cols), func(t *testing.T) {
+			h, _ := loadMachineSidebarFixtureWidth(t, "", true, cols)
+			m := h.m
+			in := m.koiInput
+			if in.State.Cols != cols || in.State.Mobile() != (cols == 48) || !m.sidebarStyleStartupChecked {
+				t.Fatalf("startup fixture has wrong viewport: cols=%d mobile=%t checked=%t", in.State.Cols, in.State.Mobile(), m.sidebarStyleStartupChecked)
+			}
+			if in.Dialog != nil || in.Menu != nil || in.SidebarConfig.MachineSidebarStyle() != "rules" || m.sidebarStylePreview != "" {
+				t.Fatalf("Android startup opened a picker or changed rules at width %d", cols)
+			}
+		})
 	}
 }

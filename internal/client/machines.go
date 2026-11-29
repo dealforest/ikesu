@@ -24,6 +24,8 @@ import (
 )
 
 type managedEndpoint struct {
+	snapshotFromPreviousEndpoint bool
+
 	runawayAlerts    []endpoint.RunawayAlert
 	oyagoiProjection *oyagoiProjection
 	oyagoiCheck      *oyagoiSelection

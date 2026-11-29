@@ -298,7 +298,9 @@ func (a *App) mainMenuItems() []render.MenuItem {
 				base = append(base, item)
 			}
 		}
-		machines = append(machines, render.MenuItem{Label: SidebarStyleMenu})
+		if !a.sidebarConfig.UI.NativeMenus {
+			machines = append(machines, render.MenuItem{Label: SidebarStyleMenu})
+		}
 		items = append(append(base, render.MenuItem{Separator: true}), machines...)
 	}
 	return items

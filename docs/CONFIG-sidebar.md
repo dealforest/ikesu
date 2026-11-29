@@ -19,10 +19,10 @@ agent_panel_scope = "all"
 複数マシンのサイドバーの見た目は `[ui] machine_sidebar_style` で選びます。
 `"rules"` は見出しを横線で囲み、`"bands"` は帯と字下げでマシンやグループを区別します。
 キーを省くか空文字列にすると未選択になり、表示には `rules` を使います。
-未選択で複数マシン表示を起動すると、初回案内の後に選択画面が開きます。
+PC で未選択のまま複数マシン表示を起動すると、初回案内の後に選択画面が開きます。
 
 メインメニューの `sidebar style…` では、上下キーやマウスでプレビューし、Enter または `apply` で保存します。
-ネイティブメニューでは候補をタップし、`apply` をタップして保存します。
+Android の bridge 画面では選択画面は開かず、PC の設定に従います。PC が未選択の場合は `rules` を使います。
 Esc で取り消すと最新の保存値に戻ります。ファイルを手で編集した場合は `reload config` で反映します。
 
 workspaceのsectionは `favorite` / `work` / `personal` / `none`。表示順はfavorites、work、personal、spacesです。空sectionは表示せず、折りたたんだsectionのworkspaceとagentを隠します。次／前workspace移動は表示順、番号選択は元の配列順です。
