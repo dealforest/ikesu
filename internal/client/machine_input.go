@@ -149,6 +149,11 @@ func (m *machineClient) input(event input.Event) error {
 	case input.KindMouseClick, input.KindMouseRelease, input.KindMouseMotion, input.KindMouseWheel:
 		cell := m.mouse.CellEvent(event, m.size).Mouse
 		if event.Mouse.X < 0 || event.Mouse.Y < 0 || cell.X >= m.size.Cols || cell.Y >= m.size.Rows {
+			if event.Kind == input.KindMouseRelease && m.drag != nil && !m.drag.divider && m.drag.started && !m.drag.released {
+				m.drag = nil
+				m.suppressRelease = false
+				return m.paint()
+			}
 			return nil
 		}
 	}

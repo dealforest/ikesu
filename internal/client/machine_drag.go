@@ -31,6 +31,9 @@ func (m *machineClient) dragInput(event input.Event) error {
 		}
 		return m.sendInput(d.id, eventBytes(event))
 	}
+	if d.released {
+		return nil // The release position is final even if the viewer switch is still pending.
+	}
 	if event.Kind == input.KindMouseRelease {
 		m.suppressRelease = false
 		if !d.started {
@@ -49,6 +52,8 @@ func (m *machineClient) dragInput(event input.Event) error {
 			return nil
 		}
 		d.released = true
+		// A release commits only a target at this position, never the hover preview.
+		d.drop, d.targetSection = -1, ""
 	} else if !d.started && (event.Mouse.X != d.x || event.Mouse.Y != d.y) {
 		d.started = true
 	}
@@ -56,36 +61,40 @@ func (m *machineClient) dragInput(event input.Event) error {
 		return nil
 	}
 	for _, hit := range m.sidebar.Hits {
-		if hit.Machine == d.id && !hit.Header && !hit.IsHeaderButton() && !hit.Rule && contains(hit.Rect.X, hit.Rect.Y, hit.Rect.W, hit.Rect.H, event.Mouse.X, event.Mouse.Y) {
-			d.drop = -1
-			d.targetSection = ""
-			if (hit.Row.Kind == render.RowSection || hit.Row.Kind == render.RowBlank) && hit.Row.Section != d.section {
+		if hit.Machine != d.id || hit.Right || hit.Header || hit.IsHeaderButton() || hit.Rule ||
+			!contains(hit.Rect.X, hit.Rect.Y, hit.Rect.W, hit.Rect.H, event.Mouse.X, event.Mouse.Y) {
+			continue
+		}
+		d.drop, d.targetSection = -1, ""
+		switch hit.Row.Kind {
+		case render.RowSection, render.RowBlank:
+			if hit.Row.Section != d.section && (hit.Row.Kind == render.RowSection || !d.released) {
 				d.targetSection = hit.Row.Section
 			}
-			if hit.Row.Kind == render.RowWorkspace || hit.Row.Kind == render.RowGit || hit.Row.Kind == render.RowCardBlank {
-				state := m.endpoints[d.id].snapshot.State
-				if state.Workspaces[hit.Row.Ws].SidebarSection() == d.section {
-					d.drop = hit.Row.Ws
-					if event.Mouse.Y > d.y {
-						d.drop++
-					}
-				} else {
-					d.targetSection = state.Workspaces[hit.Row.Ws].SidebarSection()
-					d.drop = hit.Row.Ws
-				}
+		case render.RowWorkspace, render.RowGit, render.RowCardBlank:
+			state := m.endpoints[d.id].snapshot.State
+			d.drop = hit.Row.Ws
+			if section := state.Workspaces[hit.Row.Ws].SidebarSection(); section != d.section {
+				d.targetSection = section
+			} else if !hit.Oyagoi && hit.Row.Ws > d.source {
+				// HQ is always drawn above the machine sections.
+				d.drop++
 			}
-			if err := m.flushDrag(); err != nil {
-				return err
-			}
+		default:
+			continue
+		}
+		if !d.released {
 			return m.paint()
 		}
+		break
 	}
 	if d.released {
 		if d.workspace == 0 || (d.drop < 0 && d.targetSection == "") {
 			m.drag = nil
-			return nil
+		} else if err := m.flushDrag(); err != nil {
+			return err
 		}
-		return m.flushDrag()
+		return m.paint()
 	}
 	return nil
 }
