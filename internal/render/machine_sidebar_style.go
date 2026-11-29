@@ -16,10 +16,13 @@ const (
 	machineStatusColumn = machineGuideWidth + 1
 )
 
-// These fills survive the common sidebar background pass. The band also
-// marks cells reserved for machine header koi.
+// These left-sidebar fills survive the common sidebar background pass.
+// The band also marks cells reserved for machine header koi.
 type machineHeaderBackground struct{ color.Color }
 type machineSelectionBackground struct{ color.Color }
+
+// Protect text that uses koi's block glyphs until the common background pass.
+type machineHeadingForeground struct{ color.Color }
 
 // Use the theme's existing selection background as the base for both fills.
 // A stronger tint on the band keeps the hierarchy visible in opaque themes
@@ -46,7 +49,7 @@ func machineStatusLuminance(c color.Color) float64 {
 }
 
 func machineStatusColor(fg, bg, onDark, onLight color.Color) color.Color {
-	// Keep the theme color when the icon has at least 3:1 contrast against the band.
+	// Keep the theme color when the icon has at least 3:1 contrast against the background.
 	background := machineStatusLuminance(bg) + 0.05
 	if fg != nil {
 		foreground := machineStatusLuminance(fg) + 0.05
@@ -54,21 +57,49 @@ func machineStatusColor(fg, bg, onDark, onLight color.Color) color.Color {
 			return fg
 		}
 	}
-	// Both fallback shades reach 3:1 at the crossover (0.19 luminance).
+	// Use the light fallback on dark backgrounds.
 	if background < 0.24 {
 		return onDark
 	}
 	return onLight
 }
 
-func drawMachineHeader(f *Frame, rect layout.Rect, labelEnd int, group MachineGroup, collapsed, connectionDim bool) (uv.Style, int) {
+func drawMachineHeader(f *Frame, in Input, hit MachineHit, labelEnd int, group MachineGroup, collapsed, connectionDim bool) (uv.Style, int) {
+	rect := hit.Rect
 	p := f.Palette
-	var bg, fg, muted color.Color = ansi.IndexedColor(7), ansi.IndexedColor(0), ansi.IndexedColor(8)
+	var bandBG, bandFG, bandMuted color.Color = ansi.IndexedColor(7), ansi.IndexedColor(0), ansi.IndexedColor(8)
 	if p.PanelBG != nil && p.Text != nil {
-		bg, fg, muted = machineSidebarTint(p.PanelBG, p.Text, 32), p.Text, p.Subtle
+		bandBG, bandFG, bandMuted = machineSidebarTint(p.PanelBG, p.Text, 32), p.Text, p.Subtle
 	}
-	style := uv.Style{Fg: fg, Bg: machineHeaderBackground{bg}, Attrs: uv.AttrBold}
-	f.Fill(rect.X, rect.Y, rect.W, 1, " ", style)
+	bg, muted := bandBG, bandMuted
+	terminalDefault := false
+	style := uv.Style{Fg: p.Text, Bg: p.PopupBG, Attrs: uv.AttrBold}
+	if hit.Right {
+		bg = persistentBackground(in.SidebarConfig)
+		if bg == nil {
+			bg = ThemePalette(in.SidebarConfig.ThemeName()).PopupBG
+		}
+		style.Fg, muted = machineHeadingForeground{p.Text}, p.Subtle
+		if bg == nil {
+			// The terminal theme uses the terminal's own default background.
+			terminalDefault = true
+			bg = ansi.TrueColor(0x101010)
+		}
+	} else {
+		style.Fg, style.Bg = bandFG, machineHeaderBackground{bandBG}
+		f.Fill(rect.X, rect.Y, rect.W, 1, " ", style)
+	}
+	statusColor := func(themeColor, onDark, bandOnLight, pondOnLight color.Color) color.Color {
+		if hit.Right && !terminalDefault {
+			// Keep the existing status color when it is legible without the band.
+			themeColor = machineStatusColor(themeColor, bandBG, onDark, bandOnLight)
+		}
+		onLight := bandOnLight
+		if hit.Right {
+			onLight = pondOnLight
+		}
+		return machineStatusColor(themeColor, bg, onDark, onLight)
+	}
 	x := rect.X
 	remote := group.ID != "local"
 	aligned := rect.W >= model.SidebarMinDefault
@@ -89,19 +120,33 @@ func drawMachineHeader(f *Frame, rect layout.Rect, labelEnd int, group MachineGr
 		switch {
 		case group.Status == "disconnected":
 			glyph, iconColor, statusText = "○", muted, ""
+			if hit.Right {
+				if terminalDefault && iconColor == ansi.IndexedColor(7) {
+					iconColor = ansi.IndexedColor(8)
+				}
+				iconColor = machineStatusColor(iconColor, bg, ansi.TrueColor(0xdfdfdf), ansi.TrueColor(0x303030))
+			}
 		case group.Status == "online" && !pending:
 			glyph, statusText = "●", ""
-			iconColor = machineStatusColor(p.Green, bg, ansi.TrueColor(0xb5ed9d), ansi.TrueColor(0x16411b))
+			iconColor = statusColor(p.Green, ansi.TrueColor(0xb5ed9d), ansi.TrueColor(0x16411b), ansi.TrueColor(0x103514))
 		default:
 			if pending {
 				glyph, statusText = "●", ""
 			}
 			if pending && connectionDim {
-				// Use charcoal where it reaches 3:1, and muted gray on darker bands.
+				// Use charcoal where it reaches 3:1 and gray on darker backgrounds.
 				charcoal := ansi.TrueColor(0x080808)
-				iconColor = machineStatusColor(charcoal, bg, ansi.TrueColor(0xb0b0b0), charcoal)
+				var dimOnDark color.Color = ansi.TrueColor(0xb0b0b0)
+				if hit.Right {
+					gray := ansi.TrueColor(0x818181)
+					if terminalDefault {
+						gray = ansi.TrueColor(0x666666)
+					}
+					dimOnDark = machineStatusColor(gray, bg, dimOnDark, charcoal)
+				}
+				iconColor = machineStatusColor(charcoal, bg, dimOnDark, charcoal)
 			} else {
-				iconColor = machineStatusColor(p.Yellow, bg, ansi.TrueColor(0xffdf83), ansi.TrueColor(0x553100))
+				iconColor = statusColor(p.Yellow, ansi.TrueColor(0xffdf83), ansi.TrueColor(0x553100), ansi.TrueColor(0x482900))
 			}
 		}
 		if aligned && labelEnd-rect.X > statusColumn {
@@ -122,6 +167,9 @@ func drawMachineHeader(f *Frame, rect layout.Rect, labelEnd int, group MachineGr
 		contentEnd = x
 	}
 	if remote && statusText != "" && x+1 < labelEnd {
+		if hit.Right {
+			muted = machineHeadingForeground{muted}
+		}
 		contentEnd = f.Text(x+1, rect.Y, truncate(statusText, labelEnd-x-1), uv.Style{Fg: muted, Bg: style.Bg}, labelEnd)
 	}
 	return style, contentEnd

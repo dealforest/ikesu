@@ -135,7 +135,7 @@ func (m *MachineSidebar) draw(f *Frame, in Input) {
 		keepRows := map[int]bool{}
 		for _, hit := range m.Hits {
 			// Left machine and group buttons use the actual width. The
-			// right band needs its actual width to fit the fold glyph
+			// right heading needs its actual width to fit the fold glyph
 			// and status icon when their usual padding would be clipped.
 			if hit.Right == right && (!right && (hit.Header || len(m.Groups) > 1 && hit.Row.Kind == RowSection) || right && hit.Fold && hit.Rect.W < 4) {
 				keepRows[hit.Rect.Y] = true

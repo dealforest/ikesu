@@ -58,10 +58,9 @@ func drawKoiGraphics(f *Frame, scene KoiScene, in Input) {
 		return
 	}
 	for _, group := range []struct {
-		pane  int
-		fish  []KoiFish
-		bands []int
-	}{{koiPondPane, scene.Fish, scene.machineBands}, {koiMiniPane, scene.Mini, nil}} {
+		pane int
+		fish []KoiFish
+	}{{koiPondPane, scene.Fish}, {koiMiniPane, scene.Mini}} {
 		fishList := group.fish
 		if len(fishList) == 0 {
 			continue
@@ -74,41 +73,19 @@ func drawKoiGraphics(f *Frame, scene KoiScene, in Input) {
 			px, py := at.X, at.Y
 			bounds := image.Rect(px, py, px+w, py+h)
 			visible := bounds.Intersect(image.Rect(fish.Lane.X*cw, fish.Lane.Y*ch, (fish.Lane.X+fish.Lane.W)*cw, (fish.Lane.Y+fish.Lane.H)*ch))
-			koiVisibleStrips(visible, group.bands, ch, func(strip image.Rectangle) {
-				g := Graphic{Pane: group.pane, Placement: kitty.Placement{Image: img, X: strip.Min.X / cw, Y: strip.Min.Y / ch, OffsetX: strip.Min.X % cw, OffsetY: strip.Min.Y % ch, Cols: fish.Rect.W, Rows: fish.Rect.H, Z: -1 - int(fish.Depth*100)}, Koi: true}
-				if strip != bounds {
-					g.Source = strip.Sub(bounds.Min)
-					// Natural-size source crops preserve the integer source-dot grid.
-					g.Placement.Cols, g.Placement.Rows = 0, 0
-				}
-				f.Graphics = append(f.Graphics, g)
-			})
+			if visible.Empty() {
+				continue
+			}
+			g := Graphic{Pane: group.pane, Placement: kitty.Placement{Image: img, X: visible.Min.X / cw, Y: visible.Min.Y / ch, OffsetX: visible.Min.X % cw, OffsetY: visible.Min.Y % ch, Cols: fish.Rect.W, Rows: fish.Rect.H, Z: -1 - int(fish.Depth*100)}, Koi: true}
+			if visible != bounds {
+				g.Source = visible.Sub(bounds.Min)
+				// Natural-size source crops preserve the integer source-dot grid.
+				g.Placement.Cols, g.Placement.Rows = 0, 0
+			}
+			f.Graphics = append(f.Graphics, g)
 		}
 	}
 	drawKoiRippleGraphics(f, scene, in)
-}
-
-// Band rows are ordered top to bottom. Draw the visible portions between them.
-func koiVisibleStrips(rect image.Rectangle, bands []int, cellH int, draw func(image.Rectangle)) {
-	if rect.Empty() {
-		return
-	}
-	for _, row := range bands {
-		top, bottom := row*cellH, (row+1)*cellH
-		if bottom <= rect.Min.Y {
-			continue
-		}
-		if top >= rect.Max.Y {
-			break
-		}
-		if top > rect.Min.Y {
-			draw(image.Rect(rect.Min.X, rect.Min.Y, rect.Max.X, top))
-		}
-		rect.Min.Y = bottom
-	}
-	if !rect.Empty() {
-		draw(rect)
-	}
 }
 
 // koiPixelPosition keeps source dots aligned and the image inside its lane.
@@ -146,6 +123,9 @@ func drawKoiOctants(f *Frame, fish KoiFish) {
 			}
 			oldMask := -1
 			if cell.Content != " " {
+				if _, heading := cell.Style.Fg.(machineHeadingForeground); heading {
+					continue
+				}
 				for i, r := range octantRunes {
 					if cell.Content == string(r) {
 						oldMask = i
@@ -237,6 +217,9 @@ func drawKoiRowOctants(f *Frame, fish KoiFish) {
 				continue
 			}
 			if cell.Content != " " {
+				if _, heading := cell.Style.Fg.(machineHeadingForeground); heading {
+					continue
+				}
 				found := false
 				for _, r := range octantRunes {
 					found = found || cell.Content == string(r)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/png"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -338,11 +339,17 @@ func TestKoiFinalMachineOutputAndAllThemes(t *testing.T) {
 					y := hit.Rect.Y
 					for x := hit.Rect.X; x < hit.Rect.X+hit.Rect.W; x++ {
 						before, after := plain.Frame.Cell(x, y), painted.Frame.Cell(x, y)
+						if hit.Right {
+							if (before.Content != " " || before.Width != 1) && *before != *after {
+								t.Fatalf("octants changed right heading text at %d,%d", x, y)
+							}
+							continue
+						}
 						if before.Style.Bg != after.Style.Bg {
 							t.Fatalf("octants changed the machine band background at %d,%d", x, y)
 						}
 						lane := hit.koiLane
-						if (hit.Right || x < lane.X || x >= lane.X+lane.W) && *before != *after {
+						if (x < lane.X || x >= lane.X+lane.W) && *before != *after {
 							t.Fatalf("octants overlap protected machine band cells at %d,%d", x, y)
 						}
 					}
@@ -384,22 +391,115 @@ func TestKoiFinalMachineOutputAndAllThemes(t *testing.T) {
 						continue
 					}
 					pond++
-					top := g.Placement.Y*in.KoiCellH + g.Placement.OffsetY
-					height := g.Placement.Rows * in.KoiCellH
-					if !g.Source.Empty() {
-						height = g.Source.Dy()
-					}
-					for _, y := range scene.machineBands {
-						if top < (y+1)*in.KoiCellH && top+height > y*in.KoiCellH {
-							t.Fatalf("kitty graphic overlaps machine band at row %d: %+v", y, g)
-						}
+					if g.Placement.Z >= 0 {
+						t.Fatalf("Kitty pond fish draws above text: %+v", g.Placement)
 					}
 				}
-				if pond < 4 || minis != 4 {
+				if pond != 4 || minis != 4 {
 					t.Fatalf("missing final machine graphics: pond=%d mini=%d", pond, minis)
 				}
 			}
 		}
+	}
+}
+
+func TestKoiAndRippleCrossRightMachineHeading(t *testing.T) {
+	t.Parallel()
+	in := koiFixture(t, 2)
+	continuousWidth(in, 26)
+	in.State.Rows = 40
+	in.Koi = false
+	m := &MachineSidebar{Active: "local", Groups: []MachineGroup{
+		{ID: "local", Label: "localhost", Input: &in},
+		{ID: "remote", Label: "m4█鯉", Status: "wait"},
+	}}
+	plain := ComposeMachines(in, m).Frame
+	var heading layout.Rect
+	for _, hit := range m.Hits {
+		if hit.Right && hit.Fold && hit.Machine == "remote" {
+			heading = hit.Rect
+		}
+	}
+	if heading.W != 25 {
+		t.Fatalf("expected a 26-column sidebar including the divider, heading=%+v", heading)
+	}
+	hits := append([]MachineHit(nil), m.Hits...)
+	in.Koi, in.KoiCellW, in.KoiCellH = true, 8, 16
+	in.KoiRipple = &KoiRipple{X: float64(heading.X + 12), Y: float64(heading.Y) + .5}
+	for _, effect := range []string{"fish", "ripple"} {
+		t.Run(effect, func(t *testing.T) {
+			in.KoiKitty = false
+			in.KoiTime = 1 // Keep the fish gathered here after the ring expires.
+			pane := koiPondPane
+			if effect == "ripple" {
+				pane, in.KoiTime = koiRipplePane, .125
+			}
+			in.KoiRipple.Time = in.KoiTime
+			octants := ComposeMachines(in, m).Frame
+			visible := false
+			for x := heading.X; x < heading.X+heading.W; x++ {
+				before, after := plain.Cell(x, heading.Y), octants.Cell(x, heading.Y)
+				if before.Content != " " || before.Width != 1 {
+					if *before != *after {
+						t.Fatalf("octants overwrote heading cell %d: %q -> %q", x, before.Content, after.Content)
+					}
+				} else if effect == "fish" {
+					visible = visible || after.Content != " "
+				} else {
+					visible = visible || after.Style.Fg == (color.RGBA{0x8a, 0xa3, 0x96, 255})
+				}
+			}
+			if !visible {
+				t.Fatal("no octants reached a blank cell in the right heading")
+			}
+
+			in.KoiKitty = true
+			kitty := ComposeMachines(in, m).Frame
+			for x := heading.X; x < heading.X+heading.W; x++ {
+				if *plain.Cell(x, heading.Y) != *kitty.Cell(x, heading.Y) {
+					t.Fatalf("Kitty changed heading cell %d", x)
+				}
+			}
+			if !reflect.DeepEqual(hits, m.Hits) {
+				t.Fatal("koi or ripple changed sidebar hit targets")
+			}
+			for _, frame := range []*Frame{kitty, AnimateKoi(kitty.KoiScene, in)} {
+				crossed := false
+				for _, g := range frame.Graphics {
+					if g.Pane != pane {
+						continue
+					}
+					p := g.Placement
+					if p.Z >= 0 {
+						t.Fatalf("Kitty graphic can cover heading text: z=%d", p.Z)
+					}
+					img, err := png.Decode(bytes.NewReader(p.Image.Data))
+					if err != nil {
+						t.Fatal(err)
+					}
+					source, height := g.Source, p.Rows*in.KoiCellH
+					if source.Empty() {
+						source = img.Bounds()
+					}
+					if height == 0 {
+						height = source.Dy()
+					}
+					for y := source.Min.Y; y < source.Max.Y; y++ {
+						row := p.Y + (p.OffsetY+(y-source.Min.Y)*height/source.Dy())/in.KoiCellH
+						if row != heading.Y {
+							continue
+						}
+						for x := source.Min.X; x < source.Max.X; x++ {
+							_, _, _, alpha := img.At(x, y).RGBA()
+							crossed = crossed || alpha != 0
+						}
+					}
+				}
+				if !crossed {
+					t.Fatal("no Kitty pixels reached the right heading")
+				}
+			}
+		})
 	}
 }
 

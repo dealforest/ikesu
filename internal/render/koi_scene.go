@@ -45,8 +45,7 @@ type KoiScene struct {
 	Mini      []KoiFish
 	Ripple    *KoiRipple
 	Active    bool
-	// Right-side bands split the visible part of a swimming fish or ripple.
-	machineBands []int
+	grouped   bool
 }
 
 func KoiAgentsFor(in Input, machines *MachineSidebar) []KoiAgent {
@@ -120,14 +119,12 @@ func KoiSceneFor(in Input, machines *MachineSidebar) KoiScene {
 		}
 	}
 	grouped := machines != nil && len(machines.Groups) > 1
+	scene.grouped = grouped
 	if grouped {
 		last = view.Agents.Rect.Y
 		for _, hit := range machines.Hits {
 			if hit.Right {
 				last = max(last, hit.Rect.Y+hit.Rect.H)
-				if hit.Fold {
-					scene.machineBands = append(scene.machineBands, hit.Rect.Y)
-				}
 			}
 		}
 	}

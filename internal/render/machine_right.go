@@ -117,9 +117,9 @@ func (m *MachineSidebar) drawRight(f *Frame, active Input) {
 		}
 		if entry.header {
 			if entry.fold {
-				drawMachineHeader(f, hit.Rect, hit.Rect.X+hit.Rect.W, group, group.isCollapsed(m.RightCollapsed), m.connectionDim())
+				drawMachineHeader(f, active, hit, area.X+area.W, group, group.isCollapsed(m.RightCollapsed), m.connectionDim())
 			} else {
-				f.Text(area.X, y, entry.text, uv.Style{Fg: f.Palette.Text, Bg: f.Palette.PopupBG}, area.X+area.W)
+				f.Text(area.X, y, entry.text, uv.Style{Fg: machineHeadingForeground{f.Palette.Text}, Bg: f.Palette.PopupBG}, area.X+area.W)
 			}
 			continue
 		}

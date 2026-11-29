@@ -178,10 +178,19 @@ func TestMachineSidebarBackgroundsUseDistinctThemeColors(t *testing.T) {
 			area := SidebarWorkspaceRect(in.State)
 			band := f.Cell(area.X, area.Y).Style.Bg
 			ground := f.Cell(area.X, area.Y+1).Style.Bg
+			right := RightSidebarListRect(in.State, in.RightSidebarPanel)
+			rightGround := f.Cell(right.X, right.Y-1).Style.Bg
 			var selection color.Color
-			bands, selectedRows := 0, 0
+			bands, headings, selectedRows := 0, 0, 0
 			for _, hit := range m.Hits {
 				switch {
+				case hit.Header && hit.Right:
+					headings++
+					for x := hit.Rect.X; x < hit.Rect.X+hit.Rect.W; x++ {
+						if got := f.Cell(x, hit.Rect.Y).Style.Bg; got != rightGround {
+							t.Fatalf("theme=%s opaque=%t heading background at (%d,%d) = %v, want %v", name, opaque, x, hit.Rect.Y, got, rightGround)
+						}
+					}
 				case hit.Header:
 					bands++
 					for x := hit.Rect.X; x < hit.Rect.X+hit.Rect.W; x++ {
@@ -200,8 +209,8 @@ func TestMachineSidebarBackgroundsUseDistinctThemeColors(t *testing.T) {
 					}
 				}
 			}
-			if bands != 4 || selectedRows != 2 || band == nil || selection == nil || band == selection || band == ground || selection == ground {
-				t.Fatalf("theme=%s opaque=%t bands=%d selection rows=%d band=%v selection=%v sidebar=%v", name, opaque, bands, selectedRows, band, selection, ground)
+			if bands != 2 || headings != 2 || selectedRows != 2 || band == nil || selection == nil || band == selection || band == ground || selection == ground {
+				t.Fatalf("theme=%s opaque=%t bands=%d headings=%d selection rows=%d band=%v selection=%v sidebar=%v", name, opaque, bands, headings, selectedRows, band, selection, ground)
 			}
 			if opaque {
 				for _, pair := range [][2]color.Color{{band, selection}, {band, ground}, {selection, ground}} {
@@ -218,7 +227,7 @@ func TestMachineSidebarBackgroundsUseDistinctThemeColors(t *testing.T) {
 	}
 }
 
-func TestMachineBandStatusColorsMatchAcrossSidebars(t *testing.T) {
+func TestMachineHeadingStatusColorsAcrossThemes(t *testing.T) {
 	t.Parallel()
 	in := continuousInput(t, true, false)
 	continuousWidth(in, 64)
@@ -241,96 +250,118 @@ func TestMachineBandStatusColorsMatchAcrossSidebars(t *testing.T) {
 		{status: "承認待ち。クリックで承認ページを開く", want: "▾  !  Mini 承認待ち。クリックで承認ページを開く"},
 	}
 	for _, theme := range config.ThemeNames {
-		in.SidebarConfig.Theme.Name = theme
-		colors := map[string]color.Color{}
-		for _, tc := range cases {
-			m := MachineSidebar{Active: "local", Groups: []MachineGroup{
-				{ID: "local", Label: "localhost", Status: "online", Input: &in},
-				{ID: "remote", Label: "Mini", Status: tc.status, Input: tc.input, AwaitingSnapshot: tc.awaiting},
-			}}
-			var hits []MachineHit
-			for phase, elapsed := range []time.Duration{499 * time.Millisecond, 500 * time.Millisecond, time.Second} {
-				m.ConnectionBlinkTime = time.Unix(0, int64(elapsed))
-				f := ComposeMachines(in, &m).Frame
-				if phase == 0 {
-					hits = append([]MachineHit(nil), m.Hits...)
-				} else if !reflect.DeepEqual(hits, m.Hits) {
-					t.Fatalf("theme=%s status=%q: blink moved a sidebar row", theme, tc.status)
-				}
-				bands := map[bool]int{}
-				for _, hit := range m.Hits {
-					if !hit.Header || hit.Right && !hit.Fold {
-						continue
-					}
-					bands[hit.Right]++
-					x, y := hit.Rect.X, hit.Rect.Y
-					var row strings.Builder
-					for col := x; col < x+hit.Rect.W; col++ {
-						content := f.Cell(col, y).Content
-						if content == "[" {
-							break
+		for _, opaque := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/opaque=%t", theme, opaque), func(t *testing.T) {
+				in := in
+				in.SidebarConfig.Theme.Name = theme
+				in.SidebarConfig.UI.OpaqueBackground = opaque
+				colors := map[bool]map[string]color.Color{false: {}, true: {}}
+				for _, tc := range cases {
+					m := MachineSidebar{Active: "local", Groups: []MachineGroup{
+						{ID: "local", Label: "localhost", Status: "online", Input: &in},
+						{ID: "remote", Label: "Mini", Status: tc.status, Input: tc.input, AwaitingSnapshot: tc.awaiting},
+					}}
+					var hits []MachineHit
+					for phase, elapsed := range []time.Duration{499 * time.Millisecond, 500 * time.Millisecond, time.Second} {
+						m.ConnectionBlinkTime = time.Unix(0, int64(elapsed))
+						f := ComposeMachines(in, &m).Frame
+						if phase == 0 {
+							hits = append([]MachineHit(nil), m.Hits...)
+						} else if !reflect.DeepEqual(hits, m.Hits) {
+							t.Fatalf("theme=%s status=%q: blink moved a sidebar row", theme, tc.status)
 						}
-						row.WriteString(content)
-					}
-					want := tc.want
-					if hit.Machine == "local" {
-						want = "▾     localhost"
-					}
-					if got := strings.TrimSpace(row.String()); got != want {
-						t.Fatalf("theme=%s status=%q right=%t heading=%q, want %q", theme, tc.status, hit.Right, got, want)
-					}
-					if hit.Machine == "local" {
-						continue
-					}
-					name, icon := f.Cell(x+6, y), f.Cell(x+3, y)
-					if name.Style.Attrs&uv.AttrBold == 0 || icon.Style.Attrs&uv.AttrBold != 0 || icon.Style.Bg != name.Style.Bg ||
-						icon.Width != 1 || cellwidth.String(icon.Content) != 1 || icon.Style.Fg == nil {
-						t.Fatalf("theme=%s status=%q right=%t name=%+v icon=%+v", theme, tc.status, hit.Right, name, icon)
-					}
-					if tc.status == "disconnected" {
-						muted := f.Palette.Subtle
-						if theme == "terminal" {
-							muted = ansi.IndexedColor(8)
+						bands := map[bool]int{}
+						for _, hit := range m.Hits {
+							if !hit.Header || hit.Right && !hit.Fold {
+								continue
+							}
+							bands[hit.Right]++
+							x, y := hit.Rect.X, hit.Rect.Y
+							var row strings.Builder
+							for col := x; col < x+hit.Rect.W; col++ {
+								content := f.Cell(col, y).Content
+								if content == "[" {
+									break
+								}
+								row.WriteString(content)
+							}
+							want := tc.want
+							if hit.Machine == "local" {
+								want = "▾     localhost"
+							}
+							if got := strings.TrimSpace(row.String()); got != want {
+								t.Fatalf("theme=%s status=%q right=%t heading=%q, want %q", theme, tc.status, hit.Right, got, want)
+							}
+							name, icon := f.Cell(x+6, y), f.Cell(x+3, y)
+							if hit.Right && (name.Style.Fg != f.Palette.Text || name.Style.Attrs&uv.AttrBold == 0) {
+								t.Fatalf("right heading name lost its text style: %+v", name)
+							}
+							if hit.Machine == "local" {
+								continue
+							}
+							if name.Style.Attrs&uv.AttrBold == 0 || icon.Style.Attrs&uv.AttrBold != 0 || icon.Style.Bg != name.Style.Bg ||
+								icon.Width != 1 || cellwidth.String(icon.Content) != 1 || icon.Style.Fg == nil {
+								t.Fatalf("theme=%s status=%q right=%t name=%+v icon=%+v", theme, tc.status, hit.Right, name, icon)
+							}
+							if tc.status == "disconnected" && !hit.Right {
+								muted := f.Palette.Subtle
+								if theme == "terminal" {
+									muted = ansi.IndexedColor(8)
+								}
+								if icon.Style.Fg != muted {
+									t.Fatalf("theme=%s right=%t disconnected icon color=%v, want %v", theme, hit.Right, icon.Style.Fg, muted)
+								}
+								checkMachineColorSeparation(t, theme, icon.Style.Fg, icon.Style.Bg)
+								continue
+							}
+							backgrounds := []color.Color{icon.Style.Bg}
+							if icon.Style.Bg == nil {
+								backgrounds[0] = f.Palette.PopupBG
+								if theme == "terminal" {
+									backgrounds = []color.Color{ansi.TrueColor(0x101010), ansi.TrueColor(0xf0f0f0)}
+								}
+							}
+							for _, background := range backgrounds {
+								fg, bg := machineStatusLuminance(icon.Style.Fg)+0.05, machineStatusLuminance(background)+0.05
+								if ratio := max(fg, bg) / min(fg, bg); ratio < 3 {
+									t.Fatalf("status=%q phase=%d right=%t icon %s has %.2f:1 contrast against %s", tc.status, phase, hit.Right, machineColorHex(icon.Style.Fg), ratio, machineColorHex(background))
+								}
+							}
+							if tc.status == "disconnected" {
+								continue
+							}
+							kind := tc.color
+							if kind == "" {
+								kind = "warning"
+							}
+							if tc.pending && phase == 1 {
+								kind = "dim"
+							}
+							if prev := colors[hit.Right][kind]; prev != nil && prev != icon.Style.Fg {
+								t.Fatalf("theme=%s status=%q phase=%d right=%t icon color=%v, want %v", theme, tc.status, phase, hit.Right, icon.Style.Fg, prev)
+							}
+							colors[hit.Right][kind] = icon.Style.Fg
 						}
-						if icon.Style.Fg != muted {
-							t.Fatalf("theme=%s right=%t disconnected icon color=%v, want %v", theme, hit.Right, icon.Style.Fg, muted)
+						if bands[false] != 2 || bands[true] != 2 {
+							t.Fatalf("theme=%s status=%q drew %v bands, want two on each side", theme, tc.status, bands)
 						}
-						checkMachineColorSeparation(t, theme, icon.Style.Fg, icon.Style.Bg)
-						continue
 					}
-					fg, bg := machineStatusLuminance(icon.Style.Fg)+0.05, machineStatusLuminance(icon.Style.Bg)+0.05
-					if ratio := max(fg, bg) / min(fg, bg); ratio < 3 {
-						t.Fatalf("theme=%s status=%q right=%t icon %s has %.2f:1 contrast against %s", theme, tc.status, hit.Right, machineColorHex(icon.Style.Fg), ratio, machineColorHex(icon.Style.Bg))
-					}
-					kind := tc.color
-					if kind == "" {
-						kind = "warning"
-					}
-					if tc.pending && phase == 1 {
-						kind = "dim"
-					}
-					if prev := colors[kind]; prev != nil && prev != icon.Style.Fg {
-						t.Fatalf("theme=%s status=%q phase=%d right=%t icon color=%v, want %v", theme, tc.status, phase, hit.Right, icon.Style.Fg, prev)
-					}
-					colors[kind] = icon.Style.Fg
 				}
-				if bands[false] != 2 || bands[true] != 2 {
-					t.Fatalf("theme=%s status=%q drew %v bands, want two on each side", theme, tc.status, bands)
+				for _, right := range []bool{false, true} {
+					green, warning, dim := colors[right]["online"], colors[right]["warning"], colors[right]["dim"]
+					gr, gg, gb, _ := green.RGBA()
+					wr, wg, wb, _ := warning.RGBA()
+					if gg <= max(gr, gb) || min(wr, wg) <= wb {
+						t.Fatalf("theme=%s online=%s and connecting=%s lost their green and yellow hues", theme, machineColorHex(green), machineColorHex(warning))
+					}
+					checkMachineColorSeparation(t, theme, green, warning)
+					checkMachineColorSeparation(t, theme, warning, dim)
+					if machineStatusLuminance(dim) >= machineStatusLuminance(warning) {
+						t.Fatalf("theme=%s dim=%s is as bright as the warning %s", theme, machineColorHex(dim), machineColorHex(warning))
+					}
 				}
-			}
+			})
 		}
-		green, warning, dim := colors["online"], colors["warning"], colors["dim"]
-		gr, gg, gb, _ := green.RGBA()
-		wr, wg, wb, _ := warning.RGBA()
-		if gg <= max(gr, gb) || min(wr, wg) <= wb {
-			t.Fatalf("theme=%s online=%s and connecting=%s lost their green and yellow hues", theme, machineColorHex(green), machineColorHex(warning))
-		}
-		checkMachineColorSeparation(t, theme, green, warning)
-		checkMachineColorSeparation(t, theme, warning, dim)
-		if machineStatusLuminance(dim) >= machineStatusLuminance(warning) {
-			t.Fatalf("theme=%s dim=%s is as bright as the warning %s", theme, machineColorHex(dim), machineColorHex(warning))
-		}
-		t.Logf("%s online=%s connecting=%s/%s", theme, machineColorHex(green), machineColorHex(warning), machineColorHex(dim))
 	}
 }
 

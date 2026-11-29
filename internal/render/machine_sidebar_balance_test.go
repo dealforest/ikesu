@@ -241,9 +241,13 @@ func checkMachineSidebarBalance(t *testing.T, f *Frame, in Input, m *MachineSide
 					}
 				}
 			}
+			background := band
+			if hit.Right {
+				background = persistentBackground(in.SidebarConfig)
+			}
 			for x := r.X; x < r.X+r.W; x++ {
-				if got := f.Cell(x, r.Y).Style.Bg; got != band {
-					t.Fatalf("band background at (%d,%d) = %v", x, r.Y, got)
+				if got := f.Cell(x, r.Y).Style.Bg; got != background {
+					t.Fatalf("heading background at (%d,%d) = %v, want %v", x, r.Y, got, background)
 				}
 			}
 			glyph := map[string]string{"local": " ", "online": "●", "connecting": "●", "offline": "○"}[hit.Machine]
@@ -267,15 +271,15 @@ func checkMachineSidebarBalance(t *testing.T, f *Frame, in Input, m *MachineSide
 					want = "▸"
 				}
 				if got := f.Cell(r.X, r.Y).Content; got != want || !hit.Fold {
-					t.Fatalf("right band fold at %+v = %q, want %q and a fold target", hit, got, want)
+					t.Fatalf("right heading fold at %+v = %q, want %q and a fold target", hit, got, want)
 				}
 			}
 		} else if hit.Right {
 			if m.RightCollapsed[hit.Machine] {
-				t.Fatalf("folded right band still has a body row: %+v", hit)
+				t.Fatalf("folded right heading still has a body row: %+v", hit)
 			}
 			if prev.Header && r.Y != prev.Rect.Y+1 {
-				t.Fatalf("first right row should immediately follow its band: %+v", hit)
+				t.Fatalf("first right row should immediately follow its heading: %+v", hit)
 			}
 			switch hit.Row.Kind {
 			case RowAgent:

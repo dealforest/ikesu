@@ -73,6 +73,9 @@ func applyPersistentBackground(f *Frame, in Input, tabs []layout.Rect) {
 	for y := 0; y < f.H; y++ {
 		for x := 0; x < f.W; x++ {
 			cell := f.Cell(x, y)
+			if heading, ok := cell.Style.Fg.(machineHeadingForeground); ok {
+				cell.Style.Fg = heading.Color
+			}
 			if _, explicit := cell.Style.Bg.(transparentSurfaceBackground); explicit {
 				cell.Style.Bg = nil
 				continue

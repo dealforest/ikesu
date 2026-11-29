@@ -328,7 +328,7 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 					labelEnd--
 				}
 			}
-			style, contentEnd := drawMachineHeader(f, hit.Rect, labelEnd, group, group.isCollapsed(m.Collapsed), m.connectionDim())
+			style, contentEnd := drawMachineHeader(f, active, hit, labelEnd, group, group.isCollapsed(m.Collapsed), m.connectionDim())
 			if buttonHit.Rect.W > 0 {
 				style.Underline = uv.UnderlineSingle
 				f.Text(buttonHit.Rect.X, y, button, style, x+width)
