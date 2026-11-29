@@ -429,8 +429,10 @@ func TestMachineSidebarKeepsLocalOnlyAndHQLayout(t *testing.T) {
 				t.Fatalf("unexpected HQ row: %+v", hit)
 			}
 			for x := hit.Rect.X; x < hit.Rect.X+hit.Rect.W; x++ {
-				if *plain.Cell(x, plainHQ[hqRows].Rect.Y) != *f.Cell(x, hit.Rect.Y) {
-					t.Fatalf("grouping changed the HQ content at %d,%d", x, hit.Rect.Y)
+				want := *plain.Cell(x, plainHQ[hqRows].Rect.Y)
+				want.Style.Underline = uv.UnderlineNone
+				if got := *f.Cell(x, hit.Rect.Y); got != want {
+					t.Fatalf("grouped HQ cell (%d,%d) = %+v, want %+v", x, hit.Rect.Y, got, want)
 				}
 			}
 			lastHQ = hit.Rect.Y

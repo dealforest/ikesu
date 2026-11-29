@@ -66,6 +66,10 @@ func applyPersistentBackground(f *Frame, in Input, tabs []layout.Rect) {
 		}
 	}
 	_, customSurface := in.SidebarConfig.Theme.Custom["surface0"]
+	var leftSidebar, rightSidebar layout.Rect
+	if in.groupedSidebars {
+		leftSidebar, rightSidebar = s.SidebarArea(), s.RightSidebarArea()
+	}
 	for y := 0; y < f.H; y++ {
 		for x := 0; x < f.W; x++ {
 			cell := f.Cell(x, y)
@@ -120,6 +124,10 @@ func applyPersistentBackground(f *Frame, in Input, tabs []layout.Rect) {
 				continue
 			}
 			cell.Style.Bg = bg
+			// Grouped sidebars style their selections and underlines at draw time.
+			if in.groupedSidebars && (leftSidebar.Contains(x, y) || rightSidebar.Contains(x, y)) {
+				continue
+			}
 			if !(s.Mobile() && in.MobileSwitcher) && old != nil && old == f.Palette.PanelBG && cell.Content != " " && cell.Content != "" {
 				cell.Style.Underline = uv.UnderlineSingle
 			}

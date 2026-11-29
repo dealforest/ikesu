@@ -134,7 +134,7 @@ func SidebarPanelHeadings(p *SidebarPanel, r layout.Rect) []SidebarPanelHeading 
 }
 
 func drawSidebarPanel(f *Frame, s *model.AppState, in Input) {
-	drawSidebarPanelAt(f, in.SidebarPanel, leftSidebarPanelRect(s), in.hideSidebarRules)
+	drawSidebarPanelAt(f, in.SidebarPanel, leftSidebarPanelRect(s), in.groupedSidebars)
 }
 
 func drawSidebarPanelAt(f *Frame, p *SidebarPanel, r layout.Rect, hideRules bool) {

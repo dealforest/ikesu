@@ -335,7 +335,7 @@ func drawSidebar(f *Frame, s *model.AppState, in Input) {
 	}
 	numberWidth := len(strconv.Itoa(maxNumber))
 	for _, pos := range view.Rows {
-		if pos.Right || in.hideSidebarRules && pos.Row.Kind == RowRule {
+		if pos.Right || in.groupedSidebars && pos.Row.Kind == RowRule {
 			continue
 		}
 		width := iw
