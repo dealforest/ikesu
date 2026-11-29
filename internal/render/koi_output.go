@@ -76,7 +76,7 @@ func drawKoiGraphics(f *Frame, scene KoiScene, in Input) {
 			if visible.Empty() {
 				continue
 			}
-			g := Graphic{Pane: group.pane, Placement: kitty.Placement{Image: img, X: visible.Min.X / cw, Y: visible.Min.Y / ch, OffsetX: visible.Min.X % cw, OffsetY: visible.Min.Y % ch, Cols: fish.Rect.W, Rows: fish.Rect.H, Z: -1 - int(fish.Depth*100)}, Koi: true}
+			g := Graphic{Pane: group.pane, Placement: kitty.Placement{Image: img, X: visible.Min.X / cw, Y: visible.Min.Y / ch, OffsetX: visible.Min.X % cw, OffsetY: visible.Min.Y % ch, Cols: fish.Rect.W, Rows: fish.Rect.H, Z: -1 - int(fish.Depth*100)}, Koi: true, Natural: true}
 			if visible != bounds {
 				g.Source = visible.Sub(bounds.Min)
 				// Natural-size source crops preserve the integer source-dot grid.
@@ -88,12 +88,17 @@ func drawKoiGraphics(f *Frame, scene KoiScene, in Input) {
 	drawKoiRippleGraphics(f, scene, in)
 }
 
-// koiPixelPosition keeps source dots aligned and the image inside its lane.
+// koiPixelPosition converts logical fish coordinates to terminal pixels.
+// Pond fish move at single-pixel precision so vertical motion does not
+// stall-and-jump by scale pixels on larger cells; 1-row band mini fish
+// keep source-dot alignment.
 func koiPixelPosition(fish KoiFish, cw, ch int) image.Point {
-	_, _, scale := koiPixelGrid(fish.Rect.W*cw, fish.Rect.H*ch)
 	if fish.Rect.H >= 3 {
-		scale = max(1, min(fish.Rect.W*cw/40, fish.Rect.H*ch/40))
+		dx := int(math.Round((fish.X - float64(fish.Lane.X)) * float64(cw)))
+		dy := int(math.Round((fish.Y - float64(fish.Lane.Y)) * float64(ch)))
+		return image.Pt(fish.Lane.X*cw+dx, fish.Lane.Y*ch+dy)
 	}
+	_, _, scale := koiPixelGrid(fish.Rect.W*cw, fish.Rect.H*ch)
 	dx := int(math.Round((fish.X - float64(fish.Lane.X)) * float64(cw) / float64(scale)))
 	dy := int(math.Round((fish.Y - float64(fish.Lane.Y)) * float64(ch) / float64(scale)))
 	px := fish.Lane.X*cw + dx*scale

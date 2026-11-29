@@ -1,6 +1,7 @@
 package client
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 	"time"
@@ -11,8 +12,35 @@ import (
 	"github.com/kazuph/ikesu/internal/render"
 )
 
-func machineFailureToast(title, reason string) render.Toast {
-	return render.Toast{Title: title, Body: strings.Join(strings.Fields(ansi.Strip(reason)), " ")}
+func (m *machineClient) rejectOfflineSwitch(e *managedEndpoint) error {
+	m.suppressRelease = true
+	m.pending = nil
+	m.drag = nil
+	m.notifySwitchFailure(e, cmp.Or(e.status, "machine is not connected"))
+	return m.paint()
+}
+
+func (m *machineClient) notifySwitchFailure(e *managedEndpoint, fallback string) {
+	m.showMachineFailure(e, fallback)
+}
+
+func machineDisplayReason(e *managedEndpoint) string {
+	if e.status == "awaiting approval" {
+		return e.approval
+	}
+	if c := e.connection; c != nil && c.inputStalled() {
+		c.queueMu.Lock()
+		queued := len(c.queue)
+		c.queueMu.Unlock()
+		return fmt.Sprintf("remote ikesu is not reading input (%d queued)", queued)
+	}
+	return e.reason
+}
+
+func (m *machineClient) showMachineFailure(e *managedEndpoint, fallback string) {
+	reason := ansi.Strip(cmp.Or(machineDisplayReason(e), fallback))
+	m.machineToast = &render.Toast{Title: e.profile.Label, Body: strings.Join(strings.Fields(reason), " ")}
+	m.noticeUntil = time.Now().Add(connectionNotice)
 }
 
 func (m *machineClient) requestPending() {

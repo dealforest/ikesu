@@ -136,7 +136,15 @@ func (e *Encoder) encodeKoi(graphics []Graphic, force bool) []byte {
 		}
 		p := item.Placement
 		b.WriteString(cup(p.Y, p.X))
-		fmt.Fprintf(&b, "\x1b_Ga=p,i=%d,p=%d,c=%d,r=%d,z=%d,C=1,q=2", key.image, key.placement, p.Cols, p.Rows, p.Z)
+		cols, rows := p.Cols, p.Rows
+		if item.Natural {
+			// A fish sprite is rasterized at exactly its box in pixels. A cell span combined
+			// with a pixel offset is not portable: Ghostty 1.4 fits the image into the span
+			// minus the offset, squeezing the fish as it moves inside a cell and restoring
+			// it at each cell boundary. Without a span every terminal draws the image as is.
+			cols, rows = 0, 0
+		}
+		fmt.Fprintf(&b, "\x1b_Ga=p,i=%d,p=%d,c=%d,r=%d,z=%d,C=1,q=2", key.image, key.placement, cols, rows, p.Z)
 		if !item.Source.Empty() {
 			r := item.Source
 			fmt.Fprintf(&b, ",x=%d,y=%d,w=%d,h=%d", r.Min.X, r.Min.Y, r.Dx(), r.Dy())

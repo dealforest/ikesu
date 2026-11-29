@@ -7,6 +7,9 @@ import (
 )
 
 func (v *Viewer) onInput(ui *App, event input.Event) {
+	if ui.dropUnscaledPixelMouse(event.Kind) {
+		return
+	}
 	ui.resizeInput(event, func() { v.applyInput(ui, event) })
 }
 

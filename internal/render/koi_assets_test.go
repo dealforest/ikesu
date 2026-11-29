@@ -46,6 +46,14 @@ func TestExportKoiBrandAssets(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.Close()
+	if err := os.WriteFile(filepath.Join(dest, "koi.gif"), koiBrandGIF(t), 0644); err != nil {
+		t.Fatal(err)
+	}
+	exportKoiBanners(t, dest)
+}
+
+func koiBrandGIF(t *testing.T) []byte {
+	t.Helper()
 	anim := &gif.GIF{LoopCount: 0}
 	in := koiFixture(t, 4)
 	for _, p := range in.Panes {
@@ -58,7 +66,7 @@ func TestExportKoiBrandAssets(t *testing.T) {
 		draw.Draw(img, img.Bounds(), image.NewUniform(ThemePalette("catppuccin").PanelBG), image.Point{}, draw.Src)
 		for _, fish := range scene.Fish {
 			sprite, _ := koiSpriteCached(koiSpriteKey{koiVariant(fish), fish.Direction, fish.Wag, 80, 80})
-			at := koiPixelPosition(fish, 8, 16)
+			at := koiPixelPosition(fish, 4, 8).Mul(2)
 			draw.Draw(img, image.Rectangle{Min: at, Max: at.Add(sprite.Bounds().Size())}, sprite, image.Point{}, draw.Over)
 		}
 		colors := color.Palette{}
@@ -80,15 +88,22 @@ func TestExportKoiBrandAssets(t *testing.T) {
 		anim.Image = append(anim.Image, frame)
 		anim.Delay = append(anim.Delay, 5)
 	}
-	f, err = os.Create(filepath.Join(dest, "koi.gif"))
+	var out bytes.Buffer
+	if err := gif.EncodeAll(&out, anim); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
+func TestKoiBrandGIFMatchesCheckedIn(t *testing.T) {
+	want, err := os.ReadFile(filepath.Join("..", "..", "docs", "brand", "koi.gif"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := gif.EncodeAll(f, anim); err != nil {
-		t.Fatal(err)
+	got := koiBrandGIF(t)
+	if !bytes.Equal(got, want) {
+		t.Fatalf("regenerated koi.gif (%d bytes) differs from docs/brand/koi.gif (%d bytes)", len(got), len(want))
 	}
-	f.Close()
-	exportKoiBanners(t, dest)
 }
 
 func TestExportKoiPixelProof(t *testing.T) {

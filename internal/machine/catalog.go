@@ -23,9 +23,17 @@ type Profile struct {
 	Target  string `json:"target"`
 	Session string `json:"session"`
 	Enabled bool   `json:"enabled"`
+
+	// ConnectRevision records explicit connect requests in the catalog only.
+	ConnectRevision uint64 `json:"-"`
 }
 
 type Catalog struct{ Path string }
+
+type savedProfile struct {
+	Profile
+	ConnectRevision uint64 `json:"connect_revision,omitempty"`
+}
 
 // Keep an empty catalog watchable without monitoring unrelated session writes.
 // The existing catalog lock also protects a concurrent first machine add.
@@ -35,29 +43,35 @@ func (c Catalog) Ensure() error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	return c.update(func(_ []Profile) ([]Profile, error) {
-		data, err := os.ReadFile(c.Path)
-		if os.IsNotExist(err) {
-			return []Profile{}, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		var profiles []Profile
-		if err := json.Unmarshal(data, &profiles); err != nil {
-			return nil, err
-		}
-		return profiles, nil
-	})
+	return c.update(func(_ []Profile) ([]Profile, error) { return c.Read() })
+}
+
+func (c Catalog) Read() ([]Profile, error) {
+	data, err := os.ReadFile(c.Path)
+	if os.IsNotExist(err) {
+		return []Profile{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var saved []savedProfile
+	if err := json.Unmarshal(data, &saved); err != nil {
+		return nil, err
+	}
+	profiles := make([]Profile, len(saved))
+	for i, entry := range saved {
+		profiles[i] = entry.Profile
+		profiles[i].ConnectRevision = entry.ConnectRevision
+	}
+	return profiles, nil
 }
 
 func (c Catalog) Load() []Profile {
-	b, err := os.ReadFile(c.Path)
-	p := []Profile{}
-	if err != nil || json.Unmarshal(b, &p) != nil || p == nil {
+	profiles, err := c.Read()
+	if err != nil {
 		return []Profile{}
 	}
-	return p
+	return profiles
 }
 
 func Resolve(profiles []Profile, ref string, enabled bool) (Profile, error) {
@@ -103,7 +117,7 @@ func ValidateAdd(profiles []Profile, target, label, session string) error {
 }
 
 func ProbeArgs(target string) []string {
-	return []string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "--", target, "true"}
+	return append(sshTarget(target), "true")
 }
 
 func Probe(ctx context.Context, target string) error {
@@ -151,8 +165,13 @@ func (c Catalog) Change(ref, action, label string, expected *Profile) (Profile, 
 		if err != nil {
 			return nil, err
 		}
-		if expected != nil && p != *expected {
-			return nil, fmt.Errorf("saved machine changed; reopen the machine list")
+		if expected != nil {
+			snapshot := *expected
+			// An explicit retry does not make an open profile form stale.
+			snapshot.ConnectRevision = p.ConnectRevision
+			if p != snapshot {
+				return nil, fmt.Errorf("saved machine changed; reopen the machine list")
+			}
 		}
 		result = p
 		if action == "rename" {
@@ -172,6 +191,7 @@ func (c Catalog) Change(ref, action, label string, expected *Profile) (Profile, 
 					profiles[i].Label = label
 				case "enable":
 					profiles[i].Enabled = true
+					profiles[i].ConnectRevision++
 				case "disable":
 					profiles[i].Enabled = false
 				case "remove":
@@ -206,7 +226,11 @@ func (c Catalog) update(fn func([]Profile) ([]Profile, error)) error {
 	if err != nil {
 		return err
 	}
-	b, err := json.MarshalIndent(profiles, "", "  ")
+	saved := make([]savedProfile, len(profiles))
+	for i, profile := range profiles {
+		saved[i] = savedProfile{Profile: profile, ConnectRevision: profile.ConnectRevision}
+	}
+	b, err := json.MarshalIndent(saved, "", "  ")
 	if err != nil {
 		return err
 	}

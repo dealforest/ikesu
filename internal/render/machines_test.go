@@ -312,3 +312,45 @@ func TestMachineInsertionBeforeCardPreservesCards(t *testing.T) {
 		}
 	}
 }
+
+func TestMachineInputStallAppearsBelowHeadingAndOnActivePane(t *testing.T) {
+	in := Input{State: testState(160, 45)}
+	const reason = "remote ikesu is not reading input (3 queued)"
+	sidebar := MachineSidebar{
+		Active: "remote", PaneStatus: []string{reason}, PaneStatusInline: true,
+		Groups: []MachineGroup{
+			{ID: "local", Label: "Local", Status: "online", Input: &in},
+			{ID: "remote", Label: "Mini", Status: "online", Input: &in, Reason: reason, InputStalled: true},
+		},
+	}
+	out := ComposeMachines(in, &sidebar)
+	var headingText strings.Builder
+	for _, hit := range sidebar.Hits {
+		if !hit.Right && hit.Machine == "remote" && hit.Header {
+			for x := hit.Rect.X; x < hit.Rect.X+hit.Rect.W; x++ {
+				headingText.WriteString(out.Frame.Cell(x, hit.Rect.Y).Content)
+			}
+		}
+	}
+	if !strings.Contains(headingText.String(), reason) {
+		t.Fatalf("sidebar reason missing: %q", headingText.String())
+	}
+	pane := in.State.PanesArea()
+	y := pane.Y + pane.H - 1
+	var status strings.Builder
+	for x := pane.X; x < pane.X+pane.W; x++ {
+		status.WriteString(out.Frame.Cell(x, y).Content)
+	}
+	if !strings.Contains(status.String(), reason) {
+		t.Fatalf("active pane reason missing: %q", status.String())
+	}
+	sidebar.PaneStatus = nil
+	plain := ComposeMachines(in, &sidebar)
+	for row := pane.Y; row < y; row++ {
+		for x := pane.X; x < pane.X+pane.W; x++ {
+			if !reflect.DeepEqual(out.Frame.Cell(x, row), plain.Frame.Cell(x, row)) {
+				t.Fatalf("stall status overwrote pane content at %d,%d", x, row)
+			}
+		}
+	}
+}

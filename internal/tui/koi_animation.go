@@ -22,6 +22,9 @@ func (a *App) paintKoi(now time.Time) {
 		return
 	}
 	in := a.koiInput
+	if a.cellW > 0 && a.cellH > 0 {
+		in.KoiCellW, in.KoiCellH = a.cellW, a.cellH
+	}
 	a.koiClock.Apply(&in, nil, now, fossilExpiry)
 	frame := render.AnimateKoi(a.koiScene, in)
 	a.koiInput = in

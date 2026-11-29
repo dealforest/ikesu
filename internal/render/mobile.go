@@ -238,7 +238,7 @@ func drawMobile(f *Frame, in Input, out *Output) {
 			bg = f.Palette.Surface
 		}
 		if row.Kind == RowMobileTab && s.ActiveWorkspace() != nil && row.Line == s.ActiveWorkspace().ActiveTab {
-			bg = f.Palette.PanelBG
+			bg = highlighted(f.Palette.PanelBG)
 		}
 		f.Fill(1, y, max(0, s.Cols-1), 1, " ", uv.Style{Bg: bg})
 		switch row.Kind {

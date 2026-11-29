@@ -50,6 +50,7 @@ type managedEndpoint struct {
 	requestAck               bool
 	hostKbdFlags             int
 	removed                  bool
+	autoDisconnected         bool
 	paste                    *clipboardPaste
 	restarting               bool
 	upgradePending           bool
@@ -158,7 +159,7 @@ type machineClient struct {
 	blurred           bool
 	notice            string
 	noticeUntil       time.Time
-	failureToast      *render.Toast
+	machineToast      *render.Toast
 	forms             *tui.MachineForms
 	idle              *idleDialog
 	prune             *machinePrune
@@ -166,8 +167,6 @@ type machineClient struct {
 	idleRequest       uint64
 	idleToast         string
 	readClipboard     func(context.Context) (clipboardContent, error)
-
-	autoDisconnectNotices []render.Toast
 
 	focusKnown           bool
 	lastClientView       *api.ClientView
@@ -350,12 +349,7 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 			}
 		case <-winch:
 			if size, err := tui.GetWinsize(in); err == nil {
-				m.size = size
-				m.mouse.Geometry(size)
-				if e := m.endpoints[m.active]; e.connection != nil {
-					_ = e.connection.enqueue(resizeMessage(size))
-				}
-				if err := m.paint(); err != nil {
+				if err := m.handleResize(size); err != nil {
 					return pumpDone
 				}
 			}
@@ -439,6 +433,21 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 	}
 }
 
+func (m *machineClient) handleResize(size tui.Winsize) error {
+	m.size = size
+	m.mouse.Resize(size)
+	m.koiInput.KoiCellW, m.koiInput.KoiCellH = m.mouse.cellW, m.mouse.cellH
+	if m.out != nil {
+		if _, err := m.out.WriteString("\x1b[16t\x1b[14t"); err != nil {
+			return err
+		}
+	}
+	if e := m.endpoints[m.active]; e != nil && e.connection != nil {
+		_ = e.connection.enqueue(resizeMessage(size))
+	}
+	return m.paint()
+}
+
 func resizeMessage(size tui.Winsize) msg {
 	return msg{Type: "resize", Cols: size.Cols, Rows: size.Rows, Xpixel: size.Xpixel, Ypixel: size.Ypixel}
 }
@@ -471,6 +480,9 @@ func (m *machineClient) nextDeadline() time.Time {
 	}
 	autoDisconnectAfter := m.autoDisconnectAfter()
 	for id, e := range m.endpoints {
+		if e.connection != nil {
+			include(e.connection.remoteProbeAt)
+		}
 		include(e.retry.next)
 		include(e.upgradeRetryAt)
 		if id != "local" {
@@ -513,7 +525,7 @@ func (m *machineClient) advance(now time.Time) {
 	m.traceProbeTimeout(now)
 	if !m.noticeUntil.IsZero() && !now.Before(m.noticeUntil) {
 		m.notice = ""
-		m.failureToast = nil
+		m.machineToast = nil
 		m.idleToast = ""
 		m.noticeUntil = time.Time{}
 	}
@@ -521,19 +533,23 @@ func (m *machineClient) advance(now time.Time) {
 		m.pending.keys = nil
 	}
 	if m.pending != nil && !now.Before(m.pending.deadline) {
-		m.endpoints[m.pending.id].reason = "machine switch timed out"
-		if m.drag != nil && m.drag.started {
+		e := m.endpoints[m.pending.id]
+		if e.reason == "" && m.drag != nil && m.drag.started {
 			m.notify("the space could not be moved: its machine is not ready")
+		} else {
+			m.notifySwitchFailure(e, "machine switch timed out")
 		}
 		m.drag = nil
 		m.pending = nil
 	}
 	autoDisconnectAfter := m.autoDisconnectAfter()
 	for id, e := range m.endpoints {
+		if e.autoDisconnected {
+			continue
+		}
 		if deadline := e.autoDisconnectDeadline(autoDisconnectAfter); id != "local" && !deadline.IsZero() && !now.Before(deadline) {
-			if m.autoDisconnect(e, autoDisconnectAfter, now) {
-				continue
-			}
+			m.autoDisconnect(id, autoDisconnectAfter)
+			continue
 		}
 		if retry, notify := e.retry.due(now); retry {
 			if notify {
@@ -541,12 +557,64 @@ func (m *machineClient) advance(now time.Time) {
 			}
 			m.start(id, nil)
 		}
+		if c := e.connection; c != nil && !c.remoteProbeAt.IsZero() && !now.Before(c.remoteProbeAt) {
+			m.advanceRemoteProbe(id, c, now)
+		}
 	}
-	if m.failureToast == nil && len(m.autoDisconnectNotices) != 0 {
-		toast := m.autoDisconnectNotices[0]
-		m.autoDisconnectNotices[0] = render.Toast{}
-		m.autoDisconnectNotices = m.autoDisconnectNotices[1:]
-		m.failureToast = &toast
-		m.noticeUntil = now.Add(connectionNotice)
+
+}
+
+func (c *endpointConnection) resetRemoteProbe() {
+	c.remoteProbePending = false
+	c.inputStalledAt = time.Time{}
+	c.probeSentAt.Store(0)
+	c.remoteProbeAt = c.lastReceive().Add(remoteProbeInterval)
+}
+
+func (m *machineClient) advanceRemoteProbe(id string, c *endpointConnection, now time.Time) {
+	var err error
+	if c.remoteProbePending {
+		sent := c.probeSentAt.Load()
+		if sent == 0 {
+			// A blocked writer can leave the probe behind pending input. Preserve
+			// the queue even when the underlying SSH connection is still alive.
+			progress := c.lastProgress()
+			if deadline := progress.Add(remoteProbeTimeout); now.Before(deadline) {
+				c.inputStalledAt = time.Time{}
+				c.remoteProbeAt = deadline
+			} else {
+				c.inputStalledAt = progress
+				c.remoteProbeAt = now.Add(remoteProbeInterval)
+			}
+			return
+		}
+		sentAt := time.Unix(0, sent)
+		if c.lastReceive().After(sentAt) {
+			c.resetRemoteProbe()
+			return
+		}
+		if deadline := sentAt.Add(remoteProbeTimeout); now.Before(deadline) {
+			c.remoteProbeAt = deadline
+			return
+		}
+		err = fmt.Errorf("remote ikesu not responding for %s", remoteProbeTimeout)
+	} else {
+		if next := c.lastReceive().Add(remoteProbeInterval); now.Before(next) {
+			c.remoteProbeAt = next
+			return
+		}
+		// Workspace 0 is a read-only query that responds even without pane activity.
+		c.probeSentAt.Store(0)
+		err = c.enqueue(msg{Type: "oyagoi_check"})
+		if err == nil {
+			c.remoteProbePending = true
+			c.remoteProbeAt = now.Add(remoteProbeTimeout)
+			return
+		}
 	}
+	m.failAt(id, err, now)
+	e := m.endpoints[id]
+	// The retired transport may still have events queued, including its EOF.
+	e.attempt++
+	m.showMachineFailure(e, "")
 }

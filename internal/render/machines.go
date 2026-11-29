@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/kazuph/ikesu/internal/layout"
 	"github.com/kazuph/ikesu/internal/model"
+	"strings"
 )
 
 // Group inputs retain their own workspace and pane IDs. They are composed
@@ -16,6 +17,7 @@ import (
 type MachineGroup struct {
 	ID, Label, Status, Reason string
 	Input                     *Input
+	InputStalled              bool
 	// Input may still hold a snapshot from a previous connection.
 	AwaitingSnapshot bool
 	// DisconnectedKoiSpaces holds last-known working spaces for the left band.
@@ -70,18 +72,19 @@ func (h MachineHit) IsHeaderButton() bool {
 }
 
 type MachineSidebar struct {
-	Oyagoi         *Oyagoi
-	Groups         []MachineGroup
-	Active         string
-	Scroll         int
-	MaxScroll      int
-	RightScroll    int
-	RightMaxScroll int
-	Hits           []MachineHit
-	PaneStatus     []string
-	DropMachine    string
-	DropIndex      *int
-	DropSection    model.Section
+	Oyagoi           *Oyagoi
+	Groups           []MachineGroup
+	Active           string
+	Scroll           int
+	MaxScroll        int
+	RightScroll      int
+	RightMaxScroll   int
+	Hits             []MachineHit
+	PaneStatus       []string
+	PaneStatusInline bool
+	DropMachine      string
+	DropIndex        *int
+	DropSection      model.Section
 	// ConnectionBlinkTime sets the blink phase for both sidebars.
 	ConnectionBlinkTime time.Time
 	// Collapsed hides a machine's space rows; only the client remembers it.
@@ -112,15 +115,32 @@ type machineRow struct {
 	oyagoi       bool
 	offline      bool
 	offlineLabel string
+	statusLine   string
 	hqWorkspace  bool
 	spaceNumber  int
 }
 
 func (r machineRow) fixed() bool {
-	return r.header || r.gap || r.oyagoi || r.row.Kind == RowSection || r.row.Kind == RowRule
+	return r.header || r.statusLine != "" || r.gap || r.oyagoi || r.row.Kind == RowSection || r.row.Kind == RowRule
 }
 
-func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
+// Lay out the warning in the visible left sidebar, before drawing either frame.
+func (m *MachineSidebar) leftStallLines(width int) map[int][]string {
+	var lines map[int][]string
+	if width > 0 {
+		for i, group := range m.Groups {
+			if group.InputStalled {
+				if lines == nil {
+					lines = make(map[int][]string)
+				}
+				lines[i] = strings.Split(ansi.Hardwrap(group.Reason, width, true), "\n")
+			}
+		}
+	}
+	return lines
+}
+
+func (m *MachineSidebar) drawExpanded(f *Frame, active Input, stallLines map[int][]string) {
 	m.Hits = m.Hits[:0]
 	if len(m.Groups) == 0 || len(m.Groups) == 1 && m.Oyagoi == nil {
 		return
@@ -197,6 +217,9 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 		}
 		if grouped {
 			rows = append(rows, machineRow{group: gi, header: true})
+		}
+		for _, line := range stallLines[gi] {
+			rows = append(rows, machineRow{group: gi, statusLine: line})
 		}
 		if group.Input == nil || grouped && group.isCollapsed(m.Collapsed) {
 			continue
@@ -306,6 +329,10 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 			suffix := " (offline)"
 			label := truncate(entry.offlineLabel, max(0, width-ansi.StringWidth(suffix))) + suffix
 			f.Text(area.X, y, label, uv.Style{Fg: f.Palette.Dim}, area.X+width)
+			machineRowBackground(f, area.X, y, width)
+		} else if entry.statusLine != "" {
+			hit.Header = true
+			f.Text(area.X, y, entry.statusLine, uv.Style{Fg: f.Palette.Dim}, area.X+width)
 			machineRowBackground(f, area.X, y, width)
 		} else if entry.header {
 			var button string
@@ -432,6 +459,18 @@ func (m *MachineSidebar) drawPaneStatus(f *Frame, in Input, out *Output) {
 		return
 	}
 	area := in.State.PanesArea()
+	if m.PaneStatusInline {
+		if area.W > 0 && area.H > 0 {
+			y := area.Y + area.H - 1
+			style := uv.Style{Fg: f.Palette.Text, Attrs: uv.AttrBold}
+			f.Fill(area.X, y, area.W, 1, " ", style)
+			f.Text(area.X, y, m.PaneStatus[0], style, area.X+area.W)
+			if area.Contains(out.AnchorX, out.AnchorY) && out.AnchorY == y {
+				out.AnchorVisible = false
+			}
+		}
+		return
+	}
 	f.Fill(area.X, area.Y, area.W, area.H, " ", uv.Style{Fg: f.Palette.Text})
 	y := area.Y
 	for _, line := range m.PaneStatus {

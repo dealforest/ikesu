@@ -89,7 +89,7 @@ func TestSidebarContinuousRowsAndStatusAtEveryWidth(t *testing.T) {
 							// Machine and group buttons use the actual available width.
 							actualWidth = NewFrame(f.W, f.H)
 							actualWidth.Palette = f.Palette
-							actual.drawExpanded(actualWidth, in)
+							actual.drawExpanded(actualWidth, in, actual.leftStallLines(in.State.SidebarArea().W-1))
 							applyPersistentBackground(actualWidth, in, nil)
 						}
 						if !reflect.DeepEqual(SidebarViewForInput(in).Rows, expected) {

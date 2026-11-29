@@ -43,11 +43,12 @@ func (m *machineClient) displayMachineOrder() []string {
 
 func (e *managedEndpoint) machineGroup(id string) render.MachineGroup {
 	input := e.snapshot
-	if !e.profile.Enabled {
+	if !e.profile.Enabled || id != "local" && e.snapshotAttempt != e.attempt {
 		input = nil
 	}
 	return render.MachineGroup{
-		ID: id, Label: e.profile.Label, Status: e.status, Reason: e.reason, Input: input,
+		ID: id, Label: e.profile.Label, Status: e.status, Reason: machineDisplayReason(e), Input: input,
+		InputStalled:          e.connection != nil && e.connection.inputStalled(),
 		AwaitingSnapshot:      e.snapshotAttempt != e.attempt,
 		DisconnectedKoiSpaces: e.disconnectedKoiSpaces,
 	}
@@ -102,8 +103,8 @@ func (m *machineClient) paint() error {
 	if m.idleToast != "" {
 		in.Toast = &render.Toast{Title: m.idleToast}
 	}
-	if m.failureToast != nil {
-		in.Toast = m.failureToast
+	if m.machineToast != nil {
+		in.Toast = m.machineToast
 	}
 	if m.approvalCanOpen(e) {
 		e.guardApproval.focus(fmt.Sprintf("p%d", e.snapshot.State.FocusedPane()))
@@ -116,8 +117,11 @@ func (m *machineClient) paint() error {
 	e.guardApproval.overlay(&in)
 	runawayToast, runawayDialog := m.overlayRunaway(&in)
 	m.sidebar.PaneStatus = nil
+	m.sidebar.PaneStatusInline = e.connection != nil && e.connection.inputStalled()
 	if e.connection == nil {
-		m.sidebar.PaneStatus = []string{e.profile.Label + ": " + e.status, e.reason, "手元のspaceは使える"}
+		m.sidebar.PaneStatus = []string{e.profile.Label + ": " + e.status, machineDisplayReason(e), "手元のspaceは使える"}
+	} else if m.sidebar.PaneStatusInline {
+		m.sidebar.PaneStatus = []string{machineDisplayReason(e)}
 	}
 	m.sidebar.Groups = m.sidebar.Groups[:0]
 	m.sidebar.Active = m.active

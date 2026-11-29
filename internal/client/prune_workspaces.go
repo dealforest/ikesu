@@ -39,7 +39,11 @@ func (m *machineClient) openPruneWorkspaces() {
 }
 
 func (m *machineClient) pruneInput(event input.Event) {
-	switch m.prune.dialog.Input(m.mouse.CellEvent(event, m.size), m.pruneArea()) {
+	cellEv, ok := m.mouse.CellEvent(event, m.size)
+	if !ok {
+		return
+	}
+	switch m.prune.dialog.Input(cellEv, m.pruneArea()) {
 	case tui.PruneClose:
 		m.closePruneWorkspaces()
 	case tui.PruneStartScan:
