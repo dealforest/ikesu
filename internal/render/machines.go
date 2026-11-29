@@ -220,10 +220,11 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input, stallLines map[int
 			}
 			rows = append(rows, machineRow{group: gi, header: true})
 		} else if gi > 0 {
-			if len(rows) == 0 || rows[len(rows)-1].row.Kind != RowRule {
-				rows = append(rows, machineRow{group: gi, row: SidebarRow{Kind: RowRule}})
-			}
-			rows = append(rows, machineRow{group: gi, header: true}, machineRow{group: gi, row: SidebarRow{Kind: RowRule}})
+			rows = append(rows,
+				machineRow{group: gi, row: SidebarRow{Kind: RowRule}},
+				machineRow{group: gi, header: true},
+				machineRow{group: gi, row: SidebarRow{Kind: RowRule}},
+			)
 		}
 		for _, line := range stallLines[gi] {
 			rows = append(rows, machineRow{group: gi, statusLine: line})

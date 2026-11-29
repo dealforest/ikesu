@@ -52,9 +52,13 @@ func TestMachineSidebarModesAtWidths(t *testing.T) {
 								t.Fatalf("%s right=%t missing rule at %d", style, hit.Right, y+offset)
 							}
 						}
+						distance := 3
+						if hit.Right {
+							distance = 2
+						}
 						for _, next := range m.Hits {
-							if next.Header && next.Machine == "offline" && next.Right == hit.Right && next.Rect.Y != y+2 {
-								t.Fatalf("collapsed boundary not shared: remote=%d offline=%d", y, next.Rect.Y)
+							if next.Header && next.Machine == "offline" && next.Right == hit.Right && next.Rect.Y != y+distance {
+								t.Fatalf("right=%t remote=%d offline=%d, want %d rows apart", hit.Right, y, next.Rect.Y, distance)
 							}
 						}
 					} else {
@@ -104,29 +108,35 @@ func TestKoiRippleGraphicStaysInsidePond(t *testing.T) {
 
 func TestMachineSidebarCompactJobsInBothStyles(t *testing.T) {
 	for _, style := range []string{"rules", "bands"} {
-		in := continuousInput(t, true, true)
-		continuousWidth(in, 26)
-		in.SidebarConfig.UI.MachineSidebarStyle = style
-		in.Jobs = []JobRow{{Label: "COMPACT_JOB", Status: "running", CallerPane: "p1", Elapsed: "2s"}}
-		m := MachineSidebar{Active: "local", Groups: []MachineGroup{
-			{ID: "local", Label: "Local", Input: &in},
-			{ID: "remote", Label: "Remote", Status: "online", Input: &in},
-		}}
-		f := ComposeMachines(in, &m).Frame
-		seen := 0
-		for _, hit := range m.Hits {
-			if !hit.Right || hit.Row.Kind != RowJob {
-				continue
+		for _, width := range []int{18, 26} {
+			in := continuousInput(t, true, true)
+			continuousWidth(in, width)
+			in.SidebarConfig.UI.MachineSidebarStyle = style
+			in.Jobs = []JobRow{{Label: "COMPACT_JOB", Status: "running", CallerPane: "p1", Elapsed: "2s"}}
+			m := MachineSidebar{Active: "local", Groups: []MachineGroup{
+				{ID: "local", Label: "Local", Input: &in},
+				{ID: "remote", Label: "Remote", Status: "online", Input: &in},
+			}}
+			f := ComposeMachines(in, &m).Frame
+			seen := 0
+			for _, hit := range m.Hits {
+				if !hit.Right || hit.Row.Kind != RowJob {
+					continue
+				}
+				r := hit.Rect
+				row := machineSidebarBalanceLine(f, r.X, r.Y, r.W)
+				want := "p1  2s COMP"
+				if width == 26 {
+					want = "p1  2s COMPACT_JOB"
+				}
+				if !strings.Contains(row, want) {
+					t.Fatalf("%s job did not compact: %q", style, row)
+				}
+				seen++
 			}
-			r := hit.Rect
-			row := machineSidebarBalanceLine(f, r.X, r.Y, r.W)
-			if !strings.Contains(row, "p1  2s COMPACT_JOB") {
-				t.Fatalf("%s job did not compact: %q", style, row)
+			if seen != 2 {
+				t.Fatalf("%s visible jobs=%d, want 2", style, seen)
 			}
-			seen++
-		}
-		if seen != 2 {
-			t.Fatalf("%s visible jobs=%d, want 2", style, seen)
 		}
 	}
 }
@@ -155,5 +165,70 @@ func TestMachineSidebarStylesShowHeadingKoi(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestMachineRulesCollapsedLeftHeadingsMatchMain(t *testing.T) {
+	for _, style := range []string{"", "rules"} {
+		s := model.New("/tmp/machine-sidebar", 160, 40)
+		s.SidebarVisible, s.SidebarSize, s.RightSidebarSize = true, 26, 26
+		s.WorkspaceDensity = "oneline"
+		s.Workspaces[0].Section = model.SectionNone
+		in := Input{State: s}
+		in.SidebarConfig.UI.MachineSidebarStyle = style
+		m := MachineSidebar{Active: "local", Groups: []MachineGroup{
+			{ID: "local", Label: "Local", Status: "online", Input: &in},
+			{ID: "a", Label: "A", Status: "online", Input: &in},
+			{ID: "b", Label: "B", Status: "online", Input: &in},
+		}, Collapsed: map[string]bool{"a": true}, RightCollapsed: map[string]bool{"a": true}}
+		f := ComposeMachines(in, &m).Frame
+		for y, want := range map[int]string{5: "─", 6: "▸", 7: "─", 8: "─", 9: "▾", 10: "─"} {
+			if got := f.Cell(0, y).Content; got != want {
+				t.Errorf("style=%q row=%d: got %q, want %q", style, y, got, want)
+			}
+		}
+	}
+}
+
+func TestMachineRulesRightHeadingKeepsStatusText(t *testing.T) {
+	for _, tc := range []struct {
+		width  int
+		remote string
+	}{
+		{18, "mini-test: r…"}, {26, "mini-test: reconnect…"}, {40, "mini-test: reconnecting"},
+	} {
+		for _, style := range []string{"", "rules", "bands"} {
+			in := continuousInput(t, true, false)
+			continuousWidth(in, tc.width)
+			in.SidebarConfig.UI.MachineSidebarStyle = style
+			m := MachineSidebar{Active: "local", Groups: []MachineGroup{
+				{ID: "local", Label: "Local", Status: "online", Input: &in},
+				{ID: "remote", Label: "mini-test", Status: "reconnecting"},
+			}}
+			f := ComposeMachines(in, &m).Frame
+			seen := 0
+			for _, hit := range m.Hits {
+				if !hit.Right || !hit.Fold {
+					continue
+				}
+				seen++
+				r := hit.Rect
+				row := strings.TrimSpace(machineSidebarBalanceLine(f, r.X, r.Y, r.W))
+				if style == "bands" {
+					if strings.Contains(row, ":") {
+						t.Errorf("bands gained status text: %q", row)
+					}
+				} else if hit.Machine == "local" {
+					if row != "▾ Local: online" {
+						t.Errorf("width %d: %q", tc.width, row)
+					}
+				} else if want := "▾ ● " + tc.remote; row != want {
+					t.Errorf("width %d: got %q, want %q", tc.width, row, want)
+				}
+			}
+			if seen != 2 {
+				t.Fatalf("width %d style=%q: %d headings", tc.width, style, seen)
+			}
+		}
 	}
 }

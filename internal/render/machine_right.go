@@ -152,7 +152,7 @@ func (m *MachineSidebar) drawRight(f *Frame, active Input) {
 		}
 		in := *group.Input
 		if entry.row.Kind == RowJob {
-			compact := area.W+1 <= model.SidebarNormalDefault && (!bands || aligned)
+			compact := area.W+1 <= model.SidebarNormalDefault
 			drawJobRow(f, in, entry.row.Line, x, y, width, compact)
 		} else {
 			drawSidebarRowContent(f, in.State, in, entry.row, x, y, width, aligned, sidebarSpaceNumber{})

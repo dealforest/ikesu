@@ -111,8 +111,8 @@ type machineClient struct {
 	koiInput           render.Input
 	koiScene           render.KoiScene
 
-	sidebarStylePreview  string
-	sidebarStylePrompted bool
+	sidebarStylePreview        string
+	sidebarStyleStartupChecked bool
 
 	workspaceKeyReleases map[rune]bool
 

@@ -6,6 +6,7 @@ import (
 
 	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/endpoint"
+	"github.com/kazuph/ikesu/internal/model"
 	"github.com/kazuph/ikesu/internal/render"
 	"github.com/kazuph/ikesu/internal/tui"
 )
@@ -27,9 +28,9 @@ func (m *machineClient) machineFormRequest(action string) error {
 	case endpoint.PruneWorkspaces:
 		m.openPruneWorkspaces()
 	case tui.SidebarStyleAction:
-		if e := m.endpoints[m.active]; e != nil && e.snapshot != nil {
-			m.sidebarStylePrompted = true
-			m.forms.OpenSidebarStyle(m.savedMachineSidebarStyle(), e.snapshot.State)
+		if e := m.endpoints[m.active]; e != nil && e.snapshot != nil && m.forms != nil {
+			m.sidebarStyleStartupChecked = true
+			m.openMachineSidebarStyle(e.snapshot.State)
 		}
 	default:
 		if style, ok := strings.CutPrefix(action, tui.SidebarStylePreview); ok {
@@ -50,19 +51,27 @@ func (m *machineClient) savedMachineSidebarStyle() string {
 	return ""
 }
 
+func (m *machineClient) openMachineSidebarStyle(state *model.AppState) {
+	m.sidebarStylePreview = config.MachineSidebarRules
+	if m.savedMachineSidebarStyle() == config.MachineSidebarBands {
+		m.sidebarStylePreview = config.MachineSidebarBands
+	}
+	native := m.settings != nil && m.settings.config != nil && m.settings.config.UI.NativeMenus
+	m.forms.OpenSidebarStyle(func() string { return m.sidebarStylePreview }, state, native)
+}
+
 func (m *machineClient) applyMachineSidebarStyle(in *render.Input) {
 	saved := m.savedMachineSidebarStyle()
+	// StartOnboarding owns the first dialog when present.
+	ready := in.Dialog == nil && in.Menu == nil && in.Help == nil && in.Settings == nil
+	if m.forms != nil && !m.sidebarStyleStartupChecked && (saved != "" || ready) {
+		m.sidebarStyleStartupChecked = true
+		if saved == "" && !in.State.Mobile() && len(m.order) > 1 {
+			m.openMachineSidebarStyle(in.State)
+		}
+	}
 	in.SidebarConfig.UI.MachineSidebarStyle = saved
 	if m.sidebarStylePreview != "" {
 		in.SidebarConfig.UI.MachineSidebarStyle = m.sidebarStylePreview
 	}
-	if m.forms == nil || m.sidebarStylePrompted || saved != "" || in.State.Mobile() || len(m.order) <= 1 {
-		return
-	}
-	// StartOnboarding owns the first dialog when present.
-	if in.Dialog != nil || in.Menu != nil || in.Help != nil || in.Settings != nil {
-		return
-	}
-	m.sidebarStylePrompted = true
-	m.forms.OpenSidebarStyle(saved, in.State)
 }

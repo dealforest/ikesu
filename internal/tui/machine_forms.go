@@ -114,8 +114,14 @@ func (f *MachineForms) SetMachineRequester(request func(string) error) {
 
 func (f *MachineForms) Overlay(in *render.Input) {
 	if f.sidebarStyle != nil {
-		d := f.sidebarStyle.dialog()
-		in.Dialog, in.Menu, in.Help, in.Settings = &d, nil, nil, nil
+		in.Dialog, in.Menu, in.Help, in.Settings = nil, nil, nil, nil
+		if f.sidebarStyle.native {
+			menu := f.sidebarStyle.menu(in.State)
+			in.Menu = &menu
+		} else {
+			d := f.sidebarStyle.dialog()
+			in.Dialog = &d
+		}
 		return
 	}
 	if f.app.dialog != nil {

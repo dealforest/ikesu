@@ -1,11 +1,15 @@
 package client
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 
 	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/input"
 	"github.com/kazuph/ikesu/internal/render"
@@ -85,12 +89,15 @@ func TestMachineSidebarPickerAndReloadFromMenu(t *testing.T) {
 	in := *m.endpoints["local"].snapshot
 	in.Dialog = &render.Dialog{Title: "ikesu", ContinueOnly: true}
 	m.applyMachineSidebarStyle(&in)
-	if m.sidebarStylePrompted {
+	if m.sidebarStyleStartupChecked {
 		t.Fatal("picker preempted onboarding")
 	}
 	painted()
 	if m.koiInput.Dialog == nil || m.koiInput.Dialog.Title != "Sidebar style" || style() != "rules" {
 		t.Fatal("unset style did not open on first multi-machine paint")
+	}
+	if d := m.koiInput.Dialog; d.Confirm != "apply" || d.Cancel != "cancel" {
+		t.Fatalf("mixed-language actions: %q / %q", d.Confirm, d.Cancel)
 	}
 	rightTop("─")
 	key(uv.KeyDown)
@@ -168,5 +175,178 @@ func TestMachineSidebarRightSeparatorsSwallowClicks(t *testing.T) {
 		if !found {
 			t.Fatalf("missing %s right separator", style)
 		}
+	}
+}
+
+func loadMachineSidebarFixture(t *testing.T, style string, native bool) (*rightMachineHarness, string) {
+	t.Helper()
+	var path string
+	h := newRightMachineHarnessConfigured(t, func(p string) string {
+		path = p
+		return ""
+	})
+	teststate.Setenv(t, config.EnvVar, path)
+	reloadMachineSidebarFixture(t, h, path, style, native)
+	h.m.initMachineForms()
+	t.Cleanup(h.m.forms.Close)
+	h.modes(0, 0, 160, 35)
+	return h, path
+}
+
+func reloadMachineSidebarFixture(t *testing.T, h *rightMachineHarness, path, style string, native bool) {
+	t.Helper()
+	text := fmt.Sprintf("onboarding=false\n[ui]\nnative_menus=%t\n", native)
+	if style != "" {
+		text += fmt.Sprintf("machine_sidebar_style=%q\n", style)
+	}
+	if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h.api("local", api.MethodServerReloadConfig, api.EmptyParams{})
+	h.until("external config reload", func() bool {
+		return h.m.savedMachineSidebarStyle() == style && h.m.settings.config.UI.NativeMenus == native
+	})
+}
+
+func TestMachineSidebarPickerKeepsPreviewAcrossExternalReload(t *testing.T) {
+	for _, tc := range []struct{ name, key, want string }{
+		{"enter", "\r", "rules"},
+		{"escape", "\x1b", "bands"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, path := loadMachineSidebarFixture(t, "rules", false)
+			m := h.m
+			if err := m.machineFormRequest(tui.SidebarStyleAction); err != nil {
+				t.Fatal(err)
+			}
+			if err := m.paint(); err != nil {
+				t.Fatal(err)
+			}
+			reloadMachineSidebarFixture(t, h, path, "bands", false)
+			in := m.koiInput
+			if in.Dialog == nil || !strings.HasPrefix(in.Dialog.Lines[0], "› rules") || strings.HasPrefix(in.Dialog.Lines[1], "›") {
+				t.Fatalf("selection lost after external reload: %+v", in.Dialog)
+			}
+			frame := render.ComposeMachines(in, &m.sidebar).Frame
+			right := in.State.RightSidebarArea()
+			if got := frame.Cell(right.X+1, right.Y+1).Content; got != "─" {
+				t.Fatalf("marker still selects rules but sidebar starts with %q", got)
+			}
+			if err := m.input(mouseEventKey(t, tc.key)); err != nil {
+				t.Fatal(err)
+			}
+			h.until("picker closed", func() bool { return m.koiInput.Dialog == nil && m.savedMachineSidebarStyle() == tc.want })
+			c, err := config.Load()
+			if err != nil || c.UI.MachineSidebarStyle != tc.want || m.koiInput.SidebarConfig.MachineSidebarStyle() != tc.want {
+				t.Fatalf("file=%q view=%q want %q, err=%v", c.UI.MachineSidebarStyle, m.koiInput.SidebarConfig.MachineSidebarStyle(), tc.want, err)
+			}
+		})
+	}
+}
+
+func TestMachineSidebarReloadUnsetPromptsOnlyOnNextStartup(t *testing.T) {
+	h, path := loadMachineSidebarFixture(t, "bands", false)
+	m := h.m
+	if !m.sidebarStyleStartupChecked || m.koiInput.Dialog != nil {
+		t.Fatal("explicit style did not complete the startup decision")
+	}
+	reloadMachineSidebarFixture(t, h, path, "", false)
+	if m.koiInput.Dialog != nil || m.koiInput.SidebarConfig.MachineSidebarStyle() != "rules" {
+		t.Fatal("reload of unset style did not return to rules without a dialog")
+	}
+	restarted := &machineClient{ctx: m.ctx, session: m.session, order: m.order, settings: m.settings}
+	restarted.initMachineForms()
+	t.Cleanup(restarted.forms.Close)
+	in := *m.endpoints["local"].snapshot
+	restarted.applyMachineSidebarStyle(&in)
+	restarted.forms.Overlay(&in)
+	if in.Dialog == nil || !strings.HasPrefix(in.Dialog.Lines[0], "› rules") {
+		t.Fatalf("next client did not prompt for unset style: %+v", in.Dialog)
+	}
+}
+
+func TestMachineSidebarNativeMenuTapPreviewsThenApplies(t *testing.T) {
+	h, _ := loadMachineSidebarFixture(t, "rules", true)
+	m := h.m
+	readMenu := func(offset int64) map[string]any {
+		t.Helper()
+		data, err := os.ReadFile(m.out.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		matches := clientNativeOSC.FindAllSubmatch(data[offset:], -1)
+		for i := len(matches) - 1; i >= 0; i-- {
+			raw, err := base64.StdEncoding.DecodeString(string(matches[i][1]))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var menu map[string]any
+			if err = json.Unmarshal(raw, &menu); err != nil {
+				t.Fatal(err)
+			}
+			if menu["kind"] == "menu" && menu["title"] == "Sidebar style" {
+				return menu
+			}
+		}
+		t.Fatal("sidebar picker did not announce a native list")
+		return nil
+	}
+	offset := func() int64 {
+		t.Helper()
+		n, err := m.out.Seek(0, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	key := func(raw string) {
+		t.Helper()
+		if err := m.input(mouseEventKey(t, raw)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	begin := offset()
+	if err := m.machineFormRequest(tui.SidebarStyleAction); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.paint(); err != nil {
+		t.Fatal(err)
+	}
+	menu := readMenu(begin)
+	items := menu["items"].([]any)
+	if menu["sel"] != float64(0) || len(items) != 3 {
+		t.Fatalf("native list: %+v", menu)
+	}
+	for i, label := range []string{"rules", "bands", "apply"} {
+		if item := items[i].(map[string]any); item["label"] != label || item["disabled"] != false {
+			t.Fatalf("item %d: %+v", i, item)
+		}
+	}
+	// The Android list dispatches one arrow at a time, then Enter on the tapped row.
+	begin = offset()
+	key("\x1b[B")
+	if menu = readMenu(begin); menu["sel"] != float64(1) {
+		t.Fatalf("arrow did not reach bands: %+v", menu)
+	}
+	begin = offset()
+	key("\r")
+	menu = readMenu(begin)
+	if menu["sel"] != float64(2) || menu["items"].([]any)[1].(map[string]any)["status"] != "Previewing" {
+		t.Fatalf("bands tap did not return a preview and apply choice: %+v", menu)
+	}
+	c, err := config.Load()
+	if err != nil || c.UI.MachineSidebarStyle != "rules" || m.koiInput.SidebarConfig.MachineSidebarStyle() != "bands" {
+		t.Fatalf("preview persisted early or did not render: file=%q err=%v view=%q", c.UI.MachineSidebarStyle, err, m.koiInput.SidebarConfig.MachineSidebarStyle())
+	}
+	frame := render.ComposeMachines(m.koiInput, &m.sidebar).Frame
+	right := m.koiInput.State.RightSidebarArea()
+	if got := frame.Cell(right.X+1, right.Y+1).Content; got != " " {
+		t.Fatalf("bands preview did not replace rule: %q", got)
+	}
+	key("\r")
+	h.until("native apply saved", func() bool { return m.koiInput.Menu == nil && m.savedMachineSidebarStyle() == "bands" })
+	c, err = config.Load()
+	if err != nil || c.UI.MachineSidebarStyle != "bands" {
+		t.Fatalf("native apply did not write bands: %q %v", c.UI.MachineSidebarStyle, err)
 	}
 }

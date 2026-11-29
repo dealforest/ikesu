@@ -113,7 +113,12 @@ func drawMachineHeader(f *Frame, in Input, hit MachineHit, labelEnd int, group M
 	if bands && !aligned && (labelEnd-x >= 4 || !remote && labelEnd-x >= 2) {
 		x++
 	}
-	x = f.Text(x, rect.Y, foldGlyph(collapsed), style, labelEnd)
+	foldStyle := style
+	if hit.Right && !bands {
+		foldStyle.Fg = p.Accent
+		style.Fg = machineHeadingForeground{p.Dim}
+	}
+	x = f.Text(x, rect.Y, foldGlyph(collapsed), foldStyle, labelEnd)
 	statusText := group.Status
 	if remote {
 		glyph := "!"
@@ -162,7 +167,12 @@ func drawMachineHeader(f *Frame, in Input, hit MachineHit, labelEnd int, group M
 	if aligned {
 		labelX = rect.X + labelColumn
 	}
-	label := truncate(group.Label, labelEnd-labelX)
+	label := group.Label
+	if hit.Right && !bands {
+		label += ": " + group.Status
+		statusText = ""
+	}
+	label = truncate(label, labelEnd-labelX)
 	contentEnd := x
 	x = f.Text(labelX, rect.Y, label, style, labelEnd)
 	if label != "" {

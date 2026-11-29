@@ -13,22 +13,51 @@ const SidebarStyleAction = "sidebar_style"
 const SidebarStylePreview = "sidebar_style:preview:"
 
 var sidebarStyles = [...]string{config.MachineSidebarRules, config.MachineSidebarBands}
-var sidebarStyleDescriptions = [...]string{"rules   Horizontal lines around headings", "bands   Colored headings and indented groups"}
+var sidebarStyleDescriptions = [...]string{"Horizontal lines around headings", "Colored headings and indented groups"}
+
+const sidebarStyleTitle = "Sidebar style"
+const sidebarStyleConfirm = "apply"
 
 type sidebarStylePicker struct {
-	selected int
-	saving   bool
-	err      string
+	style  func() string
+	native bool
+	cursor int
+	saving bool
+	err    string
 }
 
-func (f *MachineForms) OpenSidebarStyle(style string, state *model.AppState) {
+func (p *sidebarStylePicker) selected() int {
+	if p.style() == config.MachineSidebarBands {
+		return 1
+	}
+	return 0
+}
+
+func (f *MachineForms) OpenSidebarStyle(style func() string, state *model.AppState, native bool) {
 	f.app.st = state
 	f.app.menu = nil
 	f.CloseDialog()
-	f.sidebarStyle = &sidebarStylePicker{}
-	if style == config.MachineSidebarBands {
-		f.sidebarStyle.selected = 1
+	p := &sidebarStylePicker{style: style, native: native}
+	p.cursor = p.selected()
+	f.sidebarStyle = p
+}
+
+func (p *sidebarStylePicker) menu(state *model.AppState) render.Menu {
+	items := make([]render.MenuItem, 0, len(sidebarStyles)+1)
+	for i, style := range sidebarStyles {
+		item := render.MenuItem{Label: style, Detail: sidebarStyleDescriptions[i], Disabled: p.saving}
+		if i == p.selected() {
+			item.Status = "Previewing"
+		}
+		items = append(items, item)
 	}
+	confirm := render.MenuItem{Label: sidebarStyleConfirm, Detail: p.err, Disabled: p.saving}
+	if p.saving {
+		confirm.Status = "Saving…"
+	}
+	items = append(items, confirm)
+	area := state.PanesArea()
+	return render.Menu{Title: sidebarStyleTitle, Items: items, Sel: p.cursor, X: area.X, Y: area.Y, Hover: -1}
 }
 
 func (f *MachineForms) SetConfigEditor(editor func(config.Edit, func(config.Config, error))) {
@@ -36,15 +65,15 @@ func (f *MachineForms) SetConfigEditor(editor func(config.Edit, func(config.Conf
 }
 
 func (p *sidebarStylePicker) dialog() render.Dialog {
-	lines := append([]string(nil), sidebarStyleDescriptions[:]...)
+	lines := make([]string, len(sidebarStyles))
 	for i := range lines {
 		mark := "  "
-		if i == p.selected {
+		if i == p.selected() {
 			mark = "› "
 		}
-		lines[i] = mark + lines[i]
+		lines[i] = mark + sidebarStyles[i] + "   " + sidebarStyleDescriptions[i]
 	}
-	d := render.Dialog{Title: "Sidebar style", Detail: "Preview the machine sidebars", Lines: lines, Confirm: "決定", Cancel: "cancel", DimPanesOnly: true}
+	d := render.Dialog{Title: sidebarStyleTitle, Detail: "Preview the machine sidebars", Lines: lines, Confirm: sidebarStyleConfirm, Cancel: "cancel", DimPanesOnly: true}
 	if p.err != "" {
 		d.Detail = p.err
 	}
@@ -60,20 +89,38 @@ func (f *MachineForms) sidebarStyleInput(event input.Event) {
 		return
 	}
 	selectRow := func(i int) {
-		p.selected = i
 		f.requestSidebarPreview(sidebarStyles[i])
 	}
 	switch event.Kind {
 	case input.KindKey:
 		switch event.Key.Code {
 		case uv.KeyUp, uv.KeyDown:
-			selectRow(1 - p.selected)
+			if !p.native {
+				selectRow(1 - p.selected())
+				return
+			}
+			direction := 1
+			if event.Key.Code == uv.KeyUp {
+				direction = -1
+			}
+			count := len(sidebarStyles) + 1
+			p.cursor = (p.cursor + direction + count) % count
 		case uv.KeyEnter:
-			f.saveSidebarStyle()
+			if p.native && p.cursor < len(sidebarStyles) {
+				selectRow(p.cursor)
+				// The native menu closes on a tap. Move its cursor to Apply so
+				// even reselecting the same style reopens the menu for confirmation.
+				p.cursor = len(sidebarStyles)
+			} else {
+				f.saveSidebarStyle()
+			}
 		case uv.KeyEscape:
 			f.closeSidebarStyle()
 		}
 	case input.KindMouseClick, input.KindMouseMotion:
+		if p.native {
+			return
+		}
 		mouse := event.Mouse
 		d := p.dialog()
 		outer, cancel, confirm := render.DialogRects(&d, f.app.st.PanesArea())
@@ -107,7 +154,7 @@ func (f *MachineForms) saveSidebarStyle() {
 	p := f.sidebarStyle
 	p.saving = true
 	p.err = ""
-	f.app.editConfiguration(config.Edit{Kind: "sidebar", Key: "machine_sidebar_style", Value: sidebarStyles[p.selected]}, func(_ config.Config, err error) {
+	f.app.editConfiguration(config.Edit{Kind: "sidebar", Key: "machine_sidebar_style", Value: p.style()}, func(_ config.Config, err error) {
 		if err != nil {
 			p.saving = false
 			p.err = err.Error()
