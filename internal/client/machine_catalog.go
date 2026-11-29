@@ -72,7 +72,7 @@ func (m *machineClient) syncMachineCatalog() error {
 			m.endpoints[profile.ID] = e
 		}
 		wasEnabled := e.profile.Enabled
-		if profile.Enabled && (!wasEnabled || profile.ConnectRevision != e.profile.ConnectRevision) {
+		if profile.Enabled && (!wasEnabled || profile.ConnectRevision > e.profile.ConnectRevision) {
 			e.autoDisconnected = false
 		}
 		e.profile = profile
