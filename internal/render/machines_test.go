@@ -125,11 +125,11 @@ func TestMachineSidebarScrollRetainsHeadingsAndFullCardWidth(t *testing.T) {
 		remote.State.Apply(model.CmdNewWorkspace{Cwd: t.TempDir(), NoFocus: true})
 	}
 	m := MachineSidebar{Active: "local", Groups: []MachineGroup{{ID: "local", Input: &local}, {ID: "remote", Label: "Mini test", Input: &remote}, {ID: "second", Label: "Second mini", Input: &second}}}
-	for _, scenario := range []struct{ offset, remoteHeader, firstCard, secondHeader int }{{0, 10, 0, -1}, {3, 8, 1, -1}, {11, 8, 5, 17}, {15, 8, -1, 14}} {
+	for _, scenario := range []struct{ offset, remoteHeader, firstCard, secondHeader int }{{0, 9, 0, -1}, {3, 7, 1, -1}, {11, 7, 5, 15}, {15, 7, 5, 15}} {
 		m.Scroll = scenario.offset
 		out := ComposeMachines(local, &m)
-		if m.MaxScroll != 14 || m.Scroll != min(scenario.offset, m.MaxScroll) {
-			t.Fatalf("scroll=%d max=%d at offset %d, want clamped to 14", m.Scroll, m.MaxScroll, scenario.offset)
+		if m.MaxScroll != 11 || m.Scroll != min(scenario.offset, m.MaxScroll) {
+			t.Fatalf("scroll=%d max=%d at offset %d, want clamped to 11", m.Scroll, m.MaxScroll, scenario.offset)
 		}
 		if out.Frame.Cell(0, 2).Content != "▾" || out.Frame.Cell(2, 4).Content != "▾" {
 			t.Fatal("Local section heading scrolled out")
@@ -216,6 +216,9 @@ func TestPendingMachineSectionHighlightsOnlyItsTargetWithoutSelectingRemote(t *t
 	remoteState.Apply(model.CmdNewWorkspace{Cwd: t.TempDir(), NoFocus: true, Section: model.SectionWork})
 	local, remote := Input{ServerUI: true, State: localState}, Input{ServerUI: true, State: remoteState}
 	machines := MachineSidebar{Groups: []MachineGroup{{ID: "local", Input: &local}, {ID: "remote", Input: &remote}}, Active: "local", DropMachine: "remote", DropSection: model.SectionWork}
+	plainMachines := machines
+	plainMachines.DropMachine, plainMachines.DropSection = "", ""
+	plain := ComposeMachines(local, &plainMachines).Frame
 	out := ComposeMachines(local, &machines)
 	found, insertionFound := false, false
 	for _, hit := range machines.Hits {
@@ -252,8 +255,12 @@ func TestPendingMachineSectionHighlightsOnlyItsTargetWithoutSelectingRemote(t *t
 				t.Fatal("pending section move erased the guide")
 			}
 			for x := hit.Rect.X; x < hit.Rect.X+hit.Rect.W; x++ {
-				if cell := out.Frame.Cell(x, y); cell.Content != "─" || cell.Style.Fg != out.Frame.Palette.Accent {
-					t.Fatalf("pending section move has no insertion line in the spacer at %d,%d: %+v", x, y, cell)
+				cell := out.Frame.Cell(x, y)
+				if base := plain.Cell(x, y); cell.Content != base.Content || cell.Width != base.Width {
+					t.Fatalf("insertion line obscured the group heading at %d,%d: %+v", x, y, cell)
+				}
+				if cell.Width != 0 && (cell.Style.Underline != uv.UnderlineSingle || cell.Style.UnderlineColor != out.Frame.Palette.Accent) {
+					t.Fatalf("pending section move has no insertion underline at %d,%d: %+v", x, y, cell)
 				}
 			}
 		}

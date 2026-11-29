@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/machine"
@@ -200,7 +201,7 @@ printf '%s\n' '{"id":"sidebar-move","result":{}}'
 	for _, spacer := range []struct {
 		below   render.MachineHit
 		offsets []int
-	}{{source, []int{1, 3, 4}}, {machineBand, []int{1, 2}}, {rightHeader, []int{1, 2}}} {
+	}{{source, []int{2}}, {machineBand, []int{1, 2}}, {rightHeader, []int{1, 2}}} {
 		for _, offset := range spacer.offsets {
 			gap := spacer.below
 			gap.Rect.Y -= offset
@@ -231,8 +232,10 @@ printf '%s\n' '{"id":"sidebar-move","result":{}}'
 		t.Fatalf("drag did not target the first card in favorites: %+v", m.drag)
 	}
 	screen := emulatedScreen(t, m, out.Name())
-	if x, y := firstFavorite.Rect.X, firstFavorite.Rect.Y-1; screen.CellAt(x, y).Content != "─" || screen.CellAt(x-1, y).Content != "│" {
-		t.Fatal("insertion line did not use the guided spacer above the first card")
+	x, y := firstFavorite.Rect.X, firstFavorite.Rect.Y-1
+	fold := screen.CellAt(x+1, y)
+	if fold.Content != "▾" || fold.Style.Underline != uv.UnderlineSingle || screen.CellAt(x-1, y).Content != "│" {
+		t.Fatal("insertion line did not underline the group heading above the first card")
 	}
 	mouse(workspaceHit(2), 32, "M")
 	if m.drag == nil || !m.drag.started || m.drag.drop != 3 {

@@ -93,7 +93,7 @@ func TestMachineSidebarWheelIgnoresHorizontalAndClamps(t *testing.T) {
 	}
 }
 
-func TestMachineSidebarWorkspaceKeysCrossSectionSpacer(t *testing.T) {
+func TestMachineSidebarWorkspaceKeysCrossSectionBoundary(t *testing.T) {
 	t.Parallel()
 	m := cycleFixture(t)
 	out, err := os.CreateTemp(t.TempDir(), "viewer")
@@ -122,8 +122,8 @@ func TestMachineSidebarWorkspaceKeysCrossSectionSpacer(t *testing.T) {
 			cardY = hit.Rect.Y
 		}
 	}
-	if headingY < 0 || cardY != headingY+2 {
-		t.Fatalf("work heading at %d and card at %d should have a spacer", headingY, cardY)
+	if headingY < 0 || cardY != headingY+1 {
+		t.Fatalf("card at %d should immediately follow the work heading at %d", cardY, headingY)
 	}
 	for _, step := range []struct {
 		key   rune

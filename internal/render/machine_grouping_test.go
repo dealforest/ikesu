@@ -43,7 +43,6 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 		left := map[string]int{}
 		var rightHeadings strings.Builder
 		lastContent := area.Y - 1
-		var previous MachineHit
 		kinds := map[SidebarRowKind]bool{}
 		foldedHeadings := 0
 		for _, hit := range m.Hits {
@@ -94,9 +93,6 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 				wantY := lastContent + 1
 				if hit.Row.Kind == RowSection {
 					wantY++
-					if !previous.Header {
-						wantY++
-					}
 					glyph := f.Cell(x+indent, y)
 					collapsed := hit.Machine == "online" && hit.Row.Section == model.SectionFavorite
 					if collapsed {
@@ -115,8 +111,6 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 					} else if width >= 24 {
 						t.Fatalf("width=%d group button missing despite available room: %+v", width, hit)
 					}
-				} else if hit.Row.Kind == RowWorkspace && previous.Row.Kind == RowSection {
-					wantY++
 				}
 				if y != wantY {
 					t.Fatalf("width=%d unexpected row spacing: %+v, want y=%d", width, hit, wantY)
@@ -135,7 +129,6 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 				}
 			}
 			lastContent = y
-			previous = hit
 		}
 		if len(left) != len(m.Groups) || foldedHeadings != 1 || !kinds[RowSection] || kinds[RowRule] || !kinds[RowWorkspace] || !kinds[RowGit] || kinds[RowCardBlank] {
 			t.Fatalf("width=%d missing headings or card rows: %v %v", width, left, kinds)

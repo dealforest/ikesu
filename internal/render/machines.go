@@ -215,14 +215,7 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 					continue
 				case RowSection:
 					cardGaps = 0
-					// The first section shares the spacer below the machine band.
-					gap := 1
-					if !rows[len(rows)-1].header {
-						gap = 2
-					}
-					for range gap {
-						rows = append(rows, machineRow{group: gi, gap: true, indented: indent > 0})
-					}
+					rows = append(rows, machineRow{group: gi, gap: true, indented: indent > 0})
 				case RowCardBlank:
 					// Preview updates must not move the following cards or their hit targets.
 					continue
@@ -233,9 +226,6 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 					}
 					continue
 				case RowWorkspace:
-					if rows[len(rows)-1].row.Kind == RowSection {
-						rows = append(rows, machineRow{group: gi, gap: true, indented: indent > 0})
-					}
 					for range cardGaps {
 						rows = append(rows, machineRow{group: gi, row: SidebarRow{Kind: RowBlank}, indented: indent > 0})
 					}
