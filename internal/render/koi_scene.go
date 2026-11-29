@@ -9,6 +9,8 @@ import (
 	"github.com/kazuph/ikesu/internal/model"
 )
 
+const koiMiniWidth = 6
+
 // KoiAgent IDs include the endpoint so identical pane IDs never alias.
 type KoiAgent struct {
 	ID, State string
@@ -132,10 +134,14 @@ func KoiSceneFor(f *Frame, in Input, machines *MachineSidebar) KoiScene {
 	left := s.SidebarArea()
 	if left.W > 1 && !in.Dragging && in.Copied == "" {
 		addBand := func(src Input, key string, lane layout.Rect, section model.Section, header bool) {
-			if lane.W < 8 {
+			capacity := lane.W / 8
+			if header && lane.W >= koiMiniWidth {
+				capacity = max(1, capacity)
+			}
+			if capacity == 0 {
 				return
 			}
-			band := koiBand{ID: key, Lane: lane, Capacity: lane.W / 8, onMachineHeader: header}
+			band := koiBand{ID: key, Lane: lane, Capacity: capacity, onMachineHeader: header}
 			for wi, ws := range src.State.Workspaces {
 				if !header && ws.SidebarSection() != section {
 					continue
@@ -215,7 +221,7 @@ func KoiSceneFor(f *Frame, in Input, machines *MachineSidebar) KoiScene {
 func populateKoiMini(scene *KoiScene, in Input) {
 	scene.Mini = nil
 	for _, band := range scene.Bands {
-		fish := koiResidentsFor(band.Agents, band.Capacity, band.Lane, in, band.ID, 6, 1)
+		fish := koiResidentsFor(band.Agents, band.Capacity, band.Lane, in, band.ID, koiMiniWidth, 1)
 		for i := range fish {
 			fish[i].onMachineHeader = band.onMachineHeader
 		}

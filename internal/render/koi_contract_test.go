@@ -507,6 +507,8 @@ func TestKoiMachineHeaderLaneReservesTextAndButtons(t *testing.T) {
 		{26, "mini-1", "online", 11, 19}, // Exactly eight columns.
 		{26, "mini-12", "online", 12, 19},
 		{26, "m4-local", "online", 13, 19},
+		{26, "m4-local1", "online", 14, 19},
+		{26, "m4-remote", "disconnected", 14, 15},
 		{44, "mini", "disconnected", 9, 33},
 		{44, "作業機", "paused", 18, 30},
 	} {
@@ -529,7 +531,7 @@ func TestKoiMachineHeaderLaneReservesTextAndButtons(t *testing.T) {
 				found = found || fish.Lane == want
 			}
 		}
-		if found != (tc.end-tc.start >= 8) {
+		if found != (tc.end-tc.start >= 6) {
 			t.Fatalf("%s %s unexpected koi visibility %t", tc.label, tc.status, found)
 		}
 		for _, suppressed := range []Input{
@@ -543,6 +545,67 @@ func TestKoiMachineHeaderLaneReservesTextAndButtons(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestKoiMachineHeadersAtWidth26(t *testing.T) {
+	t.Parallel()
+	in := koiFixture(t, 2)
+	in.Panes[1].Status.Key, in.Panes[2].Status.Key = "working", "working"
+	in.Koi, in.KoiTime = false, 3
+	m := &MachineSidebar{
+		Active: "local",
+		Groups: []MachineGroup{
+			{ID: "local", Label: "Local", Input: &in},
+			{ID: "online", Label: "m4-local", Status: "online", Input: &in},
+			{ID: "offline", Label: "m4-remote", Status: "disconnected"},
+		},
+		Collapsed: map[string]bool{"online": true},
+	}
+	plain := ComposeMachines(in, m).Frame
+	in.Koi = true
+	painted := ComposeMachines(in, m).Frame
+	in.KoiKitty, in.KoiCellW, in.KoiCellH = true, 8, 16
+	kitty := ComposeMachines(in, m).Frame
+	tick := AnimateKoi(kitty.KoiScene, in)
+	checked := 0
+	for _, hit := range m.Hits {
+		if hit.Right || !hit.Header {
+			continue
+		}
+		checked++
+		lane, y := hit.koiLane, hit.Rect.Y
+		wantFish := 1
+		if hit.Machine == "offline" {
+			wantFish = 0
+		}
+		changed := false
+		for x := hit.Rect.X; x < hit.Rect.X+hit.Rect.W; x++ {
+			if *plain.Cell(x, y) != *painted.Cell(x, y) {
+				if x < lane.X || x >= lane.X+lane.W || plain.Cell(x, y).Content != " " {
+					t.Fatalf("%s koi changed a protected cell at %d,%d", hit.Machine, x, y)
+				}
+				changed = true
+			}
+		}
+		if changed != (wantFish > 0) {
+			t.Errorf("%s cell koi visible = %t, want %t", hit.Machine, changed, wantFish > 0)
+		}
+		for _, frame := range []*Frame{kitty, tick} {
+			fish := 0
+			for _, g := range frame.Graphics {
+				if g.Pane == koiMiniPane && g.Placement.Y == y {
+					fish++
+				}
+			}
+			if fish != wantFish {
+				t.Errorf("%s Kitty koi count = %d, want %d", hit.Machine, fish, wantFish)
+			}
+		}
+		t.Log(machineSidebarBalanceLine(painted, hit.Rect.X, y, hit.Rect.W))
+	}
+	if checked != 3 {
+		t.Fatalf("checked %d left bands, want 3", checked)
 	}
 }
 

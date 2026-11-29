@@ -15,7 +15,7 @@ func koiResidents(agents []KoiAgent, capacity int, pond layout.Rect, in Input) [
 
 func koiResidentsFor(agents []KoiAgent, capacity int, pond layout.Rect, in Input, group string, w, h int) []KoiFish {
 	pose := koiMotionPose
-	if w == 6 && h == 1 {
+	if w == koiMiniWidth && h == 1 {
 		pose = koiBandPose
 	}
 	if in.KoiMotion == nil {
