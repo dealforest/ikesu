@@ -34,7 +34,7 @@ func TestKoiGIFContainsEveryFish(t *testing.T) {
 	for tick, frame := range animation.Image {
 		in.KoiTime = float64(tick) / 20
 		for i, fish := range koiBrandScene(in).Fish {
-			at := koiPixelPosition(fish, 8, 16)
+			at := koiPixelPosition(fish, 4, 8).Mul(2)
 			box := image.Rectangle{Min: at, Max: at.Add(image.Pt(80, 80))}
 			if !box.In(frame.Bounds()) {
 				t.Fatalf("frame %d fish %d clipped: %v outside %v", tick, i, box, frame.Bounds())

@@ -85,7 +85,10 @@ func TestSavedMachineSidebarRowTranslationRetainsPixelOffset(t *testing.T) {
 	position := view.Rows[0]
 	for _, pixel := range []bool{false, true} {
 		target.mouse.pixel = pixel
-		event := m.mouse.CellEvent(mouseEvent(t, "\x1b[<0;10;69M"), m.size)
+		event, ok := m.mouse.CellEvent(mouseEvent(t, "\x1b[<0;10;69M"), m.size)
+		if !ok {
+			t.Fatal("CellEvent dropped valid pixel click")
+		}
 		got, err := m.sidebarBytes(render.MachineHit{Machine: "remote", Row: position.Row}, event)
 		if err != nil {
 			t.Fatal(err)
@@ -100,7 +103,10 @@ func TestSavedMachineSidebarRowTranslationRetainsPixelOffset(t *testing.T) {
 	}
 	m.mouse.Written([]byte("\x1b[?1016l"))
 	target.mouse.pixel = true
-	event := m.mouse.CellEvent(mouseEvent(t, "\x1b[<0;2;5M"), m.size)
+	event, ok := m.mouse.CellEvent(mouseEvent(t, "\x1b[<0;2;5M"), m.size)
+	if !ok {
+		t.Fatal("CellEvent dropped cell click")
+	}
 	got, err := m.sidebarBytes(render.MachineHit{Machine: "remote", Row: position.Row}, event)
 	want := fmt.Sprintf("\x1b[<0;13;%dM", position.Y*16+9)
 	if err != nil || string(got) != want {

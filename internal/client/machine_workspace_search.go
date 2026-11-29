@@ -210,7 +210,11 @@ func (m *machineClient) workspaceSearchInput(event input.Event) (handled bool) {
 		}
 		return true
 	case input.KindMouseClick:
-		m.workspaceSearchClick(m.mouse.CellEvent(event, m.size).Mouse)
+		cellEv, ok := m.mouse.CellEvent(event, m.size)
+		if !ok {
+			return true
+		}
+		m.workspaceSearchClick(cellEv.Mouse)
 		return true
 	}
 	return false
@@ -247,7 +251,11 @@ func (m *machineClient) workspaceSearchOpenInput(event input.Event) bool {
 		if active == nil || active.snapshot == nil || workspaceSearchCovered(m.workspaceSearchView(active.snapshot)) {
 			return false
 		}
-		cell := m.mouse.CellEvent(event, m.size).Mouse
+		cellEv, ok := m.mouse.CellEvent(event, m.size)
+		if !ok {
+			return false
+		}
+		cell := cellEv.Mouse
 		for _, r := range []layout.Rect{m.searchButtons.sidebar, m.searchButtons.mobile} {
 			if r.W > 0 && contains(r.X, r.Y, r.W, r.H, cell.X, cell.Y) {
 				m.openWorkspaceSearch()

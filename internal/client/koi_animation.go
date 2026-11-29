@@ -20,6 +20,9 @@ func (m *machineClient) paintKoi(now time.Time) error {
 		return nil
 	}
 	in := m.koiInput
+	if m.mouse.cellW > 0 && m.mouse.cellH > 0 {
+		in.KoiCellW, in.KoiCellH = m.mouse.cellW, m.mouse.cellH
+	}
 	m.koiClock.Apply(&in, &m.sidebar, now, tui.FossilExpiry())
 	frame := render.AnimateKoi(m.koiScene, in)
 	m.koiInput = in

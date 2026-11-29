@@ -14,11 +14,13 @@ func (a *App) BeginHostMouse(xp, yp int) {
 	a.hostPixelSupported = false
 	a.cellW = 0
 	a.cellH = 0
+	a.cellExact = false
 	a.SetCellPixels(xp, yp)
 	a.setScreenPixels(xp, yp)
 	a.syncLayout()
 	if a.sidebarConfig.UI.MouseCapture != nil && !*a.sidebarConfig.UI.MouseCapture {
 		_, _ = io.WriteString(a.out, MouseOffSeq)
+		a.queryCellSize()
 		return
 	}
 	_, _ = io.WriteString(a.out, "\x1b[?1016l")
@@ -28,6 +30,14 @@ func (a *App) BeginHostMouse(xp, yp int) {
 func (a *App) queryHostMouse() {
 	if a.sidebarConfig.UI.MouseCapture == nil || *a.sidebarConfig.UI.MouseCapture {
 		_, _ = io.WriteString(a.out, "\x1b[?1016$p\x1b[16t\x1b[14t")
+		return
+	}
+	a.queryCellSize()
+}
+
+func (a *App) queryCellSize() {
+	if a.out != nil {
+		_, _ = io.WriteString(a.out, "\x1b[16t\x1b[14t")
 	}
 }
 
@@ -42,13 +52,17 @@ func (a *App) hostMouseReport(report uv.Event) {
 		if r.Width > 0 && r.Height > 0 {
 			a.cellW = r.Width
 			a.cellH = r.Height
+			a.cellExact = true
 		}
 	case uv.PixelSizeEvent:
-		a.SetCellPixels(r.Width, r.Height)
+		if !a.cellExact {
+			a.SetCellPixels(r.Width, r.Height)
+		}
 		a.turnScreen(r.Width, r.Height)
 	}
 	if a.cellW != beforeW || a.cellH != beforeH {
 		a.syncLayout()
+		a.dirty = true
 	}
 	if a.hostPixelMouse && !a.hostPixelSupported {
 		_, _ = io.WriteString(a.out, "\x1b[?1016l")

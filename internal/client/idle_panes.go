@@ -354,7 +354,11 @@ func idleAge(age time.Duration) string {
 func (m *machineClient) idleInput(ev input.Event) bool {
 	d := m.idle
 	if ev.Kind == input.KindMouseRelease && ev.Mouse.Button == uv.MouseLeft && !d.deleting {
-		mouse := m.mouse.CellEvent(ev, m.size).Mouse
+		cellEv, ok := m.mouse.CellEvent(ev, m.size)
+		if !ok {
+			return true
+		}
+		mouse := cellEv.Mouse
 		box := d.dialog(m.size.Cols)
 		_, cancel, confirm := render.DialogRects(box, layout.Rect{W: m.size.Cols, H: m.size.Rows})
 		if box.ContinueOnly && contains(confirm.X, confirm.Y, confirm.W, confirm.H, mouse.X, mouse.Y) {

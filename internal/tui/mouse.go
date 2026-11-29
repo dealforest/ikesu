@@ -737,7 +737,7 @@ func (a *App) forwardTo(pid int, ev uv.MouseEvent) bool {
 	}
 	if p.MousePixelMode() && cw > 0 && ch > 0 {
 		m = paneMouseCoord(layout.Rect{}, true, cw, ch, m)
-		if valid && a.mousePixel != nil {
+		if valid && a.mousePixel != nil && a.cellW > 0 && a.cellH > 0 {
 			m.X += (a.mousePixel.X%a.cellW)*cw/a.cellW - cw/2
 			m.Y += (a.mousePixel.Y%a.cellH)*ch/a.cellH - ch/2
 		}

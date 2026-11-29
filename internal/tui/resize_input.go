@@ -18,12 +18,27 @@ func (a *App) resizeDragActive() bool {
 		(a.sep != nil || a.sidebarGesture != nil && a.sidebarGesture.divider)
 }
 
+func isMouseKind(kind input.Kind) bool {
+	switch kind {
+	case input.KindMouseClick, input.KindMouseRelease, input.KindMouseWheel, input.KindMouseMotion:
+		return true
+	}
+	return false
+}
+
+func (a *App) dropUnscaledPixelMouse(kind input.Kind) bool {
+	return a.hostPixelMouse && isMouseKind(kind) && (a.cellW <= 0 || a.cellH <= 0)
+}
+
 func (a *App) resizeMotion(ev input.Event) bool {
 	if ev.Kind != input.KindMouseMotion || !a.resizeDragActive() {
 		return false
 	}
 	x, y := ev.Mouse.X, ev.Mouse.Y
 	if a.hostPixelMouse {
+		if a.cellW <= 0 || a.cellH <= 0 {
+			return false
+		}
 		x /= a.cellW
 		y /= a.cellH
 	}
@@ -35,11 +50,17 @@ func (a *App) resizeMotion(ev input.Event) bool {
 func (a *App) dispatchInputEvents(events []input.Event, deliver func(input.Event)) {
 	for i := 0; i < len(events); i++ {
 		ev := events[i]
+		if a.dropUnscaledPixelMouse(ev.Kind) {
+			continue
+		}
 		if a.resizeMotion(ev) {
 			for i+1 < len(events) && a.resizeMotion(events[i+1]) {
 				if g := a.sidebarGesture; g != nil && g.divider {
 					x, y := ev.Mouse.X, ev.Mouse.Y
 					if a.hostPixelMouse {
+						if a.cellW <= 0 || a.cellH <= 0 {
+							continue
+						}
 						x /= a.cellW
 						y /= a.cellH
 					}

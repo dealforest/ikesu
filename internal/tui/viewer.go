@@ -196,12 +196,15 @@ func (v *Viewer) Resize(a *App, cols, rows, xp, yp int) {
 	v.cols, v.rows = cols, rows
 	v.with(a, func(ui *App) {
 		ui.enc.Reset()
-		ui.SetCellPixels(xp, yp)
+		ui.resizeCellPixels(xp, yp)
 		ui.setScreenPixels(xp, yp)
 		v.takeSizeIfAvailable(a)
 		ui.syncLayout()
 		ui.copyResizeAll(copySizes)
 		ui.dirty = true
+		if !v.hidden {
+			ui.queryCellSize()
+		}
 	})
 	if a.sizeViewer == v {
 		a.st.Cols, a.st.Rows = v.cols, v.rows

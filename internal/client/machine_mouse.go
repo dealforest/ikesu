@@ -13,6 +13,7 @@ type hostMouseState struct {
 	parser       *ansi.Parser
 	pixel        bool
 	cellW, cellH int
+	cellExact    bool
 }
 
 // Track actual mode writes, including CSI sequences split across messages.
@@ -36,6 +37,9 @@ func (m *hostMouseState) Written(data []byte) {
 }
 
 func (m *hostMouseState) Geometry(size tui.Winsize) {
+	if m.cellExact && m.cellW > 0 && m.cellH > 0 {
+		return
+	}
 	if size.Cols > 0 && size.Xpixel/size.Cols > 0 {
 		m.cellW = size.Xpixel / size.Cols
 	}
@@ -44,30 +48,47 @@ func (m *hostMouseState) Geometry(size tui.Winsize) {
 	}
 }
 
+func isClientMouseEvent(kind input.Kind) bool {
+	switch kind {
+	case input.KindMouseClick, input.KindMouseRelease, input.KindMouseWheel, input.KindMouseMotion:
+		return true
+	}
+	return false
+}
+
+func (m *hostMouseState) Resize(size tui.Winsize) {
+	m.cellExact = false
+	m.Geometry(size)
+}
+
 func (m *hostMouseState) Report(report uv.Event, size tui.Winsize) {
 	switch value := report.(type) {
 	case uv.CellSizeEvent:
 		if value.Width > 0 && value.Height > 0 {
 			m.cellW, m.cellH = value.Width, value.Height
+			m.cellExact = true
 		}
 	case uv.PixelSizeEvent:
-		size.Xpixel, size.Ypixel = value.Width, value.Height
-		m.Geometry(size)
+		if !m.cellExact {
+			size.Xpixel, size.Ypixel = value.Width, value.Height
+			m.Geometry(size)
+		}
 	}
 }
 
-func (m *hostMouseState) CellEvent(event input.Event, size tui.Winsize) input.Event {
-	if m.cellW == 0 || m.cellH == 0 {
+func (m *hostMouseState) CellEvent(event input.Event, size tui.Winsize) (input.Event, bool) {
+	if !isClientMouseEvent(event.Kind) || !m.pixel {
+		return event, true
+	}
+	if m.cellW <= 0 || m.cellH <= 0 {
 		m.Geometry(size)
 	}
-	if m.pixel && m.cellW > 0 && m.cellH > 0 {
-		switch event.Kind {
-		case input.KindMouseClick, input.KindMouseRelease, input.KindMouseWheel, input.KindMouseMotion:
-			event.Mouse.X /= m.cellW
-			event.Mouse.Y /= m.cellH
-		}
+	if m.cellW <= 0 || m.cellH <= 0 {
+		return input.Event{}, false
 	}
-	return event
+	event.Mouse.X /= m.cellW
+	event.Mouse.Y /= m.cellH
+	return event, true
 }
 
 func (m *machineClient) setMouseMode(pixel bool) error {

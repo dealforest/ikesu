@@ -125,13 +125,30 @@ func eventBytes(event input.Event) []byte {
 
 func (m *machineClient) input(event input.Event) error {
 	defer benchstage.Span("client.input")()
-	if m.idle != nil && m.idleInput(event) {
+	beforeW, beforeH := m.mouse.cellW, m.mouse.cellH
+	if pixelSize, ok := event.Report.(uv.PixelSizeEvent); ok {
+		if pixelSize.Width > 0 {
+			m.size.Xpixel = pixelSize.Width
+		}
+		if pixelSize.Height > 0 {
+			m.size.Ypixel = pixelSize.Height
+		}
+	}
+	m.mouse.Report(event.Report, m.size)
+	if m.mouse.cellW != beforeW || m.mouse.cellH != beforeH {
+		m.koiInput.KoiCellW, m.koiInput.KoiCellH = m.mouse.cellW, m.mouse.cellH
+	}
+	if isClientMouseEvent(event.Kind) {
+		if _, ok := m.mouse.CellEvent(event, m.size); !ok {
+			return nil
+		}
+	}
+	if m.idle != nil && event.Kind != input.KindTerminalReport && m.idleInput(event) {
 		return m.paint()
 	}
 	if consumed, err := m.graphicsFileReply(event.Raw); consumed || err != nil {
 		return err
 	}
-	m.mouse.Report(event.Report, m.size)
 	if m.outputFence.Accept(event.Raw) {
 		m.traceProbeReply()
 		if m.paintQueued {
@@ -147,7 +164,11 @@ func (m *machineClient) input(event input.Event) error {
 	}
 	switch event.Kind {
 	case input.KindMouseClick, input.KindMouseRelease, input.KindMouseMotion, input.KindMouseWheel:
-		cell := m.mouse.CellEvent(event, m.size).Mouse
+		cellEv, ok := m.mouse.CellEvent(event, m.size)
+		if !ok {
+			return nil
+		}
+		cell := cellEv.Mouse
 		if event.Mouse.X < 0 || event.Mouse.Y < 0 || cell.X >= m.size.Cols || cell.Y >= m.size.Rows {
 			if event.Kind == input.KindMouseRelease && m.drag != nil && !m.drag.divider && m.drag.started && !m.drag.released {
 				m.drag = nil
@@ -166,10 +187,14 @@ func (m *machineClient) input(event input.Event) error {
 		m.focusKnown = true
 		m.reportClientFocus()
 	}
-	if handled, err := m.approvalInputEvent(m.mouse.CellEvent(event, m.size)); handled || err != nil {
+	cellEvent, ok := m.mouse.CellEvent(event, m.size)
+	if !ok {
+		return nil
+	}
+	if handled, err := m.approvalInputEvent(cellEvent); handled || err != nil {
 		return err
 	}
-	if m.runawayInput(m.mouse.CellEvent(event, m.size)) {
+	if m.runawayInput(cellEvent) {
 		return m.paint()
 	}
 	if m.prune != nil {
@@ -219,7 +244,10 @@ func (m *machineClient) input(event input.Event) error {
 		}
 		return m.pasteClipboard()
 	}
-	event = m.mouse.CellEvent(event, m.size)
+	event, ok = m.mouse.CellEvent(event, m.size)
+	if !ok {
+		return nil
+	}
 	if m.active != "local" && (event.Kind == input.KindKey || event.Kind == input.KindKeyRelease) && activeView.snapshot != nil && remoteImagePasteKey(activeView.snapshot.SidebarConfig, event.Key, activeView.snapshot.Prefix) {
 		if event.Kind == input.KindKeyRelease {
 			return nil
