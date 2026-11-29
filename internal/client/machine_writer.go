@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/kazuph/ikesu/internal/endpoint"
 )
@@ -75,6 +76,9 @@ func (c *endpointConnection) writeQueued(ctx context.Context) error {
 				}
 				c.queueMu.Unlock()
 				return err
+			}
+			if message.Type == "oyagoi_check" && message.Workspace == 0 && message.WorkspaceGeneration == "" {
+				c.probeSentAt.Store(time.Now().UnixNano())
 			}
 			c.queueMu.Lock()
 			c.queue[0] = msg{}

@@ -21,7 +21,12 @@ func TestMain(m *testing.M) {
 			}
 			os.Exit(code)
 		}
-		os.Exit(Run(args, Options{}))
+		opts := Options{}
+		if len(args) >= 3 && args[0] == "--session" {
+			opts.Session, opts.Explicit = args[1], true
+			args = args[2:]
+		}
+		os.Exit(Run(args, opts))
 	}
 	os.Exit(teststate.Run(m.Run))
 }

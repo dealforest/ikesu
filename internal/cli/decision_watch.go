@@ -128,15 +128,10 @@ func (r *runner) decisionWatch(args []string) int {
 	workers.Add(1)
 	go func() { defer workers.Done(); r.watchLocal(ctx, lines) }()
 	if all {
-		for _, p := range r.catalog().Load() {
-			if !p.Enabled {
-				continue
-			}
-			workers.Add(1)
-			go func(p machine.Profile) { defer workers.Done(); r.watchRemote(ctx, p, lines) }(p)
-		}
+		workers.Add(1)
+		go func() { defer workers.Done(); r.watchRemoteMachines(ctx, lines) }()
 	}
-	defer workers.Wait()
+	defer func() { cancel(); workers.Wait() }()
 	encoder := json.NewEncoder(r.out())
 	for {
 		select {
@@ -153,6 +148,70 @@ func (r *runner) decisionWatch(args []string) int {
 					return 0
 				}
 			}
+		}
+	}
+}
+
+const decisionCatalogInterval = 2 * time.Second
+
+func (r *runner) watchRemoteMachines(ctx context.Context, lines chan<- decisionWatchLine) {
+	type remoteWorker struct {
+		profile machine.Profile
+		cancel  context.CancelFunc
+		done    chan struct{}
+	}
+	running := map[string]remoteWorker{}
+	defer func() {
+		for _, worker := range running {
+			worker.cancel()
+		}
+		for _, worker := range running {
+			<-worker.done
+		}
+	}()
+	ticker := time.NewTicker(decisionCatalogInterval)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		profiles := r.catalog().Load()
+		saved := make(map[string]machine.Profile, len(profiles))
+		for _, profile := range profiles {
+			saved[profile.ID] = profile
+		}
+		for id, worker := range running {
+			profile, exists := saved[id]
+			if exists && profile.Enabled && profile.Target == worker.profile.Target && profile.Session == worker.profile.Session {
+				continue
+			}
+			worker.cancel()
+			<-worker.done
+			delete(running, id)
+			if !exists || !profile.Enabled {
+				reason := "machine is disconnected"
+				if !exists {
+					reason = "machine was removed"
+				}
+				line := decisionWatchLine{Event: "machine_down", Machine: decisionMachine{ID: id, Label: worker.profile.Label}, Reason: reason}
+				if !sendWatch(ctx, lines, line) {
+					return
+				}
+			}
+		}
+		for _, profile := range profiles {
+			if _, exists := running[profile.ID]; exists || !profile.Enabled {
+				continue
+			}
+			child, cancel := context.WithCancel(ctx)
+			done := make(chan struct{})
+			running[profile.ID] = remoteWorker{profile: profile, cancel: cancel, done: done}
+			go func() {
+				defer close(done)
+				r.watchRemote(child, profile, lines)
+			}()
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
 		}
 	}
 }
