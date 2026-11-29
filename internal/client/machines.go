@@ -463,6 +463,9 @@ func (m *machineClient) nextDeadline() time.Time {
 		}
 	}
 	for _, e := range m.endpoints {
+		if e.connection != nil {
+			include(e.connection.remoteProbeAt)
+		}
 		include(e.retry.next)
 		include(e.upgradeRetryAt)
 	}
@@ -510,5 +513,63 @@ func (m *machineClient) advance(now time.Time) {
 			}
 			m.start(id, nil)
 		}
+		if c := e.connection; c != nil && !c.remoteProbeAt.IsZero() && !now.Before(c.remoteProbeAt) {
+			m.advanceRemoteProbe(id, c, now)
+		}
 	}
+}
+
+func (c *endpointConnection) resetRemoteProbe() {
+	c.remoteProbePending = false
+	c.inputStalledAt = time.Time{}
+	c.probeSentAt.Store(0)
+	c.remoteProbeAt = c.lastReceive().Add(remoteProbeInterval)
+}
+
+func (m *machineClient) advanceRemoteProbe(id string, c *endpointConnection, now time.Time) {
+	var err error
+	if c.remoteProbePending {
+		sent := c.probeSentAt.Load()
+		if sent == 0 {
+			// A blocked writer can leave the probe behind pending input. Preserve
+			// the queue even when the underlying SSH connection is still alive.
+			progress := c.lastProgress()
+			if deadline := progress.Add(remoteProbeTimeout); now.Before(deadline) {
+				c.inputStalledAt = time.Time{}
+				c.remoteProbeAt = deadline
+			} else {
+				c.inputStalledAt = progress
+				c.remoteProbeAt = now.Add(remoteProbeInterval)
+			}
+			return
+		}
+		sentAt := time.Unix(0, sent)
+		if c.lastReceive().After(sentAt) {
+			c.resetRemoteProbe()
+			return
+		}
+		if deadline := sentAt.Add(remoteProbeTimeout); now.Before(deadline) {
+			c.remoteProbeAt = deadline
+			return
+		}
+		err = fmt.Errorf("remote ikesu not responding for %s", remoteProbeTimeout)
+	} else {
+		if next := c.lastReceive().Add(remoteProbeInterval); now.Before(next) {
+			c.remoteProbeAt = next
+			return
+		}
+		// Workspace 0 is a read-only query that responds even without pane activity.
+		c.probeSentAt.Store(0)
+		err = c.enqueue(msg{Type: "oyagoi_check"})
+		if err == nil {
+			c.remoteProbePending = true
+			c.remoteProbeAt = now.Add(remoteProbeTimeout)
+			return
+		}
+	}
+	m.failAt(id, err, now)
+	e := m.endpoints[id]
+	// The retired transport may still have events queued, including its EOF.
+	e.attempt++
+	m.showMachineFailure(e, "")
 }

@@ -9,6 +9,8 @@ import (
 	"io"
 	"strconv"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/kazuph/ikesu/internal/endpoint"
 	"github.com/kazuph/ikesu/internal/latency"
@@ -37,6 +39,54 @@ type endpointConnection struct {
 	wake      chan struct{}
 	changed   chan struct{}
 	boot      string
+
+	// Owned by the machine supervisor after the connection is published.
+	remoteProbeAt      time.Time
+	remoteProbePending bool
+	lastRecv           time.Time
+	inputStalledAt     time.Time
+
+	// Stream progress crosses the reader/writer and supervisor goroutines.
+	lastReadAt  atomic.Int64
+	lastWriteAt atomic.Int64
+	probeSentAt atomic.Int64
+}
+
+type progressReader struct {
+	io.Reader
+	lastReadAt *atomic.Int64
+}
+
+func (r progressReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if n > 0 {
+		r.lastReadAt.Store(time.Now().UnixNano())
+	}
+	return n, err
+}
+
+func (c *endpointConnection) lastReceive() time.Time {
+	if nanos := c.lastReadAt.Load(); nanos != 0 {
+		if read := time.Unix(0, nanos); read.After(c.lastRecv) {
+			return read
+		}
+	}
+	return c.lastRecv
+}
+
+func (c *endpointConnection) lastProgress() time.Time {
+	recv := c.lastReceive()
+	if nanos := c.lastWriteAt.Load(); nanos != 0 {
+		if written := time.Unix(0, nanos); written.After(recv) {
+			return written
+		}
+	}
+	return recv
+}
+
+func (c *endpointConnection) inputStalled() bool {
+	return !c.inputStalledAt.IsZero() && c.probeSentAt.Load() == 0 &&
+		!c.lastProgress().After(c.inputStalledAt)
 }
 
 func connectEndpoint(stream io.ReadWriteCloser, remote bool, size tui.Winsize, settings *localSettings, fileTransport string, selection *endpoint.ViewSelection) (*endpointConnection, error) {
@@ -52,7 +102,8 @@ func connectEndpoint(stream io.ReadWriteCloser, remote bool, size tui.Winsize, s
 	if fileTransport != "" {
 		peer = endpoint.WithGraphicsFiles(peer)
 	}
-	c := &endpointConnection{stream: stream, reader: bufio.NewReader(stream), writer: &writer{conn: stream}, wake: make(chan struct{}, 1)}
+	c := &endpointConnection{stream: stream, writer: &writer{conn: stream}, wake: make(chan struct{}, 1)}
+	c.reader = bufio.NewReader(progressReader{Reader: stream, lastReadAt: &c.lastReadAt})
 	hello := msg{Terminal: endpoint.LocalTerminal(), Peer: peer, Type: "hello", Cols: size.Cols, Rows: size.Rows, Xpixel: size.Xpixel, Ypixel: size.Ypixel, Visible: visible,
 		GraphicsFileTransport: fileTransport,
 		Config:                settings.config, ConfigWarning: settings.warning, Preferences: settings.preferences}

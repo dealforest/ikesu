@@ -99,7 +99,10 @@ func drawNarrowSidebar(f *Frame, s *model.AppState, in Input, right bool) {
 }
 
 func (m *MachineSidebar) draw(f *Frame, in Input) {
-	m.drawExpanded(f, in)
+	// The final column is the border. Both passes use the visible warning
+	// layout so the reference crop preserves the row coordinates of m.Hits.
+	stallLines := m.leftStallLines(in.State.SidebarArea().W - 1)
+	m.drawExpanded(f, in, stallLines)
 	if len(m.Groups) == 1 && m.Oyagoi == nil {
 		return
 	}
@@ -117,7 +120,7 @@ func (m *MachineSidebar) draw(f *Frame, in Input) {
 	drawRightSidebar(ref, reference.State, reference)
 	vm := *m
 	vm.Hits = nil
-	vm.drawExpanded(ref, reference)
+	vm.drawExpanded(ref, reference, stallLines)
 	for _, right := range []bool{false, true} {
 		if right && len(m.Groups) == 1 {
 			continue
