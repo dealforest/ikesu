@@ -27,6 +27,12 @@ func machineDisplayReason(e *managedEndpoint) string {
 	if e.status == "awaiting approval" {
 		return e.approval
 	}
+	if c := e.connection; c != nil && c.inputStalled() {
+		c.queueMu.Lock()
+		queued := len(c.queue)
+		c.queueMu.Unlock()
+		return fmt.Sprintf("remote ikesu is not reading input (%d queued)", queued)
+	}
 	return e.reason
 }
 

@@ -26,6 +26,7 @@ func TestRemoteProbeSupervisesIdleDisplayConnection(t *testing.T) {
 		{name: "timeout", id: "remote", advertises: true},
 		{name: "probe reply", id: "remote", advertises: true},
 		{name: "snapshot traffic", id: "remote", advertises: true},
+		{name: "partial snapshot", id: "remote", advertises: true},
 		{name: "blocked writer", id: "remote", advertises: true},
 		{name: "legacy peer", id: "remote"},
 		{name: "local peer", id: "local", advertises: true},
@@ -128,6 +129,9 @@ func TestRemoteProbeSupervisesIdleDisplayConnection(t *testing.T) {
 					if err := c.enqueue(msg{Type: "input", Data: base64.StdEncoding.EncodeToString([]byte("pasted text"))}); err != nil {
 						t.Fatal(err)
 					}
+					if err := c.enqueue(msg{Type: "input", Data: base64.StdEncoding.EncodeToString([]byte("more input"))}); err != nil {
+						t.Fatal(err)
+					}
 					synctest.Wait() // The pipe writer blocks until the test reads the input.
 				}
 				m.advance(time.Now())
@@ -137,9 +141,21 @@ func TestRemoteProbeSupervisesIdleDisplayConnection(t *testing.T) {
 					if e.connection != c || c.probeSentAt.Load() != 0 || !c.remoteProbePending {
 						t.Fatal("the queued probe was treated as sent")
 					}
-					checkDeadline(time.Now().Add(remoteProbeTimeout))
+					if reason := machineDisplayReason(e); reason != "remote ikesu is not reading input (3 queued)" {
+						t.Fatalf("stalled writer reason = %q", reason)
+					}
+					e.reason = "previous reason"
+					checkDeadline(time.Now().Add(remoteProbeInterval))
+					time.Sleep(time.Second)
 					if request := read(); request.Type != "input" {
 						t.Fatalf("writer did not preserve input order: %+v", request)
+					}
+					synctest.Wait()
+					if reason := machineDisplayReason(e); reason != e.reason || c.probeSentAt.Load() != 0 {
+						t.Fatalf("write progress did not clear the reason: %q", reason)
+					}
+					if request := read(); request.Type != "input" {
+						t.Fatalf("remaining input was discarded: %+v", request)
 					}
 				}
 				if request := read(); request.Type != "oyagoi_check" || request.Workspace != 0 || request.WorkspaceGeneration != "" {
@@ -150,7 +166,9 @@ func TestRemoteProbeSupervisesIdleDisplayConnection(t *testing.T) {
 				if got := c.probeSentAt.Load(); got != sentAt.UnixNano() {
 					t.Fatalf("send time = %v, want %v", time.Unix(0, got), sentAt)
 				}
-				checkDeadline(sentAt.Add(remoteProbeTimeout))
+				if tc.name != "blocked writer" {
+					checkDeadline(sentAt.Add(remoteProbeTimeout))
+				}
 				switch tc.name {
 				case "probe reply":
 					time.Sleep(time.Second)
@@ -173,6 +191,49 @@ func TestRemoteProbeSupervisesIdleDisplayConnection(t *testing.T) {
 						t.Fatalf("fresh screen traffic did not satisfy the probe: now=%v recv=%v sent=%v scheduled=%v reason=%q", time.Now(), c.lastRecv, sentAt, c.remoteProbeAt, e.reason)
 					}
 					checkDeadline(next)
+				case "partial snapshot":
+					snapshot, err := snapshotEncoder.Encode(render.Input{State: model.New(".", 80, 24)})
+					if err != nil {
+						t.Fatal(err)
+					}
+					wire, err := json.Marshal(msg{Type: "snapshot", Data: base64.StdEncoding.EncodeToString(snapshot)})
+					if err != nil {
+						t.Fatal(err)
+					}
+					before := c.lastRecv
+					for offset := range 6 {
+						time.Sleep(remoteProbeInterval / 2)
+						if _, err := server.Write(wire[offset : offset+1]); err != nil {
+							t.Fatal(err)
+						}
+						synctest.Wait()
+						m.advance(time.Now())
+						if e.connection != c || c.lastRecv != before || c.lastReadAt.Load() != time.Now().UnixNano() {
+							t.Fatal("partial frame did not keep the connection alive independently of message delivery")
+						}
+					}
+					if time.Since(sentAt) <= remoteProbeTimeout {
+						t.Fatal("fixture did not cross the original timeout")
+					}
+					// Leave the frame incomplete. Wait for the next probe and send no more bytes.
+					for !c.remoteProbePending {
+						time.Sleep(time.Until(m.nextDeadline()))
+						m.advance(time.Now())
+					}
+					if request := read(); request.Type != "oyagoi_check" {
+						t.Fatalf("next probe = %+v", request)
+					}
+					synctest.Wait()
+					time.Sleep(remoteProbeTimeout - time.Nanosecond)
+					m.advance(time.Now())
+					if e.connection != c {
+						t.Fatal("connection ended before the new probe deadline")
+					}
+					time.Sleep(time.Nanosecond)
+					m.advance(time.Now())
+					if e.connection != nil || e.retry.next.IsZero() {
+						t.Fatal("connection did not time out after partial reception stopped")
+					}
 				case "timeout", "blocked writer":
 					time.Sleep(remoteProbeTimeout - time.Nanosecond)
 					m.advance(time.Now())
