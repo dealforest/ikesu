@@ -95,8 +95,7 @@ func (r *runner) decisionMachineCommand(command string, args []string) (bool, in
 	}
 	return true, 0
 }
-func (r *runner) watchRemote(ctx context.Context, p machine.Profile, lines chan<- decisionWatchLine) {
-	owner := decisionMachine{ID: p.ID, Label: p.Label}
+func (r *runner) watchRemote(ctx context.Context, p machine.Profile, owner func() decisionMachine, lines chan<- decisionWatchLine) {
 	delay := time.Duration(0)
 	unsupported := false
 	deliveries := map[string]api.Decision{}
@@ -111,7 +110,7 @@ func (r *runner) watchRemote(ctx context.Context, p machine.Profile, lines chan<
 			return
 		}
 		notify, next := remoteWatchRetry(&unsupported, delay, result)
-		if notify && !sendWatch(ctx, lines, decisionWatchLine{Event: "machine_down", Machine: owner, Reason: reason}) {
+		if notify && !sendWatch(ctx, lines, decisionWatchLine{Event: "machine_down", Machine: owner(), Reason: reason}) {
 			return
 		}
 		if time.Since(start) >= decisionRetryStable {
@@ -128,7 +127,7 @@ func (r *runner) watchRemote(ctx context.Context, p machine.Profile, lines chan<
 		}
 	}
 }
-func (r *runner) watchRemoteConnection(ctx context.Context, p machine.Profile, owner decisionMachine, lines chan<- decisionWatchLine, deliveries map[string]api.Decision) remoteWatchResult {
+func (r *runner) watchRemoteConnection(ctx context.Context, p machine.Profile, owner func() decisionMachine, lines chan<- decisionWatchLine, deliveries map[string]api.Decision) remoteWatchResult {
 	child, stop := context.WithCancel(ctx)
 	defer stop()
 	cmd := childenv.CommandContext(child, "ssh", machine.ForwardArgs(p, r.remoteDecisionBinary(), []string{"decision", "watch"})...)
@@ -216,7 +215,7 @@ func (r *runner) watchRemoteConnection(ctx context.Context, p machine.Profile, o
 			reason = ""
 		}
 		mu.Unlock()
-		line.Machine = owner
+		line.Machine = owner()
 		if !sendWatch(ctx, lines, line) {
 			break
 		}
@@ -239,7 +238,7 @@ func (r *runner) watchRemoteConnection(ctx context.Context, p machine.Profile, o
 					break
 				}
 				d := recoverDelivery(previous, result.Decision)
-				if !sendWatch(ctx, lines, decisionWatchLine{Event: "updated", Machine: owner, Decision: &d}) {
+				if !sendWatch(ctx, lines, decisionWatchLine{Event: "updated", Machine: owner(), Decision: &d}) {
 					break
 				}
 				if d.Delivery.Status != "pending" {

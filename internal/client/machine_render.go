@@ -104,8 +104,11 @@ func (m *machineClient) paint() error {
 	e.guardApproval.overlay(&in)
 	runawayToast, runawayDialog := m.overlayRunaway(&in)
 	m.sidebar.PaneStatus = nil
+	m.sidebar.PaneStatusInline = e.connection != nil && e.connection.inputStalled()
 	if e.connection == nil {
 		m.sidebar.PaneStatus = []string{e.profile.Label + ": " + e.status, machineDisplayReason(e), "手元のspaceは使える"}
+	} else if m.sidebar.PaneStatusInline {
+		m.sidebar.PaneStatus = []string{machineDisplayReason(e)}
 	}
 	m.sidebar.Groups = m.sidebar.Groups[:0]
 	m.sidebar.Active = m.active
@@ -128,7 +131,7 @@ func (m *machineClient) paint() error {
 		if !group.profile.Enabled || id != "local" && group.snapshotAttempt != group.attempt {
 			input = nil
 		}
-		m.sidebar.Groups = append(m.sidebar.Groups, render.MachineGroup{ID: id, Label: group.profile.Label, Status: group.status, Reason: machineDisplayReason(group), Input: input})
+		m.sidebar.Groups = append(m.sidebar.Groups, render.MachineGroup{ID: id, Label: group.profile.Label, Status: group.status, Reason: machineDisplayReason(group), Input: input, InputStalled: group.connection != nil && group.connection.inputStalled()})
 	}
 	m.koiClock.ApplyFrame(&in, m.koiInput, &m.sidebar, time.Now(), tui.FossilExpiry())
 

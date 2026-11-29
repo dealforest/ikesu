@@ -15,7 +15,7 @@ import (
 	"github.com/kazuph/ikesu/internal/machine"
 )
 
-// The live watch must see three catalog changes on separate two-second ticks.
+// The live watch exercises each transition across the production two-second catalog ticks.
 func TestDecisionWatchAllMachinesFollowsCatalogOverSSH(t *testing.T) {
 	sshd, err := exec.LookPath("sshd")
 	if err != nil {
@@ -93,26 +93,33 @@ func TestDecisionWatchAllMachinesFollowsCatalogOverSSH(t *testing.T) {
 	remoteArgs = append(remoteArgs, self, "--snapshot-cli-test-child")
 	remoteBin := write("remote", "#!/bin/sh\nexec "+machine.Command(remoteArgs)+" \"$@\"\n", 0700)
 	const session = "watch"
-	socket := api.APISocketPath(filepath.Join(dir, session))
-	server := exec.Command(self, "--snapshot-cli-test-child", "server", session)
-	server.Dir = dir
-	server.Env = append(apiEnvWithoutIKESU(), stateEnv...)
-	if err := server.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if conn, err := net.DialTimeout("unix", socket, time.Second); err == nil {
-			_, _ = snapshotRPC(conn, api.MethodServerStop, api.EmptyParams{})
-		} else {
-			_ = server.Process.Kill()
+	startDecisionServer := func(session string) string {
+		t.Helper()
+		socket := api.APISocketPath(filepath.Join(dir, session))
+		server := exec.Command(self, "--snapshot-cli-test-child", "server", session)
+		server.Dir = dir
+		server.Env = append(apiEnvWithoutIKESU(), stateEnv...)
+		if err := server.Start(); err != nil {
+			t.Fatal(err)
 		}
-		if err := server.Wait(); err != nil {
-			t.Errorf("server stopped: %v", err)
+		t.Cleanup(func() {
+			if conn, err := net.DialTimeout("unix", socket, time.Second); err == nil {
+				_, _ = snapshotRPC(conn, api.MethodServerStop, api.EmptyParams{})
+			} else {
+				_ = server.Process.Kill()
+			}
+			if err := server.Wait(); err != nil {
+				t.Errorf("server stopped: %v", err)
+			}
+		})
+		if !waitDecisionTestSocket("unix", socket) {
+			t.Fatal("isolated ikesu server did not start")
 		}
-	})
-	if !waitDecisionTestSocket("unix", socket) {
-		t.Fatal("isolated ikesu server did not start")
+		return socket
 	}
+	socket := startDecisionServer(session)
+	const otherSession = "watch-new"
+	otherSocket := startDecisionServer(otherSession)
 	catalog := machine.Catalog{Path: filepath.Join(dir, session, "machines.json")}
 	profile, err := catalog.AddVerified(account.Username+"@127.0.0.1", "Loopback", session)
 	if err != nil {
@@ -125,17 +132,22 @@ func TestDecisionWatchAllMachinesFollowsCatalogOverSSH(t *testing.T) {
 		}
 	}
 
-	conn, err := net.Dial("unix", socket)
-	if err != nil {
-		t.Fatal(err)
+	createDecision := func(socket, title string) api.Decision {
+		t.Helper()
+		conn, err := net.Dial("unix", socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		row, err := snapshotRPC(conn, api.MethodDecisionCreate, api.DecisionCreateParams{
+			Kind: "ask", Title: title, Options: []api.DecisionOption{{ID: "yes", Label: "Yes", Role: "approve"}},
+		})
+		var created api.DecisionResult
+		if err != nil || row.Err != nil || json.Unmarshal(row.Result, &created) != nil || created.Decision.DecisionID == "" {
+			t.Fatalf("decision create: %+v, %v", row, err)
+		}
+		return created.Decision
 	}
-	row, err := snapshotRPC(conn, api.MethodDecisionCreate, api.DecisionCreateParams{
-		Kind: "ask", Title: "Remote pending", Options: []api.DecisionOption{{ID: "yes", Label: "Yes", Role: "approve"}},
-	})
-	var created api.DecisionResult
-	if err != nil || row.Err != nil || json.Unmarshal(row.Result, &created) != nil || created.Decision.DecisionID == "" {
-		t.Fatalf("decision create: %+v, %v", row, err)
-	}
+	created := createDecision(socket, "Remote pending")
 
 	change("disable")
 	watch := exec.Command(self, "--snapshot-cli-test-child", "decision", "watch", "--all-machines")
@@ -162,7 +174,7 @@ func TestDecisionWatchAllMachinesFollowsCatalogOverSSH(t *testing.T) {
 	stream := json.NewDecoder(reader)
 	type watchLine struct {
 		Event    string
-		Machine  struct{ ID string }
+		Machine  struct{ ID, Label string }
 		Reason   string
 		Decision *api.Decision
 	}
@@ -191,7 +203,7 @@ func TestDecisionWatchAllMachinesFollowsCatalogOverSSH(t *testing.T) {
 		t.Helper()
 		read(profile.ID, "machine_up")
 		line := read(profile.ID, "created")
-		if line.Decision == nil || line.Decision.Status != "pending" || line.Decision.DecisionID != created.Decision.DecisionID {
+		if line.Decision == nil || line.Decision.Status != "pending" || line.Decision.DecisionID != created.DecisionID {
 			t.Fatalf("remote pending decision = %+v", line)
 		}
 	}
@@ -203,6 +215,59 @@ func TestDecisionWatchAllMachinesFollowsCatalogOverSSH(t *testing.T) {
 	}
 	change("enable")
 	checkPending() // A second machine_down would arrive before machine_up and fail this check.
+
+	saved, err := os.ReadFile(catalog.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replaceCatalog := func(data []byte) {
+		t.Helper()
+		if err := os.Rename(write("replacement.json", string(data), 0600), catalog.Path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkCreated := func(decision api.Decision, label string) {
+		t.Helper()
+		line := read(profile.ID, "created")
+		if line.Machine.Label != label || line.Decision == nil || line.Decision.DecisionID != decision.DecisionID {
+			t.Fatalf("decision %s for %q was delivered as %+v", decision.DecisionID, label, line)
+		}
+	}
+	// The absence of a restart is observable only after the watcher has had
+	// time to see each on-disk variant. A fresh decision then gives an output barrier.
+	const catalogObservation = 2200 * time.Millisecond
+	replaceCatalog([]byte("{"))
+	time.Sleep(catalogObservation)
+	checkCreated(createDecision(socket, "While catalog is unreadable"), profile.Label)
+	replaceCatalog(saved)
+	time.Sleep(catalogObservation)
+	checkCreated(createDecision(socket, "After catalog is repaired"), profile.Label)
+
+	const renamed = "Renamed loopback"
+	if _, err := catalog.Change(profile.ID, "rename", renamed, nil); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(catalogObservation)
+	checkCreated(createDecision(socket, "After rename without restart"), renamed)
+
+	current := catalog.Load()[0]
+	current.Session = otherSession
+	changed, err := json.Marshal([]machine.Profile{current})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replaceCatalog(changed)
+	if line := read(profile.ID, "machine_down"); line.Reason != "machine connection changed" || line.Machine.Label != renamed {
+		t.Fatalf("connection change notification = %+v", line)
+	}
+	read(profile.ID, "machine_up")
+	checkCreated(createDecision(otherSocket, "Only on the new connection"), renamed)
+
+	replaceCatalog([]byte("[]"))
+	if line := read(profile.ID, "machine_down"); line.Reason != "machine was removed" {
+		t.Fatalf("empty catalog notification = %+v", line)
+	}
+
 }
 
 func waitDecisionTestSocket(network, address string) bool {
