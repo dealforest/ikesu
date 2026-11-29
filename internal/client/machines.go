@@ -348,12 +348,7 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 			}
 		case <-winch:
 			if size, err := tui.GetWinsize(in); err == nil {
-				m.size = size
-				m.mouse.Resize(size)
-				if e := m.endpoints[m.active]; e.connection != nil {
-					_ = e.connection.enqueue(resizeMessage(size))
-				}
-				if err := m.paint(); err != nil {
+				if err := m.handleResize(size); err != nil {
 					return pumpDone
 				}
 			}
@@ -433,6 +428,20 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 			}
 		}
 	}
+}
+
+func (m *machineClient) handleResize(size tui.Winsize) error {
+	m.size = size
+	m.mouse.Resize(size)
+	if m.out != nil {
+		if _, err := m.out.WriteString("\x1b[16t"); err != nil {
+			return err
+		}
+	}
+	if e := m.endpoints[m.active]; e != nil && e.connection != nil {
+		_ = e.connection.enqueue(resizeMessage(size))
+	}
+	return m.paint()
 }
 
 func resizeMessage(size tui.Winsize) msg {

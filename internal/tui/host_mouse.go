@@ -32,6 +32,12 @@ func (a *App) queryHostMouse() {
 	}
 }
 
+func (a *App) queryCellSize() {
+	if a.out != nil {
+		_, _ = io.WriteString(a.out, "\x1b[16t")
+	}
+}
+
 func (a *App) hostMouseReport(report uv.Event) {
 	beforeW, beforeH := a.cellW, a.cellH
 	switch r := report.(type) {
@@ -53,6 +59,7 @@ func (a *App) hostMouseReport(report uv.Event) {
 	}
 	if a.cellW != beforeW || a.cellH != beforeH {
 		a.syncLayout()
+		a.dirty = true
 	}
 	if a.hostPixelMouse && !a.hostPixelSupported {
 		_, _ = io.WriteString(a.out, "\x1b[?1016l")

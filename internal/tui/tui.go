@@ -416,6 +416,24 @@ func (a *App) judgeOrientation() bool {
 	return a.st.Portrait != before
 }
 
+func (a *App) applyResize(sz winsize) {
+	if sz.Cols != a.st.Cols || sz.Rows != a.st.Rows {
+		// Judge the new size first so the single resize lays out once.
+		a.screenXpixel, a.screenYpixel = max(0, sz.Xpixel), max(0, sz.Ypixel)
+		a.st.Portrait = model.PortraitScreen(sz.Cols, sz.Rows, a.screenXpixel, a.screenYpixel)
+		a.exec(model.CmdResize{Cols: sz.Cols, Rows: sz.Rows})
+		a.enc.Reset()
+	} else {
+		a.turnScreen(sz.Xpixel, sz.Ypixel)
+	}
+	beforeW, beforeH := a.cellW, a.cellH
+	a.SetCellPixels(sz.Xpixel, sz.Ypixel)
+	if a.cellW != beforeW || a.cellH != beforeH {
+		a.syncLayout()
+	}
+	a.queryCellSize()
+}
+
 // SetCellPixels records the host terminal's pixel geometry so SGR 1016
 // panes can be sent cell-center pixel coordinates (SPEC G6).
 func (a *App) SetCellPixels(xp, yp int) {
@@ -844,20 +862,7 @@ func (a *App) Run() {
 				a.invalidateDetection(pid)
 			}
 		case sz := <-a.resizeCh:
-			if sz.Cols != a.st.Cols || sz.Rows != a.st.Rows {
-				// Judge the new size first so the single resize lays out once.
-				a.screenXpixel, a.screenYpixel = max(0, sz.Xpixel), max(0, sz.Ypixel)
-				a.st.Portrait = model.PortraitScreen(sz.Cols, sz.Rows, a.screenXpixel, a.screenYpixel)
-				a.exec(model.CmdResize{Cols: sz.Cols, Rows: sz.Rows})
-				a.enc.Reset()
-			} else {
-				a.turnScreen(sz.Xpixel, sz.Ypixel)
-			}
-			beforeW, beforeH := a.cellW, a.cellH
-			a.SetCellPixels(sz.Xpixel, sz.Ypixel)
-			if a.cellW != beforeW || a.cellH != beforeH {
-				a.syncLayout()
-			}
+			a.applyResize(sz)
 		case <-drawReady:
 			drawReady = nil
 		case <-koiReady:

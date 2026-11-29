@@ -419,3 +419,122 @@ func TestKoiCellSizeEventNotClobberedByPaddedWinsizeOrPixelSizeEvent(t *testing.
 		t.Fatalf("resize did not update cell geometry: %dx%d", m.mouse.cellW, m.mouse.cellH)
 	}
 }
+
+func TestKoiResizeRequeriesCellSizeAndAppliesReply(t *testing.T) {
+	actualCW, actualCH := 14, 28
+	cols, rows := 160, 40
+	state := model.New(t.TempDir(), cols, rows)
+	state.SidebarVisible = true
+	state.SidebarSize = 26
+	state.RightSidebarSize = 30
+	snapshot := render.Input{State: state, Panes: map[int]*render.PaneSnap{1: {Agent: "codex", Status: render.StatusGlyph{Key: "working"}}}}
+	koi := true
+	snapshot.SidebarConfig.UI.Koi = &koi
+	file, err := os.CreateTemp(t.TempDir(), "output")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	m := &machineClient{
+		active: "local", order: []string{"local"}, out: file, koiKitty: true,
+		size:      tui.Winsize{Cols: cols, Rows: rows, Xpixel: cols * actualCW, Ypixel: rows*actualCH + 80},
+		settings:  &localSettings{},
+		endpoints: map[string]*managedEndpoint{"local": {snapshot: &snapshot, profile: machine.Profile{ID: "local", Enabled: true}}},
+	}
+	m.mouse.Report(uv.CellSizeEvent{Width: actualCW, Height: actualCH}, m.size)
+	if err := m.paint(); err != nil {
+		t.Fatal(err)
+	}
+	m.outputFence.Accept([]byte("\x1b[0n"))
+	if m.koiInput.KoiCellW != 14 || m.koiInput.KoiCellH != 28 {
+		t.Fatalf("initial cell size=%dx%d want 14x28", m.koiInput.KoiCellW, m.koiInput.KoiCellH)
+	}
+
+	var framer input.Framer
+	feedRaw := func(raw string) {
+		t.Helper()
+		for _, ev := range framer.Push([]byte(raw)) {
+			if err := m.input(ev); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	offset := func() int64 {
+		n, err := file.Seek(0, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	writtenSince := func(at int64) []byte {
+		data, err := os.ReadFile(file.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data[at:]
+	}
+
+	// (1) Window resize with padding (same font): fallback to 14x30 until 16t reply, then restore 14x28.
+	at := offset()
+	winSize := tui.Winsize{Cols: 140, Rows: 35, Xpixel: 140 * 14, Ypixel: 35*28 + 70}
+	if err := m.handleResize(winSize); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(writtenSince(at), []byte("\x1b[16t")) {
+		t.Fatal("handleResize did not query CSI 16t")
+	}
+	if m.mouse.cellW != 14 || m.mouse.cellH != 30 {
+		t.Fatalf("fallback before 16t reply=%dx%d want 14x30", m.mouse.cellW, m.mouse.cellH)
+	}
+	feedRaw("\x1b[6;28;14t")
+	if m.mouse.cellW != 14 || m.mouse.cellH != 28 || m.koiInput.KoiCellW != 14 || m.koiInput.KoiCellH != 28 {
+		t.Fatalf("16t reply did not restore exact cell size: mouse=%dx%d koi=%dx%d", m.mouse.cellW, m.mouse.cellH, m.koiInput.KoiCellW, m.koiInput.KoiCellH)
+	}
+	snapshot.State.Cols, snapshot.State.Rows = 140, 35
+	if err := m.paint(); err != nil {
+		t.Fatal(err)
+	}
+	if m.koiInput.KoiCellW != 14 || m.koiInput.KoiCellH != 28 {
+		t.Fatalf("paint after resize clobbered 16t cell size: %dx%d", m.koiInput.KoiCellW, m.koiInput.KoiCellH)
+	}
+	offsetYRe := regexp.MustCompile(`,Y=(\d+)`)
+	now := time.Now()
+	for tick := 1; tick <= 60; tick++ {
+		m.outputFence.Accept([]byte("\x1b[0n"))
+		m.paintQueued = false
+		pos := offset()
+		if err := m.paintKoi(now.Add(time.Duration(tick) * render.KoiInterval)); err != nil {
+			t.Fatal(err)
+		}
+		for _, match := range offsetYRe.FindAllSubmatch(writtenSince(pos), -1) {
+			offY, _ := strconv.Atoi(string(match[1]))
+			if offY >= 28 {
+				t.Fatalf("tick=%d emitted OffsetY=%d >= 28 after resize+16t", tick, offY)
+			}
+		}
+	}
+
+	// (2) Font size change: resize re-queries 16t and applies new exact 16x32.
+	at = offset()
+	fontSize := tui.Winsize{Cols: 120, Rows: 30, Xpixel: 120 * 16, Ypixel: 30*32 + 60}
+	if err := m.handleResize(fontSize); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(writtenSince(at), []byte("\x1b[16t")) {
+		t.Fatal("font resize did not query CSI 16t")
+	}
+	if m.mouse.cellW != 16 || m.mouse.cellH != 34 {
+		t.Fatalf("fallback before font 16t reply=%dx%d want 16x34", m.mouse.cellW, m.mouse.cellH)
+	}
+	feedRaw("\x1b[6;32;16t")
+	if m.mouse.cellW != 16 || m.mouse.cellH != 32 || m.koiInput.KoiCellW != 16 || m.koiInput.KoiCellH != 32 {
+		t.Fatalf("16t reply did not apply new font size: mouse=%dx%d koi=%dx%d", m.mouse.cellW, m.mouse.cellH, m.koiInput.KoiCellW, m.koiInput.KoiCellH)
+	}
+	snapshot.State.Cols, snapshot.State.Rows = 120, 30
+	if err := m.paint(); err != nil {
+		t.Fatal(err)
+	}
+	if m.koiInput.KoiCellW != 16 || m.koiInput.KoiCellH != 32 {
+		t.Fatalf("paint after font resize lost new cell size: %dx%d", m.koiInput.KoiCellW, m.koiInput.KoiCellH)
+	}
+}

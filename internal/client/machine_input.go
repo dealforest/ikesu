@@ -131,7 +131,11 @@ func (m *machineClient) input(event input.Event) error {
 	if consumed, err := m.graphicsFileReply(event.Raw); consumed || err != nil {
 		return err
 	}
+	beforeW, beforeH := m.mouse.cellW, m.mouse.cellH
 	m.mouse.Report(event.Report, m.size)
+	if (m.mouse.cellW != beforeW || m.mouse.cellH != beforeH) && m.mouse.cellW > 0 && m.mouse.cellH > 0 {
+		m.koiInput.KoiCellW, m.koiInput.KoiCellH = m.mouse.cellW, m.mouse.cellH
+	}
 	if m.outputFence.Accept(event.Raw) {
 		m.traceProbeReply()
 		if m.paintQueued {

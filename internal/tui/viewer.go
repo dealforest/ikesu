@@ -202,6 +202,9 @@ func (v *Viewer) Resize(a *App, cols, rows, xp, yp int) {
 		ui.syncLayout()
 		ui.copyResizeAll(copySizes)
 		ui.dirty = true
+		if !v.hidden {
+			ui.queryCellSize()
+		}
 	})
 	if a.sizeViewer == v {
 		a.st.Cols, a.st.Rows = v.cols, v.rows
