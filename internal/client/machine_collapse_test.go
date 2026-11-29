@@ -22,7 +22,7 @@ type collapseView struct {
 func readCollapseView(t *testing.T, h *rightMachineHarness) collapseView {
 	t.Helper()
 	m := h.m
-	frame := render.ComposeClient(*m.endpoints[m.active].snapshot, &m.sidebar, "test", false).Frame
+	frame := render.ComposeClient(m.koiInput, &m.sidebar, "test", false).Frame
 	area := m.endpoints[m.active].snapshot.State.SidebarArea()
 	text := func(y int) string {
 		var b strings.Builder

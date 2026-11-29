@@ -151,9 +151,12 @@ func (m *MachineSidebar) drawRight(f *Frame, active Input) {
 			continue
 		}
 		in := *group.Input
-		in.groupedSidebars, in.bandedSidebars = true, bands
-
-		drawSidebarRowContent(f, in.State, in, entry.row, x, y, width, aligned, sidebarSpaceNumber{})
+		if entry.row.Kind == RowJob {
+			compact := area.W+1 <= model.SidebarNormalDefault && (!bands || aligned)
+			drawJobRow(f, in, entry.row.Line, x, y, width, compact)
+		} else {
+			drawSidebarRowContent(f, in.State, in, entry.row, x, y, width, aligned, sidebarSpaceNumber{})
+		}
 		machineRowBackground(f, x, y, width)
 		if in.SidebarConfig.UI.TransparentSidebarCards {
 			clearSidebarCardBackground(f, in.State, entry.row, x, y, width)

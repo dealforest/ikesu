@@ -457,7 +457,7 @@ func drawSidebarRowContent(f *Frame, s *model.AppState, in Input, r SidebarRow, 
 	case RowSep:
 		drawRightSidebarHeader(f, s, in, y)
 	case RowJob:
-		drawJobRow(f, in, r.Line, ix, y, iw, (machineAligned || in.groupedSidebars && !in.bandedSidebars) && iw+machineGuideWidth+1 <= model.SidebarNormalDefault)
+		drawJobRow(f, in, r.Line, ix, y, iw, false)
 	case RowWorkspace, RowGit, RowCardBlank:
 		if rows := in.SidebarConfig.UI.Sidebar.Spaces.Rows; len(rows) > 0 {
 			line := 0

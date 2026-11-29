@@ -3,6 +3,7 @@ package render
 import (
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/kazuph/ikesu/internal/layout"
@@ -96,6 +97,35 @@ func TestKoiRippleGraphicStaysInsidePond(t *testing.T) {
 		}
 		if p.X < pond.X || p.Y < pond.Y || p.X+p.Cols > pond.X+pond.W || p.Y+p.Rows > pond.Y+pond.H || p.Z != z {
 			t.Fatalf("grouped=%t pond=%+v placement=%+v", grouped, pond, p)
+		}
+	}
+}
+
+func TestMachineSidebarCompactJobsInBothStyles(t *testing.T) {
+	for _, style := range []string{"rules", "bands"} {
+		in := continuousInput(t, true, true)
+		continuousWidth(in, 26)
+		in.SidebarConfig.UI.MachineSidebarStyle = style
+		in.Jobs = []JobRow{{Label: "COMPACT_JOB", Status: "running", CallerPane: "p1", Elapsed: "2s"}}
+		m := MachineSidebar{Active: "local", Groups: []MachineGroup{
+			{ID: "local", Label: "Local", Input: &in},
+			{ID: "remote", Label: "Remote", Status: "online", Input: &in},
+		}}
+		f := ComposeMachines(in, &m).Frame
+		seen := 0
+		for _, hit := range m.Hits {
+			if !hit.Right || hit.Row.Kind != RowJob {
+				continue
+			}
+			r := hit.Rect
+			row := machineSidebarBalanceLine(f, r.X, r.Y, r.W)
+			if !strings.Contains(row, "p1  2s COMPACT_JOB") {
+				t.Fatalf("%s job did not compact: %q", style, row)
+			}
+			seen++
+		}
+		if seen != 2 {
+			t.Fatalf("%s visible jobs=%d, want 2", style, seen)
 		}
 	}
 }
