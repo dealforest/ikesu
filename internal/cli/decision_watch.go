@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -128,15 +129,10 @@ func (r *runner) decisionWatch(args []string) int {
 	workers.Add(1)
 	go func() { defer workers.Done(); r.watchLocal(ctx, lines) }()
 	if all {
-		for _, p := range r.catalog().Load() {
-			if !p.Enabled {
-				continue
-			}
-			workers.Add(1)
-			go func(p machine.Profile) { defer workers.Done(); r.watchRemote(ctx, p, lines) }(p)
-		}
+		workers.Add(1)
+		go func() { defer workers.Done(); r.watchRemoteMachines(ctx, lines) }()
 	}
-	defer workers.Wait()
+	defer func() { cancel(); workers.Wait() }()
 	encoder := json.NewEncoder(r.out())
 	for {
 		select {
@@ -153,6 +149,83 @@ func (r *runner) decisionWatch(args []string) int {
 					return 0
 				}
 			}
+		}
+	}
+}
+
+const decisionCatalogInterval = 2 * time.Second
+
+func (r *runner) watchRemoteMachines(ctx context.Context, lines chan<- decisionWatchLine) {
+	type remoteWorker struct {
+		profile machine.Profile
+		label   *atomic.Pointer[string]
+		cancel  context.CancelFunc
+		done    chan struct{}
+	}
+	catalog := r.catalog()
+	running := map[string]remoteWorker{}
+	defer func() {
+		for _, worker := range running {
+			worker.cancel()
+		}
+		for _, worker := range running {
+			<-worker.done
+		}
+	}()
+	ticker := time.NewTicker(decisionCatalogInterval)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		// An unreadable catalog cannot tell us which machines were removed.
+		if profiles, err := catalog.Read(); err == nil {
+			saved := make(map[string]machine.Profile, len(profiles))
+			for _, profile := range profiles {
+				saved[profile.ID] = profile
+				if worker, exists := running[profile.ID]; exists && *worker.label.Load() != profile.Label {
+					worker.label.Store(&profile.Label)
+				}
+			}
+			for id, worker := range running {
+				profile, exists := saved[id]
+				reason := ""
+				switch {
+				case !exists:
+					reason = "machine was removed"
+				case !profile.Enabled:
+					reason = "machine is disconnected"
+				case profile.Target != worker.profile.Target || profile.Session != worker.profile.Session:
+					reason = "machine connection changed"
+				default:
+					continue
+				}
+				worker.cancel()
+				<-worker.done
+				delete(running, id)
+				line := decisionWatchLine{Event: "machine_down", Machine: decisionMachine{ID: id, Label: *worker.label.Load()}, Reason: reason}
+				if !sendWatch(ctx, lines, line) {
+					return
+				}
+			}
+			for _, profile := range profiles {
+				if _, exists := running[profile.ID]; exists || !profile.Enabled {
+					continue
+				}
+				child, cancel := context.WithCancel(ctx)
+				done := make(chan struct{})
+				label := new(atomic.Pointer[string])
+				label.Store(&profile.Label)
+				running[profile.ID] = remoteWorker{profile: profile, label: label, cancel: cancel, done: done}
+				go func() {
+					defer close(done)
+					r.watchRemote(child, profile, func() decisionMachine {
+						return decisionMachine{ID: profile.ID, Label: *label.Load()}
+					}, lines)
+				}()
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
 		}
 	}
 }
