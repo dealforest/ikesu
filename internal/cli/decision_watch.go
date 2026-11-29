@@ -134,11 +134,32 @@ func (r *runner) decisionWatch(args []string) int {
 	}
 	defer func() { cancel(); workers.Wait() }()
 	encoder := json.NewEncoder(r.out())
+	var checkEntry <-chan time.Time
+	entry, watchUpgrade := currentDecisionWatchEntry(r.o.Version)
+	if watchUpgrade {
+		ticker := time.NewTicker(decisionWatchUpgradeInterval)
+		defer ticker.Stop()
+		checkEntry = ticker.C
+	}
+	type deliveryKey struct{ machine, decision string }
+	pending := map[deliveryKey]bool{}
 	for {
 		select {
 		case <-ctx.Done():
 			return 0
+		case <-checkEntry:
+			if len(pending) == 0 && entry.changed(ctx) {
+				return 0
+			}
 		case line := <-lines:
+			if watchUpgrade && line.Decision != nil {
+				key := deliveryKey{line.Machine.ID, line.Decision.DecisionID}
+				if line.Decision.Delivery != nil && line.Decision.Delivery.Status == "pending" {
+					pending[key] = true
+				} else {
+					delete(pending, key)
+				}
+			}
 			if err := encoder.Encode(line); err != nil {
 				cancel()
 				return 0

@@ -31,7 +31,7 @@ func TestBrewUpgradeAndMenu(t *testing.T) {
 	}
 	old := buildUpgradeFixture(t, "cmd/ikesu/main.go", fmt.Sprintf("const version = %q", latest), fmt.Sprintf("const version = %q", oldVersion))
 	incompatible := buildUpgradeFixture(t, "internal/api/api.go", "const Protocol = 1", "const Protocol = 2")
-	for _, name := range []string{"handoff", "tap-failure", "version-mismatch", "incompatible", "lock", "first-install", "decision-watch", "ordered-machines", "menu"} {
+	for _, name := range []string{"handoff", "tap-failure", "version-mismatch", "incompatible", "lock", "first-install", "ordered-machines", "structured-results", "menu"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newBrewUpgradeFixture(t, old, oldVersion, latest)
@@ -108,60 +108,10 @@ func TestBrewUpgradeAndMenu(t *testing.T) {
 				if _, err := os.Lstat(api.APISocketPath(filepath.Join(f.state, "default"))); !os.IsNotExist(err) {
 					t.Fatal("first install started a server", err)
 				}
-			case "decision-watch":
-				f.start("default", old)
-				unrelated := f.start("unrelated", old)
-				copyUpgradeFixture(t, binPath, f.retained(latest), 0555)
-				oldWatch, oldDone := f.watch(f.retained(oldVersion))
-				sameWatch, _ := f.watch(f.retained(latest))
-				outside, _ := f.watch(old)
-				restarted := make(chan *exec.Cmd, 1)
-				restart := make(chan struct{})
-				defer close(restart)
-				// Supervise the child just like the decision notification launcher:
-				// on the old watch's exit, explicitly start the new canonical entry.
-				go func() {
-					select {
-					case <-oldDone:
-					case <-restart:
-						return
-					}
-					cmd := exec.Command(f.entry, "decision", "watch")
-					cmd.Env = f.env
-					if err := cmd.Start(); err != nil {
-						restarted <- nil
-						return
-					}
-					restarted <- cmd
-				}()
-				out := f.upgrade()
-				select {
-				case next := <-restarted:
-					if next == nil {
-						t.Fatal("watch supervisor could not start another process")
-					}
-					t.Cleanup(func() { _ = next.Process.Kill(); _ = next.Wait() })
-					for _, want := range []string{
-						fmt.Sprintf("decision watch stopped: PID %d (%s)", oldWatch.Process.Pid, oldVersion),
-						fmt.Sprintf("decision watch restarted: PID %d -> %d (%s)", oldWatch.Process.Pid, next.Process.Pid, latest),
-					} {
-						if !strings.Contains(out, want) {
-							t.Fatalf("missing %q in %s", want, out)
-						}
-					}
-				default:
-					t.Fatal("old watcher remained live", out)
-				}
-				for _, p := range []*exec.Cmd{sameWatch, outside} {
-					if err := p.Process.Signal(unix.Signal(0)); err != nil {
-						t.Fatal(p.Args, err)
-					}
-				}
-				if f.ping("unrelated") != unrelated {
-					t.Fatal("unselected server changed")
-				}
 			case "ordered-machines":
 				f.checkRemoteCases()
+			case "structured-results":
+				f.checkStructuredResults()
 			case "menu":
 				f.checkMenu()
 			}
@@ -441,23 +391,26 @@ if [ "$host" = offline.test ]; then
   exit 255
 fi
 case "$*" in
-*"--version"*)
-  if [ -f "$HOME/$host-version" ]; then
-    printf 'ikesu 7.0.1\n'
-  else
-    printf 'ikesu 7.0.0\n'
-  fi;;
+*"--version"*) printf 'ikesu 7.0.0\n';;
 *"upgrade"*"--help"*)
   if [ "$host" = legacy.test ]; then
     printf 'ikesu: stdin is not a terminal\n' >&2
     exit 1
   fi
-  printf 'Usage: ikesu upgrade [--session <name>]\n';;
-*"upgrade"*)
+  printf 'Usage: ikesu upgrade [--session <name>] [--json]\n';;
+*"upgrade"*"--json"*)
   case "$host" in
-  failing.test) printf 'remote live-handoff failed\n' >&2; exit 1;;
-  *) : > "$HOME/$host-version";;
-  esac;;
+  failing.test)
+    printf '{"machines":[{"machine":{"id":"local"},"status":"failed","before":"7.0.0","after":"7.0.0","reason":"remote live-handoff failed"}]}\n'
+    exit 1;;
+  interrupted.test)
+    printf 'connection lost after start\n' >&2
+    exit 255;;
+  override.test)
+    case "$*" in *old-version/ikesu*) ;; *) exit 2;; esac;;
+  esac
+  : > "$HOME/$host-version"
+  printf '{"machines":[{"machine":{"id":"local"},"status":"success","before":"7.0.0","after":"7.0.1","changed":true}]}\n';;
 *) exit 2;;
 esac
 `, 0755)
@@ -477,7 +430,7 @@ func (f *brewUpgradeFixture) checkRemoteCases() {
 	} {
 		f.writeMachines(f.state, "default", []machine.Profile{upgradeProfile(tc.name, tc.name, true), last})
 		out, err := f.call(binPath, "upgrade", "--all-machines", "--brew", f.brew)
-		if err == nil || !strings.Contains(out, tc.want) || !strings.Contains(out, tc.name+": 7.0.0 -> 7.0.0") {
+		if err == nil || !strings.Contains(out, tc.want) || !strings.Contains(out, tc.name+": ") {
 			f.t.Fatalf("remote %s: %v\n%s", tc.name, err, out)
 		}
 		data, _ := os.ReadFile(filepath.Join(f.root, "ssh-calls"))
@@ -497,12 +450,12 @@ func (f *brewUpgradeFixture) checkRemoteCases() {
 
 	f.writeMachines(f.state, "default", []machine.Profile{upgradeProfile("offline", "offline", true), upgradeProfile("disabled", "disabled", false), last})
 	out := f.upgrade("--all-machines")
-	for _, want := range []string{"offline: unavailable -> unavailable; not updated", "later: 7.0.0 -> 7.0.1", "Machines not updated: offline"} {
+	for _, want := range []string{"offline: unavailable -> unavailable; unreachable", "later: 7.0.0 -> 7.0.1", "Machines not updated: offline"} {
 		if !strings.Contains(out, want) {
 			f.t.Fatalf("missing %q: %s", want, out)
 		}
 	}
-	if strings.Index(out, "later: 7.0.0 -> 7.0.1") > strings.Index(out, "tap latest: ") || strings.Contains(out, "disabled") {
+	if strings.Index(out, "Updating later...") > strings.Index(out, "tap latest: ") || strings.Contains(out, "disabled") {
 		f.t.Fatal("update order or enabled selection", out)
 	}
 	f.checkEntry(f.latest)
@@ -519,7 +472,9 @@ func (f *brewUpgradeFixture) checkMenu() {
 	f.state = s.stateDir
 	f.env = append(f.env, "IKESU_STATE_DIR="+s.stateDir)
 	before := f.ping(s.name)
-	f.writeMachines(s.stateDir, s.name, []machine.Profile{upgradeProfile("Unavailable Mini", "offline", true), upgradeProfile("Disabled Host", "disabled", false)})
+	unavailable := upgradeProfile("Unavailable Mini", "offline", true)
+	changed := upgradeProfile("Changed Host", "original", true)
+	f.writeMachines(s.stateDir, s.name, []machine.Profile{unavailable, changed, upgradeProfile("Disabled Host", "disabled", false)})
 	open := func() {
 		t.Helper()
 		x, y := s.find("[menu]")
@@ -539,6 +494,8 @@ func (f *brewUpgradeFixture) checkMenu() {
 	s.waitFor("cancelled update", 5*time.Second, func(text string) bool { return !strings.Contains(text, "Update & auto reload?") })
 	f.checkNoBrew()
 	open()
+	changed.Target = "changed.test"
+	f.writeMachines(s.stateDir, s.name, []machine.Profile{unavailable, changed, upgradeProfile("Added Host", "added", true)})
 	s.send("\r")
 	s.waitFor("updated client and skipped notification", 15*time.Second, func(text string) bool {
 		return strings.Contains(text, "ikesu v"+f.latest) && strings.Contains(text, "Machines not updated: Unavailable Mini")
@@ -555,8 +512,19 @@ func (f *brewUpgradeFixture) checkMenu() {
 		t.Fatalf("expected one menu job: %+v %v", jobs, err)
 	}
 	job := jobs[0]
-	if job.Label != api.UpgradeJobLabel || !strings.HasSuffix(job.Command, "--session "+s.name+" upgrade --all-machines") || job.Status != "exited" || job.ExitCode == nil || *job.ExitCode != 0 {
+	if job.Label != api.UpgradeJobLabel || !strings.Contains(job.Command, "--session "+s.name+" upgrade --all-machines --confirmed-machines") || job.Status != "exited" || job.ExitCode == nil || *job.ExitCode != 0 {
 		t.Fatalf("wrong menu job: %+v", job)
+	}
+	report := readUpgradeFixtureResult(t, job.LogPath+api.UpgradeResultSuffix)
+	if len(report.Machines) != 3 || report.Machines[0].Status != api.UpgradeUnreachable ||
+		report.Machines[1].Machine.Target != "original.test" || report.Machines[1].Status != api.UpgradeUnstarted ||
+		report.Machines[2].Status != api.UpgradeSucceeded {
+		t.Fatalf("confirmation snapshot changed: %+v", report)
+	}
+	calls, err := os.ReadFile(filepath.Join(f.root, "ssh-calls"))
+	if err != nil || strings.Contains(string(calls), "added.test") || strings.Contains(string(calls), "changed.test") ||
+		strings.Contains(string(calls), "original.test") {
+		t.Fatalf("SSH reached an unconfirmed or changed host: %v\n%s", err, calls)
 	}
 	log, err := os.ReadFile(job.LogPath)
 	if err != nil || !strings.Contains(string(log), "Machines not updated: Unavailable Mini") {
@@ -565,5 +533,146 @@ func (f *brewUpgradeFixture) checkMenu() {
 	output, err := s.cli("run", "list")
 	if err != nil || !strings.Contains(output, job.ID) || !strings.Contains(output, api.UpgradeJobLabel) {
 		t.Fatalf("menu job absent from jobs: %v\n%s", err, output)
+	}
+}
+
+func readUpgradeFixtureResult(t *testing.T, path string) api.UpgradeResult {
+	t.Helper()
+	var report api.UpgradeResult
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &report); err != nil {
+		t.Fatal(err, string(data))
+	}
+	return report
+}
+
+func (f *brewUpgradeFixture) checkStructuredResults() {
+	t := f.t
+	f.fakeSSH()
+	f.env = append(f.env, "IKESU_MACHINE_REMOTE_BINARY=/releases/old-version/ikesu")
+	for _, scenario := range []struct {
+		host   string
+		status api.UpgradeStatus
+	}{{"failing", api.UpgradeFailed}, {"interrupted", api.UpgradeUnknown}} {
+		f.writeMachines(f.state, "default", []machine.Profile{
+			upgradeProfile("Pinned", "override", true),
+			upgradeProfile("Offline", "offline", true),
+			upgradeProfile("Problem", scenario.host, true),
+			upgradeProfile("Next", "never", true),
+		})
+		file := filepath.Join(f.root, "result-"+scenario.host+".json")
+		out, err := f.call(binPath, "upgrade", "--all-machines", "--brew", f.brew, "--result-file", file)
+		if err == nil || !strings.Contains(out, "Pinned: 7.0.0 -> 7.0.1") {
+			t.Fatalf("missing verified remote version or expected failure: %v\n%s", err, out)
+		}
+		report := readUpgradeFixtureResult(t, file)
+		want := []api.UpgradeStatus{api.UpgradeSucceeded, api.UpgradeUnreachable, scenario.status, api.UpgradeUnstarted, api.UpgradeUnstarted}
+		if len(report.Machines) != len(want) {
+			t.Fatalf("results: %+v", report)
+		}
+		for i, status := range want {
+			if report.Machines[i].Status != status {
+				t.Fatalf("row %d: got %+v want %s", i, report.Machines[i], status)
+			}
+		}
+		if report.Machines[0].After != "7.0.1" || report.Machines[4].Machine.ID != "local" {
+			t.Fatalf("remote or local result: %+v", report)
+		}
+	}
+	calls, err := os.ReadFile(filepath.Join(f.root, "ssh-calls"))
+	if err != nil || strings.Contains(string(calls), "never.test") || strings.Contains(string(calls), "--version") {
+		t.Fatalf("unexpected subsequent call or fixed-binary version probe: %v\n%s", err, calls)
+	}
+	f.checkNoBrew()
+}
+
+// Two quiet observation windows cover the watcher interval before the entry changes.
+func TestUpgradeDecisionWatchSelfExitAndLegacyWarning(t *testing.T) {
+	t.Parallel()
+	current := strings.TrimPrefix(strings.TrimSpace(upgradeCommand(t, nil, binPath, "--version")), "ikesu ")
+	versioned := func(version string) string {
+		if version == current {
+			return binPath
+		}
+		return buildUpgradeFixture(t, "cmd/ikesu/main.go", fmt.Sprintf("const version = %q", current), fmt.Sprintf("const version = %q", version))
+	}
+	legacyVersion, oldVersion, latest := "0.4.211", "0.4.212", "0.4.213"
+	old, newBin := versioned(oldVersion), versioned(latest)
+	legacyBin := versioned(legacyVersion)
+	f := newBrewUpgradeFixture(t, old, oldVersion, latest)
+	copyUpgradeFixture(t, newBin, f.cellar, 0755)
+	f.start("default", old)
+	copyUpgradeFixture(t, legacyBin, f.retained(legacyVersion), 0555)
+	legacy, legacyDone := f.watch(f.retained(legacyVersion))
+	outside, outsideDone := f.watch(old)
+	watch, done := f.watch(f.retained(oldVersion))
+	assertRunning := func(done <-chan error) {
+		t.Helper()
+		select {
+		case err := <-done:
+			t.Fatalf("watcher terminated before a different readable entry: %v", err)
+		case <-time.After(2200 * time.Millisecond):
+		}
+	}
+	assertRunning(done) // Same executable for more than one check interval.
+	if err := os.Remove(f.entry); err != nil {
+		t.Fatal(err)
+	}
+	assertRunning(done) // An absent entry cannot trigger shutdown.
+	if err := os.Symlink(f.retained(oldVersion), f.entry); err != nil {
+		t.Fatal(err)
+	}
+	restarted := make(chan *exec.Cmd, 1)
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		select {
+		case err := <-done:
+			if err != nil {
+				restarted <- nil
+				return
+			}
+		case <-stop:
+			return
+		}
+		cmd := exec.Command(f.entry, "decision", "watch")
+		cmd.Env = f.env
+		if err := cmd.Start(); err != nil {
+			restarted <- nil
+			return
+		}
+		restarted <- cmd
+	}()
+	out := f.upgrade()
+	var next *exec.Cmd
+	select {
+	case next = <-restarted:
+		if next == nil {
+			t.Fatal("watch did not self-exit successfully")
+		}
+	default:
+		t.Fatal("watch did not self-exit", out)
+	}
+	t.Cleanup(func() { _ = next.Process.Kill(); _ = next.Wait() })
+	for _, want := range []string{
+		fmt.Sprintf("decision watch restarted: PID %d -> %d (%s)", watch.Process.Pid, next.Process.Pid, latest),
+		fmt.Sprintf("legacy decision watch PID %d (%s); stop it manually", legacy.Process.Pid, legacyVersion),
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in %s", want, out)
+		}
+	}
+	for _, survivor := range []<-chan error{legacyDone, outsideDone} {
+		select {
+		case err := <-survivor:
+			t.Fatal("out-of-scope watch exited", err)
+		default:
+		}
+	}
+	if err := outside.Process.Signal(unix.Signal(0)); err != nil {
+		t.Fatal(err)
 	}
 }

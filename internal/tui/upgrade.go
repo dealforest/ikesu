@@ -2,27 +2,17 @@ package tui
 
 import (
 	"fmt"
-	"slices"
 
 	"github.com/kazuph/ikesu/internal/api"
-	"github.com/kazuph/ikesu/internal/machine"
 	"github.com/kazuph/ikesu/internal/render"
 )
 
 const upgradeMenuAction = "upgrade_machines"
 
-func (a *App) SetUpgradeHook(start func() error) { a.upgradeHook = start }
-
-func enabledUpgradeMachines(catalog machine.Catalog) ([]machine.Profile, error) {
-	profiles, err := catalog.Read()
-	if err != nil {
-		return nil, err
-	}
-	return slices.DeleteFunc(profiles, func(p machine.Profile) bool { return !p.Enabled }), nil
-}
+func (a *App) SetUpgradeHook(start func([]api.UpgradeMachine) error) { a.upgradeHook = start }
 
 func (a *App) openUpgradeDialog() {
-	profiles, err := enabledUpgradeMachines(a.machines())
+	profiles, err := a.machines().UpgradeMachines()
 	if err != nil {
 		a.machineError(err)
 		return
@@ -58,14 +48,7 @@ func (a *App) openUpgradeDialog() {
 				show(page + 1)
 				return
 			}
-			current, err := enabledUpgradeMachines(a.machines())
-			if err == nil && !slices.Equal(current, profiles) {
-				err = fmt.Errorf("enabled machines changed; reopen %s", api.UpgradeJobLabel)
-			}
-			if err == nil {
-				err = a.upgradeHook()
-			}
-			if err != nil {
+			if err := a.upgradeHook(profiles); err != nil {
 				a.machineError(err)
 			}
 		}

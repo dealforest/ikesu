@@ -113,6 +113,9 @@ func (s *Server) runStartJob(id string, p api.RunStartParams, upgrade bool) api.
 	cmdText := strings.Join(p.Argv, " ")
 	jobID := s.jobProcs.nextID()
 	logPath := s.jobLogPath(jobID, label)
+	if upgrade {
+		p.Argv = append(p.Argv, "--result-file", logPath+api.UpgradeResultSuffix)
+	}
 	if err := store.InsertPaneCommand(jobID, label, cmdText, cwd,
 		callerPane, callerAgent, completion, logPath, callerGeneration); err != nil {
 		return api.Failure(id, api.ErrJobStore, err.Error())

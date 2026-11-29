@@ -3,6 +3,8 @@ package dispatch
 import (
 	"os"
 	"syscall"
+
+	"github.com/kazuph/ikesu/internal/api"
 )
 
 // WithJobLogLock serializes late diagnostic publication with deletion of the
@@ -44,4 +46,4 @@ func withJobLogLock(path string, mode int, work func() error) (opened bool, err 
 	return true, work()
 }
 
-var jobFileSuffixes = []string{"", ".runner", ".result", ".cancel", ".monitor-stderr.log", ".monitor-exit.json", ".completion-unavailable.json"}
+var jobFileSuffixes = []string{"", ".runner", ".result", ".cancel", ".monitor-stderr.log", ".monitor-exit.json", ".completion-unavailable.json", api.UpgradeResultSuffix, api.UpgradeNotifiedSuffix}

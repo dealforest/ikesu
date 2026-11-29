@@ -7,8 +7,6 @@ import (
 	"strconv"
 	"strings"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/kazuph/ikesu/internal/childenv"
 	"github.com/kazuph/ikesu/internal/monitor"
 )
@@ -17,8 +15,11 @@ func watchExecutable(ctx context.Context, pid int, releases string) (string, err
 	// lsof can report other mapped text objects. Match the executable selected
 	// by the kernel as well so a mapped release file cannot qualify a process.
 	executable, err := monitor.Executable(pid)
-	if err != nil || !strings.HasPrefix(executable, releases+string(filepath.Separator)) {
-		return "", fmt.Errorf("not a retained executable")
+	if err != nil {
+		return "", err
+	}
+	if !strings.HasPrefix(executable, releases+string(filepath.Separator)) {
+		return executable, nil
 	}
 	cmd := childenv.CommandContext(ctx, "/usr/sbin/lsof", "-p", strconv.Itoa(pid), "-a", "-d", "txt", "-Fn")
 	output, err := cmd.Output()
@@ -31,11 +32,4 @@ func watchExecutable(ctx context.Context, pid int, releases string) (string, err
 		}
 	}
 	return "", fmt.Errorf("executable absent from lsof text entries")
-}
-
-func terminateDecisionWatch(p decisionWatchProcess) error {
-	if err := p.recheck(); err != nil {
-		return err
-	}
-	return unix.Kill(p.id.PID, unix.SIGTERM)
 }

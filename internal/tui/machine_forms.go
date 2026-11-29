@@ -10,6 +10,8 @@ import (
 	"github.com/kazuph/ikesu/internal/machine"
 	"github.com/kazuph/ikesu/internal/model"
 	"github.com/kazuph/ikesu/internal/render"
+
+	"github.com/kazuph/ikesu/internal/api"
 )
 
 // MachineForms shares the native form controls without owning a model or PTYs.
@@ -105,7 +107,9 @@ func (f *MachineForms) CloseDialog() {
 	}
 }
 
-func (f *MachineForms) SetUpgradeHook(start func() error) { f.app.SetUpgradeHook(start) }
+func (f *MachineForms) SetUpgradeHook(start func([]api.UpgradeMachine) error) {
+	f.app.SetUpgradeHook(start)
+}
 
 func (f *MachineForms) SetMachineRequester(request func(string) error) {
 	f.app.machineRequest = request

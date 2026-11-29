@@ -21,15 +21,18 @@ import (
 	"github.com/kazuph/ikesu/internal/retained"
 )
 
-const upgradeUsage = "Usage: ikesu upgrade [--session <name>]... [--brew <absolute-path>] [--all-machines]"
+const upgradeUsage = "Usage: ikesu upgrade [--session <name>]... [--brew <absolute-path>] [--all-machines] [--json]"
 const upgradeHelp = upgradeUsage + "\nUpdate through Homebrew and live-handoff running sessions without starting stopped sessions."
 
 var releaseVersion = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
 type upgradeOptions struct {
-	brew     string
-	sessions []string
-	all      bool
+	brew       string
+	sessions   []string
+	all        bool
+	json       bool
+	confirmed  []api.UpgradeMachine
+	resultPath string
 }
 
 func parseUpgrade(args []string) (upgradeOptions, error) {
@@ -37,12 +40,13 @@ func parseUpgrade(args []string) (upgradeOptions, error) {
 	for i := 0; i < len(args); i++ {
 		key, value, equals := strings.Cut(args[i], "=")
 		switch key {
-		case "--all-machines":
+		case "--all-machines", "--json":
 			if equals {
 				return opts, fmt.Errorf("%s does not take a value", key)
 			}
-			opts.all = true
-		case "--session", "--brew":
+			opts.all = opts.all || key == "--all-machines"
+			opts.json = opts.json || key == "--json"
+		case "--session", "--brew", "--confirmed-machines", "--result-file":
 			if !equals {
 				i++
 				if i == len(args) {
@@ -50,20 +54,33 @@ func parseUpgrade(args []string) (upgradeOptions, error) {
 				}
 				value = args[i]
 			}
-			if key == "--session" {
+			switch key {
+			case "--session":
 				if !api.ValidSessionName(value) || strings.ContainsRune(value, 0) {
 					return opts, fmt.Errorf("invalid session name %q", value)
 				}
 				opts.sessions = append(opts.sessions, value)
-			} else {
+			case "--brew":
 				if !filepath.IsAbs(value) {
 					return opts, fmt.Errorf("--brew requires an absolute path")
 				}
 				opts.brew = value
+			case "--confirmed-machines":
+				if err := json.Unmarshal([]byte(value), &opts.confirmed); err != nil || opts.confirmed == nil {
+					return opts, fmt.Errorf("invalid confirmed machines")
+				}
+			case "--result-file":
+				if !filepath.IsAbs(value) {
+					return opts, fmt.Errorf("--result-file requires an absolute path")
+				}
+				opts.resultPath = value
 			}
 		default:
 			return opts, fmt.Errorf("unknown upgrade option: %s", args[i])
 		}
+	}
+	if opts.confirmed != nil && !opts.all {
+		return opts, fmt.Errorf("--confirmed-machines requires --all-machines")
 	}
 	return opts, nil
 }
@@ -83,9 +100,17 @@ func (r *runner) upgradeCLI(args []string) int {
 	if len(opts.sessions) == 0 {
 		opts.sessions = []string{api.DefaultSession}
 	}
+	output := r.out()
+	if opts.json {
+		r.o.Stdout = r.errOut()
+	}
+	report := api.UpgradeResult{}
 	home, err := os.UserHomeDir()
 	if err == nil {
-		err = r.upgrade(home, opts)
+		err = r.upgrade(home, opts, &report)
+	}
+	if opts.json {
+		err = errors.Join(err, json.NewEncoder(output).Encode(report))
 	}
 	if err != nil {
 		fmt.Fprintln(r.errOut(), err)
@@ -94,7 +119,31 @@ func (r *runner) upgradeCLI(args []string) int {
 	return 0
 }
 
-func (r *runner) upgrade(home string, opts upgradeOptions) error {
+func (r *runner) upgrade(home string, opts upgradeOptions, report *api.UpgradeResult) (err error) {
+	plan := opts.confirmed
+	var catalogErr error
+	if opts.all && plan == nil {
+		plan, catalogErr = r.catalog().UpgradeMachines()
+	}
+	for _, m := range plan {
+		report.Machines = append(report.Machines, api.UpgradeMachineResult{Machine: m, Status: api.UpgradeUnstarted})
+	}
+	report.Machines = append(report.Machines, api.UpgradeMachineResult{
+		Machine: api.UpgradeMachine{ID: "local", Label: "Local"}, Status: api.UpgradeUnstarted,
+	})
+	local := &report.Machines[len(plan)]
+	persist := func() error { return saveUpgradeResult(opts.resultPath, report) }
+	defer func() {
+		err = errors.Join(err, persist())
+		printUpgradeResult(r.out(), report, opts.all)
+	}()
+	if catalogErr != nil {
+		local.Reason = catalogErr.Error()
+		return fmt.Errorf("read machines: %w", catalogErr)
+	}
+	if err := persist(); err != nil {
+		return err
+	}
 	entry := filepath.Join(home, ".local", "bin", "ikesu")
 	dir := filepath.Join(home, ".local", "lib", "ikesu")
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -111,33 +160,24 @@ func (r *runner) upgrade(home string, opts upgradeOptions) error {
 		}
 		return fmt.Errorf("lock upgrade: %w", err)
 	}
-	var remoteChanged bool
-	if opts.all {
-		var skipped []string
-		skipped, remoteChanged, err = r.upgradeRemotes()
-		defer func() {
-			if len(skipped) != 0 {
-				fmt.Fprintf(r.out(), "Machines not updated: %s\n", strings.Join(skipped, ", "))
-			}
-		}()
-		if err != nil {
+	for i := range plan {
+		if err := r.upgradeRemote(&report.Machines[i], persist); err != nil {
+			return err
+		}
+		if err := persist(); err != nil {
 			return err
 		}
 	}
-	before, after := "unavailable", "unavailable"
-	changed, err := upgradeLocal(home, entry, opts, r.out(), r.errOut(), &before, &after)
-	if err != nil {
-		fmt.Fprintf(r.out(), "local: %s -> %s; failed: %v\n", before, after, err)
+	local.Status = api.UpgradeUnknown
+	if err := persist(); err != nil {
 		return err
 	}
-	if !changed && !remoteChanged {
-		message := "Already up to date"
-		if opts.all {
-			message += " on all machines"
-		}
-		fmt.Fprintln(r.out(), message)
+	changed, err := upgradeLocal(home, entry, opts, r.out(), r.errOut(), &local.Before, &local.After)
+	if err != nil {
+		local.Status, local.Reason = api.UpgradeFailed, err.Error()
+		return err
 	}
-	fmt.Fprintf(r.out(), "local: %s -> %s\n", before, after)
+	local.Status, local.Changed = api.UpgradeSucceeded, changed
 	return nil
 }
 
@@ -159,8 +199,10 @@ func upgradeLocal(home, entry string, opts upgradeOptions, out, warnings io.Writ
 				fmt.Fprintf(out, "  %s: %s\n", session, version)
 			}
 		}
-		if version, err := binaryVersion(entry); err == nil {
-			*after = version
+		if *after == "" {
+			if version, err := binaryVersion(entry); err == nil {
+				*after = version
+			}
 		}
 		fmt.Fprintf(out, "entry version: %s (%s)\n", *after, entry)
 	}()
@@ -239,13 +281,19 @@ func upgradeLocal(home, entry string, opts upgradeOptions, out, warnings io.Writ
 		}
 		changed = true
 	}
+	watches := findDecisionWatches(home, warnings)
 	if link, err := os.Readlink(entry); err != nil || link != target {
 		if err := publishUpgradeEntry(entry, target); err != nil {
 			return false, err
 		}
 		changed = true
 	}
-	restartDecisionWatches(home, version, out, warnings)
+	actual, err := binaryVersion(entry)
+	if err != nil || actual != version {
+		return false, fmt.Errorf("cannot verify updated entry version %q: got %q: %v", version, actual, err)
+	}
+	*after = actual
+	observeDecisionWatches(watches, version, out, warnings)
 	return changed, nil
 }
 

@@ -2,83 +2,96 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os/exec"
-	"slices"
 	"strings"
 
+	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/childenv"
 	"github.com/kazuph/ikesu/internal/machine"
 )
 
-func (r *runner) upgradeRemotes() (skipped []string, changed bool, err error) {
+func (r *runner) confirmedUpgradeProfile(plan api.UpgradeMachine) (machine.Profile, bool, error) {
 	profiles, err := r.catalog().Read()
 	if err != nil {
-		return nil, false, fmt.Errorf("read machines: %w", err)
+		return machine.Profile{}, false, err
 	}
+	var found machine.Profile
+	count := 0
 	for _, p := range profiles {
-		if !p.Enabled {
-			continue
+		if p.ID == plan.ID {
+			found = p
+			count++
 		}
-		before, err := r.upgradeRemoteVersion(p)
-		var status *exec.ExitError
-		if errors.As(err, &status) && status.ExitCode() == 255 {
-			fmt.Fprintf(r.out(), "%s: unavailable -> unavailable; not updated: %v\n", p.Label, err)
-			skipped = append(skipped, p.Label)
-			continue
-		}
-		if err != nil {
-			return skipped, changed, fmt.Errorf("%s: cannot query remote ikesu version: %w", p.Label, err)
-		}
-		help, err := r.upgradeSSH(p, "upgrade", "--help")
-		if errors.As(err, &status) && status.ExitCode() == 255 {
-			fmt.Fprintf(r.out(), "%s: %s -> unavailable; not updated: %v\n", p.Label, before, err)
-			skipped = append(skipped, p.Label)
-			continue
-		}
-		if err != nil || !strings.Contains(help, "Usage: ikesu upgrade ") {
-			return skipped, changed, fmt.Errorf("%s: %s -> %s; this machine must first be updated with scripts/ikesu-upgrade.sh", p.Label, before, before)
-		}
-		fmt.Fprintf(r.out(), "Updating %s (%s)...\n", p.Label, before)
-		output, err := r.upgradeRemoteMachine(p)
-		after, probeErr := r.upgradeRemoteVersion(p)
-		if probeErr != nil {
-			after = "unavailable"
-		}
-		if err != nil {
-			return skipped, changed, fmt.Errorf("%s: %s -> %s; upgrade failed: %w", p.Label, before, after, err)
-		}
-		if probeErr != nil {
-			return skipped, changed, fmt.Errorf("%s: %s -> %s; cannot verify remote entry version: %w", p.Label, before, after, probeErr)
-		}
-		changed = changed || !slices.Contains(strings.Split(output, "\n"), "Already up to date")
-		fmt.Fprintf(r.out(), "%s: %s -> %s\n", p.Label, before, after)
 	}
-	return skipped, changed || len(skipped) > 0, nil
+	return found, count == 1 && found.Enabled && found.UpgradeMachine() == plan, nil
 }
 
-func (r *runner) upgradeSSH(p machine.Profile, args ...string) (string, error) {
-	return checkedUpgradeCommand(childenv.Command("ssh", machine.ForwardArgs(p, r.remoteMachineBinary(), args)...))
-}
-
-func (r *runner) upgradeRemoteMachine(p machine.Profile) (string, error) {
-	cmd := childenv.Command("ssh", machine.ForwardArgs(p, r.remoteMachineBinary(), []string{"upgrade"})...)
-	var output, stderr bytes.Buffer
-	cmd.Stdout = io.MultiWriter(r.out(), &output)
-	cmd.Stderr = io.MultiWriter(r.errOut(), &stderr)
-	err := cmd.Run()
+func (r *runner) upgradeRemote(row *api.UpgradeMachineResult, persist func() error) error {
+	p, ok, err := r.confirmedUpgradeProfile(row.Machine)
 	if err != nil {
-		return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+		row.Reason = err.Error()
+		return fmt.Errorf("read machines: %w", err)
 	}
-	return output.String(), nil
+	if !ok {
+		row.Reason = "catalog entry changed after confirmation"
+		return nil
+	}
+	help, err := checkedUpgradeCommand(r.upgradeSSH(p, "upgrade", "--help"))
+	var status *exec.ExitError
+	if errors.As(err, &status) && status.ExitCode() == 255 {
+		row.Status, row.Reason = api.UpgradeUnreachable, err.Error()
+		return nil
+	}
+	if err != nil || !strings.Contains(help, "--json") {
+		row.Status = api.UpgradeFailed
+		row.Reason = "this machine must first be updated with scripts/ikesu-upgrade.sh"
+		return fmt.Errorf("%s: %s", p.Label, row.Reason)
+	}
+	if _, matches, err := r.confirmedUpgradeProfile(row.Machine); err != nil || !matches {
+		row.Reason = "catalog entry changed after confirmation"
+		if err != nil {
+			row.Reason = err.Error()
+			return fmt.Errorf("read machines: %w", err)
+		}
+		return nil
+	}
+	row.Status, row.Reason = api.UpgradeUnknown, "connection ended before a verified result"
+	if err := persist(); err != nil {
+		return err
+	}
+	fmt.Fprintf(r.out(), "Updating %s...\n", p.Label)
+	cmd := r.upgradeSSH(p, "upgrade", "--json")
+	var stderr bytes.Buffer
+	cmd.Stderr = io.MultiWriter(r.out(), &stderr)
+	output, runErr := cmd.Output()
+	var report api.UpgradeResult
+	if err := json.Unmarshal(output, &report); err != nil || len(report.Machines) != 1 ||
+		report.Machines[0].Machine.ID != "local" {
+		row.Reason = strings.TrimSpace(fmt.Sprintf("no verified remote result (%v): %s", runErr, stderr.String()))
+		return fmt.Errorf("%s: %s", p.Label, row.Reason)
+	}
+	result := report.Machines[0]
+	if result.Status == api.UpgradeSucceeded && !releaseVersion.MatchString(result.After) {
+		row.Reason = "remote upgrade did not verify the entry version"
+		return fmt.Errorf("%s: %s", p.Label, row.Reason)
+	}
+	if (runErr != nil && result.Status == api.UpgradeSucceeded) ||
+		(result.Status != api.UpgradeSucceeded && result.Status != api.UpgradeFailed) {
+		row.Reason = "remote upgrade returned an inconsistent result"
+		return fmt.Errorf("%s: %s", p.Label, row.Reason)
+	}
+	result.Machine = row.Machine
+	*row = result
+	if row.Status != api.UpgradeSucceeded {
+		return fmt.Errorf("%s: upgrade failed: %s", p.Label, row.Reason)
+	}
+	return nil
 }
 
-func (r *runner) upgradeRemoteVersion(p machine.Profile) (string, error) {
-	line, err := r.upgradeSSH(p, "--version")
-	if err != nil {
-		return "", err
-	}
-	return parseUpgradeVersion(line)
+func (r *runner) upgradeSSH(p machine.Profile, args ...string) *exec.Cmd {
+	return childenv.Command("ssh", machine.ForwardArgs(p, r.remoteMachineBinary(), args)...)
 }

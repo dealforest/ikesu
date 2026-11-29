@@ -663,8 +663,8 @@ func runEndpointWithClock(session, version string, peer endpoint.Peer, clock gra
 	})
 	s.app.SetChangeHook(s.markSessionDirty)
 	s.app.SetRestartHook(s.requestRestart)
-	s.app.SetUpgradeHook(func() error {
-		resp := s.startUpgradeJob("ui:upgrade:start")
+	s.app.SetUpgradeHook(func(machines []api.UpgradeMachine) error {
+		resp := s.startUpgradeJob("ui:upgrade:start", machines)
 		if resp.Err != nil {
 			return resp.Err
 		}

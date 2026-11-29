@@ -77,7 +77,6 @@ func (s *Server) jobCacheLoop(stop <-chan struct{}, done chan<- struct{}) {
 	var previous [2]databaseStamp
 	var lastRead, lastCleanup time.Time
 	interval := jobIdleRefresh
-	var shownUpgrades map[string]bool
 	refresh := func(force bool) {
 		now := time.Now()
 		stamp := jobDatabaseStamp(s.session)
@@ -127,13 +126,13 @@ func (s *Server) jobCacheLoop(stop <-chan struct{}, done chan<- struct{}) {
 		s.jobCache.mu.Lock()
 		s.jobCache.jobs, s.jobCache.alive, s.jobCache.readAt, s.jobCache.err = jobs, alive, now, nil
 		s.jobCache.mu.Unlock()
-		notices, recent := upgradeNotices(jobs, shownUpgrades, now)
-		shownUpgrades = recent
+		notice := nextUpgradeNotice(jobs)
+		if notice != nil {
+			interval = jobActiveRefresh
+		}
 		s.app.Do(func() {
 			s.app.RefreshJobs()
-			for _, notice := range notices {
-				s.app.ShowToast(notice.title, notice.body, notice.kind, -1)
-			}
+			s.deliverUpgradeNotice(notice)
 			if changed {
 				s.flushAllMail()
 			}

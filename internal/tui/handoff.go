@@ -29,6 +29,12 @@ type HandoffState struct {
 	SizeBases           map[int]sizeBasisTransfer
 	WorkspaceLabels     map[int]workspaceLabelTransfer
 	WorkspaceNames      map[int]string
+	UpgradeToast        *UpgradeToastTransfer
+}
+
+type UpgradeToastTransfer struct {
+	Title, Body, Kind string
+	Until             time.Time
 }
 
 type workspaceLabelTransfer struct {
@@ -49,6 +55,9 @@ type FossilTransfer struct {
 
 func (a *App) HandoffState() HandoffState {
 	t := HandoffState{State: a.st, Counters: a.st.HandoffCounters(), Sessions: a.SessionRecords(), Reported: map[int]ReportTransfer{}, Scroll: a.scroll, BlockerObservations: a.blockerObservations}
+	if a.toast != nil && a.toast.upgrade && time.Now().Before(a.toast.until) {
+		t.UpgradeToast = &UpgradeToastTransfer{a.toast.title, a.toast.body, a.toast.kind, a.toast.until}
+	}
 	t.WorkspaceLabels = map[int]workspaceLabelTransfer{}
 	for id, label := range a.workspaceLabels {
 		t.WorkspaceLabels[id] = workspaceLabelTransfer{label.cwd, label.name}
@@ -78,6 +87,10 @@ func (a *App) HandoffState() HandoffState {
 }
 func (a *App) RestoreHandoff(t HandoffState) {
 	a.st = t.State
+	if toast := t.UpgradeToast; toast != nil && time.Now().Before(toast.Until) {
+		a.ShowUpgradeToast(toast.Title, toast.Body, toast.Kind)
+		a.toast.until = toast.Until
+	}
 	a.workspaceLabels = map[int]workspaceDirectoryLabel{}
 	for id, label := range t.WorkspaceLabels {
 		a.workspaceLabels[id] = workspaceDirectoryLabel{label.Cwd, label.Name}
