@@ -11,10 +11,6 @@ import (
 	"github.com/kazuph/ikesu/internal/render"
 )
 
-func machineFailureToast(title, reason string) render.Toast {
-	return render.Toast{Title: title, Body: strings.Join(strings.Fields(ansi.Strip(reason)), " ")}
-}
-
 func (m *machineClient) rejectOfflineSwitch(e *managedEndpoint) error {
 	m.suppressRelease = true
 	m.pending = nil

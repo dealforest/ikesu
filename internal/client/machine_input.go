@@ -395,7 +395,7 @@ func (m *machineClient) input(event input.Event) error {
 						}
 						(*folded)[hit.Machine] = !(*folded)[hit.Machine]
 					}
-					if !m.endpoints[hit.Machine].profile.Enabled {
+					if e := m.endpoints[hit.Machine]; !e.profile.Enabled || e.autoDisconnected {
 						m.suppressRelease = true
 						if toggled {
 							return m.paint()

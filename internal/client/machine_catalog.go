@@ -1,10 +1,8 @@
 package client
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 
 	"github.com/kazuph/ikesu/internal/api"
@@ -23,15 +21,9 @@ func (m *machineClient) refreshMachineCatalog() error {
 }
 
 func (m *machineClient) syncMachineCatalog() error {
-	data, err := os.ReadFile(m.catalogPath())
-	if err != nil && !os.IsNotExist(err) {
+	profiles, err := (machine.Catalog{Path: m.catalogPath()}).Read()
+	if err != nil {
 		return fmt.Errorf("machine catalog: %w", err)
-	}
-	var profiles []machine.Profile
-	if err == nil {
-		if err = json.Unmarshal(data, &profiles); err != nil {
-			return fmt.Errorf("machine catalog: %w", err)
-		}
 	}
 	next := map[string]machine.Profile{}
 	order := []string{"local"}
@@ -54,38 +46,22 @@ func (m *machineClient) syncMachineCatalog() error {
 		if changedEndpoint {
 			e.selection = nil
 		}
-		if changedEndpoint || (!profile.Enabled && (e.profile.Enabled || id == m.active)) {
-			if m.pending != nil && m.pending.id == id {
-				m.pending = nil
-			}
-			if m.drag != nil && m.drag.id == id {
-				m.drag = nil
-			}
-			if e.cancel != nil {
-				e.cancel()
-			}
-			m.pruneDisconnect(id)
-			e.attempt++
-			e.connection = nil
-			e.retry = retryPolicy{}
-			e.removed = !exists
-			if exists {
-				e.status, e.reason = "disconnected", "machine is disconnected"
-				e.approval = ""
-			} else {
-				e.status, e.reason = "removed", "machine was removed"
-			}
-			m.idleDisconnect(id, errors.New(e.reason))
-			m.runawayDisconnect(id)
-			if exists && !profile.Enabled && id == m.active {
-				m.showLocalAfterDisconnect()
-			}
+		switch {
+		case exists && !profile.Enabled && (changedEndpoint || e.profile.Enabled || id == m.active):
+			m.stopEndpoint(id, "disconnected", "machine is disconnected")
+			e.autoDisconnected = false
+		case !exists:
+			m.retireEndpoint(id, "removed", "machine was removed")
+			e.removed = true
 			if id != m.active {
-				e.snapshot = nil
-			}
-			if !exists && id != m.active {
 				delete(m.endpoints, id)
 			}
+		case changedEndpoint:
+			reason := "machine is disconnected"
+			if e.autoDisconnected {
+				reason = e.reason
+			}
+			m.retireEndpoint(id, "disconnected", reason)
 		}
 	}
 	m.order = order
@@ -96,9 +72,12 @@ func (m *machineClient) syncMachineCatalog() error {
 			m.endpoints[profile.ID] = e
 		}
 		wasEnabled := e.profile.Enabled
+		if profile.Enabled && (!wasEnabled || profile.ConnectRevision != e.profile.ConnectRevision) {
+			e.autoDisconnected = false
+		}
 		e.profile = profile
 		e.removed = false
-		if profile.Enabled && (!wasEnabled || e.status == "disconnected") {
+		if profile.Enabled && !e.autoDisconnected && (!wasEnabled || e.status == "disconnected") {
 			if m.legacyLocal() {
 				e.status, e.reason = "unsupported", machineSidebarUnsupported
 				continue
@@ -111,12 +90,47 @@ func (m *machineClient) syncMachineCatalog() error {
 			e.status = "disconnected"
 		}
 	}
+	m.syncCatalogOyagoi()
+	return nil
+}
+
+func (m *machineClient) syncCatalogOyagoi() {
 	for id := range m.endpoints {
 		if err := m.syncOyagoi(id); err != nil {
 			m.notify(err.Error())
 		}
 	}
-	return nil
+}
+
+func (m *machineClient) stopEndpoint(id string, status, reason string) {
+	m.retireEndpoint(id, status, reason)
+	if id == m.active {
+		m.showLocalAfterDisconnect()
+		m.endpoints[id].snapshot = nil
+	}
+}
+
+func (m *machineClient) retireEndpoint(id string, status, reason string) {
+	e := m.endpoints[id]
+	if m.pending != nil && m.pending.id == id {
+		m.pending = nil
+	}
+	if m.drag != nil && m.drag.id == id {
+		m.drag = nil
+	}
+	if e.cancel != nil {
+		e.cancel()
+	}
+	m.pruneDisconnect(id)
+	e.attempt++
+	e.connection = nil
+	e.retry = retryPolicy{}
+	e.status, e.reason, e.approval = status, reason, ""
+	m.idleDisconnect(id, errors.New(reason))
+	m.runawayDisconnect(id)
+	if id != m.active {
+		e.snapshot = nil
+	}
 }
 
 func (m *machineClient) showLocalAfterDisconnect() {

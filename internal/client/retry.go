@@ -24,7 +24,6 @@ const (
 
 type retryPolicy struct {
 	next, connectedAt, offlineSince time.Time
-	disconnectSaveAfter             time.Time
 	delay                           time.Duration
 	attention, manual               bool
 }
@@ -38,7 +37,6 @@ func (p *retryPolicy) started(now time.Time) {
 func (p *retryPolicy) connected(now time.Time) {
 	p.connectedAt = now
 	p.offlineSince = time.Time{}
-	p.disconnectSaveAfter = time.Time{}
 	p.next = time.Time{}
 	p.attention, p.manual = false, false
 }

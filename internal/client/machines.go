@@ -49,6 +49,7 @@ type managedEndpoint struct {
 	requestAck               bool
 	hostKbdFlags             int
 	removed                  bool
+	autoDisconnected         bool
 	paste                    *clipboardPaste
 	restarting               bool
 	upgradePending           bool
@@ -165,8 +166,6 @@ type machineClient struct {
 	idleRequest       uint64
 	idleToast         string
 	readClipboard     func(context.Context) (clipboardContent, error)
-
-	autoDisconnectNotices []render.Toast
 
 	focusKnown           bool
 	lastClientView       *api.ClientView
@@ -515,10 +514,12 @@ func (m *machineClient) advance(now time.Time) {
 	}
 	autoDisconnectAfter := m.autoDisconnectAfter()
 	for id, e := range m.endpoints {
+		if e.autoDisconnected {
+			continue
+		}
 		if deadline := e.autoDisconnectDeadline(autoDisconnectAfter); id != "local" && !deadline.IsZero() && !now.Before(deadline) {
-			if m.autoDisconnect(e, autoDisconnectAfter, now) {
-				continue
-			}
+			m.autoDisconnect(id, autoDisconnectAfter)
+			continue
 		}
 		if retry, notify := e.retry.due(now); retry {
 			if notify {
@@ -530,13 +531,7 @@ func (m *machineClient) advance(now time.Time) {
 			m.advanceRemoteProbe(id, c, now)
 		}
 	}
-	if m.machineToast == nil && len(m.autoDisconnectNotices) != 0 {
-		toast := m.autoDisconnectNotices[0]
-		m.autoDisconnectNotices[0] = render.Toast{}
-		m.autoDisconnectNotices = m.autoDisconnectNotices[1:]
-		m.machineToast = &toast
-		m.noticeUntil = now.Add(connectionNotice)
-	}
+
 }
 
 func (c *endpointConnection) resetRemoteProbe() {

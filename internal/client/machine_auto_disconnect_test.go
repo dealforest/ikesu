@@ -1,21 +1,25 @@
 package client
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/machine"
+	"github.com/kazuph/ikesu/internal/render"
 )
 
-func TestMachineAutoDisconnectDeadlineAndPersistence(t *testing.T) {
+func TestMachineAutoDisconnectDeadlineAndCatalogUnchanged(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		after         time.Duration
@@ -43,6 +47,14 @@ func TestMachineAutoDisconnectDeadlineAndPersistence(t *testing.T) {
 				defer func() { cancel(); peer.Close(); m.workers.Wait() }()
 				catalog := machine.Catalog{Path: m.catalogPath()}
 				profile, err := catalog.AddVerified("host", "Remote", "default")
+				if err != nil {
+					t.Fatal(err)
+				}
+				before, err := os.ReadFile(catalog.Path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				stat, err := os.Stat(catalog.Path)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -97,11 +109,23 @@ func TestMachineAutoDisconnectDeadlineAndPersistence(t *testing.T) {
 				}
 				time.Sleep(time.Nanosecond)
 				m.advance(time.Now())
-				saved := catalog.Load()
-				if len(saved) != 1 || saved[0].Enabled || remote.profile != saved[0] || remote.status != "disconnected" || remote.retry != (retryPolicy{}) || remote.attempt != attempt+1 {
-					t.Fatalf("deadline did not save the disconnect and stop retrying: profile=%+v state=%+v", saved, remote)
+				current, err := os.ReadFile(catalog.Path)
+				if err != nil {
+					t.Fatal(err)
 				}
-				if m.machineToast == nil || !strings.Contains(m.machineToast.Title, "Remote: automatically disconnected") || !strings.Contains(m.machineToast.Body, lastReason) {
+				currentStat, err := os.Stat(catalog.Path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !bytes.Equal(current, before) || !os.SameFile(stat, currentStat) || !catalog.Load()[0].Enabled {
+					t.Fatal("viewer rewrote the shared catalog")
+				}
+				wantReason := fmt.Sprintf("automatically disconnected after %s: %s", tc.after, lastReason)
+				if !remote.autoDisconnected || remote.profile != profile || remote.status != "disconnected" ||
+					remote.retry != (retryPolicy{}) || remote.attempt != attempt+1 || remote.reason != wantReason {
+					t.Fatalf("deadline did not stop this viewer: %+v", remote)
+				}
+				if m.machineToast == nil || m.machineToast.Title != "Remote" || m.machineToast.Body != wantReason {
 					t.Fatalf("disconnect notice did not include the reason: %+v", m.machineToast)
 				}
 				if !m.nextDeadline().Equal(m.noticeUntil) {
@@ -109,5 +133,116 @@ func TestMachineAutoDisconnectDeadlineAndPersistence(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestMachineAutoDisconnectIsPerViewerAndConnectRestarts(t *testing.T) {
+	healthy := newRightMachineHarness(t)
+	peer := healthy.m
+	t.Setenv("IKESU_STATE_DIR", filepath.Dir(healthy.dirs["local"]))
+	configPath := filepath.Join(t.TempDir(), "invalid.toml")
+	if err := os.WriteFile(configPath, []byte("["), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(config.EnvVar, configPath) // The restarted worker exercises the real configuration error path.
+	cfg := *peer.settings.config
+	cfg.Remote.AutoDisconnectAfter = time.Minute
+	out, err := os.CreateTemp(t.TempDir(), "terminal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	profile := peer.endpoints["remote"].profile
+	profile.Target = "127.0.0.1"
+	peer.endpoints["remote"].profile = profile
+	failed := &managedEndpoint{profile: profile, status: "reconnecting", reason: "SSH connection refused"}
+	m := &machineClient{ctx: ctx, session: peer.session, active: "local", order: []string{"local", "remote"}, out: out,
+		size: peer.size, settings: &localSettings{config: &cfg}, events: make(chan endpointEvent, 8),
+		endpoints: map[string]*managedEndpoint{"remote": failed, "local": {
+			profile: peer.endpoints["local"].profile, snapshot: peer.endpoints["local"].snapshot,
+		}},
+	}
+	defer func() { cancel(); m.workers.Wait() }()
+	catalog := machine.Catalog{Path: m.catalogPath()}
+	saved, err := json.Marshal([]machine.Profile{profile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(catalog.Path, saved, 0600); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	failed.retry.failed(now.Add(-cfg.Remote.AutoDisconnectAfter), false, false)
+	m.advance(now)
+	if !failed.autoDisconnected {
+		t.Fatal("failed viewer did not stop")
+	}
+	healthyRemote := peer.endpoints["remote"]
+	healthyConnection := healthyRemote.connection
+	if err := peer.syncMachineCatalog(); err != nil {
+		t.Fatal(err)
+	}
+	if healthyRemote.connection != healthyConnection || healthyRemote.autoDisconnected {
+		t.Fatal("automatic disconnect leaked to a separate viewer")
+	}
+	before := len(healthyRemote.snapshot.State.Workspaces)
+	healthy.api("remote", api.MethodWorkspaceCreate, api.WorkspaceCreateParams{Label: new("still-connected")})
+	healthy.until("other viewer receives workspace update", func() bool {
+		return len(healthyRemote.snapshot.State.Workspaces) > before
+	})
+
+	if _, err := catalog.Change(profile.ID, "rename", "Still disconnected", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.refreshMachineCatalog(); err != nil {
+		t.Fatal(err)
+	}
+	if !failed.autoDisconnected {
+		t.Fatal("ordinary catalog reload resumed a stopped viewer")
+	}
+
+	var button render.MachineHit
+	for _, hit := range m.sidebar.Hits {
+		if hit.Machine == profile.ID && hit.Connect {
+			button = hit
+			break
+		}
+	}
+	if button.Rect.W == 0 {
+		t.Fatal("automatic disconnect did not show [connect]")
+	}
+	raw := fmt.Sprintf("\x1b[<0;%d;%dM", button.Rect.X+1, button.Rect.Y+1)
+	attempt := failed.attempt
+	if err := m.input(mouseEvent(t, raw)); err != nil {
+		t.Fatal(err)
+	}
+	if failed.autoDisconnected || failed.attempt != attempt+1 || !failed.profile.Enabled {
+		t.Fatalf("[connect] did not start a new attempt: %+v", failed)
+	}
+	if err := m.refreshMachineCatalog(); err != nil {
+		t.Fatal(err)
+	}
+	if failed.autoDisconnected || failed.attempt != attempt+1 {
+		t.Fatal("catalog reload changed the manually restarted attempt")
+	}
+	if err := peer.syncMachineCatalog(); err != nil {
+		t.Fatal(err)
+	}
+	if healthyRemote.connection != healthyConnection {
+		t.Fatal("explicit connect restarted a healthy viewer")
+	}
+
+	// The CLI uses the same catalog action and can retry an already enabled profile.
+	m.autoDisconnect(profile.ID, cfg.Remote.AutoDisconnectAfter)
+	attempt = failed.attempt
+	if _, err := catalog.Change(profile.ID, "enable", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.refreshMachineCatalog(); err != nil {
+		t.Fatal(err)
+	}
+	if failed.autoDisconnected || failed.attempt != attempt+1 {
+		t.Fatal("an explicit catalog connect did not restart the viewer")
 	}
 }
