@@ -20,7 +20,7 @@ func clearSidebarCardBackground(f *Frame, s *model.AppState, row SidebarRow, x, 
 		if width > 1 {
 			f.Set(x, y, "▌", uv.Style{Fg: f.Palette.Accent})
 		} else if cell := f.Cell(x, y); cell != nil {
-			cell.Style.Bg = f.Palette.PanelBG
+			cell.Style.Bg = highlighted(f.Palette.PanelBG)
 		}
 	}
 }
