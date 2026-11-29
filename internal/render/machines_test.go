@@ -125,11 +125,11 @@ func TestMachineSidebarScrollRetainsHeadingsAndFullCardWidth(t *testing.T) {
 		remote.State.Apply(model.CmdNewWorkspace{Cwd: t.TempDir(), NoFocus: true})
 	}
 	m := MachineSidebar{Active: "local", Groups: []MachineGroup{{ID: "local", Input: &local}, {ID: "remote", Label: "Mini test", Input: &remote}, {ID: "second", Label: "Second mini", Input: &second}}}
-	for _, scenario := range []struct{ offset, remoteHeader, firstCard, secondHeader int }{{0, 9, 0, -1}, {3, 7, 1, -1}, {12, 7, 5, 15}} {
+	for _, scenario := range []struct{ offset, remoteHeader, firstCard, secondHeader int }{{0, 10, 0, -1}, {3, 8, 1, -1}, {11, 8, 5, 17}, {15, 8, -1, 14}} {
 		m.Scroll = scenario.offset
 		out := ComposeMachines(local, &m)
-		if m.MaxScroll != 11 || m.Scroll != min(scenario.offset, m.MaxScroll) {
-			t.Fatalf("scroll=%d max=%d at offset %d, want clamped to 11", m.Scroll, m.MaxScroll, scenario.offset)
+		if m.MaxScroll != 14 || m.Scroll != min(scenario.offset, m.MaxScroll) {
+			t.Fatalf("scroll=%d max=%d at offset %d, want clamped to 14", m.Scroll, m.MaxScroll, scenario.offset)
 		}
 		if out.Frame.Cell(0, 2).Content != "▾" || out.Frame.Cell(2, 4).Content != "▾" {
 			t.Fatal("Local section heading scrolled out")
@@ -162,7 +162,7 @@ func TestMachineSidebarScrollRetainsHeadingsAndFullCardWidth(t *testing.T) {
 				t.Fatal("next group clipped or misplaced", hit, scenario)
 			}
 		}
-		if !found {
+		if !found && scenario.firstCard >= 0 {
 			t.Fatal("remote cards disappeared")
 		}
 		if scenario.secondHeader >= 0 {
@@ -217,7 +217,7 @@ func TestPendingMachineSectionHighlightsOnlyItsTargetWithoutSelectingRemote(t *t
 	local, remote := Input{ServerUI: true, State: localState}, Input{ServerUI: true, State: remoteState}
 	machines := MachineSidebar{Groups: []MachineGroup{{ID: "local", Input: &local}, {ID: "remote", Input: &remote}}, Active: "local", DropMachine: "remote", DropSection: model.SectionWork}
 	out := ComposeMachines(local, &machines)
-	found := false
+	found, insertionFound := false, false
 	for _, hit := range machines.Hits {
 		if hit.Machine == "remote" && hit.Row.Kind == RowSection && hit.Row.Section == model.SectionWork {
 			found = true
@@ -246,13 +246,19 @@ func TestPendingMachineSectionHighlightsOnlyItsTargetWithoutSelectingRemote(t *t
 			t.Fatal("pending section move selected a hidden Remote card")
 		}
 		if hit.Machine == "remote" && hit.Row.Kind == RowWorkspace && remoteState.Workspaces[hit.Row.Ws].SidebarSection() == model.SectionWork {
-			cell := out.Frame.Cell(hit.Rect.X+1, hit.Rect.Y-1)
-			if cell.Content != "▾" || cell.Style.UnderlineColor != out.Frame.Palette.Accent {
-				t.Fatal("pending section move has no insertion underline below its heading", cell.Style)
+			insertionFound = true
+			y := hit.Rect.Y - 1
+			if out.Frame.Cell(hit.Rect.X-1, y).Content != "│" {
+				t.Fatal("pending section move erased the guide")
+			}
+			for x := hit.Rect.X; x < hit.Rect.X+hit.Rect.W; x++ {
+				if cell := out.Frame.Cell(x, y); cell.Content != "─" || cell.Style.Fg != out.Frame.Palette.Accent {
+					t.Fatalf("pending section move has no insertion line in the spacer at %d,%d: %+v", x, y, cell)
+				}
 			}
 		}
 	}
-	if !found || remote.DragSection != "" || localState.Active != 0 || remoteState.Active != 0 {
+	if !found || !insertionFound || remote.DragSection != "" || localState.Active != 0 || remoteState.Active != 0 {
 		t.Fatal("missing target or composition mutated endpoint navigation")
 	}
 }

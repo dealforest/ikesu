@@ -155,17 +155,27 @@ func TestMachineSidebarContinuousRowsAtEveryWidth(t *testing.T) {
 			Right, Header bool
 		}
 		var expected []row
-		for _, w := range []int{26, 18, 17, 10, 5, 3, 2} {
+		for _, w := range []int{18, 17, 10, 5, 3, 2, 26} {
 			continuousWidth(in, w)
 			ComposeMachines(in, &m)
 			var got []row
+			var previous SidebarRowKind
+			spacers := 0
 			for _, hit := range m.Hits {
 				if hit.IsHeaderButton() {
 					continue
 				}
-				got = append(got, row{hit.Machine, hit.Row, hit.Rect.Y, hit.Right, hit.Header})
+				y := hit.Rect.Y
+				if !hit.Right && w >= 19 {
+					if hit.Row.Kind == RowWorkspace && previous == RowSection {
+						spacers++
+					}
+					y -= spacers
+					previous = hit.Row.Kind
+				}
+				got = append(got, row{hit.Machine, hit.Row, y, hit.Right, hit.Header})
 			}
-			if w == 26 {
+			if w == 18 {
 				expected = got
 			} else if !reflect.DeepEqual(got, expected) {
 				t.Fatalf("jobs=%t width=%d changes machine targets/rows\ngot=%+v\nwant=%+v", jobs, w, got, expected)

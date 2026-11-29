@@ -93,6 +93,52 @@ func TestMachineSidebarWheelIgnoresHorizontalAndClamps(t *testing.T) {
 	}
 }
 
+func TestMachineSidebarWorkspaceKeysCrossSectionSpacer(t *testing.T) {
+	t.Parallel()
+	m := cycleFixture(t)
+	out, err := os.CreateTemp(t.TempDir(), "viewer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	m.out, m.size = out, tui.Winsize{Cols: 120, Rows: 40}
+	state := m.endpoints["local"].snapshot.State
+	state.SidebarSize, state.Active = 26, 0
+	state.Workspaces[0].Section = model.SectionFavorite
+	state.Workspaces[1].Section = model.SectionWork
+	if err := m.paint(); err != nil {
+		t.Fatal(err)
+	}
+
+	headingY, cardY := -1, -1
+	for _, hit := range m.sidebar.Hits {
+		if hit.Right || hit.Machine != "local" {
+			continue
+		}
+		if hit.Row.Kind == render.RowSection && hit.Row.Section == model.SectionWork {
+			headingY = hit.Rect.Y
+		}
+		if hit.Row.Kind == render.RowWorkspace && hit.Workspace == state.Workspaces[1].ID {
+			cardY = hit.Rect.Y
+		}
+	}
+	if headingY < 0 || cardY != headingY+2 {
+		t.Fatalf("work heading at %d and card at %d should have a spacer", headingY, cardY)
+	}
+	for _, step := range []struct {
+		key   rune
+		index int
+	}{{'j', 1}, {'k', 0}} {
+		if err := m.input(cycleKey(step.key)); err != nil {
+			t.Fatal(err)
+		}
+		want := state.Workspaces[step.index].ID
+		if m.pending == nil || m.pending.id != "local" || m.pending.workspace != want || !m.pending.requested {
+			t.Fatalf("key %c targeted %+v, want Local workspace %d", step.key, m.pending, want)
+		}
+	}
+}
+
 func TestMachineSidebarSectionToggleAndNewWhenScrolled(t *testing.T) {
 	out, err := os.CreateTemp(t.TempDir(), "viewer")
 	if err != nil {

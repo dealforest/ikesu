@@ -283,8 +283,8 @@ func checkMachineSidebarBalance(t *testing.T, f *Frame, in Input, m *MachineSide
 					t.Fatalf("section label column = %q", got)
 				}
 			case RowWorkspace, RowGit:
-				if prev.Row.Kind == RowSection && (hit.Row.Kind != RowWorkspace || r.Y != prev.Rect.Y+1) {
-					t.Fatalf("first card should follow its group heading: %+v", hit)
+				if prev.Row.Kind == RowSection && (hit.Row.Kind != RowWorkspace || r.Y != prev.Rect.Y+2) {
+					t.Fatalf("first card should have a spacer below its group heading: %+v", hit)
 				}
 				source := *machineSidebarBalanceGroup(m, hit.Machine)
 				status := wsGlyph(source.State, hit.Row.Ws, source)

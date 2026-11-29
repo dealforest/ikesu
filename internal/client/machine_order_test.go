@@ -197,14 +197,12 @@ printf '%s\n' '{"id":"sidebar-move","result":{}}'
 		t.Fatal("left mini heading is missing")
 	}
 	beforeClicks := len(mini.connection.queue)
-	for _, belowGap := range []render.MachineHit{source, machineBand, rightHeader} {
-		// The workspace follows its group heading. The machine bands
-		// follow their separators directly.
-		if belowGap.Workspace != 0 {
-			belowGap.Rect.Y--
-		}
-		for offset := 1; offset <= 2; offset++ {
-			gap := belowGap
+	for _, spacer := range []struct {
+		below   render.MachineHit
+		offsets []int
+	}{{source, []int{1, 3, 4}}, {machineBand, []int{1, 2}}, {rightHeader, []int{1, 2}}} {
+		for _, offset := range spacer.offsets {
+			gap := spacer.below
 			gap.Rect.Y -= offset
 			for _, button := range []int{0, 2} {
 				mouse(gap, button, "M")
@@ -226,6 +224,15 @@ printf '%s\n' '{"id":"sidebar-move","result":{}}'
 	mouse(source, 0, "M")
 	if m.drag == nil || m.drag.workspace != source.Workspace {
 		t.Fatalf("press on %+v did not select the drag source: %+v", source, m.drag)
+	}
+	firstFavorite := workspaceHit(0)
+	mouse(firstFavorite, 32, "M")
+	if m.drag == nil || !m.drag.started || m.drag.drop != 0 || m.drag.targetSection != model.SectionFavorite {
+		t.Fatalf("drag did not target the first card in favorites: %+v", m.drag)
+	}
+	screen := emulatedScreen(t, m, out.Name())
+	if x, y := firstFavorite.Rect.X, firstFavorite.Rect.Y-1; screen.CellAt(x, y).Content != "─" || screen.CellAt(x-1, y).Content != "│" {
+		t.Fatal("insertion line did not use the guided spacer above the first card")
 	}
 	mouse(workspaceHit(2), 32, "M")
 	if m.drag == nil || !m.drag.started || m.drag.drop != 3 {

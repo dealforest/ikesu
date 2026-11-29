@@ -237,6 +237,9 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 					}
 					continue
 				case RowWorkspace:
+					if indent > 0 && rows[len(rows)-1].row.Kind == RowSection {
+						rows = append(rows, machineRow{group: gi, gap: true, indented: true})
+					}
 					for range cardGaps {
 						rows = append(rows, machineRow{group: gi, row: SidebarRow{Kind: RowBlank}, indented: indent > 0})
 					}

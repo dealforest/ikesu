@@ -24,6 +24,7 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 	local.State.Workspaces[1].Name, local.State.Workspaces[1].Section = "dotfiles", model.SectionWork
 	remote.State.Workspaces[0].Name, remote.State.Workspaces[0].Section = "api", model.SectionFavorite
 	remote.State.Workspaces[1].Name = "web"
+	remote.State.Apply(model.CmdToggleSection{Section: model.SectionFavorite})
 	m := MachineSidebar{Active: "local", Groups: []MachineGroup{
 		{ID: "local", Label: "Local", Status: "online", Input: &local},
 		{ID: "online", Label: "m4-local", Status: "online", Input: &remote},
@@ -42,8 +43,9 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 		left := map[string]int{}
 		var rightHeadings strings.Builder
 		lastContent := area.Y - 1
-		lastWasBand := false
+		var previous MachineHit
 		kinds := map[SidebarRowKind]bool{}
+		foldedHeadings := 0
 		for _, hit := range m.Hits {
 			x, y := hit.Rect.X, hit.Rect.Y
 			if hit.Header && f.Cell(x, y).Content == "▌" {
@@ -92,20 +94,16 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 				wantY := lastContent + 1
 				if hit.Row.Kind == RowSection {
 					wantY++
-					if !lastWasBand {
+					if !previous.Header {
 						wantY++
 					}
-					for row := lastContent + 1; row < y; row++ {
-						gap := f.Cell(area.X, row)
-						if indent > 0 && (gap.Content != "│" || gap.Style.Fg != f.Palette.Dim) {
-							t.Fatalf("width=%d group gap is missing its guide at row %d: %+v", width, row, hit)
-						}
-						if strings.TrimSpace(machineSidebarBalanceLine(f, x, row, hit.Rect.W)) != "" {
-							t.Fatalf("width=%d group gap contains text: %+v", width, hit)
-						}
+					glyph := f.Cell(x+indent, y)
+					collapsed := hit.Machine == "online" && hit.Row.Section == model.SectionFavorite
+					if collapsed {
+						foldedHeadings++
 					}
-					if f.Cell(x+indent, y).Style.Fg != f.Palette.Dim {
-						t.Fatalf("width=%d group fold glyph is not muted: %+v", width, hit)
+					if glyph.Content != foldGlyph(collapsed) || glyph.Style.Fg != f.Palette.Dim {
+						t.Fatalf("width=%d wrong group fold glyph: %+v", width, hit)
 					}
 					if button := hit.SectionNew; button.W > 0 {
 						for i, ch := range "[new]" {
@@ -117,18 +115,29 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 					} else if width >= 24 {
 						t.Fatalf("width=%d group button missing despite available room: %+v", width, hit)
 					}
+				} else if hit.Row.Kind == RowWorkspace && previous.Row.Kind == RowSection {
+					wantY += indent
 				}
 				if y != wantY {
 					t.Fatalf("width=%d unexpected row spacing: %+v, want y=%d", width, hit, wantY)
+				}
+				for row := lastContent + 1; row < y; row++ {
+					gap := f.Cell(area.X, row)
+					if indent > 0 && (gap.Content != "│" || gap.Style.Fg != f.Palette.Dim) {
+						t.Fatalf("width=%d group gap is missing its guide at row %d: %+v", width, row, hit)
+					}
+					if strings.TrimSpace(machineSidebarBalanceLine(f, x, row, hit.Rect.W)) != "" {
+						t.Fatalf("width=%d group gap contains text: %+v", width, hit)
+					}
 				}
 				if hit.Workspace != 0 && f.Cell(x, y).Content == "▌" {
 					t.Fatalf("width=%d card still has a marker: %+v", width, hit)
 				}
 			}
 			lastContent = y
-			lastWasBand = hit.Header
+			previous = hit
 		}
-		if len(left) != len(m.Groups) || !kinds[RowSection] || kinds[RowRule] || !kinds[RowWorkspace] || !kinds[RowGit] || kinds[RowCardBlank] {
+		if len(left) != len(m.Groups) || foldedHeadings != 1 || !kinds[RowSection] || kinds[RowRule] || !kinds[RowWorkspace] || !kinds[RowGit] || kinds[RowCardBlank] {
 			t.Fatalf("width=%d missing headings or card rows: %v %v", width, left, kinds)
 		}
 		if width == 44 || width == 24 {
