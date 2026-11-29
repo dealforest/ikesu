@@ -7,6 +7,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/kazuph/ikesu/internal/endpoint"
+	"github.com/kazuph/ikesu/internal/machine"
 	"github.com/kazuph/ikesu/internal/render"
 )
 
@@ -55,7 +56,7 @@ func (m *machineClient) requestPending() {
 				return
 			}
 		}
-		m.fail(m.pending.id, fmt.Errorf("endpoint_action_unsupported: workspace outside Local viewport"))
+		m.fail(m.pending.id, fmt.Errorf("endpoint_action_unsupported: workspace outside %s viewport", machine.LocalLabel))
 		return
 	}
 	if err := e.connection.enqueue(msg{Type: "workspace_select", Workspace: m.pending.workspace, WorkspaceGeneration: m.pending.generation}); err != nil {

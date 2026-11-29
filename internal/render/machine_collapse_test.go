@@ -63,19 +63,19 @@ func TestMachineBandColumnsLeaveRoomForTheName(t *testing.T) {
 	t.Parallel()
 	in := continuousInput(t, true, false)
 	m := MachineSidebar{Active: "local", Groups: []MachineGroup{
-		{ID: "local", Label: "Local", Input: &in},
+		{ID: "local", Label: "localhost", Input: &in},
 		{ID: "remote", Status: "online", Input: &in},
 	}}
 	for _, tc := range []struct {
-		width                    int
-		name, local, left, right string
+		width                        int
+		name, localLeft, left, right string
 	}{
-		{18, "remote", " ▾ Local", " ▾ ● remote", " ▾ ● remote"},
-		{19, "remote", "▾     Local", "▾  ●  remote", "▾  ●  remote"},
-		{19, "作業端末", "▾     Local", "▾ ● 作業端末", "▾  ●  作業端末"},
-		{21, "作業端末", "▾     Local", "▾  ●  作業端末", "▾  ●  作業端末"},
-		{19, "m4-long-name", "▾     Local", "▾ ● m4-long…", "▾  ●  m4-long-name"},
-		{19, "a-very-long-machine-name", "▾     Local", "▾ ● a-very-…", "▾ ● a-very-long-m…"},
+		{18, "remote", " ▾ localhost", " ▾ ● remote", " ▾ ● remote"},
+		{19, "remote", "▾   localho…", "▾  ●  remote", "▾  ●  remote"},
+		{19, "作業端末", "▾   localho…", "▾ ● 作業端末", "▾  ●  作業端末"},
+		{21, "作業端末", "▾   localhost", "▾  ●  作業端末", "▾  ●  作業端末"},
+		{19, "m4-long-name", "▾   localho…", "▾ ● m4-long…", "▾  ●  m4-long-name"},
+		{19, "a-very-long-machine-name", "▾   localho…", "▾ ● a-very-…", "▾ ● a-very-long-m…"},
 	} {
 		continuousWidth(in, tc.width)
 		m.Groups[1].Label = tc.name
@@ -88,7 +88,10 @@ func TestMachineBandColumnsLeaveRoomForTheName(t *testing.T) {
 			bands++
 			want := tc.left
 			if hit.Machine == "local" {
-				want = tc.local
+				want = tc.localLeft
+				if hit.Right && tc.width >= 19 {
+					want = "▾     localhost"
+				}
 			} else if hit.Right {
 				want = tc.right
 			}
@@ -99,6 +102,44 @@ func TestMachineBandColumnsLeaveRoomForTheName(t *testing.T) {
 		}
 		if bands != 4 {
 			t.Fatalf("width=%d got %d bands, want 4", tc.width, bands)
+		}
+	}
+}
+
+func TestLocalMachineBandAtDifferentWidths(t *testing.T) {
+	t.Parallel()
+	in := continuousInput(t, true, false)
+	m := MachineSidebar{Active: "local", Groups: []MachineGroup{
+		{ID: "local", Label: machine.LocalLabel, Input: &in},
+		{ID: "remote", Label: "Remote", Status: "online", Input: &in},
+	}}
+	for _, tc := range []struct {
+		width       int
+		left, right string
+	}{
+		{26, "▾     localhost     [new]", "▾     localhost"},
+		{20, "▾   localhost [new]", "▾     localhost"},
+		{19, "▾   localho… [new]", "▾     localhost"},
+		{18, " ▾ localhost[new]", " ▾ localhost"},
+		{10, " ▾ …[new]", " ▾ localh"},
+		{6, " ▾ l…", " ▾ lo"},
+	} {
+		continuousWidth(in, tc.width)
+		f := ComposeMachines(in, &m).Frame
+		var left, right string
+		for _, hit := range m.Hits {
+			if !hit.Header || hit.Machine != "local" {
+				continue
+			}
+			row := machineSidebarBalanceLine(f, hit.Rect.X, hit.Rect.Y, hit.Rect.W)
+			if hit.Right {
+				right = strings.TrimRight(row, " ")
+			} else {
+				left = row
+			}
+		}
+		if left != tc.left || right != tc.right {
+			t.Errorf("width=%d: left=%q right=%q, want left=%q right=%q", tc.width, left, right, tc.left, tc.right)
 		}
 	}
 }

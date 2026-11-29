@@ -15,7 +15,7 @@ func TestMachineRightFixedRowKeepsSortButton(t *testing.T) {
 			s := model.New("/tmp/right-fixed-row", 240, 44)
 			s.SidebarVisible, s.SidebarSize, s.RightSidebarSize = true, 26, width
 			in := Input{State: s, JobsPanel: jobs, Panes: map[int]*PaneSnap{}}
-			m := MachineSidebar{Active: "local", Groups: []MachineGroup{{ID: "local", Label: "Local", Status: "online", Input: &in}, {ID: "remote", Label: "Remote", Status: "online", Input: &in}}}
+			m := MachineSidebar{Active: "local", Groups: []MachineGroup{{ID: "local", Label: "localhost", Status: "online", Input: &in}, {ID: "remote", Label: "Remote", Status: "online", Input: &in}}}
 			f := ComposeMachines(in, &m).Frame
 			a := s.RightSidebarArea()
 			row := func(y int) string {

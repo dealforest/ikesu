@@ -69,7 +69,7 @@ show_agent_labels_on_pane_borders = true
 	local := makeInput([3]string{"ikesu-sidebar-layout", "dotfiles", "release-check"})
 	remote := makeInput([3]string{"api-integration", "web-dashboard", "remote-build"})
 	m := &MachineSidebar{Active: "local", Groups: []MachineGroup{
-		{ID: "local", Label: "Local", Status: "online", Input: &local},
+		{ID: "local", Label: "localhost", Status: "online", Input: &local},
 		{ID: "online", Label: "m4-local", Status: "online", Input: &remote},
 		{ID: "connecting", Label: "m4-office", Status: "connecting"},
 		{ID: "offline", Label: "m4-remote", Status: "disconnected"},
@@ -87,7 +87,7 @@ func TestMachineSidebarBalance(t *testing.T) {
 			base := ComposeMachines(in, m).Frame
 			checkMachineSidebarBalance(t, base, in, m)
 			if os.Getenv("MACHINE_SIDEBAR_DUMP") != "" {
-				t.Log("Local, online, disconnected")
+				t.Log("localhost, online, disconnected")
 				dumpMachineSidebarBalance(t, base, in, m)
 				t.Log("with connecting machine")
 			}
@@ -254,7 +254,11 @@ func checkMachineSidebarBalance(t *testing.T, f *Frame, in Input, m *MachineSide
 			if got := f.Cell(r.X+statusColumn, r.Y).Content; got != glyph {
 				t.Fatalf("machine status column for %s = %q, want %q", hit.Machine, got, glyph)
 			}
-			if got := f.Cell(r.X+labelColumn, r.Y).Content; got != "L" && got != "m" {
+			labelInitial := "m"
+			if hit.Machine == "local" {
+				labelInitial = "l"
+			}
+			if got := f.Cell(r.X+labelColumn, r.Y).Content; got != labelInitial {
 				t.Fatalf("machine name starts with %q at the label column", got)
 			}
 			if hit.Right {

@@ -184,7 +184,7 @@ func watchOutputClosed(out io.Writer, cancel context.CancelFunc) func() {
 	return func() { finish.Close(); <-done; wake.Close(); unix.Close(fd) }
 }
 func (r *runner) watchLocal(ctx context.Context, lines chan<- decisionWatchLine) {
-	owner := decisionMachine{ID: "local", Label: "Local"}
+	owner := decisionMachine{ID: "local", Label: machine.LocalLabel}
 	delay := time.Duration(0)
 	deliveries := map[string]api.Decision{}
 	for ctx.Err() == nil {

@@ -154,7 +154,7 @@ func TestClientMachineHeaderSeparatorMatchesPaneMenu(t *testing.T) {
 	in.SidebarConfig.Theme.Name = "tokyo-night"
 	local := render.Input{State: state, SidebarConfig: in.SidebarConfig}
 	sidebar := &render.MachineSidebar{Active: "local", Groups: []render.MachineGroup{
-		{ID: "local", Label: "Local", Status: "online", Input: &local},
+		{ID: "local", Label: "localhost", Status: "online", Input: &local},
 		{ID: "remote", Label: "Remote", Status: "disconnected"},
 	}}
 	pane := render.ComposeClient(in, sidebar, "", false)

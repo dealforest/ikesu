@@ -13,7 +13,7 @@ func TestOyagoiSidebarPrecedesMachinesAndMovesWorkspace(t *testing.T) {
 	remote.State.Workspaces[0].Name = "HQ unique"
 	remote.State.Workspaces[0].CustomName = true
 	remote.State.Workspaces[0].Section = model.SectionFavorite
-	m := MachineSidebar{Active: "local", Groups: []MachineGroup{{ID: "local", Label: "Local", Input: &local}, {ID: "remote", Label: "Remote", Input: &remote}}, Oyagoi: &Oyagoi{Machine: "remote", Workspace: remote.State.Workspaces[0].ID, HideOriginal: true}}
+	m := MachineSidebar{Active: "local", Groups: []MachineGroup{{ID: "local", Label: "localhost", Input: &local}, {ID: "remote", Label: "Remote", Input: &remote}}, Oyagoi: &Oyagoi{Machine: "remote", Workspace: remote.State.Workspaces[0].ID, HideOriginal: true}}
 	text := screenText(t, ComposeMachines(local, &m), 160, 45)
 	if strings.Count(text, "🎏 HQ") != 1 || strings.Count(text, "HQ unique") != 1 || strings.Index(text, "🎏 HQ") > strings.Index(text, "Remote") {
 		t.Fatalf("incorrect HQ placement:\n%s", text)
@@ -31,7 +31,7 @@ func TestOyagoiSidebarPrecedesMachinesAndMovesWorkspace(t *testing.T) {
 
 func TestOyagoiOfflineWithoutSnapshotRemainsVisible(t *testing.T) {
 	local := Input{ServerUI: true, State: testState(160, 45)}
-	m := MachineSidebar{Active: "local", Groups: []MachineGroup{{ID: "local", Label: "Local", Input: &local}, {ID: "remote", Label: "Remote"}}, Oyagoi: &Oyagoi{Machine: "remote", Workspace: 4, Offline: true}}
+	m := MachineSidebar{Active: "local", Groups: []MachineGroup{{ID: "local", Label: "localhost", Input: &local}, {ID: "remote", Label: "Remote"}}, Oyagoi: &Oyagoi{Machine: "remote", Workspace: 4, Offline: true}}
 	text := screenText(t, ComposeMachines(local, &m), 160, 45)
 	if !strings.Contains(text, "(offline)") {
 		t.Fatal("offline HQ missing")
@@ -42,7 +42,7 @@ func TestOyagoiOfflineDoesNotHideSameNumberFromAnotherSession(t *testing.T) {
 	local := Input{ServerUI: true, State: testState(160, 45)}
 	local.State.Workspaces[0].Name = "other session"
 	local.State.Workspaces[0].CustomName = true
-	m := MachineSidebar{Active: "local", Groups: []MachineGroup{{ID: "local", Label: "Local", Input: &local}}, Oyagoi: &Oyagoi{Machine: "local", Workspace: local.State.Workspaces[0].ID, Offline: true}}
+	m := MachineSidebar{Active: "local", Groups: []MachineGroup{{ID: "local", Label: "localhost", Input: &local}}, Oyagoi: &Oyagoi{Machine: "local", Workspace: local.State.Workspaces[0].ID, Offline: true}}
 	text := screenText(t, ComposeMachines(local, &m), 160, 45)
 	if !strings.Contains(text, "other session") {
 		t.Fatal("unrelated workspace hidden")
@@ -51,7 +51,7 @@ func TestOyagoiOfflineDoesNotHideSameNumberFromAnotherSession(t *testing.T) {
 
 func TestOyagoiHeadingIsNotAWorkspaceTargetAndOfflineHasUnsetTarget(t *testing.T) {
 	local := Input{ServerUI: true, State: testState(160, 45)}
-	m := MachineSidebar{Active: "local", Groups: []MachineGroup{{ID: "local", Label: "Local", Input: &local}}, Oyagoi: &Oyagoi{Machine: "remote", Workspace: 9, Offline: true}}
+	m := MachineSidebar{Active: "local", Groups: []MachineGroup{{ID: "local", Label: "localhost", Input: &local}}, Oyagoi: &Oyagoi{Machine: "remote", Workspace: 9, Offline: true}}
 	out := ComposeMachines(local, &m)
 	area := SidebarViewForInput(local).Workspace.Rect
 	offline := false
@@ -83,7 +83,7 @@ func TestOyagoiCollapsedHidesWorkspaceAndKeepsHeading(t *testing.T) {
 	local := Input{ServerUI: true, State: testState(160, 45)}
 	ws := local.State.Workspaces[0]
 	ws.Name, ws.CustomName, ws.Section = "HQ unique", true, model.SectionFavorite
-	m := MachineSidebar{Active: "local", Groups: []MachineGroup{{ID: "local", Label: "Local", Input: &local}}, Oyagoi: &Oyagoi{Machine: "local", Workspace: ws.ID, HideOriginal: true, Collapsed: true}}
+	m := MachineSidebar{Active: "local", Groups: []MachineGroup{{ID: "local", Label: "localhost", Input: &local}}, Oyagoi: &Oyagoi{Machine: "local", Workspace: ws.ID, HideOriginal: true, Collapsed: true}}
 	text := screenText(t, ComposeMachines(local, &m), 160, 45)
 	if !strings.Contains(text, "▸ 🎏 HQ") || strings.Contains(text, "HQ unique") {
 		t.Fatalf("collapsed: %s", text)
@@ -141,7 +141,7 @@ func TestOyagoiAndFavoriteHeadingShareCellStyles(t *testing.T) {
 
 func TestOyagoiOfflineSuffixSurvivesLongMachineName(t *testing.T) {
 	local := Input{ServerUI: true, State: testState(160, 45)}
-	m := MachineSidebar{Active: "local", Groups: []MachineGroup{{ID: "local", Label: "Local", Input: &local}, {ID: "remote", Label: "a very long remote machine display name"}}, Oyagoi: &Oyagoi{Machine: "remote", Workspace: 4, Offline: true}}
+	m := MachineSidebar{Active: "local", Groups: []MachineGroup{{ID: "local", Label: "localhost", Input: &local}, {ID: "remote", Label: "a very long remote machine display name"}}, Oyagoi: &Oyagoi{Machine: "remote", Workspace: 4, Offline: true}}
 	text := screenText(t, ComposeMachines(local, &m), 160, 45)
 	if !strings.Contains(text, "(offline)") {
 		t.Fatal("offline suffix was truncated")

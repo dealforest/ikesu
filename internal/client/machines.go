@@ -212,7 +212,7 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 	}
 	defer m.trace.Close()
 	m.koiKitty = kitty.SupportsImages(in, out)
-	m.endpoints["local"] = &managedEndpoint{profile: machine.Profile{ID: "local", Label: "Local", Session: session, Enabled: true}}
+	m.endpoints["local"] = &managedEndpoint{profile: machine.Profile{ID: "local", Label: machine.LocalLabel, Session: session, Enabled: true}}
 	if len(settings.retryLocal) != 0 {
 		m.endpoints["local"].restarting = true
 		m.endpoints["local"].resumeInput = true

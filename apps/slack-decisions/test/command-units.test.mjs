@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildDecisionBlocks } from "../slack-decisions.mjs";
 
-const LOCAL = { id: "local", label: "Local" };
+const LOCAL = { id: "local", label: "localhost" };
 const units = [
   { op: "", text: "cd /x/metan", label: "移動", verdict: "allow" },
   { op: "&&", text: "bash render_mini.sh metan", label: "実行", verdict: "ask", rule: "rm-paths", reason: "作業フォルダの外を消す", target: "rm -rf out/" },

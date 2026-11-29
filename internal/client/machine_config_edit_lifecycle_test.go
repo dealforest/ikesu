@@ -45,7 +45,7 @@ func configLifecycle(t *testing.T) configLifecycleFixture {
 	}
 	t.Cleanup(func() { out.Close() })
 	ctx, cancel := context.WithCancel(context.Background())
-	m := &machineClient{ctx: ctx, events: make(chan endpointEvent), settings: &localSettings{config: &cfg}, endpoints: map[string]*managedEndpoint{"local": {profile: machine.Profile{ID: "local", Label: "Local", Enabled: true}}}, active: "local", order: []string{"local"}, session: "config-lifecycle", size: tui.Winsize{Cols: 80, Rows: 24}, out: out}
+	m := &machineClient{ctx: ctx, events: make(chan endpointEvent), settings: &localSettings{config: &cfg}, endpoints: map[string]*managedEndpoint{"local": {profile: machine.Profile{ID: "local", Label: "localhost", Enabled: true}}}, active: "local", order: []string{"local"}, session: "config-lifecycle", size: tui.Winsize{Cols: 80, Rows: 24}, out: out}
 	t.Cleanup(func() { cancel(); m.workers.Wait() })
 	return configLifecycleFixture{m, path, cancel, original}
 }

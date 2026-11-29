@@ -165,7 +165,7 @@ func TestMachineSidebarContinuousRowsAtEveryWidth(t *testing.T) {
 					remote.State.Apply(model.CmdToggleSection{Section: model.SectionFavorite})
 				}
 				m := MachineSidebar{Active: "local", Groups: []MachineGroup{
-					{ID: "local", Label: "Local", Status: "online", Input: &local},
+					{ID: "local", Label: "localhost", Status: "online", Input: &local},
 					{ID: "remote", Label: "Remote", Status: "online", Input: &remote},
 				}, Oyagoi: &Oyagoi{Machine: "local", Workspace: local.State.Workspaces[0].ID}}
 				rows := func() []row {
@@ -228,7 +228,7 @@ func TestMachineSidebarRightHitsMatchRenderedRows(t *testing.T) {
 				remote.Panes[1].DisplayAgent, remote.Panes[2].DisplayAgent = "remote-one", "remote-two"
 				remote.Jobs[0].Label, remote.Jobs[1].Label = "REMOTE1", "REMOTE2"
 				m := MachineSidebar{Active: "local", Groups: []MachineGroup{
-					{ID: "local", Label: "Local", Status: "online", Input: &local},
+					{ID: "local", Label: "localhost", Status: "online", Input: &local},
 					{ID: "remote", Label: "Remote", Status: "online", Input: &remote},
 				}}
 				frame := ComposeClient(local, &m, "test", false).Frame

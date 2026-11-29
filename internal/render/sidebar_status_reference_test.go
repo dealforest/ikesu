@@ -60,7 +60,7 @@ func TestSidebarStatusReferenceCells(t *testing.T) {
 							key := fmt.Sprintf("server-%t_jobs-%t_overflow-%t_custom-%t_machine-%t_width-%d", server, jobs, overflow, custom, machine, width)
 							var f *Frame
 							if machine {
-								m := MachineSidebar{Active: "local", Groups: []MachineGroup{{ID: "local", Label: "Local", Status: "online", Input: &in}, {ID: "remote", Label: "Remote", Status: "awaiting approval", Reason: "https://example.invalid/approval/full-url?confirm=one", Input: &in}}}
+								m := MachineSidebar{Active: "local", Groups: []MachineGroup{{ID: "local", Label: "localhost", Status: "online", Input: &in}, {ID: "remote", Label: "Remote", Status: "awaiting approval", Reason: "https://example.invalid/approval/full-url?confirm=one", Input: &in}}}
 								f = ComposeMachines(in, &m).Frame
 							} else {
 								f = Compose(in).Frame

@@ -14,6 +14,9 @@ import (
 	"syscall"
 )
 
+// LocalLabel is the display name of the built-in local machine.
+const LocalLabel = "localhost"
+
 type Profile struct {
 	ID      string `json:"id"`
 	Label   string `json:"label"`

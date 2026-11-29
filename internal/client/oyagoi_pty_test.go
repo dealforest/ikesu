@@ -351,7 +351,7 @@ func TestOyagoiTwoViewersShareExplicitSelectionsActualPTY(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stream.Close()
-	second.endpoints["local"] = &managedEndpoint{profile: machine.Profile{ID: "local", Label: "Local", Session: first.session, Enabled: true}, connection: connection, ctx: first.ctx, status: "online"}
+	second.endpoints["local"] = &managedEndpoint{profile: machine.Profile{ID: "local", Label: "localhost", Session: first.session, Enabled: true}, connection: connection, ctx: first.ctx, status: "online"}
 	go connection.writeQueued(first.ctx)
 	go func() {
 		for {

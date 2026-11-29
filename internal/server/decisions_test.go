@@ -385,7 +385,7 @@ func TestDecisionWatchRealServerStreamAndPipeClose(t *testing.T) {
 		}
 		var owner map[string]string
 		json.Unmarshal(value["machine"], &owner)
-		if owner["id"] != "local" || owner["label"] != "Local" {
+		if owner["id"] != "local" || owner["label"] != "localhost" {
 			t.Fatal(string(line))
 		}
 		return value

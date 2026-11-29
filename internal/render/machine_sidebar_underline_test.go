@@ -26,7 +26,7 @@ func TestMachineSidebarUnderlines(t *testing.T) {
 						in.State.Workspaces[1].Section = model.SectionPersonal
 					}
 					m := MachineSidebar{Active: "local", Groups: []MachineGroup{
-						{ID: "local", Label: "Local", Status: "online", Input: &local},
+						{ID: "local", Label: "localhost", Status: "online", Input: &local},
 						{ID: "remote", Label: "Remote", Status: "online", Input: &remote},
 						{ID: "pending", Label: "Gate", Status: "awaiting approval", Reason: "Open approval page"},
 						{ID: "offline", Label: "Offline", Status: "disconnected"},

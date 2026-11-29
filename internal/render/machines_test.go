@@ -13,7 +13,7 @@ func TestMachineApprovalStateAndWholeURLWrapWithoutOverwritingPane(t *testing.T)
 	for _, status := range []string{"awaiting approval", "承認待ち。クリックで承認ページを開く"} {
 		in := Input{State: testState(160, 45)}
 		url := "https://example.invalid/check/token-with-a-full-query?confirm=one&machine=remote"
-		machines := MachineSidebar{Groups: []MachineGroup{{ID: "local", Label: "Local", Status: "online", Input: &in}, {ID: "remote", Label: "Mini test", Status: status, Reason: url}}, Active: "local"}
+		machines := MachineSidebar{Groups: []MachineGroup{{ID: "local", Label: "localhost", Status: "online", Input: &in}, {ID: "remote", Label: "Mini test", Status: status, Reason: url}}, Active: "local"}
 		out := ComposeMachines(in, &machines)
 		area := SidebarViewForInput(in).Agents.Rect
 		var text strings.Builder
@@ -76,7 +76,7 @@ func TestMachineSidebarKeepsOriginalIDsAndOnlySelectedEndpointAccent(t *testing.
 	}
 	local := Input{ServerUI: true, State: localState}
 	remote := Input{ServerUI: true, State: remoteState}
-	machines := MachineSidebar{Groups: []MachineGroup{{ID: "local", Label: "Local", Status: "online", Input: &local}, {ID: "m-original", Label: "Mini test", Status: "online", Input: &remote}}, Active: "local"}
+	machines := MachineSidebar{Groups: []MachineGroup{{ID: "local", Label: "localhost", Status: "online", Input: &local}, {ID: "m-original", Label: "Mini test", Status: "online", Input: &remote}}, Active: "local"}
 	for _, selected := range []string{"local", "m-original"} {
 		machines.Active = selected
 		active := local
@@ -85,7 +85,7 @@ func TestMachineSidebarKeepsOriginalIDsAndOnlySelectedEndpointAccent(t *testing.
 		}
 		out := ComposeMachines(active, &machines)
 		text := screenText(t, out, 160, 45)
-		for _, want := range []string{"Local real", "Remote real", "▾     Local", "▾  ●  Mini test"} {
+		for _, want := range []string{"Local real", "Remote real", "▾     localhost", "▾  ●  Mini test"} {
 			if !strings.Contains(text, want) {
 				t.Fatal("missing machine/sidebar content", want)
 			}

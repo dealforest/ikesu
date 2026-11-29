@@ -163,7 +163,7 @@ func TestWorkspaceNumberWidthSharedByMachinesAndHQ(t *testing.T) {
 			m := MachineSidebar{
 				Active: "local",
 				Groups: []MachineGroup{
-					{ID: "local", Label: "Local", Input: &local},
+					{ID: "local", Label: "localhost", Input: &local},
 					{ID: "remote", Label: "Remote", Status: "online", Input: &remote},
 				},
 				Collapsed: map[string]bool{},

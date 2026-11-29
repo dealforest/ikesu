@@ -423,7 +423,7 @@ func TestKoiMachineHeadersKeepWorkingSpacesVisible(t *testing.T) {
 			}
 			m := &MachineSidebar{
 				Groups: []MachineGroup{
-					{ID: "local", Label: "Local", Input: &in},
+					{ID: "local", Label: "localhost", Input: &in},
 					{ID: "expanded", Label: "mini", Status: "online", Input: &in},
 					{ID: "collapsed", Label: "m4", Status: "online", Input: &in},
 				},
@@ -514,7 +514,7 @@ func TestKoiMachineHeaderLaneStartsAfterText(t *testing.T) {
 	} {
 		continuousWidth(in, tc.width)
 		m := &MachineSidebar{Active: "local", Groups: []MachineGroup{
-			{ID: "local", Label: "Local", Input: &in},
+			{ID: "local", Label: "localhost", Input: &in},
 			{ID: "remote", Label: tc.label, Status: tc.status, Input: &in},
 		}}
 		f := ComposeMachines(in, m).Frame
@@ -555,7 +555,7 @@ func TestKoiNarrowSectionLaneFitsOneFish(t *testing.T) {
 		in.State.Workspaces[0].Section = model.SectionNone
 		in.Panes[1].Status.Key = "working"
 		m := &MachineSidebar{Active: "local", Groups: []MachineGroup{
-			{ID: "local", Label: "Local", Input: &in},
+			{ID: "local", Label: "localhost", Input: &in},
 			{ID: "remote", Label: "mini", Status: "online", Input: &in},
 		}}
 		f := ComposeMachines(in, m).Frame

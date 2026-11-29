@@ -40,7 +40,7 @@ function decision(overrides = {}) {
   };
 }
 
-const machine = { id: "local", label: "Local" };
+const machine = { id: "local", label: "localhost" };
 
 test("質問進捗と同じ本文だけを省き、異なる本文は保持する", () => {
   assert.equal(buildDialogSpec(decision({body: "質問 2/3"}), machine).body, "");
