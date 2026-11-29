@@ -116,7 +116,7 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 						t.Fatalf("width=%d group button missing despite available room: %+v", width, hit)
 					}
 				} else if hit.Row.Kind == RowWorkspace && previous.Row.Kind == RowSection {
-					wantY += indent
+					wantY++
 				}
 				if y != wantY {
 					t.Fatalf("width=%d unexpected row spacing: %+v, want y=%d", width, hit, wantY)
@@ -455,8 +455,13 @@ func TestMachineSidebarKeepsLocalOnlyAndHQLayout(t *testing.T) {
 			localY = hit.Rect.Y
 		}
 	}
-	if lastHQ < 0 || localY != lastHQ+2 ||
-		strings.TrimSpace(machineSidebarBalanceLine(f, 0, lastHQ+1, 17)) != "" {
-		t.Fatalf("narrow HQ and Local should have one blank row between them: HQ=%d Local=%d", lastHQ, localY)
+	if lastHQ < 0 || localY != lastHQ+3 {
+		t.Fatalf("narrow HQ and Local should have two blank rows between them: HQ=%d Local=%d", lastHQ, localY)
+	}
+	area := SidebarWorkspaceRect(in.State)
+	for y := lastHQ + 1; y < localY; y++ {
+		if strings.TrimSpace(machineSidebarBalanceLine(f, area.X, y, area.W)) != "" {
+			t.Fatalf("narrow HQ separator is not blank at row %d", y)
+		}
 	}
 }

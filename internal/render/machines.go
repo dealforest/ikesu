@@ -180,11 +180,7 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 			}
 		}
 		if grouped {
-			gap := 1
-			if indent > 0 {
-				gap = machineGapRows
-			}
-			for range gap {
+			for range machineGapRows {
 				rows = append(rows, machineRow{gap: true})
 			}
 		} else if rows[len(rows)-1].row.Kind != RowRule {
@@ -237,8 +233,8 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 					}
 					continue
 				case RowWorkspace:
-					if indent > 0 && rows[len(rows)-1].row.Kind == RowSection {
-						rows = append(rows, machineRow{group: gi, gap: true, indented: true})
+					if rows[len(rows)-1].row.Kind == RowSection {
+						rows = append(rows, machineRow{group: gi, gap: true, indented: indent > 0})
 					}
 					for range cardGaps {
 						rows = append(rows, machineRow{group: gi, row: SidebarRow{Kind: RowBlank}, indented: indent > 0})
