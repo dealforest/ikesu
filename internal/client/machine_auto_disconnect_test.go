@@ -233,16 +233,34 @@ func TestMachineAutoDisconnectIsPerViewerAndConnectRestarts(t *testing.T) {
 		t.Fatal("explicit connect restarted a healthy viewer")
 	}
 
-	// The CLI uses the same catalog action and can retry an already enabled profile.
+	// A legacy writer serializes only the public profile fields and drops the revision.
+	if failed.profile.ConnectRevision != 1 {
+		t.Fatalf("fixture needs revision 1: %+v", failed.profile)
+	}
 	m.autoDisconnect(profile.ID, cfg.Remote.AutoDisconnectAfter)
 	attempt = failed.attempt
+	legacy, err := json.Marshal([]machine.Profile{failed.profile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(catalog.Path, legacy, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.refreshMachineCatalog(); err != nil {
+		t.Fatal(err)
+	}
+	if !failed.autoDisconnected || failed.attempt != attempt || failed.profile.ConnectRevision != 0 {
+		t.Fatalf("legacy catalog rewrite resumed the viewer or failed to lower its revision baseline: %+v", failed)
+	}
+
+	// The CLI uses this catalog action even when the saved profile is enabled.
 	if _, err := catalog.Change(profile.ID, "enable", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.refreshMachineCatalog(); err != nil {
 		t.Fatal(err)
 	}
-	if failed.autoDisconnected || failed.attempt != attempt+1 {
-		t.Fatal("an explicit catalog connect did not restart the viewer")
+	if failed.autoDisconnected || failed.attempt != attempt+1 || failed.profile.ConnectRevision != 1 {
+		t.Fatalf("an explicit catalog connect after a legacy rewrite did not restart the viewer: %+v", failed)
 	}
 }

@@ -77,8 +77,10 @@ func (c *endpointConnection) writeQueued(ctx context.Context) error {
 				c.queueMu.Unlock()
 				return err
 			}
+			writtenAt := time.Now().UnixNano()
+			c.lastWriteAt.Store(writtenAt)
 			if message.Type == "oyagoi_check" && message.Workspace == 0 && message.WorkspaceGeneration == "" {
-				c.probeSentAt.Store(time.Now().UnixNano())
+				c.probeSentAt.Store(writtenAt)
 			}
 			c.queueMu.Lock()
 			c.queue[0] = msg{}
