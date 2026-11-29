@@ -74,7 +74,7 @@ func drawKoiGraphics(f *Frame, scene KoiScene, in Input) {
 			if visible.Empty() {
 				continue
 			}
-			g := Graphic{Pane: group.pane, Placement: kitty.Placement{Image: img, X: visible.Min.X / cw, Y: visible.Min.Y / ch, OffsetX: visible.Min.X % cw, OffsetY: visible.Min.Y % ch, Cols: fish.Rect.W, Rows: fish.Rect.H, Z: -1 - int(fish.Depth*100)}, Koi: true}
+			g := Graphic{Pane: group.pane, Placement: kitty.Placement{Image: img, X: visible.Min.X / cw, Y: visible.Min.Y / ch, OffsetX: visible.Min.X % cw, OffsetY: visible.Min.Y % ch, Cols: fish.Rect.W, Rows: fish.Rect.H, Z: -1 - int(fish.Depth*100)}, Koi: true, Natural: true}
 			if visible != bounds {
 				g.Source = visible.Sub(bounds.Min)
 				// Natural-size source crops preserve the integer source-dot grid.
