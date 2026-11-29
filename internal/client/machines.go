@@ -521,8 +521,9 @@ func (m *machineClient) advance(now time.Time) {
 
 func (c *endpointConnection) resetRemoteProbe() {
 	c.remoteProbePending = false
+	c.inputStalledAt = time.Time{}
 	c.probeSentAt.Store(0)
-	c.remoteProbeAt = c.lastRecv.Add(remoteProbeInterval)
+	c.remoteProbeAt = c.lastReceive().Add(remoteProbeInterval)
 }
 
 func (m *machineClient) advanceRemoteProbe(id string, c *endpointConnection, now time.Time) {
@@ -530,12 +531,20 @@ func (m *machineClient) advanceRemoteProbe(id string, c *endpointConnection, now
 	if c.remoteProbePending {
 		sent := c.probeSentAt.Load()
 		if sent == 0 {
-			// The writer can be blocked on earlier input. SSH supervises the transport.
-			c.remoteProbeAt = now.Add(remoteProbeTimeout)
+			// A blocked writer can leave the probe behind pending input. Preserve
+			// the queue even when the underlying SSH connection is still alive.
+			progress := c.lastProgress()
+			if deadline := progress.Add(remoteProbeTimeout); now.Before(deadline) {
+				c.inputStalledAt = time.Time{}
+				c.remoteProbeAt = deadline
+			} else {
+				c.inputStalledAt = progress
+				c.remoteProbeAt = now.Add(remoteProbeInterval)
+			}
 			return
 		}
 		sentAt := time.Unix(0, sent)
-		if c.lastRecv.After(sentAt) {
+		if c.lastReceive().After(sentAt) {
 			c.resetRemoteProbe()
 			return
 		}
@@ -545,7 +554,7 @@ func (m *machineClient) advanceRemoteProbe(id string, c *endpointConnection, now
 		}
 		err = fmt.Errorf("remote ikesu not responding for %s", remoteProbeTimeout)
 	} else {
-		if next := c.lastRecv.Add(remoteProbeInterval); now.Before(next) {
+		if next := c.lastReceive().Add(remoteProbeInterval); now.Before(next) {
 			c.remoteProbeAt = next
 			return
 		}
