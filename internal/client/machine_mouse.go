@@ -48,8 +48,15 @@ func (m *hostMouseState) Geometry(size tui.Winsize) {
 	}
 }
 
+func isClientMouseEvent(kind input.Kind) bool {
+	switch kind {
+	case input.KindMouseClick, input.KindMouseRelease, input.KindMouseWheel, input.KindMouseMotion:
+		return true
+	}
+	return false
+}
+
 func (m *hostMouseState) Resize(size tui.Winsize) {
-	m.cellW, m.cellH = 0, 0
 	m.cellExact = false
 	m.Geometry(size)
 }
@@ -69,18 +76,19 @@ func (m *hostMouseState) Report(report uv.Event, size tui.Winsize) {
 	}
 }
 
-func (m *hostMouseState) CellEvent(event input.Event, size tui.Winsize) input.Event {
-	if m.cellW == 0 || m.cellH == 0 {
+func (m *hostMouseState) CellEvent(event input.Event, size tui.Winsize) (input.Event, bool) {
+	if !isClientMouseEvent(event.Kind) || !m.pixel {
+		return event, true
+	}
+	if m.cellW <= 0 || m.cellH <= 0 {
 		m.Geometry(size)
 	}
-	if m.pixel && m.cellW > 0 && m.cellH > 0 {
-		switch event.Kind {
-		case input.KindMouseClick, input.KindMouseRelease, input.KindMouseWheel, input.KindMouseMotion:
-			event.Mouse.X /= m.cellW
-			event.Mouse.Y /= m.cellH
-		}
+	if m.cellW <= 0 || m.cellH <= 0 {
+		return input.Event{}, false
 	}
-	return event
+	event.Mouse.X /= m.cellW
+	event.Mouse.Y /= m.cellH
+	return event, true
 }
 
 func (m *machineClient) setMouseMode(pixel bool) error {

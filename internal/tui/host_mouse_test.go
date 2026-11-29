@@ -3,6 +3,8 @@ package tui
 import (
 	"bytes"
 	"fmt"
+	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/kazuph/ikesu/internal/input"
 	"github.com/kazuph/ikesu/internal/model"
 	"github.com/kazuph/ikesu/internal/runtime"
 	"github.com/kazuph/ikesu/internal/teststate"
@@ -252,32 +254,36 @@ func TestHostMouseResizeInvalidatesStaleExactAcrossZeroPartialAndLate14t(t *test
 		t.Fatalf("initial exact=%dx%d exact=%t want 14x28 true", a.cellW, a.cellH, a.cellExact)
 	}
 
-	// Zero pixels on resize invalidates stale 14x28 immediately, then accepts late 14t.
+	// Zero pixels on resize drops cellExact immediately, retains rough cell size, queries 16t+14t, and accepts late 14t.
+	out.Reset()
 	a.applyResize(winsize{Cols: 80, Rows: 32, Xpixel: 0, Ypixel: 0})
-	if a.cellW != 0 || a.cellH != 0 || a.cellExact {
-		t.Fatalf("standalone zero-pixel resize kept stale cell size: %dx%d exact=%t", a.cellW, a.cellH, a.cellExact)
+	if a.cellW != 14 || a.cellH != 28 || a.cellExact {
+		t.Fatalf("standalone zero-pixel resize state=%dx%d exact=%t want 14x28 false", a.cellW, a.cellH, a.cellExact)
+	}
+	if !strings.Contains(out.String(), "\x1b[16t\x1b[14t") {
+		t.Fatalf("standalone zero-pixel resize did not emit 16t+14t: %q", out.String())
 	}
 	specFeed(a, "\x1b[4;640;1280t")
 	if a.cellW != 16 || a.cellH != 20 || a.cellExact {
 		t.Fatalf("standalone late 14t after zero resize=%dx%d exact=%t want 16x20 false", a.cellW, a.cellH, a.cellExact)
 	}
 
-	// Missing Y axis clears old exact height instead of mixing stale Y with new X.
+	// Missing Y axis drops cellExact, updates X from winsize while keeping rough Y, and accepts late 14t.
 	specFeed(a, "\x1b[6;28;14t")
 	a.applyResize(winsize{Cols: 80, Rows: 32, Xpixel: 80 * 12, Ypixel: 0})
-	if a.cellW != 12 || a.cellH != 0 || a.cellExact {
-		t.Fatalf("standalone partial-X resize kept stale height: %dx%d exact=%t want 12x0 false", a.cellW, a.cellH, a.cellExact)
+	if a.cellW != 12 || a.cellH != 28 || a.cellExact {
+		t.Fatalf("standalone partial-X resize=%dx%d exact=%t want 12x28 false", a.cellW, a.cellH, a.cellExact)
 	}
 	specFeed(a, "\x1b[4;640;960t")
 	if a.cellW != 12 || a.cellH != 20 {
 		t.Fatalf("standalone late 14t after partial-X resize=%dx%d want 12x20", a.cellW, a.cellH)
 	}
 
-	// Missing X axis clears old exact width instead of mixing stale X with new Y.
+	// Missing X axis drops cellExact, updates Y from winsize while keeping rough X, and accepts late 14t.
 	specFeed(a, "\x1b[6;28;14t")
 	a.applyResize(winsize{Cols: 80, Rows: 32, Xpixel: 0, Ypixel: 32 * 22})
-	if a.cellW != 0 || a.cellH != 22 || a.cellExact {
-		t.Fatalf("standalone partial-Y resize kept stale width: %dx%d exact=%t want 0x22 false", a.cellW, a.cellH, a.cellExact)
+	if a.cellW != 14 || a.cellH != 22 || a.cellExact {
+		t.Fatalf("standalone partial-Y resize=%dx%d exact=%t want 14x22 false", a.cellW, a.cellH, a.cellExact)
 	}
 	specFeed(a, "\x1b[4;704;800t")
 	if a.cellW != 10 || a.cellH != 22 {
@@ -298,9 +304,13 @@ func TestHostMouseResizeInvalidatesStaleExactAcrossZeroPartialAndLate14t(t *test
 		t.Fatalf("viewer initial exact=%dx%d exact=%t want 14x28 true", v.app.cellW, v.app.cellH, v.app.cellExact)
 	}
 
+	viewerOut.Reset()
 	v.Resize(host, 80, 32, 0, 0)
-	if v.app.cellW != 0 || v.app.cellH != 0 || v.app.cellExact {
-		t.Fatalf("viewer zero-pixel resize kept stale cell size: %dx%d exact=%t", v.app.cellW, v.app.cellH, v.app.cellExact)
+	if v.app.cellW != 14 || v.app.cellH != 28 || v.app.cellExact {
+		t.Fatalf("viewer zero-pixel resize state=%dx%d exact=%t want 14x28 false", v.app.cellW, v.app.cellH, v.app.cellExact)
+	}
+	if !strings.Contains(viewerOut.String(), "\x1b[16t\x1b[14t") {
+		t.Fatalf("viewer zero-pixel resize did not emit 16t+14t: %q", viewerOut.String())
 	}
 	v.Input(host, []byte("\x1b[4;640;1280t"))
 	if v.app.cellW != 16 || v.app.cellH != 20 || v.app.cellExact {
@@ -309,8 +319,8 @@ func TestHostMouseResizeInvalidatesStaleExactAcrossZeroPartialAndLate14t(t *test
 
 	v.Input(host, []byte("\x1b[6;28;14t"))
 	v.Resize(host, 80, 32, 80*12, 0)
-	if v.app.cellW != 12 || v.app.cellH != 0 || v.app.cellExact {
-		t.Fatalf("viewer partial-X resize kept stale height: %dx%d exact=%t want 12x0 false", v.app.cellW, v.app.cellH, v.app.cellExact)
+	if v.app.cellW != 12 || v.app.cellH != 28 || v.app.cellExact {
+		t.Fatalf("viewer partial-X resize=%dx%d exact=%t want 12x28 false", v.app.cellW, v.app.cellH, v.app.cellExact)
 	}
 	v.Input(host, []byte("\x1b[4;640;960t"))
 	if v.app.cellW != 12 || v.app.cellH != 20 {
@@ -319,11 +329,152 @@ func TestHostMouseResizeInvalidatesStaleExactAcrossZeroPartialAndLate14t(t *test
 
 	v.Input(host, []byte("\x1b[6;28;14t"))
 	v.Resize(host, 80, 32, 0, 32*22)
-	if v.app.cellW != 0 || v.app.cellH != 22 || v.app.cellExact {
-		t.Fatalf("viewer partial-Y resize kept stale width: %dx%d exact=%t want 0x22 false", v.app.cellW, v.app.cellH, v.app.cellExact)
+	if v.app.cellW != 14 || v.app.cellH != 22 || v.app.cellExact {
+		t.Fatalf("viewer partial-Y resize=%dx%d exact=%t want 14x22 false", v.app.cellW, v.app.cellH, v.app.cellExact)
 	}
 	v.Input(host, []byte("\x1b[4;704;800t"))
 	if v.app.cellW != 10 || v.app.cellH != 22 {
 		t.Fatalf("viewer late 14t after partial-Y resize=%dx%d want 10x22", v.app.cellW, v.app.cellH)
+	}
+}
+
+func TestHostMouseZeroPixelResizeClickDragAndZeroCellDrop(t *testing.T) {
+	teststate.Lock(t)
+
+	// Standalone: pixel mouse active, zero-pixel resize keeps rough 14x28 so click + drag do not panic or divide by zero.
+	a := specRuntimeApp(t)
+	var out bytes.Buffer
+	a.out = &out
+	a.BeginHostMouse(80*14, 32*28)
+	specFeed(a, "\x1b[?1016;2$y\x1b[6;28;14t")
+	if !a.hostPixelMouse {
+		t.Fatal("expected hostPixelMouse=true")
+	}
+	a.applyResize(winsize{Cols: 80, Rows: 32, Xpixel: 0, Ypixel: 0})
+	a.st.SidebarVisible = true
+	a.st.SidebarSize = 26
+	a.st.SidebarHidden = false
+	divX := a.st.SidebarArea().W - 1
+	click := input.Event{Kind: input.KindMouseClick, Mouse: uv.Mouse{X: divX*14 + 5, Y: 5*28 + 5, Button: uv.MouseLeft}}
+	drag1 := input.Event{Kind: input.KindMouseMotion, Mouse: uv.Mouse{X: (divX+4)*14 + 5, Y: 5*28 + 5, Button: uv.MouseLeft}}
+	drag2 := input.Event{Kind: input.KindMouseMotion, Mouse: uv.Mouse{X: (divX+8)*14 + 5, Y: 5*28 + 5, Button: uv.MouseLeft}}
+	rel := input.Event{Kind: input.KindMouseRelease, Mouse: uv.Mouse{X: (divX+8)*14 + 5, Y: 5*28 + 5, Button: uv.MouseLeft}}
+	a.dispatchInputEvents([]input.Event{click, drag1, drag2, rel}, func(ev input.Event) {
+		a.resizeInput(ev, func() { a.onInput(ev) })
+	})
+	if a.st.SidebarSize <= 26 {
+		t.Fatalf("expected sidebar divider drag to succeed using rough cell size after 0px resize, SidebarSize=%d", a.st.SidebarSize)
+	}
+
+	// Defensive zero-cell guard: if cellW or cellH is 0 while hostPixelMouse=true, standalone drops click & drag without panic, then resumes after 16t.
+	for _, partial := range [][2]int{{0, 0}, {14, 0}, {0, 28}} {
+		a.cellW, a.cellH = partial[0], partial[1]
+		a.sidebarGesture = &sidebarGesture{divider: true, x: divX}
+		delivered := 0
+		a.dispatchInputEvents([]input.Event{click, drag1, drag2, rel}, func(ev input.Event) {
+			delivered++
+			a.resizeInput(ev, func() { a.onInput(ev) })
+		})
+		a.onInput(click)
+		if delivered != 0 || a.sidebarGesture.moved {
+			t.Fatalf("zero/partial cell (%dx%d) delivered=%d moved=%t want 0, false", partial[0], partial[1], delivered, a.sidebarGesture.moved)
+		}
+		a.sidebarGesture = nil
+	}
+	specFeed(a, "\x1b[6;28;14t")
+	a.dispatchInputEvents([]input.Event{click, rel}, func(ev input.Event) {
+		a.resizeInput(ev, func() { a.onInput(ev) })
+	})
+
+	// Viewer: zero-pixel resize + defensive 0-cell drop + recovery after 16t.
+	st := model.New(t.TempDir(), 160, 40)
+	st.SidebarVisible = true
+	st.SidebarSize = 26
+	sup := runtime.NewSupervisor()
+	defer sup.KillAll()
+	host := NewApp(st, sup, &bytes.Buffer{}, t.TempDir())
+	var viewerOut bytes.Buffer
+	v := host.NewViewer(&viewerOut, 160, 40, nil)
+	v.Begin(host, 160*14, 40*28)
+	v.Input(host, []byte("\x1b[?1016;2$y\x1b[6;28;14t"))
+	v.Resize(host, 160, 40, 0, 0)
+	var vDivX int
+	v.with(host, func(ui *App) { vDivX = ui.st.SidebarArea().W - 1 })
+	v.Input(host, []byte(fmt.Sprintf("\x1b[<0;%d;%dM\x1b[<32;%d;%dM\x1b[<0;%d;%dm", vDivX*14+5, 5*28+5, (vDivX+4)*14+5, 5*28+5, (vDivX+4)*14+5, 5*28+5)))
+	var afterViewerSize int
+	v.with(host, func(ui *App) { afterViewerSize = ui.st.SidebarSize })
+	if afterViewerSize <= 26 {
+		t.Fatalf("viewer drag after 0px resize did not apply: SidebarSize=%d", afterViewerSize)
+	}
+	var beforeAreaX int
+	v.with(host, func(ui *App) {
+		beforeAreaX = ui.st.SidebarArea().W - 1
+		ui.cellW, ui.cellH = 0, 0
+	})
+	v.Input(host, []byte(fmt.Sprintf("\x1b[<0;%d;%dM\x1b[<32;%d;%dM\x1b[<0;%d;%dm", beforeAreaX*14+5, 5*28+5, 14*5, 5*28+5, 14*5, 5*28+5)))
+	var droppedViewerSize int
+	v.with(host, func(ui *App) { droppedViewerSize = ui.st.SidebarSize })
+	if droppedViewerSize != afterViewerSize {
+		t.Fatalf("viewer with 0x0 cell should drop pixel mouse: SidebarSize=%d want %d", droppedViewerSize, afterViewerSize)
+	}
+	v.Input(host, []byte("\x1b[6;28;14t"))
+	if v.app.cellW != 14 || v.app.cellH != 28 {
+		t.Fatalf("viewer did not recover cell size from 16t: %dx%d", v.app.cellW, v.app.cellH)
+	}
+}
+
+func TestHostMouseResize14tOnlyAnd16tPrecedence(t *testing.T) {
+	teststate.Lock(t)
+
+	// Standalone starting at 0x0: resize with 0px queries both 16t and 14t; 14t-only restores positive size; 16t wins either order.
+	a := specRuntimeApp(t)
+	var out bytes.Buffer
+	a.out = &out
+	a.BeginHostMouse(0, 0)
+	a.applyResize(winsize{Cols: 80, Rows: 32, Xpixel: 0, Ypixel: 0})
+	specFeed(a, "\x1b[4;640;1280t") // 16x20 on 80x32
+	if a.cellW != 16 || a.cellH != 20 || a.cellExact {
+		t.Fatalf("initial 14t-only=%dx%d exact=%t want 16x20 false", a.cellW, a.cellH, a.cellExact)
+	}
+	out.Reset()
+	a.applyResize(winsize{Cols: 80, Rows: 32, Xpixel: 0, Ypixel: 0})
+	if !strings.Contains(out.String(), "\x1b[16t\x1b[14t") {
+		t.Fatalf("resize did not query both 16t and 14t: %q", out.String())
+	}
+	specFeed(a, "\x1b[4;704;960t") // 12x22
+	if a.cellW != 12 || a.cellH != 22 || a.cellExact {
+		t.Fatalf("second 14t-only=%dx%d exact=%t want 12x22 false", a.cellW, a.cellH, a.cellExact)
+	}
+	// If 16t arrives before 14t, 16t wins; if after, 16t also wins.
+	specFeed(a, "\x1b[6;28;14t\x1b[4;704;960t")
+	if a.cellW != 14 || a.cellH != 28 || !a.cellExact {
+		t.Fatalf("16t before 14t clobbered: %dx%d exact=%t", a.cellW, a.cellH, a.cellExact)
+	}
+
+	// Viewer starting at 0x0 with 14t-only then 16t precedence.
+	st := model.New(t.TempDir(), 80, 32)
+	st.SidebarVisible = false
+	sup := runtime.NewSupervisor()
+	defer sup.KillAll()
+	host := NewApp(st, sup, &bytes.Buffer{}, t.TempDir())
+	var viewerOut bytes.Buffer
+	v := host.NewViewer(&viewerOut, 80, 32, nil)
+	v.Begin(host, 0, 0)
+	v.Input(host, []byte("\x1b[4;640;1280t"))
+	if v.app.cellW != 16 || v.app.cellH != 20 {
+		t.Fatalf("viewer initial 14t-only=%dx%d want 16x20", v.app.cellW, v.app.cellH)
+	}
+	viewerOut.Reset()
+	v.Resize(host, 80, 32, 0, 0)
+	if !strings.Contains(viewerOut.String(), "\x1b[16t\x1b[14t") {
+		t.Fatalf("viewer resize did not query both 16t and 14t: %q", viewerOut.String())
+	}
+	v.Input(host, []byte("\x1b[4;704;960t"))
+	if v.app.cellW != 12 || v.app.cellH != 22 {
+		t.Fatalf("viewer 14t-only after resize=%dx%d want 12x22", v.app.cellW, v.app.cellH)
+	}
+	v.Input(host, []byte("\x1b[6;28;14t\x1b[4;704;960t"))
+	if v.app.cellW != 14 || v.app.cellH != 28 || !v.app.cellExact {
+		t.Fatalf("viewer 16t before 14t clobbered: %dx%d exact=%t", v.app.cellW, v.app.cellH, v.app.cellExact)
 	}
 }

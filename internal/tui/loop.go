@@ -96,6 +96,9 @@ func (a *App) onInput(ev input.Event) (selected bool) {
 			return
 		}
 		if a.hostPixelMouse {
+			if a.cellW <= 0 || a.cellH <= 0 {
+				return
+			}
 			pixel := ev.Mouse
 			a.mousePixel = &pixel
 			defer func() { a.mousePixel = nil }()

@@ -435,7 +435,7 @@ func (m *machineClient) handleResize(size tui.Winsize) error {
 	m.mouse.Resize(size)
 	m.koiInput.KoiCellW, m.koiInput.KoiCellH = m.mouse.cellW, m.mouse.cellH
 	if m.out != nil {
-		if _, err := m.out.WriteString("\x1b[16t"); err != nil {
+		if _, err := m.out.WriteString("\x1b[16t\x1b[14t"); err != nil {
 			return err
 		}
 	}

@@ -12,7 +12,10 @@ func (a *App) BeginHostMouse(xp, yp int) {
 	a.BeginHostTheme()
 	a.hostPixelMouse = false
 	a.hostPixelSupported = false
-	a.resetCellPixels(xp, yp)
+	a.cellW = 0
+	a.cellH = 0
+	a.cellExact = false
+	a.SetCellPixels(xp, yp)
 	a.setScreenPixels(xp, yp)
 	a.syncLayout()
 	if a.sidebarConfig.UI.MouseCapture != nil && !*a.sidebarConfig.UI.MouseCapture {
@@ -34,7 +37,7 @@ func (a *App) queryHostMouse() {
 
 func (a *App) queryCellSize() {
 	if a.out != nil {
-		_, _ = io.WriteString(a.out, "\x1b[16t")
+		_, _ = io.WriteString(a.out, "\x1b[16t\x1b[14t")
 	}
 }
 
