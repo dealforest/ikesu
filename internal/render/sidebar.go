@@ -468,7 +468,7 @@ func drawSidebarRowContent(f *Frame, s *model.AppState, in Input, r SidebarRow, 
 		}
 		if active || dragged || selected {
 			sty.Fg = f.Palette.Text
-			sty.Bg = f.Palette.PanelBG
+			sty.Bg = highlighted(f.Palette.PanelBG)
 			if selected && !in.ServerUI {
 				sty.Bg = f.Palette.Surface
 			}
@@ -561,7 +561,7 @@ func drawSidebarRowContent(f *Frame, s *model.AppState, in Input, r SidebarRow, 
 		if in.ServerUI {
 			base := uv.Style{Fg: f.Palette.Subtle, Bg: f.Palette.Surface}
 			if r.Ws == s.Active && s.Workspaces[r.Ws].TabRef().Layout.Focused() == r.Pane {
-				base.Fg, base.Bg = f.Palette.Text, f.Palette.PanelBG
+				base.Fg, base.Bg = f.Palette.Text, highlighted(f.Palette.PanelBG)
 			}
 			f.Fill(ix, y, iw, 1, " ", uv.Style{Fg: f.Palette.Text, Bg: base.Bg})
 			f.Set(ix, y, " ", base)

@@ -14,6 +14,17 @@ type transparentSurfaceBackground struct{}
 
 func (transparentSurfaceBackground) RGBA() (r, g, b, a uint32) { return }
 
+// Keep selection and hover fills distinct from the chrome when their colors match.
+// The common-background pass unwraps the marker before encoding the frame.
+type highlightBackground struct{ color.Color }
+
+func highlighted(bg color.Color) color.Color {
+	if bg == nil {
+		return nil
+	}
+	return highlightBackground{bg}
+}
+
 func persistentBackground(c config.Config) color.Color {
 	for _, key := range []string{"panel_bg", "surface_dim"} {
 		if value, ok := c.Theme.Custom[key]; ok {
@@ -73,6 +84,10 @@ func applyPersistentBackground(f *Frame, in Input, tabs []layout.Rect) {
 				cell.Style.Bg = nil
 				continue
 			}
+			highlight, isHighlighted := cell.Style.Bg.(highlightBackground)
+			if isHighlighted {
+				cell.Style.Bg = highlight.Color
+			}
 			// Tab chips keep their semantic fill, including the selected accent.
 			// The rest of the strip still uses the common background.
 			tab := false
@@ -112,7 +127,7 @@ func applyPersistentBackground(f *Frame, in Input, tabs []layout.Rect) {
 				continue
 			}
 			cell.Style.Bg = bg
-			if !(s.Mobile() && in.MobileSwitcher) && old != nil && old == f.Palette.PanelBG && cell.Content != " " && cell.Content != "" {
+			if !(s.Mobile() && in.MobileSwitcher) && isHighlighted && cell.Content != " " && cell.Content != "" {
 				cell.Style.Underline = uv.UnderlineSingle
 			}
 			if old != nil && (old == f.Palette.Accent || old == f.Palette.Mauve) && cell.Style.Fg != nil && (cell.Style.Fg == f.Palette.PanelBG || cell.Style.Fg == f.Palette.PopupBG || cell.Style.Fg == f.Palette.SurfDim) {

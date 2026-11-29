@@ -70,7 +70,7 @@ func copyNarrowSidebar(dst, src *Frame, actual, reference Input, right bool, row
 			}
 			*dst.Cell(x+dx, y) = cell
 			if area.W == 2 && src.Cell(sx, y).Content == "▌" && dst.Cell(x+dx, y).Style.Bg == nil {
-				dst.Cell(x+dx, y).Style.Bg = src.Palette.PanelBG
+				dst.Cell(x+dx, y).Style.Bg = highlighted(src.Palette.PanelBG)
 			}
 		}
 	}
