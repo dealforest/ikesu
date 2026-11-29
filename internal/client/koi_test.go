@@ -362,3 +362,60 @@ func TestJobsSnapshotPaintDoesNotReplaceMiniKoi(t *testing.T) {
 		})
 	}
 }
+
+func TestKoiCellSizeEventNotClobberedByPaddedWinsizeOrPixelSizeEvent(t *testing.T) {
+	actualCW, actualCH := 14, 28
+	cols, rows := 160, 40
+	xp, yp := cols*actualCW, rows*actualCH+80 // +80px vertical padding => yp/rows = 30 != 28
+	state := model.New(t.TempDir(), cols, rows)
+	state.SidebarVisible = true
+	state.SidebarSize = 26
+	state.RightSidebarSize = 30
+	snapshot := render.Input{State: state, Panes: map[int]*render.PaneSnap{1: {Agent: "codex", Status: render.StatusGlyph{Key: "working"}}}}
+	koi := true
+	snapshot.SidebarConfig.UI.Koi = &koi
+	file, err := os.CreateTemp(t.TempDir(), "output")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	m := &machineClient{
+		active: "local", order: []string{"local"}, out: file, koiKitty: true,
+		size:      tui.Winsize{Cols: cols, Rows: rows, Xpixel: xp, Ypixel: yp},
+		settings:  &localSettings{},
+		endpoints: map[string]*managedEndpoint{"local": {snapshot: &snapshot, profile: machine.Profile{ID: "local", Enabled: true}}},
+	}
+	m.mouse.Report(uv.CellSizeEvent{Width: actualCW, Height: actualCH}, m.size)
+	m.mouse.Report(uv.PixelSizeEvent{Width: xp, Height: yp}, m.size)
+	if err := m.paint(); err != nil {
+		t.Fatal(err)
+	}
+	if m.koiInput.KoiCellW != actualCW || m.koiInput.KoiCellH != actualCH {
+		t.Fatalf("cell geometry clobbered: got %dx%d want %dx%d", m.koiInput.KoiCellW, m.koiInput.KoiCellH, actualCW, actualCH)
+	}
+	offsetYRe := regexp.MustCompile(`,Y=(\d+)`)
+	now := time.Now()
+	for tick := 1; tick <= 120; tick++ {
+		m.outputFence.Accept([]byte("\x1b[0n"))
+		m.paintQueued = false
+		before, _ := file.Seek(0, 1)
+		if err := m.paintKoi(now.Add(time.Duration(tick) * render.KoiInterval)); err != nil {
+			t.Fatal(err)
+		}
+		wire, err := os.ReadFile(file.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, match := range offsetYRe.FindAllSubmatch(wire[before:], -1) {
+			offY, _ := strconv.Atoi(string(match[1]))
+			if offY >= actualCH {
+				t.Fatalf("tick=%d emitted OffsetY=%d >= actual cellH=%d", tick, offY, actualCH)
+			}
+		}
+	}
+	// An explicit SIGWINCH resize still updates cell geometry.
+	m.mouse.Resize(tui.Winsize{Cols: cols, Rows: rows, Xpixel: cols * 15, Ypixel: rows * 30})
+	if m.mouse.cellW != 15 || m.mouse.cellH != 30 {
+		t.Fatalf("resize did not update cell geometry: %dx%d", m.mouse.cellW, m.mouse.cellH)
+	}
+}

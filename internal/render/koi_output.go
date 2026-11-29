@@ -86,12 +86,17 @@ func drawKoiGraphics(f *Frame, scene KoiScene, in Input) {
 	drawKoiRippleGraphics(f, scene, in)
 }
 
-// koiPixelPosition keeps source dots aligned and the image inside its lane.
+// koiPixelPosition converts logical fish coordinates to terminal pixels.
+// Pond fish move at single-pixel precision so vertical motion does not
+// stall-and-jump by scale pixels on larger cells; 1-row band mini fish
+// keep source-dot alignment.
 func koiPixelPosition(fish KoiFish, cw, ch int) image.Point {
-	_, _, scale := koiPixelGrid(fish.Rect.W*cw, fish.Rect.H*ch)
 	if fish.Rect.H >= 3 {
-		scale = max(1, min(fish.Rect.W*cw/40, fish.Rect.H*ch/40))
+		dx := int(math.Round((fish.X - float64(fish.Lane.X)) * float64(cw)))
+		dy := int(math.Round((fish.Y - float64(fish.Lane.Y)) * float64(ch)))
+		return image.Pt(fish.Lane.X*cw+dx, fish.Lane.Y*ch+dy)
 	}
+	_, _, scale := koiPixelGrid(fish.Rect.W*cw, fish.Rect.H*ch)
 	dx := int(math.Round((fish.X - float64(fish.Lane.X)) * float64(cw) / float64(scale)))
 	dy := int(math.Round((fish.Y - float64(fish.Lane.Y)) * float64(ch) / float64(scale)))
 	px := fish.Lane.X*cw + dx*scale

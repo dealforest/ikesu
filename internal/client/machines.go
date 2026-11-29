@@ -349,7 +349,7 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 		case <-winch:
 			if size, err := tui.GetWinsize(in); err == nil {
 				m.size = size
-				m.mouse.Geometry(size)
+				m.mouse.Resize(size)
 				if e := m.endpoints[m.active]; e.connection != nil {
 					_ = e.connection.enqueue(resizeMessage(size))
 				}

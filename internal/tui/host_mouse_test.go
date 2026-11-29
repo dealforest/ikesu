@@ -83,3 +83,26 @@ func TestSPECHostPixelPrecisionAndCellPaneActualBytes(t *testing.T) {
 		})
 	}
 }
+
+func TestHostMouseCellSizeNotClobberedByPixelSizeReply(t *testing.T) {
+	teststate.Lock(t)
+	a := specRuntimeApp(t)
+	out, err := os.CreateTemp(t.TempDir(), "host-output")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	a.out = out
+	a.st.Cols, a.st.Rows = 160, 40
+	// BeginHostMouse queries CSI 16 t then CSI 14 t; padded Ypixel (40*28+80=1200) yields 1200/40=30.
+	a.BeginHostMouse(160*14, 40*28+80)
+	specFeed(a, "\x1b[6;28;14t\x1b[4;1200;2240t\x1b[?1016;2$y")
+	if !a.hostPixelMouse || a.cellW != 14 || a.cellH != 28 {
+		t.Fatalf("exact CellSizeEvent clobbered by padded PixelSizeEvent: pixel=%t cell=%dx%d", a.hostPixelMouse, a.cellW, a.cellH)
+	}
+	// Explicit resize via SetCellPixels still updates cellW/cellH (even for small 1-2px font changes).
+	a.SetCellPixels(160*15, 40*30)
+	if a.cellW != 15 || a.cellH != 30 {
+		t.Fatalf("explicit resize did not update cell geometry: cell=%dx%d", a.cellW, a.cellH)
+	}
+}

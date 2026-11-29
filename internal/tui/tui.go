@@ -370,6 +370,7 @@ type App struct {
 	sidebarBar                               *sidebarScrollDrag
 	cellW                                    int // host cell width in pixels (0 = unknown)
 	cellH                                    int // host cell height in pixels (0 = unknown)
+	cellExact                                bool
 	screenXpixel, screenYpixel               int // host screen size in pixels (0 = unknown)
 	hostPixelSupported                       bool
 	hostPixelMouse                           bool
@@ -421,11 +422,13 @@ func (a *App) SetCellPixels(xp, yp int) {
 	if a.st.Cols > 0 && xp > 0 {
 		if width := xp / a.st.Cols; width > 0 {
 			a.cellW = width
+			a.cellExact = false
 		}
 	}
 	if a.st.Rows > 0 && yp > 0 {
 		if height := yp / a.st.Rows; height > 0 {
 			a.cellH = height
+			a.cellExact = false
 		}
 	}
 }

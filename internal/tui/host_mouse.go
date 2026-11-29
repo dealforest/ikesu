@@ -14,6 +14,7 @@ func (a *App) BeginHostMouse(xp, yp int) {
 	a.hostPixelSupported = false
 	a.cellW = 0
 	a.cellH = 0
+	a.cellExact = false
 	a.SetCellPixels(xp, yp)
 	a.setScreenPixels(xp, yp)
 	a.syncLayout()
@@ -42,9 +43,12 @@ func (a *App) hostMouseReport(report uv.Event) {
 		if r.Width > 0 && r.Height > 0 {
 			a.cellW = r.Width
 			a.cellH = r.Height
+			a.cellExact = true
 		}
 	case uv.PixelSizeEvent:
-		a.SetCellPixels(r.Width, r.Height)
+		if !a.cellExact {
+			a.SetCellPixels(r.Width, r.Height)
+		}
 		a.turnScreen(r.Width, r.Height)
 	}
 	if a.cellW != beforeW || a.cellH != beforeH {
