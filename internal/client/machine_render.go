@@ -99,7 +99,8 @@ func (m *machineClient) paint() error {
 	for _, id := range m.order {
 		group := m.endpoints[id]
 		input := group.snapshot
-		if !group.profile.Enabled || group.snapshotAttempt != group.attempt {
+		// Cached Local rows remain selectable during a live handoff.
+		if !group.profile.Enabled || id != "local" && group.snapshotAttempt != group.attempt {
 			input = nil
 		}
 		m.sidebar.Groups = append(m.sidebar.Groups, render.MachineGroup{ID: id, Label: group.profile.Label, Status: group.status, Reason: machineDisplayReason(group), Input: input})
