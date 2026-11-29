@@ -42,6 +42,7 @@ func (m *machineClient) start(id string, supplied io.ReadWriteCloser) {
 	e.attempt++
 	attempt := e.attempt
 	e.connection = nil
+	e.retry.started(time.Now())
 	if e.reason == "" {
 		e.status = "connecting"
 	} else {
@@ -251,6 +252,7 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 		}
 		e.reason = event.err.Error()
 		if strings.HasPrefix(e.reason, "SSH approval expired:") {
+			e.retry.started(time.Now())
 			e.status = machine.ApprovalStopped
 			e.retry.approvalExpired()
 		} else {

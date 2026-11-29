@@ -49,6 +49,7 @@ type managedEndpoint struct {
 	requestAck               bool
 	hostKbdFlags             int
 	removed                  bool
+	autoDisconnected         bool
 	paste                    *clipboardPaste
 	restarting               bool
 	upgradePending           bool
@@ -463,12 +464,16 @@ func (m *machineClient) nextDeadline() time.Time {
 			include(m.pending.inputDeadline())
 		}
 	}
-	for _, e := range m.endpoints {
+	autoDisconnectAfter := m.autoDisconnectAfter()
+	for id, e := range m.endpoints {
 		if e.connection != nil {
 			include(e.connection.remoteProbeAt)
 		}
 		include(e.retry.next)
 		include(e.upgradeRetryAt)
+		if id != "local" {
+			include(e.autoDisconnectDeadline(autoDisconnectAfter))
+		}
 	}
 	return next
 }
@@ -507,7 +512,15 @@ func (m *machineClient) advance(now time.Time) {
 		m.drag = nil
 		m.pending = nil
 	}
+	autoDisconnectAfter := m.autoDisconnectAfter()
 	for id, e := range m.endpoints {
+		if e.autoDisconnected {
+			continue
+		}
+		if deadline := e.autoDisconnectDeadline(autoDisconnectAfter); id != "local" && !deadline.IsZero() && !now.Before(deadline) {
+			m.autoDisconnect(id, autoDisconnectAfter)
+			continue
+		}
 		if retry, notify := e.retry.due(now); retry {
 			if notify {
 				m.notify(e.profile.Label + ": " + e.reason)
@@ -518,6 +531,7 @@ func (m *machineClient) advance(now time.Time) {
 			m.advanceRemoteProbe(id, c, now)
 		}
 	}
+
 }
 
 func (c *endpointConnection) resetRemoteProbe() {

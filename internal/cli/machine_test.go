@@ -91,10 +91,10 @@ func TestMachineConnectAndDisconnect(t *testing.T) {
 		}
 		return out.String()
 	}
-	check := func(enabled bool, state string) {
+	check := func(enabled bool, state string, revision uint64) {
 		t.Helper()
 		want := profile
-		want.Enabled = enabled
+		want.Enabled, want.ConnectRevision = enabled, revision
 		got := catalog.Load()
 		if len(got) != 1 || got[0] != want {
 			t.Fatalf("saved machine = %+v, want %+v", got, want)
@@ -104,13 +104,18 @@ func TestMachineConnectAndDisconnect(t *testing.T) {
 		}
 	}
 	run("disconnect", profile.Label)
-	check(false, "disconnected")
+	check(false, "disconnected", 0)
 	run("connect", profile.ID)
-	check(true, "enabled")
+	check(true, "enabled", 1)
+	run("connect", profile.ID)
+	check(true, "enabled", 2)
+	if strings.Contains(run("list", "--json"), "connect_revision") {
+		t.Fatal("internal connect revision leaked into the CLI profile")
+	}
 	run("disable", profile.ID)
-	check(false, "disconnected")
+	check(false, "disconnected", 2)
 	run("enable", profile.Label)
-	check(true, "enabled")
+	check(true, "enabled", 3)
 	if help := run("help"); !strings.Contains(help, "machine connect <label-or-id>") || !strings.Contains(help, "machine disconnect <label-or-id>") {
 		t.Fatal(help)
 	}
