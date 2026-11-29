@@ -31,7 +31,7 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 		{ID: "approval", Label: "Gate", Status: "awaiting approval"},
 		{ID: "offline", Label: "m4-remote", Status: "disconnected"},
 	}}
-	for _, width := range []int{44, 24, 18, 10, 2} {
+	for _, width := range []int{44, 24, 19, 18, 10, 2} {
 		continuousWidth(local, width)
 		f := ComposeMachines(local, &m).Frame
 		area := SidebarViewForInput(local).Workspace.Rect
@@ -42,6 +42,7 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 		left := map[string]int{}
 		var rightHeadings strings.Builder
 		lastContent := area.Y - 1
+		lastWasBand := false
 		kinds := map[SidebarRowKind]bool{}
 		for _, hit := range m.Hits {
 			x, y := hit.Rect.X, hit.Rect.Y
@@ -66,17 +67,17 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 			}
 			if hit.Header {
 				left[hit.Machine] = y
-				wantY := lastContent + 2
+				wantY := lastContent + 3
 				if hit.Machine == "local" {
 					wantY = area.Y
 				}
 				if x != area.X || hit.Rect.W != area.W || y != wantY {
 					t.Fatalf("width=%d band misplaced: %+v, want y=%d", width, hit, wantY)
 				}
-				if y > area.Y {
+				for row := lastContent + 1; row < y; row++ {
 					for col := x; col < x+area.W; col++ {
-						if got := f.Cell(col, y-1).Content; got != " " {
-							t.Fatalf("width=%d separator is not blank at %d,%d: %q", width, col, y-1, got)
+						if got := f.Cell(col, row).Content; got != " " {
+							t.Fatalf("width=%d separator is not blank at %d,%d: %q", width, col, row, got)
 						}
 					}
 				}
@@ -91,12 +92,15 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 				wantY := lastContent + 1
 				if hit.Row.Kind == RowSection {
 					wantY++
-					gap := f.Cell(area.X, y-1)
-					if indent > 0 && (gap.Content != "│" || gap.Style.Fg != f.Palette.Dim) {
-						t.Fatalf("width=%d group gap is missing its guide: %+v", width, hit)
+					if indent > 0 && !lastWasBand {
+						wantY++
 					}
-					for col := x; col < x+hit.Rect.W; col++ {
-						if f.Cell(col, y-1).Content != " " {
+					for row := lastContent + 1; row < y; row++ {
+						gap := f.Cell(area.X, row)
+						if indent > 0 && (gap.Content != "│" || gap.Style.Fg != f.Palette.Dim) {
+							t.Fatalf("width=%d group gap is missing its guide at row %d: %+v", width, row, hit)
+						}
+						if strings.TrimSpace(machineSidebarBalanceLine(f, x, row, hit.Rect.W)) != "" {
 							t.Fatalf("width=%d group gap contains text: %+v", width, hit)
 						}
 					}
@@ -122,6 +126,7 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 				}
 			}
 			lastContent = y
+			lastWasBand = hit.Header
 		}
 		if len(left) != len(m.Groups) || !kinds[RowSection] || kinds[RowRule] || !kinds[RowWorkspace] || !kinds[RowGit] || kinds[RowCardBlank] {
 			t.Fatalf("width=%d missing headings or card rows: %v %v", width, left, kinds)
@@ -397,8 +402,15 @@ func TestMachineSidebarKeepsLocalOnlyAndHQLayout(t *testing.T) {
 		}
 		switch {
 		case hit.Header:
-			if bands == 0 && hit.Rect.Y != lastHQ+2 {
-				t.Fatalf("expected one blank row between HQ and Local: %+v", hit)
+			if bands == 0 {
+				if hit.Rect.Y != lastHQ+3 {
+					t.Fatalf("expected two blank rows between HQ and Local: %+v", hit)
+				}
+				for y := lastHQ + 1; y < hit.Rect.Y; y++ {
+					if strings.TrimSpace(machineSidebarBalanceLine(f, hit.Rect.X, y, hit.Rect.W)) != "" {
+						t.Fatalf("HQ separator is not blank at row %d", y)
+					}
+				}
 			}
 			bands++
 			if f.Cell(hit.Rect.X, hit.Rect.Y).Content != "▸" {
@@ -421,5 +433,21 @@ func TestMachineSidebarKeepsLocalOnlyAndHQLayout(t *testing.T) {
 	}
 	if bands != 2 || hqRows != len(plainHQ) || hqRows < 2 {
 		t.Fatalf("bands=%d HQ rows=%d", bands, hqRows)
+	}
+
+	continuousWidth(in, 18)
+	f = ComposeMachines(in, &m).Frame
+	lastHQ, localY := -1, -1
+	for _, hit := range m.Hits {
+		if !hit.Right && (hit.Oyagoi || hit.OyagoiHeading) {
+			lastHQ = hit.Rect.Y
+		}
+		if !hit.Right && hit.Header && hit.Machine == "local" {
+			localY = hit.Rect.Y
+		}
+	}
+	if lastHQ < 0 || localY != lastHQ+2 ||
+		strings.TrimSpace(machineSidebarBalanceLine(f, 0, lastHQ+1, 17)) != "" {
+		t.Fatalf("narrow HQ and Local should have one blank row between them: HQ=%d Local=%d", lastHQ, localY)
 	}
 }

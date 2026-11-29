@@ -16,6 +16,7 @@ import (
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/machine"
+	"github.com/kazuph/ikesu/internal/model"
 	"github.com/kazuph/ikesu/internal/render"
 	"github.com/kazuph/ikesu/internal/tui"
 )
@@ -47,10 +48,12 @@ printf '%s\n' '{"id":"sidebar-move","result":{}}'
 	m := cycleFixture(t)
 	m.session, m.out = "display-order", out
 	m.events = make(chan endpointEvent, 4)
-	m.size = tui.Winsize{Cols: 160, Rows: 60}
+	m.size = tui.Winsize{Cols: 160, Rows: 70}
 	mini := m.endpoints["mini"]
 	local := m.endpoints["local"]
-	mini.snapshot.State.Active = 0
+	mini.snapshot.State.Workspaces[0].Section = model.SectionFavorite
+	mini.snapshot.State.Apply(model.CmdNewWorkspace{NoFocus: true})
+	mini.snapshot.State.Active = 1
 	local.profile.Label = "Local"
 	local.snapshot.State.Cols, local.snapshot.State.Rows = m.size.Cols, m.size.Rows
 	mini.snapshot.State.Cols, mini.snapshot.State.Rows = m.size.Cols, m.size.Rows
@@ -179,9 +182,38 @@ printf '%s\n' '{"id":"sidebar-move","result":{}}'
 	if m.sidebar.RightCollapsed["mini"] {
 		t.Fatal("second right band click did not expand the mini right list")
 	}
-	source := workspaceHit(0)
+	source := workspaceHit(1)
 	if source.Rect.X != 1 {
 		t.Fatalf("workspace drag source is not on the indented card: %+v", source)
+	}
+	var machineBand render.MachineHit
+	for _, hit := range m.sidebar.Hits {
+		if !hit.Right && hit.Header && hit.Machine == "mini" {
+			machineBand = hit
+			break
+		}
+	}
+	if machineBand.Machine == "" {
+		t.Fatal("left mini heading is missing")
+	}
+	beforeClicks := len(mini.connection.queue)
+	for _, belowGap := range []render.MachineHit{source, machineBand, rightHeader} {
+		// The workspace follows its group heading. The machine bands
+		// follow their separators directly.
+		if belowGap.Workspace != 0 {
+			belowGap.Rect.Y--
+		}
+		for offset := 1; offset <= 2; offset++ {
+			gap := belowGap
+			gap.Rect.Y -= offset
+			for _, button := range []int{0, 2} {
+				mouse(gap, button, "M")
+				if !m.suppressRelease || m.drag != nil || m.pending != nil || len(mini.connection.queue) != beforeClicks {
+					t.Fatalf("click on spacer at y=%d reached a target: drag=%+v pending=%+v", gap.Rect.Y, m.drag, m.pending)
+				}
+				mouse(gap, button, "m")
+			}
+		}
 	}
 	for _, suffix := range []string{"M", "m"} {
 		if err := m.input(mouseEvent(t, fmt.Sprintf("\x1b[<0;1;%d%s", source.Rect.Y+1, suffix))); err != nil {
@@ -195,13 +227,13 @@ printf '%s\n' '{"id":"sidebar-move","result":{}}'
 	if m.drag == nil || m.drag.workspace != source.Workspace {
 		t.Fatalf("press on %+v did not select the drag source: %+v", source, m.drag)
 	}
-	mouse(workspaceHit(1), 32, "M")
-	if m.drag == nil || !m.drag.started {
-		t.Fatal("workspace drag did not start")
+	mouse(workspaceHit(2), 32, "M")
+	if m.drag == nil || !m.drag.started || m.drag.drop != 3 {
+		t.Fatalf("drag did not target the next workspace: %+v", m.drag)
 	}
 	m.event(endpointEvent{id: "ready-z", err: errors.New("connection lost")})
 	assertOrder([]string{"local", "mini", "trying", "approval", "ready-z", "retry", "attention", "stale", "cut-z", "cut-a"}, []string{"local", "mini", "approval"})
-	drop := workspaceHit(1)
+	drop := workspaceHit(2)
 	if drop.Rect.Y >= source.Rect.Y {
 		t.Fatal("target should have moved above the original drag start")
 	}
@@ -225,7 +257,7 @@ printf '%s\n' '{"id":"sidebar-move","result":{}}'
 	if err := request.DecodeParams(&move); err != nil {
 		t.Fatal(err)
 	}
-	if request.Method != "workspace.move" || move.Workspace != api.FormatWorkspaceID(source.Workspace) || move.Index != 1 {
+	if request.Method != "workspace.move" || move.Workspace != api.FormatWorkspaceID(source.Workspace) || move.Index != 2 {
 		t.Fatalf("unexpected workspace move: %s", data)
 	}
 	for _, hit := range m.sidebar.Hits {

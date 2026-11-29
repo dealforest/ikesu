@@ -249,7 +249,7 @@ func TestMachineSidebarRightHitsMatchRenderedRows(t *testing.T) {
 							}
 						}
 					}
-					y++ // Blank row between machines.
+					y += 2 // Blank rows between machines.
 				}
 				if len(hits) != 0 {
 					t.Fatalf("unexpected right hits: %+v", hits)

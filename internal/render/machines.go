@@ -21,6 +21,8 @@ type MachineGroup struct {
 
 const MachineConnectionBlinkInterval = 500 * time.Millisecond
 
+const machineGapRows = 2
+
 func (g MachineGroup) ConnectionPending() bool {
 	if g.ID == "local" {
 		return false
@@ -174,14 +176,22 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 			}
 		}
 		if grouped {
-			rows = append(rows, machineRow{gap: true})
+			gap := 1
+			if indent > 0 {
+				gap = machineGapRows
+			}
+			for range gap {
+				rows = append(rows, machineRow{gap: true})
+			}
 		} else if rows[len(rows)-1].row.Kind != RowRule {
 			rows = append(rows, machineRow{row: SidebarRow{Kind: RowRule}})
 		}
 	}
 	for gi, group := range m.Groups {
 		if gi > 0 {
-			rows = append(rows, machineRow{gap: true})
+			for range machineGapRows {
+				rows = append(rows, machineRow{gap: true})
+			}
 		}
 		if grouped {
 			rows = append(rows, machineRow{group: gi, header: true})
@@ -205,7 +215,14 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 					continue
 				case RowSection:
 					cardGaps = 0
-					rows = append(rows, machineRow{group: gi, gap: true, indented: indent > 0})
+					// The first section shares the spacer below the machine band.
+					gap := 1
+					if indent > 0 && !rows[len(rows)-1].header {
+						gap = 2
+					}
+					for range gap {
+						rows = append(rows, machineRow{group: gi, gap: true, indented: indent > 0})
+					}
 				case RowCardBlank:
 					// Preview updates must not move the following cards or their hit targets.
 					continue

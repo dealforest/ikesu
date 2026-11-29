@@ -125,9 +125,12 @@ func TestMachineSidebarScrollRetainsHeadingsAndFullCardWidth(t *testing.T) {
 		remote.State.Apply(model.CmdNewWorkspace{Cwd: t.TempDir(), NoFocus: true})
 	}
 	m := MachineSidebar{Active: "local", Groups: []MachineGroup{{ID: "local", Input: &local}, {ID: "remote", Label: "Mini test", Input: &remote}, {ID: "second", Label: "Second mini", Input: &second}}}
-	for _, scenario := range []struct{ offset, remoteHeader, firstCard, secondHeader int }{{0, 8, 0, -1}, {3, 6, 1, -1}, {12, 6, 4, 15}} {
+	for _, scenario := range []struct{ offset, remoteHeader, firstCard, secondHeader int }{{0, 9, 0, -1}, {3, 7, 1, -1}, {12, 7, 5, 15}} {
 		m.Scroll = scenario.offset
 		out := ComposeMachines(local, &m)
+		if m.MaxScroll != 11 || m.Scroll != min(scenario.offset, m.MaxScroll) {
+			t.Fatalf("scroll=%d max=%d at offset %d, want clamped to 11", m.Scroll, m.MaxScroll, scenario.offset)
+		}
 		if out.Frame.Cell(0, 2).Content != "▾" || out.Frame.Cell(2, 4).Content != "▾" {
 			t.Fatal("Local section heading scrolled out")
 		}
@@ -172,15 +175,17 @@ func TestMachineSidebarScrollRetainsHeadingsAndFullCardWidth(t *testing.T) {
 
 func TestMachineSidebarDropIndicatorUsesRemoteGroupCoordinates(t *testing.T) {
 	localState, remoteState := testState(160, 45), testState(160, 45)
+	remoteState.Workspaces[0].Section = model.SectionFavorite
+	remoteState.Apply(model.CmdNewWorkspace{Cwd: t.TempDir(), NoFocus: true})
 	remoteState.Apply(model.CmdNewWorkspace{Cwd: t.TempDir(), NoFocus: true})
 	local, remote := Input{ServerUI: true, State: localState}, Input{ServerUI: true, State: remoteState}
-	drop := 2
-	remote.Dragging, remote.DraggedWorkspace, remote.DropIndex = true, 0, &drop
+	drop := 3
+	remote.Dragging, remote.DraggedWorkspace, remote.DropIndex = true, 1, &drop
 	machines := MachineSidebar{Groups: []MachineGroup{{ID: "local", Input: &local}, {ID: "remote", Input: &remote}}, Active: "remote"}
 	out := ComposeMachines(remote, &machines)
 	last := -1
 	for _, hit := range machines.Hits {
-		if hit.Machine == "remote" && hit.Row.Ws == 1 && (hit.Row.Kind == RowWorkspace || hit.Row.Kind == RowGit || hit.Row.Kind == RowCardBlank) {
+		if hit.Machine == "remote" && hit.Row.Ws == 2 && hit.Row.isWorkspaceCard() {
 			last = max(last, hit.Rect.Y)
 		}
 	}

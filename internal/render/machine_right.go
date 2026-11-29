@@ -38,7 +38,9 @@ func (m *MachineSidebar) rightRows(active Input) []machineRightRow {
 
 	for gi, group := range m.Groups {
 		if gi > 0 {
-			rows = append(rows, machineRightRow{group: gi, separator: true, row: SidebarRow{Kind: RowBlank}})
+			for range machineGapRows {
+				rows = append(rows, machineRightRow{group: gi, separator: true, row: SidebarRow{Kind: RowBlank}})
+			}
 		}
 		rows = append(rows, machineRightRow{group: gi, header: true, fold: true})
 		if group.Reason != "" && (group.Status == "awaiting approval" || group.Status == "承認待ち。クリックで承認ページを開く") {

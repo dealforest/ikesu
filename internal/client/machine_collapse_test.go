@@ -278,7 +278,7 @@ func TestRightMachineHeaderClickFoldsAgentRows(t *testing.T) {
 	if got := frame.Cell(header.Rect.X, header.Rect.Y).Content; got != "▾" {
 		t.Fatalf("open glyph = %q", got)
 	}
-	if len(gaps) != 3 || gaps[1].Y != header.Rect.Y-1 || gaps[2].Y != header.Rect.Y+1 {
+	if len(gaps) != 4 || gaps[1].Y != header.Rect.Y-2 || gaps[2].Y != header.Rect.Y-1 || gaps[3].Y != header.Rect.Y+1 {
 		t.Fatalf("missing spacers around the remote heading: %+v", gaps)
 	}
 	for _, gap := range gaps {

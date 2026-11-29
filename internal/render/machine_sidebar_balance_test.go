@@ -29,7 +29,7 @@ show_agent_labels_on_pane_borders = true
 		t.Fatal(err)
 	}
 	makeInput := func(names [3]string) Input {
-		s := model.New(t.TempDir(), 160, 48)
+		s := model.New(t.TempDir(), 160, 52)
 		s.SidebarVisible, s.SidebarSize, s.RightSidebarSize = true, width, width
 		s.PaneBorders = true
 		in := Input{State: s, ServerUI: true, Spin: 2, SidebarConfig: cfg, Panes: map[int]*PaneSnap{}, Git: map[int]GitStatus{}}
@@ -99,13 +99,28 @@ func TestMachineSidebarBalance(t *testing.T) {
 				}
 			}
 			in.JobsPanel = false
+			m.Collapsed = map[string]bool{"online": true}
+			m.RightCollapsed = m.Collapsed
+			checkMachineSidebarBalance(t, ComposeMachines(in, m).Frame, in, m)
+			m.Collapsed, m.RightCollapsed = nil, nil
+
 			plain := ComposeMachines(in, m).Frame
+			list := RightSidebarListRect(in.State, in.RightSidebarPanel)
+			listRows := 0
+			for _, hit := range m.Hits {
+				if hit.Right {
+					listRows = max(listRows, hit.Rect.Y+1-list.Y)
+				}
+			}
 			checkMachineSidebarBalanceKoi(t, plain, in, m)
 			checkMachineSidebarBalancePluginRules(t, in, m)
 
 			in.State.Rows = 19
 			m.RightScroll = 2 // The first working agent now starts the list.
 			scrolled := ComposeMachines(in, m).Frame
+			if want := listRows - RightSidebarListRect(in.State, in.RightSidebarPanel).H; m.RightMaxScroll != want {
+				t.Fatalf("right scroll limit = %d, want %d", m.RightMaxScroll, want)
+			}
 			a := in.State.RightSidebarArea()
 			for x := a.X + 1; x < a.X+a.W; x++ {
 				if got := scrolled.Cell(x, a.Y+1).Content; got != " " {
@@ -137,7 +152,7 @@ func checkMachineSidebarBalance(t *testing.T, f *Frame, in Input, m *MachineSide
 	spinners := map[image.Point]bool{}
 	previous := map[bool]MachineHit{}
 	for _, hit := range m.Hits {
-		if hit.IsHeaderButton() {
+		if hit.IsHeaderButton() || hit.Rule {
 			continue
 		}
 		prev := previous[hit.Right]
@@ -146,14 +161,13 @@ func checkMachineSidebarBalance(t *testing.T, f *Frame, in Input, m *MachineSide
 		if hit.Header {
 			bands[hit.Right]++
 			if bands[hit.Right] > 1 {
-				y := r.Y - 1
-				blank := strings.TrimSpace(machineSidebarBalanceLine(f, r.X, y, r.W)) == ""
-				spaced := y == prev.Rect.Y+1
-				if hit.Right {
-					spaced = y == prev.Rect.Y && prev.Rule && prev.Row.Kind == RowBlank
+				if r.Y != prev.Rect.Y+3 {
+					t.Fatalf("expected two blank rows before machine %s (right=%t)", hit.Machine, hit.Right)
 				}
-				if !blank || !spaced {
-					t.Fatalf("expected one blank row before machine %s (right=%t)", hit.Machine, hit.Right)
+				for y := prev.Rect.Y + 1; y < r.Y; y++ {
+					if strings.TrimSpace(machineSidebarBalanceLine(f, r.X, y, r.W)) != "" {
+						t.Fatalf("machine %s separator is not blank at row %d (right=%t)", hit.Machine, y, hit.Right)
+					}
 				}
 			}
 			for x := r.X; x < r.X+r.W; x++ {
@@ -169,7 +183,7 @@ func checkMachineSidebarBalance(t *testing.T, f *Frame, in Input, m *MachineSide
 				t.Fatalf("machine name starts with %q at the label column", got)
 			}
 		} else if hit.Right {
-			if prev.Header && (!hit.Rule || hit.Row.Kind != RowBlank || r.Y != prev.Rect.Y+1) {
+			if prev.Header && (r.Y != prev.Rect.Y+2 || strings.TrimSpace(machineSidebarBalanceLine(f, r.X, r.Y-1, r.W)) != "") {
 				t.Fatalf("right band should have a spacer before its rows: %+v", hit)
 			}
 			switch hit.Row.Kind {
@@ -199,10 +213,10 @@ func checkMachineSidebarBalance(t *testing.T, f *Frame, in Input, m *MachineSide
 				if got := machineSidebarBalanceLine(f, left.X+4, r.Y, 13); !strings.HasPrefix(got, hit.Row.Section.Label()) {
 					t.Fatalf("section label column = %q", got)
 				}
-				if r.Y != prev.Rect.Y+2 || strings.TrimSpace(machineSidebarBalanceLine(f, r.X, r.Y-1, r.W)) != "" {
-					t.Fatalf("section spacer is missing above %+v", hit)
-				}
 			case RowWorkspace, RowGit:
+				if prev.Row.Kind == RowSection && (hit.Row.Kind != RowWorkspace || r.Y != prev.Rect.Y+1) {
+					t.Fatalf("first card should follow its group heading: %+v", hit)
+				}
 				source := *machineSidebarBalanceGroup(m, hit.Machine)
 				status := wsGlyph(source.State, hit.Row.Ws, source)
 				x := left.X + 2
@@ -299,6 +313,20 @@ func checkMachineSidebarBalanceKoi(t *testing.T, plain *Frame, in Input, m *Mach
 	a := in.State.RightSidebarArea()
 	in.KoiRipple = &KoiRipple{X: float64(a.X + a.W/2), Y: 30, Start: 2.4, Time: 3}
 	octants := ComposeMachines(in, m).Frame
+	for _, band := range octants.KoiScene.Bands {
+		found := false
+		for _, hit := range m.Hits {
+			if !hit.Right && hit.Row.Kind == RowSection && band.ID == "mini:"+hit.Machine+":"+string(hit.Row.Section) {
+				found = true
+				if band.Lane.Y != hit.Rect.Y-1 || band.Lane.X != hit.Rect.X {
+					t.Fatalf("koi lane is outside the row immediately above its group: lane=%+v hit=%+v", band.Lane, hit)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("koi band has no section heading: %s", band.ID)
+		}
+	}
 	band := machineSidebarTint(plain.Palette.PanelBG, plain.Palette.Text, 32)
 	for _, area := range []layout.Rect{in.State.SidebarArea(), a} {
 		for y := area.Y; y < area.Y+area.H; y++ {
