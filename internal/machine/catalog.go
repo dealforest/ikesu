@@ -162,8 +162,13 @@ func (c Catalog) Change(ref, action, label string, expected *Profile) (Profile, 
 		if err != nil {
 			return nil, err
 		}
-		if expected != nil && p != *expected {
-			return nil, fmt.Errorf("saved machine changed; reopen the machine list")
+		if expected != nil {
+			snapshot := *expected
+			// An explicit retry does not make an open profile form stale.
+			snapshot.ConnectRevision = p.ConnectRevision
+			if p != snapshot {
+				return nil, fmt.Errorf("saved machine changed; reopen the machine list")
+			}
 		}
 		result = p
 		if action == "rename" {
