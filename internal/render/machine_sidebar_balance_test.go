@@ -169,17 +169,19 @@ func TestKoiMachineHeadingSamples(t *testing.T) {
 					connect = hit.Rect
 				}
 			}
-			visible := false
+			found, visible := false, false
 			for _, fish := range painted.KoiScene.Mini {
 				if fish.Agent.ID != "mini:offline:header:1" {
 					continue
 				}
+				found = true
 				for x := fish.Lane.X; x < connect.X; x++ {
 					visible = visible || *plain.Cell(x, connect.Y) != *painted.Cell(x, connect.Y)
 				}
 			}
-			if !visible {
-				t.Fatal("no visible cell koi on m4-remote")
+			// At width 26, the whole lane is behind [connect].
+			if !found || visible != (width == 44) {
+				t.Fatalf("m4-remote koi: in scene=%t, visible outside the button=%t", found, visible)
 			}
 			in.KoiKitty, in.KoiCellW, in.KoiCellH = true, 8, 16
 			// Fish enter through the right edge, over the button.
@@ -245,10 +247,14 @@ func checkMachineSidebarBalance(t *testing.T, f *Frame, in Input, m *MachineSide
 				}
 			}
 			glyph := map[string]string{"local": " ", "online": "●", "connecting": "●", "offline": "○"}[hit.Machine]
-			if got := f.Cell(r.X+2, r.Y).Content; got != glyph {
+			statusColumn, labelColumn := 3, 6
+			if hit.Machine == "connecting" && !hit.Right && left.W == 26 {
+				statusColumn, labelColumn = 2, 4
+			}
+			if got := f.Cell(r.X+statusColumn, r.Y).Content; got != glyph {
 				t.Fatalf("machine status column for %s = %q, want %q", hit.Machine, got, glyph)
 			}
-			if got := f.Cell(r.X+4, r.Y).Content; got != "L" && got != "m" {
+			if got := f.Cell(r.X+labelColumn, r.Y).Content; got != "L" && got != "m" {
 				t.Fatalf("machine name starts with %q at the label column", got)
 			}
 		} else if hit.Right {
@@ -472,7 +478,10 @@ func checkMachineSidebarBalanceKoi(t *testing.T, plain *Frame, in Input, m *Mach
 	m.ConnectionBlinkTime = time.Time{}
 	for _, hit := range m.Hits {
 		if hit.Header && hit.Machine == "connecting" {
-			x, y := hit.Rect.X+2, hit.Rect.Y
+			x, y := hit.Rect.X+3, hit.Rect.Y
+			if !hit.Right && in.State.SidebarArea().W == 26 {
+				x--
+			}
 			if a, b := plain.Cell(x, y), dim.Cell(x, y); a.Content != b.Content || a.Style.Fg == b.Style.Fg {
 				t.Fatalf("connection blink moved or left the icon unchanged at (%d,%d)", x, y)
 			}

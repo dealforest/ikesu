@@ -507,10 +507,10 @@ func TestKoiMachineHeaderLaneStartsAfterText(t *testing.T) {
 		{18, "mini1", "online", 11}, // Exactly six columns.
 		{18, "mini-1", "online", 12},
 		{18, "mini", "online", 10},
-		{26, "m4-local", "online", 13},
-		{26, "m4-remote", "disconnected", 14},
-		{44, "mini", "disconnected", 9},
-		{44, "作業機", "paused", 18},
+		{26, "m4-local", "online", 15},
+		{26, "m4-remote", "disconnected", 16},
+		{44, "mini", "disconnected", 11},
+		{44, "作業機", "paused", 20},
 	} {
 		continuousWidth(in, tc.width)
 		m := &MachineSidebar{Active: "local", Groups: []MachineGroup{

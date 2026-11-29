@@ -117,13 +117,13 @@ printf '%s\n' '{"id":"sidebar-move","result":{}}'
 			var prefix string
 			switch {
 			case hit.Machine == "local":
-				prefix = "▾   "
+				prefix = "▾     "
 			case e.status == "disconnected":
-				prefix = "▸ ○ "
+				prefix = "▸  ○  "
 			case e.status == "connecting" || e.status == "reconnecting" || e.status == "online":
-				prefix = "▾ ● "
+				prefix = "▾  ●  "
 			default:
-				prefix = "▾ ! "
+				prefix = "▾  !  "
 			}
 			if !strings.HasPrefix(row.String(), prefix+e.profile.Label) {
 				t.Fatalf("header hit for %s points to %q", hit.Machine, row.String())

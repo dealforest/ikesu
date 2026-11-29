@@ -152,7 +152,13 @@ func TestMachineSidebarGroupsUseBandsAndGuides(t *testing.T) {
 			if strings.ContainsAny(sample.String(), "─▌") {
 				t.Fatalf("unexpected divider or marker:\n%s", sample.String())
 			}
-			for _, want := range []string{"▾   Local", "▾ ● m4-local", "▸ ○ m4-remote", "▾ ● m4-", "▾ ! Gate", "favorites", "work", "spaces", "[new]", "[connect]", "[disconnect]"} {
+			bands := []string{"▾     Local", "▾  ●  m4-local", "▾  !  Gate"}
+			if width == 44 {
+				bands = append(bands, "▸  ○  m4-remote", "▾  ●  m4-office")
+			} else {
+				bands = append(bands, "▸ ○ m4-remote", "▾ ● m4-")
+			}
+			for _, want := range append(bands, "favorites", "work", "spaces", "[new]", "[connect]", "[disconnect]") {
 				if !strings.Contains(sample.String(), want) {
 					t.Fatalf("missing %q in:\n%s", want, sample.String())
 				}
@@ -222,7 +228,7 @@ func TestMachineSidebarBackgroundsUseDistinctThemeColors(t *testing.T) {
 func TestMachineBandStatusColorsMatchAcrossSidebars(t *testing.T) {
 	t.Parallel()
 	in := continuousInput(t, true, false)
-	continuousWidth(in, 60)
+	continuousWidth(in, 64)
 	cases := []struct {
 		status, want string
 		input        *Input
@@ -230,16 +236,16 @@ func TestMachineBandStatusColorsMatchAcrossSidebars(t *testing.T) {
 		pending      bool
 		color        string
 	}{
-		{status: "online", want: "▾ ● Mini", input: &in, color: "online"},
-		{status: "online", want: "▾ ● Mini", pending: true},
-		{status: "online", want: "▾ ● Mini", input: &in, awaiting: true, pending: true},
-		{status: "disconnected", want: "▸ ○ Mini"},
-		{status: "connecting", want: "▾ ● Mini", pending: true},
-		{status: "reconnecting", want: "▾ ● Mini", input: &in, pending: true},
-		{status: "needs attention", want: "▾ ! Mini needs attention"},
-		{status: "awaiting approval", want: "▾ ! Mini awaiting approval"},
-		{status: machine.ApprovalStopped, want: "▾ ! Mini " + machine.ApprovalStopped},
-		{status: "承認待ち。クリックで承認ページを開く", want: "▾ ! Mini 承認待ち。クリックで承認ページを開く"},
+		{status: "online", want: "▾  ●  Mini", input: &in, color: "online"},
+		{status: "online", want: "▾  ●  Mini", pending: true},
+		{status: "online", want: "▾  ●  Mini", input: &in, awaiting: true, pending: true},
+		{status: "disconnected", want: "▸  ○  Mini"},
+		{status: "connecting", want: "▾  ●  Mini", pending: true},
+		{status: "reconnecting", want: "▾  ●  Mini", input: &in, pending: true},
+		{status: "needs attention", want: "▾  !  Mini needs attention"},
+		{status: "awaiting approval", want: "▾  !  Mini awaiting approval"},
+		{status: machine.ApprovalStopped, want: "▾  !  Mini " + machine.ApprovalStopped},
+		{status: "承認待ち。クリックで承認ページを開く", want: "▾  !  Mini 承認待ち。クリックで承認ページを開く"},
 	}
 	for _, theme := range config.ThemeNames {
 		in.SidebarConfig.Theme.Name = theme
@@ -275,7 +281,7 @@ func TestMachineBandStatusColorsMatchAcrossSidebars(t *testing.T) {
 					}
 					want := tc.want
 					if hit.Machine == "local" {
-						want = "▾   Local"
+						want = "▾     Local"
 					}
 					if got := strings.TrimSpace(row.String()); got != want {
 						t.Fatalf("theme=%s status=%q right=%t heading=%q, want %q", theme, tc.status, hit.Right, got, want)
@@ -283,7 +289,7 @@ func TestMachineBandStatusColorsMatchAcrossSidebars(t *testing.T) {
 					if hit.Machine == "local" {
 						continue
 					}
-					name, icon := f.Cell(x+4, y), f.Cell(x+2, y)
+					name, icon := f.Cell(x+6, y), f.Cell(x+3, y)
 					if name.Style.Attrs&uv.AttrBold == 0 || icon.Style.Attrs&uv.AttrBold != 0 || icon.Style.Bg != name.Style.Bg ||
 						icon.Width != 1 || cellwidth.String(icon.Content) != 1 || icon.Style.Fg == nil {
 						t.Fatalf("theme=%s status=%q right=%t name=%+v icon=%+v", theme, tc.status, hit.Right, name, icon)

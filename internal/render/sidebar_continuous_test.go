@@ -238,7 +238,7 @@ func TestMachineSidebarRightHitsMatchRenderedRows(t *testing.T) {
 						hits = append(hits, hit)
 					}
 				}
-				const statusColumn, machineNameColumn = 3, 5 // Exclude the divider.
+				const statusColumn, machineNameColumn = 3, 7 // Exclude the divider.
 				area := local.State.RightSidebarArea()
 				y := area.Y + 2 // Tabs and the fixed row are above the list.
 				checkHit := func(machine string, row SidebarRow, header bool) MachineHit {

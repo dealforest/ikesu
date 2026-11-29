@@ -39,7 +39,9 @@ func TestMachineHeaderGlyphsVisibleAtEveryWidth(t *testing.T) {
 				}
 				want := " " + fold + " ●"
 				switch w {
-				case 26, 4:
+				case 26:
+					want = fold + "  ●"
+				case 4:
 					want = fold + " ●"
 				case 3:
 					want = fold + "●"
@@ -53,6 +55,50 @@ func TestMachineHeaderGlyphsVisibleAtEveryWidth(t *testing.T) {
 			if !seen[false] || !seen[true] {
 				t.Fatalf("collapsed=%t width=%d remote header target missing: %v", collapsed, w, seen)
 			}
+		}
+	}
+}
+
+func TestMachineBandColumnsLeaveRoomForTheName(t *testing.T) {
+	t.Parallel()
+	in := continuousInput(t, true, false)
+	m := MachineSidebar{Active: "local", Groups: []MachineGroup{
+		{ID: "local", Label: "Local", Input: &in},
+		{ID: "remote", Status: "online", Input: &in},
+	}}
+	for _, tc := range []struct {
+		width                    int
+		name, local, left, right string
+	}{
+		{18, "remote", " ▾ Local", " ▾ ● remote", " ▾ ● remote"},
+		{19, "remote", "▾     Local", "▾  ●  remote", "▾  ●  remote"},
+		{19, "作業端末", "▾     Local", "▾ ● 作業端末", "▾  ●  作業端末"},
+		{21, "作業端末", "▾     Local", "▾  ●  作業端末", "▾  ●  作業端末"},
+		{19, "m4-long-name", "▾     Local", "▾ ● m4-long…", "▾  ●  m4-long-name"},
+		{19, "a-very-long-machine-name", "▾     Local", "▾ ● a-very-…", "▾ ● a-very-long-m…"},
+	} {
+		continuousWidth(in, tc.width)
+		m.Groups[1].Label = tc.name
+		f := ComposeMachines(in, &m).Frame
+		bands := 0
+		for _, hit := range m.Hits {
+			if !hit.Header || hit.Right && !hit.Fold {
+				continue
+			}
+			bands++
+			want := tc.left
+			if hit.Machine == "local" {
+				want = tc.local
+			} else if hit.Right {
+				want = tc.right
+			}
+			got := machineSidebarBalanceLine(f, hit.Rect.X, hit.Rect.Y, hit.Rect.W)
+			if body, _, _ := strings.Cut(got, "[new]"); strings.TrimRight(body, " ") != want {
+				t.Fatalf("width=%d machine=%s right=%t band=%q, want %q", tc.width, hit.Machine, hit.Right, got, want)
+			}
+		}
+		if bands != 4 {
+			t.Fatalf("width=%d got %d bands, want 4", tc.width, bands)
 		}
 	}
 }

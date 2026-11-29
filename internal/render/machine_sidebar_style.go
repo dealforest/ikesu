@@ -14,7 +14,6 @@ import (
 const (
 	machineGuideWidth   = 1
 	machineStatusColumn = machineGuideWidth + 1
-	machineLabelColumn  = machineStatusColumn + 2
 )
 
 // These fills survive the common sidebar background pass. The band also
@@ -73,6 +72,10 @@ func drawMachineHeader(f *Frame, rect layout.Rect, labelEnd int, group MachineGr
 	x := rect.X
 	remote := group.ID != "local"
 	aligned := rect.W >= model.SidebarMinDefault
+	statusColumn, labelColumn := machineStatusColumn, 4
+	if aligned && labelEnd-rect.X >= 6+ansi.StringWidth(group.Label) {
+		statusColumn, labelColumn = 3, 6
+	}
 	// Keep the compact layout used by narrow sidebar crops.
 	if !aligned && (labelEnd-x >= 4 || !remote && labelEnd-x >= 2) {
 		x++
@@ -101,8 +104,8 @@ func drawMachineHeader(f *Frame, rect layout.Rect, labelEnd int, group MachineGr
 				iconColor = machineStatusColor(p.Yellow, bg, ansi.TrueColor(0xffdf83), ansi.TrueColor(0x553100))
 			}
 		}
-		if aligned && labelEnd-rect.X > machineStatusColumn {
-			x = rect.X + machineStatusColumn
+		if aligned && labelEnd-rect.X > statusColumn {
+			x = rect.X + statusColumn
 		} else if labelEnd-x >= 2 {
 			x++
 		}
@@ -110,7 +113,7 @@ func drawMachineHeader(f *Frame, rect layout.Rect, labelEnd int, group MachineGr
 	}
 	labelX := x + 1
 	if aligned {
-		labelX = rect.X + machineLabelColumn
+		labelX = rect.X + labelColumn
 	}
 	label := truncate(group.Label, labelEnd-labelX)
 	contentEnd := x
