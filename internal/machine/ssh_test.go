@@ -13,6 +13,7 @@ import (
 )
 
 func TestRemoteCommandsAcrossShells(t *testing.T) {
+	checkRequiredShells(t)
 	for _, name := range []string{"sh", "bash", "zsh", "fish"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -86,6 +87,7 @@ func TestRemoteCommandsAcrossShells(t *testing.T) {
 }
 
 func TestRemoteSyncAcrossShells(t *testing.T) {
+	checkRequiredShells(t)
 	rsync, err := exec.LookPath("rsync")
 	if err != nil {
 		t.Skip("rsync is unavailable")
@@ -128,6 +130,19 @@ exec "$TEST_SHELL" -c "$*"`)
 				t.Fatalf("synced file: %q, %v", out, err)
 			}
 		})
+	}
+}
+
+func checkRequiredShells(t *testing.T) {
+	t.Helper()
+	for _, name := range strings.Split(os.Getenv("IKESU_TEST_REQUIRE_SHELLS"), ",") {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		if _, err := exec.LookPath(name); err != nil {
+			t.Fatalf("required shell %q from IKESU_TEST_REQUIRE_SHELLS is unavailable: %v", name, err)
+		}
 	}
 }
 
