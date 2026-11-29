@@ -73,7 +73,23 @@ type machineRow struct {
 	hqWorkspace  bool
 }
 
-func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
+// Lay out the warning in the visible left sidebar, before drawing either frame.
+func (m *MachineSidebar) leftStallLines(width int) map[int][]string {
+	var lines map[int][]string
+	if width > 0 {
+		for i, group := range m.Groups {
+			if group.InputStalled {
+				if lines == nil {
+					lines = make(map[int][]string)
+				}
+				lines[i] = strings.Split(ansi.Hardwrap(group.Reason, width, true), "\n")
+			}
+		}
+	}
+	return lines
+}
+
+func (m *MachineSidebar) drawExpanded(f *Frame, active Input, stallLines map[int][]string) {
 	m.Hits = m.Hits[:0]
 	if len(m.Groups) == 1 && m.Oyagoi == nil {
 		return
@@ -132,10 +148,8 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input) {
 		if gi > 0 {
 			rows = append(rows, machineRow{group: gi, row: SidebarRow{Kind: RowRule}}, machineRow{group: gi, header: true}, machineRow{group: gi, row: SidebarRow{Kind: RowRule}})
 		}
-		if group.InputStalled && area.W > 0 {
-			for _, line := range strings.Split(ansi.Hardwrap(group.Reason, area.W, true), "\n") {
-				rows = append(rows, machineRow{group: gi, statusLine: line})
-			}
+		for _, line := range stallLines[gi] {
+			rows = append(rows, machineRow{group: gi, statusLine: line})
 		}
 		if group.Input == nil || gi > 0 && m.Collapsed[group.ID] {
 			continue
