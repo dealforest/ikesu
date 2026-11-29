@@ -141,25 +141,17 @@ func (r *runner) decisionWatch(args []string) int {
 		defer ticker.Stop()
 		checkEntry = ticker.C
 	}
-	type deliveryKey struct{ machine, decision string }
-	pending := map[deliveryKey]bool{}
 	for {
 		select {
 		case <-ctx.Done():
 			return 0
 		case <-checkEntry:
-			if len(pending) == 0 && entry.changed(ctx) {
+			// Only the server manages delivery. The successor will read its
+			// current state, and this loop has already flushed any line it wrote.
+			if entry.changed(ctx) {
 				return 0
 			}
 		case line := <-lines:
-			if watchUpgrade && line.Decision != nil {
-				key := deliveryKey{line.Machine.ID, line.Decision.DecisionID}
-				if line.Decision.Delivery != nil && line.Decision.Delivery.Status == "pending" {
-					pending[key] = true
-				} else {
-					delete(pending, key)
-				}
-			}
 			if err := encoder.Encode(line); err != nil {
 				cancel()
 				return 0
