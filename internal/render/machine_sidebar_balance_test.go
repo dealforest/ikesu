@@ -449,8 +449,10 @@ func checkMachineSidebarBalanceKoi(t *testing.T, plain *Frame, in Input, m *Mach
 				lane := leftLanes[y]
 				onLeftLane := x >= lane.X && x < lane.X+lane.W
 				preserveBackground := area == left || c.Style.Bg == band
-				rightFixedOrStatus := area == a && (y <= a.Y+1 || x == a.X+3)
-				protected := c.Content != " " || c.Width != 1 || preserveBackground && !onLeftLane || rightFixedOrStatus
+				// Pond fish swim from the divider; only the fixed rows stay clear, and
+				// status glyphs are protected by the non-blank check.
+				rightFixed := area == a && y <= a.Y+1
+				protected := c.Content != " " || c.Width != 1 || preserveBackground && !onLeftLane || rightFixed
 				if preserveBackground && c.Style.Bg != painted.Style.Bg || protected && *c != *painted {
 					t.Fatalf("octant koi changed protected cell (%d,%d): %q", x, y, c.Content)
 				}
@@ -478,14 +480,19 @@ func checkMachineSidebarBalanceKoi(t *testing.T, plain *Frame, in Input, m *Mach
 			if p.Cols == 0 {
 				w, h = g.Source.Dx(), g.Source.Dy()
 			}
+			// Pond fish and ripples sit behind the text (Z<0), so they may pass
+			// under status glyphs on their way out of the divider.
+			if g.Pane != koiMiniPane && p.Z >= 0 {
+				t.Fatalf("pond decoration above the text: %+v", p)
+			}
 			for row := y / ch; row < (y+h+ch-1)/ch; row++ {
 				for col := x / cw; col < (x+w+cw-1)/cw; col++ {
 					c := plain.Cell(col, row)
 					lane := leftLanes[row]
 					onLeftLane := g.Pane == koiMiniPane && col >= lane.X && col < lane.X+lane.W
-					if c == nil || c.Style.Bg == band && !onLeftLane || c.Content == "│" || c.Content == workingRune(in.Spin) ||
+					if c == nil || c.Style.Bg == band && !onLeftLane || c.Content == "│" || g.Pane == koiMiniPane && c.Content == workingRune(in.Spin) ||
 						g.Pane == koiMiniPane && (!onLeftLane || c.Content != " " && !buttons[row].Contains(col, row) || p.Z >= 0) ||
-						g.Pane != koiMiniPane && (row < a.Y+2 || col == a.X+3) {
+						g.Pane != koiMiniPane && row < a.Y+2 {
 						t.Fatalf("Kitty decoration overlays cell (%d,%d): %+v, placement=%+v", col, row, c, p)
 					}
 				}
