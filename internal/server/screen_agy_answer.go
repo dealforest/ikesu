@@ -12,6 +12,22 @@ import (
 // non-whitespace characters and refuse when the editor truncates the answer.
 func agyTextIdentity(s string) string { return strings.Join(strings.Fields(s), "") }
 
+// agyTextMatches accepts either the complete pasted text or a non-empty visible
+// suffix when agy's Write-in editor scrolls a long/multiline answer to keep
+// the cursor row in view. An empty expected value still requires an empty
+// editor so existing user drafts are never overwritten.
+func agyTextMatches(visible, expected string) bool {
+	got := agyTextIdentity(visible)
+	want := agyTextIdentity(expected)
+	if want == "" {
+		return got == ""
+	}
+	if got == "" {
+		return false
+	}
+	return got == want || strings.HasSuffix(want, got)
+}
+
 func (s *Server) deliverAgyWriteIn(pid int, signature string, prompt *screenprompt.Prompt, text string) error {
 	if err := s.navigateScreenRow(pid, signature, prompt.TextID); err != nil {
 		return err
@@ -71,6 +87,27 @@ func (s *Server) deliverAgyWriteIn(pid int, signature string, prompt *screenprom
 		}
 		if agyTextIdentity(current.TextValue) == agyTextIdentity(text) {
 			break
+		}
+		if agyTextMatches(current.TextValue, text) {
+			matched := agyTextIdentity(current.TextValue)
+			if err := s.screenInputDelay(); err != nil {
+				return err
+			}
+			s.app.Do(func() {
+				interrupted = s.screenUserActive(pid) || s.screenAnswerInterrupted(pid)
+				current = s.readScreenPrompt(pid)
+			})
+			if interrupted {
+				return fmt.Errorf("pane_user_active: external input interrupted delivery")
+			}
+			if current == nil || current.Signature() != signature || !current.TextOpen {
+				return fmt.Errorf("agy editor changed after paste")
+			}
+			if agyTextIdentity(current.TextValue) == agyTextIdentity(text) ||
+				(agyTextMatches(current.TextValue, text) && agyTextIdentity(current.TextValue) == matched) {
+				break
+			}
+			continue
 		}
 		if !time.Now().Before(deadline) {
 			return fmt.Errorf("agy editor does not show the submitted text")

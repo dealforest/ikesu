@@ -230,7 +230,7 @@ func (s *Server) screenInputCheckedPaste(pid int, signature, data string, verify
 					return
 				}
 			}
-			if expectedText != nil && (!p.AgyQuestion || !p.TextOpen || agyTextIdentity(p.TextValue) != agyTextIdentity(*expectedText)) {
+			if expectedText != nil && (!p.AgyQuestion || !p.TextOpen || !agyTextMatches(p.TextValue, *expectedText)) {
 				err = fmt.Errorf("agy editor contents changed during input delivery")
 				return
 			}
