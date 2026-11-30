@@ -234,6 +234,71 @@ func TestAgyWriteInPTY(t *testing.T) {
 	}
 }
 
+func TestAgyWriteInScrolledViewportPTY(t *testing.T) {
+	const longMultiline = "Accessはあるし、添付の画面までは言った。\n今って、何かログインできるアカウントある？\n例えば、\nkazu.hommaと石井くんのデバイスたちは株式会社モノとして登録して\nkazuhiro.homma@monocorp.jp\nでログインできるようにしてほしいな？\n添付画像: /Users/kazuph/.local/state/ikesu/plugins/kazuph.mac-dialog-decisions/attachments/local/dec-4d89f455e0ed24e2625cf30f49bdfcd9/1.png"
+
+	for _, tc := range []struct {
+		name    string
+		visible string
+		fail    bool
+	}{
+		{"scrolled suffix submits", "625cf30f49bdfcd9/1.png", false},
+		{"prefix only fails", "Accessはあるし", true},
+		{"unrelated text fails", "different text", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			teststate.Lock(t)
+			s, pane, input := screenTerminal(t, "agy-question", "agy")
+			scanScreen(s)
+			d := screenRecord(t, s)
+			text := longMultiline
+			done := make(chan api.Response, 1)
+			go func() { done <- answerScreen(s, d, "", &text) }()
+
+			picture := screenDialog(t, "agy-question")
+			waitPromptCondition(t, func() bool { b, _ := os.ReadFile(input); return string(b) == "\x1b[B" })
+			picture = strings.Replace(picture, "> 1.", "  1.", 1)
+			picture = strings.Replace(picture, "  2.", "> 2.", 1)
+			paintScreen(pane, picture)
+			waitPromptCondition(t, func() bool { b, _ := os.ReadFile(input); return string(b) == "\x1b[B\x1b[B" })
+			picture = strings.Replace(picture, "> 2.", "  2.", 1)
+			picture = strings.Replace(picture, "  3.", "> 3.", 1)
+			picture = strings.Replace(picture, "enter Select", "enter Write-in", 1)
+			paintScreen(pane, picture)
+			waitPromptCondition(t, func() bool { b, _ := os.ReadFile(input); return string(b) == "\x1b[B\x1b[B\r" })
+
+			editor := "\x1b[?2004h" + strings.Replace(picture, "↑/↓ Navigate · → Next · enter Write-in · esc Skip · ctrl+r Review", "Your answer:\n\n\n\n\n  enter Submit · esc Back", 1)
+			paintScreen(pane, editor)
+
+			prefix := "\x1b[B\x1b[B\r\x1b[200~" + text + "\x1b[201~"
+			waitPromptCondition(t, func() bool { b, _ := os.ReadFile(input); return string(b) == prefix })
+			paintScreen(pane, strings.Replace(editor, "Your answer:", "Your answer:\n  "+tc.visible, 1))
+
+			select {
+			case r := <-done:
+				if (r.Err != nil) != tc.fail {
+					t.Fatalf("response: %+v", r.Err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("delivery timed out")
+			}
+
+			want := prefix
+			if !tc.fail {
+				want += "\r"
+				waitPromptCondition(t, func() bool {
+					b, _ := os.ReadFile(input)
+					return len(b) >= len(want)
+				})
+			}
+			b, _ := os.ReadFile(input)
+			if string(b) != want {
+				t.Fatalf("input %q, want %q", b, want)
+			}
+		})
+	}
+}
+
 func TestAgyFinalQuestionPTYEntersOnlyOnce(t *testing.T) {
 	teststate.Lock(t)
 	s, pane, input := screenTerminal(t, "agy-question", "agy")
