@@ -149,3 +149,33 @@ func TestAskUserQuestionKindDoesNotDependOnQuestionVocabulary(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentPromptOptionsKeepNumericKeysAndNarrowHeader(t *testing.T) {
+	screen := strings.Join([]string{
+		"──────────────────────────────────────────────────────",
+		" ☒ Sections  ☐ Language  ✔ Submit",
+		"",
+		"Which language should the report use?",
+		"",
+		"❯ 1. Japanese",
+		"     Option (1) description",
+		"  2. English (a)",
+		"     For wider sharing (b).",
+		"  3. Type something.",
+		"──────────────────────────────────────────────────────",
+		"  4. Chat about this",
+		"",
+		"Enter to select · Tab/Arrow keys to navigate · Esc to cancel",
+	}, "\n")
+	p := Parse("claude", strings.Split(screen, "\n"))
+	if p == nil || p.Params.Kind != "agent_prompt" || p.Question != 1 || p.Total != 2 {
+		t.Fatalf("narrow multi-question header failed: %+v", p)
+	}
+	if p.Keys["1"] != "1" || p.Keys["2"] != "2" {
+		t.Fatalf("agent_prompt keys hijacked: %+v", p.Keys)
+	}
+	perm := Parse("codex", fixture(t, "codex-permission"))
+	if perm == nil || perm.Keys["1"] != "y" || perm.Keys["2"] != "p" || perm.Keys["3"] != "\x1b" {
+		t.Fatalf("tool_permission shortcuts broken: %+v", perm.Keys)
+	}
+}

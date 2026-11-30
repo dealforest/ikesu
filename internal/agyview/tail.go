@@ -163,3 +163,19 @@ func singleQuestionAbove(lines []string) bool {
 	}
 	return false
 }
+
+// HasCancelTail reports whether the rows below the last horizontal rule
+// consist solely of the observed "esc to cancel" status row and optional
+// quota rows.
+func HasCancelTail(lines []string) bool {
+	for i := len(lines) - 1; i >= 0; i-- {
+		t := strings.TrimSpace(lines[i])
+		if t == "" {
+			continue
+		}
+		if strings.HasPrefix(t, "───") && strings.Trim(t, "─") == "" {
+			return Tail(lines[i+1:])
+		}
+	}
+	return false
+}

@@ -9,12 +9,14 @@ import (
 )
 
 type screenAnswerFlow struct {
-	name          string
-	total         int
-	inputSequence uint64
-	answered      map[int]bool
-	submitted     bool
-	delivering    bool
+	name           string
+	total          int
+	inputSequence  uint64
+	answered       map[int]bool
+	submitted      bool
+	submittedAt    time.Time
+	submitAttempts int
+	delivering     bool
 }
 
 func (s *Server) beginScreenFlowAnswer(pid int, p *screenprompt.Prompt) {
@@ -42,20 +44,38 @@ func (s *Server) screenAnswerInterrupted(pid int) bool {
 	w := s.screenPrompts.watches[pid]
 	return pane == nil || w == nil || pane.ExternalInputSequence() != w.answerInputSequence
 }
-func (s *Server) finishScreenFlowAnswer(pid int, p *screenprompt.Prompt, err error) {
+func (s *Server) finishScreenFlowAnswer(pid int, w *screenPromptWatch, p *screenprompt.Prompt, err error) {
 	f := s.screenPrompts.flows[pid]
 	if f == nil || f.name != p.Flow {
 		return
 	}
 	f.delivering = false
-	if err == nil && !s.screenAnswerInterrupted(pid) {
+	pane := s.sup.Get(pid)
+	interrupted := pane == nil || w == nil || pane.ExternalInputSequence() != w.answerInputSequence
+	if err == nil && !interrupted {
 		f.answered[p.Question] = true
+		all := f.total > 0
+		for i := 0; i < f.total; i++ {
+			if !f.answered[i] {
+				all = false
+				break
+			}
+		}
+		if all {
+			if cur := s.readScreenPrompt(pid); cur != nil && cur.Final {
+				s.submitScreenFlow(pid, cur)
+			}
+		}
+		s.scheduleScreenPrompts()
 	}
 }
 func (s *Server) submitScreenFlow(pid int, p *screenprompt.Prompt) {
 	f := s.screenPrompts.flows[pid]
 	pane := s.sup.Get(pid)
-	if f == nil || f.submitted || f.delivering || f.total == 0 || pane == nil || s.screenUserActive(pid) || pane.ExternalInputSequence() != f.inputSequence {
+	if f == nil || f.delivering || f.total == 0 || pane == nil || s.screenUserActive(pid) || pane.ExternalInputSequence() != f.inputSequence {
+		return
+	}
+	if f.submitted && (f.submitAttempts >= 2 || f.submittedAt.IsZero() || time.Since(f.submittedAt) < 2*time.Second) {
 		return
 	}
 	if p.Flow != "" && p.Flow != f.name {
@@ -82,6 +102,8 @@ func (s *Server) submitScreenFlow(pid int, p *screenprompt.Prompt) {
 			return
 		}
 		f.submitted = true
+		f.submittedAt = time.Now()
+		f.submitAttempts++
 		return
 	}
 }

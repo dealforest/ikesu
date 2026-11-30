@@ -147,3 +147,62 @@ func TestAgyRejectsStaleQuestionWithLaterScreen(t *testing.T) {
 		t.Fatal("observed quota rejected")
 	}
 }
+
+func TestAgyWrappedQuestionAndOption(t *testing.T) {
+	// Verbatim live S127 p8 capture where option 1 wrapped onto the next line at column 0.
+	s127Wrapped := strings.Join([]string{
+		"Question",
+		"───────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+		"",
+		"Question 1/1: Cloudflare API トークンの Turnstile / Access 作成権限不足（403）をどう対応しますか？",
+		"",
+		"> 1. (Recommended) Cloudflare Dashboard で API トークンに Turnstile: Edit / Access: Apps and Policies: Edit",
+		"を付与したので再実行する",
+		"  2. Cloudflare Dashboard で Turnstile ウィジェットと Access アプリを手動作成する（作成後に値を渡す）",
+		"  3. 先にコード修正・D1設定・staging デプロイだけ進め、Turnstile / Access は後から設定する",
+		"  4. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip · ctrl+r Review",
+		"esc to cancel                                                        auto · Orchestrator · Gemini 4 Neon · high",
+		"Gemini 5h 33% (10m) · wk 40% (2d23h) │ Claude/GPT 5h 0% (<1m) · wk 0% (<1m)",
+	}, "\n")
+
+	p := Parse("agy", strings.Split(s127Wrapped, "\n"))
+	if p == nil {
+		t.Fatal("wrapped S127 agy question was rejected")
+	}
+	if !p.AgyQuestion || p.Question != 1 || p.Total != 1 || p.Cursor != 0 || p.TextID != "4" || len(p.Params.Options) != 3 {
+		t.Fatalf("unexpected wrapped prompt: %+v", p)
+	}
+	if !strings.Contains(p.Params.Options[0].Label, "Turnstile: Edit / Access: Apps and Policies: Edit") || !strings.Contains(p.Params.Options[0].Label, "を付与したので再実行する") {
+		t.Fatalf("wrapped option 1 label = %q", p.Params.Options[0].Label)
+	}
+
+	wrappedTitle := strings.Join([]string{
+		"Question",
+		"─────────────────────────────────────────────────────────────",
+		"",
+		"Question 1/2: 長い質問文のタイトルが途中で折り返されて",
+		"次の行に続いている場合はどうしますか？",
+		"",
+		"> 1. 案1",
+		"  2. Write-in...",
+		"",
+		"  ↑/↓ Navigate · → Next · enter Select · esc Skip",
+		"esc to cancel                     auto · Gemini 4 Neon · high",
+	}, "\n")
+	qt := Parse("agy", strings.Split(wrappedTitle, "\n"))
+	if qt == nil || qt.Question != 1 || qt.Total != 2 || !strings.Contains(qt.Params.Title, "長い質問文のタイトルが途中で折り返されて次の行に続いている場合はどうしますか？") {
+		t.Fatalf("wrapped title failed: %+v", qt)
+	}
+
+	// Blank line before stray text or stray text after Write-in must still be rejected.
+	strayAfterBlank := strings.Replace(s127Wrapped, "\nを付与したので再実行する", "\n\nを付与したので再実行する", 1)
+	if Parse("agy", strings.Split(strayAfterBlank, "\n")) != nil {
+		t.Fatal("accepted stray line after blank line")
+	}
+	strayAfterWriteIn := strings.Replace(s127Wrapped, "  4. Write-in...", "  4. Write-in...\nstray", 1)
+	if Parse("agy", strings.Split(strayAfterWriteIn, "\n")) != nil {
+		t.Fatal("accepted stray line after Write-in")
+	}
+}

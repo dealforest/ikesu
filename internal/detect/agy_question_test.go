@@ -147,3 +147,115 @@ func TestAgyOldQuestionDoesNotBlockNewScreen(t *testing.T) {
 		}
 	}
 }
+
+func TestAgyWorkingDetection(t *testing.T) {
+	const cancelFooter = "───────────────────────────────────────────────────────────────────────────────────────────────────────────────\n>\n───────────────────────────────────────────────────────────────────────────────────────────────────────────────\nesc to cancel                                                        auto · Orchestrator · Gemini 4 Neon · high\nGemini 5h 32% (12m) · wk 39% (2d23h) │ Claude/GPT 5h 0% (<1m) · wk 0% (<1m)\n"
+
+	// 1. Live S127 captures (steps + thought summary, steps + Working..., steps + Running command... + checklist)
+	s127ThoughtSummary := "● Ran 3 commands (cd /Users/kazuph/src... ×3)\n" +
+		"● Explored 2 files (cloudflare-process-60r4Z2Zf.mjs, mailer.ts) (ctrl+o to expand)\n" +
+		"⣯  ✓ 5/5 steps · Custom domain configuration on the target zone handles DNS and SSL provisioning automat... 17s\n" +
+		cancelFooter
+	s127StepsWorking := "● Explored 2 files (cloudflare-process-60r4Z2Zf.mjs, mailer.ts)\n" +
+		"● Used ExitPlanMode (Created At: 2026-11-30T16:05:25+09:00) (ctrl+o to expand)\n" +
+		"⣯  ✓ 5/5 steps · Working... 6s\n" +
+		cancelFooter
+	s127RunningChecklist := "● Ran (cd /Users/kazuph/src/github.com/monocorp-jp/mimamorin-web/.worktree/feat/biz-deploy-turnstile && rg...)\n" +
+		"○ Running (cd /Users/kazuph/src/github.com/monocorp-jp/mimamorin-web/.worktree/feat/b...) (ctrl+o to expand)\n" +
+		"⣷  0/4 steps · Running command... 7s\n" +
+		"  ⎿  ● Provision Cloudflare resources and env keys\n" +
+		"     ○ Update Void config, secret sync, workflows\n" +
+		"     ○ Deploy and verify biz-stg.beiju.jp live\n" +
+		"     ○ Commit, push PR 946, verify CI\n" +
+		cancelFooter
+
+	for name, screen := range map[string]string{
+		"s127 thought summary":   s127ThoughtSummary,
+		"s127 steps working":     s127StepsWorking,
+		"s127 running checklist": s127RunningChecklist,
+		"thought summary plain":  "⠋  Custom domain configuration on the target zone... 1m 12s\n" + cancelFooter,
+	} {
+		d := Detect("agy", Input{Screen: screen})
+		if d.State != Working || !d.VisibleWorking || d.RuleID != "spinner_working" {
+			t.Fatalf("%s: got %+v", name, d)
+		}
+	}
+
+	// 2. active_prompt_working without any spinner line
+	activeBare := "● Ran 3 commands\n" + cancelFooter
+	activeDraft := "● Ran 3 commands\n" +
+		"──────────\n> あとこれも確認して\n──────────\n" +
+		"esc to cancel                                                        auto · Orchestrator · Gemini 4 Neon · high\n" +
+		"Gemini 5h 32% (12m) · wk 39% (2d23h) │ Claude/GPT 5h 0% (<1m) · wk 0% (<1m)\n"
+	activeWithTasks := "● Ran 3 commands\n" +
+		"──────────\n>\n──────────\n" +
+		"  ● [16:18:52] npm run storybook running\n" +
+		"──────────\n" +
+		"esc to cancel                  auto · Gemini 4 Neon · medium · 1 task(s) · /tasks\n" +
+		"Gemini 5h 21% (<1m) · wk 17% (6d10h) │ Claude/GPT 5h 0% (<1m) · wk 0% (6d18h)\n"
+
+	for name, screen := range map[string]string{
+		"active bare prompt":  activeBare,
+		"active queued draft": activeDraft,
+		"active with tasks":   activeWithTasks,
+	} {
+		d := Detect("agy", Input{Screen: screen})
+		if d.State != Working || !d.VisibleWorking || d.RuleID != "active_prompt_working" {
+			t.Fatalf("%s: got %+v", name, d)
+		}
+	}
+
+	// 3. Priority and false-positive guards
+	idleWithBanner := " ┃ Press Shift+Tab to switch agent modes, or change\n" +
+		" ┃ Agent Mode in /config.\n" +
+		" ┃ esc to dismiss\n" +
+		"──────────────────────────────────────────────────────\n" +
+		"> Auto mode: edits & safe commands auto-approved (...\n" +
+		"──────────────────────────────────────────────────────\n" +
+		"? for shortcuts                    auto · Orchestrator\n" +
+		"Gemini 5h 0% (4h59m) · wk 31% (3d5h)\n"
+	if d := Detect("agy", Input{Screen: idleWithBanner}); d.State != Idle || d.VisibleWorking {
+		t.Fatalf("idle with banner: got %+v", d)
+	}
+
+	multiSelectQuestion := "Question\n" +
+		"─────────────────────────────────────────────────────────────\n\n" +
+		"Question 1/1: Select targets\n\n" +
+		"> [ ] 1. Web\n" +
+		"  [ ] 2. API\n\n" +
+		"  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip\n" +
+		"esc to cancel                     auto · Gemini 4 Neon · high\n"
+	if d := Detect("agy", Input{Screen: multiSelectQuestion}); d.State == Working || d.VisibleWorking {
+		t.Fatalf("multi-select question falsely working: %+v", d)
+	}
+
+	if d := Detect("agy", Input{Screen: "Requesting permission for: command\nDo you want to proceed?\n" + s127StepsWorking}); d.State != Blocked || d.RuleID != "permission_prompt" {
+		t.Fatalf("permission priority over working: %+v", d)
+	}
+
+	for _, name := range []string{"../screenprompt/testdata/agy-question.txt", "../screenprompt/testdata/agy-question-single.txt"} {
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d := Detect("agy", Input{Screen: string(b)}); d.State != Blocked || d.RuleID != "question_prompt" {
+			t.Fatalf("%s: got %+v", name, d)
+		}
+	}
+
+	if d := Detect("agy", Input{Screen: activeBare + "Gemini finished\n"}); d.State == Working || d.VisibleWorking {
+		t.Fatalf("ordinary text below esc to cancel must not be working: %+v", d)
+	}
+
+	qb, err := os.ReadFile("../screenprompt/testdata/agy-question.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := Detect("agy", Input{Screen: string(qb) + "\n" + s127StepsWorking}); d.State != Working || !d.VisibleWorking {
+		t.Fatalf("stale question followed by live working: %+v", d)
+	}
+
+	if d := Detect("agy", Input{Screen: "⣯  note about braille\n"}); d.State == Working || d.VisibleWorking {
+		t.Fatalf("braille prose without working markers falsely working: %+v", d)
+	}
+}

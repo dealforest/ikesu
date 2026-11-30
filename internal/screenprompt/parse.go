@@ -160,7 +160,7 @@ func ParseWithTextID(agent string, screen []string, textID string) *Prompt {
 			title = append(title, "")
 			continue
 		}
-		if strings.Contains(line, "←") && strings.Contains(line, "Submit") {
+		if (strings.Contains(line, "←") && strings.Contains(line, "Submit")) || ((strings.Contains(line, "☐ ") || strings.Contains(line, "☒ ") || strings.Contains(line, "☑ ")) && strings.Contains(line, "✔ Submit")) {
 			askUserQuestion = true
 			p.Params.QuestionLabel = questionLabel(line)
 			p.Params.Body = p.Params.QuestionLabel
@@ -301,15 +301,17 @@ func ParseWithTextID(agent string, screen []string, textID string) *Prompt {
 	}
 	p.Final = finalPrompt(p)
 	for _, o := range p.Params.Options {
-		text := o.Label
-		if o.Description != nil {
-			text += " " + *o.Description
-		}
 		key := o.ID
-		if m := shortcut.FindStringSubmatch(strings.ToLower(text)); m != nil {
-			key = m[1]
-			if key == "esc" {
-				key = "\x1b"
+		if p.Params.Kind == "tool_permission" {
+			text := o.Label
+			if o.Description != nil {
+				text += " " + *o.Description
+			}
+			if m := shortcut.FindStringSubmatch(strings.ToLower(text)); m != nil {
+				key = m[1]
+				if key == "esc" {
+					key = "\x1b"
+				}
 			}
 		}
 		p.Keys[o.ID] = key
