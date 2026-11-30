@@ -42,12 +42,15 @@ func parseAgy(screen []string) *Prompt {
 	label := "Question " + m[1] + "/" + m[2]
 	p.Params.QuestionLabel = &label
 	p.Params.Kind = "agent_prompt"
-	p.Params.Title = m[3]
+	columns := screenColumns(screen)
+	titleLines := []string{m[3]}
 	p.Params.AllowText = true
 	footer := false
 	selected := 0
 	writeIn := false
 	editor := false
+	blankSinceLast := false
+	prevOptionLine := ""
 	for rowIndex, line := range screen[start+1:] {
 		trim := strings.TrimSpace(line)
 		if editor {
@@ -71,12 +74,27 @@ func parseAgy(screen []string) *Prompt {
 			break
 		}
 		if trim == "" {
+			blankSinceLast = true
 			continue
 		}
 		row := numbered.FindStringSubmatch(line)
 		if row == nil {
+			if !blankSinceLast && !isAgyBoundary(trim) {
+				if len(p.Items) == 0 {
+					titleLines = append(titleLines, line)
+					continue
+				}
+				if len(p.Params.Options) > 0 && !writeIn {
+					last := &p.Params.Options[len(p.Params.Options)-1]
+					last.Label += wrappedSeparator(prevOptionLine, line, columns) + trim
+					prevOptionLine = line
+					continue
+				}
+			}
 			return nil
 		}
+		blankSinceLast = false
+		prevOptionLine = line
 		id, value := row[2], strings.TrimSpace(row[3])
 		if id != strconv.Itoa(len(p.Items)+1) || value == "" {
 			return nil
@@ -102,8 +120,13 @@ func parseAgy(screen []string) *Prompt {
 	if !footer || !writeIn || selected != 1 || len(p.Params.Options) == 0 {
 		return nil
 	}
+	p.Params.Title = joinWrapped(titleLines, columns)
 	presentQuestion(p)
 	return p
+}
+
+func isAgyBoundary(trim string) bool {
+	return solidRule(trim) || strings.Contains(trim, "↑/↓ Navigate") || strings.HasPrefix(trim, "esc to cancel") || trim == "Question" || agyHeader.MatchString(trim)
 }
 
 // A lone question (1/1, observed in agy 1.5.17 on 2026-11-26) has no Next and no

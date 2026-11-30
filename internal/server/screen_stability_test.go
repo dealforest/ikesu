@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestScreenVolatileUpdateAndRebuildFlood(t *testing.T) {
@@ -163,4 +164,53 @@ func TestScreenFinalWriteFailureIsNotSubmitted(t *testing.T) {
 			t.Error("failed real PTY write marked submitted")
 		}
 	})
+}
+
+func TestScreenFlowFinishesAndSubmitsWhenWatchReplaced(t *testing.T) {
+	teststate.Lock(t)
+	s, p, input := screenTerminal(t, "claude-second-tab", "claude")
+	secondTab := screenDialog(t, "claude-second-tab")
+	firstTab := strings.Replace(secondTab, "☒ Sections  ☐ Language", "☐ Sections  ☐ Language", 1)
+	firstTab = strings.Replace(firstTab, "Which language should the report use?", "Which format should the report use?", 1)
+	paintScreen(p, firstTab)
+	scanScreen(s)
+	d1 := screenRecord(t, s)
+	if r := answerScreen(s, d1, "1", nil); r.Err != nil {
+		t.Fatalf("answer Q1: %+v", r.Err)
+	}
+	waitPromptCondition(t, func() bool { b, _ := os.ReadFile(input); return string(b) == "1" })
+
+	paintScreen(p, secondTab)
+	scanScreen(s)
+	scanScreen(s)
+	d2 := screenRecord(t, s)
+	if r := answerScreen(s, d2, "1", nil); r.Err != nil {
+		t.Fatalf("answer Q2: %+v", r.Err)
+	}
+	waitPromptCondition(t, func() bool { b, _ := os.ReadFile(input); return string(b) == "11" })
+
+	// Transition immediately to Review your answers and clear watches before
+	// finishScreenFlowAnswer settles, simulating fast UI redraw / watch replacement.
+	paintScreen(p, screenDialog(t, "claude-final-confirm"))
+	scanScreen(s)
+	scanScreen(s)
+	waitPromptCondition(t, func() bool { b, _ := os.ReadFile(input); return string(b) == "11\r" })
+}
+
+func TestScreenFinalSubmitRetriesOnceAfterSettle(t *testing.T) {
+	teststate.Lock(t)
+	s, _, input := screenTerminal(t, "claude-final-confirm", "claude")
+	final := screenprompt.Parse("claude", screenpromptLines(t, "claude-final-confirm"))
+	s.app.Do(func() {
+		s.screenPrompts.flows = map[int]*screenAnswerFlow{1: {name: final.Flow, total: 2, answered: map[int]bool{0: true, 1: true}}}
+		s.submitScreenFlow(1, final)
+		s.submitScreenFlow(1, final)
+	})
+	waitPromptCondition(t, func() bool { b, _ := os.ReadFile(input); return string(b) == "\r" })
+	s.app.Do(func() {
+		s.screenPrompts.flows[1].submittedAt = time.Now().Add(-3 * time.Second)
+		s.submitScreenFlow(1, final)
+		s.submitScreenFlow(1, final)
+	})
+	waitPromptCondition(t, func() bool { b, _ := os.ReadFile(input); return string(b) == "\r\r" })
 }

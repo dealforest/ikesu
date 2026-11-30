@@ -22,7 +22,18 @@ state = "working"
 priority = 100
 region = "whole_recent"
 visible_working = true
-line_regex = ['^\s*[\u2800-\u28FF]+\s+\p{Alphabetic}+\w*ing\b']
+line_regex = ['^\s*[\u2800-\u28FF]+\s+(?:\p{Alphabetic}+\w*ing\b|(?:✓\s+)?[0-9]+/[1-9][0-9]*\s+steps?\s*·\s+\S|\S.*\s+(?:[0-9]+h\s*)?(?:[0-9]+m\s*)?[0-9]+(?:\.[0-9]+)?s\s*$)']
+
+[[rules]]
+id = "active_prompt_working"
+state = "working"
+priority = 95
+region = "whole_recent"
+visible_working = true
+# While a turn is running, agy keeps the input box above an "esc to cancel" status row
+# (optionally with a background task panel between the box and the status row).
+# Tail validation in detect.go (agyview.HasCancelTail) rejects non-quota text below it.
+regex = ['(?m)^[ \t]*─{3,}[ \t]*\n[ \t]*>(?:[ \t][^\n]*)?(?:\n[^\n─][^\n]*){0,5}\n[ \t]*─{3,}[ \t]*\n(?:(?:[ \t]*● \[[0-9]{2}:[0-9]{2}:[0-9]{2}\] [^\n]+\n)+[ \t]*─{3,}[ \t]*\n)?[ \t]*esc to cancel(?:[ \t]{2,}[^\n]*)?[ \t]*(?:\n[ \t]*(?:Gemini|Claude/GPT|Argon|quota:)[^\n]*){0,3}[ \t\n]*\z']
 
 [[rules]]
 id = "idle_prompt_with_tasks"

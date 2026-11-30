@@ -46,3 +46,77 @@ func TestTailRejectsOtherRows(t *testing.T) {
 		}
 	}
 }
+
+func TestHasCancelTail(t *testing.T) {
+	const status = "esc to cancel                                                        auto · Orchestrator · Gemini 4 Neon · high"
+	const quota = "Gemini 5h 33% (11m) · wk 39% (2d23h) │ Claude/GPT 5h 0% (<1m) · wk 0% (<1m)"
+
+	for name, rows := range map[string][]string{
+		"prompt box with status and quota": {
+			"──────────────────────────────────────────────────",
+			">",
+			"──────────────────────────────────────────────────",
+			status,
+			quota,
+		},
+		"prompt box with task panel and wrapped quota": {
+			"──────────────────────────────────────────────────",
+			">",
+			"──────────────────────────────────────────────────",
+			"  ● [16:18:52] npm run storybook running",
+			"──────────────────────────────────────────────────",
+			status,
+			"Gemini 5h 11% (<1m) · wk 3% (6d18h)",
+			"Claude/GPT 5h 100% (<1m) · wk 50% (2d1h)",
+		},
+		"bare esc to cancel without quota": {
+			"──────────",
+			">",
+			"──────────",
+			"esc to cancel",
+		},
+	} {
+		if !HasCancelTail(rows) {
+			t.Errorf("%s: rejected %q", name, rows)
+		}
+	}
+
+	for name, rows := range map[string][]string{
+		"idle prompt": {
+			"──────────",
+			">",
+			"──────────",
+			"? for shortcuts                    auto · Orchestrator",
+		},
+		"question prompt": {
+			"Question",
+			"─────────────────────────────────────────────────────────────",
+			"Question 1/1: どれにする？",
+			"> 1. A",
+			"  ↑/↓ Navigate · enter Select · esc Skip",
+			status,
+			quota,
+		},
+		"ordinary text below status": {
+			"──────────",
+			">",
+			"──────────",
+			status,
+			"Gemini finished",
+		},
+		"trailing rule with nothing below": {
+			"──────────",
+			">",
+			"──────────",
+			"",
+		},
+		"no horizontal rule": {
+			status,
+			quota,
+		},
+	} {
+		if HasCancelTail(rows) {
+			t.Errorf("%s: accepted %q", name, rows)
+		}
+	}
+}

@@ -167,9 +167,7 @@ func (s *Server) startScreenAnswer(pid int, w *screenPromptWatch, answer api.Dec
 			w.editingText = false
 			w.deliveryFinished = true
 			w.deliveryErr = err
-			if s.screenPrompts.watches[pid] == w {
-				s.finishScreenFlowAnswer(pid, prompt, err)
-			}
+			s.finishScreenFlowAnswer(pid, w, prompt, err)
 		})
 		if err != nil && !recovering {
 			message := fmt.Sprintf("screen prompt input failed: decision=%s pane=%s: %v", w.decisionID, fmtPaneID(pid), err)
@@ -347,8 +345,10 @@ func (s *Server) deliverScreenAnswer(pid int, signature string, prompt *screenpr
 			if err := s.screenInput(pid, signature, data, recorded && index == 0, nil); err != nil {
 				return err
 			}
-			if err := s.screenInputDelay(); err != nil {
-				return err
+			if index < 2 {
+				if err := s.screenInputDelay(); err != nil {
+					return err
+				}
 			}
 		}
 		return nil

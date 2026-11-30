@@ -3,6 +3,7 @@ package detect
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -231,14 +232,14 @@ func anyLineMatches(text string, re *regexp.Regexp) bool {
 // detect evaluates every rule; highest priority match wins (first wins
 // ties). No match → Idle.
 func (m *manifest) detect(in Input) Detection {
-	return m.detectExcept(in, "")
+	return m.detectExcept(in)
 }
 
-func (m *manifest) detectExcept(in Input, excluded string) Detection {
+func (m *manifest) detectExcept(in Input, excluded ...string) Detection {
 	var best *rule
 	for i := range m.rules {
 		r := &m.rules[i]
-		if r.ID == excluded {
+		if slices.Contains(excluded, r.ID) {
 			continue
 		}
 		text := regionText(in, r.Region)

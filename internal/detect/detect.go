@@ -65,8 +65,32 @@ func Detect(agent string, in Input) Detection {
 		return Detection{State: Unknown}
 	}
 	d := m.detect(in)
-	if agent == "agy" && d.RuleID == "question_prompt" && !agyview.HasCurrentFooter(strings.Split(in.Screen, "\n")) {
-		d = m.detectExcept(in, "question_prompt")
+	if agent == "agy" {
+		var lines []string
+		var excluded []string
+		for {
+			if d.RuleID == "question_prompt" {
+				if lines == nil {
+					lines = strings.Split(in.Screen, "\n")
+				}
+				if !agyview.HasCurrentFooter(lines) {
+					excluded = append(excluded, "question_prompt")
+					d = m.detectExcept(in, excluded...)
+					continue
+				}
+			}
+			if d.RuleID == "active_prompt_working" {
+				if lines == nil {
+					lines = strings.Split(in.Screen, "\n")
+				}
+				if !agyview.HasCancelTail(lines) {
+					excluded = append(excluded, "active_prompt_working")
+					d = m.detectExcept(in, excluded...)
+					continue
+				}
+			}
+			break
+		}
 	}
 	// herdr parity: a Codex screen that says "Working (" / "esc to interrupt"
 	// in its live region overrides an Idle verdict.
