@@ -232,3 +232,28 @@ func TestMachineRulesRightHeadingKeepsStatusText(t *testing.T) {
 		}
 	}
 }
+
+// The right pond starts at the divider in every machine-sidebar style, so
+// fish slide out of the divider line instead of appearing a few columns in.
+func TestMachineSidebarPondStartsAtDivider(t *testing.T) {
+	for _, style := range []string{"rules", "bands"} {
+		for _, width := range []int{18, 26, 40} {
+			in := koiFixture(t, 1)
+			continuousWidth(in, width)
+			in.SidebarConfig.UI.MachineSidebarStyle = style
+			in.Panes[1].Status.Key = "working"
+			m := MachineSidebar{Active: "local", Groups: []MachineGroup{
+				{ID: "local", Label: "Local", Input: &in},
+				{ID: "remote", Label: "Remote", Status: "online", Input: &in},
+			}}
+			scene := ComposeMachines(in, &m).Frame.KoiScene
+			a := in.State.RightSidebarArea()
+			if scene.Pond.X != a.X+1 || scene.Pond.X+scene.Pond.W != a.X+a.W {
+				t.Fatalf("%s width=%d pond=%+v sidebar=%+v", style, width, scene.Pond, a)
+			}
+			if len(scene.Fish) == 0 {
+				t.Fatalf("%s width=%d no pond fish", style, width)
+			}
+		}
+	}
+}
