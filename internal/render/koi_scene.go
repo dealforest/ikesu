@@ -137,14 +137,9 @@ func KoiSceneFor(in Input, machines *MachineSidebar) KoiScene {
 	scene.ClickPond = layout.Rect{X: a.X + 1, Y: last, W: max(0, a.W-1), H: max(0, a.Y+a.H-last)}
 	scene.Pond = layout.Rect{X: a.X + 1, Y: a.Y, W: max(0, a.W-1), H: a.H}
 	if grouped {
-		// Leave the toolbar, fixed row, and list status column clear.
-		scene.Pond = view.Agents.Rect
-		prefix := 2
-		if a.W > model.SidebarMinDefault {
-			prefix = machineStatusColumn + 1
-		}
-		scene.Pond.X += prefix
-		scene.Pond.W = max(0, scene.Pond.W-prefix)
+		// Leave the toolbar and fixed row clear. Fish still swim from the
+		// divider itself, behind the list's status column, as in one-machine mode.
+		scene.Pond.Y, scene.Pond.H = view.Agents.Rect.Y, view.Agents.Rect.H
 	}
 	agents := KoiAgentsFor(in, machines)
 	for i := range agents {
