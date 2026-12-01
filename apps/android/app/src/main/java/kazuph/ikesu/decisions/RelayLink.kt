@@ -105,8 +105,9 @@ class RelayLink(
         const val MAX_FRAME = 65_535
         private const val PACE_BYTES_PER_SECOND = 3_000_000L
         private const val QUEUE_LIMIT = 1024L * 1024L
-        val client: OkHttpClient = OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS)
-            .connectTimeout(15, TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build()
+        val client: OkHttpClient = OkHttpClient.Builder().pingInterval(45, TimeUnit.SECONDS)
+            .connectTimeout(30, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build()
 
         fun appUrl(machine: Machine) = "${machine.relay.trimEnd('/')}/v1/app/${machine.room}/${machine.device}"
         fun pairUrl(code: PairingCode) = "${code.relay.trimEnd('/')}/v1/pair/${code.room}/${code.pairing}/${code.exp}"

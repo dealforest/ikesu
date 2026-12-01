@@ -155,12 +155,17 @@ class ScreenActivity : Activity() {
     private lateinit var cover: LinearLayout
     private lateinit var coverText: TextView
     private lateinit var coverButton: TextView
+    private lateinit var offlineBanner: LinearLayout
+    private lateinit var offlineBannerText: TextView
+    private lateinit var offlineBannerButton: TextView
     private lateinit var view: TerminalCanvas
     private lateinit var status: TextView
     /** Top right: 🔔 and how many decisions wait. A tap goes to the decisions; the 🖥️ there comes back. */
     private lateinit var bell: TextView
     private val changes = object : android.content.BroadcastReceiver() { override fun onReceive(c: Context?, i: Intent?) { markBell(); refresh() } }
     private var started = false
+    private var hasRenderedScreen = false
+    private val mediaOpener by lazy { MediaOpener(this) }
 
     private fun pickSource(): String? {
         val all = DecisionState.sources.values
@@ -168,21 +173,36 @@ class ScreenActivity : Activity() {
         return (all.firstOrNull { it.connected && it.operable } ?: all.firstOrNull { it.connected } ?: all.firstOrNull())?.id
     }
 
-    /** Shows the PC's screen when it can be operated, or says why not over the terminal. */
+    /** Shows the PC's screen when it can be operated, or keeps the last screen readable in a thin-network banner. */
     private fun refresh() {
         if (!::cover.isInitialized) return
         source = pickSource()
         val t = target()
         val name = t?.name ?: "PC"
         fun show(message: String, action: String?, run: () -> Unit) {
+            offlineBanner.visibility = View.GONE
             cover.visibility = View.VISIBLE; coverText.text = message
             coverButton.visibility = if (action == null) View.GONE else View.VISIBLE
             coverButton.text = action ?: ""; coverButton.setOnClickListener { run() }
             status.text = name
         }
+        fun showOfflineBanner(message: String, action: String?, run: () -> Unit) {
+            cover.visibility = View.GONE
+            offlineBanner.visibility = View.VISIBLE
+            offlineBannerText.text = message
+            offlineBannerButton.visibility = if (action == null) View.GONE else View.VISIBLE
+            offlineBannerButton.text = action ?: ""
+            offlineBannerButton.setOnClickListener { run() }
+            status.text = "$name（閲覧のみ）"
+        }
         when {
             t == null -> show("PC が登録されていません。右上の ⚙ の設定で、PC を登録してください。", "設定を開く") { openPanel("settings") }
+            !t.connected && hasRenderedScreen -> showOfflineBanner("回線が切れました · 再接続中（閲覧のみ）", null) {}
             !t.connected -> show("$name に接続しています…", null) {}
+            !t.operable && hasRenderedScreen -> {
+                showOfflineBanner("再接続しました（閲覧のみ）", "顔・指紋で操作再開") { unlock() }
+                if (resumed && !askedUnlock && t.link?.ready == true) { askedUnlock = true; unlock() }
+            }
             !t.operable -> {
                 show("$name の画面は、顔・指紋で開くと出ます。", "顔・指紋で開く") { unlock() }
                 // The link came up after the app opened: ask once, as opening the app does.
@@ -190,6 +210,8 @@ class ScreenActivity : Activity() {
             }
             else -> {
                 cover.visibility = View.GONE
+                offlineBanner.visibility = View.GONE
+                status.text = name
                 if (started && screenId < 0 && !opening && view.cols > 0) open(view.cols, view.rows)
             }
         }
@@ -213,7 +235,7 @@ class ScreenActivity : Activity() {
                 if (all[i].id == source) return@setItems
                 // Close the old PC's screen, then switch before clearing: clearing reports a new size, and that
                 // opens the screen on whichever PC is chosen at that moment.
-                dropScreen(); source = all[i].id
+                dropScreen(); hasRenderedScreen = false; source = all[i].id
                 status.text = "${all[i].name} に切り替えています…"
                 view.clear(); refresh()
             }.show()
@@ -324,6 +346,25 @@ class ScreenActivity : Activity() {
                 addView(bell, LinearLayout.LayoutParams(-2, (40 * dp).toInt()).apply { setMargins(0, (2 * dp).toInt(), (6 * dp).toInt(), (2 * dp).toInt()) })
                 addView(gear, LinearLayout.LayoutParams(-2, (40 * dp).toInt()).apply { setMargins(0, (2 * dp).toInt(), (8 * dp).toInt(), (2 * dp).toInt()) })
             }, LinearLayout.LayoutParams(-1, -2))
+            offlineBanner = LinearLayout(this@ScreenActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundColor(0xFF3B2404.toInt())
+                visibility = View.GONE
+                setPadding((12 * dp).toInt(), (6 * dp).toInt(), (12 * dp).toInt(), (6 * dp).toInt())
+                offlineBannerText = TextView(this@ScreenActivity).apply {
+                    textSize = 14f; setTextColor(0xFFFFCC33.toInt())
+                }
+                addView(offlineBannerText, LinearLayout.LayoutParams(0, -2, 1f))
+                offlineBannerButton = TextView(this@ScreenActivity).apply {
+                    textSize = 14f; setTextColor(Color.BLACK); setTypeface(typeface, Typeface.BOLD)
+                    background = android.graphics.drawable.GradientDrawable().apply { setColor(GREEN); cornerRadius = 6 * dp }
+                    setPadding((10 * dp).toInt(), (6 * dp).toInt(), (10 * dp).toInt(), (6 * dp).toInt())
+                    visibility = View.GONE
+                }
+                addView(offlineBannerButton, LinearLayout.LayoutParams(-2, -2).apply { marginStart = (8 * dp).toInt() })
+            }
+            addView(offlineBanner, LinearLayout.LayoutParams(-1, -2))
             addView(FrameLayout(this@ScreenActivity).apply {
                 addView(view, FrameLayout.LayoutParams(-1, -1))
                 cover = LinearLayout(this@ScreenActivity).apply {
@@ -357,7 +398,7 @@ class ScreenActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent); setIntent(intent)
-        askedSource(intent)?.let { asked -> if (asked != source) { dropScreen(); view.clear(); source = asked; refresh() } }
+        askedSource(intent)?.let { asked -> if (asked != source) { dropScreen(); hasRenderedScreen = false; view.clear(); source = asked; refresh() } }
         receivePanelRequest(intent)
     }
 
@@ -706,7 +747,11 @@ class ScreenActivity : Activity() {
             "写真を送る（カメラロール）" to { pickPhoto() },
             "ファイルを送る（ファイラー）" to { pickDocument() },
             "キーボードを出す" to { input?.let { it.requestFocus(); (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(it, 0) } },
-        ))
+        ), onOpenMedia = { link ->
+            val srcId = target()?.id
+            if (srcId == null) Toast.makeText(this, "接続先の PC が見つかりません", Toast.LENGTH_SHORT).show()
+            else mediaOpener.openLocalPath(srcId, link.normalizedPath, link.displayName)
+        })
     }
 
     private fun pasteClipboard() {
@@ -830,6 +875,7 @@ class ScreenActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        DecisionState.enterForeground()
         registerReceiver(changes, android.content.IntentFilter(DecisionService.CHANGED), RECEIVER_NOT_EXPORTED)
         markBell()
         ScreenBus.listener = { from, message ->
@@ -841,11 +887,12 @@ class ScreenActivity : Activity() {
         }
         // Coming back after the unlock ended: do not keep showing the old screen.
         started = true
-        if (target()?.operable != true) { dropScreen(); view.clear() }
+        if (target()?.operable != true && !hasRenderedScreen) { dropScreen(); view.clear() }
         refresh()
     }
 
     override fun onDestroy() {
+        mediaOpener.dismissAll()
         running = false
         super.onDestroy()
     }
@@ -855,11 +902,20 @@ class ScreenActivity : Activity() {
         // Choosing a photo or file is part of using this screen: closing it would start a new ikesu client on return,
         // which shows its first space instead of the one being used.
         runCatching { unregisterReceiver(changes) }
-        if (picking) { super.onStop(); return }
+        if (picking) {
+            DecisionState.leaveForeground {}
+            super.onStop()
+            return
+        }
         started = false
+        hasRenderedScreen = false
         dropScreen()
+        view.clear()
         if (voice.recording) { voice.cancel(); markMic() }
         ScreenBus.listener = null
+        DecisionState.leaveForeground {
+            startService(Intent(this, DecisionService::class.java).setAction(DecisionService.BACKGROUND_LOCK))
+        }
         super.onStop()
     }
 
@@ -899,6 +955,7 @@ class ScreenActivity : Activity() {
                 pendingFile?.let { (name, data) -> pendingFile = null; sendFileNow(name, data) }
             }
             "screen_data" -> if (message.optInt("screen") == screenId) {
+                hasRenderedScreen = true
                 val bytes = Base64.decode(message.optString("data"), Base64.NO_WRAP)
                 val result = scanner.scan(bytes)
                 view.feed(result.screen)
@@ -907,9 +964,15 @@ class ScreenActivity : Activity() {
                     else showNative(it)
                 }
             }
-            "screen_closed" -> if (message.optInt("screen") == screenId) { screenId = -1; paneLayout = null; view.clear(); Toast.makeText(this, "PC 側で画面が閉じました", Toast.LENGTH_LONG).show(); refresh() }
+            "screen_closed" -> if (message.optInt("screen") == screenId) { hasRenderedScreen = false; screenId = -1; paneLayout = null; view.clear(); Toast.makeText(this, "PC 側で画面が閉じました", Toast.LENGTH_LONG).show(); refresh() }
             "screen_file_saved" -> { status.text = "${target()?.name ?: "PC"} の画面"; notifySaved(message.optString("path")) }
-            "operate_expired" -> { if (isFinishing) return; screenId = -1; dropScreen(); view.clear(); Toast.makeText(this, "接続が切れたか、顔・指紋で開いた時間が切れました", Toast.LENGTH_LONG).show(); refresh() }
+            "connection_lost" -> {
+                if (isFinishing) return
+                closeNative(); choosing = null; answeredInput = null; view.removeCallbacks(choiceTimeout)
+                screenId = -1; opening = false; openingFrom = null; wanted = null
+                refresh()
+            }
+            "operate_expired" -> { if (isFinishing) return; hasRenderedScreen = false; screenId = -1; dropScreen(); view.clear(); Toast.makeText(this, "接続が切れたか、顔・指紋で開いた時間が切れました", Toast.LENGTH_LONG).show(); refresh() }
             "error" -> { opening = false; status.text = "PC 側: ${message.optString("message")}" }
         }
     }

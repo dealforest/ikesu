@@ -291,4 +291,17 @@ class TerminalPressTest {
         assertEquals("", TerminalPress.read(b, cols, rows - 1, 7, 5, layout).text)
         assertNull(TerminalPress.read(b, cols, rows, width + 2, 5, layout).url)
     }
+
+    @Test fun extractsLocalHtmlAndImagePathsFromPane() {
+        val lines = wideFrame(listOf(
+            "Report saved: /Users/kazuph/Downloads/ikesu-report.html",
+            "Screenshot: ~/Desktop/check_screen.png",
+        ))
+        val b = screen(*lines)
+        val pressedHtml = TerminalPress.read(b, lines[0].length, lines.size, 22, 2)
+        assertEquals("/Users/kazuph/Downloads/ikesu-report.html", pressedHtml.mediaLink?.normalizedPath)
+        assertEquals("html", pressedHtml.mediaLink?.kind)
+        assertEquals(2, pressedHtml.paneMediaLinks.size)
+        assertEquals("~/Desktop/check_screen.png", pressedHtml.paneMediaLinks[1].normalizedPath)
+    }
 }

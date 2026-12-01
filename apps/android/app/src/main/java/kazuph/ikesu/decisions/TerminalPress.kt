@@ -4,7 +4,13 @@ import com.termux.terminal.TerminalBuffer
 import com.termux.terminal.WcWidth
 
 /** text: the pane's rows as drawn. copyText: the same rows with the program's wraps and shared indent undone, for copying. */
-internal data class PressedTerminalContent(val text: String, val url: String?, val copyText: String = text)
+internal data class PressedTerminalContent(
+    val text: String,
+    val url: String?,
+    val copyText: String = text,
+    val mediaLink: DetectedMediaLink? = null,
+    val paneMediaLinks: List<DetectedMediaLink> = emptyList(),
+)
 
 internal object TerminalPress {
     private val paneTitle = Regex("^ +(?:ZOOM )?%[0-9]+(?: |$)")
@@ -172,6 +178,16 @@ internal object TerminalPress {
         )
         val url = if (truncated || incompleteAuth) null else hardWrappedUrl ?: ordinaryUrl
         val copyText = CopyText.unwrap((bounds.top until bounds.bottom).map { lines[it].subList(bounds.left, bounds.right).joinToString("") }, bounds.right - bounds.left)
-        return PressedTerminalContent(text, url, copyText)
+        val mediaLink = if (pressedStart >= 0 && pressedEnd > pressedStart) {
+            MediaLinkFinder.findAt(joined.toString(), pressedStart, pressedEnd)
+        } else null
+        val paneMediaLinks = buildList {
+            if (mediaLink != null) add(mediaLink)
+            for (candidate in MediaLinkFinder.findAll(copyText)) {
+                if (none { it.normalizedPath == candidate.normalizedPath }) add(candidate)
+                if (size >= 3) break
+            }
+        }
+        return PressedTerminalContent(text, url, copyText, mediaLink, paneMediaLinks)
     }
 }

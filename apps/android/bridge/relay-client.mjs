@@ -16,8 +16,8 @@ export const MAX_FRAME = 65535;
 export class RelayClient {
   // pingMs: 黙っている間も、この間隔で ping を送る。前の ping に pong が来ていなければ切ってつなぎ直す
   // （途中の機器が黙った接続を捨てても、送るまで気づけないため）。
-  constructor({ relay, onOpen, onData, onClose, log = () => {}, minDelay = 1000, maxDelay = 30000, pingMs = 20000 }) {
-    Object.assign(this, { relay, onOpen, onData, onClose, log, minDelay, maxDelay, pingMs });
+  constructor({ relay, onOpen, onData, onClose, log = () => {}, minDelay = 1000, maxDelay = 30000, pingMs = 25000, maxMissedPongs = 2 }) {
+    Object.assign(this, { relay, onOpen, onData, onClose, log, minDelay, maxDelay, pingMs, maxMissedPongs: Math.max(1, maxMissedPongs) });
     this.ws = null; this.stopped = false; this.delay = minDelay; this.timer = null;
   }
   start() { this.stopped = false; this.connect(); }
@@ -26,17 +26,23 @@ export class RelayClient {
     const tag = relayTag(this.relay.relayKey, 'bridge', fromB64u(this.relay.room, 32));
     const ws = new WebSocket(`${this.relay.url}/v1/bridge/${this.relay.room}`, { headers: { Authorization: `IKESU-RELAY ${tag}` }, maxPayload: MAX_FRAME + 17, perMessageDeflate: false });
     this.ws = ws;
-    let waiting = false, pinger = null;
+    let awaitingPong = false, missedPongs = 0, pinger = null;
     ws.on('open', () => {
       if (this.allowFrame) ws.send(this.allowFrame);
       this.delay = this.minDelay; this.log('中継につながりました');
       pinger = setInterval(() => {
-        if (waiting) { this.log('中継から pong が来ないので、つなぎ直します'); ws.terminate(); return; }
-        waiting = true; ws.ping();
+        if (awaitingPong) {
+          missedPongs++;
+          if (missedPongs >= this.maxMissedPongs) {
+            this.log('中継から pong が来ないので、つなぎ直します'); ws.terminate(); return;
+          }
+        }
+        awaitingPong = true; ws.ping();
       }, this.pingMs);
     });
-    ws.on('pong', () => { waiting = false; });
+    ws.on('pong', () => { awaitingPong = false; missedPongs = 0; });
     ws.on('message', (bytes, binary) => {
+      awaitingPong = false; missedPongs = 0;
       if (!binary || bytes.length < 17) return;
       const kind = bytes[0], connection = bytes.subarray(1, 17), key = Buffer.from(connection).toString('hex');
       try {

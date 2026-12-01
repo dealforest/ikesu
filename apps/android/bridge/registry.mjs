@@ -4,7 +4,8 @@ import path from 'node:path';
 import { MacDialogDecisionsDaemon } from '../../mac-dialog-decisions/daemon.mjs';
 import { buildDialogSpec } from '../../mac-dialog-decisions/spec.mjs';
 import { displayedByFocusedClient } from '../../mac-dialog-decisions/client-views.mjs';
-import { RICH_LIMITS } from '../../mac-dialog-decisions/rich.mjs';
+import { RICH_LIMITS, discoverRichContent, fetchPublic } from '../../mac-dialog-decisions/rich.mjs';
+import { MEDIA_LIMITS, mediaKindAndMime, openLocalMedia, sanitizeMediaName } from './media-fetch.mjs';
 
 /** Reuse the Mac daemon's watch and machine reconciliation, without opening windows. */
 export class DecisionRegistry extends MacDialogDecisionsDaemon {
@@ -35,12 +36,42 @@ export class DecisionRegistry extends MacDialogDecisionsDaemon {
       this.publicIds.set(entry.key, createHash('sha256').update(entry.key).digest('base64url'));
       entry.media = { images: [], cards: [], videos: [], errors: [] };
       entry.mediaAbort = new AbortController();
-      if (this.rich) void this.rich.load(buildDialogSpec(decision, machine), machineId, entry.mediaAbort.signal, event => {
-        void this.recordMedia(entry, event).catch(error => this.log(`表示素材を読めません: ${error.message}`));
-      }).catch(error => this.log(`表示素材の取得に失敗: ${error.message}`));
+      const spec = buildDialogSpec(decision, machine);
+      entry.mediaCatalog = this.buildMediaCatalog(spec);
+      void this.populateLocalMediaSizes(entry);
     }
     this.notify();
     if (entry && !this.hasClients()) void this.reach(entry, 'no_client');
+  }
+  buildMediaCatalog(spec) {
+    const found = discoverRichContent(spec);
+    const entries = [];
+    const append = (sources, fallbackKind) => {
+      for (const source of sources || []) {
+        const key = `m${entries.length}`;
+        const detected = mediaKindAndMime(source.startsWith('/') ? source : (() => { try { return new URL(source).pathname; } catch { return source; } })());
+        const kind = detected?.kind || fallbackKind;
+        const mime = detected?.mime || (kind === 'html' ? 'text/html' : kind === 'video' ? 'video/mp4' : 'image/png');
+        const name = sanitizeMediaName(detected?.name || source, `${key}.${kind === 'html' ? 'html' : kind === 'video' ? 'mp4' : 'png'}`);
+        entries.push({ key, kind, mime, name, source, size: null });
+      }
+    };
+    append(found.images, 'image');
+    append(found.videos, 'video');
+    append(found.pages, 'html');
+    return entries;
+  }
+  async populateLocalMediaSizes(entry) {
+    if (entry.machineId !== 'local' || !entry.mediaCatalog?.length) return;
+    let updated = false;
+    await Promise.all(entry.mediaCatalog.map(async item => {
+      if (!item.source.startsWith('/')) return;
+      try {
+        const stat = await fs.stat(item.source);
+        if (stat.isFile()) { item.size = stat.size; updated = true; }
+      } catch { /* 取得時に改めて検証・エラー通知する */ }
+    }));
+    if (updated && !entry.mediaAbort?.signal.aborted) this.notify();
   }
   /** 「届いた」をその判断待ちのあるマシンのサーバーに記録する（回答と同じ ikesu decision の経路）。 */
   async reach(entry, state) {
@@ -90,11 +121,43 @@ export class DecisionRegistry extends MacDialogDecisionsDaemon {
       reauth_url: entry.retry?.url || '',
       retry_error: entry.retryError || '',
       notify: !entry.dismissed && !displayedByFocusedClient(entry, this.clientViews, views),
-      images: entry.media?.images || [],
+      images: [],
       cards: entry.media?.cards || [],
-      videos: (entry.media?.videos || []).map(video => video ? { key: video.key } : null),
+      videos: [],
+      media_items: (entry.mediaCatalog || []).map(({ key, kind, name, size }) => ({ key, kind, name, ...(size != null ? { size } : {}) })),
       media_errors: entry.media?.errors || [],
     })).filter(entry => entry.id);
+  }
+  async resolveMedia(id, key, signal) {
+    const entry = this.find(id);
+    if (!entry) throw Error('判断待ちが見つかりません');
+    const item = entry.mediaCatalog?.find(candidate => candidate.key === key);
+    if (!item) throw Error('指定されたメディアが見つかりません');
+    const maxBytes = MEDIA_LIMITS[item.kind] ?? MEDIA_LIMITS.image;
+    if (/^https?:\/\//i.test(item.source)) {
+      const response = await fetchPublic(item.source, { ...(this.rich?.network || {}), signal, maxBytes });
+      const contentType = String(response.type || '').split(';')[0].trim().toLowerCase();
+      if (/html/i.test(contentType)) {
+        return { name: item.name.replace(/\.[^.]+$/, '') + '.html', kind: 'html', mime: 'text/html', size: response.data.length, buffer: response.data };
+      }
+      return { name: item.name, kind: item.kind, mime: contentType || item.mime, size: response.data.length, buffer: response.data };
+    }
+    if (entry.machineId === 'local') {
+      return await openLocalMedia(item.source);
+    }
+    if (!this.rich) throw Error('リモートメディアを取得できません');
+    if (item.kind === 'video') {
+      const cachedFile = await this.rich.cacheVideo(entry.machineId, item.source, signal);
+      const stat = await fs.stat(cachedFile);
+      if (stat.size > maxBytes) {
+        await fs.rm(cachedFile, { force: true });
+        throw Error('動画サイズが上限を超えています');
+      }
+      const opened = await openLocalMedia(cachedFile);
+      return { ...opened, name: item.name, mime: item.mime, cleanup: () => fs.rm(cachedFile, { force: true }) };
+    }
+    const data = await this.rich.readImage(entry.machineId, item.source, signal, maxBytes);
+    return { name: item.name, kind: item.kind, mime: item.mime, size: data.length, buffer: data };
   }
   videoPath(id, key) { return this.find(id)?.media?.videos.find(video => video?.key === key)?.path; }
   find(id) {

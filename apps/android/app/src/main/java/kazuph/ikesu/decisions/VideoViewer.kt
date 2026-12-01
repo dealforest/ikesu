@@ -8,7 +8,9 @@ import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.view.Gravity
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.MediaController
 import android.widget.TextView
 import android.widget.VideoView
@@ -42,7 +44,12 @@ object VideoPreviews {
  * Volume keys are left to the system so the sound level can be changed while
  * a video plays (unlike the image viewer, which uses them for navigation).
  */
-class VideoViewerDialog(context: Context, val key: String, file: File) : Dialog(context, android.R.style.Theme_Black_NoTitleBar_Fullscreen) {
+class VideoViewerDialog(
+    context: Context,
+    val key: String,
+    file: File,
+    private val onDownload: (() -> Unit)? = null,
+) : Dialog(context, android.R.style.Theme_Black_NoTitleBar_Fullscreen) {
     private var player: MediaPlayer? = null
     private val video: VideoView
     private val controller: MediaController
@@ -52,22 +59,36 @@ class VideoViewerDialog(context: Context, val key: String, file: File) : Dialog(
         video = VideoView(context)
         root.addView(video, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
         val density = context.resources.displayMetrics.density
-        fun label(text: String, gravity: Int) = TextView(context).apply {
-            this.text = text; textSize = 22f; setTextColor(0xFF33FF66.toInt())
-            background = android.graphics.drawable.GradientDrawable().apply { setColor(0xCC000000.toInt()); setStroke((2 * density).toInt(), 0xFF33FF66.toInt()); cornerRadius = 8 * density }
-            val pad = (16 * density).toInt(); setPadding(pad, pad, pad, pad)
-            layoutParams = FrameLayout.LayoutParams(-2, -2, gravity).apply { val m = (24 * density).toInt(); setMargins(m, m * 2, m, m * 2) }
+        val green = 0xFF33FF66.toInt()
+        fun label(text: String, filled: Boolean = false) = TextView(context).apply {
+            this.text = text; textSize = 18f; setTextColor(if (filled) Color.BLACK else green)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(if (filled) green else 0xCC000000.toInt())
+                setStroke((2 * density).toInt(), green); cornerRadius = 8 * density
+            }
+            val padH = (14 * density).toInt(); val padV = (12 * density).toInt(); setPadding(padH, padV, padH, padV)
         }
-        val close = label("閉じる", Gravity.TOP or Gravity.END).apply { setOnClickListener { dismiss() } }
-        val sound = label("音を出す", Gravity.TOP or Gravity.START)
-        sound.setOnClickListener {
-            muted = !muted
-            val volume = if (muted) 0f else 1f
-            player?.setVolume(volume, volume)
-            sound.text = if (muted) "音を出す" else "音を消す"
+        val m = (16 * density).toInt()
+        val sound = label("音を出す").apply {
+            setOnClickListener {
+                muted = !muted
+                val volume = if (muted) 0f else 1f
+                player?.setVolume(volume, volume)
+                text = if (muted) "音を出す" else "音を消す"
+            }
         }
-        root.addView(close); root.addView(sound)
+        root.addView(sound, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply { setMargins(m, m * 2, m, m) })
+        val topRight = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            if (onDownload != null) addView(label("⬇ 保存", filled = true).apply {
+                setOnClickListener { onDownload.invoke() }
+            }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (10 * density).toInt() })
+            addView(label("閉じる").apply { setOnClickListener { dismiss() } })
+        }
+        root.addView(topRight, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { setMargins(m, m * 2, m, m) })
         setContentView(root, ViewGroup.LayoutParams(-1, -1))
+        window?.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         window?.setBackgroundDrawableResource(android.R.color.black)
         controller = MediaController(context)
         controller.setAnchorView(video)
@@ -75,7 +96,7 @@ class VideoViewerDialog(context: Context, val key: String, file: File) : Dialog(
         video.setOnPreparedListener { mp -> player = mp; mp.isLooping = true; mp.setVolume(0f, 0f); video.start(); controller.show(3000) }
         var errorShown = false
         video.setOnErrorListener { _, _, _ ->
-            if (!errorShown) { errorShown = true; root.addView(label("この動画はこの端末で再生できません", Gravity.CENTER)) }
+            if (!errorShown) { errorShown = true; root.addView(label("この動画はこの端末で再生できません"), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)) }
             true
         }
         video.setVideoPath(file.absolutePath)

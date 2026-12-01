@@ -93,16 +93,18 @@ bridge は接続のたびに、その時点の許可一覧を全件送る。一�
 | 状態 | bridge → アプリ | アプリ → bridge |
 |---|---|---|
 | 握手の後（通知だけ） | `{"type":"notice","decisions":[{"id","title","origin","created_unix_ms","notify"}…]}`（`notify` が false のものは鳴らさない。PC で見ている・「あとで」にしたもの） | `shown`・`operate` |
-| 操作できる状態 | `snapshot`・`video_chunk`・`video_end`・`answer_result`・`error`・`beat`・`operate_expired`、画面（4章） | `answer`・`later`・`shown`・`operate_end`、画面（4章） |
+| 操作できる状態 | `snapshot`・`media_meta`・`media_chunk`・`media_end`・`media_error`・`answer_result`・`error`・`beat`・`operate_expired`、画面（4章） | `answer`・`later`・`shown`・`media_fetch`・`media_cancel`・`operate_end`、画面（4章） |
 
 メッセージの形（bridge は、ここに無い項目を混ぜた `answer`・`shown` を断る。検査は `bridge/messages.mjs`）:
 
 - `answer`: `{"type":"answer","id","options":[選んだ選択肢の id…],"text","images":[base64…],"sequence"}`。`beat` を足してよい。画像は4枚まで、1枚20MBまで。`sequence` は送信番号で、同じ番号の送り直しは1回だけ保存する。マシン・パス・コマンド・回答者はアプリから指定できない。
 - `later`: `{"type":"later","id"}`。`shown`: `{"type":"shown","ids":[…]}`（200件まで）。`operate_end`: `{"type":"operate_end"}`。
-- `snapshot`: `{"type":"snapshot","decisions":[…]}`。各判断待ちは、題名・本文・選択肢・画像・カード・動画の key・`notify` など、PC の判断待ちパネルと同じ中身を持つ。
+- `snapshot`: `{"type":"snapshot","decisions":[…]}`。各判断待ちは、題名・本文・選択肢・`media_items`（`[{"key","kind","name","size"}]`）・`cards`・`notify` などを持つ。画像や動画の本体は先読み送信せず、タップ時に `media_fetch` で取得する。
+- `media_fetch`: `{"type":"media_fetch","request_id","decision_id","key"}` または `{"type":"media_fetch","request_id","path"}`。許可された画像（`.png`/`.jpg`/`.gif`/`.webp`、20 MB まで）・動画（`.mp4`/`.mov`/`.m4v`/`.webm`/`.ogv`/`.ogg`、50 MB まで）・HTML（`.html`/`.htm`、15 MB まで）のみ対象とし、symlink 解決後に機密ディレクトリ（`.ssh` 等）を拒否して 32KB ずつ `media_chunk` で送り、最後に `media_end`（`sha256` 付き）を返す。失敗時は `media_error` を返す。`media_cancel`: `{"type":"media_cancel","request_id"}` で中断する。
+- Android アプリは受信したメディア・HTML をアプリ固有のプライベート領域にのみ保存し、最大 24 時間で自動削除する。HTML ビューアは外部通信をすべて遮断する。ユーザーが右上の保存ボタンを押したときだけ Android の `Downloads/ikesu` へ書き出す。
+- 前面で画面や判断待ちを閲覧中に回線が切れた場合、アプリは直前の本文や画面を消さず閲覧のみ継続し（再接続中バナーを表示）、回答や入力は再接続と生体認証後に再開する。アプリがバックグラウンドへ移った場合や PC 側から `operate_expired` が届いた場合は即時に画面と本文をロックする。
 - `answer_result`: `{"type":"answer_result","sequence","status"}`。`status` は `answered`・`answered_elsewhere`・`cancelled`・`expired`・`failed`・`unknown`。`failed`・`unknown` には `message` が付く。
 - `error`: `{"type":"error","message"}`。回答への返事なら `sequence` が付く。
-- `video_chunk`: `{"type":"video_chunk","id","key","index","data"}`（`data` は 32KB ずつの base64、`index` は0から順）。`video_end`: `{"type":"video_end","id","key"}`。
 
 操作できない状態で操作のメッセージが来たら、`{"type":"error","message":"operate required"}` を返して実行しない。
 

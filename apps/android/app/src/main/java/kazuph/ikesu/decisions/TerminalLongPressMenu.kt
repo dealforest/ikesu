@@ -16,8 +16,22 @@ internal fun showTerminalLongPressMenu(
     activity: Activity,
     content: PressedTerminalContent?,
     actions: List<Pair<String, () -> Unit>>,
+    onOpenMedia: ((DetectedMediaLink) -> Unit)? = null,
 ) {
     val items = mutableListOf<Pair<String, () -> Unit>>()
+    if (onOpenMedia != null) {
+        content?.paneMediaLinks?.forEach { link ->
+            val icon = when (link.kind) {
+                "html" -> "📄"
+                "video" -> "🎬"
+                else -> "🖼"
+            }
+            items += "$icon アプリ内で開く: ${link.displayName}" to { onOpenMedia(link) }
+        }
+    }
+    content?.mediaLink?.let { link ->
+        items += "パスをコピー: ${link.displayName}" to { copyTerminalText(activity, "ファイルパス", link.normalizedPath) }
+    }
     content?.url?.let { url ->
         items += "リンクを開く" to { openTerminalLink(activity, url) }
         items += "リンクをコピー" to { copyTerminalText(activity, "リンク", url) }
