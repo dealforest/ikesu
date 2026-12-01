@@ -52,6 +52,16 @@ internal fun screenRoute(from: String, type: String, shown: String?, openingFrom
 internal fun shouldOpenOnSize(started: Boolean, hasListener: Boolean, screenId: Int, opening: Boolean): Boolean =
     started && hasListener && screenId < 0 && !opening
 
+/** Why a keystroke cannot currently be sent to the PC screen. */
+internal enum class ScreenSendBlock { NONE, DISCONNECTED, LOCKED, SCREEN_NOT_OPEN }
+
+internal fun screenSendBlock(connected: Boolean, operable: Boolean, screenId: Int): ScreenSendBlock = when {
+    !connected -> ScreenSendBlock.DISCONNECTED
+    !operable -> ScreenSendBlock.LOCKED
+    screenId < 0 -> ScreenSendBlock.SCREEN_NOT_OPEN
+    else -> ScreenSendBlock.NONE
+}
+
 /** Messages about the remote screen, handed from DecisionService to the open ScreenActivity on the main thread. */
 object ScreenBus {
     var listener: ((source: String, message: JSONObject) -> Unit)? = null
@@ -218,6 +228,18 @@ class ScreenActivity : Activity() {
                 status.text = name
                 if (started && screenId < 0 && !opening && view.cols > 0) open(view.cols, view.rows)
             }
+        }
+        updateInputHint()
+    }
+
+    private fun updateInputHint() {
+        val field = input ?: return
+        val t = target()
+        field.hint = when (screenSendBlock(t?.connected == true, t?.operable == true, screenId)) {
+            ScreenSendBlock.NONE -> "ここに打って Enter で送る（空で Enter は改行を送る）"
+            ScreenSendBlock.DISCONNECTED -> "再接続中（送信できません）"
+            ScreenSendBlock.LOCKED -> "閲覧のみ（顔・指紋で操作再開すると送れます）"
+            ScreenSendBlock.SCREEN_NOT_OPEN -> "画面を開いています…"
         }
     }
 
@@ -566,8 +588,12 @@ class ScreenActivity : Activity() {
         background = android.graphics.drawable.GradientDrawable().apply { setColor(Color.BLACK); setStroke((1.5f * dp).toInt(), DARK_GREEN); cornerRadius = 6 * dp }
         fun submit() {
             val typed = text.toString()
-            if (typed.isEmpty()) KeyBytes.code(KeyEvent.KEYCODE_ENTER, takeMods(), false)?.let { send(it) }
-            else { sendKeyBytes(typed.toByteArray(Charsets.UTF_8)); setText("") }
+            if (typed.isEmpty()) {
+                val enter = KeyBytes.code(KeyEvent.KEYCODE_ENTER, mods, false) ?: return
+                if (send(enter, userInitiated = true) && mods != 0) takeMods()
+            } else {
+                if (sendKeyBytes(typed.toByteArray(Charsets.UTF_8), userInitiated = true)) setText("")
+            }
         }
         setOnEditorActionListener { _, action, event ->
             if (action == EditorInfo.IME_ACTION_SEND || action == EditorInfo.IME_ACTION_DONE || event?.keyCode == KeyEvent.KEYCODE_ENTER) {
@@ -626,9 +652,13 @@ class ScreenActivity : Activity() {
             .setVisibility(android.app.Notification.VISIBILITY_PRIVATE).setAutoCancel(true).build())
     }
 
-    private fun sendKeyBytes(bytes: ByteArray) {
+    private fun sendKeyBytes(bytes: ByteArray, userInitiated: Boolean = false): Boolean {
         val text = String(bytes, Charsets.UTF_8)
-        if (mods != 0 && text.codePointCount(0, text.length) == 1 && text[0].code >= 0x20) send(KeyBytes.text(text, takeMods())) else send(bytes)
+        val withMod = mods != 0 && text.codePointCount(0, text.length) == 1 && text[0].code >= 0x20
+        val payload = if (withMod) KeyBytes.text(text, mods) else bytes
+        val sent = send(payload, userInitiated = userInitiated)
+        if (sent && withMod) takeMods()
+        return sent
     }
 
     /** Closing from here is not the person cancelling: drop the dismiss listener first, because Android runs it later. */
@@ -840,11 +870,20 @@ class ScreenActivity : Activity() {
                         if (text.isEmpty()) { voiceDown.textDone(false); status.text = "声を聞き取れませんでした" }
                         // Line breaks would press Enter and control characters would act as keys: type plain text only.
                         else {
-                            send(text.replace(Regex("[\\r\\n\\t]+"), " ").replace(Regex("\\p{Cntrl}"), "").toByteArray(Charsets.UTF_8))
-                            // 文字にしている間に音量の下を押していたら、打ち終えてから Enter を1回押す。
-                            // 文字と同時に届くと貼り付けとして読まれることがあるので、少し間をあけて押す。
-                            if (voiceDown.textDone(true)) status.postDelayed({ send(byteArrayOf(13)) }, 200)
-                            status.text = "${target()?.name ?: "PC"} の画面"
+                            val cleaned = text.replace(Regex("[\\r\\n\\t]+"), " ").replace(Regex("\\p{Cntrl}"), "")
+                            if (send(cleaned.toByteArray(Charsets.UTF_8), userInitiated = true)) {
+                                // 文字にしている間に音量の下を押していたら、打ち終えてから Enter を1回押す。
+                                // 文字と同時に届くと貼り付けとして読まれることがあるので、少し間をあけて押す。
+                                if (voiceDown.textDone(true)) status.postDelayed({ send(byteArrayOf(13)) }, 200)
+                                status.text = "${target()?.name ?: "PC"} の画面"
+                            } else {
+                                voiceDown.textDone(false)
+                                input?.let { field ->
+                                    val combined = (field.text?.toString() ?: "") + cleaned
+                                    field.setText(combined)
+                                    field.setSelection(combined.length)
+                                }
+                            }
                         }
                     }.onFailure { error -> voiceDown.textDone(false); status.text = error.message ?: "文字起こしに失敗しました" }
                 }
@@ -954,6 +993,7 @@ class ScreenActivity : Activity() {
                 opening = false; openingFrom = null; screenId = message.optInt("screen")
                 scanner = NativeUiScanner(); lastMenu = null; paneLayout = null
                 status.text = "${target()?.name ?: "PC"} の画面"
+                updateInputHint()
                 // The size changed while opening (the keyboard, for example): send the latest one.
                 wanted?.let { (c, r) -> if (c != message.optInt("cols") || r != message.optInt("rows")) sizeChanged(c, r) }
                 wanted = null
@@ -975,18 +1015,39 @@ class ScreenActivity : Activity() {
                 if (isFinishing) return
                 closeNative(); choosing = null; answeredInput = null; view.removeCallbacks(choiceTimeout)
                 screenId = -1; opening = false; openingFrom = null; wanted = null
+                askedUnlock = false
                 refresh()
             }
-            "operate_expired" -> { if (isFinishing) return; hasRenderedScreen = false; screenId = -1; dropScreen(); view.clear(); Toast.makeText(this, "接続が切れたか、顔・指紋で開いた時間が切れました", Toast.LENGTH_LONG).show(); refresh() }
+            "operate_expired" -> { if (isFinishing) return; askedUnlock = false; hasRenderedScreen = false; screenId = -1; dropScreen(); view.clear(); Toast.makeText(this, "接続が切れたか、顔・指紋で開いた時間が切れました", Toast.LENGTH_LONG).show(); refresh() }
             "error" -> { opening = false; openingFrom = null; status.text = "PC 側: ${message.optString("message")}" }
         }
     }
 
-    private fun send(bytes: ByteArray) {
-        if (screenId < 0 || bytes.isEmpty()) return
-        val target = target() ?: return
-        target.send(JSONObject().put("type", "screen_input").put("screen", screenId).put("beat", target.beat)
+    private fun send(bytes: ByteArray, userInitiated: Boolean = false): Boolean {
+        if (bytes.isEmpty()) return false
+        val target = target()
+        val block = screenSendBlock(target?.connected == true, target?.operable == true, screenId)
+        if (block != ScreenSendBlock.NONE) {
+            if (userInitiated) {
+                when (block) {
+                    ScreenSendBlock.DISCONNECTED -> Toast.makeText(this, "回線が切れています。再接続後に送り直してください", Toast.LENGTH_SHORT).show()
+                    ScreenSendBlock.LOCKED -> {
+                        Toast.makeText(this, "閲覧のみです。顔・指紋で操作再開してから送ってください", Toast.LENGTH_SHORT).show()
+                        if (resumed && target?.link?.ready == true) unlock()
+                    }
+                    ScreenSendBlock.SCREEN_NOT_OPEN -> {
+                        Toast.makeText(this, "画面を再接続中です。少し待って送り直してください", Toast.LENGTH_SHORT).show()
+                        refresh()
+                    }
+                    ScreenSendBlock.NONE -> {}
+                }
+            }
+            return false
+        }
+        val sent = target!!.send(JSONObject().put("type", "screen_input").put("screen", screenId).put("beat", target.beat)
             .put("data", Base64.encodeToString(bytes, Base64.NO_WRAP)))
+        if (!sent && userInitiated) Toast.makeText(this, "送信できませんでした。接続を確認して送り直してください", Toast.LENGTH_SHORT).show()
+        return sent
     }
 }
 

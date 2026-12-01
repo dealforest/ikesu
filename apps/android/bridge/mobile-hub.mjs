@@ -198,7 +198,11 @@ class Session {
       if (!this.can('input')) { deny('permission denied'); return; }
       // 打つときは心拍が必須。古い心拍のキー入力は、遅れて届いたものとして捨てる（PROTOCOL.md 3.5）。
       if (!Number.isInteger(message.beat) || !this.fresh(message)) { deny('stale beat'); return; }
-      if (!screen || screen.id !== message.screen) return;
+      if (!screen || screen.id !== message.screen) {
+        this.hub.log(`${this.device.name}: 閉じている画面（${message.screen}）への入力を受け取ったため画面終了を通知します`);
+        if (Number.isInteger(message.screen) && message.screen >= 0) this.send({ type: 'screen_closed', screen: message.screen });
+        return;
+      }
       const bytes = Buffer.from(message.data, 'base64');
       if (bytes.length > MAX_SCREEN_INPUT) { this.close(); return; }
       this.touch(); screen.write(bytes); return;
