@@ -43,4 +43,13 @@ class ScreenRouteTest {
     @Test fun sizeChangedOpensAfterReturningToStartedActivity() {
         assertTrue(shouldOpenOnSize(started = true, hasListener = true, screenId = -1, opening = false))
     }
+
+    @Test fun screenSendBlockDetectsDisconnectedLockedAndUnopened() {
+        assertEquals(ScreenSendBlock.DISCONNECTED, screenSendBlock(connected = false, operable = false, screenId = -1))
+        assertEquals(ScreenSendBlock.DISCONNECTED, screenSendBlock(connected = false, operable = true, screenId = 2))
+        assertEquals(ScreenSendBlock.LOCKED, screenSendBlock(connected = true, operable = false, screenId = -1))
+        assertEquals(ScreenSendBlock.LOCKED, screenSendBlock(connected = true, operable = false, screenId = 2))
+        assertEquals(ScreenSendBlock.SCREEN_NOT_OPEN, screenSendBlock(connected = true, operable = true, screenId = -1))
+        assertEquals(ScreenSendBlock.NONE, screenSendBlock(connected = true, operable = true, screenId = 2))
+    }
 }

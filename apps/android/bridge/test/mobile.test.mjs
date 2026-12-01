@@ -1009,3 +1009,19 @@ test('オンデマンド media_fetch はチャンクと SHA-256 を返し、oper
   await until(() => aborted);
 });
 
+test('screen_input: 閉じているまたは番号不一致の画面への入力は screen_closed を返して通知する', async t => {
+  const { a, opened } = await openedScreen(t, { beatMs: 50 });
+  const beat = (await a.recv(m => m.type === 'beat')).n;
+  const wrongId = opened.screen + 99;
+  a.sendJson({ type: 'screen_input', screen: wrongId, beat, data: Buffer.from('abc').toString('base64') });
+  const closed = await a.recv(m => m.type === 'screen_closed' && m.screen === wrongId);
+  assert.equal(closed.screen, wrongId);
+
+  a.sendJson({ type: 'screen_close', screen: opened.screen });
+  await a.recv(m => m.type === 'screen_closed' && m.screen === opened.screen);
+
+  a.sendJson({ type: 'screen_input', screen: opened.screen, beat, data: Buffer.from('def').toString('base64') });
+  const closedAfter = await a.recv(m => m.type === 'screen_closed' && m.screen === opened.screen);
+  assert.equal(closedAfter.screen, opened.screen);
+});
+
