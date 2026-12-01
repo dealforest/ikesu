@@ -38,6 +38,7 @@ func TestBridgeCLIDispatch(t *testing.T) {
 		"HOME="+homeDir,
 		"IKESU_PLUGIN_CONFIG_DIR="+cfgDir,
 		"IKESU_PLUGIN_STATE_DIR="+stateDir,
+		"SLACK_DECISIONS_SABERA_SOCK="+filepath.Join(tmpDir, "missing-sabera.sock"),
 	)
 
 	cases := []struct {
@@ -54,6 +55,16 @@ func TestBridgeCLIDispatch(t *testing.T) {
 			name:           "bridge mac-dialog help",
 			args:           []string{"bridge", "mac-dialog", "help"},
 			wantStdoutPart: "Usage: ikesu bridge mac-dialog",
+		},
+		{
+			name:           "bridge slack help",
+			args:           []string{"bridge", "slack", "help"},
+			wantStdoutPart: "Usage: ikesu bridge slack",
+		},
+		{
+			name:           "bridge slack check-sabera",
+			args:           []string{"bridge", "slack", "check-sabera"},
+			wantStdoutPart: `"glasses":null`,
 		},
 		{
 			name:           "bridge android devices",
