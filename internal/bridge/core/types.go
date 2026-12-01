@@ -38,6 +38,19 @@ type SpecOption struct {
 	PreviewUnavailable bool   `json:"preview_unavailable"`
 }
 
+// DialogAttachment identifies an attached image in a dialog draft or result.
+type DialogAttachment struct {
+	Path string `json:"path"`
+	Name string `json:"name"`
+}
+
+// DialogDraft preserves pending user selections and text across dialog reopenings.
+type DialogDraft struct {
+	OptionIDs   []string           `json:"option_ids"`
+	Text        string             `json:"text"`
+	Attachments []DialogAttachment `json:"attachments,omitempty"`
+}
+
 // DialogSpec mirrors the JSON specification produced by buildDialogSpec in spec.mjs.
 type DialogSpec struct {
 	MediaSources          []string          `json:"media_sources"`
@@ -67,6 +80,12 @@ type DialogSpec struct {
 	LaterLabel            string            `json:"later_label"`
 	DaemonPID             int               `json:"daemon_pid"`
 	DecisionID            string            `json:"decision_id"`
+	Draft                 *DialogDraft      `json:"draft,omitempty"`
+	DraftDirectory        string            `json:"draft_directory,omitempty"`
+	PresentInBackground   bool              `json:"present_in_background,omitempty"`
+	ResultPath            string            `json:"result_path,omitempty"`
+	DaemonOwner           string            `json:"daemon_owner,omitempty"`
+	DaemonOwnershipPath   string            `json:"daemon_ownership_path,omitempty"`
 }
 
 // RichContent holds discovered HTTP links, image paths/URLs, video paths/URLs, and local HTML pages.

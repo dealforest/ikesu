@@ -48,7 +48,12 @@ func TestBridgeCLIDispatch(t *testing.T) {
 		{
 			name:           "bridge help",
 			args:           []string{"bridge", "help"},
-			wantStdoutPart: "Usage: ikesu bridge android",
+			wantStdoutPart: "ikesu bridge android",
+		},
+		{
+			name:           "bridge mac-dialog help",
+			args:           []string{"bridge", "mac-dialog", "help"},
+			wantStdoutPart: "Usage: ikesu bridge mac-dialog",
 		},
 		{
 			name:           "bridge android devices",

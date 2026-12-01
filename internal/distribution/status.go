@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/kazuph/ikesu/internal/monitor"
 )
 
 type Status struct {
@@ -88,8 +90,8 @@ func (i *Installer) macStatus(s *Status) error {
 		return err
 	}
 	var owner struct {
-		PID                                          int `json:"pid"`
-		Owner, Node, Script, Root, Version, StateDir string
+		PID                                                              int `json:"pid"`
+		Bridge, Executable, Owner, Node, Script, Root, Version, StateDir string
 	}
 	data, err := os.ReadFile(filepath.Join(directory, "daemon.json"))
 	if os.IsNotExist(err) {
@@ -110,13 +112,24 @@ func (i *Installer) macStatus(s *Status) error {
 		return nil
 	}
 	s.RunningUnknown = true
-	s.SwitchPending = registeredRoot != "" && registeredRoot != owner.Root
-	if owner.Node == "" || owner.Script == "" {
-		return nil
-	}
-	command, err := exec.Command("ps", "-o", "command=", "-p", fmt.Sprint(owner.PID)).Output()
-	if err != nil || strings.TrimSpace(string(command)) != owner.Node+" "+owner.Script+" run" {
-		return nil
+	if owner.Bridge == "mac-dialog" {
+		s.SwitchPending = strings.HasPrefix(registeredRoot, i.Directory()+string(filepath.Separator)) && registeredRoot != owner.Root
+		if owner.Executable == "" {
+			return nil
+		}
+		exe, err := monitor.Executable(owner.PID)
+		if err != nil || !samePath(exe, owner.Executable) {
+			return nil
+		}
+	} else {
+		s.SwitchPending = registeredRoot != "" && registeredRoot != owner.Root
+		if owner.Node == "" || owner.Script == "" {
+			return nil
+		}
+		command, err := exec.Command("ps", "-o", "command=", "-p", fmt.Sprint(owner.PID)).Output()
+		if err != nil || strings.TrimSpace(string(command)) != owner.Node+" "+owner.Script+" run" {
+			return nil
+		}
 	}
 	actual, err := filepath.EvalSymlinks(directory)
 	if err != nil || owner.StateDir != actual {
@@ -131,10 +144,23 @@ func (i *Installer) macStatus(s *Status) error {
 	if err != nil {
 		return nil
 	}
-	if json.Unmarshal(data, &state) != nil || state.PID != owner.PID || state.Owner != owner.Owner || !state.AllMachines || state.Root != owner.Root {
+	if json.Unmarshal(data, &state) != nil || state.PID != owner.PID || state.Owner != owner.Owner || !state.AllMachines || (owner.Bridge != "mac-dialog" && state.Root != owner.Root) {
 		return nil
 	}
 	s.RunningUnknown = false
 	s.RunningVersion = state.Version
 	return nil
+}
+
+func samePath(a, b string) bool {
+	if a == b {
+		return true
+	}
+	norm := func(p string) string {
+		if r, err := filepath.EvalSymlinks(p); err == nil && r != "" {
+			return r
+		}
+		return filepath.Clean(p)
+	}
+	return norm(a) == norm(b)
 }

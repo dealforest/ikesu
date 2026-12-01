@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/kazuph/ikesu/internal/bridge/core"
+	"github.com/kazuph/ikesu/internal/monitor"
 )
 
 func TestFindOutdatedGoBridgesSkipsNodeAndCurrentVersion(t *testing.T) {
@@ -64,5 +65,22 @@ func TestFindOutdatedGoBridgesSkipsNodeAndCurrentVersion(t *testing.T) {
 	found := findOutdatedGoBridges(home, "0.4.219", &warn)
 	if len(found) != 1 || found[0].Info.Bridge != "android" {
 		t.Fatalf("unexpected bridges found: %+v", found)
+	}
+}
+
+func TestSameExecutablePathMatchesSymlink(t *testing.T) {
+	actual, err := monitor.Executable(os.Getpid())
+	if err != nil || actual == "" {
+		t.Fatalf("monitor.Executable failed: %v", err)
+	}
+	linkPath := filepath.Join(t.TempDir(), "ikesu-link")
+	if err := os.Symlink(actual, linkPath); err != nil {
+		t.Fatal(err)
+	}
+	if !sameExecutablePath(actual, linkPath) {
+		t.Fatalf("expected %q and symlink %q to match", actual, linkPath)
+	}
+	if sameExecutablePath(actual, filepath.Join(t.TempDir(), "other")) {
+		t.Fatal("expected unrelated path not to match")
 	}
 }

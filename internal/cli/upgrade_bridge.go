@@ -56,7 +56,7 @@ func restartUpgradedBridges(home, targetBin, targetVersion string, out, warnings
 		}
 		if b.Info.Executable != "" {
 			exe, err := monitor.Executable(b.Info.PID)
-			if err != nil || exe != b.Info.Executable {
+			if err != nil || !sameExecutablePath(exe, b.Info.Executable) {
 				fmt.Fprintf(warnings, "warning: skipping %s bridge PID %d: executable mismatch (%v)\n", b.Info.Bridge, b.Info.PID, exe)
 				continue
 			}
@@ -85,4 +85,17 @@ func restartUpgradedBridges(home, targetBin, targetVersion string, out, warnings
 		}
 		fmt.Fprintf(out, "bridge %s: %s -> %s\n", b.Info.Bridge, beforeVer, targetVersion)
 	}
+}
+
+func sameExecutablePath(actual, recorded string) bool {
+	if actual == recorded {
+		return true
+	}
+	norm := func(p string) string {
+		if r, err := filepath.EvalSymlinks(p); err == nil && r != "" {
+			return r
+		}
+		return filepath.Clean(p)
+	}
+	return norm(actual) == norm(recorded)
 }
