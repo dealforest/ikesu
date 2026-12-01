@@ -1,6 +1,5 @@
 #!/bin/sh
 # ikesu plugin entry point (decision.created hook / "start" action).
-# Ensures the slack-decisions daemon is running as a `ikesu run` job, then exits.
-cd "$(dirname "$0")" || exit 1
+# Ensures the slack-decisions Go bridge daemon is running as an `ikesu run` job, then exits.
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
-exec node ./slack-decisions.mjs ensure
+exec "${IKESU_BIN_PATH:-ikesu}" bridge slack ensure

@@ -41,7 +41,9 @@ func TestG8StartupHasNoUpdateNetworkTransport(t *testing.T) {
 			}
 			aliases := map[string]string{}
 			slashPath := filepath.ToSlash(path)
-			isBridgeHTTP := slashPath == "../../internal/bridge/android/relay.go" || slashPath == "../../internal/bridge/core/rich.go"
+			isBridgeHTTP := slashPath == "../../internal/bridge/android/relay.go" ||
+				slashPath == "../../internal/bridge/core/rich.go" ||
+				slashPath == "../../internal/bridge/slack/client.go"
 			isStartupProtected := strings.HasPrefix(slashPath, "../../cmd/") ||
 				strings.HasPrefix(slashPath, "../../internal/server/") ||
 				strings.HasPrefix(slashPath, "../../internal/tui/") ||
@@ -53,7 +55,7 @@ func TestG8StartupHasNoUpdateNetworkTransport(t *testing.T) {
 						t.Errorf("Internet HTTP dependency in %s", path)
 					}
 				}
-				if isStartupProtected && (name == "net/http" || strings.HasPrefix(name, "net/http/") || name == "github.com/coder/websocket" || strings.HasPrefix(name, "github.com/kazuph/ikesu/internal/bridge/android")) {
+				if isStartupProtected && (name == "net/http" || strings.HasPrefix(name, "net/http/") || name == "github.com/coder/websocket" || strings.HasPrefix(name, "github.com/kazuph/ikesu/internal/bridge/")) {
 					t.Errorf("prohibited bridge/network dependency %s in %s", name, path)
 				}
 				if name == "net" {

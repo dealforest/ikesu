@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/signal"
@@ -17,9 +18,10 @@ import (
 	"github.com/kazuph/ikesu/internal/bridge/android"
 	"github.com/kazuph/ikesu/internal/bridge/core"
 	"github.com/kazuph/ikesu/internal/bridge/macdialog"
+	"github.com/kazuph/ikesu/internal/bridge/slack"
 )
 
-const bridgeUsage = `Usage: ikesu bridge <android|mac-dialog> ...
+const bridgeUsage = `Usage: ikesu bridge <android|mac-dialog|slack> ...
 
 Android:
   ikesu bridge android <ensure|run|relay-setup|pair|devices|revoke> [options]
@@ -34,6 +36,9 @@ Subcommands (android):
 
 Mac Dialog:
   ikesu bridge mac-dialog <ensure|run>
+
+Slack:
+  ikesu bridge slack <ensure|run|deliver|deliver-context|check-sabera>
 `
 
 const macDialogBridgeUsage = `Usage: ikesu bridge mac-dialog <ensure|run>
@@ -41,6 +46,16 @@ const macDialogBridgeUsage = `Usage: ikesu bridge mac-dialog <ensure|run>
 Subcommands:
   ensure       Start the Mac dialog bridge via 'ikesu run' if not running (macOS)
   run          Run the Mac dialog bridge daemon in the foreground (macOS)
+`
+
+const slackBridgeUsage = `Usage: ikesu bridge slack <ensure|run|deliver|deliver-context|check-sabera>
+
+Subcommands:
+  ensure           Start the Slack bridge via 'ikesu run' if not running
+  run              Run the Slack bridge daemon in the foreground
+  deliver          Upload a file to Slack and notify Sabera (<file> [--title T] [--comment C])
+  deliver-context  Upload selected file path from IKESU_PLUGIN_CONTEXT_JSON.selected_text
+  check-sabera     Probe ~/.sabera-relay.sock for Sabera glasses connection state
 `
 
 func (r *runner) bridgeCLI(args []string) int {
@@ -53,8 +68,117 @@ func (r *runner) bridgeCLI(args []string) int {
 		return r.bridgeAndroidCLI(args[1:])
 	case "mac-dialog":
 		return r.bridgeMacDialogCLI(args[1:])
+	case "slack":
+		return r.bridgeSlackCLI(args[1:])
 	default:
 		return usageErr(r, fmt.Sprintf("unknown bridge target: %s\n%s", args[0], bridgeUsage))
+	}
+}
+
+func (r *runner) bridgeSlackCLI(args []string) int {
+	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
+		fmt.Fprint(r.out(), slackBridgeUsage)
+		return 0
+	}
+	cfg, err := slack.LoadConfig(r.o.Version, r.o.getenv)
+	if err != nil {
+		fmt.Fprintln(r.errOut(), err)
+		return 1
+	}
+	logFn := func(msg string) {
+		at := time.Now().Format("15:04:05")
+		fmt.Fprintf(r.errOut(), "[slack-decisions %s] %s\n", at, msg)
+	}
+	switch args[0] {
+	case "check-sabera":
+		raw, err := json.Marshal(slack.CheckSabera(cfg))
+		if err != nil {
+			fmt.Fprintln(r.errOut(), err)
+			return 1
+		}
+		fmt.Fprintln(r.out(), string(raw))
+		return 0
+	case "ensure":
+		if ok, reason := slack.GateCheck(cfg, ""); !ok {
+			logFn(reason)
+			return 0
+		}
+		var extraEnv []string
+		for _, key := range []string{
+			"SLACK_DECISIONS_CONFIG",
+			"SLACK_DECISIONS_ENABLED",
+			"SLACK_DECISIONS_POST_DELAY_MS",
+			"SLACK_DECISIONS_POLL_INTERVAL_MS",
+			"SLACK_DECISIONS_SABERA_SOCK",
+			"SLACK_DECISIONS_API_BASE",
+			"SLACK_DECISIONS_ALLOWED_USER",
+			"SLACK_DECISIONS_CHANNEL",
+			"SLACK_DECISIONS_MENTION",
+			"SLACK_DECISIONS_SOCKET_MODE",
+			"SLACK_DECISIONS_NO_KEYCHAIN",
+			"SLACK_DECISIONS_NO_PASS",
+		} {
+			if v := r.o.getenv(key); v != "" {
+				extraEnv = append(extraEnv, key+"="+v)
+			}
+		}
+		if err := core.EnsureDaemon(core.EnsureOptions{
+			BridgeName: "slack",
+			Label:      slack.RunLabel,
+			IkesuBin:   cfg.IkesuBin,
+			ConfigDir:  cfg.ConfigDir,
+			StateDir:   cfg.StateDir,
+			ExtraEnv:   extraEnv,
+			Getenv:     r.o.getenv,
+			Log:        logFn,
+		}); err != nil {
+			fmt.Fprintln(r.errOut(), err)
+			return 1
+		}
+		return 0
+	case "run":
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+		defer stop()
+		if err := slack.Run(ctx, cfg, r.o.getenv, logFn); err != nil {
+			fmt.Fprintln(r.errOut(), err)
+			return 1
+		}
+		return 0
+	case "deliver":
+		flags, _, pos, perr := parseOptionFlags(args[1:])
+		if perr != nil {
+			return usageErr(r, perr.Error())
+		}
+		if len(pos) != 1 || pos[0] == "" {
+			return usageErr(r, slackBridgeUsage)
+		}
+		if ok, reason := slack.GateCheck(cfg, ""); !ok {
+			logFn(reason)
+			return 0
+		}
+		res, derr := slack.DeliverFile(context.Background(), cfg, r.o.getenv, pos[0], flags["title"], flags["comment"])
+		if derr != nil {
+			fmt.Fprintf(r.errOut(), "deliver に失敗: %v\n", derr)
+			return 1
+		}
+		raw, _ := json.MarshalIndent(res, "", "  ")
+		fmt.Fprintln(r.out(), string(raw))
+		return 0
+	case "deliver-context":
+		if ok, reason := slack.GateCheck(cfg, ""); !ok {
+			logFn(reason)
+			return 0
+		}
+		res, derr := slack.DeliverContext(context.Background(), cfg, r.o.getenv)
+		if derr != nil {
+			fmt.Fprintf(r.errOut(), "deliver に失敗: %v\n", derr)
+			return 1
+		}
+		raw, _ := json.MarshalIndent(res, "", "  ")
+		fmt.Fprintln(r.out(), string(raw))
+		return 0
+	default:
+		return usageErr(r, slackBridgeUsage)
 	}
 }
 
