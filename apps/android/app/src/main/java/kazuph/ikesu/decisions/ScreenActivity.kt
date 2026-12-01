@@ -48,6 +48,10 @@ internal fun screenRoute(from: String, type: String, shown: String?, openingFrom
     else -> ScreenRoute.IGNORE
 }
 
+/** Size changes may only open a remote screen while the activity is started and listening, with no screen open or opening. */
+internal fun shouldOpenOnSize(started: Boolean, hasListener: Boolean, screenId: Int, opening: Boolean): Boolean =
+    started && hasListener && screenId < 0 && !opening
+
 /** Messages about the remote screen, handed from DecisionService to the open ScreenActivity on the main thread. */
 object ScreenBus {
     var listener: ((source: String, message: JSONObject) -> Unit)? = null
@@ -398,7 +402,7 @@ class ScreenActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent); setIntent(intent)
-        askedSource(intent)?.let { asked -> if (asked != source) { dropScreen(); hasRenderedScreen = false; view.clear(); source = asked; refresh() } }
+        askedSource(intent)?.let { asked -> if (asked != source) { dropScreen(); hasRenderedScreen = false; source = asked; view.clear(); refresh() } }
         receivePanelRequest(intent)
     }
 
@@ -886,6 +890,7 @@ class ScreenActivity : Activity() {
             }
         }
         // Coming back after the unlock ended: do not keep showing the old screen.
+        if (screenId < 0) { opening = false; openingFrom = null; wanted = null }
         started = true
         if (target()?.operable != true && !hasRenderedScreen) { dropScreen(); view.clear() }
         refresh()
@@ -909,10 +914,10 @@ class ScreenActivity : Activity() {
         }
         started = false
         hasRenderedScreen = false
+        ScreenBus.listener = null
         dropScreen()
         view.clear()
         if (voice.recording) { voice.cancel(); markMic() }
-        ScreenBus.listener = null
         DecisionState.leaveForeground {
             startService(Intent(this, DecisionService::class.java).setAction(DecisionService.BACKGROUND_LOCK))
         }
@@ -939,7 +944,7 @@ class ScreenActivity : Activity() {
     private fun sizeChanged(cols: Int, rows: Int) {
         if (screenId >= 0) target()?.send(JSONObject().put("type", "screen_resize").put("screen", screenId).put("cols", cols).put("rows", rows))
         else if (opening) wanted = cols to rows
-        else if (ScreenBus.listener != null) open(cols, rows)
+        else if (shouldOpenOnSize(started, ScreenBus.listener != null, screenId, opening)) open(cols, rows)
     }
 
     private fun handle(message: JSONObject) {
@@ -973,7 +978,7 @@ class ScreenActivity : Activity() {
                 refresh()
             }
             "operate_expired" -> { if (isFinishing) return; hasRenderedScreen = false; screenId = -1; dropScreen(); view.clear(); Toast.makeText(this, "接続が切れたか、顔・指紋で開いた時間が切れました", Toast.LENGTH_LONG).show(); refresh() }
-            "error" -> { opening = false; status.text = "PC 側: ${message.optString("message")}" }
+            "error" -> { opening = false; openingFrom = null; status.text = "PC 側: ${message.optString("message")}" }
         }
     }
 

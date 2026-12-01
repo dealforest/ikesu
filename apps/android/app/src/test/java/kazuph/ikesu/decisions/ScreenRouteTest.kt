@@ -1,6 +1,8 @@
 package kazuph.ikesu.decisions
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScreenRouteTest {
@@ -26,5 +28,19 @@ class ScreenRouteTest {
         assertEquals(ScreenRoute.HANDLE, screenRoute("pc", "screen_data", shown = "pc", openingFrom = null))
         assertEquals(ScreenRoute.IGNORE, screenRoute("air", "screen_data", shown = "pc", openingFrom = null))
         assertEquals(ScreenRoute.IGNORE, screenRoute("air", "operate_expired", shown = "pc", openingFrom = null))
+    }
+
+    @Test fun sizeChangedDoesNotOpenWhileStoppedEvenIfListenerSet() {
+        assertFalse(shouldOpenOnSize(started = false, hasListener = true, screenId = -1, opening = false))
+    }
+
+    @Test fun sizeChangedDoesNotOpenWithoutListenerOrWhileOpenOrOpening() {
+        assertFalse(shouldOpenOnSize(started = true, hasListener = false, screenId = -1, opening = false))
+        assertFalse(shouldOpenOnSize(started = true, hasListener = true, screenId = 3, opening = false))
+        assertFalse(shouldOpenOnSize(started = true, hasListener = true, screenId = -1, opening = true))
+    }
+
+    @Test fun sizeChangedOpensAfterReturningToStartedActivity() {
+        assertTrue(shouldOpenOnSize(started = true, hasListener = true, screenId = -1, opening = false))
     }
 }
