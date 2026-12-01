@@ -40,10 +40,21 @@ func TestG8StartupHasNoUpdateNetworkTransport(t *testing.T) {
 				return e
 			}
 			aliases := map[string]string{}
+			slashPath := filepath.ToSlash(path)
+			isBridgeHTTP := slashPath == "../../internal/bridge/android/relay.go" || slashPath == "../../internal/bridge/core/rich.go"
+			isStartupProtected := strings.HasPrefix(slashPath, "../../cmd/") ||
+				strings.HasPrefix(slashPath, "../../internal/server/") ||
+				strings.HasPrefix(slashPath, "../../internal/tui/") ||
+				strings.HasPrefix(slashPath, "../../internal/client/")
 			for _, imp := range f.Imports {
 				name, _ := strconv.Unquote(imp.Path.Value)
 				if name == "net/http" || strings.HasPrefix(name, "net/http/") {
-					t.Errorf("Internet HTTP dependency in %s", path)
+					if !isBridgeHTTP {
+						t.Errorf("Internet HTTP dependency in %s", path)
+					}
+				}
+				if isStartupProtected && (name == "net/http" || strings.HasPrefix(name, "net/http/") || name == "github.com/coder/websocket" || strings.HasPrefix(name, "github.com/kazuph/ikesu/internal/bridge/android")) {
+					t.Errorf("prohibited bridge/network dependency %s in %s", name, path)
 				}
 				if name == "net" {
 					alias := "net"
@@ -72,10 +83,12 @@ func TestG8StartupHasNoUpdateNetworkTransport(t *testing.T) {
 					if !ok || lit.Value != "\"unix\"" {
 						t.Errorf("non-Unix transport in %s", path)
 					}
-				} else if (sel.Sel.Name == "FileConn" || sel.Sel.Name == "FileListener") && filepath.ToSlash(path) == "../../internal/server/handoff.go" {
+				} else if (sel.Sel.Name == "FileConn" || sel.Sel.Name == "FileListener") && slashPath == "../../internal/server/handoff.go" {
 					// Only wraps inherited Unix descriptors; it never opens an Internet connection.
-				} else if sel.Sel.Name == "FileConn" && filepath.ToSlash(path) == "../../internal/server/job_runner.go" {
+				} else if sel.Sel.Name == "FileConn" && slashPath == "../../internal/server/job_runner.go" {
 					// The runner handshake wraps descriptors from unix.Socketpair(AF_UNIX).
+				} else if sel.Sel.Name == "JoinHostPort" && slashPath == "../../internal/bridge/core/rich.go" {
+					// Pinned SSRF-guarded dial address built from validated public IP + port.
 				} else {
 					t.Errorf("unreviewed network operation %s in %s", sel.Sel.Name, path)
 				}
