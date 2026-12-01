@@ -16,17 +16,31 @@ import (
 
 	"github.com/kazuph/ikesu/internal/bridge/android"
 	"github.com/kazuph/ikesu/internal/bridge/core"
+	"github.com/kazuph/ikesu/internal/bridge/macdialog"
 )
 
-const bridgeUsage = `Usage: ikesu bridge android <ensure|run|relay-setup|pair|devices|revoke> [options]
+const bridgeUsage = `Usage: ikesu bridge <android|mac-dialog> ...
 
-Subcommands:
+Android:
+  ikesu bridge android <ensure|run|relay-setup|pair|devices|revoke> [options]
+
+Subcommands (android):
   ensure       Start the Android bridge via 'ikesu run' if not running (macOS)
   run          Run the Android bridge daemon in the foreground (macOS)
   relay-setup  Create relay.json (--url <wss://...> [--key <base64url>] [--force])
   pair         Display pairing QR code and confirm 6-digit SAS code (--name <pc> [--permissions ...])
   devices      List paired devices, or 'devices add --name ... --noise ... --operate ...'
   revoke       Revoke a paired device by ID (<device-id>)
+
+Mac Dialog:
+  ikesu bridge mac-dialog <ensure|run>
+`
+
+const macDialogBridgeUsage = `Usage: ikesu bridge mac-dialog <ensure|run>
+
+Subcommands:
+  ensure       Start the Mac dialog bridge via 'ikesu run' if not running (macOS)
+  run          Run the Mac dialog bridge daemon in the foreground (macOS)
 `
 
 func (r *runner) bridgeCLI(args []string) int {
@@ -37,8 +51,81 @@ func (r *runner) bridgeCLI(args []string) int {
 	switch args[0] {
 	case "android":
 		return r.bridgeAndroidCLI(args[1:])
+	case "mac-dialog":
+		return r.bridgeMacDialogCLI(args[1:])
 	default:
 		return usageErr(r, fmt.Sprintf("unknown bridge target: %s\n%s", args[0], bridgeUsage))
+	}
+}
+
+func (r *runner) bridgeMacDialogCLI(args []string) int {
+	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
+		fmt.Fprint(r.out(), macDialogBridgeUsage)
+		return 0
+	}
+	cfg, err := macdialog.LoadConfig(r.o.Version, r.o.getenv)
+	if err != nil {
+		fmt.Fprintln(r.errOut(), err)
+		return 1
+	}
+	logFn := func(msg string) {
+		fmt.Fprintf(r.errOut(), "[mac-dialog-decisions] %s\n", msg)
+	}
+	switch args[0] {
+	case "ensure":
+		if runtime.GOOS != "darwin" {
+			fmt.Fprintln(r.errOut(), "mac-dialog bridge は macOS 専用です")
+			return 1
+		}
+		if !cfg.Enabled {
+			logFn("設定で無効化されています (enabled=false)")
+			return 0
+		}
+		var extraEnv []string
+		for _, key := range []string{
+			"MAC_DIALOG_CONFIG",
+			"MAC_DIALOG_APP_PATH",
+			"MAC_DIALOG_HELPER_CMD",
+			"MAC_DIALOG_PRESENT_DELAY_MS",
+			"MAC_DIALOG_LATER_MS",
+			"MAC_DIALOG_ENABLED",
+		} {
+			if v := r.o.getenv(key); v != "" {
+				extraEnv = append(extraEnv, key+"="+v)
+			}
+		}
+		if err := core.EnsureDaemon(core.EnsureOptions{
+			BridgeName: "mac-dialog",
+			Label:      macdialog.RunLabel,
+			IkesuBin:   cfg.IkesuBin,
+			ConfigDir:  cfg.ConfigDir,
+			StateDir:   cfg.StateDir,
+			ExtraEnv:   extraEnv,
+			Getenv:     r.o.getenv,
+			Log:        logFn,
+		}); err != nil {
+			fmt.Fprintln(r.errOut(), err)
+			return 1
+		}
+		return 0
+	case "run":
+		if runtime.GOOS != "darwin" {
+			fmt.Fprintln(r.errOut(), "mac-dialog bridge は macOS 専用です")
+			return 1
+		}
+		if !cfg.Enabled {
+			logFn("設定で無効化されています (enabled=false)")
+			return 0
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+		defer stop()
+		if err := macdialog.Run(ctx, cfg, logFn); err != nil {
+			fmt.Fprintln(r.errOut(), err)
+			return 1
+		}
+		return 0
+	default:
+		return usageErr(r, macDialogBridgeUsage)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/kazuph/ikesu/internal/monitor"
 	"github.com/kazuph/ikesu/internal/plugin"
 )
 
@@ -85,5 +86,57 @@ platforms=["macos"]
 	status, err = i.Status()
 	if err != nil || !status.RunningUnknown || status.RunningVersion != "" {
 		t.Fatal("unproven owner reported as running", status, err)
+	}
+}
+
+func TestMacStatusRecognizesGoBridgeOwner(t *testing.T) {
+	home := t.TempDir()
+	store := &plugin.Store{ConfigRoot: filepath.Join(home, "config"), StateRoot: filepath.Join(home, "state"), Version: "0.4.221"}
+	i := &Installer{Product: MacDialog, Home: home, Store: store}
+
+	exe, err := monitor.Executable(os.Getpid())
+	if err != nil || exe == "" {
+		t.Fatalf("monitor.Executable failed: %v", err)
+	}
+	directory, err := store.StateDir(MacDialog.PluginID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	actual, err := filepath.EvalSymlinks(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(name string, value any) {
+		t.Helper()
+		data, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(directory, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("daemon.json", map[string]any{
+		"pid":        os.Getpid(),
+		"bridge":     "mac-dialog",
+		"version":    "0.4.221",
+		"executable": exe,
+		"owner":      "go-owner",
+		"root":       filepath.Join(i.Directory(), "0.1.21"),
+		"stateDir":   actual,
+	})
+	write("daemon-state.json", map[string]any{
+		"pid":          os.Getpid(),
+		"owner":        "go-owner",
+		"root":         filepath.Join(i.Directory(), "0.1.21"),
+		"version":      "0.4.221",
+		"all_machines": true,
+	})
+	status, err := i.Status()
+	if err != nil || status.RunningUnknown || status.SwitchPending || status.RunningVersion != "0.4.221" {
+		t.Fatalf("expected clean Go bridge status, got %+v err=%v", status, err)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/kazuph/ikesu/internal/api"
@@ -96,9 +97,10 @@ func watchOnce(ctx context.Context, ikesuBin string, logFn func(string), onEvent
 
 // CommandResult holds the stdout, stderr, and exit code of an ikesu CLI subprocess.
 type CommandResult struct {
-	Code   int
-	Stdout string
-	Stderr string
+	Code        int
+	Interrupted bool
+	Stdout      string
+	Stderr      string
 }
 
 // RunIkesu executes an ikesu CLI subcommand (e.g. decision answer / reach) and captures output.
@@ -111,21 +113,29 @@ func RunIkesu(ctx context.Context, ikesuBin string, args ...string) CommandResul
 	cmd.Stderr = &stderr
 	err := cmd.Run()
 	code := 0
+	interrupted := false
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
 			code = exitErr.ExitCode()
+			if ws, ok := exitErr.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+				interrupted = true
+			}
 		} else {
 			code = 1
+		}
+		if ctx.Err() != nil {
+			interrupted = true
 		}
 		if stderr.Len() == 0 {
 			stderr.WriteString(err.Error())
 		}
 	}
 	return CommandResult{
-		Code:   code,
-		Stdout: stdout.String(),
-		Stderr: stderr.String(),
+		Code:        code,
+		Interrupted: interrupted,
+		Stdout:      stdout.String(),
+		Stderr:      stderr.String(),
 	}
 }
 

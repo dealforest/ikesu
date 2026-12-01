@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net"
 	"net/http"
@@ -475,5 +476,83 @@ func fetchPublicWithLookup(
 			URL:         u.String(),
 			ContentType: resp.Header.Get("Content-Type"),
 		}, nil
+	}
+}
+
+// PageMetadata holds OpenGraph / HTML title metadata for a rich link preview card.
+type PageMetadata struct {
+	Title string `json:"title"`
+	Site  string `json:"site"`
+	Image string `json:"image"`
+}
+
+var (
+	metaTagRe   = regexp.MustCompile(`(?is)<meta\b([^>]*)>`)
+	metaAttrRe  = regexp.MustCompile(`(?is)([a-zA-Z_:][-a-zA-Z0-9_.:]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))`)
+	htmlTitleRe = regexp.MustCompile(`(?is)<title\b[^>]*>(.*?)</title>`)
+)
+
+// ExtractPageMetadata parses og:title, og:site_name, og:image, and <title> from HTML bytes in pure Go.
+func ExtractPageMetadata(data []byte, baseURL string) PageMetadata {
+	src := string(data)
+	var ogTitle, ogSite, ogImage string
+
+	for _, m := range metaTagRe.FindAllStringSubmatch(src, -1) {
+		attrs := m[1]
+		var prop, content string
+		for _, a := range metaAttrRe.FindAllStringSubmatch(attrs, -1) {
+			name := strings.ToLower(a[1])
+			val := a[2]
+			if val == "" && a[3] != "" {
+				val = a[3]
+			} else if val == "" && a[4] != "" {
+				val = a[4]
+			}
+			val = strings.TrimSpace(html.UnescapeString(val))
+			switch name {
+			case "property", "name":
+				if prop == "" {
+					prop = strings.ToLower(val)
+				}
+			case "content":
+				content = val
+			}
+		}
+		switch prop {
+		case "og:title":
+			if ogTitle == "" && content != "" {
+				ogTitle = content
+			}
+		case "og:site_name":
+			if ogSite == "" && content != "" {
+				ogSite = content
+			}
+		case "og:image":
+			if ogImage == "" && content != "" {
+				ogImage = content
+			}
+		}
+	}
+
+	if ogTitle == "" {
+		if tm := htmlTitleRe.FindStringSubmatch(src); len(tm) > 1 {
+			ogTitle = strings.TrimSpace(html.UnescapeString(tm[1]))
+		}
+	}
+	base, err := url.Parse(baseURL)
+	if ogSite == "" && err == nil {
+		ogSite = base.Hostname()
+	}
+	if ogImage != "" && err == nil {
+		if resolved, rerr := base.Parse(ogImage); rerr == nil {
+			ogImage = resolved.String()
+		} else {
+			ogImage = ""
+		}
+	}
+	return PageMetadata{
+		Title: ogTitle,
+		Site:  ogSite,
+		Image: ogImage,
 	}
 }

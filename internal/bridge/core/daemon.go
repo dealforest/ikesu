@@ -30,8 +30,23 @@ type DaemonInfo struct {
 	Version    string `json:"version,omitempty"`
 	Executable string `json:"executable,omitempty"`
 	StateDir   string `json:"stateDir"`
+	Owner      string `json:"owner,omitempty"`
+	Root       string `json:"root,omitempty"`
+	Started    int64  `json:"started,omitempty"`
 	Script     string `json:"script,omitempty"`
 	Node       string `json:"node,omitempty"`
+}
+
+// ResolvedExecutable returns the symlink-resolved path of the running ikesu binary.
+func ResolvedExecutable() string {
+	exe, err := os.Executable()
+	if err != nil || exe == "" {
+		return "ikesu"
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil && resolved != "" {
+		return resolved
+	}
+	return exe
 }
 
 // DaemonJSONPath returns the daemon metadata file path under stateDir.
@@ -110,13 +125,13 @@ func WriteAtomicJSON(target string, value any) error {
 	return nil
 }
 
-// AcquireDaemonLock holds an exclusive non-blocking flock on <stateDir>/daemon.lock.
-// It returns (nil, nil) if another daemon instance already holds the lock.
-func AcquireDaemonLock(stateDir string) (func(), error) {
+// AcquireNamedLock holds an exclusive non-blocking flock on <stateDir>/<fileName>.
+// It returns (nil, nil) if another process already holds the lock.
+func AcquireNamedLock(stateDir, fileName string) (func(), error) {
 	if err := os.MkdirAll(stateDir, 0700); err != nil {
 		return nil, err
 	}
-	lockPath := filepath.Join(stateDir, "daemon.lock")
+	lockPath := filepath.Join(stateDir, fileName)
 	fd, err := unix.Open(lockPath, unix.O_RDWR|unix.O_CREAT|unix.O_NOFOLLOW, 0600)
 	if err != nil {
 		return nil, err
@@ -133,6 +148,12 @@ func AcquireDaemonLock(stateDir string) (func(), error) {
 		_ = unix.Flock(int(f.Fd()), unix.LOCK_UN)
 		_ = f.Close()
 	}, nil
+}
+
+// AcquireDaemonLock holds an exclusive non-blocking flock on <stateDir>/daemon.lock.
+// It returns (nil, nil) if another daemon instance already holds the lock.
+func AcquireDaemonLock(stateDir string) (func(), error) {
+	return AcquireNamedLock(stateDir, "daemon.lock")
 }
 
 // LockHeld reports whether <stateDir>/daemon.lock is currently held by another process.
@@ -177,6 +198,7 @@ type EnsureOptions struct {
 	ConfigDir  string
 	StateDir   string
 	Env        []string
+	ExtraEnv   []string
 	Getenv     func(string) string
 	Log        func(string)
 }
@@ -245,16 +267,24 @@ func EnsureDaemon(opts EnsureOptions) error {
 		}
 	}
 
-	envArgs := make([]string, 0, 12)
+	envArgs := make([]string, 0, 14+len(opts.ExtraEnv))
 	for _, key := range []string{"HOME", "PATH", "IKESU_SOCKET_PATH", "IKESU_SOCKET_PATH_EXPLICIT", "IKESU_CONFIG_PATH", "IKESU_BIN_PATH"} {
 		if v := opts.Getenv(key); v != "" {
 			envArgs = append(envArgs, key+"="+v)
 		}
 	}
+	if opts.Getenv("IKESU_SOCKET_PATH") != "" {
+		envArgs = append(envArgs, "IKESU_SOCKET_EXPLICIT=1")
+	}
 	if opts.ConfigDir != "" {
 		envArgs = append(envArgs, "IKESU_PLUGIN_CONFIG_DIR="+opts.ConfigDir)
 	}
 	envArgs = append(envArgs, "IKESU_PLUGIN_STATE_DIR="+opts.StateDir)
+	for _, entry := range opts.ExtraEnv {
+		if entry != "" {
+			envArgs = append(envArgs, entry)
+		}
+	}
 
 	args := []string{"run"}
 	if paneID := opts.Getenv("IKESU_PANE_ID"); paneID != "" {

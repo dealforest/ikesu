@@ -221,7 +221,7 @@ func Run(ctx context.Context, cfg Config, logFn func(string)) error {
 	}
 	defer unlock()
 
-	exePath, _ := os.Executable()
+	exePath := core.ResolvedExecutable()
 	realStateDir, err := filepath.EvalSymlinks(cfg.StateDir)
 	if err != nil {
 		realStateDir = cfg.StateDir

@@ -252,3 +252,31 @@ func TestDisplayedByFocusedClient(t *testing.T) {
 		t.Fatal("expected DisplayedByFocusedClient true")
 	}
 }
+
+func TestExtractPageMetadataAndNamedLock(t *testing.T) {
+	htmlDoc := []byte(`<!doctype html><html><head>
+		<meta content="Example &amp; Co" property="og:site_name">
+		<meta property="og:title" content="Deploy &lt;Guide&gt;">
+		<meta property='og:image' content='/assets/card.png'>
+		<title>Fallback Title</title>
+	</head></html>`)
+	meta := ExtractPageMetadata(htmlDoc, "https://example.com/docs/page")
+	if meta.Title != "Deploy <Guide>" || meta.Site != "Example & Co" || meta.Image != "https://example.com/assets/card.png" {
+		t.Fatalf("unexpected ExtractPageMetadata: %+v", meta)
+	}
+	fallback := ExtractPageMetadata([]byte(`<title>  Plain Title  </title>`), "https://sub.example.com/a")
+	if fallback.Title != "Plain Title" || fallback.Site != "sub.example.com" || fallback.Image != "" {
+		t.Fatalf("unexpected fallback metadata: %+v", fallback)
+	}
+
+	dir := t.TempDir()
+	unlock, err := AcquireNamedLock(dir, "run.lock")
+	if err != nil || unlock == nil {
+		t.Fatalf("AcquireNamedLock failed: %v", err)
+	}
+	second, err := AcquireNamedLock(dir, "run.lock")
+	if err != nil || second != nil {
+		t.Fatalf("expected second named lock nil, got non-nil=%v err=%v", second != nil, err)
+	}
+	unlock()
+}

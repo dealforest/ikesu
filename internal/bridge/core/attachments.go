@@ -25,6 +25,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/childenv"
 )
 
@@ -501,11 +502,12 @@ elif r['action']=='cleanup':
 
 // RichService handles remote/local media caching, attachment persistence, and cleanup.
 type RichService struct {
-	PluginID string
-	IkesuBin string
-	StateDir string
-	Store    *AttachmentStore
-	Log      func(string)
+	PluginID       string
+	IkesuBin       string
+	StateDir       string
+	Store          *AttachmentStore
+	Log            func(string)
+	ImageValidator func(ctx context.Context, filePath string) error
 
 	mu          sync.Mutex
 	cleanupStop chan struct{}
@@ -820,6 +822,11 @@ func (r *RichService) Save(ctx context.Context, machineID, decisionID string, so
 		if _, err := ValidateImageBytes(data); err != nil {
 			return nil, err
 		}
+		if r.ImageValidator != nil {
+			if err := r.ImageValidator(ctx, file); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if machineID == "local" {
 		return files, nil
@@ -977,4 +984,198 @@ func (r *RichService) Cleanup(ctx context.Context, machineID string) error {
 	}
 	r.scheduleCleanup(next)
 	return nil
+}
+
+func (r *RichService) cacheBytes(data []byte, ext string) (string, error) {
+	file, err := r.cacheEmptyFile(ext)
+	if err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(file, data, 0600); err != nil {
+		_ = os.Remove(file)
+		return "", err
+	}
+	return file, nil
+}
+
+// Load discovers rich links/images/videos in spec, caches media safely, and publishes updates until ctx is cancelled.
+func (r *RichService) Load(ctx context.Context, spec DialogSpec, machineID string, publish func(map[string]any)) {
+	opts := make([]api.DecisionOption, 0, len(spec.Options))
+	for _, o := range spec.Options {
+		desc := o.Description
+		opts = append(opts, api.DecisionOption{
+			ID:          o.ID,
+			Label:       o.Label,
+			Description: &desc,
+		})
+	}
+	found := DiscoverRichContent(spec.Title, spec.Body, opts)
+	linkCards := make([]string, 0, len(found.Links))
+	for _, u := range found.Links {
+		if !IsVideoPath(u) && !IsImagePath(u) {
+			linkCards = append(linkCards, u)
+		}
+	}
+
+	var mu sync.Mutex
+	var cached []string
+	nextCard := len(linkCards)
+	addCached := func(file string) {
+		mu.Lock()
+		cached = append(cached, file)
+		mu.Unlock()
+	}
+	safePublish := func(msg map[string]any) {
+		if ctx.Err() != nil || publish == nil {
+			return
+		}
+		publish(msg)
+	}
+	publishCard := func(rawURL string, resp FetchResponse, cardIndex int) {
+		meta := ExtractPageMetadata(resp.Data, resp.URL)
+		if meta.Title == "" {
+			return
+		}
+		thumb := ""
+		if meta.Image != "" {
+			if imgResp, err := FetchPublic(ctx, meta.Image, RichImageBytes); err == nil {
+				if f, cerr := r.cacheBytes(imgResp.Data, ".image"); cerr == nil {
+					addCached(f)
+					thumb = f
+				}
+			}
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		safePublish(map[string]any{
+			"status": "rich_card",
+			"index":  cardIndex,
+			"url":    rawURL,
+			"title":  meta.Title,
+			"site":   meta.Site,
+			"path":   thumb,
+		})
+	}
+
+	var wg sync.WaitGroup
+	for i, src := range found.Videos {
+		i, src := i, src
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			limit := int64(0)
+			if strings.HasPrefix(src, "http://") || strings.HasPrefix(src, "https://") {
+				limit = 100 * 1024 * 1024
+			}
+			file, err := r.CacheVideo(ctx, machineID, src, limit)
+			if err != nil {
+				if ctx.Err() == nil {
+					safePublish(map[string]any{
+						"status":  "rich_error",
+						"source":  src,
+						"message": fmt.Sprintf("動画を表示できません: %v", err),
+					})
+				}
+				return
+			}
+			addCached(file)
+			safePublish(map[string]any{
+				"status": "rich_video",
+				"index":  i,
+				"path":   file,
+				"source": src,
+			})
+		}()
+	}
+
+	for i, src := range found.Images {
+		i, src := i, src
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var data []byte
+			if strings.HasPrefix(src, "http://") || strings.HasPrefix(src, "https://") {
+				resp, err := FetchPublic(ctx, src, RichImageBytes)
+				if err != nil {
+					if ctx.Err() == nil {
+						safePublish(map[string]any{
+							"status":  "rich_error",
+							"message": fmt.Sprintf("画像を表示できません: %v", err),
+						})
+					}
+					return
+				}
+				if strings.Contains(strings.ToLower(resp.ContentType), "html") {
+					mu.Lock()
+					idx := nextCard
+					nextCard++
+					mu.Unlock()
+					publishCard(src, resp, idx)
+					return
+				}
+				data = resp.Data
+			} else {
+				var err error
+				data, err = r.ReadImage(ctx, machineID, src, RichImageBytes)
+				if err != nil {
+					if ctx.Err() == nil {
+						safePublish(map[string]any{
+							"status":  "rich_error",
+							"message": fmt.Sprintf("画像を表示できません: %v", err),
+						})
+					}
+					return
+				}
+			}
+			file, err := r.cacheBytes(data, ".image")
+			if err != nil {
+				if ctx.Err() == nil {
+					safePublish(map[string]any{
+						"status":  "rich_error",
+						"message": fmt.Sprintf("画像を表示できません: %v", err),
+					})
+				}
+				return
+			}
+			addCached(file)
+			safePublish(map[string]any{
+				"status": "rich_image",
+				"index":  i,
+				"path":   file,
+				"source": src,
+			})
+		}()
+	}
+
+	for i, rawURL := range linkCards {
+		i, rawURL := i, rawURL
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			resp, err := FetchPublic(ctx, rawURL, RichPageBytes)
+			if err != nil || !strings.Contains(strings.ToLower(resp.ContentType), "html") {
+				return
+			}
+			publishCard(rawURL, resp, i)
+		}()
+	}
+
+	wg.Wait()
+	cleanupCached := func() {
+		mu.Lock()
+		files := append([]string(nil), cached...)
+		mu.Unlock()
+		for _, f := range files {
+			_ = os.Remove(f)
+		}
+	}
+	if ctx.Err() != nil {
+		cleanupCached()
+	} else if ctx.Done() != nil {
+		go func() {
+			<-ctx.Done()
+			cleanupCached()
+		}()
+	}
 }
