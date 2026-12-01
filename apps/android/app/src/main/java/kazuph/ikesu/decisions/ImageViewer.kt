@@ -8,11 +8,16 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.view.GestureDetector
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
 
 /** Pure calculations for the full-screen image: scale range, pan limits, double-tap toggle. */
 object ZoomMath {
@@ -93,9 +98,48 @@ class ZoomView(context: Context, private val bitmap: Bitmap, private val onClose
 }
 
 /** Full-screen window above the activity; render() and service updates cannot touch it. */
-class ImageViewerDialog(context: Context, bitmap: Bitmap, private val onVolumeUpClose: () -> Unit = {}) : Dialog(context, android.R.style.Theme_Black_NoTitleBar_Fullscreen) {
+class ImageViewerDialog(
+    context: Context,
+    bitmap: Bitmap,
+    private val expiresAtMs: Long? = null,
+    private val onDownload: (() -> Unit)? = null,
+    private val onVolumeUpClose: () -> Unit = {},
+) : Dialog(context, android.R.style.Theme_Black_NoTitleBar_Fullscreen) {
     init {
-        setContentView(ZoomView(context, bitmap) { dismiss() }, ViewGroup.LayoutParams(-1, -1))
+        val density = context.resources.displayMetrics.density
+        val green = 0xFF33FF66.toInt()
+        val root = FrameLayout(context).apply { setBackgroundColor(Color.BLACK) }
+        root.addView(ZoomView(context, bitmap) { dismiss() }, FrameLayout.LayoutParams(-1, -1))
+        fun badge(text: String, filled: Boolean = false) = TextView(context).apply {
+            this.text = text; textSize = 16f
+            setTextColor(if (filled) Color.BLACK else green)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(if (filled) green else 0xCC000000.toInt())
+                setStroke((2 * density).toInt(), green)
+                cornerRadius = 8 * density
+            }
+            val padH = (14 * density).toInt(); val padV = (10 * density).toInt()
+            setPadding(padH, padV, padH, padV)
+        }
+        val m = (16 * density).toInt()
+        val topLeft = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(badge("閉じる").apply { setOnClickListener { dismiss() } })
+            if (expiresAtMs != null) addView(TextView(context).apply {
+                text = SecureMediaStore.remainingLabel(expiresAtMs)
+                textSize = 11f; setTextColor(0xFF94A3B8.toInt())
+                setBackgroundColor(0xAA000000.toInt())
+                val p = (6 * density).toInt(); setPadding(p, p / 2, p, p / 2)
+            }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = (6 * density).toInt() })
+        }
+        root.addView(topLeft, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply { setMargins(m, m * 2, m, m) })
+        if (onDownload != null) {
+            val save = badge("⬇ 保存", filled = true).apply { setOnClickListener { onDownload.invoke() } }
+            root.addView(save, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { setMargins(m, m * 2, m, m) })
+        }
+        setContentView(root, ViewGroup.LayoutParams(-1, -1))
+        window?.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         window?.setBackgroundDrawableResource(android.R.color.black)
     }
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {

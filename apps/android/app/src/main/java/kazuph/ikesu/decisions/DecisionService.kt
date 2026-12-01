@@ -23,6 +23,7 @@ import android.util.Base64
 class DecisionSource(val id: String, val name: String) {
     var decisions = JSONArray()
     var connected = false
+    var connecting = false
     /** Relay only: the bridge accepted the operate signature (PROTOCOL 3.3). */
     var operable = false
     var link: RelayLink? = null
@@ -33,11 +34,36 @@ class DecisionSource(val id: String, val name: String) {
 
 /** Decisions from every source, merged for the screens. Ids are "<source>~<id>". Use on the main thread. */
 object DecisionState : AnswerChannel {
+    interface MediaFetchListener {
+        fun onProgress(receivedBytes: Long, totalBytes: Long)
+        fun onReady(entry: SecureMediaStore.VaultEntry)
+        fun onError(message: String)
+    }
+
     @Volatile var decisions = JSONArray()
     @Volatile var connected = false
     @Volatile var result: JSONObject? = null
+    @Volatile var foregroundCount = 0
     val sources = linkedMapOf<String, DecisionSource>()
     val videos = mutableMapOf<String, File>()
+    internal var mediaFetcher: ((sourceId: String, cacheId: String, decisionPublicId: String?, key: String?, path: String?, listener: MediaFetchListener) -> String?)? = null
+    internal var mediaCanceller: ((requestId: String) -> Unit)? = null
+
+    fun enterForeground() { foregroundCount++ }
+    fun leaveForeground(onBackground: () -> Unit) {
+        foregroundCount = (foregroundCount - 1).coerceAtLeast(0)
+        if (foregroundCount == 0) onBackground()
+    }
+
+    fun fetchDecisionMedia(sourceId: String, cacheId: String, decisionPublicId: String, key: String, listener: MediaFetchListener): String? =
+        mediaFetcher?.invoke(sourceId, cacheId, decisionPublicId, key, null, listener)
+
+    fun fetchLocalMedia(sourceId: String, cacheId: String, path: String, listener: MediaFetchListener): String? =
+        mediaFetcher?.invoke(sourceId, cacheId, null, null, path, listener)
+
+    fun cancelMediaFetch(requestId: String) {
+        mediaCanceller?.invoke(requestId)
+    }
 
     fun key(source: String, id: String) = "$source~$id"
     fun split(key: String): Pair<String, String>? = key.indexOf('~').takeIf { it > 0 }?.let { key.substring(0, it) to key.substring(it + 1) }
@@ -105,6 +131,7 @@ class DecisionService : Service() {
     companion object {
         const val CHANGED = "kazuph.ikesu.CHANGED"
         const val RECONNECT = "kazuph.ikesu.RECONNECT"
+        const val BACKGROUND_LOCK = "kazuph.ikesu.BACKGROUND_LOCK"
         private const val ANSWER = "kazuph.ikesu.ANSWER"
         private const val CONNECTION = "connection"
         private const val QUESTIONS = "questions"
@@ -112,8 +139,30 @@ class DecisionService : Service() {
         private const val FOREGROUND_ID = 1
         private const val RETRY_MS = 2000L
         private const val RETRY_MAX_MS = 60_000L
+        private const val PRUNE_MEDIA_MS = 60L * 60L * 1000L
     }
+    private data class ActiveMediaFetch(
+        val sourceId: String,
+        val cacheId: String,
+        val listener: DecisionState.MediaFetchListener,
+        var name: String = "file",
+        var mime: String = "application/octet-stream",
+        var kind: String = "image",
+        var totalSize: Long = 0L,
+        var receivedBytes: Long = 0L,
+        var expectedIndex: Int = 0,
+        var partialFile: File? = null,
+        var out: FileOutputStream? = null,
+    )
     private val handler = Handler(Looper.getMainLooper())
+    private val mediaStore by lazy { SecureMediaStore(this) }
+    private val activeMedia = mutableMapOf<String, ActiveMediaFetch>()
+    private val pruneRunnable = object : Runnable {
+        override fun run() {
+            runCatching { mediaStore.pruneExpired() }
+            handler.postDelayed(this, PRUNE_MEDIA_MS)
+        }
+    }
     private val notificationIds = mutableMapOf<String, Int>()
     private var nextNotification = 2
     /** Decisions that already rang on this phone (sound and pop-up happen once per decision). */
@@ -129,7 +178,7 @@ class DecisionService : Service() {
     private val manager by lazy { getSystemService(NotificationManager::class.java) }
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) { handler.post { connect() } }
+        override fun onAvailable(network: Network) { handler.post { connectDisconnected() } }
     }
 
     override fun onCreate() {
@@ -146,6 +195,12 @@ class DecisionService : Service() {
         // The passphrase connection is gone: remove what the old version stored (address, encrypted passphrase, its key).
         getSharedPreferences("connection", MODE_PRIVATE).edit().clear().apply()
         try { java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry("ikesu-decisions-token") } catch (_: Exception) { }
+        mediaStore.pruneExpired()
+        handler.postDelayed(pruneRunnable, PRUNE_MEDIA_MS)
+        DecisionState.mediaFetcher = { sourceId, cacheId, decisionPublicId, key, path, listener ->
+            startMediaFetch(sourceId, cacheId, decisionPublicId, key, path, listener)
+        }
+        DecisionState.mediaCanceller = { requestId -> cancelMediaFetch(requestId) }
         connectivity.registerDefaultNetworkCallback(networkCallback)
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -155,7 +210,11 @@ class DecisionService : Service() {
             if (key != null && option != null) answerFromNotification(key, option)
             return START_STICKY
         }
-        connect()
+        if (intent?.action == BACKGROUND_LOCK) {
+            if (DecisionState.foregroundCount == 0) lockOfflineRetainedSources()
+            return START_STICKY
+        }
+        if (intent?.action == RECONNECT || DecisionState.sources.isEmpty()) connect() else connectDisconnected()
         return START_STICKY
     }
     private fun changed() {
@@ -194,6 +253,45 @@ class DecisionService : Service() {
         changed()
     }
 
+    /** Reconnects only disconnected machines and removes deleted ones without tearing down healthy sockets. */
+    private fun connectDisconnected() {
+        val machines = MachineStore(this).list()
+        val wantedIds = machines.map { it.id }.toSet()
+        val removed = DecisionState.sources.keys.filter { it !in wantedIds }
+        removed.forEach { id ->
+            val old = DecisionState.sources.remove(id)
+            old?.link?.close("外されました")
+            ScreenBus.listener?.invoke(id, JSONObject().put("type", "operate_expired"))
+            failActiveMediaForSource(id, "PC が外されました")
+        }
+        val thisGeneration = generation
+        for (machine in machines) {
+            val existing = DecisionState.sources[machine.id]
+            if (existing == null || (!existing.connected && !existing.connecting)) {
+                retries.remove(machine.id)
+                connectRelay(thisGeneration, MachineStore(this), machine, existing)
+            }
+        }
+        DecisionState.recompute()
+        refreshShown()
+        changed()
+    }
+
+    private fun lockOfflineRetainedSources() {
+        var lockedAny = false
+        for (source in DecisionState.sources.values) {
+            val hasUnlocked = (0 until source.decisions.length()).any { i ->
+                val item = source.decisions.optJSONObject(i)
+                item != null && !item.optBoolean("locked") && !source.operable
+            }
+            if (hasUnlocked || (!source.connected && source.decisions.length() > 0)) {
+                lock(source)
+                lockedAny = true
+            }
+        }
+        if (lockedAny) changed()
+    }
+
     /** Brings every shown decision notification in line with the current lists, without ringing. */
     private fun refreshShown() {
         for (key in posted.keys.toList()) {
@@ -205,13 +303,15 @@ class DecisionService : Service() {
     }
 
     private fun connectRelay(thisGeneration: Int, store: MachineStore, machine: Machine, previous: DecisionSource?) {
-        val source = DecisionSource(machine.id, machine.name)
-        // Until the new connection is unlocked, only the headings stay visible.
-        previous?.let { source.decisions = DecisionState.headingsOnly(it.decisions) }
+        val source = DecisionSource(machine.id, machine.name).apply { connecting = true }
+        // Until the new connection is unlocked, only the headings stay visible unless retained in foreground.
+        previous?.let {
+            source.decisions = if (DecisionState.foregroundCount > 0) it.decisions else DecisionState.headingsOnly(it.decisions)
+        }
         DecisionState.sources[source.id] = source
-        val session = try { NoiseSession(store.noisePrivateKey(), B64.decode(machine.bridge), B64.decode(machine.room)) } catch (_: Exception) { return }
+        val session = try { NoiseSession(store.noisePrivateKey(), B64.decode(machine.bridge), B64.decode(machine.room)) } catch (_: Exception) { source.connecting = false; return }
         val link = RelayLink(RelayLink.appUrl(machine), machine.tag, session, object : RelayLink.Listener {
-            override fun onReady(link: RelayLink) { handler.post { if (thisGeneration == generation) { source.connected = true; retries.remove(source.id); changed() } } }
+            override fun onReady(link: RelayLink) { handler.post { if (thisGeneration == generation) { source.connected = true; source.connecting = false; retries.remove(source.id); changed() } } }
             override fun onMessage(link: RelayLink, message: JSONObject) { handler.post { if (thisGeneration == generation) handle(source, message) } }
             override fun onClosed(link: RelayLink, reason: String) {
                 android.util.Log.w("IkesuDecisions", "${machine.name}: $reason")
@@ -226,10 +326,21 @@ class DecisionService : Service() {
     private fun lost(previous: Int, source: DecisionSource, quick: Boolean = false) {
         handler.post {
             if (previous != generation || DecisionState.sources[source.id] !== source) return@post
+            val wasOperable = source.operable
             source.connected = false
+            source.connecting = false
+            source.operable = false
+            failActiveMediaForSource(source.id, "接続が切れました")
             // Find the half-received videos before the list is cut down to headings (which drops the video keys).
             dropPartialVideos(source)
-            lock(source)
+            if (ReadRetentionPolicy.onTransportLost(DecisionState.foregroundCount > 0, wasOperable) == DisconnectAction.SOFT_RETAIN) {
+                source.decisions = ReadRetentionPolicy.markOfflineReadOnly(source.decisions)
+                refreshChoices(source)
+                DecisionState.recompute()
+                ScreenBus.listener?.invoke(source.id, JSONObject().put("type", "connection_lost"))
+            } else {
+                lock(source)
+            }
             changed()
             val attempt = if (quick) 0 else retries.getOrDefault(source.id, 0)
             retries[source.id] = attempt + 1
@@ -287,6 +398,10 @@ class DecisionService : Service() {
             }
             "video_chunk" -> receiveVideo(source, message)
             "video_end" -> finishVideo(message)
+            "media_meta" -> receiveMediaMeta(source, message)
+            "media_chunk" -> receiveMediaChunk(message)
+            "media_end" -> finishMediaFetch(message)
+            "media_error" -> failMediaFetch(message)
         }
     }
 
@@ -317,7 +432,12 @@ class DecisionService : Service() {
         // A decision that is gone may ring again only if it comes back as a new one.
         alerted.removeAll { it.startsWith(sourcePrefix) && it !in currentKeys }
         val before = source.decisions
-        source.decisions = items
+        val nextItems = if (notice && DecisionState.foregroundCount > 0) {
+            ReadRetentionPolicy.mergeNoticePreservingReadOnly(before, items)
+        } else {
+            items
+        }
+        source.decisions = nextItems
         DecisionState.recompute()
         val all = DecisionState.decisions
         val activeVideos = (0 until all.length()).flatMap { index ->
@@ -326,8 +446,8 @@ class DecisionService : Service() {
         }.toSet()
         (DecisionState.videos.keys - activeVideos).forEach { key -> DecisionState.videos.remove(key)?.delete() }
         (receiving.keys - activeVideos).forEach { key -> receiving.remove(key)?.first?.close(); File(cacheDir, "video-$key.partial").delete() }
-        for (index in 0 until items.length()) {
-            val item = items.optJSONObject(index) ?: continue
+        for (index in 0 until nextItems.length()) {
+            val item = nextItems.optJSONObject(index) ?: continue
             val key = item.optString("id")
             val action = notifyAction(item.optBoolean("notify"), old[key] == true, key in alerted)
             if (action == NotifyAction.CANCEL) { notificationIds[key]?.let(manager::cancel); posted.remove(key); continue }
@@ -341,11 +461,11 @@ class DecisionService : Service() {
             postDecision(key, item, source.operable, quiet = action == NotifyAction.SILENT)
         }
         // 通知を出している判断待ちを、出どころの PC に知らせる。つなぎ直した一覧でも同じ分をもう一度送る。
-        DecisionState.shown(notifiedIds((0 until items.length()).mapNotNull { items.optJSONObject(it) }
+        DecisionState.shown(notifiedIds((0 until nextItems.length()).mapNotNull { nextItems.optJSONObject(it) }
             .map { it.optString("id") to it.optBoolean("notify") }, manager.areNotificationsEnabled()))
         // Only the notify flags moved (the PC's focus or space changed): the screens stay as they are,
         // so a field being typed in keeps its focus and the open decision stays open.
-        if (connectedBefore && sameForDisplay(jsonItems(before), jsonItems(items))) {
+        if (connectedBefore && sameForDisplay(jsonItems(before), jsonItems(nextItems))) {
             manager.notify(FOREGROUND_ID, connectionNotification())
             return
         }
@@ -449,10 +569,138 @@ class DecisionService : Service() {
         DecisionState.videos[key] = file
         changed()
     }
+    private fun startMediaFetch(
+        sourceId: String,
+        cacheId: String,
+        decisionPublicId: String?,
+        key: String?,
+        path: String?,
+        listener: DecisionState.MediaFetchListener,
+    ): String? {
+        val source = DecisionState.sources[sourceId] ?: return null
+        if (!source.connected || !source.operable) return null
+        val requestId = java.util.UUID.randomUUID().toString().replace("-", "")
+        val payload = JSONObject().put("type", "media_fetch").put("request_id", requestId)
+        if (decisionPublicId != null && key != null) {
+            payload.put("decision_id", decisionPublicId).put("key", key)
+        } else if (path != null) {
+            payload.put("path", path)
+        } else {
+            return null
+        }
+        val state = ActiveMediaFetch(sourceId, cacheId, listener)
+        activeMedia[requestId] = state
+        if (!source.send(payload)) {
+            activeMedia.remove(requestId)
+            return null
+        }
+        return requestId
+    }
+
+    private fun cancelMediaFetch(requestId: String) {
+        val state = activeMedia.remove(requestId) ?: return
+        runCatching { state.out?.close() }
+        state.partialFile?.delete()
+        DecisionState.sources[state.sourceId]?.send(JSONObject().put("type", "media_cancel").put("request_id", requestId))
+    }
+
+    private fun failActiveMediaForSource(sourceId: String, message: String) {
+        val ids = activeMedia.filterValues { it.sourceId == sourceId }.keys.toList()
+        ids.forEach { reqId ->
+            activeMedia.remove(reqId)?.let { state ->
+                runCatching { state.out?.close() }
+                state.partialFile?.delete()
+                state.listener.onError(message)
+            }
+        }
+    }
+
+    private fun receiveMediaMeta(source: DecisionSource, message: JSONObject) {
+        val requestId = message.optString("request_id")
+        val state = activeMedia[requestId] ?: return
+        if (state.sourceId != source.id) return
+        val file = mediaStore.beginPartial(requestId)
+        runCatching { state.out?.close() }
+        state.name = message.optString("name", state.name)
+        state.mime = message.optString("mime", state.mime)
+        state.kind = message.optString("kind", state.kind)
+        state.totalSize = message.optLong("size", 0L)
+        state.expectedIndex = 0
+        state.receivedBytes = 0L
+        state.partialFile = file
+        state.out = runCatching { FileOutputStream(file) }.getOrElse { err ->
+            activeMedia.remove(requestId)
+            file.delete()
+            state.listener.onError(err.message ?: "一時ファイルを開けませんでした")
+            return
+        }
+        state.listener.onProgress(0L, state.totalSize)
+    }
+
+    private fun receiveMediaChunk(message: JSONObject) {
+        val requestId = message.optString("request_id")
+        val state = activeMedia[requestId] ?: return
+        val out = state.out ?: return
+        runCatching {
+            val index = message.getInt("index")
+            if (index != state.expectedIndex) error("受信順序が一致しません")
+            val bytes = Base64.decode(message.getString("data"), Base64.NO_WRAP)
+            out.write(bytes)
+            state.expectedIndex = index + 1
+            state.receivedBytes += bytes.size
+            state.listener.onProgress(state.receivedBytes, state.totalSize)
+        }.onFailure { err ->
+            activeMedia.remove(requestId)
+            runCatching { out.close() }
+            state.partialFile?.delete()
+            state.listener.onError(err.message ?: "受信中に失敗しました")
+        }
+    }
+
+    private fun finishMediaFetch(message: JSONObject) {
+        val requestId = message.optString("request_id")
+        val state = activeMedia.remove(requestId) ?: return
+        val out = state.out
+        val partial = state.partialFile
+        if (out == null || partial == null) {
+            state.listener.onError("受信データがありません")
+            return
+        }
+        runCatching {
+            out.close()
+            mediaStore.commit(
+                id = state.cacheId,
+                partialFile = partial,
+                name = state.name,
+                mime = state.mime,
+                kind = state.kind,
+                expectedSha256 = message.optString("sha256").takeIf { it.isNotEmpty() },
+            )
+        }.onSuccess { entry ->
+            state.listener.onReady(entry)
+        }.onFailure { err ->
+            runCatching { out.close() }
+            partial.delete()
+            state.listener.onError(err.message ?: "保存に失敗しました")
+        }
+    }
+
+    private fun failMediaFetch(message: JSONObject) {
+        val requestId = message.optString("request_id")
+        val state = activeMedia.remove(requestId) ?: return
+        runCatching { state.out?.close() }
+        state.partialFile?.delete()
+        state.listener.onError(message.optString("message", "取得できませんでした"))
+    }
+
     override fun onDestroy() {
         generation++
         connectivity.unregisterNetworkCallback(networkCallback)
         handler.removeCallbacksAndMessages(null)
+        DecisionState.mediaFetcher = null
+        DecisionState.mediaCanceller = null
+        activeMedia.values.forEach { runCatching { it.out?.close() }; it.partialFile?.delete() }
+        activeMedia.clear()
         receiving.forEach { (key, value) -> value.first.close(); File(cacheDir, "video-$key.partial").delete() }
         receiving.clear()
         DecisionState.sources.values.forEach { it.link?.close("終了") }

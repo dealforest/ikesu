@@ -143,7 +143,14 @@ class MainActivity : Activity() {
         render()
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); receiveIntent(intent); render() }
-    override fun onDestroy() { viewer?.dismiss(); videoViewer?.dismiss(); runCatching { unregisterReceiver(receiver) }; super.onDestroy() }
+    override fun onStart() { super.onStart(); DecisionState.enterForeground() }
+    override fun onStop() {
+        DecisionState.leaveForeground {
+            startService(Intent(this, DecisionService::class.java).setAction(DecisionService.BACKGROUND_LOCK))
+        }
+        super.onStop()
+    }
+    override fun onDestroy() { mediaOpener.dismissAll(); viewer?.dismiss(); videoViewer?.dismiss(); runCatching { unregisterReceiver(receiver) }; super.onDestroy() }
     @Deprecated("Back closes the panel once it is at the list.")
     override fun onBackPressed() {
         if (BackNav.target(settingsVisible, showList) != BackTarget.NOTHING) goBack() else super.onBackPressed()
@@ -338,6 +345,25 @@ class MainActivity : Activity() {
             block(button("顔・指紋で開く", true) { unlock() })
             return
         }
+        val sourceId = DecisionState.split(id)?.first ?: item.optString("source")
+        val decisionPublicId = DecisionState.split(id)?.second ?: ""
+        val reachableNow = DecisionState.reachable(id)
+        if (!reachableNow) {
+            val src = DecisionState.sources[sourceId]
+            val banner = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundColor(0xFF3B2404.toInt())
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                val msg = if (src?.connected == true) "再接続しました（閲覧のみ）" else "回線が切れています · 再接続中（閲覧のみ）"
+                addView(text(msg, 16f).apply { setTextColor(warn) })
+                if (src?.connected == true) {
+                    addView(button("顔・指紋で操作再開", true) { unlock() }.apply {
+                        (layoutParams as? LinearLayout.LayoutParams)?.topMargin = dp(6)
+                    })
+                }
+            }
+            block(banner)
+        }
         if (item.optString("question_label").isNotBlank()) block(text(item.optString("question_label"), 18f))
         val (heading, rest) = detailHeadingAndBody(item.optString("title"), item.optString("body"), item.optString("kind"))
         block(text(heading, 28f))
@@ -366,6 +392,7 @@ class MainActivity : Activity() {
         }
         val videos = item.optJSONArray("videos") ?: JSONArray()
         for (i in 0 until videos.length()) videos.optJSONObject(i)?.let { video -> block(videoTile(video.optString("key"))) }
+        addOnDemandMediaChips(sourceId, decisionPublicId, item, rest)
         val mediaErrors = item.optJSONArray("media_errors") ?: JSONArray()
         for (i in 0 until mediaErrors.length()) mediaErrors.optString(i).takeIf { it.isNotEmpty() }?.let { block(text(it, 18f).apply { setTextColor(warn) }) }
         val options = item.optJSONArray("options") ?: JSONArray()
@@ -414,8 +441,59 @@ class MainActivity : Activity() {
         footer.setPadding(0, dp(8), 0, dp(8))
         val laterFocused = slots.getOrNull(cursor) == Slot.LATER
         val answerFocused = slots.getOrNull(cursor) == Slot.ANSWER
-        pair(button("あとで", false, laterFocused) { if (DecisionState.send(JSONObject().put("type", "later").put("id", id))) { showList = true; render() } },
-             button(if (draft.uncertain) "保存状態を確認" else if (draft.sequence == null) answerLabel(item.optBoolean("multi_select"), draft.selected.size) else "送信中", true, answerFocused) { send(item, draft) }.apply { isEnabled = draft.sequence == null || draft.uncertain }, footer)
+        pair(button("あとで", false, laterFocused) { if (DecisionState.send(JSONObject().put("type", "later").put("id", id))) { showList = true; render() } }.apply { isEnabled = reachableNow },
+             button(if (draft.uncertain) "保存状態を確認" else if (draft.sequence == null) answerLabel(item.optBoolean("multi_select"), draft.selected.size) else "送信中", true, answerFocused) { send(item, draft) }.apply { isEnabled = reachableNow && (draft.sequence == null || draft.uncertain) }, footer)
+    }
+    private val mediaOpener by lazy { MediaOpener(this) { nav.ignoreNextUpRelease(); if (!isFinishing && !isDestroyed) render() } }
+    private fun mediaIcon(kind: String): String = when (kind) {
+        "html" -> "📄"
+        "video" -> "🎬"
+        else -> "🖼"
+    }
+    private fun formatSize(bytes: Long): String = when {
+        bytes <= 0L -> ""
+        bytes >= 1024L * 1024L -> " (%.1f MB)".format(bytes / (1024.0 * 1024.0))
+        bytes >= 1024L -> " (${(bytes + 512L) / 1024L} KB)"
+        else -> " ($bytes B)"
+    }
+    private fun addOnDemandMediaChips(sourceId: String, decisionPublicId: String, item: JSONObject, rest: String) {
+        val store = SecureMediaStore(this)
+        val shownNames = mutableSetOf<String>()
+        val mediaItems = item.optJSONArray("media_items") ?: JSONArray()
+        for (i in 0 until mediaItems.length()) {
+            val media = mediaItems.optJSONObject(i) ?: continue
+            val mediaKey = media.optString("key")
+            val kind = media.optString("kind", "image")
+            val name = media.optString("name", mediaKey)
+            val size = media.optLong("size", -1L)
+            if (mediaKey.isEmpty()) continue
+            shownNames += name
+            val cacheId = SecureMediaStore.cacheId(sourceId, "decision:$decisionPublicId:$mediaKey")
+            val cached = store.getValid(cacheId)
+            val label = if (cached != null) {
+                "✓ ${mediaIcon(kind)} $name（専用領域・${SecureMediaStore.remainingLabel(cached.expiresAtMs)}）"
+            } else {
+                "${mediaIcon(kind)} $name${formatSize(size)} · タップで安全に表示"
+            }
+            block(button(label) {
+                mediaOpener.openDecisionMedia(sourceId, decisionPublicId, mediaKey, name)
+            })
+        }
+        val linkSources = listOf(item.optString("body"), rest).filter { it.isNotEmpty() }.joinToString("\n")
+        for (detected in MediaLinkFinder.findAll(linkSources)) {
+            if (detected.displayName in shownNames) continue
+            shownNames += detected.displayName
+            val cacheId = SecureMediaStore.cacheId(sourceId, "path:${detected.normalizedPath}")
+            val cached = store.getValid(cacheId)
+            val label = if (cached != null) {
+                "✓ ${mediaIcon(detected.kind)} ${detected.displayName}（専用領域・${SecureMediaStore.remainingLabel(cached.expiresAtMs)}）"
+            } else {
+                "${mediaIcon(detected.kind)} ${detected.displayName} · タップで安全に表示"
+            }
+            block(button(label) {
+                mediaOpener.openLocalPath(sourceId, detected.normalizedPath, detected.displayName)
+            })
+        }
     }
     private fun optionRow(index: Int, label: String, description: String, focused: Boolean, checked: Boolean, multiSelect: Boolean = false, supplement: String = "", action: () -> Unit): View {
         val color = if (focused) Color.BLACK else green

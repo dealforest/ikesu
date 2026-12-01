@@ -102,7 +102,27 @@ test('B2 CLOSE 16・17・18バイトのうち17バイトだけを処理する', 
   } finally { client.stop(); server.close(); }
 });
 
+test('a relay that drops one pong stays connected, and two missed pongs trigger reconnect', async () => {
+  const { server, connections, relay } = await relayServer({ autoPong: false });
+  const logs = [];
+  const client = new RelayClient({ relay, onOpen() {}, onData() {}, onClose() {}, log: m => logs.push(m), pingMs: 50, maxMissedPongs: 2, minDelay: 20 });
+  client.start();
+  try {
+    await until(() => connections.length === 1);
+    // Simulate a pong / data reset after first ping window so one missed beat does not disconnect.
+    connections[0].on('ping', () => {});
+    await new Promise(r => setTimeout(r, 65));
+    assert.equal(connections.length, 1);
+    connections[0].send(Buffer.alloc(17));
+    await new Promise(r => setTimeout(r, 35));
+    assert.equal(connections.length, 1);
+    await until(() => connections.length >= 2);
+    assert.ok(logs.some(m => m.includes('pong')), logs.join('\n'));
+  } finally { client.stop(); server.close(); }
+});
+
 test('B15 DATA は OPEN の接続にだけ送信し、送信できたかを返す', async t => {
+
   const { server, connections, relay } = await relayServer({ autoPong: true });
   const client = new RelayClient({ relay });
   t.after(() => { client.stop(); server.close(); });

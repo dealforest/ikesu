@@ -939,3 +939,73 @@ test('B9 登録は4094台から4095台まで成功し、満杯で失敗しても
   await assert.rejects(addDevice(configDir, deviceAt(4095)), { message: '登録できる端末は 4095 台までです' });
   assert.deepEqual(await fs.readFile(file), before);
 });
+
+test('オンデマンド media_fetch はチャンクと SHA-256 を返し、operate 前・権限なし・cancel を正しく扱う', async t => {
+  const payload = Buffer.from('<!doctype html><html><body>' + 'あ'.repeat(25000) + '</body></html>', 'utf8');
+  const tmpMediaDir = await tmpDir();
+  t.after(() => fs.rm(tmpMediaDir, { recursive: true, force: true }));
+  const htmlFile = path.join(tmpMediaDir, 'report.html');
+  await fs.writeFile(htmlFile, payload);
+  let aborted = false;
+  const env = await setup(t, {
+    fetchDecisionMedia: async (id, key) => {
+      assert.equal(id, 'd1');
+      assert.equal(key, 'm0');
+      return { name: 'report.html', mime: 'text/html', kind: 'html', size: payload.length, buffer: payload };
+    },
+    fetchLocalMedia: async (rawPath, signal) => {
+      if (rawPath.endsWith('slow.mp4')) {
+        await new Promise((_resolve, reject) => signal.addEventListener('abort', () => { aborted = true; reject(Error('aborted')); }, { once: true }));
+      }
+      assert.equal(rawPath, htmlFile);
+      return { name: 'report.html', mime: 'text/html', kind: 'html', size: payload.length, buffer: payload };
+    },
+  });
+
+  // notify のみの端末は media_fetch 不可
+  const { app: notifyApp, paired: notifyPaired } = await pairDevice(env, { permissions: ['notify'] });
+  const cNotify = await connectApp(env, notifyPaired, notifyApp);
+  assert.ok(await cNotify.handshake());
+  await cNotify.recv(m => m.type === 'notice');
+  cNotify.sendJson({ type: 'media_fetch', request_id: 'r0', decision_id: 'd1', key: 'm0' });
+  const errOperate = await cNotify.recv(m => m.type === 'media_error');
+  assert.equal(errOperate.message, 'operate required');
+
+  // answer / screen 権限ありで operate 済みなら取得でき、SHA-256 が一致する
+  const { app, paired } = await pairDevice(env, { permissions: ['notify', 'answer', 'screen'] });
+  const c = await connectApp(env, paired, app);
+  assert.ok(await c.handshake());
+  await c.recv(m => m.type === 'notice');
+  c.sendJson(c.operateMessage());
+  await c.recv(m => m.type === 'operate_ok');
+  await c.recv(m => m.type === 'snapshot');
+
+  c.sendJson({ type: 'media_fetch', request_id: 'r1', decision_id: 'd1', key: 'm0' });
+  const meta = await c.recv(m => m.type === 'media_meta' && m.request_id === 'r1');
+  assert.equal(meta.kind, 'html');
+  assert.equal(meta.size, payload.length);
+  const chunks = [];
+  while (true) {
+    const msg = await c.recv(m => (m.type === 'media_chunk' || m.type === 'media_end') && m.request_id === 'r1');
+    if (msg.type === 'media_chunk') chunks.push(Buffer.from(msg.data, 'base64'));
+    else {
+      const assembled = Buffer.concat(chunks);
+      assert.deepEqual(assembled, payload);
+      assert.equal(msg.sha256.length, 64);
+      break;
+    }
+  }
+
+  // path 指定（ログ内リンク）でも取得可能
+  c.sendJson({ type: 'media_fetch', request_id: 'r2', path: htmlFile });
+  const meta2 = await c.recv(m => m.type === 'media_meta' && m.request_id === 'r2');
+  assert.equal(meta2.name, 'report.html');
+  await c.recv(m => m.type === 'media_end' && m.request_id === 'r2');
+
+  // media_cancel で進行中の fetch が中断される
+  c.sendJson({ type: 'media_fetch', request_id: 'r3', path: '/tmp/slow.mp4' });
+  await sleep(30);
+  c.sendJson({ type: 'media_cancel', request_id: 'r3' });
+  await until(() => aborted);
+});
+

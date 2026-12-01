@@ -1,15 +1,18 @@
 // 中継から届く接続を受け持つ。握手・ペアリング・通知・操作（PROTOCOL.md 3〜3.5・5）。
 import path from 'node:path';
-import { createReadStream } from 'node:fs';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { Assembler, encodeMessage, NoiseResponder } from './noise-channel.mjs';
 import { addDevice, b64u, loadDevices, revokeDevice } from './devices.mjs';
 import { constantEqual, Pairing, verifyOperate } from './pairing.mjs';
 import { appTag } from './relay-client.mjs';
 import { validateAnswer, validateShown } from './messages.mjs';
+import { openLocalMedia } from './media-fetch.mjs';
 import { MAX_FILE_BYTES, Screen, saveIncomingFile, serverAlive, shellQuote, validSize } from './screen.mjs';
 
 const MAX_SCREEN_INPUT = 64 * 1024;
+const MAX_ACTIVE_MEDIA_FETCHES = 2;
+const MEDIA_CHUNK_BYTES = 32 * 1024;
+const REQUEST_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 const ONLY = (object, keys) => object && typeof object === 'object' && !Array.isArray(object) && Object.keys(object).every(key => keys.includes(key));
 const HANDSHAKE_WINDOW_MS = 60_000;
@@ -19,14 +22,19 @@ const MAX_SESSIONS = 16;
 
 class Session {
   constructor(hub, key, role, id) {
-    Object.assign(this, { hub, key, role, id, closed: false, ready: false, operating: false, beatN: 0, device: null, sentVideos: new Set(), assembler: new Assembler(), chunkBeats: new Map() });
+    Object.assign(this, { hub, key, role, id, closed: false, ready: false, operating: false, beatN: 0, device: null, activeMediaFetches: new Map(), assembler: new Assembler(), chunkBeats: new Map() });
     this.noise = new NoiseResponder({ staticKey: hub.noiseKey, room: hub.roomBytes, now: hub.now });
     this.handshakeTimer = setTimeout(() => this.close(), hub.handshakeMs); this.handshakeTimer.unref?.();
+  }
+  abortMediaFetches() {
+    for (const controller of this.activeMediaFetches.values()) controller.abort();
+    this.activeMediaFetches.clear();
   }
   close(failedHandshake = false, notifyRelay = true) {
     if (this.closed) return;
     this.closed = true;
     if (failedHandshake) this.hub.noteHandshakeFailure(this.id);
+    this.abortMediaFetches();
     clearTimeout(this.handshakeTimer); this.stopOperating(false); this.closeScreen(false);
     if (this.slot) this.hub.pairing?.release(this.slot);
     if (this.candidate) this.hub.pairing?.dropCandidate(this.candidate);
@@ -114,24 +122,6 @@ class Session {
     const decisions = await this.hub.snapshot();
     if (!this.operating) return;
     this.send({ type: 'snapshot', decisions });
-    void this.sendVideos(decisions);
-  }
-  async sendVideos(decisions) {
-    for (const decision of decisions) for (const video of decision.videos || []) {
-      if (!video || this.sentVideos.has(video.key)) continue;
-      const file = this.hub.videoPath(decision.id, video.key);
-      if (!file) continue;
-      this.sentVideos.add(video.key);
-      try {
-        let index = 0;
-        for await (const bytes of createReadStream(file, { highWaterMark: 32 * 1024 })) {
-          if (!this.operating) return;
-          this.send({ type: 'video_chunk', id: decision.id, key: video.key, index: index++, data: bytes.toString('base64') });
-          await this.hub.transport.drain?.();
-        }
-        if (this.operating) this.send({ type: 'video_end', id: decision.id, key: video.key });
-      } catch { this.sentVideos.delete(video.key); }
-    }
   }
   startOperating() {
     this.stopOperating(false);
@@ -148,8 +138,9 @@ class Session {
   }
   stopOperating(notify) {
     clearTimeout(this.idleTimer); clearInterval(this.beatTimer);
+    this.abortMediaFetches();
     const was = this.operating;
-    this.operating = false; this.sentVideos.clear();
+    this.operating = false;
     this.closeScreen(true);
     // 終わった接続は閉じる。同じ握手ハッシュへの古い署名を送り直して開き直すことをさせない。
     // アプリはつなぎ直し、新しい握手ハッシュに顔・指紋で署名し直す。
@@ -257,6 +248,8 @@ class Session {
       await this.hub.shown(validateShown(message).ids); return;
     }
     if (type === 'operate_end') { this.stopOperating(true); return; }
+    if (type === 'media_fetch') { void this.handleMediaFetch(message); return; }
+    if (type === 'media_cancel') { this.handleMediaCancel(message); return; }
     if (typeof type === 'string' && type.startsWith('screen_')) { await this.onScreen(message); return; }
     if (type !== 'answer' && type !== 'later') { this.close(); return; }
     if (!this.operating) { this.send({ type: 'error', sequence: message?.sequence, message: 'operate required' }); return; }
@@ -272,13 +265,95 @@ class Session {
       else this.close();
     } catch (error) { this.send({ type: 'error', sequence: body?.sequence, message: error.message }); }
   }
+  handleMediaCancel(message) {
+    if (!ONLY(message, ['type', 'request_id']) || typeof message.request_id !== 'string' || !REQUEST_ID_RE.test(message.request_id)) {
+      this.close(); return;
+    }
+    this.activeMediaFetches.get(message.request_id)?.abort();
+  }
+  async handleMediaFetch(message) {
+    if (!ONLY(message, ['type', 'request_id', 'decision_id', 'key', 'path']) || typeof message.request_id !== 'string' || !REQUEST_ID_RE.test(message.request_id)) {
+      this.close(); return;
+    }
+    const reqId = message.request_id;
+    const fail = text => this.send({ type: 'media_error', request_id: reqId, message: text });
+    if (!this.operating) { fail('operate required'); return; }
+    if (this.activeMediaFetches.has(reqId) || this.activeMediaFetches.size >= MAX_ACTIVE_MEDIA_FETCHES) {
+      fail('同時取得の上限に達しました'); return;
+    }
+    const byDecision = typeof message.decision_id === 'string' && typeof message.key === 'string' && message.path === undefined;
+    const byPath = typeof message.path === 'string' && message.decision_id === undefined && message.key === undefined;
+    if (!byDecision && !byPath) { fail('取得対象が不正です'); return; }
+    if (byDecision && !this.can('answer')) { fail('permission denied'); return; }
+    if (byPath && !this.can('screen') && !this.can('answer')) { fail('permission denied'); return; }
+
+    const controller = new AbortController();
+    this.activeMediaFetches.set(reqId, controller);
+    let resource = null;
+    try {
+      this.touch();
+      resource = byDecision
+        ? await this.hub.fetchDecisionMedia(message.decision_id, message.key, controller.signal)
+        : await this.hub.fetchLocalMedia(message.path, controller.signal);
+      if (controller.signal.aborted || !this.operating || this.closed) return;
+      const totalSize = resource.size ?? resource.buffer?.length ?? 0;
+      if (!this.send({ type: 'media_meta', request_id: reqId, name: resource.name, mime: resource.mime, kind: resource.kind, size: totalSize })) return;
+
+      const hash = createHash('sha256');
+      const ok = resource.buffer
+        ? await this.streamMediaPieces(reqId, [Buffer.isBuffer(resource.buffer) ? resource.buffer : Buffer.from(resource.buffer)], hash, controller)
+        : typeof resource.stream === 'function'
+          ? await this.streamMediaReadable(reqId, resource.stream(), hash, controller)
+          : (() => { throw Error('メディアを読み込めませんでした'); })();
+      if (ok && !controller.signal.aborted && this.operating && !this.closed) {
+        this.send({ type: 'media_end', request_id: reqId, sha256: hash.digest('hex') });
+      }
+    } catch (error) {
+      if (!controller.signal.aborted && this.operating && !this.closed) {
+        fail(error?.message || '取得できませんでした');
+      }
+    } finally {
+      this.activeMediaFetches.delete(reqId);
+      if (typeof resource?.cleanup === 'function') {
+        try { await resource.cleanup(); } catch { /* ignore cleanup failures */ }
+      }
+    }
+  }
+  async streamMediaReadable(reqId, readable, hash, controller) {
+    const onAbort = () => readable.destroy();
+    controller.signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      return await this.streamMediaPieces(reqId, readable, hash, controller);
+    } finally {
+      controller.signal.removeEventListener('abort', onAbort);
+    }
+  }
+  async streamMediaPieces(reqId, iterable, hash, controller) {
+    let index = 0;
+    for await (const rawChunk of iterable) {
+      if (controller.signal.aborted || !this.operating || this.closed) return false;
+      const buf = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
+      for (let offset = 0; offset < buf.length; offset += MEDIA_CHUNK_BYTES) {
+        if (controller.signal.aborted || !this.operating || this.closed) return false;
+        const slice = buf.subarray(offset, offset + MEDIA_CHUNK_BYTES);
+        hash.update(slice);
+        this.touch();
+        if (!this.send({ type: 'media_chunk', request_id: reqId, index: index++, data: slice.toString('base64') })) return false;
+        await this.hub.transport.drain?.();
+      }
+    }
+    return true;
+  }
 }
 
 export class MobileHub {
-  constructor({ configDir, noiseKey, relay, transport, snapshot, answer, later, shown = async () => {}, videoPath = () => null, createdOf,
+  constructor({ configDir, noiseKey, relay, transport, snapshot, answer, later, shown = async () => {}, videoPath = () => null,
+    fetchDecisionMedia, fetchLocalMedia, createdOf,
     now = Date.now, log = () => {}, beatMs = 5000, idleMs = 600_000, handshakeMs = 10_000,
     ikesuBin = 'ikesu', serverAlive: alive, openScreen, saveFile, loadDevices: readDevices = loadDevices }) {
     Object.assign(this, { configDir, noiseKey, relay, room: relay.room, transport, snapshot, answer, later, shown, videoPath, createdOf, now, log, beatMs, idleMs, handshakeMs, readDevices });
+    this.fetchDecisionMedia = fetchDecisionMedia ?? (async () => { throw Error('メディア取得に対応していません'); });
+    this.fetchLocalMedia = fetchLocalMedia ?? ((filePath, _signal) => openLocalMedia(filePath));
     this.nextScreenId = 1;
     this.serverAlive = alive ?? (() => serverAlive(ikesuBin));
     this.openScreen = openScreen ?? (options => new Screen({ ...options, ikesuBin }));
