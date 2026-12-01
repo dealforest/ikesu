@@ -294,6 +294,7 @@ func upgradeLocal(home, entry string, opts upgradeOptions, out, warnings io.Writ
 	}
 	*after = actual
 	observeDecisionWatches(watches, version, out, warnings)
+	restartUpgradedBridges(home, target, version, out, warnings)
 	return changed, nil
 }
 

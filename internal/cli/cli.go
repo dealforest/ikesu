@@ -95,6 +95,8 @@ func Run(args []string, o Options) int {
 		return r.guardCLI(args[1:])
 	case "decision":
 		return r.decisionCLI(args[1:])
+	case "bridge":
+		return r.bridgeCLI(args[1:])
 	case "config":
 		return r.configCLI(args[1:])
 	case "wait":
