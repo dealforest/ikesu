@@ -190,6 +190,11 @@ func (s *Server) dispatchContext(ctx context.Context, req *api.Request) (respons
 		s.app.DoContext(ctx, func() { response = s.agentViewRequest(req) })
 		return response
 	}
+	if strings.HasPrefix(req.Method, "browser.") {
+		var response api.Response
+		s.app.DoContext(ctx, func() { response = s.browserRequestOnLoop(req) })
+		return response
+	}
 	if req.Method == api.MethodDecisionList || req.Method == api.MethodDecisionGet {
 		return s.decisionReadOffLoop(req)
 	}

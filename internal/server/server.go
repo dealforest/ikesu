@@ -113,6 +113,7 @@ type Server struct {
 	pendingClipboard    []clipboardTransfer
 	handedOff           bool
 	decisions           decisionHub
+	browser             browserHub
 	screenPrompts       screenPromptHub
 	plugins             *plugin.Engine
 	pluginEvents        []plugin.Installed

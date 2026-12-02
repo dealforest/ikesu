@@ -47,4 +47,20 @@ class KeyBytesTest {
         assertEquals(KeyBytes.CTRL or KeyBytes.SHIFT, mods)
         assertEquals("\u001b[9;6u", s(KeyBytes.code(android.view.KeyEvent.KEYCODE_TAB, mods, false)!!))
     }
+
+    @Test fun navigationAndFunctionKeysEncodeWithoutTermux() {
+        assertEquals("\u001b[A", s(KeyBytes.code(android.view.KeyEvent.KEYCODE_DPAD_UP, 0, false)!!))
+        assertEquals("\u001bOA", s(KeyBytes.code(android.view.KeyEvent.KEYCODE_DPAD_UP, 0, true)!!))
+        assertEquals("\u001b[1;2B", s(KeyBytes.code(android.view.KeyEvent.KEYCODE_DPAD_DOWN, KeyBytes.SHIFT, false)!!))
+        assertEquals("\u001b[1;5C", s(KeyBytes.code(android.view.KeyEvent.KEYCODE_DPAD_RIGHT, KeyBytes.CTRL, true)!!))
+        assertEquals("\u001b[H", s(KeyBytes.code(android.view.KeyEvent.KEYCODE_MOVE_HOME, 0, false)!!))
+        assertEquals("\u001bOF", s(KeyBytes.code(android.view.KeyEvent.KEYCODE_MOVE_END, 0, true)!!))
+        assertEquals("\u001b[5~", s(KeyBytes.code(android.view.KeyEvent.KEYCODE_PAGE_UP, 0, false)!!))
+        assertEquals("\u001b[6~", s(KeyBytes.code(android.view.KeyEvent.KEYCODE_PAGE_DOWN, 0, false)!!))
+        assertEquals("\u001b[3~", s(KeyBytes.code(android.view.KeyEvent.KEYCODE_FORWARD_DEL, 0, false)!!))
+        assertEquals("\u001b[24~", s(KeyBytes.code(android.view.KeyEvent.KEYCODE_F12, 0, false)!!))
+        assertEquals("\u001b", s(KeyBytes.code(android.view.KeyEvent.KEYCODE_ESCAPE, 0, false)!!))
+        assertEquals("\r", s(KeyBytes.code(android.view.KeyEvent.KEYCODE_ENTER, 0, false)!!))
+        assertArrayEquals(byteArrayOf(0x7f), KeyBytes.code(android.view.KeyEvent.KEYCODE_DEL, 0, false))
+    }
 }

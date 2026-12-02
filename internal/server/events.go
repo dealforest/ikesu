@@ -31,6 +31,7 @@ const (
 var subscriptionKinds = func() map[string]bool {
 	names := []string{
 		"decision.created", "decision.resolved", "client.view_changed",
+		"browser.updated",
 		"workspace.created", "workspace.updated", "workspace.metadata_updated",
 		"workspace.renamed", "workspace.moved", "workspace.closed",
 		"workspace.focused",
@@ -186,6 +187,7 @@ func (s *Server) afterExec(cmd model.Command, prev *model.StateSnap) {
 			continue
 		}
 		delete(s.workspaceMetadata, int(pw.ID))
+		s.browser.deleteWorkspaceURL(fmtWorkspaceID(int(pw.ID)))
 		for _, pt := range pw.Tabs {
 			s.emitEvent("tab_closed", ev("tab_closed",
 				"tab_id", fmtTabID(int(pw.ID), pt.ID),

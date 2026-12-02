@@ -146,11 +146,20 @@ func TestPairingOperateScreenBeatAndMediaFetch(t *testing.T) {
 	}
 	_ = mediaPath
 
+	baseNow := time.Date(2026, 12, 2, 7, 0, 0, 0, time.UTC)
+	var nowMu sync.Mutex
+	curNow := baseNow
+
 	hub, err := NewMobileHub(HubOptions{
 		ConfigDir:    cfgDir,
 		NoiseKey:     kp,
 		Relay:        relay,
 		Transport:    tr,
+		Now: func() time.Time {
+			nowMu.Lock()
+			defer nowMu.Unlock()
+			return curNow
+		},
 		BeatInterval: 30 * time.Millisecond,
 		IdleTimeout:  30 * time.Second,
 		ServerAlive:  func(context.Context) bool { return true },
@@ -249,18 +258,33 @@ func TestPairingOperateScreenBeatAndMediaFetch(t *testing.T) {
 	})
 	beat := int(beatMsg["n"].(float64))
 
-	// 3. Open screen, test stale beat denial, valid input, and wrong screen -> screen_closed notification.
+	// 3. Open screen, test stale beat denial, screen_reply non-lease-extending behavior, valid input, and wrong screen -> screen_closed.
 	sendApp(map[string]any{"type": "screen_open", "cols": 60, "rows": 24})
 	opened := tr.waitMsg(t, "app1", func(m map[string]any) bool { return m["type"] == "screen_opened" })
+	if opened["terminal_reply"] != true {
+		t.Fatalf("expected screen_opened terminal_reply=true, got %v", opened["terminal_reply"])
+	}
 	scrID := int(opened["screen"].(float64))
 
-	sendApp(map[string]any{"type": "screen_input", "screen": scrID, "beat": 0, "data": base64.StdEncoding.EncodeToString([]byte("old"))})
-	errMsg := tr.waitMsg(t, "app1", func(m map[string]any) bool { return m["type"] == "error" })
-	if errMsg["message"] != "stale beat" {
-		t.Fatalf("expected stale beat, got %v", errMsg)
+	hub.mu.Lock()
+	sess := hub.sessions["app1"]
+	hub.mu.Unlock()
+	if sess == nil {
+		t.Fatal("missing app1 session")
 	}
+	sess.mu.Lock()
+	untilBefore := sess.untilMS
+	sess.mu.Unlock()
 
-	sendApp(map[string]any{"type": "screen_input", "screen": scrID, "beat": beat, "data": base64.StdEncoding.EncodeToString([]byte("ls\r"))})
+	nowMu.Lock()
+	curNow = baseNow.Add(5 * time.Second)
+	nowMu.Unlock()
+
+	// Disallowed keystrokes on screen_reply are silently dropped.
+	sendApp(map[string]any{"type": "screen_reply", "screen": scrID, "beat": beat, "data": base64.StdEncoding.EncodeToString([]byte("ls\r"))})
+	// Allowed CSI 16t reply on screen_reply is written WITHOUT extending inactivity lease.
+	replyBytes := []byte("\x1b[6;32;16t")
+	sendApp(map[string]any{"type": "screen_reply", "screen": scrID, "beat": beat, "data": base64.StdEncoding.EncodeToString(replyBytes)})
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		fake.mu.Lock()
@@ -271,8 +295,44 @@ func TestPairingOperateScreenBeatAndMediaFetch(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if len(fake.written) != 1 || string(fake.written[0]) != "ls\r" {
+	fake.mu.Lock()
+	if len(fake.written) != 1 || string(fake.written[0]) != string(replyBytes) {
+		fake.mu.Unlock()
+		t.Fatalf("expected only allowed reply written, got %v", fake.written)
+	}
+	fake.mu.Unlock()
+	sess.mu.Lock()
+	untilAfterReply := sess.untilMS
+	sess.mu.Unlock()
+	if untilAfterReply != untilBefore {
+		t.Fatalf("screen_reply extended inactivity lease: %d -> %d", untilBefore, untilAfterReply)
+	}
+
+	sendApp(map[string]any{"type": "screen_input", "screen": scrID, "beat": 0, "data": base64.StdEncoding.EncodeToString([]byte("old"))})
+	errMsg := tr.waitMsg(t, "app1", func(m map[string]any) bool { return m["type"] == "error" })
+	if errMsg["message"] != "stale beat" {
+		t.Fatalf("expected stale beat, got %v", errMsg)
+	}
+
+	sendApp(map[string]any{"type": "screen_input", "screen": scrID, "beat": beat, "data": base64.StdEncoding.EncodeToString([]byte("ls\r"))})
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		fake.mu.Lock()
+		n := len(fake.written)
+		fake.mu.Unlock()
+		if n > 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(fake.written) != 2 || string(fake.written[1]) != "ls\r" {
 		t.Fatalf("screen written = %v", fake.written)
+	}
+	sess.mu.Lock()
+	untilAfterInput := sess.untilMS
+	sess.mu.Unlock()
+	if untilAfterInput <= untilBefore {
+		t.Fatalf("expected user screen_input to extend lease: before=%d after=%d", untilBefore, untilAfterInput)
 	}
 
 	// Wrong screen ID returns screen_closed notification (fix from PR #259!).

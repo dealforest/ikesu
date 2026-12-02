@@ -1,7 +1,64 @@
 package kazuph.ikesu.decisions
 
-import com.termux.terminal.TerminalBuffer
-import com.termux.terminal.WcWidth
+/** Terminal grid snapshot decoupled from any specific emulator library. */
+internal data class TerminalScreenData(
+    val cols: Int,
+    val rows: Int,
+    val lines: List<List<String>>,
+    val lineWraps: BooleanArray = BooleanArray(rows),
+) {
+    companion object {
+        /** Builds a col x row cell grid from viewport plain text (`GhosttyTerminalSession.screenText()`). */
+        fun fromText(text: String, cols: Int, rows: Int): TerminalScreenData {
+            if (cols <= 0 || rows <= 0) return TerminalScreenData(cols, rows, emptyList(), BooleanArray(0))
+            val outLines = ArrayList<List<String>>(rows)
+            val wraps = ArrayList<Boolean>(rows)
+
+            val logicalLines = text.split('\n')
+            for (logical in logicalLines) {
+                if (outLines.size >= rows) break
+                val cells = MutableList(cols) { "" }
+                var x = 0
+                var last = -1
+                var currentCells = cells
+                var offset = 0
+                while (offset < logical.length) {
+                    val cp = logical.codePointAt(offset)
+                    val count = Character.charCount(cp)
+                    val glyph = logical.substring(offset, offset + count)
+                    val w = UnicodeWidth.width(cp)
+                    if (w <= 0) {
+                        if (last >= 0) currentCells[last] += glyph
+                    } else {
+                        if (x + w > cols) {
+                            outLines.add(currentCells)
+                            wraps.add(true)
+                            if (outLines.size >= rows) break
+                            currentCells = MutableList(cols) { "" }
+                            x = 0
+                            last = -1
+                        }
+                        if (x < cols) {
+                            currentCells[x] = glyph
+                            last = x
+                            x += w
+                        }
+                    }
+                    offset += count
+                }
+                if (outLines.size < rows) {
+                    outLines.add(currentCells)
+                    wraps.add(false)
+                }
+            }
+            while (outLines.size < rows) {
+                outLines.add(MutableList(cols) { "" })
+                wraps.add(false)
+            }
+            return TerminalScreenData(cols, rows, outLines, wraps.toBooleanArray())
+        }
+    }
+}
 
 /** text: the pane's rows as drawn. copyText: the same rows with the program's wraps and shared indent undone, for copying. */
 internal data class PressedTerminalContent(
@@ -16,37 +73,18 @@ internal object TerminalPress {
     private val paneTitle = Regex("^ +(?:ZOOM )?%[0-9]+(?: |$)")
 
     fun read(
-        screen: TerminalBuffer, cols: Int, rows: Int, col: Int, row: Int, layout: TerminalPaneLayout? = null,
+        screen: TerminalScreenData, col: Int, row: Int, layout: TerminalPaneLayout? = null,
     ): PressedTerminalContent {
+        val cols = screen.cols
+        val rows = screen.rows
         if (cols <= 0 || rows <= 0 || col !in 1..cols || row !in 1..rows) return PressedTerminalContent("", null)
         val x = col - 1
         val y = row - 1
         val pane = layout?.paneAt(cols, rows, x, y)
         if (layout != null && pane == null) return PressedTerminalContent("", null)
-        val lines = (0 until rows).map { y ->
-            val line = screen.allocateFullLineIfNecessary(screen.externalToInternalRow(y))
-            val cells = MutableList(cols) { "" }
-            var offset = 0
-            var x = 0
-            var last = -1
-            while (offset < line.spaceUsed) {
-                val cp = Character.codePointAt(line.mText, offset, line.spaceUsed)
-                val count = Character.charCount(cp)
-                val width = WcWidth.width(cp)
-                val value = String(line.mText, offset, count)
-                if (width <= 0) {
-                    if (last >= 0) cells[last] += value
-                } else {
-                    if (x >= cols) break
-                    cells[x] = value
-                    last = x
-                    x += width
-                }
-                offset += count
-            }
-            cells
-        }
-        fun at(cx: Int, cy: Int) = lines[cy][cx]
+        val lines = screen.lines
+        fun isWrapped(rowIndex: Int): Boolean = rowIndex in screen.lineWraps.indices && screen.lineWraps[rowIndex]
+        fun at(cx: Int, cy: Int) = if (cy in lines.indices && cx in lines[cy].indices) lines[cy][cx] else ""
         fun wall(cell: String) = cell == "│" || cell == "├" || cell == "┤" || cell == "┼"
         var frame = pane
         if (frame == null) loop@ for (top in y - 1 downTo 0) for (left in x - 1 downTo 0) {
@@ -76,12 +114,12 @@ internal object TerminalPress {
                 while (top > 0 && enclosed(top - 1)) top--
                 while (bottom < rows && enclosed(bottom)) bottom++
                 TerminalPaneRect(wallLeft + 1, top, wallRight, bottom)
-            } else if (screen.getLineWrap(y) || (y > 0 && screen.getLineWrap(y - 1))) {
-                // Termux marks actual screen-edge wraps, unlike pane-local wraps.
+            } else if (isWrapped(y) || (y > 0 && isWrapped(y - 1))) {
+                // Physical screen-edge wraps mark continuations, unlike pane-local wraps.
                 var top = y
                 var bottom = y + 1
-                while (top > 0 && screen.getLineWrap(top - 1)) top--
-                while (bottom < rows && screen.getLineWrap(bottom - 1)) bottom++
+                while (top > 0 && isWrapped(top - 1)) top--
+                while (bottom < rows && isWrapped(bottom - 1)) bottom++
                 outerSoftWrap = true
                 TerminalPaneRect(0, top, cols, bottom)
             } else {
@@ -100,7 +138,7 @@ internal object TerminalPress {
                 val startsUrl = lines[cy].subList(bounds.left, bounds.right).joinToString("").let {
                     it.startsWith("https://") || it.startsWith("http://")
                 }
-                if ((outerSoftWrap && !screen.getLineWrap(cy - 1)) || at(bounds.right - 1, cy - 1).isBlank() || at(bounds.left, cy).isBlank() || startsUrl) joined.append('\n')
+                if ((outerSoftWrap && !isWrapped(cy - 1)) || at(bounds.right - 1, cy - 1).isBlank() || at(bounds.left, cy).isBlank() || startsUrl) joined.append('\n')
             }
             for (cx in bounds.left until bounds.right) {
                 val start = joined.length
@@ -163,7 +201,7 @@ internal object TerminalPress {
         val match = if (pressedStart < 0 || pressedEnd <= pressedStart) null else
             UrlFinder.find(joined.toString()).firstOrNull { pressedStart <= it.last && pressedEnd > it.first }
         // A soft-wrapped final screen row explicitly says the content continues off-screen.
-        val truncated = outerSoftWrap && bounds.bottom == rows && screen.getLineWrap(rows - 1) && match?.last == joined.lastIndex
+        val truncated = outerSoftWrap && bounds.bottom == rows && isWrapped(rows - 1) && match?.last == joined.lastIndex
         val ordinaryUrl = match?.let { joined.substring(it.first, it.last + 1) }
         // This specific observed flow needs all of its visible authorization fields.
         val authCandidate = hardWrappedUrl ?: ordinaryUrl

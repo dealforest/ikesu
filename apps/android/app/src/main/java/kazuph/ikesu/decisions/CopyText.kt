@@ -77,7 +77,7 @@ object CopyText {
         var offset = 0
         while (offset < text.length) {
             val cp = text.codePointAt(offset)
-            width += maxOf(0, com.termux.terminal.WcWidth.width(cp))
+            width += maxOf(0, UnicodeWidth.width(cp))
             offset += Character.charCount(cp)
         }
         return width

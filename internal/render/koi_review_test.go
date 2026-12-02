@@ -192,3 +192,32 @@ func TestKoiSSHUsesInlineImages(t *testing.T) {
 		t.Fatal("TMUX did not render octants")
 	}
 }
+
+func TestKoiRemoteAndroidUsesInlineImages(t *testing.T) {
+	for _, key := range []string{"TERM_PROGRAM", "TERM", "KITTY_WINDOW_ID", "SSH_CONNECTION", "SSH_TTY", "IKESU_REMOTE_SCREEN", "TMUX", "STY"} {
+		t.Setenv(key, "")
+		os.Unsetenv(key)
+	}
+	master, terminal, err := pty.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer master.Close()
+	defer terminal.Close()
+	t.Setenv("TERM", "xterm-ghostty")
+	t.Setenv("TERM_PROGRAM", "ghostty")
+	t.Setenv("IKESU_REMOTE_SCREEN", "1")
+	if kitty.SupportsTerminal(terminal, terminal, false) {
+		t.Fatal("remote Android screen enabled local file transport")
+	}
+	in := koiFixture(t, 1)
+	in.Panes[1].Status.Key = "working"
+	in.KoiKitty = kitty.SupportsImages(terminal, terminal)
+	in.KoiCellW, in.KoiCellH = 16, 32
+	var enc Encoder
+	out := Compose(in)
+	wire := string(enc.Frame(out.Frame, 0, 0, false))
+	if !strings.Contains(wire, "a=t,t=d,f=100,") || strings.Contains(wire, "t=f,") {
+		t.Fatalf("remote Android screen koi did not emit inline PNG image data: %q", wire)
+	}
+}

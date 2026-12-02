@@ -1252,15 +1252,16 @@ func (s *session) onScreen(raw []byte, msgType string) {
 		s.mu.Unlock()
 		s.touch()
 		s.hub.opts.Log(fmt.Sprintf("%s: 画面を開きました（%d×%d）", devName, req.Cols, req.Rows))
-		s.send(map[string]any{"type": "screen_opened", "screen": id, "cols": req.Cols, "rows": req.Rows})
+		s.send(map[string]any{"type": "screen_opened", "screen": id, "cols": req.Cols, "rows": req.Rows, "terminal_reply": true})
 
-	case "screen_input":
+	case "screen_input", "screen_reply":
 		fields, ok := hasOnlyKeys(raw, []string{"type", "screen", "beat", "data"})
 		if !ok {
 			s.close(false, true)
 			return
 		}
 		var req struct {
+			Type   string `json:"type"`
 			Screen *int   `json:"screen"`
 			Beat   *int   `json:"beat"`
 			Data   string `json:"data"`
@@ -1290,6 +1291,13 @@ func (s *session) onScreen(raw []byte, msgType string) {
 		dataBytes, err := base64.StdEncoding.DecodeString(req.Data)
 		if err != nil || len(dataBytes) > MaxScreenInput {
 			s.close(false, true)
+			return
+		}
+		if req.Type == "screen_reply" {
+			if !isAllowedTerminalReply(dataBytes) {
+				return
+			}
+			scr.Write(dataBytes)
 			return
 		}
 		s.touch()

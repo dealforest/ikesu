@@ -28,12 +28,9 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import com.termux.terminal.KeyHandler
-import com.termux.terminal.TerminalEmulator
-import com.termux.terminal.TerminalOutput
-import com.termux.terminal.TerminalSession
-import com.termux.terminal.TerminalSessionClient
-import com.termux.view.TerminalRenderer
+import io.github.sagernet.libghostty.GhosttyCursorStyle
+import io.github.sagernet.libghostty.GhosttyTerminalSession
+import io.github.sagernet.libghostty.GhosttyTerminalView
 import org.json.JSONObject
 
 /** What the screen does with a message from a PC. */
@@ -51,6 +48,10 @@ internal fun screenRoute(from: String, type: String, shown: String?, openingFrom
 /** Size changes may only open a remote screen while the activity is started and listening, with no screen open or opening. */
 internal fun shouldOpenOnSize(started: Boolean, hasListener: Boolean, screenId: Int, opening: Boolean): Boolean =
     started && hasListener && screenId < 0 && !opening
+
+/** Automatic terminal replies use dedicated "screen_reply" only when negotiated; legacy bridges do not receive them. */
+internal fun terminalReplyMessageType(supportsScreenReply: Boolean): String? =
+    if (supportsScreenReply) "screen_reply" else null
 
 /** Why a keystroke cannot currently be sent to the PC screen. */
 internal enum class ScreenSendBlock { NONE, DISCONNECTED, LOCKED, SCREEN_NOT_OPEN }
@@ -115,10 +116,6 @@ object KeyBytes {
     fun code(keyCode: Int, mods: Int, cursorApp: Boolean): ByteArray? {
         // Legacy TAB and Ctrl+TAB share 0x09, so preserve Ctrl using CSI-u.
         if (keyCode == KeyEvent.KEYCODE_TAB && mods and CTRL != 0) return "\u001b[9;${1 + mods}u".toByteArray()
-        var termuxMods = 0
-        if (mods and SHIFT != 0) termuxMods = termuxMods or KeyHandler.KEYMOD_SHIFT
-        if (mods and ALT != 0) termuxMods = termuxMods or KeyHandler.KEYMOD_ALT
-        if (mods and CTRL != 0) termuxMods = termuxMods or KeyHandler.KEYMOD_CTRL
         if (mods and SUPER != 0) {
             val letter = when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_UP -> 'A'; KeyEvent.KEYCODE_DPAD_DOWN -> 'B'
@@ -128,7 +125,61 @@ object KeyBytes {
             val base = when (keyCode) { KeyEvent.KEYCODE_ENTER -> 13; KeyEvent.KEYCODE_TAB -> 9; KeyEvent.KEYCODE_DEL -> 127; KeyEvent.KEYCODE_ESCAPE -> 27; else -> return null }
             return "\u001b[$base;${1 + mods}u".toByteArray()
         }
-        return KeyHandler.getCode(keyCode, termuxMods, cursorApp, false)?.toByteArray()
+        val vtMods = mods and (SHIFT or ALT or CTRL)
+        val modParam = 1 + vtMods
+        fun arrowOrHomeEnd(letter: Char): ByteArray = when {
+            vtMods != 0 -> "\u001b[1;$modParam$letter".toByteArray()
+            cursorApp -> "\u001bO$letter".toByteArray()
+            else -> "\u001b[$letter".toByteArray()
+        }
+        fun tilde(num: Int): ByteArray =
+            if (vtMods != 0) "\u001b[$num;$modParam~".toByteArray() else "\u001b[$num~".toByteArray()
+        fun ss3Function(letter: Char): ByteArray =
+            if (vtMods != 0) "\u001b[1;$modParam$letter".toByteArray() else "\u001bO$letter".toByteArray()
+
+        return when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP -> arrowOrHomeEnd('A')
+            KeyEvent.KEYCODE_DPAD_DOWN -> arrowOrHomeEnd('B')
+            KeyEvent.KEYCODE_DPAD_RIGHT -> arrowOrHomeEnd('C')
+            KeyEvent.KEYCODE_DPAD_LEFT -> arrowOrHomeEnd('D')
+            KeyEvent.KEYCODE_MOVE_HOME -> arrowOrHomeEnd('H')
+            KeyEvent.KEYCODE_MOVE_END -> arrowOrHomeEnd('F')
+            KeyEvent.KEYCODE_INSERT -> tilde(2)
+            KeyEvent.KEYCODE_FORWARD_DEL -> tilde(3)
+            KeyEvent.KEYCODE_PAGE_UP -> tilde(5)
+            KeyEvent.KEYCODE_PAGE_DOWN -> tilde(6)
+            KeyEvent.KEYCODE_F1 -> ss3Function('P')
+            KeyEvent.KEYCODE_F2 -> ss3Function('Q')
+            KeyEvent.KEYCODE_F3 -> ss3Function('R')
+            KeyEvent.KEYCODE_F4 -> ss3Function('S')
+            KeyEvent.KEYCODE_F5 -> tilde(15)
+            KeyEvent.KEYCODE_F6 -> tilde(17)
+            KeyEvent.KEYCODE_F7 -> tilde(18)
+            KeyEvent.KEYCODE_F8 -> tilde(19)
+            KeyEvent.KEYCODE_F9 -> tilde(20)
+            KeyEvent.KEYCODE_F10 -> tilde(21)
+            KeyEvent.KEYCODE_F11 -> tilde(23)
+            KeyEvent.KEYCODE_F12 -> tilde(24)
+            KeyEvent.KEYCODE_TAB -> when (vtMods) {
+                0 -> byteArrayOf('\t'.code.toByte())
+                SHIFT -> "\u001b[Z".toByteArray()
+                ALT -> "\u001b\t".toByteArray()
+                else -> "\u001b[9;${modParam}u".toByteArray()
+            }
+            KeyEvent.KEYCODE_ENTER -> when (vtMods) {
+                0 -> byteArrayOf(13)
+                ALT -> "\u001b\r".toByteArray()
+                else -> "\u001b[13;${modParam}u".toByteArray()
+            }
+            KeyEvent.KEYCODE_DEL -> when (vtMods) {
+                0 -> byteArrayOf(0x7f)
+                ALT -> byteArrayOf(27, 0x7f)
+                CTRL -> byteArrayOf(0x08)
+                else -> "\u001b[127;${modParam}u".toByteArray()
+            }
+            KeyEvent.KEYCODE_ESCAPE -> if (vtMods and ALT != 0) byteArrayOf(27, 27) else byteArrayOf(27)
+            else -> null
+        }
     }
 
     /** One SGR mouse click (press and release) at a 1-based cell. */
@@ -250,7 +301,7 @@ class ScreenActivity : Activity() {
     private fun dropScreen() {
         closeNative(); choosing = null; answeredInput = null; view.removeCallbacks(choiceTimeout)
         if (screenId >= 0) target()?.send(JSONObject().put("type", "screen_close").put("screen", screenId))
-        screenId = -1; opening = false; openingFrom = null; wanted = null; paneLayout = null
+        screenId = -1; supportsScreenReply = false; opening = false; openingFrom = null; wanted = null; paneLayout = null
     }
 
     private fun choosePc() {
@@ -277,6 +328,7 @@ class ScreenActivity : Activity() {
         } else keyBackground(false, resources.displayMetrics.density)
     }
     private var screenId = -1
+    private var supportsScreenReply = false
     /** A screen_open is on its way; size changes wait for screen_opened instead of opening a second screen. */
     private var opening = false
     /** The PC the pending screen_open went to; a screen_opened from any other PC is closed, not shown. */
@@ -319,7 +371,7 @@ class ScreenActivity : Activity() {
         val name = target()?.name ?: "PC"
         val dp = resources.displayMetrics.density
         val screenSp = getSharedPreferences("ui", MODE_PRIVATE).getFloat("screenTextSp", 13f)
-        view = TerminalCanvas(this, screenSp, keys = { bytes -> sendKeyBytes(bytes) }, onTap = { col, row -> send(KeyBytes.click(col, row)) },
+        view = TerminalCanvas(this, screenSp, keys = { bytes -> sendKeyBytes(bytes) }, onTerminalReply = { bytes -> sendTerminalReply(bytes) }, onTap = { col, row -> send(KeyBytes.click(col, row)) },
             onLongPress = { col, row -> longPressMenu(col, row) }, onWheel = { col, row, up, n -> send(ByteArray(0).let { var b = it; repeat(n) { b += KeyBytes.wheel(col, row, up) }; b }) },
             onTextSize = { sp -> getSharedPreferences("ui", MODE_PRIVATE).edit().putFloat("screenTextSp", sp).apply() })
         bell = TextView(this).apply {
@@ -628,7 +680,7 @@ class ScreenActivity : Activity() {
         when (key) {
             is ScreenKey.Modifier -> { mods = mods xor key.bit; markModifiers() }
             is ScreenKey.Text -> sendKeyBytes(KeyBytes.text(key.text, takeMods()))
-            is ScreenKey.Code -> KeyBytes.code(key.keyCode, takeMods() or key.modifiers, view.emulator?.isCursorKeysApplicationMode == true)?.let { send(it) }
+            is ScreenKey.Code -> KeyBytes.code(key.keyCode, takeMods() or key.modifiers, false)?.let { send(it) }
             is ScreenKey.Bytes -> { takeMods(); send(key.bytes) }
             is ScreenKey.Action -> key.run()
         }
@@ -772,7 +824,7 @@ class ScreenActivity : Activity() {
     }
 
     private fun longPressMenu(col: Int, row: Int) {
-        val content = view.emulator?.screen?.let { TerminalPress.read(it, view.cols, view.rows, col, row, paneLayout) }
+        val content = view.screenSnapshot()?.let { TerminalPress.read(it, col, row, paneLayout) }
         showTerminalLongPressMenu(this, content, listOf(
             "ダブルクリック" to { send(KeyBytes.click(col, row) + KeyBytes.click(col, row)) },
             "クリック（1回）" to { send(KeyBytes.click(col, row)) },
@@ -937,6 +989,7 @@ class ScreenActivity : Activity() {
 
     override fun onDestroy() {
         mediaOpener.dismissAll()
+        if (::view.isInitialized) view.destroy()
         running = false
         super.onDestroy()
     }
@@ -991,6 +1044,7 @@ class ScreenActivity : Activity() {
             "screen_opened" -> {
                 if (!opening) return
                 opening = false; openingFrom = null; screenId = message.optInt("screen")
+                supportsScreenReply = message.optBoolean("terminal_reply", false)
                 scanner = NativeUiScanner(); lastMenu = null; paneLayout = null
                 status.text = "${target()?.name ?: "PC"} の画面"
                 updateInputHint()
@@ -1009,12 +1063,12 @@ class ScreenActivity : Activity() {
                     else showNative(it)
                 }
             }
-            "screen_closed" -> if (message.optInt("screen") == screenId) { hasRenderedScreen = false; screenId = -1; paneLayout = null; view.clear(); Toast.makeText(this, "PC 側で画面が閉じました", Toast.LENGTH_LONG).show(); refresh() }
+            "screen_closed" -> if (message.optInt("screen") == screenId) { hasRenderedScreen = false; screenId = -1; supportsScreenReply = false; paneLayout = null; view.clear(); Toast.makeText(this, "PC 側で画面が閉じました", Toast.LENGTH_LONG).show(); refresh() }
             "screen_file_saved" -> { status.text = "${target()?.name ?: "PC"} の画面"; notifySaved(message.optString("path")) }
             "connection_lost" -> {
                 if (isFinishing) return
                 closeNative(); choosing = null; answeredInput = null; view.removeCallbacks(choiceTimeout)
-                screenId = -1; opening = false; openingFrom = null; wanted = null
+                screenId = -1; supportsScreenReply = false; opening = false; openingFrom = null; wanted = null
                 askedUnlock = false
                 refresh()
             }
@@ -1049,55 +1103,100 @@ class ScreenActivity : Activity() {
         if (!sent && userInitiated) Toast.makeText(this, "送信できませんでした。接続を確認して送り直してください", Toast.LENGTH_SHORT).show()
         return sent
     }
+
+    private fun sendTerminalReply(bytes: ByteArray) {
+        if (bytes.isEmpty()) return
+        val msgType = terminalReplyMessageType(supportsScreenReply) ?: return
+        val target = target() ?: return
+        if (screenSendBlock(target.connected, target.operable, screenId) != ScreenSendBlock.NONE) return
+        target.send(JSONObject().put("type", msgType).put("screen", screenId).put("beat", target.beat)
+            .put("data", Base64.encodeToString(bytes, Base64.NO_WRAP)))
+    }
 }
 
-/** Draws a Termux TerminalEmulator fed with bytes from the PC, and turns touches and the soft keyboard into input. */
+/** Draws a libghostty-vt terminal fed with bytes from the PC (including Kitty Graphics Koi), and turns touches and the soft keyboard into input. */
 class TerminalCanvas(
     context: Context,
     textSp: Float,
     private val keys: (ByteArray) -> Unit,
+    private val onTerminalReply: (ByteArray) -> Unit,
     private val onTap: (col: Int, row: Int) -> Unit,
     private val onLongPress: (col: Int, row: Int) -> Unit,
     private val onWheel: (col: Int, row: Int, up: Boolean, notches: Int) -> Unit,
     private val onTextSize: (Float) -> Unit,
-) : View(context) {
+) : FrameLayout(context) {
     private var sp = textSp.coerceIn(MIN_SP, MAX_SP)
-    private var renderer = makeRenderer()
-    var emulator: TerminalEmulator? = null; private set
+    private var session: GhosttyTerminalSession? = null
+    private val ghosttyView = GhosttyTerminalView(context).apply {
+        setBackgroundColor(Color.BLACK)
+        isFocusable = false
+        isFocusableInTouchMode = false
+        showImeOnTap = false
+        urlDetectionEnabled = false
+        typeface = Typeface.MONOSPACE
+        fontSizeRangeSp = MIN_SP..MAX_SP
+        fontSizeSp = sp
+    }
     var cols = 0; private set
     var rows = 0; private set
+    private var lastCellW = 0
+    private var lastCellH = 0
     var onSize: ((Int, Int) -> Unit)? = null
 
     companion object { const val MIN_SP = 7f; const val MAX_SP = 28f }
 
-    private fun makeRenderer() = TerminalRenderer((sp * resources.displayMetrics.scaledDensity).toInt(), Typeface.MONOSPACE)
-
-    /** The terminal's own answers to the host (cursor reports, colors, clipboard) stay on the phone. */
-    private val silent = object : TerminalOutput() {
-        override fun write(data: ByteArray, offset: Int, count: Int) {}
-        override fun titleChanged(oldTitle: String?, newTitle: String?) {}
-        override fun onCopyTextToClipboard(text: String?) {}
-        override fun onPasteTextFromClipboard() {}
-        override fun onBell() {}
-        override fun onColorsChanged() {}
+    private fun postMain(block: () -> Unit) {
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) block() else post(block)
     }
-    private val client = object : TerminalSessionClient {
-        override fun onTextChanged(changedSession: TerminalSession) {}
-        override fun onTitleChanged(changedSession: TerminalSession) {}
-        override fun onSessionFinished(finishedSession: TerminalSession) {}
-        override fun onCopyTextToClipboard(session: TerminalSession, text: String?) {}
-        override fun onPasteTextFromClipboard(session: TerminalSession?) {}
-        override fun onBell(session: TerminalSession) {}
-        override fun onColorsChanged(session: TerminalSession) {}
-        override fun onTerminalCursorStateChange(state: Boolean) {}
-        override fun getTerminalCursorStyle(): Int? = null
-        override fun logError(tag: String?, message: String?) {}
-        override fun logWarn(tag: String?, message: String?) {}
-        override fun logInfo(tag: String?, message: String?) {}
-        override fun logDebug(tag: String?, message: String?) {}
-        override fun logVerbose(tag: String?, message: String?) {}
-        override fun logStackTraceWithMessage(tag: String?, message: String?, e: Exception?) {}
-        override fun logStackTrace(tag: String?, e: Exception?) {}
+
+    private fun attachFreshSession() {
+        val old = session
+        val fresh = GhosttyTerminalSession(
+            context,
+            GhosttyTerminalSession.Options(
+                columns = maxOf(cols, 20),
+                rows = maxOf(rows, 10),
+                maxScrollbackLines = 2000,
+                reportedVersion = "ghostty 1.3.1",
+                terminfoName = "xterm-ghostty",
+                defaultCursorStyle = GhosttyCursorStyle.BLOCK,
+                defaultCursorBlink = false,
+            ),
+        ).apply {
+            systemClipboardWriteEnabled = false
+            transport = object : GhosttyTerminalSession.Transport {
+                override fun sendInput(data: ByteArray) {
+                    val filtered = TerminalReplyFilter.filter(data)
+                    if (filtered.isNotEmpty()) postMain { onTerminalReply(filtered) }
+                }
+
+                override fun sendResize(columns: Int, rows: Int, widthPixels: Int, heightPixels: Int) {
+                    val newCols = columns.coerceIn(20, 300)
+                    val newRows = rows.coerceIn(10, 200)
+                    val size = ghosttyView.cellSize
+                    val cellW = if (columns > 0) (widthPixels / columns).coerceAtLeast(1) else size.widthPx.toInt().coerceAtLeast(1)
+                    val cellH = if (rows > 0) (heightPixels / rows).coerceAtLeast(1) else size.heightPx.coerceAtLeast(1)
+                    postMain {
+                        val gridChanged = newCols != this@TerminalCanvas.cols || newRows != this@TerminalCanvas.rows
+                        val cellChanged = cellW != lastCellW || cellH != lastCellH
+                        this@TerminalCanvas.cols = newCols
+                        this@TerminalCanvas.rows = newRows
+                        lastCellW = cellW
+                        lastCellH = cellH
+                        if (gridChanged) {
+                            onSize?.invoke(this@TerminalCanvas.cols, this@TerminalCanvas.rows)
+                        } else if (cellChanged) {
+                            onTerminalReply("\u001b[6;${cellH};${cellW}t".toByteArray(Charsets.US_ASCII))
+                        }
+                    }
+                }
+
+                override fun close() {}
+            }
+        }
+        session = fresh
+        ghosttyView.session = fresh
+        old?.close()
     }
 
     // One tap is one click, as with a mouse (a tap on the space already shown opens its menu, so a tap must not
@@ -1143,7 +1242,7 @@ class TerminalCanvas(
     /** [dy] pixels of finger movement (positive = down) turned into whole wheel notches. */
     private fun drag(dy: Float) {
         val (c, r) = wheelAt ?: return
-        val notch = renderer.fontLineSpacing * 3f
+        val notch = ghosttyView.cellSize.heightPx * 3f
         dragged += dy
         val notches = (dragged / notch).toInt()
         if (notches == 0) return
@@ -1151,8 +1250,7 @@ class TerminalCanvas(
         // One message per touch event, however many notches it moved.
         onWheel(c, r, notches > 0, kotlin.math.abs(notches))
     }
-    // Pinch in and out changes the text size, as in Termux; the column and row count follow.
-    // While pinching only the drawing is scaled (smooth); the new size and the PC's columns change once, on release.
+    // Pinch in and out changes the text size; the column and row count follow on release.
     private var pinch = 1f
     private var pinchX = 0f
     private var pinchY = 0f
@@ -1160,17 +1258,35 @@ class TerminalCanvas(
         override fun onScaleBegin(detector: ScaleGestureDetector): Boolean { pinch = 1f; pinchX = detector.focusX; pinchY = detector.focusY; return true }
         override fun onScale(detector: ScaleGestureDetector): Boolean {
             pinch = (pinch * detector.scaleFactor).coerceIn(MIN_SP / sp, MAX_SP / sp)
-            invalidate()
+            ghosttyView.pivotX = pinchX
+            ghosttyView.pivotY = pinchY
+            ghosttyView.scaleX = pinch
+            ghosttyView.scaleY = pinch
             return true
         }
         override fun onScaleEnd(detector: ScaleGestureDetector) {
             val next = (sp * pinch).coerceIn(MIN_SP, MAX_SP)
             pinch = 1f
-            if (kotlin.math.abs(next - sp) >= 0.25f) { sp = next; renderer = makeRenderer(); remeasure(); onTextSize(sp) } else invalidate()
+            ghosttyView.scaleX = 1f
+            ghosttyView.scaleY = 1f
+            if (kotlin.math.abs(next - sp) >= 0.25f) {
+                sp = next
+                ghosttyView.fontSizeSp = next
+                onTextSize(sp)
+            }
         }
     })
 
-    init { isFocusable = true; isFocusableInTouchMode = true }
+    init {
+        setBackgroundColor(Color.BLACK)
+        isFocusable = true
+        isFocusableInTouchMode = true
+        clipChildren = true
+        addView(ghosttyView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        attachFreshSession()
+    }
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean = true
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) { flinger.forceFinished(true); dragged = 0f }
@@ -1180,38 +1296,40 @@ class TerminalCanvas(
     }
 
     private fun cell(e: MotionEvent): Pair<Int, Int>? {
-        if (cols == 0) return null
-        val col = (e.x / renderer.fontWidth).toInt().coerceIn(0, cols - 1) + 1
-        val row = (e.y / renderer.fontLineSpacing).toInt().coerceIn(0, rows - 1) + 1
+        if (cols <= 0 || rows <= 0) return null
+        val size = ghosttyView.cellSize
+        val col = (e.x / size.widthPx).toInt().coerceIn(0, cols - 1) + 1
+        val row = (e.y / size.heightPx.toFloat()).toInt().coerceIn(0, rows - 1) + 1
         return col to row
     }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) { super.onSizeChanged(w, h, oldw, oldh); remeasure() }
+    fun feed(bytes: ByteArray) { session?.feedOutput(bytes) }
 
-    private fun remeasure() {
-        if (width == 0 || height == 0) return
-        val newCols = (width / renderer.fontWidth).toInt().coerceIn(20, 300)
-        val newRows = (height / renderer.fontLineSpacing).coerceIn(10, 200)
-        if (newCols == cols && newRows == rows) { invalidate(); return }
-        cols = newCols; rows = newRows
-        val cellW = renderer.fontWidth.toInt(); val cellH = renderer.fontLineSpacing
-        emulator?.resize(cols, rows, cellW, cellH) ?: run { emulator = TerminalEmulator(silent, cols, rows, cellW, cellH, 2000, client) }
-        onSize?.invoke(cols, rows)
-        invalidate()
+    internal fun screenSnapshot(): TerminalScreenData? {
+        if (cols <= 0 || rows <= 0) return null
+        val text = session?.screenText() ?: return null
+        return TerminalScreenData.fromText(text, cols, rows)
     }
 
-    fun feed(bytes: ByteArray) { emulator?.append(bytes, bytes.size); invalidate() }
-
-    /** Forgets what was drawn (so nothing of the PC stays visible), keeping a blank terminal of the same size so the
-     *  next screen opens at once. */
-    fun clear() { emulator = null; cols = 0; rows = 0; remeasure() }
-
-    override fun onDraw(canvas: Canvas) {
-        canvas.drawColor(Color.BLACK)
-        if (pinch != 1f) { canvas.save(); canvas.scale(pinch, pinch, pinchX, pinchY) }
-        emulator?.let { renderer.render(it, canvas, 0, -1, -1, -1, -1) }
-        if (pinch != 1f) canvas.restore()
+    /** Forgets what was drawn (so nothing of the PC stays visible), keeping a fresh session sized to the view. */
+    fun clear() {
+        cols = 0
+        rows = 0
+        lastCellW = 0
+        lastCellH = 0
+        attachFreshSession()
     }
+
+    fun destroy() {
+        val old = session
+        session = null
+        ghosttyView.session = null
+        old?.close()
+    }
+
+
+
+
 
     fun showKeyboard() {
         requestFocus()
@@ -1242,13 +1360,13 @@ class TerminalCanvas(
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         when (keyCode) {
-            KeyEvent.KEYCODE_TAB -> KeyBytes.code(keyCode, KeyBytes.fromMetaState(event.metaState), emulator?.isCursorKeysApplicationMode == true)?.let { keys(it) }
+            KeyEvent.KEYCODE_TAB -> KeyBytes.code(keyCode, KeyBytes.fromMetaState(event.metaState), false)?.let { keys(it) }
             KeyEvent.KEYCODE_ENTER -> keys(byteArrayOf(13))
             KeyEvent.KEYCODE_DEL -> keys(byteArrayOf(0x7f))
             KeyEvent.KEYCODE_BACK -> return super.onKeyDown(keyCode, event)
             else -> {
-                val code = KeyHandler.getCode(keyCode, 0, emulator?.isCursorKeysApplicationMode == true, false)
-                if (code != null) keys(code.toByteArray())
+                val code = KeyBytes.code(keyCode, KeyBytes.fromMetaState(event.metaState), false)
+                if (code != null) keys(code)
                 else event.unicodeChar.takeIf { it != 0 }?.let { keys(String(Character.toChars(it)).toByteArray(Charsets.UTF_8)) }
                     ?: return super.onKeyDown(keyCode, event)
             }

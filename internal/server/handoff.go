@@ -46,6 +46,7 @@ type handoffState struct {
 	NotifyLast            map[int]map[string]time.Time
 	LastAttention         time.Time
 	Journal               []api.EventEnvelope
+	Browser               *api.BrowserState
 	AgentLaunches         map[int]launchTransfer
 	PluginEvents          []pluginEventWork
 	PendingClipboard      []clipboardTransfer
@@ -333,7 +334,7 @@ func (s *Server) transferHandoff(ctx context.Context, exe string, p api.ServerLi
 	if p.ExpectedProtocol != nil && identity.Protocol != int(*p.ExpectedProtocol) || p.ExpectedVersion != nil && identity.Version != *p.ExpectedVersion || identity.Protocol != api.Protocol {
 		return fmt.Errorf("handoff stream closed while reading line")
 	}
-	state := handoffState{App: s.app.HandoffState(), Panes: panes, PaneMetadata: s.paneMetadata, WorkspaceMetadata: s.workspaceMetadata, ReportSources: s.reportSources, PluginPanes: s.pluginPanes, ObservedStart: s.observedStart, LastStatus: s.lastStatus, LastAgent: s.lastAgent, NotifyLast: s.notifyLast, LastAttention: s.lastAttention, Journal: s.journal}
+	state := handoffState{App: s.app.HandoffState(), Panes: panes, PaneMetadata: s.paneMetadata, WorkspaceMetadata: s.workspaceMetadata, ReportSources: s.reportSources, PluginPanes: s.pluginPanes, ObservedStart: s.observedStart, LastStatus: s.lastStatus, LastAgent: s.lastAgent, NotifyLast: s.notifyLast, LastAttention: s.lastAttention, Journal: s.journal, Browser: s.browser.handoffSnapshot()}
 	s.pluginQueueMu.Lock()
 	state.PluginEvents = append([]pluginEventWork(nil), s.pluginQueue...)
 	s.pluginQueueMu.Unlock()
@@ -440,6 +441,7 @@ func (s *Server) restoreLive(in *handoffImport, socket string) error {
 	s.pluginPanes, s.observedStart = in.State.PluginPanes, in.State.ObservedStart
 	s.lastStatus, s.lastAgent, s.notifyLast, s.lastAttention = in.State.LastStatus, in.State.LastAgent, in.State.NotifyLast, in.State.LastAttention
 	s.journal = in.State.Journal
+	s.browser.restoreHandoff(in.State.Browser)
 	s.pendingClipboard = in.State.PendingClipboard
 	s.agentLaunches = map[int]*agentLaunch{}
 	for id, l := range in.State.AgentLaunches {

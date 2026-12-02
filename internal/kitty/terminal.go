@@ -11,7 +11,7 @@ func SupportsTerminal(in, out *os.File, remote bool) bool {
 	if remote || in == nil || out == nil {
 		return false
 	}
-	for _, key := range []string{"SSH_CONNECTION", "SSH_TTY"} {
+	for _, key := range []string{"SSH_CONNECTION", "SSH_TTY", "IKESU_REMOTE_SCREEN"} {
 		if _, present := os.LookupEnv(key); present {
 			return false
 		}

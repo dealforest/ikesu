@@ -271,6 +271,120 @@ type PTYScreen struct {
 
 var validSessionNameRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
+func ptyScreenEnv(base []string, cfgFile, selectionFile string) []string {
+	env := make([]string, 0, len(base)+6)
+	for _, kv := range base {
+		if strings.HasPrefix(kv, "IKESU_PANE_ID=") ||
+			strings.HasPrefix(kv, "IKESU_SELECTION_FILE=") ||
+			strings.HasPrefix(kv, "IKESU_CONFIG=") ||
+			strings.HasPrefix(kv, "IKESU_REMOTE_SCREEN=") ||
+			strings.HasPrefix(kv, "TERM=") ||
+			strings.HasPrefix(kv, "TERM_PROGRAM=") ||
+			strings.HasPrefix(kv, "COLORTERM=") ||
+			strings.HasPrefix(kv, "KITTY_WINDOW_ID=") ||
+			strings.HasPrefix(kv, "TMUX=") ||
+			strings.HasPrefix(kv, "STY=") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	env = append(
+		env,
+		"TERM=xterm-ghostty",
+		"TERM_PROGRAM=ghostty",
+		"COLORTERM=truecolor",
+		"IKESU_REMOTE_SCREEN=1",
+		"IKESU_CONFIG="+cfgFile,
+	)
+	if selectionFile != "" {
+		env = append(env, "IKESU_SELECTION_FILE="+selectionFile)
+	}
+	return env
+}
+
+// isAllowedTerminalReply verifies that data contains only benign terminal query replies
+// (matching Android's TerminalReplyFilter allowlist) and no user keystrokes or arbitrary text.
+func isAllowedTerminalReply(data []byte) bool {
+	if len(data) == 0 {
+		return false
+	}
+	i := 0
+	for i < len(data) {
+		if data[i] != 0x1b {
+			return false
+		}
+		if i+1 >= len(data) {
+			return false
+		}
+		switch data[i+1] {
+		case '[': // CSI reply: [6;H;Wt, [4;H;Wt, [0n, [?...c, [>...c
+			end := i + 2
+			for end < len(data) && data[end] >= 0x20 && data[end] <= 0x3f {
+				end++
+			}
+			if end >= len(data) || data[end] < 0x40 || data[end] > 0x7e {
+				return false
+			}
+			body := string(data[i+2 : end+1])
+			if !isAllowedCSIReply(body) {
+				return false
+			}
+			i = end + 1
+		case ']': // OSC reply: ]10;... or ]11;... terminated by BEL (0x07) or ST (\x1b\\)
+			end, next := scanStringTerminator(data, i+2)
+			if next < 0 {
+				return false
+			}
+			body := string(data[i+2 : end])
+			if !strings.HasPrefix(body, "10;") && !strings.HasPrefix(body, "11;") {
+				return false
+			}
+			for _, b := range []byte(body) {
+				if b < 0x20 || b == 0x7f {
+					return false
+				}
+			}
+			i = next
+		case '_': // APC reply: _G... terminated by ST (\x1b\\) or BEL
+			end, next := scanStringTerminator(data, i+2)
+			if next < 0 || end <= i+2 || data[i+2] != 'G' {
+				return false
+			}
+			for _, b := range data[i+3 : end] {
+				if b < 0x20 || b == 0x7f {
+					return false
+				}
+			}
+			i = next
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func scanStringTerminator(data []byte, start int) (contentEnd int, nextPos int) {
+	for j := start; j < len(data); j++ {
+		if data[j] == 0x07 {
+			return j, j + 1
+		}
+		if data[j] == 0x1b && j+1 < len(data) && data[j+1] == '\\' {
+			return j, j + 2
+		}
+	}
+	return -1, -1
+}
+
+var (
+	reWindowMetricReply = regexp.MustCompile(`^(4|6);[0-9]{1,5};[0-9]{1,5}t$`)
+	reDAReply           = regexp.MustCompile(`^[?>][0-9;]*c$`)
+	reCPRReply          = regexp.MustCompile(`^[0-9]{1,5};[0-9]{1,5}R$`)
+)
+
+func isAllowedCSIReply(body string) bool {
+	return body == "0n" || reWindowMetricReply.MatchString(body) || reDAReply.MatchString(body) || reCPRReply.MatchString(body)
+}
+
 // OpenPTYScreen starts an embedded ikesu TUI client sized to cols x rows inside a PTY.
 func OpenPTYScreen(
 	id, cols, rows int,
@@ -296,24 +410,8 @@ func OpenPTYScreen(
 		args = []string{"--session", session}
 	}
 
-	env := make([]string, 0, len(os.Environ())+4)
-	for _, kv := range os.Environ() {
-		if strings.HasPrefix(kv, "IKESU_PANE_ID=") ||
-			strings.HasPrefix(kv, "IKESU_SELECTION_FILE=") ||
-			strings.HasPrefix(kv, "IKESU_CONFIG=") ||
-			strings.HasPrefix(kv, "TERM=") ||
-			strings.HasPrefix(kv, "COLORTERM=") {
-			continue
-		}
-		env = append(env, kv)
-	}
-	env = append(env, "TERM=xterm-256color", "COLORTERM=truecolor", "IKESU_CONFIG="+cfgFile)
-	if selectionFile != "" {
-		env = append(env, "IKESU_SELECTION_FILE="+selectionFile)
-	}
-
 	cmd := exec.Command(ikesuBin, args...)
-	cmd.Env = env
+	cmd.Env = ptyScreenEnv(os.Environ(), cfgFile, selectionFile)
 	if home := os.Getenv("HOME"); home != "" {
 		cmd.Dir = home
 	}
