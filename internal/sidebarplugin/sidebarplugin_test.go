@@ -236,3 +236,52 @@ func TestRunnerBoundsSidebarMetadata(t *testing.T) {
 		}
 	}
 }
+
+func TestFormatIntervalAndScannedItemInterval(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		in   time.Duration
+		want string
+	}{
+		{0, ""},
+		{-time.Second, ""},
+		{10 * time.Second, "10s"},
+		{30 * time.Second, "30s"},
+		{90 * time.Second, "90s"},
+		{time.Minute, "1m"},
+		{10 * time.Minute, "10m"},
+		{time.Hour, "1h"},
+		{24 * time.Hour, "1d"},
+	}
+	for _, tc := range cases {
+		if got := FormatInterval(tc.in); got != tc.want {
+			t.Errorf("FormatInterval(%v) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	dir := t.TempDir()
+	for _, name := range []string{"fast.1s.sh", "usage.30s.sh", "machine.1m.sh", "weather.10m.py", "tenki.1h.sh", "daily.1d.sh"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\necho ok\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := &Runner{Dir: dir}
+	r.scan(time.Now())
+	wantByFile := map[string]time.Duration{
+		"fast.1s.sh":     MinInterval, // clamped to 10s
+		"usage.30s.sh":   30 * time.Second,
+		"machine.1m.sh":  time.Minute,
+		"weather.10m.py": 10 * time.Minute,
+		"tenki.1h.sh":    time.Hour,
+		"daily.1d.sh":    24 * time.Hour,
+	}
+	for _, it := range r.Items() {
+		want, ok := wantByFile[it.File]
+		if !ok {
+			t.Fatalf("unexpected file %q", it.File)
+		}
+		if it.Interval != want {
+			t.Errorf("%s interval = %v, want %v", it.File, it.Interval, want)
+		}
+	}
+}

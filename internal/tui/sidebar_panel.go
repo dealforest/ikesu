@@ -100,7 +100,11 @@ func (a *App) sidebarPanel(position sidebarplugin.Position) *render.SidebarPanel
 		if (it.Position == sidebarplugin.Right) != (position == sidebarplugin.Right) {
 			continue
 		}
-		sec := render.SidebarPanelSection{Key: it.File, Title: it.Name, Collapsed: a.panel.collapsed[it.File]}
+		badge := ""
+		if label := sidebarplugin.FormatInterval(it.Interval); label != "" {
+			badge = "↻" + label
+		}
+		sec := render.SidebarPanelSection{Key: it.File, Title: it.Name, Badge: badge, Collapsed: a.panel.collapsed[it.File]}
 		switch {
 		case !it.Ran:
 			sec.Lines = []render.SidebarPanelLine{{Text: "…", Error: true}}

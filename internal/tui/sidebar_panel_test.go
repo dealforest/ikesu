@@ -189,3 +189,27 @@ func TestRightSidebarPluginHeadingFoldsOnlyItsSection(t *testing.T) {
 		t.Fatal("second click did not reopen right plugin")
 	}
 }
+
+func TestSidebarPanelPopulatesIntervalBadges(t *testing.T) {
+	a := NewApp(model.New(t.TempDir(), 160, 40), runtime.NewSupervisor(), &bytes.Buffer{}, "")
+	a.panel = &sidebarPanelState{plugins: []sidebarplugin.Item{
+		{File: "resources.1m.sh", Name: "マシン", Interval: time.Minute, Position: sidebarplugin.Left, Lines: []string{"ok"}, Ran: true},
+		{File: "usage.30s.sh", Name: "usage", Interval: 30 * time.Second, Position: sidebarplugin.Right, Lines: []string{"ok"}, Ran: true},
+		{File: "weather.10m.py", Name: "天気", Interval: 10 * time.Minute, Position: sidebarplugin.Right, Lines: []string{"ok"}, Ran: true},
+		{File: "tenki.1h.sh", Name: "tenki", Interval: time.Hour, Position: sidebarplugin.Right, Lines: []string{"ok"}, Ran: true},
+	}}
+	left := a.sidebarPanel(sidebarplugin.Left)
+	if left == nil || len(left.Sections) != 1 || left.Sections[0].Badge != "↻1m" {
+		t.Fatalf("left panel badges = %+v", left)
+	}
+	right := a.sidebarPanel(sidebarplugin.Right)
+	if right == nil || len(right.Sections) != 3 {
+		t.Fatalf("right panel sections = %+v", right)
+	}
+	want := []string{"↻30s", "↻10m", "↻1h"}
+	for i, w := range want {
+		if right.Sections[i].Badge != w {
+			t.Errorf("right section %d badge = %q, want %q", i, right.Sections[i].Badge, w)
+		}
+	}
+}

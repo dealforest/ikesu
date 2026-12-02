@@ -51,9 +51,27 @@ func ParseName(file string) (string, time.Duration, bool) {
 	return m[1], max(time.Duration(n)*unit, MinInterval), true
 }
 
+// FormatInterval formats a plugin refresh interval as compact duration text (30s, 1m, 10m, 1h, 1d).
+func FormatInterval(d time.Duration) string {
+	if d <= 0 {
+		return ""
+	}
+	switch {
+	case d%(24*time.Hour) == 0:
+		return strconv.FormatInt(int64(d/(24*time.Hour)), 10) + "d"
+	case d%time.Hour == 0:
+		return strconv.FormatInt(int64(d/time.Hour), 10) + "h"
+	case d%time.Minute == 0:
+		return strconv.FormatInt(int64(d/time.Minute), 10) + "m"
+	default:
+		return strconv.FormatInt(int64(d/time.Second), 10) + "s"
+	}
+}
+
 // Item is one plugin's latest result.
 type Item struct {
 	File, Name string
+	Interval   time.Duration
 	Position   Position
 	Order      int
 	Lines      []string // lines before "---" of the last successful run; SGR colors kept
@@ -162,6 +180,10 @@ func (r *Runner) scan(now time.Time) {
 			seen[file] = true
 			r.every[file] = every
 			if prev := r.files[file]; prev != nil && os.SameFile(prev, info) && prev.ModTime().Equal(info.ModTime()) && prev.Size() == info.Size() {
+				if it := r.items[file]; it != nil && it.Interval != every {
+					it.Interval = every
+					changed = true
+				}
 				continue
 			}
 			r.files[file] = info
@@ -169,7 +191,7 @@ func (r *Runner) scan(now time.Time) {
 			if subdir == string(Right) {
 				position = Right
 			}
-			item := Item{File: file, Name: name, Position: position}
+			item := Item{File: file, Name: name, Interval: every, Position: position}
 			readMetadata(path, &item)
 			if prev := r.items[file]; prev != nil {
 				item.Lines, item.Err, item.Ran = prev.Lines, prev.Err, prev.Ran

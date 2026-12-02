@@ -24,6 +24,7 @@ type SidebarPanel struct {
 // SidebarPanelSection is one foldable section.
 type SidebarPanelSection struct {
 	Key, Title string
+	Badge      string `json:",omitempty"`
 	Collapsed  bool
 	Lines      []SidebarPanelLine
 }
@@ -152,7 +153,7 @@ func drawSidebarPanelAt(f *Frame, p *SidebarPanel, r layout.Rect, hideRules bool
 				f.Fill(x, y, w, 1, "─", uv.Style{Fg: f.Palette.Dim})
 			}
 		case row.heading:
-			drawSectionHeading(f, x, y, w, sec.Title, sec.Collapsed, false, false)
+			drawSidebarPanelHeading(f, x, y, w, sec.Title, sec.Badge, sec.Collapsed)
 		default:
 			line := sec.Lines[row.line]
 			base := uv.Style{Fg: f.Palette.Text}
@@ -161,6 +162,25 @@ func drawSidebarPanelAt(f *Frame, p *SidebarPanel, r layout.Rect, hideRules bool
 			}
 			drawANSIText(f, x+1, y, x+w, line.Text, base)
 		}
+	}
+}
+
+func drawSidebarPanelHeading(f *Frame, x, y, width int, label, badge string, collapsed bool) {
+	if width <= 0 {
+		return
+	}
+	f.Text(x, y, foldGlyph(collapsed), uv.Style{Fg: f.Palette.Accent}, x+width)
+
+	titleStyle := uv.Style{Fg: f.Palette.Dim, Attrs: uv.AttrBold}
+	bw := ansi.StringWidth(badge)
+	titleLimit := width
+	showBadge := bw > 0 && width >= 2+4+1+bw
+	if showBadge {
+		titleLimit = width - bw - 1
+	}
+	f.Text(x+2, y, truncate(label, max(0, titleLimit-2)), titleStyle, x+titleLimit)
+	if showBadge {
+		f.Text(x+width-bw, y, badge, uv.Style{Fg: f.Palette.Dim}, x+width)
 	}
 }
 
