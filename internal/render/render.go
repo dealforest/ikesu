@@ -524,6 +524,9 @@ func drawPanes(f *Frame, s *model.AppState, in Input, out *Output) {
 			if pr.IsFocused {
 				borderSty = uv.Style{Fg: f.Palette.Accent}
 			}
+			if isPaneBlocked(snap) {
+				borderSty = uv.Style{Fg: f.Palette.Red}
+			}
 			if snap != nil && snap.Dead {
 				borderSty = uv.Style{Fg: f.Palette.Dim, Attrs: uv.AttrFaint}
 			}
@@ -671,7 +674,7 @@ func drawPanes(f *Frame, s *model.AppState, in Input, out *Output) {
 			}
 		}
 	}
-	joinPaneDividers(f, s)
+	joinPaneDividers(f, s, in.Panes)
 }
 
 // RestoreFailureLines wraps the full error to the pane's cell width.
@@ -679,11 +682,19 @@ func RestoreFailureLines(reason string, width int) []string {
 	return strings.Split(ansi.Hardwrap("シェルを起動できません: "+reason, max(width, 1), true), "\n")
 }
 
+func isPaneBlocked(snap *PaneSnap) bool {
+	return snap != nil && !snap.Dead && snap.Status.Key == "blocked"
+}
+
 // paneTitle builds the border title: "ZOOM %<id> <label> <title>" for the
-// zoomed focused pane, otherwise "%<id> <label> <title>".
+// zoomed focused pane, otherwise "%<id> <label> <title>". Blocked (ask) panes
+// prepend a bell mark before "%<id>".
 func paneTitle(pr layout.PaneRect, snap *PaneSnap, t *model.Tab) string {
 	lbl := label(snap)
 	title := fmt.Sprintf("%%%d %s", pr.ID, lbl)
+	if isPaneBlocked(snap) {
+		title = "🔔 " + title
+	}
 	if snap != nil {
 		if text := paneTaskOrOSC(snap); text != "" {
 			title += " " + text

@@ -20,20 +20,22 @@ func paneFrameRect(s *model.AppState, r model.Rect) model.Rect {
 }
 
 // Shared borders combine the incident edges at each split intersection.
-func joinPaneDividers(f *Frame, s *model.AppState) {
+func joinPaneDividers(f *Frame, s *model.AppState, panes map[int]*PaneSnap) {
 	if s.PaneGaps || !s.PaneBorders {
 		return
 	}
 	type edge struct {
 		mask    int
 		focused bool
+		blocked bool
 	}
 	edges := map[[2]int]edge{}
-	add := func(x, y, mask int, focused bool) {
+	add := func(x, y, mask int, focused, blocked bool) {
 		p := [2]int{x, y}
 		v := edges[p]
 		v.mask |= mask
 		v.focused = v.focused || focused
+		v.blocked = v.blocked || blocked
 		edges[p] = v
 	}
 	for _, p := range s.DisplayPaneRects() {
@@ -41,20 +43,21 @@ func joinPaneDividers(f *Frame, s *model.AppState) {
 		if r.W <= 2 || r.H <= 2 {
 			continue
 		}
+		blocked := isPaneBlocked(panes[p.ID])
 		r = paneFrameRect(s, r)
 		x2, y2 := r.X+r.W-1, r.Y+r.H-1
 		for x := r.X + 1; x < x2; x++ {
-			add(x, r.Y, 3, p.IsFocused)
-			add(x, y2, 3, p.IsFocused)
+			add(x, r.Y, 3, p.IsFocused, blocked)
+			add(x, y2, 3, p.IsFocused, blocked)
 		}
 		for y := r.Y + 1; y < y2; y++ {
-			add(r.X, y, 12, p.IsFocused)
-			add(x2, y, 12, p.IsFocused)
+			add(r.X, y, 12, p.IsFocused, blocked)
+			add(x2, y, 12, p.IsFocused, blocked)
 		}
-		add(r.X, r.Y, 10, p.IsFocused)
-		add(x2, r.Y, 9, p.IsFocused)
-		add(r.X, y2, 6, p.IsFocused)
-		add(x2, y2, 5, p.IsFocused)
+		add(r.X, r.Y, 10, p.IsFocused, blocked)
+		add(x2, r.Y, 9, p.IsFocused, blocked)
+		add(r.X, y2, 6, p.IsFocused, blocked)
+		add(x2, y2, 5, p.IsFocused, blocked)
 	}
 	glyphs := map[int]string{3: "─", 12: "│", 10: "┌", 9: "┐", 6: "└", 5: "┘", 11: "┬", 7: "┴", 14: "├", 13: "┤", 15: "┼"}
 	for p, e := range edges {
@@ -69,7 +72,9 @@ func joinPaneDividers(f *Frame, s *model.AppState) {
 		}
 		if glyph := glyphs[e.mask]; glyph != "" {
 			style := uv.Style{Fg: f.Palette.Dim}
-			if e.focused {
+			if e.blocked {
+				style.Fg = f.Palette.Red
+			} else if e.focused {
 				style.Fg = f.Palette.Accent
 			}
 			f.Set(p[0], p[1], glyph, style)
