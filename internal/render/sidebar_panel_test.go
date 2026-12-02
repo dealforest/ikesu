@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/kazuph/ikesu/internal/layout"
 	"github.com/kazuph/ikesu/internal/model"
 )
@@ -113,5 +114,58 @@ func TestPanelTextKeepsGraphemeClusters(t *testing.T) {
 	}
 	if c := f.Cell(4, 0); c == nil || c.Content != "x" {
 		t.Fatalf("width after emoji: %+v", c)
+	}
+}
+
+func TestSidebarPanelHeadingShowsIntervalBadgeRightAligned(t *testing.T) {
+	panel := &SidebarPanel{
+		Rules: true,
+		Sections: []SidebarPanelSection{
+			{Key: "weather.10m.py", Title: "天気 新潟市中央区", Badge: "↻10m", Lines: []SidebarPanelLine{{Text: "晴 18C"}}},
+		},
+	}
+
+	// Normal width 26: full title + flush-right non-bold dim badge.
+	for _, hideRules := range []bool{false, true} {
+		f := NewFrame(40, 10)
+		r := layout.Rect{X: 0, Y: 1, W: 26, H: 4}
+		drawSidebarPanelAt(f, panel, r, hideRules)
+		heads := SidebarPanelHeadings(panel, r)
+		if len(heads) != 1 {
+			t.Fatalf("hideRules=%v headings=%+v", hideRules, heads)
+		}
+		y := heads[0].Rect.Y
+		line := strings.TrimRight(frameLine(f, y), " ")
+		if !strings.Contains(line, "▾ 天気 新潟市中央区") || !strings.HasSuffix(line, "↻10m") {
+			t.Fatalf("hideRules=%v unexpected heading line: %q", hideRules, line)
+		}
+		lastCell := f.Cell(25, y)
+		if lastCell == nil || lastCell.Content != "m" || lastCell.Style.Attrs != 0 {
+			t.Fatalf("hideRules=%v badge trailing cell = %+v", hideRules, lastCell)
+		}
+		badgeStart := f.Cell(22, y)
+		if badgeStart == nil || badgeStart.Content != "↻" || !reflect.DeepEqual(badgeStart.Style.Fg, f.Palette.Dim) {
+			t.Fatalf("hideRules=%v badge start cell = %+v", hideRules, badgeStart)
+		}
+	}
+
+	// Narrow width 16: title truncates cleanly without colliding with flush-right badge.
+	fNarrow := NewFrame(40, 10)
+	rNarrow := layout.Rect{X: 0, Y: 1, W: 16, H: 4}
+	drawSidebarPanelAt(fNarrow, panel, rNarrow, false)
+	yNarrow := SidebarPanelHeadings(panel, rNarrow)[0].Rect.Y
+	lineNarrow := strings.TrimRight(frameLine(fNarrow, yNarrow), " ")
+	if !strings.Contains(lineNarrow, "…") || !strings.HasSuffix(lineNarrow, " ↻10m") || ansi.StringWidth(lineNarrow) != 16 {
+		t.Fatalf("narrow width expected truncated title + flush-right badge, got %q", lineNarrow)
+	}
+
+	// Ultra-narrow width 10 (< 2+4+1+4=11): omits badge to preserve title space.
+	fTiny := NewFrame(40, 10)
+	rTiny := layout.Rect{X: 0, Y: 1, W: 10, H: 4}
+	drawSidebarPanelAt(fTiny, panel, rTiny, false)
+	yTiny := SidebarPanelHeadings(panel, rTiny)[0].Rect.Y
+	lineTiny := frameLine(fTiny, yTiny)
+	if strings.Contains(lineTiny, "↻") {
+		t.Fatalf("ultra-narrow width should hide badge, got %q", lineTiny)
 	}
 }
