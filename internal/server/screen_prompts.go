@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/x/vt"
 
 	"github.com/kazuph/ikesu/internal/api"
+	"github.com/kazuph/ikesu/internal/runtime"
 	"github.com/kazuph/ikesu/internal/screenprompt"
 	"github.com/kazuph/ikesu/internal/session"
 )
@@ -63,15 +64,22 @@ type screenPromptWatch struct {
 	editingText         bool
 }
 
+func (s *Server) screenPromptAgent(pid int, sn runtime.Snapshot) string {
+	if sn.ForegroundAgent == "agy" {
+		return "agy"
+	}
+	if reported, _, ok := s.app.Reported(pid); ok && reported != "" {
+		return reported
+	}
+	return sn.AgentID
+}
+
 func (s *Server) readScreenPrompt(pid int) *screenprompt.Prompt {
 	p := s.sup.Get(pid)
 	if p == nil || p.Snapshot().Dead {
 		return nil
 	}
-	agent := p.Snapshot().AgentID
-	if reported, _, ok := s.app.Reported(pid); ok && reported != "" {
-		agent = reported
-	}
+	agent := s.screenPromptAgent(pid, p.Snapshot())
 	textID := ""
 	if w := s.screenPrompts.watches[pid]; w != nil && w.editingText {
 		textID = w.prompt.TextID
@@ -84,7 +92,8 @@ func (s *Server) readScreenPrompt(pid int) *screenprompt.Prompt {
 	if !screenprompt.HasOptionRows(visible) {
 		return nil
 	}
-	expanded := screenprompt.ParseWithTextID(agent, p.DetectionLines(), textID)
+	expandedLines := p.DetectionLines()
+	expanded := screenprompt.ParseWithTextID(agent, expandedLines, textID)
 	if agent == "claude" {
 		width := 0
 		p.WithEmu(func(e *vt.Emulator) { width = e.Width() })
@@ -102,6 +111,9 @@ func (s *Server) readScreenPrompt(pid int) *screenprompt.Prompt {
 	}
 	footer := strings.ToLower(strings.Join(visible, " "))
 	if expanded != nil && expanded.Params.Kind == "tool_permission" && (current != nil && current.Params.Kind == "tool_permission" || current == nil && strings.Contains(footer, "esc") && strings.Contains(footer, "cancel")) {
+		return expanded
+	}
+	if current == nil && expanded != nil && expanded.AgyQuestion && strings.Contains(footer, "↑/↓ navigate") {
 		return expanded
 	}
 	return current
@@ -464,10 +476,7 @@ func (s *Server) reconcileClaudeScreenPrompt(pid int, w *screenPromptWatch) (boo
 	if pane == nil {
 		return false, false
 	}
-	agent := pane.Snapshot().AgentID
-	if reported, _, ok := s.app.Reported(pid); ok && reported != "" {
-		agent = reported
-	}
+	agent := s.screenPromptAgent(pid, pane.Snapshot())
 	if agent != "claude" {
 		return false, false
 	}
@@ -527,10 +536,7 @@ func (s *Server) createScreenPrompt(pid int, w *screenPromptWatch) {
 		return
 	}
 	sn := pane.Snapshot()
-	agent := sn.AgentID
-	if reported, _, ok := s.app.Reported(pid); ok && reported != "" {
-		agent = reported
-	}
+	agent := s.screenPromptAgent(pid, sn)
 	if p.Origin == nil {
 		p.Origin = &api.DecisionOrigin{}
 	}

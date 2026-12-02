@@ -11,6 +11,7 @@ import (
 
 var agyFinalFooter = regexp.MustCompile(`(?:^|·)\s*enter (?:Submit All|Submit)\s*(?:·|$)`)
 var agyHeader = regexp.MustCompile(`^Question ([1-9][0-9]*)/([1-9][0-9]*):\s*(.+)$`)
+var agyNumbered = regexp.MustCompile(`^\s*([❯›>]?)\s*(\d+)\.\s+(.*)$`)
 
 // Parse only the observed Question form, including its navigation footer.
 // Review screens are intentionally not actionable.
@@ -77,14 +78,18 @@ func parseAgy(screen []string) *Prompt {
 			blankSinceLast = true
 			continue
 		}
-		row := numbered.FindStringSubmatch(line)
+		row := agyNumbered.FindStringSubmatch(line)
 		if row == nil {
-			if !blankSinceLast && !isAgyBoundary(trim) {
+			if !isAgyBoundary(trim) {
 				if len(p.Items) == 0 {
+					if blankSinceLast {
+						titleLines = append(titleLines, "")
+						blankSinceLast = false
+					}
 					titleLines = append(titleLines, line)
 					continue
 				}
-				if len(p.Params.Options) > 0 && !writeIn {
+				if !blankSinceLast && len(p.Params.Options) > 0 && !writeIn {
 					last := &p.Params.Options[len(p.Params.Options)-1]
 					last.Label += wrappedSeparator(prevOptionLine, line, columns) + trim
 					prevOptionLine = line
@@ -120,9 +125,28 @@ func parseAgy(screen []string) *Prompt {
 	if !footer || !writeIn || selected != 1 || len(p.Params.Options) == 0 {
 		return nil
 	}
-	p.Params.Title = joinWrapped(titleLines, columns)
+	p.Params.Title = joinAgyTitle(titleLines, columns)
 	presentQuestion(p)
 	return p
+}
+
+func joinAgyTitle(lines []string, columns int) string {
+	var paragraphs []string
+	var current []string
+	for _, line := range lines {
+		if line == "" {
+			if len(current) > 0 {
+				paragraphs = append(paragraphs, joinWrapped(current, columns))
+				current = nil
+			}
+			continue
+		}
+		current = append(current, line)
+	}
+	if len(current) > 0 {
+		paragraphs = append(paragraphs, joinWrapped(current, columns))
+	}
+	return strings.Join(paragraphs, "\n\n")
 }
 
 func isAgyBoundary(trim string) bool {

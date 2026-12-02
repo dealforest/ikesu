@@ -205,4 +205,32 @@ func TestAgyWrappedQuestionAndOption(t *testing.T) {
 	if Parse("agy", strings.Split(strayAfterWriteIn, "\n")) != nil {
 		t.Fatal("accepted stray line after Write-in")
 	}
+
+	multiPara := strings.Join([]string{
+		"Question",
+		"─────────────────────────────────────────────────────────────",
+		"",
+		"Question 1/1: どちらをアイコンに採用しますか？",
+		"",
+		"【経緯】Ghostty 風に制作しました。",
+		"【推奨理由】視認性が高いためです。",
+		"",
+		"【選んだ後の結果】",
+		"1) 新アイコン反映",
+		"",
+		"> 1. (Recommended) 新しいアイコン",
+		"  2. 従来のアイコン",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                         auto · Gemini 4 Neon",
+	}, "\n")
+	mp := Parse("agy", strings.Split(multiPara, "\n"))
+	if mp == nil {
+		t.Fatal("multi-paragraph agy question was rejected")
+	}
+	wantTitle := "どちらをアイコンに採用しますか？\n\n【経緯】Ghostty 風に制作しました。【推奨理由】視認性が高いためです。\n\n【選んだ後の結果】 1) 新アイコン反映"
+	if mp.Params.Title != wantTitle {
+		t.Fatalf("multi-paragraph title = %q, want %q", mp.Params.Title, wantTitle)
+	}
 }

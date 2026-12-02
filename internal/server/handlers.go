@@ -527,10 +527,7 @@ func (s *Server) paneInfo(pid int) (api.PaneInfo, bool) {
 		p.PollProcess()
 		sn = p.Snapshot()
 	}
-	agent := sn.AgentID
-	if rep, _, ok := s.app.Reported(pid); ok && rep != "" {
-		agent = rep
-	}
+	agent := s.screenPromptAgent(pid, sn)
 	cwd := sn.Cwd
 	if cwd == "" {
 		cwd = ws.Cwd

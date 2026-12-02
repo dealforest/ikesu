@@ -1,7 +1,9 @@
 package server
 
 import (
+	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -328,5 +330,90 @@ func TestAgyStaleQuestionLaterScreenPTYNoInput(t *testing.T) {
 				t.Fatalf("unexpected input %q", b)
 			}
 		})
+	}
+}
+
+func TestAgyForegroundOverridesStaleReportedClaudeAndCapturesTallQuestion(t *testing.T) {
+	teststate.Lock(t)
+	s := newTestServer(t, "screen")
+	teststate.Setenv(t, "SHELL", "/bin/sh")
+	dir := t.TempDir()
+	agy := filepath.Join(dir, "agy")
+	var tall []string
+	tall = append(tall,
+		"Question",
+		"────────────────────────────────────────────",
+		"",
+		"Question 1/1: どちらを採用しますか？",
+		"",
+	)
+	for n := 1; n <= 18; n++ {
+		tall = append(tall, fmt.Sprintf("詳細行 %02d: 長文の質問ブロック", n))
+	}
+	tall = append(tall,
+		"",
+		"> 1. (Recommended) 案A",
+		"  2. 案B",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                 auto · Gemini 4 Neon",
+	)
+	script := "#!/bin/sh\n" +
+		"printf '" + strings.Join(tall, "\\r\\n") + "\\r\\n'\n" +
+		"read -r done\n"
+	if err := os.WriteFile(agy, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	pane, err := s.sup.SpawnWith(1, dir, 70, 12, nil, []string{agy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane.SetAgent("claude")
+	s.app.SetReportedSource(1, "claude", "working", "claude")
+	s.initDecisionHub()
+	s.app.SetQuitHook(s.stopDecisions)
+	done := make(chan struct{})
+	go func() { s.app.Run(); close(done) }()
+	t.Cleanup(func() {
+		_, _ = pane.WriteToPTY([]byte("\n"))
+		s.app.Stop()
+		<-done
+		s.sup.KillAll()
+		select {
+		case <-pane.Exited():
+		case <-time.After(5 * time.Second):
+		}
+		if s.store != nil {
+			s.store.Close()
+		}
+	})
+	waitPromptCondition(t, func() bool {
+		pane.PollProcess()
+		return pane.Snapshot().ForegroundAgent == "agy" && strings.Contains(pane.ScreenText(), "esc to cancel")
+	})
+	var infoAgent string
+	s.app.Do(func() {
+		if info, ok := s.paneInfo(1); ok && info.Agent != nil {
+			infoAgent = *info.Agent
+		}
+	})
+	if infoAgent != "agy" {
+		t.Fatalf("paneInfo Agent = %q, want agy despite stale claude report", infoAgent)
+	}
+	waitPromptCondition(t, func() bool {
+		var statusKey string
+		s.app.Do(func() {
+			statusKey = s.app.PaneStatusKey(1)
+		})
+		return statusKey == "blocked"
+	})
+	scanScreen(s)
+	d := screenRecord(t, s)
+	if d.Origin == nil || d.Origin.Agent != "agy" || len(d.Options) != 2 {
+		t.Fatalf("expected captured agy decision from tall prompt, got: %+v", d)
+	}
+	if !strings.Contains(d.Title, "どちらを採用しますか？") {
+		t.Fatalf("captured decision lost question header: %q", d.Title)
 	}
 }
