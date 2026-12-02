@@ -460,7 +460,8 @@ func lineVerdictJudged(c Config, i Input, line string, j *lineJudgement) (Input,
 	}
 	var undetermined []string
 	var grants []grantKey
-	for _, command := range commands {
+	askedIdx := map[int]bool{}
+	for idx, command := range commands {
 		v := result("allow", "default", "")
 		if !(i.runtimeLine && has([]string{"eval", "source", "."}, filepath.Base(command.Command))) {
 			v = Evaluate(c, command)
@@ -470,6 +471,7 @@ func lineVerdictJudged(c Config, i Input, line string, j *lineJudgement) (Input,
 				v = uv
 			}
 		}
+		extraAsked := false
 		if v.Decision == "ask" && v.Rule == "danger-word" && !i.runtimeLine {
 			// 行の語で danger-word になったコマンドも、語を外した判定で、未確定のコマンド名・未確定の削除を見る。
 			// 出た ask と danger-word のティアの高いほうを採る（規則名はそのまま）。
@@ -479,8 +481,11 @@ func lineVerdictJudged(c Config, i Input, line string, j *lineJudgement) (Input,
 			} else if command.UnresolvedArg && has([]string{"rm", "rmdir", "rimraf", "trash"}, filepath.Base(command.Command)) {
 				extra = askAt("rm-paths", "削除操作は確認が必要です", TierL3, "")
 			}
-			if extra.Decision == "ask" && extra.effectiveTier() > v.effectiveTier() {
-				v.Tier, v.Dest, v.TierRule = extra.effectiveTier(), extra.Dest, extra.tierRuleName()
+			if extra.Decision == "ask" {
+				extraAsked = true
+				if extra.effectiveTier() > v.effectiveTier() {
+					v.Tier, v.Dest, v.TierRule = extra.effectiveTier(), extra.Dest, extra.tierRuleName()
+				}
 			}
 		}
 		if command.scriptResult != nil {
@@ -502,6 +507,9 @@ func lineVerdictJudged(c Config, i Input, line string, j *lineJudgement) (Input,
 		j.add(command, v)
 		maxTier.takeVerdict(v)
 		if v.Decision == "ask" {
+			if v.Rule != "danger-word" || extraAsked || command.scriptResult != nil {
+				askedIdx[idx] = true
+			}
 			own := command
 			own.RawLine = ""
 			grants = append(grants, grantKey{Temp: temporaryKey(c, own), Day: "day:" + physical(command.Cwd)})
@@ -534,17 +542,22 @@ func lineVerdictJudged(c Config, i Input, line string, j *lineJudgement) (Input,
 	if best.Rule == "danger-word-line" {
 		i.TriggerCommand = "入力行全体: " + line
 		var dangerous []Input
-		for _, command := range commands {
+		var reasonHolders []Input
+		for idx, command := range commands {
 			command.RawLine = ""
-			if danger(c, command) {
+			isDanger := danger(c, command)
+			if isDanger {
 				if len(dangerous) == 0 {
 					j.add(command, best)
 					i.TriggerCommand = command.Line()
 				}
 				dangerous = append(dangerous, command)
 			}
+			if isDanger || hasDangerWord(c, command) || askedIdx[idx] {
+				reasonHolders = append(reasonHolders, command)
+			}
 		}
-		i = withDangerRequestReason(i, dangerous)
+		i = withDangerRequestReason(i, reasonHolders)
 	}
 	if best.Decision == "allow" && best.Rule == "default" && len(undetermined) > 0 {
 		best.Reason = undeterminedPrefix + strings.Join(undetermined, " / ")
@@ -563,13 +576,20 @@ func withDangerRequestReason(i Input, dangerous []Input) Input {
 	if len(dangerous) == 0 {
 		return i
 	}
+	reasonKey := requestReasonEnvName(i)
+	reasonFor := func(cmd Input) string {
+		if value, ok := cmd.Env[reasonKey]; ok {
+			return value
+		}
+		return cmd.Env["IKESU_GUARD_PARENT_REASON"]
+	}
 	for _, command := range dangerous {
-		if !ValidReason(requestReason(command)) {
-			return i
+		if !ValidReason(reasonFor(command)) {
+			return clearDangerRequestReason(i, reasonKey)
 		}
 	}
 	first := dangerous[0]
-	keys := []string{"AI_GUARD_REQUEST_ENV_NAME", requestReasonEnvName(first), "AI_GUARD_REQUEST_REASON", "IKESU_GUARD_PARENT_REASON"}
+	keys := []string{reasonKey, "IKESU_GUARD_PARENT_REASON"}
 	i.Env = EnvMap(environment(i.Env))
 	if i.AuthorizationEnv != nil {
 		i.AuthorizationEnv = EnvMap(environment(i.AuthorizationEnv))
@@ -581,6 +601,20 @@ func withDangerRequestReason(i Input, dangerous []Input) Input {
 			i.Env[key] = value
 			i.AuthorizationEnv[key] = value
 		}
+	}
+	return i
+}
+
+func clearDangerRequestReason(i Input, reasonKey string) Input {
+	if i.Env != nil {
+		i.Env = EnvMap(environment(i.Env))
+		delete(i.Env, reasonKey)
+		delete(i.Env, "IKESU_GUARD_PARENT_REASON")
+	}
+	if i.AuthorizationEnv != nil {
+		i.AuthorizationEnv = EnvMap(environment(i.AuthorizationEnv))
+		delete(i.AuthorizationEnv, reasonKey)
+		delete(i.AuthorizationEnv, "IKESU_GUARD_PARENT_REASON")
 	}
 	return i
 }

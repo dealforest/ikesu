@@ -416,4 +416,33 @@ func TestAgyForegroundOverridesStaleReportedClaudeAndCapturesTallQuestion(t *tes
 	if !strings.Contains(d.Title, "どちらを採用しますか？") {
 		t.Fatalf("captured decision lost question header: %q", d.Title)
 	}
+
+	// Astra P2 #1: verify readScreenPrompt still captures a tall scrolled agy
+	// question once Write-in opens and the footer switches to enter Submit · esc Back.
+	var tallEditor []string
+	tallEditor = append(tallEditor, tall[:len(tall)-6]...)
+	tallEditor = append(tallEditor,
+		"  1. (Recommended) 案A",
+		"  2. 案B",
+		"> 3. Write-in...",
+		"Your answer:",
+		"  自由入力の回答",
+		"",
+		"  enter Submit · esc Back",
+		"esc to cancel                 auto · Gemini 4 Neon",
+	)
+	paintScreen(pane, strings.Join(tallEditor, "\n"))
+	var capturedOK bool
+	var capturedDebug string
+	s.app.Do(func() {
+		if w := s.screenPrompts.watches[1]; w != nil {
+			w.editingText = true
+		}
+		p := s.readScreenPrompt(1)
+		capturedOK = p != nil && p.AgyQuestion && p.TextOpen && strings.Contains(p.Params.Title, "どちらを採用しますか？")
+		capturedDebug = fmt.Sprintf("%+v", p)
+	})
+	if !capturedOK {
+		t.Fatalf("readScreenPrompt dropped tall write-in editor: %s", capturedDebug)
+	}
 }

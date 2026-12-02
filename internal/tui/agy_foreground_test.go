@@ -136,3 +136,37 @@ func TestAgyTallScrolledQuestionDetectedOnlyWithLiveFooter(t *testing.T) {
 		t.Fatalf("agy idle after tall question still blocked: %q", got)
 	}
 }
+
+func TestAgyIdleAfterPermissionHistoryDoesNotReblockOnNavigateText(t *testing.T) {
+	teststate.Lock(t)
+	a := specRuntimeApp(t)
+	dir := t.TempDir()
+	agy := filepath.Join(dir, "agy")
+	script := "#!/bin/sh\n" +
+		"printf 'Requesting permission for: echo hi\\r\\nDo you want to proceed?\\r\\n'\n" +
+		"printf 'log1\\r\\nlog2\\r\\nlog3\\r\\nlog4\\r\\nlog5\\r\\nlog6\\r\\n'\n" +
+		"printf 'Question 1/1: ok?\\r\\n> 1. Yes\\r\\n  2. Write-in...\\r\\n  ↑/↓ Navigate · enter Select · esc Skip\\r\\n'\n" +
+		"printf '────────────\\r\\n>\\r\\n────────────\\r\\n? for shortcuts\\r\\n'\n" +
+		"read -r done\n"
+	if err := os.WriteFile(agy, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	p, err := a.sup.SpawnWith(1, dir, 80, 12, nil, []string{agy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		p.PollProcess()
+		if p.Snapshot().ForegroundAgent == "agy" && strings.Contains(p.ScreenText(), "? for shortcuts") {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	now := time.Now()
+	a.detectPane(1, false, now)
+	a.detectPane(1, false, now.Add(status.StartupGrace))
+	if got := a.PaneAgentStatusKey(1); got != "idle" {
+		t.Fatalf("idle agy after permission history reblocked: %q", got)
+	}
+}

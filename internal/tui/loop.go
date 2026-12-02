@@ -221,7 +221,7 @@ func (a *App) detectPane(pid int, visible bool, now time.Time) {
 	before := a.glyph(pid).Key
 	d := detect.Detect(agentID, in)
 	if agentID == "agy" && d.State != detect.Blocked && strings.Contains(in.Screen, "↑/↓ Navigate") {
-		if expanded := detect.Detect("agy", detect.Input{Screen: strings.Join(p.DetectionLines(), "\n"), OSCTitle: sn.OSCTitle, OSCProgress: sn.OSCProgress}); expanded.State == detect.Blocked {
+		if expanded := detect.Detect("agy", detect.Input{Screen: strings.Join(p.DetectionLines(), "\n"), OSCTitle: sn.OSCTitle, OSCProgress: sn.OSCProgress}); expanded.State == detect.Blocked && expanded.RuleID == "question_prompt" {
 			d = expanded
 		}
 	}

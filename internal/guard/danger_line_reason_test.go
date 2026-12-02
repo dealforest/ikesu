@@ -292,3 +292,126 @@ func TestClaudePrefixExecStringPassesThroughAndPreservesSecurity(t *testing.T) {
 		t.Fatal("tampered claude-prefix script unexpectedly allowed")
 	}
 }
+
+// Commands excluded from danger() (gh, git, ikesu, herdr) still trigger
+// danger-word-line when their args contain deploy/publish. When the command
+// itself asks (e.g. gh workflow run, git push), danger-word-line must also
+// carry its inline AI_GUARD_REQUEST_REASON instead of dropping it.
+func TestDangerWordLineKeepsInlineRequestReasonOnAskedGitOrGhCommands(t *testing.T) {
+	t.Parallel()
+	i := Input{Cwd: t.TempDir(), Env: map[string]string{"HOME": os.Getenv("HOME"), "PATH": os.Getenv("PATH")}}
+	ghPayload := "AI_GUARD_REQUEST_REASON='ステージング反映のため' gh workflow run biz-deploy-staging.yml --ref main -R monocorp-jp/mimamorin-web"
+	claudeLine := strings.Replace(strings.TrimPrefix(claudeBootstrap, "source IKESU_SNAPSHOT 2>/dev/null || true && "),
+		"IKESU_PAYLOAD", quote(ghPayload), 1)
+	claudeLine = strings.Replace(claudeLine, "IKESU_CWD", "/tmp/claude-ab12-cwd", 1)
+
+	for _, tc := range []struct {
+		name     string
+		line     string
+		want     string
+		wantTier int
+	}{
+		{
+			name:     "gh workflow run inline",
+			line:     ghPayload,
+			want:     "ステージング反映のため",
+			wantTier: TierL2,
+		},
+		{
+			name:     "gh workflow run after cd",
+			line:     "cd '/repo' && AI_GUARD_REQUEST_REASON='ステージング反映のため' gh workflow run biz-deploy-staging.yml --ref main",
+			want:     "ステージング反映のため",
+			wantTier: TierL2,
+		},
+		{
+			name:     "gh workflow run inside claude bootstrap",
+			line:     ClaudePrefixLine(i, claudeLine),
+			want:     "ステージング反映のため",
+			wantTier: TierL2,
+		},
+		{
+			name: "missing reason on second dangerous command",
+			line: "AI_GUARD_REQUEST_REASON='理由' gh workflow run biz-deploy-staging.yml && npx wrangler deploy",
+			want: "",
+		},
+		{
+			name: "git push with deploy branch",
+			line: "AI_GUARD_REQUEST_REASON='本番反映のため' git push origin feat/deploy",
+			want: "本番反映のため",
+		},
+		{
+			name: "git commit mentioning deploy",
+			line: `AI_GUARD_REQUEST_REASON='修正をコミットするため' git commit -m "fix deploy script"`,
+			want: "修正をコミットするため",
+		},
+		{
+			name: "independent non-cli ask lacks reason (Astra P1 #1)",
+			line: "rm -rf /outside && AI_GUARD_REQUEST_REASON='本番に置くため' npx wrangler deploy",
+			want: "",
+		},
+	} {
+		out, v, err := lineVerdict(Config{}, i, tc.line)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if v.Decision != "ask" || v.Rule != "danger-word-line" {
+			t.Fatalf("%s: verdict %+v, want ask danger-word-line", tc.name, v)
+		}
+		if tc.wantTier != 0 && v.Tier != tc.wantTier {
+			t.Errorf("%s: tier = %d, want %d", tc.name, v.Tier, tc.wantTier)
+		}
+		if got := requestReason(out); got != tc.want {
+			t.Errorf("%s: request reason = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+
+	// Astra P1 #2: inline AI_GUARD_REQUEST_ENV_NAME on a sub-command must NOT
+	// spoof the outer line's reason key or overwrite other settings.
+	spoofLine := "AI_GUARD_REQUEST_ENV_NAME=AI_GUARD_TEMP_APPROVAL_FILE AI_GUARD_TEMP_APPROVAL_FILE='日本語の偽理由' npx wrangler deploy"
+	spoofOut, spoofV, err := lineVerdict(Config{}, i, spoofLine)
+	if err != nil || spoofV.Decision != "ask" || spoofV.Rule != "danger-word-line" {
+		t.Fatalf("spoof verdict %+v err %v", spoofV, err)
+	}
+	if got := requestReason(spoofOut); got != "" {
+		t.Errorf("spoof requestReason = %q, want empty", got)
+	}
+	for _, key := range []string{"AI_GUARD_REQUEST_ENV_NAME", "AI_GUARD_TEMP_APPROVAL_FILE"} {
+		if value, ok := spoofOut.Env[key]; ok {
+			t.Errorf("spoof copied %s=%q into Env", key, value)
+		}
+		if value, ok := spoofOut.AuthorizationEnv[key]; ok {
+			t.Errorf("spoof copied %s=%q into AuthorizationEnv", key, value)
+		}
+	}
+
+	// Astra R2 P1 #1: script body with an independent ask must require a reason
+	// even when its filename/args carry no danger words.
+	scriptDir := t.TempDir()
+	scriptPath := filepath.Join(scriptDir, "cleanup.sh")
+	if err := os.WriteFile(scriptPath, []byte("#!/bin/sh\necho deploy >/dev/null\nrm -rf /outside\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	scriptLine := "sh " + quote(scriptPath) + " && AI_GUARD_REQUEST_REASON='後ろだけ理由' npx wrangler deploy"
+	scriptOut, scriptV, err := lineVerdict(Config{}, Input{Cwd: scriptDir, Env: map[string]string{"HOME": os.Getenv("HOME"), "PATH": os.Getenv("PATH")}}, scriptLine)
+	if err != nil || scriptV.Decision != "ask" || scriptV.Rule != "danger-word-line" {
+		t.Fatalf("script verdict %+v err %v", scriptV, err)
+	}
+	if got := requestReason(scriptOut); got != "" {
+		t.Errorf("script ask without reason leaked %q", got)
+	}
+
+	// Astra R2 P1 #2: when any reasonHolder fails validation, an outer reason on
+	// the line must be cleared rather than reused by Execute.
+	outerInput := Input{
+		Cwd: i.Cwd,
+		Env: map[string]string{"HOME": os.Getenv("HOME"), "PATH": os.Getenv("PATH"), "AI_GUARD_REQUEST_REASON": "外側の理由", "IKESU_GUARD_PARENT_REASON": "親の理由"},
+	}
+	clearedLine := "AI_GUARD_REQUEST_REASON='' npx wrangler deploy"
+	clearedOut, clearedV, err := lineVerdict(Config{}, outerInput, clearedLine)
+	if err != nil || clearedV.Decision != "ask" || clearedV.Rule != "danger-word-line" {
+		t.Fatalf("cleared verdict %+v err %v", clearedV, err)
+	}
+	if got := requestReason(clearedOut); got != "" {
+		t.Errorf("outer reason leaked after invalid command reason: %q", got)
+	}
+}

@@ -679,13 +679,10 @@ func wildcard(a []string) bool {
 	}
 	return false
 }
-func danger(c Config, i Input) bool {
+func hasDangerWord(c Config, i Input) bool {
 	if i.runtimeLine {
 		i.RawLine = ""
 		i.Args = i.scriptKnownArgs
-	}
-	if has([]string{"git", "gh", "ikesu", "herdr"}, filepath.Base(i.Command)) {
-		return false
 	}
 	for _, w := range strings.FieldsFunc(strings.ToLower(i.Line()), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
 		if has(defaults(c.DangerWords, []string{"publish", "deploy"}), w) {
@@ -693,6 +690,12 @@ func danger(c Config, i Input) bool {
 		}
 	}
 	return false
+}
+func danger(c Config, i Input) bool {
+	if has([]string{"git", "gh", "ikesu", "herdr"}, filepath.Base(i.Command)) {
+		return false
+	}
+	return hasDangerWord(c, i)
 }
 func temporaryKey(c Config, i Input) string {
 	cmd, a := filepath.Base(i.Command), i.Args
