@@ -446,3 +446,161 @@ func TestAgyForegroundOverridesStaleReportedClaudeAndCapturesTallQuestion(t *tes
 		t.Fatalf("readScreenPrompt dropped tall write-in editor: %s", capturedDebug)
 	}
 }
+
+func TestAgyClippedP5WriteInEndToEndPTY(t *testing.T) {
+	teststate.Lock(t)
+	s, pane, input := screenTerminal(t, "agy-question", "agy")
+	clippedLines := []string{
+		"○ Thought for 59.3s (Standard hooks check)",
+		"- dotfiles / ~/.claude/settings.json には参照なし。",
+		"",
+		"1. 推奨: 案1",
+		"2. 変更しない: 終了",
+		"",
+		"> 1. (Recommended) 案1",
+		"  2. 案2",
+		"  3. 案3",
+		"  4. 案4",
+		"  5. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                          auto · Gemini 4 Neon · medium",
+	}
+	baseScreen := "\x1b[?2004h" + strings.Join(clippedLines, "\n")
+	paintScreen(pane, baseScreen)
+	scanScreen(s)
+	d := screenRecord(t, s)
+	if d.Origin == nil || d.Origin.Agent != "agy" || len(d.Options) != 4 || !d.AllowText {
+		t.Fatalf("clipped p5 decision not captured cleanly: %+v", d)
+	}
+	if !strings.HasPrefix(d.Title, screenprompt.TruncatedNotice) || d.Body == nil || !strings.Contains(*d.Body, "1. 推奨: 案1") {
+		t.Fatalf("unexpected clipped p5 decision title/body: title=%q body=%v", d.Title, d.Body)
+	}
+
+	reply := "自由記述テスト回答"
+	done := make(chan api.Response, 1)
+	go func() { done <- answerScreen(s, d, "", &reply) }()
+
+	// Step through 4 down arrows to reach row 5 ("5. Write-in...").
+	picture := baseScreen
+	for step := 1; step <= 4; step++ {
+		wantPrefix := strings.Repeat("\x1b[B", step)
+		waitPromptCondition(t, func() bool { b, _ := os.ReadFile(input); return string(b) == wantPrefix })
+		prev := fmt.Sprintf("> %d.", step)
+		if step > 1 {
+			prev = fmt.Sprintf("> %d.", step)
+		}
+		picture = strings.Replace(picture, prev, fmt.Sprintf("  %d.", step), 1)
+		picture = strings.Replace(picture, fmt.Sprintf("  %d.", step+1), fmt.Sprintf("> %d.", step+1), 1)
+		if step == 4 {
+			picture = strings.Replace(picture, "enter Select", "enter Write-in", 1)
+		}
+		paintScreen(pane, picture)
+	}
+
+	// Expect Enter to open the Write-in editor.
+	enterPrefix := strings.Repeat("\x1b[B", 4) + "\r"
+	waitPromptCondition(t, func() bool { b, _ := os.ReadFile(input); return string(b) == enterPrefix })
+
+	// Simulate Ink clipping 2 more top lines when "Your answer:" editor opens.
+	editorLines := strings.Split(strings.TrimPrefix(picture, "\x1b[?2004h"), "\n")[2:]
+	editor := "\x1b[?2004h" + strings.Replace(
+		strings.Join(editorLines, "\n"),
+		"↑/↓ Navigate · enter Write-in · esc Skip",
+		"Your answer:\n\n\n\n\n  enter Submit · esc Back",
+		1,
+	)
+	paintScreen(pane, editor)
+
+	pastePrefix := enterPrefix + "\x1b[200~" + reply + "\x1b[201~"
+	waitPromptCondition(t, func() bool { b, _ := os.ReadFile(input); return string(b) == pastePrefix })
+	paintScreen(pane, strings.Replace(editor, "Your answer:", "Your answer:\n  "+reply, 1))
+
+	select {
+	case r := <-done:
+		if r.Err != nil {
+			t.Fatalf("clipped write-in answer failed: %+v", r.Err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("clipped write-in delivery timed out")
+	}
+
+	want := pastePrefix + "\r"
+	waitPromptCondition(t, func() bool {
+		b, _ := os.ReadFile(input)
+		return string(b) == want
+	})
+}
+
+func TestAgyUntruncatedBecomesClippedOnWriteInOpenPTY(t *testing.T) {
+	teststate.Lock(t)
+	s, pane, input := screenTerminal(t, "agy-question", "agy")
+	initialLines := []string{
+		"Question",
+		"─────────────────────────────────────────────────────────────",
+		"",
+		"Question 1/1: どの進め方にしますか？",
+		"",
+		"1. 推奨: 案1",
+		"2. 変更しない: 終了",
+		"",
+		"> 1. (Recommended) 案1",
+		"  2. 案2",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                          auto · Gemini 4 Neon · medium",
+	}
+	baseScreen := "\x1b[?2004h" + strings.Join(initialLines, "\n")
+	paintScreen(pane, baseScreen)
+	scanScreen(s)
+	d := screenRecord(t, s)
+
+	reply := "自由記述"
+	done := make(chan api.Response, 1)
+	go func() { done <- answerScreen(s, d, "", &reply) }()
+
+	picture := baseScreen
+	for step := 1; step <= 2; step++ {
+		wantPrefix := strings.Repeat("\x1b[B", step)
+		waitPromptCondition(t, func() bool { b, _ := os.ReadFile(input); return string(b) == wantPrefix })
+		picture = strings.Replace(picture, fmt.Sprintf("> %d.", step), fmt.Sprintf("  %d.", step), 1)
+		picture = strings.Replace(picture, fmt.Sprintf("  %d.", step+1), fmt.Sprintf("> %d.", step+1), 1)
+		if step == 2 {
+			picture = strings.Replace(picture, "enter Select", "enter Write-in", 1)
+		}
+		paintScreen(pane, picture)
+	}
+
+	enterPrefix := "\x1b[B\x1b[B\r"
+	waitPromptCondition(t, func() bool { b, _ := os.ReadFile(input); return string(b) == enterPrefix })
+
+	// Opening "Your answer:" pushes "Question / ─── / Question 1/1:" off the top of the screen.
+	clippedEditorLines := strings.Split(strings.TrimPrefix(picture, "\x1b[?2004h"), "\n")[5:]
+	editor := "\x1b[?2004h" + strings.Replace(
+		strings.Join(clippedEditorLines, "\n"),
+		"↑/↓ Navigate · enter Write-in · esc Skip",
+		"Your answer:\n\n\n\n\n  enter Submit · esc Back",
+		1,
+	)
+	paintScreen(pane, editor)
+
+	pastePrefix := enterPrefix + "\x1b[200~" + reply + "\x1b[201~"
+	waitPromptCondition(t, func() bool { b, _ := os.ReadFile(input); return string(b) == pastePrefix })
+	paintScreen(pane, strings.Replace(editor, "Your answer:", "Your answer:\n  "+reply, 1))
+
+	select {
+	case r := <-done:
+		if r.Err != nil {
+			t.Fatalf("untruncated->clipped write-in answer failed: %+v", r.Err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("untruncated->clipped write-in delivery timed out")
+	}
+
+	want := pastePrefix + "\r"
+	waitPromptCondition(t, func() bool {
+		b, _ := os.ReadFile(input)
+		return string(b) == want
+	})
+}

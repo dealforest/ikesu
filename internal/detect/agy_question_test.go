@@ -259,3 +259,41 @@ func TestAgyWorkingDetection(t *testing.T) {
 		t.Fatalf("braille prose without working markers falsely working: %+v", d)
 	}
 }
+
+func TestAgyClippedLiveP5QuestionDetection(t *testing.T) {
+	// Verbatim structure from live pane p5 (agy 1.5.22) where Ink clipped "Question / ─── / Question 1/1:" off the top.
+	lines := []string{
+		"╭─ kazuph@Air-3 · ~/dotfiles · git master",
+		"╰─ ❯ agy",
+		"○ Thought for 59.3s (Standard hooks documentation recommends re...)",
+		"- dotfiles / ~/.claude/settings.json には参照なし（2026-07 に削除済み）。",
+		"",
+		"【各選択肢の結果】",
+		"1. 推奨: mimamorin-web の main から専用 worktree を切って .claude/settings.json を修正。",
+		"2. 作業中 worktree 修正: feat/biz-device-setup 内の .claude/settings.json を直接修正。",
+		"3. 削除: mimamorin-web の .claude/settings.json から該当 hook 定義を外す。",
+		"4. 変更しない: ここで終了する。",
+		"",
+		`> 1. (Recommended) mimamorin-web に切り替えて、新 worktree で`,
+		`"$CLAUDE_PROJECT_DIR"/.claude/hooks/env-production-guard.py`,
+		"に修正する（PR 用の独立修正）",
+		`  2. mimamorin-web の作業中 worktree（feat/biz-device-setup）内の`,
+		`.claude/settings.json だけ今すぐ "$CLAUDE_PROJECT_DIR" 参照に直す`,
+		"  3. env-production-guard hook は不要なので mimamorin-web から設定・スクリプトを削除する",
+		"  4. 調査のみで終了する（変更しない）",
+		"  5. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                          auto · Gemini 4 Neon · medium",
+		"Gemini 5h 26% (1h22m) · wk 41% (5d19h)",
+		"Claude/GPT 5h 0% (<1m) · wk 0% (<1m)",
+	}
+	full := strings.Join(lines, "\n") + "\n"
+	if d := Detect("agy", Input{Screen: full}); d.State != Blocked || d.RuleID != "question_prompt" {
+		t.Fatalf("clipped p5 full: %+v", d)
+	}
+	visibleOnly := strings.Join(lines[3:], "\n") + "\n"
+	if d := Detect("agy", Input{Screen: visibleOnly}); d.State != Blocked || d.RuleID != "question_prompt" {
+		t.Fatalf("clipped p5 visible-only: %+v", d)
+	}
+}

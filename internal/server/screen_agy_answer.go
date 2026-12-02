@@ -50,7 +50,7 @@ func (s *Server) deliverAgyWriteIn(pid int, signature string, prompt *screenprom
 		if interrupted {
 			return fmt.Errorf("pane_user_active: external input interrupted delivery")
 		}
-		if current != nil && current.Signature() != signature {
+		if current != nil && !agyPromptMatches(prompt, signature, current, true) {
 			return fmt.Errorf("question changed before agy editor opened")
 		}
 		if current != nil && current.TextOpen {
@@ -82,7 +82,7 @@ func (s *Server) deliverAgyWriteIn(pid int, signature string, prompt *screenprom
 		if interrupted {
 			return fmt.Errorf("pane_user_active: external input interrupted delivery")
 		}
-		if current == nil || current.Signature() != signature || !current.TextOpen {
+		if !agyPromptMatches(prompt, signature, current, true) || !current.TextOpen {
 			return fmt.Errorf("agy editor changed after paste")
 		}
 		if agyTextIdentity(current.TextValue) == agyTextIdentity(text) {
@@ -100,7 +100,7 @@ func (s *Server) deliverAgyWriteIn(pid int, signature string, prompt *screenprom
 			if interrupted {
 				return fmt.Errorf("pane_user_active: external input interrupted delivery")
 			}
-			if current == nil || current.Signature() != signature || !current.TextOpen {
+			if !agyPromptMatches(prompt, signature, current, true) || !current.TextOpen {
 				return fmt.Errorf("agy editor changed after paste")
 			}
 			if agyTextIdentity(current.TextValue) == agyTextIdentity(text) ||

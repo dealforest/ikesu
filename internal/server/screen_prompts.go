@@ -113,8 +113,10 @@ func (s *Server) readScreenPrompt(pid int) *screenprompt.Prompt {
 	if expanded != nil && expanded.Params.Kind == "tool_permission" && (current != nil && current.Params.Kind == "tool_permission" || current == nil && strings.Contains(footer, "esc") && strings.Contains(footer, "cancel")) {
 		return expanded
 	}
-	if current == nil && expanded != nil && expanded.AgyQuestion && (strings.Contains(footer, "↑/↓ navigate") || expanded.TextOpen && strings.Contains(footer, "esc back")) {
-		return expanded
+	if expanded != nil && expanded.AgyQuestion && (strings.Contains(footer, "↑/↓ navigate") || expanded.TextOpen && strings.Contains(footer, "esc back")) {
+		if current == nil || (current.Truncated && !expanded.Truncated) {
+			return expanded
+		}
 	}
 	return current
 }

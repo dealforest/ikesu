@@ -120,3 +120,41 @@ func TestHasCancelTail(t *testing.T) {
 		}
 	}
 }
+
+func TestHasCurrentFooterAndWriteInOptionBlockForClippedPrompt(t *testing.T) {
+	clipped := []string{
+		"1. 推奨: mimamorin-web の main から専用 worktree を切って",
+		".claude/settings.json を修正する。",
+		"2. 調査のみで終了する。",
+		"",
+		"> 1. (Recommended) 案1を実行",
+		"extra line",
+		"  2. 案2を実行",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel                          auto · Gemini 4 Neon · medium",
+	}
+	start, ok := HasWriteInOptionBlock(clipped[:len(clipped)-2])
+	if !ok || start != 4 {
+		t.Fatalf("HasWriteInOptionBlock = (%d, %v), want (4, true)", start, ok)
+	}
+	if !HasCurrentFooter(clipped) {
+		t.Fatal("HasCurrentFooter rejected clipped 1/1 prompt with Write-in block")
+	}
+
+	brokenHeader := append([]string{"Question", "────────────────────────────", "", "Permission: blocked"}, clipped[3:]...)
+	if HasCurrentFooter(brokenHeader) {
+		t.Fatal("HasCurrentFooter accepted broken Question/Permission header")
+	}
+
+	missingWriteIn := []string{
+		"> 1. Only option",
+		"  2. Second option",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"esc to cancel",
+	}
+	if HasCurrentFooter(missingWriteIn) {
+		t.Fatal("HasCurrentFooter accepted clipped prompt without Write-in...")
+	}
+}

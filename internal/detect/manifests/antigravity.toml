@@ -60,7 +60,7 @@ any = [
   { contains = ["enter Submit"] },
 ]
 not = [{ contains = ["Toggle"] }]
-line_regex = ['^\s*Question [1-9][0-9]*/[1-9][0-9]*:']
+line_regex = ['^(?:\s*Question [1-9][0-9]*/[1-9][0-9]*:|(?:\s*[❯›>]\s*|\s+)[1-9][0-9]*\.\s+Write-in\.\.\.\s*$)']
 
 [[rules]]
 id = "idle_prompt"

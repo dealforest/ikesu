@@ -14,6 +14,16 @@ import (
 
 func screenOrigin(d api.Decision) bool { return d.Origin != nil && d.Origin.Reason == "screen_prompt" }
 
+func agyPromptMatches(orig *screenprompt.Prompt, signature string, current *screenprompt.Prompt, editing bool) bool {
+	if current == nil {
+		return false
+	}
+	if current.Signature() == signature {
+		return true
+	}
+	return editing && orig != nil && orig.MatchesClippedAgyEdit(current)
+}
+
 func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams) (*screenPromptWatch, int, error) {
 	if !screenOrigin(d) || d.Status != "pending" {
 		return nil, 0, nil
@@ -208,7 +218,12 @@ func (s *Server) screenInputCheckedPaste(pid int, signature, data string, verify
 		}
 		if verify {
 			p := s.readScreenPrompt(pid)
-			if p == nil || p.Signature() != signature {
+			editingAgy := notesOpen != nil && *notesOpen
+			var origPrompt *screenprompt.Prompt
+			if w := s.screenPrompts.watches[pid]; w != nil {
+				origPrompt = w.prompt
+			}
+			if !agyPromptMatches(origPrompt, signature, p, editingAgy) {
 				err = fmt.Errorf("question changed during input delivery")
 				return
 			}

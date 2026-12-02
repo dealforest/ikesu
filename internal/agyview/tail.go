@@ -3,6 +3,7 @@ package agyview
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -133,6 +134,106 @@ func Tail(lines []string) bool {
 
 var questionHeader = regexp.MustCompile(`^\s*Question ([1-9][0-9]*)/([1-9][0-9]*):`)
 
+// OptionRow matches selectable agy choice rows (which carry a leading cursor or indentation),
+// distinguishing them from column-0 numbered bullets inside a question body.
+var OptionRow = regexp.MustCompile(`^(?:\s*([❯›>])\s*|\s+)(\d+)\.\s+(.*)$`)
+var optionCheckbox = regexp.MustCompile(`^\[([ ✔✓xX])\]\s*(.*)$`)
+
+func isRule(line string) bool {
+	t := strings.TrimSpace(line)
+	return strings.HasPrefix(t, "─") && strings.Trim(t, "─") == ""
+}
+
+func isPromptBoundary(trim string) bool {
+	return isRule(trim) || strings.Contains(trim, "↑/↓ Navigate") || strings.HasPrefix(trim, "esc to cancel") || trim == "Question" || questionHeader.MatchString(trim)
+}
+
+func hasBrokenQuestionHeader(lines []string) bool {
+	for i, line := range lines {
+		if strings.TrimSpace(line) != "Question" || i+1 >= len(lines) || !isRule(lines[i+1]) {
+			continue
+		}
+		j := i + 2
+		for j < len(lines) && strings.TrimSpace(lines[j]) == "" {
+			j++
+		}
+		if j < len(lines) && !questionHeader.MatchString(strings.TrimSpace(lines[j])) {
+			return true
+		}
+	}
+	return false
+}
+
+// HasWriteInOptionBlock checks whether lines end (ignoring trailing blanks) with a valid
+// consecutive agy 1..N option block ending in "N. Write-in...", returning the start row index.
+func HasWriteInOptionBlock(lines []string) (int, bool) {
+	lastIdx := len(lines) - 1
+	for lastIdx >= 0 && strings.TrimSpace(lines[lastIdx]) == "" {
+		lastIdx--
+	}
+	if lastIdx < 1 {
+		return 0, false
+	}
+	lastMatch := OptionRow.FindStringSubmatch(lines[lastIdx])
+	if lastMatch == nil || strings.TrimSpace(lastMatch[3]) != "Write-in..." {
+		return 0, false
+	}
+	total, err := strconv.Atoi(lastMatch[2])
+	if err != nil || total < 2 {
+		return 0, false
+	}
+	expected := total - 1
+	optStart := -1
+	for i := lastIdx - 1; i >= 0; i-- {
+		line := lines[i]
+		trim := strings.TrimSpace(line)
+		if trim == "" || isPromptBoundary(trim) {
+			return 0, false
+		}
+		if m := OptionRow.FindStringSubmatch(line); m != nil {
+			n, err := strconv.Atoi(m[2])
+			if err != nil || n != expected {
+				return 0, false
+			}
+			expected--
+			if expected == 0 {
+				optStart = i
+				break
+			}
+		}
+	}
+	if optStart < 0 {
+		return 0, false
+	}
+	selected := 0
+	seenWriteIn := false
+	for _, line := range lines[optStart : lastIdx+1] {
+		m := OptionRow.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		if m[1] != "" {
+			selected++
+		}
+		val := strings.TrimSpace(m[3])
+		if val == "" || optionCheckbox.MatchString(val) {
+			return 0, false
+		}
+		if val == "Write-in..." {
+			if seenWriteIn {
+				return 0, false
+			}
+			seenWriteIn = true
+		} else if seenWriteIn {
+			return 0, false
+		}
+	}
+	if selected != 1 || !seenWriteIn {
+		return 0, false
+	}
+	return optStart, true
+}
+
 // ShortFooter is the footer of a lone question on a choice: "enter Select" with
 // no Next and no Submit. It is valid only under "Question 1/1:"; in a longer set
 // the last one shows Submit. A Write-in row ("enter Write-in") is the last
@@ -145,20 +246,50 @@ func ShortFooter(line string) bool {
 func HasCurrentFooter(lines []string) bool {
 	for i := len(lines) - 1; i >= 0; i-- {
 		if strings.Contains(lines[i], "↑/↓ Navigate") && strings.Contains(lines[i], "enter ") {
-			if ShortFooter(lines[i]) && !singleQuestionAbove(lines[:i]) {
+			if !Tail(lines[i+1:]) {
 				return false
 			}
-			return Tail(lines[i+1:])
+			above := lines[:i]
+			if idx, oneOfOne, found := findQuestionHeaderAbove(above); found {
+				if hasRuleWithWrongHeadingAbove(above[:idx]) {
+					return false
+				}
+				if ShortFooter(lines[i]) && !oneOfOne {
+					return false
+				}
+				return true
+			}
+			if hasBrokenQuestionHeader(above) {
+				return false
+			}
+			_, ok := HasWriteInOptionBlock(above)
+			return ok
 		}
 	}
 	return false
 }
 
-// singleQuestionAbove reports whether the nearest question header above the footer is "Question 1/1:".
-func singleQuestionAbove(lines []string) bool {
+func findQuestionHeaderAbove(lines []string) (idx int, oneOfOne bool, found bool) {
 	for i := len(lines) - 1; i >= 0; i-- {
 		if m := questionHeader.FindStringSubmatch(lines[i]); m != nil {
-			return m[1] == "1" && m[2] == "1"
+			return i, m[1] == "1" && m[2] == "1", true
+		}
+	}
+	return -1, false, false
+}
+
+func hasRuleWithWrongHeadingAbove(aboveHeader []string) bool {
+	j := len(aboveHeader) - 1
+	for j >= 0 && strings.TrimSpace(aboveHeader[j]) == "" {
+		j--
+	}
+	if j >= 0 && isRule(aboveHeader[j]) {
+		k := j - 1
+		for k >= 0 && strings.TrimSpace(aboveHeader[k]) == "" {
+			k--
+		}
+		if k >= 0 && strings.TrimSpace(aboveHeader[k]) != "Question" {
+			return true
 		}
 	}
 	return false
