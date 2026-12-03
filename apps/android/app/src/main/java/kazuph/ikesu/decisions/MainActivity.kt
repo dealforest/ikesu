@@ -630,13 +630,25 @@ class MainActivity : Activity() {
         machines.forEach { machine ->
             val state = DecisionState.sources[machine.id]
             val status = when { state == null || !state.connected -> "未接続"; state.operable -> "接続中・操作できる"; else -> "接続中・顔と指紋で開く前" }
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            pair(text("${machine.name}\n$status", 18f), button("外す") {
-                android.app.AlertDialog.Builder(this).setTitle("${machine.name} を外しますか？")
-                    .setMessage("この端末から ${machine.name} の登録を消します。PC 側の登録も外すには、PC で devices と revoke を実行してください。")
-                    .setPositiveButton("外す") { _, _ -> MachineStore(this).remove(machine.id); startService(Intent(this, DecisionService::class.java)); render() }
-                    .setNegativeButton("やめる", null).show()
-            }, row)
+            val density = resources.displayMetrics.density
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            val info = text("${machine.name}\n$status", 18f)
+            val remove = text("×", 18f).apply {
+                contentDescription = "${machine.name} を外す"
+                setTextColor(dim)
+                gravity = Gravity.CENTER
+                val padX = (14 * density).toInt()
+                val padY = (8 * density).toInt()
+                setPadding(padX, padY, padX, padY)
+                setOnClickListener {
+                    android.app.AlertDialog.Builder(this@MainActivity).setTitle("${machine.name} を外しますか？")
+                        .setMessage("この端末から ${machine.name} の登録を消します。PC 側の登録も外すには、PC で devices と revoke を実行してください。")
+                        .setPositiveButton("外す") { _, _ -> MachineStore(this@MainActivity).remove(machine.id); startService(Intent(this@MainActivity, DecisionService::class.java)); render() }
+                        .setNegativeButton("やめる", null).show()
+                }
+            }
+            row.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(remove, LinearLayout.LayoutParams(-2, -2))
             block(row)
         }
         block(text("外出中など QR を読めないときは、下の「鍵を作る」で出た1行を PC の持ち主へ送り、返ってきた接続情報を貼ってください。秘密鍵はこの端末から出ません。", 16f), 4)
@@ -661,7 +673,7 @@ class MainActivity : Activity() {
                 MachineStore(this).add(machine)
                 startService(Intent(this, DecisionService::class.java).setAction(DecisionService.RECONNECT))
                 android.app.AlertDialog.Builder(this).setTitle("${machine.name} を追加しました")
-                    .setMessage("PC の鍵の指紋: ${RelayMath.fingerprint(B64.decode(machine.bridge))}\nPC 側に出た指紋と同じか確かめてください。違うときは「外す」で消してください。")
+                    .setMessage("PC の鍵の指紋: ${RelayMath.fingerprint(B64.decode(machine.bridge))}\nPC 側に出た指紋と同じか確かめてください。違うときは「×」で消してください。")
                     .setPositiveButton("閉じる", null).show()
                 render()
             } catch (error: Exception) { Toast.makeText(this, error.message ?: "接続情報を読めませんでした", Toast.LENGTH_LONG).show() }
@@ -688,7 +700,7 @@ class MainActivity : Activity() {
         block(text("接続設定", 28f))
         renderMachines()
         val speech = SpeechSettings(this)
-        block(text("音声の文字起こし", 22f), 4)
+        block(text("音声の文字起こし", 28f), 12)
         block(text("話した答えを文字にする、OpenAI 互換の文字起こしの接続先（例: http://ubuntu-3090:8002）。音声はここへだけ送ります。", 16f), 4)
         val speechUrl = input("http://接続先:8002").apply { setText(speech.url) }
         block(speechUrl)

@@ -934,7 +934,7 @@ class ScreenActivity : Activity() {
                                 // 文字にしている間に音量の下を押していたら、打ち終えてから Enter を1回押す。
                                 // 文字と同時に届くと貼り付けとして読まれることがあるので、少し間をあけて押す。
                                 if (voiceDown.textDone(true)) status.postDelayed({ send(byteArrayOf(13)) }, 200)
-                                setStatusText("${target()?.name ?: "PC"} の画面")
+                                setStatusText(target()?.name ?: "PC")
                             } else {
                                 voiceDown.textDone(false)
                                 input?.let { field ->
@@ -1053,7 +1053,7 @@ class ScreenActivity : Activity() {
                 opening = false; openingFrom = null; screenId = message.optInt("screen")
                 supportsScreenReply = message.optBoolean("terminal_reply", false)
                 scanner = NativeUiScanner(); lastMenu = null; paneLayout = null
-                setStatusText("${target()?.name ?: "PC"} の画面")
+                setStatusText(target()?.name ?: "PC")
                 updateInputHint()
                 // The size changed while opening (the keyboard, for example): send the latest one.
                 wanted?.let { (c, r) -> if (c != message.optInt("cols") || r != message.optInt("rows")) sizeChanged(c, r) }
@@ -1071,7 +1071,7 @@ class ScreenActivity : Activity() {
                 }
             }
             "screen_closed" -> if (message.optInt("screen") == screenId) { hasRenderedScreen = false; screenId = -1; supportsScreenReply = false; paneLayout = null; view.clear(); Toast.makeText(this, "PC 側で画面が閉じました", Toast.LENGTH_LONG).show(); refresh() }
-            "screen_file_saved" -> { setStatusText("${target()?.name ?: "PC"} の画面"); notifySaved(message.optString("path")) }
+            "screen_file_saved" -> { setStatusText(target()?.name ?: "PC"); notifySaved(message.optString("path")) }
             "connection_lost" -> {
                 if (isFinishing) return
                 closeNative(); choosing = null; answeredInput = null; view.removeCallbacks(choiceTimeout)

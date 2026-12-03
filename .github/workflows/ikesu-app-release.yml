@@ -1,0 +1,81 @@
+name: Signed Ikesu macOS app release
+
+on:
+  push:
+    tags:
+      - 'ikesu-app-v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ikesu-app-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GHOSTTYKIT_URL: https://github.com/kazuph/ikesu/releases/download/ghosttykit-arm64-v1/GhosttyKit-darwin-arm64.xcframework.tar.gz
+  GHOSTTYKIT_SHA256: d7482db5d866122b918ea3f03549d9da6aad43190123e8d3040d968405c25062
+
+jobs:
+  release:
+    if: github.repository == 'kazuph/ikesu'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate tag and reject an existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import os, re, urllib.error, urllib.request
+          tag = os.environ['GITHUB_REF_NAME']
+          if not re.fullmatch(r'ikesu-app-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', tag):
+              raise SystemExit('invalid stable release tag (expected ikesu-app-vX.Y.Z)')
+          request = urllib.request.Request(
+              'https://api.github.com/repos/kazuph/ikesu/releases/tags/' + tag,
+              headers={'Authorization': 'Bearer ' + os.environ['GH_TOKEN']},
+          )
+          try:
+              urllib.request.urlopen(request)
+          except urllib.error.HTTPError as error:
+              if error.code != 404:
+                  raise
+          else:
+              raise SystemExit('existing release must never be replaced')
+          PY
+
+      - name: Download and verify GhosttyKit.xcframework
+        run: |
+          set -euo pipefail
+          tmp_archive="$(mktemp -t ghosttykit.XXXXXX.tar.gz)"
+          trap 'rm -f "$tmp_archive"' EXIT
+          curl -fLsS "$GHOSTTYKIT_URL" -o "$tmp_archive"
+          echo "${GHOSTTYKIT_SHA256}  ${tmp_archive}" | shasum -a 256 -c -
+          mkdir -p apps/mac-client/Vendor
+          tar -C apps/mac-client/Vendor -xzf "$tmp_archive"
+          test -d apps/mac-client/Vendor/GhosttyKit.xcframework
+
+      - name: Run Swift unit tests
+        run: |
+          cd apps/mac-client
+          env -u DEVELOPER_DIR swift test
+
+      - name: Build and require Developer ID signature
+        env:
+          MACOS_DEVELOPER_ID_P12: ${{ secrets.MACOS_DEVELOPER_ID_P12 }}
+          MACOS_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.MACOS_DEVELOPER_ID_P12_PASSWORD }}
+        run: python3 scripts/package_mac_client.py "${GITHUB_REF_NAME#ikesu-app-v}" release-assets
+
+      - name: Publish complete release without changing latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test -s release-assets/Ikesu-darwin-arm64.dmg
+          test -s release-assets/Ikesu-darwin-arm64.zip
+          test -s release-assets/SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --latest=false --title "$GITHUB_REF_NAME" \
+            --notes "Signed Apple Silicon macOS app bundle (Ikesu.app). Download the .dmg or .zip and verify with SHA256SUMS." \
+            release-assets/Ikesu-darwin-arm64.dmg \
+            release-assets/Ikesu-darwin-arm64.zip \
+            release-assets/SHA256SUMS
