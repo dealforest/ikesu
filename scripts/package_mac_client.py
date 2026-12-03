@@ -42,8 +42,8 @@ def stage_app_bundle(pkg_dir: Path, bin_path: Path, ikesu_cli_path: Path, app: P
     with (app / "Contents/Info.plist").open("wb") as stream:
         plistlib.dump({
             "CFBundleIdentifier": "com.kazuph.ikesu.client",
-            "CFBundleName": "Ikesu",
-            "CFBundleDisplayName": "Ikesu",
+            "CFBundleName": "ikesu",
+            "CFBundleDisplayName": "ikesu",
             "CFBundleExecutable": "IkesuClient",
             "CFBundleIconFile": "AppIcon",
             "CFBundlePackageType": "APPL",

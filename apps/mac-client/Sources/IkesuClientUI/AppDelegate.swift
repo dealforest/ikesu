@@ -85,6 +85,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
     private var preferencesStore: ClientPreferencesStore!
     private var decisionDialogController: DecisionDialogWindowController!
     private var attentionState = AttentionBadgeState()
+    private let appUpdater = AppUpdater()
+    private var checkUpdatesMenuItem: NSMenuItem?
 
     init(options: LaunchOptions) {
         self.options = options
@@ -297,11 +299,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             )
             self.terminalSurface.focus()
             self.bridge.start()
+            self.appUpdater.onUpdateAvailable = { [weak self] release in
+                self?.checkUpdatesMenuItem?.title = "v\(release.version) にアップデート…"
+            }
+            self.appUpdater.startBackgroundChecks()
             NSApp.activate(ignoringOtherApps: true)
         }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        appUpdater.stop()
         bridge?.stop()
         terminalSurface?.terminate()
     }
@@ -319,7 +326,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
 
         let appMenuItem = NSMenuItem()
         mainMenu.addItem(appMenuItem)
-        let appMenu = NSMenu()
+        let appMenu = NSMenu(title: "ikesu")
+        let updateItem = NSMenuItem(title: "アップデートを確認…", action: #selector(checkForUpdates(_:)), keyEquivalent: "")
+        appMenu.addItem(updateItem)
+        checkUpdatesMenuItem = updateItem
+        appMenu.addItem(NSMenuItem.separator())
         appMenu.addItem(NSMenuItem(title: "ikesu を終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         appMenuItem.submenu = appMenu
 
@@ -371,6 +382,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
 
         NSApp.mainMenu = mainMenu
         NSApp.windowsMenu = windowMenu
+    }
+
+    @objc private func checkForUpdates(_ sender: Any?) {
+        if let pending = appUpdater.availableUpdate {
+            appUpdater.promptToInstall(pending)
+        } else {
+            appUpdater.checkForUpdates(interactive: true)
+        }
     }
 
     @objc private func openLocalFile(_ sender: Any?) {
