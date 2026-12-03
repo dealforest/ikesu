@@ -289,8 +289,12 @@ final class IkesuClientCommentTests: XCTestCase {
         window.layoutIfNeeded()
 
         // Comment mode button sits directly to the right of reloadButton, before urlField.
-        XCTAssertGreaterThanOrEqual(browser.commentModeButton.frame.minX, browser.reloadButton.frame.maxX)
-        XCTAssertLessThanOrEqual(browser.commentModeButton.frame.maxX, browser.urlField.frame.minX)
+        // Compare alignmentRect (Auto Layout constrains alignment rects, while macOS 15 rounded NSButton frames include shadow bezel insets).
+        let reloadAlign = browser.reloadButton.alignmentRect(forFrame: browser.reloadButton.frame)
+        let commentAlign = browser.commentModeButton.alignmentRect(forFrame: browser.commentModeButton.frame)
+        let urlAlign = browser.urlField.alignmentRect(forFrame: browser.urlField.frame)
+        XCTAssertGreaterThanOrEqual(commentAlign.minX, reloadAlign.maxX)
+        XCTAssertLessThanOrEqual(commentAlign.maxX, urlAlign.minX)
 
         // Default is OFF; selection messages do not reveal the floating comment button.
         XCTAssertFalse(browser.isCommentModeEnabled)
