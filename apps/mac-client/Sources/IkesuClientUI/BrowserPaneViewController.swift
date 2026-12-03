@@ -164,6 +164,10 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     private var commentPopover: NSPopover?
     private weak var activePopoverVC: BrowserCommentPopoverViewController?
 
+    var isCommentPopoverOpen: Bool {
+        activePopoverVC != nil
+    }
+
     init(
         urlStore: WorkspaceURLStore,
         initialURLString: String?,
@@ -1014,6 +1018,8 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         updateCommentModeButtonAppearance()
         if !enabled {
             commentPopover?.close()
+            commentPopover = nil
+            activePopoverVC = nil
             hideSelectionButton()
         }
         for tabs in tabsByContext.values {
@@ -1275,44 +1281,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     private func repositionFloatingCommentButton() {
-        guard let rect = currentSelectionViewportRect,
-              currentSelection != nil,
-              webView.frame.width > 40,
-              webView.frame.height > 40 else {
-            selectionCommentButton.isHidden = true
-            return
-        }
-
-        let buttonWidth: CGFloat = 104
-        let buttonHeight: CGFloat = 26
-        let padding: CGFloat = 8
-
-        let webFrame = webView.frame
-        let zoom = webView.pageZoom
-        let scaledOriginX = rect.origin.x * zoom
-        let scaledOriginY = rect.origin.y * zoom
-        let scaledHeight = rect.height * zoom
-        let rawX = webFrame.minX + scaledOriginX
-        let aboveY = webFrame.maxY - scaledOriginY + 6
-        let belowY = webFrame.maxY - (scaledOriginY + scaledHeight) - buttonHeight - 6
-
-        let chosenY: CGFloat
-        if aboveY + buttonHeight <= webFrame.maxY - padding {
-            chosenY = aboveY
-        } else {
-            chosenY = belowY
-        }
-
-        let minX = webFrame.minX + padding
-        let maxX = max(minX, webFrame.maxX - buttonWidth - padding)
-        let clampedX = min(max(rawX, minX), maxX)
-
-        let minY = webFrame.minY + padding
-        let maxY = max(minY, webFrame.maxY - buttonHeight - padding)
-        let clampedY = min(max(chosenY, minY), maxY)
-
-        selectionCommentButton.frame = NSRect(x: clampedX, y: clampedY, width: buttonWidth, height: buttonHeight)
-        selectionCommentButton.isHidden = false
+        selectionCommentButton.isHidden = true
     }
 
     // MARK: - WKScriptMessageHandler
@@ -1339,7 +1308,9 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             }
             currentSelection = parsed.context
             currentSelectionViewportRect = parsed.rect
-            repositionFloatingCommentButton()
+            selectionCommentButton.isHidden = true
+            onRequestRefreshPanes?()
+            presentCommentPopover(for: parsed.context)
         case "pin_click":
             guard isCommentModeEnabled else {
                 hideSelectionButton()
@@ -1900,7 +1871,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
       }
 
       let debounceTimer = null;
-      function postSelectionSoon() {
+      function postSelectionOnFinish() {
         if (!commentModeEnabled) return;
         clearTimeout(debounceTimer);
         debounceTimer = setTimeout(() => {
@@ -1910,10 +1881,8 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
           const payload = extractPayload();
           if (payload) {
             handler.postMessage(payload);
-          } else {
-            handler.postMessage({ type: 'clear' });
           }
-        }, 45);
+        }, 25);
       }
 
       document.addEventListener('mousedown', (e) => {
@@ -1960,15 +1929,16 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         });
       }, true);
 
-      document.addEventListener('mouseup', postSelectionSoon, true);
-      document.addEventListener('keyup', postSelectionSoon, true);
-      document.addEventListener('selectionchange', postSelectionSoon, true);
-      window.addEventListener('scroll', () => {
+      document.addEventListener('mouseup', (e) => {
         if (!commentModeEnabled) return;
-        const handler = getHandler();
-        if (!handler) return;
-        const payload = extractPayload();
-        if (payload) handler.postMessage(payload);
+        if (e.button !== 0) return;
+        if (e.target && e.target.closest && e.target.closest('#__ikesu-pin-layer')) return;
+        postSelectionOnFinish();
+      }, true);
+      document.addEventListener('keyup', (e) => {
+        if (!commentModeEnabled) return;
+        if (!e.shiftKey) return;
+        postSelectionOnFinish();
       }, true);
 
       window.__ikesuSetCommentMode = function(enabled) {

@@ -296,7 +296,7 @@ final class IkesuClientCommentTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(commentAlign.minX, reloadAlign.maxX)
         XCTAssertLessThanOrEqual(commentAlign.maxX, urlAlign.minX)
 
-        // Default is OFF; selection messages do not reveal the floating comment button.
+        // Default is OFF; selection messages do not open popover or show any intermediate button.
         XCTAssertFalse(browser.isCommentModeEnabled)
         let payload: [String: Any] = [
             "type": "selection",
@@ -309,16 +309,19 @@ final class IkesuClientCommentTests: XCTestCase {
         ]
         browser.handleBridgeMessage(type: "selection", body: payload)
         XCTAssertTrue(browser.selectionCommentButton.isHidden)
+        XCTAssertFalse(browser.isCommentPopoverOpen)
 
-        // Turning ON enables selection comment UI.
+        // Turning ON opens the comment popover directly on text selection without showing the intermediate button.
         browser.toggleCommentMode()
         XCTAssertTrue(browser.isCommentModeEnabled)
         browser.handleBridgeMessage(type: "selection", body: payload)
-        XCTAssertFalse(browser.selectionCommentButton.isHidden)
+        XCTAssertTrue(browser.selectionCommentButton.isHidden)
+        XCTAssertTrue(browser.isCommentPopoverOpen)
 
-        // Turning OFF hides it again.
+        // Turning OFF closes the popover cleanly.
         browser.toggleCommentMode()
         XCTAssertFalse(browser.isCommentModeEnabled)
         XCTAssertTrue(browser.selectionCommentButton.isHidden)
+        XCTAssertFalse(browser.isCommentPopoverOpen)
     }
 }
