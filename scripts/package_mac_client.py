@@ -20,7 +20,7 @@ REQUIREMENT = ('=anchor apple generic and certificate leaf[subject.OU] = "67M8FD
 ICON_NAME = "AppIcon.icns"
 
 
-def stage_app_bundle(pkg_dir: Path, bin_path: Path, app: Path, version: str) -> None:
+def stage_app_bundle(pkg_dir: Path, bin_path: Path, ikesu_cli_path: Path, app: Path, version: str) -> None:
     macos_dir = app / "Contents/MacOS"
     resources_dir = app / "Contents/Resources"
     macos_dir.mkdir(parents=True, exist_ok=True)
@@ -29,6 +29,10 @@ def stage_app_bundle(pkg_dir: Path, bin_path: Path, app: Path, version: str) -> 
     exe = macos_dir / "IkesuClient"
     shutil.copy2(bin_path, exe)
     os.chmod(exe, 0o755)
+
+    bundled_cli = macos_dir / "ikesu"
+    shutil.copy2(ikesu_cli_path, bundled_cli)
+    os.chmod(bundled_cli, 0o755)
 
     icon_src = pkg_dir / "Resources" / ICON_NAME
     if not icon_src.is_file():
@@ -99,6 +103,21 @@ def main() -> None:
     original_search_list = shlex.split(run("security", "list-keychains", "-d", "user"))
     with tempfile.TemporaryDirectory(prefix="ikesu-app-release-") as work_str:
         work = Path(work_str)
+        ikesu_cli_path = work / "ikesu-darwin-arm64"
+        go_env = dict(env, GOOS="darwin", GOARCH="arm64")
+        go_result = subprocess.run(
+            ("go", "build", "-trimpath", "-o", str(ikesu_cli_path), "./cmd/ikesu"),
+            cwd=str(repository),
+            env=go_env,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        if go_result.returncode:
+            raise RuntimeError("go build failed: " + go_result.stderr.strip())
+        if not ikesu_cli_path.is_file():
+            raise RuntimeError(f"built ikesu CLI binary not found: {ikesu_cli_path}")
+
         keychain = work / "signing.keychain-db"
         p12 = work / "developer.p12"
         with p12.open("wb") as stream:
@@ -117,11 +136,17 @@ def main() -> None:
 
             stage = work / "stage"
             app = stage / "Ikesu.app"
-            stage_app_bundle(pkg_dir, bin_path, app, version)
+            stage_app_bundle(pkg_dir, bin_path, ikesu_cli_path, app, version)
 
+            # Sign the bundled ikesu CLI first, then sign and strictly verify the full app bundle.
+            bundled_cli = app / "Contents/MacOS/ikesu"
+            run("codesign", "--force", "--options", "runtime", "--timestamp",
+                "--sign", IDENTITY, "--keychain", str(keychain), str(bundled_cli))
+            run("codesign", "--verify", "--strict", "-R", REQUIREMENT, str(bundled_cli))
             run("codesign", "--force", "--deep", "--options", "runtime", "--timestamp",
                 "--sign", IDENTITY, "--keychain", str(keychain), str(app))
             run("codesign", "--verify", "--deep", "--strict", "-R", REQUIREMENT, str(app))
+            run(str(bundled_cli), "--version")
 
             output.mkdir(parents=True, exist_ok=True)
             zip_out = output / "Ikesu-darwin-arm64.zip"

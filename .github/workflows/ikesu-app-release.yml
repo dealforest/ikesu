@@ -23,6 +23,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
       - name: Validate tag and reject an existing release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -75,7 +79,7 @@ jobs:
           test -s release-assets/Ikesu-darwin-arm64.zip
           test -s release-assets/SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --verify-tag --latest=false --title "$GITHUB_REF_NAME" \
-            --notes "Signed Apple Silicon macOS app bundle (Ikesu.app). Download the .dmg or .zip and verify with SHA256SUMS." \
+            --notes "Signed Apple Silicon macOS app bundle (Ikesu.app, with bundled ikesu CLI fallback). Download the .dmg or .zip and verify with SHA256SUMS." \
             release-assets/Ikesu-darwin-arm64.dmg \
             release-assets/Ikesu-darwin-arm64.zip \
             release-assets/SHA256SUMS

@@ -34,24 +34,45 @@ final class IkesuBridge {
         self.sessionName = sessionName
     }
 
-    static func resolveIkesuBin(explicit: String?) -> String {
-        if let explicit, !explicit.isEmpty, FileManager.default.isExecutableFile(atPath: explicit) {
+    static func resolveIkesuBin(
+        explicit: String?,
+        searchCandidates: [String]? = nil,
+        bundleExecutableDir: URL? = Bundle.main.executableURL?.deletingLastPathComponent(),
+        fileManager: FileManager = .default
+    ) -> String {
+        if let explicit, !explicit.isEmpty, fileManager.isExecutableFile(atPath: explicit) {
             return explicit
         }
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let candidates = [
+        let home = fileManager.homeDirectoryForCurrentUser.path
+        let candidates = searchCandidates ?? [
             "\(home)/.local/bin/ikesu",
             "/opt/homebrew/bin/ikesu",
             "/usr/local/bin/ikesu"
         ]
-        for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
+        for path in candidates where fileManager.isExecutableFile(atPath: path) {
             return path
+        }
+        if let bundled = bundledIkesuBinPath(bundleExecutableDir: bundleExecutableDir, fileManager: fileManager) {
+            return bundled
         }
         return "ikesu"
     }
 
+    static func bundledIkesuBinPath(
+        bundleExecutableDir: URL? = Bundle.main.executableURL?.deletingLastPathComponent(),
+        fileManager: FileManager = .default
+    ) -> String? {
+        guard let dir = bundleExecutableDir else { return nil }
+        let candidate = dir.appendingPathComponent("ikesu").path
+        return fileManager.isExecutableFile(atPath: candidate) ? candidate : nil
+    }
+
     /// Removes nested ikesu parent environment variables so the client attaches cleanly to the target session.
-    static func sanitizedChildEnvironmentDict(base: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
+    static func sanitizedChildEnvironmentDict(
+        base: [String: String] = ProcessInfo.processInfo.environment,
+        bundleExecutableDir: URL? = Bundle.main.executableURL?.deletingLastPathComponent(),
+        fileManager: FileManager = .default
+    ) -> [String: String] {
         var env = base
         for key in ["IKESU_PANE_ID", "IKESU_SOCKET_PATH", "IKESU_SESSION", "IKESU_BIN_PATH"] {
             env.removeValue(forKey: key)
@@ -60,6 +81,17 @@ final class IkesuBridge {
         env["COLORTERM"] = "truecolor"
         if env["LANG"] == nil {
             env["LANG"] = "en_US.UTF-8"
+        }
+        // Append the app bundle's Contents/MacOS directory to PATH when a bundled `ikesu` CLI exists,
+        // so standalone .dmg users can run `ikesu` inside child shells while external installs still win.
+        if let dir = bundleExecutableDir,
+           bundledIkesuBinPath(bundleExecutableDir: dir, fileManager: fileManager) != nil {
+            let dirPath = dir.path
+            let current = env["PATH"] ?? ""
+            let parts = current.split(separator: ":").map(String.init)
+            if !parts.contains(dirPath) {
+                env["PATH"] = current.isEmpty ? dirPath : "\(current):\(dirPath)"
+            }
         }
         return env
     }
