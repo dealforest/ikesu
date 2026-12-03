@@ -324,4 +324,43 @@ final class IkesuClientCommentTests: XCTestCase {
         XCTAssertTrue(browser.selectionCommentButton.isHidden)
         XCTAssertFalse(browser.isCommentPopoverOpen)
     }
+
+    @MainActor
+    func testPopoverAnchorRectRespectsFlippedWKWebViewCoordinatesAndZoom() {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let store = WorkspaceURLStore(fileURL: tempDir.appendingPathComponent("urls.json"))
+
+        let browser = BrowserPaneViewController(urlStore: store, initialURLString: "about:blank")
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 700),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentViewController = browser
+        window.setContentSize(NSSize(width: 800, height: 700))
+        window.layoutIfNeeded()
+
+        browser.toggleCommentMode()
+        // Click near the bottom of the viewport (clientY = 500 on a ~620pt tall webView).
+        browser.handleBridgeMessage(type: "pin_click", body: [
+            "type": "pin_click",
+            "quote": "",
+            "pageURL": "https://example.com",
+            "pageTitle": "Example",
+            "pageX": 220.0,
+            "pageY": 500.0,
+            "rect": ["x": 220.0, "y": 500.0, "width": 2.0, "height": 2.0]
+        ])
+
+        let anchor = browser.anchorRectInWebView()
+        XCTAssertEqual(anchor.origin.x, 220.0, accuracy: 1.0)
+        if browser.webView.isFlipped {
+            // In flipped WKWebView, bottom clicks stay near y = 500 (not inverted to the top).
+            XCTAssertEqual(anchor.origin.y, 500.0, accuracy: 1.0)
+        } else {
+            XCTAssertEqual(anchor.origin.y, browser.webView.bounds.height - 500.0 - anchor.height, accuracy: 1.0)
+        }
+    }
 }

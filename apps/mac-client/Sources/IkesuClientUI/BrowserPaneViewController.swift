@@ -1149,12 +1149,9 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         self.commentPopover = popover
         self.activePopoverVC = popoverVC
 
-        if !selectionCommentButton.isHidden, selectionCommentButton.bounds.width > 0 {
-            popover.show(relativeTo: selectionCommentButton.bounds, of: selectionCommentButton, preferredEdge: .minY)
-        } else {
-            let anchor = anchorRectInWebView()
-            popover.show(relativeTo: anchor, of: webView, preferredEdge: .minY)
-        }
+        let anchor = anchorRectInWebView()
+        let preferredEdge: NSRectEdge = webView.isFlipped ? .maxY : .minY
+        popover.show(relativeTo: anchor, of: webView, preferredEdge: preferredEdge)
     }
 
     func popoverDidClose(_ notification: Notification) {
@@ -1162,14 +1159,26 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         activePopoverVC = nil
     }
 
-    private func anchorRectInWebView() -> NSRect {
+    func anchorRectInWebView() -> NSRect {
         let bounds = webView.bounds
         guard let rect = currentSelectionViewportRect else {
             return NSRect(x: max(20, bounds.midX - 10), y: max(20, bounds.midY - 10), width: 20, height: 20)
         }
-        let yInWebView = max(8, min(bounds.height - 24, bounds.height - rect.origin.y - rect.height))
-        let xInWebView = max(8, min(bounds.width - 24, rect.origin.x))
-        return NSRect(x: xInWebView, y: yInWebView, width: max(12, rect.width), height: max(12, rect.height))
+        let zoom = webView.pageZoom
+        let scaledX = rect.origin.x * zoom
+        let scaledY = rect.origin.y * zoom
+        let scaledW = max(12, rect.width * zoom)
+        let scaledH = max(12, rect.height * zoom)
+        let rawY: CGFloat
+        if webView.isFlipped {
+            // WKWebView is flipped (origin at top-left, matching CSS viewport coordinates).
+            rawY = scaledY
+        } else {
+            rawY = bounds.height - scaledY - scaledH
+        }
+        let yInWebView = max(8, min(max(8, bounds.height - scaledH - 8), rawY))
+        let xInWebView = max(8, min(max(8, bounds.width - scaledW - 8), scaledX))
+        return NSRect(x: xInWebView, y: yInWebView, width: scaledW, height: scaledH)
     }
 
     private func addQueuedComment(selection: BrowserSelectionContext, commentText: String) {
