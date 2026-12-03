@@ -961,6 +961,7 @@ func (r *DecisionRegistry) submitSteps(ctx context.Context, entry *decisionEntry
 		if work.HasImages && slices.Contains([]string{"answered", "cancelled", "expired"}, before.Status) && r.Rich != nil {
 			_ = r.Rich.Resolve(ctx, entry.MachineID, id, before.Status, time.Now().UnixMilli())
 		}
+		r.onResolved(ctx, entry.MachineID, before)
 		if before.Status == "answered" {
 			return map[string]any{"status": "answered_elsewhere"}, nil
 		}
@@ -1006,6 +1007,7 @@ func (r *DecisionRegistry) checkOutcome(ctx context.Context, machineID, decision
 		return map[string]any{"status": "unknown", "message": fmt.Sprintf("保存結果を確認できません: %v", err)}
 	}
 	if saved.Status == "answered" {
+		r.onResolved(ctx, machineID, saved)
 		if out != nil && out.Code == 0 {
 			return map[string]any{"status": "answered"}
 		}
@@ -1015,6 +1017,7 @@ func (r *DecisionRegistry) checkOutcome(ctx context.Context, machineID, decision
 		return map[string]any{"status": "unknown", "message": "保存済みの回答は確認できましたが、今回の送信かを特定できません"}
 	}
 	if saved.Status == "cancelled" || saved.Status == "expired" {
+		r.onResolved(ctx, machineID, saved)
 		return map[string]any{"status": saved.Status}
 	}
 	failMsg := "回答を保存できませんでした"

@@ -90,11 +90,15 @@ object DecisionState : AnswerChannel {
         return ok && keys.isNotEmpty()
     }
 
+    val pendingAnswerKeys = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     override fun answer(decisionId: String, optionIds: List<String>, text: String, images: List<ByteArray>, sequence: String): Boolean {
         val (source, id) = split(decisionId) ?: return false
-        return sources[source]?.send(JSONObject().put("type", "answer").put("id", id).put("sequence", sequence)
+        val sent = sources[source]?.send(JSONObject().put("type", "answer").put("id", id).put("sequence", sequence)
             .put("options", JSONArray(optionIds)).put("text", text)
             .put("images", JSONArray(images.map { Base64.encodeToString(it, Base64.NO_WRAP) }))) == true
+        if (sent && sequence.isNotEmpty()) pendingAnswerKeys[sequence] = decisionId
+        return sent
     }
 
     /** Relay connections that still need the operate signature. */
@@ -428,7 +432,9 @@ class DecisionService : Service() {
         val old = (0 until previous.length()).mapNotNull { previous.optJSONObject(it) }.associate { it.optString("id") to it.optBoolean("notify") }
         val currentKeys = (0 until items.length()).map { items.getJSONObject(it).getString("id") }.toSet()
         val sourcePrefix = DecisionState.key(source.id, "")
-        (old.keys.filter { it.startsWith(sourcePrefix) } - currentKeys).forEach { key -> posted.remove(key); notificationIds.remove(key)?.let(manager::cancel) }
+        val staleKeys = (old.keys.filter { it.startsWith(sourcePrefix) } + notificationIds.keys.filter { it.startsWith(sourcePrefix) }).toSet() - currentKeys
+        staleKeys.forEach { key -> posted.remove(key); notificationIds.remove(key)?.let(manager::cancel) }
+        if (staleKeys.isNotEmpty()) DecisionState.pendingAnswerKeys.entries.removeAll { it.value in staleKeys }
         // A decision that is gone may ring again only if it comes back as a new one.
         alerted.removeAll { it.startsWith(sourcePrefix) && it !in currentKeys }
         val before = source.decisions
@@ -524,13 +530,17 @@ class DecisionService : Service() {
         postDecision(key, item, source.operable, quietUpdate = true, status = "送信中…", buttons = false)
     }
 
-    /** The PC's answer to a notification button: gone when answered, otherwise the reason on the notification. */
+    /** The PC's answer to a notification button or in-app submit: cancel notification immediately on terminal status. */
     private fun notificationAnswerResult(message: JSONObject) {
-        val key = notificationAnswers.remove(message.optString("sequence")) ?: return
+        val sequence = message.optString("sequence")
+        val fromNotification = notificationAnswers.remove(sequence)
+        val fromApp = DecisionState.pendingAnswerKeys.remove(sequence)
+        val key = fromNotification ?: fromApp ?: return
         val status = message.optString("status")
         if (status == "answered" || status == "answered_elsewhere" || status == "cancelled" || status == "expired") {
-            notificationIds[key]?.let(manager::cancel); posted.remove(key); return
+            notificationIds.remove(key)?.let(manager::cancel); posted.remove(key); return
         }
+        if (fromNotification == null) return
         val item = jsonItems(DecisionState.decisions).firstOrNull { it.optString("id") == key } ?: return
         val operable = DecisionState.split(key)?.let { DecisionState.sources[it.first]?.operable } == true
         postDecision(key, item, operable, quietUpdate = true, status = message.optString("message", "回答できませんでした"))
