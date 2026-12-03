@@ -41,7 +41,48 @@ final class BrowserPaneRootView: NSView {
     }
 }
 
-final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, WKScriptMessageHandler, NSTextFieldDelegate, NSPopoverDelegate {
+enum BrowserDownloadPolicy {
+    /// Returns a safe, non-colliding destination URL inside `directory`.
+    static func uniqueDestinationURL(
+        in directory: URL,
+        suggestedFilename: String,
+        fileManager: FileManager = .default
+    ) -> URL {
+        let baseName = URL(fileURLWithPath: suggestedFilename).lastPathComponent
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let sanitized = (baseName.isEmpty || baseName == "." || baseName == "..") ? "download" : baseName
+
+        let candidate = directory.appendingPathComponent(sanitized)
+        if !fileManager.fileExists(atPath: candidate.path) {
+            return candidate
+        }
+
+        let ext = candidate.pathExtension
+        let stem = ext.isEmpty ? sanitized : String(sanitized.dropLast(ext.count + 1))
+        for index in 1...999 {
+            let numbered = ext.isEmpty ? "\(stem) (\(index))" : "\(stem) (\(index)).\(ext)"
+            let next = directory.appendingPathComponent(numbered)
+            if !fileManager.fileExists(atPath: next.path) {
+                return next
+            }
+        }
+        return directory.appendingPathComponent("\(UUID().uuidString)-\(sanitized)")
+    }
+
+    /// Ignores benign WebKit cancellations and download policy handoffs (e.g. WebKitErrorDomain 102).
+    static func shouldIgnoreNavigationError(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
+            return true
+        }
+        if nsError.domain == "WebKitErrorDomain" && (nsError.code == 102 || nsError.code == 204) {
+            return true
+        }
+        return false
+    }
+}
+
+final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, WKDownloadDelegate, WKScriptMessageHandler, NSTextFieldDelegate, NSPopoverDelegate {
     private static let selectionHandlerName = "ikesuSelection"
 
     private let urlStore: WorkspaceURLStore
@@ -90,6 +131,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     private var tabsByContext: [String: [BrowserPageTab]] = [:]
     private var activeTabIndexByContext: [String: Int] = [:]
     private var faviconCache: [String: NSImage] = [:]
+    private var activeDownloads: [ObjectIdentifier: URL] = [:]
 
     private(set) var webView: WKWebView!
     let commentTray: BrowserCommentTrayView
@@ -1250,6 +1292,71 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
     }
 
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        if navigationAction.shouldPerformDownload {
+            decisionHandler(.download)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationResponse: WKNavigationResponse,
+        decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
+    ) {
+        if !navigationResponse.canShowMIMEType {
+            decisionHandler(.download)
+            return
+        }
+        if let http = navigationResponse.response as? HTTPURLResponse,
+           let disposition = http.value(forHTTPHeaderField: "Content-Disposition")?.lowercased(),
+           disposition.contains("attachment") {
+            decisionHandler(.download)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    func download(
+        _ download: WKDownload,
+        decideDestinationUsing response: URLResponse,
+        suggestedFilename: String,
+        completionHandler: @escaping (URL?) -> Void
+    ) {
+        let downloadsDir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let destination = BrowserDownloadPolicy.uniqueDestinationURL(
+            in: downloadsDir,
+            suggestedFilename: suggestedFilename
+        )
+        activeDownloads[ObjectIdentifier(download)] = destination
+        completionHandler(destination)
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        let destination = activeDownloads.removeValue(forKey: ObjectIdentifier(download))
+        if let destination {
+            NSWorkspace.shared.activateFileViewerSelecting([destination])
+        }
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        activeDownloads.removeValue(forKey: ObjectIdentifier(download))
+    }
+
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         handleNavigationError(error)
     }
@@ -1259,10 +1366,10 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     private func handleNavigationError(_ error: Error) {
-        let nsError = error as NSError
-        if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
+        if BrowserDownloadPolicy.shouldIgnoreNavigationError(error) {
             return
         }
+        let nsError = error as NSError
         guard currentContextKey == loadedContextKey else { return }
         let failedURL = nsError.userInfo[NSURLErrorFailingURLStringErrorKey] as? String ?? urlField.stringValue
         loadErrorPage(urlString: failedURL, message: error.localizedDescription)
