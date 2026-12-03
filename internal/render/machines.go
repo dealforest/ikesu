@@ -83,9 +83,10 @@ type MachineSidebar struct {
 	Hits             []MachineHit
 	PaneStatus       []string
 	PaneStatusInline bool
-	DropMachine      string
-	DropIndex        *int
-	DropSection      model.Section
+	DropMachine       string
+	DropIndex         *int
+	DropSection       model.Section
+	DropSourceSection model.Section
 	// ConnectionBlinkTime sets the blink phase for both sidebars.
 	ConnectionBlinkTime time.Time
 	// Collapsed hides a machine's space rows; only the client remembers it.
@@ -445,33 +446,33 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input, stallLines map[int
 				dropIndex = sectionDropIndex(in)
 			}
 		}
-		if dropIndex != nil && hit.Workspace != 0 && !entry.offline {
+		if dropIndex != nil && hit.Workspace != 0 && !entry.offline && group.Input != nil && group.Input.State != nil {
 			drop := *dropIndex
-			if entry.row.Kind == RowWorkspace && entry.row.Ws == drop {
-				dropX, dropBoundary = x, y
-				if !bands && group.ID == m.DropMachine && m.DropSection == "" && len(m.Hits) > 1 {
-					previous := m.Hits[len(m.Hits)-2]
-					if previous.Machine == group.ID && previous.Row.Kind == RowCardBlank && previous.Rect.Y == y-1 {
-						dropBoundary = previous.Rect.Y
-					}
+			groupState := group.Input.State
+			rowSection := groupState.Workspaces[entry.row.Ws].SidebarSection()
+			sectionAllowed := true
+			if group.ID == m.DropMachine && m.DropSection != "" {
+				sectionAllowed = rowSection == m.DropSection
+			} else if group.ID == m.DropMachine && m.DropSourceSection != "" {
+				sectionAllowed = rowSection == m.DropSourceSection
+			} else if group.ID == m.Active && group.Input.Dragging && group.Input.DragSection != "" {
+				sectionAllowed = rowSection == group.Input.DragSection
+			} else if group.ID == m.Active && group.Input.Dragging && group.Input.DraggedWorkspace >= 0 && group.Input.DraggedWorkspace < len(groupState.Workspaces) {
+				sectionAllowed = rowSection == groupState.Workspaces[group.Input.DraggedWorkspace].SidebarSection()
+			}
+			if sectionAllowed {
+				if entry.row.Kind == RowWorkspace && entry.row.Ws == drop {
+					dropX, dropBoundary = x, y
+					dropAtWorkspace = true
+				} else if !dropAtWorkspace && entry.row.isWorkspaceCard() && entry.row.Ws == drop-1 {
+					dropX, dropBoundary = x, y+1
 				}
-				dropAtWorkspace = true
-			} else if !dropAtWorkspace && entry.row.isWorkspaceCard() && entry.row.Ws == drop-1 {
-				dropX, dropBoundary = x, y+1
 			}
 		}
 		y++
 	}
-	if bands && dropBoundary >= area.Y && dropBoundary <= area.Y+area.H {
+	if dropBoundary >= area.Y && dropBoundary <= area.Y+area.H {
 		drawMachineInsertion(f, area, dropX, dropBoundary, dropAtWorkspace)
-	} else if dropBoundary >= area.Y && dropBoundary < area.Y+area.H {
-		for x := dropX; x < area.X+area.W; x++ {
-			if cell := f.Cell(x, dropBoundary); cell != nil {
-				style := cell.Style
-				style.Fg = f.Palette.Accent
-				f.Set(x, dropBoundary, "─", style)
-			}
-		}
 	}
 }
 

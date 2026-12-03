@@ -167,13 +167,41 @@ func (a *App) sidebarGestureMouseAt(ev input.Event, now time.Time) {
 		g.section = ""
 		g.drop = -1
 		r, ok := a.sidebarRowAt(m.X, m.Y)
+		if !ok || r.Kind == render.RowRule || (r.Kind == render.RowBlank && r.Section == "") {
+			if snapped, found := a.snapSidebarDropRow(m.X, m.Y); found {
+				r, ok = snapped, true
+			}
+		}
 		if !ok {
 			return
 		}
 		source := a.st.Workspaces[g.ws].SidebarSection()
-		if r.Kind == render.RowSection || r.Kind == render.RowBlank {
+		if r.Kind == render.RowSection {
 			if r.Section != source {
 				g.section = r.Section
+			} else {
+				for i, w := range a.st.Workspaces {
+					if w.SidebarSection() == r.Section {
+						g.drop = i
+						break
+					}
+				}
+			}
+			return
+		}
+		if r.Kind == render.RowBlank {
+			if r.Section != source {
+				g.section = r.Section
+			} else {
+				last := -1
+				for i, w := range a.st.Workspaces {
+					if w.SidebarSection() == r.Section {
+						last = i
+					}
+				}
+				if last >= 0 {
+					g.drop = last + 1
+				}
 			}
 			return
 		}
@@ -225,6 +253,40 @@ func (a *App) sidebarGestureMouseAt(ev input.Event, now time.Time) {
 			a.exec(model.CmdSelectWorkspace{Index: g.ws})
 		}
 	}
+}
+
+func (a *App) snapSidebarDropRow(x, y int) (render.SidebarRow, bool) {
+	area := a.st.SidebarArea()
+	if x < area.X || x >= area.X+area.W-1 {
+		return render.SidebarRow{}, false
+	}
+	view := a.sidebarView()
+	if y < view.Workspace.Rect.Y || y >= view.Workspace.Rect.Y+view.Workspace.Rect.H {
+		return render.SidebarRow{}, false
+	}
+	bestDist := 1 << 30
+	var best render.SidebarRow
+	found := false
+	for _, pos := range view.Rows {
+		if pos.Right || (pos.Row.Kind == render.RowBlank && pos.Row.Section == "") {
+			continue
+		}
+		switch pos.Row.Kind {
+		case render.RowSection, render.RowBlank, render.RowWorkspace, render.RowGit, render.RowCardBlank:
+		default:
+			continue
+		}
+		dist := y - pos.Y
+		if dist < 0 {
+			dist = -dist
+		}
+		if dist < bestDist {
+			bestDist = dist
+			best = pos.Row
+			found = true
+		}
+	}
+	return best, found
 }
 
 // expandCollapsedSidebar returns the two-cell strip to its remembered width.

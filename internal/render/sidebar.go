@@ -353,23 +353,29 @@ func drawSidebar(f *Frame, s *model.AppState, in Input) {
 	}
 	if drop != nil && in.Dragging {
 		boundary := -1
+		beforeCard := false
+		targetSection := in.DragSection
+		if targetSection == "" && in.DraggedWorkspace >= 0 && in.DraggedWorkspace < len(s.Workspaces) {
+			targetSection = s.Workspaces[in.DraggedWorkspace].SidebarSection()
+		}
 		for _, pos := range view.Rows {
+			if !pos.Row.isWorkspaceCard() || pos.Row.Ws < 0 || pos.Row.Ws >= len(s.Workspaces) {
+				continue
+			}
+			if targetSection != "" && s.Workspaces[pos.Row.Ws].SidebarSection() != targetSection {
+				continue
+			}
 			if pos.Row.Kind == RowWorkspace && pos.Row.Ws == *drop {
 				boundary = pos.Y
+				beforeCard = true
 				break
 			}
-			if (pos.Row.Kind == RowWorkspace || pos.Row.Kind == RowGit || pos.Row.Kind == RowCardBlank) && pos.Row.Ws == *drop-1 {
+			if pos.Row.Ws == *drop-1 {
 				boundary = pos.Y + 1
 			}
 		}
-		if boundary >= view.Workspace.Rect.Y && boundary < view.Workspace.Rect.Y+view.Workspace.Rect.H {
-			for x := ix; x < ix+iw; x++ {
-				if cell := f.Cell(x, boundary); cell != nil {
-					style := cell.Style
-					style.Fg = f.Palette.Accent
-					f.Set(x, boundary, "─", style)
-				}
-			}
+		if boundary >= view.Workspace.Rect.Y && boundary <= view.Workspace.Rect.Y+view.Workspace.Rect.H {
+			drawMachineInsertion(f, layout.Rect{X: ix, Y: view.Workspace.Rect.Y, W: iw, H: view.Workspace.Rect.H}, ix, boundary, beforeCard)
 		}
 	}
 

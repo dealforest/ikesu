@@ -60,33 +60,59 @@ func (m *machineClient) dragInput(event input.Event) error {
 	if !d.started {
 		return nil
 	}
-	for _, hit := range m.sidebar.Hits {
-		if hit.Machine != d.id || hit.Right || hit.Header || hit.IsHeaderButton() || hit.Rule ||
-			!contains(hit.Rect.X, hit.Rect.Y, hit.Rect.W, hit.Rect.H, event.Mouse.X, event.Mouse.Y) {
+	d.drop, d.targetSection = -1, ""
+	var matched *render.MachineHit
+	onOtherMachine := false
+	for i := range m.sidebar.Hits {
+		hit := &m.sidebar.Hits[i]
+		if hit.Right || !contains(hit.Rect.X, hit.Rect.Y, hit.Rect.W, hit.Rect.H, event.Mouse.X, event.Mouse.Y) {
 			continue
 		}
-		d.drop, d.targetSection = -1, ""
-		switch hit.Row.Kind {
-		case render.RowSection, render.RowBlank:
-			if hit.Row.Section != d.section && (hit.Row.Kind == render.RowSection || !d.released) {
-				d.targetSection = hit.Row.Section
+		if hit.Machine != d.id {
+			onOtherMachine = true
+			continue
+		}
+		if hit.Header || hit.IsHeaderButton() {
+			continue
+		}
+		matched = hit
+		break
+	}
+	needsSnap := matched == nil || matched.Rule || matched.Row.Kind == render.RowRule || (matched.Row.Kind == render.RowBlank && matched.Row.Section == "")
+	if needsSnap && !onOtherMachine {
+		if snapped := m.snapSidebarDropHit(d.id, event.Mouse.X, event.Mouse.Y); snapped != nil {
+			matched = snapped
+		}
+	}
+	if matched != nil && !matched.Rule && matched.Row.Kind != render.RowRule {
+		state := m.endpoints[d.id].snapshot.State
+		switch matched.Row.Kind {
+		case render.RowSection:
+			if matched.Row.Section != d.section {
+				d.targetSection = matched.Row.Section
+			} else if first := firstWorkspaceInSection(state, matched.Row.Section); first >= 0 {
+				d.drop = first
+			}
+		case render.RowBlank:
+			if matched.Row.Section != "" {
+				if matched.Row.Section != d.section {
+					d.targetSection = matched.Row.Section
+				} else if last := lastWorkspaceInSection(state, matched.Row.Section); last >= 0 {
+					d.drop = last + 1
+				}
 			}
 		case render.RowWorkspace, render.RowGit, render.RowCardBlank:
-			state := m.endpoints[d.id].snapshot.State
-			d.drop = hit.Row.Ws
-			if section := state.Workspaces[hit.Row.Ws].SidebarSection(); section != d.section {
+			d.drop = matched.Row.Ws
+			if section := state.Workspaces[matched.Row.Ws].SidebarSection(); section != d.section {
 				d.targetSection = section
-			} else if !hit.Oyagoi && hit.Row.Ws > d.source {
+			} else if !matched.Oyagoi && matched.Row.Ws > d.source {
 				// HQ is always drawn above the machine sections.
 				d.drop++
 			}
-		default:
-			continue
 		}
-		if !d.released {
-			return m.paint()
-		}
-		break
+	}
+	if !d.released {
+		return m.paint()
 	}
 	if d.released {
 		if d.workspace == 0 || (d.drop < 0 && d.targetSection == "") {
@@ -97,6 +123,73 @@ func (m *machineClient) dragInput(event input.Event) error {
 		return m.paint()
 	}
 	return nil
+}
+
+func firstWorkspaceInSection(s *model.AppState, sec model.Section) int {
+	if s == nil {
+		return -1
+	}
+	for i, w := range s.Workspaces {
+		if w.SidebarSection() == sec {
+			return i
+		}
+	}
+	return -1
+}
+
+func lastWorkspaceInSection(s *model.AppState, sec model.Section) int {
+	if s == nil {
+		return -1
+	}
+	last := -1
+	for i, w := range s.Workspaces {
+		if w.SidebarSection() == sec {
+			last = i
+		}
+	}
+	return last
+}
+
+func (m *machineClient) snapSidebarDropHit(machineID string, x, y int) *render.MachineHit {
+	var best *render.MachineHit
+	bestDist := 1 << 30
+	inSidebarX := false
+	minY, maxY := 1<<30, -1
+	for i := range m.sidebar.Hits {
+		h := &m.sidebar.Hits[i]
+		if h.Machine != machineID || h.Right || h.Header || h.IsHeaderButton() {
+			continue
+		}
+		if x >= h.Rect.X && x < h.Rect.X+h.Rect.W {
+			inSidebarX = true
+		}
+		if h.Rect.Y < minY {
+			minY = h.Rect.Y
+		}
+		if h.Rect.Y > maxY {
+			maxY = h.Rect.Y
+		}
+		if h.Rule || h.Row.Kind == render.RowRule || (h.Row.Kind == render.RowBlank && h.Row.Section == "") {
+			continue
+		}
+		switch h.Row.Kind {
+		case render.RowSection, render.RowBlank, render.RowWorkspace, render.RowGit, render.RowCardBlank:
+		default:
+			continue
+		}
+		dist := y - h.Rect.Y
+		if dist < 0 {
+			dist = -dist
+		}
+		if dist < bestDist {
+			bestDist = dist
+			best = h
+		}
+	}
+	if !inSidebarX || maxY < 0 || y < minY || y > maxY+1 {
+		return nil
+	}
+	return best
 }
 
 func (m *machineClient) flushDrag() error {

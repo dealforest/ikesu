@@ -138,9 +138,9 @@ func (m *machineClient) paint() error {
 		m.sidebar.Oyagoi = m.oyagoiForSidebar()
 	}
 	m.sidebar.DropMachine, m.sidebar.DropIndex = "", nil
-	m.sidebar.DropSection = ""
+	m.sidebar.DropSection, m.sidebar.DropSourceSection = "", ""
 	if m.drag != nil && m.drag.started {
-		m.sidebar.DropMachine, m.sidebar.DropSection = m.drag.id, m.drag.targetSection
+		m.sidebar.DropMachine, m.sidebar.DropSection, m.sidebar.DropSourceSection = m.drag.id, m.drag.targetSection, m.drag.section
 		if m.drag.drop >= 0 {
 			m.sidebar.DropIndex = &m.drag.drop
 		}
