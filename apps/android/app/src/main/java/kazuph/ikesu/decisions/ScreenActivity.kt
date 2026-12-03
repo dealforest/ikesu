@@ -63,6 +63,9 @@ internal fun screenSendBlock(connected: Boolean, operable: Boolean, screenId: In
     else -> ScreenSendBlock.NONE
 }
 
+internal fun formatScreenHeaderLabel(base: String, sourceCount: Int): String =
+    if (sourceCount >= 2) "$base ▾" else base
+
 /** Messages about the remote screen, handed from DecisionService to the open ScreenActivity on the main thread. */
 object ScreenBus {
     var listener: ((source: String, message: JSONObject) -> Unit)? = null
@@ -238,6 +241,10 @@ class ScreenActivity : Activity() {
         return (all.firstOrNull { it.connected && it.operable } ?: all.firstOrNull { it.connected } ?: all.firstOrNull())?.id
     }
 
+    private fun setStatusText(base: String) {
+        status.text = formatScreenHeaderLabel(base, DecisionState.sources.size)
+    }
+
     /** Shows the PC's screen when it can be operated, or keeps the last screen readable in a thin-network banner. */
     private fun refresh() {
         if (!::cover.isInitialized) return
@@ -249,7 +256,7 @@ class ScreenActivity : Activity() {
             cover.visibility = View.VISIBLE; coverText.text = message
             coverButton.visibility = if (action == null) View.GONE else View.VISIBLE
             coverButton.text = action ?: ""; coverButton.setOnClickListener { run() }
-            status.text = name
+            setStatusText(name)
         }
         fun showOfflineBanner(message: String, action: String?, run: () -> Unit) {
             cover.visibility = View.GONE
@@ -258,7 +265,7 @@ class ScreenActivity : Activity() {
             offlineBannerButton.visibility = if (action == null) View.GONE else View.VISIBLE
             offlineBannerButton.text = action ?: ""
             offlineBannerButton.setOnClickListener { run() }
-            status.text = "$name（閲覧のみ）"
+            setStatusText("$name（閲覧のみ）")
         }
         when {
             t == null -> show("PC が登録されていません。右上の ⚙ の設定で、PC を登録してください。", "設定を開く") { openPanel("settings") }
@@ -276,7 +283,7 @@ class ScreenActivity : Activity() {
             else -> {
                 cover.visibility = View.GONE
                 offlineBanner.visibility = View.GONE
-                status.text = name
+                setStatusText(name)
                 if (started && screenId < 0 && !opening && view.cols > 0) open(view.cols, view.rows)
             }
         }
@@ -385,7 +392,7 @@ class ScreenActivity : Activity() {
             setOnClickListener { openPanel("settings") }
         }
         markBell()
-        status = TextView(this).apply { text = name; setOnClickListener { choosePc() }; setTextColor(GREEN); textSize = 18f; setPadding((12 * dp).toInt(), (6 * dp).toInt(), (20 * dp).toInt(), (6 * dp).toInt()) }
+        status = TextView(this).apply { text = formatScreenHeaderLabel(name, DecisionState.sources.size); setOnClickListener { choosePc() }; setTextColor(GREEN); textSize = 18f; setPadding((12 * dp).toInt(), (6 * dp).toInt(), (20 * dp).toInt(), (6 * dp).toInt()) }
 
         // The owner's Termux layout (dotfiles/.termux/termux.properties), plus ⇧, ⌘, the ikesu prefix, voice, files and the keyboard.
         val rows = listOf(
@@ -927,7 +934,7 @@ class ScreenActivity : Activity() {
                                 // 文字にしている間に音量の下を押していたら、打ち終えてから Enter を1回押す。
                                 // 文字と同時に届くと貼り付けとして読まれることがあるので、少し間をあけて押す。
                                 if (voiceDown.textDone(true)) status.postDelayed({ send(byteArrayOf(13)) }, 200)
-                                status.text = "${target()?.name ?: "PC"} の画面"
+                                setStatusText("${target()?.name ?: "PC"} の画面")
                             } else {
                                 voiceDown.textDone(false)
                                 input?.let { field ->
@@ -1046,7 +1053,7 @@ class ScreenActivity : Activity() {
                 opening = false; openingFrom = null; screenId = message.optInt("screen")
                 supportsScreenReply = message.optBoolean("terminal_reply", false)
                 scanner = NativeUiScanner(); lastMenu = null; paneLayout = null
-                status.text = "${target()?.name ?: "PC"} の画面"
+                setStatusText("${target()?.name ?: "PC"} の画面")
                 updateInputHint()
                 // The size changed while opening (the keyboard, for example): send the latest one.
                 wanted?.let { (c, r) -> if (c != message.optInt("cols") || r != message.optInt("rows")) sizeChanged(c, r) }
@@ -1064,7 +1071,7 @@ class ScreenActivity : Activity() {
                 }
             }
             "screen_closed" -> if (message.optInt("screen") == screenId) { hasRenderedScreen = false; screenId = -1; supportsScreenReply = false; paneLayout = null; view.clear(); Toast.makeText(this, "PC 側で画面が閉じました", Toast.LENGTH_LONG).show(); refresh() }
-            "screen_file_saved" -> { status.text = "${target()?.name ?: "PC"} の画面"; notifySaved(message.optString("path")) }
+            "screen_file_saved" -> { setStatusText("${target()?.name ?: "PC"} の画面"); notifySaved(message.optString("path")) }
             "connection_lost" -> {
                 if (isFinishing) return
                 closeNative(); choosing = null; answeredInput = null; view.removeCallbacks(choiceTimeout)
