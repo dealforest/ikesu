@@ -354,11 +354,23 @@ func TestPairingOperateScreenBeatAndMediaFetch(t *testing.T) {
 	}
 
 	// 5. Revoke disconnects active app session on ReloadDevices.
+	// 2b. Reconnecting from the same paired device evicts the older session via CloseConn
+	// so half-open mobile sockets cannot fill up the relay's MAX_APPS slots.
+	appInit2 := NewNoiseInitiator(appNoiseKP, kp.PublicKey, roomBytes)
+	tr.init["app2"] = appInit2
+	hub.OnOpen("app2", "app", devIDBytes)
+	am2, _ := appInit2.WriteFirst(kp.PublicKey)
+	hub.OnData("app2", am2)
+	tr.waitMsg(t, "app2", func(m map[string]any) bool { return m["type"] == "notice" })
+	if !tr.closed["app1"] {
+		t.Fatal("expected older session app1 to be evicted when same device reconnects as app2")
+	}
+
 	if ok, err := RevokeDevice(cfgDir, dev.Device); err != nil || !ok {
 		t.Fatalf("RevokeDevice = (%v, %v)", ok, err)
 	}
 	hub.ReloadDevices()
-	if !tr.closed["app1"] {
+	if !tr.closed["app2"] {
 		t.Fatal("expected revoked device connection closed")
 	}
 }

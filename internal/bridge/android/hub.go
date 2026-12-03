@@ -897,8 +897,31 @@ func (s *session) handshake(buffer []byte) {
 	s.mu.Unlock()
 
 	if role == "app" && dev != nil {
+		// Evict any older sessions for the same authenticated device so half-open
+		// mobile WebSockets do not accumulate and exhaust the relay's MAX_APPS slots.
+		s.hub.evictOtherAppSessions(dev.Device, s)
 		s.hub.opts.Log(fmt.Sprintf("%s が接続しました", dev.Name))
 		go s.sendNotice()
+	}
+}
+
+func (h *MobileHub) evictOtherAppSessions(deviceID string, keep *session) {
+	h.mu.Lock()
+	candidates := make([]*session, 0, len(h.sessions))
+	for _, other := range h.sessions {
+		if other != keep && other.role == "app" {
+			candidates = append(candidates, other)
+		}
+	}
+	h.mu.Unlock()
+
+	for _, other := range candidates {
+		other.mu.Lock()
+		sameDevice := other.device != nil && other.device.Device == deviceID && !other.closed
+		other.mu.Unlock()
+		if sameDevice {
+			other.close(false, true)
+		}
 	}
 }
 
