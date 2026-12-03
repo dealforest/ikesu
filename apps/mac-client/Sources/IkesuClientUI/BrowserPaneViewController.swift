@@ -56,6 +56,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     var onSendReviewTextToPane: ((_ paneID: String, _ text: String, _ completion: @escaping (Bool, String) -> Void) -> Void)?
     var onPageZoomChanged: ((Double) -> Void)?
     var onContextURLChanged: ((_ contextKey: String, _ url: String) -> Void)?
+    var onAllTabsClosed: (() -> Void)?
 
     private final class BrowserPageTab {
         let id = UUID()
@@ -153,6 +154,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         wv.navigationDelegate = self
         wv.isInspectable = true
         wv.allowsMagnification = true
+        wv.setValue(false, forKey: "drawsBackground")
         wv.pageZoom = webView?.pageZoom ?? CGFloat(initialPageZoom)
         wv.translatesAutoresizingMaskIntoConstraints = false
         wv.setContentHuggingPriority(.init(1), for: .horizontal)
@@ -449,6 +451,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             attachWebView(fresh.webView)
             showActiveTab()
             loadWelcomePage()
+            onAllTabsClosed?()
             return
         }
         tabsByContext[key] = tabs
@@ -472,6 +475,8 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         root.setContentHuggingPriority(.init(1), for: .horizontal)
         root.setContentCompressionResistancePriority(.init(1), for: .horizontal)
 
+        webViewContainer.wantsLayer = true
+        webViewContainer.layer?.backgroundColor = theme.terminalBG.nsColor.cgColor
         webViewContainer.translatesAutoresizingMaskIntoConstraints = false
         webViewContainer.setContentHuggingPriority(.init(1), for: .horizontal)
         webViewContainer.setContentHuggingPriority(.init(1), for: .vertical)
@@ -1302,21 +1307,14 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     private func loadWelcomePage() {
+        let bg = theme.terminalBG.hexString
         let html = """
         <!DOCTYPE html>
-        <html lang="ja">
+        <html>
         <head><meta charset="utf-8"><style>
-          body { font-family: -apple-system, sans-serif; margin: 36px; color: #162033; background: #f8fafc; line-height: 1.6; }
-          .card { background: #fff; border: 1px solid #dbe3ef; border-radius: 14px; padding: 22px; max-width: 620px; }
-          code { background: #eef2ff; padding: 2px 6px; border-radius: 6px; font-size: 12px; }
+          html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: \(bg); }
         </style></head>
-        <body>
-          <div class="card">
-            <h2>ikesu Native WebView ペイン</h2>
-            <p>上の URL バーに <code>localhost:5173</code> やローカル HTML パスを入力すると、現在のスペース・タブに紐づいて記憶されます。</p>
-            <p>ページ内のテキストを選択すると「💬 コメント」ボタンが表示され、AI へのフィードバックを残せます。</p>
-          </div>
-        </body>
+        <body></body>
         </html>
         """
         webView.loadHTMLString(html, baseURL: nil)

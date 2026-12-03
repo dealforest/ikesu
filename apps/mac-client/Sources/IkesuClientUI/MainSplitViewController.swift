@@ -158,6 +158,9 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
                 tab.url = url
             }
         }
+        browserPane.onAllTabsClosed = { [weak self] in
+            self?.collapseBrowserPane()
+        }
     }
 
     override func viewDidLayout() {
@@ -495,6 +498,20 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
         }
         browserPane.openURL(normalized, inNewTab: inNewTab)
         onManualURLOpened?(isBrowserOnLeft, normalized)
+    }
+
+    func collapseBrowserPane() {
+        guard !isBrowserCollapsed else { return }
+        isBrowserCollapsed = true
+        mutateCurrentTabState { tab in
+            tab.open = false
+            tab.url = ""
+            tab.browserOnLeft = isBrowserOnLeft
+        }
+        applyFrames()
+        terminalSurface.focus()
+        onLayoutStateChanged?(isBrowserOnLeft, isBrowserCollapsed)
+        onManualLayoutChanged?(isBrowserOnLeft, isBrowserCollapsed)
     }
 
     func showBrowserPane() {

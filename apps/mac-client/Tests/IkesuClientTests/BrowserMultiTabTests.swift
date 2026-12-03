@@ -52,6 +52,10 @@ final class BrowserMultiTabTests: XCTestCase {
         let iconViews = pane.tabBarStack.arrangedSubviews[0].subviews.compactMap { $0 as? NSImageView }
         XCTAssertEqual(iconViews.count, 1)
         XCTAssertNotNil(iconViews[0].image)
+
+        // Closing the very last tab collapses the browser pane automatically.
+        pane.closeBrowserTab(at: 0)
+        XCTAssertTrue(split.isBrowserCollapsed)
     }
 }
 
