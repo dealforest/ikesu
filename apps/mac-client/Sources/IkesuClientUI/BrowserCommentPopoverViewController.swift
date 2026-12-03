@@ -27,6 +27,25 @@ private final class CommentInputTextView: NSTextView {
     var onSubmitAdd: (() -> Void)?
     var onSubmitSendNow: (() -> Void)?
     var onCancelShortcut: (() -> Void)?
+    var placeholderText: String = "" {
+        didSet { needsDisplay = true }
+    }
+    var placeholderColor: NSColor = .secondaryLabelColor {
+        didSet { needsDisplay = true }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard string.isEmpty, !placeholderText.isEmpty else { return }
+        let origin = textContainerOrigin
+        let padding = textContainer?.lineFragmentPadding ?? 0
+        let drawOrigin = NSPoint(x: origin.x + padding, y: origin.y)
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font ?? NSFont.systemFont(ofSize: 12.5),
+            .foregroundColor: placeholderColor
+        ]
+        (placeholderText as NSString).draw(at: drawOrigin, withAttributes: attrs)
+    }
 
     override func keyDown(with event: NSEvent) {
         if !hasMarkedText() {
@@ -62,6 +81,7 @@ final class BrowserCommentPopoverViewController: NSViewController, NSTextViewDel
 
     let titleLabel = NSTextField(labelWithString: "選択箇所にコメント")
     let locationLabel = NSTextField(labelWithString: "")
+    let quoteContainer = NSView()
     let quoteLabel = NSTextField(wrappingLabelWithString: "")
     let targetRow = NSStackView()
     let targetLabel = NSTextField(labelWithString: "送信先:")
@@ -70,11 +90,16 @@ final class BrowserCommentPopoverViewController: NSViewController, NSTextViewDel
     let addButton = NSButton(title: "コメントを追加", target: nil, action: nil)
     let sendNowButton = NSButton(title: "今すぐ AI に送る", target: nil, action: nil)
 
-    private let placeholderLabel = NSTextField(labelWithString: "AIへのコメント・修正指示を入力...")
     private let commentTextView = CommentInputTextView()
 
     var isTargetPickerVisible: Bool {
         !targetRow.isHidden
+    }
+
+    var placeholderOrigin: NSPoint {
+        let origin = commentTextView.textContainerOrigin
+        let padding = commentTextView.textContainer?.lineFragmentPadding ?? 0
+        return NSPoint(x: origin.x + padding, y: origin.y)
     }
 
     init(
@@ -99,6 +124,8 @@ final class BrowserCommentPopoverViewController: NSViewController, NSTextViewDel
         root.wantsLayer = true
         root.layer?.backgroundColor = theme.surface.nsColor.cgColor
 
+        let trimmedQuote = selection.quote.trimmingCharacters(in: .whitespacesAndNewlines)
+        titleLabel.stringValue = trimmedQuote.isEmpty ? "この位置にコメント" : "選択箇所にコメント"
         titleLabel.font = .systemFont(ofSize: 13, weight: .bold)
         titleLabel.textColor = theme.text.nsColor
 
@@ -106,10 +133,13 @@ final class BrowserCommentPopoverViewController: NSViewController, NSTextViewDel
         locationLabel.textColor = theme.subtle.nsColor
         locationLabel.lineBreakMode = .byTruncatingTail
         locationLabel.maximumNumberOfLines = 1
-        let locText = [selection.heading, selection.selector]
+        var locParts = [selection.heading, selection.selector]
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-            .joined(separator: " · ")
+        if locParts.isEmpty, let px = selection.pageX, let py = selection.pageY {
+            locParts.append("座標 (\(Int(px.rounded())), \(Int(py.rounded())))")
+        }
+        let locText = locParts.joined(separator: " · ")
         locationLabel.stringValue = locText
         locationLabel.isHidden = locText.isEmpty
 
@@ -118,36 +148,27 @@ final class BrowserCommentPopoverViewController: NSViewController, NSTextViewDel
         headerStack.alignment = .leading
         headerStack.spacing = 2
 
-        let quoteContainer = NSView()
         quoteContainer.wantsLayer = true
         quoteContainer.layer?.backgroundColor = theme.terminalBG.nsColor.cgColor
+        quoteContainer.layer?.borderColor = theme.divider.nsColor.cgColor
+        quoteContainer.layer?.borderWidth = 1
         quoteContainer.layer?.cornerRadius = 6
         quoteContainer.translatesAutoresizingMaskIntoConstraints = false
-
-        let accentBar = NSView()
-        accentBar.wantsLayer = true
-        accentBar.layer?.backgroundColor = theme.accent.nsColor.cgColor
-        accentBar.translatesAutoresizingMaskIntoConstraints = false
-        quoteContainer.addSubview(accentBar)
 
         quoteLabel.font = .systemFont(ofSize: 11.5)
         quoteLabel.textColor = theme.subtle.nsColor
         quoteLabel.maximumNumberOfLines = 3
         quoteLabel.lineBreakMode = .byTruncatingTail
-        quoteLabel.stringValue = selection.quote.trimmingCharacters(in: .whitespacesAndNewlines)
+        quoteLabel.stringValue = trimmedQuote
         quoteLabel.translatesAutoresizingMaskIntoConstraints = false
         quoteContainer.addSubview(quoteLabel)
+        quoteContainer.isHidden = trimmedQuote.isEmpty
 
         NSLayoutConstraint.activate([
-            accentBar.leadingAnchor.constraint(equalTo: quoteContainer.leadingAnchor),
-            accentBar.topAnchor.constraint(equalTo: quoteContainer.topAnchor),
-            accentBar.bottomAnchor.constraint(equalTo: quoteContainer.bottomAnchor),
-            accentBar.widthAnchor.constraint(equalToConstant: 3),
-
-            quoteLabel.leadingAnchor.constraint(equalTo: accentBar.trailingAnchor, constant: 8),
-            quoteLabel.trailingAnchor.constraint(equalTo: quoteContainer.trailingAnchor, constant: -8),
-            quoteLabel.topAnchor.constraint(equalTo: quoteContainer.topAnchor, constant: 6),
-            quoteLabel.bottomAnchor.constraint(equalTo: quoteContainer.bottomAnchor, constant: -6)
+            quoteLabel.leadingAnchor.constraint(equalTo: quoteContainer.leadingAnchor, constant: 10),
+            quoteLabel.trailingAnchor.constraint(equalTo: quoteContainer.trailingAnchor, constant: -10),
+            quoteLabel.topAnchor.constraint(equalTo: quoteContainer.topAnchor, constant: 7),
+            quoteLabel.bottomAnchor.constraint(equalTo: quoteContainer.bottomAnchor, constant: -7)
         ])
 
         let textScroll = NSScrollView()
@@ -164,7 +185,9 @@ final class BrowserCommentPopoverViewController: NSViewController, NSTextViewDel
         commentTextView.backgroundColor = theme.terminalBG.nsColor
         commentTextView.textColor = theme.text.nsColor
         commentTextView.insertionPointColor = theme.text.nsColor
-        commentTextView.textContainerInset = NSSize(width: 4, height: 6)
+        commentTextView.textContainerInset = NSSize(width: 6, height: 6)
+        commentTextView.placeholderText = "AIへのコメント・修正指示を入力..."
+        commentTextView.placeholderColor = theme.subtle.nsColor.withAlphaComponent(0.7)
         commentTextView.isVerticallyResizable = true
         commentTextView.isHorizontallyResizable = false
         commentTextView.autoresizingMask = [.width]
@@ -174,15 +197,6 @@ final class BrowserCommentPopoverViewController: NSViewController, NSTextViewDel
         commentTextView.onSubmitSendNow = { [weak self] in self?.sendNowTapped() }
         commentTextView.onCancelShortcut = { [weak self] in self?.cancelTapped() }
         textScroll.documentView = commentTextView
-
-        placeholderLabel.font = .systemFont(ofSize: 12.5)
-        placeholderLabel.textColor = theme.subtle.nsColor.withAlphaComponent(0.7)
-        placeholderLabel.translatesAutoresizingMaskIntoConstraints = false
-        textScroll.addSubview(placeholderLabel)
-        NSLayoutConstraint.activate([
-            placeholderLabel.leadingAnchor.constraint(equalTo: textScroll.leadingAnchor, constant: 9),
-            placeholderLabel.topAnchor.constraint(equalTo: textScroll.topAnchor, constant: 6)
-        ])
 
         targetLabel.font = .systemFont(ofSize: 11.5, weight: .semibold)
         targetLabel.textColor = theme.subtle.nsColor
@@ -273,8 +287,7 @@ final class BrowserCommentPopoverViewController: NSViewController, NSTextViewDel
     }
 
     func textDidChange(_ notification: Notification) {
-        let hasAnyText = !commentTextView.string.isEmpty
-        placeholderLabel.isHidden = hasAnyText
+        commentTextView.needsDisplay = true
         updateActionButtons()
     }
 

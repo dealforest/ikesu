@@ -114,13 +114,24 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
     }
 
+    struct BrowserPinnedComment: Equatable {
+        let comment: BrowserReviewComment
+        var isSent: Bool
+        var number: Int
+    }
+
     let backButton = NSButton(title: "◀", target: nil, action: nil)
     let forwardButton = NSButton(title: "▶", target: nil, action: nil)
     let reloadButton = NSButton(title: "↻", target: nil, action: nil)
+    let commentModeButton = NSButton()
     let urlField = NSTextField()
     let zoomResetButton = NSButton(title: "100%", target: nil, action: nil)
     let openExternalButton = NSButton()
     let selectionCommentButton = NSButton(title: "💬 コメント", target: nil, action: nil)
+
+    private(set) var isCommentModeEnabled = false
+    private(set) var pinnedComments: [BrowserPinnedComment] = []
+    private var nextPinNumber = 1
 
     private let tabBarContainer = NSView()
     private let tabBarScrollView = NSScrollView()
@@ -266,6 +277,8 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             backButton.isEnabled = active.webView.canGoBack
             forwardButton.isEnabled = active.webView.canGoForward
             updateZoomBadge()
+            syncCommentModeToWebView(active.webView)
+            syncPinnedCommentsToWebView(active.webView)
         }
         rebuildTabBar()
     }
@@ -597,6 +610,15 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         reloadButton.target = self
         reloadButton.action = #selector(reloadPage)
 
+        commentModeButton.bezelStyle = .rounded
+        commentModeButton.controlSize = .small
+        commentModeButton.title = ""
+        commentModeButton.imagePosition = .imageOnly
+        commentModeButton.toolTip = "コメントモード切替（ONのときだけ吹き出しを配置できます）"
+        commentModeButton.target = self
+        commentModeButton.action = #selector(toggleCommentMode)
+        updateCommentModeButtonAppearance()
+
         urlField.placeholderString = "URL またはローカルパスを入力して Enter"
         urlField.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         urlField.drawsBackground = true
@@ -637,18 +659,19 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         trailingControls.detachesHiddenViews = true
 
         let toolbarItems: [NSView] = [
-            backButton, forwardButton, reloadButton, urlField, trailingControls
+            backButton, forwardButton, reloadButton, commentModeButton, urlField, trailingControls
         ]
         for item in toolbarItems {
             item.translatesAutoresizingMaskIntoConstraints = false
             toolbar.addSubview(item)
         }
 
-        for button in [backButton, forwardButton, reloadButton, zoomResetButton, openExternalButton] {
+        for button in [backButton, forwardButton, reloadButton, commentModeButton, zoomResetButton, openExternalButton] {
             button.contentTintColor = theme.text.nsColor
             button.setContentHuggingPriority(.required, for: .horizontal)
             button.setContentCompressionResistancePriority(.required, for: .horizontal)
         }
+        updateCommentModeButtonAppearance()
         trailingControls.setContentHuggingPriority(.required, for: .horizontal)
         trailingControls.setContentCompressionResistancePriority(.required, for: .horizontal)
         urlField.setContentHuggingPriority(.init(1), for: .horizontal)
@@ -735,7 +758,10 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             reloadButton.leadingAnchor.constraint(equalTo: forwardButton.trailingAnchor, constant: 4),
             reloadButton.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
 
-            urlField.leadingAnchor.constraint(equalTo: reloadButton.trailingAnchor, constant: 8),
+            commentModeButton.leadingAnchor.constraint(equalTo: reloadButton.trailingAnchor, constant: 4),
+            commentModeButton.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
+
+            urlField.leadingAnchor.constraint(equalTo: commentModeButton.trailingAnchor, constant: 8),
             urlField.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
             urlField.widthAnchor.constraint(greaterThanOrEqualToConstant: 40),
 
@@ -977,13 +1003,91 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
     }
 
-    // MARK: - Selection & Comment Flow
+    // MARK: - Comment Mode & Selection Flow
+
+    @objc func toggleCommentMode() {
+        setCommentModeEnabled(!isCommentModeEnabled)
+    }
+
+    func setCommentModeEnabled(_ enabled: Bool) {
+        isCommentModeEnabled = enabled
+        updateCommentModeButtonAppearance()
+        if !enabled {
+            commentPopover?.close()
+            hideSelectionButton()
+        }
+        for tabs in tabsByContext.values {
+            for tab in tabs {
+                syncCommentModeToWebView(tab.webView)
+            }
+        }
+        if let webView {
+            syncCommentModeToWebView(webView)
+        }
+    }
+
+    private func updateCommentModeButtonAppearance() {
+        let symbolName = isCommentModeEnabled ? "bubble.left.fill" : "bubble.left"
+        let desc = isCommentModeEnabled ? "コメントモード ON" : "コメントモード OFF"
+        let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: desc)
+        img?.isTemplate = true
+        commentModeButton.image = img
+        commentModeButton.state = isCommentModeEnabled ? .on : .off
+        commentModeButton.contentTintColor = isCommentModeEnabled ? theme.accent.nsColor : theme.text.nsColor
+        commentModeButton.bezelColor = isCommentModeEnabled ? theme.accent.nsColor.withAlphaComponent(0.32) : nil
+        commentModeButton.toolTip = isCommentModeEnabled
+            ? "コメントモード ON（ページをクリックまたは選択して吹き出しを配置）"
+            : "コメントモード OFF（ONにするとページに吹き出しコメントを配置できます）"
+    }
+
+    private func syncCommentModeToWebView(_ targetWebView: WKWebView) {
+        let jsFlag = isCommentModeEnabled ? "true" : "false"
+        targetWebView.evaluateJavaScript("window.__ikesuSetCommentMode && window.__ikesuSetCommentMode(\(jsFlag))", completionHandler: nil)
+    }
+
+    private func upsertPinInWebView(_ pin: BrowserPinnedComment, openBubble: Bool, targetWebView: WKWebView? = nil) {
+        let wv = targetWebView ?? webView
+        guard let wv else { return }
+        let px = pin.comment.selection.pageX ?? 32
+        let py = pin.comment.selection.pageY ?? 32
+        let payload: [String: Any] = [
+            "id": pin.comment.id.uuidString,
+            "number": pin.number,
+            "comment": pin.comment.comment,
+            "quote": pin.comment.selection.quote,
+            "heading": pin.comment.selection.heading ?? "",
+            "pageX": px,
+            "pageY": py,
+            "isSent": pin.isSent,
+            "open": openBubble
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+              let json = String(data: data, encoding: .utf8) else {
+            return
+        }
+        wv.evaluateJavaScript("window.__ikesuUpsertCommentPin && window.__ikesuUpsertCommentPin(\(json))", completionHandler: nil)
+    }
+
+    private func syncPinnedCommentsToWebView(_ targetWebView: WKWebView) {
+        guard let currentURL = targetWebView.url?.absoluteString, !currentURL.isEmpty else { return }
+        let matching = pinnedComments.filter { $0.comment.selection.pageURL == currentURL }
+        for pin in matching {
+            upsertPinInWebView(pin, openBubble: false, targetWebView: targetWebView)
+        }
+    }
 
     @objc private func floatingCommentButtonTapped() {
         openCommentDialogForCurrentSelection()
     }
 
     @objc func openCommentDialogForCurrentSelection() {
+        guard isCommentModeEnabled else {
+            commentTray.showStatus(
+                success: false,
+                message: "ツールバーの吹き出しボタンを ON にしてからコメントしてください"
+            )
+            return
+        }
         onRequestRefreshPanes?()
         if let currentSelection {
             presentCommentPopover(for: currentSelection)
@@ -992,7 +1096,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         webView.evaluateJavaScript("window.__ikesuCaptureSelectionNow && window.__ikesuCaptureSelectionNow()") { [weak self] result, _ in
             guard let self else { return }
             if let dict = result as? [String: Any],
-               let parsed = self.parseSelectionPayload(dict) {
+               let parsed = self.parseSelectionPayload(dict, allowEmptyQuote: false) {
                 self.currentSelection = parsed.context
                 self.currentSelectionViewportRect = parsed.rect
                 self.repositionFloatingCommentButton()
@@ -1000,7 +1104,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             } else {
                 self.commentTray.showStatus(
                     success: false,
-                    message: "ブラウザ内のテキストを選択してからコメントしてください"
+                    message: "ページ上の任意の場所をクリックするか、テキストを選択してください"
                 )
             }
         }
@@ -1065,27 +1169,43 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     private func addQueuedComment(selection: BrowserSelectionContext, commentText: String) {
         let item = BrowserReviewComment(selection: selection, comment: commentText)
         queuedComments.append(item)
+        let pin = BrowserPinnedComment(comment: item, isSent: false, number: nextPinNumber)
+        nextPinNumber += 1
+        pinnedComments.append(pin)
         commentTray.updateComments(queuedComments)
         commentTray.updateTabPanes(activeTabPanes, selectedPaneID: selectedTargetPaneID)
 
-        if let quotedID = jsStringLiteral(item.id.uuidString) {
+        if !selection.quote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let quotedID = jsStringLiteral(item.id.uuidString) {
             webView.evaluateJavaScript("window.__ikesuHighlightPendingSelection && window.__ikesuHighlightPendingSelection(\(quotedID))", completionHandler: nil)
+        } else {
+            webView.evaluateJavaScript("window.__ikesuClearSelection && window.__ikesuClearSelection()", completionHandler: nil)
         }
+        upsertPinInWebView(pin, openBubble: true)
         hideSelectionButton()
     }
 
     private func removeQueuedComment(id: UUID) {
         queuedComments.removeAll { $0.id == id }
+        pinnedComments.removeAll { $0.comment.id == id }
         commentTray.updateComments(queuedComments)
         if let quotedID = jsStringLiteral(id.uuidString) {
             webView.evaluateJavaScript("window.__ikesuRemoveCommentHighlight && window.__ikesuRemoveCommentHighlight(\(quotedID))", completionHandler: nil)
+            webView.evaluateJavaScript("window.__ikesuRemoveCommentPin && window.__ikesuRemoveCommentPin(\(quotedID))", completionHandler: nil)
         }
     }
 
     private func clearAllQueuedComments() {
+        let removedIDs = Set(queuedComments.map(\.id))
         queuedComments.removeAll()
+        pinnedComments.removeAll { removedIDs.contains($0.comment.id) }
         commentTray.updateComments(queuedComments)
         webView.evaluateJavaScript("window.__ikesuClearCommentHighlights && window.__ikesuClearCommentHighlights()", completionHandler: nil)
+        for id in removedIDs {
+            if let quotedID = jsStringLiteral(id.uuidString) {
+                webView.evaluateJavaScript("window.__ikesuRemoveCommentPin && window.__ikesuRemoveCommentPin(\(quotedID))", completionHandler: nil)
+            }
+        }
     }
 
     private func scrollToQueuedComment(_ item: BrowserReviewComment) {
@@ -1100,9 +1220,13 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             return
         }
         let item = BrowserReviewComment(selection: selection, comment: commentText)
+        let pin = BrowserPinnedComment(comment: item, isSent: true, number: nextPinNumber)
+        nextPinNumber += 1
+        pinnedComments.append(pin)
         let payload = BrowserCommentPromptFormatter.format(comments: [item])
         hideSelectionButton()
         webView.evaluateJavaScript("window.__ikesuClearSelection && window.__ikesuClearSelection()", completionHandler: nil)
+        upsertPinInWebView(pin, openBubble: true)
 
         onSendReviewTextToPane?(paneID, payload) { [weak self] ok, msg in
             guard let self else { return }
@@ -1121,6 +1245,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             commentTray.showStatus(success: false, message: "送信先のペインが見つかりません")
             return
         }
+        let sentIDs = Set(queuedComments.map(\.id))
         let sentCount = queuedComments.count
         let payload = BrowserCommentPromptFormatter.format(comments: queuedComments)
         commentTray.setSending(true)
@@ -1131,7 +1256,10 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             if ok {
                 self.queuedComments.removeAll()
                 self.commentTray.updateComments(self.queuedComments)
-                self.webView.evaluateJavaScript("window.__ikesuClearCommentHighlights && window.__ikesuClearCommentHighlights()", completionHandler: nil)
+                for i in self.pinnedComments.indices where sentIDs.contains(self.pinnedComments[i].comment.id) {
+                    self.pinnedComments[i].isSent = true
+                    self.upsertPinInWebView(self.pinnedComments[i], openBubble: false)
+                }
                 self.commentTray.showStatus(success: true, message: "✅ \(paneID) へ \(sentCount)件のコメントを送信しました")
             } else {
                 let errText = msg.isEmpty ? "\(paneID) への送信に失敗しました" : msg
@@ -1195,15 +1323,40 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
               let type = body["type"] as? String else {
             return
         }
+        handleBridgeMessage(type: type, body: body)
+    }
+
+    func handleBridgeMessage(type: String, body: [String: Any]) {
         switch type {
         case "selection":
-            guard let parsed = parseSelectionPayload(body) else {
+            guard isCommentModeEnabled else {
+                hideSelectionButton()
+                return
+            }
+            guard let parsed = parseSelectionPayload(body, allowEmptyQuote: false) else {
                 hideSelectionButton()
                 return
             }
             currentSelection = parsed.context
             currentSelectionViewportRect = parsed.rect
             repositionFloatingCommentButton()
+        case "pin_click":
+            guard isCommentModeEnabled else {
+                hideSelectionButton()
+                return
+            }
+            guard let parsed = parseSelectionPayload(body, allowEmptyQuote: true) else {
+                return
+            }
+            currentSelection = parsed.context
+            currentSelectionViewportRect = parsed.rect
+            selectionCommentButton.isHidden = true
+            onRequestRefreshPanes?()
+            presentCommentPopover(for: parsed.context)
+        case "delete_pin":
+            if let idStr = body["commentId"] as? String, let uuid = UUID(uuidString: idStr) {
+                removeQueuedComment(id: uuid)
+            }
         case "clear":
             hideSelectionButton()
         default:
@@ -1211,9 +1364,9 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
     }
 
-    private func parseSelectionPayload(_ dict: [String: Any]) -> (context: BrowserSelectionContext, rect: CGRect)? {
-        guard let quote = (dict["quote"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !quote.isEmpty else {
+    private func parseSelectionPayload(_ dict: [String: Any], allowEmptyQuote: Bool) -> (context: BrowserSelectionContext, rect: CGRect)? {
+        let quote = (dict["quote"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !allowEmptyQuote && quote.isEmpty {
             return nil
         }
         let pageURL = (dict["pageURL"] as? String) ?? webView.url?.absoluteString ?? ""
@@ -1222,6 +1375,8 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         let selector = (dict["selector"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let before = (dict["contextBefore"] as? String)
         let after = (dict["contextAfter"] as? String)
+        let pageX = (dict["pageX"] as? NSNumber)?.doubleValue
+        let pageY = (dict["pageY"] as? NSNumber)?.doubleValue
 
         let rectDict = dict["rect"] as? [String: Any]
         let x = (rectDict?["x"] as? NSNumber)?.doubleValue ?? 16
@@ -1236,7 +1391,9 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             heading: (heading?.isEmpty == false) ? heading : nil,
             selector: (selector?.isEmpty == false) ? selector : nil,
             contextBefore: before,
-            contextAfter: after
+            contextAfter: after,
+            pageX: pageX,
+            pageY: pageY
         )
         return (context, CGRect(x: x, y: y, width: w, height: h))
     }
@@ -1278,6 +1435,8 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         backButton.isEnabled = webView.canGoBack
         forwardButton.isEnabled = webView.canGoForward
         hideSelectionButton()
+        syncCommentModeToWebView(webView)
+        syncPinnedCommentsToWebView(webView)
         guard let current = webView.url?.absoluteString,
               !current.isEmpty,
               current != "about:blank",
@@ -1434,15 +1593,167 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
       if (window.__ikesuSelectionBridgeInstalled) return;
       window.__ikesuSelectionBridgeInstalled = true;
 
+      let commentModeEnabled = false;
+      let mouseDownPoint = null;
+      const pinStore = new Map();
+
       function ensureStyles() {
         if (document.getElementById('__ikesu-comment-style')) return;
         const style = document.createElement('style');
         style.id = '__ikesu-comment-style';
         style.textContent = `
+          html.__ikesu-comment-mode,
+          html.__ikesu-comment-mode * {
+            cursor: crosshair !important;
+          }
+          #__ikesu-pin-layer,
+          #__ikesu-pin-layer * {
+            box-sizing: border-box;
+            font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Segoe UI", sans-serif;
+          }
+          #__ikesu-pin-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 0;
+            height: 0;
+            z-index: 2147483646;
+            pointer-events: none;
+          }
+          .__ikesu-pin-wrap {
+            position: absolute;
+            pointer-events: none;
+            z-index: 1;
+          }
+          .__ikesu-pin-wrap.--open {
+            z-index: 10;
+          }
+          .__ikesu-pin-btn {
+            position: absolute;
+            left: 0;
+            top: 0;
+            width: 28px;
+            height: 28px;
+            padding: 0;
+            margin: 0;
+            border: 2px solid #ffffff;
+            border-radius: 50% 50% 50% 4px;
+            background: #3b82f6;
+            color: #ffffff;
+            font-size: 12px;
+            font-weight: 700;
+            line-height: 24px;
+            text-align: center;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.36);
+            transform: translate(-3px, -100%);
+            transform-origin: left bottom;
+            cursor: pointer !important;
+            pointer-events: auto;
+            transition: transform 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
+            user-select: none;
+            -webkit-user-select: none;
+          }
+          .__ikesu-pin-btn:hover {
+            transform: translate(-3px, -100%) scale(1.1);
+            box-shadow: 0 6px 16px rgba(0, 0, 0, 0.44);
+          }
+          .__ikesu-pin-btn.--sent {
+            background: #10b981;
+          }
+          .__ikesu-pin-btn.--pulse {
+            box-shadow: 0 0 0 6px rgba(59, 130, 246, 0.45), 0 4px 12px rgba(0, 0, 0, 0.36);
+          }
+          .__ikesu-bubble {
+            display: none;
+            position: absolute;
+            left: 32px;
+            top: -32px;
+            min-width: 210px;
+            max-width: 290px;
+            padding: 10px 12px;
+            border-radius: 10px;
+            background: #1e2230;
+            color: #e2e8f0;
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+            pointer-events: auto;
+            cursor: default !important;
+            text-align: left;
+          }
+          .__ikesu-pin-wrap.--open .__ikesu-bubble {
+            display: block;
+          }
+          .__ikesu-pin-wrap.--flip-left .__ikesu-bubble {
+            left: auto;
+            right: 12px;
+          }
+          .__ikesu-bubble-header {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            margin-bottom: 6px;
+          }
+          .__ikesu-bubble-num {
+            font-size: 11px;
+            font-weight: 700;
+            color: #93c5fd;
+          }
+          .__ikesu-bubble-status {
+            font-size: 10px;
+            font-weight: 600;
+            padding: 1px 6px;
+            border-radius: 999px;
+            background: rgba(59, 130, 246, 0.2);
+            color: #93c5fd;
+          }
+          .__ikesu-bubble-status.--sent {
+            background: rgba(16, 185, 129, 0.2);
+            color: #6ee7b7;
+          }
+          .__ikesu-bubble-spacer {
+            flex: 1;
+          }
+          .__ikesu-bubble-icon-btn {
+            width: 20px;
+            height: 20px;
+            padding: 0;
+            border: none;
+            border-radius: 5px;
+            background: transparent;
+            color: #94a3b8;
+            font-size: 13px;
+            line-height: 20px;
+            text-align: center;
+            cursor: pointer !important;
+          }
+          .__ikesu-bubble-icon-btn:hover {
+            background: rgba(255, 255, 255, 0.1);
+            color: #f8fafc;
+          }
+          .__ikesu-bubble-quote {
+            font-size: 11px;
+            line-height: 1.4;
+            color: #94a3b8;
+            background: rgba(15, 23, 42, 0.65);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 6px;
+            padding: 5px 8px;
+            margin-bottom: 6px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+          }
+          .__ikesu-bubble-text {
+            font-size: 12.5px;
+            line-height: 1.48;
+            color: #f1f5f9;
+            white-space: pre-wrap;
+            word-break: break-word;
+          }
           mark.__ikesu-comment-mark {
-            background: rgba(250, 204, 21, 0.36);
+            background: rgba(250, 204, 21, 0.32);
             color: inherit;
-            border-bottom: 2px solid rgba(234, 179, 8, 0.9);
+            border-bottom: 2px solid rgba(234, 179, 8, 0.85);
             border-radius: 2px;
             padding: 0 1px;
             transition: background-color 0.25s ease, box-shadow 0.25s ease;
@@ -1453,6 +1764,21 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
           }
         `;
         (document.head || document.documentElement).appendChild(style);
+      }
+
+      function ensurePinLayer() {
+        ensureStyles();
+        let layer = document.getElementById('__ikesu-pin-layer');
+        if (!layer) {
+          layer = document.createElement('div');
+          layer.id = '__ikesu-pin-layer';
+          (document.documentElement || document.body).appendChild(layer);
+        }
+        return layer;
+      }
+
+      function getHandler() {
+        return window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.ikesuSelection;
       }
 
       function cssPath(node) {
@@ -1562,6 +1888,8 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
           selector: cssPath(range.startContainer),
           contextBefore: contextBefore || null,
           contextAfter: contextAfter || null,
+          pageX: rect.right + window.scrollX,
+          pageY: rect.top + window.scrollY,
           rect: {
             x: rect.left,
             y: rect.top,
@@ -1573,9 +1901,11 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
       let debounceTimer = null;
       function postSelectionSoon() {
+        if (!commentModeEnabled) return;
         clearTimeout(debounceTimer);
         debounceTimer = setTimeout(() => {
-          const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.ikesuSelection;
+          if (!commentModeEnabled) return;
+          const handler = getHandler();
           if (!handler) return;
           const payload = extractPayload();
           if (payload) {
@@ -1586,15 +1916,73 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }, 45);
       }
 
+      document.addEventListener('mousedown', (e) => {
+        if (!commentModeEnabled) return;
+        if (e.target && e.target.closest && e.target.closest('#__ikesu-pin-layer')) return;
+        mouseDownPoint = { x: e.clientX, y: e.clientY };
+      }, true);
+
+      document.addEventListener('click', (e) => {
+        if (!commentModeEnabled) return;
+        if (e.button !== 0) return;
+        if (e.target && e.target.closest && e.target.closest('#__ikesu-pin-layer')) return;
+
+        const sel = window.getSelection();
+        const hasSelection = sel && !sel.isCollapsed && (sel.toString() || '').trim().length > 0;
+        const moved = mouseDownPoint
+          ? Math.hypot(e.clientX - mouseDownPoint.x, e.clientY - mouseDownPoint.y)
+          : 0;
+        mouseDownPoint = null;
+        if (hasSelection || moved > 6) return;
+
+        e.preventDefault();
+        e.stopPropagation();
+
+        const handler = getHandler();
+        if (!handler) return;
+        const pageX = e.clientX + window.scrollX;
+        const pageY = e.clientY + window.scrollY;
+        handler.postMessage({
+          type: 'pin_click',
+          quote: '',
+          pageURL: window.location.href,
+          pageTitle: document.title || '',
+          heading: nearestHeading(e.target),
+          selector: cssPath(e.target),
+          pageX,
+          pageY,
+          rect: {
+            x: e.clientX,
+            y: e.clientY,
+            width: 2,
+            height: 2
+          }
+        });
+      }, true);
+
       document.addEventListener('mouseup', postSelectionSoon, true);
       document.addEventListener('keyup', postSelectionSoon, true);
       document.addEventListener('selectionchange', postSelectionSoon, true);
       window.addEventListener('scroll', () => {
-        const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.ikesuSelection;
+        if (!commentModeEnabled) return;
+        const handler = getHandler();
         if (!handler) return;
         const payload = extractPayload();
         if (payload) handler.postMessage(payload);
       }, true);
+
+      window.__ikesuSetCommentMode = function(enabled) {
+        ensureStyles();
+        commentModeEnabled = !!enabled;
+        if (document.documentElement) {
+          document.documentElement.classList.toggle('__ikesu-comment-mode', commentModeEnabled);
+        }
+        if (!commentModeEnabled) {
+          const handler = getHandler();
+          if (handler) handler.postMessage({ type: 'clear' });
+        }
+        return commentModeEnabled;
+      };
 
       window.__ikesuCaptureSelectionNow = function() {
         return extractPayload();
@@ -1606,6 +1994,133 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
           const sel = window.getSelection();
           if (sel) sel.removeAllRanges();
         } catch (_) {}
+      };
+
+      window.__ikesuUpsertCommentPin = function(pin) {
+        if (!pin || !pin.id) return false;
+        const layer = ensurePinLayer();
+        const existing = pinStore.get(pin.id);
+        let wrap = existing ? existing.wrap : null;
+        let isOpen = existing ? existing.wrap.classList.contains('--open') : !!pin.open;
+        if (typeof pin.open === 'boolean') {
+          isOpen = pin.open;
+        }
+
+        if (!wrap) {
+          wrap = document.createElement('div');
+          wrap.className = '__ikesu-pin-wrap';
+          wrap.setAttribute('data-ikesu-pin-id', pin.id);
+          layer.appendChild(wrap);
+        }
+
+        const pageX = Number(pin.pageX) || 32;
+        const pageY = Number(pin.pageY) || 32;
+        wrap.style.left = pageX + 'px';
+        wrap.style.top = pageY + 'px';
+        const docWidth = Math.max(document.documentElement.clientWidth || 0, window.innerWidth || 0);
+        wrap.classList.toggle('--flip-left', docWidth > 360 && (pageX - window.scrollX) > (docWidth - 320));
+        wrap.classList.toggle('--open', isOpen);
+
+        wrap.innerHTML = '';
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = '__ikesu-pin-btn' + (pin.isSent ? ' --sent' : '');
+        btn.textContent = String(pin.number || '1');
+        btn.title = pin.comment || '';
+        btn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          wrap.classList.toggle('--open');
+        });
+        wrap.appendChild(btn);
+
+        const bubble = document.createElement('div');
+        bubble.className = '__ikesu-bubble';
+        bubble.addEventListener('click', (e) => {
+          e.stopPropagation();
+        });
+
+        const header = document.createElement('div');
+        header.className = '__ikesu-bubble-header';
+
+        const num = document.createElement('span');
+        num.className = '__ikesu-bubble-num';
+        num.textContent = '#' + String(pin.number || '1');
+        header.appendChild(num);
+
+        const status = document.createElement('span');
+        status.className = '__ikesu-bubble-status' + (pin.isSent ? ' --sent' : '');
+        status.textContent = pin.isSent ? '送信済み' : '未送信';
+        header.appendChild(status);
+
+        const spacer = document.createElement('span');
+        spacer.className = '__ikesu-bubble-spacer';
+        header.appendChild(spacer);
+
+        const collapseBtn = document.createElement('button');
+        collapseBtn.type = 'button';
+        collapseBtn.className = '__ikesu-bubble-icon-btn';
+        collapseBtn.textContent = '−';
+        collapseBtn.title = '吹き出しを閉じる';
+        collapseBtn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          wrap.classList.remove('--open');
+        });
+        header.appendChild(collapseBtn);
+
+        const deleteBtn = document.createElement('button');
+        deleteBtn.type = 'button';
+        deleteBtn.className = '__ikesu-bubble-icon-btn';
+        deleteBtn.textContent = '×';
+        deleteBtn.title = 'コメントを削除';
+        deleteBtn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          window.__ikesuRemoveCommentPin(pin.id);
+          const handler = getHandler();
+          if (handler) handler.postMessage({ type: 'delete_pin', commentId: pin.id });
+        });
+        header.appendChild(deleteBtn);
+
+        bubble.appendChild(header);
+
+        const trimmedQuote = (pin.quote || '').trim();
+        if (trimmedQuote) {
+          const quoteEl = document.createElement('div');
+          quoteEl.className = '__ikesu-bubble-quote';
+          quoteEl.textContent = trimmedQuote;
+          bubble.appendChild(quoteEl);
+        }
+
+        const bodyEl = document.createElement('div');
+        bodyEl.className = '__ikesu-bubble-text';
+        bodyEl.textContent = pin.comment || '';
+        bubble.appendChild(bodyEl);
+
+        wrap.appendChild(bubble);
+        pinStore.set(pin.id, { wrap, pin });
+        return true;
+      };
+
+      window.__ikesuRemoveCommentPin = function(commentId) {
+        const entry = pinStore.get(commentId);
+        if (entry && entry.wrap && entry.wrap.parentNode) {
+          entry.wrap.parentNode.removeChild(entry.wrap);
+        }
+        pinStore.delete(commentId);
+        return true;
+      };
+
+      window.__ikesuClearCommentPins = function() {
+        for (const entry of pinStore.values()) {
+          if (entry.wrap && entry.wrap.parentNode) {
+            entry.wrap.parentNode.removeChild(entry.wrap);
+          }
+        }
+        pinStore.clear();
+        return true;
       };
 
       window.__ikesuHighlightPendingSelection = function(commentId) {
@@ -1629,7 +2144,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
           const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
             acceptNode(node) {
               if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
-              if (node.parentElement && node.parentElement.closest && node.parentElement.closest('script,style,noscript')) {
+              if (node.parentElement && node.parentElement.closest && node.parentElement.closest('script,style,noscript,#__ikesu-pin-layer')) {
                 return NodeFilter.FILTER_REJECT;
               }
               return range.intersectsNode(node) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
@@ -1676,6 +2191,17 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
       };
 
       window.__ikesuScrollToComment = function(commentId) {
+        const entry = pinStore.get(commentId);
+        if (entry && entry.wrap) {
+          entry.wrap.classList.add('--open');
+          const btn = entry.wrap.querySelector('.__ikesu-pin-btn');
+          if (btn) {
+            btn.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            btn.classList.add('--pulse');
+            setTimeout(() => btn.classList.remove('--pulse'), 1100);
+          }
+          return true;
+        }
         const marks = document.querySelectorAll('mark[data-ikesu-comment-id="' + CSS.escape(commentId) + '"]');
         if (!marks.length) return false;
         marks[0].scrollIntoView({ behavior: 'smooth', block: 'center' });

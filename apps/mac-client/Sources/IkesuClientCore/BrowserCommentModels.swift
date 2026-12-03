@@ -204,6 +204,8 @@ public struct BrowserSelectionContext: Codable, Equatable {
     public let selector: String?
     public let contextBefore: String?
     public let contextAfter: String?
+    public let pageX: Double?
+    public let pageY: Double?
 
     public init(
         quote: String,
@@ -212,7 +214,9 @@ public struct BrowserSelectionContext: Codable, Equatable {
         heading: String? = nil,
         selector: String? = nil,
         contextBefore: String? = nil,
-        contextAfter: String? = nil
+        contextAfter: String? = nil,
+        pageX: Double? = nil,
+        pageY: Double? = nil
     ) {
         self.quote = quote
         self.pageURL = pageURL
@@ -221,6 +225,8 @@ public struct BrowserSelectionContext: Codable, Equatable {
         self.selector = selector
         self.contextBefore = contextBefore
         self.contextAfter = contextAfter
+        self.pageX = pageX
+        self.pageY = pageY
     }
 }
 
@@ -262,8 +268,16 @@ public enum BrowserCommentPromptFormatter {
         if let location = formattedLocation(heading: item.selection.heading, selector: item.selection.selector) {
             lines.append("箇所: \(location)")
         }
-        lines.append("選択箇所:")
-        lines.append(contentsOf: quotedLines(item.selection.quote))
+        let trimmedQuote = item.selection.quote.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedQuote.isEmpty {
+            lines.append("選択箇所:")
+            lines.append(contentsOf: quotedLines(trimmedQuote))
+        } else if let px = item.selection.pageX, let py = item.selection.pageY {
+            lines.append("座標: (\(Int(px.rounded())), \(Int(py.rounded())))")
+        } else {
+            lines.append("選択箇所:")
+            lines.append(contentsOf: quotedLines(item.selection.quote))
+        }
         if let surrounding = formattedSurrounding(selection: item.selection) {
             lines.append("前後文脈: \(surrounding)")
         }
@@ -297,8 +311,16 @@ public enum BrowserCommentPromptFormatter {
                     lines.append("対象ページ: \(pageHeader)")
                 }
             }
-            lines.append("選択箇所:")
-            lines.append(contentsOf: quotedLines(item.selection.quote))
+            let trimmedQuote = item.selection.quote.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedQuote.isEmpty {
+                lines.append("選択箇所:")
+                lines.append(contentsOf: quotedLines(trimmedQuote))
+            } else if let px = item.selection.pageX, let py = item.selection.pageY {
+                lines.append("座標: (\(Int(px.rounded())), \(Int(py.rounded())))")
+            } else {
+                lines.append("選択箇所:")
+                lines.append(contentsOf: quotedLines(item.selection.quote))
+            }
             if let surrounding = formattedSurrounding(selection: item.selection) {
                 lines.append("前後文脈: \(surrounding)")
             }

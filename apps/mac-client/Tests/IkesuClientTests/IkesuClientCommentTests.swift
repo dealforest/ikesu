@@ -212,4 +212,109 @@ final class IkesuClientCommentTests: XCTestCase {
         XCTAssertEqual(browser.commentTray.frame.height, 0, accuracy: 0.5)
         XCTAssertEqual(splitVC.terminalContainerVC.view.frame.width, initialTerminalWidth, accuracy: 1.0)
     }
+
+    func testPromptFormatterPointPinWithFixedCoordinates() {
+        let selection = BrowserSelectionContext(
+            quote: "",
+            pageURL: "file:///tmp/arch.html",
+            pageTitle: "Architecture",
+            heading: "全体構成",
+            selector: "div.pane:nth-of-type(1)",
+            pageX: 240.4,
+            pageY: 512.7
+        )
+        let comment = BrowserReviewComment(selection: selection, comment: "ここに余白を追加")
+        let formatted = BrowserCommentPromptFormatter.format(comments: [comment])
+
+        XCTAssertTrue(formatted.contains("座標: (240, 513)"))
+        XCTAssertFalse(formatted.contains("選択箇所:"))
+        XCTAssertTrue(formatted.contains("ここに余白を追加"))
+    }
+
+    @MainActor
+    func testPopoverHasNoAccentBarAndHidesEmptyQuoteAndAlignsPlaceholder() {
+        let quoteSelection = BrowserSelectionContext(
+            quote: "左ペイン：ネイティブ端末",
+            pageURL: "https://example.com",
+            pageTitle: "Example",
+            pageX: 120,
+            pageY: 300
+        )
+        let popoverWithQuote = BrowserCommentPopoverViewController(
+            selection: quoteSelection,
+            tabPanes: [],
+            selectedPaneID: nil
+        )
+        _ = popoverWithQuote.view
+        XCTAssertFalse(popoverWithQuote.quoteContainer.isHidden)
+        // Only quoteLabel inside quoteContainer (no left blue accent bar).
+        XCTAssertEqual(popoverWithQuote.quoteContainer.subviews.count, 1)
+        XCTAssertTrue(popoverWithQuote.quoteContainer.subviews.first === popoverWithQuote.quoteLabel)
+        // Placeholder origin matches textContainerOrigin + lineFragmentPadding (6 + 5 = 11, y = 6).
+        XCTAssertEqual(popoverWithQuote.placeholderOrigin.x, 11, accuracy: 0.5)
+        XCTAssertEqual(popoverWithQuote.placeholderOrigin.y, 6, accuracy: 0.5)
+
+        let pinSelection = BrowserSelectionContext(
+            quote: "",
+            pageURL: "https://example.com",
+            pageTitle: "Example",
+            pageX: 400,
+            pageY: 220
+        )
+        let popoverForPin = BrowserCommentPopoverViewController(
+            selection: pinSelection,
+            tabPanes: [],
+            selectedPaneID: nil
+        )
+        _ = popoverForPin.view
+        XCTAssertTrue(popoverForPin.quoteContainer.isHidden)
+        XCTAssertEqual(popoverForPin.titleLabel.stringValue, "この位置にコメント")
+    }
+
+    @MainActor
+    func testCommentModeButtonPlacementAndGating() {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let store = WorkspaceURLStore(fileURL: tempDir.appendingPathComponent("urls.json"))
+
+        let browser = BrowserPaneViewController(urlStore: store, initialURLString: "about:blank")
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentViewController = browser
+        window.setContentSize(NSSize(width: 900, height: 600))
+        window.layoutIfNeeded()
+
+        // Comment mode button sits directly to the right of reloadButton, before urlField.
+        XCTAssertGreaterThanOrEqual(browser.commentModeButton.frame.minX, browser.reloadButton.frame.maxX)
+        XCTAssertLessThanOrEqual(browser.commentModeButton.frame.maxX, browser.urlField.frame.minX)
+
+        // Default is OFF; selection messages do not reveal the floating comment button.
+        XCTAssertFalse(browser.isCommentModeEnabled)
+        let payload: [String: Any] = [
+            "type": "selection",
+            "quote": "テスト選択",
+            "pageURL": "https://example.com",
+            "pageTitle": "Example",
+            "pageX": 180.0,
+            "pageY": 240.0,
+            "rect": ["x": 80.0, "y": 120.0, "width": 100.0, "height": 20.0]
+        ]
+        browser.handleBridgeMessage(type: "selection", body: payload)
+        XCTAssertTrue(browser.selectionCommentButton.isHidden)
+
+        // Turning ON enables selection comment UI.
+        browser.toggleCommentMode()
+        XCTAssertTrue(browser.isCommentModeEnabled)
+        browser.handleBridgeMessage(type: "selection", body: payload)
+        XCTAssertFalse(browser.selectionCommentButton.isHidden)
+
+        // Turning OFF hides it again.
+        browser.toggleCommentMode()
+        XCTAssertFalse(browser.isCommentModeEnabled)
+        XCTAssertTrue(browser.selectionCommentButton.isHidden)
+    }
 }
