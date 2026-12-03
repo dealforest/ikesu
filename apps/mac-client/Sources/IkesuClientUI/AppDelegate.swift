@@ -171,7 +171,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             browserPane?.updateActiveTabPanes(panes)
         }
         bridge.onDecisionEvent = { [weak self, weak browserPane] event in
-            browserPane?.decisionBar.applyEvent(event)
+            // Inline DecisionBar handles local decisions only; multi-machine decisions are
+            // presented and answered with explicit machine IDs via DecisionDialogWindowController.
+            let isLocal = (event.machine?.id.isEmpty ?? true) || event.machine?.id == "local"
+            if isLocal {
+                browserPane?.decisionBar.applyEvent(event)
+            }
             self?.decisionDialogController?.applyEvent(event)
             self?.handleDecisionEvent(event)
         }
@@ -233,9 +238,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             bridge?.sendTextToPane(paneID: paneID, text: text, completion: completion)
         }
         decisionDialogController = DecisionDialogWindowController(theme: theme)
-        decisionDialogController.onSubmitAnswer = { [weak self, weak browserPane] decisionID, optionIDs, text in
-            self?.bridge.answerDecision(decisionID: decisionID, optionIDs: optionIDs, text: text) { ok, msg in
-                self?.decisionDialogController?.setSubmissionResult(success: ok, message: msg, decisionID: decisionID)
+        decisionDialogController.onFetchSpec = { [weak self] decisionID, machineID, queueRemaining, completion in
+            self?.bridge.fetchDecisionSpec(
+                decisionID: decisionID,
+                machineID: machineID,
+                queueRemaining: queueRemaining,
+                completion: completion
+            )
+        }
+        decisionDialogController.onSubmitAnswer = { [weak self, weak browserPane] decisionID, machineID, optionIDs, text in
+            self?.bridge.answerDecision(decisionID: decisionID, machineID: machineID, optionIDs: optionIDs, text: text) { ok, msg in
+                self?.decisionDialogController?.setSubmissionResult(
+                    success: ok,
+                    message: msg,
+                    decisionID: decisionID,
+                    machineID: machineID
+                )
                 browserPane?.decisionBar.setSubmissionResult(success: ok, message: msg, decisionID: decisionID)
             }
         }

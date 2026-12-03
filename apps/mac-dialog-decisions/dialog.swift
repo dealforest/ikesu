@@ -364,6 +364,7 @@ final class DialogController: NSObject, NSWindowDelegate {
   let statusLabel = NSTextField(wrappingLabelWithString: "")
   var infoLabel: NSTextField!
   var onClose: ((DialogController) -> Void)?
+  var onEmit: (([String: Any]) -> Void)?
   var closed = false
   var key: String { URL(fileURLWithPath: specPath).lastPathComponent }
 
@@ -380,6 +381,10 @@ final class DialogController: NSObject, NSWindowDelegate {
   func emit(_ object: [String: Any]) {
     var event = object
     event["key"] = key
+    if let onEmit {
+      onEmit(event)
+      return
+    }
     writeOutput(event, resultPath: spec.result_path)
   }
 

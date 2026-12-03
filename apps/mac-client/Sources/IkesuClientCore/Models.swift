@@ -473,22 +473,25 @@ public struct AttentionBadgeState: Equatable {
 
     @discardableResult
     public mutating func applyDecisionEvent(_ event: DecisionWatchEvent) -> Bool {
+        let machineID = (event.machine?.id.isEmpty == false) ? event.machine!.id : "local"
         switch event.event {
         case "created", "updated", "decision_created", "decision_updated":
             guard let d = event.decision else { return false }
+            let key = "\(machineID):\(d.decisionID)"
             if d.status != "pending" {
-                pendingDecisionIDs.remove(d.decisionID)
+                pendingDecisionIDs.remove(key)
                 return false
             }
-            let inserted = pendingDecisionIDs.insert(d.decisionID).inserted
+            let inserted = pendingDecisionIDs.insert(key).inserted
             return inserted
-        case "resolved", "decision_resolved":
+        case "resolved", "decision_resolved", "cancelled", "expired":
             if let d = event.decision {
-                pendingDecisionIDs.remove(d.decisionID)
+                pendingDecisionIDs.remove("\(machineID):\(d.decisionID)")
             }
             return false
         case "machine_down":
-            pendingDecisionIDs.removeAll()
+            let prefix = "\(machineID):"
+            pendingDecisionIDs = pendingDecisionIDs.filter { !$0.hasPrefix(prefix) }
             return false
         default:
             return false

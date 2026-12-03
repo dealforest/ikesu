@@ -3,11 +3,15 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/kazuph/ikesu/internal/api"
+	bridgecore "github.com/kazuph/ikesu/internal/bridge/core"
+	"github.com/kazuph/ikesu/internal/childenv"
+	"github.com/kazuph/ikesu/internal/machine"
 )
 
 const decisionHelp = `ikesu decision commands:
@@ -16,6 +20,7 @@ const decisionHelp = `ikesu decision commands:
   ikesu decision answer <id> [<option_id> ...] [--text <text>] [--responder <name>] [--machine <label-or-id>]
   ikesu decision list [--status pending|answered|expired|cancelled]
   ikesu decision get <id> [--machine <label-or-id>]
+  ikesu decision spec <id> [--machine <label-or-id>] [--queue-remaining <n>]
   ikesu decision cancel <id>
   ikesu decision reach <id> --channel <mac-panel|android|slack> --state <shown|no_client> [--machine <label-or-id>]
 `
@@ -67,6 +72,8 @@ func (r *runner) decisionCLI(args []string) int {
 			return usageErr(r, decisionHelp)
 		}
 		return r.printResult("cli:decision:reach", api.MethodDecisionReach, p)
+	case "spec":
+		return r.decisionSpec(args[1:])
 	case "list":
 		p := api.DecisionListParams{}
 		if len(args) == 3 && args[1] == "--status" {
@@ -117,6 +124,96 @@ func (r *runner) decisionCLI(args []string) int {
 		return usageErr(r, decisionHelp)
 	}
 }
+func (r *runner) decisionSpec(args []string) int {
+	if len(args) < 1 || strings.HasPrefix(args[0], "-") {
+		return usageErr(r, decisionHelp)
+	}
+	id := args[0]
+	queueRemaining := 0
+	machineRef := ""
+	for i := 1; i < len(args); {
+		switch args[i] {
+		case "--queue-remaining":
+			v, ok := flagValue(args, &i)
+			if !ok {
+				return usageErr(r, "missing value for --queue-remaining")
+			}
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 0 {
+				return usageErr(r, "invalid --queue-remaining")
+			}
+			queueRemaining = n
+		case "--machine":
+			v, ok := flagValue(args, &i)
+			if !ok || v == "" {
+				return usageErr(r, "--machine requires a saved machine label or id")
+			}
+			machineRef = v
+		default:
+			if strings.HasPrefix(args[i], "--machine=") {
+				machineRef = strings.TrimPrefix(args[i], "--machine=")
+				if machineRef == "" {
+					return usageErr(r, "--machine requires a saved machine label or id")
+				}
+				i++
+				continue
+			}
+			return usageErr(r, decisionHelp)
+		}
+	}
+	targetMachine := bridgecore.Machine{ID: "local", Label: "local"}
+	var raw []byte
+	var err error
+	if machineRef != "" && machineRef != "local" {
+		p, merr := machine.Resolve(r.catalog().Load(), machineRef, true)
+		if merr != nil {
+			fmt.Fprintln(r.errOut(), merr)
+			return 1
+		}
+		targetMachine = bridgecore.Machine{ID: p.ID, Label: p.Label}
+		cmd := childenv.Command("ssh", machine.ForwardArgs(p, r.remoteMachineBinary(), []string{"decision", "get", id})...)
+		raw, err = cmd.Output()
+		if err != nil {
+			if e, ok := err.(*exec.ExitError); ok {
+				if len(e.Stderr) > 0 {
+					_, _ = r.errOut().Write(e.Stderr)
+				}
+				return e.ExitCode()
+			}
+			fmt.Fprintln(r.errOut(), err)
+			return 1
+		}
+	} else {
+		raw, err = r.request("cli:decision:spec", "decision.get", api.DecisionTargetParams{DecisionID: id})
+		if err != nil {
+			fmt.Fprintln(r.errOut(), string(r.serverNotRunning("cli:decision:spec")))
+			return 1
+		}
+	}
+	var resp api.Response
+	if err = json.Unmarshal(raw, &resp); err != nil {
+		fmt.Fprintln(r.errOut(), err)
+		return 1
+	}
+	if resp.Err != nil {
+		fmt.Fprintln(r.errOut(), string(raw))
+		return 1
+	}
+	var result api.DecisionResult
+	if err = json.Unmarshal(resp.Result, &result); err != nil {
+		fmt.Fprintln(r.errOut(), err)
+		return 1
+	}
+	spec := bridgecore.BuildDialogSpec(result.Decision, targetMachine, queueRemaining, 10*time.Minute, time.Now())
+	out, err := json.Marshal(spec)
+	if err != nil {
+		fmt.Fprintln(r.errOut(), err)
+		return 1
+	}
+	fmt.Fprintln(r.out(), string(out))
+	return 0
+}
+
 func (r *runner) decisionAsk(args []string) int {
 	p := api.DecisionCreateParams{Kind: "ask"}
 	descriptions := map[string]string{}

@@ -1,403 +1,305 @@
 import AppKit
+import Foundation
 import IkesuClientCore
 
-/// Independent floating window for reviewing and answering pending decisions
-/// without opening the browser pane.
-final class DecisionDialogWindowController: NSWindowController, NSTextFieldDelegate {
-    var onSubmitAnswer: ((_ decisionID: String, _ optionIDs: [String], _ text: String?) -> Void)?
+/// Presents pending decisions using the exact same canonical AppKit `DialogController`
+/// implementation as `apps/mac-dialog-decisions/dialog.swift`.
+final class DecisionDialogWindowController {
+    var onSubmitAnswer: ((_ decisionID: String, _ machineID: String?, _ optionIDs: [String], _ text: String?) -> Void)?
+    var onFetchSpec: ((_ decisionID: String, _ machineID: String?, _ queueRemaining: Int, _ completion: @escaping (Data?, String?) -> Void) -> Void)?
     var onOpenURL: ((String) -> Void)?
 
-    private let theme: IkesuTheme
-    private var state = DecisionDialogState()
+    private struct PendingKey: Hashable {
+        let machineID: String
+        let decisionID: String
 
-    private let originBadge = NSTextField(labelWithString: "")
-    private let countLabel = NSTextField(labelWithString: "")
-    private let prevButton = NSButton(title: "◀", target: nil, action: nil)
-    private let nextButton = NSButton(title: "▶", target: nil, action: nil)
-    private let openURLButton = NSButton(title: "ブラウザで開く", target: nil, action: nil)
-    private let titleLabel = NSTextField(wrappingLabelWithString: "")
-    private let bodyScrollView = NSScrollView()
-    private let bodyTextView = NSTextView()
-    private let optionsScrollView = NSScrollView()
-    private let optionsStack = NSStackView()
-    private let textHintLabel = NSTextField(labelWithString: "自由記述（Write-in）:")
-    private let textInput = NSTextField()
-    private let errorLabel = NSTextField(wrappingLabelWithString: "")
-    private let closeButton = NSButton(title: "閉じる", target: nil, action: nil)
-    private let submitButton = NSButton(title: "回答する", target: nil, action: nil)
-    private let emptyLabel = NSTextField(labelWithString: "現在、判断待ちの質問はありません。")
+        var safeDirName: String {
+            let raw = "\(machineID)_\(decisionID)"
+            return raw.map { ch in
+                (ch.isASCII && (ch.isLetter || ch.isNumber || ch == "-" || ch == "_")) ? ch : "_"
+            }.reduce(into: "") { $0.append($1) }
+        }
+    }
 
-    private let contentStack = NSStackView()
-    private var bodyHeightConstraint: NSLayoutConstraint?
+    private var pendingByKey: [PendingKey: DecisionPayload] = [:]
+    private var pendingOrder: [PendingKey] = []
+    private var openControllers: [PendingKey: DialogController] = [:]
+    private var loadingKeys: Set<PendingKey> = []
+    private var draftsByKey: [PendingKey: [String: Any]] = [:]
+    private var cascadePoint = NSPoint.zero
+    private var keyMonitor: Any?
 
     init(theme: IkesuTheme = IkesuThemeLoader.palette(named: "tokyo-night")) {
-        self.theme = theme
-        let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 640, height: 540),
-            styleMask: [.titled, .closable, .resizable],
-            backing: .buffered,
-            defer: false
-        )
-        panel.title = "判断待ちの質問"
-        panel.appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
-        panel.backgroundColor = theme.surface.nsColor
-        panel.isFloatingPanel = true
-        panel.level = .floating
-        panel.hidesOnDeactivate = false
-        panel.isReleasedWhenClosed = false
-        panel.minSize = NSSize(width: 460, height: 360)
-        panel.collectionBehavior = [.moveToActiveSpace]
-        super.init(window: panel)
-        setupUI(in: panel)
+        _ = theme
+        // Mirror apps/mac-dialog-decisions/main.swift key monitoring so ⌘1..⌘9, ⌘↩, Esc,
+        // and ⌘V/C/X/A/Z work identically inside Ikesu.app.
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            for controller in self.openControllers.values where !controller.closed {
+                if event.window === controller.panel {
+                    return controller.handleKey(event)
+                }
+            }
+            return event
+        }
     }
 
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
+    deinit {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+        }
     }
 
-    var pendingCount: Int { state.count }
+    var pendingCount: Int { pendingOrder.count }
 
     func present(relativeTo parentWindow: NSWindow?) {
-        guard let panel = window else { return }
-        render()
-        if !panel.isVisible {
-            if let parent = parentWindow {
-                let pf = parent.frame
-                let size = panel.frame.size
-                let x = pf.midX - size.width / 2
-                let y = pf.midY - size.height / 2
-                panel.setFrameOrigin(NSPoint(x: x, y: y))
-            } else {
-                panel.center()
+        _ = parentWindow
+        guard !pendingOrder.isEmpty else { return }
+
+        var broughtAny = false
+        for key in pendingOrder {
+            if let existing = openControllers[key], !existing.closed {
+                existing.respond(["status": "front"])
+                broughtAny = true
             }
         }
-        NSApp.activate(ignoringOtherApps: true)
-        panel.makeKeyAndOrderFront(nil)
+
+        for key in pendingOrder {
+            guard let decision = pendingByKey[key] else { continue }
+            if openControllers[key] != nil || loadingKeys.contains(key) {
+                continue
+            }
+            openPanel(for: key, decision: decision)
+            broughtAny = true
+        }
+
+        if broughtAny {
+            NSApp.activate(ignoringOtherApps: true)
+        }
     }
 
     func applyEvent(_ event: DecisionWatchEvent) {
-        state.applyEvent(event)
-        errorLabel.isHidden = true
-        render()
-        if state.isEmpty, let panel = window, panel.isVisible {
-            panel.orderOut(nil)
+        let machineID = (event.machine?.id.isEmpty == false) ? event.machine!.id : "local"
+        if event.event == "machine_down" {
+            let doomed = pendingOrder.filter { $0.machineID == machineID }
+            for key in doomed {
+                closeAndPurge(key: key, purgeDraftDir: false)
+                removePending(key: key)
+            }
+            refreshOpenWindowCounts()
+            return
         }
+        guard let d = event.decision else { return }
+        let key = PendingKey(machineID: machineID, decisionID: d.decisionID)
+
+        let isTerminal = event.event == "resolved"
+            || event.event == "decision_resolved"
+            || event.event == "cancelled"
+            || event.event == "expired"
+            || d.status != "pending"
+
+        if isTerminal {
+            removePending(key: key)
+            closeAndPurge(key: key, purgeDraftDir: true)
+        } else {
+            if pendingByKey[key] == nil {
+                pendingOrder.append(key)
+            }
+            pendingByKey[key] = d
+        }
+        refreshOpenWindowCounts()
     }
 
-    func setSubmissionResult(success: Bool, message: String, decisionID: String) {
-        state.isSubmitting = false
+    func setSubmissionResult(success: Bool, message: String, decisionID: String, machineID: String? = nil) {
+        let resolvedMachine = (machineID?.isEmpty == false) ? machineID! : "local"
+        let key = PendingKey(machineID: resolvedMachine, decisionID: decisionID)
         if success {
-            state.removeDecision(id: decisionID)
-            errorLabel.isHidden = true
-            render()
-            if state.isEmpty, let panel = window, panel.isVisible {
-                panel.orderOut(nil)
-            }
+            removePending(key: key)
+            closeAndPurge(key: key, purgeDraftDir: true)
+            refreshOpenWindowCounts()
         } else {
-            errorLabel.stringValue = message.isEmpty ? "回答の送信に失敗しました" : message
-            errorLabel.isHidden = false
-            updateSubmitState()
+            let text = message.isEmpty ? "回答の送信に失敗しました。" : message
+            openControllers[key]?.respond(["status": "error", "message": text])
         }
     }
 
-    private func setupUI(in panel: NSPanel) {
-        let root = NSView()
-        root.wantsLayer = true
-        root.layer?.backgroundColor = theme.surface.nsColor.cgColor
-        panel.contentView = root
-
-        contentStack.orientation = .vertical
-        contentStack.alignment = .leading
-        contentStack.spacing = 12
-        contentStack.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(contentStack)
-
-        emptyLabel.font = .systemFont(ofSize: 13)
-        emptyLabel.textColor = theme.subtle.nsColor
-        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
-        emptyLabel.isHidden = true
-        root.addSubview(emptyLabel)
-
-        originBadge.font = .systemFont(ofSize: 12, weight: .bold)
-        originBadge.textColor = theme.accent.nsColor
-        originBadge.lineBreakMode = .byTruncatingTail
-        originBadge.setContentHuggingPriority(.init(1), for: .horizontal)
-        originBadge.setContentCompressionResistancePriority(.init(1), for: .horizontal)
-
-        countLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
-        countLabel.textColor = theme.subtle.nsColor
-        countLabel.setContentHuggingPriority(.required, for: .horizontal)
-
-        prevButton.bezelStyle = .rounded
-        prevButton.controlSize = .small
-        prevButton.target = self
-        prevButton.action = #selector(prevDecision)
-
-        nextButton.bezelStyle = .rounded
-        nextButton.controlSize = .small
-        nextButton.target = self
-        nextButton.action = #selector(nextDecision)
-
-        openURLButton.bezelStyle = .rounded
-        openURLButton.controlSize = .small
-        openURLButton.target = self
-        openURLButton.action = #selector(openReferencedURL)
-
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        spacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
-
-        let headerRow = NSStackView(views: [originBadge, spacer, openURLButton, prevButton, countLabel, nextButton])
-        headerRow.orientation = .horizontal
-        headerRow.alignment = .centerY
-        headerRow.spacing = 6
-
-        titleLabel.font = .systemFont(ofSize: 15, weight: .bold)
-        titleLabel.textColor = theme.text.nsColor
-        titleLabel.maximumNumberOfLines = 0
-        titleLabel.lineBreakMode = .byWordWrapping
-        titleLabel.isSelectable = true
-
-        bodyTextView.isEditable = false
-        bodyTextView.isSelectable = true
-        bodyTextView.drawsBackground = true
-        bodyTextView.backgroundColor = theme.terminalBG.nsColor
-        bodyTextView.textColor = theme.text.nsColor
-        bodyTextView.font = .systemFont(ofSize: 12.5)
-        bodyTextView.textContainerInset = NSSize(width: 8, height: 8)
-        bodyTextView.isVerticallyResizable = true
-        bodyTextView.isHorizontallyResizable = false
-        bodyTextView.autoresizingMask = [.width]
-        bodyTextView.textContainer?.widthTracksTextView = true
-
-        bodyScrollView.documentView = bodyTextView
-        bodyScrollView.hasVerticalScroller = true
-        bodyScrollView.autohidesScrollers = true
-        bodyScrollView.borderType = .bezelBorder
-        bodyScrollView.drawsBackground = true
-        bodyScrollView.backgroundColor = theme.terminalBG.nsColor
-        bodyScrollView.translatesAutoresizingMaskIntoConstraints = false
-        bodyHeightConstraint = bodyScrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 120)
-        bodyHeightConstraint?.isActive = true
-
-        optionsStack.orientation = .vertical
-        optionsStack.alignment = .leading
-        optionsStack.spacing = 6
-        optionsStack.translatesAutoresizingMaskIntoConstraints = false
-
-        let optionsContainer = FlippedClipContainerView()
-        optionsContainer.translatesAutoresizingMaskIntoConstraints = false
-        optionsContainer.addSubview(optionsStack)
-        NSLayoutConstraint.activate([
-            optionsStack.topAnchor.constraint(equalTo: optionsContainer.topAnchor, constant: 2),
-            optionsStack.leadingAnchor.constraint(equalTo: optionsContainer.leadingAnchor, constant: 2),
-            optionsStack.trailingAnchor.constraint(equalTo: optionsContainer.trailingAnchor, constant: -2),
-            optionsStack.bottomAnchor.constraint(equalTo: optionsContainer.bottomAnchor, constant: -2)
-        ])
-
-        optionsScrollView.documentView = optionsContainer
-        optionsScrollView.hasVerticalScroller = true
-        optionsScrollView.autohidesScrollers = true
-        optionsScrollView.drawsBackground = false
-        optionsScrollView.borderType = .noBorder
-        optionsScrollView.translatesAutoresizingMaskIntoConstraints = false
-        optionsContainer.widthAnchor.constraint(equalTo: optionsScrollView.contentView.widthAnchor).isActive = true
-
-        textHintLabel.font = .systemFont(ofSize: 11.5, weight: .semibold)
-        textHintLabel.textColor = theme.subtle.nsColor
-
-        textInput.placeholderString = "自由記述（Write-in）で回答する場合はここに入力"
-        textInput.font = .systemFont(ofSize: 13)
-        textInput.drawsBackground = true
-        textInput.backgroundColor = theme.terminalBG.nsColor
-        textInput.textColor = theme.text.nsColor
-        textInput.delegate = self
-
-        errorLabel.font = .systemFont(ofSize: 12, weight: .medium)
-        errorLabel.textColor = .systemRed
-        errorLabel.isHidden = true
-
-        closeButton.bezelStyle = .rounded
-        closeButton.keyEquivalent = "\u{1b}"
-        closeButton.target = self
-        closeButton.action = #selector(closeTapped)
-
-        submitButton.bezelStyle = .rounded
-        submitButton.keyEquivalent = "\r"
-        submitButton.target = self
-        submitButton.action = #selector(submitTapped)
-
-        let footerSpacer = NSView()
-        footerSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let footerRow = NSStackView(views: [errorLabel, footerSpacer, closeButton, submitButton])
-        footerRow.orientation = .horizontal
-        footerRow.alignment = .centerY
-        footerRow.spacing = 8
-
-        contentStack.addArrangedSubview(headerRow)
-        contentStack.addArrangedSubview(titleLabel)
-        contentStack.addArrangedSubview(bodyScrollView)
-        contentStack.addArrangedSubview(optionsScrollView)
-        contentStack.addArrangedSubview(textHintLabel)
-        contentStack.addArrangedSubview(textInput)
-        contentStack.addArrangedSubview(footerRow)
-
-        NSLayoutConstraint.activate([
-            contentStack.topAnchor.constraint(equalTo: root.topAnchor, constant: 16),
-            contentStack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
-            contentStack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
-            contentStack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16),
-
-            headerRow.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
-            titleLabel.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
-            bodyScrollView.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
-            optionsScrollView.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
-            optionsScrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 110),
-            optionsScrollView.heightAnchor.constraint(lessThanOrEqualToConstant: 220),
-            textInput.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
-            footerRow.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
-
-            emptyLabel.centerXAnchor.constraint(equalTo: root.centerXAnchor),
-            emptyLabel.centerYAnchor.constraint(equalTo: root.centerYAnchor)
-        ])
-
-        render()
+    private func removePending(key: PendingKey) {
+        pendingByKey.removeValue(forKey: key)
+        pendingOrder.removeAll { $0 == key }
     }
 
-    private func render() {
-        guard let d = state.currentDecision else {
-            contentStack.isHidden = true
-            emptyLabel.isHidden = false
-            window?.title = "判断待ちの質問"
-            return
+    private func closeAndPurge(key: PendingKey, purgeDraftDir: Bool) {
+        loadingKeys.remove(key)
+        draftsByKey.removeValue(forKey: key)
+        if let controller = openControllers.removeValue(forKey: key) {
+            // Suppress all emit output (including close()'s saveDraft()) so resolved/closed
+            // dialogs never resurrect drafts or write draft contents to stdout.
+            controller.onEmit = { _ in }
+            controller.close()
         }
-
-        contentStack.isHidden = false
-        emptyLabel.isHidden = true
-
-        var originParts: [String] = []
-        if let ws = d.origin?.workspaceLabel, !ws.isEmpty { originParts.append(ws) }
-        if let agent = d.origin?.agent, !agent.isEmpty { originParts.append(agent) }
-        if let pane = d.origin?.paneID, !pane.isEmpty { originParts.append(pane) }
-        originBadge.stringValue = originParts.isEmpty ? "判断待ち" : "判断待ち · " + originParts.joined(separator: " / ")
-        window?.title = state.count > 1 ? "判断待ちの質問 (\(state.currentIndex + 1)/\(state.count))" : "判断待ちの質問"
-
-        countLabel.stringValue = "\(state.currentIndex + 1)/\(state.count)"
-        let hasMultiple = state.count > 1
-        prevButton.isHidden = !hasMultiple
-        nextButton.isHidden = !hasMultiple
-        countLabel.isHidden = !hasMultiple
-
-        openURLButton.isHidden = (d.firstReferencedURL == nil)
-
-        titleLabel.stringValue = d.title
-
-        let bodyText = d.body?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !bodyText.isEmpty {
-            bodyTextView.string = bodyText
-            bodyScrollView.isHidden = false
-        } else {
-            bodyTextView.string = ""
-            bodyScrollView.isHidden = true
+        if purgeDraftDir {
+            try? FileManager.default.removeItem(at: draftDirectoryURL(for: key))
         }
-
-        textHintLabel.isHidden = !d.allowText
-        textInput.isHidden = !d.allowText
-        if textInput.stringValue != state.draftText {
-            textInput.stringValue = state.draftText
-        }
-
-        rebuildOptionButtons(for: d)
-        updateSubmitState()
     }
 
-    private func rebuildOptionButtons(for d: DecisionPayload) {
-        for view in optionsStack.arrangedSubviews {
-            optionsStack.removeArrangedSubview(view)
-            view.removeFromSuperview()
-        }
-        optionsScrollView.isHidden = d.options.isEmpty
-        for (idx, option) in d.options.enumerated() {
-            let isSelected = state.selectedOptionIDs.contains(option.id)
-            let prefix = isSelected ? "● " : "○ "
-            let fullLabel = "\(prefix)\(idx + 1). \(option.label)"
-            let btn = NSButton(title: fullLabel, target: self, action: #selector(optionTapped(_:)))
-            btn.bezelStyle = .rounded
-            btn.alignment = .left
-            btn.lineBreakMode = .byWordWrapping
-            btn.identifier = NSUserInterfaceItemIdentifier(option.id)
-            btn.setButtonType(.pushOnPushOff)
-            btn.state = isSelected ? .on : .off
-            btn.contentTintColor = isSelected ? theme.accent.nsColor : theme.text.nsColor
-            if let desc = option.description, !desc.isEmpty {
-                btn.toolTip = desc
+    private func openPanel(for key: PendingKey, decision: DecisionPayload) {
+        loadingKeys.insert(key)
+        let queueRemaining = max(0, openControllers.count)
+        let machineArg: String? = (key.machineID == "local") ? nil : key.machineID
+
+        let finishWithSpecData: (Data?, String?) -> Void = { [weak self] data, errorMessage in
+            guard let self else { return }
+            self.loadingKeys.remove(key)
+            guard self.pendingByKey[key] != nil, self.openControllers[key] == nil else {
+                return
             }
-            optionsStack.addArrangedSubview(btn)
-            btn.widthAnchor.constraint(equalTo: optionsStack.widthAnchor).isActive = true
+
+            guard let data,
+                  let enrichedData = self.enrichSpecData(data, for: key),
+                  let spec = try? JSONDecoder().decode(DialogSpec.self, from: enrichedData) else {
+                self.presentSpecLoadError(
+                    for: key,
+                    decision: decision,
+                    message: errorMessage ?? "正規の判断待ち仕様 (decision spec) を取得できませんでした。"
+                )
+                return
+            }
+
+            let controller = DialogController(spec: spec, specPath: "/tmp/ikesu-client-\(key.safeDirName).json")
+            controller.onEmit = { [weak self, weak controller] event in
+                guard let self else { return }
+                if let eventName = event["event"] as? String, eventName == "draft",
+                   let draft = event["draft"] as? [String: Any] {
+                    if self.pendingByKey[key] != nil {
+                        self.draftsByKey[key] = draft
+                    }
+                    return
+                }
+                guard let result = event["result"] as? String else { return }
+                if result == "answer" {
+                    let optionIDs = event["option_ids"] as? [String] ?? []
+                    var text = (event["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    if let attachments = event["attachments"] as? [[String: Any]] {
+                        let sourcePaths = attachments.compactMap { $0["path"] as? String }.filter { !$0.isEmpty }
+                        if !sourcePaths.isEmpty {
+                            guard key.machineID == "local" else {
+                                controller?.respond(["status": "error", "message": "別マシンへの画像添付は未対応です。テキストまたは選択肢で回答してください。"])
+                                return
+                            }
+                            do {
+                                let persisted = try self.persistAttachments(sourcePaths, for: key)
+                                let lines = persisted.map { "添付画像: \($0)" }.joined(separator: "\n")
+                                text = text.isEmpty ? lines : "\(text)\n\(lines)"
+                            } catch {
+                                controller?.respond(["status": "error", "message": "添付画像の保存に失敗しました: \(error.localizedDescription)"])
+                                return
+                            }
+                        }
+                    }
+                    self.onSubmitAnswer?(key.decisionID, machineArg, optionIDs, text.isEmpty ? nil : text)
+                } else if result == "later" {
+                    controller?.close()
+                }
+            }
+            controller.onClose = { [weak self] closedController in
+                if self?.openControllers[key] === closedController {
+                    self?.openControllers.removeValue(forKey: key)
+                }
+                self?.refreshOpenWindowCounts()
+            }
+            controller.build()
+            controller.panel.isReleasedWhenClosed = false
+            if self.openControllers.isEmpty {
+                self.cascadePoint = NSPoint(x: controller.panel.frame.minX, y: controller.panel.frame.maxY)
+            }
+            self.cascadePoint = controller.panel.cascadeTopLeft(from: self.cascadePoint)
+            self.openControllers[key] = controller
+            controller.show()
+            self.refreshOpenWindowCounts()
+        }
+
+        if let onFetchSpec {
+            onFetchSpec(key.decisionID, machineArg, queueRemaining, finishWithSpecData)
+        } else {
+            finishWithSpecData(nil, "decision spec 取得ハンドラが未設定です。")
         }
     }
 
-    private func updateSubmitState() {
-        submitButton.isEnabled = state.canSubmit
-        submitButton.title = state.isSubmitting ? "送信中..." : "回答する"
-    }
-
-    func controlTextDidChange(_ obj: Notification) {
-        guard let field = obj.object as? NSTextField, field === textInput else { return }
-        state.updateText(field.stringValue)
-        if let d = state.currentDecision {
-            rebuildOptionButtons(for: d)
+    private func presentSpecLoadError(for key: PendingKey, decision: DecisionPayload, message: String) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "判断待ちダイアログを開けませんでした"
+        alert.informativeText = "\(decision.title)\n\n\(message)\n確認情報が欠けた画面を防ぐため、再試行するか端末側で確認してください。"
+        alert.addButton(withTitle: "再試行")
+        alert.addButton(withTitle: "閉じる")
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn {
+            if let stillPending = pendingByKey[key] {
+                openPanel(for: key, decision: stillPending)
+            }
         }
-        updateSubmitState()
     }
 
-    @objc private func optionTapped(_ sender: NSButton) {
-        guard let id = sender.identifier?.rawValue else { return }
-        state.selectOption(id: id)
-        if textInput.stringValue != state.draftText {
-            textInput.stringValue = state.draftText
+    private func refreshOpenWindowCounts() {
+        let openCount = openControllers.values.filter { !$0.closed }.count
+        let remaining = max(0, openCount - 1)
+        for controller in openControllers.values where !controller.closed {
+            controller.respond(["status": "windows", "queue_remaining": remaining])
         }
-        if let d = state.currentDecision {
-            rebuildOptionButtons(for: d)
+    }
+
+    private func draftDirectoryURL(for key: PendingKey) -> URL {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return home
+            .appendingPathComponent(".local/state/ikesu/mac-client-drafts", isDirectory: true)
+            .appendingPathComponent(key.safeDirName, isDirectory: true)
+    }
+
+    private func attachmentsDirectoryURL(for key: PendingKey) -> URL {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return home
+            .appendingPathComponent(".local/state/ikesu/mac-client-attachments", isDirectory: true)
+            .appendingPathComponent(key.safeDirName, isDirectory: true)
+    }
+
+    private func persistAttachments(_ sourcePaths: [String], for key: PendingKey) throws -> [String] {
+        let destDir = attachmentsDirectoryURL(for: key)
+        try FileManager.default.createDirectory(
+            at: destDir,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        var persisted: [String] = []
+        for (idx, srcPath) in sourcePaths.enumerated() {
+            let srcURL = URL(fileURLWithPath: srcPath)
+            let name = srcURL.lastPathComponent.isEmpty ? "image-\(idx).png" : srcURL.lastPathComponent
+            let dstURL = destDir.appendingPathComponent("\(idx)-\(name)")
+            if FileManager.default.fileExists(atPath: dstURL.path) {
+                try FileManager.default.removeItem(at: dstURL)
+            }
+            try FileManager.default.copyItem(at: srcURL, to: dstURL)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: dstURL.path)
+            persisted.append(dstURL.path)
         }
-        updateSubmitState()
+        return persisted
     }
 
-    @objc private func prevDecision() {
-        state.selectPrevious()
-        errorLabel.isHidden = true
-        render()
-    }
-
-    @objc private func nextDecision() {
-        state.selectNext()
-        errorLabel.isHidden = true
-        render()
-    }
-
-    @objc private func openReferencedURL() {
-        guard let url = state.currentDecision?.firstReferencedURL else { return }
-        onOpenURL?(url)
-    }
-
-    @objc private func closeTapped() {
-        window?.orderOut(nil)
-    }
-
-    @objc private func submitTapped() {
-        guard let payload = state.submissionPayload() else {
-            errorLabel.stringValue = "選択肢を選ぶか自由入力してください"
-            errorLabel.isHidden = false
-            return
+    private func enrichSpecData(_ data: Data, for key: PendingKey) -> Data? {
+        guard var obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return nil
         }
-        state.isSubmitting = true
-        errorLabel.isHidden = true
-        updateSubmitState()
-        onSubmitAnswer?(payload.decisionID, payload.optionIDs, payload.text)
+        if key.machineID == "local" {
+            let dir = draftDirectoryURL(for: key)
+            try? FileManager.default.createDirectory(
+                at: dir,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            obj["draft_directory"] = dir.path
+        }
+        if let draft = draftsByKey[key] {
+            obj["draft"] = draft
+        }
+        return try? JSONSerialization.data(withJSONObject: obj)
     }
-}
-
-private final class FlippedClipContainerView: NSView {
-    override var isFlipped: Bool { true }
 }

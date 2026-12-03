@@ -394,7 +394,7 @@ final class IkesuBridge {
         while !stopped {
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: ikesuBin)
-            proc.arguments = ["--session", sessionName, "decision", "watch"]
+            proc.arguments = ["--session", sessionName, "decision", "watch", "--all-machines"]
             proc.environment = Self.sanitizedChildEnvironmentDict()
 
             let outPipe = Pipe()
@@ -527,14 +527,61 @@ final class IkesuBridge {
         )
     }
 
+    func fetchDecisionSpec(
+        decisionID: String,
+        machineID: String? = nil,
+        queueRemaining: Int,
+        completion: @escaping (Data?, String?) -> Void
+    ) {
+        var args = [
+            "--session", sessionName,
+            "decision", "spec", decisionID,
+            "--queue-remaining", "\(max(0, queueRemaining))"
+        ]
+        if let machineID, !machineID.isEmpty, machineID != "local" {
+            args.append(contentsOf: ["--machine", machineID])
+        }
+        DispatchQueue.global(qos: .userInitiated).async { [ikesuBin] in
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: ikesuBin)
+            proc.arguments = args
+            proc.environment = Self.sanitizedChildEnvironmentDict()
+
+            let outPipe = Pipe()
+            let errPipe = Pipe()
+            proc.standardOutput = outPipe
+            proc.standardError = errPipe
+
+            do {
+                try proc.run()
+                let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+                let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+                proc.waitUntilExit()
+                let errMsg = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let ok = proc.terminationStatus == 0 && !outData.isEmpty
+                DispatchQueue.main.async {
+                    completion(ok ? outData : nil, ok ? nil : (errMsg?.isEmpty == false ? errMsg : "decision spec の取得に失敗しました"))
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    completion(nil, error.localizedDescription)
+                }
+            }
+        }
+    }
+
     func answerDecision(
         decisionID: String,
+        machineID: String? = nil,
         optionIDs: [String],
         text: String?,
         completion: @escaping (Bool, String) -> Void
     ) {
         var args = ["--session", sessionName, "decision", "answer", decisionID]
         args.append(contentsOf: optionIDs)
+        if let machineID, !machineID.isEmpty, machineID != "local" {
+            args.append(contentsOf: ["--machine", machineID])
+        }
         if let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             args.append(contentsOf: ["--text", text])
         }

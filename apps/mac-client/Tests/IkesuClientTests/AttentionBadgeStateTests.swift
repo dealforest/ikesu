@@ -70,4 +70,29 @@ final class AttentionBadgeStateTests: XCTestCase {
         XCTAssertFalse(state.isHighlighted)
         XCTAssertNil(state.dockBadgeLabel)
     }
+
+    func testMachineDownOnlyClearsDisconnectedMachineDecisions() {
+        var state = AttentionBadgeState()
+        let localEvent = DecisionWatchEvent(
+            event: "created",
+            machine: DecisionMachine(id: "local", label: "local"),
+            decision: DecisionPayload(decisionID: "d-1", title: "Local", options: [], status: "pending")
+        )
+        let remoteEvent = DecisionWatchEvent(
+            event: "created",
+            machine: DecisionMachine(id: "mini", label: "Mac mini"),
+            decision: DecisionPayload(decisionID: "d-1", title: "Remote", options: [], status: "pending")
+        )
+        XCTAssertTrue(state.applyDecisionEvent(localEvent))
+        XCTAssertTrue(state.applyDecisionEvent(remoteEvent))
+        XCTAssertEqual(state.pendingCount, 2)
+
+        let miniDown = DecisionWatchEvent(
+            event: "machine_down",
+            machine: DecisionMachine(id: "mini", label: "Mac mini")
+        )
+        XCTAssertFalse(state.applyDecisionEvent(miniDown))
+        XCTAssertEqual(state.pendingCount, 1)
+        XCTAssertTrue(state.isHighlighted)
+    }
 }
