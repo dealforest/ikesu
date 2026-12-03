@@ -72,6 +72,20 @@ class TerminalPressTest {
         assertEquals("漢\uD83D\uDE00e\u0301", TerminalPress.read(b, 1, 1).text)
     }
 
+    @Test fun fullScreenTuiDoesNotShiftRowsOnSidebarEmojiWidthOverflow() {
+        // Simulate a 4-row, 36-col viewport where row 1 has an emoji that causes
+        // UnicodeWidth to exceed cols by 1 cell. Row 3's URL must still be at row 3.
+        val text = listOf(
+            "🎏 HQ     │┌ %1 main ──────────────┐",
+            "⭐ fav    ││hello                  │",
+            "💼 work   ││https://example.com/ok │",
+            "          │└───────────────────────┘",
+        ).joinToString("\n")
+        val snap = TerminalScreenData.fromText(text, 36, 4)
+        val pressed = TerminalPress.read(snap, 16, 3)
+        assertEquals("https://example.com/ok", pressed.url)
+    }
+
     @Test fun multipleUrlsInOnePaneLine() {
         val lines = arrayOf("┌ %1 test ────────────────────┐", "│https://a.co https://b.co    │", "└─────────────────────────────┘")
         val b = screen(*lines)

@@ -831,7 +831,7 @@ class ScreenActivity : Activity() {
     }
 
     private fun longPressMenu(col: Int, row: Int) {
-        val content = view.screenSnapshot()?.let { TerminalPress.read(it, col, row, paneLayout) }
+        val content = view.screenSnapshot(preserveRowIndex = paneLayout != null)?.let { TerminalPress.read(it, col, row, paneLayout) }
         showTerminalLongPressMenu(this, content, listOf(
             "ダブルクリック" to { send(KeyBytes.click(col, row) + KeyBytes.click(col, row)) },
             "クリック（1回）" to { send(KeyBytes.click(col, row)) },
@@ -1305,17 +1305,18 @@ class TerminalCanvas(
     private fun cell(e: MotionEvent): Pair<Int, Int>? {
         if (cols <= 0 || rows <= 0) return null
         val size = ghosttyView.cellSize
-        val col = (e.x / size.widthPx).toInt().coerceIn(0, cols - 1) + 1
-        val row = (e.y / size.heightPx.toFloat()).toInt().coerceIn(0, rows - 1) + 1
+        if (size.widthPx <= 0f || size.heightPx <= 0) return null
+        val col = ((e.x - ghosttyView.paddingLeft) / size.widthPx).toInt().coerceIn(0, cols - 1) + 1
+        val row = ((e.y - ghosttyView.paddingTop) / size.heightPx.toFloat()).toInt().coerceIn(0, rows - 1) + 1
         return col to row
     }
 
     fun feed(bytes: ByteArray) { session?.feedOutput(bytes) }
 
-    internal fun screenSnapshot(): TerminalScreenData? {
+    internal fun screenSnapshot(preserveRowIndex: Boolean = false): TerminalScreenData? {
         if (cols <= 0 || rows <= 0) return null
         val text = session?.screenText() ?: return null
-        return TerminalScreenData.fromText(text, cols, rows)
+        return TerminalScreenData.fromText(text, cols, rows, preserveRowIndex = preserveRowIndex)
     }
 
     /** Forgets what was drawn (so nothing of the PC stays visible), keeping a fresh session sized to the view. */

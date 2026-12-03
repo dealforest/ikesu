@@ -9,12 +9,17 @@ internal data class TerminalScreenData(
 ) {
     companion object {
         /** Builds a col x row cell grid from viewport plain text (`GhosttyTerminalSession.screenText()`). */
-        fun fromText(text: String, cols: Int, rows: Int): TerminalScreenData {
+        fun fromText(text: String, cols: Int, rows: Int, preserveRowIndex: Boolean = false): TerminalScreenData {
             if (cols <= 0 || rows <= 0) return TerminalScreenData(cols, rows, emptyList(), BooleanArray(0))
             val outLines = ArrayList<List<String>>(rows)
             val wraps = ArrayList<Boolean>(rows)
 
-            val logicalLines = text.split('\n')
+            val rawLines = text.removeSuffix("\n").split('\n')
+            val logicalLines = if (rawLines.size > rows) rawLines.takeLast(rows) else rawLines
+            // Full-screen TUI snapshots already provide one line per physical row; never insert
+            // extra synthetic wrap rows on slight emoji/glyph width disagreements, which would
+            // shift every subsequent row's y-coordinate and break long-press hit testing.
+            val fixedRows = preserveRowIndex || logicalLines.size >= rows
             for (logical in logicalLines) {
                 if (outLines.size >= rows) break
                 val cells = MutableList(cols) { "" }
@@ -31,6 +36,7 @@ internal data class TerminalScreenData(
                         if (last >= 0) currentCells[last] += glyph
                     } else {
                         if (x + w > cols) {
+                            if (fixedRows) break
                             outLines.add(currentCells)
                             wraps.add(true)
                             if (outLines.size >= rows) break
@@ -70,7 +76,7 @@ internal data class PressedTerminalContent(
 )
 
 internal object TerminalPress {
-    private val paneTitle = Regex("^ +(?:ZOOM )?%[0-9]+(?: |$)")
+    private val paneTitle = Regex("^ +(?:ZOOM )?(?:🔔 )?%[0-9]+(?: |$)")
 
     fun read(
         screen: TerminalScreenData, col: Int, row: Int, layout: TerminalPaneLayout? = null,
@@ -133,6 +139,8 @@ internal object TerminalPress {
         val joined = StringBuilder()
         var pressedStart = -1
         var pressedEnd = -1
+        var nearStart = Int.MAX_VALUE
+        var nearEnd = -1
         for (cy in bounds.top until bounds.bottom) {
             if (cy > bounds.top) {
                 val startsUrl = lines[cy].subList(bounds.left, bounds.right).joinToString("").let {
@@ -144,6 +152,10 @@ internal object TerminalPress {
                 val start = joined.length
                 joined.append(at(cx, cy))
                 if (cx == x && cy == y) { pressedStart = start; pressedEnd = joined.length }
+                if (cy == y && kotlin.math.abs(cx - x) <= 2 && joined.length > start) {
+                    if (start < nearStart) nearStart = start
+                    if (joined.length > nearEnd) nearEnd = joined.length
+                }
             }
         }
         // Some applications insert hard newlines at a fixed width smaller than the pane.
@@ -198,8 +210,19 @@ internal object TerminalPress {
             }
         }
 
-        val match = if (pressedStart < 0 || pressedEnd <= pressedStart) null else
-            UrlFinder.find(joined.toString()).firstOrNull { pressedStart <= it.last && pressedEnd > it.first }
+        val joinedText = joined.toString()
+        val foundUrls = UrlFinder.find(joinedText)
+        val exactMatch = if (pressedStart < 0 || pressedEnd <= pressedStart) null else
+            foundUrls.firstOrNull { pressedStart <= it.last && pressedEnd > it.first }
+        // When wide/emoji glyphs to the left of the press (e.g. sidebar icons) differ by 1-2 cells
+        // between libghostty and UnicodeWidth, allow matching a URL within +-2 cells on the same row.
+        val hasWideBefore = (0 until x).any { cx ->
+            val cell = at(cx, y)
+            cell.isNotEmpty() && UnicodeWidth.width(cell.codePointAt(0)) >= 2
+        }
+        val match = exactMatch ?: if (hasWideBefore && nearStart < nearEnd) {
+            foundUrls.firstOrNull { nearStart <= it.last && nearEnd > it.first }
+        } else null
         // A soft-wrapped final screen row explicitly says the content continues off-screen.
         val truncated = outerSoftWrap && bounds.bottom == rows && isWrapped(rows - 1) && match?.last == joined.lastIndex
         val ordinaryUrl = match?.let { joined.substring(it.first, it.last + 1) }
