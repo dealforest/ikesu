@@ -204,7 +204,6 @@ func drawMachineSection(f *Frame, in Input, section model.Section, x, y, width i
 	if in.DragSection == section {
 		style.Fg = f.Palette.Accent
 		style.Attrs = uv.AttrBold
-		style.Underline = uv.UnderlineSingle
 	}
 	contentEnd := f.Text(foldX, y, foldGlyph(in.State.CollapsedSections[section]), style, end)
 	if label = truncate(label, end-labelX); label != "" {
@@ -263,7 +262,8 @@ func drawMachineInsertion(f *Frame, area layout.Rect, x, y int, beforeCard bool)
 
 func machineInsertionRowBlank(f *Frame, x, y, end int) bool {
 	for col := x; col < end; col++ {
-		if f.Cell(col, y).Content != " " {
+		c := f.Cell(col, y).Content
+		if c != " " && c != "─" {
 			return false
 		}
 	}

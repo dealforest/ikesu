@@ -58,8 +58,7 @@ func drawSectionHeading(f *Frame, x, y, width int, label string, collapsed, drag
 	style := uv.Style{Fg: f.Palette.Dim, Attrs: uv.AttrBold}
 	arrow := foldGlyph(collapsed)
 	if dragging {
-		style = uv.Style{Fg: f.Palette.SurfDim, Bg: f.Palette.Accent, Attrs: uv.AttrBold}
-		f.Fill(x, y, width, 1, " ", style)
+		style = uv.Style{Fg: f.Palette.Accent, Attrs: uv.AttrBold}
 	}
 	limit := width
 	if showNew && width >= 6 {
@@ -351,27 +350,38 @@ func drawSidebar(f *Frame, s *model.AppState, in Input) {
 	if drop == nil && in.Dragging {
 		drop = sectionDropIndex(in)
 	}
-	if drop != nil && in.Dragging {
+	if in.Dragging && (drop != nil || in.DragSection != "") {
 		boundary := -1
 		beforeCard := false
 		targetSection := in.DragSection
 		if targetSection == "" && in.DraggedWorkspace >= 0 && in.DraggedWorkspace < len(s.Workspaces) {
 			targetSection = s.Workspaces[in.DraggedWorkspace].SidebarSection()
 		}
-		for _, pos := range view.Rows {
-			if !pos.Row.isWorkspaceCard() || pos.Row.Ws < 0 || pos.Row.Ws >= len(s.Workspaces) {
-				continue
+		if drop != nil {
+			for _, pos := range view.Rows {
+				if !pos.Row.isWorkspaceCard() || pos.Row.Ws < 0 || pos.Row.Ws >= len(s.Workspaces) {
+					continue
+				}
+				if targetSection != "" && s.Workspaces[pos.Row.Ws].SidebarSection() != targetSection {
+					continue
+				}
+				if pos.Row.Kind == RowWorkspace && pos.Row.Ws == *drop {
+					boundary = pos.Y
+					beforeCard = true
+					break
+				}
+				if pos.Row.Ws == *drop-1 {
+					boundary = pos.Y + 1
+				}
 			}
-			if targetSection != "" && s.Workspaces[pos.Row.Ws].SidebarSection() != targetSection {
-				continue
-			}
-			if pos.Row.Kind == RowWorkspace && pos.Row.Ws == *drop {
-				boundary = pos.Y
-				beforeCard = true
-				break
-			}
-			if pos.Row.Ws == *drop-1 {
-				boundary = pos.Y + 1
+		}
+		if boundary < 0 && targetSection != "" {
+			for _, pos := range view.Rows {
+				if !pos.Right && pos.Row.Kind == RowSection && pos.Row.Section == targetSection {
+					boundary = pos.Y + 1
+					beforeCard = false
+					break
+				}
 			}
 		}
 		if boundary >= view.Workspace.Rect.Y && boundary <= view.Workspace.Rect.Y+view.Workspace.Rect.H {

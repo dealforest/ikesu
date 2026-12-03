@@ -312,6 +312,7 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input, stallLines map[int
 	f.Fill(area.X, area.Y, area.W, area.H, " ", uv.Style{Fg: f.Palette.Text, Bg: f.Palette.PopupBG})
 	dropX, dropBoundary := area.X, -1
 	dropAtWorkspace := false
+	dropSectionX, dropSectionBoundary := area.X, -1
 	skip, y := m.Scroll, area.Y
 	for i, entry := range rows {
 		if y >= area.Y+area.H {
@@ -434,6 +435,17 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input, stallLines map[int
 			}
 		}
 		m.Hits = append(m.Hits, hit)
+		if entry.row.Kind == RowSection {
+			var targetSection model.Section
+			if group.ID == m.DropMachine && m.DropSection != "" {
+				targetSection = m.DropSection
+			} else if m.DropMachine == "" && group.ID == m.Active && group.Input != nil && group.Input.Dragging && group.Input.DragSection != "" {
+				targetSection = group.Input.DragSection
+			}
+			if targetSection != "" && entry.row.Section == targetSection {
+				dropSectionX, dropSectionBoundary = x, y+1
+			}
+		}
 		var dropIndex *int
 		if group.ID == m.Active && group.Input != nil && group.Input.Dragging {
 			dropIndex = sectionDropIndex(*group.Input)
@@ -470,6 +482,9 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input, stallLines map[int
 			}
 		}
 		y++
+	}
+	if dropBoundary < 0 && dropSectionBoundary >= 0 {
+		dropX, dropBoundary, dropAtWorkspace = dropSectionX, dropSectionBoundary, false
 	}
 	if dropBoundary >= area.Y && dropBoundary <= area.Y+area.H {
 		drawMachineInsertion(f, area, dropX, dropBoundary, dropAtWorkspace)
