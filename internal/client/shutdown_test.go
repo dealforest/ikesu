@@ -190,8 +190,10 @@ func TestLegacyPumpACKBrokenPipeDrainsRestartAndExit(t *testing.T) {
 			if err := json.NewDecoder(server).Decode(&hello); err != nil {
 				t.Fatal(err)
 			}
-			if endpoint.Allows(hello.Generation, 1, hello.Methods, endpoint.CopyTextMessage) {
-				t.Fatal("legacy pump advertised copy_text")
+			for _, method := range []string{endpoint.CopyTextMessage, endpoint.CopySelectionMessage} {
+				if endpoint.Allows(hello.Generation, 1, hello.Methods, method) {
+					t.Fatalf("legacy pump advertised %s", method)
+				}
 			}
 			encoder := json.NewEncoder(server)
 			if err := encoder.Encode(msg{Type: "welcome", Peer: endpoint.Current()}); err != nil {
