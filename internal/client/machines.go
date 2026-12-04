@@ -145,6 +145,7 @@ type machineClient struct {
 	drag              *machineDrag
 	size              tui.Winsize
 	in, out           *os.File
+	writePasteboard   func(string) error
 	events            chan endpointEvent
 	ctx               context.Context
 	workers           sync.WaitGroup

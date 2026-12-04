@@ -15,6 +15,7 @@ import (
 
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/endpoint"
+	"github.com/kazuph/ikesu/internal/platform"
 	"github.com/kazuph/ikesu/internal/render"
 	"github.com/kazuph/ikesu/internal/tui"
 )
@@ -479,6 +480,15 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 			}
 		}
 		_ = m.paint()
+	case endpoint.CopySelectionMessage:
+		if e.connection == nil || !endpoint.Allows(e.connection.writer.available, 1, e.connection.writer.methods, endpoint.CopySelectionMessage) {
+			break
+		}
+		// The user can change machines while their copy result is in flight.
+		if err := m.writeSelectionCopy(message); err != nil {
+			m.notify("コピーできませんでした: " + err.Error())
+			_ = m.paint()
+		}
 	case "output":
 		if data, err := base64.StdEncoding.DecodeString(message.Data); err == nil {
 			if m.keyboardOutput(e, data) {
@@ -570,22 +580,50 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 }
 
 func writeSnapshotCopy(out io.Writer, encoded string) (int, error) {
-	const maxBytes = 1 << 20
-	decoder := base64.NewDecoder(base64.StdEncoding, strings.NewReader(encoded))
-	text, err := io.ReadAll(io.LimitReader(decoder, maxBytes+1))
-	if len(text) > maxBytes {
-		return 0, errors.New("handoff snapshot が 1 MiB の上限を超えています")
-	}
+	text, err := decodeClipboardText(encoded, "handoff snapshot が 1 MiB の上限を超えています")
 	if err != nil {
 		return 0, err
 	}
-	sequence := "\x1b]52;c;" + base64.StdEncoding.EncodeToString(text) + "\a"
-	if n, err := io.WriteString(out, sequence); err != nil {
+	if err := writeClipboardOSC52(out, text); err != nil {
 		return 0, err
-	} else if n != len(sequence) {
-		return 0, io.ErrShortWrite
 	}
 	return bytes.Count(text, []byte("\n")) + 1, nil
+}
+
+func (m *machineClient) writeSelectionCopy(message msg) error {
+	if message.Reason != "" {
+		return errors.New(message.Reason)
+	}
+	text, err := decodeClipboardText(message.Data, "選択範囲が 1 MiB の上限を超えています")
+	if err != nil {
+		return err
+	}
+	if platform.UseLocalPasteboard() {
+		write := platform.WritePasteboard
+		if m.writePasteboard != nil {
+			write = m.writePasteboard
+		}
+		return write(string(text))
+	}
+	return writeClipboardOSC52(m.out, text)
+}
+
+func decodeClipboardText(encoded, limitError string) ([]byte, error) {
+	decoder := base64.NewDecoder(base64.StdEncoding, strings.NewReader(encoded))
+	text, err := io.ReadAll(io.LimitReader(decoder, endpoint.MaxClipboardBytes+1))
+	if len(text) > endpoint.MaxClipboardBytes {
+		return nil, errors.New(limitError)
+	}
+	return text, err
+}
+
+func writeClipboardOSC52(out io.Writer, text []byte) error {
+	sequence := "\x1b]52;c;" + base64.StdEncoding.EncodeToString(text) + "\a"
+	n, err := io.WriteString(out, sequence)
+	if err == nil && n != len(sequence) {
+		return io.ErrShortWrite
+	}
+	return err
 }
 
 func (m *machineClient) configureOtherEndpoints(source string) {
