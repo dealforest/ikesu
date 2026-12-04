@@ -22,7 +22,7 @@ func (s *Server) sidebarRequest(req *api.Request) api.Response {
 		if i < 0 {
 			return s.wsNotFound(req.ID, p.WorkspaceID)
 		}
-		s.app.ExecCmd(model.CmdSetSection{Index: i, Section: p.Section})
+		_ = s.app.ExecCmd(model.CmdSetSection{Index: i, Section: p.Section})
 		return api.Success(req.ID, api.OkResult{Type: "ok"})
 	case "workspace.duplicate":
 		var p struct {

@@ -126,7 +126,7 @@ func Restore(f *session.File) *AppState {
 	if s.Active < 0 || s.Active >= len(s.Workspaces) {
 		s.Active = 0
 	}
-	if s.PaneLabels == nil || len(s.PaneLabels) == 0 {
+	if len(s.PaneLabels) == 0 {
 		s.PaneLabels = map[PaneID]string{}
 	}
 	return s

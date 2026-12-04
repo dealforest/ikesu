@@ -169,7 +169,7 @@ func TestKoiKittyUploadsOnlyOnceAndOverlaysClear(t *testing.T) {
 	var encoder Encoder
 	var first, subsequent int
 	uploaded := map[string]bool{}
-	uploadIDs := regexp.MustCompile(`_Ga=t,[^;]*,i=([0-9]+),`)
+	uploadIDs := regexp.MustCompile("\x1b_Ga=t,[^;]*,i=([0-9]+),")
 	for tick := 0; tick < 20; tick++ {
 		in.KoiTime = float64(tick) / 20
 		out := Compose(in)

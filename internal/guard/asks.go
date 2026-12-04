@@ -136,6 +136,6 @@ func recordAsk(root string, i Input, m Marker, v Verdict, via, command, outcome 
 		}
 	}
 	if e := AppendAsk(root, r); e != nil {
-		errOut.Write([]byte("guard asks log: " + e.Error() + "\n"))
+		_, _ = errOut.Write([]byte("guard asks log: " + e.Error() + "\n"))
 	}
 }

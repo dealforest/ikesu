@@ -480,6 +480,7 @@ func prepareGuardOptionsFixture(t *testing.T, root, binary, shell string, extra 
 	return env
 }
 
+//nolint:staticcheck // ST1008: (err, output) order is shared by every caller in this package.
 func runGuardOptionsScript(t *testing.T, root, shell string, env, options []string, script string) (error, string) {
 	t.Helper()
 	file := filepath.Join(root, "script.sh")

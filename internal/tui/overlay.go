@@ -19,7 +19,7 @@ func (a *App) OpenOverlay(target int, cwd string, argv []string, env map[string]
 	}
 	if a.lastSpawnError != nil {
 		err := a.lastSpawnError
-		a.exec(model.CmdCloseOverlay{})
+		_ = a.exec(model.CmdCloseOverlay{})
 		return 0, err
 	}
 	return a.st.Overlay.PaneID, nil

@@ -39,8 +39,8 @@ func (s *Server) pluginPaneRequest(req *api.Request) api.Response {
 		switch req.Method {
 		case "plugin.pane.focus":
 			wi, ti := s.app.State().FindPane(pid)
-			s.app.ExecCmd(model.CmdSelectTab{Workspace: wi, Tab: ti})
-			s.app.ExecCmd(model.CmdFocusPane{Pane: pid})
+			_ = s.app.ExecCmd(model.CmdSelectTab{Workspace: wi, Tab: ti})
+			_ = s.app.ExecCmd(model.CmdFocusPane{Pane: pid})
 			pane, _ := s.paneInfo(pid)
 			return api.Success(req.ID, map[string]any{"type": "plugin_pane_focused", "plugin_pane": map[string]any{"plugin_id": owner.PluginID, "entrypoint": owner.Entrypoint, "pane": pane}})
 		case "plugin.pane.close":

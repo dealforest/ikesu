@@ -220,7 +220,7 @@ func (s *Server) paneFocusDirection(id string, p api.PaneFocusDirectionParams) a
 		return s.paneNotFound(id, ref)
 	}
 	out := &model.FocusDirOutcome{Focus: -1}
-	s.app.ExecCmd(model.CmdFocusPaneDir{Pane: pid, Dir: dir, Out: out})
+	_ = s.app.ExecCmd(model.CmdFocusPaneDir{Pane: pid, Dir: dir, Out: out})
 	focused := ""
 	if out.Focus >= 0 {
 		focused = fmtPaneID(out.Focus)
@@ -255,7 +255,7 @@ func (s *Server) paneResize(id string, p api.PaneResizeParams) api.Response {
 		amount = *p.Amount
 	}
 	out := &model.ResizeOutcome{}
-	s.app.ExecCmd(model.CmdResizePane{Pane: pid, Dir: dir, Amount: amount, Out: out})
+	_ = s.app.ExecCmd(model.CmdResizePane{Pane: pid, Dir: dir, Amount: amount, Out: out})
 	st := s.app.State()
 	return api.Success(id, api.PaneResizeEnvelope{
 		Type: "pane_resize",
@@ -288,7 +288,7 @@ func (s *Server) paneSwap(id string, p api.PaneSwapParams) api.Response {
 			return s.paneNotFound(id, ref)
 		}
 		src, wi, ti = pid, w, t
-		s.app.ExecCmd(model.CmdSwapDir{Pane: pid, Dir: dir, Out: out})
+		_ = s.app.ExecCmd(model.CmdSwapDir{Pane: pid, Dir: dir, Out: out})
 	} else {
 		srcRef := ""
 		if p.SourcePaneID != nil {
@@ -307,7 +307,7 @@ func (s *Server) paneSwap(id string, p api.PaneSwapParams) api.Response {
 			return s.paneNotFound(id, *p.TargetPaneID)
 		}
 		src, wi, ti = a, w, t
-		s.app.ExecCmd(model.CmdSwapPanes{A: a, B: b, Out: out})
+		_ = s.app.ExecCmd(model.CmdSwapPanes{A: a, B: b, Out: out})
 	}
 	var tgt *string
 	if out.Target >= 0 {
@@ -336,7 +336,7 @@ func (s *Server) paneZoom(id string, p api.PaneZoomParams) api.Response {
 		return s.paneNotFound(id, ref)
 	}
 	out := &model.ZoomOutcome{}
-	s.app.ExecCmd(model.CmdZoomPane{Pane: pid, Mode: p.Mode, Out: out})
+	_ = s.app.ExecCmd(model.CmdZoomPane{Pane: pid, Mode: p.Mode, Out: out})
 	st := s.app.State()
 	return api.Success(id, api.PaneZoomEnvelope{
 		Type: "pane_zoom",
@@ -365,7 +365,7 @@ func (s *Server) paneArrange(id string, p api.PaneArrangeParams) api.Response {
 		return api.Failure(id, api.ErrInvalidRequest,
 			fmt.Sprintf("invalid arrangement %q", p.Arrangement))
 	}
-	s.app.ExecCmd(model.CmdArrange{Pane: pid, Op: p.Arrangement})
+	_ = s.app.ExecCmd(model.CmdArrange{Pane: pid, Op: p.Arrangement})
 	return api.Success(id, api.PaneLayoutResult{
 		Type:   "pane_layout",
 		Layout: s.layoutSnapshot(wi, ti),
@@ -457,7 +457,7 @@ func (s *Server) paneMove(id string, p api.PaneMoveParams) api.Response {
 			fmt.Sprintf("invalid destination type %q", p.Destination.Type))
 	}
 	out := &model.PaneMoveOutcome{}
-	s.app.ExecCmd(model.CmdMovePane{Pane: pid, Dest: dest, Focus: p.Focus, Out: out})
+	_ = s.app.ExecCmd(model.CmdMovePane{Pane: pid, Dest: dest, Focus: p.Focus, Out: out})
 	res := api.PaneMoveResult{
 		Changed:             out.Changed,
 		PreviousPaneID:      fmtPaneID(pid),
@@ -541,7 +541,7 @@ func (s *Server) layoutSetSplitRatio(id string, p api.LayoutSetSplitRatioParams)
 	if !l.HasSplitPath(p.Path) {
 		return api.Failure(id, api.ErrSplitNotFound, "split path not found")
 	}
-	s.app.ExecCmd(model.CmdSetSplitRatio{Workspace: wi, Tab: ti, Path: p.Path, Ratio: p.Ratio})
+	_ = s.app.ExecCmd(model.CmdSetSplitRatio{Workspace: wi, Tab: ti, Path: p.Path, Ratio: p.Ratio})
 	return api.Success(id, api.LayoutSplitRatioSetResult{
 		Type:   "layout_split_ratio_set",
 		Layout: s.layoutDescription(wi, ti),

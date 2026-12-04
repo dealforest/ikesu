@@ -51,7 +51,8 @@ func OpenApproval(machineID, url string) error {
 		if err := cmd.Start(); err != nil {
 			return err
 		}
-		go cmd.Wait()
+		// Reap the launcher; its exit status says nothing about the browser.
+		go func() { _ = cmd.Wait() }()
 		return nil
 	})
 }

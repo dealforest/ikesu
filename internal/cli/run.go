@@ -284,22 +284,6 @@ func (r *runner) runPaneCLI(argv []string, label, cwd, split string, closeOnSucc
 	return 0
 }
 
-// callerAgentName resolves the mailbox/agent name of a pane (custom name
-// first, then detected agent, like herdr's resolve_agent_name).
-func callerAgentName(r *runner, paneID string) string {
-	info, apiErr := r.agentGetRaw(paneID)
-	if apiErr != nil || info == nil {
-		return ""
-	}
-	if info.Name != nil && *info.Name != "" {
-		return *info.Name
-	}
-	if info.Agent != nil && *info.Agent != "" {
-		return *info.Agent
-	}
-	return ""
-}
-
 // newPaneJobID mirrors herdr's job-<unix_ms>-<pid>-<seq> ids: pane-mode
 // jobs are tracked by their log file only (no dispatch row), like herdr.
 var paneJobSeq uint32
@@ -307,13 +291,6 @@ var paneJobSeq uint32
 func newPaneJobID() string {
 	n := atomic.AddUint32(&paneJobSeq, 1)
 	return fmt.Sprintf("job-%d-%d-%d", time.Now().UnixMilli(), os.Getpid(), n)
-}
-
-func optPtr(s string) *string {
-	if s == "" {
-		return nil
-	}
-	return &s
 }
 
 func (r *runner) runCancelCLI(jobID string) int {

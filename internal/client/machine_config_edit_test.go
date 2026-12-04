@@ -27,7 +27,6 @@ func TestConfigurationEditQueuePreservesOrderAndContinuesAfterError(t *testing.T
 	defer func() { cancel(); m.workers.Wait() }()
 	edits := []config.Edit{{Kind: "onboarding", Enabled: false}, {Kind: "invalid"}, {Kind: "onboarding", Enabled: true}, {Kind: "sound", Enabled: false}}
 	for n, edit := range edits {
-		edit := edit
 		m.queueConfigEdit("local", msg{ConfigID: uint64(n + 1), ConfigEdit: &edit})
 	}
 	for range edits {

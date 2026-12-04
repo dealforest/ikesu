@@ -74,7 +74,6 @@ func TestBridgeCLIDispatch(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			runCtx, runCancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer runCancel()

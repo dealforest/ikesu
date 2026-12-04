@@ -28,7 +28,7 @@ func (s *Store) CleanupJobs(now time.Time, logDir string, alive func(int) bool) 
 	committed := false
 	defer func() {
 		if !committed {
-			s.db.Exec("ROLLBACK")
+			_ = s.db.Exec("ROLLBACK")
 		}
 	}()
 	st, err := s.queryLocked(`SELECT id, status, runner_pid, created_at, finished_at, log_path, completion FROM dispatches WHERE kind='command'`)

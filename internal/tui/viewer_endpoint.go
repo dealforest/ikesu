@@ -43,7 +43,7 @@ func (v *Viewer) SetVisible(a *App, visible bool) {
 func (v *Viewer) SelectWorkspace(a *App, id int) bool {
 	for index, workspace := range a.st.Workspaces {
 		if workspace.ID == id {
-			v.with(a, func(ui *App) { ui.exec(model.CmdSelectWorkspace{Index: index}) })
+			v.with(a, func(ui *App) { _ = ui.exec(model.CmdSelectWorkspace{Index: index}) })
 			return true
 		}
 	}

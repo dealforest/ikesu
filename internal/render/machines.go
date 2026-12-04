@@ -73,16 +73,16 @@ func (h MachineHit) IsHeaderButton() bool {
 }
 
 type MachineSidebar struct {
-	Oyagoi           *Oyagoi
-	Groups           []MachineGroup
-	Active           string
-	Scroll           int
-	MaxScroll        int
-	RightScroll      int
-	RightMaxScroll   int
-	Hits             []MachineHit
-	PaneStatus       []string
-	PaneStatusInline bool
+	Oyagoi            *Oyagoi
+	Groups            []MachineGroup
+	Active            string
+	Scroll            int
+	MaxScroll         int
+	RightScroll       int
+	RightMaxScroll    int
+	Hits              []MachineHit
+	PaneStatus        []string
+	PaneStatusInline  bool
 	DropMachine       string
 	DropIndex         *int
 	DropSection       model.Section

@@ -52,7 +52,7 @@ func (a *App) execWithoutClosedRecord(cmd model.Command) {
 	was := a.skipClosedRecord
 	a.skipClosedRecord = true
 	defer func() { a.skipClosedRecord = was }()
-	a.exec(cmd)
+	_ = a.exec(cmd)
 }
 
 func (a *App) closingSpaceFor(cmd model.Command) *closingSpace {

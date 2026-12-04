@@ -54,8 +54,8 @@ func (a *App) rightSidebarClick(m uv.Mouse) {
 		}
 		if m.Button == uv.MouseRight {
 			if r.Kind == render.RowAgent {
-				a.exec(model.CmdSelectWorkspace{Index: r.Ws})
-				a.exec(model.CmdFocusPane{Pane: r.Pane})
+				_ = a.exec(model.CmdSelectWorkspace{Index: r.Ws})
+				_ = a.exec(model.CmdFocusPane{Pane: r.Pane})
 				a.openPaneMenu(m.X, m.Y, r.Pane)
 			}
 			return
@@ -65,8 +65,8 @@ func (a *App) rightSidebarClick(m uv.Mouse) {
 		}
 		switch r.Kind {
 		case render.RowAgent:
-			a.exec(model.CmdSelectWorkspace{Index: r.Ws})
-			a.exec(model.CmdFocusPane{Pane: r.Pane})
+			_ = a.exec(model.CmdSelectWorkspace{Index: r.Ws})
+			_ = a.exec(model.CmdFocusPane{Pane: r.Pane})
 		case render.RowJob:
 			a.openJobLog(r.Line)
 		case render.RowSep:
@@ -88,8 +88,8 @@ func (a *App) focusJobCaller(index int) {
 		for _, tab := range ws.Tabs {
 			for _, id := range tab.Layout.PaneIDs() {
 				if caller == fmt.Sprintf("p%d", id) {
-					a.exec(model.CmdSelectWorkspace{Index: wi})
-					a.exec(model.CmdFocusPane{Pane: id})
+					_ = a.exec(model.CmdSelectWorkspace{Index: wi})
+					_ = a.exec(model.CmdFocusPane{Pane: id})
 					return
 				}
 			}

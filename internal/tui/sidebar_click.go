@@ -23,7 +23,7 @@ func (a *App) sidebarClick(m uv.Mouse) {
 	}
 	s := a.st
 	if s.SidebarVisible && !a.serverUI && pointIn(m.X, m.Y, render.SidebarToggleRect(s)) {
-		a.exec(model.CmdToggleSidebar{})
+		_ = a.exec(model.CmdToggleSidebar{})
 		return
 	}
 
@@ -46,11 +46,11 @@ func (a *App) sidebarClick(m uv.Mouse) {
 		if r.Ws == s.Active {
 			a.openWorkspaceMenu(m.X, m.Y, r.Ws)
 		} else {
-			a.exec(model.CmdSelectWorkspace{Index: r.Ws})
+			_ = a.exec(model.CmdSelectWorkspace{Index: r.Ws})
 		}
 	case render.RowAgent:
-		a.exec(model.CmdSelectWorkspace{Index: r.Ws})
-		a.exec(model.CmdFocusPane{Pane: r.Pane})
+		_ = a.exec(model.CmdSelectWorkspace{Index: r.Ws})
+		_ = a.exec(model.CmdFocusPane{Pane: r.Pane})
 	}
 }
 

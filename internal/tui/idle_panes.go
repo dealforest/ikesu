@@ -87,7 +87,7 @@ func (a *App) DeleteIdlePanes(panes []endpoint.IdlePane) endpoint.IdleDeleteResu
 			if count <= 1 {
 				return false
 			}
-			a.exec(model.CmdClosePane{Pane: candidate.ID})
+			_ = a.exec(model.CmdClosePane{Pane: candidate.ID})
 			return true
 		})
 		if ok {

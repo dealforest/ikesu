@@ -210,8 +210,7 @@ func RowText(row []uv.Cell) (string, []int) {
 	var sb strings.Builder
 	var cols []int
 	for x, c := range row {
-		runes := []rune(c.Content)
-		for _, r := range runes {
+		for _, r := range c.Content {
 			cols = append(cols, x)
 			sb.WriteRune(r)
 		}

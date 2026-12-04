@@ -18,7 +18,7 @@ var NumberEmojis = []string{
 }
 
 const (
-	SlackSectionTextLimit = 2800
+	SlackSectionTextLimit  = 2800
 	SlackMessageBlockLimit = 50
 	SlackMessageTextLimit  = 40000
 )

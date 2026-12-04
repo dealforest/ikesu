@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	retryIntervalMS = 15 * time.Second
+	retryInterval   = 15 * time.Second
 	maxRetryAttempt = 120
 	retryWindow     = 30 * time.Minute
 )
@@ -1041,7 +1041,7 @@ func (r *DecisionRegistry) scheduleSSHRetry(ctx context.Context, entry *decision
 		r.notifySnapshot()
 		return
 	}
-	entry.RetryTimer = time.AfterFunc(retryIntervalMS, func() {
+	entry.RetryTimer = time.AfterFunc(retryInterval, func() {
 		r.mu.Lock()
 		entry.RetryTimer = nil
 		if r.stopped || entry.Resolved || r.entries[entry.Key] != entry || entry.Retry == nil {

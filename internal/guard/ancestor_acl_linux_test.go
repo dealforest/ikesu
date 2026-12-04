@@ -17,8 +17,7 @@ func setExtendedAccessACL(t *testing.T, path string) {
 	mode := uint16(info.Mode().Perm())
 	// Linux UAPI posix_acl_xattr.h: version 2, little-endian (tag, perm, uid).
 	// Keep the POSIX mode while retaining an extended named-user entry.
-	acl := make([]byte, 4)
-	binary.LittleEndian.PutUint32(acl, 2)
+	acl := binary.LittleEndian.AppendUint32(nil, 2)
 	for _, e := range []struct {
 		tag, perm uint16
 		id        uint32

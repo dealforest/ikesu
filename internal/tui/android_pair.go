@@ -96,7 +96,7 @@ func (a *App) openAndroidPair() {
 	spec, err := a.androidPairLaunch()
 	if err == nil {
 		if a.st.PopupVisible() {
-			a.exec(model.CmdClosePopup{})
+			_ = a.exec(model.CmdClosePopup{})
 		}
 		_, err = a.OpenPluginPopup(spec.cwd, spec.argv, spec.env, &api.PopupSize{Percent: 95}, &api.PopupSize{Percent: 95})
 	}

@@ -321,7 +321,6 @@ func TestRightMachineHeaderClickFoldsAgentRows(t *testing.T) {
 	if got := sent(); got != sentBefore+2 {
 		t.Fatalf("pane press and rule release sent %d inputs, want 2", got-sentBefore)
 	}
-	sentBefore = sent()
 	if got := m.endpoints[m.active].snapshot.State.FocusedPane(); got != focused {
 		t.Fatalf("rule click moved focus %d -> %d", focused, got)
 	}

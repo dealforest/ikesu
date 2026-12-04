@@ -163,7 +163,7 @@ func (a *App) groupWorktree(index int) {
 			if target >= len(a.st.Workspaces) {
 				target = len(a.st.Workspaces) - 1
 			}
-			a.exec(model.CmdMoveWorkspace{Index: index, InsertIndex: target})
+			_ = a.exec(model.CmdMoveWorkspace{Index: index, InsertIndex: target})
 			return
 		}
 	}
@@ -171,7 +171,7 @@ func (a *App) groupWorktree(index int) {
 
 func (a *App) workspaceWorktreeItems(index int, src api.WorktreeSourceInfo) []render.MenuItem {
 	ws := a.st.Workspaces[index]
-	a.exec(model.CmdSetWorktree{Index: index, Info: worktree.Metadata(src, src.SourceCheckoutPath)})
+	_ = a.exec(model.CmdSetWorktree{Index: index, Info: worktree.Metadata(src, src.SourceCheckoutPath)})
 	items := []render.MenuItem{{Label: "New worktree"}, {Label: "Open worktree..."}}
 	if ws.Worktree.IsLinkedWorktree {
 		items = append(items, render.MenuItem{Label: "Delete worktree checkout..."}, render.MenuItem{Label: "Move to worktree group"})

@@ -510,7 +510,6 @@ type RichService struct {
 	ImageValidator func(ctx context.Context, filePath string) error
 
 	mu          sync.Mutex
-	cleanupStop chan struct{}
 	cleanupTm   *time.Timer
 	nextCleanup int64
 	resolving   map[string]chan struct{}
@@ -1060,7 +1059,6 @@ func (r *RichService) Load(ctx context.Context, spec DialogSpec, machineID strin
 
 	var wg sync.WaitGroup
 	for i, src := range found.Videos {
-		i, src := i, src
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -1090,7 +1088,6 @@ func (r *RichService) Load(ctx context.Context, spec DialogSpec, machineID strin
 	}
 
 	for i, src := range found.Images {
-		i, src := i, src
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -1149,7 +1146,6 @@ func (r *RichService) Load(ctx context.Context, spec DialogSpec, machineID strin
 	}
 
 	for i, rawURL := range linkCards {
-		i, rawURL := i, rawURL
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

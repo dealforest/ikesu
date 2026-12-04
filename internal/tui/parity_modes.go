@@ -46,7 +46,7 @@ func (a *App) modeKey(k uv.Key) {
 			return
 		}
 		// The existing layout default is the observed 0.05 ratio step.
-		a.exec(model.CmdResizePane{Pane: a.focusedPane(), Dir: dir})
+		_ = a.exec(model.CmdResizePane{Pane: a.focusedPane(), Dir: dir})
 		return
 	}
 	if a.sidebarConfig.Keys.Actions != nil {
@@ -87,13 +87,13 @@ mapped:
 		}
 		a.navigateSelected = order[(at+delta+len(order))%len(order)]
 	case k.Code == uv.KeyEnter:
-		a.exec(model.CmdSelectWorkspace{Index: a.navigateSelected})
+		_ = a.exec(model.CmdSelectWorkspace{Index: a.navigateSelected})
 		a.workspaceNavigate = false
 	case k.Code >= '1' && k.Code <= '9':
 		index := int(k.Code - '1')
 		order := a.visibleWorkspaceOrder()
 		if index < len(order) {
-			a.exec(model.CmdSelectWorkspace{Index: order[index]})
+			_ = a.exec(model.CmdSelectWorkspace{Index: order[index]})
 			a.workspaceNavigate = false
 		}
 	default:

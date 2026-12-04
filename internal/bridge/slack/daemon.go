@@ -31,7 +31,7 @@ type Clock interface {
 
 type realClock struct{}
 
-func (realClock) Now() time.Time                         { return time.Now() }
+func (realClock) Now() time.Time                             { return time.Now() }
 func (realClock) AfterFunc(d time.Duration, fn func()) Timer { return time.AfterFunc(d, fn) }
 
 // SlackAPI abstracts Slack Web API calls made by Daemon.
@@ -174,11 +174,6 @@ type storedPost struct {
 	SavedAt             int64    `json:"saved_at,omitempty"`
 }
 
-type guardOrder struct {
-	CreatedMS  int64
-	DecisionID string
-}
-
 type storedGuardLast struct {
 	Key   string `json:"key"`
 	Order [2]any `json:"order"`
@@ -232,14 +227,14 @@ type slackEntry struct {
 	ReactionTimer    Timer
 	AnswerRetryTimer Timer
 
-	SeenReplies      map[string]bool
-	SeenEvents       map[string]bool
-	SeenReactions    map[string]bool
-	Selection        map[int]bool
-	ReactionDraft    *reactionDraft
-	HasLastNumber    bool
-	LastNumberAt     time.Time
-	LastNumberEvTS   float64
+	SeenReplies    map[string]bool
+	SeenEvents     map[string]bool
+	SeenReactions  map[string]bool
+	Selection      map[int]bool
+	ReactionDraft  *reactionDraft
+	HasLastNumber  bool
+	LastNumberAt   time.Time
+	LastNumberEvTS float64
 
 	RenderMu     sync.Mutex
 	BaselineOnce sync.Mutex
@@ -1029,8 +1024,9 @@ func (d *Daemon) postUnseenDecision(e *slackEntry) {
 	d.mu.Unlock()
 
 	if canCoalesce {
+		// Barrier: wait until an in-flight render of the prior post ends.
 		prior.RenderMu.Lock()
-		prior.RenderMu.Unlock()
+		prior.RenderMu.Unlock() //nolint:staticcheck // SA2001: intentional barrier
 
 		d.mu.Lock()
 		if e.Resolved || prior.Resolved || !d.ownsPostLocked(prior.Key, prior.Post) {
@@ -1517,8 +1513,9 @@ func (d *Daemon) onResolved(mid string, decision api.Decision) {
 	e.DeliveryDone = delivDone
 	d.mu.Unlock()
 
+	// Barrier: wait until an in-flight render of this post ends.
 	e.RenderMu.Lock()
-	e.RenderMu.Unlock()
+	e.RenderMu.Unlock() //nolint:staticcheck // SA2001: intentional barrier
 	finished := d.finishResolvedPost(e)
 	close(delivDone)
 
@@ -1839,7 +1836,6 @@ func (d *Daemon) onMachineDown(mid, reason string) {
 	}
 	removedOrphans := false
 	for _, o := range orphans {
-		o := o
 		stillOwned := func() bool {
 			d.mu.Lock()
 			defer d.mu.Unlock()

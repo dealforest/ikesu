@@ -74,7 +74,7 @@ func TestSPECFrameThresholdGutterAndTitle(t *testing.T) {
 		snap := &PaneSnap{Label: "日本語abcdef"}
 		got := paneTitle(pr, snap, &model.Tab{})
 		full := "%5 日本語abcdef"
-		want := full
+		var want string
 		if w <= 4 {
 			want = ""
 		} else {

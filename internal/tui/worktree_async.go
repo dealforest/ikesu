@@ -320,7 +320,7 @@ func (a *App) ExecuteWorktree(req WorktreeRequest) (result WorktreeResult, err e
 				if target != nil && w.ID == target.id && w.Generation == target.generation {
 					result.Removed = *selected
 					a.emitWorktree("worktree_removed", WorktreeOutcome{Index: i, Worktree: *selected}, req.Force)
-					a.exec(model.CmdCloseWorkspace{Index: i})
+					_ = a.exec(model.CmdCloseWorkspace{Index: i})
 					return
 				}
 			}

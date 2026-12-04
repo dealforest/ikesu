@@ -57,14 +57,14 @@ func (a *App) OpenPluginPane(workspace, target int, placement, direction, cwd st
 	}
 	if a.lastSpawnError != nil {
 		err := a.lastSpawnError
-		a.exec(model.CmdClosePane{Pane: pid})
+		_ = a.exec(model.CmdClosePane{Pane: pid})
 		return 0, err
 	}
 	if focus {
-		a.exec(model.CmdFocusPane{Pane: pid})
+		_ = a.exec(model.CmdFocusPane{Pane: pid})
 	}
 	if placement == "zoomed" {
-		a.exec(model.CmdZoomPane{Pane: pid, Mode: "on", NoFollow: !focus})
+		_ = a.exec(model.CmdZoomPane{Pane: pid, Mode: "on", NoFollow: !focus})
 	}
 	return pid, nil
 }

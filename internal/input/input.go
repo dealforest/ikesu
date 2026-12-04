@@ -182,7 +182,7 @@ func (f *Framer) drain(forced bool) []Event {
 			f.buf = f.buf[n:]
 			continue
 		}
-		n2, ev := f.dec.Decode(f.buf)
+		n2, ev := f.dec.Decode(raw)
 		if n2 <= 0 || n2 > n {
 			n2 = n
 		}
@@ -305,6 +305,15 @@ func escSeqLen(b []byte, i int) (int, bool) {
 	}
 	switch b[i] {
 	case '[':
+		if i+1 < len(b) && b[i+1] == 'M' {
+			// Legacy X10 mouse report: CSI M then three raw bytes (button,
+			// column, row). Those bytes can be anything, ESC included, so
+			// they belong to the report and must never be read as keys.
+			if len(b) < i+5 {
+				return 0, false
+			}
+			return i + 5, true
+		}
 		return csiLen(b, i+1)
 	case ']':
 		return strLen(b, i+1)
@@ -312,6 +321,18 @@ func escSeqLen(b []byte, i int) (int, bool) {
 		return strLen(b, i+1)
 	case 'O':
 		return ss3Len(b, i+1)
+	case 0x1b:
+		// ESC ESC <sequence> is a meta-prefixed key: terminals that send
+		// Option/Alt as ESC report Alt+Right as "\x1b\x1b[C". Measure the
+		// inner sequence too, so its tail is never typed into the pane as
+		// text. A third ESC ends the pair, which keeps the scan linear.
+		if i+1 >= len(b) {
+			return 0, false
+		}
+		if b[i+1] == 0x1b {
+			return i + 1, true
+		}
+		return escSeqLen(b, i+1)
 	default:
 		if !utf8.FullRune(b[i:]) {
 			return 0, false

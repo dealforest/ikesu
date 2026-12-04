@@ -154,7 +154,6 @@ func TestConfigurationEditsDrainAfterInputLoopExit(t *testing.T) {
 	configConnected(t, f.m)
 	release := f.pausedSave(t)
 	for n, edit := range []config.Edit{{Kind: "invalid"}, {Kind: "onboarding", Enabled: true}, {Kind: "sound", Enabled: false}} {
-		edit := edit
 		f.m.queueConfigEdit("local", msg{ConfigID: uint64(18 + n), ConfigEdit: &edit})
 	}
 	f.cancel()

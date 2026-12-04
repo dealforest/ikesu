@@ -92,7 +92,7 @@ func (a *App) refreshStaleWorktreeAt(i int, t workspaceGitTarget, entries map[st
 	if entry.sourceErr == nil {
 		next = worktree.Metadata(entry.source, entry.source.SourceCheckoutPath)
 	}
-	a.exec(model.CmdSetWorktree{Index: i, Info: next, Cwd: t.nameCwd})
+	_ = a.exec(model.CmdSetWorktree{Index: i, Info: next, Cwd: t.nameCwd})
 	a.dirty = true
 }
 
@@ -354,13 +354,6 @@ func (a *App) workspaceNameCwd(w *model.Workspace) string {
 		}
 	}
 	return w.Cwd
-}
-
-func workspaceDirectoryName(cwd string) string {
-	if src, err := worktree.Source(cwd); err == nil {
-		return filepath.Base(src.SourceCheckoutPath)
-	}
-	return filepath.Base(cwd)
 }
 
 // WorkspaceLabel never runs Git on the input loop. Checkout names arrive from

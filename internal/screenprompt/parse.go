@@ -19,23 +19,23 @@ type Prompt struct {
 	CodexQuestion bool
 	AgyQuestion   bool
 	// Truncated は、質問の先頭が画面の上に出て読めていないこと（Claude の質問の枠の上端が見えない）。
-	Truncated  bool
+	Truncated       bool
 	TextOpen        bool
 	TextValue       string
 	Final           bool
 	editorSubmitAll bool
 	Flow            string
-	Question   int
-	Total      int
-	Params     api.DecisionCreateParams
-	Keys       map[string]string
-	Checked    map[string]bool
-	Items      []string // arrow-navigation order, including the free input and progress row
-	Cursor     int
-	TextID     string
-	Progress   int
-	HasPreview bool
-	Preview    *string
+	Question        int
+	Total           int
+	Params          api.DecisionCreateParams
+	Keys            map[string]string
+	Checked         map[string]bool
+	Items           []string // arrow-navigation order, including the free input and progress row
+	Cursor          int
+	TextID          string
+	Progress        int
+	HasPreview      bool
+	Preview         *string
 }
 
 var numberedQuestionLabel = regexp.MustCompile(`^Question [0-9]+/[0-9]+$`)

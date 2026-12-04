@@ -251,7 +251,7 @@ func (cache *ClaudeQuestionCache) readAll(root, sessionID string) ([]ClaudeQuest
 			for index, q := range input.Questions {
 				item := ClaudeQuestion{SessionID: sessionID, ToolID: b.ID, Index: index, Header: q.Header, Question: q.Question, Multi: q.Multi, StartedAt: at}
 				for _, o := range q.Options {
-					item.Options = append(item.Options, ClaudeQuestionOption{Label: o.Label, Description: o.Description})
+					item.Options = append(item.Options, ClaudeQuestionOption(o))
 				}
 				qs = append(qs, item)
 			}

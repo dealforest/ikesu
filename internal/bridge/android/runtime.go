@@ -245,13 +245,13 @@ func Run(ctx context.Context, cfg Config, logFn func(string)) error {
 	reg := NewDecisionRegistry(cfg.IkesuBin, cfg.LaterDur, rich, cv, logFn)
 
 	runtime, err := StartMobile(HubOptions{
-		ConfigDir: cfg.ConfigDir,
-		IkesuBin:  cfg.IkesuBin,
-		Log:       logFn,
-		Snapshot:  reg.Snapshot,
-		Answer:    reg.Answer,
-		Later:     reg.Later,
-		Shown:     reg.Shown,
+		ConfigDir:          cfg.ConfigDir,
+		IkesuBin:           cfg.IkesuBin,
+		Log:                logFn,
+		Snapshot:           reg.Snapshot,
+		Answer:             reg.Answer,
+		Later:              reg.Later,
+		Shown:              reg.Shown,
 		FetchDecisionMedia: reg.FetchDecisionMedia,
 		CreatedOf:          reg.CreatedOf,
 	}, cfg.StateDir, true, time.Second)

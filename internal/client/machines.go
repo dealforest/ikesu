@@ -228,7 +228,7 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 	m.initMachineForms()
 	defer m.forms.Close()
 	defer func() { _, _ = out.Write(m.frames.RestoreCursor()) }()
-	defer m.inputSource.Prefix(false, false)
+	defer func() { _ = m.inputSource.Prefix(false, false) }()
 	for _, p := range profiles {
 		if p.Enabled {
 			m.endpoints[p.ID] = &managedEndpoint{profile: p}

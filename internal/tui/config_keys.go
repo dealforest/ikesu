@@ -67,13 +67,13 @@ func (a *App) configAction(name string, k uv.Key) bool {
 	}
 	switch name {
 	case "toggle_right_sidebar":
-		a.exec(model.CmdToggleRightSidebar{})
+		_ = a.exec(model.CmdToggleRightSidebar{})
 	case "resize_mode":
 		a.resizeMode = !a.resizeMode
 		a.dirty = true
 	case "swap_pane_left", "swap_pane_down", "swap_pane_up", "swap_pane_right":
 		dirs := map[string]layout.NavDir{"swap_pane_left": layout.NavLeft, "swap_pane_down": layout.NavDown, "swap_pane_up": layout.NavUp, "swap_pane_right": layout.NavRight}
-		a.exec(model.CmdSwapDir{Pane: a.focusedPane(), Dir: dirs[name]})
+		_ = a.exec(model.CmdSwapDir{Pane: a.focusedPane(), Dir: dirs[name]})
 	case "previous_workspace":
 		a.cycleWorkspace(-1)
 	case "next_workspace":
@@ -82,13 +82,13 @@ func (a *App) configAction(name string, k uv.Key) bool {
 		order := a.visibleWorkspaceOrder()
 		i := int(k.Code - '1')
 		if i >= 0 && i < len(order) {
-			a.exec(model.CmdSelectWorkspace{Index: order[i]})
+			_ = a.exec(model.CmdSelectWorkspace{Index: order[i]})
 		}
 	case "switch_tab":
 		if w := a.st.ActiveWorkspace(); w != nil {
 			i := int(k.Code - '1')
 			if i >= 0 && i < len(w.Tabs) {
-				a.exec(model.CmdSelectTab{Workspace: a.st.Active, Tab: i})
+				_ = a.exec(model.CmdSelectTab{Workspace: a.st.Active, Tab: i})
 			}
 		}
 	case "last_pane":
@@ -104,14 +104,14 @@ func (a *App) configAction(name string, k uv.Key) bool {
 	case "copy_mode":
 		a.enterCopy(false)
 	case "split_vertical":
-		a.exec(model.CmdSplitFocused{Dir: layout.Vertical})
+		_ = a.exec(model.CmdSplitFocused{Dir: layout.Vertical})
 	case "split_horizontal":
-		a.exec(model.CmdSplitFocused{Dir: layout.Horizontal})
+		_ = a.exec(model.CmdSplitFocused{Dir: layout.Horizontal})
 	case "open_notification_target":
 		a.openToastTarget()
 	case "new_tab":
 		if a.sidebarConfig.UI.PromptNewTabName != nil && !*a.sidebarConfig.UI.PromptNewTabName {
-			a.exec(model.CmdNewTab{Workspace: a.st.Active})
+			_ = a.exec(model.CmdNewTab{Workspace: a.st.Active})
 		} else {
 			a.newTabNameDialog()
 		}
@@ -197,9 +197,9 @@ func (a *App) configFocusPane(pid int) {
 	for wi, w := range a.st.Workspaces {
 		for ti, t := range w.Tabs {
 			if t.Layout.HasPane(pid) {
-				a.exec(model.CmdSelectWorkspace{Index: wi})
-				a.exec(model.CmdSelectTab{Workspace: wi, Tab: ti})
-				a.exec(model.CmdFocusPane{Pane: pid})
+				_ = a.exec(model.CmdSelectWorkspace{Index: wi})
+				_ = a.exec(model.CmdSelectTab{Workspace: wi, Tab: ti})
+				_ = a.exec(model.CmdFocusPane{Pane: pid})
 				return
 			}
 		}

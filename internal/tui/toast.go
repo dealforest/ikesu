@@ -121,7 +121,7 @@ func (a *App) focusPane(pane int) {
 		return
 	}
 	if wsIdx != a.st.Active {
-		a.exec(model.CmdSelectWorkspace{Index: wsIdx})
+		_ = a.exec(model.CmdSelectWorkspace{Index: wsIdx})
 	}
 	if tabIdx < 0 { // a popup follows the workspace selection
 		return
@@ -131,9 +131,9 @@ func (a *App) focusPane(pane int) {
 	}
 	ws := a.st.Workspaces[wsIdx]
 	if ws.ActiveTab != tabIdx {
-		a.exec(model.CmdSelectTab{Workspace: wsIdx, Tab: tabIdx})
+		_ = a.exec(model.CmdSelectTab{Workspace: wsIdx, Tab: tabIdx})
 	}
-	a.exec(model.CmdFocusPane{Pane: model.PaneID(pane)})
+	_ = a.exec(model.CmdFocusPane{Pane: model.PaneID(pane)})
 }
 
 // ShowNotification preserves an existing toast instead of replacing it.

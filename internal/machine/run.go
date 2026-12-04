@@ -15,9 +15,7 @@ func RemoteDirectory(cwd, home, override string) string {
 		if override == "~" {
 			return `"$HOME"`
 		}
-		if strings.HasPrefix(override, "~/") {
-			override = override[2:]
-		}
+		override = strings.TrimPrefix(override, "~/")
 		if filepath.IsAbs(override) {
 			return Quote(filepath.Clean(override))
 		}

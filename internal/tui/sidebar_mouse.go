@@ -78,16 +78,16 @@ func (a *App) sidebarPress(m uv.Mouse) bool {
 	case render.RowWorkspace:
 		a.sidebarGesture = &sidebarGesture{ws: r.Ws, x: m.X, y: m.Y, active: r.Ws == s.Active, drop: -1}
 		if a.snapshotSink != nil && r.Ws != s.Active {
-			a.exec(model.CmdSelectWorkspace{Index: r.Ws})
+			_ = a.exec(model.CmdSelectWorkspace{Index: r.Ws})
 		}
 		return true
 	case render.RowGit, render.RowCardBlank:
 		a.sidebarGesture = &sidebarGesture{ws: r.Ws, x: m.X, y: m.Y, active: r.Ws == s.Active, drop: -1, gitRow: r.Kind == render.RowGit}
 		if a.snapshotSink != nil && r.Ws != s.Active {
-			a.exec(model.CmdSelectWorkspace{Index: r.Ws})
+			_ = a.exec(model.CmdSelectWorkspace{Index: r.Ws})
 		}
 		if a.serverUI && s.WorkspaceDensity == "slim" && r.Kind == render.RowGit {
-			a.exec(model.CmdSelectWorkspace{Index: r.Ws})
+			_ = a.exec(model.CmdSelectWorkspace{Index: r.Ws})
 		}
 		return true
 	case render.RowRule, render.RowBlank:
@@ -236,7 +236,7 @@ func (a *App) sidebarGestureMouseAt(ev input.Event, now time.Time) {
 				if to > g.ws {
 					to--
 				}
-				a.exec(model.CmdMoveWorkspace{Index: g.ws, InsertIndex: to})
+				_ = a.exec(model.CmdMoveWorkspace{Index: g.ws, InsertIndex: to})
 			}
 			return
 		}
@@ -250,7 +250,7 @@ func (a *App) sidebarGestureMouseAt(ev input.Event, now time.Time) {
 			a.openWorkspaceMenu(m.X, m.Y, g.ws)
 			a.menu.justOpened = false
 		} else {
-			a.exec(model.CmdSelectWorkspace{Index: g.ws})
+			_ = a.exec(model.CmdSelectWorkspace{Index: g.ws})
 		}
 	}
 }

@@ -203,7 +203,6 @@ func TestAuthorizeL3ApprovalWritesNoGrant(t *testing.T) {
 		}
 	}
 	for _, option := range []string{"approve"} {
-		option := option
 		await := func(p api.DecisionCreateParams, timeout time.Duration) (api.Decision, error) {
 			d, err := store.CreateDecision(p, time.Now())
 			if err != nil {

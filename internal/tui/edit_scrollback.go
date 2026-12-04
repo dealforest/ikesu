@@ -59,13 +59,13 @@ func (a *App) editScrollback() {
 			return
 		}
 		a.lastSpawnError = nil
-		a.exec(model.CmdSplitPane{Workspace: wi, Pane: pid, Dir: layout.Vertical, Ratio: 0.5, Focus: true,
+		_ = a.exec(model.CmdSplitPane{Workspace: wi, Pane: pid, Dir: layout.Vertical, Ratio: 0.5, Focus: true,
 			Cwd: p.SpawnCwd(), Argv: []string{"/bin/sh", "-c", "exec " + editor + ` "$1"`, "ikesu-scrollback", f.Name()}})
 		editorPane := a.st.FocusedPane()
 		if a.lastSpawnError != nil || editorPane == pid {
 			os.Remove(f.Name())
 			if editorPane != pid {
-				a.exec(model.CmdClosePane{Pane: editorPane})
+				_ = a.exec(model.CmdClosePane{Pane: editorPane})
 			}
 			a.ShowToast("scrollback editor failed", fmt.Sprint(a.lastSpawnError), "needs_attention", pid)
 			return
@@ -74,7 +74,7 @@ func (a *App) editScrollback() {
 			a.editorFiles = map[int]string{}
 		}
 		a.editorFiles[editorPane] = f.Name()
-		a.exec(model.CmdZoomPane{Pane: editorPane, Mode: "on"})
+		_ = a.exec(model.CmdZoomPane{Pane: editorPane, Mode: "on"})
 	}
 	if !a.serverUI {
 		a.ShowToast("opened scrollback", fmt.Sprintf("focused pane p%d", pid), "finished", pid)

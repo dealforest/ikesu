@@ -37,7 +37,7 @@ func TestBackgroundSettingAppliesToAllPermanentRegions(t *testing.T) {
 			s := model.New(t.TempDir(), 120, 40)
 			in := Input{State: s, ServerUI: true}
 			in.SidebarConfig.UI.OpaqueBackground = true
-			var want color.Color = ThemePalette("catppuccin").PopupBG
+			want := ThemePalette("catppuccin").PopupBG
 			switch mode {
 			case "panel":
 				in.SidebarConfig.Theme.Custom = map[string]string{"panel_bg": "#123456", "surface_dim": "#654321"}

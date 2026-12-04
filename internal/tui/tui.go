@@ -43,7 +43,7 @@ const (
 	fossilExpiry   = 15 * time.Second
 	copiedDuration = 2 * time.Second
 	tickInterval   = 50 * time.Millisecond
-	drainMs        = 100 * time.Millisecond
+	drainDelay     = 100 * time.Millisecond
 )
 
 const (
@@ -422,7 +422,7 @@ func (a *App) applyResize(sz winsize) {
 		// Judge the new size first so the single resize lays out once.
 		a.screenXpixel, a.screenYpixel = max(0, sz.Xpixel), max(0, sz.Ypixel)
 		a.st.Portrait = model.PortraitScreen(sz.Cols, sz.Rows, a.screenXpixel, a.screenYpixel)
-		a.exec(model.CmdResize{Cols: sz.Cols, Rows: sz.Rows})
+		_ = a.exec(model.CmdResize{Cols: sz.Cols, Rows: sz.Rows})
 		a.enc.Reset()
 	} else {
 		a.turnScreen(sz.Xpixel, sz.Ypixel)
@@ -675,7 +675,7 @@ func (a *App) Resize(cols, rows, xp, yp int) {
 
 // Stop requests the event loop to exit.
 func (a *App) Stop() {
-	a.Do(func() { a.exec(model.CmdQuit{}) })
+	a.Do(func() { _ = a.exec(model.CmdQuit{}) })
 }
 
 // ExecCmd applies a model command and its effects. It must be called on
@@ -743,7 +743,7 @@ func (a *App) Run() {
 	if a.loopTiming == nil {
 		a.loopTiming = &loopTiming{}
 	}
-	defer a.inputSource.Prefix(false, false)
+	defer func() { _ = a.inputSource.Prefix(false, false) }()
 	defer a.removeEditorFiles()
 	defer close(a.doneCh)
 	defer func() {
@@ -828,7 +828,7 @@ func (a *App) Run() {
 			if !ok {
 				a.input = nil
 				if a.inputEOF {
-					a.exec(model.CmdQuit{})
+					_ = a.exec(model.CmdQuit{})
 				}
 				continue
 			}
@@ -943,8 +943,8 @@ func Run(in *os.File, out *os.File, versions ...string) (int, error) {
 		// Fix #6: stop mouse reporting first, flush queued input so the
 		// outer shell never sees leftover mouse bytes, then restore modes.
 		_, _ = out.WriteString(MouseOffSeq)
-		platform.FlushInput(int(in.Fd()))
-		DrainInput(in, drainMs)
+		_ = platform.FlushInput(int(in.Fd()))
+		_ = DrainInput(in, drainDelay)
 		_, _ = out.WriteString(KbdLeaveSeq() + LeaveSeq)
 		restore()
 	}
@@ -979,8 +979,8 @@ func Run(in *os.File, out *os.File, versions ...string) (int, error) {
 	}
 	a.BeginHostMouse(ws.Xpixel, ws.Ypixel)
 	a.inputEOF = true
-	a.SetDetacher(func(string) { a.exec(model.CmdQuit{}) })
-	a.SetRestartHook(func() { a.standaloneRestart = true; a.exec(model.CmdQuit{}) })
+	a.SetDetacher(func(string) { _ = a.exec(model.CmdQuit{}) })
+	a.SetRestartHook(func() { a.standaloneRestart = true; _ = a.exec(model.CmdQuit{}) })
 	a.SetRestoreHook(a.restoreLocalAgents)
 	a.localRestore = true
 	// --no-session の単体起動は、本番の default と guard の作業フォルダを取り合わないよう、別のフォルダを使う（Issue #67）。

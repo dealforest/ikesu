@@ -130,9 +130,9 @@ func DeliverContext(ctx context.Context, cfg Config, getenv func(string) string)
 		getenv = os.Getenv
 	}
 	var ctxObj struct {
-		SelectedText    string `json:"selected_text"`
-		FocusedPaneCwd  string `json:"focused_pane_cwd"`
-		WorkspaceCwd    string `json:"workspace_cwd"`
+		SelectedText   string `json:"selected_text"`
+		FocusedPaneCwd string `json:"focused_pane_cwd"`
+		WorkspaceCwd   string `json:"workspace_cwd"`
 	}
 	if raw := getenv("IKESU_PLUGIN_CONTEXT_JSON"); raw != "" {
 		_ = json.Unmarshal([]byte(raw), &ctxObj)

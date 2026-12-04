@@ -50,28 +50,28 @@ func (a *App) openWorktreeItems(src api.WorktreeSourceInfo, path string, label *
 		}
 	}
 	if parent < 0 {
-		a.exec(model.CmdNewWorkspace{Cwd: src.RepoRoot, NoFocus: true})
+		_ = a.exec(model.CmdNewWorkspace{Cwd: src.RepoRoot, NoFocus: true})
 		parent = len(a.st.Workspaces) - 1
-		a.exec(model.CmdRenameWorkspace{Index: parent, Name: src.RepoName})
+		_ = a.exec(model.CmdRenameWorkspace{Index: parent, Name: src.RepoName})
 	}
-	a.exec(model.CmdSetWorktree{Index: parent, Info: worktree.Metadata(src, src.RepoRoot)})
+	_ = a.exec(model.CmdSetWorktree{Index: parent, Info: worktree.Metadata(src, src.RepoRoot)})
 	for i, w := range a.st.Workspaces {
 		if worktree.SamePath(w.Cwd, path) {
-			a.exec(model.CmdSetWorktree{Index: i, Info: worktree.Metadata(src, path)})
+			_ = a.exec(model.CmdSetWorktree{Index: i, Info: worktree.Metadata(src, path)})
 			if focus {
-				a.exec(model.CmdSelectWorkspace{Index: i})
+				_ = a.exec(model.CmdSelectWorkspace{Index: i})
 			}
 			return WorktreeOutcome{Index: i, Worktree: *info, AlreadyOpen: true}, nil
 		}
 	}
-	a.exec(model.CmdNewWorkspace{Cwd: path, NoFocus: !focus})
+	_ = a.exec(model.CmdNewWorkspace{Cwd: path, NoFocus: !focus})
 	idx := len(a.st.Workspaces) - 1
 	name := filepath.Base(path)
 	if label != nil && *label != "" {
 		name = *label
 	}
-	a.exec(model.CmdRenameWorkspace{Index: idx, Name: name})
-	a.exec(model.CmdSetWorktree{Index: idx, Info: worktree.Metadata(src, path)})
+	_ = a.exec(model.CmdRenameWorkspace{Index: idx, Name: name})
+	_ = a.exec(model.CmdSetWorktree{Index: idx, Info: worktree.Metadata(src, path)})
 	id := fmt.Sprintf("s%d", a.st.Workspaces[idx].ID)
 	info.OpenWorkspaceID = &id
 	target := parent + 1
@@ -79,7 +79,7 @@ func (a *App) openWorktreeItems(src api.WorktreeSourceInfo, path string, label *
 		target++
 	}
 	if target != idx {
-		a.exec(model.CmdMoveWorkspace{Index: idx, InsertIndex: target})
+		_ = a.exec(model.CmdMoveWorkspace{Index: idx, InsertIndex: target})
 		idx = target
 	}
 	a.st.Workspaces[parent].GroupCollapsed = false

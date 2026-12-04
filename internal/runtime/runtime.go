@@ -1045,10 +1045,7 @@ func (p *Pane) PollProcessChanged() {
 	defer benchstage.Span("runtime.process.check")()
 	p.mu.Lock()
 	guarded := p.guard != nil && (p.effectiveAgent() != "" || p.guardStarted != "")
-	effective, dead := p.effectiveAgent(), p.dead
-	if effective == "" {
-		effective = p.guardStarted
-	}
+	dead := p.dead
 	now := time.Now()
 	settling := now.Before(p.processSettlingUntil)
 	settled := !p.processSettlingUntil.IsZero() && !settling

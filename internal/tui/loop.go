@@ -147,11 +147,11 @@ func (a *App) onRuntimeEvent(ev runtime.Event) {
 	case runtime.EventExited:
 		a.invalidateDetection(ev.Pane)
 		if a.st.Overlay != nil && ev.Pane == a.st.Overlay.PaneID {
-			a.exec(model.CmdCloseOverlay{})
+			_ = a.exec(model.CmdCloseOverlay{})
 			return
 		}
 		if a.st.PopupByPane(ev.Pane) != nil {
-			a.exec(model.CmdClosePopup{Pane: ev.Pane})
+			_ = a.exec(model.CmdClosePopup{Pane: ev.Pane})
 			return
 		}
 		if a.exitedHook != nil {
@@ -163,7 +163,7 @@ func (a *App) onRuntimeEvent(ev runtime.Event) {
 		if a.retainOnExit(ev.Pane) {
 			a.respawnShell(ev.Pane)
 		} else {
-			a.exec(model.CmdPaneExited{Pane: ev.Pane})
+			_ = a.exec(model.CmdPaneExited{Pane: ev.Pane})
 		}
 	}
 }

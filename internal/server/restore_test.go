@@ -593,15 +593,6 @@ func TestAgentSessionWarnings(t *testing.T) {
 
 // --- retention / cleanup ----------------------------------------------------
 
-// paneExit types `exit` into the pane's shell and waits for the exit to
-// be processed (the pane either stays as a respawned shell or is gone).
-func paneExit(t *testing.T, dir, paneID string) {
-	t.Helper()
-	var ok api.OkResult
-	apiOK(t, dir, api.MethodPaneSendInput,
-		api.PaneSendInputParams{PaneID: paneID, Text: "exit", Keys: []string{"enter"}}, &ok)
-}
-
 // SPEC G3 fossil expiry + stale authority clearing, end to end: a pane
 // labelled claude whose screen shows a frozen spinner drops to idle
 // after ~15s, and a reported "working" authority over an explicitly

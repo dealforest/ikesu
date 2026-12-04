@@ -19,7 +19,8 @@ func TestPTYReadyPreservesBytesAndEOF(t *testing.T) {
 	if _, err := w.WriteString("preserved"); err != nil {
 		t.Fatal(err)
 	}
-	if !ptyReadyNow(fd) || !ptyReadyNow(fd) {
+	// Probe twice: the second probe proves the first did not consume data.
+	if first, second := ptyReadyNow(fd), ptyReadyNow(fd); !first || !second {
 		t.Fatal("probe consumed or cleared pending output")
 	}
 	buf := make([]byte, len("preserved"))

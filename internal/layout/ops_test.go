@@ -22,17 +22,6 @@ func tree(l *Layout) string {
 	return walk(l.root)
 }
 
-func build(ids []int, splits func(l *Layout)) *Layout {
-	l := New(ids[0])
-	for _, id := range ids[1:] {
-		l.SplitFocused(Vertical, id)
-	}
-	if splits != nil {
-		splits(l)
-	}
-	return l
-}
-
 // Implicit splits hit the traversal-last leaf and append to logical order
 // (SPEC G1 + observed: pane.split without target splits the last leaf).
 func TestSplitImplicitTargetsLastLeaf(t *testing.T) {

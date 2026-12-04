@@ -237,11 +237,11 @@ func TestBuildDecisionBlocks(t *testing.T) {
 	t.Parallel()
 	now := time.Unix(1_700_000_000, 0)
 	dec := api.Decision{
-		DecisionID: "d-guard",
-		Kind:       "command_guard",
-		Title:      "Run command?",
+		DecisionID:  "d-guard",
+		Kind:        "command_guard",
+		Title:       "Run command?",
 		MultiSelect: true,
-		AllowText:  true,
+		AllowText:   true,
 		Origin: &api.DecisionOrigin{
 			Cwd:     "/tmp/proj",
 			Command: "rm -rf /tmp/foo && echo <ok>",

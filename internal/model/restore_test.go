@@ -117,7 +117,7 @@ func TestRestoreAdvancesCounters(t *testing.T) {
 	if spawn.Pane != 1 {
 		t.Fatalf("new pane id = %d, want smallest free id 1", spawn.Pane)
 	}
-	effs = r.Apply(CmdNewWorkspace{Cwd: "/y"})
+	_ = r.Apply(CmdNewWorkspace{Cwd: "/y"})
 	ws := r.Workspaces[1]
 	if ws.ID <= 3 {
 		t.Fatalf("workspace id %d collides", ws.ID)

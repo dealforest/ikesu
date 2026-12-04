@@ -38,8 +38,18 @@ func openSessionSockets(session, dir string) (*os.File, net.Listener, net.Listen
 		lock.Close()
 		return nil, nil, nil, fmt.Errorf("listen %s: %w", clientSock, err)
 	}
-	os.Chmod(apiSock, 0o600)
-	os.Chmod(clientSock, 0o600)
+	// The sockets accept every command, so they must be owner-only even if
+	// the umask is wide. Refuse to serve when that cannot be guaranteed.
+	for _, sock := range []string{apiSock, clientSock} {
+		if err := os.Chmod(sock, 0o600); err != nil {
+			apiLn.Close()
+			clientLn.Close()
+			os.Remove(apiSock)
+			os.Remove(clientSock)
+			lock.Close()
+			return nil, nil, nil, fmt.Errorf("chmod %s: %w", sock, err)
+		}
+	}
 
 	return lock, apiLn, clientLn, nil
 }

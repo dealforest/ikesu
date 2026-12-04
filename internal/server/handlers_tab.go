@@ -59,7 +59,7 @@ func (s *Server) tabCreate(id string, p api.TabCreateParams) api.Response {
 	ws := st.Workspaces[wsIdx]
 	tabIdx := len(ws.Tabs) - 1
 	if p.Label != nil && *p.Label != "" {
-		s.app.ExecCmd(model.CmdRenameTab{Workspace: wsIdx, Tab: tabIdx, Label: *p.Label})
+		_ = s.app.ExecCmd(model.CmdRenameTab{Workspace: wsIdx, Tab: tabIdx, Label: *p.Label})
 	}
 	root := ws.Tabs[tabIdx].Layout.Focused()
 	info, _ := s.paneInfo(root)
@@ -75,7 +75,7 @@ func (s *Server) tabFocus(id, ref string) api.Response {
 	if wi < 0 {
 		return s.tabNotFound(id, ref)
 	}
-	s.app.ExecCmd(model.CmdSelectTab{Workspace: wi, Tab: ti})
+	_ = s.app.ExecCmd(model.CmdSelectTab{Workspace: wi, Tab: ti})
 	return api.Success(id, api.TabInfoResult{Type: "tab_info", Tab: s.tabInfo(wi, ti)})
 }
 
@@ -84,7 +84,7 @@ func (s *Server) tabRename(id string, p api.TabRenameParams) api.Response {
 	if wi < 0 {
 		return s.tabNotFound(id, p.TabID)
 	}
-	s.app.ExecCmd(model.CmdRenameTab{Workspace: wi, Tab: ti, Label: p.Label})
+	_ = s.app.ExecCmd(model.CmdRenameTab{Workspace: wi, Tab: ti, Label: p.Label})
 	return api.Success(id, api.TabInfoResult{Type: "tab_info", Tab: s.tabInfo(wi, ti)})
 }
 
@@ -93,7 +93,7 @@ func (s *Server) tabClose(id, ref string) api.Response {
 	if wi < 0 {
 		return s.tabNotFound(id, ref)
 	}
-	s.app.ExecCmd(model.CmdCloseTab{Workspace: wi, Tab: ti})
+	_ = s.app.ExecCmd(model.CmdCloseTab{Workspace: wi, Tab: ti})
 	return api.Success(id, api.OkResult{Type: "ok"})
 }
 

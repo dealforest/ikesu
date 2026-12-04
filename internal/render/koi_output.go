@@ -233,7 +233,7 @@ func drawKoiRowOctants(f *Frame, fish KoiFish) {
 					continue
 				}
 			}
-			var bg color.Color = f.Palette.PanelBG
+			bg := f.Palette.PanelBG
 			if bg == nil {
 				bg = waterBG
 			}

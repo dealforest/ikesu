@@ -8,9 +8,8 @@ import (
 
 func TestShellGrammarAndPrefixesUseExistingRules(t *testing.T) {
 	root := t.TempDir()
-	target := filepath.Join(root, "home", "..", "victim")
 	// Keep the '..' spelling: the existing rm-paths rule explicitly asks for it.
-	target = root + "/home/../victim"
+	target := root + "/home/../victim"
 	i := Input{Cwd: root, LaunchCwd: root, Env: map[string]string{"HOME": root, "PATH": "/usr/bin:/bin"}}
 	cases := []struct{ line, want string }{
 		{"/bin/rm " + target, "ask"},

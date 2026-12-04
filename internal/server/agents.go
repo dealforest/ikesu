@@ -2,7 +2,6 @@ package server
 
 import (
 	"fmt"
-	"strings"
 	"time"
 
 	uv "github.com/charmbracelet/ultraviolet"
@@ -97,13 +96,13 @@ func (s *Server) agentFocus(id, target string) api.Response {
 	}
 	st := s.app.State()
 	if t.wsIdx != st.Active {
-		s.app.ExecCmd(model.CmdSelectWorkspace{Index: t.wsIdx})
+		_ = s.app.ExecCmd(model.CmdSelectWorkspace{Index: t.wsIdx})
 	}
 	ws := st.Workspaces[t.wsIdx]
 	if ws.ActiveTab != t.tabIdx {
-		s.app.ExecCmd(model.CmdSelectTab{Workspace: t.wsIdx, Tab: t.tabIdx})
+		_ = s.app.ExecCmd(model.CmdSelectTab{Workspace: t.wsIdx, Tab: t.tabIdx})
 	}
-	s.app.ExecCmd(model.CmdFocusPane{Pane: t.pid})
+	_ = s.app.ExecCmd(model.CmdFocusPane{Pane: t.pid})
 	return api.Success(id, api.AgentInfoResult{
 		Type:  "agent_info",
 		Agent: s.agentInfoAt(t.pid, t.wsIdx, t.tabIdx),
@@ -133,7 +132,7 @@ func (s *Server) agentRename(id string, p api.AgentRenameParams) api.Response {
 				fmt.Sprintf("agent name %q is already used by %s", name, dup[0]))
 		}
 	}
-	s.app.ExecCmd(model.CmdRenamePane{Pane: t.pid, Label: name})
+	_ = s.app.ExecCmd(model.CmdRenamePane{Pane: t.pid, Label: name})
 	return api.Success(id, api.AgentInfoResult{
 		Type:  "agent_info",
 		Agent: s.agentInfoAt(t.pid, t.wsIdx, t.tabIdx),
@@ -246,11 +245,11 @@ func (s *Server) agentStart(id string, p api.AgentStartParams) api.Response {
 		pid = ws.Tabs[tabIdx].Layout.Focused()
 	}
 	if s.sup.Get(pid) == nil {
-		s.app.ExecCmd(model.CmdClosePane{Pane: model.PaneID(pid)})
+		_ = s.app.ExecCmd(model.CmdClosePane{Pane: model.PaneID(pid)})
 		return api.Failure(id, api.ErrInvalidRequest, "agent process could not start")
 	}
 	if p.Name != "" {
-		s.app.ExecCmd(model.CmdRenamePane{Pane: model.PaneID(pid), Label: p.Name})
+		_ = s.app.ExecCmd(model.CmdRenamePane{Pane: model.PaneID(pid), Label: p.Name})
 	}
 	if s.agentLaunches == nil {
 		s.agentLaunches = map[int]*agentLaunch{}
@@ -260,22 +259,4 @@ func (s *Server) agentStart(id string, p api.AgentStartParams) api.Response {
 		Type: "agent_started", Argv: append([]string(nil), p.Argv...),
 		Agent: s.agentInfoAt(pid, wsIdx, tabIdx),
 	})
-}
-
-// shellEnvQuote is the server-local shell quoting for typed lines.
-func shellEnvQuote(s string) string {
-	if s == "" {
-		return "''"
-	}
-	safe := true
-	for _, r := range s {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
-			r == '_' || r == '-' || r == '.' || r == '/' || r == ':' || r == '=' || r == '+' || r == ',' || r == '@' || r == '%') {
-			safe = false
-		}
-	}
-	if safe {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

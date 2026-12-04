@@ -33,10 +33,6 @@ func (v *Viewer) sizeBasis() ptySizeBasis {
 	return ptySizeBasis{viewer: v, cols: v.cols, rows: v.rows, cellW: v.app.cellW, cellH: v.app.cellH, display: v.display}
 }
 
-func (a *App) withPTYGeometry(fn func()) {
-	a.withTabPTYGeometry(a.currentSizeTab(), fn)
-}
-
 func (a *App) withTabPTYGeometry(tab *model.Tab, fn func()) {
 	root := a
 	if a.viewerOwner != nil {

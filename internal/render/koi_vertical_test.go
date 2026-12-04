@@ -66,7 +66,6 @@ func TestKoiVerticalMotionSmoothAcrossCellSizesAndBackgrounds(t *testing.T) {
 				prevY, prevX := -1, -1
 				prevFishY := scene.Fish[0].Y
 				prevFishX := scene.Fish[0].X
-				zeroRunWhenFast := 0
 
 				for tick := 1; tick <= 400; tick++ {
 					now = now.Add(KoiInterval)
@@ -113,7 +112,6 @@ func TestKoiVerticalMotionSmoothAcrossCellSizesAndBackgrounds(t *testing.T) {
 						}
 						if math.Abs(trueDY) >= 1.0 {
 							if dy == 0 {
-								zeroRunWhenFast++
 								t.Fatalf("%s/%s/%dx%d tick=%d: stalled (dy=0) while trueDY=%.2f", bg.name, state, cw, ch, tick, trueDY)
 							}
 						}
@@ -125,9 +123,6 @@ func TestKoiVerticalMotionSmoothAcrossCellSizesAndBackgrounds(t *testing.T) {
 					}
 					prevY = py
 					prevX = px
-				}
-				if zeroRunWhenFast > 0 {
-					t.Fatalf("%s/%s/%dx%d: zeroRunWhenFast=%d", bg.name, state, cw, ch, zeroRunWhenFast)
 				}
 			}
 		}

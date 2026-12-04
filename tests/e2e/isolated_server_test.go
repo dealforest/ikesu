@@ -13,6 +13,7 @@ import (
 	"time"
 )
 
+//nolint:unused // used by rename_ssh_test.go (build tag stage3_ssh)
 func migrationRPC(t *testing.T, socket, method string, params any, out any) {
 	t.Helper()
 	conn, err := net.DialTimeout("unix", socket, 5*time.Second)
@@ -53,6 +54,7 @@ func migrationEnv(home string) []string {
 	return append(env, "HOME="+home, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"), "SHELL=/bin/sh", "TERM=xterm-256color")
 }
 
+//nolint:unused // used by rename_ssh_test.go (build tag stage3_ssh)
 func migrationServer(t *testing.T, binary, home, socket string) func() {
 	t.Helper()
 	logPath := filepath.Join(home, filepath.Base(binary)+".server.log")

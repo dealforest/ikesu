@@ -105,7 +105,7 @@ func (h *queuedHandle) finish(res DialogExit) {
 	h.notify()
 }
 
-func (h *queuedHandle) Lines() <-chan string     { return h.linesCh }
+func (h *queuedHandle) Lines() <-chan string      { return h.linesCh }
 func (h *queuedHandle) Exited() <-chan DialogExit { return h.exitedCh }
 func (h *queuedHandle) Respond(msg map[string]any) {
 	if h.respond != nil {
@@ -124,11 +124,11 @@ type NativeDialogHost struct {
 	Directory string
 	Log       func(string)
 
-	mu      sync.Mutex
-	cmd     *exec.Cmd
-	stdin   io.WriteCloser
-	windows map[string]*queuedHandle
-	exited  chan DialogExit
+	mu       sync.Mutex
+	cmd      *exec.Cmd
+	stdin    io.WriteCloser
+	windows  map[string]*queuedHandle
+	exited   chan DialogExit
 	stopping bool
 }
 

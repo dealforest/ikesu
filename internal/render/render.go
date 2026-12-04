@@ -920,7 +920,7 @@ func drawStatusLine(f *Frame, s *model.AppState, in Input) {
 	if in.Prefix {
 		f.Text(x, y, "  PREFIX ", uv.Style{Attrs: uv.AttrReverse, Bg: f.Palette.Surface}, s.Cols)
 	}
-	x = f.Text(x+9, y, fmt.Sprintf("  workspace %d/%d", s.Active+1, len(s.Workspaces)), base, s.Cols)
+	f.Text(x+9, y, fmt.Sprintf("  workspace %d/%d", s.Active+1, len(s.Workspaces)), base, s.Cols)
 
 	// Right side: agent counts + buttons (hidden when too narrow).
 	right := s.Cols - 1

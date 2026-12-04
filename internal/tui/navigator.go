@@ -150,11 +150,11 @@ func (a *App) navigatorSelect() {
 		return
 	}
 	if row.Pane == -1 {
-		a.exec(model.CmdSelectWorkspace{Index: row.Workspace})
+		_ = a.exec(model.CmdSelectWorkspace{Index: row.Workspace})
 	} else {
-		a.exec(model.CmdSelectTab{Workspace: row.Workspace, Tab: row.Tab})
+		_ = a.exec(model.CmdSelectTab{Workspace: row.Workspace, Tab: row.Tab})
 		if row.Pane >= 0 {
-			a.exec(model.CmdFocusPane{Pane: row.Pane})
+			_ = a.exec(model.CmdFocusPane{Pane: row.Pane})
 		}
 	}
 	a.navigator = nil

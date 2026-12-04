@@ -328,16 +328,3 @@ func sidebarPaneName(s *model.AppState, sn *PaneSnap, pane int) string {
 	}
 	return sn.Label
 }
-
-func compactSidebarRowName(in Input, row SidebarRow) string {
-	if row.Kind == RowJob {
-		return in.Jobs[row.Line].Label
-	}
-	if row.Kind != RowAgent {
-		return ""
-	}
-	if name := sidebarPaneName(in.State, in.Panes[row.Pane], row.Pane); name != "" {
-		return name
-	}
-	return WorkspaceDisplayName(in.State.Workspaces[row.Ws], in.Panes)
-}

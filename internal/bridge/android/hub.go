@@ -60,33 +60,33 @@ type HubOptions struct {
 }
 
 type session struct {
-	hub             *MobileHub
-	key             string
-	role            string
-	idBytes         []byte
-	noise           *NoiseResponder
-	assembler       *Assembler
-	chunkBeats      map[uint32]int
-	activeMedia     map[string]context.CancelFunc
-	mu              sync.Mutex
-	closed          bool
-	ready           bool
-	operating       bool
-	paired          bool
-	beatN           int
-	messageBeat     int
-	startBeat       int
-	untilMS         int64
-	msgIDSeq        uint32
-	device          *DeviceRecord
-	slot            *struct{}
-	candidate       *PairingCandidate
-	handshakeTimer  *time.Timer
-	idleTimer       *time.Timer
+	hub              *MobileHub
+	key              string
+	role             string
+	idBytes          []byte
+	noise            *NoiseResponder
+	assembler        *Assembler
+	chunkBeats       map[uint32]int
+	activeMedia      map[string]context.CancelFunc
+	mu               sync.Mutex
+	closed           bool
+	ready            bool
+	operating        bool
+	paired           bool
+	beatN            int
+	messageBeat      int
+	startBeat        int
+	untilMS          int64
+	msgIDSeq         uint32
+	device           *DeviceRecord
+	slot             *struct{}
+	candidate        *PairingCandidate
+	handshakeTimer   *time.Timer
+	idleTimer        *time.Timer
 	beatTickerCancel func()
-	screen          ScreenHandle
-	screenChecking  bool
-	screenWanted    *screenOpenReq
+	screen           ScreenHandle
+	screenChecking   bool
+	screenWanted     *screenOpenReq
 }
 
 type screenOpenReq struct {
@@ -99,21 +99,21 @@ type MobileHub struct {
 	opts      HubOptions
 	roomBytes []byte
 
-	mu               sync.Mutex
-	sessions         map[string]*session
-	devices          []DeviceRecord
-	failures         map[string][]time.Time
-	failureOrder     []string
-	pairing          *Pairing
-	pairingTimer     *time.Timer
-	confirming       *session
-	nextScreenID     int
-	serverCheck      chan bool
-	candHooks        map[int64]func(*PairingCandidate)
-	nextHookID       int64
-	reloadMu         sync.Mutex
-	stopOnce         sync.Once
-	stopped          bool
+	mu           sync.Mutex
+	sessions     map[string]*session
+	devices      []DeviceRecord
+	failures     map[string][]time.Time
+	failureOrder []string
+	pairing      *Pairing
+	pairingTimer *time.Timer
+	confirming   *session
+	nextScreenID int
+	serverCheck  chan bool
+	candHooks    map[int64]func(*PairingCandidate)
+	nextHookID   int64
+	reloadMu     sync.Mutex
+	stopOnce     sync.Once
+	stopped      bool
 }
 
 // NewMobileHub constructs a MobileHub.

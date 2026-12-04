@@ -59,7 +59,7 @@ func (s *Server) popupRequest(req *api.Request) api.Response {
 		if !s.app.State().PopupVisible() {
 			return notOpen()
 		}
-		s.app.ExecCmd(model.CmdClosePopup{})
+		_ = s.app.ExecCmd(model.CmdClosePopup{})
 		return api.Success(req.ID, api.OkResult{Type: "ok"})
 	case "popup.get":
 		var p api.PopupTarget

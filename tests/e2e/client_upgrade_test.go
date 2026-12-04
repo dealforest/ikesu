@@ -89,6 +89,7 @@ func buildClientUpgradeVersionsWithShortAttachTimeout(t *testing.T) (dir, oldBin
 	return buildClientUpgradeVersionsWithTimeouts(t, false, true, false)
 }
 
+//nolint:unused // used by the darwin-only upgrade tests
 func buildStoppedClientUpgradeVersions(t *testing.T, shortAttach bool) (dir, oldBinary, newBinary, oldVersion, newVersion string) {
 	return buildClientUpgradeVersionsWithTimeouts(t, false, shortAttach, true)
 }

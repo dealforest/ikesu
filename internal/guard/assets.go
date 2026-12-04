@@ -35,7 +35,7 @@ type Assets struct {
 	mu                                      sync.Mutex
 	Root, Pane, Bin, MarkerPath, Executable string
 	Config                                  Config
-	pathWatch                               *filewatch.Watcher
+	pathWatch                               *filewatch.Watcher //nolint:unused // used by watch_darwin.go
 	watchChanges                            func()
 	watchInstalled                          bool
 	watchGeneration                         atomic.Uint64

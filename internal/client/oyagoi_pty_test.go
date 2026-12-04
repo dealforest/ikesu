@@ -384,7 +384,6 @@ func TestOyagoiTwoViewersShareExplicitSelectionsActualPTY(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, client := range []*machineClient{first, second} {
-		client := client
 		stop, err := client.watchOyagoi(first.ctx)
 		if err != nil {
 			t.Fatal(err)

@@ -31,7 +31,7 @@ func newFakeDialogHandle() *fakeDialogHandle {
 	}
 }
 
-func (f *fakeDialogHandle) Lines() <-chan string     { return f.linesCh }
+func (f *fakeDialogHandle) Lines() <-chan string      { return f.linesCh }
 func (f *fakeDialogHandle) Exited() <-chan DialogExit { return f.exitedCh }
 func (f *fakeDialogHandle) Respond(msg map[string]any) {
 	f.mu.Lock()

@@ -217,7 +217,9 @@ func (s *Server) runCancel(id string, p api.RunCancelParams) api.Response {
 	}
 	if pgid <= 0 {
 		// No runner pid recorded — nothing left to signal.
-		s.recordCancellation(store, *job, true)
+		if err := s.recordCancellation(store, *job, true); err != nil {
+			return api.Failure(id, api.ErrJobStore, err.Error())
+		}
 		return api.Success(id, api.RunCancelledResult{
 			Type: "run_cancelled", Job: job.ID, Status: "cancelled", Signal: "none",
 		})
@@ -234,7 +236,9 @@ func (s *Server) runCancel(id string, p api.RunCancelParams) api.Response {
 		// Runner already gone → the group may still have orphans;
 		// kill(-pgid, 0) decides whether anything remains.
 		if !processGroupAlive(pgid) {
-			s.recordCancellation(store, *job, true)
+			if err := s.recordCancellation(store, *job, true); err != nil {
+				return api.Failure(id, api.ErrJobStore, err.Error())
+			}
 			s.invalidateJobCache()
 			return api.Success(id, api.RunCancelledResult{
 				Type: "run_cancelled", Job: job.ID, Status: "cancelled", Signal: "none",
@@ -439,19 +443,4 @@ func (s *Server) jobSnapshot() ([]dispatch.Job, map[string]bool) {
 		}
 	}
 	return jobs, alive
-}
-
-func (s *Server) queueJobNotice(store *dispatch.Store, caller, body string, onLoop bool) {
-	if !dispatch.IsGlobalPaneID(caller) {
-		_ = store.InsertFailedMessage(dispatch.JobsRoom, "", dispatch.RunShellActor, caller, body, "job notification has no immutable caller pane", nil)
-		return
-	}
-	if _, err := store.InsertMessage(dispatch.JobsRoom, "", dispatch.RunShellActor, caller, body, nil, false); err != nil {
-		return
-	}
-	if onLoop {
-		s.requestJobMail(caller)
-	} else {
-		s.app.Do(func() { s.requestJobMail(caller) })
-	}
 }

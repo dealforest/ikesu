@@ -118,7 +118,7 @@ func (a *App) click(m uv.Mouse) {
 		}
 		if pid >= 0 {
 			a.openPaneMenu(m.X, m.Y, pid)
-			a.exec(model.CmdFocusPane{Pane: pid})
+			_ = a.exec(model.CmdFocusPane{Pane: pid})
 		}
 		return
 	}
@@ -157,7 +157,7 @@ func (a *App) click(m uv.Mouse) {
 			// menu even while the app tracks the mouse. Without borders
 			// every cell belongs to the terminal.
 			if tracking && a.rightClickPass(m) && !(framed && isBorderCell(pr.Rect, m.X, m.Y)) {
-				a.exec(model.CmdFocusPane{Pane: pr.ID})
+				_ = a.exec(model.CmdFocusPane{Pane: pr.ID})
 				a.fwd = pr.ID
 				a.fwdStrip = m.Mod
 				if !a.forwardTo(pr.ID, uv.MouseClickEvent(m)) {
@@ -166,7 +166,7 @@ func (a *App) click(m uv.Mouse) {
 				return
 			}
 			a.openPaneMenu(m.X, m.Y, pr.ID)
-			a.exec(model.CmdFocusPane{Pane: pr.ID})
+			_ = a.exec(model.CmdFocusPane{Pane: pr.ID})
 		}
 		return
 	}
@@ -208,7 +208,7 @@ func (a *App) click(m uv.Mouse) {
 	if gutter > 0 && a.paneScrollbarVisible(pr.ID, inner, scrollback, time.Now()) && m.X == inner.X+inner.W-1 &&
 		m.Y >= inner.Y && m.Y < inner.Y+inner.H {
 		a.showPaneScrollbar(pr.ID)
-		a.exec(model.CmdFocusPane{Pane: pr.ID})
+		_ = a.exec(model.CmdFocusPane{Pane: pr.ID})
 		grab := 0
 		if p := a.sup.Get(pr.ID); p != nil {
 			sn := p.Snapshot()
@@ -231,13 +231,13 @@ func (a *App) click(m uv.Mouse) {
 	// Pane title: left-click focuses the pane and toggles zoom. It
 	// never forwards the press to the terminal app.
 	if framed && m.Y == pr.Rect.Y {
-		a.exec(model.CmdFocusPane{Pane: pr.ID})
-		a.exec(model.CmdZoomPane{Pane: pr.ID, Mode: "toggle"})
+		_ = a.exec(model.CmdFocusPane{Pane: pr.ID})
+		_ = a.exec(model.CmdZoomPane{Pane: pr.ID, Mode: "toggle"})
 		a.syncLayout()
 		return
 	}
 
-	a.exec(model.CmdFocusPane{Pane: pr.ID})
+	_ = a.exec(model.CmdFocusPane{Pane: pr.ID})
 	if framed && isBorderCell(pr.Rect, m.X, m.Y) {
 		return
 	}
@@ -381,15 +381,15 @@ func (a *App) actionBarHit(m uv.Mouse) bool {
 	}
 	focused := a.st.FocusedPane()
 	if pointIn(m.X, m.Y, a.actionBar.Cycle) {
-		a.exec(model.CmdArrange{Pane: focused, Op: "cycle"})
+		_ = a.exec(model.CmdArrange{Pane: focused, Op: "cycle"})
 		return true
 	}
 	if pointIn(m.X, m.Y, a.actionBar.Rotate) {
-		a.exec(model.CmdArrange{Pane: focused, Op: "rotate_forward"})
+		_ = a.exec(model.CmdArrange{Pane: focused, Op: "rotate_forward"})
 		return true
 	}
 	if pointIn(m.X, m.Y, a.actionBar.Equalize) {
-		a.exec(model.CmdArrange{Pane: focused, Op: "equalize"})
+		_ = a.exec(model.CmdArrange{Pane: focused, Op: "equalize"})
 		return true
 	}
 	return pointIn(m.X, m.Y, a.actionBar.Area)
@@ -450,7 +450,7 @@ func (a *App) closeTabAt(wsIdx, ti int) {
 		}
 		return
 	}
-	a.exec(model.CmdCloseTab{Workspace: wsIdx, Tab: ti})
+	_ = a.exec(model.CmdCloseTab{Workspace: wsIdx, Tab: ti})
 }
 
 func (a *App) paneAt(x, y int) (layout.PaneRect, bool) {
@@ -486,9 +486,9 @@ func (a *App) statusClick(m uv.Mouse) {
 	sv, sh, cl := render.StatusButtons(a.st.Cols, a.st.Rows)
 	switch {
 	case pointIn(m.X, m.Y, sv):
-		a.exec(model.CmdSplitFocused{Dir: layout.Vertical})
+		_ = a.exec(model.CmdSplitFocused{Dir: layout.Vertical})
 	case pointIn(m.X, m.Y, sh):
-		a.exec(model.CmdSplitFocused{Dir: layout.Horizontal})
+		_ = a.exec(model.CmdSplitFocused{Dir: layout.Horizontal})
 	case pointIn(m.X, m.Y, cl):
 		a.closeFocusedPane()
 	}

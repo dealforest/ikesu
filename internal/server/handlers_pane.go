@@ -122,9 +122,9 @@ func (s *Server) paneFocus(id, ref string) api.Response {
 	}
 	st := s.app.State()
 	if wsIdx != st.Active {
-		s.app.ExecCmd(model.CmdSelectWorkspace{Index: wsIdx})
+		_ = s.app.ExecCmd(model.CmdSelectWorkspace{Index: wsIdx})
 	}
-	s.app.ExecCmd(model.CmdFocusPane{Pane: pid})
+	_ = s.app.ExecCmd(model.CmdFocusPane{Pane: pid})
 	info, _ := s.paneInfo(pid)
 	return api.Success(id, api.PaneInfoResult{Type: "pane_info", Pane: info})
 }
@@ -138,7 +138,7 @@ func (s *Server) paneRename(id string, p api.PaneRenameParams) api.Response {
 	if p.Label != nil {
 		label = *p.Label
 	}
-	s.app.ExecCmd(model.CmdRenamePane{Pane: pid, Label: label})
+	_ = s.app.ExecCmd(model.CmdRenamePane{Pane: pid, Label: label})
 	info, _ := s.paneInfo(pid)
 	return api.Success(id, api.PaneInfoResult{Type: "pane_info", Pane: info})
 }
@@ -295,7 +295,7 @@ func (s *Server) paneClose(id, ref string) api.Response {
 	if !ok {
 		return s.paneNotFound(id, ref)
 	}
-	s.app.ExecCmd(model.CmdClosePane{Pane: pid})
+	_ = s.app.ExecCmd(model.CmdClosePane{Pane: pid})
 	return api.Success(id, api.OkResult{Type: "ok"})
 }
 

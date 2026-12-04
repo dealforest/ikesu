@@ -266,7 +266,7 @@ func (a *App) pruneOne(ctx context.Context, candidate endpoint.PruneCandidate, v
 					} else if root == target.root && repo == target.repo && os.SameFile(directory, target.directory) {
 						a.pruneRemoving = target.directory
 						a.worktreeMutations++
-						a.exec(model.CmdCloseWorkspace{Index: i})
+						_ = a.exec(model.CmdCloseWorkspace{Index: i})
 						reason = ""
 					}
 				}

@@ -131,6 +131,11 @@ type Await func(api.DecisionCreateParams, time.Duration) (api.Decision, error)
 func Authorize(c Config, root string, i Input, via string, errOut io.Writer, await Await) bool {
 	return authorize(c, root, i, via, errOut, await, nil)
 }
+
+// The policy recorded in the guard marker is authoritative, so the caller's
+// config c is replaced by it below.
+//
+//nolint:staticcheck // SA4009: see above
 func authorize(c Config, root string, i Input, via string, errOut io.Writer, await Await, override *Verdict) bool {
 	errOut = redactedWriter{errOut, i}
 	m, active, e := ReadMarker(i)

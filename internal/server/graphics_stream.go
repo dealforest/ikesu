@@ -34,7 +34,8 @@ func (s *Server) serveGraphicsStream(ctx context.Context, conn net.Conn, reader 
 			delete(s.graphicsFiles.streams, owner)
 			if pane := s.sup.Get(pid); pane != nil {
 				for _, id := range layers {
-					pane.ClearGraphicsLayer(id, owner)
+					// The stream is gone; a layer that is already cleared is fine.
+					_ = pane.ClearGraphicsLayer(id, owner)
 				}
 			}
 		})

@@ -40,8 +40,8 @@ import (
 // bind its client socket.
 const attachTimeout = 10 * time.Second
 
-// drainMs mirrors the TUI's input drain before leaving the alt screen.
-const drainMs = 100 * time.Millisecond
+// drainDelay mirrors the TUI's input drain before leaving the alt screen.
+const drainDelay = 100 * time.Millisecond
 
 // msg is one JSON line on the client socket (see internal/server).
 type msg struct {
@@ -176,7 +176,7 @@ func Attach(session string, in *os.File, out *os.File, version string) (int, err
 		var flushErr, drainErr error
 		if result != pumpUpgrade && result != pumpRollback {
 			flushErr = platform.FlushInput(int(in.Fd()))
-			drainErr = tui.DrainInput(in, drainMs)
+			drainErr = tui.DrainInput(in, drainDelay)
 		}
 		_, leaveErr := out.WriteString(tui.KbdLeaveSeq() + tui.LeaveSeq)
 		restoreErr := terminal.restore(int(in.Fd()))
@@ -329,7 +329,7 @@ func pump(conn net.Conn, in, out *os.File, leave func(), settings *localSettings
 	defer func() { _, _ = out.Write(frames.RestoreCursor()) }()
 	windowTitle := windowTitleState{session: settings.session}
 	var inputSource platform.InputSource
-	defer inputSource.Prefix(false, false)
+	defer func() { _ = inputSource.Prefix(false, false) }()
 	var lastRegions *render.Output
 	renderAckClosed := false
 	// Server → terminal. The server supplies state and pane cells; only

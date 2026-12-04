@@ -103,7 +103,7 @@ func TestKoiLongRunTerminalDeletesAndReuploads(t *testing.T) {
 	}
 	var e Encoder
 	retained := map[int]bool{}
-	commands := regexp.MustCompile(`_G([^;]*);[^]*\\`)
+	commands := regexp.MustCompile("\x1b_G([^;]*);[^\x1b]*\x1b\\\\")
 	apply := func(data []byte) {
 		for _, m := range commands.FindAllSubmatch(data, -1) {
 			fields := map[string]string{}

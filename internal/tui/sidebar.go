@@ -117,7 +117,7 @@ func (a *App) sidebarPreset(p string) {
 		a.st.RightSidebarSize = hi
 		a.st.RightSidebarManual = true
 	}
-	a.exec(model.CmdSidebarPreset{Preset: p})
+	_ = a.exec(model.CmdSidebarPreset{Preset: p})
 	a.saveViewPreferences()
 }
 func (a *App) cycleWorkspace(dir int) {
@@ -139,7 +139,7 @@ func (a *App) cycleWorkspace(dir int) {
 			at = 0
 		}
 	}
-	a.exec(model.CmdSelectWorkspace{Index: order[(at+dir+len(order))%len(order)]})
+	_ = a.exec(model.CmdSelectWorkspace{Index: order[(at+dir+len(order))%len(order)]})
 }
 
 func (a *App) visibleWorkspaceOrder() []int {
@@ -186,7 +186,7 @@ func (a *App) DuplicateWorkspace(index int, focus bool) (int, error) {
 		a.execWithoutClosedRecord(model.CmdCloseWorkspace{Index: len(a.st.Workspaces) - 1})
 		for i, w := range a.st.Workspaces {
 			if w.ID == original {
-				a.exec(model.CmdSelectWorkspace{Index: i})
+				_ = a.exec(model.CmdSelectWorkspace{Index: i})
 				break
 			}
 		}
@@ -195,11 +195,11 @@ func (a *App) DuplicateWorkspace(index int, focus bool) (int, error) {
 	return len(a.st.Workspaces) - 1, nil
 }
 func (a *App) setSection(index int, section model.Section) {
-	a.exec(model.CmdSetSection{Index: index, Section: section})
+	_ = a.exec(model.CmdSetSection{Index: index, Section: section})
 	a.sidebarScroll = 0
 }
 func (a *App) toggleSection(section model.Section) {
-	a.exec(model.CmdToggleSection{Section: section})
+	_ = a.exec(model.CmdToggleSection{Section: section})
 	a.sidebarScroll = 0
 }
 func (a *App) newSectionWorkspace(section model.Section) {
@@ -251,7 +251,7 @@ func (a *App) duplicateDialog(index int) {
 
 func (a *App) renameWorkspaceDialog(index int) {
 	name := render.WorkspaceDisplayName(a.st.Workspaces[index], a.paneSnaps())
-	a.dialog = &uiDialog{input: &name, d: render.Dialog{Title: "Rename workspace", Input: name, InputCursor: len([]rune(name)), InputEdit: true, Confirm: "rename", Cancel: "cancel"}, run: func(a *App) { a.exec(model.CmdRenameWorkspace{Index: index, Name: name}) }}
+	a.dialog = &uiDialog{input: &name, d: render.Dialog{Title: "Rename workspace", Input: name, InputCursor: len([]rune(name)), InputEdit: true, Confirm: "rename", Cancel: "cancel"}, run: func(a *App) { _ = a.exec(model.CmdRenameWorkspace{Index: index, Name: name}) }}
 }
 func (a *App) newTabNameDialog() {
 	w := a.st.ActiveWorkspace()
@@ -261,15 +261,12 @@ func (a *App) newTabNameDialog() {
 	defaultName := fmt.Sprint(len(w.Tabs) + 1)
 	name := defaultName
 	a.dialog = &uiDialog{input: &name, replaceDefault: true, d: render.Dialog{Title: "New tab", Input: name, InputCursor: len([]rune(name)), InputEdit: true, Confirm: "create", Cancel: "cancel"}, run: func(a *App) {
-		a.exec(model.CmdNewTab{Workspace: a.st.Active})
+		_ = a.exec(model.CmdNewTab{Workspace: a.st.Active})
 		w := a.st.ActiveWorkspace()
 		if w != nil && name != defaultName {
-			a.exec(model.CmdRenameTab{Workspace: a.st.Active, Tab: w.ActiveTab, Label: name})
+			_ = a.exec(model.CmdRenameTab{Workspace: a.st.Active, Tab: w.ActiveTab, Label: name})
 		}
 	}}
-}
-func (a *App) unsupportedSidebar(feature string) {
-	a.worktreeError(fmt.Errorf("unsupported: %s", feature))
 }
 func (a *App) reloadSidebarConfig() {
 	a.editConfiguration(config.Edit{Kind: "reload"}, func(c config.Config, err error) {
@@ -288,6 +285,6 @@ func (a *App) SetWorkspaceTokenSource(source func(int) map[string]string) {
 // CloseWorkspace returns the replacement-shell error when the last workspace must remain open.
 func (a *App) CloseWorkspace(index int) error {
 	a.lastSpawnError = nil
-	a.exec(model.CmdCloseWorkspace{Index: index})
+	_ = a.exec(model.CmdCloseWorkspace{Index: index})
 	return a.lastSpawnError
 }

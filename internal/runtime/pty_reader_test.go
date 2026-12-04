@@ -30,7 +30,8 @@ func TestPTYHandoffWakePreservesUnreadOutput(t *testing.T) {
 	if _, err := slave.Write([]byte("preserved")); err != nil {
 		t.Fatal(err)
 	}
-	if !ptyReadyNow(p.ptyFD) || !ptyReadyNow(p.ptyFD) {
+	// Probe twice: the second probe proves the first did not consume data.
+	if first, second := ptyReadyNow(p.ptyFD), ptyReadyNow(p.ptyFD); !first || !second {
 		t.Fatal("readiness probe consumed or cleared pending PTY output")
 	}
 	p.pausing.Store(true)

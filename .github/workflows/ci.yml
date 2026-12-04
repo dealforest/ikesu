@@ -1,0 +1,124 @@
+name: CI
+
+# Static analysis, vulnerability scan, race tests on the pure packages, a
+# short fuzz run and the TLA+ models, on every pull request and on main.
+# The full suite (tests/e2e, internal/server, internal/tui, ...) needs real
+# terminals and stays on the Mac mini (scripts/test-go.py), as AGENTS.md says.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOLANGCI_LINT_VERSION: v2.15.0
+  GOVULNCHECK_VERSION: v1.10.0
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: |
+          out="$(gofmt -l cmd internal tests tools)"
+          if [ -n "$out" ]; then echo "gofmt needed:"; echo "$out"; exit 1; fi
+      - name: go vet (linux, darwin)
+        run: |
+          go vet ./...
+          GOOS=darwin go vet ./...
+      - name: golangci-lint (linux, darwin)
+        run: |
+          # Built with the go.mod toolchain so it understands the same language version.
+          GOTOOLCHAIN="$(go env GOVERSION)" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI_LINT_VERSION}
+          golangci-lint run ./...
+          GOOS=darwin golangci-lint run ./...
+
+  vuln:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: govulncheck (shipped binary)
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}
+          go build -o "$RUNNER_TEMP/ikesu" ./cmd/ikesu
+          govulncheck -mode=binary "$RUNNER_TEMP/ikesu"
+
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: build
+        run: go build ./...
+      - name: race tests (pure packages, fuzz seeds included)
+        run: |
+          go test -race -count=1 \
+            ./internal/layout ./internal/input ./internal/config ./internal/model \
+            ./internal/cellwidth ./internal/copybuf ./internal/api ./internal/screenprompt \
+            ./internal/retained ./internal/agentview ./internal/detect ./internal/status \
+            ./internal/notify ./internal/latency ./internal/childenv ./internal/monitor \
+            ./internal/herdrimport ./internal/platform ./internal/claudeteam ./internal/filewatch \
+            ./internal/agyview ./internal/kitty ./internal/bridge/... ./internal/endpoint \
+            ./internal/dispatch ./internal/worktree ./internal/plugin ./internal/sidebarplugin \
+            ./internal/distribution ./internal/snapshot ./internal/cli ./cmd/ikesu
+      - name: guard fuzz seeds
+        run: go test -count=1 -run 'FuzzShellLine' ./internal/guard
+
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - { pkg: ./internal/input, name: FuzzFramerSplitInvariance }
+          - { pkg: ./internal/layout, name: FuzzLayoutOps }
+          - { pkg: ./internal/guard, name: FuzzShellLine }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: fuzz ${{ matrix.target.name }} for 45s
+        run: go test -run '^$' -fuzz '^${{ matrix.target.name }}$' -fuzztime 45s -fuzzminimizetime 5s ${{ matrix.target.pkg }}
+      - name: keep the failing input
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-${{ matrix.target.name }}
+          path: '**/testdata/fuzz/**'
+
+  formal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ikesu-tla
+          key: tla2tools-1.8.0
+      - name: TLC model checking (docs/formal)
+        run: scripts/tlc.sh

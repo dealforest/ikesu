@@ -13,7 +13,6 @@ const koiSpriteBytes = 128 << 20
 const koiRingEntries = 256 // Eight complete 32-frame clicks.
 const koiRingBytes = 16 << 20
 const koiTerminalEntries = koiSpriteEntries + koiRingEntries
-const koiTerminalBytes = koiSpriteBytes + koiRingBytes
 
 type koiCacheItem[K comparable, V any] struct {
 	key   K

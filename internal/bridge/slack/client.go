@@ -496,8 +496,5 @@ func IsTransportError(err error) bool {
 		return false
 	}
 	var apiErr *APIError
-	if errors.As(err, &apiErr) {
-		return false
-	}
-	return true
+	return !errors.As(err, &apiErr)
 }

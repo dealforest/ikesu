@@ -84,7 +84,7 @@ func watchMachineCatalog(parent context.Context, path string, changed func(conte
 	stop := func() {
 		once.Do(func() {
 			cancel()
-			unix.Kevent(kq, []unix.Kevent_t{{Ident: uint64(kq), Filter: unix.EVFILT_USER, Fflags: unix.NOTE_TRIGGER}}, nil, nil)
+			_, _ = unix.Kevent(kq, []unix.Kevent_t{{Ident: uint64(kq), Filter: unix.EVFILT_USER, Fflags: unix.NOTE_TRIGGER}}, nil, nil)
 			<-done
 		})
 	}

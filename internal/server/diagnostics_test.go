@@ -57,14 +57,14 @@ func TestDiagnosticsDuringBlockedLoop(t *testing.T) {
 		code := cli.Run(args, cli.Options{Stdout: &out, Stderr: &errout})
 		return out.String(), errout.String(), code
 	}
-	out, errout, code := call("server", "profile", "--cpu", "100ms", "--out", "cpu.pprof")
+	_, errout, code := call("server", "profile", "--cpu", "100ms", "--out", "cpu.pprof")
 	if code != 0 {
 		t.Fatalf("profile: %d %s", code, errout)
 	}
 	if info, err := os.Stat(filepath.Join(s.dir, "cpu.pprof")); err != nil || info.Size() == 0 {
 		t.Fatalf("profile missing: %v", err)
 	}
-	out, errout, code = call("server", "stacks", "--out", "manual.stack")
+	out, errout, code := call("server", "stacks", "--out", "manual.stack")
 	if code != 0 {
 		t.Fatalf("stack: %d %s", code, errout)
 	}

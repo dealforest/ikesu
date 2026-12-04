@@ -324,7 +324,7 @@ func (s *Server) transferHandoff(ctx context.Context, exe string, p api.ServerLi
 	defer func() {
 		if !transferred {
 			_ = cmd.Process.Kill()
-			<-processDone
+			<-processDone //nolint:errcheck // a killed import server exits with an error by design
 		}
 	}()
 	var identity handoffIdentity

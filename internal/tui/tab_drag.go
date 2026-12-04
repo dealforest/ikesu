@@ -37,12 +37,12 @@ func (a *App) tabGestureMouse(ev input.Event) {
 		}
 		if g.moved {
 			if g.target >= 0 {
-				a.exec(model.CmdMoveTab{Workspace: g.ws, Index: g.tab, InsertIndex: g.target})
+				_ = a.exec(model.CmdMoveTab{Workspace: g.ws, Index: g.tab, InsertIndex: g.target})
 			}
 			return
 		}
 		if g.tab < len(a.tabHits) && pointIn(m.X, m.Y, a.tabHits[g.tab]) {
-			a.exec(model.CmdSelectTab{Workspace: g.ws, Tab: g.tab})
+			_ = a.exec(model.CmdSelectTab{Workspace: g.ws, Tab: g.tab})
 		}
 	}
 }

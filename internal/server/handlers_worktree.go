@@ -108,7 +108,7 @@ func (s *Server) wsMove(id string, ref string, index int) api.Response {
 	if index < 0 || index >= len(s.app.State().Workspaces) {
 		return api.Failure(id, api.ErrInvalidRequest, "insert_index is outside the workspace list")
 	}
-	s.app.ExecCmd(model.CmdMoveWorkspace{Index: i, InsertIndex: index})
+	_ = s.app.ExecCmd(model.CmdMoveWorkspace{Index: i, InsertIndex: index})
 	return api.Success(id, s.wsListResult())
 }
 

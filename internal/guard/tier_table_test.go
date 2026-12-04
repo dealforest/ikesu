@@ -62,7 +62,6 @@ type tierCase struct {
 func runTierCases(t *testing.T, cases []tierCase) {
 	i, r, marker := tierPane(t, false)
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.line, func(t *testing.T) {
 			t.Parallel()
 			line := strings.NewReplacer("{R}", r, "{M}", marker).Replace(tc.line)

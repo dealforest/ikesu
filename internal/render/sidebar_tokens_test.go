@@ -27,7 +27,7 @@ func TestG2TokenStylesContextAndOccurrence(t *testing.T) {
 	cfg.UI.Sidebar.Agents.Rows = [][]config.SidebarToken{{{Token: "workspace", Fg: &fg, Bold: &on}, {Token: "workspace"}}}
 	out := Compose(Input{State: s, Panes: panes, SidebarConfig: cfg})
 	rows := SidebarRows(s, panes, cfg)
-	_, y, _, _ := SidebarContent(s.SidebarArea())
+	var y int
 	for _, r := range rows {
 		if r.Kind == RowAgent {
 			y = 2

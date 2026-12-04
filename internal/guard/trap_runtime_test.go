@@ -46,6 +46,8 @@ func eachBash(t *testing.T, run func(t *testing.T, shell string)) {
 }
 
 // runGuardEntry runs script as a file, as a -c string, or from standard input.
+//
+//nolint:staticcheck // ST1008: (err, output) order is shared by every caller in this package.
 func runGuardEntry(t *testing.T, root, shell string, env, options []string, mode, script string) (error, string) {
 	t.Helper()
 	if mode == "file" {

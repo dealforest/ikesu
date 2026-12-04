@@ -167,12 +167,8 @@ func (s *Server) loadSession() *session.File {
 func (s *Server) requestRestart() {
 	s.restarting = true
 	s.saveSession()
-	s.app.ExecCmd(model.CmdQuit{})
+	_ = s.app.ExecCmd(model.CmdQuit{})
 }
-
-// notifyRestart tells the attached client the server is restarting so it
-// can reconnect, then drops the connection.
-func (s *Server) notifyRestart() { s.closeClients("restart") }
 
 // spawnSuccessor launches a detached `ikesu server` for this session. It is
 // called only after cleanup released the session lock, so the child

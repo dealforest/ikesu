@@ -98,7 +98,7 @@ func (a *App) openRenamePaneDialog(pid int) {
 			Input: name, InputCursor: len([]rune(name)), InputEdit: true,
 		},
 		run: func(a *App) {
-			a.exec(model.CmdRenamePane{Pane: model.PaneID(pid), Label: name})
+			_ = a.exec(model.CmdRenamePane{Pane: model.PaneID(pid), Label: name})
 		},
 	}
 	a.dirty = true
@@ -136,14 +136,14 @@ func (a *App) agentPane(agent string) {
 			return
 		}
 		a.lastSpawnError = nil
-		a.exec(model.CmdSplitPane{
+		_ = a.exec(model.CmdSplitPane{
 			Workspace: wi, Pane: target, Dir: layout.Vertical,
 			Ratio: 0.5, Focus: true, Cwd: cwd, Env: env, Argv: append([]string{}, argv...), AgentCommand: true,
 		})
 		pid := a.focusedPane()
 		if a.lastSpawnError != nil {
 			err := a.lastSpawnError
-			a.exec(model.CmdClosePane{Pane: pid})
+			_ = a.exec(model.CmdClosePane{Pane: pid})
 			a.worktreeError(err)
 			return
 		}
@@ -362,12 +362,12 @@ func (a *App) activateMenu(i int) {
 		}
 	case menuPane:
 		pid := m.pane
-		a.exec(model.CmdFocusPane{Pane: pid})
+		_ = a.exec(model.CmdFocusPane{Pane: pid})
 		switch m.m.Items[i].Label {
 		case "Split vertical":
-			a.exec(model.CmdSplitFocused{Dir: layout.Vertical})
+			_ = a.exec(model.CmdSplitFocused{Dir: layout.Vertical})
 		case "Split horizontal":
-			a.exec(model.CmdSplitFocused{Dir: layout.Horizontal})
+			_ = a.exec(model.CmdSplitFocused{Dir: layout.Horizontal})
 
 		case "Copy Link":
 			if err := a.writeLinkClipboard(m.link); err != nil {
@@ -384,7 +384,7 @@ func (a *App) activateMenu(i int) {
 		case "Rename pane":
 			a.openRenamePaneDialog(pid)
 		case "Clear pane name":
-			a.exec(model.CmdRenamePane{Pane: model.PaneID(pid)})
+			_ = a.exec(model.CmdRenamePane{Pane: model.PaneID(pid)})
 		case "New Claude Code agent":
 			a.agentPane("claude")
 		case "New Codex agent":
@@ -398,23 +398,23 @@ func (a *App) activateMenu(i int) {
 		case "New qwen agent":
 			a.agentPane("qwen")
 		case "Move to left split":
-			a.exec(model.CmdArrange{Pane: model.PaneID(pid), Op: "move_left"})
+			_ = a.exec(model.CmdArrange{Pane: model.PaneID(pid), Op: "move_left"})
 		case "Move to right split":
-			a.exec(model.CmdArrange{Pane: model.PaneID(pid), Op: "move_right"})
+			_ = a.exec(model.CmdArrange{Pane: model.PaneID(pid), Op: "move_right"})
 		case "Move to upper split":
-			a.exec(model.CmdArrange{Pane: model.PaneID(pid), Op: "move_up"})
+			_ = a.exec(model.CmdArrange{Pane: model.PaneID(pid), Op: "move_up"})
 		case "Move to lower split":
-			a.exec(model.CmdArrange{Pane: model.PaneID(pid), Op: "move_down"})
+			_ = a.exec(model.CmdArrange{Pane: model.PaneID(pid), Op: "move_down"})
 		case "Equalize pane sizes":
-			a.exec(model.CmdArrange{Pane: model.PaneID(pid), Op: "equalize"})
+			_ = a.exec(model.CmdArrange{Pane: model.PaneID(pid), Op: "equalize"})
 		case "Cycle pane layout":
-			a.exec(model.CmdArrange{Pane: model.PaneID(pid), Op: "cycle"})
+			_ = a.exec(model.CmdArrange{Pane: model.PaneID(pid), Op: "cycle"})
 		case "Rotate panes":
-			a.exec(model.CmdArrange{Pane: model.PaneID(pid), Op: "rotate_forward"})
+			_ = a.exec(model.CmdArrange{Pane: model.PaneID(pid), Op: "rotate_forward"})
 		case "Rotate panes reverse":
-			a.exec(model.CmdArrange{Pane: model.PaneID(pid), Op: "rotate_backward"})
+			_ = a.exec(model.CmdArrange{Pane: model.PaneID(pid), Op: "rotate_backward"})
 		case "Zoom", "Unzoom":
-			a.exec(model.CmdZoomPane{Pane: model.PaneID(pid), Mode: "toggle"})
+			_ = a.exec(model.CmdZoomPane{Pane: model.PaneID(pid), Mode: "toggle"})
 		case "Close pane":
 			a.closeFocusedPane()
 		case menuMovePaneToTab:
@@ -471,7 +471,7 @@ func (a *App) activateMenu(i int) {
 				}
 			}
 		case "New Claude Code agent", "New Codex agent", "New agy agent", "New grok agent", "New letta agent", "New qwen agent":
-			a.exec(model.CmdSelectWorkspace{Index: m.ws})
+			_ = a.exec(model.CmdSelectWorkspace{Index: m.ws})
 			agent := "claude"
 			if m.m.Items[i].Label == "New Codex agent" {
 				agent = "codex"
@@ -514,15 +514,15 @@ func (a *App) activateMenu(i int) {
 		case "Move to worktree group":
 			a.groupWorktree(m.ws)
 		case "Collapse", "Expand":
-			a.exec(model.CmdToggleWorktreeGroup{Index: m.ws})
+			_ = a.exec(model.CmdToggleWorktreeGroup{Index: m.ws})
 		}
 	case menuTab:
 		switch m.m.Items[i].Label {
 		case "Rename":
-			a.exec(model.CmdSelectTab{Workspace: m.ws, Tab: m.tab})
+			_ = a.exec(model.CmdSelectTab{Workspace: m.ws, Tab: m.tab})
 			a.openRenameTabDialog(m.ws, m.tab)
 		case "New tab":
-			a.exec(model.CmdNewTab{Workspace: m.ws})
+			_ = a.exec(model.CmdNewTab{Workspace: m.ws})
 		case menuMoveTabLeft, menuMoveTabRight, menuMoveTabToSpace:
 			// Resolve the tab by id: another client may have reordered tabs.
 			wi, ti := a.tabIndexByID(m.tabID)
@@ -533,11 +533,11 @@ func (a *App) activateMenu(i int) {
 			switch m.m.Items[i].Label {
 			case menuMoveTabLeft:
 				if ti > 0 {
-					a.exec(model.CmdMoveTab{Workspace: wi, Index: ti, InsertIndex: ti - 1})
+					_ = a.exec(model.CmdMoveTab{Workspace: wi, Index: ti, InsertIndex: ti - 1})
 				}
 			case menuMoveTabRight:
 				if ti < len(a.st.Workspaces[wi].Tabs)-1 {
-					a.exec(model.CmdMoveTab{Workspace: wi, Index: ti, InsertIndex: ti + 2})
+					_ = a.exec(model.CmdMoveTab{Workspace: wi, Index: ti, InsertIndex: ti + 2})
 				}
 			default:
 				a.openTabSpaceMenu(m.m.X, m.m.Y, wi, ti)

@@ -151,10 +151,10 @@ func TestPairingOperateScreenBeatAndMediaFetch(t *testing.T) {
 	curNow := baseNow
 
 	hub, err := NewMobileHub(HubOptions{
-		ConfigDir:    cfgDir,
-		NoiseKey:     kp,
-		Relay:        relay,
-		Transport:    tr,
+		ConfigDir: cfgDir,
+		NoiseKey:  kp,
+		Relay:     relay,
+		Transport: tr,
 		Now: func() time.Time {
 			nowMu.Lock()
 			defer nowMu.Unlock()

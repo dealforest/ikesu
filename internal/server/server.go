@@ -912,15 +912,6 @@ func (s *Server) detachClient(c *clientConn, reason string) <-chan struct{} {
 	return s.dropConnAsync(c)
 }
 
-// closeClients tells every display client to exit or restart and waits until
-// the message is written. Do not call it on the app loop.
-func (s *Server) closeClients(kind string) {
-	for _, c := range s.displayClients() {
-		_ = c.send(clientMsg{Type: kind})
-		s.dropConn(c)
-	}
-}
-
 // closeClientsAsync is closeClients for the app loop: it queues the message
 // and detaches without waiting. flushClosedClients waits for the writes.
 func (s *Server) closeClientsAsync(kind string) {
@@ -942,8 +933,6 @@ func (s *Server) flushClosedClients() {
 		<-ch
 	}
 }
-
-func (s *Server) notifyExit() { s.closeClients("exit") }
 
 // clientSink is the App's io.Writer: encoded frames go to the attached
 // client as output messages; with no client they are dropped.

@@ -25,21 +25,20 @@ const (
 	// RichUserAgent matches mac-dialog-decisions/rich.mjs.
 	RichUserAgent = "ikesu-mac-dialog (+https://github.com/kazuph/ikesu)"
 
-	RichMaxCards           = 3
-	RichMaxImages          = 4
-	RichImageBytes         = 10 * 1024 * 1024
-	RichPageBytes          = 2 * 1024 * 1024
-	RichMaxRedirects       = 3
-	RichFetchTimeout       = 5 * time.Second
-	RichAttachmentBytes    = 20 * 1024 * 1024
-	RichRetentionDuration  = 7 * 24 * time.Hour
+	RichMaxCards          = 3
+	RichMaxImages         = 4
+	RichImageBytes        = 10 * 1024 * 1024
+	RichPageBytes         = 2 * 1024 * 1024
+	RichMaxRedirects      = 3
+	RichFetchTimeout      = 5 * time.Second
+	RichAttachmentBytes   = 20 * 1024 * 1024
+	RichRetentionDuration = 7 * 24 * time.Hour
 )
 
 var (
 	videoExtRe = regexp.MustCompile(`(?i)\.(mp4|mov|m4v|webm|ogv|ogg)$`)
 	imageExtRe = regexp.MustCompile(`(?i)\.(png|jpe?g|gif|webp)$`)
 	pageExtRe  = regexp.MustCompile(`(?i)\.html?$`)
-	mediaExtRe = regexp.MustCompile(`(?i)\.(png|jpe?g|gif|webp|mp4|mov|m4v|webm|ogv|ogg|html?)$`)
 
 	visibleURLRe   = regexp.MustCompile(`https?://[^\s<>"'` + "`" + `「」『』]+`)
 	backtickSpanRe = regexp.MustCompile("`([^`\n]+)`")

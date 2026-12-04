@@ -20,8 +20,8 @@ func (a *App) legacyRightSidebarClick(m uv.Mouse) {
 	}
 	r := rows[i]
 	if r.Kind == render.RowAgent && (m.Button == uv.MouseLeft || m.Button == uv.MouseRight) {
-		a.exec(model.CmdSelectWorkspace{Index: r.Ws})
-		a.exec(model.CmdFocusPane{Pane: r.Pane})
+		_ = a.exec(model.CmdSelectWorkspace{Index: r.Ws})
+		_ = a.exec(model.CmdFocusPane{Pane: r.Pane})
 		if m.Button == uv.MouseRight {
 			a.openPaneMenu(m.X, m.Y, r.Pane)
 		}

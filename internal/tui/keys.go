@@ -119,7 +119,7 @@ func (a *App) handleKey(k uv.Key, raw []byte) {
 	}
 	if a.st.PopupVisible() && k.Code == uv.KeyEscape && k.Mod == 0 {
 		if p := a.sup.Get(pid); p != nil && !p.OwnsEscape() {
-			a.exec(model.CmdClosePopup{})
+			_ = a.exec(model.CmdClosePopup{})
 			return
 		}
 	}
@@ -190,10 +190,10 @@ func (a *App) prefixKey(k uv.Key) {
 		a.openHelp()
 	case a.splitVKeys[k.Code]:
 		// [keys] split_vertical (default prefix+% and prefix+v).
-		a.exec(model.CmdSplitFocused{Dir: layout.Vertical})
+		_ = a.exec(model.CmdSplitFocused{Dir: layout.Vertical})
 	case a.splitHKeys[k.Code]:
 		// [keys] split_horizontal (default prefix+" and prefix+minus).
-		a.exec(model.CmdSplitFocused{Dir: layout.Horizontal})
+		_ = a.exec(model.CmdSplitFocused{Dir: layout.Horizontal})
 	case code == 'g':
 		a.openNavigator()
 	case code == 'r':
@@ -213,21 +213,21 @@ func (a *App) prefixKey(k uv.Key) {
 	case code == 'G':
 		a.newWorktreeDialog(s.Active)
 	case code == 'z':
-		a.exec(model.CmdZoomPane{Pane: a.focusedPane(), Mode: "toggle"})
+		_ = a.exec(model.CmdZoomPane{Pane: a.focusedPane(), Mode: "toggle"})
 	case code == 'x':
 		a.closeFocusedPane()
 	case k.Code == 'h' || k.Code == uv.KeyLeft:
-		a.exec(model.CmdFocusDir{Dir: layout.NavLeft})
+		_ = a.exec(model.CmdFocusDir{Dir: layout.NavLeft})
 	case k.Code == 'j' || k.Code == uv.KeyDown:
-		a.exec(model.CmdFocusDir{Dir: layout.NavDown})
+		_ = a.exec(model.CmdFocusDir{Dir: layout.NavDown})
 	case k.Code == 'k' || k.Code == uv.KeyUp:
-		a.exec(model.CmdFocusDir{Dir: layout.NavUp})
+		_ = a.exec(model.CmdFocusDir{Dir: layout.NavUp})
 	case k.Code == 'l' || k.Code == uv.KeyRight:
-		a.exec(model.CmdFocusDir{Dir: layout.NavRight})
+		_ = a.exec(model.CmdFocusDir{Dir: layout.NavRight})
 	case k.Code == uv.KeyTab && k.Mod.Contains(uv.ModShift):
-		a.exec(model.CmdCyclePane{Next: false})
+		_ = a.exec(model.CmdCyclePane{Next: false})
 	case k.Code == uv.KeyTab:
-		a.exec(model.CmdCyclePane{Next: true})
+		_ = a.exec(model.CmdCyclePane{Next: true})
 	case k.Code == 'N' || (k.Code == 'n' && k.Mod.Contains(uv.ModShift)):
 		a.newWorkspace()
 	case k.Code == 'D' || (k.Code == 'd' && k.Mod.Contains(uv.ModShift)):
@@ -240,7 +240,7 @@ func (a *App) prefixKey(k uv.Key) {
 		if ws := s.ActiveWorkspace(); ws != nil {
 			index := int(k.Code - '1')
 			if index < len(ws.Tabs) {
-				a.exec(model.CmdSelectTab{Workspace: s.Active, Tab: index})
+				_ = a.exec(model.CmdSelectTab{Workspace: s.Active, Tab: index})
 			}
 		}
 	case k.Code == 'b':
@@ -251,7 +251,7 @@ func (a *App) prefixKey(k uv.Key) {
 			}
 			a.dirty = true
 		} else {
-			a.exec(model.CmdToggleSidebar{})
+			_ = a.exec(model.CmdToggleSidebar{})
 		}
 	case code == 'c':
 		a.newTabNameDialog()
@@ -273,7 +273,7 @@ func (a *App) cycleTab(dir int) {
 		a.tabSelectionSeq++
 		return
 	}
-	a.exec(model.CmdSelectTab{
+	_ = a.exec(model.CmdSelectTab{
 		Workspace: a.st.Active,
 		Tab:       (ws.ActiveTab + dir + len(ws.Tabs)) % len(ws.Tabs),
 	})
@@ -293,7 +293,7 @@ func (a *App) selectWorkspace(i int) {
 		return
 	}
 	i = ((i % n) + n) % n
-	a.exec(model.CmdSelectWorkspace{Index: i})
+	_ = a.exec(model.CmdSelectWorkspace{Index: i})
 }
 
 // newWorkspace creates a workspace in the focused pane's cwd, inserted right
@@ -311,14 +311,14 @@ func (a *App) newWorkspaceInSection(section model.Section) {
 		}
 	}
 	cwd = a.newPaneCwd(cwd)
-	a.exec(model.CmdNewWorkspace{Cwd: cwd, Name: filepath.Base(cwd), Section: section, InsertAfterActive: true})
+	_ = a.exec(model.CmdNewWorkspace{Cwd: cwd, Name: filepath.Base(cwd), Section: section, InsertAfterActive: true})
 }
 
 // closeFocusedPane replaces the final workspace's shell, or confirms closing
 // another workspace when its final pane is selected.
 func (a *App) closeFocusedPane() {
 	if a.st.OverlayVisible() {
-		a.exec(model.CmdCloseOverlay{})
+		_ = a.exec(model.CmdCloseOverlay{})
 		return
 	}
 	ws := a.st.ActiveWorkspace()
@@ -337,7 +337,7 @@ func (a *App) closeFocusedPane() {
 		}
 		return
 	}
-	a.exec(model.CmdClosePane{Pane: tab.Layout.Focused()})
+	_ = a.exec(model.CmdClosePane{Pane: tab.Layout.Focused()})
 }
 
 func (a *App) replaceLastWorkspace() {
@@ -348,7 +348,7 @@ func (a *App) replaceLastWorkspace() {
 		a.execWithoutClosedRecord(model.CmdCloseWorkspace{Index: a.st.Active})
 		return
 	}
-	a.exec(model.CmdCloseWorkspace{Index: old})
+	_ = a.exec(model.CmdCloseWorkspace{Index: old})
 }
 
 // --- dialogs ---
@@ -359,7 +359,7 @@ func (a *App) openQuitDialog() {
 	a.dialog = &uiDialog{
 		d: render.Dialog{Title: "Stop server?", Detail: "Stops the ikesu server and all running panes.", Confirm: "stop", Cancel: "cancel", Width: 76, CenterTerminal: a.serverUI},
 		run: func(a *App) {
-			a.exec(model.CmdQuit{})
+			_ = a.exec(model.CmdQuit{})
 		},
 		cancel: func(a *App) {
 			a.workspaceNavigate = true
@@ -374,7 +374,7 @@ func (a *App) openCloseWorkspaceDialog(idx int) {
 		return
 	}
 	if a.sidebarConfig.UI.ConfirmClose != nil && !*a.sidebarConfig.UI.ConfirmClose {
-		a.exec(model.CmdCloseWorkspace{Index: idx})
+		_ = a.exec(model.CmdCloseWorkspace{Index: idx})
 		return
 	}
 	ws := a.st.Workspaces[idx]
@@ -419,7 +419,7 @@ func (a *App) openCloseWorkspaceDialog(idx int) {
 			for i := len(a.st.Workspaces) - 1; i >= 0; i-- {
 				for _, id := range targets {
 					if a.st.Workspaces[i].ID == id {
-						a.exec(model.CmdCloseWorkspace{Index: i})
+						_ = a.exec(model.CmdCloseWorkspace{Index: i})
 						break
 					}
 				}
@@ -532,7 +532,7 @@ func (a *App) openRenameTabDialog(ws, ti int) {
 		},
 		run: func(a *App) {
 			if name != "" && name != w.Tabs[ti].Name && !(w.Tabs[ti].Name == "" && name == defaultName) {
-				a.exec(model.CmdRenameTab{Workspace: ws, Tab: ti, Label: name})
+				_ = a.exec(model.CmdRenameTab{Workspace: ws, Tab: ti, Label: name})
 			}
 		},
 	}

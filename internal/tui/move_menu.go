@@ -73,7 +73,7 @@ func (a *App) openTabSpaceMenu(x, y, wi, ti int) {
 				a.ShowToast("tab move failed", "the tab or space no longer exists", "error", a.focusedPane())
 				return
 			}
-			a.exec(model.CmdMoveTabToWorkspace{Workspace: sw, Index: st, Dest: dw, Focus: true})
+			_ = a.exec(model.CmdMoveTabToWorkspace{Workspace: sw, Index: st, Dest: dw, Focus: true})
 		})
 	}
 	if len(labels) == 0 {
@@ -101,7 +101,7 @@ func (a *App) openPaneTabMenu(x, y, pid, wsID int) {
 				return
 			}
 			out := &model.PaneMoveOutcome{}
-			a.exec(model.CmdMovePane{Pane: model.PaneID(pid), Dest: d, Focus: true, Out: out})
+			_ = a.exec(model.CmdMovePane{Pane: model.PaneID(pid), Dest: d, Focus: true, Out: out})
 			if !out.Changed {
 				reason := out.Reason
 				if reason == "zoomed_tab" {

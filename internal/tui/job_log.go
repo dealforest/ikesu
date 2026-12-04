@@ -26,7 +26,7 @@ func (a *App) openJobLog(index int) {
 		return
 	}
 	if a.st.Active != wi || a.focusedPane() != caller {
-		a.exec(model.CmdFocusPane{Pane: caller})
+		_ = a.exec(model.CmdFocusPane{Pane: caller})
 		return
 	}
 	w := a.st.ActiveWorkspace()
@@ -36,12 +36,12 @@ func (a *App) openJobLog(index int) {
 	// The observed viewer echoes ordinary keys, follows output, and exits on Ctrl-C.
 	size := api.PopupSize{Percent: popupDefaultPercent}
 	a.lastSpawnError = nil
-	a.exec(model.CmdOpenPopup{WorkspaceID: w.ID, Cwd: j.Cwd,
+	_ = a.exec(model.CmdOpenPopup{WorkspaceID: w.ID, Cwd: j.Cwd,
 		Argv:  []string{"/usr/bin/tail", "-n", "+1", "-f", j.LogPath},
 		Width: size, Height: size, Title: "job log: " + j.Label})
 	if a.lastSpawnError != nil {
 		err := a.lastSpawnError
-		a.exec(model.CmdClosePopup{})
+		_ = a.exec(model.CmdClosePopup{})
 		a.ShowToast("job log unavailable", err.Error(), "error", -1)
 	}
 }

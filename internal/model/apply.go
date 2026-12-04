@@ -229,7 +229,7 @@ func (s *AppState) Apply(cmd Command) (effects []Effect) {
 		s.Cols, s.Rows = c.Cols, c.Rows
 		return []Effect{EffSyncLayout{}}
 	case CmdInput:
-		return []Effect{EffInput{Pane: c.Pane, Bytes: c.Bytes}}
+		return []Effect{EffInput(c)}
 	case CmdPaneExited:
 		return s.closePane(c.Pane)
 	case CmdSplitImplicit:

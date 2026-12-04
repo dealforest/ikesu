@@ -44,7 +44,7 @@ func (s *Server) wsCreate(id string, p api.WorkspaceCreateParams) api.Response {
 	idx := len(st.Workspaces) - 1
 	ws := st.Workspaces[idx]
 	if p.Label != nil && *p.Label != "" {
-		s.app.ExecCmd(model.CmdRenameWorkspace{Index: idx, Name: *p.Label})
+		_ = s.app.ExecCmd(model.CmdRenameWorkspace{Index: idx, Name: *p.Label})
 	}
 	root := ws.Tabs[0].Layout.Focused()
 	info, _ := s.paneInfo(root)
@@ -70,7 +70,7 @@ func (s *Server) wsFocus(id, ref string) api.Response {
 	if i < 0 {
 		return s.wsNotFound(id, ref)
 	}
-	s.app.ExecCmd(model.CmdSelectWorkspace{Index: i})
+	_ = s.app.ExecCmd(model.CmdSelectWorkspace{Index: i})
 	return api.Success(id, api.WorkspaceInfoResult{Type: "workspace_info", Workspace: s.wsInfo(i)})
 }
 
@@ -79,7 +79,7 @@ func (s *Server) wsRename(id string, p api.WorkspaceRenameParams) api.Response {
 	if i < 0 {
 		return s.wsNotFound(id, p.WorkspaceID)
 	}
-	s.app.ExecCmd(model.CmdRenameWorkspace{Index: i, Name: p.Label})
+	_ = s.app.ExecCmd(model.CmdRenameWorkspace{Index: i, Name: p.Label})
 	return api.Success(id, api.WorkspaceInfoResult{Type: "workspace_info", Workspace: s.wsInfo(i)})
 }
 

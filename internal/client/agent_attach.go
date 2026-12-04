@@ -68,12 +68,12 @@ func AttachAgent(socket, target string, takeover bool, in, out *os.File) (int, e
 	if err != nil {
 		return 1, err
 	}
-	defer term.Restore(int(in.Fd()), old)
+	defer func() { _ = term.Restore(int(in.Fd()), old) }()
 	_, err = out.WriteString(tui.EnterSeq + "\x1b[?1000h\x1b[?1006h\x1b[?2004h")
 	if err != nil {
 		return 1, err
 	}
-	defer out.WriteString("\x1b[?2004l" + tui.MouseOffSeq + tui.LeaveSeq)
+	defer func() { _, _ = out.WriteString("\x1b[?2004l" + tui.MouseOffSeq + tui.LeaveSeq) }()
 	var detached atomic.Bool
 	stop := make(chan struct{})
 	finished := make(chan struct{})

@@ -39,9 +39,8 @@ func WatchStream(ctx context.Context, ikesuBin string, logFn func(string), onEve
 		if ctx.Err() != nil {
 			return
 		}
-		if err != nil {
-			logFn(fmt.Sprintf("decision watch が切れました: %v", err))
-		}
+		// watchOnce only returns after the watch process ended.
+		logFn(fmt.Sprintf("decision watch が切れました: %v", err))
 		logFn("decision watch を再接続します")
 		select {
 		case <-ctx.Done():

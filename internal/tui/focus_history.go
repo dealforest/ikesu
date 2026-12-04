@@ -68,9 +68,9 @@ func (a *App) focusHistoryStep(forward bool) {
 					continue
 				}
 				a.traversingHistory = true
-				a.exec(model.CmdSelectWorkspace{Index: wi})
-				a.exec(model.CmdSelectTab{Workspace: wi, Tab: ti})
-				a.exec(model.CmdFocusPane{Pane: pid})
+				_ = a.exec(model.CmdSelectWorkspace{Index: wi})
+				_ = a.exec(model.CmdSelectTab{Workspace: wi, Tab: ti})
+				_ = a.exec(model.CmdFocusPane{Pane: pid})
 				a.traversingHistory = false
 				a.focusHistoryAt = i
 				return

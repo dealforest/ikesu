@@ -26,10 +26,6 @@ func (e *GitError) Error() string {
 
 func (e *GitError) Unwrap() error { return e.err }
 
-func git(cwd string, args ...string) (string, error) {
-	return gitWithEnv(cwd, nil, args...)
-}
-
 func gitWithEnv(cwd string, environment []string, args ...string) (string, error) {
 	return gitWithEnvContext(context.Background(), cwd, environment, args...)
 }

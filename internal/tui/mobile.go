@@ -63,7 +63,7 @@ func (a *App) mobileMouse(ev input.Event) bool {
 					a.newTabNameDialog()
 				case render.RowMobileTab:
 					a.mobileSwitcher = false
-					a.exec(model.CmdSelectTab{Workspace: a.st.Active, Tab: row.Line})
+					_ = a.exec(model.CmdSelectTab{Workspace: a.st.Active, Tab: row.Line})
 				case render.RowMobileMenuItem:
 					item := a.mainMenuItems()[row.Line]
 					if !item.Separator && !item.Disabled {
@@ -80,7 +80,7 @@ func (a *App) mobileMouse(ev input.Event) bool {
 					if active {
 						a.openWorkspaceMenu(m.X, m.Y, row.Ws)
 					} else {
-						a.exec(model.CmdSelectWorkspace{Index: row.Ws})
+						_ = a.exec(model.CmdSelectWorkspace{Index: row.Ws})
 					}
 				}
 			}

@@ -135,7 +135,6 @@ func TestLineApprovalAsksOncePerLine(t *testing.T) {
 			os.WriteFile(filepath.Join(root, "z.sh"), []byte("aws dynamodb create-table --table-name t\nop=delete-table\naws dynamodb $op --table-name t\n"), 0600)
 		}},
 	} {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			l := newLineSession(t, tc.shim)

@@ -50,7 +50,7 @@ func (a *App) OpenPluginPopup(cwd string, argv []string, env map[string]string, 
 	}
 	if a.lastSpawnError != nil {
 		err := a.lastSpawnError
-		a.exec(model.CmdClosePopup{})
+		_ = a.exec(model.CmdClosePopup{})
 		return "", err
 	}
 	return a.st.Popup.TerminalID, nil
@@ -168,8 +168,8 @@ func (a *App) popupMouse(ev input.Event) bool {
 	if !a.st.PopupVisible() && !a.st.OverlayVisible() {
 		return false
 	}
-	pid := 0
-	rect := layout.Rect{}
+	var pid int
+	var rect layout.Rect
 	if a.st.OverlayVisible() {
 		pid = a.st.Overlay.PaneID
 		rect, _ = a.st.OverlayRect()
@@ -179,7 +179,7 @@ func (a *App) popupMouse(ev input.Event) bool {
 	}
 	m := ev.Mouse
 	if !a.st.OverlayVisible() && ev.Kind == input.KindMouseClick && m.Button == uv.MouseLeft && !pointIn(m.X, m.Y, rect) {
-		a.exec(model.CmdClosePopup{Pane: pid})
+		_ = a.exec(model.CmdClosePopup{Pane: pid})
 		return true
 	}
 	if a.fwd == pid {
