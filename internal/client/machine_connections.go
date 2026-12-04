@@ -603,7 +603,10 @@ func (m *machineClient) writeSelectionCopy(message msg) error {
 		if m.writePasteboard != nil {
 			write = m.writePasteboard
 		}
-		return write(string(text))
+		// Match the tui: an unavailable pasteboard falls back to OSC 52.
+		if write(string(text)) == nil {
+			return nil
+		}
 	}
 	return writeClipboardOSC52(m.out, text)
 }

@@ -37,10 +37,22 @@ func TestMachineSelectionCopyUsesLocalPasteboard(t *testing.T) {
 			if written != text || m.notice != "" {
 				t.Fatalf("pasteboard = %q, notice = %q", written, m.notice)
 			}
+			// An unavailable pasteboard falls back to OSC 52, as in the tui.
+			path := t.TempDir() + "/terminal"
+			out, err := os.Create(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer out.Close()
+			m.out = out
 			m.writePasteboard = func(string) error { return errors.New("pbcopy failed") }
 			m.event(event)
-			if m.notice != "コピーできませんでした: pbcopy failed" {
-				t.Fatalf("notice = %q", m.notice)
+			got, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := "\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte(text)) + "\a"; string(got) != want || m.notice != "" {
+				t.Fatalf("terminal = %q, notice = %q", got, m.notice)
 			}
 		})
 	}
