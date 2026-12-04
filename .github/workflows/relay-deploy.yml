@@ -1,0 +1,80 @@
+name: Deploy ikesu-relay Worker
+
+on:
+  pull_request:
+    paths:
+      - "apps/relay/**"
+      - ".github/workflows/relay-deploy.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "apps/relay/**"
+      - ".github/workflows/relay-deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test ikesu-relay
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/relay
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/relay/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run relay unit tests
+        run: npm test
+
+  deploy:
+    name: Deploy ikesu-relay to Cloudflare Workers
+    needs: test
+    if: >-
+      github.repository == 'kazuph/ikesu' &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+       github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ikesu-relay-deploy
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: apps/relay
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/relay/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Deploy Worker with Wrangler
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets are required."
+            exit 1
+          fi
+          npx wrangler deploy
