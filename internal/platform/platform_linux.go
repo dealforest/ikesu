@@ -8,8 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kazuph/ikesu/internal/childenv"
-
 	"golang.org/x/sys/unix"
 )
 
@@ -166,14 +164,51 @@ func foregroundSudo(pid int) bool {
 	return false
 }
 
+// Linux の /proc が開始時刻に使う時計の刻み（USER_HZ）。カーネルの設定によらず、/proc では 100 に固定されている。
+const procClockTicks = 100
+
+// procStartTime は /proc/<pid>/stat の開始時刻（起動からの刻み）と /proc/stat の btime から、
+// プロセスが始まった時刻を返す。同じプロセスなら何度読んでも同じ値になる（observe_agy は
+// 前後2回の値が同じことで、途中で別のプロセスに入れ替わっていないことを確かめている）。
+// 以前は ps の経過秒を time.Now() から引いていたため、呼ぶたびに値がずれて一致しなかった。
 func procStartTime(pid int) (time.Time, bool) {
-	out, err := childenv.Command("ps", "-o", "etimes=", "-p", strconv.Itoa(pid)).Output()
+	if pid <= 0 {
+		return time.Time{}, false
+	}
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if err != nil {
 		return time.Time{}, false
 	}
-	secs, err := strconv.Atoi(strings.TrimSpace(string(out)))
-	if err != nil {
+	i := strings.LastIndex(string(b), ")")
+	if i < 0 {
 		return time.Time{}, false
 	}
-	return time.Now().Add(-time.Duration(secs) * time.Second), true
+	// ")" の後ろは3番目の項目（state）から始まる。開始時刻は22番目の項目。
+	f := strings.Fields(string(b[i+1:]))
+	if len(f) < 20 {
+		return time.Time{}, false
+	}
+	ticks, err := strconv.ParseInt(f[19], 10, 64)
+	if err != nil || ticks < 0 {
+		return time.Time{}, false
+	}
+	boot, ok := bootTime()
+	if !ok {
+		return time.Time{}, false
+	}
+	return time.Unix(boot, 0).Add(time.Duration(ticks) * time.Second / procClockTicks), true
+}
+
+func bootTime() (int64, bool) {
+	b, err := os.ReadFile("/proc/stat")
+	if err != nil {
+		return 0, false
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if v, ok := strings.CutPrefix(line, "btime "); ok {
+			n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			return n, err == nil && n > 0
+		}
+	}
+	return 0, false
 }

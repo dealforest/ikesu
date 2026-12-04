@@ -61,12 +61,12 @@ export class Room extends DurableObject {
       server.serializeAttachment({ role: 0 });
       // bridge 不在の間に待っていたアプリ（初めての bridge のとき）へ open を出す。
       if (!olds.length) {
-        for (const a of this.ctx.getWebSockets("app")) server.send(this.openFrame(a.deserializeAttachment()).buffer);
+        for (const a of this.liveApps()) server.send(this.openFrame(a.deserializeAttachment()).buffer);
       }
       return new Response(null, { status: 101, webSocket: client });
     }
 
-    if (this.ctx.getWebSockets("app").length >= MAX_APPS) {
+    if (this.liveApps().length >= MAX_APPS) {
       return new Response("too many connections", { status: 429 });
     }
     const id = crypto.getRandomValues(new Uint8Array(16));
@@ -87,6 +87,13 @@ export class Room extends DurableObject {
       await this.scheduleWait();
     }
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  // 枠に数えるアプリ接続。中継がすでに切った接続（dropped）は数えない。
+  // 応答しないスマホの接続は、こちらから close しても相手の返事が来るまで getWebSockets に残る。
+  // それを数えると、切ったはずの接続が枠を埋め続け、つなぎ直しが 429 で断られる。
+  liveApps() {
+    return this.ctx.getWebSockets("app").filter((w) => !w.deserializeAttachment()?.dropped);
   }
 
   openFrame(att) {
@@ -113,7 +120,7 @@ export class Room extends DurableObject {
     if (this.bridge()) return;
     const now = Date.now();
     let next = null;
-    for (const a of this.ctx.getWebSockets("app")) {
+    for (const a of this.liveApps()) {
       const att = a.deserializeAttachment();
       const due = att.at + this.waitMs();
       if (due <= now) this.dropApp(a, 1013, "bridge unavailable", false);

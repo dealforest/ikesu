@@ -181,6 +181,28 @@ describe("断る", () => {
 });
 
 describe("上限と切断", () => {
+  it("中継が切ったアプリは、相手が close に応えなくても枠に数えない", async () => {
+    // 電波の切り替えで応答しなくなったスマホの代わり。accept しない WebSocket は close に応えない。
+    const room = newRoom();
+    const device = rnd(16);
+    const b = await bridgeOf(room);
+    const silent = [];
+    for (let i = 0; i < 4; i++) {
+      const res = await SELF.fetch(`https://relay.test/v1/app/${b64u(room)}/${b64u(device)}`, {
+        headers: { Upgrade: "websocket", Authorization: `IKESU-RELAY ${await tag(enc.encode("app"), room, device)}` },
+      });
+      expect(res.status).toBe(101);
+      silent.push(res.webSocket);
+      const open = await b.next();
+      // bridge が古い接続を閉じる（同じ端末のつなぎ直しで古いものを追い出すときと同じ枠）。
+      b.ws.send(cat([0x03], open.slice(1, 17)));
+    }
+    await new Promise((r) => setTimeout(r, 100));
+    const fresh = await appOf(room, device);
+    expect(fresh.res.status).toBe(101);
+    expect((await b.next())[0]).toBe(0x01);
+  });
+
   it("65,535 バイトは通り、65,536 バイトで切られる", async () => {
     const room = newRoom();
     const b = await bridgeOf(room);

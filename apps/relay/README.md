@@ -19,7 +19,7 @@ bun install
 bun run test
 ```
 
-workerd をローカルで動かして、27 件の試験を流します（`@cloudflare/vitest-plugin`）。
+workerd をローカルで動かして、28 件の試験を流します（`@cloudflare/vitest-plugin`）。
 
 ## ボタンでデプロイ（自分の Cloudflare アカウントへ）
 
@@ -63,3 +63,18 @@ workerd をローカルで動かして、27 件の試験を流します（`@clou
 ## ローカルで動かす
 
 `.dev.vars` に `RELAY_KEY=<base64url の32バイト>` を書いて `npx wrangler dev` を実行します。`.dev.vars` はコミットしません。
+
+## bridge とつないで手元で試す
+
+```sh
+./scripts/relay-e2e.sh
+```
+
+中継を `wrangler dev`（手元の workerd）で立て、Go の bridge（`internal/bridge/android`）を本当につないで、`RelayE2E` の試験を流します。鍵は毎回作り、`.dev.vars` は使いません。Cloudflare のアカウントもネットも要りません。確かめること:
+
+- アプリとしてつなぐと、Noise の握手が済んで `notice` が届く。
+- 一覧に無い端末は 403 で断られる。
+- 同じ端末が、古い接続を閉じないまま（close に応えないまま）8回つなぎ直しても 429 にならない。
+- bridge の ping に中継が pong で応える。
+
+`KEEP=1 ./scripts/relay-e2e.sh` で試験の後も中継を残し、URL と鍵を表示します。
