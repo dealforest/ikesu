@@ -193,6 +193,7 @@ final class KeyPanel: NSPanel {
   override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { true }
   override func sendEvent(_ event: NSEvent) {
+    if event.type == .leftMouseDown { (delegate as? DialogController)?.noteVideo(at: event.locationInWindow) }
     if event.type == .leftMouseDown,
       NSWorkspace.shared.frontmostApplication?.processIdentifier
         != ProcessInfo.processInfo.processIdentifier
@@ -364,6 +365,8 @@ final class DialogController: NSObject, NSWindowDelegate {
   var players: [AVPlayer] = []
   var webVideos: [WKWebView] = []
   var videoDocuments: [URL] = []
+  var videoViews: [NSView] = []
+  weak var lastVideo: NSView?
   var richWarningShown = false
   let imageWork = OperationQueue()
   var answerPending = false
@@ -467,6 +470,13 @@ final class DialogController: NSObject, NSWindowDelegate {
     if cmd, let ch = event.charactersIgnoringModifiers, let n = Int(ch), n >= 1, n <= cards.count {
       cardClicked(cards[n - 1]); return nil
     }
+    // Space plays or pauses the video, unless it belongs to what has the
+    // keyboard: text being typed, or a focused button.
+    if event.keyCode == 49, event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+      !videoViews.isEmpty, !spaceBelongsToFocus() {
+      if !event.isARepeat { toggleVideo() }
+      return nil
+    }
     // The dialog has no menu bar, and ⌘V / ⌘C / ⌘X / ⌘A / ⌘Z reach a text
     // field only through the Edit menu's key equivalents. Send the same
     // standard edit actions to the focused field directly.
@@ -474,6 +484,32 @@ final class DialogController: NSObject, NSWindowDelegate {
       if NSApp.sendAction(action, to: panel.firstResponder, from: panel) { return nil }
     }
     return event
+  }
+
+  func spaceBelongsToFocus() -> Bool {
+    guard let focus = panel.firstResponder as? NSView else { return false }
+    // AVKit's own controls take the keyboard after a click on them.
+    if videoViews.contains(where: { focus.isDescendant(of: $0) }) { return false }
+    if let text = focus as? NSTextView { return text.isEditable }
+    return focus is NSControl
+  }
+
+  // The video last clicked or toggled; the first one until then.
+  func noteVideo(at point: NSPoint) {
+    if let video = videoViews.first(where: { $0.convert($0.bounds, to: nil).contains(point) }) { lastVideo = video }
+  }
+
+  func toggleVideo() {
+    guard let video = lastVideo ?? videoViews.first else { return }
+    lastVideo = video
+    if let player = (video as? AVPlayerView)?.player {
+      if player.timeControlStatus == .paused {
+        if let item = player.currentItem, item.duration.isNumeric, item.currentTime() >= item.duration { player.seek(to: .zero) }
+        player.play()
+      } else { player.pause() }
+    } else if let web = video as? WKWebView {
+      web.evaluateJavaScript("(function(){var v=document.querySelector('video');if(!v)return;if(v.paused){if(v.ended)v.currentTime=0;v.play()}else{v.pause()}})()", completionHandler: nil)
+    }
   }
 
   func editAction(_ event: NSEvent) -> Selector? {
@@ -1273,7 +1309,9 @@ extension DialogController {
       let url = URL(fileURLWithPath: path)
       let video: NSView
       if ["webm", "ogv", "ogg"].contains(url.pathExtension.lowercased()) {
-        let web = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        let configuration = WKWebViewConfiguration()
+        configuration.mediaTypesRequiringUserActionForPlayback = []  // Space starts it from outside the page
+        let web = WKWebView(frame: .zero, configuration: configuration)
         let document = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".player.html")
         let html = webVideoDocument(url)
         do {
@@ -1291,6 +1329,7 @@ extension DialogController {
         players.append(player); video = native
       }
       video.translatesAutoresizingMaskIntoConstraints = false
+      videoViews.append(video)
       group.addArrangedSubview(video)
       NSLayoutConstraint.activate([video.widthAnchor.constraint(equalTo: group.widthAnchor), video.heightAnchor.constraint(equalTo: video.widthAnchor, multiplier: 9.0 / 16.0)])
     }
