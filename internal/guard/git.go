@@ -16,6 +16,43 @@ import (
 var probeTimeout = 10 * time.Second
 var ghProbeTimeout = 15 * time.Second
 
+var trustedStandardBinDirs = []string{
+	"/opt/homebrew/bin",
+	"/usr/local/bin",
+	"/home/linuxbrew/.linuxbrew/bin",
+}
+
+// trustedProbePath appends standard package-manager bin directories (e.g. Homebrew)
+// when probePath comes from a real system/GUI PATH containing /usr/bin (such as
+// macOS launchd's minimal /usr/bin:/bin:/usr/sbin:/sbin inherited by Ikesu.app).
+// Isolated test paths that omit /usr/bin are returned unchanged, and caller-supplied
+// command-line PATH values are never consulted.
+func trustedProbePath(p string) string {
+	if p == "" {
+		return ""
+	}
+	parts := filepath.SplitList(p)
+	seen := make(map[string]bool, len(parts))
+	hasSystemBin := false
+	for _, dir := range parts {
+		clean := filepath.Clean(dir)
+		seen[clean] = true
+		if clean == "/usr/bin" {
+			hasSystemBin = true
+		}
+	}
+	if !hasSystemBin {
+		return p
+	}
+	for _, dir := range trustedStandardBinDirs {
+		if !seen[dir] {
+			parts = append(parts, dir)
+			seen[dir] = true
+		}
+	}
+	return strings.Join(parts, string(os.PathListSeparator))
+}
+
 func probe(i Input, cmd string, a ...string) string {
 	if i.probePrivate {
 		return ""
@@ -31,12 +68,13 @@ func probe(i Input, cmd string, a ...string) string {
 	m := i.Env
 	if i.probePath != "" {
 		// 判定に使う gh・git は、ペインを開いたときの PATH から探す。行の中の PATH= や export で
-		// 偽の gh・git に差し替えさせない。
+		// 偽の gh・git に差し替えさせない。GUI 起動で /opt/homebrew/bin が落ちている場合は
+		// 固定の標準パッケージマネージャ配下だけ末尾に補う。
 		m = map[string]string{}
 		for k, v := range i.Env {
 			m[k] = v
 		}
-		m["PATH"] = i.probePath
+		m["PATH"] = trustedProbePath(i.probePath)
 	}
 	env := environment(m)
 	p, e := Resolve(cmd, env)
@@ -304,7 +342,7 @@ func ghFound(i Input) bool {
 		m[k] = v
 	}
 	if i.probePath != "" {
-		m["PATH"] = i.probePath
+		m["PATH"] = trustedProbePath(i.probePath)
 	}
 	_, e := Resolve("gh", environment(m))
 	return e == nil
