@@ -146,7 +146,7 @@ func gitPush(i Input) Verdict {
 		return result("block", "git-push-force", "git push --force 系は禁止です。履歴を書き換えず通常の push を使ってください。")
 	}
 	branch := probe(i, "git", "symbolic-ref", "--quiet", "--short", "HEAD")
-	destMain := mainBranch(branch)
+	destMain := false
 	var positional []string
 	repoOption := ""
 	all := false
@@ -222,6 +222,10 @@ func gitPush(i Input) Verdict {
 	refspecs := []string{}
 	if len(positional) > 1 {
 		refspecs = positional[1:]
+	}
+	if len(refspecs) == 0 {
+		// refspec を省略した push（git push / git push origin）は現在ブランチへの push とみなす。
+		destMain = mainBranch(branch)
 	}
 	for _, v := range refspecs {
 		if strings.HasPrefix(v, "+") {
