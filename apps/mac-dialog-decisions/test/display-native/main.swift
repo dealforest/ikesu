@@ -134,6 +134,14 @@ for ext in ["mp4", "mov", "m4v", "webm"] {
   while Date()<end {if (try await evaluate("document.querySelector('video').currentTime") as? Double ?? 0)>0 {advanced=true;break};await drain()}
   precondition(advanced,"WebM must play after explicit play")
   _=try await evaluate("document.querySelector('video').pause(); document.querySelector('video').paused")
+  // The Space toggle reaches the WebKit player from outside the page.
+  controller.toggleVideo()
+  var toggled=false
+  while Date()<end {if (try await evaluate("document.querySelector('video').paused") as? Bool)==false {toggled=true;break};await drain()}
+  precondition(toggled,"Space toggle must start WebM")
+  controller.toggleVideo()
+  while Date()<end {if (try await evaluate("document.querySelector('video').paused") as? Bool)==true {toggled=false;break};await drain()}
+  precondition(!toggled,"Space toggle must pause WebM")
  } else {
   let player=controller.players.first!
   precondition(!player.isMuted && player.rate==0)
