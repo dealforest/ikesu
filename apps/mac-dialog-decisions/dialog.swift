@@ -118,6 +118,11 @@ enum Look {
   static let accent = NSColor.controlAccentColor
 }
 
+// WebM/OGG play in WebKit. Sound is on; nothing plays until asked.
+func webVideoDocument(_ url: URL) -> String {
+  "<html><head><meta name=\"viewport\" content=\"width=device-width\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; media-src file:;\"></head><body style=\"margin:0;background:black\"><video controls playsinline preload=\"metadata\" style=\"width:100%;height:100%\" src=\"" + url.absoluteString + "\"></video></body></html>"
+}
+
 // Match the guard's field-boundary formatting when comparing the original
 // request with its display copy; keep whitespace inside each field intact.
 func comparableApprovalDetail(_ text: String) -> String {
@@ -1270,7 +1275,7 @@ extension DialogController {
       if ["webm", "ogv", "ogg"].contains(url.pathExtension.lowercased()) {
         let web = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
         let document = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".player.html")
-        let html = "<html><head><meta name=\"viewport\" content=\"width=device-width\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; media-src file:;\"></head><body style=\"margin:0;background:black\"><video controls muted playsinline preload=\"metadata\" style=\"width:100%;height:100%\" src=\"" + url.absoluteString + "\"></video></body></html>"
+        let html = webVideoDocument(url)
         do {
           try html.write(to: document, atomically: true, encoding: .utf8)
           try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: document.path)
@@ -1280,7 +1285,7 @@ extension DialogController {
         video = web
       } else {
         let player = AVPlayer(url: url)
-        player.isMuted = true
+        player.isMuted = false
         let native = AVPlayerView()
         native.player = player; native.controlsStyle = .inline
         players.append(player); video = native
