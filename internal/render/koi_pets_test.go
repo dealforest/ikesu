@@ -98,15 +98,15 @@ func TestCodexPetsDiscoveryCyclingAndSpriteDecode(t *testing.T) {
 	if got := NextKoiTheme(KoiThemeCat, dir); got != KoiThemeVehicles {
 		t.Fatalf("cat -> %q, want vehicles", got)
 	}
-	if got := NextKoiTheme(KoiThemeVehicles, dir); got != "codex:mini-bot" {
-		t.Fatalf("vehicles -> %q, want codex:mini-bot", got)
+	if got := NextKoiTheme(KoiThemeVehicles, dir); got != KoiThemePets {
+		t.Fatalf("vehicles -> %q, want pets", got)
 	}
-	if got := NextKoiTheme("codex:mini-bot", dir); got != KoiThemeKoi {
-		t.Fatalf("codex:mini-bot -> %q, want koi", got)
+	if got := NextKoiTheme(KoiThemePets, dir); got != KoiThemeKoi {
+		t.Fatalf("pets -> %q, want koi", got)
 	}
 
-	right := SidebarPetSprite("codex:mini-bot", 0, 0, 2, 48, 16, dir)
-	left := SidebarPetSprite("codex:mini-bot", 0, 1, 2, 48, 16, dir)
+	right := SidebarPetSprite(KoiThemePets, 0, 0, 2, 48, 16, dir)
+	left := SidebarPetSprite(KoiThemePets, 1, 1, 2, 48, 16, dir)
 	if countOpaquePixels(right) == 0 || countOpaquePixels(left) == 0 {
 		t.Fatalf("expected non-empty codex pet frames, got right=%d left=%d", countOpaquePixels(right), countOpaquePixels(left))
 	}

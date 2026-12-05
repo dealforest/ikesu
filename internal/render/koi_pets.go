@@ -20,6 +20,7 @@ const (
 	KoiThemeKoi      = "koi"
 	KoiThemeCat      = "cat"
 	KoiThemeVehicles = "vehicles"
+	KoiThemePets     = "pets"
 	KoiThemeCodexPfx = "codex:"
 )
 
@@ -47,6 +48,8 @@ func NormalizeKoiTheme(raw string) string {
 		return KoiThemeCat
 	case KoiThemeVehicles, "car", "cars", "emergency":
 		return KoiThemeVehicles
+	case KoiThemePets, "pet", "codex":
+		return KoiThemePets
 	}
 	if strings.HasPrefix(t, KoiThemeCodexPfx) {
 		id := strings.TrimSpace(strings.TrimPrefix(t, KoiThemeCodexPfx))
@@ -117,17 +120,18 @@ func DiscoverCodexPets(petsDir string) []CodexPetInfo {
 	return pets
 }
 
-// AvailableKoiThemes returns built-in themes plus any Codex pets found in petsDir.
+// AvailableKoiThemes returns built-in themes plus a unified "pets" theme when
+// at least one Codex pet exists in petsDir.
 func AvailableKoiThemes(petsDir string) []KoiThemeOption {
 	opts := []KoiThemeOption{
 		{ID: KoiThemeKoi, Label: "koi"},
 		{ID: KoiThemeCat, Label: "cat"},
 		{ID: KoiThemeVehicles, Label: "vehicles"},
 	}
-	for _, pet := range DiscoverCodexPets(petsDir) {
+	if len(DiscoverCodexPets(petsDir)) > 0 {
 		opts = append(opts, KoiThemeOption{
-			ID:    KoiThemeCodexPfx + pet.ID,
-			Label: "pet:" + pet.DisplayName,
+			ID:    KoiThemePets,
+			Label: "pets",
 		})
 	}
 	return opts
@@ -193,6 +197,18 @@ func SidebarPetSprite(theme string, variety, direction, wag, w, h int, petsDir s
 		return CatSprite(variety, facingLeft, wag, w, h)
 	case t == KoiThemeVehicles:
 		return VehicleSprite(variety, facingLeft, wag, w, h)
+	case t == KoiThemePets:
+		pets := DiscoverCodexPets(petsDir)
+		if len(pets) > 0 {
+			idx := variety % len(pets)
+			if idx < 0 {
+				idx += len(pets)
+			}
+			if img := CodexPetSprite(pets[idx].ID, facingLeft, wag, w, h, petsDir); img != nil {
+				return img
+			}
+		}
+		return KoiSideSprite(variety, facingLeft, wag, w, h)
 	case strings.HasPrefix(t, KoiThemeCodexPfx):
 		petID := strings.TrimPrefix(t, KoiThemeCodexPfx)
 		if img := CodexPetSprite(petID, facingLeft, wag, w, h, petsDir); img != nil {
