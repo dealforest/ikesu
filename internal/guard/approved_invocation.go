@@ -106,7 +106,7 @@ func lineClaimHash(i Input) (string, bool) {
 	}
 	var script *executableIdentity
 	if has([]string{"sh", "bash", "zsh", "dash", "ksh"}, filepath.Base(i.Command)) {
-		if path, isFile, _ := shellFileArgument(i.Args); isFile {
+		if path, isFile, _, _ := shellFileArgument(i.Args); isFile {
 			if !filepath.IsAbs(path) {
 				path = filepath.Join(i.Cwd, path)
 			}

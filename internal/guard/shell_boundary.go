@@ -381,8 +381,12 @@ func commandScript(i Input, redirs []*syntax.Redirect, commands *[]Input) error 
 		if i.OpaquePrefix {
 			return fmt.Errorf("既存のClaude実行prefixが読み込むプログラムには承認が必要です")
 		}
-		path, isFile, optionsOnly := shellFileArgument(i.Args)
+		path, isFile, optionsOnly, noexec := shellFileArgument(i.Args)
 		if isFile {
+			if noexec {
+				// -n / -o noexec は構文検査のみでスクリプト内のコマンドを実行しない。
+				return nil
+			}
 			if i.scriptScanner == nil {
 				i.scriptScanner = &scriptScanner{config: Config{}}
 			}

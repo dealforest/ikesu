@@ -95,22 +95,31 @@ func scriptError(e error) scriptResult {
 }
 
 // Read options only before the program operand. The remainder belongs to it.
-func shellFileArgument(args []string) (string, bool, bool) {
+// noexec is true only when -n or -o noexec is present before the operand (and
+// +n / +o noexec are rejected so noexec cannot be turned back off).
+func shellFileArgument(args []string) (path string, isFile bool, optionsOnly bool, noexec bool) {
 	for n := 0; n < len(args); n++ {
 		a := args[n]
 		if a == "--" {
 			if n+1 < len(args) {
-				return args[n+1], true, false
+				return args[n+1], true, false, noexec
 			}
-			return "", false, true
+			return "", false, true, noexec
 		}
 		if a == "-" {
-			return "", false, false
+			return "", false, false, false
 		}
 		if a == "-o" || a == "+o" {
 			n++
-			if n >= len(args) || !has([]string{"pipefail", "errexit", "nounset", "xtrace"}, args[n]) {
-				return "", false, false
+			if n >= len(args) {
+				return "", false, false, false
+			}
+			if a == "-o" && args[n] == "noexec" {
+				noexec = true
+				continue
+			}
+			if !has([]string{"pipefail", "errexit", "nounset", "xtrace"}, args[n]) {
+				return "", false, false, false
 			}
 			continue
 		}
@@ -119,18 +128,21 @@ func shellFileArgument(args []string) (string, bool, bool) {
 		}
 		if strings.HasPrefix(a, "-") || strings.HasPrefix(a, "+") {
 			if !strings.HasPrefix(a, "-") || len(a) == 1 {
-				return "", false, false
+				return "", false, false, false
 			}
 			for _, c := range a[1:] {
-				if !strings.ContainsRune("euxv", c) {
-					return "", false, false
+				if !strings.ContainsRune("euxvn", c) {
+					return "", false, false, false
+				}
+				if c == 'n' {
+					noexec = true
 				}
 			}
 			continue
 		}
-		return a, true, false
+		return a, true, false, noexec
 	}
-	return "", false, true
+	return "", false, true, noexec
 }
 
 func (s *scriptScanner) file(i Input, name string) scriptResult {
@@ -452,14 +464,14 @@ func shellRuntimeArguments(args []string) bool {
 			continue
 		}
 		for _, flag := range a[1:] {
-			if !strings.ContainsRune("euxvc", flag) {
+			if !strings.ContainsRune("euxvnc", flag) {
 				return false
 			}
 		}
-		_, _, prefixOK := shellFileArgument(args[:n])
+		_, _, prefixOK, _ := shellFileArgument(args[:n])
 		return prefixOK && n+1 < len(args)
 	}
-	_, file, optionsOnly := shellFileArgument(args)
+	_, file, optionsOnly, _ := shellFileArgument(args)
 	return file || optionsOnly
 }
 
