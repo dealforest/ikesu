@@ -152,7 +152,7 @@ func isPageSource(_ source: String) -> Bool {
 enum PageLook {
   static let layout: CGFloat = 1280
   static let floor: CGFloat = 240
-  static let button: CGFloat = 34    // the "open in browser" row under the page
+  static let button: CGFloat = 96    // under the page: "open in browser" and what was chosen (about four lines)
 }
 
 func pageZoom(width: CGFloat) -> CGFloat { min(1, max(0.4, width / PageLook.layout)) }
@@ -160,6 +160,80 @@ func pageZoom(width: CGFloat) -> CGFloat { min(1, max(0.4, width / PageLook.layo
 func pageHeight(width: CGFloat, regionHeight: CGFloat) -> CGFloat {
   max(PageLook.floor, min((width * 3 / 4).rounded(.down), regionHeight - VideoLook.caption - PageLook.button))
 }
+
+// Runs in a page shown in the panel and reports what the reader chose there:
+// checked boxes and radios, changed selects and fields, pressed toggles,
+// elements marked data-ikesu-selected, and the selected text. A page can say
+// it in its own words with ikesuDecision.set("…") (a string or a list);
+// ikesuDecision.clear() goes back to reading the page.
+let pageSelectionScript = #"""
+(function(){
+  if(window.ikesuDecision) return;
+  var manual=null, touched=[], timer=null, last=null;
+  function clean(t,n){return String(t==null?'':t).replace(/\s+/g,' ').trim().slice(0,n||200);}
+  function name(el){
+    var t=el.getAttribute('data-ikesu-label')||'';
+    if(!t&&el.labels&&el.labels.length){
+      // The label's own words, without the field's options or value inside it.
+      var copy=el.labels[0].cloneNode(true);
+      copy.querySelectorAll('select,textarea,input,button').forEach(function(n){n.remove();});
+      t=copy.textContent;
+    }
+    if(!t) t=el.getAttribute('aria-label')||el.getAttribute('title')||'';
+    return clean(t);
+  }
+  function group(el){
+    var set=el.closest&&el.closest('fieldset,[data-ikesu-group]');
+    if(!set) return '';
+    var t=set.getAttribute('data-ikesu-group');
+    if(!t){var legend=set.querySelector('legend'); t=legend?legend.innerText:'';}
+    return clean(t,80);
+  }
+  function line(el,value){var g=group(el);return (g?g+'：':'')+value;}
+  function read(){
+    var out=[];
+    if(manual!==null) out=manual.slice();
+    else {
+      document.querySelectorAll('input[type=checkbox]:checked,input[type=radio]:checked').forEach(function(el){
+        var v=name(el)||clean(el.value); if(v) out.push(line(el,v));
+      });
+      touched.forEach(function(el){
+        if(!document.contains(el)) return;
+        var v=el.tagName==='SELECT'?clean(el.selectedOptions.length?el.selectedOptions[0].innerText:el.value):clean(el.value,500);
+        if(!v) return;
+        var n=name(el); out.push(line(el,(n?n+'＝':'')+v));
+      });
+      document.querySelectorAll('[aria-pressed="true"],[data-ikesu-selected]').forEach(function(el){
+        var v=clean(el.getAttribute('data-ikesu-selected'))||name(el)||clean(el.innerText); if(v) out.push(line(el,v));
+      });
+    }
+    var text=clean(window.getSelection?window.getSelection():'',500);
+    if(text) out.push('選択した文：「'+text+'」');
+    return out.slice(0,40);
+  }
+  function send(){
+    timer=null;
+    var out=read(), key=JSON.stringify(out);
+    if(key===last) return; last=key;
+    try{window.webkit.messageHandlers.ikesuDecision.postMessage(out);}catch(e){}
+  }
+  function soon(){if(timer===null) timer=setTimeout(send,60);}
+  function touch(event){
+    var el=event.target;
+    if(el&&(el.tagName==='SELECT'||el.tagName==='TEXTAREA'||(el.tagName==='INPUT'&&!/^(checkbox|radio|button|submit|reset|file|password|hidden)$/i.test(el.type)))&&touched.indexOf(el)<0) touched.push(el);
+    soon();
+  }
+  window.ikesuDecision={
+    set:function(value){manual=value==null?null:(Array.isArray(value)?value:[value]).map(function(v){return clean(v,500);}).filter(Boolean);soon();},
+    clear:function(){manual=null;soon();},
+    read:read
+  };
+  ['change','input'].forEach(function(type){document.addEventListener(type,touch,true);});
+  ['click','keyup'].forEach(function(type){document.addEventListener(type,soon,true);});
+  document.addEventListener('selectionchange',soon);
+  soon();
+})();
+"""#
 
 func videoWindowWidth(video: CGFloat) -> CGFloat { max(Look.width, VideoLook.text + video + VideoLook.gutter) }
 
@@ -417,6 +491,10 @@ final class DialogController: NSObject, NSWindowDelegate {
   var pageViews: [WKWebView] = []
   var pageBox: CGFloat = 0
   let pageGuard = PageNavigation()
+  var pageChoices: [String: [String]] = [:]   // by page source, what was chosen in it
+  var pageOrder: [String] = []
+  var pageChoiceLabels: [String: NSTextField] = [:]
+  var pageHandlers: [PageSelection] = []
   var mediaWidth: NSLayoutConstraint?
   var richWarningShown = false
   let imageWork = OperationQueue()
@@ -436,6 +514,27 @@ final class DialogController: NSObject, NSWindowDelegate {
   func checkedIds() -> [String] { cards.filter { $0.checked }.map { $0.option.id } }
   func currentText() -> String {
     (textView?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  // What was chosen inside the pages, as lines to send with the answer.
+  func pageChoiceText() -> String {
+    let chosen = pageOrder.filter { !(pageChoices[$0] ?? []).isEmpty }
+    return chosen.map { source in
+      let head = chosen.count > 1 || pageOrder.count > 1 ? "【ページで選んだ内容：\((source as NSString).lastPathComponent)】" : "【ページで選んだ内容】"
+      return ([head] + (pageChoices[source] ?? []).map { "・" + $0 }).joined(separator: "\n")
+    }.joined(separator: "\n\n")
+  }
+  func answerText() -> String {
+    [currentText(), pageChoiceText()].filter { !$0.isEmpty }.joined(separator: "\n\n")
+  }
+  func receivePageChoices(_ source: String, _ lines: [String]) {
+    guard !closed, !answerPending else { return }
+    pageChoices[source] = lines
+    if let field = pageChoiceLabels[source] {
+      field.stringValue = lines.isEmpty ? "ページの中で選ぶと、その内容を回答と一緒に送ります。" : "回答と一緒に送る内容：\n" + lines.map { "・" + $0 }.joined(separator: "\n")
+      field.textColor = lines.isEmpty ? .secondaryLabelColor : .labelColor
+    }
+    refreshSubmit()
   }
 
   func emit(_ object: [String: Any]) {
@@ -471,12 +570,12 @@ final class DialogController: NSObject, NSWindowDelegate {
     answerPending = true
     statusLabel.stringValue = "回答を送信中…"
     refreshSubmit()
-    emit(["result": "answer", "option_ids": ids, "text": currentText(), "attachments": attachments.map { $0.object }])
+    emit(["result": "answer", "option_ids": ids, "text": answerText(), "attachments": attachments.map { $0.object }])
   }
 
   @objc func submit() {
     let ids = checkedIds()
-    let text = currentText()
+    let text = answerText()
     if ids.isEmpty && text.isEmpty && attachments.isEmpty {
       statusLabel.stringValue = "選択肢を選ぶか、回答を入力してください。"
       return
@@ -507,7 +606,7 @@ final class DialogController: NSObject, NSWindowDelegate {
   }
 
   func refreshSubmit() {
-    let ready = !checkedIds().isEmpty || !currentText().isEmpty || !attachments.isEmpty
+    let ready = !checkedIds().isEmpty || !answerText().isEmpty || !attachments.isEmpty
     submitButton.isEnabled = ready && !answerPending && attachmentLoading == 0
   }
 
@@ -1120,6 +1219,14 @@ final class PageNavigation: NSObject, WKNavigationDelegate {
   }
 }
 
+final class PageSelection: NSObject, WKScriptMessageHandler {
+  var receive: ([String]) -> Void = { _ in }
+  func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+    guard message.frameInfo.isMainFrame, let lines = message.body as? [Any] else { return }
+    receive(lines.compactMap { $0 as? String }.map { String($0.prefix(500)) }.filter { !$0.isEmpty }.prefix(40).map { $0 })
+  }
+}
+
 final class PageOpenButton: NSButton {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   var source: URL?
@@ -1442,6 +1549,11 @@ extension DialogController {
       let url = URL(fileURLWithPath: path)
       let configuration = WKWebViewConfiguration()
       configuration.websiteDataStore = .nonPersistent()
+      let choices = PageSelection()
+      choices.receive = { [weak self] in self?.receivePageChoices(source, $0) }
+      pageHandlers.append(choices)
+      configuration.userContentController.add(choices, name: "ikesuDecision")
+      configuration.userContentController.addUserScript(WKUserScript(source: pageSelectionScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
       let web = WKWebView(frame: .zero, configuration: configuration)
       pageGuard.open = { [weak self] in _ = self?.openLink($0) }
       web.navigationDelegate = pageGuard
@@ -1459,8 +1571,14 @@ extension DialogController {
       button.source = URL(fileURLWithPath: source.hasPrefix("/") ? source : path)
       button.open = { [weak self] in _ = self?.openLink($0) }
       button.target = button; button.action = #selector(PageOpenButton.press)
-      button.toolTip = "元のファイルを既定のブラウザで開きます。"
-      group.addArrangedSubview(button)
+      button.toolTip = "元のファイルを既定のブラウザで開きます。ブラウザで選んだ内容は回答に入りません。"
+      let chosen = label("ページの中で選ぶと、その内容を回答と一緒に送ります。", size: Look.small, color: .secondaryLabelColor, selectable: false)
+      pageChoiceLabels[source] = chosen
+      if !pageOrder.contains(source) { pageOrder.append(source) }
+      let row = NSStackView(views: [button, chosen])
+      row.orientation = .horizontal; row.alignment = .top; row.spacing = 10
+      group.addArrangedSubview(row)
+      row.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
     }
   }
   func loadRichImage(_ path: String, into stack: NSStackView, height: CGFloat = 160) {
