@@ -41,7 +41,8 @@ for theme in [NSAppearance.Name.aqua, .darkAqua] {
   for card in controller.cards {precondition(visible(card,in:content),"all choices visible")}
   precondition(visible(controller.submitButton,in:content),"submit visible")
   let card=controller.mediaCards[source]!
-  precondition(card.convert(card.bounds,to:content).minX > content.bounds.width/2,"media in right column")
+  // A video widens the media column past the middle; it still starts where the body ends.
+  precondition(card.convert(card.bounds,to:content).minX > content.bounds.width-controller.richScroll.frame.width && controller.richScroll.frame.maxX==content.bounds.width,"media in right column")
   // A command approval shows its long request reason with the 申請文 label.
   let body=labels(content).first {$0.string.hasPrefix(kind=="command_guard" ? "申請文：主要な説明" : "主要な説明")}!
   precondition(body.enclosingScrollView !== controller.richScroll,"body scroll independent")
