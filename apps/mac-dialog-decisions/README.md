@@ -123,6 +123,13 @@ env -u DEVELOPER_DIR swiftc apps/mac-dialog-decisions/{dialog,preview,unicode-wi
 /tmp/ikesu-panel-layout /absolute/path/to/test-spec.json /absolute/path/to/panel.png
 ```
 
+動画の窓（幅・音あり・停止・space・パスの非表示）は `test/video.test.mjs` が実パネルと実 AVPlayer で確かめる。`IKESU_VIDEO_EVIDENCE=/absolute/path/to/panel.png` を付けると再生中の窓を撮る。手元の動画で見る時:
+
+```sh
+env -u DEVELOPER_DIR swiftc apps/mac-dialog-decisions/{dialog,host,preview,unicode-width}.swift apps/mac-dialog-decisions/test/video/main.swift -o /tmp/ikesu-panel-video
+/tmp/ikesu-panel-video /absolute/work/dir /absolute/path/to/video.mp4 /absolute/path/to/panel.png
+```
+
 非アクティブなパネルの丸印と選択肢の文字は、最初の1回のクリックで選択できる。選択だけでは送信しない。回帰試験 `test/first-click/main.swift` は、自分の試験ウィンドウを非キー・非アクティブにして、クリック先の first-mouse 受付と、最初のマウス down/up による選択を確認する。`--choice=0`〜`--choice=2` で選択肢、`--title` で文字部分を指定でき、⌘1〜⌘3 が選択だけを行うことも検査する。
 
 
@@ -130,7 +137,11 @@ env -u DEVELOPER_DIR swiftc apps/mac-dialog-decisions/{dialog,preview,unicode-wi
 
 Mac と Slack は、マシン｜プロジェクト｜スペース｜ペイン、実行するコマンド（質問なら見出し）、開いた理由、詳細、選択肢の順に表示する。不明な欄も省かない。コマンドは赤い等幅、見出しは切らずに折り返す。
 
-パネルは横長で、選択肢・コメント・送信欄を本文スクロールの外に固定する。画像・動画・URL は右の一覧に置き、本文リンクから対応カードへ移動できる。同じリンクの複数出現と、符号化された日本語・空白入りローカルパスも対象。動画は再生ボタンで開始・一時停止でき、初期状態はミュート・停止。MP4/MOV/M4V は AVPlayer、WebM/OGG は WebKit の動画コントロールを使う。
+パネルは横長で、選択肢・コメント・送信欄を本文スクロールの外に固定する。画像・動画・URL は右の一覧に置き、本文リンクから対応カードへ移動できる。同じリンクの複数出現と、符号化された日本語・空白入りローカルパスも対象。動画は再生ボタンか space キーで開始・一時停止でき、初期状態は音あり・停止。MP4/MOV/M4V は AVPlayer、WebM/OGG は WebKit の動画コントロールを使う。space は、コメント欄など文字入力にフォーカスがある間は文字として入る。動画が複数ある時は最後に押した（または space で操作した）動画、無ければ先頭の動画に効く。
+
+動画がある判断待ちは、窓と右の一覧を広げ、16:9 の動画を横 900pt 前後で見せる（画面が狭い・低い時は、選択肢と送信欄が画面内に収まる幅まで縮める）。動画の札は一覧の先頭に置く。動画が無い判断待ちの配置は変わらない。
+
+本文のうち、一覧に出した手元のファイルを指すだけの行（`動画: /…/x.mp4`、絶対パスだけの行、引用符・Markdown で囲んだ同じ形）は窓の本文に表示しない（spec の `display_body`）。一覧の札にはファイル名を出し、絶対パスはツールチップに入れる。判断待ちそのものの本文、文中のパス、http(s) のリンクは変えない。command_guard の本文は対象外。
 
 コメントを入力すると選択を外す。入力後に選択肢を押し直すと、選択とコメントを両方送る。コメントを消しても以前の選択を戻さない。下書き・あとで・添付の処理は保つ。Slack の番号リアクションには15秒の書き足し猶予がある（詳しくは slack-decisions/README.md）。
 
