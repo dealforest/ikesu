@@ -109,13 +109,86 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
     var onFontZoomStepsChanged: ((Int) -> Void)?
     var onControlTabAction: ((GhosttyControlTabAction) -> Void)?
     var onNavigationHint: (() -> Void)?
+    var onDroppedText: ((String) -> Void)?
     private(set) var fontZoomSteps: Int
+    private(set) var hoveredLinkURL: String?
+    private(set) var currentProgressState: TerminalProgressState = .hidden
+
+    private let hoveredLinkContainer = NonInteractiveOverlayView()
+    private let hoveredLinkLabel: NSTextField = {
+        let field = NSTextField(labelWithString: "")
+        field.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        field.textColor = .white
+        field.lineBreakMode = .byTruncatingMiddle
+        field.maximumNumberOfLines = 1
+        field.translatesAutoresizingMaskIntoConstraints = false
+        return field
+    }()
+
+    private let progressTrackView = NonInteractiveOverlayView()
+    private let progressFillView = NonInteractiveOverlayView()
+    private var progressFillWidthConstraint: NSLayoutConstraint?
+    private var progressFillLeadingConstraint: NSLayoutConstraint?
+    private var isDragHighlighted = false
 
     init(theme: IkesuTheme, initialFontZoomSteps: Int = 0) {
         self.theme = theme
         self.fontZoomSteps = TerminalFontZoomPolicy.clamped(initialFontZoomSteps)
         super.init(frame: .zero)
         wantsLayer = true
+        registerForDraggedTypes([.fileURL, .URL, .string])
+        setupOverlays()
+    }
+
+    private func setupOverlays() {
+        // Hover link URL preview pill (bottom-left, non-interactive)
+        hoveredLinkContainer.wantsLayer = true
+        hoveredLinkContainer.layer?.backgroundColor = NSColor(white: 0.08, alpha: 0.90).cgColor
+        hoveredLinkContainer.layer?.cornerRadius = 5
+        hoveredLinkContainer.layer?.borderWidth = 0.5
+        hoveredLinkContainer.layer?.borderColor = NSColor(white: 1.0, alpha: 0.16).cgColor
+        hoveredLinkContainer.translatesAutoresizingMaskIntoConstraints = false
+        hoveredLinkContainer.isHidden = true
+        hoveredLinkContainer.addSubview(hoveredLinkLabel)
+        addSubview(hoveredLinkContainer)
+
+        NSLayoutConstraint.activate([
+            hoveredLinkLabel.topAnchor.constraint(equalTo: hoveredLinkContainer.topAnchor, constant: 3),
+            hoveredLinkLabel.bottomAnchor.constraint(equalTo: hoveredLinkContainer.bottomAnchor, constant: -3),
+            hoveredLinkLabel.leadingAnchor.constraint(equalTo: hoveredLinkContainer.leadingAnchor, constant: 8),
+            hoveredLinkLabel.trailingAnchor.constraint(equalTo: hoveredLinkContainer.trailingAnchor, constant: -8),
+            hoveredLinkContainer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            hoveredLinkContainer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+            hoveredLinkContainer.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, multiplier: 0.78)
+        ])
+
+        // OSC 9;4 top thin progress bar (non-interactive)
+        progressTrackView.wantsLayer = true
+        progressTrackView.layer?.backgroundColor = NSColor(white: 1.0, alpha: 0.08).cgColor
+        progressTrackView.translatesAutoresizingMaskIntoConstraints = false
+        progressTrackView.isHidden = true
+
+        progressFillView.wantsLayer = true
+        progressFillView.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
+        progressFillView.translatesAutoresizingMaskIntoConstraints = false
+        progressTrackView.addSubview(progressFillView)
+        addSubview(progressTrackView)
+
+        let leading = progressFillView.leadingAnchor.constraint(equalTo: progressTrackView.leadingAnchor)
+        let width = progressFillView.widthAnchor.constraint(equalToConstant: 0)
+        progressFillLeadingConstraint = leading
+        progressFillWidthConstraint = width
+
+        NSLayoutConstraint.activate([
+            progressTrackView.topAnchor.constraint(equalTo: topAnchor),
+            progressTrackView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            progressTrackView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            progressTrackView.heightAnchor.constraint(equalToConstant: 2.5),
+            progressFillView.topAnchor.constraint(equalTo: progressTrackView.topAnchor),
+            progressFillView.bottomAnchor.constraint(equalTo: progressTrackView.bottomAnchor),
+            leading,
+            width
+        ])
     }
 
     required init?(coder: NSCoder) {
@@ -166,6 +239,115 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
     func handleTitleChange(_ title: String) {
         // Window title continues to follow the session name set by AppDelegate.
         _ = title
+    }
+
+    func updateHoveredLink(_ url: String?) {
+        let normalized = url?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let normalized, !normalized.isEmpty {
+            hoveredLinkURL = normalized
+            hoveredLinkLabel.stringValue = normalized
+            hoveredLinkContainer.isHidden = false
+        } else {
+            hoveredLinkURL = nil
+            hoveredLinkLabel.stringValue = ""
+            hoveredLinkContainer.isHidden = true
+        }
+    }
+
+    func updateProgressReport(_ state: TerminalProgressState) {
+        currentProgressState = state
+        progressFillView.layer?.removeAnimation(forKey: "ikesuIndeterminate")
+
+        switch state {
+        case .hidden:
+            progressTrackView.isHidden = true
+            progressFillLeadingConstraint?.constant = 0
+            progressFillWidthConstraint?.constant = 0
+
+        case .determinate(let fraction):
+            progressTrackView.isHidden = false
+            progressFillView.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
+            progressFillLeadingConstraint?.constant = 0
+            progressFillWidthConstraint?.constant = max(2, bounds.width * CGFloat(fraction))
+
+        case .error(let fraction):
+            progressTrackView.isHidden = false
+            progressFillView.layer?.backgroundColor = NSColor.systemRed.cgColor
+            progressFillLeadingConstraint?.constant = 0
+            progressFillWidthConstraint?.constant = max(4, bounds.width * CGFloat(fraction ?? 1.0))
+
+        case .paused(let fraction):
+            progressTrackView.isHidden = false
+            progressFillView.layer?.backgroundColor = NSColor.systemOrange.cgColor
+            progressFillLeadingConstraint?.constant = 0
+            progressFillWidthConstraint?.constant = max(4, bounds.width * CGFloat(fraction ?? 1.0))
+
+        case .indeterminate:
+            progressTrackView.isHidden = false
+            progressFillView.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
+            let barWidth = max(48, bounds.width * 0.28)
+            progressFillLeadingConstraint?.constant = 0
+            progressFillWidthConstraint?.constant = barWidth
+            let anim = CABasicAnimation(keyPath: "transform.translation.x")
+            anim.fromValue = -barWidth
+            anim.toValue = max(bounds.width, barWidth)
+            anim.duration = 1.25
+            anim.repeatCount = .infinity
+            progressFillView.layer?.add(anim, forKey: "ikesuIndeterminate")
+        }
+    }
+
+    // MARK: - Drag and Drop
+
+    private func setDragHighlight(_ active: Bool) {
+        guard isDragHighlighted != active else { return }
+        isDragHighlighted = active
+        layer?.borderWidth = active ? 2.0 : 0.0
+        layer?.borderColor = active ? NSColor.controlAccentColor.withAlphaComponent(0.85).cgColor : nil
+    }
+
+    private static func extractDroppedText(from pasteboard: NSPasteboard) -> String? {
+        let fileURLs = (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+        let allURLs = (pasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL]) ?? []
+        let webURLs = allURLs.filter { !$0.isFileURL }
+        let fallbackText = pasteboard.string(forType: .string)
+        return TerminalShellPathEscaper.formatDropped(
+            fileURLs: fileURLs,
+            webURLs: webURLs,
+            fallbackText: fallbackText
+        )
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        guard Self.extractDroppedText(from: sender.draggingPasteboard) != nil else {
+            return []
+        }
+        setDragHighlight(true)
+        return .copy
+    }
+
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        setDragHighlight(false)
+    }
+
+    override func draggingEnded(_ sender: any NSDraggingInfo) {
+        setDragHighlight(false)
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        setDragHighlight(false)
+        guard let text = Self.extractDroppedText(from: sender.draggingPasteboard), !text.isEmpty else {
+            return false
+        }
+        window?.makeFirstResponder(self)
+        onDroppedText?(text)
+        guard let surface else {
+            return onDroppedText != nil
+        }
+        text.withCString { ptr in
+            ghostty_surface_text(surface, ptr, UInt(text.utf8.count))
+        }
+        return true
     }
 
     func notifyProcessExited(exitCode: Int32?) {
@@ -294,6 +476,9 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
         MainActor.assumeIsolated {
             createSurfaceIfReady()
             syncSurfaceSize()
+            if currentProgressState.isVisible {
+                updateProgressReport(currentProgressState)
+            }
         }
     }
 
@@ -519,6 +704,7 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
 
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
+        updateHoveredLink(nil)
         guard let surface, NSEvent.pressedMouseButtons == 0 else { return }
         ghostty_surface_mouse_pos(
             surface,
@@ -957,5 +1143,16 @@ final class GhosttyTerminalSurface: @preconcurrency TerminalSurface {
 
     func terminate() {
         terminalView.terminateSurface()
+    }
+
+    @discardableResult
+    func performFontZoomAction(_ action: BrowserZoomAction) -> Bool {
+        terminalView.performFontZoomAction(action)
+    }
+}
+
+private final class NonInteractiveOverlayView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
     }
 }

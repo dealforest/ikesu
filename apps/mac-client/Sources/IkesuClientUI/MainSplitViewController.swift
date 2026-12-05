@@ -545,4 +545,23 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
     func focusTerminal() {
         terminalSurface.focus()
     }
+
+    func performZoomAction(_ action: BrowserZoomAction) {
+        if !isBrowserCollapsed,
+           let responderView = view.window?.firstResponder as? NSView,
+           responderView.isDescendant(of: browserPane.view) {
+            switch action {
+            case .zoomIn:
+                browserPane.zoomInBrowser()
+            case .zoomOut:
+                browserPane.zoomOutBrowser()
+            case .reset:
+                browserPane.resetBrowserZoom()
+            }
+            return
+        }
+        if let ghostty = terminalSurface as? GhosttyTerminalSurface {
+            ghostty.performFontZoomAction(action)
+        }
+    }
 }

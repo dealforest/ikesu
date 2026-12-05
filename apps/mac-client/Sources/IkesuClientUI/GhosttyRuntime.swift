@@ -15,6 +15,7 @@ final class GhosttyRuntime {
     var onBellRang: (() -> Void)?
     var onDesktopNotification: ((_ title: String, _ body: String) -> Void)?
     var onOpenURL: ((_ rawURL: String, _ openExternally: Bool) -> Void)?
+    var onProgressReport: ((_ state: TerminalProgressState) -> Void)?
     var lastMouseClickHadShift: Bool = false
 
     private init() {}
@@ -272,12 +273,36 @@ final class GhosttyRuntime {
             }
             return true
 
+        case GHOSTTY_ACTION_MOUSE_OVER_LINK:
+            let link = action.action.mouse_over_link
+            var urlString: String?
+            if let ptr = link.url, link.len > 0 {
+                let data = Data(bytes: ptr, count: Int(link.len))
+                if let decoded = String(data: data, encoding: .utf8), !decoded.isEmpty {
+                    urlString = decoded
+                }
+            }
+            if let view = surfaceView(from: target) {
+                DispatchQueue.main.async {
+                    view.updateHoveredLink(urlString)
+                }
+            }
+            return true
+
+        case GHOSTTY_ACTION_PROGRESS_REPORT:
+            let pr = action.action.progress_report
+            let progressState = TerminalProgressState(rawState: Int32(pr.state.rawValue), progress: pr.progress)
+            let view = surfaceView(from: target)
+            DispatchQueue.main.async {
+                view?.updateProgressReport(progressState)
+                GhosttyRuntime.shared.onProgressReport?(progressState)
+            }
+            return true
+
         case GHOSTTY_ACTION_CELL_SIZE,
              GHOSTTY_ACTION_SCROLLBAR,
-             GHOSTTY_ACTION_MOUSE_OVER_LINK,
              GHOSTTY_ACTION_PWD,
              GHOSTTY_ACTION_RENDERER_HEALTH,
-             GHOSTTY_ACTION_PROGRESS_REPORT,
              GHOSTTY_ACTION_COLOR_CHANGE,
              GHOSTTY_ACTION_SIZE_LIMIT,
              GHOSTTY_ACTION_INITIAL_SIZE,
@@ -308,8 +333,28 @@ final class GhosttyRuntime {
         guard let userdata else { return false }
         let view = Unmanaged<GhosttyTerminalView>.fromOpaque(userdata).takeUnretainedValue()
         guard let surface = view.surface,
-              let pb = pasteboard(for: location),
-              let str = pb.string(forType: .string) else {
+              let pb = pasteboard(for: location) else {
+            return false
+        }
+        let fileURLs = (pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+        let plainText = pb.string(forType: .string)
+        let imagePNGData: () -> Data? = {
+            if let png = pb.data(forType: .png), !png.isEmpty {
+                return png
+            }
+            if let tiff = pb.data(forType: .tiff),
+               let rep = NSBitmapImageRep(data: tiff),
+               let png = rep.representation(using: .png, properties: [:]),
+               !png.isEmpty {
+                return png
+            }
+            return nil
+        }
+        guard let str = TerminalClipboardResolver.resolvePasteText(
+            fileURLs: fileURLs,
+            plainText: plainText,
+            imagePNGData: imagePNGData
+        ) else {
             return false
         }
         str.withCString { ptr in

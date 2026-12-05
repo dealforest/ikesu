@@ -190,6 +190,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         GhosttyRuntime.shared.onDesktopNotification = { [weak self] title, body in
             self?.handleDesktopNotification(title: title, body: body)
         }
+        GhosttyRuntime.shared.onProgressReport = { [weak self] state in
+            self?.updateDockProgress(state)
+        }
         GhosttyRuntime.shared.onOpenURL = { [weak self, weak splitVC] rawURL, openExternally in
             if openExternally {
                 if let normalized = URLNormalizer.normalize(rawURL), let url = URL(string: normalized) {
@@ -383,6 +386,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         let commentItem = NSMenuItem(title: "選択箇所にコメント", action: #selector(commentOnSelection(_:)), keyEquivalent: "m")
         commentItem.keyEquivalentModifierMask = [.command, .shift]
         viewMenu.addItem(commentItem)
+        viewMenu.addItem(NSMenuItem.separator())
+        viewMenu.addItem(NSMenuItem(title: "拡大", action: #selector(zoomInActivePane(_:)), keyEquivalent: "+"))
+        viewMenu.addItem(NSMenuItem(title: "縮小", action: #selector(zoomOutActivePane(_:)), keyEquivalent: "-"))
+        viewMenu.addItem(NSMenuItem(title: "実際のサイズ", action: #selector(zoomResetActivePane(_:)), keyEquivalent: "0"))
         let fullScreenItem = NSMenuItem(title: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
         fullScreenItem.keyEquivalentModifierMask = [.command, .control]
         viewMenu.addItem(NSMenuItem.separator())
@@ -436,6 +443,78 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
 
     @objc private func commentOnSelection(_ sender: Any?) {
         splitVC.browserPane.openCommentDialogForCurrentSelection()
+    }
+
+    @objc private func zoomInActivePane(_ sender: Any?) {
+        splitVC.performZoomAction(.zoomIn)
+    }
+
+    @objc private func zoomOutActivePane(_ sender: Any?) {
+        splitVC.performZoomAction(.zoomOut)
+    }
+
+    @objc private func zoomResetActivePane(_ sender: Any?) {
+        splitVC.performZoomAction(.reset)
+    }
+
+    private func updateDockProgress(_ state: TerminalProgressState) {
+        let dockTile = NSApp.dockTile
+        guard state.isVisible else {
+            if dockTile.contentView != nil {
+                dockTile.contentView = nil
+                dockTile.display()
+            }
+            return
+        }
+
+        let size = dockTile.size
+        let container = NSView(frame: NSRect(origin: .zero, size: size))
+        let iconView = NSImageView(frame: NSRect(origin: .zero, size: size))
+        iconView.image = NSApp.applicationIconImage
+        iconView.imageScaling = .scaleProportionallyUpOrDown
+        container.addSubview(iconView)
+
+        let barHeight: CGFloat = max(8, size.height * 0.09)
+        let barInset: CGFloat = max(10, size.width * 0.10)
+        let barWidth = max(20, size.width - barInset * 2)
+        let track = NSView(frame: NSRect(x: barInset, y: barInset * 0.85, width: barWidth, height: barHeight))
+        track.wantsLayer = true
+        track.layer?.backgroundColor = NSColor(white: 0.08, alpha: 0.88).cgColor
+        track.layer?.cornerRadius = barHeight / 2
+        track.layer?.borderWidth = 1
+        track.layer?.borderColor = NSColor(white: 1.0, alpha: 0.25).cgColor
+
+        let fraction: Double
+        let fillColor: NSColor
+        switch state {
+        case .hidden:
+            fraction = 0
+            fillColor = .clear
+        case .determinate(let f):
+            fraction = f
+            fillColor = .controlAccentColor
+        case .error(let f):
+            fraction = f ?? 1.0
+            fillColor = .systemRed
+        case .paused(let f):
+            fraction = f ?? 1.0
+            fillColor = .systemOrange
+        case .indeterminate:
+            fraction = 0.5
+            fillColor = .controlAccentColor
+        }
+
+        let fillWidth = max(barHeight, barWidth * CGFloat(min(max(fraction, 0.0), 1.0)))
+        let fillX: CGFloat = state == .indeterminate ? (barWidth - fillWidth) / 2 : 0
+        let fill = NSView(frame: NSRect(x: fillX, y: 0, width: fillWidth, height: barHeight))
+        fill.wantsLayer = true
+        fill.layer?.backgroundColor = fillColor.cgColor
+        fill.layer?.cornerRadius = barHeight / 2
+        track.addSubview(fill)
+        container.addSubview(track)
+
+        dockTile.contentView = container
+        dockTile.display()
     }
 
     // MARK: - Notifications & Attention Badge
