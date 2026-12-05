@@ -82,6 +82,7 @@ type Config struct {
 	} `toml:"theme"`
 	UI struct {
 		Koi                           *bool         `toml:"koi"`
+		KoiTheme                      string        `toml:"koi_theme"`
 		WindowTitle                   string        `toml:"window_title"`
 		MouseCapture                  *bool         `toml:"mouse_capture"`
 		CopyOnSelect                  *bool         `toml:"copy_on_select"`

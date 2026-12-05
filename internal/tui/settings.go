@@ -196,3 +196,29 @@ func (a *App) toggleKoi() {
 		a.dirty = true
 	})
 }
+
+func (a *App) cycleKoiTheme() {
+	next := render.NextKoiTheme(a.sidebarConfig.KoiTheme(), "")
+	a.editConfiguration(config.Edit{Kind: "koi_theme", Value: next}, func(c config.Config, err error) {
+		if err != nil {
+			a.worktreeError(err)
+			return
+		}
+		panePalette := a.panePalette
+		if a.configEdit != nil {
+			a.setSidebarConfig(c, false)
+		} else {
+			a.SetSidebarConfig(c, false)
+		}
+		if a.serverUI {
+			a.panePalette = panePalette
+		}
+		if a.configChanged != nil {
+			a.configChanged(c)
+		}
+		if a.menu != nil && a.menu.kind == menuMain {
+			a.menu.m.Items = a.mainMenuItems()
+		}
+		a.dirty = true
+	})
+}

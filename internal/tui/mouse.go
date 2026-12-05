@@ -94,7 +94,9 @@ func (a *App) onMouse(ev input.Event) {
 	default:
 		switch ev.Kind {
 		case input.KindMouseClick:
-			if !(a.viewerOwner == nil && a.sidebarConfig.KoiEnabled() && m.Button == uv.MouseLeft && a.koiClock.Click(a.koiScene, a.sidebarConfig.KoiEnabled(), m.X, m.Y, time.Now())) {
+			if a.viewerOwner == nil && a.sidebarConfig.KoiEnabled() && m.Button == uv.MouseRight && a.koiScene.ClickPond.Contains(m.X, m.Y) {
+				a.cycleKoiTheme()
+			} else if !(a.viewerOwner == nil && a.sidebarConfig.KoiEnabled() && m.Button == uv.MouseLeft && a.koiClock.Click(a.koiScene, a.sidebarConfig.KoiEnabled(), m.X, m.Y, time.Now())) {
 				a.click(m)
 			}
 		case input.KindMouseWheel:

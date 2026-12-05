@@ -4,6 +4,7 @@ import (
 	"fmt"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/kazuph/ikesu/internal/api"
+	"strings"
 
 	"github.com/kazuph/ikesu/internal/endpoint"
 	"github.com/kazuph/ikesu/internal/input"
@@ -283,8 +284,9 @@ func (a *App) mainMenuItems() []render.MenuItem {
 	if a.sidebarConfig.KoiEnabled() {
 		koiLabel = "koi: on"
 	}
+	koiThemeLabel := "koi theme: " + render.KoiThemeLabel(a.sidebarConfig.KoiTheme(), "")
 	items := []render.MenuItem{
-		{Label: "new workspace"}, {Label: "new tab"}, {Separator: true}, {Label: "delete idle panes…"}, {Label: menuPruneWorkspaces}, {Separator: true}, {Label: "settings"}, {Label: "keybinds"}, {Label: "reload config"}, {Label: koiLabel}, {Label: "sidebar narrow"}, {Label: "sidebar normal"}, {Label: "sidebar wide"}, {Separator: true}, {Label: "restore agents...", Disabled: a.restoreHook == nil}, {Label: menuReopenSpace, Disabled: a.closedSpaceReopen == nil}, {Separator: true}, {Label: "detach", Disabled: a.detacher == nil}, {Separator: true}, {Label: "add machine..."}, {Label: "remove machine..."}, {Separator: true}, {Label: "stop server"}, {Label: "restart", Disabled: a.restartHook == nil},
+		{Label: "new workspace"}, {Label: "new tab"}, {Separator: true}, {Label: "delete idle panes…"}, {Label: menuPruneWorkspaces}, {Separator: true}, {Label: "settings"}, {Label: "keybinds"}, {Label: "reload config"}, {Label: koiLabel}, {Label: koiThemeLabel}, {Label: "sidebar narrow"}, {Label: "sidebar normal"}, {Label: "sidebar wide"}, {Separator: true}, {Label: "restore agents...", Disabled: a.restoreHook == nil}, {Label: menuReopenSpace, Disabled: a.closedSpaceReopen == nil}, {Separator: true}, {Label: "detach", Disabled: a.detacher == nil}, {Separator: true}, {Label: "add machine..."}, {Label: "remove machine..."}, {Separator: true}, {Label: "stop server"}, {Label: "restart", Disabled: a.restartHook == nil},
 		{Label: api.UpgradeJobLabel, Disabled: a.upgradeHook == nil && a.machineRequest == nil},
 	}
 	if !a.sidebarConfig.UI.NativeMenus {
@@ -550,7 +552,7 @@ func (a *App) activateMenu(i int) {
 			m.actions[i]()
 		}
 	case menuMain:
-		if a.clientMachines && m.m.Items[i].Label != "koi: on" && m.m.Items[i].Label != "koi: off" && m.m.Items[i].Label != "add machine..." && m.m.Items[i].Label != "remove machine..." && m.m.Items[i].Label != "delete idle panes…" && m.m.Items[i].Label != menuPruneWorkspaces && m.m.Items[i].Label != SidebarStyleMenu && m.m.Items[i].Label != api.UpgradeJobLabel {
+		if a.clientMachines && m.m.Items[i].Label != "koi: on" && m.m.Items[i].Label != "koi: off" && !strings.HasPrefix(m.m.Items[i].Label, "koi theme: ") && m.m.Items[i].Label != "add machine..." && m.m.Items[i].Label != "remove machine..." && m.m.Items[i].Label != "delete idle panes…" && m.m.Items[i].Label != menuPruneWorkspaces && m.m.Items[i].Label != SidebarStyleMenu && m.m.Items[i].Label != api.UpgradeJobLabel {
 			a.machineError(fmt.Errorf("machine is disconnected; select a connected space to use %s", m.m.Items[i].Label))
 			return
 		}
@@ -614,6 +616,11 @@ func (a *App) activateMenu(i int) {
 				}
 			} else if a.upgradeHook != nil {
 				a.openUpgradeDialog()
+			}
+		default:
+			if strings.HasPrefix(m.m.Items[i].Label, "koi theme: ") {
+				a.cycleKoiTheme()
+				return
 			}
 		}
 	}

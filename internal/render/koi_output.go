@@ -21,18 +21,24 @@ const (
 
 type koiSpriteKey struct{ Variety, Direction, Wag, W, H int }
 
-var koiSpriteCache = koiCache[koiSpriteKey, koiRaster]{maxEntries: koiSpriteEntries, maxBytes: koiSpriteBytes}
+type koiThemedSpriteKey struct {
+	Theme string
+	koiSpriteKey
+}
+
+var koiSpriteCache = koiCache[koiThemedSpriteKey, koiRaster]{maxEntries: koiSpriteEntries, maxBytes: koiSpriteBytes}
 
 func koiSpriteCached(k koiSpriteKey) (*image.RGBA, kitty.Image) {
-	p := koiSpriteCache.getOrCreate(k, func() (koiRaster, int) {
+	return koiThemedSpriteCached(KoiThemeKoi, k)
+}
+
+func koiThemedSpriteCached(theme string, k koiSpriteKey) (*image.RGBA, kitty.Image) {
+	normTheme := NormalizeKoiTheme(theme)
+	tk := koiThemedSpriteKey{Theme: normTheme, koiSpriteKey: k}
+	p := koiSpriteCache.getOrCreate(tk, func() (koiRaster, int) {
 		v := k.Variety % (3 * len(KoiPatterns))
-		var img *image.RGBA
-		if k.W < 2*k.H {
-			img = koiPondSprite(v, k.Direction, k.Wag, k.W, k.H)
-		} else {
-			img = KoiSprite(v, k.Direction, k.Wag, k.W, k.H)
-		}
-		if k.Variety >= 3*len(KoiPatterns) {
+		img := SidebarPetSprite(normTheme, v, k.Direction, k.Wag, k.W, k.H, "")
+		if k.Variety >= 3*len(KoiPatterns) && normTheme == KoiThemeKoi {
 			for i := 0; i < len(img.Pix); i += 4 {
 				for c := 0; c < 3; c++ {
 					img.Pix[i+c] = uint8(int(img.Pix[i+c]) * 3 / 4)
@@ -41,7 +47,7 @@ func koiSpriteCached(k koiSpriteKey) (*image.RGBA, kitty.Image) {
 		}
 		var b bytes.Buffer
 		_ = png.Encode(&b, img)
-		p := koiRaster{img, kitty.Image{ID: uint32(1 + (k.Variety*16+k.Direction)*8 + k.Wag), Format: 100, Width: k.W, Height: k.H, Data: b.Bytes()}}
+		p := koiRaster{img, kitty.Image{ID: koiSpriteKittyID(normTheme, k.Variety, k.Direction, k.Wag), Format: 100, Width: k.W, Height: k.H, Data: b.Bytes()}}
 		return p, len(img.Pix) + len(p.Image.Data)
 	})
 	return p.Pixels, p.Image
@@ -57,6 +63,7 @@ func drawKoiGraphics(f *Frame, scene KoiScene, in Input) {
 	if cw <= 0 || ch <= 0 {
 		return
 	}
+	theme := NormalizeKoiTheme(in.SidebarConfig.KoiTheme())
 	for _, group := range []struct {
 		pane int
 		fish []KoiFish
@@ -68,7 +75,7 @@ func drawKoiGraphics(f *Frame, scene KoiScene, in Input) {
 		w, h := fishList[0].Rect.W*cw, fishList[0].Rect.H*ch
 		for _, fish := range fishList {
 			v := koiVariant(fish)
-			_, img := koiSpriteCached(koiSpriteKey{v, fish.Direction, fish.Wag, w, h})
+			_, img := koiThemedSpriteCached(theme, koiSpriteKey{v, fish.Direction, fish.Wag, w, h})
 			at := koiPixelPosition(fish, cw, ch)
 			px, py := at.X, at.Y
 			bounds := image.Rect(px, py, px+w, py+h)
@@ -107,11 +114,15 @@ func koiPixelPosition(fish KoiFish, cw, ch int) image.Point {
 }
 
 func drawKoiOctants(f *Frame, fish KoiFish) {
+	drawKoiOctantsThemed(f, fish, KoiThemeKoi)
+}
+
+func drawKoiOctantsThemed(f *Frame, fish KoiFish, theme string) {
 	if fish.Rect.H < 3 {
-		drawKoiRowOctants(f, fish)
+		drawKoiRowOctantsThemed(f, fish, theme)
 		return
 	}
-	source, _ := koiSpriteCached(koiSpriteKey{koiVariant(fish), fish.Direction, fish.Wag, fish.Rect.W * 2, fish.Rect.H * 4})
+	source, _ := koiThemedSpriteCached(theme, koiSpriteKey{koiVariant(fish), fish.Direction, fish.Wag, fish.Rect.W * 2, fish.Rect.H * 4})
 	// Translate on the pond's 2x4-dot plane before packing cells, including
 	// the final partial cell at either edge of a moving sprite.
 	ox, oy := int(math.Round(fish.X*2)), int(math.Round(fish.Y*4))
@@ -198,9 +209,9 @@ func drawKoiOctants(f *Frame, fish KoiFish) {
 	}
 }
 
-func drawKoiRowOctants(f *Frame, fish KoiFish) {
+func drawKoiRowOctantsThemed(f *Frame, fish KoiFish, theme string) {
 	w, h := fish.Rect.W*2, fish.Rect.H*4
-	source, _ := koiSpriteCached(koiSpriteKey{koiVariant(fish), fish.Direction, fish.Wag, w, h})
+	source, _ := koiThemedSpriteCached(theme, koiSpriteKey{koiVariant(fish), fish.Direction, fish.Wag, w, h})
 	rows := fish.Rect.H
 	if fish.Rect.H == 2 {
 		rows = max(rows, fish.Lane.H)

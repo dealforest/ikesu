@@ -17,6 +17,8 @@ func (e Edit) Apply() (Config, error) {
 		err = SaveTheme(e.Value)
 	case "koi":
 		err = SaveKoi(e.Enabled)
+	case "koi_theme":
+		err = SaveKoiTheme(e.Value)
 	case "sound":
 		err = SaveSound(e.Enabled)
 	case "toast":

@@ -451,6 +451,18 @@ func containsRegisteredWorktree(i Input, p string, probes map[string]string) boo
 	return false
 }
 
+func isClaudeBlackholeChild(home, p string) bool {
+	home = strings.TrimRight(home, "/")
+	if home == "" {
+		return false
+	}
+	bh := filepath.Join(home, ".claude", "blackhole")
+	bhPhys := guardPhysical(bh)
+	pClean := filepath.Clean(p)
+	pPhys := guardPhysical(pClean)
+	return strings.HasPrefix(pClean, bh+"/") && strings.HasPrefix(pPhys, bhPhys+"/")
+}
+
 func safeRemoval(i Input, t string) bool {
 	return safeRemovalWithProbes(i, t, map[string]string{})
 }
@@ -479,6 +491,9 @@ func safeRemovalWithProbes(i Input, t string, probes map[string]string) bool {
 	}
 	if strings.Contains(p, "/.artifacts/") || strings.HasSuffix(p, "/.artifacts") {
 		return safeTemporaryRemoval(i, p, probes)
+	}
+	if isClaudeBlackholeChild(i.Env["HOME"], p) {
+		return safeTemporaryRemoval(i, filepath.Clean(p), probes)
 	}
 	d := guardPhysical(p)
 	for {

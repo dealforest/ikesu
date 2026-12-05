@@ -275,7 +275,8 @@ func drawKoiDecoration(f *Frame, in Input, machines *MachineSidebar) {
 		return
 	}
 	drawKoiRippleOctants(f, scene)
+	theme := in.SidebarConfig.KoiTheme()
 	for _, fish := range append(scene.Fish, scene.Mini...) {
-		drawKoiOctants(f, fish)
+		drawKoiOctantsThemed(f, fish, theme)
 	}
 }

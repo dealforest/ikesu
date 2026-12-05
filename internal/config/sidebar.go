@@ -6,6 +6,7 @@ import (
 	"github.com/BurntSushi/toml"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 func (c Config) SidebarBounds() (lo, hi, normal int, err error) {
@@ -174,6 +175,13 @@ func SaveTheme(name string) error {
 func SaveKoi(enabled bool) error {
 	return saveValues([]string{"ui"}, map[string]any{"koi": enabled})
 }
+func SaveKoiTheme(theme string) error {
+	theme = strings.TrimSpace(theme)
+	if theme == "" {
+		theme = "koi"
+	}
+	return saveValues([]string{"ui"}, map[string]any{"koi_theme": theme})
+}
 
 func SaveSound(enabled bool) error {
 	return saveValues([]string{"ui", "sound"}, map[string]any{"enabled": enabled})
@@ -195,4 +203,12 @@ func (c Config) KoiEnabled() bool {
 		return *c.UI.Koi
 	}
 	return !c.isV2()
+}
+
+// KoiTheme returns the configured sidebar mascot/pet theme (defaults to "koi").
+func (c Config) KoiTheme() string {
+	if t := strings.TrimSpace(c.UI.KoiTheme); t != "" {
+		return t
+	}
+	return "koi"
 }
