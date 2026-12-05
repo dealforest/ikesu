@@ -8,7 +8,7 @@ import {promisify} from 'node:util';
 import {RichService} from '../rich-service.mjs';
 import {RICH_LIMITS} from '../rich.mjs';
 const exec=promisify(execFile);
-const html='<!doctype html><html><head><meta charset="utf-8"><title>試験</title></head><body style="margin:0;background:#fff;color:#111;font:16px sans-serif"><h1 style="padding:24px">資料の見出し</h1><p id="mark" style="padding:0 24px">script did not run</p><a id="out" href="https://example.com/next" style="padding:24px">外の頁</a><div style="height:3000px"></div><script>document.getElementById("mark").textContent="script ran"</script></body></html>';
+const html='<!doctype html><html><head><meta charset="utf-8"><title>試験</title></head><body style="margin:0;background:#fff;color:#111;font:16px sans-serif"><h1 style="padding:24px">資料の見出し</h1><p id="mark" style="padding:0 24px">script did not run</p><a id="out" href="https://example.com/next" style="padding:24px">外の頁</a><fieldset><legend>案</legend><label><input type="radio" name="plan" id="a" value="a">案A 明るい夜</label><label><input type="radio" name="plan" id="b" value="b">案B 暗い夜</label></fieldset><label><input type="checkbox" id="flag">旗を減らす</label><label>色 <select id="color"><option>藍</option><option>茶</option></select></label><button id="card" data-ikesu-label="3枚目のサムネイル" aria-pressed="false" onclick="this.setAttribute(\'aria-pressed\',this.getAttribute(\'aria-pressed\')===\'true\'?\'false\':\'true\')">3</button><p id="quote">夜の藍色が水に見える</p><div style="height:3000px"></div><script>document.getElementById("mark").textContent="script ran"</script></body></html>';
 
 test('a local page is copied privately and published for the panel; size limit, FIFO and symlink are refused',async t=>{
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'dialog-page-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));
@@ -30,7 +30,7 @@ test('a local page is copied privately and published for the panel; size limit, 
 });
 
 // The real panel with a real WKWebView.
-test('page decision opens wide and shows the page inside the panel',async t=>{
+test('page decision opens wide, shows the page inside the panel and sends what was chosen in it',async t=>{
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'ikesu-page-panel-'));
  t.after(()=>fs.rm(root,{recursive:true,force:true}));
  const source=path.join(root,'確認 資料.html'), cached=path.join(root,'cache.html');

@@ -86,6 +86,30 @@ check(web.url?.path == URL(fileURLWithPath: cached).path && opened.count == 1, "
 func button(_ view: NSView) -> PageOpenButton? { (view as? PageOpenButton) ?? view.subviews.lazy.compactMap(button).first }
 button(content)!.performClick(nil)
 check(opened.last == URL(fileURLWithPath: source), "button opens the original: \(String(describing: opened.last))")
+
+// What is chosen in the page goes out with the answer.
+func settle() { pump(0.4) }
+settle()
+check(controller.answerText() == "" && !controller.submitButton.isEnabled, "nothing chosen yet: \(controller.answerText())")
+_ = script(web, "document.getElementById('b').click();document.getElementById('flag').click()")
+settle()
+check(controller.answerText() == "【ページで選んだ内容】\n・案：案B 暗い夜\n・旗を減らす", "radio and checkbox: \(controller.answerText())")
+check(controller.submitButton.isEnabled, "a choice in the page is enough to answer")
+_ = script(web, "var c=document.getElementById('color');c.value='茶';c.dispatchEvent(new Event('change',{bubbles:true}));document.getElementById('card').click()")
+settle()
+check(controller.answerText().hasSuffix("・旗を減らす\n・色＝茶\n・3枚目のサムネイル"), "select and pressed toggle: \(controller.answerText())")
+_ = script(web, "var r=document.createRange();r.selectNodeContents(document.getElementById('quote'));var s=getSelection();s.removeAllRanges();s.addRange(r)")
+settle()
+check(controller.answerText().hasSuffix("・選択した文：「夜の藍色が水に見える」"), "selected text: \(controller.answerText())")
+check(texts(content).contains { $0.hasPrefix("回答と一緒に送る内容：") && $0.contains("・案：案B 暗い夜") }, "the panel shows what will be sent")
+_ = script(web, "getSelection().removeAllRanges();ikesuDecision.set(['サムネイルは3枚目','題は案2'])")
+settle()
+controller.textView!.string = "夜はもう少し暗く"
+check(controller.answerText() == "夜はもう少し暗く\n\n【ページで選んだ内容】\n・サムネイルは3枚目\n・題は案2", "page's own words follow the comment: \(controller.answerText())")
+_ = script(web, "ikesuDecision.clear()")
+settle()
+check(controller.answerText().contains("・案：案B 暗い夜") && !controller.answerText().contains("題は案2"), "clear goes back to reading the page")
+controller.textView!.string = ""
 if let shot {
   let capture = Process()
   capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
