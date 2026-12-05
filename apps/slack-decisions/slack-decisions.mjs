@@ -393,7 +393,7 @@ class SlackClient {
 
   // Same flow as slack-ask's slack-send.mjs: optional comment message, then
   // files.getUploadURLExternal -> raw upload -> files.completeUploadExternal.
-  async uploadFile({ filePath, title = "", comment = "" }) {
+  async uploadFile({ filePath, title = "", comment = "", threadTs = "" }) {
     const resolved = path.resolve(filePath);
     if (!fs.existsSync(resolved)) {
       throw new Error(`file not found: ${resolved}`);
@@ -424,6 +424,7 @@ class SlackClient {
     const completed = await this.api("files.completeUploadExternal", {
       files: [{ id: meta.file_id, title: fileTitle }],
       channel_id: this.channel,
+      ...(threadTs ? { thread_ts: threadTs } : {}),
     });
     return {
       ok: true,
@@ -435,6 +436,33 @@ class SlackClient {
       file: completed.files?.[0] || null,
     };
   }
+}
+
+// --- local pages named in a decision body -----------------------------------
+// A decision body can name an HTML page on this machine ("HTML: /…/x.html" on
+// a line of its own, or a path without spaces inside a sentence). The Mac
+// panel shows such a page; here it is attached to the decision's thread so
+// the page can be opened from Slack too.
+const PAGE_ATTACH_LIMIT = 3;
+const PAGE_ATTACH_BYTES = 20 * 1024 * 1024;
+function localPagePaths(body) {
+  const found = [];
+  const add = (value) => { if (!found.includes(value) && !value.includes("***")) found.push(value); };
+  for (const line of String(body || "").split("\n")) {
+    const whole = line.match(/^\s*(?:[^\/:：\n]{1,12}[:：])?\s*(\/[^、。,，]*\.html?)\s*$/i);
+    if (whole && !whole[1].includes("://")) { add(whole[1]); continue; }
+    for (const match of line.matchAll(/(?:^|[\s(（「"'`:：、，,])(\/(?!\/)[^\s<>"'`「」()（）、。]+\.html?)(?=$|[\s)）」"'`、。,])/gi)) add(match[1]);
+  }
+  return found.slice(0, PAGE_ATTACH_LIMIT);
+}
+// Regular files only, within the size limit; anything else is skipped.
+function attachablePages(body) {
+  return localPagePaths(body).filter((file) => {
+    try {
+      const stat = fs.lstatSync(file);
+      return stat.isFile() && stat.size > 0 && stat.size <= PAGE_ATTACH_BYTES;
+    } catch { return false; }
+  });
 }
 
 // --- Sabera relay (unix-socket WebSocket) -----------------------------------
@@ -1482,6 +1510,24 @@ export class SlackDecisionsDaemon {
     } finally { entry.posting = false; }
   }
 
+  // Attach the local pages the body names to the decision's thread, once.
+  // The bot's own thread replies are not read as answers, and are removed
+  // with the post (deletePostByTs), which also deletes the uploaded files.
+  async attachPages(entry) {
+    if (entry.pagesAttached || entry.machineId !== "local" || !entry.post) return;
+    entry.pagesAttached = true;
+    const post = entry.post;
+    for (const file of attachablePages(entry.decision.body)) {
+      if (entry.resolved || this.stopped || entry.post !== post) return;
+      try {
+        await this.slack.uploadFile({ filePath: file, threadTs: post.ts });
+        this.log(`Slack のスレッドにページを添付: ${path.basename(file)} (${post.ts})`);
+      } catch (error) {
+        this.log(`ページの添付に失敗 (${path.basename(file)}): ${error.message}`);
+      }
+    }
+  }
+
   async postUnseenDecision(entry) {
     if (entry.resolved || entry.superseded || this.stopped || this.machinesDown.has(entry.machineId) || (entry.decision.status && entry.decision.status !== "pending")) return;
     const { decision, machine } = entry;
@@ -1578,6 +1624,7 @@ export class SlackDecisionsDaemon {
         await this.slack.addReactions(posted.ts, emojis);
       }
       this.log(`Slack へ投稿: ${decision.decision_id} (${posted.ts})`);
+      void this.attachPages(entry);
     } catch (error) {
       this.log(`Slack 投稿に失敗 (${decision.decision_id}): ${error.message}`);
       if (!entry.resolved && !this.stopped) {
@@ -1835,6 +1882,10 @@ export class SlackDecisionsDaemon {
     for (const reply of replies) {
       if (reply.ts === post.ts) continue;
       if (!reply.bot_id && reply.user !== this.botUserId) continue;
+      for (const file of reply.files || []) {
+        try { await this.slack.api("files.delete", { file: file.id }, { form: true }); }
+        catch (error) { this.log(`添付ファイルの削除に失敗 (${file.id}): ${error.message}`); }
+      }
       try {
         await this.retryPostMutation(() => this.slack.deleteMessage(reply.ts), stillOwned);
       } catch (error) {
@@ -2925,6 +2976,8 @@ if (invokedAsScript) {
 }
 
 export {
+  localPagePaths,
+  attachablePages,
   buildDecisionBlocks,
   createRunAnswer,
   resolveIkesuBin,
