@@ -132,3 +132,16 @@ test("native panel can identify guard decisions without changing origin details 
  assert.deepEqual(spec.options.map(o=>o.id),input.options.map(o=>o.id));
  assert.equal(buildDialogSpec(decision({kind:"agent_prompt"}),machine).kind,"agent_prompt");
 });
+
+test("local media paths leave the shown body but stay in the decision body and the media list", () => {
+  const video = "/Users/x/out/a.mp4";
+  const body = `差し替えです。\n動画: ${video}\n参考 https://example.com/ref`;
+  const spec = buildDialogSpec(decision({ kind: "ask", body, question_label: "" }), machine);
+  assert.equal(spec.body, body);
+  assert.equal(spec.display_body, "差し替えです。\n参考 https://example.com/ref");
+  assert.deepEqual(spec.media_sources, ["https://example.com/ref", video]);
+  // Nothing to hide: the field is absent and the panel shows body as before.
+  assert.equal("display_body" in buildDialogSpec(decision({ kind: "ask", body: "本文 https://example.com/ref" }), machine), false);
+  // Guard bodies are compared with the command text, so they are never edited.
+  assert.equal("display_body" in buildDialogSpec(decision({ body }), machine), false);
+});

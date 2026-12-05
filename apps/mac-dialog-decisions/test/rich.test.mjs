@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { discoverRichContent, publicAddress, fetchPublic, pageMetadata } from '../rich.mjs';
+import { discoverRichContent, displayBody, publicAddress, fetchPublic, pageMetadata } from '../rich.mjs';
 
 test('rich discovery uses visible fields only, deduplicates and applies agreed counts', () => {
   const found = discoverRichContent({title:'https://example.com/a', body:'画像: /tmp/日本語 添付/1.png\nhttps://example.com/a\nhttps://example.com/b.jpg\nhttps://example.com/c\nhttps://example.com/d', options:[{description:'https://example.com/e'}], details:[{value:'https://secret.example/'}]});
@@ -55,4 +55,20 @@ test('paths after 【動画】-style labels and before （…） or 【…】 ar
  assert.deepEqual(discoverRichContent({body:'パス:/Users/x/a.png'}).images,['/Users/x/a.png']);
  // http(s) .html stays an ordinary link, not a local page.
  assert.equal(discoverRichContent({body:'https://example.test/a.html'}).pages,undefined);
+});
+
+test('display body drops lines that only name a listed local file and keeps the rest', () => {
+ const video='/Users/x/out/r34 clips/a.mp4', image='/tmp/日本語 空白.png', page='/Users/x/check.html';
+ const body=['5カット目です。',`動画: ${video}`,'',image,`- 確認ページ：\`${page}\``,'![図](/tmp/%E6%97%A5%E6%9C%AC%E8%AA%9E%20%E7%A9%BA%E7%99%BD.png)','','参考 https://example.com/a.mp4',`結果は ${video} にあります`,'動画: /Users/x/other.mp4'].join('\n');
+ const found=discoverRichContent({body});
+ assert.deepEqual(found.videos,[video,'https://example.com/a.mp4','/Users/x/other.mp4']);
+ // Only the sources passed in are hidden: here the other video stays visible.
+ const shown=displayBody(body,[video,image,page,'https://example.com/a.mp4']);
+ assert.equal(shown,['5カット目です。','','参考 https://example.com/a.mp4',`結果は ${video} にあります`,'動画: /Users/x/other.mp4'].join('\n'));
+ // Discovery reads the untouched body, so the media list is the same.
+ assert.deepEqual(discoverRichContent({body}),found);
+ assert.equal(displayBody(`動画: ${video}`,[video]),'');
+ assert.equal(displayBody('本文だけ',[video]),'本文だけ');
+ assert.equal(displayBody('https://example.com/a.mp4',['https://example.com/a.mp4']),'https://example.com/a.mp4');
+ assert.equal(displayBody('空行\n\n\n\nは残す',[]),'空行\n\n\n\nは残す');
 });
