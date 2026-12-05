@@ -118,6 +118,32 @@ enum Look {
   static let accent = NSColor.controlAccentColor
 }
 
+// A decision with a video gets a wider window and media column, so a 16:9
+// video is about `target` points wide. Other decisions keep the usual layout.
+enum VideoLook {
+  static let target: CGFloat = 900
+  static let floor: CGFloat = 320
+  static let text: CGFloat = 440     // left column: question and body
+  static let gutter: CGFloat = 40    // media column padding and scroller
+  static let margin: CGFloat = 40    // kept free around the window
+  static let caption: CGFloat = 62   // column insets and the file name above the video
+}
+
+func isVideoSource(_ source: String) -> Bool {
+  let path = source.hasPrefix("/") ? source : URL(string: source)?.path ?? source
+  return ["mp4", "mov", "m4v", "webm", "ogv", "ogg"].contains((path as NSString).pathExtension.lowercased())
+}
+
+// Video width for the screen: the target, or what fits beside the text column
+// and, once the fixed bottom bar is measured, above it.
+func videoWidth(screen: NSSize, regionHeight: CGFloat? = nil) -> CGFloat {
+  var width = min(VideoLook.target, screen.width - VideoLook.margin - VideoLook.text - VideoLook.gutter)
+  if let regionHeight { width = min(width, ((regionHeight - VideoLook.caption) * 16 / 9).rounded(.down)) }
+  return max(VideoLook.floor, width)
+}
+
+func videoWindowWidth(video: CGFloat) -> CGFloat { max(Look.width, VideoLook.text + video + VideoLook.gutter) }
+
 // WebM/OGG play in WebKit. Sound is on; nothing plays until asked.
 func webVideoDocument(_ url: URL) -> String {
   "<html><head><meta name=\"viewport\" content=\"width=device-width\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; media-src file:;\"></head><body style=\"margin:0;background:black\"><video controls playsinline preload=\"metadata\" style=\"width:100%;height:100%\" src=\"" + url.absoluteString + "\"></video></body></html>"
@@ -367,6 +393,8 @@ final class DialogController: NSObject, NSWindowDelegate {
   var videoDocuments: [URL] = []
   var videoViews: [NSView] = []
   weak var lastVideo: NSView?
+  var hasVideo: Bool { (spec.media_sources ?? []).contains(where: isVideoSource) }
+  var mediaWidth: NSLayoutConstraint?
   var richWarningShown = false
   let imageWork = OperationQueue()
   var answerPending = false
@@ -731,7 +759,9 @@ final class DialogController: NSObject, NSWindowDelegate {
       richStack.topAnchor.constraint(equalTo: mediaDocument.topAnchor, constant: 18),
       richStack.bottomAnchor.constraint(equalTo: mediaDocument.bottomAnchor, constant: -14),
     ])
-    for source in spec.media_sources ?? [] { _ = mediaCard(source) }
+    // Videos lead the list, so the first one is in view without scrolling.
+    let sources = spec.media_sources ?? []
+    for source in sources.filter(isVideoSource) + sources.filter({ !isVideoSource($0) }) { _ = mediaCard(source) }
 
     if let details = spec.details, !details.isEmpty {
       let grid = NSStackView()
@@ -887,7 +917,6 @@ final class DialogController: NSObject, NSWindowDelegate {
       richScroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
       richScroll.topAnchor.constraint(equalTo: root.topAnchor),
       richScroll.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
-      richScroll.widthAnchor.constraint(equalTo: root.widthAnchor, multiplier: 0.32),
       scroll.topAnchor.constraint(equalTo: root.topAnchor),
       separator.leadingAnchor.constraint(equalTo: root.leadingAnchor),
       separator.trailingAnchor.constraint(equalTo: root.trailingAnchor),
@@ -899,8 +928,16 @@ final class DialogController: NSObject, NSWindowDelegate {
     ])
 
     let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+    func mediaColumn(_ multiplier: CGFloat) {
+      mediaWidth?.isActive = false
+      mediaWidth = richScroll.widthAnchor.constraint(equalTo: root.widthAnchor, multiplier: multiplier)
+      mediaWidth?.isActive = true
+    }
+    var video = hasVideo ? videoWidth(screen: screen.size) : 0
+    var width = hasVideo ? videoWindowWidth(video: video) : Look.width
+    mediaColumn(hasVideo ? (video + VideoLook.gutter) / width : 0.32)
     panel = KeyPanel(
-      contentRect: NSRect(x: 0, y: 0, width: Look.width, height: 400),
+      contentRect: NSRect(x: 0, y: 0, width: width, height: 400),
       styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
       backing: .buffered, defer: false)
     panel.title = spec.window_title
@@ -915,16 +952,31 @@ final class DialogController: NSObject, NSWindowDelegate {
     // Size: as tall as the content needs at the real width, capped to 85% of
     // the screen (the premise scrolls; the buttons never leave the window).
     root.layoutSubtreeIfNeeded()
-    let contentHeight = stack.fittingSize.height + 32
-    let bottomHeight = bottom.fittingSize.height
+    var contentHeight = stack.fittingSize.height + 32
+    var bottomHeight = bottom.fittingSize.height
+    let chromeHeight = panel.frame.height - panel.contentLayoutRect.height
+    var height = min(max(contentHeight + bottomHeight + 2, Look.width * 0.6), screen.height * 0.85, Look.width * 0.85)
+    if hasVideo {
+      // The video has to fit above the fixed bottom bar: narrow it (and the
+      // window) when the screen is short, then give the window that height.
+      let limit = screen.height - VideoLook.margin - chromeHeight
+      video = videoWidth(screen: screen.size, regionHeight: limit - bottomHeight - 2)
+      width = videoWindowWidth(video: video)
+      mediaColumn((video + VideoLook.gutter) / width)
+      panel.setContentSize(NSSize(width: width, height: 400))
+      root.layoutSubtreeIfNeeded()
+      contentHeight = stack.fittingSize.height + 32
+      bottomHeight = bottom.fittingSize.height
+      let region = max(contentHeight, VideoLook.caption + (video * 9 / 16).rounded(.up))
+      height = min(max(region + bottomHeight + 2, Look.width * 0.6), limit)
+    }
     if !cards.isEmpty || spec.allow_text {
-      let chromeHeight = panel.frame.height - panel.contentLayoutRect.height
       panel.minSize.height = max(panel.minSize.height, bottomHeight + chromeHeight)
     }
-    let height = min(max(contentHeight + bottomHeight + 2, Look.width * 0.6), screen.height * 0.85, Look.width * 0.85)
-    panel.setContentSize(NSSize(width: Look.width, height: height))
+    panel.setContentSize(NSSize(width: width, height: height))
     panel.center()
-    panel.setFrameTopLeftPoint(NSPoint(x: panel.frame.minX, y: screen.maxY - 60))
+    let top = hasVideo ? min(60, max(10, (screen.height - panel.frame.height) / 2)) : 60
+    panel.setFrameTopLeftPoint(NSPoint(x: panel.frame.minX, y: screen.maxY - top))
     if let draft = spec.draft {
       for card in cards { card.checked = draft.option_ids.contains(card.option.id) }
       textView?.string = draft.text
@@ -1344,7 +1396,8 @@ extension DialogController {
           if !self.richWarningShown {
             self.richWarningShown = true
             let hint = label("画像内の秘密は伏せ字になりません。", size: Look.small, color: .secondaryLabelColor, selectable: false)
-            self.richStack.insertArrangedSubview(hint, at: 0)
+            let videos = (self.spec.media_sources ?? []).filter(isVideoSource).count
+            self.richStack.insertArrangedSubview(hint, at: min(videos, self.richStack.arrangedSubviews.count))
           }
           let button = ImagePreviewButton(path: path, bitmap: bitmap, maxHeight: height)
           stack.addArrangedSubview(button)
