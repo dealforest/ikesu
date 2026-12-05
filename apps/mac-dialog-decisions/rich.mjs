@@ -35,7 +35,7 @@ export function discoverRichContent(spec) {
     plain=plain.replace(/!?\[[^\]\n]*\]\(\s*(?:<([^>\n]+)>|([^\s)]+))(?:\s+["'][^"'\n]*["'])?\s*\)/g,(match,angle,bare,index)=>{
       candidates.push({value:angle||bare,index,encoded:true});return ' '.repeat(match.length);
     });
-    const whole=plain.match(/^(?:画像|スクショ|添付画像|動画)[:：]\s*(\/.*\.(?:png|jpe?g|gif|webp|mp4|mov|m4v|webm|ogv|ogg|html?))\s*$/i)||plain.match(/^\s*(\/.*\.(?:png|jpe?g|gif|webp|mp4|mov|m4v|webm|ogv|ogg|html?))\s*$/i);
+    const whole=plain.match(/^(?:画像|スクショ|添付画像|動画|HTML|ページ|資料)[:：]\s*(\/.*\.(?:png|jpe?g|gif|webp|mp4|mov|m4v|webm|ogv|ogg|html?))\s*$/i)||plain.match(/^\s*(\/.*\.(?:png|jpe?g|gif|webp|mp4|mov|m4v|webm|ogv|ogg|html?))\s*$/i);
     if(whole)candidates.push({value:whole[1],index:0,encoded:false});
     else {
       for(const match of plain.matchAll(/["'「<](\/[^"'」>\n]+\.(?:png|jpe?g|gif|webp|mp4|mov|m4v|webm|ogv|ogg|html?))["'」>]/gi))candidates.push({value:match[1],index:match.index,encoded:false});

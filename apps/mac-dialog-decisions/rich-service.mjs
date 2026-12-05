@@ -163,6 +163,12 @@ export class RichService {
       const file=await this.cacheVideo(machine,source,signal);cached.push(file);signal.throwIfAborted();
       publish({status:'rich_video',index,path:file,source});
     }catch(error){if(!signal.aborted)publish({status:'rich_error',source,message:`動画を表示できません: ${error.message}`});}}),
+    // A local .html page is shown inside the panel from a private copy.
+    ...(found.pages || []).map(async(source,index)=>{try {
+      const data=await this.readImage(machine,source,signal,RICH_LIMITS.attachmentBytes);
+      const file=await this.cache(data,'.html',signal);cached.push(file);signal.throwIfAborted();
+      publish({status:'rich_page',index,path:file,source});
+    }catch(error){if(!signal.aborted)publish({status:'rich_error',source,message:`ページを表示できません: ${error.message}`});}}),
     ...found.images.map(async(source,index)=>{try {await image(source,index);}catch(error){if(!signal.aborted)publish({status:'rich_error',message:`画像を表示できません: ${error.message}`});}}),
     ...linkCards.map(async(url,index)=>{try {const response=await fetchPublic(url,{...this.network,signal});if(!/html/i.test(response.type)) return; await this.card(url,response,index,signal,cached,publish);
     }catch{}})
