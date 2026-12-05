@@ -416,7 +416,8 @@ class SlackClient {
     const upload = await fetch(meta.upload_url, {
       method: "POST",
       body: data,
-      signal: AbortSignal.timeout(300_000),
+      // Five minutes, and longer for a large video (about 1 MB/s at worst).
+      signal: AbortSignal.timeout(Math.max(300_000, Math.ceil(data.length / 1_000_000) * 1_000)),
     });
     if (!upload.ok) {
       throw new Error(`binary upload failed: ${upload.status}`);
@@ -438,32 +439,40 @@ class SlackClient {
   }
 }
 
-// --- local pages named in a decision body -----------------------------------
-// A decision body can name an HTML page on this machine ("HTML: /…/x.html" on
-// a line of its own, or a path without spaces inside a sentence). The Mac
-// panel shows such a page; here it is attached to the decision's thread so
-// the page can be opened from Slack too.
-const PAGE_ATTACH_LIMIT = 3;
+// --- local files named in a decision body -----------------------------------
+// A decision body can name an HTML page or a video on this machine
+// ("HTML: /…/x.html" or "動画: /…/x.mp4" on a line of its own, or a path
+// without spaces inside a sentence). The Mac panel shows such files; here
+// they are attached to the decision's thread so they can be opened from
+// Slack too.
+const MEDIA_ATTACH_LIMIT = 4;
 const PAGE_ATTACH_BYTES = 20 * 1024 * 1024;
-function localPagePaths(body) {
+const VIDEO_ATTACH_BYTES = 1024 * 1024 * 1024;
+const MEDIA_EXTENSIONS = "html?|mp4|mov|m4v|webm";
+function isPagePath(file) { return /\.html?$/i.test(file); }
+function localMediaPaths(body) {
   const found = [];
   const add = (value) => { if (!found.includes(value) && !value.includes("***")) found.push(value); };
+  const wholeLine = new RegExp(`^\\s*(?:[^\\/:：\\n]{1,12}[:：])?\\s*(\\/[^、。,，]*\\.(?:${MEDIA_EXTENSIONS}))\\s*$`, "i");
+  const inSentence = new RegExp(`(?:^|[\\s(（「"'\`:：、，,])(\\/(?!\\/)[^\\s<>"'\`「」()（）、。]+\\.(?:${MEDIA_EXTENSIONS}))(?=$|[\\s)）」"'\`、。,])`, "gi");
   for (const line of String(body || "").split("\n")) {
-    const whole = line.match(/^\s*(?:[^\/:：\n]{1,12}[:：])?\s*(\/[^、。,，]*\.html?)\s*$/i);
+    const whole = line.match(wholeLine);
     if (whole && !whole[1].includes("://")) { add(whole[1]); continue; }
-    for (const match of line.matchAll(/(?:^|[\s(（「"'`:：、，,])(\/(?!\/)[^\s<>"'`「」()（）、。]+\.html?)(?=$|[\s)）」"'`、。,])/gi)) add(match[1]);
+    for (const match of line.matchAll(inSentence)) add(match[1]);
   }
-  return found.slice(0, PAGE_ATTACH_LIMIT);
+  return found.slice(0, MEDIA_ATTACH_LIMIT);
 }
+function localPagePaths(body) { return localMediaPaths(body).filter(isPagePath); }
 // Regular files only, within the size limit; anything else is skipped.
-function attachablePages(body) {
-  return localPagePaths(body).filter((file) => {
+function attachableMedia(body) {
+  return localMediaPaths(body).filter((file) => {
     try {
       const stat = fs.lstatSync(file);
-      return stat.isFile() && stat.size > 0 && stat.size <= PAGE_ATTACH_BYTES;
+      return stat.isFile() && stat.size > 0 && stat.size <= (isPagePath(file) ? PAGE_ATTACH_BYTES : VIDEO_ATTACH_BYTES);
     } catch { return false; }
   });
 }
+function attachablePages(body) { return attachableMedia(body).filter(isPagePath); }
 
 // --- Sabera relay (unix-socket WebSocket) -----------------------------------
 // The saberante hub (`sabera.py serve`) owns ~/.sabera-relay.sock. A local
@@ -1510,20 +1519,20 @@ export class SlackDecisionsDaemon {
     } finally { entry.posting = false; }
   }
 
-  // Attach the local pages the body names to the decision's thread, once.
+  // Attach the local pages and videos the body names to the decision's thread, once.
   // The bot's own thread replies are not read as answers, and are removed
   // with the post (deletePostByTs), which also deletes the uploaded files.
   async attachPages(entry) {
     if (entry.pagesAttached || entry.machineId !== "local" || !entry.post) return;
     entry.pagesAttached = true;
     const post = entry.post;
-    for (const file of attachablePages(entry.decision.body)) {
+    for (const file of attachableMedia(entry.decision.body)) {
       if (entry.resolved || this.stopped || entry.post !== post) return;
       try {
         await this.slack.uploadFile({ filePath: file, threadTs: post.ts });
-        this.log(`Slack のスレッドにページを添付: ${path.basename(file)} (${post.ts})`);
+        this.log(`Slack のスレッドにファイルを添付: ${path.basename(file)} (${post.ts})`);
       } catch (error) {
-        this.log(`ページの添付に失敗 (${path.basename(file)}): ${error.message}`);
+        this.log(`ファイルの添付に失敗 (${path.basename(file)}): ${error.message}`);
       }
     }
   }
@@ -2976,7 +2985,9 @@ if (invokedAsScript) {
 }
 
 export {
+  localMediaPaths,
   localPagePaths,
+  attachableMedia,
   attachablePages,
   buildDecisionBlocks,
   createRunAnswer,
