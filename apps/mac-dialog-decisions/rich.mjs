@@ -50,6 +50,31 @@ export function discoverRichContent(spec) {
   }
   return {links,images:images.slice(0,RICH_LIMITS.images),...(videos.length?{videos:videos.slice(0,RICH_LIMITS.images)}:{}),...(pages.length?{pages:pages.slice(0,RICH_LIMITS.cards)}:{})};
 }
+// The panel's copy of the body without the lines that only name a local media
+// file already listed beside it ("動画: /…/x.mp4", a bare path, a quoted path or
+// a Markdown destination on a line of its own). The decision's body is not
+// changed; paths inside a sentence and http(s) links stay as written.
+export function displayBody(body, sources) {
+  const text=String(body||'');
+  const local=new Set((sources||[]).filter(source=>typeof source==='string'&&source.startsWith('/')));
+  if(!local.size) return text;
+  const label='(?:[-*・•]\\s+)?(?:[^\\/:：`\\n。、]{1,12}[:：]|【[^】\\n]{1,12}】)?\\s*';
+  const plain=new RegExp('^\\s*'+label+'(?:`(\\/[^`]+)`|"(\\/[^"]+)"|「(\\/[^」]+)」|<(\\/[^>]+)>|(\\/.*?))\\s*$','u');
+  const markdown=new RegExp('^\\s*'+label+'!?\\[[^\\]]*\\]\\(\\s*(?:<(\\/[^>]+)>|(\\/[^\\s)]+))(?:\\s+["\'][^"\']*["\'])?\\s*\\)\\s*$','u');
+  let removed=false;
+  const kept=text.split('\n').filter(line=>{
+    const direct=line.match(plain);
+    let source=direct&&direct.slice(1).find(Boolean);
+    if(!source) {
+      const linked=line.match(markdown);
+      if(linked) {try {source=decodeURIComponent(linked[1]||linked[2]);} catch {}}
+    }
+    if(!source||!local.has(source)) return true;
+    removed=true;return false;
+  });
+  if(!removed) return text;
+  return kept.join('\n').replace(/\n{3,}/g,'\n\n').replace(/^\n+|\n+$/g,'');
+}
 export function publicAddress(address) {
   const version=net.isIP(address);
   if(version===4) {

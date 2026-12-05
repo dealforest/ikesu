@@ -55,6 +55,7 @@ struct DialogSpec: Decodable {
   let question_label: String?
   let title: String
   let body: String?
+  let display_body: String?  // body without the lines naming a listed local file
   let details: [DialogDetail]?
   let options: [DialogOption]
   let multi_select: Bool
@@ -651,7 +652,7 @@ final class DialogController: NSObject, NSWindowDelegate {
       }
     } else if let reason = requestReason, !shortReason {
       full(richLabel("申請文：" + reason, size: Look.base, weight: .semibold, color: .systemBlue))
-    } else if let body = spec.body, !body.isEmpty, requestReason == nil {
+    } else if let body = spec.display_body ?? spec.body, !body.isEmpty, requestReason == nil {
       let commands = (spec.details ?? []).filter { ["コマンド", "対象コマンド"].contains($0.label) }.map { $0.value }
       let ranges = spec.kind == "command_guard" ? commandBodyRanges(body, commands: commands) : []
       func bodyLabel(_ text: String, offset: Int, weight: NSFont.Weight = .regular, color: NSColor = .labelColor) -> RichTextLabel {
@@ -1218,7 +1219,9 @@ extension DialogController {
     if let card = mediaCards[source] { return card }
     let card = NSStackView()
     card.orientation = .vertical; card.alignment = .leading; card.spacing = 6
-    let caption = richLabel(source, size: Look.small)
+    // A local file is listed by name; its full path is in the tooltip.
+    let caption = richLabel(source.hasPrefix("/") ? (source as NSString).lastPathComponent : source, size: Look.small)
+    if source.hasPrefix("/") { caption.toolTip = source }
     caption.delegate = self
     card.addArrangedSubview(caption)
     richStack.addArrangedSubview(card)
