@@ -3,24 +3,27 @@ package tui
 import (
 	"encoding/base64"
 	"fmt"
-	"os"
-	"os/exec"
-	"runtime"
 	"strings"
 	"time"
+
+	"github.com/kazuph/ikesu/internal/platform"
 )
 
 // SSH copies travel to the viewing terminal. Local macOS copies use the
 // pasteboard when available; an unavailable pasteboard falls back to OSC 52.
 func (a *App) writeClipboard(text string) error {
-	if runtime.GOOS == "darwin" && os.Getenv("SSH_CONNECTION") == "" && os.Getenv("SSH_CLIENT") == "" && os.Getenv("SSH_TTY") == "" {
-		cmd := exec.Command("/usr/bin/pbcopy")
-		cmd.Stdin = strings.NewReader(text)
-		if cmd.Run() == nil {
-			return nil
-		}
+	if platform.UseLocalPasteboard() && platform.WritePasteboard(text) == nil {
+		return nil
 	}
 	return a.writeOSC52(text)
+}
+
+func (a *App) writeSelectionClipboard(text string) error {
+	if viewer := a.viewerContext; viewer != nil && viewer.copySelection != nil {
+		viewer.copySelection(text)
+		return nil
+	}
+	return a.writeClipboard(text)
 }
 
 func (a *App) writeLinkClipboard(text string) error {

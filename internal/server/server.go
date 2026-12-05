@@ -1092,6 +1092,18 @@ func (s *Server) attach(conn net.Conn) {
 				c.post(result)
 			})
 		}
+		if endpoint.Allows(available, 1, hello.Methods, endpoint.CopySelectionMessage) &&
+			endpoint.Allows(available, 1, s.endpointPeer.Methods, endpoint.CopySelectionMessage) {
+			c.viewer.SetSelectionCopier(func(text string) {
+				result := clientMsg{Type: endpoint.CopySelectionMessage}
+				if len(text) > endpoint.MaxClipboardBytes {
+					result.Reason = "選択範囲が 1 MiB の上限を超えています"
+				} else {
+					result.Data = encode64([]byte(text))
+				}
+				c.post(result)
+			})
+		}
 		legacySidebar := !endpoint.Allows(available, endpoint.MachineGeneration, hello.Methods, "workspace_new")
 		menuRight := !legacySidebar && !endpoint.Allows(available, endpoint.MachineGeneration, hello.Methods, endpoint.SidebarMenuLeft)
 		c.viewer.SetLegacySidebarControls(legacySidebar, menuRight)

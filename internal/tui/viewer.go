@@ -29,6 +29,7 @@ type Viewer struct {
 	rightSidebarPlugins bool
 	panelRules          bool
 	copyText            func(string, error)
+	copySelection       func(string)
 }
 
 func (v *Viewer) SetContinuousSidebarRows(supported bool) {
@@ -124,6 +125,10 @@ func (v *Viewer) SetLinkOpener(open func(string) error) {
 
 func (v *Viewer) SetTextCopier(copyText func(string, error)) {
 	v.copyText = copyText
+}
+
+func (v *Viewer) SetSelectionCopier(copySelection func(string)) {
+	v.copySelection = copySelection
 }
 
 func (v *Viewer) with(a *App, fn func(*App)) {

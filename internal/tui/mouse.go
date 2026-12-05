@@ -677,7 +677,7 @@ func (a *App) finishSelection() {
 	if text == "" {
 		return
 	}
-	if err := a.writeClipboard(text); err != nil {
+	if err := a.writeSelectionClipboard(text); err != nil {
 		return
 	}
 	a.copiedText(text)
