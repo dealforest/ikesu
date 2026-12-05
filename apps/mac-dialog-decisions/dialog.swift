@@ -142,6 +142,25 @@ func videoWidth(screen: NSSize, regionHeight: CGFloat? = nil) -> CGFloat {
   return max(VideoLook.floor, width)
 }
 
+func isPageSource(_ source: String) -> Bool {
+  source.hasPrefix("/") && ["html", "htm"].contains((source as NSString).pathExtension.lowercased())
+}
+
+// A local page is laid out as if the column were `PageLook.layout` points
+// wide and scaled down to fit, so a document made for a browser window keeps
+// its shape. Its box is as tall as the room above the bottom bar allows.
+enum PageLook {
+  static let layout: CGFloat = 1280
+  static let floor: CGFloat = 240
+  static let button: CGFloat = 34    // the "open in browser" row under the page
+}
+
+func pageZoom(width: CGFloat) -> CGFloat { min(1, max(0.4, width / PageLook.layout)) }
+
+func pageHeight(width: CGFloat, regionHeight: CGFloat) -> CGFloat {
+  max(PageLook.floor, min((width * 3 / 4).rounded(.down), regionHeight - VideoLook.caption - PageLook.button))
+}
+
 func videoWindowWidth(video: CGFloat) -> CGFloat { max(Look.width, VideoLook.text + video + VideoLook.gutter) }
 
 // WebM/OGG play in WebKit. Sound is on; nothing plays until asked.
@@ -394,6 +413,10 @@ final class DialogController: NSObject, NSWindowDelegate {
   var videoViews: [NSView] = []
   weak var lastVideo: NSView?
   var hasVideo: Bool { (spec.media_sources ?? []).contains(where: isVideoSource) }
+  var hasPage: Bool { (spec.media_sources ?? []).contains(where: isPageSource) }
+  var pageViews: [WKWebView] = []
+  var pageBox: CGFloat = 0
+  let pageGuard = PageNavigation()
   var mediaWidth: NSLayoutConstraint?
   var richWarningShown = false
   let imageWork = OperationQueue()
@@ -434,7 +457,7 @@ final class DialogController: NSObject, NSWindowDelegate {
     closed = true
     imageWork.cancelAllOperations()
     for player in players { player.pause(); player.replaceCurrentItem(with: nil) }
-    for video in webVideos { video.stopLoading(); video.loadHTMLString("", baseURL: nil) }
+    for video in webVideos + pageViews { video.stopLoading(); video.loadHTMLString("", baseURL: nil) }
     for document in videoDocuments { try? FileManager.default.removeItem(at: document) }
     saveDraft()
     panel.orderOut(nil)
@@ -933,9 +956,10 @@ final class DialogController: NSObject, NSWindowDelegate {
       mediaWidth = richScroll.widthAnchor.constraint(equalTo: root.widthAnchor, multiplier: multiplier)
       mediaWidth?.isActive = true
     }
-    var video = hasVideo ? videoWidth(screen: screen.size) : 0
-    var width = hasVideo ? videoWindowWidth(video: video) : Look.width
-    mediaColumn(hasVideo ? (video + VideoLook.gutter) / width : 0.32)
+    let wide = hasVideo || hasPage
+    var video = wide ? videoWidth(screen: screen.size) : 0
+    var width = wide ? videoWindowWidth(video: video) : Look.width
+    mediaColumn(wide ? (video + VideoLook.gutter) / width : 0.32)
     panel = KeyPanel(
       contentRect: NSRect(x: 0, y: 0, width: width, height: 400),
       styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
@@ -969,13 +993,19 @@ final class DialogController: NSObject, NSWindowDelegate {
       bottomHeight = bottom.fittingSize.height
       let region = max(contentHeight, VideoLook.caption + (video * 9 / 16).rounded(.up))
       height = min(max(region + bottomHeight + 2, Look.width * 0.6), limit)
+    } else if hasPage {
+      // A page takes the room the screen has above the fixed bottom bar.
+      let limit = screen.height - VideoLook.margin - chromeHeight
+      pageBox = pageHeight(width: video, regionHeight: limit - bottomHeight - 2)
+      let region = max(contentHeight, VideoLook.caption + PageLook.button + pageBox)
+      height = min(max(region + bottomHeight + 2, Look.width * 0.6), limit)
     }
     if !cards.isEmpty || spec.allow_text {
       panel.minSize.height = max(panel.minSize.height, bottomHeight + chromeHeight)
     }
     panel.setContentSize(NSSize(width: width, height: height))
     panel.center()
-    let top = hasVideo ? min(60, max(10, (screen.height - panel.frame.height) / 2)) : 60
+    let top = wide ? min(60, max(10, (screen.height - panel.frame.height) / 2)) : 60
     panel.setFrameTopLeftPoint(NSPoint(x: panel.frame.minX, y: screen.maxY - top))
     if let draft = spec.draft {
       for card in cards { card.checked = draft.option_ids.contains(card.option.id) }
@@ -1073,6 +1103,28 @@ extension DialogController: NSTextViewDelegate {
     _ = openLink(url)
     return true
   }
+}
+
+// A page shown in the panel stays on its own file. A link the reader clicks
+// opens in the browser; other loads of a new document are refused.
+final class PageNavigation: NSObject, WKNavigationDelegate {
+  var open: (URL) -> Void = { _ in }
+  func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+    guard let url = action.request.url else { decisionHandler(.cancel); return }
+    if action.targetFrame?.isMainFrame == false { decisionHandler(url.isFileURL || url.scheme == "about" || url.scheme == "data" || url.scheme == "blob" ? .allow : .cancel); return }
+    let current = webView.url
+    let same = current == nil || (url.isFileURL && url.path == current?.path)
+    if same || url.scheme == "about" { decisionHandler(.allow); return }
+    if action.navigationType == .linkActivated, ["http", "https"].contains(url.scheme?.lowercased() ?? "") { open(url) }
+    decisionHandler(.cancel)
+  }
+}
+
+final class PageOpenButton: NSButton {
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  var source: URL?
+  var open: (URL) -> Void = { _ in }
+  @objc func press() { if let source { open(source) } }
 }
 
 // Rich content is constructed from the already-redacted display fields only.
@@ -1384,6 +1436,31 @@ extension DialogController {
       videoViews.append(video)
       group.addArrangedSubview(video)
       NSLayoutConstraint.activate([video.widthAnchor.constraint(equalTo: group.widthAnchor), video.heightAnchor.constraint(equalTo: video.widthAnchor, multiplier: 9.0 / 16.0)])
+    } else if status == "rich_page", let path = message["path"] as? String {
+      // The private copy is one file: it can read itself and nothing else on
+      // disk. Links to other places open in the browser.
+      let url = URL(fileURLWithPath: path)
+      let configuration = WKWebViewConfiguration()
+      configuration.websiteDataStore = .nonPersistent()
+      let web = WKWebView(frame: .zero, configuration: configuration)
+      pageGuard.open = { [weak self] in _ = self?.openLink($0) }
+      web.navigationDelegate = pageGuard
+      web.allowsMagnification = true
+      web.translatesAutoresizingMaskIntoConstraints = false
+      let column = richScroll.frame.width - 24
+      web.pageZoom = pageZoom(width: column > 0 ? column : VideoLook.target)
+      web.loadFileURL(url, allowingReadAccessTo: url)
+      pageViews.append(web)
+      group.addArrangedSubview(web)
+      let box = pageBox > 0 ? pageBox : hasVideo ? (column * 9 / 16).rounded(.down) : PageLook.floor
+      NSLayoutConstraint.activate([web.widthAnchor.constraint(equalTo: group.widthAnchor), web.heightAnchor.constraint(equalToConstant: box)])
+      let button = PageOpenButton(title: "ブラウザで開く", target: nil, action: nil)
+      button.bezelStyle = .rounded
+      button.source = URL(fileURLWithPath: source.hasPrefix("/") ? source : path)
+      button.open = { [weak self] in _ = self?.openLink($0) }
+      button.target = button; button.action = #selector(PageOpenButton.press)
+      button.toolTip = "元のファイルを既定のブラウザで開きます。"
+      group.addArrangedSubview(button)
     }
   }
   func loadRichImage(_ path: String, into stack: NSStackView, height: CGFloat = 160) {
