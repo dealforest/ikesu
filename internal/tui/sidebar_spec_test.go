@@ -296,7 +296,7 @@ func TestG2FooterBlankAndSectionBody(t *testing.T) {
 			labels = append(labels, it.Label)
 		}
 	}
-	want := []string{"new workspace", "new tab", "--", "delete idle panes…", "prune merged workspaces…", "--", "settings", "Android pairing QR...", "keybinds", "reload config", "koi: off", "sidebar narrow", "sidebar normal", "sidebar wide", "--", "restore agents...", "reopen closed space…", "--", "detach", "--", "add machine...", "remove machine...", "--", "stop server", "restart", api.UpgradeJobLabel}
+	want := []string{"new workspace", "new tab", "--", "delete idle panes…", "prune merged workspaces…", "--", "settings", "Android pairing QR...", "keybinds", "reload config", "koi: off", "koi theme: koi", "sidebar narrow", "sidebar normal", "sidebar wide", "--", "restore agents...", "reopen closed space…", "--", "detach", "--", "add machine...", "remove machine...", "--", "stop server", "restart", api.UpgradeJobLabel}
 	if !reflect.DeepEqual(labels, want) {
 		t.Fatal(labels)
 	}
