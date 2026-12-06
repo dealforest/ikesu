@@ -39,6 +39,11 @@ func (e *APIError) Error() string {
 	return "unknown_slack_error"
 }
 
+// SlackFile identifies an uploaded file attached to a Slack message.
+type SlackFile struct {
+	ID string `json:"id"`
+}
+
 // SlackMessage represents the subset of Slack message fields inspected by the daemon.
 type SlackMessage struct {
 	TS        string          `json:"ts"`
@@ -48,6 +53,7 @@ type SlackMessage struct {
 	BotID     string          `json:"bot_id,omitempty"`
 	Subtype   string          `json:"subtype,omitempty"`
 	Reactions []SlackReaction `json:"reactions,omitempty"`
+	Files     []SlackFile     `json:"files,omitempty"`
 }
 
 // SlackReaction describes emoji reactions attached to a Slack message.
@@ -338,6 +344,11 @@ func (c *Client) OpenSocketURL(ctx context.Context) (string, error) {
 
 // UploadFile uploads filePath using Slack's external upload flow (with optional preceding comment).
 func (c *Client) UploadFile(ctx context.Context, filePath, title, comment string) (UploadResult, error) {
+	return c.UploadFileToThread(ctx, filePath, title, comment, "")
+}
+
+// UploadFileToThread uploads filePath and optionally attaches it to threadTS.
+func (c *Client) UploadFileToThread(ctx context.Context, filePath, title, comment, threadTS string) (UploadResult, error) {
 	resolved, err := filepath.Abs(filePath)
 	if err != nil {
 		resolved = filePath
@@ -377,16 +388,18 @@ func (c *Client) UploadFile(ctx context.Context, filePath, title, comment string
 		return UploadResult{}, errors.New("files.getUploadURLExternal returned incomplete metadata")
 	}
 
-	upCtx, cancel := context.WithTimeout(ctx, 300*time.Second)
+	// Five minutes, and longer for a large video (about 1 MB/s at worst).
+	uploadTimeout := max(300*time.Second, time.Duration((len(data)+999_999)/1_000_000)*time.Second)
+	upCtx, cancel := context.WithTimeout(ctx, uploadTimeout)
 	defer cancel()
 	upReq, err := http.NewRequestWithContext(upCtx, http.MethodPost, uploadURL, bytes.NewReader(data))
 	if err != nil {
 		return UploadResult{}, err
 	}
 	upClient := c.httpClient()
-	if upClient.Timeout > 0 && upClient.Timeout < 300*time.Second {
+	if upClient.Timeout > 0 && upClient.Timeout < uploadTimeout {
 		cloned := *upClient
-		cloned.Timeout = 300 * time.Second
+		cloned.Timeout = uploadTimeout
 		upClient = &cloned
 	}
 	upResp, err := upClient.Do(upReq)
@@ -398,10 +411,14 @@ func (c *Client) UploadFile(ctx context.Context, filePath, title, comment string
 		return UploadResult{}, fmt.Errorf("binary upload failed: %d", upResp.StatusCode)
 	}
 
-	completed, err := c.API(ctx, "files.completeUploadExternal", map[string]any{
+	completeParams := map[string]any{
 		"files":      []map[string]string{{"id": fileID, "title": fileTitle}},
 		"channel_id": c.Channel,
-	}, false)
+	}
+	if threadTS != "" {
+		completeParams["thread_ts"] = threadTS
+	}
+	completed, err := c.API(ctx, "files.completeUploadExternal", completeParams, false)
 	if err != nil {
 		return UploadResult{}, err
 	}

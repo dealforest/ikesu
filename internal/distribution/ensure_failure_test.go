@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -21,7 +22,9 @@ import (
 // Exercise the installer's activation boundary with the actual CLI/server and
 // actual ensure implementation. Signature validation is a separate earlier gate.
 func TestEnsureRunFailureRollsBackActivation(t *testing.T) {
-	node := fixtureNode(t)
+	if runtime.GOOS != "darwin" {
+		t.Skip("mac-dialog bridge is macOS-only")
+	}
 	repository, err := filepath.Abs("../..")
 	if err != nil {
 		t.Fatal(err)
@@ -130,11 +133,7 @@ func TestEnsureRunFailureRollsBackActivation(t *testing.T) {
 				if err := os.MkdirAll(dir, 0755); err != nil {
 					t.Fatal(err)
 				}
-				files, err := filepath.Glob(filepath.Join(repository, "apps/mac-dialog-decisions", "*.mjs"))
-				if err != nil {
-					t.Fatal(err)
-				}
-				files = append(files, filepath.Join(repository, "apps/mac-dialog-decisions/ikesu-plugin.toml"))
+				files := []string{filepath.Join(repository, "apps/mac-dialog-decisions/ikesu-plugin.toml")}
 				for _, source := range files {
 					data, err := os.ReadFile(source)
 					if err != nil {
@@ -233,10 +232,6 @@ func TestEnsureRunFailureRollsBackActivation(t *testing.T) {
 				if err != nil {
 					return true, err
 				}
-				module := filepath.Join(root, "new/mac-dialog-decisions.mjs")
-				// An import fixture must not look like direct script invocation:
-				// on macOS that would also start the module's AppKit main().
-				js := "const {ensureDaemon,loadConfig}=await import(process.argv[2]); await ensureDaemon(loadConfig(process.env),process.env)"
 				// Keep the fixture environment and only the engine's plugin fields.
 				pluginEnv := []string{}
 				for _, pair := range childEnv {
@@ -246,8 +241,8 @@ func TestEnsureRunFailureRollsBackActivation(t *testing.T) {
 					}
 				}
 				childEnv = fixtureEnvironment(home, append(env, pluginEnv...)...)
-				cmd := fixtureCommand(t, childEnv, node, "--input-type=module", "-e", js, "activation-test", module)
-				// Start only when Node needs the relay, after plugin.link completes.
+				cmd := fixtureCommand(t, childEnv, binary, "bridge", "mac-dialog", "ensure")
+				// Start only when ensure needs the relay, after plugin.link completes.
 				go relay()
 				output, runErr := cmd.CombinedOutput()
 				select {
@@ -276,7 +271,7 @@ func TestEnsureRunFailureRollsBackActivation(t *testing.T) {
 				return true, nil
 			}
 			err = installer.activate(filepath.Join(root, "new"), "new", false)
-			if !concurrentApplied || err == nil || !strings.Contains(err.Error(), "ikesu run に失敗") {
+			if !concurrentApplied || err == nil || !strings.Contains(err.Error(), "ikesu run 失敗") {
 				t.Fatalf("run failure must fail activation: %v", err)
 			}
 			if data, err := os.ReadFile(current); err != nil || string(data) != "old\n" {

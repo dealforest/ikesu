@@ -485,6 +485,17 @@ func BuildDialogSpec(decision api.Decision, machine Machine, queueRemaining int,
 		approvalFields = ApprovalFields(*decision.Body)
 	}
 
+	displayBody := ""
+	if decision.Kind != "command_guard" {
+		localMedia := make([]string, 0, len(media.Images)+len(media.Videos)+len(media.Pages))
+		localMedia = append(localMedia, media.Images...)
+		localMedia = append(localMedia, media.Videos...)
+		localMedia = append(localMedia, media.Pages...)
+		if shown := DisplayBody(body, localMedia); shown != body {
+			displayBody = shown
+		}
+	}
+
 	return DialogSpec{
 		MediaSources:          mediaSources,
 		Kind:                  decision.Kind,
@@ -503,6 +514,7 @@ func BuildDialogSpec(decision api.Decision, machine Machine, queueRemaining int,
 		Machine:               machineName,
 		Title:                 title,
 		Body:                  body,
+		DisplayBody:           displayBody,
 		QuestionLabel:         qLabel,
 		Details:               details,
 		Options:               opts,

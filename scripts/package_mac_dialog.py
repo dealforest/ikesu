@@ -58,11 +58,8 @@ def validate_app_icon(app):
 
 def stage_release_files(repository, package):
     sources = repository / "apps/mac-dialog-decisions"
-    for source in sources.glob("*.mjs"):
-        shutil.copy2(source, package / source.name)
     for name in ("ensure-daemon", "ikesu-plugin.toml"):
         shutil.copy2(sources / name, package / name)
-    shutil.copytree(repository / "third_party/unicode-width", package / "third_party/unicode-width")
 
 
 def main():

@@ -102,7 +102,7 @@ func (r *runner) distributionCLI(p distribution.Product, args []string) int {
 		if err != nil {
 			return true, err
 		}
-		cmd := exec.CommandContext(ctx, "node", filepath.Join(p.Root, "mac-dialog-decisions.mjs"), "ensure")
+		cmd := exec.CommandContext(ctx, exe, "bridge", "mac-dialog", "ensure")
 		cmd.Env = env
 		cmd.Dir = p.Root
 		output, err := cmd.CombinedOutput()

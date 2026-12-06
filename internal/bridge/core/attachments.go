@@ -1087,6 +1087,42 @@ func (r *RichService) Load(ctx context.Context, spec DialogSpec, machineID strin
 		}()
 	}
 
+	for i, src := range found.Pages {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			data, err := r.ReadImage(ctx, machineID, src, RichAttachmentBytes)
+			if err != nil {
+				if ctx.Err() == nil {
+					safePublish(map[string]any{
+						"status":  "rich_error",
+						"source":  src,
+						"message": fmt.Sprintf("ページを表示できません: %v", err),
+					})
+				}
+				return
+			}
+			file, err := r.cacheBytes(data, ".html")
+			if err != nil {
+				if ctx.Err() == nil {
+					safePublish(map[string]any{
+						"status":  "rich_error",
+						"source":  src,
+						"message": fmt.Sprintf("ページを表示できません: %v", err),
+					})
+				}
+				return
+			}
+			addCached(file)
+			safePublish(map[string]any{
+				"status": "rich_page",
+				"index":  i,
+				"path":   file,
+				"source": src,
+			})
+		}()
+	}
+
 	for i, src := range found.Images {
 		wg.Add(1)
 		go func() {

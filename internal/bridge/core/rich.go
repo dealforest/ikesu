@@ -43,7 +43,7 @@ var (
 	visibleURLRe   = regexp.MustCompile(`https?://[^\s<>"'` + "`" + `「」『』]+`)
 	backtickSpanRe = regexp.MustCompile("`([^`\n]+)`")
 	mdLinkRe       = regexp.MustCompile(`!?\[[^\]\n]*\]\(\s*(?:<([^>\n]+)>|([^\s)]+))(?:\s+["'][^"'\n]*["'])?\s*\)`)
-	wholeMediaRe   = regexp.MustCompile(`(?i)^(?:(?:画像|スクショ|添付画像|動画)[:：]\s*)?(/.*\.(?:png|jpe?g|gif|webp|mp4|mov|m4v|webm|ogv|ogg|html?))\s*$`)
+	wholeMediaRe   = regexp.MustCompile(`(?i)^(?:(?:画像|スクショ|添付画像|動画|HTML|ページ|資料)[:：]\s*)?(/.*\.(?:png|jpe?g|gif|webp|mp4|mov|m4v|webm|ogv|ogg|html?))\s*$`)
 	quotedMediaRe  = regexp.MustCompile(`(?i)["'「<](/[^"'」>\n]+\.(?:png|jpe?g|gif|webp|mp4|mov|m4v|webm|ogv|ogg|html?))["'」>]`)
 	bareMediaRe    = regexp.MustCompile(`(?i)(/[^\s<>"'` + "`" + `「」()\[\]（）【】、。，,]+\.(?:png|jpe?g|gif|webp|mp4|mov|m4v|webm|ogv|ogg|html?))`)
 )
@@ -67,6 +67,63 @@ func IsImagePath(value string) bool {
 // IsLocalPagePath reports whether value is an absolute local .html/.htm path.
 func IsLocalPagePath(value string) bool {
 	return strings.HasPrefix(value, "/") && pageExtRe.MatchString(value)
+}
+
+var (
+	displayBodyLabel    = `(?:[-*・•]\s+)?(?:[^\/:：` + "`" + `\n。、]{1,12}[:：]|【[^】\n]{1,12}】)?\s*`
+	displayBodyPlainRe  = regexp.MustCompile(`^\s*` + displayBodyLabel + `(?:` + "`" + `(/[^` + "`" + `]+)` + "`" + `|"(/[^"]+)"|「(/[^」]+)」|<(/[^>]+)>|(/.*?))\s*$`)
+	displayBodyMDRe     = regexp.MustCompile(`^\s*` + displayBodyLabel + `!?\[[^\]]*\]\(\s*(?:<(/[^>]+)>|(/[^\s)]+))(?:\s+["'][^"']*["'])?\s*\)\s*$`)
+	displayBodyBlanksRe = regexp.MustCompile(`\n{3,}`)
+)
+
+// DisplayBody returns body with standalone lines naming a listed local media file omitted.
+// The original decision body is unchanged; inline paths and http(s) links stay as written.
+func DisplayBody(body string, sources []string) string {
+	local := make(map[string]bool, len(sources))
+	for _, s := range sources {
+		if strings.HasPrefix(s, "/") {
+			local[s] = true
+		}
+	}
+	if len(local) == 0 {
+		return body
+	}
+	lines := strings.Split(body, "\n")
+	kept := make([]string, 0, len(lines))
+	removed := false
+	for _, line := range lines {
+		source := ""
+		if m := displayBodyPlainRe.FindStringSubmatch(line); m != nil {
+			for _, sub := range m[1:] {
+				if sub != "" {
+					source = sub
+					break
+				}
+			}
+		}
+		if source == "" {
+			if m := displayBodyMDRe.FindStringSubmatch(line); m != nil {
+				raw := m[1]
+				if raw == "" {
+					raw = m[2]
+				}
+				if decoded, err := url.PathUnescape(raw); err == nil {
+					source = decoded
+				}
+			}
+		}
+		if source != "" && local[source] {
+			removed = true
+			continue
+		}
+		kept = append(kept, line)
+	}
+	if !removed {
+		return body
+	}
+	out := strings.Join(kept, "\n")
+	out = displayBodyBlanksRe.ReplaceAllString(out, "\n\n")
+	return strings.Trim(out, "\n")
 }
 
 func isMediaPath(value string) bool {

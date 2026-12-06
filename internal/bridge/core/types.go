@@ -70,6 +70,7 @@ type DialogSpec struct {
 	Machine               string            `json:"machine"`
 	Title                 string            `json:"title"`
 	Body                  string            `json:"body"`
+	DisplayBody           string            `json:"display_body,omitempty"`
 	QuestionLabel         string            `json:"question_label"`
 	Details               []DetailField     `json:"details"`
 	Options               []SpecOption      `json:"options"`

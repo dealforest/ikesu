@@ -170,6 +170,14 @@ func (m *mockSlack) PostThreadBlocks(_ context.Context, threadTS, text string, b
 	return ts, nil
 }
 
+func (m *mockSlack) UploadFileToThread(_ context.Context, filePath, _, _, _ string) (UploadResult, error) {
+	return UploadResult{OK: true, Type: "file", Channel: m.channel, Path: filePath}, nil
+}
+
+func (m *mockSlack) DeleteFile(_ context.Context, _ string) error {
+	return nil
+}
+
 func (m *mockSlack) AddReactions(_ context.Context, ts string, names []string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
