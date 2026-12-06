@@ -105,6 +105,20 @@ check(controller.handleKey(space()) == nil, "Space is taken again")
 pump(0.4)
 check(player.timeControlStatus == .paused, "Space pauses the video")
 
+// The button beside the file name hands the original file to its own app and stops the panel's player.
+func openButton(_ view: NSView) -> SourceOpenButton? { (view as? SourceOpenButton) ?? view.subviews.lazy.compactMap(openButton).first }
+var opened: [URL] = []
+controller.openLink = { opened.append($0); return true }
+guard let openBtn = openButton(content) else { fputs("FAIL: no open button on the video card\n", stderr); exit(1) }
+check(openBtn.title == "別のアプリで開く" && inside(openBtn, controller.richScroll.contentView), "open button is visible above the video")
+_ = controller.handleKey(space())
+pump(0.6)
+check(player.timeControlStatus != .paused, "playing before the button")
+openBtn.press()
+pump(0.3)
+check(opened == [URL(fileURLWithPath: video)], "button opens the original file: \(opened)")
+check(player.timeControlStatus == .paused, "the panel's player stops when the file opens elsewhere")
+
 // With two videos Space goes to the one clicked last.
 controller.respond(["status": "rich_video", "source": video + "#2", "path": video])
 pump(0.5)
