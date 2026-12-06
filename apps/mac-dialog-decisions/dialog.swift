@@ -644,6 +644,11 @@ final class DialogController: NSObject, NSWindowDelegate {
     return focus is NSControl
   }
 
+  func pauseVideos() {
+    for player in players { player.pause() }
+    for web in webVideos { web.evaluateJavaScript("(function(){var v=document.querySelector('video');if(v)v.pause()})()", completionHandler: nil) }
+  }
+
   // The video last clicked or toggled; the first one until then.
   func noteVideo(at point: NSPoint) {
     if let video = videoViews.first(where: { $0.convert($0.bounds, to: nil).contains(point) }) { lastVideo = video }
@@ -1475,10 +1480,29 @@ extension DialogController {
     let caption = richLabel(source.hasPrefix("/") ? (source as NSString).lastPathComponent : source, size: Look.small)
     if source.hasPrefix("/") { caption.toolTip = source }
     caption.delegate = self
-    card.addArrangedSubview(caption)
     richStack.addArrangedSubview(card)
     card.widthAnchor.constraint(equalTo: richStack.widthAnchor).isActive = true
-    caption.widthAnchor.constraint(equalTo: card.widthAnchor).isActive = true
+    if isVideoSource(source), let original = source.hasPrefix("/") ? URL(fileURLWithPath: source) : URL(string: source) {
+      // The same video in its own app (QuickTime and so on): full screen, frame by frame.
+      // The button sits beside the name, above the video, so it is in view without scrolling.
+      // The panel's players stop first so the sound does not play twice.
+      let button = SourceOpenButton(title: "別のアプリで開く", target: nil, action: nil)
+      button.bezelStyle = .rounded; button.controlSize = .small; button.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+      button.source = original
+      button.open = { [weak self] in self?.pauseVideos(); _ = self?.openLink($0) }
+      button.target = button; button.action = #selector(SourceOpenButton.press)
+      button.toolTip = source.hasPrefix("/") ? "元のファイルを既定のアプリで開きます。" : "元の URL を既定のブラウザで開きます。"
+      button.setContentHuggingPriority(.required, for: .horizontal)
+      button.setContentCompressionResistancePriority(.required, for: .horizontal)
+      caption.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+      let head = NSStackView(views: [caption, button])
+      head.orientation = .horizontal; head.alignment = .centerY; head.spacing = 8
+      card.addArrangedSubview(head)
+      head.widthAnchor.constraint(equalTo: card.widthAnchor).isActive = true
+    } else {
+      card.addArrangedSubview(caption)
+      caption.widthAnchor.constraint(equalTo: card.widthAnchor).isActive = true
+    }
     mediaCards[source] = card
     return card
   }
