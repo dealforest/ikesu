@@ -83,7 +83,7 @@ _ = script(web, "location.href='https://example.com/away'")
 pump(0.5)
 check(web.url?.path == URL(fileURLWithPath: cached).path && opened.count == 1, "script navigation is refused")
 // The button opens the original file, not the private copy.
-func button(_ view: NSView) -> PageOpenButton? { (view as? PageOpenButton) ?? view.subviews.lazy.compactMap(button).first }
+func button(_ view: NSView) -> SourceOpenButton? { (view as? SourceOpenButton) ?? view.subviews.lazy.compactMap(button).first }
 button(content)!.performClick(nil)
 check(opened.last == URL(fileURLWithPath: source), "button opens the original: \(String(describing: opened.last))")
 

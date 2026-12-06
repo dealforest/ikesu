@@ -1227,7 +1227,7 @@ final class PageSelection: NSObject, WKScriptMessageHandler {
   }
 }
 
-final class PageOpenButton: NSButton {
+final class SourceOpenButton: NSButton {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   var source: URL?
   var open: (URL) -> Void = { _ in }
@@ -1566,11 +1566,11 @@ extension DialogController {
       group.addArrangedSubview(web)
       let box = pageBox > 0 ? pageBox : hasVideo ? (column * 9 / 16).rounded(.down) : PageLook.floor
       NSLayoutConstraint.activate([web.widthAnchor.constraint(equalTo: group.widthAnchor), web.heightAnchor.constraint(equalToConstant: box)])
-      let button = PageOpenButton(title: "ブラウザで開く", target: nil, action: nil)
+      let button = SourceOpenButton(title: "ブラウザで開く", target: nil, action: nil)
       button.bezelStyle = .rounded
       button.source = URL(fileURLWithPath: source.hasPrefix("/") ? source : path)
       button.open = { [weak self] in _ = self?.openLink($0) }
-      button.target = button; button.action = #selector(PageOpenButton.press)
+      button.target = button; button.action = #selector(SourceOpenButton.press)
       button.toolTip = "元のファイルを既定のブラウザで開きます。ブラウザで選んだ内容は回答に入りません。"
       let chosen = label("ページの中で選ぶと、その内容を回答と一緒に送ります。", size: Look.small, color: .secondaryLabelColor, selectable: false)
       pageChoiceLabels[source] = chosen
