@@ -1,4 +1,4 @@
-import { discoverRichContent } from "./rich.mjs";
+import { discoverRichContent, displayBody } from "./rich.mjs";
 import path from "node:path";
 import { DEFAULT_LATER_MS } from "./common.mjs";
 
@@ -190,8 +190,14 @@ export function buildDialogSpec(decision, machine, queueRemaining = 0, options =
   const remote = machineId !== "local";
   const units = approvalUnits(decision);
   const project = projectName(decision);
+  const media = discoverRichContent(decision);
+  const text = decisionText(decision);
+  // `body` stays as asked (media discovery and guard fields read it); the
+  // panel shows `display_body`, which omits the lines naming a listed local file.
+  const shownBody = decision.kind === "command_guard" ? text.body
+    : displayBody(text.body, [...media.images, ...(media.videos || []), ...(media.pages || [])]);
   return {
-    media_sources: (() => { const media = discoverRichContent(decision); return [...new Set([...media.links, ...media.images, ...(media.videos || []), ...(media.pages || [])])]; })(),
+    media_sources: [...new Set([...media.links, ...media.images, ...(media.videos || []), ...(media.pages || [])])],
     kind: decision.kind || "",
     machine_id: machineId,
     window_title: project ? `ikesu 判断待ち — ${project}` : "ikesu 判断待ち",
@@ -206,7 +212,8 @@ export function buildDialogSpec(decision, machine, queueRemaining = 0, options =
     approval_target_range: approvalTargetRange(decision),
     approval_fields: decision.kind === "command_guard" ? approvalFields(decision.body) : null,
     machine: remote ? String(machine?.label || machineId) : "",
-    ...decisionText(decision),
+    ...text,
+    ...(shownBody !== text.body ? { display_body: shownBody } : {}),
     details,
     options: (Array.isArray(decision.options) ? decision.options : []).map(
       (option) => ({

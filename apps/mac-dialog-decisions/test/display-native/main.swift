@@ -36,12 +36,13 @@ for theme in [NSAppearance.Name.aqua, .darkAqua] {
   let content=controller.panel.contentView!
   content.layoutSubtreeIfNeeded();await drain()
   precondition(content.bounds.width > content.bounds.height,"default must be landscape")
-  precondition(controller.players.count==1 && controller.players[0].isMuted && controller.players[0].rate==0,"video starts muted and paused")
+  precondition(controller.players.count==1 && !controller.players[0].isMuted && controller.players[0].rate==0,"video starts with sound and paused")
   precondition(controller.richScroll.superview === content,"media is outside body scroll")
   for card in controller.cards {precondition(visible(card,in:content),"all choices visible")}
   precondition(visible(controller.submitButton,in:content),"submit visible")
   let card=controller.mediaCards[source]!
-  precondition(card.convert(card.bounds,to:content).minX > content.bounds.width/2,"media in right column")
+  // A video widens the media column past the middle; it still starts where the body ends.
+  precondition(card.convert(card.bounds,to:content).minX > content.bounds.width-controller.richScroll.frame.width && controller.richScroll.frame.maxX==content.bounds.width,"media in right column")
   // A command approval shows its long request reason with the 申請文 label.
   let body=labels(content).first {$0.string.hasPrefix(kind=="command_guard" ? "申請文：主要な説明" : "主要な説明")}!
   precondition(body.enclosingScrollView !== controller.richScroll,"body scroll independent")
@@ -80,7 +81,7 @@ for theme in [NSAppearance.Name.aqua, .darkAqua] {
   content.layoutSubtreeIfNeeded()
   for choice in controller.cards {precondition(visible(choice,in:content),"choice visible at minimum size")}
   precondition(visible(controller.submitButton,in:content),"submit visible at minimum size")
-  rows.append(["kind":kind,"theme":theme.rawValue,"size":normal,"choices":controller.cards.count,"image":imagePath,"muted":true,"rate":0,"commentClearsSelection":true])
+  rows.append(["kind":kind,"theme":theme.rawValue,"size":normal,"choices":controller.cards.count,"image":imagePath,"muted":false,"rate":0,"commentClearsSelection":true])
   controller.close()
  }
 }
@@ -105,7 +106,8 @@ do {
  precondition(!captions.contains {$0.contains("入力すると選択が外れます")},"multi-select caption must not say typing clears")
  controller.close()
 }
-// Decode and advance actual video data silently through each native player.
+// Decode and advance actual video data through each native player. Sound is
+// on at open; the test mutes it before playing.
 for ext in ["mp4", "mov", "m4v", "webm"] {
  let file=root+"/sample."+ext
  let input:[String:Any] = ["window_title":"動画試験","title":"動画を右で再生","options":[],"allow_text":false,"multi_select":false,"media_sources":[file]]
@@ -124,24 +126,33 @@ for ext in ["mp4", "mov", "m4v", "webm"] {
   var ready=false
   while Date()<end {
    if let state=try await evaluate("(()=>{let v=document.querySelector('video');return v ? {width:v.videoWidth,muted:v.muted,paused:v.paused,error:v.error?.message||''}:null})()") as? [String:Any], (state["width"] as? Int ?? 0)>0 {
-    precondition(state["muted"] as? Bool == true && state["paused"] as? Bool == true);ready=true;break
+    precondition(state["muted"] as? Bool == false && state["paused"] as? Bool == true);ready=true;break
    };await drain()
   }
   precondition(ready,"actual WebM must decode a frame")
-  _=try await evaluate("void document.querySelector('video').play()")
+  _=try await evaluate("void (document.querySelector('video').muted=true, document.querySelector('video').play())")
   var advanced=false
   while Date()<end {if (try await evaluate("document.querySelector('video').currentTime") as? Double ?? 0)>0 {advanced=true;break};await drain()}
-  precondition(advanced,"WebM must play silently after explicit play")
+  precondition(advanced,"WebM must play after explicit play")
   _=try await evaluate("document.querySelector('video').pause(); document.querySelector('video').paused")
+  // The Space toggle reaches the WebKit player from outside the page.
+  controller.toggleVideo()
+  var toggled=false
+  while Date()<end {if (try await evaluate("document.querySelector('video').paused") as? Bool)==false {toggled=true;break};await drain()}
+  precondition(toggled,"Space toggle must start WebM")
+  controller.toggleVideo()
+  while Date()<end {if (try await evaluate("document.querySelector('video').paused") as? Bool)==true {toggled=false;break};await drain()}
+  precondition(!toggled,"Space toggle must pause WebM")
  } else {
   let player=controller.players.first!
-  precondition(player.isMuted && player.rate==0)
+  precondition(!player.isMuted && player.rate==0)
+  player.isMuted=true
   player.play()
   while CMTimeGetSeconds(player.currentTime())<=0 && Date()<end {await drain()}
   precondition(CMTimeGetSeconds(player.currentTime())>0,"actual \(ext) must advance after explicit play")
   player.pause();precondition(player.rate==0)
  }
- controller.close();print("VIDEO_PLAY_PAUSE_PASS format=\(ext) initialMuted=1 initialPaused=1 decoded=1 advanced=1")
+ controller.close();print("VIDEO_PLAY_PAUSE_PASS format=\(ext) initialSound=1 initialPaused=1 decoded=1 advanced=1")
 }
 // Exercise NSTextView's actual link-click path for every occurrence, including
 // percent-encoded Japanese/space/percent filenames, without opening a browser.
@@ -195,7 +206,7 @@ for index in 1...3 {
 }
 host.closeAll()
 try JSONSerialization.data(withJSONObject:rows,options:[.prettyPrinted,.sortedKeys]).write(to:URL(fileURLWithPath:root+"/native-metrics.json"))
-print("DISPLAY_NATIVE_PASS cases=4 choicesAlwaysVisible=1 mediaRight=1 videoMutedPaused=1 commentTransitions=1 newWindowsBehind=3 focusPreserved=1 frontTakesKey=1")
+print("DISPLAY_NATIVE_PASS cases=4 choicesAlwaysVisible=1 mediaRight=1 videoSoundPaused=1 commentTransitions=1 newWindowsBehind=3 focusPreserved=1 frontTakesKey=1")
 
 }
 Task { @MainActor in do { try await run(); exit(0) } catch { fputs("\(error)\n",stderr); exit(1) } }

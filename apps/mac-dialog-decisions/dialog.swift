@@ -55,6 +55,7 @@ struct DialogSpec: Decodable {
   let question_label: String?
   let title: String
   let body: String?
+  let display_body: String?  // body without the lines naming a listed local file
   let details: [DialogDetail]?
   let options: [DialogOption]
   let multi_select: Bool
@@ -115,6 +116,130 @@ enum Look {
   static let width: CGFloat = 1080
   static let pad: CGFloat = 22
   static let accent = NSColor.controlAccentColor
+}
+
+// A decision with a video gets a wider window and media column, so a 16:9
+// video is about `target` points wide. Other decisions keep the usual layout.
+enum VideoLook {
+  static let target: CGFloat = 900
+  static let floor: CGFloat = 320
+  static let text: CGFloat = 440     // left column: question and body
+  static let gutter: CGFloat = 40    // media column padding and scroller
+  static let margin: CGFloat = 40    // kept free around the window
+  static let caption: CGFloat = 62   // column insets and the file name above the video
+}
+
+func isVideoSource(_ source: String) -> Bool {
+  let path = source.hasPrefix("/") ? source : URL(string: source)?.path ?? source
+  return ["mp4", "mov", "m4v", "webm", "ogv", "ogg"].contains((path as NSString).pathExtension.lowercased())
+}
+
+// Video width for the screen: the target, or what fits beside the text column
+// and, once the fixed bottom bar is measured, above it.
+func videoWidth(screen: NSSize, regionHeight: CGFloat? = nil) -> CGFloat {
+  var width = min(VideoLook.target, screen.width - VideoLook.margin - VideoLook.text - VideoLook.gutter)
+  if let regionHeight { width = min(width, ((regionHeight - VideoLook.caption) * 16 / 9).rounded(.down)) }
+  return max(VideoLook.floor, width)
+}
+
+func isPageSource(_ source: String) -> Bool {
+  source.hasPrefix("/") && ["html", "htm"].contains((source as NSString).pathExtension.lowercased())
+}
+
+// A local page is laid out as if the column were `PageLook.layout` points
+// wide and scaled down to fit, so a document made for a browser window keeps
+// its shape. Its box is as tall as the room above the bottom bar allows.
+enum PageLook {
+  static let layout: CGFloat = 1280
+  static let floor: CGFloat = 240
+  static let button: CGFloat = 96    // under the page: "open in browser" and what was chosen (about four lines)
+}
+
+func pageZoom(width: CGFloat) -> CGFloat { min(1, max(0.4, width / PageLook.layout)) }
+
+func pageHeight(width: CGFloat, regionHeight: CGFloat) -> CGFloat {
+  max(PageLook.floor, min((width * 3 / 4).rounded(.down), regionHeight - VideoLook.caption - PageLook.button))
+}
+
+// Runs in a page shown in the panel and reports what the reader chose there:
+// checked boxes and radios, changed selects and fields, pressed toggles,
+// elements marked data-ikesu-selected, and the selected text. A page can say
+// it in its own words with ikesuDecision.set("…") (a string or a list);
+// ikesuDecision.clear() goes back to reading the page.
+let pageSelectionScript = #"""
+(function(){
+  if(window.ikesuDecision) return;
+  var manual=null, touched=[], timer=null, last=null;
+  function clean(t,n){return String(t==null?'':t).replace(/\s+/g,' ').trim().slice(0,n||200);}
+  function name(el){
+    var t=el.getAttribute('data-ikesu-label')||'';
+    if(!t&&el.labels&&el.labels.length){
+      // The label's own words, without the field's options or value inside it.
+      var copy=el.labels[0].cloneNode(true);
+      copy.querySelectorAll('select,textarea,input,button').forEach(function(n){n.remove();});
+      t=copy.textContent;
+    }
+    if(!t) t=el.getAttribute('aria-label')||el.getAttribute('title')||'';
+    return clean(t);
+  }
+  function group(el){
+    var set=el.closest&&el.closest('fieldset,[data-ikesu-group]');
+    if(!set) return '';
+    var t=set.getAttribute('data-ikesu-group');
+    if(!t){var legend=set.querySelector('legend'); t=legend?legend.innerText:'';}
+    return clean(t,80);
+  }
+  function line(el,value){var g=group(el);return (g?g+'：':'')+value;}
+  function read(){
+    var out=[];
+    if(manual!==null) out=manual.slice();
+    else {
+      document.querySelectorAll('input[type=checkbox]:checked,input[type=radio]:checked').forEach(function(el){
+        var v=name(el)||clean(el.value); if(v) out.push(line(el,v));
+      });
+      touched.forEach(function(el){
+        if(!document.contains(el)) return;
+        var v=el.tagName==='SELECT'?clean(el.selectedOptions.length?el.selectedOptions[0].innerText:el.value):clean(el.value,500);
+        if(!v) return;
+        var n=name(el); out.push(line(el,(n?n+'＝':'')+v));
+      });
+      document.querySelectorAll('[aria-pressed="true"],[data-ikesu-selected]').forEach(function(el){
+        var v=clean(el.getAttribute('data-ikesu-selected'))||name(el)||clean(el.innerText); if(v) out.push(line(el,v));
+      });
+    }
+    var text=clean(window.getSelection?window.getSelection():'',500);
+    if(text) out.push('選択した文：「'+text+'」');
+    return out.slice(0,40);
+  }
+  function send(){
+    timer=null;
+    var out=read(), key=JSON.stringify(out);
+    if(key===last) return; last=key;
+    try{window.webkit.messageHandlers.ikesuDecision.postMessage(out);}catch(e){}
+  }
+  function soon(){if(timer===null) timer=setTimeout(send,60);}
+  function touch(event){
+    var el=event.target;
+    if(el&&(el.tagName==='SELECT'||el.tagName==='TEXTAREA'||(el.tagName==='INPUT'&&!/^(checkbox|radio|button|submit|reset|file|password|hidden)$/i.test(el.type)))&&touched.indexOf(el)<0) touched.push(el);
+    soon();
+  }
+  window.ikesuDecision={
+    set:function(value){manual=value==null?null:(Array.isArray(value)?value:[value]).map(function(v){return clean(v,500);}).filter(Boolean);soon();},
+    clear:function(){manual=null;soon();},
+    read:read
+  };
+  ['change','input'].forEach(function(type){document.addEventListener(type,touch,true);});
+  ['click','keyup'].forEach(function(type){document.addEventListener(type,soon,true);});
+  document.addEventListener('selectionchange',soon);
+  soon();
+})();
+"""#
+
+func videoWindowWidth(video: CGFloat) -> CGFloat { max(Look.width, VideoLook.text + video + VideoLook.gutter) }
+
+// WebM/OGG play in WebKit. Sound is on; nothing plays until asked.
+func webVideoDocument(_ url: URL) -> String {
+  "<html><head><meta name=\"viewport\" content=\"width=device-width\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; media-src file:;\"></head><body style=\"margin:0;background:black\"><video controls playsinline preload=\"metadata\" style=\"width:100%;height:100%\" src=\"" + url.absoluteString + "\"></video></body></html>"
 }
 
 // Match the guard's field-boundary formatting when comparing the original
@@ -187,6 +312,7 @@ final class KeyPanel: NSPanel {
   override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { true }
   override func sendEvent(_ event: NSEvent) {
+    if event.type == .leftMouseDown { (delegate as? DialogController)?.noteVideo(at: event.locationInWindow) }
     if event.type == .leftMouseDown,
       NSWorkspace.shared.frontmostApplication?.processIdentifier
         != ProcessInfo.processInfo.processIdentifier
@@ -358,6 +484,18 @@ final class DialogController: NSObject, NSWindowDelegate {
   var players: [AVPlayer] = []
   var webVideos: [WKWebView] = []
   var videoDocuments: [URL] = []
+  var videoViews: [NSView] = []
+  weak var lastVideo: NSView?
+  var hasVideo: Bool { (spec.media_sources ?? []).contains(where: isVideoSource) }
+  var hasPage: Bool { (spec.media_sources ?? []).contains(where: isPageSource) }
+  var pageViews: [WKWebView] = []
+  var pageBox: CGFloat = 0
+  let pageGuard = PageNavigation()
+  var pageChoices: [String: [String]] = [:]   // by page source, what was chosen in it
+  var pageOrder: [String] = []
+  var pageChoiceLabels: [String: NSTextField] = [:]
+  var pageHandlers: [PageSelection] = []
+  var mediaWidth: NSLayoutConstraint?
   var richWarningShown = false
   let imageWork = OperationQueue()
   var answerPending = false
@@ -376,6 +514,27 @@ final class DialogController: NSObject, NSWindowDelegate {
   func checkedIds() -> [String] { cards.filter { $0.checked }.map { $0.option.id } }
   func currentText() -> String {
     (textView?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  // What was chosen inside the pages, as lines to send with the answer.
+  func pageChoiceText() -> String {
+    let chosen = pageOrder.filter { !(pageChoices[$0] ?? []).isEmpty }
+    return chosen.map { source in
+      let head = chosen.count > 1 || pageOrder.count > 1 ? "【ページで選んだ内容：\((source as NSString).lastPathComponent)】" : "【ページで選んだ内容】"
+      return ([head] + (pageChoices[source] ?? []).map { "・" + $0 }).joined(separator: "\n")
+    }.joined(separator: "\n\n")
+  }
+  func answerText() -> String {
+    [currentText(), pageChoiceText()].filter { !$0.isEmpty }.joined(separator: "\n\n")
+  }
+  func receivePageChoices(_ source: String, _ lines: [String]) {
+    guard !closed, !answerPending else { return }
+    pageChoices[source] = lines
+    if let field = pageChoiceLabels[source] {
+      field.stringValue = lines.isEmpty ? "ページの中で選ぶと、その内容を回答と一緒に送ります。" : "回答と一緒に送る内容：\n" + lines.map { "・" + $0 }.joined(separator: "\n")
+      field.textColor = lines.isEmpty ? .secondaryLabelColor : .labelColor
+    }
+    refreshSubmit()
   }
 
   func emit(_ object: [String: Any]) {
@@ -397,7 +556,7 @@ final class DialogController: NSObject, NSWindowDelegate {
     closed = true
     imageWork.cancelAllOperations()
     for player in players { player.pause(); player.replaceCurrentItem(with: nil) }
-    for video in webVideos { video.stopLoading(); video.loadHTMLString("", baseURL: nil) }
+    for video in webVideos + pageViews { video.stopLoading(); video.loadHTMLString("", baseURL: nil) }
     for document in videoDocuments { try? FileManager.default.removeItem(at: document) }
     saveDraft()
     panel.orderOut(nil)
@@ -411,12 +570,12 @@ final class DialogController: NSObject, NSWindowDelegate {
     answerPending = true
     statusLabel.stringValue = "回答を送信中…"
     refreshSubmit()
-    emit(["result": "answer", "option_ids": ids, "text": currentText(), "attachments": attachments.map { $0.object }])
+    emit(["result": "answer", "option_ids": ids, "text": answerText(), "attachments": attachments.map { $0.object }])
   }
 
   @objc func submit() {
     let ids = checkedIds()
-    let text = currentText()
+    let text = answerText()
     if ids.isEmpty && text.isEmpty && attachments.isEmpty {
       statusLabel.stringValue = "選択肢を選ぶか、回答を入力してください。"
       return
@@ -447,7 +606,7 @@ final class DialogController: NSObject, NSWindowDelegate {
   }
 
   func refreshSubmit() {
-    let ready = !checkedIds().isEmpty || !currentText().isEmpty || !attachments.isEmpty
+    let ready = !checkedIds().isEmpty || !answerText().isEmpty || !attachments.isEmpty
     submitButton.isEnabled = ready && !answerPending && attachmentLoading == 0
   }
 
@@ -461,6 +620,13 @@ final class DialogController: NSObject, NSWindowDelegate {
     if cmd, let ch = event.charactersIgnoringModifiers, let n = Int(ch), n >= 1, n <= cards.count {
       cardClicked(cards[n - 1]); return nil
     }
+    // Space plays or pauses the video, unless it belongs to what has the
+    // keyboard: text being typed, or a focused button.
+    if event.keyCode == 49, event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+      !videoViews.isEmpty, !spaceBelongsToFocus() {
+      if !event.isARepeat { toggleVideo() }
+      return nil
+    }
     // The dialog has no menu bar, and ⌘V / ⌘C / ⌘X / ⌘A / ⌘Z reach a text
     // field only through the Edit menu's key equivalents. Send the same
     // standard edit actions to the focused field directly.
@@ -468,6 +634,37 @@ final class DialogController: NSObject, NSWindowDelegate {
       if NSApp.sendAction(action, to: panel.firstResponder, from: panel) { return nil }
     }
     return event
+  }
+
+  func spaceBelongsToFocus() -> Bool {
+    guard let focus = panel.firstResponder as? NSView else { return false }
+    // AVKit's own controls take the keyboard after a click on them.
+    if videoViews.contains(where: { focus.isDescendant(of: $0) }) { return false }
+    if let text = focus as? NSTextView { return text.isEditable }
+    return focus is NSControl
+  }
+
+  func pauseVideos() {
+    for player in players { player.pause() }
+    for web in webVideos { web.evaluateJavaScript("(function(){var v=document.querySelector('video');if(v)v.pause()})()", completionHandler: nil) }
+  }
+
+  // The video last clicked or toggled; the first one until then.
+  func noteVideo(at point: NSPoint) {
+    if let video = videoViews.first(where: { $0.convert($0.bounds, to: nil).contains(point) }) { lastVideo = video }
+  }
+
+  func toggleVideo() {
+    guard let video = lastVideo ?? videoViews.first else { return }
+    lastVideo = video
+    if let player = (video as? AVPlayerView)?.player {
+      if player.timeControlStatus == .paused {
+        if let item = player.currentItem, item.duration.isNumeric, item.currentTime() >= item.duration { player.seek(to: .zero) }
+        player.play()
+      } else { player.pause() }
+    } else if let web = video as? WKWebView {
+      web.evaluateJavaScript("(function(){var v=document.querySelector('video');if(!v)return;if(v.paused){if(v.ended)v.currentTime=0;v.play()}else{v.pause()}})()", completionHandler: nil)
+    }
   }
 
   func editAction(_ event: NSEvent) -> Selector? {
@@ -651,7 +848,7 @@ final class DialogController: NSObject, NSWindowDelegate {
       }
     } else if let reason = requestReason, !shortReason {
       full(richLabel("申請文：" + reason, size: Look.base, weight: .semibold, color: .systemBlue))
-    } else if let body = spec.body, !body.isEmpty, requestReason == nil {
+    } else if let body = spec.display_body ?? spec.body, !body.isEmpty, requestReason == nil {
       let commands = (spec.details ?? []).filter { ["コマンド", "対象コマンド"].contains($0.label) }.map { $0.value }
       let ranges = spec.kind == "command_guard" ? commandBodyRanges(body, commands: commands) : []
       func bodyLabel(_ text: String, offset: Int, weight: NSFont.Weight = .regular, color: NSColor = .labelColor) -> RichTextLabel {
@@ -689,7 +886,9 @@ final class DialogController: NSObject, NSWindowDelegate {
       richStack.topAnchor.constraint(equalTo: mediaDocument.topAnchor, constant: 18),
       richStack.bottomAnchor.constraint(equalTo: mediaDocument.bottomAnchor, constant: -14),
     ])
-    for source in spec.media_sources ?? [] { _ = mediaCard(source) }
+    // Videos lead the list, so the first one is in view without scrolling.
+    let sources = spec.media_sources ?? []
+    for source in sources.filter(isVideoSource) + sources.filter({ !isVideoSource($0) }) { _ = mediaCard(source) }
 
     if let details = spec.details, !details.isEmpty {
       let grid = NSStackView()
@@ -845,7 +1044,6 @@ final class DialogController: NSObject, NSWindowDelegate {
       richScroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
       richScroll.topAnchor.constraint(equalTo: root.topAnchor),
       richScroll.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
-      richScroll.widthAnchor.constraint(equalTo: root.widthAnchor, multiplier: 0.32),
       scroll.topAnchor.constraint(equalTo: root.topAnchor),
       separator.leadingAnchor.constraint(equalTo: root.leadingAnchor),
       separator.trailingAnchor.constraint(equalTo: root.trailingAnchor),
@@ -857,8 +1055,17 @@ final class DialogController: NSObject, NSWindowDelegate {
     ])
 
     let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+    func mediaColumn(_ multiplier: CGFloat) {
+      mediaWidth?.isActive = false
+      mediaWidth = richScroll.widthAnchor.constraint(equalTo: root.widthAnchor, multiplier: multiplier)
+      mediaWidth?.isActive = true
+    }
+    let wide = hasVideo || hasPage
+    var video = wide ? videoWidth(screen: screen.size) : 0
+    var width = wide ? videoWindowWidth(video: video) : Look.width
+    mediaColumn(wide ? (video + VideoLook.gutter) / width : 0.32)
     panel = KeyPanel(
-      contentRect: NSRect(x: 0, y: 0, width: Look.width, height: 400),
+      contentRect: NSRect(x: 0, y: 0, width: width, height: 400),
       styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
       backing: .buffered, defer: false)
     panel.title = spec.window_title
@@ -873,16 +1080,37 @@ final class DialogController: NSObject, NSWindowDelegate {
     // Size: as tall as the content needs at the real width, capped to 85% of
     // the screen (the premise scrolls; the buttons never leave the window).
     root.layoutSubtreeIfNeeded()
-    let contentHeight = stack.fittingSize.height + 32
-    let bottomHeight = bottom.fittingSize.height
+    var contentHeight = stack.fittingSize.height + 32
+    var bottomHeight = bottom.fittingSize.height
+    let chromeHeight = panel.frame.height - panel.contentLayoutRect.height
+    var height = min(max(contentHeight + bottomHeight + 2, Look.width * 0.6), screen.height * 0.85, Look.width * 0.85)
+    if hasVideo {
+      // The video has to fit above the fixed bottom bar: narrow it (and the
+      // window) when the screen is short, then give the window that height.
+      let limit = screen.height - VideoLook.margin - chromeHeight
+      video = videoWidth(screen: screen.size, regionHeight: limit - bottomHeight - 2)
+      width = videoWindowWidth(video: video)
+      mediaColumn((video + VideoLook.gutter) / width)
+      panel.setContentSize(NSSize(width: width, height: 400))
+      root.layoutSubtreeIfNeeded()
+      contentHeight = stack.fittingSize.height + 32
+      bottomHeight = bottom.fittingSize.height
+      let region = max(contentHeight, VideoLook.caption + (video * 9 / 16).rounded(.up))
+      height = min(max(region + bottomHeight + 2, Look.width * 0.6), limit)
+    } else if hasPage {
+      // A page takes the room the screen has above the fixed bottom bar.
+      let limit = screen.height - VideoLook.margin - chromeHeight
+      pageBox = pageHeight(width: video, regionHeight: limit - bottomHeight - 2)
+      let region = max(contentHeight, VideoLook.caption + PageLook.button + pageBox)
+      height = min(max(region + bottomHeight + 2, Look.width * 0.6), limit)
+    }
     if !cards.isEmpty || spec.allow_text {
-      let chromeHeight = panel.frame.height - panel.contentLayoutRect.height
       panel.minSize.height = max(panel.minSize.height, bottomHeight + chromeHeight)
     }
-    let height = min(max(contentHeight + bottomHeight + 2, Look.width * 0.6), screen.height * 0.85, Look.width * 0.85)
-    panel.setContentSize(NSSize(width: Look.width, height: height))
+    panel.setContentSize(NSSize(width: width, height: height))
     panel.center()
-    panel.setFrameTopLeftPoint(NSPoint(x: panel.frame.minX, y: screen.maxY - 60))
+    let top = wide ? min(60, max(10, (screen.height - panel.frame.height) / 2)) : 60
+    panel.setFrameTopLeftPoint(NSPoint(x: panel.frame.minX, y: screen.maxY - top))
     if let draft = spec.draft {
       for card in cards { card.checked = draft.option_ids.contains(card.option.id) }
       textView?.string = draft.text
@@ -979,6 +1207,36 @@ extension DialogController: NSTextViewDelegate {
     _ = openLink(url)
     return true
   }
+}
+
+// A page shown in the panel stays on its own file. A link the reader clicks
+// opens in the browser; other loads of a new document are refused.
+final class PageNavigation: NSObject, WKNavigationDelegate {
+  var open: (URL) -> Void = { _ in }
+  func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+    guard let url = action.request.url else { decisionHandler(.cancel); return }
+    if action.targetFrame?.isMainFrame == false { decisionHandler(url.isFileURL || url.scheme == "about" || url.scheme == "data" || url.scheme == "blob" ? .allow : .cancel); return }
+    let current = webView.url
+    let same = current == nil || (url.isFileURL && url.path == current?.path)
+    if same || url.scheme == "about" { decisionHandler(.allow); return }
+    if action.navigationType == .linkActivated, ["http", "https"].contains(url.scheme?.lowercased() ?? "") { open(url) }
+    decisionHandler(.cancel)
+  }
+}
+
+final class PageSelection: NSObject, WKScriptMessageHandler {
+  var receive: ([String]) -> Void = { _ in }
+  func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+    guard message.frameInfo.isMainFrame, let lines = message.body as? [Any] else { return }
+    receive(lines.compactMap { $0 as? String }.map { String($0.prefix(500)) }.filter { !$0.isEmpty }.prefix(40).map { $0 })
+  }
+}
+
+final class SourceOpenButton: NSButton {
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  var source: URL?
+  var open: (URL) -> Void = { _ in }
+  @objc func press() { if let source { open(source) } }
 }
 
 // Rich content is constructed from the already-redacted display fields only.
@@ -1218,12 +1476,33 @@ extension DialogController {
     if let card = mediaCards[source] { return card }
     let card = NSStackView()
     card.orientation = .vertical; card.alignment = .leading; card.spacing = 6
-    let caption = richLabel(source, size: Look.small)
+    // A local file is listed by name; its full path is in the tooltip.
+    let caption = richLabel(source.hasPrefix("/") ? (source as NSString).lastPathComponent : source, size: Look.small)
+    if source.hasPrefix("/") { caption.toolTip = source }
     caption.delegate = self
-    card.addArrangedSubview(caption)
     richStack.addArrangedSubview(card)
     card.widthAnchor.constraint(equalTo: richStack.widthAnchor).isActive = true
-    caption.widthAnchor.constraint(equalTo: card.widthAnchor).isActive = true
+    if isVideoSource(source), let original = source.hasPrefix("/") ? URL(fileURLWithPath: source) : URL(string: source) {
+      // The same video in its own app (QuickTime and so on): full screen, frame by frame.
+      // The button sits beside the name, above the video, so it is in view without scrolling.
+      // The panel's players stop first so the sound does not play twice.
+      let button = SourceOpenButton(title: "別のアプリで開く", target: nil, action: nil)
+      button.bezelStyle = .rounded; button.controlSize = .small; button.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+      button.source = original
+      button.open = { [weak self] in self?.pauseVideos(); _ = self?.openLink($0) }
+      button.target = button; button.action = #selector(SourceOpenButton.press)
+      button.toolTip = source.hasPrefix("/") ? "元のファイルを既定のアプリで開きます。" : "元の URL を既定のブラウザで開きます。"
+      button.setContentHuggingPriority(.required, for: .horizontal)
+      button.setContentCompressionResistancePriority(.required, for: .horizontal)
+      caption.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+      let head = NSStackView(views: [caption, button])
+      head.orientation = .horizontal; head.alignment = .centerY; head.spacing = 8
+      card.addArrangedSubview(head)
+      head.widthAnchor.constraint(equalTo: card.widthAnchor).isActive = true
+    } else {
+      card.addArrangedSubview(caption)
+      caption.widthAnchor.constraint(equalTo: card.widthAnchor).isActive = true
+    }
     mediaCards[source] = card
     return card
   }
@@ -1265,9 +1544,11 @@ extension DialogController {
       let url = URL(fileURLWithPath: path)
       let video: NSView
       if ["webm", "ogv", "ogg"].contains(url.pathExtension.lowercased()) {
-        let web = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        let configuration = WKWebViewConfiguration()
+        configuration.mediaTypesRequiringUserActionForPlayback = []  // Space starts it from outside the page
+        let web = WKWebView(frame: .zero, configuration: configuration)
         let document = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".player.html")
-        let html = "<html><head><meta name=\"viewport\" content=\"width=device-width\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; media-src file:;\"></head><body style=\"margin:0;background:black\"><video controls muted playsinline preload=\"metadata\" style=\"width:100%;height:100%\" src=\"" + url.absoluteString + "\"></video></body></html>"
+        let html = webVideoDocument(url)
         do {
           try html.write(to: document, atomically: true, encoding: .utf8)
           try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: document.path)
@@ -1277,14 +1558,51 @@ extension DialogController {
         video = web
       } else {
         let player = AVPlayer(url: url)
-        player.isMuted = true
+        player.isMuted = false
         let native = AVPlayerView()
         native.player = player; native.controlsStyle = .inline
         players.append(player); video = native
       }
       video.translatesAutoresizingMaskIntoConstraints = false
+      videoViews.append(video)
       group.addArrangedSubview(video)
       NSLayoutConstraint.activate([video.widthAnchor.constraint(equalTo: group.widthAnchor), video.heightAnchor.constraint(equalTo: video.widthAnchor, multiplier: 9.0 / 16.0)])
+    } else if status == "rich_page", let path = message["path"] as? String {
+      // The private copy is one file: it can read itself and nothing else on
+      // disk. Links to other places open in the browser.
+      let url = URL(fileURLWithPath: path)
+      let configuration = WKWebViewConfiguration()
+      configuration.websiteDataStore = .nonPersistent()
+      let choices = PageSelection()
+      choices.receive = { [weak self] in self?.receivePageChoices(source, $0) }
+      pageHandlers.append(choices)
+      configuration.userContentController.add(choices, name: "ikesuDecision")
+      configuration.userContentController.addUserScript(WKUserScript(source: pageSelectionScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+      let web = WKWebView(frame: .zero, configuration: configuration)
+      pageGuard.open = { [weak self] in _ = self?.openLink($0) }
+      web.navigationDelegate = pageGuard
+      web.allowsMagnification = true
+      web.translatesAutoresizingMaskIntoConstraints = false
+      let column = richScroll.frame.width - 24
+      web.pageZoom = pageZoom(width: column > 0 ? column : VideoLook.target)
+      web.loadFileURL(url, allowingReadAccessTo: url)
+      pageViews.append(web)
+      group.addArrangedSubview(web)
+      let box = pageBox > 0 ? pageBox : hasVideo ? (column * 9 / 16).rounded(.down) : PageLook.floor
+      NSLayoutConstraint.activate([web.widthAnchor.constraint(equalTo: group.widthAnchor), web.heightAnchor.constraint(equalToConstant: box)])
+      let button = SourceOpenButton(title: "ブラウザで開く", target: nil, action: nil)
+      button.bezelStyle = .rounded
+      button.source = URL(fileURLWithPath: source.hasPrefix("/") ? source : path)
+      button.open = { [weak self] in _ = self?.openLink($0) }
+      button.target = button; button.action = #selector(SourceOpenButton.press)
+      button.toolTip = "元のファイルを既定のブラウザで開きます。ブラウザで選んだ内容は回答に入りません。"
+      let chosen = label("ページの中で選ぶと、その内容を回答と一緒に送ります。", size: Look.small, color: .secondaryLabelColor, selectable: false)
+      pageChoiceLabels[source] = chosen
+      if !pageOrder.contains(source) { pageOrder.append(source) }
+      let row = NSStackView(views: [button, chosen])
+      row.orientation = .horizontal; row.alignment = .top; row.spacing = 10
+      group.addArrangedSubview(row)
+      row.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
     }
   }
   func loadRichImage(_ path: String, into stack: NSStackView, height: CGFloat = 160) {
@@ -1297,7 +1615,8 @@ extension DialogController {
           if !self.richWarningShown {
             self.richWarningShown = true
             let hint = label("画像内の秘密は伏せ字になりません。", size: Look.small, color: .secondaryLabelColor, selectable: false)
-            self.richStack.insertArrangedSubview(hint, at: 0)
+            let videos = (self.spec.media_sources ?? []).filter(isVideoSource).count
+            self.richStack.insertArrangedSubview(hint, at: min(videos, self.richStack.arrangedSubviews.count))
           }
           let button = ImagePreviewButton(path: path, bitmap: bitmap, maxHeight: height)
           stack.addArrangedSubview(button)

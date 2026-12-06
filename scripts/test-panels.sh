@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 # complete test is 35.6s. Bound every test, including its file, to the same 60s.
 # A panel in front takes the keyboard (2026-11-09), so tests that check which
 # panel has the keyboard run one at a time, after the others.
-serial="apps/mac-dialog-decisions/test/body-links.test.mjs apps/mac-dialog-decisions/test/activation.test.mjs apps/mac-dialog-decisions/test/display-native.test.mjs apps/mac-dialog-decisions/test/panel-front.test.mjs"
+serial="apps/mac-dialog-decisions/test/body-links.test.mjs apps/mac-dialog-decisions/test/activation.test.mjs apps/mac-dialog-decisions/test/display-native.test.mjs apps/mac-dialog-decisions/test/panel-front.test.mjs apps/mac-dialog-decisions/test/video.test.mjs"
 set --
 for test_file in apps/mac-dialog-decisions/test/*.test.mjs apps/slack-decisions/test/*.test.mjs; do
   case " $serial " in *" $test_file "*) ;; *) set -- "$@" "$test_file" ;; esac
