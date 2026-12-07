@@ -158,4 +158,72 @@ final class MacDialogUnificationTests: XCTestCase {
         XCTAssertEqual(timeline.selectedIndex, 1)
         XCTAssertEqual(sought, [12.5, 42.0, 42.0, 12.5])
     }
+
+    @MainActor
+    func testEmbeddedPageFigmaCommentsCoexistWithMorimotoPageChoicesAndQuoteToInput() throws {
+        let specJSON = """
+        {
+          "kind": "ask",
+          "window_title": "HTML レビュー",
+          "title": "内容を確認してください",
+          "options": [{"id": "ok", "label": "確認した"}],
+          "multi_select": false,
+          "allow_text": true
+        }
+        """
+        let spec = try JSONDecoder().decode(DialogSpec.self, from: Data(specJSON.utf8))
+        let controller = DialogController(spec: spec, specPath: "/tmp/ikesu-page-comments-test.json")
+        var emitted: [[String: Any]] = []
+        controller.onEmit = { emitted.append($0) }
+        controller.build()
+
+        let src = "/tmp/listen.html"
+        controller.pageOrder.append(src)
+
+        // 1. Quote-to-input appends markdown blockquote directly to free-text box.
+        controller.receivePageCommentMessage(src, ["event": "quote", "text": "ここが気になる行"])
+        XCTAssertEqual(controller.currentText(), "> ここが気になる行")
+
+        // 2. Multiple Figma-style pinned comments accumulate across review.
+        controller.receivePageCommentMessage(src, [
+            "event": "comments",
+            "items": [
+                ["id": "c1", "quote": "見出しA", "heading": "概要", "selector": "h2", "pageX": 120.0, "pageY": 80.0, "comment": "文言を短くして"],
+                ["id": "c2", "quote": "", "heading": "比較表", "selector": "table", "pageX": 300.0, "pageY": 420.0, "comment": "数値を右揃えに"]
+            ]
+        ])
+
+        // 3. Morimoto-san's existing pageSelectionScript choices coexist cleanly.
+        controller.receivePageChoices(src, ["テンポ：ちょうどよい"])
+
+        controller.submit()
+        let answerEvent = try XCTUnwrap(emitted.first { ($0["result"] as? String) == "answer" })
+        let sentText = try XCTUnwrap(answerEvent["text"] as? String)
+        XCTAssertTrue(sentText.contains("> ここが気になる行"))
+        XCTAssertTrue(sentText.contains("[ブラウザレビューコメント (2件)]"))
+        XCTAssertTrue(sentText.contains("対象ページ: listen.html"))
+        XCTAssertTrue(sentText.contains("文言を短くして"))
+        XCTAssertTrue(sentText.contains("数値を右揃えに"))
+        XCTAssertTrue(sentText.contains("【ページで選んだ内容】"))
+        XCTAssertTrue(sentText.contains("・テンポ：ちょうどよい"))
+
+        // 4. Storyboard video scene thumbnail comments format cleanly and submit together.
+        let timeline = VideoSceneTimelineView(videoName: "long.mp4")
+        let dummy = NSImage(size: NSSize(width: 16, height: 9))
+        var capturedVideoComments: [VideoSceneComment] = []
+        timeline.onCommentsChanged = { capturedVideoComments = $0 }
+        timeline.setScenes([
+            VideoSceneItem(time: 14.0, image: dummy),
+            VideoSceneItem(time: 514.0, image: dummy),
+        ])
+        timeline.setComment("タイトルを少し大きく", for: 0)
+        timeline.setComment("前の図が0.6秒薄く出ているのを消す", for: 1)
+        let formattedVideo = VideoSceneCommentFormatter.format(comments: capturedVideoComments)
+        XCTAssertTrue(formattedVideo.contains("[動画タイムラインコメント (2件)]"))
+        XCTAssertTrue(formattedVideo.contains("対象動画: long.mp4"))
+        XCTAssertTrue(formattedVideo.contains("- 0:14: タイトルを少し大きく"))
+        XCTAssertTrue(formattedVideo.contains("- 8:34: 前の図が0.6秒薄く出ているのを消す"))
+
+        controller.close()
+    }
 }

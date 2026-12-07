@@ -190,24 +190,29 @@ let pageSelectionScript = #"""
     return clean(t,80);
   }
   function line(el,value){var g=group(el);return (g?g+'：':'')+value;}
+  function inCommentLayer(el){return !!(el&&el.closest&&el.closest('#__ikesu-comment-layer'));}
   function read(){
     var out=[];
     if(manual!==null) out=manual.slice();
     else {
       document.querySelectorAll('input[type=checkbox]:checked,input[type=radio]:checked').forEach(function(el){
+        if(inCommentLayer(el)) return;
         var v=name(el)||clean(el.value); if(v) out.push(line(el,v));
       });
       touched.forEach(function(el){
-        if(!document.contains(el)) return;
+        if(!document.contains(el)||inCommentLayer(el)) return;
         var v=el.tagName==='SELECT'?clean(el.selectedOptions.length?el.selectedOptions[0].innerText:el.value):clean(el.value,500);
         if(!v) return;
         var n=name(el); out.push(line(el,(n?n+'＝':'')+v));
       });
       document.querySelectorAll('[aria-pressed="true"],[data-ikesu-selected]').forEach(function(el){
+        if(inCommentLayer(el)) return;
         var v=clean(el.getAttribute('data-ikesu-selected'))||name(el)||clean(el.innerText); if(v) out.push(line(el,v));
       });
     }
-    var text=clean(window.getSelection?window.getSelection():'',500);
+    var sel=window.getSelection?window.getSelection():null;
+    var anchor=sel&&sel.anchorNode?(sel.anchorNode.nodeType===1?sel.anchorNode:sel.anchorNode.parentElement):null;
+    var text=inCommentLayer(anchor)?'':clean(sel,500);
     if(text) out.push('選択した文：「'+text+'」');
     return out.slice(0,40);
   }
@@ -220,6 +225,7 @@ let pageSelectionScript = #"""
   function soon(){if(timer===null) timer=setTimeout(send,60);}
   function touch(event){
     var el=event.target;
+    if(inCommentLayer(el)) return;
     if(el&&(el.tagName==='SELECT'||el.tagName==='TEXTAREA'||(el.tagName==='INPUT'&&!/^(checkbox|radio|button|submit|reset|file|password|hidden)$/i.test(el.type)))&&touched.indexOf(el)<0) touched.push(el);
     soon();
   }
@@ -493,6 +499,9 @@ final class DialogController: NSObject, NSWindowDelegate {
   var videoDocuments: [URL] = []
   var videoViews: [NSView] = []
   var videoTimelines: [ObjectIdentifier: VideoSceneTimelineView] = [:]
+  var videoOrder: [String] = []
+  var videoComments: [String: [VideoSceneComment]] = [:]
+  var videoCommentPopoverOpen = false
   var sceneProcesses: [Process] = []
   weak var lastVideo: NSView?
   var hasVideo: Bool { (spec.media_sources ?? []).contains(where: isVideoSource) }
@@ -501,9 +510,13 @@ final class DialogController: NSObject, NSWindowDelegate {
   var pageBox: CGFloat = 0
   let pageGuard = PageNavigation()
   var pageChoices: [String: [String]] = [:]   // by page source, what was chosen in it
+  var pageComments: [String: [DialogPageComment]] = [:] // Figma-style pinned comments per page
   var pageOrder: [String] = []
   var pageChoiceLabels: [String: NSTextField] = [:]
+  var pageCommentButtons: [String: PageCommentModeButton] = [:]
   var pageHandlers: [PageSelection] = []
+  var pageCommentHandlers: [PageCommentHandler] = []
+  var pageCommentBubbleOpen = false
   var mediaWidth: NSLayoutConstraint?
   var richWarningShown = false
   let imageWork = OperationQueue()
@@ -533,17 +546,92 @@ final class DialogController: NSObject, NSWindowDelegate {
       return ([head] + (pageChoices[source] ?? []).map { "・" + $0 }).joined(separator: "\n")
     }.joined(separator: "\n\n")
   }
+  func pageCommentText() -> String {
+    let all = pageOrder.flatMap { pageComments[$0] ?? [] }
+    return DialogPageCommentFormatter.format(comments: all)
+  }
+  func videoCommentText() -> String {
+    let all = videoOrder.flatMap { videoComments[$0] ?? [] }
+    return VideoSceneCommentFormatter.format(comments: all)
+  }
   func answerText() -> String {
-    [currentText(), pageChoiceText()].filter { !$0.isEmpty }.joined(separator: "\n\n")
+    [currentText(), pageCommentText(), videoCommentText(), pageChoiceText()].filter { !$0.isEmpty }.joined(separator: "\n\n")
+  }
+  func receiveVideoComments(_ source: String, _ items: [VideoSceneComment]) {
+    guard !closed, !answerPending else { return }
+    videoComments[source] = items
+    refreshSubmit()
   }
   func receivePageChoices(_ source: String, _ lines: [String]) {
     guard !closed, !answerPending else { return }
     pageChoices[source] = lines
-    if let field = pageChoiceLabels[source] {
-      field.stringValue = lines.isEmpty ? "ページの中で選ぶと、その内容を回答と一緒に送ります。" : "回答と一緒に送る内容：\n" + lines.map { "・" + $0 }.joined(separator: "\n")
-      field.textColor = lines.isEmpty ? .secondaryLabelColor : .labelColor
-    }
+    refreshPageStatusLabel(source)
     refreshSubmit()
+  }
+  func receivePageCommentMessage(_ source: String, _ message: [String: Any]) {
+    guard !closed, !answerPending else { return }
+    let event = message["event"] as? String ?? ""
+    if event == "bubble" {
+      pageCommentBubbleOpen = (message["open"] as? Bool) ?? false
+      return
+    }
+    if event == "quote", let text = message["text"] as? String {
+      appendQuoteToInput(text)
+      return
+    }
+    if event == "comments", let rawItems = message["items"] as? [[String: Any]] {
+      let pageName = source.hasPrefix("/") ? (source as NSString).lastPathComponent : source
+      let parsed: [DialogPageComment] = rawItems.compactMap { item in
+        let comment = (item["comment"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !comment.isEmpty else { return nil }
+        return DialogPageComment(
+          id: item["id"] as? String ?? UUID().uuidString,
+          pageName: pageName,
+          quote: item["quote"] as? String ?? "",
+          heading: item["heading"] as? String,
+          selector: item["selector"] as? String,
+          pageX: item["pageX"] as? Double,
+          pageY: item["pageY"] as? Double,
+          comment: comment
+        )
+      }
+      pageComments[source] = parsed
+      if let btn = pageCommentButtons[source] {
+        btn.updateCount(parsed.count)
+      }
+      refreshPageStatusLabel(source)
+      refreshSubmit()
+    }
+  }
+  func appendQuoteToInput(_ quote: String) {
+    let trimmed = quote.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, let tv = textView else { return }
+    let quoted = trimmed.components(separatedBy: .newlines).map { "> \($0)" }.joined(separator: "\n")
+    let current = tv.string
+    tv.string = current.isEmpty ? quoted + "\n" : current + (current.hasSuffix("\n") ? "" : "\n") + quoted + "\n"
+    if !spec.multi_select { for card in cards { card.checked = false } }
+    activeWindow?.makeFirstResponder(tv)
+    refreshSubmit()
+    saveDraft()
+  }
+  func refreshPageStatusLabel(_ source: String) {
+    guard let field = pageChoiceLabels[source] else { return }
+    let comments = pageComments[source] ?? []
+    let choices = pageChoices[source] ?? []
+    var sections: [String] = []
+    if !comments.isEmpty {
+      sections.append("ピン留めコメント \(comments.count) 件（送信時にまとめて送ります）")
+    }
+    if !choices.isEmpty {
+      sections.append("回答と一緒に送る内容：\n" + choices.map { "・" + $0 }.joined(separator: "\n"))
+    }
+    if sections.isEmpty {
+      field.stringValue = "テキスト選択で引用・コメント、または「💬 コメント」でページ上にピン留めできます。"
+      field.textColor = .secondaryLabelColor
+    } else {
+      field.stringValue = sections.joined(separator: "\n")
+      field.textColor = .labelColor
+    }
   }
 
   func emit(_ object: [String: Any]) {
@@ -628,6 +716,11 @@ final class DialogController: NSObject, NSWindowDelegate {
   func handleKey(_ event: NSEvent) -> NSEvent? {
     guard let window = activeWindow, event.window === window else { return event }
     let cmd = event.modifierFlags.contains(.command)
+    // While an inline Figma-style comment bubble or video scene comment popover is open,
+    // let Esc cancel the bubble and ⌘↩ save the comment instead of closing/submitting the dialog.
+    if (pageCommentBubbleOpen || videoCommentPopoverOpen) && (event.keyCode == 53 || (cmd && (event.keyCode == 36 || event.keyCode == 76))) {
+      return event
+    }
     if event.keyCode == 53 { later(); return nil }                 // Esc
     if cmd && (event.keyCode == 36 || event.keyCode == 76) {        // ⌘↩
       submit(); return nil
@@ -1661,11 +1754,19 @@ extension DialogController {
       videoViews.append(video)
       group.addArrangedSubview(video)
       NSLayoutConstraint.activate([video.widthAnchor.constraint(equalTo: group.widthAnchor), video.heightAnchor.constraint(equalTo: video.widthAnchor, multiplier: 9.0 / 16.0)])
-      let timeline = VideoSceneTimelineView()
+      let videoName = source.hasPrefix("/") ? (source as NSString).lastPathComponent : source
+      let timeline = VideoSceneTimelineView(videoName: videoName)
       timeline.onSelectTime = { [weak self, weak video] seconds in
         guard let self, let video else { return }
         self.seekVideo(video, to: seconds)
       }
+      timeline.onCommentsChanged = { [weak self] items in
+        self?.receiveVideoComments(source, items)
+      }
+      timeline.onPopoverOpenChanged = { [weak self] open in
+        self?.videoCommentPopoverOpen = open
+      }
+      if !videoOrder.contains(source) { videoOrder.append(source) }
       videoTimelines[ObjectIdentifier(video)] = timeline
       group.addArrangedSubview(timeline)
       timeline.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
@@ -1681,6 +1782,11 @@ extension DialogController {
       pageHandlers.append(choices)
       configuration.userContentController.add(choices, name: "ikesuDecision")
       configuration.userContentController.addUserScript(WKUserScript(source: pageSelectionScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+      let commentHandler = PageCommentHandler()
+      commentHandler.receive = { [weak self] msg in self?.receivePageCommentMessage(source, msg) }
+      pageCommentHandlers.append(commentHandler)
+      configuration.userContentController.add(commentHandler, name: "ikesuPageComment")
+      configuration.userContentController.addUserScript(WKUserScript(source: pageCommentScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
       let web = WKWebView(frame: .zero, configuration: configuration)
       pageGuard.open = { [weak self] in _ = self?.openLink($0) }
       web.navigationDelegate = pageGuard
@@ -1699,11 +1805,13 @@ extension DialogController {
       button.open = { [weak self] in _ = self?.openLink($0) }
       button.target = button; button.action = #selector(SourceOpenButton.press)
       button.toolTip = "元のファイルを既定のブラウザで開きます。ブラウザで選んだ内容は回答に入りません。"
-      let chosen = label("ページの中で選ぶと、その内容を回答と一緒に送ります。", size: Look.small, color: .secondaryLabelColor, selectable: false)
+      let commentModeBtn = PageCommentModeButton(webView: web)
+      pageCommentButtons[source] = commentModeBtn
+      let chosen = label("テキスト選択で引用・コメント、または「💬 コメント」でページ上にピン留めできます。", size: Look.small, color: .secondaryLabelColor, selectable: false)
       pageChoiceLabels[source] = chosen
       if !pageOrder.contains(source) { pageOrder.append(source) }
-      let row = NSStackView(views: [button, chosen])
-      row.orientation = .horizontal; row.alignment = .top; row.spacing = 10
+      let row = NSStackView(views: [commentModeBtn, button, chosen])
+      row.orientation = .horizontal; row.alignment = .top; row.spacing = 8
       group.addArrangedSubview(row)
       row.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
     }
@@ -1949,15 +2057,29 @@ final class VideoSceneThumbButton: NSView {
   let index: Int
   let timestamp: Double
   var onClick: ((Int) -> Void)?
+  var onDoubleClick: ((Int) -> Void)?
 
   private let thumbFrame = NSView()
   private let imageView = NSImageView()
+  private let commentBadge = NSTextField(labelWithString: "💬")
   private let timeLabel = NSTextField(labelWithString: "")
   private var tracking: NSTrackingArea?
   private var hovering = false { didSet { refreshAppearance() } }
 
   var selected = false {
     didSet { refreshAppearance() }
+  }
+
+  var commentText: String? {
+    didSet {
+      let has = !(commentText ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      commentBadge.isHidden = !has
+      if has, let text = commentText {
+        toolTip = "\(timeLabel.stringValue) — \(text)\n（ダブルクリックで編集）"
+      } else {
+        toolTip = "\(timeLabel.stringValue) へ移動（ダブルクリックでコメント）"
+      }
+    }
   }
 
   init(index: Int, item: VideoSceneItem) {
@@ -1976,6 +2098,15 @@ final class VideoSceneThumbButton: NSView {
     imageView.imageScaling = .scaleProportionallyUpOrDown
     imageView.translatesAutoresizingMaskIntoConstraints = false
     thumbFrame.addSubview(imageView)
+
+    commentBadge.font = NSFont.systemFont(ofSize: 10)
+    commentBadge.alignment = .center
+    commentBadge.wantsLayer = true
+    commentBadge.layer?.cornerRadius = 8
+    commentBadge.layer?.backgroundColor = Look.accent.cgColor
+    commentBadge.translatesAutoresizingMaskIntoConstraints = false
+    commentBadge.isHidden = true
+    thumbFrame.addSubview(commentBadge)
 
     timeLabel.stringValue = VideoSceneExtractor.formatTimestamp(item.time)
     timeLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
@@ -1998,13 +2129,18 @@ final class VideoSceneThumbButton: NSView {
       imageView.leadingAnchor.constraint(equalTo: thumbFrame.leadingAnchor),
       imageView.trailingAnchor.constraint(equalTo: thumbFrame.trailingAnchor),
 
+      commentBadge.topAnchor.constraint(equalTo: thumbFrame.topAnchor, constant: 3),
+      commentBadge.trailingAnchor.constraint(equalTo: thumbFrame.trailingAnchor, constant: -3),
+      commentBadge.widthAnchor.constraint(equalToConstant: 18),
+      commentBadge.heightAnchor.constraint(equalToConstant: 16),
+
       timeLabel.topAnchor.constraint(equalTo: thumbFrame.bottomAnchor, constant: 3),
       timeLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
       timeLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
       timeLabel.bottomAnchor.constraint(equalTo: bottomAnchor),
     ])
 
-    toolTip = "\(timeLabel.stringValue) へ移動"
+    toolTip = "\(timeLabel.stringValue) へ移動（ダブルクリックでコメント）"
     refreshAppearance()
   }
 
@@ -2022,11 +2158,17 @@ final class VideoSceneThumbButton: NSView {
 
   override func mouseEntered(with event: NSEvent) { hovering = true }
   override func mouseExited(with event: NSEvent) { hovering = false }
-  override func mouseDown(with event: NSEvent) { onClick?(index) }
+  override func mouseDown(with event: NSEvent) {
+    onClick?(index)
+    if event.clickCount == 2 {
+      onDoubleClick?(index)
+    }
+  }
 
   private func refreshAppearance() {
     timeLabel.textColor = selected ? Look.accent : .secondaryLabelColor
     effectiveAppearance.performAsCurrentDrawingAppearance {
+      commentBadge.layer?.backgroundColor = Look.accent.cgColor
       if selected {
         thumbFrame.layer?.borderColor = Look.accent.cgColor
         thumbFrame.layer?.borderWidth = 2.5
@@ -2046,23 +2188,230 @@ final class VideoSceneThumbButton: NSView {
   }
 }
 
-final class VideoSceneTimelineView: NSView {
+struct VideoSceneComment: Equatable {
+  let videoName: String
+  let time: Double
+  let comment: String
+}
+
+enum VideoSceneCommentFormatter {
+  static func format(comments: [VideoSceneComment]) -> String {
+    guard !comments.isEmpty else { return "" }
+    var byVideo: [(name: String, items: [VideoSceneComment])] = []
+    for c in comments {
+      if let idx = byVideo.firstIndex(where: { $0.name == c.videoName }) {
+        byVideo[idx].items.append(c)
+      } else {
+        byVideo.append((c.videoName, [c]))
+      }
+    }
+    var lines: [String] = []
+    let header = comments.count == 1 ? "[動画タイムラインコメント]" : "[動画タイムラインコメント (\(comments.count)件)]"
+    lines.append(header)
+    for group in byVideo {
+      if !group.name.isEmpty {
+        lines.append("対象動画: \(group.name)")
+      }
+      for item in group.items.sorted(by: { $0.time < $1.time }) {
+        let ts = VideoSceneExtractor.formatTimestamp(item.time)
+        let text = item.comment.trimmingCharacters(in: .whitespacesAndNewlines)
+        lines.append("- \(ts): \(text)")
+      }
+    }
+    return lines.joined(separator: "\n")
+  }
+}
+
+private final class VideoCommentTextView: NSTextView {
+  var onSave: (() -> Void)?
+  var onCancel: (() -> Void)?
+
+  override func keyDown(with event: NSEvent) {
+    if !hasMarkedText() {
+      let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+      if event.keyCode == 53 && flags.isEmpty {
+        onCancel?()
+        return
+      }
+      if (event.keyCode == 36 || event.keyCode == 76) && flags.contains(.command) {
+        onSave?()
+        return
+      }
+    }
+    super.keyDown(with: event)
+  }
+}
+
+private final class VideoSceneCommentPopoverVC: NSViewController {
+  private let videoName: String
+  private let item: VideoSceneItem
+  private let initialComment: String
+  var onSave: ((String) -> Void)?
+  var onDelete: (() -> Void)?
+  var onCancel: (() -> Void)?
+
+  private let textView = VideoCommentTextView()
+
+  init(videoName: String, item: VideoSceneItem, initialComment: String) {
+    self.videoName = videoName
+    self.item = item
+    self.initialComment = initialComment
+    super.init(nibName: nil, bundle: nil)
+  }
+
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func loadView() {
+    let root = NSView(frame: NSRect(x: 0, y: 0, width: 340, height: 200))
+    let ts = VideoSceneExtractor.formatTimestamp(item.time)
+
+    let thumb = NSImageView(image: item.image)
+    thumb.imageScaling = .scaleProportionallyUpOrDown
+    thumb.wantsLayer = true
+    thumb.layer?.cornerRadius = 4
+    thumb.layer?.masksToBounds = true
+    thumb.translatesAutoresizingMaskIntoConstraints = false
+    NSLayoutConstraint.activate([
+      thumb.widthAnchor.constraint(equalToConstant: 88),
+      thumb.heightAnchor.constraint(equalToConstant: 50),
+    ])
+
+    let heading = NSTextField(labelWithString: "\(videoName.isEmpty ? "動画" : videoName) · \(ts)")
+    heading.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+    heading.lineBreakMode = .byTruncatingMiddle
+
+    let hint = NSTextField(labelWithString: "このシーンへの指摘・コメントを入力 (⌘↩ で保存)")
+    hint.font = NSFont.systemFont(ofSize: 11)
+    hint.textColor = .secondaryLabelColor
+
+    let titleStack = NSStackView(views: [heading, hint])
+    titleStack.orientation = .vertical
+    titleStack.alignment = .leading
+    titleStack.spacing = 2
+
+    let headerRow = NSStackView(views: [thumb, titleStack])
+    headerRow.orientation = .horizontal
+    headerRow.alignment = .centerY
+    headerRow.spacing = 10
+
+    let scroll = NSScrollView()
+    scroll.hasVerticalScroller = true
+    scroll.borderType = .bezelBorder
+    scroll.translatesAutoresizingMaskIntoConstraints = false
+
+    textView.isRichText = false
+    textView.font = NSFont.systemFont(ofSize: 12.5)
+    textView.string = initialComment
+    textView.textContainerInset = NSSize(width: 6, height: 6)
+    textView.isVerticallyResizable = true
+    textView.isHorizontallyResizable = false
+    textView.autoresizingMask = [.width]
+    textView.textContainer?.widthTracksTextView = true
+    textView.onSave = { [weak self] in self?.saveTapped() }
+    textView.onCancel = { [weak self] in self?.cancelTapped() }
+    scroll.documentView = textView
+
+    let cancelBtn = NSButton(title: "キャンセル", target: self, action: #selector(cancelTapped))
+    cancelBtn.bezelStyle = .rounded
+
+    let saveBtn = NSButton(title: "保存 ⌘↩", target: self, action: #selector(saveTapped))
+    saveBtn.bezelStyle = .rounded
+    saveBtn.bezelColor = Look.accent
+
+    var buttonViews: [NSView] = []
+    if !initialComment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      let delBtn = NSButton(title: "削除", target: self, action: #selector(deleteTapped))
+      delBtn.bezelStyle = .rounded
+      buttonViews.append(delBtn)
+    }
+    buttonViews.append(contentsOf: [NSView(), cancelBtn, saveBtn])
+
+    let btnRow = NSStackView(views: buttonViews)
+    btnRow.orientation = .horizontal
+    btnRow.alignment = .centerY
+    btnRow.spacing = 8
+
+    let stack = NSStackView(views: [headerRow, scroll, btnRow])
+    stack.orientation = .vertical
+    stack.alignment = .leading
+    stack.spacing = 10
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    root.addSubview(stack)
+
+    NSLayoutConstraint.activate([
+      root.widthAnchor.constraint(equalToConstant: 340),
+      stack.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
+      stack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+      stack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
+      stack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -12),
+      headerRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
+      scroll.widthAnchor.constraint(equalTo: stack.widthAnchor),
+      scroll.heightAnchor.constraint(equalToConstant: 72),
+      btnRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
+    ])
+
+    self.view = root
+  }
+
+  override func viewDidAppear() {
+    super.viewDidAppear()
+    view.window?.makeFirstResponder(textView)
+  }
+
+  @objc private func saveTapped() {
+    let text = textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
+    if text.isEmpty {
+      onDelete?()
+    } else {
+      onSave?(text)
+    }
+  }
+
+  @objc private func deleteTapped() { onDelete?() }
+  @objc private func cancelTapped() { onCancel?() }
+}
+
+final class VideoSceneTimelineView: NSView, NSPopoverDelegate {
+  let videoName: String
   var onSelectTime: ((Double) -> Void)?
+  var onCommentsChanged: (([VideoSceneComment]) -> Void)?
+  var onPopoverOpenChanged: ((Bool) -> Void)?
   private(set) var scenes: [VideoSceneItem] = []
   private(set) var selectedIndex: Int?
+  private(set) var commentsByIndex: [Int: String] = [:]
 
   private let statusLabel = NSTextField(labelWithString: "シーン変化を抽出中…")
+  private let commentButton = FirstClickButton(title: "💬 コメント", target: nil, action: nil)
   private let scrollView = HorizontalTimelineScrollView()
   private let stripStack = NSStackView()
   private var buttons: [VideoSceneThumbButton] = []
+  private var commentPopover: NSPopover?
 
-  override init(frame frameRect: NSRect) {
-    super.init(frame: frameRect)
+  init(videoName: String = "") {
+    self.videoName = videoName
+    super.init(frame: .zero)
     translatesAutoresizingMaskIntoConstraints = false
 
     statusLabel.font = NSFont.systemFont(ofSize: 11)
     statusLabel.textColor = .secondaryLabelColor
+    statusLabel.lineBreakMode = .byTruncatingTail
+    statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     statusLabel.translatesAutoresizingMaskIntoConstraints = false
+
+    commentButton.bezelStyle = .rounded
+    commentButton.controlSize = .small
+    commentButton.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+    commentButton.target = self
+    commentButton.action = #selector(openCommentForSelected)
+    commentButton.isHidden = true
+    commentButton.setContentHuggingPriority(.required, for: .horizontal)
+    commentButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+    let headerRow = NSStackView(views: [statusLabel, NSView(), commentButton])
+    headerRow.orientation = .horizontal
+    headerRow.alignment = .centerY
+    headerRow.spacing = 8
+    headerRow.translatesAutoresizingMaskIntoConstraints = false
 
     stripStack.orientation = .horizontal
     stripStack.alignment = .top
@@ -2088,15 +2437,15 @@ final class VideoSceneTimelineView: NSView {
     scrollView.documentView = docView
     scrollView.isHidden = true
 
-    addSubview(statusLabel)
+    addSubview(headerRow)
     addSubview(scrollView)
 
     NSLayoutConstraint.activate([
-      statusLabel.topAnchor.constraint(equalTo: topAnchor),
-      statusLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
-      statusLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
+      headerRow.topAnchor.constraint(equalTo: topAnchor),
+      headerRow.leadingAnchor.constraint(equalTo: leadingAnchor),
+      headerRow.trailingAnchor.constraint(equalTo: trailingAnchor),
 
-      scrollView.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 4),
+      scrollView.topAnchor.constraint(equalTo: headerRow.bottomAnchor, constant: 4),
       scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
       scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
       scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -2108,6 +2457,7 @@ final class VideoSceneTimelineView: NSView {
 
   func setScenes(_ newScenes: [VideoSceneItem]) {
     scenes = newScenes
+    commentsByIndex.removeAll()
     for view in stripStack.arrangedSubviews {
       stripStack.removeArrangedSubview(view)
       view.removeFromSuperview()
@@ -2117,21 +2467,45 @@ final class VideoSceneTimelineView: NSView {
 
     if newScenes.isEmpty {
       statusLabel.stringValue = "シーン変化サムネイルを取得できませんでした"
+      commentButton.isHidden = true
       scrollView.isHidden = true
       return
     }
 
-    statusLabel.stringValue = "シーン変化 \(newScenes.count) 件（クリックまたは ←/→ で移動）"
     scrollView.isHidden = false
+    commentButton.isHidden = false
     for (idx, item) in newScenes.enumerated() {
       let btn = VideoSceneThumbButton(index: idx, item: item)
       btn.onClick = { [weak self] clicked in
         self?.selectIndex(clicked, notify: true)
       }
+      btn.onDoubleClick = { [weak self] clicked in
+        self?.selectIndex(clicked, notify: true)
+        self?.openCommentEditor(for: clicked)
+      }
       buttons.append(btn)
       stripStack.addArrangedSubview(btn)
     }
     selectIndex(0, notify: false)
+    refreshHeader()
+  }
+
+  func setComment(_ text: String?, for index: Int) {
+    guard scenes.indices.contains(index) else { return }
+    let trimmed = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.isEmpty {
+      commentsByIndex.removeValue(forKey: index)
+      if buttons.indices.contains(index) { buttons[index].commentText = nil }
+    } else {
+      commentsByIndex[index] = trimmed
+      if buttons.indices.contains(index) { buttons[index].commentText = trimmed }
+    }
+    refreshHeader()
+    let items = commentsByIndex.keys.sorted().compactMap { idx -> VideoSceneComment? in
+      guard scenes.indices.contains(idx), let comment = commentsByIndex[idx] else { return nil }
+      return VideoSceneComment(videoName: videoName, time: scenes[idx].time, comment: comment)
+    }
+    onCommentsChanged?(items)
   }
 
   func selectIndex(_ index: Int, notify: Bool) {
@@ -2143,6 +2517,7 @@ final class VideoSceneTimelineView: NSView {
     if buttons.indices.contains(index) {
       buttons[index].scrollToVisible(buttons[index].bounds.insetBy(dx: -12, dy: 0))
     }
+    refreshHeader()
     if notify {
       onSelectTime?(scenes[index].time)
     }
@@ -2156,4 +2531,576 @@ final class VideoSceneTimelineView: NSView {
     selectIndex(next, notify: true)
     return true
   }
+
+  @objc private func openCommentForSelected() {
+    guard let idx = selectedIndex ?? (scenes.isEmpty ? nil : 0) else { return }
+    openCommentEditor(for: idx)
+  }
+
+  private func openCommentEditor(for index: Int) {
+    guard scenes.indices.contains(index), buttons.indices.contains(index) else { return }
+    if let prev = commentPopover {
+      prev.animates = false
+      prev.close()
+    }
+    let popover = NSPopover()
+    popover.behavior = .transient
+    popover.delegate = self
+
+    let vc = VideoSceneCommentPopoverVC(
+      videoName: videoName,
+      item: scenes[index],
+      initialComment: commentsByIndex[index] ?? ""
+    )
+    let closeThis: () -> Void = { [weak self, weak popover] in
+      guard let popover else { return }
+      popover.close()
+      if self?.commentPopover === popover {
+        self?.commentPopover = nil
+        self?.onPopoverOpenChanged?(false)
+      }
+    }
+    vc.onSave = { [weak self] text in
+      self?.setComment(text, for: index)
+      closeThis()
+    }
+    vc.onDelete = { [weak self] in
+      self?.setComment(nil, for: index)
+      closeThis()
+    }
+    vc.onCancel = { closeThis() }
+
+    popover.contentViewController = vc
+    commentPopover = popover
+    onPopoverOpenChanged?(true)
+    let anchor = buttons[index]
+    popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+  }
+
+  func popoverDidClose(_ notification: Notification) {
+    if let closed = notification.object as? NSPopover, closed !== commentPopover {
+      return
+    }
+    commentPopover = nil
+    onPopoverOpenChanged?(false)
+  }
+
+  private func refreshHeader() {
+    guard !scenes.isEmpty else { return }
+    let commentPart = commentsByIndex.isEmpty ? "" : " · コメント \(commentsByIndex.count) 件"
+    statusLabel.stringValue = "シーン変化 \(scenes.count) 件\(commentPart)（←/→ で移動）"
+    if let idx = selectedIndex, scenes.indices.contains(idx) {
+      let ts = VideoSceneExtractor.formatTimestamp(scenes[idx].time)
+      if commentsByIndex[idx] != nil {
+        commentButton.title = "💬 \(ts) を編集"
+        commentButton.bezelColor = Look.accent
+      } else {
+        commentButton.title = "💬 \(ts) にコメント"
+        commentButton.bezelColor = nil
+      }
+    }
+  }
 }
+
+// MARK: - Embedded HTML Figma-Style Comments
+
+struct DialogPageComment: Equatable {
+  let id: String
+  let pageName: String
+  let quote: String
+  let heading: String?
+  let selector: String?
+  let pageX: Double?
+  let pageY: Double?
+  let comment: String
+}
+
+enum DialogPageCommentFormatter {
+  static func format(comments: [DialogPageComment]) -> String {
+    guard !comments.isEmpty else { return "" }
+    if comments.count == 1 {
+      return formatSingle(comments[0])
+    }
+    return formatBatch(comments)
+  }
+
+  private static func formatSingle(_ item: DialogPageComment) -> String {
+    var lines: [String] = ["[ブラウザレビューコメント]"]
+    if !item.pageName.isEmpty { lines.append("対象ページ: \(item.pageName)") }
+    if let loc = locationText(heading: item.heading, selector: item.selector) {
+      lines.append("箇所: \(loc)")
+    }
+    appendQuoteOrCoord(item, to: &lines)
+    lines.append("コメント:")
+    lines.append(item.comment.trimmingCharacters(in: .whitespacesAndNewlines))
+    return lines.joined(separator: "\n")
+  }
+
+  private static func formatBatch(_ items: [DialogPageComment]) -> String {
+    var lines: [String] = ["[ブラウザレビューコメント (\(items.count)件)]"]
+    let uniquePages = Set(items.map(\.pageName))
+    let sharedPage = uniquePages.count == 1
+    if sharedPage, let first = items.first, !first.pageName.isEmpty {
+      lines.append("対象ページ: \(first.pageName)")
+    }
+    for (idx, item) in items.enumerated() {
+      lines.append("")
+      let label = locationText(heading: item.heading, selector: item.selector) ?? "コメント \(idx + 1)"
+      lines.append("### \(idx + 1). \(label)")
+      if !sharedPage, !item.pageName.isEmpty {
+        lines.append("対象ページ: \(item.pageName)")
+      }
+      appendQuoteOrCoord(item, to: &lines)
+      lines.append("コメント:")
+      lines.append(item.comment.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+    return lines.joined(separator: "\n")
+  }
+
+  private static func locationText(heading: String?, selector: String?) -> String? {
+    let h = heading?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let s = selector?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    switch (h.isEmpty, s.isEmpty) {
+    case (false, false): return "\(h) (\(s))"
+    case (false, true): return h
+    case (true, false): return s
+    case (true, true): return nil
+    }
+  }
+
+  private static func appendQuoteOrCoord(_ item: DialogPageComment, to lines: inout [String]) {
+    let trimmed = item.quote.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !trimmed.isEmpty {
+      lines.append("選択箇所:")
+      for line in trimmed.components(separatedBy: .newlines) {
+        lines.append("> \(line)")
+      }
+    } else if let px = item.pageX, let py = item.pageY {
+      lines.append("座標: (\(Int(px.rounded())), \(Int(py.rounded())))")
+    }
+  }
+}
+
+final class PageCommentHandler: NSObject, WKScriptMessageHandler {
+  var receive: ([String: Any]) -> Void = { _ in }
+  func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+    guard message.frameInfo.isMainFrame, let body = message.body as? [String: Any] else { return }
+    receive(body)
+  }
+}
+
+final class PageCommentModeButton: NSButton {
+  weak var webView: WKWebView?
+  private var commentModeOn = false
+  private var commentCount = 0
+
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  init(webView: WKWebView) {
+    self.webView = webView
+    super.init(frame: .zero)
+    bezelStyle = .rounded
+    target = self
+    action = #selector(toggleMode)
+    toolTip = "ON にすると、ページ上の好きな場所をクリックして複数箇所にピン留めコメントできます。OFF でもテキスト選択から引用・コメントできます。"
+    refreshTitle()
+  }
+
+  required init?(coder: NSCoder) { fatalError() }
+
+  func updateCount(_ count: Int) {
+    commentCount = count
+    refreshTitle()
+  }
+
+  @objc private func toggleMode() {
+    commentModeOn.toggle()
+    refreshTitle()
+    let flag = commentModeOn ? "true" : "false"
+    webView?.evaluateJavaScript("window.__ikesuSetPageCommentMode && window.__ikesuSetPageCommentMode(\(flag))", completionHandler: nil)
+  }
+
+  private func refreshTitle() {
+    let suffix = commentCount > 0 ? " (\(commentCount))" : ""
+    if commentModeOn {
+      title = "💬 コメント中\(suffix)"
+      bezelColor = Look.accent
+    } else {
+      title = "💬 コメント\(suffix)"
+      bezelColor = nil
+    }
+  }
+}
+
+// Figma-style comment overlay injected into embedded HTML pages.
+// Coexists cleanly with pageSelectionScript (ikesuDecision):
+// - Always offers a floating "💬 コメント" / "📋 入力欄に引用" bar on text selection.
+// - When Comment Mode is ON, clicking any location opens an inline comment composer and
+//   places numbered pins that persist until the decision is submitted.
+let pageCommentScript = #"""
+(function(){
+  if (window.__ikesuPageCommentInit) return;
+  window.__ikesuPageCommentInit = true;
+
+  var commentMode = false;
+  var comments = [];
+  var activeComposer = null;
+  var activeViewPinId = null;
+
+  var style = document.createElement('style');
+  style.textContent = [
+    '#__ikesu-comment-layer { position: absolute; top: 0; left: 0; width: 0; height: 0; z-index: 2147483640; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif; }',
+    '#__ikesu-comment-layer * { box-sizing: border-box; }',
+    'body.__ikesu-comment-mode-on, body.__ikesu-comment-mode-on * { cursor: crosshair !important; }',
+    '.__ikesu-c-pill { position: absolute; display: flex; gap: 4px; padding: 4px; background: #1e2230; color: #e6edf3; border: 1px solid #3b4261; border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,0.35); z-index: 2147483645; white-space: nowrap; }',
+    '.__ikesu-c-pill button { border: 0; background: #2d344a; color: #e6edf3; font-size: 12px; font-weight: 600; padding: 4px 8px; border-radius: 5px; cursor: pointer !important; }',
+    '.__ikesu-c-pill button:hover { background: #3b82f6; color: #fff; }',
+    '.__ikesu-c-pin-wrap { position: absolute; transform: translate(-50%, -50%); z-index: 2147483642; }',
+    '.__ikesu-c-pin-wrap.--open { z-index: 2147483646; }',
+    '.__ikesu-c-pin { width: 26px; height: 26px; border-radius: 50% 50% 50% 4px; border: 2px solid #fff; background: #2563eb; color: #fff; font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; cursor: pointer !important; box-shadow: 0 3px 10px rgba(0,0,0,0.35); padding: 0; }',
+    '.__ikesu-c-pin:hover { transform: scale(1.1); background: #1d4ed8; }',
+    '.__ikesu-c-bubble { position: absolute; top: 32px; left: 0; width: 300px; background: #1e2230; color: #e6edf3; border: 1px solid #3b4261; border-radius: 10px; padding: 10px; box-shadow: 0 10px 28px rgba(0,0,0,0.45); cursor: default !important; }',
+    '.__ikesu-c-bubble.--left { left: auto; right: 0; }',
+    '.__ikesu-c-meta { font-size: 11px; color: #9aa5ce; margin-bottom: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
+    '.__ikesu-c-quote { font-size: 11.5px; color: #c0caf5; background: #161821; border-left: 3px solid #3b82f6; padding: 5px 8px; border-radius: 0 4px 4px 0; margin-bottom: 8px; max-height: 54px; overflow: hidden; }',
+    '.__ikesu-c-textarea { width: 100%; min-height: 64px; resize: vertical; background: #161821; color: #e6edf3; border: 1px solid #3b4261; border-radius: 6px; padding: 6px 8px; font-size: 12.5px; font-family: inherit; outline: none; cursor: text !important; }',
+    '.__ikesu-c-textarea:focus { border-color: #3b82f6; }',
+    '.__ikesu-c-actions { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; gap: 6px; }',
+    '.__ikesu-c-btn { border: 1px solid #3b4261; background: #2a3045; color: #e6edf3; font-size: 12px; padding: 4px 10px; border-radius: 6px; cursor: pointer !important; }',
+    '.__ikesu-c-btn:hover { background: #363e59; }',
+    '.__ikesu-c-btn.--primary { background: #2563eb; border-color: #2563eb; color: #fff; font-weight: 600; }',
+    '.__ikesu-c-btn.--primary:hover { background: #1d4ed8; }',
+    '.__ikesu-c-btn.--danger { background: #7f1d1d; border-color: #991b1b; color: #fecaca; }',
+    '.__ikesu-c-text { font-size: 13px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; margin-bottom: 8px; }'
+  ].join('\n');
+  (document.head || document.documentElement).appendChild(style);
+
+  function ensureLayer() {
+    var layer = document.getElementById('__ikesu-comment-layer');
+    if (!layer) {
+      layer = document.createElement('div');
+      layer.id = '__ikesu-comment-layer';
+      document.body.appendChild(layer);
+    }
+    return layer;
+  }
+
+  function post(payload) {
+    try { window.webkit.messageHandlers.ikesuPageComment.postMessage(payload); } catch (e) {}
+  }
+
+  function notifyBubble(open) {
+    post({ event: 'bubble', open: !!open });
+  }
+
+  function syncComments() {
+    post({ event: 'comments', items: comments });
+  }
+
+  function clean(t, n) {
+    return String(t == null ? '' : t).replace(/\s+/g, ' ').trim().slice(0, n || 260);
+  }
+
+  function nearestHeading(el) {
+    var cur = el;
+    while (cur && cur !== document.body) {
+      var prev = cur.previousElementSibling;
+      while (prev) {
+        if (/^H[1-6]$/.test(prev.tagName)) return clean(prev.innerText, 80);
+        prev = prev.previousElementSibling;
+      }
+      if (/^H[1-6]$/.test(cur.tagName)) return clean(cur.innerText, 80);
+      cur = cur.parentElement;
+    }
+    return '';
+  }
+
+  function shortSelector(el) {
+    if (!el || el.nodeType !== 1) return '';
+    var parts = [];
+    var cur = el;
+    for (var depth = 0; cur && cur !== document.body && depth < 3; depth++) {
+      var seg = cur.tagName.toLowerCase();
+      if (cur.id) { seg += '#' + cur.id; parts.unshift(seg); break; }
+      if (cur.className && typeof cur.className === 'string') {
+        var cls = cur.className.trim().split(/\s+/).filter(function(c){ return c && c.indexOf('__ikesu') !== 0; })[0];
+        if (cls) seg += '.' + cls;
+      }
+      parts.unshift(seg);
+      cur = cur.parentElement;
+    }
+    return parts.join(' > ').slice(0, 80);
+  }
+
+  function removePill() {
+    var old = document.getElementById('__ikesu-sel-pill');
+    if (old) old.remove();
+  }
+
+  function closeComposer() {
+    if (activeComposer) {
+      activeComposer.remove();
+      activeComposer = null;
+      notifyBubble(false);
+    }
+  }
+
+  function renderPins() {
+    var layer = ensureLayer();
+    layer.querySelectorAll('.__ikesu-c-pin-wrap').forEach(function(n){ n.remove(); });
+    comments.forEach(function(item, idx) {
+      var wrap = document.createElement('div');
+      wrap.className = '__ikesu-c-pin-wrap' + (activeViewPinId === item.id ? ' --open' : '');
+      wrap.style.left = item.pageX + 'px';
+      wrap.style.top = item.pageY + 'px';
+
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = '__ikesu-c-pin';
+      btn.textContent = String(idx + 1);
+      btn.title = item.comment;
+      btn.addEventListener('click', function(ev) {
+        ev.stopPropagation();
+        ev.preventDefault();
+        closeComposer();
+        activeViewPinId = (activeViewPinId === item.id) ? null : item.id;
+        renderPins();
+      });
+      wrap.appendChild(btn);
+
+      if (activeViewPinId === item.id) {
+        var bubble = document.createElement('div');
+        bubble.className = '__ikesu-c-bubble' + (item.pageX > window.innerWidth * 0.55 ? ' --left' : '');
+        bubble.addEventListener('click', function(ev){ ev.stopPropagation(); });
+
+        var meta = document.createElement('div');
+        meta.className = '__ikesu-c-meta';
+        meta.textContent = '#' + (idx + 1) + (item.heading ? ' · ' + item.heading : (item.selector ? ' · ' + item.selector : ''));
+        bubble.appendChild(meta);
+
+        if (item.quote) {
+          var q = document.createElement('div');
+          q.className = '__ikesu-c-quote';
+          q.textContent = item.quote;
+          bubble.appendChild(q);
+        }
+
+        var body = document.createElement('div');
+        body.className = '__ikesu-c-text';
+        body.textContent = item.comment;
+        bubble.appendChild(body);
+
+        var actions = document.createElement('div');
+        actions.className = '__ikesu-c-actions';
+        var delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = '__ikesu-c-btn --danger';
+        delBtn.textContent = '削除';
+        delBtn.addEventListener('click', function(ev) {
+          ev.stopPropagation();
+          comments = comments.filter(function(c){ return c.id !== item.id; });
+          activeViewPinId = null;
+          renderPins();
+          syncComments();
+        });
+        var closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = '__ikesu-c-btn';
+        closeBtn.textContent = '閉じる';
+        closeBtn.addEventListener('click', function(ev) {
+          ev.stopPropagation();
+          activeViewPinId = null;
+          renderPins();
+        });
+        actions.appendChild(delBtn);
+        actions.appendChild(closeBtn);
+        bubble.appendChild(actions);
+        wrap.appendChild(bubble);
+      }
+
+      layer.appendChild(wrap);
+    });
+  }
+
+  function openComposer(ctx) {
+    removePill();
+    closeComposer();
+    activeViewPinId = null;
+    renderPins();
+
+    var layer = ensureLayer();
+    var wrap = document.createElement('div');
+    wrap.className = '__ikesu-c-pin-wrap --open';
+    wrap.style.left = ctx.pageX + 'px';
+    wrap.style.top = ctx.pageY + 'px';
+
+    var pin = document.createElement('button');
+    pin.type = 'button';
+    pin.className = '__ikesu-c-pin';
+    pin.textContent = '+';
+    wrap.appendChild(pin);
+
+    var bubble = document.createElement('div');
+    bubble.className = '__ikesu-c-bubble' + (ctx.pageX > window.innerWidth * 0.55 ? ' --left' : '');
+    bubble.addEventListener('click', function(ev){ ev.stopPropagation(); });
+
+    var meta = document.createElement('div');
+    meta.className = '__ikesu-c-meta';
+    meta.textContent = (ctx.quote ? '選択箇所にコメント' : 'この位置にコメント') + (ctx.heading ? ' · ' + ctx.heading : (ctx.selector ? ' · ' + ctx.selector : ''));
+    bubble.appendChild(meta);
+
+    if (ctx.quote) {
+      var q = document.createElement('div');
+      q.className = '__ikesu-c-quote';
+      q.textContent = ctx.quote;
+      bubble.appendChild(q);
+    }
+
+    var ta = document.createElement('textarea');
+    ta.className = '__ikesu-c-textarea';
+    ta.placeholder = 'AIへのコメントを入力... (⌘↩ で追加)';
+    bubble.appendChild(ta);
+
+    function commit() {
+      var text = ta.value.trim();
+      if (!text) return;
+      comments.push({
+        id: 'c_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        quote: ctx.quote || '',
+        heading: ctx.heading || '',
+        selector: ctx.selector || '',
+        pageX: Math.round(ctx.pageX),
+        pageY: Math.round(ctx.pageY),
+        comment: text
+      });
+      closeComposer();
+      renderPins();
+      syncComments();
+    }
+
+    ta.addEventListener('keydown', function(ev) {
+      if (ev.isComposing) return;
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeComposer();
+      } else if (ev.key === 'Enter' && ev.metaKey) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        commit();
+      }
+    });
+
+    var actions = document.createElement('div');
+    actions.className = '__ikesu-c-actions';
+    var cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = '__ikesu-c-btn';
+    cancelBtn.textContent = 'キャンセル';
+    cancelBtn.addEventListener('click', function(ev){ ev.stopPropagation(); closeComposer(); });
+
+    var addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.className = '__ikesu-c-btn --primary';
+    addBtn.textContent = 'コメントを追加 ⌘↩';
+    addBtn.addEventListener('click', function(ev){ ev.stopPropagation(); commit(); });
+
+    actions.appendChild(cancelBtn);
+    actions.appendChild(addBtn);
+    bubble.appendChild(actions);
+    wrap.appendChild(bubble);
+
+    layer.appendChild(wrap);
+    activeComposer = wrap;
+    notifyBubble(true);
+    setTimeout(function(){ ta.focus(); }, 20);
+  }
+
+  function showSelectionPill() {
+    removePill();
+    if (activeComposer) return;
+    var sel = window.getSelection ? window.getSelection() : null;
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
+    var anchor = sel.anchorNode ? (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement) : null;
+    if (anchor && anchor.closest && anchor.closest('#__ikesu-comment-layer')) return;
+    var text = clean(sel.toString(), 400);
+    if (!text) return;
+
+    var rect = sel.getRangeAt(0).getBoundingClientRect();
+    var pageX = rect.left + window.scrollX + Math.min(rect.width / 2, 120);
+    var pageY = Math.max(8, rect.top + window.scrollY - 38);
+    var ctx = {
+      quote: text,
+      heading: nearestHeading(anchor),
+      selector: shortSelector(anchor),
+      pageX: rect.left + window.scrollX + Math.min(rect.width, 160),
+      pageY: rect.bottom + window.scrollY
+    };
+
+    var layer = ensureLayer();
+    var pill = document.createElement('div');
+    pill.id = '__ikesu-sel-pill';
+    pill.className = '__ikesu-c-pill';
+    pill.style.left = Math.max(8, Math.min(pageX, window.innerWidth - 230)) + 'px';
+    pill.style.top = pageY + 'px';
+    pill.addEventListener('mousedown', function(ev){ ev.preventDefault(); ev.stopPropagation(); });
+
+    var cBtn = document.createElement('button');
+    cBtn.type = 'button';
+    cBtn.textContent = '💬 コメント';
+    cBtn.addEventListener('click', function(ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      openComposer(ctx);
+    });
+
+    var qBtn = document.createElement('button');
+    qBtn.type = 'button';
+    qBtn.textContent = '📋 入力欄に引用';
+    qBtn.addEventListener('click', function(ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      removePill();
+      post({ event: 'quote', text: text });
+    });
+
+    pill.appendChild(cBtn);
+    pill.appendChild(qBtn);
+    layer.appendChild(pill);
+  }
+
+  document.addEventListener('mouseup', function(ev) {
+    if (ev.target && ev.target.closest && ev.target.closest('#__ikesu-comment-layer')) return;
+    setTimeout(showSelectionPill, 20);
+  }, true);
+
+  document.addEventListener('click', function(ev) {
+    if (ev.target && ev.target.closest && ev.target.closest('#__ikesu-comment-layer')) return;
+    if (!commentMode) {
+      if (activeViewPinId) { activeViewPinId = null; renderPins(); }
+      return;
+    }
+    var sel = window.getSelection ? window.getSelection() : null;
+    var quote = (sel && !sel.isCollapsed) ? clean(sel.toString(), 400) : '';
+    ev.preventDefault();
+    ev.stopPropagation();
+    openComposer({
+      quote: quote,
+      heading: nearestHeading(ev.target),
+      selector: shortSelector(ev.target),
+      pageX: ev.pageX,
+      pageY: ev.pageY
+    });
+  }, true);
+
+  window.__ikesuSetPageCommentMode = function(enabled) {
+    commentMode = !!enabled;
+    if (commentMode) {
+      document.body.classList.add('__ikesu-comment-mode-on');
+    } else {
+      document.body.classList.remove('__ikesu-comment-mode-on');
+      closeComposer();
+    }
+  };
+})();
+"""#
