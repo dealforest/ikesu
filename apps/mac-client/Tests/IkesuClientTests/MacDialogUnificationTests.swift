@@ -118,4 +118,44 @@ final class MacDialogUnificationTests: XCTestCase {
         c1.close()
         c2.close()
     }
+
+    @MainActor
+    func testVideoSceneExtractorAndTimelineStepNavigation() {
+        let stderr = """
+        [Parsed_showinfo_1 @ 0x1] n:   0 pts:  15360 pts_time:1.25  pos: 123
+        [Parsed_showinfo_1 @ 0x1] n:   1 pts: 102400 pts_time:8.5   pos: 456
+        [Parsed_showinfo_1 @ 0x1] n:   2 pts: 614400 pts_time:514.2 pos: 789
+        """
+        XCTAssertEqual(VideoSceneExtractor.parseShowinfoTimestamps(stderr), [1.25, 8.5, 514.2])
+        XCTAssertEqual(VideoSceneExtractor.formatTimestamp(0), "0:00")
+        XCTAssertEqual(VideoSceneExtractor.formatTimestamp(514.2), "8:34")
+        XCTAssertEqual(VideoSceneExtractor.formatTimestamp(3665), "1:01:05")
+
+        // Burst stabilization keeps t=0 and the last (stabilized) frame in a rapid burst.
+        let stabilized = VideoSceneExtractor.stabilize([
+            (0.0, "a"), (0.1, "jitter"), (2.0, "b1"), (2.2, "b2"), (5.0, "c")
+        ], minGap: 0.4, maxCount: 60)
+        XCTAssertEqual(stabilized.map(\.value), ["a", "b2", "c"])
+
+        // Timeline step navigation moves selection and emits seek timestamps.
+        let timeline = VideoSceneTimelineView()
+        let dummy = NSImage(size: NSSize(width: 16, height: 9))
+        var sought: [Double] = []
+        timeline.onSelectTime = { sought.append($0) }
+        timeline.setScenes([
+            VideoSceneItem(time: 0.0, image: dummy),
+            VideoSceneItem(time: 12.5, image: dummy),
+            VideoSceneItem(time: 42.0, image: dummy),
+        ])
+        XCTAssertEqual(timeline.selectedIndex, 0)
+        XCTAssertTrue(timeline.step(1))
+        XCTAssertEqual(timeline.selectedIndex, 1)
+        XCTAssertTrue(timeline.step(1))
+        XCTAssertEqual(timeline.selectedIndex, 2)
+        XCTAssertTrue(timeline.step(1)) // clamped at end
+        XCTAssertEqual(timeline.selectedIndex, 2)
+        XCTAssertTrue(timeline.step(-1))
+        XCTAssertEqual(timeline.selectedIndex, 1)
+        XCTAssertEqual(sought, [12.5, 42.0, 42.0, 12.5])
+    }
 }

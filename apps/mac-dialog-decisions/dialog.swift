@@ -492,6 +492,8 @@ final class DialogController: NSObject, NSWindowDelegate {
   var webVideos: [WKWebView] = []
   var videoDocuments: [URL] = []
   var videoViews: [NSView] = []
+  var videoTimelines: [ObjectIdentifier: VideoSceneTimelineView] = [:]
+  var sceneProcesses: [Process] = []
   weak var lastVideo: NSView?
   var hasVideo: Bool { (spec.media_sources ?? []).contains(where: isVideoSource) }
   var hasPage: Bool { (spec.media_sources ?? []).contains(where: isPageSource) }
@@ -563,6 +565,8 @@ final class DialogController: NSObject, NSWindowDelegate {
     if closed { return }
     closed = true
     imageWork.cancelAllOperations()
+    for proc in sceneProcesses where proc.isRunning { proc.terminate() }
+    sceneProcesses.removeAll()
     for player in players { player.pause(); player.replaceCurrentItem(with: nil) }
     for video in webVideos + pageViews { video.stopLoading(); video.loadHTMLString("", baseURL: nil) }
     for document in videoDocuments { try? FileManager.default.removeItem(at: document) }
@@ -638,6 +642,13 @@ final class DialogController: NSObject, NSWindowDelegate {
       if !event.isARepeat { toggleVideo() }
       return nil
     }
+    // Left/Right arrows step across extracted scene thumbnails for the active video,
+    // unless the user is typing in an editable text view.
+    if (event.keyCode == 123 || event.keyCode == 124),
+      event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+      !videoViews.isEmpty, !arrowBelongsToTextFocus() {
+      if stepVideoScene(event.keyCode == 123 ? -1 : 1) { return nil }
+    }
     // The dialog has no menu bar, and ⌘V / ⌘C / ⌘X / ⌘A / ⌘Z reach a text
     // field only through the Edit menu's key equivalents. Send the same
     // standard edit actions to the focused field directly.
@@ -655,6 +666,12 @@ final class DialogController: NSObject, NSWindowDelegate {
     return focus is NSControl
   }
 
+  func arrowBelongsToTextFocus() -> Bool {
+    guard let focus = activeWindow?.firstResponder as? NSView else { return false }
+    if let text = focus as? NSTextView { return text.isEditable }
+    return false
+  }
+
   func pauseVideos() {
     for player in players { player.pause() }
     for web in webVideos { web.evaluateJavaScript("(function(){var v=document.querySelector('video');if(v)v.pause()})()", completionHandler: nil) }
@@ -662,7 +679,35 @@ final class DialogController: NSObject, NSWindowDelegate {
 
   // The video last clicked or toggled; the first one until then.
   func noteVideo(at point: NSPoint) {
-    if let video = videoViews.first(where: { $0.convert($0.bounds, to: nil).contains(point) }) { lastVideo = video }
+    if let video = videoViews.first(where: { $0.convert($0.bounds, to: nil).contains(point) }) {
+      lastVideo = video
+      return
+    }
+    for video in videoViews {
+      if let timeline = videoTimelines[ObjectIdentifier(video)],
+         timeline.convert(timeline.bounds, to: nil).contains(point) {
+        lastVideo = video
+        return
+      }
+    }
+  }
+
+  func seekVideo(_ video: NSView, to seconds: Double) {
+    lastVideo = video
+    if let player = (video as? AVPlayerView)?.player {
+      let target = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
+      player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+    } else if let web = video as? WKWebView {
+      web.evaluateJavaScript("(function(){var v=document.querySelector('video');if(v)v.currentTime=\(max(0, seconds))})()", completionHandler: nil)
+    }
+  }
+
+  @discardableResult
+  func stepVideoScene(_ delta: Int) -> Bool {
+    guard let video = lastVideo ?? videoViews.first,
+          let timeline = videoTimelines[ObjectIdentifier(video)] else { return false }
+    lastVideo = video
+    return timeline.step(delta)
   }
 
   func toggleVideo() {
@@ -1266,6 +1311,20 @@ final class PageSelection: NSObject, WKScriptMessageHandler {
   }
 }
 
+// AVPlayerView intercepts scrollWheel events to scrub video playback, which
+// traps vertical scrolling inside the media column when multiple videos are
+// stacked. Forward wheel/trackpad scrolling to the enclosing scroll view
+// instead; scrubbing still works via the inline timeline slider.
+final class ScrollThroughPlayerView: AVPlayerView {
+  override func scrollWheel(with event: NSEvent) {
+    if let scroll = enclosingScrollView {
+      scroll.scrollWheel(with: event)
+    } else {
+      nextResponder?.scrollWheel(with: event)
+    }
+  }
+}
+
 final class SourceOpenButton: NSButton {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   var source: URL?
@@ -1594,7 +1653,7 @@ extension DialogController {
       } else {
         let player = AVPlayer(url: url)
         player.isMuted = false
-        let native = AVPlayerView()
+        let native = ScrollThroughPlayerView()
         native.player = player; native.controlsStyle = .inline
         players.append(player); video = native
       }
@@ -1602,6 +1661,15 @@ extension DialogController {
       videoViews.append(video)
       group.addArrangedSubview(video)
       NSLayoutConstraint.activate([video.widthAnchor.constraint(equalTo: group.widthAnchor), video.heightAnchor.constraint(equalTo: video.widthAnchor, multiplier: 9.0 / 16.0)])
+      let timeline = VideoSceneTimelineView()
+      timeline.onSelectTime = { [weak self, weak video] seconds in
+        guard let self, let video else { return }
+        self.seekVideo(video, to: seconds)
+      }
+      videoTimelines[ObjectIdentifier(video)] = timeline
+      group.addArrangedSubview(timeline)
+      timeline.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
+      loadVideoScenes(url: url, into: timeline)
     } else if status == "rich_page", let path = message["path"] as? String {
       // The private copy is one file: it can read itself and nothing else on
       // disk. Links to other places open in the browser.
@@ -1659,5 +1727,433 @@ extension DialogController {
         }
       } catch { DispatchQueue.main.async { if self?.closed == false { self?.statusLabel.stringValue = "画像を表示できません: \(error.localizedDescription)" } } }
     }
+  }
+
+  func loadVideoScenes(url: URL, into timeline: VideoSceneTimelineView) {
+    imageWork.addOperation { [weak self, weak timeline] in
+      guard let self, !self.closed else { return }
+      let scenes = VideoSceneExtractor.extract(videoURL: url) { proc in
+        DispatchQueue.main.async { [weak self] in
+          guard let self else { return }
+          if self.closed {
+            if proc.isRunning { proc.terminate() }
+          } else {
+            self.sceneProcesses.append(proc)
+          }
+        }
+      }
+      DispatchQueue.main.async {
+        guard !self.closed, let timeline else { return }
+        timeline.setScenes(scenes)
+      }
+    }
+  }
+}
+
+// MARK: - Video Scene Timeline (yunomi-style meaningful scene-change thumbnails)
+
+struct VideoSceneItem {
+  let time: Double
+  let image: NSImage
+}
+
+enum VideoSceneExtractor {
+  static func formatTimestamp(_ seconds: Double) -> String {
+    let total = max(0, Int(seconds.rounded(.down)))
+    let h = total / 3600
+    let m = (total % 3600) / 60
+    let s = total % 60
+    if h > 0 {
+      return String(format: "%d:%02d:%02d", h, m, s)
+    }
+    return String(format: "%d:%02d", m, s)
+  }
+
+  static func parseShowinfoTimestamps(_ stderr: String) -> [Double] {
+    guard let re = try? NSRegularExpression(pattern: #"pts_time:([0-9]+(?:\.[0-9]+)?)"#) else { return [] }
+    let ns = stderr as NSString
+    let matches = re.matches(in: stderr, range: NSRange(location: 0, length: ns.length))
+    return matches.compactMap { m in
+      guard m.numberOfRanges > 1 else { return nil }
+      return Double(ns.substring(with: m.range(at: 1)))
+    }
+  }
+
+  /// Stabilization filter (inspired by kazuph/yunomi):
+  /// - Always preserves frame 0 if present.
+  /// - Collapses rapid bursts of scene hits within `minGap` seconds, keeping the
+  ///   last (stabilized) frame of each burst.
+  /// - Caps long videos to `maxCount` evenly-spaced representative scenes.
+  static func stabilize<T>(_ items: [(time: Double, value: T)], minGap: Double = 0.4, maxCount: Int = 60) -> [(time: Double, value: T)] {
+    guard !items.isEmpty else { return [] }
+    let sorted = items.sorted { $0.time < $1.time }
+    var collapsed: [(time: Double, value: T)] = []
+    for item in sorted {
+      if let last = collapsed.last {
+        if last.time == 0 && item.time > 0 && item.time < minGap {
+          // Keep frame 0 intact and skip immediate jitter right after t=0.
+          continue
+        }
+        if item.time - last.time < minGap {
+          // Keep the later (stabilized) frame in the burst.
+          collapsed[collapsed.count - 1] = item
+          continue
+        }
+      }
+      collapsed.append(item)
+    }
+    guard collapsed.count > maxCount, maxCount >= 2 else { return collapsed }
+    var sampled: [(time: Double, value: T)] = []
+    sampled.reserveCapacity(maxCount)
+    let step = Double(collapsed.count - 1) / Double(maxCount - 1)
+    for i in 0..<maxCount {
+      let idx = min(collapsed.count - 1, Int((Double(i) * step).rounded()))
+      sampled.append(collapsed[idx])
+    }
+    return sampled
+  }
+
+  static func findFFmpegPath() -> String? {
+    let candidates = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"]
+    for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
+      return path
+    }
+    if let pathEnv = ProcessInfo.processInfo.environment["PATH"] {
+      for dir in pathEnv.split(separator: ":") {
+        let candidate = URL(fileURLWithPath: String(dir)).appendingPathComponent("ffmpeg").path
+        if FileManager.default.isExecutableFile(atPath: candidate) {
+          return candidate
+        }
+      }
+    }
+    return nil
+  }
+
+  static func extract(videoURL: URL, registerProcess: @escaping (Process) -> Void) -> [VideoSceneItem] {
+    if let ffmpeg = findFFmpegPath() {
+      let items = extractWithFFmpeg(ffmpeg: ffmpeg, videoURL: videoURL, registerProcess: registerProcess)
+      if !items.isEmpty { return items }
+    }
+    return extractWithAVFoundation(videoURL: videoURL)
+  }
+
+  private static func runFFmpeg(_ ffmpeg: String, args: [String], registerProcess: (Process) -> Void) -> (Int32, String) {
+    let proc = Process()
+    proc.executableURL = URL(fileURLWithPath: ffmpeg)
+    proc.arguments = args
+    proc.qualityOfService = .utility
+    let errPipe = Pipe()
+    proc.standardOutput = FileHandle.nullDevice
+    proc.standardError = errPipe
+    registerProcess(proc)
+    do {
+      try proc.run()
+    } catch {
+      return (-1, "")
+    }
+    let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+    proc.waitUntilExit()
+    return (proc.terminationStatus, String(data: errData, encoding: .utf8) ?? "")
+  }
+
+  private static func extractWithFFmpeg(ffmpeg: String, videoURL: URL, registerProcess: (Process) -> Void) -> [VideoSceneItem] {
+    let tmpDir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ikesu-video-scenes-\(UUID().uuidString)", isDirectory: true)
+    do {
+      try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    } catch {
+      return []
+    }
+    defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+    var raw: [(time: Double, value: NSImage)] = []
+
+    // 1. Always capture opening frame (t = 0)
+    let firstPath = tmpDir.appendingPathComponent("first.jpg").path
+    _ = runFFmpeg(ffmpeg, args: [
+      "-hide_banner", "-y", "-i", videoURL.path,
+      "-vframes", "1", "-vf", "scale=200:-1", "-q:v", "4", firstPath
+    ], registerProcess: registerProcess)
+    if let img = NSImage(contentsOfFile: firstPath) {
+      raw.append((0.0, img))
+    }
+
+    // 2. Scene-change detection using yunomi's -fps_mode vfr + select='gt(scene,T)',showinfo
+    let pattern = tmpDir.appendingPathComponent("scene_%04d.jpg").path
+    var stderr = ""
+    for threshold in ["0.05", "0.01"] {
+      // Clear previous attempt files if retrying
+      if let old = try? FileManager.default.contentsOfDirectory(atPath: tmpDir.path) {
+        for f in old where f.hasPrefix("scene_") {
+          try? FileManager.default.removeItem(at: tmpDir.appendingPathComponent(f))
+        }
+      }
+      let (_, errOut) = runFFmpeg(ffmpeg, args: [
+        "-hide_banner", "-y", "-i", videoURL.path,
+        "-vf", "select='gt(scene,\(threshold))',showinfo,scale=200:-1",
+        "-fps_mode", "vfr", "-q:v", "5", pattern
+      ], registerProcess: registerProcess)
+      stderr = errOut
+      let files = ((try? FileManager.default.contentsOfDirectory(atPath: tmpDir.path)) ?? [])
+        .filter { $0.hasPrefix("scene_") && $0.hasSuffix(".jpg") }
+        .sorted()
+      if !files.isEmpty {
+        let timestamps = parseShowinfoTimestamps(stderr)
+        for (idx, name) in files.enumerated() {
+          let fpath = tmpDir.appendingPathComponent(name).path
+          if let img = NSImage(contentsOfFile: fpath) {
+            let t = idx < timestamps.count ? timestamps[idx] : Double(idx + 1)
+            raw.append((t, img))
+          }
+        }
+        break
+      }
+    }
+
+    return stabilize(raw).map { VideoSceneItem(time: $0.time, image: $0.value) }
+  }
+
+  private static func extractWithAVFoundation(videoURL: URL) -> [VideoSceneItem] {
+    let asset = AVURLAsset(url: videoURL)
+    let duration = CMTimeGetSeconds(asset.duration)
+    guard duration.isFinite, duration > 0 else { return [] }
+    let generator = AVAssetImageGenerator(asset: asset)
+    generator.appliesPreferredTrackTransform = true
+    generator.maximumSize = CGSize(width: 200, height: 120)
+    let count = min(12, max(2, Int(duration / 5) + 1))
+    var out: [VideoSceneItem] = []
+    for i in 0..<count {
+      let t = (duration * Double(i)) / Double(max(1, count - 1))
+      let cm = CMTime(seconds: min(t, max(0, duration - 0.05)), preferredTimescale: 600)
+      if let cg = try? generator.copyCGImage(at: cm, actualTime: nil) {
+        out.append(VideoSceneItem(time: t, image: NSImage(cgImage: cg, size: .zero)))
+      }
+    }
+    return out
+  }
+}
+
+final class HorizontalTimelineScrollView: NSScrollView {
+  override func scrollWheel(with event: NSEvent) {
+    // Forward vertical-dominant scroll gestures to the outer media column
+    // so stacked videos remain easy to scroll past.
+    if abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX), let outer = enclosingScrollView {
+      outer.scrollWheel(with: event)
+      return
+    }
+    super.scrollWheel(with: event)
+  }
+}
+
+final class VideoSceneThumbButton: NSView {
+  let index: Int
+  let timestamp: Double
+  var onClick: ((Int) -> Void)?
+
+  private let thumbFrame = NSView()
+  private let imageView = NSImageView()
+  private let timeLabel = NSTextField(labelWithString: "")
+  private var tracking: NSTrackingArea?
+  private var hovering = false { didSet { refreshAppearance() } }
+
+  var selected = false {
+    didSet { refreshAppearance() }
+  }
+
+  init(index: Int, item: VideoSceneItem) {
+    self.index = index
+    self.timestamp = item.time
+    super.init(frame: .zero)
+    translatesAutoresizingMaskIntoConstraints = false
+
+    thumbFrame.wantsLayer = true
+    thumbFrame.layer?.cornerRadius = 5
+    thumbFrame.layer?.masksToBounds = true
+    thumbFrame.layer?.borderWidth = 2
+    thumbFrame.translatesAutoresizingMaskIntoConstraints = false
+
+    imageView.image = item.image
+    imageView.imageScaling = .scaleProportionallyUpOrDown
+    imageView.translatesAutoresizingMaskIntoConstraints = false
+    thumbFrame.addSubview(imageView)
+
+    timeLabel.stringValue = VideoSceneExtractor.formatTimestamp(item.time)
+    timeLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+    timeLabel.textColor = .secondaryLabelColor
+    timeLabel.alignment = .center
+    timeLabel.translatesAutoresizingMaskIntoConstraints = false
+
+    addSubview(thumbFrame)
+    addSubview(timeLabel)
+
+    NSLayoutConstraint.activate([
+      thumbFrame.topAnchor.constraint(equalTo: topAnchor),
+      thumbFrame.leadingAnchor.constraint(equalTo: leadingAnchor),
+      thumbFrame.trailingAnchor.constraint(equalTo: trailingAnchor),
+      thumbFrame.widthAnchor.constraint(equalToConstant: 108),
+      thumbFrame.heightAnchor.constraint(equalToConstant: 61),
+
+      imageView.topAnchor.constraint(equalTo: thumbFrame.topAnchor),
+      imageView.bottomAnchor.constraint(equalTo: thumbFrame.bottomAnchor),
+      imageView.leadingAnchor.constraint(equalTo: thumbFrame.leadingAnchor),
+      imageView.trailingAnchor.constraint(equalTo: thumbFrame.trailingAnchor),
+
+      timeLabel.topAnchor.constraint(equalTo: thumbFrame.bottomAnchor, constant: 3),
+      timeLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
+      timeLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
+      timeLabel.bottomAnchor.constraint(equalTo: bottomAnchor),
+    ])
+
+    toolTip = "\(timeLabel.stringValue) へ移動"
+    refreshAppearance()
+  }
+
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  override func mouseEntered(with event: NSEvent) { hovering = true }
+  override func mouseExited(with event: NSEvent) { hovering = false }
+  override func mouseDown(with event: NSEvent) { onClick?(index) }
+
+  private func refreshAppearance() {
+    timeLabel.textColor = selected ? Look.accent : .secondaryLabelColor
+    effectiveAppearance.performAsCurrentDrawingAppearance {
+      if selected {
+        thumbFrame.layer?.borderColor = Look.accent.cgColor
+        thumbFrame.layer?.borderWidth = 2.5
+      } else if hovering {
+        thumbFrame.layer?.borderColor = Look.accent.withAlphaComponent(0.55).cgColor
+        thumbFrame.layer?.borderWidth = 2
+      } else {
+        thumbFrame.layer?.borderColor = NSColor.separatorColor.cgColor
+        thumbFrame.layer?.borderWidth = 1
+      }
+    }
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    refreshAppearance()
+  }
+}
+
+final class VideoSceneTimelineView: NSView {
+  var onSelectTime: ((Double) -> Void)?
+  private(set) var scenes: [VideoSceneItem] = []
+  private(set) var selectedIndex: Int?
+
+  private let statusLabel = NSTextField(labelWithString: "シーン変化を抽出中…")
+  private let scrollView = HorizontalTimelineScrollView()
+  private let stripStack = NSStackView()
+  private var buttons: [VideoSceneThumbButton] = []
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    translatesAutoresizingMaskIntoConstraints = false
+
+    statusLabel.font = NSFont.systemFont(ofSize: 11)
+    statusLabel.textColor = .secondaryLabelColor
+    statusLabel.translatesAutoresizingMaskIntoConstraints = false
+
+    stripStack.orientation = .horizontal
+    stripStack.alignment = .top
+    stripStack.spacing = 6
+    stripStack.edgeInsets = NSEdgeInsets(top: 2, left: 2, bottom: 2, right: 2)
+    stripStack.translatesAutoresizingMaskIntoConstraints = false
+
+    let docView = NSView()
+    docView.translatesAutoresizingMaskIntoConstraints = false
+    docView.addSubview(stripStack)
+    NSLayoutConstraint.activate([
+      stripStack.topAnchor.constraint(equalTo: docView.topAnchor),
+      stripStack.bottomAnchor.constraint(equalTo: docView.bottomAnchor),
+      stripStack.leadingAnchor.constraint(equalTo: docView.leadingAnchor),
+      stripStack.trailingAnchor.constraint(equalTo: docView.trailingAnchor),
+    ])
+
+    scrollView.translatesAutoresizingMaskIntoConstraints = false
+    scrollView.hasHorizontalScroller = true
+    scrollView.hasVerticalScroller = false
+    scrollView.autohidesScrollers = true
+    scrollView.drawsBackground = false
+    scrollView.documentView = docView
+    scrollView.isHidden = true
+
+    addSubview(statusLabel)
+    addSubview(scrollView)
+
+    NSLayoutConstraint.activate([
+      statusLabel.topAnchor.constraint(equalTo: topAnchor),
+      statusLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
+      statusLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
+
+      scrollView.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 4),
+      scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
+      scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
+      scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
+      scrollView.heightAnchor.constraint(equalToConstant: 86),
+    ])
+  }
+
+  required init?(coder: NSCoder) { fatalError() }
+
+  func setScenes(_ newScenes: [VideoSceneItem]) {
+    scenes = newScenes
+    for view in stripStack.arrangedSubviews {
+      stripStack.removeArrangedSubview(view)
+      view.removeFromSuperview()
+    }
+    buttons.removeAll()
+    selectedIndex = nil
+
+    if newScenes.isEmpty {
+      statusLabel.stringValue = "シーン変化サムネイルを取得できませんでした"
+      scrollView.isHidden = true
+      return
+    }
+
+    statusLabel.stringValue = "シーン変化 \(newScenes.count) 件（クリックまたは ←/→ で移動）"
+    scrollView.isHidden = false
+    for (idx, item) in newScenes.enumerated() {
+      let btn = VideoSceneThumbButton(index: idx, item: item)
+      btn.onClick = { [weak self] clicked in
+        self?.selectIndex(clicked, notify: true)
+      }
+      buttons.append(btn)
+      stripStack.addArrangedSubview(btn)
+    }
+    selectIndex(0, notify: false)
+  }
+
+  func selectIndex(_ index: Int, notify: Bool) {
+    guard scenes.indices.contains(index) else { return }
+    selectedIndex = index
+    for (i, btn) in buttons.enumerated() {
+      btn.selected = (i == index)
+    }
+    if buttons.indices.contains(index) {
+      buttons[index].scrollToVisible(buttons[index].bounds.insetBy(dx: -12, dy: 0))
+    }
+    if notify {
+      onSelectTime?(scenes[index].time)
+    }
+  }
+
+  @discardableResult
+  func step(_ delta: Int) -> Bool {
+    guard !scenes.isEmpty else { return false }
+    let current = selectedIndex ?? 0
+    let next = max(0, min(scenes.count - 1, current + delta))
+    selectIndex(next, notify: true)
+    return true
   }
 }
