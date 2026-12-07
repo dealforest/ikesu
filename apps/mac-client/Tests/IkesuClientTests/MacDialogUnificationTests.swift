@@ -226,4 +226,40 @@ final class MacDialogUnificationTests: XCTestCase {
 
         controller.close()
     }
+
+    @MainActor
+    func testHydrateLocalRichMediaPopulatesVideoAndHTMLInIkesuApp() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ikesu-hydrate-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let videoFile = tmpDir.appendingPathComponent("clip.mp4")
+        let htmlFile = tmpDir.appendingPathComponent("review.html")
+        try Data([0x00, 0x00, 0x00, 0x18]).write(to: videoFile)
+        try Data("<html><body><h1>Test</h1></body></html>".utf8).write(to: htmlFile)
+
+        let specObj: [String: Any] = [
+            "kind": "ask",
+            "window_title": "Rich Media Test",
+            "title": "動画とHTMLの確認",
+            "media_sources": [videoFile.path, htmlFile.path],
+            "options": [["id": "ok", "label": "OK"]],
+            "multi_select": false,
+            "allow_text": true,
+        ]
+        let specData = try JSONSerialization.data(withJSONObject: specObj)
+        let spec = try JSONDecoder().decode(DialogSpec.self, from: specData)
+        let controller = DialogController(spec: spec, specPath: tmpDir.appendingPathComponent("spec.json").path)
+        controller.onEmit = { _ in }
+        controller.embeddedInHost = true
+        controller.build()
+
+        DecisionDialogWindowController.hydrateLocalRichMedia(controller: controller, isLocalMachine: true)
+        XCTAssertEqual(controller.videoViews.count, 1)
+        XCTAssertEqual(controller.videoTimelines.count, 1)
+        XCTAssertEqual(controller.pageViews.count, 1)
+
+        controller.close()
+    }
 }

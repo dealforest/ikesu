@@ -2380,6 +2380,7 @@ final class VideoSceneTimelineView: NSView, NSPopoverDelegate {
   private(set) var selectedIndex: Int?
   private(set) var commentsByIndex: [Int: String] = [:]
 
+  private let loadingSpinner = NSProgressIndicator()
   private let statusLabel = NSTextField(labelWithString: "シーン変化を抽出中…")
   private let commentButton = FirstClickButton(title: "💬 コメント", target: nil, action: nil)
   private let scrollView = HorizontalTimelineScrollView()
@@ -2391,6 +2392,12 @@ final class VideoSceneTimelineView: NSView, NSPopoverDelegate {
     self.videoName = videoName
     super.init(frame: .zero)
     translatesAutoresizingMaskIntoConstraints = false
+
+    loadingSpinner.style = .spinning
+    loadingSpinner.controlSize = .small
+    loadingSpinner.isDisplayedWhenStopped = false
+    loadingSpinner.translatesAutoresizingMaskIntoConstraints = false
+    loadingSpinner.startAnimation(nil)
 
     statusLabel.font = NSFont.systemFont(ofSize: 11)
     statusLabel.textColor = .secondaryLabelColor
@@ -2407,7 +2414,7 @@ final class VideoSceneTimelineView: NSView, NSPopoverDelegate {
     commentButton.setContentHuggingPriority(.required, for: .horizontal)
     commentButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-    let headerRow = NSStackView(views: [statusLabel, NSView(), commentButton])
+    let headerRow = NSStackView(views: [loadingSpinner, statusLabel, NSView(), commentButton])
     headerRow.orientation = .horizontal
     headerRow.alignment = .centerY
     headerRow.spacing = 8
@@ -2456,6 +2463,8 @@ final class VideoSceneTimelineView: NSView, NSPopoverDelegate {
   required init?(coder: NSCoder) { fatalError() }
 
   func setScenes(_ newScenes: [VideoSceneItem]) {
+    loadingSpinner.stopAnimation(nil)
+    loadingSpinner.isHidden = true
     scenes = newScenes
     commentsByIndex.removeAll()
     for view in stripStack.arrangedSubviews {

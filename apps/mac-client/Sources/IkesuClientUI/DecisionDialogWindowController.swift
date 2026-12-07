@@ -229,6 +229,7 @@ final class DecisionDialogWindowController {
                 selectIfEmpty: true,
                 bringToFront: bringToFront
             )
+            Self.hydrateLocalRichMedia(controller: controller, isLocalMachine: key.machineID == "local")
             self.refreshOpenWindowCounts()
         }
 
@@ -296,6 +297,25 @@ final class DecisionDialogWindowController {
             persisted.append(dstURL.path)
         }
         return persisted
+    }
+
+    /// Dispatches local video, HTML page, and image `rich_*` events into `DialogController`
+    /// so `Ikesu.app` renders the exact same rich media previews, scene timelines, and
+    /// embedded HTML comment tools as the standalone `mac-dialog` bridge.
+    static func hydrateLocalRichMedia(controller: DialogController, isLocalMachine: Bool) {
+        guard isLocalMachine, let sources = controller.spec.media_sources, !sources.isEmpty else { return }
+        let imageExts: Set<String> = ["png", "jpg", "jpeg", "gif", "webp"]
+        for source in sources where source.hasPrefix("/") {
+            var st = stat()
+            guard stat(source, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { continue }
+            if isVideoSource(source) {
+                controller.respond(["status": "rich_video", "source": source, "path": source])
+            } else if isPageSource(source) {
+                controller.respond(["status": "rich_page", "source": source, "path": source])
+            } else if imageExts.contains((source as NSString).pathExtension.lowercased()) {
+                controller.respond(["status": "rich_image", "source": source, "path": source])
+            }
+        }
     }
 
     private func enrichSpecData(_ data: Data, for key: PendingKey) -> Data? {
