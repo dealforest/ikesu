@@ -120,3 +120,37 @@ class PanelCloseTest {
         assertFalse(PanelClose.afterAnswer(true, 0, 0, true))
     }
 }
+
+class RenderDeferTest {
+    @Test fun defersRenderWhileTypingInSameUnlockedDecisionComment() {
+        assertTrue(
+            RenderDefer.whileEditingComment(
+                settingsVisible = false,
+                showList = false,
+                commentFocused = true,
+                renderedDecisionId = "pc1:dec-1",
+                currentDecisionId = "pc1:dec-1",
+                locked = false,
+                submitting = false,
+                allowText = true,
+            )
+        )
+    }
+
+    @Test fun rendersImmediatelyWhenDecisionChangesOrNotEditing() {
+        // Not focused on comment -> render normally.
+        assertFalse(RenderDefer.whileEditingComment(false, false, false, "pc1:dec-1", "pc1:dec-1", false, false, true))
+        // Decision was removed or switched -> render immediately.
+        assertFalse(RenderDefer.whileEditingComment(false, false, true, "pc1:dec-1", null, false, false, true))
+        assertFalse(RenderDefer.whileEditingComment(false, false, true, "pc1:dec-1", "pc1:dec-2", false, false, true))
+        // Decision became locked -> render lock screen immediately.
+        assertFalse(RenderDefer.whileEditingComment(false, false, true, "pc1:dec-1", "pc1:dec-1", true, false, true))
+        // Submission started -> render sending state immediately.
+        assertFalse(RenderDefer.whileEditingComment(false, false, true, "pc1:dec-1", "pc1:dec-1", false, true, true))
+        // Text input no longer allowed -> render immediately.
+        assertFalse(RenderDefer.whileEditingComment(false, false, true, "pc1:dec-1", "pc1:dec-1", false, false, false))
+        // On list or settings -> render handled separately.
+        assertFalse(RenderDefer.whileEditingComment(false, true, true, "pc1:dec-1", "pc1:dec-1", false, false, true))
+        assertFalse(RenderDefer.whileEditingComment(true, false, true, "pc1:dec-1", "pc1:dec-1", false, false, true))
+    }
+}

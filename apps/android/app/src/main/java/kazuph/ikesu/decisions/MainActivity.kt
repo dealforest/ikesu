@@ -133,7 +133,13 @@ class MainActivity : Activity() {
                 if (nowVisible && !imeVisible) (currentFocus as? EditText)?.let { field ->
                     field.post { field.requestRectangleOnScreen(android.graphics.Rect(0, 0, field.width, field.height), false) }
                 }
-                if (imeVisible && !nowVisible) (currentFocus as? EditText)?.clearFocus()
+                if (imeVisible && !nowVisible) {
+                    (currentFocus as? EditText)?.clearFocus()
+                    if (deferredRender && !settingsVisible) {
+                        deferredRender = false
+                        root.post { if (!isFinishing && !isDestroyed && !isCommentFocused()) render() }
+                    }
+                }
                 imeVisible = nowVisible
                 insets
             }
@@ -204,7 +210,31 @@ class MainActivity : Activity() {
         if (PanelClose.afterAnswer(answeredHere, ids.size, drafts.values.count { it.sequence != null }, settingsVisible)) { finish(); return }
         if (settingsVisible) {
             (header.getChildAt(0) as? TextView)?.text = "ikesu · ${if (DecisionState.connected) "接続中" else "未接続"}"
-        } else render()
+        } else {
+            val activeItem = current()
+            val activeId = activeItem?.optString("id")?.takeIf { it.isNotEmpty() }
+            val activeDraft = activeId?.let { drafts[it] }
+            if (RenderDefer.whileEditingComment(
+                    settingsVisible = settingsVisible,
+                    showList = showList,
+                    commentFocused = isCommentFocused(),
+                    renderedDecisionId = renderedDecisionId,
+                    currentDecisionId = activeId,
+                    locked = activeItem?.optBoolean("locked") == true,
+                    submitting = activeDraft?.sequence != null,
+                    allowText = activeItem?.optBoolean("allow_text") == true,
+                )
+            ) {
+                deferredRender = true
+                (header.getChildAt(0) as? TextView)?.text = "ikesu · ${if (DecisionState.connected) "接続中" else "未接続"}"
+                val reachableNow = activeId != null && DecisionState.reachable(activeId)
+                laterButton?.isEnabled = reachableNow
+                answerButton?.isEnabled = reachableNow && (activeDraft?.sequence == null || activeDraft.uncertain)
+            } else {
+                deferredRender = false
+                render()
+            }
+        }
     }
     private fun current(): JSONObject? {
         val items = DecisionState.decisions
@@ -279,6 +309,14 @@ class MainActivity : Activity() {
         setPadding(dp(16), dp(16), dp(16), dp(16))
     }
     private var commentView: EditText? = null
+    private var renderedDecisionId: String? = null
+    private var deferredRender = false
+    private var laterButton: Button? = null
+    private var answerButton: Button? = null
+    private fun isCommentFocused(): Boolean {
+        val field = commentView ?: return false
+        return field.isAttachedToWindow && (field.hasFocus() || currentFocus === field)
+    }
     private fun optionIds(item: JSONObject): List<String> {
         val options = item.optJSONArray("options") ?: return emptyList()
         return (0 until options.length()).map { options.optJSONObject(it)?.optString("id") ?: "" }
@@ -302,6 +340,11 @@ class MainActivity : Activity() {
             voice.cancel(); voiceDecision = null
             Toast.makeText(this, "画面を移ったので、録音を止めました", Toast.LENGTH_SHORT).show()
         }
+        deferredRender = false
+        commentView = null
+        renderedDecisionId = null
+        laterButton = null
+        answerButton = null
         header.removeAllViews(); layout.removeAllViews(); footer.removeAllViews()
         header.addView(text("ikesu · ${if (DecisionState.connected) "接続中" else "未接続"}", 18f), LinearLayout.LayoutParams(0, -2, 1f))
         val headerAction = text(if (settingsVisible || !showList) "一覧へ" else "設定", 18f).apply {
@@ -336,6 +379,7 @@ class MainActivity : Activity() {
         val item = current()
         if (item == null) { block(text("判断待ちはありません")); return }
         val id = item.optString("id")
+        renderedDecisionId = id
         val draft = drafts.getOrPut(id) { Draft() }
         block(text(item.optString("location"), 18f))
         if (item.optBoolean("locked")) {
@@ -423,6 +467,12 @@ class MainActivity : Activity() {
                 if (onComment) { background = frame(green).apply { setStroke(dp(5), green) }; setTextColor(Color.BLACK); setHintTextColor(Color.BLACK) }
             }
             commentView = comment
+            comment.setOnFocusChangeListener { _, hasFocus ->
+                if (!hasFocus && deferredRender && !settingsVisible && !isFinishing && !isDestroyed) {
+                    deferredRender = false
+                    root.post { if (!isFinishing && !isDestroyed && !isCommentFocused()) render() }
+                }
+            }
             comment.addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { draft.text = s.toString() }
@@ -441,8 +491,11 @@ class MainActivity : Activity() {
         footer.setPadding(0, dp(8), 0, dp(8))
         val laterFocused = slots.getOrNull(cursor) == Slot.LATER
         val answerFocused = slots.getOrNull(cursor) == Slot.ANSWER
-        pair(button("あとで", false, laterFocused) { if (DecisionState.send(JSONObject().put("type", "later").put("id", id))) { showList = true; render() } }.apply { isEnabled = reachableNow },
-             button(if (draft.uncertain) "保存状態を確認" else if (draft.sequence == null) answerLabel(item.optBoolean("multi_select"), draft.selected.size) else "送信中", true, answerFocused) { send(item, draft) }.apply { isEnabled = reachableNow && (draft.sequence == null || draft.uncertain) }, footer)
+        val laterBtn = button("あとで", false, laterFocused) { if (DecisionState.send(JSONObject().put("type", "later").put("id", id))) { showList = true; render() } }.apply { isEnabled = reachableNow }
+        val answerBtn = button(if (draft.uncertain) "保存状態を確認" else if (draft.sequence == null) answerLabel(item.optBoolean("multi_select"), draft.selected.size) else "送信中", true, answerFocused) { send(item, draft) }.apply { isEnabled = reachableNow && (draft.sequence == null || draft.uncertain) }
+        laterButton = laterBtn
+        answerButton = answerBtn
+        pair(laterBtn, answerBtn, footer)
     }
     private val mediaOpener by lazy { MediaOpener(this) { nav.ignoreNextUpRelease(); if (!isFinishing && !isDestroyed) render() } }
     private fun mediaIcon(kind: String): String = when (kind) {

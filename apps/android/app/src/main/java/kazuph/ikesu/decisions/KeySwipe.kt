@@ -78,3 +78,24 @@ object PanelClose {
     fun afterAnswer(answeredHere: Boolean, remaining: Int, sending: Int, settingsVisible: Boolean): Boolean =
         answeredHere && remaining == 0 && sending == 0 && !settingsVisible
 }
+
+/** Keeps the free-text EditText alive while the user is typing so background broadcasts do not drop the IME. */
+object RenderDefer {
+    fun whileEditingComment(
+        settingsVisible: Boolean,
+        showList: Boolean,
+        commentFocused: Boolean,
+        renderedDecisionId: String?,
+        currentDecisionId: String?,
+        locked: Boolean,
+        submitting: Boolean,
+        allowText: Boolean,
+    ): Boolean = !settingsVisible &&
+        !showList &&
+        commentFocused &&
+        renderedDecisionId != null &&
+        renderedDecisionId == currentDecisionId &&
+        !locked &&
+        !submitting &&
+        allowText
+}
