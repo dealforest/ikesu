@@ -57,6 +57,86 @@ final class BrowserMultiTabTests: XCTestCase {
         pane.closeBrowserTab(at: 0)
         XCTAssertTrue(split.isBrowserCollapsed)
     }
+
+    func testLinkNavigationPolicyRoutesPlainClickToCurrentTabAndCmdClickToNewTab() {
+        // Normal click on regular http link -> allow in current webView.
+        XCTAssertEqual(
+            BrowserLinkNavigationPolicy.decide(
+                isLinkActivated: true,
+                hasTargetFrame: true,
+                isCommandPressed: false,
+                isMiddleClick: false,
+                isFileURL: false
+            ),
+            .allowInWebView
+        )
+        // Normal click on target="_blank" link -> navigate in current tab (never silently dropped).
+        XCTAssertEqual(
+            BrowserLinkNavigationPolicy.decide(
+                isLinkActivated: true,
+                hasTargetFrame: false,
+                isCommandPressed: false,
+                isMiddleClick: false,
+                isFileURL: false
+            ),
+            .loadInCurrentTab
+        )
+        // Normal click on local file link -> load in current tab via loadFileInWebView.
+        XCTAssertEqual(
+            BrowserLinkNavigationPolicy.decide(
+                isLinkActivated: true,
+                hasTargetFrame: true,
+                isCommandPressed: false,
+                isMiddleClick: false,
+                isFileURL: true
+            ),
+            .loadInCurrentTab
+        )
+        // Cmd+Click on regular link -> open in new tab.
+        XCTAssertEqual(
+            BrowserLinkNavigationPolicy.decide(
+                isLinkActivated: true,
+                hasTargetFrame: true,
+                isCommandPressed: true,
+                isMiddleClick: false,
+                isFileURL: false
+            ),
+            .openInNewTab
+        )
+        // Cmd+Click on target="_blank" link -> open in new tab.
+        XCTAssertEqual(
+            BrowserLinkNavigationPolicy.decide(
+                isLinkActivated: true,
+                hasTargetFrame: false,
+                isCommandPressed: true,
+                isMiddleClick: false,
+                isFileURL: false
+            ),
+            .openInNewTab
+        )
+        // Cmd+Click on local file link -> open in new tab.
+        XCTAssertEqual(
+            BrowserLinkNavigationPolicy.decide(
+                isLinkActivated: true,
+                hasTargetFrame: true,
+                isCommandPressed: true,
+                isMiddleClick: false,
+                isFileURL: true
+            ),
+            .openInNewTab
+        )
+        // Middle click on link -> open in new tab.
+        XCTAssertEqual(
+            BrowserLinkNavigationPolicy.decide(
+                isLinkActivated: true,
+                hasTargetFrame: true,
+                isCommandPressed: false,
+                isMiddleClick: true,
+                isFileURL: false
+            ),
+            .openInNewTab
+        )
+    }
 }
 
 private final class FakeTerminalSurface: TerminalSurface {

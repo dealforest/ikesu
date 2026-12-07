@@ -110,7 +110,34 @@ enum BrowserDownloadPolicy {
     }
 }
 
-final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, WKDownloadDelegate, WKScriptMessageHandler, NSTextFieldDelegate, NSPopoverDelegate {
+enum BrowserLinkNavigationAction: Equatable {
+    case allowInWebView
+    case loadInCurrentTab
+    case openInNewTab
+}
+
+enum BrowserLinkNavigationPolicy {
+    static func decide(
+        isLinkActivated: Bool,
+        hasTargetFrame: Bool,
+        isCommandPressed: Bool,
+        isMiddleClick: Bool,
+        isFileURL: Bool
+    ) -> BrowserLinkNavigationAction {
+        if isCommandPressed || isMiddleClick {
+            return isLinkActivated || !hasTargetFrame ? .openInNewTab : .allowInWebView
+        }
+        if !hasTargetFrame {
+            return .loadInCurrentTab
+        }
+        if isLinkActivated && isFileURL {
+            return .loadInCurrentTab
+        }
+        return .allowInWebView
+    }
+}
+
+final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler, NSTextFieldDelegate, NSPopoverDelegate {
     private static let selectionHandlerName = "ikesuSelection"
 
     private let urlStore: WorkspaceURLStore
@@ -244,6 +271,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             self?.openCommentDialogForSelectedTextFromContextMenu()
         }
         wv.navigationDelegate = self
+        wv.uiDelegate = self
         wv.isInspectable = true
         wv.allowsMagnification = true
         wv.setValue(false, forKey: "drawsBackground")
@@ -1566,14 +1594,50 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             decisionHandler(.download)
             return
         }
-        if navigationAction.navigationType == .linkActivated,
-           let url = navigationAction.request.url,
-           url.isFileURL {
-            decisionHandler(.cancel)
-            loadURLString(url.absoluteString)
+        guard let url = navigationAction.request.url else {
+            decisionHandler(.allow)
             return
         }
-        decisionHandler(.allow)
+        let action = BrowserLinkNavigationPolicy.decide(
+            isLinkActivated: navigationAction.navigationType == .linkActivated,
+            hasTargetFrame: navigationAction.targetFrame != nil,
+            isCommandPressed: navigationAction.modifierFlags.contains(.command),
+            isMiddleClick: navigationAction.buttonNumber == 2,
+            isFileURL: url.isFileURL
+        )
+        switch action {
+        case .openInNewTab:
+            decisionHandler(.cancel)
+            openURL(url.absoluteString, inNewTab: true)
+        case .loadInCurrentTab:
+            decisionHandler(.cancel)
+            loadURLString(url.absoluteString)
+        case .allowInWebView:
+            decisionHandler(.allow)
+        }
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        guard let url = navigationAction.request.url else { return nil }
+        let action = BrowserLinkNavigationPolicy.decide(
+            isLinkActivated: navigationAction.navigationType == .linkActivated,
+            hasTargetFrame: false,
+            isCommandPressed: navigationAction.modifierFlags.contains(.command),
+            isMiddleClick: navigationAction.buttonNumber == 2,
+            isFileURL: url.isFileURL
+        )
+        switch action {
+        case .openInNewTab:
+            openURL(url.absoluteString, inNewTab: true)
+        case .loadInCurrentTab, .allowInWebView:
+            loadURLString(url.absoluteString)
+        }
+        return nil
     }
 
     func webView(
