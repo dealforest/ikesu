@@ -102,6 +102,11 @@ type mockPost struct {
 	Replies   []SlackMessage
 }
 
+type mockUpload struct {
+	FilePath string
+	ThreadTS string
+}
+
 type mockSlack struct {
 	mu           sync.Mutex
 	nextTS       int
@@ -109,6 +114,8 @@ type mockSlack struct {
 	order        []string
 	channel      string
 	repliesDelay time.Duration
+	uploads      []mockUpload
+	deletedFiles []string
 }
 
 func newMockSlack(channel string) *mockSlack {
@@ -168,6 +175,31 @@ func (m *mockSlack) PostThreadBlocks(_ context.Context, threadTS, text string, b
 	ts := fmt.Sprintf("1700000000.%06d", m.nextTS)
 	m.posts[ts] = &mockPost{TS: ts, Text: text, Blocks: blocks}
 	return ts, nil
+}
+
+func (m *mockSlack) UploadFileToThread(_ context.Context, filePath, _, _, threadTS string) (UploadResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.uploads = append(m.uploads, mockUpload{FilePath: filePath, ThreadTS: threadTS})
+	fileID := fmt.Sprintf("F%03d", len(m.uploads))
+	if p := m.posts[threadTS]; p != nil {
+		m.nextTS++
+		ts := fmt.Sprintf("1700000000.%06d", m.nextTS)
+		p.Replies = append(p.Replies, SlackMessage{
+			TS:       ts,
+			ThreadTS: threadTS,
+			BotID:    "B1",
+			Files:    []SlackFile{{ID: fileID}},
+		})
+	}
+	return UploadResult{OK: true, Type: "file", Channel: m.channel, FileID: fileID, Path: filePath}, nil
+}
+
+func (m *mockSlack) DeleteFile(_ context.Context, fileID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.deletedFiles = append(m.deletedFiles, fileID)
+	return nil
 }
 
 func (m *mockSlack) AddReactions(_ context.Context, ts string, names []string) {

@@ -9,6 +9,10 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
+
+	"github.com/kazuph/ikesu/internal/api"
+	"github.com/kazuph/ikesu/internal/bridge/core"
 )
 
 func TestLocalMediaPathsAndAttachableMedia(t *testing.T) {
@@ -103,4 +107,139 @@ func TestUploadFileToThreadSendsThreadTS(t *testing.T) {
 	if _, hasThread := completed[1]["thread_ts"]; hasThread {
 		t.Fatalf("UploadFile without thread should not set thread_ts: %v", completed[1])
 	}
+}
+
+func TestLoadConfigAttachLocalMediaDefaultsOffAndOptIn(t *testing.T) {
+	home := t.TempDir()
+	cfgPath := filepath.Join(home, "config.json")
+
+	// Default (no file, no env) -> false.
+	cfg, err := LoadConfig("0.4.244", func(k string) string {
+		if k == "HOME" {
+			return home
+		}
+		if k == "SLACK_DECISIONS_CONFIG" {
+			return cfgPath
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatalf("LoadConfig default: %v", err)
+	}
+	if cfg.AttachLocalMedia {
+		t.Fatal("AttachLocalMedia must default to false")
+	}
+
+	// Disk config true -> true, env 0 overrides -> false.
+	if err := os.WriteFile(cfgPath, []byte(`{"attach_local_media": true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = LoadConfig("0.4.244", func(k string) string {
+		if k == "HOME" {
+			return home
+		}
+		if k == "SLACK_DECISIONS_CONFIG" {
+			return cfgPath
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatalf("LoadConfig disk true: %v", err)
+	}
+	if !cfg.AttachLocalMedia {
+		t.Fatal("AttachLocalMedia should be true from config.json")
+	}
+
+	cfg, err = LoadConfig("0.4.244", func(k string) string {
+		switch k {
+		case "HOME":
+			return home
+		case "SLACK_DECISIONS_CONFIG":
+			return cfgPath
+		case "SLACK_DECISIONS_ATTACH_LOCAL_MEDIA":
+			return "0"
+		default:
+			return ""
+		}
+	})
+	if err != nil {
+		t.Fatalf("LoadConfig env override: %v", err)
+	}
+	if cfg.AttachLocalMedia {
+		t.Fatal("SLACK_DECISIONS_ATTACH_LOCAL_MEDIA=0 should override config.json")
+	}
+}
+
+func TestDaemonAttachLocalMediaOptInAndDefaultOff(t *testing.T) {
+	dir := t.TempDir()
+	page := filepath.Join(dir, "preview.html")
+	if err := os.WriteFile(page, []byte("<!doctype html><p>hi</p>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	body := "確認\nHTML: " + page
+
+	// 1. Default off: no upload.
+	msOff := newMockSlack("C1")
+	dOff := NewDaemon(DaemonOptions{
+		Config:    Config{StateDir: filepath.Join(dir, "s1"), Enabled: true, AttachLocalMedia: false},
+		Slack:     msOff,
+		BotUserID: "U_BOT",
+	})
+	eOff := &slackEntry{
+		Key:       "local d1",
+		MachineID: "local",
+		Machine:   core.Machine{ID: "local"},
+		Decision:  api.Decision{DecisionID: "d1", Title: "確認", Body: &body, Status: "pending"},
+	}
+	dOff.entries[eOff.Key] = eOff
+	dOff.postUnseenDecision(eOff)
+	time.Sleep(30 * time.Millisecond)
+	msOff.mu.Lock()
+	if len(msOff.uploads) != 0 {
+		msOff.mu.Unlock()
+		t.Fatalf("default off uploaded files: %+v", msOff.uploads)
+	}
+	msOff.mu.Unlock()
+
+	// 2. Opt-in on: uploads to thread and deletes file when post is deleted.
+	msOn := newMockSlack("C1")
+	dOn := NewDaemon(DaemonOptions{
+		Config:    Config{StateDir: filepath.Join(dir, "s2"), Enabled: true, AttachLocalMedia: true},
+		Slack:     msOn,
+		BotUserID: "U_BOT",
+	})
+	eOn := &slackEntry{
+		Key:       "local d2",
+		MachineID: "local",
+		Machine:   core.Machine{ID: "local"},
+		Decision:  api.Decision{DecisionID: "d2", Title: "確認", Body: &body, Status: "pending"},
+	}
+	dOn.entries[eOn.Key] = eOn
+	dOn.postUnseenDecision(eOn)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		msOn.mu.Lock()
+		n := len(msOn.uploads)
+		msOn.mu.Unlock()
+		if n > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	msOn.mu.Lock()
+	if len(msOn.uploads) != 1 || msOn.uploads[0].FilePath != page || msOn.uploads[0].ThreadTS == "" {
+		msOn.mu.Unlock()
+		t.Fatalf("expected 1 thread upload of %q, got %+v", page, msOn.uploads)
+	}
+	postTS := msOn.uploads[0].ThreadTS
+	msOn.mu.Unlock()
+
+	dOn.deletePostByTS(postRef{Channel: "C1", TS: postTS}, func() bool { return true }, nil)
+	msOn.mu.Lock()
+	if len(msOn.deletedFiles) != 1 || msOn.deletedFiles[0] != "F001" {
+		msOn.mu.Unlock()
+		t.Fatalf("expected F001 deleted on post cleanup, got %v", msOn.deletedFiles)
+	}
+	msOn.mu.Unlock()
 }

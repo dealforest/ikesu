@@ -50,8 +50,10 @@ Subcommands:
 
 const slackBridgeUsage = `Usage: ikesu bridge slack <ensure|run|deliver|deliver-context|check-sabera>
 
-Decision messages do not automatically upload local files. Use deliver or
-deliver-context to explicitly share a file.
+Decision messages do not automatically upload local files by default.
+Set "attach_local_media": true in config.json (or SLACK_DECISIONS_ATTACH_LOCAL_MEDIA=1)
+to enable thread attachments for local HTML/video files, or use deliver / deliver-context
+to explicitly share a file.
 
 Subcommands:
   ensure           Start the Slack bridge via 'ikesu run' if not running

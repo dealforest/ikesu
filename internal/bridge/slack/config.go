@@ -48,6 +48,7 @@ type Config struct {
 	SlackChannel       string
 	Mention            string
 	SocketMode         bool
+	AttachLocalMedia   bool
 	CredentialEnvFiles []string
 	NoKeychain         bool
 	NoPass             bool
@@ -81,6 +82,7 @@ type configDisk struct {
 	SlackChannel        string   `json:"slack_channel"`
 	Mention             *string  `json:"mention"`
 	SocketMode          *bool    `json:"socket_mode"`
+	AttachLocalMedia    *bool    `json:"attach_local_media"`
 	CredentialsEnvFiles []string `json:"credentials_env_files"`
 	NoKeychain          bool     `json:"no_keychain"`
 	NoPass              bool     `json:"no_pass"`
@@ -188,6 +190,18 @@ func LoadConfig(version string, getenv func(string) string) (Config, error) {
 		}
 	}
 
+	attachLocalMedia := false
+	if disk.AttachLocalMedia != nil {
+		attachLocalMedia = *disk.AttachLocalMedia
+	}
+	if v := getenv("SLACK_DECISIONS_ATTACH_LOCAL_MEDIA"); v != "" {
+		if v == "0" || strings.EqualFold(v, "false") {
+			attachLocalMedia = false
+		} else if v == "1" || strings.EqualFold(v, "true") {
+			attachLocalMedia = true
+		}
+	}
+
 	var envFiles []string
 	if len(disk.CredentialsEnvFiles) > 0 {
 		for _, p := range disk.CredentialsEnvFiles {
@@ -220,6 +234,7 @@ func LoadConfig(version string, getenv func(string) string) (Config, error) {
 		SlackChannel:       slackChannel,
 		Mention:            mention,
 		SocketMode:         socketMode,
+		AttachLocalMedia:   attachLocalMedia,
 		CredentialEnvFiles: envFiles,
 		NoKeychain:         noKeychain,
 		NoPass:             noPass,
