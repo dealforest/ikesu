@@ -52,9 +52,21 @@ final class DialogHost: NSObject, NSApplicationDelegate {
   private let dockRemovalDelay: TimeInterval = 1
   private var dockGeneration = 0
   var windows: [String: DialogController] = [:]
-  var cascadePoint = NSPoint.zero
+  let inbox = DecisionInboxWindow()
   let directory: String?
-  init(directory: String?) { self.directory = directory }
+  init(directory: String?) {
+    self.directory = directory
+    super.init()
+    inbox.onWindowShouldClose = { [weak self] in
+      self?.laterAll()
+    }
+  }
+
+  private func laterAll() {
+    for entry in inbox.entries {
+      entry.controller.later()
+    }
+  }
 
   func open(_ specPath: String) {
     let key = URL(fileURLWithPath: specPath).lastPathComponent
@@ -69,24 +81,25 @@ final class DialogHost: NSObject, NSApplicationDelegate {
       return
     }
     let controller = DialogController(spec: spec, specPath: specPath)
+    controller.embeddedInHost = true
     controller.onClose = { [weak self] window in
       self?.windows.removeValue(forKey: window.key)
+      self?.inbox.remove(key: window.key)
       self?.refresh()
       if self?.directory == nil { NSApp.terminate(nil) }
     }
     controller.build()
-    controller.panel.isReleasedWhenClosed = false
-    if windows.isEmpty { cascadePoint = NSPoint(x: controller.panel.frame.minX, y: controller.panel.frame.maxY) }
-    cascadePoint = controller.panel.cascadeTopLeft(from: cascadePoint)
-    windows[key] = controller
-    refresh()
     let own = Int(ProcessInfo.processInfo.processIdentifier)
-    let open = Set(windows.values.filter { $0 !== controller && $0.panel.isVisible && $0.panel.isOnActiveSpace }.map { $0.panel.windowNumber })
+    let open = Set(inbox.panel.isVisible && inbox.panel.isOnActiveSpace ? [inbox.panel.windowNumber] : [])
     let panels = (NSWindow.windowNumbers(options: []) ?? []).map { $0.intValue }.filter { open.contains($0) }
     // A one-dialog helper shares the screen with sibling helper processes.
     let peers = directory == nil && controller.spec.present_in_background == true ? peerPanelPIDs(own: own) : []
     let screen = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-    controller.show(placement: panelPlacement(screen: screen, panels: panels, peers: peers, own: own))
+    let placement = panelPlacement(screen: screen, panels: panels, peers: peers, own: own)
+    windows[key] = controller
+    inbox.add(key: key, controller: controller, selectIfEmpty: true, bringToFront: false, placement: placement)
+    refresh()
+    controller.show(placement: placement)
     controller.startWatchdog()
   }
 
@@ -121,13 +134,8 @@ final class DialogHost: NSObject, NSApplicationDelegate {
   }
 
   private func bringSelectedPanelForward() {
-    let panels = NSApp.orderedWindows.filter { panel in
-      windows.values.contains { $0.panel === panel }
-    }
-    let selected = panels.first(where: { $0.isKeyWindow })
-      ?? panels.first(where: { $0.isMainWindow }) ?? panels.first
-    for panel in panels.reversed() { panel.orderFront(nil) }
-    selected?.makeKeyAndOrderFront(nil)
+    guard !inbox.isEmpty else { return }
+    inbox.bringToFront()
   }
 
   func applicationDidBecomeActive(_ notification: Notification) {
@@ -156,8 +164,8 @@ final class DialogHost: NSObject, NSApplicationDelegate {
   }
 
   @objc func chooseWindow(_ sender: NSMenuItem) {
-    guard let key = sender.representedObject as? String, let controller = windows[key] else { return }
+    guard let key = sender.representedObject as? String, windows[key] != nil else { return }
     NSApp.activate(ignoringOtherApps: true)
-    controller.panel.makeKeyAndOrderFront(nil)
+    inbox.bringToFront(selecting: key)
   }
 }

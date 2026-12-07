@@ -49,4 +49,73 @@ final class MacDialogUnificationTests: XCTestCase {
         controller.close()
         XCTAssertTrue(controller.closed)
     }
+
+    @MainActor
+    func testDecisionInboxWindowConsolidatesMultipleDecisionsAndAutoAdvances() throws {
+        func makeController(id: String, title: String) throws -> DialogController {
+            let specJSON = """
+            {
+              "kind": "ask",
+              "window_title": "判断待ち — \(title)",
+              "source": "🤖 claude",
+              "location": "ikesu › boss › p1",
+              "title": "\(title)",
+              "body": "本文 \(id)",
+              "options": [
+                {"id": "yes", "label": "はい"},
+                {"id": "no", "label": "いいえ"}
+              ],
+              "multi_select": false,
+              "allow_text": true
+            }
+            """
+            let spec = try JSONDecoder().decode(DialogSpec.self, from: Data(specJSON.utf8))
+            let c = DialogController(spec: spec, specPath: "/tmp/ikesu-inbox-\(id).json")
+            c.onEmit = { _ in }
+            c.embeddedInHost = true
+            c.build()
+            return c
+        }
+
+        let inbox = DecisionInboxWindow()
+        let c1 = try makeController(id: "d1", title: "質問1")
+        let c2 = try makeController(id: "d2", title: "質問2")
+
+        inbox.add(key: "d1", controller: c1, selectIfEmpty: true, bringToFront: false)
+        inbox.add(key: "d2", controller: c2, selectIfEmpty: true, bringToFront: false)
+
+        // Single window holds both items; adding d2 does not steal selection from d1.
+        XCTAssertEqual(inbox.count, 2)
+        XCTAssertEqual(inbox.selectedKey, "d1")
+        XCTAssertEqual(inbox.panel.title, "判断待ち (2) — 判断待ち — 質問1")
+        XCTAssertTrue(c1.hostWindow === inbox.panel)
+        XCTAssertTrue(c2.hostWindow === inbox.panel)
+
+        // Draft selection on d1 is preserved when switching to d2 and back.
+        c1.cardClicked(c1.cards[0])
+        XCTAssertEqual(c1.checkedIds(), ["yes"])
+
+        inbox.selectRelative(1)
+        XCTAssertEqual(inbox.selectedKey, "d2")
+        XCTAssertEqual(inbox.panel.title, "判断待ち (2) — 判断待ち — 質問2")
+
+        inbox.selectRelative(-1)
+        XCTAssertEqual(inbox.selectedKey, "d1")
+        XCTAssertEqual(c1.checkedIds(), ["yes"])
+
+        // Removing d1 auto-advances selection to d2.
+        inbox.remove(key: "d1")
+        XCTAssertEqual(inbox.count, 1)
+        XCTAssertEqual(inbox.selectedKey, "d2")
+        XCTAssertEqual(inbox.panel.title, "判断待ち — 質問2")
+
+        // Removing the last item empties and hides the inbox window.
+        inbox.remove(key: "d2")
+        XCTAssertTrue(inbox.isEmpty)
+        XCTAssertNil(inbox.selectedKey)
+        XCTAssertFalse(inbox.panel.isVisible)
+
+        c1.close()
+        c2.close()
+    }
 }

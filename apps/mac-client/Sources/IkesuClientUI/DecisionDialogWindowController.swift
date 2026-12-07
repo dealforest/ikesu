@@ -26,19 +26,20 @@ final class DecisionDialogWindowController {
     private var openControllers: [PendingKey: DialogController] = [:]
     private var loadingKeys: Set<PendingKey> = []
     private var draftsByKey: [PendingKey: [String: Any]] = [:]
-    private var cascadePoint = NSPoint.zero
     private var keyMonitor: Any?
+    let inbox = DecisionInboxWindow()
 
     init(theme: IkesuTheme = IkesuThemeLoader.palette(named: "tokyo-night")) {
         _ = theme
+        inbox.onWindowShouldClose = { [weak self] in
+            self?.dismissInboxWindow()
+        }
         // Mirror apps/mac-dialog-decisions/main.swift key monitoring so ⌘1..⌘9, ⌘↩, Esc,
-        // and ⌘V/C/X/A/Z work identically inside Ikesu.app.
+        // ⌘[/⌘], and ⌘V/C/X/A/Z work identically inside Ikesu.app's single inbox window.
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
-            for controller in self.openControllers.values where !controller.closed {
-                if event.window === controller.panel {
-                    return controller.handleKey(event)
-                }
+            if event.window === self.inbox.panel {
+                return self.inbox.handleKey(event)
             }
             return event
         }
@@ -57,11 +58,9 @@ final class DecisionDialogWindowController {
         guard !pendingOrder.isEmpty else { return }
 
         var broughtAny = false
-        for key in pendingOrder {
-            if let existing = openControllers[key], !existing.closed {
-                existing.respond(["status": "front"])
-                broughtAny = true
-            }
+        if !inbox.isEmpty {
+            inbox.bringToFront()
+            broughtAny = true
         }
 
         for key in pendingOrder {
@@ -69,12 +68,18 @@ final class DecisionDialogWindowController {
             if openControllers[key] != nil || loadingKeys.contains(key) {
                 continue
             }
-            openPanel(for: key, decision: decision)
+            openPanel(for: key, decision: decision, bringToFront: !broughtAny)
             broughtAny = true
         }
 
         if broughtAny {
             NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+
+    private func dismissInboxWindow() {
+        for controller in Array(openControllers.values) {
+            controller.close()
         }
     }
 
@@ -102,10 +107,16 @@ final class DecisionDialogWindowController {
             removePending(key: key)
             closeAndPurge(key: key, purgeDraftDir: true)
         } else {
-            if pendingByKey[key] == nil {
+            let isNew = pendingByKey[key] == nil
+            if isNew {
                 pendingOrder.append(key)
             }
             pendingByKey[key] = d
+            // If the consolidated inbox is already open, append newly arriving decisions
+            // to the left list immediately without interrupting the current selection.
+            if isNew, inbox.panel.isVisible, openControllers[key] == nil, !loadingKeys.contains(key) {
+                openPanel(for: key, decision: d, bringToFront: false)
+            }
         }
         refreshOpenWindowCounts()
     }
@@ -131,6 +142,7 @@ final class DecisionDialogWindowController {
     private func closeAndPurge(key: PendingKey, purgeDraftDir: Bool) {
         loadingKeys.remove(key)
         draftsByKey.removeValue(forKey: key)
+        inbox.remove(key: key.safeDirName)
         if let controller = openControllers.removeValue(forKey: key) {
             // Suppress all emit output (including close()'s saveDraft()) so resolved/closed
             // dialogs never resurrect drafts or write draft contents to stdout.
@@ -142,7 +154,7 @@ final class DecisionDialogWindowController {
         }
     }
 
-    private func openPanel(for key: PendingKey, decision: DecisionPayload) {
+    private func openPanel(for key: PendingKey, decision: DecisionPayload, bringToFront: Bool = true) {
         loadingKeys.insert(key)
         let queueRemaining = max(0, openControllers.count)
         let machineArg: String? = (key.machineID == "local") ? nil : key.machineID
@@ -205,16 +217,18 @@ final class DecisionDialogWindowController {
                 if self?.openControllers[key] === closedController {
                     self?.openControllers.removeValue(forKey: key)
                 }
+                self?.inbox.remove(key: key.safeDirName)
                 self?.refreshOpenWindowCounts()
             }
+            controller.embeddedInHost = true
             controller.build()
-            controller.panel.isReleasedWhenClosed = false
-            if self.openControllers.isEmpty {
-                self.cascadePoint = NSPoint(x: controller.panel.frame.minX, y: controller.panel.frame.maxY)
-            }
-            self.cascadePoint = controller.panel.cascadeTopLeft(from: self.cascadePoint)
             self.openControllers[key] = controller
-            controller.show()
+            self.inbox.add(
+                key: key.safeDirName,
+                controller: controller,
+                selectIfEmpty: true,
+                bringToFront: bringToFront
+            )
             self.refreshOpenWindowCounts()
         }
 

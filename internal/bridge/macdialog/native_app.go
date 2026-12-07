@@ -167,7 +167,7 @@ func registeredPluginRoot(ctx context.Context, ikesuBin, pluginID string) string
 
 func buildDevNativeDialog(ctx context.Context, sourceDir, stateDir string, logFn func(string)) (string, error) {
 	logFn("開発用パネルを使用します (swiftc)")
-	names := []string{"dialog.swift", "main.swift", "host.swift", "preview.swift", "unicode-width.swift"}
+	names := []string{"dialog.swift", "inbox.swift", "main.swift", "host.swift", "preview.swift", "unicode-width.swift"}
 	h := sha256.New()
 	sources := make([]string, 0, len(names))
 	for _, name := range names {

@@ -26,6 +26,7 @@ app.delegate = host
 app.setActivationPolicy(.accessory)
 signal(SIGTERM) { _ in exit(0) }
 NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+  if event.window === host.inbox.panel { return host.inbox.handleKey(event) }
   for controller in host.windows.values where event.window === controller.panel { return controller.handleKey(event) }
   return event
 }

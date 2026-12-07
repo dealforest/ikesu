@@ -109,7 +109,7 @@ def main():
             app = executable.parents[2]
             stage_app_bundle(sources, app, version)
             run("swiftc", "-O", *(str(sources / name) for name in
-                ("dialog.swift", "main.swift", "host.swift", "preview.swift", "unicode-width.swift")), "-o", str(executable))
+                ("dialog.swift", "inbox.swift", "main.swift", "host.swift", "preview.swift", "unicode-width.swift")), "-o", str(executable))
             validate_app_icon(app)
             run("codesign", "--force", "--options", "runtime", "--timestamp", "--sign", IDENTITY,
                 "--keychain", str(keychain), str(app))

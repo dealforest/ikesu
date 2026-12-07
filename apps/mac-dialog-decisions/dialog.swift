@@ -471,6 +471,13 @@ final class DialogController: NSObject, NSWindowDelegate {
   let spec: DialogSpec
   let specPath: String
   var panel: KeyPanel!
+  var rootView: NSView!
+  var preferredContentSize = NSSize(width: Look.width, height: Look.width * 0.65)
+  var embeddedInHost = false
+  weak var hostWindow: NSWindow?
+  var activeWindow: NSWindow? { hostWindow ?? panel }
+  var onFrontRequest: ((DialogController) -> Void)?
+  var onDraftChange: ((DialogController) -> Void)?
   var cards: [OptionCard] = []
   var textView: FirstClickTextView?
   var submitButton: FirstClickButton!
@@ -549,6 +556,7 @@ final class DialogController: NSObject, NSWindowDelegate {
 
   func saveDraft() {
     emit(["event": "draft", "draft": ["option_ids": checkedIds(), "text": textView?.string ?? "", "attachments": attachments.map { $0.object }]])
+    onDraftChange?(self)
   }
 
   func close() {
@@ -559,8 +567,10 @@ final class DialogController: NSObject, NSWindowDelegate {
     for video in webVideos + pageViews { video.stopLoading(); video.loadHTMLString("", baseURL: nil) }
     for document in videoDocuments { try? FileManager.default.removeItem(at: document) }
     saveDraft()
-    panel.orderOut(nil)
-    panel.close()
+    if !embeddedInHost {
+      panel.orderOut(nil)
+      panel.close()
+    }
     emit(["event": "closed"])
     onClose?(self)
   }
@@ -570,6 +580,7 @@ final class DialogController: NSObject, NSWindowDelegate {
     answerPending = true
     statusLabel.stringValue = "回答を送信中…"
     refreshSubmit()
+    onDraftChange?(self)
     emit(["result": "answer", "option_ids": ids, "text": answerText(), "attachments": attachments.map { $0.object }])
   }
 
@@ -611,7 +622,7 @@ final class DialogController: NSObject, NSWindowDelegate {
   }
 
   func handleKey(_ event: NSEvent) -> NSEvent? {
-    guard event.window === panel else { return event }
+    guard let window = activeWindow, event.window === window else { return event }
     let cmd = event.modifierFlags.contains(.command)
     if event.keyCode == 53 { later(); return nil }                 // Esc
     if cmd && (event.keyCode == 36 || event.keyCode == 76) {        // ⌘↩
@@ -631,13 +642,13 @@ final class DialogController: NSObject, NSWindowDelegate {
     // field only through the Edit menu's key equivalents. Send the same
     // standard edit actions to the focused field directly.
     if cmd, let action = editAction(event) {
-      if NSApp.sendAction(action, to: panel.firstResponder, from: panel) { return nil }
+      if NSApp.sendAction(action, to: window.firstResponder, from: window) { return nil }
     }
     return event
   }
 
   func spaceBelongsToFocus() -> Bool {
-    guard let focus = panel.firstResponder as? NSView else { return false }
+    guard let focus = activeWindow?.firstResponder as? NSView else { return false }
     // AVKit's own controls take the keyboard after a click on them.
     if videoViews.contains(where: { focus.isDescendant(of: $0) }) { return false }
     if let text = focus as? NSTextView { return text.isEditable }
@@ -1111,6 +1122,12 @@ final class DialogController: NSObject, NSWindowDelegate {
     panel.center()
     let top = wide ? min(60, max(10, (screen.height - panel.frame.height) / 2)) : 60
     panel.setFrameTopLeftPoint(NSPoint(x: panel.frame.minX, y: screen.maxY - top))
+    self.rootView = root
+    self.preferredContentSize = NSSize(width: width, height: height)
+    if embeddedInHost {
+      panel.contentView = nil
+      root.translatesAutoresizingMaskIntoConstraints = false
+    }
     if let draft = spec.draft {
       for card in cards { card.checked = draft.option_ids.contains(card.option.id) }
       textView?.string = draft.text
@@ -1128,6 +1145,10 @@ final class DialogController: NSObject, NSWindowDelegate {
   // activating the process; macOS no longer lets a background app activate
   // itself, and this keeps the user's app from being pushed back.
   func takeInput() {
+    if embeddedInHost {
+      onFrontRequest?(self)
+      return
+    }
     panel.orderFrontRegardless()
     panel.makeKey()
   }
@@ -1137,6 +1158,18 @@ final class DialogController: NSObject, NSWindowDelegate {
     // neither activates the process nor changes the keyboard target. A panel
     // that comes out frontmost takes input (takeInput).
     var event: [String: Any] = ["event": "shown", "pid": Int(ProcessInfo.processInfo.processIdentifier)]
+    if embeddedInHost {
+      if let placement {
+        event["placement"] = placement.behind == nil ? "front" : "behind"
+        event["placement_reason"] = placement.reason
+        event["open_panels"] = placement.openPanels
+        event["covered_panels"] = placement.coveredPanels
+      }
+      let targetWindow = activeWindow ?? panel!
+      event.merge(["x": targetWindow.frame.minX, "y": targetWindow.frame.minY, "key_window": targetWindow.isKeyWindow, "app_active": NSApp.isActive, "appearance": targetWindow.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])?.rawValue ?? "unknown", "frontmost_pid": NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0]) { current, _ in current }
+      emit(event)
+      return
+    }
     if let placement {
       if let behind = placement.behind { panel.order(.below, relativeTo: behind) }
       else { takeInput() }
@@ -1162,7 +1195,8 @@ final class DialogController: NSObject, NSWindowDelegate {
           self.answerPending = false
           self.statusLabel.stringValue = message["message"] as? String ?? "回答の送信に失敗しました。"
           self.refreshSubmit()
-          self.panel.contentView?.layoutSubtreeIfNeeded()
+          self.rootView?.layoutSubtreeIfNeeded()
+          self.onDraftChange?(self)
     } else if message["status"] as? String == "windows", let count = message["queue_remaining"] as? Int {
       var parts: [String] = []
       if let deadline = spec.deadline, !deadline.isEmpty { parts.append(deadline) }
@@ -1392,11 +1426,12 @@ final class ImagePreviewButton: NSButton {
 }
 extension DialogController {
   @objc func chooseAttachments() {
+    guard let targetWindow = activeWindow else { return }
     let picker = NSOpenPanel()
     picker.canChooseDirectories = false
     picker.allowsMultipleSelection = true
     picker.allowedContentTypes = [.png, .jpeg, .gif, .webP]
-    picker.beginSheetModal(for: panel) { [weak self] result in
+    picker.beginSheetModal(for: targetWindow) { [weak self] result in
       if result == .OK { self?.attachFiles(picker.urls) }
     }
   }
