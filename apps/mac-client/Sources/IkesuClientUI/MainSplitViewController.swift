@@ -204,6 +204,8 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
                 splitView.subviews = [terminalView]
             }
             terminalView.frame = NSRect(x: 0, y: 0, width: bounds.width, height: bounds.height)
+            splitView.needsLayout = true
+            splitView.layoutSubtreeIfNeeded()
             splitView.needsDisplay = true
             return
         }
@@ -226,6 +228,13 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
 
         leftPaneView.frame = NSRect(x: 0, y: 0, width: leftWidth, height: bounds.height)
         rightPaneView.frame = NSRect(x: leftWidth + dividerWidth, y: 0, width: rightWidth, height: bounds.height)
+        // Sync NSSplitView's internal divider view/layer so switching between two spaces
+        // with different dividerRatios never leaves a ghost vertical divider inside the browser.
+        splitView.setPosition(leftWidth, ofDividerAt: 0)
+        leftPaneView.frame = NSRect(x: 0, y: 0, width: leftWidth, height: bounds.height)
+        rightPaneView.frame = NSRect(x: leftWidth + dividerWidth, y: 0, width: rightWidth, height: bounds.height)
+        splitView.needsLayout = true
+        splitView.layoutSubtreeIfNeeded()
         splitView.needsDisplay = true
     }
 
