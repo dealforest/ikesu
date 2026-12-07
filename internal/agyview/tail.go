@@ -9,7 +9,8 @@ import (
 
 // The status row starts with "esc to cancel"; the right side names the model and
 // effort, sometimes after the mode ("auto · "), and may add parts such as "1 task(s) · /tasks".
-var status = regexp.MustCompile(`^esc to cancel(?:\s{2,}[^·]+(?: · [^·]+)*)?$`)
+// Narrow panes may leave only a single space or a " · " separator after "esc to cancel".
+var status = regexp.MustCompile(`^esc to cancel(?:\s+\S.*)?$`)
 
 // Quota rows under the status row. Observed forms (agy 1.5.x):
 //   - one row "Gemini 5h 3% (2h39m) · wk 6% (6d16h) │ Claude/GPT 5h 0% (<1m) · wk 50% (1d22h)",

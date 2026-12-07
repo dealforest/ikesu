@@ -217,3 +217,36 @@ func TestAgyClearStaleReport(t *testing.T) {
 		t.Fatal("stale agy report retained")
 	}
 }
+
+func TestAgyClearStaleIdleReport(t *testing.T) {
+	st := model.New("/tmp", 120, 30)
+	t0 := time.Now()
+	working := detect.Detection{State: detect.Working, VisibleWorking: true}
+
+	// 1. Live working transition immediately clears a prior agy idle report (e.g. s139/p14).
+	a := &App{st: st, reported: map[int]reportedPane{1: {agent: "agy", state: "idle", at: t0}}}
+	a.clearStaleIdleReport(1, "agy", working, detect.Working, true, time.Time{}, t0.Add(time.Second))
+	if _, ok := a.reported[1]; ok {
+		t.Fatal("stale agy idle report must clear on trackerChanged into working")
+	}
+
+	// 2. Within grace window without trackerChanged or new input, keep report briefly.
+	a.reported[2] = reportedPane{agent: "agy", state: "idle", at: t0}
+	a.clearStaleIdleReport(2, "agy", working, detect.Working, false, t0.Add(-time.Second), t0.Add(2*time.Second))
+	if _, ok := a.reported[2]; !ok {
+		t.Fatal("recent idle report within grace window should not clear without transition/input")
+	}
+
+	// 3. After grace window (e.g. background task wakeup or handoff), live VisibleWorking clears stale idle/done report.
+	a.clearStaleIdleReport(2, "agy", working, detect.Working, false, t0.Add(-time.Second), t0.Add(6*time.Second))
+	if _, ok := a.reported[2]; ok {
+		t.Fatal("stale agy idle report must clear after grace window when VisibleWorking persists")
+	}
+
+	// 4. Stale "done" report with empty agent also clears on new input + VisibleWorking.
+	a.reported[3] = reportedPane{agent: "", state: "done", at: t0}
+	a.clearStaleIdleReport(3, "agy", working, detect.Working, false, t0.Add(time.Second), t0.Add(2*time.Second))
+	if _, ok := a.reported[3]; ok {
+		t.Fatal("stale done report must clear when user input arrives and screen shows working")
+	}
+}

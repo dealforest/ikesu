@@ -683,6 +683,33 @@ func (a *App) clearStaleReport(pid int, agentID string, d detect.Detection, now 
 	a.dirty = true
 }
 
+const staleIdleReportGrace = 5 * time.Second
+
+// clearStaleIdleReport drops a reported idle/done authority once live screen
+// detection for the same agy/codex/claude agent observes explicit visible
+// working evidence. A brief grace window (staleIdleReportGrace) protects
+// against the tail end of a turn right after `report-agent --state idle`,
+// unless the tracker newly transitioned into working or user input arrived
+// after the report.
+func (a *App) clearStaleIdleReport(pid int, agentID string, d detect.Detection, trState detect.State, trackerChanged bool, inputAt, now time.Time) {
+	rep, ok := a.reported[pid]
+	if !ok || (rep.state != "idle" && rep.state != "done") {
+		return
+	}
+	if agentID != "agy" && agentID != "codex" && agentID != "claude" {
+		return
+	}
+	if rep.agent != "" && rep.agent != agentID {
+		return
+	}
+	if trState != detect.Working || !d.VisibleWorking {
+		return
+	}
+	if trackerChanged || inputAt.After(rep.at) || rep.at.IsZero() || now.Sub(rep.at) >= staleIdleReportGrace {
+		delete(a.reported, pid)
+	}
+}
+
 func (a *App) SetPaneMetadataSource(f func(int) api.PaneMetadataView) { a.paneMetadataSource = f }
 
 func (a *App) SetConfigWarning(message string) {

@@ -258,6 +258,31 @@ func TestAgyWorkingDetection(t *testing.T) {
 	if d := Detect("agy", Input{Screen: "⣯  note about braille\n"}); d.State == Working || d.VisibleWorking {
 		t.Fatalf("braille prose without working markers falsely working: %+v", d)
 	}
+
+	// 4. Resilient active_prompt_working & spinner_working edge cases:
+	// - long (>5 line) queued draft in input box
+	// - wrapped background task lines in narrow pane
+	// - single space after "esc to cancel"
+	// - localized spinner ending with "..."
+	longQueuedDraft := "──────────\n> line1\nline2\nline3\nline4\nline5\nline6\nline7\n──────────\nesc to cancel auto · Gemini 4 Neon · medium\nGemini 5h 3% (3h28m) · wk 8% (5d20h)\nClaude/GPT 5h 0% (<1m) · wk 0% (<1m)\n"
+	wrappedTaskPanel := "──────────\n>\n──────────\n  ● [13:08:26] ssh 100.80.152.112 \"cat << 'EOF' >\n    ~/models_work/bench.py\" running\n──────────\nesc to cancel · 1 task(s) · /tasks\nGemini 5h 3% (3h28m) · wk 8% (5d20h)\n"
+	localizedSpinner := "⠋  コマンドを実行中...\n"
+	for name, screen := range map[string]string{
+		"long queued draft":  longQueuedDraft,
+		"wrapped task panel": wrappedTaskPanel,
+		"localized spinner":  localizedSpinner,
+	} {
+		if d := Detect("agy", Input{Screen: screen}); d.State != Working || !d.VisibleWorking {
+			t.Fatalf("%s: expected Working (VisibleWorking=true), got %+v", name, d)
+		}
+	}
+
+	// 5. Idle prompt with built-in Auto mode placeholder must set VisibleIdle=true
+	// so stale working reports can expire cleanly.
+	idlePlaceholder := "──────────────────────────────────────────────────────────────────────\n> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)\n──────────────────────────────────────────────────────────────────────\n? for shortcuts                          auto · Gemini 4 Neon · medium\n"
+	if d := Detect("agy", Input{Screen: idlePlaceholder}); d.State != Idle || !d.VisibleIdle || d.RuleID != "idle_prompt" {
+		t.Fatalf("idle placeholder: got %+v", d)
+	}
 }
 
 func TestAgyClippedLiveP5QuestionDetection(t *testing.T) {

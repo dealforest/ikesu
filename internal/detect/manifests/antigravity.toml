@@ -22,18 +22,19 @@ state = "working"
 priority = 100
 region = "whole_recent"
 visible_working = true
-line_regex = ['^\s*[\u2800-\u28FF]+\s+(?:\p{Alphabetic}+\w*ing\b|(?:✓\s+)?[0-9]+/[1-9][0-9]*\s+steps?\s*·\s+\S|\S.*\s+(?:[0-9]+h\s*)?(?:[0-9]+m\s*)?[0-9]+(?:\.[0-9]+)?s\s*$)']
+line_regex = ['^\s*[\u2801-\u28FF]+\s+(?:\p{Alphabetic}+\w*ing\b|(?:✓\s+)?[0-9]+/[1-9][0-9]*\s+steps?\b|\S.*\s+(?:[0-9]+h\s*)?(?:[0-9]+m\s*)?[0-9]+(?:\.[0-9]+)?s\s*$|\S.*(?:\.\.\.|…)\s*$)']
 
 [[rules]]
 id = "active_prompt_working"
 state = "working"
 priority = 95
-region = "whole_recent"
+region = "after_last_horizontal_rule"
 visible_working = true
-# While a turn is running, agy keeps the input box above an "esc to cancel" status row
-# (optionally with a background task panel between the box and the status row).
-# Tail validation in detect.go (agyview.HasCancelTail) rejects non-quota text below it.
-regex = ['(?m)^[ \t]*─{3,}[ \t]*\n[ \t]*>(?:[ \t][^\n]*)?(?:\n[^\n─][^\n]*){0,5}\n[ \t]*─{3,}[ \t]*\n(?:(?:[ \t]*● \[[0-9]{2}:[0-9]{2}:[0-9]{2}\] [^\n]+\n)+[ \t]*─{3,}[ \t]*\n)?[ \t]*esc to cancel(?:[ \t]{2,}[^\n]*)?[ \t]*(?:\n[ \t]*(?:Gemini|Claude/GPT|Argon|quota:)[^\n]*){0,3}[ \t\n]*\z']
+# While a turn is running, agy renders an "esc to cancel" status row below the last
+# horizontal rule (regardless of queued draft length, wrapped task rows, or pane width).
+# Tail validation in detect.go (agyview.HasCancelTail) rejects non-quota text below it
+# and multi-select/question screens that have non-blank prompt lines before "esc to cancel".
+regex = ['(?m)^[ \t]*esc to cancel(?:[ \t]+\S[^\n]*)?[ \t]*$']
 
 [[rules]]
 id = "idle_prompt_with_tasks"
@@ -68,4 +69,4 @@ state = "idle"
 priority = 50
 region = "bottom_non_empty_lines(8)"
 visible_idle = true
-regex = ['(?m)^[ \t]*─{3,}[ \t]*\n[ \t]*>[ \t]*\n[ \t]*─{3,}[ \t]*\n[ \t]*\? for shortcuts[^\n]*$']
+regex = ['(?m)^[ \t]*─{3,}[ \t]*\n[ \t]*>(?:[ \t]*|[ \t]+(?:Auto mode:|Plan mode:|Type your message|Ask anything|Press |Shift\+Tab)[^\n]*)\n[ \t]*─{3,}[ \t]*\n[ \t]*\? for shortcuts[^\n]*$']
