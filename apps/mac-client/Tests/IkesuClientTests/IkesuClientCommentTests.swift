@@ -452,4 +452,52 @@ final class IkesuClientCommentTests: XCTestCase {
         browser.popoverDidClose(Notification(name: NSPopover.didCloseNotification, object: stalePopover))
         XCTAssertTrue(browser.isCommentPopoverOpen)
     }
+
+    @MainActor
+    func testRightClickContextMenuAddsCommentItemOnlyWhenSelectedEvenWithCommentModeOff() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let store = WorkspaceURLStore(fileURL: tempDir.appendingPathComponent("urls.json"))
+
+        let browser = BrowserPaneViewController(urlStore: store, initialURLString: "about:blank")
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentViewController = browser
+        window.layoutIfNeeded()
+
+        XCTAssertFalse(browser.isCommentModeEnabled)
+        let webView = try XCTUnwrap(browser.webView as? IkesuBrowserWebView)
+        let dummyEvent = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .rightMouseDown,
+            location: NSPoint(x: 100, y: 100),
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 0,
+            clickCount: 1,
+            pressure: 1
+        ))
+
+        // No selection -> no comment menu item.
+        let menuWithoutSelection = NSMenu()
+        webView.willOpenMenu(menuWithoutSelection, with: dummyEvent)
+        XCTAssertFalse(menuWithoutSelection.items.contains { $0.identifier == IkesuBrowserWebView.commentSelectionMenuItemIdentifier })
+
+        // With selection (reported via JS selectionchange) and comment mode still OFF -> item appears!
+        browser.handleBridgeMessage(type: "selection_state", body: ["hasSelection": true])
+        let menuWithSelection = NSMenu()
+        webView.willOpenMenu(menuWithSelection, with: dummyEvent)
+        XCTAssertEqual(menuWithSelection.items.first?.identifier, IkesuBrowserWebView.commentSelectionMenuItemIdentifier)
+
+        // Selection cleared -> item disappears again.
+        browser.handleBridgeMessage(type: "selection_state", body: ["hasSelection": false])
+        let menuAfterClear = NSMenu()
+        webView.willOpenMenu(menuAfterClear, with: dummyEvent)
+        XCTAssertFalse(menuAfterClear.items.contains { $0.identifier == IkesuBrowserWebView.commentSelectionMenuItemIdentifier })
+    }
 }

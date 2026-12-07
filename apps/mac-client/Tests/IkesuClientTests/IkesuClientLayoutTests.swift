@@ -48,11 +48,10 @@ final class IkesuClientLayoutTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(browser.urlField.frame.width, 200)
         XCTAssertEqual(terminal.view.frame.minX, 10, accuracy: 0.5)
         XCTAssertEqual(terminal.view.frame.minY, 12, accuracy: 0.5)
-        XCTAssertEqual(browser.decisionBar.frame.height, 0, accuracy: 0.5)
     }
 
     @MainActor
-    func testRealSwiftTermSurfaceKeepsExactSplitWhenDecisionAppearsAndResolves() throws {
+    func testRealSwiftTermSurfaceKeepsExactSplitAcrossRunLoop() throws {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
         let store = WorkspaceURLStore(fileURL: tempDir.appendingPathComponent("urls.json"))
@@ -76,40 +75,15 @@ final class IkesuClientLayoutTests: XCTestCase {
         let initialRightWidth = browser.view.frame.width
         XCTAssertGreaterThanOrEqual(initialRightWidth, 620)
 
-        let decision = DecisionPayload(
-            decisionID: "dec-real-swiftterm",
-            kind: "ask",
-            title: "プロトタイプ確認: この画面で進めますか？",
-            body: "WebView の内容を見ながら下部バーから回答できます",
-            options: [
-                DecisionOption(id: "approve", label: "承認して次へ", role: "approve"),
-                DecisionOption(id: "rework", label: "差し戻す", role: "reject")
-            ],
-            allowText: true,
-            multiSelect: false,
-            origin: DecisionOrigin(workspaceLabel: "kazuph", tabLabel: "tab 1", paneID: "p1", agent: "codex"),
-            status: "pending"
-        )
-        browser.decisionBar.applyEvent(DecisionWatchEvent(event: "created", decision: decision))
         window.layoutIfNeeded()
         pumpRunLoop(0.1)
 
-        XCTAssertEqual(splitVC.terminalContainerVC.view.frame.width, initialLeftWidth, accuracy: 0.5)
-        XCTAssertEqual(browser.view.frame.width, initialRightWidth, accuracy: 0.5)
-        XCTAssertGreaterThan(browser.decisionBar.frame.height, 40)
-
-        let resolved = DecisionPayload(decisionID: "dec-real-swiftterm", title: decision.title, options: [], status: "answered")
-        browser.decisionBar.applyEvent(DecisionWatchEvent(event: "resolved", decision: resolved))
-        window.layoutIfNeeded()
-        pumpRunLoop(0.1)
-
-        XCTAssertEqual(browser.decisionBar.frame.height, 0, accuracy: 0.5)
         XCTAssertEqual(splitVC.terminalContainerVC.view.frame.width, initialLeftWidth, accuracy: 0.5)
         XCTAssertEqual(browser.view.frame.width, initialRightWidth, accuracy: 0.5)
     }
 
     @MainActor
-    func testWidenedBrowserPaneDoesNotSnapBackAcrossRunLoopAndDecisions() throws {
+    func testWidenedBrowserPaneDoesNotSnapBackAcrossRunLoop() throws {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
         let store = WorkspaceURLStore(fileURL: tempDir.appendingPathComponent("urls.json"))
@@ -134,36 +108,6 @@ final class IkesuClientLayoutTests: XCTestCase {
         window.layoutIfNeeded()
         pumpRunLoop(0.1)
 
-        XCTAssertGreaterThanOrEqual(browser.view.frame.width, 900)
-
-        let decision = DecisionPayload(
-            decisionID: "dec-wide-check",
-            kind: "ask",
-            title: "非常に長い確認タイトルでもブラウザ側の横幅を押し戻さないことを確認する",
-            body: "長い説明文と URL http://localhost:5173/preview が入ってもスプリット位置を維持します。",
-            options: [
-                DecisionOption(id: "approve", label: "承認して次へ", role: "approve"),
-                DecisionOption(id: "rework", label: "修正を差し戻す", role: "reject")
-            ],
-            allowText: true,
-            multiSelect: false,
-            origin: DecisionOrigin(workspaceLabel: "ikesu-very-long-workspace-name", tabLabel: "main", paneID: "p1", agent: "codex"),
-            status: "pending"
-        )
-        browser.decisionBar.applyEvent(DecisionWatchEvent(event: "created", decision: decision))
-        window.layoutIfNeeded()
-        pumpRunLoop(0.1)
-
-        XCTAssertFalse(browser.decisionBar.isHidden)
-        XCTAssertGreaterThan(browser.decisionBar.frame.height, 40)
-        XCTAssertGreaterThanOrEqual(browser.view.frame.width, 900)
-
-        let resolved = DecisionPayload(decisionID: "dec-wide-check", title: decision.title, options: [], status: "answered")
-        browser.decisionBar.applyEvent(DecisionWatchEvent(event: "resolved", decision: resolved))
-        window.layoutIfNeeded()
-        pumpRunLoop(0.1)
-
-        XCTAssertEqual(browser.decisionBar.frame.height, 0, accuracy: 0.5)
         XCTAssertGreaterThanOrEqual(browser.view.frame.width, 900)
     }
 
@@ -247,29 +191,11 @@ final class IkesuClientLayoutTests: XCTestCase {
         let leftBrowserWidth = browser.view.frame.width
         let rightTermWidth = splitVC.terminalContainerVC.view.frame.width
 
-        let decision = DecisionPayload(
-            decisionID: "dec-swapped",
-            kind: "ask",
-            title: "入れ替え後も仕切り位置を維持するか確認",
-            body: "ブラウザが左側にある状態でも幅を押し戻しません。",
-            options: [DecisionOption(id: "approve", label: "承認", role: "approve")],
-            allowText: true,
-            status: "pending"
-        )
-        browser.decisionBar.applyEvent(DecisionWatchEvent(event: "created", decision: decision))
         window.layoutIfNeeded()
         pumpRunLoop(0.1)
 
         XCTAssertEqual(browser.view.frame.width, leftBrowserWidth, accuracy: 0.5)
         XCTAssertEqual(splitVC.terminalContainerVC.view.frame.width, rightTermWidth, accuracy: 0.5)
-
-        let resolved = DecisionPayload(decisionID: "dec-swapped", title: decision.title, options: [], status: "answered")
-        browser.decisionBar.applyEvent(DecisionWatchEvent(event: "resolved", decision: resolved))
-        window.layoutIfNeeded()
-        pumpRunLoop(0.1)
-
-        XCTAssertEqual(browser.decisionBar.frame.height, 0, accuracy: 0.5)
-        XCTAssertEqual(browser.view.frame.width, leftBrowserWidth, accuracy: 0.5)
 
         splitVC.swapPanes()
         window.layoutIfNeeded()

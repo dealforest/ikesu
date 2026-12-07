@@ -731,6 +731,7 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
     }
 
     override func scrollWheel(with event: NSEvent) {
+        sendMousePos(with: event)
         guard let surface else { return }
         var x = Double(event.scrollingDeltaX)
         var y = Double(event.scrollingDeltaY)

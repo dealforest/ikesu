@@ -14,6 +14,34 @@ private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
     }
 }
 
+final class IkesuBrowserWebView: WKWebView {
+    static let commentSelectionMenuItemIdentifier = NSUserInterfaceItemIdentifier("ikesu.commentSelection")
+
+    var hasSelectionProvider: (() -> Bool)?
+    var onCommentSelection: (() -> Void)?
+
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        let menuHasCopy = menu.items.contains {
+            $0.identifier?.rawValue == "WKMenuItemIdentifierCopy"
+        }
+        guard (hasSelectionProvider?() ?? false) || menuHasCopy else { return }
+        let item = NSMenuItem(
+            title: "💬 選択部分にコメント...",
+            action: #selector(handleCommentSelectionMenuItem(_:)),
+            keyEquivalent: ""
+        )
+        item.identifier = Self.commentSelectionMenuItemIdentifier
+        item.target = self
+        menu.insertItem(NSMenuItem.separator(), at: 0)
+        menu.insertItem(item, at: 0)
+    }
+
+    @objc private func handleCommentSelectionMenuItem(_ sender: Any?) {
+        onCommentSelection?()
+    }
+}
+
 final class BrowserPaneRootView: NSView {
     var onZoomAction: ((BrowserZoomAction) -> Void)?
 
@@ -146,7 +174,6 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
     private(set) var webView: WKWebView!
     let commentTray: BrowserCommentTrayView
-    let decisionBar: DecisionBarView
 
     var browserTabCount: Int {
         currentContextTabs().count
@@ -161,6 +188,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     private var selectedTargetPaneID: String?
     private var currentSelection: BrowserSelectionContext?
     private var currentSelectionViewportRect: CGRect?
+    private var webViewHasSelection = false
     private var commentPopover: NSPopover?
     private var videoViewerOriginalURLByWebView: [ObjectIdentifier: URL] = [:]
     private var videoViewerTempFiles: [ObjectIdentifier: URL] = [:]
@@ -181,7 +209,6 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         self.theme = theme
         self.initialPageZoom = BrowserZoomPolicy.clamped(initialPageZoom)
         self.commentTray = BrowserCommentTrayView(theme: theme)
-        self.decisionBar = DecisionBarView(theme: theme)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -209,7 +236,13 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             forMainFrameOnly: true
         ))
 
-        let wv = WKWebView(frame: .zero, configuration: config)
+        let wv = IkesuBrowserWebView(frame: .zero, configuration: config)
+        wv.hasSelectionProvider = { [weak self] in
+            self?.webViewHasSelection ?? false
+        }
+        wv.onCommentSelection = { [weak self] in
+            self?.openCommentDialogForSelectedTextFromContextMenu()
+        }
         wv.navigationDelegate = self
         wv.isInspectable = true
         wv.allowsMagnification = true
@@ -706,11 +739,6 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             self?.activePopoverVC?.updateTabPanes(self?.activeTabPanes ?? [], selectedPaneID: paneID)
         }
 
-        decisionBar.translatesAutoresizingMaskIntoConstraints = false
-        decisionBar.onOpenURL = { [weak self] urlStr in
-            self?.loadURLString(urlStr)
-        }
-
         selectionCommentButton.isBordered = false
         selectionCommentButton.wantsLayer = true
         selectionCommentButton.font = .systemFont(ofSize: 11.5, weight: .semibold)
@@ -742,7 +770,6 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         root.addSubview(webViewContainer)
         root.addSubview(selectionCommentButton)
         root.addSubview(commentTray)
-        root.addSubview(decisionBar)
 
         NSLayoutConstraint.activate([
             tabBarContainer.topAnchor.constraint(equalTo: root.topAnchor, constant: 6),
@@ -787,11 +814,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
             commentTray.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             commentTray.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            commentTray.bottomAnchor.constraint(equalTo: decisionBar.topAnchor),
-
-            decisionBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            decisionBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            decisionBar.bottomAnchor.constraint(equalTo: root.bottomAnchor)
+            commentTray.bottomAnchor.constraint(equalTo: root.bottomAnchor)
         ])
 
         self.view = root
@@ -1134,6 +1157,15 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             presentCommentPopover(for: currentSelection)
             return
         }
+        captureSelectionAndPresentPopover(emptyMessage: "ページ上の任意の場所をクリックするか、テキストを選択してください")
+    }
+
+    func openCommentDialogForSelectedTextFromContextMenu() {
+        onRequestRefreshPanes?()
+        captureSelectionAndPresentPopover(emptyMessage: "テキストを選択してから右クリックしてください")
+    }
+
+    private func captureSelectionAndPresentPopover(emptyMessage: String) {
         webView.evaluateJavaScript("window.__ikesuCaptureSelectionNow && window.__ikesuCaptureSelectionNow()") { [weak self] result, _ in
             guard let self else { return }
             if let dict = result as? [String: Any],
@@ -1145,7 +1177,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             } else {
                 self.commentTray.showStatus(
                     success: false,
-                    message: "ページ上の任意の場所をクリックするか、テキストを選択してください"
+                    message: emptyMessage
                 )
             }
         }
@@ -1389,7 +1421,10 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             if let idStr = body["commentId"] as? String, let uuid = UUID(uuidString: idStr) {
                 removeQueuedComment(id: uuid)
             }
+        case "selection_state":
+            webViewHasSelection = (body["hasSelection"] as? Bool) ?? false
         case "clear":
+            webViewHasSelection = false
             hideSelectionButton()
         default:
             break
@@ -2046,6 +2081,18 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         if (!commentModeEnabled) return;
         if (!e.shiftKey) return;
         postSelectionOnFinish();
+      }, true);
+
+      let lastReportedHasSelection = false;
+      document.addEventListener('selectionchange', () => {
+        const sel = window.getSelection();
+        const hasSel = !!(sel && !sel.isCollapsed && (sel.toString() || '').trim().length > 0);
+        if (hasSel === lastReportedHasSelection) return;
+        lastReportedHasSelection = hasSel;
+        const handler = getHandler();
+        if (handler) {
+          handler.postMessage({ type: 'selection_state', hasSelection: hasSel });
+        }
       }, true);
 
       window.__ikesuSetCommentMode = function(enabled) {
