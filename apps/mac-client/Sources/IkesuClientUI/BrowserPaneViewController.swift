@@ -1131,7 +1131,14 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     private func presentCommentPopover(for selection: BrowserSelectionContext) {
-        commentPopover?.close()
+        if let previous = commentPopover {
+            previous.animates = false
+            previous.close()
+        }
+
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.delegate = self
 
         let popoverVC = BrowserCommentPopoverViewController(
             selection: selection,
@@ -1139,26 +1146,31 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             selectedPaneID: selectedTargetPaneID,
             theme: theme
         )
+        let closeThisPopover: () -> Void = { [weak self, weak popover] in
+            guard let popover else { return }
+            popover.close()
+            if self?.commentPopover === popover {
+                self?.commentPopover = nil
+                self?.activePopoverVC = nil
+            }
+        }
         popoverVC.onSelectTargetPane = { [weak self] paneID in
             self?.selectedTargetPaneID = paneID
             self?.commentTray.updateTabPanes(self?.activeTabPanes ?? [], selectedPaneID: paneID)
         }
-        popoverVC.onCancel = { [weak self] in
-            self?.commentPopover?.close()
+        popoverVC.onCancel = {
+            closeThisPopover()
         }
         popoverVC.onAddComment = { [weak self] selectionCtx, commentText in
             self?.addQueuedComment(selection: selectionCtx, commentText: commentText)
-            self?.commentPopover?.close()
+            closeThisPopover()
         }
         popoverVC.onSendNow = { [weak self] selectionCtx, commentText, targetPaneID in
-            self?.commentPopover?.close()
+            closeThisPopover()
             self?.sendSingleCommentNow(selection: selectionCtx, commentText: commentText, targetPaneID: targetPaneID)
         }
 
-        let popover = NSPopover()
-        popover.behavior = .transient
         popover.contentViewController = popoverVC
-        popover.delegate = self
 
         self.commentPopover = popover
         self.activePopoverVC = popoverVC
@@ -1169,6 +1181,11 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     func popoverDidClose(_ notification: Notification) {
+        // Ignore delayed close notifications from a replaced popover so the newly
+        // opened popover never loses its reference (which would break Cancel / Esc).
+        if let closed = notification.object as? NSPopover, closed !== commentPopover {
+            return
+        }
         commentPopover = nil
         activePopoverVC = nil
     }

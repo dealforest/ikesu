@@ -363,4 +363,93 @@ final class IkesuClientCommentTests: XCTestCase {
             XCTAssertEqual(anchor.origin.y, browser.webView.bounds.height - 500.0 - anchor.height, accuracy: 1.0)
         }
     }
+
+    @MainActor
+    func testPopoverCommandReturnSendsImmediatelyAndCommandShiftReturnAdds() throws {
+        let pane1 = TabPaneTarget(paneID: "p1", workspaceID: "s1", tabID: "s1:t1", focused: true, agent: "claude", agentStatus: "idle")
+        let selection = BrowserSelectionContext(
+            quote: "",
+            pageURL: "https://example.com",
+            pageTitle: "Example",
+            heading: "Section",
+            selector: "main"
+        )
+        let vc = BrowserCommentPopoverViewController(selection: selection, tabPanes: [pane1], selectedPaneID: "p1")
+        _ = vc.view
+        vc.setDraftText("ここを直して")
+
+        var sentNow: [(String, String?)] = []
+        var added: [String] = []
+        vc.onSendNow = { (_: BrowserSelectionContext, text: String, target: String?) in sentNow.append((text, target)) }
+        vc.onAddComment = { (_: BrowserSelectionContext, text: String) in added.append(text) }
+
+        let cmdReturn = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [.command],
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            characters: "\r",
+            charactersIgnoringModifiers: "\r",
+            isARepeat: false,
+            keyCode: 36
+        ))
+        vc.sendInputKeyDown(cmdReturn)
+        XCTAssertEqual(sentNow.count, 1)
+        XCTAssertEqual(sentNow.first?.0, "ここを直して")
+        XCTAssertEqual(sentNow.first?.1, "p1")
+        XCTAssertTrue(added.isEmpty)
+
+        let cmdShiftReturn = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [.command, .shift],
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            characters: "\r",
+            charactersIgnoringModifiers: "\r",
+            isARepeat: false,
+            keyCode: 36
+        ))
+        vc.sendInputKeyDown(cmdShiftReturn)
+        XCTAssertEqual(added, ["ここを直して"])
+    }
+
+    @MainActor
+    func testDelayedPopoverDidCloseFromOldPopoverDoesNotBreakCurrentPopover() {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let store = WorkspaceURLStore(fileURL: tempDir.appendingPathComponent("urls.json"))
+
+        let browser = BrowserPaneViewController(urlStore: store, initialURLString: "about:blank")
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentViewController = browser
+        window.layoutIfNeeded()
+
+        browser.toggleCommentMode()
+        browser.handleBridgeMessage(type: "selection", body: [
+            "type": "selection",
+            "quote": "テスト選択",
+            "pageURL": "https://example.com",
+            "pageTitle": "Example",
+            "heading": "H1",
+            "selector": "main",
+            "pageX": 120.0,
+            "pageY": 160.0,
+            "rect": ["x": 120.0, "y": 160.0, "width": 20.0, "height": 20.0]
+        ])
+        XCTAssertTrue(browser.isCommentPopoverOpen)
+
+        // Simulate a stale NSPopover firing popoverDidClose after a new popover is already active.
+        let stalePopover = NSPopover()
+        browser.popoverDidClose(Notification(name: NSPopover.didCloseNotification, object: stalePopover))
+        XCTAssertTrue(browser.isCommentPopoverOpen)
+    }
 }

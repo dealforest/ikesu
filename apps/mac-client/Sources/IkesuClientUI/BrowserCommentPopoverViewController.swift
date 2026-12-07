@@ -53,9 +53,9 @@ private final class CommentInputTextView: NSTextView {
             let isReturn = event.keyCode == 36 || event.keyCode == 76
             if isReturn && flags.contains(.command) {
                 if flags.contains(.shift) {
-                    onSubmitSendNow?()
-                } else {
                     onSubmitAdd?()
+                } else {
+                    onSubmitSendNow?()
                 }
                 return
             }
@@ -222,14 +222,15 @@ final class BrowserCommentPopoverViewController: NSViewController, NSTextViewDel
 
         addButton.bezelStyle = .rounded
         addButton.controlSize = .regular
-        addButton.toolTip = "コメント一覧に追加してページ上にマークを残す (⌘↩)"
+        addButton.toolTip = "コメント一覧に追加してページ上にマークを残す (⌘⇧↩)"
         addButton.target = self
         addButton.action = #selector(addTapped)
 
         sendNowButton.bezelStyle = .rounded
         sendNowButton.controlSize = .regular
         sendNowButton.bezelColor = theme.accent.nsColor
-        sendNowButton.toolTip = "このコメントだけを今すぐ対象ペインへ送信 (⌘⇧↩)"
+        sendNowButton.title = "今すぐ AI に送る ⌘↩"
+        sendNowButton.toolTip = "このコメントだけを今すぐ対象ペインへ送信 (⌘↩)"
         sendNowButton.target = self
         sendNowButton.action = #selector(sendNowTapped)
 
@@ -284,6 +285,10 @@ final class BrowserCommentPopoverViewController: NSViewController, NSTextViewDel
     func setDraftText(_ text: String) {
         commentTextView.string = text
         textDidChange(Notification(name: NSText.didChangeNotification, object: commentTextView))
+    }
+
+    func sendInputKeyDown(_ event: NSEvent) {
+        commentTextView.keyDown(with: event)
     }
 
     func textDidChange(_ notification: Notification) {

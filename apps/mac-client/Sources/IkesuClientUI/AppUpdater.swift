@@ -95,10 +95,7 @@ final class AppUpdater {
                             self.promptToInstall(release)
                         }
                     } else if interactive {
-                        self.presentInfoAlert(
-                            title: "ikesu は最新です",
-                            message: "現在のバージョン (v\(current)) が最新です。"
-                        )
+                        self.promptCompanionUpgradeWhenAppIsLatest(currentVersion: current)
                     }
                 } catch {
                     if interactive {
@@ -117,8 +114,8 @@ final class AppUpdater {
         alert.alertStyle = .informational
         alert.messageText = "ikesu v\(release.version) が利用可能です"
         if canSelfUpdate {
-            alert.informativeText = "現在 v\(currentVersion) を使用中です。署名と SHA256 を検証して自動的にアップデートし、再起動します。（実行中の ikesu セッションは維持されます）"
-            alert.addButton(withTitle: "アップデートして再起動")
+            alert.informativeText = "現在 v\(currentVersion) を使用中です。署名と SHA256 を検証して Ikesu.app を更新し、あわせて ikesu 本体（全マシン）と mac-dialog も最新化してから再起動します。（実行中の ikesu セッションは維持されます）"
+            alert.addButton(withTitle: "すべてアップデートして再起動")
             alert.addButton(withTitle: "あとで")
         } else {
             alert.informativeText = "現在 v\(currentVersion) を使用中です。この配置先には直接書き込めないため、GitHub Release ページを開きます。"
@@ -192,6 +189,9 @@ final class AppUpdater {
                     throw Self.updateError("展開アプリのバージョン不一致 (expected \(release.version), got \(stagedVersion))。")
                 }
 
+                // Also upgrade ikesu CLI (all machines) and mac-dialog so all components stay in sync.
+                _ = Self.upgradeCLIAndMacDialog()
+
                 try Self.launchReplacementHelper(
                     oldPID: currentPID,
                     stagedApp: stagedApp,
@@ -261,6 +261,87 @@ final class AppUpdater {
 
     private static func updateError(_ message: String) -> NSError {
         NSError(domain: "com.kazuph.ikesu.updater", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+    }
+
+    private func promptCompanionUpgradeWhenAppIsLatest(currentVersion: AppSemanticVersion) {
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = "Ikesu.app (v\(currentVersion)) は最新です"
+        alert.informativeText = "ikesu 本体（全マシン）と mac-dialog もあわせて最新に更新しますか？（実行中のセッションは維持されます）"
+        alert.addButton(withTitle: "すべて最新にする")
+        alert.addButton(withTitle: "閉じる")
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+        guard !isInstalling else { return }
+        isInstalling = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let summary = Self.upgradeCLIAndMacDialog()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isInstalling = false
+                self.presentInfoAlert(
+                    title: "コンポーネントの更新結果",
+                    message: summary
+                )
+            }
+        }
+    }
+
+    /// Runs `ikesu upgrade --all-machines` and `ikesu mac-dialog install` so CLI,
+    /// bridges, and mac-dialog stay up to date alongside Ikesu.app.
+    static func upgradeCLIAndMacDialog() -> String {
+        let ikesuBin = IkesuBridge.resolveIkesuBin(explicit: nil)
+        guard FileManager.default.isExecutableFile(atPath: ikesuBin) else {
+            return "ikesu CLI が見つからなかったため、CLI / mac-dialog の更新をスキップしました (\(ikesuBin))。"
+        }
+        var lines: [String] = []
+        let cliResult = runCompanionCommand(ikesuBin, arguments: ["upgrade", "--all-machines"])
+        if cliResult.exitCode == 0 {
+            let tail = cliResult.output.split(separator: "\n").suffix(4).joined(separator: "\n")
+            lines.append("✅ ikesu 本体（全マシン）:\n\(tail.isEmpty ? "最新です" : tail)")
+        } else {
+            lines.append("⚠️ ikesu 本体更新: \(cliResult.output.isEmpty ? "exit \(cliResult.exitCode)" : cliResult.output)")
+        }
+        let dialogResult = runCompanionCommand(ikesuBin, arguments: ["mac-dialog", "install"])
+        if dialogResult.exitCode == 0 {
+            lines.append("✅ mac-dialog: \(dialogResult.output.isEmpty ? "最新をインストールしました" : dialogResult.output)")
+        } else {
+            lines.append("⚠️ mac-dialog 更新: \(dialogResult.output.isEmpty ? "exit \(dialogResult.exitCode)" : dialogResult.output)")
+        }
+        return lines.joined(separator: "\n\n")
+    }
+
+    private static func runCompanionCommand(_ executable: String, arguments: [String]) -> (exitCode: Int32, output: String) {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: executable)
+        proc.arguments = arguments
+        var env = ProcessInfo.processInfo.environment
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let extraPaths = ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+        let currentPath = env["PATH"] ?? ""
+        env["PATH"] = (extraPaths + currentPath.split(separator: ":").map(String.init))
+            .reduce(into: [String]()) { acc, item in
+                if !item.isEmpty && !acc.contains(item) { acc.append(item) }
+            }
+            .joined(separator: ":")
+        proc.environment = env
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = errPipe
+        do {
+            try proc.run()
+        } catch {
+            return (-1, error.localizedDescription)
+        }
+        let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        let outStr = String(data: outData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let errStr = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let combined = [outStr, errStr].filter { !$0.isEmpty }.joined(separator: "\n")
+        return (proc.terminationStatus, combined)
     }
 
     private func presentInfoAlert(title: String, message: String) {
