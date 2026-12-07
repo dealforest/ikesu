@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -35,7 +34,8 @@ type realClock struct{}
 func (realClock) Now() time.Time                             { return time.Now() }
 func (realClock) AfterFunc(d time.Duration, fn func()) Timer { return time.AfterFunc(d, fn) }
 
-// SlackAPI abstracts Slack Web API calls made by Daemon.
+// SlackAPI abstracts the messaging calls made by Daemon. File delivery
+// is intentionally separate and only available through explicit commands.
 type SlackAPI interface {
 	ChannelID() string
 	MentionText() string
@@ -47,8 +47,6 @@ type SlackAPI interface {
 	AddReactions(ctx context.Context, ts string, names []string)
 	Message(ctx context.Context, ts string) (*SlackMessage, error)
 	Replies(ctx context.Context, threadTS string) ([]SlackMessage, error)
-	UploadFileToThread(ctx context.Context, filePath, title, comment, threadTS string) (UploadResult, error)
-	DeleteFile(ctx context.Context, fileID string) error
 }
 
 type clientAPIAdapter struct {
@@ -80,13 +78,6 @@ func (a clientAPIAdapter) Message(ctx context.Context, ts string) (*SlackMessage
 }
 func (a clientAPIAdapter) Replies(ctx context.Context, threadTS string) ([]SlackMessage, error) {
 	return a.c.Replies(ctx, threadTS)
-}
-func (a clientAPIAdapter) UploadFileToThread(ctx context.Context, filePath, title, comment, threadTS string) (UploadResult, error) {
-	return a.c.UploadFileToThread(ctx, filePath, title, comment, threadTS)
-}
-func (a clientAPIAdapter) DeleteFile(ctx context.Context, fileID string) error {
-	_, err := a.c.API(ctx, "files.delete", map[string]any{"file": fileID}, true)
-	return err
 }
 
 // ClientViewSource checks whether a focused ikesu client already displays the decision's space.
@@ -231,7 +222,6 @@ type slackEntry struct {
 	PreviousGuardKey    string
 	LastApprovalURL     string
 	AnswerRetries       int
-	PagesAttached       bool
 
 	PostTimer        Timer
 	RouteTimer       Timer
@@ -1204,38 +1194,6 @@ func (d *Daemon) postUnseenDecision(e *slackEntry) {
 		d.slack.AddReactions(d.ctxOrBg(), ts, NumberEmojis[:limit])
 	}
 	d.log(fmt.Sprintf("Slack へ投稿: %s (%s)", dec.DecisionID, ts))
-	go d.attachPages(e)
-}
-
-// attachPages attaches local HTML pages and videos named in the decision body
-// to the decision's Slack thread, once.
-func (d *Daemon) attachPages(e *slackEntry) {
-	d.mu.Lock()
-	if e.PagesAttached || e.MachineID != "local" || e.Post == nil {
-		d.mu.Unlock()
-		return
-	}
-	e.PagesAttached = true
-	post := e.Post
-	body := ""
-	if e.Decision.Body != nil {
-		body = *e.Decision.Body
-	}
-	d.mu.Unlock()
-
-	for _, file := range AttachableMedia(body) {
-		d.mu.Lock()
-		stop := e.Resolved || d.stopped || e.Post != post
-		d.mu.Unlock()
-		if stop {
-			return
-		}
-		if _, err := d.slack.UploadFileToThread(d.ctxOrBg(), file, "", "", post.TS); err != nil {
-			d.log(fmt.Sprintf("ファイルの添付に失敗 (%s): %v", filepath.Base(file), err))
-		} else {
-			d.log(fmt.Sprintf("Slack のスレッドにファイルを添付: %s (%s)", filepath.Base(file), post.TS))
-		}
-	}
 }
 
 func (d *Daemon) establishAnswerBaseline(e *slackEntry) bool {
@@ -1730,14 +1688,6 @@ func (d *Daemon) deletePostByTS(post postRef, stillOwned func() bool, onDeleteSt
 			}
 			if rep.BotID == "" && rep.User != d.botUserID {
 				continue
-			}
-			for _, f := range rep.Files {
-				if f.ID == "" {
-					continue
-				}
-				if err := d.slack.DeleteFile(d.ctxOrBg(), f.ID); err != nil {
-					d.log(fmt.Sprintf("添付ファイルの削除に失敗 (%s): %v", f.ID, err))
-				}
 			}
 			_ = d.retryPostMutation(func() error {
 				return d.slack.DeleteMessage(d.ctxOrBg(), rep.TS)
