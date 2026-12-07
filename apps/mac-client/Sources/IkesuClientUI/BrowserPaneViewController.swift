@@ -917,9 +917,17 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
         hideSelectionButton()
         if url.isFileURL {
-            tab.webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+            loadFileInWebView(url, in: tab)
         } else {
             tab.webView.load(URLRequest(url: url))
+        }
+    }
+
+    private func loadFileInWebView(_ url: URL, in tab: BrowserPageTab) {
+        if let html = LocalDocumentRenderer.renderFile(at: url) {
+            tab.webView.loadHTMLString(html, baseURL: url)
+        } else {
+            tab.webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         }
     }
 
@@ -930,6 +938,12 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
 
     @objc func reloadPage() {
         hideSelectionButton()
+        if let tab = activeTab(),
+           let url = URL(string: tab.urlString),
+           LocalDocumentRenderer.shouldRender(url) {
+            loadFileInWebView(url, in: tab)
+            return
+        }
         webView.reload()
     }
 
@@ -1438,6 +1452,13 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     ) {
         if navigationAction.shouldPerformDownload {
             decisionHandler(.download)
+            return
+        }
+        if navigationAction.navigationType == .linkActivated,
+           let url = navigationAction.request.url,
+           url.isFileURL {
+            decisionHandler(.cancel)
+            loadURLString(url.absoluteString)
             return
         }
         decisionHandler(.allow)
