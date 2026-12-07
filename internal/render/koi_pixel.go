@@ -115,15 +115,37 @@ func KoiSprite(variety, direction, wag, w, h int) *image.RGBA {
 
 // Pond frames rotate nearest-neighbor samples of the unchanged 40x16 artwork
 // into a square source; each direction retains the original fixed palette.
+// koiHeadingCosTable is cos(k*pi/8) for k = 0..4, written out so every
+// architecture rotates sprites with the same values.
+var koiHeadingCosTable = [5]float64{1, 0.9238795325112867, 0.7071067811865476, 0.3826834323650898, 0}
+
+// koiHeadingCos returns cos(direction*2*pi/16) for the 16 pond headings.
+func koiHeadingCos(direction int) float64 {
+	k := ((direction % 16) + 16) % 16
+	switch {
+	case k <= 4:
+		return koiHeadingCosTable[k]
+	case k <= 8:
+		return -koiHeadingCosTable[8-k]
+	case k <= 12:
+		return -koiHeadingCosTable[k-8]
+	default:
+		return koiHeadingCosTable[16-k]
+	}
+}
+
 func koiPondSprite(variety, direction, wag, w, h int) *image.RGBA {
 	source := KoiPixelSprite(variety, 0, wag, 40, 16)
 	square := image.NewRGBA(image.Rect(0, 0, 40, 40))
-	angle := float64(direction) * 2 * math.Pi / 16
-	c, s := math.Cos(angle), math.Sin(angle)
+	c, s := koiHeadingCos(direction), koiHeadingCos(direction-4)
 	for y := 0; y < 40; y++ {
 		for x := 0; x < 40; x++ {
 			dx, dy := float64(x)-19.5, float64(y)-19.5
-			sx, sy := int(math.Round(c*dx+s*dy+19.5)), int(math.Round(-s*dx+c*dy+7.5))
+			// Round each product before adding. Diagonal headings land on
+			// exact .5 ties, and a fused multiply-add (arm64 always may fuse,
+			// amd64 does not) would break them the other way.
+			sx := int(math.Round(float64(c*dx) + float64(s*dy) + 19.5))
+			sy := int(math.Round(float64(-s*dx) + float64(c*dy) + 7.5))
 			if sx >= 0 && sy >= 0 && sx < 40 && sy < 16 {
 				square.SetRGBA(x, y, source.RGBAAt(sx, sy))
 			}

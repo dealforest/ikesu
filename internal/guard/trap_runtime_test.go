@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -43,6 +44,22 @@ func eachBash(t *testing.T, run func(t *testing.T, shell string)) {
 			run(t, shell)
 		})
 	}
+}
+
+// bashBefore4 reports whether shell is Bash 3.x, as macOS ships at /bin/bash.
+// The guard reads stdin scripts differently there, so tests ask the version
+// instead of assuming one from the path.
+func bashBefore4(t *testing.T, shell string) bool {
+	t.Helper()
+	out, err := exec.Command(shell, "-c", `printf %s "${BASH_VERSINFO[0]}"`).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	major, err := strconv.Atoi(string(out))
+	if err != nil {
+		t.Fatalf("%s version %q: %v", shell, out, err)
+	}
+	return major < 4
 }
 
 // runGuardEntry runs script as a file, as a -c string, or from standard input.
@@ -197,7 +214,7 @@ printf 'safe ran\n' > "$IKESU_RUNTIME_ROOT/result"
 				root := t.TempDir()
 				env := prepareGuardOptionsFixture(t, root, binary, shell, "BASH_ENV="+writeOriginal(t, root, orig))
 				err, output := runGuardEntry(t, root, shell, env, nil, mode, safe)
-				if shell == "/bin/bash" && mode == "stdin" {
+				if bashBefore4(t, shell) && mode == "stdin" {
 					if err == nil || !strings.Contains(output, "申請文") {
 						t.Fatalf("bash 3.2 stdin: expected the user file to be judged: %v\n%s", err, output)
 					}
@@ -678,7 +695,7 @@ func TestBashRuntimeReturnTrapSkipsGuardFunctions(t *testing.T) {
 			}
 		})
 		for _, mode := range []string{"file", "c", "stdin"} {
-			if shell == "/bin/bash" && mode == "stdin" {
+			if bashBefore4(t, shell) && mode == "stdin" {
 				continue // the user's file is judged line by line there
 			}
 			t.Run("cut/"+mode, func(t *testing.T) {

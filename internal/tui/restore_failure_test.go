@@ -125,7 +125,15 @@ func TestRestoreFailuresStayInTheirPanesWithExistingWarnings(t *testing.T) {
 			if pr.ID == 2 {
 				want, other = other, want
 			}
-			if !strings.Contains(content.String(), want) || strings.Contains(content.String(), other) {
+			// Rows are read back with their trailing blanks trimmed, which also
+			// drops a space the wrap left at a row's end. Trim the expected rows
+			// the same way, so the result does not depend on where the random
+			// temporary path makes the wrap fall.
+			var wrapped strings.Builder
+			for _, line := range render.RestoreFailureLines(want, rect.W) {
+				wrapped.WriteString(strings.TrimRight(line, " "))
+			}
+			if !strings.Contains(content.String(), wrapped.String()) || strings.Contains(content.String(), other) {
 				t.Errorf("pane %d failure missing or wrong: %q, want %q", pr.ID, content.String(), want)
 			}
 		}

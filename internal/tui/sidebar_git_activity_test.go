@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"bytes"
 	"github.com/kazuph/ikesu/internal/model"
 	"github.com/kazuph/ikesu/internal/teststate"
 	"io"
@@ -94,9 +95,27 @@ func TestWorkspaceGitSlowRepositoryDoesNotBlockOtherUpdates(t *testing.T) {
 			t.Fatal("closing the workspace did not cancel its Git process")
 		}
 	}
-	if err := syscall.Kill(pid, 0); err == nil {
+	if gitHelperAlive(pid) {
 		t.Fatal("cancelled Git helper is still running")
 	}
+}
+
+// gitHelperAlive reports whether pid is a live process. A killed helper whose
+// parent died with it is re-parented to PID 1; a container's init may never
+// reap it, so on Linux a zombie counts as gone.
+func gitHelperAlive(pid int) bool {
+	if syscall.Kill(pid, 0) != nil {
+		return false
+	}
+	stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return true
+	}
+	// The state follows the parenthesised command name, which may hold spaces.
+	if i := bytes.LastIndexByte(stat, ')'); i >= 0 && i+2 < len(stat) {
+		return stat[i+2] != 'Z'
+	}
+	return true
 }
 
 func trackGitCalls(t *testing.T) string {

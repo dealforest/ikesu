@@ -100,7 +100,10 @@ func TestDecisionWatchUpgradeWithPendingDelivery(t *testing.T) {
 				origin = profile.ID
 				// Only the hop is replaced. The peer is the real watch command
 				// connected to its own Unix API socket and decision store.
-				ssh := "#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done\nshift 2\nexec /bin/sh -c \"$*\"\n"
+				// exec keeps the peer the process that a cancel kills, as a
+				// closed SSH connection would; dash does not exec a lone
+				// command by itself, so its child would hold the pipe open.
+				ssh := "#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done\nshift 2\nexec /bin/sh -c \"exec $*\"\n"
 				if err := os.WriteFile(filepath.Join(home, "ssh"), []byte(ssh), 0700); err != nil {
 					t.Fatal(err)
 				}

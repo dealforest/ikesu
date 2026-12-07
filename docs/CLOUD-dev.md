@@ -41,15 +41,20 @@ KEEP=1 ./scripts/relay-e2e.sh                 # 試験の後も中継を残す
 一部のテスト（internal/session の TestClaudeQuestionCacheSkipsProjectWalkBetweenFullReads など）は root だと落ち、一般ユーザーでは通る。
 反対に internal/guard は「guard のフォルダが自分のものでない」で落ちるので、一般ユーザーで流すときはリポジトリ・Go・モジュールキャッシュをそのユーザーの持ち物として複製する。
 
-## 5. この環境で落ちるテスト（2026-12-04 時点、原因は未確認のものを含む）
+## 5. この環境で落ちていたテストと原因（2026-12-07 に調べ直した）
 
-| パッケージ | テスト | 見えたこと |
+12/4 に原因不明だった6パッケージは、次のとおり。runtime・render・guard・tui・server は直して、通常と race の両方で通る。
+
+| パッケージ | テスト | 原因と扱い |
 |---|---|---|
-| internal/runtime | TestPasteIsAcceptedOrRefusedWhole | 空きより大きい貼り付けが一部だけ受け付けられた（8376824 → 8380932） |
-| internal/render | TestKoiBrandGIFMatchesCheckedIn | 作り直した koi.gif が docs/brand/koi.gif と 38 バイト違う |
-| internal/guard | TestBashRuntimeOrdinaryBashEnv ほか | Homebrew の bash が無い、root でないとフォルダの持ち主の確認で落ちる |
-| internal/tui | TestGitActivityOneContentChangeAvoidsFullSnapshot ほか2件 | 1件の変更で 113 件全部を読み直した、最初の状態が静かにならない |
-| internal/server | TestDecisionWatchUpgradeWithPendingDelivery、Claude の PTY 試験 | PTY の条件に届かない |
-| tests/e2e | TestGuardMatchingPaneAllEntryPoints ほか2件 | 印が無いペインを guard が「一致」と判定した、ジョブの監視が消えた |
+| internal/runtime | TestPasteIsAcceptedOrRefusedWhole、TestPaintLinkScanStaysNearTheViewportOnAHugeLogicalLine | 今の main では通常・race とも通る。落ちたのは6パッケージを同時に流した重さで時間の上限を超えたとき |
+| internal/render | TestKoiBrandGIFMatchesCheckedIn | 斜めを向いた鯉の回転で 0.5 ちょうどの丸めが、掛け算と足し算をまとめて計算する CPU（arm64）とそうでない CPU（amd64）で逆に転んでいた。向きの値を表にし、掛け算ごとに丸めて、どちらでも同じ絵になるようにした（docs/brand/koi.gif を作り直した） |
+| internal/guard | TestBashRuntimeErrTrapListing | guard が `trap -P` を Bash 5.1 からあるものとして扱っていたが、実際は 5.3 から。5.1・5.2 では「その引数は無い」という Bash 本来の答えを返すように直した（本物の不具合） |
+| internal/guard | TestBashRuntimeOrdinaryBashEnv | 試験が「/bin/bash は 3.2」と決めつけていた。Bash の版を尋ねて決めるようにした |
+| internal/tui | TestGitActivityOneContentChangeAvoidsFullSnapshot ほか1件 | Linux ではファイルの状態を stat 全体で比べていたため、Git がファイルを読むだけで変わる最終アクセス時刻を「変更」と見て、全部を読み直していた。macOS と同じく ctime・大きさ・更新時刻で比べるようにした（本物の不具合） |
+| internal/tui | TestRestoreFailuresStayInTheirPanesWithExistingWarnings | 一時フォルダの名前の長さ次第で折り返しが空白の位置に来ると、試験が行末の空白を消して読み、文字が詰まって見えていた。期待する文も同じ折り返しで読むようにした（まれな揺れ） |
+| internal/tui | TestWorkspaceGitSlowRepositoryDoesNotBlockOtherUpdates | 止めた Git の子は消えていたが、このコンテナの PID 1 が回収しないためゾンビとして残っていた。試験でゾンビを「止まった」と数えるようにした |
+| internal/server | TestDecisionWatchUpgradeWithPendingDelivery | 試験の偽の ssh が dash で動き、dash は最後のコマンドを exec しないため、止めても孫が出力を握り続けていた。偽の ssh で exec するようにした |
+| tests/e2e | TestGuardMatchingPaneAllEntryPoints、TestGuardMatchingPaneCorruptMarkerFailsClosed、TestGuardMatchingPanePolicyMismatchFailsClosed、TestLostJobRecoveryAcrossHandoffAndDiagnosticFailures/unwritable-diagnostic | フォルダを書き込み禁止にして試すが、root は禁止を無視する。一般ユーザーで流すと通る（直していない） |
 
 Android アプリ（SDK が無い）と mac-client（Swift）はこの環境ではビルドできない。

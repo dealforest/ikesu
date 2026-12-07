@@ -241,7 +241,7 @@ const bashTrapWrapper = `trap() {
   builtin printf '%s' "$_ikesu_guard_trap_out"
   return "$_ikesu_guard_trap_rc"
  fi
- if [[ $1 == -P ]] && (( BASH_VERSINFO[0] > 5 || BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 1 )); then
+ if [[ $1 == -P ]] && (( BASH_VERSINFO[0] > 5 || BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 3 )); then
   builtin shift
   (( $# )) || { builtin trap -P; return $?; }
   for _ikesu_guard_trap_sig in "$@"; do
@@ -260,7 +260,7 @@ const bashTrapWrapper = `trap() {
   done
   return "$_ikesu_guard_trap_rc"
  fi
- # Any other option, such as -P before Bash 5.1, is the builtin's to answer.
+ # Any other option, such as -P before Bash 5.3, is the builtin's to answer.
  case $1 in -[!-]*) builtin trap "$@"; return $?;; esac
  [[ $1 != -- ]] || builtin shift
  # One operand, "-", "", or a leading unsigned number resets or ignores.
