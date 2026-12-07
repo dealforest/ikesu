@@ -85,16 +85,29 @@ func TestPathWatchReattachesReplacementAndDiscoversMissingFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte("replaced"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if !w.Update([]string{path}) {
-		t.Fatal("replacement file watch unavailable")
+	// Linux can give the replacement the removed file's inode number. Then
+	// Update cannot tell them apart until the removed inode's IN_IGNORED is
+	// read; that event wakes the watcher, whose next Update reattaches. So
+	// wait for the reattachment instead of checking right after one Update.
+	attached := func() bool {
+		changes.mu.Lock()
+		defer changes.mu.Unlock()
+		file := changes.paths[path]
+		info, err := os.Stat(path)
+		return file != nil && file.fd >= 0 && err == nil && os.SameFile(file.info, info)
 	}
-	changes.mu.Lock()
-	file := changes.paths[path]
-	info, err := os.Stat(path)
-	attached := file != nil && file.fd >= 0 && err == nil && os.SameFile(file.info, info)
-	changes.mu.Unlock()
-	if !attached {
-		t.Fatal("watch still refers to the removed inode")
+	until := time.Now().Add(5 * time.Second)
+	for {
+		if !w.Update([]string{path}) {
+			t.Fatal("replacement file watch unavailable")
+		}
+		if attached() {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal("watch still refers to the removed inode")
+		}
+		time.Sleep(time.Millisecond)
 	}
 	changed := make(chan struct{}, 1)
 	b := New(func() {

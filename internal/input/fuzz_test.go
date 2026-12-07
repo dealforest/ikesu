@@ -25,6 +25,18 @@ func FuzzFramerSplitInvariance(f *testing.F) {
 	} {
 		f.Add([]byte(seed), uint8(1), uint8(3))
 	}
+	// The ESC before "[<" closes an 8-bit DCS or PM string or ends an
+	// Alt+ESC, so "[<" is an orphan tail. Found by CI on 2026-12-05 and 06.
+	for _, seed := range []struct {
+		data       string
+		cut1, cut2 uint8
+	}{
+		{"0000000\x9e\x1b[<", 10, 22},
+		{"\x90A00000000\x1b[<0", 12, 3},
+		{"000\x9e0\x1b[<", 7, 191},
+	} {
+		f.Add([]byte(seed.data), seed.cut1, seed.cut2)
+	}
 	f.Fuzz(func(t *testing.T, data []byte, cut1, cut2 uint8) {
 		if len(data) > 256 {
 			data = data[:256]
@@ -45,13 +57,30 @@ func FuzzFramerSplitInvariance(f *testing.F) {
 	})
 }
 
+// orphanMouseTail reports whether some "[<" in data does not start an
+// ESC-introduced sequence: either no ESC precedes it, or the ESC before it
+// was taken by the event before (an 8-bit DCS or PM string, or Alt+ESC).
 func orphanMouseTail(data []byte) bool {
 	for i := 0; i+1 < len(data); i++ {
-		if data[i] == '[' && data[i+1] == '<' && (i == 0 || data[i-1] != 0x1b) {
+		if data[i] != '[' || data[i+1] != '<' {
+			continue
+		}
+		if i == 0 || data[i-1] != 0x1b || !escStartsEvent(data[:i]) {
 			return true
 		}
 	}
 	return false
+}
+
+// escStartsEvent reports whether the ESC that ends prefix is framed as an
+// event of its own rather than as the tail of the event before it.
+func escStartsEvent(prefix []byte) bool {
+	var f Framer
+	events := f.Push(prefix)
+	for i := 0; i < 4 && f.Pending(); i++ {
+		events = append(events, f.FlushTimeout()...)
+	}
+	return len(events) > 0 && string(events[len(events)-1].Raw) == "\x1b"
 }
 
 // frameAll pushes data in chunks cut at the given offsets, then flushes as
