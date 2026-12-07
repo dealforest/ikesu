@@ -17,6 +17,11 @@ var NumberEmojis = []string{
 	"one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
 }
 
+// AttachLocalMediaEmoji is the Slack reaction added when local HTML/video files
+// are referenced in a decision body and auto-upload is disabled. Reacting with
+// this emoji uploads those files to the decision thread on demand.
+const AttachLocalMediaEmoji = "outbox_tray"
+
 const (
 	SlackSectionTextLimit  = 2800
 	SlackMessageBlockLimit = 50

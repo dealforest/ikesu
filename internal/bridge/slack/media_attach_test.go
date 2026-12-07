@@ -243,3 +243,101 @@ func TestDaemonAttachLocalMediaOptInAndDefaultOff(t *testing.T) {
 	}
 	msOn.mu.Unlock()
 }
+
+func TestOutboxTrayReactionUploadsOnDemandAndCleansUp(t *testing.T) {
+	dir := t.TempDir()
+	page := filepath.Join(dir, "report.html")
+	if err := os.WriteFile(page, []byte("<!doctype html><p>report</p>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	body := "確認\nHTML: " + page
+
+	ms := newMockSlack("C1")
+	d := NewDaemon(DaemonOptions{
+		Config:    Config{StateDir: filepath.Join(dir, "state"), Enabled: true, AttachLocalMedia: false},
+		Slack:     ms,
+		BotUserID: "U_BOT",
+	})
+	e := &slackEntry{
+		Key:           "local d-outbox",
+		MachineID:     "local",
+		Machine:       core.Machine{ID: "local"},
+		Decision:      api.Decision{DecisionID: "d-outbox", Title: "確認", Body: &body, Status: "pending", Options: []api.DecisionOption{{ID: "1", Label: "OK"}}},
+		SeenReactions: map[string]bool{},
+		SeenEvents:    map[string]bool{},
+		AnswerReady:   true,
+	}
+	d.entries[e.Key] = e
+	d.postUnseenDecision(e)
+
+	// Initial post should carry :one: and :outbox_tray:, with zero uploads yet.
+	ms.mu.Lock()
+	if len(ms.order) != 1 {
+		ms.mu.Unlock()
+		t.Fatalf("expected 1 post, got %d", len(ms.order))
+	}
+	postTS := ms.order[0]
+	post := ms.posts[postTS]
+	hasOutbox := false
+	for _, r := range post.Reactions {
+		if r.Name == AttachLocalMediaEmoji {
+			hasOutbox = true
+		}
+	}
+	if !hasOutbox {
+		ms.mu.Unlock()
+		t.Fatalf("expected %s reaction on initial post, got %+v", AttachLocalMediaEmoji, post.Reactions)
+	}
+	if len(ms.uploads) != 0 {
+		ms.mu.Unlock()
+		t.Fatalf("expected 0 automatic uploads, got %+v", ms.uploads)
+	}
+	// Simulate human clicking :outbox_tray: discovered via polling.
+	for i := range post.Reactions {
+		if post.Reactions[i].Name == AttachLocalMediaEmoji {
+			post.Reactions[i].Users = append(post.Reactions[i].Users, "U_HUMAN")
+		}
+	}
+	ms.mu.Unlock()
+
+	d.pollEntryReactions(e, nil)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		ms.mu.Lock()
+		n := len(ms.uploads)
+		ms.mu.Unlock()
+		if n > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Second reaction via direct handleReaction must not duplicate the upload.
+	d.handleReaction(e, AttachLocalMediaEmoji, "U_HUMAN", 0)
+	time.Sleep(30 * time.Millisecond)
+
+	ms.mu.Lock()
+	if len(ms.uploads) != 1 || ms.uploads[0].FilePath != page || ms.uploads[0].ThreadTS != postTS {
+		ms.mu.Unlock()
+		t.Fatalf("expected exactly 1 on-demand upload, got %+v", ms.uploads)
+	}
+	ms.mu.Unlock()
+
+	// Must not have staged an answer.
+	d.mu.Lock()
+	if e.AnswerPending || e.ReactionDraft != nil {
+		d.mu.Unlock()
+		t.Fatalf("outbox reaction must not trigger an answer")
+	}
+	d.mu.Unlock()
+
+	// Deleting the post must delete the on-demand uploaded file too.
+	d.deletePostByTS(postRef{Channel: "C1", TS: postTS}, func() bool { return true }, nil)
+	ms.mu.Lock()
+	if len(ms.deletedFiles) != 1 || ms.deletedFiles[0] != "F001" {
+		ms.mu.Unlock()
+		t.Fatalf("expected F001 deleted on cleanup, got %v", ms.deletedFiles)
+	}
+	ms.mu.Unlock()
+}
