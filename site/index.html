@@ -132,7 +132,7 @@ function paint(){
  if(!atlas.complete||!atlas.naturalWidth)return;
  if(gl){
   gl.uniform2f(locations.resolution,canvas.width,canvas.height);gl.uniform2f(locations.spriteSize,40*koiDot(),16*koiDot());gl.uniform1f(locations.time,clock);gl.uniform1i(locations.koi,0);
-  const states=[];fish.forEach((f,i)=>states.push(Math.round(f.x/koiDot())*koiDot(),Math.round(f.y/koiDot())*koiDot(),Math.round(f.angle/(Math.PI/4))*(Math.PI/4),.45+i*.04));gl.uniform4fv(locations['swimmers[0]'],states);
+  const states=[];fish.forEach((f,i)=>states.push(Math.round(f.x/koiDot())*koiDot(),Math.round(f.y/koiDot())*koiDot(),f.angle,.45+i*.04));gl.uniform4fv(locations['swimmers[0]'],states);
   const rings=[];for(let i=0;i<8;i++){const r=ripples[ripples.length-1-i];rings.push(r?r.x:0,r?r.y:0,r?r.start:-100)}gl.uniform3fv(locations['rings[0]'],rings);gl.drawArrays(gl.TRIANGLES,0,3);
  }else{
   ctx.fillStyle='#173f37';ctx.fillRect(0,0,width,height);ctx.imageSmoothingEnabled=false;
@@ -140,9 +140,61 @@ function paint(){
   for(const r of ripples){const age=clock-r.start;ctx.strokeStyle='#89b8a2';ctx.beginPath();ctx.ellipse((r.x/10+.5)*width,(r.y/8+.5)*height,12+age/rippleLifetime*3*65,6+age/rippleLifetime*3*36,0,0,Math.PI*2);ctx.stroke();}
  }
 }
+function wrapAngle(a){return Math.atan2(Math.sin(a),Math.cos(a));}
+function canPlace(f,index,x,y){const probe={...f,x,y};return insidePond(probe)&&separated(probe,index)&&avoidsText(probe,index);}
 function frame(stamp){raf=0;if(document.hidden||motion.matches)return;const dt=last?Math.min((stamp-last)/1000,.1):0;last=stamp;clock+=dt;
  // The collision radius encloses the complete 1.6 × .64 sprite at every angle.
- for(const [index,f] of fish.entries()){let tx,ty;if(target){tx=target.x+Math.cos(f.phase)*.6;ty=target.y+Math.sin(f.phase)*.6}else{tx=4*Math.sin(clock*.12+f.phase);ty=3.5*Math.sin(clock*.09+f.phase*2)}const dx=tx-f.x,dy=ty-f.y;const desired=Math.atan2(dy,dx);const turn=Math.atan2(Math.sin(desired-f.angle),Math.cos(desired-f.angle));f.angle=target?desired:f.angle+turn*Math.min(1,dt*1.5);const distance=Math.hypot(dx,dy),factor=1-f.variety/(fish.length*2),normal=.6*factor,acceleration=normal*gatherSpeedLimit/gatherDuration;let desiredSpeed=Math.min(normal,distance*.35*factor);if(target){const remaining=Math.max(dt,gatherDuration-(clock-target.start));desiredSpeed=Math.min(normal*gatherSpeedLimit,distance/remaining,Math.sqrt(2*acceleration*distance))}if(f.speed===undefined)f.speed=normal;f.speed=Math.max(f.speed-acceleration*dt,Math.min(desiredSpeed,f.speed+acceleration*dt));const speed=Math.min(f.speed,dt?distance/dt:0);for(const offset of [0,Math.PI/2,-Math.PI/2,Math.PI]){const angle=f.angle+offset,x=f.x+Math.cos(angle)*speed*dt,y=f.y+Math.sin(angle)*speed*dt;if(insidePond({...f,x,y})&&separated({...f,x,y},index)&&avoidsText({...f,x,y},index)){f.x=x;f.y=y;f.angle=angle;break;}}}
+ for(const [index,f] of fish.entries()){
+  let tx,ty;
+  if(target){tx=target.x+Math.cos(f.phase)*.6;ty=target.y+Math.sin(f.phase)*.6}
+  else{tx=4*Math.sin(clock*.12+f.phase);ty=3.5*Math.sin(clock*.09+f.phase*2)}
+  const dx=tx-f.x,dy=ty-f.y,distance=Math.hypot(dx,dy);
+  const factor=1-f.variety/(fish.length*2),normal=.6*factor,acceleration=normal*gatherSpeedLimit/gatherDuration;
+  let desiredSpeed=Math.min(normal,Math.max(normal*.25,distance*.35*factor));
+  if(target){const remaining=Math.max(dt,gatherDuration-(clock-target.start));desiredSpeed=Math.min(normal*gatherSpeedLimit,distance/remaining,Math.sqrt(2*acceleration*distance))}
+  if(f.speed===undefined)f.speed=normal;
+  f.speed=Math.max(f.speed-acceleration*dt,Math.min(desiredSpeed,f.speed+acceleration*dt));
+  const speed=Math.min(f.speed,dt?Math.max(distance/dt,normal*.2):0);
+  const step=speed*dt;
+  const maxTurn=(target?2.4:1.35)*dt;
+  // Smoothly steer toward the goal unless almost on top of it (prevents spinning in place).
+  const goalAngle=distance>.15?Math.atan2(dy,dx):f.angle;
+  const goalDiff=wrapAngle(goalAngle-f.angle);
+  const steeredAngle=wrapAngle(f.angle+Math.max(-maxTurn,Math.min(maxTurn,goalDiff)));
+  const lookAhead=Math.max(step,koiDot()*2.5);
+  if(canPlace(f,index,f.x+Math.cos(steeredAngle)*lookAhead,f.y+Math.sin(steeredAngle)*lookAhead)&&canPlace(f,index,f.x+Math.cos(steeredAngle)*step,f.y+Math.sin(steeredAngle)*step)){
+   f.angle=steeredAngle;
+   f.x+=Math.cos(f.angle)*step;
+   f.y+=Math.sin(f.angle)*step;
+   f.turnPref=0;
+  }else{
+   // Obstacle ahead (text, pond edge, or another koi): commit to one turn direction and curve smoothly without snapping 90°/180°.
+   const pref=f.turnPref||(goalDiff<0?-1:1);
+   const offsets=[0,.25,.5,.85,1.25,1.7,2.2,Math.PI];
+   let bestAngle=null;
+   for(const mag of offsets){
+    const signs=mag===0||mag===Math.PI?[1]:[pref,-pref];
+    for(const s of signs){
+     const cand=wrapAngle(f.angle+s*mag);
+     if(canPlace(f,index,f.x+Math.cos(cand)*lookAhead,f.y+Math.sin(cand)*lookAhead)){bestAngle=cand;break;}
+    }
+    if(bestAngle!==null)break;
+   }
+   if(bestAngle!==null){
+    const diff=wrapAngle(bestAngle-f.angle);
+    if(Math.abs(diff)>.05)f.turnPref=diff>0?1:-1;
+    const turnRate=(target?2.8:1.8)*dt;
+    f.angle=wrapAngle(f.angle+Math.max(-turnRate,Math.min(turnRate,diff)));
+    // Move forward only along our smooth current heading if clear; never teleport 90°/180° in one frame.
+    const nx=f.x+Math.cos(f.angle)*step,ny=f.y+Math.sin(f.angle)*step;
+    if(canPlace(f,index,nx,ny)){f.x=nx;f.y=ny;}
+    else{
+     const slowX=f.x+Math.cos(bestAngle)*step*.35,slowY=f.y+Math.sin(bestAngle)*step*.35;
+     if(canPlace(f,index,slowX,slowY)){f.x=slowX;f.y=slowY;}
+    }
+   }
+  }
+ }
 
  while(ripples.length&&clock-ripples[0].start>rippleLifetime)ripples.shift();paint();raf=requestAnimationFrame(frame);}
 function syncMotion(){cancelAnimationFrame(raf);raf=0;last=0;paint();if(!document.hidden&&!motion.matches)raf=requestAnimationFrame(frame);}
