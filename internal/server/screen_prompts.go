@@ -159,7 +159,7 @@ func (h *screenPromptHub) scan(s *Server) {
 		if w != nil && w.editingText && w.prompt != nil && (w.prompt.AgyQuestion || w.prompt.Params.Origin != nil && w.prompt.Params.Origin.Tool != "") {
 			continue
 		}
-		if w == nil && s.app.PaneStatusKey(pid) != "blocked" {
+		if w == nil && s.app.PaneAgentStatusKey(pid) != "blocked" {
 			continue
 		}
 		p := s.readScreenPrompt(pid)
@@ -342,7 +342,7 @@ func (h *screenPromptHub) scan(s *Server) {
 				continue
 			}
 		}
-		if w == nil && p != nil && s.app.PaneStatusKey(pid) == "blocked" {
+		if w == nil && p != nil && s.app.PaneAgentStatusKey(pid) == "blocked" {
 			w = &screenPromptWatch{signature: p.Signature(), prompt: p, lastMatched: true}
 			if p.Params.Origin != nil && p.Params.Origin.Tool != "" && p.Params.TimeoutMS != nil {
 				w.permissionDeadline = time.Now().Add(time.Duration(*p.Params.TimeoutMS) * time.Millisecond)
