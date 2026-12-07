@@ -68,4 +68,15 @@ final class LocalDocumentRendererTests: XCTestCase {
         let bom = Data([0xEF, 0xBB, 0xBF]) + Data("日本語テスト".utf8)
         XCTAssertEqual(LocalDocumentRenderer.decodeText(bom), "日本語テスト")
     }
+
+    func testVideoViewerHTMLIncludesVideoPlayerSpinnerAndTimelineHook() {
+        let url = URL(fileURLWithPath: "/tmp/demo.mp4")
+        XCTAssertTrue(LocalDocumentRenderer.isVideoFile(url))
+        let html = LocalDocumentRenderer.renderVideoViewerHTML(videoURL: url, title: "demo.mp4")
+        XCTAssertTrue(html.contains("<meta charset=\"utf-8\">"))
+        XCTAssertTrue(html.contains("<video id=\"ikesu-video\""))
+        XCTAssertTrue(html.contains("file:///tmp/demo.mp4"))
+        XCTAssertTrue(html.contains("__ikesuSetVideoScenes"))
+        XCTAssertTrue(html.contains("シーン変化を抽出中"))
+    }
 }

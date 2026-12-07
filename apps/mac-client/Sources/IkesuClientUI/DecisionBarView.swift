@@ -1,7 +1,7 @@
 import AppKit
 import IkesuClientCore
 
-final class DecisionBarView: NSView {
+final class DecisionBarView: NSView, NSTextFieldDelegate {
     var onSubmitAnswer: ((_ decisionID: String, _ optionIDs: [String], _ text: String?) -> Void)?
     var onOpenURL: ((String) -> Void)?
 
@@ -134,6 +134,7 @@ final class DecisionBarView: NSView {
         textInput.textColor = theme.text.nsColor
         textInput.cell?.usesSingleLineMode = true
         textInput.cell?.isScrollable = true
+        textInput.delegate = self
         textInput.setContentHuggingPriority(.init(1), for: .horizontal)
         textInput.setContentCompressionResistancePriority(.init(1), for: .horizontal)
 
@@ -355,6 +356,12 @@ final class DecisionBarView: NSView {
     @objc private func openReferencedURL() {
         guard let url = currentDecision()?.firstReferencedURL else { return }
         onOpenURL?(url)
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        if let d = currentDecision() {
+            updateSubmitState(for: d)
+        }
     }
 
     @objc private func submitTapped() {

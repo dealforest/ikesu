@@ -162,6 +162,8 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     private var currentSelection: BrowserSelectionContext?
     private var currentSelectionViewportRect: CGRect?
     private var commentPopover: NSPopover?
+    private var videoViewerOriginalURLByWebView: [ObjectIdentifier: URL] = [:]
+    private var videoViewerTempFiles: [ObjectIdentifier: URL] = [:]
     private weak var activePopoverVC: BrowserCommentPopoverViewController?
 
     var isCommentPopoverOpen: Bool {
@@ -924,6 +926,25 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     private func loadFileInWebView(_ url: URL, in tab: BrowserPageTab) {
+        let wvID = ObjectIdentifier(tab.webView)
+        if LocalDocumentRenderer.isVideoFile(url) {
+            let html = LocalDocumentRenderer.renderVideoViewerHTML(videoURL: url, title: url.lastPathComponent)
+            let tmpURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ikesu-video-viewer-\(tab.id.uuidString).html")
+            do {
+                try html.write(to: tmpURL, atomically: true, encoding: .utf8)
+                videoViewerOriginalURLByWebView[wvID] = url
+                videoViewerTempFiles[wvID] = tmpURL
+                tab.webView.loadFileURL(tmpURL, allowingReadAccessTo: URL(fileURLWithPath: "/"))
+                return
+            } catch {
+                // Fall back to direct file load if temp viewer cannot be written.
+            }
+        }
+        videoViewerOriginalURLByWebView.removeValue(forKey: wvID)
+        if let oldTmp = videoViewerTempFiles.removeValue(forKey: wvID) {
+            try? FileManager.default.removeItem(at: oldTmp)
+        }
         if let html = LocalDocumentRenderer.renderFile(at: url) {
             tab.webView.loadHTMLString(html, baseURL: url)
         } else {
@@ -940,7 +961,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         hideSelectionButton()
         if let tab = activeTab(),
            let url = URL(string: tab.urlString),
-           LocalDocumentRenderer.shouldRender(url) {
+           LocalDocumentRenderer.shouldRender(url) || LocalDocumentRenderer.isVideoFile(url) {
             loadFileInWebView(url, in: tab)
             return
         }
@@ -1425,10 +1446,21 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        let wvID = ObjectIdentifier(webView)
+        let effectiveURLString: String?
+        if let originalVideo = videoViewerOriginalURLByWebView[wvID],
+           let tmpViewer = videoViewerTempFiles[wvID],
+           webView.url?.standardizedFileURL == tmpViewer.standardizedFileURL {
+            effectiveURLString = originalVideo.absoluteString
+            populateBrowserVideoScenes(videoURL: originalVideo, into: webView)
+        } else {
+            effectiveURLString = webView.url?.absoluteString
+        }
+
         var finishedTab: BrowserPageTab?
         for tabs in tabsByContext.values {
             if let tab = tabs.first(where: { $0.webView === webView }) {
-                if let current = webView.url?.absoluteString, !current.isEmpty, current != "about:blank" {
+                if let current = effectiveURLString, !current.isEmpty, current != "about:blank" {
                     tab.urlString = current
                 }
                 if let pageTitle = webView.title?.trimmingCharacters(in: .whitespacesAndNewlines), !pageTitle.isEmpty {
@@ -1448,7 +1480,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         hideSelectionButton()
         syncCommentModeToWebView(webView)
         syncPinnedCommentsToWebView(webView)
-        guard let current = webView.url?.absoluteString,
+        guard let current = effectiveURLString,
               !current.isEmpty,
               current != "about:blank",
               currentContextKey == loadedContextKey else {
@@ -1459,6 +1491,34 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             onContextURLChanged?(key, current)
         } else if let wsID = currentWorkspaceID {
             urlStore.setURLString(current, for: wsID)
+        }
+    }
+
+    private func populateBrowserVideoScenes(videoURL: URL, into targetWebView: WKWebView) {
+        let expectedID = ObjectIdentifier(targetWebView)
+        DispatchQueue.global(qos: .utility).async { [weak self, weak targetWebView] in
+            let scenes = VideoSceneExtractor.extract(videoURL: videoURL) { _ in }
+            var payload: [[String: Any]] = []
+            payload.reserveCapacity(scenes.count)
+            for item in scenes {
+                guard let tiff = item.image.tiffRepresentation,
+                      let rep = NSBitmapImageRep(data: tiff),
+                      let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.72]) else {
+                    continue
+                }
+                payload.append([
+                    "time": item.time,
+                    "label": VideoSceneExtractor.formatTimestamp(item.time),
+                    "dataUrl": "data:image/jpeg;base64," + jpeg.base64EncodedString()
+                ])
+            }
+            guard let jsonData = try? JSONSerialization.data(withJSONObject: payload),
+                  let jsonStr = String(data: jsonData, encoding: .utf8) else { return }
+            DispatchQueue.main.async {
+                guard let self, let targetWebView,
+                      self.videoViewerOriginalURLByWebView[expectedID] == videoURL else { return }
+                targetWebView.evaluateJavaScript("window.__ikesuSetVideoScenes && window.__ikesuSetVideoScenes(\(jsonStr))", completionHandler: nil)
+            }
         }
     }
 

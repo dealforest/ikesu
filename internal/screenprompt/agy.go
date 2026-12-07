@@ -10,7 +10,7 @@ import (
 )
 
 var agyFinalFooter = regexp.MustCompile(`(?:^|·)\s*enter (?:Submit All|Submit)\s*(?:·|$)`)
-var agyHeader = regexp.MustCompile(`^Question ([1-9][0-9]*)/([1-9][0-9]*):\s*(.+)$`)
+var agyHeader = regexp.MustCompile(`^Question ([1-9][0-9]*)/([1-9][0-9]*):\s*(.*)$`)
 
 // Parse only the observed Question form, including its navigation footer.
 // Review screens are intentionally not actionable.
@@ -91,8 +91,15 @@ func parseAgy(screen []string) *Prompt {
 		questionLabel = &lbl
 
 		bodyLines := trimTrailingBlanks(headerRegion[headerIdx+1:])
-		titleLines := append([]string{headerMatch[3]}, bodyLines...)
+		var titleLines []string
+		if firstLine := strings.TrimSpace(headerMatch[3]); firstLine != "" {
+			titleLines = append(titleLines, firstLine)
+		}
+		titleLines = append(titleLines, bodyLines...)
 		title = joinAgyTitle(titleLines, columns)
+		if title == "" {
+			return nil
+		}
 	} else {
 		if hasBrokenAgyHeader(headerRegion) {
 			return nil

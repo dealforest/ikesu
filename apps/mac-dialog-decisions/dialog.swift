@@ -317,8 +317,29 @@ final class FirstClickTextView: NSTextView {
 final class KeyPanel: NSPanel {
   override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { true }
+  private static func enclosingPlayerView(for view: NSView?) -> AVPlayerView? {
+    var cur = view
+    while let v = cur {
+      if let player = v as? AVPlayerView { return player }
+      cur = v.superview
+    }
+    return nil
+  }
   override func sendEvent(_ event: NSEvent) {
-    if event.type == .leftMouseDown { (delegate as? DialogController)?.noteVideo(at: event.locationInWindow) }
+    // Intercept scrollWheel over AVPlayerView before AVKit's private subviews
+    // can consume it to scrub video playback instead of scrolling the media column.
+    if event.type == .scrollWheel,
+      let hit = contentView?.hitTest(event.locationInWindow),
+      let playerView = Self.enclosingPlayerView(for: hit),
+      let scroll = playerView.enclosingScrollView
+    {
+      scroll.scrollWheel(with: event)
+      return
+    }
+    if event.type == .leftMouseDown {
+      (delegate as? DialogController)?.noteVideo(at: event.locationInWindow)
+      (delegate as? DecisionInboxWindow)?.selectedController?.noteVideo(at: event.locationInWindow)
+    }
     if event.type == .leftMouseDown,
       NSWorkspace.shared.frontmostApplication?.processIdentifier
         != ProcessInfo.processInfo.processIdentifier

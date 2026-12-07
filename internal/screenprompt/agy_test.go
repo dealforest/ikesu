@@ -472,3 +472,46 @@ func TestAgyClippedSafetyAndMultiLineThought(t *testing.T) {
 		t.Fatalf("MatchesClippedAgyEdit accepted empty currBody")
 	}
 }
+
+func TestAgyQuestionHeaderWrappedToNextLine(t *testing.T) {
+	screen := []string{
+		"Question",
+		"────────────────────────────────────────────────────────────────────────────────",
+		"",
+		"Question 1/1:",
+		"リメイク脚本『一秒ぶんの雨』（全4P・16コマ）の内容をご確認いただき、進め方を教えてください。",
+		"",
+		"> 1. (Recommended) この脚本でOK！",
+		"  2. 一部修正したい",
+		"  3. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip · ctrl+r Review",
+		"esc to cancel                                        auto · Gemini 4 Neon · high",
+	}
+	p := Parse("agy", screen)
+	if p == nil {
+		t.Fatal("wrapped Question 1/1: header not detected")
+	}
+	if !p.AgyQuestion || p.Question != 1 || p.Total != 1 || p.Cursor != 0 || len(p.Params.Options) != 2 || p.TextID != "3" {
+		t.Fatalf("unexpected prompt: %+v", p)
+	}
+	if !strings.Contains(p.Params.Title, "リメイク脚本『一秒ぶんの雨』") {
+		t.Fatalf("unexpected title: %q", p.Params.Title)
+	}
+
+	emptyTitle := []string{
+		"Question",
+		"────────────────────────────────────────────────────────────────────────────────",
+		"",
+		"Question 1/1:",
+		"",
+		"> 1. 案A",
+		"  2. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip · ctrl+r Review",
+		"esc to cancel                                        auto · Gemini 4 Neon · high",
+	}
+	if Parse("agy", emptyTitle) != nil {
+		t.Fatal("accepted Question 1/1: with empty title")
+	}
+}
