@@ -126,3 +126,33 @@ func AttachablePages(body string) []string {
 	}
 	return pages
 }
+
+// FilterAttachableFiles validates explicitly whitelisted local attachment paths
+// (from `ikesu decision ask --attach`). Only regular, non-empty files within
+// size limits are returned (max 4, symlinks rejected).
+func FilterAttachableFiles(paths []string) []string {
+	out := make([]string, 0, min(len(paths), mediaAttachLimit))
+	seen := make(map[string]bool, len(paths))
+	for _, file := range paths {
+		file = strings.TrimSpace(file)
+		if file == "" || seen[file] || !strings.HasPrefix(file, "/") {
+			continue
+		}
+		seen[file] = true
+		info, err := os.Lstat(file)
+		if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 {
+			continue
+		}
+		limit := int64(videoAttachBytes)
+		if isPagePath(file) {
+			limit = pageAttachBytes
+		}
+		if info.Size() <= limit {
+			out = append(out, file)
+			if len(out) >= mediaAttachLimit {
+				break
+			}
+		}
+	}
+	return out
+}

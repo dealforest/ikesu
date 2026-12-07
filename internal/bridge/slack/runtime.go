@@ -95,6 +95,12 @@ func Run(ctx context.Context, cfg Config, getenv func(string) string, logFn func
 	if err := d.Start(ctx); err != nil {
 		return err
 	}
+	stopControl, ctrlErr := StartControlServer(ctx, cfg.StateDir, client, cfg, logFn)
+	if ctrlErr != nil {
+		logFn(fmt.Sprintf("control.sock の起動に失敗: %v（フォールバック継続）", ctrlErr))
+	} else {
+		defer stopControl()
+	}
 	logFn("watch 開始 (ikesu decision watch --all-machines)")
 
 	<-ctx.Done()
@@ -102,17 +108,73 @@ func Run(ctx context.Context, cfg Config, getenv func(string) string, logFn func
 	return nil
 }
 
+// NotifyMessage posts a plain progress/status message to the configured Slack channel.
+// Prefers the running Slack bridge daemon's control.sock so callers (such as AI agents)
+// do not need access to Slack credentials.
+func NotifyMessage(ctx context.Context, cfg Config, getenv func(string) string, message string) (NotifyResult, error) {
+	msg := strings.TrimSpace(message)
+	if msg == "" {
+		return NotifyResult{}, errors.New("message is required")
+	}
+	if ok, reason := GateCheck(cfg, ""); !ok {
+		return NotifyResult{}, errors.New(reason)
+	}
+	if resp, handled, err := sendControlRequest(ctx, cfg.StateDir, controlRequest{Op: "notify", Message: msg}); handled {
+		if err != nil {
+			return NotifyResult{}, err
+		}
+		if resp != nil && resp.Notify != nil {
+			return *resp.Notify, nil
+		}
+		return NotifyResult{OK: true, Type: "message", ViaDaemon: true}, nil
+	}
+	creds := LoadCredentials(cfg, getenv)
+	if creds.Token == "" || creds.Channel == "" {
+		return NotifyResult{}, errors.New("Slack 資格情報が読めません（トークンまたはチャンネルなし）。")
+	}
+	client := NewClient(creds.Token, creds.AppToken, creds.Channel, cfg.APIBase)
+	ts, err := client.PostMessage(ctx, msg, nil)
+	if err != nil {
+		return NotifyResult{}, err
+	}
+	return NotifyResult{
+		OK:        true,
+		Type:      "message",
+		Channel:   creds.Channel,
+		MessageTS: ts,
+	}, nil
+}
+
 // DeliverFile uploads filePath to the configured Slack channel and notifies the local Sabera hub.
+// Prefers the running Slack bridge daemon's control.sock so callers do not need Slack credentials.
 func DeliverFile(ctx context.Context, cfg Config, getenv func(string) string, filePath, title, comment string) (UploadResult, error) {
 	if ok, reason := GateCheck(cfg, ""); !ok {
 		return UploadResult{}, errors.New(reason)
+	}
+	absPath, err := filepath.Abs(filePath)
+	if err != nil {
+		absPath = filePath
+	}
+	if resp, handled, err := sendControlRequest(ctx, cfg.StateDir, controlRequest{
+		Op:       "deliver",
+		FilePath: absPath,
+		Title:    title,
+		Comment:  comment,
+	}); handled {
+		if err != nil {
+			return UploadResult{}, err
+		}
+		if resp != nil && resp.Upload != nil {
+			return *resp.Upload, nil
+		}
+		return UploadResult{OK: true, Type: "file", Path: absPath}, nil
 	}
 	creds := LoadCredentials(cfg, getenv)
 	if creds.Token == "" || creds.Channel == "" {
 		return UploadResult{}, errors.New("Slack 資格情報が読めません（トークンまたはチャンネルなし）。")
 	}
 	client := NewClient(creds.Token, creds.AppToken, creds.Channel, cfg.APIBase)
-	res, err := client.UploadFile(ctx, filePath, title, comment)
+	res, err := client.UploadFile(ctx, absPath, title, comment)
 	if err != nil {
 		return UploadResult{}, err
 	}

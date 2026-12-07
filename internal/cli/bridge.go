@@ -48,16 +48,19 @@ Subcommands:
   run          Run the Mac dialog bridge daemon in the foreground (macOS)
 `
 
-const slackBridgeUsage = `Usage: ikesu bridge slack <ensure|run|deliver|deliver-context|check-sabera>
+const slackBridgeUsage = `Usage: ikesu bridge slack <ensure|run|notify|deliver|deliver-context|check-sabera>
 
 Decision messages do not automatically upload local files by default.
-Set "attach_local_media": true in config.json (or SLACK_DECISIONS_ATTACH_LOCAL_MEDIA=1)
-to enable thread attachments for local HTML/video files, or use deliver / deliver-context
-to explicitly share a file.
+React with :outbox_tray: on Slack to upload on demand, pass --attach to
+'ikesu decision ask', or set "attach_local_media": true in config.json
+(or SLACK_DECISIONS_ATTACH_LOCAL_MEDIA=1).
+When the bridge daemon is running, notify / deliver delegate via control.sock
+so callers do not need direct access to Slack credentials.
 
 Subcommands:
   ensure           Start the Slack bridge via 'ikesu run' if not running
   run              Run the Slack bridge daemon in the foreground
+  notify           Post a progress/status message to Slack (<message> | --message M)
   deliver          Upload a file to Slack and notify Sabera (<file> [--title T] [--comment C])
   deliver-context  Upload selected file path from IKESU_PLUGIN_CONTEXT_JSON.selected_text
   check-sabera     Probe ~/.sabera-relay.sock for Sabera glasses connection state
@@ -120,6 +123,7 @@ func (r *runner) bridgeSlackCLI(args []string) int {
 			"SLACK_DECISIONS_CHANNEL",
 			"SLACK_DECISIONS_MENTION",
 			"SLACK_DECISIONS_SOCKET_MODE",
+			"SLACK_DECISIONS_ATTACH_LOCAL_MEDIA",
 			"SLACK_DECISIONS_NO_KEYCHAIN",
 			"SLACK_DECISIONS_NO_PASS",
 		} {
@@ -148,6 +152,30 @@ func (r *runner) bridgeSlackCLI(args []string) int {
 			fmt.Fprintln(r.errOut(), err)
 			return 1
 		}
+		return 0
+	case "notify":
+		flags, _, pos, perr := parseOptionFlags(args[1:])
+		if perr != nil {
+			return usageErr(r, perr.Error())
+		}
+		message := flags["message"]
+		if message == "" && len(pos) > 0 {
+			message = strings.Join(pos, " ")
+		}
+		if strings.TrimSpace(message) == "" {
+			return usageErr(r, slackBridgeUsage)
+		}
+		if ok, reason := slack.GateCheck(cfg, ""); !ok {
+			logFn(reason)
+			return 0
+		}
+		res, nerr := slack.NotifyMessage(context.Background(), cfg, r.o.getenv, message)
+		if nerr != nil {
+			fmt.Fprintf(r.errOut(), "notify に失敗: %v\n", nerr)
+			return 1
+		}
+		raw, _ := json.MarshalIndent(res, "", "  ")
+		fmt.Fprintln(r.out(), string(raw))
 		return 0
 	case "deliver":
 		flags, _, pos, perr := parseOptionFlags(args[1:])

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -15,7 +16,7 @@ import (
 )
 
 const decisionHelp = `ikesu decision commands:
-  ikesu decision ask --title <title> --option <id:label:role> [--option ...] [--option-desc <id:text>] [--kind ask|command_guard|tool_permission|agent_prompt] [--body <text>] [--allow-text] [--multi-select] [--timeout <ms>]
+  ikesu decision ask --title <title> --option <id:label:role> [--option ...] [--option-desc <id:text>] [--kind ask|command_guard|tool_permission|agent_prompt] [--body <text>] [--attach <path>] [--allow-text] [--multi-select] [--timeout <ms>]
   ikesu decision watch [--all-machines]
   ikesu decision answer <id> [<option_id> ...] [--text <text>] [--responder <name>] [--machine <label-or-id>]
   ikesu decision list [--status pending|answered|expired|cancelled]
@@ -230,7 +231,7 @@ func (r *runner) decisionAsk(args []string) int {
 			continue
 		}
 		switch flag {
-		case "--title", "--body", "--kind", "--option", "--option-desc", "--timeout":
+		case "--title", "--body", "--kind", "--option", "--option-desc", "--timeout", "--attach":
 		default:
 			return usageErr(r, decisionHelp)
 		}
@@ -272,6 +273,12 @@ func (r *runner) decisionAsk(args []string) int {
 				return usageErr(r, "invalid timeout")
 			}
 			p.TimeoutMS = &n
+		case "--attach":
+			abs, err := filepath.Abs(v)
+			if err != nil {
+				abs = v
+			}
+			p.Attachments = append(p.Attachments, abs)
 		}
 	}
 	if p.Title == "" || len(p.Options) == 0 {

@@ -341,3 +341,139 @@ func TestOutboxTrayReactionUploadsOnDemandAndCleansUp(t *testing.T) {
 	}
 	ms.mu.Unlock()
 }
+
+func TestExplicitDecisionAttachmentsUploadWithoutGlobalOptIn(t *testing.T) {
+	dir := t.TempDir()
+	allowed := filepath.Join(dir, "explicit.html")
+	unlisted := filepath.Join(dir, "body-only.html")
+	link := filepath.Join(dir, "link.html")
+	for _, f := range []string{allowed, unlisted} {
+		if err := os.WriteFile(f, []byte("<!doctype html><p>ok</p>"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(allowed, link); err != nil {
+		t.Fatal(err)
+	}
+	body := "確認\nHTML: " + unlisted
+
+	ms := newMockSlack("C1")
+	d := NewDaemon(DaemonOptions{
+		Config:    Config{StateDir: filepath.Join(dir, "state"), Enabled: true, AttachLocalMedia: false},
+		Slack:     ms,
+		BotUserID: "U_BOT",
+	})
+	e := &slackEntry{
+		Key:       "local d-explicit",
+		MachineID: "local",
+		Machine:   core.Machine{ID: "local"},
+		Decision: api.Decision{
+			DecisionID:  "d-explicit",
+			Title:       "確認",
+			Body:        &body,
+			Attachments: []string{allowed, link},
+			Status:      "pending",
+			Options:     []api.DecisionOption{{ID: "1", Label: "OK"}},
+		},
+	}
+	d.entries[e.Key] = e
+	d.postUnseenDecision(e)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		ms.mu.Lock()
+		n := len(ms.uploads)
+		ms.mu.Unlock()
+		if n > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(30 * time.Millisecond)
+
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	if len(ms.uploads) != 1 || ms.uploads[0].FilePath != allowed {
+		t.Fatalf("expected only whitelisted regular file %q uploaded, got %+v", allowed, ms.uploads)
+	}
+}
+
+func TestControlSocketDelegatesNotifyAndDeliverWithoutCallerCredentials(t *testing.T) {
+	var postedTexts []string
+	var completedUploads int
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/chat.postMessage":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if txt, _ := body["text"].(string); txt != "" {
+				postedTexts = append(postedTexts, txt)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "ts": "1700000001.000100"})
+		case "/files.getUploadURLExternal":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok":         true,
+				"upload_url": srv.URL + "/upload-bin",
+				"file_id":    "F999",
+			})
+		case "/upload-bin":
+			w.WriteHeader(http.StatusOK)
+		case "/files.completeUploadExternal":
+			completedUploads++
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok":    true,
+				"files": []map[string]any{{"id": "F999"}},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	stateDir, err := os.MkdirTemp("/tmp", "ikesu-slack-ipc-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(stateDir)
+	client := NewClient("xoxb-daemon-only", "", "C_DAEMON", srv.URL)
+	daemonCfg := Config{StateDir: stateDir, Enabled: true, SaberaSocket: filepath.Join(stateDir, "no-sabera.sock")}
+
+	stop, err := StartControlServer(context.Background(), stateDir, client, daemonCfg, nil)
+	if err != nil {
+		t.Fatalf("StartControlServer: %v", err)
+	}
+	defer stop()
+
+	// Caller has NO credentials at all (no token, no keychain, no pass, no env files).
+	callerCfg := Config{
+		StateDir:   stateDir,
+		Enabled:    true,
+		NoKeychain: true,
+		NoPass:     true,
+	}
+	emptyEnv := func(string) string { return "" }
+
+	notifyRes, err := NotifyMessage(context.Background(), callerCfg, emptyEnv, "進捗: テスト通過しました")
+	if err != nil {
+		t.Fatalf("NotifyMessage via control.sock: %v", err)
+	}
+	if !notifyRes.OK || !notifyRes.ViaDaemon || notifyRes.Channel != "C_DAEMON" {
+		t.Fatalf("unexpected notifyRes: %+v", notifyRes)
+	}
+
+	artifact := filepath.Join(stateDir, "report.html")
+	if err := os.WriteFile(artifact, []byte("<!doctype html>ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	uploadRes, err := DeliverFile(context.Background(), callerCfg, emptyEnv, artifact, "Report", "")
+	if err != nil {
+		t.Fatalf("DeliverFile via control.sock: %v", err)
+	}
+	if !uploadRes.OK || uploadRes.FileID != "F999" || completedUploads != 1 {
+		t.Fatalf("unexpected uploadRes: %+v completed=%d", uploadRes, completedUploads)
+	}
+	if len(postedTexts) != 1 || postedTexts[0] != "進捗: テスト通過しました" {
+		t.Fatalf("postedTexts = %v", postedTexts)
+	}
+}

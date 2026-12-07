@@ -82,7 +82,22 @@ func (s *Store) createDecision(p api.DecisionCreateParams, now time.Time, paneID
 	if _, err := rand.Read(id[:]); err != nil {
 		return d, err
 	}
-	d = api.Decision{DecisionID: "dec-" + hex.EncodeToString(id[:]), Kind: p.Kind, Title: p.Title, Body: p.Body, Options: p.Options, AllowText: p.AllowText, MultiSelect: p.MultiSelect, QuestionLabel: p.QuestionLabel, Origin: p.Origin, CreatedUnixMS: ms, Status: "pending"}
+	var attachments []string
+	if len(p.Attachments) > 0 {
+		seenAtt := make(map[string]bool, len(p.Attachments))
+		for _, a := range p.Attachments {
+			a = strings.TrimSpace(a)
+			if a == "" || seenAtt[a] {
+				continue
+			}
+			seenAtt[a] = true
+			attachments = append(attachments, a)
+			if len(attachments) >= 4 {
+				break
+			}
+		}
+	}
+	d = api.Decision{DecisionID: "dec-" + hex.EncodeToString(id[:]), Kind: p.Kind, Title: p.Title, Body: p.Body, Attachments: attachments, Options: p.Options, AllowText: p.AllowText, MultiSelect: p.MultiSelect, QuestionLabel: p.QuestionLabel, Origin: p.Origin, CreatedUnixMS: ms, Status: "pending"}
 	if p.TimeoutMS != nil {
 		expiry := ms + int64(*p.TimeoutMS)
 		d.ExpiresUnixMS = &expiry

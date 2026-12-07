@@ -74,6 +74,7 @@ type Decision struct {
 	Kind          string            `json:"kind"`
 	Title         string            `json:"title"`
 	Body          *string           `json:"body"`
+	Attachments   []string          `json:"attachments,omitempty"`
 	Options       []DecisionOption  `json:"options"`
 	AllowText     bool              `json:"allow_text"`
 	MultiSelect   bool              `json:"multi_select"`
@@ -136,6 +137,7 @@ type DecisionCreateParams struct {
 	Kind            string                `json:"kind"`
 	Title           string                `json:"title"`
 	Body            *string               `json:"body,omitempty"`
+	Attachments     []string              `json:"attachments,omitempty"`
 	Options         []DecisionOption      `json:"options"`
 	AllowText       bool                  `json:"allow_text"`
 	MultiSelect     bool                  `json:"multi_select"`

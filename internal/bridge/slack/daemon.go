@@ -1204,7 +1204,9 @@ func (d *Daemon) postUnseenDecision(e *slackEntry) {
 		d.slack.AddReactions(d.ctxOrBg(), ts, emojis)
 	}
 	d.log(fmt.Sprintf("Slack へ投稿: %s (%s)", dec.DecisionID, ts))
-	if d.cfg.AttachLocalMedia {
+	if e.MachineID == "local" && len(dec.Attachments) > 0 {
+		go d.attachExplicit(e)
+	} else if d.cfg.AttachLocalMedia {
 		go d.attachPages(e, false)
 	}
 }
@@ -1215,10 +1217,37 @@ func (d *Daemon) initialReactions(e *slackEntry, dec api.Decision) []string {
 	if limit > 0 {
 		emojis = append(emojis, NumberEmojis[:limit]...)
 	}
-	if !d.cfg.AttachLocalMedia && e.MachineID == "local" && dec.Body != nil && len(AttachableMedia(*dec.Body)) > 0 {
+	if !d.cfg.AttachLocalMedia && len(dec.Attachments) == 0 && e.MachineID == "local" && dec.Body != nil && len(AttachableMedia(*dec.Body)) > 0 {
 		emojis = append(emojis, AttachLocalMediaEmoji)
 	}
 	return emojis
+}
+
+// attachExplicit uploads files explicitly whitelisted via `ikesu decision ask --attach`.
+func (d *Daemon) attachExplicit(e *slackEntry) {
+	d.mu.Lock()
+	if e.PagesAttached || e.MachineID != "local" || e.Post == nil || len(e.Decision.Attachments) == 0 {
+		d.mu.Unlock()
+		return
+	}
+	e.PagesAttached = true
+	post := e.Post
+	paths := append([]string(nil), e.Decision.Attachments...)
+	d.mu.Unlock()
+
+	for _, file := range FilterAttachableFiles(paths) {
+		d.mu.Lock()
+		stop := e.Resolved || d.stopped || e.Post != post
+		d.mu.Unlock()
+		if stop {
+			return
+		}
+		if _, err := d.slack.UploadFileToThread(d.ctxOrBg(), file, "", "", post.TS); err != nil {
+			d.log(fmt.Sprintf("明示添付ファイルの送信に失敗 (%s): %v", filepath.Base(file), err))
+		} else {
+			d.log(fmt.Sprintf("Slack のスレッドへ明示添付ファイルを送信: %s (%s)", filepath.Base(file), post.TS))
+		}
+	}
 }
 
 // attachPages attaches local HTML pages and videos named in the decision body
