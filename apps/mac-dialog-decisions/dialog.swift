@@ -2038,6 +2038,7 @@ extension DialogController {
     fillSources.append(source)
     let tools = NSStackView()
     tools.orientation = .horizontal; tools.alignment = .centerY; tools.spacing = 8
+    tools.distribution = .fill   // the note takes the slack, so what follows it sits at the right end
     let button = SourceOpenButton(title: video ? "別のアプリで開く" : "ブラウザで開く", target: nil, action: nil)
     button.bezelStyle = .rounded; button.controlSize = .small; button.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
     button.source = source.hasPrefix("/") ? URL(fileURLWithPath: source) : URL(string: source)
@@ -2166,6 +2167,12 @@ extension DialogController {
       // whatever the video's size.
       let under: NSStackView = mediaFooters[source] ?? group
       under.addArrangedSubview(timeline)
+      // The comment button goes up into the tools row, at its right end, so
+      // it is not squeezed between the status line and the scene strip.
+      if let tools = mediaToolRows[source] {
+        timeline.commentButton.removeFromSuperview()
+        tools.addArrangedSubview(timeline.commentButton)
+      }
       timeline.widthAnchor.constraint(equalTo: under.widthAnchor).isActive = true
       loadVideoScenes(url: url, into: timeline)
       selectTab(nil)
@@ -2779,7 +2786,7 @@ final class VideoSceneTimelineView: NSView, NSPopoverDelegate {
 
   private let loadingSpinner = NSProgressIndicator()
   private let statusLabel = NSTextField(labelWithString: "シーン変化を抽出中…")
-  private let commentButton = FirstClickButton(title: "💬 コメント", target: nil, action: nil)
+  let commentButton = FirstClickButton(title: "💬 コメント", target: nil, action: nil)
   private let scrollView = HorizontalTimelineScrollView()
   private let stripStack = NSStackView()
   private var buttons: [VideoSceneThumbButton] = []
