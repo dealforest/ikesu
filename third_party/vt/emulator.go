@@ -81,6 +81,10 @@ type Emulator struct {
 	// Tests use it to diff the batched path against the regular one.
 	disableFastPrint bool
 
+	// preserveScrollbackOnED3 prevents CSI 3 J (ED 3) from wiping scrollback
+	// when a full-screen TUI agent (e.g. agy/Ink) clears and redraws on Ask or resize.
+	preserveScrollbackOnED3 bool
+
 	// atPhantom indicates if the cursor is out of bounds.
 	// When true, and a character is written, the cursor is moved to the next line.
 	atPhantom bool
@@ -571,6 +575,11 @@ func (e *Emulator) ClearScrollback() {
 	if sb != nil {
 		sb.Clear()
 	}
+}
+
+// SetPreserveScrollbackOnED3 controls whether CSI 3 J (ED 3) preserves scrollback.
+func (e *Emulator) SetPreserveScrollbackOnED3(on bool) {
+	e.preserveScrollbackOnED3 = on
 }
 
 // IsAltScreen returns whether the terminal is in alternate screen mode.

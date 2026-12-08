@@ -220,6 +220,9 @@ func (r *readBuffer) control(p *Pane, seq []byte) {
 			}
 			clear(rows)
 		} else if a == 3 {
+			if p.preserveScrollbackOnED3() {
+				break
+			}
 			r.history = nil
 			r.historyCount = 0
 			r.historyBase, r.baseFirst, r.baseCount, r.historyIndexed = nil, 0, 0, false
@@ -314,8 +317,13 @@ func (p *Pane) writeShortLines(chunk []byte) int {
 	return end
 }
 
+func (p *Pane) preserveScrollbackOnED3() bool {
+	return p.agentID != ""
+}
+
 func (p *Pane) writeRecorded(chunk []byte) {
 	defer benchstage.Span("runtime.recorded")()
+	p.emu.SetPreserveScrollbackOnED3(p.preserveScrollbackOnED3())
 	r := p.read
 	if r == nil {
 		r = newReadBuffer(p.emu.Width(), p.emu.Height())

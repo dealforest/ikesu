@@ -559,10 +559,26 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
     }
 
+    @discardableResult
+    func closeActiveBrowserTab() -> Bool {
+        let key = contextBucketKey()
+        guard let tabs = tabsByContext[key], !tabs.isEmpty else { return false }
+        let idx = min(max(activeTabIndexByContext[key] ?? 0, 0), tabs.count - 1)
+        closeBrowserTab(at: idx)
+        return true
+    }
+
     func closeBrowserTab(at index: Int) {
         let key = contextBucketKey()
         guard var tabs = tabsByContext[key], index >= 0, index < tabs.count else { return }
+        hideSelectionButton()
+        commentPopover?.close()
         let removed = tabs.remove(at: index)
+        let removedID = ObjectIdentifier(removed.webView)
+        videoViewerOriginalURLByWebView.removeValue(forKey: removedID)
+        if let tmpFile = videoViewerTempFiles.removeValue(forKey: removedID) {
+            try? FileManager.default.removeItem(at: tmpFile)
+        }
         removed.webView.configuration.userContentController.removeScriptMessageHandler(forName: Self.selectionHandlerName)
         removed.webView.removeFromSuperview()
         if tabs.isEmpty {
@@ -585,6 +601,9 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
             activeTabIndexByContext[key] = tabs.count - 1
         }
         showActiveTab()
+        if let ctxKey = currentContextKey, let remainingURL = activeTab()?.urlString, !remainingURL.isEmpty {
+            onContextURLChanged?(ctxKey, remainingURL)
+        }
     }
 
     override func loadView() {

@@ -108,6 +108,9 @@ func (e *Emulator) registerDefaultCsiHandlers() {
 			// Save screen content to scrollback before clearing
 			e.scr.ClearWithScrollback()
 		case 3: // erase display (including scrollback in some terminals)
+			if e.preserveScrollbackOnED3 {
+				return true
+			}
 			// For ED 3, we clear the screen but also clear scrollback
 			// This matches xterm behavior where ESC[3J clears scrollback
 			e.scr.Clear()

@@ -345,6 +345,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         mainMenu.addItem(fileMenuItem)
         let fileMenu = NSMenu(title: "File")
         fileMenu.addItem(NSMenuItem(title: "ローカルファイルを開く...", action: #selector(openLocalFile(_:)), keyEquivalent: "o"))
+        fileMenu.addItem(NSMenuItem.separator())
+        fileMenu.addItem(NSMenuItem(title: "ブラウザのタブを閉じる", action: #selector(closeBrowserTabOrWindow(_:)), keyEquivalent: "w"))
         fileMenuItem.submenu = fileMenu
 
         let editMenuItem = NSMenuItem()
@@ -405,6 +407,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
 
     @objc private func openLocalFile(_ sender: Any?) {
         splitVC.browserPane.openLocalFile()
+    }
+
+    @objc private func closeBrowserTabOrWindow(_ sender: Any?) {
+        if let keyWindow = NSApp.keyWindow, keyWindow !== window {
+            keyWindow.performClose(sender)
+            return
+        }
+        splitVC.closeActiveBrowserTabOrCollapse()
     }
 
     @objc private func toggleBrowser(_ sender: Any?) {

@@ -163,4 +163,25 @@ func TestScrollback(t *testing.T) {
 			t.Errorf("expected empty scrollback after ED 3, got %d", e.ScrollbackLen())
 		}
 	})
+
+	t.Run("ED 3 preserves scrollback when configured", func(t *testing.T) {
+		e := NewEmulator(80, 5)
+		e.SetScrollbackSize(100)
+		e.SetPreserveScrollbackOnED3(true)
+
+		for i := 0; i < 10; i++ {
+			e.WriteString("line\r\n")
+		}
+		before := e.ScrollbackLen()
+		if before == 0 {
+			t.Fatal("expected scrollback before ED 2 + ED 3")
+		}
+
+		// Ink-style clearTerminal: ESC[2J ESC[3J ESC[H
+		e.WriteString("\x1b[2J\x1b[3J\x1b[HQuestion 1/1:\r\n")
+
+		if e.ScrollbackLen() < before {
+			t.Errorf("expected scrollback to be preserved (>= %d), got %d", before, e.ScrollbackLen())
+		}
+	})
 }

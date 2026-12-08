@@ -137,6 +137,40 @@ final class BrowserMultiTabTests: XCTestCase {
             .openInNewTab
         )
     }
+
+    @MainActor
+    func testCloseActiveBrowserTabOrCollapseClosesActiveTabThenCollapsesBrowser() {
+        let store = WorkspaceURLStore()
+        let pane = BrowserPaneViewController(urlStore: store, initialURLString: nil)
+        _ = pane.view
+        let term = FakeTerminalSurface()
+        let split = MainSplitViewController(terminalSurface: term, browserPane: pane)
+        _ = split.view
+
+        let ctx = BrowserTabContext(workspaceID: "s200", workspaceLabel: "ikesu", tabID: "s200:t1")
+        split.switchBrowserContext(ctx)
+        XCTAssertTrue(split.isBrowserCollapsed)
+
+        // When browser is already collapsed, Cmd+W is a safe no-op.
+        split.closeActiveBrowserTabOrCollapse()
+        XCTAssertTrue(split.isBrowserCollapsed)
+
+        // Open 2 tabs -> first Cmd+W closes only the active tab.
+        split.openURLInBrowser("https://example.com/first", inNewTab: true)
+        split.openURLInBrowser("https://example.com/second", inNewTab: true)
+        XCTAssertFalse(split.isBrowserCollapsed)
+        XCTAssertEqual(pane.browserTabCount, 2)
+        XCTAssertEqual(pane.urlField.stringValue, "https://example.com/second")
+
+        split.closeActiveBrowserTabOrCollapse()
+        XCTAssertFalse(split.isBrowserCollapsed)
+        XCTAssertEqual(pane.browserTabCount, 1)
+        XCTAssertEqual(pane.urlField.stringValue, "https://example.com/first")
+
+        // Second Cmd+W closes the last tab and collapses the browser pane.
+        split.closeActiveBrowserTabOrCollapse()
+        XCTAssertTrue(split.isBrowserCollapsed)
+    }
 }
 
 private final class FakeTerminalSurface: TerminalSurface {

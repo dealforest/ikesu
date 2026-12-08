@@ -523,6 +523,13 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
         onManualLayoutChanged?(isBrowserOnLeft, isBrowserCollapsed)
     }
 
+    func closeActiveBrowserTabOrCollapse() {
+        guard !isBrowserCollapsed else { return }
+        if !browserPane.closeActiveBrowserTab() {
+            collapseBrowserPane()
+        }
+    }
+
     func showBrowserPane() {
         guard isBrowserCollapsed else { return }
         isBrowserCollapsed = false
