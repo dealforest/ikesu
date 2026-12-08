@@ -563,6 +563,12 @@ final class DialogController: NSObject, NSWindowDelegate {
   var currentTab: String?
   var pageChoosable: [String: Bool] = [:]
   var layingOutMedia = false
+  // The left column (question and body) can be folded away so the media
+  // column takes the whole width; the answer bar stays.
+  var bodyScroll: NSScrollView?
+  var bodyHidden = false
+  var bodyJoin: NSLayoutConstraint?          // body's right edge meets the media column
+  var bodyFolded: [NSLayoutConstraint] = []  // media column from the left edge; body keeps its width
   var confirming = false
   // Asks before an answer goes out with something left unseen or unanswered:
   // what is left, and a reply of true to send anyway.
@@ -804,6 +810,27 @@ final class DialogController: NSObject, NSWindowDelegate {
     refreshTabs()
   }
 
+  // Folds the body away, or brings it back. The window keeps its size.
+  @objc func toggleBody() {
+    guard !fillSources.isEmpty, let scroll = bodyScroll, let join = bodyJoin, let root = rootView else { return }
+    bodyHidden.toggle()
+    if bodyHidden {
+      let keep = scroll.widthAnchor.constraint(equalToConstant: scroll.frame.width)
+      bodyFolded = [keep, mediaPane.leadingAnchor.constraint(equalTo: root.leadingAnchor)]
+      NSLayoutConstraint.deactivate([join] + [mediaWidth].compactMap { $0 })
+      scroll.isHidden = true
+      NSLayoutConstraint.activate(bodyFolded)
+    } else {
+      NSLayoutConstraint.deactivate(bodyFolded)
+      bodyFolded = []
+      scroll.isHidden = false
+      NSLayoutConstraint.activate([join] + [mediaWidth].compactMap { $0 })
+    }
+    tabBar.showFold(bodyHidden: bodyHidden)
+    root.layoutSubtreeIfNeeded()
+    layoutMedia()
+  }
+
   func stepTab(_ delta: Int) {
     let keys = tabKeys
     guard keys.count > 1, let at = keys.firstIndex(of: currentTab ?? "") else { return }
@@ -818,18 +845,18 @@ final class DialogController: NSObject, NSWindowDelegate {
     for (source, card) in mediaCards {
       let mine = fillSources.contains(source) ? source == current : current == MediaTabBar.others
       card.isHidden = filling && !mine
-      mediaCaptions[source]?.isHidden = tabbed && fillSources.contains(source)
+      mediaCaptions[source]?.isHidden = fillSources.contains(source)   // the tab carries the name
     }
     richHint?.isHidden = filling && current != MediaTabBar.others
     for (source, footer) in mediaFooters { footer.isHidden = source != current }
     let tools = filling && current != MediaTabBar.others
     mediaFooter.isHidden = !tools
     mediaFooterRule.isHidden = !tools
-    tabBar.isHidden = !tabbed
+    tabBar.isHidden = !filling
     richTop?.constant = filling ? 10 : 18
-    if tabbed {
+    if filling {
       tabBar.show(keys.enumerated().map { index, key in
-        MediaTabBar.Tab(key: key, title: "\(index + 1)  \(tabName(key))", selected: key == current, pending: tabNote(key) != nil,
+        MediaTabBar.Tab(key: key, title: tabbed ? "\(index + 1)  \(tabName(key))" : tabName(key), selected: key == current, pending: fillSources.count > 1 && tabNote(key) != nil,
           toolTip: (key.hasPrefix("/") ? key : tabName(key)) + (tabNote(key) ?? ""))
       })
     }
@@ -901,6 +928,9 @@ final class DialogController: NSObject, NSWindowDelegate {
     }
     if cmd, let ch = event.charactersIgnoringModifiers, let n = Int(ch), n >= 1, n <= cards.count {
       cardClicked(cards[n - 1]); return nil
+    }
+    if cmd, !fillSources.isEmpty, event.modifierFlags.intersection([.shift, .control, .option]) == [.shift], event.keyCode == 11 {   // ⌘⇧B
+      toggleBody(); return nil
     }
     if cmd, tabKeys.count > 1, event.modifierFlags.intersection([.shift, .control, .option]) == [.shift],
       event.keyCode == 30 || event.keyCode == 33 {                   // ⌘⇧] ⌘⇧[
@@ -1392,7 +1422,6 @@ final class DialogController: NSObject, NSWindowDelegate {
     root.addSubview(bottom)
     NSLayoutConstraint.activate([
       scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-      scroll.trailingAnchor.constraint(equalTo: mediaPane.leadingAnchor),
       mediaPane.trailingAnchor.constraint(equalTo: root.trailingAnchor),
       mediaPane.topAnchor.constraint(equalTo: root.topAnchor),
       mediaPane.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
@@ -1405,6 +1434,11 @@ final class DialogController: NSObject, NSWindowDelegate {
       bottom.topAnchor.constraint(equalTo: separator.bottomAnchor),
       bottom.bottomAnchor.constraint(equalTo: root.bottomAnchor),
     ])
+
+    bodyScroll = scroll
+    bodyJoin = scroll.trailingAnchor.constraint(equalTo: mediaPane.leadingAnchor)
+    bodyJoin?.isActive = true
+    tabBar.onFold = { [weak self] in self?.toggleBody() }
 
     let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
     func mediaColumn(_ multiplier: CGFloat) {
@@ -1691,6 +1725,9 @@ final class MediaTabBar: NSView {
     let key: String, title: String, selected: Bool, pending: Bool, toolTip: String
   }
   var onSelect: ((String) -> Void)?
+  var onFold: (() -> Void)?
+  // Folds the body beside the column. Lit while the body is shown.
+  let foldButton = FirstClickButton(title: "", target: nil, action: nil)
   private(set) var items: [MediaTabItem] = []
   private let strip = NSStackView()
   private let hint = NSTextField(labelWithString: "⌘⇧[ / ⌘⇧]")
@@ -1709,10 +1746,23 @@ final class MediaTabBar: NSView {
     hint.setContentCompressionResistancePriority(.required, for: .horizontal)
     rule.boxType = .separator
     rule.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(rule); addSubview(strip); addSubview(hint)
+    foldButton.image = ["rectangle.lefthalf.inset.filled", "sidebar.left"].lazy.compactMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }.first
+    foldButton.imagePosition = .imageOnly
+    foldButton.bezelStyle = .accessoryBarAction
+    foldButton.isBordered = false
+    foldButton.refusesFirstResponder = true
+    foldButton.focusRingType = .none
+    foldButton.target = self
+    foldButton.action = #selector(fold)
+    foldButton.translatesAutoresizingMaskIntoConstraints = false
+    showFold(bodyHidden: false)
+    addSubview(rule); addSubview(strip); addSubview(hint); addSubview(foldButton)
     NSLayoutConstraint.activate([
       heightAnchor.constraint(equalToConstant: 38),
-      strip.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+      foldButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+      foldButton.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
+      foldButton.widthAnchor.constraint(equalToConstant: 26), foldButton.heightAnchor.constraint(equalToConstant: 24),
+      strip.leadingAnchor.constraint(equalTo: foldButton.trailingAnchor, constant: 6),
       strip.bottomAnchor.constraint(equalTo: rule.topAnchor),
       strip.heightAnchor.constraint(equalToConstant: 30),
       strip.trailingAnchor.constraint(lessThanOrEqualTo: hint.leadingAnchor, constant: -10),
@@ -1724,7 +1774,19 @@ final class MediaTabBar: NSView {
   }
   required init?(coder: NSCoder) { fatalError() }
 
+  @objc private func fold() { onFold?() }
+
+  func showFold(bodyHidden: Bool) {
+    let name = bodyHidden ? "本文を表示" : "本文を隠す"
+    foldButton.contentTintColor = bodyHidden ? .secondaryLabelColor : .controlAccentColor
+    foldButton.setAccessibilityLabel(name)
+    foldButton.toolTip = bodyHidden
+      ? "左の本文を表示します。（⌘⇧B）"
+      : "左の本文を畳んで、この欄を広げます。選択肢と回答の欄は残ります。判断待ちの一覧は窓の左上のアイコン（⌘B）で畳めます。（⌘⇧B）"
+  }
+
   func show(_ tabs: [Tab]) {
+    hint.isHidden = tabs.count < 2
     if items.map(\.key) != tabs.map(\.key) {
       for item in items { strip.removeArrangedSubview(item); item.removeFromSuperview() }
       items = tabs.map { tab in
