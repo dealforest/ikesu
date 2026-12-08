@@ -349,6 +349,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         let fileMenu = NSMenu(title: "File")
         fileMenu.addItem(NSMenuItem(title: "ローカルファイルを開く...", action: #selector(openLocalFile(_:)), keyEquivalent: "o"))
         fileMenu.addItem(NSMenuItem.separator())
+        fileMenu.addItem(NSMenuItem(title: "新しいブラウザタブ", action: #selector(openNewBrowserTab(_:)), keyEquivalent: "t"))
+        let reopenTabItem = NSMenuItem(title: "閉じたタブをもう一度開く", action: #selector(reopenClosedBrowserTab(_:)), keyEquivalent: "t")
+        reopenTabItem.keyEquivalentModifierMask = [.command, .shift]
+        fileMenu.addItem(reopenTabItem)
         fileMenu.addItem(NSMenuItem(title: "ブラウザのタブを閉じる", action: #selector(closeBrowserTabOrWindow(_:)), keyEquivalent: "w"))
         fileMenuItem.submenu = fileMenu
 
@@ -372,7 +376,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         swapItem.keyEquivalentModifierMask = [.command, .shift]
         viewMenu.addItem(swapItem)
         viewMenu.addItem(NSMenuItem(title: "URL バーへ移動", action: #selector(focusURL(_:)), keyEquivalent: "l"))
-        viewMenu.addItem(NSMenuItem(title: "端末へフォーカス", action: #selector(focusTerminal(_:)), keyEquivalent: "t"))
+        let focusTerminalItem = NSMenuItem(title: "端末へフォーカス", action: #selector(focusTerminal(_:)), keyEquivalent: "t")
+        focusTerminalItem.keyEquivalentModifierMask = [.command, .option]
+        viewMenu.addItem(focusTerminalItem)
         viewMenu.addItem(NSMenuItem(title: "ページを再読み込み", action: #selector(reloadBrowser(_:)), keyEquivalent: "r"))
         let commentItem = NSMenuItem(title: "選択箇所にコメント", action: #selector(commentOnSelection(_:)), keyEquivalent: "m")
         commentItem.keyEquivalentModifierMask = [.command, .shift]
@@ -410,6 +416,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
 
     @objc private func openLocalFile(_ sender: Any?) {
         splitVC.browserPane.openLocalFile()
+    }
+
+    @objc private func openNewBrowserTab(_ sender: Any?) {
+        splitVC.openNewBrowserTab()
+    }
+
+    @objc private func reopenClosedBrowserTab(_ sender: Any?) {
+        _ = splitVC.reopenClosedBrowserTab()
     }
 
     @objc private func closeBrowserTabOrWindow(_ sender: Any?) {
