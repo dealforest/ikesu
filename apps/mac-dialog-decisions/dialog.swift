@@ -341,6 +341,12 @@ final class KeyPanel: NSPanel {
       scroll.scrollWheel(with: event)
       return
     }
+    // A click outside the text being typed ends the typing: the field gives up
+    // the keyboard, so Space and the arrows go back to the video.
+    if event.type == .leftMouseDown, let typing = firstResponder as? NSTextView, typing.isEditable {
+      let hit = contentView?.hitTest(event.locationInWindow)
+      if hit == nil || !hit!.isDescendant(of: typing.enclosingScrollView ?? typing) { makeFirstResponder(nil) }
+    }
     if event.type == .leftMouseDown {
       (delegate as? DialogController)?.noteVideo(at: event.locationInWindow)
       (delegate as? DecisionInboxWindow)?.selectedController?.noteVideo(at: event.locationInWindow)
