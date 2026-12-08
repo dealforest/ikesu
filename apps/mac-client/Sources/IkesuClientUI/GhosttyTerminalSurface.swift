@@ -130,6 +130,7 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
     private var progressFillWidthConstraint: NSLayoutConstraint?
     private var progressFillLeadingConstraint: NSLayoutConstraint?
     private var isDragHighlighted = false
+    private var pressedMouseButtonsMask: UInt = 0
 
     init(theme: IkesuTheme, initialFontZoomSteps: Int = 0) {
         self.theme = theme
@@ -591,10 +592,12 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
         return NSEvent.ghosttyMods(from: effective)
     }
 
-    private func sendMousePos(with event: NSEvent) {
+    private func sendMousePos(with event: NSEvent, clampToBounds: Bool = false) {
         guard let surface else { return }
         let local = convert(event.locationInWindow, from: nil)
-        let topLeft = GhosttyMouseCoordinate.topLeftPoint(localPoint: local, boundsHeight: bounds.height)
+        let topLeft = clampToBounds
+            ? GhosttyMouseCoordinate.clampedTopLeftPoint(localPoint: local, boundsSize: bounds.size)
+            : GhosttyMouseCoordinate.topLeftPoint(localPoint: local, boundsHeight: bounds.height)
         ghostty_surface_mouse_pos(
             surface,
             Double(topLeft.x),
@@ -603,9 +606,27 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
         )
     }
 
+    private func releaseStuckMouseButtonsIfNeeded(with event: NSEvent) {
+        guard pressedMouseButtonsMask != 0, NSEvent.pressedMouseButtons == 0, let surface else { return }
+        let stuck = pressedMouseButtonsMask
+        pressedMouseButtonsMask = 0
+        sendMousePos(with: event, clampToBounds: true)
+        let mods = ghosttyMouseMods(for: event.modifierFlags)
+        if stuck & (1 << 0) != 0 {
+            _ = ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT, mods)
+        }
+        if stuck & (1 << 1) != 0 {
+            _ = ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_RIGHT, NSEvent.ghosttyMods(from: event.modifierFlags))
+        }
+        if stuck & (1 << 2) != 0 {
+            _ = ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_MIDDLE, NSEvent.ghosttyMods(from: event.modifierFlags))
+        }
+    }
+
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         GhosttyRuntime.shared.lastMouseClickHadShift = event.modifierFlags.contains(.shift)
+        pressedMouseButtonsMask |= (1 << 0)
         sendMousePos(with: event)
         guard let surface else { return }
         _ = ghostty_surface_mouse_button(
@@ -618,7 +639,8 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
 
     override func mouseUp(with event: NSEvent) {
         GhosttyRuntime.shared.lastMouseClickHadShift = event.modifierFlags.contains(.shift)
-        sendMousePos(with: event)
+        pressedMouseButtonsMask &= ~(1 << 0)
+        sendMousePos(with: event, clampToBounds: true)
         guard let surface else { return }
         _ = ghostty_surface_mouse_button(
             surface,
@@ -631,6 +653,7 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
 
     override func rightMouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+        pressedMouseButtonsMask |= (1 << 1)
         sendMousePos(with: event)
         guard let surface else {
             super.rightMouseDown(with: event)
@@ -648,7 +671,8 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
     }
 
     override func rightMouseUp(with event: NSEvent) {
-        sendMousePos(with: event)
+        pressedMouseButtonsMask &= ~(1 << 1)
+        sendMousePos(with: event, clampToBounds: true)
         guard let surface else {
             super.rightMouseUp(with: event)
             return
@@ -678,6 +702,9 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
 
     override func otherMouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+        if event.buttonNumber >= 0 && event.buttonNumber < 32 {
+            pressedMouseButtonsMask |= (1 << UInt(event.buttonNumber))
+        }
         sendMousePos(with: event)
         guard let surface else { return }
         _ = ghostty_surface_mouse_button(
@@ -689,7 +716,10 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
     }
 
     override func otherMouseUp(with event: NSEvent) {
-        sendMousePos(with: event)
+        if event.buttonNumber >= 0 && event.buttonNumber < 32 {
+            pressedMouseButtonsMask &= ~(1 << UInt(event.buttonNumber))
+        }
+        sendMousePos(with: event, clampToBounds: true)
         guard let surface else { return }
         _ = ghostty_surface_mouse_button(
             surface,
@@ -701,6 +731,7 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
 
     override func mouseEntered(with event: NSEvent) {
         super.mouseEntered(with: event)
+        releaseStuckMouseButtonsIfNeeded(with: event)
         sendMousePos(with: event)
     }
 
@@ -717,19 +748,20 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
     }
 
     override func mouseMoved(with event: NSEvent) {
+        releaseStuckMouseButtonsIfNeeded(with: event)
         sendMousePos(with: event)
     }
 
     override func mouseDragged(with event: NSEvent) {
-        sendMousePos(with: event)
+        sendMousePos(with: event, clampToBounds: true)
     }
 
     override func rightMouseDragged(with event: NSEvent) {
-        sendMousePos(with: event)
+        sendMousePos(with: event, clampToBounds: true)
     }
 
     override func otherMouseDragged(with event: NSEvent) {
-        sendMousePos(with: event)
+        sendMousePos(with: event, clampToBounds: true)
     }
 
     override func scrollWheel(with event: NSEvent) {

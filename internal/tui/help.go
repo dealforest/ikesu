@@ -248,6 +248,11 @@ func (a *App) helpMouse(ev input.Event) {
 		return
 	}
 	if ev.Kind == input.KindMouseMotion && h.dragging {
+		if m.Button == uv.MouseNone {
+			h.dragging = false
+			a.dirty = true
+			return
+		}
 		top := m.Y - h.rect.Y - 4 - h.grab
 		a.helpScrollBy(helpScrollFromThumb(body, maxScroll, top) - h.scroll)
 		return

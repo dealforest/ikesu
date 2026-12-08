@@ -142,6 +142,22 @@ final class IkesuClientGhosttyTests: XCTestCase {
         )
         XCTAssertEqual(topLeft.x, 125.5, accuracy: 0.001)
         XCTAssertEqual(topLeft.y, 200.0, accuracy: 0.001)
+
+        // Dragging or releasing outside the terminal bounds clamps to the edge so libghostty
+        // still delivers mouse release events when the pointer exits into the side browser.
+        let clampedRight = GhosttyMouseCoordinate.clampedTopLeftPoint(
+            localPoint: CGPoint(x: 920.0, y: -40.0),
+            boundsSize: CGSize(width: 800.0, height: 600.0)
+        )
+        XCTAssertEqual(clampedRight.x, 799.0, accuracy: 0.001)
+        XCTAssertEqual(clampedRight.y, 599.0, accuracy: 0.001)
+
+        let clampedLeftTop = GhosttyMouseCoordinate.clampedTopLeftPoint(
+            localPoint: CGPoint(x: -25.0, y: 650.0),
+            boundsSize: CGSize(width: 800.0, height: 600.0)
+        )
+        XCTAssertEqual(clampedLeftTop.x, 0.0, accuracy: 0.001)
+        XCTAssertEqual(clampedLeftTop.y, 0.0, accuracy: 0.001)
     }
 
     func testLaunchOptionsParsesEngine() {

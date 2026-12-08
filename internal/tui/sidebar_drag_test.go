@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/kazuph/ikesu/internal/config"
 	"github.com/kazuph/ikesu/internal/endpoint"
 	"github.com/kazuph/ikesu/internal/input"
@@ -229,5 +230,75 @@ func TestSidebarRightManualReloadThemeToggleRestoreAndDefault(t *testing.T) {
 		if a.st.RightSidebarArea().W != 38 {
 			t.Fatal("default view must follow config after double click")
 		}
+	}
+}
+
+func TestSidebarDragEndsWhenHoverReturnsWithoutButtonOrBlur(t *testing.T) {
+	for _, right := range []bool{false, true} {
+		name := "left"
+		if right {
+			name = "right"
+		}
+		t.Run(name+"/hover-without-button", func(t *testing.T) {
+			a := NewApp(model.New(t.TempDir(), 160, 30), runtime.NewSupervisor(), &bytes.Buffer{}, "")
+			a.setSidebarConfig(config.Config{}, true)
+			start := a.st.SidebarArea().W - 1
+			dragX := start + 5
+			reenterX := start + 25
+			if right {
+				start = a.st.RightSidebarArea().X
+				dragX = start - 5
+				reenterX = start - 25
+			}
+			sidebarEvent(a, input.KindMouseClick, start, 5)
+			sidebarEvent(a, input.KindMouseMotion, dragX, 5)
+			widthAfterDrag := a.st.SidebarArea().W
+			if right {
+				widthAfterDrag = a.st.RightSidebarArea().W
+			}
+			// Simulate mouse button released outside the terminal (no KindMouseRelease delivered),
+			// followed by pointer re-entering with no button held (SGR 1003 hover: Button == MouseNone).
+			a.onMouse(input.Event{Kind: input.KindMouseMotion, Mouse: uv.Mouse{X: reenterX, Y: 5, Button: uv.MouseNone}})
+			if a.sidebarGesture != nil {
+				t.Fatalf("sidebarGesture stayed active after buttonless hover re-entry")
+			}
+			got := a.st.SidebarArea().W
+			if right {
+				got = a.st.RightSidebarArea().W
+			}
+			if got != widthAfterDrag {
+				t.Fatalf("sidebar width moved on hover re-entry: got %d, want %d", got, widthAfterDrag)
+			}
+		})
+		t.Run(name+"/blur-cancels-drag", func(t *testing.T) {
+			a := NewApp(model.New(t.TempDir(), 160, 30), runtime.NewSupervisor(), &bytes.Buffer{}, "")
+			a.setSidebarConfig(config.Config{}, true)
+			start := a.st.SidebarArea().W - 1
+			dragX := start + 5
+			reenterX := start + 25
+			if right {
+				start = a.st.RightSidebarArea().X
+				dragX = start - 5
+				reenterX = start - 25
+			}
+			sidebarEvent(a, input.KindMouseClick, start, 5)
+			sidebarEvent(a, input.KindMouseMotion, dragX, 5)
+			widthAfterDrag := a.st.SidebarArea().W
+			if right {
+				widthAfterDrag = a.st.RightSidebarArea().W
+			}
+			a.onInput(input.Event{Kind: input.KindBlur})
+			if a.sidebarGesture != nil {
+				t.Fatalf("sidebarGesture stayed active after blur")
+			}
+			a.onMouse(input.Event{Kind: input.KindMouseMotion, Mouse: uv.Mouse{X: reenterX, Y: 5, Button: uv.MouseNone}})
+			got := a.st.SidebarArea().W
+			if right {
+				got = a.st.RightSidebarArea().W
+			}
+			if got != widthAfterDrag {
+				t.Fatalf("sidebar width moved after blur + hover: got %d, want %d", got, widthAfterDrag)
+			}
+		})
 	}
 }

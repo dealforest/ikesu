@@ -77,6 +77,16 @@ public enum GhosttyMouseCoordinate {
     public static func topLeftPoint(localPoint: CGPoint, boundsHeight: CGFloat) -> CGPoint {
         CGPoint(x: localPoint.x, y: boundsHeight - localPoint.y)
     }
+
+    public static func clampedTopLeftPoint(localPoint: CGPoint, boundsSize: CGSize) -> CGPoint {
+        let raw = topLeftPoint(localPoint: localPoint, boundsHeight: boundsSize.height)
+        let maxX = max(0, boundsSize.width - 1)
+        let maxY = max(0, boundsSize.height - 1)
+        return CGPoint(
+            x: min(max(raw.x, 0), maxX),
+            y: min(max(raw.y, 0), maxY)
+        )
+    }
 }
 
 public enum GhosttyControlTabAction: Equatable {

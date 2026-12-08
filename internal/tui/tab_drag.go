@@ -1,6 +1,7 @@
 package tui
 
 import (
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/kazuph/ikesu/internal/input"
 	"github.com/kazuph/ikesu/internal/model"
 	"github.com/kazuph/ikesu/internal/render"
@@ -17,6 +18,10 @@ func (a *App) tabGestureMouse(ev input.Event) {
 		return
 	}
 	m := ev.Mouse
+	if ev.Kind == input.KindMouseMotion && m.Button == uv.MouseNone {
+		a.tabGesture = nil
+		return
+	}
 	if ev.Kind == input.KindMouseMotion {
 		if m.X != g.x || m.Y != g.y {
 			g.moved = true
