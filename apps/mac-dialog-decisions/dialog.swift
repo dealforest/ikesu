@@ -928,7 +928,16 @@ final class DialogController: NSObject, NSWindowDelegate {
     if (pageCommentBubbleOpen || videoCommentPopoverOpen) && (event.keyCode == 53 || (cmd && (event.keyCode == 36 || event.keyCode == 76))) {
       return event
     }
-    if event.keyCode == 53 { later(); return nil }                 // Esc
+    if event.keyCode == 53 {                                        // Esc
+      // While text is being typed, Esc ends the typing and the window stays:
+      // an unfinished conversion is left to the input method to cancel,
+      // otherwise the field gives up the keyboard. What was typed is kept.
+      if let typing = window.firstResponder as? NSTextView, typing.isEditable {
+        if typing.hasMarkedText() { return event }
+        window.makeFirstResponder(nil); return nil
+      }
+      later(); return nil
+    }
     if cmd && (event.keyCode == 36 || event.keyCode == 76) {        // ⌘↩
       submit(); return nil
     }
