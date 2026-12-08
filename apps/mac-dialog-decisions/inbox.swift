@@ -468,7 +468,10 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
         return nil
       }
     }
-    return selectedController?.handleKey(event) ?? event
+    // A key the decision took (nil) must stop here. Passing it on as well made
+    // Space reach the video's own controls and undo the toggle.
+    guard let controller = selectedController else { return event }
+    return controller.handleKey(event)
   }
 
   func windowShouldClose(_ sender: NSWindow) -> Bool {
