@@ -49,10 +49,14 @@ func (v *Viewer) deliverInput(ui *App, pending viewerInput) {
 	after := ui.currentSizeTab()
 	basis := root.sizeOwners[after]
 	if after != before {
-		v.sizeOnTabEntry(ui)
+		v.sizeOnTabEntry(ui, before)
 		return
 	}
 	if selected {
+		if v.mobileAutoFit() && root.sizeOwners[after].viewer != v {
+			v.takeSize(root)
+			ui.syncLayout()
+		}
 		return
 	}
 	// The leader key only arms the next command. Classify that command
@@ -66,7 +70,7 @@ func (v *Viewer) deliverInput(ui *App, pending viewerInput) {
 	switch event.Kind {
 	case input.KindKey, input.KindPaste, input.KindMouseMotion, input.KindMouseWheel, input.KindFocus:
 	case input.KindMouseRelease:
-		if !resizing {
+		if !resizing && !v.mobileAutoFit() {
 			return
 		}
 	default:

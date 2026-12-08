@@ -21,7 +21,7 @@ import (
 	"github.com/kazuph/ikesu/internal/tui"
 )
 
-const version = "0.4.264"
+const version = "0.4.265"
 
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "__job-runner" {

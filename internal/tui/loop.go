@@ -408,7 +408,7 @@ func (a *App) exec(cmd model.Command) error {
 	a.recordClosedSpace(closing, effects)
 	for _, e := range effects {
 		if _, sync := e.(model.EffSyncLayout); sync && navigating {
-			a.viewerContext.sizeOnTabEntry(a)
+			a.viewerContext.sizeOnTabEntry(a, previousTab)
 			continue
 		}
 		if killed, ok := e.(model.EffKillPane); ok && killed.Pane == beforeFocus {

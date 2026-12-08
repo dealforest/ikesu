@@ -43,7 +43,13 @@ func (v *Viewer) SetVisible(a *App, visible bool) {
 func (v *Viewer) SelectWorkspace(a *App, id int) bool {
 	for index, workspace := range a.st.Workspaces {
 		if workspace.ID == id {
-			v.with(a, func(ui *App) { _ = ui.exec(model.CmdSelectWorkspace{Index: index}) })
+			v.with(a, func(ui *App) {
+				before := ui.currentSizeTab()
+				_ = ui.exec(model.CmdSelectWorkspace{Index: index})
+				if ui.currentSizeTab() != before || v.mobileAutoFit() {
+					v.sizeOnTabEntry(ui, before)
+				}
+			})
 			return true
 		}
 	}

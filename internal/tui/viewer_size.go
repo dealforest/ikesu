@@ -78,10 +78,29 @@ func (a *App) ptyRectForPane(pid int) (r layout.Rect) {
 	return r
 }
 
-// Do not recompute recorded geometry on navigation. Even the same owner
-// may have resized while visiting a different tab.
-func (v *Viewer) sizeOnTabEntry(ui *App) {
+// mobileAutoFit reports whether this viewer is an embedded phone client
+// (ui.native_menus = true, set by the Android bridge). Phone screens are much
+// narrower than desktop windows and do not emit terminal Focus-In (\x1b[I])
+// events, so claiming PTY size on open, pinch-zoom resize, tap, and tab entry
+// prevents desktop-wide panes from being hard-clipped at the right edge.
+func (v *Viewer) mobileAutoFit() bool {
+	return v != nil && v.app != nil && v.app.sidebarConfig.UI.NativeMenus
+}
+
+// Do not recompute recorded geometry on navigation for desktop viewers. Even
+// the same owner may have resized while visiting a different tab. Mobile
+// viewers immediately fit the entered tab to the phone viewport and release
+// the previous tab back to any desktop viewer displaying it.
+func (v *Viewer) sizeOnTabEntry(ui *App, previous *model.Tab) {
 	root := ui.viewerOwner
+	if v.mobileAutoFit() {
+		if previous != nil && previous != ui.currentSizeTab() {
+			v.releaseSizeTab(root, previous)
+		}
+		v.takeSize(root)
+		ui.syncLayout()
+		return
+	}
 	if basis, recorded := root.sizeOwners[ui.currentSizeTab()]; !recorded || basis.provisional {
 		v.takeSize(root)
 		ui.syncLayout()
@@ -89,6 +108,10 @@ func (v *Viewer) sizeOnTabEntry(ui *App) {
 }
 
 func (v *Viewer) takeSizeIfAvailable(a *App) {
+	if v.mobileAutoFit() {
+		v.takeSize(a)
+		return
+	}
 	if basis, recorded := a.sizeOwners[a.currentSizeTab()]; !recorded || basis.viewer == v {
 		v.takeSize(a)
 	}
@@ -153,13 +176,13 @@ func (v *Viewer) releaseSizeTab(a *App, tab *model.Tab) {
 	}
 	for _, remaining := range a.sizeViewers {
 		if remaining != v && remaining.sizeTab(a) == tab {
-			remaining.with(a, func(ui *App) { remaining.takeSize(a); ui.syncLayout() })
+			remaining.with(a, func(ui *App) { remaining.takeSize(a); ui.syncLayout(); ui.dirty = true })
 			return
 		}
 	}
 	basis := a.sizeOwners[tab]
 	basis.viewer = nil
-	basis.provisional = false
+	basis.provisional = v.mobileAutoFit()
 	a.sizeOwners[tab] = basis
 }
 
