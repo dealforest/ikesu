@@ -127,6 +127,7 @@ enum VideoLook {
   static let gutter: CGFloat = 40    // media column padding and scroller
   static let margin: CGFloat = 40    // kept free around the window
   static let caption: CGFloat = 62   // column insets and the file name above the video
+  static let tools: CGFloat = 170    // under the video: the tab bar's share, the tools row and the scene strip
 }
 
 func isVideoSource(_ source: String) -> Bool {
@@ -216,11 +217,15 @@ let pageSelectionScript = #"""
     if(text) out.push('選択した文：「'+text+'」');
     return out.slice(0,40);
   }
+  // Whether the page has anything to choose in it (a page that is only read has not).
+  function choosable(){
+    return manual!==null||!!document.querySelector('input:not([type=hidden]),select,textarea,[aria-pressed],[data-ikesu-selected],[data-ikesu-label]');
+  }
   function send(){
     timer=null;
-    var out=read(), key=JSON.stringify(out);
+    var out=read(), can=choosable(), key=JSON.stringify([out,can]);
     if(key===last) return; last=key;
-    try{window.webkit.messageHandlers.ikesuDecision.postMessage(out);}catch(e){}
+    try{window.webkit.messageHandlers.ikesuDecision.postMessage({lines:out,choosable:can});}catch(e){}
   }
   function soon(){if(timer===null) timer=setTimeout(send,60);}
   function touch(event){
@@ -540,6 +545,24 @@ final class DialogController: NSObject, NSWindowDelegate {
   var pageCommentBubbleOpen = false
   var mediaWidth: NSLayoutConstraint?
   var richWarningShown = false
+  // The media column: tabs on top when there are two or more things to look
+  // at, the one shown filling the column, and its tools fixed underneath.
+  let mediaPane = NSStackView()
+  let tabBar = MediaTabBar()
+  let mediaFooter = NSStackView()
+  let mediaFooterRule = NSBox()
+  var richTop: NSLayoutConstraint?
+  weak var richHint: NSView?
+  var fillSources: [String] = []            // videos and pages: each fills the column
+  var otherSources: [String] = []           // images and links: listed together
+  var mediaCaptions: [String: NSView] = [:]
+  var mediaFooters: [String: NSStackView] = [:]
+  var mediaToolRows: [String: NSStackView] = [:]
+  var mediaFits: [String: MediaFit] = [:]
+  var tabSeen: Set<String> = []
+  var currentTab: String?
+  var pageChoosable: [String: Bool] = [:]
+  var layingOutMedia = false
   let imageWork = OperationQueue()
   var answerPending = false
   let statusLabel = NSTextField(wrappingLabelWithString: "")
@@ -635,23 +658,28 @@ final class DialogController: NSObject, NSWindowDelegate {
     refreshSubmit()
     saveDraft()
   }
+  // One line in the page's toolbar; the whole of it is in the tooltip.
   func refreshPageStatusLabel(_ source: String) {
+    defer { refreshTabs() }
     guard let field = pageChoiceLabels[source] else { return }
     let comments = pageComments[source] ?? []
     let choices = pageChoices[source] ?? []
     var sections: [String] = []
     if !comments.isEmpty {
-      sections.append("ピン留めコメント \(comments.count) 件（送信時にまとめて送ります）")
+      sections.append("ピン留めコメント \(comments.count) 件")
     }
     if !choices.isEmpty {
-      sections.append("回答と一緒に送る内容：\n" + choices.map { "・" + $0 }.joined(separator: "\n"))
+      sections.append("回答と一緒に送る内容：" + choices.joined(separator: " ／ "))
     }
     if sections.isEmpty {
-      field.stringValue = "テキスト選択で引用・コメント、または「💬 コメント」でページ上にピン留めできます。"
+      field.stringValue = "文字を選ぶと引用・コメント、「💬 コメント」でページにピン留めできます。"
       field.textColor = .secondaryLabelColor
+      field.toolTip = nil
     } else {
-      field.stringValue = sections.joined(separator: "\n")
+      field.stringValue = sections.joined(separator: "　")
       field.textColor = .labelColor
+      field.toolTip = (comments.isEmpty ? [] : ["ピン留めコメント \(comments.count) 件（送信時にまとめて送ります）"]
+        + (choices.isEmpty ? [] : ["回答と一緒に送る内容："] + choices.map { "・" + $0 })).joined(separator: "\n")
     }
   }
 
@@ -707,6 +735,99 @@ final class DialogController: NSObject, NSWindowDelegate {
     answer(ids: ids)
   }
 
+  // MARK: media tabs
+
+  var tabKeys: [String] { fillSources.isEmpty ? [] : fillSources + (otherSources.isEmpty ? [] : [MediaTabBar.others]) }
+
+  func tabName(_ key: String) -> String {
+    if key == MediaTabBar.others { return "画像・リンク" }
+    var name = key.hasPrefix("/") ? (key as NSString).lastPathComponent : key
+    if name.count > 28 { name = String(name.prefix(13)) + "…" + String(name.suffix(13)) }
+    return name
+  }
+
+  // Why a tab still wants a look: never opened, or a page with something to
+  // choose in it and neither a choice nor a comment.
+  func tabNote(_ key: String) -> String? {
+    if key == MediaTabBar.others { return nil }   // links and images are for reference
+    if !tabSeen.contains(key) { return "（まだ開いていません）" }
+    if isPageSource(key), pageChoosable[key] == true, (pageChoices[key] ?? []).isEmpty, (pageComments[key] ?? []).isEmpty {
+      return "（ページの中で何も選んでいません）"
+    }
+    return nil
+  }
+
+  // Shows one tab (nil keeps the current one) and brings the bar, the cards
+  // and the footer tools in line with it.
+  func selectTab(_ key: String?) {
+    let keys = tabKeys
+    guard !keys.isEmpty else { refreshTabs(); return }
+    let previous = currentTab
+    if let key, keys.contains(key) { currentTab = key }
+    if currentTab == nil || !keys.contains(currentTab!) { currentTab = keys[0] }
+    let current = currentTab!
+    tabSeen.insert(current)
+    if previous != nil && previous != current { pauseVideos() }
+    if let fit = mediaFits[current], let video = videoViews.first(where: { $0.isDescendant(of: fit.view) }) { lastVideo = video }
+    refreshTabs()
+  }
+
+  func stepTab(_ delta: Int) {
+    let keys = tabKeys
+    guard keys.count > 1, let at = keys.firstIndex(of: currentTab ?? "") else { return }
+    selectTab(keys[(at + delta + keys.count) % keys.count])
+  }
+
+  func refreshTabs() {
+    let keys = tabKeys
+    let filling = !keys.isEmpty
+    let tabbed = keys.count > 1
+    let current = currentTab ?? keys.first
+    for (source, card) in mediaCards {
+      let mine = fillSources.contains(source) ? source == current : current == MediaTabBar.others
+      card.isHidden = filling && !mine
+      mediaCaptions[source]?.isHidden = tabbed && fillSources.contains(source)
+    }
+    richHint?.isHidden = filling && current != MediaTabBar.others
+    for (source, footer) in mediaFooters { footer.isHidden = source != current }
+    let tools = filling && current != MediaTabBar.others
+    mediaFooter.isHidden = !tools
+    mediaFooterRule.isHidden = !tools
+    tabBar.isHidden = !tabbed
+    richTop?.constant = filling ? 10 : 18
+    if tabbed {
+      tabBar.show(keys.enumerated().map { index, key in
+        MediaTabBar.Tab(key: key, title: "\(index + 1)  \(tabName(key))", selected: key == current, pending: tabNote(key) != nil,
+          toolTip: (key.hasPrefix("/") ? key : tabName(key)) + (tabNote(key) ?? ""))
+      })
+    }
+    layoutMedia()
+  }
+
+  // The shown video or page takes the room the column has under the tabs and
+  // above the tools; a page is laid out again for the column's width.
+  func layoutMedia() {
+    guard !layingOutMedia, let current = currentTab, let fit = mediaFits[current], let root = rootView,
+      let document = richScroll.documentView, richScroll.frame.height > 1 else { return }
+    layingOutMedia = true
+    defer { layingOutMedia = false }
+    root.layoutSubtreeIfNeeded()
+    if let web = fit.view as? WKWebView {
+      let zoom = pageZoom(width: richScroll.frame.width - 24)
+      if web.pageZoom != zoom { web.pageZoom = zoom }
+    }
+    let top = fit.view.convert(fit.view.bounds, to: document).minY
+    let room = max(fit.floor, (richScroll.contentView.bounds.height - top - 14).rounded(.down))
+    if abs(fit.height.constant - room) >= 0.5 {
+      fit.height.constant = room
+      root.layoutSubtreeIfNeeded()
+    }
+  }
+
+  @objc func mediaColumnResized(_ note: Notification) {
+    DispatchQueue.main.async { [weak self] in self?.layoutMedia() }
+  }
+
   @objc func later() { emit(["result": "later"]); close() }
 
   func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -748,6 +869,10 @@ final class DialogController: NSObject, NSWindowDelegate {
     }
     if cmd, let ch = event.charactersIgnoringModifiers, let n = Int(ch), n >= 1, n <= cards.count {
       cardClicked(cards[n - 1]); return nil
+    }
+    if cmd, tabKeys.count > 1, event.modifierFlags.intersection([.shift, .control, .option]) == [.shift],
+      event.keyCode == 30 || event.keyCode == 33 {                   // ⌘⇧] ⌘⇧[
+      stepTab(event.keyCode == 30 ? 1 : -1); return nil
     }
     // Space plays or pauses the video, unless it belongs to what has the
     // keyboard: text being typed, or a focused button.
@@ -1053,12 +1178,37 @@ final class DialogController: NSObject, NSWindowDelegate {
       mediaDocument.widthAnchor.constraint(equalTo: richScroll.contentView.widthAnchor),
       richStack.leadingAnchor.constraint(equalTo: mediaDocument.leadingAnchor, constant: 12),
       richStack.trailingAnchor.constraint(equalTo: mediaDocument.trailingAnchor, constant: -12),
-      richStack.topAnchor.constraint(equalTo: mediaDocument.topAnchor, constant: 18),
       richStack.bottomAnchor.constraint(equalTo: mediaDocument.bottomAnchor, constant: -14),
     ])
+    richTop = richStack.topAnchor.constraint(equalTo: mediaDocument.topAnchor, constant: 18)
+    richTop?.isActive = true
+    mediaFooterRule.boxType = .separator
+    mediaFooter.orientation = .vertical
+    mediaFooter.alignment = .leading
+    mediaFooter.spacing = 0
+    mediaFooter.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
+    mediaPane.orientation = .vertical
+    mediaPane.alignment = .leading
+    mediaPane.spacing = 0
+    mediaPane.translatesAutoresizingMaskIntoConstraints = false
+    for view in [tabBar, richScroll, mediaFooterRule, mediaFooter] as [NSView] {
+      view.translatesAutoresizingMaskIntoConstraints = false
+      mediaPane.addArrangedSubview(view)
+      view.widthAnchor.constraint(equalTo: mediaPane.widthAnchor).isActive = true
+    }
+    richScroll.setContentHuggingPriority(.defaultLow, for: .vertical)
+    richScroll.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+    for view in [tabBar, mediaFooterRule, mediaFooter] as [NSView] {
+      view.setContentHuggingPriority(.required, for: .vertical)
+      view.isHidden = true
+    }
+    tabBar.onSelect = { [weak self] in self?.selectTab($0) }
+    richScroll.contentView.postsFrameChangedNotifications = true
+    NotificationCenter.default.addObserver(self, selector: #selector(mediaColumnResized(_:)), name: NSView.frameDidChangeNotification, object: richScroll.contentView)
     // Videos lead the list, so the first one is in view without scrolling.
     let sources = spec.media_sources ?? []
     for source in sources.filter(isVideoSource) + sources.filter({ !isVideoSource($0) }) { _ = mediaCard(source) }
+    selectTab(nil)
 
     if let details = spec.details, !details.isEmpty {
       let grid = NSStackView()
@@ -1205,15 +1355,15 @@ final class DialogController: NSObject, NSWindowDelegate {
 
     let root = KeyRootView()
     root.addSubview(scroll)
-    root.addSubview(richScroll)
+    root.addSubview(mediaPane)
     root.addSubview(separator)
     root.addSubview(bottom)
     NSLayoutConstraint.activate([
       scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-      scroll.trailingAnchor.constraint(equalTo: richScroll.leadingAnchor),
-      richScroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-      richScroll.topAnchor.constraint(equalTo: root.topAnchor),
-      richScroll.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
+      scroll.trailingAnchor.constraint(equalTo: mediaPane.leadingAnchor),
+      mediaPane.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+      mediaPane.topAnchor.constraint(equalTo: root.topAnchor),
+      mediaPane.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
       scroll.topAnchor.constraint(equalTo: root.topAnchor),
       separator.leadingAnchor.constraint(equalTo: root.leadingAnchor),
       separator.trailingAnchor.constraint(equalTo: root.trailingAnchor),
@@ -1227,7 +1377,7 @@ final class DialogController: NSObject, NSWindowDelegate {
     let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
     func mediaColumn(_ multiplier: CGFloat) {
       mediaWidth?.isActive = false
-      mediaWidth = richScroll.widthAnchor.constraint(equalTo: root.widthAnchor, multiplier: multiplier)
+      mediaWidth = mediaPane.widthAnchor.constraint(equalTo: root.widthAnchor, multiplier: multiplier)
       mediaWidth?.isActive = true
     }
     let wide = hasVideo || hasPage
@@ -1258,14 +1408,14 @@ final class DialogController: NSObject, NSWindowDelegate {
       // The video has to fit above the fixed bottom bar: narrow it (and the
       // window) when the screen is short, then give the window that height.
       let limit = screen.height - VideoLook.margin - chromeHeight
-      video = videoWidth(screen: screen.size, regionHeight: limit - bottomHeight - 2)
+      video = videoWidth(screen: screen.size, regionHeight: limit - bottomHeight - 2 - VideoLook.tools)
       width = videoWindowWidth(video: video)
       mediaColumn((video + VideoLook.gutter) / width)
       panel.setContentSize(NSSize(width: width, height: 400))
       root.layoutSubtreeIfNeeded()
       contentHeight = stack.fittingSize.height + 32
       bottomHeight = bottom.fittingSize.height
-      let region = max(contentHeight, VideoLook.caption + (video * 9 / 16).rounded(.up))
+      let region = max(contentHeight, VideoLook.caption + (video * 9 / 16).rounded(.up) + VideoLook.tools)
       height = min(max(region + bottomHeight + 2, Look.width * 0.6), limit)
     } else if hasPage {
       // A page takes the room the screen has above the fixed bottom bar.
@@ -1417,10 +1567,158 @@ final class PageNavigation: NSObject, WKNavigationDelegate {
   }
 }
 
+// A video's frame or a page, and the height it is given in the column.
+struct MediaFit {
+  let view: NSView
+  let height: NSLayoutConstraint
+  let floor: CGFloat
+}
+
+// One tab of the media column. It reads as a tab, not a button: no bezel, the
+// chosen one tinted and underlined in the accent colour like the chosen row
+// of the decision list, the rest plain, all standing on one rule.
+final class MediaTabItem: NSView {
+  let key: String
+  var onSelect: ((String) -> Void)?
+  let titleLabel = NSTextField(labelWithString: "")
+  let dot = NSView()
+  private let underline = NSView()
+  private var tracking: NSTrackingArea?
+  private var hovering = false { didSet { refreshAppearance() } }
+  var selected = false { didSet { refreshAppearance() } }
+  var pending = false { didSet { dot.isHidden = !pending } }
+
+  init(key: String) {
+    self.key = key
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.cornerRadius = 7
+    layer?.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]   // the top two (not flipped)
+    translatesAutoresizingMaskIntoConstraints = false
+    titleLabel.lineBreakMode = .byTruncatingMiddle
+    titleLabel.translatesAutoresizingMaskIntoConstraints = false
+    titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    dot.wantsLayer = true
+    dot.layer?.cornerRadius = 4
+    dot.translatesAutoresizingMaskIntoConstraints = false
+    dot.isHidden = true
+    dot.toolTip = "まだ確認していません"
+    underline.wantsLayer = true
+    underline.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(titleLabel); addSubview(dot); addSubview(underline)
+    NSLayoutConstraint.activate([
+      titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+      titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+      dot.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 7),
+      dot.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+      dot.centerYAnchor.constraint(equalTo: centerYAnchor),
+      dot.widthAnchor.constraint(equalToConstant: 8), dot.heightAnchor.constraint(equalToConstant: 8),
+      underline.leadingAnchor.constraint(equalTo: leadingAnchor), underline.trailingAnchor.constraint(equalTo: trailingAnchor),
+      underline.bottomAnchor.constraint(equalTo: bottomAnchor), underline.heightAnchor.constraint(equalToConstant: 2),
+      widthAnchor.constraint(lessThanOrEqualToConstant: 260),
+    ])
+    setAccessibilityElement(true)
+    setAccessibilityRole(.radioButton)
+    refreshAppearance()
+  }
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
+    addTrackingArea(area)
+    tracking = area
+  }
+  override func mouseEntered(with event: NSEvent) { hovering = true }
+  override func mouseExited(with event: NSEvent) { hovering = false }
+  override func mouseDown(with event: NSEvent) { onSelect?(key) }
+  override func accessibilityPerformPress() -> Bool { onSelect?(key); return true }
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    refreshAppearance()
+  }
+
+  private func refreshAppearance() {
+    titleLabel.font = NSFont.systemFont(ofSize: 13, weight: selected ? .semibold : .regular)
+    titleLabel.textColor = selected ? .labelColor : .secondaryLabelColor
+    setAccessibilityValue(selected)
+    effectiveAppearance.performAsCurrentDrawingAppearance {
+      dot.layer?.backgroundColor = Look.accent.cgColor
+      underline.layer?.backgroundColor = selected ? Look.accent.cgColor : NSColor.clear.cgColor
+      layer?.backgroundColor = selected ? Look.accent.withAlphaComponent(0.16).cgColor
+        : hovering ? NSColor.labelColor.withAlphaComponent(0.06).cgColor : NSColor.clear.cgColor
+    }
+  }
+}
+
+final class MediaTabBar: NSView {
+  static let others = "\u{0}others"   // the tab that lists images and links
+  struct Tab {
+    let key: String, title: String, selected: Bool, pending: Bool, toolTip: String
+  }
+  var onSelect: ((String) -> Void)?
+  private(set) var items: [MediaTabItem] = []
+  private let strip = NSStackView()
+  private let hint = NSTextField(labelWithString: "⌘⇧[ / ⌘⇧]")
+  private let rule = NSBox()
+
+  init() {
+    super.init(frame: .zero)
+    strip.orientation = .horizontal
+    strip.alignment = .bottom
+    strip.spacing = 2
+    strip.translatesAutoresizingMaskIntoConstraints = false
+    hint.font = NSFont.systemFont(ofSize: 11)
+    hint.textColor = .tertiaryLabelColor
+    hint.toolTip = "⌘⇧] で次のタブ、⌘⇧[ で前のタブ"
+    hint.translatesAutoresizingMaskIntoConstraints = false
+    hint.setContentCompressionResistancePriority(.required, for: .horizontal)
+    rule.boxType = .separator
+    rule.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(rule); addSubview(strip); addSubview(hint)
+    NSLayoutConstraint.activate([
+      heightAnchor.constraint(equalToConstant: 38),
+      strip.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+      strip.bottomAnchor.constraint(equalTo: rule.topAnchor),
+      strip.heightAnchor.constraint(equalToConstant: 30),
+      strip.trailingAnchor.constraint(lessThanOrEqualTo: hint.leadingAnchor, constant: -10),
+      hint.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+      hint.centerYAnchor.constraint(equalTo: strip.centerYAnchor),
+      rule.leadingAnchor.constraint(equalTo: leadingAnchor), rule.trailingAnchor.constraint(equalTo: trailingAnchor),
+      rule.bottomAnchor.constraint(equalTo: bottomAnchor),
+    ])
+  }
+  required init?(coder: NSCoder) { fatalError() }
+
+  func show(_ tabs: [Tab]) {
+    if items.map(\.key) != tabs.map(\.key) {
+      for item in items { strip.removeArrangedSubview(item); item.removeFromSuperview() }
+      items = tabs.map { tab in
+        let item = MediaTabItem(key: tab.key)
+        item.onSelect = { [weak self] in self?.onSelect?($0) }
+        strip.addArrangedSubview(item)
+        item.heightAnchor.constraint(equalTo: strip.heightAnchor).isActive = true
+        return item
+      }
+    }
+    for (item, tab) in zip(items, tabs) {
+      item.titleLabel.stringValue = tab.title
+      item.selected = tab.selected
+      item.pending = tab.pending
+      item.toolTip = tab.toolTip
+      item.setAccessibilityLabel(tab.title + (tab.pending ? "（未確認）" : ""))
+    }
+  }
+}
+
 final class PageSelection: NSObject, WKScriptMessageHandler {
   var receive: ([String]) -> Void = { _ in }
+  var choosable: (Bool) -> Void = { _ in }
   func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-    guard message.frameInfo.isMainFrame, let lines = message.body as? [Any] else { return }
+    guard message.frameInfo.isMainFrame, let body = message.body as? [String: Any], let lines = body["lines"] as? [Any] else { return }
+    choosable(body["choosable"] as? Bool ?? false)
     receive(lines.compactMap { $0 as? String }.map { String($0.prefix(500)) }.filter { !$0.isEmpty }.prefix(40).map { $0 })
   }
 }
@@ -1690,29 +1988,55 @@ extension DialogController {
     caption.delegate = self
     richStack.addArrangedSubview(card)
     card.widthAnchor.constraint(equalTo: richStack.widthAnchor).isActive = true
-    if isVideoSource(source), let original = source.hasPrefix("/") ? URL(fileURLWithPath: source) : URL(string: source) {
-      // The same video in its own app (QuickTime and so on): full screen, frame by frame.
-      // The button sits beside the name, above the video, so it is in view without scrolling.
-      // The panel's players stop first so the sound does not play twice.
-      let button = SourceOpenButton(title: "別のアプリで開く", target: nil, action: nil)
-      button.bezelStyle = .rounded; button.controlSize = .small; button.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-      button.source = original
-      button.open = { [weak self] in self?.pauseVideos(); _ = self?.openLink($0) }
-      button.target = button; button.action = #selector(SourceOpenButton.press)
-      button.toolTip = source.hasPrefix("/") ? "元のファイルを既定のアプリで開きます。" : "元の URL を既定のブラウザで開きます。"
-      button.setContentHuggingPriority(.required, for: .horizontal)
-      button.setContentCompressionResistancePriority(.required, for: .horizontal)
-      caption.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-      let head = NSStackView(views: [caption, button])
-      head.orientation = .horizontal; head.alignment = .centerY; head.spacing = 8
-      card.addArrangedSubview(head)
-      head.widthAnchor.constraint(equalTo: card.widthAnchor).isActive = true
-    } else {
-      card.addArrangedSubview(caption)
-      caption.widthAnchor.constraint(equalTo: card.widthAnchor).isActive = true
-    }
+    card.addArrangedSubview(caption)
+    caption.widthAnchor.constraint(equalTo: card.widthAnchor).isActive = true
+    mediaCaptions[source] = caption
     mediaCards[source] = card
+    if isVideoSource(source) || isPageSource(source) { fill(source, video: isVideoSource(source)) } else { otherSources.append(source) }
+    selectTab(nil)
     return card
+  }
+
+  // A video or a page fills the column; what acts on it sits in a row fixed
+  // under the column, like a toolbar. A source that only turns out to be one
+  // when its content arrives is taken out of the list of images and links.
+  func fill(_ source: String, video: Bool) {
+    guard !fillSources.contains(source) else { return }
+    otherSources.removeAll { $0 == source }
+    fillSources.append(source)
+    let tools = NSStackView()
+    tools.orientation = .horizontal; tools.alignment = .centerY; tools.spacing = 8
+    let button = SourceOpenButton(title: video ? "別のアプリで開く" : "ブラウザで開く", target: nil, action: nil)
+    button.bezelStyle = .rounded; button.controlSize = .small; button.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+    button.source = source.hasPrefix("/") ? URL(fileURLWithPath: source) : URL(string: source)
+    // The panel's players stop first so the sound does not play twice.
+    button.open = { [weak self] in if video { self?.pauseVideos() }; _ = self?.openLink($0) }
+    button.target = button; button.action = #selector(SourceOpenButton.press)
+    button.toolTip = !video ? "元のファイルを既定のブラウザで開きます。ブラウザで選んだ内容は回答に入りません。"
+      : source.hasPrefix("/") ? "元のファイルを既定のアプリで開きます。" : "元の URL を既定のブラウザで開きます。"
+    button.setContentHuggingPriority(.required, for: .horizontal)
+    button.setContentCompressionResistancePriority(.required, for: .horizontal)
+    let note = label(video ? "space で再生・停止、← → で場面を移ります。" : "", size: NSFont.smallSystemFontSize, color: .secondaryLabelColor, selectable: false)
+    note.lineBreakMode = .byTruncatingTail
+    note.maximumNumberOfLines = 1
+    note.cell?.wraps = false
+    note.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    note.setContentHuggingPriority(.defaultLow, for: .horizontal)
+    tools.addArrangedSubview(button)
+    tools.addArrangedSubview(note)
+    let footer = NSStackView(views: [tools])
+    footer.orientation = .vertical; footer.alignment = .leading; footer.spacing = 6
+    footer.isHidden = true
+    mediaFooter.addArrangedSubview(footer)
+    footer.widthAnchor.constraint(equalTo: mediaFooter.widthAnchor, constant: -24).isActive = true
+    tools.widthAnchor.constraint(equalTo: footer.widthAnchor).isActive = true
+    mediaFooters[source] = footer
+    mediaToolRows[source] = tools
+    if !video {
+      pageChoiceLabels[source] = note
+      if !pageOrder.contains(source) { pageOrder.append(source) }
+      refreshPageStatusLabel(source)
+    }
   }
 
   func connectMediaLinks(_ view: NSView) {
@@ -1749,6 +2073,7 @@ extension DialogController {
     } else if status == "rich_image", let path = message["path"] as? String {
       loadRichImage(path, into: group)
     } else if status == "rich_video", let path = message["path"] as? String {
+      fill(source, video: true)
       let url = URL(fileURLWithPath: path)
       let video: NSView
       if ["webm", "ogv", "ogg"].contains(url.pathExtension.lowercased()) {
@@ -1773,8 +2098,24 @@ extension DialogController {
       }
       video.translatesAutoresizingMaskIntoConstraints = false
       videoViews.append(video)
-      group.addArrangedSubview(video)
-      NSLayoutConstraint.activate([video.widthAnchor.constraint(equalTo: group.widthAnchor), video.heightAnchor.constraint(equalTo: video.widthAnchor, multiplier: 9.0 / 16.0)])
+      // The video keeps 16:9 inside a box as tall as the column has room for.
+      let frame = NSView()
+      frame.translatesAutoresizingMaskIntoConstraints = false
+      frame.addSubview(video)
+      group.addArrangedSubview(frame)
+      let span = richScroll.frame.width - 24
+      let tall = frame.heightAnchor.constraint(equalToConstant: ((span > 0 ? span : VideoLook.target) * 9 / 16).rounded(.down))
+      let wide = video.widthAnchor.constraint(equalTo: frame.widthAnchor)
+      // Weaker than the window keeping its size: a column wider than the
+      // video can use leaves room beside it, it does not narrow the window.
+      wide.priority = NSLayoutConstraint.Priority(rawValue: NSLayoutConstraint.Priority.windowSizeStayPut.rawValue - 10)
+      NSLayoutConstraint.activate([
+        frame.widthAnchor.constraint(equalTo: group.widthAnchor), tall,
+        video.centerXAnchor.constraint(equalTo: frame.centerXAnchor), video.centerYAnchor.constraint(equalTo: frame.centerYAnchor),
+        video.heightAnchor.constraint(equalTo: video.widthAnchor, multiplier: 9.0 / 16.0),
+        video.widthAnchor.constraint(lessThanOrEqualTo: frame.widthAnchor), video.heightAnchor.constraint(lessThanOrEqualTo: frame.heightAnchor), wide,
+      ])
+      mediaFits[source] = MediaFit(view: frame, height: tall, floor: 120)
       let videoName = source.hasPrefix("/") ? (source as NSString).lastPathComponent : source
       let timeline = VideoSceneTimelineView(videoName: videoName)
       timeline.onSelectTime = { [weak self, weak video] seconds in
@@ -1789,17 +2130,23 @@ extension DialogController {
       }
       if !videoOrder.contains(source) { videoOrder.append(source) }
       videoTimelines[ObjectIdentifier(video)] = timeline
-      group.addArrangedSubview(timeline)
-      timeline.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
+      // The scene strip is one of the video's tools: under the column, in view
+      // whatever the video's size.
+      let under: NSStackView = mediaFooters[source] ?? group
+      under.addArrangedSubview(timeline)
+      timeline.widthAnchor.constraint(equalTo: under.widthAnchor).isActive = true
       loadVideoScenes(url: url, into: timeline)
+      selectTab(nil)
     } else if status == "rich_page", let path = message["path"] as? String {
       // The private copy is one file: it can read itself and nothing else on
       // disk. Links to other places open in the browser.
+      fill(source, video: false)
       let url = URL(fileURLWithPath: path)
       let configuration = WKWebViewConfiguration()
       configuration.websiteDataStore = .nonPersistent()
       let choices = PageSelection()
       choices.receive = { [weak self] in self?.receivePageChoices(source, $0) }
+      choices.choosable = { [weak self] in self?.pageChoosable[source] = $0 }
       pageHandlers.append(choices)
       configuration.userContentController.add(choices, name: "ikesuDecision")
       configuration.userContentController.addUserScript(WKUserScript(source: pageSelectionScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
@@ -1819,22 +2166,17 @@ extension DialogController {
       pageViews.append(web)
       group.addArrangedSubview(web)
       let box = pageBox > 0 ? pageBox : hasVideo ? (column * 9 / 16).rounded(.down) : PageLook.floor
-      NSLayoutConstraint.activate([web.widthAnchor.constraint(equalTo: group.widthAnchor), web.heightAnchor.constraint(equalToConstant: box)])
-      let button = SourceOpenButton(title: "ブラウザで開く", target: nil, action: nil)
-      button.bezelStyle = .rounded
-      button.source = URL(fileURLWithPath: source.hasPrefix("/") ? source : path)
-      button.open = { [weak self] in _ = self?.openLink($0) }
-      button.target = button; button.action = #selector(SourceOpenButton.press)
-      button.toolTip = "元のファイルを既定のブラウザで開きます。ブラウザで選んだ内容は回答に入りません。"
+      let tall = web.heightAnchor.constraint(equalToConstant: box)
+      NSLayoutConstraint.activate([web.widthAnchor.constraint(equalTo: group.widthAnchor), tall])
+      mediaFits[source] = MediaFit(view: web, height: tall, floor: PageLook.floor)
       let commentModeBtn = PageCommentModeButton(webView: web)
+      commentModeBtn.controlSize = .small; commentModeBtn.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+      commentModeBtn.setContentHuggingPriority(.required, for: .horizontal)
+      commentModeBtn.setContentCompressionResistancePriority(.required, for: .horizontal)
       pageCommentButtons[source] = commentModeBtn
-      let chosen = label("テキスト選択で引用・コメント、または「💬 コメント」でページ上にピン留めできます。", size: Look.small, color: .secondaryLabelColor, selectable: false)
-      pageChoiceLabels[source] = chosen
+      mediaToolRows[source]?.insertArrangedSubview(commentModeBtn, at: 0)
       if !pageOrder.contains(source) { pageOrder.append(source) }
-      let row = NSStackView(views: [commentModeBtn, button, chosen])
-      row.orientation = .horizontal; row.alignment = .top; row.spacing = 8
-      group.addArrangedSubview(row)
-      row.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
+      refreshPageStatusLabel(source)
     }
   }
   func loadRichImage(_ path: String, into stack: NSStackView, height: CGFloat = 160) {
@@ -1849,6 +2191,8 @@ extension DialogController {
             let hint = label("画像内の秘密は伏せ字になりません。", size: Look.small, color: .secondaryLabelColor, selectable: false)
             let videos = (self.spec.media_sources ?? []).filter(isVideoSource).count
             self.richStack.insertArrangedSubview(hint, at: min(videos, self.richStack.arrangedSubviews.count))
+            self.richHint = hint
+            self.refreshTabs()
           }
           let button = ImagePreviewButton(path: path, bitmap: bitmap, maxHeight: height)
           stack.addArrangedSubview(button)
