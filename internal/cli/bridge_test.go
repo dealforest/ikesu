@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/kazuph/ikesu/internal/bridge/android"
+	"github.com/kazuph/ikesu/internal/plugin"
 )
 
 func TestBridgeAndroidCLIRelayDevicesRevoke(t *testing.T) {
@@ -77,5 +78,52 @@ func TestBridgeAndroidCLIRelayDevicesRevoke(t *testing.T) {
 	code, emptyOut, _ := runBridge("devices")
 	if code != 0 || !strings.Contains(emptyOut, "登録済みの端末はありません") {
 		t.Fatalf("expected empty devices list, got %q", emptyOut)
+	}
+}
+
+func TestBridgePluginEntrypointsExistAndParse(t *testing.T) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	repoRoot := filepath.Clean(filepath.Join(wd, "..", ".."))
+	cases := []struct {
+		dir      string
+		pluginID string
+		subcmd   string
+	}{
+		{dir: filepath.Join(repoRoot, "apps", "android", "bridge"), pluginID: "kazuph.android", subcmd: "bridge android ensure"},
+		{dir: filepath.Join(repoRoot, "apps", "mac-dialog-decisions"), pluginID: "kazuph.mac-dialog-decisions", subcmd: "bridge mac-dialog ensure"},
+		{dir: filepath.Join(repoRoot, "apps", "slack-decisions"), pluginID: "kazuph.slack-decisions", subcmd: "bridge slack ensure"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.pluginID, func(t *testing.T) {
+			manifestPath := filepath.Join(tc.dir, "ikesu-plugin.toml")
+			manifest, resolvedPath, err := plugin.ReadManifest(manifestPath, "0.4.264")
+			if err != nil {
+				t.Fatalf("ReadManifest(%s): %v", manifestPath, err)
+			}
+			if resolvedPath != manifestPath {
+				t.Fatalf("resolvedPath = %q, want %q", resolvedPath, manifestPath)
+			}
+			if manifest.ID != tc.pluginID {
+				t.Fatalf("manifest.ID = %q, want %q", manifest.ID, tc.pluginID)
+			}
+			ensurePath := filepath.Join(tc.dir, "ensure-daemon")
+			info, err := os.Stat(ensurePath)
+			if err != nil {
+				t.Fatalf("stat %s: %v", ensurePath, err)
+			}
+			if info.Mode()&0111 == 0 {
+				t.Fatalf("%s is not executable (mode=%o)", ensurePath, info.Mode())
+			}
+			body, err := os.ReadFile(ensurePath)
+			if err != nil {
+				t.Fatalf("read %s: %v", ensurePath, err)
+			}
+			if !strings.Contains(string(body), tc.subcmd) {
+				t.Fatalf("%s does not invoke %q: %q", ensurePath, tc.subcmd, string(body))
+			}
+		})
 	}
 }
