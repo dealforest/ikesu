@@ -183,6 +183,14 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
   private let detailContainer = NSView()
   private var mountedView: NSView?
   private var hasPositionedWindow = false
+  // The list can be folded away so the decision takes the whole window.
+  // Its switch is the sidebar icon at the left end of the title bar, lit
+  // while the list is shown; folded, the number waiting stands beside it.
+  let listToggle = FirstClickButton(title: "", target: nil, action: nil)
+  private let foldedCountLabel = NSTextField(labelWithString: "")
+  private(set) var listHidden = false
+  private var listShown: [NSLayoutConstraint] = []
+  private var listFolded: [NSLayoutConstraint] = []
 
   var onWindowShouldClose: (() -> Void)?
   var onSelectionChanged: ((String?) -> Void)?
@@ -212,6 +220,74 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
     panel.collectionBehavior = [.moveToActiveSpace]
     panel.minSize = NSSize(width: 720 + DecisionInboxWindow.sidebarWidth, height: 340)
     buildLayout()
+    buildListToggle()
+  }
+
+  private func buildListToggle() {
+    listToggle.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: nil)
+    listToggle.imagePosition = .imageOnly
+    listToggle.bezelStyle = .accessoryBarAction
+    listToggle.isBordered = false
+    listToggle.refusesFirstResponder = true
+    listToggle.focusRingType = .none
+    listToggle.target = self
+    listToggle.action = #selector(toggleList)
+    listToggle.translatesAutoresizingMaskIntoConstraints = false
+    foldedCountLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
+    foldedCountLabel.textColor = .white
+    foldedCountLabel.alignment = .center
+    foldedCountLabel.wantsLayer = true
+    foldedCountLabel.layer?.cornerRadius = 8
+    foldedCountLabel.layer?.backgroundColor = Look.accent.cgColor
+    foldedCountLabel.translatesAutoresizingMaskIntoConstraints = false
+    foldedCountLabel.isHidden = true
+    let holder = NSView(frame: NSRect(x: 0, y: 0, width: 64, height: 28))
+    holder.addSubview(listToggle)
+    holder.addSubview(foldedCountLabel)
+    NSLayoutConstraint.activate([
+      listToggle.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 6),
+      listToggle.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
+      listToggle.widthAnchor.constraint(equalToConstant: 28), listToggle.heightAnchor.constraint(equalToConstant: 24),
+      foldedCountLabel.leadingAnchor.constraint(equalTo: listToggle.trailingAnchor, constant: 2),
+      foldedCountLabel.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
+      foldedCountLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 18),
+      foldedCountLabel.heightAnchor.constraint(equalToConstant: 16),
+    ])
+    let bar = NSTitlebarAccessoryViewController()
+    bar.view = holder
+    bar.layoutAttribute = .leading
+    panel.addTitlebarAccessoryViewController(bar)
+    refreshListToggle()
+  }
+
+  // Folds the list away, or brings it back. The window keeps its size.
+  @objc func toggleList() {
+    listHidden.toggle()
+    if listHidden {
+      NSLayoutConstraint.deactivate(listShown)
+      sidebarContainer.isHidden = true
+      divider.isHidden = true
+      NSLayoutConstraint.activate(listFolded)
+    } else {
+      NSLayoutConstraint.deactivate(listFolded)
+      sidebarContainer.isHidden = false
+      divider.isHidden = false
+      NSLayoutConstraint.activate(listShown)
+    }
+    refreshListToggle()
+    panel.contentView?.layoutSubtreeIfNeeded()
+  }
+
+  private func refreshListToggle() {
+    let name = listHidden ? "判断待ちの一覧を表示" : "判断待ちの一覧を隠す"
+    listToggle.contentTintColor = listHidden ? .secondaryLabelColor : .controlAccentColor
+    listToggle.setAccessibilityLabel(name)
+    listToggle.toolTip = listHidden
+      ? "判断待ちの一覧を表示します。（⌘B）"
+      : "左の判断待ちの一覧を畳んで、選んでいる判断待ちを窓いっぱいに広げます。畳んだままでも ⌘[ / ⌘] で切り替えられます。（⌘B）"
+    foldedCountLabel.stringValue = "\(entries.count)"
+    foldedCountLabel.isHidden = !(listHidden && entries.count > 1)
+    foldedCountLabel.toolTip = "判断待ちが \(entries.count) 件あります"
   }
 
   private func buildLayout() {
@@ -300,7 +376,9 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
     root.addSubview(divider)
     root.addSubview(detailContainer)
 
-    NSLayoutConstraint.activate([
+    listShown = [detailContainer.leadingAnchor.constraint(equalTo: divider.trailingAnchor)]
+    listFolded = [detailContainer.leadingAnchor.constraint(equalTo: root.leadingAnchor)]
+    NSLayoutConstraint.activate(listShown + [
       sidebarContainer.leadingAnchor.constraint(equalTo: root.leadingAnchor),
       sidebarContainer.topAnchor.constraint(equalTo: root.topAnchor),
       sidebarContainer.bottomAnchor.constraint(equalTo: root.bottomAnchor),
@@ -311,7 +389,6 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
       divider.bottomAnchor.constraint(equalTo: root.bottomAnchor),
       divider.widthAnchor.constraint(equalToConstant: 1),
 
-      detailContainer.leadingAnchor.constraint(equalTo: divider.trailingAnchor),
       detailContainer.trailingAnchor.constraint(equalTo: root.trailingAnchor),
       detailContainer.topAnchor.constraint(equalTo: root.topAnchor),
       detailContainer.bottomAnchor.constraint(equalTo: root.bottomAnchor),
@@ -449,6 +526,10 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
   func handleKey(_ event: NSEvent) -> NSEvent? {
     guard event.window === panel else { return event }
     let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
+    if mods == [.command], event.charactersIgnoringModifiers?.lowercased() == "b" {
+      toggleList()
+      return nil
+    }
     if entries.count > 1 {
       // ⌘[ / ⌘] or ⌥↑ / ⌥↓ switch between pending decisions.
       if mods == [.command], event.charactersIgnoringModifiers == "[" {
@@ -506,6 +587,7 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
 
   private func refreshHeaderAndTitle() {
     countBadgeLabel.stringValue = "\(entries.count)"
+    refreshListToggle()
     shortcutHintLabel.isHidden = entries.count <= 1
     if let selected = selectedController {
       if entries.count > 1 {
