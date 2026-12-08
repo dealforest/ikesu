@@ -86,7 +86,7 @@ public enum LocalDocumentRenderer {
         let text = decodeText(data)
         let title = url.lastPathComponent
         if isMarkdownFile(url) {
-            return renderMarkdownHTML(text, title: title)
+            return renderMarkdownHTML(text, title: title, baseURL: url.deletingLastPathComponent())
         }
         return renderPlainTextHTML(text, title: title)
     }
@@ -327,15 +327,24 @@ public enum LocalDocumentRenderer {
         """
     }
 
-    public static func renderMarkdownHTML(_ markdown: String, title: String) -> String {
+    public static func renderMarkdownHTML(_ markdown: String, title: String, baseURL: URL? = nil) -> String {
         let escapedTitle = escapeHTML(title)
-        let bodyHTML = markdownToHTMLBody(markdown)
+        let baseTag: String
+        if let baseURL {
+            let dirURL = baseURL.isFileURL && !baseURL.hasDirectoryPath
+                ? baseURL.appendingPathComponent("", isDirectory: true)
+                : baseURL
+            baseTag = "\n        <base href=\"\(escapeHTML(dirURL.absoluteString))\">"
+        } else {
+            baseTag = ""
+        }
+        let bodyHTML = markdownToHTMLBody(markdown, baseURL: baseURL)
         return """
         <!doctype html>
         <html lang="ja">
         <head>
         <meta charset="utf-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="viewport" content="width=device-width, initial-scale=1">\(baseTag)
         <title>\(escapedTitle)</title>
         <style>
         :root { color-scheme: light dark; }
@@ -408,6 +417,20 @@ public enum LocalDocumentRenderer {
         }
         th { background: #f6f8fa; font-weight: 600; white-space: nowrap; }
         tr:nth-child(even) td { background: rgba(175, 184, 193, 0.08); }
+        img {
+          max-width: 100%;
+          height: auto;
+          border-radius: 6px;
+          vertical-align: middle;
+        }
+        td img, th img {
+          max-width: 280px;
+          max-height: 280px;
+          width: auto;
+          height: auto;
+          display: block;
+          margin: 4px 0;
+        }
         @media (prefers-color-scheme: dark) {
           body { background: #161821; color: #d8dee9; }
           h1 { border-bottom-color: #2e3440; }
@@ -432,7 +455,7 @@ public enum LocalDocumentRenderer {
 
     // MARK: - Lightweight GFM Markdown -> HTML
 
-    private static func markdownToHTMLBody(_ raw: String) -> String {
+    private static func markdownToHTMLBody(_ raw: String, baseURL: URL?) -> String {
         let normalized = raw.replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
         let lines = normalized.components(separatedBy: "\n")
@@ -474,7 +497,7 @@ public enum LocalDocumentRenderer {
 
             // ATX Heading
             if let (level, text) = parseHeading(trimmed) {
-                out.append("<h\(level)>\(renderInline(text))</h\(level)>")
+                out.append("<h\(level)>\(renderInline(text, baseURL: baseURL))</h\(level)>")
                 i += 1
                 continue
             }
@@ -496,14 +519,14 @@ public enum LocalDocumentRenderer {
                 }
                 var html = "<div class=\"table-wrap\"><table><thead><tr>"
                 for h in headers {
-                    html += "<th>\(renderInline(h))</th>"
+                    html += "<th>\(renderInline(h, baseURL: baseURL))</th>"
                 }
                 html += "</tr></thead><tbody>"
                 for row in rows {
                     html += "<tr>"
                     for idx in 0..<max(headers.count, row.count) {
                         let cell = idx < row.count ? row[idx] : ""
-                        html += "<td>\(renderInline(cell))</td>"
+                        html += "<td>\(renderInline(cell, baseURL: baseURL))</td>"
                     }
                     html += "</tr>"
                 }
@@ -523,7 +546,7 @@ public enum LocalDocumentRenderer {
                     quoteLines.append(content)
                     i += 1
                 }
-                out.append("<blockquote><p>\(quoteLines.map(renderInline).joined(separator: "<br>"))</p></blockquote>")
+                out.append("<blockquote><p>\(quoteLines.map { renderInline($0, baseURL: baseURL) }.joined(separator: "<br>"))</p></blockquote>")
                 continue
             }
 
@@ -540,7 +563,7 @@ public enum LocalDocumentRenderer {
                         break
                     }
                 }
-                out.append("<ul>" + items.map { "<li>\(renderInline($0))</li>" }.joined() + "</ul>")
+                out.append("<ul>" + items.map { "<li>\(renderInline($0, baseURL: baseURL))</li>" }.joined() + "</ul>")
                 continue
             }
 
@@ -557,7 +580,7 @@ public enum LocalDocumentRenderer {
                         break
                     }
                 }
-                out.append("<ol>" + items.map { "<li>\(renderInline($0))</li>" }.joined() + "</ol>")
+                out.append("<ol>" + items.map { "<li>\(renderInline($0, baseURL: baseURL))</li>" }.joined() + "</ol>")
                 continue
             }
 
@@ -576,7 +599,7 @@ public enum LocalDocumentRenderer {
                 paraLines.append(nt)
                 i += 1
             }
-            out.append("<p>\(paraLines.map(renderInline).joined(separator: "<br>"))</p>")
+            out.append("<p>\(paraLines.map { renderInline($0, baseURL: baseURL) }.joined(separator: "<br>"))</p>")
         }
 
         return out.joined(separator: "\n")
@@ -637,9 +660,10 @@ public enum LocalDocumentRenderer {
         return String(line[line.index(after: afterDot)...])
     }
 
-    private static func renderInline(_ text: String) -> String {
+    private static func renderInline(_ text: String, baseURL: URL? = nil) -> String {
         // Protect inline code spans first so markdown syntax inside backticks is untouched.
         var codePlaceholders: [String] = []
+        var imagePlaceholders: [String] = []
         var working = ""
         var idx = text.startIndex
         while idx < text.endIndex {
@@ -660,6 +684,25 @@ public enum LocalDocumentRenderer {
 
         // Escape raw HTML in non-code text.
         var escaped = escapeHTML(working)
+
+        // Markdown images: ![alt](src) — convert BEFORE [label](href) so "!" isn't left behind.
+        if let imgRe = try? NSRegularExpression(pattern: #"\!\[([^\]]*)\]\(([^)\s]+)\)"#) {
+            let ns = escaped as NSString
+            let matches = imgRe.matches(in: escaped, range: NSRange(location: 0, length: ns.length))
+            for m in matches.reversed() {
+                let alt = ns.substring(with: m.range(at: 1))
+                let rawSrc = ns.substring(with: m.range(at: 2))
+                let replacement: String
+                if let safeSrc = resolveImageSrc(rawSrc, baseURL: baseURL) {
+                    replacement = "<img src=\"\(safeSrc)\" alt=\"\(alt)\">"
+                } else {
+                    replacement = alt
+                }
+                let token = "\u{0000}IMG\(imagePlaceholders.count)\u{0000}"
+                imagePlaceholders.append(replacement)
+                escaped = (escaped as NSString).replacingCharacters(in: m.range, with: token)
+            }
+        }
 
         // Markdown links: [label](href)
         if let linkRe = try? NSRegularExpression(pattern: #"\[([^\]]+)\]\(([^)\s]+)\)"#) {
@@ -692,11 +735,41 @@ public enum LocalDocumentRenderer {
             )
         }
 
-        // Restore inline code spans.
+        // Restore image tags and inline code spans.
+        for (i, htmlImg) in imagePlaceholders.enumerated() {
+            escaped = escaped.replacingOccurrences(of: "\u{0000}IMG\(i)\u{0000}", with: htmlImg)
+        }
         for (i, htmlCode) in codePlaceholders.enumerated() {
             escaped = escaped.replacingOccurrences(of: "\u{0000}CODE\(i)\u{0000}", with: htmlCode)
         }
         return escaped
+    }
+
+    private static func resolveImageSrc(_ escapedSrc: String, baseURL: URL?) -> String? {
+        let raw = escapedSrc
+            .replacingOccurrences(of: "&amp;", with: "&")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return nil }
+        let lower = raw.lowercased()
+        if lower.hasPrefix("javascript:") || lower.hasPrefix("vbscript:") {
+            return nil
+        }
+        if lower.hasPrefix("data:") {
+            return lower.hasPrefix("data:image/") ? escapeHTML(raw) : nil
+        }
+        if lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.hasPrefix("file://") {
+            return escapeHTML(raw)
+        }
+        if raw.hasPrefix("/") {
+            let fileURL = URL(fileURLWithPath: raw).standardizedFileURL
+            return escapeHTML(fileURL.absoluteString)
+        }
+        if let baseURL, baseURL.isFileURL {
+            let decoded = raw.removingPercentEncoding ?? raw
+            let resolved = URL(fileURLWithPath: decoded, relativeTo: baseURL).standardizedFileURL
+            return escapeHTML(resolved.absoluteString)
+        }
+        return escapeHTML(raw)
     }
 
     private static func sanitizeHref(_ href: String) -> String {

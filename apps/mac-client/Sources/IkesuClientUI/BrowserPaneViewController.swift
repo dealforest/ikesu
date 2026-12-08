@@ -237,6 +237,8 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     private var commentPopover: NSPopover?
     private var videoViewerOriginalURLByWebView: [ObjectIdentifier: URL] = [:]
     private var videoViewerTempFiles: [ObjectIdentifier: URL] = [:]
+    private var renderedDocOriginalURLByWebView: [ObjectIdentifier: URL] = [:]
+    private var renderedDocTempFiles: [ObjectIdentifier: URL] = [:]
     private weak var activePopoverVC: BrowserCommentPopoverViewController?
 
     var isCommentPopoverOpen: Bool {
@@ -641,6 +643,10 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         videoViewerOriginalURLByWebView.removeValue(forKey: removedID)
         if let tmpFile = videoViewerTempFiles.removeValue(forKey: removedID) {
             try? FileManager.default.removeItem(at: tmpFile)
+        }
+        renderedDocOriginalURLByWebView.removeValue(forKey: removedID)
+        if let tmpDoc = renderedDocTempFiles.removeValue(forKey: removedID) {
+            try? FileManager.default.removeItem(at: tmpDoc)
         }
         removed.webView.configuration.userContentController.removeScriptMessageHandler(forName: Self.selectionHandlerName)
         removed.webView.removeFromSuperview()
@@ -1078,8 +1084,23 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         if let oldTmp = videoViewerTempFiles.removeValue(forKey: wvID) {
             try? FileManager.default.removeItem(at: oldTmp)
         }
+        renderedDocOriginalURLByWebView.removeValue(forKey: wvID)
+        if let oldDocTmp = renderedDocTempFiles.removeValue(forKey: wvID) {
+            try? FileManager.default.removeItem(at: oldDocTmp)
+        }
         if let html = LocalDocumentRenderer.renderFile(at: url) {
-            tab.webView.loadHTMLString(html, baseURL: url)
+            // Load via a temporary file URL with read access so WKWebView allows local file://
+            // images referenced from Markdown (loadHTMLString blocks local file resources).
+            let tmpURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ikesu-doc-viewer-\(tab.id.uuidString).html")
+            do {
+                try html.write(to: tmpURL, atomically: true, encoding: .utf8)
+                renderedDocOriginalURLByWebView[wvID] = url
+                renderedDocTempFiles[wvID] = tmpURL
+                tab.webView.loadFileURL(tmpURL, allowingReadAccessTo: URL(fileURLWithPath: "/"))
+            } catch {
+                tab.webView.loadHTMLString(html, baseURL: url)
+            }
         } else {
             tab.webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         }
@@ -1129,7 +1150,10 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     @objc private func openInExternalBrowser() {
-        if let current = webView.url {
+        let wvID = ObjectIdentifier(webView)
+        if let original = videoViewerOriginalURLByWebView[wvID] ?? renderedDocOriginalURLByWebView[wvID] {
+            NSWorkspace.shared.open(original)
+        } else if let current = webView.url {
             NSWorkspace.shared.open(current)
         } else if let normalized = URLNormalizer.normalize(urlField.stringValue), let url = URL(string: normalized) {
             NSWorkspace.shared.open(url)
@@ -1605,6 +1629,10 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
            webView.url?.standardizedFileURL == tmpViewer.standardizedFileURL {
             effectiveURLString = originalVideo.absoluteString
             populateBrowserVideoScenes(videoURL: originalVideo, into: webView)
+        } else if let originalDoc = renderedDocOriginalURLByWebView[wvID],
+                  let tmpDoc = renderedDocTempFiles[wvID],
+                  webView.url?.standardizedFileURL == tmpDoc.standardizedFileURL {
+            effectiveURLString = originalDoc.absoluteString
         } else {
             effectiveURLString = webView.url?.absoluteString
         }
