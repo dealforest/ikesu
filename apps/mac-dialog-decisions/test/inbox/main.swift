@@ -59,6 +59,32 @@ app.sendEvent(key(" ", 49)); pump(0.8)
 check(player.timeControlStatus == .paused, "Space stops it again: \(player.timeControlStatus.rawValue)")
 check(inbox.handleKey(key("x", 7)) != nil, "a key nobody took goes on")
 
+// Typing ends on a click elsewhere or on Esc; the window and the text stay.
+func click(at point: NSPoint) {
+  for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+    panel.sendEvent(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)!)
+  }
+}
+let typing = first.textView!
+typing.string = "直す所"
+check(panel.makeFirstResponder(typing) && panel.firstResponder === typing, "the text field takes the keyboard")
+click(at: typing.convert(NSPoint(x: typing.bounds.midX, y: typing.bounds.midY), to: nil))
+check(panel.firstResponder === typing, "a click in the text keeps the typing")
+let body = first.bodyScroll!
+click(at: body.convert(NSPoint(x: body.bounds.midX, y: body.bounds.midY), to: nil))
+pump(0.2)
+check(panel.firstResponder !== typing && typing.string == "直す所", "a click elsewhere ends the typing and keeps the text: \(String(describing: panel.firstResponder))")
+check(inbox.handleKey(key(" ", 49)) == nil, "Space goes to the video again"); pump(0.5)
+first.pauseVideos(); pump(0.3)
+check(panel.makeFirstResponder(typing), "typing again")
+typing.setMarkedText("へんかん", selectedRange: NSRange(location: 4, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+check(typing.hasMarkedText() && inbox.handleKey(key("\u{1b}", 53)) != nil, "Esc during a conversion is left to the input method")
+typing.unmarkText()
+typing.string = "直す所"
+check(inbox.handleKey(key("\u{1b}", 53)) == nil && panel.firstResponder !== typing, "Esc ends the typing")
+check(inbox.count == 2 && !first.closed && panel.isVisible && typing.string == "直す所", "the decision stays open with its text")
+typing.string = ""
+
 // The list folds away; the window keeps its frame and the decision widens.
 let toggle = inbox.listToggle
 let at = toggle.convert(toggle.bounds, to: nil)
