@@ -37,12 +37,12 @@ for theme in [NSAppearance.Name.aqua, .darkAqua] {
   content.layoutSubtreeIfNeeded();await drain()
   precondition(content.bounds.width > content.bounds.height,"default must be landscape")
   precondition(controller.players.count==1 && !controller.players[0].isMuted && controller.players[0].rate==0,"video starts with sound and paused")
-  precondition(controller.richScroll.superview === content,"media is outside body scroll")
+  precondition(controller.mediaPane.superview === content && controller.richScroll.superview === controller.mediaPane,"media is outside body scroll")
   for card in controller.cards {precondition(visible(card,in:content),"all choices visible")}
   precondition(visible(controller.submitButton,in:content),"submit visible")
   let card=controller.mediaCards[source]!
   // A video widens the media column past the middle; it still starts where the body ends.
-  precondition(card.convert(card.bounds,to:content).minX > content.bounds.width-controller.richScroll.frame.width && controller.richScroll.frame.maxX==content.bounds.width,"media in right column")
+  precondition(card.convert(card.bounds,to:content).minX > content.bounds.width-controller.mediaPane.frame.width && controller.mediaPane.frame.maxX==content.bounds.width,"media in right column")
   // A command approval shows its long request reason with the 申請文 label.
   let body=labels(content).first {$0.string.hasPrefix(kind=="command_guard" ? "申請文：主要な説明" : "主要な説明")}!
   precondition(body.enclosingScrollView !== controller.richScroll,"body scroll independent")

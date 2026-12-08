@@ -38,6 +38,8 @@ DispatchQueue.main.async {
     }
     func performClick() {
     let source=index<sources.count ? sources[index] : website
+    // The website's card is listed behind the "images and links" tab.
+    if index==sources.count { controller.selectTab(MediaTabBar.others); content.layoutSubtreeIfNeeded() }
     let target=index<sources.count ? text : labels(controller.mediaCards[website]!).first {$0.string==website}!
     precondition(!panel.isKeyWindow && !NSApp.isActive,"click must start with panel behind")
     let range=(target.string as NSString).range(of:source)

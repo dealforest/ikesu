@@ -105,12 +105,21 @@ check(controller.handleKey(space()) == nil, "Space is taken again")
 pump(0.4)
 check(player.timeControlStatus == .paused, "Space pauses the video")
 
-// The button beside the file name hands the original file to its own app and stops the panel's player.
+// The video takes the column, and its tools (the scene strip and the button)
+// stay in a row fixed under it. The link is listed behind a tab of its own.
+check(!controller.tabBar.isHidden && controller.tabBar.items.map(\.titleLabel.stringValue) == ["1  " + (video as NSString).lastPathComponent, "2  画像・リンク"], "video and link tabs: \(controller.tabBar.items.map(\.titleLabel.stringValue))")
+check(controller.tabBar.items[0].selected && !controller.tabBar.items.contains { $0.pending } && controller.unansweredTabs().isEmpty, "one video leaves nothing to ask about")
+check(plain.tabBar.isHidden && plain.mediaFooter.isHidden, "no video, no tabs and no tools row")
+let strip = controller.videoTimelines[ObjectIdentifier(view)]!
+check(!controller.mediaFooter.isHidden && inside(strip, controller.mediaFooter) && inside(strip, content), "scene strip is fixed under the column: \(strip.frame)")
+let column = controller.richScroll
+check(column.documentView!.frame.height <= column.contentView.bounds.height + 1, "the column does not scroll: \(column.documentView!.frame.height) in \(column.contentView.bounds.height)")
+// The button in the tools row hands the original file to its own app and stops the panel's player.
 func openButton(_ view: NSView) -> SourceOpenButton? { (view as? SourceOpenButton) ?? view.subviews.lazy.compactMap(openButton).first }
 var opened: [URL] = []
 controller.openLink = { opened.append($0); return true }
 guard let openBtn = openButton(content) else { fputs("FAIL: no open button on the video card\n", stderr); exit(1) }
-check(openBtn.title == "別のアプリで開く" && inside(openBtn, controller.richScroll.contentView), "open button is visible above the video")
+check(openBtn.title == "別のアプリで開く" && inside(openBtn, controller.mediaFooter) && inside(openBtn, content), "open button is in the tools row")
 _ = controller.handleKey(space())
 pump(0.6)
 check(player.timeControlStatus != .paused, "playing before the button")
@@ -119,17 +128,31 @@ pump(0.3)
 check(opened == [URL(fileURLWithPath: video)], "button opens the original file: \(opened)")
 check(player.timeControlStatus == .paused, "the panel's player stops when the file opens elsewhere")
 
-// With two videos Space goes to the one clicked last.
-controller.respond(["status": "rich_video", "source": video + "#2", "path": video])
+// A second video makes tabs: one is shown at a time, and Space goes to it.
+let other = video + "#2"
+controller.respond(["status": "rich_video", "source": other, "path": video])
 pump(0.5)
 content.layoutSubtreeIfNeeded()
 check(controller.videoViews.count == 2, "second player")
 let second = controller.videoViews[1]
-controller.noteVideo(at: second.convert(NSPoint(x: second.bounds.midX, y: second.bounds.midY), to: nil))
-check(controller.lastVideo === second, "a click marks the video")
+let tabs = controller.tabBar
+check(tabs.items.count == 3 && tabs.items[0].selected && !tabs.items[1].selected && tabs.items[2].key == MediaTabBar.others, "the second video gets a tab before the links, the first stays shown")
+check(tabs.items[1].pending && !tabs.items[0].pending && !tabs.items[2].pending, "the video not opened yet is marked")
+check(controller.unansweredTabs().map(\.note) == ["2 " + (other as NSString).lastPathComponent + "（まだ開いていません）"], "it is what an answer would ask about: \(controller.unansweredTabs())")
+check(!view.isHiddenOrHasHiddenAncestor && second.isHiddenOrHasHiddenAncestor, "only the first video is shown")
+check(inside(tabs, content) && inside(view, column.contentView), "tab bar and video fit without scrolling: \(view.frame)")
+tabs.items[1].onSelect?(tabs.items[1].key)
+pump(0.5)
+content.layoutSubtreeIfNeeded()
+check(controller.currentTab == other && view.isHiddenOrHasHiddenAncestor && !second.isHiddenOrHasHiddenAncestor, "a click on the tab shows the second video")
+check(controller.players[0].timeControlStatus == .paused, "the video left behind stops")
+check(controller.lastVideo === second && !tabs.items[1].pending, "the shown video is the one Space acts on")
+check(abs(second.frame.height - second.frame.width * 9 / 16) < 1 && inside(second, column.contentView), "second video keeps 16:9 inside the column: \(second.frame)")
+let secondStrip = controller.videoTimelines[ObjectIdentifier(second)]!
+check(strip.isHiddenOrHasHiddenAncestor && !secondStrip.isHiddenOrHasHiddenAncestor && inside(secondStrip, controller.mediaFooter), "the tools row follows the tab")
 _ = controller.handleKey(space())
 pump(0.6)
-check(controller.players[1].timeControlStatus != .paused && controller.players[0].timeControlStatus == .paused, "Space plays the clicked video: \(controller.players.map { $0.timeControlStatus.rawValue }) first=\(String(describing: panel.firstResponder))")
+check(controller.players[1].timeControlStatus != .paused && controller.players[0].timeControlStatus == .paused, "Space plays the shown video: \(controller.players.map { $0.timeControlStatus.rawValue })")
 print("VIDEO_PANEL_PASS window=\(content.bounds.width)x\(content.bounds.height) video=\(view.frame.width)x\(view.frame.height) screen=\(screen.width)x\(screen.height)")
 controller.close()
 exit(0)

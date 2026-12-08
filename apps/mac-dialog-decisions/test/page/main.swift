@@ -72,6 +72,14 @@ let all = texts(content)
 check(!all.contains { $0.contains(source) }, "local path is not shown")
 check(all.contains((source as NSString).lastPathComponent), "media list names the original file")
 check(all.contains("ブラウザで開く"), "open-in-browser button")
+// One page: no tabs. The page takes the column down to its tools, which stay
+// in a row fixed under the column.
+let column = controller.richScroll
+check(controller.tabBar.isHidden && !controller.mediaFooter.isHidden, "one page has no tab bar and has its tools row")
+check(column.documentView!.frame.height <= column.contentView.bounds.height + 1, "the column does not scroll: \(column.documentView!.frame.height) in \(column.contentView.bounds.height)")
+check(column.convert(column.bounds, to: content).minY + 14 - web.convert(web.bounds, to: content).minY < 2, "page reaches the bottom of the column: \(web.convert(web.bounds, to: content)) in \(column.convert(column.bounds, to: content))")
+let tools = texts(controller.mediaFooter)
+check(tools.contains("ブラウザで開く") && tools.contains { $0.contains("コメント") } && inside(controller.mediaFooter, content), "comment and open buttons are in the tools row: \(tools)")
 
 // A link click opens the browser and the panel stays on the page.
 _ = script(web, "document.getElementById('out').click()")
@@ -101,7 +109,8 @@ check(controller.answerText().hasSuffix("・旗を減らす\n・色＝茶\n・3�
 _ = script(web, "var r=document.createRange();r.selectNodeContents(document.getElementById('quote'));var s=getSelection();s.removeAllRanges();s.addRange(r)")
 settle()
 check(controller.answerText().hasSuffix("・選択した文：「夜の藍色が水に見える」"), "selected text: \(controller.answerText())")
-check(texts(content).contains { $0.hasPrefix("回答と一緒に送る内容：") && $0.contains("・案：案B 暗い夜") }, "the panel shows what will be sent")
+check(texts(controller.mediaFooter).contains { $0.hasPrefix("回答と一緒に送る内容：案：案B 暗い夜 ／ 旗を減らす") }, "the tools row shows what will be sent: \(texts(controller.mediaFooter))")
+check(controller.unansweredTabs().isEmpty, "one page leaves nothing to ask about")
 _ = script(web, "getSelection().removeAllRanges();ikesuDecision.set(['サムネイルは3枚目','題は案2'])")
 settle()
 controller.textView!.string = "夜はもう少し暗く"
@@ -117,6 +126,87 @@ if let shot {
   try capture.run(); capture.waitUntilExit()
   check(capture.terminationStatus == 0, "window capture")
 }
-print("PAGE_PANEL_PASS window=\(content.bounds.width)x\(content.bounds.height) page=\(web.frame.width)x\(web.frame.height) layout=\(layout) screen=\(screen.width)x\(screen.height)")
 controller.close()
+
+// Two pages are behind tabs: one is shown at a time, and an answer that
+// leaves one unseen or unanswered asks first.
+func keyDown(_ characters: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags, in window: NSWindow) -> NSEvent {
+  NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber, context: nil,
+    characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
+}
+let other = root + "/案2.html"
+let sheet = DialogController.unansweredAlert(["2 案2.html（まだ開いていません）"])
+check(sheet.buttons.count == 2 && sheet.buttons[0].title.contains("このまま回答する") && sheet.buttons[0].keyEquivalent == "\r", "Return sends as it is: \(sheet.buttons.map(\.title))")
+check(sheet.buttons[1].title.contains("戻って確認する") && sheet.buttons[1].keyEquivalent == "\u{1b}", "Esc goes back")
+check(sheet.informativeText.contains("・2 案2.html"), "the sheet lists what is left")
+let pair = DialogController(spec: spec(["body": shown, "display_body": shown, "media_sources": [source, other]]), specPath: root + "/pair.json")
+var asked: [[String]] = [], reply = false
+pair.confirmUnanswered = { left, answer in asked.append(left); answer(reply) }
+pair.build()
+pair.show()
+pair.respond(["status": "rich_page", "source": source, "path": cached])
+pair.respond(["status": "rich_page", "source": other, "path": cached])
+let pairContent = pair.panel.contentView!
+let loaded = Date(timeIntervalSinceNow: 10)
+while pair.pageViews.contains(where: { $0.isLoading }) && Date() < loaded { pump(0.1) }
+pump(0.6)
+pairContent.layoutSubtreeIfNeeded()
+let tabs = pair.tabBar
+check(!tabs.isHidden && tabs.items.map(\.titleLabel.stringValue) == ["1  確認 資料.html", "2  案2.html"], "tabs name the pages: \(tabs.items.map(\.titleLabel.stringValue))")
+check(tabs.items[0].selected && !tabs.items[1].selected && tabs.items.allSatisfy { $0.pending }, "first shown, both still marked")
+check(!(tabs.items[0] as NSView is NSButton) && tabs.items[0].accessibilityRole() == .radioButton, "a tab is not a push button")
+let one = pair.pageViews[0], two = pair.pageViews[1]
+check(!one.isHiddenOrHasHiddenAncestor && two.isHiddenOrHasHiddenAncestor, "only the first page is shown")
+check(inside(tabs, pairContent) && inside(one, pair.richScroll.contentView) && tabs.convert(tabs.bounds, to: pairContent).minY >= one.convert(one.bounds, to: pairContent).maxY, "tab bar sits above the page: \(tabs.frame) \(one.frame)")
+check(pair.mediaCaptions[source]!.isHidden && pair.mediaCaptions[other]!.isHidden && !controller.mediaCaptions[source]!.isHidden, "the tab carries the name, so the column does not repeat it")
+pair.cardClicked(pair.cards[0])
+pair.submit()
+check(asked == [["1 確認 資料.html（ページの中で何も選んでいません）", "2 案2.html（まだ開いていません）"]], "answering asks about what is left: \(asked)")
+check(!pair.answerPending && pair.currentTab == source, "going back sends nothing")
+_ = script(one, "document.getElementById('a').click()")
+pump(0.4)
+check(!tabs.items[0].pending && tabs.items[1].pending, "an answered page loses its mark")
+if let shot {
+  let capture = Process()
+  capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+  capture.arguments = ["-x", "-l", String(pair.panel.windowNumber), (shot as NSString).deletingPathExtension + "-tabs.png"]
+  try capture.run(); capture.waitUntilExit()
+}
+check(pair.handleKey(keyDown("}", 30, [.command, .shift], in: pair.panel)) == nil, "⌘⇧] is taken")
+pump(0.6)
+pairContent.layoutSubtreeIfNeeded()
+check(pair.currentTab == other && tabs.items[1].selected && one.isHiddenOrHasHiddenAncestor && !two.isHiddenOrHasHiddenAncestor, "⌘⇧] shows the next page")
+check(inside(two, pair.richScroll.contentView) && two.frame.height >= PageLook.floor && abs(two.frame.height - one.frame.height) < 1, "the second page has the same room: \(two.frame)")
+check(texts(pair.mediaFooter.arrangedSubviews.first { !$0.isHidden }!).contains("ブラウザで開く"), "the tools row follows the tab")
+check(pair.handleKey(keyDown("{", 33, [.command, .shift], in: pair.panel)) == nil && pair.currentTab == source, "⌘⇧[ goes back")
+pair.stepTab(1)
+pump(0.3)
+reply = true
+pair.submit()
+check(asked.count == 2 && asked[1] == ["2 案2.html（ページの中で何も選んでいません）"], "only what is still left is asked about: \(asked)")
+check(pair.answerPending, "answering anyway sends")
+pair.close()
+// A comment pinned on a page answers it as well; with nothing left, the
+// answer goes out without asking.
+let done = DialogController(spec: spec(["body": shown, "display_body": shown, "media_sources": [source, other]]), specPath: root + "/done.json")
+var extra = 0
+done.confirmUnanswered = { _, answer in extra += 1; answer(false) }
+done.build()
+done.show()
+done.respond(["status": "rich_page", "source": source, "path": cached])
+done.respond(["status": "rich_page", "source": other, "path": cached])
+let ready = Date(timeIntervalSinceNow: 10)
+while done.pageViews.contains(where: { $0.isLoading }) && Date() < ready { pump(0.1) }
+pump(0.6)
+_ = script(done.pageViews[0], "document.getElementById('a').click()")
+done.stepTab(1)
+pump(0.4)
+done.receivePageCommentMessage(other, ["event": "comments", "items": [["id": "c1", "comment": "ここを直す", "quote": "夜"]]])
+pump(0.2)
+check(done.unansweredTabs().isEmpty && !done.tabBar.items.contains { $0.pending }, "a choice in one page and a comment on the other leave nothing: \(done.unansweredTabs())")
+done.submit()
+check(extra == 0 && done.answerPending, "nothing left: sent without asking (asked \(extra))")
+check(done.answerText().contains("【ページで選んだ内容：確認 資料.html】\n・案：案A 明るい夜") && done.answerText().contains("ここを直す"), "the choice and the comment go out: \(done.answerText())")
+done.close()
+print("PAGE_PANEL_PASS window=\(content.bounds.width)x\(content.bounds.height) page=\(web.frame.width)x\(web.frame.height) layout=\(layout) screen=\(screen.width)x\(screen.height)")
 exit(0)
