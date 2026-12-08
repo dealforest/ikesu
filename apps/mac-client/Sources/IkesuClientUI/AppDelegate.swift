@@ -100,7 +100,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             NSApp.applicationIconImage = iconImage
         }
         setupMenuBar()
-        configureUserNotifications()
 
         let theme = IkesuThemeLoader.loadFromDefaultConfig()
         let urlStore = WorkspaceURLStore()
@@ -286,6 +285,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         window.center()
         window.makeKeyAndOrderFront(nil)
         window.layoutIfNeeded()
+        NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.main.async { [weak self] in
+            self?.configureUserNotifications()
+        }
 
         terminalSurface.onProcessTerminated = { exitCode in
             if exitCode == 0 {
@@ -539,12 +542,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
+        let userInfo = response.notification.request.content.userInfo
+        let paneID = (userInfo["pane_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let machineID = (userInfo["machine_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         DispatchQueue.main.async { [weak self] in
             NSApp.activate(ignoringOtherApps: true)
-            if self?.attentionState.pendingCount ?? 0 > 0 {
+            self?.window?.makeKeyAndOrderFront(nil)
+            if let paneID, !paneID.isEmpty {
+                self?.bridge.focusPane(paneID: paneID, machineID: machineID)
+                self?.splitVC?.focusTerminal()
+            } else if self?.attentionState.pendingCount ?? 0 > 0 {
                 self?.decisionDialogController?.present(relativeTo: self?.window)
-            } else {
-                self?.window?.makeKeyAndOrderFront(nil)
             }
         }
         completionHandler()
@@ -584,7 +592,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
     private func handleDesktopNotification(title: String, body: String) {
         attentionState.ringBell()
         refreshAttentionUI()
-        postUserNotification(title: title.isEmpty ? "ikesu" : title, body: body)
+        let payload = DesktopNotificationPayload.parse(title: title, body: body)
+        postUserNotification(
+            title: payload.title,
+            body: payload.body,
+            paneID: payload.paneID,
+            machineID: payload.machineID
+        )
         if !NSApp.isActive {
             NSApp.requestUserAttention(.informationalRequest)
         }
@@ -593,67 +607,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
     private func handleDecisionEvent(_ event: DecisionWatchEvent) {
         let isNewPending = attentionState.applyDecisionEvent(event)
         refreshAttentionUI()
-        guard isNewPending, let d = event.decision else { return }
-        let wsLabel = d.origin?.workspaceLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let titlePrefix = (wsLabel?.isEmpty == false) ? wsLabel! : "ikesu"
-        postUserNotification(title: "判断待ち: \(titlePrefix)", body: d.title)
+        guard isNewPending else { return }
+        // Decision OS banners are unified through ikesu server's OSC 777 desktop notification
+        // (and mac-dialog pops up directly), so avoid posting a duplicate banner here.
         if !NSApp.isActive {
             NSApp.requestUserAttention(.informationalRequest)
         }
     }
 
-    private func postUserNotification(title: String, body: String) {
+    private func postUserNotification(
+        title: String,
+        body: String,
+        paneID: String? = nil,
+        machineID: String? = nil
+    ) {
+        guard supportsUserNotifications else { return }
         let safeTitle = title.isEmpty ? "ikesu" : title
         let safeBody = body.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard supportsUserNotifications else {
-            postAppleScriptNotification(title: safeTitle, body: safeBody)
-            return
-        }
         let center = UNUserNotificationCenter.current()
-        center.getNotificationSettings { [weak self] settings in
-            let allowed = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
-            guard allowed else {
-                self?.postAppleScriptNotification(title: safeTitle, body: safeBody)
-                return
-            }
+
+        let enqueue: () -> Void = {
             let content = UNMutableNotificationContent()
             content.title = safeTitle
             content.body = safeBody
             content.sound = .default
+            var info: [AnyHashable: Any] = [:]
+            if let paneID, !paneID.isEmpty {
+                info["pane_id"] = paneID
+            }
+            if let machineID, !machineID.isEmpty {
+                info["machine_id"] = machineID
+            }
+            if !info.isEmpty {
+                content.userInfo = info
+            }
             let request = UNNotificationRequest(
                 identifier: "ikesu-\(UUID().uuidString)",
                 content: content,
                 trigger: nil
             )
-            center.add(request) { error in
-                if error != nil {
-                    self?.postAppleScriptNotification(title: safeTitle, body: safeBody)
+            center.add(request, withCompletionHandler: nil)
+        }
+
+        center.getNotificationSettings { settings in
+            switch settings.authorizationStatus {
+            case .authorized, .provisional:
+                enqueue()
+            case .notDetermined:
+                center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+                    if granted {
+                        enqueue()
+                    }
                 }
+            default:
+                break
             }
         }
-    }
-
-    private func postAppleScriptNotification(title: String, body: String) {
-        let escTitle = appleScriptStringLiteral(title)
-        let escBody = appleScriptStringLiteral(body)
-        let script = "display notification \(escBody) with title \(escTitle)"
-        DispatchQueue.global(qos: .utility).async {
-            let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-            proc.arguments = ["-e", script]
-            proc.standardOutput = Pipe()
-            proc.standardError = Pipe()
-            try? proc.run()
-            proc.waitUntilExit()
-        }
-    }
-
-    private func appleScriptStringLiteral(_ value: String) -> String {
-        let cleaned = value
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-            .replacingOccurrences(of: "\n", with: " ")
-            .replacingOccurrences(of: "\r", with: " ")
-        return "\"\(cleaned)\""
     }
 }

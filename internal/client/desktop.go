@@ -46,6 +46,13 @@ func deliverDesktop(n endpoint.Notification, c config.Config, session, machine s
 		if title == "" {
 			title = "ikesu"
 		}
+		if paneID := sanitizeOSC777Part(n.TargetPaneID); paneID != "" {
+			meta := "pane=" + paneID
+			if m := sanitizeOSC777Part(machine); m != "" && m != "local" {
+				meta += ",machine=" + m
+			}
+			title = "[ikesu:" + meta + "] " + title
+		}
 		_, _ = fmt.Fprintf(desktopAppOSCWriter, "\x1b]777;notify;%s;%s\x07", title, body)
 		return
 	}

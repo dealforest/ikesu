@@ -39,7 +39,12 @@ final class GhosttyRuntime {
         }
     }
 
-    func prepare(theme: IkesuTheme, executable: String, args: [String]) -> ghostty_app_t? {
+    func prepare(
+        theme: IkesuTheme,
+        executable: String,
+        args: [String],
+        extraEnv: [String: String] = [:]
+    ) -> ghostty_app_t? {
         Self.sanitizeProcessEnvironment()
 
         if !initialized {
@@ -51,7 +56,7 @@ final class GhosttyRuntime {
             initialized = true
         }
 
-        guard let newConfig = buildConfig(theme: theme, executable: executable, args: args) else {
+        guard let newConfig = buildConfig(theme: theme, executable: executable, args: args, extraEnv: extraEnv) else {
             return nil
         }
 
@@ -144,7 +149,12 @@ final class GhosttyRuntime {
         ghostty_app_set_focus(app, false)
     }
 
-    private func buildConfig(theme: IkesuTheme, executable: String, args: [String]) -> ghostty_config_t? {
+    private func buildConfig(
+        theme: IkesuTheme,
+        executable: String,
+        args: [String],
+        extraEnv: [String: String] = [:]
+    ) -> ghostty_config_t? {
         guard let cfg = ghostty_config_new() else {
             return nil
         }
@@ -157,7 +167,8 @@ final class GhosttyRuntime {
             executable: executable,
             args: args,
             termName: "xterm-ghostty",
-            terminfoDir: hasAppTerminfo ? terminfoCandidate : nil
+            terminfoDir: hasAppTerminfo ? terminfoCandidate : nil,
+            extraEnv: extraEnv
         )
 
         let tempURL = FileManager.default.temporaryDirectory

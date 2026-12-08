@@ -201,4 +201,46 @@ final class IkesuClientGhosttyTests: XCTestCase {
         XCTAssertEqual(env.result.workspaces.first?.activeTabID, "s102:t530")
         wait(for: [serverDone], timeout: 2.0)
     }
+
+    func testGhosttySurfaceEnvOverridesAndOverlayIncludeDesktopAppFlag() {
+        let base = ["PATH": "/usr/bin", "HOME": "/Users/test"]
+        let childEnv = ["PATH=/usr/bin", "HOME=/Users/test", "IKESU_DESKTOP_APP=1"]
+        let overrides = GhosttySurfaceEnvVars.extractOverrides(from: childEnv, base: base)
+        XCTAssertEqual(overrides, ["IKESU_DESKTOP_APP": "1"])
+
+        let overlay = GhosttyConfigOverlayBuilder.build(
+            theme: IkesuThemeLoader.palette(named: "tokyo-night"),
+            executable: "/Users/test/.local/bin/ikesu",
+            args: ["--session", "default"],
+            extraEnv: overrides
+        )
+        XCTAssertTrue(overlay.contains("env = IKESU_DESKTOP_APP=1"))
+    }
+
+    func testDesktopNotificationPayloadParsesPaneAndMachineMetadataCleanly() {
+        let local = DesktopNotificationPayload.parse(
+            title: "[ikesu:pane=p5] 6 monocorp-jp-テスト",
+            body: "完了しました"
+        )
+        XCTAssertEqual(local.title, "6 monocorp-jp-テスト")
+        XCTAssertEqual(local.body, "完了しました")
+        XCTAssertEqual(local.paneID, "p5")
+        XCTAssertNil(local.machineID)
+
+        let remote = DesktopNotificationPayload.parse(
+            title: "[ikesu:pane=p12,machine=mini] 2 herdr",
+            body: "done"
+        )
+        XCTAssertEqual(remote.title, "2 herdr")
+        XCTAssertEqual(remote.paneID, "p12")
+        XCTAssertEqual(remote.machineID, "mini")
+
+        let plain = DesktopNotificationPayload.parse(
+            title: "通常のタイトル",
+            body: "本文"
+        )
+        XCTAssertEqual(plain.title, "通常のタイトル")
+        XCTAssertNil(plain.paneID)
+        XCTAssertNil(plain.machineID)
+    }
 }

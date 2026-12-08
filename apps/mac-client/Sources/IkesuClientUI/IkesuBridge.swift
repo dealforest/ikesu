@@ -516,6 +516,26 @@ final class IkesuBridge {
         }
     }
 
+    func focusPane(paneID: String, machineID: String? = nil) {
+        let trimmedPane = paneID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedPane.isEmpty else { return }
+        DispatchQueue.global(qos: .userInitiated).async { [ikesuBin, sessionName] in
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: ikesuBin)
+            var args = ["--session", sessionName]
+            if let machineID, !machineID.isEmpty, machineID != "local" {
+                args += ["--machine", machineID]
+            }
+            args += ["pane", "focus", trimmedPane]
+            proc.arguments = args
+            proc.environment = Self.sanitizedChildEnvironmentDict()
+            proc.standardOutput = Pipe()
+            proc.standardError = Pipe()
+            try? proc.run()
+            proc.waitUntilExit()
+        }
+    }
+
     func sendTextToPane(
         paneID: String,
         text: String,

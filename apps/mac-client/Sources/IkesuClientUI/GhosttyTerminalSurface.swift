@@ -394,10 +394,12 @@ final class GhosttyTerminalView: NSView, NSTextInputClient {
         // Pre-warm IME input context so the first keystroke has zero latency.
         _ = self.inputContext
 
+        let envOverrides = GhosttySurfaceEnvVars.extractOverrides(from: pending.environment)
         guard let app = GhosttyRuntime.shared.prepare(
             theme: theme,
             executable: pending.executable,
-            args: pending.args
+            args: pending.args,
+            extraEnv: envOverrides
         ) else {
             return
         }

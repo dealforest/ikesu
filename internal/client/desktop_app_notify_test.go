@@ -37,6 +37,20 @@ func TestDeliverDesktopRoutesByDesktopAppEnv(t *testing.T) {
 		t.Fatalf("OSC 777 = %q, want %q", oscBuf.String(), wantOSC)
 	}
 
+	// 1b. With TargetPaneID (and optional remote machine): embed metadata prefix for Ikesu.app click-to-focus.
+	oscBuf.Reset()
+	nLocal := n
+	nLocal.TargetPaneID = "p5"
+	deliverDesktop(nLocal, config.Config{}, "default", "", nil)
+	if got, want := oscBuf.String(), "\x1b]777;notify;[ikesu:pane=p5] 127 work demo;done now\x07"; got != want {
+		t.Fatalf("local pane OSC 777 = %q, want %q", got, want)
+	}
+	oscBuf.Reset()
+	deliverDesktop(nLocal, config.Config{}, "default", "mini", nil)
+	if got, want := oscBuf.String(), "\x1b]777;notify;[ikesu:pane=p5,machine=mini] 127 work demo;done now\x07"; got != want {
+		t.Fatalf("remote pane OSC 777 = %q, want %q", got, want)
+	}
+
 	// 2. Inside ikesu.app with toast_delivery=terminal (non-SystemToast): skip duplicate OSC.
 	oscBuf.Reset()
 	var termCfg config.Config
