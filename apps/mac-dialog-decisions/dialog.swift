@@ -563,6 +563,23 @@ final class DialogController: NSObject, NSWindowDelegate {
   var currentTab: String?
   var pageChoosable: [String: Bool] = [:]
   var layingOutMedia = false
+  var confirming = false
+  // Asks before an answer goes out with something left unseen or unanswered:
+  // what is left, and a reply of true to send anyway.
+  lazy var confirmUnanswered: ([String], @escaping (Bool) -> Void) -> Void = { [weak self] left, reply in
+    guard let self, let window = self.activeWindow else { reply(true); return }
+    Self.unansweredAlert(left).beginSheetModal(for: window) { reply($0 == .alertFirstButtonReturn) }
+  }
+  // Return sends as it is (the answer was already asked for once); Esc goes
+  // back to what is left.
+  static func unansweredAlert(_ left: [String]) -> NSAlert {
+    let alert = NSAlert()
+    alert.messageText = "まだ確認していないものがあります"
+    alert.informativeText = left.map { "・" + $0 }.joined(separator: "\n") + "\n\nこのまま回答しますか。"
+    alert.addButton(withTitle: "このまま回答する  ↩")
+    alert.addButton(withTitle: "戻って確認する  esc").keyEquivalent = "\u{1b}"
+    return alert
+  }
   let imageWork = OperationQueue()
   var answerPending = false
   let statusLabel = NSTextField(wrappingLabelWithString: "")
@@ -732,7 +749,14 @@ final class DialogController: NSObject, NSWindowDelegate {
       statusLabel.stringValue = "選択肢を選ぶか、回答を入力してください。"
       return
     }
-    answer(ids: ids)
+    let left = unansweredTabs()
+    if left.isEmpty || answerPending || confirming { answer(ids: ids); return }
+    confirming = true
+    confirmUnanswered(left.map { $0.note }) { [weak self] send in
+      guard let self, !self.closed else { return }
+      self.confirming = false
+      if send { self.answer(ids: self.checkedIds()) } else { self.selectTab(left[0].key) }
+    }
   }
 
   // MARK: media tabs
@@ -755,6 +779,14 @@ final class DialogController: NSObject, NSWindowDelegate {
       return "（ページの中で何も選んでいません）"
     }
     return nil
+  }
+
+  func unansweredTabs() -> [(key: String, note: String)] {
+    let keys = tabKeys
+    guard fillSources.count > 1 else { return [] }
+    return keys.enumerated().compactMap { index, key in
+      tabNote(key).map { (key, "\(index + 1) \(tabName(key))\($0)") }
+    }
   }
 
   // Shows one tab (nil keeps the current one) and brings the bar, the cards
