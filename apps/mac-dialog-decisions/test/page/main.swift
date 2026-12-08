@@ -72,10 +72,11 @@ let all = texts(content)
 check(!all.contains { $0.contains(source) }, "local path is not shown")
 check(all.contains((source as NSString).lastPathComponent), "media list names the original file")
 check(all.contains("ブラウザで開く"), "open-in-browser button")
-// One page: no tabs. The page takes the column down to its tools, which stay
-// in a row fixed under the column.
+// One page: a single tab names it. The page takes the column down to its
+// tools, which stay in a row fixed under the column.
 let column = controller.richScroll
-check(controller.tabBar.isHidden && !controller.mediaFooter.isHidden, "one page has no tab bar and has its tools row")
+check(!controller.tabBar.isHidden && controller.tabBar.items.map(\.titleLabel.stringValue) == [(source as NSString).lastPathComponent] && controller.mediaCaptions[source]!.isHidden, "one page has one tab with its name: \(controller.tabBar.items.map(\.titleLabel.stringValue))")
+check(!controller.tabBar.items[0].pending && !controller.mediaFooter.isHidden, "nothing is marked, and the tools row is there")
 check(column.documentView!.frame.height <= column.contentView.bounds.height + 1, "the column does not scroll: \(column.documentView!.frame.height) in \(column.contentView.bounds.height)")
 check(column.convert(column.bounds, to: content).minY + 14 - web.convert(web.bounds, to: content).minY < 2, "page reaches the bottom of the column: \(web.convert(web.bounds, to: content)) in \(column.convert(column.bounds, to: content))")
 let tools = texts(controller.mediaFooter)
@@ -119,6 +120,39 @@ _ = script(web, "ikesuDecision.clear()")
 settle()
 check(controller.answerText().contains("・案：案B 暗い夜") && !controller.answerText().contains("題は案2"), "clear goes back to reading the page")
 controller.textView!.string = ""
+// The body folds away from the icon at the left end of the tab bar: the page
+// takes the whole width, laid out again for it, and the answers stay.
+func keyDown(_ characters: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags, in window: NSWindow) -> NSEvent {
+  NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber, context: nil,
+    characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
+}
+let fold = controller.tabBar.foldButton
+check(fold.image != nil && inside(fold, controller.tabBar) && fold.frame.minX < 20 && fold.contentTintColor == .controlAccentColor, "fold icon leads the tab bar, lit while the body is shown: \(fold.frame)")
+check(fold.accessibilityLabel() == "本文を隠す" && (fold.toolTip ?? "").contains("⌘⇧B") && fold.refusesFirstResponder, "fold icon says what it does")
+let wideBefore = web.frame.size, windowBefore = panel.frame
+fold.performClick(nil)
+pump(0.5)
+content.layoutSubtreeIfNeeded()
+check(controller.bodyHidden && controller.bodyScroll!.isHidden, "body is folded")
+check(abs(controller.mediaPane.frame.width - content.bounds.width) < 1 && controller.mediaPane.frame.minX < 1, "media column fills the window: \(controller.mediaPane.frame)")
+check(web.frame.width > wideBefore.width + 300 || screen.width < 1200, "page is wider: \(wideBefore.width) -> \(web.frame.width)")
+check(web.pageZoom == pageZoom(width: column.frame.width - 24), "page zoom follows the column: \(web.pageZoom)")
+check(inside(web, column.contentView) && inside(web, content) && panel.frame == windowBefore, "wide page fits, window keeps its frame")
+for card in controller.cards { check(inside(card, content), "choice \(card.option.id) stays") }
+check(inside(controller.submitButton, content) && inside(controller.textView!, content) && inside(fold, content), "answer controls and the icon stay")
+check(fold.contentTintColor == .secondaryLabelColor && fold.accessibilityLabel() == "本文を表示", "icon is plain while the body is folded")
+let foldedSize = web.frame.size
+if let shot {
+  let capture = Process()
+  capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+  capture.arguments = ["-x", "-l", String(panel.windowNumber), (shot as NSString).deletingPathExtension + "-folded.png"]
+  try capture.run(); capture.waitUntilExit()
+}
+check(controller.handleKey(keyDown("B", 11, [.command, .shift], in: panel)) == nil, "⌘⇧B is taken")
+pump(0.5)
+content.layoutSubtreeIfNeeded()
+check(!controller.bodyHidden && !controller.bodyScroll!.isHidden && abs(web.frame.width - wideBefore.width) < 1 && abs(web.frame.height - wideBefore.height) < 1, "body is back, page as before: \(web.frame.size)")
+check(controller.handleKey(keyDown("b", 11, [.command], in: panel)) != nil, "⌘B is left for the list of decisions")
 if let shot {
   let capture = Process()
   capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
@@ -130,10 +164,6 @@ controller.close()
 
 // Two pages are behind tabs: one is shown at a time, and an answer that
 // leaves one unseen or unanswered asks first.
-func keyDown(_ characters: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags, in window: NSWindow) -> NSEvent {
-  NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber, context: nil,
-    characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
-}
 let other = root + "/案2.html"
 let sheet = DialogController.unansweredAlert(["2 案2.html（まだ開いていません）"])
 check(sheet.buttons.count == 2 && sheet.buttons[0].title.contains("このまま回答する") && sheet.buttons[0].keyEquivalent == "\r", "Return sends as it is: \(sheet.buttons.map(\.title))")
@@ -158,7 +188,7 @@ check(!(tabs.items[0] as NSView is NSButton) && tabs.items[0].accessibilityRole(
 let one = pair.pageViews[0], two = pair.pageViews[1]
 check(!one.isHiddenOrHasHiddenAncestor && two.isHiddenOrHasHiddenAncestor, "only the first page is shown")
 check(inside(tabs, pairContent) && inside(one, pair.richScroll.contentView) && tabs.convert(tabs.bounds, to: pairContent).minY >= one.convert(one.bounds, to: pairContent).maxY, "tab bar sits above the page: \(tabs.frame) \(one.frame)")
-check(pair.mediaCaptions[source]!.isHidden && pair.mediaCaptions[other]!.isHidden && !controller.mediaCaptions[source]!.isHidden, "the tab carries the name, so the column does not repeat it")
+check(pair.mediaCaptions[source]!.isHidden && pair.mediaCaptions[other]!.isHidden, "the tab carries the name, so the column does not repeat it")
 pair.cardClicked(pair.cards[0])
 pair.submit()
 check(asked == [["1 確認 資料.html（ページの中で何も選んでいません）", "2 案2.html（まだ開いていません）"]], "answering asks about what is left: \(asked)")
@@ -208,5 +238,5 @@ done.submit()
 check(extra == 0 && done.answerPending, "nothing left: sent without asking (asked \(extra))")
 check(done.answerText().contains("【ページで選んだ内容：確認 資料.html】\n・案：案A 明るい夜") && done.answerText().contains("ここを直す"), "the choice and the comment go out: \(done.answerText())")
 done.close()
-print("PAGE_PANEL_PASS window=\(content.bounds.width)x\(content.bounds.height) page=\(web.frame.width)x\(web.frame.height) layout=\(layout) screen=\(screen.width)x\(screen.height)")
+print("PAGE_PANEL_PASS folded=\(foldedSize.width)x\(foldedSize.height) window=\(content.bounds.width)x\(content.bounds.height) page=\(web.frame.width)x\(web.frame.height) layout=\(layout) screen=\(screen.width)x\(screen.height)")
 exit(0)

@@ -113,6 +113,18 @@ check(plain.tabBar.isHidden && plain.mediaFooter.isHidden, "no video, no tabs an
 let strip = controller.videoTimelines[ObjectIdentifier(view)]!
 check(!controller.mediaFooter.isHidden && inside(strip, controller.mediaFooter) && inside(strip, content), "scene strip is fixed under the column: \(strip.frame)")
 let column = controller.richScroll
+// The comment button is in the tools row, level with the open button, not
+// down beside the scene strip.
+func buttons(_ view: NSView) -> [NSButton] { ((view as? NSButton).map { [$0] } ?? []) + view.subviews.flatMap(buttons) }
+let commentBtn = strip.commentButton
+let wait = Date(timeIntervalSinceNow: 20)
+while commentBtn.isHidden && Date() < wait { pump(0.2) }
+content.layoutSubtreeIfNeeded()
+let toolsRow = controller.mediaToolRows[video]!
+check(!commentBtn.isHidden && commentBtn.title.contains("コメント") && commentBtn.superview === toolsRow && !commentBtn.isDescendant(of: strip), "comment button sits in the tools row: \(commentBtn.title)")
+let openInRow = buttons(toolsRow).first { $0.title == "別のアプリで開く" }!
+check(abs(commentBtn.convert(commentBtn.bounds, to: content).midY - openInRow.convert(openInRow.bounds, to: content).midY) < 4 && commentBtn.convert(commentBtn.bounds, to: content).minY > strip.convert(strip.bounds, to: content).maxY - 1, "it is level with the open button, above the scene strip")
+check(abs(commentBtn.convert(commentBtn.bounds, to: content).maxX - toolsRow.convert(toolsRow.bounds, to: content).maxX) < 2, "at the right end of the row: \(commentBtn.frame) in \(toolsRow.frame) views=\(toolsRow.arrangedSubviews.map { $0.frame })")
 check(column.documentView!.frame.height <= column.contentView.bounds.height + 1, "the column does not scroll: \(column.documentView!.frame.height) in \(column.contentView.bounds.height)")
 // The button in the tools row hands the original file to its own app and stops the panel's player.
 func openButton(_ view: NSView) -> SourceOpenButton? { (view as? SourceOpenButton) ?? view.subviews.lazy.compactMap(openButton).first }
