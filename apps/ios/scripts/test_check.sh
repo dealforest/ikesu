@@ -66,6 +66,39 @@ expect "# no-timeout の名前は期限で止めない" 0 0 "$rc"
 rc=0; (cd / && CHECK_TIMEOUT_SECONDS=1 bash "$CHECK" ok >/dev/null 2>&1) || rc=$?
 expect "別の作業フォルダ（/）から呼んでも通る" 0 0 "$rc"
 
+# 流す試験の指定（check.d/_project.sh の only_testing_args）。一覧の形がおかしい時は、何も流さずに止まること。
+mkdir -p "$SCRATCH/.build"
+CLASSES="$SCRATCH/.build/app-classes.txt"
+printf 'IkesuAppTests/SmokeAppTests\n' > "$CLASSES"
+printf '# 説明\n\nIkesuUITests/A/testOne\nIkesuUITests/A/testTwo\n' > "$SCRATCH/ui.txt"
+printf 'IkesuUITests/A\n' > "$SCRATCH/class-only.txt"
+printf 'IkesuUITests\n' > "$SCRATCH/target-only.txt"
+printf '# 行が無い\n' > "$SCRATCH/empty.txt"
+only() { bash -c '. "$0"; only_testing_args "$@"' "$HERE/check.d/_project.sh" "$@"; }
+
+want="$(printf -- '-only-testing:%s\n' IkesuAppTests/SmokeAppTests IkesuUITests/A/testOne IkesuUITests/A/testTwo)"
+got="$(only "$CLASSES" "$SCRATCH/ui.txt" 2>/dev/null)" || got="(失敗)"
+if [ "$got" = "$want" ]; then
+  echo "ok: 2つの一覧の行を全部出す"
+else
+  echo "失敗: 2つの一覧の行がそろわない: $got" >&2
+  fails=$((fails + 1))
+fi
+for bad in class-only target-only empty; do
+  rc=0; only "$CLASSES" "$SCRATCH/$bad.txt" >/dev/null 2>&1 || rc=$?
+  expect "一覧の形がおかしいと失敗する（${bad}）" 1 1 "$rc"
+done
+rc=0; only >/dev/null 2>&1 || rc=$?
+expect "一覧が無いと失敗する" 1 1 "$rc"
+# xcodebuild を偽物に替えて、一覧がおかしい時に呼ばれないことを見る
+rc=0; bash -c 'set -euo pipefail; . "$0"; xcodebuild() { touch "$1.called"; }; run_ui_tests "$1/r" x "$2"' \
+  "$HERE/check.d/_project.sh" "$SCRATCH" "$SCRATCH/class-only.txt" >/dev/null 2>&1 || rc=$?
+expect "一覧がおかしい時は止まる" 1 1 "$rc"
+if ls "$SCRATCH"/*.called "$SCRATCH".called >/dev/null 2>&1; then
+  echo "失敗: 一覧がおかしいのに xcodebuild を呼んだ" >&2
+  fails=$((fails + 1))
+fi
+
 if [ "$fails" -ne 0 ]; then
   echo "check.sh の試験: $fails 件失敗" >&2
   exit 1
