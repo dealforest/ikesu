@@ -1,0 +1,570 @@
+import Foundation
+import XCTest
+import IkesuCore
+
+/// 設計 5.2 の表1〜3 の「通す」「捨てる」を、行ごとに確かめる。期待値は表から決めた。
+final class TerminalInputFilterTests: XCTestCase {
+    private typealias Filter = TerminalInputFilter
+    private let E = "\u{1B}"
+    private let BEL = "\u{07}"
+    private let ST = "\u{1B}\\"
+
+    // MARK: - 試験の部品
+
+    private func filter(_ parts: [[UInt8]], limits: Filter.Limits = Filter.Limits(), size: (Int, Int) = (80, 24)) -> [UInt8] {
+        var f = Filter(limits: limits)
+        f.setTerminalSize(cols: size.0, rows: size.1)
+        var out: [UInt8] = []
+        for p in parts { out += Array(f.filter(Data(p))) }
+        return out
+    }
+
+    private func run(_ s: String, limits: Filter.Limits = Filter.Limits(), size: (Int, Int) = (80, 24)) -> String {
+        String(decoding: filter([Array(s.utf8)], limits: limits, size: size), as: UTF8.self)
+    }
+
+    private func runBytes(_ b: [UInt8], limits: Filter.Limits = Filter.Limits()) -> String {
+        String(decoding: filter([b], limits: limits), as: UTF8.self)
+    }
+
+    /// 「列 + ok」を通すと、列の部分がそのまま出て、後の ok が出る（通る列）。
+    private func passes(_ seq: String) -> Bool { run(seq + "ok") == seq + "ok" }
+
+    /// 「列 + ok」を通すと、列は消えて ok だけが出る（捨てる列）。
+    private func drops(_ seq: String) -> Bool { run(seq + "ok") == "ok" }
+
+    private func kitty(_ body: String, st: Bool = true) -> String {
+        E + "_G" + body + (st ? ST : BEL)
+    }
+
+    /// 24 バイトの PNG の先頭（印と IHDR）を base64 にしたもの。
+    private func pngHead(width: Int, height: Int) -> String {
+        var bytes: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]
+        for v in [width, height] {
+            bytes += [UInt8((v >> 24) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8((v >> 8) & 0xFF), UInt8(v & 0xFF)]
+        }
+        return Data(bytes).base64EncodedString()
+    }
+
+    /// 出力が「完結した列」だけでできているかを見る。実装とは別に、単純に書いた読み取り器。
+    private func readsAsCompleteSequences(_ out: [UInt8]) -> Bool {
+        var i = 0
+        while i < out.count {
+            let b = out[i]
+            if b != 0x1B {
+                if b < 0x20 && ![0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F].contains(b) { return false }
+                if b == 0x7F { return false }
+                i += 1
+                continue
+            }
+            guard i + 1 < out.count else { return false }
+            switch out[i + 1] {
+            case 0x5B:   // CSI: 終わりの文字まで
+                var j = i + 2
+                while j < out.count, (0x20...0x3F).contains(out[j]) { j += 1 }
+                guard j < out.count, (0x40...0x7E).contains(out[j]) else { return false }
+                i = j + 1
+            case 0x5D:   // OSC: BEL か ESC \ まで
+                var j = i + 2
+                while j < out.count, out[j] != 0x07, !(out[j] == 0x1B && j + 1 < out.count && out[j + 1] == 0x5C) { j += 1 }
+                guard j < out.count else { return false }
+                i = out[j] == 0x07 ? j + 1 : j + 2
+            case 0x5F:   // APC（Kitty）: ESC \ まで。中は印字できる ASCII だけ（端末は 0x18・0x1A・0x9C でも列を終える）
+                var j = i + 2
+                while j < out.count, (0x20...0x7E).contains(out[j]) { j += 1 }
+                guard j > i + 2, out[i + 2] == 0x47, j + 1 < out.count, out[j] == 0x1B, out[j + 1] == 0x5C else { return false }
+                i = j + 2
+            case 0x28, 0x29:
+                guard i + 2 < out.count else { return false }
+                i += 3
+            case 0x37, 0x38, 0x3D, 0x3E, 0x4D, 0x44, 0x45, 0x48:
+                i += 2
+            default:
+                return false
+            }
+        }
+        return true
+    }
+
+    // MARK: - 表1: ふつうの文字と C0・C1
+
+    func testPlainTextAndAllowedC0Pass() {
+        let s = "ok\u{07}\u{08}\u{09}\n\u{0B}\u{0C}\r\u{0E}\u{0F}吐く道あ"
+        XCTAssertEqual(run(s), s)
+    }
+
+    func testOtherC0DELAndCANInGroundAreDropped() {
+        XCTAssertEqual(runBytes([0x00, 0x01, 0x18, 0x1A, 0x7F, 0x41, 0x1F]), "A")
+    }
+
+    func testC1IsDropped() {
+        XCTAssertEqual(runBytes([0x41, 0xC2, 0x90, 0x42, 0xC2, 0x9C, 0x43]), "ABC")
+    }
+
+    func testJapaneseSurvivesSplitAtEveryByteAndOneByteAtATime() {
+        let text = Array("吐く道あ".utf8)
+        let whole = filter([text])
+        XCTAssertEqual(whole, text)
+        for cut in 1..<text.count {
+            XCTAssertEqual(filter([Array(text[..<cut]), Array(text[cut...])]), text, "切れ目 \(cut)")
+        }
+        XCTAssertEqual(filter(text.map { [$0] }), text)
+    }
+
+    func testInvalidUTF8BecomesOneReplacementPerBrokenCharacter() {
+        XCTAssertEqual(runBytes([0x90]), "\u{FFFD}")                 // 単独の 0x90
+        XCTAssertEqual(runBytes([0xE5, 0x90, 0x41]), "\u{FFFD}A")     // 途中で終わった文字
+        XCTAssertEqual(runBytes([0xE5, 0x90, 0x90]), "吐")            // 0x90 を C1 と取り違えない
+    }
+
+    func testEscapesOutsideTheTableAreDropped() {
+        XCTAssertTrue(drops(E + "c"))          // ESC c（初期化）
+        XCTAssertTrue(drops(E + "\\"))         // 単独の ST
+        XCTAssertTrue(drops(E + "#8"))         // ESC # 8
+        XCTAssertTrue(passes(E + "7"))
+        XCTAssertTrue(passes(E + "8"))
+        XCTAssertTrue(passes(E + "="))
+        XCTAssertTrue(passes(E + ">"))
+        XCTAssertTrue(passes(E + "M"))
+        XCTAssertTrue(passes(E + "D"))
+        XCTAssertTrue(passes(E + "E"))
+        XCTAssertTrue(passes(E + "H"))
+        XCTAssertTrue(passes(E + "(B"))
+        XCTAssertTrue(passes(E + "(0"))
+        XCTAssertTrue(passes(E + ")B"))
+        XCTAssertTrue(passes(E + ")0"))
+        XCTAssertTrue(drops(E + "(A"))
+    }
+
+    func testDCSSOSPMAndOtherAPCAreDroppedUpToTheTerminator() {
+        XCTAssertEqual(run(E + "P q #0;2;0;0;0#0~~@@vv@@~~" + ST + "ok"), "ok")
+        XCTAssertEqual(run(E + "Xabc" + BEL + "ok"), "ok")
+        XCTAssertEqual(run(E + "^abc" + ST + "ok"), "ok")
+        XCTAssertEqual(run(E + "_Xabc" + ST + "ok"), "ok")
+        // CAN・SUB で打ち切る（その後は地の文）
+        for opener in ["P", "X", "^", "_X"] {
+            XCTAssertEqual(run(E + opener + "abc\u{18}ok"), "ok", "CAN \(opener)")
+            XCTAssertEqual(run(E + opener + "abc\u{1A}ok"), "ok", "SUB \(opener)")
+        }
+    }
+
+    // MARK: - 表2: CSI
+
+    func testCSIThatTheTableAllows() {
+        let allowed = [
+            E + "[H", E + "[2J", E + "[1;2H", E + "[2K", E + "[38:5:196m", E + "[0m", E + "[m",
+            E + "[?25h", E + "[?25l", E + "[?1049h", E + "[?1000;1002h", E + "[?1016$p",
+            E + "[?1004h", E + "[?2026l", E + "[?2031h", E + "[14t", E + "[16t", E + "[5n",
+            E + "[?996n", E + "[>1u", E + "[<1u", E + "[>4;2m", E + "[>4m", E + "[1@", E + "[5r", E + "[3S",
+        ]
+        for seq in allowed { XCTAssertTrue(passes(seq)) }
+    }
+
+    func testCSIThatTheTableDrops() {
+        let dropped = [
+            E + "[2 q", E + "[ q", E + "[0 q", E + "[6 q", E + "[1;2 q", E + "[;2 q",   // カーソルの形
+            E + "[5b", E + "[b",                                                    // くり返し
+            E + "[?999h", E + "[?25;1000;9999h", E + "[?h", E + "[?1016p",          // 表に無い番号・$ が無い
+            E + "[t", E + "[15t", E + "[6n", E + "[?5n", E + "[u", E + "[>u", E + "[<2u",
+            E + "[>5m", E + "[=1c", E + "[c", E + "[?25$p",
+        ]
+        for seq in dropped { XCTAssertTrue(drops(seq)) }
+    }
+
+    func testCSIColonFormIsOnlyForSGR() {
+        XCTAssertTrue(passes(E + "[4:3m"))
+        for seq in ["[1:2H", "[?25:1000h", "[>4:2m", "[>1:2u"] { XCTAssertTrue(drops(E + seq), seq) }
+    }
+
+    func testCSINumbersAreCheckedByValueAndDigitCount() {
+        XCTAssertTrue(passes(E + "[00025m"))
+        XCTAssertTrue(drops(E + "[000025m"))
+        XCTAssertTrue(passes(E + "[65535m"))
+        XCTAssertTrue(drops(E + "[65536m"))
+        XCTAssertTrue(drops(E + "[99999m"))
+    }
+
+    func testCSIArgumentCountLimit() {
+        let sixtyFour = Array(repeating: "1", count: 64).joined(separator: ":")
+        let sixtyFive = Array(repeating: "1", count: 65).joined(separator: ":")
+        XCTAssertTrue(passes(E + "[" + sixtyFour + "m"))
+        XCTAssertTrue(drops(E + "[" + sixtyFive + "m"))
+    }
+
+    func testCSILengthLimitBoundary() {
+        var limits = Filter.Limits()
+        limits.csiBytes = 10
+        XCTAssertEqual(run(E + "[0;0;0;0m" + "ok", limits: limits), E + "[0;0;0;0mok")   // ちょうど 10 バイト
+        XCTAssertEqual(run(E + "[0;0;0;0;m" + "ok", limits: limits), "ok")               // 11 バイト
+        XCTAssertEqual(run(E + "[0;0;0;0;0;0m" + "ok", limits: limits), "ok")
+    }
+
+    func testCSIInterruptedByControlOrEscapeOrUTF8() {
+        XCTAssertEqual(run(E + "[31\nmok"), "\nmok")
+        XCTAssertEqual(run(E + "[31" + E + "[0m"), E + "[0m")
+        XCTAssertEqual(run(E + "[31あ"), "あ")
+        XCTAssertEqual(run(E + "[31\u{7F}ok"), "ok")
+    }
+
+    func testOverlongCSIIsDiscardedToItsFinalByte() {
+        var limits = Filter.Limits()
+        limits.csiBytes = 10
+        XCTAssertEqual(run(E + "[1234567890123456789m" + "ok", limits: limits), "ok")
+    }
+
+    // MARK: - 表1: OSC
+
+    func testOSCTitleAndBackgroundQueryPass() {
+        XCTAssertTrue(passes(E + "]0;title" + BEL))
+        XCTAssertTrue(passes(E + "]0;title" + ST))
+        XCTAssertTrue(passes(E + "]0;" + BEL))
+        XCTAssertTrue(passes(E + "]11;?" + BEL))
+        XCTAssertTrue(passes(E + "]0;日本語" + BEL))
+    }
+
+    func testOSCOtherNumbersAndBadBodiesAreDropped() {
+        XCTAssertTrue(drops(E + "]11;rgb:1/2/3" + BEL))
+        XCTAssertTrue(drops(E + "]8;;http://example.com" + BEL))
+        XCTAssertTrue(drops(E + "]52;c;SGVsbG8=" + BEL))
+        XCTAssertTrue(drops(E + "]1337;File=" + BEL))
+        XCTAssertTrue(drops(E + "]7767;x" + BEL))
+        XCTAssertTrue(drops(E + "]0" + BEL))                          // 番号の後に ; が無い
+        XCTAssertTrue(drops(E + "]0;a\u{18}b" + BEL))                  // CAN は本文の C0
+        XCTAssertTrue(drops(E + "]0;a\u{7F}" + BEL))                   // DEL
+        // 途中の ESC は列を打ち切り、その ESC から読み直す。BEL は地の文の制御として通る
+        XCTAssertEqual(run(E + "]0;a" + E + BEL + "ok"), BEL + "ok")
+        XCTAssertEqual(runBytes([0x1B, 0x5D, 0x30, 0x3B, 0x61, 0xC2, 0x9B, 0x07, 0x6F, 0x6B]), "ok")   // C1 の文字（U+009B）
+        XCTAssertEqual(runBytes([0x1B, 0x5D, 0x30, 0x3B, 0x61, 0xFF, 0x07, 0x6F, 0x6B]), "ok")        // 正しくない UTF-8
+    }
+
+    func testOSCLengthBoundaryIncludingTerminator() {
+        let bel = BEL
+        let ok = E + "]0;" + String(repeating: "a", count: 4091) + bel      // 2 + 2 + 4091 + 1 = 4096
+        let over = E + "]0;" + String(repeating: "a", count: 4092) + bel    // 4097
+        XCTAssertEqual(run(ok + "ok"), ok + "ok")
+        XCTAssertEqual(run(over + "ok"), "ok")
+        let okST = E + "]0;" + String(repeating: "a", count: 4090) + ST     // 2 + 2 + 4090 + 2 = 4096
+        let overST = E + "]0;" + String(repeating: "a", count: 4091) + ST   // 4097
+        XCTAssertEqual(run(okST + "ok"), okST + "ok")
+        XCTAssertEqual(run(overST + "ok"), "ok")
+    }
+
+    func testOverlongOSCIsDiscardedAndAnEscapeInsideStartsANewSequence() {
+        let body = E + "]0;" + String(repeating: "a", count: 5000)
+        XCTAssertEqual(run(body + E + "[0m" + "ok"), E + "[0mok")
+        XCTAssertEqual(run(body + BEL + "ok"), "ok")
+    }
+
+    // MARK: - 表3: Kitty の画像
+
+    func testKittyFormsThatTheTableAllows() {
+        XCTAssertTrue(passes(kitty("a=d,d=I,i=1;")))
+        XCTAssertTrue(passes(kitty("a=d,d=I,i=1")))
+        XCTAssertTrue(passes(kitty("a=d,d=I,i=1,q=2;")))
+        XCTAssertTrue(passes(kitty("a=d,d=i,i=5,p=2,q=2;")))
+        XCTAssertTrue(passes(kitty("a=p,U=1,i=5,p=0,c=4,r=2,z=0,q=2;")))            // ikesu の仮想の配置（graphics.go:126）
+        XCTAssertTrue(passes(kitty("a=p,i=5,p=1,c=4,r=2,z=-1,C=1,q=2;")))
+        XCTAssertTrue(passes(kitty("a=p,i=5,p=1,c=4,r=2,C=1,x=0,y=0,w=10,h=10,X=1,Y=2;")))
+        XCTAssertTrue(passes(kitty("a=p,i=5,c=4,r=2;")))                              // p の無い表示
+        XCTAssertTrue(passes(kitty("a=p,U=1,i=5,c=4,r=2;")))
+        XCTAssertTrue(passes(kitty("a=t,t=d,f=32,s=1,v=1,i=1,m=0,q=2;AAAAAA==")))
+    }
+
+    func testKittyFormsThatTheTableDrops() {
+        XCTAssertTrue(drops(kitty("a=t,t=f,f=24,s=1,v=1,i=1,m=0;AAAA")))              // t=f
+        XCTAssertTrue(drops(kitty("a=t,t=s,f=24,s=1,v=1,i=1,m=0;AAAA")))
+        XCTAssertTrue(drops(kitty("a=q,i=1;")))
+        XCTAssertTrue(drops(kitty("a=T,i=1,c=1,r=1;")))
+        XCTAssertTrue(drops(kitty("a=p,i=1,c=1,r=1,x=1,foo=2;")))                    // 表に無いキー
+        XCTAssertTrue(drops(kitty("a=p,i=1,i=2,c=1,r=1;")))                           // 同じキーが2回
+        XCTAssertTrue(drops(kitty("a=p,i=0,c=1,r=1;")))
+        XCTAssertTrue(drops(kitty("a=p,i=4294967296,c=1,r=1;")))
+        XCTAssertTrue(drops(kitty("a=p,i=01,c=1,r=1;")))                              // 頭に 0
+        XCTAssertTrue(drops(kitty("a=p,i=1,c=1,r=1;AAAA")))                           // 表示にデータ
+        XCTAssertTrue(drops(kitty("a=p,i=1,c=1;")))                                   // r が無い
+        XCTAssertTrue(drops(kitty("a=p,i=1,r=1;")))                                   // c が無い
+        XCTAssertTrue(drops(kitty("a=p,i=1,c=0,r=1;")))
+        XCTAssertTrue(drops(kitty("a=p,U=2,i=1,c=1,r=1;")))
+        XCTAssertTrue(drops(kitty("a=p,i=1,p=0,c=1,r=1;")))                           // U=1 の無い p=0
+        XCTAssertTrue(drops(kitty("a=p,U=1,i=1,p=4294967296,c=1,r=1;")))
+        XCTAssertTrue(drops(kitty("a=p,i=1,p=4294967296,c=1,r=1;")))
+        XCTAssertTrue(drops(kitty("a=p,i=1,p=01,c=1,r=1;")))
+        XCTAssertTrue(drops(kitty("a=d,d=i,i=1;")))                                   // 配置の番号が無い
+        XCTAssertTrue(drops(kitty("a=d,d=i,i=1,p=0;")))
+        XCTAssertTrue(drops(kitty("a=d,d=I,i=1,p=1;")))                               // 画像ごと消すのに p
+        XCTAssertTrue(drops(kitty("a=d,d=I,i=1;AAAA")))                               // 削除にデータ
+        XCTAssertTrue(drops(kitty("a=d,d=I")))
+        XCTAssertTrue(drops(kitty("a=d,d=I,i=1;", st: false)))                        // BEL で終わった列
+    }
+
+    func testKittyDisplayLimitsFollowTheTerminalSize() {
+        XCTAssertEqual(run(kitty("a=p,i=1,c=320,r=96;") + "ok", size: (80, 24)), kitty("a=p,i=1,c=320,r=96;") + "ok")
+        XCTAssertEqual(run(kitty("a=p,i=1,c=321,r=1;") + "ok", size: (80, 24)), "ok")
+        XCTAssertEqual(run(kitty("a=p,i=1,c=1,r=97;") + "ok", size: (80, 24)), "ok")
+        XCTAssertEqual(run(kitty("a=p,i=1,c=1000,r=1;") + "ok", size: (300, 200)), kitty("a=p,i=1,c=1000,r=1;") + "ok")
+        XCTAssertEqual(run(kitty("a=p,i=1,c=1001,r=1;") + "ok", size: (300, 200)), "ok")
+        XCTAssertEqual(run(kitty("a=p,i=1,c=400,r=250;") + "ok", size: (300, 200)), kitty("a=p,i=1,c=400,r=250;") + "ok")
+        XCTAssertEqual(run(kitty("a=p,i=1,c=401,r=250;") + "ok", size: (300, 200)), "ok")   // 面積 100,250
+    }
+
+    func testKittyDisplayDoesNotDependOnTheImageSize() {
+        // 元の画像が 2×2 でも、表示の指定だけが大きければ捨てる
+        let start = kitty("a=t,t=d,f=24,s=2,v=2,i=9,m=0;" + String(repeating: "A", count: 16))
+        XCTAssertEqual(run(start + kitty("a=p,i=9,c=321,r=1;") + "ok"), start + "ok")
+    }
+
+    func testKittyTransferOfAnImageThenShowingIt() {
+        let parts = [
+            kitty("a=t,t=d,f=24,s=2,v=2,i=7,m=1;" + String(repeating: "A", count: 8)),
+            kitty("m=0;" + String(repeating: "A", count: 8)),
+            kitty("a=p,i=7,c=2,r=1;"),
+        ]
+        let all = parts.joined()
+        XCTAssertEqual(run(all + "ok"), all + "ok")
+    }
+
+    func testKittyPixelLimitBoundary() {
+        XCTAssertTrue(passes(kitty("a=t,t=d,f=24,s=16000000,v=1,i=1,m=0;AAAA")))
+        XCTAssertTrue(drops(kitty("a=t,t=d,f=24,s=16000001,v=1,i=1,m=0;AAAA")))
+        XCTAssertTrue(drops(kitty("a=t,t=d,f=24,s=9999999999,v=1,i=1,m=0;AAAA")))
+        XCTAssertTrue(drops(kitty("a=t,t=d,f=24,s=1,v=9999999999,i=1,m=0;AAAA")))    // 掛けると大きい（落ちずに捨てる）
+    }
+
+    func testKittyDecodedSizeMustNotExceedTheImage() {
+        XCTAssertTrue(drops(kitty("a=t,t=d,f=24,s=1,v=1,i=1,m=0;AAAAAAAA")))   // 6 バイト > 3
+        XCTAssertTrue(drops(kitty("a=t,t=d,f=24,s=1,v=1,i=1,m=1;AAAAAAAA")))
+    }
+
+    func testKittyPNGHeaderIsChecked() {
+        XCTAssertTrue(passes(kitty("a=t,t=d,f=100,i=3,m=0;" + pngHead(width: 2, height: 2))))
+        XCTAssertTrue(drops(kitty("a=t,t=d,f=100,i=3,m=0;" + pngHead(width: 20_000_000, height: 1))))
+        XCTAssertTrue(drops(kitty("a=t,t=d,f=100,i=3,m=0;" + pngHead(width: 1, height: 16_000_001))))
+        XCTAssertTrue(drops(kitty("a=t,t=d,f=100,i=3,m=0;" + pngHead(width: 1, height: 0))))
+        XCTAssertTrue(drops(kitty("a=t,t=d,f=100,i=3,m=0;" + Data(repeating: 0, count: 24).base64EncodedString())))   // 印が無い
+        XCTAssertTrue(drops(kitty("a=t,t=d,f=100,i=3,m=0;AAAAAAAA")))                                              // IHDR に足りない
+    }
+
+    func testKittyPNGWithoutIHDRNameIsDropped() throws {
+        var bytes = [UInt8](try XCTUnwrap(Data(base64Encoded: pngHead(width: 2, height: 2))))
+        bytes[12] = 0x58   // "XHDR"
+        XCTAssertTrue(drops(kitty("a=t,t=d,f=100,i=3,m=0;" + Data(bytes).base64EncodedString())))
+    }
+
+    func testKittyPaddingIsOnlyForTheLastPiece() {
+        let start = kitty("a=t,t=d,f=24,s=9,v=1,i=5,m=1;AAAA")
+        XCTAssertTrue(drops(kitty("a=t,t=d,f=24,s=9,v=1,i=5,m=1;AAA=")))
+        XCTAssertEqual(run(start + kitty("m=1;AAA=") + "ok"), start + E + "_Ga=d,d=I,i=5,q=2;" + ST + "ok")
+        XCTAssertEqual(run(start + kitty("m=0;AAA=") + "ok"), start + kitty("m=0;AAA=") + "ok")
+    }
+
+    func testResetForgetsATransferInProgressAndTheTotal() {
+        var limits = Filter.Limits()
+        limits.kittyTotalBytes = 8
+        var f = Filter(limits: limits)
+        _ = f.filter(Data(kitty("a=t,t=d,f=24,s=9,v=1,i=5,m=1;AAAAAAAA").utf8))
+        f.reset()
+        let next = kitty("a=t,t=d,f=24,s=2,v=1,i=6,m=0;AAAAAAAA")
+        let out = f.filter(Data((kitty("m=0;AAAA") + next).utf8))
+        XCTAssertEqual(String(decoding: out, as: UTF8.self), next, "前の端末の続きの片は捨て、合計も 0 から数える")
+    }
+
+    /// 端末は APC の中の 0x18・0x1A・0x9C で列を終える。値に入れて、残りを生のまま端末へ流させない。
+    func testKittyValuesCannotCarryBytesThatEndTheSequence() {
+        let png = pngHead(width: 2, height: 2)
+        XCTAssertTrue(passes(kitty("a=t,t=d,f=100,s=2,v=2,i=3,q=2,m=0;" + png)))     // ikesu は PNG にも s・v を付ける
+        for key in ["s", "v", "q"] {
+            for bad in ["\u{18}", "\u{1A}x", "\u{9C}", "\u{90}q#0", "1 ", "-1", "01"] {
+                XCTAssertTrue(drops(kitty("a=t,t=d,f=100,i=3,m=0,\(key)=\(bad);" + png)), "\(key)=\(bad.debugDescription)")
+            }
+        }
+        for bad in ["\u{18}", "\u{9C}"] {
+            XCTAssertTrue(drops(kitty("a=p,i=1,c=1,r=1,x=\(bad);")))
+            XCTAssertTrue(drops(kitty("a=d,d=I,i=1,q=\(bad);")))
+            XCTAssertTrue(drops(kitty("a=t,t=d,f=24,s=1,v=1,i=1,m=0;AA\(bad)A")))
+        }
+    }
+
+    func testKittyChunkSizeLimit() {
+        let big = String(repeating: "A", count: 4_100)   // 4,096 を超える片
+        XCTAssertTrue(drops(kitty("a=t,t=d,f=24,s=1000,v=1000,i=1,m=1;" + big)))
+        XCTAssertTrue(passes(kitty("a=t,t=d,f=24,s=1000,v=1000,i=1,m=0;" + String(repeating: "A", count: 4_096))))
+    }
+
+    func testKittyTotalBudgetWithinAnInterruptedTransfer() {
+        var limits = Filter.Limits()
+        limits.kittyTotalBytes = 12
+        let first = kitty("a=t,t=d,f=24,s=2,v=1,i=1,m=0;AAAAAAAA")                  // 8 バイト
+        let second = kitty("a=t,t=d,f=32,s=2,v=2,i=2,m=1;AAAA")                      // 4 バイト（転送の途中）
+        let overflow = kitty("m=0;AAAA")                                             // 合計 12 → 16 で超える
+        let third = kitty("a=t,t=d,f=24,s=1,v=1,i=3,m=0;AAAA")                       // 異常で捨てた分が残っていると超える
+        let out = run(first + second + overflow + third + "ok", limits: limits)
+        let delete2 = E + "_Ga=d,d=I,i=2,q=2;" + ST
+        XCTAssertEqual(out, first + second + delete2 + third + "ok")
+    }
+
+    func testKittyInterruptionAlsoReleasesTheOlderImageOfTheSameNumber() {
+        var limits = Filter.Limits()
+        limits.kittyTotalBytes = 12
+        let old = kitty("a=t,t=d,f=24,s=2,v=1,i=1,m=0;AAAAAAAA")       // 1番に 8 バイト
+        let again = kitty("a=t,t=d,f=24,s=2,v=1,i=1,m=1;AAAA")          // 1番を送り直す途中（計 12）
+        let next = kitty("a=t,t=d,f=24,s=3,v=1,i=2,m=0;AAAAAAAAAAAA")   // 12 バイト。1番の分が残っていると超える
+        XCTAssertEqual(run(old + again + kitty("m=2;") + next, limits: limits),
+                       old + again + E + "_Ga=d,d=I,i=1,q=2;" + ST + next)
+    }
+
+    func testKittyResendingTheSameNumberReplacesItsSize() {
+        var limits = Filter.Limits()
+        limits.kittyTotalBytes = 16
+        let image = kitty("a=t,t=d,f=24,s=2,v=1,i=1,m=0;AAAAAAAA")
+        XCTAssertEqual(run(image + image + image, limits: limits), image + image + image)
+        let delete = kitty("a=d,d=I,i=1;"), placement = kitty("a=d,d=i,i=1,p=1;")
+        let big = kitty("a=t,t=d,f=24,s=3,v=1,i=2,m=0;AAAAAAAAAAAA")
+        XCTAssertEqual(run(image + placement + big, limits: limits), image + placement, "配置を消しても、画像の分は減らない")
+        XCTAssertEqual(run(image + delete + big, limits: limits), image + delete + big, "画像ごと消すと減る")
+    }
+
+    func testKittyImageLimitCountsEveryPiece() {
+        var limits = Filter.Limits()
+        limits.kittyImageBytes = 8
+        XCTAssertEqual(run(kitty("a=t,t=d,f=24,s=9,v=1,i=1,m=0;AAAAAAAAAAAA") + "ok", limits: limits), "ok")
+        let start = kitty("a=t,t=d,f=24,s=9,v=1,i=1,m=1;AAAA"), more = kitty("m=1;AAAA")
+        XCTAssertEqual(run(start + more + more + "ok", limits: limits), start + more + E + "_Ga=d,d=I,i=1,q=2;" + ST + "ok")
+    }
+
+    func testKittyInterruptionsEmitOneDeleteAndDropTheRest() {
+        var limits = Filter.Limits()
+        limits.kittyTotalBytes = 1_000
+        let start = kitty("a=t,t=d,f=24,s=1,v=3,i=5,m=1;AAAA")
+        let delete5 = E + "_Ga=d,d=I,i=5,q=2;" + ST
+        // 続きの片でない列（表示）が来た
+        XCTAssertEqual(run(start + kitty("a=p,i=5,c=1,r=1;") + "ok"), start + delete5 + "ok")
+        // 形に合わない片（m=2）
+        XCTAssertEqual(run(start + kitty("m=2;AAAA") + "ok"), start + delete5 + "ok")
+        // BEL で終わった片
+        XCTAssertEqual(run(start + kitty("m=0;AAAA", st: false) + "ok"), start + delete5 + "ok")
+        // ESC で切られた片
+        XCTAssertEqual(run(start + E + "_Gm=0;AAAA" + E + "[0m" + "ok"), start + delete5 + E + "[0mok")
+        // 残りの片（形は合っていても転送が終わっている）は捨てる
+        XCTAssertEqual(run(start + kitty("m=0;AAAA") + kitty("m=0;AAAA") + "ok"), start + kitty("m=0;AAAA") + "ok")
+    }
+
+    func testKittyNewImageAfterAnInterruptionPasses() {
+        let start = kitty("a=t,t=d,f=24,s=1,v=3,i=5,m=1;AAAA")
+        let fresh = [
+            kitty("a=t,t=d,f=24,s=1,v=3,i=6,m=1;AAAA"),
+            kitty("m=0;AAAA"),
+            kitty("a=p,i=6,c=1,r=1;"),
+        ].joined()
+        XCTAssertEqual(run(start + kitty("a=p,i=5,c=1,r=1;") + fresh + "ok"),
+                       start + E + "_Ga=d,d=I,i=5,q=2;" + ST + fresh + "ok")
+    }
+
+    func testKittyContinuationWithoutTransferIsDropped() {
+        XCTAssertTrue(drops(kitty("m=0;AAAA")))
+        XCTAssertTrue(drops(kitty("m=1;AAAA")))
+    }
+
+    func testKittyRejectsALastChunkWhoseBase64IsNotAMultipleOfFour() {
+        XCTAssertTrue(drops(kitty("a=t,t=d,f=24,s=1,v=1,i=1,m=0;AAA")))
+    }
+
+    // MARK: - 終わりの無い列と、初期化
+
+    func testUnterminatedStringsStayBoundedAndAreRecoveredByTerminator() {
+        let tenMB = [UInt8](repeating: 0x41, count: 10 * 1024 * 1024)
+        var f = Filter()
+        for opener in ["\u{1B}P", "\u{1B}]0;", "\u{1B}_Gm=1;"] {
+            let out = f.filter(Data(Array(opener.utf8) + tenMB))
+            XCTAssertTrue(out.isEmpty, "出力は空のはず: \(opener.debugDescription)")
+            XCTAssertLessThanOrEqual(f.bufferedBytes, 4_352)
+            let after = f.filter(Data(Array((BEL + "ok").utf8)))
+            XCTAssertEqual(String(decoding: after, as: UTF8.self), "ok", "終わりの印の後: \(opener.debugDescription)")
+            f.reset()
+        }
+    }
+
+    func testResetClearsBufferedStateButKeepsTheTerminalSize() {
+        var f = Filter()
+        f.setTerminalSize(cols: 300, rows: 200)
+        _ = f.filter(Data((E + "]0;unfinished").utf8))
+        f.reset()
+        XCTAssertEqual(f.bufferedBytes, 0)
+        let out = f.filter(Data((kitty("a=p,i=1,c=1000,r=1;") + "ok").utf8))
+        XCTAssertEqual(String(decoding: out, as: UTF8.self), kitty("a=p,i=1,c=1000,r=1;") + "ok")
+    }
+
+    // MARK: - 切れ目と、でたらめな入力
+
+    func testMixedInputGivesTheSameOutputWhateverTheSplit() {
+        let input = Array(("吐く " + E + "[1;31m赤" + E + "[0m " + E + "]0;題" + BEL + kitty("a=p,i=1,c=1,r=1;") + E + "[2 q" + "ok").utf8)
+        let whole = filter([input])
+        XCTAssertEqual(filter(input.map { [$0] }), whole)
+        for cut in stride(from: 1, to: input.count, by: 7) {
+            XCTAssertEqual(filter([Array(input[..<cut]), Array(input[cut...])]), whole, "切れ目 \(cut)")
+        }
+    }
+
+    /// 正しい列を1バイトだけ壊して並べる。でたらめなバイト列では、画像の列の中まで届かないため。
+    func testBrokenButPlausibleSequencesNeverLeakControlBytes() {
+        var seed: UInt64 = 0xD1B5_4A32_D192_ED03
+        func next(_ n: Int) -> Int {
+            seed ^= seed << 13
+            seed ^= seed >> 7
+            seed ^= seed << 17
+            return Int((seed >> 11) % UInt64(n))
+        }
+        let good = [
+            kitty("a=t,t=d,f=100,s=2,v=2,i=3,q=2,m=1;" + pngHead(width: 2, height: 2)),
+            kitty("a=t,t=d,f=24,s=2,v=2,i=7,m=1;AAAAAAAA"), kitty("m=1;AAAA"), kitty("m=0;AAAA"),
+            kitty("a=p,U=1,i=5,p=0,c=4,r=2,z=0,q=2;"), kitty("a=p,i=5,p=1,c=4,r=2,z=-1,C=1,q=2,x=0,y=0,w=9,h=9;"),
+            kitty("a=d,d=I,i=7,q=2;"), kitty("a=d,d=i,i=5,p=2,q=2;"),
+            E + "[1;31m", E + "[?1000;1002h", E + "]0;題" + BEL, E + "]11;?" + ST, "吐く", E + "(B",
+        ].map { Array($0.utf8) }
+        let breakers: [UInt8] = [0x18, 0x1A, 0x9C, 0x90, 0x1B, 0x07, 0x00, 0x7F, 0x3B, 0x2C, 0x3D, 0x30]
+        var images = 0
+        for round in 0..<20_000 {
+            var input: [UInt8] = []
+            for _ in 0..<(1 + next(5)) {
+                var seq = good[next(good.count)]
+                if next(2) == 0 { seq[next(seq.count)] = breakers[next(breakers.count)] }
+                input += seq
+            }
+            let out = filter([input])
+            XCTAssertTrue(readsAsCompleteSequences(out), "切れた列が出た (\(round)): \(input)")
+            XCTAssertEqual(Array(String(decoding: out, as: UTF8.self).utf8), out, "正しい UTF-8 でない (\(round))")
+            if out.starts(with: [0x1B, 0x5F]) { images += 1 }
+        }
+        XCTAssertGreaterThan(images, 1_000, "画像の列が通る入力も、十分に混ざっている")
+    }
+
+    func testRandomBytesGiveValidUTF8WithoutC1AndCompleteSequences() {
+        var seed: UInt64 = 0x9E37_79B9_7F4A_7C15
+        func next() -> UInt64 {
+            seed ^= seed << 13
+            seed ^= seed >> 7
+            seed ^= seed << 17
+            return seed
+        }
+        let special: [UInt8] = [0x1B, 0x5B, 0x5D, 0x5F, 0x50, 0x5C, 0x07, 0x18, 0x1A, 0x47, 0x3B, 0x2C, 0x3D, 0x41]
+        for round in 0..<1_000 {
+            var input: [UInt8] = []
+            input.reserveCapacity(4_096)
+            let halfBiased = round % 2 == 0
+            for _ in 0..<4_096 {
+                let r = next()
+                if halfBiased && r % 2 == 0 {
+                    input.append(special[Int((r >> 8) % UInt64(special.count))])
+                } else if r % 3 == 0 {
+                    input.append(UInt8(truncatingIfNeeded: r >> 16 & 0xFF))
+                } else {
+                    input.append(UInt8(0x80 + Int((r >> 16) % 0x80)))
+                }
+            }
+            let out = filter([input])
+            let text = String(decoding: out, as: UTF8.self)
+            XCTAssertEqual(Array(text.utf8), out, "出力は正しい UTF-8 (\(round))")
+            XCTAssertFalse(text.unicodeScalars.contains { (0x80...0x9F).contains($0.value) }, "C1 が出た (\(round))")
+            XCTAssertTrue(readsAsCompleteSequences(out), "途中で切れた列が出た (\(round))")
+        }
+    }
+}
