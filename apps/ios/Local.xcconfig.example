@@ -1,0 +1,4 @@
+// 開発者ごとの上書き。これを Local.xcconfig にコピーして使う（Local.xcconfig はコミットしない）。
+// 開発チームと Bundle ID を変えられる（設計 4章・12章）。
+// DEVELOPMENT_TEAM = XXXXXXXXXX
+// IKESU_BUNDLE_ID = com.example.ikesu.mobile

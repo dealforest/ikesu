@@ -1,0 +1,2 @@
+#include "Base.xcconfig"
+// 試験用の差し込み口は、ここでは定義しない（UITest 構成だけ）。

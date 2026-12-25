@@ -1,0 +1,4 @@
+#include "Debug.xcconfig"
+// 試験用の構成（設計 9.4章）。試験用の差し込み口（IKESU_TEST_HOOKS）は、この構成にだけ入る。
+// 別のアプリとして入る Bundle ID（.uitest）と Info-UITest.plist は、project.yml の Ikesu ターゲットで決める。
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) IKESU_TEST_HOOKS

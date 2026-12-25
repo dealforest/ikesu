@@ -1,0 +1,102 @@
+# xcodegen の定義（設計 4章・9.3章・9.4章）。Ikesu.xcodeproj は生成物で、コミットしない。
+# 作り直し: cd apps/ios && xcodegen generate（check.d/_project.sh の regenerate_project が行う）。
+name: Ikesu
+options:
+  bundleIdPrefix: com.kazuph
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+configFiles:
+  Debug: Config/Debug.xcconfig
+  UITest: Config/UITest.xcconfig
+  Release: Config/Release.xcconfig
+configs:
+  # UITest は Debug を元にする。試験用の差し込み口（IKESU_TEST_HOOKS）は UITest にだけ入る（設計 9.4）。
+  UITest: debug
+  Debug: debug
+  Release: release
+packages:
+  IkesuKit:
+    path: IkesuKit
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm
+    exactVersion: 1.11.2
+targets:
+  Ikesu:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+    settings:
+      base:
+        PRODUCT_NAME: Ikesu
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        PRODUCT_BUNDLE_IDENTIFIER: "$(IKESU_BUNDLE_ID)"
+        INFOPLIST_FILE: App/Info.plist
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO
+      configs:
+        # UITest は別のアプリとして入る（設計 9.4章）。Keychain・ファイル・設定が分かれる。
+        UITest:
+          PRODUCT_BUNDLE_IDENTIFIER: "$(IKESU_BUNDLE_ID).uitest"
+          INFOPLIST_FILE: App/Info-UITest.plist
+    dependencies:
+      - package: IkesuKit
+        product: IkesuKit
+      - package: SwiftTerm
+        product: SwiftTerm
+  IkesuAppTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: AppTests
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Ikesu.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Ikesu"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+    dependencies:
+      - target: Ikesu
+  IkesuUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+        excludes:
+          - "E2E/**"
+          - "Shared/**"
+          - "*.txt"
+      - path: UITests/Shared
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: Ikesu
+  IkesuE2ETests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests/E2E
+      - path: UITests/Shared
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: Ikesu
+schemes:
+  Ikesu:
+    build:
+      targets:
+        Ikesu: all
+        IkesuAppTests: [test]
+        IkesuUITests: [test]
+        IkesuE2ETests: [test]
+    test:
+      config: UITest
+      gatherCoverageData: true
+      targets:
+        - IkesuAppTests
+        - IkesuUITests
+        - IkesuE2ETests

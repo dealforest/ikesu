@@ -1,0 +1,2 @@
+#include "Base.xcconfig"
+// 配布する構成。試験用の差し込み口を含まない。

@@ -1,0 +1,2 @@
+# A1 で iPhone の UI テストに必ず流す試験（形: ターゲット/クラス/試験）。
+IkesuUITests/SmokeUITests/testLaunchShowsRootContent

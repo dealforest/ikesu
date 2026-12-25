@@ -1,0 +1,11 @@
+// 全構成の共通（設計 4章・9.4章）。全ターゲットに効く（Bundle ID・Info.plist は project.yml の Ikesu ターゲットで決める）。
+IKESU_BUNDLE_ID = com.kazuph.ikesu.mobile
+// Keychain のサービス名。UITest 構成では Bundle ID が別なので、自動で別の名前になる（9.4章）。
+IKESU_KEYCHAIN_SERVICE = $(PRODUCT_BUNDLE_IDENTIFIER)
+ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor
+SWIFT_VERSION = 6.0
+IPHONEOS_DEPLOYMENT_TARGET = 26.0
+CODE_SIGN_STYLE = Automatic
+
+// 開発者ごとの上書き（任意）。無ければ無視する。同じ名前は後の行が勝つので、必ず最後に読む。
+#include? "../Local.xcconfig"
