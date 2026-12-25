@@ -1,0 +1,4 @@
+Adapters/SecureEnclaveOperateKey.swift	.biometryCurrentSet 付きの鍵はシミュレータで作れない（1章）
+Adapters/DataScannerAdapter.swift	シミュレータにカメラが無い
+Adapters/CameraPicker.swift	シミュレータにカメラが無い
+Adapters/SFSpeechAdapter.swift	シミュレータは端末内の認識に対応しない（1章）
