@@ -4,7 +4,7 @@ import UIKit
 /// .autocorrectionDisabled() と .textInputAutocapitalization(.never)（RootView に1回付ける）では止まらないので、欄が編集を始めた知らせで、その欄の設定を替える。
 /// start(): UITextField.textDidBeginEditingNotification と UITextView.textDidBeginEditingNotification を受け始める（2回目からは何もしない）。
 /// 受けたら: 知らせの object（UITextField か UITextView）の smartQuotesType・smartDashesType・smartInsertDeleteType のどれかが .no でなければ、3つとも .no にして reloadInputViews()。3つとも .no なら何もしない。
-/// **UITextField.appearance() で入れる形は使わない**（アプリが落ちる。親が iOS 27.0 で測った）
+/// **UITextField.appearance() で入れる形は使わない**（アプリが落ちる。 iOS 27.0 で測った）
 @MainActor final class PlainTyping: NSObject {
     static let shared = PlainTyping()
     private var started = false

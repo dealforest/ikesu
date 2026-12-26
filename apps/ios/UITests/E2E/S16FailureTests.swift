@@ -1,7 +1,7 @@
 import XCTest
 
 /// S16 回答を送った後に切れる（iPhone）・S17a ほかで回答済み（送る前）・S17b ほかで回答済み（送ったのと競う。iPhone）。
-/// 設計 9.3 の S16・S17a・S17b と、手順の表（ios-tasks.md の T29）が正。
+/// 設計 9.3 の S16・S17a・S17b が正。
 /// S16・S17b は「一時停止で順を毎回作れるか」が未確認。作れなければ、未達として親に報告する（試験は消さない）。
 @MainActor
 final class S16FailureTests: E2ECase {

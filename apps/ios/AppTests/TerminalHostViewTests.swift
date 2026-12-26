@@ -247,6 +247,24 @@ import SwiftTerm
         XCTAssertEqual(view.terminalView?.getTerminal().options.cursorStyle, .steadyBlock, "作り直した後も")
     }
 
+    /// PC の画面が届くまではカーソルを隠す。PC が「出す」を送ったら出し、作り直したら、また隠す（出ているかは、端末への問い合わせ DECRQM の応答で見る）
+    func testCursorIsHiddenUntilThePCShowsIt() {
+        let view = host(width: 400, height: 300)
+        var replies = ""
+        view.onReply = { replies += String(decoding: $0, as: UTF8.self) }
+        func cursorMode() -> String {
+            replies = ""
+            view.feed(Data("\u{1b}[?25$p".utf8))
+            return replies
+        }
+        let shown = "\u{1b}[?25;1$y", hidden = "\u{1b}[?25;2$y"
+        XCTAssertEqual(cursorMode(), hidden, "PC の画面が届く前に、カーソルが出ている")
+        view.feed(Data("\u{1b}[?25h".utf8))
+        XCTAssertEqual(cursorMode(), shown, "PC が出すと決めたカーソルが出ない")
+        view.reset()
+        XCTAssertEqual(cursorMode(), hidden, "作り直した後に、カーソルが出ている")
+    }
+
     /// 画面の端（ステータスバーの下）に重なっても、端末の中身はぼけず、ずれない。
     /// iOS 26 は、スクロールする部品の端に、自動でぼかしを付ける（付いたままだと、赤が 163 に落ち、画像の外へにじむ）
     func testScreenEdgeDoesNotBlurOrShiftTheTerminal() throws {

@@ -373,7 +373,7 @@ final class ScreenFileTests: ScreenSessionTestCase {
         XCTAssertFalse(s.fileRepliesUnclear)
     }
 
-    /// 5手（攻める役 12回目の 7）: 送る → 印 → 送る（数 1）→ 遅れた保存の知らせ → 数は 1 のまま、onFileSaved は1回、fileProgress は nil → 切れる → onFilesUnconfirmed は1回、印が下りる
+    /// 5手: 送る → 印 → 送る（数 1）→ 遅れた保存の知らせ → 数は 1 のまま、onFileSaved は1回、fileProgress は nil → 切れる → onFilesUnconfirmed は1回、印が下りる
     func testFiveStepsUnclearThenLateSaveThenTransportLost() async throws {
         let (rig, s) = try await fixture()
         let link = rig.links.made[0]

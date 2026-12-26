@@ -793,15 +793,34 @@ final class AnswerTrackerTests: XCTestCase {
         XCTAssertEqual(f.answers.status(for: "A~d1"), .failed("遅れた失敗"))
     }
 
-    /// 失敗の文は、鍵がかかっても残す（次に submit・setDraft するまで）
-    func testFailedTextSurvivesLock() async throws {
+    /// 鍵の片付け（discardDrafts）は、その PC の失敗の文を捨てる（PC が返した文を、鍵がかかった後に残さない）。
+    /// ほかの PC の文は残し、nil（全部の PC）のときは全部捨てる。.answered は、鍵の片付けで消さない
+    func testLockDropsFailedTextOfThatPCOnly() async throws {
         let f = AnswerFixture()
         try await f.addOperablePC("A", decisions: ["d1"])
-        let seq = f.submit("A~d1")
-        _ = f.answers.handle(result: answerResult("failed", seq, message: .string("残る文")), source: "A")
+        try await f.addOperablePC("B", decisions: ["d2"])
+        let seqA = f.submit("A~d1")
+        _ = f.answers.handle(result: answerResult("failed", seqA, message: .string("PC A の失敗の文")), source: "A")
+        let seqB = f.submit("B~d2")
+        _ = f.answers.handle(result: answerResult("failed", seqB, message: .string("PC B の失敗の文")), source: "B")
         f.answers.discardDrafts(source: "A")
-        _ = f.answers.awaitReconnect(source: "A")
-        XCTAssertEqual(f.answers.status(for: "A~d1"), .failed("残る文"))
+        XCTAssertEqual(f.answers.status(for: "A~d1"), .idle, "鍵をかけた PC の失敗の文は、残らない")
+        XCTAssertEqual(f.answers.status(for: "B~d2"), .failed("PC B の失敗の文"), "ほかの PC の文には触らない")
+        f.answers.discardDrafts(source: nil)
+        XCTAssertEqual(f.answers.status(for: "B~d2"), .idle, "nil（全部の PC）の片付けでは、全部捨てる")
+    }
+
+    /// 失敗の文を捨てた後も、.answered は残る（開き直した後にもう一度押せない）
+    func testLockKeepsAnsweredWhileDroppingFailedText() async throws {
+        let f = AnswerFixture()
+        try await f.addOperablePC("A", decisions: ["d1", "d2"])
+        let seqOK = f.submit("A~d1")
+        XCTAssertEqual(f.answers.handle(result: answerResult("answered", seqOK), source: "A"), .answered)
+        let seqNG = f.submit("A~d2")
+        _ = f.answers.handle(result: answerResult("failed", seqNG, message: .string("失敗")), source: "A")
+        f.answers.discardDrafts(source: "A")
+        XCTAssertEqual(f.answers.status(for: "A~d1"), .answered)
+        XCTAssertEqual(f.answers.status(for: "A~d2"), .idle)
     }
 
     /// 状態の移り方: 送る前 .idle → 送った後 .sending → 切れた後 .awaitingReconnect → 確認待ちの結果の後 .unknown
@@ -1161,7 +1180,7 @@ final class AnswerTrackerTests: XCTestCase {
     }
 
     /// 最終の結果（answered・answered_elsewhere・cancelled・expired）は、送信待ちと下書きを消す。ほかの下書き・ほかの PC の下書き・
-    /// source か sequence が違う結果では消えない（ios-tasks T14 の handle の行）
+    /// source か sequence が違う結果では消えない
     func testFinalResultsClearTheDraftButNotOthers() async throws {
         let full = Draft(options: ["o2"], text: "コメント", images: [Data([1, 2])], groupChoice: ["g": "x"])
         for status in ["answered", "answered_elsewhere", "cancelled", "expired"] {

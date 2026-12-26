@@ -30,6 +30,25 @@ import IkesuProtocol
         XCTAssertNotNil(app.ui.toast, "送れない理由を知らせる")
     }
 
+    /// 待たせていた依頼を出す前の確認。送り先が今も有効なら true（知らせは出さない）
+    func testConfirmTrueWhileTargetIsCurrent() async throws {
+        let (app, _, _, m) = try await operable()
+        let target = try XCTUnwrap(m.begin())
+        XCTAssertTrue(m.confirm(target))
+        XCTAssertNil(app.ui.toast, "有効な送り先では、知らせを出さない")
+    }
+
+    /// 選んでいる間に画面が閉じた（送り先が無効になった）: false。begin() と同じ理由の文を出す
+    func testConfirmFalseAfterScreenClosedAndShowsToast() async throws {
+        let (app, _, link, m) = try await operable()
+        let target = try XCTUnwrap(m.begin())
+        link.emit(.message(jmsg("screen_closed", ["screen": .int(5)])))
+        try await waitFor { app.screen.screenId == nil }
+        XCTAssertFalse(app.screen.isCurrent(target), "（前提）送り先は、もう有効でない")
+        XCTAssertFalse(m.confirm(target))
+        XCTAssertNotNil(app.ui.toast, "送れない理由を知らせる")
+    }
+
     func testPickedSendsFileWithGivenName() async throws {
         let (_, _, link, m) = try await operable()
         let target = try XCTUnwrap(m.begin())
