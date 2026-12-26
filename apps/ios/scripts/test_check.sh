@@ -388,6 +388,12 @@ rc=$(FAIL_RESULT=app-iphone lanes_once iPhone); no_mark "アプリの試験の�
 rc=$(CHECK_RC=1 lanes_once iPhone); no_mark "必須の一覧の確かめが落ちたら、印を付けない"
 rc=$(DELETE_FAIL=1 lanes_once iPhone); no_mark "片付けが落ちたら、印を付けない"
 
+# 準備（プロジェクトの生成・試験の一覧）で落ちた時も、前の回の印を残さない。残ると、e1-final が古い結果を受け取る
+for d in iphone ipad; do
+  first="$(grep -nE '^(e1_clean_device|regenerate_project|app_test_classes|e1_device_run)' "$HERE/check.d/e1-$d.sh" | head -1 | cut -d: -f2- | sed 's/ *#.*//')"
+  same "e1-$d は、準備より先に、自分の端末の印を消す" "e1_clean_device $d" "$first"
+done
+
 # 強制終了で片付けが走らなかった物を、控えから消す（e1_reclaim）。作った実行がまだ動いている物・控えに無い物には触らない。
 RECLAIM="$SCRATCH/reclaim"
 mkdir -p "$RECLAIM/.build/e1-owned" "$RECLAIM/e2e" "$RECLAIM/hosts/ike.dead01" "$RECLAIM/hosts/ike.live01" "$RECLAIM/hosts/other"
@@ -414,18 +420,18 @@ rc=0
 expect "消し残しの片付けが通る" 0 0 "$rc"
 same "もう無い実行の端末と相手だけを片付ける" "delete DEAD-1 stop dir=$RECLAIM/hosts/ike.dead01" "$(sort "$CALLS" | tr '\n' ' ' | sed 's/ $//')"
 same "動いている実行の控えは残す" "$$.host.iphone-1 $$.udid.LIVE-1" "$(ls "$RECLAIM/.build/e1-owned" | tr '\n' ' ' | sed 's/ $//')"
-same "相手の一時フォルダの形でない場所は消さない" "ike.live01 other" "$(ls "$RECLAIM/hosts" | tr '\n' ' ' | sed 's/ $//')"
-
-rc=$(KILL_LANE=ui-iphone-1 lanes_once iPhone); rc_is "列1が利用者に止められたら、失敗で終わる" 1 "$rc"
-count_is "止められた列も、相手を止める（立てた2つとも止まる）" '^stop ' 2
-unseen "止められた列は、結果の確かめに進まない" '^check ui-iphone$'
-
 # 端末の一覧を取れない時は、「端末が無い」と取り違えない（控えを消すと、次の回から片付けられない）
 : > "$RECLAIM/.build/e1-owned/$dead.udid.KEEP-1"
 rc=0
 ( cd "$RECLAIM"; export CHECK_IOS="$RECLAIM"; xcrun() { return 1; }; e1_reclaim ) >/dev/null 2>&1 || rc=$?
 expect "端末の一覧を取れなければ失敗" 1 1 "$rc"
 if [ -f "$RECLAIM/.build/e1-owned/$dead.udid.KEEP-1" ]; then echo "ok: 一覧を取れない時は、控えを残す"; else echo "失敗: 控えが消えた" >&2; fails=$((fails + 1)); fi
+same "相手の一時フォルダの形でない場所は消さない" "ike.live01 other" "$(ls "$RECLAIM/hosts" | tr '\n' ' ' | sed 's/ $//')"
+
+rc=$(KILL_LANE=ui-iphone-1 lanes_once iPhone); rc_is "列1が利用者に止められたら、失敗で終わる" 1 "$rc"
+count_is "止められた列も、相手を止める（立てた2つとも止まる）" '^stop ' 2
+unseen "止められた列は、結果の確かめに進まない" '^check ui-iphone$'
+
 rc=$(IKESU_IOS_E2E_RELAY_PORT=9000 lanes_once iPhone); rc_is "既定のポートを変えても、列2は列1と違うポート" 0 "$rc"
 seen "ポートの基準（9000）の列1" '^env-only relay=9000 http=8798$'
 seen "ポートの基準（9000）の列2は +10" '^env-only relay=9010 http=8808$'

@@ -6,6 +6,7 @@ set -euo pipefail
 . "$CHECK_SCRIPTS/check.d/_e1.sh"
 cd "$CHECK_IOS"
 
+e1_clean_device iphone   # 準備で落ちても、前の回の「最後まで通った」印を残さない
 regenerate_project
 app_test_classes
 e1_device_run iphone "$IPHONE"
