@@ -51,7 +51,7 @@ final class MemoryPreferences: PreferencesStoring {
         urls: FakeURLs(),
         cover: cover,
         qr: FakeQR(),
-        speech: NoSpeech(),
+        speech: FakeSpeech(),
         links: LiveLinks(identity: DeviceIdentity(secrets: secrets), policy: RelayURLPolicy()),
         clock: ContinuousClock(),
         mediaRoot: mediaRoot,
