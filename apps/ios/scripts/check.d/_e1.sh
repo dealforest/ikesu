@@ -183,6 +183,17 @@ e1_prepare_ui() {
   fi
 }
 
+# 2つの列の相手が使うポート（中継・HTTP・中継の点検用 = 中継の2つ後ろ。列2 は 10 ずつ後ろ）が、1つも重ならないか。
+# 起こす前の「空いているか」の確かめでは分からない（どちらの列も、まだ起きていない）
+e1_check_ports() {
+  local relay="${IKESU_IOS_E2E_RELAY_PORT:-8797}" http="${IKESU_IOS_E2E_HTTP_PORT:-8798}" twice
+  twice="$(printf '%s\n' "$relay" "$((relay + 2))" "$http" "$((relay + 10))" "$((relay + 12))" "$((http + 10))" | sort | uniq -d)"
+  if [ -n "$twice" ]; then
+    echo "失敗: 2つの列の相手のポートが重なる: $(echo $twice)（IKESU_IOS_E2E_RELAY_PORT・IKESU_IOS_E2E_HTTP_PORT で変える）" >&2
+    return 1
+  fi
+}
+
 # UI テストの列（列1・列2）。相手を立てて、分けた一覧で UI テストを流し、相手と作った端末を片付ける。
 # 引数: 端末の部品名, 列の番号, 作る端末の種類（渡された端末の名前と同じ機種）, 分けた一覧, 相手のポートの増分（0 は今のまま）
 # 端末は作った物（ikesu-e1-<実行の番号>-<d>-<列>）を使う。利用者の端末は、前の状態や残ったファイルに左右されるため使わない。
@@ -237,6 +248,7 @@ e1_lane_app() {
 # 引数: 端末の部品名（iphone・ipad）、端末の名前。1つでも失敗したら失敗で返す。
 e1_device_run() {
   local d="$1" device="$2" lane rc=0 r1=0 r2=0 r3=0 p1 p2 p3
+  e1_check_ports || return 1
   e1_clean_device "$d"
   e1_reclaim || return 1
   build_ui_tests "$device" || return 1

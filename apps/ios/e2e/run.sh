@@ -492,6 +492,9 @@ env_only() {
   local long="$T/a/s/default/ikesu-client.sock"
   [ "$(printf '%s' "$long" | wc -c | tr -d ' ')" -le 103 ] || die "一時フォルダのパスが長すぎて ikesu のソケットを作れません: $T"
 
+  if [ "$HTTP_PORT" = "$RELAY_PORT" ] || [ "$HTTP_PORT" = "$(inspector_port)" ]; then
+    die "HTTP のポート $HTTP_PORT が、中継（$RELAY_PORT）か、その点検用（$(inspector_port)）と重なっている"
+  fi
   port_free "$RELAY_PORT" || die "ポート $RELAY_PORT が使われている（IKESU_IOS_E2E_RELAY_PORT で変える）"
   port_free "$HTTP_PORT" || die "ポート $HTTP_PORT が使われている（IKESU_IOS_E2E_HTTP_PORT で変える）"
   port_free "$(inspector_port)" || die "ポート $(inspector_port) が使われている（中継の点検用。IKESU_IOS_E2E_RELAY_PORT の 2 つ後ろ）"
