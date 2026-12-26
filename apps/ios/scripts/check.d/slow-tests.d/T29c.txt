@@ -1,0 +1,10 @@
+# T29c: 画面のシナリオの試験（S6・S7・S8・S9・S10・S12）のうち、標準の30秒を超える物。上限は実測の最長の1.5倍前後（180秒まで）。
+IkesuE2ETests.S06ScreenTests/testS6TypingAndKeys	150	1行ごとに入力欄へ打って送り、PC 側のファイルができるのを待つ。記号の面のキーを1字ずつ押す。録音の開始と停止を待つ。実測 97 秒（iPhone）
+IkesuE2ETests.S06ScreenTests/testS7MenuAndDialog	120	ペインのメニューとダイアログを4回開閉し、取り消し・決定のたびに PC の合図と画面の開き直しの数を待つ。実測 66〜76 秒
+IkesuE2ETests.S06ScreenTests/testS7LandscapeDialog	120	横向きにしてキーの段を開き、シートの欄のキーボードで端末の高さが変わらないことを見る。実測 41〜86 秒
+IkesuE2ETests.S06ScreenTests/testS7IPadTabMenu	90	PC の stty size を読んでから、端末の1字の位置を長押しし、無効な行を3つ押す。実測 49〜53 秒（iPad）
+IkesuE2ETests.S08LifecycleTests/testS8LockAfterBackground	120	ホームへ出て戻るため、前面化と判断待ちの出し入れ、認証の2回を待つ。実測 60〜82 秒
+IkesuE2ETests.S08LifecycleTests/testS9KeyCancelAndInvalidatedPhone	90	起こし直して登録を残し、認証の記録を数えながら cancel と invalidated を押す。設定の画面も開く。実測 51 秒
+IkesuE2ETests.S10ReconnectTests/testS10ReconnectAndReturn	120	bridge と中継を止めて起こし、つなぎ直しと自動の認証の記録が増えるのを待つ。実測 63〜81 秒
+IkesuE2ETests.S12SizeTests/testS12PhoneSize	75	stty size の値が向きを変えるたびに変わるのを待つ。シートのコメントを入れてから向きを変える。実測 42〜47 秒
+IkesuE2ETests.S12SizeTests/testS12IPadSize	150	パネルを並べる・向きを変える・コメントを入れ直す、のたびに PC 側の大きさが変わるのを待つ。外付けキーの前に送り先を確かめる。実測 53〜97 秒（iPad）
