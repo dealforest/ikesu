@@ -78,11 +78,14 @@ build_ui_tests() {
 
 # 端末を起動し終えるまで待つ。起動の途中で試験のアプリを入れると、iPad（iOS 27.0）では SpringBoard が壁紙の処理で落ち、
 # アプリの場面（UIWindowScene）が無くなって試験が落ちる（落ちた記録の時刻が一致）。xcodebuild に起動を任せない。
-# 止まっていた端末なら 0（使い終わったら止める）、もう動いていた端末なら 1 を返す。
+# もう動いている端末も、起動の途中のことがあるので、同じように待つ。起動し終えなければ失敗する（試験を始めない）。
 boot_device() {
-  if xcrun simctl list devices booted | grep -qF "$1 ("; then return 1; fi
-  xcrun simctl bootstatus "$1" -b >/dev/null
+  if ! xcrun simctl bootstatus "$1" -b >/dev/null; then
+    echo "失敗: シミュレータが起動し終わらない: $1" >&2
+    return 1
+  fi
 }
+device_is_booted() { xcrun simctl list devices booted | grep -qF "$1 ("; }
 
 # UI テストと単体試験を、1台の端末で流す（先に build_ui_tests を呼ぶ）。引数: 結果の場所 端末の名前 一覧…（一覧は only_testing_args に渡すもの）。
 # 固まった試験は 60秒で止める（分の単位の切り上げ。合否の時間は check-xcresult.py が見る）。
@@ -93,7 +96,11 @@ run_ui_tests() {
   args="$(only_testing_args "$@")" || return 1   # 一覧がおかしければ、何も流さずに止める
   while IFS= read -r line; do only+=("$line"); done <<< "$args"
   rm -rf "$result"
-  if boot_device "$device"; then booted=1; fi
+  if ! device_is_booted "$device"; then booted=1; fi
+  if ! boot_device "$device"; then
+    if [ "$booted" -eq 1 ]; then xcrun simctl shutdown "$device" || true; fi
+    return 1
+  fi
   xcodebuild test-without-building \
     -project Ikesu.xcodeproj -scheme Ikesu -configuration UITest \
     -destination "platform=iOS Simulator,name=$device" \
