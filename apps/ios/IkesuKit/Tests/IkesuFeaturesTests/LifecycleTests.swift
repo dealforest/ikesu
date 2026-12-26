@@ -1,0 +1,151 @@
+import XCTest
+import IkesuLink
+@testable import IkesuFeatures
+
+final class LifecycleTests: XCTestCase {
+    /// 覆いが先、片付けは ③ の順（全部の片付け → 閉じる処理の開始 → 終わり）
+    @MainActor func testE22_recordOrder_coverSweepBeginEnd() async throws {
+        let (app, w) = startedApp()
+        let sweeper = FakeSweeper(); sweeper.rec = w.rec
+        app.register(sweeper)
+        _ = try await addHandshaken(app, w, machineOf("A"))
+        w.rec.add("MARK")
+        await app.scenePhaseChanged(.background)
+        let log = w.rec.log
+        let after = Array(log[(log.firstIndex(of: "MARK")! + 1)...])
+        let cover = after.firstIndex(of: "cover.show")
+        let sweep = after.firstIndex(of: "sweep:all")
+        let begin = after.firstIndex(of: "begin")
+        let end = after.firstIndex(of: "end:1")
+        XCTAssertNotNil(cover)
+        XCTAssertLessThan(cover!, sweep!)
+        XCTAssertLessThan(sweep!, begin!)
+        XCTAssertLessThan(begin!, end!)
+    }
+
+    /// .inactive だけでは、接続にも片付けにも触らない
+    @MainActor func testE22_inactiveDoesNothingToConnections() async throws {
+        let (app, w) = startedApp()
+        let sweeper = FakeSweeper(); sweeper.rec = w.rec
+        app.register(sweeper)
+        await app.scenePhaseChanged(.inactive)
+        XCTAssertFalse(w.rec.log.contains("sweep:all"))
+        XCTAssertFalse(w.rec.log.contains("begin"))
+    }
+
+    /// 裏と前を往復しても、戻るたびに1回だけつなぐ（.inactive の出入りでは、つなぎ直さない）
+    @MainActor func testBackgroundInactiveActiveOnce() async throws {
+        let (app, w) = startedApp()
+        _ = try await addHandshaken(app, w, machineOf("A"))
+        await app.scenePhaseChanged(.background)
+        await app.scenePhaseChanged(.inactive)
+        await app.scenePhaseChanged(.active)
+        await app.scenePhaseChanged(.inactive)
+        await app.scenePhaseChanged(.active)
+        XCTAssertEqual(w.links.made.count, 2, "裏から戻った時の1回だけ")
+    }
+
+    /// 回線の変わり目: 同じ値の true は、つなぎ直さない
+    @MainActor func testPathTrueRepeatedNoConnect() async throws {
+        let (app, w) = startedApp()
+        _ = try await addHandshaken(app, w, machineOf("A"))
+        w.path.emit(true)
+        w.path.emit(true)
+        XCTAssertEqual(w.links.made.count, 1)
+    }
+
+    /// 回線が false から true に変わった時だけ、切れている PC をつなぎ直す（取り消された PC も、この時に1回）
+    @MainActor func testPathFalseThenTrueOneShotOnce() async throws {
+        let (app, w) = startedApp()
+        let a = try await addHandshaken(app, w, machineOf("A"))
+        a.finish(LinkClose(kind: .revoked))
+        try await waitFor { app.connections.sources["A"]?.auth == .disconnected }
+        XCTAssertEqual(w.links.made.count, 1)
+        w.path.emit(false)
+        w.path.emit(true)
+        try await waitFor { w.links.made.count == 2 }
+        w.path.emit(true)
+        XCTAssertEqual(w.links.made.count, 2)
+    }
+
+    /// 覆い: 前面で収録中でないと分かった時だけ外す。unknown は覆ったまま
+    @MainActor func testCover_inactiveActiveHides() async throws {
+        let (app, w) = startedApp()
+        app.sceneAttached(capture: .inactive)
+        await app.scenePhaseChanged(.active)
+        XCTAssertFalse(app.covered)
+        XCTAssertFalse(w.cover.isShown)
+    }
+
+    @MainActor func testCover_activeWithoutCaptureChangeStaysCoveredWhenCaptured() async throws {
+        let (app, w) = startedApp()
+        app.sceneAttached(capture: .active)
+        await app.scenePhaseChanged(.active)
+        XCTAssertTrue(app.covered, "収録中（.active）は覆う")
+        XCTAssertTrue(w.cover.isShown)
+    }
+
+    @MainActor func testCover_captureInactiveFalseOnlyAfterChange() async throws {
+        let (app, w) = startedApp()
+        app.sceneAttached(capture: .active)
+        await app.scenePhaseChanged(.active)
+        app.captureStateChanged(.inactive)
+        XCTAssertFalse(app.covered)
+    }
+
+    @MainActor func testCover_newModelIsTrue() {
+        let (app, _) = startedApp()
+        XCTAssertTrue(app.covered)
+    }
+
+    /// 裏から戻ると、つなぎ直した PC の握手で認証が1回出る（(b)）
+    @MainActor func testForegroundReturnAuthOnce() async throws {
+        let (app, w) = startedApp()
+        _ = try await addHandshaken(app, w, machineOf("A"))
+        try await waitFor { w.key.signing.calls == 1 }
+        await app.scenePhaseChanged(.background)
+        await app.scenePhaseChanged(.active)
+        try await waitFor { w.links.made.count == 2 }
+        w.links.made[1].emit(.ready(handshakeHash: Data(repeating: 2, count: 64)))
+        try await waitFor { w.key.signing.calls == 2 }
+        XCTAssertEqual(w.key.signing.calls, 2)
+    }
+
+    /// 裏へ回っている間は、回線が戻っても、つながない（前面に居ない）
+    @MainActor func testBackgroundNoConnectOnPathChange() async throws {
+        let (app, w) = startedApp()
+        _ = try await addHandshaken(app, w, machineOf("A"))
+        await app.scenePhaseChanged(.background)
+        w.path.emit(false)
+        w.path.emit(true)
+        for _ in 0..<200 { await Task.yield() }
+        XCTAssertEqual(w.links.made.count, 1)
+    }
+
+    /// 裏へ回る片付けの期限が来たら、閉じる処理を待たずに残りを閉じる（A1 の期限）
+    @MainActor func testBackgroundExpirationClosesWithoutWaiting() async throws {
+        let (app, w) = startedApp()
+        _ = try await addHandshaken(app, w, machineOf("A"))
+        await app.scenePhaseChanged(.background)
+        w.background.expireNow()
+        XCTAssertTrue(w.rec.log.contains("end:1"))
+    }
+
+    /// 裏で起動したら、前面にせず、認証の印も立てない。次の .active で1回だけつなぐ
+    @MainActor func testStartInBackgroundConnectsOnlyOnActive() async throws {
+        let w = World()
+        let app = AppModel(w.deps())
+        try w.key.reset()
+        w.key.signing.setOutcome(.signed(Data([1])))
+        try w.machines.save([machineOf("A")])
+        await app.scenePhaseChanged(.background)
+        app.start()
+        await settle()
+        XCTAssertEqual(w.links.made.count, 0, "裏で起動したら、つながない")
+        XCTAssertEqual(w.key.signing.calls, 0, "裏で起動したら、認証の印を立てない")
+        await app.scenePhaseChanged(.active)
+        try await waitFor { w.links.made.count == 1 }
+        await settle()
+        XCTAssertEqual(w.links.made.count, 1, "前面へ戻った時に、1回だけつなぐ")
+    }
+}

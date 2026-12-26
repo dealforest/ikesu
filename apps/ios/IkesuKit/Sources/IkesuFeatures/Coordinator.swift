@@ -1,0 +1,211 @@
+import IkesuProtocol
+import IkesuCore
+import IkesuLink
+/// ConnectionManager の出来事を、設計 7.6 の表のとおりに各クラスへ配る。作るのは AppModel だけ
+/// error の sequence は3つに分けて見る: キーが無い = UnsequencedError.classify(message:)、null = later への返事など（answers.handle も openFailed も呼ばない）、文字列 = 回答への返事。3つのどれでもない型は無視する
+@MainActor final class Coordinator {
+    unowned let app: AppModel
+    /// 直前の片付け（sweep）で、回答の送信待ちを捨てた数・再接続待ちに変わった数（E12 の文・E19 の知らせが読む）
+    private(set) var lastCount = 0
+
+    init(app: AppModel) { self.app = app }
+
+    /// 出来事を1つ配る（起きた順に）
+    func handle(_ event: ConnectionEvent) {
+        switch event {
+        case .handshakeDone(let source):
+            let viewed = source == app.screen.source
+            let suppressed = app.connections.sources[source]?.autoUnlockSuppressed ?? false
+            if viewed && !suppressed {
+                app.unlock.raise(.viewedMachineConnected)
+            } else {
+                app.unlock.check()
+            }
+        case .becameOperable(let source):
+            app.clearBanner(source: source, kind: .auth)
+            app.answers.operable(source: source)
+            if source == app.screen.source { app.screen.reopen() }
+        case .message(let source, let generation, let json):
+            handleMessage(json, source: source, generation: generation)
+        case .transportLost(let source):
+            sweep(.transportLost(source: source))
+            if lastCount > 0 { app.showToast("接続が切れました。つながったら、回答を送り直します") }
+        case .locked(let source, let reason):
+            sweep(.machine(source: source, reason: reason))
+            if lastCount > 0, [.revoked, .machineRemoved, .prepareFailed].contains(reason) {
+                app.showBanner("送信中だった回答が PC に届いたか分かりません。PC で確かめてください", source: nil, kind: .answer)
+            }
+        case .decisionsChanged(let source):
+            afterDecisionsChange(source: source, outcome: nil)
+        }
+    }
+
+    /// ①②③ の片付けのうち、設計 7.6 が Coordinator に割り当てた分を、決まった順に行う。①② の結果（捨てた・待ちに変わった数）は lastCount に入る
+    func sweep(_ scope: SweepScope) {
+        switch scope {
+        case .transportLost(let source):   // ①
+            lastCount = app.answers.awaitReconnect(source: source)
+            app.media.transportLost(source: source)
+            app.screen.sweep(scope)
+            for s in app.sweepers { s.sweep(scope) }
+        case .machine(let source, let reason):   // ②（②4 の順: 回答 → 取得 → 画面 → 登録された片付け）
+            switch reason {
+            case .revoked, .machineRemoved, .operateRejected, .prepareFailed:
+                lastCount = app.answers.discardAll(source: source)
+            default:
+                app.answers.discardDrafts(source: source)
+                app.answers.awaitReconnect(source: source)
+                lastCount = 0
+            }
+            app.media.cancel(source: source)
+            app.screen.sweep(scope)
+            for s in app.sweepers { s.sweep(scope) }
+        case .all:   // ③（Lifecycle の手順 6 と 7 の片付け）
+            app.answers.discardDrafts(source: nil)
+            app.answers.awaitReconnect(source: nil)
+            app.media.cancel(source: nil)
+            app.screen.sweep(.all)
+            for s in app.sweepers { s.sweep(.all) }
+            app.setMachineListShown(false)
+            app.dropToast()
+            lastCount = 0
+        }
+    }
+
+    // MARK: 中の処理
+
+    private func handleMessage(_ json: JSONValue, source: String, generation: Int) {
+        guard let type = json["type"]?.stringValue else { return }
+        if type.hasPrefix("media_") {   // E16
+            app.media.handle(message: json, source: source, generation: generation)
+        } else if type.hasPrefix("screen_") {   // E17
+            handleScreen(json, source: source, generation: generation)
+        } else if type == "operate_expired" {   // E9
+            app.connections.lock(source: source, reason: .operateExpired)
+            toastIfViewed(source, "顔・指紋で開いた時間が切れました")
+        } else if type == "answer_result" {   // E13
+            if let outcome = app.answers.handle(result: json, source: source) { afterDecisionsChange(source: source, outcome: outcome) }
+        } else if type == "error" {
+            handleError(json, source: source, generation: generation)
+        }
+    }
+
+    private func handleScreen(_ json: JSONValue, source: String, generation: Int) {
+        switch app.screen.handle(message: json, source: source, generation: generation) {
+        case .opened?:
+            app.clearBanner(source: source, kind: .screenOpen)
+        case .closedReopening?:
+            app.showToast("PC 側で画面が閉じました")
+        case .closedNeedsManualReopen?:
+            app.showBanner("PC 側で画面が閉じました", source: source, kind: .screenOpen)
+        case .openDataOverflow?:
+            app.showBanner("PC の画面を開けませんでした", source: source, kind: .screenOpen)
+        case nil:
+            break
+        }
+    }
+
+    private func handleError(_ json: JSONValue, source: String, generation: Int) {
+        let message = json["message"]?.stringValue ?? ""
+        let sequence = json["sequence"]
+        switch sequence {
+        case .string?:   // 回答への返事（E10・E13）
+            if message == "operate required" {   // E10
+                _ = app.answers.handle(result: json, source: source)
+                app.connections.lock(source: source, reason: .operateRequired)
+                app.showBanner("顔・指紋で開いた時間が切れました。開き直してから、もう一度回答してください", source: source, kind: .auth)
+            } else if let outcome = app.answers.handle(result: json, source: source) {   // E13（operate rejected の文でも、ここ）
+                afterDecisionsChange(source: source, outcome: outcome)
+            }
+        case .null?:   // later への返事など（E11・E15a。answers.handle も openFailed も呼ばない）
+            if UnsequencedError.classify(message: message) == .operateRequired {
+                operateRequiredLocked(source)
+            } else {
+                app.showBanner(AppModel.pcText(message), source: source, kind: .other)
+            }
+        case nil:   // キーが無い（E11・E12・E14・E14a・E14b・E15）
+            handleUnsequenced(message: message, source: source, generation: generation)
+        default:   // 数字など: 無視する
+            return
+        }
+    }
+
+    private func handleUnsequenced(message: String, source: String, generation: Int) {
+        switch UnsequencedError.classify(message: message) {
+        case .operateRequired:   // E11
+            operateRequiredLocked(source)
+        case .operateRejected:   // E12
+            app.connections.suppressAutoUnlock(source: source)
+            app.connections.lock(source: source, reason: .operateRejected)
+            var text = "この PC に登録された鍵と合いません。PC に登録し直してください"
+            if lastCount > 0 { text += "。送信中だった回答は、PC に届いたか分かりません" }
+            app.showBanner(text, source: source, kind: .auth)
+        case .laterNotFound:   // E14a: 開く要求は見ない
+            app.showToast(AppModel.pcText(message))
+        case .fileSaveFailed:   // E14b
+            app.screen.fileSaveFailed(source: source)
+            app.showToast(AppModel.pcText(message))
+        case .staleBeat, .permissionDenied:   // E15 / E14
+            if app.screen.fileReplyUnclear(source: source) {   // 保存の知らせを待っていたファイルがある
+                app.showToast(AppModel.pcText(message))
+                app.showToast("ファイルを PC に保存できたか分かりません。PC で確かめてください")
+            } else if case .staleBeat = UnsequencedError.classify(message: message) {
+                app.showBanner(AppModel.pcText(message), source: source, kind: .other)
+            } else if app.screen.hasOpened(source: source, generation: generation) {
+                app.showBanner(AppModel.pcText(message), source: source, kind: .other)
+            } else {
+                openFailed(message: message, source: source, generation: generation)
+            }
+        case .other:   // E14 / E15
+            openFailed(message: message, source: source, generation: generation)
+        }
+    }
+
+    private func openFailed(message: String, source: String, generation: Int) {
+        switch app.screen.openFailed(source: source, generation: generation) {
+        case .failed:
+            app.showBanner(AppModel.pcText(message), source: source, kind: .screenOpen)
+        case .discarded:
+            break
+        case .notOpening:
+            app.showBanner(AppModel.pcText(message), source: source, kind: .other)
+        }
+    }
+
+    /// E9・E11 の共通: 操作の期限が切れた（今見ている PC のときだけ、知らせを出す）
+    private func operateRequiredLocked(_ source: String) {
+        app.connections.lock(source: source, reason: .operateRequired)
+        toastIfViewed(source, "顔・指紋で開いた時間が切れました")
+    }
+
+    private func toastIfViewed(_ source: String, _ text: String) {
+        if source == app.screen.source { app.showToast(text) }
+    }
+
+    /// 判断待ちの一覧が変わった・回答の結果を受け入れた後の共通処理（E13a）。
+    /// outcome が unknown のときは、先に一覧の整理を行い（解かれたら整理の知らせだけ、解かれなければ PC の文）、それから observer を呼ぶ。それ以外は、結果の知らせ → 整理 → observer
+    private func afterDecisionsChange(source: String, outcome: AnswerOutcome?) {
+        let answered: Bool
+        if case .unknown(let text)? = outcome {
+            let ended = reconcileEnded(source)
+            if ended > 0 {
+                app.showToast(AnswerOutcome.endedUnknown.toast ?? "")
+            } else {
+                app.showToast(text)
+            }
+            answered = false
+        } else {
+            if let t = outcome?.toast { app.showToast(t) }
+            if reconcileEnded(source) > 0 { app.showToast(AnswerOutcome.endedUnknown.toast ?? "") }
+            answered = outcome == .answered
+        }
+        for o in app.decisionsObservers { o.decisionsOrAnswersChanged(answered: answered) }
+    }
+
+    /// 今の世代の一覧を受けた PC について、一覧に無くなった unknown の判断待ちを解く（解いた数）
+    private func reconcileEnded(_ source: String) -> Int {
+        guard app.connections.hasSnapshot(source: source) else { return 0 }
+        let remaining = Set(app.store.items.filter { $0.source == source }.map(\.id))
+        return app.answers.reconcile(source: source, remaining: remaining)
+    }
+}

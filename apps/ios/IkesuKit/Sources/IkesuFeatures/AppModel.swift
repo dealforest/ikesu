@@ -1,0 +1,361 @@
+import Foundation
+import Observation
+import IkesuProtocol
+import IkesuCore
+import IkesuLink
+
+/// 画面の全部の状態の持ち主（設計 7.6 の「状態の持ち主」）。出来事は Coordinator、場面の移り変わりは Lifecycle、認証の印は UnlockCoordinator が配る
+@MainActor @Observable public final class AppModel {
+    @ObservationIgnored public let deps: Dependencies   // 後のモデルが、境界（pasteboard・urls・speech・qr・preferences・clock など）をここから取る
+    public private(set) var machines: [Machine] = []   // sources と decisions の写しは持たない。画面は connections.sources と store.items を直接読む
+    public private(set) var covered: Bool = true   // 覆いを出すか。**初めは true**。外すのは「前面にいる・収録中でないと分かっている」ときだけ（判定は Lifecycle.shouldCover の1つ）
+    public var ui = UIState()   // 開いている判断待ち・ビューア・登録の途中は、ここに持たない（それぞれのモデル = T21m・T26m・T20m が持ち、自分の sweep で片付ける）
+    public let store: DecisionStore
+    public let connections: ConnectionManager
+    public let answers: AnswerTracker
+    public let media: MediaFetcher
+    public let screen: ScreenSession
+    public let mediaStore: SecureMediaStore
+    public let identity: DeviceIdentity
+    public private(set) weak var terminal: (any TerminalRendering)?   // 付いている端末（T23 の長押しが snapshot を読む）
+
+    // 以下は、この中の部品だけが使う（internal）
+    @ObservationIgnored private(set) var coordinator: Coordinator!
+    @ObservationIgnored private(set) var lifecycle: Lifecycle!
+    @ObservationIgnored private(set) var unlock: UnlockCoordinator!
+    @ObservationIgnored var sweepers: [any LockSweeping] = []
+    @ObservationIgnored var selectionObservers: [any SelectionObserving] = []
+    @ObservationIgnored var decisionsObservers: [any DecisionsObserving] = []
+    @ObservationIgnored var detailObservers: [any DetailObserving] = []
+    @ObservationIgnored var machinesUnread = false   // 一覧をまだ読めていない（load が投げた）。前面へ戻るたびに読み直す
+    @ObservationIgnored var inBackground = false     // 裏にいる（.background から .active まで。戻る途中の .inactive を含む）
+    @ObservationIgnored private var attachedOnce = false
+    @ObservationIgnored private var started = false
+    @ObservationIgnored private var lastPath: Bool?
+    @ObservationIgnored private var toastLines: [String] = []   // 今出している知らせの行（同じ文かは、この配列で比べる）
+    @ObservationIgnored private var pendingToasts: [String] = []   // 裏にいる間に出そうとした知らせ（前面へ戻った時に、1つにまとめて出す）
+    @ObservationIgnored private var toastTask: Task<Void, Never>?
+    @ObservationIgnored private var toastWindowOpen = false   // 前の知らせから1秒以内（この間の次の知らせは、改行で足す）
+    @ObservationIgnored private var hourlyPrune: Task<Void, Never>?
+
+    public init(_ deps: Dependencies) {
+        self.deps = deps
+        store = DecisionStore()
+        connections = ConnectionManager(links: deps.links, store: store, clock: deps.clock)
+        answers = AnswerTracker(connections: connections)
+        mediaStore = SecureMediaStore(root: deps.mediaRoot, now: deps.now)
+        media = MediaFetcher(connections: connections, store: mediaStore)
+        screen = ScreenSession(connections: connections, clock: deps.clock)
+        identity = DeviceIdentity(secrets: deps.secrets)
+        // ここまでで全部の保存されるプロパティが入ったので、self を渡せる
+        coordinator = Coordinator(app: self)
+        lifecycle = Lifecycle(app: self)
+        unlock = UnlockCoordinator(app: self)
+        connections.onEvent = { [weak self] event in self?.coordinator.handle(event) }
+        screen.onScreenBytes = { [weak self] data in self?.terminal?.feed(data) }
+        screen.onReset = { [weak self] in self?.terminal?.reset() }
+        screen.onHeldFileDropped = { [weak self] in self?.showBanner(ScreenSendBlock.fileFailureText, source: nil, kind: .fileSend) }
+        screen.onFilesUnconfirmed = { [weak self] in self?.showToast("ファイルを PC に保存できたか分かりません。PC で確かめてください") }
+        screen.onProgressTimedOut = { [weak self] in self?.showToast("PC の返事が無いので、画面を開き直します。映っている所を確かめてください") }
+    }
+
+    /// 起動。sceneAttached の後に、RootView が呼ぶ。**2回目からは何もしない**（場面が作り直されると、もう一度呼ばれる）。一覧を読めなかった（load が投げた）ら、空の一覧で進み、帯（.machineList）に「PC の一覧を読めませんでした。…」。
+    /// **読めていない間（まだ1回も保存していない間）は、前面に戻る（.active）たびに読み直す**。読めたら、その一覧で setMachines・今見ている PC を選び、帯を消す。保存できた後は読み直さない
+    public func start() {
+        guard !started else { return }
+        started = true
+        machinesUnread = true   // 起動の読み込みは、読めていない扱いから始める（読めれば下で外す）
+        reloadMachinesIfUnread()   // 失敗なら空で始め、帯を出す（machinesUnread は立ったまま）
+        // 起動の時にもう裏にいるなら、前面・認証の印は立てない（次の .active が両方を行う）
+        if !inBackground {
+            connections.setForeground(true)   // 前面（一覧の後・見る PC の後）
+            unlock.raise(.foreground)         // 起動の認証の印（最初の握手を待つ）
+        }
+        deps.path.onChange = { [weak self] up in self?.pathChanged(up) }
+        deps.path.start()
+        mediaStore.prune()
+        mediaStore.removeExportCopies()   // 前の起動で残った、共有用の写しを消す（ここで1回だけ。前面へ戻った時・1時間ごとの掃除では消さない）
+        startHourlyPrune()
+    }
+
+    /// 窓の場面が決まった時に、中身を出す前に呼ぶ（**場面ごとに毎回。2回目からも、渡された収録の値で覆いを決め直す**）。収録の最初の値を受ける（その後の変化は captureStateChanged）。**「場面への取り付けが済んだか」は、このモデルは持たない**（場面ごとの値なので、RootView が @State で持つ。モデルは場面をまたいで1つ）
+    public func sceneAttached(capture: CaptureState) { lifecycle.sceneAttached(capture: capture) }
+    public func scenePhaseChanged(_ phase: ScenePhase3) async { await lifecycle.phaseChanged(phase) }
+    public func captureStateChanged(_ state: CaptureState) { lifecycle.captureStateChanged(state) }
+    /// 「顔・指紋で開く」（自動の認証の (a)）。**呼ぶ所は、設計 7.6「自動の認証」の表の (a) の全部**。つながっていて鍵のかかった PC が無ければ何もしない。認証が出ている間は重ねない
+    public func unlockTapped() { unlock.userTapped() }   // 認証を始めたら戻る（終わりを待たない）。呼ぶ側は Task も await も要らない
+    /// onScreenBytes→feed、onReset→reset、onReply→terminalReply、onSize→viewSize(cols:rows:)、onCellSize→cellSizeChanged、onDisplayable→setDisplayable をつなぐ。nil なら外すだけ。
+    /// 閉包は端末を弱く持つ（外した端末を、配線が生かし続けない）。**前と別の実体が付いた**（前の実体が解放済みで弱い参照が nil になっていた場合を含む。初めて付ける1回は除く）ときは、前の実体がまだ残っていれば、その4つの閉包を nil にしてから（外される前の古い端末が、後から大きさを知らせない）、新しい実体に配線し、screen.terminalReplaced() を1回
+    public func attachTerminal(_ t: (any TerminalRendering)?) {
+        let previous = terminal
+        if t === previous { return }
+        if let old = previous {
+            old.onReply = nil
+            old.onSize = nil
+            old.onCellSize = nil
+            old.onDisplayable = nil
+        }
+        terminal = t
+        guard let t else { return }
+        t.onReply = { [weak self] data in _ = self?.screen.terminalReply(data) }
+        t.onSize = { [weak self] cols, rows in self?.screen.viewSize(cols: cols, rows: rows) }
+        t.onCellSize = { [weak self] width, height in self?.screen.cellSizeChanged(width: width, height: height) }
+        t.onDisplayable = { [weak self] on in self?.screen.setDisplayable(on) }
+        if attachedOnce { screen.terminalReplaced() }   // 初めて付ける1回は、置き換えではない
+        attachedOnce = true
+    }
+    public func setTerminalVisible(_ on: Bool) { screen.setVisible(on) }
+    public func register(_ sweeper: any LockSweeping) { sweepers.append(sweeper) }   // 後のタスクのモデルのうち、片付けで消す物を持つ物が、自分の init の中で登録する（作る側・試験は呼ばない）
+    /// 今見ている PC の知らせ（今見ている PC が実際に替わった時だけ。媒体の取得を止める処理の後で、登録された順に呼ぶ）
+    public func register(selection observer: any SelectionObserving) { selectionObservers.append(observer) }
+    public func register(decisions observer: any DecisionsObserving) { decisionsObservers.append(observer) }
+    public func register(detail observer: any DetailObserving) { detailObservers.append(observer) }
+    public func detailLeft(decisionId: String) { for o in detailObservers { o.detailLeft(decisionId: decisionId) } }
+    /// PC を登録する（forget の (1)〜(6)。置き換えで消える登録は、その時の一覧から計算する）。保存できなければ投げ、何も変えない
+    public func addMachine(_ m: Machine) throws { try forget(machineIds: [], adding: m) }
+    public func removeMachine(id: String) throws { try forget(machineIds: [id], adding: nil) }
+
+    /// internal。**登録の一覧を変える、ただ1つの道**（設計 7.6「PC を消す・置き換える」）。(1) 置き換え後の一覧を作る。(2) 保存する（1回だけ。投げたら、ここで投げて何も変えない）。
+    /// 一覧をまだ読めていない間: 先に load() をやり直す。読めたら、その一覧を一時の値として持ち、(1) をその一覧から作り直す。読めなければ preserveUnreadable()（投げたら失敗）の後で保存する。
+    /// 保存に成功して初めて、一覧・接続・「読めていない」の印・帯を変える。(3) 消える登録ごとに connections.lock(source:reason: .machineRemoved)。(4) machines を入れ替えて connections.setMachines。(5) 消えた登録の store.remove。(6) 今見ている PC を選び直す
+    func forget(machineIds: [String], adding: Machine?) throws {
+        var base = machines
+        if machinesUnread {
+            do {
+                base = try deps.machines.load()
+            } catch {
+                try deps.machines.preserveUnreadable()   // 投げたら、ここで失敗（何も変えない）
+                base = machines
+            }
+        }
+        var list = base.filter { m in !machineIds.contains(m.id) }
+        if let adding { list = MachineList.adding(adding, to: list) }
+        let removed = base.map(\.id).filter { id in !list.contains { $0.id == id } }
+        try deps.machines.save(list)   // (2)。投げたら、ここで終わり（何も変えていない）
+
+        machinesUnread = false
+        clearBanner(source: nil, kind: .machineList)
+        if let owner = ui.banner?.source, removed.contains(owner) { ui.banner = nil }   // 消えた登録の帯は、種類によらず消す（保存の後だけ）
+        for id in removed { connections.lock(source: id, reason: .machineRemoved) }   // (3)
+        machines = list
+        connections.setMachines(list)   // (4)
+        for id in removed { store.remove(source: id) }   // (5)
+        if let current = screen.source, !list.contains(where: { $0.id == current }) {   // (6) 今の PC が消えた
+            let sameKeyAdded = adding.flatMap { a in base.first { $0.id == current && $0.pcKey == a.pcKey } != nil ? a.id : nil }
+            selectPC(sameKeyAdded ?? chooseSelection(in: list))
+        } else if screen.source == nil {
+            selectPC(chooseSelection(in: list))
+        }
+    }
+
+    /// 知らせ・帯の文を、1件につき先頭 1,000 個の Unicode スカラーまでにする（切った時だけ「…」を付ける）
+    static func clipped(_ text: String) -> String {
+        let scalars = text.unicodeScalars
+        guard scalars.count > 1000 else { return text }
+        var head = String.UnicodeScalarView()
+        head.append(contentsOf: scalars.prefix(1000))
+        return String(head) + "…"
+    }
+
+    /// 1行を並びに足す。同じ文は足さない（つないだ文字ではなく、この配列で比べる）。10件を超えたら古い文から落とす
+    static func appendLine(_ text: String, to lines: inout [String]) {
+        guard !lines.contains(text) else { return }
+        lines.append(text)
+        if lines.count > 10 { lines.removeFirst(lines.count - 10) }
+    }
+
+    public func showToast(_ text: String) {
+        let text = Self.clipped(text)
+        if inBackground {
+            Self.appendLine(text, to: &pendingToasts)   // 覚える（前面へ戻った時に、まとめて出す）
+            return
+        }
+        // 前の文を出してから1秒以内（ちょうど1秒を含む）なら、置き換えずに行を足す。同じ文は足さない。どちらでも3秒を数え直す
+        if toastWindowOpen {
+            Self.appendLine(text, to: &toastLines)
+        } else {
+            toastLines = [text]
+        }
+        showLines()
+    }
+
+    /// 今の行を画面の文にして、知らせの時計を作り直す
+    private func showLines() {
+        ui.toast = toastLines.joined(separator: "\n")
+        restartToastTimers()
+    }
+
+    /// 一時の知らせの時計を作り直す（1秒の窓 = 1秒と1ナノ秒で閉じる。ちょうど1秒は窓の中）。3秒は、張った時に決める。前の時計は取り消す
+    private func restartToastTimers() {
+        toastTask?.cancel()
+        toastWindowOpen = true
+        // 両方の期限は、Task を作る前に決める（Task が走り出すまでの遅れを、期限に足さない）
+        let window = deadlineSleep(deps.clock, after: .milliseconds(1000) + .nanoseconds(1))
+        let end = deadlineSleep(deps.clock, after: .seconds(3))
+        toastTask = Task { [weak self] in
+            do { try await window() } catch { return }   // 取り消された（次の知らせ・裏へ回った）
+            self?.toastWindowOpen = false
+            do { try await end() } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.ui.toast = nil
+            self?.toastLines = []
+        }
+    }
+
+    /// 一時の知らせを消す（時計も取り消す）。裏へ回った時・片付け ③ で使う
+    func dropToast() {
+        toastTask?.cancel()
+        toastTask = nil
+        toastWindowOpen = false
+        toastLines = []
+        ui.toast = nil
+    }
+
+    /// 裏へ回った（Lifecycle が、いちばん始めに呼ぶ）: 知らせを消し、これからの知らせは覚える
+    func enterBackground() {
+        inBackground = true
+        dropToast()
+    }
+
+    /// 前面へ戻った（認証の印・つなぐ の後に、Lifecycle が呼ぶ）: 覚えた知らせを1件ずつ並べて、まとめて出す。並べた後の1秒以内に同じ文が来ても、足さない
+    func leaveBackground() {
+        inBackground = false
+        guard !pendingToasts.isEmpty else { return }
+        toastLines = pendingToasts
+        pendingToasts = []
+        showLines()
+    }
+
+    public func dismissBanner() { ui.banner = nil }   // エラーの帯の × を押した
+    /// エラーの帯を入れる（前の文は置き換える）。文は1,000 スカラーまでに切る
+    func showBanner(_ text: String, source: String?, kind: BannerKind) {
+        ui.banner = UIState.Banner(text: Self.clipped(text), source: source, kind: kind)
+    }
+    /// 今の帯が同じ種類で、帯の source が nil か同じ PC のときだけ消す
+    func clearBanner(source: String?, kind: BannerKind) {
+        guard let b = ui.banner, b.kind == kind, b.source == nil || b.source == source else { return }
+        ui.banner = nil
+    }
+
+    /// 設定を開く、ただ1つの入口。ui の3つを同じ1回の更新で入れる（パネルと設定の入れ替わりを作らない）。パネルが出ていたら、panelShownChanged(false) を呼ぶ
+    public func openSettings() {
+        let wasShown = ui.showDecisions
+        var next = ui
+        next.showDecisions = false
+        next.showMachines = false
+        next.showSettings = true
+        ui = next
+        if wasShown { for o in decisionsObservers { o.panelShownChanged(false) } }
+    }
+    /// 設定を閉じる、ただ1つの入口（設定のシートが閉じた知らせ・登録が終わった時 = PairingModel から呼ぶ）
+    public func closeSettings() { ui.showSettings = false }
+    /// ui.showDecisions を変える、ただ1つの入口。値が変わったときだけ panelShownChanged を呼ぶ。true に変わったら、続けて unlockTapped() と同じ認証を1回始める（(a)）
+    public func setDecisionsShown(_ on: Bool) {
+        guard ui.showDecisions != on else { return }
+        ui.showDecisions = on
+        for o in decisionsObservers { o.panelShownChanged(on) }
+        if on { unlock.userTapped() }
+    }
+    public var overlayHost: OverlayHost {
+        OverlayHost.resolve(showSettings: ui.showSettings, pickerShown: ui.pickerShown, showDecisions: ui.showDecisions,
+                            compactWidth: ui.compactWidth, screenSheet: ui.screenSheet)
+    }
+    public func setPickerShown(_ on: Bool) { ui.pickerShown = on }
+    public func setCommentFocused(_ on: Bool) { ui.commentFocused = on }
+    /// PC 名の一覧で PC を選んだ。最初に一覧を閉じる（今と同じ PC を選んでも閉じる）
+    public func selectMachine(id: String) {
+        setMachineListShown(false)
+        selectPC(id)
+    }
+    public func setMachineListShown(_ on: Bool) { ui.showMachines = on }
+
+    /// 鍵を作り直す（設計 7.6 E23）。失敗は ui.keyError に入れる（投げない）。いちばん始めに、種類が .key の帯を消す。次に、一覧をまだ読めていなければ読み直す（読めなければ、鍵を変えずに終わり、帯を出す）
+    public func regenerateOperateKey() {
+        clearBanner(source: nil, kind: .key)
+        guard reloadMachinesIfUnread() else { return }
+        connections.resetForKeyChange()   // (1)〜(4)
+        do {
+            try deps.operateKey.reset()   // (5)
+            ui.keyError = nil   // (6)
+            showBanner("鍵を作り直しました。各 PC に登録し直してください", source: nil, kind: .key)
+            connections.keyChangeFinished()
+        } catch let failure as OperateKeyFailure {   // (7) 失敗: 接続を始めない（keyChangeFinished を呼ばない）
+            ui.keyError = failure == .notEnrolled ? "設定アプリで Face ID / Touch ID を登録してください" : "鍵を作れませんでした。もう一度"
+        } catch {
+            ui.keyError = "鍵を作れませんでした。もう一度"
+        }
+    }
+
+    // MARK: internal（この中の部品だけが使う）
+
+    func applyCovered(_ on: Bool) { covered = on }
+
+    /// 一覧を、まだ読めていなければ読み直す。読めたら一覧を採用し帯を消す。読めなければ帯を出す（false）
+    @discardableResult func reloadMachinesIfUnread() -> Bool {
+        guard machinesUnread else { return true }
+        do {
+            let list = try deps.machines.load()
+            machinesUnread = false
+            clearBanner(source: nil, kind: .machineList)
+            adoptMachines(list)
+            return true
+        } catch {
+            machinesUnread = true
+            adoptMachines([])
+            showBanner("PC の一覧を読めませんでした。設定で、PC を登録し直してください。", source: nil, kind: .machineList)
+            return false
+        }
+    }
+
+    /// 一覧を入れ、接続の一覧を入れ替え、今見ている PC を選び直す（今の PC が残っていれば、そのまま）
+    private func adoptMachines(_ list: [Machine]) {
+        machines = list
+        connections.setMachines(list)
+        if let current = screen.source, list.contains(where: { $0.id == current }) { return }
+        selectPC(chooseSelection(in: list))
+    }
+
+    /// 今見ている PC を選ぶ順: つながって操作できる → つながっている → 一覧の最初
+    private func chooseSelection(in list: [Machine]) -> String? {
+        let ids = list.map(\.id)
+        if let op = ids.first(where: { connections.sources[$0]?.auth == .operable }) { return op }
+        if let conn = ids.first(where: { connections.sources[$0].map { $0.auth != .disconnected } ?? false }) { return conn }
+        return ids.first
+    }
+
+    /// 今見ている PC を替える。実際に替わった時だけ、先に取得を止め（端末から始めた分だけ）、登録された順に知らせる
+    func selectPC(_ id: String?) {
+        guard screen.source != id else { return }
+        screen.select(source: id)
+        media.cancelFromTerminal()
+        for o in selectionObservers { o.selectedMachineChanged(to: id) }
+    }
+
+    /// 今見ている PC の判定の前の値（回線）。つなぐかどうかは connectDisconnected が決める
+    private func pathChanged(_ up: Bool) {
+        let was = lastPath
+        lastPath = up
+        if was == false && up { connections.connectDisconnected() }
+    }
+
+    /// 1時間ごとの掃除（待ちは start で1つだけ作る。AppModel は弱く持ち、無くなっていたら終わる）
+    private func startHourlyPrune() {
+        guard hourlyPrune == nil else { return }
+        let clock = deps.clock
+        let first = deadlineSleep(clock, after: .seconds(3600))   // 期限は、Task を作る前に決める
+        hourlyPrune = Task { [weak self] in
+            var wait = first
+            while true {
+                do { try await wait() } catch { return }
+                guard let self else { return }
+                self.mediaStore.prune()
+                wait = deadlineSleep(clock, after: .seconds(3600))
+            }
+        }
+    }
+
+    func pruneMedia() { mediaStore.prune() }
+
+    /// 「PC 側: <message>」（空の message でも、そのまま付ける）
+    static func pcText(_ message: String) -> String { "PC 側: " + message }
+}
