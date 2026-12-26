@@ -1,0 +1,100 @@
+import Foundation
+import Observation
+import IkesuProtocol
+import IkesuCore
+import IkesuLink
+@MainActor @Observable public final class DecisionsPanelModel: LockSweeping, DecisionsObserving {
+    public struct Row: Equatable, Identifiable, Sendable { public let id: String; public let heading: String; public let place: String; public let questionLabel: String?; public let locked: Bool }   // heading は「<番号>. 」+ decisionHeading(raw_title, raw_body, kind)（**一覧は raw_title・raw_body、詳細は title・body**。K/MainActivity.kt:384, 425）。questionLabel は一覧の行の補足。locked・空白だけなら nil。**locked は app.connections.isLocked(その項目)**（詳細と同じ1つの関数）
+    // 強い参照でよい: AppModel と、このモデルは、どちらもアプリの終わりまで生きる（register で互いに持ち合うので、試験の中でも解放されない）
+    @ObservationIgnored let app: AppModel
+
+    public init(app: AppModel) {
+        self.app = app
+        // 全部の保存されるプロパティが入ってから、自分を登録する（作る側・試験は呼ばない）
+        app.register(self)
+        app.register(decisions: self)
+    }
+
+    public var rows: [Row] {
+        app.store.items.enumerated().map { index, d in
+            let item = d.raw
+            let question = item.string("question_label")
+            let locked = app.connections.isLocked(d)
+            let blank = question.unicodeScalars.allSatisfy { CharacterSet.whitespacesAndNewlines.contains($0) }
+            return Row(
+                id: d.id,
+                heading: "\(index + 1). " + DecisionPresentation.decisionHeading(title: item.string("raw_title"), body: item.string("raw_body"), kind: item.string("kind")),
+                place: item.string("location"),
+                questionLabel: locked || blank ? nil : question,
+                locked: locked)
+        }
+    }
+    public var count: Int { app.store.items.count }
+    public var disconnectedNote: String? {   // 一覧の上に出す「未接続: <名前>、<名前>」（つながっていない PC の名前を、一覧の順に）。全部つながっていれば nil（K/MainActivity.kt:216, 233, 362）
+        let names = app.machines.filter { m in
+            let auth = app.connections.sources[m.id]?.auth ?? .disconnected
+            return auth == .disconnected || auth == .connecting
+        }.map(\.name)
+        guard !names.isEmpty else { return nil }
+        return "未接続: " + names.joined(separator: "、")
+    }
+    public private(set) var detail: DecisionDetailModel?
+    /// 一覧に無い id は、何もしない（詳細を開かず、前の詳細も閉じない）。今の詳細と同じ id も、何もしない（一覧が変わっても、開いている詳細を作り直さない）。前の詳細は、別の id に替える所で離す（取得の停止と detailLeft）
+    public func open(id: String) {
+        guard app.store.items.contains(where: { $0.id == id }) else { return }
+        if detail?.decisionId == id { return }
+        leaveDetail(notify: true)
+        detail = DecisionDetailModel(app: app, panel: self, decisionId: id)
+    }
+    /// **利用者が閉じた・替えた・判断待ちが一覧から消えた**とき。開いている詳細が無ければ何もしない。**詳細を閉じる道（ここ・open(id:) で前の詳細を替える・片付け sweep）は、どれも同じ1つの内部の手順を通り、そこで app.media.cancel(decisionId: 前の詳細の id) を1回呼ぶ**（その詳細から始めた取得だけが止まる。ほかの判断待ち・端末から始めた取得には触らない）。**app.detailLeft(decisionId:)（録音を止める）は、ここと open(id:) だけ**で、片付けからは呼ばない（録音は VoiceModel の sweep が片付ける）
+    public func closeDetail() { leaveDetail(notify: true) }
+    /// パネルから設定を開く: closeDetail() → app.openSettings()
+    public func openSettings() {
+        closeDetail()
+        app.openSettings()
+    }
+    /// 戻る操作の行き先（状態は変えない。呼ぶ側が、設定を閉じる・詳細を閉じる・パネルを閉じる、を行う）
+    public func back() -> BackTarget {
+        BackNav.target(showingSettings: app.ui.showSettings, showingDetail: detail != nil)
+    }
+    /// このパネルを開いている間に、この端末の回答が answered になった（K/MainActivity.kt:191）。閉じた時に false に戻す。閉じている間の結果では立てない（だから、開いた時は、いつも false）
+    public private(set) var answeredHere: Bool = false
+    /// **閉じる判定は、ここ1つ**。(1) answered で、パネルが開いていれば（ui.showDecisions）answeredHere = true。(2) **開いている詳細に、出す中身が無ければ closeDetail()**（判断待ちが store.items に無く、app.answers.submittedDecision も無い。**回答の状態は見ない** = 送信待ちが残っていても、中身が片付けで消えていれば閉じる。別の判断待ちの詳細は閉じない）。
+    /// (3) PanelClose.afterAnswer(answeredHere:remaining:sending:settingsVisible:) が true なら app.setDecisionsShown(false)
+    public func decisionsOrAnswersChanged(answered: Bool) {
+        if answered && app.ui.showDecisions { answeredHere = true }
+        if let d = detail, !app.store.items.contains(where: { $0.id == d.decisionId }),
+           app.answers.submittedDecision(for: d.decisionId) == nil {
+            closeDetail()
+        }
+        if PanelClose.afterAnswer(answeredHere: answeredHere, remaining: app.store.items.count,
+                                  sending: app.answers.pendingCount, settingsVisible: app.ui.showSettings) {
+            app.setDecisionsShown(false)
+        }
+    }
+    /// **閉じた時だけ**: answeredHere = false と closeDetail()。開いた時は、何もしない
+    public func panelShownChanged(_ shown: Bool) {
+        guard !shown else { return }
+        answeredHere = false
+        closeDetail()
+    }
+    /// 設計 7.6 の片付けの表の、このクラスの行。① は何もしない（詳細も読み込みも続ける）。② は、開いている詳細がその PC のときだけ閉じる。③ は詳細を閉じる（パネルは開いたまま）。片付けでは app.detailLeft を呼ばない
+    public func sweep(_ scope: SweepScope) {
+        switch scope {
+        case .transportLost:
+            break
+        case .machine(let source, _):
+            if detail?.source == source { leaveDetail(notify: false) }
+        case .all:
+            leaveDetail(notify: false)
+        }
+    }
+
+    /// 詳細を離れる、ただ1つの手順。取得を止める（その詳細から始めた分だけ）→ 通知（利用者の操作だけ）→ 外す
+    private func leaveDetail(notify: Bool) {
+        guard let old = detail else { return }
+        detail = nil
+        app.media.cancel(decisionId: old.decisionId)
+        if notify { app.detailLeft(decisionId: old.decisionId) }
+    }
+}

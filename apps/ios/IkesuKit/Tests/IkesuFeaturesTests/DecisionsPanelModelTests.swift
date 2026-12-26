@@ -1,0 +1,1712 @@
+import XCTest
+import ImageIO
+import UniformTypeIdentifiers
+import IkesuProtocol
+import IkesuCore
+import IkesuLink
+@testable import IkesuFeatures
+
+// 判断待ちのパネルと詳細のモデルの試験。偽の接続から流し、AppModel・AnswerTracker・ConnectionManager・MediaFetcher は本物を使う。
+
+/// 判断待ちの1件（一覧の payload の1項目）。allow_text は既定で true（コメント・添付の試験のため）
+private func decision(_ id: String, options: [String] = ["o1", "o2", "o3"], multi: Bool = false, allowText: Bool = true,
+                      media: [JSONValue] = [], extra: [String: JSONValue] = [:]) -> JSONValue {
+    var o: [String: JSONValue] = [
+        "id": .string(id), "title": .string("題 \(id)"), "notify": .bool(true),
+        "options": .array(options.map { .object(["id": .string($0), "label": .string("L\($0)")]) }),
+        "allow_text": .bool(allowText), "multi_select": .bool(multi), "media_items": .array(media),
+        "location": .string("場所 \(id)"), "kind": .string("agent_prompt"),
+    ]
+    o.merge(extra) { $1 }
+    return .object(o)
+}
+
+private func snapshot(_ items: [JSONValue]) -> JSONValue { jmsg("snapshot", ["decisions": .array(items)]) }
+
+private func mediaItem(_ key: String, name: String = "a.png", kind: String = "image") -> JSONValue {
+    .object(["key": .string(key), "name": .string(name), "kind": .string(kind)])
+}
+
+/// 送られた answer（種類 answer）の通。送った順
+@MainActor private func answers(_ link: FakeLink) -> [JSONValue] { link.sent.filter { $0.string("type") == "answer" } }
+@MainActor private func count(_ link: FakeLink, _ type: String) -> Int { link.sent.filter { $0.string("type") == type }.count }
+@MainActor private func lastSequence(_ link: FakeLink) -> String { answers(link).last?.string("sequence") ?? "" }
+
+/// PC A（操作できる）に判断待ちを入れ、パネルを作る。decisions の id は、A~<id> になる
+@MainActor private func panelFixture(_ items: [JSONValue], pc: String = "A") async throws -> (AppModel, World, FakeLink, DecisionsPanelModel) {
+    let (app, w) = startedApp()
+    let link = try await addOperable(app, w, machineOf(pc))
+    link.emit(.message(snapshot(items)))
+    try await waitLine(#line) { app.store.items.count == items.count }
+    let panel = DecisionsPanelModel(app: app)
+    return (app, w, link, panel)
+}
+
+/// 観察用の「詳細を離れた」の受け手（DetailObserving。VoiceModel の代わり）
+@MainActor private final class DetailSpy: DetailObserving {
+    var left: [String] = []
+    func detailLeft(decisionId: String) { left.append(decisionId) }
+}
+
+/// 条件を待つ（AppModelTests の waitFor と同じ。失敗した行を報告する）
+@MainActor private func waitLine(_ line: Int, _ cond: () -> Bool) async throws {
+    do { try await waitFor(cond) } catch {
+        XCTFail("待ちが成り立たない（この試験の行 \(line)）")
+        throw error
+    }
+}
+
+/// 押し止める読み込み（写真・カメラの読み込みの代わり）。release で、返す中身を決めて返す
+@MainActor private final class HeldLoad {
+    private(set) var started = 0
+    private var waiter: CheckedContinuation<Data?, Never>?
+    private var pending: Data??
+    func load() async -> Data? {
+        started += 1
+        if let value = pending { pending = nil; return value }
+        return await withCheckedContinuation { waiter = $0 }
+    }
+    /// 読み込みが呼ばれているか（呼ばれていれば、続けて release できる）
+    var isWaiting: Bool { waiter != nil }
+    func release(_ data: Data?) {
+        if let w = waiter { waiter = nil; w.resume(returning: data) } else { pending = .some(data) }
+    }
+}
+
+/// 小さい PNG（ImageIO で作る。描き直さない試験の材料）
+private func pngData() -> Data {
+    let width = 2, height = 2
+    let space = CGColorSpaceCreateDeviceRGB()
+    let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                        bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    ctx.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+    ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+    let image = ctx.makeImage()!
+    let out = NSMutableData()
+    let dest = CGImageDestinationCreateWithData(out, UTType.png.identifier as CFString, 1, nil)!
+    CGImageDestinationAddImage(dest, image, nil)
+    precondition(CGImageDestinationFinalize(dest))
+    return out as Data
+}
+
+/// REF/fixtures/heic-opaque-o6.b64 の中身（不透明の小さい HEIC。試験のファイルに持つ）
+private let heicOpaqueBase64 = "AAAAJGZ0eXBoZWljAAAAAG1pZjFNaVBybWlhZk1pSEJoZWljAAABw21ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAHBpY3QAAAAAAAAAAAAAAAAAAAAAJGRpbmYAAAAcZHJlZgAAAAAAAAABAAAADHVybCAAAAABAAAADnBpdG0AAAAAAAEAAAA4aWluZgAAAAAAAgAAABVpbmZlAgAAAAABAABodmMxAAAAABVpbmZlAgAAAQACAABFeGlmAAAAABppcmVmAAAAAAAAAA5jZHNjAAIAAQABAAAA5mlwcnAAAADFaXBjbwAAABNjb2xybmNseAACAAIABoAAAAAMY2xsaQDLAEAAAAAUaXNwZQAAAAAAAAAIAAAABAAAAAlpcm90AwAAABBwaXhpAAAAAAMICAgAAABxaHZjQwEDcAAAALAAAAAAAB7wAPz9+PgAAAsDoAABABdAAQwB//8DcAAAAwCwAAADAAADAB5wJKEAAQAjQgEBA3AAAAMAsAAAAwAAAwAeoBQgQcCbD+Ie5FlU3AgIGAKiAAEACUQBwGFyyERTZAAAABlpcG1hAAAAAAAAAAEAAQaBAgMFhoQAAAAsaWxvYwAAAABEAAACAAEAAAABAAACGwAAAHYAAgAAAAEAAAH3AAAAJAAAAAFtZGF0AAAAAAAAAKoAAAAGRXhpZgAATU0AKgAAAAgAAQESAAMAAAABAAYAAAAAAAAAAAByKAGvo1caYVOqOWwJgZJjGzcuqZ8aito9arvvwxgn5//rG5dJLKTt0+7Vv2EoB162Kj1ZFT3/3kAqD5hV1cwr3tCtd9hswyxiWXYhoo112Fpb/e/DV0acozrfKrYvv8hzbH+bOkf9nvwXcY5ON+7aP1+M"
+
+private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
+
+/// 名前付きの詳細（一覧から開いた）
+@MainActor private func openDetail(_ panel: DecisionsPanelModel, _ id: String) throws -> DecisionDetailModel {
+    panel.open(id: id)
+    return try XCTUnwrap(panel.detail)
+}
+
+@MainActor final class DecisionsPanelModelTests: XCTestCase {
+    // MARK: 一覧（rows・count・未接続の一覧）
+
+    @MainActor func testRowsHeadingIsNumberedAndUsesRawTitleAndBody() async throws {
+        let (app, w, _, panel) = try await panelFixture([
+            decision("d1", extra: ["raw_title": .string("生の題"), "raw_body": .string("本文の1行目\n2行目")]),
+            decision("d2"),
+        ])
+        _ = w
+        let rows = panel.rows
+        XCTAssertEqual(rows.map(\.id), ["A~d1", "A~d2"])
+        XCTAssertEqual(rows[0].heading, "1. " + DecisionPresentation.decisionHeading(title: "生の題", body: "本文の1行目\n2行目", kind: "agent_prompt"))
+        XCTAssertEqual(rows[1].heading, "2. " + DecisionPresentation.decisionHeading(title: "", body: "", kind: "agent_prompt"))
+        XCTAssertEqual(rows[0].place, "PC A｜場所 d1", "DecisionStore が、PC 名を前に付けた場所")
+        XCTAssertEqual(panel.count, 2)
+        _ = app
+    }
+
+    @MainActor func testRowQuestionLabelIsKeptAndBlankOrLockedIsNil() async throws {
+        let (app, _, link, panel) = try await panelFixture([
+            decision("q1", extra: ["question_label": .string("補足の文")]),
+            decision("q2", extra: ["question_label": .string(" \u{3000}\n\t ")]),
+            decision("q3", extra: ["question_label": .string("鍵の行の補足")]),
+        ])
+        var rows = panel.rows
+        XCTAssertEqual(rows[0].questionLabel, "補足の文")
+        XCTAssertNil(rows[1].questionLabel, "空白だけ（全角の空白を含む）は nil")
+        XCTAssertEqual(rows[2].questionLabel, "鍵の行の補足")
+        // 鍵がかかると、見出しだけになり、補足は nil
+        app.connections.lock(source: "A", reason: .operateExpired)
+        try await waitLine(#line) { app.store.items.allSatisfy(\.headingOnly) }
+        rows = panel.rows
+        XCTAssertTrue(rows.allSatisfy(\.locked))
+        XCTAssertTrue(rows.allSatisfy { $0.questionLabel == nil }, "鍵のかかった行の補足は nil")
+        _ = link
+    }
+
+    @MainActor func testRowLockedIsTheSameAsConnectionsIsLocked() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("x1")])
+        XCTAssertEqual(panel.rows.map(\.locked), app.store.items.map { app.connections.isLocked($0) })
+        XCTAssertEqual(panel.rows.map(\.locked), [false], "操作できて本文がある行は、鍵がかかっていない")
+    }
+
+    @MainActor func testDisconnectedNoteNamesOnlyUnconnectedMachinesInListOrder() async throws {
+        let (app, w) = startedApp()
+        _ = try await addHandshaken(app, w, machineOf("A"))   // 握手まで。見出しだけの状態（つながっている）
+        try app.addMachine(machineOf("B"))                    // つながっていない（握手の前）
+        try await waitLine(#line) { w.links.made.count == 2 }
+        let panel = DecisionsPanelModel(app: app)
+        XCTAssertEqual(panel.disconnectedNote, "未接続: PC B")
+        // 両方つながる → nil（B を握手まで進める）
+        let linkB = w.links.made[1]
+        linkB.emit(.ready(handshakeHash: Data(repeating: 1, count: 64)))
+        try await waitLine(#line) { app.connections.sources["B"]?.auth == .headingsOnly || app.connections.sources["B"]?.auth == .awaitingOperateOK }
+        XCTAssertNil(panel.disconnectedNote)
+    }
+
+    @MainActor func testRowsTenThousandItemsWithinOneSecond() async throws {
+        let (app, w) = startedApp()
+        let link = try await addOperable(app, w, machineOf("A"))
+        _ = link
+        let items = (0..<10_000).map { decision("n\($0)", extra: ["raw_title": .string(String(repeating: "題", count: 200))]) }
+        app.store.applySnapshot(source: "A", machineName: "PC A", message: snapshot(items))
+        XCTAssertEqual(app.store.items.count, 10_000)
+        let panel = DecisionsPanelModel(app: app)
+        let start = Date()
+        let rows = panel.rows
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertEqual(rows.count, 10_000)
+        XCTAssertEqual(panel.count, 10_000)
+        XCTAssertLessThan(elapsed, 1.0, "1万件の一覧を1回作るのは1秒以内")
+    }
+
+    // MARK: 開く・閉じる・戻る・設定
+
+    @MainActor func testOpenUnknownIdChangesNothing() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1"), decision("d2")])
+        panel.open(id: "A~d1")
+        let first = try XCTUnwrap(panel.detail)
+        panel.open(id: "A~nope")
+        XCTAssertTrue(panel.detail === first, "一覧に無い id では、前の詳細はそのまま")
+        let fresh = DecisionsPanelModel(app: panel.app)
+        fresh.open(id: "A~nope")
+        XCTAssertNil(fresh.detail, "前の詳細が無ければ、開かない")
+    }
+
+    @MainActor func testOpenSameIdKeepsTheSameDetail() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1")])
+        panel.open(id: "A~d1")
+        let first = try XCTUnwrap(panel.detail)
+        panel.open(id: "A~d1")
+        XCTAssertTrue(panel.detail === first, "同じ id をもう一度開いても、詳細を作り直さない")
+    }
+
+    @MainActor func testDetailLeftIsCalledOncePerLeaveAndNotForSameIdOrSweepAll() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("d1"), decision("d2")])
+        let spy = DetailSpy()
+        app.register(detail: spy)
+        // 一覧へ戻る（closeDetail）
+        panel.open(id: "A~d1"); panel.closeDetail()
+        XCTAssertEqual(spy.left, ["A~d1"])
+        // 別の詳細へ替える
+        panel.open(id: "A~d1"); panel.open(id: "A~d2")
+        XCTAssertEqual(spy.left, ["A~d1", "A~d1"])
+        // 同じ詳細をもう一度 open しても呼ばれない
+        panel.open(id: "A~d2"); panel.open(id: "A~d2")
+        XCTAssertEqual(spy.left.count, 2)
+        // パネルを閉じる
+        app.setDecisionsShown(true)
+        panel.open(id: "A~d2")
+        app.setDecisionsShown(false)
+        XCTAssertEqual(spy.left, ["A~d1", "A~d1", "A~d2"])
+        // 設定へ移る
+        app.setDecisionsShown(true)
+        panel.open(id: "A~d1")
+        panel.openSettings()
+        XCTAssertEqual(spy.left.last, "A~d1")
+        XCTAssertEqual(spy.left.count, 4)
+        // 片付け（全体）では呼ばれない
+        panel.open(id: "A~d2")
+        panel.sweep(.all)
+        XCTAssertNil(panel.detail)
+        XCTAssertEqual(spy.left.count, 4)
+    }
+
+    @MainActor func testBackTargetsDetailThenListThenPanelAndSettings() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("d1")])
+        XCTAssertEqual(panel.back(), .nothing, "一覧では、呼ぶ側がパネルを閉じる")
+        panel.open(id: "A~d1")
+        XCTAssertEqual(panel.back(), .toList, "詳細では一覧へ")
+        XCTAssertNotNil(panel.detail, "back() は状態を変えない")
+        panel.closeDetail()
+        XCTAssertEqual(panel.back(), .nothing)
+        app.openSettings()
+        XCTAssertEqual(panel.back(), .closeSettings)
+    }
+
+    @MainActor func testBackFromSettingsReturnsToPCScreenNotList() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("d1")])
+        app.setDecisionsShown(true)
+        panel.open(id: "A~d1")
+        panel.openSettings()
+        XCTAssertFalse(app.ui.showDecisions, "設定へ移ると、パネルは出ていない")
+        XCTAssertTrue(app.ui.showSettings)
+        app.closeSettings()
+        XCTAssertFalse(app.ui.showDecisions, "設定を閉じた後も、一覧は出ない（PC の画面へ戻る）")
+        XCTAssertNil(panel.detail)
+    }
+
+    @MainActor func testOpenSettingsClosesDetailAndMediaOfThatDetailOnce() async throws {
+        let (app, w, link, panel) = try await panelFixture([decision("d1", media: [mediaItem("m0")])])
+        _ = w
+        app.setDecisionsShown(true)
+        let d = try openDetail(panel, "A~d1")
+        try d.fetch(row: XCTUnwrap(d.mediaRows.first))
+        try await waitLine(#line) { count(link, "media_fetch") == 1 }
+        panel.openSettings()
+        XCTAssertEqual(count(link, "media_cancel"), 1, "media_cancel が1通")
+        XCTAssertFalse(app.ui.showDecisions)
+        XCTAssertTrue(app.ui.showSettings)
+        panel.closeDetail()
+        XCTAssertEqual(count(link, "media_cancel"), 1, "閉じ直しでは増えない")
+    }
+
+    @MainActor func testPanelShownClosedClearsAnsweredHereAndDetailOpenDoesNothing() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("d1"), decision("d2")])
+        app.setDecisionsShown(true)
+        panel.open(id: "A~d1")
+        panel.panelShownChanged(true)
+        XCTAssertNotNil(panel.detail, "開いた時は、何もしない")
+        panel.panelShownChanged(false)
+        XCTAssertNil(panel.detail)
+        XCTAssertFalse(panel.answeredHere)
+    }
+
+    // MARK: 閉じる判定（decisionsOrAnswersChanged）
+
+    @MainActor func testUnsentDetailClosesWhenItLeavesTheList() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1", media: [mediaItem("m0")]), decision("d2")])
+        app.setDecisionsShown(true)
+        let d = try openDetail(panel, "A~d1")
+        try d.fetch(row: XCTUnwrap(d.mediaRows.first))
+        try await waitLine(#line) { count(link, "media_fetch") == 1 }
+        link.emit(.message(snapshot([decision("d2")])))
+        try await waitLine(#line) { app.store.items.count == 1 }
+        try await waitLine(#line) { panel.detail == nil }
+        XCTAssertEqual(count(link, "media_cancel"), 1, "その詳細から始めた取得が止まる")
+        XCTAssertEqual(app.media.state, .idle)
+    }
+
+    @MainActor func testSendingDetailStaysOpenUntilAnsweredAfterRemovalOrderOne() async throws {
+        // (ア) answered の結果 → その判断待ちの無い snapshot
+        let (app, _, link, panel) = try await panelFixture([decision("d1")])
+        app.setDecisionsShown(true)
+        let d = try openDetail(panel, "A~d1")
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        let seq = lastSequence(link)
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("answered")])))
+        try await waitLine(#line) { app.ui.toast == "回答しました" }
+        XCTAssertTrue(app.ui.showDecisions)
+        XCTAssertTrue(panel.detail != nil, "1件が残っている間は、パネルも詳細も開いたまま")
+        link.emit(.message(snapshot([])))
+        try await waitLine(#line) { panel.detail == nil }
+        XCTAssertFalse(app.ui.showDecisions, "最後の1件が消えたので、パネルが閉じる")
+    }
+
+    @MainActor func testSendingDetailStaysOpenWhenRemovedFirstOrderTwo() async throws {
+        // (イ) 先に snapshot で消える（送った時の中身があるので開いたまま）→ answered
+        let (app, _, link, panel) = try await panelFixture([decision("d1")])
+        app.setDecisionsShown(true)
+        let d = try openDetail(panel, "A~d1")
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        let seq = lastSequence(link)
+        link.emit(.message(snapshot([])))
+        try await waitLine(#line) { app.store.items.isEmpty }
+        await settle()
+        XCTAssertNotNil(panel.detail, "送った時の中身があるので、開いたまま")
+        XCTAssertTrue(app.ui.showDecisions)
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("answered")])))
+        try await waitLine(#line) { panel.detail == nil }
+        XCTAssertFalse(app.ui.showDecisions)
+        XCTAssertEqual(app.ui.toast, "回答しました")
+    }
+
+    @MainActor func testTwoDecisionsOneAnsweredKeepsPanelOpen() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1"), decision("d2")])
+        app.setDecisionsShown(true)
+        let d = try openDetail(panel, "A~d1")
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered")])))
+        link.emit(.message(snapshot([decision("d2")])))
+        try await waitLine(#line) { app.store.items.count == 1 && panel.detail == nil }
+        XCTAssertTrue(app.ui.showDecisions, "2件のうち1件に答えても、パネルは開いたまま")
+    }
+
+    @MainActor func testOtherDetailStaysWhenAnotherDecisionIsAnswered() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1"), decision("d2")])
+        app.setDecisionsShown(true)
+        _ = try openDetail(panel, "A~d1")
+        let x = try XCTUnwrap(panel.detail)
+        x.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        panel.closeDetail()
+        panel.open(id: "A~d2")
+        let y = try XCTUnwrap(panel.detail)
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered")])))
+        try await waitLine(#line) { app.ui.toast == "回答しました" }
+        XCTAssertTrue(panel.detail === y, "x の結果で、別の判断待ちの y の詳細は閉じない")
+    }
+
+    @MainActor func testAnsweredElsewhereDoesNotCloseThePanelEvenIfListEmpties() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1")])
+        app.setDecisionsShown(true)
+        let d = try openDetail(panel, "A~d1")
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered_elsewhere")])))
+        try await waitLine(#line) { app.ui.toast == "ほかの窓口で回答されました" }
+        link.emit(.message(snapshot([])))
+        try await waitLine(#line) { app.store.items.isEmpty }
+        await settle()
+        XCTAssertTrue(app.ui.showDecisions, "answeredHere が立っていないので、パネルは閉じない")
+    }
+
+    @MainActor func testManualCloseThenReopenResetsAnsweredHere() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1"), decision("d2")])
+        app.setDecisionsShown(true)
+        let d = try openDetail(panel, "A~d1")
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered")])))
+        try await waitLine(#line) { panel.answeredHere }
+        app.setDecisionsShown(false)
+        XCTAssertFalse(panel.answeredHere, "閉じた時に false に戻る")
+        app.setDecisionsShown(true)
+        link.emit(.message(snapshot([])))
+        try await waitLine(#line) { app.store.items.isEmpty }
+        await settle()
+        XCTAssertTrue(app.ui.showDecisions, "開き直した後に残りが消えても、閉じない")
+    }
+
+    @MainActor func testAnsweredHereNotClosedWhenSettingsVisible() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1")])
+        app.setDecisionsShown(true)
+        let d = try openDetail(panel, "A~d1")
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        app.ui.showSettings = true   // 設定が出ている（PanelClose.afterAnswer の settingsVisible）
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered")])))
+        try await waitLine(#line) { app.ui.toast == "回答しました" }
+        link.emit(.message(snapshot([])))
+        try await waitLine(#line) { app.store.items.isEmpty }
+        await settle()
+        XCTAssertTrue(app.ui.showDecisions, "設定が出ている間は、パネルを閉じない")
+    }
+
+    @MainActor func testAnsweredResultArrivingAfterCloseDoesNotCloseReopenedPanel() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1"), decision("d2")])
+        app.setDecisionsShown(true)
+        let d = try openDetail(panel, "A~d1")
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        let seq = lastSequence(link)
+        app.setDecisionsShown(false)   // 結果の前にパネルを閉じる
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("answered")])))
+        try await waitLine(#line) { app.ui.toast == "回答しました" }
+        app.setDecisionsShown(true)
+        link.emit(.message(snapshot([])))
+        try await waitLine(#line) { app.store.items.isEmpty }
+        await settle()
+        XCTAssertTrue(app.ui.showDecisions, "閉じた後に届いた結果では、answeredHere は立たない")
+    }
+
+    // MARK: 片付け ①②③（このモデルの行）
+
+    @MainActor func testSweepTransportLostChangesNothingHere() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("d1")])
+        app.setDecisionsShown(true)
+        panel.open(id: "A~d1")
+        let before = (panel.detail.map(ObjectIdentifier.init), app.ui.showDecisions)
+        panel.sweep(.transportLost(source: "A"))
+        XCTAssertEqual(panel.detail.map(ObjectIdentifier.init), before.0, "① は詳細を閉じない")
+        XCTAssertEqual(app.ui.showDecisions, before.1)
+    }
+
+    @MainActor func testSweepMachineClosesOnlyTheDetailOfThatMachine() async throws {
+        let (app, w) = startedApp()
+        let link = try await addOperable(app, w, machineOf("A"))
+        _ = try await addOperable(app, w, machineOf("B"))
+        link.emit(.message(snapshot([decision("a1")])))
+        try await waitLine(#line) { app.store.items.count == 1 }
+        app.setDecisionsShown(true)
+        let panel = DecisionsPanelModel(app: app)
+        panel.open(id: "A~a1")
+        panel.sweep(.machine(source: "B", reason: .operateExpired))
+        XCTAssertNotNil(panel.detail, "ほかの PC の鍵では閉じない")
+        XCTAssertTrue(app.ui.showDecisions)
+        panel.sweep(.machine(source: "A", reason: .operateExpired))
+        XCTAssertNil(panel.detail, "その PC の詳細は閉じる")
+        XCTAssertTrue(app.ui.showDecisions, "パネルは開いたまま")
+    }
+
+    @MainActor func testSweepAllClosesDetailAndKeepsPanel() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("d1")])
+        app.setDecisionsShown(true)
+        panel.open(id: "A~d1")
+        panel.sweep(.all)
+        XCTAssertNil(panel.detail)
+        XCTAssertTrue(app.ui.showDecisions, "③ はパネルを閉じない")
+        panel.sweep(.all)
+        XCTAssertNil(panel.detail, "何も開いていない時は、何もしない")
+    }
+
+    @MainActor func testSweepIsRegisteredOnceAndReceivesTheAppSweep() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("d1")])
+        panel.open(id: "A~d1")
+        // AppModel の片付け（③）は、登録された LockSweeping に1回ずつ届く（panel は init で1回だけ登録）
+        app.connections.lock(source: "A", reason: .operateExpired)
+        try await waitLine(#line) { panel.detail == nil }
+        XCTAssertNil(panel.detail)
+    }
+
+    // MARK: 回答の状態ごとの操作（設計 6.7 の表）
+
+    @MainActor func testStateIdleRowsAllowAnswer() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        XCTAssertEqual(d.status, .idle)
+        XCTAssertTrue(d.canEdit)
+        XCTAssertEqual(d.answerLabel, "回答する")
+        XCTAssertTrue(d.canAnswer)
+        XCTAssertTrue(d.canStartVoice)
+        XCTAssertTrue(d.canLater)
+    }
+
+    @MainActor func testStateFailedRowsAllowAnswerAgain() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("failed"), "message": .string("回答が空です")])))
+        try await waitLine(#line) { app.ui.toast == "回答が空です" }
+        XCTAssertEqual(d.status, .failed("回答が空です"))
+        XCTAssertTrue(d.canEdit)
+        XCTAssertEqual(d.answerLabel, "回答する")
+        XCTAssertTrue(d.canAnswer)
+        XCTAssertTrue(d.canStartVoice)
+        XCTAssertTrue(d.canLater)
+    }
+
+    @MainActor func testStateSendingRowsAllLockedExceptLater() async throws {
+        let (_, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        XCTAssertEqual(d.status, .sending)
+        XCTAssertFalse(d.canEdit)
+        XCTAssertEqual(d.answerLabel, "送信中")
+        XCTAssertFalse(d.canAnswer)
+        XCTAssertFalse(d.canStartVoice)
+        XCTAssertTrue(d.canLater, "送信中は、あとでが押せる")
+    }
+
+    @MainActor func testStateAwaitingReconnectRowsLikeSending() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        XCTAssertEqual(app.answers.awaitReconnect(source: "A"), 1)
+        XCTAssertEqual(d.status, .awaitingReconnect)
+        XCTAssertFalse(d.canEdit)
+        XCTAssertEqual(d.answerLabel, "送信中")
+        XCTAssertFalse(d.canAnswer)
+        XCTAssertFalse(d.canStartVoice)
+        XCTAssertTrue(d.canLater)
+    }
+
+    @MainActor func testStateUnknownRowsOfferCheckButNoEdit() async throws {
+        let (_, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        let seq = lastSequence(link)
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("unknown"), "message": .string("保存結果を確認できません")])))
+        try await waitLine(#line) { d.status == .unknown(sequence: seq) }
+        XCTAssertFalse(d.canEdit)
+        XCTAssertEqual(d.answerLabel, "保存状態を確認")
+        XCTAssertTrue(d.canAnswer)
+        XCTAssertFalse(d.canStartVoice)
+        XCTAssertTrue(d.canLater)
+    }
+
+    @MainActor func testStateAnsweredRowsAllLockedAndNoSecondAnswer() async throws {
+        let (_, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered")])))
+        try await waitLine(#line) { d.status == .answered }
+        XCTAssertFalse(d.canEdit)
+        XCTAssertEqual(d.answerLabel, "回答しました")
+        XCTAssertFalse(d.canAnswer)
+        XCTAssertFalse(d.canStartVoice)
+        XCTAssertFalse(d.canLater)
+        d.answer(voiceBusy: false)
+        d.answer(voiceBusy: false)
+        await settle()
+        XCTAssertEqual(count(link, "answer"), 1, "もう一度押しても、2通目は出ない")
+    }
+
+    @MainActor func testSendingDraftChangesAreIgnored() async throws {
+        let (_, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        let before = d.draft
+        d.toggle(option: "o1")
+        d.draft = Draft(options: ["o2"], text: "変えた")
+        XCTAssertEqual(d.draft, before, "送信中は、下書きが変わらない")
+    }
+
+    @MainActor func testLockedHeadingOnlyAllFiveFalseEvenWhenOperable() async throws {
+        let (app, w, link, panel) = try await panelFixture([decision("d1")])
+        // つなぎ直す（閲覧のみで残った本文の d1 は、そのまま）
+        link.finish(LinkClose(kind: .timeout))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
+        app.connections.connectDisconnected()
+        try await waitLine(#line) { w.links.made.count == 2 }
+        let link2 = w.links.made[1]
+        link2.emit(.ready(handshakeHash: Data(repeating: 1, count: 64)))
+        // 握手の後は、見出しだけ（headingsOnly）か、認証の operate 待ち（awaitingOperateOK）。どちらでも notice を受け付ける
+        try await waitLine(#line) { [.headingsOnly, .awaitingOperateOK].contains(app.connections.sources["A"]?.auth) }
+        // 見出しだけ（notice）で新しい判断待ちが届く（操作できる前の状態でだけ、notice を受け付ける）
+        link2.emit(.message(jmsg("notice", ["decisions": .array([.object(["id": .string("d9"), "title": .string("新しい題"), "notify": .bool(true)])])])))
+        try await waitLine(#line) { app.store.items.contains { $0.id == "A~d9" } }
+        app.unlockTapped()
+        try await waitLine(#line) { link2.sent.contains { $0.string("type") == "operate" } }
+        link2.emit(.message(jmsg("operate_ok")))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .operable }
+        // 操作できても、本文（snapshot）がまだの判断待ちは見出しだけ
+        panel.open(id: "A~d9")
+        let d = try XCTUnwrap(panel.detail)
+        XCTAssertTrue(d.locked, "操作できても、本文がまだ届いていない判断待ちは見出しだけ")
+        XCTAssertFalse(d.canEdit)
+        XCTAssertFalse(d.canAnswer)
+        XCTAssertFalse(d.canStartVoice)
+        XCTAssertFalse(d.canLater)
+        XCTAssertFalse(d.canAddImage)
+        XCTAssertEqual(d.optionRows, [])
+        XCTAssertEqual(d.parts.count, 3, "場所・見出し・鍵の注（3つだけ）")
+        XCTAssertEqual(panel.rows.first { $0.id == "A~d9" }?.locked, true, "一覧の行も同じ判定")
+        // 新しい snapshot で本文が届いた → 操作できる
+        link2.emit(.message(snapshot([decision("d9")])))
+        try await waitLine(#line) { !d.locked }
+        XCTAssertTrue(d.canEdit)
+        XCTAssertTrue(d.canAnswer)
+        XCTAssertFalse(d.optionRows.isEmpty)
+    }
+
+    @MainActor func testReadOnlyAfterTransportLostAllFiveFalse() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        link.finish(LinkClose(kind: .timeout))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
+        XCTAssertTrue(app.store.items.first?.readOnly == true)
+        XCTAssertFalse(d.canEdit)
+        XCTAssertFalse(d.canAnswer)
+        XCTAssertFalse(d.canStartVoice)
+        XCTAssertFalse(d.canLater)
+        XCTAssertFalse(d.canAddImage)
+        XCTAssertEqual(d.answerLabel, "回答する")
+        d.answer(voiceBusy: false)
+        await settle()
+        XCTAssertEqual(count(link, "answer"), 0)
+    }
+
+    // MARK: 選択肢
+
+    @MainActor func testSingleSelectTappingChosenAgainKeepsIt() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        d.toggle(option: "o1")
+        XCTAssertEqual(d.draft.options, ["o1"])
+        d.toggle(option: "o1")
+        XCTAssertEqual(d.draft.options, ["o1"], "単一選択は、もう一度押しても外れない")
+        d.toggle(option: "o2")
+        XCTAssertEqual(d.draft.options, ["o2"], "別の物を押すと入れ替わる")
+        d.toggle(option: "nope")
+        XCTAssertEqual(d.draft.options, ["o2"], "判断待ちに無い選択肢は、何もしない")
+    }
+
+    @MainActor func testMultiSelectAddsAndRemoves() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1", multi: true)])
+        let d = try openDetail(panel, "A~d1")
+        d.toggle(option: "o2")
+        d.toggle(option: "o1")
+        XCTAssertEqual(d.draft.options, ["o2", "o1"])
+        d.toggle(option: "o2")
+        XCTAssertEqual(d.draft.options, ["o1"], "複数選択は外れる")
+        XCTAssertEqual(d.answerLabel, "回答する（1つ）")
+        XCTAssertEqual(d.multiSelectGuide, DecisionPresentation.multiSelectGuide(selected: 1))
+    }
+
+    @MainActor func testGroupRowDefaultIsFirstChoiceAndAnswersWithIt() async throws {
+        let groupOptions: [JSONValue] = [
+            .object(["id": .string("h1"), "label": .string("1時"), "group": .string("hours"), "group_label": .string("時間"), "choice_label": .string("1時間")]),
+            .object(["id": .string("h2"), "label": .string("2時"), "group": .string("hours"), "group_label": .string("時間"), "choice_label": .string("2時間")]),
+            .object(["id": .string("o9"), "label": .string("なし")]),
+        ]
+        let (_, _, link, panel) = try await panelFixture([decision("g1").replacingOptions(groupOptions)])
+        let d = try openDetail(panel, "A~g1")
+        // 何も触らずに group の行を押す（行の id は既定の最初の選択肢）
+        let row = try XCTUnwrap(d.optionRows.first)
+        XCTAssertEqual(row.group, "hours")
+        d.toggle(option: row.id)
+        XCTAssertEqual(d.draft.options, ["h1"], "既定の最初の選択肢が入る")
+        // 行の下の選択肢を押す → 入れ替わり、開いていた行は閉じる
+        d.toggleGroup("hours")
+        XCTAssertEqual(d.openGroup, "hours")
+        d.choose(group: "hours", option: "h2")
+        XCTAssertEqual(d.draft.options, ["h2"])
+        XCTAssertNil(d.openGroup)
+        // 既定のまま回答 → 送った options は、選んだ物だけ
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        XCTAssertEqual(answers(link).last?.array("options").map { $0.stringValue ?? "" }, ["h2"])
+    }
+
+    @MainActor func testToggleGroupOpensClosesAndSwitchesAndNeedsEditing() async throws {
+        let groupOptions: [JSONValue] = [
+            .object(["id": .string("h1"), "label": .string("1"), "group": .string("g"), "group_label": .string("G")]),
+            .object(["id": .string("h2"), "label": .string("2"), "group": .string("g"), "group_label": .string("G")]),
+            .object(["id": .string("k1"), "label": .string("K"), "group": .string("k"), "group_label": .string("K")]),
+        ]
+        let (app, _, link, panel) = try await panelFixture([decision("g1").replacingOptions(groupOptions)])
+        let d = try openDetail(panel, "A~g1")
+        XCTAssertNil(d.openGroup)
+        d.toggleGroup("g"); XCTAssertEqual(d.openGroup, "g")
+        d.toggleGroup("g"); XCTAssertNil(d.openGroup)
+        d.toggleGroup("g"); d.toggleGroup("k"); XCTAssertEqual(d.openGroup, "k", "別の group を開くと、前は閉じる")
+        // canEdit が false の間は、開かない・選ばない（送信中）
+        d.toggle(option: "h1")
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        d.toggleGroup("g"); XCTAssertEqual(d.openGroup, "k", "送信中は、toggleGroup で何も変わらない")
+        _ = app
+    }
+
+    @MainActor func testMultiGroupRowTapTogglesAndChooseReplacesWithinGroup() async throws {
+        let groupOptions: [JSONValue] = [
+            .object(["id": .string("h1"), "label": .string("1"), "group": .string("g"), "group_label": .string("G")]),
+            .object(["id": .string("h2"), "label": .string("2"), "group": .string("g"), "group_label": .string("G")]),
+            .object(["id": .string("o9"), "label": .string("なし")]),
+        ]
+        let (_, _, _, panel) = try await panelFixture([decision("m1", multi: true).replacingOptions(groupOptions)])
+        let d = try openDetail(panel, "A~m1")
+        d.toggle(option: "h1")
+        XCTAssertEqual(d.draft.options, ["h1"])
+        d.toggle(option: "h1")
+        XCTAssertEqual(d.draft.options, [], "選んでいる物を行で押すと外れる")
+        d.choose(group: "g", option: "h2")
+        XCTAssertEqual(d.draft.options, ["h2"])
+        d.toggle(option: "o9")
+        XCTAssertEqual(d.draft.options, ["h2", "o9"], "ほかの group の物は、同じ group の選択を外さない")
+    }
+
+    @MainActor func testAnswerWithNoSelectionSendsOnce() async throws {
+        let (_, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        XCTAssertEqual(answers(link)[0].array("options"), [])
+        XCTAssertEqual(d.status, .sending)
+    }
+
+    @MainActor func testCommentOnlyAnswerSendsOneAnswer() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        d.draft = Draft(options: [], text: "コメントだけ")
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        XCTAssertEqual(answers(link)[0].string("text"), "コメントだけ")
+        _ = app
+    }
+
+    @MainActor func testAnswerFailedWithEmptyShowsPCTextAndNoSecondTry() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("failed"), "message": .string("回答が空です")])))
+        try await waitLine(#line) { app.ui.toast == "回答が空です" }
+        XCTAssertEqual(count(link, "answer"), 1)
+    }
+
+    /// 結果を待っている回答が上限（256件）まであると、次の回答は断られる: 理由は詳細に出て、一時の知らせも認証も出ず、下書きは残る。1件片付くと、同じ下書きで送れる
+    @MainActor func testAnswerBeyondTheHeldLimitIsRefusedInTheDetailOnly() async throws {
+        let (app, w, link, panel) = try await panelFixture((0...256).map { decision("d\($0)", options: ["o1"]) })
+        for i in 0..<256 {
+            let item = try XCTUnwrap(app.store.items.first { $0.id == "A~d\(i)" })
+            XCTAssertNotNil(app.answers.submit(decision: item))
+        }
+        XCTAssertEqual(app.answers.pendingCount, 256)
+        let sent = answers(link).count, signs = w.key.signing.calls
+        panel.open(id: "A~d256")
+        let detail = try XCTUnwrap(panel.detail)
+        detail.draft.text = "最後の1件"
+        detail.answer(voiceBusy: false)
+        XCTAssertEqual(detail.status, .failed("結果を待っている回答が多すぎます。先の回答の結果を待ってから、もう一度回答してください"))
+        XCTAssertNil(app.ui.toast)
+        XCTAssertEqual(w.key.signing.calls, signs)
+        XCTAssertEqual(answers(link).count, sent, "送らない")
+        XCTAssertEqual(detail.draft.text, "最後の1件")
+        XCTAssertTrue(detail.canAnswer, "下書きを変えなくても押し直せる")
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(answers(link)[0].string("sequence")), "status": .string("answered")])))
+        try await waitLine(#line) { app.answers.pendingCount == 255 }
+        detail.answer(voiceBusy: false)
+        XCTAssertEqual(detail.status, .awaitingReconnect, "先に待っている回答の後に、順番を待つ")
+        XCTAssertEqual(app.answers.pendingCount, 256)
+    }
+
+    @MainActor func testAnswerVoiceBusyShowsToastAndSendsNothing() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        d.answer(voiceBusy: true)
+        XCTAssertEqual(app.ui.toast, "話した内容を文字にし終わってから送ってください")
+        await settle()
+        XCTAssertEqual(count(link, "answer"), 0)
+    }
+
+    @MainActor func testUnknownResendsTheSameBytesWithSameSequence() async throws {
+        let (_, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        let seq = lastSequence(link)
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("unknown"), "message": .string("保存結果を確認できません")])))
+        try await waitLine(#line) { d.status == .unknown(sequence: seq) }
+        d.answer(voiceBusy: false)   // 保存状態を確認（同じ sequence で同じバイト列を、もう1通）
+        try await waitLine(#line) { count(link, "answer") == 2 }
+        XCTAssertEqual(answers(link)[1], answers(link)[0], "同じ番号・同じ中身")
+        d.retryUnknown()
+        XCTAssertEqual(d.status, .sending, "押すたびに新しい回答は作らない")
+    }
+
+    @MainActor func testRetryUnknownWhenNotOperableShowsSendBlockText() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        let seq = lastSequence(link)
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("unknown"), "message": .string("保存結果を確認できません")])))
+        try await waitLine(#line) { d.status == .unknown(sequence: seq) }
+        app.connections.lock(source: "A", reason: .operateExpired)   // 鍵がかかる（確認待ちは残る）
+        try await waitLine(#line) { app.connections.sources["A"]?.auth != .operable }
+        d.retryUnknown()
+        XCTAssertTrue(app.ui.toast?.hasSuffix(ScreenSendBlock.none.failureText) == true, "送る列に積めなかった文（新しい文は作らない。前の文が1秒以内なら改行で足す）")
+    }
+
+    @MainActor func testLaterSendsOnceClosesDetailAndKeepsRow() async throws {
+        let (_, _, link, panel) = try await panelFixture([decision("d1")])
+        panel.open(id: "A~d1")
+        let d = try XCTUnwrap(panel.detail)
+        d.later()
+        try await waitLine(#line) { count(link, "later") == 1 }
+        XCTAssertNil(panel.detail, "あとでが届いたら、一覧へ戻る")
+        XCTAssertEqual(panel.rows.map(\.id), ["A~d1"], "判断待ちは一覧に残る")
+        XCTAssertEqual(count(link, "later"), 1)
+    }
+
+    @MainActor func testLaterWhenSendRefusedKeepsDetailOpen() async throws {
+        let (_, _, link, panel) = try await panelFixture([decision("d1")])
+        panel.open(id: "A~d1")
+        let d = try XCTUnwrap(panel.detail)
+        link.setAccepts(false)
+        d.later()
+        XCTAssertNotNil(panel.detail, "送る列に積めなかったら、詳細のまま")
+    }
+
+    // MARK: 添付（写真・カメラ）
+
+    @MainActor func testAddAttachmentAcceptsPNGUnchanged() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        let png = pngData()
+        await d.addAttachment(load: { png })
+        XCTAssertEqual(d.draft.images, [png], "受け付けた4形式は、元のバイト列のまま")
+        XCTAssertNil(d.attachmentError)
+        XCTAssertFalse(d.attachmentLoading)
+    }
+
+    @MainActor func testAddAttachmentNilLoadSaysCannotOpen() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        await d.addAttachment(load: { nil })
+        XCTAssertEqual(d.attachmentError, "画像を開けません")
+        XCTAssertEqual(d.draft.images, [])
+        XCTAssertFalse(d.attachmentLoading)
+    }
+
+    @MainActor func testAddAttachmentRejectsNonImageAndTinyJPEGHeadAsUnreadable() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        await d.addAttachment(load: { Data("not an image at all".utf8) })
+        XCTAssertEqual(d.attachmentError, "画像を開けません", "画像でない小さいバイト列")
+        // 先頭だけ JPEG で、絵の無い 20 バイトの中身
+        await d.addAttachment(load: { Data([0xFF, 0xD8, 0xFF, 0xE0] + [UInt8](repeating: 0, count: 16)) })
+        XCTAssertEqual(d.attachmentError, "画像を開けません", "絵の無い 20 バイトの JPEG")
+        XCTAssertEqual(d.draft.images, [])
+    }
+
+    @MainActor func testAddAttachmentOverLimitBeforeConversionSaysTooLarge() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        let big = Data(repeating: 0x41, count: Attachment.maxBytes + 1)   // 先頭が画像でない・上限を1バイト超える
+        await d.addAttachment(load: { big })
+        XCTAssertEqual(d.attachmentError, "画像は1枚20MBまでです", "「画像を開けません」ではない")
+        XCTAssertEqual(d.draft.images, [])
+    }
+
+    @MainActor func testAddAttachmentConvertsHEICToJPEG() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        let heic = heicOpaque()
+        await d.addAttachment(load: { heic })
+        XCTAssertNil(d.attachmentError)
+        XCTAssertEqual(d.draft.images.count, 1)
+        XCTAssertEqual(Array((d.draft.images.first ?? Data()).prefix(3)), [0xFF, 0xD8, 0xFF], "HEIC は JPEG に変えて足す")
+    }
+
+    @MainActor func testAddAttachmentTooLargeAfterConversionSaysTooLarge() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        let heic = heicOpaque()
+        d.attachmentLimit = heic.count   // 変えた後の大きさ（JPEG）が、上限を超える
+        await d.addAttachment(load: { heic })
+        XCTAssertEqual(d.attachmentError, "画像は1枚20MBまでです")
+        XCTAssertEqual(d.draft.images, [])
+    }
+
+    @MainActor func testAddAttachmentSmallLimitRejectsTooLargeFile() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        d.attachmentLimit = 1
+        await d.addAttachment(load: { Data([0x00, 0x01]) })
+        XCTAssertEqual(d.attachmentError, "画像は1枚20MBまでです", "上限をちょうど1超えるとき")
+        let png = pngData()
+        d.attachmentLimit = png.count
+        await d.addAttachment(load: { png })
+        XCTAssertEqual(d.draft.images, [png], "上限ちょうどは通る")
+    }
+
+    @MainActor func testFourthAttachmentAllowedFifthRefused() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        let png = pngData()
+        for _ in 0..<3 { await d.addAttachment(load: { png }) }
+        XCTAssertTrue(d.canAddImage, "3枚なら、まだ足せる")
+        await d.addAttachment(load: { png })
+        XCTAssertEqual(d.draft.images.count, 4)
+        XCTAssertFalse(d.canAddImage, "4枚付いている間は、写真を選べない")
+        await d.addAttachment(load: { png })
+        XCTAssertEqual(d.draft.images.count, 4, "5枚目は足さない")
+        XCTAssertEqual(d.attachmentError, "画像は4枚までです")
+    }
+
+    @MainActor func testOneOfTwoPickedWhenThreeAlreadyStaysWithinLimit() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        let png = pngData()
+        for _ in 0..<3 { await d.addAttachment(load: { png }) }
+        // 2枚を選んだ時: 1枚目は通り、2枚目は4枚を超えるので断る（文は「画像は4枚までです」）
+        let first = HeldLoad(), second = HeldLoad()
+        async let a: Void = d.addAttachment(load: { await first.load() })
+        async let b: Void = d.addAttachment(load: { await second.load() })
+        try await waitLine(#line) { first.isWaiting && second.isWaiting }
+        first.release(png)
+        second.release(png)
+        _ = await (a, b)
+        XCTAssertEqual(d.draft.images.count, 4)
+        XCTAssertEqual(d.attachmentError, "画像は4枚までです")
+    }
+
+    @MainActor func testRemoveAttachmentClearsErrorAndOnlyWhenEditable() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        let png = pngData()
+        await d.addAttachment(load: { png })
+        await d.addAttachment(load: { nil })
+        XCTAssertEqual(d.attachmentError, "画像を開けません")
+        d.removeAttachment(at: 0)
+        XCTAssertEqual(d.draft.images, [])
+        XCTAssertNil(d.attachmentError, "外すと文は消える")
+        d.removeAttachment(at: 5)   // 範囲外は何もしない
+        XCTAssertEqual(d.draft.images, [])
+    }
+
+    @MainActor func testCameraDeniedShowsMessageAndNextAcceptedAttachmentClearsIt() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        d.cameraDenied()
+        XCTAssertEqual(d.attachmentError, "カメラが許可されていません。設定アプリで、ikesu のカメラを許可してください。")
+        let png = pngData()
+        await d.addAttachment(load: { png })
+        XCTAssertNil(d.attachmentError, "次の添付を受け付けると消える")
+        XCTAssertEqual(d.draft.images.count, 1)
+    }
+
+    @MainActor func testCameraDeniedOnPreviousDetailDoesNotShowOnCurrent() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1"), decision("d2")])
+        let x = try openDetail(panel, "A~d1")
+        panel.closeDetail()
+        panel.open(id: "A~d2")
+        let y = try XCTUnwrap(panel.detail)
+        x.cameraDenied()
+        XCTAssertNil(y.attachmentError, "前の詳細の文は、今の詳細に出ない")
+    }
+
+    @MainActor func testAttachmentFromPreviousDetailIsDroppedAndNotCountedAfterReopen() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1"), decision("d2")])
+        _ = link
+        let x = try openDetail(panel, "A~d1")
+        let png = pngData()
+        let held = HeldLoad()
+        async let done: Void = x.addAttachment(load: { await held.load() })
+        try await waitLine(#line) { held.isWaiting }
+        XCTAssertTrue(x.attachmentLoading)
+        panel.closeDetail()
+        panel.open(id: "A~d2")
+        let y = try XCTUnwrap(panel.detail)
+        XCTAssertFalse(y.attachmentLoading)
+        held.release(png)
+        await done
+        XCTAssertEqual(x.draft.images, [], "前の詳細の下書きに、読み終えた写真は付かない")
+        XCTAssertEqual(app.answers.draft(for: "A~d1").images, [], "答えの下書きにも付かない")
+        // A → B → A と戻った後に読み終えた写真も付かない（詳細の実体が違う）
+        panel.closeDetail()
+        panel.open(id: "A~d1")
+        XCTAssertFalse(try XCTUnwrap(panel.detail).attachmentLoading)
+        XCTAssertEqual(try XCTUnwrap(panel.detail).draft.images, [])
+        XCTAssertFalse(try XCTUnwrap(panel.detail) === x)
+    }
+
+    @MainActor func testStaleAddAttachmentDoesNotCallLoad() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1"), decision("d2")])
+        let x = try openDetail(panel, "A~d1")
+        panel.closeDetail()
+        panel.open(id: "A~d2")
+        var called = 0
+        await x.addAttachment(load: { called += 1; return pngData() })
+        XCTAssertEqual(called, 0, "今の詳細でなければ、読まない（load も呼ばない）")
+        XCTAssertEqual(try XCTUnwrap(panel.detail).draft.images, [])
+        panel.closeDetail()
+        panel.open(id: "A~d1")
+        await x.addAttachment(load: { called += 1; return pngData() })
+        XCTAssertEqual(called, 0, "開き直した後も、前の詳細は読まない")
+    }
+
+    @MainActor func testAnswerWhileLoadingShowsToastAndSendsNothing() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        let held = HeldLoad()
+        async let done: Void = d.addAttachment(load: { await held.load() })
+        try await waitLine(#line) { held.isWaiting }
+        XCTAssertTrue(d.attachmentLoading)
+        d.answer(voiceBusy: false)
+        d.answer(voiceBusy: false)
+        XCTAssertEqual(app.ui.toast, "写真を読み込み終わってから送ってください")
+        await settle()
+        XCTAssertEqual(count(link, "answer"), 0)
+        XCTAssertEqual(d.status, .idle, "送っていない")
+        held.release(pngData())
+        await done
+        XCTAssertFalse(d.attachmentLoading)
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        XCTAssertEqual(answers(link)[0].array("images").count, 1, "読み終えた写真を含めて送る")
+    }
+
+    @MainActor func testTwoLoadsBothMustFinishBeforeAnswering() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        let h1 = HeldLoad(), h2 = HeldLoad()
+        async let a: Void = d.addAttachment(load: { await h1.load() })
+        async let b: Void = d.addAttachment(load: { await h2.load() })
+        try await waitLine(#line) { h1.isWaiting && h2.isWaiting }
+        h1.release(pngData())
+        try await waitLine(#line) { d.draft.images.count == 1 }
+        XCTAssertTrue(d.attachmentLoading, "2つ目が終わるまでは、読み込み中")
+        d.answer(voiceBusy: false)
+        XCTAssertEqual(app.ui.toast, "写真を読み込み終わってから送ってください")
+        h2.release(nil)
+        _ = await (a, b)
+        XCTAssertFalse(d.attachmentLoading)
+        XCTAssertEqual(d.attachmentError, "画像を開けません")
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+    }
+
+    @MainActor func testNilLoadThenAnswerSendsWithoutPhoto() async throws {
+        let (_, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        await d.addAttachment(load: { nil })
+        XCTAssertFalse(d.attachmentLoading)
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        XCTAssertEqual(answers(link)[0].array("images").count, 0)
+    }
+
+    @MainActor func testStoppedLoadThenReopenDoesNotAddPhoto() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1")])
+        let x = try openDetail(panel, "A~d1")
+        let held = HeldLoad()
+        async let done: Void = x.addAttachment(load: { await held.load() })
+        try await waitLine(#line) { held.isWaiting }
+        panel.closeDetail(); panel.open(id: "A~d1")
+        let again = try XCTUnwrap(panel.detail)
+        XCTAssertFalse(again.attachmentLoading, "閉じ直せば、読み込み中は無くなる")
+        held.release(pngData())
+        await done
+        XCTAssertEqual(again.draft.images, [], "後から返っても、添付は増えない")
+        XCTAssertFalse(again.attachmentLoading)
+    }
+
+    @MainActor func testTransportLostKeepsLoadingAndAddsPhoto() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        let held = HeldLoad()
+        async let done: Void = d.addAttachment(load: { await held.load() })
+        try await waitLine(#line) { held.isWaiting }
+        app.sweepers.forEach { $0.sweep(.transportLost(source: "A")) }   // ① 通信断
+        held.release(pngData())
+        await done
+        XCTAssertEqual(d.draft.images.count, 1, "通信が切れても、読み終えた写真は下書きに付く")
+        XCTAssertNotNil(panel.detail)
+    }
+
+    @MainActor func testSelectingAfterTurningReadOnlyStillAddsPhoto() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        let held = HeldLoad()
+        async let done: Void = d.addAttachment(load: { await held.load() })
+        try await waitLine(#line) { held.isWaiting }
+        link.finish(LinkClose(kind: .timeout))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
+        held.release(pngData())
+        await done
+        XCTAssertEqual(d.draft.images.count, 1, "選んでいる間に閲覧のみになっても、選んだ写真は足す")
+        XCTAssertFalse(d.canAddImage, "閲覧のみの間は、写真を選び始められない（画面の側で見る）")
+    }
+
+    @MainActor func testSwitchingMachineWhileLoadingStillAddsPhoto() async throws {
+        let (app, w) = startedApp()
+        _ = try await addOperable(app, w, machineOf("A"))
+        _ = try await addOperable(app, w, machineOf("B"))
+        let link = w.links.made[0]
+        link.emit(.message(snapshot([decision("a1")])))
+        try await waitLine(#line) { app.store.items.count == 1 }
+        let panel = DecisionsPanelModel(app: app)
+        app.selectMachine(id: "A")
+        let d = try openDetail(panel, "A~a1")
+        let held = HeldLoad()
+        async let done: Void = d.addAttachment(load: { await held.load() })
+        try await waitLine(#line) { held.isWaiting }
+        app.selectMachine(id: "B")
+        held.release(pngData())
+        await done
+        XCTAssertEqual(d.draft.images.count, 1, "端末で見る PC を替えただけなら、詳細は続く")
+    }
+
+    @MainActor func testMachineLockWhileLoadingDropsPhotoOnlyForThatDetail() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        let held = HeldLoad()
+        async let done: Void = d.addAttachment(load: { await held.load() })
+        try await waitLine(#line) { held.isWaiting }
+        app.connections.lock(source: "A", reason: .operateExpired)   // ② 詳細は閉じる
+        try await waitLine(#line) { panel.detail == nil }
+        held.release(pngData())
+        await done
+        XCTAssertEqual(d.draft.images, [], "閉じた詳細には付かない")
+    }
+
+    // MARK: メディア（行・取得・置き場）
+
+    @MainActor func testMediaRowsShownFromBodyPathWhenNoMediaItems() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1", extra: ["body": .string("画像は /tmp/shot.png です")])])
+        let d = try openDetail(panel, "A~d1")
+        XCTAssertEqual(d.mediaRows.map(\.name), ["shot.png"])
+    }
+
+    @MainActor func testMediaRowsFromMediaItemsAndLockedHidesThem() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("d1", media: [mediaItem("m0", name: "x.png")])])
+        let d = try openDetail(panel, "A~d1")
+        XCTAssertEqual(d.mediaRows.map(\.name), ["x.png"])
+        app.connections.lock(source: "A", reason: .operateExpired)
+        try await waitLine(#line) { d.locked }
+        XCTAssertEqual(d.mediaRows, [], "鍵がかかっている間は、メディアの行を出さない")
+    }
+
+    @MainActor func testFetchStartsOneMediaFetchWithDecisionLocator() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1", media: [mediaItem("m0")])])
+        let d = try openDetail(panel, "A~d1")
+        d.fetch(row: try XCTUnwrap(d.mediaRows.first))
+        try await waitLine(#line) { count(link, "media_fetch") == 1 }
+        let sent = try XCTUnwrap(link.sent.first { $0.string("type") == "media_fetch" })
+        XCTAssertEqual(sent.string("decision_id"), "d1", "判断待ちの remote id と、キー")
+        XCTAssertEqual(sent.string("key"), "m0")
+        XCTAssertEqual(app.media.state.originDecisionId, "A~d1")
+    }
+
+    @MainActor func testFetchRefusedWhenNotReadableShowsToast() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1", media: [mediaItem("m0")])])
+        let d = try openDetail(panel, "A~d1")
+        app.connections.lock(source: "A", reason: .operateExpired)
+        try await waitLine(#line) { app.connections.canReadBody(source: "A") == false }
+        d.fetch(row: MediaRow(id: "m0", name: "x.png", kind: .image, locator: .decision(remoteId: "d1", key: "m0"), remaining: nil))
+        XCTAssertEqual(app.ui.toast, "顔・指紋で開いて接続中にすると取得できます")
+        XCTAssertEqual(count(link, "media_fetch"), 0)
+        XCTAssertEqual(app.media.state, .idle)
+    }
+
+    @MainActor func testFetchFromReadOnlyWithCachedFileOpensDone() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1", media: [mediaItem("m0")])])
+        let d = try openDetail(panel, "A~d1")
+        // 置き場に、この行の取得元の物を入れておく（閲覧のみ・操作できない間でも、開ける）
+        let cid = SecureMediaStore.cacheId(source: "A", key: "d\u{0}d1\u{0}m0")
+        let handle = try app.mediaStore.openTemp(for: cid)
+        handle.handle.write(Data([1, 2, 3]))
+        try handle.handle.close()
+        _ = try app.mediaStore.commit(id: cid, name: "x.png", mime: "image/png", kind: "image")
+        link.finish(LinkClose(kind: .timeout))   // 閲覧のみ（本文は残り、操作はできない）
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
+        d.fetch(row: MediaRow(id: "m0", name: "x.png", kind: .image, locator: .decision(remoteId: "d1", key: "m0"), remaining: nil))
+        guard case .done = app.media.state else { return XCTFail("置き場にあれば、閲覧のみでも開く") }
+    }
+
+    @MainActor func testOtherDecisionSameKeyRowHasNoRemainingTime() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("d1", media: [mediaItem("m0")]), decision("d2", media: [mediaItem("m0")])])
+        let cid = SecureMediaStore.cacheId(source: "A", key: "d\u{0}d1\u{0}m0")
+        let handle = try app.mediaStore.openTemp(for: cid)
+        handle.handle.write(Data([1]))
+        try handle.handle.close()
+        _ = try app.mediaStore.commit(id: cid, name: "x.png", mime: "image/png", kind: "image")
+        let d1 = try openDetail(panel, "A~d1")
+        XCTAssertNotNil(d1.mediaRows.first?.remaining, "d1 の取得元は置き場にある")
+        let d2 = try openDetail(panel, "A~d2")
+        XCTAssertNil(d2.mediaRows.first?.remaining, "同じキーでも判断待ちが違えば、残り時間は出ない")
+    }
+
+    @MainActor func testOtherPCLockKeepsFetchOfThisDetail() async throws {
+        let (app, w) = startedApp()
+        let a = try await addOperable(app, w, machineOf("A"))
+        _ = try await addOperable(app, w, machineOf("B"))
+        a.emit(.message(snapshot([decision("a1", media: [mediaItem("m0")])])))
+        try await waitLine(#line) { app.store.items.count == 1 }
+        let panel = DecisionsPanelModel(app: app)
+        let d = try openDetail(panel, "A~a1")
+        d.fetch(row: try XCTUnwrap(d.mediaRows.first))
+        try await waitLine(#line) { app.media.state.isFetching }
+        let before = app.media.state
+        app.connections.lock(source: "B", reason: .operateExpired)   // ほかの PC の鍵
+        await settle()
+        XCTAssertEqual(app.media.state, before, "ほかの PC の鍵では、この詳細の取得は続く")
+        XCTAssertNotNil(panel.detail)
+    }
+
+    // MARK: 鍵・閲覧のみ・今の詳細でない時に、何も変えない
+
+    @MainActor func testConnectingMachineCountsAsNotConnectedInDetailParts() async throws {
+        let (app, w, link, panel) = try await panelFixture([decision("d1")])
+        link.finish(LinkClose(kind: .timeout))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
+        app.connections.connectDisconnected()
+        try await waitLine(#line) { w.links.made.count == 2 }
+        XCTAssertEqual(app.connections.sources["A"]?.auth, .connecting, "つなぎ直しの途中（握手の前）")
+        let d = try openDetail(panel, "A~d1")
+        XCTAssertTrue(d.parts.contains(.readOnlyBanner(connected: false)), "つなぎ中は、つながっていないと見る")
+        XCTAssertFalse(d.parts.contains(.readOnlyBanner(connected: true)))
+    }
+
+    @MainActor func testReadOnlyItemIsNotEditableEvenWhenOperableBeforeSnapshot() async throws {
+        let (app, w, link, panel) = try await panelFixture([decision("d1")])
+        link.finish(LinkClose(kind: .timeout))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
+        app.connections.connectDisconnected()
+        try await waitLine(#line) { w.links.made.count == 2 }
+        let link2 = w.links.made[1]
+        link2.emit(.ready(handshakeHash: Data(repeating: 1, count: 64)))
+        try await waitLine(#line) { [.headingsOnly, .awaitingOperateOK].contains(app.connections.sources["A"]?.auth) }
+        app.unlockTapped()
+        try await waitLine(#line) { link2.sent.contains { $0.string("type") == "operate" } }
+        link2.emit(.message(jmsg("operate_ok")))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .operable }
+        // 操作できる。でも snapshot がまだなので、残した本文は閲覧のみのまま
+        let d = try openDetail(panel, "A~d1")
+        XCTAssertFalse(d.locked, "本文は残っている")
+        XCTAssertFalse(d.canEdit, "閲覧のみの項目は、操作できても編集できない")
+        XCTAssertFalse(d.canAnswer)
+        XCTAssertFalse(d.canLater)
+        XCTAssertFalse(d.canStartVoice)
+        XCTAssertFalse(d.canAddImage)
+        d.toggle(option: "o1")
+        XCTAssertEqual(d.draft.options, [], "閲覧のみの間は、選ぶと何も変わらない")
+    }
+
+    @MainActor func testToggleIgnoresOptionNotInDecision() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1"), decision("m1", multi: true)])
+        let single = try openDetail(panel, "A~d1")
+        single.toggle(option: "zzz")
+        XCTAssertEqual(single.draft.options, [], "判断待ちに無い選択肢は、単一でも足さない")
+        let multi = try openDetail(panel, "A~m1")
+        multi.toggle(option: "zzz")
+        XCTAssertEqual(multi.draft.options, [], "判断待ちに無い選択肢は、複数でも足さない")
+    }
+
+    @MainActor func testGroupRowTapRemembersTheChoiceItShows() async throws {
+        let groupOptions: [JSONValue] = [
+            .object(["id": .string("h1"), "label": .string("1"), "group": .string("hours"), "group_label": .string("時")]),
+            .object(["id": .string("h2"), "label": .string("2"), "group": .string("hours"), "group_label": .string("時")]),
+        ]
+        let (_, _, _, panel) = try await panelFixture([decision("g1").replacingOptions(groupOptions)])
+        let d = try openDetail(panel, "A~g1")
+        d.toggle(option: "h2")
+        XCTAssertEqual(d.draft.groupChoice["hours"], "h2", "押した選択肢を、その組の表示にも覚える")
+        XCTAssertEqual(d.optionRows.first?.id, "h2", "行は押した物を出す")
+    }
+
+    @MainActor func testMultiGroupTapClearsWhenAnyMemberOfTheGroupIsChecked() async throws {
+        // Android（MainActivity.kt の pick）: clear = toggle && checked。checked は組の中のどれかが選ばれているか
+        let groupOptions: [JSONValue] = [
+            .object(["id": .string("h1"), "label": .string("1"), "group": .string("hours"), "group_label": .string("時")]),
+            .object(["id": .string("h2"), "label": .string("2"), "group": .string("hours"), "group_label": .string("時")]),
+        ]
+        let (_, _, _, panel) = try await panelFixture([decision("m1", multi: true).replacingOptions(groupOptions)])
+        let d = try openDetail(panel, "A~m1")
+        d.toggle(option: "h1")
+        XCTAssertEqual(d.draft.options, ["h1"])
+        d.toggle(option: "h2")
+        XCTAssertEqual(d.draft.options, [], "組に選んだ物がある間に、組の別の物を押すと、外すだけで入れない")
+        XCTAssertEqual(d.draft.groupChoice["hours"], "h2")
+    }
+
+    @MainActor func testChooseIsIgnoredWhileNotEditable() async throws {
+        let groupOptions: [JSONValue] = [
+            .object(["id": .string("h1"), "label": .string("1"), "group": .string("hours"), "group_label": .string("時")]),
+            .object(["id": .string("h2"), "label": .string("2"), "group": .string("hours"), "group_label": .string("時")]),
+        ]
+        let (app, _, link, panel) = try await panelFixture([decision("g1").replacingOptions(groupOptions)])
+        let d = try openDetail(panel, "A~g1")
+        link.finish(LinkClose(kind: .timeout))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
+        d.choose(group: "hours", option: "h2")
+        XCTAssertEqual(d.draft.options, [], "閲覧のみの間は、選んでも変わらない")
+        XCTAssertNil(d.draft.groupChoice["hours"])
+    }
+
+    @MainActor func testChooseRejectsOptionNotInDecision() async throws {
+        let groupOptions: [JSONValue] = [
+            .object(["id": .string("h1"), "label": .string("1"), "group": .string("hours"), "group_label": .string("時")]),
+            .object(["id": .string("h2"), "label": .string("2"), "group": .string("hours"), "group_label": .string("時")]),
+        ]
+        let (_, _, _, panel) = try await panelFixture([decision("g1").replacingOptions(groupOptions)])
+        let d = try openDetail(panel, "A~g1")
+        d.toggleGroup("hours")
+        d.choose(group: "hours", option: "zzz")
+        XCTAssertNil(d.draft.groupChoice["hours"], "判断待ちに無い選択肢は、選ばない")
+        XCTAssertEqual(d.draft.options, [])
+        XCTAssertEqual(d.openGroup, "hours", "選べなかったので、開いたままにする")
+    }
+
+    @MainActor func testRemoveAttachmentIsIgnoredWhileNotEditable() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        await d.addAttachment(load: { pngData() })
+        XCTAssertEqual(d.draft.images.count, 1)
+        link.finish(LinkClose(kind: .timeout))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
+        d.removeAttachment(at: 0)
+        XCTAssertEqual(d.draft.images.count, 1, "閲覧のみの間は、外せない")
+    }
+
+    @MainActor func testCameraDeniedOnStaleDetailSetsNothing() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1"), decision("d2")])
+        let stale = try openDetail(panel, "A~d1")
+        let current = try openDetail(panel, "A~d2")
+        stale.cameraDenied()
+        XCTAssertNil(stale.attachmentError, "今の詳細でない物には、文を出さない")
+        XCTAssertNil(current.attachmentError)
+        current.cameraDenied()
+        XCTAssertEqual(current.attachmentError, "カメラが許可されていません。設定アプリで、ikesu のカメラを許可してください。")
+    }
+
+    @MainActor func testAnswerWithUnknownWhileNotOperableSaysNothing() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        let seq = lastSequence(link)
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("unknown"), "message": .string("保存結果を確認できません")])))
+        try await waitLine(#line) { d.status == .unknown(sequence: seq) }
+        link.finish(LinkClose(kind: .timeout))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
+        let before = app.ui.toast
+        d.answer(voiceBusy: false)   // つながっていないので、何も送らず、知らせも出さない
+        await settle()
+        XCTAssertEqual(app.ui.toast, before, "保存状態の確認は、押せない間は知らせも出さない")
+        XCTAssertEqual(count(link, "answer"), 1)
+        XCTAssertEqual(d.status, .unknown(sequence: seq))
+    }
+
+    @MainActor func testLaterIsIgnoredAfterAnswered() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered")])))
+        try await waitLine(#line) { d.status == .answered }
+        d.later()
+        await settle()
+        XCTAssertEqual(count(link, "later"), 0, "回答し終えた判断待ちに、あとでは送らない")
+        XCTAssertNotNil(panel.detail)
+        XCTAssertEqual(app.store.items.count, 1)
+    }
+
+    @MainActor func testOpenSettingsClosesDetailEvenWhenPanelWasNotShown() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("d1")])
+        let spy = DetailSpy()
+        app.register(detail: spy)
+        _ = try openDetail(panel, "A~d1")
+        panel.openSettings()
+        XCTAssertNil(panel.detail, "設定へ移るとき、詳細は必ず閉じる")
+        XCTAssertEqual(spy.left, ["A~d1"], "離れたことは1回だけ伝える")
+        XCTAssertTrue(app.ui.showSettings)
+    }
+
+    @MainActor func testAnsweredHereWaitsForOtherPendingAnswers() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1"), decision("d2")])
+        app.setDecisionsShown(true)
+        let d1 = try openDetail(panel, "A~d1")
+        d1.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        let d2 = try openDetail(panel, "A~d2")
+        d2.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 2 }
+        link.emit(.message(snapshot([])))   // 両方とも一覧から消える（送った時の中身は残る）
+        try await waitLine(#line) { app.store.items.isEmpty }
+        let first = answers(link)[0].string("sequence"), second = answers(link)[1].string("sequence")
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(first), "status": .string("answered")])))
+        try await waitLine(#line) { app.answers.pendingCount == 1 }
+        await settle()
+        XCTAssertTrue(app.ui.showDecisions, "まだ送信待ちが1つある間は、パネルを閉じない")
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(second), "status": .string("answered")])))
+        try await waitLine(#line) { app.ui.showDecisions == false }
+    }
+
+    @MainActor func testMachineSweepClosesDetailWithoutDetailLeftNotice() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("d1")])
+        let spy = DetailSpy()
+        app.register(detail: spy)
+        _ = try openDetail(panel, "A~d1")
+        panel.sweep(.machine(source: "A", reason: .operateExpired))
+        XCTAssertNil(panel.detail)
+        XCTAssertEqual(spy.left, [], "片付けで閉じるときは、利用者の操作ではないので知らせない")
+    }
+
+    // MARK: 詳細の開き直し・送った時の中身・ほかの取得
+
+    @MainActor func testSubmittedContentIsDroppedWhenKeyRebuildFailsAfterSnapshot() async throws {
+        let (app, w, link, panel) = try await panelFixture([decision("d1")])
+        app.setDecisionsShown(true)
+        let d = try openDetail(panel, "A~d1")
+        d.toggle(option: "o2")
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(snapshot([])))   // 回答の後で、判断待ちが無い snapshot
+        try await waitLine(#line) { app.store.items.isEmpty }
+        await settle()
+        XCTAssertNotNil(panel.detail, "送った時の中身を、結果が来るまで出す")
+        XCTAssertNotNil(app.answers.submittedDecision(for: "A~d1"))
+        link.finish(LinkClose(kind: .timeout))   // 切れる
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
+        await settle()
+        XCTAssertNotNil(panel.detail, "切れても、詳細は開いたまま")
+        w.links.makeError = FakeFailure()   // つなぎ直しの LINK を作れない
+        app.connections.connectDisconnected()
+        try await waitLine(#line) { panel.detail == nil }
+        XCTAssertNil(app.answers.submittedDecision(for: "A~d1"), "送った時の中身も残らない")
+        XCTAssertEqual(app.answers.pendingCount, 0, "送信待ちも残らない")
+    }
+
+    @MainActor func testRefusedRowDoesNotCancelFetchAlreadyRunning() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1", media: [mediaItem("m0"), mediaItem("m1")])])
+        let d = try openDetail(panel, "A~d1")
+        d.fetch(row: try XCTUnwrap(d.mediaRows.first))
+        try await waitLine(#line) { app.media.state.isFetching }
+        link.finish(LinkClose(kind: .timeout))   // 開けない状態にする（閲覧のみ）
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
+        let before = app.media.state
+        d.fetch(row: try XCTUnwrap(d.mediaRows.last))   // 開けない行を押す
+        await settle()
+        XCTAssertEqual(app.ui.toast, "顔・指紋で開いて接続中にすると取得できます")
+        XCTAssertEqual(app.media.state, before, "開けなかった行は、ほかの取得を止めない")
+        XCTAssertEqual(count(link, "media_fetch"), 1, "送ったのは最初の1つだけ")
+    }
+
+    @MainActor func testPhotoOnlyAnswerSendsOneAnswer() async throws {
+        let (_, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        await d.addAttachment(load: { pngData() })
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        XCTAssertEqual(answers(link).last?.array("options"), [], "選ばずに写真だけでも1通")
+    }
+
+    @MainActor func testPhotoOfOpenedFromAnotherDecisionIsNotAttached() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1"), decision("d2")])
+        let d1 = try openDetail(panel, "A~d1")
+        let held = HeldLoad()
+        async let done: Void = d1.addAttachment(load: { await held.load() })
+        try await waitLine(#line) { held.isWaiting }
+        let d2 = try openDetail(panel, "A~d2")   // 読み込み中に、別の判断待ちへ移る
+        held.release(pngData())
+        await done
+        XCTAssertEqual(d1.draft.images.count, 0, "読み終えた写真は、移った先にも前にも付かない")
+        XCTAssertEqual(d2.draft.images.count, 0)
+    }
+
+    @MainActor func testPhotoIsNotAttachedAfterBackAndForthOrReopen() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1"), decision("d2")])
+        let d1 = try openDetail(panel, "A~d1")
+        let held = HeldLoad()
+        async let done: Void = d1.addAttachment(load: { await held.load() })
+        try await waitLine(#line) { held.isWaiting }
+        _ = try openDetail(panel, "A~d2")   // d1 → d2
+        let d1again = try openDetail(panel, "A~d1")   // → d1（開き直し）
+        XCTAssertFalse(d1 === d1again)
+        held.release(pngData())
+        await done
+        XCTAssertEqual(d1.draft.images.count, 0)
+        XCTAssertEqual(d1again.draft.images.count, 0, "戻った後に読み終えた写真も、今の詳細には付かない")
+        XCTAssertFalse(d1again.attachmentLoading)
+    }
+
+    @MainActor func testOtherMachineLockKeepsPhotoOfThisDetail() async throws {
+        let (app, w) = startedApp()
+        let a = try await addOperable(app, w, machineOf("A"))
+        _ = try await addOperable(app, w, machineOf("B"))
+        a.emit(.message(snapshot([decision("a1")])))
+        try await waitLine(#line) { app.store.items.count == 1 }
+        let panel = DecisionsPanelModel(app: app)
+        let d = try openDetail(panel, "A~a1")
+        let held = HeldLoad()
+        async let done: Void = d.addAttachment(load: { await held.load() })
+        try await waitLine(#line) { held.isWaiting }
+        app.connections.lock(source: "B", reason: .operateExpired)   // ほかの PC の鍵
+        await settle()
+        XCTAssertTrue(panel.detail === d, "ほかの PC の鍵では、この詳細は続く")
+        held.release(pngData())
+        await done
+        XCTAssertEqual(d.draft.images.count, 1, "ほかの PC の鍵では、読み終えた写真は付く")
+    }
+
+    @MainActor func testVoiceBusyWhileLoadingShowsOnlyTheVoiceText() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        let held = HeldLoad()
+        async let done: Void = d.addAttachment(load: { await held.load() })
+        try await waitLine(#line) { held.isWaiting }
+        d.answer(voiceBusy: true)
+        XCTAssertEqual(app.ui.toast, "話した内容を文字にし終わってから送ってください", "録音の文が先")
+        XCTAssertEqual(count(link, "answer"), 0)
+        held.release(pngData())
+        await done
+    }
+
+    @MainActor func testLaterWorksWhilePhotoIsLoading() async throws {
+        let (_, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        let held = HeldLoad()
+        async let done: Void = d.addAttachment(load: { await held.load() })
+        try await waitLine(#line) { held.isWaiting }
+        d.later()
+        XCTAssertEqual(count(link, "later"), 1, "読み込み中でも、あとでは今までどおり送る")
+        XCTAssertNil(panel.detail)
+        held.release(pngData())
+        await done
+    }
+
+    @MainActor func testSnapshotChangeKeepsOpenDetailAndItsDraft() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1"), decision("d2")])
+        let d = try openDetail(panel, "A~d1")
+        d.toggle(option: "o2")
+        d.draft = Draft(options: d.draft.options, text: "コメント")
+        link.emit(.message(snapshot([decision("d1", extra: ["title": .string("変わった題")]), decision("d2"), decision("d3")])))
+        try await waitLine(#line) { app.store.items.count == 3 }
+        await settle()
+        XCTAssertTrue(panel.detail === d, "一覧が変わっても、開いている詳細は作り直さない")
+        XCTAssertEqual(d.draft.options, ["o2"])
+        XCTAssertEqual(d.draft.text, "コメント")
+    }
+
+    @MainActor func testBodyPCAndHeadingOnlyPCInOnePanel() async throws {
+        let (app, w) = startedApp()
+        let a = try await addOperable(app, w, machineOf("A"))
+        a.emit(.message(snapshot([decision("a1", extra: ["question_label": .string("どうしますか")])])))
+        try await waitLine(#line) { app.store.items.count == 1 }
+        let panel = DecisionsPanelModel(app: app)
+        // A は切れて、本文を残したままつなぎ直す（認証はまだ）
+        a.finish(LinkClose(kind: .timeout))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
+        app.connections.connectDisconnected()
+        try await waitLine(#line) { w.links.made.count == 2 }
+        w.links.made[1].emit(.ready(handshakeHash: Data(repeating: 1, count: 64)))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .headingsOnly }
+        // B は見出しだけで届く（B は本文を読めない）
+        let b = try await addHandshaken(app, w, machineOf("B"))
+        b.emit(.message(jmsg("notice", ["decisions": .array([.object(["id": .string("b1"), "title": .string("B の題"), "notify": .bool(true)])])])))
+        try await waitLine(#line) { app.store.items.contains { $0.id == "B~b1" } }
+        // 一覧: A の行は本文あり（question_label が入る）、B の行は見出しだけ
+        let rows = panel.rows
+        XCTAssertEqual(rows.first { $0.id == "A~a1" }?.locked, false)
+        XCTAssertEqual(rows.first { $0.id == "A~a1" }?.questionLabel, "どうしますか")
+        XCTAssertEqual(rows.first { $0.id == "B~b1" }?.locked, true)
+        XCTAssertNil(rows.first { $0.id == "B~b1" }?.questionLabel)
+        // 詳細: A は残した本文が出て、操作はできない。B は見出しだけ
+        let da = try openDetail(panel, "A~a1")
+        XCTAssertFalse(da.locked)
+        XCTAssertFalse(da.canEdit)
+        let db = try openDetail(panel, "B~b1")
+        XCTAssertTrue(db.locked)
+        XCTAssertEqual(db.parts.count, 3, "場所・見出し・鍵の注だけ")
+        XCTAssertEqual(db.optionRows, [])
+        // B が操作できても（snapshot はまだ）、B の詳細は見出しだけのまま
+        app.unlockTapped()
+        try await waitLine(#line) { b.sent.contains { $0.string("type") == "operate" } }
+        b.emit(.message(jmsg("operate_ok")))
+        try await waitLine(#line) { app.connections.sources["B"]?.auth == .operable }
+        XCTAssertTrue(db.locked, "操作できても、本文が届くまでは見出しだけ")
+        XCTAssertFalse(db.canEdit)
+        XCTAssertFalse(da.locked, "A の残した本文は、そのまま")
+    }
+
+    @MainActor func testRefusedFirstPickKeepsItsTextWhenSecondIsAdded() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        let h1 = HeldLoad(), h2 = HeldLoad()
+        let big = Data(repeating: 0x41, count: Attachment.maxBytes + 1)
+        async let p1: Void = d.addAttachment(load: { await h1.load() })
+        async let p2: Void = d.addAttachment(load: { await h2.load() })
+        try await waitLine(#line) { h1.isWaiting && h2.isWaiting }
+        h1.release(big)   // 1枚目は上限を超えて断られる
+        await p1
+        XCTAssertEqual(d.attachmentError, "画像は1枚20MBまでです")
+        h2.release(pngData())   // 2枚目は入る。1枚目の文はそのまま
+        await p2
+        XCTAssertEqual(d.draft.images.count, 1)
+        XCTAssertEqual(d.attachmentError, "画像は1枚20MBまでです", "後から入った写真は、前の文を消さない")
+    }
+
+    // MARK: 送った時の中身・操作の番号
+
+    @MainActor func testSubmittedDetailShowsSameContentAfterRemovedFromList() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1", extra: ["body": .string("本文")])])
+        app.setDecisionsShown(true)
+        let d = try openDetail(panel, "A~d1")
+        d.toggle(option: "o2")
+        let before = d.parts
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(snapshot([])))
+        try await waitLine(#line) { app.store.items.isEmpty }
+        await settle()
+        XCTAssertNotNil(panel.detail)
+        XCTAssertEqual(d.parts, before, "送った時の中身を出す")
+        XCTAssertEqual(d.optionRows.map(\.id), ["o1", "o2", "o3"])
+    }
+
+    @MainActor func testOperateExpiredThenNoticeWithoutDecisionClosesAndKeepsPending() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1")])
+        app.setDecisionsShown(true)
+        let d = try openDetail(panel, "A~d1")
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("operate_expired")))
+        try await waitLine(#line) { panel.detail == nil }
+        panel.open(id: "A~d1")
+        XCTAssertNotNil(panel.detail)
+        link.emit(.message(jmsg("notice", ["decisions": .array([])])))   // 見出しだけの知らせ（判断待ちは0件）
+        try await waitLine(#line) { app.store.items.isEmpty }
+        await settle()
+        XCTAssertNil(panel.detail, "判断待ちが一覧から消え、送った時の中身も今は無い（閉じる）")
+        XCTAssertEqual(app.answers.pendingCount, 1, "送信待ちは残る")
+    }
+
+    @MainActor func testSecondRoundDetailIsNewInstanceAfterClose() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1")])
+        let first = try openDetail(panel, "A~d1")
+        panel.closeDetail()
+        let second = try openDetail(panel, "A~d1")
+        XCTAssertFalse(first === second, "閉じた後に開いたら、別の実体")
+    }
+
+    @MainActor func testPanelIsRegisteredOnceAsSweeperAndObserver() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("d1")])
+        XCTAssertEqual(app.sweepers.filter { $0 === panel }.count, 1, "登録は init の1回だけ")
+        XCTAssertEqual(app.decisionsObservers.filter { $0 === panel }.count, 1)
+    }
+
+    // MARK: 境界（大きい文字・上限）
+
+    @MainActor func testLargeBodyPartsWithinOneSecond() async throws {
+        let big = String(repeating: "あ", count: 1_000_000)   // 約 1 MB の本文
+        let (_, _, _, panel) = try await panelFixture([decision("big", extra: ["body": .string(big)])])
+        let d = try openDetail(panel, "A~big")
+        let start = Date()
+        let parts = d.parts
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertFalse(parts.isEmpty)
+        XCTAssertLessThan(elapsed, 1.0, "1 MB の本文でも、中身を作るのは1秒以内")
+    }
+
+    // 1通の上限を超える回答は、送らず .failed にする（小さい上限での試験は IkesuLinkTests/AnswerLimitTests。ここでは、失敗の表示だけを見る: testAnswerFailedWithEmptyShowsPCTextAndNoSecondTry）
+
+    @MainActor func testAllowTextFalseHidesCommentVoiceAndAttachments() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1", allowText: false)])
+        let d = try openDetail(panel, "A~d1")
+        XCTAssertFalse(d.allowText)
+        XCTAssertFalse(d.canStartVoice)
+        XCTAssertFalse(d.canAddImage)
+        XCTAssertTrue(d.canEdit, "選択肢は変えられる")
+    }
+
+    @MainActor func testMultiSelectAnswerLabelCountsSelections() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1", multi: true)])
+        let d = try openDetail(panel, "A~d1")
+        XCTAssertEqual(d.answerLabel, "回答する")
+        d.toggle(option: "o1"); d.toggle(option: "o3")
+        XCTAssertEqual(d.answerLabel, "回答する（2つ）")
+        XCTAssertNotNil(d.multiSelectGuide, "複数選択は案内を出す")
+    }
+
+    @MainActor func testSingleSelectHasNoGuide() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        XCTAssertNil(d.multiSelectGuide, "単一選択は案内を出さない")
+    }
+}
+
+private extension MediaState {
+    var isFetching: Bool { if case .fetching = self { return true } else { return false } }
+    var originDecisionId: String? {
+        switch self {
+        case .idle: return nil
+        case .fetching(let o, _, _), .done(let o, _, _, _, _), .startFailed(let o), .failed(let o, _): return o.decisionId
+        }
+    }
+}
+
+private extension JSONValue {
+    /// 試験用: 判断待ちの options だけを差し替えた値
+    func replacingOptions(_ options: [JSONValue]) -> JSONValue {
+        guard case .object(var o) = self else { return self }
+        o["options"] = .array(options)
+        return .object(o)
+    }
+}
