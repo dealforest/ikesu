@@ -440,6 +440,22 @@ do_command() {
 
 # ----- 起こす・止める -----
 
+# 中継の部品を入れる。同時に起こした2つが一緒に入れると、互いの node_modules を壊すので、鍵のファイルで1つずつにする。
+# 入れ終わった印は、npm が最後に書く node_modules/.package-lock.json（フォルダがあるだけでは、途中で切れた物と見分けられない）。
+# 引数: 中継のフォルダ, 鍵を置くフォルダ
+install_relay() {
+  mkdir -p "$2"
+  python3 -I -c '
+import fcntl, os, subprocess, sys
+relay, lock = sys.argv[1:]
+with open(lock, "w") as f:
+    fcntl.flock(f, fcntl.LOCK_EX)
+    if os.path.exists(os.path.join(relay, "node_modules", ".package-lock.json")):
+        sys.exit(0)
+    sys.exit(subprocess.call(["npm", "ci", "--no-audit", "--no-fund"], cwd=relay))
+' "$1" "$2/relay-install.lock"
+}
+
 env_only() {
   command -v go >/dev/null || die "go が無い"
   command -v python3 >/dev/null || die "python3 が無い"
@@ -465,10 +481,8 @@ env_only() {
   NODE_BIN="$(cd "$REPO" && node -p process.execPath)"
   NODE_DIR="$(dirname "$NODE_BIN")"
   RELAY_WRANGLER="$REPO/apps/relay/node_modules/.bin/wrangler"
-  if [ ! -d "$REPO/apps/relay/node_modules" ]; then
-    # 標準出力は、呼び元が一時フォルダの名前として読む。ここの出力を混ぜない
-    (cd "$REPO/apps/relay" && npm ci --no-audit --no-fund >&2) || die "npm ci（apps/relay）が失敗"
-  fi
+  # 標準出力は、呼び元が一時フォルダの名前として読む。ここの出力を混ぜない
+  install_relay "$REPO/apps/relay" "$HERE/../.build" >&2 || die "npm ci（apps/relay）が失敗"
 
   (cd "$REPO" && go build -o "$T/bin/ikesu" ./cmd/ikesu) || die "ikesu のビルドが失敗"
   (cd "$REPO" && go build -o "$T/bin/pairhelper" ./apps/ios/e2e/pairhelper) || die "pairhelper のビルドが失敗"
