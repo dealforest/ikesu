@@ -37,16 +37,22 @@ struct ScreenToolbar: View {
     }
 
     /// PC 名は、ふつうのボタン。文字は headerLabel の1つの文（▾ は2台以上の時だけ）
-    private var machineButton: some View {
-        Button {
-            app.setMachineListShown(true)
-        } label: {
-            Text(ScreenRouting.headerLabel(base: screen.machineName, sourceCount: app.machines.count))
-                .lineLimit(1)
-                .truncationMode(.middle)
+    @ViewBuilder private var machineButton: some View {
+        let label = ScreenRouting.headerLabel(base: screen.machineName, sourceCount: app.machines.count)
+        // PC が無い間は出さない（中央の文の「設定を開く」だけにする）
+        if !label.isEmpty {
+            Button {
+                app.setMachineListShown(true)
+            } label: {
+                Text(label)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(minWidth: 36, minHeight: 36)   // 名前が1文字でも、指で押せる広さにする
+                    .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("screen.machine")
+            .background(TestMark(id: "mark.screen.machine"))
         }
-        .accessibilityIdentifier("screen.machine")
-        .background(TestMark(id: "mark.screen.machine"))
     }
 
     private var spaceLabel: some View {
