@@ -108,6 +108,8 @@ def read_go_json(text):
         if test is None:
             if action in ("pass", "fail"):
                 package_done = True
+            if action == "fail":   # 個別の試験は全部 pass でも、パッケージが落ちたら失敗（テストの無い行の fail）
+                failed.append(f"パッケージ {ev.get('Package', '?')}")
             continue
         if action not in ("pass", "fail", "skip"):
             continue

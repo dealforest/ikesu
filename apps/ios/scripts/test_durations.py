@@ -153,7 +153,8 @@ class GoJsonReadingTests(unittest.TestCase):
             '{"Action":"fail","Package":"p","Elapsed":7}',
         ]) + "\n"
         r = durations.read_go_json(log)
-        self.assertEqual(r["failed"], ["TestC"])
+        # 最後の行は、テストの無いパッケージの fail。失敗として数える（個別の失敗と同じ扱い）
+        self.assertEqual(r["failed"], ["TestC", "パッケージ p"])
         self.assertEqual(r["skipped"], ["TestB"])
         self.assertEqual(r["ran"], 3)
         self.assertAlmostEqual(r["durations"]["TestC"], 6.25)
@@ -162,6 +163,16 @@ class GoJsonReadingTests(unittest.TestCase):
     def test_go_json_without_package_result_is_unfinished(self):
         log = '{"Action":"pass","Package":"p","Test":"TestA","Elapsed":0.5}\n'
         self.assertTrue(durations.read_go_json(log)["unfinished"])
+
+    def test_package_fail_without_a_failed_test_counts_as_failed(self):
+        # 個別の試験は全部 pass、パッケージだけ fail（テストの無い行の fail）
+        log = "\n".join([
+            '{"Action":"pass","Package":"p","Test":"TestA","Elapsed":0.5}',
+            '{"Action":"fail","Package":"p","Elapsed":1}',
+        ]) + "\n"
+        r = durations.read_go_json(log)
+        self.assertEqual(r["failed"], ["パッケージ p"])
+        self.assertFalse(r["unfinished"])
 
 
 class MainTests(unittest.TestCase):
@@ -220,6 +231,14 @@ class MainTests(unittest.TestCase):
             "\t Executed 1 test, with 1 failure (0 unexpected) in 0.001 (0.002) seconds",
         )
         self.assertEqual(self.run_main(log_text=log), 1)
+
+    def test_package_fail_in_go_json_fails_even_when_every_test_passed(self):
+        path = os.path.join(self.dir, "go.json")
+        self.write(path, "\n".join([
+            '{"Action":"pass","Package":"p","Test":"TestA","Elapsed":0.5}',
+            '{"Action":"fail","Package":"p","Elapsed":1}',
+        ]) + "\n")
+        self.assertEqual(durations.main(["--lists", self.lists, "--limit", "5", "--gojson", path]), 1)
 
     def test_unfinished_log_fails(self):
         self.assertEqual(self.run_main(log_text="Test Case '-[P.A t]' started.\n"), 1)

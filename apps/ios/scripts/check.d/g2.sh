@@ -70,6 +70,12 @@ if problems:
 print(f"G2: 決めた {len(required)} 件が全部 pass（skip・fail は 0）")
 PY
 
+# 個別の結果を報告した後でも、go test が失敗（終了コードが 0 でない）なら、必ず失敗で終わる
+if [ "$rc" -ne 0 ]; then
+  echo "G2: go test が終了 $rc で終わった（個別の結果が通っていても失敗）" >&2
+  exit "$rc"
+fi
+
 python3 "$CHECK_SCRIPTS/durations.py" --lists "$CHECK_SCRIPTS/check.d/slow-tests.d" --limit 5 \
   --gojson "$JSON" --strict $(duration_args)
 
