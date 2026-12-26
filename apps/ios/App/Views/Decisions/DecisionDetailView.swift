@@ -182,7 +182,10 @@ struct DecisionDetailView: View {
             Text("コメント（任意）").font(.headline)
             Text("コメントを入力").font(.footnote).foregroundStyle(.secondary)
             TextEditor(text: commentBinding)
+                .scrollContentBackground(.hidden)   // 既定の背景は、iPhone のシートの中では地と同じ色になり、欄が見えない
                 .frame(minHeight: 96)
+                .padding(4)
+                .background(Color(.tertiarySystemFill), in: .rect(cornerRadius: 8))
                 .disabled(!detail.canEdit)
                 .allowsHitTesting(detail.canEdit)
                 .focused($commentFocused)
