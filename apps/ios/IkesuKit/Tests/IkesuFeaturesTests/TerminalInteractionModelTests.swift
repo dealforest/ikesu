@@ -480,6 +480,22 @@ final class TerminalGesturesTests: XCTestCase {
         XCTAssertNil(r.m.paneText)
     }
 
+    /// 重い出力の途中では、ペインの範囲だけが先に新しくなっている。その間は、画面の文字から決まる項目を出さない
+    func testLongPressReadsNoTextWhileOutputIsWaiting() async throws {
+        let r = try await rig("see https://example.com/x")
+        r.term.hasWaitingOutput = true
+        r.m.longPress(col: 8, row: 1)
+        let items = try XCTUnwrap(r.m.menu?.items)
+        XCTAssertFalse(items.contains(.openLink))
+        XCTAssertFalse(items.contains(.copyLink))
+        XCTAssertFalse(items.contains(.paneText))
+        XCTAssertTrue(items.contains(.click), "文字を使わない項目は出す")
+        r.m.dismissMenu()
+        r.term.hasWaitingOutput = false
+        r.m.longPress(col: 8, row: 1)
+        XCTAssertEqual(r.m.menu?.items.contains(.openLink), true)
+    }
+
     func testDismissMenuKeepsPaneText() async throws {
         let r = try await rig("plain line")
         r.m.longPress(col: 2, row: 1)

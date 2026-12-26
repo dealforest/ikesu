@@ -221,7 +221,9 @@ import IkesuLink
 
     /// メニューを出す。送り先が無ければ PC へ送る項目を外す。出した時点の送り先と PC を覚える
     private func openMenu(col: Int, row: Int) {
-        let screen = app.terminal?.snapshot() ?? TerminalScreenData.fromText("", cols: 80, rows: 24)
+        // 出していない物が残っている間は、文字を読まない（ペインの範囲だけが新しく、別のペインの文字やリンクを出してしまう）
+        let settled = app.terminal.flatMap { $0.hasWaitingOutput ? nil : $0.snapshot() }
+        let screen = settled ?? TerminalScreenData.fromText("", cols: 80, rows: 24)
         let content = TerminalPress.read(screen, col: col, row: row, layout: app.screen.panes)
         let target = app.screen.currentTarget()
         var items = LongPressMenu.items(for: content)
