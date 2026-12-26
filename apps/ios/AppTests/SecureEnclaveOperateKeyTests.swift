@@ -1,0 +1,111 @@
+import XCTest
+import CryptoKit
+@testable import Ikesu
+import IkesuLink
+import IkesuFeatures
+
+/// 操作用の鍵の、読み取りの口の試験（偽の Keychain で試す）。鍵を作る所は、シミュレータでは生体認証つきの鍵を作れないので、作る失敗だけを試す。
+final class SecureEnclaveOperateKeyTests: XCTestCase {
+    private struct Boom: Error {}
+
+    /// 項目が無い → exists は false（無いと確かめた時だけ）。existingSPKI は nil。作らない・書かない
+    func testMissingItemIsNotExistingAndNothingIsWritten() {
+        let secrets = MemorySecrets()
+        let key = SecureEnclaveOperateKey(secrets: secrets, makeRecord: { throw OperateKeyFailure.failed })
+        XCTAssertFalse(key.exists)
+        XCTAssertNil(key.existingSPKI())
+        XCTAssertEqual(secrets.writes, 0)
+    }
+
+    /// 読み取りが投げた → exists は true（「鍵が無い」にしない）、existingSPKI は nil、publicSPKI は投げる、signer の sign は unavailable（認証を出さない）、書き込みは 0 回
+    func testReadFailureIsNotMissing() async throws {
+        let secrets = MemorySecrets()
+        secrets.readError = true
+        let key = SecureEnclaveOperateKey(secrets: secrets, makeRecord: { XCTFail("読めない時は鍵を作らない"); throw OperateKeyFailure.failed })
+        XCTAssertTrue(key.exists)
+        XCTAssertNil(key.existingSPKI())
+        XCTAssertThrowsError(try key.publicSPKI()) { error in
+            XCTAssertEqual(error as? OperateKeyFailure, .failed)
+        }
+        do {
+            _ = try await key.signer().sign(Data([1]), reason: "試験")
+            XCTFail("読めない鍵で署名できてはいけない")
+        } catch {
+            XCTAssertEqual(error as? OperateSignError, .unavailable(SecureEnclaveSigner.unreadableText))
+        }
+        XCTAssertEqual(secrets.writes, 0)
+    }
+
+    /// 中身が壊れた項目 → exists は true、publicSPKI は投げる、書き込みは 0 回。existingSPKI は nil
+    func testBrokenItemIsNotOverwritten() throws {
+        let secrets = MemorySecrets()
+        secrets.items[OperateRecord.itemName] = Data("壊れた中身".utf8)
+        let key = SecureEnclaveOperateKey(secrets: secrets, makeRecord: { throw OperateKeyFailure.failed })
+        XCTAssertTrue(key.exists)
+        XCTAssertNil(key.existingSPKI())
+        XCTAssertThrowsError(try key.publicSPKI())
+        XCTAssertEqual(secrets.writes, 0)
+    }
+
+    /// 1つの項目から、公開鍵（SPKI）が返る。exists・existingSPKI・publicSPKI は同じ値
+    func testOneItemHoldsKeyAndPublicKeyTogether() throws {
+        let secrets = MemorySecrets()
+        let spki = Data(repeating: 7, count: 91)
+        let record = OperateRecord(dataRepresentation: Data([1, 2, 3]), spki: spki)
+        secrets.items[OperateRecord.itemName] = try JSONEncoder().encode(record)
+        let key = SecureEnclaveOperateKey(secrets: secrets, makeRecord: { throw OperateKeyFailure.failed })
+        XCTAssertTrue(key.exists)
+        XCTAssertEqual(key.existingSPKI(), spki)
+        XCTAssertEqual(try key.publicSPKI(), spki)
+        XCTAssertEqual(secrets.writes, 0)
+    }
+
+    /// 作れない（作る所が失敗）→ publicSPKI は投げ、書き込みは 0 回（片方だけ残る状態は起きない）。失敗の種類を比べる
+    func testCreationFailureWritesNothing() {
+        let secrets = MemorySecrets()
+        let key = SecureEnclaveOperateKey(secrets: secrets, makeRecord: { throw OperateKeyFailure.notEnrolled })
+        XCTAssertThrowsError(try key.publicSPKI()) { error in
+            XCTAssertEqual(error as? OperateKeyFailure, .notEnrolled)
+        }
+        XCTAssertThrowsError(try key.reset()) { error in
+            XCTAssertEqual(error as? OperateKeyFailure, .notEnrolled)
+        }
+        XCTAssertEqual(secrets.writes, 0)
+        XCTAssertNil(secrets.items[OperateRecord.itemName])
+    }
+
+    /// 本物の作り方（Secure Enclave）は、シミュレータでは生体認証つきの鍵を作れない（確かめた）→ 作る所で失敗し、何も書かない
+    func testRealSecureEnclaveCreationFailsOnSimulatorAndWritesNothing() {
+        let secrets = MemorySecrets()
+        let key = SecureEnclaveOperateKey(secrets: secrets)
+        XCTAssertThrowsError(try key.publicSPKI()) { error in
+            XCTAssertTrue(error is OperateKeyFailure, "失敗の種類は OperateKeyFailure")
+        }
+        XCTAssertEqual(secrets.writes, 0)
+    }
+
+    /// 署名の役: 鍵の本体が無い（nil）→ 認証を出さずに unavailable
+    func testSignerWithoutKeyDataIsUnavailableWithoutPrompt() async {
+        let signer = SecureEnclaveSigner(keyData: nil)
+        do {
+            _ = try await signer.sign(Data([1]), reason: "試験")
+            XCTFail("投げるべき")
+        } catch {
+            XCTAssertEqual(error as? OperateSignError, .unavailable(SecureEnclaveSigner.unreadableText))
+        }
+    }
+
+    /// 署名の見分け: 利用者がやめた → cancelled。鍵の参照が無い → keyInvalidated。ほか → unavailable
+    func testSignErrorClassification() {
+        XCTAssertEqual(SecureEnclaveSigner.classify(LAErrorStub.userCancel), .cancelled)
+        XCTAssertEqual(SecureEnclaveSigner.classify(NSError(domain: NSOSStatusErrorDomain, code: Int(errSecItemNotFound))), .keyInvalidated)
+        XCTAssertEqual(SecureEnclaveSigner.classify(Boom()), .unavailable(SecureEnclaveSigner.unreadableText))
+    }
+}
+
+/// LAError の userCancel を作る（LAError の初期化子は公開されていないので、NSError で同じ domain と code を作る）
+private enum LAErrorStub {
+    static var userCancel: Error {
+        NSError(domain: "com.apple.LocalAuthentication", code: -2)
+    }
+}

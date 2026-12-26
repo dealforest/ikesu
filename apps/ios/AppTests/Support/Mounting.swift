@@ -1,0 +1,57 @@
+import SwiftUI
+import UIKit
+
+/// AppTests が SwiftUI の画面を窓に載せて見るための道具。自分で UIHostingController を作らない（決まり）。
+enum MountError: Error {
+    case noWindowScene
+}
+
+/// アプリの場面。端末を起こした直後は、場面がつながる前に試験が始まることがあるので、つながるまで最大10秒待つ（状態を見て待つ）
+@MainActor func testWindowScene() throws -> UIWindowScene {
+    let deadline = ContinuousClock.now + .seconds(10)
+    while true {
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first { return scene }
+        if ContinuousClock.now >= deadline { throw MountError.noWindowScene }
+        RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02))
+    }
+}
+
+/// `.environment(\.scenePhase, .active)` を付けて、今の場面の新しい窓に載せる（付けないと、最初の1回で裏へ回る片付けが走る。親が測った）。
+/// 返った窓の rootViewController が、載せた画面。
+@MainActor func mountForTest<V: View>(_ view: V) throws -> UIWindow {
+    let scene = try testWindowScene()
+    let window = UIWindow(windowScene: scene)
+    window.rootViewController = UIHostingController(rootView: view.environment(\.scenePhase, .active))
+    window.isHidden = false
+    return window
+}
+
+/// `in` の窓の subviews の中だけを、深さ優先で探す（場面のほかの窓は探さない。アプリ自身の窓にも同じ目印が出ているため）
+@MainActor private func findMark(_ id: String, in window: UIWindow) -> UIView? {
+    var stack: [UIView] = window.subviews
+    while let view = stack.popLast() {
+        if view.accessibilityIdentifier == id { return view }
+        stack.append(contentsOf: view.subviews)
+    }
+    return nil
+}
+
+/// 目印が出るまで、最大1秒待つ（状態を見て待つ。決まった時間だけの sleep ではない）。出たら、見つけた UIView を返す。1秒出なければ nil
+@MainActor func testMarkAppears(_ id: String, in window: UIWindow) async -> UIView? {
+    let deadline = ContinuousClock.now + .seconds(1)
+    while true {
+        if let view = findMark(id, in: window) { return view }
+        if ContinuousClock.now >= deadline { return nil }
+        try? await Task.sleep(for: .milliseconds(20))
+    }
+}
+
+/// 目印が消えるまで、最大1秒待つ。消えたら true、1秒たっても残っていれば false
+@MainActor func testMarkDisappears(_ id: String, in window: UIWindow) async -> Bool {
+    let deadline = ContinuousClock.now + .seconds(1)
+    while true {
+        if findMark(id, in: window) == nil { return true }
+        if ContinuousClock.now >= deadline { return false }
+        try? await Task.sleep(for: .milliseconds(20))
+    }
+}
