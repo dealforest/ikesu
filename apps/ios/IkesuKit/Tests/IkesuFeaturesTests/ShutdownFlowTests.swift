@@ -23,14 +23,7 @@ final class ShutdownFlowTests: XCTestCase {
 
     /// 1台を操作できる状態にし、画面を1つ開く（閉じる時の終わりのメッセージが出るように）
     @MainActor private func operableWithScreen(_ app: AppModel, _ w: World, _ id: String) async throws -> FakeLink {
-        let link = try await addOperable(app, w, machineOf(id))
-        let t = FakeTerminal(w.rec)
-        app.attachTerminal(t)
-        t.onSize?(80, 24)
-        try await waitFor { link.sent.contains { $0["type"]?.stringValue == "screen_open" } }
-        link.emit(.message(jmsg("screen_opened", ["screen": .int(1), "terminal_reply": .bool(false)])))
-        try await waitFor { app.screen.screenId == 1 }
-        return link
+        try await addOperableWithScreen(app, w, id, terminal: FakeTerminal(w.rec))
     }
 
     private func sentKinds(_ l: FakeLink) -> [String] { l.sent.map { $0["type"]?.stringValue ?? "?" } }

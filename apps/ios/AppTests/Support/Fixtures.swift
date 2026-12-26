@@ -34,27 +34,6 @@ final class MemoryPreferences: PreferencesStoring {
     func set(_ value: Double, _ key: String) { values[key] = value }
 }
 
-@MainActor final class FakePath: PathMonitoring {
-    var onChange: ((Bool) -> Void)?
-    func start() {}
-    func stop() {}
-}
-
-@MainActor final class FakeBackground: BackgroundTasking {
-    func begin(_ name: String, expiration: @escaping @MainActor () -> Void) -> Int { 1 }
-    func end(_ id: Int) {}
-}
-
-@MainActor final class FakePasteboard: PasteboardAccessing {
-    var string: String?
-    func setString(_ s: String) { string = s }
-}
-
-@MainActor final class FakeURLs: URLOpening {
-    var opened: [URL] = []
-    func open(_ url: URL) { opened.append(url) }
-}
-
 /// 境界を試験用の偽物に替えた Dependencies（鍵と保存先だけ、呼び出し側が選ぶ）
 @MainActor func makeTestDependencies(cover: any PrivacyCovering,
                                      secrets: any SecretStoring,
@@ -67,7 +46,7 @@ final class MemoryPreferences: PreferencesStoring {
         machines: MachineFileStore(url: machinesFile),
         preferences: MemoryPreferences(),
         path: FakePath(),
-        background: FakeBackground(),
+        background: FakeBackground(Recorder()),
         pasteboard: FakePasteboard(),
         urls: FakeURLs(),
         cover: cover,

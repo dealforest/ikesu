@@ -52,6 +52,13 @@ targets:
     platform: iOS
     sources:
       - path: AppTests
+      # 偽物と始まりの状態は、IkesuKit の試験と同じ物を使う（2か所に書かない）
+      - path: IkesuKit/Tests/IkesuFeaturesTests
+        includes:
+          - Fakes.swift
+          - Flows.swift
+          - ViewerRig.swift
+          - Deadline.swift
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
