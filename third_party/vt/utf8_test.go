@@ -160,3 +160,22 @@ func TestLongClusterRunStaysLinear(t *testing.T) {
 		t.Fatalf("writing %d bytes of one cluster did not finish in 10s", len(input))
 	}
 }
+
+// A string that a character cuts short has no handler to end the cluster before
+// it: the character still does not join what was printed before the string.
+func TestCutShortStringSeparatesCharacters(t *testing.T) {
+	for name, start := range map[string]string{"SOS": "\x98", "ESC SOS": "\x1bX", "APC": "\x1b_", "OSC": "\x1b]", "DCS": "\x1bP"} {
+		input := "0" + start + "0\ufe0f"
+		whole, pieces := newTestTerminal(t, 10, 1), newTestTerminal(t, 10, 1)
+		whole.WriteString(input)
+		for _, part := range []string{input[:1], input[1 : len(input)-3], input[len(input)-3:]} {
+			pieces.WriteString(part)
+		}
+		if a, b := whole.CursorPosition(), pieces.CursorPosition(); a != b {
+			t.Errorf("%s: cursor %v in one write, %v in pieces", name, a, b)
+		}
+		if cell := whole.CellAt(0, 0); cell == nil || cell.Content != "0" || cell.Width != 1 {
+			t.Errorf("%s: the first cell is %+v", name, cell)
+		}
+	}
+}
