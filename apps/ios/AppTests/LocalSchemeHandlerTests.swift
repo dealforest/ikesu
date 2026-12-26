@@ -222,6 +222,9 @@ import IkesuLink
     private struct ConfigRun {
         let guarded: [CommCase: GuardResult]
         let control: [CommCase: Bool]
+        /// 1バイトでも届いた接続の数（守りつき・対照の、それぞれのサーバー）
+        let guardedConnectionsWithBytes: Int
+        let controlConnectionsWithBytes: Int
     }
 
     /// 規則を1つ作る（本物の規則の文）。できなければ試験を失敗にする
@@ -246,7 +249,10 @@ import IkesuLink
         let dir = folder!
         async let guarded = Self.readGuarded(config, expect: expect, server: guardServer, rules: rules, origin: origin, app: app, folder: dir)
         async let control = Self.readControl(server: controlServer)
-        return try await ConfigRun(guarded: guarded, control: control)
+        let results = try await ConfigRun(guarded: guarded, control: control,
+                                          guardedConnectionsWithBytes: guardServer.connectionsWithBytes,
+                                          controlConnectionsWithBytes: controlServer.connectionsWithBytes)
+        return results
     }
 
     /// 守りつきの側。14 通りを同時に読ませ、印が全部立ってから2秒の窓で、届いた要求と知らせを集める（設計 7.2 の 1）。
@@ -366,6 +372,8 @@ import IkesuLink
     func testFullGuardStopsAllFourteenCommunications() async throws {
         let run = try await runConfig(.full)
         assertConfig(.full, run)
+        XCTAssertEqual(run.guardedConnectionsWithBytes, 0, "本番の構成: 1バイトでも届いた接続は 0（要求の行が途中までで切れた物も数える）")
+        XCTAssertGreaterThan(run.controlConnectionsWithBytes, 0, "対照: 守りの無い構成では、同じ数え方で届いた接続が数えられる")
     }
 
     /// CSP だけ（規則も移動の守りも無い）: CSP が止めるのは、読み込み（画像・fetch・XHR・CSS・script・iframe・WebSocket・beacon）とフォームの送信。移動（リンク・location・meta refresh・download）は CSP では止まらず、届く
@@ -375,7 +383,7 @@ import IkesuLink
     }
 
     /// 規則だけ（CSP の無い応答）: 規則は、読み込みを全部止めるだけでなく、移動（リンク・location・meta refresh・download）も止める（実測）。届く物は無い
-    func testRulesOnlyStopsLoadsButNotNavigation() async throws {
+    func testRulesOnlyStopsLoadsAndNavigation() async throws {
         let run = try await runConfig(.rulesOnly)
         assertConfig(.rulesOnly, run)
     }
@@ -557,6 +565,86 @@ import IkesuLink
             try? await Task.sleep(for: .milliseconds(20))
         }
     }
+
+    // MARK: 試験の相手の数え方（要求の行が分かれて届く・上限のちょうどと1超え）
+
+    /// 試験の相手の客を、サーバーへつなぐ（準備ができるまで待つ）
+    private func connectClient(_ port: Int) async throws -> NWConnection {
+        let client = NWConnection(host: .ipv4(.loopback), port: NWEndpoint.Port(rawValue: UInt16(port))!, using: .tcp)
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            client.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    client.stateUpdateHandler = nil
+                    continuation.resume()
+                case .failed(let error):
+                    client.stateUpdateHandler = nil
+                    continuation.resume(throwing: error)
+                default:
+                    break
+                }
+            }
+            client.start(queue: .global())
+        }
+        return client
+    }
+
+    /// 塊を1つ送る（送り終わるまで待つ）
+    private func send(_ data: Data, on client: NWConnection) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            client.send(content: data, completion: .contentProcessed { error in
+                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+            })
+        }
+    }
+
+    /// 返事を読み切る（相手が閉じる・切れるまで）。切れたら戻る
+    private func drain(_ client: NWConnection) async {
+        while true {
+            let finished: Bool = await withCheckedContinuation { continuation in
+                client.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { _, _, isComplete, error in
+                    continuation.resume(returning: isComplete || error != nil)
+                }
+            }
+            if finished { return }
+        }
+    }
+
+    /// 要求行が2回の受信に分かれて届く: 最初の断片では要求として数えず、行の終わりが届いてから、パスを1つ数える。接続は1回だけ数える
+    func testServerCountsRequestSplitAcrossReadsOnce() async throws {
+        let server = try await LoopbackServer.start()
+        defer { server.stop() }
+        let client = try await connectClient(server.port)
+        defer { client.cancel() }
+        try await send(Data("GET /im".utf8), on: client)
+        let firstFragment = await Self.waitUntil { server.connectionsWithBytes == 1 }
+        XCTAssertTrue(firstFragment, "最初の断片が、1バイト以上の接続として届く")
+        XCTAssertEqual(server.paths, [], "行の終わりが無いうちは、要求として数えない")
+        try await send(Data("age HTTP/1.1\r\nHost: x\r\n\r\n".utf8), on: client)
+        let whole = await Self.waitUntil { !server.paths.isEmpty }
+        XCTAssertTrue(whole, "行の終わりが届いたら、要求として数える")
+        XCTAssertEqual(server.paths, ["/image"], "途中で分かれた行も、全部のパスで数える")
+        XCTAssertEqual(server.connectionsWithBytes, 1, "同じ接続は、断片が2回でも1回だけ数える")
+    }
+
+    /// 要求行の上限（8 KiB・CRLF まで）: ちょうどの長さは数え、1バイト超えは数えない（ただし、1バイトでも届いた接続としては数える）
+    func testServerRequestLineLimitIsExactlyEightKiB() async throws {
+        let prefix = "GET /"
+        let suffix = " HTTP/1.1\r\n"
+        let limit = loopbackRequestLineLimit
+        for (extra, counted) in [(0, true), (1, false)] {
+            let padding = String(repeating: "a", count: limit - prefix.utf8.count - suffix.utf8.count + extra)
+            let server = try await LoopbackServer.start()
+            defer { server.stop() }
+            let client = try await connectClient(server.port)
+            defer { client.cancel() }
+            try await send(Data((prefix + padding + suffix + "Host: x\r\n\r\n").utf8), on: client)
+            await drain(client)
+            XCTAssertEqual(server.connectionsWithBytes, 1, "上限 + \(extra) バイトの行でも、1バイト以上届いた接続は数える")
+            XCTAssertEqual(server.paths, counted ? ["/" + padding] : [], "上限のちょうど（\(limit) バイトまで）は数え、1バイト超えは数えない")
+        }
+    }
+
 }
 
 /// 通信のしかた（14 通り）。action は、試す処理（BASE は HTTP の基の URL、WS は WebSocket の基の URL に置き換える）。path は、そのしかたの要求が届く先
@@ -650,11 +738,17 @@ enum CommCase: CaseIterable {
     }
 }
 
-/// 受けた要求の数とパス。Sendable な箱（Mutex を持つ）で、NW の待ち受けの側と試験の側から読む
+/// 受けた要求のパスと、1バイトでも届いた接続の数。Sendable な箱（Mutex を持つ）で、NW の待ち受けの側と試験の側から読む
 final class HitCounter: Sendable {
-    private let values = Mutex<[String]>([])
-    var paths: [String] { values.withLock { $0 } }
-    func add(_ path: String) { values.withLock { $0.append(path) } }
+    private struct State {
+        var paths: [String] = []
+        var connectionsWithBytes = 0
+    }
+    private let state = Mutex(State())
+    var paths: [String] { state.withLock { $0.paths } }
+    var connectionsWithBytes: Int { state.withLock { $0.connectionsWithBytes } }
+    func add(_ path: String) { state.withLock { $0.paths.append(path) } }
+    func addConnectionWithBytes() { state.withLock { $0.connectionsWithBytes += 1 } }
 }
 
 /// 試験用の HTTP サーバー。127.0.0.1 だけで待ち受け、ポートは OS に選ばせる。受けた要求のパスを記録する。外のサイトへはつながない
@@ -663,7 +757,9 @@ final class HitCounter: Sendable {
     private let counter: HitCounter
     let port: Int
 
-    var paths: [String] { counter.paths }
+    nonisolated var paths: [String] { counter.paths }
+    /// 1バイトでも届いた接続の数（要求の行が途中までで切れた物・上限を超えた物も数える）
+    nonisolated var connectionsWithBytes: Int { counter.connectionsWithBytes }
 
     private init(listener: NWListener, counter: HitCounter, port: Int) {
         self.listener = listener
@@ -679,16 +775,7 @@ final class HitCounter: Sendable {
         let response = Data("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\nok".utf8)
         listener.newConnectionHandler = { connection in
             connection.start(queue: .global())
-            // 要求が届いたものだけを数える（接続だけで、要求の無い先読みの接続は数えない）。要求行の、パスを記録する
-            connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, _, _ in
-                guard let data, !data.isEmpty else { return }
-                let line = String(decoding: data, as: UTF8.self).split(separator: "\r\n", maxSplits: 1).first ?? ""
-                let parts = line.split(separator: " ")
-                // フォームの送信は GET で「/submit?…」になる。届いた先は、問い合わせを除いたパスで数える
-                let target = parts.count > 1 ? String(parts[1]).split(separator: "?", maxSplits: 1).first.map(String.init) ?? "" : "?"
-                counter.add(target)
-                connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
-            }
+            readRequestLine(connection, counter: counter, response: response, buffered: Data(), sawBytes: false)
         }
         let port: Int = try await withCheckedThrowingContinuation { continuation in
             listener.stateUpdateHandler = { state in
@@ -708,8 +795,42 @@ final class HitCounter: Sendable {
         return LoopbackServer(listener: listener, counter: counter, port: port)
     }
 
-    func stop() {
+    nonisolated func stop() {
         listener.cancel()
+    }
+}
+
+/// 要求行の上限（8 KiB・CRLF の終わりまで）。ちょうどこの長さの中に CRLF まで届けば、要求として数える
+let loopbackRequestLineLimit = 8 * 1024
+
+/// 要求行の終わり（CRLF）まで、上限付きで受け続ける。終わりが上限の中に来たら、パスを1つ記録して返事を返す。
+/// 上限の中に終わりが来なければ、パスは記録せず切る（1バイトでも届いた接続は、その接続の最初の1回だけ数える）
+private func readRequestLine(_ connection: NWConnection, counter: HitCounter, response: Data, buffered: Data, sawBytes: Bool) {
+    let limit = loopbackRequestLineLimit
+    connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, isComplete, error in
+        var buffer = buffered
+        var sawBytes = sawBytes
+        if let data, !data.isEmpty {
+            if !sawBytes {
+                counter.addConnectionWithBytes()
+                sawBytes = true
+            }
+            buffer.append(data)
+        }
+        if let end = buffer.range(of: Data("\r\n".utf8)), end.upperBound <= limit {
+            let line = String(decoding: buffer[..<end.lowerBound], as: UTF8.self)
+            let parts = line.split(separator: " ")
+            // フォームの送信は GET で「/submit?…」になる。届いた先は、問い合わせを除いたパスで数える
+            let target = parts.count > 1 ? String(parts[1]).split(separator: "?", maxSplits: 1).first.map(String.init) ?? "" : "?"
+            counter.add(target)
+            connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
+            return
+        }
+        if isComplete || error != nil || buffer.count >= limit {
+            connection.cancel()
+            return
+        }
+        readRequestLine(connection, counter: counter, response: response, buffered: buffer, sawBytes: sawBytes)
     }
 }
 

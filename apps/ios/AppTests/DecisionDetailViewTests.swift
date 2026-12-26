@@ -243,6 +243,43 @@ import IkesuFeatures
         XCTAssertNotNil(findTextView(in: window), "対照")
     }
 
+    /// 鍵をかけた後に、前の回答の失敗の文（PC が返した文）は、詳細を開き直しても画面に出ない。解除しても出ない。
+    /// 失敗の文の行には目印（mark.decisions.failure）を付けてあり、その目印が出ないことで「出ていない」を見る（文字の中身は SwiftUI の Text から読めない）
+    func testFailedTextFromPCIsNotShownAfterLock() async throws {
+        let (app, w, link, panel, voice) = try await fixture([decisionItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice))
+        defer { window.isHidden = true }
+        let secret = "PC だけが知る失敗の文 d0"
+        let detail = try XCTUnwrap(panel.detail)
+        detail.answer(voiceBusy: false)
+        try await waitFor { link.sent.contains { $0["type"]?.stringValue == "answer" } }
+        let sequence = try XCTUnwrap(link.sent.last { $0["type"]?.stringValue == "answer" }?["sequence"]?.stringValue)
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(sequence), "status": .string("failed"), "message": .string(secret)])))
+        try await waitFor { detail.status == .failed(secret) }
+        let shownBefore = await testMarkAppears("mark.decisions.failure", in: window)
+        XCTAssertNotNil(shownBefore, "対照: 鍵がかかる前は、失敗の文の行が出ている")
+
+        link.emit(.message(jmsg("operate_expired")))
+        try await waitFor { app.connections.sources["A"]?.auth == .headingsOnly }
+        panel.open(id: app.store.items[0].id)
+        let reopened = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice))
+        defer { reopened.isHidden = true }
+        let lockedMark = await testMarkAppears("mark.decisions.locked", in: reopened)
+        XCTAssertNotNil(lockedMark, "対照: 開き直した詳細は、鍵の表示が出ている")
+        let failureGone = await testMarkDisappears("mark.decisions.failure", in: reopened)
+        XCTAssertTrue(failureGone, "鍵の間は、失敗の文の行を出さない")
+        XCTAssertEqual(try XCTUnwrap(panel.detail).status, .idle, "モデルにも、失敗の文が残らない")
+
+        let signed = w.key.signing.calls
+        app.unlockTapped()
+        try await waitFor { w.key.signing.calls == signed + 1 && link.sent.contains { $0["type"]?.stringValue == "operate" } }
+        link.emit(.message(jmsg("operate_ok")))
+        try await waitFor { app.connections.sources["A"]?.auth == .operable }
+        let stillGone = await testMarkDisappears("mark.decisions.failure", in: reopened)
+        XCTAssertTrue(stillGone, "解除した後も、失敗の文は戻らない")
+    }
+
     /// 鍵がかかっている（見出しだけ）項目には、コメントの欄が無い
     func testNoCommentAreaWhenLocked() async throws {
         let (app, _, _, panel, voice) = try await fixture([decisionItem("d0", locked: true)])
