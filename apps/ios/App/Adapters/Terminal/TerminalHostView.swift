@@ -81,7 +81,8 @@ final class TerminalHostView: UIView, TerminalRendering {
                     col += 1
                     continue
                 }
-                line.append(String(data.getCharacter()))
+                let character = t.getCharacter(for: data)   // 複数の単位の字（絵文字・結合文字・旗）も、SwiftTerm の番号から戻す
+                line.append(character == "\u{0}" ? " " : String(character))   // 書いていないマスは空白
                 if data.width == 2, col + 1 < t.cols {
                     line.append("")
                     col += 2

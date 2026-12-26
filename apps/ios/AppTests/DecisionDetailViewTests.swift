@@ -305,6 +305,128 @@ import IkesuFeatures
         XCTAssertTrue(shown)
     }
 
+    // MARK: 文中の URL（日本語・絵文字・結合文字を挟んでも、リンクの範囲と飛び先が1つずつ合う）
+
+    /// 字を、スカラーの16進の並びで書く（Swift の == は結合文字の並びを同じと見るので、比べるのは必ずこれ）
+    private func scalarText(_ text: String) -> String {
+        text.unicodeScalars.map { String($0.value, radix: 16, uppercase: true) }.joined(separator: " ")
+    }
+
+    /// リンクの1つごとに「範囲の字（スカラー）|飛び先」を、順に並べる
+    private func linkDescriptions(_ linked: AttributedString) -> [String] {
+        linked.runs.compactMap { run -> String? in
+            guard let url = run.link else { return nil }
+            return "\(scalarText(String(linked[run.range].characters)))|\(url.absoluteString)"
+        }
+    }
+
+    /// 日本語・絵文字・結合文字を挟んだ本文で、リンクの範囲と飛び先が、本文の URL と1つずつ合う。文の字は1字も変わらない
+    func testLinkRangesAndTargetsMatchAcrossJapaneseEmojiAndCombining() {
+        let urls = ["https://a.example/p?q=1", "https://b.example/z", "https://c.example/w"]
+        let text = "日本語の前置き \(urls[0]) と 😀e\u{301} \(urls[1]) 終わり 😀\(urls[2])。"
+        let linked = DecisionDetailView.linkified(text)
+        XCTAssertEqual(scalarText(String(linked.characters)), scalarText(text), "表示の字は元の本文のまま")
+        let expected = urls.map { "\(scalarText($0))|\(URL(string: $0)!.absoluteString)" }
+        XCTAssertEqual(linkDescriptions(linked), expected)
+    }
+
+    /// 短い URL を日本語の間に交互に並べた本文の、リンクを作る時間（CPU の時間で測る。壁時計は、Mac が混んでいると上限を超える）
+    func testLinkifyTimeGrowsLinearlyWithManyShortUrls() {
+        func body(_ count: Int) -> String {
+            (0..<count).map { "日本語 https://example.com/p\($0)" }.joined(separator: " ")
+        }
+        /// 3回のうち一番短い時間（秒）
+        func seconds(_ count: Int) -> Double {
+            let text = body(count)
+            var best = Double.infinity
+            for _ in 0..<3 {
+                let start = cpuTime()
+                _ = DecisionDetailView.linkified(text)
+                best = min(best, cpuTime() - start)
+            }
+            return best
+        }
+        let small = seconds(1000)
+        let large = seconds(2000)
+        XCTAssertLessThan(large, 1.0, "2000 個の URL で1秒を超えない")
+        XCTAssertLessThan(large / small, 3.0, "数が2倍で、時間は2倍近く（4倍は2乗の走査）")
+    }
+
+    /// このプロセスの CPU の時間（秒。全部のスレッドの合計。待ちを含まない）。IkesuKit の試験の cpuNow() と同じ読み方
+    private func cpuTime() -> Double {
+        Double(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)) / 1e9
+    }
+
+    // MARK: 同じ見え方の組・選択肢（é と e + 結合アクセント は、別の組・別の選択肢）
+
+    private let precomposed = "\u{E9}"      // é
+    private let decomposed = "e\u{301}"    // e + 結合アクセント（見え方は同じ）
+
+    /// 開いている組は、UTF-16 の並びで比べる。見え方が同じ片方を開くと、両方が開いたことにしない
+    func testOpenGroupIsExactNotCanonical() {
+        XCTAssertTrue(OptionRows.groupIsOpen(precomposed, precomposed))
+        XCTAssertTrue(OptionRows.groupIsOpen(decomposed, decomposed))
+        XCTAssertFalse(OptionRows.groupIsOpen(precomposed, decomposed), "開いたのが é なら、e + 結合の組は開かない")
+        XCTAssertFalse(OptionRows.groupIsOpen(decomposed, precomposed))
+        XCTAssertFalse(OptionRows.groupIsOpen(nil, precomposed))
+    }
+
+    /// 組の中の、見え方が同じ2つの選択肢は、2つの行になる（識別子が重ならない）
+    func testSameLookingGroupChoicesHaveDistinctIdentities() {
+        let row = OptionRow(id: precomposed, heading: "h", supplement: "", group: "g",
+                            choices: [.init(id: precomposed, text: "A"), .init(id: decomposed, text: "B")],
+                            checked: false)
+        let ids = OptionRows.indexedChoices(row).map(\.id)
+        XCTAssertEqual(ids.count, 2)
+        XCTAssertEqual(Set(ids).count, 2, "見え方が同じでも、識別子は別々")
+    }
+
+    /// 行の下に出す選択肢は、その行の組が開いている時だけ。見え方が同じ別の組が開いていれば、出さない
+    func testOpenChoicesShowOnlyWhenOwnGroupIsOpen() {
+        let row = OptionRow(id: precomposed, heading: "h", supplement: "", group: precomposed,
+                            choices: [.init(id: precomposed, text: "A"), .init(id: decomposed, text: "B")],
+                            checked: false)
+        XCTAssertEqual(OptionRows.openChoices(row, openGroup: precomposed).count, 2)
+        XCTAssertEqual(OptionRows.openChoices(row, openGroup: decomposed).count, 0, "別の組が開いている")
+        XCTAssertEqual(OptionRows.openChoices(row, openGroup: nil).count, 0, "何も開いていない")
+        let plain = OptionRow(id: "p", heading: "h", supplement: "", group: nil, choices: [], checked: false)
+        XCTAssertEqual(OptionRows.openChoices(plain, openGroup: "p").count, 0, "組の行でなければ出さない")
+    }
+
+    /// 判断待ちで、見え方が同じ2つの組・同じ組の中の2つの選択肢を送る。押した方だけが選ばれる（組の行は、選択肢の数の分だけ出る）
+    func testSameLookingGroupsAndChoicesSelectExactlyThePressedOne() async throws {
+        let options: JSONValue = .array([
+            .object(["id": .string(precomposed), "label": .string("A"), "group": .string(precomposed), "group_label": .string("任せる"), "choice_label": .string("A")]),
+            .object(["id": .string(decomposed), "label": .string("B"), "group": .string(precomposed), "group_label": .string("任せる"), "choice_label": .string("B")]),
+            .object(["id": .string("x1"), "label": .string("X"), "group": .string(decomposed), "group_label": .string("別"), "choice_label": .string("X")]),
+            .object(["id": .string("x2"), "label": .string("Y"), "group": .string(decomposed), "group_label": .string("別"), "choice_label": .string("Y")]),
+        ])
+        var item = decisionItem("d0")
+        if case .object(var fields) = item {
+            fields["options"] = options
+            item = .object(fields)
+        }
+        let (app, _, _, panel, _) = try await fixture([item])
+        panel.open(id: app.store.items[0].id)
+        let detail = try XCTUnwrap(panel.detail)
+
+        let rows = detail.optionRows
+        XCTAssertEqual(rows.count, 2, "2つの組は、それぞれ1行")
+        let firstChoices = rows[0].choices.map { scalarText($0.id) }
+        XCTAssertEqual(firstChoices, [scalarText(precomposed), scalarText(decomposed)], "同じ組の2つの選択肢は、両方とも出る")
+
+        detail.toggleGroup(precomposed)
+        XCTAssertTrue(OptionRows.groupIsOpen(detail.openGroup, precomposed))
+        XCTAssertFalse(OptionRows.groupIsOpen(detail.openGroup, decomposed), "見え方が同じ組は、開いていない")
+        detail.choose(group: precomposed, option: decomposed)
+        XCTAssertEqual(detail.draft.options.map(scalarText), [scalarText(decomposed)], "押した e + 結合だけが選ばれる")
+        XCTAssertNil(detail.openGroup)
+
+        detail.toggleGroup(precomposed)
+        detail.choose(group: precomposed, option: precomposed)
+        XCTAssertEqual(detail.draft.options.map(scalarText), [scalarText(precomposed)], "今度は é だけが選ばれる")
+    }
+
     // MARK: 帯（エラーの帯）
 
     /// 回答でない種類の帯も、詳細のいちばん上に出る。出ると、目印の枠が下がる（帯の入れ物には目印を付けない）
