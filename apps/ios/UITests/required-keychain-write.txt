@@ -1,0 +1,2 @@
+# E1 の保存の分離（UITest 構成で1回目に流す試験）。形: ターゲット/クラス/試験
+IkesuAppTests/KeychainIsolationTests/testWriteMarker

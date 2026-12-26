@@ -1,0 +1,2 @@
+# E1 の保存の分離（Debug 構成で2回目に流す試験）。形: ターゲット/クラス/試験
+IkesuAppTests/KeychainIsolationTests/testMarkerNotReadable
