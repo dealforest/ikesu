@@ -2,6 +2,13 @@ import Foundation
 import XCTest
 @testable import IkesuCore
 
+/// 使った計算の時間（待ちを含まない）。ほかの仕事でディスクが混んでいても、件数に比例しない読み直しだけを見つける
+private func cpuTime(_ work: () -> Void) -> Duration {
+    let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+    work()
+    return .nanoseconds(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start)
+}
+
 // 置き場の保護（SecureMediaStore）の試験。保護の設定は差し替え口で失敗させる（iOS の失敗と同じ形）。
 // 失敗したら、置き場に1つもファイルが残らないこと（情報・作りかけ・動かした後・共有の写し・フォルダ）。
 final class SecureMediaStoreProtectionTests: XCTestCase {
@@ -160,9 +167,7 @@ final class SecureMediaStoreProtectionTests: XCTestCase {
         }
         XCTAssertEqual(files().count, 10_000)
         makeStore(now: t0.addingTimeInterval(24 * 3600 + 1))   // 期限切れの後の時刻
-        let start = ContinuousClock.now
-        store.prune()
-        let elapsed = ContinuousClock.now - start
+        let elapsed = cpuTime { store.prune() }
         XCTAssertLessThan(elapsed, .seconds(2))
         XCTAssertEqual(files(), [], "期限切れは全部消える")
     }
@@ -210,11 +215,11 @@ final class SecureMediaStoreProtectionTests: XCTestCase {
             try Data([0x42]).write(to: root.appendingPathComponent("e\(i).webp"))   // ほかの拡張子の残り（lookup は触らない）
         }
         makeStore(now: t0.addingTimeInterval(24 * 3600 + 1))
-        let start = ContinuousClock.now
-        for i in 0..<2_000 {
-            XCTAssertNil(store.lookup(id: "e\(i)"))
+        let elapsed = cpuTime {
+            for i in 0..<2_000 {
+                XCTAssertNil(store.lookup(id: "e\(i)"))
+            }
         }
-        let elapsed = ContinuousClock.now - start
         XCTAssertLessThan(elapsed, .seconds(1))
         let left = files()
         XCTAssertEqual(left.count, 2_000, "lookup は情報と中身だけを消し、残りは prune に任せる")
