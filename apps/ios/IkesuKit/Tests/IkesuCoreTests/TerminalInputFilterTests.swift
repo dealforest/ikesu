@@ -369,6 +369,66 @@ final class TerminalInputFilterTests: XCTestCase {
         XCTAssertTrue(drops(kitty("a=t,t=d,f=100,i=3,m=0;AAAAAAAA")))                                              // IHDR に足りない
     }
 
+    // MARK: - 元の大きさのまま置く画像（c=0,r=0。鯉の絵）
+
+    /// 1マスが 8×16 画素の端末に流す
+    private func natural(_ s: String, limits: Filter.Limits = Filter.Limits(), cell: (Int, Int)? = (8, 16)) -> String {
+        var f = Filter(limits: limits)
+        f.setTerminalSize(cols: 80, rows: 24)
+        if let cell { f.setCellPixels(width: cell.0, height: cell.1) }
+        return String(decoding: f.filter(Data(s.utf8)), as: UTF8.self)
+    }
+
+    /// 画素の大きさだけを知らせる転送の始めと、最後まで届いた画像
+    private func image(_ id: Int, _ width: Int, _ height: Int) -> String {
+        kitty("a=t,t=d,f=100,i=\(id),m=0;" + pngHead(width: width, height: height))
+    }
+
+    func testNaturalSizeImagesPassWhenTheirSizeIsKnown() {
+        let koi = kitty("a=p,i=7,p=1,c=0,r=0,z=-101,C=1,q=2,x=3,y=0,w=61,h=48,X=3,Y=5;")
+        XCTAssertEqual(natural(image(7, 64, 48) + koi), image(7, 64, 48) + koi)
+        let raw = kitty("a=t,t=d,f=32,s=1,v=1,i=8,m=0;AAAAAA=="), dot = kitty("a=p,i=8,p=1,c=0,r=0;")
+        XCTAssertEqual(natural(raw + dot), raw + dot, "PNG でない画像は s・v から")
+        XCTAssertEqual(natural(koi), "", "送られていない画像")
+        XCTAssertEqual(natural(image(7, 64, 48) + koi, cell: nil), image(7, 64, 48), "マスの大きさが分からない")
+        XCTAssertEqual(natural(image(7, 64, 48) + koi, cell: (0, 0)), image(7, 64, 48))
+        for bad in ["a=p,i=7,p=1,c=0,r=3;", "a=p,i=7,p=1,c=8,r=0;", "a=p,U=1,i=7,p=1,c=0,r=0;", "a=p,i=7,p=1;"] {
+            XCTAssertEqual(natural(image(7, 64, 48) + kitty(bad)), image(7, 64, 48), bad)
+        }
+        let delete = kitty("a=d,d=I,i=7,q=2;")
+        XCTAssertEqual(natural(image(7, 64, 48) + delete + koi), image(7, 64, 48) + delete, "画像ごと消えた後")
+        let start = kitty("a=t,t=d,f=24,s=2,v=1,i=7,m=1;AAAA")
+        XCTAssertEqual(natural(image(7, 64, 48) + start + kitty("a=x;") + koi), image(7, 64, 48) + start + E + "_Ga=d,d=I,i=7,q=2;" + ST, "送り直しの異常で消えた後")
+    }
+
+    /// 上限は、c・r を書いた表示と同じ物を、画素から出したマスの数に掛ける（端数は切り上げ）
+    func testNaturalSizeImagesCountTheirCells() {
+        let place = kitty("a=p,i=7,p=1,c=0,r=0;")
+        for (width, height, fits) in [(8 * 320, 16 * 48, true), (8 * 320 + 1, 16, false), (8, 16 * 96, true), (8, 16 * 96 + 1, false), (8 * 160 + 1, 16 * 96, false)] {
+            XCTAssertEqual(natural(image(7, width, height) + place), image(7, width, height) + (fits ? place : ""), "\(width)×\(height)")
+        }
+        // 画面 8 枚分（15,360 マス）の残り 1 マス
+        let nearly = kitty("a=p,i=1,p=1,c=319,r=48;") + kitty("a=p,i=1,p=2,c=1,r=47;")
+        XCTAssertEqual(natural(image(7, 8, 16) + nearly + place), image(7, 8, 16) + nearly + place)
+        XCTAssertEqual(natural(image(7, 9, 16) + nearly + place), image(7, 9, 16) + nearly)
+        let crop = kitty("a=p,i=7,p=1,c=0,r=0,x=1,y=1,w=8,h=16;")
+        XCTAssertEqual(natural(image(7, 800, 160) + nearly + crop), image(7, 800, 160) + nearly + crop, "切り抜いた大きさで数える")
+        for over in ["w=9,h=16", "w=8,h=17"] {
+            XCTAssertEqual(natural(image(7, 800, 160) + nearly + kitty("a=p,i=7,p=1,c=0,r=0,\(over);")), image(7, 800, 160) + nearly, over)
+        }
+        let tooWide = kitty("a=p,i=7,p=1,c=0,r=0,w=9999999999,h=0;")
+        XCTAssertEqual(natural(image(7, 8, 16) + nearly + tooWide), image(7, 8, 16) + nearly + tooWide, "画像より大きい切り抜き・0 は、画像の大きさ")
+    }
+
+    /// 送り直しは、大きい方で数える（端末がどちらを持っているかは分からない）
+    func testNaturalSizeKeepsTheLargerOfResentImages() {
+        let place = kitty("a=p,i=7,p=1,c=0,r=0;")
+        for (first, second) in [((2_561, 16), (8, 16)), ((8, 16), (2_561, 16)), ((8, 1_537), (8, 16))] {
+            let sent = image(7, first.0, first.1) + image(7, second.0, second.1)
+            XCTAssertEqual(natural(sent + place), sent, "\(first) \(second)")
+        }
+    }
+
     /// PNG の塊を並べた物。中身は 0 で埋める（守りは、塊の頭だけを見る）
     private func png(_ chunks: [(String, Int)]) -> [UInt8] {
         func be(_ n: Int) -> [UInt8] { [24, 16, 8, 0].map { UInt8((n >> $0) & 0xFF) } }

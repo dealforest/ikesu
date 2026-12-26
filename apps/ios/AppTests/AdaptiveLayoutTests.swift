@@ -34,6 +34,7 @@ struct WidthHost<Content: View>: View {
     func reset() {}
     func snapshot() -> TerminalScreenData { TerminalScreenData.fromText("", cols: 80, rows: 24) }
     var fontSize: Double = 12
+    var cellPixels = (width: 24, height: 48)
     var cellSize: (width: Double, height: Double) { (8, 16) }
     var cursorKeysApplicationMode = false
     var onReply: ((Data) -> Void)?

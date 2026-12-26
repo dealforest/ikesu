@@ -17,6 +17,7 @@ import IkesuFeatures
     func feed(_ data: Data) {}
     var hasWaitingOutput = false
     var outputOverflowed = false
+    var cellPixels = (width: 24, height: 48)
     func reset() {}
     func snapshot() -> TerminalScreenData { screen }
     var cellSize: (width: Double, height: Double) { (8, 16) }

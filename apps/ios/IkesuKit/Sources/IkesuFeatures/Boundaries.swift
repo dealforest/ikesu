@@ -35,6 +35,7 @@ public enum SpeechFailure: Error, Equatable, Sendable { case noAudio, failed(Str
     func snapshot() -> TerminalScreenData
     var fontSize: Double { get set }
     var cellSize: (width: Double, height: Double) { get }
+    var cellPixels: (width: Int, height: Int) { get }   // 端末が PC に答える値と同じ。分からなければ 0
     var cursorKeysApplicationMode: Bool { get }   // KeyBytes.code の cursorApp に渡す
     var onReply: ((Data) -> Void)? { get set }
     var onSize: ((Int, Int) -> Void)? { get set }

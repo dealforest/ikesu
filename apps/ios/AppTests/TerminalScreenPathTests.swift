@@ -43,4 +43,38 @@ import IkesuFeatures
         XCTAssertEqual(host.terminalView?.getTerminal().options.cursorStyle, .steadyBlock, "カーソルは点滅へ戻らない")
         withExtendedLifetime(app) {}
     }
+
+    /// 鯉の絵の形（`internal/render/koi_encode.go:177-184`。元の大きさのまま、マスの途中から、文字の後ろに置く）が、本番の道を通って画面に出る
+    func testNaturalSizeImageReachesTheScreen() async throws {
+        let (app, w) = startedApp()
+        let host = TerminalHostView(feedBudget: .seconds(60))
+        window?.addSubview(host)
+        host.frame = CGRect(x: 0, y: 0, width: 400, height: 300)
+        host.layoutIfNeeded()
+        let cell = host.cellPixels
+        let width = cell.width * 3, height = cell.height * 2
+        let red = Data([UInt8](repeating: 0, count: width * height * 3).enumerated().map { $0.offset % 3 == 0 ? 255 : 0 }).base64EncodedString()
+        var sent = "\u{1B}[2;3H", rest = Substring(red), first = true
+        while !rest.isEmpty {
+            let piece = rest.prefix(4_096)
+            rest = rest.dropFirst(4_096)
+            sent += "\u{1B}_G" + (first ? "a=t,t=d,f=24,s=\(width),v=\(height),i=7,q=2," : "") + "m=\(rest.isEmpty ? 0 : 1);\(piece)\u{1B}\\"
+            first = false
+        }
+        sent += "\u{1B}_Ga=p,i=7,p=1,c=0,r=0,z=-101,C=1,q=2;\u{1B}\\\u{1B}[8;1Hok"
+        let link = try await addOperableWithScreen(app, w, "A", terminal: host)
+        link.emit(.message(jmsg("screen_data", ["screen": .int(1), "data": .string(Data(sent.utf8).base64EncodedString())])))
+        try await waitFor { host.cellRows()[7].joined().hasPrefix("ok") }
+
+        func isRed(_ col: Double, _ row: Double) throws -> Bool {
+            let p = try XCTUnwrap(terminalPixel(host, cols: col, rows: row))
+            return p.r > 200 && p.g < 60 && p.b < 60
+        }
+        XCTAssertTrue(try isRed(2.5, 1.5), "左上のマス")
+        XCTAssertTrue(try isRed(4.5, 2.5), "右下のマス")
+        XCTAssertFalse(try isRed(1.5, 1.5), "左の外")
+        XCTAssertFalse(try isRed(5.5, 1.5), "右の外（元の大きさのまま）")
+        XCTAssertFalse(try isRed(2.5, 3.5), "下の外")
+        withExtendedLifetime(app) {}
+    }
 }

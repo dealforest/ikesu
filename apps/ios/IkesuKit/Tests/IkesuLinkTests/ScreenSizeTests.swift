@@ -312,6 +312,23 @@ final class ScreenSizeTests: ScreenSessionTestCase {
         XCTAssertFalse(shown2.contains(Data("c=500".utf8)), "80 列では上限を超えて通らない")
     }
 
+    /// 元の大きさのまま置く画像（鯉の絵）は、端末に聞いた今のマスの大きさで数える。聞けなければ通さない
+    func testNaturalSizeImagesUseTheCurrentCellPixels() async throws {
+        let (rig, s) = try await fixture()
+        let link = rig.links.made[0]
+        var shown = Data(), cell = (width: 0, height: 0)
+        s.onScreenBytes = { shown += $0 }
+        s.cellPixels = { cell }
+        s.viewSize(cols: 80, rows: 24)
+        try await deliver(rig, link, screenOpened(5))
+        let image = Data("\u{1B}_Ga=t,t=d,f=24,s=2,v=1,i=1,m=0;AAAAAAAA\u{1B}\\".utf8), place = Data("\u{1B}_Ga=p,i=1,p=1,c=0,r=0;\u{1B}\\".utf8)
+        try await deliver(rig, link, screenData(5, image + place))
+        XCTAssertEqual(shown, image)
+        cell = (24, 48)
+        try await deliver(rig, link, screenData(5, place))
+        XCTAssertEqual(shown, image + place)
+    }
+
     // MARK: 入力の送り方
 
     /// 空の Data は、0 バイトの1通を送って .sent

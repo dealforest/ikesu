@@ -34,8 +34,11 @@ public struct TerminalInputFilter {
         let id: Int
         var base64: Int      // ここまでに受けた base64 の長さ（端末へ渡した分）
         let expected: Int?   // 復号した長さの上限（PNG は nil）
+        let pixels: Pixels
         var chunks: PNGChunkScan?   // PNG の塊の頭を追う（PNG だけ）
     }
+
+    private struct Pixels { var width: Int, height: Int }
 
     private enum KittyForm { case start, continuation, display, imageDelete, placementDelete }
 
@@ -62,6 +65,8 @@ public struct TerminalInputFilter {
     private var utf8Need = 0
     private var transfer: Transfer?
     private var stored: [Int: Int] = [:]  // 端末に置いた画像の番号 → 数えた長さ
+    private var pixels: [Int: Pixels] = [:]   // 端末に置いた画像の番号 → 画素の幅と高さ（送り直しは、幅も高さも大きい方）
+    private var cell = Pixels(width: 0, height: 0)   // 1マスの画素の大きさ（0 は、まだ分からない）
     private var totalBytes = 0            // 数えた長さの合計（転送の途中の分を含む）
     private var placed: [Int: [Int: Int]] = [:]   // 端末に置いている表示。画像の番号 → 配置の番号 → 面積（c × r。仮想の配置は 0）
     private var placedCells = 0           // 面積の合計
@@ -89,7 +94,12 @@ public struct TerminalInputFilter {
         self.rows = rows
     }
 
-    /// 端末を作り直したとき。ためた分・転送の途中・合計を全部消す（端末の大きさは残す）。
+    /// 1マスの画素の大きさ。元の大きさのまま置く画像が、何マスになるかの計算に使う。
+    public mutating func setCellPixels(width: Int, height: Int) {
+        cell = Pixels(width: width, height: height)
+    }
+
+    /// 端末を作り直したとき。ためた分・転送の途中・合計を全部消す（端末とマスの大きさは残す）。
     public mutating func reset() {
         mode = .ground
         buffer = []
@@ -97,6 +107,7 @@ public struct TerminalInputFilter {
         utf8Need = 0
         transfer = nil
         stored = [:]
+        pixels = [:]
         totalBytes = 0
         placed = [:]
         placedCells = 0
@@ -532,19 +543,23 @@ public struct TerminalInputFilter {
               let more = Self.number(k["m"] ?? []), more <= 1,
               ["s", "v", "q"].allSatisfy({ Self.fits(k[$0], Self.anyNumber) }) else { return }   // PNG の s・v も数だけ（制御文字を端末へ渡さない）
         var expected: Int?
+        let size: Pixels
         if format != 100 {
             guard let s = Self.number(k["s"] ?? []), let v = Self.number(k["v"] ?? []),
                   s >= 1, v >= 1, s <= limits.kittyPixels / v else { return }
             expected = s * v * (format == 24 ? 3 : 4)
+            size = Pixels(width: s, height: v)
+        } else {   // PNG は、最初の片の IHDR の大きさを見る（s・v は端末も使わない）
+            guard let png = Self.pngSize(c.payload), png.width >= 1, png.height >= 1,
+                  png.width <= limits.kittyPixels / png.height else { return }
+            size = png
         }
         let p = c.payload
         // 1片で終わる空の転送は、置いた画像として数えない（始めから通さない）。分割の始めが空でも、続きで合計が要る
         guard !p.isEmpty || more == 1 else { return }
         guard validPayload(p, final: more == 0, prior: 0), p.count <= limits.kittyImageBytes else { return }
         var chunks: PNGChunkScan?
-        if format == 100 {   // PNG は、最初の片の IHDR の大きさを見る
-            guard let png = Self.pngSize(p), png.width >= 1, png.height >= 1,
-                  png.width <= limits.kittyPixels / png.height else { return }
+        if format == 100 {
             chunks = PNGChunkScan()
             chunks?.add(base64: p)
             guard chunks?.packedText ?? 0 <= limits.kittyPackedText else { return }
@@ -558,9 +573,9 @@ public struct TerminalInputFilter {
         Self.emit(c.body, &out)
         totalBytes += p.count
         if more == 1 {
-            transfer = Transfer(id: id, base64: p.count, expected: expected, chunks: chunks)
+            transfer = Transfer(id: id, base64: p.count, expected: expected, pixels: size, chunks: chunks)
         } else {
-            complete(id, p.count)
+            complete(id, p.count, size)
         }
     }
 
@@ -603,7 +618,7 @@ public struct TerminalInputFilter {
         t.base64 = length
         if final {
             transfer = nil
-            complete(t.id, length)
+            complete(t.id, length, t.pixels)
         } else {
             transfer = t
         }
@@ -611,10 +626,11 @@ public struct TerminalInputFilter {
 
     /// 転送が終わった画像を、置いたものとして数える。同じ番号の送り直しは、**大きい方**で数える
     /// （中身の壊れた PNG は端末が断り、前の画像が残る。どちらが残ったかは、ここからは分からない）。
-    private mutating func complete(_ id: Int, _ count: Int) {
+    private mutating func complete(_ id: Int, _ count: Int, _ size: Pixels) {
         let old = stored[id] ?? 0
         totalBytes -= min(old, count)
         stored[id] = max(old, count)
+        pixels[id] = Pixels(width: max(pixels[id]?.width ?? 0, size.width), height: max(pixels[id]?.height ?? 0, size.height))
     }
 
     /// 転送の途中の異常。端末に、ためた分を捨てさせる列を1つ渡す（m=0 の片は渡さない）。
@@ -623,6 +639,7 @@ public struct TerminalInputFilter {
         totalBytes -= t.base64
         if let old = stored.removeValue(forKey: t.id) { totalBytes -= old }   // 同じ番号の前の画像も、この d=I で消える
         transfer = nil
+        pixels[t.id] = nil
         forgetPlacements(image: t.id)
         out.append(contentsOf: Array("\u{1B}_Ga=d,d=I,i=\(t.id),q=2;\u{1B}\\".utf8))
     }
@@ -638,13 +655,25 @@ public struct TerminalInputFilter {
               let placement = Self.number(k["p"] ?? []), ((virtual ? 0 : 1)...4_294_967_295).contains(placement),
               Self.fits(k["z"], Self.anyNumber, negative: true),
               ["C", "x", "y", "w", "h", "X", "Y", "q"].allSatisfy({ Self.fits(k[$0], Self.anyNumber) }),
-              let dc = Self.number(k["c"] ?? []), let dr = Self.number(k["r"] ?? []),
-              dc >= 1, dr >= 1,
+              let (dc, dr) = shownCells(k, image: image, virtual: virtual),
               dc <= min(cols * limits.kittyDisplayFactor, limits.kittyDisplayMax),
               dr <= min(rows * limits.kittyDisplayFactor, limits.kittyDisplayMax),
               dc * dr <= limits.kittyDisplayCells,
               place(image: image, placement: placement, area: virtual ? 0 : dc * dr, &out) else { return }
         Self.emit(c.body, &out)
+    }
+
+    /// 表示の大きさ（マス）。`c`・`r` が両方 0 の表示は、元の大きさのまま置く形（鯉の絵。`internal/render/koi_encode.go:177-184`）で、画素の大きさから、端末と同じ計算で出す
+    /// （AppleTerminalView.swift:1749, 1811-1812）。切り抜きは、始まりの位置を見ずに多めに数える。片方だけ 0 の物と、大きさの分からない物は通さない
+    private func shownCells(_ k: [String: [UInt8]], image: Int, virtual: Bool) -> (Int, Int)? {
+        guard let c = Self.number(k["c"] ?? []), let r = Self.number(k["r"] ?? []) else { return nil }
+        if c >= 1, r >= 1 { return (c, r) }
+        guard c == 0, r == 0, !virtual, let whole = pixels[image], cell.width > 0, cell.height > 0 else { return nil }
+        func cells(_ whole: Int, crop: [UInt8]?, _ one: Int) -> Int {
+            let crop = Self.number(crop ?? []) ?? 0
+            return ((crop > 0 ? min(crop, whole) : whole) + one - 1) / one
+        }
+        return (cells(whole.width, crop: k["w"], cell.width), cells(whole.height, crop: k["h"], cell.height))
     }
 
     /// 置いている表示として数える。合計が上限を超えるなら、数えずに false。同じ番号の組は置き換え（小さくなる置き換えは、画面が狭くなって上限を超えている間も通す）。
@@ -680,6 +709,7 @@ public struct TerminalInputFilter {
               Self.fits(k["q"], Self.anyNumber) else { return }
         Self.emit(c.body, &out)
         if let old = stored.removeValue(forKey: id) { totalBytes -= old }
+        pixels[id] = nil
         forgetPlacements(image: id)
     }
 
@@ -705,7 +735,7 @@ public struct TerminalInputFilter {
     }
 
     /// 最初の片（32 文字 = 24 バイト）の PNG の印と IHDR から、幅と高さを読む。
-    private static func pngSize(_ p: [UInt8]) -> (width: Int, height: Int)? {
+    private static func pngSize(_ p: [UInt8]) -> Pixels? {
         guard p.count >= 32 else { return nil }
         var head: [UInt8] = []
         for g in stride(from: 0, to: 32, by: 4) {
@@ -721,7 +751,7 @@ public struct TerminalInputFilter {
         guard Array(head[0..<8]) == [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A],
               Array(head[12..<16]) == Array("IHDR".utf8) else { return nil }
         func be32(_ i: Int) -> Int { (Int(head[i]) << 24) | (Int(head[i + 1]) << 16) | (Int(head[i + 2]) << 8) | Int(head[i + 3]) }
-        return (be32(16), be32(20))
+        return Pixels(width: be32(16), height: be32(20))
     }
 
     static func base64Value(_ c: UInt8) -> Int? {

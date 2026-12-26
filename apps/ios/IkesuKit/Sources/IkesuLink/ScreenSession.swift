@@ -33,6 +33,7 @@ import IkesuCore
     @ObservationIgnored public var onProgressTimedOut: (() -> Void)?
     public private(set) var panes: TerminalPaneLayout?   // ペインの範囲。最後の画面と一緒に残し、端末を作り直すとき（onReset）に捨てる
     @ObservationIgnored public var onScreenBytes: ((Data) -> Void)?   // 合図を除き、守りを通した後。端末へ feed する
+    @ObservationIgnored public var cellPixels: (() -> (width: Int, height: Int))?   // 端末の1マスの画素の大きさ（分からなければ 0）。守りが、元の大きさのまま置く画像のマスの数を出す
     @ObservationIgnored public var outputOverflowed: (() -> Bool)?   // onScreenBytes の後に見る。端末に出し切れない量が溜まった
     @ObservationIgnored public var onReset: (() -> Void)?   // 端末を作り直す（呼ぶのはこのクラスだけ）
     @ObservationIgnored public var onFileSaved: ((String) -> Void)?   // 今の画面の screen_file_saved を受けた時だけ
@@ -449,6 +450,7 @@ import IkesuCore
     /// screen_data の中身。画面のバイトが先、合図が後。端末に出し切れない量が溜まったら false（合図は見ない）
     private func processScreenBytes(_ bytes: Data) -> Bool {
         let (signals, screenBytes) = scanner.scan(bytes)
+        if let cell = cellPixels?() { filter.setCellPixels(width: cell.width, height: cell.height) }
         let shown = filter.filter(screenBytes)
         if !shown.isEmpty {
             hasLastScreen = true

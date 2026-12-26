@@ -211,7 +211,7 @@ final class TerminalHostView: UIView, TerminalRendering {
         let layout = TerminalGeometry.layout(
             bounds: TerminalGeometry.Size(width: Double(bounds.width), height: Double(bounds.height)),
             cell: TerminalGeometry.Size(width: cell.width, height: cell.height))
-        let px = cellPixels()
+        let px = cellPixels
         terminalFrameSize = layout.terminalSize
         lastLayout = LayoutSnapshot(cols: layout.cols, rows: layout.rows, tooSmall: layout.tooSmall,
                                     width: layout.terminalSize.width, height: layout.terminalSize.height)
@@ -237,7 +237,7 @@ final class TerminalHostView: UIView, TerminalRendering {
         }
     }
 
-    private func cellPixels() -> (width: Int, height: Int) {
+    var cellPixels: (width: Int, height: Int) {
         guard let t = term, let px = t.cellSizeInPixels(source: t.getTerminal()) else { return (0, 0) }
         return px
     }

@@ -53,6 +53,7 @@ import IkesuLink
         unlock = UnlockCoordinator(app: self)
         connections.onEvent = { [weak self] event in self?.coordinator.handle(event) }
         screen.onScreenBytes = { [weak self] data in self?.terminal?.feed(data) }
+        screen.cellPixels = { [weak self] in self?.terminal?.cellPixels ?? (0, 0) }
         screen.outputOverflowed = { [weak self] in self?.terminal?.outputOverflowed ?? false }
         screen.onReset = { [weak self] in self?.terminal?.reset() }
         screen.onHeldFileDropped = { [weak self] in self?.showBanner(ScreenSendBlock.fileFailureText, source: nil, kind: .fileSend) }
