@@ -20,7 +20,7 @@ import IkesuCore
     }
 
     private func host(cols: Int = 80, rows: Int = 24) -> TerminalHostView {
-        let view = TerminalHostView()
+        let view = TerminalHostView(feedBudget: .seconds(60))
         window?.addSubview(view)
         view.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
         view.layoutIfNeeded()

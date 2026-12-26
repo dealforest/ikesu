@@ -22,7 +22,7 @@ import SwiftTerm
 
     /// 窓に載せた包みを、大きさを決めて配置する
     private func host(width: CGFloat, height: CGFloat) -> TerminalHostView {
-        let view = TerminalHostView()
+        let view = TerminalHostView(feedBudget: .seconds(60))
         view.frame = CGRect(x: 0, y: 0, width: width, height: height)
         window?.addSubview(view)
         view.layoutIfNeeded()
@@ -37,7 +37,7 @@ import SwiftTerm
 
     /// 1: 大きさを決めたら、SwiftTerm の端末も同じ列・行になり、onSize は同じ値を知らせる
     func testFrameChangeReportsGridSizeAndTerminalAgrees() {
-        let view = TerminalHostView()
+        let view = TerminalHostView(feedBudget: .seconds(60))
         var sizes: [(Int, Int)] = []
         view.onSize = { sizes.append(($0, $1)) }
         view.onDisplayable = { _ in }
@@ -98,7 +98,7 @@ import SwiftTerm
 
     /// 6: 大きい包み（4000×3000 pt・文字 7 pt）は、300×200 で止まり、部品は包みより小さく、余白は nil
     func testHugeHostClampsGridAndLeavesMargin() {
-        let view = TerminalHostView()
+        let view = TerminalHostView(feedBudget: .seconds(60))
         view.fontSize = 7
         var sizes: [(Int, Int)] = []
         view.onSize = { sizes.append(($0, $1)) }
@@ -115,7 +115,7 @@ import SwiftTerm
 
     /// 7: 最初の配置の前に文字の大きさを入れても、大きさは届かない。最初の配置で、表示できる → 大きさの順に1回ずつ。小さすぎる・戻る、の順も確かめる
     func testDisplayableBeforeSizeOrderAndSmallWindow() {
-        let view = TerminalHostView()
+        let view = TerminalHostView(feedBudget: .seconds(60))
         var events: [String] = []
         view.onDisplayable = { events.append("displayable(\($0))") }
         view.onSize = { events.append("size(\($0),\($1))") }
@@ -299,6 +299,48 @@ import SwiftTerm
         XCTAssertLessThan(p.b, 10, "B（実際 R,G,B = \(p.r),\(p.g),\(p.b)）")
     }
 
+    /// 決めた時間を超えたら、残りは画面の操作に番を回してから、届いた順に続ける（時間を 0 にして、1回分ずつにする）
+    func testLongOutputIsFedInTurnsAndInOrder() async throws {
+        let view = TerminalHostView(frame: CGRect(x: 0, y: 0, width: 400, height: 300), feedBudget: .zero)
+        window?.addSubview(view)
+        view.layoutIfNeeded()
+        let first = (0..<200).map { "a\($0)\r\n" }.joined(), second = "b\r\n"
+        view.feed(Data(first.utf8))
+        XCTAssertTrue(view.hasWaitingOutput, "全部を続けて食べさせない")
+        XCTAssertTrue(view.cellRows()[0].joined().hasPrefix("a"), "始めの分は、すぐ出る")
+        view.feed(Data(second.utf8))
+        XCTAssertTrue(view.hasWaitingOutput, "後から届いた物は、前の残りを追い越さない")
+        var turns = 0
+        while view.hasWaitingOutput, turns < 1_000 {   // 端末に出し終わるまでの間に、主スレッドのほかの仕事に番が回る
+            turns += 1
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        XCTAssertGreaterThan(turns, 1)
+        let lines = view.cellRows().map { $0.joined().trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        XCTAssertEqual(lines.suffix(3), ["a198", "a199", "b"])
+        view.feed(Data("ok".utf8))
+        XCTAssertFalse(view.hasWaitingOutput, "短い物は、続けて全部食べさせる")
+    }
+
+    /// 端末を作り直したら、前の端末の残りは出さない（前の画面の中身を、新しい画面に出さない）
+    func testResetDropsOutputStillWaiting() async throws {
+        let view = TerminalHostView(frame: CGRect(x: 0, y: 0, width: 400, height: 300), feedBudget: .zero)
+        window?.addSubview(view)
+        view.layoutIfNeeded()
+        let long = Data((0..<200).map { "a\($0)\r\n" }.joined().utf8)
+        view.feed(long)
+        XCTAssertTrue(view.hasWaitingOutput)
+        view.reset()
+        XCTAssertFalse(view.hasWaitingOutput)
+        view.feed(Data("new".utf8))
+        XCTAssertTrue(view.cellRows()[0].joined().hasPrefix("new"), "作り直した後の物は、待たずに出る")
+        try await Task.sleep(for: .milliseconds(50))   // 前の続きが動く時間（4ミリ秒）を過ぎるまで
+        XCTAssertEqual(view.cellRows().map { $0.joined().trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }, ["new"])
+        view.feed(long)
+        view.detachWiring()
+        XCTAssertFalse(view.hasWaitingOutput, "外した端末に、中身を残さない")
+    }
+
     /// 外した端末は解放され（AppModel が付け替えた後の形）、後から付けた端末の配線は残る
     func testDetachedHostIsReleasedAndNewWiringSurvives() throws {
         let folder = try makeTempFolder()
@@ -309,12 +351,12 @@ import SwiftTerm
                                                 machinesFile: folder.appendingPathComponent("machines.json"),
                                                 mediaRoot: folder))
         weak var weakFirst: TerminalHostView?
-        let second = TerminalHostView()
+        let second = TerminalHostView(feedBudget: .seconds(60))
         autoreleasepool {
-            let first = TerminalHostView()
+            let first = TerminalHostView(feedBudget: .seconds(60))
             weakFirst = first
             app.attachTerminal(first)
-            let replacement = TerminalHostView()
+            let replacement = TerminalHostView(feedBudget: .seconds(60))
             app.attachTerminal(replacement)
             first.detachWiring()
             _ = replacement
@@ -329,7 +371,7 @@ import SwiftTerm
 
     /// detachWiring を2回呼んでも何も起きない
     func testDetachWiringTwiceIsHarmless() {
-        let view = TerminalHostView()
+        let view = TerminalHostView(feedBudget: .seconds(60))
         view.onReply = { _ in }
         view.onSize = { _, _ in }
         view.onCellSize = { _, _ in }

@@ -23,6 +23,16 @@ final class TerminalHostView: UIView, TerminalRendering {
     }
     private(set) var lastLayout: LayoutSnapshot?
 
+    // 端末へ食べさせる仕事を、画面の操作に番を回しながら行う（設計 5.2「小分け」）。どの列がどれだけ重いかを数え切れないので、時間で切る
+    private static let feedStep = 64             // 1回に渡すバイト。重い列（画像の表示など）が1〜2個しか入らない大きさ（ふつうの文字の速さは、まとめて渡すのとほぼ同じ。実測）
+    private let feedBudget: Duration             // 続けて食べさせてよい時間
+    private var waiting: [UInt8] = []            // まだ食べさせていない物（頭の eaten バイトは済み）
+    private var eaten = 0
+    private var feedRound = 0                    // 端末を作り直すと進む。前の端末のための続きを止める
+    private var resumeScheduled = false
+    /// まだ端末に出していない物があるか（試験が読む）
+    var hasWaitingOutput: Bool { eaten < waiting.count }
+
     var onReply: ((Data) -> Void)? {
         get { relay?.onReply }
         set { ensureRelay().onReply = newValue }
@@ -34,7 +44,9 @@ final class TerminalHostView: UIView, TerminalRendering {
     /// 表示できる・できない。最初の配置で必ず1回知らせ、その後は変わったときだけ。onDisplayable(true) の後は、列・行が同じでも onSize を呼ぶ
     var onDisplayable: ((Bool) -> Void)?
 
-    override init(frame: CGRect) {
+    /// feedBudget は試験だけが替える（大きくすれば、feed から戻った時に全部出ている）
+    init(frame: CGRect = .zero, feedBudget: Duration = .milliseconds(10)) {
+        self.feedBudget = feedBudget
         super.init(frame: frame)
         clipsToBounds = true
         backgroundColor = .black
@@ -42,16 +54,53 @@ final class TerminalHostView: UIView, TerminalRendering {
         addSubview(touch)
     }
 
-    convenience init() { self.init(frame: .zero) }
-
     required init?(coder: NSCoder) { fatalError("init(coder:) は使わない") }
 
+    /// 端末へ食べさせる。軽ければ、戻った時に全部出ている。feedBudget を超えたら、残りは画面の操作に番を回してから、届いた順に続ける
     func feed(_ data: Data) {
-        term?.feed(byteArray: ArraySlice([UInt8](data)))
+        waiting.append(contentsOf: data)
+        if !resumeScheduled { eat() }
     }
 
-    /// 端末を作り直す。同期に行い、戻った時点で次の feed を受けられる
+    private func eat() {
+        let start = ContinuousClock.now
+        while hasWaitingOutput {
+            let end = min(eaten + Self.feedStep, waiting.count)
+            term?.feed(byteArray: waiting[eaten..<end])
+            eaten = end
+            let spent = ContinuousClock.now - start
+            if hasWaitingOutput, spent > feedBudget { return resume(after: min(max(spent, .milliseconds(4)), .milliseconds(100))) }
+        }
+        waiting = []
+        eaten = 0
+    }
+
+    /// 使った時間と同じだけ、画面の操作に空ける（主スレッドの半分までしか使わない）
+    private func resume(after pause: Duration) {
+        if eaten > waiting.count / 2 {
+            waiting.removeFirst(eaten)
+            eaten = 0
+        }
+        resumeScheduled = true
+        let round = feedRound
+        Task { [weak self] in
+            try? await Task.sleep(for: pause)
+            guard let self, self.feedRound == round else { return }
+            self.resumeScheduled = false
+            self.eat()
+        }
+    }
+
+    private func dropWaitingOutput() {
+        waiting = []
+        eaten = 0
+        resumeScheduled = false
+        feedRound += 1
+    }
+
+    /// 端末を作り直す。同期に行い、戻った時点で次の feed を受けられる。まだ食べさせていない物は捨てる（前の画面の中身なので、新しい端末に出さない）
     func reset() {
+        dropWaitingOutput()
         let fresh = makeTerminal()
         fresh.frame = CGRect(origin: .zero, size: CGSize(width: terminalFrameSize.width, height: terminalFrameSize.height))
         let old = term
@@ -119,6 +168,7 @@ final class TerminalHostView: UIView, TerminalRendering {
 
     /// 外される時に呼ぶ。このビュー自身の touch と、4つの閉包だけを外す
     func detachWiring() {
+        dropWaitingOutput()
         touch.detach()
         onReply = nil
         onSize = nil

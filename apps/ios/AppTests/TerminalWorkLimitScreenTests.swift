@@ -18,8 +18,8 @@ import IkesuCore
         window = nil
     }
 
-    private func host(cols: Int, rows: Int) -> TerminalHostView {
-        let view = TerminalHostView()
+    private func host(cols: Int, rows: Int, feedBudget: Duration = .seconds(60)) -> TerminalHostView {
+        let view = TerminalHostView(feedBudget: feedBudget)
         window.addSubview(view)
         view.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
         view.layoutIfNeeded()
@@ -166,6 +166,54 @@ import IkesuCore
 
     /// 番号を変えながら画面いっぱいの画像を置き続けても、守りを通るのは画面 8 枚分まで
     func testStackedImagesStopAtEightScreens() {
+    /// 上限の中の列でも、重い物を1通（48 KB）に詰めると、全部で数秒〜数十秒かかる。その間も主スレッドを長く続けて止めず、画面の操作に番が回る。
+    /// ほかの作業の重さに左右されないように、主スレッドが使った CPU 時間で測る
+    func testHeavyOutputLeavesTurnsForTheScreen() async throws {
+        let esc = "\u{1B}"
+        func fill(_ piece: String) -> String { String(repeating: piece, count: 48_000 / piece.utf8.count) }
+        let picture = "\(esc)_Ga=t,t=d,f=24,s=2,v=2,i=1,m=0;/wAA/wAA/wAA/wAA\(esc)\\"
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 4_000, height: 4_000), format: { let f = UIGraphicsImageRendererFormat(); f.scale = 1; return f }()).pngData { c in
+            UIColor.red.setFill(); c.fill(CGRect(x: 0, y: 0, width: 4_000, height: 4_000))
+        }.base64EncodedString()
+        var pieces: [String] = []
+        var rest = Substring(png)
+        while !rest.isEmpty { pieces.append(String(rest.prefix(4_096))); rest = rest.dropFirst(4_096) }
+        let largePicture = pieces.enumerated().map { n, data in
+            "\(esc)_G" + (n == 0 ? "a=t,t=d,f=100,i=2," : "") + "m=\(n == pieces.count - 1 ? 0 : 1);\(data)\(esc)\\"
+        }.joined()
+        let many = picture + (1...10_000).map { "\(esc)_Ga=p,U=1,i=1,p=\($0),c=1,r=1;\(esc)\\" }.joined()
+        let cases: [(String, String, String)] = [
+            ("画面 8 枚分の置き換え", picture, fill("\(esc)[H\(esc)_Ga=p,i=1,p=1,c=200,r=70,C=1;\(esc)\\")),
+            ("大きい PNG を1マスに置き換え", largePicture, fill("\(esc)_Ga=p,i=2,p=1,c=1,r=1,C=1;\(esc)\\")),
+            ("表示を1万個置いた後の、無い画像の削除", many, fill("\(esc)_Ga=d,d=I,i=9;\(esc)\\")),
+            ("行数いっぱいのスクロール", "", fill("\(esc)[35T")),
+            ("画面の消去", "", fill("\(esc)[2J")),
+        ]
+        func cpu() -> Double { Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e9 }
+        for (name, before, input) in cases {
+            let ready = host(cols: 50, rows: 35, feedBudget: .milliseconds(10))
+            defer { ready.removeFromSuperview() }
+            var f = filter(cols: 50, rows: 35)
+            ready.feed(f.filter(Data(before.utf8)))
+            while ready.hasWaitingOutput { try await Task.sleep(for: .milliseconds(5)) }
+            var longest = 0.0, last = cpu()
+            ready.feed(f.filter(Data(input.utf8)))
+            var turns = 0
+            while ready.hasWaitingOutput, turns < 20 {
+                longest = max(longest, cpu() - last)
+                try await Task.sleep(for: .milliseconds(1))
+                last = cpu()
+                turns += 1
+            }
+            longest = max(longest, cpu() - last)
+            print("LONGEST \(name): \(Int(longest * 1_000)) ミリ秒、番が回った回数 \(turns)")
+            XCTAssertLessThan(longest, 1, name)
+            ready.reset()   // 残りを捨てる（全部を待つと数十秒）
+            ready.feed(Data("ok".utf8))
+            XCTAssertTrue(ready.cellRows()[0].joined().hasPrefix("ok"), name)
+        }
+    }
+
         let view = host(cols: 50, rows: 20)
         var f = filter(cols: 50, rows: 20)
         view.feed(f.filter(Data("\u{1B}_Ga=t,t=d,f=24,s=2,v=2,i=1,m=0;/wAA/wAA/wAA/wAA\u{1B}\\".utf8)))

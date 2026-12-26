@@ -22,7 +22,7 @@ import IkesuFeatures
     func testScreenDataReachesRealTerminalOnlyThroughFilter() async throws {
         UIPasteboard.general.string = "before-screen-path"
         let (app, w) = startedApp()
-        let host = TerminalHostView()
+        let host = TerminalHostView(feedBudget: .seconds(60))
         window?.addSubview(host)
         host.frame = CGRect(x: 0, y: 0, width: 400, height: 300)
         host.layoutIfNeeded()
