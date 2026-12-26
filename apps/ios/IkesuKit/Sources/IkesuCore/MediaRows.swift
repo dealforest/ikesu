@@ -27,7 +27,7 @@ public enum MediaRows {
     /// cached は、その場所のものが置き場にあれば期限を返す（MediaFetcher.cachedExpiry を渡す）
     public static func rows(item: JSONValue, remoteId: String, cached: (MediaLocator) -> Date?, now: Date) -> [MediaRow] {
         var rows: [MediaRow] = []
-        var shownNames = Set<String>()
+        var shownNames = Set<[UInt16]>()   // 名前の重なりは UTF-16 の並びで比べる（正準等価の別の名前を同じと見ない。MediaLinkFinder.samePath と同じ）
         for media in item.array("media_items") {
             guard case .object = media else { continue }
             let key = media.string("key")
@@ -35,10 +35,10 @@ public enum MediaRows {
             let kindText = media["kind"]?.stringValue ?? "image"
             let name = media["name"]?.stringValue ?? key
             let size = media["size"]?.intValue
-            shownNames.insert(name)
+            shownNames.insert(Array(name.utf16))
             let locator = MediaLocator.decision(remoteId: remoteId, key: key)
             rows.append(MediaRow(
-                id: key, name: name, kind: kind(of: kindText), locator: locator,
+                id: rowID(key), name: name, kind: kind(of: kindText), locator: locator,
                 remaining: remainingText(cached(locator), now: now),
                 size: (size ?? 0) > 0 ? size : nil))
         }
@@ -46,14 +46,31 @@ public enum MediaRows {
         let (_, rest) = DecisionPresentation.detailHeadingAndBody(title: item.string("title"), body: body, kind: item.string("kind"))
         let linkSources = [body, rest].filter { !$0.isEmpty }.joined(separator: "\n")
         for found in MediaLinkFinder.findAll(linkSources) {
-            if shownNames.contains(found.displayName) { continue }
-            shownNames.insert(found.displayName)
+            if shownNames.contains(Array(found.displayName.utf16)) { continue }
+            shownNames.insert(Array(found.displayName.utf16))
             let locator = MediaLocator.path(found.normalizedPath)
             rows.append(MediaRow(
-                id: found.normalizedPath, name: found.displayName, kind: kind(of: found.kind), locator: locator,
+                id: rowID(found.normalizedPath), name: found.displayName, kind: kind(of: found.kind), locator: locator,
                 remaining: remainingText(cached(locator), now: now), size: nil))
         }
         return rows
+    }
+
+    /// 行の id。ASCII 以外と `%` を UTF-8 の `%XX` に直す（正準等価な2つのパスが、同じ id にならない。直した後も、別の物は別の id）。
+    /// ASCII だけで `%` の無い物（普通のパスと鍵）は、今と同じ文字のまま
+    static func rowID(_ s: String) -> String {
+        let hex = Array("0123456789ABCDEF".unicodeScalars)
+        var out = String.UnicodeScalarView()
+        for b in s.utf8 {
+            if b < 0x80 && b != 0x25 {
+                out.append(Unicode.Scalar(b))
+            } else {
+                out.append("%")
+                out.append(hex[Int(b >> 4)])
+                out.append(hex[Int(b & 0x0F)])
+            }
+        }
+        return String(out)
     }
 
     private static func kind(of text: String) -> MediaKind {
