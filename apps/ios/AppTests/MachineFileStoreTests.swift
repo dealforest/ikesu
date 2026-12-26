@@ -1,6 +1,7 @@
 import XCTest
 import Darwin
 import IkesuProtocol
+import IkesuFeatures
 @testable import Ikesu
 
 /// 本物のファイルで試す（一時フォルダに machines.json を置く。終わりに一時フォルダを消す）
@@ -100,6 +101,42 @@ import IkesuProtocol
         XCTAssertEqual(copy, original)
         XCTAssertEqual(try store.unreadableURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "{{{", "元は動かさない")
+    }
+
+    /// 今だけファイルを確かめられない（フォルダに入れない）→ 空の一覧にせずに投げる。直ると、元の一覧が読める
+    func testUnreachableFolderIsNotAnEmptyList() throws {
+        let inner = folder.appendingPathComponent("中", isDirectory: true)
+        try FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
+        let hidden = MachineFileStore(url: inner.appendingPathComponent("machines.json"))
+        try hidden.save([machine("A")])
+        XCTAssertEqual(chmod(inner.path, 0), 0)
+        defer { _ = chmod(inner.path, 0o700) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: hidden.url.path), "前提: 有るのに、無いと答える")
+        XCTAssertThrowsError(try hidden.load()) { error in
+            XCTAssertEqual(error as? MachineFileError, .unreadable)
+        }
+        XCTAssertEqual(chmod(inner.path, 0o700), 0)
+        XCTAssertEqual(try hidden.load().map(\.id), ["A"])
+    }
+
+    /// 起動の時に読めなかった後で直ってから PC を足すと、前からの登録が残る（空の一覧で上書きしない）
+    func testAddingAfterUnreachableStartKeepsExistingMachines() throws {
+        let inner = folder.appendingPathComponent("中", isDirectory: true)
+        try FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
+        let hidden = inner.appendingPathComponent("machines.json")
+        try MachineFileStore(url: hidden).save([machine("A")])
+        XCTAssertEqual(chmod(inner.path, 0), 0)
+        defer { _ = chmod(inner.path, 0o700) }
+        let app = AppModel(makeTestDependencies(cover: PrivacyCoverWindow(), secrets: MemorySecrets(),
+                                                operateKey: SecureEnclaveOperateKey(secrets: MemorySecrets()),
+                                                machinesFile: hidden, mediaRoot: folder))
+        app.start()
+        XCTAssertEqual(app.machines, [])
+        XCTAssertEqual(chmod(inner.path, 0o700), 0)
+        var added = machine("B")
+        added.bridge = "YnJpZGdlMg"
+        try app.addMachine(added)
+        XCTAssertEqual(try MachineFileStore(url: hidden).load().map(\.id), ["A", "B"])
     }
 
     /// 書いた後の置き換えで失敗したら、一時ファイル（登録の中身が入っている）は残らず、元のファイルは変わらない

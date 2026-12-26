@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import IkesuProtocol
 import IkesuFeatures
 
@@ -23,10 +24,11 @@ struct MachineFileStore: MachinePersisting {
     /// ファイルが無ければ空。**投げるのは**: 読めない、JSON でない、いちばん外が配列でない、**空でない配列なのに1件も読めない**。`[]` は正常な空。一部の要素だけ読めないときは、読めた分を返す（MachineList.decode と同じ捨て方）。
     /// MachineList.decode は壊れていても [] を返すので、**その前に、JSONSerialization で外側の形と要素の数を見る**（decode の結果だけで決めない）。ファイルには触らない
     func load() throws -> [Machine] {
-        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
         let data: Data
         do {
             data = try Data(contentsOf: url)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return []   // 無いと確かめられた時だけ、空。FileManager.fileExists は、確かめられない時（フォルダに入れない等）も false を返すので使わない
         } catch {
             throw MachineFileError.unreadable
         }
@@ -42,20 +44,14 @@ struct MachineFileStore: MachinePersisting {
         return list
     }
 
-    /// 同じフォルダの一時ファイルに書き、保護とバックアップからの除外を付けてから、原子的に url と置き換える。**途中で失敗したら、一時ファイルを消して投げ、url のファイルはそのまま**
+    /// 同じフォルダの一時ファイルに書き、保護とバックアップからの除外を付けてから、原子的に url と置き換える（印は、置き換えたファイルに付いたまま）。**置き換えが、失敗しうる最後の処理**: 投げた時は、必ず url のファイルはそのまま。一時ファイルは消す
     func save(_ machines: [Machine]) throws {
         let temp = url.appendingPathExtension("tmp")
-        let fm = FileManager.default
         do {
             Self.clearStaleFile(temp)
             try MachineList.encode(machines).write(to: temp)
             try Self.protect(temp)
-            if fm.fileExists(atPath: url.path) {
-                _ = try fm.replaceItemAt(url, withItemAt: temp)
-            } else {
-                try fm.moveItem(at: temp, to: url)
-            }
-            try Self.protect(url)
+            try Self.replace(url, with: temp)
         } catch {
             Self.clearStaleFile(temp)
             throw MachineFileError.writeFailed
@@ -74,16 +70,16 @@ struct MachineFileStore: MachinePersisting {
             Self.clearStaleFile(temp)
             try fm.copyItem(at: url, to: temp)
             try Self.protect(temp)
-            if fm.fileExists(atPath: unreadableURL.path) {
-                _ = try fm.replaceItemAt(unreadableURL, withItemAt: temp)
-            } else {
-                try fm.moveItem(at: temp, to: unreadableURL)
-            }
-            try Self.protect(unreadableURL)
+            try Self.replace(unreadableURL, with: temp)
         } catch {
             Self.clearStaleFile(temp)
             throw MachineFileError.writeFailed
         }
+    }
+
+    /// 置き換える（rename 1回。相手が無ければ、その名前にする）。置き換わるか、何も変わらないかのどちらか
+    private static func replace(_ target: URL, with temp: URL) throws {
+        guard rename(temp.path, target.path) == 0 else { throw MachineFileError.writeFailed }
     }
 
     /// 自分が作った一時ファイルだけを消す（フォルダは消さない）
