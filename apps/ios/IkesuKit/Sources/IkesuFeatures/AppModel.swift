@@ -35,7 +35,7 @@ import IkesuLink
     @ObservationIgnored private var toastLines: [String] = []   // 今出している知らせの行（同じ文かは、この配列で比べる）
     @ObservationIgnored private var pendingToasts: [String] = []   // 裏にいる間に出そうとした知らせ（前面へ戻った時に、1つにまとめて出す）
     @ObservationIgnored private var toastTask: Task<Void, Never>?
-    @ObservationIgnored private var toastWindowOpen = false   // 前の知らせから1秒以内（この間の次の知らせは、改行で足す）
+    @ObservationIgnored private var sinceToast: (@Sendable () -> Duration)?   // 前の知らせからの経過（1秒以内なら、次の知らせは改行で足す。消した後は、足す相手の行が無いので、置き換えと同じになる）
     @ObservationIgnored private var hourlyPrune: Task<Void, Never>?
 
     public init(_ deps: Dependencies) {
@@ -172,7 +172,7 @@ import IkesuLink
             return
         }
         // 前の文を出してから1秒以内（ちょうど1秒を含む）なら、置き換えずに行を足す。同じ文は足さない。どちらでも3秒を数え直す
-        if toastWindowOpen {
+        if let sinceToast, sinceToast() <= .seconds(1) {
             Self.appendLine(text, to: &toastLines)
         } else {
             toastLines = [text]
@@ -180,24 +180,15 @@ import IkesuLink
         showLines()
     }
 
-    /// 今の行を画面の文にして、知らせの時計を作り直す
+    /// 今の行を画面の文にして、3秒の時計を作り直す（前の時計は取り消す）
     private func showLines() {
         ui.toast = toastLines.joined(separator: "\n")
-        restartToastTimers()
-    }
-
-    /// 一時の知らせの時計を作り直す（1秒の窓 = 1秒と1ナノ秒で閉じる。ちょうど1秒は窓の中）。3秒は、張った時に決める。前の時計は取り消す
-    private func restartToastTimers() {
         toastTask?.cancel()
-        toastWindowOpen = true
-        // 両方の期限は、Task を作る前に決める（Task が走り出すまでの遅れを、期限に足さない）
-        let window = deadlineSleep(deps.clock, after: .milliseconds(1000) + .nanoseconds(1))
-        let end = deadlineSleep(deps.clock, after: .seconds(3))
+        sinceToast = elapsedTime(deps.clock)
+        let end = deadlineSleep(deps.clock, after: .seconds(3))   // 期限は、Task を作る前に決める（Task が走り出すまでの遅れを足さない）
         toastTask = Task { [weak self] in
-            do { try await window() } catch { return }   // 取り消された（次の知らせ・裏へ回った）
-            self?.toastWindowOpen = false
-            do { try await end() } catch { return }
-            guard !Task.isCancelled else { return }
+            do { try await end() } catch { return }   // 取り消された（次の知らせ・裏へ回った）
+            guard !Task.isCancelled else { return }   // 待ちが明けた後、走る前に取り消された（後の知らせを消さない）
             self?.ui.toast = nil
             self?.toastLines = []
         }
@@ -207,7 +198,6 @@ import IkesuLink
     func dropToast() {
         toastTask?.cancel()
         toastTask = nil
-        toastWindowOpen = false
         toastLines = []
         ui.toast = nil
     }
