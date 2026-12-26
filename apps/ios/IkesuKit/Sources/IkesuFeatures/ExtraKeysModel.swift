@@ -18,6 +18,7 @@ import IkesuLink
     @ObservationIgnored private weak var app: AppModel?
     @ObservationIgnored private var pressed: ExtraKey?          // いま押している追加のキー（離す・上へはじく・取り消すまで）
     @ObservationIgnored private var pressTarget: SendTarget?    // 押した時に覚えた送り先
+    @ObservationIgnored private var pressNumber = 0             // 押しの番号（押すたびに進む）
     @ObservationIgnored private var swipe: KeySwipe?
     @ObservationIgnored private var hold: Hold = .none
     @ObservationIgnored private var clock: Task<Void, Never>?   // 時計は1つ（押し続け・吹き出し・くり返しの待ちは、これだけ）
@@ -36,20 +37,26 @@ import IkesuLink
     public private(set) var bubble: Bubble?
     public var handleLabel: String { KeyPanel.handleLabel(open: open, mods: pendingMods) }   // KeyPanel.handleLabel(open:mods:)
 
-    public func touchDown(_ key: ExtraKey, y: Double) {
+    /// 返すのは、この1回の押しの番号。動いた・離した・中断した、は、その番号を付けて知らせる（指が2本重なった時に、前の指の知らせで、後のキーを動かさない）。
+    /// **前のキーを離す前に次のキーを押したら、前のキーを、離した時と同じに終わらせてから始める**（速く打った時に、前のキーが消えない）
+    @discardableResult public func touchDown(_ key: ExtraKey, y: Double) -> Int {
+        if pressed != nil { touchUp() }
         cancelHold()
+        pressNumber += 1
+        let number = pressNumber
         pressed = key
         pressTarget = app?.screen.currentTarget()
         swipe = KeySwipe(hasAlternative: key.popup != nil, threshold: Self.swipeThreshold)
         swipe?.down(y: y)
         if KeyRepeat.repeats(key) {
             // くり返すキーは、押した時に1打。最初の1打が .sent の時だけ、くり返しの時計を始める
-            guard fire(key.main, press: pressTarget, silent: false) else { return }
+            guard fire(key.main, press: pressTarget, silent: false) else { return number }
             hold = .repeatKey(key)
             arm(.seconds(KeyRepeat.delay)) { [weak self] in self?.repeatTick() }
         } else if key.popup != nil {
             arm(Self.bubbleDelay) { [weak self] in self?.showBubble() }
         }
+        return number
     }
 
     /// くり返しの1回。送り先が替わった・送れなかったら、くり返しを止める（知らせと認証は出さない）
@@ -68,8 +75,8 @@ import IkesuLink
         bubble = Bubble(key: key, up: swipe?.up ?? false)
     }
 
-    public func touchMoved(y: Double) {
-        guard let key = pressed, let swipe else { return }
+    public func touchMoved(y: Double, press number: Int? = nil) {
+        guard isLatest(number), let key = pressed, let swipe else { return }
         let (changed, press) = swipe.move(y: y, bubbleShown: bubble != nil)
         if changed, bubble != nil { bubble = Bubble(key: key, up: swipe.up) }
         // 吹き出しを待たずに素早く上へはじいた: 代わりのキーを、その場で1回だけ打つ
@@ -82,7 +89,8 @@ import IkesuLink
         }
     }
 
-    public func touchUp() {
+    public func touchUp(press number: Int? = nil) {
+        guard isLatest(number) else { return }
         let shown = bubble != nil
         let key = pressed
         let sw = swipe
@@ -101,7 +109,14 @@ import IkesuLink
         }
     }
 
-    public func touchCancelled() { cancelHold() }
+    /// 指の動きが、途中で終わった（シートが出た・キーの段が消えた、など）: 何も打たずに止める
+    public func touchCancelled(press number: Int? = nil) {
+        guard isLatest(number) else { return }
+        cancelHold()
+    }
+
+    /// 今の押しの番号か（番号を付けない知らせは、いつも今の押しの物とみなす）
+    private func isLatest(_ number: Int?) -> Bool { number == nil || number == pressNumber }
 
     /// **外付けキーの押し続け**（設計 6.3。**時計は、追加のキーのくり返しと同じ1つ・同じ速さ** = KeyRepeat.delay の後、KeyRepeat.interval ごと。新しい時計を作らない）。
     /// **押された知らせが来たら: 前のくり返し（追加のキー・外付けキー）を止め、bytes を1回送り、**それが .sent で**、repeats なら、時計を初めから始め直す**（時計を始める条件は、touchDown のコメント）。**同じキーの知らせがもう一度来ても、同じ扱い**（無視しない）:

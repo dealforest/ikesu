@@ -397,6 +397,44 @@ import IkesuFeatures
         XCTAssertEqual(repeatStarts, plainStarts, "送れなかった最初の一打では、くり返しの時計を始めない")
     }
 
+    /// 指が2本重なって、前のキーを離す前に次を押しても、両方が1回ずつ、押した順に打たれる。前の指を離した知らせは、後のキーに効かない
+    func testOverlappingPressesSendBothOnceInOrder() async throws {
+        let f = try await operable()
+        let slash = try XCTUnwrap(ExtraKeys.rows.joined().first { $0.label == "/" })
+        let dollar = try XCTUnwrap(ExtraKeys.rows.joined().first { $0.label == "$" })
+        let first = f.keys.touchDown(slash, y: 0)
+        XCTAssertEqual(inputs(f.link), [], "前提: 離した時に打つキー")
+        let second = f.keys.touchDown(dollar, y: 0)
+        XCTAssertEqual(inputs(f.link), [Data("/".utf8)], "次を押したら、前のキーを打つ")
+        f.keys.touchMoved(y: -100, press: first)
+        f.keys.touchUp(press: first)
+        f.keys.touchCancelled(press: first)
+        XCTAssertEqual(inputs(f.link), [Data("/".utf8)], "前の指の知らせでは、後のキーを動かさない")
+        f.keys.touchUp(press: second)
+        XCTAssertEqual(inputs(f.link), [Data("/".utf8), Data("$".utf8)])
+        f.keys.touchUp(press: second)
+        XCTAssertEqual(inputs(f.link).count, 2, "もう一度離しても打たない")
+    }
+
+    /// くり返すキーを押している間に、前の指を離しても・中断しても、くり返しは続く。自分の指が中断したら止まる
+    func testEarlierFingerDoesNotStopTheRepeatOfTheLaterKey() async throws {
+        let f = try await operable()
+        let slash = try XCTUnwrap(ExtraKeys.rows.joined().first { $0.label == "/" })
+        let first = f.keys.touchDown(slash, y: 0)
+        let second = f.keys.touchDown(arrow, y: 0)
+        XCTAssertEqual(inputs(f.link).count, 2)
+        f.keys.touchUp(press: first)
+        f.keys.touchCancelled(press: first)
+        try await waitFor { f.w.clock.waiting >= 1 }
+        f.w.clock.advance(by: .milliseconds(350))
+        try await waitFor { inputs(f.link).count == 3 }
+        try await waitFor { f.w.clock.waiting >= 1 }
+        f.keys.touchCancelled(press: second)
+        f.w.clock.advance(by: .milliseconds(500))
+        await settle()
+        XCTAssertEqual(inputs(f.link).count, 3, "自分の指が中断したら止まる")
+    }
+
     /// 押している間に画面が開き直され、新しい画面へ送れる状態になっていても、押した時の画面でなければ打たない（吹き出しの文字も同じ）
     func testReopenedScreenBeforeReleaseSendsNothing() async throws {
         let f = try await operable()
