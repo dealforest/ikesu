@@ -230,6 +230,9 @@ final class ScreenFlowTests: XCTestCase {
         app.selectMachine(id: "B")
         app.selectMachine(id: "A")
         try await waitFor { scSent(link, "screen_open").count == 2 }
+        await w.clock.settle()
+        XCTAssertEqual(scSent(link, "screen_open").count, 2, "開き直すのは1回だけ")
+        XCTAssertFalse(app.screen.manualReopenRequired)
         withExtendedLifetime(t) {}
     }
 
@@ -732,6 +735,8 @@ final class ScreenFlowTests: XCTestCase {
         app.showBanner("PC 側: 画面", source: "A", kind: .screenOpen)
         link.emit(.message(jmsg("screen_opened", ["screen": .int(5)])))
         try await waitFor { app.ui.banner == nil }
+        XCTAssertEqual(app.screen.screenId, 5)
+        XCTAssertNil(app.ui.toast)
         withExtendedLifetime(t) {}
     }
 
