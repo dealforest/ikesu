@@ -33,9 +33,9 @@ final class UrlFinderTests: XCTestCase {
 
     // 記号が長く続く本文でも固まらない（外すたびに数え直す書き方だと、この長さで1分を超える）
     func testManyTrailingBracketsAreFast() {
-        let start = Date()
+        let start = cpuNow()
         XCTAssertEqual(urls("https://x.com/a" + String(repeating: ")", count: 100_000)), ["https://x.com/a"])
-        XCTAssertLessThan(Date().timeIntervalSince(start), 2)
+        XCTAssertLessThan(cpuNow() - start, .seconds(2))
     }
 
     func testTrailingDot() {

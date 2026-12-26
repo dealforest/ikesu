@@ -18,11 +18,11 @@ final class ScreenSpeedTests: ScreenNativeTestCase {
         s.viewSize(cols: 80, rows: 24)
         XCTAssertEqual(acceptedCount(link, "screen_open"), 1)
         let gen = try XCTUnwrap(rig.cm.sources["A"]?.generation)
-        let start = ContinuousClock.now
+        let start = cpuNow()
         for i in 0..<100_000 {
             _ = feed(s, gen, screenData(Int64(5 + i % 2), Data([0x41])))
         }
-        XCTAssertLessThan(ContinuousClock.now - start, .seconds(1), "10万個の片は1秒以内")
+        XCTAssertLessThan(cpuNow() - start, .seconds(1), "10万個の片は1秒以内")
         XCTAssertNil(s.screenId, "片を持っただけで、画面は開かない")
         // 開く応答（番号5）で、番号5の片だけが、届いた順に流れる（10万個のうち5万個）
         try await deliver(rig, link, screenOpened(5))
@@ -36,11 +36,11 @@ final class ScreenSpeedTests: ScreenNativeTestCase {
         s.viewSize(cols: 80, rows: 24)
         traceCallbacks(rig, s)
         let gen = try XCTUnwrap(rig.cm.sources["A"]?.generation)
-        let start = ContinuousClock.now
+        let start = cpuNow()
         for _ in 0..<100_000 {
             XCTAssertNil(feed(s, gen, screenData(5, Data())))
         }
-        XCTAssertLessThan(ContinuousClock.now - start, .seconds(1))
+        XCTAssertLessThan(cpuNow() - start, .seconds(1))
         XCTAssertEqual(s.earlyPieceCountForTest(source: "A"), 0, "空の片は持たない")
         // 空の片は上限の量に入らないので、2 MiB ちょうどの片は、まだ上限の中で受ける
         XCTAssertNil(feed(s, gen, screenData(5, Data(repeating: 0x41, count: 2 * 1024 * 1024))), "空の片が量を使っていない")
@@ -77,13 +77,13 @@ final class ScreenSpeedTests: ScreenNativeTestCase {
         let title = String(repeating: "t", count: 500 * 1024)
         let rows: [[String: Any]] = (0..<10_000).map { ["label": "r\($0)"] }
         func menu(sel: Int) -> String { json(["kind": "menu", "title": title, "sel": sel, "filterable": false, "items": rows]) }
-        let start = ContinuousClock.now
+        let start = cpuNow()
         _ = feed(s, gen, screenData(5, signal(menu(sel: 0))))
-        XCTAssertLessThan(ContinuousClock.now - start, .seconds(1), "1回目")
+        XCTAssertLessThan(cpuNow() - start, .seconds(1), "1回目")
         let n1 = try XCTUnwrap(s.nativeShownID)
-        let second = ContinuousClock.now
+        let second = cpuNow()
         _ = feed(s, gen, screenData(5, signal(menu(sel: 1))))
-        XCTAssertLessThan(ContinuousClock.now - second, .seconds(1), "2回目")
+        XCTAssertLessThan(cpuNow() - second, .seconds(1), "2回目")
         XCTAssertEqual(s.nativeShownID, n1, "選んでいる行だけが違う合図は、出し直しにならない")
     }
 

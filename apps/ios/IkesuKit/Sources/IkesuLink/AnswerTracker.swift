@@ -200,7 +200,8 @@ public enum AnswerOutcome: Equatable, Sendable {
         if case .answered = statuses[id] { return nil }
         guard canOperate(decision) else { return nil }
         let sequence = UUID().uuidString
-        let draft = drafts[id] ?? Draft()
+        var draft = drafts[id] ?? Draft()
+        if !decision.raw.bool("allow_text") { draft.text = ""; draft.images = [] }   // 画面に出ていないコメントと写真を、知らないうちに送らない（下書きには残す）
         let options = Self.orderedOptions(draft.options, decision: decision)
         let estimate = Self.estimatedSize(remoteId: decision.remoteId, options: options, text: draft.text, images: draft.images)
         guard canHold(estimate <= maxMessage ? estimate : 0) else {   // 画像を base64 にする前に断る（断る回答のために、大きな写しを作らない）

@@ -91,9 +91,9 @@ final class PaneFrameSearchTests: XCTestCase {
         rows.append(blankRow(300))
         for _ in 0..<99 { rows.append([String](repeating: "┼", count: 300)) }
         let s = screen(rows)
-        let start = ContinuousClock.now
+        let start = cpuNow()
         let content = TerminalPress.read(s, col: 151, row: 101)
-        let elapsed = ContinuousClock.now - start
+        let elapsed = cpuNow() - start
         XCTAssertLessThan(elapsed, .seconds(1))
         XCTAssertEqual(content.text, "", "押した行が空白なので、枠は見つからない（読めるのは押した所だけ）")
     }
@@ -106,9 +106,9 @@ final class PaneFrameSearchTests: XCTestCase {
         rows.append([String](repeating: "┼", count: 300))          // 101行目も壁
         for _ in 0..<99 { rows.append([String](repeating: "│", count: 300)) }   // 下は角が1つも合わない
         let s = screen(rows)
-        let start = ContinuousClock.now
+        let start = cpuNow()
         let frame = TerminalPress.searchFrame(s, x: 150, y: 100)
-        let elapsed = ContinuousClock.now - start
+        let elapsed = cpuNow() - start
         XCTAssertLessThan(elapsed, .seconds(1))
         XCTAssertNil(frame, "下の角が合わないので、どの組でも枠は無い")
     }

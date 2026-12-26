@@ -14,7 +14,7 @@ regenerate_project() {
 }
 
 # アプリの単体試験の一覧を作る: AppTests/ の *Tests.swift のファイル名（= クラス名）から
-# IkesuAppTests/<クラス> の行を .build/app-classes.txt に書く。KeychainIsolationTests は除く（T29 が専用に流す）。
+# IkesuAppTests/<クラス> の行を .build/app-classes.txt に書く。KeychainIsolationTests は除く（e1-final が、2つの構成で専用に流す）。
 app_test_classes() {
   mkdir -p .build
   : > .build/app-classes.txt

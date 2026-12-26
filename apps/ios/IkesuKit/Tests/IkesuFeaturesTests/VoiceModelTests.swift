@@ -32,8 +32,12 @@ import IkesuLink
     func requestAccess() async -> Bool {
         accessCalls += 1
         guard holdAccess else { return accessAnswer }
-        return await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in accessWaiters.append(c) }
+        let granted = await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in accessWaiters.append(c) }
+        cancelledAtAnswer.append(Task.isCancelled)
+        return granted
     }
+    /// 止めていた requestAccess に答えた時、その準備の Task が取り消されていたか（答えた順）
+    private(set) var cancelledAtAnswer: [Bool] = []
     /// 止めている requestAccess の、呼ばれた順で index 番目に答える
     func answerAccess(_ granted: Bool, at index: Int = 0) {
         accessWaiters.remove(at: index).resume(returning: granted)
@@ -323,6 +327,75 @@ final class VoiceModelTests: XCTestCase {
             XCTAssertEqual(v.state, .idle, event)
             XCTAssertEqual(sp.accessCalls, 0, "\(event): 許可も聞かない")
             XCTAssertEqual(sp.startCalls, 0, event)
+        }
+    }
+
+    /// 準備中・録音中に、開いている詳細がコメントを書けない物になったら、止めて捨てて知らせる（🎤 が消えて、止める所が無くなるため）。ほかの判断待ちの変化・書けるままの更新では、続ける
+    @MainActor func testRecordingStopsWhenTheOpenCommentCloses() async throws {
+        func item(_ id: String, _ extra: [String: JSONValue]) -> JSONValue {
+            .object(["id": .string(id), "title": .string("題"), "notify": .bool(true), "allow_text": .bool(true)].merging(extra) { $1 })
+        }
+        let closed: [String: [String: JSONValue]] = ["allow_text が false": ["allow_text": .bool(false)], "見出しだけ": ["locked": .bool(true)]]
+        for (name, extra) in closed {
+            for phase in ["準備中", "録音中"] {
+                let label = "\(name)・\(phase)"
+                let (app, w, sp) = try await voiceCommentApp()
+                let link = w.links.made[0]
+                let v = VoiceModel(app: app)
+                sp.holdAccess = phase == "準備中"
+                let starting = try v.startForComment(detailOf(app, "A~d1"))
+                if phase == "準備中" { try await waitFor { sp.pendingAccess == 1 } } else { await starting?.value }
+                XCTAssertEqual(v.state, phase == "準備中" ? .preparing : .recording, label)
+
+                link.emit(.message(jmsg("snapshot", ["decisions": .array([item("d1", ["title": .string("新しい題")]), item("d2", extra)])])))
+                try await waitFor { app.store.items.first?.raw["title"] == .string("新しい題") }
+                await settle()
+                XCTAssertNotEqual(v.state, .idle, "\(label): 書けるままの更新と、ほかの判断待ちの変化では続ける")
+
+                link.emit(.message(jmsg("snapshot", ["decisions": .array([item("d1", extra), item("d2", [:])])])))
+                try await waitFor { v.state == .idle }
+                XCTAssertNil(v.owner, label)
+                XCTAssertEqual(app.ui.toast, "コメントを書けなくなったので、録音を止めました", label)
+                XCTAssertEqual(sp.cancelCalls, phase == "準備中" ? 0 : 1, label)
+                sp.drain()
+                await starting?.value
+                XCTAssertEqual(sp.startCalls, phase == "準備中" ? 0 : 1, "\(label): 後から始まらない")
+            }
+        }
+    }
+
+    /// 文字にしている間に、コメントを書けない物になったら、結果を黙って捨てる
+    @MainActor func testTranscriptIsDroppedWhenTheCommentClosed() async throws {
+        let (app, w, sp) = try await voiceCommentApp()
+        let v = VoiceModel(app: app)
+        try await v.startForComment(detailOf(app, "A~d1"))?.value
+        sp.holdStop = true
+        let stopping = Task { await v.stop() }
+        try await waitFor { sp.pendingStop == 1 }
+        w.links.made[0].emit(.message(jmsg("snapshot", ["decisions": .array([.object(["id": .string("d1"), "title": .string("題"), "notify": .bool(true), "allow_text": .bool(false)])])])))
+        try await waitFor { app.store.items.first?.raw["allow_text"] == .bool(false) }
+        await settle()
+        XCTAssertEqual(v.state, .transcribing, "文字にしている間は止めない")
+        sp.releaseStop("話した文")
+        await stopping.value
+        XCTAssertEqual(v.state, .idle)
+        XCTAssertEqual(app.answers.draft(for: "A~d1").text, "")
+        XCTAssertNil(app.ui.toast)
+    }
+
+    /// 許可を待っている間にやめたら、準備の Task も取り消す（音声認識の側が、続きの許可を聞かずに済む）。やめていなければ取り消さない
+    @MainActor func testCancellingWhilePreparingCancelsTheAccessRequest() async throws {
+        for stops in [true, false] {
+            let (app, _, sp) = try await voiceCommentApp()
+            let v = VoiceModel(app: app)
+            sp.holdAccess = true
+            let starting = try v.startForComment(detailOf(app, "A~d1"))
+            try await waitFor { sp.pendingAccess == 1 }
+            if stops { v.cancel() }
+            sp.answerAccess(true)
+            await starting?.value
+            XCTAssertEqual(sp.cancelledAtAnswer, [stops])
+            XCTAssertEqual(v.state, stops ? .idle : .recording)
         }
     }
 
@@ -892,9 +965,9 @@ final class VoiceModelTests: XCTestCase {
         rig.app.answers.setDraft(Draft(text: String(repeating: "x", count: 1_000_000)), for: "A~d1")
         rig.sp.stopText = String(repeating: "あ", count: 300_000)
         try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
-        let started = ContinuousClock.now
+        let started = cpuNow()
         await rig.voice.stop()
-        let took = started.duration(to: ContinuousClock.now)
+        let took = cpuNow() - started
         XCTAssertLessThan(took, .seconds(1))
         XCTAssertEqual(rig.app.answers.draft(for: "A~d1").text.unicodeScalars.count, 1_000_000 + 1 + 300_000)
     }
@@ -904,9 +977,9 @@ final class VoiceModelTests: XCTestCase {
         let rig = try await voiceRig(screen: true)
         rig.sp.stopText = String(repeating: "a\n", count: 500_000)
         await rig.voice.startForScreen(restoreToInputLine: rig.restores.closure())?.value
-        let started = ContinuousClock.now
+        let started = cpuNow()
         await rig.voice.stop()
-        let took = started.duration(to: ContinuousClock.now)
+        let took = cpuNow() - started
         XCTAssertLessThan(took, .seconds(1))
         // 1回の送信の上限があるので、打つ文字は小さく分けて送られる。全部を合わせて数える
         XCTAssertEqual(voiceTyped(rig.a).reduce(0) { $0 + $1.utf8.count }, 1_000_000)

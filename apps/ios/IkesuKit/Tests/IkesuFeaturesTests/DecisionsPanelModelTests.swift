@@ -45,7 +45,9 @@ private func mediaItem(_ key: String, name: String = "a.png", kind: String = "im
 /// 観察用の「詳細を離れた」の受け手（DetailObserving。VoiceModel の代わり）
 @MainActor private final class DetailSpy: DetailObserving {
     var left: [String] = []
+    var closed: [String] = []
     func detailLeft(decisionId: String) { left.append(decisionId) }
+    func commentClosed(decisionId: String) { closed.append(decisionId) }
 }
 
 /// 条件を待つ（AppModelTests の waitFor と同じ。失敗した行を報告する）
@@ -165,12 +167,12 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         app.store.applySnapshot(source: "A", machineName: "PC A", message: snapshot(items))
         XCTAssertEqual(app.store.items.count, 10_000)
         let panel = DecisionsPanelModel(app: app)
-        let start = Date()
+        let start = cpuNow()
         let rows = panel.rows
-        let elapsed = Date().timeIntervalSince(start)
+        let elapsed = cpuNow() - start
         XCTAssertEqual(rows.count, 10_000)
         XCTAssertEqual(panel.count, 10_000)
-        XCTAssertLessThan(elapsed, 1.0, "1万件の一覧を1回作るのは1秒以内")
+        XCTAssertLessThan(elapsed, .seconds(1), "1万件の一覧を1回作るのは1秒以内")
     }
 
     // MARK: 開く・閉じる・戻る・設定
@@ -1118,6 +1120,82 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         try await waitLine(#line) { count(link, "answer") == 1 }
     }
 
+    /// 開いている間に、コメントを書けない物になったら、書きかけのコメントと写真は回答に入れない（下書きには残り、書けるように戻れば、また入る）
+    @MainActor func testAnswerLeavesOutHiddenCommentAndPhotos() async throws {
+        for allowed in [false, true] {
+            let (app, _, link, panel) = try await panelFixture([decision("d1")])
+            let d = try openDetail(panel, "A~d1")
+            d.toggle(option: "o2")
+            d.draft.text = "書きかけ"
+            await d.addAttachment(load: { pngData() })
+            XCTAssertEqual(d.draft.images.count, 1, "前提: 写真が付いている")
+            link.emit(.message(snapshot([decision("d1", allowText: false)])))
+            try await waitLine(#line) { !d.allowText }
+            if allowed {
+                link.emit(.message(snapshot([decision("d1")])))
+                try await waitLine(#line) { d.allowText }
+            }
+            XCTAssertEqual(d.draft.text, "書きかけ", "下書きには残す")
+            d.answer(voiceBusy: false)
+            try await waitLine(#line) { count(link, "answer") == 1 }
+            let sent = answers(link)[0]
+            XCTAssertEqual(sent.array("options"), [.string("o2")], "選んだ物は送る")
+            XCTAssertEqual(sent.string("text"), allowed ? "書きかけ" : "", "書ける \(allowed)")
+            XCTAssertEqual(sent.array("images").count, allowed ? 1 : 0, "書ける \(allowed)")
+            _ = app
+        }
+    }
+
+    /// 写真を読んでいる間に、コメントを書けない物になったら、読み終えた写真を足さない
+    @MainActor func testPhotoLoadedAfterCommentClosedIsDropped() async throws {
+        let (_, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        let held = HeldLoad()
+        async let done: Void = d.addAttachment(load: { await held.load() })
+        try await waitLine(#line) { held.isWaiting }
+        link.emit(.message(snapshot([decision("d1", allowText: false)])))
+        try await waitLine(#line) { !d.allowText }
+        held.release(pngData())
+        await done
+        XCTAssertEqual(d.draft.images, [], "見えない添付を作らない")
+        XCTAssertFalse(d.attachmentLoading, "読み込み中は解ける")
+        XCTAssertNil(d.attachmentError)
+    }
+
+    /// 開いている詳細が、コメントを書けない物になったら、録音の持ち主へ知らせる。書けるまま・ほかの判断待ちの変化・閲覧のみでは、知らせない
+    @MainActor func testCommentClosedIsToldOnlyForTheOpenDetail() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1"), decision("d2")])
+        let spy = DetailSpy()
+        app.register(detail: spy)
+        _ = try openDetail(panel, "A~d1")
+        link.emit(.message(snapshot([decision("d1"), decision("d2", allowText: false)])))
+        try await waitLine(#line) { app.store.items.contains { !$0.raw.bool("allow_text") } }
+        await settle()
+        XCTAssertEqual(spy.closed, [], "ほかの判断待ちの変化では知らせない")
+        link.emit(.message(snapshot([decision("d1", allowText: false), decision("d2")])))
+        try await waitLine(#line) { !spy.closed.isEmpty }
+        XCTAssertEqual(Set(spy.closed), ["A~d1"])
+        XCTAssertEqual(panel.detail?.decisionId, "A~d1", "詳細は開いたまま")
+        XCTAssertEqual(spy.left, [])
+
+        // 見出しだけになった時も知らせる
+        link.emit(.message(snapshot([decision("d1"), decision("d2")])))
+        try await waitLine(#line) { panel.detail?.allowText == true }
+        spy.closed = []
+        link.emit(.message(snapshot([decision("d1", extra: ["locked": .bool(true)]), decision("d2")])))
+        try await waitLine(#line) { !spy.closed.isEmpty }
+        XCTAssertEqual(Set(spy.closed), ["A~d1"])
+
+        // 切れて閲覧のみになっただけでは、知らせない（録音は続ける）
+        link.emit(.message(snapshot([decision("d1"), decision("d2")])))
+        try await waitLine(#line) { panel.detail?.locked == false }
+        spy.closed = []
+        link.finish(LinkClose(kind: .other))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
+        await settle()
+        XCTAssertEqual(spy.closed, [])
+    }
+
     @MainActor func testNilLoadThenAnswerSendsWithoutPhoto() async throws {
         let (_, _, link, panel) = try await panelFixture([decision("d1")])
         let d = try openDetail(panel, "A~d1")
@@ -1465,10 +1543,10 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         let d = try openDetail(panel, "A~m1")
         let singles = (0..<count).map { "s\($0)" }
         d.draft = Draft(options: singles)
-        let started = ContinuousClock.now
+        let started = cpuNow()
         d.toggle(option: "g1")
         d.choose(group: "big", option: "g2")
-        let elapsed = started.duration(to: ContinuousClock.now)
+        let elapsed = cpuNow() - started
         XCTAssertEqual(d.draft.options, singles + ["g2"])
         XCTAssertLessThan(elapsed, .seconds(1))
     }
@@ -1860,11 +1938,11 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         let big = String(repeating: "あ", count: 1_000_000)   // 約 1 MB の本文
         let (_, _, _, panel) = try await panelFixture([decision("big", extra: ["body": .string(big)])])
         let d = try openDetail(panel, "A~big")
-        let start = Date()
+        let start = cpuNow()
         let parts = d.parts
-        let elapsed = Date().timeIntervalSince(start)
+        let elapsed = cpuNow() - start
         XCTAssertFalse(parts.isEmpty)
-        XCTAssertLessThan(elapsed, 1.0, "1 MB の本文でも、中身を作るのは1秒以内")
+        XCTAssertLessThan(elapsed, .seconds(1), "1 MB の本文でも、中身を作るのは1秒以内")
     }
 
     // 1通の上限を超える回答は、送らず .failed にする（小さい上限での試験は IkesuLinkTests/AnswerLimitTests。ここでは、失敗の表示だけを見る: testAnswerFailedWithEmptyShowsPCTextAndNoSecondTry）
