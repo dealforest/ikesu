@@ -1,13 +1,17 @@
 import XCTest
 
-/// スクロールする一覧の中の物を、見えて押せる（isHittable）まで送る。試験は一覧を swipeUp・swipeDown で直接送らない。
+/// スクロールする一覧の中の物を、見えて押せるまで送る。試験は一覧を swipeUp・swipeDown で直接送らない。
+/// 「押せる」は、isHittable に加えて、真ん中が画面の下の端（ホームへ戻る操作の帯）より上にあること。isHittable は端に数ポイント見えただけで true になり、
+/// その時のタップは帯に落ちて、何も起きない（測って確かめた: 高さ 874 の画面で、貼り付けの欄を y = 871.7 で3回押しても、キーボードが付かなかった）。
 /// 送り方: 一覧の中ほどから引き、止めてから離す（press → drag → hold）。距離は一覧の高さの 35%。
 /// 下へ `maxSwipes` 回、無ければ上へ `maxSwipes` 回まで送る。見つかったら true。上にあると分かっている物は `upFirst` で上から探す。
 /// 試験の「無い」を確かめる物は、この関数を通さない（先に、残る行か戻った画面を見てから exists を見る）。
 @MainActor
 @discardableResult
 func scrollIntoView(_ element: XCUIElement, in list: XCUIElement, maxSwipes: Int = 8, upFirst: Bool = false) -> Bool {
-    if element.exists && element.isHittable { return true }
+    let homeStrip: CGFloat = 34
+    func reachable() -> Bool { element.exists && element.isHittable && element.frame.midY < list.frame.maxY - homeStrip }
+    if reachable() { return true }
     let distance: CGFloat = 0.35
     let middle: CGFloat = 0.5
     let down = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: middle))
@@ -17,7 +21,7 @@ func scrollIntoView(_ element: XCUIElement, in list: XCUIElement, maxSwipes: Int
     for (from, to) in upFirst ? [(up, upTo), (down, downTo)] : [(down, downTo), (up, upTo)] {
         for _ in 0..<maxSwipes {
             from.press(forDuration: 0.02, thenDragTo: to, withVelocity: .default, thenHoldForDuration: 0.1)
-            if element.waitForExistence(timeout: 1), element.isHittable { return true }
+            if element.exists || element.waitForExistence(timeout: 1), reachable() { return true }
         }
     }
     return false
