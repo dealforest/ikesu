@@ -1,14 +1,44 @@
 import XCTest
 
+/// 相手（PC・中継）の様子を見る命令の失敗
+struct ObservationFailure: Error { let command: [String] }
+
 /// 画面のシナリオ（S6・S7・S8・S9・S10・S12）が共有する道具。部品を探す element・decisionRow は E2EHelpers.swift の物を使う。
 extension E2ECase {
     /// 入力欄の案内が「切れている間」の文
     static let disconnectedHint = "再接続中（送信できません）"
 
-    /// PC の HOME のファイルを読む（無ければ nil）
-    func pcText(_ pc: String, _ path: String) -> String? {
-        guard let r = try? bridge.run(["read", pc, path]), r.rc == 0 else { return nil }
-        return r.out
+    /// PC の HOME のファイルを読む。nil は「ファイルが無い」だけ（終わりの値 44）。
+    /// ほかの失敗（相手と話せない・読めない）は、「送られていない」と取り違えないように、その場で試験を落とす
+    func pcText(_ pc: String, _ path: String, file: StaticString = #filePath, line: UInt = #line) -> String? {
+        do {
+            let r = try bridge.run(["read", pc, path])
+            if r.rc == 0 { return r.out }
+            if r.rc != 44 { XCTFail("PC \(pc) の \(path) を読めない（終了 \(r.rc)）: \(r.err)", file: file, line: line) }
+        } catch {
+            XCTFail("PC \(pc) の \(path) を読む命令が終わらない: \(error)", file: file, line: line)
+        }
+        return nil
+    }
+
+    /// 相手の見張りの命令を流し、出力を返す。失敗したら試験を止める（前後とも失敗して「変わっていない」になるのを防ぐ）
+    func observe(_ args: String..., file: StaticString = #filePath, line: UInt = #line) throws -> String {
+        let r = try bridge.run(args)
+        guard r.rc == 0 else {
+            XCTFail("相手の様子を見られない（\(args.joined(separator: " "))、終了 \(r.rc)）: \(r.err)", file: file, line: line)
+            throw ObservationFailure(command: args)
+        }
+        return r.out.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// 数を返す命令（screen-opens・relay-requests・http-requests）の値。数でなければ試験を止める
+    func observeCount(_ args: String..., file: StaticString = #filePath, line: UInt = #line) throws -> Int {
+        let r = try bridge.run(args)
+        guard r.rc == 0, let n = Int(r.out.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            XCTFail("相手の数を読めない（\(args.joined(separator: " "))、終了 \(r.rc)）: [\(r.out)] \(r.err)", file: file, line: line)
+            throw ObservationFailure(command: args)
+        }
+        return n
     }
 
     /// 差し込み口の認証の記録の行数（HookSigner が署名を求められるたびに1行足す）

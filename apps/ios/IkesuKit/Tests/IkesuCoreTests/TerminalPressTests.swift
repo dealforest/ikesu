@@ -336,6 +336,19 @@ final class TerminalPressTests: XCTestCase {
                        ["/Users/sample/Downloads/ikesu-report.html", "~/Desktop/check_screen.png"])
     }
 
+    /// 同じパスが何行も出ている時、どの行を押しても、押した所のパスが分かる。
+    /// 「アプリ内で開く」には、押したパスが先に、同じパスは1つだけ並ぶ
+    func testPressingAnyRepeatOfTheSamePathFindsIt() {
+        let path = "/tmp/a/report.html"
+        let b = screen(wideFrame(["$ open /var/other.html", path, path, path]))
+        for row in 3...5 {
+            let pressed = TerminalPress.read(b, col: 5, row: row)
+            XCTAssertEqual(pressed.mediaLink?.normalizedPath, path, "\(row) 行目")
+            XCTAssertEqual(pressed.paneMediaLinks.map { $0.normalizedPath }, [path, "/var/other.html"], "\(row) 行目")
+        }
+        XCTAssertNil(TerminalPress.read(b, col: 3, row: 2).mediaLink, "パスでない所を押した時は無い")
+    }
+
     // B7: 折り返した1つの長い行。copyText は1行に戻り、rawText は画面どおりの2行になる。
     func testRawTextKeepsDrawnRowsWhileCopyTextRejoinsThem() {
         // 1行目は幅 90 の内側の 88 マス。次の行の最初の語（9字）は入らないので、折り返しと判定される。

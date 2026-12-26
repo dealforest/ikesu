@@ -19,6 +19,16 @@ build_go_peer() {
   export IKESU_GO_PEER="$CHECK_IOS/.build/gopeer"
 }
 
+# 画面がロックされている間の Mac は、守りつき（FileProtectionType.complete）のファイルを開かせない（Operation not permitted）。
+# 写真・動画の置き場の試験が 100 件以上「一時ファイルを開けませんでした」で落ち、コードの間違いに見えるので、流す前に理由を言って失敗にする。
+# 端末（シミュレータ）の中では開ける。CI の Mac にはこの値が無いので、そのまま進む。
+require_unlocked_screen() {
+  if ioreg -n Root -d1 -a 2>/dev/null | grep -A1 'CGSSessionScreenIsLocked' | grep -q '<true/>'; then
+    echo "失敗: Mac の画面がロックされている。守りつきのファイルを開けず、置き場の試験が落ちる。ロックを外してから流す" >&2
+    return 1
+  fi
+}
+
 # 前の計測の結果（回数の記録と JSON）を消す。残っていると、今は無い試験が通した行まで数えてしまう。
 clear_codecov() {
   [ -d "$CHECK_IOS/IkesuKit/.build" ] || return 0

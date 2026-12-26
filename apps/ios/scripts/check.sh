@@ -77,6 +77,8 @@ elapsed=$(( $(date +%s) - start ))
 
 if [ -f "$flag" ]; then
   echo "止めました: $name は ${limit} 秒（期限）を超えたので、自分が起こしたプロセスを止めた" >&2
+  # 強制終了で片付けが途中で切れるので、作った端末と相手を、控えから片付ける
+  case "$name" in e1-*) bash "$HERE/check.d/_e1-reclaim.sh" >&2 || echo "失敗: 片付けられない物が残った" >&2 ;; esac
   rc=124
 fi
 if [ "$rc" -eq 0 ]; then

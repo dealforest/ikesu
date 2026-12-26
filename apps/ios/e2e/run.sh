@@ -36,6 +36,7 @@ kill_named() {
   cmd="$(ps -o command= -p "$pid" 2>/dev/null || true)"
   if [ -n "$cmd" ] && [[ "$cmd" == *"$T"* ]]; then
     kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+    kill -CONT -- "-$pid" 2>/dev/null || kill -CONT "$pid" 2>/dev/null || true   # 一時停止中は、起こすまで TERM を受けない
     for i in $(seq 1 50); do
       kill -0 "$pid" 2>/dev/null || break
       sleep 0.1
@@ -298,9 +299,15 @@ for d in json.load(sys.stdin)["result"]["decisions"]:
 
 cmd_pane_list() { ik_as "$(check_pc "$1")" pane list; }
 
+# 記録の中の、文に当たる行の数。1行も無ければ 0。記録そのものが無ければ失敗（0 と見分ける）
+count_lines() {
+  [ -f "$2" ] || die "記録が無い: $2"
+  grep -c "$1" "$2" || [ "$?" -eq 1 ]
+}
+
 cmd_screen_opens() {
   local pc; pc="$(check_pc "$1")"
-  grep -c '画面を開きました' "$T/$pc-bridge.log" 2>/dev/null || echo 0
+  count_lines '画面を開きました' "$T/$pc-bridge.log"
 }
 
 cmd_pair_start() {
@@ -343,13 +350,16 @@ cmd_freeze_bridge() { kill -STOP "$(cat "pid/bridge-$(check_pc "$1")")"; }
 cmd_thaw_bridge() { kill -CONT "$(cat "pid/bridge-$(check_pc "$1")")"; }
 cmd_stop_relay() { kill_named relay; }
 cmd_start_relay() { start_relay; }
-cmd_relay_requests() { grep -c '/v1/' "$T/wrangler.log" 2>/dev/null || echo 0; }
+cmd_relay_requests() { count_lines '/v1/' "$T/wrangler.log"; }
 cmd_http_requests() { wc -l < "$T/http-requests.log" | tr -d ' '; }
 
+# ファイルが無い時だけ、終わりの値を 44 にする（読めない・相手と話せない、と見分ける）
 cmd_read() {
-  local pc="$1" rel="$2"
+  local pc="$1" rel="$2" f
   case "$rel" in /*|*..*|"") die "読めないパス" ;; esac
-  cat "$T/$(check_pc "$pc")/$rel"
+  f="$T/$(check_pc "$pc")/$rel"
+  [ -e "$f" ] || { echo "ファイルが無い: $rel" >&2; exit 44; }
+  cat "$f"
 }
 
 # 文字でないファイル（写真・動画）の中身を確かめる: 「<バイト数> <sha256> <先頭4バイトの16進>」。無ければ失敗。
@@ -463,6 +473,8 @@ env_only() {
   local me
   ENV_OK=0
   T="$(mktemp -d "${IKESU_E2E_TMP:-/tmp}/ike.XXXXXX")"
+  # 場所を作った時に控える（立てている途中で強制終了されても、呼び元が控えから片付けられる）
+  [ -z "${IKESU_E2E_RECORD:-}" ] || printf '%s\n' "$T" > "$IKESU_E2E_RECORD"
   trap 'if [ "${ENV_OK:-0}" = 1 ]; then :; else stop_all; fi' EXIT
   cd "$T"
   mkdir -p pid bin http out
@@ -540,7 +552,7 @@ if [ -n "${IKESU_E2E_DIR:-}" ] && [ "${1:-}" != "--env-only" ]; then
   T="$IKESU_E2E_DIR"
   cd "$T"
   # shellcheck disable=SC1091
-  . ./session.env
+  if [ "${1:-}" != "--stop" ]; then . ./session.env; fi   # 止める時は、立て終わる前の場所（session.env が無い）も片付ける
 fi
 
 case "${1:-}" in

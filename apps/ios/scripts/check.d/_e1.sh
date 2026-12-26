@@ -3,6 +3,7 @@
 
 # 端末1台ぶんの結果だけを消す（ほかの端末・保存の分離の結果は消さない）。引数: iphone か ipad
 e1_clean_device() {
+  rm -f ".build/e1-$1.done"
   rm -rf ".build/ui-$1.xcresult" ".build/ui-$1-1.xcresult" ".build/ui-$1-2.xcresult" ".build/app-$1.xcresult"
 }
 
@@ -11,11 +12,15 @@ e1_clean_keychain() {
   rm -rf .build/keychain-write.xcresult .build/keychain-read.xcresult
 }
 
-# 4つの結果（ui・app の iPhone と iPad）が全部あるか。無いものの名前を出して失敗する。引数: 結果の置き場
+# 4つの結果（ui・app の iPhone と iPad）が全部あり、どちらの端末も最後まで通った印（e1_device_run が付ける）があるか。
+# 結果のフォルダは、試験や片付けで落ちた列でも残るので、あるだけでは足りない。無いものの名前を出して失敗する。引数: 結果の置き場
 e1_require_results() {
   local dir="$1" n missing=""
   for n in ui-iphone app-iphone ui-ipad app-ipad; do
     [ -d "$dir/$n.xcresult" ] || missing="$missing $dir/$n.xcresult"
+  done
+  for n in e1-iphone e1-ipad; do
+    [ -f "$dir/$n.done" ] || missing="$missing $dir/$n.done"
   done
   if [ -n "$missing" ]; then
     echo "失敗: 結果が足りない:${missing}（先に e1-iphone・e1-ipad を流す）" >&2
@@ -26,15 +31,26 @@ e1_require_results() {
 # 立てた相手を止めて消す（立てていなければ何もしない。2回呼んでも同じ）。止められなければ失敗で返し、場所を覚えたままにする
 # （終わりの trap が、もう一度試せる）。試験用の鍵の入った一時フォルダが残っていないことまで見る。
 E1_HOST_DIR=""
+E1_HOST_RECORD=""   # 相手の場所の控え（run.sh が、場所を作った時に書く）
 e1_stop_host() {
+  # 立てている途中で止められた時は、控えから場所を知る
+  if [ -z "$E1_HOST_DIR" ] && [ -n "$E1_HOST_RECORD" ] && [ -s "$E1_HOST_RECORD" ]; then
+    E1_HOST_DIR="$(cat "$E1_HOST_RECORD")"
+  fi
   [ -n "$E1_HOST_DIR" ] || return 0
   local dir="$E1_HOST_DIR" rc=0
+  if [ ! -d "$dir" ]; then   # もう無い（立てるのに失敗した時は、run.sh が自分で消している）
+    E1_HOST_DIR=""
+    [ -z "$E1_HOST_RECORD" ] || rm -f "$E1_HOST_RECORD"
+    return 0
+  fi
   IKESU_E2E_DIR="$dir" env -u BASH_ENV -u ENV "$CHECK_IOS/e2e/run.sh" --stop || rc=$?
   if [ "$rc" -ne 0 ] || [ -d "$dir" ]; then
     echo "失敗: UI テストの相手を止められない（終了 ${rc}）。残った場所: $dir" >&2
     return 1
   fi
   E1_HOST_DIR=""
+  [ -z "$E1_HOST_RECORD" ] || rm -f "$E1_HOST_RECORD"
 }
 
 # S13 が選ぶファイルを、端末の「ファイル」の「この iPhone 内」（iPad では「この iPad 内」）に1つ置く。端末が起動した後に呼ぶ。引数: 端末の名前
@@ -67,28 +83,15 @@ e1_remove_upload() {
   E1_UPLOAD=""
 }
 
-# 作る端末の名前の前置き。前の回の消し残しは、この前置きの名前の端末だけを消す。
-E1_DEVICE_PREFIX="ikesu-e1-"
+# 作った物の控え。作った端末の UDID と相手の場所を、作った時に1つずつファイルへ書き、消せたらファイルも消す。
+# 名前の頭は、作った実行のプロセスの番号。強制終了などで片付けが走らなかった物を、e1_reclaim が控えから消す。
+# 端末を名前で探して消さない: 同じ Mac の別の作業場所で流れている試験の端末や、利用者の端末を消すため。
+E1_OWNED=".build/e1-owned"
+E1_OWNER="${E1_OWNER:-$$}"
+# 作る端末の名前の前置き。実行ごとに違う名前にする（別の作業場所で同時に流しても重ならない）
+E1_DEVICE_PREFIX="ikesu-e1-$E1_OWNER-"
 E1_LANE_UDID=""   # この列が作った端末の UDID（終わりに e1_lane_finish が消す）
 E1_LANE_PIDS=""   # 立てた列のプロセス（利用者に止められた時に、まとめて止める）
-
-# 同じ名前の端末があれば、止めて消す（前の回の消し残し）。引数: 作る端末の名前
-e1_delete_named_device() {
-  local name="$1" pairs nm udid rc=0
-  case "$name" in
-    "$E1_DEVICE_PREFIX"*) ;;
-    *) echo "失敗: 消してよい端末の名前ではない: $name" >&2; return 1 ;;
-  esac
-  pairs="$(xcrun simctl list devices | sed -n 's/^ *\(ikesu-e1-[^(]*[^ (]\) (\([0-9A-Fa-f-]*\)) .*$/\1 \2/p')" \
-    || { echo "失敗: 端末の一覧を取れない" >&2; return 1; }
-  while read -r nm udid; do
-    [ -n "$nm" ] || continue
-    if [ "$nm" = "$name" ]; then
-      e1_drop_device "$udid" || rc=1
-    fi
-  done <<< "$pairs"
-  return "$rc"
-}
 
 # 端末を止めて消す（止まっていても消す）。消せなければ失敗。引数: UDID
 e1_drop_device() {
@@ -97,15 +100,45 @@ e1_drop_device() {
     echo "失敗: 端末を消せない: $1" >&2
     return 1
   fi
+  rm -f "$E1_OWNED"/*.udid."$1"
 }
 
-# 端末を作る。作った端末の UDID を標準出力へ。引数: 作る端末の名前, 端末の種類（利用者の端末の名前と同じ機種）
+# 端末を作り、控えに書く。作った端末の UDID を標準出力へ。引数: 作る端末の名前, 端末の種類（利用者の端末の名前と同じ機種）
 e1_new_device() {
-  e1_delete_named_device "$1" || return 1
-  if ! xcrun simctl create "$1" "$2"; then
+  local udid
+  mkdir -p "$E1_OWNED"
+  if ! udid="$(xcrun simctl create "$1" "$2")"; then
     echo "失敗: 端末を作れない: $1（$2）" >&2
     return 1
   fi
+  : > "$E1_OWNED/$E1_OWNER.udid.$udid"
+  echo "$udid"
+}
+
+# 前の回の消し残しを、控えから片付ける。作った実行がまだ動いている物には触らない。消せない物があれば失敗（控えは残る）。
+e1_reclaim() {
+  local f base dir udid rc=0
+  for f in "$E1_OWNED"/*; do
+    [ -f "$f" ] || continue
+    base="$(basename "$f")"
+    if kill -0 "${base%%.*}" 2>/dev/null; then continue; fi
+    case "$base" in
+      *.host.*)
+        dir="$(cat "$f")"
+        case "$dir" in */ike.??????) ;; *) rm -f "$f"; continue ;; esac   # 相手の一時フォルダの形でなければ触らない
+        echo "前の回の相手を片付ける: $dir"
+        ( E1_HOST_DIR="$dir"; E1_HOST_RECORD="$f"; e1_stop_host ) || rc=1 ;;
+      *.udid.*)
+        udid="${base##*.udid.}"
+        if xcrun simctl list devices | grep -q "($udid)"; then
+          echo "前の回の端末を片付ける: $udid"
+          e1_drop_device "$udid" || rc=1
+        else
+          rm -f "$f"
+        fi ;;
+    esac
+  done
+  return "$rc"
 }
 
 # 1列の後片付け（何度呼んでも同じ）: 置いたファイル・立てた相手・作った端末を消す。1つでも消せなければ失敗で返す。
@@ -145,13 +178,14 @@ e1_prepare_ui() {
 
 # UI テストの列（列1・列2）。相手を立てて、分けた一覧で UI テストを流し、相手と作った端末を片付ける。
 # 引数: 端末の部品名, 列の番号, 作る端末の種類（渡された端末の名前と同じ機種）, 分けた一覧, 相手のポートの増分（0 は今のまま）
-# 端末は作った物（ikesu-e1-<d>-<列>）を使う。利用者の端末は、前の状態や残ったファイルに左右されるため使わない。
+# 端末は作った物（ikesu-e1-<実行の番号>-<d>-<列>）を使う。利用者の端末は、前の状態や残ったファイルに左右されるため使わない。
 # 列は別のプロセスで流すので、E1_HOST_DIR・E1_UPLOAD・E1_LANE_UDID は列ごとの値になる。
 e1_lane_ui() {
   local d="$1" lane="$2" make="$3" list="$4" offset="$5" device rc=0
   local relay="${IKESU_IOS_E2E_RELAY_PORT:-8797}" http="${IKESU_IOS_E2E_HTTP_PORT:-8798}"
   device="$E1_DEVICE_PREFIX$d-$lane"
   E1_HOST_DIR=""
+  E1_HOST_RECORD="$CHECK_IOS/$E1_OWNED/$E1_OWNER.host.$d-$lane"
   E1_UPLOAD=""
   E1_LANE_UDID=""
   # 途中で失敗しても、利用者に止められても、相手・置いたファイル・作った端末を残さない（元の終わりの値は変えない）
@@ -163,7 +197,7 @@ e1_lane_ui() {
     # 列2 は、相手のポートを列1と分ける（同じポートでは立てられない）
     # 片付けが見る名前へ直に受ける（別の名前で受けてから写すと、その間に止められた時に相手が残る）
     E1_HOST_DIR="$(IKESU_IOS_E2E_RELAY_PORT=$((relay + offset)) IKESU_IOS_E2E_HTTP_PORT=$((http + offset)) \
-      env -u BASH_ENV -u ENV "$CHECK_IOS/e2e/run.sh" --env-only)" || rc=1
+      IKESU_E2E_RECORD="$E1_HOST_RECORD" env -u BASH_ENV -u ENV "$CHECK_IOS/e2e/run.sh" --env-only)" || rc=1
   fi
   if [ "$rc" -eq 0 ]; then
     export IKESU_E2E_DIR="$E1_HOST_DIR"
@@ -197,6 +231,7 @@ e1_lane_app() {
 e1_device_run() {
   local d="$1" device="$2" lane rc=0 r1=0 r2=0 r3=0 p1 p2 p3
   e1_clean_device "$d"
+  e1_reclaim || return 1
   build_ui_tests "$device" || return 1
   e1_split_lanes "$d" || return 1
 
@@ -233,6 +268,8 @@ e1_device_run() {
   if [ "$r3" -eq 0 ]; then
     check_result ".build/app-$d.xcresult" .build/app-classes.txt "UITests/required-a1-$d.txt" || rc=1
   fi
+  # 試験・一覧の確かめ・片付けの全部が通った時だけ、最後まで通った印を付ける（e1-final が見る）
+  if [ "$rc" -eq 0 ]; then : > ".build/e1-$d.done"; fi
   return "$rc"
 }
 

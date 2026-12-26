@@ -34,23 +34,24 @@ func waitGone(_ element: XCUIElement, timeout: TimeInterval = 15) -> Bool {
                             timeout: timeout) == .completed
 }
 
-/// 文が決まった値になるまで、状態を見て待つ（完全一致）
+/// 前に出ていて（isHittable）、文が決まった値になるまで、状態を見て待つ（完全一致）。
+/// 前のシートの後ろに残った文でも exists と label は合うので、押せることも条件にする
 func waitLabel(_ element: XCUIElement, equals text: String, timeout: TimeInterval = 15) -> Bool {
-    let predicate = NSPredicate(format: "label == %@", text)
+    let predicate = NSPredicate(format: "exists == true AND isHittable == true AND label == %@", text)
     return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)],
                             timeout: timeout) == .completed
 }
 
-/// 文に、ある言葉を含むまで待つ
+/// 前に出ていて（isHittable）、文に、ある言葉を含むまで待つ
 func waitLabel(_ element: XCUIElement, contains text: String, timeout: TimeInterval = 15) -> Bool {
-    let predicate = NSPredicate(format: "label CONTAINS %@", text)
+    let predicate = NSPredicate(format: "exists == true AND isHittable == true AND label CONTAINS %@", text)
     return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)],
                             timeout: timeout) == .completed
 }
 
-/// 文に、ある言葉を含まなくなるまで待つ
+/// 前に出たまま（isHittable）、文に、ある言葉を含まなくなるまで待つ。部品ごと消えた時は、含まなくなったことにしない
 func waitLabel(_ element: XCUIElement, notContaining text: String, timeout: TimeInterval = 15) -> Bool {
-    let predicate = NSPredicate(format: "NOT (label CONTAINS %@)", text)
+    let predicate = NSPredicate(format: "exists == true AND isHittable == true AND NOT (label CONTAINS %@)", text)
     return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)],
                             timeout: timeout) == .completed
 }
