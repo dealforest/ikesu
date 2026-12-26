@@ -344,7 +344,7 @@ cmd_put() {
   case "$kind" in
     png) printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==' | base64 -d > "$T/$pc/$name.png" ;;
     html) printf '<!doctype html><meta charset="utf-8"><title>ikesu-e2e</title><p>IKESU-HTML-OK</p>\n' > "$T/$pc/$name.html" ;;
-    html-probe-all) die "html-probe-all は T29 が作る（未実装）" ;;
+    html-probe-all) sed -e "s/@HTTP_PORT@/$HTTP_PORT/g" "$HERE/html-probe-all.html" > "$T/$pc/$name.html" ;;
     *) die "種類が違う: $kind" ;;
   esac
 }

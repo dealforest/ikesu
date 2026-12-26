@@ -36,7 +36,7 @@ apps/ios/scripts/check.sh g2 --refresh   # 上に加えて、守りの試験の�
 | `stop-relay` / `start-relay` / `relay-requests` | 中継を止める・起こす・要求の数 |
 | `http-requests` | S14 用の HTTP サーバーに届いた要求の数 |
 | `read <A\|B> <HOME からの相対>` | PC の HOME のファイルを読む（`/` 始まり・`..` は受けない） |
-| `put <A\|B> <名前> png\|html` | PC の HOME に画像・HTML を置く。`html-probe-all` は T29 が作る（未実装。失敗で返す） |
+| `put <A\|B> <名前> png\|html` | PC の HOME に画像・HTML を置く。`html-probe-all` は S14 用の HTML（`e2e/html-probe-all.html`）を、HTTP サーバーの番号を埋めて置く（`put A s14 html-probe-all`） |
 
 ## 守ること（run.sh の作り）
 
