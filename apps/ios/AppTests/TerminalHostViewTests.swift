@@ -325,6 +325,17 @@ import SwiftTerm
         XCTAssertTrue(view.cellRows().contains { $0.joined().hasPrefix("ok") }, "続きを出し終えた後に届いた物も出る")
     }
 
+    /// 最初の配置の前は、枠が決まっていないので、文字の大きさを替えても・作り直しても、大きさも「小さすぎる」も知らせない
+    func testNothingIsReportedBeforeTheFirstLayout() {
+        let view = TerminalHostView()
+        var events: [String] = []
+        view.onDisplayable = { events.append("displayable(\($0))") }
+        view.onSize = { events.append("size(\($0),\($1))") }
+        view.fontSize = 20
+        view.reset()
+        XCTAssertEqual(events, [])
+    }
+
     /// 出していない物が残っている間に文字の大きさを変えたら、出し終えてから替える（守りが、受けた時の大きさで画像のマスを数えているため）
     func testFontChangeWaitsForOutputStillWaiting() async throws {
         let view = TerminalHostView(frame: CGRect(x: 0, y: 0, width: 400, height: 300), feedBudget: .zero)
