@@ -67,6 +67,17 @@ import IkesuLink
         view.convert(view.bounds, to: window)
     }
 
+    // MARK: 状態の文のボタン
+
+    /// ボタンの文は、設計 6.7 の表の「ボタン」の列のとおり（「開く」と「操作再開」は、行で分かれる）
+    func testStatusButtonTitlesFollowTheDesignTable() {
+        XCTAssertNil(ScreenStatusView.title(for: .none), "ボタンの無い行")
+        XCTAssertEqual(ScreenStatusView.title(for: .openSettings), "設定を開く")
+        XCTAssertEqual(ScreenStatusView.title(for: .unlock), "顔・指紋で開く")
+        XCTAssertEqual(ScreenStatusView.title(for: .resume), "顔・指紋で操作再開")
+        XCTAssertEqual(ScreenStatusView.title(for: .reopen), "開き直す")
+    }
+
     // MARK: 帯（エラーの帯）は、いる所に1つだけ
 
     /// 設定を閉じている間は、帯は PC の画面（screen.banner）にだけ出る
