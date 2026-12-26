@@ -31,10 +31,10 @@ final class S11MachinesTests: E2ECase {
 
         // 2: 帯の PC 名 →「B」。一覧が閉じて、端末が前に戻る
         let machine = app.descendants(matching: .any)["screen.machine"]
-        XCTAssertTrue(machine.waitForExistence(timeout: 10) && machine.isHittable, "PC 名（screen.machine）が押せない")
+        XCTAssertTrue(waitHittable(machine, timeout: 10), "PC 名（screen.machine）が押せない")
         machine.tap()
         let rowB = app.descendants(matching: .any)["screen.machine.B"]
-        XCTAssertTrue(rowB.waitForExistence(timeout: 10) && rowB.isHittable, "切り替えの一覧に B が出ない")
+        XCTAssertTrue(waitHittable(rowB, timeout: 10), "切り替えの一覧に B が出ない")
         rowB.tap()
         XCTAssertTrue(waitUntil(within: 10) { !rowB.exists }, "B を選んだ後も切り替えの一覧が閉じない")
         XCTAssertTrue(waitUntil(within: 10) { machine.exists && machine.isHittable && ["B ▾", "B（閲覧のみ） ▾"].contains(machine.label) },
@@ -42,7 +42,9 @@ final class S11MachinesTests: E2ECase {
 
         // 3: B に鍵がかかっていれば「顔・指紋で開く」を押し、B の画面が開くのを待つ
         let statusAction = app.descendants(matching: .any)["screen.statusAction"]
-        if statusAction.waitForExistence(timeout: 5), statusAction.isHittable {
+        // B の鍵がかかっていれば出る。押すのは「顔・指紋で開く」だけ（自動で開けなかったのを、「開き直す」を押して救わない）
+        if waitHittable(statusAction, timeout: 5) {
+            XCTAssertEqual(statusAction.label, "顔・指紋で開く", "B の画面の押すボタンが「顔・指紋で開く」でない（自動で開けなかった）")
             statusAction.tap()
         }
         XCTAssertTrue(waitUntil(within: 30) { input.exists && input.isHittable && self.placeholder(input) == sendablePlaceholder },
@@ -53,7 +55,7 @@ final class S11MachinesTests: E2ECase {
         // 4: B の画面で echo b。送る先は B、件数は A と B の合計 3
         sendLine(app, "echo b >> ~/s11.txt")
         let count = app.descendants(matching: .any)["screen.bell.count"]
-        XCTAssertTrue(waitUntil(within: 10) { count.exists && count.label == "3" },
+        XCTAssertTrue(waitUntil(within: 10) { count.exists && count.isHittable && count.label == "3" },
                       "ベルの件数が 3 にならない: \(count.exists ? count.label : "（無い）")")
 
         // 送った内容は PC 側に届くまで少し遅れる。中身が期待どおりになるまで期限つきで待つ（決まった時間は待たない）
@@ -82,9 +84,8 @@ final class S11MachinesTests: E2ECase {
     }
 
 
-    /// PC 側のファイルの中身（前後の空白を除く）。読めなければ nil
+    /// PC 側のファイルの中身（前後の空白を除く）。ファイルが無ければ nil。ほかの失敗は試験を落とす
     private func readText(_ f: Fixtures, _ machine: String, _ name: String) -> String? {
-        guard let r = try? f.bridge.run(["read", machine, name]), r.rc == 0 else { return nil }
-        return r.out.trimmingCharacters(in: .whitespacesAndNewlines)
+        pcText(machine, name)?.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

@@ -1,3 +1,4 @@
+import CryptoKit
 import UIKit
 import XCTest
 
@@ -31,7 +32,7 @@ final class S13MediaTests: E2ECase {
         openDecision(app, title: "S13 画像")
         let media = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH %@", "decisions.media.")).firstMatch
-        XCTAssertTrue(media.waitForExistence(timeout: 15), "本文のパスから、画像の行が出ない")
+        XCTAssertTrue(waitHittable(media, timeout: 15), "本文のパスから、画像の行が出ない")
 
         // 2: 画像の行を押し、画像が出たのを見る（パネルの上のビューア）
         media.tap()
@@ -47,31 +48,34 @@ final class S13MediaTests: E2ECase {
         // 4: パネルを閉じ、HTML のパスを画面いっぱいに出す（60 行）。PC 側の HOME に、印（s13.done）を作ってから終わる
         closePanel(app)
         waitForScreenReady(app)
-        typeLine(app, #"yes "$HOME/s13.html" | head -60; touch "$HOME/s13.done""#)
+        typeLine(app, #"clear; yes "$HOME/s13.html" | head -60; touch "$HOME/s13.done""#)
         hideKeyboardIfShown(app)
         // 出し終わったことを、PC 側の印で見る（決まった時間は待たない）
         XCTAssertTrue(waitUntilReadable(f, within: 60, "s13.done"), "HTML のパスを出し終わった印（s13.done）が PC に無い")
 
         // 5: 端末の真ん中を長押し →「アプリ内で開く」
         let terminal = app.descendants(matching: .any)["screen.terminal"]
-        XCTAssertTrue(terminal.waitForExistence(timeout: 10), "端末（screen.terminal）が無い")
+        XCTAssertTrue(waitHittable(terminal, timeout: 10), "端末（screen.terminal）が無い")
         attachScreen(named: "S13 長押しの前")
-        terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 1.2)
-        let openInApp = app.descendants(matching: .any)["termMenu.openInApp"]
-        if !openInApp.waitForExistence(timeout: 10) { attachScreen(named: "S13 長押しの後") }
-        XCTAssertTrue(openInApp.waitForExistence(timeout: 1) && openInApp.isHittable, "「アプリ内で開く」が出ない（パスの上の長押し）")
-        openInApp.tap()
+        terminalPathPoint(terminal).press(forDuration: 1.2)
+        // メニューは動きながら出るので、押せるようになるまで待つ
+        let openInAppItems = app.descendants(matching: .any).matching(identifier: "termMenu.openInApp")
+        let openedMenu = waitUntil(within: 10) { openInAppItems.allElementsBoundByIndex.contains { $0.isHittable } }
+        if !openedMenu { attachScreen(named: "S13 長押しの後") }
+        XCTAssertTrue(openedMenu, "「アプリ内で開く」が出ない（パスの上の長押し）")
+        XCTAssertEqual(openInAppItems.count, 1, "「アプリ内で開く」が1つでない（パス1つに1つのはず）")
+        openInAppItems.element(boundBy: 0).tap()
 
         // 6: HTML の決まった文字を読んで、閉じる → 端末とベルが戻る
         let htmlMarker = app.webViews.staticTexts["IKESU-HTML-OK"]
-        XCTAssertTrue(htmlMarker.waitForExistence(timeout: 30), "HTML の決まった文字（IKESU-HTML-OK）が読めない（表示できませんでした、だけになっている）")
+        XCTAssertTrue(waitHittable(htmlMarker, timeout: 30), "HTML の決まった文字（IKESU-HTML-OK）が読めない（表示できませんでした、だけになっている）")
         app.descendants(matching: .any)["viewer.close"].tap()
         let bell = app.descendants(matching: .any)["screen.bell"]
         XCTAssertTrue(waitUntil(within: 15) { bell.exists && bell.isHittable }, "HTML を閉じた後、ベルが押せない")
 
         // 7: 追加のキーの段を開く（📎 は出し入れする段にある。段は初めは閉じている）
         let handle = app.descendants(matching: .any)["screen.keys.handle"]
-        XCTAssertTrue(handle.waitForExistence(timeout: 10), "キーの段の取っ手（screen.keys.handle）が無い")
+        XCTAssertTrue(waitHittable(handle, timeout: 10), "キーの段の取っ手（screen.keys.handle）が無い")
         handle.tap()
         let attach = app.descendants(matching: .any)["screen.key.📎"]
         XCTAssertTrue(waitUntil(within: 10) { attach.exists && attach.isHittable }, "📎 が押せない（段が開かない）")
@@ -79,7 +83,7 @@ final class S13MediaTests: E2ECase {
         // 8: 📎 →「ファイル（ファイラー）」
         attach.tap()
         let fileItem = app.descendants(matching: .any)["screen.attach.file"]
-        XCTAssertTrue(fileItem.waitForExistence(timeout: 10), "📎 の「ファイル（ファイラー）」が出ない（識別子 screen.attach.file が無い）")
+        XCTAssertTrue(waitHittable(fileItem, timeout: 10), "📎 の「ファイル（ファイラー）」が出ない（識別子 screen.attach.file が無い）")
         fileItem.tap()
 
         // 9: シミュレータの「ファイル」の1つを選ぶ（別プロセス）
@@ -88,37 +92,56 @@ final class S13MediaTests: E2ECase {
         // 10: 保存の帯（screen.saved。1行目「A に保存しました」、2行目が PC の保存先の絶対パス）。
         // 帯は 3 秒で消えるので、label は出た時に1回だけ読んで変数に入れる。PC は HOME の Downloads/ikesu-phone/ の下に保存する
         let saved = app.descendants(matching: .any)["screen.saved"]
-        XCTAssertTrue(saved.waitForExistence(timeout: 60), "保存の帯（screen.saved）が出ない")
+        XCTAssertTrue(waitHittable(saved, timeout: 60), "保存の帯（screen.saved）が出ない")
         let firstLabel = saved.label
         XCTAssertTrue(firstLabel.hasPrefix("A に保存しました"), "保存の帯の文が違う: \(firstLabel)")
         let firstRel = try relativeSavedPath(firstLabel)
         XCTAssertTrue(firstRel.hasSuffix("s13-upload.txt"), "保存された名前が s13-upload.txt で終わらない: \(firstRel)")
-        let firstFile = try f.bridge.run(["read", "A", firstRel])
-        XCTAssertEqual(firstFile.rc, 0, "PC に届いていない（\(firstRel)）: \(firstFile.err)")
-        XCTAssertTrue(firstFile.out.contains("ikesu-s13-upload"), "PC に届いた中身が違う: \(firstFile.out)")
+        // 送ったファイルは「ikesu-s13-upload」と改行 1 つの 17 バイト。バイト数と sha256 が一致するかを見る（contains ではない）
+        let firstInfo = try f.bridge.run(["file-info", "A", firstRel])
+        XCTAssertEqual(firstInfo.rc, 0, "PC に届いていない（\(firstRel)）: \(firstInfo.err)")
+        let firstParts = firstInfo.out.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ").map(String.init)
+        XCTAssertEqual(firstParts.count, 3, "file-info の形が違う: \(firstInfo.out)")
+        let sent = Data("ikesu-s13-upload\n".utf8)
+        XCTAssertEqual(firstParts[0], String(sent.count), "届いた大きさが送ったファイルと違う: \(firstInfo.out)")
+        XCTAssertEqual(firstParts[1], SHA256.hash(data: sent).map { String(format: "%02x", $0) }.joined(), "届いた中身（sha256）が送ったものと違う")
 
         // 11: 📎 →「写真（カメラロール）」→ 写真の1枚目。2つ目の保存の帯が出て、1つ目と違うパスに、中身が空でないファイルがある
         let attachAgain = app.descendants(matching: .any)["screen.key.📎"]
         XCTAssertTrue(waitUntil(within: 10) { attachAgain.exists && attachAgain.isHittable }, "📎 が押せない（2回目）")
         attachAgain.tap()
         let photoItem = app.descendants(matching: .any)["screen.attach.photo"]
-        XCTAssertTrue(photoItem.waitForExistence(timeout: 10), "📎 の「写真（カメラロール）」が出ない（識別子 screen.attach.photo が無い）")
+        XCTAssertTrue(waitHittable(photoItem, timeout: 10), "📎 の「写真（カメラロール）」が出ない（識別子 screen.attach.photo が無い）")
         photoItem.tap()
         let photo = app.images.matching(identifier: "PXGGridLayout-Info").firstMatch
-        XCTAssertTrue(photo.waitForExistence(timeout: 30), "写真を選ぶ画面の1枚目が出ない")
+        XCTAssertTrue(waitHittable(photo, timeout: 30), "写真を選ぶ画面の1枚目が出ない")
         photo.tap()
         var secondLabel = ""
         XCTAssertTrue(waitUntil(within: 60) {
             let b = app.descendants(matching: .any)["screen.saved"]
-            guard b.exists, b.label.hasPrefix("A に保存しました"), b.label != firstLabel else { return false }
+            guard b.exists, b.isHittable, b.label.hasPrefix("A に保存しました"), b.label != firstLabel else { return false }
             secondLabel = b.label
             return true
         }, "写真を送った後、2つ目の保存の帯が出ない")
         let secondRel = try relativeSavedPath(secondLabel)
         XCTAssertNotEqual(secondRel, firstRel, "2つ目の保存先が1つ目と同じ")
-        let photoFile = try f.bridge.run(["read", "A", secondRel])
-        XCTAssertEqual(photoFile.rc, 0, "写真の保存先（\(secondRel)）が PC に無い: \(photoFile.err)")
-        XCTAssertFalse(photoFile.out.isEmpty, "写真の保存先（\(secondRel)）の中身が空")
+        // 写真の中身は文字にできないので、file-info（バイト数・sha256・先頭4バイト）で見る
+        // (1) 拡張子がつく（設計 6.7）  (2) 0 バイトより大きい  (3) 先頭の4バイトが、その形式（HEIC は先頭が大きさなので見ない）
+        let lower = secondRel.lowercased()
+        let extensions = [".jpeg", ".jpg", ".png", ".heic"]
+        XCTAssertTrue(extensions.contains { lower.hasSuffix($0) }, "写真の保存名に拡張子が無い（\(secondRel)）")
+        let info = try f.bridge.run(["file-info", "A", secondRel])
+        XCTAssertEqual(info.rc, 0, "写真の保存先（\(secondRel)）が PC に無い: \(info.err)")
+        let parts = info.out.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ").map(String.init)
+        XCTAssertEqual(parts.count, 3, "file-info の形が違う: \(info.out)")
+        let bytes = try XCTUnwrap(Int(parts[0]), "バイト数が読めない: \(info.out)")
+        XCTAssertGreaterThan(bytes, 0, "写真の保存先（\(secondRel)）の大きさが 0 バイト")
+        let head = parts[2]
+        if lower.hasSuffix(".jpeg") || lower.hasSuffix(".jpg") {
+            XCTAssertTrue(head.hasPrefix("ffd8ff"), "JPEG の先頭が ffd8ff でない: \(head)")
+        } else if lower.hasSuffix(".png") {
+            XCTAssertEqual(head, "89504e47", "PNG の先頭が 89504e47 でない: \(head)")
+        }
     }
 
     /// S14 HTML が外へ通信しない（iPhone）。通信のしかたを全部試す HTML を1つ開き、最後の印まで進んだのを読む。
@@ -137,20 +160,21 @@ final class S13MediaTests: E2ECase {
         waitForScreenReady(app)
 
         // 1: HTML のパスを画面いっぱいに出し（60 行）、真ん中を長押し →「アプリ内で開く」
-        typeLine(app, #"yes "$HOME/s14.html" | head -60; touch "$HOME/s14.done""#)
+        typeLine(app, #"clear; yes "$HOME/s14.html" | head -60; touch "$HOME/s14.done""#)
         hideKeyboardIfShown(app)
         XCTAssertTrue(waitUntilReadable(f, within: 60, "s14.done"), "HTML のパスを出し終わった印（s14.done）が PC に無い")
         let before = try requestCount(f)
         let terminal = app.descendants(matching: .any)["screen.terminal"]
-        XCTAssertTrue(terminal.waitForExistence(timeout: 10), "端末（screen.terminal）が無い")
-        terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 1.2)
-        let openInApp = app.descendants(matching: .any)["termMenu.openInApp"]
-        XCTAssertTrue(openInApp.waitForExistence(timeout: 10) && openInApp.isHittable, "「アプリ内で開く」が出ない")
-        openInApp.tap()
+        XCTAssertTrue(waitHittable(terminal, timeout: 10), "端末（screen.terminal）が無い")
+        terminalPathPoint(terminal).press(forDuration: 1.2)
+        let openInAppItems = app.descendants(matching: .any).matching(identifier: "termMenu.openInApp")
+        XCTAssertTrue(waitUntil(within: 10) { openInAppItems.allElementsBoundByIndex.contains { $0.isHittable } }, "「アプリ内で開く」が出ない")
+        XCTAssertEqual(openInAppItems.count, 1, "「アプリ内で開く」が1つでない（パス1つに1つのはず）")
+        openInAppItems.element(boundBy: 0).tap()
 
         // 2: 画面の印が、最後まで進んだのを読む（アクセシビリティから）
         let end = app.webViews.staticTexts["IKESU-PROBE-END"]
-        XCTAssertTrue(end.waitForExistence(timeout: 30), "印が最後まで進まない（途中で止まる・移動する）: 最後の印が出ない")
+        XCTAssertTrue(waitHittable(end, timeout: 30), "印が最後まで進まない（途中で止まる・移動する）: 最後の印が出ない")
 
         // 3: 印が出てから 2 秒のあいだ、要求が増えない（設計 7.2 の窓）
         let window = XCTestExpectation(description: "通信の窓（2秒）")
@@ -169,9 +193,9 @@ final class S13MediaTests: E2ECase {
         XCTAssertTrue(waitUntil(within: 15) { bell.exists }, "ベル（screen.bell）が無い")
         bell.tap()
         let row = decisionRow(app, title: title)
-        XCTAssertTrue(row.waitForExistence(timeout: 15), "判断待ちの行が出ない")
+        XCTAssertTrue(waitHittable(row, timeout: 15), "判断待ちの行が出ない")
         row.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["decisions.body"].waitForExistence(timeout: 30), "本文が出ない（認証の後）")
+        XCTAssertTrue(waitHittable(app.descendants(matching: .any)["decisions.body"], timeout: 30), "本文が出ない（認証の後）")
     }
 
     /// パネルを閉じる: 詳細 →「戻る」→ 一覧 →「戻る」→ 閉じた（ベルが押せて、戻るが無い）
@@ -209,7 +233,7 @@ final class S13MediaTests: E2ECase {
             .matching(NSPredicate(format: "label IN %@", ["Browse", "ブラウズ"])).firstMatch
         if browse.waitForExistence(timeout: 15), browse.isHittable { browse.tap() }
         let onMyDevice = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@", "On My iPhone", "この iPhone")).firstMatch
+            .matching(NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@", "On My iPhone", "On My iPad", "この iPhone", "この iPad")).firstMatch
         if onMyDevice.waitForExistence(timeout: 10), onMyDevice.isHittable { onMyDevice.tap() }
         let found = waitUntil(within: 30) {
             if inApp.exists { picked = inApp; return true }
@@ -228,6 +252,14 @@ final class S13MediaTests: E2ECase {
         XCTAssertTrue(found, "「ファイル」に s13-upload のファイルが出ない")
         picked?.tap()
         attachScreen(named: "S13 ファイルを押した後")
+    }
+
+    /// 端末の上で、パス（//…/s13.html）の行の上の点。iPhone は真ん中（x 0.3, y 0.5）で当たる。
+    /// iPad は行が広く、パスは左の端（x 0.1）に寄る。命令の行も画面に残るので、命令の先頭に clear を付けて、画面をパスの行だけにしてから押す
+    private func terminalPathPoint(_ terminal: XCUIElement) -> XCUICoordinate {
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        let offset = isPad ? CGVector(dx: 0.1, dy: 0.3) : CGVector(dx: 0.3, dy: 0.5)
+        return terminal.coordinate(withNormalizedOffset: offset)
     }
 
     /// 保存の帯の2行目（PC の保存先の絶対パス）から、HOME からの相対パス（Downloads/…）を取り出す
@@ -262,6 +294,6 @@ final class S13MediaTests: E2ECase {
 
     /// PC 側の HOME に、そのファイルがあるか（見張りの read が返れば、ある）
     private func waitUntilReadable(_ f: Fixtures, within seconds: TimeInterval, _ name: String) -> Bool {
-        waitUntil(within: seconds) { ((try? f.bridge.run(["read", "A", name]))?.rc ?? 1) == 0 }
+        waitUntil(within: seconds) { pcText("A", name) != nil }
     }
 }

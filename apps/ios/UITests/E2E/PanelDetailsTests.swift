@@ -1,0 +1,170 @@
+import XCTest
+
+/// 判断待ちの詳細の細かい動き（iPhone。登録は試験ごとに1回）。
+/// 試験 A: 一覧の2件目の行（本文は2件目だけ）・単一選択をもう一度押す・組の選択肢を開く・閉じる。
+/// 試験 B: コメントの 🎤（録音中・待機・文字がコメントに入る・PC の入力欄には入らない）・切れて閲覧のみの間はコメントを打てない。
+/// 既にほかの試験が見ている物（S3: 鍵の解除と選択肢の表示、S4: 1件の回答、S5: 2件目の本文・組の選択肢を開いて選ぶ・あとで）は、ここでは外す。
+/// 未確認（アプリに識別子が無い）: 設定の「もう一度」（つなぎ直し）と、裏から戻った時の PC の状態の読み直し（設定の状態の文に識別子が無い）。
+@MainActor
+final class PanelDetailsTests: E2ECase {
+    private var fixtures: Fixtures {
+        Fixtures(bridge: bridge, directory: e2eDirectory)
+    }
+
+    // A: 2件目の行の本文だけが出る。単一選択は、もう一度押しても外れない（設計 9.3・B5）。組の選択肢は、開く・閉じる
+    // 上限は 180 秒（登録 1 回と、2件の判断待ち、組の開け閉め）。
+    func testPanelRowsSingleAndGroup() throws {
+        let f = fixtures
+        try f.resetHost()
+        try f.setBiometry(.approve)
+        let app = f.launchFresh()
+        try f.registerA(app: app)
+        let single = Fixtures.asks["s4"]!, group = Fixtures.asks["s5-2"]!
+        try f.ask("s4")
+        try f.ask("s5-2")
+        XCTAssertTrue(try f.waitForPending(title: single.title, pc: "A", within: 30), "判断待ち（s4）が list A に出ない")
+        XCTAssertTrue(try f.waitForPending(title: group.title, pc: "A", within: 30), "判断待ち（s5-2）が list A に出ない")
+
+        // 1: 一覧の2件目の行を押すと、2件目の本文（決まった文字）が出る。1件目の本文は出ない
+        let bell = element(app, "screen.bell")
+        XCTAssertTrue(waitHittable(bell), "ベル（screen.bell）が押せない")
+        bell.tap()
+        let rows = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "decisions.row."))
+        XCTAssertTrue(rows.element(boundBy: 1).waitForExistence(timeout: 20), "2件目の行（decisions.row）が出ない")
+        let second = rows.element(boundBy: 1)
+        let secondAsk = [single, group].first { second.label.contains($0.title) }
+        let firstAsk = [single, group].first { $0.name != secondAsk?.name }
+        let mine = try XCTUnwrap(secondAsk, "2件目の行が、どちらの判断待ちでもない: \(second.label)")
+        let other = try XCTUnwrap(firstAsk)
+        second.tap()
+        XCTAssertTrue(bodyMarker(mine.marker, in: app).waitForExistence(timeout: 30), "2件目の本文（\(mine.marker)）が出ない")
+        XCTAssertFalse(bodyMarker(other.marker, in: app).exists, "1件目の本文（\(other.marker)）が、2件目を開いた時に出ている")
+        XCTAssertTrue(backToList(app), "一覧に戻れない")
+
+        // 2: 単一選択（s4）。選んだ選択肢をもう一度押しても、外れない（設計 B5・MainActivity.kt:488）
+        let s4Row = decisionRow(app, title: single.title)
+        XCTAssertTrue(scrollIntoView(s4Row, in: app), "s4 の行（decisions.row）が押せない")
+        s4Row.tap()
+        let ok = element(app, "decisions.option.ok")
+        XCTAssertTrue(waitHittable(ok, timeout: 30), "選択肢（decisions.option.ok）が出ない")
+        let answer = element(app, "decisions.answer")
+        ok.tap()
+        XCTAssertTrue(waitUntil(within: 10) { ok.isSelected }, "選んだ選択肢（ok）が選ばれた印になっていない")
+        XCTAssertTrue(waitUntil(within: 10) { answer.exists && answer.isEnabled }, "選んだ後、回答のボタンが押せない")
+        ok.tap()
+        XCTAssertTrue(waitUntil(within: 10) { ok.isSelected }, "単一選択をもう一度押したら外れた（設計 B5 では外れない）")
+        XCTAssertTrue(answer.isEnabled, "もう一度押した後、回答のボタンが押せない")
+        XCTAssertTrue(backToList(app), "一覧に戻れない（s4）")
+
+        // 3: 組の選択肢（s5-2）。「選択肢を開く」で組の選択肢が出て、もう一度押すと閉じる
+        let groupRow = decisionRow(app, title: group.title)
+        XCTAssertTrue(scrollIntoView(groupRow, in: app), "s5-2 の行（decisions.row）が押せない")
+        groupRow.tap()
+        let open = element(app, "decisions.group.time")
+        XCTAssertTrue(waitHittable(open, timeout: 30), "選択肢を開く（decisions.group.time）が押せない")
+        let choice = element(app, "decisions.groupChoice.space_3h")
+        open.tap()
+        XCTAssertTrue(waitHittable(choice, timeout: 10), "開いた組の選択肢（space_3h）が出ない")
+        open.tap()
+        XCTAssertTrue(waitGone(choice, timeout: 10), "もう一度「選択肢を開く」を押しても、組の選択肢が閉じない")
+    }
+
+    // C: 複数選択（s5-1）。選んだ選択肢をもう一度押すと外れる。全部外れても、回答のボタンは押せる（設計: 選択の条件は付けない）
+    // 上限は 180 秒（登録 1 回と、選択肢の 2 つの出し入れ）。
+    func testPanelMultiDeselect() throws {
+        let f = fixtures
+        try f.resetHost()
+        try f.setBiometry(.approve)
+        let app = f.launchFresh()
+        try f.registerA(app: app)
+        let multi = Fixtures.asks["s5-1"]!
+        try f.ask("s5-1")
+        XCTAssertTrue(try f.waitForPending(title: multi.title, pc: "A", within: 30), "判断待ち（s5-1）が list A に出ない")
+        waitForScreenReady(app)
+        let bell = element(app, "screen.bell")
+        XCTAssertTrue(bell.waitForExistence(timeout: 15), "ベル（screen.bell）が無い")
+        bell.tap()
+        let row = decisionRow(app, title: multi.title)
+        XCTAssertTrue(scrollIntoView(row, in: app), "判断待ちの行（decisions.row）が押せない")
+        row.tap()
+        XCTAssertTrue(bodyMarker(multi.marker, in: app).waitForExistence(timeout: 30), "本文が出ない")
+
+        let a = element(app, "decisions.option.a"), c = element(app, "decisions.option.c")
+        let answer = element(app, "decisions.answer")
+        XCTAssertTrue(waitHittable(a, timeout: 30), "選択肢（decisions.option.a）が出ない")
+        a.tap()
+        XCTAssertTrue(waitUntil(within: 10) { a.isSelected }, "a を選んだ印が付かない")
+        c.tap()
+        XCTAssertTrue(waitUntil(within: 10) { c.isSelected }, "c を選んだ印が付かない")
+        // 1回目: a をもう一度押すと外れ、c は残る
+        a.tap()
+        XCTAssertTrue(waitUntil(within: 10) { !a.isSelected }, "複数選択で、もう一度押した a が外れない")
+        XCTAssertTrue(c.isSelected, "a を外したら、c の印まで消えた")
+        // 2回目: c も外れ、全部外れても回答のボタンは押せる（選択の条件は付けない）
+        c.tap()
+        XCTAssertTrue(waitUntil(within: 10) { !c.isSelected }, "c が外れない")
+        XCTAssertTrue(waitUntil(within: 10) { answer.exists && answer.isEnabled }, "全部外れたら、回答のボタンが押せなくなった")
+    }
+
+    // B: 🎤 でコメントに文字が入る（PC の入力欄には入らない）。切れて閲覧のみの間は、コメントの欄を押してもキーボードが出ない
+    // 上限は 180 秒（登録 1 回と、録音の開始・止め、切れるまでの待ち、キーボードの出ない窓 3 秒）。
+    func testPanelCommentVoiceAndReadOnly() throws {
+        let f = fixtures
+        try f.resetHost()
+        try f.setBiometry(.approve)
+        let app = f.launchFresh()
+        try f.registerA(app: app)
+        let ask = Fixtures.asks["s5-1"]!
+        try f.ask("s5-1")
+        XCTAssertTrue(try f.waitForPending(title: ask.title, pc: "A", within: 30), "判断待ち（s5-1）が list A に出ない")
+        waitForScreenReady(app)
+        let bell = element(app, "screen.bell")
+        XCTAssertTrue(bell.waitForExistence(timeout: 15), "ベル（screen.bell）が無い")
+        bell.tap()
+        let row = decisionRow(app, title: ask.title)
+        XCTAssertTrue(scrollIntoView(row, in: app), "判断待ちの行（decisions.row）が押せない")
+        row.tap()
+        XCTAssertTrue(bodyMarker(ask.marker, in: app).waitForExistence(timeout: 30), "本文が出ない")
+
+        // 4: 🎤 →「録音中」→ もう一度で「待機」。差し込み口の文字が、コメントの欄に入る。PC の入力欄には入らない
+        // 詳細のコメントの 🎤 は識別子が無い（ラベルで探す）。画面の下の 🎤（screen.voice）とは識別子で分ける
+        let micPredicate = NSPredicate(format: "label == %@ AND identifier != %@", "話して入力", "screen.voice")
+        let start = app.buttons.matching(micPredicate).firstMatch
+        XCTAssertTrue(start.waitForExistence(timeout: 30), "🎤（話して入力）が出ない")
+        start.tap()
+        let stop = app.buttons["録音を止める"]
+        XCTAssertTrue(waitHittable(stop, timeout: 10), "録音を止めるボタンが出ない")
+        XCTAssertEqual(stop.value as? String, "録音中", "録音中の文（値）が出ない")
+        let spoken = "panel-voice-text"
+        try spoken.write(to: f.hooksDirectory.appendingPathComponent("speech"), atomically: true, encoding: .utf8)
+        stop.tap()
+        XCTAssertTrue(waitUntil(within: 15) { app.buttons.matching(micPredicate).firstMatch.exists && (app.buttons.matching(micPredicate).firstMatch.value as? String) == "待機" },
+                      "止めた後に「待機」に戻らない")
+        let comment = element(app, "decisions.comment")
+        XCTAssertTrue(waitUntil(within: 15) { ((comment.value as? String) ?? "").contains(spoken) },
+                      "文字がコメントの欄に入らない: \((comment.value as? String) ?? "（読めない）")")
+        let input = element(app, "screen.input")
+        XCTAssertFalse(((input.value as? String) ?? "").contains(spoken), "文字が PC の入力欄に入っている")
+
+        // 5: 切れて閲覧のみの間は、コメントの欄を押してもキーボードが出ない（設計 B10・DESIGN 651）
+        let stopped = try f.bridge.run(["stop-relay"])
+        XCTAssertEqual(stopped.rc, 0, "中継を止められない: \(stopped.err)")
+        // 中継は試験をまたいで残る（reset は中継を捨てない）。終わり（失敗したときも）に起こし直す
+        defer { _ = try? f.bridge.run(["start-relay"]) }
+        let readOnly = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "閲覧のみ")).firstMatch
+        XCTAssertTrue(readOnly.waitForExistence(timeout: 30), "切れた後の「閲覧のみ」の印が出ない")
+        XCTAssertTrue(bodyMarker(ask.marker, in: app).exists, "閲覧のみの間に、読めていた本文が消えた")
+        comment.tap()
+        XCTAssertFalse(waitUntil(within: 3) { app.keyboards.firstMatch.exists }, "閲覧のみの間にキーボードが出た")
+    }
+
+    /// 詳細の「戻る」で一覧へ戻る。一覧の件数（decisions.count）が押せるまで待つ
+    private func backToList(_ app: XCUIApplication) -> Bool {
+        let back = element(app, "decisions.back")
+        guard waitHittable(back, timeout: 10) else { return false }
+        back.tap()
+        return waitHittable(element(app, "decisions.count"), timeout: 10)
+    }
+}

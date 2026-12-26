@@ -2,7 +2,7 @@ import XCTest
 
 /// S16 回答を送った後に切れる（iPhone）・S17a ほかで回答済み（送る前）・S17b ほかで回答済み（送ったのと競う。iPhone）。
 /// 設計 9.3 の S16・S17a・S17b が正。
-/// S16・S17b は「一時停止で順を毎回作れるか」が未確認。作れなければ、未達として親に報告する（試験は消さない）。
+/// S16・S17b は、一時停止で順を毎回作れることを確かめ済み。作れなくなったら未達とし、試験は消さない。
 @MainActor
 final class S16FailureTests: E2ECase {
     private var fixtures: Fixtures {
@@ -26,9 +26,9 @@ final class S16FailureTests: E2ECase {
         XCTAssertEqual(bridgeFrozen.rc, 0, "bridge A を止められない: \(bridgeFrozen.err)")
         app.descendants(matching: .any)["decisions.option.ok"].tap()
         let answer = app.descendants(matching: .any)["decisions.answer"]
-        XCTAssertTrue(answer.waitForExistence(timeout: 10) && answer.isHittable, "回答するボタンが押せない")
+        XCTAssertTrue(waitHittable(answer, timeout: 10), "回答するボタンが押せない")
         answer.tap()
-        XCTAssertTrue(waitUntil(within: 10) { answer.exists && answer.label.contains("送信中") },
+        XCTAssertTrue(waitUntil(within: 10) { answer.exists && answer.isHittable && answer.label.contains("送信中") },
                       "回答が「送信中」にならない: \(answer.exists ? answer.label : "（無い）")")
 
         // 2: 中継を止める → 切れた知らせ（パネルの中）と、本文は残る
@@ -100,9 +100,9 @@ final class S16FailureTests: E2ECase {
         XCTAssertEqual(frozen.rc, 0, "bridge A を止められない: \(frozen.err)")
         app.descendants(matching: .any)["decisions.option.ok"].tap()
         let answer = app.descendants(matching: .any)["decisions.answer"]
-        XCTAssertTrue(answer.waitForExistence(timeout: 10) && answer.isHittable, "回答するボタンが押せない")
+        XCTAssertTrue(waitHittable(answer, timeout: 10), "回答するボタンが押せない")
         answer.tap()
-        XCTAssertTrue(waitUntil(within: 10) { answer.exists && answer.label.contains("送信中") },
+        XCTAssertTrue(waitUntil(within: 10) { answer.exists && answer.isHittable && answer.label.contains("送信中") },
                       "回答が「送信中」にならない: \(answer.exists ? answer.label : "（無い）")")
 
         // 2: PC 側で答え（ikesu に直接届く）、bridge を再開する → 知らせが出て、送信待ちが解ける
@@ -136,9 +136,9 @@ final class S16FailureTests: E2ECase {
         XCTAssertTrue(bell.waitForExistence(timeout: 15), "ベル（screen.bell）が無い")
         bell.tap()  // 押すのは tap()（isHittable を待たない。手順の表の「押す」の決まり）
         let row = decisionRow(app, title: title)
-        XCTAssertTrue(row.waitForExistence(timeout: 15), "判断待ちの行が出ない")
+        XCTAssertTrue(waitHittable(row, timeout: 15), "判断待ちの行が出ない")
         row.tap()
-        XCTAssertTrue(bodyMarker(marker, in: app).waitForExistence(timeout: 30), "本文が出ない（認証の後）")
+        XCTAssertTrue(waitHittable(bodyMarker(marker, in: app), timeout: 30), "本文が出ない（認証の後）")
     }
 
 }
