@@ -165,7 +165,10 @@ import IkesuLink
         case .rightClick:
             sendToPC(KeyBytes.click(col: col, row: row, button: 2), target: target)
         case .paste:
-            guard let text = app.deps.pasteboard.string, !text.isEmpty else { return }
+            guard let text = app.deps.pasteboard.string, !text.isEmpty else {
+                app.showToast("クリップボードが空です")   // 追加のキーの「貼付」と同じ（K/ScreenActivity.kt:983-985）
+                return
+            }
             sendToPC(KeyBytes.paste(text), target: target)
         case .sendPhoto:
             guard let target, app.screen.isCurrent(target) else { return }

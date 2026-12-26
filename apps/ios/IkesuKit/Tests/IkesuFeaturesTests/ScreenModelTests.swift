@@ -87,14 +87,64 @@ import IkesuLink
         XCTAssertFalse(s.screenOperable, "閉じた後は、操作できない")
     }
 
-    func testReadOnlyMachineNameHasSuffix() async throws {
+    /// 読む画面が無い間（中央に文を出す行）は、操作できなくても名前だけ
+    func testMachineNameHasNoMarkWhileThereIsNoScreenToRead() async throws {
         let (app, w) = startedApp()
-        let link = try await addHandshaken(app, w, machineOf("a"))
-        _ = link
-        let s = ScreenModel(app: app)
         kept = app
-        XCTAssertEqual(s.machineName, "PC a（閲覧のみ）", "閲覧のみの間は名前に印を付ける")
+        let link = try await addHandshaken(app, w, machineOf("a"))
+        let s = ScreenModel(app: app)
+        XCTAssertEqual(s.status?.place, .center, "前提: 鍵がかかっていて、画面が無い（表の 9 の行）")
+        XCTAssertEqual(s.machineName, "PC a", "鍵がかかっていても、画面が無ければ印を付けない")
         XCTAssertFalse(s.screenOperable)
+
+        link.finish(LinkClose(kind: .timeout))
+        try await waitFor { app.connections.sources["a"]?.auth == .disconnected }
+        XCTAssertEqual(s.status?.place, .center, "前提: 切れていて、画面が無い（表の 7 の行）")
+        XCTAssertEqual(s.machineName, "PC a", "切れていても、画面が無ければ印を付けない")
+    }
+
+    /// 最後の画面を残して帯を出している間（表の 6・8 の行）だけ、名前に「（閲覧のみ）」が付く。8 の行のボタンは「操作再開」で、押すと認証が出る
+    func testMachineNameIsMarkedAndTheBannerResumesWhileTheLastScreenIsReadOnly() async throws {
+        let (app, w, link, s) = try await openedScreenModel()
+        link.emit(.message(jmsg("screen_data", ["screen": .int(5), "data": .string(Data("$ ".utf8).base64EncodedString())])))
+        try await waitFor { app.screen.hasLastScreen }
+        XCTAssertEqual(s.machineName, "PC a", "操作できる間は、印を付けない")
+
+        link.finish(LinkClose(kind: .timeout))
+        try await waitFor { app.connections.sources["a"]?.auth == .disconnected }
+        XCTAssertEqual(s.status?.text, "回線が切れました · 再接続中（閲覧のみ）")
+        XCTAssertEqual(s.machineName, "PC a（閲覧のみ）", "切れて最後の画面を読んでいる間は、印を付ける")
+
+        w.key.signing.setOutcome(.cancelled)
+        app.connections.connectDisconnected()
+        try await waitFor { w.links.made.count == 2 }
+        w.links.made[1].emit(.ready(handshakeHash: Data(repeating: 2, count: 64)))
+        try await waitFor { app.connections.sources["a"]?.auth == .headingsOnly }
+        XCTAssertEqual(s.status?.button, .resume, "つなぎ直して鍵がかかっている間のボタンは「操作再開」")
+        XCTAssertEqual(s.machineName, "PC a（閲覧のみ）", "つなぎ直しても、操作できるまでは印を付ける")
+    }
+
+    /// 状態の文のボタンが、行ごとの動きを1回だけ起こす
+    func testStatusButtonsDoWhatTheirRowSays() async throws {
+        let (app, w) = startedApp()
+        kept = app
+        let s = ScreenModel(app: app)
+        s.statusTapped(.none)
+        XCTAssertFalse(app.ui.showSettings, "ボタンの無い行は、何もしない")
+        s.statusTapped(.openSettings)
+        XCTAssertTrue(app.ui.showSettings, "「設定を開く」は、設定を開く")
+        app.closeSettings()
+
+        // 前の認証が出ている最中に押した印は、やめた時に下りる。何度押しても、終わった後の1回で認証が1つ出ることを見る
+        w.key.signing.setOutcome(.cancelled)
+        _ = try await addHandshaken(app, w, machineOf("a"))
+        try await waitFor { w.key.signing.calls == 1 }   // つながった直後の自動の1回
+        for (button, calls) in [(ScreenStatus.Button.unlock, 2), (.resume, 3)] {
+            try await waitFor {
+                if w.key.signing.calls < calls { s.statusTapped(button) }
+                return w.key.signing.calls == calls
+            }
+        }
     }
 
     func testMachineChoicesMarkDisconnectedMachinesAfterLinkDrops() async throws {

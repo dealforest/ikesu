@@ -65,7 +65,7 @@ public enum ScreenStatus {
         // 8・9: つながっていて鍵がかかっている
         if locked {
             if input.hasLastScreen {
-                return Result(place: .banner, text: "再接続しました（閲覧のみ）", button: .unlock, inputEnabled: true)
+                return Result(place: .banner, text: "再接続しました（閲覧のみ）", button: .resume, inputEnabled: true)
             }
             return Result(place: .center, text: "\(input.machineName ?? "") の画面は、顔・指紋で開くと出ます。", button: .unlock, inputEnabled: true)
         }

@@ -55,7 +55,7 @@ final class ScreenStatusTests: XCTestCase {
 
     func testRow08_lockedWithLastScreenShowsBannerWithUnlock() {
         let r = ScreenStatus.resolve(input(auth: .headingsOnly, lastScreen: true))
-        XCTAssertEqual(r, ScreenStatus.Result(place: .banner, text: "再接続しました（閲覧のみ）", button: .unlock, inputEnabled: true))
+        XCTAssertEqual(r, ScreenStatus.Result(place: .banner, text: "再接続しました（閲覧のみ）", button: .resume, inputEnabled: true))
     }
 
     func testRow09_lockedWithoutScreenShowsCenterWithUnlock() {

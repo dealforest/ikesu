@@ -138,7 +138,7 @@ struct ScreenView: View {
                 SavedBannerLine(text: saved)
             }
             if let result = screen.status, result.place == .banner {
-                ScreenStatusView(result: result, onAction: act)
+                ScreenStatusView(result: result, onAction: screen.statusTapped)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
             }
         }
@@ -148,7 +148,7 @@ struct ScreenView: View {
 
     @ViewBuilder private var centerStatus: some View {
         if let result = screen.status, result.place == .center {
-            ScreenStatusView(result: result, onAction: act)
+            ScreenStatusView(result: result, onAction: screen.statusTapped)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
                 .frame(maxWidth: 420)   // 広い幅で、案内が横いっぱいに伸びないように
                 .padding(16)
@@ -288,16 +288,6 @@ struct ScreenView: View {
         case .paneText?: touch.closePaneText()
         case .machines?: app.setMachineListShown(false)
         case nil: break
-        }
-    }
-
-    /// 状態の文のボタン。押すと、その行の動き（設定・認証・開き直す）を、モデルへ渡すだけ
-    private func act(_ button: ScreenStatus.Button) {
-        switch button {
-        case .openSettings: app.openSettings()
-        case .unlock: app.unlockTapped()
-        case .reopen: screen.reopenTapped()
-        case .none, .resume: break
         }
     }
 

@@ -10,9 +10,9 @@ import IkesuLink
     public var inputPlaceholder: String { ScreenStatus.inputPlaceholder(statusInput) }
     /// 入力欄と送信を使えるか。**status?.inputEnabled ?? true を返すだけ**（条件を、ここで組み立て直さない）。false は、status が設計 6.7 の表の 3 の行（登録を外された）の間だけ（ほかの全部の行と、何も出していない時は true: 5 の行 = 小さすぎる、でも true: 無効にするとキーボードが閉じ、広さが戻ってまた開く、をくり返す）（出したまま無効にする。隠さない）。ふつうの切断・鍵・開く応答待ち・小さすぎる、では true（打った文字は残る。Enter で送れなかった時の知らせは、設計 6.7 の「送れなかった時の知らせと認証」の表）
     public var inputFieldEnabled: Bool { status?.inputEnabled ?? true }
-    public var machineName: String { // 閲覧のみの間は「<PC の名前>（閲覧のみ）」（K/ScreenActivity.kt:300）
+    public var machineName: String { // 最後の画面を残して帯を出している間（設計 6.7 の表の 6・8 の行）は「<PC の名前>（閲覧のみ）」。中央に文を出している間は、読む画面が無いので名前だけ（K/ScreenActivity.kt:285-300）
         guard let app, let src = app.screen.source, let source = app.connections.sources[src] else { return "" }
-        return source.machine.name + (source.auth == .operable ? "" : "（閲覧のみ）")
+        return source.machine.name + (source.auth != .operable && status?.place == .banner ? "（閲覧のみ）" : "")
     }
     public struct MachineChoice: Equatable, Identifiable, Sendable { public let id: String; public let name: String; public let label: String }
     public var machineChoices: [MachineChoice] { // 上の帯の一覧。つながっていない PC は「<名前>（未接続）」。**一番下の「設定」は、台数に関係なく画面が足す**（0台・1台でも名前を押すと一覧が出る。K/ScreenActivity.kt:346-360）
@@ -34,6 +34,15 @@ import IkesuLink
     public var screenOperable: Bool { // 操作できて、表示できる大きさで、画面の番号がある（KeyFocusPolicy の screenOperable に渡す）。画面が開いていない間は false
         guard let app, app.screen.source != nil, app.screen.screenId != nil else { return false }
         return app.screen.displayable && app.screen.currentTarget() != nil
+    }
+    /// 状態の文のボタン（設計 6.7 の表の「ボタン」の列）を押した。「顔・指紋で開く」と「顔・指紋で操作再開」は、文が違うだけで同じ動き
+    public func statusTapped(_ button: ScreenStatus.Button) {
+        switch button {
+        case .openSettings: app?.openSettings()
+        case .unlock, .resume: app?.unlockTapped()
+        case .reopen: reopenTapped()
+        case .none: break
+        }
     }
     public func menuTapped() { // ≡ = F12（送れなかった時は、設計 6.7 の「送れなかった時の知らせと認証」の表の、≡ の行）
         guard let app, let f12 = KeyBytes.code(.f(12), mods: [], cursorApp: false) else { return }

@@ -411,6 +411,18 @@ final class TerminalGesturesTests: XCTestCase {
         XCTAssertEqual(inputs(r.link).first?.filter { $0 == 0x1B }.count, 2, "ESC は囲みの2つだけ")
     }
 
+    func testPasteItemWithAnEmptyClipboardSaysSoAndSendsNothing() async throws {
+        for empty in [nil, ""] as [String?] {
+            let r = try await rig("plain")
+            if let empty { r.w.pasteboard.setString(empty) }
+            r.m.longPress(col: 2, row: 1)
+            r.m.choose(.paste)
+            XCTAssertEqual(r.app.ui.toast, "クリップボードが空です", "追加のキーの「貼付」と同じ文を出す")
+            XCTAssertNil(r.m.menu, "メニューは閉じる")
+            XCTAssertTrue(inputs(r.link).isEmpty, "PC へは何も送らない")
+        }
+    }
+
     func testMenuItemAfterStaleTargetSendsNothingAndClosesMenu() async throws {
         let r = try await rig("plain")
         r.m.longPress(col: 2, row: 1)
