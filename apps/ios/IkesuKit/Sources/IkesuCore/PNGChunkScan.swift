@@ -1,32 +1,125 @@
-/// 分かれて届く PNG（base64）の、塊の頭（長さと種類の 8 バイト）だけを順に拾い、圧縮した付け足しの塊の長さを数える。
-/// 中身は復号しない。端末は表示のたびに塊を全部ほどくので、よく縮む文字の塊を並べると、小さい画像でも1つの列で何秒も止まる（7.7 MB で 7 秒。実測）。
-struct PNGChunkScan: Sendable {
-    /// zTXt・iTXt・iCCP の長さの合計
-    private(set) var packedText = 0
-    private var received = 0    // ここまでに届いた、復号後の長さ
-    private var next = 8        // 次の塊の頭の位置（最初は、印の 8 バイトの後）
-    private var head: [UInt8] = []
+import Foundation
+import zlib
 
-    private static let packed = [Array("zTXt".utf8), Array("iTXt".utf8), Array("iCCP".utf8)]
+/// 分かれて届く PNG（base64）を順に読み、端末が重くなる物を見つける（設計 5.2 の表3）。端末は、転送と表示のたびに PNG の中身を全部読む。
+/// 見る物は2つ: 画素でない塊の量と、画素のデータをほどいた長さ。ほどいた中身は残さない。
+struct PNGChunkScan {
+    struct Limits { let extras: Int, packed: Int }   // 画素でない塊の合計（塊の頭も入れる）、その中の圧縮・解析される塊（zTXt・iCCP・iTXt）の合計
 
-    /// 次の片。長さは4の倍数で、`=` は最後の片の末尾だけ（守りが先に見ている）
+    /// 通せない物が見つかった。立ったら、続きは読まない
+    private(set) var refused = false
+
+    private let limits: Limits
+    private var extras = 0, packed = 0
+    private var head: [UInt8] = []       // 塊の頭（長さ 4・種類 4）
+    private var type = ""
+    private var rest = 0                 // 今の塊の、まだ読んでいない中身
+    private var body: [UInt8] = []       // 中身の始めの所（IHDR と iTXt だけ）
+    private var trailer = 8              // 飛ばす物の残り（最初の印の 8 バイト・塊の終わりの検査の値の 4 バイト）
+    private var pixels: InflateMeter?    // 画素のデータ。IHDR を読んだらできる
+
+    private static let iTXtHead = 81     // キーワード（79 まで）・0・圧縮の印
+
+    init(limits: Limits) { self.limits = limits }
+
+    /// 次の片。正しい base64 であることは、守りが先に見ている
     mutating func add(base64 p: [UInt8]) {
-        let end = received + p.count / 4 * 3
-        while next + head.count < end, let byte = Self.byte(p, at: next + head.count - received) {
-            head.append(byte)
-            guard head.count == 8 else { continue }
-            let length = head[0..<4].reduce(0) { $0 << 8 | Int($1) }
-            if Self.packed.contains(Array(head[4...])) { packedText += length }
-            next += 12 + length   // 頭 8 バイト・中身・検査の値 4 バイト
-            head = []
+        guard !refused, let bytes = Data(base64Encoded: Data(p)) else { return }
+        var i = bytes.startIndex
+        while i < bytes.endIndex, !refused {
+            if trailer > 0 {
+                let n = min(trailer, bytes.endIndex - i)
+                trailer -= n
+                i += n
+            } else if head.count < 8 {
+                head.append(bytes[i])
+                i += 1
+                if head.count == 8 { startChunk() }
+            } else {
+                let n = min(rest, bytes.endIndex - i)
+                take(bytes[i..<(i + n)])
+                rest -= n
+                i += n
+            }
+            if head.count == 8, rest == 0 { endChunk() }
         }
-        received = end
     }
 
-    /// 復号した i 番目のバイト。詰め物（`=`）の所は nil
-    private static func byte(_ p: [UInt8], at i: Int) -> UInt8? {
-        let g = i / 3 * 4, k = i % 3
-        guard g + k + 1 < p.count, let a = TerminalInputFilter.base64Value(p[g + k]), let b = TerminalInputFilter.base64Value(p[g + k + 1]) else { return nil }
-        return UInt8((a << (2 + 2 * k) | b >> (4 - 2 * k)) & 0xFF)
+    private mutating func startChunk() {
+        rest = head[0..<4].reduce(0) { $0 << 8 | Int($1) }
+        type = String(decoding: head[4...], as: UTF8.self)
+        body = []
+        extras += 12 + (type == "IDAT" ? 0 : rest)
+        if ["zTXt", "iCCP", "iTXt"].contains(type) { packed += rest }
+        // IHDR は最初の1つだけ
+        if extras > limits.extras || packed > limits.packed || (type == "IHDR") != (pixels == nil) { refused = true }
+    }
+
+    private mutating func take(_ part: Data) {
+        switch type {
+        case "IDAT": if pixels?.add(part) != true { refused = true }
+        case "IHDR", "iTXt": body.append(contentsOf: part.prefix(Self.iTXtHead - body.count))
+        default: break
+        }
+    }
+
+    private mutating func endChunk() {
+        if type == "IHDR" {
+            pixels = InflateMeter(limit: Self.pixelBytes(body))
+            if pixels == nil { refused = true }
+        }
+        // 圧縮した iTXt は通さない: XMP なら、端末はほどいて XML として読む（15 KB で 1.7 秒。実測）
+        if type == "iTXt" {
+            guard let end = body.firstIndex(of: 0), end + 1 < body.count, body[end + 1] == 0 else { return refused = true }
+        }
+        head = []
+        trailer = 4
+    }
+
+    /// 画素のデータをほどいた長さの上限（IHDR の中身から）。行ごとの1バイトと、段に分けた形（Adam7）の端数・行の増える分を、1行 8 バイトまで見込む。読めない形なら nil
+    private static func pixelBytes(_ b: [UInt8]) -> Int? {
+        guard b.count == 13, let channels = [0: 1, 2: 3, 3: 1, 4: 2, 6: 4][b[9]], [1, 2, 4, 8, 16].contains(b[8]) else { return nil }
+        let width = b[0..<4].reduce(0) { $0 << 8 | Int($1) }, height = b[4..<8].reduce(0) { $0 << 8 | Int($1) }
+        return height * ((width * channels * Int(b[8]) + 7) / 8 + 8) + 64
+    }
+}
+
+/// zlib の圧縮をほどいて、出てくる長さだけを数える
+private final class InflateMeter {
+    private var stream = z_stream()
+    private var left: Int
+    private var ended = false
+
+    init?(limit: Int?) {
+        guard let limit, inflateInit_(&stream, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else { return nil }
+        left = limit
+    }
+
+    deinit { inflateEnd(&stream) }
+
+    /// 続きを入れる。上限を超えた・壊れている・終わった後にまだ続きがあるなら false
+    func add(_ part: Data) -> Bool {
+        guard !part.isEmpty else { return true }
+        guard !ended else { return false }
+        var input = [UInt8](part), output = [UInt8](repeating: 0, count: 64 << 10)
+        return input.withUnsafeMutableBufferPointer { source in
+            output.withUnsafeMutableBufferPointer { sink in
+                stream.next_in = source.baseAddress
+                stream.avail_in = uInt(source.count)
+                while true {
+                    stream.next_out = sink.baseAddress
+                    stream.avail_out = uInt(sink.count)
+                    let status = inflate(&stream, Z_NO_FLUSH)
+                    left -= sink.count - Int(stream.avail_out)
+                    guard left >= 0 else { return false }
+                    if status == Z_STREAM_END {
+                        ended = true
+                        return stream.avail_in == 0
+                    }
+                    if status == Z_BUF_ERROR { return true }   // 入れた分は、全部ほどいた
+                    guard status == Z_OK else { return false }
+                }
+            }
+        }
     }
 }
