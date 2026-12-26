@@ -381,11 +381,11 @@ import IkesuCore
             manualReopenRequired = true
             return .closedNeedsManualReopen
         }
-        // 採用: 応答待ちを解き、端末を作り直して、番号を今の画面にする
+        // 採用: 応答待ちを解き、番号を今の画面にして、端末を作り直す（作り直すと、端末が大きさをその場で知らせることがある。番号が先でないと、もう1つ開いてしまう）
         opening[srcID] = nil
         cancelSizeWait()
-        resetTerminal()
         screenId = n
+        resetTerminal()
         acceptedAt = elapsed()
         terminalReplyAllowed = message.bool("terminal_reply")
         for part in o.early where part.screen == n {
@@ -442,8 +442,8 @@ import IkesuCore
     private func closeOverflowed() -> Notice {
         dropHeld()
         closeScreen()
+        manualReopenRequired = true   // 作り直しより先（作り直した端末が大きさを知らせても、開かない）
         resetTerminal()
-        manualReopenRequired = true
         return .outputOverflow
     }
 

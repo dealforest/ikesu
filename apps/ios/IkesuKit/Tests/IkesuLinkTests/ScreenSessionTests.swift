@@ -489,6 +489,49 @@ final class ScreenSessionTests: ScreenSessionTestCase {
         XCTAssertEqual(acceptedCount(link, "screen_open"), opens + 1)
     }
 
+    /// 作り直した端末は、大きさをその場で知らせることがある（待たせていた文字の大きさが入って、表示できる広さに戻った時）。その知らせで、もう1つ開かない
+    func testSizeReportedWhileRebuildingDoesNotOpenAgain() async throws {
+        let (rig, s) = try await fixture()
+        let link = rig.links.made[0]
+        s.onReset = { [unowned s] in
+            s.setDisplayable(true)
+            s.viewSize(cols: 40, rows: 20)
+        }
+        // 開く返事を待っている間に、狭くなった
+        s.viewSize(cols: 80, rows: 24)
+        s.setDisplayable(false)
+        XCTAssertEqual(s.handle(message: screenOpened(5), source: "A", generation: 1), .opened)
+        XCTAssertEqual(s.screenId, 5)
+        XCTAssertEqual(acceptedCount(link, "screen_open"), 1)
+        XCTAssertEqual(link.accepted.last?.string("type"), "screen_resize")
+        XCTAssertEqual(link.accepted.last?.int("cols"), 40, "新しい大きさは、開いた画面へ送る")
+        // 溢れて閉じる時
+        s.setDisplayable(false)
+        s.outputOverflowed = { true }
+        XCTAssertEqual(s.handle(message: screenData(5, Data("a".utf8)), source: "A", generation: 1), .outputOverflow)
+        XCTAssertNil(s.screenId)
+        XCTAssertEqual(acceptedCount(link, "screen_open"), 1, "利用者が押すまで開かない")
+        s.reopen()
+        XCTAssertEqual(acceptedCount(link, "screen_open"), 2)
+    }
+
+    /// 狭すぎて PC に大きさを知らせない間も、届いた画像は、今の端末の列数で判定する
+    func testImageLimitsFollowTheTerminalWhileTooSmall() async throws {
+        let (rig, s) = try await fixture()
+        let link = rig.links.made[0]
+        var shown = Data(), cols = 40
+        s.terminalGrid = { (cols, 24, (8, 16)) }
+        s.onScreenBytes = { shown += $0 }
+        try await openScreen(rig, s, link)
+        let wide = Data("\u{1B}_Ga=p,i=1,p=1,c=100,r=1;\u{1B}\\".utf8)
+        try await deliver(rig, link, screenData(5, wide))
+        XCTAssertEqual(shown, wide)
+        cols = 20
+        s.setDisplayable(false)
+        try await deliver(rig, link, screenData(5, wide))
+        XCTAssertEqual(shown, wide, "20 列の上限（80）を超えるので通らない")
+    }
+
     /// 2 MB を超える先の届いた画面データは、開く要求を失敗にする（取っておいたデータは流さず、screen_opened には screen_close を返す）
     func testEarlyDataOverflowFailsOpenRequest() async throws {
         let (rig, s) = try await fixture()
