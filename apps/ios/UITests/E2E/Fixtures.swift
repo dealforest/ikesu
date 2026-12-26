@@ -141,7 +141,7 @@ struct Fixtures {
         input.typeText(link)
         app.descendants(matching: .any)["settings.addLink"].tap()
 
-        let confirm = app.descendants(matching: .any)["pairing.confirm"]
+        let confirm = app.alerts.buttons["pairing.confirm"].firstMatch  // 確認のボタンは、同じ名前の部品が入れ子で2つある
         XCTAssertTrue(confirm.waitForExistence(timeout: 10), "登録の確認（指紋）が出ない")
         confirm.tap()
         // 登録した PC が一覧に出るまで待つ（確認を押しただけでは、登録できたことにならない）
