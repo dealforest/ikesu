@@ -230,7 +230,7 @@ import IkesuFeatures
         XCTAssertTrue(deps.operateKey is SecureEnclaveOperateKey, "本物の鍵")
         XCTAssertFalse(deps.urlPolicy.accepts("ws://127.0.0.1:8791"))
         XCTAssertFalse(deps.urlPolicy.allowInsecureLoopback)
-        XCTAssertTrue(deps.qr is NoQRScanner, "QR の実装が入るまでは「使えない」")
+        XCTAssertTrue(deps.qr is DataScannerAdapter, "QR は読み取りのアダプター")
         XCTAssertTrue(deps.speech is NoSpeech, "音声の実装が入るまでは「使えない」")
         let link = """
         {"v":1,"kind":"ikesu-link","relay":"ws://127.0.0.1:8791","room":"\(b64(1))","bridge":"\(b64(2))","device":"\(B64.urlEncode(Data(repeating: 3, count: 16)))","tag":"\(String(repeating: "a", count: 64))","name":"PC"}

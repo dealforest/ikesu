@@ -1,6 +1,6 @@
 import IkesuFeatures
 
-/// 「使えない」を返す実装。QR の実装が入って Live.qr() がそれを返すようになったら、この型は使われなくなる
+/// 「使えない」を返す実装（試験の部品として残す。本物の組み立ては DataScannerAdapter を使う）
 @MainActor final class NoQRScanner: QRScanning {
     /// この実装は読み取りが使えないと答える
     func prepare() async -> QRReadiness { .unsupported }
@@ -9,4 +9,4 @@ import IkesuFeatures
     func stop() {}
 }
 
-extension Live { @MainActor static func qr() -> any QRScanning { NoQRScanner() } }
+extension Live { @MainActor static func qr() -> any QRScanning { DataScannerAdapter() } }
