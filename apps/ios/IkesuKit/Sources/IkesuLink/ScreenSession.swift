@@ -346,8 +346,7 @@ import IkesuCore
             openedGenerations[srcID] = gen
             return handleOpened(screen: n, source: srcID, generation: gen, message: message)
         case "screen_data":
-            guard let text = message["data"]?.stringValue, let bytes = B64.stdDecode(text) else { return nil }
-            return handleData(screen: n, source: srcID, bytes: bytes)
+            return handleData(screen: n, source: srcID, text: message["data"]?.stringValue ?? "")
         case "screen_closed":
             return handleClosed(screen: n, source: srcID, generation: gen)
         case "screen_file_saved":
@@ -400,13 +399,18 @@ import IkesuCore
         return .opened
     }
 
-    private func handleData(screen n: Int, source srcID: String, bytes: Data) -> Notice? {
-        if srcID == source, screenId == n {
-            return bytes.count <= Self.unbrokenLimit && processScreenBytes(bytes) ? nil : closeOverflowed()
-        }
+    private func handleData(screen n: Int, source srcID: String, text: String) -> Notice? {
+        guard srcID == source else { return nil }
+        let isOpen = screenId == n
         // 辞書の中の値を直接変える。ここで Opening の写しを持つと、配列の全体を毎回写すので、写しは作らない（量だけ読む）
-        guard srcID == source, let gate = opening[srcID].map({ (discard: $0.discard, earlyBytes: $0.earlyBytes) }), !gate.discard else { return nil }
-        if gate.earlyBytes + bytes.count > Self.unbrokenLimit {
+        let early = opening[srcID].flatMap { $0.discard ? nil : $0.earlyBytes }
+        guard isOpen || early != nil else { return nil }
+        // 長さだけで上限を超えると分かる物は、復号しない（通信の1通の上限は 128 MB）
+        let tooLong = text.utf8.count > (Self.unbrokenLimit + 2) / 3 * 4
+        guard let bytes = tooLong ? Data() : B64.stdDecode(text) else { return nil }
+        let fits = !tooLong && (isOpen ? 0 : early ?? 0) + bytes.count <= Self.unbrokenLimit
+        if isOpen { return fits && processScreenBytes(bytes) ? nil : closeOverflowed() }
+        guard fits else {
             discardOpening(of: srcID)   // 応答待ちは解かない（解くと次の screen_open が重なる）
             dropHeld()
             manualReopenRequired = true
@@ -437,7 +441,7 @@ import IkesuCore
         return nil
     }
 
-    /// 端末に出し切れない量が溜まった: 画面を閉じ、溜まった物と解析の途中を一緒に捨てる（途中だけを捨てると、後の列の意味が変わる）。
+    /// 1通が大きすぎる・端末に出し切れない量が溜まった: 画面を閉じ、溜まった物と解析の途中を一緒に捨てる（途中だけを捨てると、後の列の意味が変わる）。
     /// 自動では開き直さない（開けば、また同じ量が届く）
     private func closeOverflowed() -> Notice {
         dropHeld()

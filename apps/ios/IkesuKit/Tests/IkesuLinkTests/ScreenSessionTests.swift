@@ -499,10 +499,19 @@ final class ScreenSessionTests: ScreenSessionTestCase {
         let most = Data(repeating: 0x61, count: 2 * 1024 * 1024)
         XCTAssertNil(s.handle(message: screenData(5, most), source: "A", generation: 1))
         XCTAssertEqual(shown, most.count)
+        let long = String(repeating: "?", count: 2_796_208)   // 4 文字多い。base64 でもないので、復号してから見ると、壊れた通として捨ててしまう
+        XCTAssertNil(s.handle(message: cmsg("screen_data", ["screen": .int(6), "data": .string(long)]), source: "A", generation: 1), "今の画面の物でなければ、見ない")
+        XCTAssertEqual(s.screenId, 5)
         XCTAssertEqual(s.handle(message: screenData(5, most + [0x61]), source: "A", generation: 1), .outputOverflow)
         XCTAssertEqual(shown, most.count)
         XCTAssertNil(s.screenId)
         XCTAssertTrue(s.manualReopenRequired)
+        // 長さだけで断る。開く前の分も同じ
+        s.reopen()
+        XCTAssertEqual(s.handle(message: screenOpened(6), source: "A", generation: 1), .opened)
+        XCTAssertEqual(s.handle(message: cmsg("screen_data", ["screen": .int(6), "data": .string(long)]), source: "A", generation: 1), .outputOverflow)
+        s.reopen()
+        XCTAssertEqual(s.handle(message: cmsg("screen_data", ["screen": .int(7), "data": .string(long)]), source: "A", generation: 1), .openDataOverflow)
     }
 
     /// 作り直した端末は、大きさをその場で知らせることがある（待たせていた文字の大きさが入って、表示できる広さに戻った時）。その知らせで、もう1つ開かない
