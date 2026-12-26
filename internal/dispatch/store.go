@@ -26,6 +26,9 @@ const DBPathEnvVar = "IKESU_DB_PATH"
 
 var errStoreClosed = errors.New("dispatch store is closed")
 
+// ErrNotYet is for a check of Later that refuses only for a moment.
+var ErrNotYet = errors.New("a new pane is being started")
+
 // tsLayout is the millisecond UTC timestamp format stored in *_at columns.
 const tsLayout = "2006-01-02T15:04:05.000Z"
 
@@ -295,6 +298,9 @@ func (s *Store) EnsureOpen() error {
 		if err = s.check(opened); err != nil {
 			_ = opened.Close()
 		}
+	}
+	if errors.Is(err, ErrNotYet) {
+		return err // the next use tries again at once
 	}
 	if s.openErr, s.failedAt = err, time.Now(); err != nil {
 		return err

@@ -141,19 +141,36 @@ var ledgerShutdownWait = 30 * time.Second
 
 const ledgerInitialBackoff = 50 * time.Millisecond
 
+// keepDatabaseClosed lets nobody open the database until the returned function is
+// called: a pane that is being started is not in s.sup, where checkUncheckedPanes
+// looks for it.
+func (s *Server) keepDatabaseClosed() func() {
+	add := func(n int) {
+		s.startingMu.Lock()
+		s.startingPanes += n
+		s.startingMu.Unlock()
+	}
+	add(1)
+	return func() { add(-1) }
+}
+
+// keepDatabaseClosedInThisStep does so until the current step of the app loop ends.
+func (s *Server) keepDatabaseClosedInThisStep() {
+	started := s.keepDatabaseClosed()
+	go func() {
+		s.app.Do(func() {}) // returns also when the loop has stopped
+		started()
+	}()
+}
+
 // dbForPaneNumbers, on the app loop, is db for the numbers of new panes. If it
-// does not open, nobody opens it before this step of the loop ends: a pane that
-// is being started is not in s.sup yet, where checkUncheckedPanes looks for it.
+// does not open, it stays closed until they have started.
 func (s *Server) dbForPaneNumbers() (*dispatch.Store, error) {
 	store, err := s.db()
 	if err == nil || s.app == nil {
 		return store, err
 	}
-	s.startingPanes.Add(1)
-	go func() {
-		s.app.Do(func() {}) // returns also when the loop has stopped
-		s.startingPanes.Add(-1)
-	}()
+	s.keepDatabaseClosedInThisStep()
 	if store, err = s.db(); err != nil { // another use may have opened it just now
 		s.markUncheckedPanes()
 	}
@@ -170,8 +187,10 @@ func (s *Server) markUncheckedPanes() {
 // checkUncheckedPanes refuses a database that has the number of such a pane: the
 // session, jobs and mail of an older pane would become those of the new one.
 func (s *Server) checkUncheckedPanes(store *dispatch.Store) error {
-	if s.startingPanes.Load() != 0 {
-		return errors.New("a new pane is being started")
+	s.startingMu.Lock()
+	defer s.startingMu.Unlock()
+	if s.startingPanes != 0 {
+		return dispatch.ErrNotYet
 	}
 	from := int(s.uncheckedFrom.Load())
 	if from == 0 {

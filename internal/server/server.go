@@ -211,7 +211,8 @@ type Server struct {
 	dbOnce             sync.Once
 	store              *dispatch.Store
 	uncheckedFrom      atomic.Int64 // see markUncheckedPanes; 0 for none
-	startingPanes      atomic.Int64 // see dbForPaneNumbers
+	startingMu         sync.Mutex   // held while a database is checked
+	startingPanes      int          // by startingMu; see keepDatabaseClosed
 	olderPanes         map[int]bool // by ledgerMu: numbers from there on that the database had
 	mailCh             chan mailWrite
 	mailWG             sync.WaitGroup
@@ -816,12 +817,12 @@ func runEndpointWithClock(session, version string, peer endpoint.Peer, clock gra
 		s.restorePaneHistory(f)
 		s.scheduleAutoResume()
 	} else {
-		s.startingPanes.Add(1)
+		started := s.keepDatabaseClosed()
 		if _, err := s.db(); err != nil { // nor could the number of the first pane be checked
 			s.uncheckedFrom.Store(1)
 		}
 		err := s.app.StartInitialPane()
-		s.startingPanes.Add(-1)
+		started()
 		if err != nil {
 			s.cleanup()
 			return 1, fmt.Errorf("spawn pane: %w", err)

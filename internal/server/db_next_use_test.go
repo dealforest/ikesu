@@ -17,6 +17,7 @@ import (
 	"github.com/kazuph/ikesu/internal/model"
 	"github.com/kazuph/ikesu/internal/session"
 	"github.com/kazuph/ikesu/internal/teststate"
+	"github.com/kazuph/ikesu/internal/tui"
 )
 
 // startWithClosedDatabase starts a server with its pane 1 from before. The
@@ -298,9 +299,16 @@ func TestPanesAddedWithoutTheDatabaseAreMarked(t *testing.T) {
 	if err := os.MkdirAll(dispatch.DBPath(s.session), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.reservedPaneIDs(); err == nil || s.uncheckedFrom.Load() != 2 {
-		t.Fatalf("the panes from p%d on are marked, %v", s.uncheckedFrom.Load(), err)
-	}
+	go s.app.Run()
+	defer func() {
+		s.app.Stop()
+		<-s.app.Done()
+	}()
+	s.app.Do(func() {
+		if _, err := s.reservedPaneIDs(); err == nil || s.uncheckedFrom.Load() != 2 {
+			t.Errorf("the panes from p%d on are marked, %v", s.uncheckedFrom.Load(), err)
+		}
+	})
 }
 
 // Another use may open the database after a pane got its number and before it runs.
@@ -348,6 +356,58 @@ func TestDatabaseStaysClosedWhileANumberedPaneStarts(t *testing.T) {
 	if err := s.store.Close(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// The shell of a pane that is kept for its session is replaced under the same number.
+func TestDatabaseStaysClosedWhileAShellIsReplaced(t *testing.T) {
+	teststate.Lock(t)
+	t.Setenv("SHELL", "/bin/sh")
+	s := newTestServer(t, "replaced")
+	store, err := dispatch.Open(dispatch.DBPath(s.session))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.PutPaneSession(dispatch.PaneSession{Session: s.session, PaneID: 1, SessionID: "old"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.app.StartInitialPane(); err != nil {
+		t.Fatal(err)
+	}
+	defer s.sup.KillAll()
+	s.uncheckedFrom.Store(1) // p1 got its number while the database did not open
+	s.app.SetExitedHook(s.onPaneExited)
+	s.app.RecordSession(1, tui.AgentRecord{Agent: "codex", Kind: "id", Value: "new"})
+	s.app.SetReported(1, "codex", "idle")
+	opened := make(chan error, 1)
+	s.sup.Env = func(int) []string { // the old shell is gone, the new one is not there yet
+		other := make(chan error)
+		go func() {
+			_, err := s.db()
+			other <- err
+		}()
+		opened <- <-other
+		return nil
+	}
+	go s.app.Run()
+	defer func() {
+		s.app.Stop()
+		<-s.app.Done()
+	}()
+	s.sup.Input(1, []byte("exit\n"))
+	select {
+	case err := <-opened:
+		if err == nil || !strings.Contains(err.Error(), "being started") {
+			t.Fatalf("opened while the shell of p1 is replaced: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the shell was not replaced")
+	}
+	// Refused for a moment only: the next use looks at once, and finds the old p1.
+	waitPromptCondition(t, func() bool {
+		_, err := s.db()
+		return err != nil && strings.Contains(err.Error(), "close the new p1")
+	})
 }
 
 // Another use may open the database between the end of a pane and its deletion.
