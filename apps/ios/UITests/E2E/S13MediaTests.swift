@@ -11,9 +11,8 @@ final class S13MediaTests: E2ECase {
         Fixtures(bridge: bridge, directory: e2eDirectory)
     }
 
-    /// 入力欄の案内が「送れるとき」の文（ScreenStatus.inputPlaceholder。設計 6.7）
-    private let sendablePlaceholder = "ここに打って Enter で送る（空で Enter は改行を送る）"
-
+    // 標準の上限（UI テスト 30 秒）を超える。速くできない理由: 登録（約 20 秒）、ファイルを選ぶ画面（10〜20 秒）、
+    // 写真を選ぶ画面（15 秒）を、それぞれ出て・選んで・戻るのを待つ。
     func testS13FilesAndMedia() throws {
         let f = fixtures
         try f.resetHost()
@@ -37,7 +36,7 @@ final class S13MediaTests: E2ECase {
         // 2: 画像の行を押し、画像が出たのを見る（パネルの上のビューア）
         media.tap()
         let image = app.descendants(matching: .any)["viewer.image"]
-        XCTAssertTrue(image.waitForExistence(timeout: 30) && image.isHittable, "画像が出ない（取得に失敗して、表示できませんでしたの文だけになっている）")
+        XCTAssertTrue(waitHittable(image, timeout: 30), "画像が出ない（取得に失敗して、表示できませんでしたの文だけになっている）")
 
         // 3: ビューアを閉じる → 詳細は残っている（閉じると、パネルと詳細も閉じる、ではない）
         app.descendants(matching: .any)["viewer.close"].tap()
@@ -49,17 +48,18 @@ final class S13MediaTests: E2ECase {
         closePanel(app)
         waitForScreenReady(app)
         typeLine(app, #"yes "$HOME/s13.html" | head -60; touch "$HOME/s13.done""#)
-        let keyboardHide = app.descendants(matching: .any)["screen.keyboard.hide"]
-        if keyboardHide.waitForExistence(timeout: 5), keyboardHide.isHittable { keyboardHide.tap() }
+        hideKeyboardIfShown(app)
         // 出し終わったことを、PC 側の印で見る（決まった時間は待たない）
         XCTAssertTrue(waitUntilReadable(f, within: 60, "s13.done"), "HTML のパスを出し終わった印（s13.done）が PC に無い")
 
         // 5: 端末の真ん中を長押し →「アプリ内で開く」
         let terminal = app.descendants(matching: .any)["screen.terminal"]
         XCTAssertTrue(terminal.waitForExistence(timeout: 10), "端末（screen.terminal）が無い")
-        terminal.press(forDuration: 1.2)
+        attachScreen(named: "S13 長押しの前")
+        terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 1.2)
         let openInApp = app.descendants(matching: .any)["termMenu.openInApp"]
-        XCTAssertTrue(openInApp.waitForExistence(timeout: 10) && openInApp.isHittable, "「アプリ内で開く」が出ない（パスの上の長押し）")
+        if !openInApp.waitForExistence(timeout: 10) { attachScreen(named: "S13 長押しの後") }
+        XCTAssertTrue(openInApp.waitForExistence(timeout: 1) && openInApp.isHittable, "「アプリ内で開く」が出ない（パスの上の長押し）")
         openInApp.tap()
 
         // 6: HTML の決まった文字を読んで、閉じる → 端末とベルが戻る
@@ -85,15 +85,17 @@ final class S13MediaTests: E2ECase {
         // 9: シミュレータの「ファイル」の1つを選ぶ（別プロセス）
         pickUploadFile(app)
 
-        // 10: 保存の帯（「A に保存しました」とパス）
+        // 10: 保存の帯（screen.saved。「A に保存しました」とパス）。帯は 3 秒で消えるので、出た瞬間に読む
         let saved = app.descendants(matching: .any)["screen.saved"]
-        XCTAssertTrue(saved.waitForExistence(timeout: 60), "保存の帯（screen.saved）が出ない")
-        XCTAssertTrue(saved.label.contains("A に保存しました"), "保存の帯の文が違う: \(saved.label)")
+        let arrived = waitUntilReadable(f, within: 60, "s13-upload.txt")
+        XCTAssertTrue(arrived, "PC に s13-upload.txt が届かない（送信が始まらない）")
         let savedFile = try f.bridge.run(["read", "A", "s13-upload.txt"])
-        XCTAssertEqual(savedFile.rc, 0, "PC に届いていない: \(savedFile.err)")
+        XCTAssertTrue(savedFile.out.contains("ikesu-s13-upload"), "PC に届いた中身が違う: \(savedFile.out)")
+        XCTAssertTrue(saved.waitForExistence(timeout: 5), "保存の帯（screen.saved）が出ない（PC には届いている）")
+        XCTAssertTrue(saved.label.hasPrefix("A に保存しました"), "保存の帯の文が違う: \(saved.label)")
         let firstSaved = saved.label
 
-        // 11: 📎 →「写真（カメラロール）」→ 写真の1枚目。2つ目のファイルが PC にでき、大きさが 0 でない
+        // 11: 📎 →「写真（カメラロール）」→ 写真の1枚目。2つ目の保存の帯が出て、その先の PC のファイルが 0 でない
         let attachAgain = app.descendants(matching: .any)["screen.key.📎"]
         XCTAssertTrue(waitUntil(within: 10) { attachAgain.exists && attachAgain.isHittable }, "📎 が押せない（2回目）")
         attachAgain.tap()
@@ -103,14 +105,25 @@ final class S13MediaTests: E2ECase {
         let photo = app.images.matching(identifier: "PXGGridLayout-Info").firstMatch
         XCTAssertTrue(photo.waitForExistence(timeout: 30), "写真を選ぶ画面の1枚目が出ない")
         photo.tap()
-        XCTAssertTrue(waitUntil(within: 60) { saved.exists && saved.label.contains("保存しました") && saved.label != firstSaved },
-                      "写真を送った後、保存の帯が2つ目の保存に替わらない: \(saved.label)")
+        var secondSaved = ""
+        XCTAssertTrue(waitUntil(within: 60) {
+            let b = app.descendants(matching: .any)["screen.saved"]
+            guard b.exists, b.label.hasPrefix("A に保存しました"), b.label != firstSaved else { return false }
+            secondSaved = b.label
+            return true
+        }, "写真を送った後、2つ目の保存の帯が出ない")
+        // 帯の2行目は PC が返した保存先のパス。その先のファイルが PC にあり、大きさが 0 でないことを見る
+        let savedPath = secondSaved.components(separatedBy: "\n").last ?? ""
+        let photoFile = try f.bridge.run(["read", "A", savedPath])
+        XCTAssertEqual(photoFile.rc, 0, "写真の保存先（\(savedPath)）が PC に無い: \(photoFile.err)")
+        XCTAssertFalse(photoFile.out.isEmpty, "写真の保存先（\(savedPath)）の大きさが 0")
     }
 
     /// S14 HTML が外へ通信しない（iPhone）。通信のしかたを全部試す HTML を1つ開き、最後の印まで進んだのを読む。
     /// 開く前に数えた要求の数（http-requests）と、印が出てから 2 秒たつまでの要求の数が同じ。
     /// 「2 秒」は、設計 7.2 の決めた窓（通信が遅れて届く分を待つ）。状態の印が無い待ちなので、窓そのものを時間で決める。
     /// 上限は、60 行の出力（印が 14 段で、1 段ごとに 300 ミリ秒の間を置く）と、窓の 2 秒。合わせて 60 秒の中に収まる。
+    // 標準の上限（UI テスト 30 秒）を超える。速くできない理由: 登録（約 20 秒）と、通信の窓（設計 7.2 の 2 秒）。
     func testS14HtmlDoesNotCallOut() throws {
         let f = fixtures
         try f.resetHost()
@@ -123,11 +136,12 @@ final class S13MediaTests: E2ECase {
 
         // 1: HTML のパスを画面いっぱいに出し（60 行）、真ん中を長押し →「アプリ内で開く」
         typeLine(app, #"yes "$HOME/s14.html" | head -60; touch "$HOME/s14.done""#)
+        hideKeyboardIfShown(app)
         XCTAssertTrue(waitUntilReadable(f, within: 60, "s14.done"), "HTML のパスを出し終わった印（s14.done）が PC に無い")
         let before = try requestCount(f)
         let terminal = app.descendants(matching: .any)["screen.terminal"]
         XCTAssertTrue(terminal.waitForExistence(timeout: 10), "端末（screen.terminal）が無い")
-        terminal.press(forDuration: 1.2)
+        terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 1.2)
         let openInApp = app.descendants(matching: .any)["termMenu.openInApp"]
         XCTAssertTrue(openInApp.waitForExistence(timeout: 10) && openInApp.isHittable, "「アプリ内で開く」が出ない")
         openInApp.tap()
@@ -139,19 +153,13 @@ final class S13MediaTests: E2ECase {
         // 3: 印が出てから 2 秒のあいだ、要求が増えない（設計 7.2 の窓）
         let window = XCTestExpectation(description: "通信の窓（2秒）")
         window.isInverted = true
-        XCTAssertEqual(XCTWaiter().wait(for: [window], timeout: 2), .timedOut)
+        // 反転した期待は、2秒のあいだ満たされなかった時に「完了」になる（満たされたら、外へ通信した印）
+        XCTAssertEqual(XCTWaiter().wait(for: [window], timeout: 2), .completed)
         let after = try requestCount(f)
         XCTAssertEqual(after, before, "HTML が外へ通信した（http-requests が \(before) から \(after) に増えた）")
     }
 
     // MARK: 試験の中だけの道具
-
-    /// 画面が開いて送れるようになるまで待つ（つながった後に判断待ちが届く）
-    private func waitForScreenReady(_ app: XCUIApplication) {
-        let input = app.descendants(matching: .any)["screen.input"]
-        XCTAssertTrue(waitUntil(within: 30) { input.exists && input.placeholderValue == self.sendablePlaceholder },
-                      "画面が開かない（入力欄の案内が送れるときの文にならない）")
-    }
 
     /// 判断待ちの行（識別子の後ろは行の ID。見出しの文字で探す）→ 詳細（本文が出るまで）。認証は approve
     private func openDecision(_ app: XCUIApplication, title: String) {
@@ -187,43 +195,63 @@ final class S13MediaTests: E2ECase {
         enter.tap()
     }
 
-    /// シミュレータの「ファイル」で、名前に s13-upload を含む1つを選ぶ（iPhone はブラウズの3つ目、iPad は「On My iPad」）
+    /// シミュレータの「ファイル」の picker で、名前に s13-upload を含む1つを選ぶ。
+    /// picker は ikesu の中に出る場合と、「ファイル」の別のアプリに出る場合があるので、両方を見て、先に出た方を押す。
     private func pickUploadFile(_ app: XCUIApplication) {
         let files = XCUIApplication(bundleIdentifier: "com.apple.DocumentsApp")
-        let isPad = UIDevice.current.userInterfaceIdiom == .pad
-        if isPad {
-            let onMyIPad = files.cells["DOC.sidebar.item.On My iPad"]
-            XCTAssertTrue(onMyIPad.waitForExistence(timeout: 30), "「ファイル」の「On My iPad」が出ない")
-            onMyIPad.tap()
-        } else {
-            let browse = files.tabBars["DOC.browsingModeTabBar"].buttons.element(boundBy: 2)
-            XCTAssertTrue(browse.waitForExistence(timeout: 30), "「ファイル」のブラウズの行が出ない")
-            browse.tap()
+        let predicate = NSPredicate(format: "label CONTAINS %@", "s13-upload")
+        let inApp = app.descendants(matching: .any).matching(predicate).firstMatch
+        let inFiles = files.descendants(matching: .any).matching(predicate).firstMatch
+        var picked: XCUIElement?
+        // 初めは「最近」の段で空。「ブラウズ」→「この iPhone 内」の順に開く（英語と日本語の両方の表示を受ける）
+        let browse = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label IN %@", ["Browse", "ブラウズ"])).firstMatch
+        if browse.waitForExistence(timeout: 15), browse.isHittable { browse.tap() }
+        let onMyDevice = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@", "On My iPhone", "この iPhone")).firstMatch
+        if onMyDevice.waitForExistence(timeout: 10), onMyDevice.isHittable { onMyDevice.tap() }
+        let found = waitUntil(within: 30) {
+            if inApp.exists { picked = inApp; return true }
+            if inFiles.exists { picked = inFiles; return true }
+            return false
         }
-        let cell = files.cells.containing(NSPredicate(format: "label CONTAINS %@", "s13-upload")).firstMatch
-        XCTAssertTrue(cell.waitForExistence(timeout: 30), "「ファイル」に s13-upload のファイルが出ない")
-        cell.tap()
+        if !found {
+            // 出なかった時の木を、結果の添付で残す（どこで止まったかを直す時に読む）
+            for (name, text) in [("picker: ikesu の木", app.debugDescription), ("picker: Files の木", files.debugDescription)] {
+                let a = XCTAttachment(string: text)
+                a.name = name
+                a.lifetime = .keepAlways
+                add(a)
+            }
+        }
+        XCTAssertTrue(found, "「ファイル」に s13-upload のファイルが出ない")
+        picked?.tap()
+        attachScreen(named: "S13 ファイルを押した後")
+    }
+
+    /// キーボードが出ていたら「閉じる」（screen.keyboard.hide）を押す。出ていなければ何もしない
+    private func hideKeyboardIfShown(_ app: XCUIApplication) {
+        let keyboardHide = app.descendants(matching: .any)["screen.keyboard.hide"]
+        if keyboardHide.waitForExistence(timeout: 5), keyboardHide.isHittable { keyboardHide.tap() }
+    }
+
+    /// 失敗の時の画面の写し（結果の添付。直す時に読む）
+    private func attachScreen(named name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
     }
 
     /// 見張りの http-requests（S14 用の HTTP サーバーに届いた要求の数）
     private func requestCount(_ f: Fixtures) throws -> Int {
         let r = try f.bridge.run(["http-requests"])
         XCTAssertEqual(r.rc, 0, "http-requests が失敗: \(r.err)")
-        return Int(r.out.trimmingCharacters(in: .whitespacesAndNewlines)) ?? -1
+        return try XCTUnwrap(Int(r.out.trimmingCharacters(in: .whitespacesAndNewlines)), "http-requests の数が読めない: \(r.out)")
     }
 
     /// PC 側の HOME に、そのファイルがあるか（見張りの read が返れば、ある）
     private func waitUntilReadable(_ f: Fixtures, within seconds: TimeInterval, _ name: String) -> Bool {
         waitUntil(within: seconds) { ((try? f.bridge.run(["read", "A", name]))?.rc ?? 1) == 0 }
-    }
-
-    /// 条件が成り立つまで、状態を見て待つ（期限つき。決まった時間は待たない）
-    private func waitUntil(within seconds: TimeInterval, _ condition: () -> Bool) -> Bool {
-        let deadline = Date().addingTimeInterval(seconds)
-        while Date() < deadline {
-            if condition() { return true }
-            _ = XCTWaiter().wait(for: [XCTestExpectation(description: "poll")], timeout: 0.2)
-        }
-        return condition()
     }
 }

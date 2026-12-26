@@ -11,8 +11,9 @@ final class S15SettingsTests: E2ECase {
     }
 
     /// 入力欄の案内が「送れるとき」の文（設計 6.7）
-    private let sendablePlaceholder = "ここに打って Enter で送る（空で Enter は改行を送る）"
 
+    // 標準の上限（UI テスト 30 秒）を超える。速くできない理由: 2台の登録（各約 20 秒）と、設計 9.3 の S15 が決めた
+    // 「期限まで見る」窓（B の見出しが出ないことを、20 秒のあいだ見る）、鍵の作り直しと認証の状態を待つ。
     func testS15Settings() throws {
         let f = fixtures
         try f.resetHost()
@@ -82,12 +83,12 @@ final class S15SettingsTests: E2ECase {
         XCTAssertTrue(deviceLine.waitForExistence(timeout: 10), "鍵の1行（settings.deviceLine）が無い")
         let keyBefore = deviceLine.label
         let regen = app.descendants(matching: .any)["settings.regenerateKey"]
+        let logBefore = biometryLineCount(f)   // 押す前に数える（押した直後の自動の認証を見逃さないため）
         scrollInto(regen, app)
         regen.tap()
         XCTAssertTrue(waitUntil(within: 15) { deviceLine.exists && deviceLine.label != keyBefore }, "鍵を作り直しても、鍵の1行が変わらない")
 
         // 8: 設定を閉じ、つなぎ直すのを待つ（つなぎ直した印 = 鍵がかかった文とボタン）。自動では認証が出ない
-        let logBefore = biometryLineCount(f)
         closeSettings(app)
         let statusAction = app.descendants(matching: .any)["screen.statusAction"]
         XCTAssertTrue(statusAction.waitForExistence(timeout: 30), "つなぎ直した印（鍵がかかった文とボタン）が出ない")
@@ -120,28 +121,14 @@ final class S15SettingsTests: E2ECase {
         XCTAssertFalse(bodyMarker("ikesu-s15-a", in: app).exists, "断られた後に、本文が出ている")
 
         // 13: PC の A に新しい判断待ちを1件作り、一覧へ戻って届くのを待つ（記録は増えない）
-        let beforeNew = biometryLineCount(f)
         closeDetailToList(app)
         try f.ask("s4")
         XCTAssertTrue(waitUntil(within: 30) { count.exists && count.label.hasSuffix(" 2 件") }, "新しい判断待ちが届かない（件数が 2 にならない）")
         XCTAssertTrue(banner.exists, "断られた帯が「戻る」を隠して、一覧から消えた")
-        XCTAssertEqual(biometryLineCount(f), beforeNew, "断られた後、つなぎ直すたびに自動で署名をくり返した")
+        XCTAssertEqual(biometryLineCount(f), logBefore + 1, "断られた後、つなぎ直すたびに自動で署名をくり返した")
     }
 
     // MARK: 試験の中だけの道具
-
-    private func waitForScreenReady(_ app: XCUIApplication) {
-        let input = app.descendants(matching: .any)["screen.input"]
-        XCTAssertTrue(waitUntil(within: 30) { input.exists && input.placeholderValue == self.sendablePlaceholder },
-                      "画面が開かない（入力欄の案内が送れるときの文にならない）")
-    }
-
-    /// 判断待ちの行（識別子の後ろは行の ID。見出しの文字で探す）
-    private func decisionRow(_ app: XCUIApplication, title: String) -> XCUIElement {
-        app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "decisions.row.", title))
-            .firstMatch
-    }
 
     /// ベル → 行 → 本文（決まった文字）。押すのは tap()（isHittable を待たない）
     private func openDecision(_ app: XCUIApplication, title: String, marker: String) {
@@ -214,13 +201,4 @@ final class S15SettingsTests: E2ECase {
         return text.split(separator: "\n").count
     }
 
-    /// 条件が成り立つまで、状態を見て待つ（期限つき。決まった時間は待たない）
-    private func waitUntil(within seconds: TimeInterval, _ condition: () -> Bool) -> Bool {
-        let deadline = Date().addingTimeInterval(seconds)
-        while Date() < deadline {
-            if condition() { return true }
-            _ = XCTWaiter().wait(for: [XCTestExpectation(description: "poll")], timeout: 0.2)
-        }
-        return condition()
-    }
 }

@@ -138,7 +138,13 @@ struct Fixtures {
         let input = app.descendants(matching: .any)["settings.linkInput"]
         // 欄と「追加」は設定の下のほうにある。iPad では画面の外で、見えるまで木に無い
         XCTAssertTrue(scrollIntoView(input, in: app), "貼り付けの欄（settings.linkInput）が見えない")
-        input.tap()
+        // 押してもキーボードが付かないことがある（設定の出し入れの途中）。付いたのを見てから打つ
+        var focused = false
+        for _ in 0..<3 where !focused {
+            input.tap()
+            focused = waitUntilTrue(within: 3) { app.keyboards.firstMatch.exists }
+        }
+        XCTAssertTrue(focused, "貼り付けの欄にキーボードが付かない（settings.linkInput）")
         input.typeText(link)
         let addLink = app.descendants(matching: .any)["settings.addLink"]
         XCTAssertTrue(scrollIntoView(addLink, in: app), "貼り付けの「追加」（settings.addLink）が見えない")
@@ -180,6 +186,17 @@ struct Fixtures {
         }
         return String(line)
     }
+}
+
+/// 条件が成り立つまで、状態を見て待つ（期限つき。決まった時間は待たない）
+@MainActor
+private func waitUntilTrue(within seconds: TimeInterval, _ condition: () -> Bool) -> Bool {
+    let deadline = Date().addingTimeInterval(seconds)
+    while Date() < deadline {
+        if condition() { return true }
+        _ = XCTWaiter().wait(for: [XCTestExpectation(description: "poll")], timeout: 0.2)
+    }
+    return condition()
 }
 
 /// 本文の決まった文字が、画面のどこにも無いことを見る（名前の付いた物が無いだけでは足りない）

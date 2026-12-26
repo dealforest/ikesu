@@ -9,6 +9,8 @@ final class S16FailureTests: E2ECase {
         Fixtures(bridge: bridge, directory: e2eDirectory)
     }
 
+    // 標準の上限（UI テスト 30 秒）を超えることがある。速くできない理由: 中継を止めて・起こし直し、つなぎ直して送り直すのを
+    // 状態の知らせ（切れた知らせ・「回答しました」）で待つ。登録（約 20 秒）も要る。
     /// S16: 回答を送った後に切れる。bridge A を止めて回答 → 中継を止める → bridge と中継を起こす
     func testS16AnswerThenCut() throws {
         let f = fixtures
@@ -53,9 +55,10 @@ final class S16FailureTests: E2ECase {
         let result = try f.bridge.run(["answer-of", "s16"])
         XCTAssertEqual(result.rc, 0, "answer-of が失敗: \(result.err)")
         XCTAssertTrue(result.out.hasPrefix("answered rc=0"), "判断待ちが回答されていない: \(result.out)")
-        XCTAssertTrue(result.out.contains("ok"), "選んだ選択肢（ok）で終わっていない: \(result.out)")
+        XCTAssertEqual(answeredOptionID(result.out), "ok", "選んだ選択肢（ok）で終わっていない: \(result.out)")
     }
 
+    // 登録（約 20 秒）を含む。標準の上限（30 秒）を超えることがある。速くできない理由は、S16 と同じ（登録が要る）。
     /// S17a: ほかで回答済み（送る前）。開いていた本文が消えて一覧に戻り、件数が 1 になる。落ちない
     func testS17aAnsweredElsewhereBeforeSend() throws {
         let f = fixtures
@@ -81,6 +84,7 @@ final class S16FailureTests: E2ECase {
         XCTAssertFalse(bodyMarker("ikesu-s17a-1", in: app).exists, "回答済みの本文の文字が画面に残っている")
     }
 
+    // 登録（約 20 秒）を含む。標準の上限（30 秒）を超えることがある。速くできない理由は、S16 と同じ（登録が要る）。
     /// S17b: ほかで回答済み（送ったのと競う）。送信待ちが残らず、詳細が閉じて一覧に戻り、件数が 0 になる
     func testS17bAnsweredElsewhereRacingSend() throws {
         let f = fixtures
@@ -110,8 +114,11 @@ final class S16FailureTests: E2ECase {
         let toast = app.descendants(matching: .any)["screen.toast"]
         XCTAssertTrue(waitUntil(within: 60) { toast.exists && !toast.label.isEmpty },
                       "一時の知らせが出ない")
-        // 2通りの返事のどちらか（ほかの窓口で回答された / 回答できなかった・PC の文）。「回答しました」ではない
-        XCTAssertFalse(toast.label.contains("回答しました"), "この端末の回答が通ったように見える: \(toast.label)")
+        // 設計の2通りの文のどちらか（ほかの窓口で回答された / 回答できなかった）。PC 側の答えは ng のまま
+        XCTAssertTrue(["ほかの窓口で回答されました", "判断待ちが見つかりません", "回答できませんでした"].contains(toast.label),
+                      "知らせの文が、設計の2通りのどちらでもない: \(toast.label)")
+        let elsewhereAnswer = try f.bridge.run(["answer-of", "s17b"])
+        XCTAssertEqual(answeredOptionID(elsewhereAnswer.out), "ng", "PC 側の答え（ng）が残っていない: \(elsewhereAnswer.out)")
 
         let count = app.descendants(matching: .any)["decisions.count"]
         XCTAssertTrue(waitUntil(within: 20) { count.exists && count.label.hasSuffix(" 0 件") },
@@ -134,28 +141,4 @@ final class S16FailureTests: E2ECase {
         XCTAssertTrue(bodyMarker(marker, in: app).waitForExistence(timeout: 30), "本文が出ない（認証の後）")
     }
 
-    /// 判断待ちの行（識別子は decisions.row.<行の番号つきの ID>。見出しの文字で探す）
-    private func decisionRow(_ app: XCUIApplication, title: String) -> XCUIElement {
-        app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "decisions.row.", title))
-            .firstMatch
-    }
-
-    /// 画面が開いて送れるようになるまで待つ（入力欄の案内が、送れるときの文。つながった後に判断待ちが届く）
-    private func waitForScreenReady(_ app: XCUIApplication) {
-        let input = app.descendants(matching: .any)["screen.input"]
-        let sendable = "ここに打って Enter で送る（空で Enter は改行を送る）"
-        XCTAssertTrue(waitUntil(within: 30) { input.exists && input.placeholderValue == sendable },
-                      "画面が開かない（入力欄の案内が送れるときの文にならない）: \(input.placeholderValue ?? "（無い）")")
-    }
-
-    /// 条件が成り立つまで、状態を見て待つ（期限つき。決まった時間は待たない）
-    private func waitUntil(within seconds: TimeInterval, _ condition: () -> Bool) -> Bool {
-        let deadline = Date().addingTimeInterval(seconds)
-        while Date() < deadline {
-            if condition() { return true }
-            _ = XCTWaiter().wait(for: [XCTestExpectation(description: "poll")], timeout: 0.2)
-        }
-        return condition()
-    }
 }
