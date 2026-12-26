@@ -397,6 +397,23 @@ import IkesuFeatures
         XCTAssertEqual(repeatStarts, plainStarts, "送れなかった最初の一打では、くり返しの時計を始めない")
     }
 
+    /// 押している間に画面が開き直され、新しい画面へ送れる状態になっていても、押した時の画面でなければ打たない（吹き出しの文字も同じ）
+    func testReopenedScreenBeforeReleaseSendsNothing() async throws {
+        let f = try await operable()
+        f.keys.touchDown(plain, y: 0)
+        f.link.emit(.message(jmsg("screen_closed", ["screen": .int(1)])))
+        try await waitFor { f.app.screen.screenId == nil }
+        f.app.screen.reopen()
+        f.link.emit(.message(jmsg("screen_opened", ["screen": .int(2), "terminal_reply": .bool(false)])))
+        try await waitFor { f.app.screen.screenId == 2 }
+        f.keys.touchUp()
+        await settle()
+        XCTAssertTrue(inputs(f.link).isEmpty, "別の画面へ打たない")
+        XCTAssertNil(f.app.ui.toast)
+        f.keys.touchDown(plain, y: 0); f.keys.touchUp()
+        XCTAssertEqual(inputs(f.link).count, 1, "対照: 押し直せば、新しい画面へ打つ")
+    }
+
     /// 最初の1打が送れなかった時、認証を始めるのは、見ている PC に鍵がかかっている時だけ
     func testFailedPressAuthenticatesOnlyTheLockedViewedPC() async throws {
         for locked in [false, true] {

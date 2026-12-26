@@ -93,9 +93,16 @@ import IkesuProtocol
         try await waitFor { app.screen.screenId == 6 }
         XCTAssertTrue(app.screen.sendFile(name: "b.txt", data: Data([1]), target: try XCTUnwrap(app.screen.currentTarget())))
         XCTAssertEqual(m.progress, .sending(name: "b.txt"), "A の読み込みは出さず、B で送っている物を出す")
-        release?.resume(returning: nil)
+        // A の読み込みが、中身を持って終わる: B へは送らず、送れなかったと知らせる
+        let (sentA, sentB) = (fileSent(linkA).count, fileSent(linkB).count)
+        XCTAssertNil(app.ui.banner)
+        release?.resume(returning: Data([9, 9]))
         await loading.value
-        _ = linkA
+        await settle()
+        XCTAssertEqual(fileSent(linkB).count, sentB, "A を見ていた時に選んだファイルを、B へ送らない")
+        XCTAssertEqual(fileSent(linkA).count, sentA, "見ていない A へも送らない")
+        XCTAssertEqual(app.ui.banner?.text, ScreenSendBlock.fileFailureText)
+        XCTAssertEqual(m.progress, .sending(name: "b.txt"), "B で送っている物の表示は変わらない")
     }
 
     func testProgressIsNilWhenNothingInFlight() async throws {
