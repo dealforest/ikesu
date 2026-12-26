@@ -352,6 +352,18 @@ cmd_read() {
   cat "$T/$(check_pc "$pc")/$rel"
 }
 
+# 文字でないファイル（写真・動画）の中身を確かめる: 「<バイト数> <sha256> <先頭4バイトの16進>」。無ければ失敗。
+cmd_file_info() {
+  local pc="$1" rel="$2" f size sum head
+  case "$rel" in /*|*..*|"") die "読めないパス" ;; esac
+  f="$T/$(check_pc "$pc")/$rel"
+  [ -f "$f" ] || die "ファイルが無い: $rel"
+  size="$(wc -c < "$f" | tr -d ' ')"
+  sum="$(shasum -a 256 < "$f" | cut -d' ' -f1)"
+  head="$(head -c 4 "$f" | od -An -tx1 | tr -d ' \n')"
+  echo "$size $sum $head"
+}
+
 cmd_put() {
   local pc name kind
   pc="$(check_pc "$1")"; name="$2"; kind="$3"
@@ -402,6 +414,7 @@ watch_loop() {
         relay-requests) cmd_relay_requests ;;
         http-requests) cmd_http_requests ;;
         read) cmd_read "${args[0]}" "${args[1]}" ;;
+        file-info) cmd_file_info "${args[0]}" "${args[1]}" ;;
         put) cmd_put "${args[0]}" "${args[1]}" "${args[2]}" ;;
         *) echo "知らない命令: $cmd" >&2; exit 1 ;;
       esac
