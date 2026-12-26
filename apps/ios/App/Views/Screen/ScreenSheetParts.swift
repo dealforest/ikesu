@@ -37,8 +37,13 @@ struct PendingPick: Equatable {
         pending = pick
     }
 
-    /// 前の物が閉じ切った後、待たせていた依頼を取り出す。まだ前がある間は残す。送り先が無効なら捨てて、nil を返す（confirm が知らせを出す）
-    func takeReady(modelShown: Bool, confirm: (SendTarget) -> Bool) -> PendingPick? {
+    /// 前の物が閉じ切った後、待たせていた依頼を取り出す。まだ前がある間は残す。送り先が無効なら捨てて、nil を返す（confirm が知らせを出す）。
+    /// `frontTaken` = 待っている間に、利用者が設定か狭い幅のパネルを開いた。2つのシートを同時に出そうとすると、どちらかが失われるので、依頼を捨てる
+    func takeReady(modelShown: Bool, frontTaken: Bool, confirm: (SendTarget) -> Bool) -> PendingPick? {
+        if frontTaken {
+            pending = nil
+            return nil
+        }
         guard let pick = pending, !mustWait(modelShown: modelShown) else { return nil }
         pending = nil
         return confirm(pick.target) ? pick : nil

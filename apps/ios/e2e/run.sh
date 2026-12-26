@@ -36,6 +36,7 @@ kill_named() {
   cmd="$(ps -o command= -p "$pid" 2>/dev/null || true)"
   if [ -n "$cmd" ] && [[ "$cmd" == *"$T"* ]]; then
     kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+    kill -CONT -- "-$pid" 2>/dev/null || kill -CONT "$pid" 2>/dev/null || true   # 一時停止中は、起こすまで TERM を受けない
     for i in $(seq 1 50); do
       kill -0 "$pid" 2>/dev/null || break
       sleep 0.1
@@ -472,6 +473,8 @@ env_only() {
   local me
   ENV_OK=0
   T="$(mktemp -d "${IKESU_E2E_TMP:-/tmp}/ike.XXXXXX")"
+  # 場所を作った時に控える（立てている途中で強制終了されても、呼び元が控えから片付けられる）
+  [ -z "${IKESU_E2E_RECORD:-}" ] || printf '%s\n' "$T" > "$IKESU_E2E_RECORD"
   trap 'if [ "${ENV_OK:-0}" = 1 ]; then :; else stop_all; fi' EXIT
   cd "$T"
   mkdir -p pid bin http out
@@ -549,7 +552,7 @@ if [ -n "${IKESU_E2E_DIR:-}" ] && [ "${1:-}" != "--env-only" ]; then
   T="$IKESU_E2E_DIR"
   cd "$T"
   # shellcheck disable=SC1091
-  . ./session.env
+  if [ "${1:-}" != "--stop" ]; then . ./session.env; fi   # 止める時は、立て終わる前の場所（session.env が無い）も片付ける
 fi
 
 case "${1:-}" in

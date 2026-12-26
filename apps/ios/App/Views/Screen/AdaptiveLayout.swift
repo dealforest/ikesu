@@ -10,6 +10,10 @@ struct AdaptiveLayout<Panel: View>: ViewModifier {
     let app: AppModel
     let screen: ScreenModel
     let panel: Panel     // ScreenView が組み立てた DecisionsPanel(…).modifier(OverlayPresenter(…, host: .panel))
+    /// 写真・書類を選ぶ依頼を預かってから、選ぶ画面が出るまで（前のシートが閉じ切るのを待っている間）
+    var pickPending = false
+    /// 幅を知らせずに待つ間 = 依頼を預かった時から、選ぶ画面が閉じるまで。途中で知らせると、パネルのシートと選ぶ画面を同時に出そうとする
+    private var holdsWidth: Bool { pickPending || app.ui.pickerShown }
 
     func body(content: Content) -> some View {
         HStack(spacing: 0) {
@@ -22,16 +26,16 @@ struct AdaptiveLayout<Panel: View>: ViewModifier {
             }
         }
         .onChange(of: app.ui.showDecisions, initial: true) { _, shown in
-            // 選ぶ画面が出ている間は、幅を読み直さず、モデルの今の値のまま知らせる（置き場所を変えない）
-            screen.panelLayoutChanged(shown: shown, compactWidth: app.ui.pickerShown ? app.ui.compactWidth : width == .compact)
+            // 選ぶ画面のための間は、幅を読み直さず、モデルの今の値のまま知らせる（置き場所を変えない）
+            screen.panelLayoutChanged(shown: shown, compactWidth: holdsWidth ? app.ui.compactWidth : width == .compact)
         }
         .onChange(of: width, initial: true) { _, now in
-            // 選ぶ画面が出ている間は知らせを待つ。閉じた時に、その時の幅を知らせる（下の onChange）
-            guard !app.ui.pickerShown else { return }
+            // 選ぶ画面のための間は知らせを待つ。終わった時に、その時の幅を知らせる（下の onChange）
+            guard !holdsWidth else { return }
             screen.panelLayoutChanged(shown: app.ui.showDecisions, compactWidth: now == .compact)
         }
-        .onChange(of: app.ui.pickerShown) { _, shown in
-            guard !shown else { return }
+        .onChange(of: holdsWidth) { _, holds in
+            guard !holds else { return }
             screen.panelLayoutChanged(shown: app.ui.showDecisions, compactWidth: width == .compact)
         }
         .sheet(isPresented: .presented({ app.ui.showDecisions && app.ui.compactWidth }, closed: { app.setDecisionsShown(false) })) {

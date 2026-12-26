@@ -34,11 +34,15 @@ import IkesuLink
         app = nil
     }
 
-    private func mountScreen() throws -> UIWindow {
+    private func screenView() -> ScreenView {
         let m = models!
-        return try mountForTest(ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
-                                           files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
-                                           touch: m.touch, settings: m.settings, pairing: m.pairing, models: m))
+        return ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
+                          files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
+                          touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
+    }
+
+    private func mountScreen() throws -> UIWindow {
+        try mountForTest(screenView())
     }
 
     /// 出ている物の鎖（presentedViewController をたどる）に、写真の選ぶ画面があるか
@@ -166,6 +170,63 @@ import IkesuLink
         let appeared = await markWithin3Seconds("mark.screen.shortSheet", in: window)
         XCTAssertNil(appeared, "選ぶ画面が出ている間は、PC 名の一覧を出さない（3秒、出ないことを見る）")
         XCTAssertTrue(pickerIsTopPresented(in: window), "選ぶ画面は、そのまま出ている")
+
+        // 選ぶ画面を閉じると、待っていた PC 名の一覧が1つだけ出る（永久に出ないままにしない）
+        window.rootViewController?.presentedViewController?.dismiss(animated: false)
+        let after = await markWithin3Seconds("mark.screen.shortSheet", in: window)
+        XCTAssertNotNil(after, "選ぶ画面を閉じた後、PC 名の一覧が出る")
+        XCTAssertFalse(pickerIsPresented(in: window))
+        XCTAssertNil(window.rootViewController?.presentedViewController?.presentedViewController, "出ているのは一覧の1つだけ")
+    }
+
+    /// 広い幅でパネルを横に出したまま、長押しのメニューから写真を選ぶ。メニューが閉じ切るのを待つ間に幅が狭くなっても、
+    /// 出るのは選ぶ画面だけで、パネルは選ぶ画面を閉じた後にシートへ移る
+    func testNarrowingWhileThePickWaitsShowsOnlyThePicker() async throws {
+        let box = WidthBox()
+        let window = try mountForTest(WidthHost(box: box, content: screenView()))
+        _ = await testMarkAppears("mark.screen.menu", in: window)
+        app.setDecisionsShown(true)
+        let wide = await until(seconds: 3) { !app.ui.compactWidth && app.ui.showDecisions }
+        XCTAssertTrue(wide, "（前提）広い幅で、パネルを横に出している")
+        XCTAssertNil(window.rootViewController?.presentedViewController, "（前提）パネルはシートではない")
+        models.touch.longPress(col: 1, row: 1)
+        let menuUp = await testMarkAppears("mark.screen.shortSheet", in: window)
+        XCTAssertNotNil(menuUp, "（前提）長押しのメニューが出ている")
+
+        models.touch.choose(.sendPhoto)
+        box.width = .compact
+        let shown = await waitForPicker(in: window)
+        XCTAssertTrue(shown, "選ぶ画面が出る")
+        XCTAssertTrue(pickerIsTopPresented(in: window), "選ぶ画面は、パネルのシートの上ではなく、画面から出る")
+        XCTAssertFalse(app.ui.compactWidth, "選ぶ画面を閉じるまで、幅の変化を知らせない")
+
+        window.rootViewController?.presentedViewController?.dismiss(animated: false)
+        let narrow = await until(seconds: 3) {
+            app.ui.compactWidth && window.rootViewController?.presentedViewController != nil && !pickerIsPresented(in: window)
+        }
+        XCTAssertTrue(narrow, "選ぶ画面を閉じた後、パネルがシートで出る")
+    }
+
+    /// メニューが閉じ切るのを待つ間に設定を開いたら、設定だけが出る。設定を閉じた後に、選ぶ画面が急に出ることもない
+    func testOpeningSettingsWhileThePickWaitsDropsThePick() async throws {
+        let window = try mountScreen()
+        _ = await testMarkAppears("mark.screen.menu", in: window)
+        models.touch.longPress(col: 1, row: 1)
+        let menuUp = await testMarkAppears("mark.screen.shortSheet", in: window)
+        XCTAssertNotNil(menuUp, "（前提）長押しのメニューが出ている")
+        models.touch.choose(.sendPhoto)
+        app.openSettings()
+        let settingsUp = await until(seconds: 3) {
+            window.rootViewController?.presentedViewController != nil && app.overlayHost == .settings
+        }
+        XCTAssertTrue(settingsUp, "設定が出る")
+        let pickerOverSettings = await until(seconds: 1) { pickerIsPresented(in: window) }
+        XCTAssertFalse(pickerOverSettings, "設定の間に、選ぶ画面を出さない")
+        app.closeSettings()
+        let gone = await until(seconds: 3) { window.rootViewController?.presentedViewController == nil }
+        XCTAssertTrue(gone, "設定が閉じる")
+        let late = await until(seconds: 1) { pickerIsPresented(in: window) }
+        XCTAssertFalse(late, "設定を閉じた後に、前の依頼の選ぶ画面を出さない")
     }
 
     /// 目印が出るまで、最大3秒、状態を見て待つ（出なければ nil）
@@ -199,5 +260,12 @@ import IkesuLink
         models.touch.onPickPhoto?()
         let stacked = await until(seconds: 1) { pickerIsPresented(in: window) }
         XCTAssertFalse(stacked, "短いシートが出ている間は、選ぶ画面を重ねない")
+
+        // 一覧を閉じると、待たせていた選ぶ画面が1つだけ出る（依頼を黙って失わない）
+        app.setMachineListShown(false)
+        let shown = await waitForPicker(in: window)
+        XCTAssertTrue(shown, "一覧が閉じた後、選ぶ画面が出る")
+        XCTAssertEqual(pickerCount(in: window), 1)
+        XCTAssertTrue(pickerIsTopPresented(in: window))
     }
 }

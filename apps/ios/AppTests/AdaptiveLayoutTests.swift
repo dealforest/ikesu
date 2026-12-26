@@ -18,7 +18,7 @@ import IkesuProtocol
 }
 
 /// 箱の幅を、環境値として中身へ渡す（箱が変わると、中身の見える環境値も変わる）
-private struct WidthHost<Content: View>: View {
+struct WidthHost<Content: View>: View {
     let box: WidthBox
     let content: Content
     var body: some View {
@@ -120,7 +120,8 @@ private enum ViewerPlace: Equatable { case root, panel }
     /// AdaptiveLayout を、幅の箱の中に載せる。panel の中身は Text（パネルの中身の試験は、別のファイルの仕事）
     private func mountLayout(_ box: WidthBox, app: AppModel, screen: ScreenModel) throws -> UIWindow {
         let window = try mountForTest(WidthHost(box: box, content: Color.clear.modifier(
-            AdaptiveLayout(app: app, screen: screen, panel: Text("panel").accessibilityIdentifier("decisions.back")))))
+            AdaptiveLayout(app: app, screen: screen,
+                           panel: Text("panel").accessibilityIdentifier("decisions.back").background(TestMark(id: "mark.test.panel"))))))
         windows.append(window)
         return window
     }
@@ -149,8 +150,8 @@ private enum ViewerPlace: Equatable { case root, panel }
         let window = try mountLayout(box, app: app, screen: screen)
         app.setDecisionsShown(true)
         await assertUntil("前提: 広い幅で、パネルは端末の右に並ぶ") { !app.ui.compactWidth }
-        let noSheet = await settled(window) { presentedChain(window).count == 1 }
-        XCTAssertTrue(noSheet, "広い幅のパネルは、シートにならない（今出している物は無い）")
+        let noSheet = await settled(window) { presentedChain(window).count == 1 && markTotal(window, "mark.test.panel") == 1 }
+        XCTAssertTrue(noSheet, "広い幅のパネルは、シートにならず、画面の中に1つ出ている")
 
         // 対照: 大きさを変えずに狭く・広く戻しても、何も送らない
         let before = link.sent.count
@@ -279,18 +280,21 @@ private func pickerItem(_ id: String) -> JSONValue {
 }
 
 /// 提示の鎖の中に、写真を選ぶ画面（PHPicker）があるか。選ぶ画面は、SwiftUI の提示（PresentationHostingController）の子として出る
-@MainActor private func pickerPresented(_ window: UIWindow) -> Bool {
+@MainActor private func pickerPresented(_ window: UIWindow) -> Bool { presentedPicker(window) != nil }
+
+/// 提示の鎖の中の、写真を選ぶ画面
+@MainActor private func presentedPicker(_ window: UIWindow) -> PHPickerViewController? {
     var stack = presentedChain(window)
     while let vc = stack.popLast() {
-        if vc is PHPickerViewController { return true }
+        if let picker = vc as? PHPickerViewController { return picker }
         stack.append(contentsOf: vc.children)
     }
-    return false
+    return nil
 }
 
 @MainActor extension AdaptiveLayoutTests {
     /// 写真を選ぶ画面を出したまま、幅を from → to に変える。選ぶ画面は閉じず、置き場所は、選ぶ画面を閉じた後に1つだけになる。
-    /// 選んだ写真（ここでは addAttachment を直接呼ぶ。選ぶ画面の結果を作る手段が無い）は、同じ詳細に付く
+    /// 選んだ写真（選ぶ画面が結果を渡す所から入れる）は、同じ詳細に付く
     func runPickerAcrossWidthChange(from: UserInterfaceSizeClass, to: UserInterfaceSizeClass) async throws {
         let (app, w) = startedApp()
         let link = try await addOperable(app, w, machineOf("A"))
@@ -325,20 +329,19 @@ private func pickerItem(_ id: String) -> JSONValue {
         XCTAssertEqual(app.ui.compactWidth, from == .compact, "選ぶ画面の間は、幅の区分を知らせない（今の置き場所のまま）")
         XCTAssertTrue(panel.detail === detail, "詳細は、そのまま")
 
-        // 選ぶ画面を閉じる（写真を選ばずに閉じた。以後の知らせは、閉じた時の幅）
-        presentedChain(window).last?.dismiss(animated: false)   // 選ぶ画面は、いちばん上の提示
+        // 写真を1枚選び終える。画面が選ぶ部品へ渡した閉包を通る（選ぶ画面は、それで閉じる。以後の知らせは、閉じた時の幅）
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).pngData { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+        let coordinator = try XCTUnwrap(presentedPicker(window)?.delegate as? PhotoPickerCoordinator)
+        coordinator.deliver([PickedItem(name: nil, fileExtension: "png", load: { png })])
         await assertUntil("選ぶ画面が閉じると、今の幅が知らされる") { app.ui.compactWidth == (to == .compact) && !app.ui.pickerShown }
         let placed = await settled(window) { markTotal(window, "mark.decisions.answer") == 1 && pickerPresented(window) == false }
         XCTAssertTrue(placed, "閉じた後、パネルは新しい置き場所に1つだけ出ている")
         XCTAssertEqual(presentedChain(window).count, to == .compact ? 2 : 1, "狭い幅ではシートが1つ、広い幅では出ていない")
 
-        // 選んだ写真は、同じ詳細に付く（写真を読み込む道は、選ぶ画面の結果と同じ addAttachment）
-        let png = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).pngData { context in
-            UIColor.red.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
-        }
-        await detail.addAttachment { png }
-        XCTAssertEqual(detail.draft.images.count, 1, "写真は同じ詳細に付く")
+        await assertUntil("選んだ写真は同じ詳細に付く") { detail.draft.images.count == 1 }
         XCTAssertTrue(panel.detail === detail)
 
         // 対照: 判断待ちが一覧から消えると、詳細は閉じる（幅を変えた後も、今までどおり）

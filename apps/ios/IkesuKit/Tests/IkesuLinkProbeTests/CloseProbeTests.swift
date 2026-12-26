@@ -140,7 +140,7 @@ final class CloseProbeTests: XCTestCase {
         // (b) 取り消した端末の、正しいタグ: 403（タグは正しいが、許可の一覧に無い）
         let b = try await attempt("(b) 取り消した端末", url, tag: first.tag)
         guard b.httpStatus == 403 else {
-            XCTFail("(b) の 403 が読めない（httpStatus=\(b.httpStatus.map(String.init) ?? "nil")）。取り消しを見分けられないので、ここで止めて親に報告する")
+            XCTFail("(b) の 403 が読めない（httpStatus=\(b.httpStatus.map(String.init) ?? "nil")）。取り消しを見分けられない")
             return
         }
         XCTAssertEqual(b.kind, .revoked)

@@ -57,7 +57,15 @@ public enum MediaLinkFinder {
         return kindOf(path).isEmpty ? nil : path
     }
 
+    /// 文の中のパス。同じパスは最初の1つだけ（メニュー・添付の一覧に、同じ物を並べない）
     public static func findAll(_ text: String) -> [DetectedMediaLink] {
+        // 同じパスは、UTF-16 の並びが同じものだけ（Swift の == は、合成済みの é と e＋結合アクセントを同じと見るので使わない）
+        var seen = Set<[UInt16]>()
+        return occurrences(text).filter { seen.insert(Array($0.normalizedPath.utf16)).inserted }
+    }
+
+    /// 文の中のパスを、出てきた所ごとに全部。位置の順（同じ位置は見つけた順）
+    private static func occurrences(_ text: String) -> [DetectedMediaLink] {
         if text.isEmpty { return [] }
         var scan = Scan(Array(text.utf16))
         var found: [DetectedMediaLink] = []
@@ -104,19 +112,11 @@ public enum MediaLinkFinder {
             }
         }
 
-        // 位置の順（同じ位置は見つけた順）。同じパスは最初の1つだけ
-        let ordered = found.enumerated().sorted { a, b in
+        return found.enumerated().sorted { a, b in
             a.element.range.lowerBound != b.element.range.lowerBound
                 ? a.element.range.lowerBound < b.element.range.lowerBound
                 : a.offset < b.offset
         }.map { $0.element }
-        // 同じパスは、UTF-16 の並びが同じものだけ（Swift の == は、合成済みの é と e＋結合アクセントを同じと見るので使わない）
-        var seen = Set<[UInt16]>()
-        var unique: [DetectedMediaLink] = []
-        for link in ordered where seen.insert(Array(link.normalizedPath.utf16)).inserted {
-            unique.append(link)
-        }
-        return unique
     }
 
     /// 2つのパスが同じか（UTF-16 の並びで比べる）
@@ -124,9 +124,11 @@ public enum MediaLinkFinder {
         a.utf16.elementsEqual(b.utf16)
     }
 
+    /// 押した所にあるパス。同じパスが何度も出ている時は、2つ目以降の所を押しても見つかる
+    /// （Android は、同じパスを1つに絞った一覧から探すので、最初の所でしか見つからない）
     public static func findAt(_ text: String, startOffset: Int, endOffset: Int) -> DetectedMediaLink? {
         if startOffset < 0 || endOffset <= startOffset { return nil }
-        return findAll(text).first { startOffset < $0.range.upperBound && endOffset > $0.range.lowerBound }
+        return occurrences(text).first { startOffset < $0.range.upperBound && endOffset > $0.range.lowerBound }
     }
 
     // MARK: - 内部

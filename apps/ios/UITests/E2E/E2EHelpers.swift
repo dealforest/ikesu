@@ -56,6 +56,16 @@ func waitLabel(_ element: XCUIElement, notContaining text: String, timeout: Time
                             timeout: timeout) == .completed
 }
 
+/// 一時の知らせ（screen.toast）が画面にあって、ある言葉を含むまで待つ。
+/// 知らせは、下の部品を押せるように、わざと触れない部品にしてある（ToastView の allowsHitTesting(false)）。下に端末があると isHittable は false になるので、
+/// 押せることでは見ない。前に出ていることは、前にあったシートが閉じたことと合わせて見る（知らせは、いちばん前の画面だけが出す）
+@MainActor
+func waitToast(_ app: XCUIApplication, contains text: String, timeout: TimeInterval = 15) -> Bool {
+    let predicate = NSPredicate(format: "exists == true AND label CONTAINS %@", text)
+    return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element(app, "screen.toast"))],
+                            timeout: timeout) == .completed
+}
+
 /// 入力欄の案内が「送れる」ときの文（画面が開いて送れるようになった印）
 let sendablePlaceholder = "ここに打って Enter で送る（空で Enter は改行を送る）"
 

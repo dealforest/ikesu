@@ -70,7 +70,7 @@ PC のメニュー・ダイアログの状態は、画面ごとに起動する i
 
 `IkesuKit/Sources/IkesuLink/ScreenSession.swift`
 
-**大きさを送るかは、ScreenSizing.shouldSend の1つが、今の状態だけで決める**（出来事ごとに決まりを書かない。開く応答と viewSize のどちらが先でも、PC へ出る物は同じ）。**呼ぶ所は5つ: viewSize・setVisible・setDisplayable・screen_opened の採用・terminalReplaced**（どれも、自分の状態を替えた後に呼ぶ）。
+**大きさを送るかは、ScreenSizing.shouldSend の1つが、今の状態だけで決める**（出来事ごとに決まりを書かない。開く応答と viewSize のどちらが先でも、PC へ出る物は同じ）。**呼ぶ所は4つ: viewSize・setVisible・setDisplayable(true)・screen_opened の採用**（どれも、自分の状態を替えた後に呼ぶ）。**setDisplayable(false) と terminalReplaced は、この関数を呼ばない**: 大きさを「まだ分からない」に戻し、始まっている大きさの待ちを取り消す（`forgetSize`。次に大きさが届くまで、送る物が無い）。
 
 true → **screen_opened の採用の直後だけ、その場で送る**（預かったファイルより先）。ほかの4つは 200ms 待ち、**待ちの後で、もう一度この関数で決めて**、その時の大きさを送る。false → 待ちがあれば取り消す。**待ちを始め直すのは、今の大きさが替わった時だけ**（状態が変わらない呼び出しは、何も変えない）。ほかの所に書いてある「大きさを送る予定」は、この待ちのこと。
 
@@ -112,7 +112,7 @@ KeyRepeat.repeats のキーはすぐ1回打ち、押し続けをくり返す。*
 
 `IkesuKit/Sources/IkesuLink/ConnectionManager.swift`
 
-一覧から消えた PC だけ、**世代を無効にする → 門を閉じる → close() → 接続の実体を外す**（全部同期。戻った時点で、閉じ終わっている。終わりのメッセージは送らない。**消えた PC は、sources の登録ごとの状態も消す**。残っている PC の接続・状態には触らない）。新しい PC は、canConnect ならつなぎ始める
+一覧から消えた PC だけ、**世代を無効にする（管理の表から接続を外す = 後から届く知らせは、どれも捨てられる）→ 門を閉じる → close()**（外した接続の実体は、閉じ終わるまで手元に持つ。全部同期。戻った時点で、閉じ終わっている。終わりのメッセージは送らない。**消えた PC は、sources の登録ごとの状態も消す**。残っている PC の接続・状態には触らない）。新しい PC は、canConnect ならつなぎ始める
 
 ## ConnectionManager.unlock — まとめて開く
 

@@ -147,8 +147,12 @@ same "支度に失敗したら流さず、自分で起動した端末は止め�
 E1DIR="$SCRATCH/e1"
 mkdir -p "$E1DIR"
 for n in ui-iphone app-iphone ui-ipad app-ipad; do mkdir -p "$E1DIR/$n.xcresult"; done
+: > "$E1DIR/e1-iphone.done"
 rc=0; e1_require_results "$E1DIR" >/dev/null 2>&1 || rc=$?
-expect "4つの結果がそろえば e1 の確かめは通る" 0 0 "$rc"
+expect "4つの結果があっても、片方の端末が最後まで通っていなければ失敗する" 1 1 "$rc"
+: > "$E1DIR/e1-ipad.done"
+rc=0; e1_require_results "$E1DIR" >/dev/null 2>&1 || rc=$?
+expect "4つの結果と、両方の通った印がそろえば e1 の確かめは通る" 0 0 "$rc"
 rm -rf "$E1DIR/app-ipad.xcresult"
 rc=0; errs="$(e1_require_results "$E1DIR" 2>&1)" || rc=$?
 expect "結果が1つ無いと e1 の確かめは失敗する" 1 1 "$rc"
@@ -212,7 +216,8 @@ cat > "$LANES/e2e/run.sh" <<'FAKE'
 #!/bin/bash
 case "$1" in
   --env-only)
-    d="$(mktemp -d "$HOSTS/h.XXXXXX")"
+    d="$(mktemp -d "$HOSTS/ike.XXXXXX")"
+    [ -z "${IKESU_E2E_RECORD:-}" ] || echo "$d" > "$IKESU_E2E_RECORD"
     echo "env-only relay=${IKESU_IOS_E2E_RELAY_PORT:-default} http=${IKESU_IOS_E2E_HTTP_PORT:-default}" >> "$CALLS"
     echo "$d" ;;
   --stop)
@@ -227,7 +232,7 @@ chmod +x "$LANES/e2e/run.sh"
 # 1回流す。引数: 端末の名前。終わりの番号を標準出力へ（記録は $LANES/out.txt と $CALLS）。環境変数で代役の振る舞いを変える。
 lanes_once() {
   rm -rf "$LANES/.build" "$LANES/hosts" "$LANES/uploads"
-  mkdir -p "$LANES/.build" "$HOSTS" "$LANES/uploads/ikesu-e1-iphone-1" "$LANES/uploads/ikesu-e1-iphone-2" "$LANES/uploads/ikesu-e1-iphone-3"
+  mkdir -p "$LANES/.build" "$HOSTS" "$LANES/uploads/ikesu-e1-$$-iphone-1" "$LANES/uploads/ikesu-e1-$$-iphone-2" "$LANES/uploads/ikesu-e1-$$-iphone-3"
   : > "$CALLS"
   local rc=0
   (
@@ -308,24 +313,24 @@ kill -TERM "$lane_pid" 2>/dev/null || true
 wait "$lane_pid" || rc=$?
 rc_is "列そのものが止められても、終わりの値は0以外" 1 "$rc"
 count_is "列そのものが止められても、相手を止める" '^stop ' 1
-count_is "列そのものが止められても、作った端末を消す" '^delete udid-ikesu-e1-iphone-1$' 1
+count_is "列そのものが止められても、作った端末を消す" '^delete udid-ikesu-e1-[0-9]+-iphone-1$' 1
 
 rc=$(lanes_once iPhone); rc_is "3つの列が流れて通る" 0 "$rc"
-seen "列1は作った端末で、分けた一覧の UI テスト・相手と置いたファイルがある" '^run ui-iphone-1 device=ikesu-e1-iphone-1 e2e=/.* upload=yes$'
+seen "列1は作った端末で、分けた一覧の UI テスト・相手と置いたファイルがある" '^run ui-iphone-1 device=ikesu-e1-[0-9]+-iphone-1 e2e=/.* upload=yes$'
 unseen "渡された端末の名前では、何も流さない（UI も app も）" '^run .* device=iPhone 18 Pro '
-seen "列2は作った端末で、別の UI テストの一覧・相手と置いたファイルがある" '^run ui-iphone-2 device=ikesu-e1-iphone-2 e2e=/.* upload=yes$'
-seen "列3はアプリの単体試験の端末（相手なし・ファイルなし）" '^run app-iphone device=ikesu-e1-iphone-3 e2e=none upload=no$'
+seen "列2は作った端末で、別の UI テストの一覧・相手と置いたファイルがある" '^run ui-iphone-2 device=ikesu-e1-[0-9]+-iphone-2 e2e=/.* upload=yes$'
+seen "列3はアプリの単体試験の端末（相手なし・ファイルなし）" '^run app-iphone device=ikesu-e1-[0-9]+-iphone-3 e2e=none upload=no$'
 seen "列1の相手は今のポート（既定 8797・8798）" '^env-only relay=8797 http=8798$'
 seen "列2の相手は列1と違うポート（+10）" '^env-only relay=8807 http=8808$'
-seen "列1の端末も、渡された端末と同じ機種で作る" '^create ikesu-e1-iphone-1 as iPhone 18 Pro$'
-seen "列2の端末は、渡された端末と同じ機種で作る" '^create ikesu-e1-iphone-2 as iPhone 18 Pro$'
-seen "列1の端末が終わりに消える" '^delete udid-ikesu-e1-iphone-1$'
-seen "列1の端末に、S13 のファイルと、キーボードを隠さない設定を書く" '^spawn ikesu-e1-iphone-1 defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool false$'
-seen "列2の端末にも、同じ設定を書く" '^spawn ikesu-e1-iphone-2 defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool false$'
-unseen "列3の端末には、UI の支度（設定の書き込み）をしない" '^spawn ikesu-e1-iphone-3 '
-seen "列3の端末も作る" '^create ikesu-e1-iphone-3 as iPhone 18 Pro$'
-seen "作った端末は終わりに消す（列2）" '^delete udid-ikesu-e1-iphone-2$'
-seen "作った端末は終わりに消す（列3）" '^delete udid-ikesu-e1-iphone-3$'
+seen "列1の端末も、渡された端末と同じ機種で作る" '^create ikesu-e1-[0-9]+-iphone-1 as iPhone 18 Pro$'
+seen "列2の端末は、渡された端末と同じ機種で作る" '^create ikesu-e1-[0-9]+-iphone-2 as iPhone 18 Pro$'
+seen "列1の端末が終わりに消える" '^delete udid-ikesu-e1-[0-9]+-iphone-1$'
+seen "列1の端末に、S13 のファイルと、キーボードを隠さない設定を書く" '^spawn ikesu-e1-[0-9]+-iphone-1 defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool false$'
+seen "列2の端末にも、同じ設定を書く" '^spawn ikesu-e1-[0-9]+-iphone-2 defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool false$'
+unseen "列3の端末には、UI の支度（設定の書き込み）をしない" '^spawn ikesu-e1-[0-9]+-iphone-3 '
+seen "列3の端末も作る" '^create ikesu-e1-[0-9]+-iphone-3 as iPhone 18 Pro$'
+seen "作った端末は終わりに消す（列2）" '^delete udid-ikesu-e1-[0-9]+-iphone-2$'
+seen "作った端末は終わりに消す（列3）" '^delete udid-ikesu-e1-[0-9]+-iphone-3$'
 seen "2つの UI 結果を1つに合わせる" '^merge ui-iphone-1.xcresult ui-iphone-2.xcresult$'
 seen "合わせた結果を、分ける前の一覧で確かめる" '^check ui-iphone$'
 seen "アプリの結果を確かめる" '^check app-iphone$'
@@ -344,19 +349,19 @@ unseen "列1が落ちたら、結果の合わせと確かめはしない" '^merg
 count_is "列1が落ちても、相手は2つとも止める" '^stop ' 2
 
 rc=$(FAIL_RESULT=ui-iphone-2 lanes_once iPhone); rc_is "列2が落ちたら、全体は失敗" 1 "$rc"
-seen "列2が落ちても、作った端末を消す" '^delete udid-ikesu-e1-iphone-2$'
+seen "列2が落ちても、作った端末を消す" '^delete udid-ikesu-e1-[0-9]+-iphone-2$'
 count_is "列2が落ちても、相手は2つとも止める" '^stop ' 2
 
 rc=$(SPAWN_RC=1 lanes_once iPhone); rc_is "端末の設定を書けなければ、全体は失敗" 1 "$rc"
 unseen "設定を書けなければ、その列は試験を流さない" '^run ui-iphone-1 '
-seen "設定を書けなかった列も、作った端末を消す" '^delete udid-ikesu-e1-iphone-1$'
+seen "設定を書けなかった列も、作った端末を消す" '^delete udid-ikesu-e1-[0-9]+-iphone-1$'
 if grep -q '端末のキーボードの設定を書けない' "$LANES/out.txt"; then echo "ok: 書けないと出す"; else echo "失敗: 書けないと出ていない" >&2; fails=$((fails + 1)); fi
 
 rc=$(FAIL_RESULT=ui-iphone-1 lanes_once iPhone); rc_is "列1が落ちたら、作った端末を消す" 1 "$rc"
-seen "列1が落ちても、作った端末を消す（列1）" '^delete udid-ikesu-e1-iphone-1$'
+seen "列1が落ちても、作った端末を消す（列1）" '^delete udid-ikesu-e1-[0-9]+-iphone-1$'
 
 rc=$(FAIL_RESULT=app-iphone lanes_once iPhone); rc_is "列3が落ちたら、全体は失敗" 1 "$rc"
-seen "列3が落ちても、作った端末を消す" '^delete udid-ikesu-e1-iphone-3$'
+seen "列3が落ちても、作った端末を消す" '^delete udid-ikesu-e1-[0-9]+-iphone-3$'
 seen "列3が落ちても、列1と列2の結果は確かめる" '^check ui-iphone$'
 
 rc=$(STOP_FAIL=1 lanes_once iPhone); rc_is "相手を止められなければ、試験が通っても失敗" 1 "$rc"
@@ -368,10 +373,48 @@ rc=$(KEEP_DIR=1 lanes_once iPhone); rc_is "相手の一時フォルダが残っ�
 rc=$(DELETE_FAIL=1 lanes_once iPhone); rc_is "作った端末を消せなければ失敗" 1 "$rc"
 if grep -q '端末を消せない' "$LANES/out.txt"; then echo "ok: 消せないと出す"; else echo "失敗: 消せないと出ていない" >&2; fails=$((fails + 1)); fi
 
-rc=$(STALE=ikesu-e1-iphone-2 lanes_once iPhone); rc_is "前の回の同じ名前の端末を、先に消す" 0 "$rc"
-a="$(grep -n '^delete AAAAAAAA' "$CALLS" | head -1 | cut -d: -f1 || true)"
-b="$(grep -n '^create ikesu-e1-iphone-2 ' "$CALLS" | head -1 | cut -d: -f1 || true)"
-if [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]; then echo "ok: 前の残りを作る前に消す"; else echo "失敗: 前の残りを作る前に消していない（${a}・${b}）" >&2; fails=$((fails + 1)); fi
+# 端末を名前で消さない: 別の作業場所で流れている試験の端末・前からある端末には触らない
+rc=$(STALE=ikesu-e1-999-iphone-2 lanes_once iPhone); rc_is "別の実行の端末があっても通る" 0 "$rc"
+unseen "別の実行の端末には触らない" 'AAAAAAAA'
+seen "作る端末の名前に、この実行の番号が入る" "^create ikesu-e1-$$-iphone-2 as "
+same "通った後は、作った物の控えが残らない" "" "$(ls "$LANES/.build/e1-owned")"
+if [ -f "$LANES/.build/e1-iphone.done" ]; then echo "ok: 全部通ったら、最後まで通った印を付ける"; else echo "失敗: 最後まで通った印が無い" >&2; fails=$((fails + 1)); fi
+
+# 結果のフォルダはできたのに、試験・一覧の確かめ・片付けのどれかが落ちた時は、印を付けない（e1-final が通さない）
+no_mark() {  # 説明
+  if [ -f "$LANES/.build/e1-iphone.done" ]; then echo "失敗: $1（印がある）" >&2; fails=$((fails + 1)); else echo "ok: $1"; fi
+}
+rc=$(FAIL_RESULT=app-iphone lanes_once iPhone); no_mark "アプリの試験の列が落ちたら、印を付けない"
+rc=$(CHECK_RC=1 lanes_once iPhone); no_mark "必須の一覧の確かめが落ちたら、印を付けない"
+rc=$(DELETE_FAIL=1 lanes_once iPhone); no_mark "片付けが落ちたら、印を付けない"
+
+# 強制終了で片付けが走らなかった物を、控えから消す（e1_reclaim）。作った実行がまだ動いている物・控えに無い物には触らない。
+RECLAIM="$SCRATCH/reclaim"
+mkdir -p "$RECLAIM/.build/e1-owned" "$RECLAIM/e2e" "$RECLAIM/hosts/ike.dead01" "$RECLAIM/hosts/ike.live01" "$RECLAIM/hosts/other"
+cp "$LANES/e2e/run.sh" "$RECLAIM/e2e/run.sh"
+sleep 0 & dead=$!; wait "$dead"
+echo "$RECLAIM/hosts/ike.dead01" > "$RECLAIM/.build/e1-owned/$dead.host.iphone-1"
+echo "$RECLAIM/hosts/other" > "$RECLAIM/.build/e1-owned/$dead.host.iphone-2"
+echo "$RECLAIM/hosts/ike.live01" > "$RECLAIM/.build/e1-owned/$$.host.iphone-1"
+: > "$RECLAIM/.build/e1-owned/$dead.udid.DEAD-1"
+: > "$RECLAIM/.build/e1-owned/$dead.udid.GONE-1"
+: > "$RECLAIM/.build/e1-owned/$$.udid.LIVE-1"
+: > "$CALLS"
+rc=0
+(
+  cd "$RECLAIM"; export CHECK_IOS="$RECLAIM"
+  xcrun() {
+    case "$2" in
+      list) printf '    ikesu-e1-1-iphone-1 (DEAD-1) (Shutdown)\n    ikesu-e1-2-iphone-1 (LIVE-1) (Booted)\n    iPhone 18 Pro (USER-1) (Booted)\n' ;;
+      delete) echo "delete $3" >> "$CALLS" ;;
+    esac
+  }
+  e1_reclaim
+) >/dev/null 2>&1 || rc=$?
+expect "消し残しの片付けが通る" 0 0 "$rc"
+same "もう無い実行の端末と相手だけを片付ける" "delete DEAD-1 stop dir=$RECLAIM/hosts/ike.dead01" "$(sort "$CALLS" | tr '\n' ' ' | sed 's/ $//')"
+same "動いている実行の控えは残す" "$$.host.iphone-1 $$.udid.LIVE-1" "$(ls "$RECLAIM/.build/e1-owned" | tr '\n' ' ' | sed 's/ $//')"
+same "相手の一時フォルダの形でない場所は消さない" "ike.live01 other" "$(ls "$RECLAIM/hosts" | tr '\n' ' ' | sed 's/ $//')"
 
 rc=$(KILL_LANE=ui-iphone-1 lanes_once iPhone); rc_is "列1が利用者に止められたら、失敗で終わる" 1 "$rc"
 count_is "止められた列も、相手を止める（立てた2つとも止まる）" '^stop ' 2
@@ -526,6 +569,44 @@ same "記録そのものが無ければ失敗（0 にしない）" "1 " "$(obser
 same "ファイルを読む" "0 hello" "$(observe cmd_read A f.txt)"
 same "ファイルが無い時だけ 44" "44 " "$(observe cmd_read A none.txt)"
 same "読めないパスは 44 にしない" "1 " "$(observe cmd_read A ../x)"
+
+# e2e/run.sh の kill_named: 一時停止中（SIGSTOP）の相手も、強制終了を待たずに、TERM で終わる
+KILLDIR="$SCRATCH/kill-named"
+mkdir -p "$KILLDIR/pid"
+cat > "$KILLDIR/child.py" <<'CHILD'
+import signal, sys, time
+def bye(*_):
+    open(sys.argv[1] + "/term-seen", "w").close(); sys.exit(0)
+signal.signal(signal.SIGTERM, bye)
+open(sys.argv[1] + "/ready", "w").close()
+time.sleep(60)
+CHILD
+{
+  printf 'T="%s"; cd "$T"\n' "$KILLDIR"
+  sed -n '/^kill_named()/,/^}/p' "$HERE/../e2e/run.sh"
+  printf 'set -m; python3 -I "$T/child.py" "$T" & echo $! > pid/x; set +m\nfor i in $(seq 100); do [ -e ready ] && break; sleep 0.1; done\nkill -STOP "$(cat pid/x)"; kill_named x\n'
+} > "$KILLDIR/fn.sh"
+bash "$KILLDIR/fn.sh" >/dev/null 2>&1 || true
+if [ -e "$KILLDIR/term-seen" ]; then echo "ok: 一時停止中の相手も TERM で終わる"; else echo "失敗: 一時停止中の相手が TERM を受けずに強制終了された" >&2; fails=$((fails + 1)); fi
+
+# 画面がロックされている間は、Mac で流す試験を始めない（守りつきのファイルを開けず、コードの間違いに見える落ち方をする）
+LOCKDIR="$SCRATCH/lock"
+mkdir -p "$LOCKDIR"
+screen_check() {  # ioreg が返す中身
+  printf '#!/bin/bash\ncat <<X\n%s\nX\n' "$1" > "$LOCKDIR/ioreg"
+  chmod +x "$LOCKDIR/ioreg"
+  PATH="$LOCKDIR:$PATH" bash -c 'set -euo pipefail; . "$1"; require_unlocked_screen' _ "$HERE/check-lib.sh" 2>&1
+}
+rc=0; out="$(screen_check $'<key>CGSSessionScreenIsLocked</key>\n<true/>')" || rc=$?
+expect "画面がロックされている間は始めない" 1 1 "$rc"
+case "$out" in *ロックされている*) echo "ok: ロックが理由だと言う" ;; *) echo "失敗: 理由を言わない: $out" >&2; fails=$((fails + 1)) ;; esac
+rc=0; screen_check $'<key>CGSSessionScreenIsLocked</key>\n<false/>' >/dev/null || rc=$?
+expect "ロックされていなければ進む" 0 0 "$rc"
+rc=0; screen_check '<key>IOKitBuildVersion</key>' >/dev/null || rc=$?
+expect "値が無い Mac（CI）でも進む" 0 0 "$rc"
+for n in k1 k2 k3; do
+  if grep -q '^require_unlocked_screen$' "$HERE/check.d/$n.sh"; then echo "ok: $n は先に画面のロックを見る"; else echo "失敗: $n が画面のロックを見ない" >&2; fails=$((fails + 1)); fi
+done
 
 same "本物の xcrun・xcodebuild を1回も呼ばない" "" "$(cat "$REAL_CALLS")"
 

@@ -97,16 +97,13 @@ final class S03DecisionsTests: E2ECase {
 
         // 3. 知らせが出て、パネルが閉じる。知らせは、パネルが閉じた後も見えている。件数は消える
         //    （PC 側の結果を待つ前に、画面の確かめを終える。知らせは3秒で消えるため）
-        let toast = element(app, "screen.toast")
-        XCTAssertTrue(toast.waitForExistence(timeout: 10), "回答の知らせ（screen.toast）が出ない")
-        XCTAssertTrue(waitLabel(toast, contains: "回答しました"), "知らせの文が違う: \(toast.label)")
-        // パネルが閉じたのを見てから、知らせがまだ前に出ているのを見る（閉じた瞬間に知らせが消える実装を通さない）
+        XCTAssertTrue(waitToast(app, contains: "回答しました"), "回答の知らせ（screen.toast）が出ない、または文が違う")
+        // パネルが閉じたのを見てから、知らせがまだ出ているのを見る（閉じた瞬間に知らせが消える実装を通さない）
         let panelClosed = waitUntil(within: 10) { bell.isHittable && !element(app, "decisions.back").exists }
         let closeSeconds = Date().timeIntervalSince(answeredAt)
         XCTAssertTrue(panelClosed, "パネルが閉じていない（ベルが押せない、または戻るが残っている）")
-        let toastStill = toast.exists
-        XCTAssertTrue(toastStill && waitLabel(toast, contains: "回答しました"),
-                      "パネルが閉じた後に、回答の知らせが消えている（回答から閉じるまで \(String(format: "%.1f", closeSeconds)) 秒。知らせが残っているか: \(toastStill)）")
+        XCTAssertTrue(waitToast(app, contains: "回答しました", timeout: 0),
+                      "パネルが閉じた後に、回答の知らせが消えている（回答から閉じるまで \(String(format: "%.1f", closeSeconds)) 秒）")
         XCTAssertFalse(countBadge.exists, "回答した後も件数（screen.bell.count）が残っている")
 
         // 4. PC 側: ikesu decision ask が、その選択肢で終わる

@@ -43,6 +43,10 @@ struct ScreenView: View {
     }
     /// PC の画面が自分のシート（短いシート・📎 の選択）を出しているか。写真・書類を選ぶ画面は、ここでは数えない
     private var screenSheetShown: Bool { shortSheet != nil || waits.attachShown }
+    /// 写真・書類を選ぶ依頼を預かった時から、選ぶ画面を出すまで（出た後は app.ui.pickerShown）
+    private var pickPending: Bool { waits.pending != nil || picks.current != nil }
+    /// 設定か、狭い幅のパネル（シート）が前にある
+    private var frontTaken: Bool { app.ui.showSettings || (app.ui.showDecisions && app.ui.compactWidth) }
     /// 上に何かが出ている（設定・狭い幅のパネル・PC の画面の短いシートと選ぶ画面・ビューア）
     private var presenting: Bool { app.overlayHost != .root || viewer.hasContent }
     /// 端末をキーボードで縮めるか（1つの値）
@@ -53,7 +57,7 @@ struct ScreenView: View {
 
     var body: some View {
         column
-            .modifier(AdaptiveLayout(app: app, screen: screen, panel: panelView))
+            .modifier(AdaptiveLayout(app: app, screen: screen, panel: panelView, pickPending: pickPending))
             .sheet(isPresented: .presented({ shortSheet != nil }, closed: { closeShortSheet() }),
                    onDismiss: { sheetDismissed() }) {
                 shortSheetBody
@@ -315,7 +319,7 @@ struct ScreenView: View {
 
     /// 待たせていた依頼を、前の物が閉じ切った後に出す。送り先が無効なら出さず、知らせる（FileSendModel.confirm）
     private func flushPendingPick() {
-        guard let ready = waits.takeReady(modelShown: screenSheetShown, confirm: { files.confirm($0) }) else { return }
+        guard let ready = waits.takeReady(modelShown: screenSheetShown, frontTaken: frontTaken, confirm: { files.confirm($0) }) else { return }
         picks.present(ready.kind, context: ready.target)
     }
 
