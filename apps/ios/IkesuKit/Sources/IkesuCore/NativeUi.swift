@@ -207,6 +207,17 @@ public struct NativeMenu: Equatable, Sendable {
         }
         return hits.count == 1 ? hits[0] : nil
     }
+    /// 選んでいる行（selected）以外が全部同じか（出し直しかどうかの判定に使う）。題名はメニューごとに1回だけ比べる
+    /// （行が題名と同じ時だけ。行ごとには比べない）。行の題・ラベル・詳細・状態・番号・区切り・無効と、絞り込みの印を比べる。
+    /// 文字は sameText で比べる（自動の == と違い、正準等価だけの違いも違うと見る）
+    public func sameExceptSelection(as old: NativeMenu) -> Bool {
+        guard filterable == old.filterable, items.count == old.items.count, sameText(title, old.title) else { return false }
+        let titlesSame: Bool? = rowsShareMenuTitle && old.rowsShareMenuTitle ? true : nil   // 題名は上で比べた。行の題も同じ（両方とも題名と同じ）
+        return zip(items, old.items).allSatisfy { a, b in
+            (titlesSame ?? sameText(a.title, b.title)) && sameText(a.label, b.label) && sameText(a.detail, b.detail)
+                && sameText(a.status, b.status) && a.index == b.index && a.separator == b.separator && a.disabled == b.disabled
+        }
+    }
     /// 行の並びが同じか（status と selected は見ない）。題名は、両方の一覧で行が題名と同じ時だけ、メニューごとに1回比べる。
     private func sameRows(as old: NativeMenu) -> Bool {
         guard items.count == old.items.count else { return false }

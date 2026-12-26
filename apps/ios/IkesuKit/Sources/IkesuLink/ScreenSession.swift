@@ -64,6 +64,13 @@ import IkesuCore
         var early: [(screen: Int, bytes: Data)] = []   // 先に届いた screen_data
         var earlyBytes = 0
         var earlyClosed: [Int] = []   // 先に閉じた番号（4つまで）
+
+        /// 先に届いた片を足す。空の片は持たない（量も数も増やさない）
+        mutating func appendEarly(screen n: Int, bytes: Data) {
+            guard !bytes.isEmpty else { return }
+            early.append((n, bytes))
+            earlyBytes += bytes.count
+        }
     }
     private var opening: [String: Opening] = [:]
     @ObservationIgnored private var openToken = 0   // 送り先の番号
@@ -393,16 +400,15 @@ import IkesuCore
             processScreenBytes(bytes)
             return nil
         }
-        guard srcID == source, var o = opening[srcID], !o.discard else { return nil }
-        if o.earlyBytes + bytes.count > Self.earlyLimit {
+        // 辞書の中の値を直接変える。ここで Opening の写しを持つと、配列の全体を毎回写すので、写しは作らない（量だけ読む）
+        guard srcID == source, let gate = opening[srcID].map({ (discard: $0.discard, earlyBytes: $0.earlyBytes) }), !gate.discard else { return nil }
+        if gate.earlyBytes + bytes.count > Self.earlyLimit {
             discardOpening(of: srcID)   // 応答待ちは解かない（解くと次の screen_open が重なる）
             dropHeld()
             manualReopenRequired = true
             return .openDataOverflow
         }
-        o.early.append((n, bytes))
-        o.earlyBytes += bytes.count
-        opening[srcID] = o
+        opening[srcID]?.appendEarly(screen: n, bytes: bytes)
         return nil
     }
 
@@ -523,7 +529,7 @@ import IkesuCore
     }
 
     private func showMenu(_ m: NativeMenu) {
-        if dialog == nil, let old = menu, NativeMenu(title: old.title, items: old.items, selected: m.selected, filterable: old.filterable) == m {
+        if dialog == nil, let old = menu, m.sameExceptSelection(as: old) {
             menu = m   // 選んでいる行だけが違う: 出し直しではない
             return
         }
