@@ -222,8 +222,13 @@ final class RelayLinkFlowTests: XCTestCase {
             _ = try await h.startAndAwaitReady()
             try await h.peerSends(msg("a"))
             let link = h.link
+            let stop = OSAllocatedUnfairLock(initialState: false)
+            defer { stop.withLock { $0 = true } }   // どの終わり方でも、空回りのスレッドを残さない
             let racers = (0..<3).map { _ in
-                Thread { while link.eventQueue.refusedForTest == 0 {}; link.close() }
+                Thread {
+                    while link.eventQueue.refusedForTest == 0 { if stop.withLock({ $0 }) { return } }
+                    link.close()
+                }
             }
             racers.forEach { $0.start() }
             h.transport.deliver(try h.peer.seal(json: msg("operate_expired").serialized())[0])
