@@ -243,6 +243,9 @@ import IkesuCore
         XCTAssertGreaterThan(view.waitingByteCount, 25)
         while view.hasWaitingOutput { try await Task.sleep(for: .milliseconds(1)) }
         XCTAssertEqual(view.cellRows()[0].joined(), String(repeating: "a", count: 50))
+        try await Task.sleep(for: .milliseconds(30))   // 主スレッドの手が空く
+        view.feed(Data("b".utf8))
+        XCTAssertFalse(view.hasWaitingOutput, "手が空いた後は数え直すので、すぐに出る")
     }
 
     /// 番号を変えながら画面いっぱいの画像を置き続けても、守りを通るのは画面 8 枚分まで
