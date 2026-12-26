@@ -119,7 +119,8 @@ struct ScreenView: View {
 
     @ViewBuilder private var topBanners: some View {
         VStack(spacing: 6) {
-            if let banner = app.ui.banner {
+            // 設定を開いている間は、帯を設定の中（settings.banner）だけに出す
+            if let banner = app.ui.banner, !app.ui.showSettings {
                 ErrorBanner(text: banner.text, identifier: "screen.banner") { app.dismissBanner() }
             }
             if let result = screen.status, result.place == .banner {
@@ -173,6 +174,7 @@ struct ScreenView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("screen.voice.message")
+                .background(TestMark(id: "mark.screen.voice.message"))
         }
     }
 
@@ -306,5 +308,6 @@ private struct ErrorBanner: View {
         }
         .padding(10)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+        .background(TestMark(id: "mark." + identifier))
     }
 }

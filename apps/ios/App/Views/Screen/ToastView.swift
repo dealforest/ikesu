@@ -12,6 +12,7 @@ struct ToastView: View {
                 .background(.thinMaterial, in: Capsule())
                 .allowsHitTesting(false)   // 下の1行（🎤・⏎）を、知らせの下でも押せるように
                 .accessibilityIdentifier("screen.toast")
+                .background(TestMark(id: "mark.screen.toast"))
         }
     }
 }

@@ -1,0 +1,149 @@
+import XCTest
+import SwiftUI
+import UIKit
+@testable import Ikesu
+import IkesuCore
+import IkesuFeatures
+import IkesuLink
+
+/// 画面の帯・知らせ・🎤 の理由の文の置き場所の試験。窓に本物の ScreenView を載せて、目印（TestMark）と部品の枠を見る。
+/// 「待つ」は、目印が出る・消えるまでの、状態を見る待ち（最大1秒）。決まった時間の sleep は使わない。
+@MainActor final class ScreenBannerToastTests: XCTestCase {
+    private var app: AppModel!
+    private var world: World!
+    private var models: ScreenModels!
+    private var window: UIWindow!
+
+    override func setUp() async throws {
+        let (a, w) = startedApp()
+        app = a
+        world = w
+        _ = try await addOperableWithScreen(app, w, "a", terminal: FakeTerminal(w.rec))
+        models = ScreenModels(app: app)
+    }
+
+    override func tearDown() async throws {
+        window?.isHidden = true
+        window = nil
+        models = nil
+        world = nil
+        app = nil
+    }
+
+    private func mountScreen(withToast: Bool = false) throws {
+        let m = models!
+        let screen = ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
+                                files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
+                                touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
+        if withToast {
+            // 知らせは RootView の OverlayPresenter（置き場所 root）で出る。RootView と同じ組み合わせで載せる
+            window = try mountForTest(screen.modifier(OverlayPresenter(app: app, viewer: m.viewer, host: .root)))
+        } else {
+            window = try mountForTest(screen)
+        }
+    }
+
+    /// 窓の中の、入力欄（UITextField）を探す
+    private func findTextField(_ view: UIView) -> UITextField? {
+        if let field = view as? UITextField { return field }
+        for sub in view.subviews {
+            if let found = findTextField(sub) { return found }
+        }
+        return nil
+    }
+
+    /// 条件が成り立つまで、最大1秒、20ms ごとに状態を見る
+    private func until(_ cond: () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(1)
+        while !cond() {
+            if ContinuousClock.now >= deadline { return false }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return true
+    }
+
+    /// 窓の座標での、目印の枠
+    private func frameInWindow(_ view: UIView) -> CGRect {
+        view.convert(view.bounds, to: window)
+    }
+
+    // MARK: 帯（エラーの帯）は、いる所に1つだけ
+
+    /// 設定を閉じている間は、帯は PC の画面（screen.banner）にだけ出る
+    func testBannerShowsOnTheScreenWhileSettingsAreClosed() async throws {
+        try mountScreen()
+        app.ui.banner = UIState.Banner(text: "帯の試験", source: nil, kind: .key)
+        let onScreen = await testMarkAppears("mark.screen.banner", in: window)
+        XCTAssertNotNil(onScreen, "設定を閉じている間は、PC の画面に帯が出る")
+        let notInSettings = await testMarkDisappears("mark.settings.banner", in: window)
+        XCTAssertTrue(notInSettings, "設定を閉じている間は、設定の中の帯は出ない")
+    }
+
+    /// 設定を開いている間は、帯は設定の中（settings.banner）だけに出る。閉じると PC の画面へ戻る
+    func testBannerMovesIntoSettingsWhileSettingsAreOpen() async throws {
+        try mountScreen()
+        app.ui.banner = UIState.Banner(text: "帯の試験", source: nil, kind: .key)
+        _ = await testMarkAppears("mark.screen.banner", in: window)
+
+        app.openSettings()
+        let inSettings = await testMarkAppears("mark.settings.banner", in: window)
+        XCTAssertNotNil(inSettings, "設定を開いている間は、設定の中に帯が出る")
+        let hiddenUnder = await testMarkDisappears("mark.screen.banner", in: window)
+        XCTAssertTrue(hiddenUnder, "設定を開いている間は、PC の画面の帯は出ない（二つ出ない）")
+
+        // 利用者が設定を下へ払う（UIKit の閉じ方。SwiftUI がそれを知らせて、設定の表示が閉じる）
+        var topmost = window.rootViewController
+        while let next = topmost?.presentedViewController { topmost = next }
+        topmost?.dismiss(animated: false)
+        let closed = await until { !app.ui.showSettings }
+        XCTAssertTrue(closed, "（土台）設定が閉じて、状態も閉じた")
+        let backOnScreen = await testMarkAppears("mark.screen.banner", in: window)
+        XCTAssertNotNil(backOnScreen, "設定を閉じたら、帯は PC の画面へ戻る")
+        let gone = await testMarkDisappears("mark.settings.banner", in: window)
+        XCTAssertTrue(gone, "設定を閉じたら、設定の中の帯は消える")
+    }
+
+    // MARK: 知らせ（ToastView）の下も押せる
+
+    /// 知らせが出ている間も、その下にある部品が、知らせが無い時と同じに当たる（知らせは当たりを取らない）
+    func testToastDoesNotTakeHitsFromWhatIsUnderIt() async throws {
+        try mountScreen(withToast: true)
+        app.showToast("知らせの試験")
+        let toast = await testMarkAppears("mark.screen.toast", in: window)
+        XCTAssertNotNil(toast, "知らせが出ている")
+        let center = CGPoint(x: frameInWindow(toast!).midX, y: frameInWindow(toast!).midY)
+        let underToast = window.hitTest(center, with: nil)
+        XCTAssertNotNil(underToast, "知らせの下に、押せる部品がある")
+
+        app.ui.toast = nil
+        let gone = await testMarkDisappears("mark.screen.toast", in: window)
+        XCTAssertTrue(gone, "知らせを消すと、目印も消える")
+        let withoutToast = window.hitTest(center, with: nil)
+        XCTAssertTrue(underToast === withoutToast, "知らせが出ていても、知らせが無い時と同じ部品が押せる（知らせは当たりを取らない）")
+    }
+
+    // MARK: 🎤 の理由の文は、入力欄の幅を変えない
+
+    /// 🎤 の理由の文が出る前と後で、入力欄の幅は同じ。文は入力欄の行の上に出て、ほかの持ち主の文は出ない
+    func testVoiceMessageDoesNotChangeTheInputWidth() async throws {
+        try mountScreen()
+        // SwiftUI が入力欄を描くまで、状態を見て待つ（最大1秒）
+        let deadline = ContinuousClock.now + .seconds(1)
+        while findTextField(window) == nil, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        let field = try XCTUnwrap(findTextField(window), "入力欄がある")
+        let before = frameInWindow(field)
+        XCTAssertNil(VoiceButton.shownMessage(models.voice, owner: .screen(source: "a")), "（確認）最初は文が無い")
+
+        world.speech.startFailure = .noAudio
+        models.startVoice()
+        try await waitFor { self.models.voice.message != nil }
+        let shown = await testMarkAppears("mark.screen.voice.message", in: window)
+        let message = try XCTUnwrap(shown, "🎤 の理由の文が出る")
+
+        let after = frameInWindow(field)
+        XCTAssertEqual(before.width, after.width, accuracy: 0.5, "文が出ても、入力欄の幅は変わらない")
+        XCTAssertLessThanOrEqual(frameInWindow(message).maxY, after.minY + 1, "文は入力欄の行の上に出る（行の中に入れない）")
+    }
+}
