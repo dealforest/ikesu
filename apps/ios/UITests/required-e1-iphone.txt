@@ -1,0 +1,8 @@
+# E1 で UI テスト（本物の相手が要る試験）に必ず流す試験（形: ターゲット/クラス/試験）。シナリオの行は後から足す。
+IkesuE2ETests/HostBridgeTests/testCommandReturnsResult
+IkesuE2ETests/HostBridgeTests/testUnknownCommandFails
+IkesuE2ETests/HostBridgeTests/testMissingResultFailsAtDeadline
+IkesuE2ETests/HostBridgeTests/testResetRemovesPendingAsk
+IkesuE2ETests/HostBridgeTests/testHomeAndBackKeepsRootContent
+IkesuE2ETests/HostBridgeTests/testDevicesAddReturnsTheLinkLine
+IkesuE2ETests/HostBridgeTests/testPuttingTheProbePageFillsThePort

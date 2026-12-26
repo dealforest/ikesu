@@ -36,7 +36,7 @@ apps/ios/scripts/check.sh g2 --refresh   # 上に加えて、守りの試験の�
 | `stop-relay` / `start-relay` / `relay-requests` | 中継を止める・起こす・要求の数 |
 | `http-requests` | S14 用の HTTP サーバーに届いた要求の数 |
 | `read <A\|B> <HOME からの相対>` | PC の HOME のファイルを読む（`/` 始まり・`..` は受けない） |
-| `put <A\|B> <名前> png\|html` | PC の HOME に画像・HTML を置く。`html-probe-all` は T29 が作る（未実装。失敗で返す） |
+| `put <A\|B> <名前> png\|html` | PC の HOME に画像・HTML を置く。`html-probe-all` は S14 用の HTML（`e2e/html-probe-all.html`）を、HTTP サーバーの番号を埋めて置く（`put A s14 html-probe-all`） |
 
 ## 守ること（run.sh の作り）
 
@@ -69,6 +69,7 @@ apps/ios/scripts/check.sh g2 --refresh   # 上に加えて、守りの試験の�
 ## 決めた点
 
 - **`IKESU_STATE_DIR` を渡す**（`$T/<PC>/s`）。ikesu のソケットのパスが、一時フォルダの長さで 104 バイトを超えて作れなくなるのを避ける。
+- **PC の設定に `[experimental] allow_nested = true` を書く**。ikesu のペインの中から流すと、祖先にふだんの ikesu サーバーがいるため、隔離したサーバーの起動が断られる（「refusing to start a nested ikesu server」）。書くのは一時フォルダの中の設定だけ。
 - **PC の設定に `[terminal] shell_mode = "non_login"` を書く**。macOS の login shell は `/etc/bashrc` を読み、利用者名とホスト名の入ったプロンプトを出す。採った材料（`real-screen.bin`）にそれが入るのを避ける。
 - **組（group）の判断待ちは、ソケットの `decision.create` で作る**（`decision ask` には group の指定が無い）。
 - **iPad の大きさのタブの右クリックは、別の試験に分ける**（`TestNativeMenuTabSignal`）。同じ接続で画面を閉じて別の大きさで開き直すと、タブの行が反応しなかった。
