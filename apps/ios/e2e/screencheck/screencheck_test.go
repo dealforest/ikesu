@@ -558,7 +558,7 @@ func TestTwoMachinesDoNotMix(t *testing.T) {
 // 結果が観測できなかったとき、または期待と違うときは失敗。
 // 最後に、beat を足した screen_open は切断される（決まったキー以外の通は断られる）ことを確かめる。
 func TestBeatRules(t *testing.T) {
-	// 心拍（bridge は5秒ごと）の最初の1つを待つので、標準の5秒を超える（slow-tests.d/T28.txt に同じ理由）。
+	// 心拍（bridge は5秒ごと）の最初の1つを待つので、標準の5秒を超える（slow-tests.d/screencheck.txt に同じ理由）。
 	e := loadEnv(t)
 	e.reset(t)
 	dev := e.register(t, "A", "pixel")

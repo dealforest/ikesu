@@ -9,7 +9,7 @@ final class S03DecisionsTests: E2ECase {
     }
 
     // S3: 認証は wait。行を押すと鍵の表示だけ。approve にすると、その場で本文・選択肢が出る
-    // 30秒を超える理由: 鍵の解除（認証の待ち）と本物の判断待ちの一覧を通す。上限は slow-tests/T29.txt
+    // 30秒を超える理由: 鍵の解除（認証の待ち）と本物の判断待ちの一覧を通す。上限は slow-tests.d/e2e-pairing-decisions.txt
     func testS3LockedListAndUnlock() throws {
         try fixtures.resetHost()
         try fixtures.setBiometry(.wait)
@@ -61,7 +61,7 @@ final class S03DecisionsTests: E2ECase {
     }
 
     // S4: 認証は approve。開く → 選ぶ → 回答 → 知らせと、パネルが閉じたのを見る
-    // 30秒を超える理由: 本物の判断を開いて回答し、PC 側の回答まで待つ。上限は slow-tests/T29.txt
+    // 30秒を超える理由: 本物の判断を開いて回答し、PC 側の回答まで待つ。上限は slow-tests.d/e2e-pairing-decisions.txt
     func testS4OpenChooseAnswer() throws {
         try fixtures.resetHost()
         try fixtures.setBiometry(.approve)
@@ -113,7 +113,7 @@ final class S03DecisionsTests: E2ECase {
     }
 
     // S5: 1件目（複数選択・コメント）、2件目（同じ組・開いた選択肢）、3件目（あとで）、4件目（同じ組・開かずに回答）
-    // 30秒を超える理由: 複数選択・コメント・組の選択肢・あとでを4件分、本物の PC を通して流す。上限は slow-tests/T29.txt
+    // 30秒を超える理由: 複数選択・コメント・組の選択肢・あとでを4件分、本物の PC を通して流す。上限は slow-tests.d/e2e-pairing-decisions.txt
     func testS5MultiCommentGroupLater() throws {
         try fixtures.resetHost()
         try fixtures.setBiometry(.approve)

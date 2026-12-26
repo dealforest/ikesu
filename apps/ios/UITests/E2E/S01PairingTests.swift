@@ -8,7 +8,7 @@ final class S01PairingTests: E2ECase {
     }
 
     // S1: 未登録から QR で A を登録する。端末では6桁を押さず、pairhelper に渡す
-    // 30秒を超える理由: 本物の PC と QR 登録を通す（PC の応答・画面の描き直しを状態で待つ）。上限は slow-tests/T29.txt
+    // 30秒を超える理由: 本物の PC と QR 登録を通す（PC の応答・画面の描き直しを状態で待つ）。上限は slow-tests.d/e2e-pairing-decisions.txt
     func testS1QRPairing() throws {
         try fixtures.resetHost()
         try fixtures.setBiometry(.approve)
@@ -84,7 +84,7 @@ final class S01PairingTests: E2ECase {
     }
 
     // S2: A に登録済み。この端末の鍵の1行を B に渡し、返った1行を貼って B を追加する
-    // 30秒を超える理由: 本物の PC に2台目を登録し、貼り付けの文字を打つ。上限は slow-tests/T29.txt
+    // 30秒を超える理由: 本物の PC に2台目を登録し、貼り付けの文字を打つ。上限は slow-tests.d/e2e-pairing-decisions.txt
     func testS2PasteRegistration() throws {
         try fixtures.resetHost()
         try fixtures.setBiometry(.approve)
@@ -169,7 +169,7 @@ final class S01PairingTests: E2ECase {
     }
 
     // S18: 未登録で、不正な接続情報と QR を断る。断った理由の文は、条件ごとに1つ（同じ文を続けて見ない）
-    // 30秒を超える理由: 不正な接続情報を6つ・QR を3つ、1つずつ打って理由の文を確かめる。上限は slow-tests/T29.txt
+    // 30秒を超える理由: 不正な接続情報を6つ・QR を3つ、1つずつ打って理由の文を確かめる。上限は slow-tests.d/e2e-pairing-decisions.txt
     func testS18BadLinks() throws {
         try fixtures.resetHost()
         try fixtures.setBiometry(.approve)

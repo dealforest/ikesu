@@ -1,4 +1,4 @@
-# T29c: 画面のシナリオの試験（S6・S7・S8・S9・S10・S12）のうち、標準の30秒を超える物。上限は実測の最長の1.5倍前後（180秒まで）。
+# 画面のシナリオの試験（S6・S7・S8・S9・S10・S12）のうち、標準の30秒を超える物。上限は実測の最長の1.5倍前後（180秒まで）。
 IkesuE2ETests.S06ScreenTests/testS6TypingAndKeys	150	1行ごとに入力欄へ打って送り、PC 側のファイルができるのを待つ。記号の面のキーを1字ずつ押す。録音の開始と停止を待つ。実測 97 秒（iPhone）
 IkesuE2ETests.S06ScreenTests/testS7MenuAndDialog	120	ペインのメニューとダイアログを4回開閉し、取り消し・決定のたびに PC の合図と画面の開き直しの数を待つ。実測 66〜76 秒
 IkesuE2ETests.S06ScreenTests/testS7LandscapeDialog	120	横向きにしてキーの段を開き、シートの欄のキーボードで端末の高さが変わらないことを見る。実測 41〜86 秒

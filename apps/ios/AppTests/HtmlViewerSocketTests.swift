@@ -60,7 +60,7 @@ import IkesuFeatures
     }
 
     /// どのつなぎ方も、守りの無い構成では手元に届き、本物のビューアでは1つも届かない
-    /// 標準の上限（5秒）を超えてよい（slow-tests.d/T22.txt）。速くできない理由: 届かないことを見る窓が2秒（設計 7.2）あり、その前に 12 個の WebView が起きるのを待つ
+    /// 標準の上限（5秒）を超えてよい（slow-tests.d/html-viewer.txt）。速くできない理由: 届かないことを見る窓が2秒（設計 7.2）あり、その前に 12 個の WebView が起きるのを待つ
     func testPageCannotOpenSocketsOutsideLoading() async throws {
         let host = try XCTUnwrap(LocalSocket.address(), "手元の番地が無い（ネットワークの無い Mac）")
         let name = ProcessInfo.processInfo.hostName

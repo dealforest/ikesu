@@ -9,7 +9,7 @@ final class S08LifecycleTests: E2ECase {
 
     // MARK: - S8
 
-    // 標準の上限（30秒）を超える理由（slow-tests.d/T29c.txt と同じ）: ホームへ出て戻るため、アプリの前面化と判断待ちの出し入れを待つ。認証を2回通し、入力欄の文字の残りを空にする
+    // 標準の上限（30秒）を超える理由（slow-tests.d/e2e-screen.txt と同じ）: ホームへ出て戻るため、アプリの前面化と判断待ちの出し入れを待つ。認証を2回通し、入力欄の文字の残りを空にする
     func testS8LockAfterBackground() throws {
         try fixtures.resetHost()
         try fixtures.setBiometry(.approve)
@@ -87,7 +87,7 @@ final class S08LifecycleTests: E2ECase {
 
     // MARK: - S9
 
-    // 標準の上限（30秒）を超える理由（slow-tests.d/T29c.txt と同じ）: アプリを起こし直して登録を残したまま、認証の記録を数えながら cancel と invalidated の2回を押す。設定の画面も開く
+    // 標準の上限（30秒）を超える理由（slow-tests.d/e2e-screen.txt と同じ）: アプリを起こし直して登録を残したまま、認証の記録を数えながら cancel と invalidated の2回を押す。設定の画面も開く
     func testS9KeyCancelAndInvalidatedPhone() throws {
         try fixtures.resetHost()
         try fixtures.setBiometry(.approve)

@@ -59,7 +59,7 @@ final class S06ScreenTests: E2ECase {
 
     // MARK: - S6 画面を開いて打つ
 
-    // 標準の上限（30秒）を超える理由（slow-tests.d/T29c.txt と同じ）: 1行ごとに入力欄へ打って送り、PC 側のファイルができるのを待つ。画面のキーボードの記号の面へ行って1字ずつ押す。音声は録音の開始と停止を待つ
+    // 標準の上限（30秒）を超える理由（slow-tests.d/e2e-screen.txt と同じ）: 1行ごとに入力欄へ打って送り、PC 側のファイルができるのを待つ。画面のキーボードの記号の面へ行って1字ずつ押す。音声は録音の開始と停止を待つ
     func testS6TypingAndKeys() throws {
         let app = try startRegisteredApp()
         let s6 = "s6.txt"
@@ -191,7 +191,7 @@ final class S06ScreenTests: E2ECase {
     }
 
     /// S7 の1行目〜5行目（iPhone・iPad）。ペインは1つで、名前が付いていない
-    // 標準の上限（30秒）を超える理由（slow-tests.d/T29c.txt と同じ）: ペインのメニューとダイアログを4回開閉する。取り消しと決定のあと、PC の合図と画面の開き直しの数を待つ
+    // 標準の上限（30秒）を超える理由（slow-tests.d/e2e-screen.txt と同じ）: ペインのメニューとダイアログを4回開閉する。取り消しと決定のあと、PC の合図と画面の開き直しの数を待つ
     func testS7MenuAndDialog() throws {
         let app = try startRegisteredApp()
         let opens0 = try screenOpens()
@@ -248,7 +248,7 @@ final class S06ScreenTests: E2ECase {
     }
 
     /// S7 の横向き（iPhone だけ）: 横向きにして、追加のキーの3段を開き、同じ道でダイアログを出し、欄を押して、名前を入れて決定
-    // 標準の上限（30秒）を超える理由（slow-tests.d/T29c.txt と同じ）: 横向きにしてキーの段を開き、ダイアログの欄のキーボードで端末の高さが変わらないことを、画面の大きさの変化を待って見る
+    // 標準の上限（30秒）を超える理由（slow-tests.d/e2e-screen.txt と同じ）: 横向きにしてキーの段を開き、ダイアログの欄のキーボードで端末の高さが変わらないことを、画面の大きさの変化を待って見る
     func testS7LandscapeDialog() throws {
         let app = try startRegisteredApp()
         let opens0 = try screenOpens()
@@ -279,7 +279,7 @@ final class S06ScreenTests: E2ECase {
     }
 
     /// S7 の6行目（iPad だけ）: 端末の1行目・左から6文字目を長押し → 無効な行（3・4・5 番目）は選べない
-    // 標準の上限（30秒）を超える理由（slow-tests.d/T29c.txt と同じ）: PC の stty size を読んでから、端末の1字の位置を長押しする。無効な行を3つ押して、閉じないのを待つ
+    // 標準の上限（30秒）を超える理由（slow-tests.d/e2e-screen.txt と同じ）: PC の stty size を読んでから、端末の1字の位置を長押しする。無効な行を3つ押して、閉じないのを待つ
     func testS7IPadTabMenu() throws {
         let app = try startRegisteredApp()
         let opens0 = try screenOpens()

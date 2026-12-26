@@ -9,7 +9,7 @@ final class S19RevokedTests: E2ECase {
         Fixtures(bridge: bridge, directory: e2eDirectory)
     }
 
-    // 30秒を超える理由: 本物の PC で端末を取り消し、画面が変わるのを待つ。上限は slow-tests/T29.txt
+    // 30秒を超える理由: 本物の PC で端末を取り消し、画面が変わるのを待つ。上限は slow-tests.d/e2e-pairing-decisions.txt
     func testS19RevokedDeviceLosesTheBody() throws {
         try fixtures.resetHost()
         try fixtures.setBiometry(.approve)
