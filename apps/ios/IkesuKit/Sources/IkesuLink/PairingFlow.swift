@@ -167,10 +167,12 @@ private func permissionList(_ v: JSONValue?) -> [String]? {
     case nil:
         return []
     case .array(let items)?:
+        // 同じ権限は1つにする（最初に出た順）。知らない値は、重複の有無に関わらず断る
         var out: [String] = []
+        var seen = Set<String>()
         for item in items {
             guard let s = item.stringValue, knownPermissions.contains(s) else { return nil }
-            out.append(s)
+            if seen.insert(s).inserted { out.append(s) }
         }
         return out
     default:

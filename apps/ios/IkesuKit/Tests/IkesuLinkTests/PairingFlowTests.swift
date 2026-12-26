@@ -217,11 +217,63 @@ final class PairingFlowTests: XCTestCase {
         }
     }
 
-    func testPairedPermissionsKeepOrderOfTenEntries() async throws {
+    func testPairedPermissionsKeepFirstOrderOfTenEntriesAndDropRepeats() async throws {
+        // 同じ権限は1つにする（最初に出た順）。10個は、偶然そろわない数
         let order = ["input", "notify", "input", "screen", "answer", "notify", "screen", "answer", "input", "notify"]
         let p = try await acceptanceProblem(paired(permissions: .array(order.map { .string($0) })),
-                                            expected: machine(name: "p", permissions: order))
+                                            expected: machine(name: "p", permissions: ["input", "notify", "screen", "answer"]))
         XCTAssertEqual(p, "")
+    }
+
+    func testPairedWithHundredThousandRepeatsStoresOneOfEachAndReadsBack() async throws {
+        // 既知の権限を10万個並べても、保存する一覧は4つ。保存して読み戻せる（一覧全体が読めなくなる事故の試験）
+        let known = ["notify", "answer", "screen", "input"]
+        let many = (0..<100_000).map { JSONValue.string(known[$0 % 4]) }
+        let o = try await outcome(of: paired(permissions: .array(many)))
+        guard case .done(let m) = o.flow.state else { return XCTFail("登録できなかった: \(o.flow.state)") }
+        XCTAssertEqual(m.permissions, known)
+        let list = [m, machine(id: "uuid-2", name: "二台目")]
+        XCTAssertEqual(MachineList.decode(MachineList.encode(list)), list, "保存した一覧は、全部読み戻せる")
+    }
+
+    // MARK: - PC 名の上限（128 個の Unicode スカラー。判断待ちの行は PC 名を複製するので、長い名前を入れない）
+
+    private func scalars(_ n: Int) -> String { String(repeating: "a", count: n) }
+
+    func testPairedNameOfExactlyLimitIsKept() async throws {
+        let o = try await outcome(of: paired(name: .string(scalars(128))))
+        XCTAssertEqual(o.flow.state, .done(machine(name: scalars(128))))
+    }
+
+    func testPairedNameOneOverLimitIsClippedToLimit() async throws {
+        let o = try await outcome(of: paired(name: .string(scalars(129))))
+        XCTAssertEqual(o.flow.state, .done(machine(name: scalars(128))), "129 個は先頭 128 個に切る（落ちない・断らない）")
+    }
+
+    func testPairedNameCutInsideCombiningSequenceDoesNotCrash() async throws {
+        // 127 個の a、e、結合のアクセント、x の順で 130 スカラー。128 個目の e で切れて、結合のアクセントは落ちる（落ちない・正しい文字列）
+        let name = scalars(127) + "e\u{0301}x"
+        let o = try await outcome(of: paired(name: .string(name)))
+        guard case .done(let m) = o.flow.state else { return XCTFail("登録できなかった") }
+        XCTAssertEqual(m.name.unicodeScalars.count, 128)
+        XCTAssertEqual(m.name, scalars(127) + "e")
+    }
+
+    func testVeryLongPairedNameIsClippedNotDuplicated() async throws {
+        let o = try await outcome(of: paired(name: .string(scalars(20_000))))
+        guard case .done(let m) = o.flow.state else { return XCTFail("登録できなかった") }
+        XCTAssertEqual(m.name.unicodeScalars.count, Machine.maxNameScalars)
+    }
+
+    func testLongQRNameIsClippedWhenPairedHasNoName() async throws {
+        // paired に名前が無いので、QR の名前を使う。その名前も同じ上限に切る
+        let o = try await outcome(of: paired(name: nil), code: makeCode(name: scalars(300)))
+        XCTAssertEqual(o.flow.state, .done(machine(name: scalars(128))))
+    }
+
+    func testLongPairedNameDoesNotDependOnCodeName() async throws {
+        let o = try await outcome(of: paired(name: .string(scalars(200))), code: makeCode(name: scalars(300)))
+        XCTAssertEqual(o.flow.state, .done(machine(name: scalars(128))))
     }
 
     func testPairedBeforeReadyIsIgnored() async throws {

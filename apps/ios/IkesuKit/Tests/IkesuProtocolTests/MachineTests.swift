@@ -75,4 +75,28 @@ final class MachineTests: XCTestCase {
         let decoded = MachineList.decode(data)
         XCTAssertEqual(decoded.map(\.id), ["id-0", "id-1", "id-3", "id-4", "id-5", "id-6", "id-8", "id-9"])
     }
+
+    // MARK: - 名前の上限（128 個の Unicode スカラー）
+
+    func testInitKeepsNameOfExactlyLimitAndClipsOneMore() {
+        let exact = String(repeating: "n", count: 128)
+        XCTAssertEqual(Machine(id: "i", name: exact, relay: "r", room: "r", bridge: "b", device: "d", tag: "t", permissions: []).name, exact)
+        let over = exact + "x"
+        XCTAssertEqual(Machine(id: "i", name: over, relay: "r", room: "r", bridge: "b", device: "d", tag: "t", permissions: []).name, exact)
+    }
+
+    func testInitClipsByScalarsNotCharacters() {
+        // 結合文字は1文字（Character）だが、スカラーは2つ。128 スカラーで切れる
+        let name = String(repeating: "e\u{0301}", count: 200)
+        let m = Machine(id: "i", name: name, relay: "r", room: "r", bridge: "b", device: "d", tag: "t", permissions: [])
+        XCTAssertEqual(m.name.unicodeScalars.count, 128)
+        XCTAssertEqual(m.name, String(repeating: "e\u{0301}", count: 64))
+    }
+
+    func testDecodeClipsSavedLongNameLikeInit() {
+        let long = String(repeating: "p", count: 300)
+        let json = #"[{"id":"id-1","name":"\#(long)","relay":"r","room":"r","bridge":"b","device":"d","tag":"t","permissions":["notify"]}]"#
+        let decoded = MachineList.decode(Data(json.utf8))
+        XCTAssertEqual(decoded.map { $0.name.unicodeScalars.count }, [128])
+    }
 }

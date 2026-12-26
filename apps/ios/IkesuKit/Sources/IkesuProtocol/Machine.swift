@@ -4,15 +4,35 @@ public struct Machine: Codable, Equatable, Sendable, Identifiable {
     public var name, relay, room, bridge, device, tag: String
     public var permissions: [String]
     public var pcKey: String { room + "|" + bridge }   // room + "|" + bridge。同じ PC かどうかの判定だけに使う。id には使わない
+    /// 名前の上限（Unicode スカラーの数）。判断待ちの行は PC 名を行の数だけ複製するので、長い名前を入れない
+    public static let maxNameScalars = 128
+
+    /// 名前は先頭 maxNameScalars 個のスカラーまでに切る（結合文字の途中で切れても、文字列は正しく作られる）。
+    /// init(from:) も通るので、保存済み・受信した名前も同じに切られる
     public init(id: String, name: String, relay: String, room: String, bridge: String, device: String, tag: String, permissions: [String]) {
         self.id = id
-        self.name = name
+        self.name = String(String.UnicodeScalarView(name.unicodeScalars.prefix(Machine.maxNameScalars)))
         self.relay = relay
         self.room = room
         self.bridge = bridge
         self.device = device
         self.tag = tag
         self.permissions = permissions
+    }
+
+    /// 読む時も init(id:…) を通す（名前の上限を、保存済みの物にも効かせる）
+    private enum CodingKeys: String, CodingKey { case id, name, relay, room, bridge, device, tag, permissions }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(id: try c.decode(String.self, forKey: .id),
+                  name: try c.decode(String.self, forKey: .name),
+                  relay: try c.decode(String.self, forKey: .relay),
+                  room: try c.decode(String.self, forKey: .room),
+                  bridge: try c.decode(String.self, forKey: .bridge),
+                  device: try c.decode(String.self, forKey: .device),
+                  tag: try c.decode(String.self, forKey: .tag),
+                  permissions: try c.decode([String].self, forKey: .permissions))
     }
 }
 public enum MachineList {
