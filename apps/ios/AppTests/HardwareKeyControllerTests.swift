@@ -68,7 +68,7 @@ import IkesuProtocol
 
     /// 1打（押して、離す）。送るかどうかは、部品が pressesBegan で決める
     private func tap(_ key: FakeKey) {
-        let press = FakePress(key: key)
+        let press = FakeKeyPress(key: key)
         let set: Set<UIPress> = [press]
         controller.pressesBegan(set, with: nil)
         controller.pressesEnded(set, with: nil)
@@ -90,7 +90,7 @@ import IkesuProtocol
     /// (1) 操作できて何も出ていない → 待たずに送る（式はその場で決まる）。待つと、第一応答者になり、端末を選んでいる
     func testOperableAndNothingShownSendsAtOnce() async throws {
         controller.update(screenOperable: true, presenting: false)
-        let set: Set<UIPress> = [FakePress(key: keyA())]
+        let set: Set<UIPress> = [FakeKeyPress(key: keyA())]
         controller.pressesBegan(set, with: nil)
         XCTAssertEqual(sentInputs(), 1, "待たずに、1通送る")
         await settle()
@@ -157,7 +157,7 @@ import IkesuProtocol
     /// (7) 何か出ている（presenting）→ 待たずに止まる（その場で送らない）。待つと、第一応答者でない
     func testPresentingStopsSendingAtOnce() async throws {
         controller.update(screenOperable: true, presenting: true)
-        let set: Set<UIPress> = [FakePress(key: keyA())]
+        let set: Set<UIPress> = [FakeKeyPress(key: keyA())]
         controller.pressesBegan(set, with: nil)
         XCTAssertEqual(sentInputs(), 0, "出ている間は、待たずに止まる")
         await settle()
@@ -216,7 +216,7 @@ import IkesuProtocol
 
     /// (11) 押し続け: 離すと、時計を進めても増えない。式が偽になる（出る・欄の編集が始まる）と、押したままでも止まる
     func testHoldStopsWhenReleasedAndWhenSendingStops() async throws {
-        let set: Set<UIPress> = [FakePress(key: keyA())]
+        let set: Set<UIPress> = [FakeKeyPress(key: keyA())]
         controller.pressesBegan(set, with: nil)
         XCTAssertEqual(sentInputs(), 1)
         controller.pressesEnded(set, with: nil)
@@ -260,7 +260,7 @@ import IkesuProtocol
 
     /// 押し続けている間に、欄の編集が始まると、押したままでも止まる（時計を進めても増えない）
     func testHoldStopsWhenFieldEditingBegins() async throws {
-        let set: Set<UIPress> = [FakePress(key: keyA())]
+        let set: Set<UIPress> = [FakeKeyPress(key: keyA())]
         controller.pressesBegan(set, with: nil)
         XCTAssertEqual(sentInputs(), 1)
         fieldA.becomeFirstResponder()

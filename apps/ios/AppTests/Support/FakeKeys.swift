@@ -14,7 +14,7 @@ import UIKit
 }
 
 /// 試験だけの UIPress。key に FakeKey を入れて、pressesBegan・pressesEnded に直接渡せる
-@MainActor final class FakePress: UIPress {
+@MainActor final class FakeKeyPress: UIPress {
     let fake: FakeKey?
 
     init(key: FakeKey?) {
