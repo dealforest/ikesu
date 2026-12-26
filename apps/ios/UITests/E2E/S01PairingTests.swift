@@ -107,13 +107,13 @@ final class S01PairingTests: E2ECase {
 
         // 2. 鍵の1行を JSON として読む（v が 1、kind が ikesu-device）。指紋は、この端末の鍵の物
         let deviceLine = element(app, "settings.deviceLine")
-        XCTAssertTrue(deviceLine.waitForExistence(timeout: 10), "この端末の鍵の1行（settings.deviceLine）が出ない")
+        XCTAssertTrue(waitHittable(deviceLine, timeout: 10), "この端末の鍵の1行（settings.deviceLine）が前に出ない")
         let line = deviceLine.label
         let device = try XCTUnwrap(lastJSONObject(line), "鍵の1行が JSON でない: \(line)")
         XCTAssertEqual(device["v"] as? Int, 1, "鍵の1行の v が 1 でない")
         XCTAssertEqual(device["kind"] as? String, "ikesu-device", "鍵の1行の kind が違う")
         let fingerprintText = element(app, "settings.fingerprint")
-        XCTAssertTrue(fingerprintText.waitForExistence(timeout: 10), "鍵の指紋（settings.fingerprint）が出ない")
+        XCTAssertTrue(waitHittable(fingerprintText, timeout: 10), "鍵の指紋（settings.fingerprint）が前に出ない")
         let deviceFingerprint = try XCTUnwrap(fingerprints(in: fingerprintText.label).first,
                                               "鍵の指紋の形が違う: \(fingerprintText.label)")
 
@@ -184,7 +184,7 @@ final class S01PairingTests: E2ECase {
 
         // 有効な接続情報の元（鍵の1行を PC A に渡して返してもらう。これは、壊す条件を1つだけ入れるための元）
         let deviceLine = element(app, "settings.deviceLine")
-        XCTAssertTrue(deviceLine.waitForExistence(timeout: 10), "この端末の鍵の1行（settings.deviceLine）が出ない")
+        XCTAssertTrue(waitHittable(deviceLine, timeout: 10), "この端末の鍵の1行（settings.deviceLine）が前に出ない")
         let added = try fixtures.bridge.run(["devices-add", "A", deviceLine.label])
         XCTAssertEqual(added.rc, 0, "devices-add A が失敗: \(added.err)")
         let valid = try XCTUnwrap(lastJSONObject(added.out), "接続情報が JSON でない: \(added.out)")

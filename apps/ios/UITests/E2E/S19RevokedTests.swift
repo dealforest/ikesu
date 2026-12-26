@@ -28,9 +28,9 @@ final class S19RevokedTests: E2ECase {
         let row = decisionRow(app, title: ask.title)
         XCTAssertTrue(scrollIntoView(row, in: app), "判断待ちの行（decisions.row）が押せない")
         row.tap()
-        XCTAssertTrue(bodyMarker(ask.marker, in: app).waitForExistence(timeout: 30),
+        XCTAssertTrue(waitHittable(bodyMarker(ask.marker, in: app), timeout: 30),
                       "行を開いた後に、本文の決まった文字（\(ask.marker)）が出ない")
-        XCTAssertTrue(element(app, "decisions.answer").exists, "取り消す前に回答するが出ていない")
+        XCTAssertTrue(waitHittable(element(app, "decisions.answer")), "取り消す前に、回答するが前に出ていない")
         // 取り消す前に、画面が開いて次の入力を受けられる状態になっているのを見る（開く前に取り消すと、取り消しの後の文を取り違える）
         waitForScreenReady(app)
 
