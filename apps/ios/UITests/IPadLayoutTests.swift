@@ -38,25 +38,30 @@ final class IPadLayoutTests: XCTestCase {
         return (root.frame.width > root.frame.height) == landscape
     }
 
+    /// もう出ていれば、すぐ true（waitForExistence は、出ていても1秒ほど待ってから見る）
+    private func appears(_ element: XCUIElement, _ seconds: TimeInterval) -> Bool {
+        element.exists || element.waitForExistence(timeout: seconds)
+    }
+
     func testBellInLandscapeShowsPanelBesideTerminalAndStaysAcrossRotations() throws {
         let app = launchApp()
         let root = app.descendants(matching: .any)["root.content"]
-        XCTAssertTrue(root.waitForExistence(timeout: 10))
+        XCTAssertTrue(appears(root, 10))
 
         XCUIDevice.shared.orientation = .landscapeLeft
         XCTAssertTrue(waitForLandscape(true, root), "横向きになる")
         XCTAssertTrue(root.isHittable, "横向きで、画面が隠れていない")
 
         let terminal = app.descendants(matching: .any)["screen.terminal"]
-        XCTAssertTrue(terminal.waitForExistence(timeout: 10))
+        XCTAssertTrue(appears(terminal, 10))
         let widthBefore = terminal.frame.width
 
         let bell = app.descendants(matching: .any)["screen.bell"]
-        XCTAssertTrue(bell.waitForExistence(timeout: 10))
+        XCTAssertTrue(appears(bell, 10))
         bell.tap()
 
         let count = app.descendants(matching: .any)["decisions.count"]
-        XCTAssertTrue(count.waitForExistence(timeout: 5), "ベルで、判断待ちのパネルが出る")
+        XCTAssertTrue(appears(count, 5), "ベルで、判断待ちのパネルが出る")
         XCTAssertTrue(terminal.exists, "端末とパネルが、同時に見えている")
         XCTAssertLessThan(terminal.frame.width, widthBefore, "端末は、パネルの分だけ狭くなる（横に並んでいる）")
 
@@ -64,11 +69,11 @@ final class IPadLayoutTests: XCTestCase {
         for _ in 0..<4 {
             XCUIDevice.shared.orientation = .portrait
             XCTAssertTrue(waitForLandscape(false, root), "縦向きになる")
-            XCTAssertTrue(count.waitForExistence(timeout: 5), "縦に回してもパネルが開いたまま（縦）")
+            XCTAssertTrue(appears(count, 5), "縦に回してもパネルが開いたまま（縦）")
 
             XCUIDevice.shared.orientation = .landscapeLeft
             XCTAssertTrue(waitForLandscape(true, root), "横向きに戻る")
-            XCTAssertTrue(count.waitForExistence(timeout: 5), "横に戻してもパネルが開いたまま（横）")
+            XCTAssertTrue(appears(count, 5), "横に戻してもパネルが開いたまま（横）")
             XCTAssertTrue(count.isHittable, "パネルが押せる")
         }
     }

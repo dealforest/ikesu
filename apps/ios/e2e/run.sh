@@ -92,9 +92,8 @@ ik_as_bg() {
   local pc="$1" name="$2" logf="$3" envs=() line
   shift 3
   while IFS= read -r line; do envs+=("$line"); done < <(e2e_pc_env "$T" "$pc")
-  # set -m が無いと、背景で起こしたプロセスは SIGINT を無視し、ペインの中のシェルと命令へも引き継ぐ（Ctrl+C で止まらなくなる）
   set -m
-  env -i "${envs[@]}" "$T/bin/ikesu" "$@" >> "$logf" 2>&1 &
+  ( e2e_exec_with_ctrl_c env -i "${envs[@]}" "$T/bin/ikesu" "$@" ) >> "$logf" 2>&1 &
   record_pid "$name" "$!"
   set +m
 }
