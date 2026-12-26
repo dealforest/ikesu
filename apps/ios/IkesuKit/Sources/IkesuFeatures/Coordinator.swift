@@ -101,6 +101,8 @@ import IkesuLink
             app.showBanner("PC 側で画面が閉じました", source: source, kind: .screenOpen)
         case .openDataOverflow?:
             app.showBanner("PC の画面を開けませんでした", source: source, kind: .screenOpen)
+        case .outputOverflow?:
+            app.showBanner("PC の画面の出力が多すぎるので、画面を閉じました", source: source, kind: .screenOpen)
         case nil:
             break
         }

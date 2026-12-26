@@ -15,6 +15,8 @@ import IkesuFeatures
     var fontSize: Double = 12 { didSet { fontSizeSets.append(fontSize) } }
     init(_ text: String) { screen = TerminalScreenData.fromText(text, cols: 40, rows: 5) }
     func feed(_ data: Data) {}
+    var hasWaitingOutput = false
+    var outputOverflowed = false
     func reset() {}
     func snapshot() -> TerminalScreenData { screen }
     var cellSize: (width: Double, height: Double) { (8, 16) }

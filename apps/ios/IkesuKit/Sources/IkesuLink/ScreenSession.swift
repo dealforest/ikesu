@@ -33,6 +33,7 @@ import IkesuCore
     @ObservationIgnored public var onProgressTimedOut: (() -> Void)?
     public private(set) var panes: TerminalPaneLayout?   // ペインの範囲。最後の画面と一緒に残し、端末を作り直すとき（onReset）に捨てる
     @ObservationIgnored public var onScreenBytes: ((Data) -> Void)?   // 合図を除き、守りを通した後。端末へ feed する
+    @ObservationIgnored public var outputOverflowed: (() -> Bool)?   // onScreenBytes の後に見る。端末に出し切れない量が溜まった
     @ObservationIgnored public var onReset: (() -> Void)?   // 端末を作り直す（呼ぶのはこのクラスだけ）
     @ObservationIgnored public var onFileSaved: ((String) -> Void)?   // 今の画面の screen_file_saved を受けた時だけ
     /// 開く応答待ちの間に預かったファイルを、送れずに手放した時に、1回呼ぶ（理由の全部は、ここで手放す1か所に並べる）
@@ -49,7 +50,7 @@ import IkesuCore
     /// openFailed の戻り値。failed = 捨てる印の無い応答待ちを解いた（手動で開く印を立てる）、discarded = 捨てる印つきを解いた、notOpening = 応答待ちでなかった
     public enum OpenFailure: Equatable, Sendable { case failed, discarded, notOpening }
     /// handle の戻り値（呼ぶ側が帯・一時の知らせを出す）
-    public enum Notice: Equatable, Sendable { case opened, closedReopening, closedNeedsManualReopen, openDataOverflow }
+    public enum Notice: Equatable, Sendable { case opened, closedReopening, closedNeedsManualReopen, openDataOverflow, outputOverflow }
     /// 保存の知らせが来ていないファイルがあるまま画面の番号が消えた時に、1回呼ぶ（数は 0 に戻す。送り直さない）
     @ObservationIgnored public var onFilesUnconfirmed: (() -> Void)?
     /// 「返事の対応が分からない」印（画面の番号が消える時まで下りない）
@@ -387,7 +388,7 @@ import IkesuCore
         acceptedAt = elapsed()
         terminalReplyAllowed = message.bool("terminal_reply")
         for part in o.early where part.screen == n {
-            processScreenBytes(part.bytes)
+            guard processScreenBytes(part.bytes) else { return closeOverflowed() }
         }
         if ScreenSizing.shouldSend(hasScreen: true, displayable: displayable, visible: visible, current: current, lastSent: lastSent) {
             sendSizeNow()
@@ -400,8 +401,7 @@ import IkesuCore
 
     private func handleData(screen n: Int, source srcID: String, bytes: Data) -> Notice? {
         if srcID == source, screenId == n {
-            processScreenBytes(bytes)
-            return nil
+            return processScreenBytes(bytes) ? nil : closeOverflowed()
         }
         // 辞書の中の値を直接変える。ここで Opening の写しを持つと、配列の全体を毎回写すので、写しは作らない（量だけ読む）
         guard srcID == source, let gate = opening[srcID].map({ (discard: $0.discard, earlyBytes: $0.earlyBytes) }), !gate.discard else { return nil }
@@ -436,15 +436,27 @@ import IkesuCore
         return nil
     }
 
-    /// screen_data の中身。画面のバイトが先、合図が後
-    private func processScreenBytes(_ bytes: Data) {
+    /// 端末に出し切れない量が溜まった: 画面を閉じ、溜まった物と解析の途中を一緒に捨てる（途中だけを捨てると、後の列の意味が変わる）。
+    /// 自動では開き直さない（開けば、また同じ量が届く）
+    private func closeOverflowed() -> Notice {
+        dropHeld()
+        closeScreen()
+        resetTerminal()
+        manualReopenRequired = true
+        return .outputOverflow
+    }
+
+    /// screen_data の中身。画面のバイトが先、合図が後。端末に出し切れない量が溜まったら false（合図は見ない）
+    private func processScreenBytes(_ bytes: Data) -> Bool {
         let (signals, screenBytes) = scanner.scan(bytes)
         let shown = filter.filter(screenBytes)
         if !shown.isEmpty {
             hasLastScreen = true
             onScreenBytes?(shown)
+            if outputOverflowed?() == true { return false }
         }
         for s in signals { applySignal(s) }
+        return true
     }
 
     private func applySignal(_ s: JSONValue) {

@@ -29,6 +29,8 @@ struct WidthHost<Content: View>: View {
 /// 大きさを、試験の側から変えられる端末（TerminalRendering の偽物。onSize を呼んで大きさを知らせる）
 @MainActor final class WidthTerminal: TerminalRendering {
     func feed(_ data: Data) {}
+    var hasWaitingOutput = false
+    var outputOverflowed = false
     func reset() {}
     func snapshot() -> TerminalScreenData { TerminalScreenData.fromText("", cols: 80, rows: 24) }
     var fontSize: Double = 12

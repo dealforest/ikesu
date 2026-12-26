@@ -345,6 +345,8 @@ struct FakePrefs: PreferencesStoring { func double(_ key: String) -> Double? { n
 @MainActor final class FakeTerminal: TerminalRendering {
     let rec: Recorder; init(_ r: Recorder) { rec = r }
     func feed(_ data: Data) { rec.add("feed") }
+    var hasWaitingOutput = false
+    var outputOverflowed = false
     func reset() { rec.add("reset") }
     func snapshot() -> TerminalScreenData { TerminalScreenData.fromText("", cols: 80, rows: 24) }
     var fontSize: Double = 12

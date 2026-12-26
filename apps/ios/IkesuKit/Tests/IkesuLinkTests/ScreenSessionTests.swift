@@ -465,6 +465,30 @@ final class ScreenSessionTests: ScreenSessionTestCase {
         XCTAssertFalse(s.hasLastScreen)
     }
 
+    /// 端末に出し切れない量が溜まったら、画面を閉じて端末を作り直し、利用者が押すまで開かない。その通の合図も見ない
+    func testOutputOverflowClosesTheScreenUntilReopened() async throws {
+        let (rig, s) = try await fixture()
+        let link = rig.links.made[0]
+        s.viewSize(cols: 80, rows: 24)
+        XCTAssertEqual(s.handle(message: screenOpened(5), source: "A", generation: 1), .opened)
+        var overflowed = false, resets = 0
+        s.outputOverflowed = { overflowed }
+        s.onReset = { resets += 1; overflowed = false }
+        XCTAssertNil(s.handle(message: screenData(5, Data("a".utf8)), source: "A", generation: 1))
+        overflowed = true
+        XCTAssertEqual(s.handle(message: screenData(5, Data("b".utf8) + signal(Self.menu3)), source: "A", generation: 1), .outputOverflow)
+        XCTAssertNil(s.screenId)
+        XCTAssertNil(s.menu)
+        XCTAssertFalse(s.hasLastScreen)
+        XCTAssertEqual(resets, 1)
+        XCTAssertTrue(s.manualReopenRequired)
+        XCTAssertEqual(acceptedCount(link, "screen_close"), 1)
+        let opens = acceptedCount(link, "screen_open")
+        XCTAssertNil(s.handle(message: screenData(5, Data("c".utf8)), source: "A", generation: 1), "閉じた画面の残りは流さない")
+        s.reopen()
+        XCTAssertEqual(acceptedCount(link, "screen_open"), opens + 1)
+    }
+
     /// 2 MB を超える先の届いた画面データは、開く要求を失敗にする（取っておいたデータは流さず、screen_opened には screen_close を返す）
     func testEarlyDataOverflowFailsOpenRequest() async throws {
         let (rig, s) = try await fixture()

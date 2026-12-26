@@ -12,6 +12,8 @@ import IkesuLink
     private(set) var fed: [Data] = []
     private(set) var resets = 0
     func feed(_ data: Data) { fed.append(data) }
+    var hasWaitingOutput = false
+    var outputOverflowed = false
     func reset() { resets += 1 }
     func snapshot() -> TerminalScreenData { TerminalScreenData.fromText("", cols: 80, rows: 24) }
     var fontSize: Double = 12
@@ -188,6 +190,22 @@ final class ScreenFlowTests: XCTestCase {
         XCTAssertNil(app.ui.banner)
         try await waitFor { scSent(link, "screen_open").count == 2 }
         withExtendedLifetime(t) {}
+    }
+
+    /// 端末に出し切れない量が溜まった → 帯、画面を閉じ、開き直すまで開かない。開けたら帯が消える
+    @MainActor func testS2_outputOverflowShowsBannerUntilReopened() async throws {
+        let (app, w, link, t) = try await scOpenedApp()
+        t.outputOverflowed = true
+        link.emit(.message(jmsg("screen_data", ["screen": .int(5), "data": .string(Data("a".utf8).base64EncodedString())])))
+        try await waitFor { app.ui.banner != nil }
+        XCTAssertEqual(app.ui.banner?.text, "PC の画面の出力が多すぎるので、画面を閉じました")
+        XCTAssertEqual(app.ui.banner?.kind, .screenOpen)
+        XCTAssertEqual(scSent(link, "screen_close").count, 1)
+        await w.clock.settle()
+        XCTAssertEqual(scSent(link, "screen_open").count, 1, "自動では開き直さない")
+        t.outputOverflowed = false
+        app.screen.reopen()
+        XCTAssertEqual(scSent(link, "screen_open").count, 2)
     }
 
     /// 開いて5秒以内に閉じた → 帯（画面を閉じた文）、開く印が立つ。開き直すまで開かない

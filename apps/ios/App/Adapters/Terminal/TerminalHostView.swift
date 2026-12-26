@@ -26,12 +26,16 @@ final class TerminalHostView: UIView, TerminalRendering {
     // 端末へ食べさせる仕事を、画面の操作に番を回しながら行う（設計 5.2「小分け」）。どの列がどれだけ重いかを数え切れないので、時間で切る
     private static let feedStep = 64             // 1回に渡すバイト。重い列（画像の表示など）が1〜2個しか入らない大きさ（ふつうの文字の速さは、まとめて渡すのとほぼ同じ。実測）
     private let feedBudget: Duration             // 続けて食べさせてよい時間
+    private let waitingLimit: Int                // 溜めてよいバイト
+    private var used: Duration = .zero           // 最近、主スレッドを使った時間
+    private var lastEaten = ContinuousClock.now
     private var waiting: [UInt8] = []            // まだ食べさせていない物（頭の eaten バイトは済み）
     private var eaten = 0
     private var feedRound = 0                    // 端末を作り直すと進む。前の端末のための続きを止める
     private var resumeScheduled = false
-    /// まだ端末に出していない物があるか（試験が読む）
-    var hasWaitingOutput: Bool { eaten < waiting.count }
+    var hasWaitingOutput: Bool { waitingByteCount > 0 }
+    var waitingByteCount: Int { waiting.count - eaten }
+    private(set) var outputOverflowed = false
 
     var onReply: ((Data) -> Void)? {
         get { relay?.onReply }
@@ -44,9 +48,10 @@ final class TerminalHostView: UIView, TerminalRendering {
     /// 表示できる・できない。最初の配置で必ず1回知らせ、その後は変わったときだけ。onDisplayable(true) の後は、列・行が同じでも onSize を呼ぶ
     var onDisplayable: ((Bool) -> Void)?
 
-    /// feedBudget は試験だけが替える（大きくすれば、feed から戻った時に全部出ている）
-    init(frame: CGRect = .zero, feedBudget: Duration = .milliseconds(10)) {
+    /// feedBudget と waitingLimit は試験だけが替える（feedBudget を大きくすれば、feed から戻った時に全部出ている）
+    init(frame: CGRect = .zero, feedBudget: Duration = .milliseconds(10), waitingLimit: Int = 64 << 20) {
         self.feedBudget = feedBudget
+        self.waitingLimit = waitingLimit
         super.init(frame: frame)
         clipsToBounds = true
         backgroundColor = .black
@@ -56,20 +61,32 @@ final class TerminalHostView: UIView, TerminalRendering {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) は使わない") }
 
-    /// 端末へ食べさせる。軽ければ、戻った時に全部出ている。feedBudget を超えたら、残りは画面の操作に番を回してから、届いた順に続ける
+    /// 端末へ食べさせる。軽ければ、戻った時に全部出ている。feedBudget を超えたら、残りは画面の操作に番を回してから、届いた順に続ける。
+    /// 溜まった量が waitingLimit を超えたら、全部捨てて、作り直すまで受けない（呼ぶ側が outputOverflowed を見て、画面を閉じる）
     func feed(_ data: Data) {
+        guard !outputOverflowed else { return }
+        guard waitingByteCount + data.count <= waitingLimit else {
+            dropWaitingOutput()
+            outputOverflowed = true
+            return
+        }
         waiting.append(contentsOf: data)
         if !resumeScheduled { eat() }
     }
 
+    /// 使った時間は、feed をまたいで数える（短い出力を続けて渡されても、主スレッドを使い続けない）。使っていない間に、同じ速さで減る
     private func eat() {
-        let start = ContinuousClock.now
+        var mark = ContinuousClock.now
+        used = max(.zero, used - (mark - lastEaten))
         while hasWaitingOutput {
+            if used > feedBudget { return resume(after: min(max(used, .milliseconds(4)), .milliseconds(100))) }
             let end = min(eaten + Self.feedStep, waiting.count)
             term?.feed(byteArray: waiting[eaten..<end])
             eaten = end
-            let spent = ContinuousClock.now - start
-            if hasWaitingOutput, spent > feedBudget { return resume(after: min(max(spent, .milliseconds(4)), .milliseconds(100))) }
+            let now = ContinuousClock.now
+            used += now - mark
+            mark = now
+            lastEaten = now
         }
         waiting = []
         eaten = 0
@@ -87,6 +104,7 @@ final class TerminalHostView: UIView, TerminalRendering {
             try? await Task.sleep(for: pause)
             guard let self, self.feedRound == round else { return }
             self.resumeScheduled = false
+            self.used = .zero   // 空けた。必ず1回分は進む
             self.eat()
         }
     }
@@ -101,6 +119,7 @@ final class TerminalHostView: UIView, TerminalRendering {
     /// 端末を作り直す。同期に行い、戻った時点で次の feed を受けられる。まだ食べさせていない物は捨てる（前の画面の中身なので、新しい端末に出さない）
     func reset() {
         dropWaitingOutput()
+        outputOverflowed = false
         let fresh = makeTerminal()
         fresh.frame = CGRect(origin: .zero, size: CGSize(width: terminalFrameSize.width, height: terminalFrameSize.height))
         let old = term

@@ -196,22 +196,40 @@ import IkesuCore
             var f = filter(cols: 50, rows: 35)
             ready.feed(f.filter(Data(before.utf8)))
             while ready.hasWaitingOutput { try await Task.sleep(for: .milliseconds(5)) }
-            var longest = 0.0, last = cpu()
-            ready.feed(f.filter(Data(input.utf8)))
-            var turns = 0
-            while ready.hasWaitingOutput, turns < 20 {
-                longest = max(longest, cpu() - last)
-                try await Task.sleep(for: .milliseconds(1))
-                last = cpu()
-                turns += 1
+            // 測る区切りは、番が回って来た時だけ。区切りの間に使った時間は、続きの分も含めて全部数える
+            var longest = 0.0, last = cpu(), left = Int.max, resumed = 0
+            func turn() {
+                let now = cpu()
+                longest = max(longest, now - last)
+                last = now
+                if ready.waitingByteCount < left { resumed += 1; left = ready.waitingByteCount }
             }
-            longest = max(longest, cpu() - last)
-            print("LONGEST \(name): \(Int(longest * 1_000)) ミリ秒、番が回った回数 \(turns)")
+            ready.feed(f.filter(Data(input.utf8)))
+            turn()
+            let limit = ContinuousClock.now + .seconds(20)
+            while resumed < 4, ready.hasWaitingOutput, ContinuousClock.now < limit {
+                try await Task.sleep(for: .milliseconds(1))
+                turn()
+            }
+            XCTAssertGreaterThanOrEqual(resumed, 4, "\(name): 番を回した後に、続きが進まない")
             XCTAssertLessThan(longest, 1, name)
             ready.reset()   // 残りを捨てる（全部を待つと数十秒）
             ready.feed(Data("ok".utf8))
+            while ready.hasWaitingOutput { try await Task.sleep(for: .milliseconds(5)) }
             XCTAssertTrue(ready.cellRows()[0].joined().hasPrefix("ok"), name)
         }
+    }
+
+    /// 短くて重い出力を続けて渡されても（画面が開く前に届いていた分を、まとめて出す時など）、時間は合わせて数える
+    func testShortHeavyPiecesShareOneBudget() async throws {
+        let view = host(cols: 50, rows: 35, feedBudget: .milliseconds(10))
+        var f = filter(cols: 50, rows: 35)
+        view.feed(f.filter(Data("\u{1B}_Ga=t,t=d,f=24,s=2,v=2,i=1,m=0;/wAA/wAA/wAA/wAA\u{1B}\\".utf8)))
+        while view.hasWaitingOutput { try await Task.sleep(for: .milliseconds(5)) }
+        let pieces = (0..<200).map { _ in f.filter(Data("\u{1B}[H\u{1B}_Ga=p,i=1,p=1,c=200,r=70,C=1;\u{1B}\\".utf8)) }
+        XCTAssertLessThanOrEqual(pieces.map(\.count).max() ?? .max, 64, "前提: 1回分より短い")
+        for piece in pieces { view.feed(piece) }   // 間に、番を回さない
+        XCTAssertGreaterThan(view.waitingByteCount, pieces.map(\.count).reduce(0, +) / 2, "短い物を、続けて全部食べさせた")
     }
 
     /// 番号を変えながら画面いっぱいの画像を置き続けても、守りを通るのは画面 8 枚分まで

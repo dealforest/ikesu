@@ -30,6 +30,8 @@ public enum SpeechFailure: Error, Equatable, Sendable { case noAudio, failed(Str
 @MainActor public protocol TerminalRendering: AnyObject {
     func feed(_ data: Data)
     func reset()
+    var hasWaitingOutput: Bool { get }   // 受けたが、まだ画面に出していない物があるか（重い出力は小分けに出す）。ある間の snapshot は、最後に受けた合図（ペインの範囲）より古い
+    var outputOverflowed: Bool { get }   // 溜まった量が上限を超えて、全部捨てた。reset まで、受けた物を出さない
     func snapshot() -> TerminalScreenData
     var fontSize: Double { get set }
     var cellSize: (width: Double, height: Double) { get }

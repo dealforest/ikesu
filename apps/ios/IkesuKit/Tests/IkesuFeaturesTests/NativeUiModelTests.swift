@@ -139,6 +139,8 @@ import IkesuProtocol
 @MainActor final class ScreenTerminalStub: TerminalRendering {
     private(set) var fed: [Data] = []
     func feed(_ data: Data) { fed.append(data) }
+    var hasWaitingOutput = false
+    var outputOverflowed = false
     func reset() {}
     func snapshot() -> TerminalScreenData { TerminalScreenData.fromText("", cols: 80, rows: 24) }
     var fontSize: Double = 12

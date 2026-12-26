@@ -318,8 +318,28 @@ import SwiftTerm
         XCTAssertGreaterThan(turns, 1)
         let lines = view.cellRows().map { $0.joined().trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         XCTAssertEqual(lines.suffix(3), ["a198", "a199", "b"])
-        view.feed(Data("ok".utf8))
-        XCTAssertFalse(view.hasWaitingOutput, "短い物は、続けて全部食べさせる")
+    }
+
+    /// 出し切れない量が溜まったら、途中だけを捨てずに全部捨てて印を立て、作り直すまで受けない
+    func testOutputBeyondTheLimitIsDroppedUntilReset() async throws {
+        let view = TerminalHostView(frame: CGRect(x: 0, y: 0, width: 400, height: 300), feedBudget: .zero, waitingLimit: 1_000)
+        window?.addSubview(view)
+        view.layoutIfNeeded()
+        view.feed(Data(repeating: 0x61, count: 1_000))
+        XCTAssertFalse(view.outputOverflowed, "ちょうど上限までは受ける")
+        XCTAssertEqual(view.waitingByteCount, 1_000 - 64)
+        view.feed(Data(repeating: 0x62, count: 64))
+        XCTAssertFalse(view.outputOverflowed, "食べさせた分は数えない")
+        view.feed(Data(repeating: 0x63, count: 1))
+        XCTAssertTrue(view.outputOverflowed)
+        XCTAssertFalse(view.hasWaitingOutput)
+        view.feed(Data("d".utf8))
+        XCTAssertFalse(view.hasWaitingOutput, "作り直すまで受けない")
+        view.reset()
+        XCTAssertFalse(view.outputOverflowed)
+        view.feed(Data("new".utf8))
+        while view.hasWaitingOutput { try await Task.sleep(for: .milliseconds(1)) }
+        XCTAssertTrue(view.cellRows()[0].joined().hasPrefix("new"))
     }
 
     /// 端末を作り直したら、前の端末の残りは出さない（前の画面の中身を、新しい画面に出さない）
