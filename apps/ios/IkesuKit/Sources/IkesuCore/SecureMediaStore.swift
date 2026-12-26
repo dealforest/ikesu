@@ -53,14 +53,15 @@ public final class SecureMediaStore {   // スレッドの保護は持たない�
         let bad = Set("/:*?\"<>|")
         var out = ""
         for scalar in base.unicodeScalars {
-            if scalar.value <= 0x1f || scalar.value == 0x7f || bad.contains(Character(scalar)) {
+            if scalar.value <= 0x1f || (0x7f...0x9f).contains(scalar.value) || scalar.properties.isBidiControl
+                || scalar.value == 0x2028 || scalar.value == 0x2029 || bad.contains(Character(scalar)) {   // 向きを変える文字は、拡張子を別の物に見せられる
                 out.append("_")
             } else {
                 out.unicodeScalars.append(scalar)
             }
         }
-        let trimmed = out.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty || trimmed == "." || trimmed == ".." ? "ikesu-file" : shortened(trimmed)
+        let name = shortened(out.trimmingCharacters(in: .whitespacesAndNewlines))   // 切った後に「.」だけになることもあるので、確かめるのは最後
+        return name.isEmpty || name == "." || name == ".." ? "ikesu-file" : name
     }
 
     /// 長すぎる名前を、拡張子を残して切る（長いままだと、共有の写しを作れない）。

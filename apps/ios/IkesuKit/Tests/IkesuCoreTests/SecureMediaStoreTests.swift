@@ -43,6 +43,13 @@ final class SecureMediaStoreTests: XCTestCase {
         XCTAssertEqual(SecureMediaStore.sanitizeFilename(""), "ikesu-file")
         XCTAssertEqual(SecureMediaStore.sanitizeFilename("."), "ikesu-file")
         XCTAssertEqual(SecureMediaStore.sanitizeFilename(".."), "ikesu-file")
+        for dots in [".", ".."] {
+            XCTAssertEqual(SecureMediaStore.sanitizeFilename(dots + "e" + String(repeating: "\u{301}", count: 300)), "ikesu-file", "長さで切った後に、点だけが残る")
+        }
+        for hidden in ["\u{202E}", "\u{2066}", "\u{200F}", "\u{61C}", "\u{85}", "\u{2028}", "\u{2029}"] {
+            XCTAssertEqual(SecureMediaStore.sanitizeFilename("photo\(hidden)gpj.exe"), "photo_gpj.exe", "向きや行を変える文字は残さない")
+        }
+        XCTAssertEqual(SecureMediaStore.sanitizeFilename("👩‍👩‍👧.png"), "👩‍👩‍👧.png", "絵文字をつなぐ文字は残す")
     }
 
     /// 長すぎる名前は、拡張子を残して切る。切った名前のファイルは、どの種類の文字でも本当に作れる（切らないと作れない）
