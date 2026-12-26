@@ -201,6 +201,7 @@ struct DecisionDetailView: View {
             } label: {
                 Text(detail.answerLabel)
                     .font(.headline)
+                    .foregroundStyle(detail.canAnswer ? Color.black : Color.secondary)   // 明るい緑の上の白は読めない
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)

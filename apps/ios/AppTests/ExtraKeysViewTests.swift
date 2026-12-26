@@ -70,6 +70,38 @@ import IkesuFeatures
         XCTAssertEqual(sentInputs(), whileHeld, "中断の知らせ（番号つき）で、くり返しは止まる")
     }
 
+    /// 押している途中でキーが画面から外れたら、画面の側が止める（試験は、モデルの止める口を呼ばない）
+    func testKeyRemovedWhileHeldStopsRepeating() async throws {
+        let bksp = key("BKSP")
+        let press = HeldKey()
+        let shown = ShownFlag()
+        let window = try mountForTest(RemovableKey(shown: shown, key: bksp, keys: keys, press: press))
+        let mark = await testMarkAppears("mark.test.key", in: window)
+        XCTAssertNotNil(mark, "前提: キーが画面に出ている")
+        press.moved(bksp, keys, startY: 0, y: 0)
+        world.clock.advance(by: .seconds(1))
+        await settle()
+        let whileHeld = sentInputs()
+        XCTAssertGreaterThan(whileHeld, 1, "押している間は、くり返す")
+
+        shown.value = false
+        let gone = await testMarkDisappears("mark.test.key", in: window)
+        XCTAssertTrue(gone, "前提: キーが画面から外れた")
+        let atRemoval = sentInputs()
+        world.clock.advance(by: .seconds(1))
+        await settle()
+        XCTAssertEqual(sentInputs(), atRemoval, "外れた後は、送らない")
+    }
+
+    /// 入力欄から PC へ送る Tab は、Ctrl だけを付けた物
+    func testOnlyControlTabIsForwardedFromTheInputField() {
+        XCTAssertTrue(ForwardedTab.accepts(.control))
+        XCTAssertTrue(ForwardedTab.accepts([.control, .capsLock]))
+        for modifiers: EventModifiers in [[], .shift, .option, .command, [.control, .shift], [.control, .option], [.control, .command]] {
+            XCTAssertFalse(ForwardedTab.accepts(modifiers), "\(modifiers)")
+        }
+    }
+
     /// 待っている修飾キー（CTRL）は、付けた後で見た目が変わる（背景が変わる）。付けていない時と違う画像になる
     func testPendingModifierChangesKeyLook() async throws {
         keys.open = true
@@ -118,6 +150,23 @@ import IkesuFeatures
             stack.append(contentsOf: view.subviews)
         }
         return nil
+    }
+}
+
+@MainActor @Observable private final class ShownFlag { var value = true }
+
+/// キー1つを、出したり外したりする形
+private struct RemovableKey: View {
+    let shown: ShownFlag
+    let key: ExtraKey
+    let keys: ExtraKeysModel
+    let press: HeldKey
+
+    var body: some View {
+        if shown.value {
+            ExtraKeyButton(key: key, keys: keys, identifier: nil, press: press)
+                .background(TestMark(id: "mark.test.key"))
+        }
     }
 }
 
