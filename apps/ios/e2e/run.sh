@@ -249,7 +249,19 @@ cmd_ask() {
 }
 
 cmd_answer_of() {
-  local name="$1"
+  local name="$1" pc
+  e2e_ask_spec "$name" || die "知らない判断待ちの名前: $name"
+  if [ -n "$E2E_GROUP" ]; then   # 組の判断待ちは、待っている decision ask が無い。答えの済んだ一覧から、同じ形で返す
+    pc="$(check_pc "$E2E_PC")"
+    ik_as "$pc" decision list --status answered | python3 -I -c '
+import json,sys
+for d in json.load(sys.stdin)["result"]["decisions"]:
+    if d["title"]==sys.argv[1]:
+        print("answered rc=0"); print(json.dumps({"result":{"decision":d}},ensure_ascii=False)); break
+else:
+    print("pending")' "$E2E_TITLE"
+    return
+  fi
   if [ -f "$T/ask-$name.rc" ]; then
     echo "answered rc=$(cat "$T/ask-$name.rc")"
     cat "$T/ask-$name.out"
