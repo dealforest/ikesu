@@ -221,12 +221,16 @@ final class TerminalInputFilterTests: XCTestCase {
 
     // MARK: - 表1: OSC
 
-    func testOSCTitleAndBackgroundQueryPass() {
-        XCTAssertTrue(passes(E + "]0;title" + BEL))
-        XCTAssertTrue(passes(E + "]0;title" + ST))
-        XCTAssertTrue(passes(E + "]0;" + BEL))
+    func testOSCBackgroundQueryPasses() {
         XCTAssertTrue(passes(E + "]11;?" + BEL))
-        XCTAssertTrue(passes(E + "]0;日本語" + BEL))
+        XCTAssertTrue(passes(E + "]11;?" + ST))
+    }
+
+    /// 題名は通さない。文字を持つ列は、端末が途中で打ち切ると、残りが画面の字や命令になる（アプリは題名を使わない）
+    func testOSCTitlesAreDropped() {
+        for title in ["title", "", "日本語", "🔴 ikesu", "ßGa=T,f=24,s=1,v=1,c=1,r=20000,q=2;AAAA"] {
+            for end in [BEL, ST] { XCTAssertTrue(drops(E + "]0;" + title + end), title) }
+        }
     }
 
     func testOSCOtherNumbersAndBadBodiesAreDropped() {
@@ -242,18 +246,6 @@ final class TerminalInputFilterTests: XCTestCase {
         XCTAssertEqual(run(E + "]0;a" + E + BEL + "ok"), BEL + "ok")
         XCTAssertEqual(runBytes([0x1B, 0x5D, 0x30, 0x3B, 0x61, 0xC2, 0x9B, 0x07, 0x6F, 0x6B]), "ok")   // C1 の文字（U+009B）
         XCTAssertEqual(runBytes([0x1B, 0x5D, 0x30, 0x3B, 0x61, 0xFF, 0x07, 0x6F, 0x6B]), "ok")        // 正しくない UTF-8
-    }
-
-    func testOSCLengthBoundaryIncludingTerminator() {
-        let bel = BEL
-        let ok = E + "]0;" + String(repeating: "a", count: 4091) + bel      // 2 + 2 + 4091 + 1 = 4096
-        let over = E + "]0;" + String(repeating: "a", count: 4092) + bel    // 4097
-        XCTAssertEqual(run(ok + "ok"), ok + "ok")
-        XCTAssertEqual(run(over + "ok"), "ok")
-        let okST = E + "]0;" + String(repeating: "a", count: 4090) + ST     // 2 + 2 + 4090 + 2 = 4096
-        let overST = E + "]0;" + String(repeating: "a", count: 4091) + ST   // 4097
-        XCTAssertEqual(run(okST + "ok"), okST + "ok")
-        XCTAssertEqual(run(overST + "ok"), "ok")
     }
 
     func testOverlongOSCIsDiscardedAndAnEscapeInsideStartsANewSequence() {

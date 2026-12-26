@@ -411,38 +411,14 @@ public struct TerminalInputFilter {
         let body = buffer
         buffer = []
         mode = .ground
-        guard 2 + body.count + term.count <= limits.oscBytes, Self.oscAllowed(body) else { return }
+        guard Self.oscAllowed(body) else { return }
         out.append(contentsOf: [0x1B, 0x5D])
         out.append(contentsOf: body)
         out.append(contentsOf: term)
     }
 
-    /// 番号 0（題名。正しい UTF-8 で、C0・DEL・C1 を含まない）か、番号 11 の `?` だけ。
-    private static func oscAllowed(_ body: [UInt8]) -> Bool {
-        guard let semi = body.firstIndex(of: 0x3B) else { return false }
-        let number = body[..<semi]
-        let text = Array(body[(semi + 1)...])
-        if number.elementsEqual([0x30]) { return validTitle(text) }
-        if number.elementsEqual([0x31, 0x31]) { return text == [0x3F] }
-        return false
-    }
-
-    private static func validTitle(_ t: [UInt8]) -> Bool {
-        var i = 0
-        while i < t.count {
-            let b = t[i]
-            if b < 0x20 || b == 0x7F { return false }
-            if b < 0x80 {
-                i += 1
-                continue
-            }
-            guard let len = sequenceLength(b), i + len <= t.count else { return false }
-            for j in 1..<len where !continuation(t[i + j], lead: b, position: j) { return false }
-            if (0x80...0x9F).contains(scalarValue(Array(t[i..<(i + len)]))) { return false }
-            i += len
-        }
-        return true
-    }
+    /// 番号 11 の `?`（背景色の問い合わせ）だけ。題名（番号 0）は、アプリが使わないので通さない（文字を持つ列は、端末が途中で打ち切ると、残りが画面の字や命令になる）
+    private static func oscAllowed(_ body: [UInt8]) -> Bool { body == Array("11;?".utf8) }
 
     // MARK: - Kitty の画像
 

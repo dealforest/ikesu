@@ -24,7 +24,7 @@ final class RealOutputTests: XCTestCase {
         return d
     }
 
-    /// 期待値の読み取り器（試験の中だけ）。OSC は ESC ] 番号 ; … を BEL か ESC \ まで読む。番号が 8・52・7767 なら丸ごと除く。
+    /// 期待値の読み取り器（試験の中だけ）。OSC は ESC ] 番号 ; … を BEL か ESC \ まで読む。番号が 0・8・52・7767 なら丸ごと除く。
     /// CSI は ESC [ … 終わりの字まで読む。終わりの字が q で、途中の字に空白（0x20）があれば（カーソルの形）丸ごと除く。
     private func expected(_ b: [UInt8]) -> (bytes: [UInt8], osc: Int, csiSGR: Int, csiCursor: Int, kitty: Int) {
         var out: [UInt8] = []
@@ -49,7 +49,7 @@ final class RealOutputTests: XCTestCase {
                 }
                 osc += 1
                 let number = String(decoding: code, as: UTF8.self)
-                if ["8", "52", "7767"].contains(number) {
+                if ["0", "8", "52", "7767"].contains(number) {
                     i = e
                 } else {
                     out += b[i..<e]
@@ -162,7 +162,7 @@ final class RealOutputTests: XCTestCase {
         XCTAssertEqual([UInt8](wholeFilter.filter(wholeScreen)), e.bytes, "1度に通した出力（比べる基準）")
     }
 
-    /// 期待値の読み取り器の自己確認: OSC 8・7767 と カーソルの形は除かれ、SGR・日本語は残る（読み取り器が、除くだけで書き換えないこと）
+    /// 期待値の読み取り器の自己確認: OSC 0・8・7767 と カーソルの形は除かれ、SGR・日本語は残る（読み取り器が、除くだけで書き換えないこと）
     func testExpectedReaderOnlyRemovesWhatItClaims() {
         let sample: [UInt8] = Array("a".utf8)
             + [0x1B] + Array("]8;;http://x".utf8) + [0x07]
@@ -172,7 +172,7 @@ final class RealOutputTests: XCTestCase {
             + [0x1B] + Array("]7767;ikesu-ui;e30=".utf8) + [0x07]
             + [0x1B] + Array("]0;title".utf8) + [0x07]
         let e = expected(sample)
-        XCTAssertEqual(String(decoding: e.bytes, as: UTF8.self), "aあ\u{1B}[31mb\u{1B}]0;title\u{07}")
+        XCTAssertEqual(String(decoding: e.bytes, as: UTF8.self), "aあ\u{1B}[31mb")
         XCTAssertEqual(e.csiCursor, 1)
         XCTAssertEqual(e.csiSGR, 1)
     }
