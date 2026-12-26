@@ -380,11 +380,16 @@ func (p *peer) waitScreen(id int, want string, d time.Duration) bool {
 	return waitUntil(d, func() bool { return bytes.Contains(p.screenBytes(id), []byte(want)) })
 }
 
+// currentBeat は、最後に受けた beat の n を、鍵を取って返す（p.beat を読むのは、ここを通す）。
+func (p *peer) currentBeat() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.beat
+}
+
 // input は画面へ打つ（PC の画面の入力。beat は最後に受けた値）。
 func (p *peer) input(id int, data string) {
-	p.mu.Lock()
-	beat := p.beat
-	p.mu.Unlock()
+	beat := p.currentBeat()
 	p.send(map[string]any{"type": "screen_input", "screen": id, "beat": beat,
 		"data": base64.StdEncoding.EncodeToString([]byte(data))})
 }
@@ -548,8 +553,9 @@ func TestTwoMachinesDoNotMix(t *testing.T) {
 	}
 }
 
-// TestBeatRules: 最後に受けた beat の n に対し、n・n-1・n-2・n+1 の入力を送り、受けたか断られたかを記録する。
-// 観測できなかった（期限までに、受けたとも断ったとも分からなかった）ときだけ失敗。
+// TestBeatRules: 最後に受けた beat の n に対し、n・n-1 は受け、n-2・n+1 は stale beat で断る、を確かめる。
+// 心拍は途中で進むので、1回ごとに今の n を読み直し、結果が出た時に n のままだった回だけを採る（進んでいたらやり直す。上限 5 回）。
+// 結果が観測できなかったとき、または期待と違うときは失敗。
 // 最後に、beat を足した screen_open は切断される（決まったキー以外の通は断られる）ことを確かめる。
 func TestBeatRules(t *testing.T) {
 	// 心拍（bridge は5秒ごと）の最初の1つを待つので、標準の5秒を超える（slow-tests.d/T28.txt に同じ理由）。
@@ -565,45 +571,63 @@ func TestBeatRules(t *testing.T) {
 	if !p.waitFor(15*time.Second, typeIs("beat")) {
 		t.Fatal("beat が来ない")
 	}
-	p.mu.Lock()
-	n := p.beat
-	p.mu.Unlock()
-	home := e.PCs["A"].Home
-	beatFile := filepath.Join(home, "beat.txt")
+	beatFile := filepath.Join(e.PCs["A"].Home, "beat.txt")
+	const maxTries = 5
 	probes := []struct {
-		label string
-		beat  int
-	}{{"eq", n}, {"minus1", n - 1}, {"minus2", n - 2}, {"plus1", n + 1}}
+		label  string
+		offset int    // n からの差
+		want   string // 期待する結果（受けた・断った（stale beat））
+	}{
+		{"eq", 0, "受けた"},
+		{"minus1", -1, "受けた"},
+		{"minus2", -2, "断った（stale beat）"},
+		{"plus1", +1, "断った（stale beat）"},
+	}
 	for _, pr := range probes {
-		before := p.count()
-		data := "echo beat-" + pr.label + " >> ~/beat.txt\r"
-		p.send(map[string]any{"type": "screen_input", "screen": id, "beat": pr.beat,
-			"data": base64.StdEncoding.EncodeToString([]byte(data))})
-		outcome := ""
-		observed := waitUntil(15*time.Second, func() bool {
-			if b, err := os.ReadFile(beatFile); err == nil && strings.Contains(string(b), "beat-"+pr.label+"\n") {
-				outcome = "受けた"
-				return true
+		var outcome string
+		for try := 1; ; try++ {
+			if try > maxTries {
+				t.Fatalf("beat %s: 試す間に心拍が進み続けて、結果を採れなかった（%d 回）", pr.label, maxTries)
 			}
-			if _, ok := p.waitMsg(0, before, func(m map[string]any) bool {
-				return m["type"] == "error" && strings.Contains(fmt.Sprint(m["message"]), "stale beat")
-			}); ok {
-				outcome = "断った（stale beat）"
-				return true
+			n := p.currentBeat()
+			marker := fmt.Sprintf("beat-%s-%d", pr.label, try)
+			before := p.count()
+			data := "echo " + marker + " >> ~/beat.txt\r"
+			p.send(map[string]any{"type": "screen_input", "screen": id, "beat": n + pr.offset,
+				"data": base64.StdEncoding.EncodeToString([]byte(data))})
+			outcome = ""
+			observed := waitUntil(15*time.Second, func() bool {
+				if b, err := os.ReadFile(beatFile); err == nil && strings.Contains(string(b), marker+"\n") {
+					outcome = "受けた"
+					return true
+				}
+				if _, ok := p.waitMsg(0, before, func(m map[string]any) bool {
+					return m["type"] == "error" && strings.Contains(fmt.Sprint(m["message"]), "stale beat")
+				}); ok {
+					outcome = "断った（stale beat）"
+					return true
+				}
+				if p.isClosed() {
+					outcome = "切断"
+					return true
+				}
+				return false
+			})
+			if !observed || outcome == "" {
+				t.Fatalf("beat %s（n=%d、値 %d）の結果を観測できなかった", pr.label, n, n+pr.offset)
 			}
-			if p.isClosed() {
-				outcome = "切断"
-				return true
+			if p.currentBeat() == n {
+				t.Logf("beat %s（n=%d、値 %d）: %s", pr.label, n, n+pr.offset, outcome)
+				break
 			}
-			return false
-		})
-		t.Logf("beat %s（値 %d）: %s", pr.label, pr.beat, outcome)
-		if !observed || outcome == "" {
-			t.Fatalf("beat %s（値 %d）の結果を観測できなかった", pr.label, pr.beat)
+			t.Logf("beat %s: 試す間に心拍が進んだ（n=%d → %d）。やり直す", pr.label, n, p.currentBeat())
+		}
+		if outcome != pr.want {
+			t.Fatalf("beat %s: 結果は %q。期待は %q", pr.label, outcome, pr.want)
 		}
 	}
 	// 最後の確かめ: beat を足した screen_open は切断される。以後この接続は使わない。
-	p.send(map[string]any{"type": "screen_open", "cols": 80, "rows": 24, "beat": p.beat})
+	p.send(map[string]any{"type": "screen_open", "cols": 80, "rows": 24, "beat": p.currentBeat()})
 	if !waitUntil(10*time.Second, p.isClosed) {
 		t.Fatal("beat を足した screen_open で切断されなかった")
 	}
