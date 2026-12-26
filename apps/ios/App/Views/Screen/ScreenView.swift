@@ -109,6 +109,7 @@ struct ScreenView: View {
             host.touch.installRecognizers()
             touch.terminalAttached()
         }
+        .accessibilityIdentifier("screen.terminal")
         .overlay(alignment: .top) {
             topBanners
         }
