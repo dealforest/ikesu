@@ -1,2 +1,3 @@
 # A1 で iPad の UI テストに必ず流す試験（形: ターゲット/クラス/試験）。
 IkesuUITests/SmokeUITests/testLaunchShowsRootContent
+IkesuUITests/CoverSmokeUITests/testLaunchHomeAndBackShowsRootContentUncovered

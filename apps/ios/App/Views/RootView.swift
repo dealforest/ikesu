@@ -1,0 +1,52 @@
+import SwiftUI
+import IkesuLink
+import IkesuFeatures
+
+/// 画面の入れ物（段9の形）。取り付けが済むまで中身を出さない。
+/// 場面が決まったら、覆い → 収録の最初の値 → 起動、の順に渡す。場面の変化（scenePhase）は、中身が出た後に渡す。
+struct RootView: View {
+    @Environment(\.scenePhase) private var phase
+    let app: AppModel
+    let cover: PrivacyCoverWindow
+    @State private var attached = false   // **この場面への取り付け（覆い → 収録の最初の値）が済んだか。初めは false**（新しい RootView ごとに false から始まる。前の場面の値を使わない）
+
+    var body: some View {
+        Group {
+            if attached {
+                NavigationStack {
+                    Color.black
+                        .ignoresSafeArea()
+                        .background(TestMark(id: "mark.root.content"))
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("root.content")
+                .onChange(of: phase, initial: true) { _, now in
+                    let mapped: ScenePhase3
+                    switch now {
+                    case .active: mapped = .active
+                    case .inactive: mapped = .inactive
+                    case .background: mapped = .background
+                    @unknown default: mapped = .inactive
+                    }
+                    Task { await app.scenePhaseChanged(mapped) }
+                }
+            } else {
+                Color.black.ignoresSafeArea()
+            }
+        }
+        .background(
+            SceneProbe(
+                onScene: { scene, capture in
+                    cover.attach(to: scene)
+                    app.sceneAttached(capture: capture)
+                    app.start()
+                    attached = true
+                },
+                onCaptureChange: { capture in
+                    app.captureStateChanged(capture)
+                }))
+        // 打った文字を iOS に書き換えさせない（設計 6.3。シートの中の欄にも効く）
+        .autocorrectionDisabled()
+        .textInputAutocapitalization(.never)
+    }
+}
