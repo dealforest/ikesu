@@ -53,9 +53,7 @@ final class S10ReconnectTests: E2ECase {
         input.typeText("echo x >> ~/s10.txt")
         let enter = element(app, "screen.enter")
         enter.tap()  // 1回目の Enter: 送れなかった知らせが出て、文字は残る
-        let toast = element(app, "screen.toast")
-        XCTAssertTrue(toast.waitForExistence(timeout: 10), "送れなかった知らせ（screen.toast）が出ない")  // 知らせは触れない部品（下の端末を押せるように）なので、押せるかではなく文で見る
-        XCTAssertTrue(toast.label.contains("回線が切れています。再接続後に送り直してください"), "知らせの文が違う: \(toast.label)")
+        XCTAssertTrue(waitToast(app, contains: "回線が切れています。再接続後に送り直してください", timeout: 10), "送れなかった知らせ（screen.toast）が出ない、または文が違う")
         XCTAssertEqual((input.value as? String) ?? "", "echo x >> ~/s10.txt", "切れている間の入力が、入力欄に残っていない")
         enter.tap()  // 2回目の Enter: 文字がまだ残る
         XCTAssertEqual((input.value as? String) ?? "", "echo x >> ~/s10.txt", "2回目の Enter の後、切れている間の入力が残っていない")
