@@ -14,6 +14,8 @@ public final class SecureMediaStore {   // スレッドの保護は持たない�
 
     private let root: URL
     private let now: () -> Date
+    /// 保護の設定（バックアップから除く・complete）の差し替え口。既定は defaultProtect（iOS は失敗を投げ、macOS は失敗を無視する）
+    private let protect: (URL) throws -> Void
 
     /// 情報のファイル（`<id>.json`）の中身。時刻は Unix の秒
     private struct Record: Codable {
@@ -29,6 +31,14 @@ public final class SecureMediaStore {   // スレッドの保護は持たない�
     public init(root: URL, now: @escaping () -> Date = Date.init) {
         self.root = root
         self.now = now
+        self.protect = Self.defaultProtect
+    }
+
+    /// 試験用（internal）。保護の設定を差し替えられる
+    init(root: URL, now: @escaping () -> Date, protect: @escaping (URL) throws -> Void) {
+        self.root = root
+        self.now = now
+        self.protect = protect
     }
 
     public static func cacheId(source: String, key: String) -> String {   // hex(SHA-256(source ‖ 0x00 ‖ key))
@@ -75,7 +85,8 @@ public final class SecureMediaStore {   // スレッドの保護は持たない�
         }
     }
 
-    /// 作りかけ（tempURL）を置き場へ移す。順: 情報を書く → 作りかけを動かす。途中で止まっても、片方だけなら lookup は無いものとし、prune が消す。最後に prune を呼ぶ
+    /// 作りかけ（tempURL）を置き場へ移す。順: 情報を書く → 作りかけを動かす。途中で止まっても、片方だけなら lookup は無いものとし、prune が消す。最後に prune を呼ぶ。
+    /// 保護の設定に失敗したら、情報・作りかけ・動かした後のファイルを全部消して、失敗を投げる（置き場の保護は、使うたびに設定し直す）
     public func commit(id: String, name: String, mime: String, kind: String) throws -> URL {
         ensureRoot()
         let fm = FileManager.default
@@ -88,12 +99,19 @@ public final class SecureMediaStore {   // スレッドの保護は持たない�
             storedAt: storedAt.timeIntervalSince1970,
             expiresAt: storedAt.addingTimeInterval(Self.ttl).timeIntervalSince1970)
         let info = infoURL(id)
-        try JSONEncoder().encode(record).write(to: info, options: .atomic)
-        Self.protect(info)
         let dest = dataURL(id, mime: mime, kind: kind)
-        Self.protect(temp)
-        try fm.moveItem(at: temp, to: dest)
-        Self.protect(dest)
+        do {
+            try protect(root)
+            try JSONEncoder().encode(record).write(to: info, options: .atomic)
+            try protect(info)
+            try protect(temp)
+            try fm.moveItem(at: temp, to: dest)
+            try protect(dest)
+        } catch {
+            removeEntry(id)
+            try? fm.removeItem(at: temp)
+            throw error
+        }
         prune()
         return dest
     }
@@ -116,12 +134,17 @@ public final class SecureMediaStore {   // スレッドの保護は持たない�
         guard let found = lookup(id: id) else { return nil }
         let dir = root.appendingPathComponent("share", isDirectory: true)
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        Self.protect(dir)
-        let copy = dir.appendingPathComponent(Self.sanitizeFilename(found.name))
-        try FileManager.default.copyItem(at: found.url, to: copy)
-        Self.protect(copy)
-        return copy
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try protect(dir)
+            let copy = dir.appendingPathComponent(Self.sanitizeFilename(found.name))
+            try FileManager.default.copyItem(at: found.url, to: copy)
+            try protect(copy)
+            return copy
+        } catch {
+            try? FileManager.default.removeItem(at: dir)   // 作った共有のフォルダ（中の写しも）を消して、投げる
+            throw error
+        }
     }
 
     public func removeExportCopies() {   // 呼ぶのは3つだけ: 次に共有する時（ViewerModel.shareURL の最初）・ビューアを閉じる時（ViewerModel.close。片付けが、開いているビューアを実際に閉じたときも、ここを通る）・起動時の1回（AppModel.start）
@@ -132,9 +155,10 @@ public final class SecureMediaStore {   // スレッドの保護は持たない�
     public func prune() {
         let fm = FileManager.default
         let current = now()
+        let all = files()   // 一覧は1回だけ作る（消す時は、id ごとの中身の一覧を使う。件数に比例して読み直さない）
         var ids = Set<String>()
         var dataFiles: [String: [URL]] = [:]
-        for url in files() {
+        for url in all {
             let (part, id) = Self.classify(url)
             switch part {
             case .partial:
@@ -153,12 +177,12 @@ public final class SecureMediaStore {   // スレッドの保護は持たない�
         for id in ids {
             guard let record = readRecord(id),
                   current < Date(timeIntervalSince1970: record.expiresAt) else {
-                removeEntry(id)
+                removeEntry(id, knownData: dataFiles[id] ?? [])
                 continue
             }
             let main = dataURL(id, mime: record.mime, kind: record.kind)
             guard fm.fileExists(atPath: main.path) else {
-                removeEntry(id)
+                removeEntry(id, knownData: dataFiles[id] ?? [])
                 continue
             }
             for url in dataFiles[id] ?? [] where url.lastPathComponent != main.lastPathComponent {
@@ -169,7 +193,7 @@ public final class SecureMediaStore {   // スレッドの保護は持たない�
         }
         var total = valid.reduce(Int64(0)) { $0 + $1.size }
         for item in valid.sorted(by: { $0.storedAt < $1.storedAt }) where total > Self.maxBytes {
-            removeEntry(item.id)
+            removeEntry(item.id, knownData: dataFiles[item.id] ?? [])
             total -= item.size
         }
     }
@@ -180,11 +204,13 @@ public final class SecureMediaStore {   // スレッドの保護は持たない�
 
     // MARK: 中の仕組み
 
+    /// 置き場のフォルダを作り、保護を設定し直す（既にあっても、使うたびに）。ここでの失敗は無視する（commit は投げる）
     private func ensureRoot() {
         let fm = FileManager.default
-        guard !fm.fileExists(atPath: root.path) else { return }
-        try? fm.createDirectory(at: root, withIntermediateDirectories: true)
-        Self.protect(root)
+        if !fm.fileExists(atPath: root.path) {
+            try? fm.createDirectory(at: root, withIntermediateDirectories: true)
+        }
+        try? protect(root)
     }
 
     /// 置き場の直下のファイル（フォルダは除く）
@@ -199,16 +225,22 @@ public final class SecureMediaStore {   // スレッドの保護は持たない�
         return try? JSONDecoder().decode(Record.self, from: data)
     }
 
-    /// その id の情報と中身（拡張子は問わない）を消す
-    private func removeEntry(_ id: String) {
+    /// その id の情報と中身（拡張子は問わない）を消す。knownData を渡すと、その中身の一覧だけを消す（prune は id ごとの一覧を1回作ってある）
+    private func removeEntry(_ id: String, knownData: [URL]? = nil) {
         let fm = FileManager.default
         try? fm.removeItem(at: infoURL(id))
-        let target = Self.safeID(id)
-        for url in files() {
-            let (part, found) = Self.classify(url)
-            if part == .data && found == target {
-                try? fm.removeItem(at: url)
+        let data: [URL]
+        if let knownData {
+            data = knownData
+        } else {
+            let target = Self.safeID(id)
+            data = files().filter { url in
+                let (part, found) = Self.classify(url)
+                return part == .data && found == target
             }
+        }
+        for url in data {
+            try? fm.removeItem(at: url)
         }
     }
 
@@ -234,12 +266,19 @@ public final class SecureMediaStore {   // スレッドの保護は持たない�
         return mapped.isEmpty ? "_" : String(mapped)
     }
 
-    /// 置き場のファイルに、保護の印（バックアップから除く・complete）を付ける。macOS の試験では属性の設定が失敗するので、失敗は無視する
-    private static func protect(_ url: URL) {
+    /// 置き場のファイルに、保護の印（バックアップから除く・complete）を付ける既定の実装。
+    /// iOS では失敗を投げる。macOS の試験では属性の設定が失敗するので、失敗は無視する（今と同じ）
+    private static func defaultProtect(_ url: URL) throws {
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         var target = url
+        let attributes: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.complete]
+        #if os(iOS)
+        try target.setResourceValues(values)
+        try FileManager.default.setAttributes(attributes, ofItemAtPath: url.path)
+        #else
         try? target.setResourceValues(values)
-        try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
+        try? FileManager.default.setAttributes(attributes, ofItemAtPath: url.path)
+        #endif
     }
 }
