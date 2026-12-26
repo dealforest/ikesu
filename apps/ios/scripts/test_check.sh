@@ -159,10 +159,11 @@ fi
 # 途中で落ちても・止められても、立てた相手を1回だけ止める（ビルドと試験は代役。相手は、呼ばれた引数を書くだけの代役）
 HOSTDIR="$SCRATCH/host"
 mkdir -p "$HOSTDIR/e2e" "$HOSTDIR/.build"
-printf '#!/bin/bash\necho "$1 ${IKESU_E2E_DIR:-}" >> "%s/calls"\n[ "$1" = --env-only ] && echo "%s/T"\nexit 0\n' "$HOSTDIR" "$HOSTDIR" > "$HOSTDIR/e2e/run.sh"
+printf '#!/bin/bash\necho "$1 ${IKESU_E2E_DIR:-}" >> "%s/calls"\n[ "$1" = --env-only ] && echo "%s/T" && exit 0\nexit "${STOP_RC:-0}"\n' "$HOSTDIR" "$HOSTDIR" > "$HOSTDIR/e2e/run.sh"
 chmod +x "$HOSTDIR/e2e/run.sh"
 host_calls() {  # 引数: 試験の代役の中身。相手の代役が呼ばれた引数と、最後に終わり方の番号を、1行にして返す
   : > "$HOSTDIR/calls"
+  export STOP_RC="${STOP_RC:-0}"
   ( cd "$HOSTDIR"; CHECK_IOS="$HOSTDIR"
     build_ui_tests() { :; }; check_result() { :; }
     eval "run_ui_tests() { $1; }"
@@ -173,6 +174,11 @@ same "E1 が終われば相手を止める" "--env-only --stop T0;" "$(host_call
 same "E1 の試験が失敗しても相手を止める" "--env-only --stop T1;" "$(host_calls 'return 1')"
 same "E1 の途中でシェルが終わっても相手を止める" "--env-only --stop T7;" "$(host_calls 'exit 7')"
 same "E1 が止められても相手を止める" "--env-only --stop T143;" "$(host_calls "sh -c 'kill -TERM \$PPID'; :")"
+same "試験が通っても、相手を止められなければ失敗（終わりにもう一度試す）" "--env-only --stop T--stop T1;" "$(STOP_RC=5 host_calls ':')"
+same "相手を止められなくても、試験の失敗の値は残す" "--env-only --stop T--stop T3;" "$(STOP_RC=5 host_calls 'return 3')"
+mkdir -p "$HOSTDIR/T"
+same "止めたのに一時フォルダが残っていれば失敗" "--env-only --stop T--stop T1;" "$(host_calls ':')"
+rmdir "$HOSTDIR/T"
 
 # S14 用の HTML（e2e/html-probe-all.html）: しかたの数と印の数（IKESU-PROBE k/N）が合い、移動とフォームの送信が最後に来ること。
 PROBE_CHECK='
