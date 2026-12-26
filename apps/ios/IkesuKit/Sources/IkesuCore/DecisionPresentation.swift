@@ -204,13 +204,19 @@ public enum DecisionPresentation {
     public static func optionRows(item: JSONValue, selected: [String], groupChoice: [String: String]) -> [OptionRow] {
         let options = item.array("options")
         let multiSelect = item.bool("multi_select")
+        // 選んだ物は、UTF-16 の並びの Set に1回だけ作る（行ごとに一覧を探すと、選択肢の数の2乗になる）
+        let chosen = Set(selected.map { Array($0.utf16) })
+        func isChosen(_ id: String) -> Bool { chosen.contains(Array(id.utf16)) }
+        // group ごとの選択も、UTF-16 の並びの辞書に1回だけ作る（Kotlin の比べ方と同じ）
+        var choiceOfGroup: [[UInt16]: String] = [:]
+        for (group, choice) in groupChoice { choiceOfGroup[Array(group.utf16)] = choice }
         var rows: [OptionRow] = []
         for (index, members) in optionSlots(item: item).enumerated() {
             let option = options[members[0]]
             guard case .object = option else { continue }
             if members.count == 1 {
                 let id = option.string("id")
-                let checked = ktContains(selected, id)
+                let checked = isChosen(id)
                 rows.append(OptionRow(
                     id: id,
                     heading: optionHeading(index: index, label: option.string("label"), multiSelect: multiSelect, checked: checked),
@@ -222,9 +228,9 @@ public enum DecisionPresentation {
             // Options sharing a group are one row: its button text and a pulldown (K/MainActivity.kt:465-495).
             let group = option.string("group")
             let ids = members.map { options[$0].string("id") }
-            let checked = ids.contains { ktContains(selected, $0) }
-            let id = ids.first { ktContains(selected, $0) }
-                ?? groupChoice.first(where: { ktSame($0.key, group) }).flatMap { ktContains(ids, $0.value) ? $0.value : nil }
+            let checked = ids.contains { isChosen($0) }
+            let id = ids.first { isChosen($0) }
+                ?? choiceOfGroup[Array(group.utf16)].flatMap { ktContains(ids, $0) ? $0 : nil }
                 ?? ids[0]
             rows.append(OptionRow(
                 id: id,
@@ -335,8 +341,10 @@ private func sameJSON(_ a: JSONValue, _ b: JSONValue) -> Bool {
         return x.count == y.count && zip(x, y).allSatisfy { sameJSON($0, $1) }
     case let (.object(x), .object(y)):
         guard x.count == y.count else { return false }
+        // 添字で引いてから、見つかったキーを UTF-16 で確かめる（辞書は、結合文字の違うキーを1つにまとめるので、確かめが要る）
         return x.allSatisfy { key, value in
-            y.first(where: { ktSame($0.key, key) }).map { sameJSON(value, $0.value) } ?? false
+            guard let index = y.index(forKey: key), ktSame(y[index].key, key) else { return false }
+            return sameJSON(value, y[index].value)
         }
     default:
         return a == b
