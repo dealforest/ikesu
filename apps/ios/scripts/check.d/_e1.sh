@@ -117,7 +117,7 @@ e1_new_device() {
 
 # 前の回の消し残しを、控えから片付ける。作った実行がまだ動いている物には触らない。消せない物があれば失敗（控えは残る）。
 e1_reclaim() {
-  local f base dir udid rc=0
+  local f base dir udid rc=0 devices=""
   for f in "$E1_OWNED"/*; do
     [ -f "$f" ] || continue
     base="$(basename "$f")"
@@ -130,7 +130,14 @@ e1_reclaim() {
         ( E1_HOST_DIR="$dir"; E1_HOST_RECORD="$f"; e1_stop_host ) || rc=1 ;;
       *.udid.*)
         udid="${base##*.udid.}"
-        if xcrun simctl list devices | grep -q "($udid)"; then
+        # 一覧を取れなかった時は、端末が無いのと取り違えない（控えを消すと、次から片付けられない）
+        if [ -z "$devices" ] && ! devices="$(xcrun simctl list devices)"; then
+          echo "失敗: 端末の一覧を取れない（控えは残す）: $udid" >&2
+          devices=""
+          rc=1
+          continue
+        fi
+        if printf '%s\n' "$devices" | grep -q "($udid)"; then
           echo "前の回の端末を片付ける: $udid"
           e1_drop_device "$udid" || rc=1
         else

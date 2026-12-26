@@ -420,6 +420,12 @@ rc=$(KILL_LANE=ui-iphone-1 lanes_once iPhone); rc_is "列1が利用者に止め�
 count_is "止められた列も、相手を止める（立てた2つとも止まる）" '^stop ' 2
 unseen "止められた列は、結果の確かめに進まない" '^check ui-iphone$'
 
+# 端末の一覧を取れない時は、「端末が無い」と取り違えない（控えを消すと、次の回から片付けられない）
+: > "$RECLAIM/.build/e1-owned/$dead.udid.KEEP-1"
+rc=0
+( cd "$RECLAIM"; export CHECK_IOS="$RECLAIM"; xcrun() { return 1; }; e1_reclaim ) >/dev/null 2>&1 || rc=$?
+expect "端末の一覧を取れなければ失敗" 1 1 "$rc"
+if [ -f "$RECLAIM/.build/e1-owned/$dead.udid.KEEP-1" ]; then echo "ok: 一覧を取れない時は、控えを残す"; else echo "失敗: 控えが消えた" >&2; fails=$((fails + 1)); fi
 rc=$(IKESU_IOS_E2E_RELAY_PORT=9000 lanes_once iPhone); rc_is "既定のポートを変えても、列2は列1と違うポート" 0 "$rc"
 seen "ポートの基準（9000）の列1" '^env-only relay=9000 http=8798$'
 seen "ポートの基準（9000）の列2は +10" '^env-only relay=9010 http=8808$'
