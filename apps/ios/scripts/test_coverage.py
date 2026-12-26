@@ -98,6 +98,16 @@ class KitTests(Base):
                         "public protocol Link {\n    func send(_ x: Int) async\n    var up: Bool { get }\n}\n")
         self.assertEqual(self.kit(self.codecov([]), modules="IkesuLink"), 0)
 
+    def test_protocol_with_attributes_missing_from_report_is_not_counted(self):
+        self.assertFalse(coverage.is_measurable(
+            "@MainActor public protocol LinkMaking: AnyObject {\n    func makeLink(for m: Machine) throws -> any Link\n}\n"))
+        self.assertFalse(coverage.is_measurable(
+            "@available(iOS 26, *)\n@MainActor\nprotocol P {\n    var up: Bool { get }\n}\n"))
+        # 属性つきの protocol があっても、その外の実行できる行は見逃さない
+        self.assertTrue(coverage.is_measurable(
+            "@MainActor public protocol P {\n    func a()\n}\nextension P {\n    func a() { print(1) }\n}\n"))
+        self.assertTrue(coverage.is_measurable("@MainActor public final class C {\n    func a() { print(1) }\n}\n"))
+
     def test_report_file_missing_from_disk_fails(self):
         entries = [("IkesuCore", "Gone.swift", 10, 10)]
         self.assertEqual(self.kit(self.codecov(entries), modules="IkesuCore"), 1)

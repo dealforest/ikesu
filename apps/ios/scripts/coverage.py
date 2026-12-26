@@ -130,7 +130,7 @@ def strip_code(text):
 
 
 PROTOCOL_HEAD = re.compile(
-    r"^\s*(?:(?:public|internal|private|fileprivate|package)\s+)?protocol\s+\w+[^{\n]*\{", re.M
+    r"^\s*(?:@\w+(?:\([^)\n]*\))?\s+)*(?:(?:public|internal|private|fileprivate|package)\s+)?protocol\s+\w+[^{\n]*\{", re.M
 )
 
 
