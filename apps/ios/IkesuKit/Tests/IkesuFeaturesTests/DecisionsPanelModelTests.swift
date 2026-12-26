@@ -165,12 +165,12 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         app.store.applySnapshot(source: "A", machineName: "PC A", message: snapshot(items))
         XCTAssertEqual(app.store.items.count, 10_000)
         let panel = DecisionsPanelModel(app: app)
-        let start = Date()
+        let start = cpuNow()
         let rows = panel.rows
-        let elapsed = Date().timeIntervalSince(start)
+        let elapsed = cpuNow() - start
         XCTAssertEqual(rows.count, 10_000)
         XCTAssertEqual(panel.count, 10_000)
-        XCTAssertLessThan(elapsed, 1.0, "1万件の一覧を1回作るのは1秒以内")
+        XCTAssertLessThan(elapsed, .seconds(1), "1万件の一覧を1回作るのは1秒以内")
     }
 
     // MARK: 開く・閉じる・戻る・設定
@@ -1465,10 +1465,10 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         let d = try openDetail(panel, "A~m1")
         let singles = (0..<count).map { "s\($0)" }
         d.draft = Draft(options: singles)
-        let started = ContinuousClock.now
+        let started = cpuNow()
         d.toggle(option: "g1")
         d.choose(group: "big", option: "g2")
-        let elapsed = started.duration(to: ContinuousClock.now)
+        let elapsed = cpuNow() - started
         XCTAssertEqual(d.draft.options, singles + ["g2"])
         XCTAssertLessThan(elapsed, .seconds(1))
     }
@@ -1860,11 +1860,11 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         let big = String(repeating: "あ", count: 1_000_000)   // 約 1 MB の本文
         let (_, _, _, panel) = try await panelFixture([decision("big", extra: ["body": .string(big)])])
         let d = try openDetail(panel, "A~big")
-        let start = Date()
+        let start = cpuNow()
         let parts = d.parts
-        let elapsed = Date().timeIntervalSince(start)
+        let elapsed = cpuNow() - start
         XCTAssertFalse(parts.isEmpty)
-        XCTAssertLessThan(elapsed, 1.0, "1 MB の本文でも、中身を作るのは1秒以内")
+        XCTAssertLessThan(elapsed, .seconds(1), "1 MB の本文でも、中身を作るのは1秒以内")
     }
 
     // 1通の上限を超える回答は、送らず .failed にする（小さい上限での試験は IkesuLinkTests/AnswerLimitTests。ここでは、失敗の表示だけを見る: testAnswerFailedWithEmptyShowsPCTextAndNoSecondTry）

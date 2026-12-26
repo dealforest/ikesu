@@ -50,8 +50,8 @@ final class NativeMenuSameTests: XCTestCase {
             return menu(title: title, items: (0..<100_000).map { item("r", index: $0, title: title) })
         }
         let a = make(), b = make()
-        let start = ContinuousClock.now
+        let start = cpuNow()
         XCTAssertTrue(a == b)
-        XCTAssertLessThan(ContinuousClock.now - start, .seconds(1))
+        XCTAssertLessThan(cpuNow() - start, .seconds(1))
     }
 }

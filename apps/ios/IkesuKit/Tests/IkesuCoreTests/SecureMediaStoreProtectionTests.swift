@@ -4,9 +4,9 @@ import XCTest
 
 /// 使った計算の時間（待ちを含まない）。ほかの仕事でディスクが混んでいても、件数に比例しない読み直しだけを見つける
 private func cpuTime(_ work: () -> Void) -> Duration {
-    let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+    let start = cpuNow()
     work()
-    return .nanoseconds(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start)
+    return cpuNow() - start
 }
 
 // 置き場の保護（SecureMediaStore）の試験。保護の設定は差し替え口で失敗させる（iOS の失敗と同じ形）。

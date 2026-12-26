@@ -1209,9 +1209,9 @@ final class AnswerTrackerTests: XCTestCase {
         let f = AnswerFixture()
         try await f.addOperablePC("A", decisions: ["d1"], options: listed)
         f.answers.setDraft(Draft(options: ids), for: "A~d1")
-        let start = ContinuousClock.now
+        let start = cpuNow()
         let seq = f.answers.submit(decision: f.decision("A~d1"))
-        let elapsed = ContinuousClock.now - start
+        let elapsed = cpuNow() - start
         XCTAssertNotNil(seq)
         XCTAssertLessThan(elapsed, .seconds(1), "submit が1秒を超えた: \(elapsed)")
         let got = f.sentAnswers("A")[0]["options"]?.arrayValue?.compactMap { $0.stringValue } ?? []

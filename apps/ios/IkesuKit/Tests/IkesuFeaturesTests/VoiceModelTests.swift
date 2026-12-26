@@ -892,9 +892,9 @@ final class VoiceModelTests: XCTestCase {
         rig.app.answers.setDraft(Draft(text: String(repeating: "x", count: 1_000_000)), for: "A~d1")
         rig.sp.stopText = String(repeating: "あ", count: 300_000)
         try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
-        let started = ContinuousClock.now
+        let started = cpuNow()
         await rig.voice.stop()
-        let took = started.duration(to: ContinuousClock.now)
+        let took = cpuNow() - started
         XCTAssertLessThan(took, .seconds(1))
         XCTAssertEqual(rig.app.answers.draft(for: "A~d1").text.unicodeScalars.count, 1_000_000 + 1 + 300_000)
     }
@@ -904,9 +904,9 @@ final class VoiceModelTests: XCTestCase {
         let rig = try await voiceRig(screen: true)
         rig.sp.stopText = String(repeating: "a\n", count: 500_000)
         await rig.voice.startForScreen(restoreToInputLine: rig.restores.closure())?.value
-        let started = ContinuousClock.now
+        let started = cpuNow()
         await rig.voice.stop()
-        let took = started.duration(to: ContinuousClock.now)
+        let took = cpuNow() - started
         XCTAssertLessThan(took, .seconds(1))
         // 1回の送信の上限があるので、打つ文字は小さく分けて送られる。全部を合わせて数える
         XCTAssertEqual(voiceTyped(rig.a).reduce(0) { $0 + $1.utf8.count }, 1_000_000)

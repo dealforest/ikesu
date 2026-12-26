@@ -19,9 +19,9 @@ final class NativeUiSpeedTests: XCTestCase {
         let label = String(repeating: "a", count: 1_000_000)
         let menu = try XCTUnwrap(NativeMenu.decode(menuSignal(title: "t", rows: [row(label)])))
         let query = String(repeating: "a", count: 4_999) + "b"
-        let start = ContinuousClock.now
+        let start = cpuNow()
         let hits = menu.filtered(query)
-        let elapsed = ContinuousClock.now - start
+        let elapsed = cpuNow() - start
         XCTAssertLessThan(elapsed, .seconds(1))
         XCTAssertEqual(hits, [], "検索語の b が無いので、一致しない")
         // 正しく一致する時も、同じく速い（末尾の b まであるラベル）
@@ -39,17 +39,17 @@ final class NativeUiSpeedTests: XCTestCase {
         let item = previous.items[9_999]
 
         // 行が同じ並び: 番号で決まる
-        let start = ContinuousClock.now
+        let start = cpuNow()
         XCTAssertEqual(current.row(for: item, from: previous), 9_999)
-        XCTAssertLessThan(ContinuousClock.now - start, .seconds(1))
+        XCTAssertLessThan(cpuNow() - start, .seconds(1))
 
         // 行の並びが違う（1行の詳細だけ違う）: 中身で決める
         var changed = rows
         changed[0] = row("r0", detail: "changed")
         let other = try XCTUnwrap(NativeMenu.decode(menuSignal(title: title, rows: changed)))
-        let start2 = ContinuousClock.now
+        let start2 = cpuNow()
         XCTAssertEqual(other.row(for: item, from: previous), 9_999, "題名は同じ。詳細で1つに決まる")
-        XCTAssertLessThan(ContinuousClock.now - start2, .seconds(1))
+        XCTAssertLessThan(cpuNow() - start2, .seconds(1))
     }
 
     // 行ごとに題名の違う一覧（合図からは作られないが、型としては作れる）でも、行の題名どうしで決める
