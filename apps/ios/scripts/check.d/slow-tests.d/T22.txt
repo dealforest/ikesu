@@ -1,0 +1,5 @@
+# T22: HTML の守り。届かないことを見る窓が2秒（設計 7.2）あり、その前に 28 個の WebView（それぞれ別のプロセス）が起きるのを待つ
+IkesuAppTests.LocalSchemeHandlerTests/testFullGuardStopsAllFourteenCommunications	15	届かないことを見る窓が2秒（設計 7.2）と、28 個の WebView の起動を待つ。試験の中に同じ理由を書いた。
+IkesuAppTests.LocalSchemeHandlerTests/testCSPOnlyStopsSubresourcesButNotNavigation	15	届かないことを見る窓が2秒（設計 7.2）と、28 個の WebView の起動を待つ。試験の中に同じ理由を書いた。
+IkesuAppTests.LocalSchemeHandlerTests/testRulesOnlyStopsLoadsButNotNavigation	15	届かないことを見る窓が2秒（設計 7.2）と、28 個の WebView の起動を待つ。試験の中に同じ理由を書いた。
+IkesuAppTests.LocalSchemeHandlerTests/testNavigationRefusalOnlyStopsNavigationButNotLoads	15	届かないことを見る窓が2秒（設計 7.2）と、28 個の WebView の起動を待つ。試験の中に同じ理由を書いた。
