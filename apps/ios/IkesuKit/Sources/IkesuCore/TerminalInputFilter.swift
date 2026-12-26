@@ -423,7 +423,7 @@ public struct TerminalInputFilter {
         let body = buffer
         buffer = []
         mode = .ground
-        guard Self.oscAllowed(body) else { return }
+        guard 2 + body.count + term.count <= limits.oscBytes, Self.oscAllowed(body) else { return }
         out.append(contentsOf: [0x1B, 0x5D])
         out.append(contentsOf: body)
         out.append(contentsOf: term)

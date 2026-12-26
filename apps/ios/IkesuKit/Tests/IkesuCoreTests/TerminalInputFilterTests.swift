@@ -226,6 +226,14 @@ final class TerminalInputFilterTests: XCTestCase {
         XCTAssertTrue(passes(E + "]11;?" + ST))
     }
 
+    /// 上限は、終わりの印（BEL は1バイト、ST は2バイト）まで入れて数える
+    func testOSCLengthBoundaryIncludingTerminator() {
+        var limits = Filter.Limits()
+        limits.oscBytes = 7
+        XCTAssertEqual(run(E + "]11;?" + BEL + "ok", limits: limits), E + "]11;?" + BEL + "ok")
+        XCTAssertEqual(run(E + "]11;?" + ST + "ok", limits: limits), "ok")
+    }
+
     /// 題名は通さない。文字を持つ列は、端末が途中で打ち切ると、残りが画面の字や命令になる（アプリは題名を使わない）
     func testOSCTitlesAreDropped() {
         for title in ["title", "", "日本語", "🔴 ikesu", "ßGa=T,f=24,s=1,v=1,c=1,r=20000,q=2;AAAA"] {
