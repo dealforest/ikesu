@@ -157,6 +157,10 @@ Android のアプリで、ikesu の判断待ちを通知で受けて答え、PC 
 
 詳しくは [apps/relay](apps/relay/README.md) と [apps/android](apps/android/README.md)。
 
+### iPhone と iPad
+
+同じ役割の iOS・iPadOS 26 以上のアプリが [apps/ios](apps/ios/README.md) にあります。同じ QR で登録し、同じ中継と bridge を使います。App Store では配っていないので、自分の開発チームで Xcode からビルドします。通知と音量ボタンの操作は、まだありません。
+
 ## 設定
 
 設定ファイルは `~/.config/ikesu/config.toml` です（`IKESU_CONFIG` で変えられます）。
@@ -292,7 +296,7 @@ ikesu は Go の実行ファイル1つ（`cmd/ikesu`）です。同じファイ�
 
 - 判断待ちは3か所からできます。Claude Code や Codex のペインに出た質問の画面を ikesu が読んだとき（`internal/screenprompt`、`[decisions] screen_prompts`）、`ikesu decision ask` を呼んだとき、ガードが人の承認を求めたときです。
 - `ikesu decision watch` で新しい判断待ちと片付いたものを受け取り、`ikesu decision answer` で答えます。質問の画面への答えは、そのペインに打ち込みます。
-- 答える窓口は、判断待ちを見張るプラグインです。Mac のパネル（`apps/mac-dialog-decisions`）、Slack（`apps/slack-decisions`）、Android のアプリ（`apps/android`）があります。
+- 答える窓口は、判断待ちを見張るプラグインです。Mac のパネル（`apps/mac-dialog-decisions`）、Slack（`apps/slack-decisions`）、スマホのアプリ（`apps/android`・`apps/ios`）があります。
 
 ### ガード
 
@@ -332,7 +336,7 @@ ikesu は Go の実行ファイル1つ（`cmd/ikesu`）です。同じファイ�
 | `internal/dispatch` | メッセージ・ジョブ・判断待ちの SQLite |
 | `internal/guard` | エージェントのコマンドの確認 |
 | `internal/plugin`、`internal/machine`、`internal/config` | プラグイン・SSH のマシン・`config.toml` |
-| `apps/` | Mac のパネル・Slack・Android のアプリと bridge・中継 |
+| `apps/` | Mac のパネル・Slack・Android のアプリと bridge・iOS のアプリ・中継 |
 
 ## ライセンス
 

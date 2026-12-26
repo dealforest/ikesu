@@ -101,7 +101,9 @@ import IkesuFeatures
                 if !text.isEmpty { requests.append(text) }
             }
         }
-        XCTAssertEqual(requests.count, 2)
+        // 混んでいると、始めた1本が2回つなぐことがあるので、本数ではなく、誰が届いたかを見る
+        for room in [b64(8), b64(9)] { XCTAssertTrue(requests.contains { $0.contains(room) }, "始めた1本が届いた") }
+        XCTAssertTrue(requests.allSatisfy { $0.contains(b64(8)) || $0.contains(b64(9)) }, "始めた2本のほかは、届いていない: \(requests)")
         XCTAssertFalse(requests.contains { $0.contains(b64(1)) }, "作っただけの方は、始まっていない")
     }
 
@@ -221,5 +223,15 @@ import IkesuFeatures
         XCTAssertThrowsError(try deps.links.makeLink(for: machine(relay: "ws://127.0.0.1:8791"))) { error in
             XCTAssertEqual(error as? LinkMakeError, .badURL)
         }
+    }
+
+    /// 最後の組み立て: 読み取りは「使えない」実装ではなく、本物の読み取り（DataScannerAdapter）
+    func testLiveQRIsTheScannerAdapter() {
+        XCTAssertTrue(Live.qr() is DataScannerAdapter, "QR の読み取りは本物")
+    }
+
+    /// 最後の組み立て: 音声は「使えない」実装ではなく、本物の音声認識（SFSpeechAdapter）
+    func testLiveSpeechIsTheSpeechAdapter() {
+        XCTAssertTrue(Live.speech() is SFSpeechAdapter, "音声の入力は本物")
     }
 }

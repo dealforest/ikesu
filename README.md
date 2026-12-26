@@ -155,6 +155,10 @@ Each user deploys their own relay to their own Cloudflare account:
 
 Details (Japanese): [apps/relay](apps/relay/README.md), [apps/android](apps/android/README.md).
 
+### iPhone and iPad
+
+The same app for iOS and iPadOS 26 or later is in [apps/ios](apps/ios/README.md). It pairs with the same QR code and uses the same relay and bridge. There is no App Store release: build it with Xcode under your own team. Notifications and volume-button control are not there yet.
+
 ## Configuration
 
 The configuration file is `~/.config/ikesu/config.toml` (override with `IKESU_CONFIG`).
@@ -289,7 +293,7 @@ ikesu is one Go binary (`cmd/ikesu`). The same binary runs as the server, as a d
 
 - A decision is created from three places: a question screen that ikesu reads in a Claude Code or Codex pane (`internal/screenprompt`, `[decisions] screen_prompts`), an explicit `ikesu decision ask`, or a command that the guard wants a person to approve.
 - `ikesu decision watch` streams new and resolved decisions; `ikesu decision answer` answers one. An answer to a question screen is typed back into the pane.
-- Answering front ends are plugins that watch decisions: the macOS panel (`apps/mac-dialog-decisions`), Slack (`apps/slack-decisions`) and the Android app (`apps/android`).
+- Answering front ends are plugins that watch decisions: the macOS panel (`apps/mac-dialog-decisions`), Slack (`apps/slack-decisions`) and the phone apps (`apps/android`, `apps/ios`).
 
 ### Guard
 
@@ -329,7 +333,7 @@ A plugin is a directory with `ikesu-plugin.toml` (id, version, events such as `d
 | `internal/dispatch` | the SQLite store for messages, jobs and decisions |
 | `internal/guard` | command checks for agents |
 | `internal/plugin`, `internal/machine`, `internal/config` | plugins, SSH machines, `config.toml` |
-| `apps/` | the macOS panel, Slack, the Android app and bridge, the relay |
+| `apps/` | the macOS panel, Slack, the Android app and bridge, the iOS app, the relay |
 
 ## License
 

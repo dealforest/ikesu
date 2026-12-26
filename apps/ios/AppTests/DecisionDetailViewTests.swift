@@ -249,9 +249,24 @@ import IkesuFeatures
         panel.open(id: app.store.items[0].id)
         let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice))
         defer { window.isHidden = true }
-        _ = await answerMarkMinY(window)
+        let note = await testMarkAppears("mark.decisions.locked", in: window)
+        XCTAssertNotNil(note, "鍵の表示が出る")
         XCTAssertTrue(panel.detail?.locked ?? false)
         XCTAssertNil(findTextView(in: window))
+    }
+
+    /// 鍵がかかっている間は「回答する」「あとで」を出さない。かかっていなければ出し、鍵の表示は出さない
+    func testAnswerControlsAreHiddenWhileLocked() async throws {
+        for locked in [true, false] {
+            let (app, _, _, panel, voice) = try await fixture([decisionItem("d0", locked: locked)])
+            panel.open(id: app.store.items[0].id)
+            let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice))
+            defer { window.isHidden = true }
+            let expected = await testMarkAppears(locked ? "mark.decisions.locked" : "mark.decisions.answer", in: window)
+            XCTAssertNotNil(expected, "locked = \(locked)")
+            let other = await testMarkDisappears(locked ? "mark.decisions.answer" : "mark.decisions.locked", in: window)
+            XCTAssertTrue(other, "locked = \(locked)")
+        }
     }
 
     /// 閲覧のみの項目では、欄は在るが書けない（下書きは変わらない。UITextView の編集の印は SwiftUI の .disabled では変わらないので見ない）

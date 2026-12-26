@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -266,5 +267,149 @@ func TestRollbackKeepsAPasteAPasteWhereverItIsCut(t *testing.T) {
 		if got := pasteFraming([]byte(other)); got != "" {
 			t.Errorf("%q leaves %q", other, got)
 		}
+	}
+}
+
+// The client closes its connection only after the server handled the input:
+// one that has not read it, or holds it for a frame, would lose it.
+func TestUpgradeWaitsUntilTheServerHandledTheInput(t *testing.T) {
+	older := slices.DeleteFunc(endpoint.Current().Methods, func(method string) bool { return method == "input_receipt" })
+	screen := func(processed uint64) endpointEvent {
+		return endpointEvent{id: "local", message: msg{Type: "snapshot", ProcessedInput: processed, snapshot: &render.Input{State: model.New(".", 80, 24)}}}
+	}
+	// It read the key, which says nothing: it may hold it for a frame.
+	answered := []endpointEvent{{id: "local", message: msg{Type: "oyagoi_check_result", WorkspaceGeneration: "client-upgrade"}}}
+	for name, test := range map[string]struct {
+		events    []endpointEvent
+		older     string // sent to a server without receipts
+		processed uint64
+		notice    bool
+		slow      bool
+		end       bool
+		wait      bool
+	}{
+		"handled":                      {events: []endpointEvent{screen(1), screen(2)}},
+		"already handled":              {processed: 2},
+		"held for a frame":             {events: []endpointEvent{screen(1)}, notice: true, slow: true},
+		"the connection ends":          {events: []endpointEvent{screen(1), {id: "local", err: io.EOF}}, notice: true},
+		"an old connection ends":       {events: []endpointEvent{{id: "local", attempt: 9, err: io.EOF}, screen(2)}},
+		"the user detaches":            {events: []endpointEvent{{id: "local", message: msg{Type: "detached"}}}, end: true},
+		"the server exits":             {events: []endpointEvent{{id: "local", message: msg{Type: "exit"}}}, end: true},
+		"the server is replaced again": {events: []endpointEvent{{id: "local", message: msg{Type: "restart"}}}, wait: true},
+		"an older server got a key":    {older: "k", events: answered, notice: true},
+		"an older server got nothing":  {older: "\x1b[I", events: answered},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, reader, _ := upgradeInputFixture(t)
+			out, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer out.Close()
+			m.out, m.events = out, make(chan endpointEvent)
+			e := m.endpoints["local"]
+			e.connection.sentInput, e.processedInput = 2, test.processed
+			if test.older != "" {
+				e.connection.sentInput, e.processedInput, e.connection.writer.methods = 0, 0, older
+				if err := m.sendInput("local", []byte(test.older)); err != nil {
+					t.Fatal(err)
+				}
+				queued := len(e.connection.queue)
+				defer func() {
+					if len(e.connection.queue) != queued {
+						t.Error("the server is asked although its answer says nothing")
+					}
+				}()
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			go func() {
+				for _, event := range test.events {
+					select {
+					case m.events <- event:
+					case <-ctx.Done():
+					}
+				}
+			}()
+			start := time.Now()
+			err = m.awaitInputRead(ctx)
+			if took := time.Since(start); (took >= inputReadWait) != test.slow || took > inputReadWait+time.Second {
+				t.Fatalf("took %v", took)
+			}
+			var end pumpEnd
+			if errors.As(err, &end) != test.end || err != nil && !test.end {
+				t.Fatalf("result %v", err)
+			}
+			if dropped := m.settings.upgrade.state.Dropped; (dropped != "") != (test.notice || test.wait) {
+				t.Fatalf("notice %q", dropped)
+			}
+			if reader == nil || test.wait != e.restarting {
+				t.Fatal("the replacement was not noticed")
+			}
+		})
+	}
+}
+
+// An upgrade that is put off says what happened to the input, as long as it is
+// put off, and the upgrade that happens says it once more on the new screen.
+func TestDeferredUpgradesKeepTheNoticeAboutTheInput(t *testing.T) {
+	m, _, _ := upgradeInputFixture(t)
+	m.clientVersion, m.failedUpgrades = "0", map[upgradeIdentity]bool{}
+	e := m.endpoints["local"]
+	path := filepath.Join(t.TempDir(), "ikesu")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	info, sum, err := executableIdentity(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := func() {
+		t.Helper()
+		candidate := &upgradeCandidate{executable: &checkedExecutable{path: path, info: info, sum: sum}}
+		if _, done := m.event(endpointEvent{id: "local", attempt: e.attempt, upgrade: &upgradeCheckResult{candidate: candidate}}); !done {
+			t.Fatalf("no upgrade: %q", m.notice)
+		}
+	}
+	next()
+	m.settings.upgrade.state.Dropped += inputUnconfirmed
+	for range 3 {
+		m.upgradeFailed(upgradeWait("local input is waiting for reconnection before client upgrade"))
+		if !strings.Contains(m.notice, inputUnconfirmed) {
+			t.Fatalf("notice %q", m.notice)
+		}
+		next()
+		if got := m.settings.upgrade.state.Dropped; got != inputUnconfirmed {
+			t.Fatalf("the next upgrade says %q", got)
+		}
+	}
+	m.upgradeFailed(upgradeWait("clipboard input is pending before client upgrade"))
+	m.advance(m.noticeUntil) // it was on the screen long enough
+	next()
+	if got := m.settings.upgrade.state.Dropped; got != "" {
+		t.Fatalf("an old notice comes back: %q", got)
+	}
+}
+
+// Half a character that stays is given up by every attempt, but said once.
+func TestDeferredUpgradesSayOnceThatInputWasCutOff(t *testing.T) {
+	m, reader, _ := upgradeInputFixture(t)
+	m.clientVersion, m.failedUpgrades = "0", map[upgradeIdentity]bool{}
+	reader.framer.Push([]byte("\xe3"))
+	m.endpoints["local"].paste = &clipboardPaste{} // puts the upgrade off
+	incoming := make(chan input.Event)
+	close(incoming)
+	for range 3 {
+		reader.stuckAt.Store(time.Now().Add(-2 * upgradeInputLimit).UnixNano())
+		err := m.prepareUpgrade(t.Context(), reader, incoming)
+		var wait upgradeWait
+		if !errors.As(err, &wait) || wait == upgradeInputWait {
+			t.Fatalf("deferred for %v", err)
+		}
+		m.upgradeFailed(err)
+		if got := strings.Count(m.notice, "入力途中の文字を捨てました"); got != 1 {
+			t.Fatalf("said %d times: %q", got, m.notice)
+		}
+		m.settings.upgrade = &upgradeCandidate{state: upgradeState{Dropped: m.lostInput}}
 	}
 }

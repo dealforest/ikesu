@@ -101,6 +101,9 @@ _ikesu_guard_debug() {
  fi
  if [[ %s ]]; then
 %s  [[ ${2-} == force ]] || _ikesu_guard_needs_check "$1" || return 0
+  local _ikesu_guard_judged="$1"
+  [[ ${2-} == force ]] || _ikesu_guard_pin_trap "$1"
+  set -- "$_ikesu_guard_judged" "${2-}"
   # A DEBUG trap can run between two commands of one pipeline. Bash 3.2 waits
   # there for the check and also for the commands already started, which may
   # themselves wait for a reader that starts only after the check. A command
@@ -171,7 +174,7 @@ _ikesu_guard_trap_check() {
  # the trap. The record and the definitions taken then are read-only.
  case $- in *k*) builtin set +k;; esac
  local _ikesu_guard_debug_busy=1
- local IFS=$' \t\n' _ikesu_guard_trap_ref="_ikesu_guard_trap_body_$1" _ikesu_guard_trap_defs="_ikesu_guard_trap_defs_$1" _ikesu_guard_trap_names="_ikesu_guard_trap_names_$1" _ikesu_guard_trap_early="_ikesu_guard_trap_early_$1"
+ local IFS=$' \t\n' _ikesu_guard_trap_ref="_ikesu_guard_trap_body_$1" _ikesu_guard_trap_defs="_ikesu_guard_trap_defs_$1" _ikesu_guard_trap_names="_ikesu_guard_trap_names_$1" _ikesu_guard_trap_early="_ikesu_guard_trap_early_$1" _ikesu_guard_trap_pinned="_ikesu_guard_trap_pinned_$1"
  builtin printf -v "_ikesu_guard_trap_saved_$1" '%%s' "${3:-0}"
  # RETURN also runs when a guard function returns and when source leaves
  # a startup file. Those are not the user's returns.
@@ -193,14 +196,22 @@ _ikesu_guard_trap_check() {
  if [[ -n ${!_ikesu_guard_trap_early-} && ${_ikesu_guard_finalized-} != 1 ]] || [[ "$(_ikesu_guard_trap_defs_of ${!_ikesu_guard_trap_names-})" != "${!_ikesu_guard_trap_defs-}" ]]; then
   _ikesu_guard_debug "${!_ikesu_guard_trap_ref-}" force
  fi
+ # A fixed cleanup removes the folder it was registered with, or nothing.
+ if [[ -n ${!_ikesu_guard_trap_pinned-} ]]; then
+  _ikesu_guard_trap_defs="_ikesu_guard_trap_pin_${!_ikesu_guard_trap_pinned}" _ikesu_guard_trap_names="${!_ikesu_guard_trap_pinned}"
+  if [[ ${!_ikesu_guard_trap_names-} != "${!_ikesu_guard_trap_defs-}" ]]; then
+   builtin printf 'ikesu guard: $%%s がトラップの登録の後で変わったため、片付けをしませんでした（登録時: %%s）\n' "$_ikesu_guard_trap_names" "${!_ikesu_guard_trap_defs-}" >&2
+   return 1
+  fi
+ fi
  return 0
 }
 _ikesu_guard_trap_return() { return "${1:-0}"; }
 %s_ikesu_guard_texts=$(builtin declare -f _ikesu_guard_forward _ikesu_guard_command trap _ikesu_guard_wrap_trap 2>/dev/null)
 readonly _ikesu_guard_texts
-readonly -f _ikesu_guard_debug _ikesu_guard_dispatch _ikesu_guard_needs_check _ikesu_guard_trap_check _ikesu_guard_trap_return _ikesu_guard_user_functions
+readonly -f _ikesu_guard_pin_trap _ikesu_guard_debug _ikesu_guard_dispatch _ikesu_guard_needs_check _ikesu_guard_trap_check _ikesu_guard_trap_return _ikesu_guard_user_functions
 fi
-`, bashSimpleForms+a.bashPlainForms(), strings.Join(append(targets, quote("")), "|"), a.bashInternalCases(), a.bashWrapperCalls(), a.shellActive(), bashRequestReasonRestore, bashRequestReasonRestore, a.identity()+" builtin exec "+quote(a.RuntimePath()), strings.Join(detect.AgentCommands(), " "), bashTrapWrappers())
+`, bashSimpleForms+bashPinTrap+a.bashPlainForms(), strings.Join(append(targets, quote("")), "|"), a.bashInternalCases(), a.bashWrapperCalls(), a.shellActive(), bashRequestReasonRestore, bashRequestReasonRestore, a.identity()+" builtin exec "+quote(a.RuntimePath()), strings.Join(detect.AgentCommands(), " "), bashTrapWrappers())
 	}
 	return fmt.Sprintf(`if [[ ! -o interactive ]]; then
 %sif [[ %s ]] && [[ -n "${ZSH_EXECUTION_STRING:-}" ]]; then
