@@ -228,7 +228,7 @@ import IkesuLink
     }
 
     /// 規則を1つ作る（本物の規則の文）。できなければ試験を失敗にする
-    private static func compiledRules() async throws -> WKContentRuleList {
+    static func compiledRules() async throws -> WKContentRuleList {
         let rules = await ContentBlockRules.compile(LocalContentPolicy.blockRulesJSON)
         return try XCTUnwrap(rules, "規則が入る")
     }
@@ -467,7 +467,7 @@ import IkesuLink
 
     // MARK: 準備
 
-    private static func makeApp(folder: URL) -> AppModel {
+    static func makeApp(folder: URL) -> AppModel {
         AppModel(makeTestDependencies(cover: PrivacyCoverWindow(), secrets: MemorySecrets(),
                                       operateKey: SecureEnclaveOperateKey(secrets: MemorySecrets()),
                                       machinesFile: folder.appendingPathComponent("machines.json"),
@@ -475,7 +475,7 @@ import IkesuLink
     }
 
     /// 取得元（MediaOrigin）を1つ作る。HTML を1つ取り終えた状態から取る（試験の材料）
-    private static func makeOrigin() async throws -> MediaOrigin {
+    static func makeOrigin() async throws -> MediaOrigin {
         let rig = try await makeRig()
         let state = try await fetch(rig, kind: "html", mime: "text/html", name: "h.html", bytes: htmlBytes, asked: .html, locator: .path("/h"))
         guard case .done(let origin, _, _, _, _) = state else { throw FakeFailure() }

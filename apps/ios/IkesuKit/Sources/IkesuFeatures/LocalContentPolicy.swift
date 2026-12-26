@@ -18,6 +18,13 @@ public enum LocalContentPolicy {
             "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; media-src data:; font-src data:; form-action 'none'; base-uri 'none'",
         ]
     }
+    /// ページより先に、全部のフレームで走らせる文。WebRTC の口を、取り戻せない形で消す。
+    /// WebRTC は読み込みでも移動でもないので、CSP（`webrtc 'block'` も）でも止める規則でも止まらない（実測。設計 7.2）
+    public static let startScript = """
+    for (const k of ['RTCPeerConnection', 'webkitRTCPeerConnection']) {
+      Object.defineProperty(window, k, {value: undefined, writable: false, configurable: false});
+    }
+    """
     /// 移動を許すか。最初の読み込み（メインフレームの配る URL）と、その後の、同じページの中の移動（`#…`）だけ。ほかのリンク・フォーム・location・meta refresh は断る
     public static func allowsNavigation(to url: URL, isInitialLoad: Bool, isMainFrame: Bool) -> Bool {
         isMainFrame && (isInitialLoad ? isEntry(url) : isInPage(url))

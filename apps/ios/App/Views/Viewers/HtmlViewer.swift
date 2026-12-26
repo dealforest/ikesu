@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import Network
 import IkesuFeatures
 import IkesuLink
 
@@ -55,10 +56,19 @@ struct HtmlViewer: UIViewRepresentable {
         let navigation = webView.load(URLRequest(url: LocalContentPolicy.entryURL))
         (webView.navigationDelegate as? HtmlNavigationDelegate)?.expectEntry(navigation)
     }
+    /// どこにもつながらない中継（この端末の、待ち受けの作れない番号 0）。ビューアの通信を、全部ここへ向ける。
+    /// リンクを押すと、WebKit は移動の判定より先に相手へつなぎ始める。CSP も規則もこれを止めない（実測。HtmlViewerSocketTests）
+    private static let nowhere: ProxyConfiguration = {
+        var proxy = ProxyConfiguration(httpCONNECTProxy: .hostPort(host: .ipv4(.loopback), port: 0))
+        proxy.allowFailover = false   // 中継につながらない時に、直接つながない
+        return proxy
+    }()
     /// 守りつきの WKWebView を作る（保存領域は捨てる置き場・配る先・移動の守り）。読み込みは始めない
     @MainActor static func makeWebView(file: URL, origin: MediaOrigin, viewer: ViewerModel) -> (WKWebView, HtmlNavigationDelegate) {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
+        config.websiteDataStore.proxyConfigurations = [nowhere]
+        config.userContentController.addUserScript(WKUserScript(source: LocalContentPolicy.startScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         config.setURLSchemeHandler(LocalSchemeHandler(file: file), forURLScheme: "ikesu-local")
         let view = WKWebView(frame: .zero, configuration: config)
         view.allowsLinkPreview = false

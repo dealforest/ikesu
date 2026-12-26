@@ -3,3 +3,4 @@ IkesuAppTests.LocalSchemeHandlerTests/testFullGuardStopsAllFourteenCommunication
 IkesuAppTests.LocalSchemeHandlerTests/testCSPOnlyStopsSubresourcesButNotNavigation	15	届かないことを見る窓が2秒（設計 7.2）と、28 個の WebView の起動を待つ。試験の中に同じ理由を書いた。
 IkesuAppTests.LocalSchemeHandlerTests/testRulesOnlyStopsLoadsAndNavigation	15	届かないことを見る窓が2秒（設計 7.2）と、28 個の WebView の起動を待つ。試験の中に同じ理由を書いた。
 IkesuAppTests.LocalSchemeHandlerTests/testNavigationRefusalOnlyStopsNavigationButNotLoads	15	届かないことを見る窓が2秒（設計 7.2）と、28 個の WebView の起動を待つ。試験の中に同じ理由を書いた。
+IkesuAppTests.HtmlViewerSocketTests/testPageCannotOpenSocketsOutsideLoading	15	届かないことを見る窓が2秒（設計 7.2）と、12 個の WebView の起動・WebRTC の始まりを待つ。試験の中に同じ理由を書いた。
