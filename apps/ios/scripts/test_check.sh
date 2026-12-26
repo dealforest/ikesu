@@ -11,6 +11,17 @@ SCRATCH="$(mktemp -d "$HERE/../.build/test-check.XXXXXX")" || exit 1
 cleanup() { rm -rf "$SCRATCH"; }
 trap cleanup EXIT
 
+# この試験は、本物の端末にもビルドにも触らない。偽物に替え忘れた所が本物を呼ぶと、同時に流れている試験の端末を消す。
+# 呼ばれたら記録して失敗を返す物を PATH の先頭に置き、最後に記録が空なのを見る。
+REAL_CALLS="$SCRATCH/real-calls"
+: > "$REAL_CALLS"
+mkdir -p "$SCRATCH/guard"
+for tool in xcrun xcodebuild; do
+  printf '#!/bin/bash\necho "%s $*" >> "%s"\nexit 97\n' "$tool" "$REAL_CALLS" > "$SCRATCH/guard/$tool"
+  chmod +x "$SCRATCH/guard/$tool"
+done
+export PATH="$SCRATCH/guard:$PATH"
+
 FAKE="$SCRATCH/apps/ios"
 mkdir -p "$FAKE/scripts/check.d" "$SCRATCH/apps/android"
 cp "$HERE/check.sh" "$FAKE/scripts/check.sh"
@@ -282,6 +293,12 @@ mkdir -p "$HOSTS" "$LANES/.build"
   build_ui_tests() { :; }
   check_result() { return 0; }
   run_ui_tests() { echo "run-slow" >> "$CALLS"; sleep 30 & wait $!; }
+  xcrun() {
+    case "$2" in
+      create) echo "udid-$3" ;;
+      delete) echo "delete $3" >> "$CALLS" ;;
+    esac
+  }
   e1_lane_ui iphone 1 "iPhone 18 Pro" .build/none.txt 0 >/dev/null 2>&1
 ) &
 lane_pid=$!
@@ -291,6 +308,7 @@ kill -TERM "$lane_pid" 2>/dev/null || true
 wait "$lane_pid" || rc=$?
 rc_is "列そのものが止められても、終わりの値は0以外" 1 "$rc"
 count_is "列そのものが止められても、相手を止める" '^stop ' 1
+count_is "列そのものが止められても、作った端末を消す" '^delete udid-ikesu-e1-iphone-1$' 1
 
 rc=$(lanes_once iPhone); rc_is "3つの列が流れて通る" 0 "$rc"
 seen "列1は作った端末で、分けた一覧の UI テスト・相手と置いたファイルがある" '^run ui-iphone-1 device=ikesu-e1-iphone-1 e2e=/.* upload=yes$'
@@ -489,6 +507,8 @@ rc=0; install_once || rc=$?
 wait "$first" || rc=$?
 expect "同時に2つ呼んでも、両方が通る" 0 0 "$rc"
 same "同時に2つ呼んでも、導入は1回だけ（途中で切れたフォルダは入れ直す）" "start end" "$(tr '\n' ' ' < "$INSTALL/log" | sed 's/ $//')"
+
+same "本物の xcrun・xcodebuild を1回も呼ばない" "" "$(cat "$REAL_CALLS")"
 
 if [ "$fails" -ne 0 ]; then
   echo "check.sh の試験: $fails 件失敗" >&2
