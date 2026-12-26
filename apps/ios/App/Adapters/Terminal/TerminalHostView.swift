@@ -80,7 +80,8 @@ final class TerminalHostView: UIView, TerminalRendering {
         used = max(.zero, used - (mark - lastEaten))
         while hasWaitingOutput {
             if used > feedBudget { return resume(after: min(max(used, .milliseconds(4)), .milliseconds(100))) }
-            let end = min(eaten + Self.feedStep, waiting.count)
+            var end = min(eaten + Self.feedStep, waiting.count)
+            while end < waiting.count, waiting[end] & 0xC0 == 0x80 { end += 1 }   // 文字の途中で切らない（SwiftTerm は、渡した束の先頭の 0x80〜0x9F を制御文字として読む）
             term?.feed(byteArray: waiting[eaten..<end])
             eaten = end
             let now = ContinuousClock.now

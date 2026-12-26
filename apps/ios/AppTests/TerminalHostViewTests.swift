@@ -320,6 +320,21 @@ import SwiftTerm
         XCTAssertEqual(lines.suffix(3), ["a198", "a199", "b"])
     }
 
+    /// 小分けの切れ目は、文字の途中に来ない。SwiftTerm は、渡した束の先頭の 0x80〜0x9F を制御文字として読み、読んでいる途中の列を打ち切る
+    func testSlicesNeverStartInsideACharacter() {
+        let title = "\u{1B}]0;🔴 ikesu ßGa=T,f=24,s=1,v=1,c=1,r=20,q=2;AAAAÛ35T日本語\u{7}"
+        for offset in 0..<64 {
+            let view = TerminalHostView(frame: CGRect(x: 0, y: 0, width: 1_200, height: 300), feedBudget: .seconds(60))
+            window?.addSubview(view)
+            view.layoutIfNeeded()
+            view.feed(Data((String(repeating: "x", count: offset) + title + "\r\n" + String(repeating: "あ", count: 40) + "ok").utf8))
+            let rows = view.cellRows().map { $0.joined().trimmingCharacters(in: .whitespaces) }
+            XCTAssertEqual(rows[0], String(repeating: "x", count: offset), "題名の中身が画面に出た（\(offset)）")
+            XCTAssertEqual(rows[1], String(repeating: "あ", count: 40) + "ok", "\(offset)")
+            view.removeFromSuperview()
+        }
+    }
+
     /// 出し切れない量が溜まったら、途中だけを捨てずに全部捨てて印を立て、作り直すまで受けない
     func testOutputBeyondTheLimitIsDroppedUntilReset() async throws {
         let view = TerminalHostView(frame: CGRect(x: 0, y: 0, width: 400, height: 300), feedBudget: .zero, waitingLimit: 1_000)
