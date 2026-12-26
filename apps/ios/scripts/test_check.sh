@@ -563,6 +563,23 @@ wait "$first" || rc=$?
 expect "同時に2つ呼んでも、両方が通る" 0 0 "$rc"
 same "同時に2つ呼んでも、導入は1回だけ（途中で切れたフォルダは入れ直す）" "start end" "$(tr '\n' ' ' < "$INSTALL/log" | sed 's/ $//')"
 
+# e2e/run.sh の start_relay: 点検用のポート（inspector）も列ごとに分ける。決めないと、どの列も 9229 を取り合う。
+RELAY_T="$SCRATCH/start-relay"
+mkdir -p "$RELAY_T/repo/apps/relay"
+printf '#!/bin/bash\necho "$@"\n' > "$RELAY_T/wrangler"
+chmod +x "$RELAY_T/wrangler"
+for port in 8797 8807; do
+  (
+    eval "$(sed -n '/^inspector_port()/p;/^start_relay()/,/^}/p' "$HERE/../e2e/run.sh")"
+    record_pid() { wait "$2"; }
+    wait_until() { :; }
+    T="$RELAY_T" REPO="$RELAY_T/repo" NODE_DIR=/usr/bin RELAY_WRANGLER="$RELAY_T/wrangler" RELAY_PORT="$port"
+    start_relay
+  )
+done
+same "2つの列の中継は、点検用のポートも違う" "8797:8799 8807:8809" \
+  "$(sed -E 's/.*--port ([0-9]+) --inspector-port ([0-9]+) .*/\1:\2/' "$RELAY_T/wrangler.log" | tr '\n' ' ' | sed 's/ $//')"
+
 # e2e/run.sh の観測の命令: 「無い」と「見られない」を見分ける
 OBS="$SCRATCH/observe"
 mkdir -p "$OBS/a"

@@ -130,10 +130,14 @@ start_pc() { # <a|b>: サーバー → 中継の設定（無いときだけ）�
 
 relay_ready() { [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$RELAY_PORT/" || true)" = "404" ]; }
 
+# 中継の点検用のポート（wrangler の inspector）。決めておかないと、どの wrangler も 9229 を取りに行き、
+# 2つの列を同時に起こした時に、後の方が「Address already in use」で終わる。
+inspector_port() { echo $((RELAY_PORT + 2)); }
+
 start_relay() {
   set -m
   ( cd "$REPO/apps/relay" && exec env -i HOME="$T" PATH="$NODE_DIR:/usr/bin:/bin" \
-      "$RELAY_WRANGLER" dev --ip 127.0.0.1 --port "$RELAY_PORT" --env-file "$T/relay.env" \
+      "$RELAY_WRANGLER" dev --ip 127.0.0.1 --port "$RELAY_PORT" --inspector-port "$(inspector_port)" --env-file "$T/relay.env" \
       --persist-to "$T/relay-state" >> "$T/wrangler.log" 2>&1 ) &
   record_pid relay "$!"
   set +m
@@ -490,6 +494,7 @@ env_only() {
 
   port_free "$RELAY_PORT" || die "ポート $RELAY_PORT が使われている（IKESU_IOS_E2E_RELAY_PORT で変える）"
   port_free "$HTTP_PORT" || die "ポート $HTTP_PORT が使われている（IKESU_IOS_E2E_HTTP_PORT で変える）"
+  port_free "$(inspector_port)" || die "ポート $(inspector_port) が使われている（中継の点検用。IKESU_IOS_E2E_RELAY_PORT の 2 つ後ろ）"
 
   NODE_BIN="$(cd "$REPO" && node -p process.execPath)"
   NODE_DIR="$(dirname "$NODE_BIN")"
