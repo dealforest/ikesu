@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-import IkesuProtocol
+@testable import IkesuProtocol
 
 // JSONValue の試験。整数と小数の見分け（bridge は beat や screen を 5.0 と書くと断る）。
 final class JSONValueTests: XCTestCase {
@@ -98,5 +98,60 @@ final class JSONValueTests: XCTestCase {
         XCTAssertFalse(v.bool("missing"))
         XCTAssertEqual(v.array("arr"), [.int(1)])
         XCTAssertEqual(v.array("missing"), [])
+    }
+
+    // MARK: - 要素の数の上限（文字列の外の [ { , を数える）
+
+    private func parseLimited(_ text: String, max: Int) throws -> JSONValue {
+        try JSONValue(parsing: Data(text.utf8), maxElements: max)
+    }
+
+    func testElementCountAcceptsExactlyTheLimitAndRejectsOneMore() throws {
+        // [1,2,3] は [ と , を2つ = 3。ちょうどは通り、1超えは投げる
+        XCTAssertEqual(try parseLimited("[1,2,3]", max: 3), .array([.int(1), .int(2), .int(3)]))
+        XCTAssertThrowsError(try parseLimited("[1,2,3]", max: 2)) {
+            XCTAssertEqual($0 as? JSONLimitError, .tooManyElements)
+        }
+    }
+
+    func testElementCountCountsObjectsAndNestingToo() throws {
+        // {"a":[[1]]} は { と [ と [ の3つ（, は無い）
+        XCTAssertNotNil(try parseLimited(#"{"a":[[1]]}"#, max: 3))
+        XCTAssertThrowsError(try parseLimited(#"{"a":[[1]]}"#, max: 2))
+        // [[[]]] は3つ
+        XCTAssertNotNil(try parseLimited("[[[]]]", max: 3))
+        XCTAssertThrowsError(try parseLimited("[[[]]]", max: 2))
+    }
+
+    func testSymbolsInsideStringsAreNotCounted() throws {
+        // 文字列の中の [ { , は数えない。外の [ と , だけで2
+        let text = #"["[,{,", "b"]"#
+        XCTAssertNotNil(try parseLimited(text, max: 2))
+        XCTAssertThrowsError(try parseLimited(text, max: 1))
+    }
+
+    func testEscapedQuoteDoesNotEndTheString() throws {
+        // "a\",[{" の \" は文字列を終えない。外の [ と , の2つ（文字列の中の , [ { は数えない）
+        let text = #"["a\",[{", "b"]"#
+        XCTAssertNotNil(try parseLimited(text, max: 2))
+        XCTAssertThrowsError(try parseLimited(text, max: 1))
+    }
+
+    func testEscapedBackslashBeforeQuoteEndsTheString() throws {
+        // "a\\" は \\ の後に " で終わる。その後の , と [ と外の [ で3
+        let text = #"["a\\", [1]]"#
+        XCTAssertNotNil(try parseLimited(text, max: 3))
+        XCTAssertThrowsError(try parseLimited(text, max: 2))
+    }
+
+    func testDefaultLimitIsOneMillionElements() throws {
+        // [ と , が 999,999 個で、合わせて 1,000,000（ちょうど・通る）
+        let ok = "[" + String(repeating: "0,", count: 999_999) + "0]"
+        XCTAssertEqual(try JSONValue(parsing: Data(ok.utf8)).arrayValue?.count, 1_000_000)
+        // 1,000,001 個は投げる（JSONSerialization に渡す前に）
+        let over = "[" + String(repeating: "0,", count: 1_000_000) + "0]"
+        XCTAssertThrowsError(try JSONValue(parsing: Data(over.utf8))) {
+            XCTAssertEqual($0 as? JSONLimitError, .tooManyElements)
+        }
     }
 }

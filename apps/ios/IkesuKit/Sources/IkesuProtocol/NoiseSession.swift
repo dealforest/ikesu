@@ -182,14 +182,27 @@ public struct NoiseSession: Sendable {
         try open(frame, maxAssembled: NoiseSession.maxMessage)
     }
 
-    /// 試験用（internal）。組み立て中の本体の合計の上限を指定できる（既定は maxMessage）
+    /// 試験用（internal）。組み立て中の本体の合計の上限を指定できる（既定は maxMessage）。結果は open(_:) と同じ
     mutating func open(_ frame: Data, maxAssembled: Int) throws -> Data? {
+        guard let body = try openBody(frame, maxAssembled: maxAssembled) else { return nil }
+        _ = try Self.jsonValue(body)
+        return body
+    }
+
+    /// 受けた1通を読み、組み上がった JSON のオブジェクトを返す。JSON の解析は1回だけ（RelayLink の受信の道）。分割の途中なら nil
+    package mutating func openValue(_ frame: Data) throws -> JSONValue? {
+        guard let body = try openBody(frame, maxAssembled: NoiseSession.maxMessage) else { return nil }
+        return try Self.jsonValue(body)
+    }
+
+    /// 暗号を戻し、枠の頭を読んで、組み上がった本体（まだ JSON として確かめていない）を返す。分割の途中なら nil
+    private mutating func openBody(_ frame: Data, maxAssembled: Int) throws -> Data? {
         let plain = [UInt8](try decrypt(frame))
         guard plain.count <= NoiseSession.maxPlain else { throw NoiseError.plainTooLarge }
         guard let head = plain.first else { throw NoiseError.badChunk }
         switch head {
         case 0x00:
-            return try Self.jsonBody(Array(plain.dropFirst()))
+            return Data(plain.dropFirst())
         case 0x01:
             guard plain.count >= 6 else { throw NoiseError.badChunk }
             let id = UInt32(plain[1]) << 24 | UInt32(plain[2]) << 16 | UInt32(plain[3]) << 8 | UInt32(plain[4])
@@ -207,7 +220,7 @@ public struct NoiseSession: Sendable {
             if last == 0 { return nil }
             let body = partials.removeValue(forKey: id) ?? []
             pendingBytes -= body.count
-            return try Self.jsonBody(body)
+            return Data(body)
         default:
             throw NoiseError.badChunk
         }
@@ -294,11 +307,10 @@ public struct NoiseSession: Sendable {
         }
     }
 
-    /// 組み上がった本体が、正しい UTF-8 の JSON のオブジェクトであること
-    private static func jsonBody(_ body: [UInt8]) throws -> Data {
-        let data = Data(body)
-        guard String(data: data, encoding: .utf8) != nil else { throw NoiseError.badJSON }
-        guard let value = try? JSONValue(parsing: data), case .object = value else { throw NoiseError.badJSON }
-        return data
+    /// 組み上がった本体が、正しい UTF-8 の JSON のオブジェクトであること。解析は1回だけ（値を返す）
+    private static func jsonValue(_ body: Data) throws -> JSONValue {
+        guard String(data: body, encoding: .utf8) != nil else { throw NoiseError.badJSON }
+        guard let value = try? JSONValue(parsing: body), case .object = value else { throw NoiseError.badJSON }
+        return value
     }
 }

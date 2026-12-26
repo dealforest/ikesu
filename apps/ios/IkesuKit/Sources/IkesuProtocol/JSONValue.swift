@@ -1,8 +1,44 @@
 import Foundation
+/// JSON の読み取りの上限に当たった理由（JSONSerialization に渡す前に断る）
+public enum JSONLimitError: Error, Equatable { case tooManyElements }
+
 public enum JSONValue: Equatable, Sendable {
     case null, bool(Bool), int(Int64), double(Double), string(String), array([JSONValue]), object([String: JSONValue])
 
+    /// 既定の上限（文字列の外の `[`・`{`・`,` の数）
+    static let defaultMaxElements = 1_000_000
+
     public init(parsing data: Data) throws {
+        try self.init(parsing: data, maxElements: JSONValue.defaultMaxElements)
+    }
+
+    /// 試験用の上限を指定できる版（internal）。文字列の外の `[`・`{`・`,` を1回の走査で数え、maxElements を超えたら投げる。
+    /// 文字列の中（`\"` の逃がしを含む）の記号は数えない。UTF-8 以外の入力の扱いは JSONSerialization のまま
+    init(parsing data: Data, maxElements: Int) throws {
+        var count = 0
+        var inString = false
+        var escaped = false
+        for byte in data {
+            if inString {
+                if escaped {
+                    escaped = false
+                } else if byte == 0x5C {   // \
+                    escaped = true
+                } else if byte == 0x22 {   // "
+                    inString = false
+                }
+            } else {
+                switch byte {
+                case 0x22:
+                    inString = true
+                case 0x5B, 0x7B, 0x2C:     // [ { ,
+                    count += 1
+                    if count > maxElements { throw JSONLimitError.tooManyElements }
+                default:
+                    break
+                }
+            }
+        }
         let any = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
         self = JSONValue.from(any)
     }

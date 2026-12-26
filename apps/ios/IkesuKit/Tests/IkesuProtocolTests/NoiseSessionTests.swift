@@ -386,6 +386,14 @@ final class NoiseSessionTests: XCTestCase {
         XCTAssertEqual(openError(j, try i.encrypt(chunkPlain(id: 1, last: true, body: Array("[1,2]".utf8)))), .badJSON)
     }
 
+    // 中身は UTF-8 だけ。JSONSerialization は UTF-16 も読めるので、その前に断る（印の付いた UTF-16）
+    func testAssembledBodyMustBeUTF8EvenWhenItIsJSONInUTF16() throws {
+        let body = Data([0xFF, 0xFE]) + Data(#"{"a":1}"#.utf16.flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] })
+        XCTAssertNoThrow(try JSONSerialization.jsonObject(with: body), "JSON としては読める")
+        var (a, b) = pair()
+        XCTAssertEqual(openError(b, try a.encrypt(Data([0x00]) + body)), .badJSON)
+    }
+
     func testOpenReturnsBodyWithoutHead() throws {
         var (a, b) = pair()
         let body = Data(#"{"a":1}"#.utf8)
@@ -433,6 +441,42 @@ final class NoiseSessionTests: XCTestCase {
         _ = try b.open(frames[0])
         XCTAssertEqual(b.receivedCount, 1)
     }
+
+    // MARK: - openValue（受けた1通を、値のまま返す。JSON は1回だけ解析する）
+
+    func testOpenValueReturnsObjectForSingleAndAssembledFrames() throws {
+        var (a, b) = pair()
+        XCTAssertEqual(try b.openValue(try a.encrypt(Data([0x00]) + Data(#"{"type":"x","n":3}"#.utf8))),
+                       .object(["type": .string("x"), "n": .int(3)]))
+        let body = Data(#"{"s":""#.utf8) + Data(repeating: 0x61, count: 70_000) + Data(#""}"#.utf8)
+        let frames = try a.seal(json: body)
+        XCTAssertEqual(frames.count, 2)
+        XCTAssertNil(try b.openValue(frames[0]), "分割の途中は nil")
+        XCTAssertEqual(try b.openValue(frames[1])?["s"]?.stringValue?.count, 70_000)
+    }
+
+    func testOpenValueRejectsNonObjectAndBadUTF8AsBadJSON() throws {
+        var (a, b) = pair()
+        XCTAssertThrowsError(try b.openValue(try a.encrypt(Data([0x00]) + Data("[1,2]".utf8)))) {
+            XCTAssertEqual($0 as? NoiseError, .badJSON)
+        }
+        var (c, d) = pair()
+        XCTAssertThrowsError(try d.openValue(try c.encrypt(Data([0x00]) + Data([0x7b, 0x22, 0x73, 0x22, 0x3a, 0x22, 0xff, 0x22, 0x7d])))) {
+            XCTAssertEqual($0 as? NoiseError, .badJSON)
+        }
+    }
+
+    func testOpenValueRejectsTooManyElementsAsBadJSON() throws {
+        var (a, b) = pair()
+        let body = "[" + String(repeating: "0,", count: 1_000_000) + "0]"   // 1,000,001 個
+        let frames = try a.seal(json: Data(body.utf8))
+        var result: NoiseError?
+        for frame in frames {
+            do { _ = try b.openValue(frame) } catch { result = error as? NoiseError }
+        }
+        XCTAssertEqual(result, .badJSON, "要素が多すぎる1通は、受けた側で断る")
+    }
+
 }
 
 // MARK: - 試験用の応答側
@@ -538,4 +582,5 @@ private final class SpecResponder {
         txCount += 1
         return Data(box.ciphertext + box.tag)
     }
+
 }
