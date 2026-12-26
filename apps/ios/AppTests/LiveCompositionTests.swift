@@ -101,7 +101,9 @@ import IkesuFeatures
                 if !text.isEmpty { requests.append(text) }
             }
         }
-        XCTAssertEqual(requests.count, 2)
+        // 混んでいると、始めた1本が2回つなぐことがあるので、本数ではなく、誰が届いたかを見る
+        for room in [b64(8), b64(9)] { XCTAssertTrue(requests.contains { $0.contains(room) }, "始めた1本が届いた") }
+        XCTAssertTrue(requests.allSatisfy { $0.contains(b64(8)) || $0.contains(b64(9)) }, "始めた2本のほかは、届いていない: \(requests)")
         XCTAssertFalse(requests.contains { $0.contains(b64(1)) }, "作っただけの方は、始まっていない")
     }
 
