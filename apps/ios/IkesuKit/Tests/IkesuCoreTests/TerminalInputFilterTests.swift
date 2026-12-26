@@ -539,11 +539,30 @@ final class TerminalInputFilterTests: XCTestCase {
         for (depth, color) in [(3, 2), (0, 0), (8, 1), (8, 5)] { expectPNG(png([image2x2], depth: depth, color: color), fits: false, "無い形 \(depth) \(color)") }
     }
 
+    /// 中身の無いブロックを並べた画素のデータは、ほどいた長さが正しくても通さない（端末は、表示のたびに全部ほどく）
+    func testKittyPNGPixelsMayNotHideEmptyBlocks() {
+        let packed = image2x2.1
+        // 中身の無いブロックの並び: そのまま入れる形（5 バイト）と、決まった符号の形（10 ビット。4 つで 5 バイト）
+        for (piece, count) in [([0, 0, 0, 0xFF, 0xFF] as [UInt8], 1), ([0x02, 0x08, 0x20, 0x80, 0x00], 4)] {
+            for (blocks, fits) in [(1_000, true), (1_040, false), (400_000, false)] {
+                let filler = Array(repeating: piece, count: blocks / count).flatMap { $0 }
+                for step in blocks > 10_000 ? [4_096] : [36, 4_096] {
+                    expectPNG(png([("IDAT", packed[..<2] + filler + packed[2...])]), fits: fits, step: step, "\(count) \(blocks) \(step)")
+                }
+            }
+        }
+        // 大きい画像は、その分だけ多く許す
+        let large = deflated(zeros(1_024 * 1_024)), filler = Array(repeating: [0, 0, 0, 0xFF, 0xFF] as [UInt8], count: 1_500).flatMap { $0 }
+        expectPNG(png([("IDAT", large[..<2] + filler + large[2...])], size: (1_023, 1_024), color: 0), fits: true, "1 MB")
+    }
+
     /// IEND まで来ない物は、最後の片で断る。IEND の後ろの物は、端末も読まないので見ない
     func testKittyPNGMustReachItsEnd() {
         for step in [36, 4_096] {
             expectPNG(png([image2x2], end: false), fits: false, step: step, "IEND が無い")
-            expectPNG(png([image2x2, ("iTXt", Array("k\0\u{1}\0\0\0".utf8))]).dropLast(30).map { $0 }, fits: false, step: step, "塊の途中で終わる")
+            expectPNG(png([image2x2, ("iTXt", Array("k\0\u{1}\0\0\0".utf8))]).dropLast(12 + 4 + 2).map { $0 }, fits: false, step: step, "塊の途中で終わる")
+            for cut in 1...4 { expectPNG(Array(png([image2x2]).dropLast(cut)), fits: false, step: step, "IEND の終わりが \(cut) バイト無い") }
+            expectPNG(png([image2x2, ("IEND", [0])]), fits: false, step: step, "中身のある IEND")
             expectPNG(png([image2x2]) + be(100_000) + Array("zTXt".utf8) + zeros(100), fits: true, step: step, "後ろに余りがある")
         }
     }

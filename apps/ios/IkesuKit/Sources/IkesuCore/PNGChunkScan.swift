@@ -33,6 +33,7 @@ struct PNGChunkScan {
                 let n = min(trailer, bytes.endIndex - i)
                 trailer -= n
                 i += n
+                ended = trailer == 0 && type == "IEND"
             } else if head.count < 8 {
                 head.append(bytes[i])
                 i += 1
@@ -54,7 +55,7 @@ struct PNGChunkScan {
         extras += 12 + (type == "IDAT" ? 0 : rest)
         if ["zTXt", "iCCP", "iTXt"].contains(type) { packed += rest }
         // IHDR は最初の1つだけ
-        if extras > limits.extras || packed > limits.packed || (type == "IHDR") != (pixels == nil) { refused = true }
+        if extras > limits.extras || packed > limits.packed || (type == "IHDR") != (pixels == nil) || (type == "IEND" && rest != 0) { refused = true }
     }
 
     private mutating func take(_ part: Data) {
@@ -74,9 +75,7 @@ struct PNGChunkScan {
         if type == "iTXt" {
             guard let end = body.firstIndex(of: 0), end + 1 < body.count, body[end + 1] == 0 else { return refused = true }
         }
-        if type == "IEND" {
-            if pixels?.isExact == true { ended = true } else { refused = true }
-        }
+        if type == "IEND", pixels?.isExact != true { refused = true }
         head = []
         trailer = 4
     }
@@ -96,10 +95,12 @@ struct PNGChunkScan {
     }
 }
 
-/// zlib の圧縮をほどいて、出てくる長さだけを数える（途中の状態は写せないので、`TerminalInputFilter` を写せない型にしている）
+/// zlib の圧縮をほどいて、出てくる長さと、圧縮の区切り（ブロック）の数だけを数える。ほどく時間は、この2つで決まる: 中身の無いブロックを並べると、長さが増えないまま、いくらでも重くなる。
+/// 途中の状態は写せないので、`TerminalInputFilter` を写せない型にしている
 private final class InflateMeter {
     private var stream = z_stream()
     private var left: Int
+    private var blocks: Int   // 残りの数。ふつうの圧縮は、1つのブロックに数千バイトより多く入れる
     private var ended = false
 
     var isExact: Bool { ended && left == 0 }
@@ -107,11 +108,12 @@ private final class InflateMeter {
     init?(size: Int?) {
         guard let size, inflateInit_(&stream, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else { return nil }
         left = size
+        blocks = size / 1_024 + 1_024
     }
 
     deinit { inflateEnd(&stream) }
 
-    /// 続きを入れる。長さを超えた・壊れている・終わった後にまだ続きがあるなら false
+    /// 続きを入れる。長さか数を超えた・壊れている・終わった後にまだ続きがあるなら false
     func add(_ part: Data) -> Bool {
         guard !part.isEmpty else { return true }
         guard !ended else { return false }
@@ -123,7 +125,7 @@ private final class InflateMeter {
                 while true {
                     stream.next_out = sink.baseAddress
                     stream.avail_out = uInt(sink.count)
-                    let status = inflate(&stream, Z_NO_FLUSH)
+                    let status = inflate(&stream, Z_BLOCK)   // ブロックの境目で戻る
                     left -= sink.count - Int(stream.avail_out)
                     guard left >= 0 else { return false }
                     if status == Z_STREAM_END {
@@ -132,6 +134,8 @@ private final class InflateMeter {
                     }
                     if status == Z_BUF_ERROR { return true }   // 入れた分は、全部ほどいた
                     guard status == Z_OK else { return false }
+                    if stream.data_type & 128 != 0 { blocks -= 1 }
+                    guard blocks >= 0 else { return false }
                 }
             }
         }
