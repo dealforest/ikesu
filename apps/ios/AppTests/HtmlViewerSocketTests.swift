@@ -21,8 +21,10 @@ import IkesuFeatures
     private enum Way: String, CaseIterable {
         case page, blankFrame, srcdocFrame, nestedFrame, preconnect, linkPreconnect
 
-        /// udp は番地、tcp はこの Mac の名前へ送る（この Mac 自身の番地あては、中継の設定の対象から外れる。端末の外へは出ない）
-        func script(host: String, name: String, udp: UInt16, tcp: UInt16) -> String {
+        /// TCP の宛先は番地ではなく名前にする（この端末自身の番地と `localhost` あては、中継の設定の対象から外れる。端末の外へは出ない）。
+        /// `〜.localhost` は、どの網にいても 127.0.0.1 を指す。https にするのは、http だと ATS が先に止めて、対照も届かないため（暗号の相談が始まる前の、つながった所で数える）
+        func script(host: String, udp: UInt16, tcp: UInt16) -> String {
+            let name = "ikesu.localhost"
             let connect = """
             function dial(w) {
               const C = w.RTCPeerConnection || w.webkitRTCPeerConnection;
@@ -44,8 +46,8 @@ import IkesuFeatures
             case .blankFrame: return connect + "dial(frame(document).contentWindow);"
             case .srcdocFrame: return connect + "const f = frame(document, '<p>x</p>'); f.onload = () => dial(f.contentWindow);"
             case .nestedFrame: return connect + "dial(frame(frame(document).contentDocument).contentWindow);"
-            case .preconnect: return "const l = document.createElement('link'); l.rel = 'preconnect'; l.href = 'http://\(name):\(tcp)'; document.head.appendChild(l);"
-            case .linkPreconnect: return "const a = document.createElement('a'); a.href = 'http://\(name):\(tcp)/x'; document.body.appendChild(a); a.click();"
+            case .preconnect: return "const l = document.createElement('link'); l.rel = 'preconnect'; l.href = 'https://\(name):\(tcp)'; document.head.appendChild(l);"
+            case .linkPreconnect: return "const a = document.createElement('a'); a.href = 'https://\(name):\(tcp)/x'; document.body.appendChild(a); a.click();"
             }
         }
     }
@@ -63,7 +65,6 @@ import IkesuFeatures
     /// 標準の上限（5秒）を超えてよい（slow-tests.d/html-viewer.txt）。速くできない理由: 届かないことを見る窓が2秒（設計 7.2）あり、その前に 12 個の WebView が起きるのを待つ
     func testPageCannotOpenSocketsOutsideLoading() async throws {
         let host = try XCTUnwrap(LocalSocket.address(), "手元の番地が無い（ネットワークの無い Mac）")
-        let name = ProcessInfo.processInfo.hostName
         let origin = try await LocalSchemeHandlerTests.makeOrigin()
         let rules = try await LocalSchemeHandlerTests.compiledRules()
         let viewer = ViewerModel(app: LocalSchemeHandlerTests.makeApp(folder: folder), probe: NeverProbe())
@@ -76,14 +77,14 @@ import IkesuFeatures
             guarded[way] = inside
             control[way] = outside
             let file = folder.appendingPathComponent(way.rawValue + ".html")
-            try Self.html(way.script(host: host, name: name, udp: inside.udpPort, tcp: inside.tcpPort)).write(to: file, atomically: true, encoding: .utf8)
+            try Self.html(way.script(host: host, udp: inside.udpPort, tcp: inside.tcpPort)).write(to: file, atomically: true, encoding: .utf8)
             let (web, navigation) = HtmlViewer.makeWebView(file: file, origin: origin, viewer: viewer)
             HtmlViewer.load(rules, into: web)
             pages.append(web)
             keep.append(navigation)
 
             let plain = WKWebViewConfiguration()
-            plain.setURLSchemeHandler(PlainPageHandler(html: Data(Self.html(way.script(host: host, name: name, udp: outside.udpPort, tcp: outside.tcpPort)).utf8)), forURLScheme: "ikesu-local")
+            plain.setURLSchemeHandler(PlainPageHandler(html: Data(Self.html(way.script(host: host, udp: outside.udpPort, tcp: outside.tcpPort)).utf8)), forURLScheme: "ikesu-local")
             let open = WKWebView(frame: .zero, configuration: plain)
             open.load(URLRequest(url: LocalContentPolicy.entryURL))
             keep.append(open)
@@ -105,13 +106,13 @@ import IkesuFeatures
             XCTAssertTrue(ran, "ページの処理が動いた")
         }
         try await Task.sleep(for: .seconds(2))
-        XCTAssertEqual(Way.allCases.filter { control[$0]!.hits == 0 }.map(\.rawValue), [], "対照: 守りが無ければ、全部届く（宛先 \(name)）")
+        XCTAssertEqual(Way.allCases.filter { control[$0]!.hits == 0 }.map(\.rawValue), [], "対照: 守りが無ければ、全部届く")
         XCTAssertEqual(Way.allCases.filter { guarded[$0]!.hits > 0 }.map(\.rawValue), [], "本物のビューア: 1つも届かない")
         withExtendedLifetime(keep) {}
     }
 }
 
-/// 手元の番地で開く、UDP と TCP の待ち受け。届いた通の数と、つながった数を数える（中身が無くても数える）
+/// 手元に開く、UDP（この Mac のネットワークの番地）と TCP（127.0.0.1）の待ち受け。届いた通の数と、つながった数を数える（中身が無くても数える）
 private final class LocalSocket {
     private let udp: Int32
     private let tcp: Int32
@@ -120,7 +121,7 @@ private final class LocalSocket {
     let tcpPort: UInt16
 
     init(host: String) throws {
-        func open(_ type: Int32) throws -> (Int32, UInt16) {
+        func open(_ type: Int32, _ host: String) throws -> (Int32, UInt16) {
             let fd = socket(AF_INET, type, 0)
             var a = sockaddr_in()
             a.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
@@ -133,8 +134,8 @@ private final class LocalSocket {
             guard fd >= 0, bound, type == SOCK_DGRAM || listen(fd, 16) == 0, fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else { throw POSIXError(.EADDRNOTAVAIL) }
             return (fd, UInt16(bigEndian: a.sin_port))
         }
-        (udp, udpPort) = try open(SOCK_DGRAM)
-        (tcp, tcpPort) = try open(SOCK_STREAM)
+        (udp, udpPort) = try open(SOCK_DGRAM, host)
+        (tcp, tcpPort) = try open(SOCK_STREAM, "127.0.0.1")
     }
 
     /// 今までに届いた数（呼んだ時に、溜まっている分を読む）
