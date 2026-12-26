@@ -86,7 +86,7 @@ final class LifecycleTests: XCTestCase {
     }
 
     @MainActor func testCover_captureInactiveFalseOnlyAfterChange() async throws {
-        let (app, w) = startedApp()
+        let (app, _) = startedApp()
         app.sceneAttached(capture: .active)
         await app.scenePhaseChanged(.active)
         app.captureStateChanged(.inactive)
@@ -147,5 +147,26 @@ final class LifecycleTests: XCTestCase {
         try await waitFor { w.links.made.count == 1 }
         await settle()
         XCTAssertEqual(w.links.made.count, 1, "前面へ戻った時に、1回だけつなぐ")
+    }
+
+    /// 起動の順が「.active → start()」でも、接続は1回だけ作られ、認証も1回だけ出る
+    @MainActor func testActiveBeforeStartStillConnectsOnce() async throws {
+        let w = World()
+        let app = AppModel(w.deps())
+        try w.key.reset()
+        w.key.signing.setOutcome(.signed(Data([1])))
+        try w.machines.save([machineOf("A")])
+        app.sceneAttached(capture: .inactive)
+        await app.scenePhaseChanged(.active)
+        XCTAssertEqual(w.links.made.count, 0, "start の前は、一覧も接続も無い")
+        app.start()
+        try await waitFor { w.links.made.count == 1 }
+        w.links.made[0].emit(.ready(handshakeHash: Data(repeating: 1, count: 64)))
+        try await waitFor { w.key.signing.calls == 1 }
+        await app.scenePhaseChanged(.inactive)   // 認証の表示が出て、閉じた
+        await app.scenePhaseChanged(.active)
+        await settle()
+        XCTAssertEqual(w.links.made.count, 1)
+        XCTAssertEqual(w.key.signing.calls, 1)
     }
 }

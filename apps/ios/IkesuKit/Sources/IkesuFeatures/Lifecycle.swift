@@ -62,9 +62,11 @@ import IkesuLink
             let wasBackground = app.inBackground
             phase = .active
             applyCover()
-            app.reloadMachinesIfUnread()   // 読めていない間は、前へ戻るたびに読み直す
+            // 裏から戻った時だけ（設計 7.6「前面へ戻った」）。コントロールセンターや認証の表示を閉じただけでは、何も始めない。起動の時の分は start() が行う
+            guard wasBackground else { return }
+            app.reloadMachinesIfUnread()   // 読めていない間は、前面へ戻るたびに読み直す
             app.connections.setForeground(true)   // 前面へ戻る（つなぐ）
-            if wasBackground { app.unlock.raise(.foreground) }   // (b) 裏から戻った
+            app.unlock.raise(.foreground)   // (b) 裏から戻った
             app.leaveBackground()   // 覚えた知らせを、ここで1つにまとめて出す
             app.pruneMedia()
         }
