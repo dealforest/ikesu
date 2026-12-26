@@ -88,7 +88,7 @@ final class S12SizeTests: E2ECase {
 
     // MARK: - iPhone（(1)・(2)・(3) の、パネルを閉じたままの大きさ。パネルは (3) でシートとして開く）
 
-    // 標準の上限（30秒）を超える理由（slow-tests.d/T29.txt に親が書く理由と同じ）: stty size の値が向きを変えるたびに変わるのを待つ。シートの中のコメントを入れてから向きを変える
+    // 標準の上限（30秒）を超える理由（slow-tests.d/T29c.txt と同じ）: stty size の値が向きを変えるたびに変わるのを待つ。シートの中のコメントを入れてから向きを変える
     func testS12PhoneSize() throws {
         try fixtures.resetHost()
         try fixtures.setBiometry(.approve)
@@ -112,7 +112,7 @@ final class S12SizeTests: E2ECase {
 
     // MARK: - iPad（(1)〜(4)。広い幅で、パネルと端末が並ぶ）
 
-    // 標準の上限（30秒）を超える理由（slow-tests.d/T29.txt に親が書く理由と同じ）: パネルを並べる・向きを変える・コメントを入れ直す、のたびに PC 側の大きさが変わるのを待つ
+    // 標準の上限（30秒）を超える理由（slow-tests.d/T29c.txt と同じ）: パネルを並べる・向きを変える・コメントを入れ直す、のたびに PC 側の大きさが変わるのを待つ
     func testS12IPadSize() throws {
         try fixtures.resetHost()
         try fixtures.setBiometry(.approve)

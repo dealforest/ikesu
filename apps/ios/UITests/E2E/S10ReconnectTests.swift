@@ -8,7 +8,7 @@ final class S10ReconnectTests: E2ECase {
         Fixtures(bridge: bridge, directory: e2eDirectory)
     }
 
-    // 標準の上限（30秒）を超える理由（slow-tests.d/T29.txt に親が書く理由と同じ）: bridge を止めて起こし、中継を止めて起こす。つなぎ直しと自動の認証の記録が増えるのを待つ
+    // 標準の上限（30秒）を超える理由（slow-tests.d/T29c.txt と同じ）: bridge を止めて起こし、中継を止めて起こす。つなぎ直しと自動の認証の記録が増えるのを待つ
     func testS10ReconnectAndReturn() throws {
         let isPhone = { (app: XCUIApplication) in app.frame.width < 600 }
         try fixtures.resetHost()
