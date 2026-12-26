@@ -197,23 +197,35 @@ public struct NativeMenu: Equatable, Sendable {
         if sameRows(as: old) {
             return items.indices.contains(item.index) ? item.index : nil
         }
+        // 題名はメニューごとに1回だけ比べる（行ごとには比べない。decode の行は、いつもメニューの題名と同じ）
+        let titleOfItem = sameText(title, item.title)
+        let sharesTitle = rowsShareMenuTitle
         let hits = items.indices.filter { i in
             let row = items[i]
-            return !row.separator && !row.disabled && sameText(row.title, item.title) && sameText(row.label, item.label) && sameText(row.detail, item.detail)
+            let titleSame = sharesTitle ? titleOfItem : sameText(row.title, item.title)
+            return !row.separator && !row.disabled && titleSame && sameText(row.label, item.label) && sameText(row.detail, item.detail)
         }
         return hits.count == 1 ? hits[0] : nil
     }
-    /// 行の並びが同じか（status と selected は見ない）。
+    /// 行の並びが同じか（status と selected は見ない）。題名は、両方の一覧で行が題名と同じ時だけ、メニューごとに1回比べる。
     private func sameRows(as old: NativeMenu) -> Bool {
-        items.count == old.items.count && zip(items, old.items).allSatisfy { a, b in
-            sameText(a.title, b.title) && sameText(a.label, b.label) && sameText(a.detail, b.detail) && a.separator == b.separator && a.disabled == b.disabled
+        guard items.count == old.items.count else { return false }
+        let titlesSame: Bool? = rowsShareMenuTitle && old.rowsShareMenuTitle ? sameText(title, old.title) : nil
+        return zip(items, old.items).allSatisfy { a, b in
+            (titlesSame ?? sameText(a.title, b.title)) && sameText(a.label, b.label) && sameText(a.detail, b.detail) && a.separator == b.separator && a.disabled == b.disabled
         }
     }
+    /// 全部の行の題名が、メニューの題名と同じか（decode の行は、いつもそう。同じ文字の保存は、比べるのが速く済む）
+    private var rowsShareMenuTitle: Bool {
+        items.allSatisfy { sameText($0.title, title) }
+    }
     /// filterable の手元の絞り込み。**ラベルか詳細の部分一致、大文字と小文字を区別しない**（K/ScreenActivity.kt:918-931）。query が空なら全部。**返す行は、元の行そのまま（index は、元の一覧の番号のまま。行を作り直さない）** = 絞り込んで押した行が、row(for:from:) で正しい番号になる。区切りの行は、絞り込み中は出さない。
+    /// 検索語は1回だけ小文字にして印の列にし、部分一致は KMP（行の長さ＋検索語の長さに比例する）で探す。
     public func filtered(_ query: String) -> [NativeMenuItem] {
         if query.isEmpty { return items }
+        let needle = FoldedNeedle(query)
         return items.filter { row in
-            !row.separator && (containsText(row.label, query) || containsText(row.detail, query))
+            !row.separator && (needle.occurs(in: row.label) || needle.occurs(in: row.detail))
         }
     }
 }
@@ -305,18 +317,52 @@ public enum MenuKeys {
 }
 
 /// 文字の同じかどうか。Swift の == は、結合文字の付き方が違う同じ見た目を同じと見るので、印（スカラー）の列で比べる（PC 側の文字列と同じ単位）。
+/// 同じ記憶の場所・同じ長さの文字は、同じ印の列なので、比べずに同じと返す（同じ題名を行ごとに比べても、速く済む）。
 fileprivate func sameText(_ a: String, _ b: String) -> Bool {
-    a.unicodeScalars.elementsEqual(b.unicodeScalars)
+    if a.utf8.count == b.utf8.count, sharesStorage(a, b) { return true }
+    return a.unicodeScalars.elementsEqual(b.unicodeScalars)
 }
 
-/// 部分一致（大文字と小文字は区別せず、query は空でない）。結合文字で見落とさないよう、小文字にした印の列で探す（Kotlin の contains と同じ単位）。
-fileprivate func containsText(_ text: String, _ query: String) -> Bool {
-    let hay = Array(text.lowercased().unicodeScalars)
-    let needle = Array(query.lowercased().unicodeScalars)
-    guard !needle.isEmpty else { return true }
-    guard hay.count >= needle.count else { return false }
-    for start in 0...(hay.count - needle.count) where hay[start..<(start + needle.count)].elementsEqual(needle) {
-        return true
+/// 2つの文字の中身が、同じ記憶の場所にあるか。両方の中身を同時に開いて比べる（短い文字は、開くたびに別の一時の場所に写されるので、開いた後の番地は比べない）
+fileprivate func sharesStorage(_ a: String, _ b: String) -> Bool {
+    var same = false
+    _ = a.utf8.withContiguousStorageIfAvailable { pa in
+        _ = b.utf8.withContiguousStorageIfAvailable { pb in
+            same = pa.baseAddress != nil && pa.baseAddress == pb.baseAddress
+        }
     }
-    return false
+    return same
+}
+
+/// 検索語（小文字にして印の列にしたもの）と、その部分一致の表（KMP）。一覧の絞り込みで、検索語は1回だけ作る。
+/// 部分一致は、大文字と小文字を区別せず、結合文字で見落とさないよう、小文字にした印の列で探す（Kotlin の contains と同じ単位）。
+fileprivate struct FoldedNeedle {
+    private let pattern: [Unicode.Scalar]
+    private let failure: [Int]
+
+    init(_ query: String) {
+        pattern = Array(query.lowercased().unicodeScalars)
+        var table = [Int](repeating: 0, count: pattern.count)
+        var k = 0
+        if pattern.count > 1 {
+            for i in 1..<pattern.count {
+                while k > 0 && pattern[i] != pattern[k] { k = table[k - 1] }
+                if pattern[i] == pattern[k] { k += 1 }
+                table[i] = k
+            }
+        }
+        failure = table
+    }
+
+    /// text（小文字にして見る）の中に、検索語が出てくるか。検索語が空なら、いつも true
+    func occurs(in text: String) -> Bool {
+        guard !pattern.isEmpty else { return true }
+        var k = 0
+        for c in text.lowercased().unicodeScalars {
+            while k > 0 && c != pattern[k] { k = failure[k - 1] }
+            if c == pattern[k] { k += 1 }
+            if k == pattern.count { return true }
+        }
+        return false
+    }
 }
