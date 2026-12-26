@@ -92,6 +92,24 @@ import IkesuCore
         }
     }
 
+    /// 上限まで重ねたマスを、行の削除・挿入・画面の入れ替えで「最後に書いた位置」へ動かしてから、さらに重ねる。
+    /// 端末は最後のマスを位置で覚えているので、守りが列の前で区切らないと、別の字へ足されて上限を超える
+    func testMovingAFullCellUnderTheLastPositionDoesNotLetItGrow() {
+        let marks = String(repeating: "\u{301}", count: 15)
+        let cases: [(String, String)] = [
+            ("行の削除", "\u{1B}[2;1He" + marks + "\u{1B}[1;1Hx\u{1B}[M" + marks),
+            ("行の挿入", "\u{1B}[1;1He" + marks + "\u{1B}[2;1Hx\u{1B}[1;1H\u{1B}[L" + marks),
+            ("画面の入れ替え", "\u{1B}[1;1He" + marks + "\u{1B}[?1049h\u{1B}[1;1Hx\u{1B}[?1049l" + marks),
+        ]
+        for (name, input) in cases {
+            let view = host(cols: 20, rows: 4)
+            defer { view.removeFromSuperview() }
+            var f = filter(cols: 20, rows: 4)
+            view.feed(f.filter(Data(input.utf8)))
+            XCTAssertEqual(view.cellRows().joined().map { $0.unicodeScalars.count }.max(), 16, name)
+        }
+    }
+
     /// 1マスに足し続ける・全部のマスに重ねる・絵文字をつなぎ続ける。どれも1秒以内に返り、後の字が出る
     func testStackedCharactersReturnInTime() {
         let mark = "\u{301}"
