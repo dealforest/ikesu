@@ -3,9 +3,9 @@ import IkesuProtocol
 @testable import IkesuLink
 
 /// 判断待ちの一覧（選択肢は o1・o2・o3。並びはこの順）
-private func answerPayload(_ ids: [String], options optionIds: [String] = ["o1", "o2", "o3"]) -> [String: JSONValue] {
+private func answerPayload(_ ids: [String], options optionIds: [String] = ["o1", "o2", "o3"], allowText: Bool = true) -> [String: JSONValue] {
     let options: JSONValue = .array(optionIds.map { .object(["id": .string($0)]) })
-    return ["decisions": .array(ids.map { .object(["id": .string($0), "title": .string("題 \($0)"), "notify": .bool(true), "options": options]) })]
+    return ["decisions": .array(ids.map { .object(["id": .string($0), "title": .string("題 \($0)"), "notify": .bool(true), "allow_text": .bool(allowText), "options": options]) })]
 }
 
 /// PC の結果（answer_result）
@@ -122,6 +122,29 @@ final class AnswerTrackerTests: XCTestCase {
         XCTAssertEqual(f.sentAnswers("A")[1].serialized(), first.serialized())
         XCTAssertEqual(f.answers.status(for: "A~d1"), .sending)
         XCTAssertEqual(first.string("sequence"), seq)
+    }
+
+    /// コメントを書けない判断待ちには、下書きのコメントと写真を入れずに固める。書けた時に固めた回答は、後から書けなくなっても、同じ中身で送り直す
+    func testHiddenCommentIsLeftOutButFrozenAnswerIsResentAsIs() async throws {
+        let f = AnswerFixture()
+        try await f.addOperablePC("A", decisions: ["d1", "d2"])
+        _ = f.submit("A~d1", options: ["o2"], text: "はい", images: [Data([1])])
+        f.current("A").emit(.message(cmsg("snapshot", answerPayload(["d1", "d2"], allowText: false))))
+        try await f.rig.until { !f.decision("A~d2").raw.bool("allow_text") }
+        _ = f.submit("A~d2", options: ["o1"], text: "見えない文", images: [Data([2])])
+        let sent = f.sentAnswers("A")
+        XCTAssertEqual(sent.count, 2)
+        XCTAssertEqual(sent[0].string("text"), "はい")
+        XCTAssertEqual(sent[1].string("text"), "")
+        XCTAssertEqual(sent[1].array("images").count, 0)
+        XCTAssertEqual(f.answers.draft(for: "A~d2").text, "見えない文", "下書きには残す")
+        try await f.drop("A")
+        _ = f.answers.awaitReconnect(source: "A")
+        try await f.reconnectHandshake("A")
+        try await f.authenticate("A")
+        f.answers.operable(source: "A")
+        XCTAssertEqual(f.sentAnswers("A").count, 4)
+        XCTAssertEqual(f.sentAnswers("A")[2].serialized(), sent[0].serialized(), "固めた中身のまま送り直す")
     }
 
     /// 切れている間に下書きを変え、一覧から判断待ちを消しても、送り直しは1回目と同じバイト列

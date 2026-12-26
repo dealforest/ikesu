@@ -1120,6 +1120,48 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         try await waitLine(#line) { count(link, "answer") == 1 }
     }
 
+    /// 開いている間に、コメントを書けない物になったら、書きかけのコメントと写真は回答に入れない（下書きには残り、書けるように戻れば、また入る）
+    @MainActor func testAnswerLeavesOutHiddenCommentAndPhotos() async throws {
+        for allowed in [false, true] {
+            let (app, _, link, panel) = try await panelFixture([decision("d1")])
+            let d = try openDetail(panel, "A~d1")
+            d.toggle(option: "o2")
+            d.draft.text = "書きかけ"
+            await d.addAttachment(load: { pngData() })
+            XCTAssertEqual(d.draft.images.count, 1, "前提: 写真が付いている")
+            link.emit(.message(snapshot([decision("d1", allowText: false)])))
+            try await waitLine(#line) { !d.allowText }
+            if allowed {
+                link.emit(.message(snapshot([decision("d1")])))
+                try await waitLine(#line) { d.allowText }
+            }
+            XCTAssertEqual(d.draft.text, "書きかけ", "下書きには残す")
+            d.answer(voiceBusy: false)
+            try await waitLine(#line) { count(link, "answer") == 1 }
+            let sent = answers(link)[0]
+            XCTAssertEqual(sent.array("options"), [.string("o2")], "選んだ物は送る")
+            XCTAssertEqual(sent.string("text"), allowed ? "書きかけ" : "", "書ける \(allowed)")
+            XCTAssertEqual(sent.array("images").count, allowed ? 1 : 0, "書ける \(allowed)")
+            _ = app
+        }
+    }
+
+    /// 写真を読んでいる間に、コメントを書けない物になったら、読み終えた写真を足さない
+    @MainActor func testPhotoLoadedAfterCommentClosedIsDropped() async throws {
+        let (_, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        let held = HeldLoad()
+        async let done: Void = d.addAttachment(load: { await held.load() })
+        try await waitLine(#line) { held.isWaiting }
+        link.emit(.message(snapshot([decision("d1", allowText: false)])))
+        try await waitLine(#line) { !d.allowText }
+        held.release(pngData())
+        await done
+        XCTAssertEqual(d.draft.images, [], "見えない添付を作らない")
+        XCTAssertFalse(d.attachmentLoading, "読み込み中は解ける")
+        XCTAssertNil(d.attachmentError)
+    }
+
     /// 開いている詳細が、コメントを書けない物になったら、録音の持ち主へ知らせる。書けるまま・ほかの判断待ちの変化・閲覧のみでは、知らせない
     @MainActor func testCommentClosedIsToldOnlyForTheOpenDetail() async throws {
         let (app, _, link, panel) = try await panelFixture([decision("d1"), decision("d2")])
