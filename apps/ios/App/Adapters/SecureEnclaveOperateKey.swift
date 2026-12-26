@@ -11,6 +11,16 @@ struct OperateRecord: Codable {
     static let itemName = "operate.key"
     let dataRepresentation: Data   // Secure Enclave の鍵の包み（この端末の Secure Enclave でしか使えない）
     let spki: Data                 // 公開鍵（SPKI の DER）
+
+    /// 項目の中身を読み解く。形が違う・鍵の本体が空・公開鍵が P-256 の SPKI でない時は nil（壊れた値を、PC に登録しない）。
+    /// 本体と公開鍵が組になっているかは見ない: 1つの値として1回で書くので、片方だけ替わることは無い。本体から鍵を戻して比べると、顔・指紋の登録が変わって使えなくなった鍵まで「壊れている」になり、署名の時の作り直し（keyInvalidated）へ進めなくなる
+    static func decode(_ data: Data) -> OperateRecord? {
+        guard let record = try? JSONDecoder().decode(OperateRecord.self, from: data),
+              !record.dataRepresentation.isEmpty,
+              let key = try? P256.Signing.PublicKey(derRepresentation: record.spki),
+              key.derRepresentation == record.spki else { return nil }
+        return record
+    }
 }
 
 /// 署名の役。鍵の本体（keyData）だけを持つ。nil = 鍵を読めなかった・無かった（認証を出さずに投げる）
@@ -96,7 +106,7 @@ struct SecureEnclaveOperateKey: OperateKeyProviding {
             }
             return record.spki
         }
-        guard let record = try? JSONDecoder().decode(OperateRecord.self, from: data) else {
+        guard let record = OperateRecord.decode(data) else {
             throw OperateKeyFailure.failed
         }
         return record.spki
@@ -125,7 +135,7 @@ struct SecureEnclaveOperateKey: OperateKeyProviding {
     /// 項目を1回読む。読めない・無い・読み解けない時は nil
     private static func readRecord(_ secrets: any SecretStoring) -> OperateRecord? {
         guard let data = try? secrets.read(OperateRecord.itemName) else { return nil }
-        return try? JSONDecoder().decode(OperateRecord.self, from: data)
+        return OperateRecord.decode(data)
     }
 
     /// Secure Enclave の鍵を作る。SecAccessControlCreateWithFlags が nil を返したら作らずに失敗（6.7節）

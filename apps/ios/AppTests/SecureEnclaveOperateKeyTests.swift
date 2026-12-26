@@ -1,6 +1,5 @@
 import XCTest
 import CryptoKit
-import os
 @testable import Ikesu
 import IkesuLink
 import IkesuFeatures
@@ -43,7 +42,7 @@ final class SecureEnclaveOperateKeyTests: XCTestCase {
         let broken = Data("壊れた中身".utf8)
         secrets.items[OperateRecord.itemName] = broken
         // 作る所は成功する（作れないから書かなかった、と区別する）
-        let key = SecureEnclaveOperateKey(secrets: secrets, makeRecord: { OperateRecord(dataRepresentation: Data([1]), spki: Data([2])) })
+        let key = SecureEnclaveOperateKey(secrets: secrets, makeRecord: { realRecord() })
         XCTAssertTrue(key.exists)
         XCTAssertNil(key.existingSPKI())
         XCTAssertThrowsError(try key.publicSPKI()) { error in
@@ -53,10 +52,33 @@ final class SecureEnclaveOperateKeyTests: XCTestCase {
         XCTAssertEqual(secrets.items[OperateRecord.itemName], broken)
     }
 
+    /// JSON として読めても、鍵として成り立たない項目（空・鍵でない公開鍵・別の曲線・後ろに余り）は、壊れた物として扱う: 公開鍵を返さず、上書きもしない
+    func testReadableButInvalidRecordsAreRejectedAndNotOverwritten() throws {
+        let good = P256.Signing.PrivateKey().publicKey.derRepresentation
+        let bad: [(String, OperateRecord)] = [
+            ("両方が空", OperateRecord(dataRepresentation: Data(), spki: Data())),
+            ("公開鍵が空", OperateRecord(dataRepresentation: Data([1]), spki: Data())),
+            ("本体が空", OperateRecord(dataRepresentation: Data(), spki: good)),
+            ("公開鍵でない", OperateRecord(dataRepresentation: Data([1]), spki: Data(repeating: 7, count: 91))),
+            ("別の曲線", OperateRecord(dataRepresentation: Data([1]), spki: P384.Signing.PrivateKey().publicKey.derRepresentation)),
+            ("後ろに余り", OperateRecord(dataRepresentation: Data([1]), spki: good + Data([0]))),
+        ]
+        for (name, record) in bad {
+            let secrets = MemorySecrets()
+            let stored = try JSONEncoder().encode(record)
+            secrets.items[OperateRecord.itemName] = stored
+            let key = SecureEnclaveOperateKey(secrets: secrets, makeRecord: { realRecord() })
+            XCTAssertThrowsError(try key.publicSPKI(), name) { XCTAssertEqual($0 as? OperateKeyFailure, .failed, name) }
+            XCTAssertNil(key.existingSPKI(), name)
+            XCTAssertTrue(key.exists, name)
+            XCTAssertEqual(secrets.items[OperateRecord.itemName], stored, name)
+        }
+    }
+
     /// 1つの項目から、公開鍵（SPKI）が返る。exists・existingSPKI・publicSPKI は同じ値
     func testOneItemHoldsKeyAndPublicKeyTogether() throws {
         let secrets = MemorySecrets()
-        let spki = Data(repeating: 7, count: 91)
+        let spki = P256.Signing.PrivateKey().publicKey.derRepresentation
         let record = OperateRecord(dataRepresentation: Data([1, 2, 3]), spki: spki)
         secrets.items[OperateRecord.itemName] = try JSONEncoder().encode(record)
         let key = SecureEnclaveOperateKey(secrets: secrets, makeRecord: { throw OperateKeyFailure.failed })
@@ -84,29 +106,30 @@ final class SecureEnclaveOperateKeyTests: XCTestCase {
     func testWriteFailureIsReportedAndOldKeyRemains() throws {
         let secrets = MemorySecrets()
         secrets.writeError = true
-        let key = SecureEnclaveOperateKey(secrets: secrets, makeRecord: { OperateRecord(dataRepresentation: Data([1]), spki: Data([2])) })
+        let key = SecureEnclaveOperateKey(secrets: secrets, makeRecord: { realRecord() })
         XCTAssertThrowsError(try key.publicSPKI()) { error in
             XCTAssertEqual(error as? OperateKeyFailure, .failed)
         }
         XCTAssertNil(secrets.items[OperateRecord.itemName])
-        let old = try JSONEncoder().encode(OperateRecord(dataRepresentation: Data([8]), spki: Data([9])))
-        secrets.items[OperateRecord.itemName] = old
+        let old = realRecord()
+        secrets.items[OperateRecord.itemName] = try JSONEncoder().encode(old)
         XCTAssertThrowsError(try key.reset()) { error in
             XCTAssertEqual(error as? OperateKeyFailure, .failed)
         }
-        XCTAssertEqual(key.existingSPKI(), Data([9]))
+        XCTAssertEqual(key.existingSPKI(), old.spki)
     }
 
     /// 鍵が無ければ、1回だけ作って書き、次からは書いた物を読む。作り直すと、新しい公開鍵に替わる
     func testKeyIsCreatedOnceThenReadAndReplacedByReset() throws {
         let secrets = MemorySecrets()
-        let made = MadeCount()
-        let key = SecureEnclaveOperateKey(secrets: secrets, makeRecord: { made.next() })
-        XCTAssertEqual(try key.publicSPKI(), Data([1]))
-        XCTAssertEqual(try key.publicSPKI(), Data([1]))
+        let key = SecureEnclaveOperateKey(secrets: secrets, makeRecord: { realRecord() })   // 作るたびに違う鍵
+        let first = try key.publicSPKI()
+        XCTAssertEqual(try key.publicSPKI(), first)
         XCTAssertEqual(secrets.writes, 1)
         try key.reset()
-        XCTAssertEqual(try key.publicSPKI(), Data([2]))
+        let second = try key.publicSPKI()
+        XCTAssertNotEqual(second, first)
+        XCTAssertEqual(try key.publicSPKI(), second)
         XCTAssertEqual(secrets.writes, 2)
     }
 
@@ -139,13 +162,9 @@ final class SecureEnclaveOperateKeyTests: XCTestCase {
     }
 }
 
-/// 作るたびに、違う公開鍵の記録を返す
-private final class MadeCount: Sendable {
-    private let count = OSAllocatedUnfairLock(initialState: UInt8(0))
-    func next() -> OperateRecord {
-        let n = count.withLock { $0 += 1; return $0 }
-        return OperateRecord(dataRepresentation: Data([n]), spki: Data([n]))
-    }
+/// 形の正しい記録（呼ぶたびに違う鍵。鍵の本体は、空でなければよい）
+private func realRecord() -> OperateRecord {
+    OperateRecord(dataRepresentation: Data([1]), spki: P256.Signing.PrivateKey().publicKey.derRepresentation)
 }
 
 /// LAError の userCancel を作る（LAError の初期化子は公開されていないので、NSError で同じ domain と code を作る）

@@ -76,7 +76,7 @@ struct HookOperateKey: OperateKeyProviding {
 
     func signer() -> any OperateSigning {
         let stored = try? secrets.read(OperateRecord.itemName)
-        let record = stored.flatMap { try? JSONDecoder().decode(OperateRecord.self, from: $0) }
+        let record = stored.flatMap { OperateRecord.decode($0) }
         return HookSigner(keyData: record?.dataRepresentation, directory: directory)
     }
 
