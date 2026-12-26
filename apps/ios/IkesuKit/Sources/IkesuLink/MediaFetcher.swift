@@ -113,7 +113,7 @@ public enum MediaState: Equatable, Sendable {
         openToken &+= 1
         state = .idle
     }
-    /// 出している取得を、どこから始めたものでも止める。取得を取り消し、開く操作の番号を進め、state を .idle に戻す。呼ぶのは、取得中の表示の「キャンセル」= T26v だけ（詳細を離れたとき = 下の cancel(decisionId:)、今見ている PC を替えたとき = cancelFromTerminal()）。**media_cancel を送るのは、取っている途中のときだけ**（取り終えて表示の前 = .done・動画の確かめ中は、送らずに state と番号だけ）
+    /// 出している取得を、どこから始めたものでも止める。取得を取り消し、開く操作の番号を進め、state を .idle に戻す。呼ぶのは、取得中の表示の「キャンセル」だけ（詳細を離れたとき = 下の cancel(decisionId:)、今見ている PC を替えたとき = cancelFromTerminal()）。**media_cancel を送るのは、取っている途中のときだけ**（取り終えて表示の前 = .done・動画の確かめ中は、送らずに state と番号だけ）
     public func cancelCurrent() {
         dropActive(sendCancel: true)
         openToken &+= 1

@@ -26,7 +26,7 @@ public enum ManualLink {
     }
 
     /// 登録する公開鍵を、PC の持ち主へ送る1行にする（JSON。キーは並べ替える）。
-    /// name は呼ぶ側が渡す（T19 の `Dependencies.deviceName`）。ここでは受けた文字をそのまま入れる。
+    /// name は呼ぶ側が渡す（`Dependencies.deviceName`）。ここでは受けた文字をそのまま入れる。
     public static func deviceLine(name: String, noisePublicKey: Data, operateSPKI: Data) -> String {   // {"v":1,"kind":"ikesu-device","name":…,"noise":b64url,"operate":b64url}。name は「<機種の種類> (<機種の識別子>)」（例 iPhone (iPhone18,1)。Dependencies.deviceName）
         let value = JSONValue.object([
             "v": .int(1),

@@ -25,7 +25,7 @@ import IkesuLink
     private static let bubbleDelay = Duration.milliseconds(350)
     /// 上へはじいた時の高さ（K/ScreenActivity.kt:707 の 24 dp と同じ数を、点で）
     private static let swipeThreshold = 24.0
-    @ObservationIgnored public var onAction: ((ExtraKeyAction) -> Void)?   // .pickFile・.voice・.submit を画面の側（T24v）へ渡す。.paste はこのモデルが自分で行う（空なら toast「クリップボードが空です」）
+    @ObservationIgnored public var onAction: ((ExtraKeyAction) -> Void)?   // .pickFile・.voice・.submit を画面の側へ渡す。.paste はこのモデルが自分で行う（空なら toast「クリップボードが空です」）
 
     public init(app: AppModel) {
         self.app = app

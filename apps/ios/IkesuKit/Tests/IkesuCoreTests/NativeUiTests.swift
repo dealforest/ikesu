@@ -4,7 +4,7 @@ import IkesuCore
 import IkesuProtocol
 
 /// 合図（OSC 7767）の切り出し・メニューの行の対応づけ・ダイアログの判定・入力の整え方・矢印の列を確かめる。
-/// 期待値は Kotlin（K/NativeUi.kt・K/ScreenActivity.kt・KT/NativeUiTest.kt）の動きと、Skeleton の決まりから決めた。
+/// 期待値は Kotlin（K/NativeUi.kt・K/ScreenActivity.kt・KT/NativeUiTest.kt）の動きと、設計の決まりから決めた。
 final class NativeUiTests: XCTestCase {
     private let E = "\u{1B}"
     private let BEL = "\u{07}"

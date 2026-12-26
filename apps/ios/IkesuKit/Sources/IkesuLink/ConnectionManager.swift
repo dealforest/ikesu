@@ -4,7 +4,7 @@ import IkesuProtocol
 import IkesuCore
 public enum AuthState: Equatable, Sendable { case disconnected, connecting, headingsOnly, awaitingOperateOK, operable }
 public enum LockReason: Equatable, Sendable { case operateExpired, operateRequired, operateRejected, revoked, unknownPolicyClose, overflow, protocolViolation, machineRemoved, keyRegenerated, prepareFailed }   // E21 の3つ（理由不明の 1008 = unknownPolicyClose、受信のあふれ = overflow、復号の失敗・形の違う通 = protocolViolation）は、扱いは同じで、理由だけを区別する。prepareFailed = 接続を作れなかった（E27。**専用の道を作らず、② と同じ片付けを通す**。閉じる接続が無いだけ）
-public enum ConnectionEvent: Equatable, Sendable {   // Coordinator（T19）へ知らせる出来事。1つずつ、起きた順に
+public enum ConnectionEvent: Equatable, Sendable {   // Coordinatorへ知らせる出来事。1つずつ、起きた順に
     case handshakeDone(source: String)   // E1
     case becameOperable(source: String)   // E5 の (1)(2) が済んだ
     case message(source: String, generation: Int, JSONValue)   // このクラスが自分で扱わないメッセージ全部（今の世代のものだけ）
