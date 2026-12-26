@@ -112,6 +112,7 @@ import IkesuLink
     public func register(decisions observer: any DecisionsObserving) { decisionsObservers.append(observer) }
     public func register(detail observer: any DetailObserving) { detailObservers.append(observer) }
     public func detailLeft(decisionId: String) { for o in detailObservers { o.detailLeft(decisionId: decisionId) } }
+    public func commentClosed(decisionId: String) { for o in detailObservers { o.commentClosed(decisionId: decisionId) } }
     /// PC を登録する（forget の (1)〜(6)。置き換えで消える登録は、その時の一覧から計算する）。保存できなければ投げ、何も変えない
     public func addMachine(_ m: Machine) throws { try forget(machineIds: [], adding: m) }
     public func removeMachine(id: String) throws { try forget(machineIds: [id], adding: nil) }

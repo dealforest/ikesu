@@ -90,13 +90,13 @@ final class MediaLinkFinderTests: XCTestCase {
     // 同じ記号が10万個続く入力（2秒以内）。括弧・角括弧・スラッシュの連続で、2次の時間にならないこと。
     func testLongSymbolRunsAreLinear() {
         let n = 100_000
-        let started = Date()
+        let started = cpuNow()
         XCTAssertEqual(MediaLinkFinder.findAll(String(repeating: "/", count: n)).count, 0)
         XCTAssertEqual(MediaLinkFinder.findAll(String(repeating: "[", count: n)).count, 0)
         XCTAssertEqual(MediaLinkFinder.findAll(String(repeating: "(", count: n)).count, 0)
         // 角括弧の連続の後ろに Markdown のリンクが1つ。どの「[」からも同じリンクに当たり、1つだけ残る。
         let markdown = String(repeating: "[", count: n) + "](/a.png)"
         XCTAssertEqual(MediaLinkFinder.findAll(markdown).map { $0.normalizedPath }, ["/a.png"])
-        XCTAssertLessThan(Date().timeIntervalSince(started), 2.0)
+        XCTAssertLessThan(cpuNow() - started, .seconds(2))
     }
 }

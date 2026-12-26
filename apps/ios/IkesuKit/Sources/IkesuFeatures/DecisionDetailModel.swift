@@ -162,6 +162,7 @@ import IkesuLink
     /// (3) **await Attachment.prepare(limit: attachmentLimit, load: load)**。**このモデルが待つのは、この1回だけ**（読む・大きさ・形式・変換・変えた後の大きさは、全部この中で、MainActor の外で進む）。
     /// (4) **戻った後に、もう1回、自分が今の詳細か（panel.detail === self）を見る**。違えば、結果を捨てて終わり。同じなら、読み込み中の数を 1 減らす（数を減らすのは、ここだけ）。
     /// (5) 結果: .failure(.tooLarge) → attachmentError に Attachment.message(.tooLarge)。.failure(.unreadable) → 「画像を開けません」（K/MainActivity.kt:919-922）。
+    ///     **戻った時に allowText が false なら、結果を捨てて終わり**（文も出さない。添付の行が、もう出ていない）。
     ///     .success(中身) → **枚数**（Attachment.check。5枚目になる分は足さず、Attachment.message(.tooMany)）→ 下書きに足す。**(4) から後は、待たずに続けて行う**。
     /// **足すときに draft の公開 setter を通さない**（公開 setter は canEdit が false の間は何も変えない。① で閲覧のみの間に読み終えた写真も足すため、内部の手順で足す）
     public func addAttachment(load: @escaping @MainActor () async -> Data?) async {
@@ -171,6 +172,7 @@ import IkesuLink
         let result = await Attachment.prepare(limit: attachmentLimit, load: load)   // (3)
         guard isCurrent else { return }   // (4) 違えば捨てる（数は減らさない）
         loadingCount -= 1
+        guard allowText else { return }   // 読んでいる間に、コメントを書けない物になった: 見えない添付を作らない
         switch result {   // (5)
         case .failure(.tooLarge):
             attachmentError = Attachment.message(.tooLarge)

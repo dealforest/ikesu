@@ -466,9 +466,9 @@ let expiredText = "ファイルの期限が切れました。もう一度開い�
         let rig = try await makeRig()
         let origin = try failedOrigin(rig)
         let huge = String(repeating: "あ", count: 1_000_000)   // 1 MB 近い
-        let started = ContinuousClock.now
+        let started = cpuNow()
         await rig.viewer.mediaStateChanged(.failed(origin: origin, message: huge))
-        let elapsed = started.duration(to: ContinuousClock.now)
+        let elapsed = cpuNow() - started
         let text = try XCTUnwrap(rig.app.ui.toast)
         XCTAssertLessThan(elapsed, .seconds(1), "1 MB の文でも、1秒以内に戻る")
         XCTAssertLessThanOrEqual(text.unicodeScalars.count, 1100, "知らせは先頭 1,000 スカラーまで")

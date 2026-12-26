@@ -11,11 +11,11 @@ import IkesuLink
 
 // MARK: 試験の材料
 
-/// この処理が使った CPU の時間（同じスレッドで終わる処理だけに使う）。壁時計で比べると、Mac が忙しい時に、処理が重くなくても落ちる
+/// この処理が使った CPU の時間（cpuNow を参照）
 @MainActor fileprivate func cpuTime(_ work: () -> Void) -> Duration {
-    let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+    let start = cpuNow()
     work()
-    return .nanoseconds(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start)
+    return cpuNow() - start
 }
 
 /// 中身を試験から決められる偽の操作用の鍵。Fakes.swift の FakeOperateKey が持たない口（鍵の有無・投げる回数・作り直しの失敗で鍵を変えない）を持つ。

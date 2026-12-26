@@ -343,6 +343,10 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(decisions.panel, [true])
         app.detailLeft(decisionId: "d1")
         XCTAssertEqual(detail.left, ["d1"])
+        XCTAssertEqual(detail.closed, [])
+        app.commentClosed(decisionId: "d2")
+        XCTAssertEqual(detail.closed, ["d2"])
+        XCTAssertEqual(detail.left, ["d1"])
     }
 
     /// 設定を閉じると、設定のシートが閉じる。重ね方の判定は、ui の値をそのまま使う
@@ -531,4 +535,6 @@ final class AppModelTests: XCTestCase {
 @MainActor final class FakeDetailObserver: DetailObserving {
     var left: [String] = []
     func detailLeft(decisionId: String) { left.append(decisionId) }
+    var closed: [String] = []
+    func commentClosed(decisionId: String) { closed.append(decisionId) }
 }

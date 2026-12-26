@@ -67,6 +67,8 @@ import IkesuLink
            app.answers.submittedDecision(for: d.decisionId) == nil {
             closeDetail()
         }
+        // コメントを書けない物になった: 🎤 が消えて止められないので、録音を止める（詳細は開いたまま）
+        if let d = detail, d.locked || !d.allowText { app.commentClosed(decisionId: d.decisionId) }
         if PanelClose.afterAnswer(answeredHere: answeredHere, remaining: app.store.items.count,
                                   sending: app.answers.pendingCount, settingsVisible: app.ui.showSettings) {
             app.setDecisionsShown(false)

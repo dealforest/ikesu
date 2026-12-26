@@ -1,0 +1,268 @@
+import XCTest
+import IkesuCore
+import IkesuFeatures
+import IkesuProtocol
+import IkesuLink
+@MainActor final class ScreenModelTests: XCTestCase {
+    /// モデルは AppModel を弱く持つ。試験の間ずっと生かしておく
+    private var kept: AppModel?
+    /// 端末は弱く持たれるので、試験の間ずっと生かしておく
+    private var stub: ScreenTerminalStub?
+    func testSeams() async {
+        let w = World(); let app = AppModel(w.deps())
+        let s = ScreenModel(app: app); let k = ExtraKeysModel(app: app); let i = InputLineModel(app: app, keys: k)
+        let n = NativeUiModel(app: app); let f = FileSendModel(app: app)
+        _ = [k, f] as [any LockSweeping]; _ = n.shownID; _ = s.status?.inputEnabled
+        let voice = VoiceModel(app: app)                      // T27m（段10）
+        await voice.startForScreen(restoreToInputLine: { i.restore($0) })?.value
+        s.reopenTapped(); s.screenSheetChanged(shown: false); s.panelLayoutChanged(shown: true, compactWidth: true)
+        k.touchDown(ExtraKeys.fixedRow[0], y: 0); k.touchUp(); _ = k.handleLabel
+        XCTAssertEqual(s.status?.button, .openSettings)
+        _ = ScreenStatus.resolve(.init(machineName: nil, keyError: false, auth: .disconnected, lost: .none, isOpening: false, canInput: false, hasLastScreen: false, displayable: true, manualReopenRequired: false))
+        _ = KeyFocusPolicy.forwardsCtrlTab(focus: .terminalInput)
+    }
+
+    private func sentInputs(_ link: FakeLink) -> [Data] {
+        link.sent.compactMap { m -> Data? in
+            guard m["type"]?.stringValue == "screen_input", let d = m["data"]?.stringValue else { return nil }
+            return Data(base64Encoded: d)
+        }
+    }
+
+    /// PC を1台（操作できる）と、画面を1つ開いた状態
+    private func openedScreenModel() async throws -> (AppModel, World, FakeLink, ScreenModel) {
+        let (app, w) = startedApp()
+        let t = ScreenTerminalStub()
+        stub = t
+        app.attachTerminal(t)
+        t.onSize?(80, 24)
+        let link = try await addOperable(app, w, machineOf("a"))
+        try await waitFor { link.sent.contains { $0["type"]?.stringValue == "screen_open" } }
+        link.emit(.message(jmsg("screen_opened", ["screen": .int(5)])))
+        try await waitFor { app.screen.screenId == 5 }
+        kept = app
+        return (app, w, link, ScreenModel(app: app))
+    }
+
+    func testNoPCShowsRow01SettingsButtonAndInputEnabled() {
+        let app = AppModel(World().deps())
+        kept = app
+        let s = ScreenModel(app: app)
+        XCTAssertEqual(s.status?.button, .openSettings, "PC が無い: 表の 1 の行")
+        XCTAssertEqual(s.status?.text, "PC が登録されていません。設定で、PC を登録してください。")
+        XCTAssertEqual(s.inputFieldEnabled, true)
+        XCTAssertEqual(s.machineName, "")
+    }
+
+    func testOperableScreenHasNoStatusAndSendHintPlaceholder() async throws {
+        let (_, _, _, s) = try await openedScreenModel()
+        XCTAssertNil(s.status, "操作できて画面がある時は、表の文を出さない")
+        XCTAssertEqual(s.inputPlaceholder, "ここに打って Enter で送る（空で Enter は改行を送る）")
+        XCTAssertTrue(s.inputFieldEnabled)
+        XCTAssertTrue(s.screenOperable)
+        XCTAssertEqual(s.machineName, "PC a", "操作できる間は閲覧のみの印を付けない")
+    }
+
+    func testReadOnlyMachineNameHasSuffix() async throws {
+        let (app, w) = startedApp()
+        let link = try await addHandshaken(app, w, machineOf("a"))
+        _ = link
+        let s = ScreenModel(app: app)
+        kept = app
+        XCTAssertEqual(s.machineName, "PC a（閲覧のみ）", "閲覧のみの間は名前に印を付ける")
+        XCTAssertFalse(s.screenOperable)
+    }
+
+    func testMachineChoicesMarkDisconnectedMachinesAfterLinkDrops() async throws {
+        let (app, w) = startedApp()
+        kept = app
+        let link = try await addOperable(app, w, machineOf("a"))
+        link.finish(LinkClose(kind: .timeout))
+        try await waitFor { app.connections.sources["a"]?.auth == .disconnected }
+        let s = ScreenModel(app: app)
+        XCTAssertEqual(s.machineChoices.map { $0.label }, ["PC a（未接続）"], "切れた PC は未接続と出す")
+    }
+
+    func testMachineChoicesMarkDisconnectedMachines() async throws {
+        let (app, w) = startedApp()
+        _ = try await addOperable(app, w, machineOf("a"))
+        try app.addMachine(machineOf("b"))
+        let s = ScreenModel(app: app)
+        kept = app
+        XCTAssertEqual(s.machineChoices.map { $0.label }, ["PC a", "PC b（未接続）"])
+    }
+
+    func testSpaceNameOnlyWhileScreenIdExists() async throws {
+        let (_, _, _, s) = try await openedScreenModel()
+        XCTAssertEqual(s.spaceName, "", "スペース名は、画面の番号があるときだけ")
+    }
+
+    func testDecisionCountStartsAtZero() {
+        let app = AppModel(World().deps())
+        kept = app
+        XCTAssertEqual(ScreenModel(app: app).decisionCount, 0)
+    }
+
+    func testMenuTappedSendsF12() async throws {
+        let (_, _, link, s) = try await openedScreenModel()
+        s.menuTapped()
+        XCTAssertEqual(sentInputs(link), [KeyBytes.code(.f(12), mods: [], cursorApp: false)!], "≡ は F12 を送る")
+    }
+
+    func testMenuTappedFailureShowsToast() {
+        let app = AppModel(World().deps())
+        kept = app
+        ScreenModel(app: app).menuTapped()
+        XCTAssertNotNil(app.ui.toast, "送れなかった時は知らせる")
+    }
+
+    /// 送れなかった時に認証を始めるのは、見ている PC に鍵がかかっている時だけ（切れている・画面が無い時に、鍵のかかった別の PC の認証を出さない）
+    func testFailedMenuTapAuthenticatesOnlyTheLockedViewedPC() async throws {
+        for reason in ["切れている", "画面が無い", "鍵"] {
+            let (app, w, link, s) = try await openedScreenModel()
+            if reason == "鍵" {
+                app.connections.lock(source: "a", reason: .operateRequired)
+            } else {
+                _ = try await addHandshaken(app, w, machineOf("b"))
+                if reason == "切れている" {
+                    link.finish(LinkClose(kind: .other))
+                    try await waitFor { app.connections.sources["a"]?.auth == .disconnected }
+                } else {
+                    link.emit(.message(jmsg("screen_closed", ["screen": .int(5)])))
+                    try await waitFor { app.screen.screenId == nil }
+                }
+                XCTAssertEqual(app.connections.sources["b"]?.auth, .headingsOnly, "前提: B は認証を待っている")
+            }
+            let before = w.key.signing.calls
+            s.menuTapped()
+            await settle()
+            XCTAssertNotNil(app.ui.toast, reason)
+            XCTAssertEqual(w.key.signing.calls - before, reason == "鍵" ? 1 : 0, reason)
+        }
+    }
+
+    func testPanelLayoutChangedSetsCompactWidth() {
+        let app = AppModel(World().deps())
+        kept = app
+        let s = ScreenModel(app: app)
+        s.panelLayoutChanged(shown: false, compactWidth: true)
+        XCTAssertTrue(app.ui.compactWidth)
+        s.panelLayoutChanged(shown: false, compactWidth: false)
+        XCTAssertFalse(app.ui.compactWidth)
+    }
+
+    func testScreenSheetChangedSetsUIFlag() {
+        let app = AppModel(World().deps())
+        kept = app
+        let s = ScreenModel(app: app)
+        s.screenSheetChanged(shown: true)
+        XCTAssertTrue(app.ui.screenSheet)
+        s.screenSheetChanged(shown: false)
+        XCTAssertFalse(app.ui.screenSheet)
+    }
+
+    func testReopenTappedAfterScreenClosedOpensAgain() async throws {
+        let (_, _, link, s) = try await openedScreenModel()
+        link.emit(.message(jmsg("screen_closed", ["screen": .int(5)])))
+        try await waitFor { s.status?.button == .reopen }
+        XCTAssertEqual(s.status?.text, "PC の画面が開いていません", "閉じられたら、開き直すボタンを出す")
+        let before = link.sent.filter { $0["type"]?.stringValue == "screen_open" }.count
+        s.reopenTapped()
+        try await waitFor { link.sent.filter { $0["type"]?.stringValue == "screen_open" }.count > before }
+        XCTAssertGreaterThan(link.sent.filter { $0["type"]?.stringValue == "screen_open" }.count, before)
+    }
+
+    private func uiSignal(_ json: String) -> JSONValue {
+        let b = Data([0x1B]) + Data("]7767;ikesu-ui;".utf8) + Data(Data(json.utf8).base64EncodedString().utf8) + Data([0x07])
+        return jmsg("screen_data", ["screen": .int(5), "data": .string(b.base64EncodedString())])
+    }
+
+    func testUnauthorizedCloseShowsRow04() async throws {
+        let (app, w) = startedApp()
+        let link = try await addOperable(app, w, machineOf("a"))
+        kept = app
+        let s = ScreenModel(app: app)
+        link.finish(LinkClose(kind: .unauthorized))
+        try await waitFor { s.status?.text == "中継に入れませんでした" }
+        XCTAssertEqual(s.status?.button, ScreenStatus.Button.none)
+    }
+
+    func testRevokedCloseShowsRow03WithDisabledInput() async throws {
+        let (app, w) = startedApp()
+        let link = try await addOperable(app, w, machineOf("a"))
+        kept = app
+        let s = ScreenModel(app: app)
+        link.finish(LinkClose(kind: .revoked))
+        try await waitFor { s.status?.text == "この端末は PC の登録から外されています。もう一度登録してください" }
+        XCTAssertEqual(s.inputFieldEnabled, false)
+    }
+
+    func testSpaceNameIsEmptyWhileScreenIdIsGone() async throws {
+        let (_, w, link, s) = try await openedScreenModel()
+        link.emit(.message(uiSignal(#"{"kind":"panes","cols":80,"rows":24,"panes":[],"space":"work"}"#)))
+        try await waitFor { s.spaceName == "work" }
+        link.finish(LinkClose(kind: .timeout))
+        await settle()
+        _ = w
+        XCTAssertEqual(s.spaceName, "", "画面の番号が無い間は、スペース名を出さない")
+    }
+
+    func testMachinesWithoutSelectionIsNotRow01() throws {
+        let (app, _) = startedApp()
+        try app.addMachine(machineOf("b"))
+        kept = app
+        let s = ScreenModel(app: app)
+        XCTAssertNotEqual(s.status?.button, .openSettings, "PC が登録されていれば、行 1 ではない")
+    }
+
+    func testKeyErrorShowsRow02WhenMachinesExist() throws {
+        let (app, w) = startedApp()
+        kept = app
+        try app.addMachine(machineOf("a"))
+        w.key.setFailures(publicSPKI: nil, reset: .failed)
+        app.regenerateOperateKey()
+        let s = ScreenModel(app: app)
+        XCTAssertEqual(s.status?.text, "鍵を作れませんでした。設定で、もう一度作ってください。", "鍵の失敗は行 2")
+    }
+
+    func testDecisionCountCountsSnapshotItems() async throws {
+        let (_, _, link, s) = try await openedScreenModel()
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([.object(["id": .string("d1"), "title": .string("t"), "notify": .bool(true)])])])))
+        try await waitFor { s.decisionCount == 1 }
+        XCTAssertEqual(s.decisionCount, 1)
+    }
+
+    func testNotDisplayableIsNotOperable() async throws {
+        let (app, _, _, s) = try await openedScreenModel()
+        XCTAssertTrue(s.screenOperable)
+        app.screen.setDisplayable(false)
+        XCTAssertFalse(s.screenOperable, "表示できない大きさでは、操作できない")
+    }
+
+    func testSpaceNameShownFromPanesWhileScreenOpen() async throws {
+        let (_, _, link, s) = try await openedScreenModel()
+        link.emit(.message(uiSignal(#"{"kind":"panes","cols":80,"rows":24,"panes":[],"space":"work"}"#)))
+        try await waitFor { s.spaceName == "work" }
+        XCTAssertEqual(s.spaceName, "work")
+    }
+
+    func testPanelOpenWideKeepsTerminalSizeSent() async throws {
+        let (app, w, link, s) = try await openedScreenModel()
+        s.panelLayoutChanged(shown: true, compactWidth: false)
+        app.terminal?.onSize?(100, 30)
+        try await waitFor { w.clock.waiting >= 1 }
+        w.clock.advance(by: .seconds(1))
+        try await waitFor { link.sent.contains { $0["type"]?.stringValue == "screen_resize" && $0["cols"]?.intValue == 100 } }
+        XCTAssertTrue(link.sent.contains { $0["type"]?.stringValue == "screen_resize" && $0["cols"]?.intValue == 100 }, "パネルが広い間は、大きさを送る")
+    }
+
+    func testPanelOverCompactHidesTerminalSize() async throws {
+        let (app, w, link, s) = try await openedScreenModel()
+        s.panelLayoutChanged(shown: true, compactWidth: true)
+        app.terminal?.onSize?(110, 40)
+        await settle()
+        w.clock.advance(by: .seconds(1))
+        await settle()
+        XCTAssertFalse(link.sent.contains { $0["type"]?.stringValue == "screen_resize" && $0["cols"]?.intValue == 110 }, "パネルが端末を隠している間は、大きさを送らない")
+    }
+}

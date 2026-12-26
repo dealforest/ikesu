@@ -380,9 +380,9 @@ final class TerminalPressTests: XCTestCase {
     func testAScreenFullOfCornersFinishesWithinTwoSeconds() {
         let screen = TerminalScreenData.fromText(
             [String](repeating: String(repeating: "┼ ", count: 100), count: 100).joined(separator: "\n"), cols: 200, rows: 100)
-        let start = ContinuousClock.now
+        let start = cpuNow()
         XCTAssertNil(TerminalPress.read(screen, col: 100, row: 90).url)
-        XCTAssertLessThan(ContinuousClock.now - start, .seconds(2))
+        XCTAssertLessThan(cpuNow() - start, .seconds(2))
     }
 
     // 同じ記号が10万個続く入力（1行。記号ごとに2秒以内）。どの入力も、文字に比例する時間で終わり、結果も決まっている。
@@ -390,14 +390,14 @@ final class TerminalPressTests: XCTestCase {
         let n = 100_000
         let symbols = ["/", ".", "[", "(", "~", "┌", "a", "%"]
         for symbol in symbols {
-            let started = Date()
+            let started = cpuNow()
             let row = String(repeating: symbol, count: n)
             let b = screen([row])
             let result = TerminalPress.read(b, col: n / 2, row: 1)
             XCTAssertEqual(result.text, row, symbol)
             XCTAssertNil(result.url, symbol)
             XCTAssertNil(result.mediaLink, symbol)
-            XCTAssertLessThan(Date().timeIntervalSince(started), 2.0, "10万個の「\(symbol)」の読み取りが2秒を超えた")
+            XCTAssertLessThan(cpuNow() - started, .seconds(2), "10万個の「\(symbol)」の読み取りが2秒を超えた")
         }
     }
 }

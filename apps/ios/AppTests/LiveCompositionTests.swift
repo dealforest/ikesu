@@ -94,16 +94,18 @@ import IkesuFeatures
             let started = try making.makeLink(for: machine(relay: relay, room: room))
             started.start()
             defer { started.close() }
-            // 始めた1本が届くまで、届いた接続の最初の行を集める（状態を見て待つ。上限は1回2秒）
-            while !requests.contains(where: { $0.contains(room) }) {
-                requests.append(try XCTUnwrap(nextRequest(listener), "始めた1本が届く"))
+            // 始めた1本が届くまで、届いた接続の最初の行を集める（状態を見て待つ。上限は1回2秒）。
+            // 混んでいると、何も書かずに閉じて、つなぎ直すことがある。それは飛ばす（8回まで）
+            for _ in 0..<8 where !requests.contains(where: { $0.contains(room) }) {
+                let text = try XCTUnwrap(nextRequest(listener), "始めた1本が届く")
+                if !text.isEmpty { requests.append(text) }
             }
         }
         XCTAssertEqual(requests.count, 2)
         XCTAssertFalse(requests.contains { $0.contains(b64(1)) }, "作っただけの方は、始まっていない")
     }
 
-    /// 次に届いた接続の、最初に届いた文字（2秒来なければ nil）
+    /// 次に届いた接続の、最初に届いた文字（2秒来なければ nil。何も書かずに閉じた接続は空）
     private func nextRequest(_ listener: Int32) -> String? {
         var ready = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
         guard poll(&ready, 1, 2_000) == 1 else { return nil }
@@ -114,7 +116,7 @@ import IkesuFeatures
         guard poll(&readable, 1, 2_000) == 1 else { return nil }
         var buffer = [UInt8](repeating: 0, count: 4_096)
         let count = recv(arrived, &buffer, buffer.count, 0)
-        return count > 0 ? String(decoding: buffer.prefix(count), as: UTF8.self) : nil
+        return String(decoding: buffer.prefix(max(count, 0)), as: UTF8.self)
     }
 
     private func loopbackAddress(port: UInt16) -> sockaddr_in {
@@ -182,33 +184,6 @@ import IkesuFeatures
         }
     }
 
-    // MARK: 「使えない」を返す仮の実装
-
-    /// NoQRScanner: prepare は unsupported。start は始めず、失敗の知らせを1回返す（動いたふりをしない）
-    func testNoQRScannerReportsUnsupportedAndFailsStart() async {
-        let scanner = NoQRScanner()
-        let readiness = await scanner.prepare()
-        XCTAssertEqual(readiness, .unsupported)
-        var failures = 0
-        var texts: [String] = []
-        scanner.start(onText: { texts.append($0) }, onFailure: { failures += 1 })
-        XCTAssertEqual(failures, 1)
-        XCTAssertEqual(texts, [])
-        scanner.stop()
-    }
-
-    /// NoSpeech: isAvailable は false。許可は通らない。start は投げず、stop は空の文字、cancel は何もしない
-    func testNoSpeechIsUnavailableAndReturnsEmpty() async throws {
-        let speech = NoSpeech()
-        XCTAssertFalse(speech.isAvailable)
-        let granted = await speech.requestAccess()
-        XCTAssertFalse(granted)
-        XCTAssertNoThrow(try speech.start())
-        let text = try await speech.stop()
-        XCTAssertEqual(text, "")
-        speech.cancel()
-    }
-
     // MARK: 端末の名前
 
     /// 「<機種の種類> (<機種の識別子>)」。空でなく、「 (」と「)」を含む
@@ -230,8 +205,8 @@ import IkesuFeatures
         XCTAssertTrue(deps.operateKey is SecureEnclaveOperateKey, "本物の鍵")
         XCTAssertFalse(deps.urlPolicy.accepts("ws://127.0.0.1:8791"))
         XCTAssertFalse(deps.urlPolicy.allowInsecureLoopback)
-        XCTAssertTrue(deps.qr is NoQRScanner, "QR の実装が入るまでは「使えない」")
-        XCTAssertTrue(deps.speech is NoSpeech, "音声の実装が入るまでは「使えない」")
+        XCTAssertTrue(deps.qr is DataScannerAdapter, "QR は読み取りのアダプター")
+        XCTAssertTrue(deps.speech is SFSpeechAdapter, "音声は SFSpeechAdapter を使う")
         let link = """
         {"v":1,"kind":"ikesu-link","relay":"ws://127.0.0.1:8791","room":"\(b64(1))","bridge":"\(b64(2))","device":"\(B64.urlEncode(Data(repeating: 3, count: 16)))","tag":"\(String(repeating: "a", count: 64))","name":"PC"}
         """

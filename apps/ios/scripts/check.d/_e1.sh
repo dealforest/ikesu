@@ -1,0 +1,81 @@
+# E1 の共通の関数（直接は実行しない）。e1-iphone・e1-ipad・e1-final が、check-lib.sh と _project.sh の後に読む。
+# 作業の場所は $CHECK_IOS（check.sh が cd する）。パスは相対で書く（rm・mkdir の決まり）。
+
+# 端末1台ぶんの結果だけを消す（ほかの端末・保存の分離の結果は消さない）。引数: iphone か ipad
+e1_clean_device() {
+  rm -rf ".build/ui-$1.xcresult" ".build/app-$1.xcresult"
+}
+
+# 保存の分離の結果を消す
+e1_clean_keychain() {
+  rm -rf .build/keychain-write.xcresult .build/keychain-read.xcresult
+}
+
+# 4つの結果（ui・app の iPhone と iPad）が全部あるか。無いものの名前を出して失敗する。引数: 結果の置き場
+e1_require_results() {
+  local dir="$1" n missing=""
+  for n in ui-iphone app-iphone ui-ipad app-ipad; do
+    [ -d "$dir/$n.xcresult" ] || missing="$missing $dir/$n.xcresult"
+  done
+  if [ -n "$missing" ]; then
+    echo "失敗: 結果が足りない:${missing}（先に e1-iphone・e1-ipad を流す）" >&2
+    return 1
+  fi
+}
+
+# 立てた相手を止めて消す（立てていなければ何もしない。2回呼んでも同じ）。
+E1_HOST_DIR=""
+e1_stop_host() {
+  [ -n "$E1_HOST_DIR" ] || return 0
+  local dir="$E1_HOST_DIR"
+  E1_HOST_DIR=""
+  IKESU_E2E_DIR="$dir" env -u BASH_ENV -u ENV "$CHECK_IOS/e2e/run.sh" --stop || true
+}
+
+# 1台ぶんの E1: 相手を立てる → UI テスト（本物の相手が要る試験）→ アプリの単体試験と軽い UI テスト → 相手を止める。
+# 引数: 端末の部品名（iphone・ipad）、端末の名前。1つでも失敗したら、そこで止めて失敗で返す。
+e1_device_run() {
+  local d="$1" device="$2" T rc=0
+  e1_clean_device "$d"
+  build_ui_tests "$device" || return 1
+  T="$(env -u BASH_ENV -u ENV "$CHECK_IOS/e2e/run.sh" --env-only)" || return 1
+  E1_HOST_DIR="$T"
+  # 途中で失敗しても、期限や利用者に止められても、相手を残さない
+  trap e1_stop_host EXIT
+  export IKESU_E2E_DIR="$T"
+  export TEST_RUNNER_IKESU_E2E_DIR="$T"
+  run_ui_tests ".build/ui-$d.xcresult" "$device" "UITests/required-e1-$d.txt" || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    check_result ".build/ui-$d.xcresult" "UITests/required-e1-$d.txt" || rc=$?
+  fi
+  if [ "$rc" -eq 0 ]; then
+    run_ui_tests ".build/app-$d.xcresult" "$device" .build/app-classes.txt "UITests/required-a1-$d.txt" || rc=$?
+  fi
+  if [ "$rc" -eq 0 ]; then
+    check_result ".build/app-$d.xcresult" .build/app-classes.txt "UITests/required-a1-$d.txt" || rc=$?
+  fi
+  e1_stop_host
+  unset IKESU_E2E_DIR TEST_RUNNER_IKESU_E2E_DIR
+  return "$rc"
+}
+
+# 保存の分離の1回: 構成（UITest か Debug）・結果の場所・一覧（1行1試験）。iPhone のシミュレータで流す。
+# 流す試験の指定は一覧から作る（only_testing_args）。失敗したら失敗で返す。
+e1_keychain_run() {
+  local config="$1" result="$2" list="$3" args_text line args=() rc=0
+  args_text="$(only_testing_args "$list")" || return 1
+  while IFS= read -r line; do args+=("$line"); done <<< "$args_text"
+  rm -rf "$result"
+  boot_device "$IPHONE" || return 1
+  xcodebuild test \
+    -project Ikesu.xcodeproj -scheme Ikesu -configuration "$config" \
+    -destination "platform=iOS Simulator,name=$IPHONE" \
+    -resultBundlePath "$result" \
+    -collect-test-diagnostics never \
+    -test-timeouts-enabled YES \
+    -default-test-execution-time-allowance 60 \
+    -maximum-test-execution-time-allowance 60 \
+    CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
+    "${args[@]}" || rc=$?
+  return "$rc"
+}

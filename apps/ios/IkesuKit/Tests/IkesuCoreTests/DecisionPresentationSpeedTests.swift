@@ -20,10 +20,10 @@ final class DecisionPresentationSpeedTests: XCTestCase {
             fields["k19999"] = .int(-1)
             changed = .object(fields)
         }
-        let start = ContinuousClock.now
+        let start = cpuNow()
         XCTAssertTrue(DecisionPresentation.sameForDisplay([a], [b]))
         XCTAssertFalse(DecisionPresentation.sameForDisplay([a], [changed]))
-        XCTAssertLessThan(ContinuousClock.now - start, .seconds(1))
+        XCTAssertLessThan(cpuNow() - start, .seconds(1))
     }
 
     // 結合文字の違うキーは、同じキーと見ない（添字で引いても、UTF-16 で確かめる）
@@ -46,18 +46,18 @@ final class DecisionPresentationSpeedTests: XCTestCase {
     // 2万の選択肢を全部選んだ一覧 → 1秒以内（組ごとも同じ）
     func testOptionRowsWithTwentyThousandSelectedOptionsIsFast() {
         let ids = (0..<20_000).map { "o\($0)" }
-        let start = ContinuousClock.now
+        let start = cpuNow()
         let rows = DecisionPresentation.optionRows(item: options(20_000), selected: ids, groupChoice: [:])
-        XCTAssertLessThan(ContinuousClock.now - start, .seconds(1))
+        XCTAssertLessThan(cpuNow() - start, .seconds(1))
         XCTAssertEqual(rows.count, 20_000)
         XCTAssertTrue(rows.allSatisfy { $0.checked })
     }
 
     func testOptionRowsOfOneGroupWithTwentyThousandMembersIsFast() {
         let ids = (0..<20_000).map { "o\($0)" }
-        let start = ContinuousClock.now
+        let start = cpuNow()
         let rows = DecisionPresentation.optionRows(item: options(20_000, group: "g"), selected: ids, groupChoice: ["g": "o5"])
-        XCTAssertLessThan(ContinuousClock.now - start, .seconds(1))
+        XCTAssertLessThan(cpuNow() - start, .seconds(1))
         XCTAssertEqual(rows.count, 1, "同じ組は1つの行")
         XCTAssertEqual(rows.first?.id, "o0", "選んだ物（先頭から探して最初の物）")
         XCTAssertTrue(rows.first?.checked ?? false)

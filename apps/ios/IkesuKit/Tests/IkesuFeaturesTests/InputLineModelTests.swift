@@ -1,0 +1,309 @@
+import XCTest
+import IkesuCore
+import IkesuLink
+import IkesuFeatures
+
+/// 入力欄（送る・修飾キーとの組み合わせ・声から戻す・外付けキー・端末を選ぶ状態）
+@MainActor final class InputLineModelTests: XCTestCase {
+    private struct Fixture {
+        let app: AppModel
+        let w: World
+        let link: FakeLink
+        let keys: ExtraKeysModel
+        let line: InputLineModel
+    }
+
+    private func operable() async throws -> Fixture {
+        let (app, w, link) = try await openedScreen()
+        let keys = ExtraKeysModel(app: app)
+        return Fixture(app: app, w: w, link: link, keys: keys, line: InputLineModel(app: app, keys: keys))
+    }
+
+    private func sent(_ link: FakeLink) -> [Data] {
+        link.sent.compactMap { m -> Data? in
+            guard m["type"]?.stringValue == "screen_input", let s = m["data"]?.stringValue else { return nil }
+            return Data(base64Encoded: s)
+        }
+    }
+
+    private let ctrl = ExtraKey(label: "CTRL", main: .modifier(.ctrl))
+
+    private func pressCtrl(_ f: Fixture) {
+        f.keys.touchDown(ctrl, y: 0); f.keys.touchUp()
+    }
+
+    // MARK: 入力の変化と修飾キー
+
+    func testTypingWithoutModifierOnlyUpdatesText() async throws {
+        let f = try await operable()
+        f.line.changed("c")
+        XCTAssertEqual(f.line.text, "c")
+        XCTAssertTrue(sent(f.link).isEmpty, "修飾キーが無ければ送らない")
+    }
+
+    func testInsertedCharacterWithCtrlIsSentAndRemoved() async throws {
+        let f = try await operable()
+        pressCtrl(f)
+        f.line.changed("c")
+        XCTAssertEqual(sent(f.link), [KeyBytes.text("c", mods: .ctrl)], "CTRL を待ったまま c を打つと、Ctrl+C")
+        XCTAssertEqual(f.line.text, "", "送った文字は欄から取り除く")
+        XCTAssertEqual(f.keys.pendingMods, [], "送れた時に CTRL は外れる")
+    }
+
+    func testInsertedCharacterInMiddleIsDetected() async throws {
+        let f = try await operable()
+        f.line.restore("ab")
+        pressCtrl(f)
+        f.line.changed("aXb")
+        XCTAssertEqual(sent(f.link), [KeyBytes.text("X", mods: .ctrl)], "途中に挿入された文字を送る")
+        XCTAssertEqual(f.line.text, "ab", "挿入の前の文字に戻す")
+    }
+
+    func testInsertedCharacterAtFrontIsDetected() async throws {
+        let f = try await operable()
+        f.line.restore("ab")
+        pressCtrl(f)
+        f.line.changed("Xab")
+        XCTAssertEqual(sent(f.link), [KeyBytes.text("X", mods: .ctrl)], "先頭に挿入された文字も送る")
+    }
+
+    func testPastedTwoCharactersAreNotSent() async throws {
+        let f = try await operable()
+        pressCtrl(f)
+        f.line.changed("cd")
+        XCTAssertTrue(sent(f.link).isEmpty, "1文字の挿入でないものは送らない")
+        XCTAssertEqual(f.line.text, "cd")
+        XCTAssertEqual(f.keys.pendingMods, .ctrl, "送らなければ、CTRL は残す")
+    }
+
+    func testDeletionIsNotSent() async throws {
+        let f = try await operable()
+        f.line.restore("ab")
+        pressCtrl(f)
+        f.line.changed("a")
+        XCTAssertTrue(sent(f.link).isEmpty, "削除は送らない")
+        XCTAssertEqual(f.line.text, "a")
+    }
+
+    func testRestoredTextIsNotTreatedAsTyped() async throws {
+        let f = try await operable()
+        f.line.restore("c")
+        pressCtrl(f)
+        f.line.changed("c")
+        XCTAssertTrue(sent(f.link).isEmpty, "声から戻した文字は、打った文字として扱わない")
+        XCTAssertEqual(f.keys.pendingMods, .ctrl)
+    }
+
+    func testControlCharacterIsNotSent() async throws {
+        let f = try await operable()
+        pressCtrl(f)
+        f.line.changed("\u{01}")
+        XCTAssertTrue(sent(f.link).isEmpty, "0x20 より小さい文字は送らない")
+    }
+
+    func testFailedSendKeepsTextAndModifier() async throws {
+        let (app, w) = startedApp()
+        let keys = ExtraKeysModel(app: app)
+        let line = InputLineModel(app: app, keys: keys)
+        keys.touchDown(ctrl, y: 0); keys.touchUp()
+        line.changed("c")
+        XCTAssertEqual(line.text, "c", "送れなかった時は文字を残す")
+        XCTAssertEqual(keys.pendingMods, .ctrl, "送れなかった時は修飾キーを残す")
+        XCTAssertNil(app.ui.toast, "打った文字の送れなかった時は知らせない（知らせは Enter・≡・追加のキーの最初の一打）")
+        _ = w
+    }
+
+    // MARK: 送る（Enter・⏎）
+
+    func testSubmitSendsLineAndClears() async throws {
+        let f = try await operable()
+        f.line.restore("hi")
+        f.line.submit()
+        XCTAssertEqual(sent(f.link), [Data("hi".utf8)])
+        XCTAssertEqual(f.line.text, "", "送れた時は欄を空にする")
+    }
+
+    func testSubmitEmptySendsEnterWithModifier() async throws {
+        let f = try await operable()
+        f.keys.touchDown(ExtraKey(label: "SHIFT", main: .modifier(.shift)), y: 0); f.keys.touchUp()
+        f.line.submit()
+        XCTAssertEqual(sent(f.link), [KeyBytes.code(.enter, mods: .shift, cursorApp: false)!], "欄が空なら、⇧⏎")
+        XCTAssertEqual(f.keys.pendingMods, [], "送れた時に外れる")
+    }
+
+    func testSubmitSingleCharacterWithCtrl() async throws {
+        let f = try await operable()
+        f.line.restore("c")
+        pressCtrl(f)
+        f.line.submit()
+        XCTAssertEqual(sent(f.link), [KeyBytes.text("c", mods: .ctrl)], "ちょうど1文字なら、修飾キーを付ける")
+        XCTAssertEqual(f.line.text, "")
+    }
+
+    func testSubmitTwoCharactersKeepsModifier() async throws {
+        let f = try await operable()
+        f.line.restore("cd")
+        pressCtrl(f)
+        f.line.submit()
+        XCTAssertEqual(sent(f.link), [Data("cd".utf8)], "2文字以上は、修飾キーを付けずに送る")
+        XCTAssertEqual(f.keys.pendingMods, .ctrl, "修飾キーは残す")
+    }
+
+    /// Return で送れなかった時、認証を始めるのは、見ている PC に鍵がかかっている時だけ
+    func testFailedSubmitAuthenticatesOnlyTheLockedViewedPC() async throws {
+        for locked in [false, true] {
+            let f = try await operable()
+            if locked {
+                f.app.connections.lock(source: "a", reason: .operateRequired)
+            } else {
+                _ = try await addHandshaken(f.app, f.w, machineOf("b"))
+                f.link.finish(LinkClose(kind: .other))
+                try await waitFor { f.app.connections.sources["a"]?.auth == .disconnected }
+            }
+            f.line.restore("hi")
+            let before = f.w.key.signing.calls
+            f.line.submit()
+            await settle()
+            XCTAssertNotNil(f.app.ui.toast)
+            XCTAssertEqual(f.w.key.signing.calls - before, locked ? 1 : 0, "鍵 \(locked)")
+            XCTAssertEqual(f.line.text, "hi")
+        }
+    }
+
+    func testSubmitFailureShowsToastAndKeepsText() async throws {
+        let (app, w) = startedApp()
+        let keys = ExtraKeysModel(app: app)
+        let line = InputLineModel(app: app, keys: keys)
+        line.restore("hi")
+        line.submit()
+        XCTAssertEqual(line.text, "hi", "送れなかった時は文字を残す")
+        XCTAssertNotNil(app.ui.toast)
+        _ = w
+    }
+
+    // MARK: 外付けキー
+
+    func testHardwareKeyPrintableIsAccepted() async throws {
+        let f = try await operable()
+        XCTAssertTrue(f.line.hardwareKey(usage: 4, characters: "a", charactersIgnoringModifiers: "a", mods: []))
+        XCTAssertEqual(sent(f.link), [Data("a".utf8)])
+        f.line.hardwareKeyReleased(usage: 4)
+    }
+
+    func testHardwareKeyModifierOnlyIsRejectedAndStopsRepeat() async throws {
+        let f = try await operable()
+        XCTAssertFalse(f.line.hardwareKey(usage: 224, characters: "", charactersIgnoringModifiers: "", mods: []))
+        XCTAssertTrue(sent(f.link).isEmpty)
+    }
+
+    func testHardwareKeyOnceSendsOneCharacter() async throws {
+        let f = try await operable()
+        f.line.hardwareKeyOnce(usage: 4, characters: "a", charactersIgnoringModifiers: "a", mods: [])
+        await settle()
+        XCTAssertEqual(sent(f.link), [Data("a".utf8)], "一回の呼び出しで一打")
+    }
+
+    func testHardwareKeyDoesNotConsumePendingModifier() async throws {
+        let f = try await operable()
+        pressCtrl(f)
+        XCTAssertTrue(f.line.hardwareKey(usage: 4, characters: "x", charactersIgnoringModifiers: "x", mods: []))
+        XCTAssertEqual(f.keys.pendingMods, .ctrl, "外付けキーは、待っている修飾キーを外さない")
+    }
+
+    // MARK: 端末を選ぶ状態・片付け
+
+    func testTerminalChosenStartsTrueAndFollowsEditing() async throws {
+        let f = try await operable()
+        XCTAssertTrue(f.line.terminalChosen)
+        f.line.fieldEditingBegan()
+        XCTAssertFalse(f.line.terminalChosen)
+        f.line.terminalChosenByUser()
+        XCTAssertTrue(f.line.terminalChosen)
+    }
+
+    func testSelectedMachineChangedClearsText() async throws {
+        let f = try await operable()
+        f.line.restore("abc")
+        f.line.selectedMachineChanged(to: "b")
+        XCTAssertEqual(f.line.text, "", "PC を替えたら、打ちかけの文字を捨てる")
+    }
+
+    func testHardwareKeysStoppedCancelsRepeat() async throws {
+        let f = try await operable()
+        f.line.hardwareKeysStopped()
+        f.w.clock.advance(by: .milliseconds(10))
+        XCTAssertEqual(sent(f.link), [], "止めても、何も送らない")
+    }
+
+    private func menuOpenOnScreen5(_ f: Fixture) async throws {
+        let text = #"{"kind":"menu","title":"pick","sel":0,"filterable":false,"items":[{"label":"a","detail":"","separator":false,"disabled":false,"status":""}]}"#
+        let b = Data([0x1B]) + Data("]7767;ikesu-ui;".utf8) + Data(Data(text.utf8).base64EncodedString().utf8) + Data([0x07])
+        f.link.emit(.message(jmsg("screen_data", ["screen": .int(5), "data": .string(b.base64EncodedString())])))
+        try await waitFor { f.app.screen.menu != nil }
+    }
+
+    func testChangedAfterPCSwitchUsesEmptyPreviousText() async throws {
+        let f = try await operable()
+        f.line.restore("a")
+        f.line.selectedMachineChanged(to: "b")
+        pressCtrl(f)
+        f.line.changed("ba")
+        XCTAssertTrue(sent(f.link).isEmpty, "PC を替えたら、前に見た文字も空になる")
+    }
+
+    func testReplacementIsNotSent() async throws {
+        let f = try await operable()
+        f.line.restore("ab")
+        pressCtrl(f)
+        f.line.changed("xcd")
+        XCTAssertTrue(sent(f.link).isEmpty, "置き換えは、1文字の挿入ではないので送らない")
+        XCTAssertEqual(f.line.text, "xcd")
+    }
+
+    func testEnterWithControlCharacterKeepsModifierAndSendsRaw() async throws {
+        let f = try await operable()
+        f.line.restore("\u{01}")
+        pressCtrl(f)
+        f.line.submit()
+        XCTAssertEqual(sent(f.link), [Data([0x01])], "制御の1文字には修飾キーを付けず、そのまま送る")
+        XCTAssertEqual(f.keys.pendingMods, .ctrl, "修飾キーは残す")
+    }
+
+    func testEnterWhileHeldKeepsTextWithoutToast() async throws {
+        let f = try await operable()
+        try await menuOpenOnScreen5(f)
+        f.line.restore("hi")
+        f.line.submit()
+        XCTAssertEqual(f.line.text, "hi", "持っている時は文字を残す")
+        XCTAssertNil(f.app.ui.toast, "持っている時は知らせない")
+        XCTAssertTrue(sent(f.link).isEmpty)
+    }
+
+    func testHardwareRepeatStopsWhenKeyNotSent() async throws {
+        let f = try await operable()
+        XCTAssertTrue(f.line.hardwareKey(usage: 4, characters: "a", charactersIgnoringModifiers: "a", mods: []))
+        try await waitFor { f.w.clock.waiting >= 1 }
+        XCTAssertFalse(f.line.hardwareKey(usage: 224, characters: "", charactersIgnoringModifiers: "", mods: []))
+        f.w.clock.advance(by: .milliseconds(500))
+        await settle()
+        XCTAssertEqual(sent(f.link).count, 1, "送らないキーを押したら、くり返しを止める")
+    }
+
+    func testHardwareKeyRepeatsWhileHeld() async throws {
+        let f = try await operable()
+        XCTAssertTrue(f.line.hardwareKey(usage: 4, characters: "a", charactersIgnoringModifiers: "a", mods: []))
+        try await waitFor { f.w.clock.waiting >= 1 }
+        f.w.clock.advance(by: .milliseconds(350))
+        try await waitFor { self.sent(f.link).count == 2 }
+        XCTAssertEqual(sent(f.link).count, 2, "押し続けるとくり返す")
+    }
+
+    func testHardwareKeyOnceDoesNotRepeat() async throws {
+        let f = try await operable()
+        f.line.hardwareKeyOnce(usage: 4, characters: "a", charactersIgnoringModifiers: "a", mods: [])
+        await settle()
+        f.w.clock.advance(by: .seconds(1))
+        await settle()
+        XCTAssertEqual(sent(f.link).count, 1, "一打は、離した知らせを自分で出すので、くり返さない")
+    }
+}

@@ -14,7 +14,7 @@ regenerate_project() {
 }
 
 # アプリの単体試験の一覧を作る: AppTests/ の *Tests.swift のファイル名（= クラス名）から
-# IkesuAppTests/<クラス> の行を .build/app-classes.txt に書く。KeychainIsolationTests は除く（T29 が専用に流す）。
+# IkesuAppTests/<クラス> の行を .build/app-classes.txt に書く。KeychainIsolationTests は除く（e1-final が、2つの構成で専用に流す）。
 app_test_classes() {
   mkdir -p .build
   : > .build/app-classes.txt
@@ -85,18 +85,24 @@ boot_device() {
     return 1
   fi
 }
-device_is_booted() { xcrun simctl list devices booted | grep -qF "$1 ("; }
+# 今動いている端末の一覧を1回読み、その中にあれば yes、無ければ no を書く。一覧を取れなければ失敗する（「動いていない」と取り違えると、利用者の端末を止める）
+booted_state() {
+  local list
+  list="$(xcrun simctl list devices booted)" || { echo "失敗: 動いているシミュレータの一覧を取れない" >&2; return 1; }
+  if grep -qF "$1 (" <<< "$list"; then echo yes; else echo no; fi
+}
 
 # UI テストと単体試験を、1台の端末で流す（先に build_ui_tests を呼ぶ）。引数: 結果の場所 端末の名前 一覧…（一覧は only_testing_args に渡すもの）。
 # 固まった試験は 60秒で止める（分の単位の切り上げ。合否の時間は check-xcresult.py が見る）。
 # -collect-test-diagnostics never は付ける（設計 9章「試験の時間」）。
 run_ui_tests() {
-  local result="$1" device="$2" only=() line args booted=0 rc=0
+  local result="$1" device="$2" only=() line args already booted=0 rc=0
   shift 2
   args="$(only_testing_args "$@")" || return 1   # 一覧がおかしければ、何も流さずに止める
   while IFS= read -r line; do only+=("$line"); done <<< "$args"
   rm -rf "$result"
-  if ! device_is_booted "$device"; then booted=1; fi
+  already="$(booted_state "$device")" || return 1   # 分からなければ、何も流さず、端末も触らない
+  if [ "$already" = no ]; then booted=1; fi
   if ! boot_device "$device"; then
     if [ "$booted" -eq 1 ]; then xcrun simctl shutdown "$device" || true; fi
     return 1

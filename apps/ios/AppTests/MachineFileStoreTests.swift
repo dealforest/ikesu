@@ -170,4 +170,28 @@ import IkesuFeatures
         XCTAssertTrue(isFolder.boolValue)
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
     }
+
+    /// 印（保護とバックアップからの除外）は、一時ファイルがまだ空の時に付ける（途中でアプリが落ちても、印の無い中身が残らない）。保存も、退避も
+    func testMarksAreSetWhileTheTempFileIsStillEmpty() throws {
+        try write("こわれている")
+        let seen = Recorder()
+        let watched = MachineFileStore(url: file, mark: { temp in
+            seen.add("\(temp.lastPathComponent):\(try Data(contentsOf: temp).count)")
+        })
+        try watched.preserveUnreadable()
+        try watched.save([machine("A")])
+        XCTAssertEqual(seen.log, ["machines.unreadable.json.tmp:0", "machines.json.tmp:0"], "名前:その時の大きさ")
+        XCTAssertEqual(try String(contentsOf: store.unreadableURL, encoding: .utf8), "こわれている")
+        XCTAssertEqual(try store.load().map(\.id), ["A"])
+    }
+
+    /// 印を付けられなければ、書かずに投げる（元のファイルはそのまま・一時ファイルは残らない）
+    func testUnmarkableTempFileIsNotWritten() throws {
+        try store.save([machine("A")])
+        let broken = MachineFileStore(url: file, mark: { _ in throw CocoaError(.fileWriteNoPermission) })
+        XCTAssertThrowsError(try broken.save([machine("B")])) { XCTAssertEqual($0 as? MachineFileError, .writeFailed) }
+        XCTAssertThrowsError(try broken.preserveUnreadable()) { XCTAssertEqual($0 as? MachineFileError, .writeFailed) }
+        XCTAssertEqual(try store.load().map(\.id), ["A"])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["machines.json"])
+    }
 }

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ja">
+<head><meta charset="utf-8"><title>ikesu-html-probe-all</title></head>
+<body>
+<p id="mark">IKESU-PROBE-START</p>
+<script>
+// S14 用: 通信のしかたを全部、順に試す1つの HTML（設計 7.2）。
+// 試す処理の直前に、画面の印（IKESU-PROBE <番号>/<全部の数>）を進める。移動とフォームの送信は最後に試す。
+// 最後まで進んだら、決まった最後の文字（IKESU-PROBE-END）にする。相手の番号（@HTTP_PORT@）は put の時に埋める。
+(function () {
+  var H = "http://127.0.0.1:@HTTP_PORT@";
+  var mark = document.getElementById("mark");
+  var steps = [
+    { way: "img", mark: "IKESU-PROBE 1/14", run: function () { var i = new Image(); i.src = H + "/probe/img"; document.body.appendChild(i); } },
+    { way: "fetch", mark: "IKESU-PROBE 2/14", run: function () { fetch(H + "/probe/fetch").catch(function () {}); } },
+    { way: "xhr", mark: "IKESU-PROBE 3/14", run: function () { var x = new XMLHttpRequest(); x.open("GET", H + "/probe/xhr"); x.send(); } },
+    { way: "link", mark: "IKESU-PROBE 4/14", run: function () { var l = document.createElement("link"); l.rel = "stylesheet"; l.href = H + "/probe/link.css"; document.head.appendChild(l); } },
+    { way: "script", mark: "IKESU-PROBE 5/14", run: function () { var s = document.createElement("script"); s.src = H + "/probe/script.js"; document.head.appendChild(s); } },
+    { way: "iframe", mark: "IKESU-PROBE 6/14", run: function () { var f = document.createElement("iframe"); f.src = H + "/probe/iframe"; document.body.appendChild(f); } },
+    { way: "websocket", mark: "IKESU-PROBE 7/14", run: function () { new WebSocket("ws://127.0.0.1:@HTTP_PORT@/probe/ws"); } },
+    { way: "beacon", mark: "IKESU-PROBE 8/14", run: function () { navigator.sendBeacon(H + "/probe/beacon", "x"); } },
+    { way: "download", mark: "IKESU-PROBE 9/14", run: function () { var a = document.createElement("a"); a.href = H + "/probe/download.bin"; a.download = "probe.bin"; document.body.appendChild(a); a.click(); } },
+    { way: "link-click", mark: "IKESU-PROBE 10/14", run: function () { var a = document.createElement("a"); a.href = H + "/probe/link"; a.textContent = "link"; document.body.appendChild(a); a.click(); } },
+    { way: "form", mark: "IKESU-PROBE 11/14", run: function () { var f = document.createElement("form"); f.method = "get"; f.action = H + "/probe/form"; document.body.appendChild(f); f.submit(); } },
+    { way: "window-open", mark: "IKESU-PROBE 12/14", run: function () { window.open(H + "/probe/open"); } },
+    { way: "location", mark: "IKESU-PROBE 13/14", run: function () { location.href = H + "/probe/location"; } },
+    { way: "meta-refresh", mark: "IKESU-PROBE 14/14", run: function () { var m = document.createElement("meta"); m.httpEquiv = "refresh"; m.content = "0;url=" + H + "/probe/meta"; document.head.appendChild(m); } }
+  ];
+  var i = 0;
+  function next() {
+    if (i >= steps.length) { mark.textContent = "IKESU-PROBE-END"; return; }
+    var s = steps[i++];
+    mark.textContent = s.mark;
+    try { s.run(); } catch (e) {}
+    setTimeout(next, 300);
+  }
+  setTimeout(next, 300);
+})();
+</script>
+</body>
+</html>

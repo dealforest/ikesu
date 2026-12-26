@@ -3,3 +3,4 @@ Ikesu.xcodeproj/
 Local.xcconfig
 DerivedData/
 e2e/.tmp/
+*.profraw

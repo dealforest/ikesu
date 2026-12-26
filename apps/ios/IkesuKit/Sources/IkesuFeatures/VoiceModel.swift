@@ -14,6 +14,8 @@ import IkesuLink
     @ObservationIgnored private var number = 0
     /// 今の録音（state が .idle なら nil）。始めた時の値を持つ。待ちから戻った後は、ここを読み直すのではなく、戻る前に受け取った値を使う
     @ObservationIgnored private var session: Session?
+    /// 許可を待っている準備（やめたら取り消す）
+    @ObservationIgnored private var preparing: Task<Void, Never>?
 
     /// 1回の録音の、始めた時の値（持ち主・PC・送り先・入力欄へ戻す関数）
     private struct Session {
@@ -58,12 +60,11 @@ import IkesuLink
         return begin(.screen(source: source ?? ""), source: source, target: app.screen.currentTarget(), restore: restoreToInputLine)
     }
     /// コメントへ足す。文字になったら、**その判断待ちの下書き（app.answers）に VoiceText.append で足す**（詳細を離れていても足す）。**足すのは、その判断待ちが store.items にあり、その PC の本文を読めて（canReadBody。切れて閲覧のみ、を含む）、status が .idle・.failed の時だけ。ほかは、黙って捨てる**（知らせを出さない。文字にしている間は answer(voiceBusy:) が送らせないので、「送った後に終わる」は、画面の操作からは起きない）
-    /// **PC は、判断待ちから引く**（呼ぶ側に渡させない。別の PC を渡すと、その PC の鍵がかかっても止まらない）。一覧に無い・見出しだけ（鍵がかかった後）なら、始めない
-    @discardableResult public func startForComment(decisionId: String) -> Task<Void, Never>? {
+    /// **始められるのは、今開いている詳細からだけ**（detail.canStartVoice を、押した時にここで見る。閲覧のみ・閉じた詳細・コメントの無い判断待ちからは、始めない。画面の 🎤 が押せるかと同じ1つの条件）。判断待ちと PC は、その詳細から引く。始めた後に閲覧のみになった時は、続ける
+    @discardableResult public func startForComment(_ detail: DecisionDetailModel) -> Task<Void, Never>? {
         message = nil
-        guard state == .idle,
-              let item = app.store.items.first(where: { $0.id == decisionId }), !app.connections.isLocked(item) else { return nil }
-        return begin(.comment(decisionId: decisionId), source: item.source, target: nil, restore: nil)
+        guard state == .idle, detail.canStartVoice else { return nil }
+        return begin(.comment(decisionId: detail.decisionId), source: detail.source, target: nil, restore: nil)
     }
     /// 録音を止めて、結果を行き先へ。空 =「声を聞き取れませんでした」、SpeechFailure.noAudio =「録音できませんでした」、.failed = その文（無ければ「文字起こしに失敗しました」）。5秒で返らなければ speech.cancel() して「文字起こしに失敗しました」。**stop() の返り・投げ・5秒の時計のどれも、上の番号の決まりを通す**（文字にしている間に cancel()・片付けで止まり、その後に別の録音が始まっていれば、遅れた結果も時計も、何もしない）
     public func stop() async {
@@ -100,10 +101,11 @@ import IkesuLink
     }
     /// 利用者が詳細を離れた: **その判断待ちの準備中・録音中なら**、止めて捨て、「画面を移ったので、録音を止めました」。文字にしている間なら何もしない（続ける）
     public func detailLeft(decisionId: String) {
-        guard let current = session, current.owner == .comment(decisionId: decisionId) else { return }
-        guard state == .preparing || state == .recording else { return }
-        abandon()
-        app.showToast("画面を移ったので、録音を止めました")
+        dropComment(decisionId: decisionId, reason: "画面を移ったので、録音を止めました")
+    }
+    /// 開いている詳細が、コメントを書けない物になった: その判断待ちの準備中・録音中なら、止めて捨て、「コメントを書けなくなったので、録音を止めました」。文字にしている間なら何もしない（終わった時に、書けなければ黙って捨てる）
+    public func commentClosed(decisionId: String) {
+        dropComment(decisionId: decisionId, reason: "コメントを書けなくなったので、録音を止めました")
     }
     /// 設計 7.6 の片付けの表の、このクラスの行。③ で準備中・録音中・文字起こし中のものは止めて捨て、app.showToast（「アプリから離れたので、録音を止めました」。裏にいる間の showToast は、戻った時に出る = AppModel.showToast の決まり）
     public func sweep(_ scope: SweepScope) {
@@ -128,6 +130,14 @@ import IkesuLink
 
     // MARK: 内部
 
+    /// その判断待ちの準備中・録音中なら、止めて捨てて、理由を知らせる
+    private func dropComment(decisionId: String, reason: String) {
+        guard let current = session, current.owner == .comment(decisionId: decisionId) else { return }
+        guard state == .preparing || state == .recording else { return }
+        abandon()
+        app.showToast(reason)
+    }
+
     /// 録音を始める手順（startForScreen・startForComment の共通）
     private func begin(_ owner: Owner, source: String?, target: SendTarget?, restore: ((String) -> Void)?) -> Task<Void, Never>? {
         guard speech.isAvailable else {
@@ -139,7 +149,9 @@ import IkesuLink
         session = Session(number: n, owner: owner, source: source, target: target, restore: restore)
         self.owner = owner
         state = .preparing
-        return Task { [weak self] in await self?.prepare(number: n) }
+        let task = Task { [weak self] in if let self { await self.prepare(number: n) } }
+        preparing = task
+        return task
     }
 
     /// 許可を待ち、返ったら、その場で録音を始める
@@ -159,6 +171,7 @@ import IkesuLink
             message = "録音を始められませんでした: " + Self.failureText(error)
             return
         }
+        preparing = nil
         state = .recording
     }
 
@@ -180,6 +193,7 @@ import IkesuLink
         case .comment(let decisionId):
             guard let item = app.store.items.first(where: { $0.id == decisionId }) else { return }   // 判断待ちが無くなった: 黙って捨てる
             guard app.connections.canReadBody(source: item.source) else { return }   // 鍵がかかった PC の下書きへは入れない（切れて閲覧のみなら、読めるので入れる）
+            guard item.raw.bool("allow_text") else { return }   // 文字にしている間に、コメントを書けない物になった: 黙って捨てる
             switch app.answers.status(for: decisionId) {
             case .idle, .failed: break
             default: return   // 送った後・送信中: 黙って捨てる
@@ -218,6 +232,8 @@ import IkesuLink
     /// 録音を終える（番号を進め、持ち主と状態を戻す）
     private func endSession() {
         number += 1
+        preparing?.cancel()   // マイクの許可を待っている間にやめたら、続きの音声認識の許可を聞かない
+        preparing = nil
         session = nil
         owner = nil
         state = .idle

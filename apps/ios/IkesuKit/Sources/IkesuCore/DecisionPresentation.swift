@@ -199,7 +199,10 @@ public enum DecisionPresentation {
         }
         if item.bool("machine_down") { out.append(.warning("出どころのマシンに接続できないため送れません")) }
         let reauthURL = item.string("reauth_url")
-        if !reauthURL.isEmpty { out.append(.warning("SSH の再承認が必要です\n\(reauthURL)")) }
+        if !reauthURL.isEmpty {
+            let text = "SSH の再承認が必要です\n\(reauthURL)"
+            out.append(.warning(text))
+        }
         let retryError = item.string("retry_error")
         if !retryError.isEmpty { out.append(.warning(retryError)) }
         if !rest.isEmpty { out.append(.body(rest)) }

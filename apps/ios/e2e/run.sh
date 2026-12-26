@@ -106,16 +106,17 @@ start_bridge() { # <a|b>
   local pc="$1" before
   before="$(bridge_count "$pc")"
   ik_as_bg "$pc" "bridge-$pc" "$T/$pc-bridge.log" bridge android run
-  wait_until 20 bridge_connected "$pc" "${before:-0}" || die "PC $pc の bridge が中継につながりません（$T/$pc-bridge.log）"
+  wait_until 20 bridge_connected "$pc" "${before:-0}" || die "PC $pc の bridge が中継につながりません: $(tail -n 3 "$T/$pc-bridge.log")"
 }
 
 start_pc() { # <a|b>: サーバー → 中継の設定（無いときだけ）→ bridge
   local pc="$1"
   mkdir -p "$pc/.config/ikesu" "$pc/b" "$pc/c" "$pc/s"
   # 非ログインの shell にする（macOS の /etc/bashrc が、ユーザー名とホスト名の入った PS1 を出すのを避ける）。
-  printf 'onboarding = false\n\n[terminal]\nshell_mode = "non_login"\n' > "$pc/.config/ikesu/config.toml"
+  # allow_nested: 試験を ikesu のペインの中から流すと、祖先にふだんの ikesu サーバーがいて、起動を断られる。
+  printf 'onboarding = false\n\n[terminal]\nshell_mode = "non_login"\n\n[experimental]\nallow_nested = true\n' > "$pc/.config/ikesu/config.toml"
   ik_as_bg "$pc" "server-$pc" "$T/$pc-server.log" server
-  wait_until 20 ik_as "$pc" server ping >/dev/null 2>&1 || die "PC $pc の ikesu サーバーが起きません（$T/$pc-server.log）"
+  wait_until 20 ik_as "$pc" server ping >/dev/null 2>&1 || die "PC $pc の ikesu サーバーが起きません: $(tail -n 3 "$T/$pc-server.log")"
   if [ ! -f "$pc/c/relay.json" ]; then
     ik_as "$pc" bridge android relay-setup --url "ws://127.0.0.1:$RELAY_PORT" --key "$RELAY_KEY" >/dev/null \
       || die "PC $pc の relay-setup が失敗"
@@ -343,7 +344,7 @@ cmd_put() {
   case "$kind" in
     png) printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==' | base64 -d > "$T/$pc/$name.png" ;;
     html) printf '<!doctype html><meta charset="utf-8"><title>ikesu-e2e</title><p>IKESU-HTML-OK</p>\n' > "$T/$pc/$name.html" ;;
-    html-probe-all) die "html-probe-all は T29 が作る（未実装）" ;;
+    html-probe-all) sed -e "s/@HTTP_PORT@/$HTTP_PORT/g" "$HERE/html-probe-all.html" > "$T/$pc/$name.html" ;;
     *) die "種類が違う: $kind" ;;
   esac
 }

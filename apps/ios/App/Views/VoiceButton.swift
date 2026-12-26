@@ -1,0 +1,58 @@
+import SwiftUI
+import IkesuFeatures
+
+/// 🎤。押せるかは voice.buttonEnabled(for:canStart:) の1つだけで決める。自分の録音中は「止める」。
+/// start は同期（呼ぶ側は Task で包まない）。止めるときだけ voice.stop() を Task で待つ。
+struct VoiceButton: View {
+    let voice: VoiceModel
+    let owner: VoiceModel.Owner
+    let canStart: Bool
+    let start: () -> Void
+
+    private var recordingHere: Bool { voice.owner == owner && voice.state == .recording }
+
+    private var valueText: String {
+        guard voice.owner == owner else { return "待機" }
+        switch voice.state {
+        case .idle: return "待機"
+        case .preparing: return "準備中"
+        case .recording: return "録音中"
+        case .transcribing: return "文字にしています"
+        }
+    }
+
+    /// 理由の文。持ち主が今の物か、持ち主が無い（待ちが終わって戻った後の失敗の文）時だけ出す。ほかの持ち主の録音の失敗は、このボタンには出さない
+    private var shownMessage: String? {
+        guard let message = voice.message else { return nil }
+        return voice.owner == nil || voice.owner == owner ? message : nil
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 8) {
+            button
+            if let message = shownMessage {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                    .textSelection(.enabled)
+            }
+        }
+    }
+
+    private var button: some View {
+        Button {
+            if recordingHere {
+                Task { await voice.stop() }
+            } else {
+                start()
+            }
+        } label: {
+            Image(systemName: recordingHere ? "stop.circle.fill" : "mic.fill")
+                .imageScale(.large)
+                .frame(minWidth: 44, minHeight: 44)
+        }
+        .disabled(!voice.buttonEnabled(for: owner, canStart: canStart))
+        .accessibilityLabel(recordingHere ? "録音を止める" : "話して入力")
+        .accessibilityValue(valueText)
+    }
+}

@@ -45,7 +45,8 @@ public enum SpeechFailure: Error, Equatable, Sendable { case noAudio, failed(Str
 /// パネルの開閉（panelShownChanged）は、AppModel.setDecisionsShown と openSettings が、ui.showDecisions の値が実際に変わったときだけ呼ぶ（幅の変化では呼ばない）
 @MainActor public protocol DecisionsObserving: AnyObject { func decisionsOrAnswersChanged(answered: Bool); func panelShownChanged(_ shown: Bool) }
 /// 利用者が詳細を離れた（一覧へ戻る・別の詳細を開く・パネルを閉じる・設定へ移る）。DecisionsPanelModel が、詳細を閉じる・替える1か所から app.detailLeft を呼ぶ。実装するのは VoiceModel（その判断待ちの準備中・録音中なら止めて捨てる）。片付け（sweep）では呼ばない
-@MainActor public protocol DetailObserving: AnyObject { func detailLeft(decisionId: String) }
+/// commentClosed は、開いている詳細が、コメントを書けない物になった（新しい一覧で allow_text が false になった・見出しだけになった）。🎤 が消えて止められなくなるので、DecisionsPanelModel が、一覧が変わるたびに見て呼ぶ
+@MainActor public protocol DetailObserving: AnyObject { func detailLeft(decisionId: String); func commentClosed(decisionId: String) }
 public enum ScenePhase3: Sendable { case active, inactive, background }   // 画面で使う境界（UIKit を触るもの）は @MainActor。SecretStoring・OperateKeyProviding・MachinePersisting・PreferencesStoring は付けない
 @MainActor public struct Dependencies {   // 項目の名前と public init の引数の順は Skeleton の Boundaries.swift のとおり
     public var secrets: any SecretStoring

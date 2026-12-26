@@ -263,6 +263,11 @@ final class ShutdownFlowTests: XCTestCase {
         XCTAssertEqual(app.connections.sources["A"]?.auth, .connecting, "古い接続の握手では、つながった扱いにしない")
         XCTAssertEqual(w.key.signing.calls, 0)
         XCTAssertEqual(old.sent.count, 0)
+        // 古い接続の終わりが後から来ても、新しい接続には何も起きない（終わりを待っている処理も、ここで終わる）
+        old.finish(LinkClose(kind: .local))
+        await w.clock.settle()
+        XCTAssertEqual(w.links.made.count, 2)
+        XCTAssertEqual(app.connections.sources["A"]?.auth, .connecting)
     }
 
     /// サ（前面へ戻った・回線が戻った）× 接続: つなぎ中のものは、二重に始めない

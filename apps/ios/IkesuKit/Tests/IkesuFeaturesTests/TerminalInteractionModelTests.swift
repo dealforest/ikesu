@@ -1,0 +1,872 @@
+import XCTest
+import os
+import IkesuProtocol
+import IkesuCore
+import IkesuLink
+import IkesuFeatures
+
+// 端末の指・ポインタの操作（設計 3.3 の C6〜C8・7.0・6.7、9.1）の試験。
+// 偽の時計（World.clock）で、慣性の1こまを進める（本当の時間では待たない）。
+
+/// 中身を試験が決める端末の偽物（長押しが読む文字）
+@MainActor private final class ContentTerminal: TerminalRendering {
+    var screen: TerminalScreenData
+    private(set) var fontSizeSets: [Double] = []
+    var fontSize: Double = 12 { didSet { fontSizeSets.append(fontSize) } }
+    init(_ text: String) { screen = TerminalScreenData.fromText(text, cols: 40, rows: 5) }
+    func feed(_ data: Data) {}
+    func reset() {}
+    func snapshot() -> TerminalScreenData { screen }
+    var cellSize: (width: Double, height: Double) { (8, 16) }
+    var cursorKeysApplicationMode = false
+    var onReply: ((Data) -> Void)?
+    var onSize: ((Int, Int) -> Void)?
+    var onCellSize: ((Int, Int) -> Void)?
+    var onDisplayable: ((Bool) -> Void)?
+}
+
+/// 保存の偽物（値を覚える）。試験が読み戻す
+private final class MemPrefs: PreferencesStoring, Sendable {
+    private let values = OSAllocatedUnfairLock<[String: Double]>(initialState: [:])
+    init(_ initial: [String: Double] = [:]) { values.withLock { $0 = initial } }
+    func double(_ key: String) -> Double? { values.withLock { $0[key] } }
+    func set(_ value: Double, _ key: String) { values.withLock { $0[key] = value } }
+    var all: [String: Double] { values.withLock { $0 } }
+}
+
+/// 試験の材料一式。PC A は操作できる画面を開いた状態
+@MainActor private struct Rig {
+    let app: AppModel
+    let w: World
+    let link: FakeLink
+    let term: ContentTerminal
+    let m: TerminalInteractionModel
+}
+
+/// 起動した AppModel（World の偽物。保存は、渡したもの）
+@MainActor private func startedAppWith(prefs: any PreferencesStoring) -> (AppModel, World) {
+    let w = World()
+    var d = w.deps()
+    d.preferences = prefs
+    let app = AppModel(d)
+    try? w.key.reset()
+    w.key.signing.setOutcome(.signed(Data([1])))
+    app.start()
+    return (app, w)
+}
+
+@MainActor private func rig(_ text: String = "plain", prefs: any PreferencesStoring = MemPrefs()) async throws -> Rig {
+    let (app, w) = startedAppWith(prefs: prefs)
+    let term = ContentTerminal(text)
+    let link = try await addOperableWithScreen(app, w, "A", terminal: term)
+    let m = TerminalInteractionModel(app: app)
+    return Rig(app: app, w: w, link: link, term: term, m: m)
+}
+
+/// 偽の接続へ送られた screen_input の中身（送った順。送れなかった試みも入る）
+@MainActor private func inputs(_ link: FakeLink) -> [Data] {
+    link.sent.filter { $0["type"]?.stringValue == "screen_input" }
+        .map { Data(base64Encoded: $0["data"]?.stringValue ?? "") ?? Data() }
+}
+
+private func click(_ col: Int, _ row: Int, button: Int = 0) -> Data { KeyBytes.click(col: col, row: row, button: button) }
+private func wheelUp(_ n: Int, _ col: Int, _ row: Int) -> Data {
+    var d = Data()
+    for _ in 0..<n { d.append(KeyBytes.wheel(up: true, col: col, row: row)) }
+    return d
+}
+
+/// 偽の時計で、慣性の1こま（16 ミリ秒）を n 回進める。進めるたびに、慣性の待ちが1つ増えたのを確かめてから進める。
+/// base は、慣性を始める前の待ちの数（AppModel の1時間ごとの掃除が、常に1つ待っている）
+@MainActor private func stepInertia(_ w: World, _ n: Int, base: Int) async throws {
+    for _ in 0..<n {
+        try await w.clock.untilWaiting(base + 1)
+        w.clock.advance(by: .milliseconds(16))
+        await settle()
+    }
+}
+
+
+/// PC の一覧のメニュー（ikesu の合図）を、画面のバイトとして端末へ流す。出ている間、画面は入力を止める（.held）
+@MainActor private func showPCMenu(_ r: Rig) throws {
+    let json = String(decoding: try JSONSerialization.data(withJSONObject: [
+        "kind": "menu", "title": "pick", "sel": 0, "filterable": false,
+        "items": [["label": "a", "detail": "", "separator": false, "disabled": false, "status": ""] as [String: Any]]
+    ], options: [.sortedKeys]), as: UTF8.self)
+    let signal = Data([0x1B]) + Data("]7767;ikesu-ui;".utf8) + Data(Data(json.utf8).base64EncodedString().utf8) + Data([0x07])
+    r.link.emit(.message(jmsg("screen_data", ["screen": .int(1), "data": .string(signal.base64EncodedString())])))
+}
+
+// MARK: 計算（IkesuCore）
+
+final class TerminalGesturesTests: XCTestCase {
+    func testWheelStepsOnePerThreeRowsKeepingTheRemainder() {
+        var s = TerminalGestures.Scroll()
+        XCTAssertEqual(TerminalGestures.wheelSteps(dragRows: 10, state: &s), 3)
+        XCTAssertEqual(s.remainder, 1, accuracy: 1e-9, "1行ぶんが残る")
+        XCTAssertEqual(TerminalGestures.wheelSteps(dragRows: 2, state: &s), 1, "残りの1と合わせて3行")
+        XCTAssertEqual(s.remainder, 0, accuracy: 1e-9)
+    }
+
+    func testWheelStepsExactlyThreeAndBelowThree() {
+        var s = TerminalGestures.Scroll()
+        XCTAssertEqual(TerminalGestures.wheelSteps(dragRows: 2.9, state: &s), 0, "3行に届かない")
+        XCTAssertEqual(TerminalGestures.wheelSteps(dragRows: 0.1, state: &s), 1, "ちょうど3行で1つ")
+        XCTAssertEqual(TerminalGestures.wheelSteps(dragRows: 3, state: &s), 1)
+        XCTAssertEqual(s.remainder, 0, accuracy: 1e-9)
+    }
+
+    func testWheelStepsNegativeDirectionTruncatesTowardZero() {
+        var s = TerminalGestures.Scroll()
+        XCTAssertEqual(TerminalGestures.wheelSteps(dragRows: -10, state: &s), -3, "下へのホイールは符号が逆")
+        XCTAssertEqual(s.remainder, -1, accuracy: 1e-9)
+        XCTAssertEqual(TerminalGestures.wheelSteps(dragRows: .nan, state: &s), 0, "数でない値は何もしない")
+        XCTAssertEqual(s.remainder, -1, accuracy: 1e-9, "数でない値は端数を変えない")
+    }
+
+    func testInertiaStartsAtTheReleaseSpeed() {
+        let v = 100.0
+        let early = TerminalGestures.inertia(velocity: v, elapsed: 1e-4)
+        XCTAssertEqual(early / 1e-4, v, accuracy: v * 0.01, "離した速さで動き出す（1%以内）")
+    }
+
+    func testInertiaTotalMatchesTheAndroidConstants() {
+        // 速さ 100 行/秒の総距離。摩擦 0.015・減速の率 ln(0.78)/ln(0.9)・変曲点 0.35・物理係数（160dpi を 1 行 16 点で割った値）から、手で求めた値
+        XCTAssertEqual(TerminalGestures.inertia(velocity: 100, elapsed: 1000), 27.4657, accuracy: 0.0005)
+        XCTAssertEqual(TerminalGestures.inertia(velocity: 100, elapsed: 0.2), 27.465668 * (1 - pow(1 - 0.2 / 0.784733, 1 / 0.35)), accuracy: 0.001, "途中の値も同じ曲線")
+    }
+
+    func testInertiaSignFollowsVelocity() {
+        let up = TerminalGestures.inertia(velocity: 80, elapsed: 0.5)
+        let down = TerminalGestures.inertia(velocity: -80, elapsed: 0.5)
+        XCTAssertGreaterThan(up, 0)
+        XCTAssertEqual(down, -up, accuracy: 1e-9)
+    }
+
+    func testInertiaStopsAtItsTotalAndGrowsBeforeThat() {
+        let v = 100.0
+        let a = TerminalGestures.inertia(velocity: v, elapsed: 0.2)
+        let b = TerminalGestures.inertia(velocity: v, elapsed: 0.4)
+        XCTAssertGreaterThan(b, a, "止まる前は増える")
+        let end1 = TerminalGestures.inertia(velocity: v, elapsed: 1000)
+        let end2 = TerminalGestures.inertia(velocity: v, elapsed: 2000)
+        XCTAssertEqual(end1, end2, accuracy: 1e-9, "終わった後は変わらない")
+        XCTAssertGreaterThan(end1, b, "総距離は途中の値より大きい")
+    }
+
+    func testInertiaIsZeroWithoutSpeedOrTime() {
+        XCTAssertEqual(TerminalGestures.inertia(velocity: 0, elapsed: 1), 0)
+        XCTAssertEqual(TerminalGestures.inertia(velocity: 100, elapsed: 0), 0)
+        XCTAssertEqual(TerminalGestures.inertia(velocity: 100, elapsed: -1), 0)
+    }
+
+    func testFontSizeIsKeptBetweenSevenAndTwentyEight() {
+        XCTAssertEqual(TerminalGestures.fontSize(base: 13, scale: 0.1), 7, "下は 7")
+        XCTAssertEqual(TerminalGestures.fontSize(base: 13, scale: 100), 28, "上は 28")
+        XCTAssertEqual(TerminalGestures.fontSize(base: 13, scale: 2), 26)
+        XCTAssertEqual(TerminalGestures.fontSize(base: 13, scale: 1), 13)
+    }
+}
+
+// MARK: 模型（IkesuFeatures）
+
+@MainActor final class TerminalInteractionModelTests: XCTestCase {
+    func testSeams() {
+        let w = World(); let app = AppModel(w.deps())
+        let rec = Recorder(); app.attachTerminal(FakeTerminal(rec))
+        let m = TerminalInteractionModel(app: app)
+        m.longPress(col: 1, row: 1); m.choose(.openLink)
+        XCTAssertEqual(w.urls.opened, []); XCTAssertNil(w.pasteboard.string)
+    }
+
+    // PC のメニューが出ている間（.held）
+
+    func testTapWhilePCMenuIsShownSendsNothing() async throws {
+        let r = try await rig()
+        try showPCMenu(r)
+        try await waitFor { r.app.screen.menu != nil }
+        var taps = 0
+        r.m.onTerminalTapped = { taps += 1 }
+        r.m.tap((3, 2))
+        r.m.doubleTap()
+        XCTAssertEqual(inputs(r.link), [], "PC のメニューの間は、入力を送らない（.held）")
+        XCTAssertEqual(taps, 1, "端末の短い押しの知らせは、送れなくても来る")
+    }
+
+    func testDraggingWhilePCMenuIsShownEndsTheOperation() async throws {
+        let r = try await rig()
+        r.m.dragBegan()
+        r.m.dragged(rows: 0.5, col: 2, row: 2)   // 送り先を固める（まだ端数だけ）
+        try showPCMenu(r)
+        try await waitFor { r.app.screen.menu != nil }
+        r.m.dragged(rows: 3, col: 2, row: 2)
+        XCTAssertEqual(inputs(r.link), [], "メニューの間の動きは .held。その操作は終わる")
+        r.app.screen.dismissMenu()   // PC のメニューを閉じると Esc を1つ送る（ScreenSession の決まり）
+        let afterDismiss = inputs(r.link)
+        XCTAssertEqual(afterDismiss.last, Data([0x1B]), "閉じた時の Esc だけが増える")
+        r.m.dragged(rows: 3, col: 2, row: 2)
+        XCTAssertEqual(inputs(r.link), afterDismiss, "メニューが消えても、同じ操作は終わったまま")
+        r.w.clock.advance(by: .seconds(4))   // 閉じる操作の3秒を過ぎる（PC の返事が無い）→ 画面を開き直す
+        await settle()
+        r.link.emit(.message(jmsg("screen_opened", ["screen": .int(2), "terminal_reply": .bool(false)])))
+        try await waitFor { r.app.screen.screenId == 2 && r.app.screen.acceptsUserInput }
+        r.m.dragged(rows: 0, col: 2, row: 2)   // 同じ操作はまだ終わったまま（送り先の番号が替わっても）
+        r.m.dragBegan()
+        r.m.dragged(rows: 3, col: 2, row: 2)
+        XCTAssertEqual(inputs(r.link).last, wheelUp(1, 2, 2), "次の操作では送る")
+    }
+
+    func testDoubleTapWhilePCMenuIsShownSendsNothingMore() async throws {
+        let r = try await rig()
+        r.m.tap((3, 2))
+        try showPCMenu(r)
+        try await waitFor { r.app.screen.menu != nil }
+        r.m.doubleTap()
+        XCTAssertEqual(inputs(r.link), [click(3, 2)], "1回目だけ。2回目は .held")
+    }
+
+    // タップ・ダブルタップ（C6）
+
+    func testTapSendsOneClickAtTheCell() async throws {
+        let r = try await rig()
+        var taps = 0
+        r.m.onTerminalTapped = { taps += 1 }
+        r.m.tap((3, 2))
+        XCTAssertEqual(inputs(r.link), [click(3, 2)], "タップはクリックが1つ")
+        XCTAssertEqual(taps, 1, "端末の短い押しの知らせは1回")
+        XCTAssertEqual(r.app.ui.toast, nil, "成功でも知らせは出さない")
+    }
+
+    func testTapOnBlankSendsNothingButStillNotifies() async throws {
+        let r = try await rig()
+        var taps = 0
+        r.m.onTerminalTapped = { taps += 1 }
+        r.m.tap(nil)
+        XCTAssertEqual(inputs(r.link), [])
+        XCTAssertEqual(taps, 1, "余白でも知らせる")
+        r.m.doubleTap()
+        XCTAssertEqual(inputs(r.link), [], "覚えが無ければ2回目も送らない")
+    }
+
+    func testDoubleTapSendsSecondClickOnTheFirstCell() async throws {
+        let r = try await rig()
+        r.m.tap((3, 2))
+        r.m.doubleTap()
+        XCTAssertEqual(inputs(r.link), [click(3, 2), click(3, 2)], "合計2つで、どちらも1回目のマス")
+    }
+
+    func testDoubleTapUsesTheCellOfTheLastTap() async throws {
+        let r = try await rig()
+        r.m.tap((3, 2))
+        r.m.tap((7, 4))
+        r.m.doubleTap()
+        XCTAssertEqual(inputs(r.link), [click(3, 2), click(7, 4), click(7, 4)], "2回目は、最後のタップのマス")
+    }
+
+    func testBlankTapAfterATapForgetsTheCellForDoubleTap() async throws {
+        let r = try await rig()
+        r.m.tap((3, 2))
+        r.m.tap(nil)
+        r.m.doubleTap()
+        XCTAssertEqual(inputs(r.link), [click(3, 2)], "余白の後の2回目は何もしない（合計1つのまま）")
+    }
+
+    func testDoubleTapAfterPCChangeSendsNothing() async throws {
+        let r = try await rig()
+        _ = try await addOperable(r.app, r.w, machineOf("B"))
+        r.m.tap((3, 2))
+        r.app.selectMachine(id: "B")
+        let before = inputs(r.link).count
+        r.m.doubleTap()
+        XCTAssertEqual(inputs(r.link).count, before, "PC を替えたら覚えは消えている")
+    }
+
+    func testDoubleTapAfterTheScreenWasReopenedSendsNothing() async throws {
+        let r = try await rig()
+        r.m.tap((3, 2))
+        r.w.clock.advance(by: .seconds(6))   // 5秒より後の、同じ PC の画面の終わり（手動で開く印は立たない）
+        r.link.emit(.message(jmsg("screen_closed", ["screen": .int(1)])))
+        try await waitFor { r.link.sent.contains { $0["type"]?.stringValue == "screen_open" } && r.app.screen.screenId == nil }
+        r.link.emit(.message(jmsg("screen_opened", ["screen": .int(2), "terminal_reply": .bool(false)])))
+        try await waitFor { r.app.screen.screenId == 2 }
+        let before = inputs(r.link).count
+        r.m.doubleTap()
+        XCTAssertEqual(inputs(r.link).count, before, "新しい画面へ、覚えた送り先では送らない")
+    }
+
+    func testTapWhileLockedSendsNothingAndShowsNoToast() async throws {
+        let r = try await rig()
+        r.app.connections.lock(source: "A", reason: .operateExpired)
+        // 数える偽物が本当に数えることの確かめ（1回呼べば、数が1つ増える）
+        let before = r.w.key.signing.calls
+        _ = try await r.w.key.signing.sign(Data(), reason: "確かめ")
+        XCTAssertEqual(r.w.key.signing.calls, before + 1, "偽物の数える所が動いている")
+        let signs = r.w.key.signing.calls
+        r.m.tap((3, 2))
+        r.m.doubleTap()
+        XCTAssertEqual(inputs(r.link), [], "鍵がかかっている間は何も送らない")
+        XCTAssertNil(r.app.ui.toast, "知らせも出さない（設計 6.7）")
+        XCTAssertEqual(r.w.key.signing.calls, signs, "認証も始めない（署名の数は増えない）")
+    }
+
+    func testRefusedPCItemsSendNothingShowNoToastAndCloseTheMenu() async throws {
+        // 偽の接続は、送ろうとした通を sent に記録し、setAccepts(false) の間は false を返す（届いていない）。届いた通は、数えない
+        let r = try await rig()
+        r.m.longPress(col: 2, row: 1)
+        r.link.setAccepts(false)
+        let before = inputs(r.link).count
+        r.m.choose(.click)
+        XCTAssertEqual(inputs(r.link).count, before + 1, "クリックは1回だけ送ろうとした")
+        XCTAssertNil(r.m.menu, "選んだら、送れなくてもメニューは閉じる")
+        XCTAssertNil(r.app.ui.toast, "送れなかった時は、知らせを出さない")
+        r.m.longPress(col: 2, row: 1)
+        r.w.pasteboard.setString("keep")
+        let beforePaste = inputs(r.link).count
+        r.m.choose(.paste)
+        XCTAssertEqual(inputs(r.link).count, beforePaste + 1, "貼り付けも1回だけ送ろうとした")
+        XCTAssertNil(r.m.menu, "貼り付けも、送れなければメニューは閉じる")
+        XCTAssertNil(r.app.ui.toast, "貼り付けの失敗でも知らせは出さない")
+    }
+
+    func testTapWhenTheSendIsRefusedShowsNoToast() async throws {
+        let r = try await rig()
+        r.link.setAccepts(false)
+        r.m.tap((3, 2))
+        XCTAssertEqual(r.link.sent.filter { $0["type"]?.stringValue == "screen_input" }.count, 1, "送ろうとは試みた")
+        XCTAssertNil(r.app.ui.toast, "送れなくても知らせは出さない")
+    }
+
+    // 副ボタン・長押し（C8）
+
+    func testSecondaryTapOpensTheMenuWithoutSending() async throws {
+        let r = try await rig("plain")
+        let before = inputs(r.link).count
+        r.m.secondaryTap(col: 2, row: 1)
+        XCTAssertNotNil(r.m.menu, "メニューだけを出す")
+        XCTAssertEqual(inputs(r.link).count, before, "クリックも送らない")
+    }
+
+    func testLongPressWithoutTargetOffersNoPCItems() async throws {
+        let r = try await rig("plain")
+        r.app.screen.setDisplayable(false)   // 送り先が取れない（表示できない大きさ）
+        XCTAssertNil(r.app.screen.currentTarget())
+        r.m.longPress(col: 2, row: 1)
+        let items = try XCTUnwrap(r.m.menu?.items)
+        for pcItem in [LongPressItem.click, .doubleClick, .rightClick, .paste] {
+            XCTAssertFalse(items.contains(pcItem), "送り先が無い間は、PC へ送る項目を出さない: \(pcItem)")
+        }
+        XCTAssertTrue(items.contains(.showKeyboard), "PC へ送らない項目は残る")
+    }
+
+    func testLongPressMenuOffersClicksWhileOperable() async throws {
+        let r = try await rig("plain")
+        r.m.longPress(col: 2, row: 1)
+        let items = try XCTUnwrap(r.m.menu?.items)
+        XCTAssertTrue(items.contains(.click), "操作できる間は PC へ送る項目を出す")
+        XCTAssertTrue(items.contains(.showKeyboard))
+    }
+
+    func testClickItemSendsOneClickAndClosesTheMenu() async throws {
+        let r = try await rig("plain")
+        r.m.longPress(col: 2, row: 1)
+        r.m.choose(.click)
+        XCTAssertEqual(inputs(r.link), [click(2, 1)])
+        XCTAssertNil(r.m.menu, "どの項目を選んでも、メニューは閉じる")
+    }
+
+    func testDoubleClickItemSendsTwoClicks() async throws {
+        let r = try await rig("plain")
+        r.m.longPress(col: 2, row: 1)
+        r.m.choose(.doubleClick)
+        XCTAssertEqual(inputs(r.link), [click(2, 1) + click(2, 1)])
+    }
+
+    func testRightClickItemSendsButtonTwo() async throws {
+        let r = try await rig("plain")
+        r.m.longPress(col: 2, row: 1)
+        r.m.choose(.rightClick)
+        XCTAssertEqual(inputs(r.link), [click(2, 1, button: 2)])
+    }
+
+    func testPasteItemSendsBracketedPasteWithoutEscape() async throws {
+        let r = try await rig("plain")
+        r.w.pasteboard.setString("a\u{1B}b")
+        r.m.longPress(col: 2, row: 1)
+        r.m.choose(.paste)
+        XCTAssertEqual(inputs(r.link), [KeyBytes.paste("a\u{1B}b")], "ESC を除いて、囲んで1つにする")
+        XCTAssertEqual(inputs(r.link).first?.filter { $0 == 0x1B }.count, 2, "ESC は囲みの2つだけ")
+    }
+
+    func testMenuItemAfterStaleTargetSendsNothingAndClosesMenu() async throws {
+        let r = try await rig("plain")
+        r.m.longPress(col: 2, row: 1)
+        r.w.clock.advance(by: .seconds(6))
+        r.link.emit(.message(jmsg("screen_closed", ["screen": .int(1)])))
+        try await waitFor { r.link.sent.contains { $0["type"]?.stringValue == "screen_open" } && r.app.screen.screenId == nil }
+        r.link.emit(.message(jmsg("screen_opened", ["screen": .int(2), "terminal_reply": .bool(false)])))
+        try await waitFor { r.app.screen.screenId == 2 }
+        let before = inputs(r.link).count
+        r.m.choose(.click)
+        XCTAssertEqual(inputs(r.link).count, before, "出した時の送り先が今も同じでなければ何も送らない")
+        XCTAssertNil(r.m.menu)
+    }
+
+    func testChoosingAfterPCChangeDoesNothing() async throws {
+        let r = try await rig("https://example.com/x")
+        _ = try await addOperable(r.app, r.w, machineOf("B"))
+        r.m.longPress(col: 8, row: 1)
+        r.app.selectMachine(id: "B")
+        XCTAssertNil(r.m.menu, "PC を替えるとメニューは消える")
+        r.w.pasteboard.setString("keep")
+        r.m.choose(.copyLink)
+        XCTAssertEqual(r.w.pasteboard.string, "keep", "消えたメニューの項目は、クリップボードを変えない")
+    }
+
+    func testChoosingAfterDismissDoesNothing() async throws {
+        let r = try await rig("plain")
+        r.m.longPress(col: 2, row: 1)
+        r.m.dismissMenu()
+        r.m.choose(.click)
+        XCTAssertEqual(inputs(r.link), [], "閉じたメニューの項目は、何も送らない")
+    }
+
+    func testPhotoItemNeedsTheSameTarget() async throws {
+        let r = try await rig("plain")
+        var picked = 0
+        r.m.onPickPhoto = { picked += 1 }
+        r.m.longPress(col: 2, row: 1)
+        r.m.choose(.sendPhoto)
+        XCTAssertEqual(picked, 1, "送り先が同じなら、写真を選ぶ画面を出す")
+        r.m.longPress(col: 2, row: 1)
+        r.link.emit(.message(jmsg("screen_closed", ["screen": .int(1)])))
+        r.w.clock.advance(by: .seconds(6))
+        try await waitFor { r.app.screen.screenId == nil }
+        r.m.choose(.sendPhoto)
+        XCTAssertEqual(picked, 1, "送り先が無効になっていたら、選ぶ画面を出さない")
+    }
+
+    func testChoosingWithoutAMenuDoesNothing() async throws {
+        let r = try await rig("plain")
+        r.m.choose(.click)
+        XCTAssertEqual(inputs(r.link), [])
+        XCTAssertNil(r.m.paneText)
+    }
+
+    func testDismissMenuKeepsPaneText() async throws {
+        let r = try await rig("plain line")
+        r.m.longPress(col: 2, row: 1)
+        r.m.choose(.paneText)
+        XCTAssertNotNil(r.m.paneText)
+        r.m.longPress(col: 2, row: 1)
+        r.m.dismissMenu()
+        XCTAssertNil(r.m.menu)
+        XCTAssertNotNil(r.m.paneText, "メニューを閉じても、ペインの文字は残る")
+    }
+
+    func testLinkItemsOnlyForHttpAndOpenInBrowser() async throws {
+        let r = try await rig("see https://example.com/x")
+        r.m.longPress(col: 8, row: 1)
+        let items = try XCTUnwrap(r.m.menu?.items)
+        XCTAssertTrue(items.contains(.openLink))
+        XCTAssertTrue(items.contains(.copyLink))
+        r.m.choose(.openLink)
+        XCTAssertEqual(r.w.urls.opened, [URL(string: "https://example.com/x")!])
+    }
+
+    func testCopyLinkPutsTheURLOnThePasteboard() async throws {
+        let r = try await rig("see https://example.com/x")
+        r.m.longPress(col: 8, row: 1)
+        r.m.choose(.copyLink)
+        XCTAssertEqual(r.w.pasteboard.string, "https://example.com/x")
+        XCTAssertEqual(r.w.urls.opened, [], "コピーでは開かない")
+    }
+
+    func testFtpLinkOffersNoLinkItems() async throws {
+        let r = try await rig("see ftp://example.com/x")
+        r.m.longPress(col: 8, row: 1)
+        let items = try XCTUnwrap(r.m.menu?.items)
+        XCTAssertFalse(items.contains(.openLink))
+        XCTAssertFalse(items.contains(.copyLink))
+    }
+
+    func testPathCopyPutsNormalizedPathOnThePasteboard() async throws {
+        let r = try await rig("open /tmp/a.png now")
+        r.m.longPress(col: 8, row: 1)
+        let items = try XCTUnwrap(r.m.menu?.items)
+        let copy = items.first { if case .copyPath = $0 { return true }; return false }
+        XCTAssertNotNil(copy, "パスの上には「パスをコピー」")
+        r.m.choose(try XCTUnwrap(copy))
+        XCTAssertEqual(r.w.pasteboard.string, "/tmp/a.png")
+    }
+
+    // ペインの文字（B7）
+
+    func testPaneTextCopiesJoinedOrRawAndCloses() async throws {
+        let r = try await rig("  aaa\n  bbb")   // 共通の字下げは、すべてコピーでは外れ、元のままでは残る
+        r.m.longPress(col: 2, row: 1)
+        r.m.choose(.paneText)
+        let p = try XCTUnwrap(r.m.paneText)
+        XCTAssertNotEqual(p.joined, p.raw, "二つの文字が違う前提（同じなら、取り違えが見えない）")
+        r.m.copyPaneText(raw: false)
+        XCTAssertEqual(r.w.pasteboard.string, p.joined, "すべてコピー")
+        r.w.pasteboard.setString("")
+        r.m.copyPaneText(raw: true)
+        XCTAssertEqual(r.w.pasteboard.string, p.raw, "元のままコピー")
+        XCTAssertNotNil(r.m.paneText, "コピーでは閉じない")
+        r.m.closePaneText()
+        XCTAssertNil(r.m.paneText)
+    }
+
+    // スクロール（C6・B15）
+
+    func testDraggingTenRowsSendsThreeWheelsInOneInput() async throws {
+        let r = try await rig()
+        r.m.dragBegan()
+        r.m.dragged(rows: 10, col: 4, row: 3)
+        XCTAssertEqual(inputs(r.link), [wheelUp(3, 4, 3)], "3つを1通にまとめる")
+    }
+
+    func testFirstDraggedCellAndTargetAreKept() async throws {
+        let r = try await rig()
+        r.m.dragBegan()
+        r.m.dragged(rows: 3, col: 2, row: 2)
+        r.m.dragged(rows: 3, col: 5, row: 5)
+        XCTAssertEqual(inputs(r.link), [wheelUp(1, 2, 2), wheelUp(1, 2, 2)], "ホイールの相手は、引きずり始めたマス")
+    }
+
+    func testDragBeganResetsTheRemainder() async throws {
+        let r = try await rig()
+        r.m.dragBegan()
+        r.m.dragged(rows: 2, col: 2, row: 2)
+        r.m.dragBegan()
+        r.m.dragged(rows: 1, col: 2, row: 2)
+        XCTAssertEqual(inputs(r.link), [], "前の操作の端数 2 は持ち越さない（持ち越すと、1 + 2 で 1つ出てしまう）")
+        r.m.dragged(rows: 2, col: 2, row: 2)
+        XCTAssertEqual(inputs(r.link), [wheelUp(1, 2, 2)], "新しい操作の 1 + 2 で 1つ")
+    }
+
+    func testDragWhileLockedSendsNothingAndEndsTheOperation() async throws {
+        let r = try await rig()
+        r.app.connections.lock(source: "A", reason: .operateExpired)
+        r.m.dragBegan()
+        r.m.dragged(rows: 9, col: 2, row: 2)
+        XCTAssertEqual(inputs(r.link), [])
+        XCTAssertNil(r.app.ui.toast)
+    }
+
+    func testDragWithoutTargetEndsTheOperation() async throws {
+        let r = try await rig()
+        r.app.screen.setDisplayable(false)   // 送り先が取れない
+        r.m.dragBegan()
+        r.m.dragged(rows: 9, col: 2, row: 2)
+        r.app.screen.setDisplayable(true)    // 送り先が戻る（同じ操作の続きは、送らない）
+        let before = inputs(r.link).count
+        r.m.dragged(rows: 9, col: 2, row: 2)
+        XCTAssertEqual(inputs(r.link).count, before, "送り先が無かった操作は、戻っても続きを送らない")
+        r.m.dragBegan()
+        r.m.dragged(rows: 3, col: 2, row: 2)
+        XCTAssertEqual(inputs(r.link).last, wheelUp(1, 2, 2), "次の操作からは送る")
+    }
+
+    func testDragInertiaSendsWheelsOverTimeAndStopsAtTheEnd() async throws {
+        let r = try await rig()
+        let base = r.w.clock.waiting
+        r.m.dragBegan()
+        r.m.dragged(rows: 0.5, col: 2, row: 2)
+        r.m.dragEnded(velocityRows: 300, col: 2, row: 2)
+        try await stepInertia(r.w, 1, base: base)
+        r.w.clock.advance(by: .seconds(60))   // 十分に長い。起こされた1こまが、総距離まで送る
+        await settle()
+        if r.w.clock.waiting > base {          // 最後の1こま（差が 0 になって止まる）
+            r.w.clock.advance(by: .milliseconds(16))
+            await settle()
+        }
+        let total = inputs(r.link).reduce(0) { $0 + $1.count / KeyBytes.wheel(up: true, col: 2, row: 2).count }
+        XCTAssertGreaterThan(total, 0, "慣性で、ホイールが出る")
+        let expected = Int(TerminalGestures.inertia(velocity: 300, elapsed: 1000) / 3)
+        XCTAssertLessThanOrEqual(abs(total - expected), 1, "総距離の 3 行ごとに1つ（端数は 1 つまで違う）")
+        let before = inputs(r.link).count
+        XCTAssertEqual(r.w.clock.waiting, base, "減り切ったら、慣性の待ちは残らない")
+        r.w.clock.advance(by: .seconds(5))
+        await settle()
+        XCTAssertEqual(inputs(r.link).count, before, "終わった後は何も送らない")
+    }
+
+    func testInertiaKeepsTheCellWhereTheDragStarted() async throws {
+        let r = try await rig()
+        let base = r.w.clock.waiting
+        r.m.dragBegan()
+        r.m.dragged(rows: 0.5, col: 2, row: 2)
+        r.m.dragEnded(velocityRows: 300, col: 9, row: 9)
+        try await stepInertia(r.w, 3, base: base)
+        r.w.clock.advance(by: .seconds(60))
+        await settle()
+        let all = inputs(r.link)
+        XCTAssertFalse(all.isEmpty)
+        let size = wheelUp(1, 2, 2).count
+        XCTAssertTrue(all.allSatisfy { !$0.isEmpty && $0 == wheelUp($0.count / size, 2, 2) }, "慣性の分も、始めたマス（2,2）へ送る")
+    }
+
+    func testInertiaEndsWhenThePCMenuAppears() async throws {
+        let r = try await rig()
+        let base = r.w.clock.waiting
+        r.m.dragBegan()
+        r.m.dragged(rows: 0.5, col: 2, row: 2)
+        r.m.dragEnded(velocityRows: 300, col: 2, row: 2)
+        try await stepInertia(r.w, 1, base: base)
+        try showPCMenu(r)
+        try await waitFor { r.app.screen.menu != nil }
+        let before = inputs(r.link).count
+        r.w.clock.advance(by: .seconds(10))
+        await settle()
+        XCTAssertEqual(inputs(r.link).count, before, "PC のメニューの間の慣性は、続けて送らない（.held で終わる）")
+        XCTAssertEqual(r.w.clock.waiting, base)
+    }
+
+    func testDragBeganStopsInertia() async throws {
+        let r = try await rig()
+        let base = r.w.clock.waiting
+        r.m.dragBegan()
+        r.m.dragged(rows: 0.5, col: 2, row: 2)
+        r.m.dragEnded(velocityRows: 300, col: 2, row: 2)
+        try await stepInertia(r.w, 3, base: base)
+        r.m.dragBegan()
+        await settle()
+        XCTAssertEqual(r.w.clock.waiting, base, "指を置いたら、慣性の待ちを止める")
+        let before = inputs(r.link).count
+        r.w.clock.advance(by: .seconds(10))
+        await settle()
+        XCTAssertEqual(inputs(r.link).count, before, "その後は、ホイールが1つも出ない")
+    }
+
+    func testInertiaStopsWhenASendFails() async throws {
+        let r = try await rig()
+        let base = r.w.clock.waiting
+        r.m.dragBegan()
+        r.m.dragged(rows: 0.5, col: 2, row: 2)
+        r.m.dragEnded(velocityRows: 300, col: 2, row: 2)
+        try await stepInertia(r.w, 1, base: base)
+        r.link.setAccepts(false)   // 次の送りが届かない（.sent 以外）
+        try await stepInertia(r.w, 1, base: base)
+        await settle()
+        let before = inputs(r.link).count
+        r.w.clock.advance(by: .seconds(10))
+        await settle()
+        XCTAssertEqual(inputs(r.link).count, before, "送れなかった時点で慣性も止まり、以後は送らない")
+        XCTAssertEqual(r.w.clock.waiting, base)
+    }
+
+    func testInertiaStopsWhenTheCurrentPCIsSwept() async throws {
+        let r = try await rig()
+        let base = r.w.clock.waiting
+        r.m.dragBegan()
+        r.m.dragged(rows: 0.5, col: 2, row: 2)
+        r.m.dragEnded(velocityRows: 300, col: 2, row: 2)
+        try await stepInertia(r.w, 1, base: base)
+        r.m.sweep(.transportLost(source: "A"))
+        await settle()
+        let before = inputs(r.link).count
+        r.w.clock.advance(by: .seconds(10))
+        await settle()
+        XCTAssertEqual(inputs(r.link).count, before, "今の PC の切れた片付けの後は、ホイールが1つも出ない")
+        XCTAssertEqual(r.w.clock.waiting, base)
+    }
+
+    func testInertiaStopsWhenTheConnectionDrops() async throws {
+        let r = try await rig()
+        let base = r.w.clock.waiting
+        r.m.dragBegan()
+        r.m.dragged(rows: 0.5, col: 2, row: 2)
+        r.m.dragEnded(velocityRows: 300, col: 2, row: 2)
+        try await stepInertia(r.w, 1, base: base)
+        r.link.close()
+        try await waitFor { r.app.connections.sources["A"]?.auth != .operable }
+        let before = inputs(r.link).count
+        r.w.clock.advance(by: .seconds(10))
+        await settle()
+        XCTAssertEqual(inputs(r.link).count, before, "切れた後は、ホイールが1つも出ない")
+        XCTAssertEqual(r.w.clock.waiting, base)
+    }
+
+    func testInertiaStopsWhenTheTerminalIsNotDisplayable() async throws {
+        let r = try await rig()
+        let base = r.w.clock.waiting
+        r.m.dragBegan()
+        r.m.dragged(rows: 0.5, col: 2, row: 2)
+        r.m.dragEnded(velocityRows: 300, col: 2, row: 2)
+        try await stepInertia(r.w, 1, base: base)
+        r.app.screen.setDisplayable(false)   // 表示できない大きさ（E24）
+        try await stepInertia(r.w, 1, base: base)
+        await settle()
+        let before = inputs(r.link).count
+        r.w.clock.advance(by: .seconds(10))
+        await settle()
+        XCTAssertEqual(inputs(r.link).count, before, "表示できない間は、慣性も送らない")
+        XCTAssertEqual(r.w.clock.waiting, base)
+    }
+
+    func testSelectingAnotherPCStopsInertia() async throws {
+        let r = try await rig()
+        _ = try await addOperable(r.app, r.w, machineOf("B"))
+        r.m.dragBegan()
+        r.m.dragged(rows: 0.5, col: 2, row: 2)
+        let base = r.w.clock.waiting
+        r.m.dragEnded(velocityRows: 300, col: 2, row: 2)
+        try await stepInertia(r.w, 1, base: base)
+        r.app.selectMachine(id: "B")
+        await settle()
+        let before = inputs(r.link).count
+        r.w.clock.advance(by: .seconds(10))
+        await settle()
+        XCTAssertEqual(inputs(r.link).count, before, "PC を替えた後は、A へ1つも送らない")
+        XCTAssertEqual(r.w.clock.waiting, base, "慣性の待ちも残らない")
+    }
+
+    // ピンチ（C7・B12）
+
+    func testPinchLimitsAndSavesTheSize() async throws {
+        let prefs = MemPrefs()
+        let r = try await rig(prefs: prefs)
+        r.m.terminalAttached()
+        XCTAssertEqual(r.term.fontSize, 13, "保存値が無ければ 13")
+        r.m.pinchChanged(scale: 100)
+        r.m.pinchEnded()
+        XCTAssertEqual(r.term.fontSize, 28, "上限 28")
+        XCTAssertEqual(prefs.double("terminalFontSize"), 28, "確定した値を保存する")
+        r.m.pinchChanged(scale: 0.01)
+        r.m.pinchEnded()
+        XCTAssertEqual(r.term.fontSize, 7, "下限 7")
+    }
+
+    func testPinchEndedAgainDoesNotScaleTwice() async throws {
+        let prefs = MemPrefs()
+        let r = try await rig(prefs: prefs)
+        r.m.terminalAttached()
+        r.m.pinchChanged(scale: 2)
+        r.m.pinchEnded()
+        XCTAssertEqual(r.term.fontSize, 26)
+        r.m.pinchEnded()
+        XCTAssertEqual(r.term.fontSize, 26, "離した後にもう一度離しても、倍率は掛け直さない")
+    }
+
+    func testPinchExactlyAQuarterPointIsSaved() async throws {
+        let prefs = MemPrefs(["terminalFontSize": 16])
+        let r = try await rig(prefs: prefs)
+        r.m.terminalAttached()
+        r.m.pinchChanged(scale: 1.015625)   // 16 × 1.015625 = 16.25（ちょうど 0.25 ぶん）
+        r.m.pinchEnded()
+        XCTAssertEqual(prefs.double("terminalFontSize"), 16.25, "0.25 ちょうどは確定する")
+    }
+
+    func testPinchSmallChangeIsNotSaved() async throws {
+        let prefs = MemPrefs()
+        let r = try await rig(prefs: prefs)
+        r.m.terminalAttached()
+        r.m.pinchChanged(scale: 1.01)
+        r.m.pinchEnded()
+        XCTAssertNil(prefs.double("terminalFontSize"), "0.25 未満の変化は確定しない")
+        XCTAssertEqual(r.term.fontSize, 13)
+    }
+
+    func testTerminalAttachedUsesSavedSizeClamped() async throws {
+        let r = try await rig(prefs: MemPrefs(["terminalFontSize": 40]))
+        r.m.terminalAttached()
+        XCTAssertEqual(r.term.fontSize, 28, "保存値は 7〜28 に丸めて入れる")
+    }
+
+    func testTerminalAttachedWithoutSavedSizeUsesThirteen() async throws {
+        let r = try await rig(prefs: MemPrefs())
+        r.m.terminalAttached()
+        XCTAssertEqual(r.term.fontSize, 13, "保存値が無ければ 13")
+    }
+
+    // 片付け・PC の選び替え（7.6）
+
+    func testSweepTransportLostKeepsMenuButSweepMachineClosesIt() async throws {
+        let r = try await rig("plain line")
+        r.m.longPress(col: 2, row: 1)
+        r.m.choose(.paneText)
+        r.m.longPress(col: 2, row: 1)
+        r.m.sweep(.transportLost(source: "A"))
+        XCTAssertNotNil(r.m.menu, "切れても、長押しのメニューは残る（閲覧のみで使う）")
+        XCTAssertNotNil(r.m.paneText, "切れても、ペインの文字は残る")
+        r.m.sweep(.machine(source: "A", reason: .operateExpired))
+        XCTAssertNil(r.m.menu, "鍵がかかったら閉じる")
+        XCTAssertNil(r.m.paneText, "ペインの文字も閉じる")
+    }
+
+    func testSweepAllClosesMenuAndPaneText() async throws {
+        let r = try await rig("plain line")
+        r.m.longPress(col: 2, row: 1)
+        r.m.choose(.paneText)
+        r.m.longPress(col: 2, row: 1)
+        r.m.sweep(.all)
+        XCTAssertNil(r.m.menu)
+        XCTAssertNil(r.m.paneText)
+    }
+
+    func testSweepOfAnotherPCKeepsTheTapCell() async throws {
+        let r = try await rig()
+        r.m.tap((3, 2))
+        r.m.sweep(.transportLost(source: "B"))
+        r.m.doubleTap()
+        XCTAssertEqual(inputs(r.link), [click(3, 2), click(3, 2)], "別の PC の片付けでは、今見ている PC のタップの覚えを消さない")
+    }
+
+    func testSweepOfAnotherPCKeepsTheMenu() async throws {
+        let r = try await rig("plain")
+        r.m.longPress(col: 2, row: 1)
+        r.m.sweep(.machine(source: "B", reason: .operateExpired))
+        XCTAssertNotNil(r.m.menu, "今見ている PC のものでなければ、残す")
+    }
+
+    func testSelectingAnotherPCClosesMenuAndPaneText() async throws {
+        let r = try await rig("plain line")
+        _ = try await addOperable(r.app, r.w, machineOf("B"))
+        r.m.longPress(col: 2, row: 1)
+        r.m.choose(.paneText)
+        r.m.longPress(col: 2, row: 1)
+        r.app.selectMachine(id: "B")
+        XCTAssertNil(r.m.menu)
+        XCTAssertNil(r.m.paneText)
+    }
+
+    // メディア（B12・C8）
+
+    func testOpenMediaOnReadOnlyWithoutCacheShowsTheToast() async throws {
+        let r = try await rig("open /tmp/a.png now")
+        r.m.longPress(col: 8, row: 1)
+        r.link.close()
+        try await waitFor { r.app.connections.sources["A"]?.auth != .operable }
+        r.m.longPress(col: 8, row: 1)
+        let items = try XCTUnwrap(r.m.menu?.items)
+        XCTAssertFalse(items.contains(.click), "閲覧のみでは PC へ送る項目を出さない")
+        XCTAssertFalse(items.contains(.sendPhoto))
+        XCTAssertFalse(items.contains(.sendFile))
+        XCTAssertTrue(items.contains(.paneText), "この文字は空白だけでないので、ペインの文字がある")
+        let open = items.first { if case .openMedia = $0 { return true }; return false }
+        r.m.choose(try XCTUnwrap(open))
+        XCTAssertEqual(r.app.ui.toast, "顔・指紋で開いて接続中にすると取得できます")
+        XCTAssertEqual(r.link.sent.filter { $0["type"]?.stringValue == "media_fetch" }.count, 0)
+    }
+
+    func testOpenMediaWhileOperableSendsFetch() async throws {
+        let r = try await rig("open /tmp/a.png now")
+        r.m.longPress(col: 8, row: 1)
+        let open = try XCTUnwrap(r.m.menu?.items.first { if case .openMedia = $0 { return true }; return false })
+        r.m.choose(open)
+        XCTAssertEqual(r.link.sent.filter { $0["type"]?.stringValue == "media_fetch" }.count, 1, "操作できる間は取得を頼む")
+        XCTAssertNil(r.app.ui.toast)
+        XCTAssertNil(r.m.menu)
+    }
+
+    func testOpenMediaAfterConnectionDroppedShowsSameToast() async throws {
+        let r = try await rig("open /tmp/a.png now")
+        r.m.longPress(col: 8, row: 1)
+        let open = try XCTUnwrap(r.m.menu?.items.first { if case .openMedia = $0 { return true }; return false })
+        r.link.close()
+        try await waitFor { r.app.connections.sources["A"]?.auth != .operable }
+        r.m.choose(open)
+        XCTAssertEqual(r.app.ui.toast, "顔・指紋で開いて接続中にすると取得できます", "通信が切れてから選んでも、何もしないにはならない")
+    }
+}
