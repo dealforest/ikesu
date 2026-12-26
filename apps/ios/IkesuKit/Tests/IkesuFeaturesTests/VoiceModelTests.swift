@@ -326,6 +326,59 @@ final class VoiceModelTests: XCTestCase {
         }
     }
 
+    /// 準備中・録音中に、開いている詳細がコメントを書けない物になったら、止めて捨てて知らせる（🎤 が消えて、止める所が無くなるため）。ほかの判断待ちの変化・書けるままの更新では、続ける
+    @MainActor func testRecordingStopsWhenTheOpenCommentCloses() async throws {
+        func item(_ id: String, _ extra: [String: JSONValue]) -> JSONValue {
+            .object(["id": .string(id), "title": .string("題"), "notify": .bool(true), "allow_text": .bool(true)].merging(extra) { $1 })
+        }
+        let closed: [String: [String: JSONValue]] = ["allow_text が false": ["allow_text": .bool(false)], "見出しだけ": ["locked": .bool(true)]]
+        for (name, extra) in closed {
+            for phase in ["準備中", "録音中"] {
+                let label = "\(name)・\(phase)"
+                let (app, w, sp) = try await voiceCommentApp()
+                let link = w.links.made[0]
+                let v = VoiceModel(app: app)
+                sp.holdAccess = phase == "準備中"
+                let starting = try v.startForComment(detailOf(app, "A~d1"))
+                if phase == "準備中" { try await waitFor { sp.pendingAccess == 1 } } else { await starting?.value }
+                XCTAssertEqual(v.state, phase == "準備中" ? .preparing : .recording, label)
+
+                link.emit(.message(jmsg("snapshot", ["decisions": .array([item("d1", ["title": .string("新しい題")]), item("d2", extra)])])))
+                try await waitFor { app.store.items.first?.raw["title"] == .string("新しい題") }
+                await settle()
+                XCTAssertNotEqual(v.state, .idle, "\(label): 書けるままの更新と、ほかの判断待ちの変化では続ける")
+
+                link.emit(.message(jmsg("snapshot", ["decisions": .array([item("d1", extra), item("d2", [:])])])))
+                try await waitFor { v.state == .idle }
+                XCTAssertNil(v.owner, label)
+                XCTAssertEqual(app.ui.toast, "コメントを書けなくなったので、録音を止めました", label)
+                XCTAssertEqual(sp.cancelCalls, phase == "準備中" ? 0 : 1, label)
+                sp.drain()
+                await starting?.value
+                XCTAssertEqual(sp.startCalls, phase == "準備中" ? 0 : 1, "\(label): 後から始まらない")
+            }
+        }
+    }
+
+    /// 文字にしている間に、コメントを書けない物になったら、結果を黙って捨てる
+    @MainActor func testTranscriptIsDroppedWhenTheCommentClosed() async throws {
+        let (app, w, sp) = try await voiceCommentApp()
+        let v = VoiceModel(app: app)
+        try await v.startForComment(detailOf(app, "A~d1"))?.value
+        sp.holdStop = true
+        let stopping = Task { await v.stop() }
+        try await waitFor { sp.pendingStop == 1 }
+        w.links.made[0].emit(.message(jmsg("snapshot", ["decisions": .array([.object(["id": .string("d1"), "title": .string("題"), "notify": .bool(true), "allow_text": .bool(false)])])])))
+        try await waitFor { app.store.items.first?.raw["allow_text"] == .bool(false) }
+        await settle()
+        XCTAssertEqual(v.state, .transcribing, "文字にしている間は止めない")
+        sp.releaseStop("話した文")
+        await stopping.value
+        XCTAssertEqual(v.state, .idle)
+        XCTAssertEqual(app.answers.draft(for: "A~d1").text, "")
+        XCTAssertNil(app.ui.toast)
+    }
+
     /// コメントの録音を始められるのは、今開いている詳細で、コメントを書ける時だけ（閉じた・替えた後の古い詳細、閲覧のみ、鍵、コメントの無い判断待ち、送信中からは、始めない）
     @MainActor func testCommentStartsOnlyFromTheOpenEditableDetail() async throws {
         for event in ["none", "closed", "replaced", "readOnly", "locked", "sending", "noComment"] {

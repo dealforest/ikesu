@@ -45,7 +45,9 @@ private func mediaItem(_ key: String, name: String = "a.png", kind: String = "im
 /// 観察用の「詳細を離れた」の受け手（DetailObserving。VoiceModel の代わり）
 @MainActor private final class DetailSpy: DetailObserving {
     var left: [String] = []
+    var closed: [String] = []
     func detailLeft(decisionId: String) { left.append(decisionId) }
+    func commentClosed(decisionId: String) { closed.append(decisionId) }
 }
 
 /// 条件を待つ（AppModelTests の waitFor と同じ。失敗した行を報告する）
@@ -1116,6 +1118,40 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         XCTAssertEqual(d.attachmentError, "画像を開けません")
         d.answer(voiceBusy: false)
         try await waitLine(#line) { count(link, "answer") == 1 }
+    }
+
+    /// 開いている詳細が、コメントを書けない物になったら、録音の持ち主へ知らせる。書けるまま・ほかの判断待ちの変化・閲覧のみでは、知らせない
+    @MainActor func testCommentClosedIsToldOnlyForTheOpenDetail() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1"), decision("d2")])
+        let spy = DetailSpy()
+        app.register(detail: spy)
+        _ = try openDetail(panel, "A~d1")
+        link.emit(.message(snapshot([decision("d1"), decision("d2", allowText: false)])))
+        try await waitLine(#line) { app.store.items.contains { !$0.raw.bool("allow_text") } }
+        await settle()
+        XCTAssertEqual(spy.closed, [], "ほかの判断待ちの変化では知らせない")
+        link.emit(.message(snapshot([decision("d1", allowText: false), decision("d2")])))
+        try await waitLine(#line) { !spy.closed.isEmpty }
+        XCTAssertEqual(Set(spy.closed), ["A~d1"])
+        XCTAssertEqual(panel.detail?.decisionId, "A~d1", "詳細は開いたまま")
+        XCTAssertEqual(spy.left, [])
+
+        // 見出しだけになった時も知らせる
+        link.emit(.message(snapshot([decision("d1"), decision("d2")])))
+        try await waitLine(#line) { panel.detail?.allowText == true }
+        spy.closed = []
+        link.emit(.message(snapshot([decision("d1", extra: ["locked": .bool(true)]), decision("d2")])))
+        try await waitLine(#line) { !spy.closed.isEmpty }
+        XCTAssertEqual(Set(spy.closed), ["A~d1"])
+
+        // 切れて閲覧のみになっただけでは、知らせない（録音は続ける）
+        link.emit(.message(snapshot([decision("d1"), decision("d2")])))
+        try await waitLine(#line) { panel.detail?.locked == false }
+        spy.closed = []
+        link.finish(LinkClose(kind: .other))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
+        await settle()
+        XCTAssertEqual(spy.closed, [])
     }
 
     @MainActor func testNilLoadThenAnswerSendsWithoutPhoto() async throws {

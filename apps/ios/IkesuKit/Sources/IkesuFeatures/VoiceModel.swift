@@ -99,10 +99,11 @@ import IkesuLink
     }
     /// 利用者が詳細を離れた: **その判断待ちの準備中・録音中なら**、止めて捨て、「画面を移ったので、録音を止めました」。文字にしている間なら何もしない（続ける）
     public func detailLeft(decisionId: String) {
-        guard let current = session, current.owner == .comment(decisionId: decisionId) else { return }
-        guard state == .preparing || state == .recording else { return }
-        abandon()
-        app.showToast("画面を移ったので、録音を止めました")
+        dropComment(decisionId: decisionId, reason: "画面を移ったので、録音を止めました")
+    }
+    /// 開いている詳細が、コメントを書けない物になった: その判断待ちの準備中・録音中なら、止めて捨て、「コメントを書けなくなったので、録音を止めました」。文字にしている間なら何もしない（終わった時に、書けなければ黙って捨てる）
+    public func commentClosed(decisionId: String) {
+        dropComment(decisionId: decisionId, reason: "コメントを書けなくなったので、録音を止めました")
     }
     /// 設計 7.6 の片付けの表の、このクラスの行。③ で準備中・録音中・文字起こし中のものは止めて捨て、app.showToast（「アプリから離れたので、録音を止めました」。裏にいる間の showToast は、戻った時に出る = AppModel.showToast の決まり）
     public func sweep(_ scope: SweepScope) {
@@ -126,6 +127,14 @@ import IkesuLink
     }
 
     // MARK: 内部
+
+    /// その判断待ちの準備中・録音中なら、止めて捨てて、理由を知らせる
+    private func dropComment(decisionId: String, reason: String) {
+        guard let current = session, current.owner == .comment(decisionId: decisionId) else { return }
+        guard state == .preparing || state == .recording else { return }
+        abandon()
+        app.showToast(reason)
+    }
 
     /// 録音を始める手順（startForScreen・startForComment の共通）
     private func begin(_ owner: Owner, source: String?, target: SendTarget?, restore: ((String) -> Void)?) -> Task<Void, Never>? {
@@ -179,6 +188,7 @@ import IkesuLink
         case .comment(let decisionId):
             guard let item = app.store.items.first(where: { $0.id == decisionId }) else { return }   // 判断待ちが無くなった: 黙って捨てる
             guard app.connections.canReadBody(source: item.source) else { return }   // 鍵がかかった PC の下書きへは入れない（切れて閲覧のみなら、読めるので入れる）
+            guard item.raw.bool("allow_text") else { return }   // 文字にしている間に、コメントを書けない物になった: 黙って捨てる
             switch app.answers.status(for: decisionId) {
             case .idle, .failed: break
             default: return   // 送った後・送信中: 黙って捨てる
