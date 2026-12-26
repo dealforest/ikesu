@@ -146,4 +146,52 @@ import IkesuLink
         XCTAssertEqual(before.width, after.width, accuracy: 0.5, "文が出ても、入力欄の幅は変わらない")
         XCTAssertLessThanOrEqual(frameInWindow(message).maxY, after.minY + 1, "文は入力欄の行の上に出る（行の中に入れない）")
     }
+
+    // MARK: 送っている間の文と、保存の帯は、入力欄の幅・位置を変えない
+
+    /// 送っている間の文と保存の帯が出ても、入力欄の幅と位置は同じ。文は、読み込みの途中と保存の後に、目印で見つかる
+    func testFileProgressAndSavedBandDoNotMoveTheInput() async throws {
+        try mountScreen()
+        let deadline = ContinuousClock.now + .seconds(1)
+        while findTextField(window) == nil, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        let field = try XCTUnwrap(findTextField(window), "入力欄がある")
+        let before = frameInWindow(field)
+
+        let target = try XCTUnwrap(models.files.begin())
+        let held = HeldLoad()
+        let job = Task { await models.files.picked(target: target, name: "a.jpg", fileExtension: "jpg", load: { await held.wait() }) }
+        let line = await testMarkAppears("mark.screen.fileProgress", in: window)
+        XCTAssertNotNil(line, "読み込みの途中の文が出る")
+        XCTAssertEqual(models.files.progress, .loading(name: "a.jpg"))
+        XCTAssertEqual(frameInWindow(field), before, "送っている間の文が出ても、入力欄は動かない")
+        held.release()
+        await job.value
+
+        app.screen.onFileSaved?("/Users/a/Downloads/a.jpg")
+        let saved = await testMarkAppears("mark.screen.saved", in: window)
+        XCTAssertNotNil(saved, "保存の帯が出る")
+        XCTAssertEqual(models.files.savedBanner?.contains("/Users/a/Downloads/a.jpg"), true, "帯は、PC の名前とパスを運ぶ")
+        XCTAssertEqual(frameInWindow(field), before, "保存の帯が出ても、入力欄は動かない")
+    }
+}
+
+/// 読み込みを、試験が解くまで止める（送っている間の文を、途中で見るため）
+@MainActor private final class HeldLoad {
+    private var continuation: CheckedContinuation<Data?, Never>?
+    private var released = false
+
+    func wait() async -> Data? {
+        if released { return nil }
+        return await withCheckedContinuation { c in
+            if released { c.resume(returning: nil) } else { continuation = c }
+        }
+    }
+
+    func release() {
+        released = true
+        continuation?.resume(returning: nil)
+        continuation = nil
+    }
 }

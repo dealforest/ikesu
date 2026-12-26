@@ -111,6 +111,12 @@ struct ScreenView: View {
         .overlay {
             centerStatus
         }
+        .overlay(alignment: .bottom) {
+            // 送っている間の文は、端末の下の端に重ねる（入力欄の行に足すと、端末の広さが変わるため）
+            if let progress = files.progress {
+                FileProgressLine(progress: progress)
+            }
+        }
     }
 
     @ViewBuilder private var topBanners: some View {
@@ -118,6 +124,9 @@ struct ScreenView: View {
             // 設定を開いている間は、帯を設定の中（settings.banner）だけに出す
             if let banner = app.ui.banner, !app.ui.showSettings {
                 ErrorBanner(text: banner.text, identifier: "screen.banner") { app.dismissBanner() }
+            }
+            if let saved = files.savedBanner {
+                SavedBannerLine(text: saved)
             }
             if let result = screen.status, result.place == .banner {
                 ScreenStatusView(result: result, onAction: act)
