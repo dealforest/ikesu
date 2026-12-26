@@ -7,68 +7,9 @@ final class S08LifecycleTests: E2ECase {
         Fixtures(bridge: bridge, directory: e2eDirectory)
     }
 
-    private let sendableHint = "ここに打って Enter で送る（空で Enter は改行を送る）"
-
-    /// 状態を見て待つ（期限つき。決まった時間は待たない）
-    private func waitUntil(_ timeout: TimeInterval, _ condition: @escaping () -> Bool) -> Bool {
-        let predicate = NSPredicate { _, _ in condition() }
-        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: nil)
-        return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
-    }
-
-    private func element(_ app: XCUIApplication, _ identifier: String) -> XCUIElement {
-        app.descendants(matching: .any)[identifier]
-    }
-
-    /// 見出しに、その文字を含む判断待ちの行
-    private func decisionRow(_ app: XCUIApplication, title: String) -> XCUIElement {
-        app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH 'decisions.row.' AND label CONTAINS %@", title))
-            .firstMatch
-    }
-
-    private func waitForSendable(_ app: XCUIApplication) {
-        let input = element(app, "screen.input")
-        XCTAssertTrue(input.waitForExistence(timeout: 20), "入力欄（screen.input）が出ない")
-        XCTAssertTrue(waitUntil(20) { input.placeholderValue == self.sendableHint },
-                      "入力欄の案内が、送れるときの文にならない: \(input.placeholderValue ?? "nil")")
-    }
-
-    private func pcText(_ pc: String, _ path: String) -> String? {
-        guard let r = try? bridge.run(["read", pc, path]), r.rc == 0 else { return nil }
-        return r.out
-    }
-
-    /// 差し込み口の認証の記録の行数（HookSigner が署名を求められるたびに1行足す）
-    private func biometryCount() -> Int {
-        let file = fixtures.hooksDirectory.appendingPathComponent("biometry.log")
-        let text = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
-        return text.split(separator: "\n").count
-    }
-
-    /// パネルを閉じる（詳細 → 一覧 → 閉じる）。閉じたことは、端末の ベル が押せて、戻る が無いことで見る
-    private func closePanel(_ app: XCUIApplication) {
-        element(app, "decisions.back").tap()  // 詳細 → 一覧
-        XCTAssertTrue(element(app, "decisions.count").waitForExistence(timeout: 10), "一覧の件数（decisions.count）が出ない")
-        element(app, "decisions.back").tap()  // 一覧 → 閉じる
-        let bell = element(app, "screen.bell")
-        XCTAssertTrue(waitUntil(10) { bell.isHittable && !self.element(app, "decisions.back").exists }, "パネルが閉じない")
-    }
-
-    /// 入力欄の値を空にする。caret を文の末尾へ送る（右の端を押す）から、画面のキーボードの削除で1字ずつ消す。空になるまで（空の欄の削除は何もしない）
-    private func clearInput(_ app: XCUIApplication) {
-        let input = element(app, "screen.input")
-        input.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
-        let delete = app.keyboards.keys["delete"]
-        for _ in 0..<40 {
-            let value = (input.value as? String) ?? ""
-            if value.isEmpty || value == sendableHint { return }
-            if delete.exists { delete.tap() } else { input.typeText(XCUIKeyboardKey.delete.rawValue) }
-        }
-    }
-
     // MARK: - S8
 
+    // 標準の上限（30秒）を超える理由（slow-tests.d/T29.txt に親が書く理由と同じ）: ホームへ出て戻るため、アプリの前面化と判断待ちの出し入れを待つ。認証を2回通し、入力欄の文字の残りを空にする
     func testS8LockAfterBackground() throws {
         try fixtures.resetHost()
         try fixtures.setBiometry(.approve)
@@ -99,7 +40,9 @@ final class S08LifecycleTests: E2ECase {
         XCTAssertTrue(waitUntil(20) { app.state == .runningForeground }, "アプリが前面に戻らない")
 
         // 行 2 の確かめ: 一覧の件数（2）が見え、新しい行があり、本文の文字は画面のどこにも無い
-        XCTAssertTrue(element(app, "decisions.count").waitForExistence(timeout: 20), "戻った後、一覧の件数（decisions.count）が出ない")
+        let count = element(app, "decisions.count")
+        XCTAssertTrue(count.waitForExistence(timeout: 20), "戻った後、一覧の件数（decisions.count）が出ない")
+        XCTAssertTrue(waitUntil(20) { count.label == "判断待ち 2 件" }, "一覧の件数が「判断待ち 2 件」にならない: \(count.label)")
         XCTAssertTrue(decisionRow(app, title: specS4.title).waitForExistence(timeout: 20), "裏で足した判断待ちの行が出ない")
         XCTAssertFalse(bodyMarker(specS8.marker, in: app).exists, "裏へ回った後、詳細の本文が残っている")
 
@@ -121,7 +64,7 @@ final class S08LifecycleTests: E2ECase {
         clearInput(app)
 
         // 行 7: echo back を送る（画面を開き直さない）
-        XCTAssertTrue(waitUntil(20) { input.placeholderValue == self.sendableHint }, "入力欄の案内が送れるときの文にならない")
+        XCTAssertTrue(waitUntil(20) { input.placeholderValue == Self.sendableHint }, "入力欄の案内が送れるときの文にならない")
         input.tap()
         input.typeText("echo back >> ~/s8.txt")
         XCTAssertEqual((input.value as? String) ?? "", "echo back >> ~/s8.txt", "打った文字が入力欄に入っていない")
@@ -136,6 +79,7 @@ final class S08LifecycleTests: E2ECase {
 
     // MARK: - S9
 
+    // 標準の上限（30秒）を超える理由（slow-tests.d/T29.txt に親が書く理由と同じ）: アプリを起こし直して登録を残したまま、認証の記録を数えながら cancel と invalidated の2回を押す。設定の画面も開く
     func testS9KeyCancelAndInvalidatedPhone() throws {
         try fixtures.resetHost()
         try fixtures.setBiometry(.approve)
@@ -172,12 +116,15 @@ final class S08LifecycleTests: E2ECase {
         let deviceLine = element(app, "settings.deviceLine")
         XCTAssertTrue(deviceLine.waitForExistence(timeout: 10), "鍵の1行（settings.deviceLine）が出ない")
         let keyBefore = deviceLine.label
-        element(app, "settings.close").tap()
+        let close = element(app, "settings.close")
+        close.tap()
+        XCTAssertTrue(waitUntil(10) { !close.exists }, "設定を閉じた後も、設定の閉じるボタン（settings.close）が残っている")
 
-        // 行 2: 「顔・指紋で開く」を押す（cancel）。記録は増えず、案内は出ない
+        // 行 2: 「顔・指紋で開く」を押す（cancel）。記録がちょうど1行増えるのを待つ（押す前から押せるので、押せる・無いでは待たない）
         action.tap()
-        XCTAssertTrue(waitUntil(20) { self.element(app, "screen.statusAction").isHittable }, "やめた後、顔・指紋で開く（screen.statusAction）が押せない")
+        XCTAssertTrue(waitUntil(20) { self.biometryCount() == n + 1 }, "やめた時に、認証の記録が1行増えない（\(n) → \(biometryCount())）")
         XCTAssertEqual(biometryCount(), n + 1, "やめた時に、記録がちょうど1行増えていない")
+        XCTAssertTrue(element(app, "screen.statusAction").isHittable, "やめた後、顔・指紋で開く（screen.statusAction）が押せない")
         XCTAssertFalse(element(app, "screen.banner").exists, "やめた時に案内（screen.banner）が出た")
 
         // 行 3: invalidated に替えて、もう1回押す → 鍵を作り直す

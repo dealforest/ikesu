@@ -9,32 +9,6 @@ final class S12SizeTests: E2ECase {
         Fixtures(bridge: bridge, directory: e2eDirectory)
     }
 
-    private let sendableHint = "ここに打って Enter で送る（空で Enter は改行を送る）"
-
-    /// 状態を見て待つ（期限つき。決まった時間は待たない）
-    private func waitUntil(_ timeout: TimeInterval, _ condition: @escaping () -> Bool) -> Bool {
-        let predicate = NSPredicate { _, _ in condition() }
-        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: nil)
-        return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
-    }
-
-    private func element(_ app: XCUIApplication, _ identifier: String) -> XCUIElement {
-        app.descendants(matching: .any)[identifier]
-    }
-
-    private func decisionRow(_ app: XCUIApplication, title: String) -> XCUIElement {
-        app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH 'decisions.row.' AND label CONTAINS %@", title))
-            .firstMatch
-    }
-
-    private func waitForSendable(_ app: XCUIApplication) {
-        let input = element(app, "screen.input")
-        XCTAssertTrue(input.waitForExistence(timeout: 20), "入力欄（screen.input）が出ない")
-        XCTAssertTrue(waitUntil(20) { input.placeholderValue == self.sendableHint },
-                      "入力欄の案内が、送れるときの文にならない: \(input.placeholderValue ?? "nil")")
-    }
-
     /// PC の `~/s12.now` の中身（「行 列」の `stty size` の出力）。無い・読めないときは nil
     private func sizeNow() -> String? {
         guard let r = try? bridge.run(["read", "A", "s12.now"]), r.rc == 0 else { return nil }
@@ -63,6 +37,13 @@ final class S12SizeTests: E2ECase {
     private func rotate(landscape: Bool, from old: String) -> String? {
         XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait
         return waitForChangedSize(from: old, within: 30)
+    }
+
+    /// 縦になるまで待つ（root.content の幅が高さより小さい）。回り終わる前に見ると、作り直しても気づけないので、見る前に待つ
+    private func waitForPortrait(_ app: XCUIApplication) {
+        let root = element(app, "root.content")
+        XCTAssertTrue(root.waitForExistence(timeout: 10), "画面の入れ物（root.content）が出ない")
+        XCTAssertTrue(waitUntil(20) { root.frame.width < root.frame.height }, "縦にならない（root.content: \(root.frame)）")
     }
 
     /// 判断待ち（s5-1）の行を開き、コメントの欄へ `abc` を入れる（パネルは開いたまま）
@@ -107,6 +88,7 @@ final class S12SizeTests: E2ECase {
 
     // MARK: - iPhone（(1)・(2)・(3) の、パネルを閉じたままの大きさ。パネルは (3) でシートとして開く）
 
+    // 標準の上限（30秒）を超える理由（slow-tests.d/T29.txt に親が書く理由と同じ）: stty size の値が向きを変えるたびに変わるのを待つ。シートの中のコメントを入れてから向きを変える
     func testS12PhoneSize() throws {
         try fixtures.resetHost()
         try fixtures.setBiometry(.approve)
@@ -122,6 +104,7 @@ final class S12SizeTests: E2ECase {
         try openCommentDecision(app)
         // iPhone では、シートの後ろの大きさは見ない（表の確かめは、コメントの文字が残ること）
         XCUIDevice.shared.orientation = .portrait
+        waitForPortrait(app)
         let comment = element(app, "decisions.comment")
         XCTAssertTrue(comment.waitForExistence(timeout: 10), "向きを変えた後、コメントの欄が無い")
         XCTAssertEqual((comment.value as? String) ?? "", "abc", "向きを変えると、詳細を作り直して下書きが消えた")
@@ -129,6 +112,7 @@ final class S12SizeTests: E2ECase {
 
     // MARK: - iPad（(1)〜(4)。広い幅で、パネルと端末が並ぶ）
 
+    // 標準の上限（30秒）を超える理由（slow-tests.d/T29.txt に親が書く理由と同じ）: パネルを並べる・向きを変える・コメントを入れ直す、のたびに PC 側の大きさが変わるのを待つ
     func testS12IPadSize() throws {
         try fixtures.resetHost()
         try fixtures.setBiometry(.approve)
@@ -148,6 +132,8 @@ final class S12SizeTests: E2ECase {
             return
         }
         XCTAssertLessThan(columns(c) ?? Int.max, columns(b) ?? 0, "パネルが並んだ時に、狭くなった大きさを送っていない（b: \(b), c: \(c)）")
+        let terminal = element(app, "screen.terminal")
+        XCTAssertTrue(terminal.waitForExistence(timeout: 10) && terminal.isHittable, "パネルが並んだ時に、端末（screen.terminal）が押せない")
 
         // (3) パネルの行を開き、コメントに abc を入れ、向きを変える（縦にすると、下書きが残る）
         let spec = try XCTUnwrap(Fixtures.asks["s5-1"])
@@ -162,6 +148,7 @@ final class S12SizeTests: E2ECase {
         comment.typeText("abc")
         XCTAssertEqual((comment.value as? String) ?? "", "abc", "コメントの欄に abc が入っていない")
         XCTAssertNotNil(rotate(landscape: false, from: c), "縦にしても、ペインの大きさが変わらない")
+        waitForPortrait(app)
         XCTAssertTrue(comment.waitForExistence(timeout: 10), "向きを変えた後、コメントの欄が無い")
         XCTAssertEqual((comment.value as? String) ?? "", "abc", "向きを変えると、詳細を作り直して下書きが消えた")
 
@@ -177,12 +164,12 @@ final class S12SizeTests: E2ECase {
                       "z を1つ除いても、コメントが abc に戻らない: \((comment.value as? String) ?? "nil")")
         XCTAssertEqual((input.value as? String) ?? "", "ab", "入力欄の ab が、欄の移動で変わった")
 
-        let terminal = element(app, "screen.terminal")
-        XCTAssertTrue(terminal.waitForExistence(timeout: 10), "端末（screen.terminal）の識別子が無い（アプリに無い）")
         terminal.tap()
-        app.typeKey("c", modifierFlags: .control)  // stty を書き続けるループを止める
-        app.typeText("touch ~/s12")
-        app.typeText("\n")
+        app.typeKey("c", modifierFlags: .control)  // stty を書き続けるループを止める（外付けの Ctrl）
+        for key in "touch ~/s12" {  // 1字ずつ外付けキーで打つ（typeText は外付けキーの道を通らない）
+            app.typeKey(String(key), modifierFlags: [])
+        }
+        app.typeKey("\n", modifierFlags: [])
         XCTAssertTrue(waitUntil(20) { (try? self.bridge.run(["read", "A", "s12"]))?.rc == 0 },
                       "PC 側の HOME に s12 ができない")
         XCTAssertEqual((comment.value as? String) ?? "", "abc", "端末を押した後、コメントの欄が変わった")

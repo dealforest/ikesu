@@ -8,39 +8,11 @@ final class S06ScreenTests: E2ECase {
         Fixtures(bridge: bridge, directory: e2eDirectory)
     }
 
-    /// 入力欄の案内が「送れるとき」の文（ScreenStatus.inputPlaceholder の canInput の文）
-    private let sendableHint = "ここに打って Enter で送る（空で Enter は改行を送る）"
-
-    /// 状態を見て待つ（期限つき。決まった時間は待たない）
-    private func waitUntil(_ timeout: TimeInterval, _ condition: @escaping () -> Bool) -> Bool {
-        let predicate = NSPredicate { _, _ in condition() }
-        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: nil)
-        return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
-    }
-
-    private func element(_ app: XCUIApplication, _ identifier: String) -> XCUIElement {
-        app.descendants(matching: .any)[identifier]
-    }
-
-    /// 入力欄が、送れるときの案内になるまで待つ（登録の後、画面が開くまでは Enter が送られない）
-    private func waitForSendable(_ app: XCUIApplication) {
-        let input = element(app, "screen.input")
-        XCTAssertTrue(input.waitForExistence(timeout: 20), "入力欄（screen.input）が出ない")
-        XCTAssertTrue(waitUntil(20) { input.placeholderValue == self.sendableHint },
-                      "入力欄の案内が、送れるときの文にならない: \(input.placeholderValue ?? "nil")")
-    }
-
     /// 入力欄の値が空（値の表示は、空のとき案内の文を返すことがあるので、両方を空とみなす）
     private func assertInputEmpty(_ app: XCUIApplication, _ note: String) {
         let input = element(app, "screen.input")
         let value = (input.value as? String) ?? ""
-        XCTAssertTrue(value.isEmpty || value == sendableHint, "入力欄が空でない（\(note)）: \(value)")
-    }
-
-    /// PC の HOME のファイルを読む（無ければ nil）
-    private func pcText(_ pc: String, _ path: String) -> String? {
-        guard let r = try? bridge.run(["read", pc, path]), r.rc == 0 else { return nil }
-        return r.out
+        XCTAssertTrue(value.isEmpty || value == Self.sendableHint, "入力欄が空でない（\(note)）: \(value)")
     }
 
     /// 1行ずつの中身（末尾の空行を除く）
@@ -75,6 +47,7 @@ final class S06ScreenTests: E2ECase {
 
     // MARK: - S6 画面を開いて打つ
 
+    // 標準の上限（30秒）を超える理由（slow-tests.d/T29.txt に親が書く理由と同じ）: 1行ごとに入力欄へ打って送り、PC 側のファイルができるのを待つ。画面のキーボードの記号の面へ行って1字ずつ押す。音声は録音の開始と停止を待つ
     func testS6TypingAndKeys() throws {
         let app = try startRegisteredApp()
         let s6 = "s6.txt"
@@ -99,11 +72,11 @@ final class S06ScreenTests: E2ECase {
 
         // 行 2: `echo "--'" >> ~/s6.txt`。最初の4つ（" - - '）は画面のキーボードのキーを1つずつ押す
         typeIntoInput(app, "echo ")
-        let more = app.keyboards.keys["more"]
+        let more = app.keyboards.keys["more"].firstMatch
         XCTAssertTrue(more.waitForExistence(timeout: 10), "画面のキーボードの「more」が出ない（記号の面へ行けない）")
         more.tap()
         for key in ["\"", "-", "-", "'"] {
-            let k = app.keyboards.keys[key]
+            let k = app.keyboards.keys[key].firstMatch
             XCTAssertTrue(k.waitForExistence(timeout: 5), "キー \(key) が出ない")
             k.tap()
         }
@@ -115,7 +88,7 @@ final class S06ScreenTests: E2ECase {
 
         // 行 3: sleep を動かす。文字の後と空の欄の Enter は Return（typeText("\n")）で打つ
         let input = element(app, "screen.input")
-        input.typeText("touch ~/s6.started; sleep 30; echo late >> ~/s6.txt")
+        input.typeText("touch ~/s6.started; sleep 30 && echo late >> ~/s6.txt")
         input.typeText("\n")
         XCTAssertTrue(element(app, "screen.keyboard.hide").waitForExistence(timeout: 5), "Return の後にフォーカスが残っていない")
         input.typeText("\n")
@@ -135,7 +108,7 @@ final class S06ScreenTests: E2ECase {
         typeIntoInput(app, "echo after >> ~/s6.txt")
         tapEnter(app)
         tapEnter(app)
-          XCTAssertTrue(waitUntil(5) { self.lines(self.pcText("A", s6)).contains("after") },
+        XCTAssertTrue(waitUntil(5) { self.lines(self.pcText("A", s6)).contains("after") },
                       "Ctrl+C の後の after の行が、5秒のうちに足されない: \(self.pcText("A", s6) ?? "無い") 欄: \((self.element(app, "screen.input").value as? String) ?? "nil")")
 
         // 行 7・8: 🎤 を押して録音中 → もう一度押して待機
@@ -162,26 +135,177 @@ final class S06ScreenTests: E2ECase {
     }
 
     // MARK: - S7 ikesu のメニューとダイアログ
-    //
-    // 未達（報告済み）: 端末の長押し（手順の表の 1 行目）は、`screen.terminal` の識別子を探す。アプリには、この識別子が無い
-    // （App/Views/Screen/TerminalContainer.swift・ScreenView.swift に無い）。識別子が付くまで、この先の手順は流せない。
-    // 手順の表の残り（2〜7 行目）は、識別子が付いてから書いて確かめる。
 
+    /// PC の画面の開いた回数（見張りの screen-opens）。開き直しの記録の数
+    private func screenOpens() -> Int {
+        Int((try? bridge.run(["screen-opens", "A"]).out.trimmingCharacters(in: .whitespacesAndNewlines)) ?? "") ?? -1
+    }
+
+    /// PC のペインの一覧（見張りの pane-list）の文字
+    private func paneList() -> String {
+        (try? bridge.run(["pane-list", "A"]).out) ?? ""
+    }
+
+    /// 端末の真ん中を長押し →「右クリック」で、ペインのメニュー（シート）を開く
+    private func openPaneMenu(_ app: XCUIApplication) {
+        let terminal = element(app, "screen.terminal")
+        XCTAssertTrue(terminal.waitForExistence(timeout: 10), "端末（screen.terminal）が出ない")
+        terminal.press(forDuration: 1.0)
+        let rightClick = element(app, "termMenu.rightClick")
+        XCTAssertTrue(rightClick.waitForExistence(timeout: 10), "長押しのメニューの「右クリック」が出ない")
+        rightClick.tap()
+        XCTAssertTrue(element(app, "nativeMenu.item.0").waitForExistence(timeout: 20), "PC のメニュー（nativeMenu.item.0）が出ない")
+    }
+
+    /// 「Rename pane」の行（名前の文字で探す。番号は PC の並びで決まる）
+    private func renameItem(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'nativeMenu.item.' AND label CONTAINS 'Rename pane'"))
+            .firstMatch
+    }
+
+    /// 「Rename pane」を選んで、ダイアログ（欄）が出るまで待つ
+    private func chooseRename(_ app: XCUIApplication) {
+        let item = renameItem(app)
+        XCTAssertTrue(item.waitForExistence(timeout: 10), "「Rename pane」の行が無い")
+        if !item.isHittable { scrollIntoView(item, in: app) }  // 一覧の中の行は、見えるまで送る（UITests/Shared の関数）
+        item.tap()
+        XCTAssertTrue(element(app, "nativeDialog.input").waitForExistence(timeout: 20), "名前を入れる欄（nativeDialog.input）が出ない")
+    }
+
+    /// 取り消し・決定の後に、PC の合図が済んで次を送れること（目印 mark.screen.accepts・入力欄の案内・PC の画面の開いた数）
+    private func assertBackToTerminal(_ app: XCUIApplication, opensBefore: Int) {
+        let menu = element(app, "screen.menu")
+        XCTAssertTrue(waitUntil(20) { menu.isHittable }, "端末が前に戻らない（screen.menu が押せない）")
+        XCTAssertTrue(element(app, "mark.screen.accepts").waitForExistence(timeout: 20), "PC の合図が済まない（mark.screen.accepts が無い）")
+        let input = element(app, "screen.input")
+        XCTAssertTrue(waitUntil(20) { input.placeholderValue == Self.sendableHint }, "入力欄の案内が、送れるときの文にならない")
+        XCTAssertEqual(screenOpens(), opensBefore, "3秒の開き直しで先へ進んだ（画面を開いた記録が増えた）")
+    }
+
+    /// S7 の1行目〜5行目（iPhone・iPad）。ペインは1つで、名前が付いていない
+    // 標準の上限（30秒）を超える理由（slow-tests.d/T29.txt に親が書く理由と同じ）: ペインのメニューとダイアログを4回開閉する。取り消しと決定のあと、PC の合図と画面の開き直しの数を待つ
     func testS7MenuAndDialog() throws {
         let app = try startRegisteredApp()
-        let terminal = element(app, "screen.terminal")
-        XCTAssertTrue(terminal.exists, "端末（screen.terminal）の識別子が無い。手順の表 S7 の 1 行目が進めない")
+        let opens0 = screenOpens()
+
+        // 行 1: 端末の真ん中を長押し →「右クリック」で、ペインのメニュー（シート）を開く
+        openPaneMenu(app)
+
+        // 行 2: 「Rename pane」を選ぶ → ダイアログが出る
+        chooseRename(app)
+
+        // 行 3: ボタンの名前と欄（空）を見て、欄に別の名前を入れ、書いている途中のままシートを下へ払う（取り消し）
+        let ok = element(app, "nativeDialog.ok")
+        let cancel = element(app, "nativeDialog.cancel")
+        XCTAssertEqual(ok.label, "rename", "決定のボタンの名前が PC の付けたものでない")
+        XCTAssertEqual(cancel.label, "cancel", "取り消しのボタンの名前が PC の付けたものでない")
+        let field = element(app, "nativeDialog.input")
+        XCTAssertTrue(((field.value as? String) ?? "").isEmpty, "取り消しの時、欄が空でない")
+        field.tap()
+        field.typeText("cancel-name")
+        swipeSheetDown(in: app, until: field)
+        assertBackToTerminal(app, opensBefore: opens0)
+        XCTAssertFalse(paneList().contains("cancel-name"), "取り消したのに、PC のペインの名前が変わった")
+
+        // 行 4: 同じ道でダイアログを出し、欄が空なのを見て、名前を入れて決定
+        openPaneMenu(app)
+        chooseRename(app)
+        let field2 = element(app, "nativeDialog.input")
+        XCTAssertTrue(((field2.value as? String) ?? "").isEmpty, "ダイアログの欄が空でない（前の回の文字が残った）")
+        field2.tap()
+        field2.typeText("s7-ok")
+        element(app, "nativeDialog.ok").tap()
+        assertBackToTerminal(app, opensBefore: opens0)
+        XCTAssertTrue(waitUntil(20) { self.paneList().contains("s7-ok") }, "決定した名前が、PC のペインの一覧に出ない")
+
+        // 行 5: メニューを開き、区切りの行を押してから、選ばずに閉じ、echo closed を打つ
+        openPaneMenu(app)
+        let separator = element(app, "nativeMenu.item.2")
+        XCTAssertTrue(separator.waitForExistence(timeout: 10), "区切りの行（nativeMenu.item.2）が無い")
+        let before = paneList()
+        separator.tap()
+        XCTAssertTrue(element(app, "nativeMenu.item.0").exists, "区切りの行を押したら、メニューが閉じた（nativeMenu.item.2 の存在: \(separator.exists)、画面の部品: \(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'nativeMenu.'")).count)）")
+        XCTAssertEqual(paneList(), before, "区切りの行を押して、PC のペインの一覧が変わった")
+        swipeSheetDown(in: app, until: element(app, "nativeMenu.item.0"))
+        assertBackToTerminal(app, opensBefore: opens0)
+        let input = element(app, "screen.input")
+        input.tap()
+        input.typeText("echo closed >> ~/s7.txt")
+        let enter = element(app, "screen.enter")
+        enter.tap()
+        enter.tap()
+        XCTAssertTrue(waitUntil(20) { (try? self.bridge.run(["read", "A", "s7.txt"]).out)?.contains("closed") == true },
+                      "選ばずに閉じた後、PC 側の s7.txt に closed の行が出ない")
     }
 
+    /// S7 の横向き（iPhone だけ）: 横向きにして、追加のキーの3段を開き、同じ道でダイアログを出し、欄を押して、名前を入れて決定
+    // 標準の上限（30秒）を超える理由（slow-tests.d/T29.txt に親が書く理由と同じ）: 横向きにしてキーの段を開き、ダイアログの欄のキーボードで端末の高さが変わらないことを、画面の大きさの変化を待って見る
     func testS7LandscapeDialog() throws {
         let app = try startRegisteredApp()
+        let opens0 = screenOpens()
+        XCTAssertTrue(element(app, "mark.screen.accepts").waitForExistence(timeout: 20), "横にする前に、PC の合図（mark.screen.accepts）が画面に無い")
+        XCUIDevice.shared.orientation = .landscapeLeft
+
+        let handle = element(app, "screen.keys.handle")
+        XCTAssertTrue(handle.waitForExistence(timeout: 10), "追加のキーの取っ手（screen.keys.handle）が無い")
+        if handle.label == "キーを開く" { handle.tap() }
+
+        openPaneMenu(app)
+        chooseRename(app)
         let terminal = element(app, "screen.terminal")
-        XCTAssertTrue(terminal.exists, "端末（screen.terminal）の識別子が無い。手順の表 S7 の 7 行目が進めない")
+        let heightBefore = terminal.frame.height
+        let field = element(app, "nativeDialog.input")
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 20), "欄を押したのに、画面のキーボードが出ない")
+        XCTAssertEqual(terminal.frame.height, heightBefore, "シートの欄のキーボードで、後ろの端末の高さが変わった（前 \(heightBefore)・今 \(terminal.frame.height)）")
+        field.typeText("land-ok")
+        element(app, "nativeDialog.ok").tap()
+        assertBackToTerminal(app, opensBefore: opens0)
+        XCTAssertTrue(waitUntil(20) { self.paneList().contains("land-ok") }, "横向きで決めた名前が、PC のペインの一覧に出ない")
     }
 
+    /// S7 の6行目（iPad だけ）: 端末の1行目・左から6文字目を長押し → 無効な行（3・4・5 番目）は選べない
+    // 標準の上限（30秒）を超える理由（slow-tests.d/T29.txt に親が書く理由と同じ）: PC の stty size を読んでから、端末の1字の位置を長押しする。無効な行を3つ押して、閉じないのを待つ
     func testS7IPadTabMenu() throws {
         let app = try startRegisteredApp()
+        let opens0 = screenOpens()
+
+        // 列と行の数（PC の stty size）から、1字の大きさを決める
+        let input = element(app, "screen.input")
+        input.tap()
+        input.typeText("stty size > ~/s7.size")
+        let enter = element(app, "screen.enter")
+        enter.tap()
+        enter.tap()
+        XCTAssertTrue(waitUntil(20) { (try? self.bridge.run(["read", "A", "s7.size"]))?.rc == 0 }, "PC 側に s7.size ができない")
+        let parts = ((try? bridge.run(["read", "A", "s7.size"]).out) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ")
+        XCTAssertEqual(parts.count, 2, "stty size の出力の形が違う")
+        let rows = Double(parts[0]) ?? 0
+        let cols = Double(parts[1]) ?? 0
+        XCTAssertGreaterThan(rows * cols, 0, "端末の行・列が読めない")
+
         let terminal = element(app, "screen.terminal")
-        XCTAssertTrue(terminal.exists, "端末（screen.terminal）の識別子が無い。手順の表 S7 の 6 行目が進めない")
+        XCTAssertTrue(terminal.waitForExistence(timeout: 10), "端末（screen.terminal）が出ない")
+        let frame = terminal.frame
+        let cellWidth = frame.width / CGFloat(cols)
+        let cellHeight = frame.height / CGFloat(rows)
+        let target = terminal.coordinate(withNormalizedOffset: CGVector(dx: (cellWidth * 5.5) / frame.width,
+                                                                        dy: (cellHeight * 0.5) / frame.height))
+        target.press(forDuration: 1.0)
+        let rightClick = element(app, "termMenu.rightClick")
+        XCTAssertTrue(rightClick.waitForExistence(timeout: 10), "長押しのメニューの「右クリック」が出ない")
+        rightClick.tap()
+        XCTAssertTrue(element(app, "nativeMenu.item.3").waitForExistence(timeout: 20), "タブのメニュー（nativeMenu.item.3）が出ない")
+
+        // 無効な行（3・4・5 番目）を押しても、選ばれず、シートは出たまま
+        let before = paneList()
+        for index in [3, 4, 5] {
+            element(app, "nativeMenu.item.\(index)").tap()
+            XCTAssertTrue(element(app, "nativeMenu.item.\(index)").exists && element(app, "nativeMenu.item.3").exists, "無効な行（\(index)）を押したら、メニューが閉じた")
+        }
+        XCTAssertEqual(paneList(), before, "無効な行を押して、PC のペインの一覧が変わった")
+        swipeSheetDown(in: app, until: element(app, "nativeMenu.item.3"))
+        assertBackToTerminal(app, opensBefore: opens0)
     }
 }
