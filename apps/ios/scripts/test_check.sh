@@ -99,6 +99,32 @@ if ls "$SCRATCH"/*.called "$SCRATCH".called >/dev/null 2>&1; then
   fails=$((fails + 1))
 fi
 
+# 端末の起動と停止（run_ui_tests）。止めてよいのは、自分で起動した端末だけ。xcrun と xcodebuild を偽物に替えて、呼ばれた順を見る
+devices() {  # 動いている端末の一覧の形（on・off・broken）, 起動の結果（ok・ng）→ 終了コードと呼ばれた物を1行で書く
+  local calls="$SCRATCH/calls.txt" rc=0
+  : > "$calls"
+  LIST="$1" BOOT="$2" CALLS="$calls" bash -c '
+    set -euo pipefail; . "$0"
+    xcodebuild() { echo test >> "$CALLS"; }
+    xcrun() {
+      case "$2" in
+        list) case "$LIST" in on) echo "    Phone (1234) (Booted)";; off) echo "== Devices ==";; *) return 1;; esac;;
+        bootstatus) echo boot >> "$CALLS"; [ "$BOOT" = ok ];;
+        *) echo "$2" >> "$CALLS";;
+      esac
+    }
+    run_ui_tests "$1/result" Phone "$2"' "$HERE/check.d/_project.sh" "$SCRATCH" "$CLASSES" >/dev/null 2>&1 || rc=$?
+  echo "$rc $(tr '\n' ' ' < "$calls")" | sed 's/ *$//'
+}
+same() {  # 説明, 期待, 実際
+  if [ "$2" = "$3" ]; then echo "ok: $1"; else echo "失敗: $1（実際: $3、期待: $2）" >&2; fails=$((fails + 1)); fi
+}
+same "動いていない端末は、起動して流し、止める" "0 boot test shutdown" "$(devices off ok)"
+same "もう動いている端末は、止めない" "0 boot test" "$(devices on ok)"
+same "起動し終えなければ流さず、自分で起動した端末は止める" "1 boot shutdown" "$(devices off ng)"
+same "起動し終えなくても、もう動いていた端末は止めない" "1 boot" "$(devices on ng)"
+same "一覧を取れなければ、何も流さず、端末も触らない" "1" "$(devices broken ok)"
+
 if [ "$fails" -ne 0 ]; then
   echo "check.sh の試験: $fails 件失敗" >&2
   exit 1
