@@ -243,9 +243,14 @@ import IkesuCore
         XCTAssertGreaterThan(view.waitingByteCount, 25)
         while view.hasWaitingOutput { try await Task.sleep(for: .milliseconds(1)) }
         XCTAssertEqual(view.cellRows()[0].joined(), String(repeating: "a", count: 50))
-        try await Task.sleep(for: .milliseconds(30))   // 主スレッドの手が空く
+        try await Task.sleep(for: .milliseconds(30))   // 使ってよい時間より長く空ける
+        await withCheckedContinuation { done in   // 主スレッドの手が空く
+            let idle = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 0) { _, _ in done.resume() }
+            CFRunLoopAddObserver(CFRunLoopGetMain(), idle, .commonModes)
+        }
         view.feed(Data("b".utf8))
-        XCTAssertFalse(view.hasWaitingOutput, "手が空いた後は数え直すので、すぐに出る")
+        XCTAssertFalse(view.hasWaitingOutput, "手が空いた後は数え直すので、待たせない")
+        XCTAssertTrue(view.cellRows()[1].joined().hasPrefix("b"))
     }
 
     /// 番号を変えながら画面いっぱいの画像を置き続けても、守りを通るのは画面 8 枚分まで

@@ -22,6 +22,8 @@ final class TerminalHostView: UIView, TerminalRendering {
         let width: Double, height: Double
     }
     private(set) var lastLayout: LayoutSnapshot?
+    private var placed = false   // 最初の配置が済んだ
+    private var screenScale: CGFloat = 1   // 画面の倍率。窓から外れている間は、最後に載っていた窓の値
 
     // 端末へ食べさせる仕事を、画面の操作に番を回しながら行う（設計 5.2「小分け」）。どの列がどれだけ重いかを数え切れないので、時間で切る
     private static let feedStep = 64             // 1回に渡すバイト。重い列（画像の表示など）が1〜2個しか入らない大きさ（ふつうの文字の速さは、まとめて渡すのとほぼ同じ。実測）
@@ -40,7 +42,7 @@ final class TerminalHostView: UIView, TerminalRendering {
         get { relay?.onReply }
         set { ensureRelay().onReply = newValue }
     }
-    /// cols, rows（丸めた後）。表示できる間だけ。**呼ぶのは layoutSubviews の1か所だけ**（SwiftTerm の sizeChanged は使わない）
+    /// cols, rows（丸めた後）。表示できる間だけ。**呼ぶのは layoutTerminal の1か所だけ**（SwiftTerm の sizeChanged は使わない）
     var onSize: ((Int, Int) -> Void)?
     /// セルの大きさ（ピクセル）だけが変わった
     var onCellSize: ((Int, Int) -> Void)?
@@ -75,7 +77,9 @@ final class TerminalHostView: UIView, TerminalRendering {
 
     /// 主スレッドが続けて動いている時間を、feed をまたいで、間の仕事（届いた通の解析など）も入れて数える。画面の操作に番が回ったら（主スレッドの手が空いたら）、数え直す。
     /// 数え始めの1回分は、必ず進む
+    /// **窓から外れている間は渡さない**（ビューアなどが全面を覆っている間）: SwiftTerm は、窓が無いと画面の倍率を 1 として、元の大きさのまま置く画像を2〜3倍の大きさで置く
     private func eat() {
+        guard window != nil, hasWaitingOutput else { return }
         var fresh = busySince == nil
         let start = busySince ?? .now
         if fresh { startCounting(from: start) }
@@ -135,6 +139,7 @@ final class TerminalHostView: UIView, TerminalRendering {
         installTerminal(fresh)
         old?.removeFromSuperview()
         fresh.layoutIfNeeded()
+        layoutTerminal()   // 待たせていた文字の大きさは、新しい端末に入っている。次に受ける物を、古い列・行で数えない
     }
 
     func snapshot() -> TerminalScreenData {
@@ -185,7 +190,7 @@ final class TerminalHostView: UIView, TerminalRendering {
     private func applyFont() {
         guard !hasWaitingOutput, let t = term, t.font.pointSize != CGFloat(fontValue) else { return }
         t.font = UIFont.monospacedSystemFont(ofSize: CGFloat(fontValue), weight: .regular)
-        setNeedsLayout()
+        layoutTerminal()
     }
 
     /// 1 セルの大きさ（点）。SwiftTerm が列数を割るのと同じ値（キャレットの大きさ）を使う。ピクセルの丸めを通さないため
@@ -212,7 +217,19 @@ final class TerminalHostView: UIView, TerminalRendering {
     override func layoutSubviews() {
         super.layoutSubviews()
         touch.frame = bounds
-        guard let t = term else { return }
+        placed = true
+        layoutTerminal()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if let window { screenScale = window.contentScaleFactor }
+        if !resumeScheduled { eat() }
+    }
+
+    /// 今の文字の大きさと枠から、列・行を決めて知らせる。最初の配置の前は、まだ枠が決まっていないので何もしない
+    private func layoutTerminal() {
+        guard placed, let t = term else { return }
         let cell = cellSize
         let layout = TerminalGeometry.layout(
             bounds: TerminalGeometry.Size(width: Double(bounds.width), height: Double(bounds.height)),
@@ -244,8 +261,8 @@ final class TerminalHostView: UIView, TerminalRendering {
     }
 
     var cellPixels: (width: Int, height: Int) {
-        guard let t = term, let px = t.cellSizeInPixels(source: t.getTerminal()) else { return (0, 0) }
-        return px
+        let cell = cellSize, scale = Double(screenScale)
+        return (Int((cell.width * scale).rounded()), Int((cell.height * scale).rounded()))
     }
 
     private func ensureRelay() -> ReplyRelay {

@@ -184,20 +184,18 @@ import SwiftTerm
         XCTAssertEqual(view.touch.frame, view.bounds, "透明な入れ物は包みと同じ大きさ")
     }
 
-    /// 8: 文字の大きさを変えて列・行が同じになるように包みを変えると、onCellSize が1回だけ、onSize は呼ばれない
+    /// 8: 文字の大きさを変えても列・行が同じなら、onCellSize が1回だけ、onSize は呼ばれない
     func testCellChangeWithSameGridSendsCellSizeOnly() {
-        let view = host(width: 400, height: 800)
+        let view = host(width: 170, height: 200)
+        let exact = layoutFor(view)   // 端数を無くして、少し小さくしても列・行が増えないようにする
+        view.frame = CGRect(x: 0, y: 0, width: exact.width + 0.5, height: exact.height + 0.5)
+        view.layoutIfNeeded()
         var sizeCalls = 0
         var cellCalls: [(Int, Int)] = []
         view.onSize = { _, _ in sizeCalls += 1 }
         view.onCellSize = { cellCalls.append(($0, $1)) }
         let before = layoutFor(view)
-        sizeCalls = 0
-        view.fontSize = 14
-        let cell = view.cellSize
-        view.frame = CGRect(x: 0, y: 0,
-                            width: CGFloat(before.cols) * CGFloat(cell.width) + 0.5,
-                            height: CGFloat(before.rows) * CGFloat(cell.height) + 0.5)
+        view.fontSize -= 0.5
         view.layoutIfNeeded()
         XCTAssertEqual(layoutFor(view).cols, before.cols, "列は変わらない")
         XCTAssertEqual(layoutFor(view).rows, before.rows, "行は変わらない")
@@ -333,21 +331,43 @@ import SwiftTerm
         window?.addSubview(view)
         view.layoutIfNeeded()
         let before = view.cellPixels, long = Data((0..<200).map { "a\($0)\r\n" }.joined().utf8)
+        var cols: [Int] = []
+        view.onSize = { width, _ in cols.append(width) }
         view.feed(long)
         view.fontSize = 8
         XCTAssertEqual(view.fontSize, 8)
         XCTAssertEqual(view.cellPixels.height, before.height, "残っている間は替えない")
         while view.hasWaitingOutput { try await Task.sleep(for: .milliseconds(1)) }
         XCTAssertLessThan(view.cellPixels.height, before.height, "出し終えたら替える")
+        XCTAssertEqual(cols, [view.lastLayout?.cols], "替えたその場で、列の数も知らせる（次に受ける物を、古い列の数で数えない）")
         let small = view.cellPixels
         view.feed(long)
         view.fontSize = 20
         XCTAssertEqual(view.cellPixels.height, small.height)
         view.reset()
         XCTAssertGreaterThan(view.cellPixels.height, small.height, "捨てて作り直した端末は、新しい大きさ")
-        let cols = view.lastLayout?.cols
+        XCTAssertEqual(cols.count, 2)
+        XCTAssertLessThan(cols[1], cols[0], "作り直しから戻った時に、列の数も知らせてある")
+    }
+
+    /// 窓から外れている間（ビューアが全面を覆っている間など）は出さず、戻ってから出す。外れている端末は、元の大きさのまま置く画像を2〜3倍の大きさで置く
+    func testOutputWaitsWhileOutOfTheWindow() throws {
+        let view = TerminalHostView(frame: CGRect(x: 0, y: 0, width: 400, height: 300), feedBudget: .seconds(60))
+        window?.addSubview(view)
         view.layoutIfNeeded()
-        XCTAssertNotEqual(view.lastLayout?.cols, cols, "列の数も合わせ直す")
+        let cell = view.cellPixels
+        view.removeFromSuperview()
+        XCTAssertTrue(view.cellPixels == cell, "外れていても、マスの画素の大きさは同じ")
+        let width = cell.width * 2, height = cell.height
+        let red = Data((0..<(width * height * 3)).map { $0 % 3 == 0 ? 255 : 0 }).base64EncodedString()
+        view.feed(Data("\u{1B}_Ga=T,f=24,s=\(width),v=\(height),i=7,p=1,C=1,q=2;\(red)\u{1B}\\\r\n\r\nok".utf8))
+        XCTAssertTrue(view.hasWaitingOutput)
+        window?.addSubview(view)
+        XCTAssertFalse(view.hasWaitingOutput)
+        XCTAssertTrue(view.cellRows()[2].joined().hasPrefix("ok"))
+        let inside = try XCTUnwrap(terminalPixel(view, cols: 1.5, rows: 0.5)), outside = try XCTUnwrap(terminalPixel(view, cols: 2.5, rows: 0.5))
+        XCTAssertGreaterThan(inside.r, 200)
+        XCTAssertLessThan(outside.r, 60, "元の大きさのまま")
     }
 
     /// 小分けの切れ目は、文字の途中に来ない。SwiftTerm は、渡した束の先頭の 0x80〜0x9F を制御文字として読み、読んでいる途中の列を打ち切る
