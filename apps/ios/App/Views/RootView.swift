@@ -21,14 +21,7 @@ struct RootView: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("root.content")
                 .onChange(of: phase, initial: true) { _, now in
-                    let mapped: ScenePhase3
-                    switch now {
-                    case .active: mapped = .active
-                    case .inactive: mapped = .inactive
-                    case .background: mapped = .background
-                    @unknown default: mapped = .inactive
-                    }
-                    Task { await app.scenePhaseChanged(mapped) }
+                    Self.forward(now, to: app)
                 }
             } else {
                 Color.black.ignoresSafeArea()
@@ -48,5 +41,17 @@ struct RootView: View {
         // 打った文字を iOS に書き換えさせない（設計 6.3。シートの中の欄にも効く）
         .autocorrectionDisabled()
         .textInputAutocapitalization(.never)
+    }
+
+    /// 場面の状態を渡す。**戻った時には、覆いを出し終えている**（Task.immediate は、最初の待ちまでを、この場で行う。ふつうの Task だと、覆いが次の順番まで遅れ、切り替え画面の画像に中身が写りうる）
+    static func forward(_ now: ScenePhase, to app: AppModel) {
+        let mapped: ScenePhase3
+        switch now {
+        case .active: mapped = .active
+        case .inactive: mapped = .inactive
+        case .background: mapped = .background
+        @unknown default: mapped = .inactive
+        }
+        Task.immediate { await app.scenePhaseChanged(mapped) }
     }
 }

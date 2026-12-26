@@ -80,6 +80,7 @@ import IkesuLink
 
     /// 窓の場面が決まった時に、中身を出す前に呼ぶ（**場面ごとに毎回。2回目からも、渡された収録の値で覆いを決め直す**）。収録の最初の値を受ける（その後の変化は captureStateChanged）。**「場面への取り付けが済んだか」は、このモデルは持たない**（場面ごとの値なので、RootView が @State で持つ。モデルは場面をまたいで1つ）
     public func sceneAttached(capture: CaptureState) { lifecycle.sceneAttached(capture: capture) }
+    /// 場面の状態が変わった。覆い・門・片付けは、最初の待ちより前に終える（待つのは、裏へ回った時の、接続を閉じ終わるまでだけ）。呼ぶ側は、待たずに同期で始める（RootView.forward）
     public func scenePhaseChanged(_ phase: ScenePhase3) async { await lifecycle.phaseChanged(phase) }
     public func captureStateChanged(_ state: CaptureState) { lifecycle.captureStateChanged(state) }
     /// 「顔・指紋で開く」（自動の認証の (a)）。**呼ぶ所は、設計 7.6「自動の認証」の表の (a) の全部**。つながっていて鍵のかかった PC が無ければ何もしない。認証が出ている間は重ねない

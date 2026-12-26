@@ -47,6 +47,23 @@ import IkesuFeatures
         XCTAssertFalse(cover.isShown)
     }
 
+    /// 前面でなくなった知らせから戻った時には、もう覆い終えている（次の順番を待たない。待つと、切り替え画面の画像に中身が写りうる）
+    func testCoverIsShownBeforeTheSceneNoticeReturns() async throws {
+        for phase in [ScenePhase.inactive, .background] {
+            let cover = PrivacyCoverWindow()
+            cover.attach(to: scene)
+            let app = makeApp(cover)
+            app.sceneAttached(capture: .inactive)
+            app.start()
+            RootView.forward(.active, to: app)
+            XCTAssertFalse(cover.isShown, "前提: 前面では、覆いが無い")
+            RootView.forward(phase, to: app)   // ここから下に await は無い
+            XCTAssertTrue(cover.isShown, "\(phase)")
+            XCTAssertEqual(cover.window?.isHidden, false, "\(phase)")
+            cover.hide()
+        }
+    }
+
     /// 場面の作り直し: 出したまま attach をもう一度 → 窓は1つで、出たまま
     func testReattachKeepsOneWindowAndShownState() throws {
         let cover = PrivacyCoverWindow()
