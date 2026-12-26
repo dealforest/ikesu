@@ -93,7 +93,8 @@ booted_state() {
 }
 
 # UI テストと単体試験を、1台の端末で流す（先に build_ui_tests を呼ぶ）。引数: 結果の場所 端末の名前 一覧…（一覧は only_testing_args に渡すもの）。
-# 固まった試験は 60秒で止める（分の単位の切り上げ。合否の時間は check-xcresult.py が見る）。
+# 固まった試験は 60秒で止める（分の単位の切り上げ。合否の時間は check-xcresult.py が見る）。長いシナリオを流す E1 だけ、UI_TEST_ALLOWANCE で延ばす。
+# UI_TEST_PREPARE に関数の名前があれば、端末が起動した後・試験の前に、端末の名前を渡して呼ぶ（端末へファイルを置く時など。失敗したら試験を流さない）。
 # -collect-test-diagnostics never は付ける（設計 9章「試験の時間」）。
 run_ui_tests() {
   local result="$1" device="$2" only=() line args already booted=0 rc=0
@@ -107,14 +108,18 @@ run_ui_tests() {
     if [ "$booted" -eq 1 ]; then xcrun simctl shutdown "$device" || true; fi
     return 1
   fi
+  if [ -n "${UI_TEST_PREPARE:-}" ] && ! "$UI_TEST_PREPARE" "$device"; then
+    if [ "$booted" -eq 1 ]; then xcrun simctl shutdown "$device" || true; fi
+    return 1
+  fi
   xcodebuild test-without-building \
     -project Ikesu.xcodeproj -scheme Ikesu -configuration UITest \
     -destination "platform=iOS Simulator,name=$device" \
     -resultBundlePath "$result" \
     -collect-test-diagnostics never \
     -test-timeouts-enabled YES \
-    -default-test-execution-time-allowance 60 \
-    -maximum-test-execution-time-allowance 60 \
+    -default-test-execution-time-allowance "${UI_TEST_ALLOWANCE:-60}" \
+    -maximum-test-execution-time-allowance "${UI_TEST_ALLOWANCE:-60}" \
     CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
     "${only[@]}" || rc=$?
   if [ "$booted" -eq 1 ]; then xcrun simctl shutdown "$device" || true; fi   # 自分で起動した端末だけ止める

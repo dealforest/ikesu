@@ -124,6 +124,11 @@ same "もう動いている端末は、止めない" "0 boot test" "$(devices on
 same "起動し終えなければ流さず、自分で起動した端末は止める" "1 boot shutdown" "$(devices off ng)"
 same "起動し終えなくても、もう動いていた端末は止めない" "1 boot" "$(devices on ng)"
 same "一覧を取れなければ、何も流さず、端末も触らない" "1" "$(devices broken ok)"
+prep_ok() { echo "prep-$1" >> "$CALLS"; }
+prep_ng() { echo "prep-$1" >> "$CALLS"; return 1; }
+export -f prep_ok prep_ng
+same "支度は、起動の後・試験の前に、端末の名前で呼ぶ" "0 boot prep-Phone test shutdown" "$(UI_TEST_PREPARE=prep_ok devices off ok)"
+same "支度に失敗したら流さず、自分で起動した端末は止める" "1 boot prep-Phone shutdown" "$(UI_TEST_PREPARE=prep_ng devices off ok)"
 
 # E1 の共通の関数（check.d/_e1.sh）。4つの結果がそろっていないと e1-final が失敗すること、
 # 端末ごとの消す処理が、ほかの端末の結果を消さないこと。
@@ -142,6 +147,19 @@ else
   echo "失敗: 無い結果の名前が出ていない: $errs" >&2
   fails=$((fails + 1))
 fi
+
+# S13 のファイルを端末に置く（xcrun は代役。端末の「ファイル」の置き場の一覧を返す）
+UPDIR="$SCRATCH/upload"
+mkdir -p "$UPDIR/local storage" "$UPDIR/other"
+place() {  # 引数: 置き場の行の名前 → 終了コードと、できたファイル
+  local rc=0
+  ( xcrun() { printf 'group.other\t%s\n%s\t%s\n' "$UPDIR/other" "$GROUP" "$UPDIR/local storage"; }
+    GROUP="$1"; e1_place_upload Phone ) >/dev/null 2>&1 || rc=$?
+  echo "$rc $(cd "$UPDIR" && find . -type f | sort | tr '\n' ' ')" | sed 's/ *$//'
+}
+same "置き場が無ければ、置かずに失敗する" "1" "$(place group.unknown)"
+same "S13 のファイルを、端末の「ファイル」の置き場に1つ置く" "0 ./local storage/File Provider Storage/s13-upload.txt" "$(place group.com.apple.FileProvider.LocalStorage)"
+same "S13 のファイルは空でない" "ikesu-s13-upload" "$(cat "$UPDIR/local storage/File Provider Storage/s13-upload.txt")"
 
 CLEANDIR="$SCRATCH/clean"
 mkdir -p "$CLEANDIR/.build"
