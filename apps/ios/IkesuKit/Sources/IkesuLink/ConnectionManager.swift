@@ -80,7 +80,7 @@ public enum UnlockResult: Equatable, Sendable {
     @ObservationIgnored private var foregroundReturnedWhileClosing = false   // 閉じる処理の途中で前面へ戻った（閉じ終わった時の1回が、その分）
     @ObservationIgnored public var onEvent: ((ConnectionEvent) -> Void)?
 
-    /// 一覧の入れ替え。消えた PC は、世代を無効 → 門を閉じる → close() → 実体を外す、の順で、同期に行う。
+    /// 一覧の入れ替え。消えた PC は、世代を無効にし（表から外す）→ 門を閉じる → close()、の順で、同期に行う。
     /// ② の片付けは知らせない（消す側が、先に lock(source:reason: .machineRemoved) を1回呼ぶ。ここでも知らせると、片付けが2回届く）
     public func setMachines(_ newList: [Machine]) {
         let keep = Set(newList.map(\.id))
