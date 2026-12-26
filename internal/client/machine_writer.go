@@ -2,11 +2,15 @@ package client
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"time"
 
 	"github.com/kazuph/ikesu/internal/endpoint"
 )
+
+// The client itself sends these when another machine is shown.
+var focusInput, blurInput = base64.StdEncoding.EncodeToString([]byte("\x1b[I")), base64.StdEncoding.EncodeToString([]byte("\x1b[O"))
 
 // A slow SSH writer must never block terminal input to another endpoint.
 // The single consumer preserves resize/select/visibility/input ordering.
@@ -30,6 +34,8 @@ func (c *endpointConnection) enqueue(message msg) error {
 			c.sentInput++
 		}
 		message.InputSequence = c.sentInput
+	} else if message.Type == "paste" || message.Type == "input" && message.Data != focusInput && message.Data != blurInput {
+		c.sentUnnumbered.Store(true)
 	}
 	c.queue = append(c.queue, message)
 	c.queueMu.Unlock()
