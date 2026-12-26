@@ -116,7 +116,7 @@ struct Fixtures {
         if machine.waitForExistence(timeout: 2), machine.isHittable {
             machine.tap()
             let settings = app.descendants(matching: .any)["screen.settings"]
-            scrollIntoView(settings, in: app)  // 一覧の中の物は UITests/Shared の関数で送る
+            XCTAssertTrue(settings.waitForExistence(timeout: 10), "PC 名の一覧が開かない")
             settings.tap()
         } else {
             let action = app.descendants(matching: .any)["screen.statusAction"]
@@ -151,6 +151,8 @@ struct Fixtures {
         let close = app.descendants(matching: .any)["settings.close"]
         XCTAssertTrue(close.waitForExistence(timeout: 10))
         close.tap()
+        // 閉じ終わるまで待つ（閉じている途中は、後ろの画面を押しても iOS が受けない）
+        XCTAssertTrue(close.waitForNonExistence(timeout: 10), "設定が閉じない")
     }
 
     /// A に登録する（A の登録が無い状態から始める）。設定を閉じて終わる
