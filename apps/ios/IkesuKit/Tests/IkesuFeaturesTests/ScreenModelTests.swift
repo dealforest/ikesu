@@ -90,6 +90,7 @@ import IkesuLink
         let s = ScreenModel(app: app)
         kept = app
         XCTAssertEqual(s.machineChoices.map { $0.label }, ["PC a", "PC b（未接続）"])
+        XCTAssertEqual(s.machineChoices.map { $0.name }, ["PC a", "PC b"], "名前には、（未接続）を付けない")
     }
 
     func testSpaceNameOnlyWhileScreenIdExists() async throws {
