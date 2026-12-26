@@ -1,0 +1,41 @@
+import XCTest
+
+/// 画面のシナリオ（S6・S7・S8・S9・S10・S12）が共有する道具。部品を探す element・decisionRow は E2EHelpers.swift の物を使う。
+extension E2ECase {
+    /// 入力欄の案内が「切れている間」の文
+    static let disconnectedHint = "再接続中（送信できません）"
+
+    /// PC の HOME のファイルを読む（無ければ nil）
+    func pcText(_ pc: String, _ path: String) -> String? {
+        guard let r = try? bridge.run(["read", pc, path]), r.rc == 0 else { return nil }
+        return r.out
+    }
+
+    /// 差し込み口の認証の記録の行数（HookSigner が署名を求められるたびに1行足す）
+    func biometryCount() -> Int {
+        let file = Fixtures(bridge: bridge, directory: e2eDirectory).hooksDirectory.appendingPathComponent("biometry.log")
+        let text = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+        return text.split(separator: "\n").count
+    }
+
+    /// 入力欄の値を空にする。caret を文の末尾へ送る（右の端を押す）から、画面のキーボードの削除で1字ずつ消す。空になるまで（空の欄の削除は何もしない）
+    func clearInput(_ app: XCUIApplication) {
+        let input = element(app, "screen.input")
+        input.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+        let delete = app.keyboards.keys["delete"]
+        for _ in 0..<40 {
+            let value = (input.value as? String) ?? ""
+            if value.isEmpty || value == sendablePlaceholder { return }
+            if delete.exists { delete.tap() } else { input.typeText(XCUIKeyboardKey.delete.rawValue) }
+        }
+    }
+
+    /// パネルを閉じる（詳細 → 一覧 → 閉じる）。閉じたことは、端末の ベル が押せて、戻る が無いことで見る
+    func closeDecisionPanel(_ app: XCUIApplication) {
+        element(app, "decisions.back").tap()  // 詳細 → 一覧
+        XCTAssertTrue(element(app, "decisions.count").waitForExistence(timeout: 10), "一覧の件数（decisions.count）が出ない")
+        element(app, "decisions.back").tap()  // 一覧 → 閉じる
+        let bell = element(app, "screen.bell")
+        XCTAssertTrue(waitUntil(within: 10) { bell.isHittable && !element(app, "decisions.back").exists }, "パネルが閉じない")
+    }
+}
