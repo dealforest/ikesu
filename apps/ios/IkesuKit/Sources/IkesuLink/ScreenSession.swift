@@ -108,7 +108,7 @@ import IkesuCore
     private static let esc = Data([0x1B])
 
     private static let sendLimit = 65_536
-    private static let earlyLimit = 2 * 1024 * 1024
+    private static let unbrokenLimit = 2 * 1024 * 1024
     private static let earlyClosedLimit = 4
 
     private static func elapsedFunction<C: Clock>(_ clock: C) -> @Sendable () -> Duration where C.Duration == Duration {
@@ -402,11 +402,11 @@ import IkesuCore
 
     private func handleData(screen n: Int, source srcID: String, bytes: Data) -> Notice? {
         if srcID == source, screenId == n {
-            return processScreenBytes(bytes) ? nil : closeOverflowed()
+            return bytes.count <= Self.unbrokenLimit && processScreenBytes(bytes) ? nil : closeOverflowed()
         }
         // 辞書の中の値を直接変える。ここで Opening の写しを持つと、配列の全体を毎回写すので、写しは作らない（量だけ読む）
         guard srcID == source, let gate = opening[srcID].map({ (discard: $0.discard, earlyBytes: $0.earlyBytes) }), !gate.discard else { return nil }
-        if gate.earlyBytes + bytes.count > Self.earlyLimit {
+        if gate.earlyBytes + bytes.count > Self.unbrokenLimit {
             discardOpening(of: srcID)   // 応答待ちは解かない（解くと次の screen_open が重なる）
             dropHeld()
             manualReopenRequired = true

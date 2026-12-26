@@ -489,6 +489,22 @@ final class ScreenSessionTests: ScreenSessionTestCase {
         XCTAssertEqual(acceptedCount(link, "screen_open"), opens + 1)
     }
 
+    /// 1通で続けて通すのは 2 MB まで（本物の bridge は 40 KB ずつ）。超えたら、溢れた時と同じ
+    func testOversizedScreenDataClosesTheScreen() async throws {
+        let (rig, s) = try await fixture()
+        let link = rig.links.made[0]
+        try await openScreen(rig, s, link)
+        var shown = 0
+        s.onScreenBytes = { shown += $0.count }
+        let most = Data(repeating: 0x61, count: 2 * 1024 * 1024)
+        XCTAssertNil(s.handle(message: screenData(5, most), source: "A", generation: 1))
+        XCTAssertEqual(shown, most.count)
+        XCTAssertEqual(s.handle(message: screenData(5, most + [0x61]), source: "A", generation: 1), .outputOverflow)
+        XCTAssertEqual(shown, most.count)
+        XCTAssertNil(s.screenId)
+        XCTAssertTrue(s.manualReopenRequired)
+    }
+
     /// 作り直した端末は、大きさをその場で知らせることがある（待たせていた文字の大きさが入って、表示できる広さに戻った時）。その知らせで、もう1つ開かない
     func testSizeReportedWhileRebuildingDoesNotOpenAgain() async throws {
         let (rig, s) = try await fixture()
