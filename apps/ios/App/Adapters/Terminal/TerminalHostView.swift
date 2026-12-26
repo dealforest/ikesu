@@ -135,7 +135,6 @@ final class TerminalHostView: UIView, TerminalRendering {
         installTerminal(fresh)
         old?.removeFromSuperview()
         fresh.layoutIfNeeded()
-        setNeedsLayout()   // 文字の大きさの替えを待たせていたら、新しい端末は替えた後の大きさ
     }
 
     func snapshot() -> TerminalScreenData {
