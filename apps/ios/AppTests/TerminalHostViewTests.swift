@@ -246,6 +246,26 @@ import SwiftTerm
         XCTAssertEqual(view.terminalView?.getTerminal().options.cursorStyle, .steadyBlock, "作り直した後も")
     }
 
+    /// 画面の端（ステータスバーの下）に重なっても、端末の中身はぼけず、ずれない。
+    /// iOS 26 は、スクロールする部品の端に、自動でぼかしを付ける（付いたままだと、赤が 163 に落ち、画像の外へにじむ）
+    func testScreenEdgeDoesNotBlurOrShiftTheTerminal() throws {
+        let view = host(width: 400, height: 300)
+        XCTAssertGreaterThan(view.window?.safeAreaInsets.top ?? 0, 0, "前提: 画面の上に、重なる帯がある")
+        for label in ["作った直後", "作り直した後"] {
+            var pipe = TerminalDevicePath()
+            let image = "\u{1b}[H\u{1b}_Ga=t,t=d,f=24,s=2,v=2,i=1,m=0;/wAA/wAA/wAA/wAA\u{1b}\\\u{1b}_Ga=p,i=1,c=4,r=2,C=1\u{1b}\\"
+            view.feed(Data(pipe.bytes(Array(image.utf8))))
+            view.layoutIfNeeded()
+            let terminal = try XCTUnwrap(view.terminalView)
+            XCTAssertEqual(terminal.adjustedContentInset, .zero, "\(label): 端に合わせて、中身をずらさない")
+            let inside = try XCTUnwrap(terminalPixel(view, cols: 0.5, rows: 0.5))
+            XCTAssertGreaterThan(inside.r, 240, "\(label): 画像の左上が、そのままの赤（実際 \(inside)）")
+            let outside = try XCTUnwrap(terminalPixel(view, cols: 6, rows: 1))
+            XCTAssertLessThan(outside.r, 10, "\(label): 画像の外へにじまない（実際 \(outside)）")
+            view.reset()
+        }
+    }
+
     /// 2×2 の赤い画像を c=4,r=2 で置くと、置いた範囲の真ん中（x = 2.0 マス、y = 1.0 マス）の画素が赤
     func testPlacedKittyImageIsDrawnRed() {
         let view = host(width: 400, height: 300)
@@ -255,9 +275,9 @@ import SwiftTerm
         let place = Array("\u{1b}_Ga=p,i=1,c=4,r=2,C=1\u{1b}\\".utf8)
         view.feed(Data(pipe.bytes(image + place)))
         guard let p = terminalPixel(view, cols: 2.0, rows: 1.0) else { return XCTFail("画素を読めない") }
-        XCTAssertGreaterThan(p.r, 100, "置いた範囲の中央の R（実際 R,G,B = \(p.r),\(p.g),\(p.b)）")
-        XCTAssertLessThan(p.g, 40, "G（実際 R,G,B = \(p.r),\(p.g),\(p.b)）")
-        XCTAssertLessThan(p.b, 40, "B（実際 R,G,B = \(p.r),\(p.g),\(p.b)）")
+        XCTAssertGreaterThan(p.r, 240, "置いた範囲の中央の R（実際 R,G,B = \(p.r),\(p.g),\(p.b)）")
+        XCTAssertLessThan(p.g, 10, "G（実際 R,G,B = \(p.r),\(p.g),\(p.b)）")
+        XCTAssertLessThan(p.b, 10, "B（実際 R,G,B = \(p.r),\(p.g),\(p.b)）")
     }
 
     /// 外した端末は解放され（AppModel が付け替えた後の形）、後から付けた端末の配線は残る

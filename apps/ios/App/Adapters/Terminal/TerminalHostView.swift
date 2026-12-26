@@ -178,6 +178,8 @@ final class TerminalHostView: UIView, TerminalRendering {
         let t = PassiveTerminalView(frame: .zero, font: font)
         t.isUserInteractionEnabled = false
         t.nativeBackgroundColor = .black
+        // iOS 26 が、スクロールする部品の端（ステータスバーの下など）に自動で付けるぼかしを切る。付いたままだと、端の行の文字と絵がぼける
+        for edge in [t.topEdgeEffect, t.bottomEdgeEffect, t.leftEdgeEffect, t.rightEdgeEffect] { edge.isHidden = true }
         t.getTerminal().changeHistorySize(2000)
         t.getTerminal().setCursorStyle(.steadyBlock)
         t.terminalDelegate = ensureRelay()

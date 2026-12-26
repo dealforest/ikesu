@@ -262,7 +262,7 @@ import IkesuCore
         send(place(1), to: view, pipe: &pipe)
         expectOKAfter(view, pipe: &pipe, "置かれていない画像の削除の後")
         send(image(1) + place(1), to: view, pipe: &pipe)
-        assertCenterIsRed(view, "送り直した番号 1 の画像")
+        assertCenterIsRed(view, fromCol: 2, "送り直した番号 1 の画像")   // カーソルは「ok」の後 = 3列目
         XCTAssertTrue(text(view).contains("ok"), "送り直した番号 1 の後も、端末は応答を続ける")
     }
 
@@ -284,11 +284,11 @@ import IkesuCore
 
     // MARK: - 絵が出たこと（画素で見る）
 
-    /// 2×2 の赤い画像を、左上から 4 列 × 2 行に置いたとき、真ん中（x = 2.0 マス、y = 1.0 マス）の画素が赤
-    private func assertCenterIsRed(_ view: TerminalHostView, _ label: String) {
-        guard let p = terminalPixel(view, cols: 2.0, rows: 1.0) else { return XCTFail("\(label): 画素を読めない") }
-        XCTAssertGreaterThan(p.r, 100, "\(label): R（実際 R,G,B = \(p.r),\(p.g),\(p.b)）")
-        XCTAssertLessThan(p.g, 40, "\(label): G（実際 R,G,B = \(p.r),\(p.g),\(p.b)）")
-        XCTAssertLessThan(p.b, 40, "\(label): B（実際 R,G,B = \(p.r),\(p.g),\(p.b)）")
+    /// 赤い画像を、1行目の fromCol 列（0 から）から 4 列 × 2 行に置いたとき、真ん中（右へ 2.0 マス、下へ 1.0 マス）の画素が赤
+    private func assertCenterIsRed(_ view: TerminalHostView, fromCol: Int = 0, _ label: String) {
+        guard let p = terminalPixel(view, cols: Double(fromCol) + 2.0, rows: 1.0) else { return XCTFail("\(label): 画素を読めない") }
+        XCTAssertGreaterThan(p.r, 240, "\(label): R（実際 R,G,B = \(p.r),\(p.g),\(p.b)）")
+        XCTAssertLessThan(p.g, 10, "\(label): G（実際 R,G,B = \(p.r),\(p.g),\(p.b)）")
+        XCTAssertLessThan(p.b, 10, "\(label): B（実際 R,G,B = \(p.r),\(p.g),\(p.b)）")
     }
 }
