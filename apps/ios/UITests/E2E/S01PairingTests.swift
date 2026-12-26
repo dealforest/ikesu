@@ -1,0 +1,300 @@
+import XCTest
+
+/// S1（QR でのペアリング）・S2（貼り付けでの登録）・S18（不正な接続情報）。期待値と手順は設計 9.3 の表が正。
+@MainActor
+final class S01PairingTests: E2ECase {
+    private var fixtures: Fixtures {
+        Fixtures(bridge: bridge, directory: e2eDirectory)
+    }
+
+    // S1: 未登録から QR で A を登録する。端末では6桁を押さず、pairhelper に渡す
+    // 30秒を超える理由: 本物の PC と QR 登録を通す（PC の応答・画面の描き直しを状態で待つ）。上限は slow-tests/T29.txt
+    func testS1QRPairing() throws {
+        try fixtures.resetHost()
+        try fixtures.setBiometry(.approve)
+        let app = fixtures.launchFresh()
+
+        // 1. 中央の「設定を開く」（未登録の案内と入口が出ている）
+        let status = element(app, "screen.status")
+        XCTAssertTrue(status.waitForExistence(timeout: 15), "未登録の案内（screen.status）が出ない")
+        XCTAssertTrue(waitLabel(status, contains: "PC が登録されていません"),
+                      "未登録の案内の文が違う: \(status.label)")
+        let statusAction = element(app, "screen.statusAction")
+        XCTAssertTrue(waitHittable(statusAction), "設定への入口（screen.statusAction）が押せない")
+        statusAction.tap()
+
+        // 2. QR で追加。差し込み口が pairhelper の QR の文字列を渡す（読み取りは、設定を開いてから始まる）
+        let started = try fixtures.bridge.run(["pair-start", "A"])
+        XCTAssertEqual(started.rc, 0, "pair-start A が失敗: \(started.err)")
+        let pairing = try pairingFromPairHelper(started.out)
+        try fixtures.setHookFile("qr", pairing.qr)
+        let scan = element(app, "settings.scanQR")
+        XCTAssertTrue(scrollIntoView(scan, in: app), "QR で追加（settings.scanQR）が出ない")
+        scan.tap()
+
+        // 3. 名前と指紋の確認。指紋は bridge が出したものと同じ
+        let confirm = app.alerts.buttons["pairing.confirm"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 20), "名前と指紋の確認（pairing.confirm）が出ない")
+        XCTAssertTrue(alertShows(app, pairing.fingerprint),
+                      "確認の指紋が、bridge の出した指紋（\(pairing.fingerprint)）と違う")
+        confirm.tap()
+
+        // 4. 6桁が出る。端末では押さず（ボタンは「やめる」だけ）、6桁を pairhelper へ渡す
+        let sas = element(app, "pairing.sas")
+        XCTAssertTrue(sas.waitForExistence(timeout: 20), "6桁（pairing.sas）が出ない")
+        let digits = sas.label.filter { $0.isASCII && $0.isNumber }
+        XCTAssertEqual(digits.count, 6, "6桁ではない: \(sas.label)")
+        let confirmed = try fixtures.bridge.run(["pair-confirm", "A", digits])
+        XCTAssertEqual(confirmed.rc, 0, "pair-confirm A が失敗: \(confirmed.err)")
+        let result = try XCTUnwrap(lastJSONObject(confirmed.out), "pair-confirm の結果が JSON で返らない: \(confirmed.out)")
+        XCTAssertEqual(result["ok"] as? Bool, true, "登録が確定していない: \(result)")
+
+        // 5. 登録の知らせ。設定は自分で閉じ、PC 名の一覧の入口が押せる
+        let toast = element(app, "screen.toast")
+        XCTAssertTrue(toast.waitForExistence(timeout: 20), "登録の知らせ（screen.toast）が出ない")
+        XCTAssertTrue(waitLabel(toast, contains: "A を登録しました"), "知らせの文が違う: \(toast.label)")
+        let machine = element(app, "screen.machine")
+        XCTAssertTrue(waitHittable(machine), "登録の後に PC 名の一覧（screen.machine）が押せない（設定が閉じていない）")
+        XCTAssertTrue(element(app, "mark.screen.accepts").waitForExistence(timeout: 30), "画面が次の入力を受けられる状態にならない")
+
+        // 6. 設定を開き直し、一覧に A。名前の行と削除の入口の両方が押せる
+        machine.tap()
+        let settings = element(app, "screen.settings")
+        if !waitHittable(settings) {
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "after-machine-tap"
+            add(tree)
+        }
+        XCTAssertTrue(waitHittable(settings), "設定の入口（screen.settings）が押せない")
+        settings.tap()
+        let row = element(app, "settings.machine.A")
+        let delete = element(app, "settings.delete.A")
+        XCTAssertTrue(scrollIntoView(row, in: app), "設定の一覧に、登録した A（settings.machine.A）が出ない")
+        XCTAssertTrue(row.label.contains("A"), "行の名前が A でない: \(row.label)")
+        XCTAssertTrue(scrollIntoView(delete, in: app), "A の削除の入口（settings.delete.A）が押せない")
+
+        // bridge の側にも、端末が出ている（devices の一覧が空でない）
+        let devices = try fixtures.bridge.run(["devices", "A"])
+        XCTAssertEqual(devices.rc, 0, "devices A が失敗: \(devices.err)")
+        XCTAssertFalse(devices.out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                       "bridge の devices に端末が出ない")
+    }
+
+    // S2: A に登録済み。この端末の鍵の1行を B に渡し、返った1行を貼って B を追加する
+    // 30秒を超える理由: 本物の PC に2台目を登録し、貼り付けの文字を打つ。上限は slow-tests/T29.txt
+    func testS2PasteRegistration() throws {
+        try fixtures.resetHost()
+        try fixtures.setBiometry(.approve)
+        let app = fixtures.launchFresh()
+        try fixtures.registerA(app: app)  // 設定を閉じて終わる
+
+        // 1. 設定を開く（端末 → PC 名の一覧 → 設定）
+        let machine = element(app, "screen.machine")
+        XCTAssertTrue(waitHittable(machine), "PC 名の一覧（screen.machine）が押せない")
+        XCTAssertTrue(element(app, "mark.screen.accepts").waitForExistence(timeout: 30), "画面が次の入力を受けられる状態にならない")
+        machine.tap()
+        let settings = element(app, "screen.settings")
+        if !waitHittable(settings) {
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "s2-after-machine-tap"
+            add(tree)
+        }
+        XCTAssertTrue(waitHittable(settings), "設定の入口（screen.settings）が押せない")
+        settings.tap()
+
+        // 2. 鍵の1行を JSON として読む（v が 1、kind が ikesu-device）。指紋は、この端末の鍵の物
+        let deviceLine = element(app, "settings.deviceLine")
+        XCTAssertTrue(deviceLine.waitForExistence(timeout: 10), "この端末の鍵の1行（settings.deviceLine）が出ない")
+        let line = deviceLine.label
+        let device = try XCTUnwrap(lastJSONObject(line), "鍵の1行が JSON でない: \(line)")
+        XCTAssertEqual(device["v"] as? Int, 1, "鍵の1行の v が 1 でない")
+        XCTAssertEqual(device["kind"] as? String, "ikesu-device", "鍵の1行の kind が違う")
+        let fingerprintText = element(app, "settings.fingerprint")
+        XCTAssertTrue(fingerprintText.waitForExistence(timeout: 10), "鍵の指紋（settings.fingerprint）が出ない")
+        let deviceFingerprint = try XCTUnwrap(fingerprints(in: fingerprintText.label).first,
+                                              "鍵の指紋の形が違う: \(fingerprintText.label)")
+
+        // 3. B の devices add に渡す。返った1行（接続情報）を貼る
+        let added = try fixtures.bridge.run(["devices-add", "B", line])
+        XCTAssertEqual(added.rc, 0, "devices-add B が失敗: \(added.err)")
+        let link = try Fixtures.linkText(fromCLIOutput: added.out)
+        // B の devices add が標準エラーに出す指紋（登録した端末の鍵の指紋）は、設定に出ているこの端末の鍵の指紋と同じ
+        XCTAssertTrue(fingerprints(in: added.err).contains(deviceFingerprint),
+                      "devices-add の指紋（\(added.err)）と、設定の鍵の指紋（\(deviceFingerprint)）が同じでない")
+        let listed = try fixtures.bridge.run(["devices", "B"])
+        XCTAssertEqual(listed.rc, 0, "devices B が失敗: \(listed.err)")
+        XCTAssertFalse(listed.out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "B の devices に端末が出ない")
+        // PC B の鍵の指紋（確認に出るもの）は、B の bridge を pairhelper で見た時の QR の指紋と同じ
+        let bridgeB = try fixtures.bridge.run(["pair-start", "B"])
+        XCTAssertEqual(bridgeB.rc, 0, "pair-start B が失敗: \(bridgeB.err)")
+        let bridgeFingerprint = try pairingFromPairHelper(bridgeB.out).fingerprint
+
+        // 欄と「追加」は設定の下のほうにある。iPad では画面の外で、見えるまで木に無い
+        let input = element(app, "settings.linkInput")
+        XCTAssertTrue(scrollIntoView(input, in: app), "接続情報の欄（settings.linkInput）が見えない")
+        input.tap()
+        input.typeText(link)
+        let addLink = element(app, "settings.addLink")
+        XCTAssertTrue(scrollIntoView(addLink, in: app), "貼り付けの「追加」（settings.addLink）が見えない")
+        addLink.tap()
+
+        // 4. 指紋の確認。確認の文に B の指紋が出る
+        let confirm = app.alerts.buttons["pairing.confirm"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 20), "指紋の確認（pairing.confirm）が出ない")
+        XCTAssertTrue(alertShows(app, bridgeFingerprint), "確認に B の指紋（\(bridgeFingerprint)）が出ない")
+        confirm.tap()
+
+        // 5. 設定を閉じ、両方の PC が一覧に出て、どちらもつながっている（「（未接続）」が無い）
+        element(app, "settings.close").tap()
+        XCTAssertTrue(waitHittable(element(app, "screen.machine")), "設定の後に PC 名の一覧が押せない")
+        element(app, "screen.machine").tap()
+        for name in ["A", "B"] {
+            let row = element(app, "screen.machine.\(name)")
+            XCTAssertTrue(row.waitForExistence(timeout: 20), "PC \(name) の行（screen.machine.\(name)）が出ない")
+            XCTAssertTrue(row.label.contains(name), "行の名前が \(name) でない: \(row.label)")
+            XCTAssertTrue(waitLabel(row, notContaining: "（未接続）", timeout: 30),
+                          "PC \(name) が、つながるのを待っても「（未接続）」のまま: \(row.label)")
+        }
+    }
+
+    // S18: 未登録で、不正な接続情報と QR を断る。断った理由の文は、条件ごとに1つ（同じ文を続けて見ない）
+    // 30秒を超える理由: 不正な接続情報を6つ・QR を3つ、1つずつ打って理由の文を確かめる。上限は slow-tests/T29.txt
+    func testS18BadLinks() throws {
+        try fixtures.resetHost()
+        try fixtures.setBiometry(.approve)
+        let app = fixtures.launchFresh()
+
+        // 1. 中央の「設定を開く」→ 貼り付けの欄
+        let action = element(app, "screen.statusAction")
+        XCTAssertTrue(waitHittable(action), "設定への入口（screen.statusAction）が押せない")
+        action.tap()
+        let addLink = element(app, "settings.addLink")
+        XCTAssertTrue(scrollIntoView(addLink, in: app), "接続情報で追加（settings.addLink）が出ない")
+
+        // 有効な接続情報の元（鍵の1行を PC A に渡して返してもらう。これは、壊す条件を1つだけ入れるための元）
+        let deviceLine = element(app, "settings.deviceLine")
+        XCTAssertTrue(deviceLine.waitForExistence(timeout: 10), "この端末の鍵の1行（settings.deviceLine）が出ない")
+        let added = try fixtures.bridge.run(["devices-add", "A", deviceLine.label])
+        XCTAssertEqual(added.rc, 0, "devices-add A が失敗: \(added.err)")
+        let valid = try XCTUnwrap(lastJSONObject(added.out), "接続情報が JSON でない: \(added.out)")
+        let relay = try XCTUnwrap(valid["relay"] as? String, "接続情報に relay が無い")
+        let port = relay.components(separatedBy: ":").last ?? ""
+
+        // 2. 貼り付け: 条件ごとに貼って「追加」。順は、壊れた JSON → http:// → kind が違う → loopback でない ws:// → 鍵の長さ → パスの付いた URL
+        var linkCases: [(String, String, String)] = []  // (名前, 貼る文, 出る文)
+        linkCases.append(("壊れた JSON", String(lastJSONText(added.out).prefix(40)), "ikesu の接続情報ではありません"))
+        linkCases.append(("http://", changed(valid, ["relay": "http://127.0.0.1:\(port)"]), "中継の URL は wss:// で始まる必要があります"))
+        linkCases.append(("kind が違う", changed(valid, ["kind": "ikesu-other"]), "ikesu の接続情報ではありません"))
+        linkCases.append(("loopback でない ws://", changed(valid, ["relay": "ws://relay.example.com:\(port)"]), "中継の URL は wss:// で始まる必要があります"))
+        linkCases.append(("鍵の長さが違う", changed(valid, ["device": base64url(count: 8)]), "接続情報の中身の長さが合いません"))
+        linkCases.append(("パスの付いた URL", changed(valid, ["relay": "wss://127.0.0.1:\(port)/path"]), "この中継の URL は使えません"))
+
+        let before = try fixtures.bridge.run(["relay-requests"])
+        XCTAssertEqual(before.rc, 0, "relay-requests が失敗: \(before.err)")
+        let input = element(app, "settings.linkInput")
+        for (name, text, expected) in linkCases {
+            XCTAssertTrue(input.waitForExistence(timeout: 10), "\(name): 接続情報の欄が出ない")
+            replaceText(in: input, with: text)
+            addLink.tap()
+            let error = element(app, "settings.linkError")
+            XCTAssertTrue(error.waitForExistence(timeout: 10), "\(name): 理由の文（settings.linkError）が出ない")
+            XCTAssertTrue(waitLabel(error, equals: expected), "\(name): 理由の文が違う: \(error.label)")
+            XCTAssertFalse(app.alerts.buttons["pairing.confirm"].exists, "\(name): 確認へ進んでしまった")
+        }
+
+        // 3. QR: 条件ごとに、QR で追加（差し込み口が文字を渡す）。断った理由の文は、表のとおり
+        let started = try fixtures.bridge.run(["pair-start", "A"])
+        XCTAssertEqual(started.rc, 0, "pair-start A が失敗: \(started.err)")
+        let qr = try pairingFromPairHelper(started.out).qr
+        let qrCases: [(String, String, String)] = [
+            ("期限切れ", try changedQR(qr, ["exp": 1]), "この QR は期限が切れています。PC でもう一度出してください"),
+            ("tag が大文字", try changedQR(qr, ["tag": "A" + String(qrTag(qr).dropFirst())]), "QR のタグが不正です"),
+            ("room が31バイト", try changedQR(qr, ["room": base64url(count: 31)]), "QR の中身の長さが合いません"),
+        ]
+        let scan = element(app, "settings.scanQR")
+        for (name, text, expected) in qrCases {
+            try fixtures.setHookFile("qr", text)
+            XCTAssertTrue(scrollIntoView(scan, in: app), "\(name): QR で追加（settings.scanQR）が出ない")
+            scan.tap()
+            let error = element(app, "pairing.error")
+            XCTAssertTrue(error.waitForExistence(timeout: 20), "\(name): 理由の文（pairing.error）が出ない")
+            XCTAssertTrue(waitLabel(error, equals: expected), "\(name): 理由の文が違う: \(error.label)")
+        }
+
+        // 4. 設定を閉じ、登録が増えていない（「PC が登録されていません」が出る）。中継に登録の要求も届いていない
+        element(app, "settings.close").tap()
+        let status = element(app, "screen.status")
+        XCTAssertTrue(status.waitForExistence(timeout: 15), "登録が無いままの案内（screen.status）が出ない")
+        XCTAssertTrue(waitLabel(status, contains: "PC が登録されていません"), "登録が増えた: \(status.label)")
+        let after = try fixtures.bridge.run(["relay-requests"])
+        XCTAssertEqual(after.out, before.out, "断った後に、中継へ要求が届いた")
+    }
+
+    // MARK: 試験の中だけで使う助け
+
+    /// 確認のダイアログ（alert）の中に、ある文字が出ている
+    private func alertShows(_ app: XCUIApplication, _ text: String) -> Bool {
+        app.alerts.firstMatch.descendants(matching: .any)
+            .containing(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.exists
+    }
+
+    /// 欄の中身を全部消してから、新しい文を入れる
+    private func replaceText(in field: XCUIElement, with text: String) {
+        field.tap()
+        let current = (field.value as? String) ?? ""
+        if !current.isEmpty {
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
+        }
+        field.typeText(text)
+    }
+
+    /// pairhelper の標準出力の1行目（{"qr":…,"fingerprint":…}）から、QR と指紋を取る
+    private func pairingFromPairHelper(_ out: String) throws -> (qr: String, fingerprint: String) {
+        let object = try XCTUnwrap(lastJSONObject(out), "pair-start の出力が JSON でない: \(out)")
+        let qr = try XCTUnwrap(object["qr"] as? String, "QR が無い")
+        let fingerprint = try XCTUnwrap(object["fingerprint"] as? String, "指紋が無い")
+        return (qr, fingerprint)
+    }
+
+    /// 出力のどこかの JSON の行（{ で始まる行）を、辞書にする
+    private func lastJSONObject(_ text: String) -> [String: Any]? {
+        let line = text.split(whereSeparator: \.isNewline).last { $0.hasPrefix("{") }
+        guard let line else { return nil }
+        return (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any]
+    }
+
+    private func lastJSONText(_ text: String) -> String {
+        String(text.split(whereSeparator: \.isNewline).last { $0.hasPrefix("{") } ?? "")
+    }
+
+    /// 文字列の中の指紋（8 組の 16 進の2桁を : でつないだもの）を、出た順に返す
+    private func fingerprints(in text: String) -> [String] {
+        text.matches(of: /[0-9a-f]{2}(?::[0-9a-f]{2}){7}/).map { String($0.output) }
+    }
+
+    /// 接続情報の辞書の項目を変えて、貼る文にする（ほかの項目は変えない）
+    private func changed(_ object: [String: Any], _ updates: [String: Any]) -> String {
+        var copy = object
+        for (key, value) in updates { copy[key] = value }
+        let data = try? JSONSerialization.data(withJSONObject: copy, options: [.sortedKeys])
+        return data.map { String(decoding: $0, as: UTF8.self) } ?? ""
+    }
+
+    /// QR の文字列の項目を変えて、ファイルに書く文にする
+    private func changedQR(_ qr: String, _ updates: [String: Any]) throws -> String {
+        let object = try XCTUnwrap(lastJSONObject(qr), "QR が JSON でない")
+        return changed(object, updates)
+    }
+
+    private func qrTag(_ qr: String) -> String {
+        (lastJSONObject(qr)?["tag"] as? String) ?? ""
+    }
+
+    /// 長さが決まった、詰めない base64url の文字列（正規の形の、長さだけが違う値を作るため）
+    private func base64url(count: Int) -> String {
+        Data(repeating: 0x41, count: count).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+}

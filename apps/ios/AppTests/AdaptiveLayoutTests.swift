@@ -146,9 +146,11 @@ private enum ViewerPlace: Equatable { case root, panel }
         let screen = ScreenModel(app: app)
         held.append(screen)
         let box = WidthBox()
-        _ = try mountLayout(box, app: app, screen: screen)
+        let window = try mountLayout(box, app: app, screen: screen)
         app.setDecisionsShown(true)
         await assertUntil("前提: 広い幅で、パネルは端末の右に並ぶ") { !app.ui.compactWidth }
+        let noSheet = await settled(window) { presentedChain(window).count == 1 }
+        XCTAssertTrue(noSheet, "広い幅のパネルは、シートにならない（今出している物は無い）")
 
         // 対照: 大きさを変えずに狭く・広く戻しても、何も送らない
         let before = link.sent.count
