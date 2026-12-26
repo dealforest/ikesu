@@ -270,8 +270,8 @@ final class TerminalInputFilterTests: XCTestCase {
         XCTAssertTrue(passes(kitty("a=p,U=1,i=5,p=0,c=4,r=2,z=0,q=2;")))            // ikesu の仮想の配置（graphics.go:126）
         XCTAssertTrue(passes(kitty("a=p,i=5,p=1,c=4,r=2,z=-1,C=1,q=2;")))
         XCTAssertTrue(passes(kitty("a=p,i=5,p=1,c=4,r=2,C=1,x=0,y=0,w=10,h=10,X=1,Y=2;")))
-        XCTAssertTrue(passes(kitty("a=p,i=5,c=4,r=2;")))                              // p の無い表示
-        XCTAssertTrue(passes(kitty("a=p,U=1,i=5,c=4,r=2;")))
+        XCTAssertTrue(passes(kitty("a=p,i=5,p=1,c=4,r=2;")))
+        XCTAssertTrue(passes(kitty("a=p,U=1,i=5,p=1,c=4,r=2;")))
         XCTAssertTrue(passes(kitty("a=t,t=d,f=32,s=1,v=1,i=1,m=0,q=2;AAAAAA==")))
     }
 
@@ -280,16 +280,18 @@ final class TerminalInputFilterTests: XCTestCase {
         XCTAssertTrue(drops(kitty("a=t,t=s,f=24,s=1,v=1,i=1,m=0;AAAA")))
         XCTAssertTrue(drops(kitty("a=q,i=1;")))
         XCTAssertTrue(drops(kitty("a=T,i=1,c=1,r=1;")))
-        XCTAssertTrue(drops(kitty("a=p,i=1,c=1,r=1,x=1,foo=2;")))                    // 表に無いキー
-        XCTAssertTrue(drops(kitty("a=p,i=1,i=2,c=1,r=1;")))                           // 同じキーが2回
-        XCTAssertTrue(drops(kitty("a=p,i=0,c=1,r=1;")))
-        XCTAssertTrue(drops(kitty("a=p,i=4294967296,c=1,r=1;")))
-        XCTAssertTrue(drops(kitty("a=p,i=01,c=1,r=1;")))                              // 頭に 0
-        XCTAssertTrue(drops(kitty("a=p,i=1,c=1,r=1;AAAA")))                           // 表示にデータ
-        XCTAssertTrue(drops(kitty("a=p,i=1,c=1;")))                                   // r が無い
-        XCTAssertTrue(drops(kitty("a=p,i=1,r=1;")))                                   // c が無い
-        XCTAssertTrue(drops(kitty("a=p,i=1,c=0,r=1;")))
-        XCTAssertTrue(drops(kitty("a=p,U=2,i=1,c=1,r=1;")))
+        XCTAssertTrue(drops(kitty("a=p,i=1,p=1,c=1,r=1,x=1,foo=2;")))                    // 表に無いキー
+        XCTAssertTrue(drops(kitty("a=p,i=1,i=2,p=1,c=1,r=1;")))                           // 同じキーが2回
+        XCTAssertTrue(drops(kitty("a=p,i=0,p=1,c=1,r=1;")))
+        XCTAssertTrue(drops(kitty("a=p,i=4294967296,p=1,c=1,r=1;")))
+        XCTAssertTrue(drops(kitty("a=p,i=01,p=1,c=1,r=1;")))                              // 頭に 0
+        XCTAssertTrue(drops(kitty("a=p,i=1,p=1,c=1,r=1;AAAA")))                           // 表示にデータ
+        XCTAssertTrue(drops(kitty("a=p,i=1,p=1,c=1;")))                                   // r が無い
+        XCTAssertTrue(drops(kitty("a=p,i=1,p=1,r=1;")))                                   // c が無い
+        XCTAssertTrue(drops(kitty("a=p,i=1,p=1,c=0,r=1;")))
+        XCTAssertTrue(drops(kitty("a=p,U=2,i=1,p=1,c=1,r=1;")))
+        XCTAssertTrue(drops(kitty("a=p,i=5,c=4,r=2;")))                               // p が無い（置き換わらずに増え続ける）
+        XCTAssertTrue(drops(kitty("a=p,U=1,i=5,c=4,r=2;")))
         XCTAssertTrue(drops(kitty("a=p,i=1,p=0,c=1,r=1;")))                           // U=1 の無い p=0
         XCTAssertTrue(drops(kitty("a=p,U=1,i=1,p=4294967296,c=1,r=1;")))
         XCTAssertTrue(drops(kitty("a=p,i=1,p=4294967296,c=1,r=1;")))
@@ -303,26 +305,28 @@ final class TerminalInputFilterTests: XCTestCase {
     }
 
     func testKittyDisplayLimitsFollowTheTerminalSize() {
-        XCTAssertEqual(run(kitty("a=p,i=1,c=320,r=96;") + "ok", size: (80, 24)), kitty("a=p,i=1,c=320,r=96;") + "ok")
-        XCTAssertEqual(run(kitty("a=p,i=1,c=321,r=1;") + "ok", size: (80, 24)), "ok")
-        XCTAssertEqual(run(kitty("a=p,i=1,c=1,r=97;") + "ok", size: (80, 24)), "ok")
-        XCTAssertEqual(run(kitty("a=p,i=1,c=1000,r=1;") + "ok", size: (300, 200)), kitty("a=p,i=1,c=1000,r=1;") + "ok")
-        XCTAssertEqual(run(kitty("a=p,i=1,c=1001,r=1;") + "ok", size: (300, 200)), "ok")
-        XCTAssertEqual(run(kitty("a=p,i=1,c=400,r=250;") + "ok", size: (300, 200)), kitty("a=p,i=1,c=400,r=250;") + "ok")
-        XCTAssertEqual(run(kitty("a=p,i=1,c=401,r=250;") + "ok", size: (300, 200)), "ok")   // 面積 100,250
+        XCTAssertEqual(run(kitty("a=p,i=1,p=1,c=320,r=48;") + "ok", size: (80, 24)), kitty("a=p,i=1,p=1,c=320,r=48;") + "ok")
+        XCTAssertEqual(run(kitty("a=p,i=1,p=1,c=160,r=96;") + "ok", size: (80, 24)), kitty("a=p,i=1,p=1,c=160,r=96;") + "ok")
+        XCTAssertEqual(run(kitty("a=p,i=1,p=1,c=320,r=49;") + "ok", size: (80, 24)), "ok")      // 画面 8 枚分を超える
+        XCTAssertEqual(run(kitty("a=p,i=1,p=1,c=321,r=1;") + "ok", size: (80, 24)), "ok")
+        XCTAssertEqual(run(kitty("a=p,i=1,p=1,c=1,r=97;") + "ok", size: (80, 24)), "ok")
+        XCTAssertEqual(run(kitty("a=p,i=1,p=1,c=1000,r=1;") + "ok", size: (300, 200)), kitty("a=p,i=1,p=1,c=1000,r=1;") + "ok")
+        XCTAssertEqual(run(kitty("a=p,i=1,p=1,c=1001,r=1;") + "ok", size: (300, 200)), "ok")
+        XCTAssertEqual(run(kitty("a=p,i=1,p=1,c=400,r=250;") + "ok", size: (300, 200)), kitty("a=p,i=1,p=1,c=400,r=250;") + "ok")
+        XCTAssertEqual(run(kitty("a=p,i=1,p=1,c=401,r=250;") + "ok", size: (300, 200)), "ok")   // 面積 100,250
     }
 
     func testKittyDisplayDoesNotDependOnTheImageSize() {
         // 元の画像が 2×2 でも、表示の指定だけが大きければ捨てる
         let start = kitty("a=t,t=d,f=24,s=2,v=2,i=9,m=0;" + String(repeating: "A", count: 16))
-        XCTAssertEqual(run(start + kitty("a=p,i=9,c=321,r=1;") + "ok"), start + "ok")
+        XCTAssertEqual(run(start + kitty("a=p,i=9,p=1,c=321,r=1;") + "ok"), start + "ok")
     }
 
     func testKittyTransferOfAnImageThenShowingIt() {
         let parts = [
             kitty("a=t,t=d,f=24,s=2,v=2,i=7,m=1;" + String(repeating: "A", count: 8)),
             kitty("m=0;" + String(repeating: "A", count: 8)),
-            kitty("a=p,i=7,c=2,r=1;"),
+            kitty("a=p,i=7,p=1,c=2,r=1;"),
         ]
         let all = parts.joined()
         XCTAssertEqual(run(all + "ok"), all + "ok")
@@ -383,7 +387,7 @@ final class TerminalInputFilterTests: XCTestCase {
             }
         }
         for bad in ["\u{18}", "\u{9C}"] {
-            XCTAssertTrue(drops(kitty("a=p,i=1,c=1,r=1,x=\(bad);")))
+            XCTAssertTrue(drops(kitty("a=p,i=1,p=1,c=1,r=1,x=\(bad);")))
             XCTAssertTrue(drops(kitty("a=d,d=I,i=1,q=\(bad);")))
             XCTAssertTrue(drops(kitty("a=t,t=d,f=24,s=1,v=1,i=1,m=0;AA\(bad)A")))
         }
@@ -442,7 +446,7 @@ final class TerminalInputFilterTests: XCTestCase {
         let start = kitty("a=t,t=d,f=24,s=1,v=3,i=5,m=1;AAAA")
         let delete5 = E + "_Ga=d,d=I,i=5,q=2;" + ST
         // 続きの片でない列（表示）が来た
-        XCTAssertEqual(run(start + kitty("a=p,i=5,c=1,r=1;") + "ok"), start + delete5 + "ok")
+        XCTAssertEqual(run(start + kitty("a=p,i=5,p=1,c=1,r=1;") + "ok"), start + delete5 + "ok")
         // 形に合わない片（m=2）
         XCTAssertEqual(run(start + kitty("m=2;AAAA") + "ok"), start + delete5 + "ok")
         // BEL で終わった片
@@ -458,9 +462,9 @@ final class TerminalInputFilterTests: XCTestCase {
         let fresh = [
             kitty("a=t,t=d,f=24,s=1,v=3,i=6,m=1;AAAA"),
             kitty("m=0;AAAA"),
-            kitty("a=p,i=6,c=1,r=1;"),
+            kitty("a=p,i=6,p=1,c=1,r=1;"),
         ].joined()
-        XCTAssertEqual(run(start + kitty("a=p,i=5,c=1,r=1;") + fresh + "ok"),
+        XCTAssertEqual(run(start + kitty("a=p,i=5,p=1,c=1,r=1;") + fresh + "ok"),
                        start + E + "_Ga=d,d=I,i=5,q=2;" + ST + fresh + "ok")
     }
 
@@ -571,14 +575,14 @@ final class TerminalInputFilterTests: XCTestCase {
         _ = f.filter(Data((E + "]0;unfinished").utf8))
         f.reset()
         XCTAssertEqual(f.bufferedBytes, 0)
-        let out = f.filter(Data((kitty("a=p,i=1,c=1000,r=1;") + "ok").utf8))
-        XCTAssertEqual(String(decoding: out, as: UTF8.self), kitty("a=p,i=1,c=1000,r=1;") + "ok")
+        let out = f.filter(Data((kitty("a=p,i=1,p=1,c=1000,r=1;") + "ok").utf8))
+        XCTAssertEqual(String(decoding: out, as: UTF8.self), kitty("a=p,i=1,p=1,c=1000,r=1;") + "ok")
     }
 
     // MARK: - 切れ目と、でたらめな入力
 
     func testMixedInputGivesTheSameOutputWhateverTheSplit() {
-        let input = Array(("吐く " + E + "[1;31m赤" + E + "[0m " + E + "]0;題" + BEL + kitty("a=p,i=1,c=1,r=1;") + E + "[2 q" + "ok").utf8)
+        let input = Array(("吐く " + E + "[1;31m赤" + E + "[0m " + E + "]0;題" + BEL + kitty("a=p,i=1,p=1,c=1,r=1;") + E + "[2 q" + "ok").utf8)
         let whole = filter([input])
         XCTAssertEqual(filter(input.map { [$0] }), whole)
         for cut in stride(from: 1, to: input.count, by: 7) {

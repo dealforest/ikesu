@@ -272,7 +272,7 @@ import SwiftTerm
         XCTAssertGreaterThan(view.window?.safeAreaInsets.top ?? 0, 0, "前提: 画面の上に、重なる帯がある")
         for label in ["作った直後", "作り直した後"] {
             var pipe = TerminalDevicePath()
-            let image = "\u{1b}[H\u{1b}_Ga=t,t=d,f=24,s=2,v=2,i=1,m=0;/wAA/wAA/wAA/wAA\u{1b}\\\u{1b}_Ga=p,i=1,c=4,r=2,C=1\u{1b}\\"
+            let image = "\u{1b}[H\u{1b}_Ga=t,t=d,f=24,s=2,v=2,i=1,m=0;/wAA/wAA/wAA/wAA\u{1b}\\\u{1b}_Ga=p,i=1,p=1,c=4,r=2,C=1\u{1b}\\"
             view.feed(Data(pipe.bytes(Array(image.utf8))))
             view.layoutIfNeeded()
             let terminal = try XCTUnwrap(view.terminalView)
@@ -291,7 +291,7 @@ import SwiftTerm
         defer { view.removeFromSuperview() }
         var pipe = TerminalDevicePath()
         let image = Array("\u{1b}_Ga=t,t=d,f=24,s=2,v=2,i=1,m=0;/wAA/wAA/wAA/wAA\u{1b}\\".utf8)
-        let place = Array("\u{1b}_Ga=p,i=1,c=4,r=2,C=1\u{1b}\\".utf8)
+        let place = Array("\u{1b}_Ga=p,i=1,p=1,c=4,r=2,C=1\u{1b}\\".utf8)
         view.feed(Data(pipe.bytes(image + place)))
         guard let p = terminalPixel(view, cols: 2.0, rows: 1.0) else { return XCTFail("画素を読めない") }
         XCTAssertGreaterThan(p.r, 240, "置いた範囲の中央の R（実際 R,G,B = \(p.r),\(p.g),\(p.b)）")

@@ -5,15 +5,19 @@ import Foundation
 /// 判定が済むまで端末に1バイトも出さないので、端末へ渡る列は、いつも完結したものだけになる。
 public struct TerminalInputFilter {
     public struct Limits: Sendable {   // 既定の値は設計 5.2 の表1・表3 の上限
+        public var cellScalars: Int, cellKinds: Int   // 1マスに重なる文字の数（元の字を含む）、端末の字の表に入る字の種類
         public var csiBytes: Int, csiParams: Int, csiMaxValue: Int
         public var oscBytes: Int
         public var kittyChunkBytes: Int, kittyImageBytes: Int, kittyTotalBytes: Int, kittyPixels: Int, kittyImages: Int   // kittyImages は、置いている画像の数（番号の数）の上限
         public var kittyDisplayFactor: Int, kittyDisplayMax: Int, kittyDisplayCells: Int   // 表示の c・r の上限（列数・行数の何倍か、絶対の上限、面積）
+        public var kittyPlacedScreens: Int, kittyPlacements: Int   // 置いている表示の面積の合計（画面の何枚分か）と、数の上限
         public init() {
+            cellScalars = 16; cellKinds = 100_000
             csiBytes = 512; csiParams = 64; csiMaxValue = 65_535
             oscBytes = 4_096
             kittyChunkBytes = 4_096; kittyImageBytes = 64 << 20; kittyTotalBytes = 128 << 20; kittyPixels = 16_000_000; kittyImages = 10_000
             kittyDisplayFactor = 4; kittyDisplayMax = 1_000; kittyDisplayCells = 100_000
+            kittyPlacedScreens = 8; kittyPlacements = 10_000
         }
     }
 
@@ -58,8 +62,15 @@ public struct TerminalInputFilter {
     private var transfer: Transfer?
     private var stored: [Int: Int] = [:]  // 端末に置いた画像の番号 → 数えた長さ
     private var totalBytes = 0            // 数えた長さの合計（転送の途中の分を含む）
+    private var placed: [Int: [Int: Int]] = [:]   // 端末に置いている表示。画像の番号 → 配置の番号 → 面積（c × r。仮想の配置は 0）
+    private var placedCells = 0           // 面積の合計
+    private var placedCount = 0           // 置いている表示の数
+    private var cells: TerminalCellGuard
 
-    public init(limits: Limits = Limits()) { self.limits = limits }
+    public init(limits: Limits = Limits()) {
+        self.limits = limits
+        cells = TerminalCellGuard(maxScalars: limits.cellScalars, maxKinds: limits.cellKinds)
+    }
 
     /// 端末へ渡してよいバイトを返す。呼び出しの切れ目をまたいで状態を持つ。
     public mutating func filter(_ bytes: Data) -> Data {
@@ -85,6 +96,10 @@ public struct TerminalInputFilter {
         transfer = nil
         stored = [:]
         totalBytes = 0
+        placed = [:]
+        placedCells = 0
+        placedCount = 0
+        cells = TerminalCellGuard(maxScalars: limits.cellScalars, maxKinds: limits.cellKinds)
     }
 
     /// 試験用。ためている量。
@@ -199,15 +214,19 @@ public struct TerminalInputFilter {
                 if utf8.count == utf8Need { finishUTF8(&out) }
                 return true
             }
-            out.append(contentsOf: [0xEF, 0xBF, 0xBD])   // 途中で終わった文字は U+FFFD を1つ
+            cells.write("\u{FFFD}", &out)   // 途中で終わった文字は U+FFFD を1つ
             utf8 = []
         }
         switch b {
-        case 0x1B: mode = .esc
-        case 0x07...0x0F: out.append(b)   // BEL BS HT LF VT FF CR SO SI
+        case 0x1B:
+            cells.close()
+            mode = .esc
+        case 0x07...0x0F:   // BEL BS HT LF VT FF CR SO SI
+            cells.close()
+            out.append(b)
         case 0x00...0x1F, 0x7F: break
         case 0x80...0xFF: startUTF8(b, &out)
-        default: out.append(b)
+        default: cells.write(Unicode.Scalar(b), &out)
         }
         return true
     }
@@ -218,15 +237,15 @@ public struct TerminalInputFilter {
         case 0xE0...0xEF: utf8Need = 3
         case 0xF0...0xF4: utf8Need = 4
         default:
-            out.append(contentsOf: [0xEF, 0xBF, 0xBD])
+            cells.write("\u{FFFD}", &out)
             return
         }
         utf8 = [b]
     }
 
     private mutating func finishUTF8(_ out: inout [UInt8]) {
-        // C1（U+0080〜U+009F）は捨てる。ほかの文字は、受けたバイトのまま通す。
-        if !(0x80...0x9F).contains(Self.scalarValue(utf8)) { out.append(contentsOf: utf8) }
+        // C1（U+0080〜U+009F）は捨てる。ほかの文字は、マスに重なる数を見て、受けたバイトのまま通す。
+        if let s = Unicode.Scalar(Self.scalarValue(utf8)), !(0x80...0x9F).contains(s.value) { cells.write(s, &out) }
         utf8 = []
     }
 
@@ -297,7 +316,7 @@ public struct TerminalInputFilter {
         if inner[i..<j].contains(0x3A), prefix != nil || !inter.isEmpty || final != 0x6D { return false }   // `:` で分けた形は SGR だけ
 
         if prefix == nil && inter.isEmpty {
-            if Self.plainFinals.contains(final) { return true }
+            if Self.plainFinals.contains(final) { return editFits(final, fields) }
             if final == 0x74 { return only(fields, 14) || only(fields, 16) }   // t
             if final == 0x6E { return only(fields, 5) }                        // n
             return false
@@ -320,6 +339,17 @@ public struct TerminalInputFilter {
         }
         if prefix == 0x3C && inter.isEmpty && final == 0x75 { return only(fields, 1) }     // <u
         return false
+    }
+
+    /// 行・文字の挿入・削除とスクロールは、画面の行数・列数まで（SwiftTerm は、履歴の行を数だけくり返し動かす。Terminal.swift:2310-2355）
+    private func editFits(_ final: UInt8, _ fields: [Int?]) -> Bool {
+        let limit: Int
+        switch final {
+        case 0x4C, 0x4D, 0x53, 0x54: limit = rows   // L M S T
+        case 0x40, 0x50, 0x58: limit = cols         // @ P X
+        default: return true
+        }
+        return fields.allSatisfy { ($0 ?? 0) <= limit }
     }
 
     private func only(_ fields: [Int?], _ v: Int) -> Bool { fields.count == 1 && fields[0] == v }
@@ -589,6 +619,7 @@ public struct TerminalInputFilter {
         totalBytes -= t.base64
         if let old = stored.removeValue(forKey: t.id) { totalBytes -= old }   // 同じ番号の前の画像も、この d=I で消える
         transfer = nil
+        forgetPlacements(image: t.id)
         out.append(contentsOf: Array("\u{1B}_Ga=d,d=I,i=\(t.id),q=2;\u{1B}\\".utf8))
     }
 
@@ -596,19 +627,39 @@ public struct TerminalInputFilter {
         let k = c.keys
         let virtual = k["U"] != nil
         guard Self.only(k, ["a", "i", "p", "c", "r", "z", "C", "U", "x", "y", "w", "h", "X", "Y", "q"],
-                        requires: ["a", "i", "c", "r"]),
+                        requires: ["a", "i", "p", "c", "r"]),
               c.payload.isEmpty,
-              Self.fits(k["i"], 1...4_294_967_295),
+              let image = Self.number(k["i"] ?? []), (1...4_294_967_295).contains(image),
               k["U"] == nil || k["U"] == [0x31],
-              Self.fits(k["p"], virtual ? 0...4_294_967_295 : 1...4_294_967_295),
+              let placement = Self.number(k["p"] ?? []), ((virtual ? 0 : 1)...4_294_967_295).contains(placement),
               Self.fits(k["z"], Self.anyNumber, negative: true),
               ["C", "x", "y", "w", "h", "X", "Y", "q"].allSatisfy({ Self.fits(k[$0], Self.anyNumber) }),
               let dc = Self.number(k["c"] ?? []), let dr = Self.number(k["r"] ?? []),
               dc >= 1, dr >= 1,
               dc <= min(cols * limits.kittyDisplayFactor, limits.kittyDisplayMax),
               dr <= min(rows * limits.kittyDisplayFactor, limits.kittyDisplayMax),
-              dc * dr <= limits.kittyDisplayCells else { return }
+              dc * dr <= limits.kittyDisplayCells,
+              place(image: image, placement: placement, area: virtual ? 0 : dc * dr) else { return }
         Self.emit(c.body, &out)
+    }
+
+    /// 置いている表示として数える。合計が上限を超えるなら、数えずに false。同じ番号の組は置き換え（SwiftTerm も、前の絵を両方の画面から消して置く。KittyGraphics.swift:1129-1131, 1416-1427）。
+    /// 小さくなる置き換えは、画面が狭くなって上限を超えている間も通す
+    private mutating func place(image: Int, placement: Int, area: Int) -> Bool {
+        let old = placed[image]?[placement]
+        guard old != nil || placedCount < limits.kittyPlacements else { return false }
+        guard area <= old ?? 0 || placedCells - (old ?? 0) + area <= limits.kittyPlacedScreens * cols * rows else { return false }
+        placedCells += area - (old ?? 0)
+        if old == nil { placedCount += 1 }
+        placed[image, default: [:]][placement] = area
+        return true
+    }
+
+    /// 画像ごと消えた（d=I）。その画像の表示も、全部消えている
+    private mutating func forgetPlacements(image: Int) {
+        guard let gone = placed.removeValue(forKey: image) else { return }
+        placedCells -= gone.values.reduce(0, +)
+        placedCount -= gone.count
     }
 
     private mutating func deleteImage(_ c: KittyCommand, _ out: inout [UInt8]) {
@@ -619,6 +670,7 @@ public struct TerminalInputFilter {
               Self.fits(k["q"], Self.anyNumber) else { return }
         Self.emit(c.body, &out)
         if let old = stored.removeValue(forKey: id) { totalBytes -= old }
+        forgetPlacements(image: id)
     }
 
     private mutating func deletePlacement(_ c: KittyCommand, _ out: inout [UInt8]) {
@@ -629,6 +681,11 @@ public struct TerminalInputFilter {
               Self.fits(k["p"], 1...4_294_967_295),
               Self.fits(k["q"], Self.anyNumber) else { return }
         Self.emit(c.body, &out)
+        guard let image = Self.number(k["i"] ?? []), let placement = Self.number(k["p"] ?? []),
+              let area = placed[image]?.removeValue(forKey: placement) else { return }
+        placedCells -= area
+        placedCount -= 1
+        if placed[image]?.isEmpty == true { placed[image] = nil }
     }
 
     private static func emit(_ body: [UInt8], _ out: inout [UInt8]) {

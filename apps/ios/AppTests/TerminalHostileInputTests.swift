@@ -193,11 +193,11 @@ import IkesuCore
 
         let small = Array("\u{1b}_Ga=t,t=d,f=24,s=2,v=2,i=2,m=1;/wAA/wAA/wAA\u{1b}\\".utf8)
             + Array("\u{1b}_Gm=0;/wAA\u{1b}\\".utf8)
-            + Array("\u{1b}_Ga=p,i=2,c=4,r=2,C=1\u{1b}\\".utf8)
+            + Array("\u{1b}_Ga=p,i=2,p=1,c=4,r=2,C=1\u{1b}\\".utf8)
         let smallOut = pipe.bytes(small)
         let smallText = String(decoding: smallOut, as: UTF8.self)
         XCTAssertTrue(smallText.contains("a=t,t=d,f=24,s=2,v=2,i=2"), "(iii) 小さな正しい画像の始めが守りを通る")
-        XCTAssertTrue(smallText.contains("a=p,i=2,c=4,r=2,C=1"), "(iii) 小さな正しい画像の表示が守りを通る")
+        XCTAssertTrue(smallText.contains("a=p,i=2,p=1,c=4,r=2,C=1"), "(iii) 小さな正しい画像の表示が守りを通る")
         view.feed(Data(smallOut))
         assertCenterIsRed(view, "(iii) 上限の後に置いた正しい画像")
         expectOKAfter(view, pipe: &pipe, "画像の上限の後")
@@ -205,25 +205,25 @@ import IkesuCore
 
     // MARK: - 表示の大きさ（守りの上限ちょうどは通す）
 
-    /// 端末を 250 列 × 25 行にして、2×2 の画像を c=1000 r=100（守りの上限ちょうど）で置く。守りは列を捨てず、端末は応答し続ける
+    /// 端末を 250 列 × 25 行にして、2×2 の画像を c=1000 r=50（横の上限と、合計の上限 = 画面 8 枚分の、ちょうど）で置く。守りは列を捨てず、端末は応答し続ける
     func testDisplayLimitIsKeptOnWideTerminal() {
         let view = host(cols: 250, rows: 25)
         defer { view.removeFromSuperview() }
         var pipe = Pipe()
         pipe.setTerminalSize(cols: 250, rows: 25)
         let image = Array("\u{1b}_Ga=t,t=d,f=24,s=2,v=2,i=1,m=0;/wAA/wAA/wAA/wAA\u{1b}\\".utf8)
-        let place = Array("\u{1b}_Ga=p,i=1,c=1000,r=100,C=1\u{1b}\\".utf8)
+        let place = Array("\u{1b}_Ga=p,i=1,p=1,c=1000,r=50,C=1\u{1b}\\".utf8)
         let imageOut = pipe.bytes(image)
         let placeOut = pipe.bytes(place)
-        XCTAssertTrue(String(decoding: placeOut, as: UTF8.self).contains("c=1000,r=100,C=1"),
+        XCTAssertTrue(String(decoding: placeOut, as: UTF8.self).contains("c=1000,r=50,C=1"),
                       "守りの上限ちょうどの表示は捨てられない（出力 \(String(decoding: placeOut, as: UTF8.self).debugDescription)）")
         let start = ContinuousClock.now
         view.feed(Data(imageOut + placeOut))
         XCTAssertLessThan(seconds(ContinuousClock.now - start), 1.0)
         // 上限の1超えは捨てる（列 1001、行 101）
-        let wideOut = String(decoding: pipe.bytes(Array("\u{1b}_Ga=p,i=1,c=1001,r=100,C=1\u{1b}\\".utf8)), as: UTF8.self)
+        let wideOut = String(decoding: pipe.bytes(Array("\u{1b}_Ga=p,i=1,p=1,c=1001,r=1,C=1\u{1b}\\".utf8)), as: UTF8.self)
         XCTAssertFalse(wideOut.contains("c=1001"), "列 1001 は捨てる")
-        let tallOut = String(decoding: pipe.bytes(Array("\u{1b}_Ga=p,i=1,c=1000,r=101,C=1\u{1b}\\".utf8)), as: UTF8.self)
+        let tallOut = String(decoding: pipe.bytes(Array("\u{1b}_Ga=p,i=1,p=1,c=1,r=101,C=1\u{1b}\\".utf8)), as: UTF8.self)
         XCTAssertFalse(tallOut.contains("r=101"), "行 101 は捨てる")
         expectOKAfter(view, pipe: &pipe, "守りの上限ちょうどの表示")
     }
@@ -254,7 +254,7 @@ import IkesuCore
         defer { view.removeFromSuperview() }
         var pipe = Pipe()
         func image(_ id: Int) -> [UInt8] { Array("\u{1b}_Ga=t,t=d,f=24,s=2,v=2,i=\(id),m=0;/wAA/wAA/wAA/wAA\u{1b}\\".utf8) }
-        func place(_ id: Int) -> [UInt8] { Array("\u{1b}_Ga=p,i=\(id),c=4,r=2,C=1\u{1b}\\".utf8) }
+        func place(_ id: Int) -> [UInt8] { Array("\u{1b}_Ga=p,i=\(id),p=1,c=4,r=2,C=1\u{1b}\\".utf8) }
         let delete2 = Array("\u{1b}_Ga=d,d=I,i=2,q=2\u{1b}\\".utf8)
         send(image(1) + image(2), to: view, pipe: &pipe)
         send(place(2), to: view, pipe: &pipe)
