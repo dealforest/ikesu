@@ -109,7 +109,7 @@ final class S06ScreenTests: E2ECase {
         tapEnter(app)
         tapEnter(app)
         XCTAssertTrue(waitUntil(5) { self.lines(self.pcText("A", s6)).contains("after") },
-                      "Ctrl+C の後の after の行が、5秒のうちに足されない: \(self.pcText("A", s6) ?? "無い") 欄: \((self.element(app, "screen.input").value as? String) ?? "nil")")
+                      "Ctrl+C の後の after の行が、5秒のうちに足されない: \(self.pcText("A", s6) ?? "無い") 欄: \((element(app, "screen.input").value as? String) ?? "nil")")
 
         // 行 7・8: 🎤 を押して録音中 → もう一度押して待機
         assertInputEmpty(app, "🎤 の前")

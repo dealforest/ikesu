@@ -1,7 +1,6 @@
 import XCTest
 
-/// 画面のシナリオ（S6・S7・S8・S9・S10・S12）が共有する、本物の相手と画面の部品を見る道具。
-/// 試験の中だけに持っていた物を、ここへ1つにまとめた（同じ中身を4つのファイルに書かない）。
+/// 画面のシナリオ（S6・S7・S8・S9・S10・S12）が共有する道具。部品を探す element・decisionRow は E2EHelpers.swift の物を使う。
 extension E2ECase {
     /// 入力欄の案内が「送れるとき」の文（ScreenStatus.inputPlaceholder の canInput の文）
     static let sendableHint = "ここに打って Enter で送る（空で Enter は改行を送る）"
@@ -13,18 +12,6 @@ extension E2ECase {
         let predicate = NSPredicate { _, _ in condition() }
         let expectation = XCTNSPredicateExpectation(predicate: predicate, object: nil)
         return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
-    }
-
-    /// 識別子で部品を探す（ボタン・欄・帯など、種類を決めない）
-    func element(_ app: XCUIApplication, _ identifier: String) -> XCUIElement {
-        app.descendants(matching: .any)[identifier]
-    }
-
-    /// 見出しに、その文字を含む判断待ちの行
-    func decisionRow(_ app: XCUIApplication, title: String) -> XCUIElement {
-        app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH 'decisions.row.' AND label CONTAINS %@", title))
-            .firstMatch
     }
 
     /// 入力欄が、送れるときの案内になるまで待つ（登録の後、画面が開くまでは Enter が送られない）
@@ -66,6 +53,6 @@ extension E2ECase {
         XCTAssertTrue(element(app, "decisions.count").waitForExistence(timeout: 10), "一覧の件数（decisions.count）が出ない")
         element(app, "decisions.back").tap()  // 一覧 → 閉じる
         let bell = element(app, "screen.bell")
-        XCTAssertTrue(waitUntil(10) { bell.isHittable && !self.element(app, "decisions.back").exists }, "パネルが閉じない")
+        XCTAssertTrue(waitUntil(10) { bell.isHittable && !element(app, "decisions.back").exists }, "パネルが閉じない")
     }
 }
