@@ -11,7 +11,7 @@ apps/ios/scripts/check.sh g2        # 相手を立てて、screencheck の 11 �
 apps/ios/scripts/check.sh g2 --refresh   # 上に加えて、守りの試験の材料（Fixtures/real-screen.bin）を採り直す
 ```
 
-一時フォルダは `IKESU_E2E_TMP`（無ければ `TMPDIR`、それも無ければ `/tmp`）の下に `mktemp` で作る。
+一時フォルダは `IKESU_E2E_TMP`（無ければ `/tmp`。長いパスは iPhone の画面で2行に折れ、パスの長押しの試験ができない）の下に `mktemp` で作る。
 `run.sh` の終わりには、自分が起こした番号だけを止め、一時フォルダを消す（失敗のときも同じ）。
 
 ## run.sh
