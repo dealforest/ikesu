@@ -127,7 +127,9 @@ final class TerminalInputFilterTests: XCTestCase {
         XCTAssertTrue(drops(E + "\\"))         // 単独の ST
         XCTAssertTrue(drops(E + "#8"))         // ESC # 8
         XCTAssertTrue(passes(E + "7"))
-        XCTAssertTrue(passes(E + "8"))
+        XCTAssertEqual(run(E + "8"), E + "8" + E + "[?7h", "位置を戻した後に、折り返しを付け直す")
+        for end in ["[?1049l", "[?25;1049l"] { XCTAssertEqual(run(E + end), E + end + E + "[?7h") }
+        for other in ["[?25l", "[?1049h", "7"] { XCTAssertTrue(passes(E + other), other) }
         XCTAssertTrue(passes(E + "="))
         XCTAssertTrue(passes(E + ">"))
         XCTAssertTrue(passes(E + "M"))

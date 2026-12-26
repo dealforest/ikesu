@@ -75,7 +75,7 @@ import IkesuCore
     func testNoCellGrowsPastTheLimitUnderRandomEdits() {
         let pieces = ["e", "x", "👩", "👩", "क", "🇯", "🇵", "漢", "\u{301}", "\u{301}\u{301}\u{301}\u{301}", "\u{94D}", "\u{200D}", "\u{200D}", "\u{200D}👩", "\u{94D}\u{200D}क",
                       "\u{FE0F}", "🏽", "\u{200B}", "\u{1161}", "\u{1B}[m", "\u{1B}[H", "\u{1B}[2;1H", "\u{1B}[M", "\u{1B}[L", "\u{1B}[P", "\u{1B}[@", "\u{1B}[S", "\u{1B}[T",
-                      "\u{1B}[?1049h", "\u{1B}[?1049l", "\n", "\r", "\u{8}"]
+                      "\u{1B}[?1049h", "\u{1B}[?1049l", "\u{1B}7", "\u{1B}8", "\u{1B}[1;20H", "\u{1B}[1;20H漢", "\n", "\r", "\u{8}"]
         var seed: UInt64 = 20_261_227
         func next(_ n: Int) -> Int {
             seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
@@ -109,13 +109,15 @@ import IkesuCore
         }
     }
 
-    /// 上限まで重ねたマスを、行の削除・挿入・画面の入れ替えで「最後に書いた位置」へ動かしてから、さらに重ねる。
+    /// 上限まで重ねたマスを、行の削除・挿入・画面の入れ替えで「最後に書いた位置」へ動かしてから、さらに重ねる。折り返しが切れた端末の右の端でも重ねる。
     /// 端末は最後のマスを位置で覚えているので、守りが列の前で区切らないと、別の字へ足されて上限を超える
     func testMovingAFullCellUnderTheLastPositionDoesNotLetItGrow() {
         let marks = String(repeating: "\u{301}", count: 15)
         let cases: [(String, String)] = [
             ("行の削除", "\u{1B}[2;1He" + marks + "\u{1B}[1;1Hx\u{1B}[M" + marks),
             ("行の挿入", "\u{1B}[1;1He" + marks + "\u{1B}[2;1Hx\u{1B}[1;1H\u{1B}[L" + marks),
+            ("保存なしの ESC 8 の後の、右の端の幅 2 の字", "\u{1B}8\u{1B}[1;1H" + String(repeating: "x", count: 20) + String(repeating: "漢" + marks, count: 50)),
+            ("保存なしの ?1049l の後の、右の端の幅 2 の字", "\u{1B}[?1049l\u{1B}[1;1H" + String(repeating: "x", count: 20) + String(repeating: "漢" + marks, count: 50)),
             ("画面の入れ替え", "\u{1B}[1;1He" + marks + "\u{1B}[?1049h\u{1B}[1;1Hx\u{1B}[?1049l" + marks),
         ]
         for (name, input) in cases {
@@ -164,8 +166,6 @@ import IkesuCore
         XCTAssertTrue(view.cellRows()[0].joined().hasPrefix("ok"))
     }
 
-    /// 番号を変えながら画面いっぱいの画像を置き続けても、守りを通るのは画面 8 枚分まで
-    func testStackedImagesStopAtEightScreens() {
     /// 上限の中の列でも、重い物を1通（48 KB）に詰めると、全部で数秒〜数十秒かかる。その間も主スレッドを長く続けて止めず、画面の操作に番が回る。
     /// ほかの作業の重さに左右されないように、主スレッドが使った CPU 時間で測る
     func testHeavyOutputLeavesTurnsForTheScreen() async throws {
@@ -214,6 +214,8 @@ import IkesuCore
         }
     }
 
+    /// 番号を変えながら画面いっぱいの画像を置き続けても、守りを通るのは画面 8 枚分まで
+    func testStackedImagesStopAtEightScreens() {
         let view = host(cols: 50, rows: 20)
         var f = filter(cols: 50, rows: 20)
         view.feed(f.filter(Data("\u{1B}_Ga=t,t=d,f=24,s=2,v=2,i=1,m=0;/wAA/wAA/wAA/wAA\u{1B}\\".utf8)))

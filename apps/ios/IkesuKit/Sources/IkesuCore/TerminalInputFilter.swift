@@ -264,6 +264,7 @@ public struct TerminalInputFilter {
         case 0x1B: break                                    // ESC ESC: 前の ESC は捨てる
         case 0x30...0x7E:
             if Self.plainEscapes.contains(b) { out.append(contentsOf: [0x1B, b]) }
+            if b == 0x38 { Self.keepWrapping(&out) }
             mode = .ground
         default:
             mode = .ground
@@ -290,7 +291,10 @@ public struct TerminalInputFilter {
             let seq = buffer + [b]
             buffer = []
             mode = .ground
-            if seq.count <= limits.csiBytes && csiAllowed(seq) { out.append(contentsOf: seq) }
+            if seq.count <= limits.csiBytes && csiAllowed(seq) {
+                out.append(contentsOf: seq)
+                if b == 0x6C, seq[2] == 0x3F, csiFields(Array(seq[3..<(seq.count - 1)]))?.contains(1049) == true { Self.keepWrapping(&out) }
+            }
         default:
             buffer = []
             mode = .ground
@@ -298,6 +302,11 @@ public struct TerminalInputFilter {
         }
         return true
     }
+
+    /// カーソルの位置を戻す列（ESC 8・`?1049l`）の後に、「行の端で折り返す」を付け直す。
+    /// SwiftTerm は、保存していなくても折り返しの設定まで戻し、その初めの値が「折り返さない」（Buffer.swift:147、Terminal.swift:2462-2474）。
+    /// 折り返さない端末は、右の端に入らない幅 2 の字を書かずに捨て、後の幅の無い文字を前のマスに足し続けるので、1マスの上限が効かなくなる。ikesu は、折り返しを切る列を出さない
+    private static func keepWrapping(_ out: inout [UInt8]) { out.append(contentsOf: Array("\u{1B}[?7h".utf8)) }
 
     /// 表2 に当たる CSI か。seq は `ESC [` から終わりの文字まで。
     private func csiAllowed(_ seq: [UInt8]) -> Bool {

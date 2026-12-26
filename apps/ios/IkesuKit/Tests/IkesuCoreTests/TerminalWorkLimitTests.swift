@@ -44,7 +44,7 @@ final class TerminalWorkLimitTests: XCTestCase {
 
     /// 列・制御文字を挟んだ後は、新しいマスの字が来るまで足せない（最後に書いた位置には、別の字が入っていることがある）
     func testNothingCanBeAddedToACellAfterAControl() {
-        for control in ["\(esc)[m", "\(esc)[H", "\(esc)[M", "\(esc)[?1049h", "\(esc)[?1049l", "\(esc)7", "\n", "\r", "\u{8}", "\u{7}", "\(esc)]0;t\u{7}"] {
+        for control in ["\(esc)[m", "\(esc)[H", "\(esc)[M", "\(esc)[?1049h", "\(esc)7", "\n", "\r", "\u{8}", "\u{7}", "\(esc)]0;t\u{7}"] {
             XCTAssertEqual(run("e" + control + mark + joiner + mark + "x" + mark), "e" + control + "x" + mark, control.debugDescription)
         }
         XCTAssertEqual(run(mark + "a"), "a", "まだ何も書いていない時も足せない")
