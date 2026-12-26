@@ -135,8 +135,9 @@ struct Fixtures {
         XCTAssertEqual(r.rc, 0, "devices-add \(pc) が失敗: \(r.err)")
         let link = try Fixtures.linkText(fromCLIOutput: r.out)
 
+        // 貼り付けの欄は、設定の一覧の下のほうにある（iPad では画面の外で、見えるまで存在しない）。送りながら探す
         let input = app.descendants(matching: .any)["settings.linkInput"]
-        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        XCTAssertTrue(scrollIntoView(input, in: app, maxSwipes: 4), "貼り付けの欄（settings.linkInput）が設定の中で見えない")
         input.tap()
         input.typeText(link)
         app.descendants(matching: .any)["settings.addLink"].tap()
