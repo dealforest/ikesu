@@ -327,7 +327,7 @@ import IkesuCore
     }
 
     public func handle(message: JSONValue, source srcID: String, generation gen: Int) -> Notice? {
-        guard connections.sources[srcID]?.generation == gen, let v = message["screen"]?.intValue else { return nil }
+        guard connections.sources[srcID]?.generation == gen, let v = ScreenRouting.screenNumber(message) else { return nil }
         let n = Int(clamping: v)
         switch message.string("type") {
         case "screen_opened":

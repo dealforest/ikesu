@@ -440,6 +440,42 @@ final class RelayLinkDeadlineTests: XCTestCase {
         XCTAssertTrue(h.link.send(msg("screen_open")))
         try await h.transport.untilSent(1)
         try await h.clock.untilWaiting(3)
+    /// 画面の番号が読めない screen_opened（無い・文字列・小数）は、開く応答ではないので期限を残す（つなぎ直しで閉じる）
+    func testScreenOpenedWithoutReadableNumberKeepsScreenDeadline() async throws {
+        let unreadable: [(String, [String: JSONValue])] = [
+            ("番号が無い", [:]),
+            ("文字列", ["screen": .string("5")]),
+            ("小数", ["screen": .double(5.5)]),
+        ]
+        for (label, extra) in unreadable {
+            let h = LinkHarness()
+            _ = try await h.startAndAwaitReady()
+            XCTAssertTrue(h.link.send(msg("screen_open")))
+            try await h.transport.untilSent(1)
+            try await h.peerSends(msg("screen_opened", extra))
+            try await h.clock.untilWaiting(3)    // ping・renewal・screen_opened（残っている）
+            h.clock.advance(by: .seconds(19))
+            XCTAssertFalse(h.transport.isClosed, label)
+            h.clock.advance(by: .seconds(1))
+            let c = try await closedOrNil(h.link)
+            XCTAssertEqual(c?.kind, .timeout, label)
+            XCTAssertEqual(c?.message, "PC の応答がありません（screen_opened）", label)
+        }
+    }
+
+    /// 画面の番号が読める screen_opened は、期限を消す（正しい応答）
+    func testScreenOpenedWithReadableNumberClearsScreenDeadline() async throws {
+        let h = LinkHarness()
+        _ = try await h.startAndAwaitReady()
+        XCTAssertTrue(h.link.send(msg("screen_open")))
+        try await h.transport.untilSent(1)
+        try await h.peerSends(msg("screen_opened", ["screen": .int(5)]))
+        try await h.clock.untilWaiting(2)        // screen_opened の期限は消えた（ping・renewal だけ）
+        h.clock.advance(by: .seconds(30))
+        XCTAssertFalse(h.transport.isClosed, "番号が読める screen_opened で、期限は消える")
+        h.link.close()
+    }
+
         h.clock.advance(by: .seconds(10))
         let started = h.clock.started
         XCTAssertTrue(h.link.send(msg("screen_open")))
@@ -506,7 +542,7 @@ final class RelayLinkDeadlineTests: XCTestCase {
         try await h.peerSends(msg("operate_ok"))       // beat の期限（20秒）
         XCTAssertTrue(h.link.send(msg("screen_open")))
         try await h.transport.untilSent(2)
-        try await h.peerSends(msg("screen_opened"))    // この接続で screen_opened が届いた
+        try await h.peerSends(msg("screen_opened", ["screen": .int(1)]))    // この接続で screen_opened が届いた（番号は読める）
         XCTAssertTrue(h.link.send(msg("screen_open")))   // もう一度送る（期限は今から20秒）
         try await h.transport.untilSent(3)
         try await h.clock.untilWaiting(4)        // ping・renewal・beat・screen_opened

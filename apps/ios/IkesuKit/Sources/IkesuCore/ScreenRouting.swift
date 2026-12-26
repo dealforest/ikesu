@@ -1,3 +1,4 @@
+import IkesuProtocol
 /// sequence の**キーが無い** error を、文で分ける（設計 7.6「キーが無い error の分け方」の表が正。bridge の文は internal/bridge/android/hub.go:1220-1223, 1374-1423, 1504, 1594-1596、registry.go:731-735）
 public enum UnsequencedError: Equatable, Sendable {
     case operateRequired    // "operate required" → E11
@@ -44,6 +45,11 @@ public enum ScreenSizing {
 }
 /// K/ScreenActivity.kt:36-88 の規則のうち、iOS で使う2つ。Kotlin の screenId < 0（画面が無い）は、ここでは nil。**Kotlin の screenRoute・shouldOpenOnSize・terminalReplyMessageType は、移さない**（届いた通の照合は、設計 7.6 の照合の表 = ScreenSession が持つ。Kotlin の規則は「捨てる」の印を知らない）
 public enum ScreenRouting {
+    /// 届いた通の画面の番号（`screen`）。**読めるのは整数（小数部 0 の小数も可）だけ**。無い・文字列・小数は nil。
+    /// ScreenSession.handle（画面の照合）と RelayLink の期限（screen_opened を見たかどうか）は、この1つの読み方を使う
+    public static func screenNumber(_ message: JSONValue) -> Int64? {
+        message["screen"]?.intValue
+    }
     public static func sendBlock(connected: Bool, operable: Bool, screenId: Int?) -> ScreenSendBlock {   // Kotlin の screenSendBlock。**送れなかった理由を求める入口の全部が、screenId に渡すのは、ScreenSession.currentTarget()?.screenId**（nil = 画面が無い扱い。表示できない大きさ（E24）の間は、画面が開いたままでも送り先が無いので nil → .screenNotOpen。ScreenSession.screenId を直接渡さない）
         if !connected { return .disconnected }
         if !operable { return .locked }

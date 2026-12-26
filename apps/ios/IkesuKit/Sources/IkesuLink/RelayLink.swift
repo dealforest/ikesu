@@ -417,6 +417,8 @@ public final class RelayLink: RelayLinking {
         default:
             break
         }
+            // 画面の番号が読める時だけ、開く応答として受ける（ScreenSession.handle と同じ読み方）。読めなければ期限は残し、つなぎ直す
+            guard ScreenRouting.screenNumber(.object(object)) != nil else { return }
     }
 
     /// 送る Task。1つずつ順に seal して送る（番号の順と送る順を同じにする）
