@@ -545,6 +545,7 @@ final class AppModelTests: XCTestCase {
     /// 見ている PC を消したら、握手の済んだ PC を選ぶ。つなぎ中の PC は、一覧で先にあっても選ばない（電源の切れた PC で待たせない）
     @MainActor func testReselectPrefersHandshakenOverConnecting() async throws {
         let (app, w) = startedApp()
+        w.key.signing.setHold(true)   // 自動の認証を返さない（B は、握手が済んだだけのまま）
         try app.addMachine(machineOf("A"))   // 握手しない = つなぎ中のまま
         XCTAssertEqual(app.connections.sources["A"]?.auth, .connecting)
         _ = try await addHandshaken(app, w, machineOf("B"))

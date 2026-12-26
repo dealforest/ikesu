@@ -80,8 +80,10 @@ final class UnlockCoordinatorTests: XCTestCase {
 
     @MainActor func testKeyInvalidatedRegeneratesOnce() async throws {
         let (app, w) = startedApp()
-        w.key.signing.setOutcome(.keyInvalidated)
+        w.key.signing.setHold(true)   // すぐ返すと、握手を見る前に作り直しまで進む
         _ = try await addHandshaken(app, w, machineOf("A"))
+        try await waitFor { w.key.signing.pendingCount == 1 }
+        w.key.signing.resolveNext(.keyInvalidated)
         try await waitFor { w.key.resets == 2 }   // 起動時の作成 1 + 作り直し 1
         XCTAssertEqual(w.key.resets, 2)
     }
