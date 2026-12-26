@@ -54,8 +54,11 @@ struct HostBridge: Sendable {
               let rc = Int(rcText.trimmingCharacters(in: .whitespacesAndNewlines)) else {
             throw Failure.badResult
         }
-        let stdout = (try? String(contentsOf: out.appendingPathComponent("\(id).out"), encoding: .utf8)) ?? ""
-        let stderr = (try? String(contentsOf: out.appendingPathComponent("\(id).err"), encoding: .utf8)) ?? ""
+        // 出力のファイルは、空でも必ずある（run.sh が先に作る）。読めないのを「空」と取り違えない
+        guard let stdout = try? String(contentsOf: out.appendingPathComponent("\(id).out"), encoding: .utf8),
+              let stderr = try? String(contentsOf: out.appendingPathComponent("\(id).err"), encoding: .utf8) else {
+            throw Failure.badResult
+        }
         return Result(out: stdout, err: stderr, rc: rc)
     }
 }
