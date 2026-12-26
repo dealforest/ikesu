@@ -1,5 +1,6 @@
 import XCTest
 import IkesuFeatures
+import IkesuCore
 import UIKit
 import SwiftTerm
 @testable import Ikesu
@@ -345,6 +346,65 @@ import SwiftTerm
         XCTAssertNotNil(view.onReply)
         TerminalContainer.dismantleUIView(view, coordinator: ())
         XCTAssertNil(view.onReply, "外すと、その端末の配線が外れる")
+    }
+
+    // MARK: 文字の読み取り（絵文字・結合文字・全角・空のマス）
+
+    /// 字を、スカラーの16進の並びで書く（Swift の == は結合文字の並びを同じと見るので、比べるのは必ずこれ）
+    private func scalarRows(_ rows: [[String]]) -> [[String]] {
+        rows.map { row in row.map { $0.unicodeScalars.map { String($0.value, radix: 16, uppercase: true) }.joined(separator: " ") } }
+    }
+
+    /// snapshot() の行（TerminalScreenData.lines は IkesuCore の内側の値。試験は、写しの中身を、鏡で読む）
+    private func snapshotLines(_ view: TerminalHostView) -> [[String]] {
+        let lines = Mirror(reflecting: view.snapshot()).children.first { $0.label == "lines" }?.value
+        return lines as? [[String]] ?? []
+    }
+
+    /// 絵文字・結合文字・旗・家族の絵文字・全角を流すと、1つの字は1つのマスに、後半は "" に、空のマスは空白に読める（cellRows と snapshot の両方）
+    func testCellsReadWholeCharactersAndBlankCellsAsSpaces() {
+        let view = host(width: 400, height: 300)
+        let cols = layoutFor(view).cols
+        view.feed(Data("A😀B\r\ne\u{301}x\r\n🇯🇵 y\r\n👨\u{200D}👩\u{200D}👧 z\r\n漢字".utf8))
+        let expected: [[String]] = [
+            ["A", "😀", "", "B"],
+            ["e\u{301}", "x"],
+            ["🇯🇵", "", " ", "y"],
+            ["👨\u{200D}👩\u{200D}👧", "", " ", "z"],
+            ["漢", "", "字", ""],
+        ]
+        let total = view.cellRows().count
+        let blankRow = Array(repeating: " ", count: cols)
+        let padded = expected.map { $0 + Array(repeating: " ", count: cols - $0.count) }
+            + Array(repeating: blankRow, count: total - expected.count)
+        XCTAssertEqual(scalarRows(view.cellRows()), scalarRows(padded), "cellRows()")
+        XCTAssertEqual(scalarRows(snapshotLines(view)), scalarRows(padded), "snapshot()")
+    }
+
+    /// 何も書いていないマスは、U+0000 ではなく空白。画面の全部のマスに、NUL が1つも無い
+    func testUnusedCellsAreSpacesNeverNul() {
+        let view = host(width: 400, height: 300)
+        let cols = layoutFor(view).cols
+        let blank = scalarRows(view.cellRows())
+        XCTAssertFalse(blank.isEmpty)
+        XCTAssertEqual(blank, Array(repeating: Array(repeating: "20", count: cols), count: blank.count))
+        view.feed(Data("日本".utf8))
+        let written = view.cellRows().flatMap { $0 }
+        XCTAssertFalse(written.contains { $0.unicodeScalars.contains("\u{0}") }, "NUL が1つも無い")
+        XCTAssertEqual(scalarRows(snapshotLines(view)), scalarRows(view.cellRows()))
+    }
+
+    /// 絵文字や結合文字を挟んでも、長押しの読み取りは、画面の文字と URL の切れ目が合う
+    func testPressReadsURLsAcrossEmojiAndCombiningMatchingTheScreen() {
+        let view = host(width: 400, height: 300)
+        view.feed(Data("x https://example.com/abc\u{301}\r\n😀https://example.com/z".utf8))
+        let screen = view.snapshot()
+        let first = TerminalPress.read(screen, col: 5, row: 1)
+        XCTAssertEqual(scalarRows([[first.text]]), scalarRows([["https://example.com/abc\u{301}"]]), "押した行の文字は画面どおり")
+        XCTAssertEqual(first.url, "https://example.com/abc")
+        let second = TerminalPress.read(screen, col: 23, row: 2)
+        XCTAssertEqual(scalarRows([[second.text]]), scalarRows([["😀https://example.com/z"]]), "絵文字も画面どおり")
+        XCTAssertEqual(second.url, "https://example.com/z")
     }
 
     private func findHost(in window: UIWindow) -> TerminalHostView? {
