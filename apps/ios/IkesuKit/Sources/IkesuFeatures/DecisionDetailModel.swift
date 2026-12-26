@@ -46,23 +46,25 @@ import IkesuLink
         }
     }
     public var status: AnswerStatus { app.answers.status(for: decisionId) }
+    /// 利用者の操作を受けてよいか（下の5つの共通の条件）。自分が今の詳細で（閉じた・替えた後の古い詳細からは、何もできない）、その PC が操作できて、項目が見出しだけ・閲覧のみでない
+    private var acceptsInput: Bool { isCurrent && operable && !locked && !readOnly }
     /// 下の5つは、設計 6.7「回答の状態ごとの操作」の表のとおり（status と、鍵・閲覧のみ・操作できるか、から決まる）。**その項目が headingOnly または readOnly なら、5つとも false**（PC が操作できても。operate_ok の後で snapshot がまだ届いていない間を含む）
     public var canEdit: Bool {   // 選択肢・コメント・添付を変えられる（.idle・.failed だけ）
-        guard operable, !locked, !readOnly else { return false }
+        guard acceptsInput else { return false }
         switch status {
         case .idle, .failed: return true
         default: return false
         }
     }
     public var canAnswer: Bool {   // **選択の条件は付けない**（操作できれば押せる。K/MainActivity.kt:529。全部が空なら PC が「回答が空です」を返し、その文が出る）
-        guard operable, !locked, !readOnly else { return false }
+        guard acceptsInput else { return false }
         switch status {
         case .idle, .failed, .unknown: return true
         default: return false
         }
     }
     public var canLater: Bool {   // 操作できて、.answered でないとき（送信中・再接続待ちでも押せる。表の「あとで」の列）
-        guard operable, !locked, !readOnly else { return false }
+        guard acceptsInput else { return false }
         if case .answered = status { return false }
         return true
     }
@@ -104,45 +106,47 @@ import IkesuLink
         guard canEdit, let d = currentDecision else { return }
         let multi = d.raw.bool("multi_select")
         let options = d.raw.array("options")
-        guard let obj = options.first(where: { $0.string("id") == option }) else { return }   // 判断待ちに無い選択肢は、何もしない
+        let wanted = Self.key(option)
+        guard let obj = options.first(where: { Self.key($0.string("id")) == wanted }) else { return }   // 判断待ちに無い選択肢は、何もしない
         var next = draft
         let group = obj.string("group")
-        if group.isEmpty {
-            if multi {
-                if let i = next.options.firstIndex(of: option) { next.options.remove(at: i) } else { next.options.append(option) }
-            } else {
-                next.options = [option]
-            }
+        if !group.isEmpty { next.groupChoice[group] = option }
+        if multi {
+            // 外す相手: group の行なら同じ group の全部、そうでなければその選択肢だけ
+            let members = group.isEmpty ? [wanted] : Self.memberKeys(of: group, in: options)
+            let before = next.options.count
+            next.options.removeAll { members.contains(Self.key($0)) }
+            if next.options.count == before { next.options.append(option) }   // 選んでいる物（同じ group の物）を押したときは、外すだけで入れない（Kotlin の clear = toggle && checked）
         } else {
-            let members = options.filter { $0.string("group") == group }.map { $0.string("id") }
-            let checked = members.contains { next.options.contains($0) }
-            next.groupChoice[group] = option
-            if multi {
-                next.options.removeAll { members.contains($0) }
-                if !checked { next.options.append(option) }   // 選んでいる物（同じ group の物）を押したときは、外すだけで入れない（Kotlin の clear = toggle && checked）
-            } else {
-                next.options = [option]
-            }
+            next.options = [option]
         }
         app.answers.setDraft(next, for: decisionId)
+    }
+    /// 選択肢と group は、UTF-16 の並びで見分ける（Swift の == は、合成済みの文字と結合文字の並びを同じと見る）
+    private static func key(_ text: String) -> [UInt16] { Array(text.utf16) }
+    /// その group の選択肢の id。1回だけ作る（選んだ物の1つごとに一覧を探すと、選択肢の数の2乗になる）
+    private static func memberKeys(of group: String, in options: [JSONValue]) -> Set<[UInt16]> {
+        let wanted = key(group)
+        return Set(options.lazy.filter { key($0.string("group")) == wanted }.map { key($0.string("id")) })
     }
     public private(set) var openGroup: String?   // 選択肢を、行の下に開いている group（1つだけ。初めは nil）。**標準のプルダウン（Picker・Menu）は使わない**（設計 6.1）
     /// 行の中のボタン。開いていれば閉じ、閉じていれば開く（別の group が開いていれば、そちらを閉じて開く）。canEdit が false なら何もしない
     public func toggleGroup(_ group: String) {
         guard canEdit else { return }
-        openGroup = openGroup == group ? nil : group
+        openGroup = openGroup.map(Self.key) == Self.key(group) ? nil : group
     }
     /// 行の下に開いた選択肢を押した。選んで、openGroup を nil にする
     public func choose(group: String, option: String) {
         guard canEdit, let d = currentDecision else { return }
         let multi = d.raw.bool("multi_select")
         let options = d.raw.array("options")
-        guard options.contains(where: { $0.string("id") == option }) else { return }
+        let wanted = Self.key(option)
+        guard options.contains(where: { Self.key($0.string("id")) == wanted }) else { return }
         var next = draft
         next.groupChoice[group] = option
-        let members = options.filter { $0.string("group") == group }.map { $0.string("id") }
         if multi {
-            next.options.removeAll { members.contains($0) }
+            let members = Self.memberKeys(of: group, in: options)
+            next.options.removeAll { members.contains(Self.key($0)) }
             next.options.append(option)
         } else {
             next.options = [option]
@@ -222,12 +226,13 @@ import IkesuLink
     }
     /// メディアを開く（app.media.open に、この詳細の source・decisionId と、行の locator・kind・name を渡す）。false なら、知らせを出すだけ（開けるかの条件は MediaFetcher.open の1か所）。結果は app.media.state に出る
     public func fetch(row: MediaRow) {
+        guard isCurrent else { return }   // 閉じた詳細から始めると、止める人がいない
         let opened = app.media.open(source: source, locator: row.locator, kind: row.kind, name: row.name, decisionId: decisionId)
         if !opened { app.showToast("顔・指紋で開いて接続中にすると取得できます") }
     }
-    /// 「保存状態を確認」を押した。answers.retryUnknown が false なら、送れなかった知らせ（ScreenSendBlock.none の文）
+    /// 「保存状態を確認」を押した。押せる条件は「回答する」と同じ（canAnswer。切れている・鍵・閲覧のみの間は、何もしない）。answers.retryUnknown が false（送る列に積めない）なら、送れなかった知らせ（ScreenSendBlock.none の文）
     public func retryUnknown() {
-        guard case .unknown(let sequence) = status else { return }
+        guard canAnswer, case .unknown(let sequence) = status else { return }
         retryUnknownAnswer(sequence)
     }
 

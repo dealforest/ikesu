@@ -788,18 +788,91 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         XCTAssertEqual(d.status, .sending, "押すたびに新しい回答は作らない")
     }
 
-    @MainActor func testRetryUnknownWhenNotOperableShowsSendBlockText() async throws {
-        let (app, _, link, panel) = try await panelFixture([decision("d1")])
+    /// 回答の結果が「届いたか分からない」になった詳細（確認待ち）と、その番号
+    @MainActor private func unknownDetail(_ link: FakeLink, _ panel: DecisionsPanelModel) async throws -> (DecisionDetailModel, String) {
         let d = try openDetail(panel, "A~d1")
         d.answer(voiceBusy: false)
         try await waitLine(#line) { count(link, "answer") == 1 }
         let seq = lastSequence(link)
         link.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("unknown"), "message": .string("保存結果を確認できません")])))
         try await waitLine(#line) { d.status == .unknown(sequence: seq) }
-        app.connections.lock(source: "A", reason: .operateExpired)   // 鍵がかかる（確認待ちは残る）
-        try await waitLine(#line) { app.connections.sources["A"]?.auth != .operable }
+        return (d, seq)
+    }
+
+    /// 操作できるのに、送る列に積めなかった: 確認待ちのままで、送れなかった文を出す
+    @MainActor func testRetryUnknownThatCannotBeQueuedShowsSendBlockText() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1")])
+        let (d, seq) = try await unknownDetail(link, panel)
+        link.setAccepts(false)
         d.retryUnknown()
-        XCTAssertTrue(app.ui.toast?.hasSuffix(ScreenSendBlock.none.failureText) == true, "送る列に積めなかった文（新しい文は作らない。前の文が1秒以内なら改行で足す）")
+        XCTAssertEqual(d.status, .unknown(sequence: seq))
+        XCTAssertTrue(app.ui.toast?.hasSuffix(ScreenSendBlock.none.failureText) == true, "前の文が1秒以内なら、改行で足す")
+    }
+
+    /// 切れてつなぎ直した直後（認証は通ったが、一覧がまだ届いていない）は、「保存状態を確認」も送らない。一覧が届けば送れる
+    @MainActor func testRetryUnknownWaitsForTheSnapshotAfterReconnect() async throws {
+        let (app, w, link, panel) = try await panelFixture([decision("d1")])
+        let (d, seq) = try await unknownDetail(link, panel)
+        link.finish(LinkClose(kind: .timeout))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
+        let before = app.ui.toast
+        d.retryUnknown()
+        XCTAssertEqual(app.ui.toast, before, "切れている間は押せないので、文も出さない")
+        app.connections.connectDisconnected()
+        try await waitLine(#line) { w.links.made.count == 2 }
+        let link2 = w.links.made[1]
+        link2.emit(.ready(handshakeHash: Data(repeating: 1, count: 64)))
+        try await waitLine(#line) { [.headingsOnly, .awaitingOperateOK].contains(app.connections.sources["A"]?.auth) }
+        app.unlockTapped()
+        try await waitLine(#line) { link2.sent.contains { $0.string("type") == "operate" } }
+        link2.emit(.message(jmsg("operate_ok")))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .operable }
+        d.retryUnknown()
+        d.answer(voiceBusy: false)
+        XCTAssertEqual(count(link2, "answer"), 0, "閲覧のみの間は、どちらの入口からも送らない")
+        XCTAssertEqual(d.status, .unknown(sequence: seq))
+        link2.emit(.message(snapshot([decision("d1")])))
+        try await waitLine(#line) { d.canAnswer }
+        d.retryUnknown()
+        XCTAssertEqual(count(link2, "answer"), 1)
+        XCTAssertEqual(answers(link2).first, answers(link).first, "同じ番号・同じ中身")
+    }
+
+    /// 別の詳細へ替えた後の、前の詳細のモデルからは、何も送れず・何も変えられず・今の詳細も閉じない
+    @MainActor func testReplacedDetailAcceptsNothing() async throws {
+        let groupOptions: [JSONValue] = ["h1", "h2"].map { .object(["id": .string($0), "label": .string($0), "group": .string("hours"), "group_label": .string("時")]) }
+        let (app, _, link, panel) = try await panelFixture([decision("d1", media: [mediaItem("m0")]).replacingOptions(groupOptions), decision("d2")])
+        let old = try openDetail(panel, "A~d1")
+        let row = try XCTUnwrap(old.mediaRows.first)
+        old.draft = Draft(options: ["h1"], text: "書きかけ", images: [Data([1])])
+        let kept = old.draft
+        let now = try openDetail(panel, "A~d2")
+        XCTAssertFalse(old.canEdit || old.canAnswer || old.canLater || old.canStartVoice || old.canAddImage)
+        old.answer(voiceBusy: false)
+        old.later()
+        old.toggle(option: "h2")
+        old.choose(group: "hours", option: "h2")
+        old.toggleGroup("hours")
+        old.removeAttachment(at: 0)
+        old.draft = Draft(text: "書き換え")
+        old.fetch(row: row)
+        XCTAssertEqual(count(link, "answer") + count(link, "later") + count(link, "media_fetch"), 0)
+        XCTAssertEqual(old.draft, kept)
+        XCTAssertNil(old.openGroup)
+        XCTAssertEqual(app.media.state, .idle)
+        XCTAssertNil(app.ui.toast)
+        XCTAssertTrue(panel.detail === now, "今の詳細は開いたまま")
+        XCTAssertTrue(now.canAnswer)
+    }
+
+    /// 閉じた後の、確認待ちの詳細からも送らない
+    @MainActor func testClosedDetailDoesNotRetryUnknown() async throws {
+        let (_, _, link, panel) = try await panelFixture([decision("d1")])
+        let (d, seq) = try await unknownDetail(link, panel)
+        panel.closeDetail()
+        d.retryUnknown()
+        XCTAssertEqual(count(link, "answer"), 1)
+        XCTAssertEqual(d.status, .unknown(sequence: seq))
     }
 
     @MainActor func testLaterSendsOnceClosesDetailAndKeepsRow() async throws {
@@ -1154,11 +1227,11 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         XCTAssertEqual(app.media.state.originDecisionId, "A~d1")
     }
 
-    @MainActor func testFetchRefusedWhenNotReadableShowsToast() async throws {
+    @MainActor func testFetchRefusedWhileDisconnectedShowsToast() async throws {
         let (app, _, link, panel) = try await panelFixture([decision("d1", media: [mediaItem("m0")])])
         let d = try openDetail(panel, "A~d1")
-        app.connections.lock(source: "A", reason: .operateExpired)
-        try await waitLine(#line) { app.connections.canReadBody(source: "A") == false }
+        link.finish(LinkClose(kind: .timeout))   // 切れても詳細は開いたまま（鍵がかかった時は、詳細が閉じる）
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
         d.fetch(row: MediaRow(id: "m0", name: "x.png", kind: .image, locator: .decision(remoteId: "d1", key: "m0"), remaining: nil))
         XCTAssertEqual(app.ui.toast, "顔・指紋で開いて接続中にすると取得できます")
         XCTAssertEqual(count(link, "media_fetch"), 0)
@@ -1269,6 +1342,77 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         d.toggle(option: "h2")
         XCTAssertEqual(d.draft.groupChoice["hours"], "h2", "押した選択肢を、その組の表示にも覚える")
         XCTAssertEqual(d.optionRows.first?.id, "h2", "行は押した物を出す")
+    }
+
+    /// 見た目が同じで文字の並びが違う選択肢は、別の物として選べて、両方が PC へ届く
+    @MainActor func testOptionsDifferingOnlyInUnicodeFormAreSeparate() async throws {
+        let composed = "\u{00E9}", combining = "e\u{0301}"
+        let (_, _, link, panel) = try await panelFixture([decision("m1", options: [composed, combining], multi: true)])
+        let d = try openDetail(panel, "A~m1")
+        d.toggle(option: composed)
+        d.toggle(option: combining)
+        XCTAssertEqual(d.draft.options.map { Array($0.utf16) }, [Array(composed.utf16), Array(combining.utf16)])
+        d.toggle(option: composed)
+        XCTAssertEqual(d.draft.options.map { Array($0.utf16) }, [Array(combining.utf16)], "押した方だけが外れる")
+        d.toggle(option: composed)
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        let sent = try XCTUnwrap(answers(link).first).array("options").map { value -> [UInt16] in
+            if case .string(let id) = value { return Array(id.utf16) }
+            return []
+        }
+        XCTAssertEqual(sent, [Array(composed.utf16), Array(combining.utf16)])
+    }
+
+    /// 見た目が同じ id の一方だけが組に入っている時は、押した方の組だけを見る
+    @MainActor func testTapLooksUpTheExactOption() async throws {
+        let composed = "\u{00E9}", combining = "e\u{0301}"
+        let items: [JSONValue] = [
+            .object(["id": .string(composed), "label": .string("1"), "group": .string("g"), "group_label": .string("組")]),
+            .object(["id": .string("g2"), "label": .string("2"), "group": .string("g"), "group_label": .string("組")]),
+            .object(["id": .string(combining), "label": .string("3")]),
+        ]
+        let (_, _, _, panel) = try await panelFixture([decision("m1", multi: true).replacingOptions(items)])
+        let d = try openDetail(panel, "A~m1")
+        d.toggle(option: "g2")
+        d.toggle(option: combining)
+        XCTAssertEqual(d.draft.options.map { Array($0.utf16) }, [Array("g2".utf16), Array(combining.utf16)], "組の選択は外れない")
+        XCTAssertEqual(d.draft.groupChoice, ["g": "g2"])
+    }
+
+    /// 見た目が同じで文字の並びが違う組も、別の組として扱う
+    @MainActor func testGroupsDifferingOnlyInUnicodeFormAreSeparate() async throws {
+        let composed = "\u{00E9}", combining = "e\u{0301}"
+        let groupOptions: [JSONValue] = [("a1", composed), ("a2", composed), ("b1", combining), ("b2", combining)].map {
+            .object(["id": .string($0.0), "label": .string($0.0), "group": .string($0.1), "group_label": .string("組")])
+        }
+        let (_, _, _, panel) = try await panelFixture([decision("m1", multi: true).replacingOptions(groupOptions)])
+        let d = try openDetail(panel, "A~m1")
+        d.toggle(option: "a1")
+        d.toggle(option: "b1")
+        XCTAssertEqual(d.draft.options, ["a1", "b1"])
+        d.choose(group: combining, option: "b2")
+        XCTAssertEqual(d.draft.options, ["a1", "b2"])
+        d.toggleGroup(composed)
+        d.toggleGroup(combining)
+        XCTAssertEqual(d.openGroup.map { Array($0.utf16) }, Array(combining.utf16), "別の組を開くと、そちらに替わる")
+    }
+
+    /// 選択肢が多くても、1回の操作が選択肢の数の2乗にならない
+    @MainActor func testGroupTapStaysFastWithManyOptions() async throws {
+        let count = 5_000
+        let many: [JSONValue] = (0..<count).map { .object(["id": .string("s\($0)"), "label": .string("L")]) }
+            + (0..<count).map { .object(["id": .string("g\($0)"), "label": .string("L"), "group": .string("big"), "group_label": .string("組")]) }
+        let (_, _, _, panel) = try await panelFixture([decision("m1", multi: true).replacingOptions(many)])
+        let d = try openDetail(panel, "A~m1")
+        let singles = (0..<count).map { "s\($0)" }
+        d.draft = Draft(options: singles)
+        let started = ContinuousClock.now
+        d.toggle(option: "g1")
+        d.choose(group: "big", option: "g2")
+        let elapsed = started.duration(to: ContinuousClock.now)
+        XCTAssertEqual(d.draft.options, singles + ["g2"])
+        XCTAssertLessThan(elapsed, .seconds(1))
     }
 
     @MainActor func testMultiGroupTapClearsWhenAnyMemberOfTheGroupIsChecked() async throws {
