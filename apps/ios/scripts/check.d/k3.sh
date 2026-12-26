@@ -3,6 +3,7 @@
 # 試験は1回だけ流し、カバレッジ・時間・判定はその結果から読む。
 set -euo pipefail
 . "$CHECK_SCRIPTS/check-lib.sh"
+require_unlocked_screen
 KIT="$CHECK_IOS/IkesuKit"
 LOG="$CHECK_IOS/.build/k3-test.log"
 rm -f "$CHECK_IOS/.build"/k3-*

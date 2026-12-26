@@ -2,6 +2,7 @@
 # 使い方: check.sh k2 <モジュール,…>
 set -euo pipefail
 . "$CHECK_SCRIPTS/check-lib.sh"
+require_unlocked_screen
 MODS="${1:-}"
 [ -n "$MODS" ] || { echo "使い方: check.sh k2 <モジュール,…>" >&2; exit 2; }
 KIT="$CHECK_IOS/IkesuKit"

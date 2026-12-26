@@ -2,6 +2,7 @@
 # k3 は、この中身に続けて最後の判定を行う（ビルドと道具の試験は共通の関数）。
 set -euo pipefail
 . "$CHECK_SCRIPTS/check-lib.sh"
+require_unlocked_screen
 LOG="$CHECK_IOS/.build/k1-test.log"
 rm -f "$LOG"
 

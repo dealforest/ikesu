@@ -589,6 +589,25 @@ CHILD
 bash "$KILLDIR/fn.sh" >/dev/null 2>&1 || true
 if [ -e "$KILLDIR/term-seen" ]; then echo "ok: 一時停止中の相手も TERM で終わる"; else echo "失敗: 一時停止中の相手が TERM を受けずに強制終了された" >&2; fails=$((fails + 1)); fi
 
+# 画面がロックされている間は、Mac で流す試験を始めない（守りつきのファイルを開けず、コードの間違いに見える落ち方をする）
+LOCKDIR="$SCRATCH/lock"
+mkdir -p "$LOCKDIR"
+screen_check() {  # ioreg が返す中身
+  printf '#!/bin/bash\ncat <<X\n%s\nX\n' "$1" > "$LOCKDIR/ioreg"
+  chmod +x "$LOCKDIR/ioreg"
+  PATH="$LOCKDIR:$PATH" bash -c 'set -euo pipefail; . "$1"; require_unlocked_screen' _ "$HERE/check-lib.sh" 2>&1
+}
+rc=0; out="$(screen_check $'<key>CGSSessionScreenIsLocked</key>\n<true/>')" || rc=$?
+expect "画面がロックされている間は始めない" 1 1 "$rc"
+case "$out" in *ロックされている*) echo "ok: ロックが理由だと言う" ;; *) echo "失敗: 理由を言わない: $out" >&2; fails=$((fails + 1)) ;; esac
+rc=0; screen_check $'<key>CGSSessionScreenIsLocked</key>\n<false/>' >/dev/null || rc=$?
+expect "ロックされていなければ進む" 0 0 "$rc"
+rc=0; screen_check '<key>IOKitBuildVersion</key>' >/dev/null || rc=$?
+expect "値が無い Mac（CI）でも進む" 0 0 "$rc"
+for n in k1 k2 k3; do
+  if grep -q '^require_unlocked_screen$' "$HERE/check.d/$n.sh"; then echo "ok: $n は先に画面のロックを見る"; else echo "失敗: $n が画面のロックを見ない" >&2; fails=$((fails + 1)); fi
+done
+
 same "本物の xcrun・xcodebuild を1回も呼ばない" "" "$(cat "$REAL_CALLS")"
 
 if [ "$fails" -ne 0 ]; then
