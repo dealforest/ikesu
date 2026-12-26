@@ -1,0 +1,226 @@
+import XCTest
+
+/// S15 設定（iPhone。A・B に登録済み。認証は approve で始める）。設計 9.3 の S15・手順の表の S15 が正。
+/// 見る順: 鍵を作り直す前に認証を wait に替える → つなぎ直した後は自動で認証が出ない → ベルで1回だけ出て止まる →
+/// 止まっている間に本文が無い → approve → 断られる → 増えない。
+/// 「増えない」を見る窓（20 秒）は、設計の決めた窓。状態の印（つなぎ直した印・帯の文）を先に待ってから数える。
+@MainActor
+final class S15SettingsTests: E2ECase {
+    private var fixtures: Fixtures {
+        Fixtures(bridge: bridge, directory: e2eDirectory)
+    }
+
+    /// 入力欄の案内が「送れるとき」の文（設計 6.7）
+    private let sendablePlaceholder = "ここに打って Enter で送る（空で Enter は改行を送る）"
+
+    func testS15Settings() throws {
+        let f = fixtures
+        try f.resetHost()
+        try f.setBiometry(.approve)
+        let app = f.launchFresh()
+        try f.registerAandB(app: app)
+        try f.ask("s15-a")
+        waitForScreenReady(app)
+
+        // 1: A の判断待ちの本文を見ておき、パネルを閉じる
+        openDecision(app, title: "S15 A の見出し", marker: "ikesu-s15-a")
+        closePanel(app)
+
+        // 2: 設定を開き、B の「外す」→「やめる」（何も変わらない）→「外す」→「外す」（一覧から消える）
+        openSettings(app)
+        let deleteB = app.descendants(matching: .any)["settings.delete.B"]
+        scrollInto(deleteB, app)
+        deleteB.tap()
+        XCTAssertTrue(app.alerts.staticTexts["B を外しますか？"].firstMatch.waitForExistence(timeout: 10), "「B を外しますか？」の確認が出ない")
+        app.alerts.buttons["やめる"].firstMatch.tap()
+        XCTAssertTrue(waitUntil(within: 10) { !app.alerts.firstMatch.exists }, "「やめる」で確認が閉じない")
+        XCTAssertTrue(app.descendants(matching: .any)["settings.machine.B"].exists, "「やめる」で B が消えた")
+        deleteB.tap()
+        XCTAssertTrue(app.alerts.staticTexts["B を外しますか？"].firstMatch.waitForExistence(timeout: 10), "2回目の確認が出ない")
+        app.alerts.buttons["外す"].firstMatch.tap()
+        let rowA = app.descendants(matching: .any)["settings.machine.A"]
+        XCTAssertTrue(waitUntil(within: 10) { rowA.exists && !app.descendants(matching: .any)["settings.machine.B"].exists },
+                      "「外す」で B が設定の一覧から消えない")
+
+        // 3: 設定を閉じて、切り替えの一覧を見る（A がある・B が無い）→ 閉じる
+        closeSettings(app)
+        let machine = app.descendants(matching: .any)["screen.machine"]
+        XCTAssertTrue(waitUntil(within: 10) { machine.exists && machine.isHittable }, "PC 名（screen.machine）が押せない")
+        machine.tap()
+        let machineA = app.descendants(matching: .any)["screen.machine.A"]
+        XCTAssertTrue(machineA.waitForExistence(timeout: 10), "切り替えの一覧に A が無い")
+        XCTAssertFalse(app.descendants(matching: .any)["screen.machine.B"].exists, "設定から外した B が、切り替えの一覧に残っている")
+        app.descendants(matching: .any)["screen.machines.close"].tap()
+        XCTAssertTrue(waitUntil(within: 10) { machine.isHittable }, "切り替えの一覧が閉じない")
+
+        // 5: パネルを開き、A の見出しを見る（1台を外した時に、残った PC の見出しは消えない）
+        openDecision(app, title: "S15 A の見出し", marker: "ikesu-s15-a")
+        closePanel(app)
+
+        // 6: PC の B に判断待ちを作り（PC 側の list で確かめる）、一覧を開いたまま、期限まで B の見出しが出ないのを見る
+        openDecisionsListOnly(app)
+        try f.ask("s15-b")
+        XCTAssertTrue(try f.waitForPending(title: "S15 B の見出し", pc: "B", within: 20), "PC 側で B の判断待ちが作られていない")
+        let bHeading = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "decisions.row.", "S15 B の見出し")).firstMatch
+        let count = app.descendants(matching: .any)["decisions.count"]
+        XCTAssertTrue(waitUntil(within: 2) { count.exists && count.label.hasSuffix(" 1 件") }, "件数が 1 件にならない")
+        // 期限（20 秒）のあいだ、B の見出しは出ない。出れば、外した PC との接続が閉じていない
+        let limit = Date().addingTimeInterval(20)
+        while Date() < limit {
+            XCTAssertFalse(bHeading.exists, "外した PC（B）の見出しが届いた（接続が閉じていない）")
+            _ = XCTWaiter().wait(for: [XCTestExpectation(description: "poll")], timeout: 0.5)
+        }
+        XCTAssertTrue(count.exists && count.label.hasSuffix(" 1 件"), "期限のあとも件数が 1 件のまま: \(count.exists ? count.label : "（無い）")")
+        XCTAssertTrue(decisionRow(app, title: "S15 A の見出し").exists, "A の見出しの行が無い")
+
+        // 7: 認証を wait に替え、パネルを閉じ、設定で鍵を作り直す（鍵の1行が変わる）
+        try f.setBiometry(.wait)
+        closePanel(app)
+        openSettings(app)
+        let deviceLine = app.descendants(matching: .any)["settings.deviceLine"]
+        XCTAssertTrue(deviceLine.waitForExistence(timeout: 10), "鍵の1行（settings.deviceLine）が無い")
+        let keyBefore = deviceLine.label
+        let regen = app.descendants(matching: .any)["settings.regenerateKey"]
+        scrollInto(regen, app)
+        regen.tap()
+        XCTAssertTrue(waitUntil(within: 15) { deviceLine.exists && deviceLine.label != keyBefore }, "鍵を作り直しても、鍵の1行が変わらない")
+
+        // 8: 設定を閉じ、つなぎ直すのを待つ（つなぎ直した印 = 鍵がかかった文とボタン）。自動では認証が出ない
+        let logBefore = biometryLineCount(f)
+        closeSettings(app)
+        let statusAction = app.descendants(matching: .any)["screen.statusAction"]
+        XCTAssertTrue(statusAction.waitForExistence(timeout: 30), "つなぎ直した印（鍵がかかった文とボタン）が出ない")
+        XCTAssertEqual(biometryLineCount(f), logBefore, "鍵を作り直した後、つなぎ直した時に自動で認証が出た")
+
+        // 9: ベルを押す（ここで1回だけ認証が始まり、wait で止まる）
+        openDecisionsListOnly(app)
+        XCTAssertTrue(waitUntil(within: 20) { biometryLineCount(f) == logBefore + 1 }, "ベルで認証が1回出ない")
+        XCTAssertEqual(biometryLineCount(f), logBefore + 1, "ベルで認証が1回より多く出た")
+
+        // 10: A の行を押し、鍵の表示を見る（本文は無い）
+        let rowA2 = decisionRow(app, title: "S15 A の見出し")
+        XCTAssertTrue(rowA2.waitForExistence(timeout: 10), "A の行が無い")
+        rowA2.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["decisions.unlock"].waitForExistence(timeout: 10), "鍵の表示（顔・指紋で開く）が出ない")
+        XCTAssertFalse(app.descendants(matching: .any)["decisions.body"].exists, "鍵の間に本文が出ている")
+        XCTAssertFalse(bodyMarker("ikesu-s15-a", in: app).exists, "鍵を作り直した時に、読めていた本文が画面に残っている")
+
+        // 11: approve に進め、断られるのを待つ → 帯が「この PC に登録された鍵と合いません」、詳細は閉じて一覧に戻る
+        try f.setBiometry(.approve)
+        let banner = app.descendants(matching: .any)["decisions.banner"]
+        XCTAssertTrue(waitUntil(within: 60) { banner.exists && banner.label.contains("この PC に登録された鍵と合いません") },
+                      "断られた帯が出ない: \(banner.exists ? banner.label : "（無い）")")
+        XCTAssertTrue(waitUntil(within: 10) { count.exists && count.label.hasSuffix(" 1 件") && rowA2.exists },
+                      "断られた後、一覧に戻らない（件数・A の見出し）")
+
+        // 12: A を開き直し、鍵の表示のまま（本文は無い）
+        decisionRow(app, title: "S15 A の見出し").tap()
+        XCTAssertTrue(app.descendants(matching: .any)["decisions.unlock"].waitForExistence(timeout: 10), "開き直しても鍵の表示が出ない")
+        XCTAssertFalse(bodyMarker("ikesu-s15-a", in: app).exists, "断られた後に、本文が出ている")
+
+        // 13: PC の A に新しい判断待ちを1件作り、一覧へ戻って届くのを待つ（記録は増えない）
+        let beforeNew = biometryLineCount(f)
+        closeDetailToList(app)
+        try f.ask("s4")
+        XCTAssertTrue(waitUntil(within: 30) { count.exists && count.label.hasSuffix(" 2 件") }, "新しい判断待ちが届かない（件数が 2 にならない）")
+        XCTAssertTrue(banner.exists, "断られた帯が「戻る」を隠して、一覧から消えた")
+        XCTAssertEqual(biometryLineCount(f), beforeNew, "断られた後、つなぎ直すたびに自動で署名をくり返した")
+    }
+
+    // MARK: 試験の中だけの道具
+
+    private func waitForScreenReady(_ app: XCUIApplication) {
+        let input = app.descendants(matching: .any)["screen.input"]
+        XCTAssertTrue(waitUntil(within: 30) { input.exists && input.placeholderValue == self.sendablePlaceholder },
+                      "画面が開かない（入力欄の案内が送れるときの文にならない）")
+    }
+
+    /// 判断待ちの行（識別子の後ろは行の ID。見出しの文字で探す）
+    private func decisionRow(_ app: XCUIApplication, title: String) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "decisions.row.", title))
+            .firstMatch
+    }
+
+    /// ベル → 行 → 本文（決まった文字）。押すのは tap()（isHittable を待たない）
+    private func openDecision(_ app: XCUIApplication, title: String, marker: String) {
+        openDecisionsListOnly(app)
+        let row = decisionRow(app, title: title)
+        XCTAssertTrue(row.waitForExistence(timeout: 15), "判断待ちの行が出ない: \(title)")
+        row.tap()
+        XCTAssertTrue(bodyMarker(marker, in: app).waitForExistence(timeout: 30), "本文の決まった文字が出ない（認証の後）")
+        XCTAssertTrue(app.descendants(matching: .any)["decisions.body"].exists, "本文（decisions.body）が出ない")
+    }
+
+    /// ベルを押して、判断待ちの一覧を開く（開いていれば何もしない）
+    private func openDecisionsListOnly(_ app: XCUIApplication) {
+        let count = app.descendants(matching: .any)["decisions.count"]
+        if count.exists { return }
+        let bell = app.descendants(matching: .any)["screen.bell"]
+        XCTAssertTrue(bell.waitForExistence(timeout: 15), "ベル（screen.bell）が無い")
+        bell.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["decisions.count"].waitForExistence(timeout: 30), "判断待ちの一覧が開かない")
+    }
+
+    /// 詳細 →「戻る」→ 一覧（一覧に戻る）
+    private func closeDetailToList(_ app: XCUIApplication) {
+        let back = app.descendants(matching: .any)["decisions.back"]
+        if back.exists, !app.descendants(matching: .any)["decisions.count"].exists { back.tap() }
+    }
+
+    /// パネルを閉じる: 一覧の「戻る」で閉じる（ベルが押せて、戻るが無い）
+    private func closePanel(_ app: XCUIApplication) {
+        closeDetailToList(app)
+        let back = app.descendants(matching: .any)["decisions.back"]
+        if back.exists { back.tap() }
+        let bell = app.descendants(matching: .any)["screen.bell"]
+        XCTAssertTrue(waitUntil(within: 10) { bell.exists && bell.isHittable && !back.exists }, "パネルが閉じない")
+    }
+
+    /// 設定を開く（端末の PC 名の一覧から「設定」）
+    private func openSettings(_ app: XCUIApplication) {
+        let machine = app.descendants(matching: .any)["screen.machine"]
+        XCTAssertTrue(waitUntil(within: 10) { machine.exists && machine.isHittable }, "PC 名（screen.machine）が押せない")
+        machine.tap()
+        let settings = app.descendants(matching: .any)["screen.settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10) && settings.isHittable, "PC 名の一覧に「設定」が出ない")
+        settings.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["settings.close"].waitForExistence(timeout: 10), "設定が開かない")
+    }
+
+    /// 設定を閉じる（閉じ終わるまで待つ）
+    private func closeSettings(_ app: XCUIApplication) {
+        let close = app.descendants(matching: .any)["settings.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 10), "設定の「閉じる」（settings.close）が無い")
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 10), "設定が閉じない")
+    }
+
+    /// 一覧の中の物を見えるまで送る（UITests/Shared の関数だけを使う）
+    private func scrollInto(_ element: XCUIElement, _ app: XCUIApplication) {
+        let limit = Date().addingTimeInterval(60)
+        var found = false
+        while !found && Date() < limit {
+            found = scrollIntoView(element, in: app, maxSwipes: 1)
+        }
+        XCTAssertTrue(found, "一覧の中に \(element.identifier) が見えない")
+    }
+
+    /// 認証の記録（HookOperateKey が署名を求められるたびに1行足す）の行数
+    private func biometryLineCount(_ f: Fixtures) -> Int {
+        let url = f.hooksDirectory.appendingPathComponent("biometry.log")
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return 0 }
+        return text.split(separator: "\n").count
+    }
+
+    /// 条件が成り立つまで、状態を見て待つ（期限つき。決まった時間は待たない）
+    private func waitUntil(within seconds: TimeInterval, _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            if condition() { return true }
+            _ = XCTWaiter().wait(for: [XCTestExpectation(description: "poll")], timeout: 0.2)
+        }
+        return condition()
+    }
+}
