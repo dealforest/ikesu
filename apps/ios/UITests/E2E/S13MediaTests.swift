@@ -85,17 +85,19 @@ final class S13MediaTests: E2ECase {
         // 9: シミュレータの「ファイル」の1つを選ぶ（別プロセス）
         pickUploadFile(app)
 
-        // 10: 保存の帯（screen.saved。「A に保存しました」とパス）。帯は 3 秒で消えるので、出た瞬間に読む
+        // 10: 保存の帯（screen.saved。1行目「A に保存しました」、2行目が PC の保存先の絶対パス）。
+        // 帯は 3 秒で消えるので、label は出た時に1回だけ読んで変数に入れる。PC は HOME の Downloads/ikesu-phone/ の下に保存する
         let saved = app.descendants(matching: .any)["screen.saved"]
-        let arrived = waitUntilReadable(f, within: 60, "s13-upload.txt")
-        XCTAssertTrue(arrived, "PC に s13-upload.txt が届かない（送信が始まらない）")
-        let savedFile = try f.bridge.run(["read", "A", "s13-upload.txt"])
-        XCTAssertTrue(savedFile.out.contains("ikesu-s13-upload"), "PC に届いた中身が違う: \(savedFile.out)")
-        XCTAssertTrue(saved.waitForExistence(timeout: 5), "保存の帯（screen.saved）が出ない（PC には届いている）")
-        XCTAssertTrue(saved.label.hasPrefix("A に保存しました"), "保存の帯の文が違う: \(saved.label)")
-        let firstSaved = saved.label
+        XCTAssertTrue(saved.waitForExistence(timeout: 60), "保存の帯（screen.saved）が出ない")
+        let firstLabel = saved.label
+        XCTAssertTrue(firstLabel.hasPrefix("A に保存しました"), "保存の帯の文が違う: \(firstLabel)")
+        let firstRel = try relativeSavedPath(firstLabel)
+        XCTAssertTrue(firstRel.hasSuffix("s13-upload.txt"), "保存された名前が s13-upload.txt で終わらない: \(firstRel)")
+        let firstFile = try f.bridge.run(["read", "A", firstRel])
+        XCTAssertEqual(firstFile.rc, 0, "PC に届いていない（\(firstRel)）: \(firstFile.err)")
+        XCTAssertTrue(firstFile.out.contains("ikesu-s13-upload"), "PC に届いた中身が違う: \(firstFile.out)")
 
-        // 11: 📎 →「写真（カメラロール）」→ 写真の1枚目。2つ目の保存の帯が出て、その先の PC のファイルが 0 でない
+        // 11: 📎 →「写真（カメラロール）」→ 写真の1枚目。2つ目の保存の帯が出て、1つ目と違うパスに、中身が空でないファイルがある
         let attachAgain = app.descendants(matching: .any)["screen.key.📎"]
         XCTAssertTrue(waitUntil(within: 10) { attachAgain.exists && attachAgain.isHittable }, "📎 が押せない（2回目）")
         attachAgain.tap()
@@ -105,18 +107,18 @@ final class S13MediaTests: E2ECase {
         let photo = app.images.matching(identifier: "PXGGridLayout-Info").firstMatch
         XCTAssertTrue(photo.waitForExistence(timeout: 30), "写真を選ぶ画面の1枚目が出ない")
         photo.tap()
-        var secondSaved = ""
+        var secondLabel = ""
         XCTAssertTrue(waitUntil(within: 60) {
             let b = app.descendants(matching: .any)["screen.saved"]
-            guard b.exists, b.label.hasPrefix("A に保存しました"), b.label != firstSaved else { return false }
-            secondSaved = b.label
+            guard b.exists, b.label.hasPrefix("A に保存しました"), b.label != firstLabel else { return false }
+            secondLabel = b.label
             return true
         }, "写真を送った後、2つ目の保存の帯が出ない")
-        // 帯の2行目は PC が返した保存先のパス。その先のファイルが PC にあり、大きさが 0 でないことを見る
-        let savedPath = secondSaved.components(separatedBy: "\n").last ?? ""
-        let photoFile = try f.bridge.run(["read", "A", savedPath])
-        XCTAssertEqual(photoFile.rc, 0, "写真の保存先（\(savedPath)）が PC に無い: \(photoFile.err)")
-        XCTAssertFalse(photoFile.out.isEmpty, "写真の保存先（\(savedPath)）の大きさが 0")
+        let secondRel = try relativeSavedPath(secondLabel)
+        XCTAssertNotEqual(secondRel, firstRel, "2つ目の保存先が1つ目と同じ")
+        let photoFile = try f.bridge.run(["read", "A", secondRel])
+        XCTAssertEqual(photoFile.rc, 0, "写真の保存先（\(secondRel)）が PC に無い: \(photoFile.err)")
+        XCTAssertFalse(photoFile.out.isEmpty, "写真の保存先（\(secondRel)）の中身が空")
     }
 
     /// S14 HTML が外へ通信しない（iPhone）。通信のしかたを全部試す HTML を1つ開き、最後の印まで進んだのを読む。
@@ -166,8 +168,7 @@ final class S13MediaTests: E2ECase {
         let bell = app.descendants(matching: .any)["screen.bell"]
         XCTAssertTrue(waitUntil(within: 15) { bell.exists }, "ベル（screen.bell）が無い")
         bell.tap()
-        let row = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "decisions.row.", title)).firstMatch
+        let row = decisionRow(app, title: title)
         XCTAssertTrue(row.waitForExistence(timeout: 15), "判断待ちの行が出ない")
         row.tap()
         XCTAssertTrue(app.descendants(matching: .any)["decisions.body"].waitForExistence(timeout: 30), "本文が出ない（認証の後）")
@@ -227,6 +228,15 @@ final class S13MediaTests: E2ECase {
         XCTAssertTrue(found, "「ファイル」に s13-upload のファイルが出ない")
         picked?.tap()
         attachScreen(named: "S13 ファイルを押した後")
+    }
+
+    /// 保存の帯の2行目（PC の保存先の絶対パス）から、HOME からの相対パス（Downloads/…）を取り出す
+    private func relativeSavedPath(_ label: String) throws -> String {
+        let lines = label.components(separatedBy: "\n")
+        let path = lines.count >= 2 ? lines[1] : ""
+        let marker = "/Downloads/"
+        let r = try XCTUnwrap(path.range(of: marker), "保存のパスに /Downloads/ が無い: \(label)")
+        return "Downloads/" + path[r.upperBound...]
     }
 
     /// キーボードが出ていたら「閉じる」（screen.keyboard.hide）を押す。出ていなければ何もしない

@@ -47,6 +47,8 @@ final class S11MachinesTests: E2ECase {
         }
         XCTAssertTrue(waitUntil(within: 30) { input.exists && input.isHittable && self.placeholder(input) == sendablePlaceholder },
                       "B の画面が開かない（入力欄の案内が送れるときの文にならない）: \(placeholder(input))")
+        // B の鍵を開けた後は、帯が「B ▾」（閲覧のみの文が消えている）
+        XCTAssertTrue(waitUntil(within: 10) { machine.label == "B ▾" }, "B の画面が開いても、帯が「B ▾」にならない: \(machine.label)")
 
         // 4: B の画面で echo b。送る先は B、件数は A と B の合計 3
         sendLine(app, "echo b >> ~/s11.txt")
