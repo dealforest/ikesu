@@ -288,6 +288,7 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 				result.candidate.state.Selections[id] = upgradeSelection{Target: saved.target, Session: saved.session, Value: saved.value}
 			}
 		}
+		result.candidate.state.Dropped = m.lostInput
 		m.settings.upgrade = result.candidate
 		return pumpUpgrade, true
 	}

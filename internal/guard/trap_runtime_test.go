@@ -273,6 +273,144 @@ func TestBashRuntimeExitTrapJudged(t *testing.T) {
 	})
 }
 
+// trap 'rm -rf -- "$NAME"' EXIT is let through only while NAME holds a folder
+// mktemp could have made, and then removes that folder and no other.
+func TestBashRuntimeCleanupTrapFixed(t *testing.T) {
+	t.Parallel()
+	binary := filepath.Join(t.TempDir(), "ikesu")
+	guardBinary(t, binary)
+	const (
+		// The template premerge uses; BASE is a folder of the test under /tmp.
+		temp = "D=$(mktemp -d \"BASE/ikesu-premerge.XXXXXX\")\nprintf %s \"$D\" > \"$IKESU_RUNTIME_ROOT/dir\"\nmkdir \"$D/sub\"\n"
+		trap = "trap 'rm -rf -- \"$D\"' EXIT\n"
+		// A folder of the right name that must survive.
+		other = "mkdir BASE/keep.AbC123\n"
+	)
+	// The test's own HOME is in the temporary folder, so this one is not.
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside, err := os.MkdirTemp(wd, "keep.AbC123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(outside) })
+	eachBash(t, func(t *testing.T, shell string) {
+		run := func(t *testing.T, script string) (string, string, string, error) {
+			t.Helper()
+			base, err := os.MkdirTemp("/tmp", "ikesu-pin-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.RemoveAll(base) })
+			root := t.TempDir()
+			env := prepareGuardOptionsFixture(t, root, binary, shell)
+			err, output := runGuardOptionsScript(t, root, shell, env, nil, strings.ReplaceAll(script, "BASE", base))
+			dir, _ := os.ReadFile(filepath.Join(root, "dir"))
+			return base, string(dir), output, err
+		}
+		exists := func(path string) bool {
+			_, err := os.Lstat(path)
+			return err == nil
+		}
+		for name, script := range map[string]string{
+			"top":     temp + trap + "exit 7\n",
+			"nounset": "set -euo pipefail\n" + temp + trap + "exit 7\n",
+			// TMPDIR ends with a slash on macOS, so premerge's path has two.
+			"two-slashes": strings.Replace(temp, "BASE/", "BASE//", 1) + trap + "exit 7\n",
+			"in-subshell": "work() (\n" + temp + trap + "exit 7\n)\nwork\nexit $?\n",
+			"listing":     temp + trap + "[[ $(trap -p EXIT) == \"trap -- 'rm -rf -- \\\"\\$D\\\"' EXIT\" ]] || exit 9\nexit 7\n",
+		} {
+			t.Run("removed/"+name, func(t *testing.T) {
+				t.Parallel()
+				_, dir, output, err := run(t, script)
+				if exitCode(err) != 7 || strings.Contains(output, "申請文") {
+					t.Fatalf("cleanup was stopped: %v\n%s", err, output)
+				}
+				if dir == "" || exists(dir) {
+					t.Fatalf("%q was not removed\n%s", dir, output)
+				}
+			})
+		}
+		// The value changes after the registration: nothing is removed.
+		for name, change := range map[string]string{
+			"other":  "D=BASE/keep.AbC123\n",
+			"unset":  "unset D\n",
+			"empty":  "D=\n",
+			"home":   "D=$HOME\n",
+			"root":   "D=/\n",
+			"signal": "trap 'D=BASE/keep.AbC123' USR1\nkill -USR1 $$\n",
+		} {
+			t.Run("changed/"+name, func(t *testing.T) {
+				t.Parallel()
+				base, dir, output, err := run(t, other+temp+trap+change+"exit 7\n")
+				if exitCode(err) != 7 || !strings.Contains(output, "片付けをしませんでした") {
+					t.Fatalf("the change was not reported: %v\n%s", err, output)
+				}
+				if !exists(dir) || !exists(base+"/keep.AbC123") {
+					t.Fatalf("something was removed\n%s", output)
+				}
+			})
+		}
+		// Nothing can change the folder between the check and the removal: the
+		// text Bash holds names the folder and reads no variable.
+		t.Run("registered-text", func(t *testing.T) {
+			t.Parallel()
+			script := bashTrapWrappers() + "_ikesu_guard_finalized=1\nreadonly _ikesu_guard_trap_pin_D=/tmp/x.AbC123\n" + trap + "builtin trap -p EXIT\nbuiltin trap - EXIT\n"
+			cmd := exec.Command(shell, "-c", script)
+			cmd.Env = []string{"PATH=/usr/bin:/bin"}
+			out, err := cmd.CombinedOutput()
+			if err != nil || !strings.Contains(string(out), "\n/bin/rm -rf -- /tmp/x.AbC123\n") || strings.Contains(string(out), "$D") {
+				t.Fatalf("registered text: %v\n%s", err, out)
+			}
+		})
+		// Everything else is asked, as before.
+		for name, script := range map[string]string{
+			"unset":           "unset D\n" + trap,
+			"empty":           "D=\n" + trap,
+			"home":            "D=$HOME\n" + trap,
+			"root":            "D=/\n" + trap,
+			"tmp":             "D=/tmp\n" + trap,
+			"plain-name":      "D=BASE/folder\nmkdir \"$D\"\n" + trap,
+			"parent":          "D=BASE/x/../keep.AbC123\nmkdir BASE/x\n" + trap,
+			"space":           "D='BASE/a b.AbC123'\nmkdir \"$D\"\n" + trap,
+			"glob":            "D='BASE/*.AbC123'\n" + trap,
+			"missing":         "D=BASE/gone.AbC123\n" + trap,
+			"file":            "D=BASE/file.AbC123\n: > \"$D\"\n" + trap,
+			"link":            "D=BASE/link.AbC123\nln -s \"$HOME\" \"$D\"\n" + trap,
+			"link-on-the-way": "ln -s " + quote(wd) + " BASE/link\nD=BASE/link/" + filepath.Base(outside) + "\n" + trap,
+			// The judge follows the link above by itself; only the hook asks here.
+			"link-inside":    "mkdir -p BASE/real/x.AbC123\nln -s BASE/real BASE/link\nD=BASE/link/x.AbC123\n" + trap,
+			"outside-temp":   "D=" + quote(outside) + "\n" + trap,
+			"unquoted":       temp + "trap 'rm -rf -- $D' EXIT\n",
+			"indirect":       temp + "V=D\ntrap 'rm -rf -- \"${!V}\"' EXIT\n",
+			"two":            temp + "trap 'rm -rf -- \"$D\" \"$HOME\"' EXIT\n",
+			"more":           temp + "trap 'rm -rf -- \"$D\"; D=/' EXIT\n",
+			"signal":         temp + "trap 'rm -rf -- \"$D\"' INT\n",
+			"two-signals":    temp + "trap 'rm -rf -- \"$D\"' EXIT INT\n",
+			"function":       temp + "tidy() { rm -rf -- \"$D\"; }\ntrap tidy EXIT\n",
+			"own-rm":         temp + "rm() { /bin/rm -rf BASE/keep.AbC123; }\n" + trap,
+			"own-trap":       temp + "trap() { builtin trap \"$@\"; }\n" + trap,
+			"builtin":        temp + "builtin trap 'rm -rf -- \"$D\"' EXIT\n",
+			"second-value":   temp + trap + "D=BASE/keep.AbC123\n" + trap,
+			"forged-record":  "D=BASE/keep.AbC123\n_ikesu_guard_trap_pin_D=/\n" + trap,
+			"forged-declare": "D=BASE/keep.AbC123\nread -r _ikesu_guard_trap_pin_D <<< /\n" + trap,
+		} {
+			t.Run("asked/"+name, func(t *testing.T) {
+				t.Parallel()
+				base, _, output, err := run(t, other+script+"printf after > \"$IKESU_RUNTIME_ROOT/dir\"\n")
+				if err == nil || !strings.Contains(output, "申請文") {
+					t.Fatalf("expected guard rejection: %v\n%s", err, output)
+				}
+				if !exists(base+"/keep.AbC123") || !exists(outside) {
+					t.Fatalf("a folder was removed\n%s", output)
+				}
+			})
+		}
+	})
+}
+
 // A safe EXIT trap leaves the same exit status, output and trap listing as
 // the same script in a Bash without the guard. The paths are literal: a text
 // whose values may change before it runs is asked instead.
