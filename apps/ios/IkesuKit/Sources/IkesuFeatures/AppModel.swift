@@ -130,7 +130,8 @@ import IkesuLink
         }
         var list = base.filter { m in !machineIds.contains(m.id) }
         if let adding { list = MachineList.adding(adding, to: list) }
-        let removed = base.map(\.id).filter { id in !list.contains { $0.id == id } }
+        let kept = Set(list.map(\.id))
+        let removed = base.map(\.id).filter { !kept.contains($0) }
         try deps.machines.save(list)   // (2)。投げたら、ここで終わり（何も変えていない）
 
         machinesUnread = false
