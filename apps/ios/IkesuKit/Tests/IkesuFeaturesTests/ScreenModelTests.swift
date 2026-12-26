@@ -63,6 +63,30 @@ import IkesuLink
         XCTAssertEqual(s.machineName, "PC a", "操作できる間は閲覧のみの印を付けない")
     }
 
+    /// 画面の番号が無い間（開く前・閉じた後）は、操作できない。外付けキーを取らない（currentTarget は変えない = ファイルを預かる用途）
+    func testScreenOperableNeedsAScreenNumber() async throws {
+        let (app, w) = startedApp()
+        kept = app
+        let link = try await addOperable(app, w, machineOf("a"))
+        let s = ScreenModel(app: app)
+        XCTAssertNil(app.screen.screenId, "前提: 開く前は、画面の番号が無い")
+        XCTAssertNotNil(app.screen.currentTarget(), "対照: 送り先（currentTarget）は、今までどおり返す")
+        XCTAssertFalse(s.screenOperable, "開く前は、操作できない")
+
+        let t = ScreenTerminalStub()
+        stub = t
+        app.attachTerminal(t)
+        t.onSize?(80, 24)
+        try await waitFor { link.sent.contains { $0["type"]?.stringValue == "screen_open" } }
+        link.emit(.message(jmsg("screen_opened", ["screen": .int(5)])))
+        try await waitFor { app.screen.screenId == 5 }
+        XCTAssertTrue(s.screenOperable, "開いたら操作できる")
+
+        link.emit(.message(jmsg("screen_closed", ["screen": .int(5)])))
+        try await waitFor { app.screen.screenId == nil }
+        XCTAssertFalse(s.screenOperable, "閉じた後は、操作できない")
+    }
+
     func testReadOnlyMachineNameHasSuffix() async throws {
         let (app, w) = startedApp()
         let link = try await addHandshaken(app, w, machineOf("a"))
