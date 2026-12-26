@@ -133,12 +133,24 @@ e1_split_lanes() {
     --out-prefix ".build/e1-$1-lane" "UITests/required-e1-$1.txt"
 }
 
+# UI の試験の支度（UI_TEST_PREPARE）。端末が起動した後・試験の前に、作った端末へ S13 のファイルを置き、
+# 外付けキーを打った後も画面のキーボードを隠さないようにする（これが無いと前の状態に左右されて S6 が落ちる）。失敗したら試験を流さない。引数: 端末の名前
+e1_prepare_ui() {
+  e1_place_upload "$1" || return 1
+  if ! xcrun simctl spawn "$1" defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool false; then
+    echo "失敗: 端末のキーボードの設定を書けない: $1" >&2
+    return 1
+  fi
+}
+
 # UI テストの列（列1・列2）。相手を立てて、分けた一覧で UI テストを流し、相手と作った端末を片付ける。
-# 引数: 端末の部品名, 列の番号, 端末の名前, 分けた一覧, 相手のポートの増分（0 は今のまま）, 作る端末の種類（列1 は空＝渡された端末を使う）
+# 引数: 端末の部品名, 列の番号, 作る端末の種類（渡された端末の名前と同じ機種）, 分けた一覧, 相手のポートの増分（0 は今のまま）
+# 端末は作った物（ikesu-e1-<d>-<列>）を使う。利用者の端末は、前の状態や残ったファイルに左右されるため使わない。
 # 列は別のプロセスで流すので、E1_HOST_DIR・E1_UPLOAD・E1_LANE_UDID は列ごとの値になる。
 e1_lane_ui() {
-  local d="$1" lane="$2" device="$3" list="$4" offset="$5" make="$6" T="" rc=0
+  local d="$1" lane="$2" make="$3" list="$4" offset="$5" device T="" rc=0
   local relay="${IKESU_IOS_E2E_RELAY_PORT:-8797}" http="${IKESU_IOS_E2E_HTTP_PORT:-8798}"
+  device="$E1_DEVICE_PREFIX$d-$lane"
   E1_HOST_DIR=""
   E1_UPLOAD=""
   E1_LANE_UDID=""
@@ -146,9 +158,7 @@ e1_lane_ui() {
   trap 'e1_lane_finish || true; exit 143' TERM
   trap 'e1_lane_finish || true; exit 130' INT
   trap 'e1_lane_finish || true' EXIT
-  if [ -n "$make" ]; then
-    E1_LANE_UDID="$(e1_new_device "$device" "$make")" || rc=1
-  fi
+  E1_LANE_UDID="$(e1_new_device "$device" "$make")" || rc=1
   if [ "$rc" -eq 0 ]; then
     # 列2 は、相手のポートを列1と分ける（同じポートでは立てられない）
     T="$(IKESU_IOS_E2E_RELAY_PORT=$((relay + offset)) IKESU_IOS_E2E_HTTP_PORT=$((http + offset)) \
@@ -158,7 +168,7 @@ e1_lane_ui() {
     E1_HOST_DIR="$T"
     export IKESU_E2E_DIR="$T"
     export TEST_RUNNER_IKESU_E2E_DIR="$T"
-    UI_TEST_PREPARE=e1_place_upload UI_TEST_ALLOWANCE=180 \
+    UI_TEST_PREPARE=e1_prepare_ui UI_TEST_ALLOWANCE=180 \
       run_ui_tests ".build/ui-$d-$lane.xcresult" "$device" "$list" || rc=$?
   fi
   if ! e1_lane_finish && [ "$rc" -eq 0 ]; then rc=1; fi
@@ -192,9 +202,9 @@ e1_device_run() {
 
   trap 'e1_stop_lanes; exit 143' TERM
   trap 'e1_stop_lanes; exit 130' INT
-  ( e1_lane_ui "$d" 1 "$device" ".build/e1-$d-lane-1.txt" 0 "" ) > ".build/e1-$d-1.log" 2>&1 &
+  ( e1_lane_ui "$d" 1 "$device" ".build/e1-$d-lane-1.txt" 0 ) > ".build/e1-$d-1.log" 2>&1 &
   p1=$!
-  ( e1_lane_ui "$d" 2 "$E1_DEVICE_PREFIX$d-2" ".build/e1-$d-lane-2.txt" 10 "$device" ) > ".build/e1-$d-2.log" 2>&1 &
+  ( e1_lane_ui "$d" 2 "$device" ".build/e1-$d-lane-2.txt" 10 ) > ".build/e1-$d-2.log" 2>&1 &
   p2=$!
   ( e1_lane_app "$d" "$E1_DEVICE_PREFIX$d-3" "$device" ) > ".build/e1-$d-3.log" 2>&1 &
   p3=$!

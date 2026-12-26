@@ -216,7 +216,7 @@ chmod +x "$LANES/e2e/run.sh"
 # 1回流す。引数: 端末の名前。終わりの番号を標準出力へ（記録は $LANES/out.txt と $CALLS）。環境変数で代役の振る舞いを変える。
 lanes_once() {
   rm -rf "$LANES/.build" "$LANES/hosts" "$LANES/uploads"
-  mkdir -p "$LANES/.build" "$HOSTS" "$LANES/uploads/iPhone 18 Pro" "$LANES/uploads/ikesu-e1-iphone-2" "$LANES/uploads/ikesu-e1-iphone-3"
+  mkdir -p "$LANES/.build" "$HOSTS" "$LANES/uploads/ikesu-e1-iphone-1" "$LANES/uploads/ikesu-e1-iphone-2" "$LANES/uploads/ikesu-e1-iphone-3"
   : > "$CALLS"
   local rc=0
   (
@@ -248,6 +248,7 @@ lanes_once() {
         list)
           [ -n "${STALE:-}" ] && echo "    $STALE (AAAAAAAA-1111-2222-3333-444444444444) (Shutdown)"
           echo "== Devices ==" ;;
+        spawn) echo "spawn $3 ${*:4}" >> "$CALLS"; return "${SPAWN_RC:-0}" ;;
         get_app_container) printf 'group.com.apple.FileProvider.LocalStorage\t%s\n' "$LANES/uploads/$3" ;;
         *) return 1 ;;
       esac
@@ -281,7 +282,7 @@ mkdir -p "$HOSTS" "$LANES/.build"
   build_ui_tests() { :; }
   check_result() { return 0; }
   run_ui_tests() { echo "run-slow" >> "$CALLS"; sleep 3 & wait $!; }
-  e1_lane_ui iphone 1 "iPhone 18 Pro" .build/none.txt 0 "" >/dev/null 2>&1
+  e1_lane_ui iphone 1 "iPhone 18 Pro" .build/none.txt 0 >/dev/null 2>&1
 ) &
 lane_pid=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do grep -q '^run-slow' "$CALLS" && break; sleep 0.2; done
@@ -291,12 +292,18 @@ rc_is "列そのものが止められても、終わりの値は0以外" 1 "$rc"
 count_is "列そのものが止められても、相手を止める" '^stop ' 1
 
 rc=$(lanes_once iPhone); rc_is "3つの列が流れて通る" 0 "$rc"
-seen "列1は渡された端末で、分けた一覧の UI テスト・相手と置いたファイルがある" '^run ui-iphone-1 device=iPhone 18 Pro e2e=/.* upload=yes$'
+seen "列1は作った端末で、分けた一覧の UI テスト・相手と置いたファイルがある" '^run ui-iphone-1 device=ikesu-e1-iphone-1 e2e=/.* upload=yes$'
+unseen "渡された端末の名前では、何も流さない（UI も app も）" '^run .* device=iPhone 18 Pro '
 seen "列2は作った端末で、別の UI テストの一覧・相手と置いたファイルがある" '^run ui-iphone-2 device=ikesu-e1-iphone-2 e2e=/.* upload=yes$'
 seen "列3はアプリの単体試験の端末（相手なし・ファイルなし）" '^run app-iphone device=ikesu-e1-iphone-3 e2e=none upload=no$'
 seen "列1の相手は今のポート（既定 8797・8798）" '^env-only relay=8797 http=8798$'
 seen "列2の相手は列1と違うポート（+10）" '^env-only relay=8807 http=8808$'
-seen "列2・列3の端末は、渡された端末と同じ機種で作る" '^create ikesu-e1-iphone-2 as iPhone 18 Pro$'
+seen "列1の端末も、渡された端末と同じ機種で作る" '^create ikesu-e1-iphone-1 as iPhone 18 Pro$'
+seen "列2の端末は、渡された端末と同じ機種で作る" '^create ikesu-e1-iphone-2 as iPhone 18 Pro$'
+seen "列1の端末が終わりに消える" '^delete udid-ikesu-e1-iphone-1$'
+seen "列1の端末に、S13 のファイルと、キーボードを隠さない設定を書く" '^spawn ikesu-e1-iphone-1 defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool false$'
+seen "列2の端末にも、同じ設定を書く" '^spawn ikesu-e1-iphone-2 defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool false$'
+unseen "列3の端末には、UI の支度（設定の書き込み）をしない" '^spawn ikesu-e1-iphone-3 '
 seen "列3の端末も作る" '^create ikesu-e1-iphone-3 as iPhone 18 Pro$'
 seen "作った端末は終わりに消す（列2）" '^delete udid-ikesu-e1-iphone-2$'
 seen "作った端末は終わりに消す（列3）" '^delete udid-ikesu-e1-iphone-3$'
@@ -320,6 +327,14 @@ count_is "列1が落ちても、相手は2つとも止める" '^stop ' 2
 rc=$(FAIL_RESULT=ui-iphone-2 lanes_once iPhone); rc_is "列2が落ちたら、全体は失敗" 1 "$rc"
 seen "列2が落ちても、作った端末を消す" '^delete udid-ikesu-e1-iphone-2$'
 count_is "列2が落ちても、相手は2つとも止める" '^stop ' 2
+
+rc=$(SPAWN_RC=1 lanes_once iPhone); rc_is "端末の設定を書けなければ、全体は失敗" 1 "$rc"
+unseen "設定を書けなければ、その列は試験を流さない" '^run ui-iphone-1 '
+seen "設定を書けなかった列も、作った端末を消す" '^delete udid-ikesu-e1-iphone-1$'
+if grep -q '端末のキーボードの設定を書けない' "$LANES/out.txt"; then echo "ok: 書けないと出す"; else echo "失敗: 書けないと出ていない" >&2; fails=$((fails + 1)); fi
+
+rc=$(FAIL_RESULT=ui-iphone-1 lanes_once iPhone); rc_is "列1が落ちたら、作った端末を消す" 1 "$rc"
+seen "列1が落ちても、作った端末を消す（列1）" '^delete udid-ikesu-e1-iphone-1$'
 
 rc=$(FAIL_RESULT=app-iphone lanes_once iPhone); rc_is "列3が落ちたら、全体は失敗" 1 "$rc"
 seen "列3が落ちても、作った端末を消す" '^delete udid-ikesu-e1-iphone-3$'
@@ -416,9 +431,9 @@ expect "重さの決まり（重いクラスから、いちばん軽い列へ）
 same "列1は A、列2は B・C・D" "T/A/a1 / T/B/b1,T/C/c1,T/D/d1" "$(grep -v '^#' "$SPLIT/greedy-out-1.txt" | paste -sd, - ) / $(grep -v '^#' "$SPLIT/greedy-out-2.txt" | paste -sd, - )"
 rc=0; python3 "$HERE/split-tests.py" --lanes 2 --slow-lists "$HERE/check.d/slow-tests.d" --out-prefix "$SPLIT/none" "$SPLIT/missing.txt" >/dev/null 2>&1 || rc=$?
 expect "読めない一覧は失敗する（traceback ではなく）" 1 1 "$rc"
-rc=0; python3 "$HERE/split-tests.py" --lanes 5 --slow-lists "$HERE/check.d/slow-tests.d" --out-prefix "$SPLIT/five" "$HERE/../UITests/required-e1-iphone.txt" >/dev/null 2>&1 || rc=$?
+rc=0; python3 "$HERE/split-tests.py" --lanes 5 --slow-lists "$HERE/check.d/slow-tests.d" --out-prefix "$SPLIT/five" "$SPLIT/greedy.txt" >/dev/null 2>&1 || rc=$?
 expect "列の数がクラスより多ければ失敗する" 1 1 "$rc"
-rc=0; python3 "$HERE/split-tests.py" --lanes 0 --slow-lists "$HERE/check.d/slow-tests.d" --out-prefix "$SPLIT/zero" "$HERE/../UITests/required-e1-iphone.txt" >/dev/null 2>&1 || rc=$?
+rc=0; python3 "$HERE/split-tests.py" --lanes 0 --slow-lists "$HERE/check.d/slow-tests.d" --out-prefix "$SPLIT/zero" "$SPLIT/greedy.txt" >/dev/null 2>&1 || rc=$?
 expect "列の数が0なら失敗する" 1 1 "$rc"
 
 # S14 用の HTML（e2e/html-probe-all.html）: しかたの数と印の数（IKESU-PROBE k/N）が合い、移動とフォームの送信が最後に来ること。
