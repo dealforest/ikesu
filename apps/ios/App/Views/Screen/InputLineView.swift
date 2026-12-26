@@ -29,7 +29,7 @@ struct InputLineView<Voice: View>: View {
                     focus.wrappedValue = true
                 }
                 .onKeyPress(.tab, phases: .down) { press in
-                    guard press.modifiers.contains(.control) else { return .ignored }
+                    guard ForwardedTab.accepts(press.modifiers) else { return .ignored }
                     input.hardwareKeyOnce(usage: 43, characters: "\t", charactersIgnoringModifiers: "\t", mods: .ctrl)
                     return .handled
                 }
@@ -52,5 +52,12 @@ struct InputLineView<Voice: View>: View {
     private static var submitKey: ExtraKey {
         ExtraKeys.fixedRow.first { if case .action(.submit) = $0.main { return true } else { return false } }
             ?? ExtraKey(label: "⏎", main: .action(.submit))
+    }
+}
+
+/// 入力欄から PC へ送るのは、Ctrl だけを付けた Tab（Shift・Option・⌘ が付いた物は送らない。Caps Lock は見ない）
+enum ForwardedTab {
+    static func accepts(_ modifiers: EventModifiers) -> Bool {
+        modifiers.intersection([.control, .shift, .option, .command]) == .control
     }
 }
