@@ -186,12 +186,37 @@ if b"\"error\"" in resp:
 
 # 見張りの命令。どれも「その時の状態を見て」結果を出す。失敗は終了コードにする。
 
+# 登録の助けの入力（FIFO）に残った行を捨てる。待たずに読む形で開いて、空になるまで読む。
+# シェルの read -t 0 は使わない: macOS の bash 3.2 では、読める行があっても必ず失敗で返る。
+drain_pair_fifo() {
+  python3 -I -c '
+import os, sys
+for path in sys.argv[1:]:
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        while os.read(fd, 65536):
+            pass
+    except BlockingIOError:
+        pass
+    finally:
+        os.close(fd)' pair-a.in pair-b.in
+}
+
 cmd_reset() {
   kill_named bridge-a; kill_named bridge-b
   kill_named server-a; kill_named server-b
+  # 前の回の判断待ち（pid/ask-*）と、登録の助け（pair-a・pair-b）のプロセスを止める。記録が無い・別の物なら何もしない
+  local f
+  for f in pid/ask-*; do
+    [ -e "$f" ] || continue
+    kill_named "$(basename "$f")"
+  done
+  kill_named pair-a; kill_named pair-b
+  rm -f ask-*.out ask-*.rc pair-a.out pair-b.out
+  drain_pair_fifo
   local pc
   for pc in a b; do
-    rm -rf "$pc" ; rm -f "pid/ask-"* 2>/dev/null || true
+    rm -rf "$pc"
   done
   rm -rf hooks
   mkdir -p hooks
