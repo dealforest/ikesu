@@ -299,8 +299,9 @@ import IkesuCore
                 dropHeld()
                 screenNumberGone()
             }
-        case .machine(let srcID, _):
+        case .machine(let srcID, let reason):
             opening[srcID] = nil
+            if reason == .machineRemoved { openedGenerations[srcID] = nil }   // 消した登録の記録を残さない（鍵がかかっただけなら、同じ接続の記録なので残す）
             if srcID == source {
                 dropHeld()
                 screenNumberGone()
