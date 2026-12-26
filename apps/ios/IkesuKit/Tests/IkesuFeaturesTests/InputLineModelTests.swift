@@ -1,5 +1,6 @@
 import XCTest
 import IkesuCore
+import IkesuLink
 import IkesuFeatures
 
 /// 入力欄（送る・修飾キーとの組み合わせ・声から戻す・外付けキー・端末を選ぶ状態）
@@ -146,6 +147,27 @@ import IkesuFeatures
         f.line.submit()
         XCTAssertEqual(sent(f.link), [Data("cd".utf8)], "2文字以上は、修飾キーを付けずに送る")
         XCTAssertEqual(f.keys.pendingMods, .ctrl, "修飾キーは残す")
+    }
+
+    /// Return で送れなかった時、認証を始めるのは、見ている PC に鍵がかかっている時だけ
+    func testFailedSubmitAuthenticatesOnlyTheLockedViewedPC() async throws {
+        for locked in [false, true] {
+            let f = try await operable()
+            if locked {
+                f.app.connections.lock(source: "a", reason: .operateRequired)
+            } else {
+                _ = try await addHandshaken(f.app, f.w, machineOf("b"))
+                f.link.finish(LinkClose(kind: .other))
+                try await waitFor { f.app.connections.sources["a"]?.auth == .disconnected }
+            }
+            f.line.restore("hi")
+            let before = f.w.key.signing.calls
+            f.line.submit()
+            await settle()
+            XCTAssertNotNil(f.app.ui.toast)
+            XCTAssertEqual(f.w.key.signing.calls - before, locked ? 1 : 0, "鍵 \(locked)")
+            XCTAssertEqual(f.line.text, "hi")
+        }
     }
 
     func testSubmitFailureShowsToastAndKeepsText() async throws {

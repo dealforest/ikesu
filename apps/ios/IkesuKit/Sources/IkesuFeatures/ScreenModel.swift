@@ -107,9 +107,11 @@ extension AppModel {
         let connected = auth != .disconnected && auth != .connecting
         return ScreenRouting.sendBlock(connected: connected, operable: auth == .operable, screenId: screen.currentTarget()?.screenId)
     }
-    /// 送れなかった時の知らせと、認証（入力欄の Return・≡・追加のキーの最初の1打・声の文字の行の、知らせ＋認証の入口）
+    /// 送れなかった時の知らせと、認証（入力欄の Return・≡・追加のキーの最初の1打の入口）。
+    /// 認証を始めるのは、**見ている PC に鍵がかかっている時だけ**（切れた・画面が無いのに始めると、鍵のかかった別の PC の認証が出る）
     func sendFailed() {
-        showToast(screenSendBlock().failureText)
-        unlockTapped()
+        let block = screenSendBlock()
+        showToast(block.failureText)
+        if block == .locked { unlockTapped() }
     }
 }

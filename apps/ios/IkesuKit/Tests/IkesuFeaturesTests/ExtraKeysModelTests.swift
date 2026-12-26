@@ -1,6 +1,7 @@
 import XCTest
 import IkesuProtocol
 import IkesuCore
+import IkesuLink
 import IkesuFeatures
 
 /// 追加のキーの押し方（押す・離す・はじく・くり返す）と、外付けキー、修飾キーの付け外し。時間は FakeClock で進める
@@ -394,6 +395,25 @@ import IkesuFeatures
         let plainStarts = await failedPressClockStarts(plain)
         let repeatStarts = await failedPressClockStarts(arrow)
         XCTAssertEqual(repeatStarts, plainStarts, "送れなかった最初の一打では、くり返しの時計を始めない")
+    }
+
+    /// 最初の1打が送れなかった時、認証を始めるのは、見ている PC に鍵がかかっている時だけ
+    func testFailedPressAuthenticatesOnlyTheLockedViewedPC() async throws {
+        for locked in [false, true] {
+            let f = try await operable()
+            if locked {
+                f.app.connections.lock(source: "a", reason: .operateRequired)
+            } else {
+                _ = try await addHandshaken(f.app, f.w, machineOf("b"))
+                f.link.finish(LinkClose(kind: .other))
+                try await waitFor { f.app.connections.sources["a"]?.auth == .disconnected }
+            }
+            let before = f.w.key.signing.calls
+            f.keys.touchDown(plain, y: 0); f.keys.touchUp()
+            await settle()
+            XCTAssertNotNil(f.app.ui.toast)
+            XCTAssertEqual(f.w.key.signing.calls - before, locked ? 1 : 0, "鍵 \(locked)")
+        }
     }
 
     func testRetargetedBeforeReleaseSendsNothing() async throws {

@@ -116,6 +116,31 @@ import IkesuLink
         XCTAssertNotNil(app.ui.toast, "送れなかった時は知らせる")
     }
 
+    /// 送れなかった時に認証を始めるのは、見ている PC に鍵がかかっている時だけ（切れている・画面が無い時に、鍵のかかった別の PC の認証を出さない）
+    func testFailedMenuTapAuthenticatesOnlyTheLockedViewedPC() async throws {
+        for reason in ["切れている", "画面が無い", "鍵"] {
+            let (app, w, link, s) = try await openedScreenModel()
+            if reason == "鍵" {
+                app.connections.lock(source: "a", reason: .operateRequired)
+            } else {
+                _ = try await addHandshaken(app, w, machineOf("b"))
+                if reason == "切れている" {
+                    link.finish(LinkClose(kind: .other))
+                    try await waitFor { app.connections.sources["a"]?.auth == .disconnected }
+                } else {
+                    link.emit(.message(jmsg("screen_closed", ["screen": .int(5)])))
+                    try await waitFor { app.screen.screenId == nil }
+                }
+                XCTAssertEqual(app.connections.sources["b"]?.auth, .headingsOnly, "前提: B は認証を待っている")
+            }
+            let before = w.key.signing.calls
+            s.menuTapped()
+            await settle()
+            XCTAssertNotNil(app.ui.toast, reason)
+            XCTAssertEqual(w.key.signing.calls - before, reason == "鍵" ? 1 : 0, reason)
+        }
+    }
+
     func testPanelLayoutChangedSetsCompactWidth() {
         let app = AppModel(World().deps())
         kept = app
