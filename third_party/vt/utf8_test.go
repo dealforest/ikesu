@@ -164,8 +164,11 @@ func TestLongClusterRunStaysLinear(t *testing.T) {
 // A string that a character cuts short has no handler to end the cluster before
 // it: the character still does not join what was printed before the string.
 func TestCutShortStringSeparatesCharacters(t *testing.T) {
-	for name, start := range map[string]string{"SOS": "\x98", "ESC SOS": "\x1bX", "APC": "\x1b_", "OSC": "\x1b]", "DCS": "\x1bP"} {
-		input := "0" + start + "0\ufe0f"
+	for name, cut := range map[string]string{
+		"SOS": "\x980", "ESC SOS": "\x1bX0", "APC": "\x1b_0", "DCS": "\x1bP0",
+		"canceled OSC": "\x1b]2;a\x18", "canceled DCS": "\x1bPqa\x18",
+	} {
+		input := "0" + cut + "\ufe0f"
 		whole, pieces := newTestTerminal(t, 10, 1), newTestTerminal(t, 10, 1)
 		whole.WriteString(input)
 		for _, part := range []string{input[:1], input[1 : len(input)-3], input[len(input)-3:]} {
