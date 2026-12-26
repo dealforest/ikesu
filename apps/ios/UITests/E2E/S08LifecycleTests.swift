@@ -56,8 +56,10 @@ final class S08LifecycleTests: E2ECase {
         try fixtures.setBiometry(.approve)
         XCTAssertTrue(waitHittable(bodyMarker(specS8.marker, in: app), timeout: 30), "認証の後、同じ詳細に本文が前に出ない")
 
-        // iPad の広い幅: パネルを閉じる前に、端末の入力欄が前に出ていて、裏へ回る前の文字が残っている（パネルを開いたままの復帰を見分ける）
+        // iPad の広い幅: パネルを閉じる前に、PC の画面が開き直されていて、入力欄に裏へ回る前の文字が残っている（パネルを開いたままの復帰を見分ける）。
+        // 入力欄は、つながっていない間も押せるので、入力欄だけでは開き直したかどうかが分からない
         if wide {
+            waitForScreenReady(app)
             XCTAssertTrue(waitHittable(input, timeout: 10), "パネルを開いたまま、端末の入力欄が前に出ない")
             XCTAssertEqual((input.value as? String) ?? "", "echo kept >> ~/s8.txt", "パネルを開いたまま、裏へ回る前の文字が入力欄に残っていない")
         }
