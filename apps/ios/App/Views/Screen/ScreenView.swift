@@ -64,11 +64,9 @@ struct ScreenView: View {
             .sheet(isPresented: .presented({ app.ui.showSettings }, closed: { app.closeSettings() })) {
                 settingsSheet
             }
-            .confirmationDialog("", isPresented: .presented({ attachShown }, closed: { attachShown = false }),
-                                titleVisibility: .hidden) {
-                Button("写真（カメラロール）") { pick(.sendPhoto) }
-                Button("ファイル（ファイラー）") { pick(.sendDocument) }
-                Button("やめる", role: .cancel) {}
+            .sheet(isPresented: .presented({ attachShown }, closed: { attachShown = false }),
+                   onDismiss: { flushPendingPick() }) {
+                attachSheet
             }
             .modifier(PickerSheetHost(app: app, state: picks, onPicked: deliver))
             .onAppear(perform: wire)
@@ -77,9 +75,6 @@ struct ScreenView: View {
             }
             .onChange(of: inputFocused) { _, now in
                 flag.editing = now
-            }
-            .onChange(of: attachShown) { _, shown in
-                if !shown { flushPendingPick() }
             }
     }
 
@@ -129,6 +124,7 @@ struct ScreenView: View {
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
             }
         }
+        .frame(maxWidth: 420)   // 広い幅で、帯が横いっぱいに伸びないように（狭い幅では、端末の幅のまま）
         .padding(8)
     }
 
@@ -136,6 +132,7 @@ struct ScreenView: View {
         if let result = screen.status, result.place == .center {
             ScreenStatusView(result: result, onAction: act)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                .frame(maxWidth: 420)   // 広い幅で、案内が横いっぱいに伸びないように
                 .padding(16)
         }
     }
@@ -192,6 +189,38 @@ struct ScreenView: View {
             .accessibilityLabel("キーボードを閉じる")
             .accessibilityIdentifier("screen.keyboard.hide")
         }
+    }
+
+    /// 📎 の選択（写真・ファイル・やめる）。押したら、先に選ぶ依頼を作ってから閉じる（閉じる知らせで、待たせていた依頼を出す）
+    private var attachSheet: some View {
+        VStack(spacing: 8) {
+            Button {
+                pick(.sendPhoto)
+                attachShown = false
+            } label: {
+                Text("写真（カメラロール）").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("screen.attach.photo")
+            Button {
+                pick(.sendDocument)
+                attachShown = false
+            } label: {
+                Text("ファイル（ファイラー）").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("screen.attach.file")
+            Button {
+                attachShown = false
+            } label: {
+                Text("やめる").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("screen.attach.cancel")
+        }
+        .padding()
+        .presentationDetents([.medium])
+        .presentationSizing(.fitted)
     }
 
     /// 短いシート（ただ1つ）の中身。ikesu のメニュー・ダイアログ、長押しのメニュー、ペインの文字、PC 名の一覧

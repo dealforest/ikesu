@@ -35,9 +35,10 @@ import IkesuCore
     /// 閉じた（dismantle）あとは、WKWebView の参照が残らない（弱い参照が nil）
     func testDismantledWebViewIsReleased() async throws {
         let viewer = ViewerModel(app: makeApp(), probe: NeverProbe())
+        let origin = try await makeOrigin()
         weak var released: WKWebView?
         autoreleasepool {
-            let (web, navigation) = HtmlViewer.makeWebView(file: folder.appendingPathComponent("missing.html"), viewer: viewer)
+            let (web, navigation) = HtmlViewer.makeWebView(file: folder.appendingPathComponent("missing.html"), origin: origin, viewer: viewer)
             released = web
             HtmlViewer.dismantleUIView(web, coordinator: HtmlViewer.Coordinator())
             withExtendedLifetime(navigation) {}
@@ -51,9 +52,10 @@ import IkesuCore
     }
 
     /// 守りつきの WKWebView は、保存領域を残さず（nonPersistent）、リンクのプレビューを出さない
-    func testWebViewIsNonPersistentAndHasNoLinkPreview() {
+    func testWebViewIsNonPersistentAndHasNoLinkPreview() async throws {
         let viewer = ViewerModel(app: makeApp(), probe: NeverProbe())
-        let (web, navigation) = HtmlViewer.makeWebView(file: folder.appendingPathComponent("missing.html"), viewer: viewer)
+        let origin = try await makeOrigin()
+        let (web, navigation) = HtmlViewer.makeWebView(file: folder.appendingPathComponent("missing.html"), origin: origin, viewer: viewer)
         XCTAssertFalse(web.configuration.websiteDataStore.isPersistent)
         XCTAssertFalse(web.allowsLinkPreview)
         withExtendedLifetime(navigation) {}
@@ -106,7 +108,7 @@ import IkesuCore
     func testRuleFailureShowsMessageAndNeverLoads() async throws {
         let rig = try await makeRig()
         let item = try await openedHTML(rig, locator: .path("/r"))
-        let (web, navigation) = HtmlViewer.makeWebView(file: item.url, viewer: rig.viewer)
+        let (web, navigation) = HtmlViewer.makeWebView(file: item.url, origin: item.origin, viewer: rig.viewer)
         HtmlViewer.ruleResult(nil, cancelled: false, item: item, viewer: rig.viewer, webView: web)
         XCTAssertEqual(rig.viewer.message, "表示できません")
         XCTAssertNil(rig.viewer.presented)
@@ -118,7 +120,7 @@ import IkesuCore
     func testRulesReadyLoadsEntryURL() async throws {
         let rig = try await makeRig()
         let item = try await openedHTML(rig, locator: .path("/ok"))
-        let (web, navigation) = HtmlViewer.makeWebView(file: item.url, viewer: rig.viewer)
+        let (web, navigation) = HtmlViewer.makeWebView(file: item.url, origin: item.origin, viewer: rig.viewer)
         let compiled = await ContentBlockRules.compile(LocalContentPolicy.blockRulesJSON)
         HtmlViewer.ruleResult(compiled, cancelled: false, item: item, viewer: rig.viewer, webView: web)
         let started = await eventually { web.url == LocalContentPolicy.entryURL }
@@ -131,7 +133,7 @@ import IkesuCore
     func testCancelledRuleResultChangesNothing() async throws {
         let rig = try await makeRig()
         let item = try await openedHTML(rig, locator: .path("/c"))
-        let (web, navigation) = HtmlViewer.makeWebView(file: item.url, viewer: rig.viewer)
+        let (web, navigation) = HtmlViewer.makeWebView(file: item.url, origin: item.origin, viewer: rig.viewer)
         HtmlViewer.ruleResult(nil, cancelled: true, item: item, viewer: rig.viewer, webView: web)
         XCTAssertNil(rig.viewer.message)
         XCTAssertEqual(rig.viewer.presented, .html(item))
@@ -148,11 +150,11 @@ import IkesuCore
         let a = try await openedHTML(rig, locator: .path("/a"))
         let b = try await openedHTML(rig, locator: .path("/b"))
         let compiled = await ContentBlockRules.compile(LocalContentPolicy.blockRulesJSON)
-        let (webB, navB) = HtmlViewer.makeWebView(file: b.url, viewer: rig.viewer)
+        let (webB, navB) = HtmlViewer.makeWebView(file: b.url, origin: b.origin, viewer: rig.viewer)
         HtmlViewer.ruleResult(compiled, cancelled: false, item: b, viewer: rig.viewer, webView: webB)
         let bStarted = await eventually { webB.url == LocalContentPolicy.entryURL }
         XCTAssertTrue(bStarted)
-        let (webA, navA) = HtmlViewer.makeWebView(file: a.url, viewer: rig.viewer)
+        let (webA, navA) = HtmlViewer.makeWebView(file: a.url, origin: a.origin, viewer: rig.viewer)
         HtmlViewer.ruleResult(nil, cancelled: false, item: a, viewer: rig.viewer, webView: webA)
         HtmlViewer.ruleResult(compiled, cancelled: false, item: a, viewer: rig.viewer, webView: webA)
         XCTAssertNil(rig.viewer.message, "前の物の失敗は、今のビューアを閉じない")
@@ -260,9 +262,9 @@ import IkesuCore
     }
 
     /// 子フレームの # の移動は、移動の守りが断って、知らせを出す（子フレームは、targetFrame が無い移動として作る）
-    func testSubframeHashNavigationIsCancelledAndNoticed() {
+    func testSubframeHashNavigationIsCancelledAndNoticed() async throws {
         let viewer = ViewerModel(app: makeApp(), probe: NeverProbe())
-        let delegate = HtmlNavigationDelegate(viewer: viewer)
+        let delegate = HtmlNavigationDelegate(viewer: viewer, origin: try await makeOrigin())
         let url = URL(string: LocalContentPolicy.entryURL.absoluteString + "#a")!
         // 最初の移動の判定を済ませてから、同じページの中の移動を判定する
         let first = FakeNavigationAction(url: LocalContentPolicy.entryURL)
@@ -276,28 +278,32 @@ import IkesuCore
     // MARK: 応答の判定（移動の後に届く応答。配る URL のメインフレームの text/html だけ許す）
 
     /// 配る URL のメインフレームの text/html は許す
-    func testEntryMainFrameHTMLResponseIsAllowed() {
-        XCTAssertEqual(responsePolicy(url: LocalContentPolicy.entryURL.absoluteString, isMain: true, mime: "text/html"), .allow)
+    func testEntryMainFrameHTMLResponseIsAllowed() async throws {
+        let policy = try await responsePolicy(url: LocalContentPolicy.entryURL.absoluteString, isMain: true, mime: "text/html")
+        XCTAssertEqual(policy, .allow)
     }
 
     /// 配る URL でも、サブフレームの応答は断る（メインフレームの判定が効いている）
-    func testSubframeResponseIsCancelled() {
-        XCTAssertEqual(responsePolicy(url: LocalContentPolicy.entryURL.absoluteString, isMain: false, mime: "text/html"), .cancel)
+    func testSubframeResponseIsCancelled() async throws {
+        let policy = try await responsePolicy(url: LocalContentPolicy.entryURL.absoluteString, isMain: false, mime: "text/html")
+        XCTAssertEqual(policy, .cancel)
     }
 
     /// 配る URL 以外の応答は、メインフレームでも断る
-    func testOtherURLResponseIsCancelled() {
-        XCTAssertEqual(responsePolicy(url: "ikesu-local://local/other.html", isMain: true, mime: "text/html"), .cancel)
+    func testOtherURLResponseIsCancelled() async throws {
+        let policy = try await responsePolicy(url: "ikesu-local://local/other.html", isMain: true, mime: "text/html")
+        XCTAssertEqual(policy, .cancel)
     }
 
     /// 配る URL でも、text/html 以外（画像など）は断る
-    func testNonHTMLEntryResponseIsCancelled() {
-        XCTAssertEqual(responsePolicy(url: LocalContentPolicy.entryURL.absoluteString, isMain: true, mime: "image/png"), .cancel)
+    func testNonHTMLEntryResponseIsCancelled() async throws {
+        let policy = try await responsePolicy(url: LocalContentPolicy.entryURL.absoluteString, isMain: true, mime: "image/png")
+        XCTAssertEqual(policy, .cancel)
     }
 
     /// 応答1つについての移動の守りの判定を、偽の応答（WKNavigationResponse の派生）で得る
-    private func responsePolicy(url: String, isMain: Bool, mime: String) -> WKNavigationResponsePolicy? {
-        let delegate = HtmlNavigationDelegate(viewer: ViewerModel(app: makeApp(), probe: NeverProbe()))
+    private func responsePolicy(url: String, isMain: Bool, mime: String) async throws -> WKNavigationResponsePolicy? {
+        let delegate = HtmlNavigationDelegate(viewer: ViewerModel(app: makeApp(), probe: NeverProbe()), origin: try await makeOrigin())
         let response = FakeNavigationResponse(url: URL(string: url)!, mime: mime, isMain: isMain)
         // WebKit の初期化を通らない偽物は、解放のとき WebKit の中身（初期化されていない）を読んで落ちるため、解放させない（試験の中の少数）
         _ = Unmanaged.passRetained(response)
@@ -312,7 +318,7 @@ import IkesuCore
     func testRuleFailureMessageMarkDisappearsOnClose() async throws {
         let rig = try await makeRig()
         let item = try await openedHTML(rig, locator: .path("/m"))
-        let (web, navigation) = HtmlViewer.makeWebView(file: item.url, viewer: rig.viewer)
+        let (web, navigation) = HtmlViewer.makeWebView(file: item.url, origin: item.origin, viewer: rig.viewer)
         HtmlViewer.ruleResult(nil, cancelled: false, item: item, viewer: rig.viewer, webView: web)
         withExtendedLifetime(navigation) {}
         try await expectMessageMarkThenCloseRemoves(rig)
@@ -380,6 +386,153 @@ import IkesuCore
 
     // MARK: 準備
 
+    // MARK: 読み込みの失敗（本番のデリゲートを、窓に載せて通す）
+
+    /// 規則の結果より前にファイルを消す（読みに来た時には無い）。読み込みの失敗が「表示できません」を出し、ビューアは閉じる
+    func testLoadFailureShowsMessageAndCloses() async throws {
+        let rig = try await makeRig()
+        let item = try await openedHTML(rig, locator: .path("/lf"))
+        try FileManager.default.removeItem(at: item.url)
+        let window = try mountForTest(ViewerHost(viewer: rig.viewer))
+        defer { window.isHidden = true }
+        let failed = await eventually { rig.viewer.message == "表示できません" }
+        XCTAssertTrue(failed, "読めなかった理由が、文で出る")
+        XCTAssertNil(rig.viewer.presented, "ビューアは閉じる")
+    }
+
+    /// 表示した後にリンクを押すと、断ったことの知らせだけが出る。ビューアは閉じず、文も出ない（WebKit の別の移動の失敗で閉じない）
+    func testLinkBlockedAfterLoadShowsNoticeAndKeepsViewer() async throws {
+        let rig = try await makeRig()
+        let page = Data(#"<!doctype html><html><head><meta charset="utf-8"></head><body><p id="mark">before</p><a id="go" href="http://127.0.0.1:9/x">go</a><script>document.getElementById('mark').textContent = 'ran';</script></body></html>"#.utf8)
+        let state = try await fetch(rig, kind: "html", mime: "text/html", name: "l.html", bytes: page, asked: .html, locator: .path("/link"))
+        await rig.viewer.mediaStateChanged(state)
+        let window = try mountForTest(ViewerHost(viewer: rig.viewer))
+        defer { window.isHidden = true }
+        var ran = false
+        let deadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < deadline {
+            if await markText(in: window) == "ran" { ran = true; break }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(ran, "表示される")
+        _ = try? await webViews(in: window).first?.evaluateJavaScript("document.getElementById('go').click()")
+        let noticed = await eventually { rig.viewer.notice == "安全表示のため外部リンクは開きません" }
+        XCTAssertTrue(noticed, "断ったことが、ビューアの中の知らせで出る")
+        XCTAssertNotNil(rig.viewer.presented, "ビューアは閉じない")
+        XCTAssertNil(rig.viewer.message, "文は出ない")
+    }
+
+    /// 表示の途中で location.href を書き換えるページも、断った知らせだけを出し、ビューアは閉じない
+    func testLocationRewriteDuringLoadShowsNoticeAndKeepsViewer() async throws {
+        let rig = try await makeRig()
+        let page = Data(#"<!doctype html><html><head><meta charset="utf-8"></head><body><p id="mark">before</p><script>document.getElementById('mark').textContent = 'ran'; location.href = 'http://127.0.0.1:9/loc';</script></body></html>"#.utf8)
+        let state = try await fetch(rig, kind: "html", mime: "text/html", name: "w.html", bytes: page, asked: .html, locator: .path("/loc"))
+        await rig.viewer.mediaStateChanged(state)
+        let window = try mountForTest(ViewerHost(viewer: rig.viewer))
+        defer { window.isHidden = true }
+        let noticed = await eventually { rig.viewer.notice == "安全表示のため外部リンクは開きません" }
+        XCTAssertTrue(noticed, "断ったことが、ビューアの中の知らせで出る")
+        XCTAssertNotNil(rig.viewer.presented, "ビューアは閉じない")
+        XCTAssertNil(rig.viewer.message, "文は出ない")
+    }
+
+    /// 閉じた後に、その HTML の読み込みの失敗が届いても、何も出さない
+    func testFailureAfterCloseChangesNothing() async throws {
+        let rig = try await makeRig()
+        let item = try await openedHTML(rig, locator: .path("/fc"))
+        let (web, navigation) = HtmlViewer.makeWebView(file: item.url, origin: item.origin, viewer: rig.viewer)
+        try FileManager.default.removeItem(at: item.url)
+        let compiled = try await Self.compiledRules()
+        HtmlViewer.load(compiled, into: web)
+        rig.viewer.close()
+        let done = await eventually { !web.isLoading }
+        XCTAssertTrue(done, "読み込みの失敗が返る")
+        XCTAssertNil(rig.viewer.message, "閉じた後の失敗は、文を出さない")
+        XCTAssertNil(rig.viewer.presented)
+        withExtendedLifetime(navigation) {}
+    }
+
+    /// 閉じて別の HTML に替わった後に、前の HTML の読み込みの失敗が届いても、今の HTML には触らない
+    func testFailureAfterReplacementLeavesNewHTMLAlone() async throws {
+        let rig = try await makeRig()
+        let a = try await openedHTML(rig, locator: .path("/fa"))
+        let (web, navigation) = HtmlViewer.makeWebView(file: a.url, origin: a.origin, viewer: rig.viewer)
+        try FileManager.default.removeItem(at: a.url)
+        let compiled = try await Self.compiledRules()
+        HtmlViewer.load(compiled, into: web)
+        rig.viewer.close()
+        let b = try await openedHTML(rig, locator: .path("/fb"))
+        let done = await eventually { !web.isLoading }
+        XCTAssertTrue(done, "前の HTML の読み込みの失敗が返る")
+        XCTAssertNil(rig.viewer.message, "前の HTML の失敗は、今の HTML に文を出さない")
+        XCTAssertEqual(rig.viewer.presented, .html(b))
+        withExtendedLifetime(navigation) {}
+    }
+
+    /// 配る URL を読み込んだ WKNavigation の失敗（didFailProvisionalNavigation・didFail の両方）は、文を出して閉じる。別の WKNavigation の失敗では閉じない
+    func testEntryNavigationFailureCallbacksCloseOnlyForTheEntryNavigation() async throws {
+        let rig = try await makeRig()
+        let item = try await openedHTML(rig, locator: .path("/cb"))
+        let (web, navigation) = HtmlViewer.makeWebView(file: item.url, origin: item.origin, viewer: rig.viewer)
+        let entry = web.load(URLRequest(url: LocalContentPolicy.entryURL))
+        navigation.expectEntry(entry)
+        let other = web.load(URLRequest(url: URL(string: "ikesu-local://local/other.html")!))
+        let failure = URLError(.cannotLoadFromNetwork)
+        navigation.webView(web, didFailProvisionalNavigation: other, withError: failure)
+        navigation.webView(web, didFail: other, withError: failure)
+        XCTAssertNil(rig.viewer.message, "別の読み込みの失敗では、文を出さない")
+        XCTAssertNotNil(rig.viewer.presented, "別の読み込みの失敗では、閉じない")
+        navigation.webView(web, didFailProvisionalNavigation: entry, withError: failure)
+        XCTAssertEqual(rig.viewer.message, "表示できません", "配る URL の読み込みの失敗（途中）で、文が出る")
+        XCTAssertNil(rig.viewer.presented, "配る URL の読み込みの失敗で、閉じる")
+        withExtendedLifetime(navigation) {}
+    }
+
+    /// 配る URL を読み込んだ WKNavigation の失敗（読み込みの後の didFail）も、文を出して閉じる
+    func testEntryDidFailClosesViewer() async throws {
+        let rig = try await makeRig()
+        let item = try await openedHTML(rig, locator: .path("/df"))
+        let (web, navigation) = HtmlViewer.makeWebView(file: item.url, origin: item.origin, viewer: rig.viewer)
+        let entry = web.load(URLRequest(url: LocalContentPolicy.entryURL))
+        navigation.expectEntry(entry)
+        navigation.webView(web, didFail: entry, withError: URLError(.cannotLoadFromNetwork))
+        XCTAssertEqual(rig.viewer.message, "表示できません", "didFail でも、文が出る")
+        XCTAssertNil(rig.viewer.presented, "didFail でも、閉じる")
+        withExtendedLifetime(navigation) {}
+    }
+
+    /// 閉じた後に、同じ読み込みの失敗（didFail）が届いても、今の HTML には触らない
+    func testEntryFailureAfterReplacementDoesNotTouchNewHTML() async throws {
+        let rig = try await makeRig()
+        let first = try await openedHTML(rig, locator: .path("/cb1"))
+        let (web, navigation) = HtmlViewer.makeWebView(file: first.url, origin: first.origin, viewer: rig.viewer)
+        let entry = web.load(URLRequest(url: LocalContentPolicy.entryURL))
+        navigation.expectEntry(entry)
+        rig.viewer.close()
+        let second = try await openedHTML(rig, locator: .path("/cb2"))
+        navigation.webView(web, didFail: entry, withError: URLError(.cannotLoadFromNetwork))
+        XCTAssertNil(rig.viewer.message, "閉じて替わった後の失敗は、文を出さない")
+        XCTAssertEqual(rig.viewer.presented, .html(second))
+        withExtendedLifetime(navigation) {}
+    }
+
+    /// 中身のプロセスが落ちたら、読み込みの失敗と同じく、文を出して閉じる
+    func testWebContentProcessTerminationShowsMessageAndCloses() async throws {
+        let rig = try await makeRig()
+        let item = try await openedHTML(rig, locator: .path("/pt"))
+        let (web, navigation) = HtmlViewer.makeWebView(file: item.url, origin: item.origin, viewer: rig.viewer)
+        navigation.webViewWebContentProcessDidTerminate(web)
+        XCTAssertNil(rig.viewer.presented, "閉じる")
+        XCTAssertEqual(rig.viewer.message, "表示できません")
+        withExtendedLifetime(navigation) {}
+    }
+
+    /// 規則を1つ作る（本物の規則の文）。できなければ試験を失敗にする
+    private static func compiledRules() async throws -> WKContentRuleList {
+        let rules = await ContentBlockRules.compile(LocalContentPolicy.blockRulesJSON)
+        return try XCTUnwrap(rules, "規則が入る")
+    }
+
     /// 取り終えた HTML を、今出している状態にして、その項目を返す
     private func openedHTML(_ rig: ViewerRig, locator: MediaLocator) async throws -> ViewerModel.Item {
         let state = try await fetchHTML(rig, locator: locator)
@@ -403,12 +556,26 @@ import IkesuCore
         }
     }
 
+    /// 取得元（MediaOrigin）を1つ作る。HTML を1つ取り終えた状態から取る（試験の材料）
+    private func makeOrigin() async throws -> MediaOrigin {
+        let rig = try await makeRig()
+        let state = try await fetchHTML(rig, locator: .path("/origin"))
+        guard case .done(let origin, _, _, _, _) = state else { throw FakeFailure() }
+        return origin
+    }
+
     private func makeApp() -> AppModel {
         AppModel(makeTestDependencies(cover: PrivacyCoverWindow(), secrets: MemorySecrets(),
                                       operateKey: SecureEnclaveOperateKey(secrets: MemorySecrets()),
                                       machinesFile: folder.appendingPathComponent("machines.json"),
                                       mediaRoot: folder))
     }
+}
+
+/// 窓の中の WKWebView の印（id="mark" の文字）を読む。まだ読めない時は nil
+@MainActor private func markText(in window: UIWindow) async -> String? {
+    guard let web = webViews(in: window).first else { return nil }
+    return try? await web.evaluateJavaScript("document.getElementById('mark') ? document.getElementById('mark').textContent : ''") as? String
 }
 
 /// 窓の中の WKWebView を、すべて見つける（ViewerHost が載せた物を探す）

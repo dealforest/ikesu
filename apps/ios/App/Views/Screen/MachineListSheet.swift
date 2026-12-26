@@ -9,19 +9,10 @@ struct MachineListSheet: View {
     let screen: ScreenModel
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(screen.machineChoices) { machine in
-                        Button {
-                            app.selectMachine(id: machine.id)
-                        } label: {
-                            Text(machine.label)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.vertical, 8)
-                        }
-                        .accessibilityIdentifier("screen.machine.\(machine.name)")
-                    }
-                }
+            // 行が少ないときは、スクロールせずに中身の高さだけ使う（空いた所を作らず、下の「設定」「閉じる」を行の直下に置く）。多いときは一覧だけが送れる
+            ViewThatFits(in: .vertical) {
+                machineRows
+                ScrollView { machineRows }
             }
             Button {
                 app.openSettings()
@@ -41,5 +32,24 @@ struct MachineListSheet: View {
             .accessibilityIdentifier("screen.machines.close")
         }
         .padding()
+        // iPhone は縦のシートを半分まで（一覧が長いときは、大きくして送れる）。iPad は中身の大きさに合わせて小さく出す（窓の幅で読む。機種では分けない）
+        .presentationDetents([.medium, .large])
+        .presentationSizing(.fitted)
+    }
+
+    /// 行（PC の名前の順）。押すと、その PC を選ぶ
+    private var machineRows: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(screen.machineChoices) { machine in
+                Button {
+                    app.selectMachine(id: machine.id)
+                } label: {
+                    Text(machine.label)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 8)
+                }
+                .accessibilityIdentifier("screen.machine.\(machine.name)")
+            }
+        }
     }
 }
