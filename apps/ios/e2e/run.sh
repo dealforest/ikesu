@@ -6,7 +6,8 @@
 #   apps/ios/e2e/run.sh --do <命令> …  立っている見張りに命令を1つ送り、結果を標準出力へ（IKESU_E2E_DIR が要る）
 #   apps/ios/e2e/run.sh --stop         自分が起こしたプロセスだけを番号で止め、一時フォルダを消す（IKESU_E2E_DIR が要る）
 #
-# 一時フォルダ（T）は IKESU_E2E_TMP（無ければ TMPDIR、それも無ければ /tmp）の下に mktemp で作る。
+# 一時フォルダ（T）は IKESU_E2E_TMP（無ければ /tmp）の下に mktemp で作る。TMPDIR は使わない: 長くて、iPhone の画面ではパスが2行に折れ、
+# 「パスの長押し」の試験（S13・S14）ができない（ペインの中で折れたパスをつながないのは、Android 版と同じ）。
 # T の中では相対パスだけで作る・消す。pid は T/pid/<名前> に書く。止めるときは、
 # 「その pid の実行の行に T のパスが入っている」ことを確かめてから止める（番号の使い回しを避ける）。
 # 鍵（T/session.env・relay.env）は T の中だけに置き、T と一緒に消す。鍵・QR・6桁は表示もログもしない。
@@ -430,7 +431,7 @@ env_only() {
   command -v node >/dev/null || die "node が無い（中継に要る）"
   local me
   ENV_OK=0
-  T="$(mktemp -d "${IKESU_E2E_TMP:-${TMPDIR:-/tmp}}/ike.XXXXXX")"
+  T="$(mktemp -d "${IKESU_E2E_TMP:-/tmp}/ike.XXXXXX")"
   trap 'if [ "${ENV_OK:-0}" = 1 ]; then :; else stop_all; fi' EXIT
   cd "$T"
   mkdir -p pid bin http out
