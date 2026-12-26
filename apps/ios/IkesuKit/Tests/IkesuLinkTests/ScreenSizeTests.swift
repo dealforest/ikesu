@@ -25,7 +25,7 @@ final class ScreenSizeTests: ScreenSessionTestCase {
     }
     /// Kitty の表示（a=p）。c の値だけを変える（守りの表示の上限を、列数の 4 倍と比べる）
     private func kittyDisplay(columns c: Int) -> Data {
-        Data([0x1B, 0x5F, 0x47]) + Data("a=p,i=1,c=\(c),r=10".utf8) + Data([0x1B, 0x5C])
+        Data([0x1B, 0x5F, 0x47]) + Data("a=p,i=1,p=1,c=\(c),r=10".utf8) + Data([0x1B, 0x5C])
     }
 
     // MARK: (ア)〜(カ) 大きさを送る

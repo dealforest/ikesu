@@ -204,9 +204,14 @@ final class ScreenFlowTests: XCTestCase {
         XCTAssertEqual(scSent(link, "screen_close").count, 1)
         await w.clock.settle()
         XCTAssertEqual(scSent(link, "screen_open").count, 1, "自動では開き直さない")
+        XCTAssertEqual(app.ui.banner?.source, "A")
         t.outputOverflowed = false
         app.screen.reopen()
         XCTAssertEqual(scSent(link, "screen_open").count, 2)
+        XCTAssertNotNil(app.ui.banner, "開けるまでは残る")
+        link.emit(.message(jmsg("screen_opened", ["screen": .int(6)])))
+        try await waitFor { app.screen.screenId == 6 }
+        XCTAssertNil(app.ui.banner)
     }
 
     /// 開いて5秒以内に閉じた → 帯（画面を閉じた文）、開く印が立つ。開き直すまで開かない

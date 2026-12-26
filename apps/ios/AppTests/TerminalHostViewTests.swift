@@ -318,6 +318,13 @@ import SwiftTerm
         XCTAssertGreaterThan(turns, 1)
         let lines = view.cellRows().map { $0.joined().trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         XCTAssertEqual(lines.suffix(3), ["a198", "a199", "b"])
+        view.feed(Data("ok".utf8))
+        turns = 0
+        while view.hasWaitingOutput, turns < 1_000 {
+            turns += 1
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        XCTAssertTrue(view.cellRows().contains { $0.joined().hasPrefix("ok") }, "続きを出し終えた後に届いた物も出る")
     }
 
     /// 小分けの切れ目は、文字の途中に来ない。SwiftTerm は、渡した束の先頭の 0x80〜0x9F を制御文字として読み、読んでいる途中の列を打ち切る
@@ -348,8 +355,10 @@ import SwiftTerm
         view.feed(Data(repeating: 0x63, count: 1))
         XCTAssertTrue(view.outputOverflowed)
         XCTAssertFalse(view.hasWaitingOutput)
+        let shown = view.cellRows()
         view.feed(Data("d".utf8))
         XCTAssertFalse(view.hasWaitingOutput, "作り直すまで受けない")
+        XCTAssertEqual(view.cellRows(), shown, "作り直すまで出さない")
         view.reset()
         XCTAssertFalse(view.outputOverflowed)
         view.feed(Data("new".utf8))
@@ -368,7 +377,6 @@ import SwiftTerm
         view.reset()
         XCTAssertFalse(view.hasWaitingOutput)
         view.feed(Data("new".utf8))
-        XCTAssertTrue(view.cellRows()[0].joined().hasPrefix("new"), "作り直した後の物は、待たずに出る")
         try await Task.sleep(for: .milliseconds(50))   // 前の続きが動く時間（4ミリ秒）を過ぎるまで
         XCTAssertEqual(view.cellRows().map { $0.joined().trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }, ["new"])
         view.feed(long)

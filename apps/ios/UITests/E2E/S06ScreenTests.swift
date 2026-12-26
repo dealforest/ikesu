@@ -133,8 +133,10 @@ final class S06ScreenTests: E2ECase {
                       "Ctrl+C の後の after の行が、5秒のうちに足されない: \(self.pcText("A", s6) ?? "無い") 欄: \((element(app, "screen.input").value as? String) ?? "nil")")
 
         // 行 6 の続き: 文字だけを送った行を Ctrl+C で捨て、次の命令が終わっても、捨てた行は実行されていない（改行が一緒に送られていれば、先に実行されて残る）
-        typeIntoInput(app, "echo leak >> ~/s6.txt")
-        tapEnter(app)
+        for piece in ["echo le", "ak >> ~/s6", ".txt"] {   // 行 1 と同じく3つに分ける。どの1つに改行が付いていても、`leak` か `s6` が残る
+            typeIntoInput(app, piece)
+            tapEnter(app)
+        }
         ctrl.tap()
         typeIntoInput(app, "c")
         typeIntoInput(app, "echo kept >> ~/s6.txt")
