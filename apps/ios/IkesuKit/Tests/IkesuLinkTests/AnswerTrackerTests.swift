@@ -1023,6 +1023,42 @@ final class AnswerTrackerTests: XCTestCase {
         XCTAssertEqual(f.answers.pendingCount, 2)
     }
 
+    /// 1件だけの整理: 結果待ち・再接続待ちは残し、確認待ちは解いて true、送信待ちの無い物は下書きと状態を消して false。ほかの判断待ちには触らない
+    func testEndRemovedTouchesOnlyThatDecision() async throws {
+        let f = AnswerFixture()
+        try await f.addOperablePC("A", decisions: ["u", "s", "w", "d", "other"])
+        let su = f.submit("A~u", text: "確認待ち")
+        _ = f.answers.handle(result: answerResult("unknown", su), source: "A")
+        _ = f.submit("A~s", text: "送信中")
+        f.current("A").setAccepts(false)
+        _ = f.submit("A~w", text: "再接続待ち")
+        f.answers.setDraft(Draft(text: "下書きだけ"), for: "A~d")
+        f.answers.setDraft(Draft(text: "ほか"), for: "A~other")
+        XCTAssertFalse(f.answers.endRemoved(id: "A~s"))
+        XCTAssertEqual(f.answers.status(for: "A~s"), .sending)
+        XCTAssertFalse(f.answers.endRemoved(id: "A~w"))
+        XCTAssertEqual(f.answers.status(for: "A~w"), .awaitingReconnect)
+        XCTAssertFalse(f.answers.endRemoved(id: "A~d"))
+        XCTAssertEqual(f.answers.draft(for: "A~d"), Draft())
+        XCTAssertTrue(f.answers.endRemoved(id: "A~u"))
+        XCTAssertEqual(f.answers.status(for: "A~u"), .idle)
+        XCTAssertEqual(f.answers.draft(for: "A~u"), Draft())
+        XCTAssertEqual(f.answers.pendingCount, 2)
+        XCTAssertEqual(f.answers.draft(for: "A~other").text, "ほか")
+    }
+
+    /// 結果がどの判断待ちの物かは、PC と sequence の両方で見分ける（sequence の無い物・別の PC の物は nil）
+    func testDecisionIdOfResultMatchesSourceAndSequence() async throws {
+        let f = AnswerFixture()
+        try await f.addOperablePC("A", decisions: ["x", "y"])
+        let sx = f.submit("A~x"), sy = f.submit("A~y")
+        XCTAssertEqual(f.answers.decisionId(ofResult: answerResult("answered", sx), source: "A"), "A~x")
+        XCTAssertEqual(f.answers.decisionId(ofResult: answerResult("answered", sy), source: "A"), "A~y")
+        XCTAssertNil(f.answers.decisionId(ofResult: answerResult("answered", sx), source: "B"))
+        XCTAssertNil(f.answers.decisionId(ofResult: .object(["type": .string("answer_result")]), source: "A"))
+        XCTAssertNil(f.answers.decisionId(ofResult: .object(["type": .string("answer_result"), "sequence": .int(1)]), source: "A"))
+    }
+
     /// 答えた後の結果の整理: 送信待ちの無い answered の表示用の状態は、一覧から消えたら .idle に戻る（ほかの PC は残る）
     func testReconcileClearsAnsweredStatusOnlyForItsPC() async throws {
         let f = AnswerFixture()

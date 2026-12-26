@@ -21,6 +21,8 @@ public struct Decision: Identifiable, Equatable, Sendable {
 @MainActor @Observable public final class DecisionStore {
     public init() {}
     public private(set) var items: [Decision] = []
+    /// 今の一覧の id（全部の PC）。items を作り直す時にだけ作る（回答の結果ごとに一覧を数え直さない）。画面は読まない（変化は知らせない）
+    @ObservationIgnored public private(set) var ids: Set<String> = []
     // 元の値（PC ごと。見せる一覧は、ここから items を作り直す）。画面は items だけを読む
     @ObservationIgnored private var rawBySource: [String: [JSONValue]] = [:]
     @ObservationIgnored private var sourceOrder: [String] = []   // Kotlin の linkedMapOf と同じ: 初めて入れた順。外したら末尾に戻る
@@ -79,6 +81,7 @@ public struct Decision: Identifiable, Equatable, Sendable {
                     headingOnly: raw.bool("locked"), readOnly: raw.bool("offline_readonly"))
             }
         }
+        ids = Set(items.map(\.id))
     }
 
     /// PC から届いた一覧を、表示用の項目に直す（Kotlin の updateDecisions と同じ）。

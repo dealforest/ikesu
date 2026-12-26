@@ -36,7 +36,8 @@ import IkesuLink
                 app.showBanner("送信中だった回答が PC に届いたか分かりません。PC で確かめてください", source: nil, kind: .answer)
             }
         case .decisionsChanged(let source):
-            afterDecisionsChange(source: source, outcome: nil)
+            if reconcileEnded(source) > 0 { app.showToast(AnswerOutcome.endedUnknown.toast ?? "") }
+            for o in app.decisionsObservers { o.decisionsOrAnswersChanged(answered: false) }
         }
     }
 
@@ -84,7 +85,7 @@ import IkesuLink
             app.connections.lock(source: source, reason: .operateExpired)
             toastIfViewed(source, "顔・指紋で開いた時間が切れました")
         } else if type == "answer_result" {   // E13
-            if let outcome = app.answers.handle(result: json, source: source) { afterDecisionsChange(source: source, outcome: outcome) }
+            answerResult(json, source: source)
         } else if type == "error" {
             handleError(json, source: source, generation: generation)
         }
@@ -114,8 +115,8 @@ import IkesuLink
                 _ = app.answers.handle(result: json, source: source)
                 app.connections.lock(source: source, reason: .operateRequired)
                 app.showBanner("顔・指紋で開いた時間が切れました。開き直してから、もう一度回答してください", source: source, kind: .auth)
-            } else if let outcome = app.answers.handle(result: json, source: source) {   // E13（operate rejected の文でも、ここ）
-                afterDecisionsChange(source: source, outcome: outcome)
+            } else {   // E13（operate rejected の文でも、ここ）
+                answerResult(json, source: source)
             }
         case .null?:   // later への返事など（E11・E15a。answers.handle も openFailed も呼ばない）
             if UnsequencedError.classify(message: message) == .operateRequired {
@@ -182,30 +183,24 @@ import IkesuLink
         if source == app.screen.source { app.showToast(text) }
     }
 
-    /// 判断待ちの一覧が変わった・回答の結果を受け入れた後の共通処理（E13a）。
-    /// outcome が unknown のときは、先に一覧の整理を行い（解かれたら整理の知らせだけ、解かれなければ PC の文）、それから observer を呼ぶ。それ以外は、結果の知らせ → 整理 → observer
-    private func afterDecisionsChange(source: String, outcome: AnswerOutcome?) {
-        let answered: Bool
-        if case .unknown(let text)? = outcome {
-            let ended = reconcileEnded(source)
-            if ended > 0 {
-                app.showToast(AnswerOutcome.endedUnknown.toast ?? "")
-            } else {
-                app.showToast(text)
-            }
-            answered = false
+    /// 回答の結果（E13）。受け入れた時だけ、知らせと、その判断待ち1件の整理をして、observer を呼ぶ（ほかの判断待ちは、一覧が変わった時に整理してある）。
+    /// outcome が unknown のときは、先に整理を行う（解かれたら整理の知らせだけ、解かれなければ PC の文）。それ以外は、結果の知らせ → 整理 → observer
+    private func answerResult(_ json: JSONValue, source: String) {
+        guard let id = app.answers.decisionId(ofResult: json, source: source),
+              let outcome = app.answers.handle(result: json, source: source) else { return }
+        let removed = app.connections.hasSnapshot(source: source) && !app.store.ids.contains(id)
+        if case .unknown(let text) = outcome {
+            app.showToast(removed && app.answers.endRemoved(id: id) ? AnswerOutcome.endedUnknown.toast ?? "" : text)
         } else {
-            if let t = outcome?.toast { app.showToast(t) }
-            if reconcileEnded(source) > 0 { app.showToast(AnswerOutcome.endedUnknown.toast ?? "") }
-            answered = outcome == .answered
+            if let t = outcome.toast { app.showToast(t) }
+            if removed { app.answers.endRemoved(id: id) }
         }
-        for o in app.decisionsObservers { o.decisionsOrAnswersChanged(answered: answered) }
+        for o in app.decisionsObservers { o.decisionsOrAnswersChanged(answered: outcome == .answered) }
     }
 
-    /// 今の世代の一覧を受けた PC について、一覧に無くなった unknown の判断待ちを解く（解いた数）
+    /// 今の世代の一覧を受けた PC について、一覧に無くなった判断待ちを整理する（E13a。解いた unknown の数）
     private func reconcileEnded(_ source: String) -> Int {
         guard app.connections.hasSnapshot(source: source) else { return 0 }
-        let remaining = Set(app.store.items.filter { $0.source == source }.map(\.id))
-        return app.answers.reconcile(source: source, remaining: remaining)
+        return app.answers.reconcile(source: source, remaining: app.store.ids)
     }
 }

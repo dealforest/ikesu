@@ -244,10 +244,14 @@ public enum AnswerOutcome: Equatable, Sendable {
         return outcome
     }
 
+    /// その結果が、どの判断待ちの送信待ちへの返事か（source と sequence の両方で照らす。無ければ nil。sequence が無い・null・文字以外は、回答の結果ではない）
+    public func decisionId(ofResult result: JSONValue, source: String) -> String? {
+        guard let sequence = result["sequence"]?.stringValue else { return nil }
+        return pending.first(where: { $0.value.frozen.source == source && $0.value.frozen.sequence == sequence })?.key
+    }
+
     private func applyResult(_ result: JSONValue, source: String) -> AnswerOutcome? {
-        guard let sequence = result["sequence"]?.stringValue else { return nil }   // キーが無い・null・文字以外は、回答の結果ではない（何もしない）
-        guard let id = pending.first(where: { $0.value.frozen.source == source && $0.value.frozen.sequence == sequence })?.key,
-              let entry = pending[id] else { return nil }
+        guard let id = decisionId(ofResult: result, source: source), let entry = pending[id] else { return nil }
         if entry.state == .unknown { return nil }   // 確認待ちは、ほかの結果を受け入れない（利用者が「保存状態を確認」を押すまで）
         let text = result.string("message")
         let message: String? = text.isEmpty ? nil : text
@@ -362,19 +366,17 @@ public enum AnswerOutcome: Equatable, Sendable {
         for (id, entry) in pending where entry.frozen.source == source { ids.insert(id) }
         for id in statuses.keys where Self.source(of: id) == source { ids.insert(id) }
         var resolved = 0
-        for id in ids where !remaining.contains(id) {
-            if let entry = pending[id] {
-                // 結果待ち・再接続待ちは、結果を待つので残す（下書きも表示用の状態も）
-                guard entry.state == .unknown else { continue }
-                pending[id] = nil
-                drafts[id] = nil
-                statuses[id] = nil
-                resolved += 1
-            } else {
-                drafts[id] = nil
-                statuses[id] = nil
-            }
-        }
+        for id in ids where !remaining.contains(id) && endRemoved(id: id) { resolved += 1 }
         return resolved
+    }
+    /// 一覧に無い判断待ち1件の整理（reconcile の1件分）。回答の結果を受け入れた後は、変わったのはその1件だけなので、これだけを呼ぶ。unknown を解いたら true
+    @discardableResult public func endRemoved(id: String) -> Bool {
+        let entry = pending[id]
+        // 結果待ち・再接続待ちは、結果を待つので残す（下書きも表示用の状態も）
+        if let entry, entry.state != .unknown { return false }
+        pending[id] = nil
+        drafts[id] = nil
+        statuses[id] = nil
+        return entry != nil
     }
 }

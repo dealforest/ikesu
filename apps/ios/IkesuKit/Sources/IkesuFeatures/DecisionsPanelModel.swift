@@ -41,7 +41,7 @@ import IkesuLink
     public private(set) var detail: DecisionDetailModel?
     /// 一覧に無い id は、何もしない（詳細を開かず、前の詳細も閉じない）。今の詳細と同じ id も、何もしない（一覧が変わっても、開いている詳細を作り直さない）。前の詳細は、別の id に替える所で離す（取得の停止と detailLeft）
     public func open(id: String) {
-        guard app.store.items.contains(where: { $0.id == id }) else { return }
+        guard app.store.ids.contains(id) else { return }
         if detail?.decisionId == id { return }
         leaveDetail(notify: true)
         detail = DecisionDetailModel(app: app, panel: self, decisionId: id)
@@ -63,7 +63,7 @@ import IkesuLink
     /// (3) PanelClose.afterAnswer(answeredHere:remaining:sending:settingsVisible:) が true なら app.setDecisionsShown(false)
     public func decisionsOrAnswersChanged(answered: Bool) {
         if answered && app.ui.showDecisions { answeredHere = true }
-        if let d = detail, !app.store.items.contains(where: { $0.id == d.decisionId }),
+        if let d = detail, !app.store.ids.contains(d.decisionId),
            app.answers.submittedDecision(for: d.decisionId) == nil {
             closeDetail()
         }

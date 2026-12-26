@@ -377,6 +377,25 @@ final class AnswerFlowTests: XCTestCase {
         XCTAssertEqual(app.answers.pendingCount, 0)
     }
 
+    /// 送信中に一覧から消えて、あとから失敗の結果が来たら、失敗の文を出し、下書きと状態は残さない。一覧に残っているほかの判断待ちの下書きには触らない
+    @MainActor func testA6_removedFromListThenFailedClearsOnlyThatDecision() async throws {
+        let (app, _, link) = try await ansApp()
+        link.emit(.message(ansSnapshot(["d1", "d2"])))
+        try await waitFor { app.store.items.count == 2 }
+        app.answers.setDraft(Draft(text: "送る"), for: "A~d1")
+        app.answers.setDraft(Draft(text: "ほか"), for: "A~d2")
+        let seq = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        try await waitFor { ansSent(link, "answer").count == 1 }
+        link.emit(.message(ansSnapshot(["d2"])))
+        try await waitFor { app.store.ids == ["A~d2"] }
+        XCTAssertEqual(app.answers.draft(for: "A~d1").text, "送る", "結果を待つ間は残る")
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("failed"), "message": .string("だめ")])))
+        try await waitFor { app.ui.toast == "だめ" }
+        XCTAssertEqual(app.answers.status(for: "A~d1"), .idle)
+        XCTAssertEqual(app.answers.draft(for: "A~d1"), Draft())
+        XCTAssertEqual(app.answers.draft(for: "A~d2").text, "ほか")
+    }
+
     /// 一覧に残っている unknown は解かない（一覧を受けても、残っている限り送信待ちは残る）
     @MainActor func testA6_unknownStillListedIsNotResolved() async throws {
         let (app, _, link) = try await ansApp()
