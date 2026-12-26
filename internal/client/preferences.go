@@ -17,7 +17,6 @@ type localSettings struct {
 	upgradeState  *upgradeState
 	retryReader   *machineInputState
 	retryHeld     []input.Event
-	retryLocal    []byte
 	retryQueued   map[string]queuedUpgradeInput
 	session       string
 	config        *config.Config

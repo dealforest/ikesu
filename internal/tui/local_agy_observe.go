@@ -59,7 +59,7 @@ func (a *App) queueLocalAgyObservation(pid int, pane *runtime.Pane, snap runtime
 	previousGroup := a.localAgyGroup[pid]
 	go func() {
 		result := localAgyResult{pid: pid, pane: pane, snapshot: snap, key: key, failed: true}
-		job := pane.ForegroundJob()
+		job := pane.LiveForegroundJob()
 		start, ok := session.ProcessStart(job)
 		if ok {
 			result.start, result.group = start, job.ProcessGroupID

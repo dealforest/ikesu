@@ -23,6 +23,7 @@ type screenPromptHub struct {
 	agyTranscripts  map[int]*agyTranscriptScan
 	late            map[string]*lateCodexQuestion
 	verifying       map[string]*lateCodexQuestion
+	mailed          map[string]bool // decisions whose delivery has moved to the store
 	claudeRestore   map[string]int
 	// claudeRestoreCaches: transcript caches per restored decision id.
 	claudeRestoreCaches map[string]*session.ClaudeQuestionCache

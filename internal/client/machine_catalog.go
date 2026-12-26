@@ -131,6 +131,8 @@ func (m *machineClient) retireEndpoint(id string, status, reason string) {
 		e.cancel()
 	}
 	m.pruneDisconnect(id)
+	m.holdDisconnected(e, true)
+	e.shownPane = -1 // the profile may name another server now
 	e.attempt++
 	e.connection = nil
 	e.retry = retryPolicy{}

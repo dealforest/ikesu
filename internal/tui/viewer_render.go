@@ -3,6 +3,7 @@ package tui
 import (
 	"github.com/kazuph/ikesu/internal/input"
 	"github.com/kazuph/ikesu/internal/render"
+	"slices"
 	"time"
 )
 
@@ -115,6 +116,32 @@ func (v *Viewer) releaseKeys(ui *App) {
 	if v.receivedInput > v.processedInput {
 		ui.dirty = true
 	}
+}
+
+// ReleaseHeldKeys delivers the keys waiting for a focus frame.
+func (v *Viewer) ReleaseHeldKeys(a *App) { v.with(a, v.releaseKeys) }
+
+// PlainPane is the pane that gets a letter typed now, 0 if there is none.
+func (v *Viewer) PlainPane(a *App) (pane int) {
+	v.with(a, func(ui *App) { pane = ui.plainPane() })
+	return pane
+}
+
+// InputToPane handles a key held during a handoff like any other if it just
+// reaches its pane; the focus cannot move within this step of the app loop.
+func (v *Viewer) InputToPane(a *App, data []byte, pane int) (ok bool) {
+	v.with(a, func(ui *App) {
+		v.releaseKeys(ui)
+		if ui.plainPane() != pane {
+			return
+		}
+		events := append(append(ui.fr.Push(data), ui.fr.FlushTimeout()...), ui.fr.FlushTimeout()...) // Escape can take two
+		ok = !slices.ContainsFunc(events, func(e input.Event) bool { return e.Kind == input.KindKey && ui.shortcut(e.Key) })
+		if ok {
+			ui.dispatchInputEvents(events, func(event input.Event) { v.onInput(ui, event) })
+		}
+	})
+	return ok
 }
 
 // SetSnapshotSink switches only this attached viewer to client composition.

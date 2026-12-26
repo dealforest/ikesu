@@ -3,8 +3,10 @@ package client
 import "github.com/kazuph/ikesu/internal/benchstage"
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"github.com/kazuph/ikesu/internal/machine"
 	"os"
@@ -40,9 +42,6 @@ func (s *machineInputState) noteStuck(read bool) {
 func normalizeMachineInput(decoded []input.Event) []input.Event {
 	filtered := decoded[:0]
 	for _, event := range decoded {
-		if event.Kind == input.KindUnknown && string(event.Raw) == "\x1b[200~" {
-			continue
-		}
 		if event.Kind == input.KindKey && event.Key.Code == uv.KeyEscape && event.Key.Mod == 0 {
 			// Forward an unambiguous Escape to avoid a second framing wait.
 			event.Raw = []byte("\x1b[27u")
@@ -82,14 +81,15 @@ func readMachineInputWithState(in *os.File, ctx context.Context, state *machineI
 		defer close(events)
 		framer := &state.framer
 		buf := make([]byte, 64*1024)
+		var idle idleWait
 		for {
 			timeout := -1
 			if framer.Pending() {
 				timeout = framer.TimeoutMs()
 			}
 			fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}, {Fd: wakeFD, Events: unix.POLLIN}}
-			ready, err := unix.Poll(fds, timeout)
-			if err == unix.EINTR {
+			ready, err := idle.poll(fds, timeout)
+			if errors.Is(err, unix.EINTR) {
 				continue
 			}
 			if err != nil || fds[1].Revents != 0 {
@@ -100,7 +100,7 @@ func readMachineInputWithState(in *os.File, ctx context.Context, state *machineI
 				decoded = framer.FlushTimeout()
 			} else {
 				n, err := unix.Read(fd, buf)
-				if err == unix.EINTR {
+				if errors.Is(err, unix.EINTR) {
 					continue
 				}
 				if err != nil || n == 0 {
@@ -136,6 +136,22 @@ func eventBytes(event input.Event) []byte {
 
 func (m *machineClient) input(event input.Event) error {
 	defer benchstage.Span("client.input")()
+	if start := event.Kind == input.KindUnknown && string(event.Raw) == "\x1b[200~"; start || event.Kind == input.KindPaste {
+		e := m.endpoints[m.active]
+		began, at := m.pasteAt, [4]any{e, e.attempt, e.holds, e.hold != nil}
+		if m.pasteAt = at; start {
+			m.pastePane = cmp.Or(e.shownPane, -1)
+			return nil
+		}
+		m.pasteAt[0] = nil // an event may come again after a switch
+		if began[0] != nil && began != at {
+			if began[0] != at[0] || m.pastePane < 0 {
+				return m.missInput()
+			}
+			m.pasteTo = m.pastePane // its server was replaced: there or nowhere
+			defer func() { m.pasteTo = 0 }()
+		}
+	}
 	beforeW, beforeH := m.mouse.cellW, m.mouse.cellH
 	if pixelSize, ok := event.Report.(uv.PixelSizeEvent); ok {
 		if pixelSize.Width > 0 {
@@ -637,16 +653,15 @@ func contains(x, y, w, h, px, py int) bool { return px >= x && py >= y && px < x
 
 func (m *machineClient) sendInput(id string, data []byte) error {
 	e := m.endpoints[id]
-	if id == "local" && e.restarting {
-		e.restartHeld = append(e.restartHeld, clipboardItem{data: append([]byte(nil), data...)})
-		return nil
-	}
 	if e.paste != nil {
 		e.paste.held = append(e.paste.held, clipboardItem{data: append([]byte(nil), data...)})
 		return nil
 	}
-	if e.connection == nil {
+	item := clipboardItem{data: data, pane: m.pasteTo}
+	if e.holdInput(item) || item.pane != 0 && e.sendHeld(item) || item.pane == 0 && e.connection == nil {
 		return nil
+	} else if item.pane != 0 {
+		return m.missInput()
 	}
 	return e.connection.enqueue(msg{Type: "input", Data: base64.StdEncoding.EncodeToString(data)})
 }

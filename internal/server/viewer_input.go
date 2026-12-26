@@ -27,7 +27,12 @@ func (s *Server) viewerInput(c *clientConn, m clientMsg) {
 			s.lastUse++
 			c.lastUse = s.lastUse
 			s.mu.Unlock()
-			if m.Type == "paste" {
+			if m.TargetPane != 0 {
+				if !c.heldRefused && !c.viewer.InputToPane(s.app, data, m.TargetPane) {
+					c.heldRefused = true
+					c.post(clientMsg{Type: "error", Reason: endpoint.HeldInputLost})
+				}
+			} else if m.Type == "paste" {
 				c.viewer.Paste(s.app, string(data))
 			} else if m.ViewAction != "" {
 				c.viewer.InputAction(s.app, data, m.SidebarJobs, m.ViewAction, m.ActionIndex)

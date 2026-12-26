@@ -3006,6 +3006,20 @@
       },
       {
         "kind": "discarded-error",
+        "path": "internal/client/input_hold.go",
+        "decl": "machineClient.endHold",
+        "ordinal": 1,
+        "text": "m.missInput()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/client/input_hold.go",
+        "decl": "machineClient.missInput",
+        "ordinal": 1,
+        "text": "m.paint()"
+      },
+      {
+        "kind": "discarded-error",
         "path": "internal/client/input_order_test.go",
         "decl": "connectOrdered",
         "ordinal": 1,
@@ -3129,6 +3143,13 @@
         "decl": "machineClient.event",
         "ordinal": 22,
         "text": "m.paint()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/client/machine_connections.go",
+        "decl": "machineClient.event",
+        "ordinal": 23,
+        "text": "e.connection.enqueue(msg{Type: endpoint.InputHeldMessage})"
       },
       {
         "kind": "discarded-error",
@@ -4476,8 +4497,22 @@
       },
       {
         "kind": "discarded-error",
+        "path": "internal/server/decision_watch_brief_test.go",
+        "decl": "startWatchLines",
+        "ordinal": 1,
+        "text": "cmd.Process.Kill()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/decision_watch_brief_test.go",
+        "decl": "startWatchLines",
+        "ordinal": 2,
+        "text": "cmd.Wait()"
+      },
+      {
+        "kind": "discarded-error",
         "path": "internal/server/decision_watch_upgrade_test.go",
-        "decl": "serveWatchUpgradeAPI",
+        "decl": "serveWatchUpgradeAPIWith",
         "ordinal": 1,
         "text": "s.store.Close()"
       },
@@ -8829,6 +8864,13 @@
         "decl": "TestIdleDraftSelectionFromRealPane",
         "ordinal": 2,
         "text": "result 2 of e.Write([]byte(\"\\x1b[H\\x1b[2J\" + tc.screen))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/client/idle_wait_test.go",
+        "decl": "TestIdleWaitCountsFromTheLastInput",
+        "ordinal": 3,
+        "text": "result 2 of w.WriteString(\"x\")"
       },
       {
         "kind": "discarded-result",
@@ -15764,6 +15806,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/client/idle_wait_test.go",
+        "decl": "TestIdleWaitCountsFromTheLastInput",
+        "ordinal": 3,
+        "text": "result 2 of w.WriteString(\"x\")"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/client/koi_test.go",
         "decl": "TestKoiCellSizeEventNotClobberedByPaddedWinsizeOrPixelSizeEvent",
         "ordinal": 1,
@@ -21762,14 +21811,6 @@
       {
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/client",
-        "function": "endpointConnection",
-        "fingerprint": "ed39c8b99477ee6f",
-        "message": "may require checklocks annotation for queueMu, used with lock held 90% of the time",
-        "count": 1
-      },
-      {
-        "analyzer": "checklocks",
-        "package": "github.com/kazuph/ikesu/internal/client",
         "function": "focusInput,blurInput",
         "fingerprint": "c770ff2818ea5418",
         "message": "may require checklocks annotation for queueMu, used with lock held 100% of the time",
@@ -21798,6 +21839,14 @@
         "fingerprint": "cd870a2fe72d6ac2",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
         "count": 4
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/dispatch",
+        "function": "TestDecisionListIsDecodedUnlocked",
+        "fingerprint": "14f11569ed7b1e41",
+        "message": "\u0026(*({freevar:s}).mu) already unlocked or locked differently (locks: no locks held)",
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -22682,6 +22731,22 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestClientUpgradeSendsTheKeysAfterADroppedPaste",
+        "fingerprint": "540dd01387afb2a4",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `attempt` via the assignment(s): - `upgradeInputFixture(t)` to `m` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestClientUpgradeWaitsForAHoldThatBeginsMeanwhile",
+        "fingerprint": "54076407803463a5",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection` via the assignment(s): - `upgradeInputFixture(t)` to `m` at \u003c位置\u003e, - `m.endpoints[...]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
         "function": "TestClientViewUsesZoomOverlayAndPopupProjection",
         "fingerprint": "47279a38215c6ba0",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `TabRef()` in position 0 - \u003c位置\u003e: result 0 of `TabRef()` accessed field `Zoomed` via the assignment(s): - `model.New(...)` to `state` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 5 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
@@ -22941,6 +23006,14 @@
         "function": "TestInputSequenceContinuesAcrossReconnect",
         "fingerprint": "d7d77a5a92ca9a4a",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `newInputOrder()` in position 0 - \u003c位置\u003e: result 0 of `newInputOrder()` accessed field `client` via the assignment(s): - `newInputOrder()` to `order` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 3 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestKeysTypedDuringAHandoffAreSentOnceAfterIt",
+        "fingerprint": "01658ae6d98ec787",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; returned from `holdFixture()` in position 1 via the assignment(s): - `upgradeInputFixture(t)` to `m` at \u003c位置\u003e, - `m.endpoints[...]` to `e` at \u003c位置\u003e - \u003c位置\u003e: result 1 of `holdFixture()` accessed field `connection` via the assignment(s): - `holdFixture(t)` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 53 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -24330,6 +24403,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "holdFixture",
+        "fingerprint": "a761db40661d43ed",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `shownPane` via the assignment(s): - `upgradeInputFixture(t)` to `m` at \u003c位置\u003e, - `m.endpoints[...]` to `e` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
         "function": "idleDialog.dialog",
         "fingerprint": "7a346c3a9b0638c0",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `out` returned from `visible()` in position 0 - \u003c位置\u003e: result 0 of `visible()` sliced into via the assignment(s): - `d.visible()` to `visible` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
@@ -24514,6 +24595,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "machineClient.endHold",
+        "fingerprint": "49dbd87f28d90fe9",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; returned from `holdFixture()` in position 1 via the assignment(s): - `upgradeInputFixture(t)` to `m` at \u003c位置\u003e, - `m.endpoints[...]` to `e` at \u003c位置\u003e - \u003c位置\u003e: result 1 of `holdFixture()` passed as arg `e` to `endHold()` via the assignment(s): - `holdFixture(t)` to `e` at \u003c位置\u003e - \u003c位置\u003e: function parameter `e` accessed field `guardApproval`",
+        "count": 11
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.failAt",
         "fingerprint": "5154dd252b3adc3a",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `status` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e",
@@ -24626,9 +24715,33 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "machineClient.holdDisconnected",
+        "fingerprint": "c0843bc30f8b9b38",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; passed as arg `e` to `holdDisconnected()` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e - \u003c位置\u003e: function parameter `e` accessed field `hold` (Same nil source could also cause potential nil panic(s) at 8 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "machineClient.holdDisconnected",
+        "fingerprint": "cb871ef0d5a23dae",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; passed as arg `e` to `holdDisconnected()` - \u003c位置\u003e: function parameter `e` accessed field `hold` (Same nil source could also cause potential nil panic(s) at 8 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.idleListResult",
         "fingerprint": "3cf3d584b7da04f5",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `profile` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "machineClient.input",
+        "fingerprint": "1948ce88717bed45",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `shownPane` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e",
         "count": 1
       },
       {
@@ -24683,8 +24796,32 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.input",
+        "fingerprint": "6f19d7925bbebd52",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `attempt` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "machineClient.input",
+        "fingerprint": "7513a74131cf4d3c",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `hold` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "machineClient.input",
         "fingerprint": "7d2625d7f9a3a273",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "machineClient.input",
+        "fingerprint": "7edb0c32bcf2a4e1",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `holds` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e",
         "count": 1
       },
       {
@@ -24787,6 +24924,14 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.paint",
+        "fingerprint": "437780a3f01637f4",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `shownPane` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "machineClient.paint",
         "fingerprint": "4e59b8b0eaf2b35d",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `approvalInput` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e",
         "count": 1
@@ -24843,30 +24988,6 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.prepareUpgrade",
-        "fingerprint": "32e32cc46f88e206",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `restartInput` via the assignment(s): - `m.endpoints[...]` to `local` at \u003c位置\u003e",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/client",
-        "function": "machineClient.prepareUpgrade",
-        "fingerprint": "3443f80bc045f9a0",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `restartInput`",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/client",
-        "function": "machineClient.prepareUpgrade",
-        "fingerprint": "4d1ffc68be288c47",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `restartHeld` via the assignment(s): - `m.endpoints[...]` to `local` at \u003c位置\u003e",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/client",
-        "function": "machineClient.prepareUpgrade",
         "fingerprint": "5a8dd2133f494f3a",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `restarting` via the assignment(s): - `m.endpoints[...]` to `local` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
         "count": 1
@@ -24875,8 +24996,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.prepareUpgrade",
-        "fingerprint": "a7d6c786b61134b6",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `restartHeld`",
+        "fingerprint": "5cb63d571d7b652a",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `hold`",
         "count": 1
       },
       {
@@ -25035,6 +25156,14 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.retireEndpoint",
+        "fingerprint": "6bb36582e0bc3fda",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `shownPane` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "machineClient.retireEndpoint",
         "fingerprint": "88435286ceb6ddcb",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e",
         "count": 1
@@ -25147,24 +25276,16 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.sendInput",
-        "fingerprint": "7b5b7234dd40a4a6",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `restartHeld` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/client",
-        "function": "machineClient.sendInput",
-        "fingerprint": "a76fe814f6f0645e",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `restarting` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/client",
-        "function": "machineClient.sendInput",
         "fingerprint": "f155389823cbbfab",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "machineClient.sendModalPaste",
+        "fingerprint": "16d75edd0d3b0acf",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `hold` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e",
         "count": 1
       },
       {
@@ -25498,9 +25619,33 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "managedEndpoint.beginHold",
+        "fingerprint": "cbccf9294f5971c8",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; used as receiver to call `beginHold()` via the assignment(s): - `upgradeInputFixture(t)` to `m` at \u003c位置\u003e - \u003c位置\u003e: read by method receiver `e` accessed field `holds`",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "managedEndpoint.holdInput",
+        "fingerprint": "d30739afc0c81a31",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; used as receiver to call `holdInput()` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e - \u003c位置\u003e: read by method receiver `e` accessed field `hold`",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
         "function": "managedEndpoint.machineGroup",
         "fingerprint": "674be6cfa167e71d",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; used as receiver to call `machineGroup()` - \u003c位置\u003e: read by method receiver `e` accessed field `profile`",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "managedEndpoint.sendHeld",
+        "fingerprint": "a189cc94401003d6",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; used as receiver to call `sendHeld()` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e - \u003c位置\u003e: read by method receiver `e` accessed field `connection`",
         "count": 1
       },
       {
@@ -25550,6 +25695,14 @@
         "fingerprint": "87ee650fbd612c1e",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot`",
         "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "reconnected",
+        "fingerprint": "744ea0e177b6efbd",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; returned from `holdFixture()` in position 1 via the assignment(s): - `upgradeInputFixture(t)` to `m` at \u003c位置\u003e, - `m.endpoints[...]` to `e` at \u003c位置\u003e - \u003c位置\u003e: result 1 of `holdFixture()` passed as arg `e` to `reconnected()` via the assignment(s): - `holdFixture(t)` to `e` at \u003c位置\u003e - \u003c位置\u003e: function parameter `e` accessed field `connection`",
+        "count": 16
       },
       {
         "analyzer": "nilaway",
@@ -28716,14 +28869,6 @@
       {
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/client",
-        "function": "endpointConnection",
-        "fingerprint": "ed39c8b99477ee6f",
-        "message": "may require checklocks annotation for queueMu, used with lock held 90% of the time",
-        "count": 1
-      },
-      {
-        "analyzer": "checklocks",
-        "package": "github.com/kazuph/ikesu/internal/client",
         "function": "focusInput,blurInput",
         "fingerprint": "c770ff2818ea5418",
         "message": "may require checklocks annotation for queueMu, used with lock held 100% of the time",
@@ -28752,6 +28897,14 @@
         "fingerprint": "cd870a2fe72d6ac2",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
         "count": 4
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/dispatch",
+        "function": "TestDecisionListIsDecodedUnlocked",
+        "fingerprint": "14f11569ed7b1e41",
+        "message": "\u0026(*({freevar:s}).mu) already unlocked or locked differently (locks: no locks held)",
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -29620,6 +29773,22 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestClientUpgradeSendsTheKeysAfterADroppedPaste",
+        "fingerprint": "540dd01387afb2a4",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `attempt` via the assignment(s): - `upgradeInputFixture(t)` to `m` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestClientUpgradeWaitsForAHoldThatBeginsMeanwhile",
+        "fingerprint": "54076407803463a5",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection` via the assignment(s): - `upgradeInputFixture(t)` to `m` at \u003c位置\u003e, - `m.endpoints[...]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
         "function": "TestClientViewUsesZoomOverlayAndPopupProjection",
         "fingerprint": "47279a38215c6ba0",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `TabRef()` in position 0 - \u003c位置\u003e: result 0 of `TabRef()` accessed field `Zoomed` via the assignment(s): - `model.New(...)` to `state` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 5 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
@@ -29879,6 +30048,14 @@
         "function": "TestInputSequenceContinuesAcrossReconnect",
         "fingerprint": "d7d77a5a92ca9a4a",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `newInputOrder()` in position 0 - \u003c位置\u003e: result 0 of `newInputOrder()` accessed field `client` via the assignment(s): - `newInputOrder()` to `order` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 3 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestKeysTypedDuringAHandoffAreSentOnceAfterIt",
+        "fingerprint": "01658ae6d98ec787",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; returned from `holdFixture()` in position 1 via the assignment(s): - `upgradeInputFixture(t)` to `m` at \u003c位置\u003e, - `m.endpoints[...]` to `e` at \u003c位置\u003e - \u003c位置\u003e: result 1 of `holdFixture()` accessed field `connection` via the assignment(s): - `holdFixture(t)` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 53 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -31268,6 +31445,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "holdFixture",
+        "fingerprint": "a761db40661d43ed",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `shownPane` via the assignment(s): - `upgradeInputFixture(t)` to `m` at \u003c位置\u003e, - `m.endpoints[...]` to `e` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
         "function": "idleDialog.dialog",
         "fingerprint": "7a346c3a9b0638c0",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `out` returned from `visible()` in position 0 - \u003c位置\u003e: result 0 of `visible()` sliced into via the assignment(s): - `d.visible()` to `visible` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
@@ -31452,6 +31637,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "machineClient.endHold",
+        "fingerprint": "49dbd87f28d90fe9",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; returned from `holdFixture()` in position 1 via the assignment(s): - `upgradeInputFixture(t)` to `m` at \u003c位置\u003e, - `m.endpoints[...]` to `e` at \u003c位置\u003e - \u003c位置\u003e: result 1 of `holdFixture()` passed as arg `e` to `endHold()` via the assignment(s): - `holdFixture(t)` to `e` at \u003c位置\u003e - \u003c位置\u003e: function parameter `e` accessed field `guardApproval`",
+        "count": 11
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.failAt",
         "fingerprint": "5154dd252b3adc3a",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `status` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e",
@@ -31564,9 +31757,33 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "machineClient.holdDisconnected",
+        "fingerprint": "c0843bc30f8b9b38",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; passed as arg `e` to `holdDisconnected()` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e - \u003c位置\u003e: function parameter `e` accessed field `hold` (Same nil source could also cause potential nil panic(s) at 8 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "machineClient.holdDisconnected",
+        "fingerprint": "cb871ef0d5a23dae",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; passed as arg `e` to `holdDisconnected()` - \u003c位置\u003e: function parameter `e` accessed field `hold` (Same nil source could also cause potential nil panic(s) at 8 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.idleListResult",
         "fingerprint": "3cf3d584b7da04f5",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `profile` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "machineClient.input",
+        "fingerprint": "1948ce88717bed45",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `shownPane` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e",
         "count": 1
       },
       {
@@ -31621,8 +31838,32 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.input",
+        "fingerprint": "6f19d7925bbebd52",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `attempt` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "machineClient.input",
+        "fingerprint": "7513a74131cf4d3c",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `hold` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "machineClient.input",
         "fingerprint": "7d2625d7f9a3a273",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "machineClient.input",
+        "fingerprint": "7edb0c32bcf2a4e1",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `holds` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e",
         "count": 1
       },
       {
@@ -31725,6 +31966,14 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.paint",
+        "fingerprint": "437780a3f01637f4",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `shownPane` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "machineClient.paint",
         "fingerprint": "4e59b8b0eaf2b35d",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `approvalInput` via the assignment(s): - `m.endpoints[...]` to `e` at \u003c位置\u003e",
         "count": 1
@@ -31781,30 +32030,6 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.prepareUpgrade",
-        "fingerprint": "32e32cc46f88e206",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `restartInput` via the assignment(s): - `m.endpoints[...]` to `local` at \u003c位置\u003e",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/client",
-        "function": "machineClient.prepareUpgrade",
-        "fingerprint": "3443f80bc045f9a0",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `restartInput`",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/client",
-        "function": "machineClient.prepareUpgrade",
-        "fingerprint": "4d1ffc68be288c47",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `restartHeld` via the assignment(s): - `m.endpoints[...]` to `local` at \u003c位置\u003e",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/client",
-        "function": "machineClient.prepareUpgrade",
         "fingerprint": "5a8dd2133f494f3a",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `restarting` via the assignment(s): - `m.endpoints[...]` to `local` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
         "count": 1
@@ -31813,8 +32038,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.prepareUpgrade",
-        "fingerprint": "a7d6c786b61134b6",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `restartHeld`",
+        "fingerprint": "5cb63d571d7b652a",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `hold`",
         "count": 1
       },
       {
@@ -31973,6 +32198,14 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.retireEndpoint",
+        "fingerprint": "6bb36582e0bc3fda",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `shownPane` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "machineClient.retireEndpoint",
         "fingerprint": "88435286ceb6ddcb",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e",
         "count": 1
@@ -32085,24 +32318,16 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "machineClient.sendInput",
-        "fingerprint": "7b5b7234dd40a4a6",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `restartHeld` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/client",
-        "function": "machineClient.sendInput",
-        "fingerprint": "a76fe814f6f0645e",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `restarting` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/client",
-        "function": "machineClient.sendInput",
         "fingerprint": "f155389823cbbfab",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "machineClient.sendModalPaste",
+        "fingerprint": "16d75edd0d3b0acf",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `hold` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e",
         "count": 1
       },
       {
@@ -32436,9 +32661,33 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "managedEndpoint.beginHold",
+        "fingerprint": "cbccf9294f5971c8",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; used as receiver to call `beginHold()` via the assignment(s): - `upgradeInputFixture(t)` to `m` at \u003c位置\u003e - \u003c位置\u003e: read by method receiver `e` accessed field `holds`",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "managedEndpoint.holdInput",
+        "fingerprint": "d30739afc0c81a31",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; used as receiver to call `holdInput()` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e - \u003c位置\u003e: read by method receiver `e` accessed field `hold`",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
         "function": "managedEndpoint.machineGroup",
         "fingerprint": "674be6cfa167e71d",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; used as receiver to call `machineGroup()` - \u003c位置\u003e: read by method receiver `e` accessed field `profile`",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "managedEndpoint.sendHeld",
+        "fingerprint": "a189cc94401003d6",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; used as receiver to call `sendHeld()` via the assignment(s): - `m.endpoints[id]` to `e` at \u003c位置\u003e - \u003c位置\u003e: read by method receiver `e` accessed field `connection`",
         "count": 1
       },
       {
@@ -32488,6 +32737,14 @@
         "fingerprint": "87ee650fbd612c1e",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `snapshot`",
         "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "reconnected",
+        "fingerprint": "744ea0e177b6efbd",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; returned from `holdFixture()` in position 1 via the assignment(s): - `upgradeInputFixture(t)` to `m` at \u003c位置\u003e, - `m.endpoints[...]` to `e` at \u003c位置\u003e - \u003c位置\u003e: result 1 of `holdFixture()` passed as arg `e` to `reconnected()` via the assignment(s): - `holdFixture(t)` to `e` at \u003c位置\u003e - \u003c位置\u003e: function parameter `e` accessed field `connection`",
+        "count": 16
       },
       {
         "analyzer": "nilaway",
@@ -35610,6 +35867,10 @@
         "internal/client/graphics_file_test.go",
         "internal/client/idle_panes.go",
         "internal/client/idle_panes_test.go",
+        "internal/client/idle_wait.go",
+        "internal/client/idle_wait_test.go",
+        "internal/client/input_hold.go",
+        "internal/client/input_hold_test.go",
         "internal/client/input_order_test.go",
         "internal/client/koi_animation.go",
         "internal/client/koi_revision3_test.go",
@@ -35825,9 +36086,11 @@
         "internal/detect/title_test.go"
       ],
       "github.com/kazuph/ikesu/internal/dispatch": [
+        "internal/dispatch/brief_decisions_test.go",
         "internal/dispatch/codex_answer.go",
         "internal/dispatch/codex_answer_test.go",
         "internal/dispatch/decision_details_test.go",
+        "internal/dispatch/decision_list_lock_test.go",
         "internal/dispatch/delivery_failure.go",
         "internal/dispatch/delivery_failure_test.go",
         "internal/dispatch/job_cleanup.go",
@@ -36708,6 +36971,7 @@
         "internal/server/decision_read_offloop_test.go",
         "internal/server/decision_shared_cache_test.go",
         "internal/server/decision_shutdown_test.go",
+        "internal/server/decision_watch_brief_test.go",
         "internal/server/decision_watch_upgrade_test.go",
         "internal/server/decisions.go",
         "internal/server/decisions_test.go",
@@ -36761,6 +37025,7 @@
         "internal/server/guard_bridge.go",
         "internal/server/guard_bridge_test.go",
         "internal/server/guard_day_scope_test.go",
+        "internal/server/guard_decision_view_test.go",
         "internal/server/guard_desktop.go",
         "internal/server/guard_desktop_darwin.go",
         "internal/server/guard_desktop_test.go",
@@ -36798,6 +37063,7 @@
         "internal/server/ids.go",
         "internal/server/import_herdr.go",
         "internal/server/import_herdr_test.go",
+        "internal/server/input_hold_test.go",
         "internal/server/input_order_test.go",
         "internal/server/job_boot_test.go",
         "internal/server/job_cache.go",
@@ -37278,6 +37544,7 @@
         "internal/tui/viewer_focus_history_test.go",
         "internal/tui/viewer_focus_test.go",
         "internal/tui/viewer_graphics.go",
+        "internal/tui/viewer_held_input_test.go",
         "internal/tui/viewer_hidden_size_test.go",
         "internal/tui/viewer_last_input_size_test.go",
         "internal/tui/viewer_mobile_size_test.go",
@@ -37358,6 +37625,7 @@
         "tests/e2e/handoff_state_test.go",
         "tests/e2e/handoff_structure_test.go",
         "tests/e2e/handoff_test.go",
+        "tests/e2e/handoff_typing_test.go",
         "tests/e2e/isolated_binary_darwin_test.go",
         "tests/e2e/isolated_parallel_test.go",
         "tests/e2e/isolated_server_test.go",
@@ -37703,6 +37971,10 @@
         "internal/client/graphics_file_test.go",
         "internal/client/idle_panes.go",
         "internal/client/idle_panes_test.go",
+        "internal/client/idle_wait.go",
+        "internal/client/idle_wait_test.go",
+        "internal/client/input_hold.go",
+        "internal/client/input_hold_test.go",
         "internal/client/input_order_test.go",
         "internal/client/koi_animation.go",
         "internal/client/koi_revision3_test.go",
@@ -37917,9 +38189,11 @@
         "internal/detect/title_test.go"
       ],
       "github.com/kazuph/ikesu/internal/dispatch": [
+        "internal/dispatch/brief_decisions_test.go",
         "internal/dispatch/codex_answer.go",
         "internal/dispatch/codex_answer_test.go",
         "internal/dispatch/decision_details_test.go",
+        "internal/dispatch/decision_list_lock_test.go",
         "internal/dispatch/delivery_failure.go",
         "internal/dispatch/delivery_failure_test.go",
         "internal/dispatch/job_cleanup.go",
@@ -38795,6 +39069,7 @@
         "internal/server/decision_read_offloop_test.go",
         "internal/server/decision_shared_cache_test.go",
         "internal/server/decision_shutdown_test.go",
+        "internal/server/decision_watch_brief_test.go",
         "internal/server/decision_watch_upgrade_test.go",
         "internal/server/decisions.go",
         "internal/server/decisions_test.go",
@@ -38848,6 +39123,7 @@
         "internal/server/guard_bridge.go",
         "internal/server/guard_bridge_test.go",
         "internal/server/guard_day_scope_test.go",
+        "internal/server/guard_decision_view_test.go",
         "internal/server/guard_desktop.go",
         "internal/server/guard_desktop_other.go",
         "internal/server/guard_desktop_test.go",
@@ -38885,6 +39161,7 @@
         "internal/server/ids.go",
         "internal/server/import_herdr.go",
         "internal/server/import_herdr_test.go",
+        "internal/server/input_hold_test.go",
         "internal/server/input_order_test.go",
         "internal/server/job_boot_test.go",
         "internal/server/job_cache.go",
@@ -39365,6 +39642,7 @@
         "internal/tui/viewer_focus_history_test.go",
         "internal/tui/viewer_focus_test.go",
         "internal/tui/viewer_graphics.go",
+        "internal/tui/viewer_held_input_test.go",
         "internal/tui/viewer_hidden_size_test.go",
         "internal/tui/viewer_last_input_size_test.go",
         "internal/tui/viewer_mobile_size_test.go",
@@ -39445,6 +39723,7 @@
         "tests/e2e/handoff_state_test.go",
         "tests/e2e/handoff_structure_test.go",
         "tests/e2e/handoff_test.go",
+        "tests/e2e/handoff_typing_test.go",
         "tests/e2e/isolated_binary_other_test.go",
         "tests/e2e/isolated_parallel_test.go",
         "tests/e2e/isolated_server_test.go",
@@ -39923,7 +40202,7 @@
       ]
     },
     "github.com/kazuph/ikesu/internal/tui": {
-      "sha256": "27e3e92c8736ddd2a44e2f9c88097eadbe73bbe3955efa926b38076a696eb7a6",
+      "sha256": "d91d13c6d94f9920bc7212582d731fdad53e19f7561de159abbc408dea108b89",
       "files": [
         "internal/tui/agent_ui_dialog_test.go",
         "internal/tui/agent_ui_load_test.go",
@@ -40102,6 +40381,7 @@
         "internal/tui/viewer_copy_viewport_test.go",
         "internal/tui/viewer_focus_history_test.go",
         "internal/tui/viewer_focus_test.go",
+        "internal/tui/viewer_held_input_test.go",
         "internal/tui/viewer_hidden_size_test.go",
         "internal/tui/viewer_last_input_size_test.go",
         "internal/tui/viewer_mobile_size_test.go",

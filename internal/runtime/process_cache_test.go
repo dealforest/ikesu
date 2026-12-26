@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"github.com/kazuph/ikesu/internal/platform"
 	"github.com/kazuph/ikesu/internal/teststate"
 	"golang.org/x/sys/unix"
 	"os"
@@ -106,5 +107,52 @@ func TestG9ForegroundCacheReusesScanAndInvalidatesCwdAndProgram(t *testing.T) {
 	p.PollProcess()
 	if p.processCache.readAt.Equal(readAt) {
 		t.Fatal("scan retained after 1.5 seconds")
+	}
+}
+
+// The leader stays the same while its first child ends and a second one starts:
+// the cached list names the first, the live one must name the second.
+func TestLiveForegroundJobReplacesAnEndedChild(t *testing.T) {
+	sup := NewSupervisor()
+	defer sup.KillAll()
+	pane, err := sup.SpawnWith(1, t.TempDir(), 80, 24, nil, []string{"/bin/sh", "-c", "sleep 60 & echo first; wait; sleep 60 & echo second; wait"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	until := func(what string, ok func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+			if ok() {
+				return
+			}
+		}
+		t.Fatalf("%s: %q %+v", what, pane.ScreenText(), pane.ForegroundJob())
+	}
+	child := func(job platform.ForegroundJob) int {
+		for _, process := range job.Processes {
+			if process.PID != job.ProcessGroupID && process.Name == "sleep" {
+				return process.PID
+			}
+		}
+		return 0
+	}
+	first := 0
+	until("first child", func() bool { first = child(platform.ForegroundJobOf(pane.ptyFD)); return first != 0 })
+	pane.processCache.mu.Lock()
+	pane.processCache.readAt = time.Time{}
+	pane.processCache.mu.Unlock()
+	if child(pane.ForegroundJob()) != first {
+		t.Fatal("the first child is not in the cached job")
+	}
+	if err := unix.Kill(first, unix.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	second := 0
+	until("second child", func() bool {
+		second = child(platform.ForegroundJobOf(pane.ptyFD))
+		return second != 0 && second != first
+	})
+	if got := child(pane.LiveForegroundJob()); got != second {
+		t.Fatalf("live job names child %d, want %d", got, second)
 	}
 }

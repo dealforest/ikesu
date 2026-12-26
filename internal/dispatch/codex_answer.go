@@ -90,16 +90,26 @@ const decisionSelect = `SELECT d.record,m.status,m.body,m.completion FROM decisi
  LEFT JOIN codex_question_mail c ON c.decision_id=d.decision_id
  LEFT JOIN dispatches m ON m.id=c.dispatch_id`
 
-func scanDecision(st *sqlite3.Stmt) (api.Decision, error) {
+// decisionRow is a row of decisionSelect, copied so that it can be decoded
+// after the store is unlocked.
+type decisionRow struct{ record, status, body, completion string }
+
+func scanDecisionRow(st *sqlite3.Stmt) decisionRow {
+	return decisionRow{st.ColumnText(0), st.ColumnText(1), st.ColumnText(2), st.ColumnText(3)}
+}
+
+var decodeDecision = decisionRow.decode // replaced by tests, which look at the lock meanwhile
+
+func (r decisionRow) decode() (api.Decision, error) {
 	var d api.Decision
-	if err := json.Unmarshal([]byte(st.ColumnText(0)), &d); err != nil {
+	if err := json.Unmarshal([]byte(r.record), &d); err != nil {
 		return d, err
 	}
-	if status := st.ColumnText(1); status != "" {
+	if status := r.status; status != "" {
 		if status == "queued" {
 			status = "pending"
 		}
-		d.Delivery = &api.DecisionDelivery{Status: status, Text: st.ColumnText(2), Reason: st.ColumnText(3)}
+		d.Delivery = &api.DecisionDelivery{Status: status, Text: r.body, Reason: r.completion}
 	}
 	return d, nil
 }

@@ -5,6 +5,7 @@ import (
 	"github.com/kazuph/ikesu/internal/childenv"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -23,6 +24,34 @@ func (a *App) prefixMatches(k uv.Key) bool {
 	chord, err := config.ParseChord(spec)
 	return err == nil && chord.Match(k, false)
 }
+
+// plainPane is the focused pane, 0 while a prefix, menu, dialog, mode or half
+// a key takes what is typed (see handleKey).
+func (a *App) plainPane() int {
+	if a.fr.Pending() || a.prefix || a.resizeMode || a.workspaceNavigate || a.sidebarHeadingFocus != "" || a.st.Mobile() && a.mobileSwitcher ||
+		a.cm != nil || a.popupCopy != nil || a.menu != nil || a.settings != nil || a.help != nil || a.dialog != nil || a.navigator != nil || a.prune != nil {
+		return 0
+	}
+	return max(a.focusedPane(), 0)
+}
+
+// shortcut reports the prefix or a key configuredKey takes without it.
+func (a *App) shortcut(k uv.Key) bool {
+	var specs []string
+	for _, binding := range a.sidebarConfig.Keys.Command {
+		specs = append(specs, binding.Key)
+	}
+	for name := range config.ActionDefaults {
+		if !strings.HasPrefix(name, "navigate_") {
+			specs = append(specs, a.sidebarConfig.ActionBindings(name)...)
+		}
+	}
+	return a.sidebarConfig.UI.NativeMenus && k.Mod == 0 && (k.Code == uv.KeyF9 || k.Code == uv.KeyF10) || a.prefixMatches(k) || slices.ContainsFunc(specs, func(spec string) bool {
+		chord, err := config.ParseChord(spec)
+		return spec != "" && err == nil && chord.Match(k, false)
+	})
+}
+
 func (a *App) configuredKey(k uv.Key, prefix bool) bool {
 	// Explicit custom commands take precedence over the built-in action using
 	// the same chord (the user's prefix+g intentionally replaces goto).

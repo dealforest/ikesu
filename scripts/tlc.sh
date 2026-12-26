@@ -82,6 +82,18 @@ check_one() {
   else
     got="TLC failed"
   fi
+  # Above, grep -q can quit before printf has written everything. With pipefail
+  # that hides the match, so look again without a pipe before calling it failed.
+  if [ "$got" = "TLC failed" ]; then
+    if [[ "$out" == *'Model checking completed. No error has been found.'* ]]; then
+      got="no error"
+      if [ "${count:-0}" -le 1 ]; then
+        got="vacuous (${states:-no states})"
+      fi
+    elif [[ "$out" == *'Temporal properties were violated'* ]]; then
+      got="temporal VIOLATED"
+    fi
+  fi
   want_prop="$(printf '%s\n' "$expect" | sed -n 's/.*Expected: *\([A-Za-z0-9_]*\) is VIOLATED.*/\1/p')"
   name="${cfg#"$root"/}"
   matched=false

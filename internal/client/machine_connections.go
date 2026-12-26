@@ -315,6 +315,7 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 			fmt.Fprintln(m.out, "ikesu:", event.err)
 			return pumpRejected, true
 		}
+		m.holdDisconnected(e, false)
 		if e.connection != nil {
 			m.idleDisconnect(event.id, event.err)
 			m.pruneDisconnect(event.id)
@@ -416,7 +417,7 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 		e.retry.connected(time.Now())
 		if event.id == "local" {
 			m.configureMachineDisplay()
-			if (e.restarting && !e.resumeInput) || e.upgradePending {
+			if e.restarting || e.upgradePending {
 				m.checkUpgrade(event.attempt)
 			}
 		}
@@ -537,31 +538,12 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 		}
 		if event.id == "local" && e.restarting {
 			e.restarting = false
-			e.resumeInput = false
-			pending := e.restartInput
-			e.restartInput = nil
-			held := e.restartHeld
-			e.restartHeld = nil
-			if len(pending) > 0 {
-				if err := m.sendInput(event.id, pending); err != nil {
-					m.fail(event.id, err)
-				}
-			}
-			for _, item := range held {
-				var err error
-				if item.action != "" {
-					err = m.sendKeyAction(event.id, item.data, item.action, item.actionIndex)
-				} else {
-					err = m.sendInput(event.id, item.data)
-				}
-				if err != nil {
-					m.fail(event.id, err)
-					break
-				}
-			}
 			if e.upgradePending && !e.upgradeRetryAt.IsZero() && e.connection != nil {
 				m.checkUpgrade(e.attempt)
 			}
+		}
+		if e.hold != nil && e.hold.restarted && e.connection != nil {
+			m.endHold(e)
 		}
 	case endpoint.GraphicsFileMessage, endpoint.GraphicsRetiredMessage:
 		if err := m.graphicsFileEvent(event.id, message); err != nil {
@@ -681,9 +663,28 @@ func (m *machineClient) event(event endpointEvent) (pumpResult, bool) {
 			return pumpDone, true
 		}
 		m.fail(event.id, errors.New("server exited"))
+	case "input_hold":
+		if e.hold == nil { // else the server is replaced again before it got the keys
+			e.beginHold()
+		}
+		e.hold.restarted = false
+		_ = e.connection.enqueue(msg{Type: endpoint.InputHeldMessage}) // too late if it fails: "restart" is still to be read
+	case "input_resume":
+		e.answered(message)
+		m.endHold(e)
 	case "restart":
 		if event.id == "local" {
 			e.restarting = true
+		}
+		if e.hold != nil {
+			e.answered(message)
+		} else { // an older server: it may have left keys unread
+			e.beginHold()
+			m.notify(endpoint.HeldInputLost)
+		}
+		e.hold.restarted = true
+		if e.snapshotAttempt == e.attempt { // it worked, and ends as announced: come back as fast as the first time
+			e.retry.delay = 0
 		}
 		m.fail(event.id, errors.New("server restarting"))
 	case "error":
@@ -761,6 +762,7 @@ func (m *machineClient) fail(id string, err error) {
 }
 
 func (m *machineClient) failAt(id string, err error, now time.Time) {
+	m.holdDisconnected(m.endpoints[id], false)
 	m.idleDisconnect(id, err)
 	m.pruneDisconnect(id)
 	m.runawayDisconnect(id)

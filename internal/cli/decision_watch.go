@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"os/signal"
@@ -324,7 +325,7 @@ func (r *runner) watchLocalConnection(ctx context.Context, owner decisionMachine
 	}
 	// Subscribe first, then snapshot all statuses. Replayed journal entries
 	// already represented by that snapshot are discarded, without a time heuristic.
-	raw, err := r.request("cli:decision:watch:list", api.MethodDecisionList, api.DecisionListParams{})
+	raw, err := r.request("cli:decision:watch:list", api.MethodDecisionList, api.DecisionListParams{Brief: true})
 	if err != nil {
 		return err
 	}
@@ -339,6 +340,7 @@ func (r *runner) watchLocalConnection(ctx context.Context, owner decisionMachine
 		return err
 	}
 	seen := map[string]string{}
+	maps.Copy(seen, list.Resolved)
 	content := map[string]string{}
 	if !sendWatch(ctx, lines, decisionWatchLine{Event: "machine_up", Machine: owner}) {
 		return ctx.Err()

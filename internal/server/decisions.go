@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -171,13 +172,17 @@ func (s *Server) decisionReadOffLoop(req *api.Request) api.Response {
 		if err := req.DecodeParams(&p); err != nil {
 			return api.Failure(req.ID, api.ErrInvalidRequest, err.Error())
 		}
+		if p.Brief && p.Status == "" {
+			return s.briefDecisionList(req, store)
+		}
 		ds, err := store.Decisions(p.Status)
 		if err != nil {
 			return decisionFailure(req.ID, err)
 		}
 		s.app.Do(func() {
+			view := s.guardDecisionView(req.PeerPID)
 			for i := range ds {
-				ds[i] = s.guardDecisionForPeer(s.withLateDelivery(ds[i]), req.PeerPID)
+				ds[i] = view(s.withLateDelivery(ds[i]))
 			}
 		})
 		return api.Success(req.ID, api.DecisionListResult{Type: "decision_list", Decisions: ds})
@@ -192,6 +197,61 @@ func (s *Server) decisionReadOffLoop(req *api.Request) api.Response {
 	}
 	s.app.Do(func() { d = s.guardDecisionForPeer(s.withLateDelivery(d), req.PeerPID) })
 	return decisionResult(req.ID, d)
+}
+
+func (s *Server) briefDecisionList(req *api.Request, store *dispatch.Store) api.Response {
+	ds, resolved, err := store.BriefDecisions()
+	if err != nil {
+		return decisionFailure(req.ID, err)
+	}
+	return s.completeBriefList(req, store, ds, resolved)
+}
+
+// completeBriefList adds the deliveries that the store did not have when it was
+// read. A delivery moves from the server to the store and never back, so one
+// that is looked for here first and there next is found, whenever it moves.
+func (s *Server) completeBriefList(req *api.Request, store *dispatch.Store, ds []api.Decision, resolved map[string]string) api.Response {
+	var held map[string]*api.DecisionDelivery
+	s.app.Do(func() { held = s.heldDeliveries() })
+	at := map[string]int{}
+	for i, d := range ds {
+		at[d.DecisionID] = i
+	}
+	for id, delivery := range held {
+		i, listed := at[id]
+		if !listed && resolved[id] == "" || listed && (ds[i].Status == "pending" || ds[i].Delivery != nil) {
+			continue // made since the list was read, still to be told as resolved, or complete
+		}
+		d, err := store.Decision(id)
+		if err != nil {
+			return decisionFailure(req.ID, err)
+		}
+		if d.Delivery == nil {
+			d.Delivery = delivery
+		}
+		if listed {
+			ds[i] = d
+		} else {
+			ds = append(ds, d)
+			delete(resolved, id)
+		}
+	}
+	slices.SortFunc(ds, func(a, b api.Decision) int { // as the store does
+		return cmp.Or(cmp.Compare(a.CreatedUnixMS, b.CreatedUnixMS), cmp.Compare(a.DecisionID, b.DecisionID))
+	})
+	ran := false
+	s.app.Do(func() {
+		ran = true
+		view := s.guardDecisionView(req.PeerPID)
+		for i := range ds {
+			ds[i] = view(ds[i])
+		}
+	})
+	if !ran {
+		// The app loop has stopped: answer like every other stopped call.
+		return api.Response{ID: req.ID}
+	}
+	return api.Success(req.ID, api.DecisionListResult{Type: "decision_list", Decisions: ds, Resolved: resolved})
 }
 
 func (s *Server) decisionRequest(req *api.Request) api.Response {
@@ -275,11 +335,9 @@ func (s *Server) decisionRequestFromDisplay(req *api.Request, display *clientCon
 		if err != nil {
 			return decisionFailure(req.ID, err)
 		}
+		view := s.guardDecisionView(req.PeerPID)
 		for i := range ds {
-			ds[i] = s.withLateDelivery(ds[i])
-		}
-		for i := range ds {
-			ds[i] = s.guardDecisionForPeer(ds[i], req.PeerPID)
+			ds[i] = view(s.withLateDelivery(ds[i]))
 		}
 		return api.Success(req.ID, api.DecisionListResult{Type: "decision_list", Decisions: ds})
 	case api.MethodDecisionAnswer:

@@ -136,6 +136,9 @@ func TestLocalAgyNewProcessAndShellRestore(t *testing.T) {
 		r, _ := a.SessionRecord(1)
 		return a.localAgyGroup[1] != previousGroup && r.Value == "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb" && r.Source == "ikesu:antigravity_cli"
 	})
+	// The helper makes its folder before it says ready. Ending the test earlier
+	// lets it write into the home that is being removed.
+	wait(func() bool { return strings.Count(pane.ScreenText(), "local-agy-ready") == 2 })
 }
 
 func TestLocalAgyFailedObservationRetriesOnceWithoutRebinding(t *testing.T) {

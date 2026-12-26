@@ -503,7 +503,7 @@ func (s *Server) prepareSessionObservation(pid int) (sessionObservation, bool) {
 }
 
 func (o *sessionObservation) observe() {
-	job := o.pane.ForegroundJob()
+	job := o.pane.LiveForegroundJob()
 	o.start, o.startKnown = session.ProcessStart(job)
 	o.processGroup = job.ProcessGroupID
 	if o.snapshot.ScreenAgent() != "agy" && !o.forceRecheck && o.startKnown && o.hasRecord && o.record.Value != "" && o.previousStart.Equal(o.start) {

@@ -87,6 +87,7 @@ func AttachAgent(socket, target string, takeover bool, in, out *os.File) (int, e
 		var framer input.Framer
 		keys := agentAttachKeys{rows: size.Rows}
 		buf := make([]byte, 4096)
+		var idle idleWait
 		for {
 			select {
 			case <-stop:
@@ -104,7 +105,7 @@ func AttachAgent(socket, target string, takeover bool, in, out *os.File) (int, e
 			default:
 			}
 			poll := []unix.PollFd{{Fd: int32(in.Fd()), Events: unix.POLLIN}}
-			n, e := unix.Poll(poll, framer.TimeoutMs())
+			n, e := idle.poll(poll, framer.TimeoutMs())
 			if errors.Is(e, syscall.EINTR) {
 				continue
 			}

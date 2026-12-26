@@ -1,11 +1,13 @@
 package runtime
 
 import (
+	"errors"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/kazuph/ikesu/internal/platform"
+	"golang.org/x/sys/unix"
 )
 
 const foregroundJobCacheLifetime = 1500 * time.Millisecond
@@ -36,6 +38,23 @@ func (p *Pane) ObservedForegroundJob() platform.ForegroundJob {
 		return *job
 	}
 	return platform.ForegroundJob{}
+}
+
+// LiveForegroundJob is ForegroundJob for callers that look into every listed
+// process. The cache follows the leader only: a child that ended stays listed,
+// and one started after it is missing. When a listed process is gone, the job
+// is read again.
+func (p *Pane) LiveForegroundJob() platform.ForegroundJob {
+	job := p.ForegroundJob()
+	for _, process := range job.Processes {
+		if _, err := unix.Getpgid(process.PID); errors.Is(err, unix.ESRCH) {
+			p.processCache.mu.Lock()
+			p.processCache.readAt = time.Time{}
+			p.processCache.mu.Unlock()
+			return p.ForegroundJob()
+		}
+	}
+	return job
 }
 
 func (p *Pane) cachedForegroundJob() platform.ForegroundJob {

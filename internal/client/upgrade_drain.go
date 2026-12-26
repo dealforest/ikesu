@@ -39,7 +39,7 @@ func (m *machineClient) prepareUpgrade(ctx context.Context, reader *machineInput
 	reader.unsent = nil
 	reader.pending.Store(reader.framer.Pending()) // it stopped before it could say so
 	reader.noteStuck(false)
-	if m.pending != nil || len(m.settings.retryQueued) != 0 || len(m.endpoints["local"].restartInput) != 0 || len(m.endpoints["local"].restartHeld) != 0 || (len(pending) != 0 && (m.regions == nil || m.endpoints[m.active].connection == nil)) {
+	if m.pending != nil || len(m.settings.retryQueued) != 0 || (len(pending) != 0 && (m.regions == nil || m.endpoints[m.active].connection == nil)) {
 		m.held = pending
 		return upgradeWait("cannot send pending input before client upgrade")
 	}
@@ -65,11 +65,11 @@ func (m *machineClient) prepareUpgrade(ctx context.Context, reader *machineInput
 	}
 	m.upgradeInputNoted = false
 	local := m.endpoints["local"]
-	if local.restarting || len(local.restartInput) != 0 || len(local.restartHeld) != 0 {
+	if local.restarting {
 		return upgradeWait("local input is waiting for reconnection before client upgrade")
 	}
 	for id, endpoint := range m.endpoints {
-		if endpoint.paste != nil {
+		if endpoint.paste != nil || endpoint.hold != nil {
 			return upgradeWait("clipboard input is pending before client upgrade")
 		}
 		if endpoint.connection != nil {
@@ -81,7 +81,7 @@ func (m *machineClient) prepareUpgrade(ctx context.Context, reader *machineInput
 	if err := m.awaitInputRead(ctx); err != nil {
 		return err
 	}
-	if local.restarting {
+	if local.restarting || m.endpoints[m.active].hold != nil { // begun while it waited
 		return upgradeWait("local input is waiting for reconnection before client upgrade")
 	}
 	return nil

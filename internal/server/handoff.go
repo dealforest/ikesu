@@ -188,6 +188,7 @@ func (s *Server) liveHandoff(ctx context.Context, req *api.Request) api.Response
 			s.resumePluginWorker()
 		}
 	}()
+	defer s.holdDisplayInput()()
 	var pendingInputs []<-chan struct{}
 	if !s.app.DoContext(ctx, func() {
 		s.inputHandoffFrozen = true
@@ -278,6 +279,38 @@ func (s *Server) liveHandoff(ctx context.Context, req *api.Request) api.Response
 				return api.Failure(req.ID, "handoff_failed", "request canceled before handoff")
 			}
 			return api.Failure(req.ID, "handoff_failed", "session ledger write did not finish before handoff")
+		}
+	}
+}
+
+// holdDisplayInput asks the displays to stop typing and waits, for a second at
+// most, until the keys sent earlier are handled: nobody reads a key that comes
+// after the handoff. The result lets them go on if this server does.
+func (s *Server) holdDisplayInput() (resume func()) {
+	clients := s.displayClients()
+	answers, waiting := make(chan struct{}, len(clients)), 0
+	s.app.Do(func() {
+		for _, c := range clients {
+			if c.holdsInput {
+				c.heldAnswer, c.inputHeld, c.heldRefused = answers, false, false
+				c.unanswered++
+				c.post(clientMsg{Type: "input_hold"})
+				waiting++
+			}
+		}
+	})
+	for timeout := time.After(time.Second); waiting > 0; waiting-- {
+		select {
+		case <-answers:
+		case <-timeout:
+			waiting = 0
+		}
+	}
+	return func() {
+		for _, c := range clients {
+			if c.holdsInput && !s.handedOff {
+				s.app.Do(func() { c.post(c.heldMsg(s.app, "input_resume")) })
+			}
 		}
 	}
 }

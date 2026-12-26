@@ -114,13 +114,16 @@ func TestGuardApprovalTracksIncompletePaste(t *testing.T) {
 	if _, err := writer.WriteString("\x1b[201~"); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case event := <-events:
-		if event.Kind != input.KindPaste || event.Text != "hello" {
-			t.Fatalf("paste = %+v", event)
+	// Its start comes first, for a server replaced in the middle of the paste.
+	for _, want := range []input.Event{{Kind: input.KindUnknown}, {Kind: input.KindPaste, Text: "hello"}} {
+		select {
+		case event := <-events:
+			if event.Kind != want.Kind || event.Text != want.Text {
+				t.Fatalf("paste = %+v", event)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("paste was not delivered")
 		}
-	case <-time.After(time.Second):
-		t.Fatal("paste was not delivered")
 	}
 }
 

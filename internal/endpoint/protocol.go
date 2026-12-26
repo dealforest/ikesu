@@ -24,6 +24,13 @@ const MaxClipboardBytes = 1 << 20
 // it already processed for that client.
 const InputOrderMethod = "input_order"
 
+// InputHeldMessage answers "input_hold" after everything typed earlier. Later
+// keys wait for "restart" or "input_resume", which says if it came in time.
+const InputHeldMessage = "input_held"
+
+// HeldInputLost is shown without what was typed: it may be a password.
+const HeldInputLost = "サーバーの入れ替え中に打った文字に、届いていない分があるかもしれません。画面を確かめてください"
+
 const ProtocolVersion = 1
 const Generation = 5
 const InputReceiptGeneration = 5
@@ -84,7 +91,7 @@ const MachineResourcesInterval = 10 * time.Second
 
 func Current() Peer {
 	peer := Peer{Protocol: ProtocolVersion, Generation: Generation, MinGeneration: MinGeneration,
-		Methods: []string{"client_view", "input", "paste", "resize", "rendered", "preferences_error", "config_result", "visibility", "workspace_select", "workspace_select_generation", "workspace_menu", "workspace_new", "section_toggle", SidebarMenuLeft, "oyagoi_view", "oyagoi_check", "view_config", "machine_menu", "decision_answer", "sidebar_panel", "sidebar_continuous", RightSidebarPlugins, SidebarPanelRules, SidebarPanelToggle, CommandHints, "input_receipt", InputOrderMethod, "idle_panes", "idle_delete", PruneScan, PruneExec, PruneScanCancel, OpenLinkMessage, CopyTextMessage, CopySelectionMessage, Runaway, ViewActionMessage, MachineResources}}
+		Methods: []string{"client_view", "input", "paste", "resize", "rendered", "preferences_error", "config_result", "visibility", "workspace_select", "workspace_select_generation", "workspace_menu", "workspace_new", "section_toggle", SidebarMenuLeft, "oyagoi_view", "oyagoi_check", "view_config", "machine_menu", "decision_answer", "sidebar_panel", "sidebar_continuous", RightSidebarPlugins, SidebarPanelRules, SidebarPanelToggle, CommandHints, "input_receipt", InputOrderMethod, InputHeldMessage, "idle_panes", "idle_delete", PruneScan, PruneExec, PruneScanCancel, OpenLinkMessage, CopyTextMessage, CopySelectionMessage, Runaway, ViewActionMessage, MachineResources}}
 	if ExperimentalFlatDiff {
 		peer.SurfaceCodecs = []string{FlatDiffCodec}
 	}

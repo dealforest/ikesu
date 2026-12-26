@@ -140,7 +140,7 @@ func resolveAgyHomeAndSession(pane *runtime.Pane, rec tui.AgentRecord, hasRec bo
 	if hasRec && rec.Agent == "agy" && rec.Kind == "id" && rec.Value != "" {
 		return home, rec.Value
 	}
-	job := pane.ForegroundJob()
+	job := pane.LiveForegroundJob()
 	if id, state := session.ObserveAgyPresence(job, env); state == session.AgyPresenceUnique && id != "" {
 		return home, id
 	}

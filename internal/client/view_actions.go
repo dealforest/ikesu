@@ -157,15 +157,11 @@ func (m *machineClient) sendKeyAction(id string, data []byte, name string, index
 	if e == nil {
 		return nil
 	}
-	if id == "local" && e.restarting {
-		e.restartHeld = append(e.restartHeld, clipboardItem{data: append([]byte(nil), data...), action: name, actionIndex: index})
-		return nil
-	}
 	if e.paste != nil {
 		e.paste.held = append(e.paste.held, clipboardItem{data: append([]byte(nil), data...), action: name, actionIndex: index})
 		return nil
 	}
-	if e.connection == nil {
+	if e.holdInput(clipboardItem{data: data, action: name, actionIndex: index}) || e.connection == nil {
 		return nil
 	}
 	if e.connection.writer == nil || !endpoint.Allows(e.connection.writer.available, 1, e.connection.writer.methods, endpoint.ViewActionMessage) {

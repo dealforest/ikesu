@@ -76,6 +76,8 @@ type msg struct {
 	InputClient           string                 `json:"input_client,omitempty"`
 	ProcessedInput        uint64                 `json:"processed_input,omitempty"`
 	EndPrefix             bool                   `json:"end_prefix,omitempty"`
+	InputHeld             bool                   `json:"input_held,omitempty"`
+	TargetPane            int                    `json:"target_pane,omitempty"` // a held key goes to this pane or nowhere
 	Notification          *endpoint.Notification `json:"notification,omitempty"`
 	endpoint.Peer
 	Available           int                       `json:"available_generation,omitempty"`
@@ -497,7 +499,7 @@ func (w *writer) sendLocked(m msg) error {
 		m.Config = &wireConfig
 	}
 	err := json.NewEncoder(w.conn).Encode(m)
-	if m.Type == "rendered" && errors.Is(err, syscall.EPIPE) {
+	if (m.Type == "rendered" || m.Type == endpoint.InputHeldMessage) && errors.Is(err, syscall.EPIPE) {
 		return &closedRenderAck{err}
 	}
 	return err
