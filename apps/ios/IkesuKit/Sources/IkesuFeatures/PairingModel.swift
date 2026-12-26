@@ -14,6 +14,8 @@ import IkesuLink
     private var preparing = false
     /// 読み取りの番号（設計 7.6「番号と実体の表」の「読み取りの番号」）。始める・やめる・③ で進める。待ちから戻った時に、始めた時の番号と比べる
     @ObservationIgnored private var readNumber = 0
+    /// 準備（qr.prepare()）を待っている Task。やめたら取り消す（押すたびに残さない）
+    @ObservationIgnored private var prepareTask: Task<Void, Never>?
     /// 名前と指紋の確認の間だけ持つ、読めた QR の中身（確認を閉じる・登録を始める・失敗で捨てる）
     @ObservationIgnored private var code: PairingCode?
     /// 今の登録の実体（接続の流れ）。取り消した・終わった実体は、ここから外す
@@ -55,8 +57,8 @@ import IkesuLink
         readNumber += 1
         let number = readNumber
         preparing = true
-        Task { [weak self] in
-            guard let self else { return }
+        prepareTask = Task { [weak self] in
+            guard let self, number == self.readNumber else { return }   // 始まる前に、やめていた
             let readiness = await self.app.deps.qr.prepare()
             self.prepared(readiness, number)
         }
@@ -66,6 +68,7 @@ import IkesuLink
     private func prepared(_ readiness: QRReadiness, _ number: Int) {
         guard number == readNumber else { return }
         preparing = false
+        prepareTask = nil
         switch readiness {
         case .unsupported:
             step = .unavailable("この端末では読み取れません。貼り付けで登録してください")
@@ -209,6 +212,8 @@ import IkesuLink
         let waiting = preparing
         readNumber += 1
         preparing = false
+        prepareTask?.cancel()
+        prepareTask = nil
         if case .scanning = step { app.deps.qr.stop() }
         release()
         switch step {

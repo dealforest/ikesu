@@ -1,5 +1,6 @@
 import XCTest
 import os
+import Darwin
 import IkesuProtocol
 import IkesuLink
 @testable import IkesuFeatures
@@ -9,6 +10,13 @@ import IkesuLink
 // 読み取りの準備を止める・読み取りの回ごとの知らせ）は、この試験のファイルの中の偽物（ScriptedKey・ScriptedQR・ThrowingSecrets・ManyMachines）で補う。
 
 // MARK: 試験の材料
+
+/// この処理が使った CPU の時間（同じスレッドで終わる処理だけに使う）。壁時計で比べると、Mac が忙しい時に、処理が重くなくても落ちる
+@MainActor fileprivate func cpuTime(_ work: () -> Void) -> Duration {
+    let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+    work()
+    return .nanoseconds(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start)
+}
 
 /// 中身を試験から決められる偽の操作用の鍵。Fakes.swift の FakeOperateKey が持たない口（鍵の有無・投げる回数・作り直しの失敗で鍵を変えない）を持つ。
 /// 公開鍵は、作り直すたびに番号が1つ進む（中身は番号の1バイト）
@@ -69,6 +77,8 @@ fileprivate final class ScriptedKey: OperateKeyProviding {
 @MainActor fileprivate final class ScriptedQR: QRScanning {
     var readiness: QRReadiness = .ready
     var holdNextPrepare = false   // 次の prepare の1回だけ、release まで返らない
+    var waitForCancel = false     // prepare は、待っている Task が取り消されるまで返らない
+    private(set) var cancelled = 0   // 取り消されて返った prepare の数
     private(set) var prepareCalls = 0
     private var pending: [CheckedContinuation<QRReadiness, Never>] = []
     private(set) var starts: [(onText: @MainActor (String) -> Void, onFailure: @MainActor () -> Void)] = []
@@ -78,6 +88,10 @@ fileprivate final class ScriptedKey: OperateKeyProviding {
 
     func prepare() async -> QRReadiness {
         prepareCalls += 1
+        if waitForCancel {
+            do { try await Task.sleep(for: .seconds(60)) } catch { cancelled += 1 }
+            return .unsupported
+        }
         if holdNextPrepare {
             holdNextPrepare = false
             return await withCheckedContinuation { (c: CheckedContinuation<QRReadiness, Never>) in self.pending.append(c) }
@@ -402,7 +416,7 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(rows.first { $0.id == "A" }?.fingerprint, pcFingerprint(bridge: machineOf("A").bridge))
     }
 
-    /// 300件の一覧を100回描き直す計算は、1秒以内（一覧は PC の数だけ。1件ずつ、接続の状態を1回引く）
+    /// 300件の一覧を100回描き直す計算は、CPU の時間で1秒以内（一覧は PC の数だけ。1件ずつ、接続の状態を1回引く）
     @MainActor func testRowsForManyMachinesReadRepeatedlyWithinOneSecond() {
         let list = (0..<300).map { machineOf("m\($0)") }
         let r = Rig(machines: ManyMachines(list))
@@ -410,23 +424,23 @@ final class SettingsModelTests: XCTestCase {
         r.app.reloadMachinesIfUnread()
         XCTAssertEqual(r.app.machines.count, 300)
         var count = 0
-        let elapsed = ContinuousClock().measure {
+        let elapsed = cpuTime {
             for _ in 0..<100 { count = r.settings.rows.count }
         }
         XCTAssertEqual(count, 300)
         XCTAssertLessThan(elapsed, .seconds(1), "300件の一覧を100回描き直しても、1秒以内")
     }
 
-    /// 1 MB の入力を貼っても、1秒以内に断れる。名前が長い接続情報は、PC の名前を 128 スカラーまでにする
+    /// 1 MB の入力を貼っても、CPU の時間で1秒以内に断れる。名前が長い接続情報は、PC の名前を 128 スカラーまでにする
     @MainActor func testOneMegabytePasteWithinOneSecondAndNameCapped() {
         let r = Rig()
         let junk = String(repeating: "x", count: 1_000_000)
-        let elapsed = ContinuousClock().measure { r.settings.pasted(junk) }
+        let elapsed = cpuTime { r.settings.pasted(junk) }
         XCTAssertEqual(r.settings.paste, .invalid("ikesu の接続情報ではありません"))
         XCTAssertLessThan(elapsed, .seconds(1))
         let long = linkJSON { $0["name"] = .string(String(repeating: "n", count: 1_000_000)) }
         var name = ""
-        let elapsed2 = ContinuousClock().measure {
+        let elapsed2 = cpuTime {
             r.settings.pasted(long)
             if case .confirm(let m, _) = r.settings.paste { name = m.name }
         }
@@ -773,6 +787,30 @@ final class SettingsModelTests: XCTestCase {
         try await settleLong()
         XCTAssertEqual(r.pairing.step, .idle)
         XCTAssertEqual(r.qr.starts.count, 0)
+    }
+
+    /// 準備を待つ間にやめるたびに、待っている Task も取り消す（押した回数だけ、待ちが残らない）
+    @MainActor func testCancelStopsThePrepareTaskEveryTime() async throws {
+        let r = Rig()
+        r.qr.waitForCancel = true
+        for n in 1...3 {
+            r.pairing.begin()
+            try await waitUntil { r.qr.prepareCalls == n }
+            r.pairing.cancel()
+            try await waitUntil { r.qr.cancelled == n }
+        }
+        XCTAssertEqual(r.pairing.step, .idle)
+        XCTAssertEqual(r.qr.starts.count, 0)
+    }
+
+    /// 始めた直後（準備が動き出す前）にやめると、準備を呼ばない（カメラの許可も聞かない）
+    @MainActor func testCancelBeforePrepareStartsNeverAsks() async throws {
+        let r = Rig()
+        r.pairing.begin()
+        r.pairing.cancel()
+        try await settleLong()
+        XCTAssertEqual(r.qr.prepareCalls, 0)
+        XCTAssertEqual(r.pairing.step, .idle)
     }
 
     /// 読み取りの番号: 前の開始（A）の知らせは、次の開始（B）には使わない。A の準備が遅れて返っても、B の読み取りは壊れない
