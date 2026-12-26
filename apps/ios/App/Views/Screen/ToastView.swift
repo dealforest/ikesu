@@ -1,0 +1,16 @@
+import SwiftUI
+import IkesuFeatures
+/// 一時の知らせ（ui.toast）。出すだけで、消すのは AppModel（時計も AppModel）。識別子: screen.toast
+struct ToastView: View {
+    let app: AppModel
+    var body: some View {
+        if let text = app.ui.toast {
+            Text(text)
+                .font(.callout)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(.thinMaterial, in: Capsule())
+                .accessibilityIdentifier("screen.toast")
+        }
+    }
+}
