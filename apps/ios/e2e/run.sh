@@ -137,7 +137,8 @@ start_relay() {
       --persist-to "$T/relay-state" >> "$T/wrangler.log" 2>&1 ) &
   record_pid relay "$!"
   set +m
-  wait_until 90 relay_ready || die "中継（wrangler dev）が起きません（$T/wrangler.log）"
+  # 記録は一時フォルダごと消えるので、起きなかった時は最後の所をここで出す
+  wait_until 90 relay_ready || { tail -20 "$T/wrangler.log" >&2; die "中継（wrangler dev）が起きません（$T/wrangler.log）"; }
 }
 
 HTTP_PY='
