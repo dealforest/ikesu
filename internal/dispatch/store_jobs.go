@@ -3,6 +3,7 @@ package dispatch
 import (
 	"fmt"
 	sqlite3 "github.com/ncruces/go-sqlite3"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -38,6 +39,24 @@ func (s *Store) insertCommand(id, label, command, cwd, callerPane, callerAgent, 
 }
 
 var jobIDRe = regexp.MustCompile(`^j(\d+)$`)
+
+var jobFileRe = regexp.MustCompile(`^j(\d+)[-.]`)
+
+// MaxJobFileSeq is MaxJobSeq for the files of jobs: they stay without the database.
+func MaxJobFileSeq(dir string) (highest int64, err error) {
+	files, err := os.ReadDir(dir)
+	if err != nil && !os.IsNotExist(err) { // there is none before the first job
+		return 0, err
+	}
+	for _, file := range files {
+		if m := jobFileRe.FindStringSubmatch(file.Name()); m != nil {
+			if n, err := strconv.ParseInt(m[1], 10, 64); err == nil {
+				highest = max(highest, n)
+			}
+		}
+	}
+	return highest, nil
+}
 
 // MaxJobSeq returns the largest jNNNN external id's number (0 when none).
 func (s *Store) MaxJobSeq() (int64, error) {

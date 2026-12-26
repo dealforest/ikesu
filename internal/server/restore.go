@@ -141,8 +141,55 @@ var ledgerShutdownWait = 30 * time.Second
 
 const ledgerInitialBackoff = 50 * time.Millisecond
 
+// markUncheckedPanes, on the app loop, tells the next panes from those of before:
+// while the database does not open, a pane gets the highest number + 1.
+func (s *Server) markUncheckedPanes() {
+	if s.app != nil {
+		c := s.app.State().HandoffCounters()
+		s.uncheckedFrom.CompareAndSwap(0, int64(max(c.Pane, c.RuntimePane)+1))
+	}
+}
+
+// checkUncheckedPanes refuses a database that has the number of such a pane: the
+// session, jobs and mail of an older pane would become those of the new one.
+func (s *Server) checkUncheckedPanes(store *dispatch.Store) error {
+	from := int(s.uncheckedFrom.Load())
+	if from == 0 {
+		return nil
+	}
+	reserved, err := store.ReservedPaneIDs(s.session)
+	for id := range reserved {
+		if id < from {
+			delete(reserved, id)
+		} else if s.sup.Get(id) != nil {
+			return fmt.Errorf("it has records of an older pane p%d, and a new p%d was made while it did not open: close the new p%d to use it again", id, id, id)
+		}
+	}
+	if err == nil {
+		s.ledgerMu.Lock()
+		s.olderPanes = reserved // one closed just now is still to be deleted
+		s.ledgerMu.Unlock()
+		s.uncheckedFrom.Store(0)
+	}
+	return err
+}
+
 func (s *Server) enqueueLedger(w ledgerWrite) {
+	if from := s.uncheckedFrom.Load(); from != 0 && int64(w.row.PaneID) >= from {
+		if w.delete { // nothing of this pane is written yet
+			return
+		}
+		if _, err := s.db(); err != nil {
+			s.reportLedgerWriteError(w, err)
+			return
+		}
+	}
 	s.ledgerMu.Lock()
+	if w.delete && s.olderPanes[w.row.PaneID] {
+		s.ledgerMu.Unlock()
+		return
+	}
+	delete(s.olderPanes, w.row.PaneID) // the number is given out again
 	if !s.ledgerGiveUpAt.IsZero() && !time.Now().Before(s.ledgerGiveUpAt) {
 		s.ledgerMu.Unlock()
 		logLedgerShutdownDrop(1)

@@ -3469,6 +3469,13 @@
       {
         "kind": "discarded-error",
         "path": "internal/dispatch/store.go",
+        "decl": "Store.EnsureOpen",
+        "ordinal": 1,
+        "text": "opened.Close()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/dispatch/store.go",
         "decl": "Store.MessagesForInboxRecipients",
         "ordinal": 1,
         "text": "s.execLocked(\"ROLLBACK\")"
@@ -5089,6 +5096,13 @@
         "decl": "RunHandoffImport",
         "ordinal": 2,
         "text": "enc.Encode(handoffResult{State: \"error\", Error: err.Error()})"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/handoff.go",
+        "decl": "Server.liveHandoff",
+        "ordinal": 1,
+        "text": "probe.Close()"
       },
       {
         "kind": "discarded-error",
@@ -21843,6 +21857,14 @@
       {
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/dispatch",
+        "function": "Store",
+        "fingerprint": "83c266265fc1ca25",
+        "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
+        "count": 4
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/dispatch",
         "function": "TestDecisionListIsDecodedUnlocked",
         "fingerprint": "14f11569ed7b1e41",
         "message": "\u0026(*({freevar:s}).mu) already unlocked or locked differently (locks: no locks held)",
@@ -22148,6 +22170,22 @@
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/server",
         "function": "Server",
+        "fingerprint": "6179d35e9cc2ed95",
+        "message": "may require checklocks annotation for ledgerMu, used with lock held 96% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server",
+        "fingerprint": "68e09a4757af0022",
+        "message": "may require checklocks annotation for ledgerMu, used with lock held 92% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server",
         "fingerprint": "9626f967a31a2285",
         "message": "may require checklocks annotation for mailQueryMu, used with lock held 100% of the time",
         "count": 5
@@ -22172,8 +22210,8 @@
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/server",
         "function": "Server",
-        "fingerprint": "ba41e9782b5e56ae",
-        "message": "may require checklocks annotation for ledgerMu, used with lock held 90% of the time",
+        "fingerprint": "aca8b644183041a0",
+        "message": "may require checklocks annotation for ledgerMu, used with lock held 95% of the time",
         "count": 1
       },
       {
@@ -22206,15 +22244,7 @@
         "function": "Server",
         "fingerprint": "cbe23680703cce8c",
         "message": "may require checklocks annotation for ledgerMu, used with lock held 100% of the time",
-        "count": 3
-      },
-      {
-        "analyzer": "checklocks",
-        "package": "github.com/kazuph/ikesu/internal/server",
-        "function": "Server",
-        "fingerprint": "cd09d53c76158a0c",
-        "message": "may require checklocks annotation for ledgerMu, used with lock held 94% of the time",
-        "count": 1
+        "count": 4
       },
       {
         "analyzer": "checklocks",
@@ -22246,7 +22276,7 @@
         "function": "Server.liveHandoff",
         "fingerprint": "63e2aaf889f24572",
         "message": "\u0026({param:s}.handoffMu) already unlocked or locked differently (locks: no locks held)",
-        "count": 20
+        "count": 22
       },
       {
         "analyzer": "checklocks",
@@ -28901,6 +28931,14 @@
       {
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/dispatch",
+        "function": "Store",
+        "fingerprint": "83c266265fc1ca25",
+        "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
+        "count": 4
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/dispatch",
         "function": "TestDecisionListIsDecodedUnlocked",
         "fingerprint": "14f11569ed7b1e41",
         "message": "\u0026(*({freevar:s}).mu) already unlocked or locked differently (locks: no locks held)",
@@ -29190,6 +29228,22 @@
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/server",
         "function": "Server",
+        "fingerprint": "6179d35e9cc2ed95",
+        "message": "may require checklocks annotation for ledgerMu, used with lock held 96% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server",
+        "fingerprint": "68e09a4757af0022",
+        "message": "may require checklocks annotation for ledgerMu, used with lock held 92% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server",
         "fingerprint": "9626f967a31a2285",
         "message": "may require checklocks annotation for mailQueryMu, used with lock held 100% of the time",
         "count": 5
@@ -29214,8 +29268,8 @@
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/server",
         "function": "Server",
-        "fingerprint": "ba41e9782b5e56ae",
-        "message": "may require checklocks annotation for ledgerMu, used with lock held 90% of the time",
+        "fingerprint": "aca8b644183041a0",
+        "message": "may require checklocks annotation for ledgerMu, used with lock held 95% of the time",
         "count": 1
       },
       {
@@ -29248,15 +29302,7 @@
         "function": "Server",
         "fingerprint": "cbe23680703cce8c",
         "message": "may require checklocks annotation for ledgerMu, used with lock held 100% of the time",
-        "count": 3
-      },
-      {
-        "analyzer": "checklocks",
-        "package": "github.com/kazuph/ikesu/internal/server",
-        "function": "Server",
-        "fingerprint": "cd09d53c76158a0c",
-        "message": "may require checklocks annotation for ledgerMu, used with lock held 94% of the time",
-        "count": 1
+        "count": 4
       },
       {
         "analyzer": "checklocks",
@@ -29288,7 +29334,7 @@
         "function": "Server.liveHandoff",
         "fingerprint": "63e2aaf889f24572",
         "message": "\u0026({param:s}.handoffMu) already unlocked or locked differently (locks: no locks held)",
-        "count": 20
+        "count": 22
       },
       {
         "analyzer": "checklocks",
@@ -36115,6 +36161,7 @@
         "internal/dispatch/store_decisions.go",
         "internal/dispatch/store_decisions_test.go",
         "internal/dispatch/store_jobs.go",
+        "internal/dispatch/store_later_test.go",
         "internal/dispatch/store_messages.go",
         "internal/dispatch/store_sessions.go",
         "internal/dispatch/store_test.go",
@@ -36962,6 +37009,7 @@
         "internal/server/closed_spaces.go",
         "internal/server/closed_spaces_test.go",
         "internal/server/config_notify_contract_test.go",
+        "internal/server/db_next_use_test.go",
         "internal/server/decision_attention.go",
         "internal/server/decision_attention_test.go",
         "internal/server/decision_details_test.go",
@@ -37619,6 +37667,7 @@
         "tests/e2e/guard_script_pane_test.go",
         "tests/e2e/guard_space_grants_test.go",
         "tests/e2e/guard_variables_test.go",
+        "tests/e2e/handoff_damaged_database_test.go",
         "tests/e2e/handoff_keyboard_test.go",
         "tests/e2e/handoff_ledger_test.go",
         "tests/e2e/handoff_metadata_expiry_test.go",
@@ -38218,6 +38267,7 @@
         "internal/dispatch/store_decisions.go",
         "internal/dispatch/store_decisions_test.go",
         "internal/dispatch/store_jobs.go",
+        "internal/dispatch/store_later_test.go",
         "internal/dispatch/store_messages.go",
         "internal/dispatch/store_sessions.go",
         "internal/dispatch/store_test.go",
@@ -39060,6 +39110,7 @@
         "internal/server/closed_spaces.go",
         "internal/server/closed_spaces_test.go",
         "internal/server/config_notify_contract_test.go",
+        "internal/server/db_next_use_test.go",
         "internal/server/decision_attention.go",
         "internal/server/decision_attention_test.go",
         "internal/server/decision_details_test.go",
@@ -39717,6 +39768,7 @@
         "tests/e2e/guard_script_pane_test.go",
         "tests/e2e/guard_space_grants_test.go",
         "tests/e2e/guard_variables_test.go",
+        "tests/e2e/handoff_damaged_database_test.go",
         "tests/e2e/handoff_keyboard_test.go",
         "tests/e2e/handoff_ledger_test.go",
         "tests/e2e/handoff_metadata_expiry_test.go",
