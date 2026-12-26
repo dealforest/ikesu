@@ -109,7 +109,7 @@ scan() {
   done <<< "$files"
   [ "${#list[@]}" -gt 0 ] || return 0
   grep -HnE -- "$pat" "${list[@]}" || rc=$?
-  if [ "$rc" -gt 1 ]; then echo "失敗: 読めない（grep の終了 $rc）" >&2; exit 1; fi
+  if [ "$rc" -gt 1 ]; then echo "失敗: 読めない（grep の終了 ${rc}）" >&2; exit 1; fi
 }
 
 # ---------------------------------------------------------------- 1 ソース

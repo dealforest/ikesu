@@ -6,6 +6,25 @@ set -euo pipefail
 cd "$CHECK_IOS"
 
 regenerate_project
-bash "$CHECK_SCRIPTS/check-release.sh"
-bash "$CHECK_SCRIPTS/test_check_release.sh"
-bash "$CHECK_SCRIPTS/test_coverage_b.sh"
+
+# 3つは、互いの結果を使わない（書く場所も別）。同時に流し、出力は終わってから順に出す
+LOGS=.build/r1-logs
+mkdir -p "$LOGS"
+NAMES=(check-release test_check_release test_coverage_b)
+PIDS=()
+for n in "${NAMES[@]}"; do
+  bash "$CHECK_SCRIPTS/$n.sh" > "$LOGS/$n.log" 2>&1 &
+  PIDS+=("$!")
+done
+FAILED=""
+for i in "${!NAMES[@]}"; do
+  rc=0
+  wait "${PIDS[$i]}" || rc=$?
+  echo "-- ${NAMES[$i]}（終了 ${rc}）"
+  cat "$LOGS/${NAMES[$i]}.log"
+  if [ "$rc" -ne 0 ]; then FAILED="$FAILED ${NAMES[$i]}"; fi
+done
+if [ -n "$FAILED" ]; then
+  echo "失敗:$FAILED" >&2
+  exit 1
+fi
