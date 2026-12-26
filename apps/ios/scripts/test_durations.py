@@ -121,7 +121,7 @@ class SwiftLogReadingTests(unittest.TestCase):
         self.assertEqual(r["ran"], 1)
 
     def test_four_shapes_are_told_apart(self):
-        """親が確かめる4つの形（落ちた・飛ばした・0 件・終わっていない）が、別々に分かれること。"""
+        """確かめる4つの形（落ちた・飛ばした・0 件・終わっていない）が、別々に分かれること。"""
         failed = durations.read_swift_log(swift_log(
             "Test Case '-[P.A t]' started.",
             "Test Case '-[P.A t]' failed (0.001 seconds).",

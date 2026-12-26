@@ -495,6 +495,48 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         XCTAssertTrue(d.canLater)
     }
 
+    /// PC が返した失敗の文は、鍵がかかると消え、詳細を開き直しても残らない（解除しても戻らない）
+    @MainActor func testFailedTextIsGoneAfterLockAndReopen() async throws {
+        let (app, w, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("failed"), "message": .string("PC だけが知る文")])))
+        try await waitLine(#line) { d.status == .failed("PC だけが知る文") }
+        link.emit(.message(jmsg("operate_expired")))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .headingsOnly }
+        XCTAssertEqual(d.status, .idle, "鍵をかけた後は、失敗の文をモデルに残さない")
+        let again = try openDetail(panel, "A~d1")
+        XCTAssertTrue(again.locked, "対照: 鍵がかかったまま開き直している")
+        XCTAssertEqual(again.status, .idle)
+        let signed = w.key.signing.calls
+        app.unlockTapped()
+        try await waitLine(#line) { w.key.signing.calls == signed + 1 && count(link, "operate") >= 1 }
+        link.emit(.message(jmsg("operate_ok")))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .operable }
+        XCTAssertEqual(try openDetail(panel, "A~d1").status, .idle, "解除しても、失敗の文は戻らない")
+    }
+
+    /// 回答済み（.answered）は、鍵がかかっても解除しても残る（もう一度押せない）
+    @MainActor func testAnsweredSurvivesLockAndUnlock() async throws {
+        let (app, w, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered")])))
+        try await waitLine(#line) { d.status == .answered }
+        link.emit(.message(jmsg("operate_expired")))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .headingsOnly }
+        XCTAssertEqual(d.status, .answered)
+        let signed = w.key.signing.calls
+        app.unlockTapped()
+        try await waitLine(#line) { w.key.signing.calls == signed + 1 && count(link, "operate") >= 1 }
+        link.emit(.message(jmsg("operate_ok")))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .operable }
+        XCTAssertEqual(d.status, .answered)
+        XCTAssertFalse(d.canAnswer)
+    }
+
     @MainActor func testStateSendingRowsAllLockedExceptLater() async throws {
         let (_, _, link, panel) = try await panelFixture([decision("d1")])
         let d = try openDetail(panel, "A~d1")

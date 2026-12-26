@@ -53,7 +53,11 @@ private struct NativeMenuBody: View {
 
     @ViewBuilder private func row(_ item: NativeMenuItem) -> some View {
         if item.separator {
+            // 線だけだと高さが 1pt も無く、押した指が隣の項目に当たって選ばれる。線の上下も、押しても何も起きない場所にする
             Divider()
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
+                .onTapGesture {}
                 .accessibilityIdentifier("nativeMenu.item.\(item.index)")
         } else {
             Button {

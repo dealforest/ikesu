@@ -1,5 +1,6 @@
 import XCTest
 import SwiftUI
+import UIKit
 import PhotosUI
 @testable import Ikesu
 import IkesuCore
@@ -44,11 +45,16 @@ import IkesuLink
     private func pickerIsPresented(in window: UIWindow) -> Bool {
         var current = window.rootViewController
         while let vc = current {
-            if vc is PHPickerViewController { return true }
-            for child in vc.children where child is PHPickerViewController { return true }
+            if Self.isPicker(vc) { return true }
+            for child in vc.children where Self.isPicker(child) { return true }
             current = vc.presentedViewController
         }
         return false
+    }
+
+    /// 写真・ファイルを選ぶ画面（PHPicker と、ファイルの UIDocumentPicker）
+    private static func isPicker(_ vc: UIViewController) -> Bool {
+        vc is PHPickerViewController || vc is UIDocumentPickerViewController
     }
 
     /// 条件が成り立つまで、最大1秒、20ms ごとに状態を見る（描画の進みを待つ）
@@ -61,9 +67,9 @@ import IkesuLink
         return true
     }
 
-    /// 選ぶ画面が出るまで、最大1秒待つ（状態を見て待つ）
+    /// 選ぶ画面が出るまで、最大3秒待つ（状態を見て待つ。閉じる動きと開く動きが続くため、1秒では足りない）
     private func waitForPicker(in window: UIWindow) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(1)
+        let deadline = ContinuousClock.now + .seconds(3)
         while !pickerIsPresented(in: window) {
             if ContinuousClock.now >= deadline { return false }
             try? await Task.sleep(for: .milliseconds(20))
@@ -84,16 +90,90 @@ import IkesuLink
         XCTAssertEqual(app.overlayHost, .waiting)
     }
 
-    /// 送り先が無い（画面が開いていない）時は、選ぶ画面を出さない
+    /// 窓の一番上に出ている物（presentedViewController）の中に、写真・ファイルの選ぶ画面があるか（重ねて出ていない）
+    private func pickerIsTopPresented(in window: UIWindow) -> Bool {
+        guard let top = window.rootViewController?.presentedViewController else { return false }
+        func holdsPicker(_ vc: UIViewController, depth: Int) -> Bool {
+            if Self.isPicker(vc) { return true }
+            guard depth > 0 else { return false }
+            return vc.children.contains { holdsPicker($0, depth: depth - 1) }
+        }
+        return holdsPicker(top, depth: 3)
+    }
+
+    /// 結果が出るまで、画面の更新を何回か回す（決まった時間の sleep は使わない。RunLoop を空回しする）
+    private func pumpFrames(_ window: UIWindow) {
+        for _ in 0..<30 {
+            window.layoutIfNeeded()
+            RunLoop.main.run(mode: .default, before: Date())
+        }
+    }
+
+    /// 送り先が無い（認証はあるが表示できない大きさ）時は、選ぶ画面を出さず、送れない理由を知らせる
     func testPickerDoesNotOpenWithoutATarget() async throws {
+        let window = try mountScreen()
+        _ = await testMarkAppears("mark.screen.menu", in: window)
+        app.screen.setDisplayable(false)
+        XCTAssertNil(app.screen.currentTarget(), "（前提）送り先が無い")
+        models.touch.onPickPhoto?()
+        XCTAssertNotNil(app.ui.toast, "送れない理由を知らせる")
+        pumpFrames(window)
+        XCTAssertFalse(app.ui.pickerShown, "送り先が無ければ、選ぶ画面は出さない（モデルの状態も変わらない）")
+        XCTAssertFalse(pickerIsPresented(in: window), "窓にも、選ぶ画面は出ない")
+    }
+
+    /// 画面の番号だけが無い（認証と表示は有効）時は、送り先がある。選ぶ画面は出し、画面が開いたら送る
+    func testPickerOpensWhenOnlyScreenNumberIsMissing() async throws {
         let window = try mountScreen()
         _ = await testMarkAppears("mark.screen.menu", in: window)
         link.emit(.message(jmsg("screen_closed", ["screen": .int(1)])))
         try await waitFor { link.sent.contains { $0["type"]?.stringValue == "screen_open" } && app.screen.screenId == nil }
-        // 入口は同期で戻る（送り先が無いと、ここで何もせずに戻る）。出るなら、この直後の状態に出ている
+        XCTAssertNotNil(app.screen.currentTarget(), "（前提）画面の番号が無くても、送り先はある")
         models.touch.onPickPhoto?()
-        XCTAssertFalse(app.ui.pickerShown, "送り先が無ければ、選ぶ画面は出さない（モデルの状態も変わらない）")
-        XCTAssertFalse(pickerIsPresented(in: window), "窓にも、選ぶ画面は出ない")
+        let shown = await waitForPicker(in: window)
+        XCTAssertTrue(shown, "送り先があれば、選ぶ画面が出る")
+    }
+
+    /// 長押しのメニューの「写真を送る」「ファイルを送る」: メニューが閉じ終わってから、選ぶ画面が実際に出る
+    func testLongPressPhotoPresentsPickerAfterMenuCloses() async throws {
+        try await assertLongPressEntryPresentsPicker(.sendPhoto)
+    }
+
+    func testLongPressFilePresentsPickerAfterMenuCloses() async throws {
+        try await assertLongPressEntryPresentsPicker(.sendFile)
+    }
+
+    private func assertLongPressEntryPresentsPicker(_ item: LongPressItem) async throws {
+        let window = try mountScreen()
+        _ = await testMarkAppears("mark.screen.menu", in: window)
+        models.touch.longPress(col: 1, row: 1)
+        let menuUp = await testMarkAppears("mark.screen.shortSheet", in: window)
+        XCTAssertNotNil(menuUp, "（前提）長押しのメニューの中身が画面に出ている")
+        models.touch.choose(item)
+        let shown = await waitForPicker(in: window)
+        XCTAssertTrue(shown, "メニューの項目から、選ぶ画面が実際に出る")
+        XCTAssertTrue(pickerIsTopPresented(in: window), "選ぶ画面は、閉じ終わったメニューの後に出る（メニューの上に重ねない）")
+    }
+
+    /// 写真を選ぶ画面が出ている間は、PC 名の一覧（短いシート）を出さない。選ぶ画面は、そのまま出ている
+    func testShortSheetWaitsWhilePickerIsShown() async throws {
+        let window = try mountScreen()
+        _ = await testMarkAppears("mark.screen.menu", in: window)
+        models.touch.onPickPhoto?()
+        let pickerUp = await waitForPicker(in: window)
+        XCTAssertTrue(pickerUp, "（前提）写真を選ぶ画面が出ている")
+        app.setMachineListShown(true)
+        let appeared = await markWithin3Seconds("mark.screen.shortSheet", in: window)
+        XCTAssertNil(appeared, "選ぶ画面が出ている間は、PC 名の一覧を出さない（3秒、出ないことを見る）")
+        XCTAssertTrue(pickerIsTopPresented(in: window), "選ぶ画面は、そのまま出ている")
+    }
+
+    /// 目印が出るまで、最大3秒、状態を見て待つ（出なければ nil）
+    private func markWithin3Seconds(_ id: String, in window: UIWindow) async -> UIView? {
+        for _ in 0..<3 {
+            if let view = await testMarkAppears(id, in: window) { return view }
+        }
+        return nil
     }
 
     /// 数えるのは、出ている鎖の中の選ぶ画面の数
@@ -101,8 +181,8 @@ import IkesuLink
         var count = 0
         var current = window.rootViewController
         while let vc = current {
-            if vc is PHPickerViewController { count += 1 }
-            count += vc.children.filter { $0 is PHPickerViewController }.count
+            if Self.isPicker(vc) { count += 1 }
+            count += vc.children.filter { Self.isPicker($0) }.count
             current = vc.presentedViewController
         }
         return count

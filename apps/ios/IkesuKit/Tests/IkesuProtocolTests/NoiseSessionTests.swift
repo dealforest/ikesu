@@ -5,7 +5,7 @@ import XCTest
 
 // NoiseSession の試験。握手は、仕様のとおりに書いた試験用の応答側（SpecResponder）と行う。
 // 握手の後の seal・open は、鍵とカウンタを直接入れた2つの NoiseSession（testSend・testReceive）で行う。
-// Go の相手との握手は IkesuLinkTests（T05）が受け持つ。
+// Go の相手との握手は IkesuLinkTestsが受け持つ。
 final class NoiseSessionTests: XCTestCase {
 
     // MARK: - 試験の材料
@@ -482,7 +482,7 @@ final class NoiseSessionTests: XCTestCase {
 // MARK: - 試験用の応答側
 
 /// Noise_IK_25519_ChaChaPoly_BLAKE2b の応答側を、仕様（PROTOCOL.md 3章）のとおりに書いたもの。
-/// 試験の中だけで使う。Go の相手（bridge）との握手の試験は、T05 が行う。
+/// 試験の中だけで使う。Go の相手（bridge）との握手の試験は、IkesuLinkTests が行う。
 private final class SpecResponder {
     private let bridge: Curve25519.KeyAgreement.PrivateKey
     private var h: [UInt8]

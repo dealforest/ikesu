@@ -1,0 +1,7 @@
+# シナリオの試験（S11・S14〜S17）のうち、標準の30秒を超える物。上限は実測の最長の1.5倍前後。
+IkesuE2ETests.S11MachinesTests/testS11SwitchMachine	90	2台の登録（各約20秒）と、PC の切り替え・2つの送信・ファイルの読み直し。実測 61 秒。
+IkesuE2ETests.S13MediaTests/testS14HtmlDoesNotCallOut	75	登録（約20秒）と、通信の窓（設計 7.2 の 2 秒）・HTML の印（14 段）。実測 48 秒。
+IkesuE2ETests.S15SettingsTests/testS15Settings	180	2台の登録と、鍵の作り直し・認証の待ち・期限まで見る窓（20秒）。実測 120〜129 秒。
+IkesuE2ETests.S16FailureTests/testS16AnswerThenCut	95	登録と、回答の後の中継を止める・つなぎ直す（状態の知らせを待つ）。実測 39〜63 秒。
+IkesuE2ETests.S16FailureTests/testS17aAnsweredElsewhereBeforeSend	70	登録と、ほかの窓口での回答・一覧に戻る件数を待つ。実測 34〜45 秒。
+IkesuE2ETests.S16FailureTests/testS17bAnsweredElsewhereRacingSend	60	登録と、送信中の回答・ほかの窓口の回答・件数が 0 になるのを待つ。実測 35〜39 秒。

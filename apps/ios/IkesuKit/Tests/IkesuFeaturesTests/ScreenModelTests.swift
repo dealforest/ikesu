@@ -13,7 +13,7 @@ import IkesuLink
         let s = ScreenModel(app: app); let k = ExtraKeysModel(app: app); let i = InputLineModel(app: app, keys: k)
         let n = NativeUiModel(app: app); let f = FileSendModel(app: app)
         _ = [k, f] as [any LockSweeping]; _ = n.shownID; _ = s.status?.inputEnabled
-        let voice = VoiceModel(app: app)                      // T27m（段10）
+        let voice = VoiceModel(app: app)
         await voice.startForScreen(restoreToInputLine: { i.restore($0) })?.value
         s.reopenTapped(); s.screenSheetChanged(shown: false); s.panelLayoutChanged(shown: true, compactWidth: true)
         k.touchDown(ExtraKeys.fixedRow[0], y: 0); k.touchUp(); _ = k.handleLabel
@@ -61,6 +61,30 @@ import IkesuLink
         XCTAssertTrue(s.inputFieldEnabled)
         XCTAssertTrue(s.screenOperable)
         XCTAssertEqual(s.machineName, "PC a", "操作できる間は閲覧のみの印を付けない")
+    }
+
+    /// 画面の番号が無い間（開く前・閉じた後）は、操作できない。外付けキーを取らない（currentTarget は変えない = ファイルを預かる用途）
+    func testScreenOperableNeedsAScreenNumber() async throws {
+        let (app, w) = startedApp()
+        kept = app
+        let link = try await addOperable(app, w, machineOf("a"))
+        let s = ScreenModel(app: app)
+        XCTAssertNil(app.screen.screenId, "前提: 開く前は、画面の番号が無い")
+        XCTAssertNotNil(app.screen.currentTarget(), "対照: 送り先（currentTarget）は、今までどおり返す")
+        XCTAssertFalse(s.screenOperable, "開く前は、操作できない")
+
+        let t = ScreenTerminalStub()
+        stub = t
+        app.attachTerminal(t)
+        t.onSize?(80, 24)
+        try await waitFor { link.sent.contains { $0["type"]?.stringValue == "screen_open" } }
+        link.emit(.message(jmsg("screen_opened", ["screen": .int(5)])))
+        try await waitFor { app.screen.screenId == 5 }
+        XCTAssertTrue(s.screenOperable, "開いたら操作できる")
+
+        link.emit(.message(jmsg("screen_closed", ["screen": .int(5)])))
+        try await waitFor { app.screen.screenId == nil }
+        XCTAssertFalse(s.screenOperable, "閉じた後は、操作できない")
     }
 
     func testReadOnlyMachineNameHasSuffix() async throws {
