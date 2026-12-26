@@ -37,6 +37,18 @@ e1_stop_host() {
   E1_HOST_DIR=""
 }
 
+# S13 が選ぶファイルを、端末の「ファイル」の「この iPhone 内」（iPad では「この iPad 内」）に1つ置く。端末が起動した後に呼ぶ。引数: 端末の名前
+e1_place_upload() {
+  local groups dir
+  groups="$(xcrun simctl get_app_container "$1" com.apple.DocumentsApp groups)" || return 1
+  dir="$(awk -F'\t' '$1 == "group.com.apple.FileProvider.LocalStorage" { print $2 }' <<< "$groups")"
+  if [ -z "$dir" ] || [ ! -d "$dir" ]; then
+    echo "失敗: 端末の「ファイル」の置き場が分からない: $1" >&2
+    return 1
+  fi
+  ( cd "$dir" && mkdir -p "File Provider Storage" && printf 'ikesu-s13-upload\n' > "File Provider Storage/s13-upload.txt" )
+}
+
 # 1台ぶんの E1: 相手を立てる → UI テスト（本物の相手が要る試験）→ アプリの単体試験と軽い UI テスト → 相手を止める。
 # 引数: 端末の部品名（iphone・ipad）、端末の名前。1つでも失敗したら、そこで止めて失敗で返す。
 e1_device_run() {
@@ -49,7 +61,8 @@ e1_device_run() {
   trap 'e1_stop_host || true' EXIT   # 元の失敗の値を変えない
   export IKESU_E2E_DIR="$T"
   export TEST_RUNNER_IKESU_E2E_DIR="$T"
-  run_ui_tests ".build/ui-$d.xcresult" "$device" "UITests/required-e1-$d.txt" || rc=$?
+  UI_TEST_PREPARE=e1_place_upload UI_TEST_ALLOWANCE=180 \
+    run_ui_tests ".build/ui-$d.xcresult" "$device" "UITests/required-e1-$d.txt" || rc=$?
   if [ "$rc" -eq 0 ]; then
     check_result ".build/ui-$d.xcresult" "UITests/required-e1-$d.txt" || rc=$?
   fi
