@@ -515,6 +515,22 @@ final class ScreenSessionTests: ScreenSessionTestCase {
         XCTAssertEqual(acceptedCount(link, "screen_open"), 2)
     }
 
+    /// 作り直しの中で端末が PC に答える時は、新しい画面の許可に従う（前の画面の許可を使わない）
+    func testReplyWhileRebuildingFollowsTheNewScreen() async throws {
+        for allowed in [false, true] {
+            let (rig, s) = try await fixture()
+            let link = rig.links.made[0]
+            func opened(_ n: Int64, _ allowed: Bool) -> JSONValue { cmsg("screen_opened", ["screen": .int(n), "terminal_reply": .bool(allowed)]) }
+            s.viewSize(cols: 80, rows: 24)
+            XCTAssertEqual(s.handle(message: opened(5, !allowed), source: "A", generation: 1), .opened)
+            s.onReset = { [unowned s] in s.cellSizeChanged(width: 9, height: 18) }
+            rig.clock.advance(by: .seconds(6))
+            XCTAssertEqual(s.handle(message: screenClosed(5), source: "A", generation: 1), .closedReopening)
+            XCTAssertEqual(s.handle(message: opened(6, allowed), source: "A", generation: 1), .opened)
+            XCTAssertEqual(acceptedCount(link, "screen_reply"), allowed ? 1 : 0)
+        }
+    }
+
     /// 狭すぎて PC に大きさを知らせない間も、届いた画像は、今の端末の列数で判定する
     func testImageLimitsFollowTheTerminalWhileTooSmall() async throws {
         let (rig, s) = try await fixture()

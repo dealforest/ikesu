@@ -381,13 +381,13 @@ import IkesuCore
             manualReopenRequired = true
             return .closedNeedsManualReopen
         }
-        // 採用: 応答待ちを解き、番号を今の画面にして、端末を作り直す（作り直すと、端末が大きさをその場で知らせることがある。番号が先でないと、もう1つ開いてしまう）
+        // 採用: 応答待ちを解き、今の画面をこの番号に替え終えてから、端末を作り直す（作り直しの中で、端末が大きさを知らせることがある。先に作り直すと、もう1つ開く・前の画面の許可で応答する）
         opening[srcID] = nil
         cancelSizeWait()
         screenId = n
-        resetTerminal()
         acceptedAt = elapsed()
         terminalReplyAllowed = message.bool("terminal_reply")
+        resetTerminal()
         for part in o.early where part.screen == n {
             guard processScreenBytes(part.bytes) else { return closeOverflowed() }
         }
