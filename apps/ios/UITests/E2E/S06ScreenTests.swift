@@ -64,16 +64,20 @@ final class S06ScreenTests: E2ECase {
         let app = try startRegisteredApp()
         let s6 = "s6.txt"
 
-        // 行 1: `echo on` → Enter（文字だけ）、`e >> ~/s6.txt` → Enter（文字だけ）。ここではファイルができていない。空の Enter で初めて実行される
+        // 行 1: `echo on`・`e >> ~/s6`・`.txt` を、1つずつ Enter で送る（どれも文字だけ）。ここではファイルができていない。空の Enter で初めて実行される。
+        // 3つに分けるのは、途中の Enter が改行を送っていれば `s6` ができて残るから（すぐ見て「まだ無い」だけでは、PC の処理が遅れていても通ってしまう）
         typeIntoInput(app, "echo on")
         tapEnter(app)
         assertInputEmpty(app, "1 の文字を送った後")
-        typeIntoInput(app, "e >> ~/s6.txt")
+        typeIntoInput(app, "e >> ~/s6")
+        tapEnter(app)
+        typeIntoInput(app, ".txt")
         tapEnter(app)
         XCTAssertNil(pcText("A", s6), "空の Enter の前に、PC の s6.txt ができている（文字だけで実行された）")
         tapEnter(app)
         XCTAssertTrue(waitUntil(within: 20) { self.lines(self.pcText("A", s6)) == ["one"] },
                       "PC 側の s6.txt が one の1行にならない: \(pcText("A", s6) ?? "無い")")
+        XCTAssertNil(pcText("A", "s6"), "途中の Enter で、書きかけの行が実行された（s6 ができている）")
 
         // 同じ形で two。空の Enter の前は、まだ1行（one）のまま
         typeIntoInput(app, "echo tw")
@@ -231,6 +235,7 @@ final class S06ScreenTests: E2ECase {
         let separator = element(app, "nativeMenu.item.2")
         XCTAssertTrue(waitHittable(separator, timeout: 10), "区切りの行（nativeMenu.item.2）が押せない")
         let before = try paneList()
+        XCTAssertTrue(before.contains("s7-ok"), "前提: 一覧に、見ているペインがある")
         separator.tap()
         XCTAssertTrue(waitHittable(element(app, "nativeMenu.item.0"), timeout: 10),
                       "区切りの行を押したら、メニューが閉じた（nativeMenu.item.2 の存在: \(separator.exists)、画面の部品: \(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'nativeMenu.'")).count)）")
