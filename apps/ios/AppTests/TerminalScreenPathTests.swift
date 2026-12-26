@@ -51,6 +51,10 @@ import IkesuFeatures
         window?.addSubview(host)
         host.frame = CGRect(x: 0, y: 0, width: 400, height: 300)
         host.layoutIfNeeded()
+        func isRed(_ col: Double, _ row: Double) throws -> Bool {
+            let p = try XCTUnwrap(terminalPixel(host, cols: col, rows: row))
+            return p.r > 200 && p.g < 60 && p.b < 60
+        }
         let cell = host.cellPixels
         let width = cell.width * 3, height = cell.height * 2
         let red = Data([UInt8](repeating: 0, count: width * height * 3).enumerated().map { $0.offset % 3 == 0 ? 255 : 0 }).base64EncodedString()
@@ -63,13 +67,15 @@ import IkesuFeatures
         }
         sent += "\u{1B}_Ga=p,i=7,p=1,c=0,r=0,z=-101,C=1,q=2;\u{1B}\\\u{1B}[8;1Hok"
         let link = try await addOperableWithScreen(app, w, "A", terminal: host)
+        // 前の絵を描き終えて、画面が落ち着いた所へ届いた時に、自分で描き直すことまで見る（落ち着く前に届くと、1回目の絵にまとまってしまう）
+        XCTAssertFalse(try isRed(2.5, 1.5))
+        try await Task.sleep(for: .milliseconds(60))
         link.emit(.message(jmsg("screen_data", ["screen": .int(1), "data": .string(Data(sent.utf8).base64EncodedString())])))
         try await waitFor { host.cellRows()[7].joined().hasPrefix("ok") }
 
-        func isRed(_ col: Double, _ row: Double) throws -> Bool {
-            let p = try XCTUnwrap(terminalPixel(host, cols: col, rows: row))
-            return p.r > 200 && p.g < 60 && p.b < 60
-        }
+        // 端末は、受けた物を次の画面の更新（約 17 ミリ秒後）にまとめて描く。文字が入ったすぐ後は、まだ前の絵
+        let deadline = ContinuousClock.now + .seconds(3)
+        while try !isRed(2.5, 1.5), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
         XCTAssertTrue(try isRed(2.5, 1.5), "左上のマス")
         XCTAssertTrue(try isRed(4.5, 2.5), "右下のマス")
         XCTAssertFalse(try isRed(1.5, 1.5), "左の外")
