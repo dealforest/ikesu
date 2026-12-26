@@ -1694,9 +1694,7 @@ PR は fork（`dealforest/ikesu`）から `kazuph/ikesu` の `main` へ出す。
 | 項目 | 影響 | 確かめ方 |
 |---|---|---|
 | 表示の `c`・`r` の上限（列数・行数の4倍、1,000、面積 100,000）を、本物の出力が超えないか | 5.2節 | 本物から採った材料に画像が入らなかった（`e2e/README.md`）。守りの試験は、別に作った列で行っている。超えたときは絵が出ないだけで、落ちない |
-| 署名なしのシミュレータ向けのビルドで、Keychain がアプリ（Bundle ID）ごとに分かれるか | 9.4節の「保存する場所を分ける」 | `check.sh e1-final` |
-| `xcresulttool merge` の後に `xccov` が合わせた数字を出すか。アプリ本体のカバレッジ 90% に届くか | 9.1節の B | `check.sh e1-final` |
-| CI のランナーの Xcode | 9.6節のジョブ | CI を足すときに確かめる |
+| CI のランナー（`xcode-27`）で `k3` が通るか | 9.6節のジョブ | PR を出した時の CI |
 | iOS 26 での動作 | 最低の版 | 手段が無い |
 | 置いている表示の合計（画面 8 枚分）を、本物の出力が超えないか | 5.2節 | 同じ場所に画像を何枚も重ねる物でなければ超えない（見えている画像だけが届くため）。超えたときは、後の絵が出ないだけ |
 | 端末内の文字起こしの日本語の精度、生体認証つきの鍵の挙動 | 使い勝手、安全 | 実機 |
@@ -1710,6 +1708,8 @@ PR は fork（`dealforest/ikesu`）から `kazuph/ikesu` の `main` へ出す。
 | メニューとダイアログの合図が、本物の bridge を通しても、測ったとおりか | 同じ | `check.sh g2`、UI テストの S7 |
 | 本物の中継が、取り消し・401・403・bridge の停止で返す応答 | 間違ったタグは 401、取り消した端末は 403、つないだ後の取り消しは 1008 `device revoked`。bridge の停止は、測った時は 1001 `bridge gone` | `IkesuLinkProbeTests`（`check.sh` の P1）。試験が固定するのは、401・403・1008 と理由の文、bridge の停止が 1001・1012・1013 のどれかで「bridge が居ない」と読めること。停止の理由の文と、1000・1008 の届く順は、試験では固定しない（どちらの順でも同じ結果になる作り。8章） |
 | 一時停止で、S16・S17b の順を毎回作れるか | 作れる | UI テストの S16・S17 |
+| 署名なしのシミュレータ向けのビルドで、Keychain がアプリ（Bundle ID）ごとに分かれるか | 分かれる（UITest の構成で書いた物を、Debug の構成からは読めない） | `check.sh e1-final` |
+| `xcresulttool merge` の後に `xccov` が合わせた数字を出すか。アプリ本体のカバレッジ 90% に届くか | 出す。届く（iPhone と iPad を合わせて 91.19%、除いた行は 9.48%） | `check.sh e1-final` |
 | SwiftTerm の `TerminalView` を、第一応答者にならない表示だけの部品にできるか | できる（`PassiveTerminalView`） | `TerminalHostViewTests` |
 | Kitty の画像が、実際に画面に出たことを見られるか | 描いた画面の色で見られる | `TerminalHostViewTests` の `testPlacedKittyImageIsDrawnRed` |
 | `NSItemProvider.suggestedName` に、写真の元のファイル名が入るか（拡張子が付くか） | 名前は入るが、拡張子は付かない。中身の種類から付ける | シミュレータの写真で、PC に保存された名前を見た。UI テストの S13、`PickerSheetsTests` |
