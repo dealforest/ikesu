@@ -137,7 +137,7 @@ e1_reclaim() {
           rc=1
           continue
         fi
-        if printf '%s\n' "$devices" | grep -q "($udid)"; then
+        if [[ "$devices" == *"($udid)"* ]]; then   # パイプで grep -q に渡さない（先に見つけて閉じると、書く側が落ちて「無い」になる）
           echo "前の回の端末を片付ける: $udid"
           e1_drop_device "$udid" || rc=1
         else
