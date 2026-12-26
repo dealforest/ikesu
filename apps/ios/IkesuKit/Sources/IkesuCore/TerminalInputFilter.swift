@@ -65,6 +65,7 @@ public struct TerminalInputFilter {
     private var placed: [Int: [Int: Int]] = [:]   // 端末に置いている表示。画像の番号 → 配置の番号 → 面積（c × r。仮想の配置は 0）
     private var placedCells = 0           // 面積の合計
     private var placedCount = 0           // 置いている表示の数
+    private var unnumbered = 0            // 番号の無い仮想の配置を覚えるための番号（負の数）
     private var cells: TerminalCellGuard
 
     public init(limits: Limits = Limits()) {
@@ -99,6 +100,7 @@ public struct TerminalInputFilter {
         placed = [:]
         placedCells = 0
         placedCount = 0
+        unnumbered = 0
         cells = TerminalCellGuard(maxScalars: limits.cellScalars, maxKinds: limits.cellKinds)
     }
 
@@ -557,7 +559,7 @@ public struct TerminalInputFilter {
             guard let png = Self.pngSize(p), png.width >= 1, png.height >= 1,
                   png.width <= limits.kittyPixels / png.height else { return }
         }
-        if let expected, Self.decodedLength(base64: p.count, pad: more == 0 ? Self.trailingPad(p) : 0) > expected {
+        if let expected, !Self.sizeFits(Self.decodedLength(base64: p.count, pad: more == 0 ? Self.trailingPad(p) : 0), expected, final: more == 0) {
             return
         }
         guard totalBytes + p.count <= limits.kittyTotalBytes else { return }
@@ -570,6 +572,11 @@ public struct TerminalInputFilter {
         } else {
             complete(id, p.count)
         }
+    }
+
+    /// 復号した長さが、画素数から決まる長さに合うか。途中は超えないこと、最後はちょうど（足りないと、端末は新しい画像を断り、前の画像を持ち続ける。KittyGraphics.swift:663-666, 681-684）
+    private static func sizeFits(_ decoded: Int, _ expected: Int, final: Bool) -> Bool {
+        final ? decoded == expected : decoded <= expected
     }
 
     private mutating func continueTransfer(_ c: KittyCommand, _ out: inout [UInt8]) {
@@ -592,7 +599,7 @@ public struct TerminalInputFilter {
             return
         }
         let decoded = Self.decodedLength(base64: length, pad: final ? Self.trailingPad(c.payload) : 0)
-        if let expected = t.expected, decoded > expected {
+        if let expected = t.expected, !Self.sizeFits(decoded, expected, final: final) {
             interrupt(&out)
             return
         }
@@ -607,10 +614,12 @@ public struct TerminalInputFilter {
         }
     }
 
-    /// 転送が終わった画像を、置いたものとして数える（同じ番号は置き換える）。
+    /// 転送が終わった画像を、置いたものとして数える。同じ番号の送り直しは、**大きい方**で数える
+    /// （中身の壊れた PNG は端末が断り、前の画像が残る。どちらが残ったかは、ここからは分からない）。
     private mutating func complete(_ id: Int, _ count: Int) {
-        if let old = stored[id] { totalBytes -= old }
-        stored[id] = count
+        let old = stored[id] ?? 0
+        totalBytes -= min(old, count)
+        stored[id] = max(old, count)
     }
 
     /// 転送の途中の異常。端末に、ためた分を捨てさせる列を1つ渡す（m=0 の片は渡さない）。
@@ -639,19 +648,25 @@ public struct TerminalInputFilter {
               dc <= min(cols * limits.kittyDisplayFactor, limits.kittyDisplayMax),
               dr <= min(rows * limits.kittyDisplayFactor, limits.kittyDisplayMax),
               dc * dr <= limits.kittyDisplayCells,
-              place(image: image, placement: placement, area: virtual ? 0 : dc * dr) else { return }
+              place(image: image, placement: placement, area: virtual ? 0 : dc * dr, &out) else { return }
         Self.emit(c.body, &out)
     }
 
-    /// 置いている表示として数える。合計が上限を超えるなら、数えずに false。同じ番号の組は置き換え（SwiftTerm も、前の絵を両方の画面から消して置く。KittyGraphics.swift:1129-1131, 1416-1427）。
-    /// 小さくなる置き換えは、画面が狭くなって上限を超えている間も通す
-    private mutating func place(image: Int, placement: Int, area: Int) -> Bool {
-        let old = placed[image]?[placement]
+    /// 置いている表示として数える。合計が上限を超えるなら、数えずに false。同じ番号の組は置き換え（小さくなる置き換えは、画面が狭くなって上限を超えている間も通す）。
+    /// **小さくなる置き換えの前には、前の表示を消す列を端末へ渡す**: SwiftTerm は、切り抜きの範囲や画像の中身が悪いと、前の表示を消さずに戻る（KittyGraphics.swift:1061-1094, 1129-1131）。消さないと、大きな表示を残したまま、小さい方で数えることになる。
+    /// 番号の無い仮想の配置（p=0）は、SwiftTerm が毎回新しい番号で覚えて置き換えない（1014, 1201-1209）ので、1回ごとに1つと数える
+    private mutating func place(image: Int, placement: Int, area: Int, _ out: inout [UInt8]) -> Bool {
+        if placement == 0 { unnumbered -= 1 }
+        let key = placement == 0 ? unnumbered : placement
+        let old = placed[image]?[key]
         guard old != nil || placedCount < limits.kittyPlacements else { return false }
         guard area <= old ?? 0 || placedCells - (old ?? 0) + area <= limits.kittyPlacedScreens * cols * rows else { return false }
+        if let old, area < old {
+            Self.emit(Array("a=d,d=i,i=\(image),p=\(placement),q=2;".utf8), &out)
+        }
         placedCells += area - (old ?? 0)
         if old == nil { placedCount += 1 }
-        placed[image, default: [:]][placement] = area
+        placed[image, default: [:]][key] = area
         return true
     }
 

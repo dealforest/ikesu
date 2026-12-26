@@ -228,15 +228,39 @@ import IkesuCore
         expectOKAfter(view, pipe: &pipe, "守りの上限ちょうどの表示")
     }
 
+    /// 切り抜きの範囲が画像の外だと、端末は前の絵を消さずに断る（KittyGraphics.swift:1061-1094）。守りは、小さくする置き換えの前に前の絵を消すので、大きな絵が残らない
+    func testRefusedSmallerReplacementLeavesNoOldPicture() throws {
+        let picture = Array("\u{1b}_Ga=t,t=d,f=24,s=2,v=2,i=1,m=0;/wAA/wAA/wAA/wAA\u{1b}\\\u{1b}_Ga=p,i=1,p=1,c=4,r=2,C=1\u{1b}\\".utf8)
+        let refused = Array("\u{1b}_Ga=p,i=1,p=1,c=1,r=1,x=9,C=1\u{1b}\\".utf8)
+        let plain = host()
+        defer { plain.removeFromSuperview() }
+        plain.feed(Data(picture))
+        assertCenterIsRed(plain, "対照の前提: 絵が出ている")
+        plain.feed(Data(refused))
+        plain.terminalView?.setNeedsDisplay(plain.bounds)
+        assertCenterIsRed(plain, "対照: 守りが無いと、断られた置き換えの後も、前の絵が残る")
+
+        let view = host()
+        defer { view.removeFromSuperview() }
+        var pipe = Pipe()
+        send(picture, to: view, pipe: &pipe)
+        assertCenterIsRed(view, "前提: 絵が出ている")
+        send(refused, to: view, pipe: &pipe)
+        view.terminalView?.setNeedsDisplay(view.bounds)   // 端末は描き直しを次の画面の更新までためるので、今の中身で描かせる
+        let pixel = try XCTUnwrap(terminalPixel(view, cols: 2.0, rows: 1.0))
+        XCTAssertLessThan(pixel.r, 100, "前の絵が残っていない（R,G,B = \(pixel.r),\(pixel.g),\(pixel.b)）")
+        expectOKAfter(view, pipe: &pipe, "断られた置き換えの後")
+    }
+
     /// 合計の上限（128 KB）: 1枚 64 KB（base64）を2枚で合計ちょうどになり、3枚目の始めの片（4 KB）が超えるので、何も端末に渡さない
     func testTotalImageLimitDropsOverflowingStart() {
         var limits = TerminalInputFilter.Limits()
         limits.kittyImageBytes = 64 << 10
         limits.kittyTotalBytes = 128 << 10
         var pipe = Pipe(limits: limits)
-        func imageStream(_ id: Int) -> [UInt8] {   // 16 片 × 4096 = 64 KB（base64）。復号は 48 KB。s・v は 150 × 150 で足りる
+        func imageStream(_ id: Int) -> [UInt8] {   // 16 片 × 4096 = 64 KB（base64）。復号は 48 KB = 128 × 128 × 3
             let piece = repeated("A", 4096)
-            var s = Array("\u{1b}_Ga=t,t=d,f=24,s=150,v=150,i=\(id),m=1;".utf8) + piece + Array("\u{1b}\\".utf8)
+            var s = Array("\u{1b}_Ga=t,t=d,f=24,s=128,v=128,i=\(id),m=1;".utf8) + piece + Array("\u{1b}\\".utf8)
             for _ in 0..<14 { s += Array("\u{1b}_Gm=1;".utf8) + piece + Array("\u{1b}\\".utf8) }
             s += Array("\u{1b}_Gm=0;".utf8) + piece + Array("\u{1b}\\".utf8)
             return s

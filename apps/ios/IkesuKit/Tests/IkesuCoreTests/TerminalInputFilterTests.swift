@@ -333,15 +333,37 @@ final class TerminalInputFilterTests: XCTestCase {
     }
 
     func testKittyPixelLimitBoundary() {
-        XCTAssertTrue(passes(kitty("a=t,t=d,f=24,s=16000000,v=1,i=1,m=0;AAAA")))
-        XCTAssertTrue(drops(kitty("a=t,t=d,f=24,s=16000001,v=1,i=1,m=0;AAAA")))
-        XCTAssertTrue(drops(kitty("a=t,t=d,f=24,s=9999999999,v=1,i=1,m=0;AAAA")))
-        XCTAssertTrue(drops(kitty("a=t,t=d,f=24,s=1,v=9999999999,i=1,m=0;AAAA")))    // 掛けると大きい（落ちずに捨てる）
+        XCTAssertTrue(passes(kitty("a=t,t=d,f=24,s=16000000,v=1,i=1,m=1;AAAA")))
+        XCTAssertTrue(drops(kitty("a=t,t=d,f=24,s=16000001,v=1,i=1,m=1;AAAA")))
+        XCTAssertTrue(drops(kitty("a=t,t=d,f=24,s=9999999999,v=1,i=1,m=1;AAAA")))
+        XCTAssertTrue(drops(kitty("a=t,t=d,f=24,s=1,v=9999999999,i=1,m=1;AAAA")))    // 掛けると大きい（落ちずに捨てる）
     }
 
     func testKittyDecodedSizeMustNotExceedTheImage() {
         XCTAssertTrue(drops(kitty("a=t,t=d,f=24,s=1,v=1,i=1,m=0;AAAAAAAA")))   // 6 バイト > 3
         XCTAssertTrue(drops(kitty("a=t,t=d,f=24,s=1,v=1,i=1,m=1;AAAAAAAA")))
+    }
+
+    /// 足りない画像も通さない。端末は断って、同じ番号の前の画像を持ち続けるので、数え方がずれる
+    func testKittyDecodedSizeMustMatchAtTheEnd() {
+        XCTAssertTrue(drops(kitty("a=t,t=d,f=24,s=2,v=1,i=1,m=0;AAAA")))   // 3 バイト < 6
+        XCTAssertTrue(drops(kitty("a=t,t=d,f=32,s=1,v=1,i=1,m=0;AAAA")))   // 3 バイト < 4
+        let start = kitty("a=t,t=d,f=24,s=3,v=1,i=1,m=1;AAAA")
+        XCTAssertEqual(run(start + kitty("m=0;AAAA") + "ok"), start + E + "_Ga=d,d=I,i=1,q=2;" + ST + "ok", "分割の最後で足りなければ、途中の異常と同じ")
+        XCTAssertEqual(run(start + kitty("m=0;AAAAAAAA") + "ok"), start + kitty("m=0;AAAAAAAA") + "ok")
+    }
+
+    /// 送り直した画像は、大きい方で数える。中身の壊れた PNG は端末が断り、前の大きな画像が残る
+    func testKittyResendingASmallerImageKeepsCountingTheLargerOne() {
+        var limits = Filter.Limits()
+        limits.kittyTotalBytes = 80
+        let large = kitty("a=t,t=d,f=24,s=12,v=1,i=1,m=0;" + String(repeating: "A", count: 48))
+        let small = kitty("a=t,t=d,f=100,i=1,m=0;" + pngHead(width: 2, height: 2))   // 32 文字。画素のデータが無い PNG
+        let next = kitty("a=t,t=d,f=24,s=9,v=1,i=2,m=0;" + String(repeating: "A", count: 36))   // 48 + 36 は超え、32 + 36 なら収まる
+        XCTAssertEqual(run(large + small + next, limits: limits), large + small)
+        XCTAssertEqual(run(small + next, limits: limits), small + next, "前提: 小さい方だけなら入る")
+        let delete = kitty("a=d,d=I,i=1;")
+        XCTAssertEqual(run(large + small + delete + next, limits: limits), large + small + delete + next, "画像ごと消せば空く")
     }
 
     func testKittyPNGHeaderIsChecked() {
@@ -360,10 +382,10 @@ final class TerminalInputFilterTests: XCTestCase {
     }
 
     func testKittyPaddingIsOnlyForTheLastPiece() {
-        let start = kitty("a=t,t=d,f=24,s=9,v=1,i=5,m=1;AAAA")
+        let start = kitty("a=t,t=d,f=32,s=2,v=1,i=5,m=1;AAAA")   // 8 バイトの画像
         XCTAssertTrue(drops(kitty("a=t,t=d,f=24,s=9,v=1,i=5,m=1;AAA=")))
         XCTAssertEqual(run(start + kitty("m=1;AAA=") + "ok"), start + E + "_Ga=d,d=I,i=5,q=2;" + ST + "ok")
-        XCTAssertEqual(run(start + kitty("m=0;AAA=") + "ok"), start + kitty("m=0;AAA=") + "ok")
+        XCTAssertEqual(run(start + kitty("m=0;AAAAAAA=") + "ok"), start + kitty("m=0;AAAAAAA=") + "ok")
     }
 
     func testResetForgetsATransferInProgressAndTheTotal() {
@@ -396,14 +418,14 @@ final class TerminalInputFilterTests: XCTestCase {
     func testKittyChunkSizeLimit() {
         let big = String(repeating: "A", count: 4_100)   // 4,096 を超える片
         XCTAssertTrue(drops(kitty("a=t,t=d,f=24,s=1000,v=1000,i=1,m=1;" + big)))
-        XCTAssertTrue(passes(kitty("a=t,t=d,f=24,s=1000,v=1000,i=1,m=0;" + String(repeating: "A", count: 4_096))))
+        XCTAssertTrue(passes(kitty("a=t,t=d,f=24,s=1024,v=1,i=1,m=0;" + String(repeating: "A", count: 4_096))))
     }
 
     func testKittyTotalBudgetWithinAnInterruptedTransfer() {
         var limits = Filter.Limits()
         limits.kittyTotalBytes = 12
         let first = kitty("a=t,t=d,f=24,s=2,v=1,i=1,m=0;AAAAAAAA")                  // 8 バイト
-        let second = kitty("a=t,t=d,f=32,s=2,v=2,i=2,m=1;AAAA")                      // 4 バイト（転送の途中）
+        let second = kitty("a=t,t=d,f=24,s=2,v=1,i=2,m=1;AAAA")                      // 4 バイト（転送の途中）
         let overflow = kitty("m=0;AAAA")                                             // 合計 12 → 16 で超える
         let third = kitty("a=t,t=d,f=24,s=1,v=1,i=3,m=0;AAAA")                       // 異常で捨てた分が残っていると超える
         let out = run(first + second + overflow + third + "ok", limits: limits)
@@ -435,7 +457,7 @@ final class TerminalInputFilterTests: XCTestCase {
     func testKittyImageLimitCountsEveryPiece() {
         var limits = Filter.Limits()
         limits.kittyImageBytes = 8
-        XCTAssertEqual(run(kitty("a=t,t=d,f=24,s=9,v=1,i=1,m=0;AAAAAAAAAAAA") + "ok", limits: limits), "ok")
+        XCTAssertEqual(run(kitty("a=t,t=d,f=24,s=3,v=1,i=1,m=0;AAAAAAAAAAAA") + "ok", limits: limits), "ok")
         let start = kitty("a=t,t=d,f=24,s=9,v=1,i=1,m=1;AAAA"), more = kitty("m=1;AAAA")
         XCTAssertEqual(run(start + more + more + "ok", limits: limits), start + more + E + "_Ga=d,d=I,i=1,q=2;" + ST + "ok")
     }
@@ -443,7 +465,7 @@ final class TerminalInputFilterTests: XCTestCase {
     func testKittyInterruptionsEmitOneDeleteAndDropTheRest() {
         var limits = Filter.Limits()
         limits.kittyTotalBytes = 1_000
-        let start = kitty("a=t,t=d,f=24,s=1,v=3,i=5,m=1;AAAA")
+        let start = kitty("a=t,t=d,f=24,s=1,v=2,i=5,m=1;AAAA")
         let delete5 = E + "_Ga=d,d=I,i=5,q=2;" + ST
         // 続きの片でない列（表示）が来た
         XCTAssertEqual(run(start + kitty("a=p,i=5,p=1,c=1,r=1;") + "ok"), start + delete5 + "ok")
@@ -458,9 +480,9 @@ final class TerminalInputFilterTests: XCTestCase {
     }
 
     func testKittyNewImageAfterAnInterruptionPasses() {
-        let start = kitty("a=t,t=d,f=24,s=1,v=3,i=5,m=1;AAAA")
+        let start = kitty("a=t,t=d,f=24,s=1,v=2,i=5,m=1;AAAA")
         let fresh = [
-            kitty("a=t,t=d,f=24,s=1,v=3,i=6,m=1;AAAA"),
+            kitty("a=t,t=d,f=24,s=1,v=2,i=6,m=1;AAAA"),
             kitty("m=0;AAAA"),
             kitty("a=p,i=6,p=1,c=1,r=1;"),
         ].joined()
@@ -486,7 +508,7 @@ final class TerminalInputFilterTests: XCTestCase {
     }
 
     func testKittyEmptyLastPieceAfterDataIsNormal() {
-        let parts = kitty("a=t,t=d,f=24,s=2,v=1,i=1,m=1;AAAA") + kitty("m=0;")
+        let parts = kitty("a=t,t=d,f=24,s=1,v=1,i=1,m=1;AAAA") + kitty("m=0;")
         XCTAssertEqual(run(parts + "ok"), parts + "ok", "合計が 4 あるので、空の最後の片は正常")
     }
 
@@ -523,7 +545,7 @@ final class TerminalInputFilterTests: XCTestCase {
         let four = oneImage(1) + oneImage(2) + oneImage(3)
         XCTAssertEqual(run(four + oneImage(4) + "ok", limits: limits), four + "ok", "4 件目（新しい番号）は通さない")
         // 通さなかった画像の続きも、通らない（転送は始まっていない）
-        let split = kitty("a=t,t=d,f=24,s=1,v=1,i=9,m=1;AAAA") + kitty("m=0;AAAA")
+        let split = kitty("a=t,t=d,f=24,s=1,v=1,i=9,m=1;AAAA") + kitty("m=0;")
         XCTAssertEqual(run(four + split + "ok", limits: limits), four + "ok")
     }
 

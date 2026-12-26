@@ -128,6 +128,8 @@ final class TerminalWorkLimitTests: XCTestCase {
         "\(esc)_Ga=p,\(virtual ? "U=1," : "")i=\(image),p=\(placement),c=\(c),r=\(r);\(esc)\\"
     }
     private func remove(_ image: Int, _ placement: Int) -> String { "\(esc)_Ga=d,d=i,i=\(image),p=\(placement);\(esc)\\" }
+    /// 小さくする置き換えの前に、守りが足す列
+    private func clear(_ image: Int, _ placement: Int) -> String { "\(esc)_Ga=d,d=i,i=\(image),p=\(placement),q=2;\(esc)\\" }
     private func removeImage(_ image: Int) -> String { "\(esc)_Ga=d,d=I,i=\(image);\(esc)\\" }
 
     /// 画面 8 枚分まで置ける。消した分・置き換えた分は空く
@@ -149,8 +151,39 @@ final class TerminalWorkLimitTests: XCTestCase {
         f.reset()
         f.setTerminalSize(cols: 50, rows: 20)
         for p in 1...8 { XCTAssertTrue(passes(show(1, p, 50, 20)), "作り直したら、数え直す") }
-        XCTAssertTrue(passes(show(1, 8, 10, 10)))
+        XCTAssertEqual(f.filter(Data(show(1, 8, 10, 10).utf8)), Data((clear(1, 8) + show(1, 8, 10, 10)).utf8))
         XCTAssertTrue(passes(show(1, 8, 50, 20)), "大きくする置き換えは、前の大きさを引いてから数える")
+    }
+
+    /// 小さくする置き換えの前には、前の表示を消す列を足す。SwiftTerm は、切り抜きの範囲が画像の外だと前の表示を消さずに戻るので、消さないと大きな絵が残る。
+    /// 同じ大きさ・大きくする置き換え・初めての表示には足さない（ikesu のふだんの出力は変わらない）
+    func testShrinkingAPlacementClearsTheOldOneFirst() {
+        var f = TerminalInputFilter()
+        f.setTerminalSize(cols: 50, rows: 20)
+        func feed(_ s: String) -> String { String(decoding: f.filter(Data(s.utf8)), as: UTF8.self) }
+        XCTAssertEqual(feed(show(1, 1, 10, 10)), show(1, 1, 10, 10))
+        XCTAssertEqual(feed(show(1, 1, 20, 5)), show(1, 1, 20, 5), "同じ面積")
+        XCTAssertEqual(feed(show(1, 1, 20, 10)), show(1, 1, 20, 10), "大きくする")
+        let outside = "\(esc)_Ga=p,i=1,p=1,c=1,r=1,x=999;\(esc)\\"
+        XCTAssertEqual(feed(outside), clear(1, 1) + outside)
+        XCTAssertEqual(feed(show(1, 1, 5, 5)), show(1, 1, 5, 5))
+        XCTAssertEqual(feed(show(1, 1, 5, 5, virtual: true)), clear(1, 1) + show(1, 1, 5, 5, virtual: true), "仮想の配置への置き換え")
+        XCTAssertEqual(feed(show(1, 0, 5, 5, virtual: true)), show(1, 0, 5, 5, virtual: true))
+    }
+
+    /// 番号の無い仮想の配置は、端末の中で置き換わらずに増えるので、1回ごとに1つと数える
+    func testUnnumberedVirtualPlacementsAreCountedEveryTime() {
+        var limits = TerminalInputFilter.Limits()
+        limits.kittyPlacements = 3
+        var f = TerminalInputFilter(limits: limits)
+        func passes(_ s: String) -> Bool { f.filter(Data(s.utf8)) == Data(s.utf8) }
+        let one = show(1, 0, 1, 1, virtual: true)
+        for n in 1...3 { XCTAssertTrue(passes(one), "\(n) 回目") }
+        XCTAssertFalse(passes(one), "上限の後")
+        XCTAssertTrue(passes(removeImage(1)))
+        XCTAssertTrue(passes(one), "画像ごと消すと空く")
+        f.reset()
+        for n in 1...3 { XCTAssertTrue(passes(one), "作り直した後の \(n) 回目") }
     }
 
     /// 転送の途中の異常で画像ごと消えた時も、その画像の表示の分が空く
@@ -171,7 +204,7 @@ final class TerminalWorkLimitTests: XCTestCase {
         func passes(_ s: String) -> Bool { f.filter(Data(s.utf8)) == Data(s.utf8) }
         for p in 1...8 { XCTAssertTrue(passes(show(1, p, 100, 40))) }
         f.setTerminalSize(cols: 50, rows: 20)
-        for p in 1...8 { XCTAssertTrue(passes(show(1, p, 50, 20)), "\(p)") }
+        for p in 1...8 { XCTAssertEqual(f.filter(Data(show(1, p, 50, 20).utf8)), Data((clear(1, p) + show(1, p, 50, 20)).utf8), "\(p)") }
         XCTAssertFalse(passes(show(1, 9, 1, 1)))
     }
 
