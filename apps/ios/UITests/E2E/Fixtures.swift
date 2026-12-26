@@ -139,7 +139,11 @@ struct Fixtures {
         XCTAssertTrue(input.waitForExistence(timeout: 10))
         input.tap()
         input.typeText(link)
-        app.descendants(matching: .any)["settings.addLink"].tap()
+        // 追加の行は、iPad の設定のシートでは下にあって、見えるまで送らないと押せない（UITests/Shared の関数で送る）
+        let addLink = app.descendants(matching: .any)["settings.addLink"]
+        XCTAssertTrue(addLink.waitForExistence(timeout: 10), "貼り付けの追加（settings.addLink）が出ない")
+        scrollIntoView(addLink, in: app)
+        addLink.tap()
 
         let confirm = app.alerts.buttons["pairing.confirm"].firstMatch  // 確認のボタンは、同じ名前の部品が入れ子で2つある
         XCTAssertTrue(confirm.waitForExistence(timeout: 10), "登録の確認（指紋）が出ない")
