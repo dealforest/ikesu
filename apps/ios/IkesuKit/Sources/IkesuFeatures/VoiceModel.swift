@@ -58,12 +58,11 @@ import IkesuLink
         return begin(.screen(source: source ?? ""), source: source, target: app.screen.currentTarget(), restore: restoreToInputLine)
     }
     /// コメントへ足す。文字になったら、**その判断待ちの下書き（app.answers）に VoiceText.append で足す**（詳細を離れていても足す）。**足すのは、その判断待ちが store.items にあり、その PC の本文を読めて（canReadBody。切れて閲覧のみ、を含む）、status が .idle・.failed の時だけ。ほかは、黙って捨てる**（知らせを出さない。文字にしている間は answer(voiceBusy:) が送らせないので、「送った後に終わる」は、画面の操作からは起きない）
-    /// **PC は、判断待ちから引く**（呼ぶ側に渡させない。別の PC を渡すと、その PC の鍵がかかっても止まらない）。一覧に無い・見出しだけ（鍵がかかった後）なら、始めない
-    @discardableResult public func startForComment(decisionId: String) -> Task<Void, Never>? {
+    /// **始められるのは、今開いている詳細からだけ**（detail.canStartVoice を、押した時にここで見る。閲覧のみ・閉じた詳細・コメントの無い判断待ちからは、始めない。画面の 🎤 が押せるかと同じ1つの条件）。判断待ちと PC は、その詳細から引く。始めた後に閲覧のみになった時は、続ける
+    @discardableResult public func startForComment(_ detail: DecisionDetailModel) -> Task<Void, Never>? {
         message = nil
-        guard state == .idle,
-              let item = app.store.items.first(where: { $0.id == decisionId }), !app.connections.isLocked(item) else { return nil }
-        return begin(.comment(decisionId: decisionId), source: item.source, target: nil, restore: nil)
+        guard state == .idle, detail.canStartVoice else { return nil }
+        return begin(.comment(decisionId: detail.decisionId), source: detail.source, target: nil, restore: nil)
     }
     /// 録音を止めて、結果を行き先へ。空 =「声を聞き取れませんでした」、SpeechFailure.noAudio =「録音できませんでした」、.failed = その文（無ければ「文字起こしに失敗しました」）。5秒で返らなければ speech.cancel() して「文字起こしに失敗しました」。**stop() の返り・投げ・5秒の時計のどれも、上の番号の決まりを通す**（文字にしている間に cancel()・片付けで止まり、その後に別の録音が始まっていれば、遅れた結果も時計も、何もしない）
     public func stop() async {

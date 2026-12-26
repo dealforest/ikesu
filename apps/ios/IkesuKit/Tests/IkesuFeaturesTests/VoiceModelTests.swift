@@ -94,6 +94,13 @@ private func voiceSnapshot() -> JSONValue {
     try await waitFor { app.store.items.contains { $0.id == id } }
 }
 
+/// その判断待ちの詳細を開く（コメントの録音は、今開いている詳細からだけ始められる）。パネルは app が持つ
+@MainActor private func detailOf(_ app: AppModel, _ id: String) throws -> DecisionDetailModel {
+    let panel = DecisionsPanelModel(app: app)
+    panel.open(id: id)
+    return try XCTUnwrap(panel.detail)
+}
+
 /// 判断待ち d1・d2 を持ち、操作できる PC が A だけある AppModel（コメントの録音を始められる、いちばん小さい形）
 @MainActor private func voiceCommentApp() async throws -> (AppModel, World, VoiceSpeech) {
     let (app, w, sp) = voiceApp()
@@ -208,7 +215,7 @@ final class VoiceModelTests: XCTestCase {
         let v = VoiceModel(app: app)
         await v.startForScreen(restoreToInputLine: { _ in })?.value
         XCTAssertEqual(v.message, "この端末では端末内の文字起こしが使えません")
-        await v.startForComment(decisionId: "A~d1")?.value
+        try await v.startForComment(detailOf(app, "A~d1"))?.value
         XCTAssertEqual(v.message, "この端末では端末内の文字起こしが使えません")
         XCTAssertEqual(v.state, .idle)
         XCTAssertNil(v.owner)
@@ -229,7 +236,8 @@ final class VoiceModelTests: XCTestCase {
         XCTAssertFalse(v.buttonEnabled(for: screen, canStart: false))
 
         sp.holdAccess = true
-        let starting = Task { await v.startForComment(decisionId: "A~d1")?.value }
+        let pressed1 = try detailOf(app, "A~d1")
+        let starting = Task { await v.startForComment(pressed1)?.value }
         try await waitFor { sp.pendingAccess == 1 }
         XCTAssertEqual(v.state, .preparing)
         XCTAssertFalse(v.buttonEnabled(for: mine, canStart: true), "準備中は、どの持ち主の 🎤 も押せない")
@@ -260,9 +268,11 @@ final class VoiceModelTests: XCTestCase {
         let (app, _, sp) = try await voiceCommentApp()
         let v = VoiceModel(app: app)
         sp.holdAccess = true
-        let first = Task { await v.startForComment(decisionId: "A~d1")?.value }
+        let pressed2 = try detailOf(app, "A~d1")
+        let first = Task { await v.startForComment(pressed2)?.value }
         try await waitFor { sp.pendingAccess == 1 }
-        let second = Task { await v.startForComment(decisionId: "A~d1")?.value }
+        let pressed3 = try detailOf(app, "A~d1")
+        let second = Task { await v.startForComment(pressed3)?.value }
         await second.value
         XCTAssertEqual(sp.accessCalls, 1)
         XCTAssertEqual(v.state, .preparing)
@@ -276,9 +286,9 @@ final class VoiceModelTests: XCTestCase {
     @MainActor func testStartWhileRecordingOrTranscribingChangesNothing() async throws {
         let (app, _, sp) = try await voiceCommentApp()
         let v = VoiceModel(app: app)
-        await v.startForComment(decisionId: "A~d1")?.value
+        try await v.startForComment(detailOf(app, "A~d1"))?.value
         await v.startForScreen(restoreToInputLine: { _ in })?.value
-        await v.startForComment(decisionId: "A~d2")?.value
+        try await v.startForComment(detailOf(app, "A~d2"))?.value
         XCTAssertEqual(v.state, .recording)
         XCTAssertEqual(v.owner, .comment(decisionId: "A~d1"))
         XCTAssertEqual(sp.accessCalls, 1)
@@ -287,7 +297,7 @@ final class VoiceModelTests: XCTestCase {
         sp.holdStop = true
         let stopping = Task { await v.stop() }
         try await waitFor { sp.pendingStop == 1 }
-        await v.startForComment(decisionId: "A~d2")?.value
+        try await v.startForComment(detailOf(app, "A~d2"))?.value
         XCTAssertEqual(v.state, .transcribing)
         XCTAssertEqual(v.owner, .comment(decisionId: "A~d1"))
         XCTAssertEqual(sp.accessCalls, 1)
@@ -300,7 +310,7 @@ final class VoiceModelTests: XCTestCase {
         for event in ["lock", "leave", "cancel"] {
             let (app, _, sp) = try await voiceCommentApp()
             let v = VoiceModel(app: app)
-            let starting = v.startForComment(decisionId: "A~d1")
+            let starting = try v.startForComment(detailOf(app, "A~d1"))
             XCTAssertEqual(v.state, .preparing, "\(event): 待たずに、準備中になっている")
             XCTAssertEqual(v.owner, .comment(decisionId: "A~d1"))
             switch event {
@@ -316,17 +326,46 @@ final class VoiceModelTests: XCTestCase {
         }
     }
 
-    /// 本文を読めない判断待ち（鍵がかかって見出しだけ・一覧に無い）のコメントは、始めない
-    @MainActor func testCommentDoesNotStartWhenBodyIsNotReadable() async throws {
-        let (app, _, sp) = try await voiceCommentApp()
-        let v = VoiceModel(app: app)
-        XCTAssertNil(v.startForComment(decisionId: "A~nai"))
-        app.connections.lock(source: "A", reason: .operateRequired)
-        XCTAssertTrue(app.store.items.contains { $0.id == "A~d1" }, "前提: 見出しは残っている")
-        XCTAssertNil(v.startForComment(decisionId: "A~d1"))
-        XCTAssertEqual(v.state, .idle)
-        XCTAssertNil(v.message)
-        XCTAssertEqual(sp.accessCalls, 0)
+    /// コメントの録音を始められるのは、今開いている詳細で、コメントを書ける時だけ（閉じた・替えた後の古い詳細、閲覧のみ、鍵、コメントの無い判断待ち、送信中からは、始めない）
+    @MainActor func testCommentStartsOnlyFromTheOpenEditableDetail() async throws {
+        for event in ["none", "closed", "replaced", "readOnly", "locked", "sending", "noComment"] {
+            let (app, w, sp) = try await voiceCommentApp()
+            let link = w.links.made[0]
+            if event == "noComment" {
+                link.emit(.message(jmsg("snapshot", ["decisions": .array([.object(["id": .string("d1"), "title": .string("題"), "notify": .bool(true), "allow_text": .bool(false)]),
+                                                                         .object(["id": .string("d2"), "title": .string("題"), "notify": .bool(true), "allow_text": .bool(true)])])])))
+                try await waitFor { app.store.items.first?.raw["allow_text"] == .bool(false) }
+            }
+            let v = VoiceModel(app: app)
+            let panel = DecisionsPanelModel(app: app)
+            panel.open(id: "A~d1")
+            let detail = try XCTUnwrap(panel.detail)
+            switch event {
+            case "closed": panel.closeDetail()
+            case "replaced": panel.open(id: "A~d2")
+            case "readOnly":
+                link.finish(LinkClose(kind: .other))
+                try await waitFor { app.connections.sources["A"]?.auth == .disconnected }
+                XCTAssertTrue(app.connections.canReadBody(source: "A"), "前提: 本文は、閲覧のみで残っている")
+                XCTAssertTrue(panel.detail === detail, "前提: 詳細は開いたまま")
+            case "locked": app.connections.lock(source: "A", reason: .operateRequired)
+            case "sending":
+                detail.answer(voiceBusy: false)
+                XCTAssertEqual(detail.status, .sending, "前提: 送信中")
+            default: break
+            }
+            let starting = v.startForComment(detail)
+            await starting?.value
+            if event == "none" {
+                XCTAssertEqual(v.state, .recording, "対照: 今の詳細からは始まる")
+                XCTAssertEqual(v.owner, .comment(decisionId: "A~d1"))
+            } else {
+                XCTAssertNil(starting, event)
+                XCTAssertEqual(v.state, .idle, event)
+                XCTAssertNil(v.message, event)
+                XCTAssertEqual(sp.accessCalls, 0, "\(event): 許可も聞かない")
+            }
+        }
     }
 
     /// 文字になった時に、その PC の本文を読めなければ、下書きへ入れない（片付けで消した下書きを、作り直さない）
@@ -334,7 +373,7 @@ final class VoiceModelTests: XCTestCase {
         let (app, _, sp) = try await voiceCommentApp()
         let v = VoiceModel(app: app)
         sp.holdStop = true
-        await v.startForComment(decisionId: "A~d1")?.value
+        try await v.startForComment(detailOf(app, "A~d1"))?.value
         let stopping = Task { await v.stop() }
         try await waitFor { sp.pendingStop == 1 }
         app.connections.lockAllStores()   // 片付けの知らせを通さずに、鍵だけかける
@@ -349,7 +388,7 @@ final class VoiceModelTests: XCTestCase {
         let (app, _, sp) = try await voiceCommentApp()
         sp.accessAnswer = false
         let v = VoiceModel(app: app)
-        await v.startForComment(decisionId: "A~d1")?.value
+        try await v.startForComment(detailOf(app, "A~d1"))?.value
         XCTAssertEqual(v.state, .idle)
         XCTAssertNil(v.owner)
         XCTAssertEqual(v.message, "録音を始められませんでした: マイクと音声認識が許可されていません")
@@ -362,14 +401,14 @@ final class VoiceModelTests: XCTestCase {
         let (app, _, sp) = try await voiceCommentApp()
         let v = VoiceModel(app: app)
         sp.startFailure = .failed("音声が使えません")
-        await v.startForComment(decisionId: "A~d1")?.value
+        try await v.startForComment(detailOf(app, "A~d1"))?.value
         XCTAssertEqual(v.state, .idle)
         XCTAssertNil(v.owner)
         XCTAssertEqual(v.message, "録音を始められませんでした: 音声が使えません")
         XCTAssertEqual(sp.cancelCalls, 0)
 
         sp.startFailure = nil
-        await v.startForComment(decisionId: "A~d1")?.value
+        try await v.startForComment(detailOf(app, "A~d1"))?.value
         XCTAssertEqual(v.state, .recording)
         XCTAssertNil(v.message, "次に 🎤 を押した時に、前の文は消える")
         XCTAssertEqual(sp.startCalls, 2)
@@ -380,7 +419,7 @@ final class VoiceModelTests: XCTestCase {
         let (app, _, sp) = try await voiceCommentApp()
         let v = VoiceModel(app: app)
         sp.startFailure = .noAudio
-        await v.startForComment(decisionId: "A~d1")?.value
+        try await v.startForComment(detailOf(app, "A~d1"))?.value
         XCTAssertEqual(v.message, "録音を始められませんでした: 録音できませんでした")
         XCTAssertEqual(v.state, .idle)
     }
@@ -648,7 +687,7 @@ final class VoiceModelTests: XCTestCase {
         for (failure, text) in cases {
             rig.app.dropToast()
             rig.sp.stopFailure = failure
-            await v.startForComment(decisionId: "A~d1")?.value
+            try await v.startForComment(detailOf(rig.app, "A~d1"))?.value
             await v.stop()
             XCTAssertEqual(rig.app.ui.toast, text, "\(failure)")
             XCTAssertEqual(v.state, .idle)
@@ -660,7 +699,7 @@ final class VoiceModelTests: XCTestCase {
     @MainActor func testFiveSecondDeadlineIsFixedWhenStopBegins() async throws {
         let rig = try await voiceRig(screen: false, decisions: true)
         let v = rig.voice
-        await v.startForComment(decisionId: "A~d1")?.value
+        try await v.startForComment(detailOf(rig.app, "A~d1"))?.value
         rig.sp.holdStop = true
         let clock = rig.w.clock
         rig.sp.onStop = { clock.advance(by: .seconds(5)) }
@@ -680,7 +719,7 @@ final class VoiceModelTests: XCTestCase {
     @MainActor func testFiveSecondTimerFiresAtExactlyFiveSeconds() async throws {
         let rig = try await voiceRig(screen: false, decisions: true)
         let v = rig.voice
-        await v.startForComment(decisionId: "A~d1")?.value
+        try await v.startForComment(detailOf(rig.app, "A~d1"))?.value
         rig.sp.holdStop = true
         let base = rig.w.clock.waiting
         let stopping = Task { await v.stop() }
@@ -702,7 +741,7 @@ final class VoiceModelTests: XCTestCase {
     @MainActor func testResultReturningFirstCancelsFiveSecondTimer() async throws {
         let rig = try await voiceRig(screen: false, decisions: true)
         let v = rig.voice
-        await v.startForComment(decisionId: "A~d1")?.value
+        try await v.startForComment(detailOf(rig.app, "A~d1"))?.value
         rig.sp.holdStop = true
         let base = rig.w.clock.waiting
         let stopping = Task { await v.stop() }
@@ -722,13 +761,13 @@ final class VoiceModelTests: XCTestCase {
     @MainActor func testLateStopThrowAfterCancelDoesNotTouchNewRecording() async throws {
         let rig = try await voiceRig(screen: false, decisions: true)
         let v = rig.voice
-        await v.startForComment(decisionId: "A~d1")?.value
+        try await v.startForComment(detailOf(rig.app, "A~d1"))?.value
         rig.sp.holdStop = true
         let stopping = Task { await v.stop() }
         try await waitFor { rig.sp.pendingStop == 1 }
         v.cancel()
         rig.sp.holdStop = false
-        await v.startForComment(decisionId: "A~d2")?.value
+        try await v.startForComment(detailOf(rig.app, "A~d2"))?.value
         XCTAssertEqual(v.state, .recording)
         rig.sp.releaseStop(throwing: .noAudio)
         await stopping.value
@@ -745,7 +784,7 @@ final class VoiceModelTests: XCTestCase {
         let rig = try await voiceRig(screen: false, decisions: true)
         rig.app.answers.setDraft(Draft(text: "前"), for: "A~d1")
         rig.sp.stopText = "こんにちは"
-        await rig.voice.startForComment(decisionId: "A~d1")?.value
+        try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
         await rig.voice.stop()
         XCTAssertEqual(rig.app.answers.draft(for: "A~d1").text, "前\nこんにちは")
         XCTAssertNil(rig.app.ui.toast)
@@ -756,7 +795,7 @@ final class VoiceModelTests: XCTestCase {
         let rig = try await voiceRig(screen: false, decisions: true)
         rig.app.answers.setDraft(Draft(text: "  "), for: "A~d1")
         rig.sp.stopText = "こんにちは"
-        await rig.voice.startForComment(decisionId: "A~d1")?.value
+        try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
         await rig.voice.stop()
         XCTAssertEqual(rig.app.answers.draft(for: "A~d1").text, "こんにちは")
     }
@@ -765,7 +804,7 @@ final class VoiceModelTests: XCTestCase {
     @MainActor func testCommentResultDroppedSilentlyWhenAnswerWasSentMeanwhile() async throws {
         let rig = try await voiceRig(screen: false, decisions: true)
         rig.sp.holdStop = true
-        await rig.voice.startForComment(decisionId: "A~d1")?.value
+        try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
         let stopping = Task { await rig.voice.stop() }
         try await waitFor { rig.sp.pendingStop == 1 }
         let decision = try XCTUnwrap(rig.app.store.items.first { $0.id == "A~d1" })
@@ -783,7 +822,7 @@ final class VoiceModelTests: XCTestCase {
         let panel = DecisionsPanelModel(app: rig.app)
         panel.open(id: "A~d1")
         rig.sp.holdStop = true
-        await rig.voice.startForComment(decisionId: "A~d1")?.value
+        try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
         let stopping = Task { await rig.voice.stop() }
         try await waitFor { rig.sp.pendingStop == 1 }
         rig.a.emit(.message(jmsg("snapshot", ["decisions": .array([])])))
@@ -802,7 +841,7 @@ final class VoiceModelTests: XCTestCase {
         panel.open(id: "A~d1")
         rig.app.answers.setDraft(Draft(text: "別の下書き"), for: "A~d2")
         rig.sp.holdStop = true
-        await rig.voice.startForComment(decisionId: "A~d1")?.value
+        try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
         let stopping = Task { await rig.voice.stop() }
         try await waitFor { rig.sp.pendingStop == 1 }
         panel.closeDetail()
@@ -827,7 +866,7 @@ final class VoiceModelTests: XCTestCase {
         try await waitFor { rig.app.answers.status(for: "A~d1") == .failed("回答できませんでした") }
         XCTAssertEqual(rig.app.answers.draft(for: "A~d1").text, "前の下書き", "送れなかった下書きは残る")
         rig.sp.stopText = "こんにちは"
-        await rig.voice.startForComment(decisionId: "A~d1")?.value
+        try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
         await rig.voice.stop()
         XCTAssertTrue(rig.app.answers.draft(for: "A~d1").text.hasSuffix("\nこんにちは"))
         XCTAssertEqual(rig.app.answers.status(for: "A~d1"), .idle)
@@ -838,7 +877,7 @@ final class VoiceModelTests: XCTestCase {
         let rig = try await voiceRig(screen: false, decisions: true)
         rig.app.answers.setDraft(Draft(text: String(repeating: "x", count: 1_000_000)), for: "A~d1")
         rig.sp.stopText = String(repeating: "あ", count: 300_000)
-        await rig.voice.startForComment(decisionId: "A~d1")?.value
+        try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
         let started = ContinuousClock.now
         await rig.voice.stop()
         let took = started.duration(to: ContinuousClock.now)
@@ -865,7 +904,7 @@ final class VoiceModelTests: XCTestCase {
         let rig = try await voiceRig(screen: false, decisions: true)
         let panel = DecisionsPanelModel(app: rig.app)
         panel.open(id: "A~d1")
-        await rig.voice.startForComment(decisionId: "A~d1")?.value
+        try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
         rig.app.detailLeft(decisionId: "A~d2")
         XCTAssertEqual(rig.voice.state, .recording, "ほかの判断待ちを離れても、止めない")
         panel.closeDetail()
@@ -881,7 +920,8 @@ final class VoiceModelTests: XCTestCase {
         let panel = DecisionsPanelModel(app: rig.app)
         panel.open(id: "A~d1")
         rig.sp.holdAccess = true
-        let starting = Task { await rig.voice.startForComment(decisionId: "A~d1")?.value }
+        let pressed4 = try detailOf(rig.app, "A~d1")
+        let starting = Task { await rig.voice.startForComment(pressed4)?.value }
         try await waitFor { rig.sp.pendingAccess == 1 }
         panel.closeDetail()
         XCTAssertEqual(rig.voice.state, .idle)
@@ -900,7 +940,7 @@ final class VoiceModelTests: XCTestCase {
         panel.open(id: "A~d1")
         let detail = try XCTUnwrap(panel.detail)
         let v = rig.voice
-        await v.startForComment(decisionId: "A~d1")?.value
+        try await v.startForComment(detailOf(rig.app, "A~d1"))?.value
         rig.sp.holdStop = true
         let stopping = Task { await v.stop() }
         try await waitFor { rig.sp.pendingStop == 1 }
@@ -936,7 +976,7 @@ final class VoiceModelTests: XCTestCase {
     @MainActor func testCommentRecordingButtonFollowsOwnerOnly() async throws {
         let rig = try await voiceRig(screen: false, decisions: true)
         let v = rig.voice
-        await v.startForComment(decisionId: "A~d1")?.value
+        try await v.startForComment(detailOf(rig.app, "A~d1"))?.value
         XCTAssertTrue(v.buttonEnabled(for: .comment(decisionId: "A~d1"), canStart: false))
         XCTAssertFalse(v.buttonEnabled(for: .comment(decisionId: "A~d2"), canStart: true))
         v.cancel()
@@ -981,7 +1021,7 @@ final class VoiceModelTests: XCTestCase {
     /// 見ている PC を替えても、コメントの録音は続く（止めない。結果は元の判断待ちの下書きへ足す）
     @MainActor func testSwitchingPCKeepsCommentRecording() async throws {
         let rig = try await voiceRig(screen: false, decisions: true)
-        await rig.voice.startForComment(decisionId: "A~d1")?.value
+        try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
         rig.app.selectMachine(id: "B")
         XCTAssertEqual(rig.voice.state, .recording)
         XCTAssertEqual(rig.sp.cancelCalls, 0)
@@ -1023,7 +1063,7 @@ final class VoiceModelTests: XCTestCase {
         let rig = try await voiceRig(screen: true, decisions: true)
         let v = rig.voice
         rig.sp.holdStop = true
-        await v.startForComment(decisionId: "A~d1")?.value
+        try await v.startForComment(detailOf(rig.app, "A~d1"))?.value
         let stopping = Task { await v.stop() }
         try await waitFor { rig.sp.pendingStop == 1 }
         rig.app.connections.lock(source: "A", reason: .operateRequired)
@@ -1062,7 +1102,7 @@ final class VoiceModelTests: XCTestCase {
         let rig = try await voiceRig(screen: true, decisions: true)
         let v = rig.voice
         rig.sp.holdStop = true
-        await v.startForComment(decisionId: "A~d1")?.value
+        try await v.startForComment(detailOf(rig.app, "A~d1"))?.value
         let stopping = Task { await v.stop() }
         try await waitFor { rig.sp.pendingStop == 1 }
         v.cancel()
@@ -1083,11 +1123,12 @@ final class VoiceModelTests: XCTestCase {
         try await voiceAddDecision(app, b, id: "B~x")
         let v = VoiceModel(app: app)
         sp.holdAccess = true
-        let first = Task { await v.startForComment(decisionId: "A~d1")?.value }
+        let pressed5 = try detailOf(app, "A~d1")
+        let first = Task { await v.startForComment(pressed5)?.value }
         try await waitFor { sp.pendingAccess == 1 }
         v.cancel()
         sp.holdAccess = false
-        await v.startForComment(decisionId: "B~x")?.value
+        try await v.startForComment(detailOf(app, "B~x"))?.value
         XCTAssertEqual(v.state, .recording)
         sp.answerAccess(false)
         await first.value
@@ -1107,7 +1148,8 @@ final class VoiceModelTests: XCTestCase {
         await rig.voice.stop()
         XCTAssertEqual(rig.sp.stopCalls, 0, "待ち")
         rig.sp.holdAccess = true
-        let starting = Task { await rig.voice.startForComment(decisionId: "A~d1")?.value }
+        let pressed6 = try detailOf(rig.app, "A~d1")
+        let starting = Task { await rig.voice.startForComment(pressed6)?.value }
         try await waitFor { rig.sp.pendingAccess == 1 }
         await rig.voice.stop()
         XCTAssertEqual(rig.sp.stopCalls, 0, "準備中")
@@ -1130,7 +1172,7 @@ final class VoiceModelTests: XCTestCase {
         await rig.w.clock.settle()
         let base = rig.w.clock.waiting
         rig.sp.holdStop = true
-        await rig.voice.startForComment(decisionId: "A~d1")?.value
+        try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
         let stopping = Task { await rig.voice.stop() }
         try await rig.w.clock.untilWaiting(base + 1)
         rig.sp.releaseStop("こんにちは")
@@ -1145,12 +1187,12 @@ final class VoiceModelTests: XCTestCase {
         rig.sp.holdStop = true
         await rig.w.clock.settle()
         let base = rig.w.clock.waiting
-        await rig.voice.startForComment(decisionId: "A~d1")?.value
+        try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
         let first = Task { await rig.voice.stop() }
         try await rig.w.clock.untilWaiting(base + 1)
         rig.voice.cancel()
         rig.w.clock.advance(by: .seconds(2))
-        await rig.voice.startForComment(decisionId: "A~d2")?.value
+        try await rig.voice.startForComment(detailOf(rig.app, "A~d2"))?.value
         let second = Task { await rig.voice.stop() }
         try await rig.w.clock.untilWaiting(base + 2)
         let cancels = rig.sp.cancelCalls
@@ -1178,7 +1220,7 @@ final class VoiceModelTests: XCTestCase {
             ("③", { rig.voice.sweep(.all) }),
         ]
         for (name, clear) in clears {
-            await rig.voice.startForComment(decisionId: "A~d1")?.value
+            try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
             XCTAssertEqual(rig.voice.message, "録音を始められませんでした: マイクと音声認識が許可されていません", name)
             clear()
             XCTAssertNil(rig.voice.message, name)
@@ -1226,7 +1268,7 @@ final class VoiceModelTests: XCTestCase {
     @MainActor func testSweepTransportLostKeepsCommentTranscription() async throws {
         let rig = try await voiceRig(screen: false, decisions: true)
         rig.sp.holdStop = true
-        await rig.voice.startForComment(decisionId: "A~d1")?.value
+        try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
         let stopping = Task { await rig.voice.stop() }
         try await waitFor { rig.sp.pendingStop == 1 }
         rig.voice.sweep(.transportLost(source: "A"))
@@ -1246,7 +1288,8 @@ final class VoiceModelTests: XCTestCase {
             switch stage {
             case "preparing":
                 rig.sp.holdAccess = true
-                let starting = Task { await v.startForComment(decisionId: "A~d1")?.value }
+                let pressed7 = try detailOf(rig.app, "A~d1")
+                let starting = Task { await v.startForComment(pressed7)?.value }
                 try await waitFor { rig.sp.pendingAccess == 1 }
                 rig.app.inBackground = true
                 v.sweep(.all)
@@ -1256,14 +1299,14 @@ final class VoiceModelTests: XCTestCase {
                 await starting.value
                 XCTAssertEqual(v.state, .idle, "許可が返っても、録音は始めない")
             case "recording":
-                await v.startForComment(decisionId: "A~d1")?.value
+                try await v.startForComment(detailOf(rig.app, "A~d1"))?.value
                 rig.app.inBackground = true
                 v.sweep(.all)
                 XCTAssertEqual(v.state, .idle)
                 XCTAssertEqual(rig.sp.cancelCalls, 1)
             default:
                 rig.sp.holdStop = true
-                await v.startForComment(decisionId: "A~d1")?.value
+                try await v.startForComment(detailOf(rig.app, "A~d1"))?.value
                 let stopping = Task { await v.stop() }
                 try await waitFor { rig.sp.pendingStop == 1 }
                 rig.app.inBackground = true
@@ -1285,7 +1328,7 @@ final class VoiceModelTests: XCTestCase {
     @MainActor func testSweepMachineStopsOnlyOwnPCCommentWithoutToast() async throws {
         let rig = try await voiceRig(screen: false, decisions: true)
         rig.sp.holdStop = true
-        await rig.voice.startForComment(decisionId: "A~d1")?.value
+        try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
         let stopping = Task { await rig.voice.stop() }
         try await waitFor { rig.sp.pendingStop == 1 }
         rig.voice.sweep(.machine(source: "B", reason: .operateRequired))
@@ -1335,7 +1378,8 @@ final class VoiceModelTests: XCTestCase {
         let (app, _, sp) = try await voiceCommentApp()
         let v = VoiceModel(app: app)
         sp.holdAccess = true
-        let starting = Task { await v.startForComment(decisionId: "A~d1")?.value }
+        let pressed8 = try detailOf(app, "A~d1")
+        let starting = Task { await v.startForComment(pressed8)?.value }
         try await waitFor { sp.pendingAccess == 1 }
         XCTAssertEqual(v.state, .preparing)
         sp.answerAccess(true)
@@ -1442,9 +1486,10 @@ final class VoiceModelTests: XCTestCase {
         let v = rig.voice, app = rig.app, sp = rig.sp, w = rig.w
         let ownerValue: VoiceModel.Owner = own == .comment ? .comment(decisionId: "A~d1") : .screen(source: "A")
         sp.stopText = "x"
+        let detail = own == .comment ? try detailOf(app, "A~d1") : nil
         func begin() async {
-            if own == .comment {
-                await v.startForComment(decisionId: "A~d1")?.value
+            if let detail {
+                await v.startForComment(detail)?.value
             } else {
                 await v.startForScreen(restoreToInputLine: rig.restores.closure())?.value
             }
@@ -1484,7 +1529,7 @@ final class VoiceModelTests: XCTestCase {
             sp.holdAccess = false
             sp.holdStop = false
             try await voiceAddDecision(app, rig.b, id: "B~x")
-            await v.startForComment(decisionId: "B~x")?.value
+            try await v.startForComment(detailOf(app, "B~x"))?.value
         }
         // 待ちに答える（ここで初めて、待っていた所が戻る）
         switch wait {
