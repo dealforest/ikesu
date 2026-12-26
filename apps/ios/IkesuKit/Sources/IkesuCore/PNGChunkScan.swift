@@ -2,12 +2,13 @@ import Foundation
 import zlib
 
 /// 分かれて届く PNG（base64）を順に読み、端末が重くなる物を見つける（設計 5.2 の表3）。端末は、転送と表示のたびに PNG の中身を全部読む。
-/// 見る物は2つ: 画素でない塊の量と、画素のデータをほどいた長さ。ほどいた中身は残さない。
+/// 見る物は2つ: 画素でない塊の量と、画素のデータをほどいた長さ（画像の大きさから決まる長さと、ちょうど同じであること）。ほどいた中身は残さない。
 struct PNGChunkScan {
     struct Limits { let extras: Int, packed: Int }   // 画素でない塊の合計（塊の頭も入れる）、その中の圧縮・解析される塊（zTXt・iCCP・iTXt）の合計
 
     /// 通せない物が見つかった。立ったら、続きは読まない
     private(set) var refused = false
+    private var ended = false            // IEND まで読めた。後ろの物は、端末も読まない
 
     private let limits: Limits
     private var extras = 0, packed = 0
@@ -22,11 +23,12 @@ struct PNGChunkScan {
 
     init(limits: Limits) { self.limits = limits }
 
-    /// 次の片。正しい base64 であることは、守りが先に見ている
-    mutating func add(base64 p: [UInt8]) {
+    /// 次の片。正しい base64 であることは、守りが先に見ている。最後の片で IEND まで来なければ通さない（端末は、読めない画像を断り、同じ番号の前の画像を持ち続ける）
+    mutating func add(base64 p: [UInt8], final: Bool) {
+        defer { if final, !ended { refused = true } }
         guard !refused, let bytes = Data(base64Encoded: Data(p)) else { return }
         var i = bytes.startIndex
-        while i < bytes.endIndex, !refused {
+        while i < bytes.endIndex, !refused, !ended {
             if trailer > 0 {
                 let n = min(trailer, bytes.endIndex - i)
                 trailer -= n
@@ -65,39 +67,51 @@ struct PNGChunkScan {
 
     private mutating func endChunk() {
         if type == "IHDR" {
-            pixels = InflateMeter(limit: Self.pixelBytes(body))
+            pixels = InflateMeter(size: Self.pixelBytes(body))
             if pixels == nil { refused = true }
         }
         // 圧縮した iTXt は通さない: XMP なら、端末はほどいて XML として読む（15 KB で 1.7 秒。実測）
         if type == "iTXt" {
             guard let end = body.firstIndex(of: 0), end + 1 < body.count, body[end + 1] == 0 else { return refused = true }
         }
+        if type == "IEND" {
+            if pixels?.isExact == true { ended = true } else { refused = true }
+        }
         head = []
         trailer = 4
     }
 
-    /// 画素のデータをほどいた長さの上限（IHDR の中身から）。行ごとの1バイトと、段に分けた形（Adam7）の端数・行の増える分を、1行 8 バイトまで見込む。読めない形なら nil
+    /// 画素のデータをほどいた長さ（IHDR の中身から）。どの行も、頭に1バイト付く。段に分けた形（Adam7）は、7段の合計。読めない形なら nil
     private static func pixelBytes(_ b: [UInt8]) -> Int? {
-        guard b.count == 13, let channels = [0: 1, 2: 3, 3: 1, 4: 2, 6: 4][b[9]], [1, 2, 4, 8, 16].contains(b[8]) else { return nil }
-        let width = b[0..<4].reduce(0) { $0 << 8 | Int($1) }, height = b[4..<8].reduce(0) { $0 << 8 | Int($1) }
-        return height * ((width * channels * Int(b[8]) + 7) / 8 + 8) + 64
+        guard b.count == 13, let channels = [0: 1, 2: 3, 3: 1, 4: 2, 6: 4][b[9]], [1, 2, 4, 8, 16].contains(b[8]), b[12] <= 1 else { return nil }
+        let width = b[0..<4].reduce(0) { $0 << 8 | Int($1) }, height = b[4..<8].reduce(0) { $0 << 8 | Int($1) }, bits = channels * Int(b[8])
+        /// 左上の位置と間隔で拾った画素の分
+        func pass(_ x: Int, _ y: Int, every dx: Int, _ dy: Int) -> Int {
+            let w = (width - x + dx - 1) / dx, h = (height - y + dy - 1) / dy
+            return w > 0 ? h * (1 + (w * bits + 7) / 8) : 0
+        }
+        guard b[12] == 1 else { return pass(0, 0, every: 1, 1) }
+        return pass(0, 0, every: 8, 8) + pass(4, 0, every: 8, 8) + pass(0, 4, every: 4, 8) + pass(2, 0, every: 4, 4)
+            + pass(0, 2, every: 2, 4) + pass(1, 0, every: 2, 2) + pass(0, 1, every: 1, 2)
     }
 }
 
-/// zlib の圧縮をほどいて、出てくる長さだけを数える
+/// zlib の圧縮をほどいて、出てくる長さだけを数える（途中の状態は写せないので、`TerminalInputFilter` を写せない型にしている）
 private final class InflateMeter {
     private var stream = z_stream()
     private var left: Int
     private var ended = false
 
-    init?(limit: Int?) {
-        guard let limit, inflateInit_(&stream, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else { return nil }
-        left = limit
+    var isExact: Bool { ended && left == 0 }
+
+    init?(size: Int?) {
+        guard let size, inflateInit_(&stream, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else { return nil }
+        left = size
     }
 
     deinit { inflateEnd(&stream) }
 
-    /// 続きを入れる。上限を超えた・壊れている・終わった後にまだ続きがあるなら false
+    /// 続きを入れる。長さを超えた・壊れている・終わった後にまだ続きがあるなら false
     func add(_ part: Data) -> Bool {
         guard !part.isEmpty else { return true }
         guard !ended else { return false }

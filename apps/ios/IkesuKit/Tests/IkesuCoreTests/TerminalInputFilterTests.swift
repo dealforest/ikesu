@@ -359,11 +359,11 @@ final class TerminalInputFilterTests: XCTestCase {
 
     /// 送り直した画像は、大きい方で数える。中身の壊れた PNG は端末が断り、前の大きな画像が残る
     func testKittyResendingASmallerImageKeepsCountingTheLargerOne() {
+        let small = image(1, 2, 2), size = small.utf8.count - kitty("a=t,t=d,f=100,i=1,m=0;").utf8.count
         var limits = Filter.Limits()
-        limits.kittyTotalBytes = 80
-        let large = kitty("a=t,t=d,f=24,s=12,v=1,i=1,m=0;" + String(repeating: "A", count: 48))
-        let small = kitty("a=t,t=d,f=100,i=1,m=0;" + pngHead(width: 2, height: 2))   // 32 文字。画素のデータが無い PNG
-        let next = kitty("a=t,t=d,f=24,s=9,v=1,i=2,m=0;" + String(repeating: "A", count: 36))   // 48 + 36 は超え、32 + 36 なら収まる
+        limits.kittyTotalBytes = 2 * size + 16
+        func raw(_ id: Int, _ size: Int) -> String { kitty("a=t,t=d,f=24,s=\(size / 4),v=1,i=\(id),m=0;" + String(repeating: "A", count: size)) }
+        let large = raw(1, size + 16), next = raw(2, size + 4)   // next は、大きい方と合わせると上限を超え、小さい方となら収まる
         XCTAssertEqual(run(large + small + next, limits: limits), large + small)
         XCTAssertEqual(run(small + next, limits: limits), small + next, "前提: 小さい方だけなら入る")
         let delete = kitty("a=d,d=I,i=1;")
@@ -371,12 +371,12 @@ final class TerminalInputFilterTests: XCTestCase {
     }
 
     func testKittyPNGHeaderIsChecked() {
-        XCTAssertTrue(passes(kitty("a=t,t=d,f=100,i=3,m=0;" + pngHead(width: 2, height: 2))))
-        XCTAssertTrue(drops(kitty("a=t,t=d,f=100,i=3,m=0;" + pngHead(width: 20_000_000, height: 1))))
-        XCTAssertTrue(drops(kitty("a=t,t=d,f=100,i=3,m=0;" + pngHead(width: 1, height: 16_000_001))))
-        XCTAssertTrue(drops(kitty("a=t,t=d,f=100,i=3,m=0;" + pngHead(width: 1, height: 0))))
-        XCTAssertTrue(drops(kitty("a=t,t=d,f=100,i=3,m=0;" + Data(repeating: 0, count: 24).base64EncodedString())))   // 印が無い
-        XCTAssertTrue(drops(kitty("a=t,t=d,f=100,i=3,m=0;AAAAAAAA")))                                              // IHDR に足りない
+        XCTAssertTrue(passes(kitty("a=t,t=d,f=100,i=3,m=1;" + pngHead(width: 2, height: 2))))
+        XCTAssertTrue(drops(kitty("a=t,t=d,f=100,i=3,m=1;" + pngHead(width: 20_000_000, height: 1))))
+        XCTAssertTrue(drops(kitty("a=t,t=d,f=100,i=3,m=1;" + pngHead(width: 1, height: 16_000_001))))
+        XCTAssertTrue(drops(kitty("a=t,t=d,f=100,i=3,m=1;" + pngHead(width: 1, height: 0))))
+        XCTAssertTrue(drops(kitty("a=t,t=d,f=100,i=3,m=1;" + Data(repeating: 0, count: 24).base64EncodedString())))   // 印が無い
+        XCTAssertTrue(drops(kitty("a=t,t=d,f=100,i=3,m=1;AAAAAAAA")))                                              // IHDR に足りない
     }
 
     // MARK: - 元の大きさのまま置く画像（c=0,r=0。鯉の絵）
@@ -389,9 +389,10 @@ final class TerminalInputFilterTests: XCTestCase {
         return String(decoding: f.filter(Data(s.utf8)), as: UTF8.self)
     }
 
-    /// 画素の大きさだけを知らせる転送の始めと、最後まで届いた画像
+    /// 白黒の PNG 1枚を、1片で送る列
     private func image(_ id: Int, _ width: Int, _ height: Int) -> String {
-        kitty("a=t,t=d,f=100,i=\(id),m=0;" + pngHead(width: width, height: height))
+        let bytes = png([("IDAT", deflated(zeros(height * (1 + (width + 7) / 8))))], size: (width, height), depth: 1, color: 0)
+        return kitty("a=t,t=d,f=100,i=\(id),m=0;" + Data(bytes).base64EncodedString())
     }
 
     func testNaturalSizeImagesPassWhenTheirSizeIsKnown() {
@@ -454,10 +455,10 @@ final class TerminalInputFilterTests: XCTestCase {
     private func zeros(_ n: Int) -> [UInt8] { [UInt8](repeating: 0, count: n) }
 
     /// PNG の塊を並べた物（検査の値は 0。守りは見ない）。大きさは 2×2・8 ビットの RGB = 画素のデータは 14 バイト
-    private func png(_ chunks: [(String, [UInt8])], size: (Int, Int) = (2, 2), depth: Int = 8, color: Int = 2, interlaced: Bool = false) -> [UInt8] {
+    private func png(_ chunks: [(String, [UInt8])], size: (Int, Int) = (2, 2), depth: Int = 8, color: Int = 2, interlaced: Bool = false, end: Bool = true) -> [UInt8] {
         let shape: [UInt8] = [UInt8(depth), UInt8(color), 0, 0, interlaced ? 1 : 0]
         var out: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
-        for (type, body) in [("IHDR", be(size.0) + be(size.1) + shape)] + chunks { out += be(body.count) + Array(type.utf8) + body + be(0) }
+        for (type, body) in [("IHDR", be(size.0) + be(size.1) + shape)] + chunks + (end ? [("IEND", [])] : []) { out += be(body.count) + Array(type.utf8) + body + be(0) }
         return out
     }
 
@@ -508,7 +509,7 @@ final class TerminalInputFilterTests: XCTestCase {
 
     /// 画素でない塊は、種類を問わず、塊の頭も入れて合計 1 MB まで（表・小さい塊の数・知らない塊）
     func testKittyPNGExtraChunksAreLimited() {
-        let room = (1 << 20) - 25 - 12   // IHDR と IDAT の分
+        let room = (1 << 20) - 25 - 12 - 12   // IHDR・IDAT・IEND の分
         expectPNG(png([("eXIf", zeros(room - 12)), image2x2]), fits: true, "ちょうど")
         expectPNG(png([("eXIf", zeros(room - 11)), image2x2]), fits: false, "1 多い")
         expectPNG(png([image2x2] + Array(repeating: ("abCd", []), count: room / 12)), fits: true, "空の塊")
@@ -516,22 +517,31 @@ final class TerminalInputFilterTests: XCTestCase {
         expectPNG(png([image2x2] + Array(repeating: ("IDAT", []), count: room / 12 + 1)), fits: false, "空の IDAT も、頭は数える")
     }
 
-    /// 画素のデータは、ほどいた長さが画像の大きさを超えたら通さない（圧縮すると千分の1になるので、届いた長さでは分からない）
-    func testKittyPNGPixelsMustNotInflatePastTheImage() {
-        let bound = 2 * (6 + 8) + 64
-        expectPNG(png([image2x2]), fits: true, "ちょうどの画像")
-        expectPNG(png([("IDAT", deflated(zeros(bound)))]), fits: true, "見込みの中")
-        expectPNG(png([("IDAT", deflated(zeros(bound + 1)))]), fits: false, "1 多い")
-        expectPNG(png([("IDAT", deflated(zeros(50_000_000)))]), fits: false, "ほどくと 50 MB")
-        let packed = deflated((0..<80).map { UInt8($0) })
+    /// 画素のデータは、ほどいた長さが、画像の大きさから決まる長さとちょうど同じ物だけを通す（圧縮すると千分の1になるので、届いた長さでは分からない）
+    func testKittyPNGPixelsMustMatchTheImage() {
+        for (length, fits) in [(14, true), (13, false), (15, false), (0, false), (50_000_000, false)] {
+            expectPNG(png([("IDAT", deflated(zeros(length)))]), fits: fits, "\(length)")
+        }
+        let packed = deflated((0..<14).map { UInt8($0) })
         for cut in [0, 1, 2, 5, packed.count - 1, packed.count] {
             expectPNG(png([("IDAT", Array(packed[..<cut])), ("IDAT", Array(packed[cut...]))]), fits: true, step: 36, "塊をまたぐ \(cut)")
         }
         expectPNG(png([image2x2, ("IDAT", [0])]), fits: false, "終わった後の続き")
         expectPNG(png([("IDAT", image2x2.1 + [0])]), fits: false, "同じ塊の中の続き")
         expectPNG(png([("IDAT", [0x79, 0x9C, 1, 2, 3])]), fits: false, "壊れている")
+        expectPNG(png([("IDAT", Array(image2x2.1.dropLast(4)))]), fits: false, "圧縮の終わりの検査の値が無い")
+        expectPNG(png([]), fits: false, "画素のデータが無い")
         expectPNG(png([("IHDR", be(4_000) + be(4_000) + [8, 6, 0, 0, 0]), ("IDAT", deflated(zeros(10_000)))]), fits: false, "2つ目の IHDR で大きさを替える")
         for (depth, color) in [(3, 2), (0, 0), (8, 1), (8, 5)] { expectPNG(png([image2x2], depth: depth, color: color), fits: false, "無い形 \(depth) \(color)") }
+    }
+
+    /// IEND まで来ない物は、最後の片で断る。IEND の後ろの物は、端末も読まないので見ない
+    func testKittyPNGMustReachItsEnd() {
+        for step in [36, 4_096] {
+            expectPNG(png([image2x2], end: false), fits: false, step: step, "IEND が無い")
+            expectPNG(png([image2x2, ("iTXt", Array("k\0\u{1}\0\0\0".utf8))]).dropLast(30).map { $0 }, fits: false, step: step, "塊の途中で終わる")
+            expectPNG(png([image2x2]) + zeros(100) + Array("zTXt".utf8) + zeros(100), fits: true, step: step, "後ろに余りがある")
+        }
     }
 
     /// 段に分けた形（Adam7）も、どの大きさ・色でも通る
@@ -543,7 +553,9 @@ final class TerminalInputFilterTests: XCTestCase {
                     let w = (width - pass.0 + pass.2 - 1) / pass.2, h = (height - pass.1 + pass.3 - 1) / pass.3
                     return w > 0 && h > 0 ? sum + h * (1 + (w * channels * depth + 7) / 8) : sum
                 }
-                expectPNG(png([("IDAT", deflated(zeros(raw)))], size: (width, height), depth: depth, color: color, interlaced: true), fits: true, "\(width)×\(height) \(depth) \(color)")
+                for (length, fits) in [(raw, true), (raw + 1, false), (raw - 1, false)] {
+                    expectPNG(png([("IDAT", deflated(zeros(length)))], size: (width, height), depth: depth, color: color, interlaced: true), fits: fits, "\(width)×\(height) \(depth) \(color) \(length)")
+                }
             }
         }
     }
@@ -577,7 +589,7 @@ final class TerminalInputFilterTests: XCTestCase {
     func testKittyPNGWithoutIHDRNameIsDropped() throws {
         var bytes = [UInt8](try XCTUnwrap(Data(base64Encoded: pngHead(width: 2, height: 2))))
         bytes[12] = 0x58   // "XHDR"
-        XCTAssertTrue(drops(kitty("a=t,t=d,f=100,i=3,m=0;" + Data(bytes).base64EncodedString())))
+        XCTAssertTrue(drops(kitty("a=t,t=d,f=100,i=3,m=1;" + Data(bytes).base64EncodedString())))
     }
 
     func testKittyPaddingIsOnlyForTheLastPiece() {
@@ -601,10 +613,10 @@ final class TerminalInputFilterTests: XCTestCase {
     /// 端末は APC の中の 0x18・0x1A・0x9C で列を終える。値に入れて、残りを生のまま端末へ流させない。
     func testKittyValuesCannotCarryBytesThatEndTheSequence() {
         let png = pngHead(width: 2, height: 2)
-        XCTAssertTrue(passes(kitty("a=t,t=d,f=100,s=2,v=2,i=3,q=2,m=0;" + png)))     // ikesu は PNG にも s・v を付ける
+        XCTAssertTrue(passes(kitty("a=t,t=d,f=100,s=2,v=2,i=3,q=2,m=1;" + png)))     // ikesu は PNG にも s・v を付ける
         for key in ["s", "v", "q"] {
             for bad in ["\u{18}", "\u{1A}x", "\u{9C}", "\u{90}q#0", "1 ", "-1", "01"] {
-                XCTAssertTrue(drops(kitty("a=t,t=d,f=100,i=3,m=0,\(key)=\(bad);" + png)), "\(key)=\(bad.debugDescription)")
+                XCTAssertTrue(drops(kitty("a=t,t=d,f=100,i=3,m=1,\(key)=\(bad);" + png)), "\(key)=\(bad.debugDescription)")
             }
         }
         for bad in ["\u{18}", "\u{9C}"] {

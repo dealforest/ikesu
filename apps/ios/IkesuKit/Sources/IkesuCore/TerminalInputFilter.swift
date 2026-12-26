@@ -3,7 +3,7 @@ import Foundation
 /// 端末（SwiftTerm）に渡すバイト列を、設計 5.2 の表1〜3 に当たるものだけに絞る。
 /// 通すものを決めて、ほかは全部捨てる。書き換えはしない。
 /// 判定が済むまで端末に1バイトも出さないので、端末へ渡る列は、いつも完結したものだけになる。
-public struct TerminalInputFilter {
+public struct TerminalInputFilter: ~Copyable {
     public struct Limits: Sendable {   // 既定の値は設計 5.2 の表1・表3 の上限
         public var cellScalars: Int, cellKinds: Int   // 1マスに重なる文字の数（元の字を含む）、端末の字の表に入る字の種類
         public var csiBytes: Int, csiParams: Int, csiMaxValue: Int
@@ -561,7 +561,7 @@ public struct TerminalInputFilter {
         var chunks: PNGChunkScan?
         if format == 100 {
             var scan = PNGChunkScan(limits: .init(extras: limits.kittyPNGExtras, packed: limits.kittyPNGPacked))
-            scan.add(base64: p)
+            scan.add(base64: p, final: more == 0)
             guard !scan.refused else { return }
             chunks = scan
         }
@@ -599,7 +599,7 @@ public struct TerminalInputFilter {
             interrupt(&out)
             return
         }
-        t.chunks?.add(base64: c.payload)
+        t.chunks?.add(base64: c.payload, final: final)
         if t.chunks?.refused == true {
             interrupt(&out)
             return

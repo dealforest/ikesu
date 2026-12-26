@@ -3,7 +3,7 @@ import IkesuCore
 
 /// 試験の道具: 端末へ渡す列を、切り出し（NativeUiScanner）→ 守り（TerminalInputFilter）の順に通す。
 /// 本番の道は IkesuLink の ScreenSession が持つ。ここでは、画像の上限を小さくできるように、守りの設定を選べる。
-struct TerminalDevicePath {
+struct TerminalDevicePath: ~Copyable {
     private var scanner = NativeUiScanner()
     private var filter: TerminalInputFilter
 
