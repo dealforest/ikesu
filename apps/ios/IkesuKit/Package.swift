@@ -12,7 +12,7 @@ let package = Package(
         .target(name: "IkesuFeatures", dependencies: ["IkesuLink", "IkesuCore", "IkesuProtocol"], swiftSettings: s),
         .testTarget(name: "IkesuProtocolTests", dependencies: ["IkesuProtocol"], swiftSettings: s),
         .testTarget(name: "IkesuCoreTests", dependencies: ["IkesuCore"], swiftSettings: s),
-        .testTarget(name: "IkesuLinkTests", dependencies: ["IkesuLink"], swiftSettings: s),
+        .testTarget(name: "IkesuLinkTests", dependencies: ["IkesuLink"], exclude: ["Fixtures"], swiftSettings: s),   // Fixtures は、試験が場所を指定して直接読む
         .testTarget(name: "IkesuLinkProbeTests", dependencies: ["IkesuLink"], swiftSettings: s),
         .testTarget(name: "IkesuFeaturesTests", dependencies: ["IkesuFeatures"], swiftSettings: s),
     ]
