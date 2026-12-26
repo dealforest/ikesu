@@ -73,7 +73,7 @@ final class MemoryPreferences: PreferencesStoring {
         cover: cover,
         qr: NoQRScanner(),
         speech: NoSpeech(),
-        links: LiveLinks(identity: DeviceIdentity(secrets: secrets)),
+        links: LiveLinks(identity: DeviceIdentity(secrets: secrets), policy: RelayURLPolicy()),
         clock: ContinuousClock(),
         mediaRoot: mediaRoot,
         urlPolicy: RelayURLPolicy(),

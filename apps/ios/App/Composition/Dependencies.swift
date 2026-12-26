@@ -6,12 +6,17 @@ import IkesuFeatures
 
 /// 接続の作り方（本物）。URL は RelayEndpoint だけで作り、タグは machine.tag、Noise の鍵は DeviceIdentity から読む。
 /// 作れないときは LinkMakeError を投げる（空の URL・空の鍵で接続を作らない）。値を返すだけで、接続を始めない（start は呼ばない）。
+/// 中継の URL は、保存済みの登録の物も、ここで policy を通す（読み取った時に通っていても、一覧のファイルの中身は信じない。平文の ws へタグを送らない）
 @MainActor final class LiveLinks: LinkMaking {
     let identity: DeviceIdentity
-    init(identity: DeviceIdentity) { self.identity = identity }
+    let policy: RelayURLPolicy
+    init(identity: DeviceIdentity, policy: RelayURLPolicy) {
+        self.identity = identity
+        self.policy = policy
+    }
 
     func makeLink(for machine: Machine) throws -> any RelayLinking {
-        guard let url = RelayEndpoint.appURL(machine: machine) else { throw LinkMakeError.badURL }
+        guard policy.accepts(machine.relay), let url = RelayEndpoint.appURL(machine: machine) else { throw LinkMakeError.badURL }
         guard let room = B64.urlDecode(machine.room, count: 32),
               let bridge = B64.urlDecode(machine.bridge, count: 32) else { throw LinkMakeError.badKey }
         let noise = try noiseKey()
@@ -19,7 +24,7 @@ import IkesuFeatures
     }
 
     func makePairingLink(code: PairingCode, noisePrivateKey: Data) throws -> any RelayLinking {
-        guard let url = RelayEndpoint.pairURL(code: code) else { throw LinkMakeError.badURL }
+        guard policy.accepts(code.relay), let url = RelayEndpoint.pairURL(code: code) else { throw LinkMakeError.badURL }
         guard let room = B64.urlDecode(code.room, count: 32),
               let bridge = B64.urlDecode(code.bridge, count: 32) else { throw LinkMakeError.badKey }
         guard noisePrivateKey.count == 32 else { throw LinkMakeError.keyUnavailable("Noise の鍵の長さが違う") }
@@ -98,7 +103,7 @@ enum Live {
             cover: cover,
             qr: qr,
             speech: speech,
-            links: LiveLinks(identity: identity),
+            links: LiveLinks(identity: identity, policy: policy),
             clock: ContinuousClock(),
             mediaRoot: files.mediaRoot,
             urlPolicy: policy,

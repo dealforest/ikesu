@@ -47,8 +47,22 @@ import IkesuFeatures
 
     // MARK: 接続の作り方
 
-    private func links(secrets: MemorySecrets = MemorySecrets()) -> LiveLinks {
-        LiveLinks(identity: DeviceIdentity(secrets: secrets))
+    private func links(secrets: MemorySecrets = MemorySecrets(), policy: RelayURLPolicy = RelayURLPolicy()) -> LiveLinks {
+        LiveLinks(identity: DeviceIdentity(secrets: secrets), policy: policy)
+    }
+
+    /// 保存済みの登録の中継が ws・余計な物つきなら、接続を作らない（一覧のファイルの中身は信じない）。QR の登録の接続も同じ。試験用に許した時だけ、この Mac の中の ws を通す
+    func testMakeLinkRefusesRelaysOutsideThePolicy() throws {
+        let code = { (relay: String) in
+            PairingCode(relay: relay, room: self.b64(1), bridge: self.b64(2), pairing: self.b64(3, count: 16), secret: self.b64(4), tag: String(repeating: "a", count: 64), name: "PC", exp: 4_000_000_000)
+        }
+        for relay in ["ws://127.0.0.1:8791", "ws://relay.example", "https://relay.example", "wss://user@relay.example", "wss://relay.example/?q=1", "wss://relay.example/path"] {
+            XCTAssertThrowsError(try links().makeLink(for: machine(relay: relay)), relay) { XCTAssertEqual($0 as? LinkMakeError, .badURL, relay) }
+            XCTAssertThrowsError(try links().makePairingLink(code: code(relay), noisePrivateKey: Data(repeating: 9, count: 32)), relay) { XCTAssertEqual($0 as? LinkMakeError, .badURL, relay) }
+        }
+        let hooked = links(policy: RelayURLPolicy(allowInsecureLoopback: true))
+        XCTAssertNoThrow(try hooked.makeLink(for: machine(relay: "ws://127.0.0.1:8791")))
+        XCTAssertThrowsError(try hooked.makeLink(for: machine(relay: "ws://relay.example")))
     }
 
     /// 接続を作っても、始めない: 1本を作っただけにして、後から作った2本を1本ずつ始めて届かせる。その間に、作っただけの接続は届かない
@@ -72,11 +86,12 @@ import IkesuFeatures
         _ = fcntl(listener, F_SETFL, O_NONBLOCK)
 
         let relay = "ws://127.0.0.1:\(port)"
-        let idle = try links().makeLink(for: machine(relay: relay, room: b64(1)))
+        let making = links(policy: RelayURLPolicy(allowInsecureLoopback: true))
+        let idle = try making.makeLink(for: machine(relay: relay, room: b64(1)))
         defer { idle.close() }
         var requests: [String] = []
         for room in [b64(8), b64(9)] {
-            let started = try links().makeLink(for: machine(relay: relay, room: room))
+            let started = try making.makeLink(for: machine(relay: relay, room: room))
             started.start()
             defer { started.close() }
             // 始めた1本が届くまで、届いた接続の最初の行を集める（状態を見て待つ。上限は1回2秒）
@@ -227,5 +242,9 @@ import IkesuFeatures
         let secure = link.replacingOccurrences(of: "ws://127.0.0.1:8791", with: "wss://relay.example")
         XCTAssertNoThrow(try ManualLink.parse(secure, policy: deps.urlPolicy, newId: "id"))
         XCTAssertEqual(deps.deviceName, Live.deviceName())
+        // 保存済みの登録からの接続も、同じ方針で断る（鍵を読む前に断る）
+        XCTAssertThrowsError(try deps.links.makeLink(for: machine(relay: "ws://127.0.0.1:8791"))) { error in
+            XCTAssertEqual(error as? LinkMakeError, .badURL)
+        }
     }
 }
