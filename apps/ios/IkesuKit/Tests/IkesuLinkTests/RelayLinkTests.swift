@@ -440,37 +440,6 @@ final class RelayLinkDeadlineTests: XCTestCase {
         XCTAssertEqual(c?.message, "PC の応答がありません（screen_opened）")
     }
 
-    func testOperateOkDeadlineIs20SecondsFromSending() async throws {
-        let h = LinkHarness()
-        _ = try await h.startAndAwaitReady()
-        XCTAssertTrue(h.link.send(msg("operate")))
-        try await h.transport.untilSent(1)
-        try await h.clock.untilWaiting(3)        // ping・renewal・operate_ok の期限
-        h.clock.advance(by: .seconds(20))
-        let c = try await closedOrNil(h.link)
-        XCTAssertEqual(c?.kind, .timeout)
-        XCTAssertEqual(c?.message, "PC の応答がありません（operate_ok）")
-    }
-
-    /// 分割して送る通の返事の期限は、最初の片を渡す時から数える（最後の片からではない）
-    func testReplyDeadlineStartsAtTheFirstPart() async throws {
-        let h = LinkHarness()
-        _ = try await h.startAndAwaitReady()
-        h.link.setOperable(true)
-        h.transport.setHoldSends(true)
-        XCTAssertTrue(h.link.send(msg("operate", ["pad": .string(String(repeating: "a", count: NoiseSession.maxPlain))])))
-        try await h.transport.untilSent(1)       // 1片目が転送の中で止まっている
-        try await h.clock.untilWaiting(4)        // ping・renewal・送信の期限・operate_ok の期限
-        h.link.close()
-    }
-
-    /// 同じ要求をもう一度送ると、期限は後の方だけになる（前の期限で閉じない）
-    func testSecondRequestReplacesTheDeadline() async throws {
-        let h = LinkHarness()
-        _ = try await h.startAndAwaitReady()
-        XCTAssertTrue(h.link.send(msg("screen_open")))
-        try await h.transport.untilSent(1)
-        try await h.clock.untilWaiting(3)
     /// 画面の番号が読めない screen_opened（無い・文字列・小数）は、開く応答ではないので期限を残す（つなぎ直しで閉じる）
     func testScreenOpenedWithoutReadableNumberKeepsScreenDeadline() async throws {
         let unreadable: [(String, [String: JSONValue])] = [
@@ -507,6 +476,37 @@ final class RelayLinkDeadlineTests: XCTestCase {
         h.link.close()
     }
 
+    func testOperateOkDeadlineIs20SecondsFromSending() async throws {
+        let h = LinkHarness()
+        _ = try await h.startAndAwaitReady()
+        XCTAssertTrue(h.link.send(msg("operate")))
+        try await h.transport.untilSent(1)
+        try await h.clock.untilWaiting(3)        // ping・renewal・operate_ok の期限
+        h.clock.advance(by: .seconds(20))
+        let c = try await closedOrNil(h.link)
+        XCTAssertEqual(c?.kind, .timeout)
+        XCTAssertEqual(c?.message, "PC の応答がありません（operate_ok）")
+    }
+
+    /// 分割して送る通の返事の期限は、最初の片を渡す時から数える（最後の片からではない）
+    func testReplyDeadlineStartsAtTheFirstPart() async throws {
+        let h = LinkHarness()
+        _ = try await h.startAndAwaitReady()
+        h.link.setOperable(true)
+        h.transport.setHoldSends(true)
+        XCTAssertTrue(h.link.send(msg("operate", ["pad": .string(String(repeating: "a", count: NoiseSession.maxPlain))])))
+        try await h.transport.untilSent(1)       // 1片目が転送の中で止まっている
+        try await h.clock.untilWaiting(4)        // ping・renewal・送信の期限・operate_ok の期限
+        h.link.close()
+    }
+
+    /// 同じ要求をもう一度送ると、期限は後の方だけになる（前の期限で閉じない）
+    func testSecondRequestReplacesTheDeadline() async throws {
+        let h = LinkHarness()
+        _ = try await h.startAndAwaitReady()
+        XCTAssertTrue(h.link.send(msg("screen_open")))
+        try await h.transport.untilSent(1)
+        try await h.clock.untilWaiting(3)
         h.clock.advance(by: .seconds(10))
         let started = h.clock.started
         XCTAssertTrue(h.link.send(msg("screen_open")))
@@ -944,8 +944,8 @@ final class RelayLinkShutdownTests: XCTestCase {
         XCTAssertEqual(h.transport.closeCode, 1008)
     }
 
-    // 1通の上限（NoiseSession.maxMessage = 134,217,728 バイト）。ちょうどは積め、1バイト超えは積めず、接続は閉じない
-    func testOneMessageLimitIsExactAndOverLimitDoesNotCloseTheConnection() async throws {
+    // 1通の上限（NoiseSession.maxMessage = 134,217,728 バイト）。ちょうどは積め、1バイト超えは積めず、接続は閉じない（128 MiB の書き出しを1本に2回入れないよう、試験を2本に分ける）
+    func testOneMessageOfExactlyTheLimitIsQueued() async throws {
         let h = LinkHarness()
         _ = try await h.startAndAwaitReady()
         h.link.setOperable(true)
@@ -953,6 +953,17 @@ final class RelayLinkShutdownTests: XCTestCase {
         XCTAssertTrue(h.link.send(msg("first")))
         try await h.transport.untilSent(1)
         XCTAssertTrue(h.link.send(bodyOfSize(NoiseSession.maxMessage)), "ちょうど 134,217,728 バイトは積める")
+        XCTAssertNil(h.transport.closeCode)
+        h.link.close()
+    }
+
+    func testOneMessageOverTheLimitIsRefusedWithoutClosingTheConnection() async throws {
+        let h = LinkHarness()
+        _ = try await h.startAndAwaitReady()
+        h.link.setOperable(true)
+        h.transport.setHoldSends(true)
+        XCTAssertTrue(h.link.send(msg("first")))
+        try await h.transport.untilSent(1)
         XCTAssertFalse(h.link.send(bodyOfSize(NoiseSession.maxMessage + 1)), "1バイト超えは false")
         XCTAssertNil(h.transport.closeCode, "1通を断っても、接続は開いたまま")
         XCTAssertTrue(h.link.send(msg("small")), "断った後も、小さい通は送れる")
