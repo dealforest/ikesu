@@ -41,6 +41,14 @@ extension E2ECase {
         return n
     }
 
+    /// 向きが決まるまで待つ（縦は幅 < 高さ、横は幅 > 高さ。画面の入れ物 root.content の大きさで見る）
+    func waitForOrientation(_ app: XCUIApplication, landscape: Bool) -> Bool {
+        let root = element(app, "root.content")
+        return waitUntil(within: 20) {
+            root.exists && (landscape ? root.frame.width > root.frame.height : root.frame.width < root.frame.height)
+        }
+    }
+
     /// 差し込み口の認証の記録の行数（HookSigner が署名を求められるたびに1行足す）
     func biometryCount() -> Int {
         let file = Fixtures(bridge: bridge, directory: e2eDirectory).hooksDirectory.appendingPathComponent("biometry.log")

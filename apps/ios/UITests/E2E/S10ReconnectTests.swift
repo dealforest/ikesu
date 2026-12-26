@@ -24,30 +24,29 @@ final class S10ReconnectTests: E2ECase {
         XCTAssertTrue(try fixtures.waitForPending(title: spec.title, pc: "A", within: 30), "判断待ち（s10）が一覧に出ない")
         element(app, "screen.bell").tap()
         let row = decisionRow(app, title: spec.title)
-        XCTAssertTrue(row.waitForExistence(timeout: 20), "判断待ちの行が出ない")
+        XCTAssertTrue(waitHittable(row, timeout: 20), "判断待ちの行が押せない")
         row.tap()
-        XCTAssertTrue(bodyMarker(spec.marker, in: app).waitForExistence(timeout: 20), "本文の決まった文字が出ない")
+        XCTAssertTrue(waitHittable(bodyMarker(spec.marker, in: app), timeout: 20), "本文の決まった文字が前に出ない")
         let answer = element(app, "decisions.answer")
-        XCTAssertTrue(answer.waitForExistence(timeout: 10) && answer.isEnabled, "回答のボタンが有効でない（認証の後）")
+        XCTAssertTrue(waitHittable(answer, timeout: 10) && answer.isEnabled, "回答のボタンが前に出て有効でない（認証の後）")
 
         // 行 2: bridge A を止め、パネルの中で見る（閲覧のみ。本文は残り、回答は押せない）
         XCTAssertEqual(try bridge.run(["stop-bridge", "A"]).rc, 0, "bridge A を止められない")
-        XCTAssertTrue(element(app, "decisions.readonly").waitForExistence(timeout: 30), "閲覧のみの文（decisions.readonly）が出ない")
+        XCTAssertTrue(waitHittable(element(app, "decisions.readonly"), timeout: 30), "閲覧のみの文（decisions.readonly）が前に出ない")
         XCTAssertTrue(bodyMarker(spec.marker, in: app).exists, "切れた時に本文が消えた")
         XCTAssertTrue(answer.exists, "回答のボタンが無い（閲覧のみ）")
         XCTAssertFalse(answer.isEnabled, "閲覧のみの間、回答のボタンが押せる")
 
         // 追加: 閲覧のみの間、コメントの欄を押してもキーボードが出ない
         let comment = element(app, "decisions.comment")
-        XCTAssertTrue(comment.waitForExistence(timeout: 10), "コメントの欄（decisions.comment）が無い（土台の s10 に欄が要る）")
+        XCTAssertTrue(waitHittable(comment, timeout: 10), "コメントの欄（decisions.comment）が前に出ない（土台の s10 に欄が要る）")
         comment.tap()
         XCTAssertFalse(app.keyboards.firstMatch.waitForExistence(timeout: 2), "閲覧のみの間に、コメントの欄でキーボードが出た")
 
         // 行 3: （iPhone は、先にパネルを閉じる）切れた帯を見て、入力欄に打って Enter を2回
         if phone { closeDecisionPanel(app) }
         let status = element(app, "screen.status")
-        XCTAssertTrue(status.waitForExistence(timeout: 20), "切れた帯（screen.status）が出ない")
-        XCTAssertTrue(status.label.contains("回線が切れました · 再接続中（閲覧のみ）"), "切れた帯の文が違う: \(status.label)")
+        XCTAssertTrue(waitLabel(status, contains: "回線が切れました · 再接続中（閲覧のみ）", timeout: 20), "切れた帯の文が前に出ない: \(status.label)")
         let input = element(app, "screen.input")
         XCTAssertTrue(waitUntil(within: 10) { input.placeholderValue == Self.disconnectedHint }, "切れている間の入力欄の案内が違う: \(input.placeholderValue ?? "nil")")
         input.tap()
@@ -55,7 +54,7 @@ final class S10ReconnectTests: E2ECase {
         let enter = element(app, "screen.enter")
         enter.tap()  // 1回目の Enter: 送れなかった知らせが出て、文字は残る
         let toast = element(app, "screen.toast")
-        XCTAssertTrue(toast.waitForExistence(timeout: 10), "送れなかった知らせ（screen.toast）が出ない")
+        XCTAssertTrue(toast.waitForExistence(timeout: 10), "送れなかった知らせ（screen.toast）が出ない")  // 知らせは触れない部品（下の端末を押せるように）なので、押せるかではなく文で見る
         XCTAssertTrue(toast.label.contains("回線が切れています。再接続後に送り直してください"), "知らせの文が違う: \(toast.label)")
         XCTAssertEqual((input.value as? String) ?? "", "echo x >> ~/s10.txt", "切れている間の入力が、入力欄に残っていない")
         enter.tap()  // 2回目の Enter: 文字がまだ残る
@@ -83,7 +82,7 @@ final class S10ReconnectTests: E2ECase {
 
         // 行 6: 中継を止めて、起こす。起こした後、つなぎ直すのを待つ（中継が戻っても、つなぎ直さない = 送れる案内だけを見る）
         XCTAssertEqual(try bridge.run(["stop-relay"]).rc, 0, "中継を止められない")
-        XCTAssertTrue(element(app, "screen.status").waitForExistence(timeout: 30), "中継を止めた後に、切れた帯が出ない")
+        XCTAssertTrue(waitHittable(element(app, "screen.status"), timeout: 30), "中継を止めた後に、切れた帯が前に出ない")
         XCTAssertEqual(try bridge.run(["start-relay"]).rc, 0, "中継を起こせない")
         XCTAssertTrue(waitUntil(within: 60) { input.placeholderValue == sendablePlaceholder }, "中継を起こした後、入力欄の案内が送れるときの文にならない")
     }

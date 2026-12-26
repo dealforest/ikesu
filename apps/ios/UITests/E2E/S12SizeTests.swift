@@ -11,9 +11,9 @@ final class S12SizeTests: E2ECase {
 
     /// PC の `~/s12.now` の中身（「行 列」の `stty size` の出力）。無い・読めないときは nil
     private func sizeNow() -> String? {
-        guard let r = try? bridge.run(["read", "A", "s12.now"]), r.rc == 0 else { return nil }
-        let text = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.isEmpty ? nil : text
+        // pcText の nil は「まだ無い」だけ。読めないときは、その場で試験が落ちる（「変わっていない」と取り違えない）
+        guard let text = pcText("A", "s12.now")?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        return text
     }
 
     /// 列の数（`stty size` の2つ目）
@@ -39,13 +39,6 @@ final class S12SizeTests: E2ECase {
         return waitForChangedSize(from: old, within: 30)
     }
 
-    /// 縦になるまで待つ（root.content の幅が高さより小さい）。回り終わる前に見ると、作り直しても気づけないので、見る前に待つ
-    private func waitForPortrait(_ app: XCUIApplication) {
-        let root = element(app, "root.content")
-        XCTAssertTrue(root.waitForExistence(timeout: 10), "画面の入れ物（root.content）が出ない")
-        XCTAssertTrue(waitUntil(within: 20) { root.frame.width < root.frame.height }, "縦にならない（root.content: \(root.frame)）")
-    }
-
     /// 判断待ち（s5-1）の行を開き、コメントの欄へ `abc` を入れる（パネルは開いたまま）
     private func openCommentDecision(_ app: XCUIApplication) throws {
         let spec = try XCTUnwrap(Fixtures.asks["s5-1"])
@@ -53,10 +46,10 @@ final class S12SizeTests: E2ECase {
         XCTAssertTrue(try fixtures.waitForPending(title: spec.title, pc: "A", within: 30), "判断待ち（s5-1）が一覧に出ない")
         element(app, "screen.bell").tap()
         let row = decisionRow(app, title: spec.title)
-        XCTAssertTrue(row.waitForExistence(timeout: 20), "判断待ちの行が出ない")
+        XCTAssertTrue(waitHittable(row, timeout: 20), "判断待ちの行が押せない")
         row.tap()
         let comment = element(app, "decisions.comment")
-        XCTAssertTrue(comment.waitForExistence(timeout: 20), "コメントの欄（decisions.comment）が出ない")
+        XCTAssertTrue(waitHittable(comment, timeout: 20), "コメントの欄（decisions.comment）が押せない")
         comment.tap()
         comment.typeText("abc")
         XCTAssertEqual((comment.value as? String) ?? "", "abc", "コメントの欄に abc が入っていない")
@@ -104,9 +97,9 @@ final class S12SizeTests: E2ECase {
         try openCommentDecision(app)
         // iPhone では、シートの後ろの大きさは見ない（表の確かめは、コメントの文字が残ること）
         XCUIDevice.shared.orientation = .portrait
-        waitForPortrait(app)
+        XCTAssertTrue(waitForOrientation(app, landscape: false), "縦にならない（root.content の幅が高さ以上）")
         let comment = element(app, "decisions.comment")
-        XCTAssertTrue(comment.waitForExistence(timeout: 10), "向きを変えた後、コメントの欄が無い")
+        XCTAssertTrue(waitHittable(comment, timeout: 10), "向きを変えた後、コメントの欄が押せない")
         XCTAssertEqual((comment.value as? String) ?? "", "abc", "向きを変えると、詳細を作り直して下書きが消えた")
     }
 
@@ -126,30 +119,30 @@ final class S12SizeTests: E2ECase {
 
         // (2) 横のままパネルを開き、値が変わるのを待つ（c）。パネルが並ぶと、端末は狭くなる
         element(app, "screen.bell").tap()
-        XCTAssertTrue(element(app, "decisions.count").waitForExistence(timeout: 20), "パネルが開かない")
+        XCTAssertTrue(waitHittable(element(app, "decisions.count"), timeout: 20), "パネルが前に出ない")
         guard let c = waitForChangedSize(from: b, within: 30) else {
             XCTFail("パネルが並んだ後、ペインの大きさが変わらない（b: \(b)）")
             return
         }
         XCTAssertLessThan(columns(c) ?? Int.max, columns(b) ?? 0, "パネルが並んだ時に、狭くなった大きさを送っていない（b: \(b), c: \(c)）")
         let terminal = element(app, "screen.terminal")
-        XCTAssertTrue(terminal.waitForExistence(timeout: 10) && terminal.isHittable, "パネルが並んだ時に、端末（screen.terminal）が押せない")
+        XCTAssertTrue(waitHittable(terminal, timeout: 10), "パネルが並んだ時に、端末（screen.terminal）が押せない")
 
         // (3) パネルの行を開き、コメントに abc を入れ、向きを変える（縦にすると、下書きが残る）
         let spec = try XCTUnwrap(Fixtures.asks["s5-1"])
         try fixtures.ask("s5-1")
         XCTAssertTrue(try fixtures.waitForPending(title: spec.title, pc: "A", within: 30), "判断待ち（s5-1）が一覧に出ない")
         let row = decisionRow(app, title: spec.title)
-        XCTAssertTrue(row.waitForExistence(timeout: 20), "判断待ちの行が出ない")
+        XCTAssertTrue(waitHittable(row, timeout: 20), "判断待ちの行が押せない")
         row.tap()
         let comment = element(app, "decisions.comment")
-        XCTAssertTrue(comment.waitForExistence(timeout: 20), "コメントの欄（decisions.comment）が出ない")
+        XCTAssertTrue(waitHittable(comment, timeout: 20), "コメントの欄（decisions.comment）が押せない")
         comment.tap()
         comment.typeText("abc")
         XCTAssertEqual((comment.value as? String) ?? "", "abc", "コメントの欄に abc が入っていない")
         XCTAssertNotNil(rotate(landscape: false, from: c), "縦にしても、ペインの大きさが変わらない")
-        waitForPortrait(app)
-        XCTAssertTrue(comment.waitForExistence(timeout: 10), "向きを変えた後、コメントの欄が無い")
+        XCTAssertTrue(waitForOrientation(app, landscape: false), "縦にならない（root.content の幅が高さ以上）")
+        XCTAssertTrue(waitHittable(comment, timeout: 10), "向きを変えた後、コメントの欄が押せない")
         XCTAssertEqual((comment.value as? String) ?? "", "abc", "向きを変えると、詳細を作り直して下書きが消えた")
 
         // (4) 広い iPad: 端末の入力欄に ab（送らない）→ コメントの欄へ移り、外付けキーで z → z を1つ除く → 端末を押し、Ctrl+C で止め、touch ~/s12
@@ -173,7 +166,7 @@ final class S12SizeTests: E2ECase {
             app.typeKey(String(key), modifierFlags: [])
         }
         app.typeKey("\n", modifierFlags: [])
-        XCTAssertTrue(waitUntil(within: 20) { (try? self.bridge.run(["read", "A", "s12"]))?.rc == 0 },
+        XCTAssertTrue(waitUntil(within: 20) { self.pcText("A", "s12") != nil },
                       "PC 側の HOME に s12 ができない")
         XCTAssertEqual((comment.value as? String) ?? "", "abc", "端末を押した後、コメントの欄が変わった")
     }
