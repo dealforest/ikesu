@@ -67,16 +67,34 @@ only_testing_args() {
   [ "$bad" -eq 0 ]
 }
 
-# UI テストと単体試験を、1台の端末で流す。引数: 結果の場所 端末の名前 一覧…（一覧は only_testing_args に渡すもの）。
+# アプリと試験を1回だけビルドする（流すのは run_ui_tests。端末ごとにビルドし直さない）。引数: 端末の名前
+# 試験は ad hoc の署名で流す（署名なしだと Keychain が使えない: errSecMissingEntitlement -34018。確かめた）。
+build_ui_tests() {
+  xcodebuild build-for-testing \
+    -project Ikesu.xcodeproj -scheme Ikesu -configuration UITest \
+    -destination "platform=iOS Simulator,name=$1" \
+    CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-
+}
+
+# 端末を起動し終えるまで待つ。起動の途中で試験のアプリを入れると、iPad（iOS 27.0）では SpringBoard が壁紙の処理で落ち、
+# アプリの場面（UIWindowScene）が無くなって試験が落ちる（落ちた記録の時刻が一致）。xcodebuild に起動を任せない。
+# 止まっていた端末なら 0（使い終わったら止める）、もう動いていた端末なら 1 を返す。
+boot_device() {
+  if xcrun simctl list devices booted | grep -qF "$1 ("; then return 1; fi
+  xcrun simctl bootstatus "$1" -b >/dev/null
+}
+
+# UI テストと単体試験を、1台の端末で流す（先に build_ui_tests を呼ぶ）。引数: 結果の場所 端末の名前 一覧…（一覧は only_testing_args に渡すもの）。
 # 固まった試験は 60秒で止める（分の単位の切り上げ。合否の時間は check-xcresult.py が見る）。
 # -collect-test-diagnostics never は付ける（設計 9章「試験の時間」）。
 run_ui_tests() {
-  local result="$1" device="$2" only=() line args
+  local result="$1" device="$2" only=() line args booted=0 rc=0
   shift 2
   args="$(only_testing_args "$@")" || return 1   # 一覧がおかしければ、何も流さずに止める
   while IFS= read -r line; do only+=("$line"); done <<< "$args"
   rm -rf "$result"
-  xcodebuild test \
+  if boot_device "$device"; then booted=1; fi
+  xcodebuild test-without-building \
     -project Ikesu.xcodeproj -scheme Ikesu -configuration UITest \
     -destination "platform=iOS Simulator,name=$device" \
     -resultBundlePath "$result" \
@@ -84,8 +102,10 @@ run_ui_tests() {
     -test-timeouts-enabled YES \
     -default-test-execution-time-allowance 60 \
     -maximum-test-execution-time-allowance 60 \
-    CODE_SIGNING_ALLOWED=NO \
-    "${only[@]}"
+    CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
+    "${only[@]}" || rc=$?
+  if [ "$booted" -eq 1 ]; then xcrun simctl shutdown "$device" || true; fi   # 自分で起動した端末だけ止める
+  return "$rc"
 }
 
 # 結果を、必須の一覧と比べる（check-xcresult.py）。引数: 結果の場所 一覧…

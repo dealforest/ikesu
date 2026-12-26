@@ -9,6 +9,7 @@ python3 "$CHECK_SCRIPTS/test_check_xcresult.py"
 regenerate_project
 app_test_classes
 
+build_ui_tests "$IPHONE"
 run_ui_tests .build/a1.xcresult "$IPHONE" .build/app-classes.txt UITests/required-a1-iphone.txt
 check_result .build/a1.xcresult .build/app-classes.txt UITests/required-a1-iphone.txt
 
