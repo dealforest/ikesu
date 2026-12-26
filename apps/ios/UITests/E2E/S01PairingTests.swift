@@ -34,20 +34,25 @@ final class S01PairingTests: E2ECase {
 
         // 3. 名前と指紋の確認。指紋は bridge が出したものと同じ
         let confirm = app.alerts.buttons["pairing.confirm"].firstMatch
-        XCTAssertTrue(confirm.waitForExistence(timeout: 20), "名前と指紋の確認（pairing.confirm）が出ない")
-        XCTAssertTrue(alertShows(app, pairing.fingerprint),
+        XCTAssertTrue(waitHittable(confirm, timeout: 20), "名前と指紋の確認（pairing.confirm）が出ない")
+        XCTAssertTrue(alertShows(app, "PC の名前: A"), "確認に PC の名前（A）が出ない")
+        XCTAssertTrue(alertShows(app, "鍵の指紋: \(pairing.fingerprint)"),
                       "確認の指紋が、bridge の出した指紋（\(pairing.fingerprint)）と違う")
         confirm.tap()
 
         // 4. 6桁が出る。端末では押さず（ボタンは「やめる」だけ）、6桁を pairhelper へ渡す
         let sas = element(app, "pairing.sas")
-        XCTAssertTrue(sas.waitForExistence(timeout: 20), "6桁（pairing.sas）が出ない")
+        XCTAssertTrue(waitHittable(sas, timeout: 20), "6桁（pairing.sas）が出ない")
         let digits = sas.label.filter { $0.isASCII && $0.isNumber }
         XCTAssertEqual(digits.count, 6, "6桁ではない: \(sas.label)")
+        // 前に出ていて押せるボタンだけを見る（後ろの設定の画面のボタンは押せないので、数えない）
+        let pressable = app.buttons.allElementsBoundByIndex.filter { $0.isHittable }.map { $0.label }
+        XCTAssertEqual(pressable, ["やめる"], "6桁の画面で押せるボタンが「やめる」だけでない: \(pressable)")
         let confirmed = try fixtures.bridge.run(["pair-confirm", "A", digits])
         XCTAssertEqual(confirmed.rc, 0, "pair-confirm A が失敗: \(confirmed.err)")
         let result = try XCTUnwrap(lastJSONObject(confirmed.out), "pair-confirm の結果が JSON で返らない: \(confirmed.out)")
         XCTAssertEqual(result["ok"] as? Bool, true, "登録が確定していない: \(result)")
+        let registeredDevice = try XCTUnwrap(result["device"] as? String, "登録した端末の ID が無い: \(result)")
 
         // 5. 登録の知らせ。設定は自分で閉じ、PC 名の一覧の入口が押せる
         let toast = element(app, "screen.toast")
@@ -73,11 +78,11 @@ final class S01PairingTests: E2ECase {
         XCTAssertTrue(row.label.contains("A"), "行の名前が A でない: \(row.label)")
         XCTAssertTrue(scrollIntoView(delete, in: app), "A の削除の入口（settings.delete.A）が押せない")
 
-        // bridge の側にも、端末が出ている（devices の一覧が空でない）
+        // bridge の側: 登録した端末が、ちょうど1件だけ、登録の結果の ID で出ている（0件の「登録済みの端末はありません」は通さない）
         let devices = try fixtures.bridge.run(["devices", "A"])
         XCTAssertEqual(devices.rc, 0, "devices A が失敗: \(devices.err)")
-        XCTAssertFalse(devices.out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                       "bridge の devices に端末が出ない")
+        XCTAssertEqual(try deviceRowIDs(devices.out, pc: "A"), [registeredDevice],
+                       "bridge の devices の端末が、登録した端末（\(registeredDevice)）と一致しない: \(devices.out)")
     }
 
     // S2: A に登録済み。この端末の鍵の1行を B に渡し、返った1行を貼って B を追加する
@@ -118,16 +123,23 @@ final class S01PairingTests: E2ECase {
         let added = try fixtures.bridge.run(["devices-add", "B", line])
         XCTAssertEqual(added.rc, 0, "devices-add B が失敗: \(added.err)")
         let link = try Fixtures.linkText(fromCLIOutput: added.out)
-        // B の devices add が標準エラーに出す指紋（登録した端末の鍵の指紋）は、設定に出ているこの端末の鍵の指紋と同じ
-        XCTAssertTrue(fingerprints(in: added.err).contains(deviceFingerprint),
-                      "devices-add の指紋（\(added.err)）と、設定の鍵の指紋（\(deviceFingerprint)）が同じでない")
+        // devices add の標準エラーは「登録したスマホの鍵の指紋」と「この PC の鍵の指紋」の2行。行の名前ごとに指紋を取り、
+        // 端末の指紋は設定の鍵の指紋と、PC の指紋は B の bridge の QR の指紋と、それぞれ同じであること（欄の取り違えを通さない）
+        let phoneFingerprint = try XCTUnwrap(labeledFingerprint(added.err, label: "登録したスマホの鍵の指紋:"),
+                                             "devices-add の標準エラーに、端末の鍵の指紋の行が無い: \(added.err)")
+        XCTAssertEqual(phoneFingerprint, deviceFingerprint, "devices-add の端末の指紋が、設定の鍵の指紋と同じでない")
         let listed = try fixtures.bridge.run(["devices", "B"])
         XCTAssertEqual(listed.rc, 0, "devices B が失敗: \(listed.err)")
-        XCTAssertFalse(listed.out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "B の devices に端末が出ない")
+        let linkDevice = try XCTUnwrap(lastJSONObject(link)?["device"] as? String, "接続情報に端末の ID が無い: \(link)")
+        XCTAssertEqual(try deviceRowIDs(listed.out, pc: "B"), [linkDevice],
+                       "B の devices の端末が、貼った接続情報の端末（\(linkDevice)）と一致しない: \(listed.out)")
         // PC B の鍵の指紋（確認に出るもの）は、B の bridge を pairhelper で見た時の QR の指紋と同じ
         let bridgeB = try fixtures.bridge.run(["pair-start", "B"])
         XCTAssertEqual(bridgeB.rc, 0, "pair-start B が失敗: \(bridgeB.err)")
         let bridgeFingerprint = try pairingFromPairHelper(bridgeB.out).fingerprint
+        let pcFingerprint = try XCTUnwrap(labeledFingerprint(added.err, label: "この PC の鍵の指紋:"),
+                                          "devices-add の標準エラーに、PC の鍵の指紋の行が無い: \(added.err)")
+        XCTAssertEqual(pcFingerprint, bridgeFingerprint, "devices-add の PC の指紋が、B の bridge の指紋と同じでない")
 
         // 欄と「追加」は設定の下のほうにある。iPad では画面の外で、見えるまで木に無い
         let input = element(app, "settings.linkInput")
@@ -140,8 +152,9 @@ final class S01PairingTests: E2ECase {
 
         // 4. 指紋の確認。確認の文に B の指紋が出る
         let confirm = app.alerts.buttons["pairing.confirm"].firstMatch
-        XCTAssertTrue(confirm.waitForExistence(timeout: 20), "指紋の確認（pairing.confirm）が出ない")
-        XCTAssertTrue(alertShows(app, bridgeFingerprint), "確認に B の指紋（\(bridgeFingerprint)）が出ない")
+        XCTAssertTrue(waitHittable(confirm, timeout: 20), "指紋の確認（pairing.confirm）が出ない")
+        XCTAssertTrue(alertShows(app, "B を追加しますか"), "確認の題に B が出ない")
+        XCTAssertTrue(alertShows(app, "PC の鍵の指紋: \(bridgeFingerprint)"), "確認に B の指紋（\(bridgeFingerprint)）が出ない")
         confirm.tap()
 
         // 5. 設定を閉じ、両方の PC が一覧に出て、どちらもつながっている（「（未接続）」が無い）
@@ -189,8 +202,7 @@ final class S01PairingTests: E2ECase {
         linkCases.append(("鍵の長さが違う", changed(valid, ["device": base64url(count: 8)]), "接続情報の中身の長さが合いません"))
         linkCases.append(("パスの付いた URL", changed(valid, ["relay": "wss://127.0.0.1:\(port)/path"]), "この中継の URL は使えません"))
 
-        let before = try fixtures.bridge.run(["relay-requests"])
-        XCTAssertEqual(before.rc, 0, "relay-requests が失敗: \(before.err)")
+        let before = try observeCount("relay-requests")
         let input = element(app, "settings.linkInput")
         for (name, text, expected) in linkCases {
             XCTAssertTrue(input.waitForExistence(timeout: 10), "\(name): 接続情報の欄が出ない")
@@ -226,8 +238,8 @@ final class S01PairingTests: E2ECase {
         let status = element(app, "screen.status")
         XCTAssertTrue(status.waitForExistence(timeout: 15), "登録が無いままの案内（screen.status）が出ない")
         XCTAssertTrue(waitLabel(status, contains: "PC が登録されていません"), "登録が増えた: \(status.label)")
-        let after = try fixtures.bridge.run(["relay-requests"])
-        XCTAssertEqual(after.out, before.out, "断った後に、中継へ要求が届いた")
+        let after = try observeCount("relay-requests")
+        XCTAssertEqual(after, before, "断った後に、中継へ要求が届いた（\(before) → \(after)）")
     }
 
     // MARK: 試験の中だけで使う助け
@@ -270,6 +282,28 @@ final class S01PairingTests: E2ECase {
     /// 文字列の中の指紋（8 組の 16 進の2桁を : でつないだもの）を、出た順に返す
     private func fingerprints(in text: String) -> [String] {
         text.matches(of: /[0-9a-f]{2}(?::[0-9a-f]{2}){7}/).map { String($0.output) }
+    }
+
+    /// 標準エラーの「<名前>: <指紋>（…）」の行から、その行の指紋だけを取る（名前の行を指定する。別の行の指紋は取らない）
+    private func labeledFingerprint(_ text: String, label: String) -> String? {
+        guard let line = text.split(whereSeparator: \.isNewline).first(where: { $0.hasPrefix(label) }) else { return nil }
+        return fingerprints(in: String(line)).first
+    }
+
+    /// `devices` の出力（1行が「端末 ID TAB 名前 TAB 権限 TAB 作成日時」）から、端末 ID の列を返す。
+    /// 0件の文（「登録済みの端末はありません」）は行ではないので、空の列にはしない（失敗にする）。形が違う行があれば失敗
+    private func deviceRowIDs(_ out: String, pc: String) throws -> [String] {
+        let lines = out.split(whereSeparator: \.isNewline).map(String.init)
+        var ids: [String] = []
+        for line in lines {
+            let columns = line.split(separator: "\t", omittingEmptySubsequences: false)
+            guard columns.count == 4, !columns[0].isEmpty else {
+                XCTFail("PC \(pc) の devices の行の形が違う: \(line)")
+                return []
+            }
+            ids.append(String(columns[0]))
+        }
+        return ids
     }
 
     /// 接続情報の辞書の項目を変えて、貼る文にする（ほかの項目は変えない）

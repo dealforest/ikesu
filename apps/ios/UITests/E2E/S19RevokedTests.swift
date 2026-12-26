@@ -31,6 +31,8 @@ final class S19RevokedTests: E2ECase {
         XCTAssertTrue(bodyMarker(ask.marker, in: app).waitForExistence(timeout: 30),
                       "行を開いた後に、本文の決まった文字（\(ask.marker)）が出ない")
         XCTAssertTrue(element(app, "decisions.answer").exists, "取り消す前に回答するが出ていない")
+        // 取り消す前に、画面が開いて次の入力を受けられる状態になっているのを見る（開く前に取り消すと、取り消しの後の文を取り違える）
+        waitForScreenReady(app)
 
         // 2. PC 側で、この端末を取り消す。resetHost の後の登録は、この端末の1つだけ（一覧の1列目が端末の ID）
         let listed = try fixtures.bridge.run(["devices", "A"])
@@ -41,9 +43,15 @@ final class S19RevokedTests: E2ECase {
         let revoked = try fixtures.bridge.run(["revoke", "A", device])
         XCTAssertEqual(revoked.rc, 0, "revoke が失敗: \(revoked.err)")
 
-        // 3. パネルの中で、本文・回答・判断待ちの行が消える（状態を見て待つ）
+        // 3. パネルの中で、本文・回答が消える（詳細はまだ前に出ている。状態を見て待つ）
         XCTAssertTrue(waitGone(bodyMarker(ask.marker, in: app)), "取り消した後も本文の決まった文字が画面にある")
         XCTAssertTrue(waitGone(element(app, "decisions.answer")), "取り消した後も回答するが残っている")
+        // 一覧へ戻り、件数が 0 になり、判断待ちの行が無いことを見る（取り消しで消えたことは、一覧の件数で確かめる）
+        XCTAssertTrue(waitHittable(element(app, "decisions.back")), "詳細の戻る（decisions.back）が押せない")
+        element(app, "decisions.back").tap()
+        let countAfter = element(app, "decisions.count")
+        XCTAssertTrue(countAfter.exists && waitLabel(countAfter, equals: "判断待ち 0 件"),
+                      "取り消した後の件数が 0 件でない（一覧の件数が出ている: \(countAfter.exists)）: \(countAfter.exists ? countAfter.label : app.debugDescription.prefix(300).description)")
         XCTAssertTrue(waitGone(decisionRow(app, title: ask.title)), "取り消した後も判断待ちの行が残っている")
 
         // 4. iPhone はパネルを閉じる（パネルのシートが PC の画面を覆う）。iPad はパネルを開いたまま
