@@ -1,9 +1,11 @@
 import XCTest
 import SwiftUI
 import UIKit
+import PhotosUI
 import IkesuCore
 import IkesuFeatures
 import IkesuLink
+import IkesuProtocol
 @testable import Ikesu
 
 /// 判断待ちのパネルの置き方（AdaptiveLayout）と、重ねて出すもの（ビューア）の置き場所を、画面の側から見る試験。
@@ -244,5 +246,113 @@ private enum ViewerPlace: Equatable { case root, panel }
         XCTAssertTrue(again, "また狭くなると、パネルのシートの上に戻る")
         XCTAssertEqual(rig.app.overlayHost, .panel)
         if case .image? = models.viewer.presented {} else { XCTFail("狭くなっても、ビューアは閉じていない") }
+    }
+}
+
+// MARK: 選ぶ画面を出したまま幅が変わる（パネルは詳細の中の写真の選ぶ画面を持つ）
+
+/// 写真の欄がある判断待ち1件（一覧の項目）。allow_text を true にして、選ぶ画面を出せるようにする
+private func pickerItem(_ id: String) -> JSONValue {
+    .object([
+        "id": .string(id), "title": .string("題 \(id)"), "notify": .bool(true),
+        "options": .array([.object(["id": .string("o1"), "label": .string("L1")]),
+                           .object(["id": .string("o2"), "label": .string("L2")])]),
+        "allow_text": .bool(true), "multi_select": .bool(false), "media_items": .array([]),
+        "location": .string("場所 \(id)"), "kind": .string("agent_prompt"),
+        "locked": .bool(false), "offline_readonly": .bool(false),
+    ])
+}
+
+/// 窓と、その下のすべての提示（シートを含む）の中で、目印の数
+@MainActor private func markTotal(_ window: UIWindow, _ id: String) -> Int {
+    presentedChain(window).reduce(0) { total, vc in
+        var count = 0
+        var stack: [UIView] = [vc.view]
+        while let v = stack.popLast() {
+            if v.accessibilityIdentifier == id { count += 1 }
+            stack.append(contentsOf: v.subviews)
+        }
+        return total + count
+    }
+}
+
+/// 提示の鎖の中に、写真を選ぶ画面（PHPicker）があるか。選ぶ画面は、SwiftUI の提示（PresentationHostingController）の子として出る
+@MainActor private func pickerPresented(_ window: UIWindow) -> Bool {
+    var stack = presentedChain(window)
+    while let vc = stack.popLast() {
+        if vc is PHPickerViewController { return true }
+        stack.append(contentsOf: vc.children)
+    }
+    return false
+}
+
+@MainActor extension AdaptiveLayoutTests {
+    /// 写真を選ぶ画面を出したまま、幅を from → to に変える。選ぶ画面は閉じず、置き場所は、選ぶ画面を閉じた後に1つだけになる。
+    /// 選んだ写真（ここでは addAttachment を直接呼ぶ。選ぶ画面の結果を作る手段が無い）は、同じ詳細に付く
+    func runPickerAcrossWidthChange(from: UserInterfaceSizeClass, to: UserInterfaceSizeClass) async throws {
+        let (app, w) = startedApp()
+        let link = try await addOperable(app, w, machineOf("A"))
+        held.append(app)
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([pickerItem("d0")])])))
+        try await waitFor { app.store.items.count == 1 }
+        let panel = DecisionsPanelModel(app: app)
+        let voice = VoiceModel(app: app)
+        held.append(panel)
+        held.append(voice)
+        let screen = ScreenModel(app: app)
+        held.append(screen)
+        let box = WidthBox()
+        box.width = from
+        let window = try mountForTest(WidthHost(box: box, content: Color.clear.modifier(
+            AdaptiveLayout(app: app, screen: screen, panel: DecisionsPanel(app: app, panel: panel, voice: voice)))))
+        windows.append(window)
+        app.setDecisionsShown(true)
+        await assertUntil("前提: 幅の区分が、最初の幅で知らされる") { app.ui.compactWidth == (from == .compact) }
+        panel.open(id: app.store.items[0].id)
+        let detail = try XCTUnwrap(panel.detail)
+        await assertUntil("前提: 写真の欄が付いている") { detail.onPickPhoto != nil }
+        detail.onPickPhoto?()
+        let pickerUp = await until { pickerPresented(window) }
+        XCTAssertTrue(pickerUp, "前提: 写真を選ぶ画面が出ている。提示の数 \(presentedChain(window).count)、種類 \(presentedChain(window).map { String(describing: type(of: $0)) })")
+        await assertUntil("前提: 選ぶ画面が出ていることを、モデルも知っている") { app.ui.pickerShown }
+
+        box.width = to
+        _ = await settled(window) { pickerPresented(window) }
+        XCTAssertTrue(pickerPresented(window), "幅を変えても、選ぶ画面は閉じない")
+        XCTAssertTrue(app.ui.pickerShown)
+        XCTAssertEqual(app.ui.compactWidth, from == .compact, "選ぶ画面の間は、幅の区分を知らせない（今の置き場所のまま）")
+        XCTAssertTrue(panel.detail === detail, "詳細は、そのまま")
+
+        // 選ぶ画面を閉じる（写真を選ばずに閉じた。以後の知らせは、閉じた時の幅）
+        presentedChain(window).last?.dismiss(animated: false)   // 選ぶ画面は、いちばん上の提示
+        await assertUntil("選ぶ画面が閉じると、今の幅が知らされる") { app.ui.compactWidth == (to == .compact) && !app.ui.pickerShown }
+        let placed = await settled(window) { markTotal(window, "mark.decisions.answer") == 1 && pickerPresented(window) == false }
+        XCTAssertTrue(placed, "閉じた後、パネルは新しい置き場所に1つだけ出ている")
+        XCTAssertEqual(presentedChain(window).count, to == .compact ? 2 : 1, "狭い幅ではシートが1つ、広い幅では出ていない")
+
+        // 選んだ写真は、同じ詳細に付く（写真を読み込む道は、選ぶ画面の結果と同じ addAttachment）
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).pngData { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+        await detail.addAttachment { png }
+        XCTAssertEqual(detail.draft.images.count, 1, "写真は同じ詳細に付く")
+        XCTAssertTrue(panel.detail === detail)
+
+        // 対照: 判断待ちが一覧から消えると、詳細は閉じる（幅を変えた後も、今までどおり）
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([])])))
+        await assertUntil("判断待ちが消えると、詳細が閉じる") { panel.detail == nil }
+    }
+}
+
+@MainActor extension AdaptiveLayoutTests {
+    /// 広い → 狭い: 選ぶ画面を出したまま狭くなっても、選ぶ画面は閉じず、閉じた後にシートが1つだけ出る
+    func testPickerSurvivesNarrowingAndPanelMovesOnce() async throws {
+        try await runPickerAcrossWidthChange(from: .regular, to: .compact)
+    }
+
+    /// 狭い → 広い: 選ぶ画面を出したまま広くなっても、選ぶ画面は閉じず、閉じた後に横へ1つだけ並ぶ
+    func testPickerSurvivesWideningAndPanelMovesOnce() async throws {
+        try await runPickerAcrossWidthChange(from: .compact, to: .regular)
     }
 }
