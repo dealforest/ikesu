@@ -232,6 +232,19 @@ import IkesuCore
         XCTAssertGreaterThan(view.waitingByteCount, pieces.map(\.count).reduce(0, +) / 2, "短い物を、続けて全部食べさせた")
     }
 
+    /// 続けて動いている間の、ほかの仕事（届いた通の解析など）の時間も数える。画面に番を回していないので
+    func testTimeSpentBetweenFeedsCountsAgainstTheBudget() async throws {
+        let view = host(cols: 50, rows: 35, feedBudget: .milliseconds(10))
+        for _ in 0..<50 {
+            view.feed(Data("a".utf8))
+            let until = ContinuousClock.now + .milliseconds(1)
+            while ContinuousClock.now < until {}
+        }
+        XCTAssertGreaterThan(view.waitingByteCount, 25)
+        while view.hasWaitingOutput { try await Task.sleep(for: .milliseconds(1)) }
+        XCTAssertEqual(view.cellRows()[0].joined(), String(repeating: "a", count: 50))
+    }
+
     /// 番号を変えながら画面いっぱいの画像を置き続けても、守りを通るのは画面 8 枚分まで
     func testStackedImagesStopAtEightScreens() {
         let view = host(cols: 50, rows: 20)

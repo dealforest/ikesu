@@ -27,8 +27,7 @@ final class TerminalHostView: UIView, TerminalRendering {
     private static let feedStep = 64             // 1回に渡すバイト。重い列（画像の表示など）が1〜2個しか入らない大きさ（ふつうの文字の速さは、まとめて渡すのとほぼ同じ。実測）
     private let feedBudget: Duration             // 続けて食べさせてよい時間
     private let waitingLimit: Int                // 溜めてよいバイト
-    private var used: Duration = .zero           // 最近、主スレッドを使った時間
-    private var lastEaten = ContinuousClock.now
+    private var busySince: ContinuousClock.Instant?   // 主スレッドが続けて動き始めた時（nil なら、まだ数えていない）
     private var waiting: [UInt8] = []            // まだ食べさせていない物（頭の eaten バイトは済み）
     private var eaten = 0
     private var feedRound = 0                    // 端末を作り直すと進む。前の端末のための続きを止める
@@ -74,23 +73,31 @@ final class TerminalHostView: UIView, TerminalRendering {
         if !resumeScheduled { eat() }
     }
 
-    /// 使った時間は、feed をまたいで数える（短い出力を続けて渡されても、主スレッドを使い続けない）。使っていない間に、同じ速さで減る
+    /// 主スレッドが続けて動いている時間を、feed をまたいで、間の仕事（届いた通の解析など）も入れて数える。画面の操作に番が回ったら（主スレッドの手が空いたら）、数え直す。
+    /// 数え始めの1回分は、必ず進む
     private func eat() {
-        var mark = ContinuousClock.now
-        used = max(.zero, used - (mark - lastEaten))
+        var fresh = busySince == nil
+        let start = busySince ?? .now
+        if fresh { startCounting(from: start) }
         while hasWaitingOutput {
-            if used > feedBudget { return resume(after: min(max(used, .milliseconds(4)), .milliseconds(100))) }
+            let busy = ContinuousClock.now - start
+            if !fresh, busy > feedBudget { return resume(after: min(max(busy, .milliseconds(4)), .milliseconds(100))) }
+            fresh = false
             var end = min(eaten + Self.feedStep, waiting.count)
             while end < waiting.count, waiting[end] & 0xC0 == 0x80 { end += 1 }   // 文字の途中で切らない（SwiftTerm は、渡した束の先頭の 0x80〜0x9F を制御文字として読む）
             term?.feed(byteArray: waiting[eaten..<end])
             eaten = end
-            let now = ContinuousClock.now
-            used += now - mark
-            mark = now
-            lastEaten = now
         }
         waiting = []
         eaten = 0
+    }
+
+    private func startCounting(from start: ContinuousClock.Instant) {
+        busySince = start
+        let idle = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 0) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.busySince = nil }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), idle, .commonModes)
     }
 
     /// 使った時間と同じだけ、画面の操作に空ける（主スレッドの半分までしか使わない）
@@ -105,7 +112,7 @@ final class TerminalHostView: UIView, TerminalRendering {
             try? await Task.sleep(for: pause)
             guard let self, self.feedRound == round else { return }
             self.resumeScheduled = false
-            self.used = .zero   // 空けた。必ず1回分は進む
+            self.busySince = nil   // 空けた
             self.eat()
         }
     }
