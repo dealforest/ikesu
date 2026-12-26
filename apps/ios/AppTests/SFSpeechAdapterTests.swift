@@ -41,8 +41,12 @@ final class FakeRecognitionPort: RecognitionPort {
     private(set) var ports: [FakeRecognitionPort] = []
     private(set) var listeners: [@Sendable (RecognitionEvent) -> Void] = []
 
+    /// マイクの許可を待っている間に1回行う（待っている間の取り消しの試験）
+    var duringMicrophone: (() async -> Void)?
+
     func requestMicrophone() async -> Bool {
         log.add("mic")
+        await duringMicrophone?()
         return micGranted
     }
 
@@ -396,6 +400,16 @@ struct DeadlineExceeded: Error {}
             let asked = c.mic ? ["mic", "recognition.auth"] : ["mic"]
             XCTAssertEqual(fake.log.all, asked, "許可を求めるだけのはずが、ほかに触った")
         }
+    }
+
+    /// マイクの許可を待っている間にやめたら、許可されても、続きの音声認識の許可は聞かない
+    func testCancelledWhileAskingForMicrophoneDoesNotAskForRecognition() async {
+        let fake = FakeSpeechPlatform()
+        let adapter = SFSpeechAdapter(platform: fake)
+        fake.duringMicrophone = { withUnsafeCurrentTask { $0?.cancel() } }
+        let granted = await Task { await adapter.requestAccess() }.value
+        XCTAssertFalse(granted)
+        XCTAssertEqual(fake.log.all, ["mic"], "やめた後に、次の許可を聞いた")
     }
 
     func testMicUnavailableAtTapCleansUpOnceAndRestarts() {

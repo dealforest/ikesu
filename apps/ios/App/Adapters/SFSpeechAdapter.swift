@@ -247,6 +247,7 @@ private func makeListener(_ continuation: AsyncStream<RecognitionEvent>.Continua
 
     func requestAccess() async -> Bool {
         guard await platform.requestMicrophone() else { return false }
+        guard !Task.isCancelled else { return false }   // 待っている間にやめた: 続きの許可は聞かない
         return await platform.requestRecognition()
     }
 

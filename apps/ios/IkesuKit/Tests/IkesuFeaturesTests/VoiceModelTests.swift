@@ -32,8 +32,12 @@ import IkesuLink
     func requestAccess() async -> Bool {
         accessCalls += 1
         guard holdAccess else { return accessAnswer }
-        return await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in accessWaiters.append(c) }
+        let granted = await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in accessWaiters.append(c) }
+        cancelledAtAnswer.append(Task.isCancelled)
+        return granted
     }
+    /// 止めていた requestAccess に答えた時、その準備の Task が取り消されていたか（答えた順）
+    private(set) var cancelledAtAnswer: [Bool] = []
     /// 止めている requestAccess の、呼ばれた順で index 番目に答える
     func answerAccess(_ granted: Bool, at index: Int = 0) {
         accessWaiters.remove(at: index).resume(returning: granted)
@@ -377,6 +381,22 @@ final class VoiceModelTests: XCTestCase {
         XCTAssertEqual(v.state, .idle)
         XCTAssertEqual(app.answers.draft(for: "A~d1").text, "")
         XCTAssertNil(app.ui.toast)
+    }
+
+    /// 許可を待っている間にやめたら、準備の Task も取り消す（音声認識の側が、続きの許可を聞かずに済む）。やめていなければ取り消さない
+    @MainActor func testCancellingWhilePreparingCancelsTheAccessRequest() async throws {
+        for stops in [true, false] {
+            let (app, _, sp) = try await voiceCommentApp()
+            let v = VoiceModel(app: app)
+            sp.holdAccess = true
+            let starting = try v.startForComment(detailOf(app, "A~d1"))
+            try await waitFor { sp.pendingAccess == 1 }
+            if stops { v.cancel() }
+            sp.answerAccess(true)
+            await starting?.value
+            XCTAssertEqual(sp.cancelledAtAnswer, [stops])
+            XCTAssertEqual(v.state, stops ? .idle : .recording)
+        }
     }
 
     /// コメントの録音を始められるのは、今開いている詳細で、コメントを書ける時だけ（閉じた・替えた後の古い詳細、閲覧のみ、鍵、コメントの無い判断待ち、送信中からは、始めない）

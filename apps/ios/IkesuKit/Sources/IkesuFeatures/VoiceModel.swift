@@ -14,6 +14,8 @@ import IkesuLink
     @ObservationIgnored private var number = 0
     /// 今の録音（state が .idle なら nil）。始めた時の値を持つ。待ちから戻った後は、ここを読み直すのではなく、戻る前に受け取った値を使う
     @ObservationIgnored private var session: Session?
+    /// 許可を待っている準備（やめたら取り消す）
+    @ObservationIgnored private var preparing: Task<Void, Never>?
 
     /// 1回の録音の、始めた時の値（持ち主・PC・送り先・入力欄へ戻す関数）
     private struct Session {
@@ -147,7 +149,9 @@ import IkesuLink
         session = Session(number: n, owner: owner, source: source, target: target, restore: restore)
         self.owner = owner
         state = .preparing
-        return Task { [weak self] in await self?.prepare(number: n) }
+        let task = Task { [weak self] in if let self { await self.prepare(number: n) } }
+        preparing = task
+        return task
     }
 
     /// 許可を待ち、返ったら、その場で録音を始める
@@ -167,6 +171,7 @@ import IkesuLink
             message = "録音を始められませんでした: " + Self.failureText(error)
             return
         }
+        preparing = nil
         state = .recording
     }
 
@@ -227,6 +232,8 @@ import IkesuLink
     /// 録音を終える（番号を進め、持ち主と状態を戻す）
     private func endSession() {
         number += 1
+        preparing?.cancel()   // マイクの許可を待っている間にやめたら、続きの音声認識の許可を聞かない
+        preparing = nil
         session = nil
         owner = nil
         state = .idle
