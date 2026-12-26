@@ -1,4 +1,4 @@
-# E2E の相手（T28）
+# E2E の相手
 
 隔離した本物の中継・ikesu サーバー・bridge 2組（PC「A」「B」）を、一時フォルダに立てて見張る。
 iOS アプリの代わりの試験（G2）は `screencheck`、ペアリングの助けは `pairhelper`。

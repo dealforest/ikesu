@@ -7,7 +7,7 @@ struct WebSocketCloseInfo: Sendable, Equatable { var code: Int?; var httpStatus:
 
 extension WebSocketCloseInfo {
     /// **URLSessionWebSocketTask の closeCode・closeReason から、番号と理由を取り出す、ただ1つの所**（classify には、この結果を渡す）。closeCode が 0（.invalid）なら番号は nil。
-    /// **closeCode が 1005 で closeReason が2バイト以上なら、頭の2バイト（上の桁が先）が番号、残りが理由**（知らない番号 = 1012・1013 などは、こう届く。親と攻める役が測った）。番号の無い本当の 1005 は、理由が空。1バイトだけなら 1005 のまま。理由は UTF-8 で読み、空・読めなければ nil
+    /// **closeCode が 1005 で closeReason が2バイト以上なら、頭の2バイト（上の桁が先）が番号、残りが理由**（知らない番号 = 1012・1013 などは、こう届く。測って確かめた）。番号の無い本当の 1005 は、理由が空。1バイトだけなら 1005 のまま。理由は UTF-8 で読み、空・読めなければ nil
     static func read(closeCode: Int, closeReason: Data?) -> (code: Int?, reason: String?) {
         let code: Int? = closeCode == 0 ? nil : closeCode
         guard let data = closeReason, !data.isEmpty else { return (code, nil) }

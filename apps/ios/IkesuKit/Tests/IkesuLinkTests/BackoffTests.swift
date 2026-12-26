@@ -1,7 +1,7 @@
 import XCTest
 @testable import IkesuLink
 
-/// つなぎ直しの待ち時間（設計 7.6 E19・E21・C9）。式は Skeleton のコメントどおり
+/// つなぎ直しの待ち時間（設計 7.6 E19・E21・C9）。式は Backoff のコメントどおり
 final class BackoffTests: XCTestCase {
     /// 2・4・8・16・32・60・60 秒（attempt 5 以降は 60 秒）
     func testDelayDoublesThenCapsAtSixtySeconds() {

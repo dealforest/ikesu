@@ -1,4 +1,4 @@
-/// Kotlin と同じ空白・文字の判定と切り方（T09 の4ファイルで共用）。
+/// Kotlin と同じ空白・文字の判定と切り方（文字を写す処理の4ファイルで共用）。
 /// Kotlin の Char.isWhitespace は Character.isWhitespace || isSpaceChar（Zs・Zl・Zp と、制御の 0x09-0x0D・0x1C-0x1F）。
 /// 正規表現の `\s`・`\d` は、Android の実機に合わせて Unicode で見る（全角の空白・数字を含む。
 /// 手元の JVM の試験は ASCII だけで見るので、実機とは違う）。
@@ -42,7 +42,7 @@ enum KotlinText {
         s.unicodeScalars.reduce(0) { $0 + max(0, UnicodeWidth.width($1.value)) }
     }
 
-    /// Kotlin の UTF-16 の添字と同じ単位で数える（T09 の位置は全部これで比べる）
+    /// Kotlin の UTF-16 の添字と同じ単位で数える（写す範囲の位置は全部これで比べる）
     static func utf16Count(_ s: String) -> Int { s.utf16.count }
 
     /// Kotlin の startsWith（字の区切りではなく、Unicode の並びで比べる）

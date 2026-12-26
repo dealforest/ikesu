@@ -13,7 +13,7 @@ import IkesuLink
         let s = ScreenModel(app: app); let k = ExtraKeysModel(app: app); let i = InputLineModel(app: app, keys: k)
         let n = NativeUiModel(app: app); let f = FileSendModel(app: app)
         _ = [k, f] as [any LockSweeping]; _ = n.shownID; _ = s.status?.inputEnabled
-        let voice = VoiceModel(app: app)                      // T27m（段10）
+        let voice = VoiceModel(app: app)
         await voice.startForScreen(restoreToInputLine: { i.restore($0) })?.value
         s.reopenTapped(); s.screenSheetChanged(shown: false); s.panelLayoutChanged(shown: true, compactWidth: true)
         k.touchDown(ExtraKeys.fixedRow[0], y: 0); k.touchUp(); _ = k.handleLabel

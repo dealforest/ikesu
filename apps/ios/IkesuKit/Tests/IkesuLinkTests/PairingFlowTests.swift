@@ -6,7 +6,7 @@ import IkesuLink
 /// 待つ所は、すべて withDeadline（上限つき）か、状態を見て待つ（上限つき）。時計は使わない（登録に期限は無い）。
 @MainActor
 final class PairingFlowTests: XCTestCase {
-    // 試験の材料。鍵・秘密・ハッシュは固定の値（6桁と proof は RelayMath で作る。RelayMath は T02 の試験で確かめてある）
+    // 試験の材料。鍵・秘密・ハッシュは固定の値（6桁と proof は RelayMath で作る。RelayMath は RelayMathTests で確かめてある）
     private let secret = Data(repeating: 0x09, count: 32)
     private let handshake = Data(repeating: 0x07, count: 32)
     private let operateSPKI = Data(repeating: 0xFB, count: 91)   // base64 に + と / が出る（pair の operate は base64url）

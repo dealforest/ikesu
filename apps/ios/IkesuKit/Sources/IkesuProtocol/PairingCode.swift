@@ -4,7 +4,7 @@ public struct ParseRejection: Error, Equatable, Sendable { public let message: S
 public struct PairingCode: Equatable, Sendable {
     public let relay, room, bridge, pairing, secret, tag, name: String
     public let exp: Int64
-    public init(relay: String, room: String, bridge: String, pairing: String, secret: String, tag: String, name: String, exp: Int64) {   // 試験と T16 が値を作る
+    public init(relay: String, room: String, bridge: String, pairing: String, secret: String, tag: String, name: String, exp: Int64) {   // 試験と `ManualLink` が値を作る
         self.relay = relay
         self.room = room
         self.bridge = bridge

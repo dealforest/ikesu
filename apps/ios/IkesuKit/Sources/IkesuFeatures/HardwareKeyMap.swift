@@ -1,6 +1,6 @@
 import Foundation
 import IkesuCore
-/// 外付けキーボードのキー → PC へ送る通。**決まりは、ここ1か所**（HardwareKeyController は、UIKey の値を渡すだけ）。親が測った値の表は、設計 6.3
+/// 外付けキーボードのキー → PC へ送る通。**決まりは、ここ1か所**（HardwareKeyController は、UIKey の値を渡すだけ）。測って確かめた値の表は、設計 6.3
 public enum HardwareKeyMap {
     /// usage = UIKey.keyCode（UIKeyboardHIDUsage）の生の値。characters = UIKey.characters。charactersIgnoringModifiers = UIKey.charactersIgnoringModifiers。**上から順に当てはめる**:
     /// 1. **番号が特別なキー** → KeyBytes.code(そのキー, mods: mods, cursorApp: cursorApp)。**文字は見ない**（矢印の characters は "UIKeyInputUpArrow" という文字列、Shift+↑ は 0x1E）。

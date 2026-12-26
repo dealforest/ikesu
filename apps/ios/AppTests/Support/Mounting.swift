@@ -16,7 +16,7 @@ enum MountError: Error {
     }
 }
 
-/// `.environment(\.scenePhase, .active)` を付けて、今の場面の新しい窓に載せる（付けないと、最初の1回で裏へ回る片付けが走る。親が測った）。
+/// `.environment(\.scenePhase, .active)` を付けて、今の場面の新しい窓に載せる（付けないと、最初の1回で裏へ回る片付けが走る。測って確かめた）。
 /// 返った窓の rootViewController が、載せた画面。
 @MainActor func mountForTest<V: View>(_ view: V) throws -> UIWindow {
     let scene = try testWindowScene()

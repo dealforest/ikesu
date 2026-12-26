@@ -1180,7 +1180,7 @@ final class AnswerTrackerTests: XCTestCase {
     }
 
     /// 最終の結果（answered・answered_elsewhere・cancelled・expired）は、送信待ちと下書きを消す。ほかの下書き・ほかの PC の下書き・
-    /// source か sequence が違う結果では消えない（ios-tasks T14 の handle の行）
+    /// source か sequence が違う結果では消えない
     func testFinalResultsClearTheDraftButNotOthers() async throws {
         let full = Draft(options: ["o2"], text: "コメント", images: [Data([1, 2])], groupChoice: ["g": "x"])
         for status in ["answered", "answered_elsewhere", "cancelled", "expired"] {

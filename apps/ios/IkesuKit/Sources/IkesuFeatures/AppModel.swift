@@ -9,7 +9,7 @@ import IkesuLink
     @ObservationIgnored public let deps: Dependencies   // 後のモデルが、境界（pasteboard・urls・speech・qr・preferences・clock など）をここから取る
     public private(set) var machines: [Machine] = []   // sources と decisions の写しは持たない。画面は connections.sources と store.items を直接読む
     public private(set) var covered: Bool = true   // 覆いを出すか。**初めは true**。外すのは「前面にいる・収録中でないと分かっている」ときだけ（判定は Lifecycle.shouldCover の1つ）
-    public var ui = UIState()   // 開いている判断待ち・ビューア・登録の途中は、ここに持たない（それぞれのモデル = T21m・T26m・T20m が持ち、自分の sweep で片付ける）
+    public var ui = UIState()   // 開いている判断待ち・ビューア・登録の途中は、ここに持たない（それぞれのモデル（詳細・ビューア・登録）が持ち、自分の sweep で片付ける）
     public let store: DecisionStore
     public let connections: ConnectionManager
     public let answers: AnswerTracker
@@ -17,7 +17,7 @@ import IkesuLink
     public let screen: ScreenSession
     public let mediaStore: SecureMediaStore
     public let identity: DeviceIdentity
-    public private(set) weak var terminal: (any TerminalRendering)?   // 付いている端末（T23 の長押しが snapshot を読む）
+    public private(set) weak var terminal: (any TerminalRendering)?   // 付いている端末（長押しのメニューが snapshot を読む）
 
     // 以下は、この中の部品だけが使う（internal）
     @ObservationIgnored private(set) var coordinator: Coordinator!
