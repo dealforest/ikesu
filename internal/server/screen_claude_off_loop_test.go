@@ -66,12 +66,10 @@ func (f *review2Fixture) typed(t *testing.T) string {
 	return string(data)
 }
 
-// A transcript of 1.9 GB takes seconds to read. A named pipe without a writer
-// stands for one: opening it waits. Until then the app loop has to serve the panes.
-func TestAnswerReadsTheTranscriptOffTheAppLoop(t *testing.T) {
-	teststate.Lock(t)
-	f := newReview2Fixture(t)
-	d := f.asked(t)
+// holdTranscript makes whoever reads the transcript wait until release, as a
+// transcript of 1.9 GB does for seconds: opening a named pipe waits for a writer.
+func (f *review2Fixture) holdTranscript(t *testing.T) (release func()) {
+	t.Helper()
 	kept := f.path() + ".kept"
 	if err := os.Rename(f.path(), kept); err != nil {
 		t.Fatal(err)
@@ -79,6 +77,33 @@ func TestAnswerReadsTheTranscriptOffTheAppLoop(t *testing.T) {
 	if err := syscall.Mkfifo(f.path(), 0600); err != nil {
 		t.Fatal(err)
 	}
+	released := false
+	release = func() {
+		if released {
+			return
+		}
+		released = true
+		// Reading and writing never waits; it lets every waiting reader go on.
+		pipe, err := os.OpenFile(f.path(), os.O_RDWR, 0)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer pipe.Close()
+		if err := os.Rename(kept, f.path()); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(release) // a failed test must not leave the server waiting
+	return release
+}
+
+// The app loop has to serve the panes while an answer reads the transcript.
+func TestAnswerReadsTheTranscriptOffTheAppLoop(t *testing.T) {
+	teststate.Lock(t)
+	f := newReview2Fixture(t)
+	d := f.asked(t)
+	release := f.holdTranscript(t)
 	answered := make(chan api.Response, 1)
 	go func() { answered <- answerScreen(f.s, d, "1", nil) }()
 	for until := time.Now().Add(300 * time.Millisecond); time.Now().Before(until); time.Sleep(time.Millisecond) {
@@ -97,17 +122,7 @@ func TestAnswerReadsTheTranscriptOffTheAppLoop(t *testing.T) {
 		t.Errorf("answered without the transcript: %+v", r)
 	default:
 	}
-	waitPromptCondition(t, func() bool { // succeeds while a reader waits
-		fd, err := syscall.Open(f.path(), syscall.O_WRONLY|syscall.O_NONBLOCK, 0)
-		if err != nil {
-			return false
-		}
-		defer syscall.Close(fd)
-		if err := os.Rename(kept, f.path()); err != nil {
-			t.Error(err)
-		}
-		return true
-	})
+	release()
 	// The pipe is not a transcript: an answer that read it sends nothing.
 	if r := <-answered; r.Err != nil {
 		if r.Err.Code != api.ErrDecisionStale || f.typed(t) != "" {
@@ -126,18 +141,15 @@ func TestWindowIsServedWhileItsAnswerReadsTheTranscript(t *testing.T) {
 	teststate.Lock(t)
 	f := newReview2Fixture(t)
 	d := f.asked(t)
-	kept := f.path() + ".kept"
-	if err := os.Rename(f.path(), kept); err != nil {
-		t.Fatal(err)
-	}
-	if err := syscall.Mkfifo(f.path(), 0600); err != nil {
-		t.Fatal(err)
-	}
+	release := f.holdTranscript(t)
 	f.s.endpointPeer = endpoint.Current()
 	serverConn, clientConn := net.Pipe()
 	attached := make(chan struct{})
 	go func() { f.s.attach(serverConn); close(attached) }()
-	t.Cleanup(func() { clientConn.Close(); <-attached })
+	t.Cleanup(func() { release(); clientConn.Close(); <-attached })
+	if err := clientConn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	c := &testConn{conn: clientConn, rd: bufio.NewReader(clientConn)}
 	c.send(t, clientMsg{Type: "hello", Peer: endpoint.MachinePeer(), Cols: 120, Rows: 35})
 	c.readUntil(t, time.Second, func(m clientMsg) bool { return m.Type == "welcome" })
@@ -157,17 +169,7 @@ func TestWindowIsServedWhileItsAnswerReadsTheTranscript(t *testing.T) {
 	if reason, ok := result(2 * time.Second); !ok || !strings.HasPrefix(reason, api.ErrDecisionNotFound) {
 		t.Errorf("the next message waited for the transcript: ok=%v %q", ok, reason)
 	}
-	waitPromptCondition(t, func() bool {
-		fd, err := syscall.Open(f.path(), syscall.O_WRONLY|syscall.O_NONBLOCK, 0)
-		if err != nil {
-			return false
-		}
-		defer syscall.Close(fd)
-		if err := os.Rename(kept, f.path()); err != nil {
-			t.Error(err)
-		}
-		return true
-	})
+	release()
 	// One result, whatever the pipe gave the first reader.
 	if reason, ok := result(2 * time.Second); !ok || reason != "" && !strings.HasPrefix(reason, api.ErrDecisionStale) {
 		t.Errorf("result of the answer: ok=%v %q", ok, reason)
