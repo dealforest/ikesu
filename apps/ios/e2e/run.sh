@@ -25,11 +25,6 @@ HTTP_PORT="${IKESU_IOS_E2E_HTTP_PORT:-8798}"
 
 die() { echo "失敗: $*" >&2; exit 1; }
 
-# 頭の 0 や + を許すと、文字のまま比べる所と計算する所で、同じ番号が違う物に見える
-for port in "$RELAY_PORT" "$HTTP_PORT"; do
-  case "$port" in ""|0*|*[!0-9]*) die "ポートの番号は、頭に 0 の無い数字だけで書く: $port" ;; esac
-done
-
 # pid を記録する。名前 → T/pid/<名前>
 record_pid() { printf '%s\n' "$2" > "pid/$1"; }
 
@@ -480,7 +475,11 @@ env_only() {
   command -v go >/dev/null || die "go が無い"
   command -v python3 >/dev/null || die "python3 が無い"
   command -v node >/dev/null || die "node が無い（中継に要る）"
-  local me
+  local me port
+  # 頭の 0 や + を許すと、文字のまま比べる所と計算する所で、同じ番号が違う物に見える（見るのは起こす時だけ。止める時は、番号の書き方に関係なく片付ける）
+  for port in "$RELAY_PORT" "$HTTP_PORT"; do
+    case "$port" in ""|0*|*[!0-9]*) die "ポートの番号は、頭に 0 の無い数字だけで書く: $port" ;; esac
+  done
   ENV_OK=0
   T="$(mktemp -d "${IKESU_E2E_TMP:-/tmp}/ike.XXXXXX")"
   # 場所を作った時に控える（立てている途中で強制終了されても、呼び元が控えから片付けられる）
