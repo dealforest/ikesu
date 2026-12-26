@@ -406,9 +406,10 @@ import IkesuCore
         let early = opening[srcID].flatMap { $0.discard ? nil : $0.earlyBytes }
         guard isOpen || early != nil else { return nil }
         // 長さだけで上限を超えると分かる物は、復号しない（通信の1通の上限は 128 MB）
-        let tooLong = text.utf8.count > (Self.unbrokenLimit + 2) / 3 * 4
+        let room = Self.unbrokenLimit - (isOpen ? 0 : early ?? 0)
+        let tooLong = text.utf8.count > (room + 2) / 3 * 4
         guard let bytes = tooLong ? Data() : B64.stdDecode(text) else { return nil }
-        let fits = !tooLong && (isOpen ? 0 : early ?? 0) + bytes.count <= Self.unbrokenLimit
+        let fits = !tooLong && bytes.count <= room
         if isOpen { return fits && processScreenBytes(bytes) ? nil : closeOverflowed() }
         guard fits else {
             discardOpening(of: srcID)   // 応答待ちは解かない（解くと次の screen_open が重なる）

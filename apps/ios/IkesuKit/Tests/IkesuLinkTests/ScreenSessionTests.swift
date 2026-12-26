@@ -511,7 +511,8 @@ final class ScreenSessionTests: ScreenSessionTestCase {
         XCTAssertEqual(s.handle(message: screenOpened(6), source: "A", generation: 1), .opened)
         XCTAssertEqual(s.handle(message: cmsg("screen_data", ["screen": .int(6), "data": .string(long)]), source: "A", generation: 1), .outputOverflow)
         s.reopen()
-        XCTAssertEqual(s.handle(message: cmsg("screen_data", ["screen": .int(7), "data": .string(long)]), source: "A", generation: 1), .openDataOverflow)
+        XCTAssertNil(s.handle(message: screenData(7, most), source: "A", generation: 1), "開く前は、合計で 2 MB まで取っておく")
+        XCTAssertEqual(s.handle(message: cmsg("screen_data", ["screen": .int(7), "data": .string("????")]), source: "A", generation: 1), .openDataOverflow, "残りが無ければ、短い通も復号しない")
     }
 
     /// 作り直した端末は、大きさをその場で知らせることがある（待たせていた文字の大きさが入って、表示できる広さに戻った時）。その知らせで、もう1つ開かない
