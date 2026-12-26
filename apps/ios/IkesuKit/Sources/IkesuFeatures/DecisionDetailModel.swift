@@ -110,7 +110,7 @@ import IkesuLink
         guard let obj = options.first(where: { Self.key($0.string("id")) == wanted }) else { return }   // 判断待ちに無い選択肢は、何もしない
         var next = draft
         let group = obj.string("group")
-        if !group.isEmpty { next.groupChoice[group] = option }
+        if !group.isEmpty { next.groupChoice[ExactText(group)] = option }
         if multi {
             // 外す相手: group の行なら同じ group の全部、そうでなければその選択肢だけ
             let members = group.isEmpty ? [wanted] : Self.memberKeys(of: group, in: options)
@@ -135,15 +135,17 @@ import IkesuLink
         guard canEdit else { return }
         openGroup = openGroup.map(Self.key) == Self.key(group) ? nil : group
     }
-    /// 行の下に開いた選択肢を押した。選んで、openGroup を nil にする
+    /// 行の下に開いた選択肢を押した。選んで、openGroup を nil にする。その組の選択肢でなければ、何もしない（1つの組から2つを選んだ形にしない）
     public func choose(group: String, option: String) {
         guard canEdit, let d = currentDecision else { return }
         let multi = d.raw.bool("multi_select")
         let options = d.raw.array("options")
         let wanted = Self.key(option)
-        guard options.contains(where: { Self.key($0.string("id")) == wanted }) else { return }
+        let wantedGroup = Self.key(group)
+        guard !group.isEmpty,
+              options.contains(where: { Self.key($0.string("id")) == wanted && Self.key($0.string("group")) == wantedGroup }) else { return }
         var next = draft
-        next.groupChoice[group] = option
+        next.groupChoice[ExactText(group)] = option
         if multi {
             let members = Self.memberKeys(of: group, in: options)
             next.options.removeAll { members.contains(Self.key($0)) }
@@ -204,6 +206,7 @@ import IkesuLink
     /// voiceBusy は、**この判断待ちの**コメントの準備中・録音中・文字にしている最中か（画面が voice.owner == .comment(decisionId:) を渡す。PC の画面への録音や、ほかの判断待ちの文字起こしでは false）。true なら送らずに app.showToast（「話した内容を文字にし終わってから送ってください」。K/MainActivity.kt:875）
     /// **この詳細で写真・カメラの読み込み中（attachmentLoading）も、送らずに app.showToast（「写真を読み込み終わってから送ってください」）**。読み込みが終わった・失敗した・片付けで解ける（選ばずに閉じた・撮らずに閉じた時は、addAttachment が呼ばれないので、読み込み中にならない）
     public func answer(voiceBusy: Bool) {
+        guard isCurrent else { return }   // 閉じた・替えた後の古い詳細からは、知らせも出さない
         if voiceBusy {
             app.showToast("話した内容を文字にし終わってから送ってください")
             return

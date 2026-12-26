@@ -1,12 +1,13 @@
 import Foundation
 import Observation
 import IkesuProtocol
+import IkesuCore
 public struct Draft: Equatable, Sendable {   // 見える状態。判断待ちの id ごと
     public var options: [String]   // 選んだ順ではなく、判断待ちの選択肢の並びの順に保つ
     public var text: String
     public var images: [Data]   // 4枚まで
-    public var groupChoice: [String: String]
-    public init(options: [String] = [], text: String = "", images: [Data] = [], groupChoice: [String: String] = [:]) {
+    public var groupChoice: [ExactText: String]   // 組の名前 → その行に出す選択肢の id
+    public init(options: [String] = [], text: String = "", images: [Data] = [], groupChoice: [ExactText: String] = [:]) {
         self.options = options
         self.text = text
         self.images = images

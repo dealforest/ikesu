@@ -211,15 +211,12 @@ public enum DecisionPresentation {
         return out
     }
     /// 選択肢の行。selected は選んでいる選択肢の id、groupChoice は group ごとに、開いた選択肢から選んだ id
-    public static func optionRows(item: JSONValue, selected: [String], groupChoice: [String: String]) -> [OptionRow] {
+    public static func optionRows(item: JSONValue, selected: [String], groupChoice: [ExactText: String]) -> [OptionRow] {
         let options = item.array("options")
         let multiSelect = item.bool("multi_select")
         // 選んだ物は、UTF-16 の並びの Set に1回だけ作る（行ごとに一覧を探すと、選択肢の数の2乗になる）
         let chosen = Set(selected.map { Array($0.utf16) })
         func isChosen(_ id: String) -> Bool { chosen.contains(Array(id.utf16)) }
-        // group ごとの選択も、UTF-16 の並びの辞書に1回だけ作る（Kotlin の比べ方と同じ）
-        var choiceOfGroup: [[UInt16]: String] = [:]
-        for (group, choice) in groupChoice { choiceOfGroup[Array(group.utf16)] = choice }
         var rows: [OptionRow] = []
         for (index, members) in optionSlots(item: item).enumerated() {
             let option = options[members[0]]
@@ -240,7 +237,7 @@ public enum DecisionPresentation {
             let ids = members.map { options[$0].string("id") }
             let checked = ids.contains { isChosen($0) }
             let id = ids.first { isChosen($0) }
-                ?? choiceOfGroup[Array(group.utf16)].flatMap { ktContains(ids, $0) ? $0 : nil }
+                ?? groupChoice[ExactText(group)].flatMap { ktContains(ids, $0) ? $0 : nil }
                 ?? ids[0]
             rows.append(OptionRow(
                 id: id,
@@ -360,4 +357,11 @@ private func sameJSON(_ a: JSONValue, _ b: JSONValue) -> Bool {
     default:
         return a == b
     }
+}
+
+/// UTF-16 の並びで見分ける文字（Kotlin の文字列の比べ方）。Swift の String は、合成済みの文字と結合文字の並びを同じと見るので、PC から来た名前を辞書のキーにする時は、これを使う
+public struct ExactText: Hashable, Sendable, ExpressibleByStringLiteral {
+    private let units: [UInt16]
+    public init(_ text: String) { units = Array(text.utf16) }
+    public init(stringLiteral value: String) { self.init(value) }
 }

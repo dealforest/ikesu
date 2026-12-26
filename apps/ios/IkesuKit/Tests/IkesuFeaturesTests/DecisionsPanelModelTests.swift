@@ -1047,6 +1047,9 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         panel.open(id: "A~d2")
         let y = try XCTUnwrap(panel.detail)
         XCTAssertFalse(y.attachmentLoading)
+        x.answer(voiceBusy: false)
+        x.answer(voiceBusy: true)
+        XCTAssertNil(app.ui.toast, "前の詳細からは、写真・声を待つ知らせも出さない")
         held.release(png)
         await done
         XCTAssertEqual(x.draft.images, [], "前の詳細の下書きに、読み終えた写真は付かない")
@@ -1396,6 +1399,42 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         d.toggleGroup(composed)
         d.toggleGroup(combining)
         XCTAssertEqual(d.openGroup.map { Array($0.utf16) }, Array(combining.utf16), "別の組を開くと、そちらに替わる")
+    }
+
+    /// 見た目が同じで文字の並びが違う2つの組は、最後に選んだ物を別々に覚える（外した後の行は、それぞれが最後に選んだ物のまま。もう一度押すと、それが入る）
+    @MainActor func testLastChoiceIsRememberedPerGroupDifferingOnlyInUnicodeForm() async throws {
+        let composed = "\u{00E9}", combining = "e\u{0301}"
+        let groupOptions: [JSONValue] = [("a1", composed), ("a2", composed), ("b1", combining), ("b2", combining)].map {
+            .object(["id": .string($0.0), "label": .string($0.0), "group": .string($0.1), "group_label": .string("組")])
+        }
+        let (_, _, _, panel) = try await panelFixture([decision("m1", multi: true).replacingOptions(groupOptions)])
+        let d = try openDetail(panel, "A~m1")
+        d.choose(group: composed, option: "a2")
+        d.choose(group: combining, option: "b2")
+        d.toggle(option: "a2")   // 外す
+        d.toggle(option: "b2")
+        XCTAssertEqual(d.draft.options, [])
+        XCTAssertEqual(d.optionRows.map(\.id), ["a2", "b2"], "行は、それぞれの組で最後に選んだ物")
+        for row in d.optionRows { d.toggle(option: row.id) }
+        XCTAssertEqual(d.draft.options, ["a2", "b2"])
+    }
+
+    /// その組に無い選択肢を渡しても、何も変えない（1つの組から2つを選んだ形にならない）。空の組の名前も同じ
+    @MainActor func testChooseRejectsOptionOfAnotherGroup() async throws {
+        let groupOptions: [JSONValue] = [("a1", "A"), ("a2", "A"), ("b1", "B"), ("b2", "B"), ("c", "")].map {
+            .object(["id": .string($0.0), "label": .string($0.0), "group": .string($0.1), "group_label": .string($0.1)])
+        }
+        let (_, _, _, panel) = try await panelFixture([decision("m1", multi: true).replacingOptions(groupOptions)])
+        let d = try openDetail(panel, "A~m1")
+        d.toggle(option: "a1")
+        d.toggle(option: "b1")
+        d.toggleGroup("A")
+        let before = d.draft
+        d.choose(group: "A", option: "b2")
+        d.choose(group: "", option: "c")
+        d.choose(group: "無い組", option: "a2")
+        XCTAssertEqual(d.draft, before)
+        XCTAssertEqual(d.openGroup, "A", "開いた選択肢も、そのまま")
     }
 
     /// 送信中に一覧から消えた後に切れた: 送った時の中身は読めるが、操作できないので、どのボタンも押せない
