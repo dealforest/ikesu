@@ -1,6 +1,10 @@
 import Foundation
 /// JSON の読み取りの上限に当たった理由（JSONSerialization に渡す前に断る）
-public enum JSONLimitError: Error, Equatable { case tooManyElements }
+public enum JSONLimitError: Error, Equatable {
+    case tooManyElements
+    /// 生の NUL（0x00）がある。JSON は文字列の中にも生の NUL を置けないので、UTF-8 以外（UTF-16・UTF-32）の入力として断る
+    case notUTF8
+}
 
 public enum JSONValue: Equatable, Sendable {
     case null, bool(Bool), int(Int64), double(Double), string(String), array([JSONValue]), object([String: JSONValue])
@@ -13,8 +17,11 @@ public enum JSONValue: Equatable, Sendable {
     }
 
     /// 試験用の上限を指定できる版（internal）。文字列の外の `[`・`{`・`,` を1回の走査で数え、maxElements を超えたら投げる。
-    /// 文字列の中（`\"` の逃がしを含む）の記号は数えない。UTF-8 以外の入力の扱いは JSONSerialization のまま
+    /// 文字列の中（`\"` の逃がしを含む）の記号は数えない。
+    /// 生の NUL が1つでもあれば、JSONSerialization に渡す前に `notUTF8` で断る。要素数の数え方（バイト単位）と
+    /// 後段の解析が同じ文字コード（UTF-8）を読むことを、この検査で保証する。
     init(parsing data: Data, maxElements: Int) throws {
+        if data.contains(0x00) { throw JSONLimitError.notUTF8 }
         var count = 0
         var inString = false
         var escaped = false
@@ -63,6 +70,27 @@ public enum JSONValue: Equatable, Sendable {
         default:
             return .null
         }
+    }
+
+    /// 持っているメモリのおおよその量（バイト）。数・真偽値・null は 0、文字列は UTF-8 の長さ。
+    /// 配列は要素1つにつき 32 と、その中身。オブジェクトは項目1つにつき 64 と、キーの長さと、その中身。
+    /// 配列とオブジェクトは、自分自身の分として 32 を足す。足し算はあふれない（上限に当たれば Int.max）
+    public var estimatedMemory: Int {
+        switch self {
+        case .null, .bool, .int, .double: return 0
+        case .string(let s): return s.utf8.count
+        case .array(let a):
+            return Self.addSaturated(32, a.reduce(0) { Self.addSaturated($0, Self.addSaturated(32, $1.estimatedMemory)) })
+        case .object(let o):
+            return Self.addSaturated(32, o.reduce(0) { sum, item in
+                Self.addSaturated(sum, Self.addSaturated(64, Self.addSaturated(item.key.utf8.count, item.value.estimatedMemory)))
+            })
+        }
+    }
+
+    static func addSaturated(_ a: Int, _ b: Int) -> Int {   // internal（試験で、あふれた時の値を確かめる）
+        let (sum, overflow) = a.addingReportingOverflow(b)
+        return overflow ? Int.max : sum
     }
 
     public func serialized() -> Data {   // キーは並べ替える（.sortedKeys）。スラッシュを逃がさない

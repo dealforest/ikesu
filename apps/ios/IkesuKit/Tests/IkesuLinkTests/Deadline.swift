@@ -30,7 +30,7 @@ func withDeadline<T: Sendable>(_ seconds: Double = 5, _ body: @escaping @Sendabl
 }
 
 /// 流れ（events）の受け箱。読み手（試験）が求めた時だけ、転送の Task が流れから1件引いて渡す。
-/// 求めていない間は流れを読まないので、流れの buffer（bufferingOldest）の溢れを試験が見られる。
+/// 求めていない間は流れを読まないので、受信待ちの列の溢れ（件数・量の上限）を試験が見られる。
 /// 反復子を試験の Task の間で渡さないため、箱はアクターにする
 actor EventMailbox {
     private var pendingTake: CheckedContinuation<LinkEvent?, Never>?

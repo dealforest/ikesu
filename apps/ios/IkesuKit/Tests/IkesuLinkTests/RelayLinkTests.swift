@@ -14,12 +14,12 @@ final class LinkHarness {
     private var reader: EventReader!
     private var decodedCount = 0
 
-    init(timeouts: LinkTimeouts = .standard) {
+    init(timeouts: LinkTimeouts = .standard, eventLimits: (count: Int, bytes: Int) = (EventQueue.defaultMaxCount, EventQueue.defaultMaxBytes)) {
         let a = randomBytes(32), b = randomBytes(32), hash = randomBytes(64)
         let ours = NoiseSession(testSend: a, testReceive: b, handshakeHash: hash)
         peer = NoiseSession(testSend: b, testReceive: a, handshakeHash: hash)
         transport = FakeTransport(clock: clock)
-        link = RelayLink(transport: transport, session: ours, timeouts: timeouts, clock: clock)
+        link = RelayLink(transport: transport, session: ours, timeouts: timeouts, clock: clock, eventLimits: eventLimits)
         reader = EventReader(link)
     }
 
@@ -195,6 +195,37 @@ final class RelayLinkFlowTests: XCTestCase {
         var count = 0
         while try await h.nextEvent() != nil { count += 1 }
         XCTAssertEqual(count, 256, "受けた256件は読める。捨てられた257件目だけ無い")
+    }
+
+    /// 受け取る側が止まっていて、大きな文字列の通が続くと、件数は少なくても量の上限で overflow で閉じる（受けた分は全部読める）
+    func testLargeStringMessagesOverflowByBytesWhileNobodyReads() async throws {
+        let probe = msg("big", ["pad": .string(String(repeating: "a", count: 400))])
+        let w = probe.estimatedMemory
+        let h = LinkHarness(eventLimits: (count: 256, bytes: w * 2 + w / 2))   // 2通はちょうど入る。3通目は1通分を超える
+        _ = try await h.startAndAwaitReady()   // ready を取り出して、流れを空にする
+        try await h.peerSends(probe)
+        try await h.peerSends(probe)
+        try await h.peerSends(probe)
+        let c = try await closedOrNil(h.link)
+        XCTAssertEqual(c?.kind, .overflow, "量の上限で閉じる")
+        XCTAssertNil(c?.code, "溢れで閉じるのは今と同じ（閉じる番号は付けない）")
+        var got: [JSONValue] = []
+        while case .message(let m)? = try await h.nextEvent() { got.append(m) }
+        XCTAssertEqual(got, [probe, probe], "受けた2通は読める。3通目だけ無い")
+    }
+
+    /// 待ちが空の時は、量の上限より大きい1通でも積む（今まで通り、閉じずに届く）
+    func testOneMessageBiggerThanTheByteLimitIsAcceptedWhenNothingIsWaiting() async throws {
+        let probe = msg("big", ["pad": .string(String(repeating: "a", count: 400))])
+        let h = LinkHarness(eventLimits: (count: 256, bytes: 100))
+        _ = try await h.startAndAwaitReady()
+        try await h.peerSends(probe)
+        guard case .message(let first)? = try await h.nextEvent() else { return XCTFail("大きな1通が届かない") }
+        XCTAssertEqual(first, probe)
+        try await h.peerSends(probe)            // 取り出した後は、空になったので、また1通は入る
+        guard case .message(let second)? = try await h.nextEvent() else { return XCTFail("2通目が届かない") }
+        XCTAssertEqual(second, probe)
+        XCTAssertFalse(h.transport.isClosed)
     }
 
     func testCloseIsLocalOnceAndWaitersShareTheValue() async throws {

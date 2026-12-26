@@ -30,7 +30,7 @@ final class JSONValueTests: XCTestCase {
 
     func testParsesIntegerBeyondInt64WithoutWrappingToNegative() throws {
         let v = try parse(#"{"n":18446744073709551615}"#)
-        XCTAssertEqual(v["n"], .double(18_446_744_073_709_551_615))
+        XCTAssertEqual(v["n"], .double(Double(UInt64.max)))
         XCTAssertNil(v["n"]?.intValue)
     }
 
@@ -153,5 +153,88 @@ final class JSONValueTests: XCTestCase {
         XCTAssertThrowsError(try JSONValue(parsing: Data(over.utf8))) {
             XCTAssertEqual($0 as? JSONLimitError, .tooManyElements)
         }
+    }
+
+    // MARK: - 生の NUL（UTF-8 以外の文字コードは、要素数の検査の前に断る）
+
+    /// astra の例: 文字列の中に逃がした引用符があり、外の [ と , を数えると、UTF-16 では数え方がずれる
+    private static let escapedQuoteJSON = #"{"a":"x\"y","b":[1,2,3],"c":{"d":[4]}}"#
+
+    func testUTF16LEIsRejectedBeforeElementCount() {
+        let data = Self.escapedQuoteJSON.data(using: .utf16LittleEndian)!
+        // 上限を小さくしても、ほかの理由（要素数）ではなく、文字コードの理由で断られる
+        XCTAssertThrowsError(try JSONValue(parsing: data, maxElements: 3)) {
+            XCTAssertEqual($0 as? JSONLimitError, .notUTF8)
+        }
+        XCTAssertThrowsError(try JSONValue(parsing: data)) {
+            XCTAssertEqual($0 as? JSONLimitError, .notUTF8)
+        }
+    }
+
+    func testUTF16BEAndUTF32AreRejectedAsNotUTF8() {
+        for encoding in [String.Encoding.utf16BigEndian, .utf32LittleEndian, .utf32BigEndian] {
+            let data = Self.escapedQuoteJSON.data(using: encoding)!
+            XCTAssertThrowsError(try JSONValue(parsing: data, maxElements: 3), "\(encoding)") {
+                XCTAssertEqual($0 as? JSONLimitError, .notUTF8, "\(encoding)")
+            }
+        }
+    }
+
+    func testRawNULInsideUTF8StringIsRejected() {
+        // 生の NUL を文字列の中に置いた UTF-8 も、JSON として正しくないので断る
+        let data = Data("{\"a\":\"x\u{0}y\"}".utf8)
+        XCTAssertThrowsError(try JSONValue(parsing: data)) {
+            XCTAssertEqual($0 as? JSONLimitError, .notUTF8)
+        }
+    }
+
+    func testEscapedNULIsAcceptedAsUTF8() throws {
+        // 文字列の \u0000 は、生の NUL ではないので通る
+        let v = try JSONValue(parsing: Data(#"{"a":"x\u0000y"}"#.utf8))
+        XCTAssertEqual(v["a"], .string("x\u{0}y"))
+        XCTAssertEqual(try JSONValue(parsing: Data(#""\u0000""#.utf8)), .string("\u{0}"))
+    }
+
+    func testUTF8WithoutNULStillParsesTheSameText() throws {
+        // 同じ文の UTF-8 は、生の NUL が無いので通る。外の [ { , は 8 個（ちょうどは通り、1つ少ないと要素数で断る）
+        let utf8 = Data(Self.escapedQuoteJSON.utf8)
+        XCTAssertEqual(try JSONValue(parsing: utf8, maxElements: 8)["b"], .array([.int(1), .int(2), .int(3)]))
+        XCTAssertThrowsError(try JSONValue(parsing: utf8, maxElements: 7)) {
+            XCTAssertEqual($0 as? JSONLimitError, .tooManyElements)
+        }
+    }
+
+    // MARK: - 持っているメモリの量（estimatedMemory。受信待ちの量の上限に使う）
+
+    func testEstimatedMemoryOfScalarsIsZero() {
+        XCTAssertEqual(JSONValue.null.estimatedMemory, 0)
+        XCTAssertEqual(JSONValue.bool(true).estimatedMemory, 0)
+        XCTAssertEqual(JSONValue.int(123).estimatedMemory, 0)
+        XCTAssertEqual(JSONValue.double(1.5).estimatedMemory, 0)
+    }
+
+    func testEstimatedMemoryOfStringIsUTF8Length() {
+        XCTAssertEqual(JSONValue.string("abc").estimatedMemory, 3)
+        XCTAssertEqual(JSONValue.string("é").estimatedMemory, 2, "UTF-8 の長さ（文字数ではない）")
+    }
+
+    func testEstimatedMemoryOfArrayAndObjectCountsEachItemAndItself() {
+        // 配列: 自分 32 ＋ 要素1つにつき 32 と中身（整数は 0）
+        XCTAssertEqual(JSONValue.array([.int(1)]).estimatedMemory, 32 + 32)
+        XCTAssertEqual(JSONValue.array([.string("ab"), .string("c")]).estimatedMemory, 32 + (32 + 2) + (32 + 1))
+        // オブジェクト: 自分 32 ＋ 項目1つにつき 64 とキーの長さと中身
+        XCTAssertEqual(JSONValue.object(["ab": .string("xyz")]).estimatedMemory, 32 + 64 + 2 + 3)
+        XCTAssertEqual(JSONValue.object([:]).estimatedMemory, 32)
+    }
+
+    func testAddingSaturatesInsteadOfWrapping() {
+        XCTAssertEqual(JSONValue.addSaturated(40, 2), 42)
+        XCTAssertEqual(JSONValue.addSaturated(Int.max, 1), Int.max, "あふれたら、負の数に回らず上限で止まる")
+        XCTAssertEqual(JSONValue.addSaturated(Int.max - 1, Int.max), Int.max)
+    }
+
+    func testEstimatedMemoryCountsNestedValues() {
+        let v = JSONValue.object(["k": .array([.string("0123456789")])])
+        XCTAssertEqual(v.estimatedMemory, 32 + 64 + 1 + (32 + (32 + 10)))
     }
 }

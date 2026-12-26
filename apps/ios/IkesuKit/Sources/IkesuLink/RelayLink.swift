@@ -141,20 +141,20 @@ public final class RelayLink: RelayLinking {
     private let timeouts: LinkTimeouts
     private let clock: any Clock<Duration>
     private let preHandshaken: Bool
-    private let eventStream: AsyncStream<LinkEvent>
-    private let eventContinuation: AsyncStream<LinkEvent>.Continuation
+    private let eventQueue: EventQueue   // 受信待ち（件数 256・量 160,000,000 まで。events はこの列を取り出す）
     private let outbox: AsyncStream<OutboxItem>
     private let outboxContinuation: AsyncStream<OutboxItem>.Continuation
     private let state = OSAllocatedUnfairLock(initialState: LinkState())
     private let wire: NoiseWire?
 
-    private init(transport: any WebSocketTransport, wire: NoiseWire?, preHandshaken: Bool, timeouts: LinkTimeouts, clock: any Clock<Duration>) {
+    private init(transport: any WebSocketTransport, wire: NoiseWire?, preHandshaken: Bool, timeouts: LinkTimeouts, clock: any Clock<Duration>,
+                 eventLimits: (count: Int, bytes: Int) = (EventQueue.defaultMaxCount, EventQueue.defaultMaxBytes)) {
         self.transport = transport
         self.wire = wire
         self.preHandshaken = preHandshaken
         self.timeouts = timeouts
         self.clock = clock
-        (eventStream, eventContinuation) = AsyncStream<LinkEvent>.makeStream(bufferingPolicy: .bufferingOldest(256))
+        self.eventQueue = EventQueue(maxCount: eventLimits.count, maxBytes: eventLimits.bytes)
         (outbox, outboxContinuation) = AsyncStream<OutboxItem>.makeStream()
     }
 
@@ -164,9 +164,10 @@ public final class RelayLink: RelayLinking {
         self.init(transport: URLWebSocketTransport(url: url, tag: tag), wire: session.map { NoiseWire($0) }, preHandshaken: false, timeouts: timeouts, clock: ContinuousClock())
     }
 
-    /// 試験用（internal）。握手の済んだ NoiseSession を受け、start() で握手を飛ばして ready を流す
-    convenience init(transport: any WebSocketTransport, session: NoiseSession, timeouts: LinkTimeouts, clock: any Clock<Duration>) {
-        self.init(transport: transport, wire: NoiseWire(session), preHandshaken: true, timeouts: timeouts, clock: clock)
+    /// 試験用（internal）。握手の済んだ NoiseSession を受け、start() で握手を飛ばして ready を流す。受信待ちの上限も変えられる
+    convenience init(transport: any WebSocketTransport, session: NoiseSession, timeouts: LinkTimeouts, clock: any Clock<Duration>,
+                     eventLimits: (count: Int, bytes: Int) = (EventQueue.defaultMaxCount, EventQueue.defaultMaxBytes)) {
+        self.init(transport: transport, wire: NoiseWire(session), preHandshaken: true, timeouts: timeouts, clock: clock, eventLimits: eventLimits)
     }
 
     /// 試験用（internal）。握手から試す（偽の転送で、握手の返事・期限・壊れた返事を確かめる）。鍵が読めなければ start() で setupFailed
@@ -175,7 +176,11 @@ public final class RelayLink: RelayLinking {
         self.init(transport: transport, wire: session.map { NoiseWire($0) }, preHandshaken: false, timeouts: timeouts, clock: clock)
     }
 
-    public var events: AsyncStream<LinkEvent> { eventStream }
+    /// 受けた通の流れ。積んである物は全部、順に取り出せる（終わった後は、残りを読んでから流れが終わる）。取り出す側が取り消したら、流れは終わる
+    public var events: AsyncStream<LinkEvent> {
+        let queue = eventQueue
+        return AsyncStream(unfolding: { await queue.next() }, onCancel: { queue.cancel() })
+    }
 
     public func closed() async -> LinkClose {
         await withCheckedContinuation { (c: CheckedContinuation<LinkClose, Never>) in
@@ -315,7 +320,7 @@ public final class RelayLink: RelayLinking {
         let opened: Bool = state.withLock { s in
             if s.closed { return false }
             s.ready = true
-            _ = eventContinuation.yield(.ready(handshakeHash: hash))
+            _ = eventQueue.push(.ready(handshakeHash: hash), weight: 0)
             armTimer(&s, "renewal", after: timeouts.renewLimit)
             armTimer(&s, "ping", after: timeouts.ping)
             return true
@@ -348,14 +353,14 @@ public final class RelayLink: RelayLinking {
             }
             guard let type = object["type"]?.stringValue, !type.isEmpty else { continue }   // type の無い通は捨てる
             enum Delivery { case delivered, closed, overflow }
+            let weight = json.estimatedMemory   // 積む量（ロックの外で数える）
             let delivery: Delivery = state.withLock { s in
                 if s.closed { return .closed }
                 applyDeadlines(&s, type: type, object: object)
-                switch eventContinuation.yield(.message(json)) {
+                switch eventQueue.push(.message(json), weight: weight) {
                 case .enqueued: return .delivered
-                case .dropped: return .overflow
-                case .terminated: return .closed
-                @unknown default: return .closed
+                case .overflow: return .overflow
+                case .closed: return .closed
                 }
             }
             switch delivery {
@@ -412,13 +417,13 @@ public final class RelayLink: RelayLinking {
             cancelTimer(&s, "beat")
             cancelTimer(&s, "screen_opened")
         case "screen_opened":
+            // 画面の番号が読める時だけ、開く応答として受ける（ScreenSession.handle と同じ読み方）。読めなければ期限は残し、つなぎ直す
+            guard ScreenRouting.screenNumber(.object(object)) != nil else { return }
             cancelTimer(&s, "screen_opened")
             s.screenOpenedSeen = true
         default:
             break
         }
-            // 画面の番号が読める時だけ、開く応答として受ける（ScreenSession.handle と同じ読み方）。読めなければ期限は残し、つなぎ直す
-            guard ScreenRouting.screenNumber(.object(object)) != nil else { return }
     }
 
     /// 送る Task。1つずつ順に seal して送る（番号の順と送る順を同じにする）
@@ -544,7 +549,7 @@ public final class RelayLink: RelayLinking {
             s.waiters = []
             for t in s.timers.values { t.task.cancel() }
             s.timers = [:]
-            eventContinuation.finish()
+            eventQueue.finish()
             outboxContinuation.finish()
             return (true, waiters)
         }
