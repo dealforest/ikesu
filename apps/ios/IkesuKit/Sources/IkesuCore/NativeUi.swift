@@ -173,6 +173,10 @@ public struct NativeMenu: Equatable, Sendable {
         self.selected = selected
         self.filterable = filterable
     }
+    /// 同じか。自動で作られる == は、行ごとに同じ題名を比べ直す（長い題名 × 行の数になる。@Observable も、値を入れるたびに == を呼ぶ）ので、題名を1回だけ比べる関数を通す
+    public static func == (a: NativeMenu, b: NativeMenu) -> Bool {
+        a.selected == b.selected && a.sameExceptSelection(as: b)
+    }
     /// kind が "menu" の合図だけ読む。行が JSON のオブジェクトでなければ、空の行として数える（Kotlin の JSONObject() と同じ）。
     public static func decode(_ signal: JSONValue) -> NativeMenu? {
         guard sameText(signal.string("kind"), "menu") else { return nil }

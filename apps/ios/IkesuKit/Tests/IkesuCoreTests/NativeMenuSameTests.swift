@@ -35,4 +35,23 @@ final class NativeMenuSameTests: XCTestCase {
         XCTAssertTrue(precomposed == decomposed, "前提: Swift の == は同じと見る")
         XCTAssertFalse(menu(title: precomposed).sameExceptSelection(as: menu(title: decomposed)))
     }
+
+    func testEqualityLooksAtSelectionAndAtScalars() {
+        XCTAssertTrue(menu(selected: 1) == menu(selected: 1))
+        XCTAssertFalse(menu(selected: 0) == menu(selected: 1), "選んでいる行")
+        XCTAssertFalse(menu() == menu(filterable: true))
+        XCTAssertFalse(menu(title: "caf\u{E9}") == menu(title: "cafe\u{301}"), "正準等価だけの違いも、違うと見る")
+    }
+
+    /// 長い題名 × たくさんの行でも、== が行ごとに題名を比べ直さない（@Observable は、値を入れるたびに == を呼ぶ）
+    func testEqualityOfTwoLongTitledMenusIsFast() {
+        func make() -> NativeMenu {   // 毎回、別の保存の題名を作る（同じ保存だと、比べずに済んでしまう）
+            let title = String(repeating: "t", count: 1_000_000)
+            return menu(title: title, items: (0..<100_000).map { item("r", index: $0, title: title) })
+        }
+        let a = make(), b = make()
+        let start = ContinuousClock.now
+        XCTAssertTrue(a == b)
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(1))
+    }
 }
