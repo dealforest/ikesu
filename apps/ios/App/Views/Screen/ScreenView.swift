@@ -8,12 +8,6 @@ import IkesuFeatures
     var editing = false
 }
 
-/// 前の物が閉じ切るまで待つ、写真・ファイルを選ぶ画面の依頼（送り先は、依頼した時の物）
-private struct PendingPick {
-    let kind: PickKind
-    let target: SendTarget
-}
-
 /// PC の画面。端末・追加のキー・入力欄を縦に並べ、上の帯と、エラーの帯・状態の文言を端末の上に重ねる。
 /// 出すもの（短いシート・設定・判断待ちのパネル・ビューア）は、それぞれのモデルが決め、ここは値を出して操作をモデルへ渡すだけ。
 struct ScreenView: View {
@@ -34,18 +28,21 @@ struct ScreenView: View {
 
     @State private var box = HardwareKeyBox()
     @State private var picks = PickerSheetState<SendTarget>()
-    @State private var attachShown = false
     @State private var flag = KeyboardFocusFlag()
-    @State private var pendingPick: PendingPick?
+    @State private var waits = PickWaitState()
+    @Environment(\.scenePhase) private var phase
     @FocusState private var inputFocused: Bool
 
-    /// PC の画面から出す短いシートの、今の1つ（出していなければ nil）
+    /// PC の画面から出す短いシートの、今の1つ（出していなければ nil）。前に設定・狭い幅のパネル・📎 の選択・選ぶ画面があれば出さない（ScreenSheetGate）
     private var shortSheet: ShortSheet? {
-        ShortSheet.resolve(native: native.shownID != nil, longPress: touch.menu != nil,
-                           paneText: touch.paneText != nil, machines: app.ui.showMachines)
+        ScreenSheetGate.visible(ShortSheet.resolve(native: native.shownID != nil, longPress: touch.menu != nil,
+                                                   paneText: touch.paneText != nil, machines: app.ui.showMachines),
+                                settings: app.ui.showSettings,
+                                narrowPanel: app.ui.showDecisions && app.ui.compactWidth,
+                                attach: waits.attachShown, picker: app.ui.pickerShown)
     }
     /// PC の画面が自分のシート（短いシート・📎 の選択）を出しているか。写真・書類を選ぶ画面は、ここでは数えない
-    private var screenSheetShown: Bool { shortSheet != nil || attachShown }
+    private var screenSheetShown: Bool { shortSheet != nil || waits.attachShown }
     /// 上に何かが出ている（設定・狭い幅のパネル・PC の画面の短いシートと選ぶ画面・ビューア）
     private var presenting: Bool { app.overlayHost != .root || viewer.hasContent }
     /// 端末をキーボードで縮めるか（1つの値）
@@ -58,15 +55,17 @@ struct ScreenView: View {
         column
             .modifier(AdaptiveLayout(app: app, screen: screen, panel: panelView))
             .sheet(isPresented: .presented({ shortSheet != nil }, closed: { closeShortSheet() }),
-                   onDismiss: { flushPendingPick() }) {
+                   onDismiss: { sheetDismissed() }) {
                 shortSheetBody
+                    .onAppear { waits.sheetOnScreen = true }
+                    .background(TestMark(id: "mark.screen.shortSheet"))
             }
             .sheet(isPresented: .presented({ app.ui.showSettings }, closed: { app.closeSettings() })) {
                 settingsSheet
             }
-            .sheet(isPresented: .presented({ attachShown }, closed: { attachShown = false }),
-                   onDismiss: { flushPendingPick() }) {
-                attachSheet
+            .sheet(isPresented: .presented({ waits.attachShown }, closed: { waits.attachShown = false }),
+                   onDismiss: { sheetDismissed() }) {
+                attachSheet.onAppear { waits.sheetOnScreen = true }
             }
             .modifier(PickerSheetHost(app: app, state: picks, onPicked: deliver))
             .onAppear(perform: wire)
@@ -75,6 +74,9 @@ struct ScreenView: View {
             }
             .onChange(of: inputFocused) { _, now in
                 flag.editing = now
+            }
+            .onChange(of: phase) { _, now in
+                waits.phaseChanged(to: now)
             }
     }
 
@@ -114,6 +116,12 @@ struct ScreenView: View {
         .overlay {
             centerStatus
         }
+        .overlay(alignment: .bottom) {
+            // 送っている間の文は、端末の下の端に重ねる（入力欄の行に足すと、端末の広さが変わるため）
+            if let progress = files.progress {
+                FileProgressLine(progress: progress)
+            }
+        }
     }
 
     @ViewBuilder private var topBanners: some View {
@@ -121,6 +129,9 @@ struct ScreenView: View {
             // 設定を開いている間は、帯を設定の中（settings.banner）だけに出す
             if let banner = app.ui.banner, !app.ui.showSettings {
                 ErrorBanner(text: banner.text, identifier: "screen.banner") { app.dismissBanner() }
+            }
+            if let saved = files.savedBanner {
+                SavedBannerLine(text: saved)
             }
             if let result = screen.status, result.place == .banner {
                 ScreenStatusView(result: result, onAction: act)
@@ -199,7 +210,7 @@ struct ScreenView: View {
         VStack(spacing: 8) {
             Button {
                 pick(.sendPhoto)
-                attachShown = false
+                waits.attachShown = false
             } label: {
                 Text("写真（カメラロール）").frame(maxWidth: .infinity)
             }
@@ -207,14 +218,14 @@ struct ScreenView: View {
             .accessibilityIdentifier("screen.attach.photo")
             Button {
                 pick(.sendDocument)
-                attachShown = false
+                waits.attachShown = false
             } label: {
                 Text("ファイル（ファイラー）").frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
             .accessibilityIdentifier("screen.attach.file")
             Button {
-                attachShown = false
+                waits.attachShown = false
             } label: {
                 Text("やめる").frame(maxWidth: .infinity)
             }
@@ -286,21 +297,26 @@ struct ScreenView: View {
         }
     }
 
-    /// 写真・ファイルを選ぶ画面を出す。送り先が取れない時は出さない。短いシート・📎 の選択が出ている間は、閉じ切るまで待つ（出した時に閉じ途中だと、選ぶ画面が出ない）
+    /// 写真・ファイルを選ぶ画面を出す。送り先が取れない時は出さない（送り先は、今この時に固定する）。短いシート・📎 の選択が画面に出ている間は、onDismiss で閉じ切った後に出す（閉じ途中に出すと、選ぶ画面が出ない）
     private func pick(_ kind: PickKind) {
         guard let target = files.begin() else { return }
-        if screenSheetShown {
-            pendingPick = PendingPick(kind: kind, target: target)
+        if waits.mustWait(modelShown: screenSheetShown) {
+            waits.hold(PendingPick(kind: kind, target: target))
         } else {
             picks.present(kind, context: target)
         }
     }
 
-    /// 待たせていた依頼を、前の物が閉じ切った後に出す（短いシートの onDismiss と、📎 の選択が閉じた時）
+    /// 短いシート・📎 の選択が、画面から消え終わった（onDismiss）。待たせていた依頼を出す
+    private func sheetDismissed() {
+        waits.sheetOnScreen = false
+        flushPendingPick()
+    }
+
+    /// 待たせていた依頼を、前の物が閉じ切った後に出す。送り先が無効なら出さず、知らせる（FileSendModel.confirm）
     private func flushPendingPick() {
-        guard let pending = pendingPick, !screenSheetShown else { return }
-        pendingPick = nil
-        picks.present(pending.kind, context: pending.target)
+        guard let ready = waits.takeReady(modelShown: screenSheetShown, confirm: { files.confirm($0) }) else { return }
+        picks.present(ready.kind, context: ready.target)
     }
 
     /// 選んだ物を、その回の送り先で送る（送り先は、選ぶ画面を出した時の物）
@@ -318,7 +334,7 @@ struct ScreenView: View {
         touch.onTerminalTapped = { [box, flag] in
             if !flag.editing { box.controller?.takeKeys() }
         }
-        models.onAttachment = { attachShown = true }
+        models.onAttachment = { waits.attachShown = true }
     }
 }
 

@@ -37,6 +37,13 @@ import IkesuLink
         app.showToast(app.screenSendBlock().failureText)
         return nil
     }
+    /// 待たせていた依頼を選ぶ画面で出す前に、固定した送り先がまだ有効かを見る。無効なら begin() と同じ理由の文を出して false（選ぶ画面は出さない）
+    public func confirm(_ target: SendTarget) -> Bool {
+        guard let app else { return false }
+        if app.screen.isCurrent(target) { return true }
+        app.showToast(app.screenSendBlock().failureText)
+        return false
+    }
     /// name は元の名前（取れなければ nil → 「photo-<yyyyMMdd-HHmmss>.<fileExtension>」を作る。fileExtension は選んだものの種類から。無ければ "bin"）。大きすぎる（「20 MB までのファイルを選んでください」）は、理由の文を app.showToast。**読めなかった・sendFile が false は、app.showBanner(ScreenSendBlock.fileFailureText, source: nil, kind: .fileSend)**（設計 6.7 の「ファイル」の行）。**始めに（読み込む前に）app.clearBanner(source: nil, kind: .fileSend)** = 次のファイルを選んだ時に、前の帯を消す（設計 6.7 の「ファイル」の行。送れなければ、帯は出直す。消すのは、ここ1か所）
     /// target は、その選択を始めた時に begin() が返したもの（呼ぶ側が、選ぶ画面と一緒に持っていた値）。**送り先は、この引数だけを使う**（読み直さない。**選んでいる最中の送り先は、モデルに置かない**。読み込みを始めた後は、その読み込みの番号・名前・送り先を、上の progress のために持つ）。.loading を**消す**のは、最後に始めた読み込みが終わった時（読み込みごとに番号を振る。**古い読み込みの終わりは、新しい読み込みの表示を消さない**）。**出さない**のは、その送り先が無効の間（上の progress。消すのとは別）。選ばずに閉じたときは、何も呼ばない
     public func picked(target: SendTarget, name: String?, fileExtension: String, load: @escaping () async -> Data?) async {
