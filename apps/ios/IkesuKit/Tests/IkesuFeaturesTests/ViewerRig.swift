@@ -61,7 +61,9 @@ final class FakeVideoProbe: VideoProbing {
     let viewer: ViewerModel
 }
 
-@MainActor func makeRig(probe: FakeVideoProbe = FakeVideoProbe()) async throws -> ViewerRig {
+/// connected が false（既定）なら、取得の状態をビューアが直接受けるつなぎ目を外す。試験は mediaStateChanged を自分で呼び、その終わりを待つ
+/// （つないだままだと、同じ知らせを先に本物の道が受けて、試験の呼び出しは何もせずに戻る = 「出ない」を見る試験が、待たずに通ってしまう）
+@MainActor func makeRig(probe: FakeVideoProbe = FakeVideoProbe(), connected: Bool = false) async throws -> ViewerRig {
     let w = World()
     let now = TestNow()
     var d = w.deps()
@@ -72,6 +74,7 @@ final class FakeVideoProbe: VideoProbing {
     app.start()
     let link = try await addOperable(app, w, machineOf("A"))
     let viewer = ViewerModel(app: app, probe: probe)
+    if !connected { app.media.onState = nil }
     return ViewerRig(w: w, app: app, now: now, link: link, probe: probe, viewer: viewer)
 }
 

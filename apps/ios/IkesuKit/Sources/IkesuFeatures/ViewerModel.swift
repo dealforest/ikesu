@@ -15,6 +15,9 @@ public protocol VideoProbing: Sendable { func probe(url: URL) async -> (playable
         self.app = app
         self.probe = probe
         app.register(self)   // 片付け（sweep）を受ける。作る側・試験からは、ここ以外で登録しない
+        app.media.onState = { [weak self] state in
+            Task { await self?.mediaStateChanged(state) }
+        }
     }
     public private(set) var presented: Presentation?
     public var hasContent: Bool { presented != nil || message != nil }   // presented != nil || message != nil。OverlayPresenter は、これで出す・出さないを決める（開けなかった理由だけがあるときも、ViewerHost が文と閉じるボタンを出す）
@@ -84,7 +87,7 @@ public protocol VideoProbing: Sendable { func probe(url: URL) async -> (playable
         if let current { app.media.invalidateOpen(current) }   // もう無効な取得元なら、何も起きない
     }
 
-    /// app.media.state が変わるたびに、**RootView の1か所だけ**が呼ぶ。.done は、その取得元の openToken をまだ扱っていなければ open を1回（同じ番号の .done がもう一度来ても何もしない）。
+    /// app.media.state が変わるたびに、**init でつないだ1か所だけ**が呼ぶ（画面からは呼ばない）。.done は、その取得元の openToken をまだ扱っていなければ open を1回（同じ番号の .done がもう一度来ても何もしない）。
     /// .failed は、同じく1回だけ app.showToast（「開けませんでした: <message>」）。.startFailed は、同じく1回だけ「通信中のPCに接続できませんでした」。ほかの状態では何もしない。
     /// **今の取得元の知らせだけを扱う**（片付けの後や、別の物を開いた後に遅れて来た知らせは、番号も覚えず、文も出さない）
     public func mediaStateChanged(_ state: MediaState) async {
