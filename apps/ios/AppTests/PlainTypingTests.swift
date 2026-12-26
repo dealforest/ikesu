@@ -44,6 +44,25 @@ import UIKit
         view.resignFirstResponder()
     }
 
+    /// 一部だけ済んでいる欄（ダッシュだけ .no）も、残りを .no にする
+    func testPartlyPlainFieldsBecomeFullyPlain() async throws {
+        let field = UITextField(frame: CGRect(x: 0, y: 0, width: 200, height: 40))
+        field.smartDashesType = .no
+        window?.addSubview(field)
+        XCTAssertTrue(field.becomeFirstResponder())
+        let plainField = await eventually { field.smartQuotesType == .no && field.smartInsertDeleteType == .no }
+        XCTAssertTrue(plainField)
+        field.resignFirstResponder()
+        let view = UITextView(frame: CGRect(x: 0, y: 50, width: 200, height: 80))
+        view.smartDashesType = .no
+        view.smartQuotesType = .no
+        window?.addSubview(view)
+        XCTAssertTrue(view.becomeFirstResponder())
+        let plainView = await eventually { view.smartInsertDeleteType == .no }
+        XCTAssertTrue(plainView)
+        view.resignFirstResponder()
+    }
+
     /// 状態を見て待つ（上限1秒。決まった時間の sleep ではない）
     private func eventually(_ condition: () -> Bool) async -> Bool {
         let deadline = ContinuousClock.now + .seconds(1)
