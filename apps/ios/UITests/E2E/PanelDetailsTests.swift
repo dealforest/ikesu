@@ -70,6 +70,43 @@ final class PanelDetailsTests: E2ECase {
         XCTAssertTrue(waitGone(choice, timeout: 10), "もう一度「選択肢を開く」を押しても、組の選択肢が閉じない")
     }
 
+    // C: 複数選択（s5-1）。選んだ選択肢をもう一度押すと外れる。全部外れても、回答のボタンは押せる（設計: 選択の条件は付けない）
+    // 上限は 180 秒（登録 1 回と、選択肢の 2 つの出し入れ）。
+    func testPanelMultiDeselect() throws {
+        let f = fixtures
+        try f.resetHost()
+        try f.setBiometry(.approve)
+        let app = f.launchFresh()
+        try f.registerA(app: app)
+        let multi = Fixtures.asks["s5-1"]!
+        try f.ask("s5-1")
+        XCTAssertTrue(try f.waitForPending(title: multi.title, pc: "A", within: 30), "判断待ち（s5-1）が list A に出ない")
+        waitForScreenReady(app)
+        let bell = element(app, "screen.bell")
+        XCTAssertTrue(bell.waitForExistence(timeout: 15), "ベル（screen.bell）が無い")
+        bell.tap()
+        let row = decisionRow(app, title: multi.title)
+        XCTAssertTrue(scrollIntoView(row, in: app), "判断待ちの行（decisions.row）が押せない")
+        row.tap()
+        XCTAssertTrue(bodyMarker(multi.marker, in: app).waitForExistence(timeout: 30), "本文が出ない")
+
+        let a = element(app, "decisions.option.a"), c = element(app, "decisions.option.c")
+        let answer = element(app, "decisions.answer")
+        XCTAssertTrue(waitHittable(a, timeout: 30), "選択肢（decisions.option.a）が出ない")
+        a.tap()
+        XCTAssertTrue(waitUntil(within: 10) { a.isSelected }, "a を選んだ印が付かない")
+        c.tap()
+        XCTAssertTrue(waitUntil(within: 10) { c.isSelected }, "c を選んだ印が付かない")
+        // 1回目: a をもう一度押すと外れ、c は残る
+        a.tap()
+        XCTAssertTrue(waitUntil(within: 10) { !a.isSelected }, "複数選択で、もう一度押した a が外れない")
+        XCTAssertTrue(c.isSelected, "a を外したら、c の印まで消えた")
+        // 2回目: c も外れ、全部外れても回答のボタンは押せる（選択の条件は付けない）
+        c.tap()
+        XCTAssertTrue(waitUntil(within: 10) { !c.isSelected }, "c が外れない")
+        XCTAssertTrue(waitUntil(within: 10) { answer.exists && answer.isEnabled }, "全部外れたら、回答のボタンが押せなくなった")
+    }
+
     // B: 🎤 でコメントに文字が入る（PC の入力欄には入らない）。切れて閲覧のみの間は、コメントの欄を押してもキーボードが出ない
     // 上限は 180 秒（登録 1 回と、録音の開始・止め、切れるまでの待ち、キーボードの出ない窓 3 秒）。
     func testPanelCommentVoiceAndReadOnly() throws {

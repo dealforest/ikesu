@@ -7,3 +7,4 @@ IkesuE2ETests.S16FailureTests/testS17aAnsweredElsewhereBeforeSend	70	登録と�
 IkesuE2ETests.S16FailureTests/testS17bAnsweredElsewhereRacingSend	60	登録と、送信中の回答・ほかの窓口の回答・件数が 0 になるのを待つ。実測 35〜39 秒。
 IkesuE2ETests.PanelDetailsTests/testPanelRowsSingleAndGroup	70	登録（約20秒）と、2件の判断待ちの行を開く・単一選択・組の選択肢の開け閉め。実測 46〜58 秒。
 IkesuE2ETests.PanelDetailsTests/testPanelCommentVoiceAndReadOnly	70	登録（約20秒）と、🎤 の録音の開始・止め、中継を止めて閲覧のみになるまで待つ、キーボードの出ない窓（3秒）。実測 43〜53 秒。
+IkesuE2ETests.PanelDetailsTests/testPanelMultiDeselect	55	登録（約20秒）と、複数選択の選択肢を2つ選んで2つ外す。実測 35 秒。

@@ -56,7 +56,7 @@ final class S13MediaTests: E2ECase {
         let terminal = app.descendants(matching: .any)["screen.terminal"]
         XCTAssertTrue(terminal.waitForExistence(timeout: 10), "端末（screen.terminal）が無い")
         attachScreen(named: "S13 長押しの前")
-        terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 1.2)
+        terminalPathPoint(terminal).press(forDuration: 1.2)
         let openInApp = app.descendants(matching: .any)["termMenu.openInApp"]
         if !openInApp.waitForExistence(timeout: 10) { attachScreen(named: "S13 長押しの後") }
         XCTAssertTrue(openInApp.waitForExistence(timeout: 1) && openInApp.isHittable, "「アプリ内で開く」が出ない（パスの上の長押し）")
@@ -143,7 +143,7 @@ final class S13MediaTests: E2ECase {
         let before = try requestCount(f)
         let terminal = app.descendants(matching: .any)["screen.terminal"]
         XCTAssertTrue(terminal.waitForExistence(timeout: 10), "端末（screen.terminal）が無い")
-        terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 1.2)
+        terminalPathPoint(terminal).press(forDuration: 1.2)
         let openInApp = app.descendants(matching: .any)["termMenu.openInApp"]
         XCTAssertTrue(openInApp.waitForExistence(timeout: 10) && openInApp.isHittable, "「アプリ内で開く」が出ない")
         openInApp.tap()
@@ -209,7 +209,7 @@ final class S13MediaTests: E2ECase {
             .matching(NSPredicate(format: "label IN %@", ["Browse", "ブラウズ"])).firstMatch
         if browse.waitForExistence(timeout: 15), browse.isHittable { browse.tap() }
         let onMyDevice = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@", "On My iPhone", "この iPhone")).firstMatch
+            .matching(NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@", "On My iPhone", "On My iPad", "この iPhone", "この iPad")).firstMatch
         if onMyDevice.waitForExistence(timeout: 10), onMyDevice.isHittable { onMyDevice.tap() }
         let found = waitUntil(within: 30) {
             if inApp.exists { picked = inApp; return true }
@@ -228,6 +228,14 @@ final class S13MediaTests: E2ECase {
         XCTAssertTrue(found, "「ファイル」に s13-upload のファイルが出ない")
         picked?.tap()
         attachScreen(named: "S13 ファイルを押した後")
+    }
+
+    /// 端末の上で、パス（//…/s13.html）の行の上の点。iPhone は真ん中（x 0.3, y 0.5）で当たる。
+    /// iPad は行の幅が広く、パスは左の端（x 0.1）に寄るので、x 0.1 にする。上から 12% の所（パスの行が並ぶ所）を押す
+    private func terminalPathPoint(_ terminal: XCUIElement) -> XCUICoordinate {
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        let offset = isPad ? CGVector(dx: 0.1, dy: 0.12) : CGVector(dx: 0.3, dy: 0.5)
+        return terminal.coordinate(withNormalizedOffset: offset)
     }
 
     /// 保存の帯の2行目（PC の保存先の絶対パス）から、HOME からの相対パス（Downloads/…）を取り出す
