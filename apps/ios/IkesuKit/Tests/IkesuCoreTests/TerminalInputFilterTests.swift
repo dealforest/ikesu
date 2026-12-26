@@ -522,6 +522,10 @@ final class TerminalInputFilterTests: XCTestCase {
         for (length, fits) in [(14, true), (13, false), (15, false), (0, false), (50_000_000, false)] {
             expectPNG(png([("IDAT", deflated(zeros(length)))]), fits: fits, "\(length)")
         }
+        XCTAssertEqual(run(transfer(png([("IDAT", deflated(zeros(50_000_000)))])).joined()), "", "最後まで待たず、超えた片で止める")
+        var unknown = png([image2x2])
+        unknown[28] = 2   // 段に分ける形の印は 0 か 1
+        expectPNG(unknown, fits: false, "知らない段の印")
         let packed = deflated((0..<14).map { UInt8($0) })
         for cut in [0, 1, 2, 5, packed.count - 1, packed.count] {
             expectPNG(png([("IDAT", Array(packed[..<cut])), ("IDAT", Array(packed[cut...]))]), fits: true, step: 36, "塊をまたぐ \(cut)")
@@ -540,7 +544,7 @@ final class TerminalInputFilterTests: XCTestCase {
         for step in [36, 4_096] {
             expectPNG(png([image2x2], end: false), fits: false, step: step, "IEND が無い")
             expectPNG(png([image2x2, ("iTXt", Array("k\0\u{1}\0\0\0".utf8))]).dropLast(30).map { $0 }, fits: false, step: step, "塊の途中で終わる")
-            expectPNG(png([image2x2]) + zeros(100) + Array("zTXt".utf8) + zeros(100), fits: true, step: step, "後ろに余りがある")
+            expectPNG(png([image2x2]) + be(100_000) + Array("zTXt".utf8) + zeros(100), fits: true, step: step, "後ろに余りがある")
         }
     }
 

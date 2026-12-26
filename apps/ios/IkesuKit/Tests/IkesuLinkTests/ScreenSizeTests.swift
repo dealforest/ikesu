@@ -320,15 +320,18 @@ final class ScreenSizeTests: ScreenSessionTestCase {
         let link = rig.links.made[0]
         var shown = Data(), cell = (width: 0.0, height: 0.0)
         s.onScreenBytes = { shown += $0 }
-        s.terminalGrid = { (80, 24, cell) }
+        s.terminalGrid = { (1, 24, cell) }   // 1列なので、表示は4列まで
         s.viewSize(cols: 80, rows: 24)
         try await deliver(rig, link, screenOpened(5))
-        let image = Data("\u{1B}_Ga=t,t=d,f=24,s=2,v=1,i=1,m=0;AAAAAAAA\u{1B}\\".utf8), place = Data("\u{1B}_Ga=p,i=1,p=1,c=0,r=0;\u{1B}\\".utf8)
+        func pixels(_ width: Int) -> Data { Data("\u{1B}_Ga=t,t=d,f=24,s=\(width),v=1,i=1,m=0;\(String(repeating: "A", count: width * 4))\u{1B}\\".utf8) }
+        let image = pixels(32), place = Data("\u{1B}_Ga=p,i=1,p=1,c=0,r=0;\u{1B}\\".utf8)
         try await deliver(rig, link, screenData(5, image + place))
         XCTAssertEqual(shown, image)
-        cell = (8.04, 16)
+        cell = (8.9, 16)
         try await deliver(rig, link, screenData(5, place))
         XCTAssertEqual(shown, image + place)
+        try await deliver(rig, link, screenData(5, pixels(33) + place))
+        XCTAssertEqual(shown, image + place + pixels(33), "端数は切り捨てた大きさで割る（5列になる）")
     }
 
     // MARK: 入力の送り方
