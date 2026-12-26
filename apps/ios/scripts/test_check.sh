@@ -281,11 +281,12 @@ mkdir -p "$HOSTS" "$LANES/.build"
   cd "$LANES"; export CHECK_IOS="$LANES" CHECK_SCRIPTS="$HERE"
   build_ui_tests() { :; }
   check_result() { return 0; }
-  run_ui_tests() { echo "run-slow" >> "$CALLS"; sleep 3 & wait $!; }
+  run_ui_tests() { echo "run-slow" >> "$CALLS"; sleep 30 & wait $!; }
   e1_lane_ui iphone 1 "iPhone 18 Pro" .build/none.txt 0 >/dev/null 2>&1
 ) &
 lane_pid=$!
-for _ in 1 2 3 4 5 6 7 8 9 10; do grep -q '^run-slow' "$CALLS" && break; sleep 0.2; done
+for _ in $(seq 150); do grep -q '^run-slow' "$CALLS" && break; sleep 0.2; done  # 始まったのを見てから止める（期限30秒）
+seen "列が試験を流し始めた" '^run-slow'
 kill -TERM "$lane_pid" 2>/dev/null || true
 wait "$lane_pid" || rc=$?
 rc_is "列そのものが止められても、終わりの値は0以外" 1 "$rc"
@@ -463,6 +464,31 @@ else
   echo "失敗: html-probe-all の数・順・埋め込み" >&2
   fails=$((fails + 1))
 fi
+
+# e2e/env.sh の e2e_exec_with_ctrl_c: 起こした側が Ctrl+C を無視していても（裏で起こしたシェルの子）、
+# 相手のペインの命令は Ctrl+C を受ける。対照: 通さずに起こすと、無視を引き継ぐ。
+SHOW_SIGINT='import signal; print(signal.getsignal(signal.SIGINT) == signal.SIG_IGN)'
+same "対照: 無視している親からそのまま起こすと、Ctrl+C を無視する" "True" \
+  "$( trap '' INT; python3 -I -c "$SHOW_SIGINT" )"
+same "無視している親から e2e_exec_with_ctrl_c で起こすと、Ctrl+C を受ける" "False" \
+  "$( trap '' INT; . "$HERE/../e2e/env.sh"; e2e_exec_with_ctrl_c python3 -I -c "$SHOW_SIGINT" )"
+
+# e2e/run.sh の install_relay: 2つ同時に呼んでも、部品の導入は1回だけ。導入の失敗は伝わる。途中で切れたフォルダは入れ直す。
+INSTALL="$SCRATCH/install"
+mkdir -p "$INSTALL/bin" "$INSTALL/relay/node_modules"
+printf '#!/bin/bash\necho start >> "%s/log"\nsleep 0.5\n[ "${NPM_RC:-0}" = 0 ] && : > node_modules/.package-lock.json\necho end >> "%s/log"\nexit "${NPM_RC:-0}"\n' "$INSTALL" "$INSTALL" > "$INSTALL/bin/npm"
+chmod +x "$INSTALL/bin/npm"
+sed -n '/^install_relay()/,/^}/p' "$HERE/../e2e/run.sh" > "$INSTALL/fn.sh"
+printf 'install_relay "$1" "$2"\n' >> "$INSTALL/fn.sh"
+install_once() { PATH="$INSTALL/bin:$PATH" bash "$INSTALL/fn.sh" "$INSTALL/relay" "$INSTALL/lock"; }
+rc=0; NPM_RC=7 install_once || rc=$?
+expect "中継の部品の導入の失敗が伝わる" 7 7 "$rc"
+: > "$INSTALL/log"
+install_once & first=$!
+rc=0; install_once || rc=$?
+wait "$first" || rc=$?
+expect "同時に2つ呼んでも、両方が通る" 0 0 "$rc"
+same "同時に2つ呼んでも、導入は1回だけ（途中で切れたフォルダは入れ直す）" "start end" "$(tr '\n' ' ' < "$INSTALL/log" | sed 's/ $//')"
 
 if [ "$fails" -ne 0 ]; then
   echo "check.sh の試験: $fails 件失敗" >&2
