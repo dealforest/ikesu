@@ -98,7 +98,7 @@ private actor NoiseWire {
     init(_ session: NoiseSession) { self.session = session }
     func first() throws -> Data { try session.first() }
     func finish(_ reply: Data) throws { try session.finish(reply) }
-    func open(_ frame: Data) throws -> Data? { try session.open(frame) }
+    func openValue(_ frame: Data) throws -> JSONValue? { try session.openValue(frame) }
     func seal(_ body: Data) throws -> [Data] { try session.seal(json: body) }
     func handshakeHash() -> Data { session.handshakeHash ?? Data() }
 }
@@ -214,6 +214,7 @@ public final class RelayLink: RelayLinking {
         enum Outcome { case queued, rejected, overflow }
         let outcome: Outcome = state.withLock { s in
             guard s.ready, !s.closed, !s.shuttingDown else { return .rejected }
+            if body.count > NoiseSession.maxMessage { return .rejected }   // 1通の上限。列に積まず、接続は閉じない
             if gated && !s.operable { return .rejected }
             if s.pendingCount + 1 > 256 || s.pendingBytes + body.count > 160_000_000 { return .overflow }
             s.pendingCount += 1
@@ -335,13 +336,13 @@ public final class RelayLink: RelayLinking {
             }
             let json: JSONValue
             do {
-                guard let body = try await wire.open(frame) else { continue }   // 分割の途中
-                json = try JSONValue(parsing: body)
+                guard let value = try await wire.openValue(frame) else { continue }   // 分割の途中。値は JSON のオブジェクト（openValue が確かめる）
+                json = value
             } catch {
                 finish(LinkClose(kind: .protocolViolation, message: "通信を読めませんでした"), code: 1008)
                 return
             }
-            guard case .object(let object) = json else {
+            guard case .object(let object) = json else {   // openValue が必ずオブジェクトを返すので、ここは通常は通らない（黙って捨てず、閉じる）
                 finish(LinkClose(kind: .protocolViolation, message: "通信を読めませんでした"), code: 1008)
                 return
             }
@@ -444,8 +445,9 @@ public final class RelayLink: RelayLinking {
                     if state.withLock({ $0.closed }) { return }
                     state.withLock { armTimer(&$0, "stall", after: timeouts.sendStall) }
                     try await transport.send(part)
-                    state.withLock { cancelTimer(&$0, "stall") }
-                    let reachedLimit: Bool = state.withLock { s in
+                    let reachedLimit: Bool = state.withLock { s in   // 送り終えた印は、1つの区切りで全部変える（間に shutdown が入らない）
+                        cancelTimer(&s, "stall")
+                        if index == parts.count - 1 { s.batchActive = false }
                         s.sentFrames += 1
                         return s.sentFrames >= timeouts.sendLimit
                     }
@@ -454,11 +456,9 @@ public final class RelayLink: RelayLinking {
                         return
                     }
                     if parts.count > 1 {
-                        if index == parts.count - 1 { state.withLock { $0.batchActive = false } }
                         try? await Task.sleep(for: .seconds(Double(part.count) / 3_000_000))   // 大きな通は 3 MB/秒まで（実時間）
                     }
                 }
-                state.withLock { $0.batchActive = false }
             } catch {
                 if state.withLock({ $0.closed }) { return }
                 handleTransportFailure()   // 送信できなかった。閉じた理由が読めれば、それで決める
@@ -475,13 +475,21 @@ public final class RelayLink: RelayLinking {
     private func armTimer(_ s: inout LinkState, _ key: String, after duration: Duration) {
         s.nextToken += 1
         let token = s.nextToken
-        let clock = self.clock
-        let task = Task { [weak self] in
-            do { try await clock.sleep(for: duration) } catch { return }
-            self?.fire(key, token)
-        }
+        // 期限の時刻は、ここ（呼んだ時）で決める。Task が走り出すのを待ってから数えない
+        let onDeadline: @Sendable () -> Void = { [weak self] in self?.fire(key, token) }
+        let task = Self.armedSleep(self.clock, after: duration, onDeadline)
         if let old = s.timers.updateValue(ArmedTimer(token: token, task: task), forKey: key) {
             old.task.cancel()
+        }
+    }
+
+    /// 呼んだ時刻から duration 後の期限を決め、その時刻まで眠って body を呼ぶ Task（取り消されたら何もしない）。
+    /// clock は総称の関数で開く（any Clock<Duration> のまま使うと、now の型が開けない）
+    private static func armedSleep<C: Clock>(_ clock: C, after duration: Duration, _ body: @escaping @Sendable () -> Void) -> Task<Void, Never> where C.Duration == Duration {
+        let deadline = clock.now.advanced(by: duration)
+        return Task {
+            do { try await clock.sleep(until: deadline, tolerance: nil) } catch { return }
+            body()
         }
     }
 

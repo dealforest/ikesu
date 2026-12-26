@@ -219,12 +219,13 @@ final class RelayLinkFlowTests: XCTestCase {
     func testSecondStartDoesNothing() async throws {
         let h = LinkHarness()
         _ = try await h.startAndAwaitReady()
-        try await h.clock.untilWaiting(2)        // ping・renewal
-        let started = h.clock.started
+        // 期限は3つ（取り消し済みの relay・ping・renewal）。relay の待ちは、取り消された後に遅れて始まることがあるので、3つとも始まってから比べる
+        let clock = h.clock
+        try await withDeadline { while clock.started < 3 { await Task.yield() } }
         h.link.start()
         await h.clock.settle()
         XCTAssertEqual(h.transport.receiveCount, 1, "受けの Task は1つだけ")
-        XCTAssertEqual(h.clock.started, started, "期限も増えない")
+        XCTAssertEqual(h.clock.started, 3, "期限も増えない")
         h.link.close()
     }
 
@@ -692,6 +693,58 @@ final class RelayLinkDeadlineTests: XCTestCase {
         let c = try await closedOrNil(h.link)
         XCTAssertEqual(c?.kind, .renewal)
     }
+
+    // 期限の時刻は、期限を張った時に決める（待ちの Task が走り出した時ではない）。
+    // 「どちらが先に走るか」では見ない（混み具合で変わる）。つなぐ Task が、connect() を呼ぶ前に、自分で時計の今の時刻を読んだかで見る
+    func testDeadlineIsComputedByTheTaskThatArmsIt() async throws {
+        let clock = ReaderMarkClock()
+        let transport = ConnectMarkTransport(clock: clock)
+        let session = NoiseSession(testSend: randomBytes(32), testReceive: randomBytes(32), handshakeHash: randomBytes(64))
+        let link = RelayLink(transport: transport, session: session, timeouts: .standard, clock: clock)
+        let reader = EventReader(link)
+        link.start()
+        _ = try await reader.next()   // ready（connect() は済んでいる）
+        XCTAssertEqual(transport.armedByConnectingTask, true, "中継の期限は、つなぐ Task が connect() の前に決める")
+        link.close()
+    }
+}
+
+/// 今の Task の見分け（同じ Task の中なら、同じ値）
+private func currentTaskID() -> Int { withUnsafeCurrentTask { $0?.hashValue ?? 0 } }
+
+/// FakeClock を包み、now を読んだ Task を覚える時計
+private final class ReaderMarkClock: Clock {
+    typealias Duration = Swift.Duration
+    typealias Instant = FakeClock.Instant
+    let base = FakeClock()
+    private let readers = OSAllocatedUnfairLock(initialState: Set<Int>())
+    var now: Instant {
+        let id = currentTaskID()
+        readers.withLock { _ = $0.insert(id) }
+        return base.now
+    }
+    var minimumResolution: Duration { base.minimumResolution }
+    func sleep(until deadline: Instant, tolerance: Duration?) async throws { try await base.sleep(until: deadline, tolerance: tolerance) }
+    func wasRead(by task: Int) -> Bool { readers.withLock { $0.contains(task) } }
+}
+
+/// FakeTransport を包み、connect() を呼んだ Task が、その前に時計を読んでいたかを覚える転送
+private final class ConnectMarkTransport: WebSocketTransport {
+    private let base: FakeTransport
+    private let clock: ReaderMarkClock
+    private let armed = OSAllocatedUnfairLock<Bool?>(initialState: nil)
+    init(clock: ReaderMarkClock) { self.clock = clock; base = FakeTransport(clock: clock.base) }
+    var armedByConnectingTask: Bool? { armed.withLock { $0 } }
+    func connect() async throws {
+        let read = clock.wasRead(by: currentTaskID())
+        armed.withLock { $0 = read }
+        try await base.connect()
+    }
+    func send(_ data: Data) async throws { try await base.send(data) }
+    func receive() async throws -> Data { try await base.receive() }
+    func ping() async throws { try await base.ping() }
+    func close(code: Int) { base.close(code: code) }
+    var closeInfo: WebSocketCloseInfo { base.closeInfo }
 }
 
 final class RelayLinkShutdownTests: XCTestCase {
@@ -783,6 +836,23 @@ final class RelayLinkShutdownTests: XCTestCase {
         XCTAssertEqual(kind, .local)
     }
 
+    /// 1片目を送り終えた後でも、最後の片を送り終えるまでは「途中」
+    func testShutdownWhileTheLastPartIsBeingSentClosesWithoutFinal() async throws {
+        let h = LinkHarness()
+        _ = try await h.startAndAwaitReady()
+        h.link.setOperable(true)
+        h.transport.setHoldSends(true)
+        XCTAssertTrue(h.link.send(bodyOfSize(NoiseSession.maxPlain)))
+        try await h.transport.untilSent(1)
+        h.transport.releaseHeldSendsOnce()
+        try await h.transport.untilSent(2)           // 最後の片が転送の中
+        let link = h.link
+        try await withDeadline { await link.shutdown(final: [msg("x")], deadline: .seconds(5)) }
+        XCTAssertEqual(h.transport.sent.count, 2, "送り終えるのを待たず、終わりのメッセージも送らない")
+        let kind = try await closedOrNil(h.link)?.kind
+        XCTAssertEqual(kind, .local)
+    }
+
     func testCloseDropsTheQueueAndSendsNothingMore() async throws {
         let h = LinkHarness()
         _ = try await h.startAndAwaitReady()
@@ -794,5 +864,31 @@ final class RelayLinkShutdownTests: XCTestCase {
         let kind = try await closedOrNil(h.link)?.kind
         XCTAssertEqual(kind, .local)
         XCTAssertEqual(h.transport.sent.count, 1)
+    }
+
+    func testTooManyElementsClosesWithProtocolViolationAndCode1008() async throws {
+        let h = LinkHarness()
+        _ = try await h.startAndAwaitReady()
+        // 文字列の外の [ と , が 1,000,001 個。JSON として正しい（オブジェクトではなく配列なので、どちらにせよ断る形）
+        let body = Data(("[" + String(repeating: "0,", count: 1_000_000) + "0]").utf8)
+        try await h.peerSendsBody(body)
+        let c = try await closedOrNil(h.link)
+        XCTAssertEqual(c?.kind, .protocolViolation)
+        XCTAssertEqual(h.transport.closeCode, 1008)
+    }
+
+    // 1通の上限（NoiseSession.maxMessage = 134,217,728 バイト）。ちょうどは積め、1バイト超えは積めず、接続は閉じない
+    func testOneMessageLimitIsExactAndOverLimitDoesNotCloseTheConnection() async throws {
+        let h = LinkHarness()
+        _ = try await h.startAndAwaitReady()
+        h.link.setOperable(true)
+        h.transport.setHoldSends(true)
+        XCTAssertTrue(h.link.send(msg("first")))
+        try await h.transport.untilSent(1)
+        XCTAssertTrue(h.link.send(bodyOfSize(NoiseSession.maxMessage)), "ちょうど 134,217,728 バイトは積める")
+        XCTAssertFalse(h.link.send(bodyOfSize(NoiseSession.maxMessage + 1)), "1バイト超えは false")
+        XCTAssertNil(h.transport.closeCode, "1通を断っても、接続は開いたまま")
+        XCTAssertTrue(h.link.send(msg("small")), "断った後も、小さい通は送れる")
+        h.link.close()
     }
 }
