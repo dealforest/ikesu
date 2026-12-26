@@ -123,15 +123,22 @@ import IkesuLink
     func testStopDuringReadCallsNothingAfterward() async throws {
         let file = folder.appendingPathComponent("pipe.html")
         XCTAssertEqual(mkfifo(file.path, 0o600), 0)
-        let writer = open(file.path, O_RDWR)   // 読み手の open が待たされないように、先に両方の向きで開く
-        XCTAssertGreaterThanOrEqual(writer, 0)
         let handler = LocalSchemeHandler(file: file)
         let task = FakeSchemeTask(url: LocalContentPolicy.entryURL)
         let web = WKWebView(frame: .zero)
         handler.webView(web, start: task)
+        // 書き手は、読み手が開いた後でだけ開ける（それまでは ENXIO）。開けたら、読み手は中身を待って止まっている
+        var writer: Int32 = -1
+        let reading = await Self.waitUntil {
+            writer = open(file.path, O_WRONLY | O_NONBLOCK)
+            return writer >= 0
+        }
+        XCTAssertTrue(reading, "読み込みが始まる")
         handler.webView(web, stop: task)
         XCTAssertEqual(handler.finishedReads, 0, "まだ読み終わっていない")
-        XCTAssertEqual(write(writer, "<p>", 3), 3)
+        // 読み手を起こす。読み手が、待つ前に取り消しへ気づいて閉じていれば、書けない（それでよい。SIGPIPE で試験ごと落ちないようにする）
+        _ = fcntl(writer, F_SETNOSIGPIPE, 1)
+        _ = write(writer, "<p>", 3)
         close(writer)
         let settled = await Self.waitUntil { handler.finishedReads == 1 }
         XCTAssertTrue(settled, "読み込みの後片付けが終わる")
