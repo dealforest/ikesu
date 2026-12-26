@@ -88,7 +88,7 @@ true → **screen_opened の採用の直後だけ、その場で送る**（預�
 
 `IkesuKit/Sources/IkesuLink/ScreenSession.swift`
 
-**開く応答待ちの間に預かったファイルを、送れずに手放した時に、1回呼ぶ**（手放す、中の1か所。**理由によらない。理由の全部は、ここ1か所に並べる**: 開く前に捨てた = 今見ている PC の ①②・③・E14 の .failed・**印なしで、先に閉じた番号と同じ screen_opened を受けた**（先の screen_closed を受けた時点では、手放さない。「捨てる」の印つきなら、手放さない）・**先に届いたデータが上限を超えた**（下の Notice の openDataOverflow）・setDisplayable(false)・PC を替えた・**端末の付け替え（terminalReplaced()）**、と、開いた後で送れなかった = connections.send が false・送る直前の判定が通らなかった）。同じ所で fileProgress の .waitingOpen を nil にする。受けるのは AppModel（ファイルの帯を出す = 設計 6.7「エラーの帯」の表の「ファイル」の行）
+**開く応答待ちの間に預かったファイルを、送れずに手放した時に、1回呼ぶ**（手放す、中の1か所。**理由によらない。理由の全部は、ここ1か所に並べる**: 開く前に捨てた = 今見ている PC の ①②・③・E14 の .failed・**印なしで、先に閉じた番号と同じ screen_opened を受けた**（先の screen_closed を受けた時点では、手放さない。「捨てる」の印つきなら、手放さない）・**先に届いたデータが上限を超えた**（下の Notice の openDataOverflow）・端末に出し切れない量が溜まった（同 outputOverflow。先に届いた分を流している間に限る）・setDisplayable(false)・PC を替えた・**端末の付け替え（terminalReplaced()）**、と、開いた後で送れなかった = connections.send が false・送る直前の判定が通らなかった）。同じ所で fileProgress の .waitingOpen を nil にする。受けるのは AppModel（ファイルの帯を出す = 設計 6.7「エラーの帯」の表の「ファイル」の行）
 
 ## ScreenSession.unconfirmedFiles — 保存の知らせを待っているファイル
 
