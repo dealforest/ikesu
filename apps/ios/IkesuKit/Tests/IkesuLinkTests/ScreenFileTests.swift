@@ -138,7 +138,7 @@ final class ScreenFileTests: ScreenSessionTestCase {
 
     /// 選び替えた先の PC が開く応答待ちの間は、預かれる（送り先は新しい PC の物）
     func testFileHeldWhileNewlySelectedPCIsOpening() async throws {
-        let (rig, s) = try await fixture(["A", "B"])
+        let (_, s) = try await fixture(["A", "B"])
         s.viewSize(cols: 80, rows: 24)
         s.select(source: "B")
         let t = try XCTUnwrap(s.currentTarget())
