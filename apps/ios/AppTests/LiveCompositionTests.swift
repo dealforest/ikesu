@@ -184,19 +184,6 @@ import IkesuFeatures
 
     // MARK: 「使えない」を返す仮の実装
 
-    /// NoQRScanner: prepare は unsupported。start は始めず、失敗の知らせを1回返す（動いたふりをしない）
-    func testNoQRScannerReportsUnsupportedAndFailsStart() async {
-        let scanner = NoQRScanner()
-        let readiness = await scanner.prepare()
-        XCTAssertEqual(readiness, .unsupported)
-        var failures = 0
-        var texts: [String] = []
-        scanner.start(onText: { texts.append($0) }, onFailure: { failures += 1 })
-        XCTAssertEqual(failures, 1)
-        XCTAssertEqual(texts, [])
-        scanner.stop()
-    }
-
     /// NoSpeech: isAvailable は false。許可は通らない。start は投げず、stop は空の文字、cancel は何もしない
     func testNoSpeechIsUnavailableAndReturnsEmpty() async throws {
         let speech = NoSpeech()

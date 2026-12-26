@@ -50,7 +50,7 @@ final class MemoryPreferences: PreferencesStoring {
         pasteboard: FakePasteboard(),
         urls: FakeURLs(),
         cover: cover,
-        qr: NoQRScanner(),
+        qr: FakeQR(),
         speech: NoSpeech(),
         links: LiveLinks(identity: DeviceIdentity(secrets: secrets), policy: RelayURLPolicy()),
         clock: ContinuousClock(),
