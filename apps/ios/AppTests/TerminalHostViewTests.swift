@@ -327,6 +327,29 @@ import SwiftTerm
         XCTAssertTrue(view.cellRows().contains { $0.joined().hasPrefix("ok") }, "続きを出し終えた後に届いた物も出る")
     }
 
+    /// 出していない物が残っている間に文字の大きさを変えたら、出し終えてから替える（守りが、受けた時の大きさで画像のマスを数えているため）
+    func testFontChangeWaitsForOutputStillWaiting() async throws {
+        let view = TerminalHostView(frame: CGRect(x: 0, y: 0, width: 400, height: 300), feedBudget: .zero)
+        window?.addSubview(view)
+        view.layoutIfNeeded()
+        let before = view.cellPixels, long = Data((0..<200).map { "a\($0)\r\n" }.joined().utf8)
+        view.feed(long)
+        view.fontSize = 8
+        XCTAssertEqual(view.fontSize, 8)
+        XCTAssertEqual(view.cellPixels.height, before.height, "残っている間は替えない")
+        while view.hasWaitingOutput { try await Task.sleep(for: .milliseconds(1)) }
+        XCTAssertLessThan(view.cellPixels.height, before.height, "出し終えたら替える")
+        let small = view.cellPixels
+        view.feed(long)
+        view.fontSize = 20
+        XCTAssertEqual(view.cellPixels.height, small.height)
+        view.reset()
+        XCTAssertGreaterThan(view.cellPixels.height, small.height, "捨てて作り直した端末は、新しい大きさ")
+        let cols = view.lastLayout?.cols
+        view.layoutIfNeeded()
+        XCTAssertNotEqual(view.lastLayout?.cols, cols, "列の数も合わせ直す")
+    }
+
     /// 小分けの切れ目は、文字の途中に来ない。SwiftTerm は、渡した束の先頭の 0x80〜0x9F を制御文字として読み、読んでいる途中の列を打ち切る
     func testSlicesNeverStartInsideACharacter() {
         let title = "\u{1B}]0;🔴 ikesu ßGa=T,f=24,s=1,v=1,c=1,r=20,q=2;AAAAÛ35T日本語\u{7}"

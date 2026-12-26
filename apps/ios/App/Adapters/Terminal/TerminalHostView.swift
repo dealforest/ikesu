@@ -90,6 +90,7 @@ final class TerminalHostView: UIView, TerminalRendering {
         }
         waiting = []
         eaten = 0
+        applyFont()
     }
 
     private func startCounting(from start: ContinuousClock.Instant) {
@@ -100,7 +101,7 @@ final class TerminalHostView: UIView, TerminalRendering {
         CFRunLoopAddObserver(CFRunLoopGetMain(), idle, .commonModes)
     }
 
-    /// 使った時間と同じだけ、画面の操作に空ける（主スレッドの半分までしか使わない）
+    /// 使った時間と同じだけ（4〜100 ミリ秒）、画面の操作に空ける
     private func resume(after pause: Duration) {
         if eaten > waiting.count / 2 {
             waiting.removeFirst(eaten)
@@ -134,6 +135,7 @@ final class TerminalHostView: UIView, TerminalRendering {
         installTerminal(fresh)
         old?.removeFromSuperview()
         fresh.layoutIfNeeded()
+        setNeedsLayout()   // 文字の大きさの替えを待たせていたら、新しい端末は替えた後の大きさ
     }
 
     func snapshot() -> TerminalScreenData {
@@ -176,10 +178,15 @@ final class TerminalHostView: UIView, TerminalRendering {
         get { fontValue }
         set {
             fontValue = TerminalGeometry.clampFont(newValue)
-            guard let t = term else { return }
-            t.font = UIFont.monospacedSystemFont(ofSize: CGFloat(fontValue), weight: .regular)
-            setNeedsLayout()
+            applyFont()
         }
+    }
+
+    /// 出していない物が残っている間は替えず、出し終えてから替える: 守りは、元の大きさのまま置く画像が何マスになるかを、受けた時の文字の大きさで数えている
+    private func applyFont() {
+        guard !hasWaitingOutput, let t = term, t.font.pointSize != CGFloat(fontValue) else { return }
+        t.font = UIFont.monospacedSystemFont(ofSize: CGFloat(fontValue), weight: .regular)
+        setNeedsLayout()
     }
 
     /// 1 セルの大きさ（点）。SwiftTerm が列数を割るのと同じ値（キャレットの大きさ）を使う。ピクセルの丸めを通さないため
