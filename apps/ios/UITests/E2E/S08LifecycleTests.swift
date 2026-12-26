@@ -18,6 +18,7 @@ final class S08LifecycleTests: E2ECase {
         waitForScreenReady(app)
         let specS8 = try XCTUnwrap(Fixtures.asks["s8"])
         let specS4 = try XCTUnwrap(Fixtures.asks["s4"])
+        let wide = app.frame.width >= 600  // iPad の広い幅では、パネルと端末が並ぶ（端末の入力欄が、パネルを閉じる前から見える）
 
         // 行 1: 入力欄に文字を打ってから（送らない）、ベル → 行 → 本文を見る
         let input = element(app, "screen.input")
@@ -27,9 +28,9 @@ final class S08LifecycleTests: E2ECase {
         XCTAssertTrue(try fixtures.waitForPending(title: specS8.title, pc: "A", within: 30), "判断待ち（s8）が一覧に出ない")
         element(app, "screen.bell").tap()
         let row = decisionRow(app, title: specS8.title)
-        XCTAssertTrue(row.waitForExistence(timeout: 20), "判断待ちの行が出ない")
+        XCTAssertTrue(waitHittable(row, timeout: 20), "判断待ちの行が押せない")
         row.tap()
-        XCTAssertTrue(bodyMarker(specS8.marker, in: app).waitForExistence(timeout: 20), "認証の後に、本文の決まった文字が出ない")
+        XCTAssertTrue(waitHittable(bodyMarker(specS8.marker, in: app), timeout: 20), "認証の後に、本文の決まった文字が前に出ない")
 
         // 行 2: 認証を wait にして、ホームへ出て、PC 側で1件足して、戻る
         try fixtures.setBiometry(.wait)
@@ -41,24 +42,31 @@ final class S08LifecycleTests: E2ECase {
 
         // 行 2 の確かめ: 一覧の件数（2）が見え、新しい行があり、本文の文字は画面のどこにも無い
         let count = element(app, "decisions.count")
-        XCTAssertTrue(count.waitForExistence(timeout: 20), "戻った後、一覧の件数（decisions.count）が出ない")
+        XCTAssertTrue(waitHittable(count, timeout: 20), "戻った後、一覧の件数（decisions.count）が前に出ない")
         XCTAssertTrue(waitUntil(within: 20) { count.label == "判断待ち 2 件" }, "一覧の件数が「判断待ち 2 件」にならない: \(count.label)")
-        XCTAssertTrue(decisionRow(app, title: specS4.title).waitForExistence(timeout: 20), "裏で足した判断待ちの行が出ない")
+        XCTAssertTrue(waitHittable(decisionRow(app, title: specS4.title), timeout: 20), "裏で足した判断待ちの行が押せない")
         XCTAssertFalse(bodyMarker(specS8.marker, in: app).exists, "裏へ回った後、詳細の本文が残っている")
 
         // 行 3: 同じ行を押す → 鍵の表示のまま（本文が無い）
         decisionRow(app, title: specS8.title).tap()
-        XCTAssertTrue(element(app, "decisions.unlock").waitForExistence(timeout: 20), "戻った後、鍵の表示（decisions.unlock）が出ない")
+        XCTAssertTrue(waitHittable(element(app, "decisions.unlock"), timeout: 20), "戻った後、鍵の表示（decisions.unlock）が前に出ない")
         XCTAssertFalse(bodyMarker(specS8.marker, in: app).exists, "認証の前に、本文を出した")
 
         // 行 4: approve にして、その場で待つ（同じ詳細に、本文が出る）
         try fixtures.setBiometry(.approve)
-        XCTAssertTrue(bodyMarker(specS8.marker, in: app).waitForExistence(timeout: 30), "認証の後、同じ詳細に本文が出ない")
+        XCTAssertTrue(waitHittable(bodyMarker(specS8.marker, in: app), timeout: 30), "認証の後、同じ詳細に本文が前に出ない")
+
+        // iPad の広い幅: パネルを閉じる前に、端末の入力欄が前に出ていて、裏へ回る前の文字が残っている（パネルを開いたままの復帰を見分ける）
+        if wide {
+            XCTAssertTrue(waitHittable(input, timeout: 10), "パネルを開いたまま、端末の入力欄が前に出ない")
+            XCTAssertEqual((input.value as? String) ?? "", "echo kept >> ~/s8.txt", "パネルを開いたまま、裏へ回る前の文字が入力欄に残っていない")
+        }
 
         // 行 5: パネルを閉じる
         closeDecisionPanel(app)
 
         // 行 6: 入力欄に、裏へ回る前に打った文字が残っているのを見て、空にする（PC へは送られていない）
+        XCTAssertTrue(waitHittable(input, timeout: 10), "パネルを閉じた後、端末の入力欄が前に出ない")
         XCTAssertEqual((input.value as? String) ?? "", "echo kept >> ~/s8.txt", "裏へ回る前に打った文字が、入力欄に残っていない")
         XCTAssertNil(pcText("A", "s8.txt"), "打ちかけの文字が PC へ送られた")
         clearInput(app)
@@ -86,6 +94,10 @@ final class S08LifecycleTests: E2ECase {
         let first = fixtures.launchFresh()
         try fixtures.registerA(app: first)
         waitForScreenReady(first)
+        // 設計 9.3 の前提: 判断待ち1件（s9）を作ってから、起こし直す
+        let spec = try XCTUnwrap(Fixtures.asks["s9"])
+        try fixtures.ask("s9")
+        XCTAssertTrue(try fixtures.waitForPending(title: spec.title, pc: "A", within: 30), "判断待ち（s9）が PC に出ない")
         first.terminate()
 
         // 起こす前に、記録の数 n0 を覚える。認証は cancel
@@ -96,11 +108,11 @@ final class S08LifecycleTests: E2ECase {
         app.launch()
 
         // 行 1: 起こした後、鍵がかかっている。記録がちょうど1行増える（起動の自動の認証が1回、cancel で終わる）
+        // 鍵の文まで待ってから比べる（接続中にも帯はあるので、帯が出たことだけでは待たない）
         let status = element(app, "screen.status")
-        XCTAssertTrue(status.waitForExistence(timeout: 30), "鍵がかかった帯（screen.status）が出ない")
-        XCTAssertTrue(status.label.contains("顔・指紋で開くと出ます。"), "鍵の文が違う: \(status.label)")
+        XCTAssertTrue(waitLabel(status, contains: "顔・指紋で開くと出ます。", timeout: 30), "鍵の文（顔・指紋で開くと出ます。）が帯に出ない: \(status.label)")
         let action = element(app, "screen.statusAction")
-        XCTAssertTrue(action.waitForExistence(timeout: 10), "顔・指紋で開く（screen.statusAction）が無い")
+        XCTAssertTrue(waitHittable(action, timeout: 10), "顔・指紋で開く（screen.statusAction）が押せない")
         XCTAssertTrue(waitUntil(within: 30) { self.biometryCount() >= n0 + 1 }, "起動の自動の認証の記録が出ない")
         XCTAssertEqual(biometryCount(), n0 + 1, "起動の時の認証の記録が、ちょうど1行増えていない")
         let n = biometryCount()
@@ -109,12 +121,12 @@ final class S08LifecycleTests: E2ECase {
         func settingsPath() {
             element(app, "screen.machine").tap()
             let settings = element(app, "screen.settings")
-            XCTAssertTrue(settings.waitForExistence(timeout: 10), "設定への入口（screen.settings）が出ない")
+            XCTAssertTrue(waitHittable(settings, timeout: 10), "設定への入口（screen.settings）が押せない")
             settings.tap()
         }
         settingsPath()
         let deviceLine = element(app, "settings.deviceLine")
-        XCTAssertTrue(deviceLine.waitForExistence(timeout: 10), "鍵の1行（settings.deviceLine）が出ない")
+        XCTAssertTrue(waitHittable(deviceLine, timeout: 10), "鍵の1行（settings.deviceLine）が前に出ない")
         let keyBefore = deviceLine.label
         let close = element(app, "settings.close")
         close.tap()
@@ -124,7 +136,7 @@ final class S08LifecycleTests: E2ECase {
         action.tap()
         XCTAssertTrue(waitUntil(within: 20) { self.biometryCount() == n + 1 }, "やめた時に、認証の記録が1行増えない（\(n) → \(biometryCount())）")
         XCTAssertEqual(biometryCount(), n + 1, "やめた時に、記録がちょうど1行増えていない")
-        XCTAssertTrue(element(app, "screen.statusAction").isHittable, "やめた後、顔・指紋で開く（screen.statusAction）が押せない")
+        XCTAssertTrue(waitHittable(element(app, "screen.statusAction"), timeout: 10), "やめた後、顔・指紋で開く（screen.statusAction）が押せない")
         XCTAssertFalse(element(app, "screen.banner").exists, "やめた時に案内（screen.banner）が出た")
 
         // 行 3: invalidated に替えて、もう1回押す → 鍵を作り直す
@@ -132,13 +144,13 @@ final class S08LifecycleTests: E2ECase {
         element(app, "screen.statusAction").tap()
         XCTAssertTrue(waitUntil(within: 20) { self.biometryCount() == n + 2 }, "鍵が無効の時の記録が、ちょうど1行増えていない")
         let banner = element(app, "screen.banner")
-        XCTAssertTrue(banner.waitForExistence(timeout: 20), "鍵を作り直した後の案内（screen.banner）が出ない")
+        XCTAssertTrue(waitHittable(banner, timeout: 20), "鍵を作り直した後の案内（screen.banner）が前に出ない")
         XCTAssertTrue(banner.label.contains("鍵を作り直しました。各 PC に登録し直してください"), "案内の文が違う: \(banner.label)")
 
         // 行 4: 設定で、鍵の1行が変わったのを見る
         settingsPath()
         let deviceLineAfter = element(app, "settings.deviceLine")
-        XCTAssertTrue(deviceLineAfter.waitForExistence(timeout: 10), "鍵の1行（settings.deviceLine）が出ない")
+        XCTAssertTrue(waitHittable(deviceLineAfter, timeout: 10), "鍵の1行（settings.deviceLine）が前に出ない")
         XCTAssertNotEqual(deviceLineAfter.label, keyBefore, "鍵を作り直したのに、鍵の1行が変わっていない")
         XCTAssertEqual(biometryCount(), n + 2, "設定を開いた後に、認証の記録が増えた（自動でもう一度聞いている）")
     }
