@@ -45,6 +45,24 @@ final class SecureMediaStoreTests: XCTestCase {
         XCTAssertEqual(SecureMediaStore.sanitizeFilename(".."), "ikesu-file")
     }
 
+    /// 長すぎる名前は、拡張子を残して切る。切った名前のファイルは、どの種類の文字でも本当に作れる（切らないと作れない）
+    func testSanitizeFilenameShortensLongNamesSoTheyCanBeCreated() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("name-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for unit in ["a", "が", "각", "漢", "👩‍👩‍👧‍👦"] {
+            let long = String(repeating: unit, count: 400) + ".png"
+            let name = SecureMediaStore.sanitizeFilename(long)
+            XCTAssertTrue(name.hasSuffix(unit + ".png"), "字の途中では切らない（\(unit)）")
+            XCTAssertThrowsError(try Data().write(to: folder.appendingPathComponent(long)), "前提: 切らなければ作れない")
+            XCTAssertNoThrow(try Data().write(to: folder.appendingPathComponent(name)), unit)
+        }
+        XCTAssertEqual(SecureMediaStore.sanitizeFilename(String(repeating: "a", count: 236) + ".png"), String(repeating: "a", count: 236) + ".png", "上限ちょうど（240）は切らない")
+        XCTAssertEqual(SecureMediaStore.sanitizeFilename(String(repeating: "a", count: 237) + ".png"), String(repeating: "a", count: 236) + ".png")
+        XCTAssertEqual(SecureMediaStore.sanitizeFilename("a." + String(repeating: "b", count: 300)).utf16.count, 240, "長い拡張子は、拡張子とみなさない")
+        XCTAssertEqual(SecureMediaStore.sanitizeFilename("e" + String(repeating: "\u{301}", count: 300) + ".png"), "ikesu-file.png", "1つの字だけで長い")
+    }
+
     func testFileExtensionFollowsTheTenKnownTypesOnly() {
         XCTAssertEqual(SecureMediaStore.fileExtension(mime: "image/png", kind: "image"), "png")
         XCTAssertEqual(SecureMediaStore.fileExtension(mime: "image/jpeg", kind: "image"), "jpg")

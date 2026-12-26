@@ -60,7 +60,23 @@ public final class SecureMediaStore {   // スレッドの保護は持たない�
             }
         }
         let trimmed = out.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty || trimmed == "." || trimmed == ".." ? "ikesu-file" : trimmed
+        return trimmed.isEmpty || trimmed == "." || trimmed == ".." ? "ikesu-file" : shortened(trimmed)
+    }
+
+    /// 長すぎる名前を、拡張子を残して切る（長いままだと、共有の写しを作れない）。
+    /// APFS に入るのは、文字を分解した形（が → か + 濁点）の UTF-16 で 255 まで（実測）。その数え方で 240 までにする
+    private static func shortened(_ name: String) -> String {
+        func size(_ s: some StringProtocol) -> Int { s.decomposedStringWithCanonicalMapping.utf16.count }
+        let limit = 240
+        guard size(name) > limit else { return name }
+        var tail = name.lastIndex(of: ".").map { name[$0...] } ?? ""
+        if size(tail) > 20 { tail = "" }   // 拡張子ではない
+        var left = limit - size(tail)
+        let head = name.dropLast(tail.count).prefix {
+            left -= size(String($0))
+            return left >= 0
+        }
+        return (head.isEmpty ? "ikesu-file" : String(head)) + tail
     }
 
     public func tempURL(for id: String) -> URL {

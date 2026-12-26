@@ -22,7 +22,7 @@ public protocol VideoProbing: Sendable { func probe(url: URL) async -> (playable
     public private(set) var presented: Presentation?
     public var hasContent: Bool { presented != nil || message != nil }   // presented != nil || message != nil。OverlayPresenter は、これで出す・出さないを決める（開けなかった理由だけがあるときも、ViewerHost が文と閉じるボタンを出す）
     public private(set) var message: String?   // 開けなかった理由（「ファイルの期限が切れました。もう一度開いてください」・「画像を開けませんでした」・「表示できません」。再生できない動画は、ここではなく .exportOnly）。ViewerHost が、閉じるボタンつきで出す。次に開く・close() で消す
-    public private(set) var notice: String?    // ビューアの中に出す一時の知らせ（ViewerHost が描く。3秒で消す。次の linkBlocked() で数え直し、close()・片付けで文も時計も消す。設計 7.6「番号と実体の表」 の「短い時計」）。「安全表示のため外部リンクは開きません」
+    public private(set) var notice: String?    // ビューアの中に出す一時の知らせ（ViewerHost が描く。3秒で消す。次の linkBlocked() で数え直し、close()・片付けで文も時計も消す。設計 7.6「番号と実体の表」 の「短い時計」）。リンクを断った時と、共有の写しを作れなかった時に出す
 
     /// このビューアが最後に開こうとした物の取得元（動画の確かめ中と、開けなかった文だけの時も同じ）。閉じる時に、この取得元だけを無効にする
     @ObservationIgnored private var current: MediaOrigin?
@@ -33,9 +33,11 @@ public protocol VideoProbing: Sendable { func probe(url: URL) async -> (playable
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
 
     /// リンクを断った知らせ。呼ぶたびに3秒を数え直す（時計は1つ。前の時計は取り消す）。期限は Task を作る前に決める
-    public func linkBlocked() {
+    public func linkBlocked() { show(notice: "安全表示のため外部リンクは開きません") }
+
+    private func show(notice text: String) {
         noticeTask?.cancel()
-        notice = "安全表示のため外部リンクは開きません"
+        notice = text
         let wait = deadlineSleep(app.deps.clock, after: .seconds(3))
         noticeTask = Task { [weak self] in
             do { try await wait() } catch { return }   // 取り消された（閉じた・数え直した）
@@ -45,12 +47,18 @@ public protocol VideoProbing: Sendable { func probe(url: URL) async -> (playable
         }
     }
 
-    /// 共有するファイル。先に前の写しを消し、今出している項目の元の名前の写しを作って返す（共有シートは SharePresenter が出す。閉じた知らせは受けない）
+    /// 共有するファイル。先に前の写しを消し、今出している項目の元の名前の写しを作って返す。作れなければ、理由をビューアの中に知らせて nil（共有シートは SharePresenter が出す。閉じた知らせは受けない）
     /// 写しは待たずに作る: 置き場と同じ所（APFS）の複製なので、中身を読み書きしない（50 MiB で約 0.1 ms）
     public func shareURL() -> URL? {
         app.mediaStore.removeExportCopies()
         guard let origin = presentedItem?.origin else { return nil }
-        return (try? app.mediaStore.exportCopy(id: origin.cacheId)) ?? nil
+        do {
+            if let copy = try app.mediaStore.exportCopy(id: origin.cacheId) { return copy }
+            show(notice: "ファイルの期限が切れました。もう一度開いてください")
+        } catch {
+            show(notice: "共有するファイルを作れませんでした")
+        }
+        return nil
     }
 
     /// 取り終えたメディアを開く。origin は MediaState.done が運んできた値をそのまま渡す。**出してよいかの確認は、出す直前の1か所**（`showIfCurrent`）:

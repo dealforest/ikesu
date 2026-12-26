@@ -523,6 +523,25 @@ let expiredText = "ファイルの期限が切れました。もう一度開い�
         XCTAssertFalse(FileManager.default.fileExists(atPath: first.path), "前の写しは消えている")
     }
 
+    /// 名前が長くても共有でき、写しを作れない時・期限が切れた時は、黙らずに理由を出す
+    func testShareWorksWithALongNameAndTellsWhyItFailed() async throws {
+        let rig = try await makeRig()
+        await rig.viewer.mediaStateChanged(try await fetch(rig, kind: "image", mime: "image/png", name: String(repeating: "長", count: 400) + ".png", bytes: pngBytes))
+        XCTAssertEqual(try XCTUnwrap(rig.viewer.shareURL()).pathExtension, "png")
+        XCTAssertNil(rig.viewer.notice)
+
+        let share = rig.w.mediaRoot.appendingPathComponent("share")
+        try FileManager.default.removeItem(at: share)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: rig.w.mediaRoot.path)   // 置き場の下に、何も作れない
+        XCTAssertNil(rig.viewer.shareURL())
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: rig.w.mediaRoot.path)
+        XCTAssertEqual(rig.viewer.notice, "共有するファイルを作れませんでした")
+
+        rig.now.date += 25 * 60 * 60
+        XCTAssertNil(rig.viewer.shareURL())
+        XCTAssertEqual(rig.viewer.notice, "ファイルの期限が切れました。もう一度開いてください")
+    }
+
     /// 別の物を開いても、前の物の共有の写しは残る（共有の途中かもしれない）。消えるのは、次に共有する時・閉じる時・起動時
     func testOpeningAnotherItemKeepsTheSharedCopyUntilTheNextShare() async throws {
         let rig = try await makeRig()
