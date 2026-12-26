@@ -47,13 +47,16 @@ struct DecisionDetailView: View {
                     commentSection
                     AttachmentSection(app: app, detail: detail)
                 }
-                if case .failed(let message) = detail.status {
-                    Text(message)
-                        .font(.body)
-                        .foregroundStyle(.red)
-                        .textSelection(.enabled)
+                if !detail.locked {   // 鍵がかかっている間は、見出しと「解除」だけ（PC の失敗の文も出さない）
+                    if case .failed(let message) = detail.status {
+                        Text(message)
+                            .font(.body)
+                            .foregroundStyle(.red)
+                            .textSelection(.enabled)
+                            .background(TestMark(id: "mark.decisions.failure"))
+                    }
+                    answerControls
                 }
-                if !detail.locked { answerControls }   // 鍵がかかっている間は、見出しと「解除」だけ
             }
             .padding()
         }

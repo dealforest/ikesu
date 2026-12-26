@@ -52,6 +52,67 @@ import IkesuLink
         }
     }
 
+    /// この試験の PC（名前つき）と画面を作り直す
+    private func prepare(machine: String) async throws {
+        let (a, w) = startedApp()
+        app = a
+        world = w
+        terminal = FakeTerminal(w.rec)
+        link = try await addOperableWithScreen(app, w, "a", terminal: terminal, name: machine)
+        models = ScreenModels(app: app)
+    }
+
+    /// 画面を窓に載せ、端末の大きさが決まって開き直した画面を開いて、スペース名（PC が送る panes の文）を届ける。
+    /// 載せる前に届けた名前は、開き直しの間は表示から消える
+    private func mountOpenedScreen(space: String) async throws -> UIWindow {
+        let window = try mountScreen()
+        try await waitFor { self.link.sent.filter { $0["type"]?.stringValue == "screen_open" }.count >= 2 }
+        link.emit(.message(jmsg("screen_opened", ["screen": .int(2)])))
+        try await waitFor { self.app.screen.screenId == 2 }
+        let object: [String: Any] = ["kind": "panes", "cols": 80, "rows": 24, "panes": [], "space": space]
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self)
+        let bytes = Data([0x1B]) + Data("]7767;ikesu-ui;".utf8) + Data(Data(json.utf8).base64EncodedString().utf8) + Data([0x07])
+        link.emit(.message(jmsg("screen_data", ["screen": .int(2), "data": .string(bytes.base64EncodedString())])))
+        try await waitFor { self.models.screen.spaceName == space }
+        return window
+    }
+
+    /// 長い PC 名（40 字を超える）と長いスペース名を実際に入れても、帯の4つの目印は窓の中に収まり、表示される文字は入れた名前のとおり
+    func testLongMachineAndSpaceNamesStayInsideTheBar() async throws {
+        let machine = "とても長い PC の名前 " + String(repeating: "あ", count: 40)
+        let space = "長いスペース名 " + String(repeating: "い", count: 60)
+        try await prepare(machine: machine)
+        XCTAssertEqual(models.screen.machineName, machine, "前提: 表示に使われる PC 名は、入れた名前のまま")
+        XCTAssertEqual(ScreenRouting.headerLabel(base: models.screen.machineName, sourceCount: app.machines.count), machine, "前提: 1台の時、PC 名の文はそのまま（▾ は付かない）")
+        let window = try await mountOpenedScreen(space: space)
+        let spaceShown = await testMarkAppears("mark.screen.space", in: window)
+        try await waitFor { (spaceShown?.bounds.width ?? 0) > 0 }   // 届いた名前が、画面に描かれるまで
+        for id in ["mark.screen.menu", "mark.screen.machine", "mark.screen.space", "mark.screen.bell"] {
+            let found = await testMarkAppears(id, in: window)
+            XCTAssertNotNil(found, "\(id) が出る（長い名前の時）")
+            guard let view = found else { continue }
+            let frame = view.convert(view.bounds, to: window)
+            XCTAssertGreaterThanOrEqual(frame.minX, 0, "\(id) は窓の左の外へ出ない")
+            XCTAssertLessThanOrEqual(frame.maxX, window.bounds.width + 0.5, "\(id) は窓の右の外へ出ない（長い名前が押し出さない）。枠 \(frame) 窓 \(window.bounds.width)")
+            if id == "mark.screen.machine" || id == "mark.screen.space" {
+                XCTAssertGreaterThan(view.bounds.width, 100, "\(id) は、もう片方の長い名前に押されて潰れない")
+            }
+            XCTAssertLessThanOrEqual(view.bounds.height, 40, "\(id) は1行に収まる（長い名前で2行になり、帯が高くならない）。高さ \(view.bounds.height)")
+        }
+    }
+
+    /// PC 名が1文字（"a"）だけの時も、PC 名の目印は指で押せる広さを持つ。表示される文字は "a"
+    func testOneCharacterMachineNameIsStillTappable() async throws {
+        try await prepare(machine: "a")
+        XCTAssertEqual(models.screen.machineName, "a", "前提: 表示に使われる PC 名は、1文字の \"a\"")
+        XCTAssertEqual(ScreenRouting.headerLabel(base: models.screen.machineName, sourceCount: app.machines.count), "a")
+        let window = try mountScreen()
+        let found = await testMarkAppears("mark.screen.machine", in: window)
+        let size = try XCTUnwrap(found, "PC 名の目印が出る（1文字の時）").bounds.size
+        XCTAssertGreaterThanOrEqual(size.height, 36, "1文字の PC 名の高さ")
+        XCTAssertGreaterThanOrEqual(size.width, 36, "1文字の PC 名の幅（文字が短くても、押せる広さ）")
+    }
+
     /// ≡・PC 名・ベルは、名前や件数が短くても、指で押せる広さを持つ
     func testBarButtonsAreLargeEnoughToTap() async throws {
         let window = try mountScreen()
