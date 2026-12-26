@@ -24,9 +24,10 @@ final class AnswerFixture {
     private var machines: [Machine] = []
     private var linksOf: [String: [FakeLink]] = [:]
 
-    init(maxMessage: Int? = nil, window: Int? = nil, maxInFlight: Int = AnswerTracker.defaultMaxInFlight) {
+    init(maxMessage: Int? = nil, window: Int? = nil, maxInFlight: Int = AnswerTracker.defaultMaxInFlight,
+         maxHeld: (count: Int, bytes: Int) = AnswerTracker.defaultMaxHeld) {
         if let maxMessage, let window {
-            answers = AnswerTracker(connections: rig.cm, maxMessage: maxMessage, window: window, maxInFlight: maxInFlight)
+            answers = AnswerTracker(connections: rig.cm, maxMessage: maxMessage, window: window, maxInFlight: maxInFlight, maxHeld: maxHeld)
         } else {
             answers = AnswerTracker(connections: rig.cm)
         }

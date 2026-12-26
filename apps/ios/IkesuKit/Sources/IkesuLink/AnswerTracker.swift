@@ -63,9 +63,14 @@ public enum AnswerOutcome: Equatable, Sendable {
     @ObservationIgnored private let maxMessage: Int   // 1通の上限（NoiseSession.maxMessage。これを超える回答は、送信待ちを作らずに断る）
     @ObservationIgnored private let window: Int       // PC ごとの、結果待ちの合計の上限（これ以下なら、次の1件を送る）
     @ObservationIgnored private let maxInFlight: Int  // PC ごとの、結果待ちの件数の上限
+    @ObservationIgnored private let maxHeld: (count: Int, bytes: Int)   // 持っている送信待ちの全部（3つの状態・全部の PC）の、件数と合計の上限
     static let defaultWindow = 134_217_728            // 結果待ちの合計の上限（128 MiB）
     static let defaultMaxInFlight = 64                // 結果待ちの件数の上限（送信待ちの列は、画面の操作なども入れて 256 通まで。回答だけで使い切らない）
+    /// 持っている送信待ちの上限（256件・256 MiB）。画像つきの回答が結果を待ったまま増え続けて、メモリを使い切らないため。
+    /// 件数の上限は、結果が1件返るたびに全部を見直す処理（sendWaiting・reconcile）の重さも抑える
+    static let defaultMaxHeld = (count: 256, bytes: 268_435_456)
     static let tooLargeText = "回答が大きすぎて送れません。コメントか画像を減らしてください"
+    static let tooManyText = "結果を待っている回答が多すぎます。先の回答の結果を待ってから、もう一度回答してください"
     private var drafts: [String: Draft] = [:]
     private var pending: [String: Pending] = [:]
     /// 送信待ちが無い間の表示用の状態（.failed と .answered だけを持つ）
@@ -77,32 +82,35 @@ public enum AnswerOutcome: Equatable, Sendable {
         self.maxMessage = NoiseSession.maxMessage
         self.window = Self.defaultWindow
         self.maxInFlight = Self.defaultMaxInFlight
+        self.maxHeld = Self.defaultMaxHeld
     }
 
-    /// 試験用（internal）。1通の上限と、結果待ちの合計の上限を変えられる（大きな回答の試験を、小さな値で行うため）
-    init(connections: ConnectionManager, maxMessage: Int, window: Int, maxInFlight: Int = AnswerTracker.defaultMaxInFlight) {
+    /// 試験用（internal）。上限を変えられる（大きな回答・多数の回答の試験を、小さな値で行うため）
+    init(connections: ConnectionManager, maxMessage: Int, window: Int, maxInFlight: Int = AnswerTracker.defaultMaxInFlight,
+         maxHeld: (count: Int, bytes: Int) = AnswerTracker.defaultMaxHeld) {
         self.connections = connections
         self.maxMessage = maxMessage
         self.window = window
         self.maxInFlight = maxInFlight
+        self.maxHeld = maxHeld
     }
 
     /// 回答の大きさの見積もり（上限の判定に使う。実際の本体より小さくならないように多めに見る）:
-    /// 固定分 4096・画像は base64 の長さ（＋項目の分 8）・文字（判断の id・選択肢・コメント）は逃がした後の長さ。
+    /// 固定分 4096・画像は base64 の長さ・文字（判断の id・選択肢・コメント）は逃がした後の長さ。画像と選択肢は、1つごとに「""」と「,」の3バイトを足す。
     /// 本当の大きさに近いので、書き出して数え直すのは、上限のすぐ手前（4096 バイトの中）だけ
     private static func estimatedSize(remoteId: String, options: [String], text: String, images: [Data]) -> Int {
         var total = 4096 + escapedLength(remoteId) + escapedLength(text)
-        for image in images { total += (image.count + 2) / 3 * 4 + 8 }
-        for option in options { total += escapedLength(option) + 8 }
+        for image in images { total += (image.count + 2) / 3 * 4 + 3 }
+        for option in options { total += escapedLength(option) + 3 }
         return total
     }
 
-    /// JSON の文字列に逃がした後の長さ（多めに見る: 制御文字は全部 \u00XX の6バイト。スラッシュは逃がさない = JSONValue.serialized と同じ）
+    /// JSON の文字列に逃がした後の長さ（JSONValue.serialized と同じ数え方: 短い形のある制御文字は2バイト、ほかの制御文字は \u00XX の6バイト。スラッシュは逃がさない）
     static func escapedLength(_ s: String) -> Int {
         s.utf8.reduce(0) { sum, byte in
             switch byte {
-            case 0x22, 0x5C: return sum + 2           // " と \
-            case 0..<0x20, 0x7F: return sum + 6
+            case 0x22, 0x5C, 0x08, 0x09, 0x0A, 0x0C, 0x0D: return sum + 2   // " \ と、\b \t \n \f \r
+            case 0..<0x20: return sum + 6
             default: return sum + 1
             }
         }
@@ -129,6 +137,13 @@ public enum AnswerOutcome: Equatable, Sendable {
         }
         for id in chosen where seen.insert(Array(id.utf16)).inserted { out.append(id) }
         return out
+    }
+
+    /// 新しい回答を、もう1件持ってよいか。**1件も持っていなければ、大きさに関係なくよい**（1通の上限は別に見る）。
+    /// 今ある送信待ちは、上限を理由に捨てない（届いたか分からない回答を、黙って消さない）
+    private func canHold(_ size: Int) -> Bool {
+        guard !pending.isEmpty else { return true }
+        return pending.count < maxHeld.count && pending.values.reduce(size) { $0 + $1.size } <= maxHeld.bytes
     }
 
     /// 送信（同期）。PC の今の世代へ送る。送れたら true（列に積めた）
@@ -178,7 +193,7 @@ public enum AnswerOutcome: Equatable, Sendable {
         drafts[decisionId] = d
         if case .failed = statuses[decisionId] { statuses[decisionId] = nil }   // 次に setDraft したら .idle に戻る
     }
-    public func submit(decision: Decision) -> String? {   // 固めて送る。送れない状態（鍵・閲覧のみ・送信中）なら nil。固めた後で connections.send が false を返したら、「再接続待ち」として持つ（捨てない。認証し直された後に1回送る）。1通の上限を超える回答は、送信待ちを作らず、下書きを残して .failed にし、nil（大きさは、まず見積もり、超えた時だけ実際に数える）
+    public func submit(decision: Decision) -> String? {   // 固めて送る。送れない状態（鍵・閲覧のみ・送信中）なら nil。固めた後で connections.send が false を返したら、「再接続待ち」として持つ（捨てない。認証し直された後に1回送る）。1通の上限を超える回答と、持っている送信待ちの上限に当たる回答は、送信待ちを作らず、下書きを残して .failed にし、nil（大きさは、まず見積もり、1通の上限を超えた時だけ実際に数える）
         let id = decision.id
         if pending[id] != nil { return nil }
         if case .answered = statuses[id] { return nil }
@@ -187,6 +202,10 @@ public enum AnswerOutcome: Equatable, Sendable {
         let draft = drafts[id] ?? Draft()
         let options = Self.orderedOptions(draft.options, decision: decision)
         let estimate = Self.estimatedSize(remoteId: decision.remoteId, options: options, text: draft.text, images: draft.images)
+        guard canHold(estimate <= maxMessage ? estimate : 0) else {   // 画像を base64 にする前に断る（断る回答のために、大きな写しを作らない）
+            statuses[id] = .failed(Self.tooManyText)
+            return nil
+        }
         let message = Outgoing.answer(
             id: decision.remoteId, options: options,
             text: draft.text, images: draft.images, sequence: sequence)
@@ -197,6 +216,10 @@ public enum AnswerOutcome: Equatable, Sendable {
             let actual = message.serialized().count   // 見積もりを超えた時だけ、実際の本体の大きさを数える
             guard actual <= maxMessage else {
                 statuses[id] = .failed(Self.tooLargeText)   // 下書きは残す（次に下書きを変えたら、setDraft で .idle に戻る）
+                return nil
+            }
+            guard canHold(actual) else {
+                statuses[id] = .failed(Self.tooManyText)
                 return nil
             }
             size = actual
