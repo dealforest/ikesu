@@ -132,6 +132,17 @@ final class S06ScreenTests: E2ECase {
         XCTAssertTrue(waitUntil(within: 5) { self.lines(self.pcText("A", s6)).contains("after") },
                       "Ctrl+C の後の after の行が、5秒のうちに足されない: \(self.pcText("A", s6) ?? "無い") 欄: \((element(app, "screen.input").value as? String) ?? "nil")")
 
+        // 行 6 の続き: 文字だけを送った行を Ctrl+C で捨て、次の命令が終わっても、捨てた行は実行されていない（改行が一緒に送られていれば、先に実行されて残る）
+        typeIntoInput(app, "echo leak >> ~/s6.txt")
+        tapEnter(app)
+        ctrl.tap()
+        typeIntoInput(app, "c")
+        typeIntoInput(app, "echo kept >> ~/s6.txt")
+        tapEnter(app)
+        tapEnter(app)
+        XCTAssertTrue(waitUntil(within: 20) { self.lines(self.pcText("A", s6)).contains("kept") }, "捨てた行の後の命令が動かない: \(pcText("A", s6) ?? "無い")")
+        XCTAssertFalse(lines(pcText("A", s6)).contains("leak"), "Enter の前に、文字と一緒に改行が送られている")
+
         // 行 7・8: 🎤 を押して録音中 → もう一度押して待機
         assertInputEmpty(app, "🎤 の前")
         let voice = element(app, "screen.voice")
@@ -152,7 +163,7 @@ final class S06ScreenTests: E2ECase {
 
         // 最後に、全部の行を見る（late は、Ctrl+C の後に出ない。30秒の sleep は待たない）
         let got = lines(pcText("A", s6))
-        XCTAssertEqual(got, ["one", "two", "--'", "after", "voice"], "s6.txt の行が違う")
+        XCTAssertEqual(got, ["one", "two", "--'", "after", "kept", "voice"], "s6.txt の行が違う")
     }
 
     // MARK: - S7 ikesu のメニューとダイアログ
@@ -318,6 +329,7 @@ final class S06ScreenTests: E2ECase {
 
         // 無効な行（3・4・5 番目）を押しても、選ばれず、シートは出たまま（前に出ていて押せる）
         let before = try paneList()
+        XCTAssertFalse(before.isEmpty, "前提: PC のペインの一覧が読める")
         for index in [3, 4, 5] {
             element(app, "nativeMenu.item.\(index)").tap()
             XCTAssertTrue(waitHittable(element(app, "nativeMenu.item.\(index)"), timeout: 5), "無効な行（\(index)）を押したら、メニューが閉じた")
