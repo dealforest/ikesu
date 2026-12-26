@@ -362,6 +362,15 @@ final class DecisionPresentationTests: XCTestCase {
 
     // MARK: 結合文字（U+0301）の直後の空白・記号・改行・同じに見える文字（Kotlin と同じ結果）
 
+    // 題に全角の空白がある。空白を ASCII だけで見ると、本文の頭の1文字（「本」）まで消える。
+    func testWideSpaceInTheTitleDoesNotEatTheBody() {
+        let r = DecisionPresentation.detailHeadingAndBody(title: "作業\u{3000}確認", body: "作業\u{3000}確認\n本文です", kind: "ask")
+        XCTAssertEqual(r.heading, "作業\u{3000}確認")
+        XCTAssertEqual(r.body, "本文です")
+        // 題と本文で、空白の種類だけが違う
+        XCTAssertEqual(DecisionPresentation.detailHeadingAndBody(title: "作業\u{3000}確認", body: "作業 確認", kind: "ask").body, "")
+    }
+
     func testCombiningMarkAfterSpaceInTitleKeepsKotlinResult() {
         // タイトルの空白の直後に結合文字。空白だけを除いて、本文の先頭と数える。
         let r = DecisionPresentation.detailHeadingAndBody(title: "題 \u{0301}名", body: "題 \u{0301}名\n本文", kind: "ask")

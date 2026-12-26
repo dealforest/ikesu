@@ -259,7 +259,7 @@ public enum DecisionPresentation {
     }
 }
 
-// MARK: Kotlin と同じ文字の決まり（trim・isBlank は Char.isWhitespace、\s は ASCII の空白、lines() は改行で割る）
+// MARK: Kotlin と同じ文字の決まり（trim・isBlank は Char.isWhitespace、\s は Unicode の空白、lines() は改行で割る）
 
 /// Kotlin の Char.isWhitespace || Char.isSpaceChar（UTF-16 の1単位）
 private func isKotlinWhitespace(_ unit: UInt16) -> Bool {
@@ -281,13 +281,13 @@ private func ktTrim(_ text: String, trailing: Bool = true) -> String {
     return String(decoding: units[lo..<hi], as: UTF16.self)
 }
 
-/// Kotlin の replace(Regex("\\s+"), " ").trim()。\s は ASCII の空白（Java の既定）
+/// Kotlin の replace(Regex("\\s+"), " ").trim()。\s は、Android の実機に合わせて Unicode の空白（全角の空白を含む）。
+/// ASCII だけで見ると、題に全角の空白がある時に、本文の頭の1文字まで消してしまう
 private func normalizeSpaces(_ text: String) -> String {
-    let asciiSpace: Set<Unicode.Scalar> = [" ", "\t", "\n", "\u{0B}", "\u{0C}", "\r"]
     var out = String.UnicodeScalarView()
     var previousWasSpace = false
     for scalar in text.unicodeScalars {
-        if asciiSpace.contains(scalar) {
+        if scalar.properties.isWhitespace {
             if !previousWasSpace { out.append(" ") }
             previousWasSpace = true
         } else {
