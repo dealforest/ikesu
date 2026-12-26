@@ -327,13 +327,18 @@ import SwiftTerm
 
     /// 最初の配置の前は、枠が決まっていないので、文字の大きさを替えても・作り直しても、大きさも「小さすぎる」も知らせない
     func testNothingIsReportedBeforeTheFirstLayout() {
-        let view = TerminalHostView()
-        var events: [String] = []
-        view.onDisplayable = { events.append("displayable(\($0))") }
-        view.onSize = { events.append("size(\($0),\($1))") }
-        view.fontSize = 20
-        view.reset()
-        XCTAssertEqual(events, [])
+        for frame in [CGRect.zero, CGRect(x: 0, y: 0, width: 400, height: 300)] {
+            let view = TerminalHostView(frame: frame)
+            var events: [String] = []
+            view.onDisplayable = { events.append("displayable(\($0))") }
+            view.onSize = { _, _ in events.append("size") }
+            view.fontSize = 10
+            view.reset()
+            XCTAssertEqual(events, [], "\(frame)")
+            view.frame.size = CGSize(width: 400, height: 300)
+            view.layoutIfNeeded()
+            XCTAssertEqual(events, ["displayable(true)", "size"], "\(frame)")
+        }
     }
 
     /// 出していない物が残っている間に文字の大きさを変えたら、出し終えてから替える（守りが、受けた時の大きさで画像のマスを数えているため）
