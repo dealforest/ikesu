@@ -744,18 +744,22 @@ final class ConnectionManagerTests: XCTestCase {
         XCTAssertEqual(rig.links.attempts, 1)
     }
 
-    /// 消した PC の接続は、同期の close で閉じる（shutdown は使わない）。知らせは machineRemoved
+    /// 消した PC の接続は、同期の close で閉じる（shutdown は使わない）。
+    /// 片付けの知らせ（machineRemoved）は、先に呼ぶ lock の1回だけ。一覧の入れ替えは、もう一度知らせない
     func testSetMachinesRemovedConnectionIsClosedNotShutdown() async throws {
         let rig = Rig()
         rig.cm.setForeground(true)
         rig.cm.setMachines([rig.mach("A")])
         let a = rig.links.made[0]
         try await makeOperable(rig, "A", a)
+        rig.cm.lock(source: "A", reason: .machineRemoved)
+        XCTAssertFalse(a.calls.contains(.close), "lock は、接続を閉じない")
         rig.cm.setMachines([])
         XCTAssertTrue(a.calls.contains(.close))
         XCTAssertFalse(a.calls.contains(where: { if case .shutdown = $0 { return true }; return false }))
         XCTAssertNil(rig.cm.sources["A"])
-        XCTAssertTrue(rig.events.contains(.locked(source: "A", reason: .machineRemoved)))
+        XCTAssertEqual(rig.events.filter { $0 == .locked(source: "A", reason: .machineRemoved) }.count, 1)
+        XCTAssertFalse(rig.cm.canReadBody(source: "A"))
         XCTAssertTrue(rig.store.items.isEmpty)
     }
 

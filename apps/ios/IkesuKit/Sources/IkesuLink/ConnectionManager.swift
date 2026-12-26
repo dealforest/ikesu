@@ -80,7 +80,8 @@ public enum UnlockResult: Equatable, Sendable {
     @ObservationIgnored private var foregroundReturnedWhileClosing = false   // 閉じる処理の途中で前面へ戻った（閉じ終わった時の1回が、その分）
     @ObservationIgnored public var onEvent: ((ConnectionEvent) -> Void)?
 
-    /// 一覧の入れ替え。消えた PC は、世代を無効 → 門を閉じる → close() → 実体を外す → ② の片付けの順で、同期に行う
+    /// 一覧の入れ替え。消えた PC は、世代を無効 → 門を閉じる → close() → 実体を外す、の順で、同期に行う。
+    /// ② の片付けは知らせない（消す側が、先に lock(source:reason: .machineRemoved) を1回呼ぶ。ここでも知らせると、片付けが2回届く）
     public func setMachines(_ newList: [Machine]) {
         let keep = Set(newList.map(\.id))
         for m in machines where !keep.contains(m.id) { dropMachine(m.id) }
@@ -391,7 +392,7 @@ public enum UnlockResult: Equatable, Sendable {
         }
         emit(.locked(source: id, reason: reason))
     }
-    /// 登録を消す（同期）。世代を無効にしてから閉じ、②（理由: PC を消した）、状態を捨てる
+    /// 登録を消す（同期）。世代を無効にしてから閉じ、状態を捨てる
     private func dropMachine(_ id: String) {
         cancelRetry(id)
         if let conn = live.removeValue(forKey: id) {
@@ -399,7 +400,6 @@ public enum UnlockResult: Equatable, Sendable {
             conn.link.setOperable(false)
             conn.link.close()
         }
-        lockSource(id, reason: .machineRemoved)
         sources[id] = nil
         readable.remove(id)
         attempts[id] = nil
