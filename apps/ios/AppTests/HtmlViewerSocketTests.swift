@@ -18,8 +18,11 @@ import IkesuFeatures
 
     /// つなぎ方。前の4つは WebRTC（作る口を、本体・中で作った空のフレーム・srcdoc のフレーム・フレームの中のフレームから取る）。
     /// 後の2つは、読み込みの前の先回りの接続（`<link rel="preconnect">` と、リンクを押した時に WebKit が移動の判定より先に始める物。要求は送らないので、接続の数で見る）
-    private enum Way: String, CaseIterable {
+    private enum Way: String {
         case page, blankFrame, srcdocFrame, nestedFrame, preconnect, linkPreconnect
+
+        static let webRTC: [Way] = [.page, .blankFrame, .srcdocFrame, .nestedFrame]
+        static let early: [Way] = [.preconnect, .linkPreconnect]
 
         /// TCP の宛先は番地ではなく名前にする（この端末自身の番地と `localhost` あては、中継の設定の対象から外れる。端末の外へは出ない）。
         /// `〜.localhost` は、どの網にいても 127.0.0.1 を指す。https にするのは、http だと ATS が先に止めて、対照も届かないため（暗号の相談が始まる前の、つながった所で数える）
@@ -61,10 +64,21 @@ import IkesuFeatures
         """
     }
 
-    /// どのつなぎ方も、守りの無い構成では手元に届き、本物のビューアでは1つも届かない
-    /// 標準の上限（5秒）を超えてよい（slow-tests.d/html-viewer.txt）。速くできない理由: 届かないことを見る窓が2秒（設計 7.2）あり、その前に 12 個の WebView が起きるのを待つ
-    func testPageCannotOpenSocketsOutsideLoading() async throws {
-        let host = try XCTUnwrap(LocalSocket.address(), "手元の番地が無い（ネットワークの無い Mac）")
+    /// WebRTC（4つの取り方）。守りの無い構成では手元に届き、本物のビューアでは1つも届かない。
+    /// 対照に、この Mac のネットワークの番地（en* の IPv4）が要る（WebRTC は 127.0.0.1 からは送らない）。無い Mac では、守りの失敗ではなく、下の文で落ちる
+    /// 標準の上限（5秒）を超えてよい（slow-tests.d/html-viewer.txt）。速くできない理由: 届かないことを見る窓が2秒（設計 7.2）あり、その前に 8 個の WebView が起きるのを待つ
+    func testPageCannotConnectWithWebRTC() async throws {
+        let host = try XCTUnwrap(LocalSocket.address(), "この試験の前提が無い: 手元の番地が無い（網につながっていない Mac）。守りの失敗ではない")
+        try await expectOnlyThePlainPageConnects(Way.webRTC, host: host)
+    }
+
+    /// 読み込みの前の、先回りの接続（2通り）。宛先は 127.0.0.1 なので、網につながっていない Mac でも見られる
+    /// 標準の上限（5秒）を超えてよい（slow-tests.d/html-viewer.txt）。速くできない理由: 届かないことを見る窓が2秒（設計 7.2）あり、その前に 4 個の WebView が起きるのを待つ
+    func testPageCannotConnectBeforeLoading() async throws {
+        try await expectOnlyThePlainPageConnects(Way.early, host: "127.0.0.1")
+    }
+
+    private func expectOnlyThePlainPageConnects(_ ways: [Way], host: String) async throws {
         let origin = try await LocalSchemeHandlerTests.makeOrigin()
         let rules = try await LocalSchemeHandlerTests.compiledRules()
         let viewer = ViewerModel(app: LocalSchemeHandlerTests.makeApp(folder: folder), probe: NeverProbe())
@@ -72,7 +86,7 @@ import IkesuFeatures
         var guarded: [Way: LocalSocket] = [:]
         var control: [Way: LocalSocket] = [:]
         var pages: [WKWebView] = []
-        for way in Way.allCases {
+        for way in ways {
             let inside = try LocalSocket(host: host), outside = try LocalSocket(host: host)
             guarded[way] = inside
             control[way] = outside
@@ -94,7 +108,7 @@ import IkesuFeatures
         }
         // 対照が全部届くまで待ち、守りの側は、全部の印が出てから2秒の窓で見る
         let deadline = ContinuousClock.now + .seconds(10)
-        while ContinuousClock.now < deadline, Way.allCases.contains(where: { control[$0]!.hits == 0 }) {
+        while ContinuousClock.now < deadline, ways.contains(where: { control[$0]!.hits == 0 }) {
             try await Task.sleep(for: .milliseconds(50))
         }
         for web in pages {
@@ -106,8 +120,8 @@ import IkesuFeatures
             XCTAssertTrue(ran, "ページの処理が動いた")
         }
         try await Task.sleep(for: .seconds(2))
-        XCTAssertEqual(Way.allCases.filter { control[$0]!.hits == 0 }.map(\.rawValue), [], "対照: 守りが無ければ、全部届く")
-        XCTAssertEqual(Way.allCases.filter { guarded[$0]!.hits > 0 }.map(\.rawValue), [], "本物のビューア: 1つも届かない")
+        XCTAssertEqual(ways.filter { control[$0]!.hits == 0 }.map(\.rawValue), [], "対照: 守りが無ければ、全部届く")
+        XCTAssertEqual(ways.filter { guarded[$0]!.hits > 0 }.map(\.rawValue), [], "本物のビューア: 1つも届かない")
         withExtendedLifetime(keep) {}
     }
 }
