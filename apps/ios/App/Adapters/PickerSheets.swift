@@ -177,11 +177,21 @@ struct PhotoPickerSheet: UIViewControllerRepresentable {
             let provider = result.itemProvider
             guard let type = provider.registeredContentTypes.first(where: { $0.conforms(to: .image) || $0.conforms(to: .movie) })
             else { return nil }
-            return PickedItem(name: provider.suggestedName,
+            return PickedItem(name: Self.fileName(suggested: provider.suggestedName, type: type),
                               fileExtension: type.preferredFilenameExtension ?? "bin",
                               load: { await Self.loadFile(provider, typeIdentifier: type.identifier) })
         }
         finish(items)
+    }
+
+    /// 写真の元の名前（「IMG_0111」のように、拡張子が付かずに届く）に、渡される中身の種類の拡張子を付ける。
+    /// PC はこの名前のまま保存する。拡張子が、もう中身の種類と合っていれば変えない。名前が無ければ nil。
+    static func fileName(suggested: String?, type: UTType) -> String? {
+        guard let suggested, !suggested.isEmpty else { return nil }
+        let current = (suggested as NSString).pathExtension
+        if !current.isEmpty, let named = UTType(filenameExtension: current), named.conforms(to: type) { return suggested }
+        guard let ext = type.preferredFilenameExtension else { return suggested }
+        return "\(suggested).\(ext)"
     }
 
     /// ファイルが有効な間（完了の中）に読む。全部を Data にする API は使わない

@@ -352,6 +352,18 @@ cmd_read() {
   cat "$T/$(check_pc "$pc")/$rel"
 }
 
+# 文字でないファイル（写真・動画）の中身を確かめる: 「<バイト数> <sha256> <先頭4バイトの16進>」。無ければ失敗。
+cmd_file_info() {
+  local pc="$1" rel="$2" f size sum head
+  case "$rel" in /*|*..*|"") die "読めないパス" ;; esac
+  f="$T/$(check_pc "$pc")/$rel"
+  [ -f "$f" ] || die "ファイルが無い: $rel"
+  size="$(wc -c < "$f" | tr -d ' ')"
+  sum="$(shasum -a 256 < "$f" | cut -d' ' -f1)"
+  head="$(head -c 4 "$f" | od -An -tx1 | tr -d ' \n')"
+  echo "$size $sum $head"
+}
+
 cmd_put() {
   local pc name kind
   pc="$(check_pc "$1")"; name="$2"; kind="$3"
@@ -402,6 +414,7 @@ watch_loop() {
         relay-requests) cmd_relay_requests ;;
         http-requests) cmd_http_requests ;;
         read) cmd_read "${args[0]}" "${args[1]}" ;;
+        file-info) cmd_file_info "${args[0]}" "${args[1]}" ;;
         put) cmd_put "${args[0]}" "${args[1]}" "${args[2]}" ;;
         *) echo "知らない命令: $cmd" >&2; exit 1 ;;
       esac
@@ -426,6 +439,22 @@ do_command() {
 }
 
 # ----- 起こす・止める -----
+
+# 中継の部品を入れる。同時に起こした2つが一緒に入れると、互いの node_modules を壊すので、鍵のファイルで1つずつにする。
+# 入れ終わった印は、npm が最後に書く node_modules/.package-lock.json（フォルダがあるだけでは、途中で切れた物と見分けられない）。
+# 引数: 中継のフォルダ, 鍵を置くフォルダ
+install_relay() {
+  mkdir -p "$2"
+  python3 -I -c '
+import fcntl, os, subprocess, sys
+relay, lock = sys.argv[1:]
+with open(lock, "w") as f:
+    fcntl.flock(f, fcntl.LOCK_EX)
+    if os.path.exists(os.path.join(relay, "node_modules", ".package-lock.json")):
+        sys.exit(0)
+    sys.exit(subprocess.call(["npm", "ci", "--no-audit", "--no-fund"], cwd=relay))
+' "$1" "$2/relay-install.lock"
+}
 
 env_only() {
   command -v go >/dev/null || die "go が無い"
@@ -452,10 +481,8 @@ env_only() {
   NODE_BIN="$(cd "$REPO" && node -p process.execPath)"
   NODE_DIR="$(dirname "$NODE_BIN")"
   RELAY_WRANGLER="$REPO/apps/relay/node_modules/.bin/wrangler"
-  if [ ! -d "$REPO/apps/relay/node_modules" ]; then
-    # 標準出力は、呼び元が一時フォルダの名前として読む。ここの出力を混ぜない
-    (cd "$REPO/apps/relay" && npm ci --no-audit --no-fund >&2) || die "npm ci（apps/relay）が失敗"
-  fi
+  # 標準出力は、呼び元が一時フォルダの名前として読む。ここの出力を混ぜない
+  install_relay "$REPO/apps/relay" "$HERE/../.build" >&2 || die "npm ci（apps/relay）が失敗"
 
   (cd "$REPO" && go build -o "$T/bin/ikesu" ./cmd/ikesu) || die "ikesu のビルドが失敗"
   (cd "$REPO" && go build -o "$T/bin/pairhelper" ./apps/ios/e2e/pairhelper) || die "pairhelper のビルドが失敗"

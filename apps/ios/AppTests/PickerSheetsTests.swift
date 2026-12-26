@@ -1,6 +1,7 @@
 import XCTest
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 @testable import Ikesu
 import IkesuCore
 import IkesuProtocol
@@ -128,6 +129,26 @@ import IkesuFeatures
         let url = folder.appendingPathComponent(name)
         try Data(repeating: 0x41, count: bytes).write(to: url)
         return url
+    }
+
+    /// 写真の名前は拡張子なしで届く。中身の種類の拡張子を付ける（PC はこの名前のまま保存する）
+    func testPhotoNameGetsTheExtensionOfItsContent() {
+        let name = PhotoPickerCoordinator.fileName
+        XCTAssertEqual(name("IMG_0111", .jpeg), "IMG_0111.jpeg")
+        XCTAssertEqual(name("IMG_0112", .heic), "IMG_0112.heic")
+        XCTAssertEqual(name("IMG_0113", .png), "IMG_0113.png")
+        XCTAssertEqual(name("IMG_0114", .quickTimeMovie), "IMG_0114.mov")
+        XCTAssertEqual(name("2026.12.27 朝", .jpeg), "2026.12.27 朝.jpeg", "名前の中の点は拡張子ではない")
+        XCTAssertEqual(name("IMG_0115.HEIC", .jpeg), "IMG_0115.HEIC.jpeg", "中身と違う拡張子のままにしない")
+    }
+
+    /// 拡張子がもう中身の種類と合っていれば変えない。名前が無ければ nil（日時の名前を作る側に任せる）
+    func testPhotoNameKeepsAMatchingExtensionAndMissingName() {
+        let name = PhotoPickerCoordinator.fileName
+        XCTAssertEqual(name("IMG_0111.JPG", .jpeg), "IMG_0111.JPG")
+        XCTAssertEqual(name("clip.mov", .quickTimeMovie), "clip.mov")
+        XCTAssertNil(name(nil, .jpeg))
+        XCTAssertNil(name("", .jpeg))
     }
 
     /// 上限より大きいファイルは、上限 + 1 バイトまでで止める
