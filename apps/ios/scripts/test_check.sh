@@ -125,6 +125,83 @@ same "起動し終えなければ流さず、自分で起動した端末は止�
 same "起動し終えなくても、もう動いていた端末は止めない" "1 boot" "$(devices on ng)"
 same "一覧を取れなければ、何も流さず、端末も触らない" "1" "$(devices broken ok)"
 
+# E1 の共通の関数（check.d/_e1.sh）。4つの結果がそろっていないと e1-final が失敗すること、
+# 端末ごとの消す処理が、ほかの端末の結果を消さないこと。
+. "$HERE/check.d/_e1.sh"
+E1DIR="$SCRATCH/e1"
+mkdir -p "$E1DIR"
+for n in ui-iphone app-iphone ui-ipad app-ipad; do mkdir -p "$E1DIR/$n.xcresult"; done
+rc=0; e1_require_results "$E1DIR" >/dev/null 2>&1 || rc=$?
+expect "4つの結果がそろえば e1 の確かめは通る" 0 0 "$rc"
+rm -rf "$E1DIR/app-ipad.xcresult"
+rc=0; errs="$(e1_require_results "$E1DIR" 2>&1)" || rc=$?
+expect "結果が1つ無いと e1 の確かめは失敗する" 1 1 "$rc"
+if grep -q 'app-ipad.xcresult' <<< "$errs"; then
+  echo "ok: 無い結果の名前を出す"
+else
+  echo "失敗: 無い結果の名前が出ていない: $errs" >&2
+  fails=$((fails + 1))
+fi
+
+CLEANDIR="$SCRATCH/clean"
+mkdir -p "$CLEANDIR/.build"
+for n in ui-iphone app-iphone ui-ipad app-ipad keychain-write keychain-read; do mkdir -p "$CLEANDIR/.build/$n.xcresult"; done
+( cd "$CLEANDIR" && e1_clean_device ipad )
+if [ -d "$CLEANDIR/.build/ui-iphone.xcresult" ] && [ -d "$CLEANDIR/.build/app-iphone.xcresult" ] \
+  && [ -d "$CLEANDIR/.build/keychain-write.xcresult" ] && [ ! -e "$CLEANDIR/.build/ui-ipad.xcresult" ] \
+  && [ ! -e "$CLEANDIR/.build/app-ipad.xcresult" ]; then
+  echo "ok: iPad の消す処理は iPad の2つだけを消す"
+else
+  echo "失敗: iPad の消す処理が、ほかの結果を消した（または消し残した）" >&2
+  fails=$((fails + 1))
+fi
+
+# 途中で落ちても・止められても、立てた相手を1回だけ止める（ビルドと試験は代役。相手は、呼ばれた引数を書くだけの代役）
+HOSTDIR="$SCRATCH/host"
+mkdir -p "$HOSTDIR/e2e" "$HOSTDIR/.build"
+printf '#!/bin/bash\necho "$1 ${IKESU_E2E_DIR:-}" >> "%s/calls"\n[ "$1" = --env-only ] && echo "%s/T"\nexit 0\n' "$HOSTDIR" "$HOSTDIR" > "$HOSTDIR/e2e/run.sh"
+chmod +x "$HOSTDIR/e2e/run.sh"
+host_calls() {  # 引数: 試験の代役の中身。相手の代役が呼ばれた引数と、最後に終わり方の番号を、1行にして返す
+  : > "$HOSTDIR/calls"
+  ( cd "$HOSTDIR"; CHECK_IOS="$HOSTDIR"
+    build_ui_tests() { :; }; check_result() { :; }
+    eval "run_ui_tests() { $1; }"
+    e1_device_run iphone "x" ) >/dev/null 2>&1 && echo "0;" >> "$HOSTDIR/calls" || echo "$?;" >> "$HOSTDIR/calls"
+  sed "s#$HOSTDIR/##" "$HOSTDIR/calls" | tr -d '\n'
+}
+same "E1 が終われば相手を止める" "--env-only --stop T0;" "$(host_calls ':')"
+same "E1 の試験が失敗しても相手を止める" "--env-only --stop T1;" "$(host_calls 'return 1')"
+same "E1 の途中でシェルが終わっても相手を止める" "--env-only --stop T7;" "$(host_calls 'exit 7')"
+same "E1 が止められても相手を止める" "--env-only --stop T143;" "$(host_calls "sh -c 'kill -TERM \$PPID'; :")"
+
+# S14 用の HTML（e2e/html-probe-all.html）: しかたの数と印の数（IKESU-PROBE k/N）が合い、移動とフォームの送信が最後に来ること。
+PROBE_CHECK='
+import re, sys
+html = open(sys.argv[1], encoding="utf-8").read()
+ways = re.findall(r"\{ way: \"([^\"]+)\"", html)
+marks = re.findall(r"IKESU-PROBE (\d+)/(\d+)", html)
+n = len(ways)
+problems = []
+if n == 0: problems.append("しかたが1つも無い")
+if sorted(int(k) for k, _ in marks) != list(range(1, n + 1)): problems.append("印の番号が 1〜%d にそろわない" % n)
+if any(int(t) != n for _, t in marks): problems.append("印の全部の数がしかたの数 %d と合わない" % n)
+if "IKESU-PROBE-END" not in html: problems.append("最後の文字が無い")
+nav = ["link-click", "form", "window-open", "location", "meta-refresh"]
+if ways[-len(nav):] != nav: problems.append("移動とフォームの送信が最後に来ない: %s" % ways[-len(nav):])
+if "@HTTP_PORT@" not in html: problems.append("番号の埋め込み口が無い")
+if problems:
+    print("html-probe-all: " + "; ".join(problems), file=sys.stderr); sys.exit(1)
+filled = html.replace("@HTTP_PORT@", "12345")
+if "@HTTP_PORT@" in filled or "127.0.0.1:12345" not in filled: sys.exit(1)
+print("html-probe-all: しかた %d 件・印 %d 件がそろう" % (n, len(marks)))
+'
+if python3 -I -c "$PROBE_CHECK" "$HERE/../e2e/html-probe-all.html"; then
+  echo "ok: html-probe-all の数と順"
+else
+  echo "失敗: html-probe-all の数・順・埋め込み" >&2
+  fails=$((fails + 1))
+fi
+
 if [ "$fails" -ne 0 ]; then
   echo "check.sh の試験: $fails 件失敗" >&2
   exit 1
