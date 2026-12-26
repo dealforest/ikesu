@@ -148,7 +148,7 @@ e1_prepare_ui() {
 # 端末は作った物（ikesu-e1-<d>-<列>）を使う。利用者の端末は、前の状態や残ったファイルに左右されるため使わない。
 # 列は別のプロセスで流すので、E1_HOST_DIR・E1_UPLOAD・E1_LANE_UDID は列ごとの値になる。
 e1_lane_ui() {
-  local d="$1" lane="$2" make="$3" list="$4" offset="$5" device T="" rc=0
+  local d="$1" lane="$2" make="$3" list="$4" offset="$5" device rc=0
   local relay="${IKESU_IOS_E2E_RELAY_PORT:-8797}" http="${IKESU_IOS_E2E_HTTP_PORT:-8798}"
   device="$E1_DEVICE_PREFIX$d-$lane"
   E1_HOST_DIR=""
@@ -161,13 +161,13 @@ e1_lane_ui() {
   E1_LANE_UDID="$(e1_new_device "$device" "$make")" || rc=1
   if [ "$rc" -eq 0 ]; then
     # 列2 は、相手のポートを列1と分ける（同じポートでは立てられない）
-    T="$(IKESU_IOS_E2E_RELAY_PORT=$((relay + offset)) IKESU_IOS_E2E_HTTP_PORT=$((http + offset)) \
+    # 片付けが見る名前へ直に受ける（別の名前で受けてから写すと、その間に止められた時に相手が残る）
+    E1_HOST_DIR="$(IKESU_IOS_E2E_RELAY_PORT=$((relay + offset)) IKESU_IOS_E2E_HTTP_PORT=$((http + offset)) \
       env -u BASH_ENV -u ENV "$CHECK_IOS/e2e/run.sh" --env-only)" || rc=1
   fi
   if [ "$rc" -eq 0 ]; then
-    E1_HOST_DIR="$T"
-    export IKESU_E2E_DIR="$T"
-    export TEST_RUNNER_IKESU_E2E_DIR="$T"
+    export IKESU_E2E_DIR="$E1_HOST_DIR"
+    export TEST_RUNNER_IKESU_E2E_DIR="$E1_HOST_DIR"
     UI_TEST_PREPARE=e1_prepare_ui UI_TEST_ALLOWANCE=180 \
       run_ui_tests ".build/ui-$d-$lane.xcresult" "$device" "$list" || rc=$?
   fi
