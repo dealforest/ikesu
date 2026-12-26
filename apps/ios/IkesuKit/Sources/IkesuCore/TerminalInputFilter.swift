@@ -7,12 +7,12 @@ public struct TerminalInputFilter {
     public struct Limits: Sendable {   // 既定の値は設計 5.2 の表1・表3 の上限
         public var csiBytes: Int, csiParams: Int, csiMaxValue: Int
         public var oscBytes: Int
-        public var kittyChunkBytes: Int, kittyImageBytes: Int, kittyTotalBytes: Int, kittyPixels: Int
+        public var kittyChunkBytes: Int, kittyImageBytes: Int, kittyTotalBytes: Int, kittyPixels: Int, kittyImages: Int   // kittyImages は、置いている画像の数（番号の数）の上限
         public var kittyDisplayFactor: Int, kittyDisplayMax: Int, kittyDisplayCells: Int   // 表示の c・r の上限（列数・行数の何倍か、絶対の上限、面積）
         public init() {
             csiBytes = 512; csiParams = 64; csiMaxValue = 65_535
             oscBytes = 4_096
-            kittyChunkBytes = 4_096; kittyImageBytes = 64 << 20; kittyTotalBytes = 128 << 20; kittyPixels = 16_000_000
+            kittyChunkBytes = 4_096; kittyImageBytes = 64 << 20; kittyTotalBytes = 128 << 20; kittyPixels = 16_000_000; kittyImages = 10_000
             kittyDisplayFactor = 4; kittyDisplayMax = 1_000; kittyDisplayCells = 100_000
         }
     }
@@ -520,6 +520,8 @@ public struct TerminalInputFilter {
             expected = s * v * (format == 24 ? 3 : 4)
         }
         let p = c.payload
+        // 1片で終わる空の転送は、置いた画像として数えない（始めから通さない）。分割の始めが空でも、続きで合計が要る
+        guard !p.isEmpty || more == 1 else { return }
         guard validPayload(p, final: more == 0, prior: 0), p.count <= limits.kittyImageBytes else { return }
         if format == 100 {   // PNG は、最初の片の IHDR の大きさを見る
             guard let png = Self.pngSize(p), png.width >= 1, png.height >= 1,
@@ -529,6 +531,8 @@ public struct TerminalInputFilter {
             return
         }
         guard totalBytes + p.count <= limits.kittyTotalBytes else { return }
+        // 新しい番号は、置いている数が上限に当たったら通さない（同じ番号の置き換えは、数が増えないので通す）
+        guard stored[id] != nil || stored.count < limits.kittyImages else { return }
         Self.emit(c.body, &out)
         totalBytes += p.count
         if more == 1 {
@@ -553,6 +557,10 @@ public struct TerminalInputFilter {
             return
         }
         let length = t.base64 + n
+        if final && length == 0 {   // 合計 0 のまま終わる分割は、途中の異常と同じ
+            interrupt(&out)
+            return
+        }
         let decoded = Self.decodedLength(base64: length, pad: final ? Self.trailingPad(c.payload) : 0)
         if let expected = t.expected, decoded > expected {
             interrupt(&out)

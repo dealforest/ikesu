@@ -1,4 +1,5 @@
 import Foundation
+import os
 import XCTest
 import IkesuCore
 
@@ -12,6 +13,10 @@ final class TerminalInputFilterTests: XCTestCase {
     // MARK: - 試験の部品
 
     private func filter(_ parts: [[UInt8]], limits: Filter.Limits = Filter.Limits(), size: (Int, Int) = (80, 24)) -> [UInt8] {
+        Self.filter(parts, limits: limits, size: size)
+    }
+
+    private static func filter(_ parts: [[UInt8]], limits: Filter.Limits = Filter.Limits(), size: (Int, Int) = (80, 24)) -> [UInt8] {
         var f = Filter(limits: limits)
         f.setTerminalSize(cols: size.0, rows: size.1)
         var out: [UInt8] = []
@@ -47,7 +52,7 @@ final class TerminalInputFilterTests: XCTestCase {
     }
 
     /// 出力が「完結した列」だけでできているかを見る。実装とは別に、単純に書いた読み取り器。
-    private func readsAsCompleteSequences(_ out: [UInt8]) -> Bool {
+    private static func readsAsCompleteSequences(_ out: [UInt8]) -> Bool {
         var i = 0
         while i < out.count {
             let b = out[i]
@@ -468,6 +473,83 @@ final class TerminalInputFilterTests: XCTestCase {
         XCTAssertTrue(drops(kitty("a=t,t=d,f=24,s=1,v=1,i=1,m=0;AAA")))
     }
 
+    // 1片で終わる空の転送は、置いた画像として数えず、始めから通さない。分割の最後の片だけが空なのは正常。
+    func testKittyEmptySinglePieceTransferIsNotPassed() {
+        XCTAssertTrue(drops(kitty("a=t,t=d,f=24,s=1,v=1,i=1,m=0;")))
+        // 空の転送が数えられていないので、同じ番号の画像は、そのまま通る（数が要らない）
+        let image = kitty("a=t,t=d,f=24,s=2,v=1,i=1,m=0;AAAAAAAA")
+        XCTAssertEqual(run(kitty("a=t,t=d,f=24,s=1,v=1,i=1,m=0;") + image + "ok"), image + "ok")
+    }
+
+    func testKittyEmptyLastPieceAfterDataIsNormal() {
+        let parts = kitty("a=t,t=d,f=24,s=2,v=1,i=1,m=1;AAAA") + kitty("m=0;")
+        XCTAssertEqual(run(parts + "ok"), parts + "ok", "合計が 4 あるので、空の最後の片は正常")
+    }
+
+    func testKittySplitTransferWithEmptyStartAndEmptyEndIsInterrupted() {
+        let start = kitty("a=t,t=d,f=24,s=1,v=1,i=1,m=1;")
+        XCTAssertEqual(run(start + kitty("m=0;") + "ok"), start + E + "_Ga=d,d=I,i=1,q=2;" + ST + "ok",
+                       "合計 0 のまま終わる分割は途中の異常と同じ扱い")
+    }
+
+    func testDefaultImageCountLimit() {
+        XCTAssertEqual(TerminalInputFilter.Limits().kittyImages, 10_000)
+    }
+
+    // 置いている画像の数の上限（kittyImages = 3）。ちょうどは通り、1超えは通さない。
+    // 置き換え・消した後・途中で異常に終わった番号の扱いも確かめる。
+    private func imageLimits(_ n: Int) -> Filter.Limits {
+        var limits = Filter.Limits()
+        limits.kittyImages = n
+        return limits
+    }
+
+    private func oneImage(_ id: Int) -> String {
+        kitty("a=t,t=d,f=24,s=1,v=1,i=\(id),m=0;AAAA")
+    }
+
+    func testKittyImageCountLimitAcceptsExactlyTheLimit() {
+        let limits = imageLimits(3)
+        let three = oneImage(1) + oneImage(2) + oneImage(3)
+        XCTAssertEqual(run(three + "ok", limits: limits), three + "ok", "ちょうど 3 件は通る")
+    }
+
+    func testKittyImageCountLimitRejectsANewNumberOneAboveTheLimit() {
+        let limits = imageLimits(3)
+        let four = oneImage(1) + oneImage(2) + oneImage(3)
+        XCTAssertEqual(run(four + oneImage(4) + "ok", limits: limits), four + "ok", "4 件目（新しい番号）は通さない")
+        // 通さなかった画像の続きも、通らない（転送は始まっていない）
+        let split = kitty("a=t,t=d,f=24,s=1,v=1,i=9,m=1;AAAA") + kitty("m=0;AAAA")
+        XCTAssertEqual(run(four + split + "ok", limits: limits), four + "ok")
+    }
+
+    func testKittyImageCountLimitStillAllowsReplacingAnExistingNumber() {
+        let limits = imageLimits(3)
+        let three = oneImage(1) + oneImage(2) + oneImage(3)
+        XCTAssertEqual(run(three + oneImage(2) + "ok", limits: limits), three + oneImage(2) + "ok", "同じ番号の置き換えは、上限にいても通す")
+    }
+
+    func testKittyImageCountLimitFreesASlotAfterDelete() {
+        let limits = imageLimits(3)
+        let three = oneImage(1) + oneImage(2) + oneImage(3)
+        let delete1 = kitty("a=d,d=I,i=1;")
+        XCTAssertEqual(run(three + delete1 + oneImage(4) + "ok", limits: limits), three + delete1 + oneImage(4) + "ok",
+                       "消したら数が減り、新しい番号が通る")
+    }
+
+    func testKittyImageCountIgnoresANumberWhoseTransferEndedAbnormally() {
+        let limits = imageLimits(3)
+        let two = oneImage(1) + oneImage(2)
+        // 3 番を送り始めて、形の合わない片で異常に終わらせる（3 番は数えない）
+        let broken = kitty("a=t,t=d,f=24,s=1,v=1,i=3,m=1;AAAA") + kitty("m=2;AAAA")
+        let startPiece = kitty("a=t,t=d,f=24,s=1,v=1,i=3,m=1;AAAA")   // 3 番の始めの片は、端末へ渡る（途中）
+        let deleted3 = E + "_Ga=d,d=I,i=3,q=2;" + ST                 // 異常で、端末に捨てさせる
+        XCTAssertEqual(run(two + broken + oneImage(4) + "ok", limits: limits), two + startPiece + deleted3 + oneImage(4) + "ok",
+                       "異常で終わった番号は数えないので、4 番（3 件目）が通る")
+        XCTAssertEqual(run(two + broken + oneImage(4) + oneImage(5) + "ok", limits: limits),
+                       two + startPiece + deleted3 + oneImage(4) + "ok", "4 番の後の 5 番は、上限（3 件）に当たって通らない")
+    }
+
     // MARK: - 終わりの無い列と、初期化
 
     func testUnterminatedStringsStayBoundedAndAreRecoveredByTerminator() {
@@ -530,7 +612,7 @@ final class TerminalInputFilterTests: XCTestCase {
                 input += seq
             }
             let out = filter([input])
-            XCTAssertTrue(readsAsCompleteSequences(out), "切れた列が出た (\(round)): \(input)")
+            XCTAssertTrue(Self.readsAsCompleteSequences(out), "切れた列が出た (\(round)): \(input)")
             XCTAssertEqual(Array(String(decoding: out, as: UTF8.self).utf8), out, "正しい UTF-8 でない (\(round))")
             if out.starts(with: [0x1B, 0x5F]) { images += 1 }
         }
@@ -538,15 +620,17 @@ final class TerminalInputFilterTests: XCTestCase {
     }
 
     func testRandomBytesGiveValidUTF8WithoutC1AndCompleteSequences() {
-        var seed: UInt64 = 0x9E37_79B9_7F4A_7C15
-        func next() -> UInt64 {
-            seed ^= seed << 13
-            seed ^= seed >> 7
-            seed ^= seed << 17
-            return seed
-        }
         let special: [UInt8] = [0x1B, 0x5B, 0x5D, 0x5F, 0x50, 0x5C, 0x07, 0x18, 0x1A, 0x47, 0x3B, 0x2C, 0x3D, 0x41]
-        for round in 0..<1_000 {
+        let problems = OSAllocatedUnfairLock(initialState: [String]())
+        // 1,000 回を、全部のコアで同時に流す（1回ごとに独立。乱数の種は回の番号から決める）
+        DispatchQueue.concurrentPerform(iterations: 1_000) { round in
+            var seed = 0x9E37_79B9_7F4A_7C15 ^ (UInt64(round + 1) &* 0xD1B5_4A32_D192_ED03)
+            func next() -> UInt64 {
+                seed ^= seed << 13
+                seed ^= seed >> 7
+                seed ^= seed << 17
+                return seed
+            }
             var input: [UInt8] = []
             input.reserveCapacity(4_096)
             let halfBiased = round % 2 == 0
@@ -560,11 +644,12 @@ final class TerminalInputFilterTests: XCTestCase {
                     input.append(UInt8(0x80 + Int((r >> 16) % 0x80)))
                 }
             }
-            let out = filter([input])
+            let out = Self.filter([input])
             let text = String(decoding: out, as: UTF8.self)
-            XCTAssertEqual(Array(text.utf8), out, "出力は正しい UTF-8 (\(round))")
-            XCTAssertFalse(text.unicodeScalars.contains { (0x80...0x9F).contains($0.value) }, "C1 が出た (\(round))")
-            XCTAssertTrue(readsAsCompleteSequences(out), "途中で切れた列が出た (\(round))")
+            if Array(text.utf8) != out { problems.withLock { $0.append("正しい UTF-8 でない (\(round))") } }
+            if text.unicodeScalars.contains(where: { (0x80...0x9F).contains($0.value) }) { problems.withLock { $0.append("C1 が出た (\(round))") } }
+            if !Self.readsAsCompleteSequences(out) { problems.withLock { $0.append("途中で切れた列が出た (\(round))") } }
         }
+        XCTAssertEqual(problems.withLock { $0 }, [])
     }
 }
