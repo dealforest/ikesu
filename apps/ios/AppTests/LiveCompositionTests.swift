@@ -197,18 +197,6 @@ import IkesuFeatures
         scanner.stop()
     }
 
-    /// NoSpeech: isAvailable は false。許可は通らない。start は投げず、stop は空の文字、cancel は何もしない
-    func testNoSpeechIsUnavailableAndReturnsEmpty() async throws {
-        let speech = NoSpeech()
-        XCTAssertFalse(speech.isAvailable)
-        let granted = await speech.requestAccess()
-        XCTAssertFalse(granted)
-        XCTAssertNoThrow(try speech.start())
-        let text = try await speech.stop()
-        XCTAssertEqual(text, "")
-        speech.cancel()
-    }
-
     // MARK: 端末の名前
 
     /// 「<機種の種類> (<機種の識別子>)」。空でなく、「 (」と「)」を含む
@@ -231,7 +219,7 @@ import IkesuFeatures
         XCTAssertFalse(deps.urlPolicy.accepts("ws://127.0.0.1:8791"))
         XCTAssertFalse(deps.urlPolicy.allowInsecureLoopback)
         XCTAssertTrue(deps.qr is NoQRScanner, "QR の実装が入るまでは「使えない」")
-        XCTAssertTrue(deps.speech is NoSpeech, "音声の実装が入るまでは「使えない」")
+        XCTAssertTrue(deps.speech is SFSpeechAdapter, "音声は SFSpeechAdapter を使う")
         let link = """
         {"v":1,"kind":"ikesu-link","relay":"ws://127.0.0.1:8791","room":"\(b64(1))","bridge":"\(b64(2))","device":"\(B64.urlEncode(Data(repeating: 3, count: 16)))","tag":"\(String(repeating: "a", count: 64))","name":"PC"}
         """
