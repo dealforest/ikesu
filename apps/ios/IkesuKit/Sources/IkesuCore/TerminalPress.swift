@@ -131,25 +131,7 @@ public enum TerminalPress {
 
         var frame = pane
         if frame == nil {
-            search: for top in stride(from: y - 1, through: 0, by: -1) {
-                for left in stride(from: x - 1, through: 0, by: -1) {
-                    guard ["┌", "┬", "├", "┼"].contains(at(left, top)) else { continue }
-                    // 題で始まらない所は、右の角を1つずつ試さない（角の記号で埋まった画面で、秒の単位で固まる）
-                    guard PaneTitle.begins(rowText(top, left + 1, cols)) else { continue }
-                    for right in stride(from: x + 1, to: cols, by: 1) {
-                        guard ["┐", "┬", "┤", "┼"].contains(at(right, top)) else { continue }
-                        guard PaneTitle.matches(rowText(top, left + 1, right)) else { continue }
-                        for bottom in stride(from: y + 1, to: rows, by: 1) {
-                            guard ["└", "┴", "├", "┼"].contains(at(left, bottom)) else { continue }
-                            guard ["┘", "┴", "┤", "┼"].contains(at(right, bottom)) else { continue }
-                            if (left + 1..<right).contains(where: { !["─", "┬", "┴", "┼"].contains(at($0, bottom)) }) { continue }
-                            if (top + 1..<bottom).contains(where: { !wall(at(left, $0)) || !wall(at(right, $0)) }) { continue }
-                            frame = TerminalPaneRect(left: left + 1, top: top + 1, right: right, bottom: bottom)
-                            break search
-                        }
-                    }
-                }
-            }
+            frame = searchFrame(screen, x: x, y: y)
         }
 
         var outerSoftWrap = false
@@ -325,13 +307,84 @@ public enum TerminalPress {
         var paneMediaLinks: [DetectedMediaLink] = []
         if let link = mediaLink { paneMediaLinks.append(link) }
         for candidate in MediaLinkFinder.findAll(copyText) {
-            if !paneMediaLinks.contains(where: { $0.normalizedPath == candidate.normalizedPath }) {
+            if !paneMediaLinks.contains(where: { MediaLinkFinder.samePath($0.normalizedPath, candidate.normalizedPath) }) {
                 paneMediaLinks.append(candidate)
             }
             if paneMediaLinks.count >= 3 { break }
         }
         return PressedTerminalContent(text: text, url: url, copyText: copyText, rawText: text,
                                       mediaLink: mediaLink, paneMediaLinks: paneMediaLinks)
+    }
+
+    /// 押した所 (x, y) を囲む枠を探す（0 から）。見つかる枠は、上は近い行から、左は近い列から、右は近い列から、下は近い行から、で最初に合う組。
+    /// 記号で埋まった画面でも重くならないように、
+    /// マスの記号の役目は1回だけ見分ける。押した行から上へ・下へ壁が続く範囲を列ごとに先に求めて、左・右の候補を絞る。
+    /// 題は (上, 左) ごとに1回だけ読む。下の辺は (左, 右) だけで決まるので、組ごとに1回だけ求めて覚える。
+    static func searchFrame(_ screen: TerminalScreenData, x: Int, y: Int) -> TerminalPaneRect? {
+        let cols = screen.cols
+        let rows = screen.rows
+        guard x >= 0, x < cols, y >= 0, y < rows else { return nil }
+        let marks: [[FrameMark]] = (0..<rows).map { cy in
+            var row = cy < screen.lines.count ? screen.lines[cy].prefix(cols).map(FrameMark.init(cell:)) : []
+            row += [FrameMark](repeating: [], count: cols - row.count)
+            return row
+        }
+
+        // 列 c は、行 upWall[c]…y が全部壁（押した行が壁でなければ y+1 = 空の範囲）
+        var upWall = [Int](repeating: y + 1, count: cols)
+        // 列 c は、行 y+1…dnWall[c]-1 が全部壁（dnWall[c] = 最初の、壁でない行。無ければ rows）
+        var dnWall = [Int](repeating: rows, count: cols)
+        for c in 0..<cols {
+            var r = y
+            while r >= 0 && marks[r][c].contains(.wall) { r -= 1 }
+            upWall[c] = r + 1
+            r = y + 1
+            while r < rows && marks[r][c].contains(.wall) { r += 1 }
+            dnWall[c] = r
+        }
+        // 押した行より下の行 b で、列 c+1…hEnd[b][c] が全部横線（無ければ c）
+        var hEnd = [[Int]](repeating: [], count: rows)
+        for b in (y + 1)..<max(rows, y + 1) {
+            var run = Array(0..<cols)
+            for c in stride(from: cols - 2, through: 0, by: -1) where marks[b][c + 1].contains(.horizontal) { run[c] = run[c + 1] }
+            hEnd[b] = run
+        }
+        // 組の表を cols×cols で作ると、列の多い画面で大きくなりすぎるので、調べた組だけを覚える
+        var bottomMemo: [Int: Int?] = [:]
+        func bottomFor(_ left: Int, _ right: Int) -> Int? {
+            let key = left * cols + right
+            if let known = bottomMemo[key] { return known }
+            let last = min(dnWall[left], dnWall[right], rows - 1)
+            let found = (y + 1..<max(last, y) + 1).first { b in
+                marks[b][left].contains(.bottomLeft) && marks[b][right].contains(.bottomRight) && hEnd[b][left] >= right - 1
+            }
+            bottomMemo[key] = .some(found)
+            return found
+        }
+
+        for top in stride(from: y - 1, through: 0, by: -1) {
+            // 上の角のすぐ下から押した行まで壁が続く列だけが、左・右の候補になる
+            let lefts = stride(from: x - 1, through: 0, by: -1).filter { top + 1 >= upWall[$0] && marks[top][$0].contains(.topLeft) }
+            if lefts.isEmpty { continue }
+            let rights = (x + 1..<max(cols, x + 1)).filter { top + 1 >= upWall[$0] && marks[top][$0].contains(.topRight) }
+            if rights.isEmpty { continue }
+            // 上の辺の行を、字（スカラー）の並びにする。列 c のマスの字は、start[c] から
+            var text: [Unicode.Scalar] = []
+            var start: [Int] = []
+            for c in 0..<cols {
+                start.append(text.count)
+                if top < screen.lines.count, c < screen.lines[top].count { text += screen.lines[top][c].unicodeScalars }
+            }
+            for left in lefts {
+                guard let title = PaneTitle(text, from: start[left + 1]) else { continue }
+                for right in rights where title.fits(upTo: start[right]) {
+                    if let bottom = bottomFor(left, right) {
+                        return TerminalPaneRect(left: left + 1, top: top + 1, right: right, bottom: bottom)
+                    }
+                }
+            }
+        }
+        return nil
     }
 
     private static func isBlankCell(_ cell: String) -> Bool {
@@ -342,29 +395,57 @@ public enum TerminalPress {
 // MARK: - 内部（Kotlin の正規表現の代わり。すべて一度の走査で済む）
 
 /// K/TerminalPress.kt:79 の `^ +(?:ZOOM )?(?:🔔 )?%[0-9]+(?: |$)`
-private enum PaneTitle {
-    static func matches(_ text: String) -> Bool {
-        let s = KotlinText.scalars(text)
-        guard let end = numberEnd(s) else { return false }
-        return end == s.count || s[end] == " "
+/// マスの記号が、枠のどの役目になれるか
+private struct FrameMark: OptionSet {
+    let rawValue: UInt8
+    static let topLeft = FrameMark(rawValue: 1), topRight = FrameMark(rawValue: 2)
+    static let bottomLeft = FrameMark(rawValue: 4), bottomRight = FrameMark(rawValue: 8)
+    static let wall = FrameMark(rawValue: 16), horizontal = FrameMark(rawValue: 32)
+
+    init(rawValue: UInt8) { self.rawValue = rawValue }
+    init(cell: String) {
+        guard cell.utf8.count == 3 else { self = []; return }   // 枠の記号は、どれも3バイト
+        switch cell {
+        case "│": self = .wall
+        case "─": self = .horizontal
+        case "┌": self = .topLeft
+        case "┐": self = .topRight
+        case "└": self = .bottomLeft
+        case "┘": self = .bottomRight
+        case "┬": self = [.topLeft, .topRight, .horizontal]
+        case "┴": self = [.bottomLeft, .bottomRight, .horizontal]
+        case "├": self = [.topLeft, .bottomLeft, .wall]
+        case "┤": self = [.topRight, .bottomRight, .wall]
+        case "┼": self = [.topLeft, .topRight, .bottomLeft, .bottomRight, .wall, .horizontal]
+        default: self = []
+        }
     }
+}
 
-    /// 番号までの形で始まるか（番号の後ろは見ない）。これが偽なら、後ろをどこで切っても matches は偽
-    static func begins(_ text: String) -> Bool { numberEnd(KotlinText.scalars(text)) != nil }
+/// 枠の上の辺の題（`^ +(?:ZOOM )?(?:🔔 )?%[0-9]+(?: |$)`）
+private struct PaneTitle {
+    private let end: Int            // 番号の終わりの次の位置
+    private let nextIsSpace: Bool   // 番号の次が空白
 
-    /// `^ +(?:ZOOM )?(?:🔔 )?%[0-9]+` の終わりの位置。合わなければ nil
-    private static func numberEnd(_ s: [Unicode.Scalar]) -> Int? {
-        var i = 0
-        while i < s.count, s[i] == " " { i += 1 }
-        guard i > 0 else { return nil }
-        if KotlinText.startsWith(KotlinText.string(s[i...]), "ZOOM ") { i += 5 }
-        if KotlinText.startsWith(KotlinText.string(s[i...]), "🔔 ") { i += 2 }
-        guard i < s.count, s[i] == "%" else { return nil }
+    /// text の from から、番号までの形で始まるか。始まらなければ nil
+    init?(_ text: [Unicode.Scalar], from: Int) {
+        var i = from
+        func skip(_ word: String) { if text[i...].starts(with: word.unicodeScalars) { i += word.unicodeScalars.count } }
+        while i < text.count, text[i] == " " { i += 1 }
+        guard i > from else { return nil }
+        skip("ZOOM ")
+        skip("🔔 ")
+        guard i < text.count, text[i] == "%" else { return nil }
         i += 1
-        let digitsStart = i
-        while i < s.count, s[i] >= "0", s[i] <= "9" { i += 1 }
-        return i > digitsStart ? i : nil
+        let digits = i
+        while i < text.count, ("0"..."9").contains(text[i]) { i += 1 }
+        guard i > digits else { return nil }
+        end = i
+        nextIsSpace = i < text.count && text[i] == " "
     }
+
+    /// 位置 limit の手前（いつも右の角の記号の手前）で切った時、題の形に合うか
+    func fits(upTo limit: Int) -> Bool { limit <= end || nextIsSpace }
 }
 
 /// K/TerminalPress.kt:165 の `^[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+$`（ハードに折り返した URL の字）
