@@ -680,7 +680,7 @@ iPad の広い幅でパネルを開くと端末の幅が狭くなる。そのぶ
 | PC の画面 | 上の帯の PC 名 | 閲覧のみの間は「<PC の名前>（閲覧のみ）」 | `ScreenActivity.kt:300` |
 | PC の画面 | PC の一覧 | つながっていない PC は「<名前>（未接続）」。一番下に「設定」（台数に関係なく出す） | `ScreenActivity.kt:346-360` |
 | PC の画面 | 📎 | 「写真（カメラロール）」「ファイル（ファイラー）」の2つから選ぶ | `ScreenActivity.kt:994` |
-| PC の画面 | 送る写真・ファイルの名前 | 元の名前（ファイルは表示名。写真は `NSItemProvider.suggestedName`。**未確認**: 写真の元のファイル名が入るか。11章）。写真で元の名前が取れなければ「photo-<年月日-時分秒>.<種類に合う拡張子>」（PC はこの名前で保存し、そのパスを端末に打つので、拡張子が要る） | `ScreenActivity.kt:1022`（Android は、無ければ `file`） |
+| PC の画面 | 送る写真・ファイルの名前 | 元の名前（ファイルは表示名。写真は `NSItemProvider.suggestedName`。「IMG_0111」のように拡張子なしで届くので、渡される中身の種類の拡張子を付ける）。写真で元の名前が取れなければ「photo-<年月日-時分秒>.<種類に合う拡張子>」（PC はこの名前で保存し、そのパスを端末に打つので、拡張子が要る） | `ScreenActivity.kt:1022`（Android は、無ければ `file`） |
 | PC の画面 | ファイルを送っている間 | 「「<名>」を読み込んでいます…」「画面が開いたら「<名>」を送ります…」「「<名>」を送っています…」 | `ScreenActivity.kt:1023, 1036, 1046`（1つ目は iOS で足した） |
 | PC の画面 | 保存の帯 | 「<PC の名前> に保存しました」とパス | `ScreenActivity.kt:842` |
 | PC の画面 | ikesu のメニュー | 題名が空なら「メニュー」。閉じるボタン「閉じる」。絞り込みの欄の案内「絞り込み」 | `ScreenActivity.kt:921-934` |
@@ -1642,7 +1642,6 @@ PR は fork（`dealforest/ikesu`）から `kazuph/ikesu` の `main` へ出す。
 | 項目 | 影響 | 確かめ方 |
 |---|---|---|
 | 表示の `c`・`r` の上限（列数・行数の4倍、1,000、面積 100,000）を、本物の出力が超えないか | 5.2節 | 本物から採った材料に画像が入らなかった（`e2e/README.md`）。守りの試験は、別に作った列で行っている。超えたときは絵が出ないだけで、落ちない |
-| `NSItemProvider.suggestedName` に、写真の元のファイル名が入るか（拡張子が付くか） | 6.7節の「送る写真・ファイルの名前」 | 実機で1回見る。入らなければ「photo-<年月日-時分秒>.<拡張子>」になるだけ |
 | 署名なしのシミュレータ向けのビルドで、Keychain がアプリ（Bundle ID）ごとに分かれるか | 9.4節の「保存する場所を分ける」 | `check.sh e1-final` |
 | `xcresulttool merge` の後に `xccov` が合わせた数字を出すか。アプリ本体のカバレッジ 90% に届くか | 9.1節の B | `check.sh e1-final` |
 | CI のランナーの Xcode | 9.6節のジョブ | CI を足すときに確かめる |
@@ -1660,6 +1659,7 @@ PR は fork（`dealforest/ikesu`）から `kazuph/ikesu` の `main` へ出す。
 | 一時停止で、S16・S17b の順を毎回作れるか | 作れる | UI テストの S16・S17 |
 | SwiftTerm の `TerminalView` を、第一応答者にならない表示だけの部品にできるか | できる（`PassiveTerminalView`） | `TerminalHostViewTests` |
 | Kitty の画像が、実際に画面に出たことを見られるか | 描いた画面の色で見られる | `TerminalHostileInputTests` |
+| `NSItemProvider.suggestedName` に、写真の元のファイル名が入るか（拡張子が付くか） | 名前は入るが、拡張子は付かない。中身の種類から付ける | シミュレータの写真で、PC に保存された名前を見た。UI テストの S13、`PickerSheetsTests` |
 | 覆いが、シート・全画面のビューア・共有シートの上に出るか | 出る | `PrivacyCoverWindowTests` |
 | ATS が `ws://127.0.0.1` を通すか | UITest 構成の Info.plist の `NSAllowsLocalNetworking` で通す（配布の構成には入れない） | UI テスト全部、`LiveCompositionTests` |
 | `WKURLSchemeHandler` の応答に付けた CSP が効くか | 部品の読み込みは止まる。画面の移動は止まらないので、移動の拒否と `WKContentRuleList` を合わせて使う | `LocalSchemeHandlerTests`（1つずつの守りと、全部を合わせた形の両方） |
