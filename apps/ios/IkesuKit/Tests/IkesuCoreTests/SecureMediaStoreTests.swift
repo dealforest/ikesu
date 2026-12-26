@@ -213,6 +213,17 @@ final class SecureMediaStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
     }
 
+    /// 上限（50 MiB）の動画でも、写しは中身を読み書きしない複製で終わる（待たずに作るので、画面を止めない）
+    func testExportCopyOfTheLargestVideoIsImmediate() throws {
+        _ = try writeTemp("big", Data(count: 50 << 20))
+        _ = try store.commit(id: "big", name: "v.mp4", mime: "video/mp4", kind: "video")
+        let started = ContinuousClock.now
+        let copy = try XCTUnwrap(store.exportCopy(id: "big"))
+        let elapsed = started.duration(to: ContinuousClock.now)
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: copy.path)[.size] as? Int, 50 << 20)
+        XCTAssertLessThan(elapsed, .milliseconds(100))
+    }
+
     func testExportCopyIsNilForUnknownOrExpiredID() throws {
         XCTAssertNil(try store.exportCopy(id: "nothing"))
         _ = try writeTemp("late", Data([1]))
