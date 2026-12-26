@@ -1,0 +1,128 @@
+import Foundation
+import Observation
+import IkesuCore
+import IkesuLink
+@MainActor @Observable public final class InputLineModel: SelectionObserving {   // 片付け（sweep）で消す物を持たないので、LockSweeping ではない
+    @ObservationIgnored private weak var app: AppModel?
+    @ObservationIgnored private let keys: ExtraKeysModel
+    /// 前に見た文字（changed が、挿入された1文字を見つける物差し）。text を変えた時は、同じ値にする
+    @ObservationIgnored private var previous = ""
+    public init(app: AppModel, keys: ExtraKeysModel) {
+        self.app = app
+        self.keys = keys
+        app.register(selection: self)
+    }
+    public var text: String = ""   // **打ちかけの文字は、片付け ①②③ のどれでも残す**（利用者自身が打った文字。K/ScreenActivity.kt:1138-1157）。捨てるのは、今見ている PC が替わった・消えたとき（selectedMachineChanged）
+    /// 修飾キーが待っていれば、次の1文字をすぐ送る。**画面は、TextField を text に直接つなぎ、.onChange(of: input.text) から呼ぶ**（TextField は、1文字ごとに同じ値を2回書く。Binding の set から呼ぶと、CTRL の後の1文字が欄に残る。攻める役が測った）。
+    /// **「前に見た文字」を1つ持つ。送るのは、newText が「前に見た文字に、1文字だけ挿入した物」の時だけ**（**「1文字」は、ExtraKeysModel.takeMods の上の決まり。差は unicodeScalars で見る**: 1つの挿入だけ。ほかは、送らずに残す。先頭・途中・末尾のどこでも。置き換え・2文字以上・削除は送らない。**文字列の差だけで決める**: 「c を選んで cd を貼る」は「c の後に d を打つ」と同じ扱いで、d を送る。操作を区別する情報は受け取らない）。**送るのは、挿入された文字**（末尾の文字ではない）。送れたら、text を、挿入の前の文字に戻す。**終わりに、前に見た文字を、欄に実際に残した text にする**（送って取り除いた時は、取り除いた後。newText ではない）。**restore と selectedMachineChanged は、text を変えたら、前に見た文字も同じ値にする**
+    /// （自分で入れた文字を、利用者の打った文字として扱わない = 声から戻した c と、待っている CTRL で、Ctrl+C を送らない。入力欄が画面に無い間に戻した時も、同じ。攻める役が両方の形を測った）
+    public func changed(_ newText: String) {
+        guard let app else { text = newText; previous = newText; return }
+        guard let inserted = Self.singleInsertion(of: previous, in: newText), inserted.value >= 0x20,
+              !keys.pendingMods.isEmpty else {
+            text = newText
+            previous = newText
+            return
+        }
+        let mods = keys.pendingMods
+        let typed = String(Character(inserted))
+        // 送れた時だけ、欄から取り除く（挿入の前の文字に戻す）。送れなかった時は、文字も修飾キーも残す
+        switch app.screen.input(KeyBytes.text(typed, mods: mods)) {
+        case .sent:
+            _ = keys.takeMods()
+            text = previous
+        case .held, .failed:
+            text = newText
+        }
+        previous = text
+    }
+
+    /// Enter と ⏎。**screen.input の戻り値だけを見る**: .sent → 入力欄を空にする。.held・.failed → 文字を残す（**progressing・menu・dialog を、ここで見ない**）。**知らせ（ScreenRouting.sendBlock の結果の failureText を app.showToast。.none の文 = 列に積めなかった）と、認証（app.unlockTapped()。認証の後に自動では送らない。K/ScreenActivity.kt:1229-1232）を出すかは、設計 6.7 の「送れなかった時の知らせと認証」の表の、入力欄の行**。
+    /// 欄が空なら Enter。**待っている修飾キーの扱い（欄が空・ちょうど1文字・2文字以上）は、ExtraKeysModel.takeMods の上の表**（⇧ → ⏎ は ⇧⏎。K/ScreenActivity.kt:763-772）
+    public func submit() {
+        guard let app else { return }
+        let line = text
+        let mods = keys.pendingMods
+        let cursorApp = app.terminal?.cursorKeysApplicationMode ?? false
+        let data: Data
+        let usesMods: Bool
+        if line.isEmpty {
+            // 欄が空: Enter に、待っている修飾キーを付ける（⇧⏎ など）
+            guard let enter = KeyBytes.code(.enter, mods: mods, cursorApp: cursorApp) else { return }
+            data = enter
+            usesMods = true
+        } else if let only = Self.singleCharacter(line), only.value >= 0x20 {
+            // ちょうど1文字: その文字に、待っている修飾キーを付ける（c → CTRL → ⏎ は 0x03）
+            data = KeyBytes.text(line, mods: mods)
+            usesMods = true
+        } else {
+            // 2文字以上・0x20 より小さい1つ: 付けずに送り、修飾キーは残す
+            data = Data(line.utf8)
+            usesMods = false
+        }
+        switch app.screen.input(data) {
+        case .sent:
+            text = ""
+            previous = ""
+            if usesMods { _ = keys.takeMods() }
+        case .held:
+            break
+        case .failed:
+            app.sendFailed()   // 文字は残す（認証の後に、自動では送らない）
+        }
+    }
+
+    /// 声から戻した文字を、今の文字の末尾に足す（送らない）。前に見た文字も、足した後の text にする
+    public func restore(_ spoken: String) {
+        text += spoken
+        previous = text
+    }
+
+    /// 外付けキーを押した知らせ。HardwareKeyMap.bytes が nil なら、**keys.hardwareStopped() を呼んで**（修飾キーだけを押した時も、前のくり返しは止まる）false（部品は super へ渡す）。通になれば keys.hardwareDown(usage:bytes:) を呼んで true（repeats は HardwareKeyMap.repeats(usage:mods:) の値）。**追加のキーで待っている修飾キー（keys.pendingMods）は付けず、外さない**（ExtraKeysModel.takeMods の上の表）
+    public func hardwareKey(usage: Int, characters: String, charactersIgnoringModifiers: String, mods: KeyMods) -> Bool {
+        let cursorApp = app?.terminal?.cursorKeysApplicationMode ?? false
+        guard let bytes = HardwareKeyMap.bytes(usage: usage, characters: characters, charactersIgnoringModifiers: charactersIgnoringModifiers,
+                                               mods: mods, cursorApp: cursorApp) else {
+            keys.hardwareStopped()
+            return false
+        }
+        keys.hardwareDown(usage: usage, bytes: bytes, repeats: HardwareKeyMap.repeats(usage: usage, mods: mods))
+        return true
+    }
+    public func hardwareKeyReleased(usage: Int) { keys.hardwareUp(usage: usage) }   // 離した・取り消された（pressesEnded・pressesCancelled）。keys.hardwareUp(usage:)
+    /// **離した知らせが来ない道（入力欄の側の UIKeyCommand = Ctrl+Tab）は、これだけを呼ぶ**（hardwareKey・hardwareKeyReleased を、自分で呼ばない）。中身は、hardwareKey(…) のすぐ後に hardwareKeyReleased(usage:) = 1回の呼び出しで1打で、くり返しの時計を残さない。iOS が押し続けで何度も呼べば、その回数だけ送る
+    public func hardwareKeyOnce(usage: Int, characters: String, charactersIgnoringModifiers: String, mods: KeyMods) {
+        _ = hardwareKey(usage: usage, characters: characters, charactersIgnoringModifiers: charactersIgnoringModifiers, mods: mods)
+        hardwareKeyReleased(usage: usage)
+    }
+    /// **「利用者が端末を選んでいる」**（設計 6.3。外付けキーを PC へ送る式の片方。初めは true）。**ここに置くのは、場面（RootView・ScreenView・HardwareKeyController）が作り直されても残すため**。
+    /// 変えるのは下の2つだけ。**片付け（①②③）・PC を替えた・sweep では変えない**
+    public private(set) var terminalChosen = true
+    public func fieldEditingBegan() { terminalChosen = false }   // どの欄でも、編集が始まった（HardwareKeyController が、始まりの知らせで呼ぶ）。terminalChosen = false
+    public func terminalChosenByUser() { terminalChosen = true }   // 端末を選ぶ操作（HardwareKeyController.takeKeys が呼ぶ）。terminalChosen = true
+    public func hardwareKeysStopped() { keys.hardwareStopped() }   // 部品が「送らない」に変わった（何か出た・操作できない・欄に書き始めた）。keys.hardwareStopped()
+    public func selectedMachineChanged(to source: String?) {   // text を空にし、前に見た文字も空にする
+        text = ""
+        previous = ""
+    }
+
+    // MARK: 内部
+
+    /// newText が previous に1つのスカラーを挿入した物なら、その挿入された文字（そうでなければ nil）
+    static func singleInsertion(of previous: String, in newText: String) -> Unicode.Scalar? {
+        let old = Array(previous.unicodeScalars)
+        let new = Array(newText.unicodeScalars)
+        guard new.count == old.count + 1 else { return nil }
+        var i = 0
+        while i < old.count, old[i] == new[i] { i += 1 }   // 最初に違う所
+        // 残りは、new の1つ後ろからが old と同じ
+        guard Array(new[(i + 1)...]) == Array(old[i...]) else { return nil }
+        return new[i]
+    }
+
+    /// 欄がちょうど1つのスカラー（コードポイント）なら、それ
+    static func singleCharacter(_ s: String) -> Unicode.Scalar? {
+        let scalars = Array(s.unicodeScalars)
+        return scalars.count == 1 ? scalars[0] : nil
+    }
+}
