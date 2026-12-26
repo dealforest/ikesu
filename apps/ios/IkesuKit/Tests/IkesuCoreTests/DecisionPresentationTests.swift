@@ -423,4 +423,58 @@ final class DecisionPresentationTests: XCTestCase {
         // 通知の表示で使う文字（｜ や ： の直後に結合文字）も、そのまま残る。
         XCTAssertEqual(DecisionPresentation.detailHeadingAndBody(title: "", body: "場所：\u{0301}x", kind: "ask").heading, "場所：\u{0301}x")
     }
+
+    // MARK: 変数の行（Android の variableLines と同じ。赤い行の変数・approval_variables・鍵がかかった時は出さない）
+
+    private func variableParts(_ parts: [DecisionPart]) -> [String] {
+        parts.compactMap { if case .variable(let line) = $0 { return line } else { return nil } }
+    }
+
+    private func units(_ parts: [DecisionPart]) -> [CommandUnit] {
+        parts.compactMap { if case .unit(let u) = $0 { return u } else { return nil } }
+    }
+
+    func testVariableLinesKeepEveryPreparedLineInOrder() {
+        // Kotlin の variableLinesKeepEveryPreparedLine と同じ入力。空の文は除き、残りは全部、順のまま
+        XCTAssertEqual(DecisionPresentation.variableLines([]), [])
+        XCTAssertEqual(DecisionPresentation.variableLines([.string("$temp = /tmp/x"), .string(""), .string("$n は空です")]),
+                       ["$temp = /tmp/x", "$n は空です"])
+        // 文字列でない要素は飛ばす（数・null・配列・オブジェクト）
+        XCTAssertEqual(DecisionPresentation.variableLines([.int(1), .string("a"), .null, .array([]), .object([:]), .string("b")]), ["a", "b"])
+    }
+
+    func testVariablesOfAFlaggedUnitAreShownOthersAreNot() throws {
+        let item = try json(#"{"approval_units":[{"text":"ls","verdict":"allow","variables":["$a = 1"]},{"text":"rm -rf x","verdict":"block","variables":["$b = 2","",3]}]}"#)
+        let got = units(DecisionPresentation.parts(item: item, locked: false, readOnly: false, connected: true))
+        XCTAssertEqual(got.map(\.flagged), [false, true])
+        XCTAssertEqual(got[0].variables, [], "赤くない行では、変数は空")
+        XCTAssertEqual(got[1].variables, ["$b = 2"], "赤い行は、空の文と文字列でない要素を除いて残す")
+    }
+
+    func testApprovalVariablesComeAfterPermissionAndBeforeDetailsInOrder() throws {
+        let item = try json(#"""
+        {"permission_explanation":"説明","details":[{"label":"ラベル","value":"値"}],
+         "approval_variables":["$x = 1","","$y = 2"]}
+        """#)
+        let parts = DecisionPresentation.parts(item: item, locked: false, readOnly: false, connected: true)
+        XCTAssertEqual(variableParts(parts), ["$x = 1", "$y = 2"], "空の文は除き、順は保つ")
+        let permission = try XCTUnwrap(parts.firstIndex(of: .permission(label: "理由", text: "説明")))
+        let variable = try XCTUnwrap(parts.firstIndex(of: .variable("$x = 1")))
+        let detail = try XCTUnwrap(parts.firstIndex(of: .detail("ラベル：値")))
+        XCTAssertLessThan(permission, variable)
+        XCTAssertLessThan(variable, detail, "permission の全部の後・detail の前")
+    }
+
+    func testNotArrayVariablesGiveNothing() throws {
+        let item = try json(#"{"approval_variables":"文字","approval_units":[{"text":"x","verdict":"ask","variables":{"a":1}}]}"#)
+        let parts = DecisionPresentation.parts(item: item, locked: false, readOnly: false, connected: true)
+        XCTAssertEqual(variableParts(parts), [])
+        XCTAssertEqual(units(parts).map(\.variables), [[]])
+    }
+
+    func testLockedItemShowsNoVariables() throws {
+        let item = try json(#"{"location":"PC｜p1","raw_title":"報告1","approval_variables":["$x = 1"],"approval_units":[{"text":"rm","verdict":"block","variables":["$y = 2"]}]}"#)
+        let parts = DecisionPresentation.parts(item: item, locked: true, readOnly: false, connected: false)
+        XCTAssertEqual(parts, [.location("PC｜p1"), .lockedHeading("報告1"), .lockedNote], "見出しだけの時は、今と同じで何も出さない")
+    }
 }

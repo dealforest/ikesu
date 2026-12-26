@@ -4,13 +4,15 @@ public struct CommandUnit: Equatable, Sendable {
     public let number: Int            // 1 から
     public let label: String
     public let line: String           // unitJoiner が空でなければ「<joiner> <text>」、空なら text
+    public let variables: [String]    // 変数の文（PC が準備した、出してよい形の文）。flagged（赤い行）のときだけ入る。そうでなければ空
     public let flagged: Bool          // isFlaggedVerdict。赤い行
     public let notes: [String]        // flagged のときだけ unitNotes。そうでなければ空
     public let allowNote: String      // flagged でないときだけ unitAllowNote。そうでなければ ""
-    public init(number: Int, label: String, line: String, flagged: Bool, notes: [String], allowNote: String) {
+    public init(number: Int, label: String, line: String, variables: [String], flagged: Bool, notes: [String], allowNote: String) {
         self.number = number
         self.label = label
         self.line = line
+        self.variables = variables
         self.flagged = flagged
         self.notes = notes
         self.allowNote = allowNote
@@ -27,6 +29,7 @@ public enum DecisionPart: Equatable, Sendable {
     case unitsHeading(String)
     case unit(CommandUnit)   // 赤くない行は2行で省略、赤い行は全文（K/MainActivity.kt:277）
     case permission(label: String, text: String)    // permissionDetails の1つ。label が「コマンド」のものは赤・等幅。**理由・注記・警告は値だけを出す（見出し語は出さない。K/MainActivity.kt:432-437）**
+    case variable(String)                           // approval_variables の1行（permission の全部の後、detail の前。等幅で出す）
     case detail(String)                             // 「<label>：<value>」
     case warning(String)                            // マシン停止・SSH の再承認・再試行の失敗・メディアの失敗（media_errors）
     case body(String)
@@ -101,6 +104,10 @@ public enum DecisionPresentation {
             .filter { !$0.text.isEmpty }
     }
     public static func isFlaggedVerdict(_ verdict: String) -> Bool { verdict == "ask" || verdict == "block" }
+    /// PC が準備した変数の文（Kotlin の variableLines）。配列でなければ空。文字列でない要素は飛ばし、空の文は除く（残りは全部、順のまま）
+    public static func variableLines(_ values: [JSONValue]) -> [String] {
+        values.compactMap { $0.stringValue }.filter { !$0.isEmpty }
+    }
     public static func unitJoiner(_ op: String) -> String { op == "\n" ? "⏎" : op }
     /// Red lines under a flagged command row: where it hit (target), then why and which rule.
     public static func unitNotes(target: String, reason: String, rule: String) -> [String] {
@@ -183,6 +190,9 @@ public enum DecisionPresentation {
                                         note: item.string("permission_command_note")) {
             out.append(.permission(label: detail.label, text: detail.text))
         }
+        for line in variableLines(item.array("approval_variables")) {
+            out.append(.variable(line))
+        }
         for detail in item.array("details") {
             guard case .object = detail else { continue }
             out.append(.detail("\(detail.string("label"))：\(detail.string("value"))"))
@@ -254,6 +264,7 @@ public enum DecisionPresentation {
             number: number,
             label: unit.string("label"),
             line: (joiner.isEmpty ? "" : "\(joiner) ") + unit.string("text"),
+            variables: flagged ? variableLines(unit.array("variables")) : [],   // 赤い行だけ（そうでなければ、変数は出さない）
             flagged: flagged,
             notes: flagged ? unitNotes(target: unit.string("target"), reason: unit.string("reason"), rule: unit.string("rule")) : [],
             allowNote: flagged ? "" : unitAllowNote(verdict))
