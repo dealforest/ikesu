@@ -315,11 +315,12 @@ import IkesuLink
         selectPC(chooseSelection(in: list))
     }
 
-    /// 今見ている PC を選ぶ順: つながって操作できる → つながっている → 一覧の最初
+    /// 今見ている PC を選ぶ順: つながって操作できる → つながっている（握手が済んでいる。つなぎ中は含めない = 電源の切れた PC を選んで待たせない）→ 一覧の最初
     private func chooseSelection(in list: [Machine]) -> String? {
         let ids = list.map(\.id)
         if let op = ids.first(where: { connections.sources[$0]?.auth == .operable }) { return op }
-        if let conn = ids.first(where: { connections.sources[$0].map { $0.auth != .disconnected } ?? false }) { return conn }
+        let shaken: Set<AuthState> = [.headingsOnly, .awaitingOperateOK]
+        if let conn = ids.first(where: { connections.sources[$0].map { shaken.contains($0.auth) } ?? false }) { return conn }
         return ids.first
     }
 
