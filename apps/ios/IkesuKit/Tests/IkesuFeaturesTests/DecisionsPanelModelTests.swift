@@ -1398,6 +1398,25 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         XCTAssertEqual(d.openGroup.map { Array($0.utf16) }, Array(combining.utf16), "別の組を開くと、そちらに替わる")
     }
 
+    /// 送信中に一覧から消えた後に切れた: 送った時の中身は読めるが、操作できないので、どのボタンも押せない
+    @MainActor func testSentContentAfterDisconnectAcceptsNoOperation() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1"), decision("d2")])
+        app.setDecisionsShown(true)
+        panel.open(id: "A~d1")
+        let d = try XCTUnwrap(panel.detail)
+        d.toggle(option: "o1")
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { answers(link).count == 1 }
+        link.emit(.message(snapshot([decision("d2")])))
+        try await waitLine(#line) { app.store.ids == ["A~d2"] }
+        XCTAssertTrue(d.canLater, "つながっている間は押せる")
+        link.finish(LinkClose(kind: .timeout))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
+        XCTAssertTrue(panel.detail === d)
+        XCTAssertFalse(d.locked)
+        XCTAssertFalse(d.canEdit || d.canAnswer || d.canLater || d.canStartVoice || d.canAddImage)
+    }
+
     /// 選択肢が多くても、1回の操作が選択肢の数の2乗にならない
     @MainActor func testGroupTapStaysFastWithManyOptions() async throws {
         let count = 5_000

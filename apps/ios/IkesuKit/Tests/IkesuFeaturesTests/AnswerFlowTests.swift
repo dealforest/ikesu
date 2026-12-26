@@ -507,6 +507,26 @@ final class AnswerFlowTests: XCTestCase {
         XCTAssertEqual(ansSent(link2, "answer").first?["sequence"]?.stringValue, seq)
     }
 
+    /// 送信中に一覧から消えて切れ、つなぎ直した後、新しい一覧より先に「失敗」が来た: 下書きの整理は、今の接続の一覧を受けてから（前の接続の一覧では決めない）
+    @MainActor func testA9_failedBeforeTheNewListIsTidiedOnlyAfterTheList() async throws {
+        let (app, w, link1) = try await ansApp()
+        app.answers.setDraft(Draft(text: "書いた文"), for: "A~d1")
+        let seq = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        try await waitFor { ansSent(link1, "answer").count == 1 }
+        link1.emit(.message(ansSnapshot(["d2"])))
+        try await waitFor { app.store.ids == ["A~d2"] }
+        try await ansDrop(link1, app)
+        let link2 = try await ansReconnect(app, w)
+        try await ansOperateOK(app, link2)
+        try await waitFor { ansSent(link2, "answer").count == 1 }
+        link2.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("failed"), "message": .string("だめ")])))
+        try await waitFor { app.ui.toast == "だめ" }
+        XCTAssertEqual(app.answers.draft(for: "A~d1").text, "書いた文")
+        link2.emit(.message(ansSnapshot(["d2"])))
+        try await waitFor { app.answers.draft(for: "A~d1") == Draft() }
+        XCTAssertEqual(app.answers.status(for: "A~d1"), .idle)
+    }
+
     // MARK: A10 E19 切れた時の知らせ（回答の送信待ちの有無）
 
     /// 送信中に切れる → 知らせの全文
