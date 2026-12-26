@@ -8,3 +8,5 @@ IkesuE2ETests.S16FailureTests/testS17bAnsweredElsewhereRacingSend	60	登録と�
 IkesuE2ETests.PanelDetailsTests/testPanelRowsSingleAndGroup	70	登録（約20秒）と、2件の判断待ちの行を開く・単一選択・組の選択肢の開け閉め。実測 46〜58 秒。
 IkesuE2ETests.PanelDetailsTests/testPanelCommentVoiceAndReadOnly	70	登録（約20秒）と、🎤 の録音の開始・止め、中継を止めて閲覧のみになるまで待つ、キーボードの出ない窓（3秒）。実測 43〜53 秒。
 IkesuE2ETests.PanelDetailsTests/testPanelMultiDeselect	55	登録（約20秒）と、複数選択の選択肢を2つ選んで2つ外す。実測 35 秒。
+IkesuE2ETests.S13MediaTests/testS13FilesAndMedia	110	ファイルと写真の送り（テキストは全バイトと sha256、写真は拡張子・大きさ・先頭の字を確かめる）。実測 iPhone 75 秒、iPad 87 秒。
+IkesuE2ETests.S13MediaTests/testS14HtmlDoesNotCallOut	75	HTML を開いて、呼び出し（外へのリンク・通信）が出ないことを確かめる。実測 iPhone 45 秒、iPad 54 秒。
