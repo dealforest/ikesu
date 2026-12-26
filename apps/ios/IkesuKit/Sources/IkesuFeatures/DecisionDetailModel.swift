@@ -70,7 +70,7 @@ import IkesuLink
     }
     public var canStartVoice: Bool { canEdit && allowText }   // コメントの録音を始められる（canEdit と同じ条件で、allowText のとき）。**止めるときには見ない**（VoiceModel.buttonEnabled が、自分の録音中は true を返す）
     public var canAddImage: Bool { canEdit && allowText && draft.images.count < Attachment.maxCount }   // 「写真を選ぶ」「カメラで撮る」を押せるか（canEdit で、allowText で、添付が4枚より少ない）
-    /// **「写真を選ぶ」のボタンが呼ぶ閉包**（画面の側 = T21v が入れる。中身は、canAddImage を確かめて、自分の PickerSheetState に present(.attachmentPhotos(limit:)、context: この詳細)）。ボタンは、これを呼ぶだけ（試験も、同じ道で開ける）
+    /// **「写真を選ぶ」のボタンが呼ぶ閉包**（画面の側が入れる。中身は、canAddImage を確かめて、自分の PickerSheetState に present(.attachmentPhotos(limit:)、context: この詳細)）。ボタンは、これを呼ぶだけ（試験も、同じ道で開ける）
     @ObservationIgnored public var onPickPhoto: (() -> Void)?
     /// **app.connections.isLocked(その項目)**（判定は ConnectionManager の1つ。一覧の行と同じ。PC の本文を読めても、本文がまだ届いていない新しい判断待ちは見出しだけ）。送信待ちで「送った時の中身」を出している間は、今までどおり
     public var locked: Bool { currentDecision.map { app.connections.isLocked($0) } ?? true }

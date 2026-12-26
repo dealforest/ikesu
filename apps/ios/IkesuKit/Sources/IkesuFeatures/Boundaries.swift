@@ -2,7 +2,7 @@ import Foundation
 import IkesuProtocol
 import IkesuCore
 import IkesuLink
-// OperateSigning と LinkMaking は IkesuLink（T13）にある。ここでは宣言し直さない
+// OperateSigning と LinkMaking は IkesuLink にある。ここでは宣言し直さない
 public protocol SecretStoring { func read(_ key: String) throws -> Data?; func write(_ key: String, _ value: Data) throws; func delete(_ key: String) throws }   // **delete は、項目が無い時は成功**（投げない。作り直しで書けなかった後は項目が無いので、投げると「もう一度」が毎回失敗する。正は、ここ）
 /// 鍵を作れなかった理由。notEnrolled = 端末に顔・指紋が登録されていない（LAContext.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics) が biometryNotEnrolled）→ 文は「設定アプリで Face ID / Touch ID を登録してください」。failed = ほか →「鍵を作れませんでした。もう一度」
 public enum OperateKeyFailure: Error, Equatable, Sendable { case notEnrolled, failed }
@@ -39,8 +39,8 @@ public enum SpeechFailure: Error, Equatable, Sendable { case noAudio, failed(Str
     var onCellSize: ((Int, Int) -> Void)? { get set }
     var onDisplayable: ((Bool) -> Void)? { get set }
 }
-@MainActor public protocol LockSweeping: AnyObject { func sweep(_ scope: SweepScope) }   // 各モデルが実装する。SweepScope は T17
-@MainActor public protocol SelectionObserving: AnyObject { func selectedMachineChanged(to source: String?) }   // 今見ている PC が替わった（設計 7.6 の組み合わせの表の コ）。実装するのは VoiceModel（録音を取り消す）と TerminalInteractionModel（長押しのメニューとペインの文字を消す）と InputLineModel（打ちかけの文字を消す）と ExtraKeysModel（押し続け・吹き出しを止める）。メディアの取得を止めるのは AppModel が自分で行う OperateSigning と LinkMaking は T13 が IkesuLink に宣言してある。ここでは宣言し直さず、import IkesuLink して使う
+@MainActor public protocol LockSweeping: AnyObject { func sweep(_ scope: SweepScope) }   // 各モデルが実装する
+@MainActor public protocol SelectionObserving: AnyObject { func selectedMachineChanged(to source: String?) }   // 今見ている PC が替わった（設計 7.6 の組み合わせの表の コ）。実装するのは VoiceModel（録音を取り消す）と TerminalInteractionModel（長押しのメニューとペインの文字を消す）と InputLineModel（打ちかけの文字を消す）と ExtraKeysModel（押し続け・吹き出しを止める）。メディアの取得を止めるのは AppModel が自分で行う OperateSigning と LinkMaking は IkesuLink に宣言してある。ここでは宣言し直さず、import IkesuLink して使う
 /// 判断待ちの一覧が変わった（.decisionsChanged）・回答の結果を受け入れた、のどちらの後でも、Coordinator が同じこの1つを呼ぶ。実装するのは DecisionsPanelModel だけ。answered は、受け入れた結果が .answered のときだけ true
 /// パネルの開閉（panelShownChanged）は、AppModel.setDecisionsShown と openSettings が、ui.showDecisions の値が実際に変わったときだけ呼ぶ（幅の変化では呼ばない）
 @MainActor public protocol DecisionsObserving: AnyObject { func decisionsOrAnswersChanged(answered: Bool); func panelShownChanged(_ shown: Bool) }
@@ -48,7 +48,7 @@ public enum SpeechFailure: Error, Equatable, Sendable { case noAudio, failed(Str
 /// commentClosed は、開いている詳細が、コメントを書けない物になった（新しい一覧で allow_text が false になった・見出しだけになった）。🎤 が消えて止められなくなるので、DecisionsPanelModel が、一覧が変わるたびに見て呼ぶ
 @MainActor public protocol DetailObserving: AnyObject { func detailLeft(decisionId: String); func commentClosed(decisionId: String) }
 public enum ScenePhase3: Sendable { case active, inactive, background }   // 画面で使う境界（UIKit を触るもの）は @MainActor。SecretStoring・OperateKeyProviding・MachinePersisting・PreferencesStoring は付けない
-@MainActor public struct Dependencies {   // 項目の名前と public init の引数の順は Skeleton の Boundaries.swift のとおり
+@MainActor public struct Dependencies {
     public var secrets: any SecretStoring
     public var operateKey: any OperateKeyProviding
     public var machines: any MachinePersisting

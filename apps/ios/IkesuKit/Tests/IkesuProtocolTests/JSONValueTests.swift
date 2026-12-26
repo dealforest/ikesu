@@ -157,7 +157,7 @@ final class JSONValueTests: XCTestCase {
 
     // MARK: - 生の NUL（UTF-8 以外の文字コードは、要素数の検査の前に断る）
 
-    /// astra の例: 文字列の中に逃がした引用符があり、外の [ と , を数えると、UTF-16 では数え方がずれる
+    /// 文字列の中に逃がした引用符があり、外の [ と , を数えると、UTF-16 では数え方がずれる
     private static let escapedQuoteJSON = #"{"a":"x\"y","b":[1,2,3],"c":{"d":[4]}}"#
 
     func testUTF16LEIsRejectedBeforeElementCount() {
