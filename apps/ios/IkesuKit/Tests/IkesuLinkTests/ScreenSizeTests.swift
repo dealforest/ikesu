@@ -498,4 +498,15 @@ final class ScreenSizeTests: ScreenSessionTestCase {
         rig.clock.advance(by: .milliseconds(1))
         try await rig.until { self.resizes(link).count == 1 }
     }
+
+    /// 200ms は、待ちを張った時から数える（待ちの Task が走り出す前に時刻が進んでも、その分を足さない）
+    func testResizeWaitCountsFromTheTimeItWasArmed() async throws {
+        let (rig, s) = try await fixture()
+        let link = rig.links.made[0]
+        try await openScreen(rig, s, link)
+        s.viewSize(cols: 100, rows: 30)
+        rig.clock.advance(by: .milliseconds(200))   // まだ、どの Task も走っていない
+        try await rig.until { self.resizes(link).count == 1 }
+        XCTAssertEqual(resizes(link).count, 1)
+    }
 }

@@ -411,9 +411,9 @@ public enum UnlockResult: Equatable, Sendable {
         let n = attempts[id] ?? 0
         let delay = Backoff.delay(attempt: n, bridgeAway: bridgeAway, slow: slow)
         if !bridgeAway { attempts[id] = min(n, 5) + 1 }
-        let clock = self.clock
+        let wait = deadlineSleep(clock, after: delay)
         retryTasks[id] = Task { [weak self] in
-            do { try await clock.sleep(for: delay) } catch { return }
+            do { try await wait() } catch { return }
             guard !Task.isCancelled, let self else { return }
             self.retryTasks[id] = nil
             self.tryConnect(id)

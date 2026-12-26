@@ -1051,4 +1051,16 @@ extension ScreenDialogTests {
         XCTAssertEqual(acceptedCount(link, "screen_close"), 0)
         XCTAssertEqual(s.menu?.items.count, 3, "一覧は出たまま")
     }
+
+    /// 3秒は、送った時から数える（待ちの Task が走り出す前に時刻が進んでも、その分を足さない）
+    func testProgressWaitCountsFromTheTimeItWasArmed() async throws {
+        let (rig, s) = try await fixture()
+        let link = rig.links.made[0]
+        try await openScreen(rig, s, link)
+        try await show(rig, link, dialogJSON(input: ""))
+        s.confirmDialog(text: "x")
+        rig.clock.advance(by: .seconds(3))   // まだ、どの Task も走っていない
+        try await rig.until { !s.progressing }
+        XCTAssertEqual(acceptedCount(link, "screen_close"), 1)
+    }
 }

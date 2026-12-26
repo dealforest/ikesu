@@ -476,20 +476,13 @@ public final class RelayLink: RelayLinking {
         s.nextToken += 1
         let token = s.nextToken
         // 期限の時刻は、ここ（呼んだ時）で決める。Task が走り出すのを待ってから数えない
-        let onDeadline: @Sendable () -> Void = { [weak self] in self?.fire(key, token) }
-        let task = Self.armedSleep(self.clock, after: duration, onDeadline)
+        let wait = deadlineSleep(clock, after: duration)
+        let task = Task { [weak self] in
+            do { try await wait() } catch { return }
+            self?.fire(key, token)
+        }
         if let old = s.timers.updateValue(ArmedTimer(token: token, task: task), forKey: key) {
             old.task.cancel()
-        }
-    }
-
-    /// 呼んだ時刻から duration 後の期限を決め、その時刻まで眠って body を呼ぶ Task（取り消されたら何もしない）。
-    /// clock は総称の関数で開く（any Clock<Duration> のまま使うと、now の型が開けない）
-    private static func armedSleep<C: Clock>(_ clock: C, after duration: Duration, _ body: @escaping @Sendable () -> Void) -> Task<Void, Never> where C.Duration == Duration {
-        let deadline = clock.now.advanced(by: duration)
-        return Task {
-            do { try await clock.sleep(until: deadline, tolerance: nil) } catch { return }
-            body()
         }
     }
 

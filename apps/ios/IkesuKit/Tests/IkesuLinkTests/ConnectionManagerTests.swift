@@ -1428,4 +1428,19 @@ final class ConnectionManagerTests: XCTestCase {
         XCTAssertEqual(ConnectionEvent.transportLost(source: "A"), .transportLost(source: "A"))
         XCTAssertNotEqual(ConnectionEvent.transportLost(source: "A"), .transportLost(source: "B"))
     }
+
+    /// つなぎ直しの待ちは、切れた時から数える（待ちの Task が走り出す前に時刻が進んでも、その分を足さない）
+    func testRetryWaitCountsFromTheTimeItWasArmed() async throws {
+        let rig = Rig()
+        rig.cm.setForeground(true)
+        rig.cm.setMachines([rig.mach("A")])
+        let cm = rig.cm, clock = rig.clock
+        rig.cm.onEvent = { e in
+            // 知らせの後、同じ同期の処理の中で待ちが張られる。その直後（Task が走り出す前）に時刻を進める
+            if case .transportLost = e { Task { @MainActor in _ = cm; clock.advance(by: .seconds(2)) } }
+        }
+        rig.links.made[0].finish(LinkClose(kind: .timeout))
+        try await rig.until { rig.links.attempts == 2 }
+        XCTAssertEqual(rig.links.attempts, 2)
+    }
 }

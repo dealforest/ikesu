@@ -625,9 +625,9 @@ import IkesuCore
         if !want {
             cancelSizeWait()
         } else if sizeWait == nil {
-            let c = clock
+            let wait = deadlineSleep(clock, after: .milliseconds(200))
             sizeWait = Task { [weak self] in
-                do { try await c.sleep(for: .milliseconds(200)) } catch { return }
+                do { try await wait() } catch { return }
                 guard !Task.isCancelled, let self else { return }
                 self.sizeWait = nil
                 // 待ちの後で、もう一度同じ関数で決める
@@ -650,9 +650,9 @@ import IkesuCore
 
     private func restartProgressTimer() {
         cancelProgressTimer()
-        let c = clock
+        let wait = deadlineSleep(clock, after: .seconds(3))
         progressTimer = Task { [weak self] in
-            do { try await c.sleep(for: .seconds(3)) } catch { return }
+            do { try await wait() } catch { return }
             guard !Task.isCancelled, let self else { return }
             self.progressTimer = nil
             self.progressTimedOut()
