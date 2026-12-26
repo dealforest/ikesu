@@ -331,3 +331,17 @@ jobs:
         run: |
           cd apps/mac-client
           env -u DEVELOPER_DIR swift test
+
+  # The shared package of the iOS app: its tests (including the handshake with
+  # the Go bridge) and the coverage floor. The runner's default Xcode has the
+  # Swift 6.2+ compiler the package needs.
+  ios-kit:
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Test IkesuKit and check its coverage
+        run: apps/ios/scripts/check.sh k3
