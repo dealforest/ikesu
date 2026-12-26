@@ -343,12 +343,16 @@ public enum AnswerOutcome: Equatable, Sendable {
     }
     /// 送った時の判断待ち（送信待ちがある間だけ持つ）。一覧から消えた後も、詳細がこの中身を出す（K/MainActivity.kt:246, 880）。**送信待ちと同じ時に消す。鍵がかかる片付け（②③）では、送信待ちが残っていても、これは消す**（中身を残さない。詳細は片付けで閉じている）
     public func submittedDecision(for decisionId: String) -> Decision? { pending[decisionId]?.decision }
-    public func discardDrafts(source: String?) {   // その PC の判断待ちの下書きを捨てる（送信待ちは残す）。nil は全部の PC
+    public func discardDrafts(source: String?) {   // その PC の判断待ちの下書きと失敗の文を捨てる（送信待ちと .answered は残す）。nil は全部の PC
         for id in Array(drafts.keys) where source == nil || Self.source(of: id) == source {
             drafts[id] = nil
         }
         for id in Array(pending.keys) where source == nil || pending[id]?.frozen.source == source {
             pending[id]?.decision = nil   // 送った時の中身は、鍵の片付けで残さない
+        }
+        // PC が返した失敗の文も、鍵の片付けで捨てる（.answered は残す。消すのは reconcile と discardAll だけ）
+        for id in Array(statuses.keys) where source == nil || Self.source(of: id) == source {
+            if case .failed = statuses[id] { statuses[id] = nil }
         }
     }
     /// PC を消した・取り消された・operate rejected・接続を作れなかった（E27）。その PC の送信待ち・下書き・表示用の状態を、確認待ちも含めて捨てる。捨てた送信待ちの数を返す

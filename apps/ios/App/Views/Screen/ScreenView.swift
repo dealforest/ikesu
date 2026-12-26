@@ -89,6 +89,9 @@ struct ScreenView: View {
             terminalArea
             bottomArea
         }
+        // 列の最小の高さを外へ伝えない。横向きの iPhone でキーの段を開くと、最小の高さがキーボードの上の残りより高く、伝えると列が上下にはみ出して、
+        // 縮めない時も端末の高さが変わる。足りない分は上へはみ出させ、入力欄をキーボードのすぐ上に残す
+        .frame(minHeight: 0, maxHeight: .infinity, alignment: .bottom)
         .ignoresSafeArea(shrinks ? [] : .keyboard, edges: .bottom)
         .background(HardwareKeyHost(box: box, input: input, screenOperable: screen.screenOperable, presenting: presenting))
         .background {

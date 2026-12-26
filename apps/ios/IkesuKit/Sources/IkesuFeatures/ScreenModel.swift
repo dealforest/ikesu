@@ -31,8 +31,8 @@ import IkesuLink
         return app.screen.panes?.space ?? ""
     }
     public var decisionCount: Int { app?.store.items.count ?? 0 }   // 全部の PC の合計（鍵がかかっていて見出しだけのものも数える）
-    public var screenOperable: Bool { // 操作できて、表示できる大きさ（KeyFocusPolicy の screenOperable に渡す）
-        guard let app, app.screen.source != nil else { return false }
+    public var screenOperable: Bool { // 操作できて、表示できる大きさで、画面の番号がある（KeyFocusPolicy の screenOperable に渡す）。画面が開いていない間は false
+        guard let app, app.screen.source != nil, app.screen.screenId != nil else { return false }
         return app.screen.displayable && app.screen.currentTarget() != nil
     }
     public func menuTapped() { // ≡ = F12（送れなかった時は、設計 6.7 の「送れなかった時の知らせと認証」の表の、≡ の行）

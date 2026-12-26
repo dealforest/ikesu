@@ -310,4 +310,31 @@ import IkesuProtocol
         XCTAssertTrue(input.terminalChosen)
         hosted.isHidden = true
     }
+
+    /// 画面が開いていない間（開く前・閉じた後）は、部品が端末を取らない。開いたら取る。送り先の判定（ScreenModel.screenOperable）を、そのまま部品に渡す
+    func testControllerTakesTerminalOnlyWhileScreenIsOpen() async throws {
+        let (app2, w2) = startedApp()
+        let link2 = try await addOperable(app2, w2, machineOf("b"))
+        let screen = ScreenModel(app: app2)
+        let part = HardwareKeyController()
+        part.input = InputLineModel(app: app2, keys: ExtraKeysModel(app: app2))
+        part.update(screenOperable: screen.screenOperable, presenting: false)
+        XCTAssertNil(app2.screen.screenId, "前提: 開く前は、画面の番号が無い")
+        XCTAssertFalse(part.canBecomeFirstResponder, "開く前は、端末を取らない")
+
+        let term = WidthTerminal()
+        app2.attachTerminal(term)
+        term.onSize?(80, 24)
+        try await waitFor { link2.sent.contains { $0["type"]?.stringValue == "screen_open" } }
+        link2.emit(.message(jmsg("screen_opened", ["screen": .int(1), "terminal_reply": .bool(false)])))
+        try await waitFor { app2.screen.screenId == 1 }
+        part.update(screenOperable: screen.screenOperable, presenting: false)
+        XCTAssertTrue(part.canBecomeFirstResponder, "開いたら、端末を取る")
+
+        link2.emit(.message(jmsg("screen_closed", ["screen": .int(1)])))
+        try await waitFor { app2.screen.screenId == nil }
+        part.update(screenOperable: screen.screenOperable, presenting: false)
+        XCTAssertFalse(part.canBecomeFirstResponder, "閉じた後は、端末を取らない")
+        withExtendedLifetime(term) {}
+    }
 }
