@@ -30,11 +30,20 @@ final class S03DecisionsTests: E2ECase {
         XCTAssertTrue(waitLabel(count, equals: "判断待ち 2 件"), "件数が 2 件でない: \(count.label)")
 
         // 2. 1件目の行を押す → 鍵の表示だけ（場所・見出し・説明・「顔・指紋で開く」。本文・選択肢・回答は無い）
+        // 行の中の場所（一覧で、見出しより前に出ている文）を、鍵の表示が出る前に控える。鍵の表示にも同じ場所が出るはず
         let row = decisionRow(app, title: first.title)
         XCTAssertTrue(scrollIntoView(row, in: app), "1件目の行（decisions.row）が押せない")
+        let place = row.staticTexts.allElementsBoundByIndex.map { $0.label }.first { !$0.contains(first.title) }
+        let placeText = try XCTUnwrap(place, "1件目の行に場所の文が無い: \(row.label)")
         row.tap()
         let unlock = element(app, "decisions.unlock")
         XCTAssertTrue(waitHittable(unlock), "鍵の表示（decisions.unlock）が出ない")
+        // 鍵の表示は、場所・見出し・説明・「顔・指紋で開く」が前に出ている（欠けた物があれば、ここで落ちる）
+        XCTAssertTrue(waitHittable(app.staticTexts[placeText]), "鍵の表示に場所（\(placeText)）が出ない")
+        XCTAssertTrue(waitHittable(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", first.title)).firstMatch),
+                      "鍵の表示に見出し（\(first.title)）が出ない")
+        XCTAssertTrue(waitHittable(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "中身と選択肢は、顔・指紋で開くと見えます。")).firstMatch),
+                      "鍵の表示に説明の文が出ない")
         XCTAssertFalse(element(app, "decisions.body").exists, "認証の前に本文（decisions.body）が出ている")
         XCTAssertFalse(element(app, "decisions.answer").exists, "認証の前に回答のボタン（decisions.answer）が出ている")
         XCTAssertFalse(anyOption(app).exists, "認証の前に選択肢が出ている")
@@ -43,8 +52,8 @@ final class S03DecisionsTests: E2ECase {
         // 3. 認証を approve にして、その場で待つ（同じ詳細に本文と選択肢が出る。一覧へ戻らない）
         try fixtures.setBiometry(.approve)
         let body = element(app, "decisions.body")
-        XCTAssertTrue(body.waitForExistence(timeout: 30), "認証の後に本文（decisions.body）が出ない")
-        XCTAssertTrue(bodyMarker(first.marker, in: app).waitForExistence(timeout: 30),
+        XCTAssertTrue(waitHittable(body, timeout: 30), "認証の後に本文（decisions.body）が出ない")
+        XCTAssertTrue(waitHittable(bodyMarker(first.marker, in: app), timeout: 30),
                       "認証の後に、本文の決まった文字（\(first.marker)）が画面に出ない")
         XCTAssertTrue(waitHittable(element(app, "decisions.option.ok"), timeout: 30), "認証の後に選択肢（decisions.option.ok）が出ない")
         XCTAssertFalse(element(app, "decisions.unlock").exists, "認証の後も鍵の表示が残っている")
@@ -74,7 +83,7 @@ final class S03DecisionsTests: E2ECase {
         let row = decisionRow(app, title: ask.title)
         XCTAssertTrue(scrollIntoView(row, in: app), "判断待ちの行（decisions.row）が押せない")
         row.tap()
-        XCTAssertTrue(bodyMarker(ask.marker, in: app).waitForExistence(timeout: 30),
+        XCTAssertTrue(waitHittable(bodyMarker(ask.marker, in: app), timeout: 30),
                       "行を開いた後に、本文の決まった文字（\(ask.marker)）が出ない")
 
         // 2. 選択肢を選び、回答する
@@ -84,15 +93,17 @@ final class S03DecisionsTests: E2ECase {
         let answer = element(app, "decisions.answer")
         XCTAssertTrue(waitHittable(answer), "回答する（decisions.answer）が押せない")
         answer.tap()
+        let answeredAt = Date()
 
         // 3. 知らせが出て、パネルが閉じる。知らせは、パネルが閉じた後も見えている。件数は消える
         //    （PC 側の結果を待つ前に、画面の確かめを終える。知らせは3秒で消えるため）
-        let toast = element(app, "screen.toast")
-        XCTAssertTrue(toast.waitForExistence(timeout: 10), "回答の知らせ（screen.toast）が出ない")
-        XCTAssertTrue(waitToast(app, contains: "回答しました"), "知らせの文が違う: \(toast.label)")
-        XCTAssertTrue(toast.exists, "回答の知らせが消えている")
-        XCTAssertTrue(waitHittable(bell), "パネルが閉じていない（ベルが押せない）")
-        XCTAssertFalse(element(app, "decisions.back").exists, "パネルが閉じていない（戻るが残っている）")
+        XCTAssertTrue(waitToast(app, contains: "回答しました"), "回答の知らせ（screen.toast）が出ない、または文が違う")
+        // パネルが閉じたのを見てから、知らせがまだ出ているのを見る（閉じた瞬間に知らせが消える実装を通さない）
+        let panelClosed = waitUntil(within: 10) { bell.isHittable && !element(app, "decisions.back").exists }
+        let closeSeconds = Date().timeIntervalSince(answeredAt)
+        XCTAssertTrue(panelClosed, "パネルが閉じていない（ベルが押せない、または戻るが残っている）")
+        XCTAssertTrue(waitToast(app, contains: "回答しました", timeout: 0),
+                      "パネルが閉じた後に、回答の知らせが消えている（回答から閉じるまで \(String(format: "%.1f", closeSeconds)) 秒）")
         XCTAssertFalse(countBadge.exists, "回答した後も件数（screen.bell.count）が残っている")
 
         // 4. PC 側: ikesu decision ask が、その選択肢で終わる
@@ -124,13 +135,15 @@ final class S03DecisionsTests: E2ECase {
         let row1 = decisionRow(app, title: Fixtures.asks["s5-1"]!.title)
         XCTAssertTrue(scrollIntoView(row1, in: app), "1件目の行（decisions.row）が押せない")
         row1.tap()
-        XCTAssertTrue(bodyMarker(Fixtures.asks["s5-1"]!.marker, in: app).waitForExistence(timeout: 30), "1件目の本文が出ない")
+        XCTAssertTrue(waitHittable(bodyMarker(Fixtures.asks["s5-1"]!.marker, in: app), timeout: 30), "1件目の本文が出ない")
         XCTAssertTrue(waitHittable(element(app, "decisions.comment")), "コメントの欄（decisions.comment）が出ない")
 
         // 2. 2つ選び、コメントを書いて回答。残りがあるので、パネルは一覧へ戻る（件数 3）
+        // 表示の順（a、c）と逆の順（c、a）に押す。送られるのは画面の順（a、c）
         XCTAssertTrue(waitHittable(element(app, "decisions.option.a")), "選択肢 a が押せない")
-        element(app, "decisions.option.a").tap()
+        XCTAssertTrue(waitHittable(element(app, "decisions.option.c")), "選択肢 c が押せない")
         element(app, "decisions.option.c").tap()
+        element(app, "decisions.option.a").tap()
         let comment = element(app, "decisions.comment")
         comment.tap()
         comment.typeText("memo5")
@@ -147,7 +160,7 @@ final class S03DecisionsTests: E2ECase {
         let row2 = decisionRow(app, title: Fixtures.asks["s5-2"]!.title)
         XCTAssertTrue(scrollIntoView(row2, in: app), "2件目の行（decisions.row）が押せない")
         row2.tap()
-        XCTAssertTrue(bodyMarker(Fixtures.asks["s5-2"]!.marker, in: app).waitForExistence(timeout: 30), "2件目の本文が出ない")
+        XCTAssertTrue(waitHittable(bodyMarker(Fixtures.asks["s5-2"]!.marker, in: app), timeout: 30), "2件目の本文が出ない")
         let group = element(app, "decisions.group.time")
         let current = element(app, "decisions.option.space_1h")
         XCTAssertTrue(waitHittable(group), "選択肢を開く（decisions.group.time）が押せない")
@@ -166,18 +179,22 @@ final class S03DecisionsTests: E2ECase {
         let row3 = decisionRow(app, title: Fixtures.asks["s5-3"]!.title)
         XCTAssertTrue(scrollIntoView(row3, in: app), "3件目の行（decisions.row）が押せない")
         row3.tap()
-        XCTAssertTrue(bodyMarker(Fixtures.asks["s5-3"]!.marker, in: app).waitForExistence(timeout: 30), "3件目の本文が出ない")
+        XCTAssertTrue(waitHittable(bodyMarker(Fixtures.asks["s5-3"]!.marker, in: app), timeout: 30), "3件目の本文が出ない")
+        // 保留の前の PC 側の ID を控え、保留の後も同じ ID が PC に残っているのを見る
+        let laterTitle = Fixtures.asks["s5-3"]!.title
+        let laterID = try pendingID(title: laterTitle, pc: "A")
         let later = element(app, "decisions.later")
         XCTAssertTrue(waitHittable(later), "あとで（decisions.later）が押せない")
         later.tap()
         XCTAssertTrue(waitLabel(element(app, "decisions.count"), equals: "判断待ち 2 件"), "あとで の後の件数が 2 件でない")
-        XCTAssertTrue(scrollIntoView(decisionRow(app, title: Fixtures.asks["s5-3"]!.title), in: app), "あとで の後、3件目の行が一覧に残っていない")
+        XCTAssertTrue(scrollIntoView(decisionRow(app, title: laterTitle), in: app), "あとで の後、3件目の行が一覧に残っていない")
+        XCTAssertEqual(try pendingID(title: laterTitle, pc: "A"), laterID, "あとで の後、PC に3件目の判断待ちが残っていない")
 
         // 5. 4件目（同じ組）: 選択肢を開かずに、行を押して回答。既定の選択肢（最初）が送られる
         let row4 = decisionRow(app, title: Fixtures.asks["s5-4"]!.title)
         XCTAssertTrue(scrollIntoView(row4, in: app), "4件目の行（decisions.row）が押せない")
         row4.tap()
-        XCTAssertTrue(bodyMarker(Fixtures.asks["s5-4"]!.marker, in: app).waitForExistence(timeout: 30), "4件目の本文が出ない")
+        XCTAssertTrue(waitHittable(bodyMarker(Fixtures.asks["s5-4"]!.marker, in: app), timeout: 30), "4件目の本文が出ない")
         let defaultChoice = element(app, "decisions.option.space_1h")
         XCTAssertTrue(waitHittable(defaultChoice), "同じ組の行（decisions.option.space_1h）が押せない")
         defaultChoice.tap()
