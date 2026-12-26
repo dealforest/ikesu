@@ -96,7 +96,11 @@ public enum MediaState: Equatable, Sendable {
         return true
     }
     public func isCurrent(_ origin: MediaOrigin) -> Bool { origin.openToken == openToken && connections.canReadBody(source: origin.source) }   // 番号が今の開く操作と同じで、**connections.canReadBody(source:)（origin の PC）が true**。②③・E27 の後は false
-    public func invalidateOpen() { openToken &+= 1 }   // 開く操作の番号を進める（ビューアを閉じた。取得は取り消さない）。呼ぶのは ViewerModel.close() だけ
+    /// ビューアを閉じた。**閉じた取得元が、最後に開こうとした物の時だけ**、開く操作の番号を進める（取得は取り消さない）。後から別の物を開き始めていれば、何もしない（その取得を無効にしない）。呼ぶのは ViewerModel.close() だけ
+    public func invalidateOpen(_ origin: MediaOrigin) {
+        guard origin.openToken == openToken else { return }
+        openToken &+= 1
+    }
     /// その PC から取っている途中のものだけ（nil は全部）。**取っている途中なら、media_cancel をちょうど1通送る**（取り終えた後・取得が無い時は、送らない）。その PC の取得元の番号も無効にする。**state は .idle**（鍵・PC を消した・裏へ回った。知らせは出さない）
     public func cancel(source: String?) {
         guard source == nil || stateOrigin?.source == source else { return }

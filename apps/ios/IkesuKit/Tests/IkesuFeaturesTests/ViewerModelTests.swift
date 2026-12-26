@@ -490,6 +490,67 @@ let expiredText = "ファイルの期限が切れました。もう一度開い�
         XCTAssertNil(rig.app.ui.toast, "同じ番号の失敗は、もう一度来ても出さない")
     }
 
+    /// 片付けの後に遅れて来た失敗は、文を出さない（裏にいる間に、戻った時の知らせとしても残さない）
+    func testLateFailureAfterLockIsSilent() async throws {
+        let rig = try await makeRig()
+        let origin = try failedOrigin(rig)
+        rig.app.connections.lock(source: "A", reason: .operateExpired)
+        try await waitFor { !rig.app.media.isCurrent(origin) }
+        await rig.viewer.mediaStateChanged(.failed(origin: origin, message: "PC の文"))
+        await rig.viewer.mediaStateChanged(.startFailed(origin: origin))
+        XCTAssertNil(rig.app.ui.toast)
+    }
+
+    /// 新しい物 → 古い物 → 新しい物の順に知らせが来ても、新しい物の確かめは1回だけ
+    func testOlderDoneBetweenDoesNotReopenTheNewerOne() async throws {
+        let rig = try await makeRig()
+        let older = try await fetch(rig, kind: "image", mime: "image/png", name: "a.png", bytes: pngBytes, locator: .path("/a"))
+        let newer = try await fetch(rig, kind: "video", mime: "video/mp4", name: "v.mp4", bytes: videoBytes, asked: .video, locator: .path("/v"))
+        await rig.viewer.mediaStateChanged(newer)
+        await rig.viewer.mediaStateChanged(older)
+        await rig.viewer.mediaStateChanged(newer)
+        XCTAssertEqual(rig.probe.calls, 1)
+        guard case .video? = rig.viewer.presented else { return XCTFail("動画が出たまま") }
+    }
+
+    /// A の物を出している間に B の取得が始まり、A に鍵がかかる → A は閉じ、B は取り終えたら開く
+    func testLockingTheShownPCKeepsTheNewerFetchOfAnotherPC() async throws {
+        let rig = try await makeRig()
+        let linkB = try await addOperable(rig.app, rig.w, machineOf("B"))
+        await rig.viewer.mediaStateChanged(try await fetch(rig, kind: "html", mime: "text/html", name: "a.html", bytes: htmlBytes))
+        XCTAssertNotNil(rig.viewer.presented)
+        XCTAssertTrue(rig.app.media.open(source: "B", locator: .path("/b"), kind: .image, name: "b.png", decisionId: "B~d1"))
+        let rid = try XCTUnwrap(linkB.sent.last { $0.string("type") == "media_fetch" }).string("request_id")
+        rig.app.connections.lock(source: "A", reason: .operateExpired)
+        try await waitFor { rig.viewer.presented == nil }
+        linkB.emit(.message(jmsg("media_meta", ["request_id": .string(rid), "kind": .string("image"), "size": .int(Int64(pngBytes.count)),
+                                               "mime": .string("image/png"), "name": .string("b.png")])))
+        linkB.emit(.message(jmsg("media_chunk", ["request_id": .string(rid), "index": .int(0), "data": .string(pngBytes.base64EncodedString())])))
+        let sha = SHA256.hash(data: pngBytes).map { String(format: "%02x", $0) }.joined()
+        linkB.emit(.message(jmsg("media_end", ["request_id": .string(rid), "sha256": .string(sha)])))
+        try await waitFor { if case .done = rig.app.media.state { return true }; return false }
+        await rig.viewer.mediaStateChanged(rig.app.media.state)
+        guard case .image(let item)? = rig.viewer.presented else { return XCTFail("B の画像が開いていない") }
+        XCTAssertEqual(item.name, "b.png")
+    }
+
+    /// HTML の規則の失敗が、次の物の取得が始まった後に返る → その HTML だけを閉じ、次の物は開く
+    func testLateRulesFailureKeepsTheNewerFetch() async throws {
+        let rig = try await makeRig()
+        let html = try await fetch(rig, kind: "html", mime: "text/html", name: "a.html", bytes: htmlBytes, locator: .path("/a"))
+        guard case .done(let origin, _, _, _, _) = html else { return XCTFail("取り終えていない") }
+        await rig.viewer.mediaStateChanged(html)
+        let rid = try begin(rig, kind: "image", mime: "image/png", name: "b.png", bytes: pngBytes, locator: .path("/b"))
+        rig.viewer.htmlRulesFailed(for: origin)
+        XCTAssertEqual(rig.viewer.message, "表示できません")
+        deliver(rig, rid: rid, index: 0, bytes: pngBytes)
+        try endFetch(rig, rid: rid, bytes: pngBytes)
+        try await waitFor { if case .done = rig.app.media.state { return true }; return false }
+        await rig.viewer.mediaStateChanged(rig.app.media.state)
+        guard case .image? = rig.viewer.presented else { return XCTFail("次の画像が開いていない") }
+        XCTAssertNil(rig.viewer.message)
+    }
+
     func testStartFailedToastOnce() async throws {
         let rig = try await makeRig()
         rig.link.setAccepts(false)   // 送る列に積めない
@@ -898,7 +959,14 @@ final class LocalContentPolicyTests: XCTestCase {
         XCTAssertEqual(LocalContentPolicy.status(for: URL(string: "ikesu-local://local/other.html")!), 403)
         XCTAssertEqual(LocalContentPolicy.status(for: URL(string: "ikesu-local://other/index.html")!), 403)
         XCTAssertEqual(LocalContentPolicy.status(for: URL(string: "https://local/index.html")!), 403)
-        XCTAssertEqual(LocalContentPolicy.status(for: URL(string: "ikesu-local://local/index.html?x=1")!), 403)
+        for other in ["ikesu-local://local/index.html?x=1", "ikesu-local://local/index.html#a", "ikesu-local://local/index.html#",
+                      "ikesu-local://local:1234/index.html", "ikesu-local://user@local/index.html", "ikesu-local://user:pw@local/index.html",
+                      "ikesu-local://local/", "ikesu-local://local/index.html/"] {
+            let url = URL(string: other)!
+            XCTAssertEqual(LocalContentPolicy.status(for: url), 403, other)
+            XCTAssertFalse(LocalContentPolicy.allowsNavigation(to: url, isInitialLoad: true, isMainFrame: true), other)
+            XCTAssertFalse(LocalContentPolicy.allowsResponse(url: url, isMainFrame: true, mimeType: "text/html"), other)
+        }
     }
 
     func testResponseHeadersHaveContentTypeAndCSP() {
@@ -917,6 +985,22 @@ final class LocalContentPolicyTests: XCTestCase {
         XCTAssertFalse(LocalContentPolicy.allowsNavigation(to: e, isInitialLoad: false, isMainFrame: true), "リンク・2回目以降は断る")
         XCTAssertFalse(LocalContentPolicy.allowsNavigation(to: e, isInitialLoad: true, isMainFrame: false), "サブフレームは断る")
         XCTAssertFalse(LocalContentPolicy.allowsNavigation(to: URL(string: "https://example.com/")!, isInitialLoad: true, isMainFrame: true))
+    }
+
+    /// 目次のリンク（`#…`）は、同じページの中の移動なので使える。読み込みが起きる移動は、断片が付いていても断る
+    func testAllowsNavigationInsideThePage() {
+        func allows(_ text: String, initial: Bool = false, main: Bool = true) -> Bool {
+            LocalContentPolicy.allowsNavigation(to: URL(string: text)!, isInitialLoad: initial, isMainFrame: main)
+        }
+        XCTAssertTrue(allows("ikesu-local://local/index.html#section-2"))
+        XCTAssertTrue(allows("ikesu-local://local/index.html#"))
+        XCTAssertTrue(allows("ikesu-local://local/index.html#%E7%AB%A0"))
+        XCTAssertFalse(allows("ikesu-local://local/index.html#a", main: false), "サブフレーム")
+        XCTAssertFalse(allows("ikesu-local://local/index.html?x=1#a"), "問い合わせが付くと、読み込みになる")
+        XCTAssertFalse(allows("ikesu-local://local/other.html#a"))
+        XCTAssertFalse(allows("ikesu-local://user@local/index.html#a"))
+        XCTAssertFalse(allows("https://example.com/#ikesu-local://local/index.html"))
+        XCTAssertFalse(allows("https://example.com/index.html#a"))
     }
 
     func testAllowsResponseOnlyEntryMainFrameHTML() {

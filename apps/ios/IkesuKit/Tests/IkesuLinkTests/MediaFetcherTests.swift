@@ -831,7 +831,7 @@ final class MediaFetcherTests: XCTestCase {
         let rid = lastRID(link("A"))
         let o = originOf(fetcher.state)!
         feed(meta(rid, size: .int(4)))
-        fetcher.invalidateOpen()
+        fetcher.invalidateOpen(o)
         guard case .fetching = fetcher.state else { return XCTFail("取得は続くはず") }
         XCTAssertEqual(cancelIDs(link("A")), [])
         XCTAssertFalse(fetcher.isCurrent(o))
@@ -840,6 +840,20 @@ final class MediaFetcherTests: XCTestCase {
         guard case .done(let d, _, _, _, _) = fetcher.state else { return XCTFail("取り終えるはず") }
         XCTAssertEqual(d, o)
         XCTAssertFalse(fetcher.isCurrent(d))
+    }
+
+    /// 前の物のビューアを閉じても、後から開き始めた物は有効のまま
+    func testInvalidateOpenOfAnOlderOriginKeepsTheNewerOne() async throws {
+        try await boot()
+        open()
+        let older = originOf(fetcher.state)!
+        open(decB, source: "A")
+        let newer = originOf(fetcher.state)!
+        XCTAssertNotEqual(older.openToken, newer.openToken)
+        fetcher.invalidateOpen(older)
+        XCTAssertTrue(fetcher.isCurrent(newer))
+        fetcher.invalidateOpen(newer)
+        XCTAssertFalse(fetcher.isCurrent(newer))
     }
 
     /// 取り終えたときに、PC が操作できなくなっていれば（②の後）、作りかけを消し、done にせず idle にする

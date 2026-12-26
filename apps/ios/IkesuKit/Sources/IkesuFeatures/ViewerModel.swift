@@ -21,6 +21,8 @@ public protocol VideoProbing: Sendable { func probe(url: URL) async -> (playable
     public private(set) var message: String?   // 開けなかった理由（「ファイルの期限が切れました。もう一度開いてください」・「画像を開けませんでした」・「表示できません」。再生できない動画は、ここではなく .exportOnly）。ViewerHost が、閉じるボタンつきで出す。次に開く・close() で消す
     public private(set) var notice: String?    // ビューアの中に出す一時の知らせ（ViewerHost が描く。3秒で消す。次の linkBlocked() で数え直し、close()・片付けで文も時計も消す。設計 7.6「番号と実体の表」 の「短い時計」）。「安全表示のため外部リンクは開きません」
 
+    /// このビューアが最後に開こうとした物の取得元（動画の確かめ中と、開けなかった文だけの時も同じ）。閉じる時に、この取得元だけを無効にする
+    @ObservationIgnored private var current: MediaOrigin?
     /// 扱った最後の番号（同じ番号の知らせは、もう一度来ても何もしない。状態は1つしか無いので、最後の1つだけ持てば足りる）
     @ObservationIgnored private var lastDoneToken: Int?
     @ObservationIgnored private var lastFailedToken: Int?
@@ -41,6 +43,7 @@ public protocol VideoProbing: Sendable { func probe(url: URL) async -> (playable
     }
 
     /// 共有するファイル。先に前の写しを消し、今出している項目の元の名前の写しを作って返す（共有シートは SharePresenter が出す。閉じた知らせは受けない）
+    /// 写しは待たずに作る: 置き場と同じ所（APFS）の複製なので、中身を読み書きしない（50 MiB で約 0.1 ms）
     public func shareURL() -> URL? {
         app.mediaStore.removeExportCopies()
         guard let origin = presentedItem?.origin else { return nil }
@@ -52,6 +55,7 @@ public protocol VideoProbing: Sendable { func probe(url: URL) async -> (playable
     /// **ビューアは、届いた kind で選ぶ**（置き場の記録の kind。html は必ず HTML のビューア = 設計 7.2 の守りを通る）。画像は、開く前に CGImageSource で読めるかを見て、読めなければ message に「画像を開けませんでした」。動画は probe が再生できない・長さ 0 なら .exportOnly
     public func open(_ origin: MediaOrigin) async {
         guard app.media.isCurrent(origin) else { return }   // 番号が古い・PC が操作できない。何も変えない
+        current = origin
         clearShown()   // 前に出していたものを消す（開く操作の番号は進めない。共有の写しも消さない = 前の物の共有の途中かもしれない）
         guard let record = lookupOrExpire(origin) else { return }
         switch record.kind {
@@ -73,27 +77,28 @@ public protocol VideoProbing: Sendable { func probe(url: URL) async -> (playable
         }
     }
 
-    /// ビューアを閉じる。閉じて、開く操作の番号を進め、写しを消す（取得は取り消さない）
+    /// ビューアを閉じる。閉じて、写しを消し、開いていた取得元を無効にする（動画の確かめから戻っても出ない）。取得は取り消さない。後から開き始めた別の物は無効にしない
     public func close() {
         clearShown()
         app.mediaStore.removeExportCopies()
-        app.media.invalidateOpen()
+        if let current { app.media.invalidateOpen(current) }   // もう無効な取得元なら、何も起きない
     }
 
     /// app.media.state が変わるたびに、**RootView の1か所だけ**が呼ぶ。.done は、その取得元の openToken をまだ扱っていなければ open を1回（同じ番号の .done がもう一度来ても何もしない）。
-    /// .failed は、同じく1回だけ app.showToast（「開けませんでした: <message>」）。.startFailed は、同じく1回だけ「通信中のPCに接続できませんでした」。ほかの状態では何もしない
+    /// .failed は、同じく1回だけ app.showToast（「開けませんでした: <message>」）。.startFailed は、同じく1回だけ「通信中のPCに接続できませんでした」。ほかの状態では何もしない。
+    /// **今の取得元の知らせだけを扱う**（片付けの後や、別の物を開いた後に遅れて来た知らせは、番号も覚えず、文も出さない）
     public func mediaStateChanged(_ state: MediaState) async {
         switch state {
         case .done(let origin, _, _, _, _):
-            guard lastDoneToken != origin.openToken else { return }
+            guard app.media.isCurrent(origin), lastDoneToken != origin.openToken else { return }
             lastDoneToken = origin.openToken
             await open(origin)
         case .failed(let origin, let text):
-            guard lastFailedToken != origin.openToken else { return }
+            guard app.media.isCurrent(origin), lastFailedToken != origin.openToken else { return }
             lastFailedToken = origin.openToken
             app.showToast("開けませんでした: " + text)
         case .startFailed(let origin):
-            guard lastStartFailedToken != origin.openToken else { return }
+            guard app.media.isCurrent(origin), lastStartFailedToken != origin.openToken else { return }
             lastStartFailedToken = origin.openToken
             app.showToast("通信中のPCに接続できませんでした")
         case .idle, .fetching:
