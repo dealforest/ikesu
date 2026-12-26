@@ -68,6 +68,28 @@ public final class SecureMediaStore {   // スレッドの保護は持たない�
         return root.appendingPathComponent("\(Self.safeID(id)).part")
     }
 
+    /// 取得の途中の作りかけ（`<id>.part`）を、保護してから開く。順: フォルダを作って保護する → 前の作りかけを消す →
+    /// 空の作りかけを作る → それを保護する → 書き込み用のハンドルを開く。どこかで失敗したら、作りかけを消して投げる
+    /// （保護できない作りかけに、1バイトも書かせない）。呼び出し側は、返ったハンドルにだけ書く
+    public func openTemp(for id: String) throws -> (url: URL, handle: FileHandle) {
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: root.path) {
+            try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        }
+        try protect(root)
+        let url = root.appendingPathComponent("\(Self.safeID(id)).part")
+        try? fm.removeItem(at: url)
+        try Data().write(to: url)
+        do {
+            try protect(url)
+            let handle = try FileHandle(forWritingTo: url)
+            return (url, handle)
+        } catch {
+            try? fm.removeItem(at: url)
+            throw error
+        }
+    }
+
     /// 置き場のファイルの拡張子。**届いた MIME と種類から決めた一覧だけを使い、届いた名前からは取らない**（一覧は bridge の internal/bridge/android/media_fetch.go:31-50 の10種類。一覧に無ければ "bin"）
     public static func fileExtension(mime: String, kind: String) -> String {
         switch (kind, mime.lowercased()) {
@@ -123,7 +145,9 @@ public final class SecureMediaStore {   // スレッドの保護は持たない�
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         let expires = Date(timeIntervalSince1970: record.expiresAt)
         if now() >= expires {
-            removeEntry(id)
+            // もう分かっている情報と中身だけを消す（置き場の一覧は読まない）。ほかの拡張子の残りは prune に任せる
+            try? FileManager.default.removeItem(at: infoURL(id))
+            try? FileManager.default.removeItem(at: url)
             return nil
         }
         return (url, record.name, record.mime, record.kind, expires)

@@ -166,4 +166,60 @@ final class SecureMediaStoreProtectionTests: XCTestCase {
         XCTAssertLessThan(elapsed, .seconds(2))
         XCTAssertEqual(files(), [], "期限切れは全部消える")
     }
+
+    // MARK: 作りかけ（openTemp）の保護
+
+    func testOpenTempWithFolderProtectionFailureLeavesNothing() throws {
+        flags.failure = { [root = root!] in $0 == root }
+        XCTAssertThrowsError(try store.openTemp(for: "t1")) { XCTAssertEqual($0 as? ProtectFailure, ProtectFailure()) }
+        XCTAssertEqual(files(), [], "フォルダの保護に失敗したら、作りかけも作らない")
+    }
+
+    func testOpenTempWithFileProtectionFailureRemovesThePart() throws {
+        flags.failure = { $0.pathExtension == "part" }
+        XCTAssertThrowsError(try store.openTemp(for: "t2")) { XCTAssertEqual($0 as? ProtectFailure, ProtectFailure()) }
+        XCTAssertEqual(files(), [], "作りかけの保護に失敗したら、作りかけを消して投げる")
+    }
+
+    func testOpenTempReplacesAStalePartWithAnEmptyOne() throws {
+        try Data("old-bytes".utf8).write(to: store.tempURL(for: "t3"))
+        let opened = try store.openTemp(for: "t3")
+        try opened.handle.write(contentsOf: Data([1, 2]))
+        try opened.handle.close()
+        XCTAssertEqual(try Data(contentsOf: opened.url), Data([1, 2]), "前の作りかけは作り直す（前の中身は残らない）")
+        XCTAssertEqual(files().count, 1)
+        XCTAssertTrue(files().allSatisfy { $0.hasSuffix("t3.part") })
+    }
+
+    func testOpenTempHandleWritesOnlyAfterProtectionSucceeds() throws {
+        let opened = try store.openTemp(for: "t4")
+        defer { try? opened.handle.close() }
+        XCTAssertEqual(opened.url.lastPathComponent, "t4.part")
+        XCTAssertEqual(try Data(contentsOf: opened.url), Data())
+    }
+
+    // 期限切れを1件見るたびに、置き場の一覧を読まない（情報と中身だけを消す）。2,000 件を順に lookup しても1秒以内に全部消える
+    func testLookupOfTwoThousandExpiredItemsRemovesEachWithinOneSecond() throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let expires = t0.addingTimeInterval(24 * 3600).timeIntervalSince1970
+        for i in 0..<2_000 {
+            let json = #"{"name":"f.png","mime":"image/png","kind":"image","storedAt":\#(t0.timeIntervalSince1970),"expiresAt":\#(expires)}"#
+            try Data(json.utf8).write(to: root.appendingPathComponent("e\(i).json"))
+            try Data([0x41]).write(to: root.appendingPathComponent("e\(i).png"))
+            try Data([0x42]).write(to: root.appendingPathComponent("e\(i).webp"))   // ほかの拡張子の残り（lookup は触らない）
+        }
+        makeStore(now: t0.addingTimeInterval(24 * 3600 + 1))
+        let start = ContinuousClock.now
+        for i in 0..<2_000 {
+            XCTAssertNil(store.lookup(id: "e\(i)"))
+        }
+        let elapsed = ContinuousClock.now - start
+        XCTAssertLessThan(elapsed, .seconds(1))
+        let left = files()
+        XCTAssertEqual(left.count, 2_000, "lookup は情報と中身だけを消し、残りは prune に任せる")
+        XCTAssertTrue(left.allSatisfy { $0.hasSuffix(".webp") })
+        store.prune()
+        XCTAssertEqual(files(), [], "prune が残りを消す")
+    }
 }

@@ -1,7 +1,7 @@
 import XCTest
 import CryptoKit
 import IkesuProtocol
-import IkesuCore
+@testable import IkesuCore
 import IkesuLink
 
 /// MediaFetcher（設計 7.7・7.6 の番号と実体の表・メディアの取得の行）の試験。
@@ -31,12 +31,16 @@ final class MediaFetcherTests: XCTestCase {
     // MARK: 土台
 
     /// 登録した PC を並べ、`operable` の PC だけ握手して操作できる状態にする（署名は1回で、全部の見出しだけの PC にまとめて送る）
-    private func boot(_ all: [String] = ["A"], operable: [String] = ["A"]) async throws {
+    private func boot(_ all: [String] = ["A"], operable: [String] = ["A"], protect: ((URL) throws -> Void)? = nil) async throws {
         ids = all
         rig = Rig()
         rig.cm.setForeground(true)
         rig.cm.setMachines(all.map { rig.mach($0) })
-        store = SecureMediaStore(root: ensureRoot())
+        if let protect {
+            store = SecureMediaStore(root: ensureRoot(), now: Date.init, protect: protect)
+        } else {
+            store = SecureMediaStore(root: ensureRoot())
+        }
         fetcher = MediaFetcher(connections: rig.cm, store: store)
         for id in operable { try await handshake(rig, id, link(id)) }
         if !operable.isEmpty {
@@ -462,7 +466,38 @@ final class MediaFetcherTests: XCTestCase {
         XCTAssertEqual(entries(), [])
     }
 
-    /// 作りかけの一時ファイルが作れない（置き場の場所にファイルがあって、フォルダにできない）なら、失敗にする
+    // 保護の設定だけが失敗する時: 最初の1片も保存されず、作りかけ（.part）は残らず、取得は失敗になる（フォルダ・ファイルの2通り）
+    private struct ProtectFailure: Error {}
+
+    /// 保護の設定を失敗させて、取得を始め、最初の片まで流す。結果（失敗の文・置き場の中身・取り消しの送り）だけを返す
+    private func runWithProtectionFailure(_ fail: @escaping (URL) -> Bool) async throws -> (message: String?, entries: [String], cancels: [String], rid: String) {
+        try await boot(protect: { url in if fail(url) { throw ProtectFailure() } })
+        let opened = open()
+        let rid = lastRID(link("A"))
+        feed(meta(rid, size: .int(4)))
+        let message = failedMessage(fetcher.state)
+        // 失敗の後で片が届いても、何も書かない（作りかけのハンドルは無い）
+        feed(chunk(rid, 0, Data([1, 2, 3, 4])))
+        XCTAssertTrue(opened)
+        return (failedMessage(fetcher.state) ?? message, entries(), cancelIDs(link("A")), rid)
+    }
+
+    func testFolderProtectionFailureWritesNoFirstPieceAndFailsFetch() async throws {
+        let root = ensureRoot()
+        let r = try await runWithProtectionFailure { $0 == root }
+        XCTAssertEqual(r.message, "一時ファイルを開けませんでした", "取得が失敗になる")
+        XCTAssertEqual(r.entries, [], "作りかけ（.part）も、最初の1片の中身も、置き場に残らない")
+        XCTAssertEqual(r.cancels, [r.rid], "取り消しを1通送る")
+    }
+
+    func testFileProtectionFailureWritesNoFirstPieceAndFailsFetch() async throws {
+        let r = try await runWithProtectionFailure { $0.pathExtension == "part" }
+        XCTAssertEqual(r.message, "一時ファイルを開けませんでした", "取得が失敗になる")
+        XCTAssertEqual(r.entries, [], "作りかけ（.part）も、最初の1片の中身も、置き場に残らない")
+        XCTAssertEqual(r.cancels, [r.rid], "取り消しを1通送る")
+    }
+
+    /// 作りかけのファイルが作れない（置き場の場所にファイルがあって、フォルダにできない）なら、失敗にする
     func testPartialFileCannotBeCreatedFailsCleanly() async throws {
         try Data().write(to: ensureRoot())   // 置き場のフォルダの代わりに、ファイルを置く
         try await boot()

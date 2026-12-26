@@ -195,13 +195,15 @@ public enum MediaState: Equatable, Sendable {
         }
         guard let size = m["size"]?.intValue, size >= 1 else { return fail(a, "サイズが正しくありません", sendCancel: true) }
         guard size <= limit else { return fail(a, "サイズが上限を超えています", sendCancel: true) }
-        let url = store.tempURL(for: a.origin.cacheId)
-        a.partialURL = url
-        guard FileManager.default.createFile(atPath: url.path, contents: nil),
-              let handle = try? FileHandle(forWritingTo: url) else {
+        // 保護できない作りかけには書かない（openTemp が、保護してからハンドルを返す）
+        let opened: (url: URL, handle: FileHandle)
+        do {
+            opened = try store.openTemp(for: a.origin.cacheId)
+        } catch {
             return fail(a, "一時ファイルを開けませんでした", sendCancel: true)
         }
-        a.handle = handle
+        a.partialURL = opened.url
+        a.handle = opened.handle
         a.metaSeen = true
         a.total = size
         a.kindText = kindText
