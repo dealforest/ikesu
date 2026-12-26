@@ -156,7 +156,7 @@ public enum MediaLinkFinder {
         return lo < covered.count && covered[lo].lowerBound < range.upperBound
     }
 
-    /// Java の URLDecoder と同じく %XX を復号する（+ は残す）。%の後ろに16進2字が無ければ nil。
+    /// %XX を復号する。Android（Java の URLDecoder）は + を空白に変えるが、ファイルのパスの + は + なので残す（C9）。%の後ろに16進2字が無ければ nil。
     private static func percentDecode(_ s: String) -> String? {
         let bytes = Array(s.utf8)
         var out: [UInt8] = []
