@@ -47,20 +47,23 @@ import IkesuLink
     public private(set) var message: String?
     /// **番号の決まり（このクラスの、待ちの全部に同じ1文）: 待ちから戻るたびに（speech.requestAccess() の返り・speech.stop() の返りと投げ・5秒の時計）、番号を見て、違えば何もしない**（state にも message にも触らず、知らせも出さず、speech.cancel() も呼ばない。後から始まった別の録音・文字起こしを壊さない）。
     /// 番号が進む時の全部は 設計 7.6「番号と実体の表」。**持ち主・行き先（判断待ちの id・PC）・送り先（target）・restoreToInputLine は、始めた時の値を、その処理の手元に持つ**（待ちから戻った後に owner を読み直さない）。
-    /// **始める手順（startForScreen・startForComment で同じ）**: state が .idle でなければ何もしない。state = .preparing と owner を入れ、番号を進めてから、speech.requestAccess() を待つ。戻って番号が同じなら、**その場で（await をはさまずに）speech.start()**。許可が false = message「録音を始められませんでした: マイクと音声認識が許可されていません」、start が投げた = message「録音を始められませんでした: <理由>」。どちらも .idle に戻す。成功なら .recording。
+    /// **始める手順（startForScreen・startForComment で同じ）**: state が .idle でなければ何もしない。**state = .preparing と owner は、押した時に、その場で（同期で）入れる**（呼ぶ側が Task を作ると、動き出すまでの間に来た鍵・詳細を閉じた、の片付けをすり抜けて、後から始まる）。番号を進めてから、speech.requestAccess() を待つ。戻って番号が同じなら、**その場で（await をはさまずに）speech.start()**。許可が false = message「録音を始められませんでした: マイクと音声認識が許可されていません」、start が投げた = message「録音を始められませんでした: <理由>」。どちらも .idle に戻す。成功なら .recording。
     /// **準備中（.preparing）は、止まる条件も知らせも、録音中と全部同じ**（例外は無い。準備中に詳細を離れたら、止めて「画面を移ったので、録音を止めました」）
     /// PC の画面へ打つ。**始めた時の送り先（app.screen.currentTarget()。無ければ nil）を覚える**。文字になったら: 始めた時の PC を見ていない → 捨てる。見ていて、覚えた送り先で screen.input(_:target:) が .sent → 打てた。**それ以外（.sent でない全部。送り先が無い・無効になった = 切れた・鍵・画面が閉じた・開き直された、で input を呼ばない時も）→ 送らずに、restoreToInputLine に渡す**（切れてつなぎ直した後の別の画面へは打たない。K/ScreenActivity.kt:1066-1078）。**送る先としては、今の送り先を取り直さない**。理由の文は、今の sendBlock の failureText（渡す画面の番号は、ScreenRouting.sendBlock のコメントのとおり、今の物。今は送れる状態 = .none でも、送り先が無効なら .none の文）。知らせと認証は、設計 6.7 の「送れなかった時の知らせと認証」の表の、声の文字の行
-    public func startForScreen(restoreToInputLine: @escaping (String) -> Void) async {
+    /// 返すのは、録音が始まるまで（または、やめるまで）の Task（始めなかった時は nil）。画面は待たない。試験が待つ
+    @discardableResult public func startForScreen(restoreToInputLine: @escaping (String) -> Void) -> Task<Void, Never>? {
         message = nil
-        guard state == .idle else { return }
+        guard state == .idle else { return nil }
         let source = app.screen.source
-        await begin(.screen(source: source ?? ""), source: source, target: app.screen.currentTarget(), restore: restoreToInputLine)
+        return begin(.screen(source: source ?? ""), source: source, target: app.screen.currentTarget(), restore: restoreToInputLine)
     }
-    /// コメントへ足す。文字になったら、**その判断待ちの下書き（app.answers）に VoiceText.append で足す**（詳細を離れていても足す）。**足すのは、その判断待ちが store.items にあり、status が .idle・.failed の時だけ。ほかは、黙って捨てる**（知らせを出さない。文字にしている間は answer(voiceBusy:) が送らせないので、「送った後に終わる」は、画面の操作からは起きない）
-    public func startForComment(decisionId: String, source: String) async {
+    /// コメントへ足す。文字になったら、**その判断待ちの下書き（app.answers）に VoiceText.append で足す**（詳細を離れていても足す）。**足すのは、その判断待ちが store.items にあり、その PC の本文を読めて（canReadBody。切れて閲覧のみ、を含む）、status が .idle・.failed の時だけ。ほかは、黙って捨てる**（知らせを出さない。文字にしている間は answer(voiceBusy:) が送らせないので、「送った後に終わる」は、画面の操作からは起きない）
+    /// **PC は、判断待ちから引く**（呼ぶ側に渡させない。別の PC を渡すと、その PC の鍵がかかっても止まらない）。一覧に無い・見出しだけ（鍵がかかった後）なら、始めない
+    @discardableResult public func startForComment(decisionId: String) -> Task<Void, Never>? {
         message = nil
-        guard state == .idle else { return }
-        await begin(.comment(decisionId: decisionId), source: source, target: nil, restore: nil)
+        guard state == .idle,
+              let item = app.store.items.first(where: { $0.id == decisionId }), !app.connections.isLocked(item) else { return nil }
+        return begin(.comment(decisionId: decisionId), source: item.source, target: nil, restore: nil)
     }
     /// 録音を止めて、結果を行き先へ。空 =「声を聞き取れませんでした」、SpeechFailure.noAudio =「録音できませんでした」、.failed = その文（無ければ「文字起こしに失敗しました」）。5秒で返らなければ speech.cancel() して「文字起こしに失敗しました」。**stop() の返り・投げ・5秒の時計のどれも、上の番号の決まりを通す**（文字にしている間に cancel()・片付けで止まり、その後に別の録音が始まっていれば、遅れた結果も時計も、何もしない）
     public func stop() async {
@@ -126,16 +129,22 @@ import IkesuLink
     // MARK: 内部
 
     /// 録音を始める手順（startForScreen・startForComment の共通）
-    private func begin(_ owner: Owner, source: String?, target: SendTarget?, restore: ((String) -> Void)?) async {
+    private func begin(_ owner: Owner, source: String?, target: SendTarget?, restore: ((String) -> Void)?) -> Task<Void, Never>? {
         guard speech.isAvailable else {
             message = "この端末では端末内の文字起こしが使えません"
-            return
+            return nil
         }
         number += 1
         let n = number
         session = Session(number: n, owner: owner, source: source, target: target, restore: restore)
         self.owner = owner
         state = .preparing
+        return Task { [weak self] in await self?.prepare(number: n) }
+    }
+
+    /// 許可を待ち、返ったら、その場で録音を始める
+    private func prepare(number n: Int) async {
+        guard number == n else { return }   // 動き出す前に、取り消し・片付けがあった（許可も聞かない）
         let granted = await speech.requestAccess()
         guard number == n else { return }   // 準備の間に、取り消し・詳細を離れた・画面の出来事が起きた。何もしない
         guard granted else {
@@ -169,7 +178,8 @@ import IkesuLink
             app.showToast(block.failureText)
             if block == .locked { app.unlockTapped() }   // 鍵がかかっている: 認証を1回出す（(a) の ③）
         case .comment(let decisionId):
-            guard app.store.items.contains(where: { $0.id == decisionId }) else { return }   // 判断待ちが無くなった: 黙って捨てる
+            guard let item = app.store.items.first(where: { $0.id == decisionId }) else { return }   // 判断待ちが無くなった: 黙って捨てる
+            guard app.connections.canReadBody(source: item.source) else { return }   // 鍵がかかった PC の下書きへは入れない（切れて閲覧のみなら、読めるので入れる）
             switch app.answers.status(for: decisionId) {
             case .idle, .failed: break
             default: return   // 送った後・送信中: 黙って捨てる
