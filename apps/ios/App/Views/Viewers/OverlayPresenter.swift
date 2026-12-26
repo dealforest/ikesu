@@ -20,11 +20,7 @@ struct OverlayPresenter: ViewModifier {
                 if app.overlayHost == host {
                     VStack(spacing: 8) {
                         MediaProgressView(app: app)
-                        if let text = app.ui.toast {
-                            Text(text)
-                                .padding(8)
-                                .background(.thinMaterial, in: Capsule())
-                        }
+                        ToastView(app: app)
                     }
                     .padding()
                 }

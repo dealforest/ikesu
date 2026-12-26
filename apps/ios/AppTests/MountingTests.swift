@@ -53,7 +53,8 @@ import IkesuFeatures
                                                 operateKey: SecureEnclaveOperateKey(secrets: MemorySecrets()),
                                                 machinesFile: folder.appendingPathComponent("machines.json"),
                                                 mediaRoot: folder))
-        let window = try mountForTest(RootView(app: app, cover: cover))
+        let models = ScreenModels(app: app)
+        let window = try mountForTest(RootView(app: app, cover: cover, models: models))
         defer {
             cover.hide()
             window.isHidden = true
@@ -69,7 +70,8 @@ import IkesuFeatures
                                                 operateKey: SecureEnclaveOperateKey(secrets: MemorySecrets()),
                                                 machinesFile: folder.appendingPathComponent("machines.json"),
                                                 mediaRoot: folder))
-        let window = try mountForTest(RootView(app: app, cover: cover))
+        let models = ScreenModels(app: app)
+        let window = try mountForTest(RootView(app: app, cover: cover, models: models))
         defer {
             cover.hide()
             window.isHidden = true
@@ -87,7 +89,8 @@ import IkesuFeatures
                                                 machinesFile: folder.appendingPathComponent("machines.json"),
                                                 mediaRoot: folder))
         XCTAssertTrue(try marksWithoutScene(Color.clear.background(TestMark(id: "mark.test.bare"))).contains("mark.test.bare"), "対照: 場面が無くても、描いた物は見つかる")
-        XCTAssertFalse(try marksWithoutScene(RootView(app: app, cover: cover)).contains("mark.root.content"))
+        let models = ScreenModels(app: app)
+        XCTAssertFalse(try marksWithoutScene(RootView(app: app, cover: cover, models: models)).contains("mark.root.content"))
     }
 
     /// 場面の無い窓に載せて配置し、出た目印の名前を集める
@@ -117,9 +120,10 @@ import IkesuFeatures
                                                 operateKey: SecureEnclaveOperateKey(secrets: MemorySecrets()),
                                                 machinesFile: folder.appendingPathComponent("machines.json"),
                                                 mediaRoot: folder))
-        let first = try mountForTest(RootView(app: app, cover: cover))
+        let models = ScreenModels(app: app)
+        let first = try mountForTest(RootView(app: app, cover: cover, models: models))
         let mark6 = await testMarkAppears("mark.root.content", in: first); XCTAssertNotNil(mark6)
-        let second = try mountForTest(RootView(app: app, cover: cover))
+        let second = try mountForTest(RootView(app: app, cover: cover, models: models))
         defer {
             cover.hide()
             first.isHidden = true

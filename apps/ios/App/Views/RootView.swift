@@ -9,19 +9,28 @@ struct RootView: View {
     let app: AppModel
     let cover: PrivacyCoverWindow
     @State private var attached = false   // **この場面への取り付け（覆い → 収録の最初の値）が済んだか。初めは false**（新しい RootView ごとに false から始まる。前の場面の値を使わない）
+    let models: ScreenModels   // IkesuApp.init が1回だけ作ったもの。ここでは作らない
 
     var body: some View {
         Group {
             if attached {
                 NavigationStack {
-                    Color.black
-                        .ignoresSafeArea()
+                    ScreenView(app: app, screen: models.screen, keys: models.keys, input: models.input,
+                               native: models.native, files: models.files, panel: models.panel,
+                               viewer: models.viewer, voice: models.voice, touch: models.touch,
+                               settings: models.settings, pairing: models.pairing, models: models)
+                        .toolbar(.hidden, for: .navigationBar)
+                        .modifier(OverlayPresenter(app: app, viewer: models.viewer, host: .root))
                         .background(TestMark(id: "mark.root.content"))
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("root.content")
                 .onChange(of: phase, initial: true) { _, now in
                     Self.forward(now, to: app)
+                }
+                // ビューアを開くかの判断（メディアの取得の状態）は、ここの1か所だけ。viewer に渡す
+                .onChange(of: app.media.state, initial: true) { _, state in
+                    Task { await models.viewer.mediaStateChanged(state) }
                 }
             } else {
                 Color.black.ignoresSafeArea()

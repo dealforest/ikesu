@@ -8,6 +8,8 @@ struct VoiceButton: View {
     let owner: VoiceModel.Owner
     let canStart: Bool
     let start: () -> Void
+    /// 理由の文を、ボタンの横に並べるか（判断待ちの詳細は true。PC の画面は false で、文は入力欄の上に出す）
+    var showsMessage = true
 
     private var recordingHere: Bool { voice.owner == owner && voice.state == .recording }
 
@@ -22,7 +24,10 @@ struct VoiceButton: View {
     }
 
     /// 理由の文。持ち主が今の物か、持ち主が無い（待ちが終わって戻った後の失敗の文）時だけ出す。ほかの持ち主の録音の失敗は、このボタンには出さない
-    private var shownMessage: String? {
+    private var shownMessage: String? { Self.shownMessage(voice, owner: owner) }
+
+    /// 理由の文を出すかの判定（1つの関数。PC の画面が入力欄の上に文を出す時も、これを使う）
+    static func shownMessage(_ voice: VoiceModel, owner: VoiceModel.Owner) -> String? {
         guard let message = voice.message else { return nil }
         return voice.owner == nil || voice.owner == owner ? message : nil
     }
@@ -30,7 +35,7 @@ struct VoiceButton: View {
     var body: some View {
         HStack(alignment: .center, spacing: 8) {
             button
-            if let message = shownMessage {
+            if showsMessage, let message = shownMessage {
                 Text(message)
                     .font(.footnote)
                     .foregroundStyle(.red)

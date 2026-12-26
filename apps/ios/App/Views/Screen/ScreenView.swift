@@ -1,0 +1,310 @@
+import SwiftUI
+import IkesuCore
+import IkesuLink
+import IkesuFeatures
+
+/// 端末の入力欄が編集中かを、ボタンの処理（端末を押した時）から読むための箱（@State に1つ）
+@MainActor final class KeyboardFocusFlag {
+    var editing = false
+}
+
+/// 前の物が閉じ切るまで待つ、写真・ファイルを選ぶ画面の依頼（送り先は、依頼した時の物）
+private struct PendingPick {
+    let kind: PickKind
+    let target: SendTarget
+}
+
+/// PC の画面。端末・追加のキー・入力欄を縦に並べ、上の帯と、エラーの帯・状態の文言を端末の上に重ねる。
+/// 出すもの（短いシート・設定・判断待ちのパネル・ビューア）は、それぞれのモデルが決め、ここは値を出して操作をモデルへ渡すだけ。
+struct ScreenView: View {
+    let app: AppModel
+    let screen: ScreenModel
+    let keys: ExtraKeysModel
+    let input: InputLineModel
+    let native: NativeUiModel
+    let files: FileSendModel
+    let panel: DecisionsPanelModel
+    let viewer: ViewerModel
+    let voice: VoiceModel
+    let touch: TerminalInteractionModel
+    let settings: SettingsModel
+    let pairing: PairingModel
+    /// 📎 の選択（追加のキーの .pickFile）の入口を入れるため、画面のモデルの入れ物を受け取る（作るのは IkesuApp.init だけ）
+    let models: ScreenModels
+
+    @State private var box = HardwareKeyBox()
+    @State private var picks = PickerSheetState<SendTarget>()
+    @State private var attachShown = false
+    @State private var flag = KeyboardFocusFlag()
+    @State private var pendingPick: PendingPick?
+    @FocusState private var inputFocused: Bool
+
+    /// PC の画面から出す短いシートの、今の1つ（出していなければ nil）
+    private var shortSheet: ShortSheet? {
+        ShortSheet.resolve(native: native.shownID != nil, longPress: touch.menu != nil,
+                           paneText: touch.paneText != nil, machines: app.ui.showMachines)
+    }
+    /// PC の画面が自分のシート（短いシート・📎 の選択）を出しているか。写真・書類を選ぶ画面は、ここでは数えない
+    private var screenSheetShown: Bool { shortSheet != nil || attachShown }
+    /// 上に何かが出ている（設定・狭い幅のパネル・PC の画面の短いシートと選ぶ画面・ビューア）
+    private var presenting: Bool { app.overlayHost != .root || viewer.hasContent }
+    /// 端末をキーボードで縮めるか（1つの値）
+    private var shrinks: Bool {
+        KeyFocusPolicy.shrinksTerminalForKeyboard(inputFocused: inputFocused, commentFocused: app.ui.commentFocused,
+                                                  compactWidth: app.ui.compactWidth)
+    }
+
+    var body: some View {
+        column
+            .modifier(AdaptiveLayout(app: app, screen: screen, panel: panelView))
+            .sheet(isPresented: .presented({ shortSheet != nil }, closed: { closeShortSheet() }),
+                   onDismiss: { flushPendingPick() }) {
+                shortSheetBody
+            }
+            .sheet(isPresented: .presented({ app.ui.showSettings }, closed: { app.closeSettings() })) {
+                settingsSheet
+            }
+            .confirmationDialog("", isPresented: .presented({ attachShown }, closed: { attachShown = false }),
+                                titleVisibility: .hidden) {
+                Button("写真（カメラロール）") { pick(.sendPhoto) }
+                Button("ファイル（ファイラー）") { pick(.sendDocument) }
+                Button("やめる", role: .cancel) {}
+            }
+            .modifier(PickerSheetHost(app: app, state: picks, onPicked: deliver))
+            .onAppear(perform: wire)
+            .onChange(of: screenSheetShown, initial: true) { _, shown in
+                screen.screenSheetChanged(shown: shown)
+            }
+            .onChange(of: inputFocused) { _, now in
+                flag.editing = now
+            }
+            .onChange(of: attachShown) { _, shown in
+                if !shown { flushPendingPick() }
+            }
+    }
+
+    // MARK: 組み立て（body を短く分ける）
+
+    /// 上の帯・端末・追加のキー・入力欄の縦の列。端末の広さは、キーボードで縮めるかの1つの値で決まる
+    private var column: some View {
+        VStack(spacing: 0) {
+            ScreenToolbar(app: app, screen: screen)
+            terminalArea
+            bottomArea
+        }
+        .ignoresSafeArea(shrinks ? [] : .keyboard, edges: .bottom)
+        .background(HardwareKeyHost(box: box, input: input, screenOperable: screen.screenOperable, presenting: presenting))
+        .background {
+            if app.screen.acceptsUserInput {
+                TestMark(id: "mark.screen.accepts")
+            }
+        }
+    }
+
+    /// 端末。帯（エラーの帯・帯の状態の文）は端末の上に重ね、端末の広さを変えない。中央の状態の文も重ねる
+    private var terminalArea: some View {
+        TerminalContainer(app: app) { host in
+            host.touch.model = touch
+            host.touch.host = host
+            host.touch.installRecognizers()
+            touch.terminalAttached()
+        }
+        .overlay(alignment: .top) {
+            topBanners
+        }
+        .overlay {
+            centerStatus
+        }
+    }
+
+    @ViewBuilder private var topBanners: some View {
+        VStack(spacing: 6) {
+            if let banner = app.ui.banner {
+                ErrorBanner(text: banner.text, identifier: "screen.banner") { app.dismissBanner() }
+            }
+            if let result = screen.status, result.place == .banner {
+                ScreenStatusView(result: result, onAction: act)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+            }
+        }
+        .padding(8)
+    }
+
+    @ViewBuilder private var centerStatus: some View {
+        if let result = screen.status, result.place == .center {
+            ScreenStatusView(result: result, onAction: act)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                .padding(16)
+        }
+    }
+
+    /// 追加のキーと、いつも出ている1行（ESC・入力欄・🎤・⏎）
+    private var bottomArea: some View {
+        VStack(spacing: 4) {
+            ExtraKeysView(keys: keys)
+                .overlay(alignment: .topTrailing) {
+                    keyboardHideButton
+                }
+            voiceMessage
+            InputLineView(input: input, keys: keys, placeholder: screen.inputPlaceholder,
+                          enabled: screen.inputFieldEnabled, focus: $inputFocused) {
+                voiceButton
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.bottom, 4)
+    }
+
+    /// 🎤の持ち主は、この PC の画面（source）
+    private var voiceOwner: VoiceModel.Owner { .screen(source: app.screen.source ?? "") }
+
+    /// 🎤。押せるかは VoiceModel.buttonEnabled の1つだけで決める。理由の文は、下の行の上に出す（ここには出さない）
+    private var voiceButton: some View {
+        VoiceButton(voice: voice, owner: voiceOwner, canStart: true, start: { models.startVoice() }, showsMessage: false)
+            .accessibilityIdentifier("screen.voice")
+    }
+
+    /// 🎤 の理由の文。入力欄の幅を取らず、入力欄の行の上に折り返して出す（判定は VoiceButton.shownMessage の1つ）
+    @ViewBuilder private var voiceMessage: some View {
+        if let message = VoiceButton.shownMessage(voice, owner: voiceOwner) {
+            Text(message)
+                .font(.footnote)
+                .foregroundStyle(.red)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("screen.voice.message")
+        }
+    }
+
+    /// キーボードを閉じる（入力欄にフォーカスがある間だけ。取っ手の段の右端）。段の高さは変わらない
+    @ViewBuilder private var keyboardHideButton: some View {
+        if inputFocused {
+            Button {
+                inputFocused = false
+                box.controller?.takeKeys()
+            } label: {
+                Image(systemName: "keyboard.chevron.compact.down")
+                    .padding(6)
+            }
+            .accessibilityLabel("キーボードを閉じる")
+            .accessibilityIdentifier("screen.keyboard.hide")
+        }
+    }
+
+    /// 短いシート（ただ1つ）の中身。ikesu のメニュー・ダイアログ、長押しのメニュー、ペインの文字、PC 名の一覧
+    @ViewBuilder private var shortSheetBody: some View {
+        switch shortSheet {
+        case .native?:
+            NativeSheet(native: native)
+                .id(native.shownID)
+                .interactiveDismissDisabled(native.dismissDisabled)
+        case .longPress?:
+            LongPressMenuSheet(model: touch)
+        case .paneText?:
+            PaneTextSheet(model: touch)
+        case .machines?:
+            MachineListSheet(app: app, screen: screen)
+        case nil:
+            EmptyView()
+        }
+    }
+
+    /// 設定。エラーの帯は、設定の中身の上に積む（重ねない = 「閉じる」を隠さない）
+    private var settingsSheet: some View {
+        VStack(spacing: 0) {
+            if let banner = app.ui.banner {
+                ErrorBanner(text: banner.text, identifier: "settings.banner") { app.dismissBanner() }
+                    .padding(8)
+            }
+            SettingsView(settings: settings, pairing: pairing,
+                         qrPreview: app.deps.qr as? (any QRPreviewProviding))
+                .modifier(OverlayPresenter(app: app, viewer: viewer, host: .settings))
+        }
+    }
+
+    /// 判断待ちのパネル（広い幅では横に並び、狭い幅では AdaptiveLayout がシートで出す）
+    private var panelView: some View {
+        DecisionsPanel(app: app, panel: panel, voice: voice)
+            .modifier(OverlayPresenter(app: app, viewer: viewer, host: .panel))
+    }
+
+    // MARK: 操作（モデルへ渡すだけ）
+
+    /// 短いシートを払って閉じた時。出ていたものを、それぞれのモデルの閉じる入口へ渡す
+    private func closeShortSheet() {
+        switch shortSheet {
+        case .native?: native.sheetClosed()
+        case .longPress?: touch.dismissMenu()
+        case .paneText?: touch.closePaneText()
+        case .machines?: app.setMachineListShown(false)
+        case nil: break
+        }
+    }
+
+    /// 状態の文のボタン。押すと、その行の動き（設定・認証・開き直す）を、モデルへ渡すだけ
+    private func act(_ button: ScreenStatus.Button) {
+        switch button {
+        case .openSettings: app.openSettings()
+        case .unlock: app.unlockTapped()
+        case .reopen: screen.reopenTapped()
+        case .none, .resume: break
+        }
+    }
+
+    /// 写真・ファイルを選ぶ画面を出す。送り先が取れない時は出さない。短いシート・📎 の選択が出ている間は、閉じ切るまで待つ（出した時に閉じ途中だと、選ぶ画面が出ない）
+    private func pick(_ kind: PickKind) {
+        guard let target = files.begin() else { return }
+        if screenSheetShown {
+            pendingPick = PendingPick(kind: kind, target: target)
+        } else {
+            picks.present(kind, context: target)
+        }
+    }
+
+    /// 待たせていた依頼を、前の物が閉じ切った後に出す（短いシートの onDismiss と、📎 の選択が閉じた時）
+    private func flushPendingPick() {
+        guard let pending = pendingPick, !screenSheetShown else { return }
+        pendingPick = nil
+        picks.present(pending.kind, context: pending.target)
+    }
+
+    /// 選んだ物を、その回の送り先で送る（送り先は、選ぶ画面を出した時の物）
+    private func deliver(_ target: SendTarget, _ items: [PickedItem]) {
+        for item in items {
+            Task { await files.picked(target: target, name: item.name, fileExtension: item.fileExtension, load: item.load) }
+        }
+    }
+
+    /// 画面の側が入れる閉包（モデルは、ここで入れられた物を呼ぶだけ）
+    private func wire() {
+        touch.onPickPhoto = { pick(.sendPhoto) }
+        touch.onPickFile = { pick(.sendDocument) }
+        touch.onShowKeyboard = { inputFocused = true }
+        touch.onTerminalTapped = { [box, flag] in
+            if !flag.editing { box.controller?.takeKeys() }
+        }
+        models.onAttachment = { attachShown = true }
+    }
+}
+
+/// エラーの帯の1行（文と ×）。識別子は、呼ぶ側が決める（PC の画面と設定で違う）
+private struct ErrorBanner: View {
+    let text: String
+    let identifier: String
+    let onClose: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(text)
+                .font(.footnote)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier(identifier)
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+            }
+            .accessibilityLabel("閉じる")
+        }
+        .padding(10)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+    }
+}
