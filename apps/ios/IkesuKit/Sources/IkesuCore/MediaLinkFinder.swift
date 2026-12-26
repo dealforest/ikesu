@@ -110,12 +110,18 @@ public enum MediaLinkFinder {
                 ? a.element.range.lowerBound < b.element.range.lowerBound
                 : a.offset < b.offset
         }.map { $0.element }
-        var seen = Set<String>()
+        // 同じパスは、UTF-16 の並びが同じものだけ（Swift の == は、合成済みの é と e＋結合アクセントを同じと見るので使わない）
+        var seen = Set<[UInt16]>()
         var unique: [DetectedMediaLink] = []
-        for link in ordered where seen.insert(link.normalizedPath).inserted {
+        for link in ordered where seen.insert(Array(link.normalizedPath.utf16)).inserted {
             unique.append(link)
         }
         return unique
+    }
+
+    /// 2つのパスが同じか（UTF-16 の並びで比べる）
+    public static func samePath(_ a: String, _ b: String) -> Bool {
+        a.utf16.elementsEqual(b.utf16)
     }
 
     public static func findAt(_ text: String, startOffset: Int, endOffset: Int) -> DetectedMediaLink? {
