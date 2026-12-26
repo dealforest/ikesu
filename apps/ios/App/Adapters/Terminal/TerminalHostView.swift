@@ -183,6 +183,8 @@ final class TerminalHostView: UIView, TerminalRendering {
         for edge in [t.topEdgeEffect, t.bottomEdgeEffect, t.leftEdgeEffect, t.rightEdgeEffect] { edge.isHidden = true }
         t.getTerminal().changeHistorySize(2000)
         t.getTerminal().setCursorStyle(.steadyBlock)
+        // PC の画面がまだ無い間に、左上のカーソルだけが見えないように隠しておく（PC は、描くたびに「出す」か「隠す」を必ず送る）
+        t.feed(text: "\u{1b}[?25l")
         t.terminalDelegate = ensureRelay()
         return t
     }
