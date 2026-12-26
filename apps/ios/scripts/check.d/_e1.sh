@@ -3,7 +3,7 @@
 
 # 端末1台ぶんの結果だけを消す（ほかの端末・保存の分離の結果は消さない）。引数: iphone か ipad
 e1_clean_device() {
-  rm -rf ".build/ui-$1.xcresult" ".build/app-$1.xcresult"
+  rm -rf ".build/ui-$1.xcresult" ".build/ui-$1-1.xcresult" ".build/ui-$1-2.xcresult" ".build/app-$1.xcresult"
 }
 
 # 保存の分離の結果を消す
@@ -67,33 +67,162 @@ e1_remove_upload() {
   E1_UPLOAD=""
 }
 
-# 1台ぶんの E1: 相手を立てる → UI テスト（本物の相手が要る試験）→ アプリの単体試験と軽い UI テスト → 相手を止める。
-# 引数: 端末の部品名（iphone・ipad）、端末の名前。1つでも失敗したら、そこで止めて失敗で返す。
-e1_device_run() {
-  local d="$1" device="$2" T rc=0
-  e1_clean_device "$d"
-  build_ui_tests "$device" || return 1
-  T="$(env -u BASH_ENV -u ENV "$CHECK_IOS/e2e/run.sh" --env-only)" || return 1
-  E1_HOST_DIR="$T"
-  # 途中で失敗しても、期限や利用者に止められても、相手を残さない
-  trap 'e1_remove_upload || true; e1_stop_host || true' EXIT   # 元の失敗の値を変えない
-  export IKESU_E2E_DIR="$T"
-  export TEST_RUNNER_IKESU_E2E_DIR="$T"
-  UI_TEST_PREPARE=e1_place_upload UI_TEST_ALLOWANCE=180 \
-    run_ui_tests ".build/ui-$d.xcresult" "$device" "UITests/required-e1-$d.txt" || rc=$?
-  if [ "$rc" -eq 0 ]; then
-    check_result ".build/ui-$d.xcresult" "UITests/required-e1-$d.txt" || rc=$?
+# 作る端末の名前の前置き。前の回の消し残しは、この前置きの名前の端末だけを消す。
+E1_DEVICE_PREFIX="ikesu-e1-"
+E1_LANE_UDID=""   # この列が作った端末の UDID（終わりに e1_lane_finish が消す）
+E1_LANE_PIDS=""   # 立てた列のプロセス（利用者に止められた時に、まとめて止める）
+
+# 同じ名前の端末があれば、止めて消す（前の回の消し残し）。引数: 作る端末の名前
+e1_delete_named_device() {
+  local name="$1" pairs nm udid rc=0
+  case "$name" in
+    "$E1_DEVICE_PREFIX"*) ;;
+    *) echo "失敗: 消してよい端末の名前ではない: $name" >&2; return 1 ;;
+  esac
+  pairs="$(xcrun simctl list devices | sed -n 's/^ *\(ikesu-e1-[^(]*[^ (]\) (\([0-9A-Fa-f-]*\)) .*$/\1 \2/p')" \
+    || { echo "失敗: 端末の一覧を取れない" >&2; return 1; }
+  while read -r nm udid; do
+    [ -n "$nm" ] || continue
+    if [ "$nm" = "$name" ]; then
+      e1_drop_device "$udid" || rc=1
+    fi
+  done <<< "$pairs"
+  return "$rc"
+}
+
+# 端末を止めて消す（止まっていても消す）。消せなければ失敗。引数: UDID
+e1_drop_device() {
+  xcrun simctl shutdown "$1" >/dev/null 2>&1 || true   # もう止まっていれば、エラーになるが構わない
+  if ! xcrun simctl delete "$1"; then
+    echo "失敗: 端末を消せない: $1" >&2
+    return 1
   fi
+}
+
+# 端末を作る。作った端末の UDID を標準出力へ。引数: 作る端末の名前, 端末の種類（利用者の端末の名前と同じ機種）
+e1_new_device() {
+  e1_delete_named_device "$1" || return 1
+  if ! xcrun simctl create "$1" "$2"; then
+    echo "失敗: 端末を作れない: $1（$2）" >&2
+    return 1
+  fi
+}
+
+# 1列の後片付け（何度呼んでも同じ）: 置いたファイル・立てた相手・作った端末を消す。1つでも消せなければ失敗で返す。
+e1_lane_finish() {
+  local rc=0
+  e1_remove_upload || rc=1
+  e1_stop_host || rc=1
+  if [ -n "$E1_LANE_UDID" ]; then
+    if e1_drop_device "$E1_LANE_UDID"; then E1_LANE_UDID=""; else rc=1; fi
+  fi
+  return "$rc"
+}
+
+# 立てた列を止めて、終わるまで待つ（利用者に止められた時）。列の中の後片付けが走る。
+e1_stop_lanes() {
+  local p
+  for p in $E1_LANE_PIDS; do kill "$p" 2>/dev/null || true; done
+  wait || true
+  E1_LANE_PIDS=""
+}
+
+# 必須の一覧を、2つの列に分ける（scripts/split-tests.py）。引数: 端末の部品名（iphone・ipad）
+e1_split_lanes() {
+  python3 "$CHECK_SCRIPTS/split-tests.py" --lanes 2 --slow-lists "$CHECK_SCRIPTS/check.d/slow-tests.d" \
+    --out-prefix ".build/e1-$1-lane" "UITests/required-e1-$1.txt"
+}
+
+# UI テストの列（列1・列2）。相手を立てて、分けた一覧で UI テストを流し、相手と作った端末を片付ける。
+# 引数: 端末の部品名, 列の番号, 端末の名前, 分けた一覧, 相手のポートの増分（0 は今のまま）, 作る端末の種類（列1 は空＝渡された端末を使う）
+# 列は別のプロセスで流すので、E1_HOST_DIR・E1_UPLOAD・E1_LANE_UDID は列ごとの値になる。
+e1_lane_ui() {
+  local d="$1" lane="$2" device="$3" list="$4" offset="$5" make="$6" T="" rc=0
+  local relay="${IKESU_IOS_E2E_RELAY_PORT:-8797}" http="${IKESU_IOS_E2E_HTTP_PORT:-8798}"
+  E1_HOST_DIR=""
+  E1_UPLOAD=""
+  E1_LANE_UDID=""
+  # 途中で失敗しても、利用者に止められても、相手・置いたファイル・作った端末を残さない（元の終わりの値は変えない）
+  trap 'e1_lane_finish || true; exit 143' TERM
+  trap 'e1_lane_finish || true; exit 130' INT
+  trap 'e1_lane_finish || true' EXIT
+  if [ -n "$make" ]; then
+    E1_LANE_UDID="$(e1_new_device "$device" "$make")" || rc=1
+  fi
+  if [ "$rc" -eq 0 ]; then
+    # 列2 は、相手のポートを列1と分ける（同じポートでは立てられない）
+    T="$(IKESU_IOS_E2E_RELAY_PORT=$((relay + offset)) IKESU_IOS_E2E_HTTP_PORT=$((http + offset)) \
+      env -u BASH_ENV -u ENV "$CHECK_IOS/e2e/run.sh" --env-only)" || rc=1
+  fi
+  if [ "$rc" -eq 0 ]; then
+    E1_HOST_DIR="$T"
+    export IKESU_E2E_DIR="$T"
+    export TEST_RUNNER_IKESU_E2E_DIR="$T"
+    UI_TEST_PREPARE=e1_place_upload UI_TEST_ALLOWANCE=180 \
+      run_ui_tests ".build/ui-$d-$lane.xcresult" "$device" "$list" || rc=$?
+  fi
+  if ! e1_lane_finish && [ "$rc" -eq 0 ]; then rc=1; fi
+  return "$rc"
+}
+
+# アプリの単体試験と軽い UI テストの列（列3）。相手は要らない。作った端末は終わりに消す。
+# 引数: 端末の部品名, 作る端末の名前, 端末の種類
+e1_lane_app() {
+  local d="$1" device="$2" make="$3" rc=0
+  E1_LANE_UDID=""
+  trap 'e1_lane_finish || true; exit 143' TERM
+  trap 'e1_lane_finish || true; exit 130' INT
+  trap 'e1_lane_finish || true' EXIT
+  E1_LANE_UDID="$(e1_new_device "$device" "$make")" || rc=1
   if [ "$rc" -eq 0 ]; then
     run_ui_tests ".build/app-$d.xcresult" "$device" .build/app-classes.txt "UITests/required-a1-$d.txt" || rc=$?
   fi
-  if [ "$rc" -eq 0 ]; then
-    check_result ".build/app-$d.xcresult" .build/app-classes.txt "UITests/required-a1-$d.txt" || rc=$?
+  if ! e1_lane_finish && [ "$rc" -eq 0 ]; then rc=1; fi
+  return "$rc"
+}
+
+# 1台ぶんの E1: 一覧を2つに分け、列1・列2（UI テスト。別の相手・別の端末）と列3（アプリの単体試験と軽い UI テスト）を同時に流す。
+# 3つとも終わるまで待ち、記録を順に出してから判定する（1つが落ちても、ほかの結果も残す）。
+# 引数: 端末の部品名（iphone・ipad）、端末の名前。1つでも失敗したら失敗で返す。
+e1_device_run() {
+  local d="$1" device="$2" lane rc=0 r1=0 r2=0 r3=0 p1 p2 p3
+  e1_clean_device "$d"
+  build_ui_tests "$device" || return 1
+  e1_split_lanes "$d" || return 1
+
+  trap 'e1_stop_lanes; exit 143' TERM
+  trap 'e1_stop_lanes; exit 130' INT
+  ( e1_lane_ui "$d" 1 "$device" ".build/e1-$d-lane-1.txt" 0 "" ) > ".build/e1-$d-1.log" 2>&1 &
+  p1=$!
+  ( e1_lane_ui "$d" 2 "$E1_DEVICE_PREFIX$d-2" ".build/e1-$d-lane-2.txt" 10 "$device" ) > ".build/e1-$d-2.log" 2>&1 &
+  p2=$!
+  ( e1_lane_app "$d" "$E1_DEVICE_PREFIX$d-3" "$device" ) > ".build/e1-$d-3.log" 2>&1 &
+  p3=$!
+  E1_LANE_PIDS="$p1 $p2 $p3"
+  wait "$p1" || r1=$?
+  wait "$p2" || r2=$?
+  wait "$p3" || r3=$?
+  E1_LANE_PIDS=""
+  trap - TERM INT
+
+  cat ".build/e1-$d-1.log" ".build/e1-$d-2.log" ".build/e1-$d-3.log"
+  if [ "$r1" -ne 0 ] || [ "$r2" -ne 0 ] || [ "$r3" -ne 0 ]; then
+    echo "失敗: 列の終了 列1=$r1 列2=$r2 列3=$r3" >&2
+    rc=1
   fi
-  # 試験が通っても、相手を止められなければ失敗にする（試験の失敗があれば、その値を残す）
-  if ! e1_remove_upload && [ "$rc" -eq 0 ]; then rc=1; fi
-  if ! e1_stop_host && [ "$rc" -eq 0 ]; then rc=1; fi
-  unset IKESU_E2E_DIR TEST_RUNNER_IKESU_E2E_DIR
+
+  # UI テストの2つの結果を1つにして、分ける前の必須の一覧と比べる（分け方で抜けた試験は、ここで落ちる）
+  if [ "$r1" -eq 0 ] && [ "$r2" -eq 0 ]; then
+    if xcrun xcresulttool merge ".build/ui-$d-1.xcresult" ".build/ui-$d-2.xcresult" --output-path ".build/ui-$d.xcresult"; then
+      check_result ".build/ui-$d.xcresult" "UITests/required-e1-$d.txt" || rc=1
+    else
+      echo "失敗: UI テストの結果を合わせられない" >&2
+      rc=1
+    fi
+  fi
+  if [ "$r3" -eq 0 ]; then
+    check_result ".build/app-$d.xcresult" .build/app-classes.txt "UITests/required-a1-$d.txt" || rc=1
+  fi
   return "$rc"
 }
 
