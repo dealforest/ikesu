@@ -1,0 +1,90 @@
+import XCTest
+
+/// S11 PC の切り替え（設計 9.3 の S11・手順の表の S11）。
+/// 初めの状態: A・B に登録済み。A に判断待ち1件、B に2件。認証は approve。
+/// 送る先が替わったことは、PC 側のファイル（T/a/s11.txt・T/b/s11.txt）で見る。
+@MainActor
+final class S11MachinesTests: E2ECase {
+    private var fixtures: Fixtures {
+        Fixtures(bridge: bridge, directory: e2eDirectory)
+    }
+
+    /// 入力欄の案内が「送れるとき」の文（ScreenStatus.inputPlaceholder。設計 6.7）
+
+    // 標準の上限（UI テスト 30 秒）を超える。速くできない理由: 2台を貼り付けで登録する（1台ごとに、鍵の1行と接続情報を
+    // 入力する約 5 秒と、つながるまでの約 10〜20 秒）。登録は、どの試験でも初めの状態を作るのに要る。
+    func testS11SwitchMachine() throws {
+        let f = fixtures
+        try f.resetHost()
+        try f.setBiometry(.approve)
+        let app = f.launchFresh()
+        try f.registerAandB(app: app)
+        try f.ask("s11-a")
+        try f.ask("s11-b1")
+        try f.ask("s11-b2")
+
+        // 1: A の画面で echo a。見ている PC は A
+        let input = app.descendants(matching: .any)["screen.input"]
+        XCTAssertTrue(waitUntil(within: 15) { input.exists && input.isHittable && placeholder(input) == sendablePlaceholder },
+                      "A の入力欄の案内が、送れるときの文にならない: \(placeholder(input))")
+        sendLine(app, "echo a >> ~/s11.txt")
+
+        // 2: 帯の PC 名 →「B」。一覧が閉じて、端末が前に戻る
+        let machine = app.descendants(matching: .any)["screen.machine"]
+        XCTAssertTrue(machine.waitForExistence(timeout: 10) && machine.isHittable, "PC 名（screen.machine）が押せない")
+        machine.tap()
+        let rowB = app.descendants(matching: .any)["screen.machine.B"]
+        XCTAssertTrue(rowB.waitForExistence(timeout: 10) && rowB.isHittable, "切り替えの一覧に B が出ない")
+        rowB.tap()
+        XCTAssertTrue(waitUntil(within: 10) { !rowB.exists }, "B を選んだ後も切り替えの一覧が閉じない")
+        XCTAssertTrue(waitUntil(within: 10) { machine.exists && machine.isHittable && ["B ▾", "B（閲覧のみ） ▾"].contains(machine.label) },
+                      "帯の PC 名が B に替わらない: \(machine.label)")
+
+        // 3: B に鍵がかかっていれば「顔・指紋で開く」を押し、B の画面が開くのを待つ
+        let statusAction = app.descendants(matching: .any)["screen.statusAction"]
+        if statusAction.waitForExistence(timeout: 5), statusAction.isHittable {
+            statusAction.tap()
+        }
+        XCTAssertTrue(waitUntil(within: 30) { input.exists && input.isHittable && self.placeholder(input) == sendablePlaceholder },
+                      "B の画面が開かない（入力欄の案内が送れるときの文にならない）: \(placeholder(input))")
+        // B の鍵を開けた後は、帯が「B ▾」（閲覧のみの文が消えている）
+        XCTAssertTrue(waitUntil(within: 10) { machine.label == "B ▾" }, "B の画面が開いても、帯が「B ▾」にならない: \(machine.label)")
+
+        // 4: B の画面で echo b。送る先は B、件数は A と B の合計 3
+        sendLine(app, "echo b >> ~/s11.txt")
+        let count = app.descendants(matching: .any)["screen.bell.count"]
+        XCTAssertTrue(waitUntil(within: 10) { count.exists && count.label == "3" },
+                      "ベルの件数が 3 にならない: \(count.exists ? count.label : "（無い）")")
+
+        // 送った内容は PC 側に届くまで少し遅れる。中身が期待どおりになるまで期限つきで待つ（決まった時間は待たない）
+        XCTAssertTrue(waitUntil(within: 15) { readText(f, "A", "s11.txt") == "a" },
+                      "A へ送った内容が違う（A の s11.txt は a だけのはず）: \(readText(f, "A", "s11.txt") ?? "（読めない）")")
+        XCTAssertTrue(waitUntil(within: 15) { readText(f, "B", "s11.txt") == "b" },
+                      "B へ送った内容が違う（B の s11.txt は b だけのはず）: \(readText(f, "B", "s11.txt") ?? "（読めない）")")
+    }
+
+    // MARK: 試験の中だけの道具
+
+    /// 文字を打って、Enter を2回（1回目は文字を送り、2回目は空の改行で実行する）
+    private func sendLine(_ app: XCUIApplication, _ text: String) {
+        let input = app.descendants(matching: .any)["screen.input"]
+        input.tap()
+        input.typeText(text)
+        let enter = app.descendants(matching: .any)["screen.enter"]
+        XCTAssertTrue(enter.isHittable, "送るボタン（screen.enter）が押せない")
+        enter.tap()
+        XCTAssertTrue(enter.isHittable, "送るボタン（screen.enter）が押せない（2回目）")
+        enter.tap()
+    }
+
+    private func placeholder(_ element: XCUIElement) -> String {
+        (element.placeholderValue) ?? ""
+    }
+
+
+    /// PC 側のファイルの中身（前後の空白を除く）。読めなければ nil
+    private func readText(_ f: Fixtures, _ machine: String, _ name: String) -> String? {
+        guard let r = try? f.bridge.run(["read", machine, name]), r.rc == 0 else { return nil }
+        return r.out.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
