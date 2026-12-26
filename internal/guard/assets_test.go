@@ -12,6 +12,7 @@ import (
 )
 
 func TestPreparedBashPromptIsScrubbed(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"enforce", "record"} {
 		t.Run(mode, func(t *testing.T) {
 			d := t.TempDir()
@@ -35,6 +36,7 @@ func TestPreparedBashPromptIsScrubbed(t *testing.T) {
 }
 
 func TestAssetsLifecycleAndShellChain(t *testing.T) {
+	t.Parallel()
 	for _, shell := range []string{"/bin/zsh", "/bin/bash"} {
 		t.Run(filepath.Base(shell), func(t *testing.T) {
 			d := t.TempDir()
@@ -95,6 +97,7 @@ func TestAssetsLifecycleAndShellChain(t *testing.T) {
 	}
 }
 func TestDisabledAndIdentityless(t *testing.T) {
+	t.Parallel()
 	for _, disabled := range []bool{true, false} {
 		d := t.TempDir()
 		c := Config{}
@@ -118,6 +121,7 @@ func TestDisabledAndIdentityless(t *testing.T) {
 }
 
 func TestModeEnvironmentAndEmptyTargets(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"record", "enforce"} {
 		d := t.TempDir()
 		a := NewAssets(d, "p_1", "/usr/bin/true", Config{Mode: mode, Targets: []string{}})
@@ -139,6 +143,7 @@ func TestModeEnvironmentAndEmptyTargets(t *testing.T) {
 }
 
 func TestRestoreInheritedGuardPreservesUserEnvironment(t *testing.T) {
+	t.Parallel()
 	d := t.TempDir()
 	a := NewAssets(d, "p_1", "/usr/bin/true", Config{})
 	original := []string{"HOME=" + d, "PATH=/usr/bin:/bin", "ZDOTDIR=" + d + "/user", "BASH_ENV=" + d + "/user/bash-env", "IKESU_PANE_ID=p1", "KEEP=unchanged"}

@@ -8,6 +8,7 @@ import (
 )
 
 func TestReviewedCloudOptionOperands(t *testing.T) {
+	t.Parallel()
 	runTierCases(t, []tierCase{
 		{line: "helm --burst-limit 100 list", decision: "deny", rule: "target-required"},
 		{line: "helm --qps 20 list", decision: "deny", rule: "target-required"},
@@ -25,6 +26,7 @@ func TestReviewedCloudOptionOperands(t *testing.T) {
 }
 
 func TestReviewedCloudPackageRunners(t *testing.T) {
+	t.Parallel()
 	var cases []tierCase
 	for _, runner := range []string{"npm exec --package=wrangler -- wrangler", "npm exec --package wrangler -- wrangler", "pnpm dlx wrangler", "bunx --package wrangler wrangler", "npx --package wrangler -- wrangler"} {
 		body := runner + " d1 execute db"
@@ -44,6 +46,7 @@ func TestReviewedCloudPackageRunners(t *testing.T) {
 }
 
 func TestReviewedCloudEnvAndChildShell(t *testing.T) {
+	t.Parallel()
 	runTierCases(t, []tierCase{
 		{line: "env -- FOO=x /opt/homebrew/bin/aws s3 ls", decision: "deny", rule: "target-required"},
 		{line: "env -- TF_WORKSPACE=dev tofu apply", decision: "deny", rule: "target-required"},
@@ -56,6 +59,7 @@ func TestReviewedCloudEnvAndChildShell(t *testing.T) {
 }
 
 func TestReviewedCloudDisplayOnly(t *testing.T) {
+	t.Parallel()
 	runTierCases(t, []tierCase{
 		allowLine("kubectl --help"),
 		allowLine("fly --help"),
@@ -70,6 +74,7 @@ func TestReviewedCloudDisplayOnly(t *testing.T) {
 }
 
 func TestReviewedAWSLoopback(t *testing.T) {
+	t.Parallel()
 	runTierCases(t, []tierCase{
 		askCase("aws --endpoint-url http://localhost:4566 eks update-kubeconfig --name t", "aws", TierL3, ""),
 		askCase("aws --endpoint-url http://localhost:4566 s3 cp s3://b/key ./local", "aws", TierL3, ""),
@@ -85,6 +90,7 @@ func TestReviewedAWSLoopback(t *testing.T) {
 }
 
 func TestReviewedAWSProfileAbbreviation(t *testing.T) {
+	t.Parallel()
 	runTierCases(t, []tierCase{
 		{line: "aws --profile team-ro --prof other-ro s3 ls", decision: "deny", rule: "target-required"},
 		{line: "aws --pro=other-ro --profile=team-ro s3 ls", decision: "deny", rule: "target-required"},
@@ -96,6 +102,7 @@ func TestReviewedAWSProfileAbbreviation(t *testing.T) {
 }
 
 func TestReviewedCloudAuditKinds(t *testing.T) {
+	t.Parallel()
 	if got := RuleKind(awsEmulatorRule); got != "ローカル" {
 		t.Errorf("emulator category = %q", got)
 	}
@@ -105,6 +112,7 @@ func TestReviewedCloudAuditKinds(t *testing.T) {
 }
 
 func TestReviewedTerraformWorkspaceShell(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	for _, shell := range []string{"/bin/bash", "/bin/zsh"} {
@@ -116,7 +124,7 @@ func TestReviewedTerraformWorkspaceShell(t *testing.T) {
 				if err := os.Mkdir(fake, 0700); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(filepath.Join(fake, tool), []byte("#!/bin/sh\nprintf 'ran:%s\\n' \"$TF_WORKSPACE\"\n"), 0700); err != nil {
+				if err := WriteExecutableForTest(filepath.Join(fake, tool), []byte("#!/bin/sh\nprintf 'ran:%s\\n' \"$TF_WORKSPACE\"\n"), 0700); err != nil {
 					t.Fatal(err)
 				}
 				env := prepareGuardOptionsFixture(t, root, binary, shell, "PATH="+fake+":/usr/bin:/bin", "TF_WORKSPACE=inherited")
@@ -144,6 +152,7 @@ func TestReviewedTerraformWorkspaceShell(t *testing.T) {
 }
 
 func TestFinalReviewKubernetesContextOperands(t *testing.T) {
+	t.Parallel()
 	cases := []tierCase{
 		allowLine("kubectl logs pod-a -f --context=prod"),
 		allowLine("kubectl logs pod-a -p --context=prod"),
@@ -190,6 +199,7 @@ func TestFinalReviewKubernetesContextOperands(t *testing.T) {
 }
 
 func TestFinalReviewWranglerWorkspaceRunners(t *testing.T) {
+	t.Parallel()
 	var cases []tierCase
 	for _, runner := range []string{
 		"npm exec -w app -- wrangler",
@@ -224,6 +234,7 @@ func TestFinalReviewWranglerWorkspaceRunners(t *testing.T) {
 }
 
 func TestFinalReviewAWSLocalReads(t *testing.T) {
+	t.Parallel()
 	const aws = "aws --endpoint-url http://localhost:4566 "
 	var cases []tierCase
 	for _, operation := range []string{
@@ -247,6 +258,7 @@ func TestFinalReviewAWSLocalReads(t *testing.T) {
 }
 
 func TestFinalReviewLoginShellCloudDenials(t *testing.T) {
+	t.Parallel()
 	runTierCases(t, []tierCase{
 		{line: "env -i bash -lc 'aws s3 ls'", decision: "deny", rule: "target-required"},
 		{line: "env -i bash -ilc 'aws s3 ls'", decision: "deny", rule: "target-required"},

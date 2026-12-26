@@ -121,6 +121,32 @@ func TestAgySessionPTYObservationAndSavedRestore(t *testing.T) {
 		return o
 	}
 	apply := func(o sessionObservation) { s.app.Do(func() { s.applySessionObservation(o) }) }
+	// The pane can still change during an observation (its output shows on the
+	// screen before it is counted). Like the server, observe again until a
+	// result is taken. The server gives up after two failed reads, which this
+	// loop would use up at once, so it first waits for a readable process.
+	observe := func() {
+		t.Helper()
+		waitPromptCondition(t, func() bool {
+			if _, state := session.ObserveAgyPresence(pane.ForegroundJob(), pane.SessionEnvironment()); state == session.AgyPresenceUnknown {
+				pane.PollProcess()
+				return false
+			}
+			var o sessionObservation
+			var ok bool
+			s.app.Do(func() { o, ok = s.prepareSessionObservation(1) })
+			if !ok {
+				return false // the server waits before it reads a failed one again
+			}
+			o.observe()
+			var taken bool
+			s.app.Do(func() {
+				s.applySessionObservation(o)
+				taken = !o.agyFailed && s.agyScans[1].key.revision == o.agyKey.revision && s.agyScans[1].key.inputSeq == o.agyKey.inputSeq
+			})
+			return taken
+		})
+	}
 	record := func() tui.AgentRecord {
 		var r tui.AgentRecord
 		s.app.Do(func() { r, _ = s.app.SessionRecord(1) })
@@ -128,13 +154,12 @@ func TestAgySessionPTYObservationAndSavedRestore(t *testing.T) {
 	}
 	wait("helper-ready")
 	// An explicit launch flag is still usable when agy holds no presence FD.
-	apply(prepare())
+	observe()
 	if r := record(); r.Agent != "agy" || r.Value != agyTestA {
 		t.Fatalf("launch record %+v", r)
 	}
 	send("first")
-	ofirst := prepare()
-	apply(ofirst)
+	observe()
 	if r := record(); r.Value != agyTestA || r.Source != "observed:file" {
 		t.Fatalf("first %+v", r)
 	}
@@ -146,12 +171,12 @@ func TestAgySessionPTYObservationAndSavedRestore(t *testing.T) {
 	if r := record(); r.Value != agyTestA {
 		t.Fatalf("stale observation applied %+v", r)
 	}
-	apply(prepare())
+	observe()
 	if r := record(); r.Value != agyTestB || r.Source != "observed:file" {
 		t.Fatalf("second %+v", r)
 	}
 	send("none")
-	apply(prepare())
+	observe()
 	if r := record(); r.Value != agyTestB {
 		t.Fatalf("lost confirmed session %+v", r)
 	}

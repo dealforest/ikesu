@@ -16,6 +16,7 @@ import (
 )
 
 func TestShimRequestReasonWithRealServer(t *testing.T) {
+	t.Parallel()
 	root, err := os.MkdirTemp("/tmp", "ikesu-guard-")
 	if err != nil {
 		t.Fatal(err)

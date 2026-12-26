@@ -7,6 +7,7 @@ import (
 )
 
 func TestLocalHTTPDefaultConfig(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, command, key, relative, contents string }{
 		{"curl-home-connect", "curl", "HOME", ".curlrc", `connect-to = "localhost:80:example.invalid:80"`},
 		{"curl-curlhome-location", "curl", "CURL_HOME", ".curlrc", "location\n"},
@@ -63,6 +64,7 @@ func TestLocalHTTPDefaultConfig(t *testing.T) {
 }
 
 func TestLocalHTTPUnknownConfig(t *testing.T) {
+	t.Parallel()
 	for _, cmd := range []string{"curl", "http", "https"} {
 		for _, kind := range []string{"unreadable", "directory", "dangling", "relative"} {
 			t.Run(cmd+"/"+kind, func(t *testing.T) {
@@ -104,6 +106,7 @@ func TestLocalHTTPUnknownConfig(t *testing.T) {
 }
 
 func TestLocalHTTPConfigSymlinkParent(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ cmd, key, relative string }{
 		{"curl", "CURL_HOME", ".curlrc"},
 		{"curl", "HOME", ".curlrc"},

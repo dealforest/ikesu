@@ -14,7 +14,7 @@ func TestShimOnlyPathDoesNotIntroduceCurrentDirectoryFallback(t *testing.T) {
 	}
 	// Existing executable data in cwd is not in the original search path.
 	cwd := t.TempDir()
-	if err := os.WriteFile(filepath.Join(cwd, "probe"), nil, 0700); err != nil {
+	if err := WriteExecutableForTest(filepath.Join(cwd, "probe"), nil, 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Chdir(cwd)

@@ -1,6 +1,7 @@
 package client
 
 import (
+	"slices"
 	"sort"
 	"time"
 
@@ -9,6 +10,11 @@ import (
 )
 
 const approvalTypingWindow = 10 * time.Second
+
+// approvalReturnPause is how long a view that comes back with its draft takes
+// no keys: they were typed for what the person saw before it (the keys held
+// during a switch, a second Enter in a closing dialog) and must not answer.
+const approvalReturnPause = 500 * time.Millisecond
 
 // approvalState belongs to a display connection, never to the server decision.
 type approvalState struct {
@@ -28,6 +34,68 @@ type approvalState struct {
 	follow    bool
 	waiting   bool
 	painted   string
+	drafts    map[string]approvalDraft // by decision, of views left unanswered
+	press     approvalPress            // where the held mouse button went down
+	returned  bool                     // the view came back with a draft
+	pause     time.Time                // it takes no keys until then
+}
+
+type approvalPress uint8
+
+const (
+	pressNone approvalPress = iota
+	pressInside
+	pressOutside
+)
+
+// approvalDraft is what the person had chosen and typed in a view.
+type approvalDraft struct {
+	selected, reason  string
+	checked           map[string]bool
+	textMode, waiting bool
+	scroll            int
+}
+
+// leave closes the open view and keeps its draft for show.
+func (s *approvalState) leave() {
+	if s.open != "" {
+		if s.drafts == nil {
+			s.drafts = make(map[string]approvalDraft)
+		}
+		s.drafts[s.open] = approvalDraft{s.selected, s.reason, s.checked, s.textMode, s.waiting, s.scroll}
+	}
+	s.clear()
+}
+
+// failed lets the person answer again after the server refused an answer.
+func (s *approvalState) failed() {
+	s.waiting = false
+	for id, draft := range s.drafts {
+		draft.waiting = false
+		s.drafts[id] = draft
+	}
+}
+
+func (s *approvalState) clear() {
+	s.show("")
+}
+
+// show opens the view of a decision as the person left it; "" closes it.
+func (s *approvalState) show(id string) {
+	draft, returned := s.drafts[id]
+	delete(s.drafts, id)
+	s.press, s.returned, s.pause = pressNone, returned, time.Time{}
+	s.follow, s.painted = false, ""
+	s.open, s.selected, s.reason, s.scroll, s.waiting = id, draft.selected, draft.reason, draft.scroll, draft.waiting
+	s.checked, s.textMode = draft.checked, draft.textMode
+}
+
+// drawn records that the open view is on screen since now.
+func (s *approvalState) drawn(now time.Time) {
+	s.painted = s.open
+	if s.returned {
+		s.returned, s.pause = false, now.Add(approvalReturnPause)
+	}
 }
 
 // scrollBy moves the shown lines, kept between the top and the last full page.
@@ -63,16 +131,18 @@ func (s *approvalState) update(p *endpoint.DecisionProjection, focused string, n
 		}
 	}
 	if oldOpen != "" && !exists {
-		s.follow = false
-		s.open, s.selected, s.reason, s.scroll, s.waiting = "", "", "", 0, false
-		s.checked, s.textMode = nil, false
-		s.painted = ""
+		s.clear()
+	}
+	for id := range s.drafts {
+		if !slices.ContainsFunc(s.pending, func(d api.Decision) bool { return d.DecisionID == id }) {
+			delete(s.drafts, id)
+		}
 	}
 	for _, d := range s.pending {
 		if !s.seen[d.DecisionID] || oldOpen != "" && !exists {
 			s.seen[d.DecisionID] = true
 			if d.Kind == "command_guard" && s.open == "" && d.Origin.PaneID == focused && (lastInput.IsZero() || now.Sub(lastInput) >= approvalTypingWindow) && !s.dismissed[d.DecisionID] {
-				s.open = d.DecisionID
+				s.show(d.DecisionID)
 			}
 		}
 	}
@@ -85,16 +155,13 @@ func (s *approvalState) dismiss() {
 	if s.open != "" {
 		s.dismissed[s.open] = true
 	}
-	s.hide()
+	s.clear()
 }
 
 // hide closes the open view without the user asking (the terminal lost focus,
-// a menu or dialog is up). autoOpen opens it again once that is over.
+// a menu or dialog is up). autoOpen opens it again, as it was, once that is over.
 func (s *approvalState) hide() {
-	s.follow = false
-	s.open, s.selected, s.reason, s.scroll, s.waiting = "", "", "", 0, false
-	s.checked, s.textMode = nil, false
-	s.painted = ""
+	s.leave()
 }
 
 // autoOpen opens the view of the focused pane's oldest command approval the
@@ -104,18 +171,30 @@ func (s *approvalState) hide() {
 // from the terminal, or in a menu opens as soon as that is over (2026-12-16:
 // aws approvals stayed behind the Answer badge).
 func (s *approvalState) autoOpen(focused string, now, lastInput time.Time) {
-	if s.open != "" || focused == "" || !lastInput.IsZero() && now.Sub(lastInput) < approvalTypingWindow {
+	if s.open != "" || focused == "" {
+		return
+	}
+	if s.reopen(focused) || !lastInput.IsZero() && now.Sub(lastInput) < approvalTypingWindow {
 		return
 	}
 	for _, d := range s.pending {
 		if d.Kind == "command_guard" && d.Origin.PaneID == focused && !s.dismissed[d.DecisionID] {
-			s.painted = ""
-			s.checked, s.textMode = nil, false
-			s.follow = false
-			s.open, s.selected, s.reason, s.scroll, s.waiting = d.DecisionID, "", "", 0, false
+			s.show(d.DecisionID)
 			return
 		}
 	}
+}
+
+// reopen shows the pane's view that the person left open, of any kind and
+// without the typing window: the keys since then went to what covered it.
+func (s *approvalState) reopen(pane string) bool {
+	for _, d := range s.pending {
+		if _, left := s.drafts[d.DecisionID]; left && d.Origin.PaneID == pane {
+			s.show(d.DecisionID)
+			return true
+		}
+	}
+	return false
 }
 
 // takesKeys reports whether the open view is on screen and keys go to it,
@@ -141,13 +220,14 @@ func (s *approvalState) openDeadline(focused string, lastInput time.Time) time.T
 	return time.Time{}
 }
 
+// openPane opens the pane's view at the person's request, so the keys after it
+// are meant for the view and it takes them at once.
 func (s *approvalState) openPane(pane string) {
 	for _, d := range s.pending {
 		if d.Origin.PaneID == pane {
-			s.painted = ""
-			s.checked, s.textMode = nil, false
-			s.follow = false
-			s.open, s.selected, s.reason, s.scroll, s.waiting = d.DecisionID, "", "", 0, false
+			s.leave()
+			s.show(d.DecisionID)
+			s.returned = false
 			return
 		}
 	}
@@ -156,14 +236,14 @@ func (s *approvalState) focus(pane string) {
 	if s.pane == pane {
 		return
 	}
-	s.follow = false
-	s.open, s.selected, s.reason, s.scroll, s.waiting = "", "", "", 0, false
-	s.checked, s.textMode = nil, false
-	s.painted = ""
+	s.leave()
 	s.pane = pane
+	if s.reopen(pane) {
+		return
+	}
 	for _, d := range s.pending {
 		if d.Kind == "command_guard" && d.Origin.PaneID == pane && !s.dismissed[d.DecisionID] {
-			s.open = d.DecisionID
+			s.show(d.DecisionID)
 			return
 		}
 	}

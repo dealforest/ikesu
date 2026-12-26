@@ -14,6 +14,7 @@ import (
 const crashedGuardLine = `git fetch -q origin && git log --oneline HEAD..origin/main; grep 'const version' <(git show origin/main:cmd/ikesu/main.go)`
 
 func TestGuardProcessSubstitutionDoesNotPanicOrAllow(t *testing.T) {
+	t.Parallel()
 	for _, line := range []string{crashedGuardLine, `cat <(printf x)`, `printf x > >(cat)`, `X=<(printf x) printf ok`, `cat <(cat >(printf x))`} {
 		t.Run(line, func(t *testing.T) {
 			for _, runtime := range []bool{false, true} {
@@ -32,9 +33,10 @@ func TestGuardProcessSubstitutionDoesNotPanicOrAllow(t *testing.T) {
 }
 
 func TestForwardingShimProcessSubstitutionRejected(t *testing.T) {
+	t.Parallel()
 	for _, body := range []string{`<(printf exec) /bin/ikesu guard exec --via shim -- rm "$@"`, `exec /bin/ikesu <(printf guard) exec --via shim -- rm "$@"`} {
 		path := filepath.Join(t.TempDir(), "shim")
-		if err := os.WriteFile(path, []byte("#!/bin/bash\n"+body+"\n"), 0700); err != nil {
+		if err := WriteExecutableForTest(path, []byte("#!/bin/bash\n"+body+"\n"), 0700); err != nil {
 			t.Fatal(err)
 		}
 		if isForwardingShim(path) {
@@ -44,6 +46,7 @@ func TestForwardingShimProcessSubstitutionRejected(t *testing.T) {
 }
 
 func TestGuardSubstitutionFailsClosedWithoutExecution(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	a := NewAssets(root, "p1", "/usr/bin/true", Config{})
 	env, err := a.Prepare([]string{"HOME=" + root, "PATH=/usr/bin:/bin", "IKESU_PANE_ID=p1", "IKESU_SOCKET_PATH=" + root + "/socket", "AI_GUARD_REQUEST_REASON=対象プロジェクト: ikesu。必要な理由: プロセス置換の拒否を確認します。"}, root)
@@ -82,6 +85,7 @@ func TestGuardSubstitutionFailsClosedWithoutExecution(t *testing.T) {
 }
 
 func TestShellLiteralRejectsUnsupportedOrMissingWords(t *testing.T) {
+	t.Parallel()
 	if _, err := shellLiteral(nil, nil); err == nil {
 		t.Fatal("missing word accepted")
 	}
@@ -101,6 +105,7 @@ func TestShellLiteralRejectsUnsupportedOrMissingWords(t *testing.T) {
 }
 
 func TestGuardProcessSubstitutionRedactionKeepsSecretsMasked(t *testing.T) {
+	t.Parallel()
 	line := `API_TOKEN='outside-secret' cat <(printf '%s' OTHER_TOKEN='inside-secret')`
 	i := Input{RawLine: line, Env: map[string]string{}}
 	safe := i.redact(line)

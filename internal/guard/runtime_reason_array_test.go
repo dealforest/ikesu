@@ -3,6 +3,7 @@ package guard
 import "testing"
 
 func TestRuntimeReasonArrayAndJoinedOptions(t *testing.T) {
+	t.Parallel()
 	i := Input{Cwd: t.TempDir(), Env: map[string]string{"PATH": "/usr/bin:/bin", "AI_GUARD_REQUEST_ENV_NAME": "PROJECT_REASON"}, runtimeLine: true}
 	for _, line := range []string{
 		`printf -v 'AI_GUARD_REQUEST_REASON[0]' '%s' forged`,

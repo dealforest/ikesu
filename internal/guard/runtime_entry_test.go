@@ -9,6 +9,7 @@ import (
 )
 
 func TestRuntimeEntryGenerationAndProtection(t *testing.T) {
+	t.Parallel()
 	i, a := scriptPane(t)
 	path := a.RuntimePath()
 	exe, _ := os.Executable()

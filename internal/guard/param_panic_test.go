@@ -10,6 +10,7 @@ import (
 )
 
 func TestUnsupportedParamExpansionRequiresApproval(t *testing.T) {
+	t.Parallel()
 	for _, op := range []string{"P", "A", "a", "k", "u", "K", "L", "U"} {
 		t.Run(op, func(t *testing.T) {
 			line := `bash -c 'echo "${HOME@` + op + `}"'`
@@ -27,6 +28,7 @@ func TestUnsupportedParamExpansionRequiresApproval(t *testing.T) {
 }
 
 func TestSupportedParamExpansionsRemainUsable(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ expression, want string }{
 		{`${HOME@Q}`, "/tmp/home"},
 		{`${HOME@E}`, "/tmp/home"},
@@ -47,6 +49,7 @@ func TestSupportedParamExpansionsRemainUsable(t *testing.T) {
 }
 
 func TestParamQuoteWithNULRequiresApproval(t *testing.T) {
+	t.Parallel()
 	i := Input{Cwd: t.TempDir(), Env: map[string]string{"HOME": "bad\x00value", "PATH": "/usr/bin:/bin"}}
 	_, v, err := lineVerdict(Config{}, i, `echo "${HOME@Q}"`)
 	if err == nil || v.Decision != "ask" || v.Rule != "shell-line" {

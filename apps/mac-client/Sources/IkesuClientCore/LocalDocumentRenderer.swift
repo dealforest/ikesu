@@ -258,7 +258,37 @@ public enum LocalDocumentRenderer {
           overflow-x: auto;
           padding: 2px 2px 6px;
         }
+        .scene-comment-btn {
+          flex-shrink: 0;
+          margin-left: auto;
+          padding: 3px 9px;
+          border: 1px solid #3b4261;
+          border-radius: 6px;
+          background: transparent;
+          color: #c0caf5;
+          font: inherit;
+          white-space: nowrap;
+          cursor: pointer;
+        }
+        .scene-comment-btn:hover { border-color: #3b82f6; }
+        .scene-comment-btn.has-comment { background: #3b82f6; border-color: #3b82f6; color: #ffffff; }
+        .scene-comment-btn[hidden] { display: none; }
+        .thumb-badge {
+          position: absolute;
+          top: 5px;
+          right: 5px;
+          min-width: 20px;
+          height: 18px;
+          border-radius: 9px;
+          background: #3b82f6;
+          color: #ffffff;
+          font-size: 11px;
+          line-height: 18px;
+          text-align: center;
+        }
+        .thumb-badge.sent { background: #10b981; }
         .thumb-btn {
+          position: relative;
           flex: 0 0 auto;
           background: transparent;
           border: 0;
@@ -318,6 +348,7 @@ public enum LocalDocumentRenderer {
               <div class="timeline-status" id="timeline-status">
                 <span class="spinner" id="timeline-spinner"></span>
                 <span id="timeline-text">シーン変化を抽出中…</span>
+                <button type="button" class="scene-comment-btn" id="ikesu-scene-comment" hidden></button>
               </div>
               <div class="strip" id="timeline-strip"></div>
             </div>
@@ -328,18 +359,23 @@ public enum LocalDocumentRenderer {
             var strip = document.getElementById('timeline-strip');
             var statusText = document.getElementById('timeline-text');
             var spinner = document.getElementById('timeline-spinner');
+            var commentButton = document.getElementById('ikesu-scene-comment');
             var items = [];
             var selected = -1;
+            // The comments on this video, kept by the app: {id, time, comment, isSent}.
+            var sceneComments = [];
+            var pressed = -1;
+            var moves = 0;
 
             var viewer = document.getElementById('ikesu-viewer');
             var fsButton = document.getElementById('ikesu-fullscreen');
 
             // Scroll only the strip, never the page or the full screen box.
-            function revealThumb(btn) {
+            function revealThumb(btn, now) {
               var left = btn.offsetLeft - strip.offsetLeft;
               var target = left - (strip.clientWidth - btn.offsetWidth) / 2;
               var max = strip.scrollWidth - strip.clientWidth;
-              strip.scrollTo({ left: Math.max(0, Math.min(max, target)), behavior: 'smooth' });
+              strip.scrollTo({ left: Math.max(0, Math.min(max, target)), behavior: now ? 'instant' : 'smooth' });
             }
 
             function selectIndex(idx, seek) {
@@ -355,10 +391,99 @@ public enum LocalDocumentRenderer {
                   b.classList.remove('active');
                 }
               });
+              if (seek) moves++;
               if (seek && video) {
                 video.currentTime = items[idx].time;
               }
+              refreshCommentButton();
             }
+
+            function commentsAt(idx) {
+              return sceneComments.filter(function(c) { return Math.abs(c.time - items[idx].time) < 0.001; });
+            }
+            function refreshCommentButton() {
+              commentButton.hidden = !items[selected];
+              if (commentButton.hidden) return;
+              var editing = commentsAt(selected).some(function(c) { return !c.isSent; });
+              commentButton.textContent = '💬 ' + items[selected].label + (editing ? ' を編集' : ' にコメント');
+              commentButton.classList.toggle('has-comment', editing);
+            }
+            function postToApp(body) {
+              var handlers = window.webkit && window.webkit.messageHandlers;
+              if (handlers && handlers.ikesuSelection) handlers.ikesuSelection.postMessage(body);
+            }
+            // The app shows its comment box at the thumbnail. The video stops
+            // on the scene first, so the picture sent along shows it.
+            function openComment(idx) {
+              var item = items[idx];
+              if (!item) return;
+              if (video) video.pause();
+              selectIndex(idx, true);
+              var done = false, move = moves;
+              function post() {
+                var btn = strip.querySelectorAll('.thumb-btn')[idx];
+                // Another scene was chosen while this one was on its way.
+                if (done || move !== moves || items[idx] !== item || !btn) return;
+                done = true;
+                btn.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+                revealThumb(btn, true);
+                var r = btn.querySelector('.thumb-img').getBoundingClientRect();
+                var rect = { x: r.left, y: r.top, width: r.width, height: r.height };
+                postToApp({
+                  type: 'scene_comment', sceneTime: item.time, heading: 'シーン ' + item.label, quote: '',
+                  pageURL: window.location.href, pageTitle: document.title, rect: rect, elementRect: rect,
+                  viewportPoint: { x: r.left + r.width / 2, y: r.top + r.height / 2 },
+                  viewportSize: { width: window.innerWidth, height: window.innerHeight }
+                });
+              }
+              if (!video || !video.seeking) { post(); return; }
+              video.addEventListener('seeked', post, { once: true });
+              setTimeout(post, 700);
+            }
+            commentButton.addEventListener('click', function() { openComment(selected); });
+            // The first click may scroll the strip under the pointer, so the
+            // second one counts for the thumbnail that took the first.
+            strip.addEventListener('click', function(ev) { if (ev.detail === 2) openComment(pressed); });
+
+            function refreshSceneComments() {
+              if (!items.length) return;
+              var count = sceneComments.length ? ' · コメント ' + sceneComments.length + ' 件' : '';
+              statusText.textContent = 'シーン変化 ' + items.length + ' 件' + count + '（クリックまたは ←/→ で移動・ダブルクリックでコメント・Space で再生・< > で速度・F で全画面・⌥クリックで動画にコメント）';
+              strip.querySelectorAll('.thumb-btn').forEach(function(btn, idx) {
+                var old = btn.querySelector('.thumb-badge');
+                if (old) old.remove();
+                var here = commentsAt(idx);
+                btn.title = items[idx].label + ' へ移動（ダブルクリックでコメント）';
+                if (!here.length) return;
+                var sent = here.every(function(c) { return c.isSent; });
+                var text = here.map(function(c) { return c.comment; }).join('\\n');
+                var badge = document.createElement('span');
+                badge.className = 'thumb-badge' + (sent ? ' sent' : '');
+                badge.textContent = sent ? '✔' : '💬';
+                badge.title = text + (sent ? '\\n（送信済み・クリックで完了にする）' : '\\n（クリックで編集）');
+                badge.setAttribute('role', 'button');
+                badge.setAttribute('aria-label', badge.title);
+                badge.addEventListener('click', function(ev) {
+                  ev.stopPropagation();
+                  if (ev.detail > 1) return;
+                  if (!sent) { openComment(idx); return; }
+                  here.forEach(function(c) { postToApp({ type: 'delete_pin', commentId: c.id }); });
+                });
+                btn.title = items[idx].label + ' — ' + text;
+                btn.appendChild(badge);
+              });
+              refreshCommentButton();
+            }
+            window.__ikesuSetSceneComments = function(list) {
+              sceneComments = Array.isArray(list) ? list : [];
+              refreshSceneComments();
+            };
+            window.__ikesuShowScene = function(time) {
+              for (var i = 0; i < items.length; i++) {
+                if (Math.abs(items[i].time - time) < 0.001) { selectIndex(i, true); return true; }
+              }
+              return false;
+            };
 
             // The scene playing now: the last one that starts at or before
             // the playback position.
@@ -648,10 +773,10 @@ public enum LocalDocumentRenderer {
               items = Array.isArray(scenes) ? scenes : [];
               strip.innerHTML = '';
               if (!items.length) {
+                commentButton.hidden = true;
                 statusText.textContent = 'シーン変化サムネイルを取得できませんでした';
                 return;
               }
-              statusText.textContent = 'シーン変化 ' + items.length + ' 件（クリックまたは ←/→ で移動・Space で再生・< > で速度・F で全画面・⌥クリックで動画にコメント）';
               items.forEach(function(item, idx) {
                 var btn = document.createElement('button');
                 btn.type = 'button';
@@ -669,11 +794,16 @@ public enum LocalDocumentRenderer {
                 label.textContent = item.label;
                 btn.appendChild(img);
                 btn.appendChild(label);
-                btn.addEventListener('click', function() { selectIndex(idx, true); });
+                btn.addEventListener('click', function(ev) {
+                  if (ev.detail > 1) return;
+                  pressed = idx;
+                  selectIndex(idx, true);
+                });
                 strip.appendChild(btn);
               });
               selected = -1;
               selectIndex(video ? sceneAt(video.currentTime) : 0, false);
+              refreshSceneComments();
             };
 
             document.addEventListener('keydown', function(ev) {

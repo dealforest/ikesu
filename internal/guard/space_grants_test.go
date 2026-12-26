@@ -108,6 +108,7 @@ func TestGuardSpaceGrantClass(t *testing.T) {
 }
 
 func TestGuardSpaceGrantAuthorization(t *testing.T) {
+	t.Parallel()
 	root, env := tierAuthorizeRoot(t)
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "sub"), 0700); err != nil {

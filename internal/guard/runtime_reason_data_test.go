@@ -6,6 +6,7 @@ import (
 )
 
 func TestRuntimeReasonNameInCurlData(t *testing.T) {
+	t.Parallel()
 	i := WithShellVariables(Input{Cwd: t.TempDir(), Env: map[string]string{"PATH": "/usr/bin:/bin"}}, strings.NewReader("declare -- CCORD_WEBHOOK_URL=\"https://example.test/hook\"\ndeclare -- INPUT='{\"response\":\"AI_GUARD_REQUEST_REASON\"}'\n"))
 	line := `curl -s -X POST "$CCORD_WEBHOOK_URL" -H "Content-Type: application/json" -d "$INPUT" --connect-timeout 2 --max-time 5 > /dev/null 2>&1`
 	_, got, _ := lineVerdict(Config{}, i, line)
@@ -30,6 +31,7 @@ func TestRuntimeReasonNameInCurlData(t *testing.T) {
 }
 
 func TestRuntimeReasonTargetsAndData(t *testing.T) {
+	t.Parallel()
 	i := WithShellVariables(Input{Cwd: t.TempDir(), Env: map[string]string{"PATH": "/usr/bin:/bin"}}, strings.NewReader("declare -- X='AI_GUARD_REQUEST_REASON=y'\n"))
 	for _, line := range []string{`AI_GUARD_REQUEST_REASON=x cmd`, `export AI_GUARD_REQUEST_REASON=x`, `X=AI_GUARD_REQUEST_REASON=y; export "$X"`, `read AI_GUARD_REQUEST_REASON`, `unset AI_GUARD_REQUEST_REASON`, `printf -v AI_GUARD_REQUEST_REASON x`, `printf -v ordinary '%s' AI_GUARD_REQUEST_REASON`, `declare -n r=AI_GUARD_REQUEST_REASON`, `env AI_GUARD_REQUEST_REASON=x cmd`} {
 		_, v, _ := lineVerdict(Config{}, i, line)

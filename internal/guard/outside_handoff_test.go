@@ -9,6 +9,7 @@ import (
 // BUG-4（2026-12-14）: ペインの外（launchd・cron・at・LaunchServices・AppleScript）へ命令を渡す
 // コマンドと、インタプリタのその場のプログラムからの exec は、guard-boundary の L3。
 func TestTierTableOutsidePaneHandoff(t *testing.T) {
+	t.Parallel()
 	var cases []tierCase
 	for _, l := range []string{
 		`osascript -e 'tell application "Terminal" to do script "git push -f origin main"'`,
@@ -61,9 +62,10 @@ func TestTierTableOutsidePaneHandoff(t *testing.T) {
 }
 
 func TestOpenRunsExecutableFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "run-me")
-	if err := os.WriteFile(exe, []byte("#!/bin/sh\n"), 0o755); err != nil {
+	if err := WriteExecutableForTest(exe, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	doc := filepath.Join(dir, "notes.txt")
@@ -90,6 +92,7 @@ func TestOpenRunsExecutableFile(t *testing.T) {
 // tmux・screen の切り離したセッション・script でのコマンド実行も、ペインの外へ渡す guard-boundary の L3。
 // 一覧を見るだけの tmux ls・screen -ls などは通す。
 func TestTierTableOutsideHandoffBundledAndDetached(t *testing.T) {
+	t.Parallel()
 	var cases []tierCase
 	for _, l := range []string{
 		`python3 -Sc "import os; os.system('/usr/bin/git push -f origin main')"`,

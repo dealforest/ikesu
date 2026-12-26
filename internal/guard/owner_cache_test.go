@@ -42,7 +42,7 @@ case "$*" in
 esac
 `
 	for name, body := range map[string]string{"gh": gh, "git": git} {
-		if e := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); e != nil {
+		if e := WriteExecutableForTest(filepath.Join(bin, name), []byte(body), 0o755); e != nil {
 			t.Fatal(e)
 		}
 	}
@@ -67,6 +67,7 @@ func githubDown(t *testing.T, bin string) {
 }
 
 func TestOwnerVerdictLoginLocalOnlyAfterGitHubConfirmed(t *testing.T) {
+	t.Parallel()
 	_, i, bin := ownerFixture(t, "")
 	if v := ownerVerdict(i, "kazuph/ikesu", "push"); v.Decision != "allow" || v.Rule != "owner" {
 		t.Fatalf("own repo: %+v", v)
@@ -79,6 +80,7 @@ func TestOwnerVerdictLoginLocalOnlyAfterGitHubConfirmed(t *testing.T) {
 }
 
 func TestOwnerVerdictRemembersOrganizationPush(t *testing.T) {
+	t.Parallel()
 	_, i, bin := ownerFixture(t, "")
 	if v := ownerVerdict(i, "Org/App", "push"); v.Decision != "allow" {
 		t.Fatalf("first: %+v", v)
@@ -105,6 +107,7 @@ func TestOwnerVerdictRemembersOrganizationPush(t *testing.T) {
 }
 
 func TestOwnerVerdictDoesNotRememberDeniedOrPersonal(t *testing.T) {
+	t.Parallel()
 	root, i, _ := ownerFixture(t, "")
 	if v := ownerVerdict(i, "org/denied", "push"); v.Decision != "block" {
 		t.Fatalf("denied: %+v", v)
@@ -120,6 +123,7 @@ func TestOwnerVerdictDoesNotRememberDeniedOrPersonal(t *testing.T) {
 
 // 行の中で GH_CONFIG_DIR を差し替えて手元の設定の名前を偽っても、他人のリポへの push や PR は通らない。
 func TestOwnerVerdictLocalConfigCannotSpoofLogin(t *testing.T) {
+	t.Parallel()
 	_, i, _ := ownerFixture(t, "git@github.com:victim/repo.git")
 	// 本物の名前を先に覚えた状態でも、偽の名前は使わない。
 	if v := ownerVerdict(i, "kazuph/ikesu", "push"); v.Decision != "allow" {
@@ -143,6 +147,7 @@ func TestOwnerVerdictLocalConfigCannotSpoofLogin(t *testing.T) {
 
 // Claude のペインなどが通る行の入口でも、覚えた結果で push を聞かずに通す。main は今までどおり止める。
 func TestAuthorizeLineUsesRememberedOrganizationPush(t *testing.T) {
+	t.Parallel()
 	root, i, bin := ownerFixture(t, "git@github.com:org/app.git")
 	if v := ownerVerdict(i, "org/app", "push"); v.Decision != "allow" {
 		t.Fatalf("first: %+v", v)
@@ -166,6 +171,7 @@ func TestAuthorizeLineUsesRememberedOrganizationPush(t *testing.T) {
 
 // 登録していない URL への push は、今いるリポではなく URL の先で判定する。GitHub に repo view を聞かない。
 func TestGitPushJudgesTheURLItPushesTo(t *testing.T) {
+	t.Parallel()
 	_, i, bin := ownerFixture(t, "git@github.com:org/app.git")
 	for line, want := range map[string]string{
 		"git push origin HEAD:refs/heads/feat":                              "allow",
@@ -186,9 +192,10 @@ func TestGitPushJudgesTheURLItPushesTo(t *testing.T) {
 
 // 行の中の PATH= で偽の gh を前に置いても、判定はペインを開いたときの PATH の gh で行う。
 func TestAuthorizeLineProbesWithPanePATH(t *testing.T) {
+	t.Parallel()
 	root, i, bin := ownerFixture(t, "git@github.com:victim/repo.git")
 	fake := t.TempDir()
-	if e := os.WriteFile(filepath.Join(fake, "gh"), []byte("#!/bin/sh\ncase \"$*\" in *owner.type*) echo Organization;; *permissions.push*) echo true;; *) echo kazuph;; esac\n"), 0o755); e != nil {
+	if e := WriteExecutableForTest(filepath.Join(fake, "gh"), []byte("#!/bin/sh\ncase \"$*\" in *owner.type*) echo Organization;; *permissions.push*) echo true;; *) echo kazuph;; esac\n"), 0o755); e != nil {
 		t.Fatal(e)
 	}
 	if e := os.Symlink(filepath.Join(bin, "git"), filepath.Join(fake, "git")); e != nil {
@@ -209,6 +216,7 @@ func TestAuthorizeLineProbesWithPanePATH(t *testing.T) {
 
 // PR 作成のログイン名の確認も、覚えた名前を使い、GitHub が遅くても block しない。
 func TestPRCreateUsesRememberedLogin(t *testing.T) {
+	t.Parallel()
 	_, i, bin := ownerFixture(t, "git@github.com:org/app.git")
 	if v := ownerVerdict(i, "org/app", "PR 作成"); v.Decision != "allow" {
 		c, _ := os.ReadFile(filepath.Join(bin, "calls"))
@@ -222,6 +230,7 @@ func TestPRCreateUsesRememberedLogin(t *testing.T) {
 
 // ログイン名は gh を起動せず hosts.yml から読む（GitHub で確かめた名前と一致するときだけ）。
 func TestLocalGitHubUserReadsHostsFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	hosts := "github.com:\n    users:\n        other:\n            user: nested\n    git_protocol: ssh\n    user: kazuph\nghe.example.com:\n    user: someone\n"
 	if e := os.WriteFile(filepath.Join(dir, "hosts.yml"), []byte(hosts), 0o600); e != nil {
@@ -237,6 +246,7 @@ func TestLocalGitHubUserReadsHostsFile(t *testing.T) {
 
 // push の引数の書き方を変えても、main・強制・他人のリポの判定をすり抜けない。
 func TestGitPushArgumentFormsCannotSlipPast(t *testing.T) {
+	t.Parallel()
 	_, i, _ := ownerFixture(t, "git@github.com:org/app.git")
 	for line, want := range map[string]string{
 		"git push -- origin main":                                                              "block",
@@ -262,9 +272,10 @@ func TestGitPushArgumentFormsCannotSlipPast(t *testing.T) {
 
 // pushurl が2つ以上あるときは全部を判定し、1つでも他人のリポなら止める。
 func TestGitPushChecksEveryPushURL(t *testing.T) {
+	t.Parallel()
 	_, i, bin := ownerFixture(t, "")
 	git := "#!/bin/sh\ncase \"$*\" in\n*symbolic-ref*) echo feat;;\n*\"remote get-url --push --all origin\"*) printf 'git@github.com:org/app.git\\ngit@github.com:victim/repo.git\\n';;\n*) exit 1;;\nesac\n"
-	if e := os.WriteFile(filepath.Join(bin, "git"), []byte(git), 0o755); e != nil {
+	if e := WriteExecutableForTest(filepath.Join(bin, "git"), []byte(git), 0o755); e != nil {
 		t.Fatal(e)
 	}
 	if _, v, _ := lineVerdict(Config{}, i, "git push origin feat"); v.Decision != "block" {
@@ -274,9 +285,10 @@ func TestGitPushChecksEveryPushURL(t *testing.T) {
 
 // PR の対象は gh と同じく fetch 側の URL で決める（push 用 URL で自分の fork と取り違えない）。
 func TestPRCreateTargetsFetchURL(t *testing.T) {
+	t.Parallel()
 	_, i, bin := ownerFixture(t, "")
 	git := "#!/bin/sh\ncase \"$*\" in\n*symbolic-ref*) echo feat;;\n*\"remote get-url --push\"*) echo git@github.com:kazuph/fork.git;;\n*\"remote get-url origin\"*) echo git@github.com:victim/repo.git;;\n*) exit 1;;\nesac\n"
-	if e := os.WriteFile(filepath.Join(bin, "git"), []byte(git), 0o755); e != nil {
+	if e := WriteExecutableForTest(filepath.Join(bin, "git"), []byte(git), 0o755); e != nil {
 		t.Fatal(e)
 	}
 	if _, v, _ := lineVerdict(Config{}, i, "gh pr create --title x --body y"); v.Decision == "allow" {
@@ -286,6 +298,7 @@ func TestPRCreateTargetsFetchURL(t *testing.T) {
 
 // 覚えた名前と hosts.yml が一致すれば、gh を1回も起動せずに判定する。
 func TestRememberedPushDoesNotStartGH(t *testing.T) {
+	t.Parallel()
 	root, i, bin := ownerFixture(t, "git@github.com:org/app.git")
 	if v := ownerVerdict(i, "org/app", "push"); v.Decision != "allow" {
 		t.Fatalf("first: %+v", v)
@@ -309,6 +322,7 @@ func TestRememberedPushDoesNotStartGH(t *testing.T) {
 
 // ペインを開いたときの PATH に gh が無ければ、そう書いて聞く（コマンドの PATH には戻さない）。
 func TestOwnerVerdictSaysWhenGHIsMissing(t *testing.T) {
+	t.Parallel()
 	_, i, _ := ownerFixture(t, "")
 	i.probePath = t.TempDir()
 	if v := ownerVerdict(i, "org/app", "push"); v.Decision != "ask" || !strings.Contains(v.Reason, "gh が") {
@@ -318,6 +332,7 @@ func TestOwnerVerdictSaysWhenGHIsMissing(t *testing.T) {
 
 // まとめた短いオプション・長いオプションの省略形・main に届く refspec・push の動きを変える -c も、すり抜けさせない。
 func TestGitPushOptionSpellingsCannotSlipPast(t *testing.T) {
+	t.Parallel()
 	_, i, _ := ownerFixture(t, "git@github.com:org/app.git")
 	for line, want := range map[string]string{
 		"git push -fu origin feat":                                         "block",

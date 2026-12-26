@@ -81,6 +81,7 @@ func BenchmarkQuietPeriodicSync(b *testing.B) {
 }
 
 func TestPeriodicSyncWaitsForGenerationPublication(t *testing.T) {
+	// Not parallel: it relies on real time or a per-user limit that other tests would disturb.
 	root := t.TempDir()
 	a := NewAssets(root, "p_1", "/usr/bin/true", Config{Targets: []string{"git"}})
 	if _, err := a.Prepare([]string{"HOME=" + root, "PATH=/usr/bin:/bin", "IKESU_PANE_ID=p1"}, root); err != nil {
@@ -137,6 +138,7 @@ func TestPeriodicSyncWaitsForGenerationPublication(t *testing.T) {
 }
 
 func TestPeriodicSyncDetectsTamperingWithCachedIntegrity(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		path   func(*Assets) string

@@ -168,6 +168,133 @@ final class BrowserMarkupTests: XCTestCase {
         XCTAssertFalse(browser.isCommentPopoverOpen)
     }
 
+    /// A comment on one scene thumbnail: a double click opens it with comment
+    /// mode off, it is queued, edited, sent and marked on that thumbnail.
+    @MainActor
+    func testVideoSceneThumbnailTakesAComment() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ikesu-scene-comment-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let video = dir.appendingPathComponent("clip.mp4")
+        try Data("not a video".utf8).write(to: video)
+        let browser = BrowserPaneViewController(urlStore: WorkspaceURLStore(fileURL: dir.appendingPathComponent("urls.json")),
+                                                initialURLString: nil)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 900),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.contentViewController = browser
+        window.setContentSize(NSSize(width: 900, height: 900))
+        window.layoutIfNeeded()
+        let context = BrowserTabContext(workspaceID: "s1", workspaceLabel: "A", tabID: "t1")
+        browser.activateContext(context, savedURL: nil, pageZoom: 1, isVisible: true)
+        browser.updateActiveTabPanes([TabPaneTarget(paneID: "p1", workspaceID: "s1", tabID: "t1", focused: true, agent: "codex")])
+
+        struct Timeout: Error { let what: String }
+        func js(_ source: String) async -> Any? { try? await browser.webView.evaluateJavaScript(source) }
+        func waitUntil(_ what: String, _ ready: () async -> Bool) async throws {
+            let deadline = Date().addingTimeInterval(20)
+            while !(await ready()) {
+                if Date() >= deadline { throw Timeout(what: what) }
+                try await Task.sleep(nanoseconds: 20_000_000)
+            }
+        }
+        let setScenes = """
+            window.__ikesuSetVideoScenes([0, 0.4, 8.03].map((time, i) => ({time, label: ['0:00', '0:00', '0:08'][i], dataUrl: ''}))); 1
+            """
+        // This file has no scenes; the page says so before the test gives it some.
+        let settled = "document.getElementById('timeline-text')?.textContent.includes('取得できません') === true"
+        browser.loadURLString(video.absoluteString)
+        try await waitUntil("the viewer") { await js(settled) as? Bool == true }
+        _ = await js(setScenes)
+        func badges() async -> [String]? {
+            await js("Array.from(document.querySelectorAll('.thumb-btn')).map(b => b.querySelector('.thumb-badge')?.textContent ?? '')") as? [String]
+        }
+        // A click moves; the strip then scrolls, and the second click lands on
+        // the next thumbnail. The comment is still for the one clicked first.
+        func press(_ index: Int, detail: Int) async {
+            _ = await js("document.querySelectorAll('.thumb-btn')[\(index)].dispatchEvent(new MouseEvent('click', {bubbles: true, detail: \(detail)})); 1")
+        }
+        XCTAssertFalse(browser.isCommentModeEnabled)
+        await press(1, detail: 1)
+        let label = await js("document.getElementById('ikesu-scene-comment').textContent") as? String
+        XCTAssertEqual(label, "💬 0:00 にコメント")
+        XCTAssertFalse(browser.isCommentPopoverOpen)
+        await press(2, detail: 2)
+        try await waitUntil("the comment box") { browser.isCommentPopoverOpen }
+        var box = try XCTUnwrap(browser.activePopoverVC)
+        XCTAssertEqual(box.titleLabel.stringValue, "シーン 0:00 にコメント")
+        XCTAssertTrue(box.deleteButton.isHidden)
+        box.setDraftText("文字を大きく")
+        box.addButton.performClick(nil)
+        XCTAssertEqual(browser.queuedComments.map(\.selection.sceneTime), [0.4])
+        XCTAssertEqual(browser.queuedComments.first?.selection.resolvedFilePath, video.path)
+        XCTAssertEqual(browser.commentCountBadge.label.stringValue, "1")
+        try await waitUntil("the mark") { await badges() == ["", "💬", ""] }
+
+        // The button opens the same comment again: saving replaces it.
+        _ = await js("document.getElementById('ikesu-scene-comment').click(); 1")
+        try await waitUntil("the box to edit") { browser.isCommentPopoverOpen }
+        box = try XCTUnwrap(browser.activePopoverVC)
+        XCTAssertEqual(box.commentTextView.string, "文字を大きく")
+        XCTAssertFalse(box.deleteButton.isHidden)
+        box.setDraftText("文字を2倍に")
+        box.addButton.performClick(nil)
+        XCTAssertEqual(browser.queuedComments.map(\.comment), ["文字を2倍に"])
+        XCTAssertEqual(browser.pinnedComments.map(\.number), [1])
+
+        // Marks come back after a reload, once the scenes are there.
+        browser.loadURLString(video.absoluteString)
+        try await waitUntil("the reload") {
+            let empty = await js("document.querySelectorAll('.thumb-btn').length") as? Int == 0
+            guard empty else { return false }
+            return await js(settled) as? Bool == true
+        }
+        _ = await js(setScenes)
+        try await waitUntil("the mark after a reload") { await badges() == ["", "💬", ""] }
+
+        // While it is on its way a comment cannot be deleted: a failed send keeps it.
+        var finishSend: ((Bool, String) -> Void)?
+        browser.onSendReviewTextToPane = { _, _, finish in finishSend = finish }
+        browser.sendComments(browser.queuedComments, to: "p1")
+        let id = browser.queuedComments[0].id
+        browser.handleBridgeMessage(type: "delete_pin", body: ["type": "delete_pin", "commentId": id.uuidString])
+        finishSend?(false, "busy")
+        XCTAssertEqual(browser.queuedComments.map(\.id), [id])
+
+        // Another comment on its way does not stop this one from being edited in place.
+        let other = BrowserReviewComment(selection: BrowserSelectionContext(quote: "x", pageURL: "about:blank", pageTitle: ""), comment: "別件")
+        browser.addQueuedComment(other)
+        browser.sendComments([other], to: "p1")
+        _ = await js("document.querySelector('.thumb-badge').click(); 1")
+        try await waitUntil("the box during another send") { browser.isCommentPopoverOpen }
+        box = try XCTUnwrap(browser.activePopoverVC)
+        box.setDraftText("文字を3倍に")
+        box.addButton.performClick(nil)
+        finishSend?(true, "")
+        XCTAssertEqual(browser.queuedComments.map(\.id), [id])
+        XCTAssertEqual(browser.queuedComments.map(\.comment), ["文字を3倍に"])
+
+        var sent = ""
+        browser.onSendReviewTextToPane = { _, text, finish in sent = text; finish(true, "") }
+        browser.sendComments(browser.queuedComments, to: "p1")
+        XCTAssertTrue(sent.contains("対象ファイル: \(video.path)"), sent)
+        XCTAssertTrue(sent.contains("箇所: シーン 0:00\n再生位置: 0.40秒"), sent)
+        XCTAssertFalse(sent.contains("位置: 画面の"), sent)
+        XCTAssertTrue(sent.hasSuffix("コメント:\n文字を3倍に"), sent)
+        try await waitUntil("the sent mark") { await badges() == ["", "✔", ""] }
+        _ = await js("document.querySelector('.thumb-badge').click(); 1")
+        try await waitUntil("the mark to go") { await badges() == ["", "", ""] }
+        XCTAssertFalse(browser.pinnedComments.contains { $0.comment.id == id })
+        XCTAssertTrue(browser.commentCountBadge.isHidden)
+
+        // Another page cannot open a comment on the video by naming it.
+        browser.webView.loadHTMLString("<html><body>other</body></html>", baseURL: URL(string: "https://example.com/"))
+        try await waitUntil("another page") { browser.webView.url?.host == "example.com" && !browser.webView.isLoading }
+        browser.handleBridgeMessage(type: "scene_comment", body: [
+            "type": "scene_comment", "sceneTime": 0.4, "pageURL": video.absoluteString
+        ])
+        XCTAssertFalse(browser.isCommentPopoverOpen)
+    }
+
     @MainActor
     func testWorkspaceChangeIsolatesPendingDelivery() {
         let browser = BrowserPaneViewController(urlStore: WorkspaceURLStore(), initialURLString: nil)

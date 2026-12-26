@@ -12,6 +12,7 @@ import (
 )
 
 func TestAssetObserveRepairsChangesBeforeRegistration(t *testing.T) {
+	t.Parallel()
 	for _, reobserve := range []bool{false, true} {
 		t.Run(fmt.Sprint("reobserve=", reobserve), func(t *testing.T) {
 			root := t.TempDir()
@@ -60,6 +61,7 @@ func TestAssetObserveRepairsChangesBeforeRegistration(t *testing.T) {
 }
 
 func TestAssetSyncAvoidsUnchangedChecks(t *testing.T) {
+	// Not parallel: it relies on real time or a per-user limit that other tests would disturb.
 	root := t.TempDir()
 	a := NewAssets(root, "p_1", "/usr/bin/true", Config{Targets: []string{"git"}})
 	if _, err := a.Prepare([]string{"HOME=" + root, "PATH=/usr/bin:/bin", "IKESU_PANE_ID=p1"}, root); err != nil {
@@ -110,6 +112,7 @@ func TestAssetSyncAvoidsUnchangedChecks(t *testing.T) {
 }
 
 func TestAssetSyncChecksUnwatchedAncestorACLAtDeadline(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	parent := filepath.Join(base, "parent")
 	root := filepath.Join(parent, "state")
@@ -153,6 +156,7 @@ func TestAssetSyncChecksUnwatchedAncestorACLAtDeadline(t *testing.T) {
 }
 
 func TestAssetChangesRepairAndRearm(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	a := NewAssets(root, "p_1", "/usr/bin/true", Config{})
 	if _, err := a.Prepare([]string{"HOME=" + root, "PATH=/usr/bin:/bin", "IKESU_PANE_ID=p1"}, root); err != nil {
@@ -210,7 +214,7 @@ func TestAssetChangesRepairAndRearm(t *testing.T) {
 			if err := os.Remove(a.RuntimePath()); err != nil {
 				return err
 			}
-			return os.WriteFile(a.RuntimePath(), []byte("#!/bin/sh\nexit 0\n"), 0700)
+			return WriteExecutableForTest(a.RuntimePath(), []byte("#!/bin/sh\nexit 0\n"), 0700)
 		}, func() bool { a.mu.Lock(); defer a.mu.Unlock(); return a.runtimeIntact() }},
 		{"runtime-other-native", func() error {
 			if err := os.Remove(a.RuntimePath()); err != nil {
@@ -280,6 +284,7 @@ func TestAssetChangesRepairAndRearm(t *testing.T) {
 }
 
 func TestAssetChangesShareReplacedDirectories(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	assets := []*Assets{NewAssets(root, "p_1", "/usr/bin/true", Config{}), NewAssets(root, "p_2", "/usr/bin/true", Config{})}
 	changes := []chan struct{}{make(chan struct{}, 1), make(chan struct{}, 1)}
@@ -327,6 +332,7 @@ func TestAssetChangesShareReplacedDirectories(t *testing.T) {
 }
 
 func TestAssetShimContentUnchanged(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	a := NewAssets(root, "p_1", "/usr/bin/true", Config{Targets: []string{"git"}})
 	if _, err := a.Prepare([]string{"HOME=" + root, "PATH=/usr/bin:/bin", "IKESU_PANE_ID=p1"}, root); err != nil {
@@ -349,7 +355,7 @@ func TestAssetShimContentUnchanged(t *testing.T) {
 		<-changes
 	}
 	shim := filepath.Join(a.Bin, "git")
-	if err := os.WriteFile(shim, []byte("corrupted\n"), 0700); err != nil {
+	if err := WriteExecutableForTest(shim, []byte("corrupted\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -370,6 +376,7 @@ func TestAssetShimContentUnchanged(t *testing.T) {
 }
 
 func TestAssetUnrelatedDirectoryEventsAvoidRepeatedIntegrityChecks(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	a := NewAssets(root, "p_1", "/usr/bin/true", Config{Targets: []string{"git"}})
 	if _, err := a.Prepare([]string{"HOME=" + root, "PATH=/usr/bin:/bin", "IKESU_PANE_ID=p1"}, root); err != nil {

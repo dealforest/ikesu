@@ -9,6 +9,7 @@ import (
 // like the shell does, so "R=/repo; git -C $R push" is judged on /repo.
 // Anything that could set the variable another way keeps it unresolved.
 func TestLineAssignmentsExpandInLaterCommands(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	i := Input{Cwd: root, LaunchCwd: root, Env: map[string]string{"HOME": root, "PATH": "/usr/bin:/bin"}}
 	gitArgs := func(line string) ([]string, bool) {

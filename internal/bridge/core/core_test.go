@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"image"
 	"image/color"
@@ -44,8 +45,9 @@ func TestBuildDialogSpecAndApprovalParsing(t *testing.T) {
 			TargetCommand:  "git status",
 			CommandUnits: []api.CommandUnit{
 				{Op: "", Text: "git status", Label: "読む", Verdict: "allow"},
-				{Op: "&&", Text: "echo ok", Label: "実行", Verdict: "ask", Rule: "r1", Reason: "need confirm"},
+				{Op: "&&", Text: "echo ok", Label: "実行", Verdict: "ask", Rule: "r1", Reason: "need confirm", Variables: []string{"$temp = /tmp/x"}},
 			},
+			CommandVariables: []string{"$x は空です"},
 		},
 	}
 	spec := BuildDialogSpec(d, Machine{ID: "mini", Label: "Mac mini"}, 2, 10*time.Minute, time.Unix(1700000000, 0))
@@ -57,6 +59,10 @@ func TestBuildDialogSpecAndApprovalParsing(t *testing.T) {
 	}
 	if spec.ApprovalUnitsHeading != "2行のうち 2行目が確認対象" {
 		t.Fatalf("ApprovalUnitsHeading = %q", spec.ApprovalUnitsHeading)
+	}
+	// The Mac panel and the phone read these names from the JSON.
+	if text, _ := json.Marshal(spec); !strings.Contains(string(text), `"variables":["$temp = /tmp/x"]`) || !strings.Contains(string(text), `"approval_variables":["$x は空です"]`) {
+		t.Fatalf("variables are missing: %s", text)
 	}
 	if len(spec.ApprovalFields) != 5 {
 		t.Fatalf("ApprovalFields len = %d, want 5", len(spec.ApprovalFields))

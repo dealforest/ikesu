@@ -34,6 +34,7 @@ func setExtendedAccessACL(t *testing.T, path string) {
 }
 
 func TestExecutableAncestorWithAccessACLRejected(t *testing.T) {
+	t.Parallel()
 	_, private, native := executableAncestorFixture(t)
 	if !ancestorHasNoACL(private) {
 		t.Fatal("new owner-only directory has no readable ACL-free state")
@@ -52,6 +53,7 @@ func TestExecutableAncestorWithAccessACLRejected(t *testing.T) {
 }
 
 func TestExecutableAncestorWithUpperAccessACLRejected(t *testing.T) {
+	t.Parallel()
 	base, private, native := executableAncestorFixture(t)
 	setExtendedAccessACL(t, base)
 	info, err := os.Stat(base)

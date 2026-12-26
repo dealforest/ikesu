@@ -48,6 +48,7 @@ func findBundle(t *testing.T, rep *AuditReport, rule, cmd string) Bundle {
 
 // 6つの分類をそれぞれ1例ずつ。
 func TestAuditClassification(t *testing.T) {
+	t.Parallel()
 	h := time.Hour
 	rep := auditOf(t, []AskRecord{
 		ask("http-write", "curl -X POST https://example.com", OutcomeApprove, h),
@@ -90,6 +91,7 @@ func TestAuditClassification(t *testing.T) {
 }
 
 func TestAuditBundlingNamesAndOrder(t *testing.T) {
+	t.Parallel()
 	h := time.Hour
 	other := func(r *AskRecord) { r.Repo = "/work/other" }
 	norepo := func(r *AskRecord) { r.Repo = "" }
@@ -127,6 +129,7 @@ func TestAuditBundlingNamesAndOrder(t *testing.T) {
 
 // サーバーの decision と asks.jsonl は decision_id で重複を除く。サーバーに繋がらない時の注も出る。
 func TestAuditMergesDecisionsAndServerNote(t *testing.T) {
+	t.Parallel()
 	created := auditNow.Add(-time.Hour)
 	opt := "approve"
 	body := func(id, status, title string) api.Decision {
@@ -174,6 +177,7 @@ func TestAuditMergesDecisionsAndServerNote(t *testing.T) {
 
 // replay: 却下された件が今の規則で allow になると「要注意」に出る。
 func TestAuditReplayAttention(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	h := time.Hour
 	at := func(r *AskRecord) { r.Cwd, r.Repo = dir, "" }
@@ -224,6 +228,7 @@ func writeDecisionLog(t *testing.T, path string, n int, epochOf func(int) int64,
 
 // 後ろから読み、期間より古い行で止まる。ファイル全体は読まない。
 func TestSampleMissedStopsAtSinceAndReadsFromTheEnd(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "decisions.jsonl")
 	const total, recent = 20000, 2000 // 約 6MB。後ろ 2000 行が期間内
 	base := auditNow.Unix() - 100000
@@ -266,6 +271,7 @@ func TestSampleMissedStopsAtSinceAndReadsFromTheEnd(t *testing.T) {
 }
 
 func TestSampleMissedFiltersByVerdictReasonAndWord(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "decisions.jsonl")
 	rows := []Record{
 		{Epoch: auditNow.Unix(), Decision: "allow", Reason: undeterminedPrefix + "x", CommandLine: "ls -la"},                    // 外向きの語なし
@@ -294,6 +300,7 @@ func TestSampleMissedFiltersByVerdictReasonAndWord(t *testing.T) {
 }
 
 func TestAuditHTMLIsSelfContainedAndEscaped(t *testing.T) {
+	t.Parallel()
 	rep := auditOf(t, []AskRecord{ask("http-write", "curl <script>alert(1)</script>", OutcomeApprove, time.Hour)})
 	h := RenderAuditHTML(rep)
 	for _, bad := range []string{"<script", "src=", "href=", "mermaid", "@import", "url("} {
@@ -315,6 +322,7 @@ func TestAuditHTMLIsSelfContainedAndEscaped(t *testing.T) {
 }
 
 func TestParseSinceAndCommandName(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{"": "-", "ls -la": "ls", "/usr/bin/curl x": "curl", "git -c a=b -C /x push": "git push", "gh -v pr merge": "gh pr", "AI_GUARD_REQUEST_REASON=x npm publish": "npm publish", "git": "git"} {
 		if got := CommandName(in); got != want {
 			t.Errorf("CommandName(%q)=%q want %q", in, got, want)

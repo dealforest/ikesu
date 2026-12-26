@@ -360,6 +360,11 @@ func BuildDecisionBlocks(opts BlockOptions) []map[string]any {
 			if len(noteLines) > 0 {
 				notesText = "\n" + strings.Join(noteLines, "\n")
 			}
+			variables := variableBlocks(unit.Variables, index)
+			if len(variables) > 0 {
+				// 変数の中身を、コマンドと理由の間に、別のブロックで出す。
+				notesText = ""
+			}
 			unitLen := utf8.RuneCountInString(unit.Text)
 			inline := unitLen*5 <= SlackSectionTextLimit-400 &&
 				!strings.ContainsAny(unit.Text, "`\n") &&
@@ -370,26 +375,30 @@ func BuildDecisionBlocks(opts BlockOptions) []map[string]any {
 					cmdText = " "
 				}
 				blocks = append(blocks, sectionBlock("mrkdwn", fmt.Sprintf("%s `%s`%s", lead, escapeSlackMrkdwn(cmdText), notesText)))
+				if len(variables) == 0 {
+					noteLines = nil
+				}
 			} else {
 				blocks = append(blocks, sectionBlock("mrkdwn", lead))
 				for _, chunk := range SplitExactText(unit.Text, SlackSectionTextLimit) {
 					blocks = append(blocks, preformattedBlock(chunk))
 				}
-				page := ""
-				for _, line := range noteLines {
-					if page != "" && utf8.RuneCountInString(page)+1+utf8.RuneCountInString(line) > SlackSectionTextLimit {
-						blocks = append(blocks, sectionBlock("mrkdwn", page))
-						page = ""
-					}
-					if page != "" {
-						page += "\n" + line
-					} else {
-						page = line
-					}
+			}
+			blocks = append(blocks, variables...)
+			page := ""
+			for _, line := range noteLines {
+				if page != "" && utf8.RuneCountInString(page)+1+utf8.RuneCountInString(line) > SlackSectionTextLimit {
+					blocks = append(blocks, sectionBlock("mrkdwn", page))
+					page = ""
 				}
 				if page != "" {
-					blocks = append(blocks, sectionBlock("mrkdwn", page))
+					page += "\n" + line
+				} else {
+					page = line
 				}
+			}
+			if page != "" {
+				blocks = append(blocks, sectionBlock("mrkdwn", page))
 			}
 		}
 	} else if cmd := core.ApprovalCommand(decision); cmd != "" {
@@ -403,6 +412,8 @@ func BuildDecisionBlocks(opts BlockOptions) []map[string]any {
 			blocks = append(blocks, contextBlock(fmt.Sprintf("止めた部分：%d文字目から%d文字", r.Start+1, r.Length)))
 		}
 	}
+
+	blocks = append(blocks, variableBlocks(core.ApprovalVariables(decision), -1)...)
 
 	if core.IsClaudeCommandPermission(decision) && decision.Origin != nil && decision.Origin.Warning != "" {
 		for _, chunk := range SplitExactText(decision.Origin.Warning, SlackSectionTextLimit) {
@@ -593,10 +604,31 @@ func BlockPages(blocks []map[string]any) [][]map[string]any {
 	return pages
 }
 
-// PageFallback builds plain fallback text from a single page of blocks.
+const variableBlockPrefix = "guard-variables-"
+
+// variableBlocks shows the values of a command's variables. Their block ids
+// keep them out of the notification text (PageFallback).
+func variableBlocks(variables []string, unit int) []map[string]any {
+	if len(variables) == 0 {
+		return nil
+	}
+	var blocks []map[string]any
+	for n, chunk := range SplitExactText(strings.Join(variables, "\n"), SlackSectionTextLimit) {
+		block := sectionBlock("plain_text", chunk)
+		block["block_id"] = fmt.Sprintf("%s%d-%d", variableBlockPrefix, unit, n)
+		blocks = append(blocks, block)
+	}
+	return blocks
+}
+
+// PageFallback builds plain fallback text from a single page of blocks. Slack
+// shows it in notifications, so the values of variables are left out.
 func PageFallback(blocks []map[string]any) string {
 	var parts []string
 	for _, b := range blocks {
+		if id, _ := b["block_id"].(string); strings.HasPrefix(id, variableBlockPrefix) {
+			continue
+		}
 		if s := blockPlainText(b); s != "" {
 			parts = append(parts, s)
 		}

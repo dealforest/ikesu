@@ -9,6 +9,7 @@ import (
 )
 
 func TestLoginStartupAndSnapshotKeepShimFirst(t *testing.T) {
+	t.Parallel()
 	d := t.TempDir()
 	home := filepath.Join(d, "user")
 	os.MkdirAll(home, 0700)
@@ -47,6 +48,7 @@ func TestLoginStartupAndSnapshotKeepShimFirst(t *testing.T) {
 }
 
 func TestSameAgentRepairsAssetsAndHandoff(t *testing.T) {
+	t.Parallel()
 	d := t.TempDir()
 	a := NewAssets(d, "p_1", "/usr/bin/true", Config{})
 	if _, e := a.Prepare([]string{"HOME=" + d, "PATH=/bin", "IKESU_PANE_ID=p1"}, d); e != nil {
@@ -68,6 +70,7 @@ func TestSameAgentRepairsAssetsAndHandoff(t *testing.T) {
 }
 
 func TestUninjectedAndUnsupportedNeverPublishMarker(t *testing.T) {
+	t.Parallel()
 	for _, shell := range []string{"disabled", "/bin/sh", "/bin/bash"} {
 		t.Run(shell, func(t *testing.T) {
 			d := t.TempDir()

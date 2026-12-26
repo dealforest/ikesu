@@ -604,3 +604,48 @@ func TestWorkspaceSearchDropsUnknownInputWhileOpen(t *testing.T) {
 		t.Fatal("unknown input leaked while open")
 	}
 }
+
+// HQ and the approval screens name panes by number, so the search takes one
+// (owner, 2026-12-25: typing p39 found nothing).
+func TestWorkspaceSearchFindsPaneAndSpaceNumbers(t *testing.T) {
+	m := searchFixture(t)
+	mini := m.endpoints["mini"].snapshot.State
+	mini.Active = 1
+	mini.Apply(model.CmdNewTab{})
+	space := mini.Workspaces[1]
+	pane := space.Tabs[len(space.Tabs)-1].Layout.PaneIDs()[0]
+	openSearch(t, m)
+	search := func(query string) []workspaceSearchItem {
+		t.Helper()
+		m.search.query, m.search.sel = nil, 0
+		typeSearch(t, m, query)
+		return m.workspaceSearchResults()
+	}
+	has := func(items []workspaceSearchItem, machine string, workspace int) bool {
+		for _, item := range items {
+			if item.target.machine == machine && item.target.workspace == workspace {
+				return true
+			}
+		}
+		return false
+	}
+	for _, query := range []string{fmt.Sprintf("p%d", pane), fmt.Sprintf("P%d", pane)} {
+		got := search(query + " mini")
+		if len(got) != 1 || !has(got, "mini", space.ID) || got[0].found != fmt.Sprintf("p%d", pane) {
+			t.Fatalf("%s: %+v", query, got)
+		}
+	}
+	if got := search(fmt.Sprintf("s%d mini", space.ID)); len(got) != 1 || !has(got, "mini", space.ID) || got[0].found != "" {
+		t.Fatalf("space number: %+v", got)
+	}
+	// A number is matched whole: p1 is not p12.
+	if got := search(fmt.Sprintf("p%d9 mini", pane)); len(got) != 0 {
+		t.Fatalf("a longer number matched: %+v", got)
+	}
+	// A pane number comes before a name that contains the same letters.
+	first := m.endpoints["local"].snapshot.State.Workspaces[0]
+	first.Name = fmt.Sprintf("memo p%d", pane)
+	if got := search(fmt.Sprintf("p%d", pane)); len(got) < 2 || got[0].found == "" {
+		t.Fatalf("order: %+v", got)
+	}
+}

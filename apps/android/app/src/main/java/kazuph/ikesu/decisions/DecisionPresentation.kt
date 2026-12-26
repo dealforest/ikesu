@@ -63,6 +63,10 @@ fun unitNotes(target: String, reason: String, rule: String): List<String> = buil
     }
 }
 
+/** "$name = value" lines the PC prepared for a command: values of its variables, already safe to show. */
+fun variableLines(values: org.json.JSONArray?): List<String> =
+    if (values == null) emptyList() else (0 until values.length()).map { values.optString(it) }.filter { it.isNotEmpty() }
+
 fun unitAllowNote(verdict: String): String = if (verdict == "unjudged") "未判定" else "確認なし"
 
 /** Option heading: multi-select rows carry a checkbox, single-select rows a check on the chosen one. */

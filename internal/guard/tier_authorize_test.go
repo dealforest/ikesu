@@ -51,6 +51,7 @@ func readDecisionRecords(t *testing.T, root string) []Record {
 
 // ペインの中の L1 は、申請文なし・サーバーなしでも通り、取り消しも確認も出ない。
 func TestAuthorizeL1AllowsInPaneWithoutReason(t *testing.T) {
+	t.Parallel()
 	root, env := tierAuthorizeRoot(t)
 	i := Input{Command: "git", Args: []string{"clean", "-fd"}, Cwd: root, Env: env}
 	var out bytes.Buffer
@@ -72,6 +73,7 @@ func TestAuthorizeL1AllowsInPaneWithoutReason(t *testing.T) {
 
 // ペインの外の L1 は今までどおり確認になる（申請文が無ければ取り消し）。
 func TestAuthorizeL1OutsidePaneStillAsks(t *testing.T) {
+	t.Parallel()
 	root, env := tierAuthorizeRoot(t)
 	i := Input{Command: "git", Args: []string{"clean", "-fd"}, Cwd: root, Env: env, VerifiedOutside: outsideMarker(root)}
 	var out bytes.Buffer
@@ -89,6 +91,7 @@ func TestAuthorizeL1OutsidePaneStillAsks(t *testing.T) {
 
 // 実行時の見張りは同じ行を何度も判定する。L1 の記録は60秒に1回だけ。
 func TestAuthorizeL1RuntimeLineRecordedOncePerWindow(t *testing.T) {
+	t.Parallel()
 	root, env := tierAuthorizeRoot(t)
 	i := Input{Cwd: root, Env: env, RawLine: "git clean -fd", runtimeLine: true}
 	v := askAt("dangerous", "実行前に承認が必要です。", TierL1, "")
@@ -128,6 +131,7 @@ func cancelAwait(t *testing.T, root string, called *bool) Await {
 
 // L3 は一時許可・1日許可のファイルがあっても確認になる。環境変数で別のファイルを指しても読まない。
 func TestAuthorizeL3IgnoresGrantsAndEnvironmentFile(t *testing.T) {
+	t.Parallel()
 	root, env := tierAuthorizeRoot(t)
 	i := Input{Command: "aws", Args: []string{"--profile", "p", "--endpoint-url", "https://example.com", "s3", "ls"}, Cwd: root, Env: env}
 	i.Env["AI_GUARD_REQUEST_REASON"] = "対象のバケットを確認するため"
@@ -148,6 +152,7 @@ func TestAuthorizeL3IgnoresGrantsAndEnvironmentFile(t *testing.T) {
 }
 
 func TestAuthorizeGrantFileComesFromStateRootNotEnvironment(t *testing.T) {
+	t.Parallel()
 	root, env := tierAuthorizeRoot(t)
 	i := Input{Command: "npx", Args: []string{"wrangler", "deploy", "--env", "dev"}, Cwd: root, Env: env}
 	i.Env["AI_GUARD_REQUEST_REASON"] = "開発向けの確認デプロイを行うため"
@@ -185,6 +190,7 @@ func TestAuthorizeGrantFileComesFromStateRootNotEnvironment(t *testing.T) {
 
 // L3 は承認しても一時許可・1日許可を書かない。
 func TestAuthorizeL3ApprovalWritesNoGrant(t *testing.T) {
+	t.Parallel()
 	root, env := tierAuthorizeRoot(t)
 	i := Input{Command: "aws", Args: []string{"--profile", "p", "--endpoint-url", "https://example.com", "s3", "ls"}, Cwd: root, Env: env}
 	i.Env["AI_GUARD_REQUEST_REASON"] = "対象のバケットを確認するため"
@@ -224,6 +230,7 @@ func TestAuthorizeL3ApprovalWritesNoGrant(t *testing.T) {
 }
 
 func TestAuditTierTable(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	mk := func(tier int, rule, agent, ws, outcome string) AskRecord {
 		return AskRecord{TSEpoch: now.Add(-time.Hour).Unix(), TS: now.Add(-time.Hour).UTC().Format(time.RFC3339), Rule: rule, Command: rule + " x", Tier: tier, Agent: agent, Workspace: ws, Outcome: outcome}
@@ -274,6 +281,7 @@ func TestAuditTierTable(t *testing.T) {
 
 // 一時許可は、行の中の ask 全部に有効な許可があるときだけ当てる。
 func TestTemporaryGrantMustCoverEveryAskInLine(t *testing.T) {
+	t.Parallel()
 	root, env := tierAuthorizeRoot(t)
 	reason := "外向きの確認を行うため"
 	key := func(cmd string, args ...string) string {
@@ -318,6 +326,7 @@ func TestTemporaryGrantMustCoverEveryAskInLine(t *testing.T) {
 
 // 行を承認すると、行の中の ask 全部の許可が書かれる。
 func TestApprovalWritesGrantForEveryAskInLine(t *testing.T) {
+	t.Parallel()
 	root, env := tierAuthorizeRoot(t)
 	i := Input{Cwd: root, Env: env}
 	i.Env["AI_GUARD_REQUEST_REASON"] = "外向きの確認を行うため"
@@ -355,6 +364,7 @@ func answerAwaitOpts(t *testing.T, root, option string, asked *int, got *[]api.D
 
 // L3 の確認には1日許可の選択肢を出さない。L2 には出す。
 func TestL3AskHasNoDayAllowOption(t *testing.T) {
+	t.Parallel()
 	root, env := tierAuthorizeRoot(t)
 	ids := func(opts []api.DecisionOption) string {
 		var out []string
@@ -385,6 +395,7 @@ func TestL3AskHasNoDayAllowOption(t *testing.T) {
 
 // L1 の経路でも、記録できないときは今までと同じく止める。
 func TestL1StopsWhenLogFails(t *testing.T) {
+	t.Parallel()
 	root, env := tierAuthorizeRoot(t)
 	if err := os.MkdirAll(filepath.Join(root, "guard", "decisions.jsonl"), 0700); err != nil {
 		t.Fatal(err)
@@ -401,6 +412,7 @@ func TestL1StopsWhenLogFails(t *testing.T) {
 
 // 聞かずに通した L1 は、今までの件数・束・分類に入れず、ティアの表だけで数える。
 func TestAuditExcludesL1AllowFromTotalsAndBundles(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	mk := func(tier int, rule, outcome string) AskRecord {
 		return AskRecord{TSEpoch: now.Add(-time.Hour).Unix(), TS: now.Add(-time.Hour).UTC().Format(time.RFC3339), Rule: rule, Command: rule + " x", Tier: tier, Outcome: outcome}
@@ -421,6 +433,7 @@ func TestAuditExcludesL1AllowFromTotalsAndBundles(t *testing.T) {
 
 // ペインの中・申請文なしでも、未確定の削除・未確定のコマンド名は deploy/publish の語で L1 にならず通らない。
 func TestUnresolvedDeleteWithDangerWordIsNotAutoAllowed(t *testing.T) {
+	t.Parallel()
 	root, env := tierAuthorizeRoot(t)
 	for _, line := range []string{
 		`rm -rf "$X" # deploy`,

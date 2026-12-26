@@ -31,6 +31,7 @@ func runShell(t *testing.T, shell string, script string) string {
 }
 
 func TestPlainWrappedNamesLeaveOutDelegation(t *testing.T) {
+	t.Parallel()
 	a := NewAssets(t.TempDir(), "plain", "/unused", Config{})
 	names := a.plainWrappedNames()
 	for _, name := range names {
@@ -50,6 +51,7 @@ func TestPlainWrappedNamesLeaveOutDelegation(t *testing.T) {
 // 近道に入れる名前は、行の判定と実行時の判定（guard exec）が同じ答えを出す名前でなければならない。
 // 同じ引数で両方を比べる（env を外す理由の確認も兼ねる）。
 func TestPlainWrappedNamesJudgeTheSameAsLine(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if e := os.WriteFile(filepath.Join(root, "evil.sh"), []byte("rm -rf /outside/plain-victim\n"), 0600); e != nil {
 		t.Fatal(e)
@@ -64,21 +66,24 @@ func TestPlainWrappedNamesJudgeTheSameAsLine(t *testing.T) {
 	// zsh の近道は deploy・publish を含む行を外すので、その語を含む行は zsh では比べない。
 	bashLine := WithShellVariables(i, strings.NewReader(""))
 	for _, name := range a.plainWrappedNames() {
-		for _, args := range argsList {
-			line := strings.TrimSpace(name + " " + strings.Join(args, " "))
-			own := i
-			own.Command, own.Args = name, args
-			exec := Evaluate(c, own)
-			for _, lineInput := range []Input{bashLine, i} {
-				if !lineInput.runtimeLine && hasDangerWord(c, Input{RawLine: line}) {
-					continue
-				}
-				_, byLine, _ := lineVerdict(c, lineInput, line)
-				if exec.Decision != byLine.Decision || exec.Decision == "ask" && exec.Tier != byLine.Tier {
-					t.Errorf("%q (runtime=%v): 実行時 %s(%s,%v) と行 %s(%s,%v) が違う", line, lineInput.runtimeLine, exec.Decision, exec.Rule, exec.Tier, byLine.Decision, byLine.Rule, byLine.Tier)
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for _, args := range argsList {
+				line := strings.TrimSpace(name + " " + strings.Join(args, " "))
+				own := i
+				own.Command, own.Args = name, args
+				exec := Evaluate(c, own)
+				for _, lineInput := range []Input{bashLine, i} {
+					if !lineInput.runtimeLine && hasDangerWord(c, Input{RawLine: line}) {
+						continue
+					}
+					_, byLine, _ := lineVerdict(c, lineInput, line)
+					if exec.Decision != byLine.Decision || exec.Decision == "ask" && exec.Tier != byLine.Tier {
+						t.Errorf("%q (runtime=%v): 実行時 %s(%s,%v) と行 %s(%s,%v) が違う", line, lineInput.runtimeLine, exec.Decision, exec.Rule, exec.Tier, byLine.Decision, byLine.Rule, byLine.Tier)
+					}
 				}
 			}
-		}
+		})
 	}
 	// 外した名前は、違う答えになる例がある（だから近道から外している）。
 	for _, line := range []string{"env sh ./evil.sh", "nice /bin/rm -rf /outside/x"} {
@@ -101,6 +106,7 @@ func TestPlainWrappedNamesJudgeTheSameAsLine(t *testing.T) {
 
 // 行の判定の入口（_ikesu_guard_needs_check）がいつも判定へ回す名前は、近道にも入れない。
 func TestPlainLineOnlyNamesCoverNeedsCheck(t *testing.T) {
+	t.Parallel()
 	a := NewAssets(t.TempDir(), "plain", "/unused", Config{})
 	text := a.debugHook("bash")
 	for _, start := range []string{" xargs|find|", " trap|unset|"} {
@@ -119,6 +125,7 @@ func TestPlainLineOnlyNamesCoverNeedsCheck(t *testing.T) {
 }
 
 func TestBashPlainWrapped(t *testing.T) {
+	t.Parallel()
 	a := NewAssets(t.TempDir(), "plain", "/unused", Config{Targets: []string{"rm", "git", "gh", "env", "cp"}})
 	setup := a.bashPlainForms() + `_ikesu_guard_wrapper_names=" rm git gh env"
 function rm { _ikesu_guard_forward 'rm' "$@" || return $?; }
@@ -166,6 +173,7 @@ check() { _ikesu_guard_plain_wrapped "$1" && printf '%s=1\n' "$1" || printf '%s=
 }
 
 func TestZshPlainWrapped(t *testing.T) {
+	t.Parallel()
 	if _, e := os.Stat("/bin/zsh"); e != nil {
 		t.Skip("zsh がありません")
 	}
@@ -204,6 +212,7 @@ check() { ZSH_DEBUG_CMD=$1; _ikesu_guard_zplain && print -r -- "$1=1" || print -
 }
 
 func TestBashReadsVariables(t *testing.T) {
+	t.Parallel()
 	a := NewAssets(t.TempDir(), "plain", "/unused", Config{})
 	cases := []struct {
 		line  string
@@ -232,6 +241,7 @@ func TestBashReadsVariables(t *testing.T) {
 }
 
 func TestSetsKeyword(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		args []string
 		want bool
@@ -276,6 +286,7 @@ func TestSetsKeyword(t *testing.T) {
 
 // set・shopt の束ねたオプション（+eo functrace、-uo functrace）でも、判定を弱める変更を見つける。
 func TestSetChangesGuardClusters(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{{"+o", "functrace"}, {"+eo", "functrace"}, {"+eT"}, {"-o", "extdebug"}} {
 		if !setChangesGuard(args) {
 			t.Errorf("set %v が見つからない", args)
@@ -297,6 +308,7 @@ func TestSetChangesGuardClusters(t *testing.T) {
 }
 
 func TestProbeKeyHasNoCollisions(t *testing.T) {
+	t.Parallel()
 	a := probeKey("/usr/bin/git", "/w", []string{"a\x00b"}, nil)
 	b := probeKey("/usr/bin/git", "/w", []string{"a", "b"}, nil)
 	if a == b {
@@ -314,10 +326,11 @@ func TestProbeKeyHasNoCollisions(t *testing.T) {
 
 // 同じ判定の中で同じ問い合わせは1回だけ起こす。
 func TestProbeMemoAsksOnce(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	count := filepath.Join(dir, "count")
 	fake := filepath.Join(dir, "git")
-	if e := os.WriteFile(fake, []byte("#!/bin/sh\necho x >> "+count+"\necho /top\n"), 0700); e != nil {
+	if e := WriteExecutableForTest(fake, []byte("#!/bin/sh\necho x >> "+count+"\necho /top\n"), 0700); e != nil {
 		t.Fatal(e)
 	}
 	i := withProbeMemo(Input{Cwd: dir, Env: map[string]string{"PATH": dir}})
@@ -342,6 +355,7 @@ func TestProbeMemoAsksOnce(t *testing.T) {
 // 包み関数の guard exec には、旧版の ikesu が読めない引数を渡さない（旧版へ戻したときに、開いて
 // いるシェルの包み関数が全部失敗しないように）。
 func TestForwardPassesOnlyOldOptions(t *testing.T) {
+	t.Parallel()
 	a := NewAssets(t.TempDir(), "plain", "/unused", Config{})
 	text := a.shellCore()
 	for _, line := range strings.Split(text, "\n") {

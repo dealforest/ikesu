@@ -7,6 +7,7 @@ import (
 )
 
 func TestMovePaths(t *testing.T) {
+	t.Parallel()
 	f := newGlobFixture(t)
 	f.in.Env["TMPDIR"] = filepath.Join(f.root, "temporary")
 	for _, dir := range []string{f.in.Env["TMPDIR"], filepath.Join(f.wt, ".artifacts"), filepath.Join(f.root, "Library")} {

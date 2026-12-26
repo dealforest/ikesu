@@ -3,6 +3,7 @@ package guard
 import "testing"
 
 func TestLocalHTTPDestinations(t *testing.T) {
+	t.Parallel()
 	allowed := []string{"http://localhost/x", "http://LOCALHOST.:3847/webhook/stop", "http://127.0.0.1", "http://127.255.255.255", "http://[::1]:3847/x", "https://mini.tail123.ts.net/x", "https://MINI.TAIL123.TS.NET./x", "http://100.64.0.0", "http://100.127.255.255", "http://[fd7a:115c:a1e0::1]", "http://[fd7a:115c:a1e0:ffff:ffff:ffff:ffff:ffff]"}
 	denied := []string{"http://10.0.0.1", "http://172.16.0.1", "http://192.168.0.1", "https://example.com", "http://126.255.255.255", "http://128.0.0.0", "http://100.63.255.255", "http://100.128.0.0", "http://[fd7a:115c:a1df::1]", "http://[fd7a:115c:a1e1::1]", "http://localhost.evil.com", "http://evilts.net", "http://ts.net", "http://localhost@evil.com", "http://user@localhost", "http://$HOST/x", "http://${HOST}/x", "http://$(hostname)/x", "http://localhost/{x,y}", "http://[::ffff:127.0.0.1]", "file://localhost/x"}
 	for _, cmd := range []string{"curl", "http", "https"} {
@@ -27,6 +28,7 @@ func TestLocalHTTPDestinations(t *testing.T) {
 }
 
 func TestLocalHTTPConnectionOverrides(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, cmd  string
 		args       []string
@@ -71,6 +73,7 @@ func TestLocalHTTPConnectionOverrides(t *testing.T) {
 }
 
 func TestLocalHTTPParsedShell(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ line, want string }{
 		{`curl -s -X POST "http://localhost:3847/webhook/stop" --data '{}'`, "allow"},
 		{`curl -XPOST "$LOCAL_URL"`, "allow"},

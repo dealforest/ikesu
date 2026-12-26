@@ -122,6 +122,7 @@ func TestBashStartupWithClosedStdout(t *testing.T) {
 // zsh でも、標準エラーを捨てたループの中で止めた理由がエージェントに届き、次のコマンドへの
 // パイプには流れない。
 func TestZshQuietStopReasonReachesStdout(t *testing.T) {
+	t.Parallel()
 	if _, err := os.Stat("/bin/zsh"); err != nil {
 		t.Skip("zsh がないため未実施")
 	}

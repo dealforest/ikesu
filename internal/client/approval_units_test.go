@@ -78,3 +78,22 @@ func TestApprovalWithoutCommandUnitsKeepsOldView(t *testing.T) {
 		t.Errorf("%q", text)
 	}
 }
+
+// 変数の中身は、確認対象の行のすぐ下に、切らずに出す。行が決まらない時は行の一覧の後に出す。
+func TestApprovalShowsVariables(t *testing.T) {
+	path := "/private/tmp/" + strings.Repeat("deep/", 20) + "last"
+	o := &api.DecisionOrigin{PaneID: "p1", Command: `ls; rm -rf "$temp"`, CommandUnits: []api.CommandUnit{
+		{Text: "ls", Label: "読む", Verdict: "allow"},
+		{Op: ";", Text: `rm -rf "$temp"`, Label: "消す", Verdict: "ask", Rule: "rm-paths", Reason: "削除", Variables: []string{"$temp = " + path}}}}
+	text := strings.Join(unitsOverlay(t, o).Approval.Lines, "")
+	command, value, reason := strings.Index(text, `rm -rf "$temp"`), strings.Index(text, "$temp = "+path), strings.Index(text, "理由: 削除")
+	if command < 0 || value < command || reason < value {
+		t.Errorf("位置 %d %d %d: %q", command, value, reason, text)
+	}
+	for _, units := range [][]api.CommandUnit{nil, {{Text: `rm "$x"`, Label: "消す", Verdict: "allow"}}} {
+		o = &api.DecisionOrigin{PaneID: "p1", Command: `rm "$x"`, CommandUnits: units, CommandVariables: []string{"$x は空です"}}
+		if text := strings.Join(unitsOverlay(t, o).Approval.Lines, ""); strings.Count(text, "$x は空です") != 1 {
+			t.Errorf("%q", text)
+		}
+	}
+}

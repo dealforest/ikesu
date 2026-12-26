@@ -1,12 +1,12 @@
 package guard
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 )
 
 func TestGitPushExplicitNonMainRefspecFromMainCheckoutNotBlockedAsMain(t *testing.T) {
+	t.Parallel()
 	const remote = "git@github.com:org/app.git"
 	_, i, bin := ownerFixture(t, remote)
 	// Make the fixture's git stub report HEAD -> main, matching a post-merge checkout.
@@ -17,7 +17,7 @@ case "$*" in
 *) exit 1;;
 esac
 `
-	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(gitStub), 0o755); err != nil {
+	if err := WriteExecutableForTest(filepath.Join(bin, "git"), []byte(gitStub), 0o755); err != nil {
 		t.Fatal(err)
 	}
 

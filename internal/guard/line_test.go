@@ -7,6 +7,7 @@ import (
 )
 
 func TestLineLexicalParsingNeverEvaluatesInput(t *testing.T) {
+	t.Parallel()
 	d := t.TempDir()
 	target := filepath.Join(d, "must-not-exist")
 	i := Input{Cwd: d, Env: map[string]string{"HOME": d, "ZDOTDIR": d, "PATH": "/usr/bin:/bin"}}

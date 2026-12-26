@@ -107,6 +107,7 @@ type Input struct {
 	dangerLine           string // RawLine with confirmed local AWS calls blanked for danger words.
 	callOffset           int    // lineCommands が解析した文字列の中での、この命令の位置（表示用の行の割り当て専用）
 	judgement            *lineJudgement
+	variableScope        *variableScope    // 承認画面に変数の中身を出すための写し（表示専用。判定には使わない）
 	TriggerCommand       string            `json:"-"` // Display only; never used by policy or approval keys.
 	CwdUncertain         bool              `json:"-"`
 	AuthorizationEnv     map[string]string `json:"-"`

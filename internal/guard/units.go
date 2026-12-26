@@ -460,7 +460,7 @@ func (i Input) commandUnits(command string) []api.CommandUnit {
 			if verdict == "deny" {
 				verdict = "block"
 			}
-			units[n].Verdict, units[n].Rule, units[n].Reason, units[n].Target = verdict, e.v.Rule, i.redact(e.v.Reason), i.redact(e.target)
+			units[n].Verdict, units[n].Rule, units[n].Reason, units[n].Target = verdict, e.v.Rule, i.redact(i.hideSecretVariables(e.v.Reason)), i.redact(i.hideSecretVariables(e.target))
 		}
 	}
 	if j.blockSet {

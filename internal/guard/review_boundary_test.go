@@ -11,6 +11,7 @@ import (
 // These are the literal reviewed escape forms plus their environment and
 // file-operation variants. The CLI/shell tests consume the same table.
 func TestReviewedShellBoundaries(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	guard := filepath.Join(root, "guard")
 	target := root + "/home/../victim"

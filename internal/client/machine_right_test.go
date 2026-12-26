@@ -34,6 +34,14 @@ func TestMachineRightServerHelper(t *testing.T) {
 	if session == "" {
 		return
 	}
+	// A test binary that times out dies without its cleanups, which would leave
+	// this server running for days. Stop when the test that started it is gone.
+	go func(parent int) {
+		for os.Getppid() == parent {
+			time.Sleep(time.Second)
+		}
+		os.Exit(1)
+	}(os.Getppid())
 	code, err := server.Run(session, "right-sidebar-test")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

@@ -213,6 +213,7 @@ func readJSONLines(t *testing.T, path string, drop ...string) []map[string]any {
 // 1件あたり記録のファイルを書く authorize を4回流すため、これより減らすと次元の組が抜ける）。
 // IKESU_DECIDE_EXHAUSTIVE=1 なら選ぶ数を20000件に増やす。
 func TestDecideEquivalentToLegacyAuthorize(t *testing.T) {
+	t.Parallel()
 	newImpl := func(c Config, root string, i Input, via string, out *bytes.Buffer, await Await, ov *Verdict) bool {
 		return authorize(c, root, i, via, out, await, ov)
 	}

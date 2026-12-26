@@ -25,7 +25,8 @@ private final class CommentRowView: NSView {
         setContentHuggingPriority(.init(1), for: .horizontal)
         setContentCompressionResistancePriority(.init(1), for: .horizontal)
 
-        let source = comment.selection.location?.label ?? "「\(comment.selection.quote.trimmingCharacters(in: .whitespacesAndNewlines))」"
+        let scene = comment.selection.sceneTime == nil ? nil : comment.selection.heading
+        let source = comment.selection.location?.label ?? scene ?? "「\(comment.selection.quote.trimmingCharacters(in: .whitespacesAndNewlines))」"
         let count = comment.attachments.count
         let quotePreview = NSTextField(labelWithString: count > 0 ? "📎 \(count)枚 · \(source)" : source)
         quotePreview.font = .systemFont(ofSize: 10.5, weight: .medium)

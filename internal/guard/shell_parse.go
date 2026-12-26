@@ -28,6 +28,7 @@ func lineCommands(i Input, line string) ([]Input, error) {
 	}
 	i.GuardRoot = guardDirectory(i)
 	i.lineAssigned, i.lineClobbered = lineAssignments(i, tree)
+	i.variableScope = newVariableScope(i, line)
 	i.awsEnvUncertain = i.awsEnvUncertain || lineMayChangeEnv(i, tree, awsProfileEnvName)
 	i.proxyEnvUncertain = i.proxyEnvUncertain || lineMayChangeEnv(i, tree, proxyEnvName)
 	originalCwd := i.Cwd
@@ -87,7 +88,9 @@ func lineCommands(i Input, line string) ([]Input, error) {
 			if fn.Name.Value == "TRAPDEBUG" {
 				setError(fmt.Errorf("判定のトラップの変更には承認が必要です"))
 			} else {
-				nested, e := trapActionCommands(i, trapBodyText(fn.Body, line))
+				registration := i
+				registration.callOffset = int(fn.Pos().Offset())
+				nested, e := trapActionCommands(registration, trapBodyText(fn.Body, line))
 				for n := range nested {
 					nested[n].callOffset = int(fn.Pos().Offset())
 				}
@@ -516,6 +519,7 @@ func lineVerdictJudged(c Config, i Input, line string, j *lineJudgement) (Input,
 	i.wideScanLine = !i.runtimeLine
 	commands, err := lineCommands(i, line)
 	j.commands = len(commands)
+	i.variableScope = newVariableScope(i, line)
 	i.RawLine = line
 	var emulatorCalls map[int]bool
 	var dangerLine string

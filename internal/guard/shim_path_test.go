@@ -22,7 +22,7 @@ func TestExecuteRemovesEveryShimWithoutMarkerVariables(t *testing.T) {
 		if err := os.MkdirAll(path, 0700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(path, "sh"), []byte("#!/bin/sh\nexit 93\n"), 0700); err != nil {
+		if err := WriteExecutableForTest(filepath.Join(path, "sh"), []byte("#!/bin/sh\nexit 93\n"), 0700); err != nil {
 			t.Fatal(err)
 		}
 	}

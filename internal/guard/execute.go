@@ -444,10 +444,13 @@ func askHuman(c Config, i Input, m Marker, v Verdict, classes []string, reason s
 		selected := i
 		selected.RawLine = ""
 		trigger = approvalCommand(selected)
+		if source := i.variableCallSource(); source != "" {
+			trigger = source
+		}
 	}
 	targetCommand := ""
 	if trigger != command && !wholeCommand(command, i) {
-		targetCommand = i.redact(trigger)
+		targetCommand = i.redact(i.hideSecretVariables(trigger))
 	}
 	body := ""
 	if parent := i.Env["IKESU_GUARD_PARENT_COMMAND"]; parent != "" && reason == i.Env["IKESU_GUARD_PARENT_REASON"] {
@@ -468,7 +471,7 @@ func askHuman(c Config, i Input, m Marker, v Verdict, classes []string, reason s
 		if body != "" {
 			body += "\n\n"
 		}
-		body += i.redact(text)
+		body += i.redact(i.hideSecretLines(text))
 	}
 	// 行の判定で読んだスクリプトは中身を見せ、承認をその中身に結びつける。スクリプトの中身は
 	// 1行ずつ伏せ字にする（scriptsText）。
@@ -479,8 +482,10 @@ func askHuman(c Config, i Input, m Marker, v Verdict, classes []string, reason s
 		}
 		body += scriptsText(impact.scripts)
 	}
+	units := i.commandUnits(command)
+	variables := i.showVariables(command, units)
 	var e error
-	*d, e = await(api.DecisionCreateParams{Kind: "command_guard", Title: approvalTitle(i, v), Body: &body, AllowText: true, GuardExecution: approvedInvocationClaim(i), GuardExecutions: lineApprovalClaims(i), Origin: &api.DecisionOrigin{OutsidePane: m.OutsidePane, PaneID: m.Pane, Agent: m.Agent, Cwd: i.redact(i.Cwd), Command: i.redact(command), TargetCommand: targetCommand, Reason: i.redact(reason), GuardRule: v.Rule, GuardReason: i.redact(v.Reason), NoGrantReason: noGrantReason(classes), CommandUnits: i.commandUnits(command)}, Options: decisionOptions(v, classes...), GuardGrantClasses: classes, TimeoutMS: &ms}, timeout)
+	*d, e = await(api.DecisionCreateParams{Kind: "command_guard", Title: i.hideSecretVariables(approvalTitle(i, v)), Body: &body, AllowText: true, GuardExecution: approvedInvocationClaim(i), GuardExecutions: lineApprovalClaims(i), Origin: &api.DecisionOrigin{OutsidePane: m.OutsidePane, PaneID: m.Pane, Agent: m.Agent, Cwd: i.redact(i.Cwd), Command: i.redact(command), TargetCommand: targetCommand, Reason: i.redact(reason), GuardRule: v.Rule, GuardReason: i.redact(i.hideSecretVariables(v.Reason)), NoGrantReason: noGrantReason(classes), CommandUnits: units, CommandVariables: variables}, Options: decisionOptions(v, classes...), GuardGrantClasses: classes, TimeoutMS: &ms}, timeout)
 	if e != nil {
 		return &decideAnswer{AwaitErr: true, Created: d.DecisionID != ""}, e
 	}

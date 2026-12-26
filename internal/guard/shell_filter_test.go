@@ -14,6 +14,7 @@ import (
 // IFS, and nounset starts a fresh process on both Bash versions. Run them
 // sequentially to keep the number of concurrent shell processes bounded.
 func TestBashCheapSelector(t *testing.T) {
+	t.Parallel()
 	for name, shell := range map[string]string{"system": "/bin/bash", "homebrew": "/opt/homebrew/bin/bash"} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := os.Stat(shell); err != nil {

@@ -7,6 +7,7 @@ import (
 )
 
 func TestTrustedProbePathAppendsHomebrewOnlyForSystemPath(t *testing.T) {
+	t.Parallel()
 	guiPath := "/usr/bin:/bin:/usr/sbin:/sbin:/Applications/Ikesu.app/Contents/MacOS"
 	got := trustedProbePath(guiPath)
 	parts := filepath.SplitList(got)

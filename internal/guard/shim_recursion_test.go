@@ -10,6 +10,7 @@ import (
 )
 
 func TestResolveRejectsRelocatedForwardingShims(t *testing.T) {
+	t.Parallel()
 	for _, binary := range []string{"ikesu", "herdr"} {
 		t.Run(binary, func(t *testing.T) {
 			root := t.TempDir()
@@ -22,11 +23,11 @@ func TestResolveRejectsRelocatedForwardingShims(t *testing.T) {
 			}
 			forwarding := "#!/bin/sh\nIKESU_PANE_ID='p1' exec '/somewhere/" + binary + "' guard exec --via shim -- 'git' \"$@\"\n"
 			entry := filepath.Join(shim, "git")
-			if err := os.WriteFile(entry, []byte(forwarding), 0700); err != nil {
+			if err := WriteExecutableForTest(entry, []byte(forwarding), 0700); err != nil {
 				t.Fatal(err)
 			}
 			realGit := filepath.Join(real, "git")
-			if err := os.WriteFile(realGit, []byte("#!/bin/sh\nprintf 'real git\\n'\n"), 0700); err != nil {
+			if err := WriteExecutableForTest(realGit, []byte("#!/bin/sh\nprintf 'real git\\n'\n"), 0700); err != nil {
 				t.Fatal(err)
 			}
 			// Deliberately lose the original shim location, as after the incident.
@@ -52,6 +53,7 @@ func TestResolveRejectsRelocatedForwardingShims(t *testing.T) {
 // This helper runs only inside the bounded test subprocess. It simulates the
 // lost locator in Execute's input, while the enclosing shell retains its guard bin.
 func TestShimRecursionHelper(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("IKESU_TEST_EXEC_HELPER") != "1" {
 		return
 	}
@@ -74,10 +76,10 @@ func TestExecuteStopsDirectShimReentryButAllowsNestedCommands(t *testing.T) {
 			if nested {
 				script = "#!/bin/sh\nIKESU_TEST_TARGET=" + quote(second) + " " + helper + "\n"
 			}
-			if err := os.WriteFile(first, []byte(script), 0700); err != nil {
+			if err := WriteExecutableForTest(first, []byte(script), 0700); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(second, []byte("#!/bin/sh\nprintf 'NESTED_OK\\n'\n"), 0700); err != nil {
+			if err := WriteExecutableForTest(second, []byte("#!/bin/sh\nprintf 'NESTED_OK\\n'\n"), 0700); err != nil {
 				t.Fatal(err)
 			}
 			cmd := exec.Command(os.Args[0], "-test.run=^TestShimRecursionHelper$")
@@ -97,11 +99,12 @@ func TestExecuteStopsDirectShimReentryButAllowsNestedCommands(t *testing.T) {
 }
 
 func TestWriterAndShimRecognizerShareForwardingShape(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for _, bin := range []string{"/odd place/ikesu", "/odd'place/herdr"} {
 		p := filepath.Join(root, "entry")
 		script := shimScript("IKESU_GUARD_MARKER='/tmp/a marker' IKESU_PANE_ID='p1'", bin, "git")
-		if err := os.WriteFile(p, []byte(script), 0700); err != nil {
+		if err := WriteExecutableForTest(p, []byte(script), 0700); err != nil {
 			t.Fatal(err)
 		}
 		if !isForwardingShim(p) {
@@ -109,7 +112,7 @@ func TestWriterAndShimRecognizerShareForwardingShape(t *testing.T) {
 		}
 	}
 	ordinary := filepath.Join(root, "ordinary")
-	if err := os.WriteFile(ordinary, []byte("#!/bin/sh\n# exec ikesu guard exec --via shim -- git\nprintf '%s' 'guard exec --via shim'\n"), 0700); err != nil {
+	if err := WriteExecutableForTest(ordinary, []byte("#!/bin/sh\n# exec ikesu guard exec --via shim -- git\nprintf '%s' 'guard exec --via shim'\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	if isForwardingShim(ordinary) {

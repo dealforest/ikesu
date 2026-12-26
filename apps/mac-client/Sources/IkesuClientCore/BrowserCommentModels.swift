@@ -248,6 +248,8 @@ public struct BrowserSelectionContext: Codable, Equatable {
     public let pageX: Double?
     public let pageY: Double?
     public let location: ReviewLocation?
+    /// Seconds from the start of the video, for a comment on one of its scenes.
+    public let sceneTime: Double?
 
     public init(
         quote: String,
@@ -269,7 +271,8 @@ public struct BrowserSelectionContext: Codable, Equatable {
         contextAfter: String? = nil,
         pageX: Double? = nil,
         pageY: Double? = nil,
-        location: ReviewLocation? = nil
+        location: ReviewLocation? = nil,
+        sceneTime: Double? = nil
     ) {
         self.quote = quote
         self.pageURL = pageURL
@@ -291,6 +294,7 @@ public struct BrowserSelectionContext: Codable, Equatable {
         self.pageX = pageX
         self.pageY = pageY
         self.location = location
+        self.sceneTime = sceneTime
     }
 
     /// Best local file path for this comment, whether captured explicitly from
@@ -415,7 +419,10 @@ public enum BrowserCommentPromptFormatter {
             lines.append("HTML抜粋: \(html)")
         }
         let trimmedQuote = sel.quote.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedQuote.isEmpty {
+        if let time = sel.sceneTime {
+            // Where the thumbnail sat on the page says nothing about the video.
+            lines.append("再生位置: \(String(format: "%.2f", time))秒")
+        } else if !trimmedQuote.isEmpty {
             lines.append("選択箇所:")
             lines.append(contentsOf: quotedLines(trimmedQuote))
         } else if let posLine = formattedPosition(sel) {

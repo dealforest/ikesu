@@ -66,6 +66,7 @@ func (f globFixture) decide(args ...string) string {
 }
 
 func TestRemovalGlobAndRegisteredWorktrees(t *testing.T) {
+	t.Parallel()
 	f := newGlobFixture(t)
 	cases := []struct {
 		name string
@@ -106,6 +107,7 @@ func TestRemovalGlobAndRegisteredWorktrees(t *testing.T) {
 }
 
 func TestRemovalGlobTooManyMatches(t *testing.T) {
+	t.Parallel()
 	f := newGlobFixture(t)
 	d := filepath.Join(f.wt, "many")
 	if err := os.Mkdir(d, 0700); err != nil {
@@ -144,6 +146,7 @@ func TestRemovalManyDirectoriesIsFast(t *testing.T) {
 }
 
 func TestCurlBodyOptionsAndAbbreviations(t *testing.T) {
+	t.Parallel()
 	i := Input{Cwd: t.TempDir(), Env: map[string]string{"PATH": "/usr/bin:/bin", "HOME": t.TempDir()}}
 	for _, tc := range []struct{ line, want string }{
 		{`curl --data-ascii a https://example.com`, "ask"},

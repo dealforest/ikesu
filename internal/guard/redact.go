@@ -157,14 +157,14 @@ func (i Input) restoreEnvironment(text string) string {
 
 func (i Input) redactedArgv() []string {
 	if i.shellVariables != nil {
-		return []string{redact(i.RawLine)}
+		return []string{redact(applyMasks(i.RawLine, i.writtenMasks(i.RawLine)))}
 	}
 	argv := append([]string{i.Command}, i.Args...)
 	restored := make([]string, len(argv))
 	for n, arg := range argv {
 		restored[n] = i.restoreArgumentEnvironment(arg)
 	}
-	return redactArgv(restored)
+	return redactArgv(i.writtenArgv(restored))
 }
 
 var secretArgument = regexp.MustCompile(`(?i)\b(?:[A-Za-z_][A-Za-z0-9_]*_(?:TOKEN|KEY|SECRET)|PASSWORD|TOKEN|KEY|SECRET)=`)
@@ -265,15 +265,25 @@ func (i Input) restoreArgumentEnvironment(text string) string {
 
 // Argv boundaries are authoritative when shell quoting is no longer available.
 func (i Input) redact(text string) string {
+	var lines []string
 	for _, raw := range []string{i.RawLine, i.TriggerCommand, i.Env["IKESU_GUARD_PARENT_COMMAND"]} {
-		if raw != "" && strings.Contains(text, raw) {
-			text = strings.ReplaceAll(text, raw, i.restoreShellEnvironment(raw))
+		if raw == "" {
+			continue
 		}
+		restored := i.restoreShellEnvironment(raw)
+		text = strings.ReplaceAll(text, raw, restored)
+		lines = append(lines, i.restoreArgumentEnvironment(restored))
 	}
 	text = i.restoreShellEnvironment(text)
 	text = i.restoreArgumentEnvironment(text)
-	for _, original := range append([]string{i.Command}, i.Args...) {
-		safe := redactArgument(i.restoreArgumentEnvironment(original))
+	text = i.hideWritten(text, lines)
+	argv := append([]string{i.Command}, i.Args...)
+	restored := make([]string, len(argv))
+	for n, arg := range argv {
+		restored[n] = i.restoreArgumentEnvironment(arg)
+	}
+	for n, written := range i.writtenArgv(restored) {
+		original, safe := argv[n], redactArgument(written)
 		if safe == original {
 			continue
 		}
@@ -315,7 +325,7 @@ type redactedWriter struct {
 }
 
 func (w redactedWriter) Write(data []byte) (int, error) {
-	_, err := io.WriteString(w.Writer, w.input.redact(string(data)))
+	_, err := io.WriteString(w.Writer, w.input.redact(w.input.hideSecretVariables(string(data))))
 	if err != nil {
 		return 0, err
 	}

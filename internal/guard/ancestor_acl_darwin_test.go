@@ -7,6 +7,7 @@ import (
 )
 
 func TestExecutableAncestorWithSearchACLRejected(t *testing.T) {
+	t.Parallel()
 	_, private, native := executableAncestorFixture(t)
 	if !ancestorHasNoACL(private) {
 		t.Fatal("new owner-only directory has no readable ACL-free state")
@@ -29,6 +30,7 @@ func TestExecutableAncestorWithSearchACLRejected(t *testing.T) {
 }
 
 func TestExecutableAncestorWithMutableUpperACLRejected(t *testing.T) {
+	t.Parallel()
 	base, private, native := executableAncestorFixture(t)
 	if !ancestorHasNoACL(private) {
 		t.Fatal("protected child must remain ACL-free")

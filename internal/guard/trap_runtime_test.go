@@ -126,6 +126,7 @@ func assertVictimKept(t *testing.T, root, output string) {
 // 1. A user BASH_ENV cut short by an expansion error, or by its own set -u,
 // still leaves every line of the script, -c string and standard input judged.
 func TestBashRuntimeTruncatedBashEnv(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	dangerous := "/bin/rm " + trapVictim + "\nprintf after > \"$IKESU_RUNTIME_ROOT/after\"\n"
@@ -163,6 +164,7 @@ func TestBashRuntimeTruncatedBashEnv(t *testing.T) {
 // zsh ends the shell on a failed NAME:? expansion; an unset variable under
 // nounset only ends the user's file. Neither lets the script run unjudged.
 func TestZshRuntimeTruncatedStartup(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	dangerous := "/bin/rm " + trapVictim + "\nprintf after > \"$IKESU_RUNTIME_ROOT/after\"\n"
@@ -189,6 +191,7 @@ func TestZshRuntimeTruncatedStartup(t *testing.T) {
 // 3.2 reading the script from standard input cannot tell where the user's
 // file ends, so there its lines are judged and its trap … ERR line is asked.
 func TestBashRuntimeOrdinaryBashEnv(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	orig := `false || true
@@ -243,6 +246,7 @@ printf 'safe ran\n' > "$IKESU_RUNTIME_ROOT/result"
 // 3. An EXIT text is judged when it is registered; the shell runs it itself.
 // A text whose commands or arguments may change before it runs is asked.
 func TestBashRuntimeExitTrapJudged(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	eachBash(t, func(t *testing.T, shell string) {
@@ -273,6 +277,7 @@ func TestBashRuntimeExitTrapJudged(t *testing.T) {
 // the same script in a Bash without the guard. The paths are literal: a text
 // whose values may change before it runs is asked instead.
 func TestBashRuntimeExitTrapKeepsBehavior(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	eachBash(t, func(t *testing.T, shell string) {
@@ -369,6 +374,7 @@ func filterLines(data []byte, drop string) [][]byte {
 
 // In Bash a TRAP<SIG> name is an ordinary function, not a trap.
 func TestBashRuntimeTrapNamedFunction(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	eachBash(t, func(t *testing.T, shell string) {
@@ -387,6 +393,7 @@ func TestBashRuntimeTrapNamedFunction(t *testing.T) {
 // registered, here or in a startup file. A function call cannot be judged then
 // and is asked.
 func TestZshRuntimeExitTrapJudged(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	for name, script := range map[string]string{
@@ -463,6 +470,7 @@ func TestZshRuntimeExitTrapJudged(t *testing.T) {
 // This takes longer than 5 seconds: a rejection ends the shell, so each of the
 // 27 cases per Bash needs its own shell. They run in parallel.
 func TestBashRuntimeStartupErrReturnTrapsJudged(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	eachBash(t, func(t *testing.T, shell string) {
@@ -534,6 +542,7 @@ func assertTrapStopped(t *testing.T, root string, err error, output string) {
 // trap whose names are defined differently when it runs is judged again then:
 // a builtin shadowed by a function, or the same for another signal.
 func TestBashRuntimeTrapNameRedefined(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	eachBash(t, func(t *testing.T, shell string) {
@@ -560,6 +569,7 @@ func TestBashRuntimeTrapNameRedefined(t *testing.T) {
 // the startup can end the shell: by an exit in that file, by a cut with no
 // script after it, or by a rejected -c string.
 func TestBashRuntimeStartupTrapsBeforeExit(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	eachBash(t, func(t *testing.T, shell string) {
@@ -585,6 +595,7 @@ func TestBashRuntimeStartupTrapsBeforeExit(t *testing.T) {
 // events, and the startup wraps it again even when the user's BASH_ENV
 // removed or replaced the trap wrapper.
 func TestBashRuntimeErrTrapUserFunctions(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	eachBash(t, func(t *testing.T, shell string) {
@@ -609,6 +620,7 @@ func TestBashRuntimeErrTrapUserFunctions(t *testing.T) {
 // Review 2, decision for zsh: TRAPDEBUG sees a definition, so the line that
 // defines, aliases or removes a name a registered trap calls is asked.
 func TestZshRuntimeTrapNameRedefined(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	for name, script := range map[string]string{
@@ -632,6 +644,7 @@ func TestZshRuntimeTrapNameRedefined(t *testing.T) {
 // they are registered, so an EXIT text does not run unjudged when the startup
 // ends the shell, and the check does not depend on IKESU_GUARD_SHELL_DIR.
 func TestZshRuntimeStartupTrapsBeforeExit(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	for name, tc := range map[string]struct{ zshenv, mode, script string }{
@@ -655,6 +668,7 @@ func TestZshRuntimeStartupTrapsBeforeExit(t *testing.T) {
 // A user BASH_ENV that sets the guard's own startup flag is stopped there,
 // so its EXIT trap cannot skip the judgment the end of the startup gives it.
 func TestBashRuntimeStartupFlagForged(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	eachBash(t, func(t *testing.T, shell string) {
@@ -680,6 +694,7 @@ func TestBashRuntimeStartupFlagForged(t *testing.T) {
 // The guard's own functions return without running the user's RETURN trap;
 // the user's functions do, also after a cut-short BASH_ENV.
 func TestBashRuntimeReturnTrapSkipsGuardFunctions(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	record := "trap 'printf \"%s\\n\" \"${FUNCNAME[0]}\" >> \"$IKESU_RUNTIME_ROOT/returns\"' RETURN\n"
@@ -719,6 +734,7 @@ func TestBashRuntimeReturnTrapSkipsGuardFunctions(t *testing.T) {
 // trap -p, trap and trap -P show the ERR text the user registered, as a Bash
 // without the guard does, also inside a function without errtrace.
 func TestBashRuntimeErrTrapListing(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	orig := "trap 'printf err > /dev/null' ERR\n"
@@ -740,6 +756,7 @@ func TestBashRuntimeErrTrapListing(t *testing.T) {
 // zsh traps from .zshenv are judged once when the startup ends, as a
 // registration in the shell would be: ZERR, ERR, TRAPZERR and a function call.
 func TestZshRuntimeStartupErrTrapJudged(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	for name, zshenv := range map[string]string{
@@ -772,6 +789,7 @@ func TestZshRuntimeStartupErrTrapJudged(t *testing.T) {
 // 6. Calling a forwarding function directly is judged like any other line, and
 // a user's own function with a wrapper's name gets no skip.
 func TestShellRuntimeDirectWrapperCall(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	script := "_ikesu_guard_command /bin/rm " + trapVictim + "\nprintf after > \"$IKESU_RUNTIME_ROOT/after\"\n"

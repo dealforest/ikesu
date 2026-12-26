@@ -169,6 +169,74 @@ final class BrowserFocusTests: XCTestCase {
         try h.assertControlTabCyclesBrowser("image viewer after the space was applied again")
     }
 
+    private final class PressHandler: NSView {
+        var onPress: (() -> Void)?
+        override func mouseDown(with event: NSEvent) { onPress?() }
+    }
+
+    /// A real click anywhere in the browser pane gives it the keys: on the
+    /// picture, the empty space around a fitted picture, the bars and buttons.
+    @MainActor
+    func testAnyClickInTheBrowserGivesItTheKeys() async throws {
+        let h = try Harness()
+        h.split.openURLInBrowser(try h.image("I"), inNewTab: false)
+        try await h.settle()
+        h.window.orderFrontRegardless() // AppKit delivers clicks only to a window on screen.
+        defer { h.window.orderOut(nil) }
+        h.window.simulateBecomeKey()
+        h.window.layoutIfNeeded()
+        let pane = h.browser.view
+        let viewer = try XCTUnwrap(h.browser.markup)
+        func center(_ view: NSView) -> NSPoint { view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil) }
+        func click(_ point: NSPoint) throws {
+            func event(_ type: NSEvent.EventType) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: h.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            }
+            // A button waits for the release while it handles the press.
+            h.window.postEvent(try event(.leftMouseUp), atStart: false)
+            h.window.sendEvent(try event(.leftMouseDown))
+            while let left = h.window.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true) {
+                h.window.sendEvent(left)
+            }
+        }
+        let canvas = viewer.canvas.convert(viewer.canvas.bounds, to: viewer)
+        // The pane's shape decides whether the space is beside or above the square.
+        let space = canvas.minX > canvas.minY
+            ? NSPoint(x: canvas.minX / 2, y: viewer.bounds.midY) : NSPoint(x: viewer.bounds.midX, y: canvas.minY / 2)
+        XCTAssertGreaterThan(max(canvas.minX, canvas.minY), 4, "no empty space around the picture: \(canvas) in \(viewer.bounds)")
+        let margin = viewer.convert(space, to: nil)
+        let places: [(String, NSPoint)] = [
+            ("the picture", center(viewer.canvas)),
+            ("the space around the picture", margin),
+            ("the empty tab bar", pane.convert(NSPoint(x: pane.bounds.midX, y: pane.isFlipped ? 14 : pane.bounds.maxY - 14), to: nil)),
+            ("the comment button", center(h.browser.commentModeButton)),
+            ("the pencil", center(h.browser.pencilButton)),
+        ]
+        for (name, point) in places {
+            h.terminal.focus()
+            h.assertBorder(.terminal, "before clicking \(name)")
+            try click(point)
+            h.assertBorder(.browser, "clicked \(name) (hit \(String(describing: h.window.contentView?.hitTest(point))))")
+        }
+        // The URL field keeps the keys it takes, and the terminal still gets its own clicks.
+        try click(center(h.browser.urlField))
+        XCTAssertNotNil(h.browser.urlField.currentEditor(), "the URL field lost the keys")
+        try click(center(h.terminalView))
+        h.assertBorder(.terminal, "clicked the terminal")
+
+        // Dragging the divider into the terminal widens the browser over the
+        // point pressed while the press is handled: that was not a click in it.
+        let paneLeft = pane.convert(pane.bounds, to: nil).minX
+        let grip = PressHandler(frame: NSRect(x: h.terminalView.bounds.maxX - 40, y: 100, width: 40, height: 40))
+        grip.onPress = { h.split.splitView.setPosition(paneLeft - 200, ofDividerAt: 0) }
+        h.terminalView.addSubview(grip)
+        let pressed = center(grip)
+        try click(pressed)
+        XCTAssertGreaterThan(pressed.x, pane.convert(pane.bounds, to: nil).minX, "the browser did not widen over the press")
+        h.assertBorder(.terminal, "dragged the divider")
+    }
+
     @MainActor
     func testReloadingAnImageKeepsTheKeysInItsViewer() async throws {
         let h = try Harness()
@@ -285,6 +353,51 @@ final class BrowserFocusTests: XCTestCase {
         XCTAssertTrue(h.window.firstResponder === h.terminalView)
         try h.controlTab()
         XCTAssertEqual(h.terminalActions, [.nextTab])
+    }
+
+    @MainActor
+    func testCommandWClosesATabOnlyWhileTheBrowserHasTheKeys() async throws {
+        let harness = try Harness()
+        harness.split.openURLInBrowser(try harness.page("one"), inNewTab: true)
+        harness.split.openURLInBrowser(try harness.page("two"), inNewTab: true)
+        XCTAssertEqual(harness.browser.browserTabCount, 2)
+
+        // Typing in the terminal: no tab closes and the browser stays open.
+        XCTAssertTrue(harness.window.makeFirstResponder(harness.terminalView))
+        XCTAssertFalse(harness.split.closeBrowserTabIfFocused())
+        XCTAssertEqual(harness.browser.browserTabCount, 2)
+        XCTAssertFalse(harness.split.isBrowserCollapsed)
+
+        // The address bar belongs to the browser too.
+        XCTAssertTrue(harness.window.makeFirstResponder(harness.browser.urlField))
+        XCTAssertTrue(harness.split.closeBrowserTabIfFocused())
+        XCTAssertEqual(harness.browser.browserTabCount, 1)
+
+        // The last tab closes the browser, which gives the keys to the terminal;
+        // one more ⌘W does nothing.
+        XCTAssertTrue(harness.window.makeFirstResponder(harness.browser.urlField))
+        XCTAssertTrue(harness.split.closeBrowserTabIfFocused())
+        XCTAssertTrue(harness.split.isBrowserCollapsed)
+        XCTAssertFalse(harness.split.closeBrowserTabIfFocused())
+    }
+
+    @MainActor
+    func testCommandWWorksWhileThePageDroppedTheKeys() async throws {
+        let harness = try Harness()
+        harness.split.openURLInBrowser(try harness.page("one"), inNewTab: true)
+        harness.split.openURLInBrowser(try harness.page("two"), inNewTab: true)
+        XCTAssertTrue(harness.window.makeFirstResponder(harness.browser.urlField))
+        harness.split.refreshFocusHighlight()
+        XCTAssertTrue(harness.window.makeFirstResponder(nil))
+        XCTAssertTrue(harness.split.closeBrowserTabIfFocused())
+        XCTAssertEqual(harness.browser.browserTabCount, 1)
+
+        // Dropped by the terminal, they are not the browser's.
+        XCTAssertTrue(harness.window.makeFirstResponder(harness.terminalView))
+        harness.split.refreshFocusHighlight()
+        XCTAssertTrue(harness.window.makeFirstResponder(nil))
+        XCTAssertFalse(harness.split.closeBrowserTabIfFocused())
+        XCTAssertEqual(harness.browser.browserTabCount, 1)
     }
 
     func testFocusBorderPolicy() {

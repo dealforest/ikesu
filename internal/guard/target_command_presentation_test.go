@@ -16,6 +16,7 @@ import (
 
 // The panel test reads these actual persisted decisions through buildDialogSpec.
 func TestTargetCommandDecisionFixtures(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, outer, reason string }{
 		{"requested-example", `rm /outside/sample-note-number1.md /outside/sample-note-number2-scripts.md /outside/sample-note-number3.md /outside/sample-notes-four-traits.md && grep -rl -E 'example' /outside/memory/`, "対象プロジェクト: SampleStudio のメモリー。必要な理由: 統合したため。実施内容: 古い4ファイルを削除。確認済み: 内容を移した。戻し方: 会話の記録から戻す。"},
 		{"different", `printf ok; /bin/rm /outside/victim`, "対象プロジェクト: ikesu。必要な理由: 表示確認。実施内容: 実行せず却下。"},

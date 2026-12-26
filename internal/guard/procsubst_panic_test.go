@@ -7,6 +7,7 @@ import (
 )
 
 func TestReportedClaudeProcessSubstitutionDoesNotPanic(t *testing.T) {
+	t.Parallel()
 	line := `cmp -l catppuccin-hover.ansi catppuccin-no-hover.ansi | wc -l; diff <(python3 -I -c "import json;d=json.load(open('catppuccin-hover-cells.json'));print(json.dumps(d)[:0])") /dev/null; python3 -I -c "
 import json
 a=json.load(open('catppuccin-hover-cells.json')); b=json.load(open('catppuccin-no-hover-cells.json'))

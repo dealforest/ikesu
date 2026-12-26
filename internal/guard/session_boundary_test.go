@@ -8,6 +8,7 @@ import (
 
 // セッションごとに guard のフォルダを分けても、ほかのセッションの guard の中への書き込みは守る（Issue #67）。
 func TestGuardPathCoversOtherSessions(t *testing.T) {
+	t.Parallel()
 	state := filepath.Join(t.TempDir(), "ikesu")
 	for _, d := range []string{filepath.Join(state, "guard", "agent-panes"), filepath.Join(state, "proof", "guard", "agent-panes")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
@@ -43,6 +44,7 @@ func TestGuardPathCoversOtherSessions(t *testing.T) {
 }
 
 func TestLineWriteToOtherSessionGuardAsks(t *testing.T) {
+	t.Parallel()
 	state := filepath.Join(t.TempDir(), "ikesu")
 	for _, d := range []string{filepath.Join(state, "guard", "agent-panes"), filepath.Join(state, "proof", "guard", "agent-panes")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {

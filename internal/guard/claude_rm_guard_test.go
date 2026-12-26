@@ -47,7 +47,7 @@ func TestClaudeRmGuardBootstrap(t *testing.T) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "rm"), []byte("#!/bin/sh\n"), 0700); err != nil {
+	if err := WriteExecutableForTest(filepath.Join(dir, "rm"), []byte("#!/bin/sh\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	check("only rm")
@@ -98,7 +98,7 @@ func TestClaudeRmGuardBootstrap(t *testing.T) {
 		}
 	}
 	// Anything else in the folder would come before the real command on PATH.
-	if err := os.WriteFile(filepath.Join(dir, "aws"), []byte("#!/bin/sh\n"), 0700); err != nil {
+	if err := WriteExecutableForTest(filepath.Join(dir, "aws"), []byte("#!/bin/sh\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	if got := ClaudePrefixLine(base, good); got != good {

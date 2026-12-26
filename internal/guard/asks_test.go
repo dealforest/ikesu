@@ -35,6 +35,7 @@ func readAskLines(t *testing.T, root string) []AskRecord {
 
 // 承認・却下・期限切れ・申請文なし・サーバーなしが asks.jsonl に1件ずつ残り、秘密は伏せられる。
 func TestAuthorizeRecordsAsks(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, reason, option, text, status, outcome string
 		noAwait                                     bool
@@ -135,6 +136,7 @@ func TestAuthorizeRecordsAsks(t *testing.T) {
 
 // 書き込めなくても判定の結果は変わらず、stderr に1行出るだけ。
 func TestAskRecordFailureKeepsVerdict(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	a := NewAssets(root, "p1", "/usr/bin/true", Config{})
 	env, err := a.Prepare([]string{"HOME=" + root, "PATH=/usr/bin:/bin", "IKESU_PANE_ID=p1", "IKESU_SOCKET_PATH=" + root + "/socket"}, root)

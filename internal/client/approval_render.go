@@ -13,14 +13,14 @@ import (
 )
 
 func (m *machineClient) approvalCanOpen(e *managedEndpoint) bool {
-	if e == nil || e.snapshot == nil || e.snapshot.State == nil || m.blurred || m.pending != nil {
+	if e == nil || e.snapshot == nil || e.snapshot.State == nil || m.blurred || m.pending != nil || m.search != nil || m.prune != nil || m.idle != nil {
 		return false
 	}
 	view := *e.snapshot
 	if m.forms != nil {
 		m.forms.Overlay(&view)
 	}
-	return view.Dialog == nil && view.Menu == nil && view.Help == nil && view.Settings == nil && view.Navigator == nil && view.Copy == nil && (view.ModeHint == "" || view.Prefix)
+	return !(view.State.Mobile() && view.MobileSwitcher) && view.Dialog == nil && view.Menu == nil && view.Help == nil && view.Settings == nil && view.Navigator == nil && view.Copy == nil && (view.ModeHint == "" || view.Prefix)
 }
 
 func (s *approvalState) overlay(in *render.Input) {
@@ -168,6 +168,7 @@ func (s *approvalState) overlay(in *render.Input) {
 		if d.Origin.TargetCommand != "" {
 			add(" target "+d.Origin.TargetCommand, "surface", 0, false)
 		}
+		addVariables(add, d.Origin.CommandVariables)
 		blank()
 		if d.Body != nil {
 			add(" reason "+*d.Body, "reason", 8, false)
@@ -273,6 +274,7 @@ func addCommandUnits(add func(value, role string, prefix int, selected bool), o 
 		line := " " + strings.Join(parts, " ")
 		if u.Verdict == "ask" || u.Verdict == "block" {
 			add(line, "warning", 0, false)
+			addVariables(add, u.Variables)
 			if u.Target != "" {
 				add("   中で: "+u.Target, "warning", 0, false)
 			}
@@ -282,6 +284,14 @@ func addCommandUnits(add func(value, role string, prefix int, selected bool), o 
 			continue
 		}
 		add(ansi.Truncate(safeApprovalText(line), width, "…"), "dim", 0, false)
+	}
+	addVariables(add, o.CommandVariables)
+}
+
+// addVariables は、確認対象の行が読む変数の中身を、切らずに折り返して出す。
+func addVariables(add func(value, role string, prefix int, selected bool), variables []string) {
+	for _, v := range variables {
+		add("   "+v, "", 3, false)
 	}
 }
 

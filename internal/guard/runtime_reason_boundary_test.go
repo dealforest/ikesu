@@ -3,6 +3,7 @@ package guard
 import "testing"
 
 func TestRuntimeReasonMutationsRequireApproval(t *testing.T) {
+	t.Parallel()
 	i := Input{Cwd: t.TempDir(), Env: map[string]string{"PATH": "/usr/bin:/bin", "AI_GUARD_REQUEST_ENV_NAME": "PROJECT_REASON"}, runtimeLine: true}
 	for _, line := range []string{
 		`export -p AI_GUARD_REQUEST_REASON=forged`, `declare -p AI_GUARD_REQUEST_REASON=forged`, `printf "$(printf %s -v)" "$(printf %s ordinary)" %s forged`,
@@ -23,6 +24,7 @@ func TestRuntimeReasonMutationsRequireApproval(t *testing.T) {
 }
 
 func TestRuntimeReasonDisplayOnly(t *testing.T) {
+	t.Parallel()
 	i := Input{Cwd: t.TempDir(), Env: map[string]string{"PATH": "/usr/bin:/bin", "AI_GUARD_REQUEST_ENV_NAME": "PROJECT_REASON"}, runtimeLine: true}
 	for _, line := range []string{`declare -p AI_GUARD_REQUEST_REASON`, `declare -p PROJECT_REASON`, `export -p IKESU_GUARD_PARENT_REASON`, `printf '%s' hello`, `read -r ordinary`, `printf -v ordinary %s hello`} {
 		_, v, _ := lineVerdict(Config{}, i, line)

@@ -8,6 +8,7 @@ import (
 )
 
 func TestDayApprovalDirectoryTree(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	approved := filepath.Join(base, "project")
 	child := filepath.Join(approved, ".worktree", "feat", "voice-print")

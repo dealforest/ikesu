@@ -8,6 +8,7 @@ import (
 )
 
 func TestApprovedInvocationWritablePaths(t *testing.T) {
+	t.Parallel()
 	i := Input{Command: "/bin/rm", Env: map[string]string{"PATH": "/usr/bin:/bin"}}
 	for path := "/bin/rm"; ; path = filepath.Dir(path) {
 		t.Logf("path=%s write-access=%v", path, unix.Access(path, unix.W_OK))

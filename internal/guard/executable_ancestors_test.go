@@ -34,13 +34,14 @@ func executableAncestorFixture(t *testing.T) (base, private, native string) {
 		t.Fatal(err)
 	}
 	native = filepath.Join(lib, "ikesu")
-	if err := os.WriteFile(native, data, 0700); err != nil {
+	if err := WriteExecutableForTest(native, data, 0700); err != nil {
 		t.Fatal(err)
 	}
 	return base, private, native
 }
 
 func TestExecutableAncestorsRespectPrivateParent(t *testing.T) {
+	t.Parallel()
 	base, private, native := executableAncestorFixture(t)
 	lib := filepath.Dir(native)
 	t.Run("installed-native-chain", func(t *testing.T) {
@@ -110,7 +111,7 @@ func TestExecutableAncestorsRespectPrivateParent(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(external, data, 0700); err != nil {
+		if err := WriteExecutableForTest(external, data, 0700); err != nil {
 			t.Fatal(err)
 		}
 		link := filepath.Join(lib, "external")
@@ -124,6 +125,7 @@ func TestExecutableAncestorsRespectPrivateParent(t *testing.T) {
 }
 
 func TestAncestorACLReadFailureIsNotProtection(t *testing.T) {
+	t.Parallel()
 	if ancestorHasNoACL(filepath.Join(t.TempDir(), "missing")) {
 		t.Fatal("unreadable ACL metadata was treated as ACL-free")
 	}

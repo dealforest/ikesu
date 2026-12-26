@@ -276,6 +276,7 @@ class MainActivity : Activity() {
         column.addView(cell(line, 20f, if (flagged) green else dim, mono = true).apply {
             if (!flagged) { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }
         })
+        if (flagged) for (line in variableLines(unit.optJSONArray("variables"))) column.addView(cell(line, 18f, green, mono = true))
         if (flagged) for (note in unitNotes(unit.optString("target"), unit.optString("reason"), unit.optString("rule"))) {
             column.addView(cell(note, 18f, red))
         }
@@ -435,6 +436,7 @@ class MainActivity : Activity() {
             }
             else block(text(value))
         }
+        for (line in variableLines(item.optJSONArray("approval_variables"))) block(text(line, 18f).apply { typeface = Typeface.MONOSPACE }, 4)
         val details = item.optJSONArray("details") ?: JSONArray()
         for (i in 0 until details.length()) details.optJSONObject(i)?.let { block(text("${it.optString("label")}：${it.optString("value")}", 18f)) }
         if (item.optBoolean("machine_down")) block(text("出どころのマシンに接続できないため送れません", 18f).apply { setTextColor(warn) })

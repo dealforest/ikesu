@@ -9,6 +9,7 @@ import (
 
 // レビュー指摘（2026-11-10）: 未確定が混じっても外向き規則・guard の場所は効かせる。
 func TestUnresolvedKeepsOutwardRules(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	guard := filepath.Join(root, "guard")
 	if e := os.MkdirAll(filepath.Join(guard, "agent-panes"), 0700); e != nil {
@@ -42,6 +43,7 @@ func TestUnresolvedKeepsOutwardRules(t *testing.T) {
 }
 
 func TestUnresolvedLogIsBoundedAndDeduplicated(t *testing.T) {
+	t.Parallel()
 	i, _ := scriptPane(t)
 	long := `echo x > $S/a.txt # ` + strings.Repeat("a", 2000)
 	for n := 0; n < 3; n++ {

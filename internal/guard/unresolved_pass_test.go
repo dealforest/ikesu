@@ -9,6 +9,7 @@ import (
 
 // 「柵の中は聞かない。柵を越える操作だけ聞く」: 書き方が未確定なだけでは ask しない（2026-11-10）。
 func TestUnresolvedAloneDoesNotAsk(t *testing.T) {
+	t.Parallel()
 	d := t.TempDir()
 	write := func(name, body string) {
 		if e := os.WriteFile(filepath.Join(d, name), []byte(body), 0600); e != nil {
@@ -53,6 +54,7 @@ func TestUnresolvedAloneDoesNotAsk(t *testing.T) {
 }
 
 func TestUnresolvedPassIsRecordedInGuardLog(t *testing.T) {
+	t.Parallel()
 	i, _ := scriptPane(t)
 	var out strings.Builder
 	if !AuthorizeLine(Config{}, i.Cwd, i, `echo x > $S/a.txt`, &out, nil) {

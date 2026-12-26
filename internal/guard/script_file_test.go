@@ -12,6 +12,7 @@ import (
 )
 
 func TestScriptFileStaticBranches(t *testing.T) {
+	t.Parallel()
 	d := t.TempDir()
 	i := Input{Cwd: d, LaunchCwd: d, Env: map[string]string{"PATH": "/usr/bin:/bin", "HOME": d, "TARGET": "/tmp/safe"}}
 	for _, tc := range []struct{ name, body, want string }{
@@ -56,6 +57,7 @@ func scriptPane(t *testing.T) (Input, *Assets) {
 	return Input{Cwd: d, LaunchCwd: d, Env: EnvMap(env)}, a
 }
 func TestScriptFileInvocationTable(t *testing.T) {
+	t.Parallel()
 	i, _ := scriptPane(t)
 	if e := os.WriteFile(filepath.Join(i.Cwd, "safe.sh"), []byte("printf ok\n"), 0600); e != nil {
 		t.Fatal(e)
@@ -85,6 +87,7 @@ func TestScriptFileInvocationTable(t *testing.T) {
 	}
 }
 func TestScriptFileRuntimeProof(t *testing.T) {
+	t.Parallel()
 	for _, test := range []string{"valid", "absent", "fake", "other-pane", "unreadable", "record", "claude"} {
 		t.Run(test, func(t *testing.T) {
 			i, a := scriptPane(t)
@@ -123,6 +126,7 @@ func TestScriptFileRuntimeProof(t *testing.T) {
 	}
 }
 func TestScriptFileAggregateAndNested(t *testing.T) {
+	t.Parallel()
 	i, _ := scriptPane(t)
 	write := func(name, body string) {
 		t.Helper()
@@ -150,6 +154,7 @@ func TestScriptFileAggregateAndNested(t *testing.T) {
 }
 
 func TestScriptFileBoundsAndFailures(t *testing.T) {
+	t.Parallel()
 	i, _ := scriptPane(t)
 	write := func(name, body string) {
 		t.Helper()
@@ -197,6 +202,7 @@ func TestScriptFileBoundsAndFailures(t *testing.T) {
 }
 
 func TestScriptFileAssignedDefaultsAreNotParentValues(t *testing.T) {
+	t.Parallel()
 	i, _ := scriptPane(t)
 	i.Env["TARGET"] = "/tmp/safe"
 	for _, body := range []string{`TARGET=/outside/victim; rm "${TARGET:-/tmp/safe}"`, `read TARGET; rm "${TARGET-/tmp/safe}"`, `rm "${1:-/tmp/safe}"`} {
@@ -209,6 +215,7 @@ func TestScriptFileAssignedDefaultsAreNotParentValues(t *testing.T) {
 	}
 }
 func TestScriptFileDoesNotUseInnerApprovalKeys(t *testing.T) {
+	t.Parallel()
 	i, _ := scriptPane(t)
 	path := filepath.Join(i.Cwd, "danger.sh")
 	os.WriteFile(path, []byte("rm /outside/victim\n"), 0600)
@@ -238,6 +245,7 @@ func TestScriptFileDoesNotUseInnerApprovalKeys(t *testing.T) {
 
 // 外向きの1行（L2）を含むスクリプトで、中のコマンドの一時許可では行が通らない。
 func TestScriptFileDoesNotUseInnerGrantInAuthorizeLine(t *testing.T) {
+	t.Parallel()
 	i, _ := scriptPane(t)
 	path := filepath.Join(i.Cwd, "post.sh")
 	os.WriteFile(path, []byte("curl -X POST https://example.com/x\n"), 0600)
@@ -268,6 +276,7 @@ func TestScriptFileDoesNotUseInnerGrantInAuthorizeLine(t *testing.T) {
 }
 
 func TestScriptFileAggregateOrder(t *testing.T) {
+	t.Parallel()
 	i, _ := scriptPane(t)
 	// Permutations exercise actual parsing/policy, including unknown expansion
 	// and an opaque delegated program. Hard blocks must always win.
@@ -314,6 +323,7 @@ func TestScriptFileAggregateOrder(t *testing.T) {
 }
 
 func TestScriptFileWrappedUnknownCommands(t *testing.T) {
+	t.Parallel()
 	i, _ := scriptPane(t)
 	for _, body := range []string{`read TARGET; command rm "$TARGET"`, `read TARGET; env X=x rm "$TARGET"`} {
 		path := filepath.Join(i.Cwd, "wrapped.sh")
@@ -326,6 +336,7 @@ func TestScriptFileWrappedUnknownCommands(t *testing.T) {
 }
 
 func TestScriptFileWholeSyntaxAndRedaction(t *testing.T) {
+	t.Parallel()
 	i, _ := scriptPane(t)
 	path := filepath.Join(i.Cwd, "whole.sh")
 	body := "if true; then\ncat <<'TEXT'\ngit reset --hard\nTEXT\nprintf \\\n '%s' okay\nfi\nf() { printf okay; }\nf\n"
@@ -358,6 +369,7 @@ func TestScriptFileWholeSyntaxAndRedaction(t *testing.T) {
 }
 
 func TestScriptFileReadDefaultAndInheritedNames(t *testing.T) {
+	t.Parallel()
 	i, _ := scriptPane(t)
 	i.Env["REPLY"] = "/tmp/parent-value"
 	i.Env["FIXTURE2"] = "/tmp/inherited-safe-value"

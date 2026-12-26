@@ -7,6 +7,7 @@ import (
 )
 
 func TestBlackholeRemovalAutoAllowedOnlyStrictlyInsideBlackhole(t *testing.T) {
+	t.Parallel()
 	// Use a realistic non-tmp HOME so /tmp and /var/folders temp-removal rules do not mask assertions.
 	home := "/Users/blackhole-guard-test"
 	bh := filepath.Join(home, ".claude", "blackhole")
@@ -42,6 +43,7 @@ func TestBlackholeRemovalAutoAllowedOnlyStrictlyInsideBlackhole(t *testing.T) {
 }
 
 func TestBlackholeChildRejectsSymlinkEscape(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	bh := filepath.Join(home, ".claude", "blackhole")
 	inside := filepath.Join(bh, "entry1")

@@ -3,6 +3,7 @@ package guard
 import "testing"
 
 func TestStageOneProtectedCommandNames(t *testing.T) {
+	t.Parallel()
 	for _, cmd := range []string{"ikesu", "herdr"} {
 		input := Input{Command: cmd, Args: []string{"send", "*", "hello"}, Cwd: t.TempDir()}
 		if got := Evaluate(Config{}, input); got.Decision != "block" {
@@ -11,6 +12,7 @@ func TestStageOneProtectedCommandNames(t *testing.T) {
 	}
 }
 func TestStageOneGuardEnvironment(t *testing.T) {
+	t.Parallel()
 	got := EnvMap([]string{"IKESU_PANE_ID=p1", "IKESU_PANE_ID=p2", "IKESU_GUARD_MARKER=/fresh"})
 	if got["IKESU_PANE_ID"] != "p2" || got["IKESU_GUARD_MARKER"] != "/fresh" {
 		t.Fatal(got)
@@ -31,6 +33,7 @@ func TestStageOneGuardEnvironment(t *testing.T) {
 	}
 }
 func TestStageOneInlineIdentityPinned(t *testing.T) {
+	t.Parallel()
 	i := Input{Env: EnvMap([]string{"IKESU_PANE_ID=p1", "IKESU_GUARD_MARKER=/original", "IKESU_SOCKET_PATH=/sock"})}
 	commands, err := lineCommands(i, "IKESU_PANE_ID=p2 IKESU_GUARD_MARKER=/other IKESU_SOCKET_PATH=/other echo hello")
 	if err != nil || len(commands) != 1 {

@@ -249,3 +249,56 @@ func TestRoomForResourcesMatchesTheLayout(t *testing.T) {
 		t.Fatalf("covered only one case: %v", seen)
 	}
 }
+
+// With rules, a machine's numbers belong to its heading: they sit between the
+// name and the line below it (owner, 2026-12-26: they were below the line).
+func TestMachineResourcesAreAboveTheRule(t *testing.T) {
+	for _, hq := range []bool{false, true} {
+		for _, width := range []int{12, 26, 40} {
+			in, m := machineSidebarBalanceInput(t, width)
+			in.SidebarConfig.UI.MachineSidebarStyle = config.MachineSidebarRules
+			in.State.SidebarMin = 1
+			if hq {
+				m.Oyagoi = &Oyagoi{Machine: "online", Workspace: m.Groups[1].Input.State.Workspaces[0].ID}
+			}
+			for i := range m.Groups[:2] {
+				m.Groups[i].Resources = resourcesFixture()
+			}
+			f := ComposeMachines(in, m).Frame
+			area := SidebarWorkspaceRect(in.State)
+			kind := func(y int) string {
+				line := machineSidebarBalanceLine(f, area.X, y, area.W)
+				if strings.Trim(line, "─") == "" {
+					return "rule"
+				}
+				if regexp.MustCompile(`^ *(CPU|MEM|DISK) `).MatchString(line) {
+					return "numbers"
+				}
+				return "other"
+			}
+			headings := map[string]int{"local": area.Y - 2}
+			for _, hit := range m.Hits {
+				if hit.Header && !hit.Right {
+					headings[hit.Machine] = hit.Rect.Y
+				}
+			}
+			for _, id := range []string{"local", "online"} {
+				y := headings[id] + 1
+				for kind(y) == "numbers" {
+					y++
+				}
+				if y == headings[id]+1 || kind(y) != "rule" || kind(y+1) == "numbers" || kind(y+1) == "rule" {
+					t.Errorf("HQ %v, %d columns: %s is not a heading, its numbers and one rule:\n%s", hq, width, id, machineSidebarBalanceText(f, area.X, area.W))
+				}
+			}
+		}
+	}
+}
+
+func machineSidebarBalanceText(f *Frame, x, width int) string {
+	var lines []string
+	for y := range f.H {
+		lines = append(lines, machineSidebarBalanceLine(f, x, y, width))
+	}
+	return strings.Join(lines, "\n")
+}

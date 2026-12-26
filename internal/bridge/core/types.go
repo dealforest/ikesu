@@ -68,6 +68,7 @@ type DialogSpec struct {
 	ApprovalCommand       string            `json:"approval_command"`
 	ApprovalUnits         []api.CommandUnit `json:"approval_units"`
 	ApprovalUnitsHeading  string            `json:"approval_units_heading"`
+	ApprovalVariables     []string          `json:"approval_variables,omitempty"`
 	PermissionExplanation string            `json:"permission_explanation"`
 	PermissionCommandNote string            `json:"permission_command_note"`
 	PermissionWarning     string            `json:"permission_warning"`

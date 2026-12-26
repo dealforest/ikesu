@@ -102,13 +102,22 @@ func logWithLimit(root string, i Input, m Marker, v Verdict, via string, limit i
 	if v.Decision != "allow" {
 		request = truncateRunes(i.redact(requestReason(i)), requestReasonLimit)
 	}
-	b, e := json.Marshal(Record{RequestReason: request, Repo: i.redact(repoOf(i.Cwd)), OutsidePane: m.OutsidePane, Epoch: now.Unix(), Timestamp: now.UTC().Format(time.RFC3339), Decision: v.Decision, Rule: v.Rule, Reason: i.redact(v.Reason), Command: i.redactedArgv(), CommandLine: i.redact(i.Line()), Cwd: i.redact(i.Cwd), LaunchCwd: i.redact(i.LaunchCwd), Pane: m.Pane, Workspace: m.Workspace, Tab: m.Tab, Agent: m.Agent, Via: via, Suppressed: v.Suppressed, Tier: v.Tier, Dest: v.Dest, TierRule: v.TierRule, AllowedBy: v.AllowedBy})
+	b, e := json.Marshal(Record{RequestReason: request, Repo: i.redact(repoOf(i.Cwd)), OutsidePane: m.OutsidePane, Epoch: now.Unix(), Timestamp: now.UTC().Format(time.RFC3339), Decision: v.Decision, Rule: v.Rule, Reason: i.redact(i.hideSecretVariables(v.Reason)), Command: i.hiddenArgv(), CommandLine: i.redact(i.Line()), Cwd: i.redact(i.Cwd), LaunchCwd: i.redact(i.LaunchCwd), Pane: m.Pane, Workspace: m.Workspace, Tab: m.Tab, Agent: m.Agent, Via: via, Suppressed: v.Suppressed, Tier: v.Tier, Dest: v.Dest, TierRule: v.TierRule, AllowedBy: v.AllowedBy})
 	if e != nil {
 		return e
 	}
 	b = append(b, '\n')
 	_, e = f.Write(b)
 	return e
+}
+
+// hiddenArgv は、記録に残す引数。伏せ字の後に、変数から展開した秘密の値も隠す。
+func (i Input) hiddenArgv() []string {
+	argv := i.redactedArgv()
+	for n := range argv {
+		argv[n] = i.hideSecretVariables(argv[n])
+	}
+	return argv
 }
 
 // The PID distinguishes an exec loop from a real child process. The argv

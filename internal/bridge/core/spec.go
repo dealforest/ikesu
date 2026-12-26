@@ -227,6 +227,15 @@ func ApprovalUnitsHeading(units []api.CommandUnit, origin *api.DecisionOrigin) s
 	return fmt.Sprintf("%d行のうち %s行目が確認対象", len(units), strings.Join(flagged, "・"))
 }
 
+// ApprovalVariables returns the values of the variables the whole command reads,
+// for a guard decision without a flagged line. A flagged line carries its own.
+func ApprovalVariables(decision api.Decision) []string {
+	if decision.Kind != "command_guard" || decision.Origin == nil {
+		return nil
+	}
+	return decision.Origin.CommandVariables
+}
+
 var inheritedApprovalRe = regexp.MustCompile(`^申請文（(外側(?:から引き継ぎ|のコマンド [^\n]* から引き継ぎ))）\n`)
 var approvalFieldCandidateRe = regexp.MustCompile(`(対象プロジェクト|必要な理由|実施内容|確認済み|戻し方)[:：]`)
 
@@ -514,6 +523,7 @@ func BuildDialogSpec(decision api.Decision, machine Machine, queueRemaining int,
 		ApprovalCommand:       ApprovalCommand(decision),
 		ApprovalUnits:         units,
 		ApprovalUnitsHeading:  ApprovalUnitsHeading(units, decision.Origin),
+		ApprovalVariables:     ApprovalVariables(decision),
 		PermissionExplanation: explanation,
 		PermissionCommandNote: cmdNote,
 		PermissionWarning:     warning,

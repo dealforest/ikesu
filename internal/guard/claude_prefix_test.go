@@ -28,6 +28,7 @@ func observedGitWrapper(t *testing.T) string {
 }
 
 func TestClaudeObservedGitWrapper(t *testing.T) {
+	t.Parallel()
 	line := observedGitWrapper(t)
 	payload := `git -C /Users/sample/src/github.com/kazuph/ikesu grep -n "func claudeLiteral" -A22 -- internal/guard | head -30`
 	i := Input{Cwd: t.TempDir(), Env: map[string]string{"PATH": "/usr/bin:/bin"}}
@@ -76,6 +77,7 @@ func TestClaudeObservedGitWrapper(t *testing.T) {
 }
 
 func TestClaudeGitExecutionLineReappliesBashEnvToPayload(t *testing.T) {
+	t.Parallel()
 	line := observedGitWrapper(t)
 	i := Input{Env: map[string]string{"PATH": "/usr/bin:/bin"}, claudeBashEnv: "/tmp/guard-bash-env"}
 	executed := ClaudeExecutionLine(i, line)
@@ -94,6 +96,7 @@ func bootstrapForTest(snapshot, payload, cwd string) string {
 }
 
 func TestClaudePrefixRecognizesOnlyCanonicalBootstrap(t *testing.T) {
+	t.Parallel()
 	i := Input{Env: map[string]string{"HOME": "/tmp/test-user"}}
 	snapshot := "/tmp/test-user/.claude/shell-snapshots/snapshot-zsh-123-x.sh"
 	for _, payload := range []string{"ls", "git status", "cd /tmp; pwd", "printf '%s' ok | cat", `echo "$HOME"`, "false || /bin/rm '/tmp/victim'", "env -i /bin/rm /tmp/victim"} {
@@ -134,6 +137,7 @@ func TestClaudePrefixRecognizesOnlyCanonicalBootstrap(t *testing.T) {
 }
 
 func TestClaudePrefixWithoutDevNull(t *testing.T) {
+	t.Parallel()
 	i := Input{Cwd: "/tmp/work", LaunchCwd: "/tmp/work", Env: map[string]string{"HOME": "/tmp/test-user"}}
 	snapshot := "/tmp/test-user/.claude/shell-snapshots/snapshot-zsh-123-x.sh"
 	payloads := []string{
@@ -181,6 +185,7 @@ func TestClaudePrefixWithoutDevNull(t *testing.T) {
 }
 
 func TestClaudePrefixWhichBootstrap(t *testing.T) {
+	t.Parallel()
 	i := Input{Env: map[string]string{"HOME": "/tmp/test-user"}}
 	snapshot := "/tmp/test-user/.claude/shell-snapshots/snapshot-zsh-123-x.sh"
 	base := bootstrapForTest(snapshot, "pwd", "/tmp/claude-123-cwd")
@@ -206,6 +211,7 @@ func TestClaudePrefixWhichBootstrap(t *testing.T) {
 }
 
 func TestClaudePrefixMultiline(t *testing.T) {
+	t.Parallel()
 	i := Input{Env: map[string]string{"HOME": "/tmp/test-user"}}
 	snapshot := "/tmp/test-user/.claude/shell-snapshots/snapshot-zsh-123-x.sh"
 	payload := "printf '%s\n' \"quoted\"\ncat <<'EOF'\nhello 'world'\nEOF"
@@ -228,6 +234,7 @@ func TestClaudePrefixMultiline(t *testing.T) {
 }
 
 func TestClaudePrefixMultilineRejectsChanges(t *testing.T) {
+	t.Parallel()
 	i := Input{Env: map[string]string{"HOME": "/tmp/test-user"}}
 	snapshot := "/tmp/test-user/.claude/shell-snapshots/snapshot-zsh-123-x.sh"
 	payload := "cat <<'EOF'\nhello 'world'\nEOF"
@@ -268,6 +275,7 @@ func TestClaudePrefixMultilineRejectsChanges(t *testing.T) {
 }
 
 func TestClaudePrefixRealMultiline(t *testing.T) {
+	t.Parallel()
 	data, err := os.ReadFile("testdata/claude-multiline.txt")
 	if err != nil {
 		t.Fatal(err)
@@ -295,6 +303,7 @@ func TestClaudePrefixRealMultiline(t *testing.T) {
 }
 
 func TestClaudePrefixEnvironmentIsScopedAndRestored(t *testing.T) {
+	t.Parallel()
 	for _, old := range []string{"", "custom-prefix --unchanged"} {
 		for _, present := range []bool{false, true} {
 			a := NewAssets(t.TempDir(), "p_1", "/usr/bin/true", Config{})
@@ -325,6 +334,7 @@ func TestClaudePrefixEnvironmentIsScopedAndRestored(t *testing.T) {
 }
 
 func TestClaudePrefixRemovalRequiresAsk(t *testing.T) {
+	t.Parallel()
 	i := Input{Cwd: "/tmp/work", LaunchCwd: "/tmp/work", Env: map[string]string{"HOME": "/tmp/home", "CLAUDE_CODE_SHELL_PREFIX": "/tmp/prefix", "KEY": "CLAUDE_CODE_SHELL_PREFIX"}}
 	for _, line := range []string{
 		"env -u CLAUDE_CODE_SHELL_PREFIX /tmp/claude --print hello",
@@ -362,9 +372,10 @@ func TestClaudePrefixRemovalRequiresAsk(t *testing.T) {
 }
 
 func TestClaudePrefixChangesDoNotDependOnExecutableName(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	target := filepath.Join(dir, "claude")
-	if e := os.WriteFile(target, []byte("#!/bin/sh\nexit 99\n"), 0700); e != nil {
+	if e := WriteExecutableForTest(target, []byte("#!/bin/sh\nexit 99\n"), 0700); e != nil {
 		t.Fatal(e)
 	}
 	alias := filepath.Join(dir, "assistant")

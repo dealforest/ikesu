@@ -14,6 +14,7 @@ import (
 )
 
 func TestRequestReasonCancellationHint(t *testing.T) {
+	t.Parallel()
 	for _, key := range []string{"AI_GUARD_REQUEST_REASON", "PROJECT_APPROVAL_REASON"} {
 		for _, reason := range []string{"", " \t\n\u3000", "Please approve this command"} {
 			t.Run(key+"/"+reason, func(t *testing.T) {
@@ -64,6 +65,7 @@ func TestRequestReasonCancellationHint(t *testing.T) {
 
 // Exercise actual persisted decisions through the guard's Await dependency.
 func TestDecisionAnswerFeedback(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, option, text, status, want string
 		allowed                          bool
@@ -178,6 +180,7 @@ func TestDecisionAnswerFeedback(t *testing.T) {
 }
 
 func TestApprovalPresentation(t *testing.T) {
+	t.Parallel()
 	reason := "対象プロジェクト: ikesu。必要な理由: 表示を確認する。実施内容: パネルを検証する。確認済み: コマンドは実行しない。戻し方: パネルを閉じる。"
 	for _, name := range []string{"AI_GUARD_REQUEST_REASON", "PROJECT_APPROVAL_REASON"} {
 		t.Run(name, func(t *testing.T) {
@@ -224,6 +227,7 @@ func TestApprovalPresentation(t *testing.T) {
 }
 
 func TestApprovalTriggerForMultipleCommands(t *testing.T) {
+	t.Parallel()
 	for _, separator := range []string{" | ", " && ", "; "} {
 		t.Run(separator, func(t *testing.T) {
 			root := t.TempDir()
@@ -267,6 +271,7 @@ func TestApprovalTriggerForMultipleCommands(t *testing.T) {
 }
 
 func TestDangerWordLineTriggerUsesActualCLICommand(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"line", "claude-prefix"} {
 		t.Run(mode, func(t *testing.T) {
 			root := t.TempDir()
@@ -328,6 +333,7 @@ func TestDangerWordLineTriggerUsesActualCLICommand(t *testing.T) {
 }
 
 func TestApprovalTriggerExplicitWholeLineFallback(t *testing.T) {
+	t.Parallel()
 	for _, line := range []string{"printf safe &&", "git log --grep deploy"} {
 		i := Input{Command: line, Cwd: t.TempDir(), Env: map[string]string{}}
 		selected, v, _ := lineVerdict(Config{}, i, line)

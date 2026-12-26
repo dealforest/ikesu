@@ -8,6 +8,7 @@ import (
 )
 
 func TestObservedClaudeEvalMatchesDirect(t *testing.T) {
+	t.Parallel()
 	f, err := os.Open("testdata/claude-eval-observed.jsonl")
 	if err != nil {
 		t.Fatal(err)
@@ -42,6 +43,7 @@ func TestObservedClaudeEvalMatchesDirect(t *testing.T) {
 }
 
 func TestClaudeActualEvalPwd(t *testing.T) {
+	t.Parallel()
 	i := Input{Cwd: t.TempDir(), Env: map[string]string{"PATH": "/usr/bin:/bin"}}
 	line := `{ shopt -u extglob || setopt NO_EXTENDED_GLOB NO_BARE_GLOB_QUAL; } >/dev/null 2>&1 || true && { \builtin unalias -- 'which'; \builtin unset -f -- 'which'; } >/dev/null 2>&1 || true && { \builtin unalias -- 'unsetenv'; \builtin unset -f -- 'unsetenv'; } >/dev/null 2>&1 || true && eval pwd < /dev/null && pwd -P >| /tmp/claude-23b6-cwd`
 	if got := ClaudePrefixLine(i, line); got != "pwd" {
@@ -59,6 +61,7 @@ func TestClaudeActualEvalPwd(t *testing.T) {
 }
 
 func TestEvalRejectsDynamicAndDeep(t *testing.T) {
+	t.Parallel()
 	i := Input{Cwd: t.TempDir(), Env: map[string]string{"PATH": "/usr/bin:/bin", "x": "pwd", "b": "pwd"}}
 	deep := "pwd"
 	for n := 0; n <= scriptDepthLimit; n++ {

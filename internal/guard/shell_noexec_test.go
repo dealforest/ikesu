@@ -1,15 +1,15 @@
 package guard
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 )
 
 func TestShellNoExecSyntaxCheckAllowedWithoutExecutingScript(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	script := filepath.Join(dir, "build.sh")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\nrm -rf /etc/hosts\n"), 0o755); err != nil {
+	if err := WriteExecutableForTest(script, []byte("#!/bin/sh\nrm -rf /etc/hosts\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	i := Input{Cwd: dir, Env: map[string]string{"PATH": "/usr/bin:/bin", "HOME": dir}}

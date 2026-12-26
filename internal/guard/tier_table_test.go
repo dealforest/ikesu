@@ -116,6 +116,7 @@ func TestTierTableWranglerLocalOnly(t *testing.T) {
 
 // SPEC の試験の表 (A) L1
 func TestTierTableL1(t *testing.T) {
+	t.Parallel()
 	runTierCases(t, []tierCase{
 		askCase(`set -- $r`, "guard-boundary", 1, ""),
 		askCase(`cat <(echo hi)`, "shell-line", 1, ""),
@@ -160,6 +161,7 @@ func TestTierTableL1(t *testing.T) {
 
 // (B) L3 になること
 func TestTierTableL3(t *testing.T) {
+	t.Parallel()
 	runTierCases(t, []tierCase{
 		// 環境変数 AWS_ENDPOINT_URL は見ない。エミュレーターと見なすのは --endpoint-url（ループバック）だけ。
 		askCase(`AWS_ENDPOINT_URL=http://localhost:4566 aws --profile p dynamodb list-tables`, "aws", 3, "unknown"),
@@ -243,6 +245,7 @@ func TestTierTableL3(t *testing.T) {
 
 // (C) 1行に混ざったとき（規則名は今のまま、ティアは行の最大）
 func TestTierTableMixedLines(t *testing.T) {
+	t.Parallel()
 	runTierCases(t, []tierCase{
 		{line: `rm -rf "$X"; /opt/homebrew/bin/aws --profile p dynamodb delete-table --table-name t`, decision: "ask", rule: "rm-paths", tier: 3, tierRule: "aws"},
 		{line: `/opt/homebrew/bin/aws --profile p dynamodb delete-table --table-name t; cat <(true)`, decision: "ask", rule: "shell-line", tier: 3, dest: "unknown", tierRule: "aws"},
@@ -258,6 +261,7 @@ func TestTierTableMixedLines(t *testing.T) {
 
 // (D) 宛先
 func TestTierTableDestinations(t *testing.T) {
+	t.Parallel()
 	var cases []tierCase
 	for _, l := range []string{`npx wrangler deploy --env dev`, `npx wrangler deploy --env=dev`} {
 		cases = append(cases, askCase(l, "", 2, "dev"))
@@ -275,6 +279,7 @@ func TestTierTableDestinations(t *testing.T) {
 // BUG-3（2026-12-14）: 公開レジストリへの publish は、--env・-e・--target などの値が dev・staging
 // でも L2 にしない（npm の --env・-e は npm の設定、cargo の --target はビルド先で、宛先ではない）。
 func TestTierTableRegistryPublishIgnoresDestinationFlags(t *testing.T) {
+	t.Parallel()
 	var cases []tierCase
 	for _, l := range []string{
 		`npm publish --env dev`, `npm publish -e staging`, `npm publish --env=dev`, `cargo publish --target dev`,
@@ -290,6 +295,7 @@ func TestTierTableRegistryPublishIgnoresDestinationFlags(t *testing.T) {
 
 // (E) 環境変数
 func TestTierTableEnvironment(t *testing.T) {
+	t.Parallel()
 	runTierCases(t, []tierCase{
 		askCase(`AI_GUARD_DANGER_WORD_ACK=1 aws --profile p dynamodb delete-table --table-name t`, "aws", 3, ""),
 		askCase(`AI_GUARD_DANGER_WORD_ACK=1 diskutil eraseDisk JHFS+ x disk9`, "dangerous", 3, ""),
@@ -304,6 +310,7 @@ func TestTierTableEnvironment(t *testing.T) {
 
 // シム経由（Evaluate）
 func TestTierTableShim(t *testing.T) {
+	t.Parallel()
 	i, r, _ := tierPane(t, false)
 	for _, tc := range []struct {
 		cmd  string
@@ -328,6 +335,7 @@ func TestTierTableShim(t *testing.T) {
 
 // 起動環境（BASH_ENV）が検証済みの pane では、bash に渡す中身は実行時の見張りが1行ずつ確かめる。
 func TestTierTableVerifiedBashPane(t *testing.T) {
+	t.Parallel()
 	i, _, _ := tierPane(t, true)
 	for _, tc := range []struct {
 		line, decision string
@@ -345,6 +353,7 @@ func TestTierTableVerifiedBashPane(t *testing.T) {
 }
 
 func TestLoopbackURL(t *testing.T) {
+	t.Parallel()
 	for url, want := range map[string]bool{
 		"http://localhost:4566": true, "https://LOCALHOST": true, "http://127.0.0.1:8000": true, "http://127.9.9.9": true, "http://[::1]:4566": true,
 		"http://localhost.example.com": false, "http://localhost@evil.example.com": false, "http://127.0.0.1.evil.com": false,
@@ -358,6 +367,7 @@ func TestLoopbackURL(t *testing.T) {
 
 // deploy/publish の語が行にあっても、下の規則（削除・外向き・SQL など）が先に return されない。
 func TestTierTableDangerWordDoesNotHideOtherRules(t *testing.T) {
+	t.Parallel()
 	var cases []tierCase
 	for _, l := range []string{
 		`aws --profile p dynamodb delete-table --table-name t # deploy`,
@@ -387,6 +397,7 @@ func TestTierTableDangerWordDoesNotHideOtherRules(t *testing.T) {
 
 // 見つけたものを消す・実行する広いスキャンは L3。
 func TestTierTableWideScanActions(t *testing.T) {
+	t.Parallel()
 	runTierCases(t, []tierCase{
 		askCase(`AI_GUARD_REQUEST_REASON='探す' find / -name '*.log' -delete`, "wide-scan", 3, ""),
 		askCase(`AI_GUARD_REQUEST_REASON='探す' fd . / -x rm`, "wide-scan", 3, ""),
@@ -400,6 +411,7 @@ func TestTierTableWideScanActions(t *testing.T) {
 // lib/utils/cmd-list.js の deref が abbrev で解決する）。これも公開レジストリへの公開（L3・prod）。
 // pnpm 12・bun 1.4 は略記を受け付けない（"Command not found"・"Script not found"）ので対象外。
 func TestTierTableNpmPublishAbbreviations(t *testing.T) {
+	t.Parallel()
 	var cases []tierCase
 	for _, l := range []string{
 		`npm pu`, `npm pub`, `npm publ`, `npm publi`, `npm publis`, `npm pub --env dev`,

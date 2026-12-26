@@ -297,7 +297,7 @@ func (m *machineClient) paint() error {
 	e.guardApproval.painted = ""
 	r := composed.ApprovalRect
 	if in.Approval != nil && r.W > 0 && r.H > 0 && r.X >= 0 && r.Y >= 0 && r.X+r.W <= m.size.Cols && r.Y+r.H <= m.size.Rows {
-		e.guardApproval.painted = e.guardApproval.open
+		e.guardApproval.drawn(time.Now())
 		// Continue scrolling from the lines actually shown.
 		e.guardApproval.scroll, e.guardApproval.maxScroll = composed.ApprovalScroll, composed.ApprovalMaxScroll
 	}

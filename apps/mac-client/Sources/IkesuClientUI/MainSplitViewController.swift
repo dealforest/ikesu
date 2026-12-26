@@ -233,6 +233,19 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
         browserFocusBorder.show(side == .browser, on: browserPane.view)
     }
 
+    /// A click in the browser pane gives it the keys, also where nothing takes
+    /// them by itself: around a fitted picture, on the bars and on buttons.
+    func giveKeysToClickedBrowser() {
+        guard !isBrowserCollapsed, responderSide != .browser else { return }
+        browserPane.focusBrowserContent()
+    }
+
+    func browserPaneContains(_ point: NSPoint) -> Bool {
+        let pane = browserPane.view
+        guard !isBrowserCollapsed, pane.window === view.window, let hit = view.window?.contentView?.superview?.hitTest(point) else { return false }
+        return hit.isDescendant(of: pane)
+    }
+
     override func viewDidLayout() {
         super.viewDidLayout()
         if splitView.bounds.size != lastAppliedSize {
@@ -687,6 +700,24 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
         terminalSurface.focus()
         onLayoutStateChanged?(isBrowserOnLeft, isBrowserCollapsed)
         onManualLayoutChanged?(isBrowserOnLeft, isBrowserCollapsed)
+    }
+
+    /// Whether the keys belong to the browser: it holds them, or AppKit dropped
+    /// them on the window while its page changed and it is taking them back.
+    private var browserHoldsKeys: Bool {
+        guard !isBrowserCollapsed else { return false }
+        if responderSide == .browser { return true }
+        guard lastKeySide == .browser, let window = view.window else { return false }
+        return BrowserPaneViewController.keysDropped(in: window)
+    }
+
+    /// ⌘W. Someone typing in the terminal did not mean to close a page, so only
+    /// a focused browser loses a tab; from the terminal nothing happens.
+    @discardableResult
+    func closeBrowserTabIfFocused() -> Bool {
+        guard browserHoldsKeys else { return false }
+        closeActiveBrowserTabOrCollapse()
+        return true
     }
 
     func closeActiveBrowserTabOrCollapse() {

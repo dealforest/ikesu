@@ -136,6 +136,9 @@ final class BrowserCommentPopoverViewController: NSViewController, NSTextViewDel
     var onSendNow: ((BrowserSelectionContext, String, String?) -> Void)?
     var onSelectTargetPane: ((String) -> Void)?
     var onCancel: (() -> Void)?
+    /// Set when the box edits a comment already on the list.
+    var onDelete: (() -> Void)?
+    var startsWithScreenshot = true
 
     let titleLabel = NSTextField(labelWithString: "選択箇所にコメント")
     let locationLabel = NSTextField(labelWithString: "")
@@ -145,6 +148,7 @@ final class BrowserCommentPopoverViewController: NSViewController, NSTextViewDel
     let targetLabel = NSTextField(labelWithString: "送信先:")
     let targetPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     let cancelButton = NSButton(title: "キャンセル", target: nil, action: nil)
+    let deleteButton = NSButton(title: "削除", target: nil, action: nil)
     let addButton = NSButton(title: "コメントを追加", target: nil, action: nil)
     let sendNowButton = NSButton(title: "今すぐ AI に送る", target: nil, action: nil)
 
@@ -216,7 +220,11 @@ final class BrowserCommentPopoverViewController: NSViewController, NSTextViewDel
         if locParts.isEmpty, let px = selection.pageX, let py = selection.pageY {
             locParts.append("座標 (\(Int(px.rounded())), \(Int(py.rounded())))")
         }
-        let locText = selection.location?.label ?? locParts.joined(separator: " · ")
+        var locText = selection.location?.label ?? locParts.joined(separator: " · ")
+        if selection.sceneTime != nil {
+            titleLabel.stringValue = "\(selection.heading ?? "シーン") にコメント"
+            locText = selection.pageTitle
+        }
         locationLabel.stringValue = locText
         locationLabel.isHidden = locText.isEmpty
 
@@ -297,6 +305,12 @@ final class BrowserCommentPopoverViewController: NSViewController, NSTextViewDel
         cancelButton.target = self
         cancelButton.action = #selector(cancelTapped)
 
+        deleteButton.bezelStyle = .rounded
+        deleteButton.target = self
+        deleteButton.action = #selector(deleteTapped)
+        deleteButton.isHidden = onDelete == nil
+        if onDelete != nil { addButton.title = "保存" }
+
         addButton.bezelStyle = .rounded
         addButton.controlSize = .regular
         addButton.toolTip = "コメント一覧に追加してページ上にマークを残す (⌘⇧↩)"
@@ -314,7 +328,7 @@ final class BrowserCommentPopoverViewController: NSViewController, NSTextViewDel
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
 
-        let buttonRow = NSStackView(views: [cancelButton, spacer, addButton, sendNowButton])
+        let buttonRow = NSStackView(views: [cancelButton, deleteButton, spacer, addButton, sendNowButton])
         buttonRow.orientation = .horizontal
         buttonRow.alignment = .centerY
         buttonRow.spacing = 8
@@ -338,7 +352,7 @@ final class BrowserCommentPopoverViewController: NSViewController, NSTextViewDel
         attachButton.toolTip = "画像を追加（入力欄に ⌘V か ⌘P でスクショを貼り付けも可）"
         attachButton.target = self
         attachButton.action = #selector(chooseImage)
-        includeScreenshot.state = .on
+        includeScreenshot.state = startsWithScreenshot ? .on : .off
         includeScreenshot.isHidden = capturedScreenshot == nil
         includeScreenshot.toolTip = "コメントを始めた時のブラウザ表示を PNG で一緒に送ります"
         removeButton.image = NSImage(systemSymbolName: "xmark.circle", accessibilityDescription: "選択した画像を外す")
@@ -482,6 +496,10 @@ final class BrowserCommentPopoverViewController: NSViewController, NSTextViewDel
 
     @objc private func cancelTapped() {
         onCancel?()
+    }
+
+    @objc private func deleteTapped() {
+        onDelete?()
     }
 
     @objc private func addTapped() {

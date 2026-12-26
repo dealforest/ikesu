@@ -8,6 +8,7 @@ import (
 )
 
 func TestRemovalSameRepositoryWorktree(t *testing.T) {
+	t.Parallel()
 	home, err := os.UserHomeDir()
 	if err != nil {
 		t.Fatal(err)
@@ -85,6 +86,7 @@ func TestRemovalSameRepositoryWorktree(t *testing.T) {
 }
 
 func TestTemporaryWorktreeRootStillRequiresApproval(t *testing.T) {
+	t.Parallel()
 	d := t.TempDir()
 	if output, err := exec.Command("git", "init", "-q", d).CombinedOutput(); err != nil {
 		t.Fatal(err, string(output))
@@ -108,6 +110,7 @@ func TestTemporaryWorktreeRootStillRequiresApproval(t *testing.T) {
 }
 
 func TestCurlWriteOutAndValueOptions(t *testing.T) {
+	t.Parallel()
 	i := Input{Cwd: t.TempDir(), Env: map[string]string{"PATH": "/usr/bin:/bin", "HOME": t.TempDir()}}
 	for _, tc := range []struct{ line, want string }{
 		{`curl -s -w '\nHTTP %{http_code}\n' -X POST -d x https://linux-bench.tail00000.ts.net:18443/echo-sample/api/say`, "allow"},
@@ -129,6 +132,7 @@ func TestCurlWriteOutAndValueOptions(t *testing.T) {
 }
 
 func TestGuardCheckCurlWriteOut(t *testing.T) {
+	t.Parallel()
 	i := Input{Command: "curl", Cwd: t.TempDir(), Env: map[string]string{"PATH": "/usr/bin:/bin", "HOME": t.TempDir()}}
 	for _, tc := range []struct {
 		args []string
@@ -146,6 +150,7 @@ func TestGuardCheckCurlWriteOut(t *testing.T) {
 }
 
 func TestRemovedShellExceptionsRemainAsk(t *testing.T) {
+	t.Parallel()
 	d := t.TempDir()
 	i := Input{Cwd: d, LaunchCwd: d, Env: map[string]string{"PATH": "/usr/bin:/bin", "HOME": d}}
 	if err := os.Mkdir(filepath.Join(d, "child"), 0700); err != nil {

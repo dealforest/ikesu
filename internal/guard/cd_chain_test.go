@@ -7,6 +7,7 @@ import (
 )
 
 func TestCdChainResolvesScriptInCdTarget(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sub := filepath.Join(root, "work", "dir")
 	if e := os.MkdirAll(sub, 0700); e != nil {

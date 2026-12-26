@@ -9,6 +9,7 @@ import (
 )
 
 func TestRules(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	i := Input{Cwd: dir, LaunchCwd: dir, Env: map[string]string{"HOME": dir, "PATH": "/usr/bin:/bin"}}
 	cases := []struct {
@@ -55,6 +56,7 @@ func TestRules(t *testing.T) {
 	}
 }
 func TestApprovalKeysAndSuppression(t *testing.T) {
+	t.Parallel()
 	d := physical(t.TempDir())
 	f := tempApprovalFile(d)
 	i := Input{Command: "npx", Args: []string{"wrangler", "deploy", "--env", "staging"}, Cwd: d, Env: map[string]string{"HOME": d, "PATH": "/usr/bin:/bin"}}
@@ -92,6 +94,7 @@ func TestApprovalKeysAndSuppression(t *testing.T) {
 	}
 }
 func TestConfigOverridesAndACK(t *testing.T) {
+	t.Parallel()
 	i := Input{Command: "echo", Args: []string{"release"}, Cwd: t.TempDir(), Env: map[string]string{}}
 	if v := Evaluate(Config{DangerWords: []string{"release"}}, i); v.Decision != "ask" {
 		t.Fatal(v)
@@ -115,6 +118,7 @@ func TestConfigOverridesAndACK(t *testing.T) {
 }
 
 func TestRepositoryAndLaunchDirectoryRules(t *testing.T) {
+	t.Parallel()
 	d, e := os.MkdirTemp(".", "guard-repository-")
 	if e != nil {
 		t.Fatal(e)

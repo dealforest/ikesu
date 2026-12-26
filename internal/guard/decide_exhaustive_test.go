@@ -374,6 +374,7 @@ func TestDecideExhaustive(t *testing.T) {
 // L3（と、L3 として扱う決められないティア）には、1日許可も、30分より長いスペース許可も出さない。
 // ティアと class の数の全部の組。
 func TestDecideOptionsNoGrantsAtL3(t *testing.T) {
+	t.Parallel()
 	for _, tier := range []int{-1, 0, 1, 2, 3, 4} {
 		for classes := 0; classes <= 3; classes++ {
 			got := decideOptions(tier, classes)
@@ -422,6 +423,7 @@ func TestDecideOptionsNoGrantsAtL3(t *testing.T) {
 // ときだけ（L2 の一時許可・1日許可は、この試験の状態のフォルダには無い）。行のティアは ask の最大。
 // L2 までの許可は、同じ規則の L3 の ask を覆わない（L3 用の許可は TestDangerousGrant で確かめる）。
 func TestMatchSpaceGrantsProduct(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	now := time.Now()
 	classes := []string{"rm", "delegate", "mv"}
@@ -521,6 +523,7 @@ func TestMatchSpaceGrantsProduct(t *testing.T) {
 // 「任せる」のボタン1つと時間のプルダウンにする（2026-12-16 店長の依頼）。先頭（1時間）が既定。
 // L3 は10・20・30分の3つ（2026-12-25 店長の決定）。
 func TestDecisionOptionsSpaceDurationGroup(t *testing.T) {
+	t.Parallel()
 	for _, tier := range []int{TierL1, TierL2} {
 		got := decisionOptions(Verdict{Tier: tier}, "http-write", "aws-profile.team-ro")
 		if len(got) != 2+len(api.GuardSpaceOptions) || got[0].ID != "approve" || got[len(got)-1].ID != "reject" {

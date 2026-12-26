@@ -42,6 +42,10 @@ class DecisionPresentationTest {
         assertEquals("確認なし", unitAllowNote("allow")); assertEquals("未判定", unitAllowNote("unjudged"))
         assertEquals("⏎", unitJoiner("\n")); assertEquals("&&", unitJoiner("&&"))
     }
+    @Test fun variableLinesKeepEveryPreparedLine() {
+        assertEquals(emptyList<String>(), variableLines(null))
+        assertEquals(listOf("\$temp = /tmp/x", "\$n は空です"), variableLines(org.json.JSONArray(listOf("\$temp = /tmp/x", "", "\$n は空です"))))
+    }
     @Test fun multiSelectRowsShowCheckboxesAndACount() {
         // 2026-11-13: multi-select looked like single-select (only ✓ on chosen rows).
         assertEquals("☐ 1. 検索", optionHeading(0, "検索", multiSelect = true, checked = false))

@@ -9,6 +9,7 @@ import (
 // An answer recorded by the server makes later asks in the same directory
 // pass for the day, even if the asking command is gone.
 func TestRecordDayApprovalSuppressesLaterAsks(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	state := filepath.Join(root, "state")
 	// L2 の確認（開発向けのデプロイ）には、1日許可が効く。

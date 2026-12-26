@@ -37,6 +37,7 @@ type managedEndpoint struct {
 	guardApproval    approvalState
 	approvalInput    map[string]time.Time
 	approvalPrefix   bool
+	prefixInput      uint64 // the input number of that prefix key
 	processedInput   uint64
 	inputOrder       *inputOrder // numbering of keys across this endpoint's connections
 	selection        *paintedSelection

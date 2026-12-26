@@ -11,6 +11,7 @@ import (
 )
 
 func TestIntegratedGuardExecHelper(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("IKESU_TEST_INTEGRATED_EXEC") != "1" {
 		return
 	}
@@ -42,10 +43,10 @@ func TestIntegratedGuardRequestInheritanceAndRecursionStop(t *testing.T) {
 			} else {
 				script += "exec " + helper + "\n"
 			}
-			if err := os.WriteFile(first, []byte(script), 0700); err != nil {
+			if err := WriteExecutableForTest(first, []byte(script), 0700); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(second, []byte("#!/bin/sh\nprintf 'NESTED_OK\\nREASON=%s\\n' \"$IKESU_GUARD_PARENT_REASON\"\n"), 0700); err != nil {
+			if err := WriteExecutableForTest(second, []byte("#!/bin/sh\nprintf 'NESTED_OK\\nREASON=%s\\n' \"$IKESU_GUARD_PARENT_REASON\"\n"), 0700); err != nil {
 				t.Fatal(err)
 			}
 			cmd := exec.Command(os.Args[0], "-test.run=^TestIntegratedGuardExecHelper$")

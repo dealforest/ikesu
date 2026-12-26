@@ -195,6 +195,11 @@ func (m *MachineSidebar) drawExpanded(f *Frame, active Input, stallLines map[int
 	if bands && s.SidebarArea().W > model.SidebarMinDefault {
 		indent = machineGuideWidth
 	}
+	if !bands && m.localResources() != nil {
+		// The list's title is the heading of Local, so the rule below the
+		// title moves under the numbers. buildRows starts with both.
+		area.Y, area.H = area.Y-1, area.H+1
+	}
 	rows := m.buildRows(active, stallLines, bands, indent)
 	cards, lastCard, maxNumber := 0, 0, 0
 	rankGroup := -1
@@ -694,11 +699,31 @@ func machineRowBackground(f *Frame, x, y, width int) {
 	}
 }
 
+// localResources are the rows of the first machine, whose heading in the
+// rules style is the title of the whole list.
+func (m *MachineSidebar) localResources() []resourceRow {
+	if len(m.resourceRows) == 0 || len(m.resourceRows[0]) == 0 {
+		return nil
+	}
+	return m.resourceRows[0]
+}
+
 // buildRows lists the left sidebar entries in drawing order: the HQ
 // heading and card, then each machine's heading, section headings and
 // space cards. Both the drawing and the keyboard stops use it.
 func (m *MachineSidebar) buildRows(active Input, stallLines map[int][]string, bands bool, indent int) []machineRow {
 	rows := []machineRow{}
+	resources := func(gi int) {
+		if gi < len(m.resourceRows) {
+			for i := range m.resourceRows[gi] {
+				rows = append(rows, machineRow{group: gi, resources: &m.resourceRows[gi][i]})
+			}
+		}
+	}
+	if !bands && m.localResources() != nil {
+		resources(0)
+		rows = append(rows, machineRow{row: SidebarRow{Kind: RowRule}})
+	}
 	if m.Oyagoi != nil {
 		rows = append(rows, machineRow{oyagoi: true})
 		if !bands {
@@ -761,16 +786,15 @@ func (m *MachineSidebar) buildRows(active Input, stallLines map[int][]string, ba
 			rows = append(rows,
 				machineRow{group: gi, row: SidebarRow{Kind: RowRule}},
 				machineRow{group: gi, header: true},
-				machineRow{group: gi, row: SidebarRow{Kind: RowRule}},
 			)
+			resources(gi)
+			rows = append(rows, machineRow{group: gi, row: SidebarRow{Kind: RowRule}})
 		}
 		for _, line := range stallLines[gi] {
 			rows = append(rows, machineRow{group: gi, statusLine: line})
 		}
-		if gi < len(m.resourceRows) {
-			for i := range m.resourceRows[gi] {
-				rows = append(rows, machineRow{group: gi, resources: &m.resourceRows[gi][i]})
-			}
+		if bands {
+			resources(gi)
 		}
 		if group.Input == nil || (bands || gi > 0) && group.isCollapsed(m.Collapsed) {
 			continue

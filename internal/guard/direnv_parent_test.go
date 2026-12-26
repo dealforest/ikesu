@@ -36,7 +36,7 @@ func TestTrustedDirenvLineShapes(t *testing.T) {
 	if e := os.MkdirAll(filepath.Dir(real), 0700); e != nil {
 		t.Fatal(e)
 	}
-	if e := os.WriteFile(real, []byte("x"), 0700); e != nil {
+	if e := WriteExecutableForTest(real, []byte("x"), 0700); e != nil {
 		t.Fatal(e)
 	}
 	link := filepath.Join(dir, "bin", "direnv")
@@ -47,7 +47,7 @@ func TestTrustedDirenvLineShapes(t *testing.T) {
 		t.Fatal(e)
 	}
 	other := filepath.Join(dir, "other-direnv")
-	if e := os.WriteFile(other, []byte("x"), 0700); e != nil {
+	if e := WriteExecutableForTest(other, []byte("x"), 0700); e != nil {
 		t.Fatal(e)
 	}
 	resolved, _ := filepath.EvalSymlinks(real)
@@ -55,7 +55,7 @@ func TestTrustedDirenvLineShapes(t *testing.T) {
 	if e := os.MkdirAll(filepath.Dir(bash), 0700); e != nil {
 		t.Fatal(e)
 	}
-	if e := os.WriteFile(bash, []byte("x"), 0700); e != nil {
+	if e := WriteExecutableForTest(bash, []byte("x"), 0700); e != nil {
 		t.Fatal(e)
 	}
 	bashLink := filepath.Join(dir, "bin", "bash")

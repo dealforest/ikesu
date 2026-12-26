@@ -55,6 +55,7 @@ struct ApprovalUnit: Decodable {
   let rule: String?
   let reason: String?
   let target: String?
+  let variables: [String]?
 }
 
 struct DialogSpec: Decodable {
@@ -67,6 +68,7 @@ struct DialogSpec: Decodable {
   let approval_fields: [ApprovalField]?
   let approval_units: [ApprovalUnit]?
   let approval_units_heading: String?
+  let approval_variables: [String]?
   let media_sources: [String]?
   let kind: String?
   let window_title: String
@@ -1338,6 +1340,13 @@ final class DialogController: NSObject, NSWindowDelegate {
 
   // One line of a multi-line command: number, label, joiner, text. Lines the
   // guard will ask about (or block) get a red bar, a red tint and the reason.
+  /// One "$name = value" line of a guarded command: plain text, never linked, wrapped and never cut.
+  func variableLabel(_ text: String) -> NSTextField {
+    let field = label(text, size: Look.base, color: .labelColor, mono: true)
+    field.lineBreakMode = .byCharWrapping
+    return field
+  }
+
   func unitRow(_ unit: ApprovalUnit, number: Int) -> NSView {
     let flagged = unit.verdict == "ask" || unit.verdict == "block"
     let numberWidth: CGFloat = 28, tagWidth: CGFloat = 76, opWidth: CGFloat = 30
@@ -1379,14 +1388,16 @@ final class DialogController: NSObject, NSWindowDelegate {
     column.addArrangedSubview(line)
     line.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
     if flagged {
-      var notes: [String] = []
+      // The values the command's variables hold come first, in the command's own type.
+      let variables = unit.variables ?? []
+      var notes = variables
       if let target = unit.target, !target.isEmpty { notes.append("中で: " + target) }
       let reason = unit.reason ?? "", rule = unit.rule ?? ""
       if !reason.isEmpty || !rule.isEmpty {
         notes.append("理由: " + reason + (!reason.isEmpty && !rule.isEmpty ? " ／ " : "") + (rule.isEmpty ? "" : "規則 " + rule))
       }
-      for text in notes {
-        let detail = label(text, size: Look.small, color: .systemRed)
+      for (index, text) in notes.enumerated() {
+        let detail = index < variables.count ? variableLabel(text) : label(text, size: Look.small, color: .systemRed)
         let indent = NSView()
         indent.translatesAutoresizingMaskIntoConstraints = false
         let row = NSStackView(views: [indent, detail])
@@ -1486,6 +1497,7 @@ final class DialogController: NSObject, NSWindowDelegate {
       let range = spec.approval_target_range.map { NSRange(location: $0.start, length: $0.length) }
       full(richLabel(command, size: Look.base, mono: true, commandRanges: range.map { [$0] } ?? []))
     }
+    for variable in spec.approval_variables ?? [] { full(variableLabel(variable)) }
     if let warning = spec.permission_warning, !warning.isEmpty {
       full(richLabel(warning, size: Look.base))
     }

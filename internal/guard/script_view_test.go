@@ -15,6 +15,7 @@ import (
 
 // 行の判定で読んだスクリプトの中身を承認画面に見せ、承認のあとで中身が変わっていたら実行しない。
 func TestAuthorizeLineScriptContentBoundToApproval(t *testing.T) {
+	t.Parallel()
 	root, env := tierAuthorizeRoot(t)
 	work := t.TempDir()
 	if err := os.Mkdir(filepath.Join(work, "x"), 0o755); err != nil {

@@ -16,6 +16,7 @@ import (
 )
 
 func TestBashRuntimePIDStatusline(t *testing.T) {
+	// Not parallel: it relies on real time or a per-user limit that other tests would disturb.
 	root := t.TempDir()
 	binary := filepath.Join(root, "ikesu")
 	guardBinary(t, binary)

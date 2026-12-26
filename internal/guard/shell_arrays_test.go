@@ -6,6 +6,7 @@ import (
 )
 
 func TestRuntimeDynamicNamesAndArrays(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ snapshot, line, decision string }{
 		{`declare -a C=([0]="/bin/echo")`, `"${C[0]}" ok`, "allow"},
 		{`declare -a C='([0]="/bin/echo")'`, `"${C[0]}" ok`, "allow"},

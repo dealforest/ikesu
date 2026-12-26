@@ -18,8 +18,11 @@ for theme in [NSAppearance.Name.aqua,.darkAqua] {
  let all=labels(content)
  let strings=all.map(\.stringValue)
  for unit in spec.approval_units ?? [] { precondition(strings.contains(unit.text),"missing unit text \(unit.text)") }
+ for unit in spec.approval_units ?? [] { for line in unit.variables ?? [] { precondition(strings.contains(line),"missing variable \(line)") } }
+ for line in spec.approval_variables ?? [] { precondition(strings.contains(line),"missing variable \(line)") }
  precondition(strings.contains(spec.approval_units_heading ?? ""),"heading missing")
- precondition(!strings.contains(spec.approval_command ?? "<none>"),"whole command must not be shown when units exist")
+ // With a single line, that line is the whole command.
+ if !(spec.approval_units ?? []).contains(where:{$0.text==spec.approval_command}) { precondition(!strings.contains(spec.approval_command ?? "<none>"),"whole command must not be shown when units exist") }
  precondition(!labels(content).isEmpty)
  let asks=(spec.approval_units ?? []).filter {$0.verdict=="ask"||$0.verdict=="block"}
  precondition(strings.filter {$0.hasPrefix("理由: ")}.count==asks.filter {(!($0.reason ?? "").isEmpty) || (!($0.rule ?? "").isEmpty)}.count,"reason lines")

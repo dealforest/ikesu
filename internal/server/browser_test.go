@@ -164,7 +164,7 @@ func TestBrowserHandoffStatePreserved(t *testing.T) {
 	hub.state.WorkspaceURLs["s2"] = "mutated"
 
 	var restored browserHub
-	restored.restoreHandoff(snap)
+	restored.restoreHandoff(snap, nil)
 	if !restored.init || restored.state.Open || restored.state.Side != "left" ||
 		restored.state.Revision != 20 || restored.state.ReloadSeq != 3 ||
 		restored.state.WorkspaceURLs["s2"] != "http://localhost:5173/v2" {
@@ -173,5 +173,94 @@ func TestBrowserHandoffStatePreserved(t *testing.T) {
 	restored.deleteWorkspaceURL("s2")
 	if _, ok := restored.state.WorkspaceURLs["s2"]; ok {
 		t.Fatalf("deleteWorkspaceURL did not remove s2 after restore")
+	}
+}
+
+// Closing, moving or reloading the browser of one space leaves the others as
+// they were, in the status and in the event Ikesu.app applies.
+func TestBrowserOpenBelongsToEachSpace(t *testing.T) {
+	teststate.Lock(t)
+	dir, done := startTestServer(t)
+	defer stopServer(t, dir, done)
+	var created api.WorkspaceCreatedResult
+	apiOK(t, dir, api.MethodWorkspaceCreate, map[string]any{"label": "other"}, &created)
+	first, second := "s1", created.Workspace.WorkspaceID
+	run := func(method, ws string, p api.BrowserCommandParams) api.BrowserState {
+		t.Helper()
+		p.WorkspaceID = ws
+		var got api.BrowserStatusResult
+		apiOK(t, dir, method, p, &got)
+		return got.Browser
+	}
+	want := func(when string, firstOpen, secondOpen bool) {
+		t.Helper()
+		a, b := run(api.MethodBrowserStatus, first, api.BrowserCommandParams{}), run(api.MethodBrowserStatus, second, api.BrowserCommandParams{})
+		if a.Open != firstOpen || b.Open != secondOpen {
+			t.Fatalf("%s: open = %v, %v; want %v, %v", when, a.Open, b.Open, firstOpen, secondOpen)
+		}
+	}
+	run(api.MethodBrowserOpen, first, api.BrowserCommandParams{URL: "localhost:3000"})
+	run(api.MethodBrowserOpen, second, api.BrowserCommandParams{URL: "localhost:4000"})
+	run(api.MethodBrowserClose, first, api.BrowserCommandParams{})
+	want("first closed", false, true)
+
+	conn, rd := subscribe(t, dir, []string{"browser.updated"})
+	defer conn.Close()
+	for _, step := range []struct {
+		method, ws string
+		params     api.BrowserCommandParams
+		open       bool
+	}{
+		{api.MethodBrowserSide, second, api.BrowserCommandParams{Side: "swap"}, true},
+		{api.MethodBrowserReload, second, api.BrowserCommandParams{}, true},
+		{api.MethodBrowserSide, first, api.BrowserCommandParams{Side: "swap"}, false},
+		{api.MethodBrowserReload, first, api.BrowserCommandParams{}, false},
+	} {
+		sent := run(step.method, step.ws, step.params)
+		var ev api.BrowserEvent
+		for ev.Browser.Revision < sent.Revision { // earlier events come first
+			line, err := rd.ReadBytes('\n')
+			if err != nil {
+				t.Fatal(err)
+			}
+			var env api.EventEnvelope
+			ev = api.BrowserEvent{}
+			if err := json.Unmarshal(line, &env); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(env.Data, &ev); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if ev.Browser.WorkspaceID != step.ws || ev.Browser.Open != step.open {
+			t.Fatalf("%s for %s sent open=%v for %s, want %v", step.method, step.ws, ev.Browser.Open, ev.Browser.WorkspaceID, step.open)
+		}
+		want(step.method+" "+step.ws, false, true)
+	}
+	run(api.MethodBrowserURL, first, api.BrowserCommandParams{URL: "localhost:3001"})
+	run(api.MethodBrowserClose, second, api.BrowserCommandParams{})
+	want("second closed", true, false)
+}
+
+func TestBrowserHandoffKeepsEachSpaceOpenState(t *testing.T) {
+	var hub, next, old browserHub
+	hub.ensureInit()
+	hub.state.WorkspaceURLs = map[string]string{"s1": "http://localhost:3000", "s2": "http://localhost:4000"}
+	hub.setOpen("s2", true)
+	hub.setOpen("s1", false)
+	snap := hub.handoffSnapshot()
+	hub.setOpen("s1", true) // the snapshot is a copy
+	next.restoreHandoff(snap, nil)
+	if next.openFor("s1") || !next.openFor("s2") {
+		t.Fatalf("after handoff: s1=%v s2=%v, want false, true", next.openFor("s1"), next.openFor("s2"))
+	}
+	// A server before 0.4.381 sends one value, false after s1 was closed.
+	old.restoreHandoff(&api.BrowserState{WorkspaceURLs: snap.WorkspaceURLs}, map[int]bool{2: true})
+	if old.openFor("s1") || !old.openFor("s2") {
+		t.Fatalf("from an old server: s1=%v s2=%v, want false, true", old.openFor("s1"), old.openFor("s2"))
+	}
+	old.deleteWorkspaceURL("s1")
+	if _, known := old.state.WorkspaceOpen["s1"]; known {
+		t.Fatal("a closed space kept its open state")
 	}
 }

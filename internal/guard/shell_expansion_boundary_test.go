@@ -6,6 +6,7 @@ import (
 )
 
 func TestRuntimeReservedExpansionWritesAsk(t *testing.T) {
+	t.Parallel()
 	for _, line := range []string{
 		`X="$((BASH_ENV=0))"`, `declare X="${_ikesu_guard_debug_busy:=1}"`, `X="${_ikesu_guard_debug_busy=1}"`,
 		`X="$((PATH++))"`, `X="$((--IKESU_GUARD_ENFORCING))"`, `X="$((AI_GUARD_DANGER_WORD_ACK+=1))"`,

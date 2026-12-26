@@ -7,6 +7,7 @@ import (
 )
 
 func TestShellGrammarAndPrefixesUseExistingRules(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	// Keep the '..' spelling: the existing rm-paths rule explicitly asks for it.
 	target := root + "/home/../victim"
@@ -109,6 +110,7 @@ func TestShellGrammarAndPrefixesUseExistingRules(t *testing.T) {
 }
 
 func TestShellAnalysisDoesNotExecuteSubstitutions(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	victim := filepath.Join(root, "must-not-exist")
 	i := Input{Cwd: root, Env: map[string]string{"HOME": root}}
@@ -119,6 +121,7 @@ func TestShellAnalysisDoesNotExecuteSubstitutions(t *testing.T) {
 }
 
 func TestShellLineDangerAcknowledgementPreserved(t *testing.T) {
+	t.Parallel()
 	i := Input{Cwd: t.TempDir(), Env: map[string]string{"AI_GUARD_DANGER_WORD_ACK": "1"}}
 	// ACK は判定を変えない。結果が ask で L1 のときだけ allow にする。
 	// printf の引数に deploy があるコマンドは、宛先が決まらない L3 なので ACK では通らない。

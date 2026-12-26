@@ -12,6 +12,7 @@ import (
 )
 
 func TestCloudTargetRequired(t *testing.T) {
+	t.Parallel()
 	var cases []tierCase
 	for _, line := range []string{
 		"aws s3 ls",
@@ -117,6 +118,7 @@ func TestCloudTargetRequired(t *testing.T) {
 }
 
 func TestCloudTargetAuthorization(t *testing.T) {
+	t.Parallel()
 	i, _, marker := tierPane(t, false)
 	root := filepath.Dir(filepath.Dir(filepath.Dir(marker)))
 	i.Env["AI_GUARD_REQUEST_REASON"] = "対象確認のテスト"

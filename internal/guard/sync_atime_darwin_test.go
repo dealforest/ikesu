@@ -20,7 +20,7 @@ func quietAssetsWithExecutable(t *testing.T) (*Assets, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(exe, b, 0o700); err != nil {
+	if err := WriteExecutableForTest(exe, b, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	a := NewAssets(root, "p_1", exe, Config{Targets: []string{"git"}})
@@ -70,6 +70,7 @@ func quietAssetsWithExecutable(t *testing.T) (*Assets, string) {
 // Agents run the ikesu CLI constantly; each run only updates the executable's
 // access time. That must not force the full integrity read on every pane.
 func TestExecutableAccessTimeDoesNotForceIntegrityRead(t *testing.T) {
+	// Not parallel: it relies on real time or a per-user limit that other tests would disturb.
 	a, exe := quietAssetsWithExecutable(t)
 	before := a.intactChecks
 	for n := 0; n < 5; n++ {
@@ -95,6 +96,7 @@ func TestExecutableAccessTimeDoesNotForceIntegrityRead(t *testing.T) {
 // A real change to the executable (modification time and status change)
 // still sends the next periodic check to the full integrity read.
 func TestExecutableModificationStillForcesIntegrityRead(t *testing.T) {
+	t.Parallel()
 	a, exe := quietAssetsWithExecutable(t)
 	before := a.intactChecks
 	mt := time.Now().Add(time.Hour)

@@ -1,6 +1,7 @@
 package client
 
 import (
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -31,6 +32,8 @@ type workspaceSearchItem struct {
 	target                workspaceCycleTarget
 	name, machine, branch string
 	hq                    bool
+	ids                   []string // the space's and its panes' numbers: s12, p39
+	found                 string   // the pane number the query asked for
 }
 
 // workspaceSearchButtons are the tappable 🔍 cells recorded by the last paint.
@@ -59,7 +62,13 @@ func (m *machineClient) workspaceSearchItems() []workspaceSearchItem {
 			if label == "" {
 				label = target.machine
 			}
-			items = append(items, workspaceSearchItem{target: target, name: name, machine: label, branch: in.Git[i].Branch, hq: target.generation != "" && hq.Machine == target.machine && hq.Workspace == target.workspace})
+			ids := []string{"s" + strconv.Itoa(ws.ID)}
+			for _, tab := range ws.Tabs {
+				for _, pane := range tab.Layout.PaneIDs() {
+					ids = append(ids, "p"+strconv.Itoa(pane))
+				}
+			}
+			items = append(items, workspaceSearchItem{ids: ids, target: target, name: name, machine: label, branch: in.Git[i].Branch, hq: target.generation != "" && hq.Machine == target.machine && hq.Workspace == target.workspace})
 			break
 		}
 	}
@@ -67,7 +76,8 @@ func (m *machineClient) workspaceSearchItems() []workspaceSearchItem {
 }
 
 // filterWorkspaceSearch ranks the matches (see below). Every space-separated word of the
-// query must be a case-insensitive substring of the name, machine or branch.
+// query must be a case-insensitive substring of the name, machine or branch, or the
+// whole number of the space (s12) or of a pane in it (p39).
 func filterWorkspaceSearch(items []workspaceSearchItem, query []rune) []workspaceSearchItem {
 	tokens := strings.Fields(strings.ToLower(string(query)))
 	if len(tokens) == 0 {
@@ -78,17 +88,23 @@ func filterWorkspaceSearch(items []workspaceSearchItem, query []rune) []workspac
 		text := strings.ToLower(item.name + " " + item.machine + " " + item.branch)
 		match := true
 		for _, token := range tokens {
-			match = match && strings.Contains(text, token)
+			numbered := slices.Contains(item.ids, token)
+			if numbered && token[0] == 'p' {
+				item.found = token
+			}
+			match = match && (numbered || strings.Contains(text, token))
 		}
 		if match {
 			out = append(out, item)
 		}
 	}
-	// Name matches come before branch matches, and those before machine-only matches.
+	// A space or pane number comes first. Name matches come before branch matches, and those before machine-only matches.
 	// The first word decides; equal ranks keep the cycle order.
 	rank := func(item workspaceSearchItem) int {
 		name := strings.ToLower(item.name)
 		switch {
+		case slices.Contains(item.ids, tokens[0]):
+			return -1
 		case strings.HasPrefix(name, tokens[0]):
 			return 0
 		case strings.Contains(name, tokens[0]):
@@ -459,6 +475,9 @@ func (m *machineClient) drawWorkspaceSearchUI(out *render.Output, in render.Inpu
 		limit := box.X + box.W
 		x := f.Text(g.list.X+2, y, ansi.Truncate(name, max(0, g.list.W-3), "…"), uv.Style{Fg: f.Palette.Text, Bg: bg, Attrs: uv.AttrBold}, limit)
 		detail := item.machine
+		if item.found != "" {
+			detail = item.found + " · " + detail
+		}
 		if item.branch != "" {
 			detail += " · " + item.branch
 		}

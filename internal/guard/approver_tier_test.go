@@ -5,6 +5,7 @@ import "testing"
 // 2026-12-14: approver の鍵を作る・信頼する・外す操作は、手元でも ssh 越しでも L3（ペインの AI が
 // 自分の鍵を信頼させ、ほかのマシンの承認を自分で署名しないように）。読むだけの操作は止めない。
 func TestTierTableGuardApprover(t *testing.T) {
+	t.Parallel()
 	var cases []tierCase
 	for _, l := range []string{
 		`ssh mini ikesu guard approver trust ed25519:AAAA`,

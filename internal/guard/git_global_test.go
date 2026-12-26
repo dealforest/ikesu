@@ -9,6 +9,7 @@ import (
 
 // git の全体オプション（-C など）が前に付いても、git の決まりが効く。
 func TestGitGlobalOptionsKeepRules(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	env := map[string]string{"HOME": home, "PATH": "/usr/bin:/bin:/opt/homebrew/bin"}
 	git, e := Resolve("git", environment(env))
@@ -74,6 +75,7 @@ func TestGitGlobalOptionsKeepRules(t *testing.T) {
 }
 
 func TestGitGlobalReviewFixes(t *testing.T) {
+	t.Parallel()
 	d := t.TempDir()
 	run := func(args ...string) {
 		c := exec.Command("git", args...)

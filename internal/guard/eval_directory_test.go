@@ -6,6 +6,7 @@ import (
 )
 
 func TestEvalDirectoryChangeAffectsSiblings(t *testing.T) {
+	t.Parallel()
 	i := Input{Cwd: t.TempDir(), Env: map[string]string{"PATH": "/usr/bin:/bin"}}
 	for _, tc := range []struct{ wrapped, direct string }{
 		{`eval 'cd /some/where'; rm valuable`, `cd /some/where; rm valuable`},

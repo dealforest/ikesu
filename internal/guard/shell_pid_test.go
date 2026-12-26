@@ -8,6 +8,7 @@ import (
 )
 
 func TestRuntimeShellPIDRedirect(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for _, tc := range []struct{ name, pid, target, decision, reason string }{
 		{"statusline", "123", `${RL_CACHE}.tmp.$$`, "allow", ""},

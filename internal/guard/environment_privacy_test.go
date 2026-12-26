@@ -7,6 +7,7 @@ import (
 )
 
 func TestExpandedEnvironmentSecretsUseVariableNamesInEverySurface(t *testing.T) {
+	t.Parallel()
 	for _, key := range []string{"OPENAI_API_TOKEN", "api_key", "BUILD_SECRET", "PASSWORD", "DbPass", "ApiAuth", "CREDENTIAL", "CookieValue", "SessionValue"} {
 		value := "unstructured-value-without-a-known-prefix"
 		p, feedback, record := presentationFixture(t, "curl", []string{"-X", "POST", "https://example.test", "-H", "Authorization: Bearer " + value, "--data", value}, "", map[string]string{key: value})
@@ -23,6 +24,7 @@ func TestExpandedEnvironmentSecretsUseVariableNamesInEverySurface(t *testing.T) 
 }
 
 func TestEnvironmentSecretDisplayDoesNotChangeVerdictOrExecuteBytes(t *testing.T) {
+	t.Parallel()
 	value := "opaque original bytes"
 	input := Input{Command: "curl", Args: []string{"-X", "POST", "https://example.test", "--data", value}, Env: map[string]string{"API_TOKEN": value}}
 	before, _ := json.Marshal(input)
@@ -38,6 +40,7 @@ func TestEnvironmentSecretDisplayDoesNotChangeVerdictOrExecuteBytes(t *testing.T
 }
 
 func TestEnvironmentSecretNameAndLengthBoundaries(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, value, want string }{
 		{"PUBLIC_VALUE", "abcdefgh", "abcdefgh"},
 		{"TOKEN", "abcdefg", "abcdefg"},

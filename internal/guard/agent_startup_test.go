@@ -12,6 +12,7 @@ import (
 )
 
 func TestSharedAgentGuardEnforcesToolShell(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "ikesu")
 	guardBinary(t, binary)
 	for _, tc := range []struct{ name, shell string }{{"codex", "/bin/zsh"}, {"pi", "/bin/bash"}, {"agy", "/bin/zsh"}, {"gemini", "/bin/bash"}, {"claude", "/bin/zsh"}} {
@@ -24,7 +25,7 @@ func TestSharedAgentGuardEnforcesToolShell(t *testing.T) {
 			}
 			write := func(path, body string) {
 				t.Helper()
-				if err := os.WriteFile(filepath.Join(root, path), []byte(body), 0700); err != nil {
+				if err := WriteExecutableForTest(filepath.Join(root, path), []byte(body), 0700); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -61,6 +62,7 @@ exec `+tc.shell+` -c '/bin/rm "$IKESU_RUNTIME_ROOT/home/../victim"; touch after'
 }
 
 func TestSharedAgentStartup(t *testing.T) {
+	// Not parallel: it relies on real time or a per-user limit that other tests would disturb.
 	d := t.TempDir()
 	bin := filepath.Join(d, ".local/bin")
 	if err := os.MkdirAll(bin, 0700); err != nil {
@@ -68,7 +70,7 @@ func TestSharedAgentStartup(t *testing.T) {
 	}
 	write := func(path, body string) {
 		t.Helper()
-		if err := os.WriteFile(path, []byte(body), 0700); err != nil {
+		if err := WriteExecutableForTest(path, []byte(body), 0700); err != nil {
 			t.Fatal(err)
 		}
 	}

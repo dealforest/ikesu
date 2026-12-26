@@ -135,6 +135,8 @@ func (s *Screen) resizeRows(width int, height int, restore bool) (pushed, pulled
 			s.cur.Y += pull
 		}
 		s.buf.Touched = nil
+		// The emulator places only the cursor of the screen it shows.
+		s.cur.X = min(s.cur.X, max(s.buf.Width()-1, 0))
 	}
 	s.scroll = s.buf.Bounds()
 	if s.cb != nil && s.cb.CursorPosition != nil && oldCursor != s.cur.Position {

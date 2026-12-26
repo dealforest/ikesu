@@ -12,6 +12,7 @@ import (
 )
 
 func TestShellVariableSnapshot(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, data string
 		want       map[string]string
@@ -40,6 +41,7 @@ func TestShellVariableSnapshot(t *testing.T) {
 }
 
 func TestShellSnapshotOverridesStaleExportsAndPreservesIdentity(t *testing.T) {
+	t.Parallel()
 	original := Input{Env: map[string]string{"OUT": "/stale", "IKESU_PANE_ID": "p1", "AI_GUARD_DANGER_WORD_ACK": "0"}}
 	i := WithShellVariables(original, strings.NewReader("declare -- IKESU_PANE_ID=\"p2\"\ndeclare -- AI_GUARD_DANGER_WORD_ACK=\"1\"\ndeclare -- OUT\n"))
 	expanded := i
@@ -53,6 +55,7 @@ func TestShellSnapshotOverridesStaleExportsAndPreservesIdentity(t *testing.T) {
 }
 
 func TestShellSnapshotLinePolicyAndPrivatePresentation(t *testing.T) {
+	t.Parallel()
 	i, _ := scriptPane(t)
 	for _, value := range []string{"short", "qz", "a\nb", "opaque-secret-with-normal-name"} {
 		var dump strings.Builder
@@ -95,6 +98,7 @@ func TestShellSnapshotLinePolicyAndPrivatePresentation(t *testing.T) {
 }
 
 func TestShellSnapshotInlineReasonKeepsCallerAuthority(t *testing.T) {
+	t.Parallel()
 	i, _ := scriptPane(t)
 	i.Env["AI_GUARD_REQUEST_REASON"] = "元の申請文"
 	next := WithShellVariables(i, strings.NewReader("declare -- AI_GUARD_REQUEST_REASON=\"偽の申請文\"\ndeclare -- OUT=\"/outside\"\n"))
@@ -108,6 +112,7 @@ func TestShellSnapshotInlineReasonKeepsCallerAuthority(t *testing.T) {
 }
 
 func TestSnapshotReservedNamesNeverCreateAuthority(t *testing.T) {
+	t.Parallel()
 	for _, key := range []string{"AI_GUARD_DANGER_WORD_ACK", "AI_GUARD_TEMP_APPROVAL_FILE", "IKESU_GUARD_MARKER", "IKESU_PANE_ID", "IKESU_SOCKET_PATH", "IKESU_NEW_NAME"} {
 		for _, data := range []string{"declare -- " + key + "=\"1\"\n", "declare -- " + key + "\n", "declare -- " + key + "=\"1\"\ndeclare -- " + key + "=\"2\"\n", "declare -- " + key + "=\"broken"} {
 			i := WithShellVariables(Input{Env: map[string]string{}}, strings.NewReader(data))
@@ -127,6 +132,7 @@ func TestSnapshotReservedNamesNeverCreateAuthority(t *testing.T) {
 }
 
 func TestSnapshotProbeUsesOnlyExportedEnvironmentAndNoPrivateArguments(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for _, args := range [][]string{{"init", "-q", "-b", "topic", root}, {"-C", root, "config", "alias.capture", "!env"}, {"-C", root, "remote", "add", "origin", "https://github.com/example/test.git"}} {
 		if out, err := exec.Command("/usr/bin/git", args...).CombinedOutput(); err != nil {
@@ -190,6 +196,7 @@ func TestSnapshotProbeUsesOnlyExportedEnvironmentAndNoPrivateArguments(t *testin
 }
 
 func TestSnapshotChildShellUsesExportsAndRetainsAuthorization(t *testing.T) {
+	t.Parallel()
 	i, _ := scriptPane(t)
 	i.Env["AI_GUARD_REQUEST_REASON"] = "元の申請文"
 	i = WithShellVariables(i, strings.NewReader("declare -- T=\"private-env-sentinel\"\n"))
@@ -214,6 +221,7 @@ func TestSnapshotChildShellUsesExportsAndRetainsAuthorization(t *testing.T) {
 }
 
 func TestSnapshotLiteralInlineReasonIsNotPrivate(t *testing.T) {
+	t.Parallel()
 	i, _ := scriptPane(t)
 	i.Env["AI_GUARD_REQUEST_REASON"] = "日本語の申請文"
 	i = WithShellVariables(i, strings.NewReader("declare -- IFS=$' \\t\\n'\ndeclare -- T=\"private\"\n"))
@@ -227,6 +235,7 @@ func TestSnapshotLiteralInlineReasonIsNotPrivate(t *testing.T) {
 }
 
 func TestRuntimeLineDefersOnlyShellWorkAndUncertainty(t *testing.T) {
+	t.Parallel()
 	i := WithShellVariables(Input{Cwd: t.TempDir(), Env: map[string]string{"PATH": "/usr/bin:/bin"}}, strings.NewReader("declare -- T=\"/outside/victim\"\n"))
 	for _, tc := range []struct{ line, want string }{
 		{`eval 'rm "$T"'`, "allow"}, {`source /outside/script.sh`, "allow"},

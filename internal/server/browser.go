@@ -23,12 +23,33 @@ func (h *browserHub) ensureInit() {
 		Open:          true,
 		Side:          "right",
 		WorkspaceURLs: map[string]string{},
+		WorkspaceOpen: map[string]bool{},
+	}
+}
+
+// openFor reports whether the browser is open for one space.
+func (h *browserHub) openFor(wsID string) bool {
+	if wsID == "" {
+		return h.state.Open
+	}
+	open, known := h.state.WorkspaceOpen[wsID]
+	return open || !known
+}
+
+func (h *browserHub) setOpen(wsID string, open bool) {
+	h.state.Open = open
+	if wsID != "" {
+		h.state.WorkspaceOpen[wsID] = open
 	}
 }
 
 func cloneBrowserState(st api.BrowserState, wsID string) api.BrowserState {
 	out := st
 	out.WorkspaceID = wsID
+	out.WorkspaceOpen = maps.Clone(st.WorkspaceOpen)
+	if open, known := st.WorkspaceOpen[wsID]; wsID != "" {
+		out.Open = open || !known
+	}
 	if st.WorkspaceURLs != nil {
 		out.WorkspaceURLs = maps.Clone(st.WorkspaceURLs)
 		if wsID != "" {
@@ -60,7 +81,11 @@ func (s *Server) setBrowserWorkspaceOpen(wsID string, open bool) {
 }
 
 func (h *browserHub) deleteWorkspaceURL(wsID string) {
-	if !h.init || wsID == "" || h.state.WorkspaceURLs == nil {
+	if !h.init || wsID == "" {
+		return
+	}
+	delete(h.state.WorkspaceOpen, wsID)
+	if h.state.WorkspaceURLs == nil {
 		return
 	}
 	removedURL := h.state.WorkspaceURLs[wsID]
@@ -83,10 +108,14 @@ func (h *browserHub) handoffSnapshot() *api.BrowserState {
 	if h.state.WorkspaceURLs != nil {
 		cp.WorkspaceURLs = maps.Clone(h.state.WorkspaceURLs)
 	}
+	cp.WorkspaceOpen = maps.Clone(h.state.WorkspaceOpen)
 	return &cp
 }
 
-func (h *browserHub) restoreHandoff(st *api.BrowserState) {
+// restoreHandoff takes over the previous server's state. One from before
+// 0.4.381 kept a single open value for all spaces; for a space that was given
+// a page, openSpaces (recorded for the terminal screens) is the best guess.
+func (h *browserHub) restoreHandoff(st *api.BrowserState, openSpaces map[int]bool) {
 	if st == nil {
 		return
 	}
@@ -96,6 +125,18 @@ func (h *browserHub) restoreHandoff(st *api.BrowserState) {
 		h.state.WorkspaceURLs = maps.Clone(st.WorkspaceURLs)
 	} else {
 		h.state.WorkspaceURLs = map[string]string{}
+	}
+	h.state.WorkspaceOpen = maps.Clone(st.WorkspaceOpen)
+	if h.state.WorkspaceOpen == nil {
+		h.state.WorkspaceOpen = map[string]bool{}
+		for wsID := range h.state.WorkspaceURLs {
+			if id, ok := parseWorkspaceID(wsID); ok {
+				h.state.WorkspaceOpen[wsID] = openSpaces[id]
+			}
+		}
+		for id, open := range openSpaces {
+			h.state.WorkspaceOpen[fmtWorkspaceID(id)] = open
+		}
 	}
 }
 
@@ -185,7 +226,7 @@ func (s *Server) browserRequestOnLoop(req *api.Request) api.Response {
 			return api.Failure(req.ID, api.ErrInvalidRequest, normErr.Error())
 		}
 		action = "open"
-		s.browser.state.Open = true
+		s.browser.setOpen(wsID, true)
 		s.browser.state.Side = nextSide
 		if normalized != "" {
 			s.browser.state.URL = normalized
@@ -196,7 +237,7 @@ func (s *Server) browserRequestOnLoop(req *api.Request) api.Response {
 
 	case api.MethodBrowserClose:
 		action = "close"
-		s.browser.state.Open = false
+		s.browser.setOpen(wsID, false)
 
 	case api.MethodBrowserSide:
 		if strings.TrimSpace(p.Side) == "" {
@@ -218,7 +259,7 @@ func (s *Server) browserRequestOnLoop(req *api.Request) api.Response {
 			return api.Failure(req.ID, api.ErrInvalidRequest, "url is required")
 		}
 		action = "url"
-		s.browser.state.Open = true
+		s.browser.setOpen(wsID, true)
 		s.browser.state.URL = normalized
 		if wsID != "" {
 			s.browser.state.WorkspaceURLs[wsID] = normalized
@@ -235,6 +276,8 @@ func (s *Server) browserRequestOnLoop(req *api.Request) api.Response {
 	if wsID != "" {
 		s.browser.state.WorkspaceID = wsID
 		// Ikesu.app applies each command's open state to the space it names.
+		// side and reload repeat that space's own state.
+		s.browser.setOpen(wsID, s.browser.openFor(wsID))
 		s.setBrowserWorkspaceOpen(wsID, s.browser.state.Open)
 	}
 	s.browser.state.Revision++

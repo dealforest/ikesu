@@ -9,6 +9,7 @@ import (
 )
 
 func TestServerPolicyCannotBeDowngraded(t *testing.T) {
+	t.Parallel()
 	disabled := false
 	for _, missing := range []bool{false, true} {
 		for _, caller := range []Config{{Enabled: &disabled}, {Mode: "record"}} {
@@ -44,6 +45,7 @@ func TestServerPolicyCannotBeDowngraded(t *testing.T) {
 }
 
 func TestServerPolicyReloadPublishesNewRules(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	a := NewAssets(root, "p_1", "/usr/bin/true", Config{})
 	env, e := a.Prepare([]string{"HOME=" + root, "PATH=/bin", "IKESU_PANE_ID=p1", "IKESU_SOCKET_PATH=" + root + "/socket"}, root)
@@ -81,6 +83,7 @@ func TestServerPolicyReloadPublishesNewRules(t *testing.T) {
 }
 
 func TestStoredPolicyNotExposedInMarkerOutput(t *testing.T) {
+	t.Parallel()
 	policy := Config{Mode: "enforce"}
 	b, e := json.Marshal(Marker{Pane: "p1", Policy: &policy})
 	if e != nil || strings.Contains(string(b), "guard_config") {
@@ -89,6 +92,7 @@ func TestStoredPolicyNotExposedInMarkerOutput(t *testing.T) {
 }
 
 func TestChildEnvCannotDropAuthorizationIdentity(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	a := NewAssets(root, "p_1", "/usr/bin/true", Config{})
 	env, e := a.Prepare([]string{"HOME=" + root, "PATH=/bin", "IKESU_PANE_ID=p1", "IKESU_SOCKET_PATH=" + root + "/socket"}, root)

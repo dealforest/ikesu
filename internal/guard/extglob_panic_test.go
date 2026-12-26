@@ -10,6 +10,7 @@ import (
 )
 
 func TestExtGlobDisplayDoesNotPanic(t *testing.T) {
+	t.Parallel()
 	for _, op := range []string{"+", "@", "!", "?", "*"} {
 		t.Run(op, func(t *testing.T) {
 			line := "echo " + op + "(foo|bar)"
@@ -21,6 +22,7 @@ func TestExtGlobDisplayDoesNotPanic(t *testing.T) {
 }
 
 func TestExtGlobExpansionPaths(t *testing.T) {
+	t.Parallel()
 	for _, op := range []string{"+", "@", "!", "?", "*"} {
 		t.Run(op, func(t *testing.T) {
 			line := "echo " + op + "(foo|bar)"
@@ -61,6 +63,7 @@ func TestExtGlobExpansionPaths(t *testing.T) {
 }
 
 func TestQuotedExtGlobRemainsLiteral(t *testing.T) {
+	t.Parallel()
 	line := `gh release view ikesu-v0.4.74 --json isDraft -q '"d="+(.isDraft|tostring)'`
 	i := Input{Cwd: t.TempDir(), Env: map[string]string{"PATH": "/usr/bin:/bin"}}
 	_, verdict, err := lineVerdict(Config{}, i, line)

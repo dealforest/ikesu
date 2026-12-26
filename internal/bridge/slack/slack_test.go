@@ -310,6 +310,14 @@ func makeDecision(id string, opts ...api.DecisionOption) api.Decision {
 	}
 }
 
+func blocksText(blocks []map[string]any) string {
+	var parts []string
+	for _, b := range blocks {
+		parts = append(parts, blockPlainText(b))
+	}
+	return strings.Join(parts, "\n")
+}
+
 func TestBuildDecisionBlocks(t *testing.T) {
 	t.Parallel()
 	now := time.Unix(1_700_000_000, 0)
@@ -347,6 +355,22 @@ func TestBuildDecisionBlocks(t *testing.T) {
 	s := buf.String()
 	if !strings.Contains(s, "同じ申請 2回目") || !strings.Contains(s, "&lt;tag&gt;") || !strings.Contains(s, ":one: :white_medium_square: Allow") {
 		t.Fatalf("unexpected rendered blocks: %s", s)
+	}
+
+	// 変数の中身は、確認対象の行の下に出す。行が決まらない時はコマンドの後に出す。通知の文には入れない。
+	dec.Origin.CommandUnits[0].Variables = []string{"$temp = /outside/<x>"}
+	pageBlocks := BuildDecisionBlocks(BlockOptions{Decision: dec, Machine: core.Machine{ID: "local"}, Status: "pending", Now: now})
+	page := blocksText(pageBlocks)
+	if value, reason := strings.Index(page, "$temp = /outside/<x>"), strings.Index(page, "理由: 危険"); value < 0 || reason < value || strings.Count(page, "理由: 危険") != 1 {
+		t.Fatalf("variables: %q", page)
+	}
+	if text := FallbackText(dec, core.Machine{ID: "local"}) + PageFallback(pageBlocks); strings.Contains(text, "/outside/") {
+		t.Fatalf("variables in the notification: %q", text)
+	}
+	whole := dec
+	whole.Origin = &api.DecisionOrigin{Command: `rm "$x"`, CommandVariables: []string{"$x は空です"}}
+	if page := blocksText(BuildDecisionBlocks(BlockOptions{Decision: whole, Machine: core.Machine{ID: "local"}, Status: "pending", Now: now})); !strings.Contains(page, "$x は空です") {
+		t.Fatalf("whole command variables: %q", page)
 	}
 
 	// Pagination above 50 blocks must split cleanly without losing blocks.

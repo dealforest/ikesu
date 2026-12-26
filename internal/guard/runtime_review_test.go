@@ -8,6 +8,7 @@ import (
 )
 
 func TestRuntimeRejectsUntrustedExistingDirectories(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"state-writable", "guard-writable", "pane-symlink", "state-symlink"} {
 		t.Run(kind, func(t *testing.T) {
 			base := t.TempDir()
@@ -78,6 +79,7 @@ func TestRuntimeRejectsUntrustedExistingDirectories(t *testing.T) {
 }
 
 func TestRuntimePublicationUsesCheckedDirectoryHandle(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	a := NewAssets(root, "p_1", "/usr/bin/true", Config{})
 	if _, err := a.Prepare([]string{"IKESU_PANE_ID=p1", "PATH=/usr/bin:/bin"}, root); err != nil {
@@ -111,6 +113,7 @@ func TestRuntimePublicationUsesCheckedDirectoryHandle(t *testing.T) {
 }
 
 func TestRuntimeSameAgentRepairsOnlyTrustedNative(t *testing.T) {
+	t.Parallel()
 	_, a := scriptPane(t)
 	for _, kind := range []string{"missing", "corrupt", "other-executable"} {
 		t.Run(kind, func(t *testing.T) {
@@ -118,7 +121,7 @@ func TestRuntimeSameAgentRepairsOnlyTrustedNative(t *testing.T) {
 				t.Fatal(err)
 			}
 			if kind == "corrupt" {
-				if err := os.WriteFile(a.RuntimePath(), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+				if err := WriteExecutableForTest(a.RuntimePath(), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -143,6 +146,7 @@ func TestRuntimeSameAgentRepairsOnlyTrustedNative(t *testing.T) {
 }
 
 func TestRuntimeRebindFailureRestoresPreviousGeneration(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	a := NewAssets(root, "p_1", "/usr/bin/true", Config{})
 	if _, err := a.Prepare([]string{"IKESU_PANE_ID=p1", "PATH=/usr/bin:/bin", "IKESU_SOCKET_PATH=" + root + "/old.sock"}, root); err != nil {

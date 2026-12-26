@@ -9725,6 +9725,14 @@
         },
         {
           "kind": "go-test",
+          "ref": "internal/guard.TestRedactHidesWrittenAssignmentsAndHeaders"
+        },
+        {
+          "kind": "go-test",
+          "ref": "internal/guard.TestWrittenSecretsStayOutOfEverySurface"
+        },
+        {
+          "kind": "go-test",
           "ref": "internal/guard.TestExpandedEnvironmentSecretsUseVariableNamesInEverySurface"
         },
         {

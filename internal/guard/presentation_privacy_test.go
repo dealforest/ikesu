@@ -52,6 +52,7 @@ func presentationFixture(t *testing.T, command string, args []string, raw string
 }
 
 func TestGuardPresentationDeduplicatesAndRedacts(t *testing.T) {
+	t.Parallel()
 	raw := "curl -X POST https://api.example.test -H 'Authorization: Bearer sk-proj-TESTONLY'"
 	for _, pipeline := range []bool{false, true} {
 		line := raw
@@ -90,6 +91,7 @@ func TestGuardPresentationDeduplicatesAndRedacts(t *testing.T) {
 }
 
 func TestNestedGuardRequestsMissingOrInheritedReason(t *testing.T) {
+	t.Parallel()
 	for _, reason := range []string{"", "English only request", "外側からの試験申請文"} {
 		p, out, _ := presentationFixture(t, "curl", []string{"-X", "POST", "https://api.example.test"}, "", map[string]string{
 			"AI_GUARD_REQUEST_REASON": "", "IKESU_GUARD_PARENT_COMMAND": "bash img.sh", "IKESU_GUARD_PARENT_REASON": reason,
@@ -111,6 +113,7 @@ func TestNestedGuardRequestsMissingOrInheritedReason(t *testing.T) {
 }
 
 func TestSecretFormatsAreHiddenWithoutChangingArgvShape(t *testing.T) {
+	t.Parallel()
 	fixtures := []string{
 		"Authorization: Bearer opaque-test-credential", "sk-proj-TESTONLY", "sk-TESTONLY", "xoxb-TESTONLY", "xoxp-TESTONLY", "ghp_TESTONLY", "github_pat_TESTONLY", "AKIATESTONLY",
 		"OPENAI_API_KEY='test value'", "SERVICE_TOKEN=test-value", "APP_SECRET=test-value", "PASSWORD=hidden", "https://user:pass@example.test/path",

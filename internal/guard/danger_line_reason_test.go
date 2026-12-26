@@ -285,7 +285,7 @@ func TestClaudePrefixExecStringPassesThroughAndPreservesSecurity(t *testing.T) {
 	}
 
 	// Tampered claude-prefix script must NOT pass through.
-	if err := os.WriteFile(prefixPath, []byte("#!/bin/sh\necho tampered\n"), 0700); err != nil {
+	if err := WriteExecutableForTest(prefixPath, []byte("#!/bin/sh\necho tampered\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	var errOut bytes.Buffer

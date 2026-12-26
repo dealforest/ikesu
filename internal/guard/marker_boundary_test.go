@@ -10,6 +10,7 @@ import (
 )
 
 func TestMarkerFailuresAlwaysDenyAndRecord(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"record", "enforce"} {
 		for _, failure := range []string{"missing", "unreadable", "malformed", "identity"} {
 			t.Run(mode+"/"+failure, func(t *testing.T) {
@@ -74,6 +75,7 @@ func TestMarkerFailuresAlwaysDenyAndRecord(t *testing.T) {
 }
 
 func TestMarkerSocketIndependentOfShellEnvironment(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	a := NewAssets(root, "p_1", "/usr/bin/true", Config{})
 	env, e := a.Prepare([]string{"HOME=" + root, "PATH=/bin", "IKESU_PANE_ID=p1", "IKESU_SOCKET_PATH=" + root + "/old.sock"}, root)
@@ -109,6 +111,7 @@ func TestMarkerSocketIndependentOfShellEnvironment(t *testing.T) {
 }
 
 func TestNoMarkerOrdinaryPaneStillAllowed(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	if !Authorize(Config{}, t.TempDir(), Input{Command: "rm", Args: []string{"outside"}, Env: map[string]string{}}, "shim", &out, nil) {
 		t.Fatal(out.String())

@@ -7,6 +7,7 @@ import (
 )
 
 func TestScriptFileHomebrewInstalledBash(t *testing.T) {
+	t.Parallel()
 	i, _ := scriptPane(t)
 	script := filepath.Join(i.Cwd, "program.sh")
 	if e := os.WriteFile(script, []byte("read TARGET; rm \"$TARGET\"\n"), 0600); e != nil {
@@ -36,6 +37,7 @@ func TestScriptFileHomebrewInstalledBash(t *testing.T) {
 }
 
 func TestHomebrewBashPathContract(t *testing.T) {
+	t.Parallel()
 	for _, prefix := range []string{"/opt/homebrew", "/usr/local", "/home/linuxbrew/.linuxbrew"} {
 		path := filepath.Join(prefix, "Cellar", "bash", "5.3.9", "bin", "bash")
 		if !homebrewBashPath(path) {
@@ -61,6 +63,7 @@ func TestHomebrewBashPathContract(t *testing.T) {
 }
 
 func TestScriptFileHomebrewUntrustedCopies(t *testing.T) {
+	t.Parallel()
 	i, _ := scriptPane(t)
 	script := filepath.Join(i.Cwd, "program.sh")
 	if e := os.WriteFile(script, []byte("read TARGET; rm \"$TARGET\"\n"), 0600); e != nil {
@@ -75,7 +78,7 @@ func TestScriptFileHomebrewUntrustedCopies(t *testing.T) {
 		if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {
 			t.Fatal(e)
 		}
-		if e := os.WriteFile(path, realBash, 0700); e != nil {
+		if e := WriteExecutableForTest(path, realBash, 0700); e != nil {
 			t.Fatal(e)
 		}
 		next := i

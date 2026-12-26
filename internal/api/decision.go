@@ -73,6 +73,8 @@ type DecisionOrigin struct {
 	// CommandUnits は表示用コマンド（Command）を最上位の && || ; | 改行で区切った行ごとの判定。
 	// 無いときは今までどおり Command と TargetCommand だけで表示する。
 	CommandUnits []CommandUnit `json:"command_units,omitempty"`
+	// CommandVariables は、確認対象の行が決まらない時に、コマンド全体が読む変数の中身（CommandUnit.Variables と同じ形）。
+	CommandVariables []string `json:"command_variables,omitempty"`
 }
 
 // CommandUnit はダイアログの1行。Text は伏せ字済みの Command から切り出した文字列。
@@ -84,6 +86,9 @@ type CommandUnit struct {
 	Rule    string `json:"rule,omitempty"`   // ask・block の規則
 	Reason  string `json:"reason,omitempty"` // ask・block の判定理由（伏せ字済み）
 	Target  string `json:"target,omitempty"` // スクリプトの中などで引っかかった命令（伏せ字済み）
+	// Variables は、ask・block の行が読む変数の中身。1つにつき1行の、そのまま出せる文
+	// （秘密の値は隠し、見えない文字は \ で書いてある）。
+	Variables []string `json:"variables,omitempty"`
 }
 type DecisionAnswer struct {
 	OptionID       *string  `json:"option_id"`

@@ -79,6 +79,7 @@ func TestRuntimeGenerationProcessHelper(t *testing.T) {
 }
 
 func TestRuntimeGenerationCrossProcessPublication(t *testing.T) {
+	// Not parallel: it relies on real time or a per-user limit that other tests would disturb.
 	i, a := scriptPane(t)
 	root := a.Root
 	old, err := StartupGeneration(i)
@@ -94,7 +95,7 @@ func TestRuntimeGenerationCrossProcessPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := filepath.Join(t.TempDir(), "next-guard-test")
-	if err := os.WriteFile(next, native, 0700); err != nil {
+	if err := WriteExecutableForTest(next, native, 0700); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

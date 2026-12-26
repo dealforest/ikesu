@@ -10,6 +10,7 @@ import (
 )
 
 func TestCompareStatusesWindowsAndMalformed(t *testing.T) {
+	t.Parallel()
 	d := t.TempDir()
 	g, a := filepath.Join(d, "g"), filepath.Join(d, "a")
 	var b strings.Builder
@@ -46,6 +47,7 @@ func TestCompareStatusesWindowsAndMalformed(t *testing.T) {
 	}
 }
 func TestCompareInclusiveWindowAndOffset(t *testing.T) {
+	t.Parallel()
 	d := t.TempDir()
 	g, a := filepath.Join(d, "g"), filepath.Join(d, "a")
 	os.WriteFile(g, []byte(`{"ts_epoch":1767225600,"cmd_line":"echo hi","verdict":"ask"}`+"\n"), 0600)

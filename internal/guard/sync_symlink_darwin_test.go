@@ -10,6 +10,7 @@ import (
 )
 
 func TestPeriodicSyncDetectsSymlinkTargetChanges(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		marker bool

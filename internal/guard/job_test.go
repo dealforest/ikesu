@@ -9,6 +9,7 @@ import (
 
 // BUG-1（2026-12-14）: job の argv は、ペインで打った行と同じ規則で判定する（入れ子の sh -c も）。
 func TestJobVerdictJudgesArgvLikeAPaneLine(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for _, tc := range []struct {
 		argv []string
@@ -29,6 +30,7 @@ func TestJobVerdictJudgesArgvLikeAPaneLine(t *testing.T) {
 }
 
 func TestJobEnvPutsThePaneShimFirst(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	marker := filepath.Join(root, "guard", "agent-panes", "p_3.json")
 	enforce := Config{Mode: "enforce"}

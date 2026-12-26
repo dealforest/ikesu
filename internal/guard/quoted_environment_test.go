@@ -11,6 +11,7 @@ import (
 )
 
 func TestQuotedEnvironmentValueRestoresRawShellRepresentation(t *testing.T) {
+	t.Parallel()
 	for _, fixture := range []struct{ value, quoted string }{
 		{"RAW_SECRET_HEAD'RAW_SECRET_TAIL", `'RAW_SECRET_HEAD'\''RAW_SECRET_TAIL'`},
 		{"RAW_SECRET_HEAD'RAW_SECRET_TAIL", `"RAW_SECRET_HEAD'"'RAW_SECRET_TAIL'`},

@@ -538,7 +538,7 @@ func (s *Server) restoreLive(in *handoffImport, socket string) error {
 	s.pluginPanes, s.observedStart = in.State.PluginPanes, in.State.ObservedStart
 	s.lastStatus, s.lastAgent, s.notifyLast, s.lastAttention = in.State.LastStatus, in.State.LastAgent, in.State.NotifyLast, in.State.LastAttention
 	s.journal = in.State.Journal
-	s.browser.restoreHandoff(in.State.Browser)
+	s.browser.restoreHandoff(in.State.Browser, s.app.State().BrowserOpen)
 	s.pendingClipboard = in.State.PendingClipboard
 	s.agentLaunches = map[int]*agentLaunch{}
 	for id, l := range in.State.AgentLaunches {

@@ -8,6 +8,7 @@ import (
 )
 
 func TestRecordJSONAndMarkerIdentity(t *testing.T) {
+	t.Parallel()
 	d := t.TempDir()
 	a := NewAssets(d, "p_1", "/usr/bin/true", Config{Mode: "record"})
 	env, e := a.Prepare([]string{"HOME=" + d, "PATH=/usr/bin:/bin", "IKESU_PANE_ID=p1", "IKESU_SOCKET_PATH=" + d + "/socket", "IKESU_WORKSPACE_ID=s1", "IKESU_TAB_ID=s1:t1"}, d)
@@ -48,13 +49,14 @@ func TestRecordJSONAndMarkerIdentity(t *testing.T) {
 }
 
 func TestResolveSelfShimAndEmptyPATHEntry(t *testing.T) {
+	t.Parallel()
 	d := t.TempDir()
 	shim := filepath.Join(d, "shim")
 	real := filepath.Join(d, "real")
 	os.Mkdir(shim, 0700)
 	os.Mkdir(real, 0700)
 	for _, p := range []string{filepath.Join(shim, "tool"), filepath.Join(real, "tool")} {
-		os.WriteFile(p, []byte("#!/bin/sh\nexit 0\n"), 0700)
+		WriteExecutableForTest(p, []byte("#!/bin/sh\nexit 0\n"), 0700)
 	}
 	got, e := Resolve("tool", []string{"PATH=" + shim + ":" + real, "IKESU_GUARD_BIN=" + shim})
 	if e != nil || got != filepath.Join(real, "tool") {
