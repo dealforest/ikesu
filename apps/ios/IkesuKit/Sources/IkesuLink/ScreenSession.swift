@@ -73,6 +73,8 @@ import IkesuCore
         }
     }
     private var opening: [String: Opening] = [:]
+    /// 試験用（internal）: 応答より先に届いて、取っておいている片の数
+    func earlyPieceCountForTest(source: String) -> Int { opening[source]?.early.count ?? 0 }
     @ObservationIgnored private var openToken = 0   // 送り先の番号
     @ObservationIgnored private var visible = true
     @ObservationIgnored private var current: (cols: Int, rows: Int)?   // 今の大きさ（分からない時は nil）

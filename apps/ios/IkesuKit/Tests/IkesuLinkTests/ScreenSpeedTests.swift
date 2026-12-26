@@ -1,7 +1,7 @@
 import XCTest
 import IkesuProtocol
 import IkesuCore
-import IkesuLink
+@testable import IkesuLink
 
 // 画面の2乗の処理の試験（開く前の片・メニューの出し直し）。ScreenSession.handle を直接通す（届いた順に、1通ずつ）。
 // 偽の時計は使わない（待ちは作らない）。時間は、1秒以内に済むことだけを見る。
@@ -41,6 +41,7 @@ final class ScreenSpeedTests: ScreenNativeTestCase {
             XCTAssertNil(feed(s, gen, screenData(5, Data())))
         }
         XCTAssertLessThan(ContinuousClock.now - start, .seconds(1))
+        XCTAssertEqual(s.earlyPieceCountForTest(source: "A"), 0, "空の片は持たない")
         // 空の片は上限の量に入らないので、2 MiB ちょうどの片は、まだ上限の中で受ける
         XCTAssertNil(feed(s, gen, screenData(5, Data(repeating: 0x41, count: 2 * 1024 * 1024))), "空の片が量を使っていない")
         try await deliver(rig, link, screenOpened(5))
