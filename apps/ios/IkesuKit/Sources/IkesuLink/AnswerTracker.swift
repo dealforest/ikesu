@@ -57,8 +57,13 @@ public enum AnswerOutcome: Equatable, Sendable {
         var state: PendingState
         var decision: Decision?   // 送った時の判断待ち（鍵の片付けの discardDrafts で消す）
         let order: Int            // 固めた順（認証し直した後に、この順で送る）
+        let size: Int             // 本体の大きさ（バイト）。見積もりで通した時は見積もり。結果待ちの合計に足す
     }
     @ObservationIgnored private let connections: ConnectionManager
+    @ObservationIgnored private let maxMessage: Int   // 1通の上限（NoiseSession.maxMessage。これを超える回答は、送信待ちを作らずに断る）
+    @ObservationIgnored private let window: Int       // PC ごとの、結果待ちの合計の上限（これ以下なら、次の1件を送る）
+    static let defaultWindow = 134_217_728            // 結果待ちの合計の上限（128 MiB）
+    static let tooLargeText = "回答が大きすぎて送れません。コメントか画像を減らしてください"
     private var drafts: [String: Draft] = [:]
     private var pending: [String: Pending] = [:]
     /// 送信待ちが無い間の表示用の状態（.failed と .answered だけを持つ）
@@ -67,6 +72,24 @@ public enum AnswerOutcome: Equatable, Sendable {
 
     public init(connections: ConnectionManager) {
         self.connections = connections
+        self.maxMessage = NoiseSession.maxMessage
+        self.window = Self.defaultWindow
+    }
+
+    /// 試験用（internal）。1通の上限と、結果待ちの合計の上限を変えられる（大きな回答の試験を、小さな値で行うため）
+    init(connections: ConnectionManager, maxMessage: Int, window: Int) {
+        self.connections = connections
+        self.maxMessage = maxMessage
+        self.window = window
+    }
+
+    /// 回答の大きさの見積もり（上限の判定に使う。実際の本体より小さくならないように多めに見る）:
+    /// 固定分 4096・画像は base64 の長さ（＋項目の分 8）・文字（判断の id・選択肢・コメント）は UTF-8 の長さの6倍（JSON の \uXXXX の逃がしを含む）
+    private static func estimatedSize(remoteId: String, options: [String], text: String, images: [Data]) -> Int {
+        var total = 4096 + 6 * (remoteId.utf8.count + text.utf8.count)
+        for image in images { total += (image.count + 2) / 3 * 4 + 8 }
+        for option in options { total += 6 * option.utf8.count + 8 }
+        return total
     }
 
     /// 判断待ちの id（"<PC の UUID>~<PC 側の id>"）の、PC の部分。最初の "~" の前（結合文字があっても、"~" のスカラーだけで切る）
@@ -98,6 +121,25 @@ public enum AnswerOutcome: Equatable, Sendable {
         return connections.send(frozen.message, to: frozen.source, generation: generation)
     }
 
+    /// PC ごとに、再接続待ちの回答を送る。**3つの入口（submit・operable・結果を受け入れた後）が、ここを通る**。
+    /// 固めた順に見て、「結果待ちの合計 + 次の1件」が window 以下、または結果待ちが1件も無いなら送る。収まらない物・送れなかった物が出たら、そこで止める（順を崩さない）
+    private func sendWaiting(source: String) {
+        guard connections.sources[source]?.auth == .operable else { return }   // 握手だけでは送らない
+        let waiting = pending
+            .filter { $0.value.frozen.source == source && $0.value.state == .awaitingReconnect }
+            .sorted { $0.value.order < $1.value.order }
+        for (id, entry) in waiting {
+            guard fitsWindow(entry), transmit(entry.frozen) else { break }
+            pending[id]?.state = .sending
+        }
+    }
+
+    /// その PC の結果待ちに、この1件を足してよいか（合計が window 以下、または結果待ちが1件も無い）
+    private func fitsWindow(_ next: Pending) -> Bool {
+        let flying = pending.values.filter { $0.frozen.source == next.frozen.source && $0.state == .sending }
+        return flying.isEmpty || flying.reduce(next.size) { $0 + $1.size } <= window
+    }
+
     /// 送る前の判定: その PC が操作できて、判断待ちが見出しだけ・閲覧のみでない
     private func canOperate(_ decision: Decision) -> Bool {
         guard connections.sources[decision.source]?.auth == .operable else { return false }
@@ -109,22 +151,34 @@ public enum AnswerOutcome: Equatable, Sendable {
         drafts[decisionId] = d
         if case .failed = statuses[decisionId] { statuses[decisionId] = nil }   // 次に setDraft したら .idle に戻る
     }
-    public func submit(decision: Decision) -> String? {   // 固めて送る。送れない状態（鍵・閲覧のみ・送信中）なら nil。固めた後で connections.send が false を返したら、「再接続待ち」として持つ（捨てない。認証し直された後に1回送る）
+    public func submit(decision: Decision) -> String? {   // 固めて送る。送れない状態（鍵・閲覧のみ・送信中）なら nil。固めた後で connections.send が false を返したら、「再接続待ち」として持つ（捨てない。認証し直された後に1回送る）。1通の上限を超える回答は、送信待ちを作らず、下書きを残して .failed にし、nil（大きさは、まず見積もり、超えた時だけ実際に数える）
         let id = decision.id
         if pending[id] != nil { return nil }
         if case .answered = statuses[id] { return nil }
         guard canOperate(decision) else { return nil }
         let sequence = UUID().uuidString
         let draft = drafts[id] ?? Draft()
+        let options = Self.orderedOptions(draft.options, decision: decision)
+        let estimate = Self.estimatedSize(remoteId: decision.remoteId, options: options, text: draft.text, images: draft.images)
         let message = Outgoing.answer(
-            id: decision.remoteId,
-            options: Self.orderedOptions(draft.options, decision: decision),
+            id: decision.remoteId, options: options,
             text: draft.text, images: draft.images, sequence: sequence)
+        let size: Int
+        if estimate <= maxMessage {
+            size = estimate
+        } else {
+            let actual = message.serialized().count   // 見積もりを超えた時だけ、実際の本体の大きさを数える
+            guard actual <= maxMessage else {
+                statuses[id] = .failed(Self.tooLargeText)   // 下書きは残す（次に下書きを変えたら、setDraft で .idle に戻る）
+                return nil
+            }
+            size = actual
+        }
         let frozen = FrozenAnswer(source: decision.source, decisionId: id, message: message, sequence: sequence)
-        let state: PendingState = transmit(frozen) ? .sending : .awaitingReconnect
         nextOrder += 1
-        pending[id] = Pending(frozen: frozen, state: state, decision: decision, order: nextOrder)
+        pending[id] = Pending(frozen: frozen, state: .awaitingReconnect, decision: decision, order: nextOrder, size: size)
         statuses[id] = nil
+        sendWaiting(source: decision.source)
         return sequence
     }
     public func later(decision: Decision) -> Bool {   // later を送る。**送る列に積めたら true**（呼ぶ側は、true のときだけ一覧へ戻る。K/MainActivity.kt:528）。送り直さない
@@ -133,6 +187,14 @@ public enum AnswerOutcome: Equatable, Sendable {
     }
     /// answer_result と、sequence 付きの error。**source と sequence の両方が、持っている送信待ちと合ったときだけ**状態を変え、その結果を返す（合わなければ nil で、何も変えない。同じ結果が2回来ても、2回目は送信待ちがもう無いので nil）。**送信待ちの3つの状態（結果待ち・再接続待ち・確認待ち）で違う動きは、設計 7.0「送信待ちの状態と出来事」の表の1か所**（この型の関数は、その表の行を1つずつ行う。ここに書き写さない）。**失敗（failed・sequence 付きの error・operate required）は、送信待ちを解くだけで、下書きには触らない**（固めた回答から下書きを作り直さない。送った後に変えた下書き・鍵の片付けで消した下書きは、そのまま）
     @discardableResult public func handle(result: JSONValue, source: String) -> AnswerOutcome? {
+        let outcome = applyResult(result, source: source)
+        // 結果を受け入れたら、その分は結果待ちでなくなるので、続きを送る（operate required の後は、すぐ鍵がかかるので送らない）
+        let operateRequired = result.string("type") == "error" && result.string("message") == "operate required"
+        if outcome != nil, !operateRequired { sendWaiting(source: source) }
+        return outcome
+    }
+
+    private func applyResult(_ result: JSONValue, source: String) -> AnswerOutcome? {
         guard let sequence = result["sequence"]?.stringValue else { return nil }   // キーが無い・null・文字以外は、回答の結果ではない（何もしない）
         guard let id = pending.first(where: { $0.value.frozen.source == source && $0.value.frozen.sequence == sequence })?.key,
               let entry = pending[id] else { return nil }
@@ -190,15 +252,8 @@ public enum AnswerOutcome: Equatable, Sendable {
         }
     }
     /// 認証し直された。待っている回答を、固めた順に1回ずつ送る（送れなければ、そこで止めて再接続待ちのまま）
-    public func operable(source: String) {   // 認証し直された。待っている回答を1回ずつ送る
-        guard connections.sources[source]?.auth == .operable else { return }   // 握手だけでは送らない
-        let waiting = pending
-            .filter { $0.value.frozen.source == source && $0.value.state == .awaitingReconnect }
-            .sorted { $0.value.order < $1.value.order }
-        for (id, entry) in waiting {
-            guard transmit(entry.frozen) else { break }   // 順を崩さない
-            pending[id]?.state = .sending
-        }
+    public func operable(source: String) {   // 認証し直された。待っている回答を、固めた順に送る（sendWaiting）
+        sendWaiting(source: source)
     }
     /// 切れた・鍵がかかった（片付け①②③）。結果待ちを再接続待ちに変える（確認待ちはそのまま）。nil は全部の PC。新しく変わった数を返す
     @discardableResult public func awaitReconnect(source: String?) -> Int {   // 片付け①②③ のどれでも呼ばれる（表の「切れた・鍵がかかった」の行）。nil は全部の PC。**このとき新しく再接続待ちに変わった数を返す**（① で 1 以上なら、Coordinator が「接続が切れました。つながったら、回答を送り直します」を1回出す）
@@ -216,7 +271,7 @@ public enum AnswerOutcome: Equatable, Sendable {
         guard let id = pending.first(where: { $0.value.state == .unknown && $0.value.frozen.sequence == sequence })?.key,
               let entry = pending[id] else { return false }
         guard connections.sources[entry.frozen.source]?.auth == .operable else { return false }
-        guard transmit(entry.frozen) else { return false }
+        guard fitsWindow(entry), transmit(entry.frozen) else { return false }   // 大きな回答の結果待ちが残っている間も、積めなかった時と同じ（あふれて切断しない）
         pending[id]?.state = .sending
         return true
     }

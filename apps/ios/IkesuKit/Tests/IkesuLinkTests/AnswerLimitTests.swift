@@ -1,0 +1,185 @@
+import XCTest
+import IkesuProtocol
+@testable import IkesuLink
+
+// 回答の大きさの試験（1通の上限と、PC ごとの結果待ちの合計）。上限は小さな値で変えて、ちょうど・1超えを試す。
+@MainActor
+final class AnswerLimitTests: XCTestCase {
+    /// 回答1通の本体の大きさ（AnswerTracker が送る形と同じ。sequence は UUID の36文字）
+    private func answerSize(text: String, options: [String] = ["o2"]) -> Int {
+        Outgoing.answer(id: "d1", options: options, text: text, images: [], sequence: UUID().uuidString).serialized().count
+    }
+
+    private func result(_ seq: String, _ status: String = "answered") -> JSONValue {
+        cmsg("answer_result", ["sequence": .string(seq), "status": .string(status)])
+    }
+
+    private func setDraft(_ f: AnswerFixture, _ text: String, _ id: String) {
+        f.answers.setDraft(Draft(text: text), for: id)
+    }
+
+    private func sentIDs(_ f: AnswerFixture, _ pc: String) -> [String] {
+        f.sentAnswers(pc).map { $0.string("id") }
+    }
+
+    // MARK: 1通の上限（ちょうど・1超え・見積もりを超えて実際は収まる・超えた後の下書き・次の正常な回答）
+
+    func testAnswerExactlyAtTheLimitIsQueuedAndOneByteMoreIsRefused() async throws {
+        let text = String(repeating: "a", count: 300)
+        let size = answerSize(text: text, options: [])   // 下書きは文だけ（選択肢は無い）
+        let ok = AnswerFixture(maxMessage: size, window: 1_000_000)
+        try await ok.addOperablePC("A", decisions: ["d1"])
+        setDraft(ok, text, "A~d1")
+        XCTAssertNotNil(ok.answers.submit(decision: ok.decision("A~d1")), "ちょうどの大きさは送れる")
+        XCTAssertEqual(ok.sentAnswers("A").count, 1)
+
+        let over = AnswerFixture(maxMessage: size - 1, window: 1_000_000)
+        try await over.addOperablePC("A", decisions: ["d1"])
+        setDraft(over, text, "A~d1")
+        XCTAssertNil(over.answers.submit(decision: over.decision("A~d1")), "1バイトでも超えたら断る")
+        XCTAssertEqual(over.sentAnswers("A").count, 0, "送信待ちを作らない")
+        XCTAssertEqual(over.answers.pendingCount, 0)
+    }
+
+    func testEstimateOverLimitButActualFitIsAccepted() async throws {
+        // 見積もり（固定分 4096 を含む）は上限を超えるが、実際の本体は収まる → 送れる（実際に数えて通す）
+        let f = AnswerFixture(maxMessage: 1_000, window: 1_000_000)
+        try await f.addOperablePC("A", decisions: ["d1"])
+        let text = String(repeating: "b", count: 200)
+        XCTAssertLessThanOrEqual(answerSize(text: text), 1_000)
+        setDraft(f, text, "A~d1")
+        XCTAssertNotNil(f.answers.submit(decision: f.decision("A~d1")))
+        XCTAssertEqual(f.sentAnswers("A").count, 1)
+    }
+
+    func testTooLargeAnswerKeepsDraftAndShowsFailedUntilDraftChanges() async throws {
+        let f = AnswerFixture(maxMessage: 1_000, window: 1_000_000)
+        try await f.addOperablePC("A", decisions: ["d1"])
+        let big = String(repeating: "c", count: 2_000)
+        setDraft(f, big, "A~d1")
+        XCTAssertNil(f.answers.submit(decision: f.decision("A~d1")))
+        XCTAssertEqual(f.answers.status(for: "A~d1"), .failed(AnswerTracker.tooLargeText))
+        XCTAssertEqual(f.answers.draft(for: "A~d1").text, big, "下書きは残す")
+        XCTAssertEqual(f.sentAnswers("A").count, 0)
+        f.answers.setDraft(Draft(text: "短い"), for: "A~d1")   // 下書きを変えたら、失敗の表示は消える
+        XCTAssertEqual(f.answers.status(for: "A~d1"), .idle)
+        XCTAssertNotNil(f.answers.submit(decision: f.decision("A~d1")), "減らした下書きは送れる")
+    }
+
+    func testSameMachineNextNormalAnswerIsSentAfterATooLargeOne() async throws {
+        let f = AnswerFixture(maxMessage: 1_000, window: 1_000_000)
+        try await f.addOperablePC("A", decisions: ["d1", "d2"])
+        setDraft(f, String(repeating: "d", count: 2_000), "A~d1")
+        XCTAssertNil(f.answers.submit(decision: f.decision("A~d1")))
+        setDraft(f, "ふつう", "A~d2")
+        XCTAssertNotNil(f.answers.submit(decision: f.decision("A~d2")), "同じ PC の次の正常な回答は送れる")
+        XCTAssertEqual(sentIDs(f, "A"), ["d2"])
+        XCTAssertEqual(f.answers.status(for: "A~d2"), .sending)
+    }
+
+    // MARK: PC ごとの結果待ちの合計（1件ずつ・固めた順・切れた後も同じ・operate required の後は出ない・PC どうし待たせない）
+
+    func testThreeLargeAnswersGoOutOneByOneAsResultsComeBack() async throws {
+        let text = String(repeating: "x", count: 300)
+        let s = answerSize(text: text)
+        let f = AnswerFixture(maxMessage: 1_000, window: s + s - 1)   // 2通は入らない
+        try await f.addOperablePC("A", decisions: ["d1", "d2", "d3"])
+        let seq1 = f.submit("A~d1", options: ["o2"], text: text)
+        let seq2 = f.submit("A~d2", options: ["o2"], text: text)
+        _ = f.submit("A~d3", options: ["o2"], text: text)
+        XCTAssertEqual(sentIDs(f, "A"), ["d1"], "1通目だけ出る")
+        XCTAssertEqual(f.answers.status(for: "A~d2"), .awaitingReconnect)
+        f.answers.handle(result: result(seq1), source: "A")
+        XCTAssertEqual(sentIDs(f, "A"), ["d1", "d2"], "結果が返ったら、固めた順に次の1通")
+        f.answers.handle(result: result(seq2), source: "A")
+        XCTAssertEqual(sentIDs(f, "A"), ["d1", "d2", "d3"])
+        XCTAssertEqual(f.sentAnswers("A").count, 3, "合計3通だけ")
+    }
+
+    func testLargeAnswersAreSentInOrderAgainAfterReconnect() async throws {
+        let text = String(repeating: "y", count: 300)
+        let s = answerSize(text: text)
+        let f = AnswerFixture(maxMessage: 1_000, window: s + s - 1)
+        try await f.addOperablePC("A", decisions: ["d1", "d2", "d3"])
+        let seq1 = f.submit("A~d1", options: ["o2"], text: text)
+        let seq2 = f.submit("A~d2", options: ["o2"], text: text)
+        _ = f.submit("A~d3", options: ["o2"], text: text)
+        try await f.drop("A")
+        XCTAssertEqual(f.answers.awaitReconnect(source: "A"), 1)
+        try await f.reconnectHandshake("A")
+        try await f.authenticate("A")
+        f.answers.operable(source: "A")
+        XCTAssertEqual(Array(sentIDs(f, "A").suffix(1)), ["d1"], "つなぎ直した後は、固めた順の先頭から1通")
+        XCTAssertEqual(f.answers.status(for: "A~d2"), .awaitingReconnect)
+        f.answers.handle(result: result(seq1), source: "A")
+        XCTAssertEqual(Array(sentIDs(f, "A").suffix(1)), ["d2"], "結果が返るたびに1通")
+        f.answers.handle(result: result(seq2), source: "A")
+        XCTAssertEqual(Array(sentIDs(f, "A").suffix(1)), ["d3"])
+    }
+
+    func testNothingIsSentAfterOperateRequired() async throws {
+        let text = String(repeating: "z", count: 300)
+        let s = answerSize(text: text)
+        let f = AnswerFixture(maxMessage: 1_000, window: s + s - 1)
+        try await f.addOperablePC("A", decisions: ["d1", "d2"])
+        let seq1 = f.submit("A~d1", options: ["o2"], text: text)
+        _ = f.submit("A~d2", options: ["o2"], text: text)
+        f.answers.handle(result: cmsg("error", ["sequence": .string(seq1), "message": .string("operate required")]), source: "A")
+        XCTAssertEqual(sentIDs(f, "A"), ["d1"], "operate required の後は、続けて送らない（すぐ鍵がかかる）")
+        XCTAssertEqual(f.answers.status(for: "A~d2"), .awaitingReconnect)
+    }
+
+    func testResultWindowBoundaryExactlyFitsAndOneLessBlocks() async throws {
+        let text = String(repeating: "w", count: 300)
+        let s = answerSize(text: text)
+        let fits = AnswerFixture(maxMessage: 1_000, window: 2 * s)          // 結果待ちの合計がちょうど上限まで
+        try await fits.addOperablePC("A", decisions: ["d1", "d2", "d3"])
+        for id in ["A~d1", "A~d2", "A~d3"] { _ = fits.submit(id, options: ["o2"], text: text) }
+        XCTAssertEqual(sentIDs(fits, "A").count, 2, "2通ちょうどは入る。3通目は入らない")
+
+        let over = AnswerFixture(maxMessage: 1_000, window: 2 * s - 1)      // 1バイト足りない
+        try await over.addOperablePC("A", decisions: ["d1", "d2"])
+        for id in ["A~d1", "A~d2"] { _ = over.submit(id, options: ["o2"], text: text) }
+        XCTAssertEqual(sentIDs(over, "A").count, 1, "2通目は1バイト超えるので待つ")
+    }
+
+    func testOneAnswerLargerThanTheWindowIsStillSentWhenNothingIsInFlight() async throws {
+        // 結果待ちが1件も無いなら、window より大きい1通でも送る（待ちが永久に続かないように）
+        let f = AnswerFixture(maxMessage: 1_000, window: 1)
+        try await f.addOperablePC("A", decisions: ["d1", "d2"])
+        _ = f.submit("A~d1", options: ["o2"], text: String(repeating: "q", count: 300))
+        XCTAssertEqual(sentIDs(f, "A"), ["d1"])
+        XCTAssertEqual(f.answers.status(for: "A~d1"), .sending)
+    }
+
+    func testRetryOfUnknownWaitsWhileAnotherLargeAnswerIsInFlight() async throws {
+        // 「保存状態を確認」も、結果待ちの合計の上限を通る（一緒に積んで列をあふれさせない）
+        let text = String(repeating: "u", count: 300)
+        let s = answerSize(text: text)
+        let f = AnswerFixture(maxMessage: 1_000, window: 2 * s - 1)
+        try await f.addOperablePC("A", decisions: ["d1", "d2"])
+        let seq1 = f.submit("A~d1", options: ["o2"], text: text)
+        let seq2 = f.submit("A~d2", options: ["o2"], text: text)
+        f.answers.handle(result: result(seq1, "unknown"), source: "A")
+        XCTAssertEqual(sentIDs(f, "A"), ["d1", "d2"], "確認待ちは結果待ちに数えないので、次が出る")
+        XCTAssertFalse(f.answers.retryUnknown(sequence: seq1), "2通目の結果待ちの間は送らない")
+        XCTAssertEqual(f.answers.status(for: "A~d1"), .unknown(sequence: seq1), "確認待ちのまま")
+        XCTAssertEqual(sentIDs(f, "A"), ["d1", "d2"])
+        f.answers.handle(result: result(seq2), source: "A")
+        XCTAssertTrue(f.answers.retryUnknown(sequence: seq1), "結果待ちが無くなれば送れる")
+        XCTAssertEqual(sentIDs(f, "A"), ["d1", "d2", "d1"])
+    }
+
+    func testDifferentPCsDoNotWaitForEachOther() async throws {
+        let text = String(repeating: "v", count: 300)
+        let s = answerSize(text: text)
+        let f = AnswerFixture(maxMessage: 1_000, window: s + s - 1)
+        try await f.addOperablePC("A", decisions: ["d1", "d2"])
+        try await f.addOperablePC("B", decisions: ["e1"], byte: 2)
+        _ = f.submit("A~d1", options: ["o2"], text: text)
+        _ = f.submit("A~d2", options: ["o2"], text: text)        // A は待つ
+        _ = f.submit("B~e1", options: ["o2"], text: text)        // B は、A の結果を待たずに送る
+        XCTAssertEqual(sentIDs(f, "A"), ["d1"])
+        XCTAssertEqual(sentIDs(f, "B"), ["e1"])
+    }
+}

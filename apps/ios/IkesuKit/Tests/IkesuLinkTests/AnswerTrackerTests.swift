@@ -1,6 +1,6 @@
 import XCTest
 import IkesuProtocol
-import IkesuLink
+@testable import IkesuLink
 
 /// 判断待ちの一覧（選択肢は o1・o2・o3。並びはこの順）
 private func answerPayload(_ ids: [String], options optionIds: [String] = ["o1", "o2", "o3"]) -> [String: JSONValue] {
@@ -24,8 +24,12 @@ final class AnswerFixture {
     private var machines: [Machine] = []
     private var linksOf: [String: [FakeLink]] = [:]
 
-    init() {
-        answers = AnswerTracker(connections: rig.cm)
+    init(maxMessage: Int? = nil, window: Int? = nil) {
+        if let maxMessage, let window {
+            answers = AnswerTracker(connections: rig.cm, maxMessage: maxMessage, window: window)
+        } else {
+            answers = AnswerTracker(connections: rig.cm)
+        }
         rig.cm.setForeground(true)
     }
 
