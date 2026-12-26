@@ -104,7 +104,7 @@ private actor NoiseWire {
 }
 
 /// 送信待ちの1件。body は JSON の本体（seal が先頭を付ける）
-private struct Outgoing: Sendable {
+private struct OutboxItem: Sendable {
     let body: Data
     let final: Bool
     let replyKey: String?   // operate なら operate_ok、screen_open なら screen_opened（その通の最初の片を渡す直前から数える）
@@ -143,8 +143,8 @@ public final class RelayLink: RelayLinking {
     private let preHandshaken: Bool
     private let eventStream: AsyncStream<LinkEvent>
     private let eventContinuation: AsyncStream<LinkEvent>.Continuation
-    private let outbox: AsyncStream<Outgoing>
-    private let outboxContinuation: AsyncStream<Outgoing>.Continuation
+    private let outbox: AsyncStream<OutboxItem>
+    private let outboxContinuation: AsyncStream<OutboxItem>.Continuation
     private let state = OSAllocatedUnfairLock(initialState: LinkState())
     private let wire: NoiseWire?
 
@@ -155,7 +155,7 @@ public final class RelayLink: RelayLinking {
         self.timeouts = timeouts
         self.clock = clock
         (eventStream, eventContinuation) = AsyncStream<LinkEvent>.makeStream(bufferingPolicy: .bufferingOldest(256))
-        (outbox, outboxContinuation) = AsyncStream<Outgoing>.makeStream()
+        (outbox, outboxContinuation) = AsyncStream<OutboxItem>.makeStream()
     }
 
     public convenience init(url: URL, tag: String?, room: Data, bridgePublicKey: Data, staticPrivateKey: Data, timeouts: LinkTimeouts = .standard) {
@@ -218,7 +218,7 @@ public final class RelayLink: RelayLinking {
             if s.pendingCount + 1 > 256 || s.pendingBytes + body.count > 160_000_000 { return .overflow }
             s.pendingCount += 1
             s.pendingBytes += body.count
-            if case .enqueued = outboxContinuation.yield(Outgoing(body: body, final: false, replyKey: replyKey)) { return .queued }
+            if case .enqueued = outboxContinuation.yield(OutboxItem(body: body, final: false, replyKey: replyKey)) { return .queued }
             s.pendingCount -= 1
             s.pendingBytes -= body.count
             return .rejected
@@ -247,7 +247,7 @@ public final class RelayLink: RelayLinking {
                 let body = json.serialized()
                 s.pendingCount += 1
                 s.pendingBytes += body.count
-                _ = outboxContinuation.yield(Outgoing(body: body, final: true, replyKey: nil))
+                _ = outboxContinuation.yield(OutboxItem(body: body, final: true, replyKey: nil))
             }
             outboxContinuation.finish()   // 送り終えたら、送る Task が閉じる（finish(.local)）
             armTimer(&s, "shutdown", after: deadline)
