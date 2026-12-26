@@ -113,6 +113,12 @@ final class AppModelTests: XCTestCase {
         app.start()
         XCTAssertTrue(app.machines.isEmpty)
         w.machines.setFails(load: false)
+        await app.scenePhaseChanged(.inactive)
+        await app.scenePhaseChanged(.active)   // コントロールセンターを閉じただけ
+        XCTAssertTrue(app.machines.isEmpty, "裏へ回っていなければ、読み直さない")
+        XCTAssertEqual(app.ui.banner?.kind, .machineList)
+        XCTAssertEqual(w.links.made.count, 0)
+        await app.scenePhaseChanged(.background)
         await app.scenePhaseChanged(.active)
         XCTAssertEqual(app.machines.map(\.id), ["A"])
         XCTAssertNil(app.ui.banner)
@@ -184,7 +190,6 @@ final class AppModelTests: XCTestCase {
         app.showToast("a")
         try await w.clock.untilWaiting(2)
         w.clock.advance(by: .seconds(1))   // ちょうど1秒は「以内」
-        await settle()   // 窓を閉じる処理が、もし先に走っていれば閉じる
         app.showToast("b")
         XCTAssertEqual(app.ui.toast, "a\nb")
     }
@@ -193,8 +198,7 @@ final class AppModelTests: XCTestCase {
         let (app, w) = startedApp()
         app.showToast("a")
         try await w.clock.untilWaiting(2)
-        w.clock.advance(by: .milliseconds(1000) + .nanoseconds(1))
-        await settle()   // 窓を閉じる待ちの続きを、先に進める
+        w.clock.advance(by: .milliseconds(1000) + .nanoseconds(1))   // ほかの Task を1つも走らせずに比べる（時計の Task の順に左右されない）
         app.showToast("b")
         XCTAssertEqual(app.ui.toast, "b")
     }
@@ -524,6 +528,50 @@ final class AppModelTests: XCTestCase {
         XCTAssertNil(app.ui.toast, "張った時から3秒で消える（Task の遅れを足さない）")
     }
 
+    /// 3秒の待ちが明けた後、消す処理が走る前に次の知らせが出たら、前の時計はその知らせを消さない
+    @MainActor func testToast_expiredTimerDoesNotEraseTheNextToast() async throws {
+        let (app, w) = startedApp()
+        app.showToast("a")
+        try await w.clock.untilWaiting(2)
+        w.clock.advance(by: .seconds(3))
+        app.showToast("b")
+        XCTAssertEqual(app.ui.toast, "b")
+        await settle()
+        XCTAssertEqual(app.ui.toast, "b", "前の時計が、後の知らせを消さない")
+    }
+
+    // MARK: 今見ている PC の選び直し
+
+    /// 見ている PC を消したら、握手の済んだ PC を選ぶ。つなぎ中の PC は、一覧で先にあっても選ばない（電源の切れた PC で待たせない）
+    @MainActor func testReselectPrefersHandshakenOverConnecting() async throws {
+        let (app, w) = startedApp()
+        try app.addMachine(machineOf("A"))   // 握手しない = つなぎ中のまま
+        XCTAssertEqual(app.connections.sources["A"]?.auth, .connecting)
+        _ = try await addHandshaken(app, w, machineOf("B"))
+        XCTAssertEqual(app.connections.sources["B"]?.auth, .headingsOnly)
+        try app.addMachine(machineOf("C"))
+        app.selectMachine(id: "C")
+        try app.removeMachine(id: "C")
+        XCTAssertEqual(app.screen.source, "B")
+    }
+
+    /// 認証の返事を待っている PC も「つながっている」。操作できる PC があれば、そちらが先
+    @MainActor func testReselectOrderAwaitingThenOperable() async throws {
+        let (app, w) = startedApp()
+        try app.addMachine(machineOf("A"))
+        _ = try await addHandshaken(app, w, machineOf("B"))
+        app.unlockTapped()
+        try await waitFor { app.connections.sources["B"]?.auth == .awaitingOperateOK }
+        try app.addMachine(machineOf("C"))
+        app.selectMachine(id: "C")
+        try app.removeMachine(id: "C")
+        XCTAssertEqual(app.screen.source, "B", "認証の返事待ちも、握手は済んでいる")
+        _ = try await addOperable(app, w, machineOf("D"))
+        try app.removeMachine(id: "B")
+        XCTAssertEqual(app.screen.source, "D", "操作できる PC が先")
+        try app.removeMachine(id: "D")
+        XCTAssertEqual(app.screen.source, "A", "どれも握手していなければ、一覧の最初")
+    }
 }
 
 /// 判断待ちの知らせを記録する（試験用）
