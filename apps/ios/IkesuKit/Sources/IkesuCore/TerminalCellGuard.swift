@@ -33,12 +33,12 @@ struct TerminalCellGuard {
             return
         }
         if s.value == 0x200D {   // ZWJ で終わったマスを残さない（残すと、後から来た絵文字が、離れたマスにつながる）
-            joinerHeld = !cell.isEmpty
+            joinerHeld = stackable
             return
         }
         if Self.attaches(s) {
             joinerHeld = false
-            guard !cell.isEmpty, cell.count < maxScalars, register(cell + [s]) else { return }
+            guard stackable, cell.count < maxScalars, register(cell + [s]) else { return }
             cell.append(s)
             Self.emit(s, &out)
             return
@@ -59,6 +59,13 @@ struct TerminalCellGuard {
         cell.removeAll(keepingCapacity: true)
         cell.append(shown)
         Self.emit(shown, &out)
+    }
+
+    /// 今のマスに重ねてよいか。**国旗の文字には、何も重ねない**: SwiftTerm は2つ続いた国旗の文字を1マスにまとめ、しかも前のマスを位置で見る（間に列があってもまとめる。Terminal.swift:1201-1207）。
+    /// 端末に入る字が、ここで覚えている字と変わり、種類を数えられなくなる（国旗だけなら、種類は 26 + 26 × 26 で終わる）
+    private var stackable: Bool {
+        guard let first = cell.first else { return false }
+        return !(0x1F1E6...0x1F1FF).contains(first.value)
     }
 
     /// 端末の表に入る字として数える。もう数えた字か、上限の内なら true

@@ -73,7 +73,7 @@ import IkesuCore
 
     /// 重ねる文字・つなぐ文字に、行の移動・画面の入れ替え・位置の移動をでたらめに混ぜても、どのマスも上限を超えない
     func testNoCellGrowsPastTheLimitUnderRandomEdits() {
-        let pieces = ["e", "x", "👩", "👩", "क", "🇯", "漢", "\u{301}", "\u{301}\u{301}\u{301}\u{301}", "\u{94D}", "\u{200D}", "\u{200D}", "\u{200D}👩", "\u{94D}\u{200D}क",
+        let pieces = ["e", "x", "👩", "👩", "क", "🇯", "🇵", "漢", "\u{301}", "\u{301}\u{301}\u{301}\u{301}", "\u{94D}", "\u{200D}", "\u{200D}", "\u{200D}👩", "\u{94D}\u{200D}क",
                       "\u{FE0F}", "🏽", "\u{200B}", "\u{1161}", "\u{1B}[m", "\u{1B}[H", "\u{1B}[2;1H", "\u{1B}[M", "\u{1B}[L", "\u{1B}[P", "\u{1B}[@", "\u{1B}[S", "\u{1B}[T",
                       "\u{1B}[?1049h", "\u{1B}[?1049l", "\n", "\r", "\u{8}"]
         var seed: UInt64 = 20_261_227
@@ -88,7 +88,24 @@ import IkesuCore
             let input = (0..<4_000).map { _ in pieces[next(pieces.count)] }.joined()
             view.feed(f.filter(Data(input.utf8)))
             let most = view.cellRows().joined().map { $0.unicodeScalars.count }.max() ?? 0
-            XCTAssertLessThanOrEqual(most, 17, "\(round) 回目: 1マスに \(most) 個（国旗の1つ目の分だけ、守りの数より1つ多くなりうる）")
+            XCTAssertLessThanOrEqual(most, 16, "\(round) 回目: 1マスに \(most) 個")
+        }
+    }
+
+    /// 端末は、2つ続いた国旗の文字を1マスにまとめる（間に列があってもまとめる）。そのマスには、ほかの文字が重ならない
+    /// （重なると、守りが数えた字と端末の表に入る字が変わり、種類の上限が効かない）
+    func testNothingIsStackedOnAFlagCell() {
+        let marks = "\u{301}\u{302}"
+        for (name, input) in [("続けて", "🇯🇵" + marks), ("間に列", "🇯\u{1B}[m🇵" + marks), ("間に印", "🇯" + marks + "🇵" + marks)] {
+            let view = host(cols: 20, rows: 4)
+            defer { view.removeFromSuperview() }
+            view.feed(Data(input.utf8))
+            XCTAssertTrue(view.cellRows()[0].contains { $0.unicodeScalars.contains("\u{301}") }, "対照（守りなし、\(name)）: 印が重なる")
+            let guarded = host(cols: 20, rows: 4)
+            defer { guarded.removeFromSuperview() }
+            var f = filter(cols: 20, rows: 4)
+            guarded.feed(f.filter(Data(input.utf8)))
+            XCTAssertEqual(guarded.cellRows()[0].filter { $0 != "" && $0 != " " }, ["🇯🇵"], name)
         }
     }
 

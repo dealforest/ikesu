@@ -82,6 +82,14 @@ final class TerminalWorkLimitTests: XCTestCase {
         XCTAssertLessThanOrEqual(out.map { $0.unicodeScalars.count }.max() ?? 0, 16)
     }
 
+    /// 国旗の文字には、何も重ねない。端末は2つ続いた国旗の文字を1マスにまとめる（間に列があってもまとめる）ので、重ねると、数えた字と端末に入る字が変わる
+    func testNothingIsStackedOnFlagLetters() {
+        XCTAssertEqual(run("🇯🇵" + mark + "\u{FE0F}" + "🏽" + "x" + mark), "🇯🇵x" + mark)
+        XCTAssertEqual(run("🇯" + mark + "🇵"), "🇯🇵")
+        XCTAssertEqual(run("🇯\(esc)[m🇵" + mark), "🇯\(esc)[m🇵", "間に列があっても、端末はまとめる")
+        XCTAssertEqual(run("🇯🇵" + joiner + "👩"), "🇯🇵👩")
+    }
+
     /// 端末の字の表に入る種類の上限。もう入っている字は、上限の後も出る
     func testDistinctClustersStopAtTheLimit() {
         var limits = TerminalInputFilter.Limits()
