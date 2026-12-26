@@ -34,9 +34,7 @@ final class S16FailureTests: E2ECase {
         // 2: 中継を止める → 切れた知らせ（パネルの中）と、本文は残る
         let relayStopped = try f.bridge.run(["stop-relay"])
         XCTAssertEqual(relayStopped.rc, 0, "中継を止められない: \(relayStopped.err)")
-        let cut = app.descendants(matching: .any)["screen.toast"]
-        XCTAssertTrue(waitUntil(within: 20) { cut.exists && cut.label.contains("接続が切れました。つながったら、回答を送り直します") },
-                      "切れた知らせが出ない: \(cut.exists ? cut.label : "（無い）")")
+        XCTAssertTrue(waitToast(app, contains: "接続が切れました。つながったら、回答を送り直します", timeout: 20), "切れた知らせが出ない、または文が違う")
         XCTAssertTrue(bodyMarker("ikesu-s16", in: app).exists, "切れた時に本文が消えた")
 
         // 3: bridge を再開し、中継を起こす → つなぎ直した後に送り直され、「回答しました」になる。パネルは閉じる
@@ -44,9 +42,7 @@ final class S16FailureTests: E2ECase {
         XCTAssertEqual(thawed.rc, 0, "bridge A を再開できない: \(thawed.err)")
         let relayStarted = try f.bridge.run(["start-relay"])
         XCTAssertEqual(relayStarted.rc, 0, "中継を起こせない: \(relayStarted.err)")
-        let done = app.descendants(matching: .any)["screen.toast"]
-        XCTAssertTrue(waitUntil(within: 60) { done.exists && done.label == "回答しました" },
-                      "「回答しました」の知らせが出ない: \(done.exists ? done.label : "（無い）")")
+        XCTAssertTrue(waitToast(app, contains: "回答しました", timeout: 60), "「回答しました」の知らせが出ない、または文が違う")
         let bell = app.descendants(matching: .any)["screen.bell"]
         XCTAssertTrue(waitUntil(within: 15) { bell.exists && bell.isHittable }, "パネルが閉じず、ベルが押せない")
         XCTAssertFalse(app.descendants(matching: .any)["decisions.back"].exists, "パネルが閉じていない（戻るが残っている）")
@@ -111,12 +107,17 @@ final class S16FailureTests: E2ECase {
         let thawed = try f.bridge.run(["thaw-bridge", "A"])
         XCTAssertEqual(thawed.rc, 0, "bridge A を再開できない: \(thawed.err)")
 
+        // 知らせは3秒で消えるので、文は見つけた時に1回だけ読む
         let toast = app.descendants(matching: .any)["screen.toast"]
-        XCTAssertTrue(waitUntil(within: 60) { toast.exists && !toast.label.isEmpty },
-                      "一時の知らせが出ない")
+        var text = ""
+        XCTAssertTrue(waitUntil(within: 60) {
+            guard toast.exists, let label = (try? toast.snapshot())?.label, !label.isEmpty else { return false }
+            text = label
+            return true
+        }, "一時の知らせが出ない")
         // 設計の2通りの文のどちらか（ほかの窓口で回答された / 回答できなかった）。PC 側の答えは ng のまま
-        XCTAssertTrue(["ほかの窓口で回答されました", "判断待ちが見つかりません", "回答できませんでした"].contains(toast.label),
-                      "知らせの文が、設計の2通りのどちらでもない: \(toast.label)")
+        XCTAssertTrue(["ほかの窓口で回答されました", "判断待ちが見つかりません", "回答できませんでした"].contains(text),
+                      "知らせの文が、設計の2通りのどちらでもない: \(text)")
         let elsewhereAnswer = try f.bridge.run(["answer-of", "s17b"])
         XCTAssertEqual(answeredOptionID(elsewhereAnswer.out), "ng", "PC 側の答え（ng）が残っていない: \(elsewhereAnswer.out)")
 
