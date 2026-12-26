@@ -52,7 +52,7 @@ final class S01PairingTests: E2ECase {
         // 5. 登録の知らせ。設定は自分で閉じ、PC 名の一覧の入口が押せる
         let toast = element(app, "screen.toast")
         XCTAssertTrue(toast.waitForExistence(timeout: 20), "登録の知らせ（screen.toast）が出ない")
-        XCTAssertTrue(waitLabel(toast, contains: "A を登録しました"), "知らせの文が違う: \(toast.label)")
+        XCTAssertTrue(waitToast(app, contains: "A を登録しました"), "知らせの文が違う: \(toast.label)")
         let machine = element(app, "screen.machine")
         XCTAssertTrue(waitHittable(machine), "登録の後に PC 名の一覧（screen.machine）が押せない（設定が閉じていない）")
         XCTAssertTrue(element(app, "mark.screen.accepts").waitForExistence(timeout: 30), "画面が次の入力を受けられる状態にならない")

@@ -89,7 +89,7 @@ final class S03DecisionsTests: E2ECase {
         //    （PC 側の結果を待つ前に、画面の確かめを終える。知らせは3秒で消えるため）
         let toast = element(app, "screen.toast")
         XCTAssertTrue(toast.waitForExistence(timeout: 10), "回答の知らせ（screen.toast）が出ない")
-        XCTAssertTrue(waitLabel(toast, contains: "回答しました"), "知らせの文が違う: \(toast.label)")
+        XCTAssertTrue(waitToast(app, contains: "回答しました"), "知らせの文が違う: \(toast.label)")
         XCTAssertTrue(toast.exists, "回答の知らせが消えている")
         XCTAssertTrue(waitHittable(bell), "パネルが閉じていない（ベルが押せない）")
         XCTAssertFalse(element(app, "decisions.back").exists, "パネルが閉じていない（戻るが残っている）")
