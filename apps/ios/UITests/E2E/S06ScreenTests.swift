@@ -133,7 +133,7 @@ final class S06ScreenTests: E2ECase {
                       "Ctrl+C の後の after の行が、5秒のうちに足されない: \(self.pcText("A", s6) ?? "無い") 欄: \((element(app, "screen.input").value as? String) ?? "nil")")
 
         // 行 6 の続き: 文字だけを送った行を Ctrl+C で捨て、次の命令が終わっても、捨てた行は実行されていない（改行が一緒に送られていれば、先に実行されて残る）
-        for piece in ["echo leak >> ~/s", "6", ".txt"] {   // どの1つに改行が付いていても、`s`・`s6`・`s6.txt` のどれかに `leak` が残る
+        for piece in ["echo leak >> ~/s6", ".t", "xt"] {   // どの1つに改行が付いていても、`s6`・`s6.t`・`s6.txt` のどれかに `leak` が残る
             typeIntoInput(app, piece)
             tapEnter(app)
         }
@@ -144,7 +144,7 @@ final class S06ScreenTests: E2ECase {
         tapEnter(app)
         XCTAssertTrue(waitUntil(within: 20) { self.lines(self.pcText("A", s6)).contains("kept") }, "捨てた行の後の命令が動かない: \(pcText("A", s6) ?? "無い")")
         XCTAssertFalse(lines(pcText("A", s6)).contains("leak"), "Enter の前に、文字と一緒に改行が送られている")
-        for part in ["s", "s6"] { XCTAssertNil(pcText("A", part), "書きかけの行が実行された（\(part) ができている）") }
+        for part in ["s6", "s6.t"] { XCTAssertNil(pcText("A", part), "書きかけの行が実行された（\(part) ができている）") }
 
         // 行 7・8: 🎤 を押して録音中 → もう一度押して待機
         assertInputEmpty(app, "🎤 の前")
