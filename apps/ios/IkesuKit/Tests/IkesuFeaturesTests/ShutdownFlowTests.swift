@@ -250,6 +250,28 @@ final class ShutdownFlowTests: XCTestCase {
         XCTAssertNil(app.answers.submittedDecision(for: "A~d1"), "送った時の中身は、鍵の片付けで残さない（待ちの回答は残す）")
     }
 
+    /// キ（裏へ回った）× 接続: つなぎ中のものも閉じ、遅れて来た握手では何も起きない（認証を出さない・つながった扱いにしない）。前面へ戻ると、1回だけつなぐ
+    @MainActor func testD4_backgroundClosesConnectingPCAndIgnoresLateHandshake() async throws {
+        let (app, w) = startedApp()
+        try app.addMachine(machineOf("A"))   // つなぎ中（握手は、まだ）
+        try await waitFor { w.links.made.count == 1 }
+        XCTAssertEqual(app.connections.sources["A"]?.auth, .connecting, "前提: つなぎ中")
+        let old = w.links.made[0]
+        await app.scenePhaseChanged(.background)
+        XCTAssertEqual(old.log.filter { $0.hasPrefix("shutdown") || $0 == "close" }.count, 1, "つなぎ中の接続も、1回だけ閉じる: \(old.log)")
+        old.emit(.ready(handshakeHash: Data(repeating: 1, count: 64)))   // 遅れて来た握手
+        await w.clock.settle()
+        XCTAssertEqual(app.connections.sources["A"]?.auth, .disconnected)
+        XCTAssertEqual(w.links.made.count, 1, "裏にいる間は、つながない")
+        await app.scenePhaseChanged(.active)
+        old.emit(.ready(handshakeHash: Data(repeating: 1, count: 64)))
+        await w.clock.settle()
+        XCTAssertEqual(w.links.made.count, 2, "前面へ戻ると、1回だけつなぐ")
+        XCTAssertEqual(app.connections.sources["A"]?.auth, .connecting, "古い接続の握手では、つながった扱いにしない")
+        XCTAssertEqual(w.key.signing.calls, 0)
+        XCTAssertEqual(old.sent.count, 0)
+    }
+
     /// サ（前面へ戻った・回線が戻った）× 接続: つなぎ中のものは、二重に始めない
     @MainActor func testD4_foregroundReturnDoesNotDoubleConnectConnectingPC() async throws {
         let (app, w) = startedApp()
