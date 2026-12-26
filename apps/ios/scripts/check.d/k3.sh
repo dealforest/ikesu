@@ -1,5 +1,5 @@
 # 段8から・CI: k1 の中身（ビルド・検査の道具の試験）に続けて、IkesuKit の試験とカバレッジの最後の判定
-# （4モジュール全部、Placeholder なし、スキップ 0、Go の相手の試験を含む）。
+# （4モジュール全部、Placeholder なし、スキップ 0、Go の相手の試験を含む）。E2E の Go の道具のビルドと vet（g1）も流す。
 # 試験は1回だけ流し、カバレッジ・時間・判定はその結果から読む。
 set -euo pipefail
 . "$CHECK_SCRIPTS/check-lib.sh"
@@ -14,6 +14,7 @@ fi
 
 kit_build
 build_go_peer
+bash "$CHECK_SCRIPTS/check.d/g1.sh"
 tool_tests
 clear_codecov
 kit_test "$LOG" --enable-code-coverage

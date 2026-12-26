@@ -1414,10 +1414,10 @@ Android のアプリにだけある食い違い: `video_chunk`・`video_end` を
 |---|---|---|
 | `k1` | `IkesuKit` のビルドと試験（本物の中継が要る試験ターゲットは除く）、検査の道具そのものの試験。**`k1`・`k2`・`k3` は、Mac の画面がロックされている間は始めずに失敗する**（ロック中は `FileProtectionType.complete` のファイルを開けず、置き場の試験が落ちる） | 段1 |
 | `k2 <モジュール,…>` | 試験とカバレッジ A（途中の段用。判定するモジュールを絞る） | 段2〜7 |
-| `k3` | 試験とカバレッジ A の最後の判定（4モジュール全部、`Placeholder` なし、スキップ 0）、`lint-tests` | 段8から。CI |
+| `k3` | 試験とカバレッジ A の最後の判定（4モジュール全部、`Placeholder` なし、スキップ 0）、`lint-tests`、`g1` | 段8から。CI |
 | `a1` | プロジェクトの生成、`UITest` 構成でアプリの単体試験と軽い UI テスト（iPhone で test、iPad で build）。本物の相手が要る試験は流さない | 段2から |
 | `a1-ipad` | アプリの単体試験と、iPad 用の軽い UI テストを、iPad Pro 13-inch (M5) と iPad mini (A17 Pro) で流す | 段13 |
-| `g1` | Go の道具のビルド（一時フォルダへ）と vet（linux・darwin） | 段3 |
+| `g1` | Go の道具のビルド（一時フォルダへ）と vet（linux・darwin）。`k3` からも呼ぶ | 段3 |
 | `g2` | 隔離した本物の相手で、画面が開いて打てること（9.3節）。`go test -json` を1回流し、その結果から、必須の試験が全部あること・成功・スキップ 0・時間を判定する | 段3 |
 | `p1` | 本物の中継で、切れた理由が 7.6節の表のとおりに読めること（Mac の `swift test`。403 が読めなければ失敗）と、どの順で返ったかの記録。試験の時間も判定する | 段4 |
 | `c1` | `ci.yml` の差分に削除が無い | 段9 |
@@ -1464,7 +1464,7 @@ apps/ios/e2e/run.sh
  5. bridge（本物）: `ikesu bridge android relay-setup --url ws://127.0.0.1:<port> --key <鍵>` の後 `ikesu bridge android run`
  6. 判断待ち（本物）: `ikesu decision ask --title … --option <id:ラベル:role> …`。一覧は `ikesu decision list --status pending`、
     PC 側からの回答は `ikesu decision answer <decision_id> <選択肢>`
- 7. ペアリングの助け: apps/ios/e2e/pairhelper（Go、小さな道具）。走っている bridge の pair.sock に
+ 7. ペアリングの助け: apps/ios/e2e/testdata/pairhelper（Go、小さな道具）。走っている bridge の pair.sock に
     android.RemotePairSession でつなぎ、QR に入る文字列を出し、6桁を受け取って確定する
     （`ikesu bridge android pair` は QR を絵でしか出さないため。bridge の処理は本物のまま）
  8. 見張り: T/cmd に書かれた決まった名前の命令だけを実行して T/out に返す（下）。命令 reset は、
@@ -1492,7 +1492,7 @@ apps/ios/e2e/run.sh
 
 **段3で先に通す確認**（これが通るまで、画面のつなぎ込み（`ScreenSession` 以降）へ進まない）
 
-隔離した本物の相手に、Go で書いたアプリ側の相手（`internal/bridge/android/relay_e2e_test.go` の試験用のアプリ側を手本にする）をつなぎ、次を確かめる Go の試験を置く（`apps/ios/e2e/screencheck`）。
+隔離した本物の相手に、Go で書いたアプリ側の相手（`internal/bridge/android/relay_e2e_test.go` の試験用のアプリ側を手本にする）をつなぎ、次を確かめる Go の試験を置く（`apps/ios/e2e/testdata/screencheck`）。
 
 1. `screen_open` に対して `screen_opened` が来る。
 2. 続く `screen_data` に ikesu の画面が現れる（初めの `screen_data` が `screen_opened` より先に届くことがあるかも記録する。bridge は画面を開いてから `screen_opened` を送り、読み取りは別に動く。`screen.go:436-448, 535-544`、`hub.go:1289-1323`）。
@@ -1621,11 +1621,11 @@ apps/ios/e2e/run.sh
 PR は fork（`dealforest/ikesu`）から `kazuph/ikesu` の `main` へ出す。fork からの PR では Actions の secrets が使えないので、secrets を使わない形にする。
 
 - `.github/workflows/ci.yml` の**末尾に、新しいジョブ `ios-kit` を足す**。既存の行は1行も変えない（検査の入口は、足すのは通るが既存の行は書き換えられない決まり）。差分は追加の行だけになる（`git diff --numstat` の削除が 0）。
-- ジョブの中身: `runs-on: xcode-27`、`timeout-minutes: 15`、`actions/checkout@v4`、Go を入れる（既存のジョブと同じ書き方）、`apps/ios/scripts/check.sh k3` の1ステップだけ（検査の道具そのものの試験・`IkesuKit` の試験・カバレッジ A の最後の判定・`lint-tests` を含む。作業フォルダはスクリプトが自分で決めるので、ステップの間の `cd` に頼らない）。`DEVELOPER_DIR` を外す扱い（`mac-app` のジョブと同じ）もスクリプトの中で行う。CI では、試験1本ごとの時間は記録だけで、15分の期限は効く（9章「試験の時間」）。secrets・署名・書き込みの権限は使わない。
+- ジョブの中身: `runs-on: xcode-27`、`timeout-minutes: 15`、`actions/checkout@v4`、Go を入れる（既存のジョブと同じ書き方）、`apps/ios/scripts/check.sh k3` の1ステップだけ（検査の道具そのものの試験・`IkesuKit` の試験・カバレッジ A の最後の判定・`lint-tests`・Go の道具のビルドと vet = `g1` を含む。作業フォルダはスクリプトが自分で決めるので、ステップの間の `cd` に頼らない）。`DEVELOPER_DIR` を外す扱い（`mac-app` のジョブと同じ）もスクリプトの中で行う。CI では、試験1本ごとの時間は記録だけで、15分の期限は効く（9章「試験の時間」）。secrets・署名・書き込みの権限は使わない。
 - `IkesuKit` の `Package.swift` は `swift-tools-version: 6.0` で、iOS の版は `.iOS("26.0")` と文字で書く。`swift test` は Mac 向けにビルドするので、iOS 26 の SDK は要らない。
 - **ランナー**（`actions/runner-images` の公開の一覧で確かめた）: `macos-15` の既定は Xcode 16.4（Swift 6.1）で、26.0.1〜26.3 も入っているが既定ではない。`macos-26` の既定は 26.6。`xcode-27`（arm64、macOS 27.0.1）の既定は Xcode 27.1 で、手元（Xcode 27.0、Swift 6.4）と同じ世代。**新しいジョブ `ios-kit` は `xcode-27` で流す**。`Attachment.prepare` の `@concurrent`（Swift 6.2 から）は残す（`macos-15` の既定では通らない）。`IkesuKit` は Foundation・CryptoKit・Observation と、画像の確かめと添付の変換の ImageIO だけを使う。
 - アプリ本体のビルドと UI テストは、最初は CI に入れず手元の Mac で流す（この環境に Mac mini は無い）。最低 iOS 26.0 のアプリをビルドできる Xcode は、ランナー（`xcode-27`）にある。ただし、UI テストは中継・ikesu・bridge 2つを立てるので時間がかかる。落ちるとマージの判定（`assure.sh premerge` はほかの check が全部緑であることを見る）を止めてしまうため、安定してから足す。
-- Go の道具（`apps/ios/e2e/pairhelper`・`screencheck`）は、既存の `lint`・`test`・`build-configs` のジョブ（`GOOS=linux` と `darwin` の `go vet`、golangci-lint）と信頼台帳の対象になる。`internal/bridge/android` に OS ごとのビルド条件は無く、`GOOS=linux go vet ./internal/bridge/android/` が通ることを確かめた。道具も OS に依らない書き方にする。台帳（`docs/formal/TRUST_LEDGER.json`）の再生成（`scripts/assure.sh generate`）は取り込みの時に行う。
+- Go の道具（`apps/ios/e2e/testdata/pairhelper`・`screencheck`）は、`testdata` の中に置き、リポジトリ全体の `./...` の対象に入れない（Android の `peer.go` と同じ）。**信頼台帳は `cmd`・`internal`・`tests`・`tools` の Go だけを見るので、`./...` に入る所に置くと、台帳の確認が「索引に無いファイル」として落ちる**（生成して確かめた）。代わりに `g1`（ビルドと、linux・darwin の `go vet`）を `k3` から呼び、CI で毎回見る。`internal/bridge/android` に OS ごとのビルド条件は無く、`GOOS=linux go vet ./internal/bridge/android/` が通ることを確かめた。道具も OS に依らない書き方にする。台帳（`docs/formal/TRUST_LEDGER.json`）の再生成（`scripts/assure.sh generate`）は取り込みの時に行う。
 
 ## 10. TODO
 
@@ -1706,7 +1706,7 @@ PR は fork（`dealforest/ikesu`）から `kazuph/ikesu` の `main` へ出す。
 
 | 項目 | 結果 | 確かめた試験 |
 |---|---|---|
-| bridge を通した `screen_open` が、隔離した本物の ikesu の画面を開けるか。PC を2つ同時に立てられるか | できる | UI テストの S6・S7・S11・S15、`e2e/screencheck` |
+| bridge を通した `screen_open` が、隔離した本物の ikesu の画面を開けるか。PC を2つ同時に立てられるか | できる | UI テストの S6・S7・S11・S15、`e2e/testdata/screencheck` |
 | メニューとダイアログの合図が、本物の bridge を通しても、測ったとおりか | 同じ | `check.sh g2`、UI テストの S7 |
 | 本物の中継が、取り消し・401・403・bridge の停止で返す応答 | 間違ったタグは 401、取り消した端末は 403、つないだ後の取り消しは 1008 `device revoked`。bridge の停止は、測った時は 1001 `bridge gone` | `IkesuLinkProbeTests`（`check.sh` の P1）。試験が固定するのは、401・403・1008 と理由の文、bridge の停止が 1001・1012・1013 のどれかで「bridge が居ない」と読めること。停止の理由の文と、1000・1008 の届く順は、試験では固定しない（どちらの順でも同じ結果になる作り。8章） |
 | 一時停止で、S16・S17b の順を毎回作れるか | 作れる | UI テストの S16・S17 |
@@ -1743,7 +1743,7 @@ PR は fork（`dealforest/ikesu`）から `kazuph/ikesu` の `main` へ出す。
 | 5 | 最低の iOS | 26.0 | 手元で試せるのが 27.0 だけ。使う API は 17.0 からある | 設定を下げ、その版のシミュレータで試す |
 | 6 | 裏へ回ったら接続を全部切る | 切る | 通知を作らないので保つ理由が無い。鍵をかける約束を確実に守れる。戻るたびに Face ID が1回要る | 通知を作るときに見直す |
 | 7 | 音量ボタンでしか届かない3つの機能（3.6節）が iOS に無い | 無いままにする | 依頼者の決定（音量ボタンは TODO） | 10.2節の候補から選んで足す |
-| 8 | Go の小さな道具（`apps/ios/e2e/pairhelper`）を置く | 置く | 本物の bridge から QR の文字列を得る方法がほかに無い。Go の vet・lint の対象になる。CI の設定は変えない | 消すだけ |
+| 8 | Go の小さな道具（`apps/ios/e2e/testdata/pairhelper`）を置く | 置く | 本物の bridge から QR の文字列を得る方法がほかに無い。ビルドと vet は `k3`（CI）が見る。CI の設定は変えない | 消すだけ |
 | 9 | CI | `ci.yml` の末尾に `ios-kit` のジョブを足す（9.6節） | 既存の行を変えず、secrets を使わない。fork からの PR でも動く | 足した行を消す |
 | 10 | PROTOCOL.md と README の食い違い（8章）を直す | 今回は直さない（`apps/ios` の外を変えない）。設計書に一覧を残す | 依頼の範囲は iOS のアプリ | 別の PR |
 | 11 | 隠れていた画像が絵として戻らないことがある（11.1節の 1） | 受け入れる。「アプリを裏へ回して戻すか、別の PC に移って戻ると出る」と README に書く | 直すには、守りが列を書き換えるか、SwiftTerm の版を上げる必要がある | SwiftTerm の版を上げるとき（A3）に確かめ直す |

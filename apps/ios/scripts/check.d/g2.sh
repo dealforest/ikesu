@@ -38,7 +38,7 @@ REQUIRED="TestScreenOpens TestScreenShowsIkesu TestTypedCommandRuns TestScreenCl
 
 rc=0
 (cd "$CHECK_REPO" && IKESU_IOS_E2E_ENV="$T/env.json" IKESU_IOS_CAPTURE_OUT="$CAPTURE" \
-  go test -count=1 -json ./apps/ios/e2e/screencheck/) > "$JSON" || rc=$?
+  go test -count=1 -json ./apps/ios/e2e/testdata/screencheck/) > "$JSON" || rc=$?
 if [ "$rc" -ne 0 ] && ! grep -q '"Action":"fail"' "$JSON"; then
   echo "G2: go test が失敗（終了 $rc）" >&2
   exit "$rc"
@@ -101,7 +101,7 @@ open(readme, "w", encoding="utf-8").write(
     "# 守りの試験の材料（real-screen.bin）\n\n"
     "本物の ikesu の画面の出力を、`check.sh g2 --refresh` で採った（採った日: "
     + datetime.date.today().isoformat() + "）。\n\n"
-    "- 採り方: `apps/ios/e2e/screencheck` の `TestCaptureRealOutput`。列 80・行 24 の画面に、"
+    "- 採り方: `apps/ios/e2e/testdata/screencheck` の `TestCaptureRealOutput`。列 80・行 24 の画面に、"
     "日本語・色・リンク・Kitty の画像・clear・メニューを通し、届いた順の出力をつないだ物（512 KB まで）。\n"
     "- 確かめ: 利用者の名前・ホスト名・ふだんの HOME が、生のバイトと OSC 7767 の中身の両方に無いこと（試験が確かめる）。\n"
     "- 材料に入った種類:\n" + "\n".join("  " + l for l in lines) + "\n")

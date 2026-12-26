@@ -510,7 +510,7 @@ env_only() {
   install_relay "$REPO/apps/relay" "$HERE/../.build" >&2 || die "npm ci（apps/relay）が失敗"
 
   (cd "$REPO" && go build -o "$T/bin/ikesu" ./cmd/ikesu) || die "ikesu のビルドが失敗"
-  (cd "$REPO" && go build -o "$T/bin/pairhelper" ./apps/ios/e2e/pairhelper) || die "pairhelper のビルドが失敗"
+  (cd "$REPO" && go build -o "$T/bin/pairhelper" ./apps/ios/e2e/testdata/pairhelper) || die "pairhelper のビルドが失敗"
 
   umask 077
   RELAY_KEY="$(node -e 'console.log(require("crypto").randomBytes(32).toString("base64url"))')"
