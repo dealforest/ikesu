@@ -21,6 +21,7 @@ final class EventQueue: Sendable {
         var entries: [Entry] = []
         var bytes = 0
         var finished = false       // 積む側の終わり（積んだ物は、残らず取り出せる）
+        var refused = 0            // 上限で断った数（試験が見る）
         var cancelled = false      // 取り出す側が取り消した（以後は積まない・残りは捨てる）
         var waiter: CheckedContinuation<LinkEvent?, Never>?
     }
@@ -45,7 +46,7 @@ final class EventQueue: Sendable {
             }
             let fitsCount = s.entries.count < maxCount
             let fitsBytes = s.entries.isEmpty || weight <= maxBytes - s.bytes
-            guard fitsCount, fitsBytes else { return .overflow }
+            guard fitsCount, fitsBytes else { s.refused += 1; return .overflow }
             s.entries.append(Entry(event: event, weight: weight))
             s.bytes += weight
             return .stored
@@ -112,6 +113,7 @@ final class EventQueue: Sendable {
     }
 
     /// 試験用（internal）: 今積んである件数と量
+    var refusedForTest: Int { lock.withLock { $0.refused } }
     var snapshotForTest: (count: Int, bytes: Int) {
         lock.withLock { ($0.entries.count, $0.bytes) }
     }

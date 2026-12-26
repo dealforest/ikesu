@@ -214,6 +214,25 @@ final class RelayLinkFlowTests: XCTestCase {
         XCTAssertEqual(got, [probe, probe], "受けた2通は読める。3通目だけ無い")
     }
 
+    /// 通を落とした時は、終わりの理由も必ず overflow になる（落とした直後に、ほかの理由で閉じようとする処理と重なっても）。
+    /// ほかの理由になると、落とした operate_expired に気づかず、本文が閲覧のみで残る
+    func testOverflowReasonWinsAgainstACloseRacingWithTheDroppedMessage() async throws {
+        for round in 0..<200 {
+            let h = LinkHarness(eventLimits: (count: 1, bytes: 1_000_000))
+            _ = try await h.startAndAwaitReady()
+            try await h.peerSends(msg("a"))
+            let link = h.link
+            let racers = (0..<3).map { _ in
+                Thread { while link.eventQueue.refusedForTest == 0 {}; link.close() }
+            }
+            racers.forEach { $0.start() }
+            h.transport.deliver(try h.peer.seal(json: msg("operate_expired").serialized())[0])
+            let c = try await closedOrNil(link)
+            XCTAssertEqual(c?.kind, .overflow, "\(round) 回目")
+            if c?.kind != .overflow { return }
+        }
+    }
+
     /// 待ちが空の時は、量の上限より大きい1通でも積む（今まで通り、閉じずに届く）
     func testOneMessageBiggerThanTheByteLimitIsAcceptedWhenNothingIsWaiting() async throws {
         let probe = msg("big", ["pad": .string(String(repeating: "a", count: 400))])

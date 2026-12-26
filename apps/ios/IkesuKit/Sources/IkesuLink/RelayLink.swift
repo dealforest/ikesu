@@ -141,7 +141,7 @@ public final class RelayLink: RelayLinking {
     private let timeouts: LinkTimeouts
     private let clock: any Clock<Duration>
     private let preHandshaken: Bool
-    private let eventQueue: EventQueue   // 受信待ち（件数 256・量 160,000,000 まで。events はこの列を取り出す）
+    let eventQueue: EventQueue   // internal（試験が、断った数を見る）。 受信待ち（件数 256・量 160,000,000 まで。events はこの列を取り出す）
     private let outbox: AsyncStream<OutboxItem>
     private let outboxContinuation: AsyncStream<OutboxItem>.Continuation
     private let state = OSAllocatedUnfairLock(initialState: LinkState())
@@ -352,22 +352,24 @@ public final class RelayLink: RelayLinking {
                 return
             }
             guard let type = object["type"]?.stringValue, !type.isEmpty else { continue }   // type の無い通は捨てる
-            enum Delivery { case delivered, closed, overflow }
+            enum Delivery { case delivered, closed, overflow(LinkClose, [CheckedContinuation<LinkClose, Never>]) }
             let weight = json.estimatedMemory   // 積む量（ロックの外で数える）
             let delivery: Delivery = state.withLock { s in
                 if s.closed { return .closed }
                 applyDeadlines(&s, type: type, object: object)
                 switch eventQueue.push(.message(json), weight: weight) {
                 case .enqueued: return .delivered
-                case .overflow: return .overflow
+                case .overflow:   // 落とした時点で、終わりの理由も決める（ロックを離してから決めると、その間に期限などが「ふつうの切断」で終わらせ、落とした operate_expired に気づかず本文が残る）
+                    let close = LinkClose(kind: .overflow)
+                    return .overflow(close, settle(&s, close))
                 case .closed: return .closed
                 }
             }
             switch delivery {
             case .delivered: continue
             case .closed: return
-            case .overflow:
-                finish(LinkClose(kind: .overflow), code: 1000)
+            case .overflow(let close, let waiters):
+                closeTransport(close, waiters, code: 1000)
                 return
             }
         }
@@ -541,21 +543,30 @@ public final class RelayLink: RelayLinking {
     /// 終わりを1回だけ決める。決まった時に待ちを全部起こし、流れを閉じ、転送を閉じる
     @discardableResult
     private func finish(_ close: LinkClose, code: Int) -> Bool {
-        let decided: (won: Bool, waiters: [CheckedContinuation<LinkClose, Never>]) = state.withLock { s in
-            if s.closed { return (false, []) }
-            s.closed = true
-            s.result = close
-            let waiters = s.waiters
-            s.waiters = []
-            for t in s.timers.values { t.task.cancel() }
-            s.timers = [:]
-            eventQueue.finish()
-            outboxContinuation.finish()
-            return (true, waiters)
+        let waiters: [CheckedContinuation<LinkClose, Never>]? = state.withLock { s in
+            s.closed ? nil : settle(&s, close)
         }
-        guard decided.won else { return false }
-        transport.close(code: code)
-        for w in decided.waiters { w.resume(returning: close) }
+        guard let waiters else { return false }
+        closeTransport(close, waiters, code: code)
         return true
+    }
+
+    /// 終わりを決める（ロックの中で、まだ終わっていない時だけ呼ぶ）。起こす相手を返す
+    private func settle(_ s: inout LinkState, _ close: LinkClose) -> [CheckedContinuation<LinkClose, Never>] {
+        s.closed = true
+        s.result = close
+        let waiters = s.waiters
+        s.waiters = []
+        for t in s.timers.values { t.task.cancel() }
+        s.timers = [:]
+        eventQueue.finish()
+        outboxContinuation.finish()
+        return waiters
+    }
+
+    /// 決まった後の、ロックの外の仕事: 転送を閉じて、待ちを起こす
+    private func closeTransport(_ close: LinkClose, _ waiters: [CheckedContinuation<LinkClose, Never>], code: Int) {
+        transport.close(code: code)
+        for w in waiters { w.resume(returning: close) }
     }
 }
