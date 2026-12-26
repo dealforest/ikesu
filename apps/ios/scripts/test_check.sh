@@ -161,6 +161,19 @@ same "置き場が無ければ、置かずに失敗する" "1" "$(place group.un
 same "S13 のファイルを、端末の「ファイル」の置き場に1つ置く" "0 ./local storage/File Provider Storage/s13-upload.txt" "$(place group.com.apple.FileProvider.LocalStorage)"
 same "S13 のファイルは空でない" "ikesu-s13-upload" "$(cat "$UPDIR/local storage/File Provider Storage/s13-upload.txt")"
 
+UPFILE="$UPDIR/local storage/File Provider Storage/s13-upload.txt"
+same "前の回の消し残し（同じ中身）は、そのまま使う" "0 ./local storage/File Provider Storage/s13-upload.txt" "$(place group.com.apple.FileProvider.LocalStorage)"
+printf 'だいじ\n' > "$UPFILE"
+same "同じ名前の別の物があれば、置かずに失敗する" "1 ./local storage/File Provider Storage/s13-upload.txt" "$(place group.com.apple.FileProvider.LocalStorage)"
+same "同じ名前の別の物は、中身が変わらない" "だいじ" "$(cat "$UPFILE")"
+( E1_UPLOAD=""; e1_remove_upload )
+same "置いていなければ、何も消さない" "だいじ" "$(cat "$UPFILE")"
+rm "$UPFILE"; ln -s "$UPDIR/other/nothing" "$UPFILE"
+same "行き先の無いリンクの先には書かない" "1" "$(place group.com.apple.FileProvider.LocalStorage)"
+rm "$UPFILE"
+( xcrun() { printf 'group.com.apple.FileProvider.LocalStorage\t%s\n' "$UPDIR/local storage"; }; e1_place_upload Phone && e1_remove_upload )
+same "置いたファイルは、終わりに消える" "" "$(cd "$UPDIR" && find . -type f)"
+
 CLEANDIR="$SCRATCH/clean"
 mkdir -p "$CLEANDIR/.build"
 for n in ui-iphone app-iphone ui-ipad app-ipad keychain-write keychain-read; do mkdir -p "$CLEANDIR/.build/$n.xcresult"; done
@@ -194,6 +207,11 @@ same "E1 の途中でシェルが終わっても相手を止める" "--env-only 
 same "E1 が止められても相手を止める" "--env-only --stop T143;" "$(host_calls "sh -c 'kill -TERM \$PPID'; :")"
 same "試験が通っても、相手を止められなければ失敗（終わりにもう一度試す）" "--env-only --stop T--stop T1;" "$(STOP_RC=5 host_calls ':')"
 same "相手を止められなくても、試験の失敗の値は残す" "--env-only --stop T--stop T3;" "$(STOP_RC=5 host_calls 'return 3')"
+for how in ':' 'return 1' 'exit 7'; do
+  host_calls "E1_UPLOAD='$HOSTDIR/up'; : > '$HOSTDIR/up'; $how" >/dev/null
+  same "置いたファイルを残さない（試験の終わり方: ${how}）" "" "$(cd "$HOSTDIR" && find . -name up)"
+done
+same "置いたファイルを消せなければ、試験が通っても失敗" "--env-only --stop T1;" "$(host_calls "E1_UPLOAD='$HOSTDIR/e2e'")"
 mkdir -p "$HOSTDIR/T"
 same "止めたのに一時フォルダが残っていれば失敗" "--env-only --stop T--stop T1;" "$(host_calls ':')"
 rmdir "$HOSTDIR/T"

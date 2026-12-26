@@ -421,6 +421,28 @@ final class MediaFetcherTests: XCTestCase {
     }
 
     /// 終わった後の同じ media_end（同じ番号）は、もう何もしない（done は1回だけ）
+    /// 状態の知らせは、一気に変わっても1つも抜けず、変わった順に届く。知らせの中で読んだ state は、もう新しい値
+    func testStateNoticeArrivesForEveryChangeInOrder() async throws {
+        try await boot()
+        var seen: [String] = []
+        var stale = 0
+        fetcher.onState = { [unowned self] state in
+            if self.fetcher.state != state { stale += 1 }
+            switch state {
+            case .idle: seen.append("idle")
+            case .fetching(_, let received, let total): seen.append("fetching \(received)/\(total)")
+            case .done: seen.append("done")
+            case .startFailed: seen.append("startFailed")
+            case .failed: seen.append("failed")
+            }
+        }
+        open()
+        _ = streamThreePieces(lastRID(link("A")))
+        fetcher.cancelCurrent()
+        XCTAssertEqual(seen, ["fetching 0/0", "fetching 0/1005", "fetching 4/1005", "fetching 1004/1005", "fetching 1005/1005", "done", "idle"])
+        XCTAssertEqual(stale, 0)
+    }
+
     func testSecondEndAfterDoneDoesNothing() async throws {
         try await boot()
         open()
