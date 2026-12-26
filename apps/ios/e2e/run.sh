@@ -298,9 +298,15 @@ for d in json.load(sys.stdin)["result"]["decisions"]:
 
 cmd_pane_list() { ik_as "$(check_pc "$1")" pane list; }
 
+# 記録の中の、文に当たる行の数。1行も無ければ 0。記録そのものが無ければ失敗（0 と見分ける）
+count_lines() {
+  [ -f "$2" ] || die "記録が無い: $2"
+  grep -c "$1" "$2" || [ "$?" -eq 1 ]
+}
+
 cmd_screen_opens() {
   local pc; pc="$(check_pc "$1")"
-  grep -c '画面を開きました' "$T/$pc-bridge.log" 2>/dev/null || echo 0
+  count_lines '画面を開きました' "$T/$pc-bridge.log"
 }
 
 cmd_pair_start() {
@@ -343,13 +349,16 @@ cmd_freeze_bridge() { kill -STOP "$(cat "pid/bridge-$(check_pc "$1")")"; }
 cmd_thaw_bridge() { kill -CONT "$(cat "pid/bridge-$(check_pc "$1")")"; }
 cmd_stop_relay() { kill_named relay; }
 cmd_start_relay() { start_relay; }
-cmd_relay_requests() { grep -c '/v1/' "$T/wrangler.log" 2>/dev/null || echo 0; }
+cmd_relay_requests() { count_lines '/v1/' "$T/wrangler.log"; }
 cmd_http_requests() { wc -l < "$T/http-requests.log" | tr -d ' '; }
 
+# ファイルが無い時だけ、終わりの値を 44 にする（読めない・相手と話せない、と見分ける）
 cmd_read() {
-  local pc="$1" rel="$2"
+  local pc="$1" rel="$2" f
   case "$rel" in /*|*..*|"") die "読めないパス" ;; esac
-  cat "$T/$(check_pc "$pc")/$rel"
+  f="$T/$(check_pc "$pc")/$rel"
+  [ -e "$f" ] || { echo "ファイルが無い: $rel" >&2; exit 44; }
+  cat "$f"
 }
 
 # 文字でないファイル（写真・動画）の中身を確かめる: 「<バイト数> <sha256> <先頭4バイトの16進>」。無ければ失敗。

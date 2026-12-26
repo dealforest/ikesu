@@ -508,6 +508,25 @@ wait "$first" || rc=$?
 expect "同時に2つ呼んでも、両方が通る" 0 0 "$rc"
 same "同時に2つ呼んでも、導入は1回だけ（途中で切れたフォルダは入れ直す）" "start end" "$(tr '\n' ' ' < "$INSTALL/log" | sed 's/ $//')"
 
+# e2e/run.sh の観測の命令: 「無い」と「見られない」を見分ける
+OBS="$SCRATCH/observe"
+mkdir -p "$OBS/a"
+printf 'x\n画面を開きました\n画面を開きました\n' > "$OBS/a-bridge.log"
+printf 'none\n' > "$OBS/b-bridge.log"
+printf 'hello' > "$OBS/a/f.txt"
+{
+  printf 'die() { echo "失敗: $*" >&2; exit 1; }\ncheck_pc() { printf "%%s" "$1" | tr AB ab; }\nT="%s"\n' "$OBS"
+  sed -n '/^count_lines()/,/^}/p;/^cmd_screen_opens()/,/^}/p;/^cmd_relay_requests()/p;/^cmd_read()/,/^}/p' "$HERE/../e2e/run.sh"
+  printf '"$@"\n'
+} > "$OBS/fn.sh"
+observe() { local rc=0 out; out="$(bash "$OBS/fn.sh" "$@" 2>/dev/null)" || rc=$?; echo "$rc $out"; }
+same "開いた記録の数を読む" "0 2" "$(observe cmd_screen_opens A)"
+same "開いた記録が1行も無ければ 0 の1行だけ" "0 0" "$(observe cmd_screen_opens B)"
+same "記録そのものが無ければ失敗（0 にしない）" "1 " "$(observe cmd_relay_requests)"
+same "ファイルを読む" "0 hello" "$(observe cmd_read A f.txt)"
+same "ファイルが無い時だけ 44" "44 " "$(observe cmd_read A none.txt)"
+same "読めないパスは 44 にしない" "1 " "$(observe cmd_read A ../x)"
+
 same "本物の xcrun・xcodebuild を1回も呼ばない" "" "$(cat "$REAL_CALLS")"
 
 if [ "$fails" -ne 0 ]; then

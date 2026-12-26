@@ -29,13 +29,13 @@ apps/ios/scripts/check.sh g2 --refresh   # 上に加えて、守りの試験の�
 | `reset` | PC A・B の HOME・サーバー・bridge を捨てて立て直す（中継はそのまま）。約 0.8 秒 |
 | `ask <名前>` / `answer-of <名前>` / `answer <名前> <選択肢>` | 判断待ちを出す / 結果を見る / PC から回答する |
 | `list <A\|B>` | 判断待ちの見出しと ID を1行ずつ |
-| `pane-list <A\|B>` / `screen-opens <A\|B>` | ペインの一覧 / 「画面を開きました」の記録の数 |
+| `pane-list <A\|B>` / `screen-opens <A\|B>` | ペインの一覧 / 「画面を開きました」の記録の数（記録が無ければ失敗） |
 | `pair-start <A\|B>` / `pair-confirm <A\|B> <6桁>` | QR と bridge の指紋を出す / 6桁で確定する |
 | `devices-add <A\|B> <鍵の1行>` / `devices <A\|B>` / `revoke <A\|B> <端末>` | 端末の登録・一覧・取り消し |
 | `freeze-bridge` / `thaw-bridge` / `stop-bridge` / `start-bridge` `<A\|B>` | 止める・再開する（自分が起こした pid だけ） |
 | `stop-relay` / `start-relay` / `relay-requests` | 中継を止める・起こす・要求の数 |
 | `http-requests` | S14 用の HTTP サーバーに届いた要求の数 |
-| `read <A\|B> <HOME からの相対>` | PC の HOME のファイルを読む（`/` 始まり・`..` は受けない） |
+| `read <A\|B> <HOME からの相対>` | PC の HOME のファイルを読む（`/` 始まり・`..` は受けない）。無ければ、終わりの値は 44 |
 | `file-info <A\|B> <HOME からの相対>` | 文字でないファイルを確かめる。「バイト数 sha256 先頭4バイトの16進」の1行 |
 | `put <A\|B> <名前> png\|html` | PC の HOME に画像・HTML を置く。`html-probe-all` は S14 用の HTML（`e2e/html-probe-all.html`）を、HTTP サーバーの番号を埋めて置く（`put A s14 html-probe-all`） |
 
