@@ -108,7 +108,7 @@ private final class InflateMeter {
     init?(size: Int?) {
         guard let size, inflateInit_(&stream, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else { return nil }
         left = size
-        blocks = size / 1_024 + 1_024
+        blocks = size / 1_024 + 1_024 + 1   // 最後の 1 は、zlib の頭の終わり（ここも境目として戻る）
     }
 
     deinit { inflateEnd(&stream) }

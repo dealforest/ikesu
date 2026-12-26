@@ -543,8 +543,8 @@ final class TerminalInputFilterTests: XCTestCase {
     func testKittyPNGPixelsMayNotHideEmptyBlocks() {
         let packed = image2x2.1
         // 中身の無いブロックの並び: そのまま入れる形（5 バイト）と、決まった符号の形（10 ビット。4 つで 5 バイト）
-        for (piece, count) in [([0, 0, 0, 0xFF, 0xFF] as [UInt8], 1), ([0x02, 0x08, 0x20, 0x80, 0x00], 4)] {
-            for (blocks, fits) in [(1_000, true), (1_040, false), (400_000, false)] {
+        for (piece, count, most) in [([0, 0, 0, 0xFF, 0xFF] as [UInt8], 1, 1_023), ([0x02, 0x08, 0x20, 0x80, 0x00], 4, 1_020)] {   // 画素の 1 つと合わせて 1,024 まで
+            for (blocks, fits) in [(most, true), (most + count, false), (400_000, false)] {
                 let filler = Array(repeating: piece, count: blocks / count).flatMap { $0 }
                 for step in blocks > 10_000 ? [4_096] : [36, 4_096] {
                     expectPNG(png([("IDAT", packed[..<2] + filler + packed[2...])]), fits: fits, step: step, "\(count) \(blocks) \(step)")
