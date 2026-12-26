@@ -435,6 +435,30 @@ import IkesuFeatures
         XCTAssertEqual(inputs(f.link).count, 3, "自分の指が中断したら止まる")
     }
 
+    /// 指で押している間に外付けキーを押し、その後で指を離しても・指が中断しても、外付けキーのくり返しは続く
+    func testFingerReleasedAfterHardwareKeyDoesNotStopItsRepeat() async throws {
+        for cancelled in [false, true] {
+            let f = try await operable()
+            let finger = f.keys.touchDown(arrow, y: 0)
+            f.keys.hardwareDown(usage: 4, bytes: Data([0x61]), repeats: true)
+            let before = inputs(f.link).count
+            if cancelled { f.keys.touchCancelled(press: finger) } else { f.keys.touchUp(press: finger) }
+            XCTAssertEqual(inputs(f.link).count, before, "離した指では打たない")
+            await settle()
+            guard f.w.clock.waiting >= 1 else {
+                XCTFail("離した指の知らせで、外付けキーのくり返しの時計が止まった（中断 = \(cancelled)）")
+                continue
+            }
+            f.w.clock.advance(by: .milliseconds(350))
+            try await waitFor { inputs(f.link).count == before + 1 }
+            XCTAssertEqual(inputs(f.link).last, Data([0x61]), "続くのは外付けキー（中断 = \(cancelled)）")
+            f.keys.hardwareUp(usage: 4)
+            f.w.clock.advance(by: .milliseconds(500))
+            await settle()
+            XCTAssertEqual(inputs(f.link).count, before + 1, "外付けキーを離したら止まる")
+        }
+    }
+
     /// 押している間に画面が開き直され、新しい画面へ送れる状態になっていても、押した時の画面でなければ打たない（吹き出しの文字も同じ）
     func testReopenedScreenBeforeReleaseSendsNothing() async throws {
         let f = try await operable()
