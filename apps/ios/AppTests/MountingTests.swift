@@ -79,6 +79,37 @@ import IkesuFeatures
         XCTAssertNotNil(content?.window, "目印が窓の中にある")
     }
 
+    /// 場面への取り付け（覆い・収録の最初の値）が済むまでは、中身を出さない。場面の無い窓では、取り付けは起きない
+    func testContentIsHiddenUntilAttachedToAScene() throws {
+        let cover = PrivacyCoverWindow()
+        let app = AppModel(makeTestDependencies(cover: cover, secrets: MemorySecrets(),
+                                                operateKey: SecureEnclaveOperateKey(secrets: MemorySecrets()),
+                                                machinesFile: folder.appendingPathComponent("machines.json"),
+                                                mediaRoot: folder))
+        XCTAssertTrue(try marksWithoutScene(Color.clear.background(TestMark(id: "mark.test.bare"))).contains("mark.test.bare"), "対照: 場面が無くても、描いた物は見つかる")
+        XCTAssertFalse(try marksWithoutScene(RootView(app: app, cover: cover)).contains("mark.root.content"))
+    }
+
+    /// 場面の無い窓に載せて配置し、出た目印の名前を集める
+    private func marksWithoutScene<V: View>(_ view: V) throws -> Set<String> {
+        let host = UIHostingController(rootView: view.environment(\.scenePhase, .active))
+        let window = UIWindow(windowScene: try testWindowScene())
+        window.windowScene = nil   // 場面の無い窓にする
+        window.frame = CGRect(x: 0, y: 0, width: 400, height: 800)
+        window.rootViewController = host
+        window.isHidden = false
+        window.layoutIfNeeded()
+        XCTAssertNil(window.windowScene)
+        defer { window.isHidden = true }
+        var found: Set<String> = []
+        var stack: [UIView] = [host.view]
+        while let v = stack.popLast() {
+            if let id = v.accessibilityIdentifier { found.insert(id) }
+            stack.append(contentsOf: v.subviews)
+        }
+        return found
+    }
+
     /// 場面の作り直し: 2つ目の RootView を別の窓に載せると、新しい場面でも取り付けが済んで中身が出る
     func testRecreatedSceneShowsContentAgain() async throws {
         let cover = PrivacyCoverWindow()

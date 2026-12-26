@@ -1,5 +1,6 @@
 import XCTest
 import CryptoKit
+import os
 @testable import Ikesu
 import IkesuLink
 import IkesuFeatures
@@ -39,12 +40,17 @@ final class SecureEnclaveOperateKeyTests: XCTestCase {
     /// 中身が壊れた項目 → exists は true、publicSPKI は投げる、書き込みは 0 回。existingSPKI は nil
     func testBrokenItemIsNotOverwritten() throws {
         let secrets = MemorySecrets()
-        secrets.items[OperateRecord.itemName] = Data("壊れた中身".utf8)
-        let key = SecureEnclaveOperateKey(secrets: secrets, makeRecord: { throw OperateKeyFailure.failed })
+        let broken = Data("壊れた中身".utf8)
+        secrets.items[OperateRecord.itemName] = broken
+        // 作る所は成功する（作れないから書かなかった、と区別する）
+        let key = SecureEnclaveOperateKey(secrets: secrets, makeRecord: { OperateRecord(dataRepresentation: Data([1]), spki: Data([2])) })
         XCTAssertTrue(key.exists)
         XCTAssertNil(key.existingSPKI())
-        XCTAssertThrowsError(try key.publicSPKI())
+        XCTAssertThrowsError(try key.publicSPKI()) { error in
+            XCTAssertEqual(error as? OperateKeyFailure, .failed)
+        }
         XCTAssertEqual(secrets.writes, 0)
+        XCTAssertEqual(secrets.items[OperateRecord.itemName], broken)
     }
 
     /// 1つの項目から、公開鍵（SPKI）が返る。exists・existingSPKI・publicSPKI は同じ値
@@ -74,6 +80,36 @@ final class SecureEnclaveOperateKeyTests: XCTestCase {
         XCTAssertNil(secrets.items[OperateRecord.itemName])
     }
 
+    /// 作れたが書けない → 公開鍵を返さずに投げる（保存されていない鍵を、PC に登録させない）。作り直しも同じで、前の鍵が残る
+    func testWriteFailureIsReportedAndOldKeyRemains() throws {
+        let secrets = MemorySecrets()
+        secrets.writeError = true
+        let key = SecureEnclaveOperateKey(secrets: secrets, makeRecord: { OperateRecord(dataRepresentation: Data([1]), spki: Data([2])) })
+        XCTAssertThrowsError(try key.publicSPKI()) { error in
+            XCTAssertEqual(error as? OperateKeyFailure, .failed)
+        }
+        XCTAssertNil(secrets.items[OperateRecord.itemName])
+        let old = try JSONEncoder().encode(OperateRecord(dataRepresentation: Data([8]), spki: Data([9])))
+        secrets.items[OperateRecord.itemName] = old
+        XCTAssertThrowsError(try key.reset()) { error in
+            XCTAssertEqual(error as? OperateKeyFailure, .failed)
+        }
+        XCTAssertEqual(key.existingSPKI(), Data([9]))
+    }
+
+    /// 鍵が無ければ、1回だけ作って書き、次からは書いた物を読む。作り直すと、新しい公開鍵に替わる
+    func testKeyIsCreatedOnceThenReadAndReplacedByReset() throws {
+        let secrets = MemorySecrets()
+        let made = MadeCount()
+        let key = SecureEnclaveOperateKey(secrets: secrets, makeRecord: { made.next() })
+        XCTAssertEqual(try key.publicSPKI(), Data([1]))
+        XCTAssertEqual(try key.publicSPKI(), Data([1]))
+        XCTAssertEqual(secrets.writes, 1)
+        try key.reset()
+        XCTAssertEqual(try key.publicSPKI(), Data([2]))
+        XCTAssertEqual(secrets.writes, 2)
+    }
+
     /// 本物の作り方（Secure Enclave）は、シミュレータでは生体認証つきの鍵を作れない（確かめた）→ 作る所で失敗し、何も書かない
     func testRealSecureEnclaveCreationFailsOnSimulatorAndWritesNothing() {
         let secrets = MemorySecrets()
@@ -100,6 +136,15 @@ final class SecureEnclaveOperateKeyTests: XCTestCase {
         XCTAssertEqual(SecureEnclaveSigner.classify(LAErrorStub.userCancel), .cancelled)
         XCTAssertEqual(SecureEnclaveSigner.classify(NSError(domain: NSOSStatusErrorDomain, code: Int(errSecItemNotFound))), .keyInvalidated)
         XCTAssertEqual(SecureEnclaveSigner.classify(Boom()), .unavailable(SecureEnclaveSigner.unreadableText))
+    }
+}
+
+/// 作るたびに、違う公開鍵の記録を返す
+private final class MadeCount: Sendable {
+    private let count = OSAllocatedUnfairLock(initialState: UInt8(0))
+    func next() -> OperateRecord {
+        let n = count.withLock { $0 += 1; return $0 }
+        return OperateRecord(dataRepresentation: Data([n]), spki: Data([n]))
     }
 }
 

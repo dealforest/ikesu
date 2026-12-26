@@ -1,4 +1,5 @@
 import XCTest
+import Darwin
 import IkesuProtocol
 @testable import Ikesu
 
@@ -101,7 +102,28 @@ import IkesuProtocol
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "{{{", "元は動かさない")
     }
 
-    /// 保存の途中で失敗したら、一時ファイルは残らない
+    /// 書いた後の置き換えで失敗したら、一時ファイル（登録の中身が入っている）は残らず、元のファイルは変わらない
+    func testFailedReplaceLeavesNoTempFile() throws {
+        try store.save([machine("A")])
+        XCTAssertEqual(chflags(file.path, UInt32(UF_IMMUTABLE)), 0)   // 置き換えられないファイルにする
+        defer { _ = chflags(file.path, 0) }
+        XCTAssertThrowsError(try store.save([machine("B")])) { error in
+            XCTAssertEqual(error as? MachineFileError, .writeFailed)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.appendingPathExtension("tmp").path))
+        XCTAssertEqual(try store.load().map(\.id), ["A"])
+    }
+
+    /// 除外の印が無いファイル（前の版・戻した物）に保存しても、保存した後は、バックアップから除外されている
+    func testSaveOverUnmarkedFileIsExcludedFromBackup() throws {
+        try write("[]")
+        XCTAssertEqual(try file.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, false)
+        try store.save([machine("A")])
+        let fresh = URL(fileURLWithPath: file.path)   // 前に読んだ値が残っていない URL で読む
+        XCTAssertEqual(try fresh.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+    }
+
+    /// 書き始められない時も、ほかの物（フォルダ）は消さない
     func testFailedSaveLeavesNoTempFile() throws {
         let blocker = file.appendingPathExtension("tmp")
         try FileManager.default.createDirectory(at: blocker, withIntermediateDirectories: true)

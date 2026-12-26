@@ -51,8 +51,7 @@ import IkesuFeatures
         LiveLinks(identity: DeviceIdentity(secrets: secrets))
     }
 
-    /// 接続を作っても、始めない: 待ち受けた口には、作った接続が届かない。
-    /// 作った後で、こちらから1本つなぎ、待ちの列に届いた接続がその1本だけであることを見る（時間では待たない: 接続が済めば、待ちの列に入っている）
+    /// 接続を作っても、始めない: 1本を作っただけにして、後から作った2本を1本ずつ始めて届かせる。その間に、作っただけの接続は届かない
     func testMakeLinkDoesNotConnectToTheRelay() throws {
         let listener = socket(AF_INET, SOCK_STREAM, 0)
         XCTAssertGreaterThanOrEqual(listener, 0)
@@ -72,28 +71,35 @@ import IkesuFeatures
         XCTAssertNotEqual(port, 0)
         _ = fcntl(listener, F_SETFL, O_NONBLOCK)
 
-        let link = try links().makeLink(for: machine(relay: "ws://127.0.0.1:\(port)"))
-        XCTAssertNotNil(link as AnyObject)
-
-        let mine = socket(AF_INET, SOCK_STREAM, 0)
-        defer { close(mine) }
-        var target = loopbackAddress(port: port)
-        let connected = withUnsafePointer(to: &target) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(mine, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        let relay = "ws://127.0.0.1:\(port)"
+        let idle = try links().makeLink(for: machine(relay: relay, room: b64(1)))
+        defer { idle.close() }
+        var requests: [String] = []
+        for room in [b64(8), b64(9)] {
+            let started = try links().makeLink(for: machine(relay: relay, room: room))
+            started.start()
+            defer { started.close() }
+            // 始めた1本が届くまで、届いた接続の最初の行を集める（状態を見て待つ。上限は1回2秒）
+            while !requests.contains(where: { $0.contains(room) }) {
+                requests.append(try XCTUnwrap(nextRequest(listener), "始めた1本が届く"))
+            }
         }
-        XCTAssertEqual(connected, 0, "こちらからの1本はつながる")
+        XCTAssertEqual(requests.count, 2)
+        XCTAssertFalse(requests.contains { $0.contains(b64(1)) }, "作っただけの方は、始まっていない")
+    }
 
-        // こちらの1本が待ちの列に入るまで、状態を見て待つ（上限2秒）。入ったら、列を空になるまで数える
+    /// 次に届いた接続の、最初に届いた文字（2秒来なければ nil）
+    private func nextRequest(_ listener: Int32) -> String? {
         var ready = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
-        XCTAssertEqual(poll(&ready, 1, 2_000), 1, "こちらからの1本が待ちの列に入る")
-        var waiting = 0
-        while true {
-            let accepted = accept(listener, nil, nil)
-            if accepted < 0 { break }
-            close(accepted)
-            waiting += 1
-        }
-        XCTAssertEqual(waiting, 1, "作っただけの接続は、届いていない")
+        guard poll(&ready, 1, 2_000) == 1 else { return nil }
+        let arrived = accept(listener, nil, nil)
+        guard arrived >= 0 else { return nil }
+        defer { close(arrived) }
+        var readable = pollfd(fd: arrived, events: Int16(POLLIN), revents: 0)
+        guard poll(&readable, 1, 2_000) == 1 else { return nil }
+        var buffer = [UInt8](repeating: 0, count: 4_096)
+        let count = recv(arrived, &buffer, buffer.count, 0)
+        return count > 0 ? String(decoding: buffer.prefix(count), as: UTF8.self) : nil
     }
 
     private func loopbackAddress(port: UInt16) -> sockaddr_in {

@@ -9,6 +9,7 @@ import IkesuFeatures
 final class MemorySecrets: SecretStoring {
     var items: [String: Data] = [:]
     var readError = false
+    var writeError = false
     var writes = 0
     var deletes = 0
     func read(_ key: String) throws -> Data? {
@@ -16,6 +17,7 @@ final class MemorySecrets: SecretStoring {
         return items[key]
     }
     func write(_ key: String, _ value: Data) throws {
+        if writeError { throw KeychainError(status: errSecInteractionNotAllowed) }
         writes += 1
         items[key] = value
     }
