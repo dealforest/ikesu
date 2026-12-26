@@ -277,6 +277,7 @@ AppModel (@MainActor, @Observable)
 ### 5.1 端末の包み方
 
 - `TerminalView` の上に、同じ大きさの透明な `UIView`（`TerminalTouchView`）を重ね、指とポインタの操作は全部そこで受ける。`TerminalView` は `isUserInteractionEnabled = false` にする。SwiftTerm の自前の選択・リンク・マウス報告・キーボードは使わない（Android 版も `onInterceptTouchEvent` で全部受けている。`ScreenActivity.kt:1430`）。
+- **端のぼかしを切る**: iOS 26 は、スクロールする部品（SwiftTerm の `TerminalView` も）が画面の端の帯に重なると、端に自動でぼかしを付ける。端の行の文字と絵が薄れて、外へにじむ（実測: 赤 255 が 163 になる）。端末を作る所で、4つの端（`topEdgeEffect`・`bottomEdgeEffect`・`leftEdgeEffect`・`rightEdgeEffect`）を隠す。
 - こうすると `TerminalView` は利用者の入力を作らないので、`TerminalViewDelegate.send` に来るのは端末の自動応答だけになる。これを `TerminalReplyFilter` に通し、残ったものだけを `screen_reply` で送る。bridge が `screen_opened` に `terminal_reply: true` を付けたときだけ送る。
 - `feed` の前に `TerminalInputFilter` を通す（5.2節）。順は「合図の切り出し（`NativeUiScanner`）→ 守り → 端末」。
 - `clipboardCopy` は何もしない（OSC 52 でクリップボードを書かせない。守りでも OSC 52 を捨てる）。`requestOpenLink`・`bell` も何もしない。
