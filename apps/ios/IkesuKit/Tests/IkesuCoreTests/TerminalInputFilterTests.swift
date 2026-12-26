@@ -369,6 +369,59 @@ final class TerminalInputFilterTests: XCTestCase {
         XCTAssertTrue(drops(kitty("a=t,t=d,f=100,i=3,m=0;AAAAAAAA")))                                              // IHDR に足りない
     }
 
+    /// PNG の塊を並べた物。中身は 0 で埋める（守りは、塊の頭だけを見る）
+    private func png(_ chunks: [(String, Int)]) -> [UInt8] {
+        func be(_ n: Int) -> [UInt8] { [24, 16, 8, 0].map { UInt8((n >> $0) & 0xFF) } }
+        var out: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A] + be(13) + Array("IHDR".utf8) + be(2) + be(2) + [8, 2, 0, 0, 0] + be(0)
+        for (type, length) in chunks { out += be(length) + Array(type.utf8) + [UInt8](repeating: 0, count: length) + be(0) }
+        return out
+    }
+
+    /// 転送の列にする。1片の base64 は step 文字
+    private func transfer(_ bytes: [UInt8], step: Int = 4_096) -> [String] {
+        var rest = Substring(Data(bytes).base64EncodedString()), out: [String] = []
+        while !rest.isEmpty {
+            let piece = rest.prefix(step)
+            rest = rest.dropFirst(step)
+            out.append(kitty((out.isEmpty ? "a=t,t=d,f=100,i=3," : "") + "m=\(rest.isEmpty ? 0 : 1);\(piece)"))
+        }
+        return out
+    }
+
+    /// 圧縮した付け足しの塊は、合計 64 KB まで。端末は、表示のたびに塊を全部ほどく
+    func testKittyPNGPackedTextIsLimited() {
+        let limit = 64 << 10
+        for (chunks, fits) in [
+            ([("zTXt", limit), ("IDAT", 9)], true),
+            ([("zTXt", limit + 1), ("IDAT", 9)], false),
+            ([("iCCP", 3_000), ("zTXt", 30_000), ("iTXt", limit - 33_000), ("IDAT", 9)], true),
+            ([("iCCP", 3_000), ("zTXt", 30_000), ("iTXt", limit - 32_999), ("IDAT", 9)], false),
+            ([("IDAT", 9), ("zTXt", 40_000), ("zTXt", 40_000)], false),
+            ([("tEXt", 200_000), ("IDAT", 200_000)], true),
+        ] as [([(String, Int)], Bool)] {
+            let sent = transfer(png(chunks)).joined()
+            if fits {
+                XCTAssertEqual(run(sent), sent, "\(chunks)")
+            } else {
+                let out = run(sent)
+                XCTAssertTrue(out.isEmpty || out.hasSuffix(kitty("a=d,d=I,i=3,q=2;")), "始めから渡さないか、途中で捨てさせる: \(chunks)")
+                XCTAssertFalse(out.contains("m=0"), "最後の片を渡さない: \(chunks)")
+            }
+        }
+        XCTAssertTrue(passes(transfer(Array(png([("zTXt", limit)]).prefix(45))).joined()), "1片だけの時（長さは、頭に書いてある値）")
+        XCTAssertTrue(drops(transfer(Array(png([("zTXt", limit + 1)]).prefix(45))).joined()), "1片だけの時も見る")
+    }
+
+    /// 塊の頭がどの片の境目にかかっても、同じ所で止まる
+    func testKittyPNGChunkHeadersAreFoundAcrossPieces() {
+        for shift in 0..<12 {
+            let bytes = png([("tEXt", shift), ("zTXt", (64 << 10) + 1)])
+            for step in [32, 36, 64, 4_096] { XCTAssertFalse(run(transfer(bytes, step: step).joined()).contains("m=0"), "\(shift) \(step)") }
+            let fits = transfer(png([("tEXt", shift), ("zTXt", 64 << 10), ("IDAT", 3)]), step: 36).joined()
+            XCTAssertEqual(run(fits), fits, "\(shift)")
+        }
+    }
+
     func testKittyPNGWithoutIHDRNameIsDropped() throws {
         var bytes = [UInt8](try XCTUnwrap(Data(base64Encoded: pngHead(width: 2, height: 2))))
         bytes[12] = 0x58   // "XHDR"

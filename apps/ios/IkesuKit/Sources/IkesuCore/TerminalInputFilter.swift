@@ -8,14 +8,14 @@ public struct TerminalInputFilter {
         public var cellScalars: Int, cellKinds: Int   // 1マスに重なる文字の数（元の字を含む）、端末の字の表に入る字の種類
         public var csiBytes: Int, csiParams: Int, csiMaxValue: Int
         public var oscBytes: Int
-        public var kittyChunkBytes: Int, kittyImageBytes: Int, kittyTotalBytes: Int, kittyPixels: Int, kittyImages: Int   // kittyImages は、置いている画像の数（番号の数）の上限
+        public var kittyChunkBytes: Int, kittyImageBytes: Int, kittyTotalBytes: Int, kittyPixels: Int, kittyPackedText: Int, kittyImages: Int   // kittyPackedText は、PNG の圧縮した付け足しの塊（zTXt・iTXt・iCCP）の長さの合計の上限。 kittyImages は、置いている画像の数（番号の数）の上限
         public var kittyDisplayFactor: Int, kittyDisplayMax: Int, kittyDisplayCells: Int   // 表示の c・r の上限（列数・行数の何倍か、絶対の上限、面積）
         public var kittyPlacedScreens: Int, kittyPlacements: Int   // 置いている表示の面積の合計（画面の何枚分か）と、数の上限
         public init() {
             cellScalars = 16; cellKinds = 100_000
             csiBytes = 512; csiParams = 64; csiMaxValue = 65_535
             oscBytes = 4_096
-            kittyChunkBytes = 4_096; kittyImageBytes = 64 << 20; kittyTotalBytes = 128 << 20; kittyPixels = 16_000_000; kittyImages = 10_000
+            kittyChunkBytes = 4_096; kittyImageBytes = 64 << 20; kittyTotalBytes = 128 << 20; kittyPixels = 16_000_000; kittyPackedText = 64 << 10; kittyImages = 10_000
             kittyDisplayFactor = 4; kittyDisplayMax = 1_000; kittyDisplayCells = 100_000
             kittyPlacedScreens = 8; kittyPlacements = 10_000
         }
@@ -34,6 +34,7 @@ public struct TerminalInputFilter {
         let id: Int
         var base64: Int      // ここまでに受けた base64 の長さ（端末へ渡した分）
         let expected: Int?   // 復号した長さの上限（PNG は nil）
+        var chunks: PNGChunkScan?   // PNG の塊の頭を追う（PNG だけ）
     }
 
     private enum KittyForm { case start, continuation, display, imageDelete, placementDelete }
@@ -540,9 +541,13 @@ public struct TerminalInputFilter {
         // 1片で終わる空の転送は、置いた画像として数えない（始めから通さない）。分割の始めが空でも、続きで合計が要る
         guard !p.isEmpty || more == 1 else { return }
         guard validPayload(p, final: more == 0, prior: 0), p.count <= limits.kittyImageBytes else { return }
+        var chunks: PNGChunkScan?
         if format == 100 {   // PNG は、最初の片の IHDR の大きさを見る
             guard let png = Self.pngSize(p), png.width >= 1, png.height >= 1,
                   png.width <= limits.kittyPixels / png.height else { return }
+            chunks = PNGChunkScan()
+            chunks?.add(base64: p)
+            guard chunks?.packedText ?? 0 <= limits.kittyPackedText else { return }
         }
         if let expected, !Self.sizeFits(Self.decodedLength(base64: p.count, pad: more == 0 ? Self.trailingPad(p) : 0), expected, final: more == 0) {
             return
@@ -553,7 +558,7 @@ public struct TerminalInputFilter {
         Self.emit(c.body, &out)
         totalBytes += p.count
         if more == 1 {
-            transfer = Transfer(id: id, base64: p.count, expected: expected)
+            transfer = Transfer(id: id, base64: p.count, expected: expected, chunks: chunks)
         } else {
             complete(id, p.count)
         }
@@ -575,6 +580,11 @@ public struct TerminalInputFilter {
         guard validPayload(c.payload, final: final, prior: t.base64),
               t.base64 + n <= limits.kittyImageBytes,
               totalBytes + n <= limits.kittyTotalBytes else {
+            interrupt(&out)
+            return
+        }
+        t.chunks?.add(base64: c.payload)
+        if let chunks = t.chunks, chunks.packedText > limits.kittyPackedText {
             interrupt(&out)
             return
         }
@@ -714,7 +724,7 @@ public struct TerminalInputFilter {
         return (be32(16), be32(20))
     }
 
-    private static func base64Value(_ c: UInt8) -> Int? {
+    static func base64Value(_ c: UInt8) -> Int? {
         switch c {
         case 0x41...0x5A: return Int(c) - 0x41
         case 0x61...0x7A: return Int(c) - 0x61 + 26
