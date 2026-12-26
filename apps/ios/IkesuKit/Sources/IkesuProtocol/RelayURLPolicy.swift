@@ -1,6 +1,6 @@
 import Foundation
 public struct RelayURLPolicy: Sendable {
-    public var allowInsecureLoopback: Bool   // 既定 false。true を渡すのは App/TestHooks だけ（T31 の検査が、配布するソースに `allowInsecureLoopback: true` が無いことを見る）
+    public var allowInsecureLoopback: Bool   // 既定 false。true を渡すのは App/TestHooks だけ（配布するソースに、真にする所が無いことを scripts/check-release.sh が見る）
     public init(allowInsecureLoopback: Bool = false) { self.allowInsecureLoopback = allowInsecureLoopback }
     public func accepts(_ url: String) -> Bool {   // wss でホストあり、userinfo・query・fragment なし、パスが空か "/"（devices.go:203-206）。 allowInsecureLoopback のときだけ ws://127.0.0.1・localhost・[::1] も可
         guard hasRelayShape(url), let c = URLComponents(string: url) else { return false }
