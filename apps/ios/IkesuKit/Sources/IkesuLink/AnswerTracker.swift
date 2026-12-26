@@ -62,7 +62,9 @@ public enum AnswerOutcome: Equatable, Sendable {
     @ObservationIgnored private let connections: ConnectionManager
     @ObservationIgnored private let maxMessage: Int   // 1通の上限（NoiseSession.maxMessage。これを超える回答は、送信待ちを作らずに断る）
     @ObservationIgnored private let window: Int       // PC ごとの、結果待ちの合計の上限（これ以下なら、次の1件を送る）
+    @ObservationIgnored private let maxInFlight: Int  // PC ごとの、結果待ちの件数の上限
     static let defaultWindow = 134_217_728            // 結果待ちの合計の上限（128 MiB）
+    static let defaultMaxInFlight = 64                // 結果待ちの件数の上限（送信待ちの列は、画面の操作なども入れて 256 通まで。回答だけで使い切らない）
     static let tooLargeText = "回答が大きすぎて送れません。コメントか画像を減らしてください"
     private var drafts: [String: Draft] = [:]
     private var pending: [String: Pending] = [:]
@@ -74,22 +76,36 @@ public enum AnswerOutcome: Equatable, Sendable {
         self.connections = connections
         self.maxMessage = NoiseSession.maxMessage
         self.window = Self.defaultWindow
+        self.maxInFlight = Self.defaultMaxInFlight
     }
 
     /// 試験用（internal）。1通の上限と、結果待ちの合計の上限を変えられる（大きな回答の試験を、小さな値で行うため）
-    init(connections: ConnectionManager, maxMessage: Int, window: Int) {
+    init(connections: ConnectionManager, maxMessage: Int, window: Int, maxInFlight: Int = AnswerTracker.defaultMaxInFlight) {
         self.connections = connections
         self.maxMessage = maxMessage
         self.window = window
+        self.maxInFlight = maxInFlight
     }
 
     /// 回答の大きさの見積もり（上限の判定に使う。実際の本体より小さくならないように多めに見る）:
-    /// 固定分 4096・画像は base64 の長さ（＋項目の分 8）・文字（判断の id・選択肢・コメント）は UTF-8 の長さの6倍（JSON の \uXXXX の逃がしを含む）
+    /// 固定分 4096・画像は base64 の長さ（＋項目の分 8）・文字（判断の id・選択肢・コメント）は逃がした後の長さ。
+    /// 本当の大きさに近いので、書き出して数え直すのは、上限のすぐ手前（4096 バイトの中）だけ
     private static func estimatedSize(remoteId: String, options: [String], text: String, images: [Data]) -> Int {
-        var total = 4096 + 6 * (remoteId.utf8.count + text.utf8.count)
+        var total = 4096 + escapedLength(remoteId) + escapedLength(text)
         for image in images { total += (image.count + 2) / 3 * 4 + 8 }
-        for option in options { total += 6 * option.utf8.count + 8 }
+        for option in options { total += escapedLength(option) + 8 }
         return total
+    }
+
+    /// JSON の文字列に逃がした後の長さ（多めに見る: 制御文字は全部 \u00XX の6バイト。スラッシュは逃がさない = JSONValue.serialized と同じ）
+    static func escapedLength(_ s: String) -> Int {
+        s.utf8.reduce(0) { sum, byte in
+            switch byte {
+            case 0x22, 0x5C: return sum + 2           // " と \
+            case 0..<0x20, 0x7F: return sum + 6
+            default: return sum + 1
+            }
+        }
     }
 
     /// 判断待ちの id（"<PC の UUID>~<PC 側の id>"）の、PC の部分。最初の "~" の前（結合文字があっても、"~" のスカラーだけで切る）
@@ -122,22 +138,33 @@ public enum AnswerOutcome: Equatable, Sendable {
     }
 
     /// PC ごとに、再接続待ちの回答を送る。**3つの入口（submit・operable・結果を受け入れた後）が、ここを通る**。
-    /// 固めた順に見て、「結果待ちの合計 + 次の1件」が window 以下、または結果待ちが1件も無いなら送る。収まらない物・送れなかった物が出たら、そこで止める（順を崩さない）
+    /// 固めた順に見て、結果待ちに足してよい物（fits）を送る。収まらない物・送れなかった物が出たら、そこで止める（順を崩さない）
     private func sendWaiting(source: String) {
         guard connections.sources[source]?.auth == .operable else { return }   // 握手だけでは送らない
         let waiting = pending
             .filter { $0.value.frozen.source == source && $0.value.state == .awaitingReconnect }
             .sorted { $0.value.order < $1.value.order }
+        var flight = inFlight(source: source)   // 1回だけ数え、積めた分を足していく
         for (id, entry) in waiting {
-            guard fitsWindow(entry), transmit(entry.frozen) else { break }
+            guard fits(entry, flight), transmit(entry.frozen) else { break }
             pending[id]?.state = .sending
+            flight.count += 1
+            flight.bytes += entry.size
         }
     }
 
-    /// その PC の結果待ちに、この1件を足してよいか（合計が window 以下、または結果待ちが1件も無い）
-    private func fitsWindow(_ next: Pending) -> Bool {
-        let flying = pending.values.filter { $0.frozen.source == next.frozen.source && $0.state == .sending }
-        return flying.isEmpty || flying.reduce(next.size) { $0 + $1.size } <= window
+    /// その PC の結果待ちの、件数と大きさの合計
+    private func inFlight(source: String) -> (count: Int, bytes: Int) {
+        pending.values.reduce(into: (count: 0, bytes: 0)) { sum, entry in
+            guard entry.frozen.source == source, entry.state == .sending else { return }
+            sum.count += 1
+            sum.bytes += entry.size
+        }
+    }
+
+    /// 結果待ちに、この1件を足してよいか: 件数が上限より少なく、合計が window 以下。結果待ちが1件も無ければ、大きさに関係なくよい
+    private func fits(_ next: Pending, _ flight: (count: Int, bytes: Int)) -> Bool {
+        flight.count == 0 || (flight.count < maxInFlight && flight.bytes + next.size <= window)
     }
 
     /// 送る前の判定: その PC が操作できて、判断待ちが見出しだけ・閲覧のみでない
@@ -271,7 +298,7 @@ public enum AnswerOutcome: Equatable, Sendable {
         guard let id = pending.first(where: { $0.value.state == .unknown && $0.value.frozen.sequence == sequence })?.key,
               let entry = pending[id] else { return false }
         guard connections.sources[entry.frozen.source]?.auth == .operable else { return false }
-        guard fitsWindow(entry), transmit(entry.frozen) else { return false }   // 大きな回答の結果待ちが残っている間も、積めなかった時と同じ（あふれて切断しない）
+        guard fits(entry, inFlight(source: entry.frozen.source)), transmit(entry.frozen) else { return false }   // 大きな回答の結果待ちが残っている間も、積めなかった時と同じ（あふれて切断しない）
         pending[id]?.state = .sending
         return true
     }

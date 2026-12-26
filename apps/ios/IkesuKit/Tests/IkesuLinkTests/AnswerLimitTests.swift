@@ -152,6 +152,57 @@ final class AnswerLimitTests: XCTestCase {
         XCTAssertEqual(f.answers.status(for: "A~d1"), .sending)
     }
 
+    // MARK: 結果待ちの件数（小さな回答がたくさん並んでも、送信待ちの列を回答だけで使い切らない）
+
+    func testManySmallAnswersAreSentUpToTheCountLimitThenOnePerResult() async throws {
+        let ids = (1...5).map { "d\($0)" }
+        let f = AnswerFixture(maxMessage: 100_000, window: 10_000_000, maxInFlight: 3)
+        try await f.addOperablePC("A", decisions: ids)
+        let seqs = ids.map { f.submit("A~" + $0, options: ["o2"], text: "") }
+        XCTAssertEqual(sentIDs(f, "A"), ["d1", "d2", "d3"], "3件ちょうどまで")
+        XCTAssertEqual(f.answers.status(for: "A~d4"), .awaitingReconnect)
+        f.answers.handle(result: result(seqs[1]), source: "A")
+        XCTAssertEqual(sentIDs(f, "A"), ["d1", "d2", "d3", "d4"], "1件の結果で、次の1件だけ")
+        f.answers.handle(result: result(seqs[0], "unknown"), source: "A")
+        XCTAssertEqual(sentIDs(f, "A"), ["d1", "d2", "d3", "d4", "d5"])
+        XCTAssertFalse(f.answers.retryUnknown(sequence: seqs[0]), "確認の押し直しも、件数の上限を通る")
+        f.answers.handle(result: result(seqs[2]), source: "A")
+        XCTAssertTrue(f.answers.retryUnknown(sequence: seqs[0]))
+    }
+
+    func testCountLimitHoldsAgainAfterReconnect() async throws {
+        let ids = (1...4).map { "d\($0)" }
+        let f = AnswerFixture(maxMessage: 100_000, window: 10_000_000, maxInFlight: 2)
+        try await f.addOperablePC("A", decisions: ids)
+        let seqs = ids.map { f.submit("A~" + $0, options: ["o2"], text: "") }
+        try await f.drop("A")
+        XCTAssertEqual(f.answers.awaitReconnect(source: "A"), 2)
+        try await f.reconnectHandshake("A")
+        try await f.authenticate("A")
+        let before = f.sentAnswers("A").count
+        f.answers.operable(source: "A")
+        XCTAssertEqual(Array(sentIDs(f, "A").dropFirst(before)), ["d1", "d2"], "つなぎ直した後も、上限の件数まで")
+        for seq in seqs { f.answers.handle(result: result(seq), source: "A") }
+        XCTAssertEqual(Array(sentIDs(f, "A").dropFirst(before)), ids, "結果が届くたびに、固めた順に全部出る")
+        XCTAssertEqual(f.answers.pendingCount, 0)
+    }
+
+    func testTheCountLimitLeavesRoomInTheSendQueue() {
+        XCTAssertLessThanOrEqual(AnswerTracker.defaultMaxInFlight, 128, "送信待ちの列（256 通）の半分まで")
+    }
+
+    // MARK: 大きさの見積もり
+
+    func testEscapedLengthIsNeverSmallerThanTheRealJSONAndExactForPlainText() {
+        func real(_ s: String) -> Int { JSONValue.string(s).serialized().count - 2 }   // 両端の " を除く
+        for s in ["", "abc", "日本語のコメント", "a/b", "\"quoted\" \\ back", "tab\tline\nreturn\r", "\u{1}\u{1f}\u{7f}", "絵文字😀\u{2028}"] {
+            XCTAssertGreaterThanOrEqual(AnswerTracker.escapedLength(s), real(s), s.debugDescription)
+        }
+        for s in ["", "abc", "日本語のコメント", "a/b", "\"quoted\" \\ back", "絵文字😀"] {
+            XCTAssertEqual(AnswerTracker.escapedLength(s), real(s), s.debugDescription)
+        }
+    }
+
     func testRetryOfUnknownWaitsWhileAnotherLargeAnswerIsInFlight() async throws {
         // 「保存状態を確認」も、結果待ちの合計の上限を通る（一緒に積んで列をあふれさせない）
         let text = String(repeating: "u", count: 300)
