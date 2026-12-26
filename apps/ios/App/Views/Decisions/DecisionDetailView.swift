@@ -53,7 +53,7 @@ struct DecisionDetailView: View {
                         .foregroundStyle(.red)
                         .textSelection(.enabled)
                 }
-                answerControls
+                if !detail.locked { answerControls }   // 鍵がかかっている間は、見出しと「解除」だけ
             }
             .padding()
         }
@@ -74,7 +74,7 @@ struct DecisionDetailView: View {
         case .lockedHeading(let text):
             Text(text).font(.headline).textSelection(.enabled)
         case .lockedNote:
-            LockedNoteView(app: app)
+            LockedNoteView(app: app).background(TestMark(id: "mark.decisions.locked"))
         case .readOnlyBanner(let connected):
             ReadOnlyBannerView(app: app, connected: connected)
         case .questionLabel(let text):

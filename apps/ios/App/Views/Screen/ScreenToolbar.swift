@@ -80,7 +80,8 @@ struct ScreenToolbar: View {
                         .accessibilityIdentifier("screen.bell.count")
                 }
             }
-            .frame(minHeight: 36)
+            .frame(minWidth: 36, minHeight: 36)
+            .contentShape(Rectangle())
         }
         .fixedSize()
         .accessibilityLabel("判断待ち")
