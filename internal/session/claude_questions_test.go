@@ -274,3 +274,89 @@ func TestClaudeQuestionSkipsMalformedCall(t *testing.T) {
 		t.Fatalf("questions after a malformed call: %+v %v", got, ok)
 	}
 }
+
+// The app loop asks this before it uses what was read elsewhere.
+func TestClaudeTranscriptVersionNoticesChanges(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "projects", "project")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const id = "66666666-6666-6666-6666-666666666666"
+	path := filepath.Join(dir, id+".jsonl")
+	row := `{"sessionId":"` + id + `"}` + "\n"
+	if err := os.WriteFile(path, []byte(row), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var cache ClaudeQuestionCache
+	if cache.Version().Current() {
+		t.Fatal("nothing was read yet")
+	}
+	read := func() ClaudeTranscriptVersion {
+		t.Helper()
+		if _, ok := cache.ReadAll(root, id); !ok {
+			t.Fatal("unreadable")
+		}
+		v := cache.Version()
+		if !v.Current() {
+			t.Fatal("changed by reading")
+		}
+		return v
+	}
+	for name, change := range map[string]func() error{
+		"grown":   func() error { return os.WriteFile(path, []byte(row+row), 0o600) },
+		"touched": func() error { return os.Chtimes(path, time.Time{}, time.Now().Add(time.Hour)) },
+		"replaced": func() error {
+			info, err := os.Stat(path)
+			if err != nil {
+				return err
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(path+".new", data, 0o600); err != nil {
+				return err
+			}
+			if err := os.Chtimes(path+".new", info.ModTime(), info.ModTime()); err != nil {
+				return err
+			}
+			return os.Rename(path+".new", path)
+		},
+	} {
+		if err := os.WriteFile(path, []byte(row), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		v := read()
+		if err := change(); err != nil {
+			t.Fatal(err)
+		}
+		if v.Current() {
+			t.Errorf("%s: still current", name)
+		}
+	}
+	v := read()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if v.Current() {
+		t.Error("removed: still current")
+	}
+}
+
+func TestClaudeFullReadsOfAHugeTranscriptAreRarer(t *testing.T) {
+	for _, c := range []struct {
+		took, ago time.Duration
+		due       bool
+	}{
+		{10 * time.Millisecond, 59 * time.Second, false},
+		{10 * time.Millisecond, 61 * time.Second, true},
+		{3 * time.Second, 299 * time.Second, false},
+		{3 * time.Second, 301 * time.Second, true},
+	} {
+		cache := ClaudeQuestionCache{fullTook: c.took, fullAt: time.Now().Add(-c.ago)}
+		if got := cache.fullReadDue(); got != c.due {
+			t.Errorf("took %v, %v ago: due=%v", c.took, c.ago, got)
+		}
+	}
+}

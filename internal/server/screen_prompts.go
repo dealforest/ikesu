@@ -334,7 +334,7 @@ func (h *screenPromptHub) scan(s *Server) {
 					same = matchesClaudeDisplay(w.prompt, p, display)
 				}
 				if same && w.transcriptID == "" && w.decisionID != "" {
-					if !s.claudeDecisionMatchesIdentity(pid, w.decisionID, transcriptID) {
+					if !s.claudeDecisionMatchesIdentity(pid, w.decisionID, transcriptID, s.claudeTranscriptScan(pid).latest.read) {
 						if h.claudeRestore == nil {
 							h.claudeRestore = map[string]int{}
 						}

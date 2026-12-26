@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -69,16 +70,30 @@ func claudePermissionPath(pane *runtime.Pane) (string, os.FileInfo, error) {
 	return paths[0], info, nil
 }
 
+// readFileFrom reads what a file holds after offset: a transcript can be
+// gigabytes, and only what was added after the answer matters.
+func readFileFrom(path string, offset int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if _, err := f.Seek(offset, io.SeekStart); err != nil {
+		return nil, err
+	}
+	return io.ReadAll(f)
+}
+
 func claudePermissionReceipt(path, toolID, text string, previous os.FileInfo) (bool, error) {
 	info, err := os.Stat(path)
 	if err != nil || previous == nil || !os.SameFile(info, previous) || info.Size() < previous.Size() {
 		return false, fmt.Errorf("Claude transcript changed")
 	}
-	data, err := os.ReadFile(path)
+	data, err := readFileFrom(path, previous.Size())
 	if err != nil {
 		return false, err
 	}
-	for _, line := range strings.Split(string(data[previous.Size():]), "\n") {
+	for _, line := range strings.Split(string(data), "\n") {
 		var row claudePermissionRecord
 		if json.Unmarshal([]byte(line), &row) != nil || row.Type != "user" || row.ToolDenialKind != "user-rejected" || row.UserFeedback != text || row.PermissionDecision != nil && row.PermissionDecision.Decision != "reject" {
 			continue
@@ -105,11 +120,11 @@ func claudePermissionReceiptAny(path, text string, previous os.FileInfo) (bool, 
 	if err != nil || previous == nil || !os.SameFile(info, previous) || info.Size() < previous.Size() {
 		return false, fmt.Errorf("Claude transcript changed")
 	}
-	data, err := os.ReadFile(path)
+	data, err := readFileFrom(path, previous.Size())
 	if err != nil {
 		return false, err
 	}
-	for _, line := range strings.Split(string(data[previous.Size():]), "\n") {
+	for _, line := range strings.Split(string(data), "\n") {
 		var row claudePermissionRecord
 		if json.Unmarshal([]byte(line), &row) != nil || row.Type != "user" || row.ToolDenialKind != "user-rejected" || row.UserFeedback != text || row.PermissionDecision != nil && row.PermissionDecision.Decision != "reject" {
 			continue

@@ -49,10 +49,46 @@ type ClaudeQuestionCache struct {
 	matched   bool
 	// noPending: the last ReadAll read the session and found no unanswered question.
 	noPending bool
+	// fullTook is how long the last full read took.
+	fullTook time.Duration
+}
+
+// ClaudeTranscriptVersion is a transcript file as one ReadAll saw it.
+type ClaudeTranscriptVersion struct {
+	path     string
+	info     os.FileInfo
+	size     int64
+	modified time.Time
+}
+
+// Version is the file the last successful ReadAll read.
+func (cache *ClaudeQuestionCache) Version() ClaudeTranscriptVersion {
+	return ClaudeTranscriptVersion{path: cache.path, info: cache.fileInfo, size: cache.size, modified: cache.modified}
+}
+
+// LastFullRead is when the whole transcript was last read.
+func (cache *ClaudeQuestionCache) LastFullRead() time.Time { return cache.fullAt }
+
+// Current reports whether the file is still the one that was read. It only
+// looks the file up, so its cost does not grow with the transcript.
+func (v ClaudeTranscriptVersion) Current() bool {
+	if v.info == nil {
+		return false
+	}
+	info, err := os.Stat(v.path)
+	return err == nil && os.SameFile(v.info, info) && v.size == info.Size() && v.modified.Equal(info.ModTime())
 }
 
 const transcriptAnchorBytes int64 = 4096
 const transcriptFullReadInterval = 60 * time.Second
+
+// transcriptFullReadShare keeps repeated full reads of a huge transcript (3.3s
+// for 1.9 GB) to about 1% of the time a question stays on screen.
+const transcriptFullReadShare = 100
+
+func (cache *ClaudeQuestionCache) fullReadDue() bool {
+	return time.Since(cache.fullAt) >= max(transcriptFullReadInterval, transcriptFullReadShare*cache.fullTook)
+}
 
 func transcriptAnchor(f *os.File, offset int64) ([sha256.Size]byte, int64, error) {
 	start := max(int64(0), offset-transcriptAnchorBytes)
@@ -109,12 +145,13 @@ func (cache *ClaudeQuestionCache) ReadAll(root, sessionID string) ([]ClaudeQuest
 }
 
 func (cache *ClaudeQuestionCache) readAll(root, sessionID string) ([]ClaudeQuestion, bool) {
+	began := time.Now()
 	if !SafeSessionID(sessionID) {
 		return nil, false
 	}
 	var paths []string
 	projects := filepath.Join(root, "projects")
-	if cache.valid && cache.sessionID == sessionID && strings.HasPrefix(cache.path, projects+string(filepath.Separator)) && time.Since(cache.fullAt) < transcriptFullReadInterval {
+	if cache.valid && cache.sessionID == sessionID && strings.HasPrefix(cache.path, projects+string(filepath.Separator)) && !cache.fullReadDue() {
 		// Between full reads, reuse the found path instead of walking every
 		// project directory (thousands of files) on each scan.
 		if _, err := os.Stat(cache.path); err == nil {
@@ -141,7 +178,7 @@ func (cache *ClaudeQuestionCache) readAll(root, sessionID string) ([]ClaudeQuest
 		return nil, false
 	}
 	sameFile := cache.valid && cache.path == paths[0] && cache.sessionID == sessionID && os.SameFile(cache.fileInfo, info)
-	fullDue := time.Since(cache.fullAt) >= transcriptFullReadInterval
+	fullDue := cache.fullReadDue()
 	if sameFile && !fullDue && cache.size == info.Size() && cache.modified.Equal(info.ModTime()) {
 		cache.bytesRead = 0
 		return cache.questions, true
@@ -279,6 +316,7 @@ func (cache *ClaudeQuestionCache) readAll(root, sessionID string) ([]ClaudeQuest
 		cache.pending, cache.answered, cache.matched = pending, answered, matched
 		if !incremental {
 			cache.fullAt = time.Now()
+			cache.fullTook = cache.fullAt.Sub(began)
 		}
 		cache.bytesRead = counted.n + anchorBytes
 	}

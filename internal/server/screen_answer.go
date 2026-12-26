@@ -60,7 +60,10 @@ func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams
 		if current == nil {
 			return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "cannot verify the recorded question against the current screen"}
 		}
-		id, _, matched, _, _ := s.claudeTranscriptPrompt(pid, current)
+		id, _, matched, _, _, unread := s.claudeTranscriptPrompt(pid, current)
+		if unread {
+			return nil, 0, &api.Error{Code: errClaudeTranscriptUnread, Message: "cannot verify the recorded question against the current screen"}
+		}
 		if !matched || id != w.transcriptID {
 			return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "cannot verify the recorded question against the current screen"}
 		}
@@ -83,12 +86,15 @@ func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams
 				}
 			}
 		}
-		id, params, matched, unverified, resolved := s.claudeTranscriptPrompt(pid, current)
+		id, params, matched, unverified, resolved, unread := s.claudeTranscriptPrompt(pid, current)
+		if unread {
+			return nil, 0, &api.Error{Code: errClaudeTranscriptUnread, Message: "cannot verify the recorded question against the current screen"}
+		}
 		if unverified || resolved {
 			return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "cannot verify the recorded question against the current screen"}
 		}
 		if matched {
-			if !s.claudeDecisionMatchesIdentity(pid, d.DecisionID, id) {
+			if !s.claudeDecisionMatchesIdentity(pid, d.DecisionID, id, s.claudeTranscriptScan(pid).read) {
 				return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "recorded question does not match this decision"}
 			}
 			store, err := s.db()
@@ -227,7 +233,19 @@ func (s *Server) screenInputChecked(pid int, signature, data string, verify bool
 // check, when set, inspects the same screen read that the cursor is checked
 // against, in the app-loop turn that writes data.
 func (s *Server) screenInputCheckedPaste(pid int, signature, data string, verify bool, notesOpen *bool, cursor *int, paste bool, expectedText *string, check func(*screenprompt.Prompt) error) error {
-	err := fmt.Errorf("server stopped before input delivery")
+	for try := 1; ; try++ {
+		unread, err := s.screenInputOnce(pid, signature, data, verify, notesOpen, cursor, paste, expectedText, check)
+		if !unread || try == claudeTranscriptTries {
+			return err
+		}
+		s.refreshClaudeTranscript(pid)
+	}
+}
+
+// screenInputOnce writes nothing when it reports unread: the transcript has to
+// be read again, off the app loop, before the question can be verified.
+func (s *Server) screenInputOnce(pid int, signature, data string, verify bool, notesOpen *bool, cursor *int, paste bool, expectedText *string, check func(*screenprompt.Prompt) error) (unread bool, err error) {
+	err = fmt.Errorf("server stopped before input delivery")
 	s.app.Do(func() {
 		pane := s.sup.Get(pid)
 		if pane == nil || pane.Snapshot().Dead || !s.cfg.ScreenPrompts() {
@@ -258,7 +276,9 @@ func (s *Server) screenInputCheckedPaste(pid int, signature, data string, verify
 				return
 			}
 			if w := s.screenPrompts.watches[pid]; w != nil && w.transcriptID != "" {
-				id, _, ok, _, _ := s.claudeTranscriptPrompt(pid, p)
+				var id string
+				var ok bool
+				id, _, ok, _, _, unread = s.claudeTranscriptPrompt(pid, p)
 				if !ok || id != w.transcriptID {
 					err = fmt.Errorf("recorded question changed during input delivery")
 					return
@@ -297,7 +317,38 @@ func (s *Server) screenInputCheckedPaste(pid int, signature, data string, verify
 		sequence := watch.answerInputSequence
 		_, err = pane.WriteScreenPrompt([]byte(data), &sequence, watch.permissionDeadline)
 	})
-	return err
+	return unread, err
+}
+
+// unreadClaudeTranscript reports the pane whose transcript must be read before
+// the decision can be answered, or 0. The client is told only that the question
+// could not be verified. It runs on the app loop.
+func (s *Server) unreadClaudeTranscript(req *api.Request, resp api.Response) int {
+	var p api.DecisionAnswerParams
+	if resp.Err == nil || resp.Err.Code != errClaudeTranscriptUnread {
+		return 0
+	}
+	resp.Err.Code = api.ErrDecisionStale
+	if req.DecodeParams(&p) != nil {
+		return 0
+	}
+	for pid, w := range s.screenPrompts.watches {
+		if w.decisionID == p.DecisionID {
+			return pid
+		}
+	}
+	return 0
+}
+
+// answerAfterReading repeats an answer that needs the pane's transcript, which
+// it reads off the app loop. answer runs the whole request again on the loop,
+// so an answer, a new question or a closed pane in between is noticed there.
+// It returns the pane that still has to be read, 0 for none.
+func (s *Server) answerAfterReading(pid int, answer func() (unread int)) {
+	for try := 1; pid != 0 && try < claudeTranscriptTries; try++ {
+		s.refreshClaudeTranscript(pid)
+		pid = answer()
+	}
 }
 
 func (s *Server) screenInputDelay() error {
