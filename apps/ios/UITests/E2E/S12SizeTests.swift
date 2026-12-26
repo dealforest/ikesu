@@ -43,7 +43,7 @@ final class S12SizeTests: E2ECase {
     private func waitForPortrait(_ app: XCUIApplication) {
         let root = element(app, "root.content")
         XCTAssertTrue(root.waitForExistence(timeout: 10), "画面の入れ物（root.content）が出ない")
-        XCTAssertTrue(waitUntil(20) { root.frame.width < root.frame.height }, "縦にならない（root.content: \(root.frame)）")
+        XCTAssertTrue(waitUntil(within: 20) { root.frame.width < root.frame.height }, "縦にならない（root.content: \(root.frame)）")
     }
 
     /// 判断待ち（s5-1）の行を開き、コメントの欄へ `abc` を入れる（パネルは開いたまま）
@@ -70,7 +70,7 @@ final class S12SizeTests: E2ECase {
         let enter = element(app, "screen.enter")
         enter.tap()
         enter.tap()
-        XCTAssertTrue(waitUntil(20) { self.sizeNow() != nil }, "PC 側の ~/s12.now ができない")
+        XCTAssertTrue(waitUntil(within: 20) { self.sizeNow() != nil }, "PC 側の ~/s12.now ができない")
         // キーボードを閉じる。閉じた後の大きさが a（閉じて、値が変わるのを待つ）
         let before = sizeNow() ?? ""
         let hide = element(app, "screen.keyboard.hide")
@@ -94,7 +94,7 @@ final class S12SizeTests: E2ECase {
         try fixtures.setBiometry(.approve)
         let app = fixtures.launchFresh()
         try fixtures.registerA(app: app)
-        waitForSendable(app)
+        waitForScreenReady(app)
 
         // (1) 縦で、大きさの a を控え、キーボードを閉じる。(2) 横にして、値が変わるのを待つ（b）
         let (a, b) = startSizeLoopAndRotate(app)
@@ -118,7 +118,7 @@ final class S12SizeTests: E2ECase {
         try fixtures.setBiometry(.approve)
         let app = fixtures.launchFresh()
         try fixtures.registerA(app: app)
-        waitForSendable(app)
+        waitForScreenReady(app)
 
         // (1) 縦で a を控え、キーボードを閉じる。横にして b
         let (a, b) = startSizeLoopAndRotate(app)
@@ -160,17 +160,20 @@ final class S12SizeTests: E2ECase {
         comment.typeKey("z", modifierFlags: [])
         XCTAssertEqual((comment.value as? String) ?? "", "abcz", "外付けキーの z が、コメントに入らない")
         comment.typeText(XCUIKeyboardKey.delete.rawValue)  // 外付けの削除は欄で効かないことがあるので、文字の削除で1字消す
-        XCTAssertTrue(waitUntil(5) { (comment.value as? String) == "abc" },
+        XCTAssertTrue(waitUntil(within: 5) { (comment.value as? String) == "abc" },
                       "z を1つ除いても、コメントが abc に戻らない: \((comment.value as? String) ?? "nil")")
         XCTAssertEqual((input.value as? String) ?? "", "ab", "入力欄の ab が、欄の移動で変わった")
 
         terminal.tap()
+        // 端末を押した直後に打つと、キーが届く前に打つことになる。コメントの欄からフォーカスが外れたのを見てから打つ
+        XCTAssertTrue(waitUntil(within: 10) { (comment.value(forKey: "hasKeyboardFocus") as? Bool) == false },
+                      "端末を押した後も、コメントの欄がフォーカスを持っている")
         app.typeKey("c", modifierFlags: .control)  // stty を書き続けるループを止める（外付けの Ctrl）
         for key in "touch ~/s12" {  // 1字ずつ外付けキーで打つ（typeText は外付けキーの道を通らない）
             app.typeKey(String(key), modifierFlags: [])
         }
         app.typeKey("\n", modifierFlags: [])
-        XCTAssertTrue(waitUntil(20) { (try? self.bridge.run(["read", "A", "s12"]))?.rc == 0 },
+        XCTAssertTrue(waitUntil(within: 20) { (try? self.bridge.run(["read", "A", "s12"]))?.rc == 0 },
                       "PC 側の HOME に s12 ができない")
         XCTAssertEqual((comment.value as? String) ?? "", "abc", "端末を押した後、コメントの欄が変わった")
     }

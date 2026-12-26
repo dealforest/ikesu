@@ -12,7 +12,7 @@ final class S06ScreenTests: E2ECase {
     private func assertInputEmpty(_ app: XCUIApplication, _ note: String) {
         let input = element(app, "screen.input")
         let value = (input.value as? String) ?? ""
-        XCTAssertTrue(value.isEmpty || value == Self.sendableHint, "入力欄が空でない（\(note)）: \(value)")
+        XCTAssertTrue(value.isEmpty || value == sendablePlaceholder, "入力欄が空でない（\(note)）: \(value)")
     }
 
     /// 1行ずつの中身（末尾の空行を除く）
@@ -41,7 +41,7 @@ final class S06ScreenTests: E2ECase {
         try fixtures.setHookFile("speech", "echo voi")  // 🎤 の文字起こし（差し込み口。起こす前に書く）
         let app = fixtures.launchFresh()
         try fixtures.registerA(app: app)
-        waitForSendable(app)
+        waitForScreenReady(app)
         return app
     }
 
@@ -59,7 +59,7 @@ final class S06ScreenTests: E2ECase {
         typeIntoInput(app, "e >> ~/s6.txt")
         tapEnter(app)
         tapEnter(app)
-        XCTAssertTrue(waitUntil(20) { self.lines(self.pcText("A", s6)).contains("one") },
+        XCTAssertTrue(waitUntil(within: 20) { self.lines(self.pcText("A", s6)).contains("one") },
                       "PC 側の s6.txt に one の行が出ない: \(pcText("A", s6) ?? "無い")")
 
         typeIntoInput(app, "echo tw")
@@ -67,7 +67,7 @@ final class S06ScreenTests: E2ECase {
         typeIntoInput(app, "o >> ~/s6.txt")
         tapEnter(app)
         tapEnter(app)
-        XCTAssertTrue(waitUntil(20) { self.lines(self.pcText("A", s6)).contains("two") },
+        XCTAssertTrue(waitUntil(within: 20) { self.lines(self.pcText("A", s6)).contains("two") },
                       "PC 側の s6.txt に two の行が出ない")
 
         // 行 2: `echo "--'" >> ~/s6.txt`。最初の4つ（" - - '）は画面のキーボードのキーを1つずつ押す
@@ -83,7 +83,7 @@ final class S06ScreenTests: E2ECase {
         typeIntoInput(app, "\" >> ~/s6.txt")
         tapEnter(app)
         tapEnter(app)
-        XCTAssertTrue(waitUntil(20) { self.lines(self.pcText("A", s6)).contains("--'") },
+        XCTAssertTrue(waitUntil(within: 20) { self.lines(self.pcText("A", s6)).contains("--'") },
                       "PC 側の行が --' にならない（iOS の変換が入った可能性）: \(pcText("A", s6) ?? "無い")")
 
         // 行 3: sleep を動かす。文字の後と空の欄の Enter は Return（typeText("\n")）で打つ
@@ -92,7 +92,7 @@ final class S06ScreenTests: E2ECase {
         input.typeText("\n")
         XCTAssertTrue(element(app, "screen.keyboard.hide").waitForExistence(timeout: 5), "Return の後にフォーカスが残っていない")
         input.typeText("\n")
-        XCTAssertTrue(waitUntil(20) { (try? self.bridge.run(["read", "A", "s6.started"]))?.rc == 0 },
+        XCTAssertTrue(waitUntil(within: 20) { (try? self.bridge.run(["read", "A", "s6.started"]))?.rc == 0 },
                       "PC 側に s6.started ができない（sleep が動いていない）")
 
         // 行 4・5: 段を開き、CTRL → c（Ctrl+C で sleep を止める）
@@ -108,7 +108,7 @@ final class S06ScreenTests: E2ECase {
         typeIntoInput(app, "echo after >> ~/s6.txt")
         tapEnter(app)
         tapEnter(app)
-        XCTAssertTrue(waitUntil(5) { self.lines(self.pcText("A", s6)).contains("after") },
+        XCTAssertTrue(waitUntil(within: 5) { self.lines(self.pcText("A", s6)).contains("after") },
                       "Ctrl+C の後の after の行が、5秒のうちに足されない: \(self.pcText("A", s6) ?? "無い") 欄: \((element(app, "screen.input").value as? String) ?? "nil")")
 
         // 行 7・8: 🎤 を押して録音中 → もう一度押して待機
@@ -116,9 +116,9 @@ final class S06ScreenTests: E2ECase {
         let voice = element(app, "screen.voice")
         XCTAssertTrue(voice.waitForExistence(timeout: 5) && voice.isHittable, "🎤 が押せない")
         voice.tap()
-        XCTAssertTrue(waitUntil(10) { (voice.value as? String) == "録音中" }, "🎤 が録音中にならない: \((voice.value as? String) ?? "nil")")
+        XCTAssertTrue(waitUntil(within: 10) { (voice.value as? String) == "録音中" }, "🎤 が録音中にならない: \((voice.value as? String) ?? "nil")")
         voice.tap()
-        XCTAssertTrue(waitUntil(20) { (voice.value as? String) == "待機" }, "🎤 が待機に戻らない: \((voice.value as? String) ?? "nil")")
+        XCTAssertTrue(waitUntil(within: 20) { (voice.value as? String) == "待機" }, "🎤 が待機に戻らない: \((voice.value as? String) ?? "nil")")
 
         // 行 9: voice の行がまだ無いことを見てから、ce >> ~/s6.txt を打って送る（音声の文字は入力欄に入らない）
         XCTAssertFalse(lines(pcText("A", s6)).contains("voice"), "音声の文字が、送る前に PC へ届いている")
@@ -126,7 +126,7 @@ final class S06ScreenTests: E2ECase {
         typeIntoInput(app, "ce >> ~/s6.txt")
         tapEnter(app)
         tapEnter(app)
-        XCTAssertTrue(waitUntil(20) { self.lines(self.pcText("A", s6)).contains("voice") },
+        XCTAssertTrue(waitUntil(within: 20) { self.lines(self.pcText("A", s6)).contains("voice") },
                       "PC 側の s6.txt に voice の行が出ない")
 
         // 最後に、全部の行を見る（late は、Ctrl+C の後に出ない。30秒の sleep は待たない）
@@ -176,10 +176,10 @@ final class S06ScreenTests: E2ECase {
     /// 取り消し・決定の後に、PC の合図が済んで次を送れること（目印 mark.screen.accepts・入力欄の案内・PC の画面の開いた数）
     private func assertBackToTerminal(_ app: XCUIApplication, opensBefore: Int) {
         let menu = element(app, "screen.menu")
-        XCTAssertTrue(waitUntil(20) { menu.isHittable }, "端末が前に戻らない（screen.menu が押せない）")
+        XCTAssertTrue(waitUntil(within: 20) { menu.isHittable }, "端末が前に戻らない（screen.menu が押せない）")
         XCTAssertTrue(element(app, "mark.screen.accepts").waitForExistence(timeout: 20), "PC の合図が済まない（mark.screen.accepts が無い）")
         let input = element(app, "screen.input")
-        XCTAssertTrue(waitUntil(20) { input.placeholderValue == Self.sendableHint }, "入力欄の案内が、送れるときの文にならない")
+        XCTAssertTrue(waitUntil(within: 20) { input.placeholderValue == sendablePlaceholder }, "入力欄の案内が、送れるときの文にならない")
         XCTAssertEqual(screenOpens(), opensBefore, "3秒の開き直しで先へ進んだ（画面を開いた記録が増えた）")
     }
 
@@ -217,7 +217,7 @@ final class S06ScreenTests: E2ECase {
         field2.typeText("s7-ok")
         element(app, "nativeDialog.ok").tap()
         assertBackToTerminal(app, opensBefore: opens0)
-        XCTAssertTrue(waitUntil(20) { self.paneList().contains("s7-ok") }, "決定した名前が、PC のペインの一覧に出ない")
+        XCTAssertTrue(waitUntil(within: 20) { self.paneList().contains("s7-ok") }, "決定した名前が、PC のペインの一覧に出ない")
 
         // 行 5: メニューを開き、区切りの行を押してから、選ばずに閉じ、echo closed を打つ
         openPaneMenu(app)
@@ -235,7 +235,7 @@ final class S06ScreenTests: E2ECase {
         let enter = element(app, "screen.enter")
         enter.tap()
         enter.tap()
-        XCTAssertTrue(waitUntil(20) { (try? self.bridge.run(["read", "A", "s7.txt"]).out)?.contains("closed") == true },
+        XCTAssertTrue(waitUntil(within: 20) { (try? self.bridge.run(["read", "A", "s7.txt"]).out)?.contains("closed") == true },
                       "選ばずに閉じた後、PC 側の s7.txt に closed の行が出ない")
     }
 
@@ -262,7 +262,7 @@ final class S06ScreenTests: E2ECase {
         field.typeText("land-ok")
         element(app, "nativeDialog.ok").tap()
         assertBackToTerminal(app, opensBefore: opens0)
-        XCTAssertTrue(waitUntil(20) { self.paneList().contains("land-ok") }, "横向きで決めた名前が、PC のペインの一覧に出ない")
+        XCTAssertTrue(waitUntil(within: 20) { self.paneList().contains("land-ok") }, "横向きで決めた名前が、PC のペインの一覧に出ない")
     }
 
     /// S7 の6行目（iPad だけ）: 端末の1行目・左から6文字目を長押し → 無効な行（3・4・5 番目）は選べない
@@ -278,7 +278,7 @@ final class S06ScreenTests: E2ECase {
         let enter = element(app, "screen.enter")
         enter.tap()
         enter.tap()
-        XCTAssertTrue(waitUntil(20) { (try? self.bridge.run(["read", "A", "s7.size"]))?.rc == 0 }, "PC 側に s7.size ができない")
+        XCTAssertTrue(waitUntil(within: 20) { (try? self.bridge.run(["read", "A", "s7.size"]))?.rc == 0 }, "PC 側に s7.size ができない")
         let parts = ((try? bridge.run(["read", "A", "s7.size"]).out) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ")
         XCTAssertEqual(parts.count, 2, "stty size の出力の形が違う")
         let rows = Double(parts[0]) ?? 0

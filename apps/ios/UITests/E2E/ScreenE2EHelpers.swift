@@ -2,25 +2,8 @@ import XCTest
 
 /// 画面のシナリオ（S6・S7・S8・S9・S10・S12）が共有する道具。部品を探す element・decisionRow は E2EHelpers.swift の物を使う。
 extension E2ECase {
-    /// 入力欄の案内が「送れるとき」の文（ScreenStatus.inputPlaceholder の canInput の文）
-    static let sendableHint = "ここに打って Enter で送る（空で Enter は改行を送る）"
     /// 入力欄の案内が「切れている間」の文
     static let disconnectedHint = "再接続中（送信できません）"
-
-    /// 状態を見て待つ（期限つき。決まった時間は待たない）
-    func waitUntil(_ timeout: TimeInterval, _ condition: @escaping () -> Bool) -> Bool {
-        let predicate = NSPredicate { _, _ in condition() }
-        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: nil)
-        return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
-    }
-
-    /// 入力欄が、送れるときの案内になるまで待つ（登録の後、画面が開くまでは Enter が送られない）
-    func waitForSendable(_ app: XCUIApplication) {
-        let input = element(app, "screen.input")
-        XCTAssertTrue(input.waitForExistence(timeout: 20), "入力欄（screen.input）が出ない")
-        XCTAssertTrue(waitUntil(20) { input.placeholderValue == Self.sendableHint },
-                      "入力欄の案内が、送れるときの文にならない: \(input.placeholderValue ?? "nil")")
-    }
 
     /// PC の HOME のファイルを読む（無ければ nil）
     func pcText(_ pc: String, _ path: String) -> String? {
@@ -42,7 +25,7 @@ extension E2ECase {
         let delete = app.keyboards.keys["delete"]
         for _ in 0..<40 {
             let value = (input.value as? String) ?? ""
-            if value.isEmpty || value == Self.sendableHint { return }
+            if value.isEmpty || value == sendablePlaceholder { return }
             if delete.exists { delete.tap() } else { input.typeText(XCUIKeyboardKey.delete.rawValue) }
         }
     }
@@ -53,6 +36,6 @@ extension E2ECase {
         XCTAssertTrue(element(app, "decisions.count").waitForExistence(timeout: 10), "一覧の件数（decisions.count）が出ない")
         element(app, "decisions.back").tap()  // 一覧 → 閉じる
         let bell = element(app, "screen.bell")
-        XCTAssertTrue(waitUntil(10) { bell.isHittable && !element(app, "decisions.back").exists }, "パネルが閉じない")
+        XCTAssertTrue(waitUntil(within: 10) { bell.isHittable && !element(app, "decisions.back").exists }, "パネルが閉じない")
     }
 }

@@ -138,7 +138,13 @@ struct Fixtures {
         let input = app.descendants(matching: .any)["settings.linkInput"]
         // 欄と「追加」は設定の下のほうにある。iPad では画面の外で、見えるまで木に無い
         XCTAssertTrue(scrollIntoView(input, in: app), "貼り付けの欄（settings.linkInput）が見えない")
-        input.tap()
+        // 押してもキーボードが付かないことがある（設定の出し入れの途中）。付いたのを見てから打つ
+        var focused = false
+        for _ in 0..<3 where !focused {
+            input.tap()
+            focused = waitUntil(within: 3) { app.keyboards.firstMatch.exists }
+        }
+        XCTAssertTrue(focused, "貼り付けの欄にキーボードが付かない（settings.linkInput）")
         input.typeText(link)
         let addLink = app.descendants(matching: .any)["settings.addLink"]
         XCTAssertTrue(scrollIntoView(addLink, in: app), "貼り付けの「追加」（settings.addLink）が見えない")

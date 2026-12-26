@@ -15,7 +15,7 @@ final class S10ReconnectTests: E2ECase {
         try fixtures.setBiometry(.approve)
         let app = fixtures.launchFresh()
         try fixtures.registerA(app: app)
-        waitForSendable(app)
+        waitForScreenReady(app)
         let phone = isPhone(app)
         let spec = try XCTUnwrap(Fixtures.asks["s10"])
 
@@ -49,7 +49,7 @@ final class S10ReconnectTests: E2ECase {
         XCTAssertTrue(status.waitForExistence(timeout: 20), "切れた帯（screen.status）が出ない")
         XCTAssertTrue(status.label.contains("回線が切れました · 再接続中（閲覧のみ）"), "切れた帯の文が違う: \(status.label)")
         let input = element(app, "screen.input")
-        XCTAssertTrue(waitUntil(10) { input.placeholderValue == Self.disconnectedHint }, "切れている間の入力欄の案内が違う: \(input.placeholderValue ?? "nil")")
+        XCTAssertTrue(waitUntil(within: 10) { input.placeholderValue == Self.disconnectedHint }, "切れている間の入力欄の案内が違う: \(input.placeholderValue ?? "nil")")
         input.tap()
         input.typeText("echo x >> ~/s10.txt")
         let enter = element(app, "screen.enter")
@@ -64,10 +64,10 @@ final class S10ReconnectTests: E2ECase {
         // 行 4: bridge を起こし、送れるようになってから、打った文字が残っているのを見る（自動の認証を押さない）
         let before = biometryCount()
         XCTAssertEqual(try bridge.run(["start-bridge", "A"]).rc, 0, "bridge A を起こせない")
-        XCTAssertTrue(waitUntil(60) { self.biometryCount() == before + 1 }, "自動の認証の記録が、ちょうど1行増えない（\(before) → \(biometryCount())）")
+        XCTAssertTrue(waitUntil(within: 60) { self.biometryCount() == before + 1 }, "自動の認証の記録が、ちょうど1行増えない（\(before) → \(biometryCount())）")
         let action = element(app, "screen.statusAction")
-        XCTAssertTrue(waitUntil(10) { !action.exists }, "つなぎ直した後も、鍵がかかった印（screen.statusAction）が残っている")
-        XCTAssertTrue(waitUntil(20) { input.placeholderValue == Self.sendableHint }, "つながった後、入力欄の案内が送れるときの文にならない")
+        XCTAssertTrue(waitUntil(within: 10) { !action.exists }, "つなぎ直した後も、鍵がかかった印（screen.statusAction）が残っている")
+        XCTAssertTrue(waitUntil(within: 20) { input.placeholderValue == sendablePlaceholder }, "つながった後、入力欄の案内が送れるときの文にならない")
         XCTAssertEqual((input.value as? String) ?? "", "echo x >> ~/s10.txt", "つなぎ直した後に、打った文字が入力欄に残っていない")
         clearInput(app)
         enter.tap()  // 空の Enter
@@ -77,7 +77,7 @@ final class S10ReconnectTests: E2ECase {
         input.typeText("echo done > ~/s10.done")
         enter.tap()
         enter.tap()
-        XCTAssertTrue(waitUntil(20) { self.pcText("A", "s10.done") != nil }, "PC 側に s10.done ができない")
+        XCTAssertTrue(waitUntil(within: 20) { self.pcText("A", "s10.done") != nil }, "PC 側に s10.done ができない")
         XCTAssertNil(pcText("A", "s10.txt"), "切れている間の入力が、つながった後に PC へ送られた（s10.txt ができた）")
         XCTAssertEqual(biometryCount(), before + 1, "行 5 の後、認証の記録が増えた（自動でもう一度聞いている）")
 
@@ -85,6 +85,6 @@ final class S10ReconnectTests: E2ECase {
         XCTAssertEqual(try bridge.run(["stop-relay"]).rc, 0, "中継を止められない")
         XCTAssertTrue(element(app, "screen.status").waitForExistence(timeout: 30), "中継を止めた後に、切れた帯が出ない")
         XCTAssertEqual(try bridge.run(["start-relay"]).rc, 0, "中継を起こせない")
-        XCTAssertTrue(waitUntil(60) { input.placeholderValue == Self.sendableHint }, "中継を起こした後、入力欄の案内が送れるときの文にならない")
+        XCTAssertTrue(waitUntil(within: 60) { input.placeholderValue == sendablePlaceholder }, "中継を起こした後、入力欄の案内が送れるときの文にならない")
     }
 }
