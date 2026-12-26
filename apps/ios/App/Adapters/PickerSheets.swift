@@ -170,18 +170,21 @@ struct PhotoPickerSheet: UIViewControllerRepresentable {
     }
 
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-        let finish = onFinish
-        onFinish = nil
-        guard let finish else { return }
-        let items: [PickedItem] = results.compactMap { result in
+        deliver(results.compactMap { result in
             let provider = result.itemProvider
             guard let type = provider.registeredContentTypes.first(where: { $0.conforms(to: .image) || $0.conforms(to: .movie) })
             else { return nil }
             return PickedItem(name: Self.fileName(suggested: provider.suggestedName, type: type),
                               fileExtension: type.preferredFilenameExtension ?? "bin",
                               load: { await Self.loadFile(provider, typeIdentifier: type.identifier) })
-        }
-        finish(items)
+        })
+    }
+
+    /// 選び終わった物を、1回だけ渡す（PHPickerResult は作れないので、試験はここから渡す）
+    func deliver(_ items: [PickedItem]) {
+        let finish = onFinish
+        onFinish = nil
+        finish?(items)
     }
 
     /// 写真の元の名前（「IMG_0111」のように、拡張子が付かずに届く）に、渡される中身の種類の拡張子を付ける。

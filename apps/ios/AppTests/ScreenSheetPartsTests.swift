@@ -47,10 +47,10 @@ import IkesuLink
         let w = PickWaitState()
         w.hold(PendingPick(kind: .sendPhoto, target: target))
         w.sheetOnScreen = true
-        XCTAssertNil(w.takeReady(modelShown: false, confirm: { _ in true }), "まだ画面に残っている間は、取り出さない")
+        XCTAssertNil(w.takeReady(modelShown: false, frontTaken: false, confirm: { _ in true }), "まだ画面に残っている間は、取り出さない")
         XCTAssertNotNil(w.pending, "取り出さない依頼は残す")
         w.sheetOnScreen = false
-        let ready = w.takeReady(modelShown: false, confirm: { $0 == self.target })
+        let ready = w.takeReady(modelShown: false, frontTaken: false, confirm: { $0 == self.target })
         XCTAssertEqual(ready, PendingPick(kind: .sendPhoto, target: target), "閉じ終わったら、固定した送り先で取り出す")
         XCTAssertNil(w.pending, "取り出したら残さない")
     }
@@ -60,10 +60,20 @@ import IkesuLink
         let w = PickWaitState()
         w.hold(PendingPick(kind: .sendDocument, target: target))
         var asked: SendTarget?
-        let ready = w.takeReady(modelShown: false, confirm: { asked = $0; return false })
+        let ready = w.takeReady(modelShown: false, frontTaken: false, confirm: { asked = $0; return false })
         XCTAssertNil(ready, "送り先が無効なら、選ぶ画面を出さない")
         XCTAssertEqual(asked, target, "確認は、固定した送り先に対して行う")
         XCTAssertNil(w.pending, "無効な依頼は捨てる")
+    }
+
+    /// 待っている間に設定・狭い幅のパネルが前に来たら、依頼を捨てる。送り先も確かめない（知らせを出さない）
+    func testTakeReadyDropsThePickWhenAnotherScreenTookTheFront() {
+        let w = PickWaitState()
+        w.hold(PendingPick(kind: .sendPhoto, target: target))
+        var asked = false
+        XCTAssertNil(w.takeReady(modelShown: false, frontTaken: true, confirm: { _ in asked = true; return true }))
+        XCTAssertNil(w.pending, "後から急に選ぶ画面が出ないように、残さない")
+        XCTAssertFalse(asked)
     }
 
     /// 裏へ回ったら、待たせている依頼と 📎 の選択を捨てる
@@ -74,7 +84,7 @@ import IkesuLink
         w.phaseChanged(to: .background)
         XCTAssertNil(w.pending)
         XCTAssertFalse(w.attachShown)
-        XCTAssertNil(w.takeReady(modelShown: false, confirm: { _ in true }), "裏から戻っても、古い依頼は出ない")
+        XCTAssertNil(w.takeReady(modelShown: false, frontTaken: false, confirm: { _ in true }), "裏から戻っても、古い依頼は出ない")
     }
 
     /// 前面に戻る・動くだけの場面の変化では、待たせている依頼は残す（裏へ回った時だけ捨てる）
