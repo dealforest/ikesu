@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# 配布ビルドの検査（設計 9.4 の3）。1〜6 を全部流し、1つでも破っていれば最後に 1 で終わる。
+# 配布ビルドの検査（設計 9.4 の3）。0（3つのビルドの終了値）と 1〜6 を全部流し、1つでも破っていれば最後に 1 で終わる。
 # 読めない・動かない（ファイルが無い、道具が失敗した）は、その場で非 0 で終わる。
 #
 # 使い方: check-release.sh [--binary F] [--sim-binary F] [--device-build-log F] [--plist F]
 #                          [--settings-file F] [--allowlist F]
-# 省略すると、この作業フォルダで実際にビルドする（4〜6）。引数は、試験（test_check_release.sh）が
-# ビルドの出力を差し替えて判定の文字だけを試すためのもの。
+# 省略すると、この作業フォルダで実際にビルドする（0・4〜6）。引数は、試験（test_check_release.sh）が
+# ビルドの出力を差し替えて判定の文字だけを試すためのもの。外から渡した製品・ログには、その終了値を
+# --release-rc・--sim-rc・--device-uitest-rc で渡す（渡さなければ、その判定は失敗）。
 #
 # 途中の失敗の扱い: この関数の中の文は、set -e で止まる。if・|| の中では止まらないので、
 # そこでは rc を自分で見る。判定の違反は fail で数え、最後に 1 で終わる。
@@ -17,6 +18,9 @@ cd "$ROOT"
 
 OUT=.build/release-check
 BIN=""; SIMBIN=""; DEVLOG=""; PLIST=""; SETTINGS=""; ALLOWLIST="$HERE/log-allowlist.txt"
+# 3つのビルドの終了値。ビルドを流した時は、実際の終了値で上書きする。外から製品・ログを渡した時は、
+# この引数で渡す（渡さなければ、その判定は失敗になる＝通さない）。
+RC_REL=""; RC_SIM=""; RC_DEV=""
 while [ "$#" -gt 0 ]; do
   if [ "$#" -lt 2 ]; then echo "使い方が違う: $1 には値が要る" >&2; exit 2; fi
   case "$1" in
@@ -26,6 +30,9 @@ while [ "$#" -gt 0 ]; do
     --plist) PLIST="$2" ;;
     --settings-file) SETTINGS="$2" ;;
     --allowlist) ALLOWLIST="$2" ;;
+    --release-rc) RC_REL="$2" ;;
+    --sim-rc) RC_SIM="$2" ;;
+    --device-uitest-rc) RC_DEV="$2" ;;
     *) echo "使い方が違う: $1" >&2; exit 2 ;;
   esac
   shift 2
@@ -52,35 +59,48 @@ if [ -z "$SETTINGS" ]; then
   xcodebuild -showBuildSettings -project Ikesu.xcodeproj -target Ikesu -configuration Release > "$SETTINGS"
 fi
 
-# 作る。失敗してもここでは止めない（できたものの有無で判定する）。今回の実行の結果だけを読むため、
-# 前の製品は先に消す。DerivedData は残して、差分だけ作り直す。
+# 作る。失敗してもここでは止めない（終了値と製品の有無で判定する）。終了値は、そのビルドの .rc に書く
+# （背景で流すので変数では返せない）。今回の実行の結果だけを読むため、前の製品と終了値は先に消す。
+# DerivedData は残して、差分だけ作り直す。
 build_device_release() {
-  rm -rf "$OUT/device/Build/Products/Release-iphoneos"
+  rm -rf "$OUT/device/Build/Products/Release-iphoneos" "$OUT/device-release.rc"
+  local rc=0
   xcodebuild build -project Ikesu.xcodeproj -scheme Ikesu -configuration Release \
     -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO \
-    -derivedDataPath "$OUT/device" > "$OUT/device-release.log" 2>&1 || return 0
+    -derivedDataPath "$OUT/device" > "$OUT/device-release.log" 2>&1 || rc=$?
+  printf '%s' "$rc" > "$OUT/device-release.rc"
 }
 build_sim_uitest() {
-  rm -rf "$OUT/sim/Build/Products/UITest-iphonesimulator"
+  rm -rf "$OUT/sim/Build/Products/UITest-iphonesimulator" "$OUT/sim-uitest.rc"
+  local rc=0
   xcodebuild build -project Ikesu.xcodeproj -scheme Ikesu -configuration UITest \
     -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO \
-    -derivedDataPath "$OUT/sim" > "$OUT/sim-uitest.log" 2>&1 || return 0
+    -derivedDataPath "$OUT/sim" > "$OUT/sim-uitest.log" 2>&1 || rc=$?
+  printf '%s' "$rc" > "$OUT/sim-uitest.rc"
 }
 build_device_uitest() {
-  rm -f "$OUT/device-uitest.log"
+  rm -f "$OUT/device-uitest.log" "$OUT/device-uitest.rc"
+  local rc=0
   xcodebuild build -project Ikesu.xcodeproj -scheme Ikesu -configuration UITest \
     -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO \
-    -derivedDataPath "$OUT/device-uitest" > "$OUT/device-uitest.log" 2>&1 || return 0
+    -derivedDataPath "$OUT/device-uitest" > "$OUT/device-uitest.log" 2>&1 || rc=$?
+  printf '%s' "$rc" > "$OUT/device-uitest.rc"
 }
+# 作ったビルドの終了値を読む（書かれていなければ空。空は失敗として扱う）
+read_rc() { cat "$OUT/$1.rc" 2>/dev/null || true; }
 
 # 独立したビルドは2つまで同時に流す（重い物を3つ重ねない）。3つ目は、その後に流す。
-if [ -z "$BIN" ]; then build_device_release & p_rel=$!; fi
-if [ -z "$SIMBIN" ]; then build_sim_uitest & p_sim=$!; fi
-if [ -n "${p_rel:-}" ]; then wait "$p_rel"; fi
-if [ -n "${p_sim:-}" ]; then wait "$p_sim"; fi
+# 流したビルドだけ、その終了値とログを使う。流さなかったものは、引数で渡された終了値を使う。
+REL_LOG=""; SIM_LOG=""; DEV_LOG=""
+if [ -z "$BIN" ]; then build_device_release & p_rel=$!; REL_LOG="$OUT/device-release.log"; fi
+if [ -z "$SIMBIN" ]; then build_sim_uitest & p_sim=$!; SIM_LOG="$OUT/sim-uitest.log"; fi
+if [ -n "${p_rel:-}" ]; then wait "$p_rel"; RC_REL="$(read_rc device-release)"; fi
+if [ -n "${p_sim:-}" ]; then wait "$p_sim"; RC_SIM="$(read_rc sim-uitest)"; fi
 if [ -z "$DEVLOG" ]; then
   DEVLOG="$OUT/device-uitest.log"
+  DEV_LOG="$DEVLOG"
   build_device_uitest
+  RC_DEV="$(read_rc device-uitest)"
 fi
 [ -n "$BIN" ] || BIN="$OUT/device/Build/Products/Release-iphoneos/Ikesu.app/Ikesu"
 [ -n "$SIMBIN" ] || SIMBIN="$OUT/sim/Build/Products/UITest-iphonesimulator/Ikesu.app/Ikesu"
@@ -137,23 +157,140 @@ check_1_sources() {
 
 # ---------------------------------------------------------------- 2 記録
 
+# 記録の呼び出しを調べる python（check_2_records から流す）。
+# 記録の名前（os_log・.info など）の後ろの ( から、対応する ) までを1つの単位にして見る。
+# Swift の字句（文字列・\( の補間・複数行の """・// と /* */ の注釈・入れ子の括弧）を追い、
+# 括弧の中の文字は数えない。終わりの ) が見つからない時は、ERR を出す（通さない）。
+# 単位に補間（\( ）があり、「行の頭から ) まで、各行の前後の空白を除いて続けた形」が許した一覧に
+# 無ければ、VIOL を出す。出力は1行ずつ: VIOL/ERR<TAB>ファイル<TAB>行<TAB>中身。
+read -r -d '' RECORD_PY <<'PYEOF' || true
+import re
+import sys
+
+REC = re.compile(r'(?:os_log|\.(?:debug|info|notice|log|warning|error|fault|critical|trace))\s*\(')
+INTERP = []
+
+
+class Unterminated(Exception):
+    pass
+
+
+def block_comment_end(s, i):
+    depth = 0
+    while i < len(s):
+        if s.startswith('/*', i):
+            depth += 1
+            i += 2
+        elif s.startswith('*/', i):
+            depth -= 1
+            i += 2
+            if depth == 0:
+                return i
+        else:
+            i += 1
+    raise Unterminated('ブロック注釈の終わりが無い')
+
+
+def string_end(s, i, hashes, multi):
+    close = '"' * (3 if multi else 1) + '#' * hashes
+    esc = '\\' + '#' * hashes
+    while i < len(s):
+        if s.startswith(close, i):
+            return i + len(close)
+        if s.startswith(esc + '(', i):
+            INTERP.append(i)
+            i = code_end(s, i + len(esc) + 1) + 1
+            continue
+        if hashes == 0 and s[i] == '\\':
+            i += 2
+            continue
+        i += 1
+    raise Unterminated('文字列の終わりが無い')
+
+
+def code_end(s, i):
+    depth = 0
+    n = len(s)
+    while i < n:
+        if s.startswith('//', i):
+            j = s.find('\n', i)
+            if j < 0:
+                raise Unterminated('行末の注釈の後に、閉じ括弧が無い')
+            i = j + 1
+            continue
+        if s.startswith('/*', i):
+            i = block_comment_end(s, i)
+            continue
+        c = s[i]
+        if c == '"':
+            multi = s.startswith('"""', i)
+            i = string_end(s, i + (3 if multi else 1), 0, multi)
+            continue
+        if c == '#':
+            h = 0
+            while i + h < n and s[i + h] == '#':
+                h += 1
+            if i + h < n and s[i + h] == '"':
+                multi = s.startswith('"""', i + h)
+                i = string_end(s, i + h + (3 if multi else 1), h, multi)
+                continue
+            i += 1
+            continue
+        if c == '(':
+            depth += 1
+        elif c == ')':
+            if depth == 0:
+                return i
+            depth -= 1
+        i += 1
+    raise Unterminated('閉じ括弧が無い')
+
+
+def main():
+    allowlist, files = sys.argv[1], sys.argv[2:]
+    with open(allowlist, encoding='utf-8') as f:
+        allowed = set(line.rstrip('\n') for line in f)
+    for path in files:
+        with open(path, encoding='utf-8') as f:
+            s = f.read()
+        for m in REC.finditer(s):
+            ln = s.count('\n', 0, m.start()) + 1
+            del INTERP[:]
+            try:
+                close = code_end(s, m.end())
+            except Unterminated as e:
+                print('ERR\t%s\t%d\t記録の呼び出しの終わりが見つからない（%s）' % (path, ln, e))
+                continue
+            if not INTERP:
+                continue
+            ls = s.rfind('\n', 0, m.start()) + 1
+            key = ''.join(part.strip() for part in s[ls:close + 1].split('\n'))
+            if path + '\t' + key in allowed:
+                continue
+            print('VIOL\t%s\t%d\t%s' % (path, ln, key.replace('\t', ' ')))
+
+
+main()
+PYEOF
+
 check_2_records() {
-  local out hits hit rest file lineno text content key
+  local out rec kind file lineno text rc=0 f
+  local list=()
   out="$(scan '(^|[^A-Za-z0-9_.])(print|debugPrint|dump|NSLog)\(' '__none__' '*')"
   if [ -n "$out" ]; then fail 2a "print・debugPrint・dump・NSLog の呼び出しがある"; show_hits "$out"; fi
 
-  hits="$(scan '(os_log\(|\.(debug|info|notice|log|warning|error|fault|critical|trace)\()' '__none__' '*')"
-  while IFS= read -r hit; do
-    [ -n "$hit" ] || continue
-    case "$hit" in *'\('*) ;; *) continue ;; esac
-    file="${hit%%:*}"; rest="${hit#*:}"; lineno="${rest%%:*}"; text="${rest#*:}"
-    content="$(printf '%s' "$text" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
-    key="$file"$'\t'"$content"
-    if ! grep -Fxq -- "$key" "$ALLOWLIST"; then
-      fail 2b "記録の行に値を埋めている（許した一覧に無い）: $file:$lineno"
-      show_hits "$hit"
-    fi
-  done <<< "$hits"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    list+=("$f")
+  done <<< "$(shipped_files)"
+  rec="$(python3 -I -c "$RECORD_PY" "$ALLOWLIST" ${list[@]+"${list[@]}"})" || rc=$?
+  if [ "$rc" -ne 0 ]; then echo "失敗: 記録の検査が読めない（終了 ${rc}）" >&2; exit 1; fi
+  while IFS=$'\t' read -r kind file lineno text; do
+    case "$kind" in
+      VIOL) fail 2b "記録の呼び出しに値を埋めている（許した一覧に無い）: $file:$lineno"; show_hits "$text" ;;
+      ERR) fail 2c "$text: $file:$lineno" ;;
+    esac
+  done <<< "$rec"
 }
 
 # ---------------------------------------------------------------- 3 設定
@@ -279,16 +416,52 @@ check_5_plist_and_bundle() {
 
 # ---------------------------------------------------------------- 6 実機向けの試験の構成
 
+# ビルドの終了値の判定（設計 9.4 の3）。配布と対照のシミュレータ向けは成功が必須。
+# 失敗した時は、その理由（error: の行）と、ログの場所を出す。
+check_0_builds() {
+  local log
+  if [ "$RC_REL" != 0 ]; then
+    log="${REL_LOG:-（渡された製品のため、ログは無い）}"
+    if [ -z "$RC_REL" ]; then
+      fail 0a "Release の終了値が無い（ビルドを流していない時は --release-rc で渡す）"
+    else
+      fail 0a "Release のビルドが失敗した（終了 ${RC_REL}）。ログ: $log"
+      [ -z "$REL_LOG" ] || show_hits "$(grep -E ' error: |^error: ' "$REL_LOG" | head -n 5 || true)"
+    fi
+  fi
+  if [ "$RC_SIM" != 0 ]; then
+    log="${SIM_LOG:-（渡された製品のため、ログは無い）}"
+    if [ -z "$RC_SIM" ]; then
+      fail 0b "シミュレータ向けの UITest の終了値が無い（ビルドを流していない時は --sim-rc で渡す）"
+    else
+      fail 0b "シミュレータ向けの UITest のビルドが失敗した（終了 ${RC_SIM}）。ログ: $log"
+      [ -z "$SIM_LOG" ] || show_hits "$(grep -E ' error: |^error: ' "$SIM_LOG" | head -n 5 || true)"
+    fi
+  fi
+}
+
+# 実機向けの UITest のビルドは、必ず失敗する（差し込み口は実機向けに作れない）。失敗して、
+# 決まった目印の付いた error: の行が出ていることが必須。警告だけでは不合格。
 check_6_device_uitest() {
+  local re='^(.*:[0-9]+:[0-9]+: )?error: .*IKESU_TEST_HOOKS_DEVICE_BUILD'
   if [ ! -f "$DEVLOG" ]; then
     fail 6 "実機向けの試験の構成のビルドのログが無い: $DEVLOG"
     return 0
   fi
-  if ! grep -qF 'IKESU_TEST_HOOKS_DEVICE_BUILD' "$DEVLOG"; then
-    fail 6 "実機向けの試験の構成が、差し込み口の理由で失敗していない（ログに目印が無い）: $DEVLOG"
+  if [ -z "$RC_DEV" ]; then
+    fail 6 "実機向けの試験の構成の終了値が無い（ビルドを流していない時は --device-uitest-rc で渡す）: $DEVLOG"
+    return 0
+  fi
+  if [ "$RC_DEV" = 0 ]; then
+    fail 6a "実機向けの試験の構成のビルドが成功した（失敗が必要）。ログ: $DEVLOG"
+    return 0
+  fi
+  if ! grep -qE -- "$re" "$DEVLOG"; then
+    fail 6 "実機向けの試験の構成が、差し込み口の理由で失敗していない（決まった目印の付いた error: の行が無い。warning だけでは不合格）。終了 ${RC_DEV}、ログ: $DEVLOG"
   fi
 }
 
+check_0_builds
 check_1_sources
 check_2_records
 check_3_settings
