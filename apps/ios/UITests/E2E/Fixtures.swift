@@ -144,6 +144,9 @@ struct Fixtures {
         let confirm = app.descendants(matching: .any)["pairing.confirm"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 10), "登録の確認（指紋）が出ない")
         confirm.tap()
+        // 登録した PC が一覧に出るまで待つ（確認を押しただけでは、登録できたことにならない）
+        let row = app.descendants(matching: .any)["settings.machine.\(pc)"]
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "登録した PC \(pc) が、設定の一覧に出ない")
 
         let close = app.descendants(matching: .any)["settings.close"]
         XCTAssertTrue(close.waitForExistence(timeout: 10))
