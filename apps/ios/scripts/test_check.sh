@@ -438,6 +438,9 @@ seen "ポートの基準（9000）の列2は +10" '^env-only relay=9010 http=880
 rc=$(IKESU_IOS_E2E_RELAY_PORT=8796 lanes_once iPhone); rc_is "中継の点検用のポートが HTTP と重なるなら、始めない" 1 "$rc"
 unseen "重なるなら、相手を立てない" '^env-only'
 rc=$(IKESU_IOS_E2E_HTTP_PORT=8809 lanes_once iPhone); rc_is "列1の HTTP が、列2の点検用のポートと重なるなら、始めない" 1 "$rc"
+for port in +8809 08809 88x; do
+  rc=$(IKESU_IOS_E2E_HTTP_PORT="$port" lanes_once iPhone); rc_is "ポートの番号の書き方が違う（${port}）なら、始めない" 1 "$rc"
+done
 
 # 一覧の分け方（scripts/split-tests.py）。全部の行がどれかの列に1回だけ入る・クラスは分かれない・
 # 重い列と軽い列の差が、いちばん重いクラス1つぶん以下・形の違う行・クラスが足りない・重複は失敗（何も書かない）。

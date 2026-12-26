@@ -186,7 +186,12 @@ e1_prepare_ui() {
 # 2つの列の相手が使うポート（中継・HTTP・中継の点検用 = 中継の2つ後ろ。列2 は 10 ずつ後ろ）が、1つも重ならないか。
 # 起こす前の「空いているか」の確かめでは分からない（どちらの列も、まだ起きていない）
 e1_check_ports() {
-  local relay="${IKESU_IOS_E2E_RELAY_PORT:-8797}" http="${IKESU_IOS_E2E_HTTP_PORT:-8798}" twice
+  local relay="${IKESU_IOS_E2E_RELAY_PORT:-8797}" http="${IKESU_IOS_E2E_HTTP_PORT:-8798}" port twice
+  for port in "$relay" "$http"; do
+    case "$port" in
+      0*|*[!0-9]*) echo "失敗: ポートの番号は、頭に 0 の無い数字だけで書く: $port" >&2; return 1 ;;
+    esac
+  done
   twice="$(printf '%s\n' "$relay" "$((relay + 2))" "$http" "$((relay + 10))" "$((relay + 12))" "$((http + 10))" | sort | uniq -d)"
   if [ -n "$twice" ]; then
     echo "失敗: 2つの列の相手のポートが重なる: $(echo $twice)（IKESU_IOS_E2E_RELAY_PORT・IKESU_IOS_E2E_HTTP_PORT で変える）" >&2

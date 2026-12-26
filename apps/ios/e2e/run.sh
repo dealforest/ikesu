@@ -25,6 +25,11 @@ HTTP_PORT="${IKESU_IOS_E2E_HTTP_PORT:-8798}"
 
 die() { echo "失敗: $*" >&2; exit 1; }
 
+# 頭の 0 や + を許すと、文字のまま比べる所と計算する所で、同じ番号が違う物に見える
+for port in "$RELAY_PORT" "$HTTP_PORT"; do
+  case "$port" in ""|0*|*[!0-9]*) die "ポートの番号は、頭に 0 の無い数字だけで書く: $port" ;; esac
+done
+
 # pid を記録する。名前 → T/pid/<名前>
 record_pid() { printf '%s\n' "$2" > "pid/$1"; }
 
@@ -493,7 +498,7 @@ env_only() {
   [ "$(printf '%s' "$long" | wc -c | tr -d ' ')" -le 103 ] || die "一時フォルダのパスが長すぎて ikesu のソケットを作れません: $T"
 
   if [ "$HTTP_PORT" = "$RELAY_PORT" ] || [ "$HTTP_PORT" = "$(inspector_port)" ]; then
-    die "HTTP のポート $HTTP_PORT が、中継（$RELAY_PORT）か、その点検用（$(inspector_port)）と重なっている"
+    die "HTTP のポート $HTTP_PORT が、中継（${RELAY_PORT}）か、その点検用（$(inspector_port)）と重なっている"
   fi
   port_free "$RELAY_PORT" || die "ポート $RELAY_PORT が使われている（IKESU_IOS_E2E_RELAY_PORT で変える）"
   port_free "$HTTP_PORT" || die "ポート $HTTP_PORT が使われている（IKESU_IOS_E2E_HTTP_PORT で変える）"
