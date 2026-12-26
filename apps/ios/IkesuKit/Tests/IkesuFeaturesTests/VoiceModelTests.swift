@@ -368,6 +368,20 @@ final class VoiceModelTests: XCTestCase {
         }
     }
 
+    /// コメントの録音の PC は、端末で見ている PC ではなく、その判断待ちの PC（見ている PC の鍵では続き、判断待ちの PC の鍵で止まる）
+    @MainActor func testCommentRecordingBelongsToTheDecisionsPCNotTheViewedOne() async throws {
+        let rig = try await voiceRig(screen: true, decisions: true)
+        try await voiceAddDecision(rig.app, rig.b, id: "B~x")
+        XCTAssertEqual(rig.app.screen.source, "A", "前提: 端末で見ているのは A")
+        try await rig.voice.startForComment(detailOf(rig.app, "B~x"))?.value
+        XCTAssertEqual(rig.voice.state, .recording)
+        rig.app.connections.lock(source: "A", reason: .operateRequired)
+        XCTAssertEqual(rig.voice.state, .recording, "A の鍵では止めない")
+        rig.app.connections.lock(source: "B", reason: .operateRequired)
+        XCTAssertEqual(rig.voice.state, .idle, "B の鍵で止める")
+        XCTAssertEqual(rig.sp.cancelCalls, 1)
+    }
+
     /// 文字になった時に、その PC の本文を読めなければ、下書きへ入れない（片付けで消した下書きを、作り直さない）
     @MainActor func testTextIsNotAddedToDraftOfLockedPC() async throws {
         let (app, _, sp) = try await voiceCommentApp()
