@@ -204,6 +204,42 @@ func knownTrapCall(i Input) bool {
 	}, i.Command)
 }
 
+// bashPinTrap handles one form only: trap 'rm -rf -- "$NAME"' EXIT, where NAME
+// now holds an existing folder that mktemp could have made. It records the
+// value read-only before the line is judged and has the judge read the same
+// line with /bin/rm and that path written out. The wrapper then registers that
+// text, so nothing that changes NAME later can change what is removed. Every
+// other form, value or shell is judged as it is written.
+const bashPinTrap = `_ikesu_guard_pin_trap() {
+ # The caller's _ikesu_guard_judged gets the line to judge.
+ local _ikesu_guard_pin_name="${1#"trap 'rm -rf -- \"\$"}" _ikesu_guard_pin_value _ikesu_guard_pin_ref _ikesu_guard_pin_slash=/
+ _ikesu_guard_pin_name="${_ikesu_guard_pin_name%"\"' EXIT"}"
+ [[ $1 == "trap 'rm -rf -- \"\$$_ikesu_guard_pin_name\"' EXIT" ]] || return 0
+ case "$_ikesu_guard_pin_name" in ''|[0-9]*|*[!A-Za-z0-9_]*|_ikesu_*) return 0;; esac
+ # A user's own rm or trap would run instead of the ones judged here.
+ while IFS= builtin read -r _ikesu_guard_pin_ref; do
+  case "$_ikesu_guard_pin_ref" in rm|trap) return 0;; esac
+ done <<< "$(_ikesu_guard_user_functions)"
+ _ikesu_guard_pin_value="${!_ikesu_guard_pin_name-}"
+ case "$_ikesu_guard_pin_value" in *[!A-Za-z0-9._/+-]*|*/../*|*/..|*/./*|*/) return 0;; esac
+ case "$_ikesu_guard_pin_value" in /tmp/*|/private/tmp/*|/var/folders/*/*/T/*|/private/var/folders/*/*/T/*) ;; *) return 0;; esac
+ case "${_ikesu_guard_pin_value##*/}" in ?*.[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]*) ;; *) return 0;; esac
+ [[ -d $_ikesu_guard_pin_value && ! -L $_ikesu_guard_pin_value && -O $_ikesu_guard_pin_value ]] || return 0
+ # A link on the way could lead out of the temporary folder. Only macOS's own
+ # /tmp and /var, which are links into /private, may differ.
+ _ikesu_guard_pin_ref="${_ikesu_guard_pin_value//"$_ikesu_guard_pin_slash$_ikesu_guard_pin_slash"/$_ikesu_guard_pin_slash}"
+ _ikesu_guard_pin_ref="${_ikesu_guard_pin_ref%/*}"
+ case "$(builtin cd -P -- "$_ikesu_guard_pin_ref" 2>/dev/null && builtin pwd -P)" in "$_ikesu_guard_pin_ref"|"/private$_ikesu_guard_pin_ref") ;; *) return 0;; esac
+ _ikesu_guard_pin_ref="_ikesu_guard_trap_pin_$_ikesu_guard_pin_name"
+ if [[ -z ${!_ikesu_guard_pin_ref+x} ]]; then
+  builtin printf -v "$_ikesu_guard_pin_ref" '%s' "$_ikesu_guard_pin_value"
+  builtin readonly "$_ikesu_guard_pin_ref"
+ fi
+ [[ ${!_ikesu_guard_pin_ref} == "$_ikesu_guard_pin_value" ]] || return 0
+ _ikesu_guard_judged="trap '/bin/rm -rf -- $_ikesu_guard_pin_value' EXIT"
+}
+`
+
 // bashTrapWrapper is defined before the user's BASH_ENV. It wraps the text
 // of every trap but DEBUG in a check (see _ikesu_guard_trap_check) and keeps
 // the text and the definitions of the names it may call in read-only records.
@@ -303,6 +339,16 @@ const bashTrapWrapper = `trap() {
  [[ ${_ikesu_guard_finalized-} == 1 ]] || builtin printf -v "_ikesu_guard_trap_early_$_ikesu_guard_trap_n" 1
  builtin readonly "_ikesu_guard_trap_body_$_ikesu_guard_trap_n" "_ikesu_guard_trap_names_$_ikesu_guard_trap_n" "_ikesu_guard_trap_defs_$_ikesu_guard_trap_n"
  [[ ${_ikesu_guard_finalized-} == 1 ]] || builtin readonly "_ikesu_guard_trap_early_$_ikesu_guard_trap_n"
+ # bashPinTrap recorded the folder this text removes: write that path out.
+ _ikesu_guard_trap_k="${_ikesu_guard_trap_text#'rm -rf -- "$'}"
+ _ikesu_guard_trap_k="${_ikesu_guard_trap_k%'"'}"
+ case "$_ikesu_guard_trap_k" in ''|[0-9]*|*[!A-Za-z0-9_]*) ;; *)
+  _ikesu_guard_trap_view="_ikesu_guard_trap_pin_$_ikesu_guard_trap_k"
+  if [[ $* == EXIT && $_ikesu_guard_trap_text == "rm -rf -- \"\$$_ikesu_guard_trap_k\"" && -n ${!_ikesu_guard_trap_view-} ]]; then
+   builtin readonly "_ikesu_guard_trap_pinned_$_ikesu_guard_trap_n=$_ikesu_guard_trap_k"
+   _ikesu_guard_trap_text="/bin/rm -rf -- ${!_ikesu_guard_trap_view}"
+  fi;;
+ esac
  _ikesu_guard_trap_rc=0
  for _ikesu_guard_trap_sig in "$@"; do
   case "$_ikesu_guard_trap_sig" in

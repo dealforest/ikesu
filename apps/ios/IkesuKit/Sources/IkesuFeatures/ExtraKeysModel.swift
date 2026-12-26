@@ -115,8 +115,9 @@ import IkesuLink
         cancelHold()
     }
 
-    /// 今の押しの番号か（番号を付けない知らせは、いつも今の押しの物とみなす）
-    private func isLatest(_ number: Int?) -> Bool { number == nil || number == pressNumber }
+    /// 今の押しの番号で、その押しがまだ続いているか（番号を付けない知らせは、いつも今の押しの物とみなす）。
+    /// 指を離す前に外付けキーが押されると、指の押しは終わっている。遅れて届くその指の知らせで、外付けキーのくり返しを止めない
+    private func isLatest(_ number: Int?) -> Bool { number == nil || (number == pressNumber && pressed != nil) }
 
     /// **外付けキーの押し続け**（設計 6.3。**時計は、追加のキーのくり返しと同じ1つ・同じ速さ** = KeyRepeat.delay の後、KeyRepeat.interval ごと。新しい時計を作らない）。
     /// **押された知らせが来たら: 前のくり返し（追加のキー・外付けキー）を止め、bytes を1回送り、**それが .sent で**、repeats なら、時計を初めから始め直す**（時計を始める条件は、touchDown のコメント）。**同じキーの知らせがもう一度来ても、同じ扱い**（無視しない）:

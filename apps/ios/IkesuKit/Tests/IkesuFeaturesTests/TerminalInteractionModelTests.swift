@@ -63,6 +63,14 @@ private final class MemPrefs: PreferencesStoring, Sendable {
     return Rig(app: app, w: w, link: link, term: term, m: m)
 }
 
+/// 見ている PC を B に替え、B の画面が開いて打てる状態まで進める（B の接続は、先に addOperable で作っておく）
+@MainActor private func selectOpenedB(_ r: Rig, _ b: FakeLink) async throws {
+    r.app.selectMachine(id: "B")
+    try await waitFor { b.sent.contains { $0["type"]?.stringValue == "screen_open" } }
+    b.emit(.message(jmsg("screen_opened", ["screen": .int(1), "terminal_reply": .bool(false)])))
+    try await waitFor { r.app.screen.screenId == 1 && r.app.screen.currentTarget() != nil }
+}
+
 /// 偽の接続へ送られた screen_input の中身（送った順。送れなかった試みも入る）
 @MainActor private func inputs(_ link: FakeLink) -> [Data] {
     link.sent.filter { $0["type"]?.stringValue == "screen_input" }
@@ -273,12 +281,15 @@ final class TerminalGesturesTests: XCTestCase {
 
     func testDoubleTapAfterPCChangeSendsNothing() async throws {
         let r = try await rig()
-        _ = try await addOperable(r.app, r.w, machineOf("B"))
+        let b = try await addOperable(r.app, r.w, machineOf("B"))
         r.m.tap((3, 2))
-        r.app.selectMachine(id: "B")
+        try await selectOpenedB(r, b)
         let before = inputs(r.link).count
         r.m.doubleTap()
         XCTAssertEqual(inputs(r.link).count, before, "PC を替えたら覚えは消えている")
+        XCTAssertEqual(inputs(b), [], "替えた先の PC へも送らない")
+        r.m.tap((1, 1))
+        XCTAssertEqual(inputs(b), [click(1, 1)], "新しいタップは B へ送れる（送れない状態だから送らなかった、ではない）")
     }
 
     func testDoubleTapAfterTheScreenWasReopenedSendsNothing() async throws {
@@ -304,9 +315,12 @@ final class TerminalGesturesTests: XCTestCase {
         let signs = r.w.key.signing.calls
         r.m.tap((3, 2))
         r.m.doubleTap()
+        await settle()   // 認証は、順番を譲った後に始まる
         XCTAssertEqual(inputs(r.link), [], "鍵がかかっている間は何も送らない")
         XCTAssertNil(r.app.ui.toast, "知らせも出さない（設計 6.7）")
         XCTAssertEqual(r.w.key.signing.calls, signs, "認証も始めない（署名の数は増えない）")
+        r.app.unlockTapped()
+        try await waitFor { r.w.key.signing.calls == signs + 1 }   // 対照: 頼めば認証が始まる状態だった
     }
 
     func testRefusedPCItemsSendNothingShowNoToastAndCloseTheMenu() async throws {
@@ -707,18 +721,22 @@ final class TerminalGesturesTests: XCTestCase {
 
     func testSelectingAnotherPCStopsInertia() async throws {
         let r = try await rig()
-        _ = try await addOperable(r.app, r.w, machineOf("B"))
+        let b = try await addOperable(r.app, r.w, machineOf("B"))
         r.m.dragBegan()
         r.m.dragged(rows: 0.5, col: 2, row: 2)
         let base = r.w.clock.waiting
         r.m.dragEnded(velocityRows: 300, col: 2, row: 2)
         try await stepInertia(r.w, 1, base: base)
-        r.app.selectMachine(id: "B")
-        await settle()
         let before = inputs(r.link).count
-        r.w.clock.advance(by: .seconds(10))
-        await settle()
+        try await selectOpenedB(r, b)
+        for _ in 0..<20 {   // 慣性の1こまずつ進める（一度に進めると、続きが1回しか動かない）
+            r.w.clock.advance(by: .milliseconds(16))
+            await settle()
+        }
         XCTAssertEqual(inputs(r.link).count, before, "PC を替えた後は、A へ1つも送らない")
+        XCTAssertEqual(inputs(b), [], "替えた先の PC へも送らない")
+        r.m.tap((1, 1))
+        XCTAssertEqual(inputs(b), [click(1, 1)], "新しいタップは B へ送れる")
         XCTAssertEqual(r.w.clock.waiting, base, "慣性の待ちも残らない")
     }
 

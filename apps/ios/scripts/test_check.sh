@@ -124,6 +124,11 @@ same "もう動いている端末は、止めない" "0 boot test" "$(devices on
 same "起動し終えなければ流さず、自分で起動した端末は止める" "1 boot shutdown" "$(devices off ng)"
 same "起動し終えなくても、もう動いていた端末は止めない" "1 boot" "$(devices on ng)"
 same "一覧を取れなければ、何も流さず、端末も触らない" "1" "$(devices broken ok)"
+prep_ok() { echo "prep-$1" >> "$CALLS"; }
+prep_ng() { echo "prep-$1" >> "$CALLS"; return 1; }
+export -f prep_ok prep_ng
+same "支度は、起動の後・試験の前に、端末の名前で呼ぶ" "0 boot prep-Phone test shutdown" "$(UI_TEST_PREPARE=prep_ok devices off ok)"
+same "支度に失敗したら流さず、自分で起動した端末は止める" "1 boot prep-Phone shutdown" "$(UI_TEST_PREPARE=prep_ng devices off ok)"
 
 # E1 の共通の関数（check.d/_e1.sh）。4つの結果がそろっていないと e1-final が失敗すること、
 # 端末ごとの消す処理が、ほかの端末の結果を消さないこと。
@@ -143,6 +148,19 @@ else
   fails=$((fails + 1))
 fi
 
+# S13 のファイルを端末に置く（xcrun は代役。端末の「ファイル」の置き場の一覧を返す）
+UPDIR="$SCRATCH/upload"
+mkdir -p "$UPDIR/local storage" "$UPDIR/other"
+place() {  # 引数: 置き場の行の名前 → 終了コードと、できたファイル
+  local rc=0
+  ( xcrun() { printf 'group.other\t%s\n%s\t%s\n' "$UPDIR/other" "$GROUP" "$UPDIR/local storage"; }
+    GROUP="$1"; e1_place_upload Phone ) >/dev/null 2>&1 || rc=$?
+  echo "$rc $(cd "$UPDIR" && find . -type f | sort | tr '\n' ' ')" | sed 's/ *$//'
+}
+same "置き場が無ければ、置かずに失敗する" "1" "$(place group.unknown)"
+same "S13 のファイルを、端末の「ファイル」の置き場に1つ置く" "0 ./local storage/File Provider Storage/s13-upload.txt" "$(place group.com.apple.FileProvider.LocalStorage)"
+same "S13 のファイルは空でない" "ikesu-s13-upload" "$(cat "$UPDIR/local storage/File Provider Storage/s13-upload.txt")"
+
 CLEANDIR="$SCRATCH/clean"
 mkdir -p "$CLEANDIR/.build"
 for n in ui-iphone app-iphone ui-ipad app-ipad keychain-write keychain-read; do mkdir -p "$CLEANDIR/.build/$n.xcresult"; done
@@ -159,10 +177,11 @@ fi
 # 途中で落ちても・止められても、立てた相手を1回だけ止める（ビルドと試験は代役。相手は、呼ばれた引数を書くだけの代役）
 HOSTDIR="$SCRATCH/host"
 mkdir -p "$HOSTDIR/e2e" "$HOSTDIR/.build"
-printf '#!/bin/bash\necho "$1 ${IKESU_E2E_DIR:-}" >> "%s/calls"\n[ "$1" = --env-only ] && echo "%s/T"\nexit 0\n' "$HOSTDIR" "$HOSTDIR" > "$HOSTDIR/e2e/run.sh"
+printf '#!/bin/bash\necho "$1 ${IKESU_E2E_DIR:-}" >> "%s/calls"\n[ "$1" = --env-only ] && echo "%s/T" && exit 0\nexit "${STOP_RC:-0}"\n' "$HOSTDIR" "$HOSTDIR" > "$HOSTDIR/e2e/run.sh"
 chmod +x "$HOSTDIR/e2e/run.sh"
 host_calls() {  # 引数: 試験の代役の中身。相手の代役が呼ばれた引数と、最後に終わり方の番号を、1行にして返す
   : > "$HOSTDIR/calls"
+  export STOP_RC="${STOP_RC:-0}"
   ( cd "$HOSTDIR"; CHECK_IOS="$HOSTDIR"
     build_ui_tests() { :; }; check_result() { :; }
     eval "run_ui_tests() { $1; }"
@@ -173,6 +192,11 @@ same "E1 が終われば相手を止める" "--env-only --stop T0;" "$(host_call
 same "E1 の試験が失敗しても相手を止める" "--env-only --stop T1;" "$(host_calls 'return 1')"
 same "E1 の途中でシェルが終わっても相手を止める" "--env-only --stop T7;" "$(host_calls 'exit 7')"
 same "E1 が止められても相手を止める" "--env-only --stop T143;" "$(host_calls "sh -c 'kill -TERM \$PPID'; :")"
+same "試験が通っても、相手を止められなければ失敗（終わりにもう一度試す）" "--env-only --stop T--stop T1;" "$(STOP_RC=5 host_calls ':')"
+same "相手を止められなくても、試験の失敗の値は残す" "--env-only --stop T--stop T3;" "$(STOP_RC=5 host_calls 'return 3')"
+mkdir -p "$HOSTDIR/T"
+same "止めたのに一時フォルダが残っていれば失敗" "--env-only --stop T--stop T1;" "$(host_calls ':')"
+rmdir "$HOSTDIR/T"
 
 # S14 用の HTML（e2e/html-probe-all.html）: しかたの数と印の数（IKESU-PROBE k/N）が合い、移動とフォームの送信が最後に来ること。
 PROBE_CHECK='

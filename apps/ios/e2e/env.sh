@@ -36,7 +36,7 @@ e2e_ask_spec() {
     s5-4)  E2E_TITLE="S5 同じ組"; E2E_BODY="S5 本文 同じ組 ikesu-s5-group"; E2E_GROUP=time2 ;;
     s8)    E2E_TITLE="S8 判断"; E2E_BODY="S8 本文 ikesu-s8"; E2E_OPTS="$std" ;;
     s9)    E2E_TITLE="S9 判断"; E2E_BODY="S9 本文 ikesu-s9"; E2E_OPTS="$std" ;;
-    s10)   E2E_TITLE="S10 判断"; E2E_BODY="S10 本文 ikesu-s10"; E2E_OPTS="$std" ;;
+    s10)   E2E_TITLE="S10 判断"; E2E_BODY="S10 本文 ikesu-s10"; E2E_OPTS="$std"; E2E_FLAGS="--allow-text" ;;
     s11-a) E2E_TITLE="S11 A の判断"; E2E_BODY="S11 本文 A ikesu-s11-a"; E2E_OPTS="$std" ;;
     s11-b1) E2E_PC=B; E2E_TITLE="S11 B の判断 1"; E2E_BODY="S11 本文 B 一 ikesu-s11-b1"; E2E_OPTS="$std" ;;
     s11-b2) E2E_PC=B; E2E_TITLE="S11 B の判断 2"; E2E_BODY="S11 本文 B 二 ikesu-s11-b2"; E2E_OPTS="$std" ;;

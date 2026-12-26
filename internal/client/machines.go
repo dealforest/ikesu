@@ -136,7 +136,8 @@ type machineClient struct {
 	localKeysOwners  []keyOwner
 
 	clientVersion     string
-	upgradeInputNoted bool // the log says why the upgrade waits
+	upgradeInputNoted bool   // the log says why the upgrade waits
+	lostInput         string // from an upgrade that did not happen, for the next one
 	failedUpgrades    map[upgradeIdentity]bool
 	trace             *latency.Trace
 	drawSeq, probeSeq uint64
@@ -419,16 +420,12 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 					err := m.prepareUpgrade(ctx, readerState, inputEvents)
 					cancel()
 					if err != nil {
-						candidate := m.settings.upgrade
-						logUpgradeFailure(m.session, m.clientVersion, candidate.identity, err)
-						var wait upgradeWait
-						if errors.As(err, &wait) {
-							m.deferUpgrade()
-						} else {
-							m.failedUpgrades[candidate.identity] = true
+						var end pumpEnd
+						if errors.As(err, &end) {
+							m.settings.upgrade = nil
+							return pumpResult(end)
 						}
-						m.settings.upgrade = nil
-						m.notify("upgrade: " + err.Error())
+						m.upgradeFailed(err)
 						if err := startInput(); err != nil {
 							fmt.Fprintln(out, "ikesu:", err)
 							return pumpDone
@@ -597,6 +594,7 @@ func (m *machineClient) advance(now time.Time) {
 		m.notice = ""
 		m.machineToast = nil
 		m.idleToast = ""
+		m.lostInput = ""
 		m.noticeUntil = time.Time{}
 	}
 	if m.pending != nil && !now.Before(m.pending.inputDeadline()) {

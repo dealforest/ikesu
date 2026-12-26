@@ -116,7 +116,7 @@ struct Fixtures {
         if machine.waitForExistence(timeout: 2), machine.isHittable {
             machine.tap()
             let settings = app.descendants(matching: .any)["screen.settings"]
-            scrollIntoView(settings, in: app)  // 一覧の中の物は UITests/Shared の関数で送る
+            XCTAssertTrue(settings.waitForExistence(timeout: 10), "PC 名の一覧が開かない")
             settings.tap()
         } else {
             let action = app.descendants(matching: .any)["screen.statusAction"]
@@ -136,18 +136,26 @@ struct Fixtures {
         let link = try Fixtures.linkText(fromCLIOutput: r.out)
 
         let input = app.descendants(matching: .any)["settings.linkInput"]
-        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        // 欄と「追加」は設定の下のほうにある。iPad では画面の外で、見えるまで木に無い
+        XCTAssertTrue(scrollIntoView(input, in: app), "貼り付けの欄（settings.linkInput）が見えない")
         input.tap()
         input.typeText(link)
-        app.descendants(matching: .any)["settings.addLink"].tap()
+        let addLink = app.descendants(matching: .any)["settings.addLink"]
+        XCTAssertTrue(scrollIntoView(addLink, in: app), "貼り付けの「追加」（settings.addLink）が見えない")
+        addLink.tap()
 
-        let confirm = app.descendants(matching: .any)["pairing.confirm"]
+        let confirm = app.alerts.buttons["pairing.confirm"].firstMatch  // 確認のボタンは、同じ名前の部品が入れ子で2つある
         XCTAssertTrue(confirm.waitForExistence(timeout: 10), "登録の確認（指紋）が出ない")
         confirm.tap()
+        // 登録した PC が一覧に出るまで待つ（確認を押しただけでは、登録できたことにならない）
+        let row = app.descendants(matching: .any)["settings.machine.\(pc)"]
+        XCTAssertTrue(scrollIntoView(row, in: app, upFirst: true), "登録した PC \(pc) が、設定の一覧に出ない")
 
         let close = app.descendants(matching: .any)["settings.close"]
         XCTAssertTrue(close.waitForExistence(timeout: 10))
         close.tap()
+        // 閉じ終わるまで待つ（閉じている途中は、後ろの画面を押しても iOS が受けない）
+        XCTAssertTrue(close.waitForNonExistence(timeout: 10), "設定が閉じない")
     }
 
     /// A に登録する（A の登録が無い状態から始める）。設定を閉じて終わる

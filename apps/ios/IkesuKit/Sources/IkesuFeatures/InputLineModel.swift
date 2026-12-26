@@ -90,7 +90,7 @@ import IkesuLink
         return true
     }
     public func hardwareKeyReleased(usage: Int) { keys.hardwareUp(usage: usage) }   // 離した・取り消された（pressesEnded・pressesCancelled）。keys.hardwareUp(usage:)
-    /// **離した知らせが来ない道（入力欄の側の UIKeyCommand = Ctrl+Tab）は、これだけを呼ぶ**（hardwareKey・hardwareKeyReleased を、自分で呼ばない）。中身は、hardwareKey(…) のすぐ後に hardwareKeyReleased(usage:) = 1回の呼び出しで1打で、くり返しの時計を残さない。iOS が押し続けで何度も呼べば、その回数だけ送る
+    /// **離した知らせが来ない道（入力欄の側の onKeyPress = Ctrl+Tab）は、これだけを呼ぶ**（hardwareKey・hardwareKeyReleased を、自分で呼ばない）。中身は、hardwareKey(…) のすぐ後に hardwareKeyReleased(usage:) = 1回の呼び出しで1打で、くり返しの時計を残さない。iOS が押し続けで何度も呼べば、その回数だけ送る
     public func hardwareKeyOnce(usage: Int, characters: String, charactersIgnoringModifiers: String, mods: KeyMods) {
         _ = hardwareKey(usage: usage, characters: characters, charactersIgnoringModifiers: charactersIgnoringModifiers, mods: mods)
         hardwareKeyReleased(usage: usage)

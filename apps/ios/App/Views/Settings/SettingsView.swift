@@ -59,6 +59,7 @@ struct SettingsView: View {
         }
         .alert(pasteTitle, isPresented: .presented({ isConfirmingPaste }, closed: { settings.cancelPasted() })) {
             Button("追加する") { settings.confirmPasted() }
+                .accessibilityIdentifier("pairing.confirm")
             Button("いいえ", role: .cancel) { settings.cancelPasted() }
         } message: {
             Text(pasteMessage)

@@ -53,6 +53,21 @@ final class HostBridgeTests: E2ECase {
                        "reset の後も、前の判断待ちが list A に残っている")
     }
 
+    /// 組の選択肢の判断待ち（API で作る物）も、答えの前は pending、答えた後は選んだ選択肢が返る
+    func testAnswerOfGroupedAsk() throws {
+        try fixtures.resetHost()
+        try fixtures.ask("s5-2")
+        XCTAssertTrue(try fixtures.waitForPending(title: "S5 時間を選ぶ", pc: "A", within: 30))
+        XCTAssertEqual(try bridge.run(["answer-of", "s5-2"]).out.trimmingCharacters(in: .whitespacesAndNewlines), "pending")
+        XCTAssertEqual(try bridge.run(["answer", "s5-2", "space_3h"]).rc, 0)
+        let lines = try bridge.run(["answer-of", "s5-2"]).out.split(whereSeparator: \.isNewline).map(String.init)
+        XCTAssertEqual(lines.first, "answered rc=0")
+        let json = try XCTUnwrap(lines.dropFirst().first)
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        let decision = try XCTUnwrap((root["result"] as? [String: Any])?["decision"] as? [String: Any])
+        XCTAssertEqual((decision["answer"] as? [String: Any])?["option_id"] as? String, "space_3h")
+    }
+
     /// 登録（devices-add）の返事から、貼り付ける1行が取り出せる（試験が作った鍵で、本物の PC に登録する）
     func testDevicesAddReturnsTheLinkLine() throws {
         try fixtures.resetHost()

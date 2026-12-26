@@ -55,6 +55,8 @@ type endpointConnection struct {
 	lastReadAt  atomic.Int64
 	lastWriteAt atomic.Int64
 	probeSentAt atomic.Int64
+
+	sentUnnumbered atomic.Bool // typed input went to a server that never says what it handled
 }
 
 type progressReader struct {
