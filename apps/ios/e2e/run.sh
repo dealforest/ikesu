@@ -412,7 +412,8 @@ env_only() {
   NODE_DIR="$(dirname "$NODE_BIN")"
   RELAY_WRANGLER="$REPO/apps/relay/node_modules/.bin/wrangler"
   if [ ! -d "$REPO/apps/relay/node_modules" ]; then
-    (cd "$REPO/apps/relay" && npm ci --no-audit --no-fund) || die "npm ci（apps/relay）が失敗"
+    # 標準出力は、呼び元が一時フォルダの名前として読む。ここの出力を混ぜない
+    (cd "$REPO/apps/relay" && npm ci --no-audit --no-fund >&2) || die "npm ci（apps/relay）が失敗"
   fi
 
   (cd "$REPO" && go build -o "$T/bin/ikesu" ./cmd/ikesu) || die "ikesu のビルドが失敗"
