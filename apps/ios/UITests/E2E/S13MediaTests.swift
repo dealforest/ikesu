@@ -58,7 +58,7 @@ final class S13MediaTests: E2ECase {
         XCTAssertTrue(terminal.waitForExistence(timeout: 10), "端末（screen.terminal）が無い")
         attachScreen(named: "S13 長押しの前")
         terminalPathPoint(terminal).press(forDuration: 1.2)
-        // メニューは出てから動いて出る。iPad は同じ項目が2つ並ぶことがあるので、押せる物のどれかを押す
+        // メニューは動きながら出るので、押せるようになるまで待つ
         let openInAppItems = app.descendants(matching: .any).matching(identifier: "termMenu.openInApp")
         let openedMenu = waitUntil(within: 10) { openInAppItems.allElementsBoundByIndex.contains { $0.isHittable } }
         if !openedMenu { attachScreen(named: "S13 長押しの後") }
