@@ -9,6 +9,39 @@ import IkesuLink
 let expiredText = "ファイルの期限が切れました。もう一度開いてください"
 
 @MainActor final class ViewerModelTests: XCTestCase {
+    // MARK: 取得の状態を、画面を通さずに受ける
+
+    /// 取り始めから取り終えまでが一気に来ても、画面が無くても、ビューアが自分で受けて開く（最後の知らせを落とさない）
+    func testOpensByItselfWhenFetchFinishes() async throws {
+        let rig = try await makeRig(connected: true)
+        for i in 0..<3 {
+            _ = try await fetch(rig, kind: "image", mime: "image/png", name: "a\(i).png", bytes: pngBytes, locator: .path("/a\(i)"))
+            try await waitFor { rig.viewer.presented != nil }
+            guard case .image(let item)? = rig.viewer.presented else { return XCTFail("画像のビューアが出ていない") }
+            XCTAssertEqual(item.name, "a\(i).png")
+            rig.viewer.close()
+        }
+    }
+
+    /// 動画も、確かめは1回だけで、自分で開く
+    func testOpensVideoByItselfAfterOneProbe() async throws {
+        let rig = try await makeRig(connected: true)
+        _ = try await fetch(rig, kind: "video", mime: "video/mp4", name: "v.mp4", bytes: videoBytes, asked: .video)
+        try await waitFor { rig.viewer.presented != nil }
+        guard case .video? = rig.viewer.presented else { return XCTFail("動画のビューアが出ていない") }
+        XCTAssertEqual(rig.probe.calls, 1)
+    }
+
+    /// 取得の失敗も、自分で受けて知らせる
+    func testShowsFailureByItself() async throws {
+        let rig = try await makeRig(connected: true)
+        let rid = try begin(rig, kind: "image", mime: "image/png", name: "a.png", bytes: pngBytes)
+        rig.link.emit(.message(jmsg("media_error", ["request_id": .string(rid), "message": .string("PC の文")])))
+        try await waitFor { rig.app.ui.toast != nil }
+        XCTAssertEqual(rig.app.ui.toast, "開けませんでした: PC の文")
+        XCTAssertNil(rig.viewer.presented)
+    }
+
     // MARK: 種類ごとの出し方
 
     func testImageOpensWhenReadable() async throws {

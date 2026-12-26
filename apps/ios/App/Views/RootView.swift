@@ -28,10 +28,6 @@ struct RootView: View {
                 .onChange(of: phase, initial: true) { _, now in
                     Self.forward(now, to: app)
                 }
-                // ビューアを開くかの判断（メディアの取得の状態）は、ここの1か所だけ。viewer に渡す
-                .onChange(of: app.media.state, initial: true) { _, state in
-                    Task { await models.viewer.mediaStateChanged(state) }
-                }
             } else {
                 Color.black.ignoresSafeArea()
             }

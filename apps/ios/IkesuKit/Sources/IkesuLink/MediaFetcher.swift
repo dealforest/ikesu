@@ -62,7 +62,12 @@ public enum MediaState: Equatable, Sendable {
         self.connections = connections
         self.store = store
     }
-    public private(set) var state: MediaState = .idle
+    public private(set) var state: MediaState = .idle {
+        didSet { onState?(state) }
+    }
+    /// 状態が変わるたびに、抜けなく・変わった順に呼ぶ。つなぐのは ViewerModel の init の1か所だけ。
+    /// **画面の `.onChange(of:)` で受けない**: 同じ1コマの中で何度も変わると、SwiftUI は後の分を捨てる（小さいファイルは、取り始めから取り終えまでが数ミリ秒で終わり、最後の .done が捨てられて、ビューアが開かなかった）
+    @ObservationIgnored public var onState: ((MediaState) -> Void)?
     /// **メディアを開く口は、ここ1つ**（判断待ちの行・端末の長押しの両方が呼ぶ。端末からは decisionId が nil）。
     /// **開けないなら false を返し、番号・state・進行中の取得のどれにも触らない**（呼ぶ側は「顔・指紋で開いて接続中にすると取得できます」を出すだけ）。開けない = connections.canReadBody(source:) が false、または、置き場に無くてその PC が操作できない。
     /// 開けるなら true: **ここで初めて**開く操作の番号を進めて取得元を作り（その PC の今の世代を入れる）、取っている途中の前の取得を取り消す。**置き場にあれば、接続の状態を見る前に** state を .done（閲覧のみでも開ける。K/MediaOpener.kt:32-54）。無ければ media_fetch を送り（**request_id は、通信で取り始めるたびに新しい UUID。その取得の間は変えない**。同じ行をもう一度押した時も新しい番号で、media_cancel は前の番号で送る）、送れなかった（connections.send が false）ときは state を .startFailed（このときも true）
