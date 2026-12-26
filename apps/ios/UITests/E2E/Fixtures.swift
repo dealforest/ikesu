@@ -146,7 +146,7 @@ struct Fixtures {
         confirm.tap()
         // 登録した PC が一覧に出るまで待つ（確認を押しただけでは、登録できたことにならない）
         let row = app.descendants(matching: .any)["settings.machine.\(pc)"]
-        XCTAssertTrue(scrollIntoView(row, in: app), "登録した PC \(pc) が、設定の一覧に出ない")
+        XCTAssertTrue(scrollIntoView(row, in: app, upFirst: true), "登録した PC \(pc) が、設定の一覧に出ない")
 
         let close = app.descendants(matching: .any)["settings.close"]
         XCTAssertTrue(close.waitForExistence(timeout: 10))
