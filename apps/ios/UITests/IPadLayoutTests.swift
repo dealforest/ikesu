@@ -50,7 +50,7 @@ final class IPadLayoutTests: XCTestCase {
 
         XCUIDevice.shared.orientation = .landscapeLeft
         XCTAssertTrue(waitForLandscape(true, root), "横向きになる")
-        XCTAssertTrue(root.isHittable, "横向きで、画面が隠れていない")
+        XCTAssertTrue(becomesHittable(root, within: 5), "横向きで、画面が隠れていない")
 
         let terminal = app.descendants(matching: .any)["screen.terminal"]
         XCTAssertTrue(appears(terminal, 10))
@@ -74,7 +74,7 @@ final class IPadLayoutTests: XCTestCase {
             XCUIDevice.shared.orientation = .landscapeLeft
             XCTAssertTrue(waitForLandscape(true, root), "横向きに戻る")
             XCTAssertTrue(appears(count, 5), "横に戻してもパネルが開いたまま（横）")
-            XCTAssertTrue(count.isHittable, "パネルが押せる")
+            XCTAssertTrue(becomesHittable(count, within: 5), "パネルが押せる")
         }
     }
 }

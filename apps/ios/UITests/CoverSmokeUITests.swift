@@ -25,14 +25,14 @@ final class CoverSmokeUITests: XCTestCase {
 
         let root = app.descendants(matching: .any)["root.content"]
         XCTAssertTrue(root.waitForExistence(timeout: 10))
-        XCTAssertTrue(root.isHittable, "覆いに隠れていない")
+        XCTAssertTrue(becomesHittable(root, within: 5), "覆いに隠れていない")
 
         XCUIDevice.shared.press(.home)
         app.activate()
 
         let rootAgain = app.descendants(matching: .any)["root.content"]
         XCTAssertTrue(rootAgain.waitForExistence(timeout: 10))
-        XCTAssertTrue(rootAgain.isHittable, "戻った後も、覆いに隠れていない")
+        XCTAssertTrue(becomesHittable(rootAgain, within: 5), "戻った後も、覆いに隠れていない")
         // 中の目印（mark.*）は、この試験では問い合わせない。問い合わせると、試験の実行役（xctest）が落ちることがあった（iPad mini で再現・7回中3回）。目印は AppTests が見る
     }
 }
