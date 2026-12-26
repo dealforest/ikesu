@@ -67,3 +67,13 @@ e2e_group_options() {
     *) return 1 ;;
   esac
 }
+
+# Ctrl+C（SIGINT・SIGQUIT）を「無視」から元に戻して、命令に替わる（exec）。引数: 命令…
+# 背景（`&`）で起こされたシェルは SIGINT を無視し、子にも引き継ぐ。すると、PC 役のペインの中の命令が Ctrl+C で止まらない。
+# 親がもう無視している時は、シェルの set -m・trap では戻せないので、ここで戻す。
+e2e_exec_with_ctrl_c() {
+  exec python3 -I -c 'import os, signal, sys
+for s in (signal.SIGINT, signal.SIGQUIT):
+    signal.signal(s, signal.SIG_DFL)
+os.execvp(sys.argv[1], sys.argv[1:])' "$@"
+}
