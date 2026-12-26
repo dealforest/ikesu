@@ -93,7 +93,7 @@ func (a *Assets) debugHook(shell string) string {
 _ikesu_guard_debug() {
  # keyword（set -k）のままだと、次の local の 名前=値 が変数にならず判定が自分を呼び続ける。
  case $- in *k*) builtin set +k;; esac
- local _ikesu_guard_debug_busy=1 _ikesu_guard_at=2
+ local _ikesu_guard_debug_busy=1 _ikesu_guard_at=2 _ikesu_guard_started= _ikesu_guard_out=1 _ikesu_guard_posix=
  [[ ${FUNCNAME[2]-} == _ikesu_guard_startup_debug ]] && _ikesu_guard_at=3
  if [[ ${2-} != force ]]; then
 %s  case "$1" in
@@ -101,27 +101,49 @@ _ikesu_guard_debug() {
  fi
  if [[ %s ]]; then
 %s  [[ ${2-} == force ]] || _ikesu_guard_needs_check "$1" || return 0
-  (
+  # A DEBUG trap can run between two commands of one pipeline. Bash 3.2 waits
+  # there for the check and also for the commands already started, which may
+  # themselves wait for a reader that starts only after the check. A command
+  # substitution keeps the check out of that pipeline. The command runs only
+  # when the substitution really started and the check in it passed.
+  #
+  # The substitution becomes the check, so its parent stays the shell that runs
+  # the command, and it is written here instead of in a function of its own, so
+  # FUNCNAME stays the same: approvals and the direnv test look at both.
+  # 9 is the shell's own stdout, or closed when that is closed.
+  # 変数を読まない行には、変数の写しを渡さない（写しを作るのに1行あたり数ミリ秒かかる）。
+  # A trap text, or a line that may register one, is judged knowing which names
+  # are shell functions. Both values only add checks.
+  # The snapshot starts before the exports, so it does not list them.
+  # Bash 3.2 needs "(pattern)" and no quote in a comment inside $(...), and
+  # posix mode turns <(...) off. Leaving that mode drops POSIXLY_CORRECT, so the
+  # snapshot goes back to the mode and lists the value it had.
+  { { builtin :; } 9>&1; } 2>/dev/null || _ikesu_guard_out=-
+  { _ikesu_guard_started=$(
    builtin trap - ERR
-   builtin trap '' PIPE
    set +o functrace
-   # 変数を読まない行には、変数の写しを渡さない（写しを作るのに1行あたり数ミリ秒かかる）。
-   if [[ ${2-} == force ]] || _ikesu_guard_reads_variables "$1"; then
-    builtin compgen -v | while IFS= builtin read -r _ikesu_guard_snapshot_name; do
-     case "$_ikesu_guard_snapshot_name" in _ikesu_guard_*) continue;; esac
-     builtin declare -p "$_ikesu_guard_snapshot_name"
-    done
-   fi
-   builtin :
-  ) 2>/dev/null | (
-   builtin trap - ERR
-   set +o functrace
-   # A trap text, or a line that may register one, is judged knowing which
-   # names are shell functions. Both values only add checks.
-   case "${2-}:$1" in force:*|*trap*) builtin export IKESU_GUARD_SHELL_FUNCTIONS="$(_ikesu_guard_user_functions)";; esac
+   if [[ -o posix ]]; then _ikesu_guard_posix=$(builtin declare -p POSIXLY_CORRECT); set +o posix; fi
+   builtin printf started
+   [[ $_ikesu_guard_out != 1 ]] || _ikesu_guard_out=9
+   {
+   case "${2-}:$1" in (force:*|*trap*) builtin export IKESU_GUARD_SHELL_FUNCTIONS="$(_ikesu_guard_user_functions)";; esac
    [[ ${2-} != force ]] || builtin export IKESU_GUARD_TRAP_BODY=1
 %s   %s guard line --via bash-debug --shell-pid "$$" --stdout-id "${_ikesu_guard_stdout_id-}" -- "$1"
-  ) || { builtin kill -s KILL "$$"; exit 1; }
+   } < <(
+   builtin trap '' PIPE
+   [[ -z $_ikesu_guard_posix ]] || set -o posix
+   if [[ ${2-} == force ]] || _ikesu_guard_reads_variables "$1"; then
+    builtin compgen -v | while IFS= builtin read -r _ikesu_guard_snapshot_name; do
+     case "$_ikesu_guard_snapshot_name:$_ikesu_guard_posix" in
+      (_ikesu_guard_*) continue;;
+      (POSIXLY_CORRECT:?*) builtin printf "%%s\n" "$_ikesu_guard_posix"; continue;;
+     esac
+     builtin declare -p "$_ikesu_guard_snapshot_name"
+    done
+   fi 2>/dev/null
+   ) >&$_ikesu_guard_out 9>&-
+   exit 1
+  ); } 9>&$_ikesu_guard_out && [[ $_ikesu_guard_started == started ]] || { builtin kill -s KILL "$$"; exit 1; }
  fi
  return 0
 }

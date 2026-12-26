@@ -207,6 +207,9 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         /// can belong to the page before it.
         var mimeTypeByURL: [URL: String] = [:]
         var navigationID = UUID()
+        /// The page shown. The view's own URL is already that of the next one
+        /// once that starts to load.
+        var committedURL: URL?
 
         init(urlString: String = "", title: String = "新しいタブ", webView: WKWebView) {
             self.urlString = urlString
@@ -1916,6 +1919,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         fastVideo.stop(view)
         guard let tab = tab(for: view) else { return }
         tab.navigationID = UUID()
+        tab.committedURL = view.backForwardList.currentItem?.url ?? view.url
         if !tab.mediaProgress.isEmpty {
             tab.mediaProgress.removeAll()
             samplePlayback()
@@ -1934,22 +1938,24 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
     }
 
     private func loadMarkup(for tab: BrowserPageTab) {
-        guard let url = tab.webView.url,
+        guard let url = tab.committedURL,
               tab.mimeType == "application/pdf" || tab.mimeType.hasPrefix("image/") else { return }
-        let navigationID = tab.navigationID
+        // The response of the next page changes the tab's type before this one
+        // is gone.
+        let navigationID = tab.navigationID, mimeType = tab.mimeType
         let load: (Data?) -> Void = { [weak tab, weak self] bytes in
             DispatchQueue.global(qos: .userInitiated).async {
                 let data = url.isFileURL ? try? Data(contentsOf: url, options: .mappedIfSafe) : bytes
                 let doc = data.flatMap { ReviewDocument(url: url, data: $0) }
                 DispatchQueue.main.async { [weak self, weak tab] in
-                    guard let self, let tab, tab.navigationID == navigationID, tab.webView.url == url else { return }
+                    guard let self, let tab, tab.navigationID == navigationID else { return }
                     guard let doc else {
                         if tab === self.activeTab() {
                             self.commentTray.showStatus(success: false, message: "この原本は赤入れ表示に対応していません")
                         }
                         return
                     }
-                    self.installMarkup(doc, in: tab)
+                    self.installMarkup(doc, mimeType: mimeType, in: tab)
                 }
             }
         }
@@ -1967,7 +1973,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
     }
 
-    private func installMarkup(_ doc: ReviewDocument, in tab: BrowserPageTab) {
+    private func installMarkup(_ doc: ReviewDocument, mimeType: String, in tab: BrowserPageTab) {
         let viewer = BrowserMarkupView(document: doc)
         let hadKeys = markupHasKeys(tab)
         tab.markup?.removeFromSuperview()
@@ -2005,7 +2011,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
                 self.commentTray.showStatus(success: false, message: "指摘画像を作成できませんでした")
             }
         }
-        if tab.mimeType == "image/gif" && !isCommentModeEnabled { tab.original = true }
+        if mimeType == "image/gif" && !isCommentModeEnabled { tab.original = true }
         if tab === activeTab() {
             refreshMarkup()
             if hadKeys, let window = view.window, Self.keysDropped(in: window) { focusBrowserContent() }
@@ -2766,7 +2772,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
         }
         // Going back shows a kept page without a response; its type is the one
         // it was loaded with, not the type of the page just left.
-        if let url = webView.url, let tab = tab(for: webView), let mime = tab.mimeTypeByURL[url] {
+        if let tab = tab(for: webView), let url = tab.committedURL, let mime = tab.mimeTypeByURL[url] {
             tab.mimeType = mime
         }
         let effectiveURLString: String?

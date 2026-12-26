@@ -709,6 +709,27 @@ public enum LocalDocumentRenderer {
                 fast.seek = video.currentTime;
                 feed(fast);
               });
+              // A move that overtakes another one is now and then never ended by
+              // the player, though all of it is ready: moving once more ends it.
+              // Longer each time, so that a slow machine can finish by itself;
+              // a move to anywhere else starts over.
+              var stuck = null, patience = 1000, again = null;
+              var unstick = function() {
+                if (!fast || !fast.shown || !video.seeking) return;
+                var at = video.currentTime, end = bufferedTo(at);
+                if (place === null && video.readyState >= 3 && end >= 0) {
+                  patience *= 2;
+                  video.currentTime = again = end - at > 0.02 ? at + 0.01 : at - 0.01;
+                }
+                stuck = setTimeout(unstick, patience);
+              };
+              video.addEventListener('seeking', function() {
+                if (again === null || Math.abs(video.currentTime - again) > 0.005) patience = 1000;
+                again = null;
+                clearTimeout(stuck);
+                stuck = setTimeout(unstick, patience);
+              });
+              video.addEventListener('seeked', function() { clearTimeout(stuck); patience = 1000; });
               video.addEventListener('error', function() { if (fast && fast.shown) leaveFast(video.error ? video.error.message : 'error'); });
             }
             function stepRate(dir) {

@@ -2,6 +2,7 @@ package client
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -38,7 +39,9 @@ type upgradeState struct {
 	Selections    map[string]upgradeSelection `json:"selections"`
 	Rollback      bool                        `json:"rollback,omitempty"`
 	Reason        string                      `json:"reason,omitempty"`
-	PendingInput  []byte                      `json:"pending_input,omitempty"`
+	Dropped       string                      `json:"dropped,omitempty"` // a notice, never the input
+	// Only from clients up to 0.4.411: other processes can read an environment.
+	PendingInput []byte `json:"pending_input,omitempty"`
 }
 
 func loadUpgradeState(session, version string) *upgradeState {
@@ -58,12 +61,38 @@ func loadUpgradeState(session, version string) *upgradeState {
 }
 
 func execUpgrade(path string, state *upgradeState) error {
-	data, err := json.Marshal(state)
+	variable, err := state.environment()
 	if err != nil {
 		return err
 	}
-	env := append(os.Environ(), upgradeEnv+"="+string(data))
-	return syscall.Exec(path, os.Args, env)
+	return syscall.Exec(path, os.Args, append(os.Environ(), variable))
+}
+
+const pasteStart, pasteEnd = "\x1b[200~", "\x1b[201~"
+
+// pasteFraming keeps of an older client's input only the paste markers, whole
+// or cut: taking over again, it must not read the rest as keys for the shell.
+func pasteFraming(pending []byte) string {
+	text, pasting := bytes.CutPrefix(pending, []byte(pasteStart))
+	for n := len(pasteEnd) - 1; pasting; n-- {
+		if bytes.HasSuffix(text, []byte(pasteEnd[:n])) {
+			return pasteStart + pasteEnd[:n]
+		}
+	}
+	if bytes.HasPrefix([]byte(pasteStart), pending) {
+		return string(pending)
+	}
+	return ""
+}
+
+func (s upgradeState) environment() (string, error) {
+	framing := pasteFraming(s.PendingInput)
+	if len(framing) != len(s.PendingInput) {
+		s.Reason += "; 入力途中だった分は届いていません"
+	}
+	s.PendingInput = []byte(framing)
+	data, err := json.Marshal(s)
+	return upgradeEnv + "=" + string(data), err
 }
 
 func rollbackUpgrade(state *upgradeState, reason error) error {

@@ -28,6 +28,71 @@ import time
 
 
 POLL_INTERVAL_SECONDS = 0.1
+# A process that is already ending when its test ends is not a leftover.
+LEFTOVER_GRACE_SECONDS = 3
+
+
+class RunInterrupted(BaseException):
+    """A signal ends the run. InterruptedError is an OSError: arriving while
+    the process list is read, it was dropped with the unreadable processes."""
+
+
+def ps(*arguments):
+    """What ps says of one process, empty if it ended. The fixed language
+    matters: a Japanese lstart has a field less."""
+    return subprocess.run(['ps', *arguments], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          text=True, errors='replace', env=dict(os.environ, LC_ALL='C')).stdout
+
+
+def start_time(pid):
+    """The start of a process as exactly as the system knows it, or None.
+
+    ps tells seconds, in which a PID could end and go to another process."""
+    if sys.platform.startswith('linux'):
+        try:
+            # Clock ticks since boot; the name before it can hold spaces.
+            return Path(f'/proc/{pid}/stat').read_text(errors='replace').rsplit(')', 1)[1].split()[19]
+        except (OSError, IndexError):
+            return None
+    # CTL_KERN / KERN_PROC / KERN_PROC_PID: kinfo_proc begins with p_starttime.
+    mib = (ctypes.c_int * 4)(1, 14, 1, pid)
+    data = ctypes.create_string_buffer(1024)
+    size = ctypes.c_size_t(len(data))
+    if ctypes.CDLL(None).sysctl(mib, 4, data, ctypes.byref(size), None, ctypes.c_size_t(0)) != 0 or size.value < 16:
+        return None
+    return f"{int.from_bytes(data.raw[:8], sys.byteorder)}.{int.from_bytes(data.raw[8:12], sys.byteorder):06}"
+
+
+def list_processes():
+    """{pid: (parent, state, start)} of this user, or an error.
+
+    A list cut short would look like nothing left, so a failed ps or a line of
+    another shape is never skipped."""
+    result = subprocess.run(['ps', '-U', str(os.getuid()), '-o', 'pid=,ppid=,stat=,lstart='],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, env=dict(os.environ, LC_ALL='C'))
+    rows = {}
+    for line in result.stdout.splitlines():
+        parts = line.split()
+        if len(parts) != 8 or not (parts[0].isdigit() and parts[1].isdigit()):
+            raise RuntimeError(f'cannot read the process list: unexpected line {line!r}')
+        pid = int(parts[0])
+        exact = start_time(pid)
+        if exact is None:
+            # Recorded without its start, a process would look like another
+            # one the next time. One that ended meanwhile is no longer listed.
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                continue
+            exact = start_time(pid)
+            if exact is None:
+                raise RuntimeError(f'cannot read the process list: no start time of process {pid}')
+        rows[pid] = (int(parts[1]), parts[2], (*parts[3:], exact))
+    if result.returncode != 0 or os.getpid() not in rows:
+        raise RuntimeError(f'cannot read the process list: exit {result.returncode}, {len(rows)} lines, '
+                           + result.stderr.strip()[:200])
+    return rows
 
 
 class ProcessEnvironment:
@@ -65,6 +130,7 @@ class ProcessEnvironment:
 class OwnedProcesses:
     """Track observed descendants and environment tokens without argv matching."""
     def __init__(self):
+        self.before = {pid: row[2] for pid, row in list_processes().items()}
         self.root = Path(tempfile.mkdtemp(prefix='ikesu-test-run-', dir='/tmp')).resolve()
         self.token = uuid.uuid4().hex
         self.stopped = []
@@ -72,14 +138,42 @@ class OwnedProcesses:
         self.identities, self.seen, self.candidates, self.unverified = {}, {}, {}, {}
         (self.root / 'tmp').mkdir()
 
+    def unidentified(self):
+        """Orphans that began during the run and carry no run's token.
+
+        macOS hides the environment of its own programs (sleep, cat, sh), and
+        a test may start a program with an environment of its own. Whose they
+        are cannot be told once their parent ended. They may be another
+        task's: they are listed, not stopped. One that shows this run's token
+        after all is a leftover the cleanup could not read."""
+        listed = []
+        for pid, (parent, _, started) in list_processes().items():
+            if parent != 1 or self.before.get(pid) == started or self.identities.get(pid) == started:
+                continue
+            try:
+                token = self.environment_reader.read(pid).get(b'GO_TEST_RUN_OWNER')
+            except (OSError, ValueError):
+                token = None
+            if token == self.token.encode():
+                raise RuntimeError(f'a process of this run is still running: {pid}')
+            command = ps('-p', str(pid), '-o', 'comm=').strip()
+            if not command:
+                try:
+                    os.kill(pid, 0)
+                except OSError:
+                    continue
+                command = '(unknown)'
+            # launchd starts the system's own services at any time.
+            if token is None and not command.startswith(('/System/', '/usr/libexec/')):
+                listed.append(dict(pid=pid, started=list(started), executable=command))
+        return listed
+
     def environment(self):
         return dict(os.environ, GO_TEST_RUN_OWNER=self.token,
                     TMPDIR=str(self.root / 'tmp'), GOTMPDIR=str(self.root / 'tmp'))
 
     def can_stop(self, pid, identity):
-        current = subprocess.run(['ps', '-p', str(pid), '-o', 'lstart='],
-                                 capture_output=True, text=True).stdout.split()
-        if tuple(current) != identity:
+        if start_time(pid) != identity[-1]:
             return False
         try:
             token = self.environment_reader.read(pid).get(b'GO_TEST_RUN_OWNER')
@@ -90,19 +184,16 @@ class OwnedProcesses:
         return token == self.token.encode() or self.candidates.get(pid) == identity
 
     def scan(self, roots=()):
-        output = subprocess.check_output(
-            ['ps', '-U', str(os.getuid()), '-o', 'pid=,ppid=,stat=,lstart='], text=True)
-        rows, environments = {}, {}
-        for line in output.splitlines():
-            parts = line.split()
-            if len(parts) != 8:
-                continue
-            pid, parent = map(int, parts[:2])
-            rows[pid] = (parent, parts[2], tuple(parts[3:8]))
+        rows, environments = list_processes(), {}
+        for pid in rows:
             try:
                 environments[pid] = self.environment_reader.read(pid)
             except (OSError, ValueError):
                 pass
+        # Processes this one started and has not waited for are always listed.
+        unseen = set(roots) - set(rows)
+        if unseen:
+            raise RuntimeError(f'cannot read the process list: {len(rows)} usable lines, missing {sorted(unseen)}')
         owned = {pid for pid, env in environments.items()
                  if env.get(b'GO_TEST_RUN_OWNER') == self.token.encode()}
         # Retain observed PID/start-time pairs across parent exit. A different
@@ -129,14 +220,15 @@ class OwnedProcesses:
             self.identities[pid] = row[2]
             key = (pid, row[2])
             if key not in self.seen:
-                executable = subprocess.run(['ps', '-p', str(pid), '-o', 'comm='],
-                                            capture_output=True, text=True).stdout.strip()
+                executable = ps('-p', str(pid), '-o', 'comm=').strip()
                 state = environments.get(pid, {}).get(b'IKESU_STATE_DIR')
                 self.seen[key] = dict(pid=pid, started=list(row[2]), executable=executable,
                                       state_dir=os.fsdecode(state) if state else None)
         return {pid: rows[pid] for pid in owned}
 
-    def cleanup(self, processes):
+    def cleanup(self, processes, grace=0):
+        while time.monotonic() < grace and self.scan():
+            time.sleep(POLL_INTERVAL_SECONDS)
         deadline = time.monotonic() + 10  # Existing server fixture shutdown limit.
         while True:
             live = self.scan([p.pid for p in processes if p.poll() is None])
@@ -144,10 +236,13 @@ class OwnedProcesses:
                 if row[1].startswith('Z'):
                     continue
                 try:
-                    # Recheck PID/start time and any readable token before kill.
+                    command = ps('-p', str(pid), '-o', 'command=').strip()[:300]
+                    # Recheck PID/start time and any readable token right
+                    # before kill: nothing may run in between.
                     if self.can_stop(pid, row[2]):
                         os.kill(pid, signal.SIGKILL)
-                        event = dict(pid=pid, started=list(row[2]), signal='SIGKILL',
+                        event = dict(pid=pid, started=list(row[2]), signal='SIGKILL', command=command,
+                                     state_dir=self.seen[(pid, row[2])]['state_dir'],
                                      reason='owned-process cleanup', at=time.time())
                         self.stopped.append(event)
                         print('PROCESS_STOP=' + json.dumps(event), flush=True)
@@ -273,7 +368,7 @@ def main():
 def run_tests(args, packages, queue_wait):
     args.output.mkdir(parents=True, exist_ok=True)
     modes = ['normal', 'race'] if args.mode == 'both' else [args.mode]
-    baseline = len(subprocess.check_output(['ps', '-U', str(os.getuid()), '-o', 'pid='], text=True).splitlines())
+    baseline = len(list_processes())
     # Explicit resource budget: 32 child processes per concurrently running test.
     requested = baseline + 32 * len(modes) * args.packages_at_once * args.parallel
     soft, hard = resource.getrlimit(resource.RLIMIT_NPROC)
@@ -285,7 +380,7 @@ def run_tests(args, packages, queue_wait):
     print("OWNERSHIP_ROOT=" + str(owner.root), flush=True)
     started = time.monotonic()
     def interrupted(signum, frame):
-        raise InterruptedError(f'signal {signum}')
+        raise RunInterrupted(f'signal {signum}')
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(sig, interrupted)
     try:
@@ -335,10 +430,20 @@ def run_tests(args, packages, queue_wait):
                                traceback=f'InterruptedError: signal {signum} during cleanup'))
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(sig, interrupted_during_cleanup)
+        completed = not errors and all(process.poll() is not None for process in processes)
         try:
-            remaining = owner.cleanup(processes)
+            remaining = owner.cleanup(processes, time.monotonic() + LEFTOVER_GRACE_SECONDS if completed else 0)
+            if completed and owner.stopped:
+                raise RuntimeError(f'tests left {len(owner.stopped)} processes running: '
+                                   + '; '.join(event['command'] for event in owner.stopped))
         except BaseException as error:
             errors.append(dict(type=type(error).__name__, message=str(error), traceback=traceback.format_exc()))
+    unidentified, unidentified_count = [], 'unreadable'
+    try:
+        unidentified = owner.unidentified()
+        unidentified_count = len(unidentified)
+    except (OSError, RuntimeError) as error:
+        errors.append(dict(type=type(error).__name__, message=str(error), traceback=traceback.format_exc()))
     elapsed = time.monotonic() - started
     summary = dict(elapsed_seconds=elapsed, queue_wait_seconds=queue_wait, process_baseline=baseline, process_limit=cap,
                    configuration=dict(modes=modes, packages_at_once=args.packages_at_once,
@@ -346,6 +451,7 @@ def run_tests(args, packages, queue_wait):
                                       package_timeout=args.package_timeout, total_timeout=args.total_timeout),
                    results=results, packages=timings, errors=errors,
                    owned_processes=list(owner.seen.values()), stopped_processes=owner.stopped, remaining_processes=remaining, unverified_processes=list(owner.unverified.values()),
+                   unidentified_processes=unidentified,
                    ownership_root=str(owner.root))
     try:
         (args.output / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
@@ -356,7 +462,14 @@ def run_tests(args, packages, queue_wait):
         errors.append(dict(type=type(error).__name__, message=str(error), traceback=traceback.format_exc()))
     for error in errors:
         print(error['traceback'], file=sys.stderr)
-    print('RUN_SUMMARY=' + json.dumps(summary), flush=True)
+    print(f'LEFTOVERS stopped={len(owner.stopped)} unidentified={unidentified_count}', flush=True)
+    print('LEFTOVERS_LIMIT 確かめられない種類があります: OS 付属のプログラム（sleep など）や、環境変数を渡さずに起動した物は、親が先に終わると、'
+          'このテストの物か分かりません。unidentified は、その候補の数です（止めていません）。', flush=True)
+    for item in unidentified[:20]:
+        print('UNIDENTIFIED=' + json.dumps(item), flush=True)
+    if len(unidentified) > 20:
+        print(f'UNIDENTIFIED ほか {len(unidentified) - 20} 件は {args.output}/summary.json', flush=True)
+    print('RUN_SUMMARY=' + json.dumps(dict(summary, unidentified_processes=unidentified_count)), flush=True)
     print(f'TOTAL_SECONDS={elapsed:.3f}', flush=True)
     return int(bool(errors) or any(r['exit'] != 0 for r in results))
 

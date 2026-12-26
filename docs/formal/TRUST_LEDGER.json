@@ -5,7 +5,7 @@
   "tcb": {
     "go": "1.27.5",
     "tool_inputs": {
-      "sha256": "a247511b767fe06f54ce94921cac966b76ef365cd65c4975b13d0c5c2469c97c",
+      "sha256": "9d1390e9103b275500ad0192762d3f6d916065ba2857e76eab4a3a00c2270411",
       "files": [
         ".github/workflows/assure-delta.yml",
         ".github/workflows/ci.yml",
@@ -474,7 +474,7 @@
       "go.mod": "d4b54270f338bfd779015d12a7e46bbef7458c52e8b9f649e78c639492173b02",
       "go.sum": "d7df7ee2753ddf6b148b3d2bcabf1332fb58d7fbf51799fc2805006339c2edf7",
       "scripts/assure.sh": "305db196e75f0211852a44a3d55c705b646fa8af491edb49656aa7447a3ff8b4",
-      "scripts/test-go.py": "62de7ac0ee77a71bb85dd6c6ae050ba801c88a1edc47c2d81ae27c7878989bdf",
+      "scripts/test-go.py": "f8f948e1009c2cf32ca79fe65c009bd5f7d0fadccbfd7c33b6fe5f772bf35f66",
       "tools/assure/go.mod": "251ff8c717a725160e85716cb428102597d179049114d05d0d3e23ad3d38b825",
       "tools/assure/go.sum": "08717fa3d648dbf05ce81bd0fe6e307b4555056689bf9e136221d5bd46146061"
     },
@@ -1994,7 +1994,7 @@
         "path": "internal/bridge/android/runtime.go",
         "decl": "Run",
         "ordinal": 1,
-        "text": "core.WriteDaemonInfo(cfg.StateDir, core.DaemonInfo{PID: os.Getpid(), Bridge: \"android\", Version: cfg.Version, Executable: exePath, StateDir: realStateDir})"
+        "text": "core.WriteDaemonInfo(cfg.StateDir, core.DaemonInfo{PID: os.Getpid(), Bridge: \"android\", Version: cfg.Version, Executable: exePath, StateDir: realStateDir, Started: time.Now().UnixMilli()})"
       },
       {
         "kind": "discarded-error",
@@ -2258,7 +2258,7 @@
       {
         "kind": "discarded-error",
         "path": "internal/bridge/core/daemon.go",
-        "decl": "LockHeld",
+        "decl": "LockState",
         "ordinal": 1,
         "text": "unix.Flock(int(f.Fd()), unix.LOCK_UN)"
       },
@@ -2792,7 +2792,7 @@
         "path": "internal/cli/decision_watch_catalog_test.go",
         "decl": "TestDecisionWatchAllMachinesFollowsCatalogOverSSH",
         "ordinal": 5,
-        "text": "reader.SetReadDeadline(time.Now().Add(5 * time.Second))"
+        "text": "reader.SetReadDeadline(time.Now().Add(eventLimit))"
       },
       {
         "kind": "discarded-error",
@@ -2895,16 +2895,37 @@
       {
         "kind": "discarded-error",
         "path": "internal/cli/upgrade_bridge.go",
-        "decl": "runner.startUpgradedBridge",
+        "decl": "runner.awaitUpgradedBridge",
+        "ordinal": 1,
+        "text": "os.Remove(filepath.Join(dir, bridgeRestartMarker))"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/cli/upgrade_bridge.go",
+        "decl": "runner.requestUpgradedBridge",
         "ordinal": 1,
         "text": "os.Remove(filepath.Join(dir, \"starting.json\"))"
       },
       {
         "kind": "discarded-error",
         "path": "internal/cli/upgrade_bridge.go",
-        "decl": "runner.startUpgradedBridge",
-        "ordinal": 2,
+        "decl": "runner.restartUpgradedBridge",
+        "ordinal": 1,
         "text": "os.Remove(filepath.Join(dir, bridgeRestartMarker))"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/cli/upgrade_bridge_stop_test.go",
+        "decl": "launchTestBridge",
+        "ordinal": 1,
+        "text": "cmd.Wait()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/cli/upgrade_bridge_stop_test.go",
+        "decl": "launchTestBridge",
+        "ordinal": 2,
+        "text": "cmd.Process.Kill()"
       },
       {
         "kind": "discarded-error",
@@ -3612,6 +3633,13 @@
         "decl": "undeterminedSeenRecently",
         "ordinal": 2,
         "text": "f.Truncate(0)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/guard/pipe_deadlock_test.go",
+        "decl": "runInGroup",
+        "ordinal": 1,
+        "text": "syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)"
       },
       {
         "kind": "discarded-error",
@@ -6989,6 +7017,13 @@
       },
       {
         "kind": "discarded-error",
+        "path": "tests/e2e/bridge_upgrade_test.go",
+        "decl": "TestBridgeRefreshReplacesBridgesOfAnOlderVersion",
+        "ordinal": 1,
+        "text": "syscall.Kill(info.PID, syscall.SIGTERM)"
+      },
+      {
+        "kind": "discarded-error",
         "path": "tests/e2e/cleanup_test.go",
         "decl": "session.stopServer",
         "ordinal": 1,
@@ -7217,6 +7252,13 @@
         "decl": "writeExitedGuardRequestAs",
         "ordinal": 1,
         "text": "in.Close()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "tests/e2e/guard_space_grants_test.go",
+        "decl": "TestConcurrentBridgeRefreshes",
+        "ordinal": 1,
+        "text": "syscall.Kill(info.PID, syscall.SIGTERM)"
       },
       {
         "kind": "discarded-error",
@@ -8675,6 +8717,48 @@
         "decl": "upgradeLocal",
         "ordinal": 1,
         "text": "result 2 of os.Executable()"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge.go",
+        "decl": "runner.lastBridgeStop",
+        "ordinal": 1,
+        "text": "result 2 of filepath.Glob(filepath.Join(dispatch.JobLogDir(r.o.Session), \"*-\"+info.Bridge+\"-decisions.log\"))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge.go",
+        "decl": "runner.lastBridgeStop",
+        "ordinal": 2,
+        "text": "result 2 of f.Seek(0, io.SeekEnd)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge.go",
+        "decl": "runner.lastBridgeStop",
+        "ordinal": 3,
+        "text": "result 2 of f.ReadAt(tail[:], max(0, size-int64(len(tail))))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge_stop_test.go",
+        "decl": "TestBridgeRefreshSparesTheBridgeOfAnotherDirectory",
+        "ordinal": 3,
+        "text": "result 3 of guard.ApprovalProcess(info.PID)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge_stop_test.go",
+        "decl": "bridgeServer",
+        "ordinal": 1,
+        "text": "result 2 of json.Marshal(api.Success(req.ID, result))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge_stop_test.go",
+        "decl": "bridgeServer",
+        "ordinal": 3,
+        "text": "result 2 of conn.Write(append(data, '\\n'))"
       },
       {
         "kind": "discarded-result",
@@ -13746,6 +13830,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "tests/e2e/bridge_upgrade_test.go",
+        "decl": "TestBridgeRefreshReplacesBridgesOfAnOlderVersion",
+        "ordinal": 2,
+        "text": "result 2 of w.Write([]byte(`{\"ok\":true,\"user_id\":\"U0\",\"messages\":[]}`))"
+      },
+      {
+        "kind": "discarded-result",
         "path": "tests/e2e/cleanup_test.go",
         "decl": "session.stopServer",
         "ordinal": 2,
@@ -13981,6 +14072,13 @@
         "decl": "TestScriptFileDecisionWithRealSession",
         "ordinal": 2,
         "text": "result 2 of json.MarshalIndent(d, \"\", \"  \")"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "tests/e2e/guard_space_grants_test.go",
+        "decl": "TestConcurrentBridgeRefreshes",
+        "ordinal": 2,
+        "text": "result 2 of s.cli(\"run\", \"cancel\", manual.Job)"
       },
       {
         "kind": "discarded-result",
@@ -15544,6 +15642,48 @@
         "decl": "upgradeLocal",
         "ordinal": 1,
         "text": "result 2 of os.Executable()"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge.go",
+        "decl": "runner.lastBridgeStop",
+        "ordinal": 1,
+        "text": "result 2 of filepath.Glob(filepath.Join(dispatch.JobLogDir(r.o.Session), \"*-\"+info.Bridge+\"-decisions.log\"))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge.go",
+        "decl": "runner.lastBridgeStop",
+        "ordinal": 2,
+        "text": "result 2 of f.Seek(0, io.SeekEnd)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge.go",
+        "decl": "runner.lastBridgeStop",
+        "ordinal": 3,
+        "text": "result 2 of f.ReadAt(tail[:], max(0, size-int64(len(tail))))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge_stop_test.go",
+        "decl": "TestBridgeRefreshSparesTheBridgeOfAnotherDirectory",
+        "ordinal": 3,
+        "text": "result 3 of guard.ApprovalProcess(info.PID)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge_stop_test.go",
+        "decl": "bridgeServer",
+        "ordinal": 1,
+        "text": "result 2 of json.Marshal(api.Success(req.ID, result))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/upgrade_bridge_stop_test.go",
+        "decl": "bridgeServer",
+        "ordinal": 3,
+        "text": "result 2 of conn.Write(append(data, '\\n'))"
       },
       {
         "kind": "discarded-result",
@@ -20608,6 +20748,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "tests/e2e/bridge_upgrade_test.go",
+        "decl": "TestBridgeRefreshReplacesBridgesOfAnOlderVersion",
+        "ordinal": 2,
+        "text": "result 2 of w.Write([]byte(`{\"ok\":true,\"user_id\":\"U0\",\"messages\":[]}`))"
+      },
+      {
+        "kind": "discarded-result",
         "path": "tests/e2e/cleanup_test.go",
         "decl": "session.stopServer",
         "ordinal": 2,
@@ -20766,6 +20913,13 @@
         "decl": "TestScriptFileDecisionWithRealSession",
         "ordinal": 2,
         "text": "result 2 of json.MarshalIndent(d, \"\", \"  \")"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "tests/e2e/guard_space_grants_test.go",
+        "decl": "TestConcurrentBridgeRefreshes",
+        "ordinal": 2,
+        "text": "result 2 of s.cli(\"run\", \"cancel\", manual.Job)"
       },
       {
         "kind": "discarded-result",
@@ -22763,16 +22917,16 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "TestKoiClientPixelMouseZeroCellDropsAndResumes",
-        "fingerprint": "151452d8aef4e3a8",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Push()` in position 0 - \u003c位置\u003e: result 0 of `Push()` sliced into (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "fingerprint": "235d67d8023073ea",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `mouse`",
         "count": 1
       },
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "TestKoiClientPixelMouseZeroCellDropsAndResumes",
-        "fingerprint": "235d67d8023073ea",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `mouse`",
+        "fingerprint": "5cdfa3398f73061d",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Push()` in position 0 - \u003c位置\u003e: result 0 of `Push()` sliced into (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -23837,6 +23991,14 @@
         "function": "TestUpgradeFailureReplaysUnsentSocketInputOnce",
         "fingerprint": "390edc12e45e2fe4",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection`",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestUpgradeForgetsAStaleInputFlag",
+        "fingerprint": "d771ccd1358a080b",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `paste` via the assignment(s): - `upgradeInputFixture(t)` to `m` at \u003c位置\u003e",
         "count": 1
       },
       {
@@ -25339,8 +25501,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "pumpMachines",
-        "fingerprint": "a3c8e6743e3acac6",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` accessed field `identity` via the assignment(s): - `nil` to `m.settings.upgrade` at \u003c位置\u003e, - `m.settings.upgrade` to `candidate` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "fingerprint": "1c9e1384327d02a1",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` accessed field `identity` via the assignment(s): - `nil` to `m.settings.upgrade` at \u003c位置\u003e, - `m.settings.upgrade` to `candidate` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -29677,16 +29839,16 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "TestKoiClientPixelMouseZeroCellDropsAndResumes",
-        "fingerprint": "151452d8aef4e3a8",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Push()` in position 0 - \u003c位置\u003e: result 0 of `Push()` sliced into (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "fingerprint": "235d67d8023073ea",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `mouse`",
         "count": 1
       },
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "TestKoiClientPixelMouseZeroCellDropsAndResumes",
-        "fingerprint": "235d67d8023073ea",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `mouse`",
+        "fingerprint": "5cdfa3398f73061d",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Push()` in position 0 - \u003c位置\u003e: result 0 of `Push()` sliced into (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -30751,6 +30913,14 @@
         "function": "TestUpgradeFailureReplaysUnsentSocketInputOnce",
         "fingerprint": "390edc12e45e2fe4",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `connection`",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/client",
+        "function": "TestUpgradeForgetsAStaleInputFlag",
+        "fingerprint": "d771ccd1358a080b",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `endpoints` lacking guarding; accessed field `paste` via the assignment(s): - `upgradeInputFixture(t)` to `m` at \u003c位置\u003e",
         "count": 1
       },
       {
@@ -32253,8 +32423,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/client",
         "function": "pumpMachines",
-        "fingerprint": "a3c8e6743e3acac6",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` accessed field `identity` via the assignment(s): - `nil` to `m.settings.upgrade` at \u003c位置\u003e, - `m.settings.upgrade` to `candidate` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "fingerprint": "1c9e1384327d02a1",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` accessed field `identity` via the assignment(s): - `nil` to `m.settings.upgrade` at \u003c位置\u003e, - `m.settings.upgrade` to `candidate` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -35340,6 +35510,7 @@
         "internal/cli/update_disabled_test.go",
         "internal/cli/upgrade.go",
         "internal/cli/upgrade_bridge.go",
+        "internal/cli/upgrade_bridge_stop_test.go",
         "internal/cli/upgrade_bridge_test.go",
         "internal/cli/upgrade_error_test.go",
         "internal/cli/upgrade_remote.go",
@@ -35780,6 +35951,7 @@
         "internal/guard/owner_cache_test.go",
         "internal/guard/param_panic_test.go",
         "internal/guard/path_rejection_test.go",
+        "internal/guard/pipe_deadlock_test.go",
         "internal/guard/plain_line_test.go",
         "internal/guard/policy_test.go",
         "internal/guard/presentation_privacy_test.go",
@@ -37109,6 +37281,7 @@
       "github.com/kazuph/ikesu/tests/e2e": [
         "tests/e2e/agent_attach_test.go",
         "tests/e2e/brew_guard_test.go",
+        "tests/e2e/bridge_upgrade_test.go",
         "tests/e2e/cleanup_test.go",
         "tests/e2e/client_upgrade_faults_darwin_test.go",
         "tests/e2e/client_upgrade_test.go",
@@ -37166,6 +37339,7 @@
         "tests/e2e/run_cwd_test.go",
         "tests/e2e/runtime_reason_startup_test.go",
         "tests/e2e/sqlite_startup_test.go",
+        "tests/e2e/upgrade_paste_test.go",
         "tests/e2e/window_title_summary_test.go",
         "tests/e2e/worktree_handoff_order_test.go"
       ],
@@ -37428,6 +37602,7 @@
         "internal/cli/update_disabled_test.go",
         "internal/cli/upgrade.go",
         "internal/cli/upgrade_bridge.go",
+        "internal/cli/upgrade_bridge_stop_test.go",
         "internal/cli/upgrade_bridge_test.go",
         "internal/cli/upgrade_error_test.go",
         "internal/cli/upgrade_remote.go",
@@ -37866,6 +38041,7 @@
         "internal/guard/owner_cache_test.go",
         "internal/guard/param_panic_test.go",
         "internal/guard/path_rejection_test.go",
+        "internal/guard/pipe_deadlock_test.go",
         "internal/guard/plain_line_test.go",
         "internal/guard/policy_test.go",
         "internal/guard/presentation_privacy_test.go",
@@ -39191,6 +39367,7 @@
       "github.com/kazuph/ikesu/tests/e2e": [
         "tests/e2e/agent_attach_test.go",
         "tests/e2e/brew_guard_test.go",
+        "tests/e2e/bridge_upgrade_test.go",
         "tests/e2e/cleanup_test.go",
         "tests/e2e/client_upgrade_test.go",
         "tests/e2e/client_version_row_test.go",
@@ -39248,6 +39425,7 @@
         "tests/e2e/run_cwd_test.go",
         "tests/e2e/runtime_reason_startup_test.go",
         "tests/e2e/sqlite_startup_test.go",
+        "tests/e2e/upgrade_paste_test.go",
         "tests/e2e/window_title_summary_test.go",
         "tests/e2e/worktree_handoff_order_test.go"
       ],
@@ -39476,7 +39654,7 @@
   ],
   "specs": {
     "github.com/kazuph/ikesu/internal/cli": {
-      "sha256": "ff313e89f8be22119e894f2ea52a8bf81fe75cf3117fbed322d28a247a76595e",
+      "sha256": "f4eb9be119ebe2d7132b9b44266ec61b939088a8733164d8d213ad9e5590c0d4",
       "files": [
         "internal/cli/agent_explain_test.go",
         "internal/cli/agent_prompt_test.go",
@@ -39515,6 +39693,7 @@
         "internal/cli/run_hint_test.go",
         "internal/cli/session_test.go",
         "internal/cli/update_disabled_test.go",
+        "internal/cli/upgrade_bridge_stop_test.go",
         "internal/cli/upgrade_bridge_test.go",
         "internal/cli/upgrade_error_test.go",
         "internal/cli/upgrade_watch_test.go"

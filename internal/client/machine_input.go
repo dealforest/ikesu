@@ -26,6 +26,15 @@ type machineInputState struct {
 	framer  input.Framer
 	unsent  []input.Event
 	pending atomic.Bool
+	stuckAt atomic.Int64 // when the last byte came, while that is part of a character
+}
+
+func (s *machineInputState) noteStuck(read bool) {
+	if !s.framer.Stuck() {
+		s.stuckAt.Store(0)
+	} else if read || s.stuckAt.Load() == 0 {
+		s.stuckAt.Store(time.Now().UnixNano())
+	}
 }
 
 func normalizeMachineInput(decoded []input.Event) []input.Event {
@@ -100,6 +109,7 @@ func readMachineInputWithState(in *os.File, ctx context.Context, state *machineI
 				state.pending.Store(true)
 				decoded = framer.Push(buf[:n])
 			}
+			state.noteStuck(ready != 0)
 			filtered := normalizeMachineInput(decoded)
 			for index, event := range filtered {
 				select {

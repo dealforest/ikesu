@@ -327,6 +327,76 @@ func assertSpaceAnswerRejectedFromJobAndOrphan(t *testing.T, s *session, id stri
 
 // Uses the shipped bridge and a headless panel helper. Startup, handoff and
 // daemon restart use real detached jobs, which may take more than five seconds.
+// Several refreshes at once: each may find that another one already replaced
+// the bridge between two of its looks, and all of them must succeed.
+func TestConcurrentBridgeRefreshes(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("the headless Mac Dialog bridge requires macOS")
+	}
+	if runIsolatedParallel(t) {
+		return
+	}
+	helper := filepath.Join(t.TempDir(), "dialog-helper")
+	if err := os.WriteFile(helper, []byte("#!/bin/sh\nprintf '{\"result\":\"later\"}\\n'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	helperJSON, err := json.Marshal([]string{helper})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := startEnv(t, map[string]string{"MAC_DIALOG_HELPER_CMD": string(helperJSON), "MAC_DIALOG_PRESENT_DELAY_MS": "0"})
+	s.waitFor("shell", 5*time.Second, func(text string) bool { return strings.Contains(text, "❯") })
+	state := filepath.Join(s.stateDir, "plugins", "kazuph.mac-dialog-decisions")
+	manifest, err := filepath.Abs("../../apps/mac-dialog-decisions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.rpc("plugin.link", map[string]any{"path": manifest}, nil)
+	// A bridge the server does not know, so that every refresh replaces it.
+	var manual api.RunStartedResult
+	s.rpc(api.MethodRunStart, api.RunStartParams{Completion: "none", Label: "mac-dialog-decisions", Argv: []string{
+		"env", "IKESU_PLUGIN_STATE_DIR=" + state, "IKESU_BIN_PATH=" + binPath,
+		"IKESU_SOCKET_PATH=" + api.APISocketPath(filepath.Join(s.stateDir, s.name)), "IKESU_SOCKET_EXPLICIT=1",
+		"MAC_DIALOG_HELPER_CMD=" + string(helperJSON), "MAC_DIALOG_PRESENT_DELAY_MS=0", binPath, "bridge", "mac-dialog", "run",
+	}}, &manual)
+	t.Cleanup(func() { _, _ = s.cli("run", "cancel", manual.Job) })
+	var old core.DaemonInfo
+	waitForSpaceGrantState(t, "unregistered bridge startup", func() bool {
+		var alive bool
+		old, alive = core.OwnerAlive(state)
+		return alive
+	})
+	t.Cleanup(func() {
+		if info, alive := core.OwnerAlive(state); alive {
+			_ = syscall.Kill(info.PID, syscall.SIGTERM)
+			waitForSpaceGrantState(t, "bridge cleanup", func() bool { return !core.LockHeld(state) })
+		}
+	})
+	const refreshes = 3
+	results := make(chan string, refreshes)
+	for range refreshes {
+		go func() {
+			out, err := s.cli("guard", "bridge-refresh")
+			if err != nil || !strings.Contains(out, "registered") {
+				results <- fmt.Sprintf("%v %s", err, out)
+				return
+			}
+			results <- ""
+		}()
+	}
+	for range refreshes {
+		if failure := <-results; failure != "" {
+			t.Errorf("bridge refresh: %s", failure)
+		}
+	}
+	now, alive := core.OwnerAlive(state)
+	var status api.GuardBridgeStatusResult
+	s.rpc(api.MethodGuardBridgeStatus, api.GuardBridgeStatusParams{PID: now.PID}, &status)
+	if !alive || now.PID == old.PID || !status.Registered {
+		t.Fatalf("after the refreshes: %+v alive=%v registered=%v", now, alive, status.Registered)
+	}
+}
+
 func TestGuardSpaceGrantRealBridgeRegistration(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("the headless Mac Dialog bridge requires macOS")

@@ -100,7 +100,14 @@ func TestDecisionWatchAllMachinesFollowsCatalogOverSSH(t *testing.T) {
 		server := exec.Command(self, "--snapshot-cli-test-child", "server", session)
 		server.Dir = dir
 		server.Env = append(apiEnvWithoutIKESU(), stateEnv...)
-		if err := server.Start(); err != nil {
+		serverLog, err := os.Create(filepath.Join(dir, session+".log"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		server.Stderr = serverLog
+		err = server.Start()
+		serverLog.Close()
+		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() {
@@ -110,7 +117,12 @@ func TestDecisionWatchAllMachinesFollowsCatalogOverSSH(t *testing.T) {
 				_ = server.Process.Kill()
 			}
 			if err := server.Wait(); err != nil {
-				t.Errorf("server stopped: %v", err)
+				t.Errorf("server %s stopped: %v", session, err)
+			}
+			if t.Failed() {
+				// The server's own words are the only record of why it stopped.
+				log, err := os.ReadFile(serverLog.Name())
+				t.Logf("server %s stderr (%v): %s", session, err, log)
 			}
 		})
 		if !waitDecisionTestSocket("unix", socket) {
@@ -183,9 +195,13 @@ func TestDecisionWatchAllMachinesFollowsCatalogOverSSH(t *testing.T) {
 		Reason   string
 		Decision *api.Decision
 	}
+	// One event can need a two-second catalog tick, an SSH login and the start of
+	// a remote command, which took over five seconds together on a busy machine.
+	// A passing run never waits for the limit.
+	const eventLimit = 30 * time.Second
 	read := func(id, wantEvent string) watchLine {
 		t.Helper()
-		_ = reader.SetReadDeadline(time.Now().Add(5 * time.Second))
+		_ = reader.SetReadDeadline(time.Now().Add(eventLimit))
 		for {
 			var line watchLine
 			if err := stream.Decode(&line); err != nil {

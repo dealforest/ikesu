@@ -112,7 +112,9 @@ final class FastVideoTests: XCTestCase {
             await until('fast', () => v.srcObject && v.readyState >= 3 && !v.paused);
             out.kept = v.currentTime;
             out.sound = v.srcObject.sourceBuffers[0].audioTracks.length;
-            await sleep(300);
+            // The new source stands still for a moment before it runs, longer on
+            // a slow machine: that is no part of the speed.
+            await until('running', () => v.currentTime > out.kept + 0.3);
             shown = [];
             const before = v.getVideoPlaybackQuality(), from = v.currentTime;
             out.fast = await count();
@@ -133,6 +135,7 @@ final class FastVideoTests: XCTestCase {
             speed(2);
             await until('ordinary', () => !v.srcObject && v.readyState >= 3 && !v.paused);
             out.back = v.currentTime;
+            await until('running at 2x', () => v.currentTime > out.back + 0.3);
             out.ordinary = await count();
             speed(3);
             await until('fast again', () => v.srcObject && v.readyState >= 3);
@@ -208,6 +211,40 @@ final class FastVideoTests: XCTestCase {
         return from;
         """, contentWorld: .page) as? [Double]
         for start in try XCTUnwrap(started) { XCTAssertEqual(start, 0.1, accuracy: 0.05) }
+    }
+
+    // The player now and then leaves a move unfinished with everything ready.
+    // Made to happen here: the video says it is moving until `hung` is over.
+    func testAMoveThatNeverEndsIsMadeAgain() async throws {
+        let (browser, _) = try await open(try await makeVideo())
+        let result = try await browser.webView.callAsyncJavaScript(Self.helpers + """
+        await play();
+        speed(3);
+        await until('fast', () => v.srcObject && v.readyState >= 3 && !v.seeking && v.currentTime > 0.5);
+        const real = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime');
+        const seeking = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'seeking');
+        const moves = [], times = [];
+        let hung = true;
+        v.pause();
+        Object.defineProperty(v, 'seeking', { configurable: true, get: () => hung || seeking.get.call(v) });
+        Object.defineProperty(v, 'currentTime', { configurable: true, get: () => real.get.call(v), set: t => { moves.push(t); times.push(performance.now()); if (moves.length === 5) hung = false; real.set.call(v, t); } });
+        v.addEventListener('seeked', ev => { if (hung) ev.stopImmediatePropagation(); }, { capture: true });
+        v.currentTime = 12;
+        await until('moved once more', () => moves.length === 2);
+        await until('moved twice more', () => moves.length === 3);
+        // The next wait there is four seconds; somewhere else it is one again.
+        v.currentTime = 20;
+        await until('moved at the new place', () => moves.length === 5 && !v.seeking);
+        await sleep(2500);
+        return [times[2] - times[1], times[4] - times[3], ...moves];
+        """, contentWorld: .page) as? [Double]
+        let values = try XCTUnwrap(result)
+        XCTAssertGreaterThan(values[0], 1900, "\(values)")
+        XCTAssertLessThan(values[1], 3900, "\(values)")
+        XCTAssertEqual(values.count, 7, "\(values)")
+        for (move, place) in zip(values.dropFirst(2), [12, 12.01, 12.02, 20, 20.01]) {
+            XCTAssertEqual(move, place, accuracy: 0.004, "\(values)")
+        }
     }
 
     // A paused video stays paused, and a turned one is never shown on its side.

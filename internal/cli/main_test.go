@@ -28,5 +28,8 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(Run(args, opts))
 	}
+	if dir := os.Getenv(testBridgeEnv); dir != "" {
+		runTestBridge(dir)
+	}
 	os.Exit(teststate.Run(m.Run))
 }

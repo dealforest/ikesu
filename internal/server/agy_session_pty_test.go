@@ -123,8 +123,9 @@ func TestAgySessionPTYObservationAndSavedRestore(t *testing.T) {
 	apply := func(o sessionObservation) { s.app.Do(func() { s.applySessionObservation(o) }) }
 	// The pane can still change during an observation (its output shows on the
 	// screen before it is counted). Like the server, observe again until a
-	// result is taken. The server gives up after two failed reads, which this
-	// loop would use up at once, so it first waits for a readable process.
+	// result is taken. The server gives up after two failed reads of an unchanged
+	// pane. This loop would use those up at once and then never be allowed to
+	// read again, so it waits for a readable process and forgets a failed read.
 	observe := func() {
 		t.Helper()
 		waitPromptCondition(t, func() bool {
@@ -143,6 +144,9 @@ func TestAgySessionPTYObservationAndSavedRestore(t *testing.T) {
 			s.app.Do(func() {
 				s.applySessionObservation(o)
 				taken = !o.agyFailed && s.agyScans[1].key.revision == o.agyKey.revision && s.agyScans[1].key.inputSeq == o.agyKey.inputSeq
+				if o.agyFailed {
+					delete(s.agyScans, 1)
+				}
 			})
 			return taken
 		})

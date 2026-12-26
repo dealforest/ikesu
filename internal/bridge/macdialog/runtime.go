@@ -178,7 +178,9 @@ func Run(ctx context.Context, cfg Config, logFn func(string)) error {
 
 	d.Stop()
 	if host != nil {
+		core.LogStop(logFn, core.StopPanel)
 		host.Stop()
 	}
+	core.LogStop(logFn, core.StopReached)
 	return runErr
 }

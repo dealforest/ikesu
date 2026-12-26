@@ -125,6 +125,27 @@ func WriteAtomicJSON(target string, value any) error {
 	return nil
 }
 
+// StopPhase is what a stopping bridge waits for next. An error can show it:
+// it is one of a few fixed texts.
+type StopPhase string
+
+const (
+	StopViews   StopPhase = "画面の表示の監視が終わるのを待ちます"
+	StopWatch   StopPhase = "decision watch と送信が終わるのを待ちます"
+	StopRich    StopPhase = "添付の後片付けを待ちます"
+	StopPanel   StopPhase = "パネルが終わるのを待ちます"
+	StopRelay   StopPhase = "中継と decision watch が終わるのを待ちます"
+	StopReached StopPhase = "終わりました"
+)
+
+var StopPhases = []StopPhase{StopViews, StopWatch, StopRich, StopPanel, StopRelay, StopReached}
+
+// StopMark comes before the phase in the log and names the process.
+func StopMark(pid int) string { return fmt.Sprintf("停止 (pid %d): ", pid) }
+
+// LogStop logs what a stopping bridge waits for next.
+func LogStop(log func(string), phase StopPhase) { log(StopMark(os.Getpid()) + string(phase)) }
+
 // ErrLockHeld indicates that another process already holds a bridge lock.
 var ErrLockHeld = errors.New("bridge lock already held")
 
@@ -159,18 +180,31 @@ func AcquireDaemonLock(stateDir string) (func(), error) {
 
 // LockHeld reports whether <stateDir>/daemon.lock is currently held by another process.
 func LockHeld(stateDir string) bool {
+	held, err := LockState(stateDir)
+	return err == nil && held
+}
+
+// LockState is LockHeld for callers that must not take a lock they cannot
+// look at for a free one.
+func LockState(stateDir string) (held bool, err error) {
 	lockPath := filepath.Join(stateDir, "daemon.lock")
 	fd, err := unix.Open(lockPath, unix.O_RDWR|unix.O_NOFOLLOW, 0600)
+	if errors.Is(err, unix.ENOENT) {
+		return false, nil
+	}
 	if err != nil {
-		return false
+		return false, err
 	}
 	f := os.NewFile(uintptr(fd), lockPath)
 	defer f.Close()
 	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		return errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EAGAIN)
+		if errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EAGAIN) {
+			return true, nil
+		}
+		return false, err
 	}
 	_ = unix.Flock(int(f.Fd()), unix.LOCK_UN)
-	return false
+	return false, nil
 }
 
 // ProcessAlive reports whether pid exists on the local host.
