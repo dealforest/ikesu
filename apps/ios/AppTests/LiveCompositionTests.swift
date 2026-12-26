@@ -222,4 +222,14 @@ import IkesuFeatures
             XCTAssertEqual(error as? LinkMakeError, .badURL)
         }
     }
+
+    /// 最後の組み立て: 読み取りは「使えない」実装ではなく、本物の読み取り（DataScannerAdapter）
+    func testLiveQRIsTheScannerAdapter() {
+        XCTAssertTrue(Live.qr() is DataScannerAdapter, "QR の読み取りは本物")
+    }
+
+    /// 最後の組み立て: 音声は「使えない」実装ではなく、本物の音声認識（SFSpeechAdapter）
+    func testLiveSpeechIsTheSpeechAdapter() {
+        XCTAssertTrue(Live.speech() is SFSpeechAdapter, "音声の入力は本物")
+    }
 }
