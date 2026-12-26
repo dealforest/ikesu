@@ -30,6 +30,29 @@ struct ExtraKeysView: View {
     }
 }
 
+/// 今押している1回の番号（nil = 押していない）を持ち、指の動きをモデルの番号つきの口へ渡す
+@MainActor final class HeldKey {
+    private var number: Int?
+
+    func moved(_ key: ExtraKey, _ keys: ExtraKeysModel, startY: Double, y: Double) {
+        if number == nil { number = keys.touchDown(key, y: startY) }
+        keys.touchMoved(y: y, press: number)
+    }
+
+    func ended(_ keys: ExtraKeysModel) {
+        guard let current = number else { return }
+        number = nil
+        keys.touchUp(press: current)
+    }
+
+    /// 押している途中なら、止める（番号が残っている時だけ。ended が先に済ませていれば、何もしない）
+    func cancelled(_ keys: ExtraKeysModel) {
+        guard let current = number else { return }
+        number = nil
+        keys.touchCancelled(press: current)
+    }
+}
+
 /// 1つのキー。指の動きを、モデルの番号つきの口へ渡すだけ。吹き出しは、モデルの bubble を読む。
 /// 指の動きが途中で終わった時（シートが出た・段がしまわれた・画面から外れた）は、SwiftUI が onEnded を呼ばないので、
 /// 「まだ押している番号が残っている」を見て、touchCancelled で止める（updating の状態が戻った時と、画面から外れた時）。
@@ -38,14 +61,22 @@ struct ExtraKeyButton: View {
     let key: ExtraKey
     let keys: ExtraKeysModel
     let identifier: String?
-    /// 今押している1回の番号（nil = 押していない）
-    @State private var press: Int?
+    @State private var press: HeldKey
     @GestureState private var touching = false
+
+    init(key: ExtraKey, keys: ExtraKeysModel, identifier: String?, press: HeldKey = HeldKey()) {
+        self.key = key
+        self.keys = keys
+        self.identifier = identifier
+        _press = State(initialValue: press)
+    }
 
     var body: some View {
         let pending = isPendingModifier
         Text(key.label)
             .font(.callout)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)   // 狭い列の CTRL・BKSP を2行にしない
             .frame(maxWidth: .infinity, minHeight: 40)
             .foregroundStyle(pending ? Color.black : Color.primary)
             .background(RoundedRectangle(cornerRadius: 6).fill(pending ? Color.accentColor : Color.secondary.opacity(0.2)))
@@ -64,21 +95,14 @@ struct ExtraKeyButton: View {
                 DragGesture(minimumDistance: 0, coordinateSpace: .local)
                     .updating($touching) { _, state, _ in state = true }
                     .onChanged { value in
-                        if press == nil {
-                            press = keys.touchDown(key, y: value.startLocation.y)
-                        }
-                        keys.touchMoved(y: value.location.y, press: press)
+                        press.moved(key, keys, startY: value.startLocation.y, y: value.location.y)
                     }
-                    .onEnded { _ in
-                        guard let number = press else { return }
-                        press = nil
-                        keys.touchUp(press: number)
-                    }
+                    .onEnded { _ in press.ended(keys) }
             )
             .onChange(of: touching) { _, isTouching in
-                if !isTouching { cancelPress() }
+                if !isTouching { press.cancelled(keys) }
             }
-            .onDisappear { cancelPress() }
+            .onDisappear { press.cancelled(keys) }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(key.label)
             .accessibilityAddTraits(.isButton)
@@ -94,13 +118,6 @@ struct ExtraKeyButton: View {
     private var isPendingModifier: Bool {
         guard case .modifier(let mods) = key.main else { return false }
         return !keys.pendingMods.intersection(mods).isEmpty
-    }
-
-    /// 押している途中なら、止める（番号が残っている時だけ。onEnded が先に済ませていれば、何もしない）
-    private func cancelPress() {
-        guard let number = press else { return }
-        press = nil
-        keys.touchCancelled(press: number)
     }
 }
 
