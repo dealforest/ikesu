@@ -1,0 +1,736 @@
+import Foundation
+import Observation
+import IkesuProtocol
+import IkesuCore
+
+/// 今見ている PC の画面（設計 7.6）。画面の番号・開く応答待ち・送り先の番号・合図（メニュー・ダイアログ）・預かったファイルを持つ。
+/// 画面が読む値は @Observable の中に置き、関数を入れる項目には @ObservationIgnored を付ける。
+@MainActor @Observable public final class ScreenSession {
+    @ObservationIgnored private let connections: ConnectionManager
+    @ObservationIgnored private let clock: any Clock<Duration>
+    /// 時計の始まりからの経過（5秒以内の判定に使う。待ちは作らない）
+    @ObservationIgnored private let elapsed: @Sendable () -> Duration
+
+    public init(connections: ConnectionManager, clock: any Clock<Duration> = ContinuousClock()) {
+        self.connections = connections
+        self.clock = clock
+        self.elapsed = Self.elapsedFunction(clock)
+    }
+
+    public private(set) var source: String?   // 今見ている PC（登録の UUID）
+    public private(set) var screenId: Int?
+    public func isOpening(source: String) -> Bool { opening[source] != nil }   // その PC が「開く応答待ち」か（登録 ID ごと）
+    public private(set) var displayable: Bool = true   // 表示できる大きさか（初めは true）
+    public private(set) var hasLastScreen: Bool = false   // 端末に、今見ている PC の最後の画面が残っている
+    public private(set) var manualReopenRequired: Bool = false   // 「利用者が押すまで自動で開かない」印
+    public private(set) var terminalReplyAllowed: Bool = false
+    public private(set) var menu: NativeMenu?   // 進めている最中は nil
+    /// メニュー・ダイアログを出した回の番号（2つで1つ）。中身が替わって出た時に進む
+    public private(set) var nativeShownID: Int?
+    public private(set) var dialog: NativeDialog?   // 進めている最中は nil
+    /// 「進めている最中」。PC のメニュー・ダイアログへキーを送り、PC の合図を待っている
+    public private(set) var progressing: Bool = false
+    @ObservationIgnored public var onProgressTimedOut: (() -> Void)?
+    public private(set) var panes: TerminalPaneLayout?   // ペインの範囲。最後の画面と一緒に残し、端末を作り直すとき（onReset）に捨てる
+    @ObservationIgnored public var onScreenBytes: ((Data) -> Void)?   // 合図を除き、守りを通した後。端末へ feed する
+    @ObservationIgnored public var onReset: (() -> Void)?   // 端末を作り直す（呼ぶのはこのクラスだけ）
+    @ObservationIgnored public var onFileSaved: ((String) -> Void)?   // 今の画面の screen_file_saved を受けた時だけ
+    /// 開く応答待ちの間に預かったファイルを、送れずに手放した時に、1回呼ぶ（理由の全部は、ここで手放す1か所に並べる）
+    @ObservationIgnored public var onHeldFileDropped: (() -> Void)?
+    /// 保存の知らせが来ていないファイルの数（増やす・減らす・0 にする所は、ここ1か所に並べる）:
+    ///   増やす（1）= screen_file を送る列に積めた。
+    ///   減らす（1）= 今の画面の screen_file_saved・fileSaveFailed（どちらも、fileRepliesUnclear が立っていない時だけ）。
+    ///   0 にする = fileReplyUnclear が true を返した時、画面の番号が消えた時（0 でなければ onFilesUnconfirmed を1回）。
+    public private(set) var unconfirmedFiles: Int = 0
+    public enum FileProgress: Equatable, Sendable { case waitingOpen(name: String), sending(name: String) }
+    public private(set) var fileProgress: FileProgress?
+    /// input の戻り値。sent = 1通でも積めた、held = 判定で止めた（何も送らない）、failed = 送り先が無い・1通も積めない
+    public enum InputResult: Equatable, Sendable { case sent, held, failed }
+    /// openFailed の戻り値。failed = 捨てる印の無い応答待ちを解いた（手動で開く印を立てる）、discarded = 捨てる印つきを解いた、notOpening = 応答待ちでなかった
+    public enum OpenFailure: Equatable, Sendable { case failed, discarded, notOpening }
+    /// handle の戻り値（呼ぶ側が帯・一時の知らせを出す）
+    public enum Notice: Equatable, Sendable { case opened, closedReopening, closedNeedsManualReopen, openDataOverflow }
+    /// 保存の知らせが来ていないファイルがあるまま画面の番号が消えた時に、1回呼ぶ（数は 0 に戻す。送り直さない）
+    @ObservationIgnored public var onFilesUnconfirmed: (() -> Void)?
+    /// 「返事の対応が分からない」印（画面の番号が消える時まで下りない）
+    public private(set) var fileRepliesUnclear: Bool = false
+
+    // MARK: 内部の状態（画面が読まない物）
+
+    /// PC ごとの開く応答待ち
+    private struct Opening {
+        let generation: Int
+        var discard = false   // 「捨てる」の印
+        var early: [(screen: Int, bytes: Data)] = []   // 先に届いた screen_data
+        var earlyBytes = 0
+        var earlyClosed: [Int] = []   // 先に閉じた番号（4つまで）
+    }
+    private var opening: [String: Opening] = [:]
+    @ObservationIgnored private var openToken = 0   // 送り先の番号
+    @ObservationIgnored private var visible = true
+    @ObservationIgnored private var current: (cols: Int, rows: Int)?   // 今の大きさ（分からない時は nil）
+    @ObservationIgnored private var lastSent: (cols: Int, rows: Int)?
+    @ObservationIgnored private var sizeWait: Task<Void, Never>?
+    @ObservationIgnored private var progressTimer: Task<Void, Never>?
+    @ObservationIgnored private var scanner = NativeUiScanner()
+    @ObservationIgnored private var filter = TerminalInputFilter()
+    @ObservationIgnored private var held: (name: String, data: Data)?
+    @ObservationIgnored private var acceptedAt: Duration?
+    @ObservationIgnored private var openedGenerations: [String: Int] = [:]
+    @ObservationIgnored private var progress: Progress?   // progressing と一緒に、begin・endProgress の2つだけが変える
+    @ObservationIgnored private var shownCounter = 0
+    /// 進めている最中の中身。送り先は、始めた時の物を使い続ける（番号が進んだら、続きは送らない）
+    private struct Progress {
+        enum Step {
+            /// item = 押した行、sent = 最後のキーを送った時の一覧（item は、いつも sent の中の行）、enter = Enter を試みた後
+            case menu(item: NativeMenuItem, sent: NativeMenu, enter: Bool)
+            /// 閉じない決定・取り消し。typed = 入力欄に答えた後だけ、最後に見た合図の input（ほかは nil）
+            case dialog(sent: NativeDialog, typed: String?)
+            /// 閉じる操作（Esc を送った）。空の合図か、3秒でだけ終わる
+            case closing
+        }
+        let target: SendTarget
+        var step: Step
+        var refused: Bool   // 続きを列に積めなかった
+    }
+    private static let esc = Data([0x1B])
+
+    private static let sendLimit = 65_536
+    private static let earlyLimit = 2 * 1024 * 1024
+    private static let earlyClosedLimit = 4
+
+    private static func elapsedFunction<C: Clock>(_ clock: C) -> @Sendable () -> Duration where C.Duration == Duration {
+        let origin = clock.now
+        return { origin.duration(to: clock.now) }
+    }
+
+    // MARK: 送り先
+
+    public func currentTarget() -> SendTarget? {
+        guard let src = source, displayable, connections.sources[src]?.auth == .operable,
+              let gen = connections.sources[src]?.generation else { return nil }
+        return SendTarget(source: src, generation: gen, screenId: screenId, openToken: openToken)
+    }
+
+    public func isCurrent(_ t: SendTarget) -> Bool {
+        guard let src = source, t.source == src, let gen = connections.sources[src]?.generation,
+              t.generation == gen, t.openToken == openToken else { return false }
+        guard let sid = t.screenId else { return true }   // 画面の番号が無い送り先は、同じ番号で開いた画面にだけ通用する
+        return sid == screenId
+    }
+
+    // MARK: 状態の判定
+
+    public var acceptsUserInput: Bool { menu == nil && dialog == nil && !progressing }
+
+    /// 利用者から始まる入力の、ただ1つの入口。判定が先（menu・dialog・progressing → .held）、送り先が後（無い・無効・1通も積めない → .failed）。
+    @discardableResult public func input(_ data: Data, target: SendTarget? = nil) -> InputResult {
+        if !acceptsUserInput { return .held }
+        guard let t = target ?? currentTarget() else { return .failed }
+        return sendInput(data, target: t).sent > 0 ? .sent : .failed
+    }
+
+    public func terminalReply(_ data: Data) -> Bool {
+        guard terminalReplyAllowed, let t = currentTarget(), let sid = t.screenId else { return false }
+        let kept = TerminalReplyFilter.filter(data)
+        guard !kept.isEmpty else { return false }
+        return sendChunked(kept, to: t.source) { Outgoing.screenReply(screen: sid, data: $0, beat: $1) }.sent > 0
+    }
+
+    public func cellSizeChanged(width: Int, height: Int) {
+        _ = terminalReply(Data("\u{1B}[6;\(height);\(width)t".utf8))
+    }
+
+    public func sendFile(name: String, data: Data, target: SendTarget) -> Bool {
+        guard acceptsUserInput, isCurrent(target), data.count <= Attachment.maxBytes,
+              let src = source else { return false }
+        if screenId != nil { return sendFileNow(name: name, data: data) }
+        // 開く応答待ちの間は、1件だけ預かる（印つきの応答待ちでは預からない）
+        guard opening[src] != nil, !manualReopenRequired, held == nil else { return false }
+        held = (name, data)
+        fileProgress = .waitingOpen(name: name)
+        return true
+    }
+
+    /// 開いている画面へ、ファイルを1つ送る。積めた時だけ、保存を待つ数を増やす
+    private func sendFileNow(name: String, data: Data) -> Bool {
+        guard let src = source, let sid = screenId,
+              send(Outgoing.screenFile(screen: sid, name: name, data: data, beat: beat(of: src)), to: src) else { return false }
+        unconfirmedFiles += 1
+        fileProgress = .sending(name: name)
+        return true
+    }
+
+    public func closingMessage() -> (source: String, message: JSONValue)? {
+        guard let src = source, let sid = screenId else { return nil }
+        return (src, Outgoing.screenClose(screen: sid))
+    }
+
+    // MARK: 大きさ
+
+    public func viewSize(cols: Int, rows: Int) {
+        guard displayable else { return }   // 表示できない間は覚えない
+        let c = min(max(cols, 20), 300), r = min(max(rows, 10), 200)
+        let wasUnknown = current == nil
+        if let cur = current, cur.cols == c, cur.rows == r { return }
+        current = (c, r)
+        filter.setTerminalSize(cols: c, rows: r)
+        if wasUnknown { openIfNeeded() }
+        cancelSizeWait()   // 今の大きさが替わった時だけ、200ms を始め直す
+        settleSizeWait()
+    }
+
+    public func setVisible(_ on: Bool) {
+        guard visible != on else { return }
+        visible = on
+        if on { openIfNeeded() }
+        settleSizeWait()
+    }
+
+    public func setDisplayable(_ on: Bool) {
+        guard displayable != on else { return }
+        displayable = on
+        if on {
+            settleSizeWait()   // 大きさは「まだ分からない」ので、ここでは何も始まらない
+            return
+        }
+        forgetSize()
+        dropHeld()
+        openToken += 1
+    }
+
+    /// 端末の大きさを「まだ分からない」に戻す（E24・端末の付け替えの2つだけ）
+    private func forgetSize() {
+        current = nil
+        lastSent = nil
+        cancelSizeWait()
+    }
+
+    // MARK: 選ぶ・答える
+
+    public func chooseMenu(item: NativeMenuItem) {
+        // 押した行が、今の一覧のその場所に無ければ（描いた後に一覧が替わった）、何も送らない
+        guard let m = menu, m.items.indices.contains(item.index), m.items[item.index] == item,
+              let key = Self.step(in: m, to: item.index) else { return }
+        begin(.menu(item: item, sent: m, enter: Self.selectedRow(m) == item.index), keys: key)
+    }
+
+    public func confirmDialog(text: String?) {
+        guard let d = dialog, !d.noButtons else { return }
+        if d.closes(.confirm) {
+            begin(.closing, keys: Self.esc)
+        } else if d.input != nil {
+            begin(.dialog(sent: d, typed: d.input), keys: Data([0x15]) + Data(NativeDialog.sanitizeInput(text ?? "").utf8) + Data([0x0D]))
+        } else {
+            begin(.dialog(sent: d, typed: nil), keys: Data([0x0D]))
+        }
+    }
+
+    public func cancelDialog() {
+        guard let d = dialog, !d.noButtons, !d.continueOnly else { return }
+        begin(d.closes(.cancel) ? .closing : .dialog(sent: d, typed: nil), keys: Self.esc)
+    }
+
+    public func dismissMenu() {
+        guard menu != nil else { return }
+        begin(.closing, keys: Self.esc)
+    }
+
+    // MARK: 開く・開き直す・選び替え・片付け
+
+    public func select(source newSource: String?) {
+        guard newSource != source else { return }
+        if let old = source { discardOpening(of: old) }
+        dropHeld()   // 見ている PC を替える前に手放す
+        closeScreen()
+        manualReopenRequired = false
+        source = newSource
+        resetTerminal()
+        openIfNeeded()
+    }
+
+    public func openFailed(source srcID: String, generation: Int) -> OpenFailure {
+        guard let o = opening[srcID], o.generation == generation else { return .notOpening }
+        opening[srcID] = nil
+        if o.discard {
+            if srcID == source { openIfNeeded() }
+            return .discarded
+        }
+        if srcID == source {
+            dropHeld()
+            manualReopenRequired = true
+            cancelSizeWait()
+        }
+        return .failed
+    }
+
+    public func hasOpened(source srcID: String, generation: Int) -> Bool {
+        openedGenerations[srcID] == generation
+    }
+
+    public func terminalReplaced() {
+        if let src = source { discardOpening(of: src) }
+        dropHeld()
+        closeScreen()
+        forgetSize()
+        forgetTerminal()
+    }
+
+    public func reopen() {
+        manualReopenRequired = false
+        openToken += 1
+        openIfNeeded()
+    }
+
+    public func sweep(_ scope: SweepScope) {
+        switch scope {
+        case .transportLost(let srcID):
+            opening[srcID] = nil
+            if srcID == source {
+                dropHeld()
+                screenNumberGone()
+            }
+        case .machine(let srcID, _):
+            opening[srcID] = nil
+            if srcID == source {
+                dropHeld()
+                screenNumberGone()
+                resetTerminal()
+            }
+        case .all:
+            opening.removeAll()
+            dropHeld()
+            screenNumberGone()
+            resetTerminal()
+        }
+    }
+
+    // MARK: 返事の照合
+
+    public func fileSaveFailed(source srcID: String) {
+        guard srcID == source, screenId != nil else { return }
+        countFileReply()
+    }
+
+    /// 保存の返事（成功・失敗）を1つ数える。返事の対応が分からない間は、表示だけを消して、数は減らさない
+    private func countFileReply() {
+        if !fileRepliesUnclear, unconfirmedFiles > 0 { unconfirmedFiles -= 1 }
+        refreshFileProgress()
+    }
+
+    @discardableResult public func fileReplyUnclear(source srcID: String) -> Bool {
+        guard srcID == source, screenId != nil, unconfirmedFiles >= 1 else { return false }
+        unconfirmedFiles = 0
+        fileRepliesUnclear = true
+        refreshFileProgress()
+        return true
+    }
+
+    public func handle(message: JSONValue, source srcID: String, generation gen: Int) -> Notice? {
+        guard connections.sources[srcID]?.generation == gen, let v = message["screen"]?.intValue else { return nil }
+        let n = Int(clamping: v)
+        switch message.string("type") {
+        case "screen_opened":
+            openedGenerations[srcID] = gen
+            return handleOpened(screen: n, source: srcID, generation: gen, message: message)
+        case "screen_data":
+            guard let text = message["data"]?.stringValue, let bytes = B64.stdDecode(text) else { return nil }
+            return handleData(screen: n, source: srcID, bytes: bytes)
+        case "screen_closed":
+            return handleClosed(screen: n, source: srcID, generation: gen)
+        case "screen_file_saved":
+            if srcID == source, screenId == n {
+                countFileReply()
+                onFileSaved?(message.string("path"))
+            }
+            return nil
+        default:
+            return nil
+        }
+    }
+
+    // MARK: 内部
+
+    private func handleOpened(screen n: Int, source srcID: String, generation gen: Int, message: JSONValue) -> Notice? {
+        guard let o = opening[srcID] else {
+            _ = send(Outgoing.screenClose(screen: n), to: srcID)
+            return nil
+        }
+        if o.discard || srcID != source {
+            opening[srcID] = nil
+            _ = send(Outgoing.screenClose(screen: n), to: srcID)
+            if srcID == source { openIfNeeded() }
+            return nil
+        }
+        if o.earlyClosed.contains(n) {
+            opening[srcID] = nil
+            dropHeld()
+            cancelSizeWait()
+            manualReopenRequired = true
+            return .closedNeedsManualReopen
+        }
+        // 採用: 応答待ちを解き、端末を作り直して、番号を今の画面にする
+        opening[srcID] = nil
+        cancelSizeWait()
+        resetTerminal()
+        screenId = n
+        acceptedAt = elapsed()
+        terminalReplyAllowed = message.bool("terminal_reply")
+        for part in o.early where part.screen == n {
+            processScreenBytes(part.bytes)
+        }
+        if ScreenSizing.shouldSend(hasScreen: true, displayable: displayable, visible: visible, current: current, lastSent: lastSent) {
+            sendSizeNow()
+        }
+        if let h = held {   // 送る直前に、利用者から始まる物の判定をもう一度見る
+            if acceptsUserInput, sendFileNow(name: h.name, data: h.data) { held = nil } else { dropHeld() }
+        }
+        return .opened
+    }
+
+    private func handleData(screen n: Int, source srcID: String, bytes: Data) -> Notice? {
+        if srcID == source, screenId == n {
+            processScreenBytes(bytes)
+            return nil
+        }
+        guard srcID == source, var o = opening[srcID], !o.discard else { return nil }
+        if o.earlyBytes + bytes.count > Self.earlyLimit {
+            discardOpening(of: srcID)   // 応答待ちは解かない（解くと次の screen_open が重なる）
+            dropHeld()
+            manualReopenRequired = true
+            return .openDataOverflow
+        }
+        o.early.append((n, bytes))
+        o.earlyBytes += bytes.count
+        opening[srcID] = o
+        return nil
+    }
+
+    private func handleClosed(screen n: Int, source srcID: String, generation gen: Int) -> Notice? {
+        if srcID == source, let sid = screenId, sid == n {
+            let age = elapsed() - (acceptedAt ?? elapsed())
+            screenNumberGone()   // 最後の画面（hasLastScreen・panes）は残す
+            if age <= .seconds(5) {
+                dropHeld()
+                cancelSizeWait()
+                manualReopenRequired = true
+                return .closedNeedsManualReopen
+            }
+            openIfNeeded()
+            return .closedReopening
+        }
+        if var o = opening[srcID] {
+            o.earlyClosed.append(n)
+            if o.earlyClosed.count > Self.earlyClosedLimit { o.earlyClosed.removeFirst(o.earlyClosed.count - Self.earlyClosedLimit) }
+            opening[srcID] = o
+        }
+        return nil
+    }
+
+    /// screen_data の中身。画面のバイトが先、合図が後
+    private func processScreenBytes(_ bytes: Data) {
+        let (signals, screenBytes) = scanner.scan(bytes)
+        let shown = filter.filter(screenBytes)
+        if !shown.isEmpty {
+            hasLastScreen = true
+            onScreenBytes?(shown)
+        }
+        for s in signals { applySignal(s) }
+    }
+
+    private func applySignal(_ s: JSONValue) {
+        switch s.string("kind") {
+        case "none":
+            endProgress()
+            clearNative()
+        case "menu":
+            guard let m = NativeMenu.decode(s) else { return }
+            receiveMenu(m)
+        case "dialog":
+            guard let d = NativeDialog.decode(s) else { return }
+            receiveDialog(d)
+        case "panes":
+            panes = TerminalPaneLayout.decode(s)
+        default:
+            return
+        }
+    }
+
+    /// 一覧の合図。進めている最中なら、「行があるか」→「まだ送れるか」の順で決める（決まりは progressing のコメントの表）
+    private func receiveMenu(_ m: NativeMenu) {
+        guard let p = progress else { return showMenu(m) }
+        switch p.step {
+        case .closing:
+            return
+        case .dialog:
+            endProgress()
+            showMenu(m)
+        case .menu(let item, let sent, let enter):
+            guard let goal = m.row(for: item, from: sent) else {
+                endProgress()
+                return showMenu(m)
+            }
+            if enter { return }   // まだ同じメニュー。合図が替わるのを待つ
+            var before: Int?      // 送った時に選んでいた行の、この一覧での番号（何も選んでいなかったなら nil）
+            if let old = Self.selectedRow(sent) {
+                guard let row = m.row(for: sent.items[old], from: sent) else {
+                    endProgress()
+                    return showMenu(m)
+                }
+                before = row
+            }
+            guard Self.selectedRow(m) != before, canContinue(p) else { return }   // まだ動いていない・もう送れない
+            guard let key = Self.step(in: m, to: goal) else {
+                endProgress()
+                return showMenu(m)
+            }
+            restartProgressTimer()   // 自分が送った物で進んだ。続きを積めなくても、ここから3秒
+            let r = sendInput(key, target: p.target)
+            progress?.step = .menu(item: m.items[goal], sent: m, enter: Self.selectedRow(m) == goal)
+            progress?.refused = r.sent < r.total
+        }
+    }
+
+    private func receiveDialog(_ d: NativeDialog) {
+        guard let p = progress else { return showDialog(d) }
+        switch p.step {
+        case .closing:
+            return
+        case .menu:
+            endProgress()
+            showDialog(d)
+        case .dialog(let sent, let typed):
+            guard d.sameQuestion(as: sent) else {
+                endProgress()
+                return showDialog(d)
+            }
+            // 同じ問い: 待つ。入力欄の文字が進んだ時だけ、時計を始め直す
+            guard let typed, let now = d.input, !typed.unicodeScalars.elementsEqual(now.unicodeScalars) else { return }
+            progress?.step = .dialog(sent: sent, typed: now)
+            if canContinue(p) { restartProgressTimer() }
+        }
+    }
+
+    /// まだ続きを送れるか（送り先が始めた時のままで、断られていない）
+    private func canContinue(_ p: Progress) -> Bool { !p.refused && isCurrent(p.target) }
+
+    /// 選んでいる行（範囲の外・-1 は、何も選んでいない）
+    private static func selectedRow(_ m: NativeMenu) -> Int? { m.items.indices.contains(m.selected) ? m.selected : nil }
+
+    /// 選んでいる行から to へ、1歩ぶんの鍵
+    private static func step(in m: NativeMenu, to: Int) -> Data? {
+        MenuKeys.step(items: m.items.map { (separator: $0.separator, disabled: $0.disabled) }, from: selectedRow(m) ?? -1, to: to)
+    }
+
+    private func showMenu(_ m: NativeMenu) {
+        if dialog == nil, let old = menu, NativeMenu(title: old.title, items: old.items, selected: m.selected, filterable: old.filterable) == m {
+            menu = m   // 選んでいる行だけが違う: 出し直しではない
+            return
+        }
+        shownCounter += 1
+        nativeShownID = shownCounter
+        dialog = nil
+        menu = m
+    }
+
+    private func showDialog(_ d: NativeDialog) {
+        if dialog == d { return }
+        shownCounter += 1
+        nativeShownID = shownCounter
+        menu = nil
+        dialog = d
+    }
+
+    /// 進めている最中を始める（立てるのは、ここ1か所）。1通も積めなければ、何も変えない
+    private func begin(_ step: Progress.Step, keys: Data) {
+        guard let t = currentTarget() else { return }
+        let r = sendInput(keys, target: t)
+        guard r.sent > 0 else { return }
+        progress = Progress(target: t, step: step, refused: r.sent < r.total)
+        progressing = true
+        clearNative()
+        restartProgressTimer()
+    }
+
+    /// 進めている最中を終える（下ろすのは、ここ1か所。時計も止める）
+    private func endProgress() {
+        progress = nil
+        progressing = false
+        cancelProgressTimer()
+    }
+
+    private func clearNative() {
+        menu = nil
+        dialog = nil
+        nativeShownID = nil
+    }
+
+    // MARK: 送る
+
+    private func beat(of src: String) -> Int { connections.sources[src]?.beat ?? 0 }
+
+    /// 今の接続へ1通送る（受け付けたら true）
+    private func send(_ message: JSONValue, to src: String) -> Bool {
+        guard let gen = connections.sources[src]?.generation else { return false }
+        return connections.send(message, to: src, generation: gen)
+    }
+
+    /// 端末への入力（利用者の入口と、自分で送るキーの両方が通る）。送り先が今も同じ時だけ送る。返すのは、積めた通の数と、全部の通の数
+    private func sendInput(_ data: Data, target t: SendTarget) -> (sent: Int, total: Int) {
+        guard isCurrent(t), let sid = screenId else { return (0, 0) }
+        return sendChunked(data, to: t.source) { Outgoing.screenInput(screen: sid, data: $0, beat: $1) }
+    }
+
+    /// 64 KB（65,536 バイト）ごとに分けて送る。積めなくなったら、続きは送らない
+    private func sendChunked(_ data: Data, to src: String, _ make: (Data, Int) -> JSONValue) -> (sent: Int, total: Int) {
+        let parts = Self.chunks(data)
+        let sent = parts.prefix { send(make($0, beat(of: src)), to: src) }.count
+        return (sent, parts.count)
+    }
+
+    /// 切る所は UTF-8 の文字の切れ目（続きのバイトなら手前へ、3バイトまで）
+    static func chunks(_ data: Data) -> [Data] {
+        if data.isEmpty { return [Data()] }
+        let bytes = Array(data)
+        var out: [Data] = []
+        var start = 0
+        while start < bytes.count {
+            var end = min(start + sendLimit, bytes.count)
+            if end < bytes.count {
+                var k = end
+                var steps = 0
+                while k > start, (bytes[k] & 0xC0) == 0x80, steps < 3 {
+                    k -= 1
+                    steps += 1
+                }
+                if k > start, (bytes[k] & 0xC0) != 0x80 { end = k }
+            }
+            out.append(Data(bytes[start..<end]))
+            start = end
+        }
+        return out
+    }
+
+    private func openIfNeeded() {
+        guard let src = source, displayable, visible, let cur = current, screenId == nil, opening[src] == nil,
+              !manualReopenRequired, connections.sources[src]?.auth == .operable,
+              let gen = connections.sources[src]?.generation else { return }
+        guard connections.send(Outgoing.screenOpen(cols: cur.cols, rows: cur.rows), to: src, generation: gen) else { return }
+        opening[src] = Opening(generation: gen)
+        lastSent = cur
+    }
+
+    private func settleSizeWait() {
+        let want = ScreenSizing.shouldSend(hasScreen: screenId != nil, displayable: displayable, visible: visible, current: current, lastSent: lastSent)
+        if !want {
+            cancelSizeWait()
+        } else if sizeWait == nil {
+            let c = clock
+            sizeWait = Task { [weak self] in
+                do { try await c.sleep(for: .milliseconds(200)) } catch { return }
+                guard !Task.isCancelled, let self else { return }
+                self.sizeWait = nil
+                // 待ちの後で、もう一度同じ関数で決める
+                if ScreenSizing.shouldSend(hasScreen: self.screenId != nil, displayable: self.displayable, visible: self.visible, current: self.current, lastSent: self.lastSent) {
+                    self.sendSizeNow()
+                }
+            }
+        }
+    }
+
+    private func sendSizeNow() {
+        guard let src = source, let sid = screenId, let cur = current else { return }
+        if send(Outgoing.screenResize(screen: sid, cols: cur.cols, rows: cur.rows), to: src) { lastSent = cur }
+    }
+
+    private func cancelSizeWait() {
+        sizeWait?.cancel()
+        sizeWait = nil
+    }
+
+    private func restartProgressTimer() {
+        cancelProgressTimer()
+        let c = clock
+        progressTimer = Task { [weak self] in
+            do { try await c.sleep(for: .seconds(3)) } catch { return }
+            guard !Task.isCancelled, let self else { return }
+            self.progressTimer = nil
+            self.progressTimedOut()
+        }
+    }
+
+    private func cancelProgressTimer() {
+        progressTimer?.cancel()
+        progressTimer = nil
+    }
+
+    /// 3秒進まなかった: 画面を閉じて、開き直す（onProgressTimedOut は1回）
+    private func progressTimedOut() {
+        guard progressing else { return }
+        closeScreen()
+        reopen()
+        onProgressTimedOut?()
+    }
+
+    // MARK: 片付け
+
+    /// 応答待ちに「捨てる」の印を付ける（取っておいたデータは、もう使わない）
+    private func discardOpening(of src: String) {
+        guard var o = opening[src] else { return }
+        o.discard = true
+        o.early = []
+        o.earlyBytes = 0
+        opening[src] = o
+    }
+
+    /// 画面があれば screen_close を送って、閉じた扱いにする（送れなくても、閉じた扱い）
+    private func closeScreen() {
+        if let src = source, let sid = screenId { _ = send(Outgoing.screenClose(screen: sid), to: src) }
+        screenNumberGone()
+    }
+
+    /// 画面の番号が消える時の1つの処理（合図・送り先・大きさを送る予定・保存の印を片付ける。panes と最後の画面は残す）
+    private func screenNumberGone() {
+        screenId = nil
+        endProgress()
+        clearNative()
+        cancelSizeWait()
+        openToken += 1
+        fileRepliesUnclear = false
+        let unconfirmed = unconfirmedFiles > 0
+        unconfirmedFiles = 0
+        refreshFileProgress()
+        if unconfirmed { onFilesUnconfirmed?() }
+    }
+
+    /// 最後の画面と、解析の途中を忘れる（守りの覚えている端末の大きさは残る）
+    private func forgetTerminal() {
+        hasLastScreen = false
+        panes = nil
+        scanner = NativeUiScanner()
+        filter.reset()
+    }
+
+    /// 端末を作り直す（onReset を呼ぶのは、ここ1か所）
+    private func resetTerminal() {
+        forgetTerminal()
+        onReset?()
+    }
+
+    /// 預かったファイルを、送れずに手放す（onHeldFileDropped を呼ぶのは、ここ1か所）
+    private func dropHeld() {
+        guard held != nil else { return }
+        held = nil
+        refreshFileProgress()
+        onHeldFileDropped?()
+    }
+
+    /// 表示のもとを、今の状態から直す。預かっている = waitingOpen。保存を待つ数が 0・返事の対応が分からない = nil。ほかは今のまま
+    private func refreshFileProgress() {
+        if let h = held {
+            fileProgress = .waitingOpen(name: h.name)
+        } else if unconfirmedFiles == 0 || fileRepliesUnclear {
+            fileProgress = nil
+        }
+    }
+}
