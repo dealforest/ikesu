@@ -8,8 +8,8 @@ import IkesuFeatures
 // 公開の口だけを使う（@testable を付けない。アプリの側の試験からは、内部の口が見えない）
 
 /// 登録 ID ごとに別の PC（room|bridge が違う）。同じ room|bridge は、同じ PC の登録し直しになる
-@MainActor func machineOf(_ id: String) -> Machine {
-    Machine(id: id, name: "PC \(id)", relay: "wss://relay.example", room: "room-\(id)", bridge: "bridge-\(id)", device: "dev", tag: "tag", permissions: [])
+@MainActor func machineOf(_ id: String, name: String? = nil) -> Machine {   // name を省くと「PC <id>」
+    Machine(id: id, name: name ?? "PC \(id)", relay: "wss://relay.example", room: "room-\(id)", bridge: "bridge-\(id)", device: "dev", tag: "tag", permissions: [])
 }
 
 func jmsg(_ type: String, _ extra: [String: JSONValue] = [:]) -> JSONValue {
@@ -62,8 +62,8 @@ func jmsg(_ type: String, _ extra: [String: JSONValue] = [:]) -> JSONValue {
 }
 
 /// 1台を操作できる状態にし、画面を1つ開く（番号は 1）。端末は弱く持たれるので、呼ぶ側が terminal を生かしておく
-@MainActor func addOperableWithScreen(_ app: AppModel, _ w: World, _ id: String, terminal: any TerminalRendering) async throws -> FakeLink {
-    let link = try await addOperable(app, w, machineOf(id))
+@MainActor func addOperableWithScreen(_ app: AppModel, _ w: World, _ id: String, terminal: any TerminalRendering, name: String? = nil) async throws -> FakeLink {
+    let link = try await addOperable(app, w, machineOf(id, name: name))
     app.attachTerminal(terminal)
     terminal.onSize?(80, 24)
     try await waitFor { link.sent.contains { $0["type"]?.stringValue == "screen_open" } }
