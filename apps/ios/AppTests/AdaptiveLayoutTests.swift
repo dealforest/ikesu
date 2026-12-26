@@ -1,0 +1,248 @@
+import XCTest
+import SwiftUI
+import UIKit
+import IkesuCore
+import IkesuFeatures
+import IkesuLink
+@testable import Ikesu
+
+/// 判断待ちのパネルの置き方（AdaptiveLayout）と、重ねて出すもの（ビューア）の置き場所を、画面の側から見る試験。
+/// モデルの試験だけでは、SwiftUI の側の呼び出し漏れが分からないので、ここで本物の画面を載せる。
+/// 幅の区分は、@Observable の箱を読む WidthHost で環境値（horizontalSizeClass）を切り替える。
+
+/// 幅の区分を切り替える箱（試験の間ずっと生かしておく）
+@MainActor @Observable final class WidthBox {
+    var width: UserInterfaceSizeClass? = .regular
+}
+
+/// 箱の幅を、環境値として中身へ渡す（箱が変わると、中身の見える環境値も変わる）
+private struct WidthHost<Content: View>: View {
+    let box: WidthBox
+    let content: Content
+    var body: some View {
+        content.environment(\.horizontalSizeClass, box.width)
+    }
+}
+
+/// 大きさを、試験の側から変えられる端末（TerminalRendering の偽物。onSize を呼んで大きさを知らせる）
+@MainActor final class WidthTerminal: TerminalRendering {
+    func feed(_ data: Data) {}
+    func reset() {}
+    func snapshot() -> TerminalScreenData { TerminalScreenData.fromText("", cols: 80, rows: 24) }
+    var fontSize: Double = 12
+    var cellSize: (width: Double, height: Double) { (8, 16) }
+    var cursorKeysApplicationMode = false
+    var onReply: ((Data) -> Void)?
+    var onSize: ((Int, Int) -> Void)?
+    var onCellSize: ((Int, Int) -> Void)?
+    var onDisplayable: ((Bool) -> Void)?
+}
+
+/// 窓の中で、今出ている物の並び（根から、出した順）
+@MainActor private func presentedChain(_ window: UIWindow) -> [UIViewController] {
+    var chain: [UIViewController] = []
+    var current = window.rootViewController
+    while let vc = current {
+        chain.append(vc)
+        current = vc.presentedViewController
+    }
+    return chain
+}
+
+/// view の中（子の深さ優先）に、識別子の部品があるか
+@MainActor private func subtree(_ view: UIView, has id: String) -> Bool {
+    var stack: [UIView] = [view]
+    while let v = stack.popLast() {
+        if v.accessibilityIdentifier == id { return true }
+        stack.append(contentsOf: v.subviews)
+    }
+    return false
+}
+
+/// 今出ている物（根以外）の数。パネルのシートが出ていれば、その1つを除く（シートの中身は、SwiftUI の部品の識別子を UIKit の部品として探せないため、数で分ける）
+@MainActor private func viewerCount(_ window: UIWindow, panelSheet: Bool) -> Int {
+    presentedChain(window).count - 1 - (panelSheet ? 1 : 0)
+}
+
+/// ビューアを出している場所。出している物（いちばん上）の、出した元が根（RootView）なら .root、パネルのシートなら .panel
+private enum ViewerPlace: Equatable { case root, panel }
+@MainActor private func viewerPlace(_ window: UIWindow) -> ViewerPlace? {
+    guard let top = presentedChain(window).last, top !== window.rootViewController,
+          let presenter = top.presentingViewController else { return nil }
+    if presenter === window.rootViewController { return .root }
+    return presenter.presentingViewController === window.rootViewController ? .panel : nil
+}
+
+/// 条件が成り立つまで待ち（最大5秒）、成り立たなければ失敗にする
+@MainActor private func assertUntil(_ message: String, _ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async {
+    let ok = await until(condition)
+    XCTAssertTrue(ok, message, file: file, line: line)
+}
+
+/// 条件が成り立つまで、最大5秒待つ（状態を見て待つ。決まった時間だけの sleep ではない）。成り立てば true
+@MainActor private func until(_ condition: () -> Bool) async -> Bool {
+    let deadline = ContinuousClock.now + .seconds(5)
+    while true {
+        if condition() { return true }
+        if ContinuousClock.now >= deadline { return false }
+        try? await Task.sleep(for: .milliseconds(20))
+    }
+}
+
+/// 出し終わった後の形（ビューアの置き場所と、個数）が、一定のあいだ変わらなくなるまで待つ（5秒が上限）。成り立てば true
+@MainActor private func settled(_ window: UIWindow, _ shape: @escaping () -> Bool) async -> Bool {
+    var stable = 0
+    let deadline = ContinuousClock.now + .seconds(5)
+    while ContinuousClock.now < deadline {
+        if shape() { stable += 1; if stable >= 5 { return true } } else { stable = 0 }
+        try? await Task.sleep(for: .milliseconds(20))
+    }
+    return false
+}
+
+@MainActor final class AdaptiveLayoutTests: XCTestCase {
+    /// モデルは AppModel を弱く持つ。試験の間ずっと生かしておく（試験の持ち物）
+    private var held: [AnyObject] = []
+    private var windows: [UIWindow] = []
+    /// RootView が付ける覆い（試験のあいだ持ち、終わりに外す）
+    private var cover: PrivacyCoverWindow?
+
+    override func tearDown() async throws {
+        cover?.hide()
+        cover = nil
+        for w in windows { w.isHidden = true }
+        windows = []
+        held = []
+    }
+
+    /// AdaptiveLayout を、幅の箱の中に載せる。panel の中身は Text（パネルの中身の試験は、別のファイルの仕事）
+    private func mountLayout(_ box: WidthBox, app: AppModel, screen: ScreenModel) throws -> UIWindow {
+        let window = try mountForTest(WidthHost(box: box, content: Color.clear.modifier(
+            AdaptiveLayout(app: app, screen: screen, panel: Text("panel").accessibilityIdentifier("decisions.back")))))
+        windows.append(window)
+        return window
+    }
+
+    /// 画面を1つ開いた PC（操作できる）と、大きさを知らせる端末
+    private func openedScreen() async throws -> (AppModel, World, FakeLink, WidthTerminal) {
+        let (app, w) = startedApp()
+        let term = WidthTerminal()
+        held.append(term)
+        let link = try await addOperableWithScreen(app, w, "A", terminal: term)
+        held.append(app)
+        return (app, w, link, term)
+    }
+
+    private func resizeCount(_ link: FakeLink, cols: Int) -> Int {
+        link.sent.filter { $0["type"]?.stringValue == "screen_resize" && $0["cols"]?.intValue == Int64(cols) }.count
+    }
+
+    /// 画面の側の呼び出し: 広い → 狭い（パネルがシートで端末を隠す）→ 広い、と変えると、端末は隠れて戻る。
+    /// 隠れている間に大きさを変えていた時だけ、戻った時に、その大きさが1回送られる。変えていなければ、何も送らない（対照）。
+    func testLayoutHidesTerminalWhileSheetAndSendsSizeOnceOnReturn() async throws {
+        let (app, w, link, term) = try await openedScreen()
+        let screen = ScreenModel(app: app)
+        held.append(screen)
+        let box = WidthBox()
+        _ = try mountLayout(box, app: app, screen: screen)
+        app.setDecisionsShown(true)
+        await assertUntil("前提: 広い幅で、パネルは端末の右に並ぶ") { !app.ui.compactWidth }
+
+        // 対照: 大きさを変えずに狭く・広く戻しても、何も送らない
+        let before = link.sent.count
+        box.width = .compact
+        await assertUntil("狭い幅に変わると、画面が幅の区分を読んで知らせる") { app.ui.compactWidth }
+        box.width = .regular
+        await assertUntil("条件が成り立つ（5秒以内）") { !app.ui.compactWidth }
+        await settle()
+        XCTAssertEqual(link.sent.count, before, "対照: 大きさを変えていなければ、往復しても送らない")
+
+        // 本体: 隠れている間に大きさを変え、戻った時に1回だけ送る
+        box.width = .compact
+        await assertUntil("条件が成り立つ（5秒以内）") { app.ui.compactWidth }
+        term.onSize?(100, 30)
+        await settle()
+        w.clock.advance(by: .seconds(1))
+        await settle()
+        XCTAssertEqual(resizeCount(link, cols: 100), 0, "パネルが端末を隠している間は、変えた大きさを送らない")
+        box.width = .regular
+        await assertUntil("条件が成り立つ（5秒以内）") { !app.ui.compactWidth }
+        await assertUntil("戻った時に、大きさの待ち（200ms）が始まる") { w.clock.waiting >= 1 }
+        w.clock.advance(by: .seconds(1))
+        await assertUntil("戻った時の大きさが1回送られる") { self.resizeCount(link, cols: 100) == 1 }
+        await settle()
+        w.clock.advance(by: .seconds(1))
+        await settle()
+        XCTAssertEqual(resizeCount(link, cols: 100), 1, "2回は送らない")
+    }
+
+    /// パネルを閉じた・開いたときも、端末が隠れていたかどうかで送る・送らないが決まる（showDecisions だけを変えた場合）
+    func testClosingPanelWhileCompactSendsSizeOnce() async throws {
+        let (app, w, link, term) = try await openedScreen()
+        let screen = ScreenModel(app: app)
+        held.append(screen)
+        let box = WidthBox()
+        box.width = .compact
+        let window = try mountLayout(box, app: app, screen: screen)
+        app.setDecisionsShown(true)
+        await assertUntil("前提: 狭い幅で、パネルがシートで出ている") { app.ui.compactWidth && app.ui.showDecisions && presentedChain(window).count == 2 }
+        term.onSize?(110, 40)
+        await settle()
+        w.clock.advance(by: .seconds(1))
+        await settle()
+        XCTAssertEqual(resizeCount(link, cols: 110), 0, "前提: シートが出ている間は送らない")
+
+        app.setDecisionsShown(false)
+        // シートが消えた（画面が今の値を読み直した）後で、大きさの待ちを数える。その前の待ち（ほかの時計の物）を数えない
+        await assertUntil("パネルのシートが消える") { presentedChain(window).count == 1 }
+        await assertUntil("シートを閉じた後、大きさの待ちが始まる") { w.clock.waiting >= 1 }
+        w.clock.advance(by: .seconds(1))
+        await assertUntil("シートを閉じたら、そのときの大きさが1回送られる") { self.resizeCount(link, cols: 110) == 1 }
+        await settle()
+        w.clock.advance(by: .seconds(1))
+        await settle()
+        XCTAssertEqual(resizeCount(link, cols: 110), 1)
+    }
+
+    /// パネルとビューアを出したまま、置き場所（広い: RootView・狭い: パネルのシートの上）が替わる。
+    /// 替わるたびに、ビューアはちょうど1つ出ていて、閉じていない（viewer.presented は変わらない）。overlayHost は .root と .panel を行き来する。
+    func testViewerMovesWithPanelWidthWithoutClosing() async throws {
+        let rig = try await makeRig()
+        held.append(rig.app)
+        let models = ScreenModels(app: rig.app)
+        held.append(models)
+        let box = WidthBox()
+        let cover = PrivacyCoverWindow()
+        self.cover = cover
+        let window = try mountForTest(WidthHost(box: box, content: RootView(app: rig.app, cover: cover, models: models)))
+        windows.append(window)
+        let sheetUp = { rig.app.ui.showDecisions && rig.app.ui.compactWidth }
+        rig.app.setDecisionsShown(true)
+        // 広い幅（パネルは端末の右）で、画像を開く。ビューアは RootView から出る
+        _ = try await fetch(rig, kind: "image", mime: "image/png", name: "a.png", bytes: pngBytes)
+        let openedAsImage = await until { if case .image? = models.viewer.presented { return true }; return false }
+        XCTAssertTrue(openedAsImage, "前提: 取り終えた画像が、ビューアとして開く")
+        let atRoot = await settled(window) { viewerCount(window, panelSheet: sheetUp()) == 1 && viewerPlace(window) == .root }
+        XCTAssertTrue(atRoot, "前提: 広い幅では、ビューアが RootView から出て、ちょうど1つ")
+
+        // 狭くする: パネルがシートになり、ビューアはシートの上へ出し直される
+        box.width = .compact
+        let atPanel = await settled(window) { viewerCount(window, panelSheet: sheetUp()) == 1 && viewerPlace(window) == .panel }
+        XCTAssertTrue(atPanel, "狭い幅では、ビューアがパネルのシートの上に、ちょうど1つ出る")
+        XCTAssertEqual(rig.app.overlayHost, .panel)
+        if case .image? = models.viewer.presented {} else { XCTFail("狭くなっても、ビューアは閉じていない") }
+
+        // 広げる: 戻ると、RootView から出し直される
+        box.width = .regular
+        let backToRoot = await settled(window) { viewerCount(window, panelSheet: sheetUp()) == 1 && viewerPlace(window) == .root }
+        XCTAssertTrue(backToRoot, "広い幅では、ビューアが RootView から出て、ちょうど1つ")
+        XCTAssertEqual(rig.app.overlayHost, .root)
+        if case .image? = models.viewer.presented {} else { XCTFail("広くなっても、ビューアは閉じていない") }
+
+        box.width = .compact
+        let again = await settled(window) { viewerCount(window, panelSheet: sheetUp()) == 1 && viewerPlace(window) == .panel }
+        XCTAssertTrue(again, "また狭くなると、パネルのシートの上に戻る")
+        XCTAssertEqual(rig.app.overlayHost, .panel)
+        if case .image? = models.viewer.presented {} else { XCTFail("狭くなっても、ビューアは閉じていない") }
+    }
+}
