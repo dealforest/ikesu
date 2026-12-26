@@ -11,18 +11,22 @@ struct DecisionDetailView: View {
     @FocusState private var commentFocused: Bool
 
     /// 文中の URL をリンクにした文字（UrlFinder.find の範囲に .link を付ける。リンクになるのは http・https だけ）
+    /// 前のリンクの終わりから次のリンクまで、一度だけ進む（先頭から数え直すと、リンクの数だけ本文を読むことになる）。
+    /// 通常の字の並びと、リンクの字の並びを順に足していく。
     static func linkified(_ text: String) -> AttributedString {
-        var result = AttributedString(text)
+        var result = AttributedString()
+        var cursor = text.startIndex
         for range in UrlFinder.find(text) {
             let candidate = String(text[range])
             guard let url = URL(string: candidate), let scheme = url.scheme?.lowercased(),
                   scheme == "http" || scheme == "https" else { continue }
-            let offset = text.distance(from: text.startIndex, to: range.lowerBound)
-            let length = text.distance(from: range.lowerBound, to: range.upperBound)
-            let start = result.index(result.startIndex, offsetByCharacters: offset)
-            let end = result.index(start, offsetByCharacters: length)
-            result[start..<end].link = url
+            result += AttributedString(String(text[cursor..<range.lowerBound]))
+            var linked = AttributedString(candidate)
+            linked.link = url
+            result += linked
+            cursor = range.upperBound
         }
+        result += AttributedString(String(text[cursor...]))
         return result
     }
 

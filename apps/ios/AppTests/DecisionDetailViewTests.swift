@@ -305,6 +305,58 @@ import IkesuFeatures
         XCTAssertTrue(shown)
     }
 
+    // MARK: 文中の URL（日本語・絵文字・結合文字を挟んでも、リンクの範囲と飛び先が1つずつ合う）
+
+    /// 字を、スカラーの16進の並びで書く（Swift の == は結合文字の並びを同じと見るので、比べるのは必ずこれ）
+    private func scalarText(_ text: String) -> String {
+        text.unicodeScalars.map { String($0.value, radix: 16, uppercase: true) }.joined(separator: " ")
+    }
+
+    /// リンクの1つごとに「範囲の字（スカラー）|飛び先」を、順に並べる
+    private func linkDescriptions(_ linked: AttributedString) -> [String] {
+        linked.runs.compactMap { run -> String? in
+            guard let url = run.link else { return nil }
+            return "\(scalarText(String(linked[run.range].characters)))|\(url.absoluteString)"
+        }
+    }
+
+    /// 日本語・絵文字・結合文字を挟んだ本文で、リンクの範囲と飛び先が、本文の URL と1つずつ合う。文の字は1字も変わらない
+    func testLinkRangesAndTargetsMatchAcrossJapaneseEmojiAndCombining() {
+        let urls = ["https://a.example/p?q=1", "https://b.example/z", "https://c.example/w"]
+        let text = "日本語の前置き \(urls[0]) と 😀e\u{301} \(urls[1]) 終わり 😀\(urls[2])。"
+        let linked = DecisionDetailView.linkified(text)
+        XCTAssertEqual(scalarText(String(linked.characters)), scalarText(text), "表示の字は元の本文のまま")
+        let expected = urls.map { "\(scalarText($0))|\(URL(string: $0)!.absoluteString)" }
+        XCTAssertEqual(linkDescriptions(linked), expected)
+    }
+
+    /// 短い URL を日本語の間に交互に並べた本文の、リンクを作る時間（CPU の時間で測る。壁時計は、Mac が混んでいると上限を超える）
+    func testLinkifyTimeGrowsLinearlyWithManyShortUrls() {
+        func body(_ count: Int) -> String {
+            (0..<count).map { "日本語 https://example.com/p\($0)" }.joined(separator: " ")
+        }
+        /// 3回のうち一番短い時間（秒）
+        func seconds(_ count: Int) -> Double {
+            let text = body(count)
+            var best = Double.infinity
+            for _ in 0..<3 {
+                let start = cpuTime()
+                _ = DecisionDetailView.linkified(text)
+                best = min(best, cpuTime() - start)
+            }
+            return best
+        }
+        let small = seconds(1000)
+        let large = seconds(2000)
+        XCTAssertLessThan(large, 1.0, "2000 個の URL で1秒を超えない")
+        XCTAssertLessThan(large / small, 3.0, "数が2倍で、時間は2倍近く（4倍は2乗の走査）")
+    }
+
+    /// このプロセスの CPU の時間（秒。全部のスレッドの合計。待ちを含まない）。IkesuKit の試験の cpuNow() と同じ読み方
+    private func cpuTime() -> Double {
+        Double(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)) / 1e9
+    }
+
     // MARK: 帯（エラーの帯）
 
     /// 回答でない種類の帯も、詳細のいちばん上に出る。出ると、目印の枠が下がる（帯の入れ物には目印を付けない）
