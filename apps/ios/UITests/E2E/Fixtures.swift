@@ -136,10 +136,13 @@ struct Fixtures {
         let link = try Fixtures.linkText(fromCLIOutput: r.out)
 
         let input = app.descendants(matching: .any)["settings.linkInput"]
-        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        // 欄と「追加」は設定の下のほうにある。iPad では画面の外で、見えるまで木に無い
+        XCTAssertTrue(scrollIntoView(input, in: app), "貼り付けの欄（settings.linkInput）が見えない")
         input.tap()
         input.typeText(link)
-        app.descendants(matching: .any)["settings.addLink"].tap()
+        let addLink = app.descendants(matching: .any)["settings.addLink"]
+        XCTAssertTrue(scrollIntoView(addLink, in: app), "貼り付けの「追加」（settings.addLink）が見えない")
+        addLink.tap()
 
         let confirm = app.alerts.buttons["pairing.confirm"].firstMatch  // 確認のボタンは、同じ名前の部品が入れ子で2つある
         XCTAssertTrue(confirm.waitForExistence(timeout: 10), "登録の確認（指紋）が出ない")
