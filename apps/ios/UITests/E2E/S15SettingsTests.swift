@@ -49,7 +49,7 @@ final class S15SettingsTests: E2ECase {
         XCTAssertTrue(waitUntil(within: 10) { machine.exists && machine.isHittable }, "PC 名（screen.machine）が押せない")
         machine.tap()
         let machineA = app.descendants(matching: .any)["screen.machine.A"]
-        XCTAssertTrue(machineA.waitForExistence(timeout: 10), "切り替えの一覧に A が無い")
+        XCTAssertTrue(waitHittable(machineA, timeout: 10), "切り替えの一覧に A が無い")
         XCTAssertFalse(app.descendants(matching: .any)["screen.machine.B"].exists, "設定から外した B が、切り替えの一覧に残っている")
         app.descendants(matching: .any)["screen.machines.close"].tap()
         XCTAssertTrue(waitUntil(within: 10) { machine.isHittable }, "切り替えの一覧が閉じない")
@@ -80,7 +80,7 @@ final class S15SettingsTests: E2ECase {
         closePanel(app)
         openSettings(app)
         let deviceLine = app.descendants(matching: .any)["settings.deviceLine"]
-        XCTAssertTrue(deviceLine.waitForExistence(timeout: 10), "鍵の1行（settings.deviceLine）が無い")
+        XCTAssertTrue(waitHittable(deviceLine, timeout: 10), "鍵の1行（settings.deviceLine）が無い")
         let keyBefore = deviceLine.label
         let regen = app.descendants(matching: .any)["settings.regenerateKey"]
         let logBefore = biometryLineCount(f)   // 押す前に数える（押した直後の自動の認証を見逃さないため）
@@ -91,7 +91,9 @@ final class S15SettingsTests: E2ECase {
         // 8: 設定を閉じ、つなぎ直すのを待つ（つなぎ直した印 = 鍵がかかった文とボタン）。自動では認証が出ない
         closeSettings(app)
         let statusAction = app.descendants(matching: .any)["screen.statusAction"]
-        XCTAssertTrue(statusAction.waitForExistence(timeout: 30), "つなぎ直した印（鍵がかかった文とボタン）が出ない")
+        let keyText = app.descendants(matching: .any)["screen.status"]
+        XCTAssertTrue(waitLabel(keyText, contains: "顔・指紋で開くと出ます", timeout: 30), "つなぎ直した印の文（鍵がかかった文）が出ない: \(keyText.exists ? keyText.label : "（無い）")")
+        XCTAssertTrue(waitLabel(statusAction, equals: "顔・指紋で開く", timeout: 10), "つなぎ直した後のボタンの題が「顔・指紋で開く」でない: \(statusAction.exists ? statusAction.label : "（無い）")")
         XCTAssertEqual(biometryLineCount(f), logBefore, "鍵を作り直した後、つなぎ直した時に自動で認証が出た")
 
         // 9: ベルを押す（ここで1回だけ認証が始まり、wait で止まる）
@@ -101,29 +103,30 @@ final class S15SettingsTests: E2ECase {
 
         // 10: A の行を押し、鍵の表示を見る（本文は無い）
         let rowA2 = decisionRow(app, title: "S15 A の見出し")
-        XCTAssertTrue(rowA2.waitForExistence(timeout: 10), "A の行が無い")
+        XCTAssertTrue(waitHittable(rowA2, timeout: 10), "A の行が無い")
         rowA2.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["decisions.unlock"].waitForExistence(timeout: 10), "鍵の表示（顔・指紋で開く）が出ない")
+        XCTAssertTrue(waitLabel(app.descendants(matching: .any)["decisions.unlock"], equals: "顔・指紋で開く", timeout: 10), "鍵の表示（顔・指紋で開く）が出ない")
         XCTAssertFalse(app.descendants(matching: .any)["decisions.body"].exists, "鍵の間に本文が出ている")
         XCTAssertFalse(bodyMarker("ikesu-s15-a", in: app).exists, "鍵を作り直した時に、読めていた本文が画面に残っている")
 
         // 11: approve に進め、断られるのを待つ → 帯が「この PC に登録された鍵と合いません」、詳細は閉じて一覧に戻る
         try f.setBiometry(.approve)
         let banner = app.descendants(matching: .any)["decisions.banner"]
-        XCTAssertTrue(waitUntil(within: 60) { banner.exists && banner.label.contains("この PC に登録された鍵と合いません") },
+        XCTAssertTrue(waitUntil(within: 60) { banner.exists && banner.isHittable && banner.label.contains("この PC に登録された鍵と合いません") },
                       "断られた帯が出ない: \(banner.exists ? banner.label : "（無い）")")
         XCTAssertTrue(waitUntil(within: 10) { count.exists && count.label.hasSuffix(" 1 件") && rowA2.exists },
                       "断られた後、一覧に戻らない（件数・A の見出し）")
 
         // 12: A を開き直し、鍵の表示のまま（本文は無い）
         decisionRow(app, title: "S15 A の見出し").tap()
-        XCTAssertTrue(app.descendants(matching: .any)["decisions.unlock"].waitForExistence(timeout: 10), "開き直しても鍵の表示が出ない")
+        XCTAssertTrue(waitLabel(app.descendants(matching: .any)["decisions.unlock"], equals: "顔・指紋で開く", timeout: 10), "開き直しても鍵の表示が出ない")
         XCTAssertFalse(bodyMarker("ikesu-s15-a", in: app).exists, "断られた後に、本文が出ている")
 
         // 13: PC の A に新しい判断待ちを1件作り、一覧へ戻って届くのを待つ（記録は増えない）
         closeDetailToList(app)
         try f.ask("s4")
         XCTAssertTrue(waitUntil(within: 30) { count.exists && count.label.hasSuffix(" 2 件") }, "新しい判断待ちが届かない（件数が 2 にならない）")
+        XCTAssertTrue(waitHittable(decisionRow(app, title: "S4 判断"), timeout: 10), "新しく作った判断待ち（S4 判断）の見出しが一覧に出ない")
         XCTAssertTrue(banner.exists, "断られた帯が「戻る」を隠して、一覧から消えた")
         XCTAssertEqual(biometryLineCount(f), logBefore + 1, "断られた後、つなぎ直すたびに自動で署名をくり返した")
     }
@@ -134,9 +137,9 @@ final class S15SettingsTests: E2ECase {
     private func openDecision(_ app: XCUIApplication, title: String, marker: String) {
         openDecisionsListOnly(app)
         let row = decisionRow(app, title: title)
-        XCTAssertTrue(row.waitForExistence(timeout: 15), "判断待ちの行が出ない: \(title)")
+        XCTAssertTrue(waitHittable(row, timeout: 15), "判断待ちの行が出ない: \(title)")
         row.tap()
-        XCTAssertTrue(bodyMarker(marker, in: app).waitForExistence(timeout: 30), "本文の決まった文字が出ない（認証の後）")
+        XCTAssertTrue(waitHittable(bodyMarker(marker, in: app), timeout: 30), "本文の決まった文字が出ない（認証の後）")
         XCTAssertTrue(app.descendants(matching: .any)["decisions.body"].exists, "本文（decisions.body）が出ない")
     }
 
@@ -147,7 +150,7 @@ final class S15SettingsTests: E2ECase {
         let bell = app.descendants(matching: .any)["screen.bell"]
         XCTAssertTrue(bell.waitForExistence(timeout: 15), "ベル（screen.bell）が無い")
         bell.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["decisions.count"].waitForExistence(timeout: 30), "判断待ちの一覧が開かない")
+        XCTAssertTrue(waitHittable(app.descendants(matching: .any)["decisions.count"], timeout: 30), "判断待ちの一覧が開かない")
     }
 
     /// 詳細 →「戻る」→ 一覧（一覧に戻る）
@@ -171,15 +174,15 @@ final class S15SettingsTests: E2ECase {
         XCTAssertTrue(waitUntil(within: 10) { machine.exists && machine.isHittable }, "PC 名（screen.machine）が押せない")
         machine.tap()
         let settings = app.descendants(matching: .any)["screen.settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 10) && settings.isHittable, "PC 名の一覧に「設定」が出ない")
+        XCTAssertTrue(waitHittable(settings, timeout: 10), "PC 名の一覧に「設定」が出ない")
         settings.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["settings.close"].waitForExistence(timeout: 10), "設定が開かない")
+        XCTAssertTrue(waitHittable(app.descendants(matching: .any)["settings.close"], timeout: 10), "設定が開かない")
     }
 
     /// 設定を閉じる（閉じ終わるまで待つ）
     private func closeSettings(_ app: XCUIApplication) {
         let close = app.descendants(matching: .any)["settings.close"]
-        XCTAssertTrue(close.waitForExistence(timeout: 10), "設定の「閉じる」（settings.close）が無い")
+        XCTAssertTrue(waitHittable(close, timeout: 10), "設定の「閉じる」（settings.close）が無い")
         close.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 10), "設定が閉じない")
     }
