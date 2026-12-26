@@ -56,7 +56,7 @@ final class S08LifecycleTests: E2ECase {
         XCTAssertTrue(bodyMarker(specS8.marker, in: app).waitForExistence(timeout: 30), "認証の後、同じ詳細に本文が出ない")
 
         // 行 5: パネルを閉じる
-        closePanel(app)
+        closeDecisionPanel(app)
 
         // 行 6: 入力欄に、裏へ回る前に打った文字が残っているのを見て、空にする（PC へは送られていない）
         XCTAssertEqual((input.value as? String) ?? "", "echo kept >> ~/s8.txt", "裏へ回る前に打った文字が、入力欄に残っていない")

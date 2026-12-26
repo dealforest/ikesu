@@ -44,7 +44,7 @@ final class S10ReconnectTests: E2ECase {
         XCTAssertFalse(app.keyboards.firstMatch.waitForExistence(timeout: 2), "閲覧のみの間に、コメントの欄でキーボードが出た")
 
         // 行 3: （iPhone は、先にパネルを閉じる）切れた帯を見て、入力欄に打って Enter を2回
-        if phone { closePanel(app) }
+        if phone { closeDecisionPanel(app) }
         let status = element(app, "screen.status")
         XCTAssertTrue(status.waitForExistence(timeout: 20), "切れた帯（screen.status）が出ない")
         XCTAssertTrue(status.label.contains("回線が切れました · 再接続中（閲覧のみ）"), "切れた帯の文が違う: \(status.label)")

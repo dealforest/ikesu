@@ -31,7 +31,7 @@ extension E2ECase {
     }
 
     /// パネルを閉じる（詳細 → 一覧 → 閉じる）。閉じたことは、端末の ベル が押せて、戻る が無いことで見る
-    func closePanel(_ app: XCUIApplication) {
+    func closeDecisionPanel(_ app: XCUIApplication) {
         element(app, "decisions.back").tap()  // 詳細 → 一覧
         XCTAssertTrue(element(app, "decisions.count").waitForExistence(timeout: 10), "一覧の件数（decisions.count）が出ない")
         element(app, "decisions.back").tap()  // 一覧 → 閉じる
