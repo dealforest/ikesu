@@ -54,11 +54,9 @@ func (s *Server) importHerdr(req *api.Request) api.Response {
 func (s *Server) reservedPaneIDs() (map[int]bool, error) {
 	state := s.app.State()
 	reserved := map[int]bool{}
-	store, dbErr := s.db()
+	store, dbErr := s.dbForPaneNumbers()
 	if dbErr == nil {
 		reserved, dbErr = store.ReservedPaneIDs(s.session)
-	} else {
-		s.markUncheckedPanes()
 	}
 	if reserved == nil {
 		reserved = map[int]bool{}

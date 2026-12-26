@@ -211,6 +211,7 @@ type Server struct {
 	dbOnce             sync.Once
 	store              *dispatch.Store
 	uncheckedFrom      atomic.Int64 // see markUncheckedPanes; 0 for none
+	startingPanes      atomic.Int64 // see dbForPaneNumbers
 	olderPanes         map[int]bool // by ledgerMu: numbers from there on that the database had
 	mailCh             chan mailWrite
 	mailWG             sync.WaitGroup
@@ -691,9 +692,8 @@ func runEndpointWithClock(session, version string, peer endpoint.Peer, clock gra
 	sup.IdleActivityChanged = s.markSessionDirty
 
 	reservations := func() (map[int]bool, error) {
-		store, err := s.db()
+		store, err := s.dbForPaneNumbers()
 		if err != nil {
-			s.markUncheckedPanes()
 			return nil, err
 		}
 		return store.ReservedPaneIDs(s.session)
@@ -816,10 +816,13 @@ func runEndpointWithClock(session, version string, peer endpoint.Peer, clock gra
 		s.restorePaneHistory(f)
 		s.scheduleAutoResume()
 	} else {
-		if !s.store.Opened() { // nor could the number of the first pane be checked
+		s.startingPanes.Add(1)
+		if _, err := s.db(); err != nil { // nor could the number of the first pane be checked
 			s.uncheckedFrom.Store(1)
 		}
-		if err := s.app.StartInitialPane(); err != nil {
+		err := s.app.StartInitialPane()
+		s.startingPanes.Add(-1)
+		if err != nil {
 			s.cleanup()
 			return 1, fmt.Errorf("spawn pane: %w", err)
 		}

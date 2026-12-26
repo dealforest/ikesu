@@ -141,18 +141,38 @@ var ledgerShutdownWait = 30 * time.Second
 
 const ledgerInitialBackoff = 50 * time.Millisecond
 
+// dbForPaneNumbers, on the app loop, is db for the numbers of new panes. If it
+// does not open, nobody opens it before this step of the loop ends: a pane that
+// is being started is not in s.sup yet, where checkUncheckedPanes looks for it.
+func (s *Server) dbForPaneNumbers() (*dispatch.Store, error) {
+	store, err := s.db()
+	if err == nil || s.app == nil {
+		return store, err
+	}
+	s.startingPanes.Add(1)
+	go func() {
+		s.app.Do(func() {}) // returns also when the loop has stopped
+		s.startingPanes.Add(-1)
+	}()
+	if store, err = s.db(); err != nil { // another use may have opened it just now
+		s.markUncheckedPanes()
+	}
+	return store, err
+}
+
 // markUncheckedPanes, on the app loop, tells the next panes from those of before:
 // while the database does not open, a pane gets the highest number + 1.
 func (s *Server) markUncheckedPanes() {
-	if s.app != nil {
-		c := s.app.State().HandoffCounters()
-		s.uncheckedFrom.CompareAndSwap(0, int64(max(c.Pane, c.RuntimePane)+1))
-	}
+	c := s.app.State().HandoffCounters()
+	s.uncheckedFrom.CompareAndSwap(0, int64(max(c.Pane, c.RuntimePane)+1))
 }
 
 // checkUncheckedPanes refuses a database that has the number of such a pane: the
 // session, jobs and mail of an older pane would become those of the new one.
 func (s *Server) checkUncheckedPanes(store *dispatch.Store) error {
+	if s.startingPanes.Load() != 0 {
+		return errors.New("a new pane is being started")
+	}
 	from := int(s.uncheckedFrom.Load())
 	if from == 0 {
 		return nil

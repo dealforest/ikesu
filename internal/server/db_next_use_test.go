@@ -303,6 +303,53 @@ func TestPanesAddedWithoutTheDatabaseAreMarked(t *testing.T) {
 	}
 }
 
+// Another use may open the database after a pane got its number and before it runs.
+func TestDatabaseStaysClosedWhileANumberedPaneStarts(t *testing.T) {
+	teststate.Lock(t)
+	s := newTestServer(t, "starting")
+	path := dispatch.DBPath(s.session)
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	go s.app.Run()
+	defer func() {
+		s.app.Stop()
+		<-s.app.Done()
+	}()
+	s.app.Do(func() {
+		if _, err := s.reservedPaneIDs(); err == nil {
+			t.Error("numbered with a folder for a database")
+		}
+		// p2 now has its number, which an older pane had too, and is not in s.sup.
+		if err := os.Remove(path); err != nil {
+			t.Error(err)
+			return
+		}
+		store, err := dispatch.Open(path)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer store.Close()
+		if err := store.PutPaneSession(dispatch.PaneSession{Session: s.session, PaneID: 2, SessionID: "old"}); err != nil {
+			t.Error(err)
+		}
+		time.Sleep(1100 * time.Millisecond) // the server does not try again earlier
+		other := make(chan error)
+		go func() {
+			_, err := s.db()
+			other <- err
+		}()
+		if err := <-other; err == nil || !strings.Contains(err.Error(), "being started") {
+			t.Errorf("opened while p2 starts: %v", err)
+		}
+	})
+	waitPromptCondition(t, func() bool { _, err := s.db(); return err == nil }) // p2 did not start
+	if err := s.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Another use may open the database between the end of a pane and its deletion.
 func TestPaneClosedAsTheDatabaseOpensKeepsTheOlderSession(t *testing.T) {
 	teststate.Lock(t)
