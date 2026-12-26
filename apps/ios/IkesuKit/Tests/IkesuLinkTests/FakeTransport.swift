@@ -20,6 +20,7 @@ final class FakeTransport: WebSocketTransport {
         var closeCode: Int?
         var info = WebSocketCloseInfo()
         var holdSends = false
+        var releasedCount = 0   // この番号までの送信は、もう止めない（releaseHeldSendsOnce が決める）
         var heldSends: [CheckedContinuation<Void, any Error>] = []
         var sendDelay: Duration?
         var connectStatus: Int?
@@ -53,11 +54,11 @@ final class FakeTransport: WebSocketTransport {
     }
 
     func send(_ data: Data) async throws {
-        let ready: [SentWaiter] = state.withLock { s in
+        let (number, ready): (Int, [SentWaiter]) = state.withLock { s in
             s.sent.append(data)
             let hit = s.sentWaiters.filter { $0.count <= s.sent.count }
             s.sentWaiters.removeAll { $0.count <= s.sent.count }
-            return hit
+            return (s.sent.count, hit)
         }
         for w in ready { w.done.resume() }
         if let delay = state.withLock({ $0.sendDelay }), let clock {
@@ -67,7 +68,7 @@ final class FakeTransport: WebSocketTransport {
             let action: Int = state.withLock { s in
                 if s.closed { return 1 }
                 if s.sendFailure != nil { return 3 }
-                if s.holdSends { s.heldSends.append(c); return 2 }
+                if s.holdSends, number > s.releasedCount { s.heldSends.append(c); return 2 }
                 return 0
             }
             if action == 3 { c.resume(throwing: state.withLock { $0.sendFailure! }) ; return }
@@ -201,9 +202,10 @@ final class FakeTransport: WebSocketTransport {
         for c in held { c.resume() }
     }
 
-    /// 今止めている送信だけを返す。次の送信は、また止める
+    /// 今までに渡された送信だけを返す（記録された後、まだ止まる所に着いていない物も通す）。次の送信は、また止める
     func releaseHeldSendsOnce() {
         let held: [CheckedContinuation<Void, any Error>] = state.withLock { s in
+            s.releasedCount = s.sent.count
             let h = s.heldSends
             s.heldSends = []
             return h

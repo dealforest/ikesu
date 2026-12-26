@@ -46,6 +46,10 @@ cat > "$FIX/plist-bad.xml" <<'PLIST'
 PLIST
 printf 'error: IKESU_TEST_HOOKS_DEVICE_BUILD: 試験用の差し込み口は実機向けにビルドできません\n' > "$FIX/devlog-ok.txt"
 printf 'error: no such module SwiftTerm\n' > "$FIX/devlog-bad.txt"
+# 実物の形（場所つき）の error・警告だけの形・目印が note にだけある形
+printf '/x/App/TestHooks/TestHooks.swift:1:2: error: IKESU_TEST_HOOKS_DEVICE_BUILD: 試験用の差し込み口は実機向けにビルドできません\n' > "$FIX/devlog-ok-path.txt"
+printf '/x/App/TestHooks/TestHooks.swift:1:2: warning: IKESU_TEST_HOOKS_DEVICE_BUILD: 試験用の差し込み口は実機向けにビルドできません\n' > "$FIX/devlog-warn.txt"
+printf 'note: IKESU_TEST_HOOKS_DEVICE_BUILD は警告ではない\n' > "$FIX/devlog-note.txt"
 cat > "$FIX/settings-ok.txt" <<'SET'
     CODE_SIGN_ENTITLEMENTS = 
     PRODUCT_BUNDLE_IDENTIFIER = com.kazuph.ikesu.mobile
@@ -83,6 +87,8 @@ run_case() {
   dir="$TOP/cases/$name"
   make_case "$name"
   EXTRA=()
+  # 3つのビルドの終了値（既定は、配布と対照は成功、実機向けの試験は失敗＝設計 9.4 の3どおり）
+  RCARGS=(--release-rc 0 --sim-rc 0 --device-uitest-rc 1)
   cd "$dir"
   "$mut"
   cd "$ROOT"
@@ -90,7 +96,7 @@ run_case() {
   OUTTXT="$(bash "$ROOT/$dir/scripts/check-release.sh" \
     --binary "$FIX/app/Ikesu" --sim-binary "$FIX/sim-app/Ikesu" \
     --device-build-log "$FIX/devlog-ok.txt" --settings-file "$FIX/settings-ok.txt" \
-    --plist "$FIX/app/Info.plist" "$@" ${EXTRA[@]+"${EXTRA[@]}"} 2>&1)" || RC=$?
+    --plist "$FIX/app/Info.plist" "$@" ${EXTRA[@]+"${EXTRA[@]}"} ${RCARGS[@]+"${RCARGS[@]}"} 2>&1)" || RC=$?
 }
 
 has_id() { # 番号が失敗の出力にあるか
@@ -193,6 +199,80 @@ m_unreadable_swift() { mkdir -p App/Views; printf 'let x = 1\n' > App/Views/Mut.
 m_missing_settings_file() { EXTRA=(--settings-file "$FIX/none.txt"); }
 m_uitests_hook_name() { mkdir -p UITests; printf 'let d = "IKESU_HOOK_DIR"\n' > UITests/Mut.swift; }
 m_t04_relay_policy() { sed -i '' '3s/.*/    public var allowInsecureLoopback: Bool   \/\/ 既定 false/' IkesuKit/Sources/IkesuProtocol/RelayURLPolicy.swift; }
+# 記録の呼び出しを改行した形（呼び出し全体を単位にして見る）
+m_2b_multiline_secret() { mkdir -p App/Adapters; cat > App/Adapters/Mut.swift <<'SWIFT'
+logger.info(
+    "本文 \(body, privacy: .public)"
+)
+SWIFT
+}
+m_2b_nested_parens_before_interp() { mkdir -p App/Adapters; cat > App/Adapters/Mut.swift <<'SWIFT'
+logger.info(
+    compute(1),
+    "x \(secret)"
+)
+SWIFT
+}
+m_2b_paren_in_string() { mkdir -p App/Adapters; cat > App/Adapters/Mut.swift <<'SWIFT'
+logger.info("a ) b \(secret)")
+SWIFT
+}
+m_2b_paren_in_comment() { mkdir -p App/Adapters; cat > App/Adapters/Mut.swift <<'SWIFT'
+logger.info(
+    // note ) here
+    "\(secret)"
+)
+SWIFT
+}
+m_2b_paren_in_interp_string() { mkdir -p App/Adapters; cat > App/Adapters/Mut.swift <<'SWIFT'
+logger.info("\(f(")"))" + "\(secret)")
+SWIFT
+}
+m_2b_multiline_string() { mkdir -p App/Adapters; cat > App/Adapters/Mut.swift <<'SWIFT'
+logger.info("""
+    body \(secret)
+    """)
+SWIFT
+}
+m_2b_block_comment_paren() { mkdir -p App/Adapters; cat > App/Adapters/Mut.swift <<'SWIFT'
+logger.info(
+    /* note ) and ( here */
+    "\(secret)"
+)
+SWIFT
+}
+m_2b_multiline_string_quote() { mkdir -p App/Adapters; cat > App/Adapters/Mut.swift <<'SWIFT'
+logger.info("""
+    say " \(secret)
+    """)
+SWIFT
+}
+m_2c_unterminated() { mkdir -p App/Adapters; cat > App/Adapters/Mut.swift <<'SWIFT'
+logger.info(
+    "\(secret)"
+SWIFT
+}
+m_2b_multiline_allowed() { mkdir -p App/Adapters; cat > App/Adapters/Mut.swift <<'SWIFT'
+logger.info(
+    "state \(state.rawValue)"
+)
+SWIFT
+printf 'App/Adapters/Mut.swift\tlogger.info("state \\(state.rawValue)")\n' >> scripts/log-allowlist.txt; }
+m_2b_multiline_plain_ok() { mkdir -p App/Adapters; cat > App/Adapters/Mut.swift <<'SWIFT'
+logger.info(
+    "plain"
+)
+SWIFT
+}
+# 配布の build の終了値（成功が必須・失敗が必須・失敗の理由の目印）
+m_0a_release_failed() { RCARGS=(--release-rc 1 --sim-rc 0 --device-uitest-rc 1); }
+m_0a_release_no_rc() { RCARGS=(--sim-rc 0 --device-uitest-rc 1); }
+m_0b_sim_failed() { RCARGS=(--release-rc 0 --sim-rc 65 --device-uitest-rc 1); }
+m_6a_device_warning_succeeded() { EXTRA=(--device-build-log "$FIX/devlog-warn.txt"); RCARGS=(--release-rc 0 --sim-rc 0 --device-uitest-rc 0); }
+m_6_device_warning_failed() { EXTRA=(--device-build-log "$FIX/devlog-warn.txt"); }
+m_6_device_note_failed() { EXTRA=(--device-build-log "$FIX/devlog-note.txt"); }
+m_6_device_no_rc() { RCARGS=(--release-rc 0 --sim-rc 0); }
+m_device_path_error_ok() { EXTRA=(--device-build-log "$FIX/devlog-ok-path.txt"); }
 
 # ---------------------------------------------------------------- 流す
 
@@ -233,6 +313,25 @@ expect_not_mentioned p_log_plain m_log_plain_ok "App/Adapters/Mut.swift"
 expect_violation 2b v_2b_allowlist_prefix m_2b_allowlist_prefix "App/Adapters/Mut.swift"
 expect_not_mentioned p_2b_allowlist_indented m_2b_allowlist_indented_ok "App/Adapters/Mut.swift"
 expect_not_mentioned p_xcconfig_comment m_xcconfig_comment_ok "Config/Release.xcconfig"
+expect_violation 2b v_2b_multiline_secret m_2b_multiline_secret "App/Adapters/Mut.swift"
+expect_violation 2b v_2b_nested_parens_before_interp m_2b_nested_parens_before_interp "App/Adapters/Mut.swift"
+expect_violation 2b v_2b_paren_in_string m_2b_paren_in_string "App/Adapters/Mut.swift"
+expect_violation 2b v_2b_paren_in_comment m_2b_paren_in_comment "App/Adapters/Mut.swift"
+expect_violation 2b v_2b_paren_in_interp_string m_2b_paren_in_interp_string "App/Adapters/Mut.swift"
+expect_violation 2b v_2b_multiline_string m_2b_multiline_string "App/Adapters/Mut.swift"
+expect_violation 2b v_2b_block_comment_paren m_2b_block_comment_paren "App/Adapters/Mut.swift"
+expect_violation 2b v_2b_multiline_string_quote m_2b_multiline_string_quote "App/Adapters/Mut.swift"
+expect_violation 2c v_2c_unterminated m_2c_unterminated "終わりが見つからない"
+expect_not_mentioned p_2b_multiline_allowed m_2b_multiline_allowed "App/Adapters/Mut.swift"
+expect_not_mentioned p_2b_multiline_plain m_2b_multiline_plain_ok "App/Adapters/Mut.swift"
+expect_violation 0a v_0a_release_failed m_0a_release_failed "Release のビルドが失敗した"
+expect_violation 0a v_0a_release_no_rc m_0a_release_no_rc "Release の終了値が無い"
+expect_violation 0b v_0b_sim_failed m_0b_sim_failed "シミュレータ向け"
+expect_violation 6a v_6a_device_warning_succeeded m_6a_device_warning_succeeded "実機向けの試験の構成のビルドが成功した"
+expect_violation 6 v_6_device_warning_failed m_6_device_warning_failed "error: の行が無い"
+expect_violation 6 v_6_device_note_failed m_6_device_note_failed "error: の行が無い"
+expect_violation 6 v_6_device_no_rc m_6_device_no_rc "実機向けの試験の構成の終了値が無い"
+expect_clean p_device_path_error_ok m_device_path_error_ok
 expect_error e_missing_app_source m_missing_app_source
 expect_error e_unreadable_swift m_unreadable_swift
 expect_error e_missing_settings_file m_missing_settings_file

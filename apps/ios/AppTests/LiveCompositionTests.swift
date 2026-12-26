@@ -94,16 +94,18 @@ import IkesuFeatures
             let started = try making.makeLink(for: machine(relay: relay, room: room))
             started.start()
             defer { started.close() }
-            // 始めた1本が届くまで、届いた接続の最初の行を集める（状態を見て待つ。上限は1回2秒）
-            while !requests.contains(where: { $0.contains(room) }) {
-                requests.append(try XCTUnwrap(nextRequest(listener), "始めた1本が届く"))
+            // 始めた1本が届くまで、届いた接続の最初の行を集める（状態を見て待つ。上限は1回2秒）。
+            // 混んでいると、何も書かずに閉じて、つなぎ直すことがある。それは飛ばす（8回まで）
+            for _ in 0..<8 where !requests.contains(where: { $0.contains(room) }) {
+                let text = try XCTUnwrap(nextRequest(listener), "始めた1本が届く")
+                if !text.isEmpty { requests.append(text) }
             }
         }
         XCTAssertEqual(requests.count, 2)
         XCTAssertFalse(requests.contains { $0.contains(b64(1)) }, "作っただけの方は、始まっていない")
     }
 
-    /// 次に届いた接続の、最初に届いた文字（2秒来なければ nil）
+    /// 次に届いた接続の、最初に届いた文字（2秒来なければ nil。何も書かずに閉じた接続は空）
     private func nextRequest(_ listener: Int32) -> String? {
         var ready = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
         guard poll(&ready, 1, 2_000) == 1 else { return nil }
@@ -114,7 +116,7 @@ import IkesuFeatures
         guard poll(&readable, 1, 2_000) == 1 else { return nil }
         var buffer = [UInt8](repeating: 0, count: 4_096)
         let count = recv(arrived, &buffer, buffer.count, 0)
-        return count > 0 ? String(decoding: buffer.prefix(count), as: UTF8.self) : nil
+        return String(decoding: buffer.prefix(max(count, 0)), as: UTF8.self)
     }
 
     private func loopbackAddress(port: UInt16) -> sockaddr_in {
