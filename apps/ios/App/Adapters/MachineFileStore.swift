@@ -15,6 +15,8 @@ enum MachineFileError: Error, Equatable {
 
 struct MachineFileStore: MachinePersisting {
     let url: URL
+    /// 書く前の一時ファイルに付ける印。試験が、付ける時にまだ空か・付けられない時に、差し替えて見る
+    var mark: @Sendable (URL) throws -> Void = { try MachineFileStore.protect($0) }
 
     /// url と同じフォルダの、名前の決まった1つ（machines.unreadable.json）
     var unreadableURL: URL {
@@ -44,13 +46,11 @@ struct MachineFileStore: MachinePersisting {
         return list
     }
 
-    /// 同じフォルダの一時ファイルに書き、保護とバックアップからの除外を付けてから、原子的に url と置き換える（印は、置き換えたファイルに付いたまま）。**置き換えが、失敗しうる最後の処理**: 投げた時は、必ず url のファイルはそのまま。一時ファイルは消す
+    /// 同じフォルダに空の一時ファイルを作り、**保護とバックアップからの除外を付けてから中身を書き**、原子的に url と置き換える（印は、置き換えたファイルに付いたまま。途中でアプリが落ちても、印の無い中身は残らない）。**置き換えが、失敗しうる最後の処理**: 投げた時は、必ず url のファイルはそのまま。一時ファイルは消す
     func save(_ machines: [Machine]) throws {
         let temp = url.appendingPathExtension("tmp")
         do {
-            Self.clearStaleFile(temp)
-            try MachineList.encode(machines).write(to: temp)
-            try Self.protect(temp)
+            try write(MachineList.encode(machines), to: temp)
             try Self.replace(url, with: temp)
         } catch {
             Self.clearStaleFile(temp)
@@ -58,7 +58,7 @@ struct MachineFileStore: MachinePersisting {
         }
     }
 
-    /// url のファイルを unreadableURL へコピーする（url は動かさない・消さない）。先に一時の名前へコピーし、元と同じ保護（completeUntilFirstUserAuthentication）とバックアップからの除外を付けてから、unreadableURL と置き換える。失敗したら投げる（前の unreadableURL はそのまま）
+    /// url のファイルを unreadableURL へコピーする（url は動かさない・消さない）。save と同じ手順（空の一時ファイルに、保護とバックアップからの除外を付けてから、元のバイト列を書く）で、unreadableURL と置き換える。失敗したら投げる（前の unreadableURL はそのまま）
     func preserveUnreadable() throws {
         let fm = FileManager.default
         var isFolder: ObjCBool = false
@@ -67,14 +67,23 @@ struct MachineFileStore: MachinePersisting {
         }
         let temp = unreadableURL.appendingPathExtension("tmp")
         do {
-            Self.clearStaleFile(temp)
-            try fm.copyItem(at: url, to: temp)
-            try Self.protect(temp)
+            try write(Data(contentsOf: url), to: temp)
             try Self.replace(unreadableURL, with: temp)
         } catch {
             Self.clearStaleFile(temp)
             throw MachineFileError.writeFailed
         }
+    }
+
+    /// 空の一時ファイルを作り、印を付けてから、中身を書く（同じファイルに書き足すので、印はそのまま残る）
+    private func write(_ data: Data, to temp: URL) throws {
+        Self.clearStaleFile(temp)
+        guard FileManager.default.createFile(atPath: temp.path, contents: nil) else { throw MachineFileError.writeFailed }
+        try mark(temp)
+        let handle = try FileHandle(forWritingTo: temp)
+        defer { try? handle.close() }
+        try handle.write(contentsOf: data)
+        try handle.synchronize()
     }
 
     /// 置き換える（rename 1回。相手が無ければ、その名前にする）。置き換わるか、何も変わらないかのどちらか
