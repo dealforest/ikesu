@@ -296,6 +296,7 @@ final class ScreenSizeTests: ScreenSessionTestCase {
         let link = rig.links.made[0]
         var shown = Data()
         s.onScreenBytes = { shown += $0 }
+        s.terminalGrid = { (200, 60, (8, 16)) }
         s.viewSize(cols: 200, rows: 60)
         try await deliver(rig, link, screenOpened(5))          // 作り直し（onReset）の後も
         try await deliver(rig, link, screenData(5, kittyDisplay(columns: 500)))
@@ -306,6 +307,7 @@ final class ScreenSizeTests: ScreenSessionTestCase {
         let link2 = rig2.links.made[0]
         var shown2 = Data()
         s2.onScreenBytes = { shown2 += $0 }
+        s2.terminalGrid = { (80, 24, (8, 16)) }
         s2.viewSize(cols: 80, rows: 24)
         try await deliver(rig2, link2, screenOpened(5))
         try await deliver(rig2, link2, screenData(5, kittyDisplay(columns: 500)))
@@ -316,15 +318,15 @@ final class ScreenSizeTests: ScreenSessionTestCase {
     func testNaturalSizeImagesUseTheCurrentCellPixels() async throws {
         let (rig, s) = try await fixture()
         let link = rig.links.made[0]
-        var shown = Data(), cell = (width: 0, height: 0)
+        var shown = Data(), cell = (width: 0.0, height: 0.0)
         s.onScreenBytes = { shown += $0 }
-        s.cellPixels = { cell }
+        s.terminalGrid = { (80, 24, cell) }
         s.viewSize(cols: 80, rows: 24)
         try await deliver(rig, link, screenOpened(5))
         let image = Data("\u{1B}_Ga=t,t=d,f=24,s=2,v=1,i=1,m=0;AAAAAAAA\u{1B}\\".utf8), place = Data("\u{1B}_Ga=p,i=1,p=1,c=0,r=0;\u{1B}\\".utf8)
         try await deliver(rig, link, screenData(5, image + place))
         XCTAssertEqual(shown, image)
-        cell = (24, 48)
+        cell = (8.04, 16)
         try await deliver(rig, link, screenData(5, place))
         XCTAssertEqual(shown, image + place)
     }

@@ -14,7 +14,7 @@ import IkesuLink
     func feed(_ data: Data) { fed.append(data) }
     var hasWaitingOutput = false
     var outputOverflowed = false
-    var cellPixels = (width: 24, height: 48)
+    var gridSize = (cols: 80, rows: 24)
     func reset() { resets += 1 }
     func snapshot() -> TerminalScreenData { TerminalScreenData.fromText("", cols: 80, rows: 24) }
     var fontSize: Double = 12

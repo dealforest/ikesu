@@ -346,28 +346,7 @@ import SwiftTerm
         XCTAssertEqual(view.cellPixels.height, small.height)
         view.reset()
         XCTAssertGreaterThan(view.cellPixels.height, small.height, "捨てて作り直した端末は、新しい大きさ")
-        XCTAssertEqual(cols.count, 2)
-        XCTAssertLessThan(cols[1], cols[0], "作り直しから戻った時に、列の数も知らせてある")
-    }
-
-    /// 窓から外れている間（ビューアが全面を覆っている間など）は出さず、戻ってから出す。外れている端末は、元の大きさのまま置く画像を2〜3倍の大きさで置く
-    func testOutputWaitsWhileOutOfTheWindow() throws {
-        let view = TerminalHostView(frame: CGRect(x: 0, y: 0, width: 400, height: 300), feedBudget: .seconds(60))
-        window?.addSubview(view)
-        view.layoutIfNeeded()
-        let cell = view.cellPixels
-        view.removeFromSuperview()
-        XCTAssertTrue(view.cellPixels == cell, "外れていても、マスの画素の大きさは同じ")
-        let width = cell.width * 2, height = cell.height
-        let red = Data((0..<(width * height * 3)).map { $0 % 3 == 0 ? 255 : 0 }).base64EncodedString()
-        view.feed(Data("\u{1B}_Ga=T,f=24,s=\(width),v=\(height),i=7,p=1,C=1,q=2;\(red)\u{1B}\\\r\n\r\nok".utf8))
-        XCTAssertTrue(view.hasWaitingOutput)
-        window?.addSubview(view)
-        XCTAssertFalse(view.hasWaitingOutput)
-        XCTAssertTrue(view.cellRows()[2].joined().hasPrefix("ok"))
-        let inside = try XCTUnwrap(terminalPixel(view, cols: 1.5, rows: 0.5)), outside = try XCTUnwrap(terminalPixel(view, cols: 2.5, rows: 0.5))
-        XCTAssertGreaterThan(inside.r, 200)
-        XCTAssertLessThan(outside.r, 60, "元の大きさのまま")
+        XCTAssertTrue(cols.count == 2 && cols[1] < cols[0], "作り直しから戻った時に、列の数も知らせてある: \(cols)")
     }
 
     /// 小分けの切れ目は、文字の途中に来ない。SwiftTerm は、渡した束の先頭の 0x80〜0x9F を制御文字として読み、読んでいる途中の列を打ち切る

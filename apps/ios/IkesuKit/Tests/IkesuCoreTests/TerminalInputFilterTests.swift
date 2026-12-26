@@ -385,7 +385,7 @@ final class TerminalInputFilterTests: XCTestCase {
     private func natural(_ s: String, limits: Filter.Limits = Filter.Limits(), cell: (Int, Int)? = (8, 16)) -> String {
         var f = Filter(limits: limits)
         f.setTerminalSize(cols: 80, rows: 24)
-        if let cell { f.setCellPixels(width: cell.0, height: cell.1) }
+        if let cell { f.setCellSize(width: cell.0, height: cell.1) }
         return String(decoding: f.filter(Data(s.utf8)), as: UTF8.self)
     }
 

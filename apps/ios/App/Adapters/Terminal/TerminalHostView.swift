@@ -23,7 +23,6 @@ final class TerminalHostView: UIView, TerminalRendering {
     }
     private(set) var lastLayout: LayoutSnapshot?
     private var placed = false   // 最初の配置が済んだ
-    private var screenScale: CGFloat = 1   // 画面の倍率。窓から外れている間は、最後に載っていた窓の値
 
     // 端末へ食べさせる仕事を、画面の操作に番を回しながら行う（設計 5.2「小分け」）。どの列がどれだけ重いかを数え切れないので、時間で切る
     private static let feedStep = 64             // 1回に渡すバイト。重い列（画像の表示など）が1〜2個しか入らない大きさ（ふつうの文字の速さは、まとめて渡すのとほぼ同じ。実測）
@@ -77,9 +76,7 @@ final class TerminalHostView: UIView, TerminalRendering {
 
     /// 主スレッドが続けて動いている時間を、feed をまたいで、間の仕事（届いた通の解析など）も入れて数える。画面の操作に番が回ったら（主スレッドの手が空いたら）、数え直す。
     /// 数え始めの1回分は、必ず進む
-    /// **窓から外れている間は渡さない**（ビューアなどが全面を覆っている間）: SwiftTerm は、窓が無いと画面の倍率を 1 として、元の大きさのまま置く画像を2〜3倍の大きさで置く
     private func eat() {
-        guard window != nil, hasWaitingOutput else { return }
         var fresh = busySince == nil
         let start = busySince ?? .now
         if fresh { startCounting(from: start) }
@@ -221,12 +218,6 @@ final class TerminalHostView: UIView, TerminalRendering {
         layoutTerminal()
     }
 
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        if let window { screenScale = window.contentScaleFactor }
-        if !resumeScheduled { eat() }
-    }
-
     /// 今の文字の大きさと枠から、列・行を決めて知らせる。最初の配置の前は、まだ枠が決まっていないので何もしない
     private func layoutTerminal() {
         guard placed, let t = term else { return }
@@ -260,9 +251,11 @@ final class TerminalHostView: UIView, TerminalRendering {
         }
     }
 
+    var gridSize: (cols: Int, rows: Int) { (lastLayout?.cols ?? 0, lastLayout?.rows ?? 0) }
+
     var cellPixels: (width: Int, height: Int) {
-        let cell = cellSize, scale = Double(screenScale)
-        return (Int((cell.width * scale).rounded()), Int((cell.height * scale).rounded()))
+        guard let t = term, let px = t.cellSizeInPixels(source: t.getTerminal()) else { return (0, 0) }
+        return px
     }
 
     private func ensureRelay() -> ReplyRelay {

@@ -66,7 +66,7 @@ public struct TerminalInputFilter {
     private var transfer: Transfer?
     private var stored: [Int: Int] = [:]  // 端末に置いた画像の番号 → 数えた長さ
     private var pixels: [Int: Pixels] = [:]   // 端末に置いた画像の番号 → 画素の幅と高さ（送り直しは、幅も高さも大きい方）
-    private var cell = Pixels(width: 0, height: 0)   // 1マスの画素の大きさ（0 は、まだ分からない）
+    private var cell = Pixels(width: 0, height: 0)   // 1マスの大きさ（0 は、まだ分からない）
     private var totalBytes = 0            // 数えた長さの合計（転送の途中の分を含む）
     private var placed: [Int: [Int: Int]] = [:]   // 端末に置いている表示。画像の番号 → 配置の番号 → 面積（c × r。仮想の配置は 0）
     private var placedCells = 0           // 面積の合計
@@ -94,8 +94,8 @@ public struct TerminalInputFilter {
         self.rows = rows
     }
 
-    /// 1マスの画素の大きさ。元の大きさのまま置く画像が、何マスになるかの計算に使う。
-    public mutating func setCellPixels(width: Int, height: Int) {
+    /// 1マスの大きさ。元の大きさのまま置く画像が、何マスになるかの計算に使う。
+    public mutating func setCellSize(width: Int, height: Int) {
         cell = Pixels(width: width, height: height)
     }
 

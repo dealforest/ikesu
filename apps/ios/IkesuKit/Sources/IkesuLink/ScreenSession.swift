@@ -33,7 +33,8 @@ import IkesuCore
     @ObservationIgnored public var onProgressTimedOut: (() -> Void)?
     public private(set) var panes: TerminalPaneLayout?   // ペインの範囲。最後の画面と一緒に残し、端末を作り直すとき（onReset）に捨てる
     @ObservationIgnored public var onScreenBytes: ((Data) -> Void)?   // 合図を除き、守りを通した後。端末へ feed する
-    @ObservationIgnored public var cellPixels: (() -> (width: Int, height: Int))?   // 端末の1マスの画素の大きさ（分からなければ 0）。守りが、元の大きさのまま置く画像のマスの数を出す
+    /// 今の端末の列・行と、1マスの大きさ（点）。守りが、画像の大きさの上限と、元の大きさのまま置く画像のマスの数に使う。**PC に知らせる大きさ（viewSize）とは別**: 狭すぎて知らせない間（E24）も、届いた物は端末に出る
+    @ObservationIgnored public var terminalGrid: (() -> (cols: Int, rows: Int, cell: (width: Double, height: Double)))?
     @ObservationIgnored public var outputOverflowed: (() -> Bool)?   // onScreenBytes の後に見る。端末に出し切れない量が溜まった
     @ObservationIgnored public var onReset: (() -> Void)?   // 端末を作り直す（呼ぶのはこのクラスだけ）
     @ObservationIgnored public var onFileSaved: ((String) -> Void)?   // 今の画面の screen_file_saved を受けた時だけ
@@ -185,7 +186,6 @@ import IkesuCore
         let wasUnknown = current == nil
         if let cur = current, cur.cols == c, cur.rows == r { return }
         current = (c, r)
-        filter.setTerminalSize(cols: c, rows: r)
         if wasUnknown { openIfNeeded() }
         cancelSizeWait()   // 今の大きさが替わった時だけ、200ms を始め直す
         settleSizeWait()
@@ -450,7 +450,10 @@ import IkesuCore
     /// screen_data の中身。画面のバイトが先、合図が後。端末に出し切れない量が溜まったら false（合図は見ない）
     private func processScreenBytes(_ bytes: Data) -> Bool {
         let (signals, screenBytes) = scanner.scan(bytes)
-        if let cell = cellPixels?() { filter.setCellPixels(width: cell.width, height: cell.height) }
+        if let grid = terminalGrid?() {
+            filter.setTerminalSize(cols: grid.cols, rows: grid.rows)
+            filter.setCellSize(width: Int(grid.cell.width), height: Int(grid.cell.height))   // 端末は「画素 ÷ 画面の倍率 ÷ 点」で置く。倍率は 1 以上なので、倍率を掛けずに切り捨てれば、少なく数えることは無い
+        }
         let shown = filter.filter(screenBytes)
         if !shown.isEmpty {
             hasLastScreen = true
