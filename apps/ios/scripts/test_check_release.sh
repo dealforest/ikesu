@@ -148,6 +148,14 @@ m_none() { :; }
 m_1b_name_in_kit() { printf 'let f = allowInsecureLoopback\n' > IkesuKit/Sources/IkesuCore/Mut2.swift; }
 m_1c_equals() { mkdir -p App/Composition; printf 'let p = RelayURLPolicy(allowInsecureLoopback = true)\n' > App/Composition/Mut.swift; }
 m_1d_ifdebug() { printf '#if DEBUG\nlet d = 1\n#endif\n' > IkesuKit/Sources/IkesuCore/Mut3.swift; }
+m_1e_sfspeech() { mkdir -p App/Adapters; printf 'let r = SFSpeechRecognizer()\n' > App/Adapters/Mut.swift; }
+m_1e_sf_url() { mkdir -p App/Adapters; printf 'let r = SFSpeechURLRecognitionRequest(url: u)\n' > App/Adapters/Mut.swift; }
+m_1e_tap() { mkdir -p App/Adapters; printf 'input.installTap(onBus: 0, bufferSize: 4096, format: nil, block: b)\n' > App/Adapters/Mut.swift; }
+m_1e_interruption() { mkdir -p App/Views; printf 'let n = AVAudioSession.interruptionNotification\n' > App/Views/Mut.swift; }
+m_1e_audio_tap_ok() { mkdir -p App/Adapters; printf 'input.installAudioTap(onBus: 0, bufferSize: 4096, format: nil, tapProvider: t)\n' > App/Adapters/Mut.swift; }
+m_1f_tapframe_in_views() { mkdir -p App/Views; printf 'let f: TapFrame? = nil\n' > App/Views/Mut.swift; }
+m_1f_buffer_in_kit() { printf 'import AVFoundation\nlet b: AVReadOnlyAudioPCMBuffer? = nil\n' > IkesuKit/Sources/IkesuCore/Mut4.swift; }
+m_1f_allowed_ok() { printf '// TapFrame の行き先（許された所）\n' >> App/Adapters/TranscriptionRun.swift; }
 m_dot_print_ok() { mkdir -p App/Views; printf 'let v = x.print(1)\n' > App/Views/Mut.swift; }
 m_log_plain_ok() { mkdir -p App/Adapters; printf 'logger.info("plain")\n' > App/Adapters/Mut.swift; }
 m_2b_allowlist_prefix() { mkdir -p App/Adapters; printf 'logger.info("state \\(state.rawValue)")\n' > App/Adapters/Mut.swift
@@ -308,6 +316,14 @@ expect_not_mentioned p_no_swift_line m_no_swift_line "IKESU_TEST_HOOKS が有効
 expect_violation 1b v_1b_name_in_kit m_1b_name_in_kit "IkesuCore/Mut2.swift"
 expect_violation 1c v_1c_equals m_1c_equals "App/Composition/Mut.swift"
 expect_violation 1d v_1d_ifdebug m_1d_ifdebug "IkesuCore/Mut3.swift"
+expect_violation 1e v_1e_sfspeech m_1e_sfspeech "App/Adapters/Mut.swift"
+expect_violation 1e v_1e_sf_url m_1e_sf_url "App/Adapters/Mut.swift"
+expect_violation 1e v_1e_tap m_1e_tap "App/Adapters/Mut.swift"
+expect_violation 1e v_1e_interruption m_1e_interruption "App/Views/Mut.swift"
+expect_not_mentioned p_1e_audio_tap m_1e_audio_tap_ok "App/Adapters/Mut.swift"
+expect_violation 1f v_1f_tapframe_in_views m_1f_tapframe_in_views "App/Views/Mut.swift"
+expect_violation 1f v_1f_buffer_in_kit m_1f_buffer_in_kit "IkesuCore/Mut4.swift"
+expect_not_mentioned p_1f_allowed m_1f_allowed_ok "App/Adapters/TranscriptionRun.swift"
 expect_not_mentioned p_dot_print m_dot_print_ok "App/Views/Mut.swift"
 expect_not_mentioned p_log_plain m_log_plain_ok "App/Adapters/Mut.swift"
 expect_violation 2b v_2b_allowlist_prefix m_2b_allowlist_prefix "App/Adapters/Mut.swift"

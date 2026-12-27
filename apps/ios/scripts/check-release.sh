@@ -153,6 +153,17 @@ check_1_sources() {
 
   out="$(scan 'ProcessInfo|(^|[^A-Za-z0-9_.])getenv\(|#if[[:space:]]+DEBUG' '__none__' 'IkesuKit/Sources/*')"
   if [ -n "$out" ]; then fail 1d "IkesuKit/Sources が、環境変数・DEBUG の条件を読んでいる"; show_hits "$out"; fi
+
+  # 音声を Apple のサーバーへ送りうる古い認識器（SFSpeech の認識の要求・URL の認識）と、非推奨の tap・中断の古い知らせを残さない
+  out="$(scan 'SFSpeechRecognizer|SFSpeechAudioBufferRecognitionRequest|SFSpeechURLRecognitionRequest|installTap\(onBus|AVAudioSession\.interruptionNotification' '__none__' '*')"
+  if [ -n "$out" ]; then fail 1e "音声を Apple のサーバーへ送りうる古い認識器・非推奨の tap が残っている"; show_hits "$out"; fi
+
+  # 音（TapFrame・AVReadOnlyAudioPCMBuffer）の行き先を増やさない（決まった4つのファイルの外に出てきたら失敗）
+  out="$(scan 'TapFrame|AVReadOnlyAudioPCMBuffer' '__none__' '*')"
+  if [ -n "$out" ]; then
+    out="$(printf '%s\n' "$out" | grep -v -E '^App/(Adapters/(SFSpeechAdapter|SpeechAnalyzerAdapter|TranscriptionRun)\.swift|TestHooks/HookSpeech\.swift):' || true)"
+  fi
+  if [ -n "$out" ]; then fail 1f "音（TapFrame・AVReadOnlyAudioPCMBuffer）を渡す所が、決まった4つのファイルの外にある"; show_hits "$out"; fi
 }
 
 # ---------------------------------------------------------------- 2 記録
