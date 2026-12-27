@@ -31,6 +31,17 @@ func accessOnlyChange(previous, current unix.Stat_t) bool {
 	return previous == current
 }
 
+// onlyRan records the status read for an event, and reports whether the file only
+// ran since the last one. That status may have had the access time of the next run
+// already: then the event of that run, once, finds nothing changed.
+func (p *pathWatch) onlyRan(fflags uint32, st unix.Stat_t) bool {
+	attrib := fflags&^unix.NOTE_ATTRIB == 0
+	accessed := attrib && p.attrOK && accessOnlyChange(p.attr, st)
+	known := attrib && p.accessed && p.attr == st
+	p.attr, p.attrOK, p.accessed = st, true, accessed
+	return accessed || known
+}
+
 // One kernel wait and one descriptor per distinct path serve all guarded panes.
 var changes struct {
 	once  sync.Once
@@ -75,12 +86,7 @@ func initChanges() {
 					if file := w.files[int(ev.Ident)]; file != nil {
 						var st unix.Stat_t
 						if unix.Fstat(file.fd, &st) == nil {
-							accessOnly := ev.Fflags&^unix.NOTE_ATTRIB == 0 && file.attrOK && accessOnlyChange(file.attr, st)
-							// That status may have had the access time of the next
-							// run already: then its own event finds nothing changed.
-							known := ev.Fflags&^unix.NOTE_ATTRIB == 0 && file.accessed && file.attr == st
-							file.attr, file.attrOK, file.accessed = st, true, accessOnly
-							if accessOnly || known {
+							if file.onlyRan(ev.Fflags, st) {
 								continue
 							}
 						} else {
