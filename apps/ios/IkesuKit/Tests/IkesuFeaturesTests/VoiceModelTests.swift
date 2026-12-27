@@ -1735,6 +1735,9 @@ final class VoiceModelTests: XCTestCase {
         }
         await settle()
         if e == .sweepAll { app.leaveBackground() }
+        // 残っている待ちを終わらせ（答えの後にまだ残っていれば）、待っていた Task が終わるのを待つ。捨てた回数は、その後に数える（譲りの回数では数えない）
+        sp.drain()
+        if let pending { await pending.value }
         var c = Cell()
         c.state = v.state
         c.owner = v.owner
@@ -1746,9 +1749,6 @@ final class VoiceModelTests: XCTestCase {
         c.toast = app.ui.toast
         c.signs = w.key.signing.calls - signsBefore
         c.discards = sp.discardCalls
-        // 後片付け（止めている物を返して、待ちの Task を終わらせる）
-        sp.drain()
-        if let pending { await pending.value }
         return c
     }
 
