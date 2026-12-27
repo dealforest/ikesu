@@ -36413,7 +36413,8 @@
         "internal/filewatch/watch.go",
         "internal/filewatch/watch_atime_darwin_test.go",
         "internal/filewatch/watch_darwin.go",
-        "internal/filewatch/watch_native_test.go"
+        "internal/filewatch/watch_native_test.go",
+        "internal/filewatch/watch_runs_darwin_test.go"
       ],
       "github.com/kazuph/ikesu/internal/guard": [
         "internal/guard/agent_startup_test.go",
