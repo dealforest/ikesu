@@ -18,7 +18,7 @@ Go 1.27.5、スキーマ 2
 | existing lint, pure-package race, fuzz, TLC, vulnerability scan | CI |
 | full tests and full race | mini only |
 
-基盤全体の SHA-256 は `01bcb1171b6a8a1b6ab334b052191f2b1cea8ad1289f19ba59ef2f67fe91ddd8`。仮定の SHA-256 は `e8c1730a15acbd3ab179ad9d90bad858d2d87563bfb03f52e3593f45878bc140`。
+基盤全体の SHA-256 は `2c7b3b4d90e3cc04cad9609a0e71b9b66270aae00c076745bbe7840269cdf735`。仮定の SHA-256 は `e8c1730a15acbd3ab179ad9d90bad858d2d87563bfb03f52e3593f45878bc140`。
 
 - .github/workflows/ci.yml `8c1f486217390843240c77a5fe749767cf6d4f8917394fdcd3d31ea4f68ad74a`
 - .golangci.yml `8b9fce3436cd6b4f3bb07f035e184c998430722819f4102854b8829fa8de97c0`
@@ -365,6 +365,8 @@ Go 1.27.5、スキーマ 2
 - third_party/vt/handlers_csi.go
 - third_party/vt/handlers_csi_status_test.go
 - third_party/vt/handoff.go
+- third_party/vt/handoff_compact.go
+- third_party/vt/handoff_compact_test.go
 - third_party/vt/handoff_ring_test.go
 - third_party/vt/handoff_test.go
 - third_party/vt/hot_mode_flags_test.go
@@ -497,7 +499,7 @@ Go 1.27.5、スキーマ 2
 
 </details>
 
-## 例外と監査対象 (180 件)
+## 例外と監査対象 (182 件)
 
 | 種類 | ファイル | 宣言 | 通番 | 内容 |
 | --- | --- | --- | ---: | --- |
@@ -669,6 +671,8 @@ Go 1.27.5、スキーマ 2
 | unsafe-use | internal/runtime/legacy_guard_identity_darwin.go | legacyShellStart | 1 | unsafe.Pointer SAFETY: TIOCPTYGNAME の同期 ioctl に固定長の書き込み可能な端末名バッファを渡し、戻った後に NUL 終端を検査する。<br>_, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), uintptr(unix.TIOCPTYGNAME), uintptr(unsafe.Pointer(&amp;name[0]))) |
 | unsafe-use | internal/runtime/read_buffer_drop_batch_test.go | TestShortLineDropBatchMatchesByteWrites | 1 | unsafe.Sizeof SAFETY: 行とセルの型が占めるバイト数を求め、テストの容量境界を計算する。<br>rowBytes := int(unsafe.Sizeof(uv.Line{})) + 8*int(unsafe.Sizeof(uv.Cell{})) |
 | unsafe-use | internal/runtime/read_buffer_drop_batch_test.go | TestShortLineDropBatchMatchesByteWrites | 2 | unsafe.Sizeof SAFETY: 行とセルの型が占めるバイト数を求め、テストの容量境界を計算する。<br>rowBytes := int(unsafe.Sizeof(uv.Line{})) + 8*int(unsafe.Sizeof(uv.Cell{})) |
+| unsafe-use | internal/runtime/reflow_indexed_test.go | TestIndexedHistoryCompactHandoffMetadataStayAligned | 1 | unsafe.Sizeof SAFETY: 行とセルの型が占めるバイト数を求め、テストの容量境界を計算する。<br>rowBytes := int(unsafe.Sizeof(uv.Line{})) + 8*int(unsafe.Sizeof(uv.Cell{})) |
+| unsafe-use | internal/runtime/reflow_indexed_test.go | TestIndexedHistoryCompactHandoffMetadataStayAligned | 2 | unsafe.Sizeof SAFETY: 行とセルの型が占めるバイト数を求め、テストの容量境界を計算する。<br>rowBytes := int(unsafe.Sizeof(uv.Line{})) + 8*int(unsafe.Sizeof(uv.Cell{})) |
 | unsafe-use | internal/runtime/reflow_indexed_test.go | TestIndexedHistoryOutputAndHandoffMetadataStayAligned | 1 | unsafe.Sizeof SAFETY: 行とセルの型が占めるバイト数を求め、テストの容量境界を計算する。<br>rowBytes := int(unsafe.Sizeof(uv.Line{})) + 8*int(unsafe.Sizeof(uv.Cell{})) |
 | unsafe-use | internal/runtime/reflow_indexed_test.go | TestIndexedHistoryOutputAndHandoffMetadataStayAligned | 2 | unsafe.Sizeof SAFETY: 行とセルの型が占めるバイト数を求め、テストの容量境界を計算する。<br>rowBytes := int(unsafe.Sizeof(uv.Line{})) + 8*int(unsafe.Sizeof(uv.Cell{})) |
 | unsafe-use | internal/runtime/scrollback_bytes_test.go | TestByteBoundedScrollbackKeepsLogicalRowsStylesAndResize | 1 | unsafe.Sizeof SAFETY: 行とセルの型が占めるバイト数を求め、テストの容量境界を計算する。<br>rowBytes := int(unsafe.Sizeof(uv.Line{})) + 8*int(unsafe.Sizeof(uv.Cell{})) |
@@ -689,9 +693,9 @@ Go 1.27.5、スキーマ 2
 
 ## パッケージ別の捨てた戻り値と解析診断
 
-- linux/amd64 の解析対象は 61 パッケージ（テスト構成を含む）、1993 ファイル。
+- linux/amd64 の解析対象は 61 パッケージ（テスト構成を含む）、1994 ファイル。
 
-- darwin/arm64 の解析対象は 61 パッケージ（テスト構成を含む）、2003 ファイル。
+- darwin/arm64 の解析対象は 61 パッケージ（テスト構成を含む）、2004 ファイル。
 
 全タグの列は構文走査で見つかった単独代入と変数宣言で呼び出し結果を `_` に捨てた件数です。対象別の破棄は型検査で見つかった複数代入・複数変数宣言の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 
@@ -733,7 +737,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/runtime | 38 | 41 | 48 | 80 | 42 | 48 | 80 |
 | github.com/kazuph/ikesu/internal/sandbox | 3 | 6 | 0 | 0 | 2 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/screenprompt | 0 | 3 | 13 | 25 | 3 | 13 | 25 |
-| github.com/kazuph/ikesu/internal/server | 226 | 254 | 89 | 160 | 258 | 89 | 160 |
+| github.com/kazuph/ikesu/internal/server | 227 | 254 | 89 | 160 | 258 | 89 | 160 |
 | github.com/kazuph/ikesu/internal/session | 4 | 14 | 6 | 6 | 14 | 6 | 6 |
 | github.com/kazuph/ikesu/internal/sidebarplugin | 1 | 1 | 10 | 14 | 1 | 10 | 14 |
 | github.com/kazuph/ikesu/internal/snapshot | 2 | 2 | 2 | 2 | 2 | 2 | 2 |
@@ -748,7 +752,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 872 | 980 | 908 | 1275 | 999 | 910 | 1280 |
+| 合計 | 873 | 980 | 908 | 1275 | 999 | 910 | 1280 |
 
 ## 有界全数検査 (1 件)
 

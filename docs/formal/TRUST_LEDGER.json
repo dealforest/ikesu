@@ -5,7 +5,7 @@
   "tcb": {
     "go": "1.27.5",
     "tool_inputs": {
-      "sha256": "01bcb1171b6a8a1b6ab334b052191f2b1cea8ad1289f19ba59ef2f67fe91ddd8",
+      "sha256": "2c7b3b4d90e3cc04cad9609a0e71b9b66270aae00c076745bbe7840269cdf735",
       "files": [
         ".github/workflows/assure-delta.yml",
         ".github/workflows/ci.yml",
@@ -323,6 +323,8 @@
         "third_party/vt/handlers_csi.go",
         "third_party/vt/handlers_csi_status_test.go",
         "third_party/vt/handoff.go",
+        "third_party/vt/handoff_compact.go",
+        "third_party/vt/handoff_compact_test.go",
         "third_party/vt/handoff_ring_test.go",
         "third_party/vt/handoff_test.go",
         "third_party/vt/hot_mode_flags_test.go",
@@ -1664,6 +1666,20 @@
       "kind": "unsafe-use",
       "path": "internal/runtime/read_buffer_drop_batch_test.go",
       "decl": "TestShortLineDropBatchMatchesByteWrites",
+      "ordinal": 2,
+      "text": "unsafe.Sizeof SAFETY: 行とセルの型が占めるバイト数を求め、テストの容量境界を計算する。\nrowBytes := int(unsafe.Sizeof(uv.Line{})) + 8*int(unsafe.Sizeof(uv.Cell{}))"
+    },
+    {
+      "kind": "unsafe-use",
+      "path": "internal/runtime/reflow_indexed_test.go",
+      "decl": "TestIndexedHistoryCompactHandoffMetadataStayAligned",
+      "ordinal": 1,
+      "text": "unsafe.Sizeof SAFETY: 行とセルの型が占めるバイト数を求め、テストの容量境界を計算する。\nrowBytes := int(unsafe.Sizeof(uv.Line{})) + 8*int(unsafe.Sizeof(uv.Cell{}))"
+    },
+    {
+      "kind": "unsafe-use",
+      "path": "internal/runtime/reflow_indexed_test.go",
+      "decl": "TestIndexedHistoryCompactHandoffMetadataStayAligned",
       "ordinal": 2,
       "text": "unsafe.Sizeof SAFETY: 行とセルの型が占めるバイト数を求め、テストの容量境界を計算する。\nrowBytes := int(unsafe.Sizeof(uv.Line{})) + 8*int(unsafe.Sizeof(uv.Cell{}))"
     },
@@ -5274,6 +5290,13 @@
         "path": "internal/server/handoff_commit_test.go",
         "decl": "installHandoffImportFault",
         "ordinal": 2,
+        "text": "os.WriteFile(filepath.Join(dir, \"importer-served\"), nil, 0600)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/handoff_commit_test.go",
+        "decl": "installHandoffImportFault",
+        "ordinal": 3,
         "text": "os.WriteFile(filepath.Join(dir, \"importer-served\"), nil, 0600)"
       },
       {
@@ -27747,8 +27770,8 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/runtime",
-        "function": "Supervisor.PauseHandoffContext",
-        "fingerprint": "a664ef19f6b218d8",
+        "function": "Supervisor.PauseAndDupHandoffContext",
+        "fingerprint": "ff81d67ab39a9ccb",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `panes` lacking guarding; returned from `Get()` in position 0 - \u003c位置\u003e: result 0 of `Get()` accessed field `pumpDone` via the assignment(s): - `s.Get(id)` to `p` at \u003c位置\u003e",
         "count": 1
       },
@@ -35013,8 +35036,8 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/runtime",
-        "function": "Supervisor.PauseHandoffContext",
-        "fingerprint": "a664ef19f6b218d8",
+        "function": "Supervisor.PauseAndDupHandoffContext",
+        "fingerprint": "ff81d67ab39a9ccb",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `panes` lacking guarding; returned from `Get()` in position 0 - \u003c位置\u003e: result 0 of `Get()` accessed field `pumpDone` via the assignment(s): - `s.Get(id)` to `p` at \u003c位置\u003e",
         "count": 1
       },
@@ -37757,6 +37780,7 @@
         "internal/server/handlers_worktree_test.go",
         "internal/server/handoff.go",
         "internal/server/handoff_commit_test.go",
+        "internal/server/handoff_compact_test.go",
         "internal/server/handoff_disconnect_test.go",
         "internal/server/handoff_listener_test.go",
         "internal/server/handoff_mail_ack_test.go",
@@ -39875,6 +39899,7 @@
         "internal/server/handlers_worktree_test.go",
         "internal/server/handoff.go",
         "internal/server/handoff_commit_test.go",
+        "internal/server/handoff_compact_test.go",
         "internal/server/handoff_disconnect_test.go",
         "internal/server/handoff_listener_test.go",
         "internal/server/handoff_mail_ack_test.go",
