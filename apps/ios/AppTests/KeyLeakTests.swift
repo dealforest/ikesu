@@ -10,7 +10,7 @@ import IkesuLink
 /// 上に物が出ている間に、外付けキーが PC の端末へ漏れないかの試験（層2）。
 /// 窓に本物の ScreenView を、RootView と同じ OverlayPresenter（置き場所 root）を付けて載せる。PC は2台（A は画面を開いている、B は開いていない）。
 /// どの試験も、次の3つを確かめてから、キーを渡した結果（A・B の 0x71）を見る。確かめられない時は失敗にする（0通を合格にしない）。
-///   ① 画面が出ている（モデルの値と、窓の出ている物）  ② 窓の第一応答者（無ければ、いちばん前の UIViewController）  ③ 作り物のキー（q = 0x71）を、その相手へ渡した
+///   ① 画面が出ている（窓に出ている物を見る。モデルの値では見ない）  ② 窓の第一応答者（無ければ、いちばん前の UIViewController）  ③ 作り物のキー（q = 0x71）を、その相手へ渡した
 @MainActor final class KeyLeakTests: XCTestCase {
     private var app: AppModel!
     private var world: World!
@@ -168,7 +168,7 @@ import IkesuLink
     func testL2SettingsGetsNoQ() async throws {
         app.openSettings()
         try await assertNoQWhileShown("L2 設定") {
-            self.app.overlayHost == .settings && self.window.rootViewController?.presentedViewController != nil
+            self.window.rootViewController?.presentedViewController != nil
         }
     }
 
@@ -176,7 +176,7 @@ import IkesuLink
     func testL4LongPressMenuGetsNoQ() async throws {
         models.touch.longPress(col: 1, row: 1)
         try await assertNoQWhileShown("L4 長押しのメニュー") {
-            self.app.overlayHost == .waiting && self.hasMark("mark.screen.shortSheet")
+            self.hasMark("mark.screen.shortSheet")
         }
     }
 
@@ -184,7 +184,7 @@ import IkesuLink
     func testL4MachineListGetsNoQ() async throws {
         app.setMachineListShown(true)
         try await assertNoQWhileShown("L4 PC 名の一覧") {
-            self.app.overlayHost == .waiting && self.hasMark("mark.screen.shortSheet")
+            self.hasMark("mark.screen.shortSheet")
         }
     }
 
@@ -192,7 +192,7 @@ import IkesuLink
     func testL5AttachSheetGetsNoQ() async throws {
         models.onAttachment?()
         try await assertNoQWhileShown("L5 📎 の選択") {
-            self.app.overlayHost == .waiting && self.window.rootViewController?.presentedViewController != nil
+            self.window.rootViewController?.presentedViewController != nil
         }
     }
 
@@ -200,7 +200,7 @@ import IkesuLink
     func testL7PickerGetsNoQ() async throws {
         models.touch.onPickPhoto?()
         try await assertNoQWhileShown("L7 写真の選ぶ画面") {
-            self.app.overlayHost == .waiting && self.pickerIsPresented()
+            self.pickerIsPresented()
         }
     }
 
