@@ -2,6 +2,7 @@ package teststate
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -9,6 +10,10 @@ import (
 	"strings"
 	"testing"
 )
+
+// childRoots names the folder for the roots of test binaries that a test starts.
+// These are often killed before they can remove their root: the first one does it.
+const childRoots = "TESTSTATE_CHILD_ROOTS"
 
 // Run isolates defaults before any tests or their child processes execute.
 // Short roots also keep macOS Unix socket paths within the OS limit.
@@ -31,10 +36,18 @@ func Run(run func() int) (code int) {
 			return 1
 		}
 	}
-	root, err := os.MkdirTemp("/tmp", "ikesu-test-")
+	root, err := newRoot()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ikesu test isolation:", err)
 		return 1
+	}
+	if os.Getenv(childRoots) == "" {
+		children := root + "c"
+		if err := errors.Join(os.Mkdir(children, 0o700), os.Setenv(childRoots, children)); err != nil {
+			fmt.Fprintln(os.Stderr, "ikesu test isolation:", err)
+			return 1
+		}
+		defer func() { _ = os.RemoveAll(children) }() // a child may still write there
 	}
 	defer func() {
 		if err := os.RemoveAll(root); err != nil {
@@ -76,6 +89,15 @@ func Run(run func() int) (code int) {
 		return 1
 	}
 	return run()
+}
+
+func newRoot() (string, error) {
+	if parent := os.Getenv(childRoots); parent != "" {
+		if root, err := os.MkdirTemp(parent, ""); err == nil {
+			return root, nil
+		} // the parent has ended
+	}
+	return os.MkdirTemp("/tmp", "ikesu-test-")
 }
 
 func TempDir(t *testing.T) string {
