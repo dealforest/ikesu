@@ -119,6 +119,45 @@ public enum DecisionPresentation {
         return notes
     }
     public static func unitAllowNote(_ verdict: String) -> String { verdict == "unjudged" ? "未判定" : "確認なし" }
+    /// 読み上げを始める部品の番号（parts の中の位置）。鍵がかかっていれば .lockedHeading、そうでなければ .heading。無ければ nil
+    public static func spokenStart(_ parts: [DecisionPart]) -> Int? {
+        parts.firstIndex { part in
+            switch part {
+            case .heading, .lockedHeading: return true
+            default: return false
+            }
+        }
+    }
+    /// 部品ごとの、並びが変わっても変わらない名前。見出し（.heading・.lockedHeading）は、いつも "heading"。
+    /// ほかは「種類の名前#その種類の中で何番目か」（例: "unit#0"・"detail#1"）
+    public static func partKeys(_ parts: [DecisionPart]) -> [String] {
+        var counts: [String: Int] = [:]
+        return parts.map { part in
+            let kind = kindName(part)
+            if kind == "heading" { return kind }
+            let n = counts[kind, default: 0]
+            counts[kind] = n + 1
+            return "\(kind)#\(n)"
+        }
+    }
+    private static func kindName(_ part: DecisionPart) -> String {
+        switch part {
+        case .location: return "location"
+        case .lockedHeading, .heading: return "heading"
+        case .lockedNote: return "lockedNote"
+        case .readOnlyBanner: return "readOnlyBanner"
+        case .questionLabel: return "questionLabel"
+        case .unitsHeading: return "unitsHeading"
+        case .unit: return "unit"
+        case .permission: return "permission"
+        case .variable: return "variable"
+        case .detail: return "detail"
+        case .warning: return "warning"
+        case .body: return "body"
+        case .media: return "media"
+        case .deadline: return "deadline"
+        }
+    }
     /// Option heading: multi-select rows carry a checkbox, single-select rows a check on the chosen one.
     public static func optionHeading(index: Int, label: String, multiSelect: Bool, checked: Bool) -> String {
         if multiSelect { return "\(checked ? "☑" : "☐") \(index + 1). \(label)" }
