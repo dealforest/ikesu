@@ -93,39 +93,64 @@ import IkesuLink
         models.voice.cancel()
     }
 
-    /// 知らせ（取得中・取得できた・取得できなかった）が順に出ても、端末は縮まない。知らせの目印が出たことを見てから比べる
+    /// 知らせは、🎤 を押した本物の道で出す（取得の最初で門を閉じ、「取得中」を見てから進める）。5つの組・高さ 178 で、取得中・取得できた・取得できなかったの3つの文と、端末・入力欄の枠が替わらない事を見る
     func testModelToastsDoNotShrinkTheTerminal() async throws {
         let m = models!
-        let screen = ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
-                                files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
-                                touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
-        window?.isHidden = true
-        window = try mountForTest(VStack(spacing: 0) {
-            screen
-                .modifier(OverlayPresenter(app: app, viewer: m.viewer, host: .root))
-                .background(TestMark(id: "test.area"))
-                .frame(width: 750, height: 178)
-                .environment(\.verticalSizeClass, .compact)
-                .environment(\.dynamicTypeSize, .large)
-            Color.clear
-        }.ignoresSafeArea())
-        let areaShown = await testMarkAppears("test.area", in: window)
-        XCTAssertNotNil(areaShown, "置いた場所の目印が出る")
-        try await waitFor { self.findTextField(self.window) != nil }
-        let field = try XCTUnwrap(findTextField(window))
-        let terminal = try XCTUnwrap(firstSubview(TerminalHostView.self, in: window), "前提: 実際の端末の部品がある")
-        let baseTerminal = frameIn(terminal, window)
-        let baseField = frameIn(field, window)
-        for text in ["取得中", "取得できました", "取得できませんでした"] {
-            app.showToast(text)
-            let shown = await testMarkAppears("mark.screen.toast", in: window)
-            XCTAssertNotNil(shown, "\(text): 知らせの目印が出ている（比べる前に確かめる）")
-            XCTAssertEqual(frameIn(terminal, window), baseTerminal, "\(text): 端末の枠が替わらない")
-            XCTAssertEqual(frameIn(field, window), baseField, "\(text): 入力欄の枠が替わらない")
-            world.clock.advance(by: .seconds(4))
-            let gone = await testMarkDisappears("mark.screen.toast", in: window)
-            XCTAssertTrue(gone, "\(text): 知らせが消える")
+        let gate = InstallGate()
+        world.speech.installGate = { await gate.wait() }
+        world.speech.readiness = .modelMissing
+        m.keys.open = true
+        let installing = "日本語の音声認識を準備しています。終わったら、もう一度 🎤 を押してください"
+        let done = "日本語の音声認識の準備ができました。🎤 を押すと録音できます"
+        let failed = "日本語の音声認識を準備できませんでした。通信できる所で、もう一度 🎤 を押してください"
+        for (width, size) in [(750.0, DynamicTypeSize.large), (750, .accessibility5), (451, .large), (451, .accessibility5), (395, .accessibility5)] {
+            let screen = ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
+                                    files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
+                                    touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
+            window?.isHidden = true
+            window = try mountForTest(VStack(spacing: 0) {
+                screen
+                    .modifier(OverlayPresenter(app: app, viewer: m.viewer, host: .root))   // 知らせ（screen.toast）は、この重ねの中に出る
+                    .background(TestMark(id: "test.area"))
+                    .frame(width: width, height: 178)
+                    .environment(\.verticalSizeClass, .compact)
+                    .environment(\.dynamicTypeSize, size)
+                Color.clear
+            }.ignoresSafeArea())
+            let area = await testMarkAppears("test.area", in: window)
+            XCTAssertNotNil(area, "置いた場所の目印が出る")
+            try await waitFor { self.findTextField(self.window) != nil }
+            let field = try XCTUnwrap(findTextField(window))
+            let terminal = try XCTUnwrap(firstSubview(TerminalHostView.self, in: window), "前提: 実際の端末の部品がある")
+            let baseTerminal = frameIn(terminal, window)
+            let baseField = frameIn(field, window)
+            // 成功の道: 取得中 → 取得できた
+            world.speech.installFailure = nil
+            gate.close()
+            m.voice.startForScreen(restoreToInputLine: { _ in })
+            await expectToast(installing, "\(size)・取得中", terminal, field, baseTerminal, baseField)
+            gate.release()
+            await expectToast(done, "\(size)・取得できた", terminal, field, baseTerminal, baseField)
+            // 失敗の道: 取得中 → 取得できなかった
+            world.speech.installFailure = CocoaError(.fileReadUnknown)
+            gate.close()
+            m.voice.startForScreen(restoreToInputLine: { _ in })
+            await expectToast(installing, "\(size)・取得中（失敗の道）", terminal, field, baseTerminal, baseField)
+            gate.release()
+            await expectToast(failed, "\(size)・取得できなかった", terminal, field, baseTerminal, baseField)
         }
+    }
+
+    /// 知らせが出ている事を先に見て（目印と、本物の文）、端末と入力欄の枠が、知らせの前と同じである事を見る。そのあと、知らせを消す
+    private func expectToast(_ text: String, _ label: String, _ terminal: UIView, _ field: UIView, _ baseTerminal: CGRect, _ baseField: CGRect) async {
+        let shown = await testMarkAppears("mark.screen.toast", in: window)
+        XCTAssertNotNil(shown, "\(label): 知らせの目印が出ている（比べる前に確かめる）")
+        XCTAssertEqual(app.ui.toast, text, "\(label): 本物の文が出ている")
+        XCTAssertEqual(frameIn(terminal, window), baseTerminal, "\(label): 端末の枠が替わらない")
+        XCTAssertEqual(frameIn(field, window), baseField, "\(label): 入力欄の枠が替わらない")
+        world.clock.advance(by: .seconds(4))
+        let gone = await testMarkDisappears("mark.screen.toast", in: window)
+        XCTAssertTrue(gone, "\(label): 知らせが消える")
     }
 
     /// 同じ5つの組の確かめ。partial が true なら、途中の文字の目印が出ていることを、比べる前に見る
@@ -198,5 +223,21 @@ import IkesuLink
         try await waitFor { (self.window.rootViewController?.presentedViewController?.view.bounds.width ?? 0) > 0 }
         XCTAssertGreaterThan(window.rootViewController?.presentedViewController?.view.bounds.width ?? 0, enough, "📎 のシートが小さい")
         window.rootViewController?.dismiss(animated: false)
+    }
+}
+
+/// 取得の最初で止める門（試験が「取得中」の知らせを見てから、取得を進める）
+@MainActor private final class InstallGate {
+    private var open = false
+    private var waiting: CheckedContinuation<Void, Never>?
+    func wait() async {
+        if open { return }
+        await withCheckedContinuation { waiting = $0 }
+    }
+    func close() { open = false }
+    func release() {
+        open = true
+        waiting?.resume()
+        waiting = nil
     }
 }
