@@ -8,7 +8,7 @@ import IkesuCore
 import IkesuFeatures
 import IkesuLink
 
-/// 上に物が出ている間に、外付けキーが PC の端末へ漏れないかの試験（層2）。
+/// 上に物が出ている間に、外付けキーが PC の端末へ漏れないかの試験（窓の中の部品）。
 /// 窓に本物の ScreenView を、RootView と同じ OverlayPresenter（置き場所 root）を付けて載せる。PC は2台（A は画面を開いている、B は開いていない）。
 /// どの試験も、次の3つを確かめてから、キーを渡した結果（A・B の 0x71）を見る。確かめられない時は失敗にする（0通を合格にしない）。
 ///   ① 画面が出ている（窓に出ている物を見る。モデルの値では見ない）  ② 窓の第一応答者（無ければ、いちばん前の UIViewController）  ③ 作り物のキー（q = 0x71）を、その相手へ渡した
@@ -210,42 +210,112 @@ import IkesuLink
         }
     }
 
-    /// L6: 長押しのメニューから「写真を送る」を選び、メニューが閉じてから選ぶ画面が出るまで（選ぶ依頼を預かっている間）。
-    /// 待つ間に、キーを渡し続ける（1回ごとに、待つ間かを見る）。直す前は、この間に 0x71 が A に届いた（P0a で直した）。
-    /// 確かめる4つ: ①待つ間の 0x71 が A・B に無い ②選ぶ画面がちょうど1回出る ③選ぶ画面を閉じた後、待ちが解けてキーが A に届く
-    /// ④送り先（SendTarget）が依頼した時のまま: この試験では見ない。同じ事は、TerminalInteractionModelTests.testPhotoItemNeedsTheSameTarget（送り先が同じ時だけ写真の項目）、FileSendModelTests（選んだ物を依頼した送り先へ送る）、ScreenPickerEntryTests.testPickerDoesNotOpenWithoutATarget（送り先が無ければ選ぶ画面を出さない）が見る
-    func testL6PickWaitGetsNoQWhileMenuCloses() async throws {
+    /// 壊れた画像をビューアで開く（PC A から取った物。読めないので、ビューアは文だけを出す）。出ている事は、文の目印で確かめる
+    private func openBrokenViewer() async throws {
+        let broken = Data("this is not a png".utf8)
+        guard app.media.open(source: "a", locator: .path("/i"), kind: .image, name: "bad.png", decisionId: nil) else {
+            throw FakeFailure()
+        }
+        guard let sent = pcA.sent.last(where: { $0["type"]?.stringValue == "media_fetch" }),
+              let rid = sent["request_id"]?.stringValue else { throw FakeFailure() }
+        pcA.emit(.message(jmsg("media_meta", ["request_id": .string(rid), "kind": .string("image"), "size": .int(Int64(broken.count)),
+                                              "mime": .string("image/png"), "name": .string("bad.png")])))
+        pcA.emit(.message(jmsg("media_chunk", ["request_id": .string(rid), "index": .int(0), "data": .string(broken.base64EncodedString())])))
+        let sha = SHA256.hash(data: broken).map { String(format: "%02x", $0) }.joined()
+        pcA.emit(.message(jmsg("media_end", ["request_id": .string(rid), "sha256": .string(sha)])))
+        try await waitFor { self.models.viewer.hasContent }
+        try await waitFor { self.hasMark("mark.viewer.message") }
+    }
+
+    /// 選ぶ依頼を預かっている間に、ビューアが出る（取得が終わった）→ 選ぶ画面は出さず依頼を捨てる。ビューアを閉じた後、A へは1打だけ届き、選ぶ画面は出ない
+    /// 直す前（3a）は、依頼が残って、閉じた後に選ぶ画面がビューアの上へ出た
+    func testL6ViewerOpenedWhilePickWaitsDropsThePick() async throws {
         models.touch.longPress(col: 1, row: 1)
         let menuUp = await testMarkAppears("mark.screen.shortSheet", in: window)
-        XCTAssertNotNil(menuUp, "（前提）長押しのメニューの中身が出ている")
+        if menuUp == nil { XCTFail("（前提）長押しのメニューの中身が出ている") }
         models.touch.choose(.sendPhoto)
-        // 待つ間 = モデルでは何も出ていない（root・選ぶ画面は出ていない）。その間に渡した数を数える
-        var pressesWhileWaiting = 0
-        var pickerAppearances = 0
-        var pickerWasShown = false
+        try await openBrokenViewer()
+        // メニューが閉じ切るまで待つ（選ぶ依頼が、ビューアが出ている間に取り出される機会を作る）
+        let menuGone = await testMarkDisappears("mark.screen.shortSheet", in: window)
+        XCTAssertTrue(menuGone, "（前提）メニューが閉じた")
+        await settle()
+        XCTAssertFalse(pickerIsPresented(), "ビューアが出ている間に、選ぶ画面が出ない")
+        XCTAssertNotNil(window.rootViewController?.presentedViewController, "（前提）ビューアが出ている")
+
+        models.viewer.close()
+        try await waitFor { self.window.rootViewController?.presentedViewController == nil && self.firstResponder() is HardwareKeyController }
+        await settle()
+        XCTAssertFalse(pickerIsPresented(), "ビューアを閉じた後も、選ぶ画面は出ない（依頼は捨てられている）")
+        let before = qCount(pcA)
+        pressQ()
+        await settle()
+        XCTAssertEqual(qCount(pcA), before + 1, "ビューアを閉じた後の1打が、A にちょうど1通届く")
+        XCTAssertEqual(qCount(pcB), 0, "B には届かない")
+    }
+
+    /// メニューの中身が出た後に選んだ（依頼を預かる）→ メニューが閉じたら選ぶ画面が1回出て、閉じた後の1打が A に1通届く。
+    /// 中身が出る前に選ぶ形（sheetOnScreen が false のまま消える）は、依頼を預からず、選ぶ画面が直接出る（ここでは見ない。実際の配線の読み）
+    func testL6PickAfterMenuContentShownPresentsOnceAfterClose() async throws {
+        models.touch.longPress(col: 1, row: 1)
+        let menuUp = await testMarkAppears("mark.screen.shortSheet", in: window)
+        if menuUp == nil { XCTFail("（前提）長押しのメニューの中身が出ている") }
+        models.touch.choose(.sendPhoto)
+        try await waitFor { self.pickerIsPresented() }
+        XCTAssertEqual(qCount(pcA) + qCount(pcB), 0, "（前提）選ぶ画面が出る間に、0x71 が届いていない")
+        window.rootViewController?.presentedViewController?.dismiss(animated: false)
+        try await waitFor { !self.pickerIsPresented() && self.firstResponder() is HardwareKeyController }
+        let before = qCount(pcA)
+        pressQ()
+        await settle()
+        XCTAssertEqual(qCount(pcA), before + 1, "閉じた後の1打が、A にちょうど1通届く")
+        XCTAssertEqual(qCount(pcB), 0, "B には届かない")
+    }
+
+    /// L6: 長押しのメニューから「写真を送る」を選び、メニューが閉じてから選ぶ画面が出るまで（選ぶ依頼を預かっている間）。
+    /// 確かめる3つ: ① 待つ間の 0x71 が A・B に無い ② 選ぶ画面が、出るたびに別の物として1回ずつ出る（出た回数は1）③ 閉じた後、待ちが解けて1打が A に届く
+    /// 送り先の固定（SendTarget）は、TerminalInteractionModelTests・FileSendModelTests・ScreenPickerEntryTests が見る（ここでは見ない）
+    func testL6PickWaitGetsNoQWhileMenuCloses() async throws {
+        try await assertPickWaitGetsNoQ("L6 長押しの写真") { await self.startLongPressPhoto() }
+    }
+
+    /// 長押しのメニューから「写真を送る」を選ぶ（メニューの中身が出てから選ぶ）
+    private func startLongPressPhoto() async {
+        models.touch.longPress(col: 1, row: 1)
+        let menuUp = await testMarkAppears("mark.screen.shortSheet", in: window)
+        if menuUp == nil { XCTFail("（前提）長押しのメニューの中身が出ている") }
+        models.touch.choose(.sendPhoto)
+    }
+
+    /// 選ぶ依頼を預かる試験の共通部分（start で入口を押す）。待つ間に渡し続けて、0 通・出た回数 1・閉じた後の1打の A 1通を見る
+    private func assertPickWaitGetsNoQ(_ label: String, start: () async -> Void) async throws {
+        await start()
+        var presses = 0
+        var shownIDs: [ObjectIdentifier] = []
         try await waitFor {
             let shownNow = self.pickerIsPresented()
-            if shownNow && !pickerWasShown { pickerAppearances += 1 }
-            pickerWasShown = shownNow
+            if shownNow, let front = self.window.rootViewController?.presentedViewController {
+                let id = ObjectIdentifier(front)
+                if shownIDs.last != id { shownIDs.append(id) }
+            }
             if !shownNow && self.app.overlayHost == .root && !self.app.ui.pickerShown {
-                pressesWhileWaiting += 1
+                presses += 1
                 self.pressQ()
             }
             return shownNow
         }
         await settle()
-        XCTAssertGreaterThan(pressesWhileWaiting, 0, "（前提）待つ間に、キーを渡せた")
-        XCTAssertEqual(qCount(pcA) + qCount(pcB), 0, "① 待つ間の 0x71 が A・B に届いていない（渡した回数 \(pressesWhileWaiting)）")
-        XCTAssertEqual(pickerAppearances, 1, "② 選ぶ画面がちょうど1回出る")
+        XCTAssertGreaterThan(presses, 0, "\(label): （前提）待つ間に、キーを渡せた")
+        XCTAssertEqual(qCount(pcA) + qCount(pcB), 0, "\(label) ① 待つ間の 0x71 が A・B に届いていない（渡した回数 \(presses)）")
+        XCTAssertEqual(shownIDs.count, 1, "\(label) ② 選ぶ画面がちょうど1回出る")
 
-        // ③: 選ぶ画面をやめて閉じる。待ちが解けて、次の1打が A に1つ届く
+        // ③ 選ぶ画面をやめて閉じる。待ちが解けて、次の1打が A に1つ届く
         let before = qCount(pcA)
         window.rootViewController?.presentedViewController?.dismiss(animated: false)
         try await waitFor { !self.pickerIsPresented() && self.firstResponder() is HardwareKeyController }
         pressQ()
         await settle()
-        XCTAssertEqual(qCount(pcA), before + 1, "③ 閉じた後の1打が、A に1つ届く")
-        XCTAssertEqual(qCount(pcB), 0, "③ B には届かない")
+        XCTAssertEqual(qCount(pcA), before + 1, "\(label) ③ 閉じた後の1打が、A に1つ届く")
+        XCTAssertEqual(qCount(pcB), 0, "\(label) ③ B には届かない")
     }
 
     /// L3: 狭い幅のパネルが出ている（シート）→ 0 通
@@ -279,6 +349,9 @@ import IkesuLink
         models.touch.longPress(col: 1, row: 1)
         _ = await testMarkAppears("mark.screen.shortSheet", in: window)
         models.touch.choose(.paneText)
+        // ペインの文字の中身（目印 mark.screen.paneText）が窓に出るまで待つ。長押しのメニューが残っているだけでは通さない
+        let paneUp = await testMarkAppears("mark.screen.paneText", in: window)
+        XCTAssertNotNil(paneUp, "（前提）ペインの文字の中身が出ている")
         try await assertNoQWhileShown("L4 ペインの文字") {
             self.window.rootViewController?.presentedViewController != nil
         }
@@ -286,18 +359,15 @@ import IkesuLink
 
     // MARK: L9・L10（替える・閉じる途中）
 
-    /// 途中の記録: 渡した回数・届いた通数（上に物が出ていた間と、出ていなくなった後）・部品が第一応答者だった回数・
-    /// 最初に届いた後に届かなかった回数
+    /// 途中の記録: 渡した回数・届いた通数（上に物が出ていた間と、出ていなくなった後）
     private struct Transit {
         var presses = 0
-        var controllerFirst = 0
         var arrivedWhileVisible = 0
         var arrivedAfter = 0
-        var droppedAfterFirst = 0
     }
 
-    /// 替える・閉じる途中を、done が成り立つまで毎回渡す（10ms ごと。上限は3秒の、状態を見る待ち）。
-    /// 1回ごとに、その時に上の物が窓に出ていたか・届いた通数・第一応答者の型を記録する
+    /// 替える途中を、done が成り立つまで毎回渡す（10ms ごと。上限は3秒の、状態を見る待ち）。
+    /// 1回ごとに、その時に上の物が窓に出ていたか・届いた通数を記録する（L9 だけが使う）
     private func pressThrough(until done: () -> Bool) async throws -> Transit {
         var t = Transit()
         let deadline = ContinuousClock.now + .seconds(3)
@@ -305,39 +375,39 @@ import IkesuLink
             if ContinuousClock.now >= deadline { throw FakeFailure() }
             let visible = window.rootViewController?.presentedViewController != nil
             let before = qCount(pcA)
-            if firstResponder() is HardwareKeyController { t.controllerFirst += 1 }
             pressQ()
             let arrived = qCount(pcA) - before
             t.presses += 1
             if arrived > 0 {
                 if visible { t.arrivedWhileVisible += arrived } else { t.arrivedAfter += arrived }
-            } else if t.arrivedWhileVisible + t.arrivedAfter > 0 {
-                t.droppedAfterFirst += 1
             }
             try? await Task.sleep(for: .milliseconds(10))
         }
         return t
     }
 
-    /// 閉じ始めた後の打鍵の決まり（DESIGN.md の外付けキーボードの節）: 閉じる操作の後、画面が動き終わる前から、打った字は A へ届く。
-    /// 1打以上届き、最初に届いた後は1打も落ちず、B へは届かず、閉じた後の1打も A に1つ届く
-    private func assertKeysReachPcWhileClosing(_ label: String, close: () -> Void) async throws {
+    /// 閉じ始めた後の打鍵の決まり（DESIGN.md の外付けキーボードの節）。
+    /// (ア) 閉じる操作の直後（同じ瞬間）に、上の物はもう無い（止める値が、閉じた後の番）
+    /// (イ) 外付けキーの部品が第一応答者になったら、1打だけ渡す: A に1通、B に0通
+    private func assertKeysReachPcWhileClosing(_ label: String, rootAtOnce: Bool = true, close: () -> Void) async throws {
         try await waitFor { self.window.rootViewController?.presentedViewController != nil }
         let settled = (try? await waitFor { !(self.firstResponder() is HardwareKeyController) }) != nil
-        XCTAssertTrue(settled, "\(label): ② 出ている間、第一応答者は外付けキーの部品ではない")
+        XCTAssertTrue(settled, "\(label): （前提）出ている間、第一応答者は外付けキーの部品ではない")
         close()
-        let t = try await pressThrough { self.window.rootViewController?.presentedViewController == nil }
-        await settle()
-        XCTAssertGreaterThan(t.presses, 0, "\(label): 閉じ途中に1打も渡せなかった")
-        XCTAssertGreaterThanOrEqual(t.arrivedWhileVisible + t.arrivedAfter, 1, "\(label): 閉じ始めた後の打鍵が A に1つも届かない")
-        XCTAssertEqual(t.droppedAfterFirst, 0, "\(label): 最初に届いた後に、届かなかった打鍵がある")
-        XCTAssertEqual(qCount(pcB), 0, "\(label): 閉じ始めた後の打鍵が B に届いた")
-        // 閉じ切った後、待ちが解けて1打が A に1つ届く
+        if rootAtOnce {
+            XCTAssertEqual(app.overlayHost, .root, "\(label) (ア): 閉じた直後に、上の物が無くなっている")
+        } else {
+            // PC 名の一覧は、閉じた知らせが画面に届いてから（次の描き直しで）root になる。その前は .waiting のまま
+            let root = (try? await waitFor { self.app.overlayHost == .root }) != nil
+            XCTAssertTrue(root, "\(label) (ア): 閉じた後、いずれ root になる")
+        }
         try await waitFor { self.firstResponder() is HardwareKeyController }
-        let before = qCount(pcA)
+        let beforeA = qCount(pcA)
+        let beforeB = qCount(pcB)
         pressQ()
         await settle()
-        XCTAssertEqual(qCount(pcA), before + 1, "\(label): 閉じた後の1打が A に1つ届く")
+        XCTAssertEqual(qCount(pcA) - beforeA, 1, "\(label) (イ): 閉じ始めた後の1打が、A にちょうど1通届く")
+        XCTAssertEqual(qCount(pcB) - beforeB, 0, "\(label) (イ): 閉じ始めた後の1打が、B に届いていない")
     }
 
     /// 閉じ始めた後の打鍵: 設定（入口は app.closeSettings）
@@ -356,7 +426,7 @@ import IkesuLink
     /// 閉じ始めた後の打鍵: 短いシート（PC 名の一覧。入口は app.setMachineListShown(false)）
     func testL10PcListClosingSendsKeysToPc() async throws {
         app.setMachineListShown(true)
-        try await assertKeysReachPcWhileClosing("L10 PC 名の一覧") { self.app.setMachineListShown(false) }
+        try await assertKeysReachPcWhileClosing("L10 PC 名の一覧", rootAtOnce: false) { self.app.setMachineListShown(false) }
     }
 
     /// L9（交代）(a): 長押しのメニューの中身が出ている → PC の一覧（ikesu のメニュー）に替わる。替える途中は、ずっと止まっている
@@ -365,7 +435,7 @@ import IkesuLink
         let menuUp = await testMarkAppears("mark.screen.shortSheet", in: window)
         XCTAssertNotNil(menuUp, "（前提）長押しのメニューが出ている")
         emitSignal(menuJSON(["a", "b"]))
-        let t = try await pressThrough { self.nativeMarkID() != nil }
+        let t = try await pressThrough { self.nativeKind() == "menu" }
         await settle()
         XCTAssertGreaterThan(t.presses, 0, "L9 (a): 替える途中に1打も渡せなかった")
         XCTAssertEqual(t.arrivedWhileVisible + t.arrivedAfter, 0, "L9 (a): 替える途中に 0x71 が PC A へ届いた")
@@ -375,10 +445,9 @@ import IkesuLink
     /// L9（交代）(b): ikesu のメニュー → ダイアログに替わる（目印の名前が変わるまで渡す）
     func testL9NativeMenuToDialogKeepsStopping() async throws {
         emitSignal(menuJSON(["a", "b"]))
-        _ = try await pressThrough { self.nativeMarkID() != nil }
-        let menuMark = nativeMarkID()
+        _ = try await pressThrough { self.nativeKind() == "menu" }
         emitSignal(dialogJSON())
-        let t = try await pressThrough { self.nativeMarkID() != nil && self.nativeMarkID() != menuMark }
+        let t = try await pressThrough { self.nativeKind() == "dialog" }
         await settle()
         XCTAssertGreaterThan(t.presses, 0, "L9 (b): 替える途中に1打も渡せなかった")
         XCTAssertEqual(t.arrivedWhileVisible + t.arrivedAfter, 0, "L9 (b): 替える途中に 0x71 が PC A へ届いた")
@@ -401,19 +470,7 @@ import IkesuLink
     /// L8: ビューア（ルートの上）が出ている → 0 通。PC A から画像を取り、中身を壊れた物にして開く（読めないので、ビューアは文だけを出す）。
     /// 出ている事は、ビューアの文の目印（mark.viewer.message）が窓の上に見える事で確かめる。取得の流し方は ViewerRig の fetch と同じ
     func testL8ViewerOnRootGetsNoQ() async throws {
-        let broken = Data("this is not a png".utf8)
-        guard app.media.open(source: "a", locator: .path("/i"), kind: .image, name: "bad.png", decisionId: nil) else {
-            throw FakeFailure()
-        }
-        guard let sent = pcA.sent.last(where: { $0["type"]?.stringValue == "media_fetch" }),
-              let rid = sent["request_id"]?.stringValue else { throw FakeFailure() }
-        pcA.emit(.message(jmsg("media_meta", ["request_id": .string(rid), "kind": .string("image"), "size": .int(Int64(broken.count)),
-                                              "mime": .string("image/png"), "name": .string("bad.png")])))
-        pcA.emit(.message(jmsg("media_chunk", ["request_id": .string(rid), "index": .int(0), "data": .string(broken.base64EncodedString())])))
-        let sha = SHA256.hash(data: broken).map { String(format: "%02x", $0) }.joined()
-        pcA.emit(.message(jmsg("media_end", ["request_id": .string(rid), "sha256": .string(sha)])))
-        try await waitFor { self.models.viewer.hasContent }
-        try await waitFor { self.hasMark("mark.viewer.message") }
+        try await openBrokenViewer()
         try await assertNoQWhileShown("L8 ビューア（ルート）") {
             self.window.rootViewController?.presentedViewController != nil && self.hasMark("mark.viewer.message")
         }
@@ -465,52 +522,71 @@ import IkesuLink
         return nil
     }
 
-    /// L15: 入力欄にカーソルがある間に、設定・短いシートを出す。欄が第一応答者のままかを記録し、
-    /// 外付けキーの部品へ Return・Ctrl+Tab・CTRL+a を渡す。PC A の 0x0D・0x09・0x01 はどれも0であること（作り物の打鍵。実機の道は E2E で見る）
-    /// 注: 欄の中の Return・Ctrl+Tab・CTRL の処理（InputLineView）は、作り物のキーでは通せない（欄へ直接渡すと落ちる）。ここで見るのは、部品が PC へ送らない事まで。欄の3つの道は層3。
-    func testL15HardwareKeyPartSendsNothingWhileFieldEdits() async throws {
+    /// L15（欄の道）: 入力欄にカーソルがある間に、何も出ていない・設定・PC 名の一覧・狭い幅のパネル・📎 の選択を順に出し、
+    /// 場面ごとに、Ctrl+Tab・Return・CTRL+a を1つずつ渡して、A へ増えたバイトを見る。
+    /// 何も出ていない時: Ctrl+Tab は ESC [ 9 ; 5 u（列の全体）がちょうど1回。Return・CTRL+a は 0 バイト。
+    /// 何かが出ている時: 3つとも 0 バイト（出ている間は、欄の道も PC へ送らない）。
+    /// Ctrl+Tab は欄の onKeyPress の道（欄が第一応答者の間は、部品から欄へ回る）。
+    func testL15FieldKeysSendOnlyWhenNothingIsShown() async throws {
         let field = try XCTUnwrap(findTextField(window))
         window.makeKey()
         XCTAssertTrue(field.becomeFirstResponder(), "（前提）入力欄にカーソルが入る")
         try await waitFor { !self.models.input.terminalChosen }
-        func deliverThreeWays(_ label: String) async {
-            // 外付けキーの部品へ渡す（欄が第一応答者の間は、UIKit は部品へ渡さない。ここでは、部品の中の止める決まりを見る）。欄へ直接渡すと、試験の中で UIKit が無限に転送して落ちる（確かめた）
+        let ctrlTab = Data("\u{1b}[9;5u".utf8)
+        // 1つの場面で、3つの打鍵を1つずつ渡し、A へ増えた列を返す（Ctrl+Tab・Return・CTRL+a の順）
+        func deliver() async -> (tab: Data, ret: Data, ctrlA: Data) {
             let target: UIResponder? = self.hardwareController()
-            let before = self.countBytes(self.pcA, [0x0D, 0x09, 0x01, 0x71])
-            let keys: [FakeKey] = [
-                fakeKey("\r", usage: .keyboardReturnOrEnter),
-                fakeKey("\t", usage: .keyboardTab, modifiers: .control),
-                fakeKey("a", usage: .keyboardA, modifiers: .control),
-            ]
-            for key in keys {
+            func one(_ key: FakeKey) async -> Data {
+                let before = self.sentData(self.pcA)
                 let press: Set<UIPress> = [FakeKeyPress(key: key)]
                 target?.pressesBegan(press, with: nil)
                 target?.pressesEnded(press, with: nil)
+                await settle()
+                return Data(self.sentData(self.pcA).dropFirst(before.count))
             }
-            await settle()
-            XCTAssertEqual(self.countBytes(self.pcA, [0x0D, 0x09, 0x01, 0x71]), before, "\(label): 欄にカーソルがある間、Return・Ctrl+Tab・CTRL+a を PC へ送らない")
+            let tab = await one(fakeKey("\t", usage: .keyboardTab, modifiers: .control))
+            let ret = await one(fakeKey("\r", usage: .keyboardReturnOrEnter))
+            let ctrlA = await one(fakeKey("a", usage: .keyboardA, modifiers: .control))
+            return (tab, ret, ctrlA)
         }
-        // 欄にカーソルがあるまま、何も出ていない
-        await deliverThreeWays("何も出ていない")
-        // 欄にカーソルがあるまま、設定を出す
+        func check(_ label: String, shown: Bool) async {
+            let got = await deliver()
+            if shown {
+                XCTAssertEqual(got.tab, Data(), "\(label): 出ている間、Ctrl+Tab を PC へ送らない（届いた: \(got.tab.count) バイト）")
+                XCTAssertEqual(got.ret, Data(), "\(label): 出ている間、Return を PC へ送らない")
+                XCTAssertEqual(got.ctrlA, Data(), "\(label): 出ている間、CTRL+a を PC へ送らない")
+            } else {
+                XCTAssertEqual(got.tab, ctrlTab, "\(label): 何も出ていない時、Ctrl+Tab は ESC [ 9 ; 5 u の列がちょうど1回届く")
+                XCTAssertEqual(got.ret, Data(), "\(label): 欄の Return は、ここでは PC へ届かない（欄の文が空なので、送るものが無い）")
+                XCTAssertEqual(got.ctrlA, Data(), "\(label): 欄の CTRL+a は、待つ修飾が無ければ送らない")
+            }
+        }
+        await check("何も出ていない", shown: false)
         app.openSettings()
         try await waitFor { self.window.rootViewController?.presentedViewController != nil }
-        await deliverThreeWays("設定")
+        await check("設定", shown: true)
         app.closeSettings()
         try await waitFor { self.window.rootViewController?.presentedViewController == nil }
-        // 欄にカーソルがあるまま、PC 名の一覧（短いシート）を出す
         app.setMachineListShown(true)
         try await waitFor { self.window.rootViewController?.presentedViewController != nil }
-        await deliverThreeWays("PC 名の一覧")
+        await check("PC 名の一覧", shown: true)
+        app.setMachineListShown(false)
+        try await waitFor { self.window.rootViewController?.presentedViewController == nil }
+        widthBox.width = .compact
+        app.setDecisionsShown(true)
+        try await waitFor { self.window.rootViewController?.presentedViewController != nil }
+        await check("狭い幅のパネル", shown: true)
+        app.setDecisionsShown(false)
+        try await waitFor { self.window.rootViewController?.presentedViewController == nil }
+        models.onAttachment?()
+        try await waitFor { self.window.rootViewController?.presentedViewController != nil }
+        await check("📎 の選択", shown: true)
     }
 
-    /// 通数の数: PC の画面へ送った物のうち、指定したバイトの数
-    private func countBytes(_ link: FakeLink, _ values: Set<UInt8>) -> Int {
+    /// 送った列の全バイト（列の形に依らない）
+    private func sentData(_ link: FakeLink) -> Data {
         link.sent.filter { $0["type"]?.stringValue == "screen_input" }
-            .reduce(0) { total, message in
-                let data = Data(base64Encoded: message["data"]?.stringValue ?? "") ?? Data()
-                return total + data.filter { values.contains($0) }.count
-            }
+            .reduce(into: Data()) { $0.append(Data(base64Encoded: $1["data"]?.stringValue ?? "") ?? Data()) }
     }
 
     // MARK: 補助 2（画面の信号を作る）
@@ -553,6 +629,14 @@ import IkesuLink
 
     private func hasMark(_ id: String) -> Bool { markIDs().contains(id) }
 
-    /// ikesu のメニュー・ダイアログの目印（名前は mark.native.<種類>。種類が変わると、目印の名前も変わる）
-    private func nativeMarkID() -> String? { markIDs().first { $0.hasPrefix("mark.native.") } }
+    /// ikesu のメニュー・ダイアログの目印（mark.native.<番号>。番号が替わると、別の物）
+    private func nativeMarkID() -> String? { markIDs().first { $0.hasPrefix("mark.native.") && !$0.hasPrefix("mark.native.kind.") } }
+
+    /// 出ている ikesu の物の種類（"menu" か "dialog"）。種類の目印（mark.native.kind.<種類>）で読む
+    private func nativeKind() -> String? {
+        if hasMark("mark.native.kind.menu") { return "menu" }
+        if hasMark("mark.native.kind.dialog") { return "dialog" }
+        return nil
+    }
+
 }

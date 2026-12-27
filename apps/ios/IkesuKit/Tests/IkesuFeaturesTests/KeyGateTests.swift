@@ -1,7 +1,7 @@
 import XCTest
 @testable import IkesuFeatures
 
-/// 外付けキーを PC へ送るかの値の試験（層1）。計画の M0 の表（L1〜L15）の「値 → 期待」を、行ごとに書く。
+/// 外付けキーを PC へ送るかの値の試験。見る場面（L1〜L15）ごとに「値 → 期待」を書く。
 /// 通し方は、画面と同じ: OverlayHost.resolve → KeyGate.stops → KeyGate.sends。期待値は表から手で写した物（式を写さない）。
 final class KeyGateTests: XCTestCase {
     /// 画面の値。省いたものは false（操作できる・端末を選んでいる、だけ true）
@@ -47,7 +47,7 @@ final class KeyGateTests: XCTestCase {
         XCTAssertFalse(sends(Shown(sheet: true)))
     }
 
-    /// L5: 📎 の選択が出ている → 止める（値は L4 と同じ screenSheet。区別は層2で見る）
+    /// L5: 📎 の選択が出ている → 止める（値は L4 と同じ screenSheet。区別は窓の試験で見る）
     func testL5AttachSheetStops() {
         XCTAssertFalse(sends(Shown(sheet: true)))
     }
@@ -71,19 +71,19 @@ final class KeyGateTests: XCTestCase {
     }
 
     /// L9: 交代（長押し → ikesu のメニュー、メニュー → ダイアログ、パネル → 設定）。
-    /// 交代の前・後の値は止める。途中の値（シートが無い瞬間）は、候補として記録する（送る＝漏れの候補。層2で実際に届くかを見る）
+    /// 交代の前・後の値は止める。途中の値（シートが無い瞬間）は、式の上では送るので、窓の試験で実際に届くかを見る
     func testL9TransitionValues() {
         XCTAssertFalse(sends(Shown(sheet: true)), "長押しのメニューが出ている")
         XCTAssertFalse(sends(Shown(sheet: true)), "ikesu のメニューが出ている")
         XCTAssertFalse(sends(Shown(decisions: true, compact: true)), "狭い幅のパネルが出ている")
         XCTAssertFalse(sends(Shown(settings: true)), "交代の後: 設定")
-        // 候補の記録（途中の値）。シートが無い瞬間は、式の上では送る。層2の試験で、実際に届くかを確かめる
+        // 途中の値（シートが無い瞬間）。式の上では送る。窓の試験で、実際に届くかを確かめる
         XCTAssertTrue(sends(Shown()), "候補: 交代の途中（シートが無い瞬間）は式の上では送る")
     }
 
-    /// L10 は閉じる途中の値（閉じ始めに false になる）。値の試験では見られないので、層2と層3で確かめる（ここには置かない）
+    /// L10 は閉じる途中の値（閉じ始めに false になる）。値の試験では見られないので、窓の試験と E2E で確かめる（ここには置かない）
 
-    /// L11 は押し続けの停止（画面のキーの処理と、外付けのリピート）。値の試験では見られないので、層2で確かめる
+    /// L11 は押し続けの停止（画面のキーの処理と、外付けのリピート）。値の試験では見られないので、窓の試験で確かめる
 
     /// L12: 広い幅でパネルが並ぶ・端末を選んでいる → 送る
     func testL12WidePanelBesideTerminalSends() {

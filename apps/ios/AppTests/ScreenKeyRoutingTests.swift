@@ -186,6 +186,10 @@ import IkesuProtocol
         XCTAssertEqual(sentInputs(), editing, "コメントの編集の間は、PC へ届かない")
         XCTAssertTrue(view.resignFirstResponder())
         try await waitFor { !self.app.ui.commentFocused }
+        // 欄から出た直後（端末をまだ選んでいない）は、PC へ届かない
+        let leftEdit = sentInputs()
+        press()
+        XCTAssertEqual(sentInputs(), leftEdit, "コメントの欄から出た直後は、端末を選ぶまで PC へ届かない")
         // 欄から出ただけでは、キーの口は開かない（端末を押す・キーボードを閉じる、で開く）。対照として、端末を押してから見る
         controller.takeKeys()
         try await waitFor { self.controller.canBecomeFirstResponder }
