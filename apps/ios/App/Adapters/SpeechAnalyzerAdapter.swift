@@ -103,6 +103,8 @@ enum RecordingEnd: Equatable {
     }
 
     func claimAudio(_ recording: Recording, lease: AudioLease) throws {
+        // 片付け中の持ち分がある間は、何にも触らずに断る（録音の弱い参照が消えていても、持ち分の状態で効く）
+        if activeLease?.isReleasing == true { throw SpeechFailure.failed("音声認識の準備ができていません") }
         if let old = active, old !== recording {
             // 始めている最中の持ち主には触らない。断られた録音は、装置にも前の録音にも触れない
             if old.phase == .starting { throw SpeechFailure.failed("音声認識の準備ができていません") }
@@ -133,11 +135,14 @@ enum RecordingEnd: Equatable {
 
 /// 録音装置1組（エンジン・tap・音声セッション・中断の観測・認識器）の持ち分。片付けは1回だけ行う。録音と登録の両方が強く持つ
 @MainActor final class AudioLease {
+    /// 使用中・片付け中・片付け済み（片付け中は、ほかの録音の登録を断る）
+    enum State { case inUse, releasing, released }
     private let platform: any AnalyzerPlatform
     private let port: any TranscriptionPort
     /// 中断の観測の番号（観測を始めた後に入る）
     var observer: Int?
-    private var released = false
+    private(set) var state: State = .inUse
+    var isReleasing: Bool { state == .releasing }
 
     init(platform: any AnalyzerPlatform, port: any TranscriptionPort) {
         self.platform = platform
@@ -146,8 +151,8 @@ enum RecordingEnd: Equatable {
 
     /// 片付ける。2回目からは何もしない。順は、観測 → tap → エンジン → 認識器 → 音声セッション
     func release(endAudio: Bool) {
-        guard !released else { return }
-        released = true
+        guard state == .inUse else { return }
+        state = .releasing
         if let observer {
             platform.stopObserving(observer)
             self.observer = nil
@@ -156,6 +161,7 @@ enum RecordingEnd: Equatable {
         platform.stopEngine()
         if endAudio { port.endAudio() } else { port.cancel() }
         platform.restoreSession()
+        state = .released
     }
 }
 
