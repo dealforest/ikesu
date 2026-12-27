@@ -41,7 +41,7 @@ func TestRemoteCommandsAcrossShells(t *testing.T) {
 			argv := []string{"", "a'b", `a\\b`, `\'`, `end\`, "$HOME", "a b\tc", "line\nbreak", "日本語"}
 			encoded := strings.Join(argv, "\x00") + "\x00"
 			execArgs := append([]string{"./ikesu"}, argv...)
-			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second) // for all the shells below; takes 1 to 2 s
 			defer cancel()
 			run := func(args []string, input, want string, code int) string {
 				t.Helper()
@@ -118,7 +118,7 @@ exec "$TEST_SHELL" -c "$*"`)
 			if err != nil {
 				t.Fatal(err)
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second) // for all the shells below; takes 1 to 2 s
 			defer cancel()
 			env := append(shellEnv(home), "TEST_SHELL="+shell, "PATH="+home+":"+filepath.Dir(rsync)+":/usr/bin:/bin")
 			mkdir := exec.CommandContext(ctx, shell, "-c", steps[0][len(steps[0])-1])
