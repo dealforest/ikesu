@@ -1361,6 +1361,13 @@
     },
     {
       "kind": "unsafe-import",
+      "path": "internal/platform/open_files_darwin.go",
+      "decl": "import",
+      "ordinal": 1,
+      "text": "\"unsafe\""
+    },
+    {
+      "kind": "unsafe-import",
       "path": "internal/platform/platform_darwin.go",
       "decl": "import",
       "ordinal": 1,
@@ -1603,6 +1610,20 @@
       "decl": "executablePath",
       "ordinal": 1,
       "text": "unsafe.Pointer SAFETY: proc_pidpath の同期呼び出しに固定長の出力領域を渡し、カーネルにそのバイト数を渡す。\n_, _, err := unix.Syscall6(unix.SYS_PROC_INFO, procInfoCallPIDInfo, uintptr(pid), procPIDPathInfo, 0, uintptr(unsafe.Pointer(\u0026path[0])), uintptr(len(path)))"
+    },
+    {
+      "kind": "unsafe-use",
+      "path": "internal/platform/open_files_darwin.go",
+      "decl": "vnodeFDPath",
+      "ordinal": 1,
+      "text": "unsafe.Pointer SAFETY: proc_info の同期呼び出しに固定長配列の先頭と、その長さを渡す。\nn, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, procCallPIDFDInfo, uintptr(pid), vnodePathInfo, uintptr(fd), uintptr(unsafe.Pointer(\u0026info[0])), infoSize)"
+    },
+    {
+      "kind": "unsafe-use",
+      "path": "internal/platform/open_files_darwin.go",
+      "decl": "vnodeFDs",
+      "ordinal": 1,
+      "text": "unsafe.Pointer SAFETY: proc_info の同期呼び出しに空でない fdInfo 配列の先頭と、その全体のバイト数を渡す。\nn, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, procCallPIDInfo, uintptr(pid), listFDs, 0, uintptr(unsafe.Pointer(\u0026buf[0])), uintptr(len(buf)*fdInfoSize))"
     },
     {
       "kind": "unsafe-use",
@@ -3882,6 +3903,34 @@
         "decl": "TestRestoreAdvancesCounters",
         "ordinal": 1,
         "text": "r.Apply(CmdNewWorkspace{Cwd: \"/y\"})"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/platform/open_files_darwin_test.go",
+        "decl": "TestOpenJSONLFilesOfAnEndedProcess",
+        "ordinal": 1,
+        "text": "cmd.Wait()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/platform/open_files_darwin_test.go",
+        "decl": "createFile",
+        "ordinal": 1,
+        "text": "file.Close()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/platform/open_files_darwin_test.go",
+        "decl": "holdOpen",
+        "ordinal": 1,
+        "text": "cmd.Process.Kill()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/platform/open_files_darwin_test.go",
+        "decl": "holdOpen",
+        "ordinal": 2,
+        "text": "cmd.Wait()"
       },
       {
         "kind": "discarded-error",
@@ -36778,6 +36827,7 @@
         "internal/platform/input_source_test.go",
         "internal/platform/main_test.go",
         "internal/platform/open_files_darwin.go",
+        "internal/platform/open_files_darwin_test.go",
         "internal/platform/pasteboard.go",
         "internal/platform/platform.go",
         "internal/platform/platform_darwin.go",

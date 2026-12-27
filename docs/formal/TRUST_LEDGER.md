@@ -497,7 +497,7 @@ Go 1.27.5、スキーマ 2
 
 </details>
 
-## 例外と監査対象 (176 件)
+## 例外と監査対象 (179 件)
 
 | 種類 | ファイル | 宣言 | 通番 | 内容 |
 | --- | --- | --- | ---: | --- |
@@ -625,6 +625,7 @@ Go 1.27.5、スキーマ 2
 | unsafe-import | internal/latency/peer_darwin.go | import | 1 | "unsafe" |
 | unsafe-import | internal/machinestat/stat_darwin.go | import | 1 | "unsafe" |
 | unsafe-import | internal/monitor/process_darwin.go | import | 1 | "unsafe" |
+| unsafe-import | internal/platform/open_files_darwin.go | import | 1 | "unsafe" |
 | unsafe-import | internal/platform/platform_darwin.go | import | 1 | "unsafe" |
 | unsafe-import | internal/runtime/legacy_guard_identity_darwin.go | import | 1 | "unsafe" |
 | unsafe-import | internal/runtime/read_buffer_drop_batch_test.go | import | 1 | "unsafe" |
@@ -660,6 +661,8 @@ Go 1.27.5、スキーマ 2
 | unsafe-use | internal/machinestat/stat_darwin.go | hostStatistics | 1 | unsafe.Pointer SAFETY: a non-empty array whose length in 32-bit words is passed as count.<br>status, _, _ := syscall_syscall6(hostStatistics64Addr, hostPort(), flavor, uintptr(unsafe.Pointer(&amp;words[0])), uintptr(unsafe.Pointer(&amp;count)), 0, 0) |
 | unsafe-use | internal/machinestat/stat_darwin.go | hostStatistics | 2 | unsafe.Pointer SAFETY: a live uint32 the synchronous call reads and updates.<br>status, _, _ := syscall_syscall6(hostStatistics64Addr, hostPort(), flavor, uintptr(unsafe.Pointer(&amp;words[0])), uintptr(unsafe.Pointer(&amp;count)), 0, 0) |
 | unsafe-use | internal/monitor/process_darwin.go | executablePath | 1 | unsafe.Pointer SAFETY: proc_pidpath の同期呼び出しに固定長の出力領域を渡し、カーネルにそのバイト数を渡す。<br>_, _, err := unix.Syscall6(unix.SYS_PROC_INFO, procInfoCallPIDInfo, uintptr(pid), procPIDPathInfo, 0, uintptr(unsafe.Pointer(&amp;path[0])), uintptr(len(path))) |
+| unsafe-use | internal/platform/open_files_darwin.go | vnodeFDPath | 1 | unsafe.Pointer SAFETY: proc_info の同期呼び出しに固定長配列の先頭と、その長さを渡す。<br>n, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, procCallPIDFDInfo, uintptr(pid), vnodePathInfo, uintptr(fd), uintptr(unsafe.Pointer(&amp;info[0])), infoSize) |
+| unsafe-use | internal/platform/open_files_darwin.go | vnodeFDs | 1 | unsafe.Pointer SAFETY: proc_info の同期呼び出しに空でない fdInfo 配列の先頭と、その全体のバイト数を渡す。<br>n, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, procCallPIDInfo, uintptr(pid), listFDs, 0, uintptr(unsafe.Pointer(&amp;buf[0])), uintptr(len(buf)*fdInfoSize)) |
 | unsafe-use | internal/platform/platform_darwin.go | groupPids | 1 | unsafe.Pointer SAFETY: proc_info の同期呼び出しに空でない int32 配列と、要素数を 4 倍したバイト長を渡す。<br>n, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, callListPids, typePgrpOnly, uintptr(pgid), 0, uintptr(unsafe.Pointer(&amp;buf[0])), uintptr(len(buf)*4)) |
 | unsafe-use | internal/platform/platform_darwin.go | procCwd | 1 | unsafe.Pointer SAFETY: proc_info の同期呼び出しに空でない出力配列の先頭とバイト数を渡す。<br>n, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, callPIDInfo, uintptr(pid), flavorVnodePathInfo, 0, uintptr(unsafe.Pointer(&amp;buf[0])), uintptr(len(buf))) |
 | unsafe-use | internal/runtime/legacy_guard_identity_darwin.go | legacyShellStart | 1 | unsafe.Pointer SAFETY: TIOCPTYGNAME の同期 ioctl に固定長の書き込み可能な端末名バッファを渡し、戻った後に NUL 終端を検査する。<br>_, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), uintptr(unix.TIOCPTYGNAME), uintptr(unsafe.Pointer(&amp;name[0]))) |
@@ -687,7 +690,7 @@ Go 1.27.5、スキーマ 2
 
 - linux/amd64 の解析対象は 61 パッケージ（テスト構成を含む）、1987 ファイル。
 
-- darwin/arm64 の解析対象は 61 パッケージ（テスト構成を含む）、1995 ファイル。
+- darwin/arm64 の解析対象は 61 パッケージ（テスト構成を含む）、1996 ファイル。
 
 全タグの列は構文走査で見つかった単独代入と変数宣言で呼び出し結果を `_` に捨てた件数です。対象別の破棄は型検査で見つかった複数代入・複数変数宣言の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 
@@ -723,7 +726,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/machinestat | 0 | 0 | 0 | 0 | 2 | 2 | 3 |
 | github.com/kazuph/ikesu/internal/model | 1 | 9 | 13 | 17 | 9 | 13 | 17 |
 | github.com/kazuph/ikesu/internal/notify | 0 | 2 | 1 | 1 | 2 | 1 | 1 |
-| github.com/kazuph/ikesu/internal/platform | 7 | 1 | 0 | 0 | 1 | 0 | 0 |
+| github.com/kazuph/ikesu/internal/platform | 11 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/plugin | 5 | 5 | 2 | 3 | 5 | 2 | 3 |
 | github.com/kazuph/ikesu/internal/render | 4 | 32 | 85 | 116 | 32 | 85 | 116 |
 | github.com/kazuph/ikesu/internal/runtime | 38 | 41 | 46 | 78 | 42 | 46 | 78 |
@@ -744,7 +747,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 854 | 979 | 893 | 1261 | 995 | 895 | 1266 |
+| 合計 | 858 | 979 | 893 | 1261 | 995 | 895 | 1266 |
 
 ## 有界全数検査 (1 件)
 
