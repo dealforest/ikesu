@@ -44,28 +44,60 @@ jobs:
             # Same-repository PR: workflow_run provides pull_requests directly.
             MATCH=$(jq -ce --arg head "$ASSURE_HEAD" \
               'if length == 1 and .[0].head.sha == $head then .[0] else empty end' <<<"$PULLS")
+            ASSURE_PR=$(jq -r '.number' <<<"$MATCH")
+            ASSURE_BASE=$(jq -r '.base.sha' <<<"$MATCH")
+            [[ $ASSURE_PR =~ ^[1-9][0-9]*$ && $ASSURE_BASE =~ ^[0-9a-f]{40}$ && $ASSURE_HEAD =~ ^[0-9a-f]{40}$ ]]
+            LIVE_PR=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$ASSURE_PR")
+            jq -e --arg head "$ASSURE_HEAD" --arg base "$ASSURE_BASE" --arg repo "$GITHUB_REPOSITORY" \
+              --arg head_repo "$HEAD_REPO" --arg head_branch "$HEAD_BRANCH" '
+                .state == "open"
+                and .head.sha == $head
+                and .base.sha == $base
+                and ((.base.repo.full_name // "" | ascii_downcase) == ($repo | ascii_downcase))
+                and ($head_repo == "" or ((.head.repo.full_name // "" | ascii_downcase) == ($head_repo | ascii_downcase)))
+                and ($head_branch == "" or .head.ref == $head_branch)
+              ' <<<"$LIVE_PR" >/dev/null
           else
-            # Fork PR: GitHub omits pull_requests on workflow_run. Look up open PRs
-            # in this repository by head SHA and proceed only when exactly one matches.
-            OPEN_PULLS=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100")
+            # Fork PR: GitHub omits pull_requests on workflow_run. Require the triggering
+            # workflow_run's head repo/branch, confirm exactly one open PR in this repository
+            # has head_sha, and confirm no closed/retargeted PR from the same head repo/branch
+            # shares that head_sha.
+            [[ -n $HEAD_REPO && $HEAD_REPO == */* && -n $HEAD_BRANCH ]]
+            HEAD_OWNER=${HEAD_REPO%%/*}
+            OPEN_PULLS=$(gh api -X GET --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f per_page=100)
             MATCH=$(jq -ce --arg head "$ASSURE_HEAD" --arg repo "$GITHUB_REPOSITORY" \
               --arg head_repo "$HEAD_REPO" --arg head_branch "$HEAD_BRANCH" '
                 [(add // [])[] | select(.head.sha == $head and ((.base.repo.full_name // "" | ascii_downcase) == ($repo | ascii_downcase)))]
                 | if length == 1
-                    and ($head_repo == "" or ((.[0].head.repo.full_name // "" | ascii_downcase) == ($head_repo | ascii_downcase)))
-                    and ($head_branch == "" or .[0].head.ref == $head_branch)
+                    and .[0].state == "open"
+                    and .[0].head.repo != null
+                    and ((.[0].head.repo.full_name // "" | ascii_downcase) == ($head_repo | ascii_downcase))
+                    and .[0].head.ref == $head_branch
                   then .[0] else empty end
               ' <<<"$OPEN_PULLS")
+            ASSURE_PR=$(jq -r '.number' <<<"$MATCH")
+            ASSURE_BASE=$(jq -r '.base.sha' <<<"$MATCH")
+            [[ $ASSURE_PR =~ ^[1-9][0-9]*$ && $ASSURE_BASE =~ ^[0-9a-f]{40}$ && $ASSURE_HEAD =~ ^[0-9a-f]{40}$ ]]
+            BRANCH_PULLS=$(gh api -X GET --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls" \
+              -f state=all -f "head=$HEAD_OWNER:$HEAD_BRANCH" -f per_page=100)
+            jq -e --arg head "$ASSURE_HEAD" --arg repo "$GITHUB_REPOSITORY" \
+              --arg head_repo "$HEAD_REPO" --arg head_branch "$HEAD_BRANCH" --argjson pr "$ASSURE_PR" '
+                [(add // [])[] | select(.head.sha == $head and ((.base.repo.full_name // "" | ascii_downcase) == ($repo | ascii_downcase)))]
+                | length == 1
+                  and .[0].number == $pr
+                  and .[0].state == "open"
+                  and .[0].head.repo != null
+                  and ((.[0].head.repo.full_name // "" | ascii_downcase) == ($head_repo | ascii_downcase))
+                  and .[0].head.ref == $head_branch
+              ' <<<"$BRANCH_PULLS" >/dev/null
           fi
-          ASSURE_PR=$(jq -r '.number' <<<"$MATCH")
-          ASSURE_BASE=$(jq -r '.base.sha' <<<"$MATCH")
-          [[ $ASSURE_PR =~ ^[1-9][0-9]*$ && $ASSURE_BASE =~ ^[0-9a-f]{40}$ && $ASSURE_HEAD =~ ^[0-9a-f]{40}$ ]]
           # Verified below: parent 1 is the base and parent 2 the PR head.
           ASSURE_MERGE_REF="refs/pull/$ASSURE_PR/merge"
           {
             echo "ASSURE_PR=$ASSURE_PR"
             echo "ASSURE_BASE=$ASSURE_BASE"
             echo "ASSURE_MERGE_REF=$ASSURE_MERGE_REF"
+            echo "ASSURE_IDENTIFIED=true"
           } >> "$GITHUB_ENV"
           gh api "repos/$GITHUB_REPOSITORY/statuses/$ASSURE_HEAD" -f state=pending -f context=assure-delta \
             -f target_url="$RUN_URL" -f description='auditing the PR merge tree' >/dev/null
@@ -145,7 +177,7 @@ jobs:
             --base "$ASSURE_BASE" --head "$ASSURE_MERGE" \
             --vet-json "linux/amd64=$RUNNER_TEMP/linux.json" --vet-json "darwin/arm64=$RUNNER_TEMP/darwin.json"
       - name: Report the audit result on the PR head
-        if: always() && env.ASSURE_HEAD != ''
+        if: always() && env.ASSURE_HEAD != '' && env.ASSURE_IDENTIFIED == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
