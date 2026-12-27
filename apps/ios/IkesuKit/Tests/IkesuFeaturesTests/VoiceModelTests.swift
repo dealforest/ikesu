@@ -1919,6 +1919,27 @@ final class VoiceModelTests: XCTestCase {
         XCTAssertEqual(v.state, .recording)
     }
 
+    /// コメントを閉じた後に、準備の .ready が遅れて届いても、その券は1回だけ捨てられ、始まらない（券ごとに数える）
+    @MainActor func testReadyArrivingAfterCommentClosedDiscardsItsOwnTicketOnce() async throws {
+        let (app, _, sp) = try await voiceCommentApp()
+        let v = VoiceModel(app: app)
+        sp.holdAccess = true
+        let starting = try v.startForComment(detailOf(app, "A~d1"))
+        try await waitFor { sp.pendingAccess == 1 }
+        v.commentClosed(decisionId: "A~d1")   // 準備の最中に、コメントを書けなくなった
+        XCTAssertEqual(v.state, .idle)
+        sp.answerAccess(true)                 // 遅れて .ready が届く（券が1枚できる）
+        await starting?.value
+        XCTAssertEqual(sp.tickets.count, 1)
+        let late = sp.tickets[0]
+        XCTAssertEqual(late.discardCalls, 1, "遅れて届いた券は、1回だけ捨てられる")
+        XCTAssertEqual(late.startCalls, 0, "遅れて届いた券は、始まらない")
+        XCTAssertEqual(sp.startCalls, 0)
+        XCTAssertEqual(sp.cancelCalls, 0)
+        XCTAssertEqual(v.state, .idle)
+        XCTAssertNil(v.owner)
+    }
+
     /// 前の録音の結果（止めている途中に取り消し、新しい録音を始めた）は、新しい録音の取っ手に触らない
     @MainActor func testOldRecordingsStopNeverTouchesNewRecording() async throws {
         let (app, _, sp) = try await voiceCommentApp()
