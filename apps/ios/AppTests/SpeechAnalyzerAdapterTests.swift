@@ -785,6 +785,7 @@ struct NotReady: Error {}
 
     // MARK: 認識の段（本物の TranscriptionRun に偽の段を入れた組み合わせ）
 
+    /// 判断5（採る前の取り消しは、偽の口で書く）: 本物の run では、決まった後に MainActor を譲らずに取り消す順を、試験で作れないため（偽の口は、finish で結果を決める）
     func testRunFinishedThenCancelBeforeAdoptionIsCancelled() async throws {
         let fake = FakeAnalyzerPlatform()
         let adapter = SpeechAnalyzerAdapter(platform: fake)
