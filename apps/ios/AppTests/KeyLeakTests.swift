@@ -2,6 +2,7 @@ import XCTest
 import SwiftUI
 import UIKit
 import PhotosUI
+import CryptoKit
 @testable import Ikesu
 import IkesuCore
 import IkesuFeatures
@@ -401,6 +402,27 @@ import IkesuLink
             stack.append(contentsOf: view.subviews)
         }
         return false
+    }
+
+    // MARK: L8（ビューア）
+
+    /// L8: ビューア（ルートの上）が出ている → 0 通。PC A（machineOf("a") の source は "a"）から、html を取り終えて開く。
+    /// 取得の流し方は ViewerRig の fetch と同じ（meta・1片・end）。ビューアは、この窓の ScreenModels の viewer
+    func testL8ViewerOnRootGetsNoQ() async throws {
+        guard app.media.open(source: "a", locator: .path("/h"), kind: .html, name: "h.html", decisionId: nil) else {
+            throw FakeFailure()
+        }
+        guard let sent = pcA.sent.last(where: { $0["type"]?.stringValue == "media_fetch" }),
+              let rid = sent["request_id"]?.stringValue else { throw FakeFailure() }
+        pcA.emit(.message(jmsg("media_meta", ["request_id": .string(rid), "kind": .string("html"), "size": .int(Int64(htmlBytes.count)),
+                                              "mime": .string("text/html"), "name": .string("h.html")])))
+        pcA.emit(.message(jmsg("media_chunk", ["request_id": .string(rid), "index": .int(0), "data": .string(htmlBytes.base64EncodedString())])))
+        let sha = SHA256.hash(data: htmlBytes).map { String(format: "%02x", $0) }.joined()
+        pcA.emit(.message(jmsg("media_end", ["request_id": .string(rid), "sha256": .string(sha)])))
+        try await waitFor { self.models.viewer.hasContent }
+        try await assertNoQWhileShown("L8 ビューア（ルート）") {
+            self.window.rootViewController?.presentedViewController != nil
+        }
     }
 
     // MARK: L12・L14（幅）
