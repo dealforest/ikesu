@@ -22,14 +22,22 @@ func TestReader(t *testing.T) {
 		t.Errorf("expected no error, but got %s", err)
 	}
 
-	// Don't write anything to the pipe yet so the read below blocks and
-	// cannot complete before the cancellation.
-	done := make(chan struct{})
-	var n int
+	// Nothing is written to the pipe yet, so the poll waits until it is canceled.
+	// Only Poll is woken by a cancellation: a Read that already waits for data
+	// is not, so this must poll first, whichever goroutine is quicker.
+	type result struct {
+		ready            bool
+		n                int
+		pollErr, readErr error
+	}
+	done := make(chan result, 1)
 	go func() {
-		defer close(done)
-		p := make([]byte, 1)
-		n, err = pollReader.Read(p)
+		var got result
+		got.ready, got.pollErr = pollReader.Poll(-1)
+		if got.pollErr != nil {
+			got.n, got.readErr = pollReader.Read(make([]byte, 1))
+		}
+		done <- got
 	}()
 
 	if !pollReader.Cancel() {
@@ -37,15 +45,15 @@ func TestReader(t *testing.T) {
 	}
 
 	select {
-	case <-done:
-	case <-time.After(100 * time.Millisecond):
-		t.Errorf("expected cancellation to unblock reader")
+	case got := <-done:
+		if want := (result{pollErr: ErrCanceled, readErr: ErrCanceled}); got != want {
+			t.Errorf("expected %+v but got %+v", want, got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("expected cancellation to unblock the poll")
 	}
-	if n != 0 {
-		t.Errorf("expected 0 bytes read but got %d", n)
-	}
-	if err != ErrCanceled {
-		t.Errorf("expected cancel error but got %s", err)
+	if err := pollReader.Close(); err != nil {
+		t.Errorf("expected no error, but got %s", err)
 	}
 
 	// Test that read is still possible after cancellation.
@@ -54,7 +62,7 @@ func TestReader(t *testing.T) {
 		t.Errorf("expected no error, but got %s", err)
 	}
 	msg := "hello"
-	n, err = pw.Write([]byte(msg))
+	n, err := pw.Write([]byte(msg))
 	if n != 5 {
 		t.Errorf("expected 5 bytes written but got %d", n)
 	}
