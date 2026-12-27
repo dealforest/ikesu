@@ -15,6 +15,13 @@ struct ViewerHost: View {
                     content
                         .id(shownItem?.origin.openToken)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // 一時の知らせは、中身の下の流れの中に出す（動画の「音を出す」と重ならない）
+                    if let notice = viewer.notice {
+                        Text(notice)
+                            .padding(8)
+                            .noteSurface()
+                            .accessibilityIdentifier("viewer.notice")
+                    }
                     if let message = viewer.message {
                         Text(message)
                             .padding()
@@ -23,15 +30,6 @@ struct ViewerHost: View {
                     }
                 }
                 .padding()
-                if let notice = viewer.notice {
-                    VStack {
-                        Spacer()
-                        Text(notice)
-                            .padding(8)
-                            .background(.thinMaterial, in: Capsule())
-                            .padding(.bottom, 24)
-                    }
-                }
             }
             .foregroundStyle(isMedia ? .white : .primary)
             .navigationBarTitleDisplayMode(.inline)
