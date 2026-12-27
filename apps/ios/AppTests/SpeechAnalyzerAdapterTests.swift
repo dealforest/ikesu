@@ -1597,11 +1597,14 @@ struct NotReady: Error {}
         let adapter = SpeechAnalyzerAdapter(platform: fake)
         let started = try start(try await readyRecording(adapter))
         try feedOneFrame(fake.tapBlock)
+        fake.log.clear()
         started.stopAudio()
         let waiting = Task { try await started.result() }
         let waitingBegan = await waitUntil { fake.port(0).resultCalls == 1 }
         XCTAssertTrue(waitingBegan, "結果の待ちが始まっていない")
         started.cancel()
+        // 止めた後の片付け（入力の終わり）と、待ちの取り消しの記録が、この順で1組だけ
+        XCTAssertEqual(fake.log.all, stopOrder + ["port.cancel"], "止めた後の結果待ちの取り消しの記録が違う")
         do {
             _ = try await valueWithin(waiting)
             XCTFail("取り消された待ちが返った")
