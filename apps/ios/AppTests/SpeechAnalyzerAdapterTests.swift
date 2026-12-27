@@ -18,17 +18,23 @@ final class FakeTranscriptionPort: TranscriptionPort, Sendable {
     private let counts = OSAllocatedUnfairLock(initialState: Counts())
 
     private let partialsIn: AsyncStream<String>.Continuation
+    /// 文字の流れが終わった（閉じられた・読み手に取り消された）時に立つ
+    private let partialsEndedFlag: OSAllocatedUnfairLock<Bool>
 
     init(log: SpeechCallLog) {
         self.log = log
         let partialMade = AsyncStream.makeStream(of: String.self, bufferingPolicy: .bufferingNewest(1))
+        let ended = OSAllocatedUnfairLock(initialState: false)
         partials = partialMade.stream
         partialsIn = partialMade.continuation
+        partialsEndedFlag = ended
+        partialMade.continuation.onTermination = { _ in ended.withLock { $0 = true } }
         let made = AsyncStream.makeStream(of: RunEnd.self, bufferingPolicy: .bufferingNewest(1))
         outcome = made.stream
         outcomeIn = made.continuation
     }
 
+    var partialsEnded: Bool { partialsEndedFlag.withLock { $0 } }
     var acceptedFrames: Int { counts.withLock { $0.accepted } }
     var endAudioCount: Int { counts.withLock { $0.endAudio } }
     var cancelCount: Int { counts.withLock { $0.cancel } }
@@ -60,6 +66,7 @@ final class FakeTranscriptionPort: TranscriptionPort, Sendable {
     func finish(_ end: RunEnd) {
         outcomeIn.yield(end)
         outcomeIn.finish()
+        partialsIn.finish()   // 結果が決まれば、文字の流れも閉じる
     }
 }
 
@@ -678,6 +685,22 @@ struct NotReady: Error {}
         fake.port(0).finish(.finished("本文"))
         let text = try await valueWithin(Task { try await firstStarted.result() })
         XCTAssertEqual(text, "本文")
+    }
+
+    /// 録音の取っ手を全部手放すと、途中の文字を読む Task も止まる（流れを読み続けない）（V5a 指摘10）
+    func testDroppingRecordingCancelsItsPartialTask() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let registry = FakeOwnerRegistry()
+        let port = FakeTranscriptionPort(log: fake.log)
+        weak var weakRecording: Recording?
+        do {
+            let recording = Recording(platform: fake, port: port, registry: registry)
+            weakRecording = recording
+            _ = try start(recording)
+        }
+        XCTAssertNil(weakRecording, "録音が、取っ手を手放した後も残っている（試験が意味を持たない）")
+        let ended = await waitUntil { port.partialsEnded }
+        XCTAssertTrue(ended, "取っ手を手放した録音の、途中の文字の Task が止まっていない")
     }
 
     /// 止める途中（観測を外した後・tap を外した後）に、外す前に送られた中断が届いても、結果は返り、知らせは0（V5a 指摘3）
