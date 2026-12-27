@@ -5,6 +5,7 @@ import (
 	"encoding/gob"
 	"errors"
 	"fmt"
+	"github.com/charmbracelet/x/vt"
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/childenv"
 	"github.com/kazuph/ikesu/internal/dispatch"
@@ -51,6 +52,10 @@ var (
 	handoffTestBeforeRunning func(s *Server, in *handoffImport)
 	// The importer is about to accept API and display connections.
 	handoffTestServing func()
+	// The importer overrides the announced compact history version in tests.
+	handoffTestCompactHistoryVersion func() int
+	// The retiring server is about to encode handoffState to the importer.
+	handoffTestBeforeSendState func(*handoffState)
 )
 
 type handoffIdentity struct {
@@ -61,6 +66,10 @@ type handoffIdentity struct {
 	// (gob leaves it false) and ignore that list, so their sender keeps
 	// acknowledging its own writes (see keepMailAcksForLegacyImporterLocked).
 	CarriedMail bool
+	// CompactHistoryVersion announces the compact binary scrollback format
+	// version this importer accepts. Older importers leave this 0, and any
+	// version mismatch falls back to legacy gob History encoding.
+	CompactHistoryVersion int
 }
 type handoffState struct {
 	GuardBridges          map[int]guardBridgeProcess
@@ -141,7 +150,11 @@ func RunHandoffImport(session, version string) (int, error) {
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(handoffWait))
 	enc, dec := gob.NewEncoder(c), gob.NewDecoder(c)
-	if err = enc.Encode(handoffIdentity{Protocol: api.Protocol, Version: version, CarriedMail: true}); err != nil {
+	compactVer := vt.CompactHandoffVersion
+	if handoffTestCompactHistoryVersion != nil {
+		compactVer = handoffTestCompactHistoryVersion()
+	}
+	if err = enc.Encode(handoffIdentity{Protocol: api.Protocol, Version: version, CarriedMail: true, CompactHistoryVersion: compactVer}); err != nil {
 		return 1, err
 	}
 	in := &handoffImport{Control: c, Encoder: enc, Decoder: dec}
@@ -358,15 +371,12 @@ func (s *Server) transferHandoff(ctx context.Context, exe string, p api.ServerLi
 	}
 	times.done("finish saves")
 	s.sup.OnHandoffStage(times.done)
-	panes, files, err := s.sup.PauseHandoffContext(ctx)
+	paneIDs, files, err := s.sup.PauseAndDupHandoffContext(ctx)
 	s.sup.OnHandoffStage(nil)
 	if err != nil {
 		return err
 	}
-	times.record.Panes = len(panes)
-	for _, pane := range panes {
-		times.record.TerminalBytes += len(pane.Terminal)
-	}
+	times.record.Panes = len(paneIDs)
 	transferred := false
 	var guardState []runtime.GuardCheckpoint
 	defer func() {
@@ -446,6 +456,16 @@ func (s *Server) transferHandoff(ctx context.Context, exe string, p api.ServerLi
 	if p.ExpectedProtocol != nil && identity.Protocol != int(*p.ExpectedProtocol) || p.ExpectedVersion != nil && identity.Version != *p.ExpectedVersion || identity.Protocol != api.Protocol {
 		return fmt.Errorf("handoff stream closed while reading line")
 	}
+	useCompact := identity.CompactHistoryVersion == vt.CompactHandoffVersion
+	s.sup.OnHandoffStage(times.done)
+	panes, err := s.sup.PackHandoffContext(ctx, paneIDs, useCompact)
+	s.sup.OnHandoffStage(nil)
+	if err != nil {
+		return err
+	}
+	for _, pane := range panes {
+		times.record.TerminalBytes += len(pane.Terminal)
+	}
 	state := handoffState{App: s.app.HandoffState(), Panes: panes, PaneMetadata: s.paneMetadata, WorkspaceMetadata: s.workspaceMetadata, ReportSources: s.reportSources, PluginPanes: s.pluginPanes, ObservedStart: s.observedStart, LastStatus: s.lastStatus, LastAgent: s.lastAgent, NotifyLast: s.notifyLast, LastAttention: s.lastAttention, Journal: s.journal, Browser: s.browser.handoffSnapshot()}
 	s.pluginQueueMu.Lock()
 	state.PluginEvents = append([]pluginEventWork(nil), s.pluginQueue...)
@@ -459,6 +479,9 @@ func (s *Server) transferHandoff(ctx context.Context, exe string, p api.ServerLi
 	state.AgentLaunches = map[int]launchTransfer{}
 	for id, l := range s.agentLaunches {
 		state.AgentLaunches[id] = launchTransfer{l.started, l.readySince}
+	}
+	if handoffTestBeforeSendState != nil {
+		handoffTestBeforeSendState(&state)
 	}
 	if err = enc.Encode(state); err != nil {
 		return err
