@@ -20,7 +20,7 @@ final class AppSourceRulesTests: XCTestCase {
     /// 使わない部品が、その行にあるか。帯の項目（.toolbar { }）は、端末と並ばない設定のシートだけよい。隠す指定（.toolbar(.hidden …)）は項目ではない
     private func usesForbiddenPart(_ line: String, path: String) -> Bool {
         var patterns = [#"\bMenu\s*[({]"#, #"\.contextMenu\b"#, #"\bPicker\s*[({]"#, #"\.pickerStyle\b"#]
-        if !path.hasPrefix("Views/Settings/") { patterns.append(#"\.toolbar\s*(\{|\((?!\.hidden\b))"#) }
+        if !(path.hasPrefix("Views/Settings/") || path == "Views/Viewers/ViewerHost.swift") { patterns.append(#"\.toolbar\s*(\{|\((?!\.hidden\b))"#) }
         return patterns.contains { line.range(of: $0, options: .regularExpression) != nil }
     }
 
@@ -82,6 +82,8 @@ final class AppSourceRulesTests: XCTestCase {
             XCTAssertFalse(usesForbiddenPart(line, path: screen), "止めすぎた: \(line)")
         }
         XCTAssertFalse(usesForbiddenPart(".toolbar {", path: "Views/Settings/SettingsView.swift"), "設定のシートの帯は対象外")
+        XCTAssertFalse(usesForbiddenPart(".toolbar {", path: "Views/Viewers/ViewerHost.swift"), "ビューアの帯（閉じる・残り時間・共有）は対象外")
+        XCTAssertTrue(usesForbiddenPart(".toolbar {", path: "Views/Viewers/ExportButton.swift"), "ビューアの帯は、ViewerHost.swift だけに許す")
         XCTAssertTrue(breaksPresentedRule(".sheet(isPresented: $shown) {"))
         XCTAssertTrue(breaksPresentedRule(".alert(\"題\", isPresented: Binding(get: { a }, set: { _ in })) {"))
         XCTAssertFalse(breaksPresentedRule(".sheet(isPresented: .presented({ a }, closed: { b() })) {"))

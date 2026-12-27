@@ -6,47 +6,68 @@ import IkesuFeatures
 /// 一時の知らせ（viewer.notice）は、ビューアの上に描く（app.showToast はビューアの裏に隠れるため使わない）。
 struct ViewerHost: View {
     let viewer: ViewerModel
+    @Environment(\.colorScheme) private var colorScheme
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            VStack(spacing: 12) {
-                topBar
-                content
-                    .id(shownItem?.origin.openToken)
+        NavigationStack {
+            ZStack {
+                if isMedia { Color.black.ignoresSafeArea() }   // 黒い地は、画像・動画の後ろだけ
+                VStack(spacing: 12) {
+                    content
+                        .id(shownItem?.origin.openToken)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if let message = viewer.message {
-                    Text(message)
-                        .padding()
-                        .accessibilityIdentifier("viewer.message")
-                        .background(TestMark(id: "mark.viewer.message"))
+                    // 一時の知らせは、中身の下の流れの中に出す（動画の「音を出す」と重ならない）
+                    if let notice = viewer.notice {
+                        Text(notice)
+                            .padding(8)
+                            .noteSurface()
+                            .accessibilityIdentifier("viewer.notice")
+                            .background(TestMark(id: "mark.viewer.notice"))
+                    }
+                    if let message = viewer.message {
+                        Text(message)
+                            .padding()
+                            .accessibilityIdentifier("viewer.message")
+                            .background(TestMark(id: "mark.viewer.message"))
+                    }
                 }
+                .padding()
             }
-            .padding()
-            if let notice = viewer.notice {
-                VStack {
-                    Spacer()
-                    Text(notice)
-                        .padding(8)
-                        .background(.thinMaterial, in: Capsule())
-                        .padding(.bottom, 24)
+            .foregroundStyle(isMedia ? .white : .primary)
+            .navigationBarTitleDisplayMode(.inline)
+            // 画像・動画は黒い帯と白い文字。ほかは、システムの地と文字（HTML・書き出しの説明・開けなかった理由）
+            .toolbarColorScheme(isMedia ? .dark : colorScheme, for: .navigationBar)
+            .toolbarBackground(isMedia ? Color.black : Color(uiColor: .systemBackground), for: .navigationBar)
+            .toolbarBackgroundVisibility(isMedia ? .visible : .automatic, for: .navigationBar)
+            .toolbar {
+                // 閉じるは左上、残り時間は真ん中、共有は右上。取得した物が無い時（開けなかった理由だけ）は、残り時間と共有を出さない
+                ToolbarItem(placement: .cancellationAction) {
+                    // 題を渡さない（文字の「閉じる」にせず × にする）。読み上げの名前だけ日本語で付ける
+                    Button(role: .close) { viewer.close() }
+                        .accessibilityLabel("閉じる")
+                        .accessibilityIdentifier("viewer.close")
+                        .background(TestMark(id: "mark.viewer.close"))
+                }
+                if let item = shownItem {
+                    ToolbarItem(placement: .principal) {
+                        Text(item.remaining)
+                            .accessibilityIdentifier("viewer.remaining")
+                            .background(TestMark(id: "mark.viewer.remaining"))
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        ExportButton(viewer: viewer)
+                            .frame(width: 44, height: 44)
+                            .accessibilityIdentifier("viewer.share")
+                    }
                 }
             }
         }
-        .foregroundStyle(.white)
     }
 
-    private var topBar: some View {
-        HStack {
-            Button("閉じる") { viewer.close() }
-                .accessibilityIdentifier("viewer.close")
-            Spacer()
-            if let item = shownItem {
-                Text(item.remaining)
-                    .accessibilityIdentifier("viewer.remaining")
-                ExportButton(viewer: viewer)
-                    .frame(width: 44, height: 44)
-                    .accessibilityIdentifier("viewer.share")
-            }
+    /// 画像・動画を出している間だけ true（黒い地と白い文字は、この時だけ使う）
+    private var isMedia: Bool {
+        switch viewer.presented {
+        case .image(_)?, .video(_)?: return true
+        case .html(_)?, .exportOnly(_, _)?, nil: return false
         }
     }
 
