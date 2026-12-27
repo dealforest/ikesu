@@ -650,9 +650,7 @@ func runEndpointWithClock(session, version string, peer endpoint.Peer, clock gra
 		mailCh:       make(chan mailWrite, 256), mailInFlight: map[int64]bool{}, jobInFlight: map[string]bool{},
 		lastStatus: map[int]string{}, notifyLast: map[int]map[string]time.Time{}, observedStart: map[int]time.Time{}}
 	s.configPath = configPath
-	if imported == nil {
-		s.expectSavedPanes()
-	}
+	saved := s.sessionToRestore(imported != nil)
 	s.loadLedger()
 	if latency.Enabled {
 		s.trace = latency.Open(api.LogPath(dir))
@@ -810,9 +808,9 @@ func runEndpointWithClock(session, version string, peer endpoint.Peer, clock gra
 			s.cleanup()
 			return 1, err
 		}
-	} else if f := s.loadSession(); f != nil {
-		s.app.RestoreSession(f)
-		s.restorePaneHistory(f)
+	} else if saved != nil {
+		s.app.RestoreSession(saved)
+		s.restorePaneHistory(saved)
 		s.scheduleAutoResume()
 	} else {
 		started := s.keepDatabaseClosed()

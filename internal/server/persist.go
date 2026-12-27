@@ -139,11 +139,16 @@ func (s *Server) writeSession(snapshot *sessionSnapshot) bool {
 func (s *Server) panesAreChecked() error {
 	s.saveWriteMu.Lock()
 	defer s.saveWriteMu.Unlock()
-	path := session.Path(s.dir)
-	if f, err := session.Load(path); !s.saveBlocked && err == nil && f != nil && f.UncheckedPanesFrom != 0 {
-		f.UncheckedPanesFrom = 0
-		if err := session.Save(path, f); err != nil {
+	if path := session.Path(s.dir); !s.saveBlocked {
+		f, err := session.Load(path)
+		if err != nil {
 			return err
+		}
+		if f != nil && f.UncheckedPanesFrom != 0 {
+			f.UncheckedPanesFrom = 0
+			if err := session.Save(path, f); err != nil {
+				return err
+			}
 		}
 	}
 	s.uncheckedFrom.Store(0)

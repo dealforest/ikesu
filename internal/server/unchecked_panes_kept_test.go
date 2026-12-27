@@ -153,21 +153,21 @@ func TestPaneGetsANewNumberWhenOnlyTheListOfNumbersFails(t *testing.T) {
 }
 
 // savedUnchecked is a server before it restores one pane, with this leaf and record.
-func savedUnchecked(t *testing.T, leaf, record int) *Server {
+func savedUnchecked(t *testing.T, leaf, record, from int) *Server {
 	t.Helper()
 	s := newTestServer(t, "test")
 	f := s.app.State().Snapshot()
 	tab := &f.Workspaces[0].Tabs[0]
 	tab.Layout, tab.Order, tab.Focused = &session.Node{Leaf: leaf}, []int{leaf}, leaf
 	tab.Panes = []session.Pane{{ID: record, Cwd: "/"}}
-	f.UncheckedPanesFrom = 1
+	f.UncheckedPanesFrom = from
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := session.Save(session.Path(s.dir), f); err != nil {
 		t.Fatal(err)
 	}
-	s.expectSavedPanes()
+	s.expectSavedPanes(s.loadSession())
 	return s
 }
 
@@ -175,7 +175,7 @@ func savedUnchecked(t *testing.T, leaf, record int) *Server {
 // next server must not take these records for those of older panes.
 func TestCheckIsSavedBeforeTheDatabaseIsUsed(t *testing.T) {
 	teststate.Lock(t)
-	s := savedUnchecked(t, 1, 1)
+	s := savedUnchecked(t, 1, 1, 1)
 	store, err := s.db()
 	if err != nil {
 		t.Fatal(err)
@@ -188,23 +188,30 @@ func TestCheckIsSavedBeforeTheDatabaseIsUsed(t *testing.T) {
 
 func TestDatabaseStaysClosedWhenTheCheckCannotBeSaved(t *testing.T) {
 	teststate.Lock(t)
-	s := savedUnchecked(t, 1, 1)
-	if err := os.Chmod(s.dir, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	_, err := s.db()
-	if err := os.Chmod(s.dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err == nil || s.uncheckedFrom.Load() != 1 {
-		t.Fatalf("opened, unchecked from p%d: %v", s.uncheckedFrom.Load(), err)
+	s := savedUnchecked(t, 1, 1, 1)
+	file := session.Path(s.dir)
+	for _, c := range []struct { // it cannot be written, or not even be read
+		path       string
+		mode, back os.FileMode
+	}{{s.dir, 0o500, 0o700}, {file, 0, 0o600}} {
+		if err := os.Chmod(c.path, c.mode); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(1100 * time.Millisecond) // the server does not try again earlier
+		_, err := s.db()
+		if err := os.Chmod(c.path, c.back); err != nil {
+			t.Fatal(err)
+		}
+		if err == nil || !strings.Contains(err.Error(), "permission denied") || s.uncheckedFrom.Load() != 1 {
+			t.Fatalf("%s: unchecked from p%d, %v", c.path, s.uncheckedFrom.Load(), err)
+		}
 	}
 }
 
 // A damaged file is repaired when it is restored. The check needs the numbers after that.
 func TestCheckUsesTheNumbersOfTheRepairedFile(t *testing.T) {
 	teststate.Lock(t)
-	s := savedUnchecked(t, 1, 9)
+	s := savedUnchecked(t, 9, 8, 8) // becomes p1
 	store, err := dispatch.Open(dispatch.DBPath(s.session))
 	if err != nil {
 		t.Fatal(err)

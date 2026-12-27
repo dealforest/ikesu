@@ -201,14 +201,22 @@ func (s *Server) listPaneNumbers(store *dispatch.Store) (map[int]bool, error) {
 	return used, err
 }
 
+// sessionToRestore reads the saved session once, for the check and to restore it.
+func (s *Server) sessionToRestore(live bool) *session.File {
+	if live {
+		return nil
+	}
+	f := s.loadSession()
+	s.expectSavedPanes(f)
+	return f
+}
+
 // expectSavedPanes, before the database opens, makes the check know the saved panes
 // that are not restored yet and whose numbers the previous server could not check.
-func (s *Server) expectSavedPanes() {
-	f, err := session.Load(session.Path(s.dir))
-	if err != nil || f == nil || f.UncheckedPanesFrom <= 0 { // loadSession tells the error
+func (s *Server) expectSavedPanes(f *session.File) {
+	if f == nil || f.UncheckedPanesFrom <= 0 {
 		return
 	}
-	f.Validate() // may change numbers, as before they are restored
 	s.startingMu.Lock()
 	defer s.startingMu.Unlock()
 	s.savedPanes = map[int]bool{}

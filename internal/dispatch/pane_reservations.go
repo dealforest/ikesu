@@ -26,11 +26,10 @@ func (s *Store) ReservedPaneIDs(session string) (map[int]bool, error) {
 		if !IsGlobalPaneID(value) {
 			continue
 		}
-		id, err := strconv.Atoi(strings.TrimPrefix(value, "p"))
-		if err != nil {
-			return nil, err
+		// A pane never gets a number above this, and counting on from it must not overflow.
+		if id, err := strconv.ParseInt(strings.TrimPrefix(value, "p"), 10, 32); err == nil {
+			out[int(id)] = true
 		}
-		out[id] = true
 	}
 	return out, st.Err()
 }

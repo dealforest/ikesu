@@ -278,6 +278,9 @@ func (f *File) Validate() (warnings []string) {
 	if numberingBad {
 		warnings = append(warnings, "saved pane numbers are missing, zero, duplicated, or inconsistent with the layouts; renumbered all panes")
 		f.renumber()
+		if f.UncheckedPanesFrom != 0 { // it was for the numbers before
+			f.UncheckedPanesFrom = 1
+		}
 	}
 	// Workspace and tab ids get the same uniqueness treatment; they are
 	// display-only so a renumber is silent.
