@@ -115,7 +115,8 @@ protocol RecognitionSteps: Sendable {
     func analyze(_ inputs: TrackedInputs<Input>) async throws
     /// 結果を読み、1区間ごとに onPiece を呼ぶ（onPiece が投げたら、そのまま投げる）
     func readResults(_ onPiece: @escaping @Sendable (VoicePiece) throws -> Void) async throws
-    /// 今すぐ止める（analyze・readResults が待っていれば、戻す）
+    /// 今すぐ止める（analyze・readResults が待っていれば、戻す）。
+    /// **契約: cancelNow() が呼ばれた後に始まる analyze・readResults は、認識の作業を始めずに投げる。待っている途中で取り消された時も、作業を再開せずに戻る**（取り消しの後に、認識器を動かさない。TranscriptionRun は、取り消しの後に新しい子を作らないが、入口と作業の間の競合は、段の側で守る）
     func cancelNow() async
 }
 

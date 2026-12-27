@@ -32,6 +32,7 @@ private struct FakeAnalyze: Sendable {
     var gated = false
     var waitForReadStart = false     // 読み役が始まる（counts.read == 1）まで待ってから、結果を投げる・返す
     var outcome: FakeOutcome = .ok
+    var hopBeforeWork = false        // 入口の後で、取り消し（cancelNow）が来るまで待つ（認識の作業を始める前に、取り消しが来る順）
 }
 
 /// readResults の偽物の振る舞い
@@ -40,6 +41,7 @@ private struct FakeRead: Sendable {
     var gated = false
     var waitForAnalyzeStart = false   // 進め役が始まった（門を通った）まで待ってから、結果を投げる・返す
     var outcome: FakeOutcome = .ok
+    var hopBeforeWork = false        // 入口の後で、取り消し（cancelNow）が来るまで待つ
 }
 
 /// 変換の偽物の振る舞い（1つの音ごとに出す入力・終わりに出す入力・失敗させるか）
@@ -60,6 +62,11 @@ private final class FakeSteps: RecognitionSteps, Sendable {
         var sawCancelled: [Bool] = []      // 門で待っていた子が戻った時に、その子が取り消されていたか
         var analyzeFinished = false
         var readFinished = false
+        var cancelNowCalled = false        // cancelNow が呼ばれた（以後の analyze・readResults は、作業を始めずに投げる = 契約）
+        var startedAnalyze = 0             // 作業を始めた analyze の数（取り消し後は増えない）
+        var startedRead = 0                // 作業を始めた readResults の数
+        var analyzeExited = false          // analyze の Task が戻った（どの戻り方でも残らない事を見る）
+        var readExited = false
         var flushes = 0                    // 変換の終わり（flush）を呼んだ回数。送り役が、閉じる前まで済ませた事を見る
     }
 
@@ -85,6 +92,10 @@ private final class FakeSteps: RecognitionSteps, Sendable {
     var sawCancelled: [Bool] { state.withLock { $0.sawCancelled } }
     var analyzeFinished: Bool { state.withLock { $0.analyzeFinished } }
     var readFinished: Bool { state.withLock { $0.readFinished } }
+    var startedAnalyze: Int { state.withLock { $0.startedAnalyze } }
+    var startedRead: Int { state.withLock { $0.startedRead } }
+    var analyzeExited: Bool { state.withLock { $0.analyzeExited } }
+    var readExited: Bool { state.withLock { $0.readExited } }
     var flushes: Int { state.withLock { $0.flushes } }
 
     /// 門で待っている子を、開ける（以後の待ちも通る）
@@ -111,9 +122,19 @@ private final class FakeSteps: RecognitionSteps, Sendable {
             })
     }
 
+    /// 取り消された後の呼び出し・取り消しとの競合は、作業を始めずに投げる（契約。OS の段も同じに守る）
+    private func refuseIfCancelled() throws {
+        if state.withLock({ $0.cancelNowCalled }) { throw CancellationError() }
+    }
+
     func analyze(_ inputs: TrackedInputs<Int>) async throws {
+        defer { state.withLock { $0.analyzeExited = true } }
         state.withLock { $0.counts.analyze += 1 }
         analyzeStarted.open()
+        try refuseIfCancelled()
+        if analyzePlan.hopBeforeWork { await release.wait() }
+        try refuseIfCancelled()   // 待っている間に取り消されていたら、作業は始めない
+        state.withLock { $0.startedAnalyze += 1 }
         switch analyzePlan.reading {
         case .all:
             for await input in inputs { state.withLock { $0.received.append(input) } }
@@ -138,8 +159,13 @@ private final class FakeSteps: RecognitionSteps, Sendable {
     }
 
     func readResults(_ onPiece: @escaping @Sendable (VoicePiece) throws -> Void) async throws {
+        defer { state.withLock { $0.readExited = true } }
         state.withLock { $0.counts.read += 1 }
         readStarted.open()
+        try refuseIfCancelled()
+        if readPlan.hopBeforeWork { await release.wait() }
+        try refuseIfCancelled()
+        state.withLock { $0.startedRead += 1 }
         for piece in readPlan.pieces { try onPiece(piece) }
         if readPlan.waitForAnalyzeStart { await analyzeStarted.wait() }
         if readPlan.gated { await hold() }
@@ -148,7 +174,7 @@ private final class FakeSteps: RecognitionSteps, Sendable {
     }
 
     func cancelNow() async {
-        state.withLock { $0.counts.cancelNow += 1 }
+        state.withLock { $0.counts.cancelNow += 1; $0.cancelNowCalled = true }
         release.open()
     }
 }
@@ -592,6 +618,41 @@ private func collect<S: RecognitionSteps>(_ run: TranscriptionRun<S>) -> (box: O
         fake.open()   // 読み手の取り消しは、送り役が閉じた後に起きる
         let end = await run.result()
         XCTAssertEqual(end, .failed(""), "読み手が取り消されて戻った。終わりまで読んだ、とは数えない")
+    }
+
+    /// 契約: 認識器の入口に入った後で取り消しが来ても、作業は始めず、子の Task は残らない（OS の段の、待ちの途中の取り消し）
+    func testCancelBetweenEntryAndWorkNeverStartsSteps() async {
+        let fake = FakeSteps(analyze: FakeAnalyze(reading: .all, hopBeforeWork: true),
+                             read: FakeRead(pieces: [final("確定", 0, 1)], hopBeforeWork: true))
+        let run = TranscriptionRun(steps: fake)
+        run.append(frame())
+        run.begin()
+        let entered = await settle { fake.counts.analyze == 1 && fake.counts.read == 1 }
+        XCTAssertTrue(entered, "両方の子が、入口に入っていない")
+        run.cancel()
+        let end = await run.result()
+        XCTAssertEqual(end, .cancelled)
+        let exited = await settle { fake.analyzeExited && fake.readExited }
+        XCTAssertTrue(exited, "取り消された子の Task が、戻らずに残っている")
+        XCTAssertEqual(fake.startedAnalyze, 0, "取り消しの後に、解析の作業を始めた")
+        XCTAssertEqual(fake.startedRead, 0, "取り消しの後に、読み取りの作業を始めた")
+    }
+
+    /// 契約（直接）: cancelNow の後に呼ばれた analyze・readResults は、始めずに投げる
+    func testCallsAfterCancelNowNeverStart() async {
+        let fake = FakeSteps()
+        await fake.cancelNow()
+        let inputs = TrackedInputs(base: AsyncStream<Int> { $0.finish() }, senderFinished: OSAllocatedUnfairLock(initialState: true))
+        do {
+            try await fake.analyze(inputs)
+            XCTFail("取り消しの後の analyze が、戻った")
+        } catch {}
+        do {
+            try await fake.readResults { _ in }
+            XCTFail("取り消しの後の readResults が、戻った")
+        } catch {}
+        XCTAssertEqual(fake.startedAnalyze, 0)
+        XCTAssertEqual(fake.startedRead, 0)
     }
 
     /// 入力を閉じた後も、進め役が残りを読まずに返ったら、失敗。対照: 終わりまで読んで返ると成功
