@@ -18,7 +18,7 @@ Go 1.27.5、スキーマ 2
 | existing lint, pure-package race, fuzz, TLC, vulnerability scan | CI |
 | full tests and full race | mini only |
 
-基盤全体の SHA-256 は `3b998f785edc877eea02fe73df6cc89095adba854d19a236f1461fe739e54f7d`。仮定の SHA-256 は `e8c1730a15acbd3ab179ad9d90bad858d2d87563bfb03f52e3593f45878bc140`。
+基盤全体の SHA-256 は `1688ff105fa8753053b36e419a109aec92da897b20dfb437a972212a41209872`。仮定の SHA-256 は `e8c1730a15acbd3ab179ad9d90bad858d2d87563bfb03f52e3593f45878bc140`。
 
 - .github/workflows/ci.yml `8c1f486217390843240c77a5fe749767cf6d4f8917394fdcd3d31ea4f68ad74a`
 - .golangci.yml `8b9fce3436cd6b4f3bb07f035e184c998430722819f4102854b8829fa8de97c0`
@@ -734,7 +734,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/session | 1 | 16 | 6 | 6 | 16 | 6 | 6 |
 | github.com/kazuph/ikesu/internal/sidebarplugin | 1 | 2 | 4 | 8 | 2 | 4 | 8 |
 | github.com/kazuph/ikesu/internal/snapshot | 2 | 2 | 2 | 2 | 2 | 2 | 2 |
-| github.com/kazuph/ikesu/internal/teststate | 4 | 0 | 2 | 2 | 0 | 2 | 2 |
+| github.com/kazuph/ikesu/internal/teststate | 8 | 0 | 2 | 2 | 0 | 2 | 2 |
 | github.com/kazuph/ikesu/internal/tui | 171 | 54 | 64 | 126 | 54 | 64 | 126 |
 | github.com/kazuph/ikesu/internal/weblink | 1 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/worktree | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
@@ -745,7 +745,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 849 | 981 | 893 | 1261 | 997 | 895 | 1266 |
+| 合計 | 853 | 981 | 893 | 1261 | 997 | 895 | 1266 |
 
 ## 有界全数検査 (1 件)
 

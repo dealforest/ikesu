@@ -5,7 +5,7 @@
   "tcb": {
     "go": "1.27.5",
     "tool_inputs": {
-      "sha256": "3b998f785edc877eea02fe73df6cc89095adba854d19a236f1461fe739e54f7d",
+      "sha256": "1688ff105fa8753053b36e419a109aec92da897b20dfb437a972212a41209872",
       "files": [
         ".github/workflows/assure-delta.yml",
         ".github/workflows/ci.yml",
@@ -5846,23 +5846,51 @@
       {
         "kind": "discarded-error",
         "path": "internal/teststate/child_test.go",
-        "decl": "TestRootOfAKilledChildIsRemovedByTheParent",
+        "decl": "TestCleanupLeavesTheNoteOfALateChild",
         "ordinal": 1,
         "text": "cmd.Process.Kill()"
       },
       {
         "kind": "discarded-error",
         "path": "internal/teststate/child_test.go",
-        "decl": "TestRootOfAKilledChildIsRemovedByTheParent",
+        "decl": "TestCleanupLeavesTheNoteOfALateChild",
         "ordinal": 2,
         "text": "cmd.Wait()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/teststate/child_test.go",
+        "decl": "TestFirstBinaryRemovesTheRootsOfEndedChildren",
+        "ordinal": 1,
+        "text": "cmd.Process.Kill()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/teststate/child_test.go",
+        "decl": "TestFirstBinaryRemovesTheRootsOfEndedChildren",
+        "ordinal": 2,
+        "text": "cmd.Wait()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/teststate/child_test.go",
+        "decl": "TestFirstBinaryRemovesTheRootsOfEndedChildren",
+        "ordinal": 3,
+        "text": "cmd.Process.Kill()"
       },
       {
         "kind": "discarded-error",
         "path": "internal/teststate/isolate.go",
         "decl": "Run",
         "ordinal": 1,
-        "text": "os.RemoveAll(children)"
+        "text": "os.Remove(note)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/teststate/isolate.go",
+        "decl": "Run",
+        "ordinal": 2,
+        "text": "os.Remove(filepath.Dir(note))"
       },
       {
         "kind": "discarded-error",
