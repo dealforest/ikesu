@@ -192,14 +192,19 @@ import IkesuLink
         }
         switch readiness {
         case .ready(let ticket):
+            let rec: any SpeechRecording
             do {
-                let rec = try ticket.start(onEvent: { [weak self] event in self?.speechEvent(event, number: n) })   // 投げる前に、券の側が片付けてある
-                session?.recording = rec
+                rec = try ticket.start(onEvent: { [weak self] event in self?.speechEvent(event, number: n) })   // 投げる前に、券の側が片付けてある
             } catch {
+                // 始める最中に取り消し・片付けが来ていたら、もう片付いている。何も出さない
+                guard number == n else { return }
                 endSession()
                 message = "録音を始められませんでした: " + Self.failureText(error)
                 return
             }
+            // 始める最中に取り消し・片付けが来ていたら、できた録音は止めて、何も出さずに戻る（取っ手を入れない）
+            guard number == n else { rec.cancel(); return }
+            session?.recording = rec
             preparing = nil
             state = .recording
         case .denied:
