@@ -516,6 +516,105 @@ struct NotReady: Error {}
         _ = secondStarted
     }
 
+    /// 録音中に認識が失敗した時: 片付けは1回・知らせも1回。結果は失敗の文を投げる（V5b）
+    func testFailureWhileRecordingCleansUpOnceAndIsReportedOnce() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        var events: [SpeechEvent] = []
+        var endWhenReported: RecordingEnd?   // 知らせの時点で、もう終わりが決まっているか（finish → onEvent の順）
+        let recording = try await readyRecording(adapter)
+        let started = try recording.start(onEvent: { events.append($0); endWhenReported = recording.end })
+        fake.log.clear()
+        fake.ports[0].finish(.failed("認識の失敗"))
+        let reported = await waitUntil { events.count == 1 }
+        XCTAssertTrue(reported)
+        XCTAssertEqual(events, [.failed("認識の失敗")])
+        XCTAssertEqual(fake.log.all, cancelOrder, "片付けが1回分ではない")
+        XCTAssertEqual(endWhenReported, .failed(.failed("認識の失敗")), "知らせの時点で、終わりが決まっていない（finish の前に知らせた）")
+        do {
+            _ = try await valueWithin(Task { try await started.result() })
+            XCTFail("失敗した録音の結果が返った")
+        } catch {
+            XCTAssertEqual(error as? SpeechFailure, .failed("認識の失敗"))
+        }
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertEqual(events.count, 1, "知らせが2回出た")
+    }
+
+    /// 止める前に認識が「終わった」と返ったら、失敗として知らせる（文は空）
+    func testFinishedBeforeStopIsReportedAsFailure() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        var events: [SpeechEvent] = []
+        let started = try await readyRecording(adapter).start(onEvent: { events.append($0) })
+        fake.ports[0].finish(.finished("途中で終わった"))
+        let reported = await waitUntil { events.count == 1 }
+        XCTAssertTrue(reported)
+        XCTAssertEqual(events, [.failed("")])
+        do {
+            _ = try await valueWithin(Task { try await started.result() })
+            XCTFail("止める前に終わった結果が返った")
+        } catch {
+            XCTAssertEqual(error as? SpeechFailure, .failed(""))
+        }
+    }
+
+    /// 止めた後の失敗は知らせない（結果の待ちが投げる）
+    func testFailureAfterStopIsNotReportedButResultThrows() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        var events: [SpeechEvent] = []
+        let recording = try await readyRecording(adapter)
+        let started = try recording.start(onEvent: { events.append($0) })
+        try feedOneFrame(fake.tapBlock)
+        started.stopAudio()
+        let waiting = Task { try await started.result() }
+        fake.ports[0].finish(.failed("後の失敗"))
+        do {
+            _ = try await valueWithin(waiting)
+            XCTFail("止めた後の失敗が、結果として返った")
+        } catch {
+            XCTAssertEqual(error as? SpeechFailure, .failed("後の失敗"))
+        }
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertEqual(events, [], "止めた後の失敗を知らせた")
+    }
+
+    /// 開始の直後に認識が失敗しても、片付けは1回で、次の券で始められる（V5b）
+    func testRecognitionFailureRightAfterStartCleansUpOnceAndRestarts() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        var events: [SpeechEvent] = []
+        let first = try await readyRecording(adapter)
+        _ = try first.start(onEvent: { events.append($0) })
+        fake.log.clear()
+        fake.ports[0].finish(.failed("直後の失敗"))
+        let reported = await waitUntil { events.count == 1 }
+        XCTAssertTrue(reported)
+        XCTAssertEqual(events, [.failed("直後の失敗")])
+        XCTAssertEqual(fake.log.all, cancelOrder, "片付けが1回分ではない")
+        let next = try await readyRecording(adapter)
+        fake.log.clear()
+        _ = try next.start(onEvent: { _ in })
+        XCTAssertEqual(fake.log.all, startOrder, "失敗の後に、新しい券で始められない")
+        next.cancel()
+    }
+
+    /// 録音中に、認識の段が NSError を投げたら、その文を知らせる（本物の TranscriptionRun と偽の段）
+    func testOSErrorTextReachesTheEvent() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        var events: [SpeechEvent] = []
+        let error = NSError(domain: "AnalyzerTest", code: 9, userInfo: [NSLocalizedDescriptionKey: "認識エラー"])
+        let steps = FakeAnalyzerSteps(readError: error)
+        let recording = Recording(platform: fake, port: TranscriptionRun(steps: steps), registry: adapter)
+        _ = try recording.start(onEvent: { events.append($0) })
+        try feedOneFrame(fake.tapBlock)   // 音が1つ届いてから、段が失敗する
+        let reported = await waitUntil { events.count == 1 }
+        XCTAssertTrue(reported)
+        XCTAssertEqual(events, [.failed("認識エラー")])
+    }
+
     func testCancelCleansUpInTheSameOrderAsStop() async throws {
         let fake = FakeAnalyzerPlatform()
         let adapter = SpeechAnalyzerAdapter(platform: fake)

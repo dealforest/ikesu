@@ -229,22 +229,24 @@ enum RecordingEnd: Equatable {
         if interruptedWhileStarting { throw SpeechFailure.failed("電話などで音声が止められました") }
     }
 
-    /// 認識の結果が返った（MainActor で採る）。止めた後の成功だけを、成功として採る
+    /// 認識の結果が返った（MainActor で採る）。止めた後の成功だけを、成功として採る。録音中に決まった失敗は、知らせる（止める前の成功は、失敗の文 ""）
     private func resultArrived(_ run: RunEnd) {
         guard end == nil else { return }
+        let wasRecording = phase == .recording
         switch run {
         case .finished(let text) where phase == .stopped:
             finish(.succeeded(text))
         case .failed(let message):
-            finish(.failed(.failed(message)))
+            finish(.failed(.failed(message)), notify: wasRecording ? .failed(message) : nil)
         default:
-            finish(.failed(.failed("")))   // 止める前に終わった・取り消された
+            finish(.failed(.failed("")), notify: wasRecording ? .failed("") : nil)   // 止める前に終わった・取り消された
         }
     }
 
-    /// 終わりを決める、ただ1つの入口。2回目からは何もしない
-    private func finish(_ end: RecordingEnd) {
+    /// 終わりを決める、ただ1つの入口。2回目からは何もしない。知らせ（notify）は、終わりが決まった後に、1回だけ、同じ onEvent へ渡す（finish → onEvent の順）。渡し終えたら、onEvent を手放す
+    private func finish(_ end: RecordingEnd, notify event: SpeechEvent? = nil) {
         guard self.end == nil else { return }
+        let handler = onEvent
         self.end = end
         partialTask?.cancel()
         partialTask = nil
@@ -253,6 +255,8 @@ enum RecordingEnd: Equatable {
         // 録音装置を持っていなかった時も、認識器は止める（成功の時は、結果が来ているので止めない）
         if !wasHolding, !end.succeeded { port.cancel() }
         phase = .stopped
+        onEvent = nil
+        if let event { handler?(event) }
     }
 
     /// 録音装置を片付ける。持っている時だけ動き、最初に holdsAudio を false にする（1回だけ）。順は、観測 → tap → エンジン → 認識器 → 音声セッション → 登録
