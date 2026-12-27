@@ -220,10 +220,14 @@ final class S15SettingsTests: E2ECase {
         // 行の文を触っても、確認は出ない
         rowA.tap()
         XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 3), "PC の名前を触っただけで、外すの確認が出た")
-        // 全幅のはじき（画面の右端から左の端の外まで）。確認は出ず、行も残る
-        let rowY = (rowA.frame.midY - app.frame.minY) / app.frame.height
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: rowY))
-            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.0, dy: rowY)))
+        // 全幅のはじき（行の右端から左端まで。画面の端は使わない: iPad では、設定が真ん中に小さく出て、画面の端は行の外）。確認は出ず、行も残る
+        let cell = app.cells.containing(.any, identifier: "settings.machine.A").firstMatch
+        func swipeWholeRow() {
+            cell.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
+                .press(forDuration: 0.1, thenDragTo: cell.coordinate(withNormalizedOffset: CGVector(dx: 0.0, dy: 0.5)))
+        }
+        XCTAssertGreaterThan(cell.frame.width, 300, "（前提）行の枠が取れていない: \(cell.frame)")
+        swipeWholeRow()
         XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 3), "全幅のはじきで、外すの確認が出た")
         XCTAssertTrue(rowA.exists, "全幅のはじきで、A が一覧から消えた")
         // はじきで出た「外す」→ 確認 →「やめる」で、A は残る
@@ -236,8 +240,7 @@ final class S15SettingsTests: E2ECase {
         XCTAssertTrue(rowA.exists, "「やめる」で A が消えた")
         // もう一度はじき → 「外す」→ 確認の「外す」で、A が一覧から消える
         rowA.tap()
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: rowY))
-            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.0, dy: rowY)))
+        swipeWholeRow()
         XCTAssertTrue(waitHittable(swipeA, timeout: 10), "もう一度のはじきで「外す」が出ない")
         swipeA.tap()
         XCTAssertTrue(app.alerts.staticTexts["A を外しますか？"].firstMatch.waitForExistence(timeout: 10), "2回目の確認が出ない")
