@@ -57,12 +57,23 @@ func (t *handoffTimes) finish(err error) {
 const (
 	handoffTimesFile  = "live-handoffs.log"
 	handoffTimesLimit = 100
+	handoffTimesWait  = 200 * time.Millisecond
 )
 
-// save adds the record to the newest ones in dir, one JSON object per line.
+// save adds the record to the newest ones in dir, one JSON object per line. A
+// slow disk must not hold up the answer to the handoff or the panes, so a
+// record that takes too long is left to finish, or to be lost at the exit.
 func (t *handoffTimes) save(dir string) {
-	if err := t.write(filepath.Join(dir, handoffTimesFile)); err != nil {
-		fmt.Fprintln(os.Stderr, "ikesu handoff times:", err)
+	saved := make(chan struct{})
+	go func() {
+		defer close(saved)
+		if err := t.write(filepath.Join(dir, handoffTimesFile)); err != nil {
+			fmt.Fprintln(os.Stderr, "ikesu handoff times:", err)
+		}
+	}()
+	select {
+	case <-saved:
+	case <-time.After(handoffTimesWait):
 	}
 }
 

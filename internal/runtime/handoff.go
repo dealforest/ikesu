@@ -9,7 +9,6 @@ import (
 	"golang.org/x/sys/unix"
 	"maps"
 	"os"
-	"runtime/debug"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -146,6 +145,9 @@ func (s *Supervisor) PauseHandoffContext(ctx context.Context) ([]PaneTransfer, [
 		states[i], packed[i], err = s.Get(ids[i]).packForHandoff()
 		return err
 	})
+	if err == nil {
+		err = ctx.Err() // canceled while the last panes were packed
+	}
 	for _, f := range packed {
 		if f != nil {
 			files = append(files, f)
@@ -264,28 +266,34 @@ func (s *Supervisor) resumePaneLocked(p *Pane) {
 	p.resumeWriterAfterHandoff()
 }
 
-func (s *Supervisor) ImportHandoff(states []PaneTransfer, files []*os.File) error {
+func (s *Supervisor) ImportHandoff(states []PaneTransfer, files []*os.File) (err error) {
 	if len(states) != len(files) {
 		return fmt.Errorf("handoff PTY count mismatch")
 	}
 	panes := make([]*Pane, len(states))
+	defer func() {
+		if err == nil {
+			return
+		}
+		for _, p := range panes { // the supervisor does not own them yet
+			if p != nil {
+				p.closePTY()
+			}
+		}
+	}()
 	for i, v := range states {
 		panes[i] = s.newPane(v.ID, v.Cwd, 1, 1)
 		if err := panes[i].installPTY(files[i]); err != nil {
 			return err
 		}
 	}
-	// The packed panes can be hundreds of megabytes. Let go of each one once it
-	// is restored, and collect more often, so that restoring a few together
-	// needs no more memory than one after another.
-	gc := debug.SetGCPercent(40)
-	err := eachPaneAtOnce(len(states), func(i int) error {
+	// The packed panes can be hundreds of megabytes: let go of each one once it
+	// is restored.
+	if err := eachPaneAtOnce(len(states), func(i int) error {
 		data := states[i].Terminal
 		states[i].Terminal = nil
 		return panes[i].emu.UnmarshalHandoff(data)
-	})
-	debug.SetGCPercent(gc)
-	if err != nil {
+	}); err != nil {
 		return err
 	}
 	for i, v := range states {

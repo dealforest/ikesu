@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"image/color"
@@ -151,6 +152,8 @@ func TestHandoffFailureOfOnePaneKeepsAllRunning(t *testing.T) {
 }
 
 func TestEachPaneAtOnceIsBoundedAndReportsTheFirstFailure(t *testing.T) {
+	giveUp, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
 	var running, most, ran atomic.Int64
 	full := make(chan struct{})
 	var once sync.Once
@@ -164,21 +167,24 @@ func TestEachPaneAtOnceIsBoundedAndReportsTheFirstFailure(t *testing.T) {
 		}
 		select {
 		case <-full: // everyone waits until as many as allowed run
-		case <-time.After(2 * time.Second):
+		case <-giveUp.Done():
 		}
-		ran.Add(1)
+		if ran.Add(1) <= handoffPanesAtOnce {
+			time.Sleep(50 * time.Millisecond) // one too many would start by now
+		}
 		return nil
 	}); err != nil || ran.Load() != 50 || most.Load() != handoffPanesAtOnce {
 		t.Errorf("ran %d, %d at once, %v", ran.Load(), most.Load(), err)
 	}
 	first, later := errors.New("first"), errors.New("later")
 	laterDone := make(chan struct{})
-	ran.Store(0)
 	err := eachPaneAtOnce(50, func(i int) error {
-		ran.Add(1)
 		switch i {
 		case 1:
-			<-laterDone // fails last, but stands first
+			select {
+			case <-laterDone: // fails last, but stands first
+			case <-giveUp.Done():
+			}
 			return first
 		case 2:
 			close(laterDone)
@@ -191,5 +197,62 @@ func TestEachPaneAtOnceIsBoundedAndReportsTheFirstFailure(t *testing.T) {
 	}
 	if err := eachPaneAtOnce(0, func(int) error { return first }); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestHandoffImportFailureClosesWhatItOpened(t *testing.T) {
+	teststate.Lock(t)
+	s, next := NewSupervisor(), NewSupervisor()
+	defer s.KillAll()
+	defer next.KillAll()
+	const count = handoffPanesAtOnce + 1
+	echoPanes(t, s, count)
+	before := openFiles(t)
+	states, files, err := s.PauseHandoff()
+	if err != nil {
+		t.Fatal(err)
+	}
+	states[1].Terminal = []byte("not a terminal")
+	if err := next.ImportHandoff(states, files); err == nil {
+		t.Fatal("restored a broken pane")
+	}
+	if after := openFiles(t); after != before {
+		t.Errorf("%d open files, %d before", after, before)
+	}
+	s.ResumeHandoff() // the next server failed: this one goes on
+	for id := 1; id <= count; id++ {
+		s.Input(id, fmt.Appendf(nil, "still %d\n", id))
+		waitPaneText(t, s.Get(id), fmt.Sprintf("got still %d", id))
+	}
+}
+
+// cancelAfter is canceled once ctx.Err was asked n times.
+type cancelAfter struct {
+	context.Context
+	left atomic.Int64
+}
+
+func (c *cancelAfter) Err() error {
+	if c.left.Add(-1) < 0 {
+		return context.Canceled
+	}
+	return nil
+}
+
+func TestHandoffCanceledWhilePackingTheLastPanes(t *testing.T) {
+	teststate.Lock(t)
+	s := NewSupervisor()
+	defer s.KillAll()
+	echoPanes(t, s, 2)
+	// Asked once for the guard work and twice per pane before packing ends.
+	ctx := &cancelAfter{Context: context.Background()}
+	ctx.left.Store(5)
+	states, files, err := s.PauseHandoffContext(ctx)
+	if !errors.Is(err, context.Canceled) || states != nil || files != nil {
+		t.Fatalf("%d states, %d files, %v", len(states), len(files), err)
+	}
+	for id := 1; id <= 2; id++ {
+		s.Input(id, []byte("on\n"))
+		waitPaneText(t, s.Get(id), "got on")
 	}
 }
