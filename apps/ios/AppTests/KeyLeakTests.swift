@@ -661,11 +661,11 @@ import IkesuProtocol
 
     // MARK: 欄の道（Return と、待つ CTRL の後の1字）
 
-    /// 欄の道: 欄の Return（onSubmit）と、CTRL を待たせた後の1字（onChange）は、何も出ていない時だけ送る。
+    /// 欄の道の試験2本の共通の手順: 欄の Return（onSubmit）と、CTRL を待たせた後の1字（onChange）は、何も出ていない時だけ送る。
     /// 場面ごとに、(1) 欄の文 q の Return（送る道は "q"）・(2) 空の欄の Return（0x0D）・(3) CTRL を待たせてから 1字 a（0x01）を渡す。
     /// 上に物が出ている間は3つとも 0 バイト。欄の文（q・a）と、待っている CTRL は残る（送らずに取っておく）。
     /// 外付けの Ctrl+a（部品へ渡す物）は別の道なので、testL15FieldKeysSendOnlyWhenNothingIsShown とは別に見る。
-    func testL15FieldPathsSendOnlyWhenNothingIsShown() async throws {
+    private func fieldPathDelivery() throws -> (String, Bool) async -> Void {
         let field = try XCTUnwrap(findTextField(window))
         window.makeKey()
         XCTAssertTrue(field.becomeFirstResponder(), "（前提）入力欄にカーソルが入る")
@@ -719,42 +719,54 @@ import IkesuProtocol
                 XCTAssertFalse(ctrlLeft, "\(label) (3): CTRL は1字で使われて外れる")
             }
         }
+        return deliver
+    }
+
+    /// 欄の道（上の3つ）は、設定・PC 名の一覧・狭い幅のパネルが出ている間、送らない
+    func testL15FieldPathsSendOnlyWhenNothingIsShown() async throws {
+        let deliver = try fieldPathDelivery()
         // 何も出ていない（対照）
-        await deliver("何も出ていない", shown: false)
+        await deliver("何も出ていない", false)
         // 設定
         app.openSettings()
         try await waitFor { self.hasMark("mark.settings.deviceLine") }
-        await deliver("設定", shown: true)
+        await deliver("設定", true)
         app.closeSettings()
         try await waitFor { !self.hasMark("mark.settings.deviceLine") }
         // PC 名の一覧
         app.setMachineListShown(true)
         try await waitFor { self.hasMark("mark.screen.machines") }
-        await deliver("PC 名の一覧", shown: true)
+        await deliver("PC 名の一覧", true)
         app.setMachineListShown(false)
         try await waitFor { !self.hasMark("mark.screen.machines") }
         // 狭い幅のパネル
         widthBox.width = .compact
         app.setDecisionsShown(true)
         try await waitFor { self.hasMark("mark.decisions.panel") }
-        await deliver("狭い幅のパネル", shown: true)
+        await deliver("狭い幅のパネル", true)
         app.setDecisionsShown(false)
         try await waitFor { !self.hasMark("mark.decisions.panel") }
+    }
+
+    /// 同じ3つの道を、残りの場面（ビューア・写真の選択・📎）で見る。1本では5秒を超えるので分けた
+    func testL15FieldPathsStopUnderViewerAndPickers() async throws {
+        let deliver = try fieldPathDelivery()
+        await deliver("何も出ていない", false)   // 対照: この組でも、出ていない時は届く
         // ビューア（壊れた画像の文）
         try await openBrokenViewer()
-        await deliver("ビューア", shown: true)
+        await deliver("ビューア", true)
         models.viewer.close()
         try await waitFor { !self.models.viewer.hasContent }
         // 写真の選択の画面（選ぶ画面が出ている）
         models.touch.onPickPhoto?()
         try await waitFor { self.pickerIsPresented() }
-        await deliver("写真の選択の画面", shown: true)
+        await deliver("写真の選択の画面", true)
         window.rootViewController?.presentedViewController?.dismiss(animated: false)
         try await waitFor { !self.pickerIsPresented() }
         // 📎 の選択（閉じる入口が無いので、最後に出す）
         models.onAttachment?()
         try await waitFor { self.hasMark("mark.screen.attach") }
-        await deliver("📎 の選択", shown: true)
+        await deliver("📎 の選択", true)
     }
 
     // MARK: 押し続けと、広い幅の写真
