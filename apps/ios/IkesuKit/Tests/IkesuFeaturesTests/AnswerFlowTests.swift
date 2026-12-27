@@ -690,6 +690,29 @@ final class AnswerFlowTests: XCTestCase {
         XCTAssertNil(detail.answerSummary, "確認待ちは、鍵を挟んでも出さない")
     }
 
+    /// 送って結果を待っている間に切れた（再接続待ち）時は、要約を出さない
+    @MainActor func testAnswerSummaryIsNilWhileAwaitingReconnect() async throws {
+        let (app, link, detail) = try await ansDetail([ansDetailItem(options: [("o1", "承認")])])
+        detail.toggle(option: "o1")
+        detail.answer(voiceBusy: false)
+        try await waitFor { ansSent(link, "answer").count == 1 }
+        try await ansDrop(link, app)
+        try await waitFor { app.answers.status(for: "A~d1") == .awaitingReconnect }
+        XCTAssertNil(detail.answerSummary)
+    }
+
+    /// PC から成功の結果が届いた（回答済み）時は、要約を出さない
+    @MainActor func testAnswerSummaryIsNilWhenAnswered() async throws {
+        let (app, link, detail) = try await ansDetail([ansDetailItem(options: [("o1", "承認")])])
+        detail.toggle(option: "o1")
+        detail.answer(voiceBusy: false)
+        try await waitFor { ansSent(link, "answer").count == 1 }
+        let seq = try XCTUnwrap(ansSent(link, "answer").first?.string("sequence"))
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("answered")])))
+        try await waitFor { app.answers.status(for: "A~d1") == .answered }
+        XCTAssertNil(detail.answerSummary)
+    }
+
     /// 送れなかった（.failed）時は、要約を出す（下書きから送る時に出る）
     @MainActor func testAnswerSummaryIsShownAfterFailure() async throws {
         let (app, link, detail) = try await ansDetail([ansDetailItem(options: [("o1", "承認")])])
