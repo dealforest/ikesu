@@ -22,8 +22,11 @@ func (s *Server) approverDir() approver.Dir {
 
 // guardHumanTerminal は、相手が人の打つ端末（ペイン・job の外で、制御端末を持つ CLI）か。
 // approver の鍵を信頼するのはこの窓口だけ（登録済みブリッジ・画面からは受けない）。
-func (s *Server) guardHumanTerminal(peer int) *api.Error {
+func (s *Server) guardHumanTerminal(peer int, peerStart string) *api.Error {
 	prov, err := s.guardProvenance(peer)
+	if err == nil && peerStart != "" && prov.chain[0].start != peerStart {
+		err = errNotPeer
+	}
 	if err != nil {
 		return &api.Error{Code: "permission_denied", Message: "trusting a guard approver key requires a terminal outside all panes: " + err.Error()}
 	}
@@ -44,14 +47,14 @@ func (s *Server) guardApprover(req *api.Request) api.Response {
 	fail := func(err error) api.Response { return api.Failure(req.ID, "guard_approver", err.Error()) }
 	switch p.Op {
 	case "attest":
-		result.Bridge = s.guardBridgeMatches(req.PeerPID)
-		if !result.Bridge && p.Ticket != "" && s.guardAnswerHuman(req.PeerPID, false, false) == nil {
+		result.Bridge = s.guardBridgeMatchesPeer(req.PeerPID, req.PeerStart)
+		if !result.Bridge && p.Ticket != "" && s.guardAnswerHumanPeer(req.PeerPID, req.PeerStart, false, false) == nil {
 			if text, ok := s.useGuardTicket(p, time.Now()); ok {
 				result.Bridge, result.Text = true, &text
 			}
 		}
 	case "ticket":
-		if denied := s.guardAnswerHuman(req.PeerPID, false, false); denied != nil {
+		if denied := s.guardAnswerHumanPeer(req.PeerPID, req.PeerStart, false, false); denied != nil {
 			return api.Failure(req.ID, denied.Code, denied.Message)
 		}
 		if !req.DesktopApp {
@@ -78,10 +81,10 @@ func (s *Server) guardApprover(req *api.Request) api.Response {
 	case "trust", "remove":
 		var denied *api.Error
 		if p.Op == "trust" {
-			denied = s.guardHumanTerminal(req.PeerPID)
+			denied = s.guardHumanTerminal(req.PeerPID, req.PeerStart)
 		} else {
 			// 外すのは権限を減らすだけなので、ペイン・job の外であればよい（端末は要らない）。
-			denied = s.guardAnswerHuman(req.PeerPID, false, false)
+			denied = s.guardAnswerHumanPeer(req.PeerPID, req.PeerStart, false, false)
 		}
 		if denied != nil {
 			return api.Failure(req.ID, denied.Code, denied.Message)
