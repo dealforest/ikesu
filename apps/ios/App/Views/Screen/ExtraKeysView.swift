@@ -31,8 +31,10 @@ struct ExtraKeysView: View {
             }
         } else {
             VStack(spacing: 6) {
-                handle
-                    .overlay(alignment: .trailing) { hideButton }
+                HStack(spacing: 6) {   // 取っ手と、「キーボードを閉じる」は、別の区画（当たりが重ならない）
+                    handle.frame(maxWidth: .infinity)
+                    hideButton
+                }
                 if keys.open {
                     ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                         HStack(spacing: KeyLayout.spacing) {
@@ -93,7 +95,8 @@ struct ExtraKeysView: View {
         if let hideKeyboard {
             Button(action: hideKeyboard) {
                 Image(systemName: "keyboard.chevron.compact.down")
-                    .padding(6)
+                    .frame(minWidth: 44, minHeight: 44)   // 当たりは 44（押しにくい取っ手の横の印を、そのまま当たりにしない）
+                    .contentShape(Rectangle())
             }
             .dynamicTypeSize(...ExtraKeyButton.largestType)   // キーと同じ上限（これより大きいと、印が下のキーにかかる）
             .accessibilityLabel("キーボードを閉じる")
