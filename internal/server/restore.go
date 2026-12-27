@@ -726,7 +726,7 @@ func (s *Server) applySessionObservation(o sessionObservation) {
 		job := o.pane.ForegroundJob()
 		start, ok := session.ProcessStart(job)
 		_, inputSeq := o.pane.IdleActivity()
-		if job.Incomplete || current.Revision != o.snapshot.Revision || inputSeq != o.agyKey.inputSeq || (o.startKnown && (!ok || job.ProcessGroupID != o.processGroup || !start.Equal(o.start))) {
+		if current.Revision != o.snapshot.Revision || inputSeq != o.agyKey.inputSeq || (o.startKnown && (!ok || job.ProcessGroupID != o.processGroup || !start.Equal(o.start))) {
 			s.markSessionDirty()
 			return
 		}
@@ -737,7 +737,7 @@ func (s *Server) applySessionObservation(o sessionObservation) {
 		if entry.key != o.agyKey {
 			entry = agyScanEntry{key: o.agyKey}
 		}
-		if o.agyFailed {
+		if o.agyFailed || job.Incomplete {
 			if entry.retry.Fail() {
 				s.markSessionDirty()
 			}
@@ -745,7 +745,7 @@ func (s *Server) applySessionObservation(o sessionObservation) {
 			entry.retry.Complete()
 		}
 		s.agyScans[o.pid] = entry
-		if !o.found {
+		if !o.found || job.Incomplete {
 			return
 		}
 	}

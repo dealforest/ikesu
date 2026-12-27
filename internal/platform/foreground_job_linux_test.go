@@ -25,12 +25,16 @@ func TestFilterGroupPidsFailsClosedOnUnreadableProcess(t *testing.T) {
 		t.Fatalf("complete scan got (%v, %v), want ([500], true)", pids, ok)
 	}
 
-	if pids, ok := filterGroupPids(500, []int{500, 501}, func(pid int) (int, bool, error) {
-		if pid == 501 {
+	if pids, ok := filterGroupPids(500, []int{500, 501, 502}, func(pid int) (int, bool, error) {
+		switch pid {
+		case 501:
 			return 0, false, errDenied
+		case 502:
+			return 500, false, nil
+		default:
+			return 500, false, nil
 		}
-		return 500, false, nil
-	}); ok || pids != nil {
-		t.Fatalf("unreadable process must fail scan, got (%v, %v)", pids, ok)
+	}); ok || len(pids) != 2 || pids[0] != 500 || pids[1] != 502 {
+		t.Fatalf("unreadable process must keep confirmed members while marking scan incomplete, got (%v, %v)", pids, ok)
 	}
 }

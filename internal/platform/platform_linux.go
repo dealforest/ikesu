@@ -100,19 +100,20 @@ func groupPids(pgid int) ([]int, bool) {
 
 func filterGroupPids(pgid int, pids []int, pgrp func(pid int) (int, bool, error)) ([]int, bool) {
 	var out []int
+	complete := true
 	for _, pid := range pids {
 		g, gone, err := pgrp(pid)
 		if err != nil {
-			if gone {
-				continue
+			if !gone {
+				complete = false
 			}
-			return nil, false
+			continue
 		}
 		if g == pgid {
 			out = append(out, pid)
 		}
 	}
-	return out, true
+	return out, complete
 }
 
 func atoi(s string) int {

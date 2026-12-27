@@ -98,7 +98,7 @@ func (a *App) applyLocalAgyObservations() {
 			job := r.pane.ForegroundJob()
 			start, ok := session.ProcessStart(job)
 			_, inputSeq := r.pane.IdleActivity()
-			if job.Incomplete || inputSeq != r.key.inputSeq || snap.ScreenAgent() != "agy" || snap.Revision != r.snapshot.Revision || snap.FgPID != r.snapshot.FgPID || rec != r.key.record || hasRec != r.key.hasRecord || (!r.start.IsZero() && (!ok || job.ProcessGroupID != r.group || !start.Equal(r.start))) {
+			if inputSeq != r.key.inputSeq || snap.ScreenAgent() != "agy" || snap.Revision != r.snapshot.Revision || snap.FgPID != r.snapshot.FgPID || rec != r.key.record || hasRec != r.key.hasRecord || (!r.start.IsZero() && (!ok || job.ProcessGroupID != r.group || !start.Equal(r.start))) {
 				delete(a.localAgySeen, r.pid)
 				continue
 			}
@@ -106,13 +106,13 @@ func (a *App) applyLocalAgyObservations() {
 			if entry.key != r.key {
 				continue
 			}
-			if r.failed {
+			if r.failed || job.Incomplete {
 				entry.retry.Fail()
 			} else {
 				entry.retry.Complete()
 			}
 			a.localAgySeen[r.pid] = entry
-			if !r.found {
+			if !r.found || job.Incomplete {
 				continue
 			}
 			a.localAgyGroup[r.pid] = r.group

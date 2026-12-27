@@ -149,6 +149,18 @@ func TestForegroundJobMarksIncompleteWhenLiveMemberCannotBeRead(t *testing.T) {
 		}
 	})
 
+	t.Run("partial list failure sets Incomplete while keeping confirmed members", func(t *testing.T) {
+		p := baseProbe()
+		p.list = func(int) ([]int, bool) { return []int{500}, false }
+		job := foregroundJobWith(pgid, p)
+		if !job.Incomplete {
+			t.Fatalf("partial group listing must set Incomplete: %+v", job)
+		}
+		if len(job.Processes) != 1 || job.Processes[0].PID != 500 || job.Processes[0].Name != "codex" {
+			t.Fatalf("confirmed members must be kept for pane detection and question lookup, got %+v", job.Processes)
+		}
+	})
+
 	t.Run("empty list while leader still in group sets Incomplete", func(t *testing.T) {
 		p := baseProbe()
 		p.list = func(int) ([]int, bool) { return nil, true }

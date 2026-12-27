@@ -74,7 +74,6 @@ func foregroundJobWith(pgid int, probe foregroundProbe) ForegroundJob {
 	pids, ok := probe.list(pgid)
 	if !ok {
 		job.Incomplete = true
-		return job
 	}
 	checked := 0
 	for _, pid := range pids {
