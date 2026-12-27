@@ -170,28 +170,33 @@ func (s *Server) isPaneStarting() bool {
 }
 
 // usedPaneNumbers, on the app loop, lists the numbers that new panes must not get.
-// If it cannot, the database stays closed until these panes have started, and is
-// checked for their numbers before it is used again.
+// If the database does not open, it stays closed until these panes have started,
+// and is checked for their numbers before it is used. If only the list fails, they
+// get numbers above all that the database had: those since then are known here.
 func (s *Server) usedPaneNumbers() (map[int]bool, error) {
-	used, err := s.readUsedPaneNumbers()
-	if err == nil || s.app == nil {
-		return used, err
-	}
-	s.keepDatabaseClosedInThisStep()
-	if used, err = s.readUsedPaneNumbers(); err != nil { // another use may have opened it just now
-		s.markUncheckedPanes()
-	}
-	return used, err
-}
-
-func (s *Server) readUsedPaneNumbers() (map[int]bool, error) {
 	store, err := s.openDB()
+	if err != nil && s.app != nil {
+		s.keepDatabaseClosedInThisStep()
+		if store, err = s.openDB(); err != nil { // another use may have opened it just now
+			s.markUncheckedPanes()
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
-	used, err := store.ReservedPaneIDs(s.session)
+	used, err := s.listPaneNumbers(store)
 	if err != nil {
-		store.Suspend(err)
+		return map[int]bool{int(s.highestPane.Load()): true}, err
+	}
+	return used, nil
+}
+
+func (s *Server) listPaneNumbers(store *dispatch.Store) (map[int]bool, error) {
+	used, err := store.ReservedPaneIDs(s.session)
+	for id := range used {
+		for old := s.highestPane.Load(); int64(id) > old && !s.highestPane.CompareAndSwap(old, int64(id)); {
+			old = s.highestPane.Load()
+		}
 	}
 	return used, err
 }
@@ -203,6 +208,7 @@ func (s *Server) expectSavedPanes() {
 	if err != nil || f == nil || f.UncheckedPanesFrom <= 0 { // loadSession tells the error
 		return
 	}
+	f.Validate() // may change numbers, as before they are restored
 	s.startingMu.Lock()
 	defer s.startingMu.Unlock()
 	s.savedPanes = map[int]bool{}
@@ -213,12 +219,8 @@ func (s *Server) expectSavedPanes() {
 // forgetSavedPanes, once they are restored, leaves them to s.sup.
 func (s *Server) forgetSavedPanes() {
 	s.startingMu.Lock()
-	expected := s.savedPanes != nil
+	defer s.startingMu.Unlock()
 	s.savedPanes = nil
-	s.startingMu.Unlock()
-	if expected {
-		s.markSessionDirty()
-	}
 }
 
 // markUncheckedPanes, on the app loop, tells the next panes from those of before:
@@ -236,11 +238,14 @@ func (s *Server) checkUncheckedPanes(store *dispatch.Store) error {
 	if s.startingPanes != 0 {
 		return dispatch.ErrNotYet
 	}
+	reserved, err := s.listPaneNumbers(store)
+	if err != nil {
+		return err
+	}
 	from := int(s.uncheckedFrom.Load())
 	if from == 0 {
 		return nil
 	}
-	reserved, err := store.ReservedPaneIDs(s.session)
 	for id := range reserved {
 		if id < from {
 			delete(reserved, id)
@@ -248,16 +253,10 @@ func (s *Server) checkUncheckedPanes(store *dispatch.Store) error {
 			return fmt.Errorf("it has records of an older pane p%d, and a new p%d was made while it did not open: close the new p%d to use it again", id, id, id)
 		}
 	}
-	if err == nil {
-		s.ledgerMu.Lock()
-		s.olderPanes = reserved // one closed just now is still to be deleted
-		s.ledgerMu.Unlock()
-		s.uncheckedFrom.Store(0)
-		if s.app != nil {
-			s.markSessionDirty()
-		}
-	}
-	return err
+	s.ledgerMu.Lock()
+	s.olderPanes = reserved // one closed just now is still to be deleted
+	s.ledgerMu.Unlock()
+	return s.panesAreChecked()
 }
 
 func (s *Server) enqueueLedger(w ledgerWrite) {

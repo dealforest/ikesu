@@ -1,6 +1,7 @@
 package server
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -113,38 +114,106 @@ func TestUncheckedPanesAreCheckedByTheNextServer(t *testing.T) {
 }
 
 // Only the list of the used numbers fails, for a moment, in an open database.
-func TestPaneIsCheckedAfterOnlyTheListOfNumbersFailed(t *testing.T) {
+func TestPaneGetsANewNumberWhenOnlyTheListOfNumbersFails(t *testing.T) {
 	teststate.Lock(t)
-	dir, done := startTestServer(t)
+	path := ""
+	dir, done := startTestEndpointWithSetup(t, endpoint.Current(), wallReceiptClock{}, func() {
+		path = dispatch.DBPath("test")
+		store, err := dispatch.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
+		if err := store.PutPaneSession(dispatch.PaneSession{Session: "test", PaneID: 2, Agent: "codex", SessionKind: "id", SessionID: "old-session"}); err != nil {
+			t.Fatal(err)
+		}
+	})
 	defer stopServer(t, dir, done)
-	startJobOnceOpen(t, dir)
-	path := dispatch.DBPath("test")
-	store, err := dispatch.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.PutPaneSession(dispatch.PaneSession{Session: "test", PaneID: 2, Agent: "codex", SessionKind: "id", SessionID: "old-session"}); err != nil {
-		t.Fatal(err)
-	}
-	store.Close()
 	other, err := sqlite3.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer other.Close()
-	if err := other.Exec("PRAGMA busy_timeout=5000; ALTER TABLE pane_sessions RENAME TO away"); err != nil {
+	if err := other.Exec("PRAGMA busy_timeout=5000; ALTER TABLE pane_sessions RENAME COLUMN session TO away"); err != nil {
 		t.Fatal(err)
 	}
 	pane := newTab(t, dir)
-	if err := other.Exec("ALTER TABLE away RENAME TO pane_sessions"); err != nil {
+	if err := other.Exec("ALTER TABLE pane_sessions RENAME COLUMN away TO session"); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(pane, "p") {
-		t.Fatalf("made %q", pane)
+	if pane != "p3" {
+		t.Fatalf("the new pane is %s, beside an older p2", pane)
 	}
-	reportSession(t, dir, pane, "other")
-	time.Sleep(time.Second)
+	// The database was not closed: this is written at once.
+	reportSession(t, dir, pane, "new")
+	waitPromptCondition(t, func() bool { return paneSessionIn(t, path, "p3") == "new" })
 	if got := paneSessionIn(t, path, "p2"); got != "old-session" {
-		t.Fatalf("new pane %s: the older session of p2 is now %q", pane, got)
+		t.Fatalf("the older session of p2 is now %q", got)
+	}
+}
+
+// savedUnchecked is a server before it restores one pane, with this leaf and record.
+func savedUnchecked(t *testing.T, leaf, record int) *Server {
+	t.Helper()
+	s := newTestServer(t, "test")
+	f := s.app.State().Snapshot()
+	tab := &f.Workspaces[0].Tabs[0]
+	tab.Layout, tab.Order, tab.Focused = &session.Node{Leaf: leaf}, []int{leaf}, leaf
+	tab.Panes = []session.Pane{{ID: record, Cwd: "/"}}
+	f.UncheckedPanesFrom = 1
+	if err := os.MkdirAll(s.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Save(session.Path(s.dir), f); err != nil {
+		t.Fatal(err)
+	}
+	s.expectSavedPanes()
+	return s
+}
+
+// The panes write to the database as soon as it is open. After a crash then, the
+// next server must not take these records for those of older panes.
+func TestCheckIsSavedBeforeTheDatabaseIsUsed(t *testing.T) {
+	teststate.Lock(t)
+	s := savedUnchecked(t, 1, 1)
+	store, err := s.db()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if from := savedUncheckedFrom(t, s.dir); from != 0 {
+		t.Fatalf("in use, and still saved as unchecked from p%d", from)
+	}
+}
+
+func TestDatabaseStaysClosedWhenTheCheckCannotBeSaved(t *testing.T) {
+	teststate.Lock(t)
+	s := savedUnchecked(t, 1, 1)
+	if err := os.Chmod(s.dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.db()
+	if err := os.Chmod(s.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err == nil || s.uncheckedFrom.Load() != 1 {
+		t.Fatalf("opened, unchecked from p%d: %v", s.uncheckedFrom.Load(), err)
+	}
+}
+
+// A damaged file is repaired when it is restored. The check needs the numbers after that.
+func TestCheckUsesTheNumbersOfTheRepairedFile(t *testing.T) {
+	teststate.Lock(t)
+	s := savedUnchecked(t, 1, 9)
+	store, err := dispatch.Open(dispatch.DBPath(s.session))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.PutPaneSession(dispatch.PaneSession{Session: s.session, PaneID: 1, SessionID: "old"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db(); err == nil || !strings.Contains(err.Error(), "close the new p1") {
+		t.Fatalf("the restored p1 is not checked: %v", err)
 	}
 }

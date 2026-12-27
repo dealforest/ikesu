@@ -211,6 +211,7 @@ type Server struct {
 	dbOnce             sync.Once
 	store              *dispatch.Store
 	uncheckedFrom      atomic.Int64 // see markUncheckedPanes; 0 for none
+	highestPane        atomic.Int64 // of the numbers that the database had, see usedPaneNumbers
 	startingMu         sync.Mutex   // held while a database is checked
 	startingPanes      int          // by startingMu; see keepDatabaseClosed
 	savedPanes         map[int]bool // by startingMu; see expectSavedPanes

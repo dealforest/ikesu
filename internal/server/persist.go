@@ -100,7 +100,6 @@ func (s *Server) captureSessionWithoutObservation() *sessionSnapshot {
 	}
 	f := s.app.State().Snapshot()
 	f.NextPaneID = max(f.NextPaneID, s.app.State().HandoffCounters().RuntimePane)
-	f.UncheckedPanesFrom = int(s.uncheckedFrom.Load())
 	if len(f.Workspaces) == 0 {
 		return nil
 	}
@@ -121,6 +120,7 @@ func (s *Server) writeSession(snapshot *sessionSnapshot) bool {
 	if s.saveClosed || s.saveBlocked || snapshot.sequence <= s.savedSequence {
 		return false
 	}
+	snapshot.file.UncheckedPanesFrom = int(s.uncheckedFrom.Load())
 	if err := session.Save(session.Path(s.dir), snapshot.file); err != nil {
 		fmt.Fprintf(os.Stderr, "ikesu: save session: %v\n", err)
 		return false
@@ -132,6 +132,22 @@ func (s *Server) writeSession(snapshot *sessionSnapshot) bool {
 	}
 	s.savedSequence = snapshot.sequence
 	return true
+}
+
+// panesAreChecked saves that first: the panes write to the database once it is
+// open, and the next server would take these records for those of older panes.
+func (s *Server) panesAreChecked() error {
+	s.saveWriteMu.Lock()
+	defer s.saveWriteMu.Unlock()
+	path := session.Path(s.dir)
+	if f, err := session.Load(path); !s.saveBlocked && err == nil && f != nil && f.UncheckedPanesFrom != 0 {
+		f.UncheckedPanesFrom = 0
+		if err := session.Save(path, f); err != nil {
+			return err
+		}
+	}
+	s.uncheckedFrom.Store(0)
+	return nil
 }
 
 func (s *Server) closeSessionWrites() {
