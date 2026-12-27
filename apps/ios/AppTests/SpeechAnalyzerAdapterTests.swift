@@ -1177,7 +1177,7 @@ struct NotReady: Error {}
     }
 
     /// エンジンが止まった後に、止めるボタンが来ても、中断の知らせは1回・片付けは1組。その後の遅れた知らせは何もしない
-    func testStopButtonAfterEngineStopIsInterruptedOnceAndLateNoticeIsIgnored() async throws {
+    func testStopButtonAfterEngineStopEndsWithTheInterruptedTextAndNoNotice() async throws {
         let fake = FakeAnalyzerPlatform()
         let adapter = SpeechAnalyzerAdapter(platform: fake)
         var events: [SpeechEvent] = []
@@ -1187,16 +1187,17 @@ struct NotReady: Error {}
         fake.engineRunning = false   // 止まったが、観測の知らせは、まだ届いていない
         fake.log.clear()
         started.stopAudio()
-        XCTAssertEqual(events, [.interrupted], "止めるボタンが、中断として知らせていない")
+        // 止めるボタンの知らせは出さない（VoiceModel は、止めた後の知らせを捨てる）。中断の文は、結果の文として1回だけ届く
+        XCTAssertEqual(events, [], "止めるボタンが、知らせを出した（結果の文だけで届けるはず）")
         XCTAssertEqual(fake.log.all, cancelOrder, "片付けが1組ではない")
         fake.engineStoppedBySystem()   // 遅れた知らせ（観測は外れているので、何もしない）
-        XCTAssertEqual(events, [.interrupted], "遅れた知らせで、もう一度知らせた")
+        XCTAssertEqual(events, [], "遅れた知らせで、知らせが出た")
         XCTAssertEqual(fake.log.all, cancelOrder, "遅れた知らせで、片付けを繰り返した")
         do {
             _ = try await valueWithin(Task { try await started.result() })
             XCTFail("エンジンが止まった録音の結果が成功で返った")
         } catch {
-            XCTAssertNotNil(error as? SpeechFailure)
+            XCTAssertEqual(error as? SpeechFailure, .failed(Recording.interruptedText), "中断の文ではない")
         }
     }
 

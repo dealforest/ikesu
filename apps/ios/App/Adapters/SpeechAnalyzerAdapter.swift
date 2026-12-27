@@ -268,7 +268,8 @@ enum RecordingEnd: Equatable {
     func stopAudio() {
         guard end == nil, phase == .recording else { return }
         // 録音中にエンジンだけ止まっていたら、途中までの文字を成功として採らず、中断として知らせる（止めるボタンと、エンジンの知らせの競り合いも、ここで決まる）
-        guard platform.engineIsRunning else { finish(.cancelled, notify: .interrupted); return }
+        // 知らせは出さない: 止めるボタンが番号を進めた後で、知らせは捨てられる。中断の文は、result() で1回だけ届く
+        guard platform.engineIsRunning else { finish(.failed(.failed(Self.interruptedText))); return }
         phase = .stopped   // 先に止めた状態にする（片付けの途中で届いた中断は、録音中ではないので知らせない）
         releaseAudio(endAudio: true)
         if port.acceptedFrames == 0 { finish(.failed(.noAudio)) }
