@@ -52,6 +52,8 @@ import IkesuLink
         }
     }
     public private(set) var message: String?
+    /// 話している途中の文字（今の録音の持ち主の画面にだけ出す）。**PC へ送らない・下書きへ書かない・入力欄へ戻さない**
+    public private(set) var partial: String?
     /// モデルを取得している最中か（録音の状態とは別。待機と重なる）。取得の間は、🎤 を押すと知らせだけ出し、準備も録音も始めない
     public private(set) var modelInstalling = false
     /// 取得の最中に 🎤 を押した時の知らせ
@@ -78,29 +80,44 @@ import IkesuLink
         return begin(.comment(decisionId: detail.decisionId), source: detail.source, target: nil, restore: nil)
     }
     /// 録音を止めて、結果を行き先へ。空 =「声を聞き取れませんでした」、SpeechFailure.noAudio =「録音できませんでした」、.failed = その文（無ければ「文字起こしに失敗しました」）。5秒で返らなければ取っ手を取り消して「文字起こしに失敗しました」。**result() の返り・投げ・5秒の時計のどれも、上の番号の決まりを通す**（文字にしている間に取り消し・片付けで止まり、その後に別の録音が始まっていれば、遅れた結果も時計も、何もしない）
-    public func stop() async {
-        guard state == .recording, let current = session, let rec = current.recording else { return }
+    /// 停止を受け付ける（同期）。録音中でなければ nil。順は: 番号を進める → .transcribing → 期限（5秒）を決める → 時計の Task → **録音装置を止める** → 結果を待つ Task を返す。画面は待たない（試験は返った Task を待つ）
+    @discardableResult public func stopTapped() -> Task<Void, Never>? {
+        guard state == .recording, let current = session, let rec = current.recording else { return nil }
         number += 1
         let n = number
         state = .transcribing
         session = Session(number: n, owner: current.owner, source: current.source, target: current.target, restore: current.restore, recording: rec)
+        let elapsed = elapsedTime(clock)   // 止めた時刻からの経過。結果が返った時、時計の Task が先に動いたかに頼らず、この値で見る
         let wait = deadlineSleep(clock, after: .seconds(5))   // 期限は、Task を作る前に決める（張った時から数える）
         let timer = Task { [weak self] in   // 5秒の時計。返らなければ、取り消して終わる
             do { try await wait() } catch { return }
             self?.timedOut(number: n)
         }
         rec.stopAudio()   // 期限を決めた後に、録音装置を止める
-        let result: Result<String, Error>
-        do {
-            result = .success(try await rec.result())
-        } catch {
-            result = .failure(error)
+        return Task { [weak self] in
+            let outcome: Result<String, Error>
+            do {
+                outcome = .success(try await rec.result())
+            } catch {
+                outcome = .failure(error)
+            }
+            timer.cancel()
+            self?.finishStop(number: n, outcome, elapsed: elapsed)
         }
-        timer.cancel()
-        // 番号が違えば、5秒の時計か取り消しが先に片付けた（または後から別の録音が始まった）。何もしない
+    }
+    /// 試験と、今の口（`stopTapped()` の返した Task を待つ）
+    public func stop() async {
+        await stopTapped()?.value
+    }
+    /// 結果が返った。番号が違えば、5秒の時計か取り消しが先に片付けた（または後から別の録音が始まった）。何もしない。5秒以上たって返った結果は採らず、「文字起こしに失敗しました」
+    private func finishStop(number n: Int, _ outcome: Result<String, Error>, elapsed: @Sendable () -> Duration) {
         guard number == n, let finished = session, finished.number == n else { return }
         endSession()   // 録音はもう終わっている。取っ手の cancel() は呼ばない
-        switch result {
+        if elapsed() >= .seconds(5) {
+            app.showToast("文字起こしに失敗しました")
+            return
+        }
+        switch outcome {
         case .success(let text): deliver(text, finished)
         case .failure(let error): app.showToast(Self.failureText(error))
         }
@@ -174,8 +191,7 @@ import IkesuLink
         switch readiness {
         case .ready(let ticket):
             do {
-                // 知らせ（途中の文字・中断・失敗）は V3 で受ける。今は受けない
-                let rec = try ticket.start(onEvent: { _ in })   // 投げる前に、券の側が片付けてある
+                let rec = try ticket.start(onEvent: { [weak self] event in self?.speechEvent(event, number: n) })   // 投げる前に、券の側が片付けてある
                 session?.recording = rec
             } catch {
                 endSession()
@@ -280,6 +296,21 @@ import IkesuLink
         return ScreenRouting.sendBlock(connected: connected, operable: auth == .operable, screenId: app.screen.currentTarget()?.screenId)
     }
 
+    /// 録音中の知らせ（券が出す）。**最初に、番号と state == .recording の両方を見る**（止めた後・取り消した後・別の録音の知らせは、何もしない）
+    private func speechEvent(_ event: SpeechEvent, number n: Int) {
+        guard number == n, state == .recording else { return }
+        switch event {
+        case .partial(let text):
+            partial = text.isEmpty ? nil : text
+        case .interrupted:
+            abandon()
+            app.showToast("電話などで音声が止められたので、録音を止めました")
+        case .failed(let text):
+            abandon()
+            app.showToast(text.isEmpty ? "文字起こしに失敗しました" : text)
+        }
+    }
+
     /// 5秒の時計が返った（番号が同じ時だけ効く）
     private func timedOut(number n: Int) {
         guard number == n, state == .transcribing else { return }
@@ -301,6 +332,7 @@ import IkesuLink
         preparing = nil
         session = nil
         owner = nil
+        partial = nil
         state = .idle
     }
 

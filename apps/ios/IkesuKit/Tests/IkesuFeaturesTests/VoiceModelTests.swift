@@ -22,6 +22,8 @@ import IkesuLink
     var onStop: (() -> Void)?
     var holdInstall = false
     var installFailure: Error?
+    /// 券の start の中で、録音が始まる前に届ける知らせ（入れると、start が返る前に流れる）
+    var eventsOnStart: [SpeechEvent] = []
     private(set) var accessCalls = 0    // prepare が呼ばれた回数
     private(set) var installCalls = 0
     private(set) var tickets: [VoiceTicket] = []
@@ -99,19 +101,26 @@ import IkesuLink
         startCalls += 1
         guard let speech else { throw SpeechFailure.failed("") }
         if let failure = speech.startFailure { throw failure }
-        let recording = VoiceRecording(speech: speech)
+        let recording = VoiceRecording(speech: speech, onEvent: onEvent)
         speech.register(recording)
+        for event in speech.eventsOnStart { onEvent(event) }   // 録音が始まる前（start の中）に届く知らせ
         return recording
     }
     func discard() { discardCalls += 1 }
 }
 
-/// 偽の取っ手。止めた回数（stopAudio）と取り消した回数（cancel）を、この録音ごとに数える
+/// 偽の取っ手。止めた回数（stopAudio）と取り消した回数（cancel）を、この録音ごとに数える。知らせ（onEvent）は、この録音へ渡されたものを覚えて、emit で呼べる
 @MainActor private final class VoiceRecording: SpeechRecording {
     private weak var speech: VoiceSpeech?
     private(set) var stopCalls = 0
     private(set) var cancelCalls = 0
-    init(speech: VoiceSpeech) { self.speech = speech }
+    private let onEvent: @MainActor (SpeechEvent) -> Void
+    init(speech: VoiceSpeech, onEvent: @escaping @MainActor (SpeechEvent) -> Void) {
+        self.speech = speech
+        self.onEvent = onEvent
+    }
+    /// この録音の知らせを、流す（止まった後・取り消した後でも、呼べる。届いても、モデルが番号で捨てる）
+    func emit(_ event: SpeechEvent) { onEvent(event) }
     func stopAudio() {
         stopCalls += 1
         speech?.onStop?()
@@ -1917,5 +1926,260 @@ final class VoiceModelTests: XCTestCase {
         XCTAssertEqual(sp.recordings[1].stopCalls, 0, "新しい録音は止められていない")
         XCTAssertEqual(sp.recordings[1].cancelCalls, 0, "新しい録音は取り消されていない")
         XCTAssertEqual(sp.recordings[0].cancelCalls, 1, "前の録音は、取り消しで1回だけ止まった")
+    }
+
+    // MARK: V3 途中の文字・中断・録音中の失敗・停止の受け付け
+
+    /// 録音中の途中の文字は、持ち主の画面にだけ出る。PC へ送らず、下書きへも書かない
+    @MainActor func testPartialShowsWhileRecordingAndIsNeverSentOrDrafted() async throws {
+        let rig = try await voiceRig(screen: false, decisions: true)
+        try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
+        rig.sp.recordings[0].emit(.partial("途中の文字"))
+        XCTAssertEqual(rig.voice.partial, "途中の文字")
+        XCTAssertEqual(rig.app.answers.draft(for: "A~d1").text, "")
+        XCTAssertTrue(voiceSent(rig.a, "answer").isEmpty)
+        XCTAssertNil(rig.app.ui.toast)
+        rig.voice.cancel()
+    }
+
+    /// 文字にしている間も途中の文字は残る。送られるのは結果の文字だけで、結果が返ると途中の文字は消える
+    @MainActor func testPartialStaysWhileTranscribingAndClearsWhenDelivered() async throws {
+        let rig = try await voiceRig(screen: false, decisions: true)
+        try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
+        rig.sp.recordings[0].emit(.partial("途中"))
+        rig.sp.holdStop = true
+        let stopping = rig.voice.stopTapped()
+        try await waitFor { rig.sp.pendingStop == 1 }
+        XCTAssertEqual(rig.voice.partial, "途中", "文字にしている間も、途中の文字は残る")
+        rig.sp.releaseStop("確定の文字")
+        await stopping?.value
+        XCTAssertEqual(rig.app.answers.draft(for: "A~d1").text, "確定の文字", "下書きに入るのは、結果の文字だけ")
+        XCTAssertNil(rig.voice.partial)
+    }
+
+    /// 途中の文字は、取り消し・片付け・PC の切り替え・詳細を離れた、のどれでも消える
+    @MainActor func testPartialClearsOnCancelSweepPCSwitchAndDetailLeft() async throws {
+        do {
+            let rig = try await voiceRig(screen: false, decisions: true)
+            try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
+            rig.sp.recordings[0].emit(.partial("取り消す"))
+            rig.voice.cancel()
+            XCTAssertNil(rig.voice.partial, "取り消し")
+        }
+        do {
+            let rig = try await voiceRig(screen: false, decisions: true)
+            try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
+            rig.sp.recordings[0].emit(.partial("離れる"))
+            rig.voice.detailLeft(decisionId: "A~d1")
+            XCTAssertNil(rig.voice.partial, "詳細を離れた")
+        }
+        do {
+            let rig = try await voiceRig(screen: false, decisions: true)
+            try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
+            rig.sp.recordings[0].emit(.partial("片付け"))
+            rig.voice.sweep(.all)
+            XCTAssertNil(rig.voice.partial, "③ の片付け")
+        }
+        do {
+            let rig = try await voiceRig(screen: true)
+            await rig.voice.startForScreen(restoreToInputLine: rig.restores.closure())?.value
+            rig.sp.recordings[0].emit(.partial("PC を替える"))
+            rig.voice.selectedMachineChanged(to: "B")
+            XCTAssertNil(rig.voice.partial, "PC の画面の分で、PC を替えた")
+        }
+    }
+
+    /// 止めた後・取り消した後に届いた途中の文字は、無視する（見えている文字は変わらない）
+    @MainActor func testLatePartialAfterStopOrCancelIsIgnored() async throws {
+        let rig = try await voiceRig(screen: false, decisions: true)
+        try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
+        rig.sp.recordings[0].emit(.partial("A"))
+        rig.sp.holdStop = true
+        let stopping = rig.voice.stopTapped()
+        try await waitFor { rig.sp.pendingStop == 1 }
+        rig.sp.recordings[0].emit(.partial("止めた後の遅い文字"))
+        XCTAssertEqual(rig.voice.partial, "A", "止めた後の途中の文字は無視する")
+        rig.sp.releaseStop("結果")
+        await stopping?.value
+
+        let other = try await voiceRig(screen: false, decisions: true)
+        try await other.voice.startForComment(detailOf(other.app, "A~d1"))?.value
+        other.sp.recordings[0].emit(.partial("B"))
+        other.voice.cancel()
+        other.sp.recordings[0].emit(.partial("取り消した後の遅い文字"))
+        XCTAssertNil(other.voice.partial, "取り消した後の途中の文字は無視する")
+    }
+
+    /// 空の途中の文字は、見えている文字を消す
+    @MainActor func testEmptyPartialClearsShownText() async throws {
+        let rig = try await voiceRig(screen: false, decisions: true)
+        try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
+        rig.sp.recordings[0].emit(.partial("途中"))
+        rig.sp.recordings[0].emit(.partial(""))
+        XCTAssertNil(rig.voice.partial)
+        rig.voice.cancel()
+    }
+
+    /// 録音中の中断: 止めて知らせる。何も送らず、録音の止めるは呼ばず、取り消す
+    @MainActor func testInterruptedWhileRecordingToastsAndSendsNothing() async throws {
+        let rig = try await voiceRig(screen: true)
+        await rig.voice.startForScreen(restoreToInputLine: rig.restores.closure())?.value
+        rig.sp.recordings[0].emit(.interrupted)
+        try await waitFor { rig.voice.state == .idle }
+        XCTAssertNil(rig.voice.partial)
+        XCTAssertTrue(rig.app.ui.toast?.hasSuffix("電話などで音声が止められたので、録音を止めました") == true)
+        XCTAssertTrue(voiceTyped(rig.a).isEmpty, "PC へ何も送らない")
+        XCTAssertEqual(rig.restores.texts, [], "入力欄も変わらない")
+        XCTAssertEqual(rig.sp.stopCalls, 0)
+        XCTAssertEqual(rig.sp.cancelCalls, 1)
+    }
+
+    /// 録音が始まる前（券の start の中）に届いた途中の文字は、無視する（録音中の知らせではない）。始まった後の録音は、ふつうに受け取る
+    @MainActor func testEventDuringStartIsIgnoredBeforeRecording() async throws {
+        let rig = try await voiceRig(screen: false, decisions: true)
+        rig.sp.eventsOnStart = [.partial("始まる前")]
+        try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
+        XCTAssertEqual(rig.voice.state, .recording)
+        XCTAssertNil(rig.voice.partial, "始まる前の途中の文字は、見せない")
+        rig.sp.eventsOnStart = []
+        rig.sp.recordings[0].emit(.partial("始まった後"))
+        XCTAssertEqual(rig.voice.partial, "始まった後")
+        rig.voice.cancel()
+    }
+
+    /// 録音中の失敗: 理由の文を知らせる。空の理由なら、既定の文
+    @MainActor func testFailedWhileRecordingToastsTheReason() async throws {
+        do {
+            let rig = try await voiceRig(screen: false, decisions: true)
+            try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
+            rig.sp.recordings[0].emit(.failed("x"))
+            try await waitFor { rig.voice.state == .idle }
+            XCTAssertTrue(rig.app.ui.toast?.hasSuffix("x") == true)
+            XCTAssertNil(rig.voice.partial)
+            XCTAssertEqual(rig.sp.stopCalls, 0)
+            XCTAssertEqual(rig.app.answers.draft(for: "A~d1").text, "")
+        }
+        do {
+            let rig = try await voiceRig(screen: false, decisions: true)
+            try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
+            rig.sp.recordings[0].emit(.failed(""))
+            try await waitFor { rig.voice.state == .idle }
+            XCTAssertTrue(rig.app.ui.toast?.hasSuffix(voiceFailedText) == true)
+        }
+    }
+
+    /// 中断の後に失敗が来ても、知らせは1つだけ（録音は既に終わっている）
+    @MainActor func testInterruptedThenFailedToastsOnlyOnce() async throws {
+        let rig = try await voiceRig(screen: false, decisions: true)
+        try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
+        rig.sp.recordings[0].emit(.interrupted)
+        let once = rig.app.ui.toast
+        rig.sp.recordings[0].emit(.failed("x"))
+        await settle()
+        XCTAssertEqual(rig.app.ui.toast, once, "後の失敗は、何も出さない")
+        XCTAssertFalse(rig.app.ui.toast?.hasSuffix("x") == true)
+    }
+
+    /// 停止は、押した時点で同期に受け付ける: 返った直後に、録音装置は止まり、状態は .transcribing（結果を待つ前）
+    @MainActor func testStopTappedStopsAudioSynchronously() async throws {
+        let rig = try await voiceRig(screen: false, decisions: true)
+        try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
+        rig.sp.holdStop = true
+        let stopping = rig.voice.stopTapped()
+        XCTAssertEqual(rig.sp.stopCalls, 1, "返った直後に、録音装置は止まっている")
+        XCTAssertEqual(rig.voice.state, .transcribing)
+        try await waitFor { rig.sp.pendingStop == 1 }
+        rig.sp.releaseStop("結果")
+        await stopping?.value
+        XCTAssertEqual(rig.app.answers.draft(for: "A~d1").text, "結果")
+    }
+
+    /// 停止を受け付けた後に届いた中断・失敗は、取り消さず、結果がそのまま渡る
+    @MainActor func testEventsAfterStopTappedAreIgnored() async throws {
+        let rig = try await voiceRig(screen: false, decisions: true)
+        try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
+        rig.sp.holdStop = true
+        let stopping = rig.voice.stopTapped()
+        try await waitFor { rig.sp.pendingStop == 1 }
+        rig.sp.recordings[0].emit(.interrupted)
+        rig.sp.recordings[0].emit(.failed("x"))
+        XCTAssertEqual(rig.voice.state, .transcribing)
+        XCTAssertNil(rig.app.ui.toast)
+        XCTAssertEqual(rig.sp.cancelCalls, 0, "取り消されない")
+        rig.sp.releaseStop("結果")
+        await stopping?.value
+        XCTAssertEqual(rig.app.answers.draft(for: "A~d1").text, "結果")
+    }
+
+    /// 中断が先に来たら、後の停止は受け付けない（nil）。録音装置も止めない
+    @MainActor func testInterruptionBeforeStopTappedWins() async throws {
+        let rig = try await voiceRig(screen: false, decisions: true)
+        try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
+        rig.sp.recordings[0].emit(.interrupted)
+        XCTAssertNil(rig.voice.stopTapped())
+        XCTAssertEqual(rig.sp.stopCalls, 0)
+    }
+
+    /// 5秒を過ぎて返った結果は採らない。時計の Task が先に動いたかには頼らない（時計を進めてから、結果を返す。時計の Task は、結果の後に動くように順を決める）
+    @MainActor func testResultArrivingAfterFiveSecondsIsNotDelivered() async throws {
+        let rig = try await voiceRig(screen: false, decisions: true)
+        try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
+        rig.sp.holdStop = true
+        let base = rig.w.clock.waiting
+        let stopping = rig.voice.stopTapped()
+        try await waitFor { rig.sp.pendingStop == 1 }
+        try await rig.w.clock.untilWaiting(base + 1)
+        rig.sp.releaseStop("遅い結果")   // 結果を先に、再開させる
+        rig.w.clock.advance(by: .seconds(5))   // その後に、時計を進める
+        await stopping?.value
+        XCTAssertEqual(rig.app.answers.draft(for: "A~d1").text, "", "5秒を過ぎた結果は、送らない")
+        XCTAssertTrue(rig.app.ui.toast?.hasSuffix(voiceFailedText) == true)
+        XCTAssertEqual(rig.voice.state, .idle)
+    }
+
+    /// 古い録音の知らせと結果は、新しい録音に触らない
+    @MainActor func testOldRecordingsEventsDoNotTouchNewRecording() async throws {
+        let rig = try await voiceRig(screen: false, decisions: true)
+        try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
+        rig.sp.holdStop = true
+        let oldStop = rig.voice.stopTapped()
+        try await waitFor { rig.sp.pendingStop == 1 }
+        rig.voice.cancel()
+        try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
+        rig.sp.recordings[1].emit(.partial("新"))
+        rig.sp.recordings[0].emit(.interrupted)
+        rig.sp.releaseStop("旧の結果")
+        await oldStop?.value
+        XCTAssertEqual(rig.voice.state, .recording)
+        XCTAssertEqual(rig.voice.partial, "新")
+        XCTAssertEqual(rig.sp.recordings[1].stopCalls, 0)
+        XCTAssertEqual(rig.sp.recordings[1].cancelCalls, 0)
+        XCTAssertEqual(rig.app.answers.draft(for: "A~d1").text, "")
+        rig.voice.cancel()
+    }
+
+    /// 中断・失敗の後は、録音し直さない（券を新しく取らない・準備もしない）
+    @MainActor func testNoAutoRestartAfterInterruptionOrFailure() async throws {
+        let rig = try await voiceRig(screen: false, decisions: true)
+        try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
+        rig.sp.recordings[0].emit(.failed("x"))
+        try await waitFor { rig.voice.state == .idle }
+        await settle()
+        XCTAssertEqual(rig.sp.accessCalls, 1, "準備し直さない")
+        XCTAssertEqual(rig.sp.tickets.count, 1, "券を取り直さない")
+        XCTAssertEqual(rig.voice.state, .idle)
+    }
+
+    /// コメントの録音が中断されたら、下書きは変えない（途中の文字も、下書きへ入らない）
+    @MainActor func testCommentRecordingInterruptedKeepsDraftUntouched() async throws {
+        let rig = try await voiceRig(screen: false, decisions: true)
+        rig.app.answers.setDraft(Draft(text: "前の下書き"), for: "A~d1")
+        try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
+        rig.sp.recordings[0].emit(.partial("途中"))
+        rig.sp.recordings[0].emit(.interrupted)
+        try await waitFor { rig.voice.state == .idle }
+        XCTAssertEqual(rig.app.answers.draft(for: "A~d1").text, "前の下書き")
+        XCTAssertNil(rig.voice.partial)
+        XCTAssertTrue(rig.app.ui.toast?.hasSuffix("電話などで音声が止められたので、録音を止めました") == true)
     }
 }
