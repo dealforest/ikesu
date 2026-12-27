@@ -67,8 +67,10 @@ import os
     }
 
     func removeTap() {}
-    func startEngine() throws {}
-    func stopEngine() {}
+    private var running = false
+    var engineIsRunning: Bool { running }
+    func startEngine() throws { running = true }
+    func stopEngine() { running = false }
 
     /// speech.interrupt のファイルができたら、消してから、観測の閉包を呼ぶ（観測が付いている間だけ見る）
     func observeDeactivation(_ handler: @escaping @MainActor () -> Void) -> Int {

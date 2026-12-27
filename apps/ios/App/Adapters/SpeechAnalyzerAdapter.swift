@@ -33,6 +33,8 @@ enum SpeechModulePick: Equatable, Sendable {
     func removeTap()
     func startEngine() throws
     func stopEngine()
+    /// エンジンが今動いているか（録音の途中で、システムや機器の変化で止まったかを見る）
+    var engineIsRunning: Bool { get }
     /// 音声セッションをシステムが止めた知らせを受け始める（自分で止めた時は呼ばれない）。返すのは、外す時の番号
     func observeDeactivation(_ handler: @escaping @MainActor () -> Void) -> Int
     func stopObserving(_ id: Int)
@@ -265,6 +267,8 @@ enum RecordingEnd: Equatable {
     /// 録音を止める（同期）。録音装置を片付け、音の受け付けを閉じる。止めた後も、結果は待ち続ける
     func stopAudio() {
         guard end == nil, phase == .recording else { return }
+        // 録音中にエンジンだけ止まっていたら、途中までの文字を成功として採らず、中断として知らせる（止めるボタンと、エンジンの知らせの競り合いも、ここで決まる）
+        guard platform.engineIsRunning else { finish(.cancelled, notify: .interrupted); return }
         phase = .stopped   // 先に止めた状態にする（片付けの途中で届いた中断は、録音中ではないので知らせない）
         releaseAudio(endAudio: true)
         if port.acceptedFrames == 0 { finish(.failed(.noAudio)) }

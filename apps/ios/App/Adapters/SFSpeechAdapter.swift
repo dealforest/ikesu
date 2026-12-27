@@ -110,18 +110,31 @@ nonisolated func askRecordPermission() async -> Bool {
 
 /// 本物の部品（AVAudioSession・AVAudioEngine・SpeechAnalyzer）。MainActor から使う
 @MainActor final class OSAnalyzerPlatform: AnalyzerPlatform {
-    private let engine = AVAudioEngine()
+    /// 試験が、エンジンの構成の知らせを流せるように、internal（ほかは触らない）
+    let engine = AVAudioEngine()
     private let locale: Locale
     /// 録音の前の音声セッションの値（戻すため）。覚えていなければ nil
     private var priorSession: (category: AVAudioSession.Category, mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions)?
     private var sessionActivated = false
     /// 観測の番号と、外すための登録の印
-    private var observers: [Int: NotificationCenter.ObservationToken] = [:]
+    /// 観測の番号ごとの登録（音声セッションの中断と、エンジンの構成の変化の2つ）
+    private var observers: [Int: (session: NotificationCenter.ObservationToken, engine: NSObjectProtocol)] = [:]
     private var nextObserverId = 0
+    /// エンジンを始めた後（startEngine が成功し、stopEngine の前）だけ true
+    private var engineStarted = false
 
     init(locale: Locale = Locale(identifier: "ja-JP")) {
         self.locale = locale
     }
+
+    /// エンジンだけが止まった知らせを出してよいか: 観測が有り、エンジンを始めた後で、今は止まっている時だけ
+    static func engineStopCounts(observed: Bool, started: Bool, running: Bool) -> Bool {
+        observed && started && !running
+    }
+
+    var engineIsRunning: Bool { engine.isRunning }
+    /// 今の観測の数（試験が、登録と解除を読むため）
+    var observationCount: Int { observers.count }
 
     /// 音声セッションが止まった理由が、システムによる物か（アプリが自分で止めた物は false）
     nonisolated static func bySystem(_ result: AVAudioSession.DeactivationResult) -> Bool {
@@ -201,24 +214,40 @@ nonisolated func askRecordPermission() async -> Bool {
     func startEngine() throws {
         engine.prepare()
         try engine.start()
+        engineStarted = true
     }
 
     func stopEngine() {
+        engineStarted = false   // 先に外す（止める最中に来た知らせを、止めたものとして扱わない）
         engine.stop()
     }
 
     func observeDeactivation(_ handler: @escaping @MainActor () -> Void) -> Int {
-        let token = NotificationCenter.default.addObserver(of: AVAudioSession.sharedInstance(),
-                                                           for: .didBecomeInactive) { message in
+        let session = NotificationCenter.default.addObserver(of: AVAudioSession.sharedInstance(),
+                                                             for: .didBecomeInactive) { message in
             if Self.bySystem(message.deactivationResult) { handler() }
         }
+        // エンジンは、構成が変わると自分で止まる（音が来なくなる）。その知らせは OS の内側の列から来て、その中で片付けると固まるので、MainActor へ移ってから見る
         nextObserverId += 1
-        observers[nextObserverId] = token
-        return nextObserverId
+        let id = nextObserverId
+        let engineToken = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
+                                                                 object: engine, queue: nil) { [weak self] _ in
+            Task { @MainActor in self?.engineConfigurationChanged(id, handler) }
+        }
+        observers[id] = (session, engineToken)
+        return id
+    }
+
+    /// 構成の知らせ（MainActor）。エンジンだけが止まった時だけ、同じ閉包を呼ぶ
+    private func engineConfigurationChanged(_ id: Int, _ handler: @MainActor () -> Void) {
+        if Self.engineStopCounts(observed: observers[id] != nil, started: engineStarted, running: engine.isRunning) {
+            handler()
+        }
     }
 
     func stopObserving(_ id: Int) {
-        guard let token = observers.removeValue(forKey: id) else { return }
-        NotificationCenter.default.removeObserver(token)
+        guard let pair = observers.removeValue(forKey: id) else { return }
+        NotificationCenter.default.removeObserver(pair.session)
+        NotificationCenter.default.removeObserver(pair.engine)
     }
 }

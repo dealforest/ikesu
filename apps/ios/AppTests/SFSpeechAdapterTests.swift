@@ -144,6 +144,36 @@ struct DeadlineExceeded: Error {}
         XCTAssertFalse(OSAnalyzerPlatform.bySystem(.appDeactivated))
     }
 
+    /// エンジンだけが止まった知らせを出す条件: 観測が有り・エンジンを始めた後で・今は止まっている時だけ
+    func testEngineStopCountsOnlyWhenObservedStartedAndStopped() {
+        let cases: [(observed: Bool, started: Bool, running: Bool, expected: Bool)] = [
+            (true, true, false, true),
+            (false, true, false, false),   // 外した後
+            (true, false, false, false),   // 始める前
+            (true, true, true, false),     // 動いている
+        ]
+        for c in cases {
+            XCTAssertEqual(OSAnalyzerPlatform.engineStopCounts(observed: c.observed, started: c.started, running: c.running),
+                           c.expected, "観測 \(c.observed)・始めた \(c.started)・動いている \(c.running)")
+        }
+    }
+
+    /// 始める前にエンジンの構成が変わっても、知らせない（エンジンは止まっていないので）。外した後の知らせも届かない
+    func testEngineConfigurationChangeBeforeStartIsIgnored() async {
+        let platform = OSAnalyzerPlatform()
+        var calls = 0
+        let id = platform.observeDeactivation { calls += 1 }
+        XCTAssertEqual(platform.observationCount, 1, "観測が1つ付いている")
+        NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: platform.engine)
+        for _ in 0..<100 { await Task.yield() }   // 移ってからの見張りが動くのを待つ（決まった時間ではなく、譲る回数）
+        XCTAssertEqual(calls, 0, "始める前の構成の変化で、知らせた")
+        platform.stopObserving(id)
+        XCTAssertEqual(platform.observationCount, 0, "外すと、観測が残らない")
+        NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: platform.engine)
+        for _ in 0..<100 { await Task.yield() }
+        XCTAssertEqual(calls, 0, "外した後の構成の変化で、知らせた")
+    }
+
     /// 観測は、足せて、外せる（番号が重ならず、外した後の番号を外しても壊れない）
     func testRealObservationCanBeAddedAndRemoved() {
         let platform = OSAnalyzerPlatform()
