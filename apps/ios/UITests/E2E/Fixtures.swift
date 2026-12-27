@@ -132,6 +132,8 @@ struct Fixtures {
         openSettings(app)
         let deviceLine = app.descendants(matching: .any)["settings.deviceLine"]
         XCTAssertTrue(deviceLine.waitForExistence(timeout: 10))
+        // 鍵の1行は「QR を読めない時」の節で、PC の節の下にある。見える所まで送ってから取る
+        XCTAssertTrue(scrollIntoView(deviceLine, in: app), "鍵の1行（settings.deviceLine）が前に出ない")
         let line = deviceLine.label
         let r = try bridge.run(["devices-add", pc, line])
         XCTAssertEqual(r.rc, 0, "devices-add \(pc) が失敗: \(r.err)")

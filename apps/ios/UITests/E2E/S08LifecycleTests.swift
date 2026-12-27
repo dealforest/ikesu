@@ -128,7 +128,7 @@ final class S08LifecycleTests: E2ECase {
         }
         settingsPath()
         let deviceLine = element(app, "settings.deviceLine")
-        XCTAssertTrue(waitHittable(deviceLine, timeout: 10), "鍵の1行（settings.deviceLine）が前に出ない")
+        XCTAssertTrue(scrollIntoView(deviceLine, in: app), "鍵の1行（settings.deviceLine）が前に出ない")
         let keyBefore = deviceLine.label
         let close = element(app, "settings.close")
         close.tap()
@@ -152,7 +152,7 @@ final class S08LifecycleTests: E2ECase {
         // 行 4: 設定で、鍵の1行が変わったのを見る
         settingsPath()
         let deviceLineAfter = element(app, "settings.deviceLine")
-        XCTAssertTrue(waitHittable(deviceLineAfter, timeout: 10), "鍵の1行（settings.deviceLine）が前に出ない")
+        XCTAssertTrue(scrollIntoView(deviceLineAfter, in: app), "鍵の1行（settings.deviceLine）が前に出ない")
         XCTAssertNotEqual(deviceLineAfter.label, keyBefore, "鍵を作り直したのに、鍵の1行が変わっていない")
         XCTAssertEqual(biometryCount(), n + 2, "設定を開いた後に、認証の記録が増えた（自動でもう一度聞いている）")
     }

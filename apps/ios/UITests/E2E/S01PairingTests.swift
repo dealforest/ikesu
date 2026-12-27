@@ -110,7 +110,7 @@ final class S01PairingTests: E2ECase {
 
         // 2. 鍵の1行を JSON として読む（v が 1、kind が ikesu-device）。指紋は、この端末の鍵の物
         let deviceLine = element(app, "settings.deviceLine")
-        XCTAssertTrue(waitHittable(deviceLine, timeout: 10), "この端末の鍵の1行（settings.deviceLine）が前に出ない")
+        XCTAssertTrue(scrollIntoView(deviceLine, in: app), "この端末の鍵の1行（settings.deviceLine）が前に出ない")
         let line = deviceLine.label
         let device = try XCTUnwrap(lastJSONObject(line), "鍵の1行が JSON でない: \(line)")
         XCTAssertEqual(device["v"] as? Int, 1, "鍵の1行の v が 1 でない")
@@ -188,7 +188,7 @@ final class S01PairingTests: E2ECase {
 
         // 有効な接続情報の元（鍵の1行を PC A に渡して返してもらう。これは、壊す条件を1つだけ入れるための元）
         let deviceLine = element(app, "settings.deviceLine")
-        XCTAssertTrue(waitHittable(deviceLine, timeout: 10), "この端末の鍵の1行（settings.deviceLine）が前に出ない")
+        XCTAssertTrue(scrollIntoView(deviceLine, in: app), "この端末の鍵の1行（settings.deviceLine）が前に出ない")
         let added = try fixtures.bridge.run(["devices-add", "A", deviceLine.label])
         XCTAssertEqual(added.rc, 0, "devices-add A が失敗: \(added.err)")
         let valid = try XCTUnwrap(lastJSONObject(added.out), "接続情報が JSON でない: \(added.out)")
