@@ -662,12 +662,11 @@ struct NotReady: Error {}
         let fake = FakeAnalyzerPlatform()
         let adapter = SpeechAnalyzerAdapter(platform: fake)
         weak var released: Recording?
-        do {
-            let recording = try await readyRecording(adapter)
-            released = recording
-            _ = try recording.start(onEvent: { _ in })
-            fake.log.clear()
-        }
+        var holder: Recording? = try await readyRecording(adapter)
+        released = holder
+        _ = try holder?.start(onEvent: { _ in })
+        fake.log.clear()
+        holder = nil   // ログを消した後に、最後の取っ手を手放す
         XCTAssertNil(released, "取っ手を全部手放したのに、録音が残った")
         XCTAssertEqual(fake.log.all, cancelOrder, "片付けが1回分ではない")
         let next = try await readyRecording(adapter)
@@ -913,11 +912,11 @@ struct NotReady: Error {}
         let registry = FakeOwnerRegistry()
         let port = FakeTranscriptionPort(log: fake.log)
         weak var weakRecording: Recording?
-        do {
-            let recording = Recording(platform: fake, port: port, registry: registry)
-            weakRecording = recording
-            _ = try start(recording)
-        }
+        var recording: Recording? = Recording(platform: fake, port: port, registry: registry)
+        weakRecording = recording
+        _ = try start(recording!)
+        fake.log.clear()
+        recording = nil   // ログを消した後に、最後の取っ手を手放す
         XCTAssertNil(weakRecording, "録音が、取っ手を手放した後も残っている（試験が意味を持たない）")
         let ended = await waitUntil { port.partialsEnded }
         XCTAssertTrue(ended, "取っ手を手放した録音の、途中の文字の Task が止まっていない")
@@ -1014,13 +1013,14 @@ struct NotReady: Error {}
         let adapter = SpeechAnalyzerAdapter(platform: fake)
         var events: [SpeechEvent] = []
         let first = try await readyRecording(adapter)
-        _ = try first.start(onEvent: { events.append($0) })
+        let started = try first.start(onEvent: { events.append($0) })
         fake.log.clear()
         fake.port(0).finish(.failed("直後の失敗"))
         let reported = await waitUntil { events.count == 1 }
         XCTAssertTrue(reported)
         XCTAssertEqual(events, [.failed("直後の失敗")])
         XCTAssertEqual(fake.log.all, cancelOrder, "片付けが1回分ではない")
+        withExtendedLifetime(started) {}   // 知らせと片付けを確かめた後まで、録音を生かす
         let next = try await readyRecording(adapter)
         fake.log.clear()
         _ = try next.start(onEvent: { _ in })
@@ -1036,11 +1036,12 @@ struct NotReady: Error {}
         let error = NSError(domain: "AnalyzerTest", code: 9, userInfo: [NSLocalizedDescriptionKey: "認識エラー"])
         let steps = FakeAnalyzerSteps(slowFailure: error)
         let recording = Recording(platform: fake, port: TranscriptionRun(steps: steps), registry: adapter)
-        _ = try recording.start(onEvent: { events.append($0) })
+        let started = try recording.start(onEvent: { events.append($0) })
         try feedOneFrame(fake.tapBlock)   // 音が1つ届いてから、段が失敗する
         let reported = await waitUntil { events.count == 1 }
         XCTAssertTrue(reported)
         XCTAssertEqual(events, [.failed("認識エラー")])
+        withExtendedLifetime(started) {}   // 知らせを確かめた後まで、録音を生かす
     }
 
     /// 始めている最中の段（観測の登録・音声セッション・tap・エンジン）で、システムが止めた時: その段で止まり、片付けは1回
