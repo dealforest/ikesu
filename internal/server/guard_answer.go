@@ -25,10 +25,17 @@ import (
 // 書いて走らせることまでは止めない（それができれば、絶対パスの exec でシムも通らない）。ここで
 // 閉じるのは、シェルの書き方だけで作れる経路（`( cmd & )`・ikesu run・ssh のコマンド実行）。
 func (s *Server) guardAnswerHuman(peer int, window bool, approval bool) *api.Error {
-	if s.guardBridgeMatches(peer) {
+	return s.guardAnswerHumanPeer(peer, "", window, approval)
+}
+
+func (s *Server) guardAnswerHumanPeer(peer int, peerStart string, window bool, approval bool) *api.Error {
+	if s.guardBridgeMatchesPeer(peer, peerStart) {
 		return nil
 	}
 	prov, err := s.guardProvenance(peer)
+	if err == nil && peerStart != "" && prov.chain[0].start != peerStart {
+		err = errNotPeer
+	}
 	if err != nil {
 		return &api.Error{Code: "permission_denied", Message: "command guard decisions require an authenticated client outside all panes: " + err.Error()}
 	}

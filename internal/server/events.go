@@ -596,7 +596,7 @@ func (s *Server) serveEvents(conn net.Conn, req *api.Request) {
 		if !types[env.Event] {
 			continue
 		}
-		if !writeEvent(conn, s.guardEventForPeer(env, req.PeerPID)) {
+		if !writeEvent(conn, s.guardEventForPeerStart(env, req.PeerPID, req.PeerStart)) {
 			return
 		}
 	}
@@ -613,7 +613,7 @@ func (s *Server) serveEvents(conn net.Conn, req *api.Request) {
 		case <-s.sup.Done():
 			return
 		case env := <-sub.ch:
-			if !writeEvent(conn, s.guardEventForPeer(env, req.PeerPID)) {
+			if !writeEvent(conn, s.guardEventForPeerStart(env, req.PeerPID, req.PeerStart)) {
 				return
 			}
 		}
