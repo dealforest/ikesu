@@ -93,7 +93,7 @@ func TestUploadFileToThreadSendsThreadTS(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	client := &Client{Token: "xoxb-fake", Channel: "CFAKE", APIBase: srv.URL}
+	client := testServerClient(srv, "xoxb-fake", "CFAKE")
 	res, err := client.UploadFileToThread(context.Background(), page, "", "", "111.222")
 	if err != nil {
 		t.Fatalf("UploadFileToThread: %v", err)
@@ -437,7 +437,7 @@ func TestControlSocketDelegatesNotifyAndDeliverWithoutCallerCredentials(t *testi
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(stateDir)
-	client := NewClient("xoxb-daemon-only", "", "C_DAEMON", srv.URL)
+	client := testServerClient(srv, "xoxb-daemon-only", "C_DAEMON")
 	daemonCfg := Config{StateDir: stateDir, Enabled: true, SaberaSocket: filepath.Join(stateDir, "no-sabera.sock")}
 
 	stop, err := StartControlServer(context.Background(), stateDir, client, daemonCfg, nil)
