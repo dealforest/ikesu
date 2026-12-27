@@ -238,19 +238,11 @@ import IkesuProtocol
         try await openBrokenViewer(markToo: false)
         XCTAssertTrue(models.viewer.hasContent, "（前提）メニューが出ている間に、ビューアの内容が入った")
         models.touch.choose(.sendPhoto)
-        let menuClosed = (try? await waitFor { self.window.rootViewController?.presentedViewController == nil }) != nil
-        if !menuClosed {
-            // 既知の挙動（報告済み）: ビューアの内容が入っている時に写真を選ぶと、メニューが閉じず、ビューアの文も見えない。
-            // 閉じる順を確かめられないので、ここで止める（直すか仕様を決めてから、この試験の続きを足す）
-            XCTExpectFailure("ビューアの内容が入った後に写真を選ぶと、メニューが閉じない（host \(app.overlayHost)、出ている物 \(String(describing: window.rootViewController?.presentedViewController.map { type(of: $0) }))、ビューア \(models.viewer.hasContent)）") {
-                XCTFail("メニューが閉じない")
-            }
-            return
-        }
+        // メニューは閉じ、次に出たビューアが1番目の物になる（ビューアが出ると presentedViewController は nil にならない）
+        try await waitFor { !self.hasMark("mark.screen.shortSheet") }
+        try await waitFor { self.hasMark("mark.viewer.message") }
         await settle()
         XCTAssertFalse(pickerIsPresented(), "ビューアが出ている間に、選ぶ画面が出ない")
-        let viewerUp = await testMarkAppears("mark.viewer.message", in: window)
-        XCTAssertNotNil(viewerUp, "（前提）ビューアの文が出ている")
 
         models.viewer.close()
         try await waitFor { !self.models.viewer.hasContent && self.firstResponder() is HardwareKeyController }
@@ -321,12 +313,17 @@ import IkesuProtocol
             if !shownNow && self.app.overlayHost == .root && !self.app.ui.pickerShown {
                 presses += 1
                 self.pressQ()
+                // 欄の文 q の Return も1回ずつ渡す（待つ間は、欄の送る道も止まる）。届けば 0x71 として数える
+                if let field = self.findTextField(self.window) {
+                    field.insertText("q")
+                    field.sendActions(for: .editingDidEndOnExit)
+                }
             }
             return shownNow
         }
         await settle()
         XCTAssertGreaterThan(presses, 0, "\(label): （前提）待つ間に、キーを渡せた")
-        XCTAssertEqual(qCount(pcA) + qCount(pcB), 0, "\(label) ① 待つ間の 0x71 が A・B に届いていない（渡した回数 \(presses)）")
+        XCTAssertEqual(qCount(pcA) + qCount(pcB), 0, "\(label) ① 待つ間の 0x71（外付けの q と、欄の文 q の Return）が A・B に届いていない（渡した回数 \(presses)）")
 
         // ③ 選ぶ画面をやめて閉じる。待ちが解けて、次の1打が A に1つ届く（その間も出た回数を数える）
         let before = qCount(pcA)
@@ -748,10 +745,10 @@ import IkesuProtocol
         await deliver("ビューア", shown: true)
         models.viewer.close()
         try await waitFor { !self.models.viewer.hasContent }
-        // 写真の選択を待つ間（選ぶ画面が出ている）
+        // 写真の選択の画面（選ぶ画面が出ている）
         models.touch.onPickPhoto?()
         try await waitFor { self.pickerIsPresented() }
-        await deliver("写真の選択を待つ間", shown: true)
+        await deliver("写真の選択の画面", shown: true)
         window.rootViewController?.presentedViewController?.dismiss(animated: false)
         try await waitFor { !self.pickerIsPresented() }
         // 📎 の選択（閉じる入口が無いので、最後に出す）
