@@ -564,6 +564,88 @@ import IkesuFeatures
     }
 
     /// コメントの録音: FakeSpeech で始めて止める → 認識した文字が、下書きと UITextView に出る
+    /// 途中の文字は、この判断待ちのコメントを録音している間、欄の下に出る。下書き（detail.draft）にも欄の文字にも入らない。取り消すと消える
+    func testCommentPartialShowsBesideEditorAndNeverEntersDraft() async throws {
+        let (app, w, _, panel, voice) = try await fixture([decisionItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice))
+        defer { window.isHidden = true }
+        _ = await answerMarkMinY(window)
+        let detail = try XCTUnwrap(panel.detail)
+        voice.startForComment(detail)
+        let recording = await settle { voice.state == .recording }
+        XCTAssertTrue(recording, "前提: 録音が始まった")
+        w.speech.partial("途中の文")
+        let shown = await testMarkAppears("mark.decisions.voice.partial", in: window)
+        XCTAssertNotNil(shown, "途中の文字が、欄の下に出る")
+        XCTAssertEqual(detail.draft.text, "", "下書きには入らない")
+        XCTAssertEqual(findTextView(in: window)?.text, "", "欄（UITextView）の文字にも入らない")
+        voice.cancel()
+        let gone = await testMarkDisappears("mark.decisions.voice.partial", in: window)
+        XCTAssertTrue(gone, "取り消すと消える")
+    }
+
+    /// 途中の文字は、録音の持ち主の判断待ちにだけ出る。持ち主の判断待ちを離れると録音は片付き、その後の文字は、どの判断待ちにも出ない
+    func testCommentPartialIsNotShownForAnotherDecision() async throws {
+        let (app, w, _, panel, voice) = try await fixture([decisionItem("d0"), decisionItem("d1")])
+        panel.open(id: app.store.items[1].id)
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice))
+        defer { window.isHidden = true }
+        _ = await answerMarkMinY(window)
+        voice.startForComment(try XCTUnwrap(panel.detail))
+        let recording = await settle { voice.state == .recording }
+        XCTAssertTrue(recording, "前提: d1 のコメントの録音が始まった")
+        w.speech.partial("持ち主の文")
+        let shown = await testMarkAppears("mark.decisions.voice.partial", in: window)
+        XCTAssertNotNil(shown, "対照: 持ち主の判断待ち（d1）に出ている")
+        panel.open(id: app.store.items[0].id)
+        _ = await answerMarkMinY(window)
+        let stopped = await settle { voice.state == .idle }
+        XCTAssertTrue(stopped, "前提: 判断待ちを離れると、録音は片付く")
+        w.speech.partial("離れた後の文")
+        // 離れた後は、d1 の目印が消える（状態で待つ）。離れた後の文字は、d0 にも出ない（録音は止まっている）
+        let gone = await testMarkDisappears("mark.decisions.voice.partial", in: window)
+        XCTAssertTrue(gone, "持ち主の判断待ちを離れたら、途中の文字は消え、離れた後の文字は、どの判断待ちにも出ない")
+    }
+
+    /// 途中の文字を出すかの判定（持ち主の判定の1つの関数）: 持ち主が今の物の時だけ文字を返し、ほかの判断待ち・画面・持ち主が無い時は nil
+    func testPartialOwnerRuleOnlyForCurrentOwner() async throws {
+        let (app, w, _, panel, voice) = try await fixture([decisionItem("d0"), decisionItem("d1")])
+        panel.open(id: app.store.items[1].id)
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice))
+        defer { window.isHidden = true }
+        _ = await answerMarkMinY(window)
+        let d1 = try XCTUnwrap(panel.detail)
+        voice.startForComment(d1)
+        let recording = await settle { voice.state == .recording }
+        XCTAssertTrue(recording, "前提: d1 のコメントの録音が始まった")
+        w.speech.partial("持ち主の文")
+        let shownText = await settle { voice.partial == "持ち主の文" }
+        XCTAssertTrue(shownText, "前提: 途中の文字が届いた")
+        XCTAssertEqual(VoiceButton.shownPartial(voice, owner: .comment(decisionId: d1.decisionId)), "持ち主の文", "持ち主の判断待ちには出す")
+        XCTAssertNil(VoiceButton.shownPartial(voice, owner: .comment(decisionId: app.store.items[0].id)), "ほかの判断待ちには出さない")
+        XCTAssertNil(VoiceButton.shownPartial(voice, owner: .screen(source: "a")), "PC の画面には出さない")
+        voice.cancel()
+    }
+
+    /// 鍵がかかると、録音は片付き、途中の文字も消える
+    func testCommentPartialDisappearsWhenLocked() async throws {
+        let (app, w, link, panel, voice) = try await fixture([decisionItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice))
+        defer { window.isHidden = true }
+        _ = await answerMarkMinY(window)
+        voice.startForComment(try XCTUnwrap(panel.detail))
+        let recording = await settle { voice.state == .recording }
+        XCTAssertTrue(recording, "前提: 録音が始まった")
+        w.speech.partial("鍵の前の文")
+        let shown = await testMarkAppears("mark.decisions.voice.partial", in: window)
+        XCTAssertNotNil(shown, "対照: 途中の文字が出ている")
+        link.emit(.message(jmsg("operate_expired")))
+        let gone = await testMarkDisappears("mark.decisions.voice.partial", in: window)
+        XCTAssertTrue(gone, "鍵がかかると、途中の文字は消える")
+    }
+
     func testCommentVoiceFillsTextView() async throws {
         let (app, w, _, panel, voice) = try await fixture([decisionItem("d0")])
         w.speech.text = "話した"
