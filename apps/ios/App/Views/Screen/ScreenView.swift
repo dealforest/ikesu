@@ -224,6 +224,10 @@ struct ScreenView: View {
 
     /// 📎 の選択（写真・ファイル・やめる）。押したら、先に選ぶ依頼を作ってから閉じる（閉じる知らせで、待たせていた依頼を出す）
     private var attachSheet: some View {
+        attachContent.background(TestMark(id: "mark.screen.attach"))
+    }
+
+    private var attachContent: some View {
         VStack(spacing: 8) {
             Button {
                 pick(.sendPhoto)

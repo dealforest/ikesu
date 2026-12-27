@@ -14,6 +14,8 @@ struct InputLineView<Voice: View>: View {
     let placeholder: String
     let enabled: Bool
     var stacked = false
+    /// 上に物が出ている間（ScreenView の presenting）。Ctrl+Tab は、欄の onKeyPress の道でも送らない（欄にも入れない）
+    var stopped = false
     var focus: FocusState<Bool>.Binding
     @ViewBuilder let voice: () -> Voice
 
@@ -61,6 +63,7 @@ struct InputLineView<Voice: View>: View {
             }
             .onKeyPress(.tab, phases: .down) { press in
                 guard ForwardedTab.accepts(press.modifiers) else { return .ignored }
+                if stopped { return .handled }
                 input.hardwareKeyOnce(usage: 43, characters: "\t", charactersIgnoringModifiers: "\t", mods: .ctrl)
                 return .handled
             }
