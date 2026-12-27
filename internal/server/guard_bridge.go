@@ -219,8 +219,11 @@ func (s *Server) registerGuardBridge(pid int, started string, launch guardBridge
 	}
 	if err := lookAgain(func() (bool, error) {
 		_, start, err := lookAtBridgeProcess(pid)
-		if err != nil || start == "" {
-			return true, fmt.Errorf("its process cannot be read: %v", err)
+		if err == nil && start == "" {
+			err = errors.New("no start time")
+		}
+		if err != nil {
+			return true, fmt.Errorf("its process cannot be read: %w", err)
 		}
 		if start != started {
 			return false, errors.New("its process is another one now")
