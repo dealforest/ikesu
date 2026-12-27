@@ -210,6 +210,13 @@ final class S15SettingsTests: E2ECase {
         XCTAssertEqual(app.descendants(matching: .any)["settings.close"].label, "閉じる", "閉じるの読み上げの名前が「閉じる」でない")
         let rowA = app.descendants(matching: .any)["settings.machine.A"]
         scrollInto(rowA, app)
+        // 普通の大きさ: 「外す」は指紋の右にあり、押せる大きさが 44pt 以上
+        let fingerprintA = app.descendants(matching: .any)["settings.machine.fingerprint.A"]
+        let deleteA = app.descendants(matching: .any)["settings.delete.A"]
+        XCTAssertTrue(deleteA.waitForExistence(timeout: 10), "行の「外す」（settings.delete.A）が無い")
+        XCTAssertGreaterThan(deleteA.frame.minX, fingerprintA.frame.maxX, "「外す」が指紋の右に無い")
+        XCTAssertGreaterThanOrEqual(deleteA.frame.width, 44, "「外す」の幅が 44pt より小さい")
+        XCTAssertGreaterThanOrEqual(deleteA.frame.height, 44, "「外す」の高さが 44pt より小さい")
         // 行の文を触っても、確認は出ない
         rowA.tap()
         XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 3), "PC の名前を触っただけで、外すの確認が出た")
@@ -237,6 +244,28 @@ final class S15SettingsTests: E2ECase {
         app.alerts.buttons["外す"].firstMatch.tap()
         XCTAssertTrue(waitUntil(within: 10) { !app.descendants(matching: .any)["settings.machine.A"].exists },
                       "確認の「外す」で、A が設定の一覧から消えない")
+    }
+
+    /// 文字が大きい時は、「外す」は指紋の下に置き、指紋は全部読める（前の行の文を狭めない）
+    func testS15RowLayoutAtLargeText() throws {
+        let f = fixtures
+        try f.resetHost()
+        try f.setBiometry(.approve)
+        let first = f.launchFresh()
+        try f.registerA(app: first)
+        first.terminate()
+        let app = XCUIApplication()
+        app.launchEnvironment["IKESU_HOOK_DIR"] = f.hooksDirectory.path
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
+        app.launch()
+        openSettings(app)
+        let rowA = app.descendants(matching: .any)["settings.machine.A"]
+        scrollInto(rowA, app)
+        let fingerprintA = app.descendants(matching: .any)["settings.machine.fingerprint.A"]
+        let deleteA = app.descendants(matching: .any)["settings.delete.A"]
+        XCTAssertTrue(deleteA.waitForExistence(timeout: 10), "行の「外す」（settings.delete.A）が無い")
+        XCTAssertGreaterThanOrEqual(deleteA.frame.minY, fingerprintA.frame.maxY, "大きい文字で「外す」が指紋の下に無い")
+        XCTAssertEqual(fingerprintA.label.filter { $0 == ":" }.count, 7, "指紋が全部出ていない: \(fingerprintA.label)")
     }
 
     /// 一覧の中の物を見えるまで送る（UITests/Shared の関数だけを使う）
