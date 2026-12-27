@@ -33,9 +33,6 @@ struct DecisionDetailView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @AccessibilityFocusState(for: .voiceOver) private var spokenHeading: Bool   // 読み上げを、質問の見出し（鍵の時は鍵の見出し）から始める
     @Environment(\.noticeHeight) private var noticeHeight   // 重ねている物（取得の表示・知らせ）の高さ。固定しない時、末尾をその上まで上げる
-    /// 一度付いた余白の高さ。大きい時だけ書き換え、この詳細を閉じるまで減らさない（知らせが消えても、本文の末尾が動かないように）
-    /// 一度付いた余白の高さ。大きい時だけ書き換え、この詳細を閉じるまで減らさない（知らせが消えても、本文の末尾が動かないように）
-    @State private var reservedHeight = 0.0
     @State private var visibleHeight = 0.0     // キーボードを除いた、見えている高さ（バーの外側で測る）
     @State private var barHeight = 0.0         // 固定した回答のバーの高さ（重なりを避けるために、重ねる側へ知らせる）
     /// 読み上げの焦点を見出しへ入れる、ただ1つの道。入れた回数を詳細モデルに数える（試験から見える）
@@ -83,8 +80,8 @@ struct DecisionDetailView: View {
                         if !barPinned { answerButtons }   // 固定しない時だけ、本文の末尾に出す
                     }
                     // 固定しない時は、取得の表示・知らせの高さの分だけ、末尾を上へ上げる（末尾まで動かしても、ボタンが重ねる物の下に隠れないように）
-                    if !barPinned && reservedHeight > 0 {
-                        Color.clear.frame(height: reservedHeight + 16)
+                    if !barPinned && detail.reservedMargin > 0 {
+                        Color.clear.frame(height: detail.reservedMargin + 16)
                     }
                 }
                 .padding()
@@ -110,7 +107,9 @@ struct DecisionDetailView: View {
         .onChange(of: detail.locked) { _, _ in
             if detail.headingFocusRequest(.lockChanged, compactWidth: app.ui.compactWidth) { enterSpokenHeading() }
         }
-        .onChange(of: noticeHeight, initial: true) { _, now in if now > reservedHeight { reservedHeight = now } }
+        // 固定しない時だけ余白の高さを数える。固定が外れた時は、その時に出ている知らせの高さから数える（固定中に出て消えた知らせは数えない）
+        .onChange(of: noticeHeight, initial: true) { _, now in if !barPinned { detail.reserveMargin(now) } }
+        .onChange(of: barPinned) { _, pinned in if !pinned { detail.reserveMargin(noticeHeight) } }
         .onDisappear { app.setCommentFocused(false) }
         // 固定している間だけ、バーの高さを重ねる側（OverlayPresenter）へ知らせる。固定しない・鍵・閉じた時は 0
         .preference(key: AnswerBarHeight.self, value: !detail.locked && barPinned ? barHeight : 0)
