@@ -16,6 +16,23 @@ type WorkspaceReportMetadataParams struct {
 	TTLms       *uint64            `json:"ttl_ms,omitempty"`
 }
 
+type SidebarPluginItem struct {
+	File            string   `json:"file"`
+	Title           string   `json:"title"`
+	Position        string   `json:"position"`
+	IntervalSeconds int64    `json:"interval_seconds"`
+	Ran             bool     `json:"ran"`
+	UpdatedAt       *string  `json:"updated_at"`
+	Error           string   `json:"error"`
+	Lines           []string `json:"lines"`
+}
+
+type SidebarListResult struct {
+	Type    string              `json:"type"`
+	Enabled bool                `json:"enabled"`
+	Plugins []SidebarPluginItem `json:"plugins"`
+}
+
 // Bounds come from docs/ref/herdr-api-schema.json.
 const (
 	MetadataReportTokenLimit    = 16

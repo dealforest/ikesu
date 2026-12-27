@@ -105,6 +105,8 @@ func Run(args []string, o Options) int {
 		return r.waitCLI(args[1:])
 	case "plugin":
 		return r.pluginCLI(args[1:])
+	case "sidebar":
+		return r.sidebarCLI(args[1:])
 	case "machine":
 		return r.machineCLI(args[1:])
 	case "upgrade":

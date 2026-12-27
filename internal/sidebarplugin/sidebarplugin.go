@@ -74,9 +74,10 @@ type Item struct {
 	Interval   time.Duration
 	Position   Position
 	Order      int
-	Lines      []string // lines before "---" of the last successful run; SGR colors kept
-	Err        string   // why the last run failed, empty on success
-	Ran        bool     // false until the first run finished
+	Lines      []string  // lines before "---" of the last successful run; SGR colors kept
+	Err        string    // why the last run failed, empty on success
+	Ran        bool      // false until the first run finished
+	UpdatedAt  time.Time // when the last successful output was captured
 }
 
 // Runner runs the scripts in Dir.
@@ -85,6 +86,8 @@ type Runner struct {
 	OnChange func()
 	// Columns, when set, is passed to scripts as IKESU_SIDEBAR_COLUMNS so they can fit the sidebar.
 	Columns func(Position) int
+	// Timeout overrides RunTimeout when positive.
+	Timeout time.Duration
 
 	mu      sync.Mutex
 	running map[string]bool
@@ -141,7 +144,9 @@ func (r *Runner) Items() []Item {
 	defer r.mu.Unlock()
 	out := make([]Item, 0, len(r.items))
 	for _, it := range r.items {
-		out = append(out, *it)
+		cp := *it
+		cp.Lines = slices.Clone(it.Lines)
+		out = append(out, cp)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]
@@ -217,7 +222,7 @@ func (r *Runner) scan(now time.Time) {
 			item := Item{File: file, Name: name, Interval: every, Position: position}
 			readMetadata(path, &item)
 			if prev := r.items[file]; prev != nil {
-				item.Lines, item.Err, item.Ran = prev.Lines, prev.Err, prev.Ran
+				item.Lines, item.Err, item.Ran, item.UpdatedAt = prev.Lines, prev.Err, prev.Ran, prev.UpdatedAt
 			}
 			r.items[file] = &item
 			r.next[file] = now
@@ -269,6 +274,13 @@ func (r *Runner) RerunAll() {
 	}
 }
 
+// SetTimeout sets the per-run script timeout for subsequent executions.
+func (r *Runner) SetTimeout(d time.Duration) {
+	r.mu.Lock()
+	r.Timeout = d
+	r.mu.Unlock()
+}
+
 func (r *Runner) runOne(ctx context.Context, file string) {
 	defer func() {
 		r.mu.Lock()
@@ -277,11 +289,15 @@ func (r *Runner) runOne(ctx context.Context, file string) {
 	}()
 	r.mu.Lock()
 	item := r.items[file]
+	timeout := r.Timeout
 	r.mu.Unlock()
 	if item == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, RunTimeout)
+	if timeout <= 0 {
+		timeout = RunTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := childenv.CommandContextGroup(ctx, filepath.Join(r.Dir, file))
 	cmd.Dir = r.Dir
@@ -302,19 +318,20 @@ func (r *Runner) runOne(ctx context.Context, file string) {
 	if err != nil {
 		errText = err.Error()
 		if ctx.Err() == context.DeadlineExceeded {
-			errText = "時間切れ（" + RunTimeout.String() + "）"
+			errText = "時間切れ（" + timeout.String() + "）"
 		}
 	}
 	r.mu.Lock()
 	it := r.items[file]
 	changed := false
 	if it == item {
-		prevLines, prevErr, prevRan := it.Lines, it.Err, it.Ran
+		prevLines, prevErr, prevRan, prevUpdatedAt := it.Lines, it.Err, it.Ran, it.UpdatedAt
 		if errText == "" {
 			it.Lines = lines
+			it.UpdatedAt = time.Now().UTC()
 		}
 		it.Err, it.Ran = errText, true
-		changed = !slices.Equal(prevLines, it.Lines) || prevErr != it.Err || prevRan != it.Ran
+		changed = !slices.Equal(prevLines, it.Lines) || prevErr != it.Err || prevRan != it.Ran || !prevUpdatedAt.Equal(it.UpdatedAt)
 	}
 	r.mu.Unlock()
 	if changed && r.OnChange != nil {

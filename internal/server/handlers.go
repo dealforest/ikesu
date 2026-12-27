@@ -40,6 +40,12 @@ func (s *Server) dispatchOnLoop(req *api.Request) api.Response {
 		return s.popupRequest(req)
 	case "workspace.report_metadata":
 		return s.workspaceMetadataRequest(req)
+	case api.MethodSidebarList:
+		var p api.EmptyParams
+		if err := req.DecodeParams(&p); err != nil {
+			return api.Failure(req.ID, api.ErrInvalidRequest, err.Error())
+		}
+		return s.sidebarList(req.ID)
 	case "workspace.duplicate", "workspace.set_section":
 		return s.sidebarRequest(req)
 	case "workspace.move":

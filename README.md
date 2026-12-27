@@ -33,6 +33,7 @@ Binaries for each platform are also available from [GitHub Releases](https://git
 ```sh
 ikesu                      # open the default session (created if missing)
 ikesu --session work       # open a named session
+ikesu sidebar              # show the latest cached sidebar plugin outputs
 ikesu help                 # commands and usage
 ```
 

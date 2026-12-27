@@ -35,6 +35,7 @@ ikesu --version
 ```sh
 ikesu                      # 既定のセッションを開く（無ければ作る）
 ikesu --session work       # 名前付きのセッションを開く
+ikesu sidebar              # サイドバープラグインの最新キャッシュを表示する
 ikesu help                 # コマンドの一覧と使い方
 ```
 

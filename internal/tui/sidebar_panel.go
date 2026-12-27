@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -22,8 +23,20 @@ type sidebarPanelState struct {
 	collapsed                 map[string]bool // by path relative to the plugin directory
 	leftColumns, rightColumns atomic.Int64
 	runner                    *sidebarplugin.Runner
+	timeout                   time.Duration
 	rerunAt                   time.Time // the last re-run for a width change
 	rerunDue                  bool      // a width change waits for widthRerunGap to pass
+}
+
+// SetSidebarPluginTimeout overrides the sidebar plugin per-run timeout.
+func (a *App) SetSidebarPluginTimeout(d time.Duration) {
+	if a.panel == nil {
+		a.panel = &sidebarPanelState{}
+	}
+	a.panel.timeout = d
+	if a.panel.runner != nil {
+		a.panel.runner.SetTimeout(d)
+	}
 }
 
 // widthRerunGap keeps viewers of different widths (a PC and the phone) from
@@ -52,7 +65,7 @@ func (a *App) startSidebarPanel(done <-chan struct{}) {
 		case <-ctx.Done():
 		}
 	}()
-	runner := &sidebarplugin.Runner{Dir: sidebarplugin.Dir(config.Path()), Columns: panel.columns}
+	runner := &sidebarplugin.Runner{Dir: sidebarplugin.Dir(config.Path()), Columns: panel.columns, Timeout: panel.timeout}
 	// 結果は画面に反映する時点で読む。通知が前後しても、古い結果で新しい結果を上書きしない。
 	runner.OnChange = func() {
 		a.Do(func() {
@@ -84,6 +97,33 @@ func (a *App) updateSidebarPanel() {
 		panel.rerunAt = time.Time{}
 		a.dirty = true
 	}
+}
+
+// SidebarPlugins reports whether sidebar plugins are enabled and returns the
+// latest cached result of every plugin on both sides regardless of fold state.
+func (a *App) SidebarPlugins() (bool, []sidebarplugin.Item) {
+	enabled := a.sidebarConfig.SidebarPluginsEnabled()
+	if !enabled || a.panel == nil {
+		return enabled, nil
+	}
+	if a.panel.runner != nil {
+		return true, a.panel.runner.Items()
+	}
+	out := make([]sidebarplugin.Item, 0, len(a.panel.plugins))
+	for _, it := range a.panel.plugins {
+		cp := it
+		cp.Lines = slices.Clone(it.Lines)
+		out = append(out, cp)
+	}
+	return true, out
+}
+
+// SidebarPluginRunner returns the active sidebar plugin runner, if any.
+func (a *App) SidebarPluginRunner() *sidebarplugin.Runner {
+	if a.panel == nil {
+		return nil
+	}
+	return a.panel.runner
 }
 
 // sidebarPanel builds the render input for one side.
