@@ -123,6 +123,7 @@ struct Fixtures {
             XCTAssertTrue(action.waitForExistence(timeout: 10), "設定への入口（screen.statusAction）が無い")
             action.tap()
         }
+        XCTAssertTrue(waitSettingsOpen(app), "設定が開かない")
     }
 
     /// PC 1台に、この端末を貼り付けで登録する。端末の鍵の1行を PC に渡し、PC が返した接続情報の1行を貼る

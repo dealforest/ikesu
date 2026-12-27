@@ -22,6 +22,7 @@ final class S01PairingTests: E2ECase {
         let statusAction = element(app, "screen.statusAction")
         XCTAssertTrue(waitHittable(statusAction), "設定への入口（screen.statusAction）が押せない")
         statusAction.tap()
+        XCTAssertTrue(waitSettingsOpen(app), "設定が開かない")
 
         // 2. QR で追加。差し込み口が pairhelper の QR の文字列を渡す（読み取りは、設定を開いてから始まる）
         let started = try fixtures.bridge.run(["pair-start", "A"])
@@ -34,7 +35,7 @@ final class S01PairingTests: E2ECase {
 
         // 3. 名前と指紋の確認。指紋は bridge が出したものと同じ
         let confirm = app.alerts.buttons["pairing.confirm"].firstMatch
-        XCTAssertTrue(waitHittable(confirm, timeout: 20), "名前と指紋の確認（pairing.confirm）が出ない")
+        XCTAssertTrue(waitHittable(confirm, timeout: 20), "名前と指紋の確認（pairing.confirm）が出ない。理由の文: \(element(app, "pairing.error").exists ? element(app, "pairing.error").label : "無い")")
         XCTAssertTrue(alertShows(app, "PC の名前: A"), "確認に PC の名前（A）が出ない")
         XCTAssertTrue(alertShows(app, "鍵の指紋: \(pairing.fingerprint)"),
                       "確認の指紋が、bridge の出した指紋（\(pairing.fingerprint)）と違う")
@@ -70,9 +71,10 @@ final class S01PairingTests: E2ECase {
         }
         XCTAssertTrue(waitHittable(settings), "設定の入口（screen.settings）が押せない")
         settings.tap()
+        XCTAssertTrue(waitSettingsOpen(app), "設定が開かない")
         let row = element(app, "settings.machine.A")
         let delete = element(app, "settings.delete.A")
-        XCTAssertTrue(scrollIntoView(row, in: app), "設定の一覧に、登録した A（settings.machine.A）が出ない")
+        XCTAssertTrue(scrollIntoView(row, in: app, upFirst: true), "設定の一覧に、登録した A（settings.machine.A）が出ない")
         XCTAssertTrue(row.label.contains("A"), "行の名前が A でない: \(row.label)")
         XCTAssertTrue(scrollIntoView(delete, in: app), "A の削除の入口（settings.delete.A）が押せない")
 
@@ -104,6 +106,7 @@ final class S01PairingTests: E2ECase {
         }
         XCTAssertTrue(waitHittable(settings), "設定の入口（screen.settings）が押せない")
         settings.tap()
+        XCTAssertTrue(waitSettingsOpen(app), "設定が開かない")
 
         // 2. 鍵の1行を JSON として読む（v が 1、kind が ikesu-device）。指紋は、この端末の鍵の物
         let deviceLine = element(app, "settings.deviceLine")
@@ -179,6 +182,7 @@ final class S01PairingTests: E2ECase {
         let action = element(app, "screen.statusAction")
         XCTAssertTrue(waitHittable(action), "設定への入口（screen.statusAction）が押せない")
         action.tap()
+        XCTAssertTrue(waitSettingsOpen(app), "設定が開かない")
         let addLink = element(app, "settings.addLink")
         XCTAssertTrue(scrollIntoView(addLink, in: app), "接続情報で追加（settings.addLink）が出ない")
 

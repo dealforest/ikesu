@@ -42,6 +42,12 @@ func waitLabel(_ element: XCUIElement, equals text: String, timeout: TimeInterva
                             timeout: timeout) == .completed
 }
 
+/// 設定が開ききるまで待つ（いちばん上の「閉じる」が押せる）。開く途中で中の物を探すと、「無い」と見て、要らないスクロールを始める
+@MainActor
+func waitSettingsOpen(_ app: XCUIApplication, timeout: TimeInterval = 15) -> Bool {
+    waitHittable(element(app, "settings.close"), timeout: timeout)
+}
+
 /// 前に出ていて（isHittable）、文に、ある言葉を含むまで待つ
 func waitLabel(_ element: XCUIElement, contains text: String, timeout: TimeInterval = 15) -> Bool {
     let predicate = NSPredicate(format: "exists == true AND isHittable == true AND label CONTAINS %@", text)
