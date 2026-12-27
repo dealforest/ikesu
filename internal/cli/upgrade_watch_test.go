@@ -46,7 +46,7 @@ func TestUpgradeWatchIgnoresUnreadableEntry(t *testing.T) {
 	if err := os.WriteFile(entry, []byte("#!/bin/sh\necho 'ikesu 0.4.213'\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	watch := decisionWatchEntry{entry: entry, executable: filepath.Join(dir, "original"), version: "0.4.212"}
+	watch := &decisionWatchEntry{entry: entry, executable: filepath.Join(dir, "original"), version: "0.4.212"}
 	if watch.changed(context.Background()) {
 		t.Fatal("a non-executable entry caused shutdown")
 	}
@@ -62,6 +62,60 @@ func TestWatchSelfExitVersionBoundary(t *testing.T) {
 		t.Run(tc.version, func(t *testing.T) {
 			if watchCanSelfExit(tc.version) != tc.allowed {
 				t.Fatal(tc)
+			}
+		})
+	}
+}
+
+// Each step switches the installed command and says whether a watch must end.
+func TestWatchEndsOnlyWhenTheCommandIsSwitchedAway(t *testing.T) {
+	t.Parallel()
+	type step struct {
+		to  string
+		end bool
+	}
+	for _, tc := range []struct {
+		name, own, first string
+		steps            []step
+	}{
+		{"the upgrade stopped before the switch", "0.4.2", "0.4.1", []step{{"0.4.1", false}, {"0.4.1", false}}},
+		{"the upgrade was finished later", "0.4.2", "0.4.1", []step{{"0.4.1", false}, {"0.4.2", false}, {"0.4.3", true}}},
+		{"back to the old version after a finished upgrade", "0.4.2", "0.4.1", []step{{"0.4.2", false}, {"0.4.1", true}}},
+		{"an older watch when the upgrade is done", "0.4.1", "0.4.1", []step{{"0.4.1", false}, {"0.4.2", true}}},
+		{"back to the old version", "0.4.2", "0.4.2", []step{{"0.4.1", true}}},
+		{"no command at first", "0.4.2", "", []step{{"0.4.2", false}, {"0.4.3", true}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			release := func(version string) string { return filepath.Join(dir, version) }
+			for _, version := range []string{"0.4.1", "0.4.2", "0.4.3"} {
+				if err := os.WriteFile(release(version), []byte("#!/bin/sh\necho 'ikesu "+version+"'\n"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			entry := filepath.Join(dir, "ikesu")
+			point := func(version string) {
+				t.Helper()
+				if err := os.RemoveAll(entry); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(release(version), entry); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.first != "" {
+				point(tc.first)
+			}
+			watch := newDecisionWatchEntry(entry, release(tc.own), tc.own)
+			for i, step := range tc.steps {
+				point(step.to)
+				if got := watch.changed(t.Context()); got != step.end {
+					t.Fatalf("step %d, to %s: end %v, want %v", i, step.to, got, step.end)
+				}
 			}
 		})
 	}

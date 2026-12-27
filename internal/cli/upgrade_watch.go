@@ -209,36 +209,54 @@ func observeDecisionWatches(scan decisionWatchScan, version string, out, warning
 	}
 }
 
+// decisionWatchEntry follows which executable the installed ikesu command is,
+// for a watch that runs executable.
 type decisionWatchEntry struct {
 	entry, executable, version string
+	known                      string // what the command was when the watch started, or executable since it was that
 }
 
-func currentDecisionWatchEntry(version string) (decisionWatchEntry, bool) {
+func newDecisionWatchEntry(entry, executable, version string) *decisionWatchEntry {
+	known, _ := filepath.EvalSymlinks(entry) // none if it cannot be read: any later one is new
+	return &decisionWatchEntry{entry, executable, version, known}
+}
+
+func currentDecisionWatchEntry(version string) (*decisionWatchEntry, bool) {
 	if !watchCanSelfExit(version) {
-		return decisionWatchEntry{}, false
+		return nil, false
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return decisionWatchEntry{}, false
+		return nil, false
 	}
 	executable, err := os.Executable()
 	if err != nil {
-		return decisionWatchEntry{}, false
+		return nil, false
 	}
 	executable, err = filepath.EvalSymlinks(executable)
 	if err != nil {
-		return decisionWatchEntry{}, false
+		return nil, false
 	}
 	releases, err := filepath.EvalSymlinks(filepath.Join(home, ".local", "lib", "ikesu", "releases"))
 	if err != nil || retainedWatchVersion(releases, executable) != version {
-		return decisionWatchEntry{}, false
+		return nil, false
 	}
-	return decisionWatchEntry{filepath.Join(home, ".local", "bin", "ikesu"), executable, version}, true
+	return newDecisionWatchEntry(filepath.Join(home, ".local", "bin", "ikesu"), executable, version), true
 }
 
-func (w decisionWatchEntry) changed(ctx context.Context) bool {
+// changed reports whether the command has been switched to another version since
+// the watch started. An upgrade starts the new bridges before it switches the
+// command, so their watches first see the old one there. They must not end for
+// it: they would be started again and again if the upgrade stopped halfway.
+func (w *decisionWatchEntry) changed(ctx context.Context) bool {
 	target, err := filepath.EvalSymlinks(w.entry)
-	if err != nil || target == w.executable || guard.CheckExecutable(target) != nil {
+	if err != nil {
+		return false
+	}
+	if target == w.executable {
+		w.known = target // from here on, going back to the old one is a change
+	}
+	if target == w.known || guard.CheckExecutable(target) != nil {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, decisionWatchUpgradeInterval)

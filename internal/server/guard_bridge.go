@@ -4,12 +4,14 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/guard"
@@ -18,6 +20,20 @@ import (
 
 type guardBridgeProcess struct {
 	Kind, Start, Binary string
+
+	begun time.Time // when the server started the process; only of an ensure
+}
+
+// Replaced only by tests.
+var (
+	guardBridgeLog      io.Writer = os.Stderr
+	lookAtBridgeProcess           = guard.ApprovalProcess
+)
+
+// logGuardBridge leaves the steps of a bridge's start in the server's log. A
+// bridge is registered once, when it starts, or never.
+func logGuardBridge(kind, format string, args ...any) {
+	fmt.Fprintf(guardBridgeLog, "ikesu: %s: %s bridge: %s\n", time.Now().Format("2006-01-02T15:04:05.000"), kind, fmt.Sprintf(format, args...))
 }
 
 var officialBridgePlugins = map[string]struct{ kind, wrapper string }{
@@ -69,7 +85,8 @@ func (s *Server) startGuardPlugin(p plugin.Installed, argv []string, cmd *exec.C
 			s.guardBridgeEnsures = map[int]guardBridgeProcess{}
 		}
 		pruneGuardBridgeProcesses(s.guardBridgeEnsures)
-		s.guardBridgeEnsures[cmd.Process.Pid] = guardBridgeProcess{Kind: kind, Start: start, Binary: s.executable}
+		s.guardBridgeEnsures[cmd.Process.Pid] = guardBridgeProcess{Kind: kind, Start: start, Binary: s.executable, begun: time.Now()}
+		logGuardBridge(kind, "ensure started (pid %d)", cmd.Process.Pid)
 	}
 	return nil
 }
@@ -103,8 +120,11 @@ func (s *Server) guardBridgeLaunch(peer int, argv []string) guardBridgeProcess {
 	if cmd[1] != "bridge" || cmd[3] != "run" {
 		return guardBridgeProcess{}
 	}
-	chain, err := guardAncestry(peer)
+	// The server itself is known. Right after a handoff its parent, the server
+	// before it, is about to end, and that must not make the ensure unknown.
+	chain, err := ancestryWithin(peer, os.Getpid(), lookAtBridgeProcess)
 	if err != nil {
+		logGuardBridge(cmd[2], "asked to run by pid %d, not registered: %v", peer, err)
 		return guardBridgeProcess{}
 	}
 	s.guardBridgeMu.Lock()
@@ -116,9 +136,11 @@ func (s *Server) guardBridgeLaunch(peer int, argv []string) guardBridgeProcess {
 		}
 		argv := guardArgv(guardProcArgs(entry.pid))
 		if len(argv) == 4 && slices.Equal(argv[1:], []string{"bridge", p.Kind, "ensure"}) {
+			logGuardBridge(p.Kind, "asked to run by its ensure (pid %d), %d ms after that started", entry.pid, time.Since(p.begun).Milliseconds())
 			return p
 		}
 	}
+	logGuardBridge(cmd[2], "asked to run by pid %d, not registered: not under an ensure of this server", peer)
 	return guardBridgeProcess{}
 }
 
@@ -128,8 +150,10 @@ func (s *Server) registerGuardBridge(pid int, started string, launch guardBridge
 	}
 	_, start, err := guard.ApprovalProcess(pid)
 	if err != nil || start == "" || start != started {
+		logGuardBridge(launch.Kind, "started (pid %d), not registered: its process has ended or changed (%v)", pid, err)
 		return
 	}
+	logGuardBridge(launch.Kind, "registered (pid %d), %d ms after its ensure started", pid, time.Since(launch.begun).Milliseconds())
 	launch.Start = start
 	s.guardBridgeMu.Lock()
 	defer s.guardBridgeMu.Unlock()

@@ -54,14 +54,20 @@ func guardStartBefore(parent, child string) bool {
 // guardAncestry checks each generation twice, including parent links. An
 // unreadable or changing process is indeterminate, never an outside result.
 func guardAncestry(peer int) ([]processIdentity, error) {
+	return ancestryWithin(peer, 0, guard.ApprovalProcess)
+}
+
+// ancestryWithin is guardAncestry up to but without the process top. What is
+// above it is not looked at, so it may change meanwhile.
+func ancestryWithin(peer, top int, process func(int) (int, string, error)) ([]processIdentity, error) {
 	seen := map[int]bool{}
 	var chain []processIdentity
-	for pid := peer; pid > 1; {
+	for pid := peer; pid > 1 && pid != top; {
 		if seen[pid] {
 			return nil, fmt.Errorf("process ancestry is cyclic or too deep")
 		}
 		seen[pid] = true
-		parent, start, err := guard.ApprovalProcess(pid)
+		parent, start, err := process(pid)
 		if err != nil || parent < 1 || start == "" {
 			return nil, fmt.Errorf("cannot inspect process ancestry")
 		}
@@ -75,7 +81,7 @@ func guardAncestry(peer int) ([]processIdentity, error) {
 		return nil, fmt.Errorf("missing peer identity")
 	}
 	for _, p := range chain {
-		parent, start, err := guard.ApprovalProcess(p.pid)
+		parent, start, err := process(p.pid)
 		if err != nil || parent != p.parent || start != p.start {
 			return nil, fmt.Errorf("process identity changed during verification")
 		}

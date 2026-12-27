@@ -125,6 +125,9 @@ func (r *runner) decisionWatch(args []string) int {
 	}()
 	stopPipe := watchOutputClosed(r.out(), cancel)
 	defer stopPipe()
+	if os.Getenv(machine.EndWithParentEnv) != "" {
+		go watchParentEnded(ctx, os.Getppid, decisionParentInterval, cancel)
+	}
 	lines := make(chan decisionWatchLine)
 	var workers sync.WaitGroup
 	workers.Add(1)
@@ -246,6 +249,28 @@ func (r *runner) watchRemoteMachines(ctx context.Context, lines chan<- decisionW
 
 // Poll an owned descriptor without altering stdout or the user's terminal.
 // A pipe consumer that exits while the stream is idle still ends the watch.
+const decisionParentInterval = 2 * time.Second
+
+// watchParentEnded cancels once the process has another parent than at first.
+// Tailscale's SSH server keeps the output open after the connection has gone,
+// so a watch it had started would never see watchOutputClosed.
+func watchParentEnded(ctx context.Context, parent func() int, interval time.Duration, cancel context.CancelFunc) {
+	first := parent()
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			if parent() != first {
+				cancel()
+				return
+			}
+		}
+	}
+}
+
 func watchOutputClosed(out io.Writer, cancel context.CancelFunc) func() {
 	file, ok := out.(*os.File)
 	if !ok {

@@ -134,7 +134,7 @@ func (r *runner) watchRemote(ctx context.Context, p machine.Profile, owner func(
 func (r *runner) watchRemoteConnection(ctx context.Context, p machine.Profile, owner func() decisionMachine, lines chan<- decisionWatchLine, deliveries map[string]api.Decision) remoteWatchResult {
 	child, stop := context.WithCancel(ctx)
 	defer stop()
-	cmd := childenv.CommandContext(child, "ssh", machine.ForwardArgs(p, r.remoteMachineBinary(), []string{"decision", "watch"})...)
+	cmd := childenv.CommandContext(child, "ssh", machine.StreamArgs(p, r.remoteMachineBinary(), []string{"decision", "watch"})...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return remoteWatchResult{reason: err.Error()}

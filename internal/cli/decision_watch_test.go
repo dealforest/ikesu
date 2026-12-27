@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"github.com/kazuph/ikesu/internal/api"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -89,5 +90,27 @@ func TestDeliveryRecoveryUsesExistingWatchUpdatedLine(t *testing.T) {
 	}
 	if err := json.Unmarshal(raw, &legacy); err != nil || legacy.Event != "updated" || legacy.Decision.Status != "answered" {
 		t.Fatal(string(raw), err)
+	}
+}
+
+func TestWatchEndsWithItsParent(t *testing.T) {
+	t.Parallel()
+	var parent atomic.Int32
+	parent.Store(100)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	looks := make(chan struct{}, 100)
+	go watchParentEnded(ctx, func() int { looks <- struct{}{}; return int(parent.Load()) }, time.Millisecond, cancel)
+	for range 3 {
+		<-looks
+	}
+	if ctx.Err() != nil {
+		t.Fatal("ended while its parent was there")
+	}
+	parent.Store(1)
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("did not end with its parent")
 	}
 }
