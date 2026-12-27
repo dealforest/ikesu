@@ -1,5 +1,7 @@
 import XCTest
 import SwiftUI
+import AVKit
+import QuickLook
 import UIKit
 import WebKit
 import IkesuFeatures
@@ -120,18 +122,27 @@ import IkesuFeatures
         guard rig.viewer.presented == nil, rig.viewer.message != nil else { throw FakeFailure() }
     }
 
-    /// HTML のページは、左右と下の端まで使い、上は帯の下から始まる。画像では、今までどおり余白がある
-    func testThePageUsesTheWholeWidthBelowTheBar() async throws {
-        let rig = try await makeRig()
-        let window = try mountForTest(ViewerHost(viewer: rig.viewer))
-        defer { window.isHidden = true }
-        _ = try await openedHTML(rig)
-        func page() -> CGRect? { allViews(under: window).first { $0 is WKWebView }.map { $0.convert($0.bounds, to: nil) } }
-        let full = await eventually { page().map { $0.minX == 0 && $0.maxX == window.bounds.width && $0.maxY == window.bounds.height } == true }
-        XCTAssertTrue(full, "ページが、左右と下の端まで届いていない \(String(describing: page())) 窓 \(window.bounds)")
-        let close = await closeFrame(window)
-        let bar = try XCTUnwrap(close, "閉じるが無い")
-        XCTAssertGreaterThanOrEqual(try XCTUnwrap(page()).minY, bar.maxY, "ページが、上の帯の下に潜っている")
+    /// 画像と HTML は左右と下の端まで、動画は左右の端まで使い、どれも上は帯の下から始まる（余白を付けると、拡大した画像がその内側で切れる）
+    func testMediaAndPagesUseTheWholeWidthBelowTheBar() async throws {
+        let cases: [(String, Bool, (ViewerRig) async throws -> Void, (UIView) -> Bool)] = [
+            ("画像", true, { _ = try await self.openedImage($0) }, { $0.next is QLPreviewController }),
+            ("動画", false, { _ = try await self.openedVideo($0, playable: true) }, { $0.next is AVPlayerViewController }),
+            ("HTML", true, openHTMLOnly, { $0 is WKWebView }),
+        ]
+        for (name, toBottom, open, isContent) in cases {
+            let rig = try await makeRig()
+            let window = try mountForTest(ViewerHost(viewer: rig.viewer))
+            defer { window.isHidden = true }
+            try await open(rig)
+            func content() -> CGRect? { allViews(under: window).first(where: isContent).map { $0.convert($0.bounds, to: nil) } }
+            let full = await eventually {
+                content().map { $0.minX == 0 && $0.maxX == window.bounds.width && (!toBottom || $0.maxY == window.bounds.height) } == true
+            }
+            XCTAssertTrue(full, "\(name)が、端まで届いていない \(String(describing: content())) 窓 \(window.bounds)")
+            let close = await closeFrame(window)
+            let bar = try XCTUnwrap(close, "\(name): 閉じるが無い")
+            XCTAssertGreaterThanOrEqual(try XCTUnwrap(content()).minY, bar.maxY, "\(name)が、上の帯の下に潜っている")
+        }
     }
 
     /// 動画を1つ取り終えて、今出している状態にする（確かめの答えは、引数で決める）

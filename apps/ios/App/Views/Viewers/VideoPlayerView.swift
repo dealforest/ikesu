@@ -17,6 +17,7 @@ struct VideoPlayerView: View {
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier("viewer.sound")
                 .background(TestMark(id: "mark.viewer.sound"))
+                .padding(.bottom, 8)
         }
     }
 }
