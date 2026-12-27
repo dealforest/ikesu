@@ -18,7 +18,7 @@ Go 1.27.5、スキーマ 2
 | existing lint, pure-package race, fuzz, TLC, vulnerability scan | CI |
 | full tests and full race | mini only |
 
-基盤全体の SHA-256 は `fa92ae6012a466f67cfb8a429fdf39528c2300511a796db08e0263e101e0c521`。仮定の SHA-256 は `e8c1730a15acbd3ab179ad9d90bad858d2d87563bfb03f52e3593f45878bc140`。
+基盤全体の SHA-256 は `1688ff105fa8753053b36e419a109aec92da897b20dfb437a972212a41209872`。仮定の SHA-256 は `e8c1730a15acbd3ab179ad9d90bad858d2d87563bfb03f52e3593f45878bc140`。
 
 - .github/workflows/ci.yml `8c1f486217390843240c77a5fe749767cf6d4f8917394fdcd3d31ea4f68ad74a`
 - .golangci.yml `8b9fce3436cd6b4f3bb07f035e184c998430722819f4102854b8829fa8de97c0`
@@ -90,6 +90,7 @@ Go 1.27.5、スキーマ 2
 - internal/assure/proof/proof.go
 - internal/assure/proof/proof_test.go
 - internal/assure/proof/receipt.go
+- internal/teststate/child_test.go
 - internal/teststate/isolate.go
 - internal/teststate/isolation_test.go
 - internal/teststate/login_shell.go
@@ -684,9 +685,9 @@ Go 1.27.5、スキーマ 2
 
 ## パッケージ別の捨てた戻り値と解析診断
 
-- linux/amd64 の解析対象は 61 パッケージ（テスト構成を含む）、1986 ファイル。
+- linux/amd64 の解析対象は 61 パッケージ（テスト構成を含む）、1987 ファイル。
 
-- darwin/arm64 の解析対象は 61 パッケージ（テスト構成を含む）、1993 ファイル。
+- darwin/arm64 の解析対象は 61 パッケージ（テスト構成を含む）、1994 ファイル。
 
 全タグの列は構文走査で見つかった単独代入と変数宣言で呼び出し結果を `_` に捨てた件数です。対象別の破棄は型検査で見つかった複数代入・複数変数宣言の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 
@@ -732,7 +733,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/session | 2 | 14 | 6 | 6 | 14 | 6 | 6 |
 | github.com/kazuph/ikesu/internal/sidebarplugin | 1 | 2 | 4 | 8 | 2 | 4 | 8 |
 | github.com/kazuph/ikesu/internal/snapshot | 2 | 2 | 2 | 2 | 2 | 2 | 2 |
-| github.com/kazuph/ikesu/internal/teststate | 1 | 0 | 2 | 2 | 0 | 2 | 2 |
+| github.com/kazuph/ikesu/internal/teststate | 8 | 0 | 2 | 2 | 0 | 2 | 2 |
 | github.com/kazuph/ikesu/internal/tui | 171 | 54 | 64 | 126 | 54 | 64 | 126 |
 | github.com/kazuph/ikesu/internal/weblink | 1 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/worktree | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
@@ -743,7 +744,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 847 | 979 | 893 | 1261 | 995 | 895 | 1266 |
+| 合計 | 854 | 979 | 893 | 1261 | 995 | 895 | 1266 |
 
 ## 有界全数検査 (1 件)
 
