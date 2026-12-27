@@ -15,7 +15,11 @@ extension ScreenView {
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 6)
+        // 盆は、ガラス1枚（角 20）。キーとの間は、ガラスの上で指の動きを変えない（M2）
+        .background { Color.clear.glassEffect(.regular, in: .rect(cornerRadius: GlassShape.tray)) }
+        .padding(.horizontal, 2)
         .padding(.bottom, WindowEdge.bottomGap(isPad: UIDevice.current.userInterfaceIdiom == .pad && !shortHeight, safeBottom: safeBottom))   // iPad は、いつも縦が短くない
     }
 
