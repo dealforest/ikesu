@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -80,6 +81,11 @@ type Item struct {
 	UpdatedAt  time.Time // when the last successful output was captured
 }
 
+type runnerSnapshot struct {
+	scanned bool
+	items   []Item
+}
+
 // Runner runs the scripts in Dir.
 type Runner struct {
 	Dir      string
@@ -89,12 +95,83 @@ type Runner struct {
 	// Timeout overrides RunTimeout when positive.
 	Timeout time.Duration
 
-	mu      sync.Mutex
-	running map[string]bool
-	items   map[string]*Item
-	next    map[string]time.Time
-	every   map[string]time.Duration
-	files   map[string]os.FileInfo
+	mu          sync.Mutex
+	running     map[string]bool
+	items       map[string]*Item
+	next        map[string]time.Time
+	every       map[string]time.Duration
+	files       map[string]os.FileInfo
+	snap        atomic.Pointer[runnerSnapshot]
+	chansOnce   sync.Once
+	scanDone    chan struct{}
+	scanOnce    sync.Once
+	runDone     chan struct{}
+	runDoneOnce sync.Once
+}
+
+func (r *Runner) initChans() {
+	r.chansOnce.Do(func() {
+		r.scanDone = make(chan struct{})
+		r.runDone = make(chan struct{})
+	})
+}
+
+func (r *Runner) markScanDone() {
+	r.initChans()
+	r.scanOnce.Do(func() { close(r.scanDone) })
+}
+
+func (r *Runner) markRunDone() {
+	r.initChans()
+	r.runDoneOnce.Do(func() { close(r.runDone) })
+}
+
+// publishLocked stores an immutable sorted snapshot for lock-free reads.
+// Caller must hold r.mu.
+func (r *Runner) publishLocked() {
+	out := make([]Item, 0, len(r.items))
+	for _, it := range r.items {
+		cp := *it
+		cp.Lines = slices.Clone(it.Lines)
+		out = append(out, cp)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if a.Order != b.Order {
+			return a.Order < b.Order
+		}
+		if aName, bName := filepath.Base(a.File), filepath.Base(b.File); aName != bName {
+			return aName < bName
+		}
+		return a.File < b.File
+	})
+	r.snap.Store(&runnerSnapshot{scanned: true, items: out})
+}
+
+// Scanned reports whether the initial directory scan has completed.
+func (r *Runner) Scanned() bool {
+	s := r.snap.Load()
+	return s != nil && s.scanned
+}
+
+// WaitInitialScan waits until the first directory scan completes, the runner
+// exits, or ctx is canceled. It never acquires r.mu.
+func (r *Runner) WaitInitialScan(ctx context.Context) error {
+	if r.Scanned() {
+		return nil
+	}
+	r.initChans()
+	select {
+	case <-r.scanDone:
+		return nil
+	case <-r.runDone:
+		if r.Scanned() {
+			return nil
+		}
+		return context.Canceled
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // maxOutput is how much of a script's output is kept; the rest is read and dropped
@@ -139,30 +216,25 @@ func (r *Runner) RunDue(ctx context.Context, slack time.Duration) int {
 }
 
 // Items returns the current results sorted by order, then file name.
+// It reads the latest published immutable snapshot without acquiring r.mu.
 func (r *Runner) Items() []Item {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	out := make([]Item, 0, len(r.items))
-	for _, it := range r.items {
-		cp := *it
-		cp.Lines = slices.Clone(it.Lines)
-		out = append(out, cp)
+	s := r.snap.Load()
+	if s == nil || len(s.items) == 0 {
+		return nil
 	}
-	sort.Slice(out, func(i, j int) bool {
-		a, b := out[i], out[j]
-		if a.Order != b.Order {
-			return a.Order < b.Order
-		}
-		if aName, bName := filepath.Base(a.File), filepath.Base(b.File); aName != bName {
-			return aName < bName
-		}
-		return a.File < b.File
-	})
+	out := make([]Item, len(s.items))
+	for i, it := range s.items {
+		cp := it
+		cp.Lines = slices.Clone(it.Lines)
+		out[i] = cp
+	}
 	return out
 }
 
 // Run scans the folder and runs due scripts until ctx ends.
 func (r *Runner) Run(ctx context.Context) {
+	r.initChans()
+	defer r.markRunDone()
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	lastScan := time.Time{}
@@ -238,7 +310,9 @@ func (r *Runner) scan(now time.Time) {
 			changed = true
 		}
 	}
+	r.publishLocked()
 	r.mu.Unlock()
+	r.markScanDone()
 	if changed && r.OnChange != nil {
 		r.OnChange()
 	}
@@ -272,13 +346,6 @@ func (r *Runner) RerunAll() {
 	for file := range r.next {
 		r.next[file] = now
 	}
-}
-
-// SetTimeout sets the per-run script timeout for subsequent executions.
-func (r *Runner) SetTimeout(d time.Duration) {
-	r.mu.Lock()
-	r.Timeout = d
-	r.mu.Unlock()
 }
 
 func (r *Runner) runOne(ctx context.Context, file string) {
@@ -325,15 +392,18 @@ func (r *Runner) runOne(ctx context.Context, file string) {
 	it := r.items[file]
 	changed := false
 	if it == item {
-		prevLines, prevErr, prevRan, prevUpdatedAt := it.Lines, it.Err, it.Ran, it.UpdatedAt
+		prevLines, prevErr, prevRan := it.Lines, it.Err, it.Ran
 		if errText == "" {
 			it.Lines = lines
 			it.UpdatedAt = time.Now().UTC()
 		}
 		it.Err, it.Ran = errText, true
-		changed = !slices.Equal(prevLines, it.Lines) || prevErr != it.Err || prevRan != it.Ran || !prevUpdatedAt.Equal(it.UpdatedAt)
+		r.publishLocked()
+		changed = !slices.Equal(prevLines, it.Lines) || prevErr != it.Err || prevRan != it.Ran
 	}
+	r.publishLocked()
 	r.mu.Unlock()
+	r.markScanDone()
 	if changed && r.OnChange != nil {
 		r.OnChange()
 	}

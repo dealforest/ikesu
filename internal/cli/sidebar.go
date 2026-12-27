@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/sidebarplugin"
 )
@@ -17,15 +19,17 @@ const sidebarHelp = `Usage:
 Reads the server's latest cached sidebar plugin outputs (left and right,
 including folded sections) without executing scripts.
 <name> matches a plugin's title, file name, or stem (for example "マシン" or "resources").
+Exits with status 1 if sidebar plugins are disabled, a lookup fails, or any shown section has an error.
 `
 
 func (r *runner) sidebarCLI(args []string) int {
 	var name string
+	hasName := false
 	rawJSON := false
 	for _, arg := range args {
 		switch arg {
 		case "help", "--help", "-h":
-			if name == "" && !rawJSON {
+			if !hasName && !rawJSON {
 				fmt.Fprint(r.out(), sidebarHelp)
 				return 0
 			}
@@ -36,10 +40,11 @@ func (r *runner) sidebarCLI(args []string) int {
 			if strings.HasPrefix(arg, "-") {
 				return usageErr(r, "usage: ikesu sidebar [<name>] [--json]")
 			}
-			if name != "" {
+			if hasName {
 				return usageErr(r, "usage: ikesu sidebar [<name>] [--json]")
 			}
 			name = arg
+			hasName = true
 		}
 	}
 
@@ -76,20 +81,20 @@ func (r *runner) sidebarCLI(args []string) int {
 	}
 
 	selected := res.Plugins
-	if name != "" {
+	if hasName {
 		matched := matchSidebarPlugins(res.Plugins, name)
 		switch len(matched) {
 		case 0:
 			if len(res.Plugins) > 0 {
-				fmt.Fprintf(r.errOut(), "sidebar plugin %q not found (available: %s)\n", name, formatSidebarCandidates(res.Plugins))
+				fmt.Fprintf(r.errOut(), "sidebar plugin %q not found (available: %s)\n", sanitizeSidebarText(name), formatSidebarCandidates(res.Plugins))
 			} else {
-				fmt.Fprintf(r.errOut(), "sidebar plugin %q not found (no sidebar plugins loaded)\n", name)
+				fmt.Fprintf(r.errOut(), "sidebar plugin %q not found (no sidebar plugins loaded)\n", sanitizeSidebarText(name))
 			}
 			return 1
 		case 1:
 			selected = matched
 		default:
-			fmt.Fprintf(r.errOut(), "sidebar plugin %q matched multiple plugins: %s\n", name, formatSidebarCandidates(matched))
+			fmt.Fprintf(r.errOut(), "sidebar plugin %q matched multiple plugins: %s\n", sanitizeSidebarText(name), formatSidebarCandidates(matched))
 			return 1
 		}
 	}
@@ -124,32 +129,23 @@ func (r *runner) sidebarCLI(args []string) int {
 		if i > 0 {
 			fmt.Fprintln(r.out())
 		}
-		interval := sidebarplugin.FormatInterval(time.Duration(p.IntervalSeconds) * time.Second)
-		if interval != "" {
-			fmt.Fprintf(r.out(), "%s (%s, %s, %s)\n", p.Title, p.File, p.Position, interval)
-		} else {
-			fmt.Fprintf(r.out(), "%s (%s, %s)\n", p.Title, p.File, p.Position)
-		}
+		fmt.Fprintln(r.out(), formatSidebarHeading(p))
 		switch {
 		case !p.Ran:
 			fmt.Fprintln(r.out(), "(not run yet)")
 		case p.Error != "":
-			fmt.Fprintf(r.out(), "error: %s\n", p.Error)
+			fmt.Fprintf(r.out(), "error: %s\n", sanitizeSidebarText(p.Error))
 			if len(p.Lines) > 0 {
-				if p.UpdatedAt != nil {
-					fmt.Fprintf(r.out(), "last output (%s):\n", *p.UpdatedAt)
-				} else {
-					fmt.Fprintln(r.out(), "last output:")
-				}
+				fmt.Fprintln(r.out(), "last output:")
 				for _, line := range p.Lines {
-					fmt.Fprintln(r.out(), line)
+					fmt.Fprintln(r.out(), sanitizeSidebarText(line))
 				}
 			}
 		case len(p.Lines) == 0:
 			fmt.Fprintln(r.out(), "(no output)")
 		default:
 			for _, line := range p.Lines {
-				fmt.Fprintln(r.out(), line)
+				fmt.Fprintln(r.out(), sanitizeSidebarText(line))
 			}
 		}
 	}
@@ -159,7 +155,35 @@ func (r *runner) sidebarCLI(args []string) int {
 	return 0
 }
 
+func formatSidebarHeading(p api.SidebarPluginItem) string {
+	meta := []string{sanitizeSidebarText(p.File), sanitizeSidebarText(p.Position)}
+	if interval := sidebarplugin.FormatInterval(time.Duration(p.IntervalSeconds) * time.Second); interval != "" {
+		meta = append(meta, interval)
+	}
+	if p.UpdatedAt != nil && *p.UpdatedAt != "" {
+		if t, err := time.Parse(time.RFC3339, *p.UpdatedAt); err == nil {
+			meta = append(meta, "updated "+t.Local().Format("15:04:05"))
+		} else {
+			meta = append(meta, "updated "+sanitizeSidebarText(*p.UpdatedAt))
+		}
+	}
+	return fmt.Sprintf("%s (%s)", sanitizeSidebarText(p.Title), strings.Join(meta, ", "))
+}
+
+func sanitizeSidebarText(s string) string {
+	stripped := ansi.Strip(s)
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, stripped)
+}
+
 func matchSidebarPlugins(plugins []api.SidebarPluginItem, query string) []api.SidebarPluginItem {
+	if query == "" {
+		return nil
+	}
 	var matched []api.SidebarPluginItem
 	for _, p := range plugins {
 		base := filepath.Base(p.File)
@@ -174,7 +198,7 @@ func matchSidebarPlugins(plugins []api.SidebarPluginItem, query string) []api.Si
 func formatSidebarCandidates(plugins []api.SidebarPluginItem) string {
 	parts := make([]string, 0, len(plugins))
 	for _, p := range plugins {
-		parts = append(parts, fmt.Sprintf("%s (%s)", p.Title, p.File))
+		parts = append(parts, fmt.Sprintf("%s (%s)", sanitizeSidebarText(p.Title), sanitizeSidebarText(p.File)))
 	}
 	return strings.Join(parts, ", ")
 }

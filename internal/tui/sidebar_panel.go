@@ -23,20 +23,8 @@ type sidebarPanelState struct {
 	collapsed                 map[string]bool // by path relative to the plugin directory
 	leftColumns, rightColumns atomic.Int64
 	runner                    *sidebarplugin.Runner
-	timeout                   time.Duration
 	rerunAt                   time.Time // the last re-run for a width change
 	rerunDue                  bool      // a width change waits for widthRerunGap to pass
-}
-
-// SetSidebarPluginTimeout overrides the sidebar plugin per-run timeout.
-func (a *App) SetSidebarPluginTimeout(d time.Duration) {
-	if a.panel == nil {
-		a.panel = &sidebarPanelState{}
-	}
-	a.panel.timeout = d
-	if a.panel.runner != nil {
-		a.panel.runner.SetTimeout(d)
-	}
 }
 
 // widthRerunGap keeps viewers of different widths (a PC and the phone) from
@@ -65,7 +53,7 @@ func (a *App) startSidebarPanel(done <-chan struct{}) {
 		case <-ctx.Done():
 		}
 	}()
-	runner := &sidebarplugin.Runner{Dir: sidebarplugin.Dir(config.Path()), Columns: panel.columns, Timeout: panel.timeout}
+	runner := &sidebarplugin.Runner{Dir: sidebarplugin.Dir(config.Path()), Columns: panel.columns}
 	// 結果は画面に反映する時点で読む。通知が前後しても、古い結果で新しい結果を上書きしない。
 	runner.OnChange = func() {
 		a.Do(func() {
@@ -99,15 +87,25 @@ func (a *App) updateSidebarPanel() {
 	}
 }
 
-// SidebarPlugins reports whether sidebar plugins are enabled and returns the
-// latest cached result of every plugin on both sides regardless of fold state.
-func (a *App) SidebarPlugins() (bool, []sidebarplugin.Item) {
+// SidebarPluginReader reports whether sidebar plugins are enabled and returns a
+// reader function that may be called off the app loop without blocking the UI.
+// When the runner's initial scan is still in flight, the reader waits for it
+// (respecting ctx) before returning the latest immutable snapshot.
+func (a *App) SidebarPluginReader() (bool, func(context.Context) ([]sidebarplugin.Item, error)) {
 	enabled := a.sidebarConfig.SidebarPluginsEnabled()
-	if !enabled || a.panel == nil {
-		return enabled, nil
+	if !enabled {
+		return false, nil
 	}
-	if a.panel.runner != nil {
-		return true, a.panel.runner.Items()
+	if a.panel == nil {
+		return true, func(context.Context) ([]sidebarplugin.Item, error) { return nil, nil }
+	}
+	if runner := a.panel.runner; runner != nil {
+		return true, func(ctx context.Context) ([]sidebarplugin.Item, error) {
+			if err := runner.WaitInitialScan(ctx); err != nil {
+				return nil, err
+			}
+			return runner.Items(), nil
+		}
 	}
 	out := make([]sidebarplugin.Item, 0, len(a.panel.plugins))
 	for _, it := range a.panel.plugins {
@@ -115,15 +113,7 @@ func (a *App) SidebarPlugins() (bool, []sidebarplugin.Item) {
 		cp.Lines = slices.Clone(it.Lines)
 		out = append(out, cp)
 	}
-	return true, out
-}
-
-// SidebarPluginRunner returns the active sidebar plugin runner, if any.
-func (a *App) SidebarPluginRunner() *sidebarplugin.Runner {
-	if a.panel == nil {
-		return nil
-	}
-	return a.panel.runner
+	return true, func(context.Context) ([]sidebarplugin.Item, error) { return out, nil }
 }
 
 // sidebarPanel builds the render input for one side.

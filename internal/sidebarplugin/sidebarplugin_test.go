@@ -290,21 +290,42 @@ func TestRunnerUpdatedAtAndTimeoutPreservesPreviousOutput(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	modeFile := filepath.Join(t.TempDir(), "mode")
+	doneFile := filepath.Join(t.TempDir(), "done")
 	script := filepath.Join(dir, "flaky.1m.sh")
-	body := "#!/bin/sh\nmode=$(cat " + modeFile + " 2>/dev/null || echo ok)\nif [ \"$mode\" = \"fail\" ]; then exit 2; fi\nif [ \"$mode\" = \"timeout\" ]; then sleep 5; fi\nprintf '\\033[32mCPU ████ 80%%\\033[0m\\n'\n"
+	body := "#!/bin/sh\nmode=$(cat " + modeFile + " 2>/dev/null || echo ok)\nif [ \"$mode\" = \"fail\" ]; then exit 2; fi\nprintf '\\033[32mCPU ████ 80%%\\033[0m\\n'\necho run >> " + doneFile + "\n"
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	onChangeCalls := 0
 	changed := make(chan struct{}, 16)
 	r := &Runner{Dir: dir, OnChange: func() {
+		onChangeCalls++
 		select {
 		case changed <- struct{}{}:
 		default:
 		}
 	}}
+	// WaitInitialScan must wait until Scan runs, then return immediately.
+	scanWaitDone := make(chan error, 1)
+	go func() {
+		waitCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		scanWaitDone <- r.WaitInitialScan(waitCtx)
+	}()
 	r.Scan()
+	if err := <-scanWaitDone; err != nil {
+		t.Fatalf("WaitInitialScan failed: %v", err)
+	}
 	if items := r.Items(); len(items) != 1 || items[0].Ran || !items[0].UpdatedAt.IsZero() {
 		t.Fatalf("before first run: %+v", items)
+	}
+
+	// Items() must be lock-free even while r.mu is held (e.g., during slow scan I/O).
+	r.mu.Lock()
+	gotLockFree := r.Items()
+	r.mu.Unlock()
+	if len(gotLockFree) != 1 || gotLockFree[0].File != "flaky.1m.sh" {
+		t.Fatalf("lock-free Items() = %+v", gotLockFree)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -333,7 +354,19 @@ func TestRunnerUpdatedAtAndTimeoutPreservesPreviousOutput(t *testing.T) {
 	if okItem.UpdatedAt.IsZero() {
 		t.Fatalf("expected non-zero UpdatedAt on success: %+v", okItem)
 	}
-	origUpdatedAt := okItem.UpdatedAt
+	callsAfterFirst := onChangeCalls
+
+	// Re-running with identical output must advance UpdatedAt without firing OnChange.
+	time.Sleep(10 * time.Millisecond)
+	r.RerunAll()
+	if n := r.RunDue(ctx, 0); n != 1 {
+		t.Fatalf("second RunDue = %d, want 1", n)
+	}
+	secondItem := wait("second identical success", func(it Item) bool { return it.UpdatedAt.After(okItem.UpdatedAt) })
+	if onChangeCalls != callsAfterFirst {
+		t.Fatalf("OnChange fired on identical output: before=%d after=%d", callsAfterFirst, onChangeCalls)
+	}
+	origUpdatedAt := secondItem.UpdatedAt
 
 	// Failure preserves previous lines and original UpdatedAt.
 	if err := os.WriteFile(modeFile, []byte("fail"), 0o600); err != nil {
@@ -344,21 +377,39 @@ func TestRunnerUpdatedAtAndTimeoutPreservesPreviousOutput(t *testing.T) {
 		t.Fatalf("fail RunDue = %d, want 1", n)
 	}
 	failItem := wait("failure", func(it Item) bool { return it.Err != "" })
-	if !failItem.UpdatedAt.Equal(origUpdatedAt) || len(failItem.Lines) != 1 || failItem.Lines[0] != okItem.Lines[0] {
-		t.Fatalf("failure did not preserve previous output/UpdatedAt: got=%+v orig=%+v", failItem, okItem)
+	if !failItem.UpdatedAt.Equal(origUpdatedAt) || len(failItem.Lines) != 1 || failItem.Lines[0] != secondItem.Lines[0] {
+		t.Fatalf("failure did not preserve previous output/UpdatedAt: got=%+v orig=%+v", failItem, secondItem)
 	}
 
-	// Timeout also preserves previous lines and original UpdatedAt.
-	if err := os.WriteFile(modeFile, []byte("timeout"), 0o600); err != nil {
+	// Timeout via Runner.Timeout preserves previous output and UpdatedAt when a script hangs.
+	timeoutDir := t.TempDir()
+	hangScript := filepath.Join(timeoutDir, "hang.1m.sh")
+	if err := os.WriteFile(hangScript, []byte("#!/bin/sh\nsleep 5\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	r.SetTimeout(250 * time.Millisecond)
-	r.RerunAll()
-	if n := r.RunDue(ctx, 0); n != 1 {
+	tr := &Runner{Dir: timeoutDir, Timeout: 200 * time.Millisecond}
+	tr.Scan()
+	// Seed a previous successful value directly on the item before the timeout run.
+	tr.mu.Lock()
+	seedAt := time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
+	tr.items["hang.1m.sh"].Lines = []string{"cached 50%"}
+	tr.items["hang.1m.sh"].UpdatedAt = seedAt
+	tr.items["hang.1m.sh"].Ran = true
+	tr.publishLocked()
+	tr.mu.Unlock()
+	if n := tr.RunDue(ctx, 0); n != 1 {
 		t.Fatalf("timeout RunDue = %d, want 1", n)
 	}
-	timeoutItem := wait("timeout", func(it Item) bool { return strings.Contains(it.Err, "時間切れ") })
-	if !timeoutItem.UpdatedAt.Equal(origUpdatedAt) || len(timeoutItem.Lines) != 1 || timeoutItem.Lines[0] != okItem.Lines[0] {
-		t.Fatalf("timeout did not preserve previous output/UpdatedAt: got=%+v orig=%+v", timeoutItem, okItem)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		items := tr.Items()
+		if len(items) == 1 && strings.Contains(items[0].Err, "時間切れ") {
+			if !items[0].UpdatedAt.Equal(seedAt) || len(items[0].Lines) != 1 || items[0].Lines[0] != "cached 50%" {
+				t.Fatalf("timeout did not preserve previous output/UpdatedAt: %+v", items[0])
+			}
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
+	t.Fatalf("timed out waiting for timeout error: %+v", tr.Items())
 }

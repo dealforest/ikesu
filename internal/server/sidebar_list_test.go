@@ -3,7 +3,7 @@ package server
 import (
 	"bytes"
 	"encoding/json"
-	"net"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -156,13 +156,14 @@ func TestSidebarCLIStatesAndLookup(t *testing.T) {
 		t.Fatalf("pending json item = %+v", pendingRes.Plugins)
 	}
 
-	// Lookup by Japanese title and by file stem; ANSI stripped, bar glyphs kept.
+	// Lookup by Japanese title and by file stem; ANSI stripped, bar glyphs kept,
+	// and heading includes local updated time.
 	for _, query := range []string{"マシン", "resources"} {
 		code, stdout, stderr = runSidebarCLI(dir, query)
 		if code != 0 || stderr != "" {
 			t.Fatalf("query %q: code=%d stdout=%q stderr=%q", query, code, stdout, stderr)
 		}
-		if !strings.Contains(stdout, "マシン") || !strings.Contains(stdout, "CPU ████░░ 65%") || strings.Contains(stdout, "\x1b[") {
+		if !strings.Contains(stdout, "マシン") || !strings.Contains(stdout, "updated ") || !strings.Contains(stdout, "CPU ████░░ 65%") || strings.Contains(stdout, "\x1b[") {
 			t.Fatalf("query %q unexpected output: %q", query, stdout)
 		}
 	}
@@ -211,10 +212,18 @@ func TestSidebarCLIStatesAndLookup(t *testing.T) {
 		t.Fatalf("broken text: code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 
-	// Unknown name returns distinct error.
+	// Unknown name and explicit empty name return distinct errors.
 	code, _, stderr = runSidebarCLI(dir, "does-not-exist")
 	if code != 1 || !strings.Contains(stderr, "not found") {
 		t.Fatalf("unknown name: code=%d stderr=%q", code, stderr)
+	}
+	code, stdout, stderr = runSidebarCLI(dir, "")
+	if code != 1 || stdout != "" || !strings.Contains(stderr, "not found") {
+		t.Fatalf("empty name: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	code, stdout, stderr = runSidebarCLI(dir, "", "usage")
+	if code != 2 || stdout != "" || !strings.Contains(stderr, "usage:") {
+		t.Fatalf("empty name + extra arg: code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 
 	// Duplicate title and duplicate stem both fail with candidate list; full relative file disambiguates.
@@ -261,7 +270,7 @@ func TestSidebarCLIStatesAndLookup(t *testing.T) {
 	}
 }
 
-func TestSidebarCLIRetainsPreviousOutputOnFailureAndTimeout(t *testing.T) {
+func TestSidebarCLIRetainsPreviousOutputOnFailure(t *testing.T) {
 	if teststate.RunIsolatedParallel(t) {
 		return
 	}
@@ -276,65 +285,50 @@ func TestSidebarCLIRetainsPreviousOutputOnFailureAndTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	modeFile := filepath.Join(tmp, "mode")
-	script := "#!/bin/sh\nmode=$(cat " + modeFile + " 2>/dev/null || echo ok)\nif [ \"$mode\" = \"fail\" ]; then exit 3; fi\nif [ \"$mode\" = \"timeout\" ]; then sleep 5; fi\nprintf '\\033[33mDISK ████░░ 70%%\\033[0m\\n'\n"
+	script := "#!/bin/sh\nmode=$(cat " + modeFile + " 2>/dev/null || echo ok)\nif [ \"$mode\" = \"fail\" ]; then exit 3; fi\nprintf '\\033[33mDISK ████░░ 70%%\\033[0m\\n'\n"
 	if err := os.WriteFile(filepath.Join(pluginRoot, "flaky.1m.sh"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	teststate.Setenv(t, config.EnvVar, cfgPath)
-
-	s := newTestServer(t, "sidebar-timeout")
-	loaded, err := config.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.cfg = loaded
-	s.app.SetSidebarConfig(loaded, true)
-
-	sockDir := teststate.TempDir(t)
-	sockPath := filepath.Join(sockDir, "ikesu.sock")
-	listener, err := net.Listen("unix", sockPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.apiLn = listener
-	apiDone, appDone := make(chan struct{}), make(chan struct{})
-	go func() { s.apiLoop(); close(apiDone) }()
-	go func() { s.app.Run(); close(appDone) }()
-	defer func() {
-		s.app.Stop()
-		<-appDone
-		_ = listener.Close()
-		<-apiDone
-		s.apiWG.Wait()
-		s.sup.KillAll()
-	}()
+	dir, done := startTestServer(t)
+	defer stopServer(t, dir, done)
 
 	// 1) Initial success captures lines and updated_at.
-	res := waitSidebarCondition(t, sockDir, "initial flaky success", func(r api.SidebarListResult) bool {
+	res := waitSidebarCondition(t, dir, "initial flaky success", func(r api.SidebarListResult) bool {
 		return r.Enabled && len(r.Plugins) == 1 && r.Plugins[0].Ran && r.Plugins[0].Error == "" && len(r.Plugins[0].Lines) == 1
 	})
 	if res.Plugins[0].UpdatedAt == nil || res.Plugins[0].Lines[0] != "DISK ████░░ 70%" {
 		t.Fatalf("initial flaky = %+v", res.Plugins[0])
 	}
 	origUpdatedAt := *res.Plugins[0].UpdatedAt
+	origParsed, err := time.Parse(time.RFC3339, origUpdatedAt)
+	if err != nil {
+		t.Fatalf("parse updated_at: %v", err)
+	}
+	wantLocalTime := origParsed.Local().Format("15:04:05")
 
-	// 2) Subsequent failure keeps previous output & original updated_at alongside the error and exits 1.
+	// 2) Switch script to fail and trigger a natural rerun by widening the left sidebar.
 	if err := os.WriteFile(modeFile, []byte("fail"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s.app.Do(func() {
-		if r := s.app.SidebarPluginRunner(); r != nil {
-			r.RerunAll()
-		}
+	c := dialClient(t, dir)
+	defer c.conn.Close()
+	c.send(t, clientMsg{Type: "hello", Cols: 120, Rows: 30})
+	c.readUntil(t, 5*time.Second, func(m clientMsg) bool {
+		return m.Type == "output" && c.lastInput != nil && c.lastInput.State.SidebarArea().W > 0
 	})
-	waitSidebarCondition(t, sockDir, "flaky failure", func(r api.SidebarListResult) bool {
+	w := c.lastInput.State.SidebarArea().W
+	drag := fmt.Sprintf("\x1b[<0;%d;5M\x1b[<32;%d;5M\x1b[<0;%d;5m", w, w+4, w+4)
+	c.send(t, clientMsg{Type: "input", Data: encode64([]byte(drag))})
+	waitSidebarCondition(t, dir, "flaky failure after width rerun", func(r api.SidebarListResult) bool {
 		return len(r.Plugins) == 1 && r.Plugins[0].Error != ""
 	})
-	code, stdout, stderr := runSidebarCLI(sockDir, "flaky")
-	if code != 1 || stderr != "" || !strings.Contains(stdout, "error:") || !strings.Contains(stdout, "DISK ████░░ 70%") || !strings.Contains(stdout, origUpdatedAt) {
+
+	code, stdout, stderr := runSidebarCLI(dir, "flaky")
+	if code != 1 || stderr != "" || !strings.Contains(stdout, "error:") || !strings.Contains(stdout, "DISK ████░░ 70%") || !strings.Contains(stdout, "updated "+wantLocalTime) {
 		t.Fatalf("failure text: code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
-	code, stdout, stderr = runSidebarCLI(sockDir, "flaky", "--json")
+	code, stdout, stderr = runSidebarCLI(dir, "flaky", "--json")
 	if code != 1 || stderr != "" {
 		t.Fatalf("failure json: code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
@@ -344,34 +338,5 @@ func TestSidebarCLIRetainsPreviousOutputOnFailureAndTimeout(t *testing.T) {
 	}
 	if len(failRes.Plugins) != 1 || failRes.Plugins[0].UpdatedAt == nil || *failRes.Plugins[0].UpdatedAt != origUpdatedAt || len(failRes.Plugins[0].Lines) != 1 || failRes.Plugins[0].Lines[0] != "DISK ████░░ 70%" || failRes.Plugins[0].Error == "" {
 		t.Fatalf("failure json item = %+v", failRes.Plugins)
-	}
-
-	// 3) Subsequent timeout keeps previous output & original updated_at alongside timeout error and exits 1.
-	if err := os.WriteFile(modeFile, []byte("timeout"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	s.app.Do(func() {
-		s.app.SetSidebarPluginTimeout(250 * time.Millisecond)
-		if r := s.app.SidebarPluginRunner(); r != nil {
-			r.RerunAll()
-		}
-	})
-	waitSidebarCondition(t, sockDir, "flaky timeout", func(r api.SidebarListResult) bool {
-		return len(r.Plugins) == 1 && strings.Contains(r.Plugins[0].Error, "時間切れ")
-	})
-	code, stdout, stderr = runSidebarCLI(sockDir, "flaky")
-	if code != 1 || stderr != "" || !strings.Contains(stdout, "時間切れ") || !strings.Contains(stdout, "DISK ████░░ 70%") || !strings.Contains(stdout, origUpdatedAt) {
-		t.Fatalf("timeout text: code=%d stdout=%q stderr=%q", code, stdout, stderr)
-	}
-	code, stdout, stderr = runSidebarCLI(sockDir, "flaky", "--json")
-	if code != 1 || stderr != "" {
-		t.Fatalf("timeout json: code=%d stdout=%q stderr=%q", code, stdout, stderr)
-	}
-	var timeoutRes api.SidebarListResult
-	if err := json.Unmarshal([]byte(stdout), &timeoutRes); err != nil {
-		t.Fatal(err)
-	}
-	if len(timeoutRes.Plugins) != 1 || timeoutRes.Plugins[0].UpdatedAt == nil || *timeoutRes.Plugins[0].UpdatedAt != origUpdatedAt || len(timeoutRes.Plugins[0].Lines) != 1 || timeoutRes.Plugins[0].Lines[0] != "DISK ████░░ 70%" || !strings.Contains(timeoutRes.Plugins[0].Error, "時間切れ") {
-		t.Fatalf("timeout json item = %+v", timeoutRes.Plugins)
 	}
 }
