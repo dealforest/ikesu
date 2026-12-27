@@ -5,7 +5,7 @@
   "tcb": {
     "go": "1.27.5",
     "tool_inputs": {
-      "sha256": "fa92ae6012a466f67cfb8a429fdf39528c2300511a796db08e0263e101e0c521",
+      "sha256": "1688ff105fa8753053b36e419a109aec92da897b20dfb437a972212a41209872",
       "files": [
         ".github/workflows/assure-delta.yml",
         ".github/workflows/ci.yml",
@@ -48,6 +48,7 @@
         "internal/assure/proof/proof.go",
         "internal/assure/proof/proof_test.go",
         "internal/assure/proof/receipt.go",
+        "internal/teststate/child_test.go",
         "internal/teststate/isolate.go",
         "internal/teststate/isolation_test.go",
         "internal/teststate/login_shell.go",
@@ -860,13 +861,6 @@
       "decl": "Server.transferHandoff",
       "ordinal": 1,
       "text": "nolint:errcheck // a killed import server exits with an error by design"
-    },
-    {
-      "kind": "nolint",
-      "path": "internal/session/observe_agent.go",
-      "decl": "observeClaudeRoot",
-      "ordinal": 1,
-      "text": "nolint:nilerr // WalkDir must visit entries returned alongside a ReadDir error."
     },
     {
       "kind": "nolint",
@@ -5816,10 +5810,17 @@
       },
       {
         "kind": "discarded-error",
-        "path": "internal/session/observe_agent.go",
-        "decl": "observeClaudeRoot",
+        "path": "internal/session/observe_delta_test.go",
+        "decl": "TestSelectClaudeSessionByProcess",
         "ordinal": 1,
-        "text": "filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {\n\tif err != nil {\n\t\treturn nil\n\t}\n\tif d.IsDir() || !strings.HasSuffix(d.Name(), \".jsonl\") {\n\t\treturn nil\n\t}\n\tif info, err := d.Info(); err == nil \u0026\u0026 !info.ModTime().Before(cutoff) {\n\t\tvar id, fcwd string\n\t\tvar ts time.Time\n\t\theadLines(path, 64, func(line string) bool {\n\t\t\tif id == \"\" {\n\t\t\t\tid = jsonStringField(line, \"sessionId\")\n\t\t\t}\n\t\t\tif fcwd == \"\" {\n\t\t\t\tfcwd = jsonStringField(line, \"cwd\")\n\t\t\t}\n\t\t\tif ts.IsZero() {\n\t\t\t\tif v := jsonStringField(line, \"timestamp\"); v != \"\" {\n\t\t\t\t\tif t, ok := parseSessionTS(v); ok {\n\t\t\t\t\t\tts = t\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t\treturn id == \"\" || fcwd == \"\" || ts.IsZero()\n\t\t})\n\t\tif id == \"\" || fcwd != cwd || ts.IsZero() || absDur(ts.Sub(start)) \u003e sessionFileWindow {\n\t\t\treturn nil\n\t\t}\n\t\tcount++\n\t\tfound = id\n\t}\n\treturn nil\n})"
+        "text": "child.Process.Kill()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/session/observe_delta_test.go",
+        "decl": "TestSelectClaudeSessionByProcess",
+        "ordinal": 2,
+        "text": "child.Wait()"
       },
       {
         "kind": "discarded-error",
@@ -5841,6 +5842,55 @@
         "decl": "runGit",
         "ordinal": 2,
         "text": "cmd.Cancel()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/teststate/child_test.go",
+        "decl": "TestCleanupLeavesTheNoteOfALateChild",
+        "ordinal": 1,
+        "text": "cmd.Process.Kill()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/teststate/child_test.go",
+        "decl": "TestCleanupLeavesTheNoteOfALateChild",
+        "ordinal": 2,
+        "text": "cmd.Wait()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/teststate/child_test.go",
+        "decl": "TestFirstBinaryRemovesTheRootsOfEndedChildren",
+        "ordinal": 1,
+        "text": "cmd.Process.Kill()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/teststate/child_test.go",
+        "decl": "TestFirstBinaryRemovesTheRootsOfEndedChildren",
+        "ordinal": 2,
+        "text": "cmd.Wait()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/teststate/child_test.go",
+        "decl": "TestFirstBinaryRemovesTheRootsOfEndedChildren",
+        "ordinal": 3,
+        "text": "cmd.Process.Kill()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/teststate/isolate.go",
+        "decl": "Run",
+        "ordinal": 1,
+        "text": "os.Remove(note)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/teststate/isolate.go",
+        "decl": "Run",
+        "ordinal": 2,
+        "text": "os.Remove(filepath.Dir(note))"
       },
       {
         "kind": "discarded-error",
@@ -13350,6 +13400,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/session/claude_runtime.go",
+        "decl": "claudeRoot",
+        "ordinal": 2,
+        "text": "result 2 of os.UserHomeDir()"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/session/durable_test.go",
         "decl": "TestWriteFileAtomicLeavesOnlyTheTarget",
         "ordinal": 1,
@@ -13361,13 +13418,6 @@
         "decl": "TestWriteFileAtomicLeavesOnlyTheTarget",
         "ordinal": 2,
         "text": "result 2 of os.ReadDir(dir)"
-      },
-      {
-        "kind": "discarded-result",
-        "path": "internal/session/observe_agent.go",
-        "decl": "ObserveProcessSession",
-        "ordinal": 1,
-        "text": "result 2 of os.UserHomeDir()"
       },
       {
         "kind": "discarded-result",
@@ -13385,24 +13435,10 @@
       },
       {
         "kind": "discarded-result",
-        "path": "internal/session/observe_claude_dir_test.go",
-        "decl": "TestObserveClaudeRootUsesProjectFolder",
-        "ordinal": 1,
-        "text": "result 2 of json.Marshal(map[string]string{\"sessionId\": id, \"cwd\": cwd, \"timestamp\": start.Format(time.RFC3339Nano)})"
-      },
-      {
-        "kind": "discarded-result",
         "path": "internal/session/observe_delta_test.go",
         "decl": "TestClaudeRuntimePIDAndStartAreExact",
         "ordinal": 1,
         "text": "result 2 of json.Marshal(map[string]any{\"pid\": test.pid, \"cwd\": test.cwd, \"startedAt\": start.Add(test.offset).UnixMilli(), \"sessionId\": \"current-runtime\"})"
-      },
-      {
-        "kind": "discarded-result",
-        "path": "internal/session/observe_delta_test.go",
-        "decl": "TestPaneLaunchSessionRootsOverrideServerHome",
-        "ordinal": 1,
-        "text": "result 2 of json.Marshal(map[string]string{\"sessionId\": \"claude-current\", \"cwd\": \"/work\", \"timestamp\": start.Format(time.RFC3339Nano)})"
       },
       {
         "kind": "discarded-result",
@@ -20296,6 +20332,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/session/claude_runtime.go",
+        "decl": "claudeRoot",
+        "ordinal": 2,
+        "text": "result 2 of os.UserHomeDir()"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/session/durable_test.go",
         "decl": "TestWriteFileAtomicLeavesOnlyTheTarget",
         "ordinal": 1,
@@ -20307,13 +20350,6 @@
         "decl": "TestWriteFileAtomicLeavesOnlyTheTarget",
         "ordinal": 2,
         "text": "result 2 of os.ReadDir(dir)"
-      },
-      {
-        "kind": "discarded-result",
-        "path": "internal/session/observe_agent.go",
-        "decl": "ObserveProcessSession",
-        "ordinal": 1,
-        "text": "result 2 of os.UserHomeDir()"
       },
       {
         "kind": "discarded-result",
@@ -20331,24 +20367,10 @@
       },
       {
         "kind": "discarded-result",
-        "path": "internal/session/observe_claude_dir_test.go",
-        "decl": "TestObserveClaudeRootUsesProjectFolder",
-        "ordinal": 1,
-        "text": "result 2 of json.Marshal(map[string]string{\"sessionId\": id, \"cwd\": cwd, \"timestamp\": start.Format(time.RFC3339Nano)})"
-      },
-      {
-        "kind": "discarded-result",
         "path": "internal/session/observe_delta_test.go",
         "decl": "TestClaudeRuntimePIDAndStartAreExact",
         "ordinal": 1,
         "text": "result 2 of json.Marshal(map[string]any{\"pid\": test.pid, \"cwd\": test.cwd, \"startedAt\": start.Add(test.offset).UnixMilli(), \"sessionId\": \"current-runtime\"})"
-      },
-      {
-        "kind": "discarded-result",
-        "path": "internal/session/observe_delta_test.go",
-        "decl": "TestPaneLaunchSessionRootsOverrideServerHome",
-        "ordinal": 1,
-        "text": "result 2 of json.Marshal(map[string]string{\"sessionId\": \"claude-current\", \"cwd\": \"/work\", \"timestamp\": start.Format(time.RFC3339Nano)})"
       },
       {
         "kind": "discarded-result",
@@ -27736,14 +27758,6 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/server",
-        "function": "Server.reopenClosedSpace",
-        "fingerprint": "61f192ebffc3bc09",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `closedSpaceEntries()` in position 0 via the assignment(s): - `nil` to `c.entries` at \u003c位置\u003e - \u003c位置\u003e: result 0 of `closedSpaceEntries()` sliced into via the assignment(s): - `s.closedSpaceEntries()` to `entries` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/server",
         "function": "Server.waitClaudeQuestion",
         "fingerprint": "77ac1f0995f42f8f",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `ReadLines()` lacking guarding; sliced into via the assignment(s): - `pane.ReadLines(...)` to `lines` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
@@ -27771,6 +27785,14 @@
         "function": "TestBrowserHandoffKeepsEachSpaceOpenState",
         "fingerprint": "c8db940d59531a1d",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `handoffSnapshot()` in position 0 - \u003c位置\u003e: result 0 of `handoffSnapshot()` accessed field `WorkspaceURLs` via the assignment(s): - `hub.handoffSnapshot()` to `snap` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "TestClosingASpaceAsksClaudeOnceMore",
+        "fingerprint": "3325eccf766a70fd",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `closedSpaceEntries()` in position 0 via the assignment(s): - `nil` to `c.entries` at \u003c位置\u003e - \u003c位置\u003e: result 0 of `closedSpaceEntries()` sliced into via the assignment(s): - `newClaudePair(t)` to `c` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 3 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -34882,14 +34904,6 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/server",
-        "function": "Server.reopenClosedSpace",
-        "fingerprint": "61f192ebffc3bc09",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `closedSpaceEntries()` in position 0 via the assignment(s): - `nil` to `c.entries` at \u003c位置\u003e - \u003c位置\u003e: result 0 of `closedSpaceEntries()` sliced into via the assignment(s): - `s.closedSpaceEntries()` to `entries` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/server",
         "function": "Server.waitClaudeQuestion",
         "fingerprint": "77ac1f0995f42f8f",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `ReadLines()` lacking guarding; sliced into via the assignment(s): - `pane.ReadLines(...)` to `lines` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
@@ -34917,6 +34931,14 @@
         "function": "TestBrowserHandoffKeepsEachSpaceOpenState",
         "fingerprint": "c8db940d59531a1d",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `handoffSnapshot()` in position 0 - \u003c位置\u003e: result 0 of `handoffSnapshot()` accessed field `WorkspaceURLs` via the assignment(s): - `hub.handoffSnapshot()` to `snap` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "TestClosingASpaceAsksClaudeOnceMore",
+        "fingerprint": "3325eccf766a70fd",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `closedSpaceEntries()` in position 0 via the assignment(s): - `nil` to `c.entries` at \u003c位置\u003e - \u003c位置\u003e: result 0 of `closedSpaceEntries()` sliced into via the assignment(s): - `newClaudePair(t)` to `c` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 3 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -35981,6 +36003,7 @@
         "internal/cli/agent_attach.go",
         "internal/cli/agent_explain.go",
         "internal/cli/agent_explain_test.go",
+        "internal/cli/agent_line_test.go",
         "internal/cli/agent_prompt.go",
         "internal/cli/agent_prompt_test.go",
         "internal/cli/bridge.go",
@@ -36413,7 +36436,8 @@
         "internal/filewatch/watch.go",
         "internal/filewatch/watch_atime_darwin_test.go",
         "internal/filewatch/watch_darwin.go",
-        "internal/filewatch/watch_native_test.go"
+        "internal/filewatch/watch_native_test.go",
+        "internal/filewatch/watch_runs_darwin_test.go"
       ],
       "github.com/kazuph/ikesu/internal/guard": [
         "internal/guard/agent_startup_test.go",
@@ -37193,6 +37217,8 @@
         "internal/server/busy_ping_test.go",
         "internal/server/caller_scope.go",
         "internal/server/caller_scope_test.go",
+        "internal/server/claude_session_owner.go",
+        "internal/server/claude_session_owner_test.go",
         "internal/server/client_post_test.go",
         "internal/server/client_view.go",
         "internal/server/client_view_test.go",
@@ -37486,7 +37512,6 @@
         "internal/session/observe_agent.go",
         "internal/session/observe_agy.go",
         "internal/session/observe_agy_test.go",
-        "internal/session/observe_claude_dir_test.go",
         "internal/session/observe_delta_test.go",
         "internal/session/restore_native.go",
         "internal/session/resume_command.go",
@@ -37524,6 +37549,7 @@
         "internal/status/status_test.go"
       ],
       "github.com/kazuph/ikesu/internal/teststate": [
+        "internal/teststate/child_test.go",
         "internal/teststate/isolate.go",
         "internal/teststate/isolation_test.go",
         "internal/teststate/login_shell.go",
@@ -37597,6 +37623,7 @@
         "internal/tui/last_pane_exit_test.go",
         "internal/tui/local_agy_observe.go",
         "internal/tui/local_agy_observe_test.go",
+        "internal/tui/local_claude_observe_test.go",
         "internal/tui/local_observe.go",
         "internal/tui/local_restore.go",
         "internal/tui/local_restore_test.go",
@@ -38094,6 +38121,7 @@
         "internal/cli/agent_attach.go",
         "internal/cli/agent_explain.go",
         "internal/cli/agent_explain_test.go",
+        "internal/cli/agent_line_test.go",
         "internal/cli/agent_prompt.go",
         "internal/cli/agent_prompt_test.go",
         "internal/cli/bridge.go",
@@ -39300,6 +39328,8 @@
         "internal/server/busy_ping_test.go",
         "internal/server/caller_scope.go",
         "internal/server/caller_scope_test.go",
+        "internal/server/claude_session_owner.go",
+        "internal/server/claude_session_owner_test.go",
         "internal/server/client_post_test.go",
         "internal/server/client_view.go",
         "internal/server/client_view_test.go",
@@ -39593,7 +39623,6 @@
         "internal/session/observe_agent.go",
         "internal/session/observe_agy.go",
         "internal/session/observe_agy_test.go",
-        "internal/session/observe_claude_dir_test.go",
         "internal/session/observe_delta_test.go",
         "internal/session/restore_native.go",
         "internal/session/resume_command.go",
@@ -39631,6 +39660,7 @@
         "internal/status/status_test.go"
       ],
       "github.com/kazuph/ikesu/internal/teststate": [
+        "internal/teststate/child_test.go",
         "internal/teststate/isolate.go",
         "internal/teststate/isolation_test.go",
         "internal/teststate/login_shell.go",
@@ -39704,6 +39734,7 @@
         "internal/tui/last_pane_exit_test.go",
         "internal/tui/local_agy_observe.go",
         "internal/tui/local_agy_observe_test.go",
+        "internal/tui/local_claude_observe_test.go",
         "internal/tui/local_observe.go",
         "internal/tui/local_restore.go",
         "internal/tui/local_restore_test.go",
@@ -40236,9 +40267,10 @@
   ],
   "specs": {
     "github.com/kazuph/ikesu/internal/cli": {
-      "sha256": "e35f14e15bbf075a0dcacb08107868efcec61c26fd543ee93d9f65fe129a82f5",
+      "sha256": "1fd57b3d32e645f00b7257323213ed7126fdaafb22e47142074b60d9b333b686",
       "files": [
         "internal/cli/agent_explain_test.go",
+        "internal/cli/agent_line_test.go",
         "internal/cli/agent_prompt_test.go",
         "internal/cli/bridge_test.go",
         "internal/cli/browser_test.go",
@@ -40457,7 +40489,7 @@
       ]
     },
     "github.com/kazuph/ikesu/internal/tui": {
-      "sha256": "d91d13c6d94f9920bc7212582d731fdad53e19f7561de159abbc408dea108b89",
+      "sha256": "8a3726061979b7fbe4b085d166ea8d7fded92d7a953856ada75eae43cf87e377",
       "files": [
         "internal/tui/agent_ui_dialog_test.go",
         "internal/tui/agent_ui_load_test.go",
@@ -40496,6 +40528,7 @@
         "internal/tui/koi_test.go",
         "internal/tui/last_pane_exit_test.go",
         "internal/tui/local_agy_observe_test.go",
+        "internal/tui/local_claude_observe_test.go",
         "internal/tui/local_restore_test.go",
         "internal/tui/loop_timing_consistency_test.go",
         "internal/tui/machine_forms_test.go",

@@ -48,6 +48,7 @@ func (s *Server) agentInfoAt(pid, wsIdx, tabIdx int) api.AgentInfo {
 	paneID := fmtPaneID(pid)
 	return api.AgentInfo{
 		TerminalID:     paneID,
+		AgentSession:   s.agentSessionInfo(pid),
 		AgentStatus:    api.AgentStatus(status),
 		WorkspaceID:    fmtWorkspaceID(ws.ID),
 		TabID:          fmtTabID(ws.ID, tab.ID),
