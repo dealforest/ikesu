@@ -13,6 +13,7 @@ type pathWatch struct {
 	info      os.FileInfo
 	attr      unix.Stat_t
 	attrOK    bool
+	accessed  bool // the last event found only the access time changed
 	listeners map[*Watcher]func()
 }
 
@@ -75,12 +76,15 @@ func initChanges() {
 						var st unix.Stat_t
 						if unix.Fstat(file.fd, &st) == nil {
 							accessOnly := ev.Fflags&^unix.NOTE_ATTRIB == 0 && file.attrOK && accessOnlyChange(file.attr, st)
-							file.attr, file.attrOK = st, true
-							if accessOnly {
+							// That status may have had the access time of the next
+							// run already: then its own event finds nothing changed.
+							known := ev.Fflags&^unix.NOTE_ATTRIB == 0 && file.accessed && file.attr == st
+							file.attr, file.attrOK, file.accessed = st, true, accessOnly
+							if accessOnly || known {
 								continue
 							}
 						} else {
-							file.attrOK = false
+							file.attrOK, file.accessed = false, false
 						}
 						for a, changed := range file.listeners {
 							callbacks[a] = changed
