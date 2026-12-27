@@ -545,6 +545,8 @@ type sessionObservation struct {
 	result        tui.AgentRecord
 	found         bool
 	agyFailed     bool
+	recorded      string // the session in Claude's own record of this process
+	resumed       bool
 }
 
 func (s *Server) prepareSessionObservations() []sessionObservation {
@@ -592,6 +594,9 @@ func (o *sessionObservation) observe() {
 	job := o.pane.LiveForegroundJob()
 	o.start, o.startKnown = session.ProcessStart(job)
 	o.processGroup = job.ProcessGroupID
+	if o.snapshot.ScreenAgent() == "claude" && o.startKnown && o.observeClaude(job) {
+		return
+	}
 	if o.snapshot.ScreenAgent() != "agy" && !o.forceRecheck && o.startKnown && o.hasRecord && o.record.Value != "" && o.previousStart.Equal(o.start) {
 		return
 	}
@@ -622,7 +627,7 @@ func (o *sessionObservation) observe() {
 		}
 		return
 	}
-	if o.startKnown {
+	if o.startKnown && o.snapshot.ScreenAgent() != "claude" {
 		if id, found := session.ObserveProcessSession(o.snapshot.AgentID, o.snapshot.Cwd, o.start, job, o.pane.SessionEnvironment()); found {
 			o.result = observedSessionRecord(o.snapshot.AgentID, id, o.record.Title, job)
 			o.found = true
@@ -645,6 +650,7 @@ func (o *sessionObservation) observe() {
 }
 
 func (s *Server) applySessionObservation(o sessionObservation) {
+	s.takeBackClosedClaudeSession(o)
 	if (!o.found && o.snapshot.ScreenAgent() != "agy") || s.sup.Get(o.pid) != o.pane {
 		return
 	}
@@ -660,6 +666,9 @@ func (s *Server) applySessionObservation(o sessionObservation) {
 			s.app.RecordSession(o.pid, rec)
 			s.ledgerDel(o.pid)
 		}
+		return
+	}
+	if o.snapshot.ScreenAgent() == "claude" && !s.settleClaudeSession(o) {
 		return
 	}
 	if o.snapshot.ScreenAgent() == "agy" {
@@ -711,6 +720,9 @@ func (s *Server) applySessionObservation(o sessionObservation) {
 		s.ledgerDel(o.pid)
 	} else {
 		s.ledgerPut(o.pid, o.result)
+	}
+	if o.result.Agent == "claude" && o.result.Value == "" {
+		return
 	}
 	if o.result.Agent == "agy" {
 		key := o.agyKey

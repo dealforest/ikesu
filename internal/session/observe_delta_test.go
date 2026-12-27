@@ -184,7 +184,8 @@ func TestClaudeRuntimePIDAndStartAreExact(t *testing.T) {
 	}{{42, "/work", 0, true}, {43, "/work", 0, false}, {42, "/other", 0, false}, {42, "/work", -121 * time.Second, false}} {
 		raw, _ := json.Marshal(map[string]any{"pid": test.pid, "cwd": test.cwd, "startedAt": start.Add(test.offset).UnixMilli(), "sessionId": "current-runtime"})
 		os.WriteFile(file, raw, 0600)
-		id, ok := observeClaudeRuntime(root, "/work", start, job)
+		id, evidence := observeClaudeRuntime(root, "/work", start, job)
+		ok := evidence == ClaudeRecorded
 		if ok != test.want || ok && id != "current-runtime" {
 			t.Fatal(test, id, ok)
 		}

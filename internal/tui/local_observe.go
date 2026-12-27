@@ -36,7 +36,18 @@ func (a *App) observeLocalSessions() {
 				}
 				job := rp.ForegroundJob()
 				start, hasStart := session.ProcessStart(job)
-				if hasStart && hasRec && rec.Value != "" && a.localObservedStart[pid].Equal(start) {
+				same := hasStart && hasRec && rec.Value != "" && a.localObservedStart[pid].Equal(start)
+				if agent == "claude" && hasStart {
+					// Claude may write the record of its process later, and
+					// moves to another session on /clear.
+					id, evidence := session.ObserveClaudeSession(snap.Cwd, start, job, rp.SessionEnvironment())
+					if evidence == session.ClaudeRecorded && (!same || rec.Value != id) || evidence == session.ClaudeGuessed && !same && !a.sessionInOtherPane(pid, "claude", id) {
+						a.RecordSession(pid, AgentRecord{Agent: agent, Kind: "id", Value: id, Title: rec.Title, Source: "observed:file"})
+						a.localObservedStart[pid] = start
+						continue
+					}
+				}
+				if same {
 					continue
 				}
 				if agent == "codex" {
@@ -50,7 +61,7 @@ func (a *App) observeLocalSessions() {
 						continue
 					}
 				}
-				if hasStart {
+				if hasStart && agent != "claude" {
 					if id, found := session.ObserveProcessSession(agent, snap.Cwd, start, job, rp.SessionEnvironment()); found {
 						if agent == "codex" && a.codexSessionInOtherPane(pid, id) {
 							continue
@@ -75,8 +86,12 @@ func (a *App) observeLocalSessions() {
 }
 
 func (a *App) codexSessionInOtherPane(pid int, id string) bool {
+	return a.sessionInOtherPane(pid, "codex", id)
+}
+
+func (a *App) sessionInOtherPane(pid int, agent, id string) bool {
 	for otherPID, rec := range a.SessionRecords() {
-		if otherPID != pid && rec.Agent == "codex" && rec.Kind == "id" && rec.Value == id {
+		if otherPID != pid && rec.Agent == agent && rec.Kind == "id" && rec.Value == id {
 			return true
 		}
 	}

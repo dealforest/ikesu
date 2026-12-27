@@ -207,27 +207,10 @@ func ObserveProcessSession(agent, cwd string, start time.Time, job platform.Fore
 	if len(environments) > 0 {
 		env = environments[0]
 	}
-	values := map[string]string{}
-	for _, kv := range env {
-		k, v, ok := strings.Cut(kv, "=")
-		if ok {
-			values[k] = v
-		}
-	}
-	home := values["HOME"]
-	if home == "" {
-		home, _ = os.UserHomeDir()
-	}
 	switch agent {
 	case "claude":
-		root := values["CLAUDE_CONFIG_DIR"]
-		if root == "" {
-			root = filepath.Join(home, ".claude")
-		}
-		if id, ok := observeClaudeRuntime(root, cwd, start, job); ok {
-			return id, true
-		}
-		return observeClaudeRoot(root, cwd, start)
+		id, _ := ObserveClaudeSession(cwd, start, job, env)
+		return id, id != ""
 	case "codex":
 		var paths []string
 		for _, process := range job.Processes {
