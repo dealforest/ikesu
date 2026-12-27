@@ -1,0 +1,71 @@
+import XCTest
+
+// App/ のソースの文字を読んで、設計 6章の2つの決まりを見る（Mac で流す）。
+// 開いているかをアプリから読めない標準の部品は、開いたまま外付けキーボードで打つと、文字が PC の端末へ届く（測って確かめた）。
+final class AppSourceRulesTests: XCTestCase {
+
+    /// App/ の Swift のファイル（App からの道 と、行。行の中の // から後ろは除く）
+    private func appSources() throws -> [(path: String, lines: [String])] {
+        let ios = URL(fileURLWithPath: #filePath)   // apps/ios/IkesuKit/Tests/IkesuFeaturesTests/この試験
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let app = ios.appendingPathComponent("App")
+        let files = try XCTUnwrap(FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil))
+        return try files.compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }.map { url in
+            let text = try String(contentsOf: url, encoding: .utf8)
+            let lines = text.components(separatedBy: "\n").map { $0.components(separatedBy: "//")[0] }
+            return (String(url.path.dropFirst(app.path.count + 1)), lines)
+        }
+    }
+
+    /// 使わない部品が、その行にあるか。帯の項目（.toolbar { }）は、端末と並ばない設定のシートだけよい。隠す指定（.toolbar(.hidden …)）は項目ではない
+    private func usesForbiddenPart(_ line: String, path: String) -> Bool {
+        var patterns = [#"\bMenu\s*[({]"#, #"\.contextMenu\b"#, #"\bPicker\s*[({]"#, #"\.pickerStyle\b"#]
+        if !path.hasPrefix("Views/Settings/") { patterns.append(#"\.toolbar\s*(\{|\((?!\.hidden\b))"#) }
+        return patterns.contains { line.range(of: $0, options: .regularExpression) != nil }
+    }
+
+    /// isPresented: に渡す値が、.presented( で始まっていないか
+    private func breaksPresentedRule(_ line: String) -> Bool {
+        line.range(of: #"\bisPresented:(?!\s*\.presented\()"#, options: .regularExpression) != nil
+    }
+
+    /// 開いているかをアプリから読めない標準の部品を、App/ で使っていない
+    func testAppDoesNotUsePartsWhoseOpenStateIsUnreadable() throws {
+        let sources = try appSources()
+        XCTAssertGreaterThan(sources.count, 40, "App/ を読めていない")
+        for source in sources {
+            for (index, line) in source.lines.enumerated() where usesForbiddenPart(line, path: source.path) {
+                XCTFail("App/\(source.path):\(index + 1) 使わない部品がある（設計 6章）: \(line.trimmingCharacters(in: .whitespaces))")
+            }
+        }
+    }
+
+    /// isPresented: は、どれも .presented( を通す（閉じたことを、モデルが必ず知る）
+    func testEveryIsPresentedGoesThroughPresented() throws {
+        var used = 0
+        for source in try appSources() {
+            for (index, line) in source.lines.enumerated() {
+                if line.contains("isPresented: .presented(") { used += 1 }
+                if breaksPresentedRule(line) {
+                    XCTFail("App/\(source.path):\(index + 1) .presented( を通していない（設計 6章）: \(line.trimmingCharacters(in: .whitespaces))")
+                }
+            }
+        }
+        XCTAssertGreaterThan(used, 0, "isPresented: を1つも見つけられていない")
+    }
+
+    /// 見つけ方そのものの確かめ: 使ってはいけない書き方を見逃さず、使ってよい書き方を止めない
+    func testTheRulesCatchWhatTheyShould() {
+        let screen = "Views/Screen/ScreenView.swift"
+        for line in ["Menu(\"PC\") {", "Menu {", ".contextMenu {", "Picker(\"質問\", selection: $x) {", ".pickerStyle(.menu)", ".toolbar {", ".toolbar(content: items)"] {
+            XCTAssertTrue(usesForbiddenPart(line, path: screen), "見逃した: \(line)")
+        }
+        for line in ["LongPressMenuSheet(app: app)", "PHPickerViewController(configuration: c)", "PickerSheetHost(state: s)", ".toolbar(.hidden, for: .navigationBar)", "NativeMenu(items)"] {
+            XCTAssertFalse(usesForbiddenPart(line, path: screen), "止めすぎた: \(line)")
+        }
+        XCTAssertFalse(usesForbiddenPart(".toolbar {", path: "Views/Settings/SettingsView.swift"), "設定のシートの帯は対象外")
+        XCTAssertTrue(breaksPresentedRule(".sheet(isPresented: $shown) {"))
+        XCTAssertTrue(breaksPresentedRule(".alert(\"題\", isPresented: Binding(get: { a }, set: { _ in })) {"))
+        XCTAssertFalse(breaksPresentedRule(".sheet(isPresented: .presented({ a }, closed: { b() })) {"))
+    }
+}
