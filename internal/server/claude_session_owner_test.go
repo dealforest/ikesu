@@ -420,3 +420,33 @@ func TestReopenedSpaceDoesNotOpenALiveSessionAgain(t *testing.T) {
 		})
 	}
 }
+
+// The agent listings name the same session as the pane listing: "agent list"
+// says so when a pane has none.
+func TestAgentListingsNameTheSession(t *testing.T) {
+	c := newClaudePair(t)
+	c.s.app.RecordSession(c.first, tui.AgentRecord{Agent: "claude", Kind: "id", Value: "known", Source: "observed:file"})
+
+	var list api.AgentListResult
+	if err := json.Unmarshal(c.s.agentList("test").Result, &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Agents) != 2 {
+		t.Fatalf("listed %+v", list.Agents)
+	}
+	for _, listed := range list.Agents {
+		var got api.AgentInfoResult
+		if err := json.Unmarshal(c.s.agentGet("test", listed.PaneID).Result, &got); err != nil {
+			t.Fatal(err)
+		}
+		for name, session := range map[string]*api.AgentSessionInfo{"agent.list": listed.AgentSession, "agent.get": got.Agent.AgentSession} {
+			if listed.PaneID == fmtPaneID(c.first) {
+				if session == nil || session.Agent != "claude" || session.Kind != "id" || session.Value != "known" || session.Source != "observed:file" {
+					t.Errorf("%s: %s has session %+v", name, listed.PaneID, session)
+				}
+			} else if session != nil {
+				t.Errorf("%s: %s has session %+v, want none", name, listed.PaneID, session)
+			}
+		}
+	}
+}
