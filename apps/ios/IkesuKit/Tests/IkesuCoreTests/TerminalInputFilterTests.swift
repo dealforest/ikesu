@@ -475,68 +475,65 @@ final class TerminalInputFilterTests: XCTestCase {
         return out
     }
 
-    /// 通れば、そのまま出る。通らなければ、始めから渡さないか、途中で捨てさせて、最後の片を渡さない
-    private func expectPNG(_ bytes: [UInt8], fits: Bool, step: Int = 4_096, _ label: String, line: UInt = #line) {
+    /// 通した（そのまま出た）なら true。断った（始めから渡さないか、途中で捨てさせて、最後の片を渡さない）なら false。どちらの形でもなければ nil
+    private func passesPNG(_ bytes: [UInt8], step: Int = 4_096) -> Bool? {
         let sent = transfer(bytes, step: step).joined(), out = run(sent)
-        if fits {
-            XCTAssertTrue(out == sent, label, line: line)
-        } else {
-            XCTAssertTrue(out.isEmpty || out.hasSuffix(kitty("a=d,d=I,i=3,q=2;")), label, line: line)
-            XCTAssertFalse(out.contains("m=0"), label, line: line)
-        }
+        if out == sent { return true }
+        let dropped = out.isEmpty || out.hasSuffix(kitty("a=d,d=I,i=3,q=2;"))
+        return dropped && !out.contains("m=0") ? false : nil
     }
 
     /// 端末が、ほどくか解析する塊は、合計 64 KB まで
     func testKittyPNGPackedChunksAreLimited() {
         let limit = 64 << 10, text = Array("k\0\0\0\0\0".utf8)
-        expectPNG(png([("zTXt", zeros(limit)), image2x2]), fits: true, "ちょうど")
-        expectPNG(png([("zTXt", zeros(limit + 1)), image2x2]), fits: false, "1 多い")
-        expectPNG(png([("iCCP", zeros(3_000)), ("zTXt", zeros(30_000)), ("iTXt", text + zeros(limit - 33_006)), image2x2]), fits: true, "3種類の合計がちょうど")
-        expectPNG(png([("iCCP", zeros(3_000)), ("zTXt", zeros(30_000)), ("iTXt", text + zeros(limit - 33_005)), image2x2]), fits: false, "3種類の合計が 1 多い")
-        expectPNG(png([image2x2, ("zTXt", zeros(40_000)), ("zTXt", zeros(40_000))]), fits: false, "画素の後")
-        expectPNG(Array(png([("zTXt", zeros(limit + 1))]).prefix(45)), fits: false, "1片だけの時も見る（長さは、頭に書いてある値）")
+        XCTAssertEqual(passesPNG(png([("zTXt", zeros(limit)), image2x2])), true, "ちょうど")
+        XCTAssertEqual(passesPNG(png([("zTXt", zeros(limit + 1)), image2x2])), false, "1 多い")
+        XCTAssertEqual(passesPNG(png([("iCCP", zeros(3_000)), ("zTXt", zeros(30_000)), ("iTXt", text + zeros(limit - 33_006)), image2x2])), true, "3種類の合計がちょうど")
+        XCTAssertEqual(passesPNG(png([("iCCP", zeros(3_000)), ("zTXt", zeros(30_000)), ("iTXt", text + zeros(limit - 33_005)), image2x2])), false, "3種類の合計が 1 多い")
+        XCTAssertEqual(passesPNG(png([image2x2, ("zTXt", zeros(40_000)), ("zTXt", zeros(40_000))])), false, "画素の後")
+        XCTAssertEqual(passesPNG(Array(png([("zTXt", zeros(limit + 1))]).prefix(45))), false, "1片だけの時も見る（長さは、頭に書いてある値）")
     }
 
     /// 圧縮した iTXt は、短くても通さない（XMP なら、端末はほどいて XML として読む）
     func testKittyPNGCompressedInternationalTextIsRefused() {
         let xmp = Array("XML:com.adobe.xmp\0".utf8)
-        expectPNG(png([("iTXt", xmp + [0, 0, 0, 0] + zeros(500)), image2x2]), fits: true, "圧縮していない")
-        for step in [32, 36, 4_096] { expectPNG(png([("iTXt", xmp + [1, 0, 0, 0] + zeros(500)), image2x2]), fits: false, step: step, "圧縮した \(step)") }
-        expectPNG(png([("iTXt", Array(repeating: 0x6B, count: 79) + [0, 0, 0, 0, 0]), image2x2]), fits: true, "キーワードが 79 文字")
-        expectPNG(png([("iTXt", Array(repeating: 0x6B, count: 80) + [0, 0, 0, 0, 0]), image2x2]), fits: false, "キーワードが長すぎて、印が読めない")
-        expectPNG(png([("iTXt", []), image2x2]), fits: false, "中身が無い")
+        XCTAssertEqual(passesPNG(png([("iTXt", xmp + [0, 0, 0, 0] + zeros(500)), image2x2])), true, "圧縮していない")
+        for step in [32, 36, 4_096] { XCTAssertEqual(passesPNG(png([("iTXt", xmp + [1, 0, 0, 0] + zeros(500)), image2x2]), step: step), false, "圧縮した \(step)") }
+        XCTAssertEqual(passesPNG(png([("iTXt", Array(repeating: 0x6B, count: 79) + [0, 0, 0, 0, 0]), image2x2])), true, "キーワードが 79 文字")
+        XCTAssertEqual(passesPNG(png([("iTXt", Array(repeating: 0x6B, count: 80) + [0, 0, 0, 0, 0]), image2x2])), false, "キーワードが長すぎて、印が読めない")
+        XCTAssertEqual(passesPNG(png([("iTXt", []), image2x2])), false, "中身が無い")
     }
 
     /// 画素でない塊は、種類を問わず、塊の頭も入れて合計 1 MB まで（表・小さい塊の数・知らない塊）
     func testKittyPNGExtraChunksAreLimited() {
         let room = (1 << 20) - 25 - 12 - 12   // IHDR・IDAT・IEND の分
-        expectPNG(png([("eXIf", zeros(room - 12)), image2x2]), fits: true, "ちょうど")
-        expectPNG(png([("eXIf", zeros(room - 11)), image2x2]), fits: false, "1 多い")
-        expectPNG(png([image2x2] + Array(repeating: ("abCd", []), count: room / 12)), fits: true, "空の塊")
-        expectPNG(png([image2x2] + Array(repeating: ("ABCD", []), count: room / 12 + 1)), fits: false, "空の塊が 1 つ多い")
-        expectPNG(png([image2x2] + Array(repeating: ("IDAT", []), count: room / 12 + 1)), fits: false, "空の IDAT も、頭は数える")
+        XCTAssertEqual(passesPNG(png([("eXIf", zeros(room - 12)), image2x2])), true, "ちょうど")
+        XCTAssertEqual(passesPNG(png([("eXIf", zeros(room - 11)), image2x2])), false, "1 多い")
+        XCTAssertEqual(passesPNG(png([image2x2] + Array(repeating: ("abCd", []), count: room / 12))), true, "空の塊")
+        XCTAssertEqual(passesPNG(png([image2x2] + Array(repeating: ("ABCD", []), count: room / 12 + 1))), false, "空の塊が 1 つ多い")
+        XCTAssertEqual(passesPNG(png([image2x2] + Array(repeating: ("IDAT", []), count: room / 12 + 1))), false, "空の IDAT も、頭は数える")
     }
 
     /// 画素のデータは、ほどいた長さが、画像の大きさから決まる長さとちょうど同じ物だけを通す（圧縮すると千分の1になるので、届いた長さでは分からない）
     func testKittyPNGPixelsMustMatchTheImage() {
         for (length, fits) in [(14, true), (13, false), (15, false), (0, false), (50_000_000, false)] {
-            expectPNG(png([("IDAT", deflated(zeros(length)))]), fits: fits, "\(length)")
+            XCTAssertEqual(passesPNG(png([("IDAT", deflated(zeros(length)))])), fits, "\(length)")
         }
         XCTAssertEqual(run(transfer(png([("IDAT", deflated(zeros(50_000_000)))])).joined()), "", "最後まで待たず、超えた片で止める")
         var unknown = png([image2x2])
         unknown[28] = 2   // 段に分ける形の印は 0 か 1
-        expectPNG(unknown, fits: false, "知らない段の印")
+        XCTAssertEqual(passesPNG(unknown), false, "知らない段の印")
         let packed = deflated((0..<14).map { UInt8($0) })
         for cut in [0, 1, 2, 5, packed.count - 1, packed.count] {
-            expectPNG(png([("IDAT", Array(packed[..<cut])), ("IDAT", Array(packed[cut...]))]), fits: true, step: 36, "塊をまたぐ \(cut)")
+            XCTAssertEqual(passesPNG(png([("IDAT", Array(packed[..<cut])), ("IDAT", Array(packed[cut...]))]), step: 36), true, "塊をまたぐ \(cut)")
         }
-        expectPNG(png([image2x2, ("IDAT", [0])]), fits: false, "終わった後の続き")
-        expectPNG(png([("IDAT", image2x2.1 + [0])]), fits: false, "同じ塊の中の続き")
-        expectPNG(png([("IDAT", [0x79, 0x9C, 1, 2, 3])]), fits: false, "壊れている")
-        expectPNG(png([("IDAT", Array(image2x2.1.dropLast(4)))]), fits: false, "圧縮の終わりの検査の値が無い")
-        expectPNG(png([]), fits: false, "画素のデータが無い")
-        expectPNG(png([("IHDR", be(4_000) + be(4_000) + [8, 6, 0, 0, 0]), ("IDAT", deflated(zeros(10_000)))]), fits: false, "2つ目の IHDR で大きさを替える")
-        for (depth, color) in [(3, 2), (0, 0), (8, 1), (8, 5)] { expectPNG(png([image2x2], depth: depth, color: color), fits: false, "無い形 \(depth) \(color)") }
+        XCTAssertEqual(passesPNG(png([image2x2, ("IDAT", [0])])), false, "終わった後の続き")
+        XCTAssertEqual(passesPNG(png([("IDAT", image2x2.1 + [0])])), false, "同じ塊の中の続き")
+        XCTAssertEqual(passesPNG(png([("IDAT", [0x79, 0x9C, 1, 2, 3])])), false, "壊れている")
+        XCTAssertEqual(passesPNG(png([("IDAT", Array(image2x2.1.dropLast(4)))])), false, "圧縮の終わりの検査の値が無い")
+        XCTAssertEqual(passesPNG(png([])), false, "画素のデータが無い")
+        XCTAssertEqual(passesPNG(png([("IHDR", be(4_000) + be(4_000) + [8, 6, 0, 0, 0]), ("IDAT", deflated(zeros(10_000)))])), false, "2つ目の IHDR で大きさを替える")
+        for (depth, color) in [(3, 2), (0, 0), (8, 1), (8, 5)] { XCTAssertEqual(passesPNG(png([image2x2], depth: depth, color: color)), false, "無い形 \(depth) \(color)") }
     }
 
     /// 中身の無いブロックを並べた画素のデータは、ほどいた長さが正しくても通さない（端末は、表示のたびに全部ほどく）
@@ -547,23 +544,23 @@ final class TerminalInputFilterTests: XCTestCase {
             for (blocks, fits) in [(most, true), (most + count, false), (400_000, false)] {
                 let filler = Array(repeating: piece, count: blocks / count).flatMap { $0 }
                 for step in blocks > 10_000 ? [4_096] : [36, 4_096] {
-                    expectPNG(png([("IDAT", packed[..<2] + filler + packed[2...])]), fits: fits, step: step, "\(count) \(blocks) \(step)")
+                    XCTAssertEqual(passesPNG(png([("IDAT", packed[..<2] + filler + packed[2...])]), step: step), fits, "\(count) \(blocks) \(step)")
                 }
             }
         }
         // 大きい画像は、その分だけ多く許す
         let large = deflated(zeros(1_024 * 1_024)), filler = Array(repeating: [0, 0, 0, 0xFF, 0xFF] as [UInt8], count: 1_500).flatMap { $0 }
-        expectPNG(png([("IDAT", large[..<2] + filler + large[2...])], size: (1_023, 1_024), color: 0), fits: true, "1 MB")
+        XCTAssertEqual(passesPNG(png([("IDAT", large[..<2] + filler + large[2...])], size: (1_023, 1_024), color: 0)), true, "1 MB")
     }
 
     /// IEND まで来ない物は、最後の片で断る。IEND の後ろの物は、端末も読まないので見ない
     func testKittyPNGMustReachItsEnd() {
         for step in [36, 4_096] {
-            expectPNG(png([image2x2], end: false), fits: false, step: step, "IEND が無い")
-            expectPNG(png([image2x2, ("iTXt", Array("k\0\u{1}\0\0\0".utf8))]).dropLast(12 + 4 + 2).map { $0 }, fits: false, step: step, "塊の途中で終わる")
-            for cut in 1...4 { expectPNG(Array(png([image2x2]).dropLast(cut)), fits: false, step: step, "IEND の終わりが \(cut) バイト無い") }
-            expectPNG(png([image2x2, ("IEND", [0])]), fits: false, step: step, "中身のある IEND")
-            expectPNG(png([image2x2]) + be(100_000) + Array("zTXt".utf8) + zeros(100), fits: true, step: step, "後ろに余りがある")
+            XCTAssertEqual(passesPNG(png([image2x2], end: false), step: step), false, "IEND が無い")
+            XCTAssertEqual(passesPNG(png([image2x2, ("iTXt", Array("k\0\u{1}\0\0\0".utf8))]).dropLast(12 + 4 + 2).map { $0 }, step: step), false, "塊の途中で終わる")
+            for cut in 1...4 { XCTAssertEqual(passesPNG(Array(png([image2x2]).dropLast(cut)), step: step), false, "IEND の終わりが \(cut) バイト無い") }
+            XCTAssertEqual(passesPNG(png([image2x2, ("IEND", [0])]), step: step), false, "中身のある IEND")
+            XCTAssertEqual(passesPNG(png([image2x2]) + be(100_000) + Array("zTXt".utf8) + zeros(100), step: step), true, "後ろに余りがある")
         }
     }
 
@@ -577,7 +574,7 @@ final class TerminalInputFilterTests: XCTestCase {
                     return w > 0 && h > 0 ? sum + h * (1 + (w * channels * depth + 7) / 8) : sum
                 }
                 for (length, fits) in [(raw, true), (raw + 1, false), (raw - 1, false)] {
-                    expectPNG(png([("IDAT", deflated(zeros(length)))], size: (width, height), depth: depth, color: color, interlaced: true), fits: fits, "\(width)×\(height) \(depth) \(color) \(length)")
+                    XCTAssertEqual(passesPNG(png([("IDAT", deflated(zeros(length)))], size: (width, height), depth: depth, color: color, interlaced: true)), fits, "\(width)×\(height) \(depth) \(color) \(length)")
                 }
             }
         }
@@ -597,15 +594,15 @@ final class TerminalInputFilterTests: XCTestCase {
             let about: [CFString: Any] = [kCGImagePropertyExifDictionary: [kCGImagePropertyExifUserComment: "試し"], kCGImagePropertyPNGDictionary: [kCGImagePropertyPNGTitle: "題"]]
             CGImageDestinationAddImage(out, try XCTUnwrap(context.makeImage()), about as CFDictionary)
             XCTAssertTrue(CGImageDestinationFinalize(out))
-            expectPNG([UInt8](data as Data), fits: true, "\(size)")
+            XCTAssertEqual(passesPNG([UInt8](data as Data)), true, "\(size)")
         }
     }
 
     /// 塊の頭がどの片の境目にかかっても、同じ所で止まる
     func testKittyPNGChunkHeadersAreFoundAcrossPieces() {
         for shift in 0..<12 {
-            for step in [32, 36, 64, 4_096] { expectPNG(png([("tEXt", zeros(shift)), ("zTXt", zeros((64 << 10) + 1))]), fits: false, step: step, "\(shift) \(step)") }
-            expectPNG(png([("tEXt", zeros(shift)), ("zTXt", zeros(64 << 10)), image2x2]), fits: true, step: 36, "\(shift)")
+            for step in [32, 36, 64, 4_096] { XCTAssertEqual(passesPNG(png([("tEXt", zeros(shift)), ("zTXt", zeros((64 << 10) + 1))]), step: step), false, "\(shift) \(step)") }
+            XCTAssertEqual(passesPNG(png([("tEXt", zeros(shift)), ("zTXt", zeros(64 << 10)), image2x2]), step: 36), true, "\(shift)")
         }
     }
 
