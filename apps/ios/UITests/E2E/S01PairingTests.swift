@@ -49,6 +49,10 @@ final class S01PairingTests: E2ECase {
         // 前に出ていて押せるボタンだけを見る（後ろの設定の画面のボタンは押せないので、数えない）
         let pressable = app.buttons.allElementsBoundByIndex.filter { $0.isHittable }.map { $0.label }
         XCTAssertEqual(pressable, ["やめる"], "6桁の画面で押せるボタンが「やめる」だけでない: \(pressable)")
+        // 後ろの設定の「閉じる」は、登録の途中は押せない（シートの下でも、押せない状態のまま）
+        let closeBehind = app.descendants(matching: .any)["settings.close"]
+        XCTAssertTrue(closeBehind.exists, "設定の「閉じる」（settings.close）が、登録の途中に見えない")
+        XCTAssertFalse(closeBehind.isEnabled, "登録の途中なのに、設定の「閉じる」が押せる")
         let confirmed = try fixtures.bridge.run(["pair-confirm", "A", digits])
         XCTAssertEqual(confirmed.rc, 0, "pair-confirm A が失敗: \(confirmed.err)")
         let result = try XCTUnwrap(lastJSONObject(confirmed.out), "pair-confirm の結果が JSON で返らない: \(confirmed.out)")
