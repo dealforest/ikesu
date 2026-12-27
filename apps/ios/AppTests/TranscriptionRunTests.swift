@@ -1,0 +1,597 @@
+import AVFoundation
+import XCTest
+import IkesuCore
+import IkesuFeatures
+import os
+@testable import Ikesu
+
+// 認識の1回分（TranscriptionRun）の試験。偽物の4つの段で、止める・返す・投げさせる・待たせる。
+// 待つ所は TestGate（開けるまで戻らない）。「起きない事」は、letOthersRun で他の Task に順を譲った後で見る。
+
+/// 段の後の結果（投げる・返す）
+private enum FakeOutcome: Sendable {
+    case ok
+    case speech(String)
+    case ns(String)
+    case cancellation
+
+    func throwIfFailed() throws {
+        switch self {
+        case .ok: return
+        case .speech(let text): throw SpeechFailure.failed(text)
+        case .ns(let text): throw NSError(domain: "FakeSteps", code: 1, userInfo: [NSLocalizedDescriptionKey: text])
+        case .cancellation: throw CancellationError()
+        }
+    }
+}
+
+/// analyze の偽物の振る舞い
+private struct FakeAnalyze: Sendable {
+    enum Reading: Sendable { case all, firstOnly, none }
+    var reading: Reading = .all
+    var gated = false
+    var waitForReadStart = false     // 読み役が始まる（counts.read == 1）まで待ってから、結果を投げる・返す
+    var outcome: FakeOutcome = .ok
+}
+
+/// readResults の偽物の振る舞い
+private struct FakeRead: Sendable {
+    var pieces: [VoicePiece] = []
+    var gated = false
+    var waitForAnalyzeStart = false   // 進め役が始まった（門を通った）まで待ってから、結果を投げる・返す
+    var outcome: FakeOutcome = .ok
+}
+
+/// 変換の偽物の振る舞い（1つの音ごとに出す入力・終わりに出す入力・失敗させるか）
+private struct FakeConvert: Sendable {
+    var perFrame: [Int] = [1]
+    var flush: [Int] = []
+    var fails = false
+}
+
+private final class FakeSteps: RecognitionSteps, Sendable {
+    typealias Input = Int
+
+    struct Counts: Sendable, Equatable { var converter = 0, analyze = 0, read = 0, cancelNow = 0 }
+
+    private struct State: Sendable {
+        var counts = Counts()
+        var received: [Int] = []
+        var sawCancelled: [Bool] = []      // 門で待っていた子が戻った時に、その子が取り消されていたか
+        var analyzeFinished = false
+        var readFinished = false
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+    /// 待たせる門。open() は、試験の指示（開ける）と、cancelNow（取り消し）の両方から
+    private let release = TestGate()
+    /// 読み役が始まった事を知らせる門
+    private let readStarted = TestGate()
+    /// 進め役が始まった事を知らせる門
+    private let analyzeStarted = TestGate()
+    private let analyzePlan: FakeAnalyze
+    private let readPlan: FakeRead
+    private let convertPlan: FakeConvert
+
+    init(analyze: FakeAnalyze = FakeAnalyze(), read: FakeRead = FakeRead(), convert: FakeConvert = FakeConvert()) {
+        analyzePlan = analyze
+        readPlan = read
+        convertPlan = convert
+    }
+
+    var counts: Counts { state.withLock { $0.counts } }
+    var received: [Int] { state.withLock { $0.received } }
+    var sawCancelled: [Bool] { state.withLock { $0.sawCancelled } }
+    var analyzeFinished: Bool { state.withLock { $0.analyzeFinished } }
+    var readFinished: Bool { state.withLock { $0.readFinished } }
+
+    /// 門で待っている子を、開ける（以後の待ちも通る）
+    func open() { release.open() }
+
+    /// 門で待つ。戻った時に、この子が取り消されていたかを残す
+    private func hold() async {
+        await release.wait()
+        let cancelled = Task.isCancelled
+        state.withLock { $0.sawCancelled.append(cancelled) }
+    }
+
+    func makeConverter() -> FrameConverter<Int> {
+        state.withLock { $0.counts.converter += 1 }
+        let plan = convertPlan
+        return FrameConverter(
+            convert: { _ in
+                if plan.fails { throw SpeechFailure.failed("変換の失敗") }
+                return plan.perFrame
+            },
+            flush: { plan.flush })
+    }
+
+    func analyze(_ inputs: TrackedInputs<Int>) async throws {
+        state.withLock { $0.counts.analyze += 1 }
+        analyzeStarted.open()
+        switch analyzePlan.reading {
+        case .all:
+            for await input in inputs { state.withLock { $0.received.append(input) } }
+        case .firstOnly:
+            for await input in inputs {
+                state.withLock { $0.received.append(input) }
+                break
+            }
+        case .none:
+            break
+        }
+        if analyzePlan.gated { await hold() }
+        if analyzePlan.waitForReadStart { await readStarted.wait() }
+        state.withLock { $0.analyzeFinished = true }
+        try analyzePlan.outcome.throwIfFailed()
+    }
+
+    func readResults(_ onPiece: @escaping @Sendable (VoicePiece) throws -> Void) async throws {
+        state.withLock { $0.counts.read += 1 }
+        readStarted.open()
+        for piece in readPlan.pieces { try onPiece(piece) }
+        if readPlan.waitForAnalyzeStart { await analyzeStarted.wait() }
+        if readPlan.gated { await hold() }
+        state.withLock { $0.readFinished = true }
+        try readPlan.outcome.throwIfFailed()
+    }
+
+    func cancelNow() async {
+        state.withLock { $0.counts.cancelNow += 1 }
+        release.open()
+    }
+}
+
+/// 音を1つ作る（16kHz・1ch・0.1秒）
+private func frame() -> TapFrame {
+    let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
+    let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1_600)!
+    pcm.frameLength = 1_600
+    return TapFrame(buffer: AVReadOnlyAudioPCMBuffer(copying: pcm), time: AVAudioTime(sampleTime: 0, atRate: 16_000))
+}
+
+/// 確定の区間（時刻つき）
+private func final(_ text: String, _ start: Double, _ end: Double) -> VoicePiece {
+    VoicePiece(text: text, start: start, end: end, isFinal: true)
+}
+
+/// まだ変わる区間
+private func volatile(_ text: String) -> VoicePiece {
+    VoicePiece(text: text, start: nil, end: nil, isFinal: false)
+}
+
+/// 結果を別の Task で受けて、箱に入れる（まだ返っていない事を、箱の中身で見る）
+private func collect<S: RecognitionSteps>(_ run: TranscriptionRun<S>) -> (box: OSAllocatedUnfairLock<RunEnd?>, task: Task<Void, Never>) {
+    let box = OSAllocatedUnfairLock<RunEnd?>(initialState: nil)
+    let task = Task { let end = await run.result(); box.withLock { $0 = end } }
+    return (box, task)
+}
+
+@MainActor final class TranscriptionRunTests: XCTestCase {
+
+    // MARK: 音の受け付けの列（上限・あふれ・閉じた）
+
+    /// 8k・16k・44.1k・48k・96k で、1つ分は 0.1〜0.4秒。48k は 9600 フレーム
+    func testTapSizingStaysInsideTheSupportedRange() {
+        for rate in [8_000.0, 16_000.0, 44_100.0, 48_000.0, 96_000.0] {
+            let seconds = Double(TapSizing.frames(sampleRate: rate)) / rate
+            XCTAssertTrue((0.1...0.4).contains(seconds), "\(rate) Hz: \(seconds) 秒")
+        }
+        XCTAssertEqual(TapSizing.frames(sampleRate: 48_000), 9_600)
+    }
+
+    /// 受け付けた数だけを数える。閉じた後は、積めない（数えない）
+    func testGateCountsOnlyAcceptedAndRefusesAfterClose() {
+        let gate = FrameGate<Int>(limit: 2)
+        XCTAssertEqual(gate.offer(1), .accepted)
+        XCTAssertEqual(gate.offer(2), .accepted)
+        XCTAssertEqual(gate.offer(3), .dropped)
+        XCTAssertEqual(gate.accepted, 2)
+        gate.close()
+        XCTAssertEqual(gate.offer(4), .closed)
+        XCTAssertEqual(gate.accepted, 2)
+    }
+
+    /// 上限を超えて落とした時は、欠けた、を覚える
+    func testGateOverflowIsRememberedAsLost() {
+        let gate = FrameGate<Int>(limit: 1)
+        XCTAssertEqual(gate.offer(1), .accepted)
+        XCTAssertEqual(gate.offer(2), .dropped)
+        XCTAssertTrue(gate.lost)
+        XCTAssertEqual(gate.accepted, 1)
+    }
+
+    /// 4本のスレッドから積みながら閉じても、数えた数と、読めた数が一致する
+    func testGateAcceptedEqualsWhatCanBeRead() async {
+        let gate = FrameGate<Int>(limit: 50)
+        DispatchQueue.concurrentPerform(iterations: 4) { t in
+            for i in 0..<100 { gate.offer(t * 100 + i) }
+        }
+        gate.close()
+        var read = 0
+        for await _ in gate.stream { read += 1 }
+        XCTAssertEqual(read, gate.accepted)
+        XCTAssertEqual(gate.accepted, 50)
+    }
+
+    // MARK: 終わりは、3つの子がそろって初めて決まる
+
+    /// 読み役が最後に終わる。進め役と送り役が終わっても、読み役が終わるまで結果は返らない
+    func testFinishedWaitsForTheReaderWhenItIsLast() async {
+        let fake = FakeSteps(read: FakeRead(pieces: [final("確定", 0, 1)], gated: true))
+        let run = TranscriptionRun(steps: fake)
+        run.begin()
+        run.endAudio()
+        let awaited1 = await settle { fake.analyzeFinished && fake.counts.read == 1 }
+        XCTAssertTrue(awaited1, "送り役と進め役は終わり、読み役は待っている")
+        let (box, task) = collect(run)
+        await letOthersRun()
+        XCTAssertFalse(fake.readFinished)
+        XCTAssertNil(box.withLock { $0 }, "読み役が終わるまで、結果は返らない")
+        fake.open()
+        await task.value
+        XCTAssertEqual(box.withLock { $0 }, .finished("確定"))
+    }
+
+    /// 進め役が最後に終わる（読み役は、先に全部読んで終わる）。進め役が終わるまで結果は返らない
+    func testFinishedWaitsForTheAnalyzeWhenItIsLast() async {
+        let fake = FakeSteps(analyze: FakeAnalyze(reading: .all, gated: true), read: FakeRead(pieces: [final("確定", 0, 1)]))
+        let run = TranscriptionRun(steps: fake)
+        run.begin()
+        run.endAudio()
+        let awaited2 = await settle { fake.readFinished && fake.counts.analyze == 1 }
+        XCTAssertTrue(awaited2, "読み役は終わり、進め役は待っている")
+        let (box, task) = collect(run)
+        await letOthersRun()
+        XCTAssertFalse(fake.analyzeFinished)
+        XCTAssertNil(box.withLock { $0 }, "進め役が終わるまで、結果は返らない")
+        fake.open()
+        await task.value
+        XCTAssertEqual(box.withLock { $0 }, .finished("確定"))
+    }
+
+    /// 送り役が最後に終わる（入力は、まだ閉じていない）。endAudio の後まで結果は返らない
+    func testFinishedWaitsForTheSenderWhenItIsLast() async {
+        let fake = FakeSteps(read: FakeRead(pieces: [final("確定", 0, 1)]))
+        let run = TranscriptionRun(steps: fake)
+        run.begin()
+        let awaited3 = await settle { fake.readFinished }
+        XCTAssertTrue(awaited3, "読み役は終わっている")
+        let (box, task) = collect(run)
+        await letOthersRun()
+        XCTAssertFalse(fake.analyzeFinished, "入力がまだ閉じていないので、進め役は終わらない")
+        XCTAssertNil(box.withLock { $0 }, "送り役が終わるまで、結果は返らない")
+        run.endAudio()
+        await task.value
+        XCTAssertEqual(box.withLock { $0 }, .finished("確定"))
+    }
+
+    /// 読み役が先に終わり、進め役が後で失敗したら、失敗になる
+    func testReaderEndsFirstThenAnalyzeFailsIsFailed() async {
+        let fake = FakeSteps(analyze: FakeAnalyze(reading: .none, gated: true, outcome: .speech("認識の失敗")),
+                             read: FakeRead(pieces: [final("確定", 0, 1)]))
+        let run = TranscriptionRun(steps: fake)
+        run.begin()
+        run.endAudio()
+        let awaited4 = await settle { fake.readFinished }
+        XCTAssertTrue(awaited4)
+        fake.open()
+        let end = await run.result()
+        XCTAssertEqual(end, .failed("認識の失敗"))
+    }
+
+    /// 進め役が先に終わり（音を最後まで読んだ）、読み役が後で失敗したら、失敗になる
+    func testAnalyzeEndsFirstThenReaderFailsIsFailed() async {
+        let fake = FakeSteps(read: FakeRead(gated: true, outcome: .speech("読み取りの失敗")))
+        let run = TranscriptionRun(steps: fake)
+        run.begin()
+        run.endAudio()
+        let awaited5 = await settle { fake.analyzeFinished }
+        XCTAssertTrue(awaited5)
+        fake.open()
+        let end = await run.result()
+        XCTAssertEqual(end, .failed("読み取りの失敗"))
+    }
+
+    // MARK: 失敗・取り消しは、子を待たずに、認識器を1回だけ止める
+
+    /// 待っている子の数が、そろって戻った後に、cancelNow が1回のままかを見る
+    private func expectStoppedOnce(_ fake: FakeSteps, waitingChildren: Int, _ label: String) async {
+        let awaited6 = await settle { fake.counts.cancelNow == 1 }
+        XCTAssertTrue(awaited6, "\(label): cancelNow が1回")
+        let awaited7 = await settle { fake.sawCancelled.count == waitingChildren }
+        XCTAssertTrue(awaited7, "\(label): 待っていた子が全部戻った")
+        await letOthersRun()
+        XCTAssertEqual(fake.counts.cancelNow, 1, "\(label): 戻った後も、cancelNow は1回のまま")
+    }
+
+    /// 変換・認識・読み取りの失敗と、外からの取り消し、のどれでも、結果は返り、認識器は1回だけ止まる（子は、待ったまま）
+    func testFailureStopsTheRecognizerWithoutWaitingForChildren() async {
+        // 変換が失敗する（子は、送り役の後も、両方が門で待つ）
+        do {
+            let fake = FakeSteps(analyze: FakeAnalyze(reading: .none, gated: true), read: FakeRead(gated: true),
+                                 convert: FakeConvert(fails: true))
+            let run = TranscriptionRun(steps: fake)
+            run.begin()
+            let entered = await settle { fake.counts.analyze == 1 && fake.counts.read == 1 }
+            XCTAssertTrue(entered, "両方の子が門の前まで来た")
+            run.append(frame())   // 子が待ってから音を渡し、変換を失敗させる
+            let awaited8 = await run.result()
+            XCTAssertEqual(awaited8, .failed("変換の失敗"))
+            await expectStoppedOnce(fake, waitingChildren: 2, "変換の失敗")
+        }
+        // 認識が失敗する（読み役だけが門で待つ）
+        do {
+            let fake = FakeSteps(analyze: FakeAnalyze(reading: .none, waitForReadStart: true, outcome: .speech("認識の失敗")), read: FakeRead(gated: true))
+            let run = TranscriptionRun(steps: fake)
+            run.begin()
+            let awaited9 = await run.result()
+            XCTAssertEqual(awaited9, .failed("認識の失敗"))
+            await expectStoppedOnce(fake, waitingChildren: 1, "認識の失敗")
+        }
+        // 読み取りが失敗する（進め役だけが門で待つ）
+        do {
+            let fake = FakeSteps(analyze: FakeAnalyze(reading: .none, gated: true), read: FakeRead(waitForAnalyzeStart: true, outcome: .speech("読み取りの失敗")))
+            let run = TranscriptionRun(steps: fake)
+            run.begin()
+            let awaited10 = await run.result()
+            XCTAssertEqual(awaited10, .failed("読み取りの失敗"))
+            await expectStoppedOnce(fake, waitingChildren: 1, "読み取りの失敗")
+        }
+        // 外から取り消す（両方が門で待つ）
+        do {
+            let fake = FakeSteps(analyze: FakeAnalyze(reading: .none, gated: true), read: FakeRead(gated: true))
+            let run = TranscriptionRun(steps: fake)
+            run.begin()
+            let entered = await settle { fake.counts.analyze == 1 && fake.counts.read == 1 }
+            XCTAssertTrue(entered, "両方の子が門の前まで来てから、取り消す")
+            run.cancel()
+            let awaited11 = await run.result()
+            XCTAssertEqual(awaited11, .cancelled)
+            await expectStoppedOnce(fake, waitingChildren: 2, "取り消し")
+        }
+    }
+
+    /// 認識の段が、取り消しでなく CancellationError を投げたら、取り消しではなく失敗（空の文）
+    func testForeignCancellationErrorIsFailedNotCancelled() async {
+        let fake = FakeSteps(analyze: FakeAnalyze(outcome: .cancellation))
+        let run = TranscriptionRun(steps: fake)
+        run.begin()
+        run.endAudio()
+        let end = await run.result()
+        XCTAssertEqual(end, .failed(""))
+    }
+
+    /// begin の前に取り消しても、認識器は止まる（1回）。結果は取り消し
+    func testCancelBeforeBeginStopsTheRecognizer() async {
+        let fake = FakeSteps()
+        let run = TranscriptionRun(steps: fake)
+        run.cancel()
+        let awaited12 = await run.result()
+        XCTAssertEqual(awaited12, .cancelled)
+        let awaited13 = await settle { fake.counts.cancelNow == 1 }
+        XCTAssertTrue(awaited13)
+    }
+
+    /// 段の前（run の最初）で待たせ、その間に取り消す。開けた後も、段は1つも呼ばれない
+    func testCancelRightAfterBeginNeverRunsTheSteps() async {
+        let fake = FakeSteps()
+        let gate = TestGate()
+        let run = TranscriptionRun(steps: fake, beforeSteps: { await gate.wait() })
+        run.begin()
+        let awaited14 = await settle { gate.arrivals == 1 }
+        XCTAssertTrue(awaited14, "run は、段の前で待っている")
+        run.cancel()
+        let awaited15 = await run.result()
+        XCTAssertEqual(awaited15, .cancelled)
+        let awaited16 = await settle { fake.counts.cancelNow == 1 }
+        XCTAssertTrue(awaited16)
+        gate.open()
+        await letOthersRun()
+        XCTAssertEqual(fake.counts, FakeSteps.Counts(converter: 0, analyze: 0, read: 0, cancelNow: 1))
+    }
+
+    /// 取り消した後の begin は、何もしない（段も、認識器を止める依頼も、2回目は出ない）
+    func testBeginAfterEndedDoesNothing() async {
+        let fake = FakeSteps()
+        let run = TranscriptionRun(steps: fake)
+        run.cancel()
+        run.begin()
+        run.begin()
+        let awaited17 = await run.result()
+        XCTAssertEqual(awaited17, .cancelled)
+        let awaited18 = await settle { fake.counts.cancelNow == 1 }
+        XCTAssertTrue(awaited18)
+        await letOthersRun()
+        XCTAssertEqual(fake.counts, FakeSteps.Counts(converter: 0, analyze: 0, read: 0, cancelNow: 1))
+    }
+
+    /// begin を2回呼んでも、段は1回分だけ（結果が返った時点で、3つの子は終わっている）
+    func testBeginTwiceRunsStepsOnce() async {
+        let fake = FakeSteps(read: FakeRead(pieces: [final("確定", 0, 1)]))
+        let run = TranscriptionRun(steps: fake)
+        run.begin()
+        run.begin()
+        run.endAudio()
+        let end = await run.result()
+        XCTAssertEqual(end, .finished("確定"))
+        XCTAssertEqual(fake.counts, FakeSteps.Counts(converter: 1, analyze: 1, read: 1, cancelNow: 0))
+    }
+
+    /// 進め役が、読み役が始まった後に投げると、待っている読み役は取り消されて戻る（読み役が始まる前に投げると、何もせず戻るので、この試験は使わない）
+    func testChildFailingImmediatelyIsStillCancelled() async {
+        let fake = FakeSteps(analyze: FakeAnalyze(reading: .none, waitForReadStart: true, outcome: .speech("認識の失敗")),
+                             read: FakeRead(gated: true))
+        let run = TranscriptionRun(steps: fake)
+        run.begin()
+        let awaited19 = await run.result()
+        XCTAssertEqual(awaited19, .failed("認識の失敗"))
+        let awaited20 = await settle { fake.sawCancelled.count == 1 }
+        XCTAssertTrue(awaited20, "待っていた読み役が、cancelNow で戻る")
+        XCTAssertEqual(fake.sawCancelled, [true], "待っていた読み役は、取り消されている")
+    }
+
+    /// OS のエラーの文は、そのまま結果に残る（進め役・読み役の両方）
+    func testOSErrorTextSurvives() async {
+        do {
+            let fake = FakeSteps(analyze: FakeAnalyze(reading: .none, outcome: .ns("認識エラー")))
+            let run = TranscriptionRun(steps: fake)
+            run.begin()
+            run.endAudio()
+            let end = await run.result()
+            XCTAssertEqual(end, .failed("認識エラー"), "進め役")
+        }
+        do {
+            let fake = FakeSteps(read: FakeRead(outcome: .ns("認識エラー")))
+            let run = TranscriptionRun(steps: fake)
+            run.begin()
+            run.endAudio()
+            let end = await run.result()
+            XCTAssertEqual(end, .failed("認識エラー"), "読み役")
+        }
+    }
+
+    /// 終わりは1回だけ。取り消しより先に成功が決まり、そのあとの取り消しは何もしない（認識器も止めない）
+    func testFirstSettledEndWins() async {
+        // 読み役を門で止め、その間に取り消す → 取り消しが勝つ
+        do {
+            let fake = FakeSteps(read: FakeRead(pieces: [final("確定", 0, 1)], gated: true))
+            let run = TranscriptionRun(steps: fake)
+            run.begin()
+            run.endAudio()
+            let awaited21 = await settle { fake.analyzeFinished && fake.counts.read == 1 }
+            XCTAssertTrue(awaited21)
+            run.cancel()
+            let awaited22 = await run.result()
+            XCTAssertEqual(awaited22, .cancelled)
+        }
+        // 3つとも終わった後の取り消しは、成功の結果を変えず、認識器も止めない
+        do {
+            let fake = FakeSteps(read: FakeRead(pieces: [final("確定", 0, 1)]))
+            let run = TranscriptionRun(steps: fake)
+            run.begin()
+            run.endAudio()
+            let awaited23 = await run.result()
+            XCTAssertEqual(awaited23, .finished("確定"))
+            run.cancel()
+            await letOthersRun()
+            XCTAssertEqual(fake.counts.cancelNow, 0, "成功の後の取り消しは、認識器を止めない")
+        }
+    }
+
+    // MARK: 区間の並び・入力の数・途中の文字
+
+    /// 確定の順が戻ったら（1〜2秒の後に 0〜1秒）、失敗になる
+    func testContradictingFinalizedSegmentsFail() async {
+        let fake = FakeSteps(read: FakeRead(pieces: [final("二", 1, 2), final("一", 0, 1)]))
+        let run = TranscriptionRun(steps: fake)
+        run.begin()
+        run.endAudio()
+        let end = await run.result()
+        XCTAssertEqual(end, .failed(""))
+    }
+
+    /// 変換・終わりの配列の入力は、全部が認識の段に届く（順も保つ）
+    func testEveryConvertedAndFlushedInputIsDelivered() async {
+        let fake = FakeSteps(read: FakeRead(pieces: [final("確定", 0, 1)]),
+                             convert: FakeConvert(perFrame: [1, 2], flush: [3]))
+        let run = TranscriptionRun(steps: fake)
+        run.append(frame())
+        run.append(frame())
+        run.begin()
+        run.endAudio()
+        let end = await run.result()
+        XCTAssertEqual(end, .finished("確定"))
+        XCTAssertEqual(fake.received, [1, 2, 1, 2, 3])
+    }
+
+    /// 音が欠けたら（上限を超えて落とした）、その録音は失敗
+    func testLostFrameFailsTheRun() async {
+        let fake = FakeSteps(analyze: FakeAnalyze(reading: .none, gated: true))
+        let run = TranscriptionRun(steps: fake)
+        for _ in 0..<26 { run.append(frame()) }   // 上限（25）を1つ超える
+        run.begin()
+        run.endAudio()
+        let end = await run.result()
+        XCTAssertEqual(end, .failed(TranscriptionRun<FakeSteps>.lostText))
+    }
+
+    /// 変換の出力が入力の上限（200）を超えたら、その録音は失敗
+    func testInputOverflowFailsTheRun() async {
+        let fake = FakeSteps(analyze: FakeAnalyze(reading: .none, gated: true),
+                             convert: FakeConvert(perFrame: Array(repeating: 1, count: 201)))
+        let run = TranscriptionRun(steps: fake)
+        run.append(frame())
+        run.begin()
+        run.endAudio()
+        let end = await run.result()
+        XCTAssertEqual(end, .failed(TranscriptionRun<FakeSteps>.lostText))
+    }
+
+    /// 途中の文字は、最後に届いた1つだけが残る（古い物は捨てる）
+    func testPartialsKeepOnlyTheLatest() async {
+        let fake = FakeSteps(read: FakeRead(pieces: [volatile("一"), volatile("二"), volatile("三")]))
+        let run = TranscriptionRun(steps: fake)
+        run.begin()
+        run.endAudio()
+        let awaited24 = await run.result()
+        XCTAssertEqual(awaited24, .finished(""))
+        var got: [String] = []
+        for await text in run.partials { got.append(text) }
+        XCTAssertEqual(got, ["三"])
+    }
+
+    /// 録音の場とは別のスレッドから音を積んでも、落ちず、積めた分だけを数える
+    func testAppendFromAnotherThreadDoesNotCrashAndIsCounted() async {
+        let fake = FakeSteps()
+        let run = TranscriptionRun(steps: fake)
+        DispatchQueue.concurrentPerform(iterations: 4) { _ in
+            for _ in 0..<10 { run.append(frame()) }
+        }
+        XCTAssertEqual(run.acceptedFrames, 25, "上限までが数えられる")
+        run.cancel()
+    }
+
+    // MARK: 入力を読み終えたかの確かめ
+
+    /// 進め役が、最初の入力だけ読んで、ふつうに返ったら、失敗（読み残しを成功にしない）
+    func testAnalyzeReturningBeforeInputEndsIsFailed() async {
+        let fake = FakeSteps(analyze: FakeAnalyze(reading: .firstOnly), read: FakeRead(pieces: [final("確定", 0, 1)]))
+        let run = TranscriptionRun(steps: fake)
+        run.append(frame())
+        run.begin()
+        let awaited25 = await settle { fake.analyzeFinished }
+        XCTAssertTrue(awaited25, "進め役が、最初の入力を読んで返る")
+        run.append(frame())
+        run.endAudio()
+        let end = await run.result()
+        XCTAssertEqual(end, .failed(""), "入力を閉じる前に返ったので、成功にしない")
+    }
+
+    /// 入力を閉じた後も、進め役が残りを読まずに返ったら、失敗。対照: 終わりまで読んで返ると成功
+    func testAnalyzeLeavingUnreadInputsIsFailed() async {
+        do {
+            let fake = FakeSteps(analyze: FakeAnalyze(reading: .none, gated: true), read: FakeRead(pieces: [final("確定", 0, 1)]))
+            let run = TranscriptionRun(steps: fake)
+            run.append(frame())
+            run.append(frame())
+            run.begin()
+            run.endAudio()
+            let awaited26 = await settle { fake.counts.analyze == 1 }
+            XCTAssertTrue(awaited26)
+            fake.open()
+            let end = await run.result()
+            XCTAssertEqual(end, .failed(""), "残りを読まずに返った")
+        }
+        do {
+            let fake = FakeSteps(analyze: FakeAnalyze(reading: .all), read: FakeRead(pieces: [final("確定", 0, 1)]))
+            let run = TranscriptionRun(steps: fake)
+            run.append(frame())
+            run.append(frame())
+            run.begin()
+            run.endAudio()
+            let end = await run.result()
+            XCTAssertEqual(end, .finished("確定"), "対照: 終わりまで読んで返ると成功")
+        }
+    }
+}
