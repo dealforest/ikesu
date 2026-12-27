@@ -16,6 +16,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
   statuses: write
 
 jobs:
@@ -24,11 +25,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      ASSURE_PR: ${{ github.event.workflow_run.pull_requests[0].number }}
-      ASSURE_BASE: ${{ github.event.workflow_run.pull_requests[0].base.sha }}
       ASSURE_HEAD: ${{ github.event.workflow_run.head_sha }}
-      # Verified below: parent 1 is the base and parent 2 the PR head.
-      ASSURE_MERGE_REF: refs/pull/${{ github.event.workflow_run.pull_requests[0].number }}/merge
       GOTOOLCHAIN: local
       GOWORK: 'off'
       GOFLAGS: -mod=readonly
@@ -39,11 +36,59 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PULLS: ${{ toJSON(github.event.workflow_run.pull_requests) }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_CREATED_AT: ${{ github.event.workflow_run.created_at }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          # Exactly one same-repository PR whose head is the audited commit.
-          jq -e --arg head "$ASSURE_HEAD" 'length == 1 and .[0].head.sha == $head' <<<"$PULLS" >/dev/null
-          [[ $ASSURE_PR =~ ^[1-9][0-9]*$ && $ASSURE_BASE =~ ^[0-9a-f]{40}$ && $ASSURE_HEAD =~ ^[0-9a-f]{40}$ ]]
+          if jq -e 'length > 0' <<<"$PULLS" >/dev/null; then
+            # Same-repository PR: workflow_run provides pull_requests directly.
+            MATCH=$(jq -ce --arg head "$ASSURE_HEAD" \
+              'if length == 1 and .[0].head.sha == $head then .[0] else empty end' <<<"$PULLS")
+            ASSURE_PR=$(jq -r '.number' <<<"$MATCH")
+            ASSURE_BASE=$(jq -r '.base.sha' <<<"$MATCH")
+            [[ $ASSURE_PR =~ ^[1-9][0-9]*$ && $ASSURE_BASE =~ ^[0-9a-f]{40}$ && $ASSURE_HEAD =~ ^[0-9a-f]{40}$ ]]
+          else
+            # Fork PR: GitHub omits pull_requests on workflow_run. Require the triggering
+            # workflow_run's head repo/branch, confirm exactly one open PR in this repository
+            # has head_sha, and confirm no other PR from the same head repo/branch shares
+            # that head_sha or was updated after the triggering CI run started.
+            [[ -n $HEAD_REPO && $HEAD_REPO == */* && -n $HEAD_BRANCH && -n $RUN_CREATED_AT ]]
+            HEAD_OWNER=${HEAD_REPO%%/*}
+            OPEN_PULLS=$(gh api -X GET --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f per_page=100)
+            MATCH=$(jq -ce --arg head "$ASSURE_HEAD" --arg repo "$GITHUB_REPOSITORY" \
+              --arg head_repo "$HEAD_REPO" --arg head_branch "$HEAD_BRANCH" '
+                [(add // [])[] | select(.head.sha == $head and ((.base.repo.full_name // "" | ascii_downcase) == ($repo | ascii_downcase)))]
+                | if length == 1
+                    and .[0].state == "open"
+                    and .[0].head.repo != null
+                    and ((.[0].head.repo.full_name // "" | ascii_downcase) == ($head_repo | ascii_downcase))
+                    and .[0].head.ref == $head_branch
+                  then .[0] else empty end
+              ' <<<"$OPEN_PULLS")
+            ASSURE_PR=$(jq -r '.number' <<<"$MATCH")
+            ASSURE_BASE=$(jq -r '.base.sha' <<<"$MATCH")
+            [[ $ASSURE_PR =~ ^[1-9][0-9]*$ && $ASSURE_BASE =~ ^[0-9a-f]{40}$ && $ASSURE_HEAD =~ ^[0-9a-f]{40}$ ]]
+            BRANCH_PULLS=$(gh api -X GET --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls" \
+              -f state=all -f "head=$HEAD_OWNER:$HEAD_BRANCH" -f per_page=100)
+            jq -e --arg head "$ASSURE_HEAD" --arg repo "$GITHUB_REPOSITORY" \
+              --arg head_repo "$HEAD_REPO" --arg head_branch "$HEAD_BRANCH" \
+              --arg run_created "$RUN_CREATED_AT" --argjson pr "$ASSURE_PR" '
+                [(add // [])[] | select((.base.repo.full_name // "" | ascii_downcase) == ($repo | ascii_downcase))] as $all
+                | ([$all[] | select(.state == "open")] | length == 1 and .[0].number == $pr and .[0].head.sha == $head)
+                  and ([$all[] | select(.number == $pr and .head.repo != null
+                    and ((.head.repo.full_name // "" | ascii_downcase) == ($head_repo | ascii_downcase))
+                    and .head.ref == $head_branch)] | length == 1)
+                  and ([$all[] | select(.number != $pr and (.head.sha == $head or (.updated_at // "") >= $run_created))] | length == 0)
+              ' <<<"$BRANCH_PULLS" >/dev/null
+          fi
+          # Verified below: parent 1 is the base and parent 2 the PR head.
+          ASSURE_MERGE_REF="refs/pull/$ASSURE_PR/merge"
+          {
+            echo "ASSURE_PR=$ASSURE_PR"
+            echo "ASSURE_BASE=$ASSURE_BASE"
+            echo "ASSURE_MERGE_REF=$ASSURE_MERGE_REF"
+          } >> "$GITHUB_ENV"
           gh api "repos/$GITHUB_REPOSITORY/statuses/$ASSURE_HEAD" -f state=pending -f context=assure-delta \
             -f target_url="$RUN_URL" -f description='auditing the PR merge tree' >/dev/null
       - uses: actions/checkout@v4

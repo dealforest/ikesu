@@ -18,7 +18,7 @@ Go 1.27.5、スキーマ 2
 | existing lint, pure-package race, fuzz, TLC, vulnerability scan | CI |
 | full tests and full race | mini only |
 
-基盤全体の SHA-256 は `2c7b3b4d90e3cc04cad9609a0e71b9b66270aae00c076745bbe7840269cdf735`。仮定の SHA-256 は `e8c1730a15acbd3ab179ad9d90bad858d2d87563bfb03f52e3593f45878bc140`。
+基盤全体の SHA-256 は `439346bcb40a62efa275dd21b7cf71f2558685501ad62361dd799d54ccfb3646`。仮定の SHA-256 は `e8c1730a15acbd3ab179ad9d90bad858d2d87563bfb03f52e3593f45878bc140`。
 
 - .github/workflows/ci.yml `8c1f486217390843240c77a5fe749767cf6d4f8917394fdcd3d31ea4f68ad74a`
 - .golangci.yml `8b9fce3436cd6b4f3bb07f035e184c998430722819f4102854b8829fa8de97c0`
@@ -465,6 +465,7 @@ Go 1.27.5、スキーマ 2
 - tools/assure/analyzers/unsafeaudit/testdata/src/example/example.go
 - tools/assure/analyzers/unsafeaudit/unsafeaudit.go
 - tools/assure/analyzers/unsafeaudit/unsafeaudit_test.go
+- tools/assure/cmd/ikesu-ledger/assure_delta_workflow_test.go
 - tools/assure/cmd/ikesu-ledger/config.go
 - tools/assure/cmd/ikesu-ledger/config_test.go
 - tools/assure/cmd/ikesu-ledger/delta.go

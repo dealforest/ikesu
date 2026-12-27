@@ -5,7 +5,7 @@
   "tcb": {
     "go": "1.27.5",
     "tool_inputs": {
-      "sha256": "2c7b3b4d90e3cc04cad9609a0e71b9b66270aae00c076745bbe7840269cdf735",
+      "sha256": "439346bcb40a62efa275dd21b7cf71f2558685501ad62361dd799d54ccfb3646",
       "files": [
         ".github/workflows/assure-delta.yml",
         ".github/workflows/ci.yml",
@@ -423,6 +423,7 @@
         "tools/assure/analyzers/unsafeaudit/testdata/src/example/example.go",
         "tools/assure/analyzers/unsafeaudit/unsafeaudit.go",
         "tools/assure/analyzers/unsafeaudit/unsafeaudit_test.go",
+        "tools/assure/cmd/ikesu-ledger/assure_delta_workflow_test.go",
         "tools/assure/cmd/ikesu-ledger/config.go",
         "tools/assure/cmd/ikesu-ledger/config_test.go",
         "tools/assure/cmd/ikesu-ledger/delta.go",
