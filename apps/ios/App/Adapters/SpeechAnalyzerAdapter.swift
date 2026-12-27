@@ -195,9 +195,10 @@ enum RecordingEnd: Equatable {
                 self.partialArrived(text)
             }
         }
-        waiter = Task { [self] in
-            let run = await self.port.result()
-            self.resultArrived(run)
+        // 結果を待つ Task は、録音を弱く持つ（取っ手を全部手放した録音は、ここで解放される）。結果を待つ人（result の呼び出し）は、録音を保つ
+        waiter = Task { [port = self.port, weak self] in
+            let run = await port.result()
+            self?.resultArrived(run)
         }
         return self
     }
@@ -214,6 +215,15 @@ enum RecordingEnd: Equatable {
         releaseAudio(endAudio: true)
         phase = .stopped
         if port.acceptedFrames == 0 { finish(.failed(.noAudio)) }
+    }
+
+    /// 取っ手を全部手放した（録音を解放する）。録音中なら、録音装置を片付けて認識器を止める。止めた後で結果を待つ人がいない録音は、認識器だけ止める
+    isolated deinit {
+        if holdsAudio {
+            releaseAudio(endAudio: false)
+        } else if end == nil, phase == .stopped {
+            port.cancel()
+        }
     }
 
     func result() async throws -> String {
