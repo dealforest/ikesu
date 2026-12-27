@@ -301,6 +301,7 @@ private func collect<S: RecognitionSteps>(_ run: TranscriptionRun<S>) -> (box: O
         XCTAssertTrue(awaited6, "\(label): cancelNow が1回")
         let awaited7 = await settle { fake.sawCancelled.count == waitingChildren }
         XCTAssertTrue(awaited7, "\(label): 待っていた子が全部戻った")
+        XCTAssertEqual(fake.sawCancelled, Array(repeating: true, count: waitingChildren), "\(label): 待っていた子は、取り消されて戻った")
         await letOthersRun()
         XCTAssertEqual(fake.counts.cancelNow, 1, "\(label): 戻った後も、cancelNow は1回のまま")
     }
