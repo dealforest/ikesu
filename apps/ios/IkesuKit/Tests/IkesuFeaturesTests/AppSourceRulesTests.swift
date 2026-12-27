@@ -29,6 +29,24 @@ final class AppSourceRulesTests: XCTestCase {
         line.range(of: #"\bisPresented:(?!\s*\.presented\()"#, options: .regularExpression) != nil
     }
 
+    /// 端をぼかす効果を付ける・動かす部品が、その行にあるか
+    private func usesScrollEdgeEffect(_ line: String) -> Bool {
+        line.range(of: #"\.(safeAreaBar|scrollEdgeEffect\w*)\b"#, options: .regularExpression) != nil
+    }
+
+    /// 端をぼかす効果の付く部品を使っていない（キーボードの動きと重なると、動きの終わりの合図が1つ落ちて、UI テストが止まる。DESIGN.md 6.8）
+    func testAppDoesNotUseScrollEdgeEffects() throws {
+        for source in try appSources() {
+            for (index, line) in source.lines.enumerated() where usesScrollEdgeEffect(line) {
+                XCTFail("App/\(source.path):\(index + 1) 端をぼかす効果が付く（DESIGN.md 6.8）: \(line.trimmingCharacters(in: .whitespaces))")
+            }
+        }
+        for line in [".safeAreaBar(edge: .bottom) {", ".scrollEdgeEffectStyle(.hard, for: .bottom)", ".scrollEdgeEffectHidden(true, for: .top)"] {
+            XCTAssertTrue(usesScrollEdgeEffect(line), "見逃している: \(line)")
+        }
+        XCTAssertFalse(usesScrollEdgeEffect(".safeAreaInset(edge: .bottom, spacing: 0) {"), "使ってよい書き方を止めている")
+    }
+
     /// 開いているかをアプリから読めない標準の部品を、App/ で使っていない
     func testAppDoesNotUsePartsWhoseOpenStateIsUnreadable() throws {
         let sources = try appSources()
