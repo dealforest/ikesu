@@ -7,45 +7,50 @@ import IkesuFeatures
 struct ViewerHost: View {
     let viewer: ViewerModel
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            VStack(spacing: 12) {
-                topBar
-                content
-                    .id(shownItem?.origin.openToken)
+        NavigationStack {
+            ZStack {
+                Color.black.ignoresSafeArea()
+                VStack(spacing: 12) {
+                    content
+                        .id(shownItem?.origin.openToken)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if let message = viewer.message {
-                    Text(message)
-                        .padding()
-                        .accessibilityIdentifier("viewer.message")
-                        .background(TestMark(id: "mark.viewer.message"))
+                    if let message = viewer.message {
+                        Text(message)
+                            .padding()
+                            .accessibilityIdentifier("viewer.message")
+                            .background(TestMark(id: "mark.viewer.message"))
+                    }
+                }
+                .padding()
+                if let notice = viewer.notice {
+                    VStack {
+                        Spacer()
+                        Text(notice)
+                            .padding(8)
+                            .background(.thinMaterial, in: Capsule())
+                            .padding(.bottom, 24)
+                    }
                 }
             }
-            .padding()
-            if let notice = viewer.notice {
-                VStack {
-                    Spacer()
-                    Text(notice)
-                        .padding(8)
-                        .background(.thinMaterial, in: Capsule())
-                        .padding(.bottom, 24)
+            .foregroundStyle(.white)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                // 閉じるは左上、残り時間は真ん中、共有は右上。取得した物が無い時（開けなかった理由だけ）は、残り時間と共有を出さない
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(role: .close) { viewer.close() }
+                        .accessibilityIdentifier("viewer.close")
                 }
-            }
-        }
-        .foregroundStyle(.white)
-    }
-
-    private var topBar: some View {
-        HStack {
-            Button("閉じる") { viewer.close() }
-                .accessibilityIdentifier("viewer.close")
-            Spacer()
-            if let item = shownItem {
-                Text(item.remaining)
-                    .accessibilityIdentifier("viewer.remaining")
-                ExportButton(viewer: viewer)
-                    .frame(width: 44, height: 44)
-                    .accessibilityIdentifier("viewer.share")
+                if let item = shownItem {
+                    ToolbarItem(placement: .principal) {
+                        Text(item.remaining)
+                            .accessibilityIdentifier("viewer.remaining")
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        ExportButton(viewer: viewer)
+                            .frame(width: 44, height: 44)
+                            .accessibilityIdentifier("viewer.share")
+                    }
+                }
             }
         }
     }
