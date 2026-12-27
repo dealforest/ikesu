@@ -5,7 +5,7 @@
   "tcb": {
     "go": "1.27.5",
     "tool_inputs": {
-      "sha256": "9d1390e9103b275500ad0192762d3f6d916065ba2857e76eab4a3a00c2270411",
+      "sha256": "f2a95f04df4b8dd7ffc4891f0354a5d1e4278caa9bc65d970a15accdeeaed828",
       "files": [
         ".github/workflows/assure-delta.yml",
         ".github/workflows/ci.yml",
@@ -299,6 +299,7 @@
         "third_party/vt/csi_screen.go",
         "third_party/vt/csi_sgr.go",
         "third_party/vt/cursor.go",
+        "third_party/vt/cut_short_sequence_test.go",
         "third_party/vt/damage.go",
         "third_party/vt/dcs.go",
         "third_party/vt/emulator.go",
@@ -399,6 +400,8 @@
         "third_party/vt/scrollback_styled_contract_test.go",
         "third_party/vt/scrollback_test.go",
         "third_party/vt/terminal.go",
+        "third_party/vt/testdata/fuzz/FuzzEmulatorChunking/0d27553ec3fae3c3",
+        "third_party/vt/testdata/fuzz/FuzzEmulatorChunking/24a49cbde75c0e0a",
         "third_party/vt/testdata/fuzz/FuzzEmulatorChunking/4efe4407ac537b81",
         "third_party/vt/utf8.go",
         "third_party/vt/utf8_run_flat.go",

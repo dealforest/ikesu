@@ -18,7 +18,7 @@ Go 1.27.5、スキーマ 2
 | existing lint, pure-package race, fuzz, TLC, vulnerability scan | CI |
 | full tests and full race | mini only |
 
-基盤全体の SHA-256 は `9d1390e9103b275500ad0192762d3f6d916065ba2857e76eab4a3a00c2270411`。仮定の SHA-256 は `e8c1730a15acbd3ab179ad9d90bad858d2d87563bfb03f52e3593f45878bc140`。
+基盤全体の SHA-256 は `f2a95f04df4b8dd7ffc4891f0354a5d1e4278caa9bc65d970a15accdeeaed828`。仮定の SHA-256 は `e8c1730a15acbd3ab179ad9d90bad858d2d87563bfb03f52e3593f45878bc140`。
 
 - .github/workflows/ci.yml `8c1f486217390843240c77a5fe749767cf6d4f8917394fdcd3d31ea4f68ad74a`
 - .golangci.yml `8b9fce3436cd6b4f3bb07f035e184c998430722819f4102854b8829fa8de97c0`
@@ -341,6 +341,7 @@ Go 1.27.5、スキーマ 2
 - third_party/vt/csi_screen.go
 - third_party/vt/csi_sgr.go
 - third_party/vt/cursor.go
+- third_party/vt/cut_short_sequence_test.go
 - third_party/vt/damage.go
 - third_party/vt/dcs.go
 - third_party/vt/emulator.go
@@ -441,6 +442,8 @@ Go 1.27.5、スキーマ 2
 - third_party/vt/scrollback_styled_contract_test.go
 - third_party/vt/scrollback_test.go
 - third_party/vt/terminal.go
+- third_party/vt/testdata/fuzz/FuzzEmulatorChunking/0d27553ec3fae3c3
+- third_party/vt/testdata/fuzz/FuzzEmulatorChunking/24a49cbde75c0e0a
 - third_party/vt/testdata/fuzz/FuzzEmulatorChunking/4efe4407ac537b81
 - third_party/vt/utf8.go
 - third_party/vt/utf8_run_flat.go
