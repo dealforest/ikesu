@@ -28,7 +28,9 @@ final class HardwareKeyController: UIViewController {
     /// shouldCaptureHardwareKeys（最後の update の値）
     private var capture: Bool { KeyFocusPolicy.shouldCaptureHardwareKeys(screenOperable: screenOperable, presenting: presenting) }
     /// 式: capture かつ、利用者が端末を選んでいる
-    private var sendsToTerminal: Bool { capture && (input?.terminalChosen ?? false) }
+    private var sendsToTerminal: Bool {
+        KeyGate.sends(screenOperable: screenOperable, stops: presenting, terminalChosen: input?.terminalChosen ?? false)
+    }
 
     override var canBecomeFirstResponder: Bool { sendsToTerminal }
 
