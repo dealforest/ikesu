@@ -190,3 +190,14 @@ func TestClaudeRuntimePIDAndStartAreExact(t *testing.T) {
 		}
 	}
 }
+
+func TestObserveCodexThatCannotBeRead(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root may read every process")
+	}
+	job := platform.ForegroundJob{ProcessGroupID: 1, Processes: []platform.ForegroundProcess{{PID: 1, Name: "codex", Argv: []string{"codex"}}}}
+	if id, ok := ObserveProcessSession("codex", t.TempDir(), time.Now(), job); ok || id != "" {
+		t.Fatalf("got %q", id)
+	}
+}
