@@ -59,6 +59,7 @@ struct OSRecognitionSteps: RecognitionSteps {
     func analyze(_ inputs: TrackedInputs<AnalyzerInput>) async throws {
         try checkCancelled()
         try await analyzer.start(inputSequence: inputs)
+        try checkCancelled()   // 開始の最中に止められていたら、確定を進めない
         try await analyzer.finalizeAndFinishThroughEndOfInput()
     }
 
