@@ -177,7 +177,7 @@ enum RecordingEnd: Equatable {
     static let interruptedText = "電話などで音声が止められました"
     /// 終わりは、ここに1回だけ入る
     private(set) var end: RecordingEnd?
-    /// 結果を待つ Task（port.result() を読むのは、ここだけ）。録音装置を持つ間は、この Task が録音を生かす
+    /// 結果を待つ Task（port.result() を読むのは、ここだけ）。録音は弱く持つ（録音を生かすのは、取っ手と、result を待つ人）
     private var waiter: Task<Void, Never>?
     /// 途中の文字を読む Task（終わったら取り消す）
     private var partialTask: Task<Void, Never>?
