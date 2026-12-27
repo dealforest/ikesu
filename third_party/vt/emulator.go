@@ -364,8 +364,12 @@ func (e *Emulator) Write(p []byte) (n int, err error) {
 			continuing = false
 		}
 		e.parser.Advance(b)
-		if e.parser.State() == parser.GroundState {
+		if state := e.parser.State(); state == parser.GroundState {
 			start = -1
+		} else if state != parser.Utf8State && len(e.grapheme) > 0 {
+			// A sequence ends the cluster where it begins. Its handler runs at
+			// its end, and not at all if a character cuts it short.
+			e.flushGrapheme()
 		}
 	}
 	if start >= 0 {

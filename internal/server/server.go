@@ -114,6 +114,7 @@ type clientMsg struct {
 
 // Server is one running session.
 type Server struct {
+	savingHandoffTimes  atomic.Bool
 	runaway             runawayState
 	resources           resourceState
 	stall               stallMonitor
@@ -211,8 +212,10 @@ type Server struct {
 	dbOnce             sync.Once
 	store              *dispatch.Store
 	uncheckedFrom      atomic.Int64 // see markUncheckedPanes; 0 for none
+	highestPane        atomic.Int64 // of the numbers that the database had, see usedPaneNumbers
 	startingMu         sync.Mutex   // held while a database is checked
 	startingPanes      int          // by startingMu; see keepDatabaseClosed
+	savedPanes         map[int]bool // by startingMu; see expectSavedPanes
 	olderPanes         map[int]bool // by ledgerMu: numbers from there on that the database had
 	mailCh             chan mailWrite
 	mailWG             sync.WaitGroup
@@ -648,6 +651,7 @@ func runEndpointWithClock(session, version string, peer endpoint.Peer, clock gra
 		mailCh:       make(chan mailWrite, 256), mailInFlight: map[int64]bool{}, jobInFlight: map[string]bool{},
 		lastStatus: map[int]string{}, notifyLast: map[int]map[string]time.Time{}, observedStart: map[int]time.Time{}}
 	s.configPath = configPath
+	saved := s.sessionToRestore(imported != nil)
 	s.loadLedger()
 	if latency.Enabled {
 		s.trace = latency.Open(api.LogPath(dir))
@@ -692,14 +696,7 @@ func runEndpointWithClock(session, version string, peer endpoint.Peer, clock gra
 	s.sup = sup
 	sup.IdleActivityChanged = s.markSessionDirty
 
-	reservations := func() (map[int]bool, error) {
-		store, err := s.dbForPaneNumbers()
-		if err != nil {
-			return nil, err
-		}
-		return store.ReservedPaneIDs(s.session)
-	}
-	st := model.NewWithPaneReservations(cwd, 120, 40, reservations)
+	st := model.NewWithPaneReservations(cwd, 120, 40, s.usedPaneNumbers)
 	s.app = tui.NewApp(st, sup, &clientSink{s: s}, cwd)
 	s.app.SetServerUI()
 	s.app.SetMachineCatalog(filepath.Join(api.SessionDir(s.session), "machines.json"))
@@ -812,13 +809,13 @@ func runEndpointWithClock(session, version string, peer endpoint.Peer, clock gra
 			s.cleanup()
 			return 1, err
 		}
-	} else if f := s.loadSession(); f != nil {
-		s.app.RestoreSession(f)
-		s.restorePaneHistory(f)
+	} else if saved != nil {
+		s.app.RestoreSession(saved)
+		s.restorePaneHistory(saved)
 		s.scheduleAutoResume()
 	} else {
 		started := s.keepDatabaseClosed()
-		if _, err := s.db(); err != nil { // nor could the number of the first pane be checked
+		if _, err := s.openDB(); err != nil { // nor could the number of the first pane be checked
 			s.uncheckedFrom.Store(1)
 		}
 		err := s.app.StartInitialPane()
@@ -828,7 +825,8 @@ func runEndpointWithClock(session, version string, peer endpoint.Peer, clock gra
 			return 1, fmt.Errorf("spawn pane: %w", err)
 		}
 	}
-	s.app.State().SetPaneReservations(reservations)
+	s.forgetSavedPanes()
+	s.app.State().SetPaneReservations(s.usedPaneNumbers)
 	s.app.State().EnsurePaneGenerations()
 	s.migrateLegacyPaneGenerations()
 	if err := s.loadGuardGrants(); err != nil {

@@ -75,14 +75,13 @@ func (e *Emulator) MarshalHandoff() ([]byte, error) {
 	return b.Bytes(), err
 }
 
+// transferScreen shares its rows with s: encode or compare it before s changes.
 func transferScreen(s *Screen) screenTransfer {
 	v := screenTransfer{Width: s.Width(), Height: s.Height(), Cursor: s.cur, Saved: s.saved, Scroll: s.scroll, HistoryLimit: s.scrollback.maxLines, ByteLimited: s.scrollback.byteLimited, ByteLimit: s.scrollback.maxBytes}
 	for y := 0; y < s.Height(); y++ {
-		v.Cells = append(v.Cells, append(uv.Line(nil), s.buf.Line(y)...))
+		v.Cells = append(v.Cells, s.buf.Line(y))
 	}
-	for _, line := range s.scrollback.Lines() {
-		v.History = append(v.History, append(uv.Line(nil), line...))
-	}
+	v.History = s.scrollback.Lines()
 	return v
 }
 
