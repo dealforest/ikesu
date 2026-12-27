@@ -767,6 +767,29 @@ struct NotReady: Error {}
         XCTAssertEqual(steps.received, 0, "取り消した後の入力を、数えた")
     }
 
+    /// 取り消しは、偽の登録先から外す（直接見る）。取り消した録音は、登録に残らない（V5a 指摘11）
+    func testCancelUnregistersTheRecordingDirectly() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let registry = FakeOwnerRegistry()
+        let recording = Recording(platform: fake, port: FakeTranscriptionPort(log: fake.log), registry: registry)
+        let started = try start(recording)
+        XCTAssertTrue(registry.current === recording, "始めた録音が、登録されていない")
+        started.cancel()
+        XCTAssertNil(registry.current, "取り消した録音が、登録に残っている")
+        withExtendedLifetime(recording) {}
+    }
+
+    /// 開始に失敗した録音は、偽の登録先から外れる（直接見る）。残っていれば、次の録音が取り消してしまう（V5a 指摘11）
+    func testStartFailureUnregistersTheRecordingDirectly() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let registry = FakeOwnerRegistry()
+        let recording = Recording(platform: fake, port: FakeTranscriptionPort(log: fake.log), registry: registry)
+        fake.failSession = true
+        XCTAssertThrowsError(try start(recording), "失敗するはずの開始が、成功した")
+        XCTAssertNil(registry.current, "開始に失敗した録音が、登録に残っている")
+        withExtendedLifetime(recording) {}
+    }
+
     /// 始めている最中（activate の中）に別の券で始めようとしたら断られ、前の録音は続き、装置の記録は1組だけ（V5a 指摘2）
     func testStartingAnotherTicketWhileStartingIsRefusedAndPreviousContinues() async throws {
         let fake = FakeAnalyzerPlatform()
