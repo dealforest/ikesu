@@ -858,6 +858,16 @@ import IkesuFeatures
             XCTAssertFalse(button.intersects(toastRect), "\(label): ボタン \(button) は知らせ \(toastRect) と重ならない [\(debugFrames(window))]", file: file, line: line)
             XCTAssertFalse(button.intersects(mediaRect), "\(label): ボタン \(button) は取得の表示 \(mediaRect) と重ならない [\(debugFrames(window))]", file: file, line: line)
         }
+        // 固定している（要約の目印が1つ）。両方のボタンは見える枠の中にあり、知らせの下端は、バーの上端（要約の上端 − 8）の 16pt 上（前後1pt）
+        let summary = framesOf("mark.decisions.summary", in: window)
+        XCTAssertEqual(summary.count, 1, "\(label): 固定している（要約の目印が1つ） [\(debugFrames(window))]", file: file, line: line)
+        let visible = window.bounds.inset(by: window.safeAreaInsets)
+        for button in [answer, later] {
+            XCTAssertTrue(visible.contains(button), "\(label): ボタン \(button) は見える枠 \(visible) の中にある", file: file, line: line)
+        }
+        if let top = summary.first {
+            XCTAssertEqual(toastRect.maxY, top.minY - 8 - 16, accuracy: 1, "\(label): 知らせの下端がバーの上端の 16pt 上（今 \(toastRect.maxY)、要約の上端 \(top.minY)）", file: file, line: line)
+        }
     }
 
     /// 狭い幅（パネルがシートで出ている = OverlayPresenter(.panel) を DecisionsPanel に付けて枠に入れる）: 知らせと取得の表示が、回答のバーと重ならない
@@ -948,6 +958,41 @@ import IkesuFeatures
             try? await Task.sleep(for: .milliseconds(50))
         }
         XCTAssertTrue(rested, "取得が終わると、本文の末尾が 16pt の所へ戻る [\(debugFrames(window))]")
+    }
+
+    /// 要約が2行の詳細から、要約の出ない詳細（選ぶ物が無い判断）へ直接替えると、知らせは新しいバーの上端の 16pt 上へ動く（バーの高さに合わせる）
+    func testToastFollowsBarWhenDetailChangesToNoSummary() async throws {
+        let rig = try await makeRig()
+        // 選ぶ物が無い判断（選択肢が無く、コメントも無い）は、要約が出ない。選択肢のある「まだ選んでいません」とは違う
+        guard case .object(var noOptions) = decisionItem("d1") else { return XCTFail("形") }
+        noOptions["options"] = .array([])
+        rig.link.emit(.message(jmsg("snapshot", ["decisions": .array([longOptionItem("d0"), .object(noOptions)])])))
+        try await waitFor { rig.app.store.items.count == 2 }
+        let panel = DecisionsPanelModel(app: rig.app)
+        let voice = VoiceModel(app: rig.app)
+        rig.app.setDecisionsShown(true)
+        ScreenModel(app: rig.app).panelLayoutChanged(shown: true, compactWidth: true)
+        let first = try XCTUnwrap(rig.app.store.items.first { $0.remoteId == "d0" }).id
+        let second = try XCTUnwrap(rig.app.store.items.first { $0.remoteId == "d1" }).id
+        panel.open(id: first)
+        try XCTUnwrap(panel.detail).toggle(option: "o1")
+        rig.app.showToast("一時の知らせ")
+        let window = try mountForTest(HeightHost(box: HeightBox(height: 800), width: 375,
+            content: DecisionsPanel(app: rig.app, panel: panel, voice: voice)
+                .modifier(OverlayPresenter(app: rig.app, viewer: rig.viewer, host: .panel))))
+        defer { window.isHidden = true }
+        _ = await testMarkAppears("mark.screen.toast", in: window)
+        let pinned = await settle { framesOf("mark.decisions.summary", in: window).count == 1 }
+        XCTAssertTrue(pinned, "対照: 要約が出ている（2行の詳細）")
+        // 要約の無い詳細へ直接替える。バーは要約の分だけ低くなり、知らせもそれに合わせて下がる
+        panel.open(id: second)
+        let moved = await settle {
+            guard framesOf("mark.decisions.summary", in: window).isEmpty,
+                  let answer = framesOf("mark.decisions.answer", in: window).first,
+                  let toast = framesOf("mark.screen.toast", in: window).first else { return false }
+            return abs(toast.maxY - (answer.minY - 8 - 16)) < 1
+        }
+        XCTAssertTrue(moved, "要約の出ない詳細では、知らせが新しいバーの上端の 16pt 上 [\(debugFrames(window))]")
     }
 
     /// 余白は、バーを出している時だけ付く。知らせの下端は、窓の下端から 16pt（パディング）の所にあり、固定している間だけ、バーの上へ上がる。固定しない・鍵・閉じた時は、その 16pt の所へ戻る
@@ -1066,27 +1111,52 @@ import IkesuFeatures
         }
     }
 
-    /// 幅の区分を、広い → 狭い → 広いと実際に切り替える。詳細は開いたまま、下書きの文字と選択は同じ、両方のボタンが窓の全体で各1つ
+    /// 幅の区分を、広い → 狭い → 広いと、本物の AdaptiveLayout（広い = 右の列、狭い = シート）と、両方の OverlayPresenter（.panel・.root）で実際に切り替える。
+    /// 各幅へ移り終わった事を先に待つ（狭い = シートが出ている、広い = 出ていない。5回続けて同じ）。窓の全体で、両方のボタンが各1つ・詳細・下書き・選択が同じ・知らせがバーの上にある
     func testWidthClassSwitchKeepsDetailDraftAndSingleButtons() async throws {
-        let (app, _, _, panel, voice) = try await fixture([longDecisionItem()])
-        panel.open(id: app.store.items[0].id)
+        let (rig, panel, voice) = try await overlapFixture()
+        let app = rig.app
         let detail = try XCTUnwrap(panel.detail)
-        detail.toggle(option: "o1")
         detail.draft.text = "下書き"
+        app.setDecisionsShown(true)
+        try showToastAndFetch(rig)
         let box = WidthBox()
-        let window = try mountForTest(WidthHost(box: box, content: DecisionsPanel(app: app, panel: panel, voice: voice)))
+        let window = try mountForTest(WidthHost(box: box, content: Color.clear
+            .modifier(AdaptiveLayout(app: app, screen: ScreenModel(app: app),
+                                     panel: DecisionsPanel(app: app, panel: panel, voice: voice)
+                                        .modifier(OverlayPresenter(app: app, viewer: rig.viewer, host: .panel))))
+            .modifier(OverlayPresenter(app: app, viewer: rig.viewer, host: .root))))
         defer { window.isHidden = true }
-        _ = await testMarkAppears("mark.decisions.answer", in: window)
         for width in [UserInterfaceSizeClass.regular, .compact, .regular] {
             box.width = width
-            let settled = await settle {
+            let compact = width == .compact
+            let moved = await stableFor5Frames { (window.rootViewController?.presentedViewController != nil) == compact }
+            XCTAssertTrue(moved, "\(width): 移り終わらない（狭い = シートが出ている、広い = 出ていない [\(debugFrames(window))]）")
+            let steady = await settle {
                 framesOf("mark.decisions.answer", in: window).count == 1 && framesOf("mark.decisions.later", in: window).count == 1
             }
-            XCTAssertTrue(settled, "\(width): 両方のボタンが窓の全体で各1つ")
+            XCTAssertTrue(steady, "\(width): 両方のボタンが窓の全体で各1つ [\(debugFrames(window))]")
             XCTAssertTrue(panel.detail === detail, "\(width): 詳細は開いたまま")
             XCTAssertEqual(detail.draft.text, "下書き", "\(width): 下書きの文字は同じ")
             XCTAssertEqual(detail.draft.options, ["o1"], "\(width): 選択は同じ")
+            if let answer = framesOf("mark.decisions.answer", in: window).first,
+               let toast = framesOf("mark.screen.toast", in: window).first {
+                XCTAssertLessThanOrEqual(toast.maxY, answer.minY, "\(width): 知らせがバーの上にある [\(debugFrames(window))]")
+            } else {
+                XCTFail("\(width): 対照: 知らせと回答のボタンの目印が出ている [\(debugFrames(window))]")
+            }
         }
+    }
+
+    /// 条件が5回続けて成り立つまで待つ（最大5秒）。一度だけ成り立った所で返さない（移り終わりの途中を見ないため）
+    private func stableFor5Frames(_ shape: () -> Bool) async -> Bool {
+        var stable = 0
+        let deadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < deadline {
+            if shape() { stable += 1; if stable >= 5 { return true } } else { stable = 0 }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return false
     }
 }
 
