@@ -6,10 +6,11 @@ import IkesuFeatures
 /// 一時の知らせ（viewer.notice）は、ビューアの上に描く（app.showToast はビューアの裏に隠れるため使わない）。
 struct ViewerHost: View {
     let viewer: ViewerModel
+    @Environment(\.colorScheme) private var colorScheme
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.black.ignoresSafeArea()
+                if isMedia { Color.black.ignoresSafeArea() }   // 黒い地は、画像・動画の後ろだけ
                 VStack(spacing: 12) {
                     content
                         .id(shownItem?.origin.openToken)
@@ -32,8 +33,12 @@ struct ViewerHost: View {
                     }
                 }
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(isMedia ? .white : .primary)
             .navigationBarTitleDisplayMode(.inline)
+            // 画像・動画は黒い帯と白い文字。ほかは、システムの地と文字（HTML・書き出しの説明・開けなかった理由）
+            .toolbarColorScheme(isMedia ? .dark : colorScheme, for: .navigationBar)
+            .toolbarBackground(isMedia ? Color.black : Color(uiColor: .systemBackground), for: .navigationBar)
+            .toolbarBackgroundVisibility(isMedia ? .visible : .automatic, for: .navigationBar)
             .toolbar {
                 // 閉じるは左上、残り時間は真ん中、共有は右上。取得した物が無い時（開けなかった理由だけ）は、残り時間と共有を出さない
                 ToolbarItem(placement: .cancellationAction) {
@@ -52,6 +57,14 @@ struct ViewerHost: View {
                     }
                 }
             }
+        }
+    }
+
+    /// 画像・動画を出している間だけ true（黒い地と白い文字は、この時だけ使う）
+    private var isMedia: Bool {
+        switch viewer.presented {
+        case .image(_)?, .video(_)?: return true
+        case .html(_)?, .exportOnly(_, _)?, nil: return false
         }
     }
 
