@@ -127,6 +127,12 @@ nonisolated func askRecordPermission() async -> Bool {
         self.locale = locale
     }
 
+    /// tap を付けてよいか: ハードの側と tap の側の、どちらも使える形の時だけ（0 の側が1つでもあれば、付けない）
+    static func tapFormatUsable(hardware: Double, hardwareChannels: UInt32, tap: Double, tapChannels: UInt32) -> Bool {
+        micFormatUsable(sampleRate: hardware, channelCount: hardwareChannels)
+            && micFormatUsable(sampleRate: tap, channelCount: tapChannels)
+    }
+
     /// エンジンだけが止まった知らせを出してよいか: 観測が有り、エンジンを始めた後で、今は止まっている時だけ
     static func engineStopCounts(observed: Bool, started: Bool, running: Bool) -> Bool {
         observed && started && !running
@@ -198,9 +204,11 @@ nonisolated func askRecordPermission() async -> Bool {
 
     func installTap(_ tap: @escaping AudioTap) throws {
         let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
-        // 入力が無い（0 Hz・0 チャンネル）まま tap を付けると、throws ではなく例外で落ちるので、先に確かめる
-        guard Self.micFormatUsable(sampleRate: format.sampleRate, channelCount: format.channelCount) else {
+        let hardware = input.inputFormat(forBus: 0)   // ハードの側（機器が実際に出す形）
+        let format = input.outputFormat(forBus: 0)    // tap に渡す側
+        // 入力が無い（0 Hz・0 チャンネル）まま tap を付けると、throws ではなく例外で落ちるので、先に確かめる。ハードの側が無いのに、出力側に前の形が残っていることもあるので、両方を見る
+        guard Self.tapFormatUsable(hardware: hardware.sampleRate, hardwareChannels: hardware.channelCount,
+                                   tap: format.sampleRate, tapChannels: format.channelCount) else {
             throw SpeechFailure.failed("マイクを使えません")
         }
         try input.installAudioTap(onBus: 0, bufferSize: TapSizing.frames(sampleRate: format.sampleRate),

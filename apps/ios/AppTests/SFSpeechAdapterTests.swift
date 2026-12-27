@@ -68,6 +68,21 @@ struct DeadlineExceeded: Error {}
         }
     }
 
+    /// tap は、ハードの側と tap の側の両方が使える形の時だけ付ける（片方が 0 なら付けない）
+    func testTapFormatNeedsBothSides() {
+        let cases: [(hw: Double, hwCh: UInt32, tap: Double, tapCh: UInt32, expected: Bool)] = [
+            (16000, 1, 16000, 1, true),
+            (0, 0, 16000, 1, false),   // ハードの側が無い（入力が無い・出力側に前の形が残っている）
+            (0, 1, 16000, 1, false),
+            (16000, 1, 0, 0, false),   // tap の側が無い
+            (48000, 2, 16000, 1, true),
+        ]
+        for c in cases {
+            XCTAssertEqual(OSAnalyzerPlatform.tapFormatUsable(hardware: c.hw, hardwareChannels: c.hwCh, tap: c.tap, tapChannels: c.tapCh),
+                           c.expected, "ハード \(c.hw)/\(c.hwCh)・tap \(c.tap)/\(c.tapCh)")
+        }
+    }
+
     /// 状態の3つの値への写し方（知らない状態は、録音しない側の .unsupported）
     func testModelStatusMapping() {
         XCTAssertEqual(speechModelStatus(.unsupported), .unsupported)
