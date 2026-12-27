@@ -263,6 +263,7 @@ enum RecordingEnd: Equatable {
 
     /// 取っ手を全部手放した（録音を解放する）。録音中なら、録音装置を片付けて認識器を止める。止めた後で結果を待つ人がいない録音は、認識器だけ止める
     isolated deinit {
+        partialTask?.cancel()   // 途中の文字を読む Task も止める（録音が消えた後に、流れを読み続けない）
         if holdsAudio {
             releaseAudio(endAudio: false)
         } else if end == nil, phase == .stopped {
