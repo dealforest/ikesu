@@ -5974,6 +5974,20 @@
       },
       {
         "kind": "discarded-error",
+        "path": "internal/session/foreground_incomplete_test.go",
+        "decl": "TestSessionObservationStaysUnknownWhenForegroundJobIsIncomplete",
+        "ordinal": 1,
+        "text": "child.Process.Kill()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/session/foreground_incomplete_test.go",
+        "decl": "TestSessionObservationStaysUnknownWhenForegroundJobIsIncomplete",
+        "ordinal": 2,
+        "text": "child.Wait()"
+      },
+      {
+        "kind": "discarded-error",
         "path": "internal/session/observe_delta_test.go",
         "decl": "TestCodexJobThatIsPartlyUnreadable",
         "ordinal": 1,
