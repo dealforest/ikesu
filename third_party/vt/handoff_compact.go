@@ -45,6 +45,17 @@ const (
 	cellFlagStyle   byte = 1 << 2
 )
 
+const (
+	// Hard caps for untrusted/corrupted wire headers when byteLimited is false.
+	maxCompactHistoryLimit = 1_000_000
+	maxCompactRowCols      = 1 << 20
+)
+
+// errCompactHistoryUnsupported signals that a scrollback row cannot be
+// represented in CompactHistory (for example, an out-of-range cell width).
+// The caller falls back to legacy gob History for that screen only.
+var errCompactHistoryUnsupported = errors.New("scrollback row unsupported in compact history")
+
 type paletteEntry struct {
 	style uv.Style
 	link  uv.Link
@@ -131,6 +142,25 @@ func appendColor(dst []byte, c color.Color) ([]byte, error) {
 	}
 }
 
+func estimateCompactRowsBytes(sb *Scrollback) int {
+	est := sb.indexedLen() * 32
+	for i := 0; i < sb.count; i++ {
+		idx := sb.wrap(sb.start + i)
+		switch {
+		case len(sb.packed) > idx && sb.packed[idx] != nil:
+			est += len(sb.packed[idx]) + 4
+		case len(sb.styled) > idx && sb.styled[idx] != nil:
+			sr := sb.styled[idx]
+			est += len(sr.text) + len(sr.glyphs) + len(sr.runs)*4 + 8
+		case len(sb.lines[idx]) > 0:
+			est += len(sb.lines[idx])*8 + 4
+		default:
+			est++
+		}
+	}
+	return est
+}
+
 func encodeCompactHistory(sb *Scrollback) ([]byte, error) {
 	if sb == nil || sb.Len() == 0 {
 		return nil, nil
@@ -138,7 +168,7 @@ func encodeCompactHistory(sb *Scrollback) ([]byte, error) {
 	total := sb.Len()
 	indexed := sb.indexedLen()
 	var pal appearanceEncoder
-	rowsBuf := make([]byte, 0, total*64)
+	rowsBuf := make([]byte, 0, estimateCompactRowsBytes(sb))
 	var scratch uv.Line
 	var plainScratch []byte
 	var styledReuse *styledRow
@@ -309,6 +339,9 @@ func encodeExpandedRow(dst *[]byte, pal *appearanceEncoder, line uv.Line) error 
 			}
 			flags |= cellFlagStyle
 		}
+		if c.Width < 0 || c.Width > glyphWidthMask {
+			return errCompactHistoryUnsupported
+		}
 		b = append(b, flags, byte(c.Width))
 		if flags&cellFlagContent != 0 {
 			b = binary.AppendUvarint(b, uint64(len(c.Content)))
@@ -445,8 +478,14 @@ func (r *compactReader) readColor() (color.Color, error) {
 }
 
 func decodeCompactHistory(data []byte, historyLimit int, byteLimited bool, byteLimit int) (*Scrollback, error) {
+	if historyLimit < 0 {
+		return nil, errors.New("negative history limit in compact terminal history")
+	}
 	if byteLimited && byteLimit < 0 {
 		return nil, errors.New("negative byte limit in compact terminal history")
+	}
+	if !byteLimited && historyLimit > maxCompactHistoryLimit {
+		return nil, errors.New("history limit exceeds bounds in compact terminal history")
 	}
 	r := compactReader{data: data}
 	magic, err := r.readBytes(4)
@@ -461,8 +500,23 @@ func decodeCompactHistory(data []byte, historyLimit int, byteLimited bool, byteL
 	if ver != CompactHandoffVersion {
 		return nil, fmt.Errorf("unsupported compact terminal history version %d", ver)
 	}
+	effectiveLimit := historyLimit
+	if effectiveLimit == 0 {
+		effectiveLimit = DefaultScrollbackSize
+	}
+	maxAllowedRows := effectiveLimit
+	maxCols := min((math.MaxInt-scrollbackRowBytes)/scrollbackCellBytes, maxCompactRowCols)
+	if byteLimited {
+		maxAllowedRows = max(1, byteLimit/scrollbackRowBytes)
+		if byteLimit < scrollbackRowBytes {
+			maxAllowedRows = 0
+			maxCols = 0
+		} else {
+			maxCols = min(maxCols, (byteLimit-scrollbackRowBytes)/scrollbackCellBytes)
+		}
+	}
 	// Each row takes at least 1 byte and each palette entry takes at least 7 bytes.
-	rowCount, err := r.readIntBounded(r.remaining())
+	rowCount, err := r.readIntBounded(min(r.remaining(), maxAllowedRows))
 	if err != nil {
 		return nil, err
 	}
@@ -524,24 +578,15 @@ func decodeCompactHistory(data []byte, historyLimit int, byteLimited bool, byteL
 		}
 	}
 
-	effectiveLimit := historyLimit
-	if effectiveLimit <= 0 {
-		effectiveLimit = DefaultScrollbackSize
-	}
 	ring := effectiveLimit
 	if byteLimited {
-		maxRows := max(1, byteLimit/scrollbackRowBytes)
-		ring = max(1, min(maxRows, min(effectiveLimit, rowCount)))
-	} else if rowCount > effectiveLimit {
-		// Mirror NewScrollback(historyLimit) + Push: ring capacity stays historyLimit.
-		ring = effectiveLimit
+		ring = max(1, min(maxAllowedRows, min(effectiveLimit, rowCount)))
 	}
 	sb := NewScrollback(ring)
 	if byteLimited {
 		sb.SetMaxBytes(byteLimit)
 	}
 
-	maxCols := (math.MaxInt - scrollbackRowBytes) / scrollbackCellBytes
 	for range rowCount {
 		tag, err := r.readByte()
 		if err != nil {
@@ -618,6 +663,9 @@ func decodeCompactHistory(data []byte, historyLimit int, byteLimited bool, byteL
 				end := prevEnd + int(delta)
 				glyphs[i] = makeSavedGlyph(end, width, zero)
 				prevEnd = end
+			}
+			if prevEnd != textLen {
+				return nil, errors.New("trailing unreferenced text in styled row")
 			}
 			runCount, err := r.readIntBounded(min(glyphCount, r.remaining()/2))
 			if err != nil {

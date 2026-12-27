@@ -264,6 +264,57 @@ func TestCompactHandoffByteLimitRingWrapAndOnDrop(t *testing.T) {
 	}
 }
 
+func TestCompactHandoffOutOfRangeWidthFallsBackToGob(t *testing.T) {
+	t.Parallel()
+	for _, width := range []int{4, 255, -1} {
+		t.Run(fmt.Sprintf("width=%d", width), func(t *testing.T) {
+			t.Parallel()
+			orig := NewEmulator(20, 4)
+			defer orig.Close()
+			orig.SetScrollbackSize(100)
+			orig.Scrollback().SetMaxBytes(100_000)
+			_, _ = orig.WriteString("plain line\r\n")
+			orig.Scrollback().Push(uv.Line{
+				{Content: "A", Width: width, Style: uv.Style{Fg: ansi.BasicColor(2)}},
+				{Content: "B", Width: 1},
+			})
+
+			legacyData, err := orig.MarshalHandoff()
+			if err != nil {
+				t.Fatal(err)
+			}
+			compactData, err := orig.MarshalHandoffCompact()
+			if err != nil {
+				t.Fatalf("MarshalHandoffCompact failed for width=%d: %v", width, err)
+			}
+
+			var tt terminalTransfer
+			if err := gob.NewDecoder(bytes.NewReader(compactData)).Decode(&tt); err != nil {
+				t.Fatal(err)
+			}
+			if tt.Screens[0].CompactHistory != nil || len(tt.Screens[0].History) == 0 {
+				t.Fatalf("expected fallback to legacy gob History for width=%d", width)
+			}
+
+			legacyDst, compactDst := NewEmulator(1, 1), NewEmulator(1, 1)
+			defer legacyDst.Close()
+			defer compactDst.Close()
+			if err := legacyDst.UnmarshalHandoff(legacyData); err != nil {
+				t.Fatal(err)
+			}
+			if err := compactDst.UnmarshalHandoff(compactData); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(compactDst.Scrollback().Lines(), legacyDst.Scrollback().Lines()) {
+				t.Fatalf("restored history differs for width=%d", width)
+			}
+			if compactDst.Scrollback().Bytes() != legacyDst.Scrollback().Bytes() {
+				t.Fatalf("restored bytes differ for width=%d: %d vs %d", width, compactDst.Scrollback().Bytes(), legacyDst.Scrollback().Bytes())
+			}
+		})
+	}
+}
+
 func TestCompactHandoffRejectsUnknownColor(t *testing.T) {
 	t.Parallel()
 	e := NewEmulator(20, 4)
@@ -345,6 +396,12 @@ func TestCompactHandoffRejectsCorruptAndOversizedInputs(t *testing.T) {
 			tail := append(pal, rowTagStyled, 2, 2, 'a', 'b', 10, 10, 1, 1, 0) // run ends at 1 < glyphCount(2)
 			return makeHeader(1, 1, 1, tail...)
 		}()},
+		{"styled_trailing_unreferenced_text", func() []byte {
+			// textLen=3 ("abc") but 2 glyphs end at 2 < 3
+			pal := []byte{0, 0, colorTagNil, colorTagNil, colorTagNil, 0, 0}
+			tail := append(pal, rowTagStyled, 2, 3, 'a', 'b', 'c', 10, 10, 1, 2, 0)
+			return makeHeader(1, 1, 1, tail...)
+		}()},
 		{"unknown_color_tag", makeHeader(1, 0, 1, 0, 0, 99, 0, 0, 0, 0)},
 		{"cells_huge_count", makeHeader(1, 1, 0, rowTagCells, 0xff, 0xff, 0xff, 0xff, 0x0f)},
 		{"cells_invalid_width", makeHeader(1, 1, 0, rowTagCells, 1, 0, 4)},
@@ -356,6 +413,23 @@ func TestCompactHandoffRejectsCorruptAndOversizedInputs(t *testing.T) {
 				t.Fatalf("%s unexpectedly succeeded", tc.name)
 			}
 		})
+	}
+
+	// Excessively large or negative HistoryLimit when byteLimited is false must fail without OOM.
+	if _, err := decodeCompactHistory(makeHeader(1, 0, 0), 1<<30, false, 0); err == nil {
+		t.Fatal("oversized HistoryLimit when byteLimited=false unexpectedly succeeded")
+	}
+	if _, err := decodeCompactHistory(makeHeader(1, 0, 0), -1, false, 0); err == nil {
+		t.Fatal("negative HistoryLimit unexpectedly succeeded")
+	}
+	// A row exceeding a small byteLimit must be rejected before allocating cells.
+	oversizedCells := makeHeader(1, 1, 0, rowTagCells, 10, cellFlagZero, cellFlagZero, cellFlagZero, cellFlagZero, cellFlagZero, cellFlagZero, cellFlagZero, cellFlagZero, cellFlagZero, cellFlagZero)
+	if _, err := decodeCompactHistory(oversizedCells, 100, true, scrollbackRowBytes+2*scrollbackCellBytes); err == nil {
+		t.Fatal("rowTagCells exceeding byteLimit unexpectedly succeeded")
+	}
+	oversizedPacked := makeHeader(1, 1, 0, rowTagPacked, 10, 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j')
+	if _, err := decodeCompactHistory(oversizedPacked, 100, true, scrollbackRowBytes+2*scrollbackCellBytes); err == nil {
+		t.Fatal("rowTagPacked exceeding byteLimit unexpectedly succeeded")
 	}
 
 	// Conflicting CompactHistory + History in the same terminalTransfer must fail.

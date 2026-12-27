@@ -3,6 +3,7 @@ package vt
 import (
 	"bytes"
 	"encoding/gob"
+	"errors"
 	"fmt"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
@@ -111,6 +112,10 @@ func transferScreenWithMode(s *Screen, compactHistory bool) (screenTransfer, err
 	}
 	if s.scrollback.Len() > 0 {
 		compact, err := encodeCompactHistory(s.scrollback)
+		if errors.Is(err, errCompactHistoryUnsupported) {
+			v.History = s.scrollback.Lines()
+			return v, nil
+		}
 		if err != nil {
 			return screenTransfer{}, err
 		}
