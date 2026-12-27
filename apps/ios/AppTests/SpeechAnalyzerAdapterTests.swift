@@ -1,0 +1,886 @@
+import AVFoundation
+import IkesuCore
+import IkesuFeatures
+import os
+import XCTest
+@testable import Ikesu
+
+// 新しい認識の口（SpeechAnalyzerAdapter・Recording）の試験。OS の部品は偽物に替え、呼ばれた順を SpeechCallLog に残す。
+// 古いアダプタの試験（SFSpeechAdapterTests）は、そのまま残す（切り替えは V8）。
+
+/// 偽の文字起こしの口。結果は試験が決める（finish）。取り消しは、待っている結果を取り消しとして返す（本物の口と同じ）
+final class FakeTranscriptionPort: TranscriptionPort, Sendable {
+    let partials: AsyncStream<String>
+    private let outcome: AsyncStream<RunEnd>
+    private let outcomeIn: AsyncStream<RunEnd>.Continuation
+    private let log: SpeechCallLog
+    private struct Counts: Sendable { var accepted = 0, endAudio = 0, cancel = 0, result = 0 }
+    private let counts = OSAllocatedUnfairLock(initialState: Counts())
+
+    init(log: SpeechCallLog) {
+        self.log = log
+        partials = AsyncStream<String> { $0.finish() }
+        let made = AsyncStream.makeStream(of: RunEnd.self, bufferingPolicy: .bufferingNewest(1))
+        outcome = made.stream
+        outcomeIn = made.continuation
+    }
+
+    var acceptedFrames: Int { counts.withLock { $0.accepted } }
+    var endAudioCount: Int { counts.withLock { $0.endAudio } }
+    var cancelCount: Int { counts.withLock { $0.cancel } }
+    /// result() を読み始めた回数（待ちが始まったことを、状態で見るため）
+    var resultCalls: Int { counts.withLock { $0.result } }
+
+    func begin() { log.add("port.begin") }
+    func append(_ frame: TapFrame) { counts.withLock { $0.accepted += 1 } }
+    func endAudio() {
+        counts.withLock { $0.endAudio += 1 }
+        log.add("port.endAudio")
+    }
+    func cancel() {
+        counts.withLock { $0.cancel += 1 }
+        log.add("port.cancel")
+        outcomeIn.yield(.cancelled)
+        outcomeIn.finish()
+    }
+    func result() async -> RunEnd {
+        counts.withLock { $0.result += 1 }
+        for await end in outcome { return end }
+        return .cancelled
+    }
+
+    /// 試験が、認識の結果を決める（先に決まったものだけが届く）
+    func finish(_ end: RunEnd) {
+        outcomeIn.yield(end)
+        outcomeIn.finish()
+    }
+}
+
+/// 偽の OS の録音・文字起こしの部品。呼ばれた順を log に残し、失敗は指定どおりに投げる
+@MainActor final class FakeAnalyzerPlatform: AnalyzerPlatform {
+    let log = SpeechCallLog()
+    var status: SpeechModelStatus = .installed
+    /// installModel() の後の状態（取り込めたか・取り込めなかったか）
+    var installResult: SpeechModelStatus = .installed
+    var micGranted = true
+    var failInstall: Error?
+    var failMakePort: Error?
+    var failSession = false
+    var failTap = false
+    var failEngine = false
+    var tapError: Error = FakeSpeechError()
+    private(set) var tapBlock: AudioTap?
+    private(set) var ports: [FakeTranscriptionPort] = []
+    private var deactivationHandlers: [Int: @MainActor () -> Void] = [:]
+    private var lastObserver = 0
+
+    /// 待っている間に1回行う（取り消しの試験が、待っている間にやめるため）
+    var duringModelStatus: (() async -> Void)?
+    var duringMicrophone: (() async -> Void)?
+    var duringMakePort: (() async -> Void)?
+    /// 音声セッションを有効にする時に1回行う（始めている最中の中断の試験）
+    var duringActivate: (() -> Void)?
+
+    func modelStatus() async -> SpeechModelStatus {
+        log.add("model.status")
+        await duringModelStatus?()
+        return status
+    }
+
+    func requestMicrophone() async -> Bool {
+        log.add("mic")
+        await duringMicrophone?()
+        return micGranted
+    }
+
+    func installModel() async throws {
+        log.add("model.install")
+        if let failInstall { throw failInstall }
+        status = installResult
+    }
+
+    func makePort() async throws -> any TranscriptionPort {
+        log.add("port.make")
+        await duringMakePort?()
+        if let failMakePort { throw failMakePort }
+        let port = FakeTranscriptionPort(log: log)
+        ports.append(port)
+        return port
+    }
+
+    func activateSession() throws {
+        log.add("session.activate")
+        duringActivate?()
+        if failSession { throw FakeSpeechError() }
+    }
+
+    func restoreSession() { log.add("session.restore") }
+
+    func installTap(_ tap: @escaping AudioTap) throws {
+        log.add("tap.install")
+        if failTap { throw tapError }
+        tapBlock = tap
+    }
+
+    func removeTap() {
+        log.add("tap.remove")
+        tapBlock = nil
+    }
+
+    func startEngine() throws {
+        log.add("engine.start")
+        if failEngine { throw FakeSpeechError() }
+    }
+
+    func stopEngine() { log.add("engine.stop") }
+
+    func observeDeactivation(_ handler: @escaping @MainActor () -> Void) -> Int {
+        log.add("deactivation.observe")
+        lastObserver += 1
+        deactivationHandlers[lastObserver] = handler
+        return lastObserver
+    }
+
+    func stopObserving(_ id: Int) {
+        log.add("deactivation.stop")
+        deactivationHandlers[id] = nil
+    }
+
+    /// システムが音声を止めた（観測している全部に知らせる）
+    func fireDeactivation() {
+        for handler in deactivationHandlers.values { handler() }
+    }
+}
+
+/// 認識の4つの段の偽物（TranscriptionRun に入れる）。音を数え、読み役の結果を決め、取り消しの回数を数える
+final class FakeAnalyzerSteps: RecognitionSteps, Sendable {
+    typealias Input = Int
+    private struct State: Sendable { var cancelNow = 0; var received = 0 }
+    private let state = OSAllocatedUnfairLock(initialState: State())
+    private let pieces: [VoicePiece]
+    private let readError: (any Error)?
+
+    /// readError があれば、入力を1つ受けてから投げる（音が届いた後に、認識が失敗する形）
+    init(pieces: [VoicePiece] = [], readError: (any Error)? = nil) {
+        self.pieces = pieces
+        self.readError = readError
+    }
+
+    var cancelCount: Int { state.withLock { $0.cancelNow } }
+
+    func makeConverter() -> FrameConverter<Int> {
+        FrameConverter(convert: { _ in [1] }, flush: { [] })
+    }
+
+    func analyze(_ inputs: TrackedInputs<Int>) async throws {
+        for await _ in inputs { state.withLock { $0.received += 1 } }
+    }
+
+    func readResults(_ onPiece: @escaping @Sendable (VoicePiece) throws -> Void) async throws {
+        if let readError {
+            while state.withLock({ $0.received }) == 0 { await Task.yield() }
+            throw readError
+        }
+        for piece in pieces { try onPiece(piece) }
+    }
+
+    func cancelNow() async { state.withLock { $0.cancelNow += 1 } }
+}
+
+/// 音声のスレッドの代わり: 別のスレッドで tap を1回呼び、終わったら知らせる（MainActor の閉包を別のスレッドから呼ぶと落ちる）
+final class AudioTapRunner: NSObject {
+    private let tap: AudioTap
+    private let buffer: AVReadOnlyAudioPCMBuffer
+    let done = DispatchSemaphore(value: 0)
+    init(tap: @escaping AudioTap, buffer: AVReadOnlyAudioPCMBuffer) {
+        self.tap = tap
+        self.buffer = buffer
+    }
+    @objc func run() {
+        tap(buffer, AVAudioTime(hostTime: 0))
+        done.signal()
+    }
+}
+
+/// 準備の Task を持つ箱（試験が、待っている間に取り消すため）
+@MainActor final class PrepareTask {
+    var task: Task<SpeechReadiness, Never>?
+}
+
+/// 試験の中で、準備ができなかった（試験の失敗として見る）
+struct NotReady: Error {}
+
+@MainActor final class SpeechAnalyzerAdapterTests: XCTestCase {
+    private let startOrder = ["deactivation.observe", "session.activate", "port.begin", "tap.install", "engine.start"]
+    private let stopOrder = ["deactivation.stop", "tap.remove", "engine.stop", "port.endAudio", "session.restore"]
+    private let cancelOrder = ["deactivation.stop", "tap.remove", "engine.stop", "port.cancel", "session.restore"]
+
+    /// 音を1つ、音声のスレッドから tap に渡す（tap が返るまで待つ）
+    private func feedOneFrame(_ tap: AudioTap?, file: StaticString = #filePath, line: UInt = #line) throws {
+        let tap = try XCTUnwrap(tap, file: file, line: line)
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1), file: file, line: line)
+        let pcm = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 160), file: file, line: line)
+        pcm.frameLength = 160
+        let runner = AudioTapRunner(tap: tap, buffer: AVReadOnlyAudioPCMBuffer(copying: pcm))
+        let thread = Thread(target: runner, selector: #selector(AudioTapRunner.run), object: nil)
+        thread.qualityOfService = .userInteractive
+        thread.start()
+        XCTAssertEqual(runner.done.wait(timeout: .now() + 5), .success, "音声のスレッドから tap が5秒以内に返らない", file: file, line: line)
+    }
+
+    /// 準備して、券（録音1回分）を受け取る。準備できなければ失敗
+    private func readyRecording(_ adapter: SpeechAnalyzerAdapter, file: StaticString = #filePath, line: UInt = #line) async throws -> Recording {
+        guard case .ready(let ticket) = await adapter.prepare(), let recording = ticket as? Recording else {
+            XCTFail("準備できなかった", file: file, line: line)
+            throw NotReady()
+        }
+        return recording
+    }
+
+    /// 始める（録音のための聞き役は空）
+    private func start(_ recording: Recording) throws -> any SpeechRecording {
+        try recording.start(onEvent: { _ in })
+    }
+
+    /// 始めた時に投げた物（期待する型）を確かめる
+    private func expectStartFailure(_ recording: Recording, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertThrowsError(try start(recording), message, file: file, line: line)
+    }
+
+    // MARK: 準備
+
+    func testPrepareIsReadyOnlyWhenSupportedMicGrantedAndModelInstalled() async {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        guard case .ready = await adapter.prepare() else { return XCTFail("使える時は、準備できる") }
+        fake.micGranted = false
+        guard case .denied = await adapter.prepare() else { return XCTFail("許可されていない時は、拒否") }
+        fake.micGranted = true
+        fake.status = .missing
+        guard case .modelMissing = await adapter.prepare() else { return XCTFail("モデルが無い時は、モデルが無い") }
+        fake.status = .unsupported
+        guard case .unsupported = await adapter.prepare() else { return XCTFail("使えない端末は、使えない") }
+    }
+
+    func testUnsupportedNeverAsksForMicrophone() async {
+        let fake = FakeAnalyzerPlatform()
+        fake.status = .unsupported
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        guard case .unsupported = await adapter.prepare() else { return XCTFail("使えない端末は、使えない") }
+        XCTAssertFalse(fake.log.all.contains("mic"), "使えない端末で、許可を聞いた")
+    }
+
+    func testCancelledBeforePrepareAsksNothing() async {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let task = Task { await adapter.prepare() }
+        task.cancel()
+        guard case .failed(let text) = await task.value else { return XCTFail("取り消した準備は、失敗で返る") }
+        XCTAssertEqual(text, "")
+        XCTAssertEqual(fake.log.all, [], "取り消した準備が、何かを呼んだ")
+    }
+
+    func testCancelledWhileCheckingModelAsksNothingAndMakesNoPort() async {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let holder = PrepareTask()
+        fake.duringModelStatus = { holder.task?.cancel() }   // モデルを見ている間に、取り消す
+        holder.task = Task { await adapter.prepare() }
+        guard case .failed(let text) = await holder.task!.value else { return XCTFail("取り消した準備は、失敗で返る") }
+        XCTAssertEqual(text, "")
+        XCTAssertEqual(fake.log.all, ["model.status"], "モデルを見た後に、許可・認識器へ進んだ")
+    }
+
+    func testCancelledWhileAskingForMicrophoneDoesNotLoadTheModel() async {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let holder = PrepareTask()
+        fake.duringMicrophone = { holder.task?.cancel() }   // 許可を待っている間に、取り消す
+        holder.task = Task { await adapter.prepare() }
+        guard case .failed = await holder.task!.value else { return XCTFail("取り消した準備は、失敗で返る") }
+        XCTAssertEqual(fake.log.all, ["model.status", "mic"], "許可の後に、認識器を読んだ")
+        XCTAssertTrue(fake.ports.isEmpty)
+    }
+
+    func testPrepareModelMissingDoesNotMakePort() async {
+        let fake = FakeAnalyzerPlatform()
+        fake.status = .missing
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        guard case .modelMissing = await adapter.prepare() else { return XCTFail("モデルが無い時は、モデルが無い") }
+        XCTAssertFalse(fake.log.all.contains("port.make"), "モデルが無いのに、認識器を作った")
+    }
+
+    func testPrepareFailedCarriesTheReason() async {
+        let fake = FakeAnalyzerPlatform()
+        fake.failMakePort = SpeechFailure.failed("理由")
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        guard case .failed(let text) = await adapter.prepare() else { return XCTFail("認識器が作れない時は、失敗") }
+        XCTAssertEqual(text, "理由")
+    }
+
+    func testPrepareNeverTouchesSessionTapOrEngine() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        _ = try await readyRecording(adapter)
+        XCTAssertEqual(fake.log.all, ["model.status", "mic", "port.make"], "準備が、録音装置・音声セッション・観測に触った")
+    }
+
+    func testCancelledAfterPortWasMadeCancelsThatPortOnly() async {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let holder = PrepareTask()
+        fake.duringMakePort = { holder.task?.cancel() }   // 認識器を作っている間に、取り消す
+        holder.task = Task { await adapter.prepare() }
+        guard case .failed = await holder.task!.value else { return XCTFail("取り消した準備は、失敗で返る") }
+        XCTAssertEqual(fake.log.all, ["model.status", "mic", "port.make", "port.cancel"], "作った認識器を止める以外に、何かを呼んだ")
+    }
+
+    func testMakePortFailureReportsFailedWithoutTouchingSessionAndRetryWorks() async throws {
+        let fake = FakeAnalyzerPlatform()
+        fake.failMakePort = FakeSpeechError()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        guard case .failed = await adapter.prepare() else { return XCTFail("認識器が作れない時は、失敗") }
+        XCTAssertFalse(fake.log.all.contains { $0.hasPrefix("session.") || $0.hasPrefix("tap.") || $0.hasPrefix("engine.") }, "失敗した準備が、音声の装置に触った")
+        fake.failMakePort = nil
+        _ = try await readyRecording(adapter)
+    }
+
+    // MARK: モデル
+
+    func testInstallModelSucceedsOnlyWhenStatusBecomesInstalled() async throws {
+        let fake = FakeAnalyzerPlatform()
+        fake.status = .missing
+        fake.installResult = .installed
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        try await adapter.installModel()
+        XCTAssertEqual(fake.log.all, ["model.install", "model.status"])
+    }
+
+    func testInstallModelFailsWhenStatusStaysMissing() async {
+        let fake = FakeAnalyzerPlatform()
+        fake.status = .missing
+        fake.installResult = .missing
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        do {
+            try await adapter.installModel()
+            XCTFail("入らなかったのに、成功した")
+        } catch {
+            XCTAssertEqual(error as? SpeechFailure, .failed(""))
+        }
+    }
+
+    func testInstallModelPassesThroughFailure() async {
+        let fake = FakeAnalyzerPlatform()
+        fake.failInstall = FakeSpeechError()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        do {
+            try await adapter.installModel()
+            XCTFail("取り込みの失敗が、届かなかった")
+        } catch {
+            XCTAssertTrue(error is FakeSpeechError)
+        }
+    }
+
+    func testModulePickPrefersTranscriberThenDictationThenNone() {
+        let cases: [(Bool, Bool, Bool, SpeechModulePick)] = [
+            (true, true, true, .transcriber), (true, true, false, .transcriber),
+            (true, false, true, .dictation), (true, false, false, .none),
+            (false, true, true, .dictation), (false, true, false, .none),
+            (false, false, true, .dictation), (false, false, false, .none),
+        ]
+        for (available, transcriberLocale, dictationLocale, expected) in cases {
+            XCTAssertEqual(SpeechModulePick.choose(transcriberAvailable: available, transcriberHasLocale: transcriberLocale,
+                                                   dictationHasLocale: dictationLocale), expected,
+                           "\(available)・\(transcriberLocale)・\(dictationLocale)")
+        }
+    }
+
+    // MARK: 始める・止める・取り消す
+
+    func testStartFailureAtSessionCleansUpOnceAndRestarts() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        fake.failSession = true
+        let failing = try await readyRecording(adapter)
+        fake.log.clear()
+        XCTAssertThrowsError(try start(failing)) { XCTAssertTrue($0 is FakeSpeechError, "投げた物が違う") }
+        XCTAssertEqual(fake.log.all, ["deactivation.observe", "session.activate", "deactivation.stop", "tap.remove", "engine.stop", "port.cancel", "session.restore"])
+        fake.failSession = false
+        let next = try await readyRecording(adapter)
+        fake.log.clear()
+        _ = try start(next)
+        XCTAssertEqual(fake.log.all, startOrder, "片付けの後に、新しい券で始められない")
+        next.cancel()
+    }
+
+    func testStartFailureAtTapCleansUpOnceAndRestarts() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        fake.failTap = true
+        let failing = try await readyRecording(adapter)
+        fake.log.clear()
+        XCTAssertThrowsError(try start(failing)) { XCTAssertTrue($0 is FakeSpeechError, "投げた物が違う") }
+        XCTAssertEqual(fake.log.all, ["deactivation.observe", "session.activate", "port.begin", "tap.install",
+                                      "deactivation.stop", "tap.remove", "engine.stop", "port.cancel", "session.restore"])
+        fake.failTap = false
+        let next = try await readyRecording(adapter)
+        fake.log.clear()
+        _ = try start(next)
+        XCTAssertEqual(fake.log.all, startOrder, "片付けの後に、新しい券で始められない")
+        next.cancel()
+    }
+
+    func testStartFailureAtEngineCleansUpOnceAndRestarts() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        fake.failEngine = true
+        let failing = try await readyRecording(adapter)
+        fake.log.clear()
+        XCTAssertThrowsError(try start(failing)) { XCTAssertTrue($0 is FakeSpeechError, "投げた物が違う") }
+        XCTAssertEqual(fake.log.all, ["deactivation.observe", "session.activate", "port.begin", "tap.install", "engine.start",
+                                      "deactivation.stop", "tap.remove", "engine.stop", "port.cancel", "session.restore"])
+        fake.failEngine = false
+        let next = try await readyRecording(adapter)
+        fake.log.clear()
+        _ = try start(next)
+        XCTAssertEqual(fake.log.all, startOrder, "片付けの後に、新しい券で始められない")
+        next.cancel()
+    }
+
+    func testMicUnavailableAtTapCleansUpOnceAndRestarts() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        fake.failTap = true
+        fake.tapError = SpeechFailure.failed("マイクを使えません")
+        let failing = try await readyRecording(adapter)
+        fake.log.clear()
+        do {
+            _ = try start(failing)
+            XCTFail("マイクが使えないのに、始まった")
+        } catch {
+            XCTAssertEqual(error as? SpeechFailure, .failed("マイクを使えません"), "投げた物が違う")
+        }
+        XCTAssertEqual(fake.log.all, ["deactivation.observe", "session.activate", "port.begin", "tap.install",
+                                      "deactivation.stop", "tap.remove", "engine.stop", "port.cancel", "session.restore"])
+    }
+
+    func testInterruptedWhileStartingFailsBeforeNextStep() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        fake.duringActivate = { fake.fireDeactivation() }   // 音声セッションを有効にしている間に、システムが止める
+        let recording = try await readyRecording(adapter)
+        fake.log.clear()
+        do {
+            _ = try start(recording)
+            XCTFail("中断されたのに、始まった")
+        } catch {
+            XCTAssertEqual(error as? SpeechFailure, .failed("電話などで音声が止められました"))
+        }
+        XCTAssertEqual(fake.log.all, ["deactivation.observe", "session.activate", "deactivation.stop", "tap.remove",
+                                      "engine.stop", "port.cancel", "session.restore"], "中断の後も、次の段へ進んだ")
+    }
+
+    func testCancelCleansUpInTheSameOrderAsStop() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let recording = try await readyRecording(adapter)
+        _ = try start(recording)
+        fake.log.clear()
+        recording.cancel()
+        XCTAssertEqual(fake.log.all, cancelOrder)
+    }
+
+    func testStartWhileRecordingCleansTheOldRecordingFirst() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        _ = try start(try await readyRecording(adapter))
+        let next = try await readyRecording(adapter)
+        fake.log.clear()
+        _ = try start(next)
+        XCTAssertEqual(fake.log.all, cancelOrder + startOrder, "前の録音の片付けが、新しい録音の前に1回ずつ行われていない")
+        next.cancel()
+    }
+
+    func testStartingWhileAnotherIsRecordingCancelsItFirst() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let first = try await readyRecording(adapter)
+        let firstStarted = try start(first)
+        let second = try await readyRecording(adapter)
+        fake.log.clear()
+        _ = try start(second)
+        XCTAssertEqual(fake.ports[0].cancelCount, 1, "録音中の前の録音が、取り消されていない")
+        XCTAssertEqual(fake.log.all, cancelOrder + startOrder)
+        do {
+            _ = try await firstStarted.result()
+            XCTFail("取り消された前の録音が、結果を返した")
+        } catch {
+            XCTAssertEqual(error as? SpeechFailure, .failed(""))
+        }
+        second.cancel()
+    }
+
+    func testActiveIsRegisteredOnlyWhileHoldingAudio() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let first = try await readyRecording(adapter)
+        let firstStarted = try start(first)
+        firstStarted.stopAudio()   // 録音装置を手放した後は、登録から外れている
+        let second = try await readyRecording(adapter)
+        fake.log.clear()
+        _ = try start(second)
+        XCTAssertEqual(fake.log.all, startOrder, "手放した録音を、新しい録音が取り消した")
+        second.cancel()
+
+        fake.failSession = true
+        let failing = try await readyRecording(adapter)
+        expectStartFailure(failing, "失敗するはずの開始が、成功した")
+        fake.failSession = false
+        let third = try await readyRecording(adapter)
+        fake.log.clear()
+        _ = try start(third)
+        XCTAssertEqual(fake.log.all, startOrder, "開始に失敗した録音が、登録に残っていた")
+        third.cancel()
+    }
+
+    func testReleaseOfOldRecordingDoesNotUnregisterTheNewOne() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let first = try await readyRecording(adapter)
+        let firstStarted = try start(first)
+        let second = try await readyRecording(adapter)
+        let secondStarted = try start(second)   // 前の録音を取り消して、登録し直す
+        firstStarted.cancel()                    // 終わった録音の取り消し。登録されている録音を外してはいけない
+        adapter.releaseAudio(first)              // 登録の解除を、古い録音の名前で直接頼む（登録されているのは別の録音）
+        let third = try await readyRecording(adapter)
+        fake.log.clear()
+        _ = try start(third)
+        XCTAssertEqual(fake.log.all, cancelOrder + startOrder, "新しい録音が登録されていない（古い録音の取り消しが外した）")
+        secondStarted.cancel()
+        third.cancel()
+    }
+
+    func testCancelAfterStopFinishedDoesNothing() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let recording = try await readyRecording(adapter)
+        let started = try start(recording)
+        try feedOneFrame(fake.tapBlock)
+        started.stopAudio()
+        fake.ports[0].finish(.finished("済み"))
+        let text = try await valueWithin(Task { try await started.result() })
+        XCTAssertEqual(text, "済み")
+        fake.log.clear()
+        started.cancel()
+        XCTAssertEqual(fake.log.all, [], "結果を受け取り終えた録音に、取り消しが触った")
+    }
+
+    func testSecondCancelDoesNotCancelTheStoppedRecordingAgain() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let recording = try await readyRecording(adapter)
+        let started = try start(recording)
+        try feedOneFrame(fake.tapBlock)
+        started.stopAudio()
+        started.cancel()
+        do {
+            _ = try await valueWithin(Task { try await started.result() })
+            XCTFail("取り消された待ちが返った")
+        } catch {
+            XCTAssertEqual(error as? SpeechFailure, .failed(""))
+        }
+        fake.log.clear()
+        started.cancel()
+        XCTAssertEqual(fake.log.all, [], "取り消し済みの録音を、もう一度取り消した")
+    }
+
+    func testStopAudioCleansUpSynchronously() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let recording = try await readyRecording(adapter)
+        let started = try start(recording)
+        try feedOneFrame(fake.tapBlock)
+        fake.log.clear()
+        started.stopAudio()
+        XCTAssertEqual(fake.log.all, stopOrder, "stopAudio が返った時点で、片付けがそろっていない")
+        fake.ports[0].finish(.finished("後で"))
+        _ = try await valueWithin(Task { try await started.result() })
+        XCTAssertEqual(fake.log.all, stopOrder, "結果を待った後に、片付けを繰り返した")
+    }
+
+    func testResultReturnsTheConfirmedTextOfTheRun() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let started = try start(try await readyRecording(adapter))
+        try feedOneFrame(fake.tapBlock)
+        started.stopAudio()
+        let waiting = Task { try await started.result() }
+        fake.ports[0].finish(.finished("確定した文"))
+        let got = try await valueWithin(waiting)
+        XCTAssertEqual(got, "確定した文")
+    }
+
+    func testStopWithNoBufferThrowsNoAudio() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let started = try start(try await readyRecording(adapter))
+        started.stopAudio()   // 1つも音を受けていない
+        do {
+            _ = try await valueWithin(Task { try await started.result() })
+            XCTFail("音が無いのに、結果が返った")
+        } catch {
+            XCTAssertEqual(error as? SpeechFailure, .noAudio)
+        }
+    }
+
+    func testRecognitionErrorThrowsFailedWithItsText() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let started = try start(try await readyRecording(adapter))
+        try feedOneFrame(fake.tapBlock)
+        started.stopAudio()
+        let waiting = Task { try await started.result() }
+        fake.ports[0].finish(.failed("認識エラー"))
+        do {
+            _ = try await valueWithin(waiting)
+            XCTFail("認識の失敗が、結果として返った")
+        } catch {
+            XCTAssertEqual(error as? SpeechFailure, .failed("認識エラー"))
+        }
+    }
+
+    func testEmptyFinalResultReturnsEmptyText() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let started = try start(try await readyRecording(adapter))
+        try feedOneFrame(fake.tapBlock)
+        started.stopAudio()
+        let waiting = Task { try await started.result() }
+        fake.ports[0].finish(.finished(""))
+        let got = try await valueWithin(waiting)
+        XCTAssertEqual(got, "")
+    }
+
+    func testFailedRunAfterStopThrowsItsText() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let started = try start(try await readyRecording(adapter))
+        try feedOneFrame(fake.tapBlock)
+        started.stopAudio()
+        let waiting = Task { try await started.result() }
+        fake.ports[0].finish(.failed("途中で失敗"))
+        do {
+            _ = try await valueWithin(waiting)
+            XCTFail("失敗が結果として返った")
+        } catch {
+            XCTAssertEqual(error as? SpeechFailure, .failed("途中で失敗"))
+        }
+    }
+
+    func testCancelWhileStopIsWaitingEndsTheWait() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let started = try start(try await readyRecording(adapter))
+        try feedOneFrame(fake.tapBlock)
+        started.stopAudio()
+        let waiting = Task { try await started.result() }
+        let waitingBegan = await waitUntil { fake.ports[0].resultCalls == 1 }
+        XCTAssertTrue(waitingBegan, "結果の待ちが始まっていない")
+        started.cancel()
+        do {
+            _ = try await valueWithin(waiting)
+            XCTFail("取り消された待ちが返った")
+        } catch {
+            XCTAssertEqual(error as? SpeechFailure, .failed(""))
+        }
+    }
+
+    func testOldStopDoesNotTouchANewRecording() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let oldStarted = try start(try await readyRecording(adapter))
+        try feedOneFrame(fake.tapBlock)
+        oldStarted.stopAudio()
+        let oldResult = Task { try await oldStarted.result() }
+        let oldWaiting = await waitUntil { fake.ports[0].resultCalls == 1 }
+        XCTAssertTrue(oldWaiting, "古い録音の結果の待ちが始まっていない")
+        let newRecording = try await readyRecording(adapter)
+        fake.log.clear()
+        let newStarted = try start(newRecording)
+        XCTAssertEqual(fake.log.all, startOrder, "新しい録音の開始に、古い録音の片付けが混ざった")
+        try feedOneFrame(fake.tapBlock)
+        XCTAssertEqual(fake.ports[1].acceptedFrames, 1, "新しい録音に、音が1つ届いていない")
+        fake.ports[0].finish(.finished("古い結果"))
+        let got = try await valueWithin(oldResult)
+        XCTAssertEqual(got, "古い結果", "古い録音が、ふつうの結果を返さなかった")
+        XCTAssertEqual(fake.log.all, startOrder, "古い録音の結果が、新しい録音に触った")
+        XCTAssertEqual(fake.ports[1].acceptedFrames, 1)
+        newStarted.cancel()
+    }
+
+    func testTapCalledFromAnotherThreadDoesNotCrashAndCountsTheBuffer() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let steps = FakeAnalyzerSteps(pieces: [VoicePiece(text: "音", start: 0, end: 1, isFinal: true)])
+        let run = TranscriptionRun(steps: steps)
+        let recording = Recording(platform: fake, port: run, registry: adapter)
+        let started = try start(recording)
+        try feedOneFrame(fake.tapBlock)   // 音声のスレッドから tap が呼ばれ、本物の認識の列に積まれる
+        XCTAssertEqual(run.acceptedFrames, 1)
+        started.stopAudio()
+        let text = try await valueWithin(Task { try await started.result() })
+        XCTAssertEqual(text, "音", "止めた後に、文字が返らなかった")
+    }
+
+    // MARK: 券（使わない・1回だけ）
+
+    func testDiscardedUnusedTicketTouchesNoAudioDevice() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let recording = try await readyRecording(adapter)
+        fake.log.clear()
+        recording.discard()
+        XCTAssertEqual(fake.log.all, ["port.cancel"], "使わない券が、録音装置・観測・音声セッションに触った")
+    }
+
+    func testTicketStartsOnce() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let recording = try await readyRecording(adapter)
+        _ = try start(recording)
+        XCTAssertThrowsError(try start(recording), "2回目の開始が通った") { error in
+            XCTAssertEqual(error as? SpeechFailure, .failed("音声認識の準備ができていません"))
+        }
+        recording.cancel()
+    }
+
+    func testDiscardedTicketStopsItsRecognizerAndCannotStart() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let steps = FakeAnalyzerSteps()
+        let recording = Recording(platform: fake, port: TranscriptionRun(steps: steps), registry: adapter)
+        recording.discard()
+        let stopped = await waitUntil { steps.cancelCount == 1 }
+        XCTAssertTrue(stopped, "捨てた券の認識器が止まっていない")
+        expectStartFailure(recording, "捨てた券が、始まった")
+        XCTAssertEqual(steps.cancelCount, 1, "認識器が2回止められた")
+    }
+
+    func testTwoTicketsAreIndependent() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let first = try await readyRecording(adapter)
+        let second = try await readyRecording(adapter)
+        let started = try start(first)
+        second.discard()   // 使わない方の券を捨てる。始めた方には触らない
+        XCTAssertEqual(fake.ports[1].cancelCount, 1)
+        XCTAssertEqual(fake.ports[0].cancelCount, 0, "捨てた券が、始めた録音を止めた")
+        try feedOneFrame(fake.tapBlock)
+        started.stopAudio()
+        XCTAssertEqual(fake.ports[0].endAudioCount, 1, "始めた録音が、止められていない")
+    }
+
+    // MARK: 認識の段（本物の TranscriptionRun に偽の段を入れた組み合わせ）
+
+    func testRunFinishedThenCancelBeforeAdoptionIsCancelled() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let started = try start(try await readyRecording(adapter))
+        try feedOneFrame(fake.tapBlock)
+        started.stopAudio()
+        fake.ports[0].finish(.finished("確定"))   // 認識は成功を決めた。まだ MainActor は採っていない
+        started.cancel()                           // 採る前に取り消す（同じ MainActor の中で、続けて行う）
+        do {
+            _ = try await valueWithin(Task { try await started.result() })
+            XCTFail("取り消した後に、成功が採られた")
+        } catch {
+            XCTAssertEqual(error as? SpeechFailure, .failed(""))
+        }
+    }
+
+    func testRunFinishedAdoptedThenCancelStaysSucceeded() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let started = try start(try await readyRecording(adapter))
+        try feedOneFrame(fake.tapBlock)
+        started.stopAudio()
+        fake.ports[0].finish(.finished("採った"))
+        let adopted = try await valueWithin(Task { try await started.result() })
+        XCTAssertEqual(adopted, "採った")
+        started.cancel()
+        let afterCancel = try await valueWithin(Task { try await started.result() })
+        XCTAssertEqual(afterCancel, "採った", "採った後の取り消しで、結果が変わった")
+    }
+
+    func testFailureRacingCancelCleansUpOnce() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let steps = FakeAnalyzerSteps(readError: SpeechFailure.failed("認識の失敗"))
+        let recording = Recording(platform: fake, port: TranscriptionRun(steps: steps), registry: adapter)
+        let started = try start(recording)
+        try feedOneFrame(fake.tapBlock)
+        let failedAndStopped = await waitUntil { steps.cancelCount == 1 }   // 認識が自分で失敗し、認識器が止められた
+        XCTAssertTrue(failedAndStopped, "認識の失敗が、認識器を止めていない")
+        started.cancel()   // 失敗と取り消しが続けて起きても、片付けは1回
+        started.cancel()
+        XCTAssertEqual(fake.log.all.filter { $0 == "tap.remove" }.count, 1, "片付けが2回行われた")
+        XCTAssertEqual(steps.cancelCount, 1, "認識器が2回止められた")
+    }
+
+    func testOSErrorTextReachesResult() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let error = NSError(domain: "AnalyzerTest", code: 7, userInfo: [NSLocalizedDescriptionKey: "認識エラー"])
+        let steps = FakeAnalyzerSteps(readError: error)
+        let recording = Recording(platform: fake, port: TranscriptionRun(steps: steps), registry: adapter)
+        let started = try start(recording)
+        try feedOneFrame(fake.tapBlock)
+        started.stopAudio()
+        do {
+            _ = try await valueWithin(Task { try await started.result() })
+            XCTFail("認識のエラーが、結果として返った")
+        } catch {
+            XCTAssertEqual(error as? SpeechFailure, .failed("認識エラー"))
+        }
+    }
+
+    // MARK: 終わりは1回だけ決まる
+
+    func testFirstEndWins() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let started = try start(try await readyRecording(adapter))
+        try feedOneFrame(fake.tapBlock)
+        started.stopAudio()
+        fake.ports[0].finish(.finished("一つ目"))
+        let got = try await valueWithin(Task { try await started.result() })
+        XCTAssertEqual(got, "一つ目")
+        started.cancel()
+        XCTAssertEqual(fake.ports[0].cancelCount, 0, "成功が決まった後の取り消しが、認識器を止めた")
+
+        let second = try start(try await readyRecording(adapter))
+        try feedOneFrame(fake.tapBlock)
+        second.cancel()
+        fake.ports[1].finish(.finished("遅い"))   // 取り消しの後に来た結果は、採らない
+        do {
+            _ = try await valueWithin(Task { try await second.result() })
+            XCTFail("取り消した後の結果が返った")
+        } catch {
+            XCTAssertEqual(error as? SpeechFailure, .failed(""))
+        }
+    }
+
+    func testFinishedRunEndsTheWait() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let started = try start(try await readyRecording(adapter))
+        try feedOneFrame(fake.tapBlock)
+        started.stopAudio()
+        let waiting = Task { try await started.result() }
+        let waitingBegan = await waitUntil { fake.ports[0].resultCalls == 1 }
+        XCTAssertTrue(waitingBegan)
+        fake.ports[0].finish(.finished("終わり"))
+        let got = try await valueWithin(waiting)
+        XCTAssertEqual(got, "終わり", "結果が決まったのに、待ちが終わらない")
+    }
+}
