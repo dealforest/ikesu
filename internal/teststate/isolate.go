@@ -7,13 +7,19 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
-// childRoots names the folder for the roots of test binaries that a test starts.
-// These are often killed before they can remove their root: the first one does it.
+// childRoots names the folder where the test binaries that a test starts note
+// their root, in a file named by their process. They are often killed before they
+// can remove it: the first one does it for those that have ended.
 const childRoots = "TESTSTATE_CHILD_ROOTS"
+
+const rootPrefix = "/tmp/ikesu-test-"
 
 // Run isolates defaults before any tests or their child processes execute.
 // Short roots also keep macOS Unix socket paths within the OS limit.
@@ -36,18 +42,27 @@ func Run(run func() int) (code int) {
 			return 1
 		}
 	}
-	root, err := newRoot()
+	root, err := os.MkdirTemp(filepath.Dir(rootPrefix), filepath.Base(rootPrefix))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ikesu test isolation:", err)
 		return 1
 	}
-	if os.Getenv(childRoots) == "" {
+	note := filepath.Join(os.Getenv(childRoots), strconv.Itoa(os.Getpid()))
+	if os.Getenv(childRoots) == "" || os.WriteFile(note, []byte(root), 0o600) != nil {
+		// This is the first one, or the first one has ended.
 		children := root + "c"
 		if err := errors.Join(os.Mkdir(children, 0o700), os.Setenv(childRoots, children)); err != nil {
 			fmt.Fprintln(os.Stderr, "ikesu test isolation:", err)
 			return 1
 		}
-		defer func() { _ = os.RemoveAll(children) }() // a child may still write there
+		defer func() {
+			if err := removeChildRoots(children); err != nil {
+				fmt.Fprintln(os.Stderr, "ikesu test cleanup:", err)
+				code = 1
+			}
+		}()
+	} else {
+		defer os.Remove(note) // after the root
 	}
 	defer func() {
 		if err := os.RemoveAll(root); err != nil {
@@ -91,13 +106,51 @@ func Run(run func() int) (code int) {
 	return run()
 }
 
-func newRoot() (string, error) {
-	if parent := os.Getenv(childRoots); parent != "" {
-		if root, err := os.MkdirTemp(parent, ""); err == nil {
-			return root, nil
-		} // the parent has ended
+// ended also takes note of the end of a child that nobody waited for.
+func ended(pid int) bool {
+	if got, err := syscall.Wait4(pid, nil, syscall.WNOHANG, nil); err == nil && got == pid {
+		return true
 	}
-	return os.MkdirTemp("/tmp", "ikesu-test-")
+	return syscall.Kill(pid, 0) != nil
+}
+
+// removeChildRoots leaves the root of a child that still runs, and its note.
+func removeChildRoots(children string) error {
+	notes, err := os.ReadDir(children)
+	if err != nil {
+		return err
+	}
+	running, deadline := false, time.Now().Add(time.Second)
+	for _, note := range notes {
+		pid, err := strconv.Atoi(note.Name())
+		if err != nil {
+			return err
+		}
+		for !ended(pid) && time.Now().Before(deadline) { // it may just have been killed
+			time.Sleep(10 * time.Millisecond)
+		}
+		if !ended(pid) {
+			running = true
+			continue
+		}
+		path := filepath.Join(children, note.Name())
+		root, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if strings.HasPrefix(string(root), rootPrefix) { // else it ended while it wrote the note
+			if err := os.RemoveAll(string(root)); err != nil {
+				return err
+			}
+		}
+		if err := os.Remove(path); err != nil {
+			return err
+		}
+	}
+	if running {
+		return nil
+	}
+	return os.Remove(children)
 }
 
 func TempDir(t *testing.T) string {
