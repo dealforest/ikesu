@@ -137,6 +137,8 @@ enum RecordingEnd: Equatable {
     private var observer: Int?
     /// 結果を待つ Task（port.result() を読むのは、ここだけ）。録音装置を持つ間は、この Task が録音を生かす
     private var waiter: Task<Void, Never>?
+    /// 途中の文字を読む Task（終わったら取り消す）
+    private var partialTask: Task<Void, Never>?
     private var onEvent: (@MainActor (SpeechEvent) -> Void)?
 
     init(platform: any AnalyzerPlatform, port: any TranscriptionPort, registry: any AudioOwnerRegistry) {
@@ -170,11 +172,24 @@ enum RecordingEnd: Equatable {
             throw error
         }
         phase = .recording
+        let partials = port.partials
+        partialTask = Task { [weak self] in
+            for await text in partials {
+                guard let self else { return }
+                self.partialArrived(text)
+            }
+        }
         waiter = Task { [self] in
             let run = await self.port.result()
             self.resultArrived(run)
         }
         return self
+    }
+
+    /// 途中の文字。録音中だけ知らせる（止めた後・終わった後は、捨てる）
+    private func partialArrived(_ text: String) {
+        guard end == nil, phase == .recording else { return }
+        onEvent?(.partial(text))
     }
 
     /// 録音を止める（同期）。録音装置を片付け、音の受け付けを閉じる。止めた後も、結果は待ち続ける
@@ -231,6 +246,8 @@ enum RecordingEnd: Equatable {
     private func finish(_ end: RecordingEnd) {
         guard self.end == nil else { return }
         self.end = end
+        partialTask?.cancel()
+        partialTask = nil
         let wasHolding = holdsAudio
         releaseAudio(endAudio: false)   // 録音装置を持っていれば、認識器もここで止める
         // 録音装置を持っていなかった時も、認識器は止める（成功の時は、結果が来ているので止めない）

@@ -17,9 +17,13 @@ final class FakeTranscriptionPort: TranscriptionPort, Sendable {
     private struct Counts: Sendable { var accepted = 0, endAudio = 0, cancel = 0, result = 0 }
     private let counts = OSAllocatedUnfairLock(initialState: Counts())
 
+    private let partialsIn: AsyncStream<String>.Continuation
+
     init(log: SpeechCallLog) {
         self.log = log
-        partials = AsyncStream<String> { $0.finish() }
+        let partialMade = AsyncStream.makeStream(of: String.self, bufferingPolicy: .bufferingNewest(1))
+        partials = partialMade.stream
+        partialsIn = partialMade.continuation
         let made = AsyncStream.makeStream(of: RunEnd.self, bufferingPolicy: .bufferingNewest(1))
         outcome = made.stream
         outcomeIn = made.continuation
@@ -48,6 +52,9 @@ final class FakeTranscriptionPort: TranscriptionPort, Sendable {
         for await end in outcome { return end }
         return .cancelled
     }
+
+    /// 試験が、途中の文字を流す（認識器が文字を変えた時の知らせ）
+    func emitPartial(_ text: String) { partialsIn.yield(text) }
 
     /// 試験が、認識の結果を決める（先に決まったものだけが届く）
     func finish(_ end: RunEnd) {
@@ -481,6 +488,32 @@ struct NotReady: Error {}
         }
         XCTAssertEqual(fake.log.all, ["deactivation.observe", "session.activate", "deactivation.stop", "tap.remove",
                                       "engine.stop", "port.cancel", "session.restore"], "中断の後も、次の段へ進んだ")
+    }
+
+    /// 途中の文字は、録音中だけ知らせる。止めた後・取り消した後に届いても、知らせない（V5b）
+    func testPartialIsReportedWhileRecordingOnly() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        var events: [SpeechEvent] = []
+        let recording = try await readyRecording(adapter)
+        let started = try recording.start(onEvent: { events.append($0) })
+        fake.ports[0].emitPartial("途中")
+        let shown = await waitUntil { events.count == 1 }
+        XCTAssertTrue(shown, "録音中の途中の文字が、知らせられていない")
+        XCTAssertEqual(events, [.partial("途中")])
+        try feedOneFrame(fake.tapBlock)
+        started.stopAudio()
+        fake.ports[0].emitPartial("止めた後")
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertEqual(events, [.partial("途中")], "止めた後の文字を知らせた")
+        let second = try await readyRecording(adapter)
+        var secondEvents: [SpeechEvent] = []
+        let secondStarted = try second.start(onEvent: { secondEvents.append($0) })
+        second.cancel()
+        fake.ports[1].emitPartial("取り消した後")
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertEqual(secondEvents, [], "取り消した後の文字を知らせた")
+        _ = secondStarted
     }
 
     func testCancelCleansUpInTheSameOrderAsStop() async throws {
