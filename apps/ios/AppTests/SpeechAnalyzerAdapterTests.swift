@@ -299,6 +299,28 @@ final class AudioTapRunner: NSObject {
     }
 }
 
+/// 結果を、門の向こうで、決めた値で返す認識の列の偽物（取り消しの後に遅れて届く結果を、試験が作る）
+final class GatedResultPort: TranscriptionPort, Sendable {
+    let partials = AsyncStream<String> { $0.finish() }
+    private let log: SpeechCallLog
+    private let gate: TestGate
+    private let late: RunEnd
+    init(log: SpeechCallLog, gate: TestGate, late: RunEnd) {
+        self.log = log
+        self.gate = gate
+        self.late = late
+    }
+    func begin() {}
+    func append(_ frame: TapFrame) {}
+    func endAudio() { log.add("port.endAudio") }
+    func cancel() { log.add("port.cancel") }
+    func result() async -> RunEnd {
+        await gate.wait()
+        return late
+    }
+    var acceptedFrames: Int { 0 }
+}
+
 /// 準備の Task を持つ箱（試験が、待っている間に取り消すため）
 @MainActor final class PrepareTask {
     var task: Task<SpeechReadiness, Never>?
@@ -1025,33 +1047,47 @@ struct NotReady: Error {}
         XCTAssertEqual(events, [], "止めた後の中断を知らせた")
     }
 
-    /// 認識の失敗が先に届いていれば、後のシステムの中断は知らせない（失敗の1回だけ）（V5b）
+    /// 失敗の後に、保存していた中断の閉包が遅れて届いても、知らせは失敗の1回だけ。結果と片付けの記録は全体で1組（V5a 指摘7）
     func testFailureThenDeactivationReportsOnlyFailure() async throws {
         let fake = FakeAnalyzerPlatform()
         let adapter = SpeechAnalyzerAdapter(platform: fake)
         var events: [SpeechEvent] = []
         let started = try await readyRecording(adapter).start(onEvent: { events.append($0) })
+        fake.log.clear()
         fake.port(0).finish(.failed("先の失敗"))
-        let reported = await waitUntil { events.count == 1 }
-        XCTAssertTrue(reported)
-        fake.fireDeactivation()
-        for _ in 0..<50 { await Task.yield() }
-        XCTAssertEqual(events, [.failed("先の失敗")])
+        do {
+            _ = try await valueWithin(Task { try await started.result() })
+            XCTFail("失敗した録音が、成功になった")
+        } catch {
+            XCTAssertEqual(error as? SpeechFailure, .failed("先の失敗"))
+        }
+        fake.fireRetiredDeactivation()   // 観測を外した後に、保存していた閉包が届く
+        XCTAssertEqual(events, [.failed("先の失敗")], "失敗の後の中断を、知らせた")
+        XCTAssertEqual(fake.log.all, cancelOrder, "片付けの記録が、1組になっていない")
         _ = started   // 取っ手を持ち続ける（手放すと、録音は片付く）
     }
 
-    /// システムの中断が先に来ていれば、後の認識の失敗は知らせない（中断の1回だけ）（V5b）
-    func testDeactivationThenFailureReportsOnlyInterrupted() async throws {
+    /// システムの中断が先に来ていれば、遅れて届いた認識の失敗は知らせない。結果も片付けの記録も1組（V5b・V5a 指摘7）
+    func testDeactivationThenLateFailureReportsOnlyInterrupted() async throws {
         let fake = FakeAnalyzerPlatform()
         let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let gate = TestGate()
+        let port = GatedResultPort(log: fake.log, gate: gate, late: .failed("後の失敗"))
         var events: [SpeechEvent] = []
-        let started = try await readyRecording(adapter).start(onEvent: { events.append($0) })
+        let recording = Recording(platform: fake, port: port, registry: adapter)
+        _ = try recording.start(onEvent: { events.append($0) })
+        fake.log.clear()
         fake.fireDeactivation()
         XCTAssertEqual(events, [.interrupted])
-        fake.port(0).finish(.failed("後の失敗"))
-        for _ in 0..<50 { await Task.yield() }
-        XCTAssertEqual(events, [.interrupted])
-        _ = started   // 取っ手を持ち続ける（手放すと、録音は片付く）
+        gate.open()   // 後の失敗を、門の向こうから遅れて返す
+        do {
+            _ = try await valueWithin(Task { try await recording.result() })
+            XCTFail("中断された録音が、成功になった")
+        } catch {
+            XCTAssertEqual(error as? SpeechFailure, .failed(""), "中断の後の結果が、中断と違う文になった")
+        }
+        XCTAssertEqual(events, [.interrupted], "中断の後の失敗を、知らせた")
+        XCTAssertEqual(fake.log.all, cancelOrder, "片付けの記録が、1組になっていない")
     }
 
     /// 失敗が届いて待っている間に、システムの中断が先に処理されたら、中断の1回だけ（同じ場の順番を試す）（V5b）
