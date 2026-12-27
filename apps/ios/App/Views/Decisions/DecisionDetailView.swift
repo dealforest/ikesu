@@ -46,7 +46,7 @@ struct DecisionDetailView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    ForEach(indexedParts(parts)) { keyed in
+                    ForEach(Self.indexedParts(parts)) { keyed in
                         if keyed.spokenStart {
                             partView(keyed.part)
                                 .accessibilityAddTraits(.isHeader)
@@ -108,7 +108,8 @@ struct DecisionDetailView: View {
         .preference(key: AnswerBarHeight.self, value: !detail.locked && barPinned ? barHeight : 0)
     }
 
-    private func indexedParts(_ parts: [DecisionPart]) -> [IndexedPart] {
+    /// 試験から見えるように static（internal）。並びの名前と、読み上げを始める部品をここで決める
+    static func indexedParts(_ parts: [DecisionPart]) -> [IndexedPart] {
         let keys = DecisionPresentation.partKeys(parts)
         let start = DecisionPresentation.spokenStart(parts)
         return parts.enumerated().map { IndexedPart(key: keys[$0.offset], part: $0.element, spokenStart: $0.offset == start) }
