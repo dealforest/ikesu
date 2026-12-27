@@ -26,16 +26,16 @@ struct ScreenView: View {
     /// 📎 の選択（追加のキーの .pickFile）の入口を入れるため、画面のモデルの入れ物を受け取る（作るのは IkesuApp.init だけ）
     let models: ScreenModels
 
-    @State private var box = HardwareKeyBox()
+    @State var box = HardwareKeyBox()
     @State private var picks = PickerSheetState<SendTarget>()
     @State private var flag = KeyboardFocusFlag()
     @State private var waits = PickWaitState()
     @Environment(\.scenePhase) private var phase
     @Environment(\.verticalSizeClass) private var height
-    @FocusState private var inputFocused: Bool
-    @State private var barWidth: CGFloat = 0
+    @FocusState var inputFocused: Bool
+    @State var barWidth: CGFloat = 0
     /// 下の安全領域（キーボードが出ている間は、その高さ）
-    @State private var safeBottom: CGFloat = 0
+    @State var safeBottom: CGFloat = 0
     /// 追加のキーのいちばん長い名前（BKSP・CTRL）の、今の文字の大きさでの幅
     @ScaledMetric(relativeTo: .callout) private var keyLabelWidth = 44.0
 
@@ -54,7 +54,7 @@ struct ScreenView: View {
     /// 設定か、狭い幅のパネル（シート）か、ビューアが前にある（待たせている選ぶ依頼を捨てる判断。ほかでは使わない）
     private var frontTaken: Bool { app.ui.showSettings || (app.ui.showDecisions && app.ui.compactWidth) || viewer.hasContent }
     /// 上に何かが出ている（設定・狭い幅のパネル・PC の画面の短いシートと選ぶ画面・ビューア）
-    private var presenting: Bool {
+    var presenting: Bool {
         KeyGate.stops(overlayHost: app.overlayHost, viewerHasContent: viewer.hasContent, pickPending: pickPending)
     }
     /// 端末をキーボードで縮めるか（1つの値）
@@ -64,8 +64,8 @@ struct ScreenView: View {
     }
 
     /// 縦が短い画面（横向きの iPhone）
-    private var shortHeight: Bool { height == .compact }
-    private var keyLayout: KeyLayout {
+    var shortHeight: Bool { height == .compact }
+    var keyLayout: KeyLayout {
         KeyLayout.resolve(compactHeight: shortHeight, width: barWidth, labelWidth: keyLabelWidth)
     }
     /// 上の帯と下の段の、文字の大きさの上限。縦が短い画面では、これより大きいと、キーボードを出した時に、上の帯と端末が画面の外へ出る
@@ -127,49 +127,6 @@ struct ScreenView: View {
                 TestMark(id: "mark.screen.accepts")
             }
         }
-    }
-
-    /// 追加のキーと、いつも出ている1行（ESC・入力欄・🎤・⏎）
-    private var bottomArea: some View {
-        VStack(spacing: 4) {
-            ExtraKeysView(keys: keys, layout: keyLayout, hideKeyboard: inputFocused ? { hideKeyboard() } : nil)
-            voiceMessage
-            InputLineView(input: input, keys: keys, placeholder: screen.inputPlaceholder,
-                          enabled: screen.inputFieldEnabled, stacked: keyLayout == .grid, stopped: presenting, focus: $inputFocused) {
-                voiceButton
-            }
-        }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
-        .padding(.horizontal, 8)
-        .padding(.bottom, WindowEdge.bottomGap(isPad: UIDevice.current.userInterfaceIdiom == .pad && !shortHeight, safeBottom: safeBottom))   // iPad は、いつも縦が短くない
-    }
-
-    /// 🎤の持ち主は、この PC の画面（source）
-    private var voiceOwner: VoiceModel.Owner { .screen(source: app.screen.source ?? "") }
-
-    /// 🎤。押せるかは VoiceModel.buttonEnabled の1つだけで決める。理由の文は、下の行の上に出す（ここには出さない）
-    private var voiceButton: some View {
-        VoiceButton(voice: voice, owner: voiceOwner, canStart: true, start: { models.startVoice() }, showsMessage: false)
-            .accessibilityIdentifier("screen.voice")
-    }
-
-    /// 🎤 の理由の文。入力欄の幅を取らず、入力欄の行の上に折り返して出す（判定は VoiceButton.shownMessage の1つ）
-    @ViewBuilder private var voiceMessage: some View {
-        if let message = VoiceButton.shownMessage(voice, owner: voiceOwner) {
-            Text(message)
-                .font(.footnote)
-                .foregroundStyle(.red)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("screen.voice.message")
-                .background(TestMark(id: "mark.screen.voice.message"))
-        }
-    }
-
-    /// キーボードを閉じる（ボタンは ExtraKeysView が、入力欄にフォーカスがある間だけ出す）
-    private func hideKeyboard() {
-        inputFocused = false
-        box.controller?.takeKeys()
     }
 
     /// 📎 の選択（写真・ファイル・やめる）。押したら、先に選ぶ依頼を作ってから閉じる（閉じる知らせで、待たせていた依頼を出す）
