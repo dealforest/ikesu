@@ -223,41 +223,42 @@ import IkesuFeatures
         defer { window.isHidden = true }
         _ = await answerMarkMinY(window)
         let view = try XCTUnwrap(findTextView(in: window), "コメントの欄がある（対照）")
-        // 本当に編集を始める（第一応答者になり、文字を打つ）
+        // 本当に編集を始める（第一応答者になり、文字を打つ）。カーソルは文の途中（「途」と「中」の間）に置く
         window.makeKey()
         XCTAssertTrue(view.becomeFirstResponder(), "前提: 編集を始められる")
         let editing = await settle { view.isFirstResponder }
         XCTAssertTrue(editing, "前提: 第一応答者になっている")
-        view.insertText("途中")
-        let typed = await settle { panel.detail?.draft.text == "途中" }
+        view.insertText("途中の文")
+        view.selectedRange = NSRange(location: 1, length: 0)
+        let typed = await settle { panel.detail?.draft.text == "途中の文" }
         XCTAssertTrue(typed)
         let detail = panel.detail
         let caret = view.selectedRange
-        // 質問のラベルだけを足す（欄は編集できるまま）。部品が入り、描き直されて欄の位置が動くまで待つ
-        let beforeLabel = view.convert(view.bounds, to: window).minY
+        // 質問のラベルだけを足す（欄は編集できるまま）。ラベルの印が窓に出るまで待つ（欄の位置では待たない）
         guard case .object(var withQuestion) = decisionItem("d0") else { return XCTFail("形") }
         withQuestion["question_label"] = .string("質問です")
         link.emit(.message(jmsg("snapshot", ["decisions": .array([.object(withQuestion)])])))
-        try await waitFor { hasPart(panel.detail) { if case .questionLabel = $0 { return true }; return false } }
-        let movedLabel = await viewMoved(view, from: beforeLabel, in: window)
-        XCTAssertTrue(movedLabel, "質問のラベルが足されたら、コメントの欄の位置が変わる（描き直しの後で見る）")
+        let label = await testMarkAppears("mark.decisions.question", in: window)
+        XCTAssertNotNil(label, "質問のラベルが窓に出る")
         XCTAssertTrue(findTextView(in: window) === view, "質問のラベルが足されても、同じ UITextView の実体")
-        XCTAssertEqual(view.text, "途中")
-        XCTAssertEqual(view.selectedRange, caret, "カーソルの位置は同じ")
+        XCTAssertEqual(view.text, "途中の文")
+        XCTAssertEqual(view.selectedRange, caret, "カーソルの位置は文の途中のまま")
         XCTAssertTrue(view.isFirstResponder, "編集できるまま、第一応答者")
-        // 閲覧のみの帯を足す（欄は無効になる）。実体と文字は同じ
-        let beforeBanner = view.convert(view.bounds, to: window).minY
-        link.emit(.message(jmsg("snapshot", ["decisions": .array([decisionItem("d0", readOnly: true)])])))
-        try await waitFor { hasPart(panel.detail) { if case .readOnlyBanner = $0 { return true }; return false } }
-        let movedBanner = await viewMoved(view, from: beforeBanner, in: window)
-        XCTAssertTrue(movedBanner, "帯が足されたら、コメントの欄の位置が変わる（描き直しの後で見る）")
+        // 閲覧のみの帯を足す（欄は無効になる）。帯の印が出るまで待つ。質問のラベルは残る
+        var withBanner = withQuestion
+        withBanner["offline_readonly"] = .bool(true)
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([.object(withBanner)])])))
+        let banner = await testMarkAppears("mark.decisions.readonly", in: window)
+        XCTAssertNotNil(banner, "閲覧のみの帯が窓に出る")
+        let labelStill = await testMarkAppears("mark.decisions.question", in: window)
+        XCTAssertNotNil(labelStill, "閲覧のみの帯を足しても、質問のラベルは残る")
         XCTAssertTrue(findTextView(in: window) === view, "閲覧のみの帯が足されても、同じ UITextView の実体")
-        XCTAssertEqual(findTextView(in: window)?.text, "途中")
+        XCTAssertEqual(findTextView(in: window)?.text, "途中の文")
         // SwiftUI の .disabled は UITextView の isEditable を変えない（上の読み取りの試験と同じ）。書けないことを、文字で見る
         view.insertText("x")
-        let untouched = await staysFalse { panel.detail?.draft.text == "途中x" }
+        let untouched = await staysFalse { panel.detail?.draft.text == "途中の文x" }
         XCTAssertTrue(untouched, "閲覧のみになった欄では、打っても下書きに入らない")
-        XCTAssertEqual(findTextView(in: window)?.text, "途中", "欄の文字は「途中」のまま")
+        XCTAssertEqual(findTextView(in: window)?.text, "途中の文", "欄の文字は元のまま")
         XCTAssertTrue(panel.detail === detail, "同じ詳細のまま")
     }
 
@@ -300,7 +301,6 @@ import IkesuFeatures
         detail?.parts.contains(where: match) ?? false
     }
 
-    /// 開いた判断待ちは、読み上げの焦点を1回だけ入れる（詳細1つにつき1回）。別の判断待ちを開くと、新しい詳細で、また1回入る
     /// 読み上げの焦点の試験の土台: 判断待ちが2つ。幅は狭い（シート）か広い（横に並ぶ）
     private func focusFixture(compact: Bool) async throws -> (AppModel, FakeLink, DecisionsPanelModel, VoiceModel) {
         let (app, _, link, panel, voice) = try await fixture([decisionItem("d0"), decisionItem("d1")])
@@ -392,7 +392,8 @@ import IkesuFeatures
         for width in [UserInterfaceSizeClass.regular, .compact, .regular] {
             box.width = width
             let compact = width == .compact
-            _ = await stableFor5Frames { (window.rootViewController?.presentedViewController != nil) == compact }
+            let switched = await stableFor5Frames { (window.rootViewController?.presentedViewController != nil) == compact }
+            XCTAssertTrue(switched, "\(width): 幅の切り替えが移り終わる")
             XCTAssertTrue(panel.detail === detail, "\(width): 詳細は開いたまま")
         }
         XCTAssertEqual(detail.headingFocusEntries, 1, "幅を往復しても、初めの1回だけ")
@@ -444,6 +445,12 @@ import IkesuFeatures
         let text = try String(contentsOf: source, encoding: .utf8)
         XCTAssertFalse(text.contains("accessibilityDefaultFocus"), "既定の焦点を使わない")
         XCTAssertTrue(text.contains("accessibilityFocused($spokenHeading)"), "対照: 明示の焦点は付いている")
+        // 読み上げの焦点への代入は1か所だけ（enterSpokenHeading の中）。VoiceOver が動かない試験からは見えないので、ソースの文字で見る
+        XCTAssertEqual(text.components(separatedBy: "spokenHeading = true").count - 1, 1, "代入は1か所だけ")
+        let start = try XCTUnwrap(text.range(of: "private func enterSpokenHeading() {"))
+        let rest = text[start.upperBound...]
+        let end = try XCTUnwrap(rest.range(of: "\n    }\n"))
+        XCTAssertTrue(rest[..<end.lowerBound].contains("spokenHeading = true"), "その1か所は enterSpokenHeading の中")
     }
 
     /// コメントの欄にフォーカスがあると commentFocused が true。詳細を閉じると false
@@ -1481,7 +1488,8 @@ import IkesuFeatures
         for width in [UserInterfaceSizeClass.compact, .regular] {
             box.width = width
             let compact = width == .compact
-            _ = await stableFor5Frames { (window.rootViewController?.presentedViewController != nil) == compact }
+            let switched = await stableFor5Frames { (window.rootViewController?.presentedViewController != nil) == compact }
+            XCTAssertTrue(switched, "\(width): 幅の切り替えが移り終わる")
             XCTAssertEqual(detail.reservedMargin, largest, "\(width): 余白は減らない（前の最大 \(largest)）")
             XCTAssertTrue(panel.detail === detail, "\(width): 詳細は開いたまま")
         }
@@ -1498,24 +1506,23 @@ import IkesuFeatures
         let app = rig.app
         app.setDecisionsShown(true)
         ScreenModel(app: app).panelLayoutChanged(shown: true, compactWidth: true)
-        let detail = try XCTUnwrap(panel.detail)
+        app.showToast("一時の知らせ")
         let box = HeightBox(height: 800)
         let window = try mountForTest(HeightHost(box: box, width: 375,
             content: DecisionsPanel(app: app, panel: panel, voice: voice)
                 .modifier(OverlayPresenter(app: app, viewer: rig.viewer, host: .panel))))
         defer { window.isHidden = true }
+        let shown = await testMarkAppears("mark.screen.toast", in: window)
+        XCTAssertNotNil(shown, "前提: 知らせが出ている")
+        let detail = try XCTUnwrap(panel.detail)
         let pinned = await settle { framesOf("mark.decisions.answer", in: window).count == 1 && framesOf("mark.decisions.summary", in: window).count == 1 }
         XCTAssertTrue(pinned, "前提: 見えている高さ 800pt で、固定している")
-        app.showToast("一時の知らせ")
-        _ = await testMarkAppears("mark.screen.toast", in: window)
-        rig.w.clock.advance(by: .seconds(4))
-        let gone = await testMarkDisappears("mark.screen.toast", in: window)
-        XCTAssertTrue(gone, "前提: 固定している間に知らせが出て、消えた")
+        let zeroWhilePinned = await stableFor5Frames { detail.reservedMargin == 0 }
+        XCTAssertTrue(zeroWhilePinned, "固定している間は、知らせの高さを余白に数えない")
         box.height = 300
-        await quiet()
-        XCTAssertEqual(detail.reservedMargin, 0, "固定が外れた時に、もう知らせが無ければ、余白は付かない")
+        let counted = await settle { detail.reservedMargin > 0 }
+        XCTAssertTrue(counted, "固定が外れた時に、まだ出ている知らせの高さを数える")
     }
-
     /// 権限の行の名前は、見出しの文字（コマンド・理由）で決まる。理由が後から足されても、コマンドの名前は変わらない
     func testCommandKeyStaysWhenReasonIsAdded() throws {
         guard case .object(var before) = decisionItem("d0") else { return XCTFail("形") }
@@ -1531,6 +1538,23 @@ import IkesuFeatures
         XCTAssertEqual(commandKey(beforeParts), "permission:コマンド#0", "前提: 理由の前はコマンドが #0")
         XCTAssertEqual(commandKey(afterParts), "permission:コマンド#0", "理由が足されても、コマンドの名前は変わらない")
         XCTAssertNotNil(afterParts.first { if case .permission(let label, _) = $0.part { return label == "理由" }; return false }, "対照: 理由の行が増えた")
+    }
+
+    /// 警告の名前は、その文で決まる。再承認の警告がある詳細に「マシンに接続できない」が後から足され、また消えても、再承認の警告の名前は同じ
+    func testWarningKeyStaysWhenAnotherWarningComesAndGoes() throws {
+        func keys(machineDown: Bool) -> [String] {
+            guard case .object(var item) = decisionItem("d0") else { return [] }
+            item["reauth_url"] = .string("https://example.test/reauth")
+            if machineDown { item["machine_down"] = .bool(true) }
+            return DecisionDetailView.indexedParts(DecisionPresentation.parts(item: .object(item), locked: false, readOnly: false, connected: true)).map(\.key)
+        }
+        func reauthKey(_ ks: [String]) -> String? { ks.first { $0.hasPrefix("warning:SSH の再承認") } }
+        let before = keys(machineDown: false)
+        let with = keys(machineDown: true)
+        XCTAssertNotNil(with.first { $0.hasPrefix("warning:出どころ") }, "対照: 接続できない警告が足された")
+        XCTAssertNotNil(reauthKey(before), "前提: 再承認の警告の名前がある")
+        XCTAssertEqual(reauthKey(before), reauthKey(with), "足されても、再承認の警告の名前は同じ")
+        XCTAssertEqual(reauthKey(before), reauthKey(keys(machineDown: false)), "消えても、同じ名前")
     }
 
     /// 幅の区分を、広い → 狭い → 広いと切り替える（固定しない = 文字が最大）。各幅で、末尾まで動かすと両方のボタンが、知らせ・取得の表示と重ならず、窓の中に見える
@@ -1552,20 +1576,8 @@ import IkesuFeatures
             let compact = width == .compact
             let moved = await stableFor5Frames { (window.rootViewController?.presentedViewController != nil) == compact }
             XCTAssertTrue(moved, "\(width): 移り終わらない [\(debugFrames(window))]")
-            var clear = false
-            let deadline = ContinuousClock.now + .seconds(3)
-            while ContinuousClock.now < deadline {
-                await scrollDetailToEnd("mark.decisions.answer", in: window)
-                if let a = framesOf("mark.decisions.answer", in: window).first,
-                   let l = framesOf("mark.decisions.later", in: window).first,
-                   let t = framesOf("mark.screen.toast", in: window).first,
-                   let m = framesOf("mark.media.progress", in: window).first,
-                   [a, l].allSatisfy({ !$0.intersects(t) && !$0.intersects(m) }) {
-                    clear = true
-                    break
-                }
-                try? await Task.sleep(for: .milliseconds(50))
-            }
+            await scrollDetailToEnd("mark.decisions.answer", in: window)
+            let clear = await stableFor5Frames { bothButtonsClear(window) }
             XCTAssertTrue(clear, "\(width): 末尾まで動かすと、両方のボタンが知らせ・取得の表示と重ならない [\(debugFrames(window))]")
             XCTAssertEqual(framesOf("mark.decisions.answer", in: window).count, 1, "\(width): 回答するは窓の全体で1つ")
             XCTAssertEqual(framesOf("mark.decisions.later", in: window).count, 1, "\(width): あとでは窓の全体で1つ")
@@ -1574,6 +1586,15 @@ import IkesuFeatures
                 XCTAssertTrue(window.bounds.contains(a) && window.bounds.contains(l), "\(width): 両方のボタンが窓の中に入る [\(debugFrames(window))]")
             }
         }
+    }
+
+    /// 両方のボタンが窓の中にあり、知らせ・取得の表示と重ならない
+    private func bothButtonsClear(_ window: UIWindow) -> Bool {
+        guard let a = framesOf("mark.decisions.answer", in: window).first,
+              let l = framesOf("mark.decisions.later", in: window).first else { return false }
+        let covers = framesOf("mark.screen.toast", in: window) + framesOf("mark.media.progress", in: window)
+        return window.bounds.contains(a) && window.bounds.contains(l)
+            && [a, l].allSatisfy { b in !covers.contains { $0.intersects(b) } }
     }
 
     /// 条件が5回続けて成り立つまで待つ（最大5秒）。一度だけ成り立った所で返さない（移り終わりの途中を見ないため）
