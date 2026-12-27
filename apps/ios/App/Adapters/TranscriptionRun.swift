@@ -245,6 +245,7 @@ final class TranscriptionRun<Steps: RecognitionSteps>: TranscriptionPort {
                     guard tracked.readToEnd.withLock({ $0 }) else { throw SpeechFailure.failed("") }
                     return .success(nil)
                 } catch {
+                    self.settle(.failed(Self.message(of: error)))   // 失敗は、戻る時にその場で結果にする（子の終わりを待たない）
                     return .failure(error)
                 }
             }
@@ -260,6 +261,7 @@ final class TranscriptionRun<Steps: RecognitionSteps>: TranscriptionPort {
                     }
                     return .success(transcript.withLock { $0.confirmed })
                 } catch {
+                    self.settle(.failed(Self.message(of: error)))   // 失敗は、戻る時にその場で結果にする（子の終わりを待たない）
                     return .failure(error)
                 }
             }
@@ -268,8 +270,8 @@ final class TranscriptionRun<Steps: RecognitionSteps>: TranscriptionPort {
                 switch child {
                 case .success(let confirmed):
                     if let confirmed { text = confirmed }
-                case .failure(let error):
-                    settle(.failed(Self.message(of: error)))   // 段の失敗は、受け取ったその場で決める（送り役が先に決めていれば、ここは通らない）
+                case .failure:
+                    break   // 失敗は、子の中で settle 済み（ここでは待ち合わせだけ）
                 }
             }
             settle(.finished(text))   // 3つとも、ふつうに終わった時だけ（失敗が先に通っていれば、通らない）
