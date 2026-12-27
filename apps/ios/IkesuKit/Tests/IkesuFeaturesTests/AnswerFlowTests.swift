@@ -721,8 +721,11 @@ final class AnswerFlowTests: XCTestCase {
         XCTAssertFalse(locked.canAnswer, "鍵の間は、回答を押せない")
 
         let signed = w.key.signing.calls
+        let operates = ansSent(link, "operate").count
         app.unlockTapped()
-        try await waitFor { w.key.signing.calls == signed + 1 && ansSent(link, "operate").count >= 1 }
+        // 認証し直す前の operate が1つ増え、待っている（awaitingOperateOK）になってから、operate_ok を返す
+        try await waitFor { w.key.signing.calls == signed + 1 && ansSent(link, "operate").count == operates + 1
+            && app.connections.sources["A"]?.auth == .awaitingOperateOK }
         link.emit(.message(jmsg("operate_ok")))
         try await waitFor { app.connections.sources["A"]?.auth == .operable }
         // operate_ok の後は、本文が戻る（snapshot）まで見出しだけ。戻ってから開き直す
@@ -737,6 +740,28 @@ final class AnswerFlowTests: XCTestCase {
         XCTAssertEqual(reopened.status, .unknown(sequence: seq), "確認待ちのまま（同じ sequence）")
         XCTAssertNil(reopened.answerSummary, "確認待ちの要約は出ない")
         XCTAssertTrue(reopened.canAnswer, "確認待ちは、本文が戻れば「保存状態を確認」を押せる（操作できるとき）")
+    }
+
+    /// 読み上げの焦点を見出しへ移すかは、扱った鍵の状態との違いで決まる。初回は true。2回目からは、違い・かつ狭い幅の時だけ。
+    /// 広い幅で変わった分も扱ったものとして覚える（後で狭い幅へ替えても、読み直さない）
+    @MainActor func testHeadingFocusFollowsLastHandledLockState() async throws {
+        let (app, w) = startedApp()
+        let link = try await addOperable(app, w, machineOf("A"))
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([ansDetailItem(options: [("o1", "承認")])])])))
+        try await waitFor { app.store.items.count == 1 }
+        let panel = DecisionsPanelModel(app: app)
+        app.setDecisionsShown(true)
+        panel.open(id: "A~d1")
+        let detail = try XCTUnwrap(panel.detail)
+        XCTAssertTrue(detail.headingFocusRequest(locked: false, compactWidth: false), "初めて呼ばれた時は、広い幅でも true")
+        XCTAssertFalse(detail.headingFocusRequest(locked: false, compactWidth: true), "同じ状態のまま狭い幅へ替えても、false")
+        XCTAssertFalse(detail.headingFocusRequest(locked: true, compactWidth: false), "広い幅で鍵が変わった時は false")
+        XCTAssertFalse(detail.headingFocusRequest(locked: true, compactWidth: true), "広い幅で変わった分は扱ったので、狭い幅へ替えても読み直さない")
+        XCTAssertTrue(detail.headingFocusRequest(locked: false, compactWidth: true), "狭い幅で鍵が変わった時は true")
+        XCTAssertFalse(detail.headingFocusRequest(locked: false, compactWidth: true), "変わらなければ、狭い幅でも false")
+        XCTAssertTrue(detail.headingFocusRequest(locked: true, compactWidth: true), "狭い幅へ移る間に変わった時も true")
+        XCTAssertFalse(detail.headingFocusRequest(locked: true, compactWidth: false), "広い幅で変わった分は false")
+        XCTAssertFalse(detail.headingFocusRequest(locked: false, compactWidth: false), "広い幅で変わった分は false（扱った状態を覚える）")
     }
 
     /// 送って結果を待っている間に切れた（再接続待ち）時は、要約を出さない
