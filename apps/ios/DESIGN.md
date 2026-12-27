@@ -201,14 +201,14 @@ OS との境界（`IkesuFeatures` に protocol を置き、`App/Adapters` が実
 決まり:
 
 - `App/Views` に条件分岐で決める処理を書かない（「何を出すか」「押したら何を送るか」はモデルが決める）。`App/Adapters` は、protocol の1つのメソッドが OS の呼び出し1〜数個に対応する薄さにする。変換や判定が要るなら `IkesuFeatures` か `IkesuCore` に移す。
-- `IkesuKit` の `Package.swift` は `swift-tools-version: 6.0`、`platforms: [.iOS("26.0"), .macOS(.v14)]`、言語モードは Swift 6（全ターゲットに `.swiftLanguageMode(.v6)`）。アプリと試験のターゲットも `project.yml` で `SWIFT_VERSION: 6.0` にする。並行処理の取り違えをコンパイラが止める状態で作り始める（宣言の骨組みは、Swift 6 の言語モードで、`IkesuKit`（試験を含む）もアプリ側もエラー 0・警告 0 で通ることを確かめた）。`@unchecked Sendable`・`nonisolated(unsafe)`・`@preconcurrency` で通さない。外の部品（SwiftTerm・AVFoundation・VisionKit など）の都合でどうしても要るときは、使わずに、この文書の見直しに戻す。CI のランナーは、手元と同じ世代の Xcode がある `xcode-27` を使う（9.6節）。
+- `IkesuKit` の `Package.swift` は `swift-tools-version: 6.0`、`platforms: [.iOS("27.0"), .macOS(.v14)]`、言語モードは Swift 6（全ターゲットに `.swiftLanguageMode(.v6)`）。アプリと試験のターゲットも `project.yml` で `SWIFT_VERSION: 6.0` にする。並行処理の取り違えをコンパイラが止める状態で作り始める（宣言の骨組みは、Swift 6 の言語モードで、`IkesuKit`（試験を含む）もアプリ側もエラー 0・警告 0 で通ることを確かめた）。`@unchecked Sendable`・`nonisolated(unsafe)`・`@preconcurrency` で通さない。外の部品（SwiftTerm・AVFoundation・VisionKit など）の都合でどうしても要るときは、使わずに、この文書の見直しに戻す。CI のランナーは、手元と同じ世代の Xcode がある `xcode-27` を使う（9.6節）。
 - SwiftTerm は `IkesuKit` に入れず、アプリのターゲットだけが使う（`project.yml` の `packages` に `exactVersion: 1.11.2`）。`swift test` が SwiftTerm をビルドせずに済む。
 - `IkesuKit` の `swift test` は全部で60秒以内を目安にする（目安で、合否ではない。合否と止める条件は 9章「試験の時間」）。Go の相互運用は `go build` した実行ファイルを1回だけ起こす。
 - プロジェクトは `cd apps/ios && xcodegen generate` で作る。`Ikesu.xcodeproj` は `.gitignore` に入れる。
 - ビルド構成は `Debug`・`UITest`・`Release` の3つ。試験用の差し込み口が入るのは `UITest` だけ（9.4節）。
 - Bundle ID の案は `com.kazuph.ikesu.mobile`。`project.yml` では `$(IKESU_BUNDLE_ID)` とし、`Local.xcconfig` で `IKESU_BUNDLE_ID` と `DEVELOPMENT_TEAM` を上書きできるようにする（12章）。`UITest` 構成だけは `$(IKESU_BUNDLE_ID).uitest`（別のアプリとして入り、保存する場所が分かれる。9.4節）。
 - PC の登録には、登録のたびに作る UUID を付け、これを保存・下書き・置き場の鍵・送り先の固定に使う（Android と同じ。`Machines.kt:21-31, 60, 80`、`Pairing.kt:49-57`）。同じ PC かどうかの判定（重複の登録を断る・置き換える）は `(room, bridge)` の組で別に行う。登録し直すと UUID が変わるので、前の登録の下書き・送信待ち・置き場の中身は引き継がない（**置き換え後の一覧を先に保存し、保存できてから、消える前の登録に PC を消したときと同じ片付けをする**。保存できなければ何も変えない。7.6節「PC を消す・置き換える」）。判断待ちを指す ID は「登録の UUID + `~` + 判断待ちの id」で、最初の `~` で切る（`DecisionService.kt:68-82`。UUID に `~` は入らない）。
-- 最低の iOS は **26.0**。使う API だけなら 17.0 で足りる（`sceneCaptureState`・Observation が 17.0）。ただし手元で試せるのは 27.0 だけなので、試していない古い版を対象に含めない。26.0 も未確認である。
+- 最低の iOS は **27.0**（依頼者が決めた。2026-12-27）。声の入力（SpeechAnalyzer・`installAudioTap`・`AnalyzerInputConverter`・型付きの中断の知らせ）が 27.0 の API を使う。手元で試せるのは 27.0 だけなので、試していない古い版を対象に含めない。
 - `UIApplicationSupportsMultipleScenes` は false（窓は1つ。接続の組も1つ）。`UIRequiresFullScreen` は false（分割表示に入れる）。向きは全部。
 
 ### 4.1 並行処理
@@ -1634,9 +1634,9 @@ PR は fork（`dealforest/ikesu`）から `kazuph/ikesu` の `main` へ出す。
 
 - `.github/workflows/ci.yml` の**末尾に、新しいジョブ `ios-kit` を足す**。既存の行は1行も変えない（検査の入口は、足すのは通るが既存の行は書き換えられない決まり）。差分は追加の行だけになる（`git diff --numstat` の削除が 0）。
 - ジョブの中身: `runs-on: xcode-27`、`timeout-minutes: 15`、`actions/checkout@v4`、Go を入れる（既存のジョブと同じ書き方）、`apps/ios/scripts/check.sh k3` の1ステップだけ（検査の道具そのものの試験・`IkesuKit` の試験・カバレッジ A の最後の判定・`lint-tests`・Go の道具のビルドと vet = `g1` を含む。作業フォルダはスクリプトが自分で決めるので、ステップの間の `cd` に頼らない）。`DEVELOPER_DIR` を外す扱い（`mac-app` のジョブと同じ）もスクリプトの中で行う。CI では、試験1本ごとの時間は記録だけで、15分の期限は効く（9章「試験の時間」）。secrets・署名・書き込みの権限は使わない。
-- `IkesuKit` の `Package.swift` は `swift-tools-version: 6.0` で、iOS の版は `.iOS("26.0")` と文字で書く。`swift test` は Mac 向けにビルドするので、iOS 26 の SDK は要らない。
+- `IkesuKit` の `Package.swift` は `swift-tools-version: 6.0` で、iOS の版は `.iOS("27.0")` と文字で書く。`swift test` は Mac 向けにビルドするので、iOS 27 の SDK は要らない。
 - **ランナー**（`actions/runner-images` の公開の一覧で確かめた）: `macos-15` の既定は Xcode 16.4（Swift 6.1）で、26.0.1〜26.3 も入っているが既定ではない。`macos-26` の既定は 26.6。`xcode-27`（arm64、macOS 27.0.1）の既定は Xcode 27.1 で、手元（Xcode 27.0、Swift 6.4）と同じ世代。**新しいジョブ `ios-kit` は `xcode-27` で流す**。`Attachment.prepare` の `@concurrent`（Swift 6.2 から）は残す（`macos-15` の既定では通らない）。`IkesuKit` は Foundation・CryptoKit・Observation と、画像の確かめと添付の変換の ImageIO だけを使う。
-- アプリ本体のビルドと UI テストは、最初は CI に入れず手元の Mac で流す（この環境に Mac mini は無い）。最低 iOS 26.0 のアプリをビルドできる Xcode は、ランナー（`xcode-27`）にある。ただし、UI テストは中継・ikesu・bridge 2つを立てるので時間がかかる。落ちるとマージの判定（`assure.sh premerge` はほかの check が全部緑であることを見る）を止めてしまうため、安定してから足す。
+- アプリ本体のビルドと UI テストは、最初は CI に入れず手元の Mac で流す（この環境に Mac mini は無い）。最低 iOS 27.0 のアプリをビルドできる Xcode は、ランナー（`xcode-27`）にある。ただし、UI テストは中継・ikesu・bridge 2つを立てるので時間がかかる。落ちるとマージの判定（`assure.sh premerge` はほかの check が全部緑であることを見る）を止めてしまうため、安定してから足す。
 - Go の道具（`apps/ios/e2e/testdata/pairhelper`・`screencheck`）は、`testdata` の中に置き、リポジトリ全体の `./...` の対象に入れない（Android の `peer.go` と同じ）。**信頼台帳は `cmd`・`internal`・`tests`・`tools` の Go だけを見るので、`./...` に入る所に置くと、台帳の確認が「索引に無いファイル」として落ちる**（生成して確かめた）。代わりに `g1`（ビルドと、linux・darwin の `go vet`）を `k3` から呼び、CI で毎回見る。`internal/bridge/android` に OS ごとのビルド条件は無く、`GOOS=linux go vet ./internal/bridge/android/` が通ることを確かめた。道具も OS に依らない書き方にする。台帳（`docs/formal/TRUST_LEDGER.json`）の再生成（`scripts/assure.sh generate`）は取り込みの時に行う。
 
 ## 10. TODO
@@ -1707,7 +1707,6 @@ PR は fork（`dealforest/ikesu`）から `kazuph/ikesu` の `main` へ出す。
 |---|---|---|
 | 表示の `c`・`r` の上限（列数・行数の4倍、1,000、面積 100,000）を、本物の出力が超えないか | 5.2節 | 本物から採った材料に画像が入らなかった（`e2e/README.md`）。守りの試験は、別に作った列で行っている。超えたときは絵が出ないだけで、落ちない |
 | CI のランナー（`xcode-27`）で `k3` が通るか | 9.6節のジョブ | PR を出した時の CI |
-| iOS 26 での動作 | 最低の版 | 手段が無い |
 | 置いている表示の合計（画面 8 枚分）を、本物の出力が超えないか | 5.2節 | 同じ場所に画像を何枚も重ねる物でなければ超えない（見えている画像だけが届くため）。超えたときは、後の絵が出ないだけ |
 | 端末内の文字起こしの日本語の精度、生体認証つきの鍵の挙動 | 使い勝手、安全 | 実機 |
 | SwiftTerm 1.11.2 の描画の速さ（CoreGraphics） | 大きな iPad での滑らかさ | 実機 |
@@ -1752,7 +1751,7 @@ PR は fork（`dealforest/ikesu`）から `kazuph/ikesu` の `main` へ出す。
 | 2 | 音声入力の方式 | Apple の端末内の認識だけ。自分の Whisper へ送る設定は作らない | 標準機能を優先するという要求に合う。音声が端末から出ない | `SpeechRecognizing` の実装を1つ足す |
 | 3 | SwiftTerm の版 | 1.11.2 に固定し、ikesu が出す列だけを端末に通す守りと悪い入力の試験を入れる（5.2節） | 追加の道具（Metal Toolchain）が要らず、どのマシンでもビルドできる。1.11.2 のエンジンは Sixel の列で落ちる・止まる（確かめた）が、**PC のペインの出力は ikesu が描き直すので、その列はふだんスマホに届かない（実測）。届くのは bridge か PC の ikesu が乗っ取られた・壊れたときだけ**で、そのときも守りが捨てる。1.16.0 以降なら元から直っている。依頼者に知らせる | 版の数字を変え、Metal Toolchain を各マシンと CI に入れ、同じ試験を流す |
 | 4 | Bundle ID | `com.kazuph.ikesu.mobile` を既定にし、`Local.xcconfig` で上書きする | 明示の Bundle ID は1つのチームにしか登録できない。リポジトリの持ち主と、手元で署名する人が違う | 設定の1行 |
-| 5 | 最低の iOS | 26.0（依頼者も 26 以上でよいと決めた。2026-12-27） | 手元で試せるのが 27.0 だけ | 設定を下げ、その版のシミュレータで試す |
+| 5 | 最低の iOS | 27.0（依頼者が決めた。2026-12-27） | 手元で試せるのが 27.0 だけ | 設定を下げ、その版のシミュレータで試す |
 | 6 | 裏へ回ったら接続を全部切る | 切る | 通知を作らないので保つ理由が無い。鍵をかける約束を確実に守れる。戻るたびに Face ID が1回要る | 通知を作るときに見直す |
 | 7 | 音量ボタンでしか届かない3つの機能（3.6節）が iOS に無い | 無いままにする | 依頼者の決定（音量ボタンは TODO） | 10.2節の候補から選んで足す |
 | 8 | Go の小さな道具（`apps/ios/e2e/testdata/pairhelper`）を置く | 置く | 本物の bridge から QR の文字列を得る方法がほかに無い。ビルドと vet は `k3`（CI）が見る。CI の設定は変えない | 消すだけ |

@@ -12,7 +12,7 @@ iPhone と iPad から ikesu の判断待ちに答え、PC の画面を見て打
 
 ## 作り方
 
-開発環境は Xcode 27.0、Swift 6.4、xcodegen 2.46.0 です。シミュレータは iOS 27.0 だけで試しています。最低の iOS は 26.0 の予定ですが、26.0 では未確認です。
+開発環境は Xcode 27.0、Swift 6.4、xcodegen 2.46.0 です。シミュレータは iOS 27.0 だけで試しています。最低の iOS は 27.0 です。
 
 1. 開発チームと Bundle ID を手元で決めます。`Local.xcconfig.example` を `Local.xcconfig` に写し、`DEVELOPMENT_TEAM` と `IKESU_BUNDLE_ID` を書きます。`Local.xcconfig` はコミットしません。
 2. プロジェクトを生成します。
