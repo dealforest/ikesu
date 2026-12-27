@@ -49,6 +49,20 @@ enum MountError: Error {
     return found
 }
 
+/// 窓の中の、型の部品を深さ優先で1つ探す（実際に付いている部品の枠で比べるため）
+@MainActor func firstSubview<T: UIView>(_ type: T.Type, in view: UIView) -> T? {
+    if let found = view as? T { return found }
+    for sub in view.subviews {
+        if let found = firstSubview(type, in: sub) { return found }
+    }
+    return nil
+}
+
+/// 部品の枠を、窓の座標で返す
+@MainActor func frameIn(_ view: UIView, _ window: UIWindow) -> CGRect {
+    view.convert(view.bounds, to: window)
+}
+
 /// 目印が出るまで、最大1秒待つ（状態を見て待つ。決まった時間だけの sleep ではない）。出たら、見つけた UIView を返す。1秒出なければ nil
 @MainActor func testMarkAppears(_ id: String, in window: UIWindow) async -> UIView? {
     let deadline = ContinuousClock.now + .seconds(1)

@@ -331,6 +331,10 @@ struct FakePrefs: PreferencesStoring { func double(_ key: String) -> Double? { n
     private(set) var prepareCalls = 0
     private(set) var installCalls = 0
     var installFailure: Error?
+    /// 今の録音の結果の送り先（試験が途中の文字を送る）
+    var eventSink: (@MainActor (SpeechEvent) -> Void)?
+    /// 途中の文字を、今の録音に送る（録音していない時は何もしない）
+    func partial(_ text: String) { eventSink?(.partial(text)) }
     func prepare() async -> SpeechReadiness {
         prepareCalls += 1
         if let readiness { return readiness }
@@ -357,6 +361,7 @@ struct FakePrefs: PreferencesStoring { func double(_ key: String) -> Double? { n
         guard let speech, !used else { throw SpeechFailure.failed("券は1回だけ使える") }
         used = true
         if let f = speech.startFailure { speech.startFailed(); throw f }
+        speech.eventSink = onEvent
         speech.started()
         return FakeRecording(speech: speech)
     }
