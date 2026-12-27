@@ -26,7 +26,7 @@ func (f *review2Fixture) asked(t *testing.T) api.Decision {
 	before := time.Now()
 	review2After(t, before.UnixMilli())
 	d := f.create(t, `["`+f.id+`","tool",0]`)
-	f.transcript(t, f.recorded(d, "tool", before))
+	f.transcript(t, f.recorded(t, d, "tool", before))
 	f.known(t)
 	return d
 }
@@ -42,11 +42,13 @@ func (f *review2Fixture) known(t *testing.T) {
 }
 
 // recorded is the question as Claude records it, with the header on screen.
-func (f *review2Fixture) recorded(d api.Decision, tool string, at time.Time) any {
-	row := f.question(d, tool, at, d.Title).(map[string]any)
-	call := row["message"].(map[string]any)["content"].([]any)[0].(map[string]any)
-	call["input"].(map[string]any)["questions"].([]any)[0].(map[string]any)["header"] = "Format"
-	return row
+func (f *review2Fixture) recorded(t *testing.T, d api.Decision, tool string, at time.Time) any {
+	t.Helper()
+	row, err := json.Marshal(f.question(d, tool, at, d.Title))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return json.RawMessage(strings.Replace(string(row), `"question":`, `"header":"Format","question":`, 1))
 }
 
 func (f *review2Fixture) append(t *testing.T, records ...any) {
@@ -234,7 +236,7 @@ func TestAnswerRefusesWhatChangedAfterReading(t *testing.T) {
 			f.append(t, f.result("tool", time.Now()))
 		},
 		"asked the same again": func(t *testing.T, f *review2Fixture, d api.Decision) {
-			f.append(t, f.result("tool", time.Now()), f.recorded(d, "next", time.Now()))
+			f.append(t, f.result("tool", time.Now()), f.recorded(t, d, "next", time.Now()))
 		},
 		"another question on screen": func(t *testing.T, f *review2Fixture, d api.Decision) {
 			paintScreen(f.pane, strings.ReplaceAll(f.picture, d.Title, "A completely different question?"))
@@ -321,7 +323,7 @@ func TestKeyIsNotTypedIntoTheNextSameQuestion(t *testing.T) {
 		signature = w.signature
 		f.s.screenPrompts.answering = map[int]*screenPromptWatch{1: w} // startScreenAnswer
 	})
-	f.append(t, f.result("tool", time.Now()), f.recorded(d, "next", time.Now()))
+	f.append(t, f.result("tool", time.Now()), f.recorded(t, d, "next", time.Now()))
 	f.s.app.Do(func() {
 		p := f.s.readScreenPrompt(1)
 		f.s.screenPrompts.watches[1] = &screenPromptWatch{prompt: p, signature: signature, lastMatched: true, transcriptID: `["` + f.id + `","next",0]`}
@@ -366,7 +368,7 @@ func TestAnswerDoesNotTrustAFailedBackgroundRead(t *testing.T) {
 		})
 		return failed
 	})
-	f.transcript(t, f.recorded(d, "tool", before), f.result("tool", time.Now()))
+	f.transcript(t, f.recorded(t, d, "tool", before), f.result("tool", time.Now()))
 	if r := answerScreen(f.s, d, "1", nil); r.Err == nil {
 		t.Error("an answered question took another answer")
 	}
@@ -384,7 +386,7 @@ func TestScanBindsOnlyWhatTheTranscriptSaysNow(t *testing.T) {
 	d := f.create(t, "")
 	f.known(t)
 	waitPromptCondition(t, func() bool { _, _, _, ok, _ := f.s.store.ClaudeScreenContext(d.DecisionID); return ok })
-	f.transcript(t, f.recorded(d, "tool", before))
+	f.transcript(t, f.recorded(t, d, "tool", before))
 	read := f.read()
 	scan := func() (bound string) {
 		f.s.app.Do(func() {
@@ -405,7 +407,7 @@ func TestScanBindsOnlyWhatTheTranscriptSaysNow(t *testing.T) {
 	if bound := scan(); bound != "" {
 		t.Fatalf("bound to %s, which was answered meanwhile", bound)
 	}
-	f.transcript(t, f.recorded(d, "tool", before))
+	f.transcript(t, f.recorded(t, d, "tool", before))
 	read = f.read()
 	if bound := scan(); bound == "" {
 		t.Fatal("not bound to the question the transcript has")
@@ -447,7 +449,7 @@ func TestFailedReadIsUsedOnlyWhileNothingChanged(t *testing.T) {
 	if broken.readable || !usable(broken) {
 		t.Fatal("a question with a broken transcript cannot be answered")
 	}
-	f.transcript(t, f.recorded(d, "tool", before), f.result("tool", time.Now()))
+	f.transcript(t, f.recorded(t, d, "tool", before), f.result("tool", time.Now()))
 	if usable(broken) {
 		t.Error("used the failed read after the transcript was repaired")
 	}
