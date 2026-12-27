@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/kazuph/ikesu/internal/childenv"
 	"github.com/kazuph/ikesu/internal/guard"
 	"github.com/kazuph/ikesu/internal/monitor"
@@ -213,16 +215,31 @@ func observeDecisionWatches(scan decisionWatchScan, version string, out, warning
 // executable.
 type decisionWatchEntry struct {
 	entry, executable, version string
-	known                      os.FileInfo // the entry itself as the watch found it; nil if it is newer than the watch
+	known                      entryLink // the entry itself as the watch found it; zero if it is newer than the watch
 }
 
 // newDecisionWatchEntry is for a watch whose process began at began.
 func newDecisionWatchEntry(entry, executable, version string, began time.Time) *decisionWatchEntry {
-	known, err := os.Lstat(entry)
-	if err != nil || !known.ModTime().Before(began) {
-		known = nil
+	known, err := lookAtEntry(entry)
+	if err != nil || !known.placed.Before(began) {
+		known = entryLink{}
 	}
 	return &decisionWatchEntry{entry, executable, version, known}
+}
+
+// entryLink tells one placing of the entry from another. The time is that of the
+// last change of the file itself, which its renaming into place is.
+type entryLink struct {
+	inode  uint64
+	placed time.Time
+}
+
+func lookAtEntry(entry string) (entryLink, error) {
+	var st unix.Stat_t
+	if err := unix.Lstat(entry, &st); err != nil {
+		return entryLink{}, err
+	}
+	return entryLink{st.Ino, time.Unix(st.Ctim.Unix())}, nil
 }
 
 func currentDecisionWatchEntry(version string) (*decisionWatchEntry, bool) {
@@ -257,7 +274,7 @@ func currentDecisionWatchEntry(version string) (*decisionWatchEntry, bool) {
 // command, so their watches first see the old one there. They must not end for
 // it: they would be started again and again if the upgrade stopped halfway.
 func (w *decisionWatchEntry) changed(ctx context.Context) bool {
-	if now, err := os.Lstat(w.entry); err != nil || w.known != nil && os.SameFile(now, w.known) && now.ModTime().Equal(w.known.ModTime()) {
+	if now, err := lookAtEntry(w.entry); err != nil || now == w.known {
 		return false
 	}
 	target, err := filepath.EvalSymlinks(w.entry)

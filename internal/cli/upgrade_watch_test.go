@@ -68,6 +68,25 @@ func TestWatchSelfExitVersionBoundary(t *testing.T) {
 	}
 }
 
+// An upgrade makes the new link first and then renames it to the entry.
+func TestWatchThatBeganWhileTheCommandWasSwitched(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	entry, made := filepath.Join(dir, "ikesu"), filepath.Join(dir, "made")
+	if err := os.Symlink("/new", made); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	began := time.Now()
+	time.Sleep(20 * time.Millisecond)
+	if err := os.Rename(made, entry); err != nil {
+		t.Fatal(err)
+	}
+	if watch := newDecisionWatchEntry(entry, "/old", "0.4.1", began); watch.known != (entryLink{}) {
+		t.Fatalf("the new command was taken for the one the watch began with: %+v", watch.known)
+	}
+}
+
 // Each step switches the installed command, if to is set, and may then ask
 // whether the watch must end.
 func TestWatchEndsOnlyWhenTheCommandIsSwitchedAway(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"github.com/kazuph/ikesu/internal/api"
 	"os"
+	"os/exec"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -98,14 +99,16 @@ func TestWatchEndsWithItsSession(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		pid   int
-		later string // the identity of pid at later looks; "" once it has ended
+		later string // the identity of pid at later looks; "" if it cannot be read, "ended" once it has
 		looks int32  // before that
 		end   bool
 	}{
 		{"it goes on", 100, "first", 0, false},
-		{"it ends", 100, "", 3, true},
+		{"it ends", 100, "ended", 3, true},
+		{"it cannot be read for a while", 100, "", 3, false},
+		{"it can never be read", 100, "", 0, false},
 		{"its pid is another process", 100, "second", 3, true},
-		{"it had ended before the watch began", 100, "", 0, true},
+		{"it had ended before the watch began", 100, "ended", 0, true},
 		{"it had ended and pid 1 took over", 1, "first", 0, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -123,9 +126,12 @@ func TestWatchEndsWithItsSession(t *testing.T) {
 					t.Errorf("looked at %d", pid)
 				}
 				if n <= tc.looks {
-					return "first", true
+					return "first", false
 				}
-				return tc.later, tc.later != ""
+				if tc.later == "ended" {
+					return "", true
+				}
+				return tc.later, false
 			}, time.Millisecond, cancel)
 			if tc.end {
 				many = nil
@@ -140,5 +146,22 @@ func TestWatchEndsWithItsSession(t *testing.T) {
 				t.Fatal("did not end")
 			}
 		})
+	}
+}
+
+func TestLookAtProcess(t *testing.T) {
+	t.Parallel()
+	if identity, ended := lookAtProcess(os.Getpid()); identity == "" || ended {
+		t.Fatalf("this process: %q %v", identity, ended)
+	}
+	if _, ended := lookAtProcess(1); ended { // of another user
+		t.Fatal("pid 1 has not ended")
+	}
+	cmd := exec.Command("true")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if identity, ended := lookAtProcess(cmd.Process.Pid); identity != "" || !ended {
+		t.Fatalf("an ended process: %q %v", identity, ended)
 	}
 }

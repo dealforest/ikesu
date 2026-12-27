@@ -238,8 +238,9 @@ func TestGuardBridgeRefusesPanes(t *testing.T) {
 	p := newGuardPaneFixture(t)
 	argv := []string{"env", p.s.executable, "bridge", "android", "run"}
 	for name, peer := range map[string]int{"child": p.child, "orphan": p.orphan} {
+		asked := identityOf(t, peer)
 		p.do(func() {
-			if launch := p.s.guardBridgeLaunch(identityOf(t, peer), argv); launch.Kind != "" {
+			if launch := p.s.guardBridgeLaunch(asked, argv); launch.Kind != "" {
 				t.Errorf("%s of a pane was accepted: %+v", name, launch)
 			}
 		})
