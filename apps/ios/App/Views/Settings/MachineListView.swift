@@ -21,12 +21,17 @@ struct MachineListView: View {
                 Text(row.status)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+                // 押せるのは「外す」の上だけ（行の文を触っても確認は出ない）。押せる高さは 44pt
                 Button("外す", role: .destructive) { settings.askRemove(id: row.id) }
+                    .buttonStyle(.borderless)
+                    .frame(minHeight: 44, alignment: .leading)
+                    .contentShape(.rect)
                     .accessibilityIdentifier("settings.delete.\(row.name)")
             }
             // 横はじき: 全幅では消さない（確認の alert を通るまで消えない）
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 Button("外す", role: .destructive) { settings.askRemove(id: row.id) }
+                    .accessibilityIdentifier("settings.swipeDelete.\(row.name)")
             }
         }
     }
