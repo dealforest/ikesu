@@ -5,7 +5,7 @@
   "tcb": {
     "go": "1.27.5",
     "tool_inputs": {
-      "sha256": "50260a61f44ee0d10e8883da9a004692ac1e80d9185523572af6c34cd5bc31fe",
+      "sha256": "b8b39a0fea96b6cfe06d62b85f4e661b6051cdf930b52b4c8456a83bba604796",
       "files": [
         ".github/workflows/assure-delta.yml",
         ".github/workflows/ci.yml",
