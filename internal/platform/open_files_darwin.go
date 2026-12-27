@@ -4,6 +4,7 @@ package platform
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"errors"
 	"slices"
@@ -45,7 +46,8 @@ func OpenRegularFiles(pid int) ([]string, error) {
 }
 
 // OpenJSONLFiles returns the .jsonl files pid has open or mapped, as lsof does.
-// ok is false when any of them cannot be told; a process that has ended has none.
+// ok is false when any of them cannot be told; paths are then those of the last
+// look, which may lack some. A process that has ended has none.
 // It asks the kernel, because the app loop waits for it and lsof takes about
 // 0.1 s for each process.
 func OpenJSONLFiles(pid int) (paths []string, ok bool) {
@@ -60,73 +62,70 @@ type openFiles struct {
 	mapped   func(pid int) ([]string, error)
 }
 
-func jsonlFiles(pid int, ask openFiles) ([]string, bool) {
+func jsonlFiles(pid int, ask openFiles) (paths []string, ok bool) {
 	// The files are read one by one, so look twice: another conversation may be
 	// opened meanwhile. The pid must stay that of the same process all along.
 	first, _ := ask.identity(pid)
 	for range 3 {
-		paths, err := readJSONLFiles(pid, ask)
+		var err error
+		paths, err = readJSONLFiles(pid, ask)
 		if errors.Is(err, unix.ESRCH) {
 			return nil, true
 		}
-		if err != nil {
-			return nil, false
+		if err != nil && !errors.Is(err, errFilesChanged) {
+			return paths, false
 		}
 		if now, _ := ask.identity(pid); first == "" || now != first {
-			return nil, false
+			return paths, false
 		}
-		if paths != nil {
-			return *paths, true
+		if err == nil {
+			return paths, true
 		}
 	}
-	return nil, false
+	return paths, false
 }
 
-// readJSONLFiles returns nil when the two looks differ.
-func readJSONLFiles(pid int, ask openFiles) (*[]string, error) {
+var errFilesChanged = errors.New("the open files changed while they were read")
+
+// readJSONLFiles looks twice at the descriptors. With an error, which is
+// errFilesChanged when the two looks differ, it returns what could be read.
+func readJSONLFiles(pid int, ask openFiles) ([]string, error) {
+	before, beforeErr := openJSONL(pid, ask)
+	mapped, mappedErr := ask.mapped(pid)
 	paths, err := openJSONL(pid, ask)
-	if err != nil {
-		return nil, err
-	}
-	mapped, err := ask.mapped(pid)
-	if err != nil {
-		return nil, err
-	}
-	again, err := openJSONL(pid, ask)
-	if err != nil {
-		return nil, err
-	}
-	if !slices.Equal(paths, again) {
-		return nil, nil
+	var changed error
+	if !slices.Equal(before, paths) {
+		changed = errFilesChanged
 	}
 	for _, path := range mapped {
 		if strings.HasSuffix(path, ".jsonl") && !slices.Contains(paths, path) {
 			paths = append(paths, path)
 		}
 	}
-	return &paths, nil
+	return paths, cmp.Or(beforeErr, mappedErr, err, changed)
 }
 
-func openJSONL(pid int, ask openFiles) ([]string, error) {
+// openJSONL returns, with an error, those that could be read.
+func openJSONL(pid int, ask openFiles) (paths []string, unread error) {
 	fds, err := ask.fds(pid)
 	if err != nil {
 		return nil, err
 	}
-	var paths []string
 	for _, fd := range fds {
 		path, err := ask.path(pid, fd)
 		if errors.Is(err, unix.EBADF) || errors.Is(err, unix.ENOENT) {
 			continue // closed since it was listed, or its file has been removed
 		}
 		if err != nil {
-			return nil, err
+			unread = cmp.Or(unread, err)
+			continue
 		}
 		if strings.HasSuffix(path, ".jsonl") && !slices.Contains(paths, path) {
 			paths = append(paths, path)
 		}
 	}
 	slices.Sort(paths)
-	return paths, nil
+	return paths, unread
 }
 
 // The numbers and sizes below are those of <sys/proc_info.h>.
@@ -192,7 +191,7 @@ func vnodeFDPath(pid int, fd int32) (string, error) {
 }
 
 // mappedFiles lists the files in the memory of pid. A file stays there after its
-// descriptor is closed.
+// descriptor is closed. With an error, it returns those found so far.
 func mappedFiles(pid int) ([]string, error) {
 	const (
 		regionPathInfo = 8    // PROC_PIDREGIONPATHINFO: the region at an address or the next one
@@ -210,21 +209,21 @@ func mappedFiles(pid int) ([]string, error) {
 			return paths, nil // no region from here on
 		}
 		if errno != 0 {
-			return nil, errno
+			return paths, errno
 		}
 		if n != infoSize {
-			return nil, unix.EIO
+			return paths, unix.EIO
 		}
 		path, _, ended := bytes.Cut(info[pathOffset:], []byte{0})
 		if !ended {
-			return nil, unix.ENAMETOOLONG
+			return paths, unix.ENAMETOOLONG
 		}
 		if len(path) != 0 {
 			paths = append(paths, string(path))
 		}
 		next := binary.NativeEndian.Uint64(info[addressOffset:]) + binary.NativeEndian.Uint64(info[sizeOffset:])
 		if next <= address {
-			return nil, unix.EIO
+			return paths, unix.EIO
 		}
 		address = next
 	}

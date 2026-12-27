@@ -127,16 +127,15 @@ func ObserveProcessSession(agent, cwd string, start time.Time, job platform.Fore
 }
 
 // openedCodexFiles returns the files of the whole job. ok is false when those of
-// any process cannot be told: it may have another conversation open.
+// any process cannot be told: it may have another conversation open. paths are
+// then those that could be read.
 func openedCodexFiles(job platform.ForegroundJob, open func(pid int) ([]string, bool)) (paths []string, ok bool) {
+	ok = true
 	for _, process := range job.Processes {
-		opened, ok := open(process.PID)
-		if !ok {
-			return nil, false
-		}
-		paths = append(paths, opened...)
+		opened, all := open(process.PID)
+		paths, ok = append(paths, opened...), ok && all
 	}
-	return paths, true
+	return paths, ok
 }
 
 func observeOpenedCodexFiles(paths []string, cwd string) (string, bool) {

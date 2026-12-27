@@ -207,8 +207,8 @@ func TestObserveCodexThatCannotBeRead(t *testing.T) {
 	}
 }
 
-// With two processes in the job, the conversation of one is not taken when the
-// other may have another one open.
+// With two processes in the job, the conversation of one is not recorded for the
+// pane when the other may have another one open.
 func TestCodexJobThatIsPartlyUnreadable(t *testing.T) {
 	t.Parallel()
 	if os.Geteuid() == 0 {
@@ -242,7 +242,8 @@ func TestCodexJobThatIsPartlyUnreadable(t *testing.T) {
 		if id, ok := ObserveProcessSession("codex", cwd, time.Now(), job); id != tc.want || ok != (tc.want != "") {
 			t.Errorf("%s: session %q %v", tc.name, id, ok)
 		}
-		if _, id, err := OpenCodexRollout(job); id != tc.want || (err == nil) != (tc.want != "") {
+		// A question is looked for in what can be read, and must be found there.
+		if _, id, err := OpenCodexRollout(job); id != "one" || err != nil {
 			t.Errorf("%s: questions of %q, %v", tc.name, id, err)
 		}
 	}

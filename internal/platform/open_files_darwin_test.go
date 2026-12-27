@@ -195,25 +195,26 @@ func TestJSONLFilesAreCertainOrUnknown(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		change func(*openFiles)
-		want   int // -1 for unknown
+		want   int
+		known  bool
 	}{
-		{"steady", func(*openFiles) {}, 3},
+		{"steady", func(*openFiles) {}, 3, true},
 		{"another one is mapped", func(ask *openFiles) {
 			ask.mapped = func(int) ([]string, error) { return []string{"/closed.jsonl"}, nil }
-		}, 4},
-		{"one was closed", failing(unix.EBADF), 2},
-		{"one was removed", failing(unix.ENOENT), 2},
-		{"one may not be read", failing(unix.EPERM), -1},
-		{"one cannot be read", failing(unix.EIO), -1},
-		{"it ended", failing(unix.ESRCH), 0},
-		{"the list may not be read", func(ask *openFiles) { ask.fds = func(int) ([]int32, error) { return nil, unix.EPERM } }, -1},
-		{"its memory may not be read", func(ask *openFiles) { ask.mapped = func(int) ([]string, error) { return nil, unix.EPERM } }, -1},
-		{"the files change for a while", changing(3), 3},
-		{"the files change all the time", changing(1 << 30), -1},
+		}, 4, true},
+		{"one was closed", failing(unix.EBADF), 2, true},
+		{"one was removed", failing(unix.ENOENT), 2, true},
+		{"one may not be read", failing(unix.EPERM), 2, false},
+		{"one cannot be read", failing(unix.EIO), 2, false},
+		{"it ended", failing(unix.ESRCH), 0, true},
+		{"the list may not be read", func(ask *openFiles) { ask.fds = func(int) ([]int32, error) { return nil, unix.EPERM } }, 1, false},
+		{"its memory may not be read", func(ask *openFiles) { ask.mapped = func(int) ([]string, error) { return nil, unix.EPERM } }, 3, false},
+		{"the files change for a while", changing(3), 3, true},
+		{"the files change all the time", changing(1 << 30), 3, false},
 		{"the pid is another process at every look", func(ask *openFiles) {
 			n := 0
 			ask.identity = func(int) (string, bool) { n++; return fmt.Sprint(n), true }
-		}, -1},
+		}, 3, false},
 		{"the pid becomes another process once", func(ask *openFiles) {
 			n := 0
 			ask.identity = func(int) (string, bool) {
@@ -222,14 +223,14 @@ func TestJSONLFilesAreCertainOrUnknown(t *testing.T) {
 				}
 				return "second", true
 			}
-		}, -1},
-		{"its start cannot be read", func(ask *openFiles) { ask.identity = func(int) (string, bool) { return "", false } }, -1},
+		}, 3, false},
+		{"its start cannot be read", func(ask *openFiles) { ask.identity = func(int) (string, bool) { return "", false } }, 3, false},
 	} {
 		ask := steady()
 		tc.change(&ask)
 		got, ok := jsonlFiles(pid, ask)
-		if ok != (tc.want >= 0) || len(got) != max(tc.want, 0) {
-			t.Errorf("%s: got %q %v, want %d", tc.name, got, ok, tc.want)
+		if ok != tc.known || len(got) != tc.want {
+			t.Errorf("%s: got %q %v, want %d %v", tc.name, got, ok, tc.want, tc.known)
 		}
 	}
 }
