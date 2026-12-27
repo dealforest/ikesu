@@ -41,7 +41,9 @@ struct ViewerHost: View {
             .toolbar {
                 // 閉じるは左上、残り時間は真ん中、共有は右上。取得した物が無い時（開けなかった理由だけ）は、残り時間と共有を出さない
                 ToolbarItem(placement: .cancellationAction) {
+                    // 題を渡さない（文字の「閉じる」にせず × にする）。読み上げの名前だけ日本語で付ける
                     Button(role: .close) { viewer.close() }
+                        .accessibilityLabel("閉じる")
                         .accessibilityIdentifier("viewer.close")
                         .background(TestMark(id: "mark.viewer.close"))
                 }
