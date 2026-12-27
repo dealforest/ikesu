@@ -1,18 +1,27 @@
 package server
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/kazuph/ikesu/internal/api"
+	"github.com/kazuph/ikesu/internal/endpoint"
+	"github.com/kazuph/ikesu/internal/model"
 	"github.com/kazuph/ikesu/internal/plugin"
+	"github.com/kazuph/ikesu/internal/render"
 	"github.com/kazuph/ikesu/internal/teststate"
+	"io"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func startPluginServer(t *testing.T) (string, chan int) {
@@ -54,6 +63,11 @@ func startPluginServer(t *testing.T) (string, chan int) {
 func drainPluginClient(c *testConn) error {
 	for {
 		messages, err := c.readUntilResult(10*time.Second, func(m clientMsg) bool { return m.Type == "exit" || m.Type == "restart" })
+		if c.readClosed && errors.Is(err, syscall.EPIPE) {
+			// The server closed the connection between its last frame and our
+			// acknowledgement. That is the same end as closing it before.
+			return nil
+		}
 		if err != nil || c.readClosed {
 			return err
 		}
@@ -62,6 +76,38 @@ func drainPluginClient(c *testConn) error {
 				return nil
 			}
 		}
+	}
+}
+
+// The server may close the connection while its last frame waits to be read.
+func TestDrainPluginClientOfAClosedServer(t *testing.T) {
+	t.Parallel()
+	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Close(pair[0]); err != nil {
+		t.Fatal(err)
+	}
+	file := os.NewFile(uintptr(pair[1]), "socket")
+	defer file.Close()
+	conn, err := net.FileConn(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	var encoder endpoint.SnapshotEncoder
+	data, err := encoder.Encode(render.Input{State: model.New(".", 80, 24), Panes: map[int]*render.PaneSnap{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	last, err := json.Marshal(clientMsg{Type: "snapshot", Data: encode64(data)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unread := io.MultiReader(bytes.NewReader(append(last, '\n')), conn)
+	if err := drainPluginClient(&testConn{conn: conn, rd: bufio.NewReader(unread)}); err != nil {
+		t.Fatal(err)
 	}
 }
 

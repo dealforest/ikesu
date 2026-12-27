@@ -137,6 +137,7 @@ type Server struct {
 	guardJobSessions   map[int]guardJobSession
 	guardJobsRecovered bool
 	guardBridgeEnsures map[int]guardBridgeProcess
+	guardSelf          processIdentity // this server; under guardBridgeMu
 	guardBridges       map[int]guardBridgeProcess
 	// Ikesu.app の署名の確かめ方と、ほかのマシンへの承認の引換券（guard_desktop.go）。
 	guardDesktopVerify func(pid int) bool // 試験用。nil なら verifyDesktopApp。

@@ -244,13 +244,13 @@ func (s *Server) refreshGuardJobSessionsLocked(store *dispatch.Store, runners []
 // そのペインのシムの環境を渡す（job の中で走るコマンドも、ペインの子と同じくシムで判定される）。
 // ペインとの関係を確かめられないとき（プロセスを読めない）は、job を始めない（fail closed）。
 // ブリッジと版上げの job は対象外（呼び出し側で除く）。
-func (s *Server) guardJob(peer int, cwd string, argv []string) ([]string, *api.Error) {
+func (s *Server) guardJob(peer processIdentity, cwd string, argv []string) ([]string, *api.Error) {
 	env, _, err := s.guardJobPane(peer, cwd, argv)
 	return env, err
 }
 
 // guardJobPane は guardJob と同じ判定をし、ペインの guard を渡すときはそのペインの番号も返す。
-func (s *Server) guardJobPane(peer int, cwd string, argv []string) ([]string, int, *api.Error) {
+func (s *Server) guardJobPane(peer processIdentity, cwd string, argv []string) ([]string, int, *api.Error) {
 	cfg := s.cfg.GuardConfig()
 	if !cfg.Active() {
 		return nil, 0, nil
@@ -258,7 +258,11 @@ func (s *Server) guardJobPane(peer int, cwd string, argv []string) ([]string, in
 	denied := func(v guard.Verdict) *api.Error {
 		return &api.Error{Code: "guard_denied", Message: fmt.Sprintf("guard: %s（規則: %s、L%d）。guard の確認が要るコマンドは ikesu run では動かせません。ペインで直接実行して承認を受けてください: %s", v.Decision, v.Rule, v.Tier, v.Reason)}
 	}
-	prov, err := s.guardProvenance(peer)
+	prov, err := s.guardProvenance(peer.pid)
+	if err == nil && prov.chain[0].start != peer.start {
+		// 接続した後に終わり、同じ pid が別のプロセスに使われた。その出所では判定しない。
+		err = errNotPeer
+	}
 	if err != nil {
 		// 頼んだプロセスを確かめられない（読めない・すぐ終わった・peer が分からない）。ペインの
 		// シムを渡せないので、argv が通っても始めない（2026-12-14 レビュー。fail closed）。
