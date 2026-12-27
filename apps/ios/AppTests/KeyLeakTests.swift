@@ -134,6 +134,8 @@ import IkesuLink
     /// ① shown が成り立つまで待つ（成り立たなければ失敗）。② 第一応答者が外付けキーの部品ではない。③ q を渡した後、A・B の 0x71 が 0
     private func assertNoQWhileShown(_ label: String, shown: () -> Bool) async throws {
         try await waitFor(shown)
+        // ② 見直し（次の回に行う first responder の取り直し）が済むまで、状態を見て待つ。待っても外付けキーの部品が第一応答者なら、失敗
+        _ = try? await waitFor { !(self.firstResponder() is HardwareKeyController) }
         let responder = firstResponder()
         XCTAssertFalse(responder is HardwareKeyController, "\(label): 出ている間、第一応答者は外付けキーの部品ではない（今の第一応答者: \(String(describing: responder.map { type(of: $0) }))）")
         let target = pressQ()
@@ -203,30 +205,41 @@ import IkesuLink
     }
 
     /// L6: 長押しのメニューから「写真を送る」を選び、メニューが閉じてから選ぶ画面が出るまで（選ぶ依頼を預かっている間）。
-    /// P0 の時点では、式に pickPending が無いので、この間に 0x71 が届くかどうかを記録する（漏れは XCTExpectFailure で残す）。
-    /// P0a で直すと、この期待失敗を外して、0 通を要求する。
+    /// 待つ間に、キーを渡し続ける（1回ごとに、待つ間かを見る）。直す前は、この間に 0x71 が A に届いた（P0a で直した）。
+    /// 確かめる4つ: ①待つ間の 0x71 が A・B に無い ②選ぶ画面がちょうど1回出る ③選ぶ画面を閉じた後、待ちが解けてキーが A に届く
+    /// ④送り先（SendTarget）が依頼した時のまま（未確認: 写真を実際に選んで送る経路は、ScreenPickerEntryTests と層3で見る）
     func testL6PickWaitGetsNoQWhileMenuCloses() async throws {
         models.touch.longPress(col: 1, row: 1)
         let menuUp = await testMarkAppears("mark.screen.shortSheet", in: window)
-        XCTAssertNotNil(menuUp, "（①）長押しのメニューの中身が出ている")
+        XCTAssertNotNil(menuUp, "（前提）長押しのメニューの中身が出ている")
         models.touch.choose(.sendPhoto)
-        // 選ぶ画面が出るまで、待つ間に（メニューが閉じ切るまでの間に）キーを渡し続ける。
-        // 「待つ間」= model では何も出ていない（root）・選ぶ画面はまだ出ていない。その間の渡しの数を数える
+        // 待つ間 = モデルでは何も出ていない（root・選ぶ画面は出ていない）。その間に渡した数を数える
         var pressesWhileWaiting = 0
-        var receivers: [String] = []
+        var pickerAppearances = 0
+        var pickerWasShown = false
         try await waitFor {
-            if self.app.overlayHost == .root && !self.app.ui.pickerShown && !self.pickerIsPresented() {
+            let shownNow = self.pickerIsPresented()
+            if shownNow && !pickerWasShown { pickerAppearances += 1 }
+            pickerWasShown = shownNow
+            if !shownNow && self.app.overlayHost == .root && !self.app.ui.pickerShown {
                 pressesWhileWaiting += 1
-                if let target = self.pressQ() { receivers.append(String(describing: type(of: target))) }
+                self.pressQ()
             }
-            return self.pickerIsPresented()
+            return shownNow
         }
         await settle()
-        XCTAssertGreaterThan(pressesWhileWaiting, 0, "（①②③）選ぶ依頼を預かっている間に、キーを渡せた")
-        print("KeyLeakTests L6: 待つ間の渡し=\(pressesWhileWaiting) 渡した相手=\(receivers.prefix(3)) A=\(qCount(pcA)) B=\(qCount(pcB))")
-        XCTExpectFailure("L6: P0a で直す") {
-            XCTAssertEqual(qCount(pcA) + qCount(pcB), 0, "選ぶ依頼を預かっている間に、0x71 が PC へ届いた")
-        }
+        XCTAssertGreaterThan(pressesWhileWaiting, 0, "（前提）待つ間に、キーを渡せた")
+        XCTAssertEqual(qCount(pcA) + qCount(pcB), 0, "① 待つ間の 0x71 が A・B に届いていない（渡した回数 \(pressesWhileWaiting)）")
+        XCTAssertEqual(pickerAppearances, 1, "② 選ぶ画面がちょうど1回出る")
+
+        // ③: 選ぶ画面をやめて閉じる。待ちが解けて、次の1打が A に1つ届く
+        let before = qCount(pcA)
+        window.rootViewController?.presentedViewController?.dismiss(animated: false)
+        try await waitFor { !self.pickerIsPresented() && self.firstResponder() is HardwareKeyController }
+        pressQ()
+        await settle()
+        XCTAssertEqual(qCount(pcA), before + 1, "③ 閉じた後の1打が、A に1つ届く")
+        XCTAssertEqual(qCount(pcB), 0, "③ B には届かない")
     }
 
     // MARK: 補助
