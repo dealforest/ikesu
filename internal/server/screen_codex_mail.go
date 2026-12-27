@@ -120,6 +120,10 @@ func (s *Server) queueCodexAnswer(pid int, d api.Decision, p *api.DecisionAnswer
 	if err != nil {
 		return d, err
 	}
+	if s.screenPrompts.mailed == nil {
+		s.screenPrompts.mailed = map[string]bool{}
+	}
+	s.screenPrompts.mailed[d.DecisionID] = true
 	delete(s.screenPrompts.verifying, d.DecisionID)
 	delete(s.screenPrompts.late, d.DecisionID)
 	if w := s.screenPrompts.watches[pid]; w != nil && w.decisionID == d.DecisionID {

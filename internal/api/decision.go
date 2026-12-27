@@ -195,6 +195,10 @@ type DecisionTargetParams struct {
 }
 type DecisionListParams struct {
 	Status string `json:"status,omitempty"`
+	// Brief asks, without a Status, for the records of the pending decisions and
+	// those with a delivery only, and for the rest as Resolved. A server that
+	// does not know it lists every record.
+	Brief bool `json:"brief,omitempty"`
 }
 type DecisionWaitParams struct {
 	DecisionID string  `json:"decision_id"`
@@ -217,6 +221,8 @@ type DecisionResult struct {
 type DecisionListResult struct {
 	Type      string     `json:"type"`
 	Decisions []Decision `json:"decisions"`
+	// Resolved is the status by id of the decisions a Brief list leaves out.
+	Resolved map[string]string `json:"resolved,omitempty"`
 }
 
 // DecisionOptionSlots splits options into the controls an answering UI shows:

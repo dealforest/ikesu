@@ -41,17 +41,29 @@ func (j *jobProcsT) nextID() string {
 	return fmt.Sprintf("j%04d", j.seq)
 }
 
-func (s *Server) seedJobSeq() {
+func (s *Server) seedJobSeq() error {
+	s.jobProcs.mu.Lock()
+	seeded := s.jobProcs.seq != 0
+	s.jobProcs.mu.Unlock()
+	if seeded { // the numbers in use are known
+		return nil
+	}
 	store, err := s.db()
 	if err != nil {
-		return
+		return err
 	}
-	max, err := store.MaxJobSeq()
-	if err == nil {
-		s.jobProcs.mu.Lock()
-		s.jobProcs.seq = int(max)
-		s.jobProcs.mu.Unlock()
+	last, err := store.MaxJobSeq()
+	if err != nil {
+		return err
 	}
+	files, err := dispatch.MaxJobFileSeq(dispatch.JobLogDir(s.session))
+	if err != nil {
+		return err
+	}
+	s.jobProcs.mu.Lock()
+	s.jobProcs.seq = max(s.jobProcs.seq, int(last), int(files))
+	s.jobProcs.mu.Unlock()
+	return nil
 }
 
 func (s *Server) jobLogPath(jobID, label string) string {
@@ -123,6 +135,9 @@ func (s *Server) runStartJob(id string, p api.RunStartParams, upgrade bool, brid
 		return api.Failure(id, api.ErrJobStore, err.Error())
 	}
 	cmdText := strings.Join(p.Argv, " ")
+	if err := s.seedJobSeq(); err != nil {
+		return api.Failure(id, api.ErrJobStore, err.Error())
+	}
 	jobID := s.jobProcs.nextID()
 	logPath := s.jobLogPath(jobID, label)
 	if upgrade {

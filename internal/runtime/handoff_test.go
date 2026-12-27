@@ -78,8 +78,10 @@ func TestHandoffPausesWithFullClipboardEventQueue(t *testing.T) {
 		if got.err != nil {
 			t.Fatal(got.err)
 		}
-		if len(got.states) != 1 || len(got.states[0].Clipboard) != count {
-			t.Fatalf("pending clipboard events in handoff: %d, want %d", len(got.states[0].Clipboard), count)
+		// What the pane has written but nobody has read yet stays in the PTY, and
+		// the next server reads it: only the sum below is always the count.
+		if len(got.states) != 1 || len(got.states[0].Clipboard) == 0 || len(got.states[0].Clipboard) > count {
+			t.Fatalf("pending clipboard events in handoff: %d of %d", len(got.states[0].Clipboard), count)
 		}
 		if err := next.ImportHandoff(got.states, got.files); err != nil {
 			t.Fatal(err)

@@ -53,7 +53,8 @@ func apiOKWithCaller(t *testing.T, dir, callerPaneID, method string, params any,
 
 func TestCallerScopeOutsidePaneReturnsTargetRequired(t *testing.T) {
 	teststate.Lock(t)
-	dir, _ := startTestServer(t)
+	dir, done := startTestServer(t)
+	defer stopServer(t, dir, done)
 
 	cases := []struct {
 		method string
@@ -96,7 +97,8 @@ func TestCallerScopeOutsidePaneReturnsTargetRequired(t *testing.T) {
 
 func TestCallerScopeCallerPaneIDTargetsCallerSpaceNotActive(t *testing.T) {
 	teststate.Lock(t)
-	dir, _ := startTestServer(t)
+	dir, done := startTestServer(t)
+	defer stopServer(t, dir, done)
 
 	// Create s2 and focus it so s2 is the active space while p1 lives in s1.
 	var ws2 api.WorkspaceCreatedResult
@@ -250,7 +252,8 @@ func TestCallerScopeProcessAncestryBeatsCallerPaneID(t *testing.T) {
 
 func TestCallerScopeSameSpaceTwoTabsTargetsCallerTab(t *testing.T) {
 	teststate.Lock(t)
-	dir, _ := startTestServer(t)
+	dir, done := startTestServer(t)
+	defer stopServer(t, dir, done)
 
 	// Create tab 2 in s1 and focus it while p1 remains in tab 1 (s1:t1).
 	ws1 := "s1"

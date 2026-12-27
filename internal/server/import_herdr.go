@@ -57,6 +57,8 @@ func (s *Server) reservedPaneIDs() (map[int]bool, error) {
 	store, dbErr := s.db()
 	if dbErr == nil {
 		reserved, dbErr = store.ReservedPaneIDs(s.session)
+	} else {
+		s.markUncheckedPanes()
 	}
 	if reserved == nil {
 		reserved = map[int]bool{}

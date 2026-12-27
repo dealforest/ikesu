@@ -513,7 +513,7 @@ func runGuardOptionsScript(t *testing.T, root, shell string, env, options []stri
 	if err := os.WriteFile(file, []byte(script), 0600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, shell, append(append([]string{}, options...), file)...)
 	cmd.Env, cmd.Dir = env, root

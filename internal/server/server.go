@@ -210,7 +210,8 @@ type Server struct {
 	// durable mailbox / jobs
 	dbOnce             sync.Once
 	store              *dispatch.Store
-	dbErr              error
+	uncheckedFrom      atomic.Int64 // see markUncheckedPanes; 0 for none
+	olderPanes         map[int]bool // by ledgerMu: numbers from there on that the database had
 	mailCh             chan mailWrite
 	mailWG             sync.WaitGroup
 	mailQueryMu        sync.Mutex
@@ -692,6 +693,7 @@ func runEndpointWithClock(session, version string, peer endpoint.Peer, clock gra
 	reservations := func() (map[int]bool, error) {
 		store, err := s.db()
 		if err != nil {
+			s.markUncheckedPanes()
 			return nil, err
 		}
 		return store.ReservedPaneIDs(s.session)
@@ -813,9 +815,14 @@ func runEndpointWithClock(session, version string, peer endpoint.Peer, clock gra
 		s.app.RestoreSession(f)
 		s.restorePaneHistory(f)
 		s.scheduleAutoResume()
-	} else if err := s.app.StartInitialPane(); err != nil {
-		s.cleanup()
-		return 1, fmt.Errorf("spawn pane: %w", err)
+	} else {
+		if !s.store.Opened() { // nor could the number of the first pane be checked
+			s.uncheckedFrom.Store(1)
+		}
+		if err := s.app.StartInitialPane(); err != nil {
+			s.cleanup()
+			return 1, fmt.Errorf("spawn pane: %w", err)
+		}
 	}
 	s.app.State().SetPaneReservations(reservations)
 	s.app.State().EnsurePaneGenerations()
@@ -879,7 +886,9 @@ func runEndpointWithClock(session, version string, peer endpoint.Peer, clock gra
 	// never been created there is nothing to seed, abort, or flush, so skip
 	// them to keep the engine (and its memory) out of the process.
 	if dispatch.DBExists(s.session) {
-		s.seedJobSeq()
+		if err := s.seedJobSeq(); err != nil { // the first job tries again
+			fmt.Fprintf(os.Stderr, "ikesu: job numbers: %v\n", err)
+		}
 		if imported == nil {
 			s.abortOrphanedJobs()
 		}

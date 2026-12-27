@@ -1,15 +1,18 @@
 package dispatch
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/kazuph/ikesu/internal/api"
+	sqlite3 "github.com/ncruces/go-sqlite3"
 )
 
 const decisionSchema = `CREATE TABLE IF NOT EXISTS decisions (
@@ -308,6 +311,80 @@ func (s *Store) Decisions(status string) ([]api.Decision, error) {
 	if err != nil {
 		return nil, err
 	}
+	return s.decodeDecisions(ids, rows, status)
+}
+
+// statusBatch is how many statuses are read before the lock is let go.
+const statusBatch = 500
+
+// BriefDecisions reads the records of the pending decisions and those with a
+// delivery, and only the status of the others, which are most of them. Like
+// Decisions, it lets the lock go between batches.
+func (s *Store) BriefDecisions() ([]api.Decision, map[string]string, error) {
+	type row struct {
+		id, status string
+		created    int64
+	}
+	var all []row
+	last := int64(math.MinInt64)
+	for more := true; more; {
+		n := 0
+		err := s.each(func(st *sqlite3.Stmt) {
+			n++
+			last = st.ColumnInt64(0)
+			all = append(all, row{st.ColumnText(1), st.ColumnText(2), st.ColumnInt64(3)})
+		}, `SELECT rowid,decision_id,status,created_unix_ms FROM decisions WHERE rowid>? ORDER BY rowid LIMIT ?`, last, statusBatch)
+		if err != nil {
+			return nil, nil, err
+		}
+		more = n == statusBatch
+	}
+	mailed := map[string]bool{}
+	err := s.each(func(st *sqlite3.Stmt) { mailed[st.ColumnText(0)] = true },
+		`SELECT c.decision_id FROM codex_question_mail c JOIN dispatches m ON m.id=c.dispatch_id`)
+	if err != nil {
+		return nil, nil, err
+	}
+	slices.SortFunc(all, func(a, b row) int { // as Decisions does
+		return cmp.Or(cmp.Compare(a.created, b.created), cmp.Compare(a.id, b.id))
+	})
+	var ids []string
+	resolved := map[string]string{}
+	for _, r := range all {
+		if r.status == "pending" || mailed[r.id] {
+			ids = append(ids, r.id)
+		} else {
+			resolved[r.id] = r.status
+		}
+	}
+	s.mu.Lock()
+	rows, err := s.decisionRowsLocked(ids, "")
+	s.mu.Unlock()
+	if err != nil {
+		return nil, nil, err
+	}
+	decisions, err := s.decodeDecisions(ids, rows, "")
+	return decisions, resolved, err
+}
+
+// each passes the rows of a query to row, with the store locked.
+func (s *Store) each(row func(*sqlite3.Stmt), query string, args ...any) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := s.queryLocked(query, args...)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	for st.Step() {
+		row(st)
+	}
+	return st.Err()
+}
+
+// decodeDecisions decodes rows, the first batch of ids, and reads the others.
+func (s *Store) decodeDecisions(ids []string, rows []decisionRow, status string) ([]api.Decision, error) {
+	var err error
 	result := make([]api.Decision, 0, len(ids))
 	for {
 		for _, row := range rows {

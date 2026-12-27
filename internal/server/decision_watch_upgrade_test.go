@@ -192,6 +192,17 @@ func (c watchUpgradeAPIConn) Read(p []byte) (int, error) { return c.reader.Read(
 
 func serveWatchUpgradeAPI(t *testing.T, s *Server, state string, answers *atomic.Int32) {
 	t.Helper()
+	serveWatchUpgradeAPIWith(t, s, state, func(request *api.Request) {
+		if request.Method == api.MethodDecisionAnswer {
+			answers.Add(1)
+		}
+	})
+}
+
+// serveWatchUpgradeAPIWith passes every request through change before the
+// server reads it.
+func serveWatchUpgradeAPIWith(t *testing.T, s *Server, state string, change func(*api.Request)) {
+	t.Helper()
 	s.dir = filepath.Join(state, s.session)
 	if err := os.MkdirAll(s.dir, 0700); err != nil {
 		t.Fatal(err)
@@ -219,10 +230,7 @@ func serveWatchUpgradeAPI(t *testing.T, s *Server, state string, answers *atomic
 					s.apiWG.Done()
 					return
 				}
-				var request api.Request
-				if json.Unmarshal(line, &request) == nil && request.Method == api.MethodDecisionAnswer {
-					answers.Add(1)
-				}
+				line = rewriteRequest(line, change)
 				s.serveAPI(watchUpgradeAPIConn{conn, io.MultiReader(bytes.NewReader(line), buf)})
 			}()
 		}

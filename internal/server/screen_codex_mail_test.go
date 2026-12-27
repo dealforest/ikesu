@@ -87,6 +87,9 @@ func TestWithdrawnCodexBellSendsOnce(t *testing.T) {
 				if s.app.PaneStatusKey(1) == "blocked" || s.screenPrompts.verifying[d.DecisionID] != nil {
 					t.Error("stuck decision attention")
 				}
+				if _, held := s.heldDeliveries()[d.DecisionID]; !held {
+					t.Error("a brief list would not look for the delivery in the store")
+				}
 			})
 		})
 	}

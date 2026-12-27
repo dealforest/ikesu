@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/guard"
@@ -194,12 +195,27 @@ func (s *Server) guardInsidePane(peer int) bool {
 // したことを見せない（AI には、承認されたことだけが分かる。2026-12-25 店長の決定）。
 // 返事を待つ guard 自身の decision.wait だけは、これを通さない（Request.GuardWaits）。
 func (s *Server) guardDecisionForPeer(d api.Decision, peer int) api.Decision {
-	if d.Kind != "command_guard" || !slices.ContainsFunc(d.Options, isSpaceOption) || s.guardBridgeMatches(peer) {
-		return d
+	return s.guardDecisionView(peer)(d)
+}
+
+// guardSeesPane は、peer から任せる選択肢を隠すべきか。テストは、調べた回数を数えるために差し替える。
+var guardSeesPane = func(s *Server, peer int) bool { return !s.guardBridgeMatches(peer) && s.guardInsidePane(peer) }
+
+// guardDecisionView は、1回の返事に載せる判断待ちの全部に使う guardDecisionForPeer。peer の居場所は、
+// 要る判断待ちが初めて来た時に1回だけ調べる。一覧の全件で調べ直すと、画面の処理が何秒も止まる。
+// 結果を次の要求へ持ち越さないよう、要求のたびに作り直す。
+func (s *Server) guardDecisionView(peer int) func(api.Decision) api.Decision {
+	inside := sync.OnceValue(func() bool { return guardSeesPane(s, peer) })
+	return func(d api.Decision) api.Decision {
+		if d.Kind != "command_guard" || !slices.ContainsFunc(d.Options, isSpaceOption) || !inside() {
+			return d
+		}
+		return withoutSpaceGrant(d)
 	}
-	if !s.guardInsidePane(peer) {
-		return d
-	}
+}
+
+// withoutSpaceGrant は、任せる選択肢を外し、任せる返事を「承認」にする。
+func withoutSpaceGrant(d api.Decision) api.Decision {
 	if a := d.Answer; a != nil && a.OptionID != nil && api.GuardSpaceDuration(*a.OptionID) > 0 {
 		answer, approve := *a, "approve"
 		answer.OptionID = &approve

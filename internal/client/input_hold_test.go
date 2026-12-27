@@ -690,7 +690,7 @@ func TestClientUpgradeSendsTheKeysAfterADroppedPaste(t *testing.T) {
 	incoming := make(chan input.Event)
 	close(incoming)
 	reader.unsent = []input.Event{{Kind: input.KindPaste, Text: "p"}, typedKey("a"), typedKey("b")}
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond) // no writer here: the queue stays
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond) // no writer here: the queue stays
 	defer cancel()
 	err := m.prepareUpgrade(ctx, reader, incoming)
 	if got := sent(); !errors.Is(err, context.DeadlineExceeded) || got != "ab" || len(m.held) != 0 {

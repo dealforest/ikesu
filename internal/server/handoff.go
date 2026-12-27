@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/childenv"
+	"github.com/kazuph/ikesu/internal/dispatch"
 	"github.com/kazuph/ikesu/internal/endpoint"
 	"github.com/kazuph/ikesu/internal/guard"
 	"github.com/kazuph/ikesu/internal/runtime"
 	"github.com/kazuph/ikesu/internal/tui"
 	"golang.org/x/sys/unix"
+	"io/fs"
 	"maps"
 	"net"
 	"os"
@@ -180,6 +182,18 @@ func (s *Server) liveHandoff(ctx context.Context, req *api.Request) api.Response
 		return api.Failure(req.ID, "handoff_failed", "handoff already in progress")
 	}
 	defer s.handoffMu.Unlock()
+	path := dispatch.DBPath(s.session)
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		// The next server opens it anew: a connection from before proves nothing.
+		probe, err := dispatch.Open(path)
+		if err == nil {
+			_ = probe.Close()
+			_, err = s.db()
+		}
+		if err != nil { // it would run without its sessions, jobs and mail
+			return api.Failure(req.ID, "handoff_failed", fmt.Sprintf("the database does not open: %v. Look for a lock and at the permissions first, then try again. If the file itself is damaged, move %s and its -wal and -shm files away together: the panes stay, but its sessions, jobs and mail are no longer shown", err, path))
+		}
+	}
 	if err := s.pausePluginWorker(); err != nil {
 		return api.Failure(req.ID, "handoff_failed", err.Error())
 	}

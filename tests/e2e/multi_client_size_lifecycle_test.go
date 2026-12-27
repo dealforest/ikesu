@@ -72,17 +72,21 @@ func sizeClient(t *testing.T, s *session) (*os.File, func()) {
 			return
 		}
 		stopped = true
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		deadline := time.After(10 * time.Second)
+	again: // a key typed while the display connects again after a restart is lost
 		if _, err := pt.WriteString("\x02q"); err != nil {
 			t.Error(err)
 		}
-		done := make(chan error, 1)
-		go func() { done <- cmd.Wait() }()
 		select {
 		case err := <-done:
 			if err != nil {
 				t.Error(err)
 			}
-		case <-time.After(10 * time.Second):
+		case <-time.After(time.Second):
+			goto again
+		case <-deadline:
 			t.Error("isolated size client did not detach", cmd.Process.Pid)
 		}
 		pt.Close()
