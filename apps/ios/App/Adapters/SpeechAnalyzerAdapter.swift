@@ -199,17 +199,18 @@ enum RecordingEnd: Equatable {
     func start(onEvent: @escaping @MainActor (SpeechEvent) -> Void) throws -> any SpeechRecording {
         guard phase == .prepared else { throw SpeechFailure.failed("音声認識の準備ができていません") }
         self.onEvent = onEvent
+        phase = .starting   // 登録の前に、始めている最中にする（登録の途中の取り消しは、印として残る）
         let lease = AudioLease(platform: platform, port: port)
         do {
             try registry?.claimAudio(self, lease: lease)
         } catch {
-            port.cancel()   // 認識器だけを止める（装置には触らない）。この録音は始まらなかったので、終わりは決めない
-            self.onEvent = nil
+            // 断られた券は使い切り。認識器を1回だけ止め、知らせは出さない（start が投げる）。装置には触らない
+            finish(.failed(SpeechAnalyzerAdapter.failure(of: error)))
             throw error
         }
-        phase = .starting
         self.lease = lease
         do {
+            try checkStop()   // 登録から戻った時に、取り消されていたら、次の段へ進まずに片付けて投げる
             lease.observer = platform.observeDeactivation { [weak self] in self?.deactivated() }
             try checkStop()
             try platform.activateSession()
