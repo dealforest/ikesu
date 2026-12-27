@@ -706,7 +706,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/config | 0 | 5 | 4 | 5 | 5 | 4 | 5 |
 | github.com/kazuph/ikesu/internal/copybuf | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/detect | 1 | 3 | 3 | 3 | 3 | 3 | 3 |
-| github.com/kazuph/ikesu/internal/dispatch | 7 | 27 | 7 | 10 | 27 | 7 | 10 |
+| github.com/kazuph/ikesu/internal/dispatch | 7 | 27 | 8 | 11 | 27 | 8 | 11 |
 | github.com/kazuph/ikesu/internal/distribution | 0 | 16 | 2 | 2 | 16 | 2 | 2 |
 | github.com/kazuph/ikesu/internal/endpoint | 0 | 0 | 29 | 30 | 0 | 29 | 30 |
 | github.com/kazuph/ikesu/internal/filewatch | 0 | 0 | 3 | 4 | 0 | 3 | 4 |
@@ -726,7 +726,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/runtime | 38 | 41 | 43 | 75 | 42 | 43 | 75 |
 | github.com/kazuph/ikesu/internal/sandbox | 3 | 6 | 0 | 0 | 2 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/screenprompt | 0 | 3 | 13 | 25 | 3 | 13 | 25 |
-| github.com/kazuph/ikesu/internal/server | 218 | 253 | 84 | 154 | 254 | 84 | 154 |
+| github.com/kazuph/ikesu/internal/server | 218 | 253 | 85 | 155 | 254 | 85 | 155 |
 | github.com/kazuph/ikesu/internal/session | 1 | 15 | 5 | 5 | 15 | 5 | 5 |
 | github.com/kazuph/ikesu/internal/sidebarplugin | 1 | 2 | 4 | 8 | 2 | 4 | 8 |
 | github.com/kazuph/ikesu/internal/snapshot | 2 | 2 | 2 | 2 | 2 | 2 | 2 |
@@ -741,7 +741,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 846 | 979 | 883 | 1249 | 995 | 885 | 1254 |
+| 合計 | 846 | 979 | 885 | 1251 | 995 | 887 | 1256 |
 
 ## 有界全数検査 (1 件)
 

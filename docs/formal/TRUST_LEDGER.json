@@ -21857,6 +21857,14 @@
       {
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/dispatch",
+        "function": "ErrNotYet",
+        "fingerprint": "75d2d4afafbf1450",
+        "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/dispatch",
         "function": "Store",
         "fingerprint": "83c266265fc1ca25",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
@@ -22148,6 +22156,14 @@
         "function": "Server",
         "fingerprint": "38f404ded0b09eae",
         "message": "may require checklocks annotation for apiAdmitMu, used with lock held 100% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server",
+        "fingerprint": "4327d93697ebb08b",
+        "message": "may require checklocks annotation for startingMu, used with lock held 100% of the time",
         "count": 1
       },
       {
@@ -28931,6 +28947,14 @@
       {
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/dispatch",
+        "function": "ErrNotYet",
+        "fingerprint": "75d2d4afafbf1450",
+        "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/dispatch",
         "function": "Store",
         "fingerprint": "83c266265fc1ca25",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
@@ -29206,6 +29230,14 @@
         "function": "Server",
         "fingerprint": "38f404ded0b09eae",
         "message": "may require checklocks annotation for apiAdmitMu, used with lock held 100% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server",
+        "fingerprint": "4327d93697ebb08b",
+        "message": "may require checklocks annotation for startingMu, used with lock held 100% of the time",
         "count": 1
       },
       {
