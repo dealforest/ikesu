@@ -440,16 +440,17 @@ expect "端末の一覧を取れなければ失敗" 1 1 "$rc"
 if [ -f "$RECLAIM/.build/e1-owned/$dead.udid.KEEP-1" ]; then echo "ok: 一覧を取れない時は、控えを残す"; else echo "失敗: 控えが消えた" >&2; fails=$((fails + 1)); fi
 same "相手の一時フォルダの形でない場所は消さない" "ike.live01 other" "$(ls "$RECLAIM/hosts" | tr '\n' ' ' | sed 's/ $//')"
 
-# 端末が静まるのを待つ（e1_wait_calm）。ps は、1回に「起動している端末の数 重さの合計」を1つずつ使う代役（最後の値を繰り返す）。引数: その並び
+# 端末が静まるのを待つ（e1_wait_calm）。ps は、1回に「起動している端末の数 重さの合計」を1つずつ使う代役（最後の値を繰り返す）。引数: その並び。CALM_KIND は端末の部品名
 CALM="$SCRATCH/calm"
 calm_once() {
+  local kind="${CALM_KIND:-iphone}"
   : > "$CALLS"
   rm -rf "$CALM"; mkdir -p "$CALM/$E1_OWNED"
   printf '%s\n' "$@" > "$CALM/loads"
   (
     cd "$CALM"
     for k in 1 2 3 4; do : > "$E1_OWNED/$E1_OWNER.udid.CALM-$k"; done
-    if [ -n "${CALM_MARK:-}" ]; then : > ".build/${E1_DEVICE_PREFIX}iphone.calm"; fi
+    if [ -n "${CALM_MARK:-}" ]; then : > ".build/$E1_DEVICE_PREFIX$kind.calm"; fi
     sleep() { :; }
     ps() {
       local up load k
@@ -461,13 +462,18 @@ calm_once() {
       printf '  801    81 %s chronod\n  802    82 1.0 lsd\n' "$load"
       if [ "$(wc -l < loads)" -gt 1 ]; then sed 1d loads > next; mv next loads; fi
     }
-    e1_wait_calm "${E1_DEVICE_PREFIX}iphone-4"
-    if [ -f ".build/${E1_DEVICE_PREFIX}iphone.calm" ]; then echo mark >> "$CALLS"; fi
+    e1_wait_calm "$E1_DEVICE_PREFIX$kind-4"
+    if [ -f ".build/$E1_DEVICE_PREFIX$kind.calm" ]; then echo mark >> "$CALLS"; fi
   ) > "$LANES/out.txt" 2>&1 || echo "calm-rc=$?" >> "$CALLS"
 }
 calm_once "4 900.0" "4 100.0" "4 900.0" "4 100.0" "4 90.0" "4 900.0"
 count_is "2回続けて静かになるまで待つ（利用者の端末の重さは数えない）" '^read$' 5
 seen "静まったら、ほかの列のために印を置く" '^mark$'
+CALM_KIND=ipad calm_once "4 300.0" "4 300.0" "4 300.0" "4 300.0" "4 900.0" "4 300.0" "4 300.0" "4 300.0" "4 300.0" "4 300.0" "4 900.0"
+count_is "iPad は、一度軽くなっただけでは始めず、5回続くまで待つ" '^read$' 10
+seen "iPad も、静まったら印を置く" '^mark$'
+calm_once "4 300.0" "4 300.0" "4 300.0" "4 300.0" "4 300.0" "4 100.0" "4 100.0"
+count_is "iPhone の境は、iPad より低いまま" '^read$' 7
 calm_once "1 5.0" "3 5.0" "3 5.0" "4 900.0" "4 5.0" "4 5.0"
 count_is "全部の端末が起動するまでは、軽くても始めない" '^read$' 6
 calm_once "4 900.0"
