@@ -275,14 +275,14 @@ import IkesuLink
             }
         }
         // 印を待つ間も、知らせを残す。WebView のプロセスの起動がばらつくと、先に起きたページの知らせは、印が出そろう前に消える
-        let allRan = await waitUntil(within: 12) {
+        let allRan = await waitUntil(within: 40) {
             keepNotices()
             return live.allSatisfy(\.mark.ran)
         }
         XCTAssertTrue(allRan, "\(config): 14 通りの印が全部 ran になる")
         let windowEnd = ContinuousClock.now + .seconds(2)
-        let capEnd = ContinuousClock.now + .seconds(4)
-        // 窓は2秒（設計）。ただし、期待されて届く物と出る知らせは、出そろうまで（最大4秒）待つ。移動は、印のあと1.5〜2秒で届くことがあるため
+        let capEnd = ContinuousClock.now + .seconds(15)
+        // 窓は2秒（設計）。ただし、期待されて届く物と出る知らせは、出そろうまで（最大15秒）待つ。移動は、印のあと1.5〜2秒で届くことがあるため
         while ContinuousClock.now < capEnd {
             keepNotices()
             let seenArrivals = expect.arrived.allSatisfy { label in server.paths.contains(CommCase.allCases.first { $0.label == label }!.path) }
@@ -333,7 +333,7 @@ import IkesuLink
         }
     }
 
-    /// 対照の側。守りの無い WKWebView で、同じ HTML を読ませ、届いた通信のしかたを集める。窓は、届くはずの通信（利用者の操作を要らないもの）が全部届くまで、最大4秒
+    /// 対照の側。守りの無い WKWebView で、同じ HTML を読ませ、届いた通信のしかたを集める。窓は、届くはずの通信（利用者の操作を要らないもの）が全部届くまで、最大15秒
     /// （window.open は、利用者の操作なしでは窓が開かないので、届くはずの通信に入れない）
     private static func readControl(server: LoopbackServer) async -> [CommCase: Bool] {
         var live: [(kind: CommCase, web: WKWebView, mark: MarkBox)] = []
@@ -347,7 +347,7 @@ import IkesuLink
         }
         _ = await waitUntilAll(live.map(\.mark))
         let expected = CommCase.allCases.filter { $0 != .windowOpen }
-        let deadline = ContinuousClock.now + .seconds(4)
+        let deadline = ContinuousClock.now + .seconds(15)
         while ContinuousClock.now < deadline, !expected.allSatisfy({ server.paths.contains($0.path) }) {
             try? await Task.sleep(for: .milliseconds(20))
         }
@@ -460,7 +460,7 @@ import IkesuLink
         let mark = await Self.waitForMark(web)
         XCTAssertEqual(mark, "ran")
         var hash: String?
-        let deadline = ContinuousClock.now + .seconds(3)
+        let deadline = ContinuousClock.now + .seconds(15)
         while ContinuousClock.now < deadline {
             hash = try? await web.evaluateJavaScript("location.hash") as? String
             if hash == "#there" { break }
@@ -545,9 +545,9 @@ import IkesuLink
         """
     }
 
-    /// 印が ran・written・ran: で始まる（ページが描いた印の文）になるまで待つ（最大 5 秒。状態を見て待つ）
+    /// 印が ran・written・ran: で始まる（ページが描いた印の文）になるまで待つ（最大 15 秒。状態を見て待つ）
     private static func waitForMark(_ web: WKWebView) async -> String? {
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + .seconds(15)
         while ContinuousClock.now < deadline {
             if let text = try? await web.evaluateJavaScript("document.getElementById('mark') ? document.getElementById('mark').textContent : ''") as? String,
                text != "before", !text.isEmpty {
@@ -558,13 +558,13 @@ import IkesuLink
         return nil
     }
 
-    /// すべての印が ran になるまで待つ（最大 5 秒。状態を見て待つ）
+    /// すべての印が ran になるまで待つ（最大 40 秒。状態を見て待つ）
     @MainActor private static func waitUntilAll(_ marks: [MarkBox]) async -> Bool {
-        await waitUntil(within: 12) { marks.allSatisfy(\.ran) }   // 28 個の WebView が起きるのを待つ（冷えた WebKit は、混んだ Mac で 5 秒を超える）
+        await waitUntil(within: 40) { marks.allSatisfy(\.ran) }   // 28 個の WebView が起きるのを待つ。ふだんは 1 秒だが、ほかの端末と同時に流すと、プロセス1つの起動に 3 秒、起動した直後の端末では 28 秒かかった
     }
 
     /// 条件が成り立つまで待つ（期限つき。状態を見て待つ。決まった時間だけの sleep ではない）
-    @MainActor private static func waitUntil(within seconds: Int = 5, _ condition: () -> Bool) async -> Bool {
+    @MainActor private static func waitUntil(within seconds: Int = 15, _ condition: () -> Bool) async -> Bool {
         let deadline = ContinuousClock.now + .seconds(seconds)
         while true {
             if condition() { return true }

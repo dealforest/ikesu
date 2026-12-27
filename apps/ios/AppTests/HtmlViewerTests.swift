@@ -44,7 +44,7 @@ import IkesuCore
             withExtendedLifetime(navigation) {}
         }
         // WebKit が参照を手放すまで、実行の回し直しで待つ（決まった時間の sleep ではない）
-        let deadline = ContinuousClock.now + .seconds(3)
+        let deadline = ContinuousClock.now + .seconds(15)
         while released != nil, ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(20))
         }
@@ -73,7 +73,7 @@ import IkesuCore
         let file = folder.appendingPathComponent("share.txt")
         try "x".write(to: file, atomically: true, encoding: .utf8)
         SharePresenter.present(url: file, from: source, on: host)
-        let deadline = ContinuousClock.now + .seconds(3)
+        let deadline = ContinuousClock.now + .seconds(15)
         while host.presentedViewController == nil, ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(20))
         }
@@ -409,7 +409,7 @@ import IkesuCore
         let window = try mountForTest(ViewerHost(viewer: rig.viewer))
         defer { window.isHidden = true }
         var ran = false
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + .seconds(15)
         while ContinuousClock.now < deadline {
             if await markText(in: window) == "ran" { ran = true; break }
             try? await Task.sleep(for: .milliseconds(20))
@@ -546,9 +546,9 @@ import IkesuCore
         try await fetch(rig, kind: "html", mime: "text/html", name: "h.html", bytes: htmlBytes, asked: .html, locator: locator)
     }
 
-    /// 条件が成り立つまで、最大3秒待つ（状態を見て待つ。決まった時間だけの sleep ではない）
+    /// 条件が成り立つまで、最大15秒待つ（WebKit のプロセスの起動は、混んだ Mac で 3 秒を超える。状態を見て待つ。決まった時間だけの sleep ではない）
     private func eventually(_ condition: () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(3)
+        let deadline = ContinuousClock.now + .seconds(15)
         while true {
             if condition() { return true }
             if ContinuousClock.now >= deadline { return false }
