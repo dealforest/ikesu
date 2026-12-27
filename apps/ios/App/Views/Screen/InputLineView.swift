@@ -55,9 +55,12 @@ struct InputLineView<Voice: View>: View {
             .textFieldStyle(.roundedBorder)
             .focused(focus)
             .onChange(of: input.text) { _, newText in
-                input.changed(newText)
+                input.changed(newText, stopped: stopped)
             }
+            .onChange(of: stopped) { _, now in input.stopped = now }
+            .onAppear { input.stopped = stopped }
             .onSubmit {
+                if input.stopped { return }   // 上に物が出ている間は、送らず、フォーカスも入れ直さない
                 input.submit()
                 focus.wrappedValue = true
             }
