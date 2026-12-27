@@ -935,20 +935,75 @@ import IkesuFeatures
         }
     }
 
-    /// 取得が終わって、知らせも無くなると、本文の末尾は 16pt（パディング）の所へ戻る（上げていた余白が 0 に戻る）
-    func testMarginReturnsToZeroAfterFetchEnds() async throws {
-        let (rig, panel, voice) = try await overlapFixture()
+    /// 固定しない（高さ 300・文字が最大の 800）で、知らせと取得の表示を出したまま末尾まで動かし、それらを消す。
+    /// 再スクロールせずに、［回答する］［あとで］の枠は消す前と同じ（前後1pt）。一度付いた余白は、その詳細を閉じるまで減らさない
+    func testButtonsDoNotMoveWhenNoticeClears() async throws {
+        for (height, size) in [(CGFloat(300), DynamicTypeSize.large), (CGFloat(800), DynamicTypeSize.accessibility5)] {
+            let (rig, panel, voice) = try await overlapFixture()
+            rig.app.setDecisionsShown(true)
+            ScreenModel(app: rig.app).panelLayoutChanged(shown: true, compactWidth: true)
+            try showToastAndFetch(rig)
+            let window = try mountForTest(DetailHost(box: HeightBox(height: height), width: 375,
+                content: DecisionDetailView(app: rig.app, detail: try XCTUnwrap(panel.detail), voice: voice)
+                    .modifier(OverlayPresenter(app: rig.app, viewer: rig.viewer, host: .panel)))
+                .environment(\.dynamicTypeSize, size))
+            defer { window.isHidden = true }
+            _ = await testMarkAppears("mark.media.progress", in: window)
+            _ = await testMarkAppears("mark.screen.toast", in: window)
+            // 末尾まで動かし、ボタンが知らせの上に出るまで待つ。ここから先は、再スクロールしない
+            var before: (answer: CGRect, later: CGRect)?
+            let deadline = ContinuousClock.now + .seconds(4)
+            while ContinuousClock.now < deadline {
+                await scrollDetailToEnd("mark.decisions.answer", in: window)
+                if let a = framesOf("mark.decisions.answer", in: window).first,
+                   let l = framesOf("mark.decisions.later", in: window).first,
+                   let t = framesOf("mark.screen.toast", in: window).first,
+                   let m = framesOf("mark.media.progress", in: window).first,
+                   [a, l].allSatisfy({ !$0.intersects(t) && !$0.intersects(m) }) {
+                    before = (a, l)
+                    break
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard let before else { return XCTFail("高さ \(height)・\(size): 末尾まで動かしても、ボタンが知らせの上に出ない [\(debugFrames(window))]") }
+            // 知らせと取得の表示を消す（取得を取り消し、時計を進めて知らせを消す）
+            rig.app.media.cancelCurrent()
+            rig.w.clock.advance(by: .seconds(4))
+            let gone = await testMarkDisappears("mark.screen.toast", in: window)
+            XCTAssertTrue(gone, "対照: 知らせが消えた")
+            try? await Task.sleep(for: .milliseconds(300))
+            let answerDY = (framesOf("mark.decisions.answer", in: window).first?.minY ?? .nan) - before.answer.minY
+            let laterDY = (framesOf("mark.decisions.later", in: window).first?.minY ?? .nan) - before.later.minY
+            XCTAssertLessThanOrEqual(abs(answerDY), 1, "高さ \(height)・\(size): 知らせが消えた後も［回答する］は動かない（\(answerDY) pt 動いた）")
+            XCTAssertLessThanOrEqual(abs(laterDY), 1, "高さ \(height)・\(size): 知らせが消えた後も［あとで］は動かない（\(laterDY) pt 動いた）")
+        }
+    }
+
+    /// 別の詳細へ替えると、余白は 0 から始まる（前の詳細の余白を持ち越さない）。替えた詳細は、末尾まで動かすと、あとでの下端が窓の下端の 16pt の所
+    func testMarginStartsAtZeroForAnotherDetail() async throws {
+        let rig = try await makeRig()
+        rig.link.emit(.message(jmsg("snapshot", ["decisions": .array([longDecisionItem("d0"), longDecisionItem("d1")])])))
+        try await waitFor { rig.app.store.items.count == 2 }
+        let panel = DecisionsPanelModel(app: rig.app)
+        let voice = VoiceModel(app: rig.app)
         rig.app.setDecisionsShown(true)
         ScreenModel(app: rig.app).panelLayoutChanged(shown: true, compactWidth: true)
-        _ = try begin(rig, kind: "image", mime: "image/png", name: "s.png", bytes: Data([1, 2, 3]))
-        let window = try mountForTest(DetailHost(box: HeightBox(height: 300), width: 375,
-            content: DecisionDetailView(app: rig.app, detail: try XCTUnwrap(panel.detail), voice: voice)
+        let first = try XCTUnwrap(rig.app.store.items.first { $0.remoteId == "d0" }).id
+        let second = try XCTUnwrap(rig.app.store.items.first { $0.remoteId == "d1" }).id
+        panel.open(id: first)
+        try showToastAndFetch(rig)
+        let window = try mountForTest(HeightHost(box: HeightBox(height: 300), width: 375,
+            content: DecisionsPanel(app: rig.app, panel: panel, voice: voice)
                 .modifier(OverlayPresenter(app: rig.app, viewer: rig.viewer, host: .panel))))
         defer { window.isHidden = true }
         _ = await testMarkAppears("mark.media.progress", in: window)
+        _ = await testMarkAppears("mark.screen.toast", in: window)
+        await scrollDetailToEnd("mark.decisions.answer", in: window)   // 前の詳細で、余白を付ける
         rig.app.media.cancelCurrent()
-        let gone = await testMarkDisappears("mark.media.progress", in: window)
-        XCTAssertTrue(gone, "対照: 取得の表示が消えた")
+        rig.w.clock.advance(by: .seconds(4))
+        _ = await testMarkDisappears("mark.screen.toast", in: window)
+        panel.open(id: second)
+        _ = await testMarkAppears("mark.decisions.later", in: window)
         var rested = false
         let deadline = ContinuousClock.now + .seconds(3)
         while ContinuousClock.now < deadline {
@@ -960,7 +1015,7 @@ import IkesuFeatures
             }
             try? await Task.sleep(for: .milliseconds(50))
         }
-        XCTAssertTrue(rested, "取得が終わると、本文の末尾が 16pt の所へ戻る [\(debugFrames(window))]")
+        XCTAssertTrue(rested, "別の詳細では、余白が 0 から始まり、あとでの下端が窓の下端の 16pt の所 [\(debugFrames(window))]")
     }
 
     /// 要約が2行の詳細から、要約の出ない詳細（選ぶ物が無い判断）へ直接替えると、知らせは新しいバーの上端の 16pt 上へ動く（バーの高さに合わせる）

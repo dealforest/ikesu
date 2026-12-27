@@ -32,6 +32,8 @@ struct DecisionDetailView: View {
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.noticeHeight) private var noticeHeight   // 重ねている物（取得の表示・知らせ）の高さ。固定しない時、末尾をその上まで上げる
+    /// 一度付いた余白の高さ。大きい時だけ書き換え、この詳細を閉じるまで減らさない（知らせが消えても、本文の末尾が動かないように）
+    @State private var reservedHeight = 0.0
     @State private var visibleHeight = 0.0     // キーボードを除いた、見えている高さ（バーの外側で測る）
     @State private var barHeight = 0.0         // 固定した回答のバーの高さ（重なりを避けるために、重ねる側へ知らせる）
     private var barPinned: Bool {
@@ -68,8 +70,8 @@ struct DecisionDetailView: View {
                         if !barPinned { answerButtons }   // 固定しない時だけ、本文の末尾に出す
                     }
                     // 固定しない時は、取得の表示・知らせの高さの分だけ、末尾を上へ上げる（末尾まで動かしても、ボタンが重ねる物の下に隠れないように）
-                    if !barPinned && noticeHeight > 0 {
-                        Color.clear.frame(height: noticeHeight + 16)
+                    if !barPinned && reservedHeight > 0 {
+                        Color.clear.frame(height: reservedHeight + 16)
                     }
                 }
                 .padding()
@@ -90,6 +92,7 @@ struct DecisionDetailView: View {
             Double(proxy.size.height - proxy.safeAreaInsets.top - proxy.safeAreaInsets.bottom)
         } action: { visibleHeight = $0 }
         .onChange(of: commentFocused) { _, on in app.setCommentFocused(on) }
+        .onChange(of: noticeHeight, initial: true) { _, now in if now > reservedHeight { reservedHeight = now } }
         .onDisappear { app.setCommentFocused(false) }
         // 固定している間だけ、バーの高さを重ねる側（OverlayPresenter）へ知らせる。固定しない・鍵・閉じた時は 0
         .preference(key: AnswerBarHeight.self, value: !detail.locked && barPinned ? barHeight : 0)
