@@ -191,9 +191,12 @@ final class FakeTranscriptionPort: TranscriptionPort, Sendable {
     private(set) weak var current: Recording?
     private(set) var claims = 0
     private(set) var releases = 0
-    func claimAudio(_ recording: Recording) {
+    private var currentLease: AudioLease?
+    func claimAudio(_ recording: Recording, lease: AudioLease) {
         claims += 1
         if let old = current, old !== recording { old.cancel() }   // 前の持ち主を先に片付ける（実物と同じ）
+        currentLease?.release(endAudio: false)                      // 前の持ち分を片付ける（実物と同じ）
+        currentLease = lease
         current = recording
     }
     func releaseAudio(_ recording: Recording) {

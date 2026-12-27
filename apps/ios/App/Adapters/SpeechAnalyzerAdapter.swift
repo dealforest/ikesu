@@ -41,7 +41,8 @@ enum SpeechModulePick: Equatable, Sendable {
 /// 録音装置を今持っている録音の登録先（SpeechAnalyzerAdapter が持つ）
 @MainActor protocol AudioOwnerRegistry: AnyObject {
     /// 前の持ち主が残っていて、別の実体なら cancel() してから、登録する
-    func claimAudio(_ recording: Recording)
+    /// 前の持ち主が残っていれば取り消してから、前の持ち分を片付けて、この録音の持ち分を登録する
+    func claimAudio(_ recording: Recording, lease: AudioLease)
     /// 登録されているのが同じ実体の時だけ、外す
     func releaseAudio(_ recording: Recording)
 }
@@ -65,6 +66,8 @@ enum RecordingEnd: Equatable {
     let platform: any AnalyzerPlatform
     /// 録音装置を今持っている録音（止めた・取り消した録音は外れる）。準備済みの部品・止めている最中の録音の一覧は持たない
     private weak var active: Recording?
+    /// 録音装置の持ち分（録音が消えても、次の録音が始まるまで持つ。片付けは1回だけなので、何度解除しても安全）
+    private var activeLease: AudioLease?
 
     init(platform: any AnalyzerPlatform) {
         self.platform = platform
@@ -99,8 +102,10 @@ enum RecordingEnd: Equatable {
         guard await platform.modelStatus() == .installed else { throw SpeechFailure.failed("") }
     }
 
-    func claimAudio(_ recording: Recording) {
+    func claimAudio(_ recording: Recording, lease: AudioLease) {
         if let old = active, old !== recording { old.cancel() }   // 前の持ち主を先に片付ける
+        activeLease?.release(endAudio: false)                      // 前の持ち分（もう片付いていれば何もしない）
+        activeLease = lease
         active = recording
     }
 
@@ -122,6 +127,34 @@ enum RecordingEnd: Equatable {
     }
 }
 
+/// 録音装置1組（エンジン・tap・音声セッション・中断の観測・認識器）の持ち分。片付けは1回だけ行う。録音と登録の両方が強く持つ
+@MainActor final class AudioLease {
+    private let platform: any AnalyzerPlatform
+    private let port: any TranscriptionPort
+    /// 中断の観測の番号（観測を始めた後に入る）
+    var observer: Int?
+    private var released = false
+
+    init(platform: any AnalyzerPlatform, port: any TranscriptionPort) {
+        self.platform = platform
+        self.port = port
+    }
+
+    /// 片付ける。2回目からは何もしない。順は、観測 → tap → エンジン → 認識器 → 音声セッション
+    func release(endAudio: Bool) {
+        guard !released else { return }
+        released = true
+        if let observer {
+            platform.stopObserving(observer)
+            self.observer = nil
+        }
+        platform.removeTap()
+        platform.stopEngine()
+        if endAudio { port.endAudio() } else { port.cancel() }
+        platform.restoreSession()
+    }
+}
+
 /// 録音1回分。券でもあり、取っ手でもある（1つの実体）
 @MainActor final class Recording: PreparedSpeech, SpeechRecording {
     enum Phase { case prepared, starting, recording, stopped }
@@ -131,15 +164,15 @@ enum RecordingEnd: Equatable {
     /// 録音装置を持つ録音の登録先（弱い参照。アダプタが先に消えても、片付けは動く）
     private weak var registry: (any AudioOwnerRegistry)?
     private(set) var phase: Phase = .prepared
-    /// 録音装置（エンジン・tap・音声セッション・中断の観測）を、今持っているか
-    private(set) var holdsAudio = false
+    /// 録音装置の持ち分。持っている間だけ、ここにある（片付けると空になる）
+    private var lease: AudioLease?
+    private var holdsAudio: Bool { lease != nil }
     /// 始めている最中に来た、止める依頼（取り消し・中断）。来たら、次の段へ進まずに、start の中で片付けて投げる
     private(set) var stopWhileStarting: StopWhileStarting?
     /// 中断の文（画面に出す。電話などで止められた時）
     static let interruptedText = "電話などで音声が止められました"
     /// 終わりは、ここに1回だけ入る
     private(set) var end: RecordingEnd?
-    private var observer: Int?
     /// 結果を待つ Task（port.result() を読むのは、ここだけ）。録音装置を持つ間は、この Task が録音を生かす
     private var waiter: Task<Void, Never>?
     /// 途中の文字を読む Task（終わったら取り消す）
@@ -156,11 +189,12 @@ enum RecordingEnd: Equatable {
     func start(onEvent: @escaping @MainActor (SpeechEvent) -> Void) throws -> any SpeechRecording {
         guard phase == .prepared else { throw SpeechFailure.failed("音声認識の準備ができていません") }
         self.onEvent = onEvent
-        registry?.claimAudio(self)
+        let lease = AudioLease(platform: platform, port: port)
+        registry?.claimAudio(self, lease: lease)
         phase = .starting
-        holdsAudio = true
+        self.lease = lease
         do {
-            observer = platform.observeDeactivation { [weak self] in self?.deactivated() }
+            lease.observer = platform.observeDeactivation { [weak self] in self?.deactivated() }
             try checkStop()
             try platform.activateSession()
             try checkStop()
@@ -301,18 +335,11 @@ enum RecordingEnd: Equatable {
         if let event { handler?(event) }
     }
 
-    /// 録音装置を片付ける。持っている時だけ動き、最初に holdsAudio を false にする（1回だけ）。順は、観測 → tap → エンジン → 認識器 → 音声セッション → 登録
+    /// 録音装置を片付ける。持ち分を手放してから片付ける（1回だけ）。登録からも外す
     private func releaseAudio(endAudio: Bool) {
-        guard holdsAudio else { return }
-        holdsAudio = false
-        if let observer {
-            platform.stopObserving(observer)
-            self.observer = nil
-        }
-        platform.removeTap()
-        platform.stopEngine()
-        if endAudio { port.endAudio() } else { port.cancel() }
-        platform.restoreSession()
+        guard let lease else { return }
+        self.lease = nil
+        lease.release(endAudio: endAudio)
         registry?.releaseAudio(self)
     }
 }
