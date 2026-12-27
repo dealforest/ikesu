@@ -71,7 +71,7 @@ func TestClaudePermissionChangedVisibleCommandSendsNoKeys(t *testing.T) {
 
 func TestClaudePermissionEditorInterruptionsSendNoKeys(t *testing.T) {
 	for _, stage := range []string{"after tab", "after paste"} {
-		for _, cause := range []string{"expired", "user input", "screen changed", "pane closed"} {
+		for _, cause := range []string{"expired", "user input", "screen changed", "pane closed", "submitted"} {
 			t.Run(stage+"/"+cause, func(t *testing.T) {
 				teststate.Lock(t)
 				s := newTestServer(t, "claude-permission-editor")
@@ -136,6 +136,23 @@ func TestClaudePermissionEditorInterruptionsSendNoKeys(t *testing.T) {
 					paintScreen(pane, strings.Replace(editor, "printf observation", "printf different", 1))
 				case "pane closed":
 					s.sup.Kill(1)
+				case "submitted":
+					// Claude may take a minute to record it; its next prompt can be
+					// answered meanwhile.
+					typing := func() (typing bool) {
+						s.app.Do(func() { typing = s.screenPrompts.answering[1] != nil })
+						return typing
+					}
+					s.app.Do(func() {
+						s.screenPrompts.answering = map[int]*screenPromptWatch{1: s.screenPrompts.watches[1]}
+					})
+					if err := s.claudePermissionEditInput(1, original, "4", expected, "y"); err != nil || !typing() {
+						t.Fatalf("typing ended before the last key: %v", err)
+					}
+					if err := s.claudePermissionEditInput(1, original, "4", expected, "\r"); err != nil || typing() {
+						t.Fatalf("still typing after the last key: %v", err)
+					}
+					return
 				}
 				if err := s.claudePermissionEditInput(1, original, "4", expected, "x"); err == nil {
 					t.Fatal("changed editor accepted")

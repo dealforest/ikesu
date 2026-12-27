@@ -1481,24 +1481,36 @@ func (s *Server) attach(conn net.Conn) {
 				c.viewer.ConfigurationResult(s.app, done, cfg, err)
 			})
 		case "decision_answer":
-			s.app.Do(func() {
-				if m.DecisionAnswer == nil {
-					c.post(clientMsg{Type: "error", Reason: "decision_answer missing"})
-					return
-				}
-				p := *m.DecisionAnswer
-				p.Responder = "client"
-				req := &api.Request{ID: "client:decision:answer", Method: api.MethodDecisionAnswer, Params: api.MarshalParams(p)}
-				if _, start, err := guard.ApprovalProcess(peer.PID); peerStart != "" && start == peerStart && err == nil && latency.PeerIdentityOf(conn) == peer {
-					req.PeerPID = peer.PID
-				}
-				resp := s.decisionRequestFromDisplay(req, c)
-				if resp.Err != nil {
-					c.post(clientMsg{Type: "decision_answer_result", Reason: resp.Err.Code + ": " + resp.Err.Message})
-				} else {
-					c.post(clientMsg{Type: "decision_answer_result"})
-				}
-			})
+			tries := 0
+			answer := func() (unread int) {
+				s.app.Do(func() {
+					if m.DecisionAnswer == nil {
+						c.post(clientMsg{Type: "error", Reason: "decision_answer missing"})
+						return
+					}
+					p := *m.DecisionAnswer
+					p.Responder = "client"
+					req := &api.Request{ID: "client:decision:answer", Method: api.MethodDecisionAnswer, Params: api.MarshalParams(p)}
+					if _, start, err := guard.ApprovalProcess(peer.PID); peerStart != "" && start == peerStart && err == nil && latency.PeerIdentityOf(conn) == peer {
+						req.PeerPID = peer.PID
+					}
+					resp := s.decisionRequestFromDisplay(req, c)
+					tries++
+					if unread = s.unreadClaudeTranscript(req, resp); unread != 0 && tries < claudeTranscriptTries {
+						return
+					}
+					if resp.Err != nil {
+						c.post(clientMsg{Type: "decision_answer_result", Reason: resp.Err.Code + ": " + resp.Err.Message})
+					} else {
+						c.post(clientMsg{Type: "decision_answer_result"})
+					}
+				})
+				return unread
+			}
+			if unread := answer(); unread != 0 {
+				// Reading may take seconds; this client's keys must not wait.
+				go s.answerAfterReading(unread, answer)
+			}
 		case "preferences_error":
 			s.app.Do(func() { c.viewer.ConfigError(s.app, m.Reason) })
 		case "rendered":
