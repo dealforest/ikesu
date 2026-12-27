@@ -169,6 +169,138 @@ final class S06ScreenTests: E2ECase {
         XCTAssertEqual(got, ["one", "two", "--'", "after", "kept", "voice"], "s6.txt の行が違う")
     }
 
+    // MARK: - 音声の入力（本物の中継と bridge を相手に、PC が受けた入力をファイルで見る）
+
+    /// 音声の差し込み口の文を消す。差し込み口のフォルダは試験をまたいで残るので、始めと終わりに消す
+    private func clearVoiceHooks() {
+        for name in ["speech.partials", "speech.segments", "speech.model", "speech.interrupt"] {
+            try? FileManager.default.removeItem(at: fixtures.hooksDirectory.appendingPathComponent(name))
+        }
+    }
+
+    /// 🎤 の値（録音中・待機）
+    private func micValue(_ app: XCUIApplication) -> String {
+        (element(app, "screen.voice").value as? String) ?? "nil"
+    }
+
+    /// PC で `cat > ~/<file>` を始める。cat は Enter ごとに、それまでの行を書く
+    private func startCat(_ app: XCUIApplication, _ file: String) {
+        typeIntoInput(app, "cat > ~/\(file)")
+        // 2回押す（今ある ESC の試験と同じ。1回では cat が始まらないことがある）
+        tapEnter(app)
+        tapEnter(app)
+        XCTAssertTrue(waitUntil(within: 20) { self.pcText("A", file) != nil }, "PC 側で cat が始まらない（\(file)）")
+    }
+
+    /// 🎤 を押して録音中にし、途中の文字（ZZPARTIAL）が欄の下に出るまで待つ
+    private func startVoiceWithPartial(_ app: XCUIApplication) {
+        let mic = element(app, "screen.voice")
+        XCTAssertTrue(waitHittable(mic), "🎤 が押せない")
+        mic.tap()
+        XCTAssertTrue(waitUntil(within: 10) { self.micValue(app) == "録音中" }, "🎤 が録音中にならない: \(micValue(app))")
+        let partial = element(app, "screen.voice.partial")
+        XCTAssertTrue(waitUntil(within: 15) { partial.exists && partial.label == "ZZPARTIAL" },
+                      "途中の文字（ZZPARTIAL）が出ない: \(partial.exists ? partial.label : "無い")")
+    }
+
+    /// 途中の文字は、入力欄にも PC にも届かない。確定の文は、止めた後に PC へ直接打たれ、⏎ で行になる。途中の文字を入力欄へ入れると、この試験が落ちる
+    func testVoicePartialNeverReachesThePC() throws {
+        clearVoiceHooks()
+        defer { clearVoiceHooks() }
+        let app = try startRegisteredApp()
+        try fixtures.setHookFile("speech.partials", "ZZPARTIAL")
+        try fixtures.setHookFile("speech", "kakutei")
+        startCat(app, "v.txt")
+
+        startVoiceWithPartial(app)
+        assertInputEmpty(app, "途中の文字が出ている間")
+        tapEnter(app)
+        XCTAssertTrue(waitUntil(within: 20) { self.pcText("A", "v.txt") == "\n" },
+                      "途中の文字が PC に届いた（Enter の行が空でない）: \(pcText("A", "v.txt") ?? "無い")")
+
+        let mic = element(app, "screen.voice")
+        mic.tap()
+        XCTAssertTrue(waitUntil(within: 20) { self.micValue(app) == "待機" }, "止めた後に待機に戻らない: \(micValue(app))")
+        XCTAssertFalse(element(app, "screen.voice.partial").exists, "止めた後も、途中の文字が残っている")
+        // 確定の文は入力欄へ入らず、PC へ直接打たれる（改行は付かないので、cat はまだ書かない）。⏎ で行になる
+        tapEnter(app)
+        XCTAssertTrue(waitUntil(within: 20) { self.pcText("A", "v.txt") == "\nkakutei\n" },
+                      "PC が受けた入力が違う: \(pcText("A", "v.txt") ?? "無い")")
+    }
+
+    /// 録音中に電話などで音声が止められたら、録音は捨てられる（文字は送られない）。知らせが出て、待機に戻り、押さない間は録音しない。押し直すと、次の録音は普通に送れる。割り込みを入力欄へ送るように壊すと、この試験が落ちる
+    func testVoiceInterruptionDropsTheRecording() throws {
+        clearVoiceHooks()
+        defer { clearVoiceHooks() }
+        let app = try startRegisteredApp()
+        try fixtures.setHookFile("speech.partials", "ZZPARTIAL")
+        try fixtures.setHookFile("speech", "kakutei")
+        startCat(app, "vi.txt")
+
+        startVoiceWithPartial(app)
+        try fixtures.setHookFile("speech.interrupt", "1")
+        XCTAssertTrue(waitUntil(within: 15) { self.micValue(app) == "待機" }, "割り込みの後に待機に戻らない: \(micValue(app))")
+        XCTAssertTrue(waitToast(app, contains: "電話などで音声が止められた"), "割り込みの知らせが出ない")
+        assertInputEmpty(app, "割り込みの後")
+        tapEnter(app)
+        XCTAssertTrue(waitUntil(within: 20) { self.pcText("A", "vi.txt") == "\n" },
+                      "割り込みの文字が PC に届いた: \(pcText("A", "vi.txt") ?? "無い")")
+        XCTAssertFalse(waitUntil(within: 3) { self.micValue(app) == "録音中" }, "押していないのに録音が始まった")
+
+        startVoiceWithPartial(app)
+        element(app, "screen.voice").tap()
+        XCTAssertTrue(waitUntil(within: 20) { self.micValue(app) == "待機" }, "押し直した録音が止まらない")
+        tapEnter(app)
+        XCTAssertTrue(waitUntil(within: 20) { self.pcText("A", "vi.txt") == "\nkakutei\n" },
+                      "押し直した録音が PC に届かない: \(pcText("A", "vi.txt") ?? "無い")")
+    }
+
+    /// モデルの取得の間は、録音が始まらない。取得の間にもう一度押しても録音しない。取得できたあとも、押していないのに録音しない。もう一度押すと録音中になる。取得の完了で録音を始める（押していないのに録音を始める）ように壊すと、この試験が落ちる
+    func testVoiceModelMissingNeverRecordsUntilPressedAgain() throws {
+        clearVoiceHooks()
+        defer { clearVoiceHooks() }
+        let app = try startRegisteredApp()
+        try fixtures.setHookFile("speech.model", "missing")
+        let mic = element(app, "screen.voice")
+        XCTAssertTrue(waitHittable(mic), "🎤 が押せない")
+        mic.tap()
+        XCTAssertTrue(waitToast(app, contains: "準備しています"), "取得の間の知らせが出ない")
+        XCTAssertEqual(micValue(app), "待機", "取得の間に録音が始まった")
+
+        mic.tap()
+        XCTAssertFalse(waitUntil(within: 3) { self.micValue(app) == "録音中" }, "取得の間にもう一度押したら録音が始まった")
+        XCTAssertEqual(micValue(app), "待機")
+
+        try fixtures.setHookFile("speech.model", "installed")
+        XCTAssertTrue(waitToast(app, contains: "準備ができました"), "取得できた知らせが出ない")
+        XCTAssertFalse(waitUntil(within: 3) { self.micValue(app) == "録音中" }, "取得できたあと、押していないのに録音が始まった")
+        XCTAssertEqual(micValue(app), "待機")
+
+        mic.tap()
+        XCTAssertTrue(waitUntil(within: 10) { self.micValue(app) == "録音中" }, "押したのに録音中にならない: \(micValue(app))")
+        mic.tap()
+        XCTAssertTrue(waitUntil(within: 20) { self.micValue(app) == "待機" }, "止まらない")
+    }
+
+    /// 取得に失敗したら、失敗の知らせが出て、録音は始まらない。取得し直せる状態で押すと、録音中になる
+    func testVoiceModelFailureToastsAndRetries() throws {
+        clearVoiceHooks()
+        defer { clearVoiceHooks() }
+        let app = try startRegisteredApp()
+        try fixtures.setHookFile("speech.model", "fail")
+        let mic = element(app, "screen.voice")
+        XCTAssertTrue(waitHittable(mic), "🎤 が押せない")
+        mic.tap()
+        XCTAssertTrue(waitToast(app, contains: "準備できませんでした"), "取得に失敗した知らせが出ない")
+        XCTAssertEqual(micValue(app), "待機", "取得に失敗したのに録音が始まった")
+
+        try fixtures.setHookFile("speech.model", "installed")
+        mic.tap()
+        XCTAssertTrue(waitUntil(within: 10) { self.micValue(app) == "録音中" }, "取得し直して押しても録音中にならない: \(micValue(app))")
+        mic.tap()
+        XCTAssertTrue(waitUntil(within: 20) { self.micValue(app) == "待機" }, "止まらない")
+    }
+
     // MARK: - S7 ikesu のメニューとダイアログ
 
     /// 端末の真ん中を長押し →「右クリック」で、ペインのメニュー（シート）を開く
