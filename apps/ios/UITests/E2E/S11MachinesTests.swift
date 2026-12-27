@@ -35,6 +35,9 @@ final class S11MachinesTests: E2ECase {
         machine.tap()
         let rowB = app.descendants(matching: .any)["screen.machine.B"]
         XCTAssertTrue(waitHittable(rowB, timeout: 10), "切り替えの一覧に B が出ない")
+        let rowA = app.descendants(matching: .any)["screen.machine.A"]
+        XCTAssertTrue(rowA.isSelected, "今見ている A に、選んでいる印が無い")
+        XCTAssertFalse(rowB.isSelected, "見ていない B に、選んでいる印が付いている")
         rowB.tap()
         XCTAssertTrue(waitUntil(within: 10) { !rowB.exists }, "B を選んだ後も切り替えの一覧が閉じない")
         XCTAssertTrue(waitUntil(within: 10) { machine.exists && machine.isHittable && ["B ▾", "B（閲覧のみ） ▾"].contains(machine.label) },
@@ -51,6 +54,14 @@ final class S11MachinesTests: E2ECase {
                       "B の画面が開かない（入力欄の案内が送れるときの文にならない）: \(placeholder(input))")
         // B の鍵を開けた後は、帯が「B ▾」（閲覧のみの文が消えている）
         XCTAssertTrue(waitUntil(within: 10) { machine.label == "B ▾" }, "B の画面が開いても、帯が「B ▾」にならない: \(machine.label)")
+
+        // 切り替えの一覧を開き直すと、印は B に移っている
+        machine.tap()
+        XCTAssertTrue(waitHittable(rowB, timeout: 10), "切り替えの一覧が、もう一度開かない")
+        XCTAssertTrue(rowB.isSelected, "B に替えた後、B に選んでいる印が無い")
+        XCTAssertFalse(rowA.isSelected, "B に替えた後も、A に印が残っている")
+        app.descendants(matching: .any)["screen.machines.close"].tap()
+        XCTAssertTrue(waitUntil(within: 10) { !rowB.exists }, "切り替えの一覧が閉じない")
 
         // 4: B の画面で echo b。送る先は B、件数は A と B の合計 3
         sendLine(app, "echo b >> ~/s11.txt")

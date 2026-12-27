@@ -1,55 +1,52 @@
 import SwiftUI
 import IkesuFeatures
-/// PC 名の一覧の中身（**出すのは ScreenView の、ただ1つの短いシート**。ここは部品だけ。標準のプルダウンは使わない）。
-/// screen.machineChoices を、上から順にボタンで並べる（ScrollView と VStack）。行の文字（「（未接続）」を付けるか）は、モデルが決める。押すと app.selectMachine(id:)。
-/// **いちばん下に「設定」**= app.openSettings()。その下に「閉じる」= app.setMachineListShown(false)。
-/// 識別子: screen.machine.<name>（PC の行）・screen.settings（「設定」）・screen.machines.close（「閉じる」）
+/// PC 名の一覧（上の帯の PC 名を押すと出る。中身だけ。出すのは ScreenView の短いシート）。
+/// screen.machineChoices を、上から順に並べる。行の文字（「（未接続）」を付けるか）と、今見ている PC かは、モデルが決める。押すと app.selectMachine(id:)。
+/// その下に、別の組で「設定」（台数に関係なく。0台でも。app.openSettings()）と「閉じる」（app.setMachineListShown(false)）。
+/// 識別子: screen.machine.<name>・screen.settings・screen.machines.close
 struct MachineListSheet: View {
     let app: AppModel
     let screen: ScreenModel
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            // 行が少ないときは、スクロールせずに中身の高さだけ使う（空いた所を作らず、下の「設定」「閉じる」を行の直下に置く）。多いときは一覧だけが送れる
-            ViewThatFits(in: .vertical) {
-                machineRows
-                ScrollView { machineRows }
+        List {
+            if !screen.machineChoices.isEmpty {
+                Section("PC") {
+                    ForEach(screen.machineChoices) { machine in row(machine) }
+                }
             }
-            Button {
-                app.openSettings()
-            } label: {
-                Text("設定")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 8)
+            Section {
+                Button {
+                    app.openSettings()
+                } label: {
+                    Label("設定", systemImage: "gearshape")
+                }
+                .accessibilityIdentifier("screen.settings")
+                Button("閉じる") { app.setMachineListShown(false) }
+                    .accessibilityIdentifier("screen.machines.close")
             }
-            .accessibilityIdentifier("screen.settings")
-            Button {
-                app.setMachineListShown(false)
-            } label: {
-                Text("閉じる")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 8)
-            }
-            .accessibilityIdentifier("screen.machines.close")
         }
-        .padding()
-        // iPhone は縦のシートを半分まで（一覧が長いときは、大きくして送れる）。iPad は中身の大きさに合わせて小さく出す（窓の幅で読む。機種では分けない）
-        .presentationDetents([.medium, .large])
-        .presentationSizing(.fitted)
+        .contentMargins(.top, 28, for: .scrollContent)   // 見出しを、シートの上のつまみから離す
+        // iPhone は縦のシートを半分まで（一覧が長いときは、大きくして送れる）。広い幅の iPad は、標準の大きさのまま（中身に合わせると、名前が短い時に細長くなる）
+        .presentationDetents(app.ui.compactWidth ? [.medium, .large] : [.large])
     }
 
-    /// 行（PC の名前の順）。押すと、その PC を選ぶ
-    private var machineRows: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(screen.machineChoices) { machine in
-                Button {
-                    app.selectMachine(id: machine.id)
-                } label: {
-                    Text(machine.label)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, 8)
+    /// PC の1行。今見ている PC には、チェックの印を付ける
+    private func row(_ machine: ScreenModel.MachineChoice) -> some View {
+        Button {
+            app.selectMachine(id: machine.id)
+        } label: {
+            HStack {
+                Text(machine.label).foregroundStyle(Color.primary)
+                Spacer(minLength: 8)
+                if machine.isCurrent {
+                    Image(systemName: "checkmark").fontWeight(.semibold)
+                        .background(TestMark(id: "mark.screen.machine.current"))
                 }
-                .accessibilityIdentifier("screen.machine.\(machine.name)")
             }
+            .contentShape(Rectangle())
         }
+        .accessibilityLabel(machine.label)
+        .accessibilityAddTraits(machine.isCurrent ? .isSelected : [])
+        .accessibilityIdentifier("screen.machine.\(machine.name)")
     }
 }

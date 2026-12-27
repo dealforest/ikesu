@@ -165,6 +165,10 @@ import IkesuLink
         kept = app
         XCTAssertEqual(s.machineChoices.map { $0.label }, ["PC a", "PC b（未接続）"])
         XCTAssertEqual(s.machineChoices.map { $0.name }, ["PC a", "PC b"], "名前には、（未接続）を付けない")
+        app.selectMachine(id: "a")
+        XCTAssertEqual(s.machineChoices.map { $0.isCurrent }, [true, false], "今見ている PC だけに印を付ける")
+        app.selectMachine(id: "b")
+        XCTAssertEqual(s.machineChoices.map { $0.isCurrent }, [false, true], "替えると、印も移る")
     }
 
     func testSpaceNameOnlyWhileScreenIdExists() async throws {
