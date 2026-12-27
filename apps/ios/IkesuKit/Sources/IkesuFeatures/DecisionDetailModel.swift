@@ -101,6 +101,25 @@ import IkesuLink
             return DecisionPresentation.answerLabel(multiSelect: multi, selected: draft.options.count)
         }
     }
+    /// 回答のバーに出す、選んだ内容の1行。鍵がかかっている間と、下書きから送る時でない間（送信中・再接続待ち・確認待ち・回答済み）は nil
+    public var answerSummary: String? {
+        guard !locked, let d = currentDecision else { return nil }
+        switch status {
+        case .idle, .failed: break
+        case .sending, .awaitingReconnect, .unknown, .answered: return nil
+        }
+        let payload = AnswerTracker.payload(draft: draft, decision: d)
+        let listed = d.raw.array("options")
+        var labelOf: [[UInt16]: String] = [:]                       // id の UTF-16 の並び → ラベル（表は1回だけ作る）
+        for option in listed { labelOf[Self.key(option.string("id"))] = option.string("label") }
+        var labels: [String] = []
+        var unlisted = 0
+        for id in payload.options {
+            if let label = labelOf[Self.key(id)] { labels.append(label) } else { unlisted += 1 }
+        }
+        return AnswerBar.summary(labels: labels, unlisted: unlisted, hasOptions: !listed.isEmpty,
+                                 hasComment: !payload.text.isEmpty, images: payload.images.count)
+    }
     /// 単一選択は、選んでいるものをもう一度押しても外れない。複数選択は足し引き。group の行を押したときは、今出ている選択肢の id を渡す（既定のままでも選べる。K/MainActivity.kt:614）
     public func toggle(option: String) {
         guard canEdit, let d = currentDecision else { return }

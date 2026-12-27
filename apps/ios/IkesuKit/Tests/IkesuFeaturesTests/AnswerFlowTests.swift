@@ -614,6 +614,159 @@ final class AnswerFlowTests: XCTestCase {
         XCTAssertEqual(app.ui.banner?.text, "送信中だった回答が PC に届いたか分かりません。PC で確かめてください")
         XCTAssertEqual(app.ui.banner?.kind, .answer)
     }
+
+    // MARK: 回答のバーの要約（送る中身と同じ値から作る）
+
+    /// 選択肢つきの判断待ちの1件（id d1。選択肢は、id とラベルの組）
+    private func ansDetailItem(options: [(id: String, label: String)], allowText: Bool = true, multi: Bool = false, locked: Bool = false) -> JSONValue {
+        .object([
+            "id": .string("d1"), "title": .string("題"), "notify": .bool(true),
+            "options": .array(options.map { .object(["id": .string($0.id), "label": .string($0.label)]) }),
+            "allow_text": .bool(allowText), "multi_select": .bool(multi), "media_items": .array([]),
+            "location": .string("場所"), "kind": .string("agent_prompt"), "locked": .bool(locked),
+        ])
+    }
+
+    /// 判断待ちを一覧に入れ、その詳細を開く（PC A は操作できる）
+    @MainActor private func ansDetail(_ items: [JSONValue]) async throws -> (AppModel, FakeLink, DecisionDetailModel) {
+        let (app, w) = startedApp()
+        let link = try await addOperable(app, w, machineOf("A"))
+        link.emit(.message(jmsg("snapshot", ["decisions": .array(items)])))
+        try await waitFor { app.store.items.count == 1 }
+        let panel = DecisionsPanelModel(app: app)
+        app.setDecisionsShown(true)
+        panel.open(id: "A~d1")
+        return (app, link, try XCTUnwrap(panel.detail))
+    }
+
+    /// 下書きのコメント・写真を、詳細から変える
+    @MainActor private func ansSetDraft(_ detail: DecisionDetailModel, text: String? = nil, images: Int? = nil) {
+        var d = detail.draft
+        if let text { d.text = text }
+        if let images { d.images = (0..<images).map { Data([UInt8($0)]) } }
+        detail.draft = d
+    }
+
+    /// 選んだ内容が、下書きに変わるたびに出る
+    @MainActor func testAnswerSummaryFollowsDraft() async throws {
+        let (_, _, detail) = try await ansDetail([ansDetailItem(options: [("o1", "承認"), ("o2", "却下")])])
+        XCTAssertEqual(detail.answerSummary, "まだ選んでいません")
+        detail.toggle(option: "o1")
+        XCTAssertEqual(detail.answerSummary, "選択: 承認")
+        ansSetDraft(detail, text: "理由")
+        XCTAssertEqual(detail.answerSummary, "選択: 承認 ・ コメントあり")
+        ansSetDraft(detail, images: 2)
+        XCTAssertEqual(detail.answerSummary, "選択: 承認 ・ コメントあり ・ 写真2枚")
+    }
+
+    /// 鍵がかかっている間は、要約を出さない
+    @MainActor func testAnswerSummaryIsNilWhileLocked() async throws {
+        let (_, _, detail) = try await ansDetail([ansDetailItem(options: [("o1", "承認")], locked: true)])
+        XCTAssertTrue(detail.locked)
+        XCTAssertNil(detail.answerSummary)
+    }
+
+    /// 送信中・確認待ちでは出さず、確認待ちのまま鍵をかけて開き直しても出さない。失敗（.failed）では出る
+    @MainActor func testAnswerSummaryIsShownOnlyWhenIdleOrFailed() async throws {
+        let (app, link, detail) = try await ansDetail([ansDetailItem(options: [("o1", "承認")])])
+        detail.toggle(option: "o1")
+        ansSetDraft(detail, text: "理由", images: 1)
+        XCTAssertEqual(detail.answerSummary, "選択: 承認 ・ コメントあり ・ 写真1枚")
+
+        detail.answer(voiceBusy: false)
+        try await waitFor { ansSent(link, "answer").count == 1 }
+        XCTAssertEqual(detail.status, .sending)
+        XCTAssertNil(detail.answerSummary)
+
+        let seq = try XCTUnwrap(ansSent(link, "answer").first?.string("sequence"))
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("unknown")])))
+        try await waitFor { app.answers.status(for: "A~d1") == .unknown(sequence: seq) }
+        XCTAssertNil(detail.answerSummary)
+
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([ansDetailItem(options: [("o1", "承認")], locked: true)])])))
+        try await waitFor { detail.locked }
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([ansDetailItem(options: [("o1", "承認")])])])))
+        try await waitFor { !detail.locked }
+        XCTAssertNil(detail.answerSummary, "確認待ちは、鍵を挟んでも出さない")
+    }
+
+    /// 送れなかった（.failed）時は、要約を出す（下書きから送る時に出る）
+    @MainActor func testAnswerSummaryIsShownAfterFailure() async throws {
+        let (app, link, detail) = try await ansDetail([ansDetailItem(options: [("o1", "承認")])])
+        detail.toggle(option: "o1")
+        ansSetDraft(detail, text: "理由")
+        detail.answer(voiceBusy: false)
+        try await waitFor { ansSent(link, "answer").count == 1 }
+        let seq = try XCTUnwrap(ansSent(link, "answer").first?.string("sequence"))
+        link.emit(.message(jmsg("error", ["message": .string("boom"), "sequence": .string(seq)])))
+        try await waitFor { app.answers.status(for: "A~d1") == .failed("boom") }
+        XCTAssertEqual(detail.answerSummary, "選択: 承認 ・ コメントあり", "失敗の後は、下書きから送れるので出す")
+    }
+
+    /// 選んだ選択肢は、画面でも送る時も、ラベルだけで出す（番号・複数選択の印は付けない）
+    @MainActor func testAnswerSummaryUsesPlainLabelsWithoutMarks() async throws {
+        let (_, _, detail) = try await ansDetail([ansDetailItem(options: [("o1", "承認"), ("o2", "却下")], multi: true)])
+        detail.toggle(option: "o1")
+        detail.toggle(option: "o2")
+        XCTAssertEqual(detail.answerSummary, "選択: 承認、却下")
+    }
+
+    /// 写真を足した後に、一覧で「コメントを書けない」に変わったら、要約からも送る回答からも外れる
+    @MainActor func testAnswerSummaryHidesCommentAndPhotosWhenTextBecameNotAllowed() async throws {
+        let (app, link, detail) = try await ansDetail([ansDetailItem(options: [("o1", "承認")])])
+        detail.toggle(option: "o1")
+        ansSetDraft(detail, text: "理由", images: 2)
+        XCTAssertEqual(detail.answerSummary, "選択: 承認 ・ コメントあり ・ 写真2枚")
+
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([ansDetailItem(options: [("o1", "承認")], allowText: false)])])))
+        try await waitFor { !detail.allowText }
+        XCTAssertEqual(detail.answerSummary, "選択: 承認")
+
+        detail.answer(voiceBusy: false)
+        try await waitFor { ansSent(link, "answer").count == 1 }
+        let sent = try XCTUnwrap(ansSent(link, "answer").first)
+        XCTAssertEqual(sent.string("text"), "")
+        XCTAssertEqual(sent.array("images").count, 0)
+        XCTAssertEqual(app.answers.draft(for: "A~d1").text, "理由", "下書きには残す")
+    }
+
+    /// 選んだ後に、その選択肢だけが一覧から消えたら、「まだ選んでいません」ではなく一覧に無い選択として出す。送る回答にも入る
+    @MainActor func testAnswerSummaryShowsUnlistedChoiceInsteadOfNothingChosen() async throws {
+        let (_, link, detail) = try await ansDetail([ansDetailItem(options: [("o1", "承認"), ("o2", "却下")])])
+        detail.toggle(option: "o1")
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([ansDetailItem(options: [("o2", "却下")])])])))
+        try await waitFor { detail.answerSummary == "選択: 一覧に無い選択1件" }
+        detail.answer(voiceBusy: false)
+        try await waitFor { ansSent(link, "answer").count == 1 }
+        XCTAssertEqual(ansSent(link, "answer").first?.array("options").compactMap { $0.stringValue }, ["o1"])
+    }
+
+    /// 選択肢が全部消えても、選んだ分を「一覧に無い選択」として出す
+    @MainActor func testAnswerSummaryShowsChoiceWhenAllOptionsDisappeared() async throws {
+        let (_, link, detail) = try await ansDetail([ansDetailItem(options: [("o1", "承認")])])
+        detail.toggle(option: "o1")
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([ansDetailItem(options: [])])])))
+        try await waitFor { detail.answerSummary == "選択: 一覧に無い選択1件" }
+    }
+
+    /// 空白だけのコメントは、送る物と同じ判定で「コメントあり」に数える
+    @MainActor func testAnswerSummaryCountsWhitespaceOnlyCommentLikeSubmit() async throws {
+        let (_, link, detail) = try await ansDetail([ansDetailItem(options: [("o1", "承認")])])
+        ansSetDraft(detail, text: "   ")
+        XCTAssertEqual(detail.answerSummary, "まだ選んでいません ・ コメントあり")
+        detail.answer(voiceBusy: false)
+        try await waitFor { ansSent(link, "answer").count == 1 }
+        XCTAssertEqual(ansSent(link, "answer").first?.string("text"), "   ")
+    }
+
+    /// 見た目が同じでも、UTF-16 の並びが違う id は別の選択肢。選んだ方のラベルだけが出る
+    @MainActor func testAnswerSummaryMatchesIdsExactlyByUTF16() async throws {
+        let composed = "\u{00E9}"        // 合成済みの é
+        let decomposed = "e\u{0301}"     // 結合文字の並びの é
+        let (_, _, detail) = try await ansDetail([ansDetailItem(options: [(composed, "合成"), (decomposed, "結合")])])
+        detail.toggle(option: composed)
+        XCTAssertEqual(detail.answerSummary, "選択: 合成")
+    }
 }
 
 /// 他の Task に順を譲る（起きないことを見る時。待つ時間は決めない）
