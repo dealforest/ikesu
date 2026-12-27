@@ -152,7 +152,15 @@ m_1e_sfspeech() { mkdir -p App/Adapters; printf 'let r = SFSpeechRecognizer()\n'
 m_1e_sf_url() { mkdir -p App/Adapters; printf 'let r = SFSpeechURLRecognitionRequest(url: u)\n' > App/Adapters/Mut.swift; }
 m_1e_tap() { mkdir -p App/Adapters; printf 'input.installTap(onBus: 0, bufferSize: 4096, format: nil, block: b)\n' > App/Adapters/Mut.swift; }
 m_1e_interruption() { mkdir -p App/Views; printf 'let n = AVAudioSession.interruptionNotification\n' > App/Views/Mut.swift; }
-m_1e_audio_tap_ok() { mkdir -p App/Adapters; printf 'input.installAudioTap(onBus: 0, bufferSize: 4096, format: nil, tapProvider: t)\n' > App/Adapters/Mut.swift; }
+m_1e_audio_tap_in_sfspeech_ok() { printf '_ = input.installAudioTap(onBus: 0, bufferSize: 4096, format: nil, tapProvider: t)\n' >> App/Adapters/SFSpeechAdapter.swift; }   # 呼んでよい所（SFSpeechAdapter.swift）
+m_1h_audio_tap_views() { mkdir -p App/Views; printf 'input.installAudioTap(onBus: 0, bufferSize: 4096, format: nil, tapProvider: t)\n' > App/Views/Mut.swift; }
+m_1h_audio_tap_in_testhook() { mkdir -p App/TestHooks; printf '#if IKESU_TEST_HOOKS && targetEnvironment(simulator)\ninput.installAudioTap(onBus: 0, bufferSize: 4096, format: nil, tapProvider: t)\n#endif\n' > App/TestHooks/Mut.swift; }
+m_1e_request_only() { mkdir -p App/Views; printf 'let r = SFSpeechAudioBufferRecognitionRequest()\n' > App/Views/Mut.swift; }
+m_1e_in_testhook() { mkdir -p App/TestHooks; printf '#if IKESU_TEST_HOOKS && targetEnvironment(simulator)\nlet r = SFSpeechRecognizer()\n#endif\n' > App/TestHooks/Mut.swift; }
+m_1f_audiotap_in_testhook() { mkdir -p App/TestHooks; printf '#if IKESU_TEST_HOOKS && targetEnvironment(simulator)\nlet t: AudioTap? = nil\n#endif\n' > App/TestHooks/Mut.swift; }
+m_1g_else_outer() { mkdir -p App/TestHooks; printf '#if IKESU_TEST_HOOKS && targetEnvironment(simulator)\nlet a = 1\n#else\nlet b = 2\n#endif\n' > App/TestHooks/Mut.swift; }
+m_1g_else_inner_ok() { mkdir -p App/TestHooks; printf '#if IKESU_TEST_HOOKS && targetEnvironment(simulator)\n#if DEBUG\nlet a = 1\n#else\nlet b = 2\n#endif\n#endif\n' > App/TestHooks/Mut.swift; }
+m_1g_subfolder() { mkdir -p App/TestHooks/Sub; printf 'let a = 1\n' > App/TestHooks/Sub/Mut.swift; }
 m_1f_tapframe_in_views() { mkdir -p App/Views; printf 'let f: TapFrame? = nil\n' > App/Views/Mut.swift; }
 m_1f_buffer_in_kit() { printf 'import AVFoundation\nlet b: AVReadOnlyAudioPCMBuffer? = nil\n' > IkesuKit/Sources/IkesuCore/Mut4.swift; }
 m_1f_allowed_ok() { printf '// TapFrame の行き先（許された所）\n' >> App/Adapters/TranscriptionRun.swift; }
@@ -328,7 +336,12 @@ expect_violation 1e v_1e_sfspeech m_1e_sfspeech "App/Adapters/Mut.swift"
 expect_violation 1e v_1e_sf_url m_1e_sf_url "App/Adapters/Mut.swift"
 expect_violation 1e v_1e_tap m_1e_tap "App/Adapters/Mut.swift"
 expect_violation 1e v_1e_interruption m_1e_interruption "App/Views/Mut.swift"
-expect_not_mentioned p_1e_audio_tap m_1e_audio_tap_ok "App/Adapters/Mut.swift"
+expect_not_mentioned p_1e_audio_tap_in_sfspeech m_1e_audio_tap_in_sfspeech_ok "[1h]"
+expect_violation 1h v_1h_audio_tap_views m_1h_audio_tap_views "App/Views/Mut.swift"
+expect_violation 1h v_1h_audio_tap_in_testhook m_1h_audio_tap_in_testhook "App/TestHooks/Mut.swift"
+expect_violation 1e v_1e_request_only m_1e_request_only "App/Views/Mut.swift"
+expect_violation 1e v_1e_in_testhook m_1e_in_testhook "App/TestHooks/Mut.swift"
+expect_violation 1f v_1f_audiotap_in_testhook m_1f_audiotap_in_testhook "App/TestHooks/Mut.swift"
 expect_violation 1f v_1f_tapframe_in_views m_1f_tapframe_in_views "App/Views/Mut.swift"
 expect_violation 1f v_1f_buffer_in_kit m_1f_buffer_in_kit "IkesuCore/Mut4.swift"
 expect_not_mentioned p_1f_allowed m_1f_allowed_ok "App/Adapters/TranscriptionRun.swift"
@@ -340,6 +353,9 @@ expect_violation 1g v_1g_code_after_endif m_1g_code_after_endif "App/TestHooks/H
 expect_violation 1g v_1g_code_before_if m_1g_code_before_if "App/TestHooks/Mut.swift"
 expect_violation 1g v_1g_code_between m_1g_code_between "App/TestHooks/Mut.swift"
 expect_not_mentioned p_1g_hook_ok m_1g_hook_ok "[1g]"
+expect_violation 1g v_1g_else_outer m_1g_else_outer "App/TestHooks/Mut.swift"
+expect_not_mentioned p_1g_else_inner m_1g_else_inner_ok "[1g]"
+expect_violation 1g v_1g_subfolder m_1g_subfolder "App/TestHooks/Sub/Mut.swift"
 expect_not_mentioned p_dot_print m_dot_print_ok "App/Views/Mut.swift"
 expect_not_mentioned p_log_plain m_log_plain_ok "App/Adapters/Mut.swift"
 expect_violation 2b v_2b_allowlist_prefix m_2b_allowlist_prefix "App/Adapters/Mut.swift"
