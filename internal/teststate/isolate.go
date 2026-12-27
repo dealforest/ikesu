@@ -19,6 +19,10 @@ import (
 // can remove it: the first one does it for those that have ended.
 const childRoots = "TESTSTATE_CHILD_ROOTS"
 
+// firstRuns is a file in that folder until the first test binary ends. After that,
+// the last child that ends removes the folder.
+const firstRuns = "first"
+
 const rootPrefix = "/tmp/ikesu-test-"
 
 // Run isolates defaults before any tests or their child processes execute.
@@ -51,7 +55,8 @@ func Run(run func() int) (code int) {
 	if os.Getenv(childRoots) == "" || os.WriteFile(note, []byte(root), 0o600) != nil {
 		// This is the first one, or the first one has ended.
 		children := root + "c"
-		if err := errors.Join(os.Mkdir(children, 0o700), os.Setenv(childRoots, children)); err != nil {
+		if err := errors.Join(os.Mkdir(children, 0o700), os.Setenv(childRoots, children),
+			os.WriteFile(filepath.Join(children, firstRuns), nil, 0o600)); err != nil {
 			fmt.Fprintln(os.Stderr, "ikesu test isolation:", err)
 			return 1
 		}
@@ -62,7 +67,10 @@ func Run(run func() int) (code int) {
 			}
 		}()
 	} else {
-		defer os.Remove(note) // after the root
+		defer func() { // after the root
+			_ = os.Remove(note)
+			_ = os.Remove(filepath.Dir(note)) // it stays while anything is in it
+		}()
 	}
 	defer func() {
 		if err := os.RemoveAll(root); err != nil {
@@ -114,9 +122,16 @@ func ended(pid int) bool {
 	return syscall.Kill(pid, 0) != nil
 }
 
-// removeChildRoots leaves the root of a child that still runs, and its note.
+// removeChildRoots leaves the root of a child that still runs, and its note. A
+// child may end meanwhile, and remove its note and the folder itself.
 func removeChildRoots(children string) error {
+	if err := os.Remove(filepath.Join(children, firstRuns)); err != nil {
+		return err
+	}
 	notes, err := os.ReadDir(children)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -135,6 +150,9 @@ func removeChildRoots(children string) error {
 		}
 		path := filepath.Join(children, note.Name())
 		root, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -147,10 +165,10 @@ func removeChildRoots(children string) error {
 			return err
 		}
 	}
-	if running {
-		return nil
+	if err := os.Remove(children); err != nil && !running && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
-	return os.Remove(children)
+	return nil
 }
 
 func TempDir(t *testing.T) string {

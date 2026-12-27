@@ -2,15 +2,12 @@ package teststate
 
 import (
 	"bufio"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -48,7 +45,19 @@ func TestFirstBinaryRemovesTheRootsOfEndedChildren(t *testing.T) {
 	switch os.Getenv(testRole) {
 	case "child":
 		fmt.Println("innermost", os.Getpid(), os.Getenv("HOME"), os.Getenv(childRoots))
-		time.Sleep(time.Minute) // it is killed long before
+		// Nobody reads the pipe after the first one: writing PASS to it would kill this one.
+		null, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.Stdout = null
+		// It is killed or told to end long before a minute.
+		for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), "end")); err == nil {
+				return
+			}
+		}
+		return
 	case "first":
 		cmd, said := startRole(t, testRole+"=child")
 		switch os.Getenv(testKill) {
@@ -80,15 +89,19 @@ func TestFirstBinaryRemovesTheRootsOfEndedChildren(t *testing.T) {
 		if err != nil {
 			t.Errorf("a child that runs lost its home: %v", err)
 		}
-		pid, convErr := strconv.Atoi(said[0])
-		if convErr != nil {
-			t.Fatal(convErr)
+		// It ends after the first one, and leaves nothing.
+		if err := os.WriteFile(filepath.Join(said[1], "end"), nil, 0o600); err != nil {
+			t.Fatal(err)
 		}
-		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
-			t.Error(err)
+		gone := func(path string) bool {
+			_, err := os.Stat(path)
+			return os.IsNotExist(err)
 		}
-		if err := errors.Join(os.RemoveAll(root), os.RemoveAll(said[2])); err != nil {
-			t.Error(err)
+		for deadline := time.Now().Add(4 * time.Second); !gone(root) || !gone(said[2]); {
+			if time.Now().After(deadline) {
+				t.Fatalf("a child that ended last left its root (gone: %v) or the notes (gone: %v)", gone(root), gone(said[2]))
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
 	}
 }
