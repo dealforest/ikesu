@@ -3,7 +3,7 @@ import PackageDescription
 let s: [SwiftSetting] = [.swiftLanguageMode(.v6)]
 let package = Package(
     name: "IkesuKit",
-    platforms: [.iOS("26.0"), .macOS(.v14)],
+    platforms: [.iOS("27.0"), .macOS(.v14)],
     products: [.library(name: "IkesuKit", targets: ["IkesuProtocol", "IkesuCore", "IkesuLink", "IkesuFeatures"])],
     targets: [
         .target(name: "IkesuProtocol", swiftSettings: s),
