@@ -2919,6 +2919,27 @@
       },
       {
         "kind": "discarded-error",
+        "path": "internal/cli/sidebar_test.go",
+        "decl": "serveOneSidebarResponse",
+        "ordinal": 1,
+        "text": "os.RemoveAll(dir)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/cli/sidebar_test.go",
+        "decl": "serveOneSidebarResponse",
+        "ordinal": 2,
+        "text": "ln.Close()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/cli/sidebar_test.go",
+        "decl": "serveOneSidebarResponse",
+        "ordinal": 3,
+        "text": "api.WriteResponse(c, api.Success(req.ID, res))"
+      },
+      {
+        "kind": "discarded-error",
         "path": "internal/cli/upgrade_bridge.go",
         "decl": "runner.awaitUpgradedBridge",
         "ordinal": 1,
@@ -8941,6 +8962,20 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/cli/sidebar.go",
+        "decl": "runner.sidebarCLI",
+        "ordinal": 1,
+        "text": "result 2 of json.Marshal(res)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/sidebar.go",
+        "decl": "runner.sidebarCLI",
+        "ordinal": 2,
+        "text": "result 2 of json.Marshal(out)"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/cli/status.go",
         "decl": "runner.statusCLI",
         "ordinal": 1,
@@ -13631,13 +13666,6 @@
       },
       {
         "kind": "discarded-result",
-        "path": "internal/sidebarplugin/sidebarplugin.go",
-        "decl": "Runner.scan",
-        "ordinal": 1,
-        "text": "result 2 of os.ReadDir(filepath.Join(r.Dir, subdir))"
-      },
-      {
-        "kind": "discarded-result",
         "path": "internal/sidebarplugin/sidebarplugin_test.go",
         "decl": "TestRunnerBoundsOutputParallelAndReapsChildren",
         "ordinal": 1,
@@ -15898,6 +15926,20 @@
         "decl": "cliImportSource",
         "ordinal": 1,
         "text": "result 2 of json.Marshal(dir)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/sidebar.go",
+        "decl": "runner.sidebarCLI",
+        "ordinal": 1,
+        "text": "result 2 of json.Marshal(res)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/cli/sidebar.go",
+        "decl": "runner.sidebarCLI",
+        "ordinal": 2,
+        "text": "result 2 of json.Marshal(out)"
       },
       {
         "kind": "discarded-result",
@@ -20563,13 +20605,6 @@
       },
       {
         "kind": "discarded-result",
-        "path": "internal/sidebarplugin/sidebarplugin.go",
-        "decl": "Runner.scan",
-        "ordinal": 1,
-        "text": "result 2 of os.ReadDir(filepath.Join(r.Dir, subdir))"
-      },
-      {
-        "kind": "discarded-result",
         "path": "internal/sidebarplugin/sidebarplugin_test.go",
         "decl": "TestRunnerBoundsOutputParallelAndReapsChildren",
         "ordinal": 1,
@@ -22682,6 +22717,14 @@
         "function": "toggleScreen",
         "fingerprint": "00f34ca5d632405e",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/sidebarplugin",
+        "function": "Runner",
+        "fingerprint": "8c6d7631632f6427",
+        "message": "may require checklocks annotation for mu, used with lock held 92% of the time",
         "count": 1
       },
       {
@@ -28358,6 +28401,46 @@
       },
       {
         "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/sidebarplugin",
+        "function": "Runner.runOne",
+        "fingerprint": "fb874404c28a2218",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `items` lacking guarding; accessed field `UpdatedAt` via the assignment(s): - `r.items[...]` to `it` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/sidebarplugin",
+        "function": "TestRunnerSidebarMetadataAndWidths",
+        "fingerprint": "76a7d2ddb75d509c",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Items()` in position 0 - \u003c位置\u003e: result 0 of `Items()` sliced into",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/sidebarplugin",
+        "function": "TestRunnerUpdatedAtAndTimeoutPreservesPreviousOutput",
+        "fingerprint": "7a841932725a37d3",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `items` lacking guarding; accessed field `Lines`",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/sidebarplugin",
+        "function": "TestRunnerUpdatedAtAndTimeoutPreservesPreviousOutput",
+        "fingerprint": "c28e607f2b0bd965",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `items` lacking guarding; accessed field `Ran`",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/sidebarplugin",
+        "function": "TestRunnerUpdatedAtAndTimeoutPreservesPreviousOutput",
+        "fingerprint": "fe58de3eb8e88122",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `items` lacking guarding; accessed field `UpdatedAt`",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/snapshot",
         "function": "TestCollectGitStatusRetainsFiftyRows",
         "fingerprint": "4c0de0b711b9610e",
@@ -29876,6 +29959,14 @@
         "function": "toggleScreen",
         "fingerprint": "00f34ca5d632405e",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/sidebarplugin",
+        "function": "Runner",
+        "fingerprint": "8c6d7631632f6427",
+        "message": "may require checklocks annotation for mu, used with lock held 92% of the time",
         "count": 1
       },
       {
@@ -35560,6 +35651,46 @@
       },
       {
         "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/sidebarplugin",
+        "function": "Runner.runOne",
+        "fingerprint": "fb874404c28a2218",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `items` lacking guarding; accessed field `UpdatedAt` via the assignment(s): - `r.items[...]` to `it` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/sidebarplugin",
+        "function": "TestRunnerSidebarMetadataAndWidths",
+        "fingerprint": "76a7d2ddb75d509c",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Items()` in position 0 - \u003c位置\u003e: result 0 of `Items()` sliced into",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/sidebarplugin",
+        "function": "TestRunnerUpdatedAtAndTimeoutPreservesPreviousOutput",
+        "fingerprint": "7a841932725a37d3",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `items` lacking guarding; accessed field `Lines`",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/sidebarplugin",
+        "function": "TestRunnerUpdatedAtAndTimeoutPreservesPreviousOutput",
+        "fingerprint": "c28e607f2b0bd965",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `items` lacking guarding; accessed field `Ran`",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/sidebarplugin",
+        "function": "TestRunnerUpdatedAtAndTimeoutPreservesPreviousOutput",
+        "fingerprint": "fe58de3eb8e88122",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `items` lacking guarding; accessed field `UpdatedAt`",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/snapshot",
         "function": "TestCollectGitStatusRetainsFiftyRows",
         "fingerprint": "4c0de0b711b9610e",
@@ -36342,6 +36473,8 @@
         "internal/cli/server.go",
         "internal/cli/session.go",
         "internal/cli/session_test.go",
+        "internal/cli/sidebar.go",
+        "internal/cli/sidebar_test.go",
         "internal/cli/status.go",
         "internal/cli/tab.go",
         "internal/cli/update_disabled_test.go",
@@ -37752,6 +37885,7 @@
         "internal/server/server_test.go",
         "internal/server/session_start.go",
         "internal/server/session_start_test.go",
+        "internal/server/sidebar_list_test.go",
         "internal/server/size_owner.go",
         "internal/server/snapshot.go",
         "internal/server/spawn_failure_api_test.go",
@@ -38464,6 +38598,8 @@
         "internal/cli/server.go",
         "internal/cli/session.go",
         "internal/cli/session_test.go",
+        "internal/cli/sidebar.go",
+        "internal/cli/sidebar_test.go",
         "internal/cli/status.go",
         "internal/cli/tab.go",
         "internal/cli/update_disabled_test.go",
@@ -39865,6 +40001,7 @@
         "internal/server/server_test.go",
         "internal/server/session_start.go",
         "internal/server/session_start_test.go",
+        "internal/server/sidebar_list_test.go",
         "internal/server/size_owner.go",
         "internal/server/snapshot.go",
         "internal/server/spawn_failure_api_test.go",
@@ -40546,7 +40683,7 @@
   ],
   "specs": {
     "github.com/kazuph/ikesu/internal/cli": {
-      "sha256": "efd37b49597c10f0991abfe110d8bedebc47f15044d21f9fd6ef6316f625a19f",
+      "sha256": "fa41e3e692eace0dad4b9583c4be568406ce115de9b401398830fccb8a8c0685",
       "files": [
         "internal/cli/agent_explain_test.go",
         "internal/cli/agent_line_test.go",
@@ -40585,6 +40722,7 @@
         "internal/cli/run_approval_test.go",
         "internal/cli/run_hint_test.go",
         "internal/cli/session_test.go",
+        "internal/cli/sidebar_test.go",
         "internal/cli/update_disabled_test.go",
         "internal/cli/upgrade_bridge_stop_test.go",
         "internal/cli/upgrade_bridge_test.go",
