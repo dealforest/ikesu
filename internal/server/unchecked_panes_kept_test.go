@@ -10,6 +10,7 @@ import (
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/dispatch"
 	"github.com/kazuph/ikesu/internal/endpoint"
+	"github.com/kazuph/ikesu/internal/session"
 	"github.com/kazuph/ikesu/internal/teststate"
 )
 
@@ -40,7 +41,30 @@ func newTab(t *testing.T, dir string) string {
 	return created.RootPane.PaneID
 }
 
-// The next server does not know that the number of a saved pane was not checked.
+func startServerAgain(t *testing.T, dir string) chan int {
+	t.Helper()
+	done := make(chan int, 1)
+	go func() {
+		code, err := runEndpointWithClock("test", "test-version", endpoint.Current(), wallReceiptClock{})
+		if err != nil {
+			t.Errorf("server.Run: %v", err)
+		}
+		done <- code
+	}()
+	waitAPISocket(t, dir)
+	return done
+}
+
+func savedUncheckedFrom(t *testing.T, dir string) int {
+	t.Helper()
+	f, err := session.Load(session.Path(dir))
+	if err != nil || f == nil {
+		t.Fatalf("session %v, %v", f, err)
+	}
+	return f.UncheckedPanesFrom
+}
+
+// The next server still knows that the number of a saved pane was not checked.
 func TestUncheckedPaneIsStillUncheckedAfterARestart(t *testing.T) {
 	teststate.Lock(t)
 	dir, done, path, repair := startWithClosedDatabase(t)
@@ -51,21 +75,41 @@ func TestUncheckedPaneIsStillUncheckedAfterARestart(t *testing.T) {
 	}
 	stopServer(t, dir, done)
 	repair()
-	next := make(chan int, 1)
-	go func() {
-		code, err := runEndpointWithClock("test", "test-version", endpoint.Current(), wallReceiptClock{})
-		if err != nil {
-			t.Errorf("server.Run: %v", err)
-		}
-		next <- code
-	}()
-	waitAPISocket(t, dir)
+	next := startServerAgain(t, dir)
 	defer stopServer(t, dir, next)
 	reportSession(t, dir, "p4", "other")
 	time.Sleep(time.Second)
 	if got := paneSessionIn(t, path, "p4"); got != "old-session" {
 		t.Fatalf("the older session of p4 is now %q", got)
 	}
+	if res := startJob(t, dir); res.Err == nil || !strings.Contains(res.Err.Message, "close the new p4") {
+		t.Fatalf("not told what to do: %+v", res.Err)
+	}
+	apiOK(t, dir, api.MethodPaneClose, api.PaneTarget{PaneID: "p4"}, nil)
+	startJobOnceOpen(t, dir)
+	if got := paneSessionIn(t, path, "p4"); got != "old-session" {
+		t.Fatalf("after closing the new p4, the older session is %q", got)
+	}
+}
+
+// Without an older pane in the way, the next server uses the database from the start.
+func TestUncheckedPanesAreCheckedByTheNextServer(t *testing.T) {
+	teststate.Lock(t)
+	dir, done, _, repair := startWithClosedDatabase(t)
+	if pane := newTab(t, dir); pane != "p2" {
+		t.Fatalf("made %s", pane)
+	}
+	stopServer(t, dir, done)
+	if from := savedUncheckedFrom(t, dir); from != 2 {
+		t.Fatalf("saved as unchecked from p%d", from)
+	}
+	repair()
+	next := startServerAgain(t, dir)
+	defer stopServer(t, dir, next)
+	if res := startJob(t, dir); res.Err != nil {
+		t.Fatalf("%+v", res.Err)
+	}
+	waitPromptCondition(t, func() bool { return savedUncheckedFrom(t, dir) == 0 })
 }
 
 // Only the list of the used numbers fails, for a moment, in an open database.

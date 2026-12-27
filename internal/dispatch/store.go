@@ -310,6 +310,18 @@ func (s *Store) EnsureOpen() error {
 	return nil
 }
 
+// Suspend closes the store after err until EnsureOpen has opened and checked it again.
+func (s *Store) Suspend(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.path == "" || s.db == nil || s.db.Close() != nil {
+		return
+	}
+	s.db = nil
+	s.opened.Store(false)
+	s.openErr, s.failedAt = err, time.Now()
+}
+
 // Opened reports whether the store can be used now, without trying to open it.
 func (s *Store) Opened() bool { return s != nil && s.opened.Load() }
 

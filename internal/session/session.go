@@ -32,7 +32,10 @@ type File struct {
 	NextPaneID        int             `json:"next_pane_id"`
 	NextWorkspaceID   int             `json:"next_workspace_id"`
 	NextTabID         int             `json:"next_tab_id"`
-	Workspaces        []Workspace     `json:"workspaces"`
+	// The panes from this number on were made while the database did not open: an
+	// older pane may have had their numbers. Zero for none.
+	UncheckedPanesFrom int         `json:"unchecked_panes_from,omitempty"`
+	Workspaces         []Workspace `json:"workspaces"`
 }
 
 // Workspace is one saved workspace.

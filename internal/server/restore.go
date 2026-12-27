@@ -163,18 +163,62 @@ func (s *Server) keepDatabaseClosedInThisStep() {
 	}()
 }
 
-// dbForPaneNumbers, on the app loop, is db for the numbers of new panes. If it
-// does not open, it stays closed until they have started.
-func (s *Server) dbForPaneNumbers() (*dispatch.Store, error) {
-	store, err := s.db()
+func (s *Server) isPaneStarting() bool {
+	s.startingMu.Lock()
+	defer s.startingMu.Unlock()
+	return s.startingPanes != 0
+}
+
+// usedPaneNumbers, on the app loop, lists the numbers that new panes must not get.
+// If it cannot, the database stays closed until these panes have started, and is
+// checked for their numbers before it is used again.
+func (s *Server) usedPaneNumbers() (map[int]bool, error) {
+	used, err := s.readUsedPaneNumbers()
 	if err == nil || s.app == nil {
-		return store, err
+		return used, err
 	}
 	s.keepDatabaseClosedInThisStep()
-	if store, err = s.db(); err != nil { // another use may have opened it just now
+	if used, err = s.readUsedPaneNumbers(); err != nil { // another use may have opened it just now
 		s.markUncheckedPanes()
 	}
-	return store, err
+	return used, err
+}
+
+func (s *Server) readUsedPaneNumbers() (map[int]bool, error) {
+	store, err := s.openDB()
+	if err != nil {
+		return nil, err
+	}
+	used, err := store.ReservedPaneIDs(s.session)
+	if err != nil {
+		store.Suspend(err)
+	}
+	return used, err
+}
+
+// expectSavedPanes, before the database opens, makes the check know the saved panes
+// that are not restored yet and whose numbers the previous server could not check.
+func (s *Server) expectSavedPanes() {
+	f, err := session.Load(session.Path(s.dir))
+	if err != nil || f == nil || f.UncheckedPanesFrom <= 0 { // loadSession tells the error
+		return
+	}
+	s.startingMu.Lock()
+	defer s.startingMu.Unlock()
+	s.savedPanes = map[int]bool{}
+	f.EachPane(func(_ *session.Workspace, _ *session.Tab, p *session.Pane) { s.savedPanes[p.ID] = true })
+	s.uncheckedFrom.Store(int64(f.UncheckedPanesFrom))
+}
+
+// forgetSavedPanes, once they are restored, leaves them to s.sup.
+func (s *Server) forgetSavedPanes() {
+	s.startingMu.Lock()
+	expected := s.savedPanes != nil
+	s.savedPanes = nil
+	s.startingMu.Unlock()
+	if expected {
+		s.markSessionDirty()
+	}
 }
 
 // markUncheckedPanes, on the app loop, tells the next panes from those of before:
@@ -200,7 +244,7 @@ func (s *Server) checkUncheckedPanes(store *dispatch.Store) error {
 	for id := range reserved {
 		if id < from {
 			delete(reserved, id)
-		} else if s.sup.Get(id) != nil {
+		} else if s.savedPanes[id] || s.sup != nil && s.sup.Get(id) != nil {
 			return fmt.Errorf("it has records of an older pane p%d, and a new p%d was made while it did not open: close the new p%d to use it again", id, id, id)
 		}
 	}
@@ -209,6 +253,9 @@ func (s *Server) checkUncheckedPanes(store *dispatch.Store) error {
 		s.olderPanes = reserved // one closed just now is still to be deleted
 		s.ledgerMu.Unlock()
 		s.uncheckedFrom.Store(0)
+		if s.app != nil {
+			s.markSessionDirty()
+		}
 	}
 	return err
 }

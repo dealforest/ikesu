@@ -100,6 +100,7 @@ func (s *Server) captureSessionWithoutObservation() *sessionSnapshot {
 	}
 	f := s.app.State().Snapshot()
 	f.NextPaneID = max(f.NextPaneID, s.app.State().HandoffCounters().RuntimePane)
+	f.UncheckedPanesFrom = int(s.uncheckedFrom.Load())
 	if len(f.Workspaces) == 0 {
 		return nil
 	}
