@@ -81,32 +81,67 @@ func TestOpenJSONLFilesMatchesLsof(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, want := OpenJSONLFiles(cmd.Process.Pid), lsofJSONLFiles(t, cmd.Process.Pid)
+	sameAsLsof(t, cmd.Process.Pid, 3)
+}
+
+func sameAsLsof(t *testing.T, pid, atLeast int) {
+	t.Helper()
+	got, ok := OpenJSONLFiles(pid)
+	want := lsofJSONLFiles(t, pid)
 	slices.Sort(got)
 	slices.Sort(want)
-	if len(want) < 3 || !slices.Equal(got, want) {
-		t.Fatalf("got %q, lsof %q", got, want)
+	want = slices.Compact(want)
+	if !ok || len(want) < atLeast || !slices.Equal(got, want) {
+		t.Fatalf("got %q %v, lsof %q", got, ok, want)
 	}
+}
+
+// A file stays mapped after its descriptor is closed.
+func TestMappedJSONLFilesMatchLsof(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mapped.jsonl")
+	if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := unix.Mmap(int(file.Fd()), 0, 3, unix.PROT_READ, unix.MAP_SHARED)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = unix.Munmap(data) }()
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sameAsLsof(t, os.Getpid(), 1)
 }
 
 func TestOpenJSONLFilesOfAnEndedProcess(t *testing.T) {
 	t.Parallel()
 	cmd := holdOpen(t, createFile(t, filepath.Join(t.TempDir(), "a.jsonl")))
 	pid := cmd.Process.Pid
+	if got, ok := OpenJSONLFiles(pid); !ok || len(got) != 1 {
+		t.Fatal(got, ok)
+	}
 	fds, err := vnodeFDs(pid)
-	if err != nil || len(OpenJSONLFiles(pid)) != 1 {
-		t.Fatal(fds, err)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if err := cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
 	_ = cmd.Wait()
-	if got := OpenJSONLFiles(pid); got != nil {
-		t.Fatalf("got %q", got)
+	if got, ok := OpenJSONLFiles(pid); !ok || got != nil {
+		t.Fatalf("got %q %v", got, ok)
 	}
-	// It ended after its descriptors were listed.
-	if got := jsonlPaths(fds, func(fd int32) (string, error) { return vnodeFDPath(pid, fd) }); got != nil {
-		t.Fatalf("got %q", got)
+	for _, fd := range fds { // it ended after they were listed
+		if path, err := vnodeFDPath(pid, fd); !errors.Is(err, unix.ESRCH) {
+			t.Fatalf("%q %v", path, err)
+		}
+	}
+	if paths, err := mappedFiles(pid); !errors.Is(err, unix.ESRCH) {
+		t.Fatalf("%q %v", paths, err)
 	}
 }
 
@@ -118,25 +153,74 @@ func TestOpenJSONLFilesWithoutPermission(t *testing.T) {
 	if _, err := vnodeFDs(1); !errors.Is(err, unix.EPERM) {
 		t.Fatal(err)
 	}
-	if got := OpenJSONLFiles(1); got != nil {
-		t.Fatalf("got %q", got)
+	if got, ok := OpenJSONLFiles(1); ok || got != nil {
+		t.Fatalf("got %q %v", got, ok)
 	}
 }
 
-func TestJSONLPathsNeedsEveryFile(t *testing.T) {
+func TestJSONLFilesAreCertainOrUnknown(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		err  error
-		want int
-	}{{unix.EBADF, 2}, {unix.ENOENT, 2}, {unix.EPERM, 0}, {unix.ESRCH, 0}, {unix.EIO, 0}} {
-		got := jsonlPaths([]int32{3, 4, 5}, func(fd int32) (string, error) {
-			if fd == 4 {
-				return "", tc.err
+	const pid = 100
+	steady := func() openFiles {
+		return openFiles{
+			identity: func(int) (string, bool) { return "first", true },
+			fds:      func(int) ([]int32, error) { return []int32{3, 4, 5}, nil },
+			path:     func(_ int, fd int32) (string, error) { return fmt.Sprintf("/%d.jsonl", fd), nil },
+			mapped:   func(int) ([]string, error) { return []string{"/lib", "/5.jsonl"}, nil },
+		}
+	}
+	failing := func(err error) func(*openFiles) {
+		return func(ask *openFiles) {
+			ask.path = func(_ int, fd int32) (string, error) {
+				if fd == 4 {
+					return "", err
+				}
+				return fmt.Sprintf("/%d.jsonl", fd), nil
 			}
-			return fmt.Sprintf("/%d.jsonl", fd), nil
-		})
-		if len(got) != tc.want {
-			t.Errorf("%v: got %q, want %d", tc.err, got, tc.want)
+		}
+	}
+	// In each of the first n looks one of the files is another one.
+	changing := func(n int) func(*openFiles) {
+		return func(ask *openFiles) {
+			look, fds := 0, ask.fds
+			ask.fds = func(pid int) ([]int32, error) { look++; return fds(pid) }
+			ask.path = func(_ int, fd int32) (string, error) {
+				if fd == 4 && look <= n {
+					return fmt.Sprintf("/4-%d.jsonl", look), nil
+				}
+				return fmt.Sprintf("/%d.jsonl", fd), nil
+			}
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*openFiles)
+		want   int // -1 for unknown
+	}{
+		{"steady", func(*openFiles) {}, 3},
+		{"another one is mapped", func(ask *openFiles) {
+			ask.mapped = func(int) ([]string, error) { return []string{"/closed.jsonl"}, nil }
+		}, 4},
+		{"one was closed", failing(unix.EBADF), 2},
+		{"one was removed", failing(unix.ENOENT), 2},
+		{"one may not be read", failing(unix.EPERM), -1},
+		{"one cannot be read", failing(unix.EIO), -1},
+		{"it ended", failing(unix.ESRCH), 0},
+		{"the list may not be read", func(ask *openFiles) { ask.fds = func(int) ([]int32, error) { return nil, unix.EPERM } }, -1},
+		{"its memory may not be read", func(ask *openFiles) { ask.mapped = func(int) ([]string, error) { return nil, unix.EPERM } }, -1},
+		{"the files change for a while", changing(3), 3},
+		{"the files change all the time", changing(1 << 30), -1},
+		{"the pid is another process at every look", func(ask *openFiles) {
+			n := 0
+			ask.identity = func(int) (string, bool) { n++; return fmt.Sprint(n), true }
+		}, -1},
+		{"its start cannot be read", func(ask *openFiles) { ask.identity = func(int) (string, bool) { return "", false } }, -1},
+	} {
+		ask := steady()
+		tc.change(&ask)
+		got, ok := jsonlFiles(pid, ask)
+		if ok != (tc.want >= 0) || len(got) != max(tc.want, 0) {
+			t.Errorf("%s: got %q %v, want %d", tc.name, got, ok, tc.want)
 		}
 	}
 }

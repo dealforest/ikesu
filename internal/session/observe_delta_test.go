@@ -207,6 +207,47 @@ func TestObserveCodexThatCannotBeRead(t *testing.T) {
 	}
 }
 
+// With two processes in the job, the conversation of one is not taken when the
+// other may have another one open.
+func TestCodexJobThatIsPartlyUnreadable(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root may read every process")
+	}
+	cwd := t.TempDir()
+	file, err := os.Open(rolloutFile(t, t.TempDir(), "rollout-one.jsonl", "one", cwd, time.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	child := exec.Command("sleep", "60")
+	child.ExtraFiles = []*os.File{file}
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = child.Process.Kill(); _ = child.Wait() })
+	ended := exec.Command("true")
+	if err := ended.Run(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		with int
+		want string
+	}{{"alone", 0, "one"}, {"with a process that has ended", ended.Process.Pid, "one"}, {"with a process of another user", 1, ""}} {
+		job := platform.ForegroundJob{Processes: []platform.ForegroundProcess{{PID: child.Process.Pid}}}
+		if tc.with != 0 {
+			job.Processes = append(job.Processes, platform.ForegroundProcess{PID: tc.with})
+		}
+		if id, ok := ObserveProcessSession("codex", cwd, time.Now(), job); id != tc.want || ok != (tc.want != "") {
+			t.Errorf("%s: session %q %v", tc.name, id, ok)
+		}
+		if _, id, err := OpenCodexRollout(job); id != tc.want || (err == nil) != (tc.want != "") {
+			t.Errorf("%s: questions of %q, %v", tc.name, id, err)
+		}
+	}
+}
+
 func TestSelectClaudeSessionByProcess(t *testing.T) {
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "sessions"), 0o700); err != nil {
