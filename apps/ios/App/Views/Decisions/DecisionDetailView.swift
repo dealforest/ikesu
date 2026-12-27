@@ -93,13 +93,16 @@ struct DecisionDetailView: View {
                 if case .failed = new { withAnimation { proxy.scrollTo("decisions.failure", anchor: .bottom) } }
             }
         }
-        .safeAreaBar(edge: .bottom, spacing: 0) {
+        // safeAreaBar は使わない: 自動で付く「端をぼかす効果」が、キーボードの動きと重なると、終わりの合図を1つ落とす（UI テストが待ち続けて止まる）
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             if !detail.locked && barPinned {
-                answerBar.onGeometryChange(for: Double.self) { $0.size.height } action: { barHeight = $0 }
+                answerBar
+                    .background(alignment: .top) { Divider() }
+                    .background(.background, ignoresSafeAreaEdges: .bottom)   // 不透明（本文が透けない）。色はパネルの地と同じ
+                    .onGeometryChange(for: Double.self) { $0.size.height } action: { barHeight = $0 }
             }
         }
-        .scrollEdgeEffectStyle(.hard, for: .bottom)
-        // safeAreaBar の外側で測る。内側で測ると、バーの高さの分だけ縮んで、固定と解除を行き来する
+        // 下のバーの外側で測る。内側で測ると、バーの高さの分だけ縮んで、固定と解除を行き来する
         .onGeometryChange(for: Double.self) { proxy in
             Double(proxy.size.height - proxy.safeAreaInsets.top - proxy.safeAreaInsets.bottom)
         } action: { visibleHeight = $0 }
