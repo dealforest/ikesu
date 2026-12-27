@@ -29,26 +29,6 @@ final class S15SettingsTests: E2ECase {
 
         // 2: 設定を開き、B の「外す」→「やめる」（何も変わらない）→「外す」→「外す」（一覧から消える）
         openSettings(app)
-        // 2a: 行の文は押しても確認が出ない。全幅のはじきでは消えず（確認も出ず）、はじきで出た「外す」を通して初めて確認が出る
-        let rowB0 = app.descendants(matching: .any)["settings.machine.B"]
-        scrollInto(rowB0, app)
-        rowB0.tap()
-        XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 3), "PC の名前を触っただけで、外すの確認が出た")
-        // 行の右側（名前の文は狭いので、文の幅ではなく画面の右端から）を、左の端の外まで全部はじく
-        let rowY = (rowB0.frame.midY - app.frame.minY) / app.frame.height
-        let fromRight = app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: rowY))
-        let toLeftEdge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.0, dy: rowY))
-        fromRight.press(forDuration: 0.1, thenDragTo: toLeftEdge)
-        XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 3), "全幅のはじきで、外すの確認が出た")
-        XCTAssertTrue(rowB0.exists, "全幅のはじきで、B が一覧から消えた")
-        let swipeB = app.descendants(matching: .any)["settings.swipeDelete.B"]
-        XCTAssertTrue(waitHittable(swipeB, timeout: 10), "はじきで「外す」（settings.swipeDelete.B）が出ない")
-        swipeB.tap()
-        XCTAssertTrue(app.alerts.staticTexts["B を外しますか？"].firstMatch.waitForExistence(timeout: 10), "はじきの「外す」で確認が出ない")
-        app.alerts.buttons["やめる"].firstMatch.tap()
-        XCTAssertTrue(waitUntil(within: 10) { !app.alerts.firstMatch.exists }, "「やめる」で確認が閉じない")
-        XCTAssertTrue(rowB0.exists, "「やめる」で B が消えた")
-        rowB0.tap()   // はじきを閉じる（名前を触っても、確認は出ない）
         let deleteB = app.descendants(matching: .any)["settings.delete.B"]
         scrollInto(deleteB, app)
         deleteB.tap()
@@ -217,6 +197,45 @@ final class S15SettingsTests: E2ECase {
         XCTAssertTrue(waitHittable(close, timeout: 10), "設定の「閉じる」（settings.close）が無い")
         close.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 10), "設定が閉じない")
+    }
+
+    /// PC を1台だけ登録して、はじき（行の文・全幅・はじきの「外す」）の確かめ。全幅では消えず、確認を通って初めて消える
+    func testS15SwipeRemoveAsksFirst() throws {
+        let f = fixtures
+        try f.resetHost()
+        try f.setBiometry(.approve)
+        let app = f.launchFresh()
+        try f.registerA(app: app)
+        openSettings(app)
+        let rowA = app.descendants(matching: .any)["settings.machine.A"]
+        scrollInto(rowA, app)
+        // 行の文を触っても、確認は出ない
+        rowA.tap()
+        XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 3), "PC の名前を触っただけで、外すの確認が出た")
+        // 全幅のはじき（画面の右端から左の端の外まで）。確認は出ず、行も残る
+        let rowY = (rowA.frame.midY - app.frame.minY) / app.frame.height
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: rowY))
+            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.0, dy: rowY)))
+        XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 3), "全幅のはじきで、外すの確認が出た")
+        XCTAssertTrue(rowA.exists, "全幅のはじきで、A が一覧から消えた")
+        // はじきで出た「外す」→ 確認 →「やめる」で、A は残る
+        let swipeA = app.descendants(matching: .any)["settings.swipeDelete.A"]
+        XCTAssertTrue(waitHittable(swipeA, timeout: 10), "はじきで「外す」（settings.swipeDelete.A）が出ない")
+        swipeA.tap()
+        XCTAssertTrue(app.alerts.staticTexts["A を外しますか？"].firstMatch.waitForExistence(timeout: 10), "はじきの「外す」で確認が出ない")
+        app.alerts.buttons["やめる"].firstMatch.tap()
+        XCTAssertTrue(waitUntil(within: 10) { !app.alerts.firstMatch.exists }, "「やめる」で確認が閉じない")
+        XCTAssertTrue(rowA.exists, "「やめる」で A が消えた")
+        // もう一度はじき → 「外す」→ 確認の「外す」で、A が一覧から消える
+        rowA.tap()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: rowY))
+            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.0, dy: rowY)))
+        XCTAssertTrue(waitHittable(swipeA, timeout: 10), "もう一度のはじきで「外す」が出ない")
+        swipeA.tap()
+        XCTAssertTrue(app.alerts.staticTexts["A を外しますか？"].firstMatch.waitForExistence(timeout: 10), "2回目の確認が出ない")
+        app.alerts.buttons["外す"].firstMatch.tap()
+        XCTAssertTrue(waitUntil(within: 10) { !app.descendants(matching: .any)["settings.machine.A"].exists },
+                      "確認の「外す」で、A が設定の一覧から消えない")
     }
 
     /// 一覧の中の物を見えるまで送る（UITests/Shared の関数だけを使う）
