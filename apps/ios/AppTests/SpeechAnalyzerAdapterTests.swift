@@ -1232,15 +1232,38 @@ struct NotReady: Error {}
 
     // MARK: 認識の段（本物の TranscriptionRun に偽の段を入れた組み合わせ）
 
-    /// 判断5（採る前の取り消しは、偽の口で書く）: 本物の run では、決まった後に MainActor を譲らずに取り消す順を、試験で作れないため（偽の口は、finish で結果を決める）
+    /// 本物の認識の列を包み、result() が返った（認識が決まった）印を、MainActor の外で付ける。採る（Recording の待ち）は、その後に MainActor で行う
+    final class MarkedPort: TranscriptionPort, Sendable {
+        let run: TranscriptionRun<FakeAnalyzerSteps>
+        let returned = OSAllocatedUnfairLock(initialState: false)
+        init(run: TranscriptionRun<FakeAnalyzerSteps>) { self.run = run }
+        var partials: AsyncStream<String> { run.partials }
+        func begin() { run.begin() }
+        func append(_ frame: TapFrame) { run.append(frame) }
+        func endAudio() { run.endAudio() }
+        func cancel() { run.cancel() }
+        func result() async -> RunEnd {
+            let end = await run.result()
+            returned.withLock { $0 = true }   // 認識は決まった。まだ MainActor は採っていない
+            return end
+        }
+        var acceptedFrames: Int { run.acceptedFrames }
+    }
+
+    /// 採る前の取り消し: 本物の run が成功を決めた後、MainActor が採る前に取り消すと、取り消しが勝つ（同じ MainActor の中で、待たずに行う）
     func testRunFinishedThenCancelBeforeAdoptionIsCancelled() async throws {
         let fake = FakeAnalyzerPlatform()
         let adapter = SpeechAnalyzerAdapter(platform: fake)
-        let started = try start(try await readyRecording(adapter))
+        let port = MarkedPort(run: TranscriptionRun(steps: FakeAnalyzerSteps(pieces: [VoicePiece(text: "確定", start: 0, end: 1, isFinal: true)])))
+        let started = try start(Recording(platform: fake, port: port, registry: adapter))
+        for _ in 0..<50 { await Task.yield() }   // 結果を待つ Task を先に動かし、result() で待たせておく（採るのは、まだ）
         try feedOneFrame(fake.tapBlock)
         started.stopAudio()
-        fake.ports[0].finish(.finished("確定"))   // 認識は成功を決めた。まだ MainActor は採っていない
-        started.cancel()                           // 採る前に取り消す（同じ MainActor の中で、続けて行う）
+        // 認識が成功を決めるまで、MainActor を譲らずに待つ（待つ間に、採る Task は動けない）
+        let deadline = Date().addingTimeInterval(2)
+        while !port.returned.withLock({ $0 }) && Date() < deadline { usleep(1_000) }
+        XCTAssertTrue(port.returned.withLock { $0 }, "認識が2秒以内に決まらなかった")
+        started.cancel()   // 採る前に取り消す（待たずに、同じ MainActor の中で行う）
         do {
             _ = try await valueWithin(Task { try await started.result() })
             XCTFail("取り消した後に、成功が採られた")
@@ -1249,13 +1272,14 @@ struct NotReady: Error {}
         }
     }
 
+    /// 採った後の取り消しは、結果を変えない（本物の run・偽の段）
     func testRunFinishedAdoptedThenCancelStaysSucceeded() async throws {
         let fake = FakeAnalyzerPlatform()
         let adapter = SpeechAnalyzerAdapter(platform: fake)
-        let started = try start(try await readyRecording(adapter))
+        let run = TranscriptionRun(steps: FakeAnalyzerSteps(pieces: [VoicePiece(text: "採った", start: 0, end: 1, isFinal: true)]))
+        let started = try start(Recording(platform: fake, port: run, registry: adapter))
         try feedOneFrame(fake.tapBlock)
         started.stopAudio()
-        fake.ports[0].finish(.finished("採った"))
         let adopted = try await valueWithin(Task { try await started.result() })
         XCTAssertEqual(adopted, "採った")
         started.cancel()
