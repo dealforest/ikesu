@@ -754,7 +754,9 @@ func (a *App) menuMouse(ev input.Event) {
 			if m.Button == uv.MouseRight {
 				a.click(m)
 			}
+			return
 		}
+		a.menu.justOpened = false
 	case input.KindMouseMotion:
 		if i >= 0 && !a.menu.m.Items[i].Separator {
 			a.menu.m.Hover = i

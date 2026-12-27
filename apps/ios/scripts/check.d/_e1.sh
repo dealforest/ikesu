@@ -174,14 +174,17 @@ e1_split_lanes() {
 }
 
 # この機種の端末が全部起動して、初めの準備（ウィジェット・壁紙・検索の索引など。1台で約10コアを1分ほど使う）が静まるまで待つ。
-# 待たないと、4台の準備が重なり、各列の最初の試験だけが時間の上限を超える。3分で静まらなければ、そのまま始める（合否は、試験とその時間で決まる）。
+# 待たないと、4台の準備が重なり、各列の最初の試験だけが時間の上限を超える。約5分で静まらなければ、そのまま始める（合否は、試験とその時間で決まる）。
 # 自分の端末だけを見ると、ほかの端末に CPU を取られて軽く見えた時に早く始めてしまうので、この実行が作った端末を全部足して見る（利用者の端末は数えない）。
+# iPad は、起動から200秒ほどで一度軽くなった後、240〜310秒にもう一度重くなり（約10コア）、その後は3コアほどが400秒まで続く（4台で測った）。
+# 一度目の軽い所で始めないよう、少し高めの境で、続けて5回見る。
 # 先に静まったと見た列が印を置き、ほかの列もそれで始める（始めた列の試験の重さで、残りの列が待ち続けないように）。引数: 端末の名前
 E1_LANES=4          # 同時に流す列の数（= この機種の端末の数）
-E1_CALM_CPU=200     # 端末の処理の合計がこれ（%。100 で1コア）より小さければ、静か
-E1_CALM_READS=60    # 見る回数の上限（3秒おき）
+E1_CALM_READS=90    # 見る回数の上限（3秒おき）
 e1_wait_calm() {
   local mark=".build/${1%-*}.calm" udids f found used="?" calm=0 i
+  local below=200 need=2   # 端末の処理の合計が below（%。100 で1コア）より小さい時が、need 回続けば、静か
+  case "$1" in *-ipad-*) below=350; need=5 ;; esac
   for i in $(seq "$E1_CALM_READS"); do
     if [ -f "$mark" ]; then echo "端末が静まった: $1（ほかの列が見た）"; return 0; fi
     udids=""
@@ -193,8 +196,8 @@ e1_wait_calm() {
       /launchd_sim/ { for (k = 1; k <= n; k++) if (index($0, want[k])) root[$1] = 1 }
       END { for (r in root) { count++; sum += cpu[r] } printf "%d %d", count, sum }')"
     used="${found#* }"
-    if [ "${found% *}" -ge "$E1_LANES" ] && [ "$used" -lt "$E1_CALM_CPU" ]; then calm=$((calm + 1)); else calm=0; fi
-    if [ "$calm" -ge 2 ]; then : > "$mark"; echo "端末が静まった: $1（$i 回目）"; return 0; fi   # 1回だけ下がった所では始めない
+    if [ "${found% *}" -ge "$E1_LANES" ] && [ "$used" -lt "$below" ]; then calm=$((calm + 1)); else calm=0; fi
+    if [ "$calm" -ge "$need" ]; then : > "$mark"; echo "端末が静まった: $1（$i 回目）"; return 0; fi   # 1回だけ下がった所では始めない
     sleep 3
   done
   echo "端末が静まらないまま始める: $1（$used%）"

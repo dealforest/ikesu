@@ -89,9 +89,14 @@ const MachineResources = "machine_resources"
 // MachineResourcesInterval is the time between two measurements.
 const MachineResourcesInterval = 10 * time.Second
 
+// WorkspaceMenuClick advertises that clicking inside an open menu clears
+// justOpened on press, so a client opening a menu via workspace_menu may
+// suppress the triggering release without swallowing the first item click.
+const WorkspaceMenuClick = "workspace_menu_click"
+
 func Current() Peer {
 	peer := Peer{Protocol: ProtocolVersion, Generation: Generation, MinGeneration: MinGeneration,
-		Methods: []string{"client_view", "input", "paste", "resize", "rendered", "preferences_error", "config_result", "visibility", "workspace_select", "workspace_select_generation", "workspace_menu", "workspace_new", "section_toggle", SidebarMenuLeft, "oyagoi_view", "oyagoi_check", "view_config", "machine_menu", "decision_answer", "sidebar_panel", "sidebar_continuous", RightSidebarPlugins, SidebarPanelRules, SidebarPanelToggle, CommandHints, "input_receipt", InputOrderMethod, InputHeldMessage, "idle_panes", "idle_delete", PruneScan, PruneExec, PruneScanCancel, OpenLinkMessage, CopyTextMessage, CopySelectionMessage, Runaway, ViewActionMessage, MachineResources}}
+		Methods: []string{"client_view", "input", "paste", "resize", "rendered", "preferences_error", "config_result", "visibility", "workspace_select", "workspace_select_generation", "workspace_menu", WorkspaceMenuClick, "workspace_new", "section_toggle", SidebarMenuLeft, "oyagoi_view", "oyagoi_check", "view_config", "machine_menu", "decision_answer", "sidebar_panel", "sidebar_continuous", RightSidebarPlugins, SidebarPanelRules, SidebarPanelToggle, CommandHints, "input_receipt", InputOrderMethod, InputHeldMessage, "idle_panes", "idle_delete", PruneScan, PruneExec, PruneScanCancel, OpenLinkMessage, CopyTextMessage, CopySelectionMessage, Runaway, ViewActionMessage, MachineResources}}
 	if ExperimentalFlatDiff {
 		peer.SurfaceCodecs = []string{FlatDiffCodec}
 	}
@@ -111,7 +116,7 @@ func RequiredGeneration(method string) int {
 		return InputReceiptGeneration
 	case "decision_answer":
 		return DecisionGeneration
-	case "visibility", "workspace_select", "workspace_select_generation", "workspace_menu", "workspace_new", "section_toggle", SidebarMenuLeft, "oyagoi_view", "oyagoi_check", "view_config", "machine_menu":
+	case "visibility", "workspace_select", "workspace_select_generation", "workspace_menu", WorkspaceMenuClick, "workspace_new", "section_toggle", SidebarMenuLeft, "oyagoi_view", "oyagoi_check", "view_config", "machine_menu":
 		return MachineGeneration
 	default:
 		return 1
