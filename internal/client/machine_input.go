@@ -508,62 +508,103 @@ func (m *machineClient) input(event input.Event) error {
 					m.suppressRelease = true
 					return m.toggleMachineHeading(hit.Machine, hit.Right, toggled)
 				}
-				if hit.OyagoiHeading && event.Kind == input.KindMouseClick && event.Mouse.Button == uv.MouseLeft {
-					m.suppressRelease = true
-					return m.toggleOyagoiHeading()
+				if hit.Header || hit.Resources || hit.IsHeaderButton() {
+					if event.Kind == input.KindMouseClick {
+						m.suppressRelease = true
+						return nil
+					}
+					break
+				}
+				if hit.OyagoiHeading {
+					if event.Kind == input.KindMouseClick {
+						m.suppressRelease = true
+						if event.Mouse.Button == uv.MouseLeft {
+							return m.toggleOyagoiHeading()
+						}
+						return nil
+					}
+					break
+				}
+				if hit.Row.Kind == render.RowRule || hit.Row.Kind == render.RowBlank {
+					if event.Kind == input.KindMouseClick {
+						m.suppressRelease = true
+						return nil
+					}
+					break
 				}
 				if hit.Row.Kind == render.RowSection {
 					if event.Kind != input.KindMouseClick {
 						return nil
 					}
-					if event.Mouse.Button == uv.MouseLeft {
-						e := m.endpoints[hit.Machine]
-						if e.connection != nil {
-							if hit.SectionNew.Contains(event.Mouse.X, event.Mouse.Y) {
-								m.suppressRelease = true
-								return m.createSectionWorkspace(hit.Machine, hit.Row.Section)
-							}
-							if endpoint.Allows(e.connection.writer.available, endpoint.MachineGeneration, e.connection.writer.methods, "section_toggle") {
-								m.suppressRelease = true
-								return m.toggleSectionHeading(hit.Machine, hit.Row.Section)
-							}
+					if event.Mouse.Button != uv.MouseLeft {
+						m.suppressRelease = true
+						return nil
+					}
+					e := m.endpoints[hit.Machine]
+					if e.connection != nil {
+						if hit.SectionNew.Contains(event.Mouse.X, event.Mouse.Y) {
+							m.suppressRelease = true
+							return m.createSectionWorkspace(hit.Machine, hit.Row.Section)
+						}
+						if endpoint.Allows(e.connection.writer.available, endpoint.MachineGeneration, e.connection.writer.methods, "section_toggle") {
+							m.suppressRelease = true
+							return m.toggleSectionHeading(hit.Machine, hit.Row.Section)
 						}
 					}
 				}
-				if hit.Workspace != 0 && event.Kind == input.KindMouseClick && (event.Mouse.Button == uv.MouseLeft || event.Mouse.Button == uv.MouseRight) {
+				if hit.Workspace != 0 {
+					if event.Kind != input.KindMouseClick {
+						break
+					}
+					if event.Mouse.Button != uv.MouseLeft && event.Mouse.Button != uv.MouseRight {
+						m.suppressRelease = true
+						return nil
+					}
 					if e := m.endpoints[hit.Machine]; hit.Machine != "local" && e.connection == nil {
 						return m.rejectOfflineSwitch(e)
 					}
-				}
-				if hit.Workspace != 0 && hit.Machine != m.active && event.Kind == input.KindMouseClick && event.Mouse.Button == uv.MouseRight {
-					e := m.endpoints[hit.Machine]
-					if e.snapshot == nil {
-						return fmt.Errorf("endpoint_action_unsupported: workspace sidebar target unavailable")
+					if hit.Machine != m.active && event.Mouse.Button == uv.MouseRight {
+						e := m.endpoints[hit.Machine]
+						if e.snapshot == nil {
+							return fmt.Errorf("endpoint_action_unsupported: workspace sidebar target unavailable")
+						}
+						m.suppressRelease = true
+						m.pending = &pendingMachine{id: hit.Machine, workspace: hit.Workspace, deadline: time.Now().Add(machineSwitchWait), sidebar: &machineSidebarAction{hit: hit, event: event}}
+						m.requestPending()
+						return nil
 					}
-					m.suppressRelease = true
-					m.pending = &pendingMachine{id: hit.Machine, workspace: hit.Workspace, deadline: time.Now().Add(machineSwitchWait), sidebar: &machineSidebarAction{hit: hit, event: event}}
-					m.requestPending()
-					return nil
-				}
-				if hit.Workspace != 0 && event.Kind == input.KindMouseClick && event.Mouse.Button == uv.MouseLeft {
-					m.suppressRelease = true
-					e := m.endpoints[hit.Machine]
-					selected := hit.Machine == m.active && e.snapshot.State.ActiveWorkspace().ID == hit.Workspace
-					if hit.Oyagoi {
-						if selected {
+					if event.Mouse.Button == uv.MouseRight {
+						if hit.Oyagoi {
+							m.suppressRelease = true
 							return m.openOyagoiMenu(hit.Machine, event.Mouse.X, event.Mouse.Y)
 						}
-						return m.selectOyagoi()
-					}
-					m.drag = &machineDrag{id: hit.Machine, workspace: hit.Workspace, source: hit.Row.Ws, pressHit: hit, pressEvent: event, selected: selected, x: event.Mouse.X, y: event.Mouse.Y, drop: -1, section: e.snapshot.State.Workspaces[hit.Row.Ws].SidebarSection()}
-					if !selected {
-						m.pending = &pendingMachine{id: hit.Machine, workspace: hit.Workspace, deadline: time.Now().Add(machineSwitchWait)}
-						if e.connection == nil && hit.Machine == "local" {
-							m.start(hit.Machine, nil)
+						if handled, err := m.openWorkspaceMenu(hit, event); handled || err != nil {
+							if err == nil {
+								m.suppressRelease = true
+							}
+							return err
 						}
-						m.requestPending()
 					}
-					return nil
+					if event.Mouse.Button == uv.MouseLeft {
+						m.suppressRelease = true
+						e := m.endpoints[hit.Machine]
+						selected := hit.Machine == m.active && e.snapshot.State.ActiveWorkspace().ID == hit.Workspace
+						if hit.Oyagoi {
+							if selected {
+								return m.openOyagoiMenu(hit.Machine, event.Mouse.X, event.Mouse.Y)
+							}
+							return m.selectOyagoi()
+						}
+						m.drag = &machineDrag{id: hit.Machine, workspace: hit.Workspace, source: hit.Row.Ws, pressHit: hit, pressEvent: event, selected: selected, x: event.Mouse.X, y: event.Mouse.Y, drop: -1, section: e.snapshot.State.Workspaces[hit.Row.Ws].SidebarSection()}
+						if !selected {
+							m.pending = &pendingMachine{id: hit.Machine, workspace: hit.Workspace, deadline: time.Now().Add(machineSwitchWait)}
+							if e.connection == nil && hit.Machine == "local" {
+								m.start(hit.Machine, nil)
+							}
+							m.requestPending()
+						}
+						return nil
+					}
 				}
 				return m.sidebarInput(hit, event)
 			}
@@ -666,9 +707,49 @@ func (m *machineClient) sendInput(id string, data []byte) error {
 	return e.connection.enqueue(msg{Type: "input", Data: base64.StdEncoding.EncodeToString(data)})
 }
 
+func (m *machineClient) openWorkspaceMenu(hit render.MachineHit, event input.Event) (bool, error) {
+	if hit.Right || hit.Workspace == 0 {
+		return false, nil
+	}
+	e := m.endpoints[hit.Machine]
+	if e == nil || e.connection == nil || e.snapshot == nil || e.snapshot.State == nil {
+		return false, nil
+	}
+	if !endpoint.Allows(e.connection.writer.available, endpoint.MachineGeneration, e.connection.writer.methods, "workspace_menu") {
+		return false, nil
+	}
+	var target *model.Workspace
+	workspaces := e.snapshot.State.Workspaces
+	if hit.Row.Ws >= 0 && hit.Row.Ws < len(workspaces) && workspaces[hit.Row.Ws].ID == hit.Workspace {
+		target = workspaces[hit.Row.Ws]
+	} else {
+		for _, ws := range workspaces {
+			if ws.ID == hit.Workspace {
+				target = ws
+				break
+			}
+		}
+	}
+	if target == nil || target.Generation == "" {
+		return false, nil
+	}
+	return true, e.connection.enqueue(msg{
+		Type:                "workspace_menu",
+		Workspace:           target.ID,
+		WorkspaceGeneration: target.Generation,
+		MenuX:               event.Mouse.X,
+		MenuY:               event.Mouse.Y,
+	})
+}
+
 func (m *machineClient) sidebarInput(hit render.MachineHit, event input.Event) error {
 	if hit.Oyagoi && event.Kind == input.KindMouseClick && event.Mouse.Button == uv.MouseRight {
 		return m.openOyagoiMenu(hit.Machine, event.Mouse.X, event.Mouse.Y)
+	}
+	if !hit.Right && hit.Workspace != 0 && event.Kind == input.KindMouseClick && event.Mouse.Button == uv.MouseRight {
+		if handled, err := m.openWorkspaceMenu(hit, event); handled || err != nil {
+			return err
+		}
 	}
 	data, err := m.sidebarBytes(hit, event)
 	if err != nil {

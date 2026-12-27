@@ -103,7 +103,13 @@ func (a *App) isOyagoiWorkspace(ws *model.Workspace) bool {
 func (v *Viewer) OpenWorkspaceMenu(a *App, id int, generation string, x, y int) bool {
 	for index, ws := range a.st.Workspaces {
 		if ws.ID == id && generation != "" && ws.Generation == generation {
-			v.with(a, func(ui *App) { ui.openWorkspaceMenu(x, y, index); ui.dirty = true })
+			v.with(a, func(ui *App) {
+				ui.openWorkspaceMenu(x, y, index)
+				if ui.menu != nil {
+					ui.menu.justOpened = false
+				}
+				ui.dirty = true
+			})
 			return true
 		}
 	}

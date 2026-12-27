@@ -39,6 +39,9 @@ func TestOyagoiWorkspaceMenuUsesIdentityWhenSectionCollapsed(t *testing.T) {
 	if viewer.app.menu == nil || viewer.app.menu.ws != 0 {
 		t.Fatal("wrong menu target")
 	}
+	if viewer.app.menu.justOpened {
+		t.Fatal("RPC-opened workspace menu must not suppress the first item click")
+	}
 	viewer.app.menu = nil
 	if viewer.OpenWorkspaceMenu(app, ws.ID, "other-generation", 3, 5) || viewer.app.menu != nil {
 		t.Fatal("stale identity opened menu")
