@@ -238,6 +238,8 @@ import IkesuLink
             do {
                 try await self.speech.installModel()
                 result = .success(())
+            } catch is CancellationError {
+                return   // 取り消された取得は、知らせも出さない（番号・片付けが、状態を決めている）
             } catch {
                 result = .failure(error)
             }
