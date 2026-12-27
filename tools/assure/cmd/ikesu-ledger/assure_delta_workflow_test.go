@@ -295,8 +295,8 @@ func validateAssureDeltaWorkflowLayout(wf map[string]any) (string, error) {
 			return "", fmt.Errorf("split layout identify step must be run script")
 		}
 		idFailIf, _ := idSteps[1].fields["if"].(string)
-		if idFailIf != "failure() && env.ASSURE_HEAD != ''" {
-			return "", fmt.Errorf("split layout identify failure step if = %q, want %q", idFailIf, "failure() && env.ASSURE_HEAD != ''")
+		if idFailIf != "(failure() || cancelled()) && env.ASSURE_HEAD != ''" {
+			return "", fmt.Errorf("split layout identify failure step if = %q, want %q", idFailIf, "(failure() || cancelled()) && env.ASSURE_HEAD != ''")
 		}
 		if _, ok := idSteps[1].fields["run"].(string); !ok {
 			return "", fmt.Errorf("split layout identify failure step must be run script")
@@ -878,7 +878,7 @@ jobs:
         id: identify
         run: echo ok
       - name: Report identification failure
-        if: failure() && env.ASSURE_HEAD != ''
+        if: (failure() || cancelled()) && env.ASSURE_HEAD != ''
         run: echo fail
   assure-delta:
     needs: identify
@@ -983,7 +983,8 @@ jobs:
 		{"audit_job_continue_on_error", "    permissions:\n      contents: read", "    permissions:\n      contents: read\n    continue-on-error: false"},
 		{"identify_checks_out_code", "      - name: Identify", "      - uses: actions/checkout@v4\n      - name: Identify"},
 		{"identify_output_mismatch", "      head: ${{ steps.identify.outputs.head }}", "      head: ${{ steps.other.outputs.head }}"},
-		{"identify_missing_failure_step", "      - name: Report identification failure\n        if: failure() && env.ASSURE_HEAD != ''\n        run: echo fail\n", ""},
+		{"identify_missing_failure_step", "      - name: Report identification failure\n        if: (failure() || cancelled()) && env.ASSURE_HEAD != ''\n        run: echo fail\n", ""},
+		{"identify_failure_step_missing_cancelled", "        if: (failure() || cancelled()) && env.ASSURE_HEAD != ''", "        if: failure() && env.ASSURE_HEAD != ''"},
 		{"record_drops_parent_check", `          test "$(git -C "$merged" rev-parse HEAD^1)" = "$ASSURE_BASE"` + "\n", ""},
 		{"vet_continue_on_error", "      - name: Type check the PR merge tree using the base analyzer\n", "      - name: Type check the PR merge tree using the base analyzer\n        continue-on-error: false\n"},
 		{"vet_or_true_bypass", wantVetRun, wantVetRun + " || true"},
