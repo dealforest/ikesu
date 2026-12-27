@@ -536,6 +536,67 @@ struct NotReady: Error {}
         _ = secondStarted
     }
 
+    /// 取っ手を録音中に全部手放すと、録音装置を1回片付け、認識器を1回止め、録音は解放される（V5a 指摘4）
+    func testDroppingTheLastHandleWhileRecordingCleansUpOnceAndReleasesTheRecording() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        weak var released: Recording?
+        do {
+            let recording = try await readyRecording(adapter)
+            released = recording
+            _ = try recording.start(onEvent: { _ in })
+            fake.log.clear()
+        }
+        XCTAssertNil(released, "取っ手を全部手放したのに、録音が残った")
+        XCTAssertEqual(fake.log.all, cancelOrder, "片付けが1回分ではない")
+        let next = try await readyRecording(adapter)
+        fake.log.clear()
+        _ = try next.start(onEvent: { _ in })
+        XCTAssertEqual(fake.log.all, startOrder, "片付けの後に、新しい券で始められない")
+        next.cancel()
+    }
+
+    /// 結果を待っている人（result の呼び出し）がいる間は、取っ手を手放しても録音は残り、結果が返る（指摘4）
+    func testResultWaitingKeepsTheRecordingAlive() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        weak var released: Recording?
+        let waiting: Task<String, Error>
+        do {
+            let recording = try await readyRecording(adapter)
+            released = recording
+            _ = try recording.start(onEvent: { _ in })
+            waiting = Task { try await recording.result() }
+        }
+        XCTAssertNotNil(released, "結果を待っているのに、録音が解放された")
+        XCTAssertFalse(fake.log.all.contains("tap.remove"), "結果を待っている間に、録音装置を片付けた")
+        fake.ports[0].finish(.failed("待ちの失敗"))
+        do {
+            _ = try await valueWithin(waiting)
+            XCTFail("失敗の結果が返らなかった")
+        } catch {
+            XCTAssertEqual(error as? SpeechFailure, .failed("待ちの失敗"))
+        }
+        XCTAssertNil(released, "結果を返した後も、録音が残っている")
+    }
+
+    /// 止めた後に、取っ手を手放しても、結果を待つ人がいれば結果が返る（止めた録音は、待つ人が保つ）（指摘4）
+    func testStoppedRecordingReturnsResultToTheWaiterAfterHandlesAreDropped() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let waiting: Task<String, Error>
+        do {
+            let recording = try await readyRecording(adapter)
+            _ = try recording.start(onEvent: { _ in })
+            try feedOneFrame(fake.tapBlock)
+            recording.stopAudio()
+            waiting = Task { try await recording.result() }
+        }
+        fake.ports[0].finish(.finished("本文"))
+        let text = try await valueWithin(waiting)
+        XCTAssertEqual(text, "本文", "待つ人がいるのに、結果が返らなかった")
+    }
+
     /// 録音中に認識が失敗した時: 片付けは1回・知らせも1回。結果は失敗の文を投げる（V5b）
     func testFailureWhileRecordingCleansUpOnceAndIsReportedOnce() async throws {
         let fake = FakeAnalyzerPlatform()
@@ -759,13 +820,14 @@ struct NotReady: Error {}
         let fake = FakeAnalyzerPlatform()
         let adapter = SpeechAnalyzerAdapter(platform: fake)
         var events: [SpeechEvent] = []
-        _ = try await readyRecording(adapter).start(onEvent: { events.append($0) })
+        let started = try await readyRecording(adapter).start(onEvent: { events.append($0) })
         fake.ports[0].finish(.failed("先の失敗"))
         let reported = await waitUntil { events.count == 1 }
         XCTAssertTrue(reported)
         fake.fireDeactivation()
         for _ in 0..<50 { await Task.yield() }
         XCTAssertEqual(events, [.failed("先の失敗")])
+        _ = started   // 取っ手を持ち続ける（手放すと、録音は片付く）
     }
 
     /// システムの中断が先に来ていれば、後の認識の失敗は知らせない（中断の1回だけ）（V5b）
@@ -773,12 +835,13 @@ struct NotReady: Error {}
         let fake = FakeAnalyzerPlatform()
         let adapter = SpeechAnalyzerAdapter(platform: fake)
         var events: [SpeechEvent] = []
-        _ = try await readyRecording(adapter).start(onEvent: { events.append($0) })
+        let started = try await readyRecording(adapter).start(onEvent: { events.append($0) })
         fake.fireDeactivation()
         XCTAssertEqual(events, [.interrupted])
         fake.ports[0].finish(.failed("後の失敗"))
         for _ in 0..<50 { await Task.yield() }
         XCTAssertEqual(events, [.interrupted])
+        _ = started   // 取っ手を持ち続ける（手放すと、録音は片付く）
     }
 
     /// 失敗が届いて待っている間に、システムの中断が先に処理されたら、中断の1回だけ（同じ場の順番を試す）（V5b）
@@ -786,11 +849,12 @@ struct NotReady: Error {}
         let fake = FakeAnalyzerPlatform()
         let adapter = SpeechAnalyzerAdapter(platform: fake)
         var events: [SpeechEvent] = []
-        _ = try await readyRecording(adapter).start(onEvent: { events.append($0) })
+        let started = try await readyRecording(adapter).start(onEvent: { events.append($0) })
         fake.ports[0].finish(.failed("待ちの失敗"))   // 失敗は届いたが、まだ処理していない
         fake.fireDeactivation()                        // 先に中断を処理する
         for _ in 0..<50 { await Task.yield() }
         XCTAssertEqual(events, [.interrupted])
+        _ = started   // 取っ手を持ち続ける（手放すと、録音は片付く）
     }
 
     /// 片付けは、観測を外してから、音声セッションを戻す（この順）（V5b）
@@ -878,12 +942,13 @@ struct NotReady: Error {}
     func testStartWhileRecordingCleansTheOldRecordingFirst() async throws {
         let fake = FakeAnalyzerPlatform()
         let adapter = SpeechAnalyzerAdapter(platform: fake)
-        _ = try start(try await readyRecording(adapter))
+        let older = try start(try await readyRecording(adapter))
         let next = try await readyRecording(adapter)
         fake.log.clear()
         _ = try start(next)
         XCTAssertEqual(fake.log.all, cancelOrder + startOrder, "前の録音の片付けが、新しい録音の前に1回ずつ行われていない")
         next.cancel()
+        _ = older   // 前の録音は、新しい録音の前に止めるまで、取っ手を持つ
     }
 
     func testStartingWhileAnotherIsRecordingCancelsItFirst() async throws {
