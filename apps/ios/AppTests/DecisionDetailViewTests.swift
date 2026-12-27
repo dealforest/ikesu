@@ -215,6 +215,68 @@ import IkesuFeatures
         XCTAssertEqual(panel.detail?.draft.text, "ほげ")
     }
 
+    /// コメントを打っている途中で、閲覧のみの帯が足され・質問のラベルが足されても、同じ UITextView の実体・同じ文字・同じ詳細のまま
+    func testCommentEditorSurvivesBannerAndQuestionLabelChanges() async throws {
+        let (app, _, link, panel, voice) = try await fixture([decisionItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice))
+        defer { window.isHidden = true }
+        _ = await answerMarkMinY(window)
+        let view = try XCTUnwrap(findTextView(in: window), "コメントの欄がある（対照）")
+        view.insertText("途中")
+        let typed = await settle { panel.detail?.draft.text == "途中" }
+        XCTAssertTrue(typed)
+        let detail = panel.detail
+        // 閲覧のみの帯が足された（部品が1つ増え、並びの位置がずれる）
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([decisionItem("d0", readOnly: true)])])))
+        let banner = await testMarkAppears("mark.decisions.answer", in: window)
+        XCTAssertNotNil(banner, "対照: 詳細が出ている")
+        XCTAssertTrue(findTextView(in: window) === view, "閲覧のみの帯が足されても、同じ UITextView の実体")
+        XCTAssertEqual(findTextView(in: window)?.text, "途中")
+        // 質問のラベルが足された（もう1つ増える）
+        guard case .object(var withQuestion) = decisionItem("d0") else { return XCTFail("形") }
+        withQuestion["question_label"] = .string("質問です")
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([.object(withQuestion)])])))
+        try await waitFor { panel.detail?.draft.text == "途中" }
+        let questionShown = await testMarkAppears("mark.decisions.answer", in: window)
+        XCTAssertNotNil(questionShown)
+        XCTAssertTrue(findTextView(in: window) === view, "質問のラベルが足されても、同じ UITextView の実体")
+        XCTAssertEqual(findTextView(in: window)?.text, "途中")
+        XCTAssertTrue(panel.detail === detail, "同じ詳細のまま")
+    }
+
+    /// 開いた判断待ちは、読み上げの焦点を1回だけ入れる（詳細1つにつき1回）。別の判断待ちを開くと、新しい詳細で、また1回入る
+    func testHeadingFocusIsGivenOncePerDetail() async throws {
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0"), decisionItem("d1")])
+        panel.open(id: app.store.items[0].id)
+        let first = try XCTUnwrap(panel.detail)
+        XCTAssertFalse(first.headingFocusGiven, "前提: まだ入れていない")
+        let window = try mountDetailView(app, first, voice, height: 800).0
+        defer { window.isHidden = true }
+        let given = await settle { first.headingFocusGiven }
+        XCTAssertTrue(given, "開いた時に、読み上げの焦点を1回入れた")
+        XCTAssertTrue(first.headingFocusGiven)
+        // 別の判断待ちを開く: 新しい詳細は、まだ入れていない（前の詳細の印を持ち越さない）
+        panel.open(id: app.store.items[1].id)
+        let second = try XCTUnwrap(panel.detail)
+        XCTAssertFalse(second === first)
+        XCTAssertFalse(second.headingFocusGiven, "新しい詳細は、まだ焦点を入れていない")
+        let window2 = try mountDetailView(app, second, voice, height: 800).0
+        defer { window2.isHidden = true }
+        let givenAgain = await settle { second.headingFocusGiven }
+        XCTAssertTrue(givenAgain, "新しい詳細でも、開いた時に1回入れた")
+    }
+
+    /// 詳細の画面は、読み上げの焦点を既定の焦点（accessibilityDefaultFocus）で入れない（一覧の更新・幅の切り替えで焦点が動かないように、明示の代入だけで動かす）
+    func testNoDefaultFocusModifierInDetailView() throws {
+        let source = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()   // AppTests → apps/ios
+            .appendingPathComponent("App/Views/Decisions/DecisionDetailView.swift")
+        let text = try String(contentsOf: source, encoding: .utf8)
+        XCTAssertFalse(text.contains("accessibilityDefaultFocus"), "既定の焦点を使わない")
+        XCTAssertTrue(text.contains("accessibilityFocused($spokenHeading)"), "対照: 明示の焦点は付いている")
+    }
+
     /// コメントの欄にフォーカスがあると commentFocused が true。詳細を閉じると false
     func testCommentFocusReportsToApp() async throws {
         let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])

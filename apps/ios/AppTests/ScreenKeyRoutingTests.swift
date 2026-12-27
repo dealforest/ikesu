@@ -6,6 +6,7 @@ import UIKit
 import IkesuCore
 import IkesuFeatures
 import IkesuLink
+import IkesuProtocol
 
 /// 本物の PC の画面（ScreenView）の中の外付けキーボードの出し分けの試験。
 /// 短いシート・設定・写真の選ぶ画面が出ている間は、キーを PC へ送らず、閉じると送る。
@@ -18,6 +19,7 @@ import IkesuLink
     private var models: ScreenModels!
     private var window: UIWindow!
     private var controller: HardwareKeyController!
+    private var widthBox: WidthBox!   // 幅の区分（広い = パネルは右の列、狭い = シート）。試験の間ずっと生かす
 
     override func setUp() async throws {
         let (a, w) = startedApp()
@@ -26,9 +28,12 @@ import IkesuLink
         link = try await addOperableWithScreen(app, w, "a", terminal: FakeTerminal(w.rec))
         models = ScreenModels(app: app)
         let m = models!
-        window = try mountForTest(ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
-                                             files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
-                                             touch: m.touch, settings: m.settings, pairing: m.pairing, models: m))
+        // 端末の本来の区分（iPhone は狭い、iPad は広い）。マウントの後に変えると、中身の組み方が変わって画面が作り直されるので、マウントの前に決める
+        widthBox = WidthBox()
+        widthBox.width = UITraitCollection.current.horizontalSizeClass == .regular ? .regular : .compact
+        window = try mountForTest(WidthHost(box: widthBox, content: ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
+                                                                               files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
+                                                                               touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)))
         // 画面の入口（onAppear）と、外付けキーボードの部品が載るまで待つ（状態を見て待つ）
         _ = await testMarkAppears("mark.screen.menu", in: window)
         try await waitFor { self.findController(self.window.rootViewController) != nil }
@@ -48,6 +53,7 @@ import IkesuLink
         window?.isHidden = true
         window = nil
         controller = nil
+        widthBox = nil
         models = nil
         link = nil
         world = nil
@@ -120,6 +126,136 @@ import IkesuLink
             current = vc.presentedViewController
         }
         return false
+    }
+
+    /// 判断待ちの1件（一覧の項目）。読み上げ・キーの試験で使う
+    private func decision(_ id: String, locked: Bool = false) -> JSONValue {
+        .object([
+            "id": .string(id), "title": .string("題 \(id)"), "notify": .bool(true),
+            "options": .array([.object(["id": .string("o1"), "label": .string("L1")])]),
+            "allow_text": .bool(true), "multi_select": .bool(false), "media_items": .array([]),
+            "location": .string("場所 \(id)"), "kind": .string("agent_prompt"),
+            "locked": .bool(locked), "offline_readonly": .bool(false),
+        ])
+    }
+
+    /// 判断待ちを入れて、先頭を開く（この画面の DecisionsPanel。幅は今の箱の幅で出る）。詳細の目印が出るまで待つ
+    private func showDecision(_ items: [JSONValue]) async throws {
+        link.emit(.message(jmsg("snapshot", ["decisions": .array(items)])))
+        try await waitFor { self.app.store.items.count == items.count }
+        app.setDecisionsShown(true)
+        models.panel.open(id: app.store.items[0].id)
+        _ = await testMarkAppears("mark.decisions.answer", in: window)
+    }
+
+    /// 窓の中の、コメントの UITextView（深さ優先）
+    private func findCommentView() -> UITextView? {
+        var stack: [UIView] = window.subviews
+        while let view = stack.popLast() {
+            if let text = view as? UITextView { return text }
+            stack.append(contentsOf: view.subviews)
+        }
+        return nil
+    }
+
+    /// 広い幅で判断待ちを開いた後も、押したキーは PC へ1件届く（対照: 開く前も届く）
+    func testOpeningDetailBesideTerminalKeepsHardwareKeysGoingToThePC() async throws {
+        let before = sentInputs()
+        press()
+        XCTAssertEqual(sentInputs(), before + 1, "対照: 開く前は、PC へ1件届く")
+        widthBox.width = .regular
+        try await showDecision([decision("d0")])
+        XCTAssertFalse(app.ui.compactWidth, "前提: 広い幅で、パネルは右の列")
+        let shown = sentInputs()
+        press()
+        XCTAssertEqual(sentInputs(), shown + 1, "広い幅で判断待ちを開いた後も、1件届く")
+    }
+
+    /// コメントの欄で編集を始めると、押したキーは PC へ届かない（対照: 欄から出ると、また届く）
+    func testCommentEditingKeepsHardwareKeysAwayFromThePCAfterDetailOpens() async throws {
+        widthBox.width = .regular
+        try await showDecision([decision("d0")])
+        let view = try XCTUnwrap(findCommentView(), "対照: コメントの欄がある")
+        let open = sentInputs()
+        press()
+        XCTAssertEqual(sentInputs(), open + 1, "対照: 編集の前は、PC へ届く")
+        XCTAssertTrue(view.becomeFirstResponder(), "前提: コメントの欄に入力が入る")
+        try await waitFor { self.app.ui.commentFocused }
+        let editing = sentInputs()
+        press()
+        XCTAssertEqual(sentInputs(), editing, "コメントの編集の間は、PC へ届かない")
+        XCTAssertTrue(view.resignFirstResponder())
+        try await waitFor { !self.app.ui.commentFocused }
+        // 欄から出ただけでは、キーの口は開かない（端末を押す・キーボードを閉じる、で開く）。対照として、端末を押してから見る
+        controller.takeKeys()
+        try await waitFor { self.controller.canBecomeFirstResponder }
+        let left = sentInputs()
+        press()
+        XCTAssertEqual(sentInputs(), left + 1, "端末を押した後は、また届く")
+    }
+
+    /// 狭い幅（シート）で判断待ちが出ている間は届かず、閉じると届く
+    func testNarrowSheetDetailStopsHardwareKeys() async throws {
+        widthBox.width = .compact
+        try await showDecision([decision("d0")])
+        let sheet = await settle { self.window.rootViewController?.presentedViewController != nil }
+        XCTAssertTrue(sheet, "前提: 狭い幅では、判断待ちがシートで出ている")
+        let shown = sentInputs()
+        press()
+        XCTAssertEqual(sentInputs(), shown, "シートの間は、PC へ届かない")
+        app.setDecisionsShown(false)
+        try await waitFor { self.window.rootViewController?.presentedViewController == nil }
+        try await waitFor { self.controller.canBecomeFirstResponder }   // 送る判断になるまで待つ（端末は押さない）
+        await settle()
+        let closed = sentInputs()
+        press()
+        XCTAssertEqual(sentInputs(), closed + 1, "閉じたら、届く")
+    }
+
+    /// 判断待ちが見出しだけになった（鍵がかかった）前後で、キーの届き方は変わらない（対照: 前も届く）
+    func testHeadingOnlyChangeKeepsKeyRouting() async throws {
+        widthBox.width = .regular
+        try await showDecision([decision("d0")])
+        let before = sentInputs()
+        press()
+        XCTAssertEqual(sentInputs(), before + 1, "対照: 見出しだけになる前は、届く")
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([decision("d0", locked: true)])])))
+        try await waitFor { self.models.panel.detail?.locked == true }
+        let after = sentInputs()
+        press()
+        XCTAssertEqual(sentInputs(), after + 1, "見出しだけになっても、前と同じく届く")
+    }
+
+    /// 1台の鍵で詳細が閉じた後（sweep(.machine)）、鍵を開け直すと、キーは PC へ届く（対照: 閉じる前も届く）
+    func testMachineLockClosingDetailKeepsKeyRouting() async throws {
+        widthBox.width = .regular
+        try await showDecision([decision("d0")])
+        let open = sentInputs()
+        press()
+        XCTAssertEqual(sentInputs(), open + 1, "対照: 閉じる前は、届く")
+        models.panel.sweep(.machine(source: app.store.items[0].source, reason: .operateExpired))
+        try await waitFor { self.models.panel.detail == nil }
+        // 機械の鍵がかかる（操作の期限切れ）→ 顔・指紋で開け直す → 操作できる
+        link.emit(.message(jmsg("operate_expired")))
+        try await waitFor { self.app.connections.sources["a"]?.auth == .headingsOnly }
+        let signed = world.key.signing.calls
+        app.unlockTapped()
+        try await waitFor { self.world.key.signing.calls == signed + 1 && self.link.sent.contains { $0["type"]?.stringValue == "operate" } }
+        link.emit(.message(jmsg("operate_ok")))
+        try await waitFor { self.app.connections.sources["a"]?.auth == .operable }
+        // 機械の鍵で画面が閉じている（番号が無い）。開け直すと、アプリが screen_open を送っている。PC がそれに応える（setUp と同じ手順）
+        try await waitFor { self.link.sent.last?["type"]?.stringValue == "screen_open" }
+        link.emit(.message(jmsg("screen_opened", ["screen": .int(2), "terminal_reply": .bool(false)])))
+        try await waitFor { self.app.screen.screenId == 2 }
+        // 端末を押さずに打つ（使う人の動き）。部品が「送る」と判断するまでの時間を測る（5秒まで）
+        let started = Date()
+        let ready = await settle { self.controller.canBecomeFirstResponder }
+        let elapsed = Date().timeIntervalSince(started)
+        print("MEASURE machineLock ready=\(ready) elapsed=\(elapsed) acceptsUI=\(app.screen.acceptsUserInput) host=\(app.overlayHost) viewer=\(models.viewer.hasContent) chosen=\(models.input.terminalChosen) operable=\(models.screen.screenOperable) firstResponder=\(controller.isFirstResponder)")
+        XCTAssertTrue(ready, "鍵を開け直して5秒後も、部品が送る判断にならない（acceptsUI=\(app.screen.acceptsUserInput) host=\(app.overlayHost) viewer=\(models.viewer.hasContent) chosen=\(models.input.terminalChosen)）")
+        let after = sentInputs()
+        press()
+        XCTAssertEqual(sentInputs(), after + 1, "鍵を開け直した後、端末を押さなくてもキーは PC へ届く")
     }
 
     /// 何も出ていない時は、外付けキーを PC へ送る（以降の試験の基準）
