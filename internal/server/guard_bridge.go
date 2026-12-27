@@ -33,6 +33,7 @@ var (
 	lookAtBridgeProcess               = guard.ApprovalProcess
 	bridgeExecutableMatches           = matchingExecutable
 	bridgeProcArgs                    = guardProcArgs
+	guardWaitEntryArgv                = guardEntryArgv
 )
 
 // logGuardBridge leaves the steps of a bridge's start in the server's log. A
@@ -249,6 +250,26 @@ func (s *Server) registerGuardBridge(pid int, started string, launch guardBridge
 
 func (s *Server) guardBridgeMatches(peer int) bool {
 	return s.guardBridgeMatchesPeer(peer, "")
+}
+
+// guardWaitPeerIsEntry checks that peer is a guard entry process and, when
+// peerStart is non-empty, still belongs to that process generation before and
+// after inspecting its argv.
+func guardWaitPeerIsEntry(peer int, peerStart string) bool {
+	if peerStart != "" {
+		if _, start, err := lookAtBridgeProcess(peer); err != nil || start != peerStart {
+			return false
+		}
+	}
+	if guardWaitEntryArgv(peer) == nil {
+		return false
+	}
+	if peerStart != "" {
+		if _, start, err := lookAtBridgeProcess(peer); err != nil || start != peerStart {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) guardBridgeMatchesPeer(peer int, peerStart string) bool {

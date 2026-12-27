@@ -510,7 +510,7 @@ func (s *Server) serveDecisionWait(ctx context.Context, conn net.Conn, req *api.
 	}
 	// Decided once, when the request arrives: the process may become another
 	// program while it waits.
-	guardWaits := guardEntryArgv(req.PeerPID) != nil
+	guardWaits := guardWaitPeerIsEntry(req.PeerPID, req.PeerStart)
 	done := make(chan struct{})
 	go func() { _, _ = io.Copy(io.Discard, conn); close(done) }()
 	var timeout <-chan time.Time

@@ -345,10 +345,12 @@ func TestGuardBridgeMatchesWhileOldServerEnds(t *testing.T) {
 	real := lookAtBridgeProcess
 	realExe := bridgeExecutableMatches
 	realArgs := bridgeProcArgs
+	realWaitEntry := guardWaitEntryArgv
 	t.Cleanup(func() {
 		lookAtBridgeProcess = real
 		bridgeExecutableMatches = realExe
 		bridgeProcArgs = realArgs
+		guardWaitEntryArgv = realWaitEntry
 	})
 
 	// Reparenting of the bridge's parent link and disappearance of ancestors above
@@ -393,7 +395,8 @@ func TestGuardBridgeMatchesWhileOldServerEnds(t *testing.T) {
 	}
 
 	// Fail closed when peerStart does not match the current process (PID reused
-	// after API entry check by a registered bridge or its child).
+	// after API entry check by a registered bridge, its child, a terminal, or
+	// a guard entry process).
 	lookAtBridgeProcess = real
 	if s.guardBridgeMatchesPeer(bridgePID, "1:1") {
 		t.Fatal("stale peerStart was accepted on bridge pid")
@@ -404,6 +407,29 @@ func TestGuardBridgeMatchesWhileOldServerEnds(t *testing.T) {
 	if err := s.guardAnswerHumanPeer(bridgePID, "1:1", false, true); err == nil {
 		t.Fatal("stale peerStart passed guardAnswerHumanPeer on bridge pid")
 	}
+	guardWaitEntryArgv = func(int) []string { return []string{"ikesu", "guard", "exec"} }
+	if !guardWaitPeerIsEntry(bridgePID, bridgeID.start) {
+		t.Fatal("matching peerStart failed guardWaitPeerIsEntry")
+	}
+	if guardWaitPeerIsEntry(bridgePID, "1:1") {
+		t.Fatal("stale peerStart passed guardWaitPeerIsEntry")
+	}
+	waitLooks := 0
+	lookAtBridgeProcess = func(pid int) (int, string, error) {
+		parent, start, err := real(pid)
+		if pid == bridgePID {
+			waitLooks++
+			if waitLooks >= 2 {
+				start = "999999999:0"
+			}
+		}
+		return parent, start, err
+	}
+	if guardWaitPeerIsEntry(bridgePID, bridgeID.start) {
+		t.Fatal("peerStart changing across guardEntryArgv passed guardWaitPeerIsEntry")
+	}
+	lookAtBridgeProcess = real
+	guardWaitEntryArgv = realWaitEntry
 
 	// Fail closed when executable or argv changes between the two image checks
 	// (simulating an in-place exec with the same PID and start time).

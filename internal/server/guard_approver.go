@@ -22,8 +22,11 @@ func (s *Server) approverDir() approver.Dir {
 
 // guardHumanTerminal は、相手が人の打つ端末（ペイン・job の外で、制御端末を持つ CLI）か。
 // approver の鍵を信頼するのはこの窓口だけ（登録済みブリッジ・画面からは受けない）。
-func (s *Server) guardHumanTerminal(peer int) *api.Error {
+func (s *Server) guardHumanTerminal(peer int, peerStart string) *api.Error {
 	prov, err := s.guardProvenance(peer)
+	if err == nil && peerStart != "" && prov.chain[0].start != peerStart {
+		err = errNotPeer
+	}
 	if err != nil {
 		return &api.Error{Code: "permission_denied", Message: "trusting a guard approver key requires a terminal outside all panes: " + err.Error()}
 	}
@@ -78,7 +81,7 @@ func (s *Server) guardApprover(req *api.Request) api.Response {
 	case "trust", "remove":
 		var denied *api.Error
 		if p.Op == "trust" {
-			denied = s.guardHumanTerminal(req.PeerPID)
+			denied = s.guardHumanTerminal(req.PeerPID, req.PeerStart)
 		} else {
 			// 外すのは権限を減らすだけなので、ペイン・job の外であればよい（端末は要らない）。
 			denied = s.guardAnswerHumanPeer(req.PeerPID, req.PeerStart, false, false)
