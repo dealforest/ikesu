@@ -29,8 +29,10 @@ struct MachineListView: View {
                     .accessibilityIdentifier("settings.delete.\(row.name)")
             }
             // 横はじき: 全幅では消さない（確認の alert を通るまで消えない）
+            // role は付けない（destructive だと、確認の前に行が畳まれて消えて見える）。色だけ赤
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                Button("外す", role: .destructive) { settings.askRemove(id: row.id) }
+                Button("外す") { settings.askRemove(id: row.id) }
+                    .tint(.red)
                     .accessibilityIdentifier("settings.swipeDelete.\(row.name)")
             }
         }
