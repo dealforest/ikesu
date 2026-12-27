@@ -324,7 +324,7 @@ func TestAssureDeltaWorkflowForkCheckoutAndEnvHardening(t *testing.T) {
 	}
 
 	steps := workflowSteps(job["steps"])
-	var sawBase, sawMerged bool
+	var baseCount, mergedCount int
 	for _, s := range steps {
 		uses, _ := s.fields["uses"].(string)
 		if !strings.HasPrefix(uses, "actions/checkout@") {
@@ -332,15 +332,22 @@ func TestAssureDeltaWorkflowForkCheckoutAndEnvHardening(t *testing.T) {
 		}
 		with := child(s.fields, "with")
 		path, _ := with["path"].(string)
+		ref, _ := with["ref"].(string)
 		allow, hasAllow := with["allow-unsafe-pr-checkout"]
 		switch path {
 		case "base":
-			sawBase = true
+			baseCount++
+			if ref != "${{ env.ASSURE_BASE }}" {
+				t.Errorf("base checkout ref = %q, want %q", ref, "${{ env.ASSURE_BASE }}")
+			}
 			if hasAllow {
 				t.Errorf("base checkout must not set allow-unsafe-pr-checkout (got %#v)", allow)
 			}
 		case "merged":
-			sawMerged = true
+			mergedCount++
+			if ref != "${{ env.ASSURE_MERGE_REF }}" {
+				t.Errorf("merged checkout ref = %q, want %q", ref, "${{ env.ASSURE_MERGE_REF }}")
+			}
 			if !hasAllow || allow != true {
 				t.Errorf("merged checkout must set allow-unsafe-pr-checkout: true (present=%v, got %#v)", hasAllow, allow)
 			}
@@ -350,7 +357,7 @@ func TestAssureDeltaWorkflowForkCheckoutAndEnvHardening(t *testing.T) {
 			}
 		}
 	}
-	if !sawBase || !sawMerged {
-		t.Fatalf("expected both base and merged checkout steps (sawBase=%v, sawMerged=%v)", sawBase, sawMerged)
+	if baseCount != 1 || mergedCount != 1 {
+		t.Fatalf("expected exactly one base and one merged checkout step (base=%d, merged=%d)", baseCount, mergedCount)
 	}
 }
