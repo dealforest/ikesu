@@ -251,6 +251,25 @@ private func collect<S: RecognitionSteps>(_ run: TranscriptionRun<S>) -> (box: O
         XCTAssertEqual(gate.accepted, 50)
     }
 
+    /// 受け付けと閉鎖を同時に走らせても、数えた数と、読めた数が一致する（上限を超えた分は、受け付けた数に入れない）
+    func testGateAcceptedEqualsReadWhenCloseRacesOffers() async {
+        for _ in 0..<20 {
+            let gate = FrameGate<Int>(limit: 100)
+            DispatchQueue.concurrentPerform(iterations: 5) { t in
+                if t == 4 {
+                    for i in 0..<50 { gate.offer(t * 1000 + i) }
+                    gate.close()   // 受け付けが続いている最中に、閉じる
+                } else {
+                    for i in 0..<200 { gate.offer(t * 1000 + i) }
+                }
+            }
+            var read = 0
+            for await _ in gate.stream { read += 1 }
+            XCTAssertGreaterThan(gate.accepted, 0)
+            XCTAssertEqual(read, gate.accepted, "受け付けた数と、読めた数が違う")
+        }
+    }
+
     // MARK: 終わりは、3つの子がそろって初めて決まる
 
     /// 読み役が最後に終わる。進め役と送り役が終わっても、読み役が終わるまで結果は返らない
