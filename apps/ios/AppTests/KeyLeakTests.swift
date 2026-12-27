@@ -488,7 +488,6 @@ import IkesuLink
                 target?.pressesEnded(press, with: nil)
             }
             await settle()
-            print("KeyLeakTests L15 \(label): 欄が第一応答者=\(field.isFirstResponder) 渡した相手=\(String(describing: target.map { type(of: $0) })) PC A への届き=\(self.countBytes(self.pcA, [0x0D, 0x09, 0x01, 0x71]) - before)")
             XCTAssertEqual(self.countBytes(self.pcA, [0x0D, 0x09, 0x01, 0x71]), before, "\(label): 欄にカーソルがある間、Return・Ctrl+Tab・CTRL+a を PC へ送らない")
         }
         // 欄にカーソルがあるまま、何も出ていない
