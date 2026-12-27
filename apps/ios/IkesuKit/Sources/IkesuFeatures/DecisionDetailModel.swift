@@ -10,6 +10,8 @@ import IkesuLink
     @ObservationIgnored weak var panel: DecisionsPanelModel?
     /// 読み込み中の添付の数（受け付けた addAttachment のうち、Attachment.prepare から戻っていないもの）
     private var loadingCount = 0
+    /// 開いた時の読み上げの焦点を、もう入れたか（詳細1つにつき1回）
+    @ObservationIgnored public var headingFocusGiven = false
 
     init(app: AppModel, panel: DecisionsPanelModel, decisionId: String) {   // 作るのは DecisionsPanelModel だけ
         self.app = app
