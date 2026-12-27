@@ -30,7 +30,8 @@ import IkesuProtocol
         let m = models!
         // 端末の本来の区分（iPhone は狭い、iPad は広い）。マウントの後に変えると、中身の組み方が変わって画面が作り直されるので、マウントの前に決める
         widthBox = WidthBox()
-        widthBox.width = UITraitCollection.current.horizontalSizeClass == .regular ? .regular : .compact
+        // iPad は広い、iPhone は狭い（縦。試験の端末は縦）。窓の区分と一致することを、両方の端末で確かめた（402×874 は compact、1032×1376 は regular）
+        widthBox.width = UIDevice.current.userInterfaceIdiom == .pad ? .regular : .compact
         window = try mountForTest(WidthHost(box: widthBox, content: ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
                                                                                files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
                                                                                touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)))
@@ -247,12 +248,10 @@ import IkesuProtocol
         try await waitFor { self.link.sent.last?["type"]?.stringValue == "screen_open" }
         link.emit(.message(jmsg("screen_opened", ["screen": .int(2), "terminal_reply": .bool(false)])))
         try await waitFor { self.app.screen.screenId == 2 }
-        // 端末を押さずに打つ（使う人の動き）。部品が「送る」と判断するまでの時間を測る（5秒まで）
-        let started = Date()
+        // 端末を押さずに打つ（使う人の動き）
+        // 開け直した後、送る判断になるまでは 22〜66ms（測った値）。それを状態で待つ
         let ready = await settle { self.controller.canBecomeFirstResponder }
-        let elapsed = Date().timeIntervalSince(started)
-        print("MEASURE machineLock ready=\(ready) elapsed=\(elapsed) acceptsUI=\(app.screen.acceptsUserInput) host=\(app.overlayHost) viewer=\(models.viewer.hasContent) chosen=\(models.input.terminalChosen) operable=\(models.screen.screenOperable) firstResponder=\(controller.isFirstResponder)")
-        XCTAssertTrue(ready, "鍵を開け直して5秒後も、部品が送る判断にならない（acceptsUI=\(app.screen.acceptsUserInput) host=\(app.overlayHost) viewer=\(models.viewer.hasContent) chosen=\(models.input.terminalChosen)）")
+        XCTAssertTrue(ready, "鍵を開け直して3秒待っても、部品が送る判断にならない（acceptsUI=\(app.screen.acceptsUserInput) host=\(app.overlayHost) viewer=\(models.viewer.hasContent) chosen=\(models.input.terminalChosen)）")
         let after = sentInputs()
         press()
         XCTAssertEqual(sentInputs(), after + 1, "鍵を開け直した後、端末を押さなくてもキーは PC へ届く")
