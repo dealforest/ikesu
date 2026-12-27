@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -103,5 +104,56 @@ func TestFirstBinaryRemovesTheRootsOfEndedChildren(t *testing.T) {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
+	}
+}
+
+// A child starts and notes its root after the cleanup has listed the notes.
+func TestCleanupLeavesTheNoteOfALateChild(t *testing.T) {
+	children := filepath.Join(t.TempDir(), "c")
+	if err := os.Mkdir(children, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	first := filepath.Join(children, firstRuns)
+	if err := os.WriteFile(first, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	start := func() (*os.Process, string) {
+		cmd := exec.Command("/bin/sleep", "60")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		})
+		return cmd.Process, filepath.Join(children, strconv.Itoa(cmd.Process.Pid))
+	}
+	early, note := start()
+	if err := os.WriteFile(note, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, late := start()
+	cleaned := make(chan error, 1)
+	go func() { cleaned <- removeChildRoots(children) }()
+	for deadline := time.Now().Add(4 * time.Second); ; time.Sleep(time.Millisecond) {
+		if _, err := os.Stat(first); os.IsNotExist(err) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the cleanup did not begin")
+		}
+	}
+	time.Sleep(50 * time.Millisecond) // it lists the notes, and waits for the end of the early one
+	if err := os.WriteFile(late, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := early.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-cleaned; err != nil {
+		t.Errorf("the cleanup failed: %v", err)
+	}
+	if _, err := os.Stat(late); err != nil {
+		t.Errorf("the note of the late child is gone: %v", err)
 	}
 }

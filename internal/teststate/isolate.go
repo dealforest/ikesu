@@ -123,7 +123,8 @@ func ended(pid int) bool {
 }
 
 // removeChildRoots leaves the root of a child that still runs, and its note. A
-// child may end meanwhile, and remove its note and the folder itself.
+// child may end meanwhile, and remove its note and the folder itself. Another one
+// may start and note its root: the last one that ends removes the folder.
 func removeChildRoots(children string) error {
 	if err := os.Remove(filepath.Join(children, firstRuns)); err != nil {
 		return err
@@ -135,7 +136,7 @@ func removeChildRoots(children string) error {
 	if err != nil {
 		return err
 	}
-	running, deadline := false, time.Now().Add(time.Second)
+	deadline := time.Now().Add(time.Second)
 	for _, note := range notes {
 		pid, err := strconv.Atoi(note.Name())
 		if err != nil {
@@ -145,7 +146,6 @@ func removeChildRoots(children string) error {
 			time.Sleep(10 * time.Millisecond)
 		}
 		if !ended(pid) {
-			running = true
 			continue
 		}
 		path := filepath.Join(children, note.Name())
@@ -165,7 +165,7 @@ func removeChildRoots(children string) error {
 			return err
 		}
 	}
-	if err := os.Remove(children); err != nil && !running && !errors.Is(err, os.ErrNotExist) {
+	if err := os.Remove(children); err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTEMPTY) {
 		return err
 	}
 	return nil
