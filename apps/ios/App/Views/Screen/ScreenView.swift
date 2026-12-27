@@ -54,7 +54,9 @@ struct ScreenView: View {
     /// 設定か、狭い幅のパネル（シート）が前にある
     private var frontTaken: Bool { app.ui.showSettings || (app.ui.showDecisions && app.ui.compactWidth) }
     /// 上に何かが出ている（設定・狭い幅のパネル・PC の画面の短いシートと選ぶ画面・ビューア）
-    private var presenting: Bool { KeyGate.stops(overlayHost: app.overlayHost, viewerHasContent: viewer.hasContent) }
+    private var presenting: Bool {
+        KeyGate.stops(overlayHost: app.overlayHost, viewerHasContent: viewer.hasContent, pickPending: pickPending)
+    }
     /// 端末をキーボードで縮めるか（1つの値）
     private var shrinks: Bool {
         KeyFocusPolicy.shrinksTerminalForKeyboard(inputFocused: inputFocused, commentFocused: app.ui.commentFocused,

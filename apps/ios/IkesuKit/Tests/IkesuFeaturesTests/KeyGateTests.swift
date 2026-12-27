@@ -17,11 +17,11 @@ final class KeyGateTests: XCTestCase {
         var chosen = true
     }
 
-    /// 値を入れて、PC へ送るか。pickPending は、P0 の式には入らない（P0a で KeyGate.stops に足す）
+    /// 値を入れて、PC へ送るか
     private func sends(_ s: Shown) -> Bool {
         let host = OverlayHost.resolve(showSettings: s.settings, pickerShown: s.picker, showDecisions: s.decisions,
                                        compactWidth: s.compact, screenSheet: s.sheet)
-        let stops = KeyGate.stops(overlayHost: host, viewerHasContent: s.viewer)
+        let stops = KeyGate.stops(overlayHost: host, viewerHasContent: s.viewer, pickPending: s.pickPending)
         return KeyGate.sends(screenOperable: s.operable, stops: stops, terminalChosen: s.chosen)
     }
 
@@ -53,11 +53,8 @@ final class KeyGateTests: XCTestCase {
     }
 
     /// L6: 📎 を閉じてから、選ぶ画面が出るまで（pickPending だけ）→ 止める。
-    /// P0 では式に pickPending が無いので、今は送ってしまう（漏れ）。P0a で直すまで、期待の失敗として残す。
     func testL6PickPendingStops() {
-        XCTExpectFailure("L6: P0a で直す") {
-            XCTAssertFalse(sends(Shown(pickPending: true)), "選ぶ依頼を預かっている間は、送らない")
-        }
+        XCTAssertFalse(sends(Shown(pickPending: true)), "選ぶ依頼を預かっている間は、送らない")
     }
 
     /// L7: 写真・書類を選ぶ画面が出ている → 止める。狭い幅のパネルの添付（.waiting）も止める
