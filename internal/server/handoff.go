@@ -284,7 +284,7 @@ func (s *Server) liveHandoff(ctx context.Context, req *api.Request) api.Response
 			}
 			s.flushClosedClients()
 			if times != nil {
-				times.save(s.dir)
+				s.saveHandoffTimes(times)
 			}
 			if handoffErr != nil {
 				return api.Failure(req.ID, "handoff_failed", handoffErr.Error())

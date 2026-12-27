@@ -226,27 +226,26 @@ func TestHandoffImportFailureClosesWhatItOpened(t *testing.T) {
 	}
 }
 
-// cancelAfter is canceled once ctx.Err was asked n times.
-type cancelAfter struct {
-	context.Context
-	left atomic.Int64
-}
-
-func (c *cancelAfter) Err() error {
-	if c.left.Add(-1) < 0 {
-		return context.Canceled
-	}
-	return nil
-}
-
 func TestHandoffCanceledWhilePackingTheLastPanes(t *testing.T) {
 	teststate.Lock(t)
 	s := NewSupervisor()
 	defer s.KillAll()
 	echoPanes(t, s, 2)
-	// Asked once for the guard work and twice per pane before packing ends.
-	ctx := &cancelAfter{Context: context.Background()}
-	ctx.left.Store(5)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.OnHandoffStage(func(stage string) {
+		if stage != "pause panes" {
+			return
+		}
+		// Both panes are held while they are packed, until the cancel.
+		s.Get(1).mu.Lock()
+		s.Get(2).mu.Lock()
+		time.AfterFunc(100*time.Millisecond, func() {
+			cancel()
+			s.Get(1).mu.Unlock()
+			s.Get(2).mu.Unlock()
+		})
+	})
 	states, files, err := s.PauseHandoffContext(ctx)
 	if !errors.Is(err, context.Canceled) || states != nil || files != nil {
 		t.Fatalf("%d states, %d files, %v", len(states), len(files), err)

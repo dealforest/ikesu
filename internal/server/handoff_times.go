@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -55,19 +54,25 @@ func (t *handoffTimes) finish(err error) {
 }
 
 const (
-	handoffTimesFile  = "live-handoffs.log"
+	handoffTimesDir   = "live-handoffs"
 	handoffTimesLimit = 100
 	handoffTimesWait  = 200 * time.Millisecond
+	handoffTimesName  = "20060102T150405.000000000Z.json"
 )
 
-// save adds the record to the newest ones in dir, one JSON object per line. A
-// slow disk must not hold up the answer to the handoff or the panes, so a
-// record that takes too long is left to finish, or to be lost at the exit.
-func (t *handoffTimes) save(dir string) {
+// saveHandoffTimes keeps the record next to the newest ones in dir. A slow disk must not
+// hold up the answer to the handoff or the panes, so a record that takes too
+// long is left to finish, or to be lost at the exit. While one is stuck no
+// other is written.
+func (s *Server) saveHandoffTimes(t *handoffTimes) {
+	if !s.savingHandoffTimes.CompareAndSwap(false, true) {
+		return
+	}
 	saved := make(chan struct{})
 	go func() {
 		defer close(saved)
-		if err := t.write(filepath.Join(dir, handoffTimesFile)); err != nil {
+		defer s.savingHandoffTimes.Store(false)
+		if err := t.write(filepath.Join(s.dir, handoffTimesDir)); err != nil {
 			fmt.Fprintln(os.Stderr, "ikesu handoff times:", err)
 		}
 	}()
@@ -77,23 +82,34 @@ func (t *handoffTimes) save(dir string) {
 	}
 }
 
-func (t *handoffTimes) write(path string) error {
-	line, err := json.Marshal(t.record)
+// write gives every handoff its own file: the next server may write one while
+// this server still does.
+func (t *handoffTimes) write(dir string) error {
+	data, err := json.Marshal(t.record)
 	if err != nil {
 		return err
 	}
-	old, err := os.ReadFile(path)
-	if err != nil && !os.IsNotExist(err) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	lines := bytes.SplitAfter(old, []byte("\n"))
-	if extra := len(lines) - handoffTimesLimit; extra > 0 { // the last element is empty
-		lines = lines[extra:]
-	}
-	data := append(append(bytes.Join(lines, nil), line...), '\n')
-	next := path + ".new"
-	if err := os.WriteFile(next, data, 0o600); err != nil {
+	name := filepath.Join(dir, t.began.UTC().Format(handoffTimesName))
+	if err := os.WriteFile(name, append(data, '\n'), 0o600); err != nil {
 		return err
 	}
-	return os.Rename(next, path)
+	entries, err := os.ReadDir(dir) // by name, the oldest first
+	if err != nil {
+		return err
+	}
+	var names []string
+	for _, entry := range entries {
+		if _, err := time.Parse(handoffTimesName, entry.Name()); err == nil {
+			names = append(names, entry.Name())
+		}
+	}
+	for _, name := range names[:max(0, len(names)-handoffTimesLimit)] {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
 }

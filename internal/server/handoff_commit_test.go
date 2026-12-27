@@ -89,7 +89,7 @@ func TestLiveHandoffImporterRunningFailureRollsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitRead(t, dir, pane, rollbackMarker)
-	if times := readHandoffTimes(t, dir); len(times) != 1 || times[0].Error == "" || times[0].Panes != 1 {
+	if times := readHandoffTimes(t, dir, 1); times[0].Error == "" || times[0].Panes != 1 {
 		t.Errorf("times of the failed handoff: %+v", times)
 	}
 }
@@ -141,8 +141,8 @@ func TestLiveHandoffPendingInputsSurviveExpiredDeadline(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitServerExit(t, done)
-	times := readHandoffTimes(t, dir)
-	if len(times) != 1 || times[0].Error != "" || times[0].Panes != 1 || times[0].TerminalBytes == 0 {
+	times := readHandoffTimes(t, dir, 1)
+	if times[0].Error != "" || times[0].Panes != 1 || times[0].TerminalBytes == 0 {
 		t.Fatalf("times of the handoff: %+v", times)
 	}
 	var stages []string
