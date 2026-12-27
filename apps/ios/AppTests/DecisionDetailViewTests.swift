@@ -563,7 +563,6 @@ import IkesuFeatures
         XCTAssertTrue(untouched)
     }
 
-    /// コメントの録音: FakeSpeech で始めて止める → 認識した文字が、下書きと UITextView に出る
     /// 途中の文字は、この判断待ちのコメントを録音している間、欄の下に出る。下書き（detail.draft）にも欄の文字にも入らない。取り消すと消える
     func testCommentPartialShowsBesideEditorAndNeverEntersDraft() async throws {
         let (app, w, _, panel, voice) = try await fixture([decisionItem("d0")])
@@ -646,6 +645,57 @@ import IkesuFeatures
         XCTAssertTrue(gone, "鍵がかかると、途中の文字は消える")
     }
 
+    /// 広い幅: PC の画面（ScreenView）と判断待ちを、本物の AdaptiveLayout に並べる。両方が同じ録音の持ち主（m.voice）を使う
+    private func wideScreenAndDecision() async throws -> (World, ScreenModels, UIWindow) {
+        let (app, w) = startedApp()
+        let link = try await addOperableWithScreen(app, w, "A", terminal: FakeTerminal(w.rec))
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([decisionItem("d0")])])))
+        try await waitFor { app.store.items.count == 1 }
+        let m = ScreenModels(app: app)
+        app.setDecisionsShown(true)
+        m.panel.open(id: app.store.items[0].id)
+        let screen = ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
+                                files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
+                                touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
+        let box = WidthBox()
+        let window = try mountForTest(WidthHost(box: box, content: screen
+            .modifier(AdaptiveLayout(app: app, screen: m.screen,
+                                     panel: DecisionsPanel(app: app, panel: m.panel, voice: m.voice)
+                                        .modifier(OverlayPresenter(app: app, viewer: m.viewer, host: .panel))))
+            .modifier(OverlayPresenter(app: app, viewer: m.viewer, host: .root))))
+        return (w, m, window)
+    }
+
+    /// PC の画面から録音すると、途中の文字は PC の画面にだけ出る（判断待ちのコメントの欄には出ない）。持ち主の判定を外すと、この試験が落ちる
+    func testCommentPartialIsNotShownForScreenRecording() async throws {
+        let (w, m, window) = try await wideScreenAndDecision()
+        defer { window.isHidden = true }
+        m.voice.startForScreen(restoreToInputLine: { _ in })
+        let recording = await settle { m.voice.state == .recording }
+        XCTAssertTrue(recording, "前提: PC の画面から録音が始まった")
+        w.speech.partial("画面の文")
+        let shown = await testMarkAppears("mark.screen.voice.partial", in: window)
+        XCTAssertNotNil(shown, "前提: 途中の文字が PC の画面に出ている（比べる前に確かめる）")
+        XCTAssertTrue(findMarks("mark.decisions.voice.partial", in: window).isEmpty, "判断待ちのコメントの欄には、PC の画面の録音の文字を出さない")
+        m.voice.cancel()
+    }
+
+    /// 判断待ちのコメントから録音すると、途中の文字は欄の下にだけ出る（PC の画面には出ない）。持ち主の判定を外すと、この試験が落ちる
+    func testScreenPartialIsNotShownForCommentRecording() async throws {
+        let (w, m, window) = try await wideScreenAndDecision()
+        defer { window.isHidden = true }
+        let detail = try XCTUnwrap(m.panel.detail)
+        m.voice.startForComment(detail)
+        let recording = await settle { m.voice.state == .recording }
+        XCTAssertTrue(recording, "前提: 判断待ちのコメントから録音が始まった")
+        w.speech.partial("コメントの文")
+        let shown = await testMarkAppears("mark.decisions.voice.partial", in: window)
+        XCTAssertNotNil(shown, "前提: 途中の文字が判断待ちのコメントの欄に出ている（比べる前に確かめる）")
+        XCTAssertTrue(findMarks("mark.screen.voice.partial", in: window).isEmpty, "PC の画面には、判断待ちのコメントの録音の文字を出さない")
+        m.voice.cancel()
+    }
+
+    /// コメントの録音: FakeSpeech で始めて止める → 認識した文字が、下書きと UITextView に出る
     func testCommentVoiceFillsTextView() async throws {
         let (app, w, _, panel, voice) = try await fixture([decisionItem("d0")])
         w.speech.text = "話した"
