@@ -40,11 +40,11 @@ enum SpeechModulePick: Equatable, Sendable {
 
 /// 録音装置を今持っている録音の登録先（SpeechAnalyzerAdapter が持つ）
 @MainActor protocol AudioOwnerRegistry: AnyObject {
-    /// 前の持ち主が残っていて、別の実体なら cancel() してから、登録する
-    /// 前の持ち主が残っていれば取り消してから、前の持ち分を片付けて、この録音の持ち分を登録する。前の持ち主が始めている最中なら、断る（何も触らない）
+    /// 前の持ち主が残っていれば取り消してから、前の持ち分を片付けて、この録音の持ち分を登録する。
+    /// 前の持ち主が始めている最中、または登録中の持ち分を片付けている最中なら、断る（何も触らない）
     func claimAudio(_ recording: Recording, lease: AudioLease) throws
-    /// 登録されているのが同じ実体の時だけ、外す
-    func releaseAudio(_ recording: Recording)
+    /// 登録されているのが同じ持ち分の時だけ、外す（持ち分の実体で照合する）
+    func releaseAudio(_ lease: AudioLease)
 }
 
 /// 始めている最中に来た止める依頼（段の間で確かめる。片付けは start の1か所だけ）
@@ -115,8 +115,10 @@ enum RecordingEnd: Equatable {
         active = recording
     }
 
-    func releaseAudio(_ recording: Recording) {
-        if active === recording { active = nil }
+    func releaseAudio(_ lease: AudioLease) {
+        guard activeLease === lease else { return }   // 登録されているのが別の持ち分なら、外さない
+        activeLease = nil
+        active = nil
     }
 
     /// 投げた物から、認識の失敗の文を取り出す（SpeechFailure ならその文、ほかは OS の文）
@@ -358,6 +360,6 @@ enum RecordingEnd: Equatable {
         guard let lease else { return }
         self.lease = nil
         lease.release(endAudio: endAudio)
-        registry?.releaseAudio(self)
+        registry?.releaseAudio(lease)
     }
 }
