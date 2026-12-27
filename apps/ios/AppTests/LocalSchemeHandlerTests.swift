@@ -268,16 +268,23 @@ import IkesuLink
             let (web, keep) = try guardedWebView(config, file: file, html: html, origin: origin, viewer: viewer, rules: rules, mark: mark)
             live.append((kind, web, mark, viewer, keep))
         }
-        let allRan = await waitUntilAll(live.map(\.mark))
-        XCTAssertTrue(allRan, "\(config): 14 通りの印が全部 ran になる")
         var notices: [CommCase: String] = [:]
+        func keepNotices() {
+            for item in live {
+                if let notice = item.viewer.notice { notices[item.kind] = notice }
+            }
+        }
+        // 印を待つ間も、知らせを残す。WebView のプロセスの起動がばらつくと、先に起きたページの知らせは、印が出そろう前に消える
+        let allRan = await waitUntil(within: 12) {
+            keepNotices()
+            return live.allSatisfy(\.mark.ran)
+        }
+        XCTAssertTrue(allRan, "\(config): 14 通りの印が全部 ran になる")
         let windowEnd = ContinuousClock.now + .seconds(2)
         let capEnd = ContinuousClock.now + .seconds(4)
         // 窓は2秒（設計）。ただし、期待されて届く物と出る知らせは、出そろうまで（最大4秒）待つ。移動は、印のあと1.5〜2秒で届くことがあるため
         while ContinuousClock.now < capEnd {
-            for item in live {
-                if let notice = item.viewer.notice { notices[item.kind] = notice }
-            }
+            keepNotices()
             let seenArrivals = expect.arrived.allSatisfy { label in server.paths.contains(CommCase.allCases.first { $0.label == label }!.path) }
             let seenNotices = expect.notices.keys.allSatisfy { label in notices.keys.contains { $0.label == label } }
             if ContinuousClock.now >= windowEnd, seenArrivals, seenNotices { break }
