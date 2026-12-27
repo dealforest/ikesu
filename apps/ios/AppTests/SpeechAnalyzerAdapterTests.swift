@@ -100,6 +100,9 @@ final class FakeTranscriptionPort: TranscriptionPort, Sendable {
     var observationCount: Int { deactivationHandlers.count }
     var duringTap: (() -> Void)?
     var duringEngine: (() -> Void)?
+    /// 止める途中の所で1回行う（観測を外した後・tap を外した後）
+    var duringStopObserving: (() -> Void)?
+    var duringRemoveTap: (() -> Void)?
 
     func modelStatus() async -> SpeechModelStatus {
         log.add("model.status")
@@ -146,6 +149,7 @@ final class FakeTranscriptionPort: TranscriptionPort, Sendable {
     func removeTap() {
         log.add("tap.remove")
         tapBlock = nil
+        duringRemoveTap?()
     }
 
     func startEngine() throws {
@@ -168,6 +172,7 @@ final class FakeTranscriptionPort: TranscriptionPort, Sendable {
         log.add("deactivation.stop")
         retiredHandlers[id] = deactivationHandlers[id]
         deactivationHandlers[id] = nil
+        duringStopObserving?()
     }
 
     /// 外した後に届いた、遅れた知らせ（外す前に OS が送ったものが、外した後に届く競合）
@@ -642,6 +647,27 @@ struct NotReady: Error {}
         fake.port(0).finish(.finished("本文"))
         let text = try await valueWithin(waiting)
         XCTAssertEqual(text, "本文", "待つ人がいるのに、結果が返らなかった")
+    }
+
+    /// 止める途中（観測を外した後・tap を外した後）に、外す前に送られた中断が届いても、結果は返り、知らせは0（V5a 指摘3）
+    func testDeactivationDuringStopAudioKeepsResultAndReportsNothing() async throws {
+        for step in ["観測を外した後", "tap を外した後"] {
+            let fake = FakeAnalyzerPlatform()
+            let adapter = SpeechAnalyzerAdapter(platform: fake)
+            var events: [SpeechEvent] = []
+            let started = try await readyRecording(adapter).start(onEvent: { events.append($0) })
+            try feedOneFrame(fake.tapBlock)
+            if step == "観測を外した後" {
+                fake.duringStopObserving = { fake.fireRetiredDeactivation() }
+            } else {
+                fake.duringRemoveTap = { fake.fireRetiredDeactivation() }
+            }
+            started.stopAudio()
+            fake.port(0).finish(.finished("本文"))
+            let text = try await valueWithin(Task { try await started.result() })
+            XCTAssertEqual(text, "本文", "\(step): 停止の途中の中断で、結果が取り消された")
+            XCTAssertEqual(events, [], "\(step): 停止の途中の中断を知らせた")
+        }
     }
 
     /// 録音中に認識が失敗した時: 片付けは1回・知らせも1回。結果は失敗の文を投げる（V5b）
