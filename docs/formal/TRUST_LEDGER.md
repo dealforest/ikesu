@@ -689,9 +689,9 @@ Go 1.27.5、スキーマ 2
 
 ## パッケージ別の捨てた戻り値と解析診断
 
-- linux/amd64 の解析対象は 61 パッケージ（テスト構成を含む）、1988 ファイル。
+- linux/amd64 の解析対象は 61 パッケージ（テスト構成を含む）、1989 ファイル。
 
-- darwin/arm64 の解析対象は 61 パッケージ（テスト構成を含む）、1998 ファイル。
+- darwin/arm64 の解析対象は 61 パッケージ（テスト構成を含む）、1999 ファイル。
 
 全タグの列は構文走査で見つかった単独代入と変数宣言で呼び出し結果を `_` に捨てた件数です。対象別の破棄は型検査で見つかった複数代入・複数変数宣言の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 
@@ -709,7 +709,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/childenv | 2 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/claudeteam | 0 | 2 | 1 | 3 | 2 | 1 | 3 |
 | github.com/kazuph/ikesu/internal/cli | 35 | 54 | 8 | 8 | 54 | 8 | 8 |
-| github.com/kazuph/ikesu/internal/client | 73 | 43 | 403 | 447 | 44 | 403 | 447 |
+| github.com/kazuph/ikesu/internal/client | 74 | 43 | 410 | 454 | 44 | 410 | 454 |
 | github.com/kazuph/ikesu/internal/config | 0 | 5 | 4 | 5 | 5 | 4 | 5 |
 | github.com/kazuph/ikesu/internal/copybuf | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/detect | 1 | 3 | 3 | 3 | 3 | 3 | 3 |
@@ -748,7 +748,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 869 | 979 | 893 | 1260 | 998 | 895 | 1265 |
+| 合計 | 870 | 979 | 900 | 1267 | 998 | 902 | 1272 |
 
 ## 有界全数検査 (1 件)
 
@@ -760,7 +760,7 @@ Go 1.27.5、スキーマ 2
 
 - github.com/kazuph/ikesu/internal/render（テスト 154 ファイル） `b11045ea988bfcfbbd18a6b66ce0efa2a8f8b61b205c4dabea33a96eb4018d68`
 
-- github.com/kazuph/ikesu/internal/tui（テスト 198 ファイル） `8a3726061979b7fbe4b085d166ea8d7fded92d7a953856ada75eae43cf87e377`
+- github.com/kazuph/ikesu/internal/tui（テスト 198 ファイル） `f3469a71a0df5aa21f640c247d3dfe2e5c7aa6393cd58eaad816bd199a3c62b4`
 
 ## Lean 4 の定理 (15 件)
 
