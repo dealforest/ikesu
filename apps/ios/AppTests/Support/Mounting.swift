@@ -17,10 +17,12 @@ enum MountError: Error {
 }
 
 /// `.environment(\.scenePhase, .active)` を付けて、今の場面の新しい窓に載せる（付けないと、最初の1回で裏へ回る片付けが走る。測って確かめた）。
+/// `category` は、窓の文字の大きさ（窓の trait）。実機の設定と同じ道で、シートにも届く（`.environment` は、シートには届かない。測って確かめた）。
 /// 返った窓の rootViewController が、載せた画面。
-@MainActor func mountForTest<V: View>(_ view: V) throws -> UIWindow {
+@MainActor func mountForTest<V: View>(_ view: V, category: UIContentSizeCategory? = nil) throws -> UIWindow {
     let scene = try testWindowScene()
     let window = UIWindow(windowScene: scene)
+    if let category { window.traitOverrides.preferredContentSizeCategory = category }
     window.rootViewController = UIHostingController(rootView: view.environment(\.scenePhase, .active))
     window.isHidden = false
     return window

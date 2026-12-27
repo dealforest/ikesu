@@ -1455,8 +1455,7 @@ import IkesuFeatures
             .modifier(AdaptiveLayout(app: app, screen: ScreenModel(app: app),
                                      panel: DecisionsPanel(app: app, panel: panel, voice: voice)
                                         .modifier(OverlayPresenter(app: app, viewer: rig.viewer, host: .panel))))
-            .modifier(OverlayPresenter(app: app, viewer: rig.viewer, host: .root))
-            .environment(\.dynamicTypeSize, .accessibility5)))
+            .modifier(OverlayPresenter(app: app, viewer: rig.viewer, host: .root))), category: .accessibilityExtraExtraExtraLarge)
         defer { window.isHidden = true }
         box.width = .regular
         let grew = await settle { detail.reservedMargin > 0 }
@@ -1475,6 +1474,7 @@ import IkesuFeatures
             let compact = width == .compact
             let switched = await stableFor5Frames { (window.rootViewController?.presentedViewController != nil) == compact }
             XCTAssertTrue(switched, "\(width): 幅の切り替えが移り終わる")
+            XCTAssertNotNil(visibleBodyRect("mark.decisions.answer", in: window), "\(width): 前提: 固定していない（回答のボタンの上に UIScrollView がある）")
             XCTAssertEqual(detail.reservedMargin, largest, "\(width): 余白は減らない（前の最大 \(largest)）")
             XCTAssertTrue(panel.detail === detail, "\(width): 詳細は開いたまま")
         }
@@ -1605,25 +1605,26 @@ import IkesuFeatures
             .modifier(AdaptiveLayout(app: app, screen: ScreenModel(app: app),
                                      panel: DecisionsPanel(app: app, panel: panel, voice: voice)
                                         .modifier(OverlayPresenter(app: app, viewer: rig.viewer, host: .panel))))
-            .modifier(OverlayPresenter(app: app, viewer: rig.viewer, host: .root))
-            .environment(\.dynamicTypeSize, .accessibility5)))
+            .modifier(OverlayPresenter(app: app, viewer: rig.viewer, host: .root))), category: .accessibilityExtraExtraExtraLarge)
         defer { window.isHidden = true }
         for width in [UserInterfaceSizeClass.regular, .compact, .regular] {
             box.width = width
             let compact = width == .compact
             let moved = await stableFor5Frames { (window.rootViewController?.presentedViewController != nil) == compact }
             XCTAssertTrue(moved, "\(width): 移り終わらない [\(debugFrames(window))]")
+            // 前提: 固定していない（回答のボタンの上に UIScrollView がある）。固定していると、ボタンは下のバーにあって本文は動かない
+            let body = visibleBodyRect("mark.decisions.answer", in: window)
+            XCTAssertNotNil(body, "\(width): 前提: 回答のボタンの上に UIScrollView がある（固定していない）")
             await scrollDetailToEnd("mark.decisions.answer", in: window)
-            let clear = await stableFor5Frames { bothButtonsClear(window) }
+            let clear = await stableFor5Frames { bothButtonsClear(window, body: body) }
             XCTAssertTrue(clear, "\(width): 末尾まで動かすと、両方のボタンが知らせ・取得の表示と重ならない [\(debugFrames(window))]")
             XCTAssertEqual(framesOf("mark.decisions.answer", in: window).count, 1, "\(width): 回答するは窓の全体で1つ")
             XCTAssertEqual(framesOf("mark.decisions.later", in: window).count, 1, "\(width): あとでは窓の全体で1つ")
             // 両方のボタンが、見えている範囲（スクロールの枠から adjustedContentInset を除いた範囲）に入っている
-            if let a = framesOf("mark.decisions.answer", in: window).first, let l = framesOf("mark.decisions.later", in: window).first {
-                let body = bodyBounds(window)
+            if let a = framesOf("mark.decisions.answer", in: window).first, let l = framesOf("mark.decisions.later", in: window).first, let body {
                 XCTAssertTrue(body.contains(a) && body.contains(l), "\(width): 両方のボタンが見えている範囲に入る [\(debugFrames(window))]")
             } else {
-                XCTFail("\(width): 両方のボタンが見つかる")
+                XCTFail("\(width): 両方のボタンと、その上の UIScrollView が見つかる")
             }
         }
     }
@@ -1640,19 +1641,13 @@ import IkesuFeatures
                       width: frame.width - inset.left - inset.right, height: frame.height - inset.top - inset.bottom)
     }
 
-    /// 見えている範囲: 本文の UIScrollView があればその範囲。無ければ（狭い幅のシートは UIScrollView を持たない）窓の全体。
-    /// 狭い幅では、末尾へ動かす（scrollDetailToEnd）ことも、この範囲も効かない（下の注記）
-    private func bodyBounds(_ window: UIWindow) -> CGRect {
-        visibleBodyRect("mark.decisions.answer", in: window) ?? window.bounds
-    }
-
     /// 両方のボタンが、見えている範囲に入り、知らせと取得の表示（両方が出ている時）と重ならない
-    private func bothButtonsClear(_ window: UIWindow) -> Bool {
-        guard let a = framesOf("mark.decisions.answer", in: window).first,
+    private func bothButtonsClear(_ window: UIWindow, body: CGRect?) -> Bool {
+        guard let body,
+              let a = framesOf("mark.decisions.answer", in: window).first,
               let l = framesOf("mark.decisions.later", in: window).first,
               let t = framesOf("mark.screen.toast", in: window).first,
               let m = framesOf("mark.media.progress", in: window).first else { return false }
-        let body = bodyBounds(window)
         return body.contains(a) && body.contains(l) && ![a, l].contains { $0.intersects(t) || $0.intersects(m) }
     }
 
