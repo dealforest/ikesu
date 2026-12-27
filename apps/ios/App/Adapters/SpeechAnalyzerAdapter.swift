@@ -46,6 +46,9 @@ enum SpeechModulePick: Equatable, Sendable {
     func releaseAudio(_ recording: Recording)
 }
 
+/// 始めている最中に来た止める依頼（段の間で確かめる。片付けは start の1か所だけ）
+enum StopWhileStarting: Equatable { case cancelled, interrupted }
+
 /// 録音の終わり方。決まるのは1回
 enum RecordingEnd: Equatable {
     case cancelled
@@ -130,8 +133,10 @@ enum RecordingEnd: Equatable {
     private(set) var phase: Phase = .prepared
     /// 録音装置（エンジン・tap・音声セッション・中断の観測）を、今持っているか
     private(set) var holdsAudio = false
-    /// 始めている最中に、中断が届いたか（届いたら、次の段へ進まずに失敗にする）
-    private(set) var interruptedWhileStarting = false
+    /// 始めている最中に来た、止める依頼（取り消し・中断）。来たら、次の段へ進まずに、start の中で片付けて投げる
+    private(set) var stopWhileStarting: StopWhileStarting?
+    /// 中断の文（画面に出す。電話などで止められた時）
+    static let interruptedText = "電話などで音声が止められました"
     /// 終わりは、ここに1回だけ入る
     private(set) var end: RecordingEnd?
     private var observer: Int?
@@ -155,21 +160,32 @@ enum RecordingEnd: Equatable {
         phase = .starting
         holdsAudio = true
         do {
-            observer = platform.observeDeactivation { [weak self] in self?.deactivatedWhileStarting() }
-            try checkInterrupted()
+            observer = platform.observeDeactivation { [weak self] in self?.deactivated() }
+            try checkStop()
             try platform.activateSession()
-            try checkInterrupted()
+            try checkStop()
             port.begin()
             let port = self.port
             try platform.installTap { buffer, time in
                 port.append(TapFrame(buffer: buffer, time: time))
             }
-            try checkInterrupted()
+            try checkStop()
             try platform.startEngine()
-            try checkInterrupted()
+            try checkStop()
         } catch {
-            finish(.failed(SpeechAnalyzerAdapter.failure(of: error)))
-            throw error
+            // 片付けは、ここの1か所。取り消しなら .cancelled、中断なら中断の文、ほかは段の失敗の文
+            switch stopWhileStarting {
+            case .cancelled?:
+                finish(.cancelled)
+                throw SpeechFailure.failed("")
+            case .interrupted?:
+                finish(.failed(.failed(Self.interruptedText)))
+                throw SpeechFailure.failed(Self.interruptedText)
+            case nil:
+                let failure = SpeechAnalyzerAdapter.failure(of: error)
+                finish(.failed(failure))
+                throw failure
+            }
         }
         phase = .recording
         let partials = port.partials
@@ -210,23 +226,39 @@ enum RecordingEnd: Equatable {
         }
     }
 
-    /// 取り消す（同期）。終わりが決まった後は何もしない
+    /// 取り消す（同期）。始めている最中は、印を付けるだけ（片付けは、段から戻った所の確かめが行う）。終わりが決まった後は何もしない
     func cancel() {
+        if phase == .starting {
+            stopWhileStarting = stopWhileStarting ?? .cancelled
+            return
+        }
         finish(.cancelled)
     }
 
-    /// 使わずに捨てる（同期）。認識器を止める。録音装置には触らない
+    /// 使わずに捨てる（同期）。認識器を止める。録音装置には触らない。取り消しと同じ扱い
     func discard() {
-        finish(.cancelled)
+        cancel()
     }
 
-    /// 始めている最中の中断は、印を付けるだけ（片付けは、次の段の前の確かめが行う）。録音中の中断は、後の段で扱う
-    private func deactivatedWhileStarting() {
-        if phase == .starting { interruptedWhileStarting = true }
+    /// システムが音声を止めた（同期）。始めている最中は印だけ。録音中は、片付けて知らせる。止めた後・終わった後は何もしない
+    private func deactivated() {
+        switch phase {
+        case .starting:
+            stopWhileStarting = stopWhileStarting ?? .interrupted
+        case .recording:
+            finish(.cancelled, notify: .interrupted)
+        case .prepared, .stopped:
+            break
+        }
     }
 
-    private func checkInterrupted() throws {
-        if interruptedWhileStarting { throw SpeechFailure.failed("電話などで音声が止められました") }
+    /// 段の間で、止める依頼が来ていないかを確かめる（来ていれば、次の段へ進まずに投げる）
+    private func checkStop() throws {
+        switch stopWhileStarting {
+        case nil: return
+        case .cancelled?: throw SpeechFailure.failed("")
+        case .interrupted?: throw SpeechFailure.failed(Self.interruptedText)
+        }
     }
 
     /// 認識の結果が返った（MainActor で採る）。止めた後の成功だけを、成功として採る。録音中に決まった失敗は、知らせる（止める前の成功は、失敗の文 ""）

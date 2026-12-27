@@ -79,6 +79,7 @@ final class FakeTranscriptionPort: TranscriptionPort, Sendable {
     private(set) var tapBlock: AudioTap?
     private(set) var ports: [FakeTranscriptionPort] = []
     private var deactivationHandlers: [Int: @MainActor () -> Void] = [:]
+    private var retiredHandlers: [Int: @MainActor () -> Void] = [:]
     private var lastObserver = 0
 
     /// 待っている間に1回行う（取り消しの試験が、待っている間にやめるため）
@@ -87,6 +88,10 @@ final class FakeTranscriptionPort: TranscriptionPort, Sendable {
     var duringMakePort: (() async -> Void)?
     /// 音声セッションを有効にする時に1回行う（始めている最中の中断の試験）
     var duringActivate: (() -> Void)?
+    /// 始めている最中の各段で1回行う（観測の登録の後・tap の取り付けの中・エンジンの開始の中）
+    var duringObserve: (() -> Void)?
+    var duringTap: (() -> Void)?
+    var duringEngine: (() -> Void)?
 
     func modelStatus() async -> SpeechModelStatus {
         log.add("model.status")
@@ -127,6 +132,7 @@ final class FakeTranscriptionPort: TranscriptionPort, Sendable {
         log.add("tap.install")
         if failTap { throw tapError }
         tapBlock = tap
+        duringTap?()
     }
 
     func removeTap() {
@@ -136,6 +142,7 @@ final class FakeTranscriptionPort: TranscriptionPort, Sendable {
 
     func startEngine() throws {
         log.add("engine.start")
+        duringEngine?()
         if failEngine { throw FakeSpeechError() }
     }
 
@@ -145,12 +152,19 @@ final class FakeTranscriptionPort: TranscriptionPort, Sendable {
         log.add("deactivation.observe")
         lastObserver += 1
         deactivationHandlers[lastObserver] = handler
+        duringObserve?()
         return lastObserver
     }
 
     func stopObserving(_ id: Int) {
         log.add("deactivation.stop")
+        retiredHandlers[id] = deactivationHandlers[id]
         deactivationHandlers[id] = nil
+    }
+
+    /// 外した後に届いた、遅れた知らせ（外す前に OS が送ったものが、外した後に届く競合）
+    func fireRetiredDeactivation() {
+        for handler in retiredHandlers.values { handler() }
     }
 
     /// システムが音声を止めた（観測している全部に知らせる）
@@ -413,7 +427,7 @@ struct NotReady: Error {}
         fake.failSession = true
         let failing = try await readyRecording(adapter)
         fake.log.clear()
-        XCTAssertThrowsError(try start(failing)) { XCTAssertTrue($0 is FakeSpeechError, "投げた物が違う") }
+        XCTAssertThrowsError(try start(failing)) { XCTAssertEqual($0 as? SpeechFailure, .failed(SpeechAnalyzerAdapter.text(of: FakeSpeechError())), "投げた物が違う（SpeechFailure の文であること）") }
         XCTAssertEqual(fake.log.all, ["deactivation.observe", "session.activate", "deactivation.stop", "tap.remove", "engine.stop", "port.cancel", "session.restore"])
         fake.failSession = false
         let next = try await readyRecording(adapter)
@@ -429,7 +443,7 @@ struct NotReady: Error {}
         fake.failTap = true
         let failing = try await readyRecording(adapter)
         fake.log.clear()
-        XCTAssertThrowsError(try start(failing)) { XCTAssertTrue($0 is FakeSpeechError, "投げた物が違う") }
+        XCTAssertThrowsError(try start(failing)) { XCTAssertEqual($0 as? SpeechFailure, .failed(SpeechAnalyzerAdapter.text(of: FakeSpeechError())), "投げた物が違う（SpeechFailure の文であること）") }
         XCTAssertEqual(fake.log.all, ["deactivation.observe", "session.activate", "port.begin", "tap.install",
                                       "deactivation.stop", "tap.remove", "engine.stop", "port.cancel", "session.restore"])
         fake.failTap = false
@@ -446,7 +460,7 @@ struct NotReady: Error {}
         fake.failEngine = true
         let failing = try await readyRecording(adapter)
         fake.log.clear()
-        XCTAssertThrowsError(try start(failing)) { XCTAssertTrue($0 is FakeSpeechError, "投げた物が違う") }
+        XCTAssertThrowsError(try start(failing)) { XCTAssertEqual($0 as? SpeechFailure, .failed(SpeechAnalyzerAdapter.text(of: FakeSpeechError())), "投げた物が違う（SpeechFailure の文であること）") }
         XCTAssertEqual(fake.log.all, ["deactivation.observe", "session.activate", "port.begin", "tap.install", "engine.start",
                                       "deactivation.stop", "tap.remove", "engine.stop", "port.cancel", "session.restore"])
         fake.failEngine = false
@@ -613,6 +627,94 @@ struct NotReady: Error {}
         let reported = await waitUntil { events.count == 1 }
         XCTAssertTrue(reported)
         XCTAssertEqual(events, [.failed("認識エラー")])
+    }
+
+    /// 始めている最中の段（観測の登録・音声セッション・tap・エンジン）で、システムが止めた時: その段で止まり、片付けは1回
+    func testDeactivationAtEachStartingStageStopsThereAndCleansUpOnce() async throws {
+        let stages: [(String, [String], (FakeAnalyzerPlatform, @escaping () -> Void) -> Void)] = [
+            ("observe", ["deactivation.observe"], { f, act in f.duringObserve = act }),
+            ("activate", ["deactivation.observe", "session.activate"], { f, act in f.duringActivate = act }),
+            ("tap", ["deactivation.observe", "session.activate", "port.begin", "tap.install"], { f, act in f.duringTap = act }),
+            ("engine", ["deactivation.observe", "session.activate", "port.begin", "tap.install", "engine.start"], { f, act in f.duringEngine = act }),
+        ]
+        for (name, reached, hook) in stages {
+            let fake = FakeAnalyzerPlatform()
+            let adapter = SpeechAnalyzerAdapter(platform: fake)
+            let recording = try await readyRecording(adapter)
+            hook(fake) { fake.fireDeactivation() }
+            fake.log.clear()
+            do {
+                _ = try recording.start(onEvent: { _ in })
+                XCTFail("\(name): 中断の後も始まった")
+            } catch {
+                XCTAssertEqual(error as? SpeechFailure, .failed("電話などで音声が止められました"), "\(name): 投げた文")
+            }
+            XCTAssertEqual(fake.log.all, reached + cancelOrder, "\(name): 段の後に、始める操作が残っている、または片付けが1回ではない")
+        }
+    }
+
+    /// 始めている最中の段で取り消しが来たら、その段で止まり、片付けは1回（終わりは .cancelled、投げる文は空）
+    func testCancelAtEachStartingStageStopsThereWithoutLaterStartWork() async throws {
+        let stages: [(String, [String], (FakeAnalyzerPlatform, @escaping () -> Void) -> Void)] = [
+            ("observe", ["deactivation.observe"], { f, act in f.duringObserve = act }),
+            ("activate", ["deactivation.observe", "session.activate"], { f, act in f.duringActivate = act }),
+            ("tap", ["deactivation.observe", "session.activate", "port.begin", "tap.install"], { f, act in f.duringTap = act }),
+            ("engine", ["deactivation.observe", "session.activate", "port.begin", "tap.install", "engine.start"], { f, act in f.duringEngine = act }),
+        ]
+        for (name, reached, hook) in stages {
+            let fake = FakeAnalyzerPlatform()
+            let adapter = SpeechAnalyzerAdapter(platform: fake)
+            let recording = try await readyRecording(adapter)
+            var recordingRef: Recording? = recording
+            hook(fake) { recordingRef?.cancel() }
+            fake.log.clear()
+            do {
+                _ = try recording.start(onEvent: { _ in })
+                XCTFail("\(name): 取り消しの後も始まった")
+            } catch {
+                XCTAssertEqual(error as? SpeechFailure, .failed(""), "\(name): 投げた文")
+            }
+            XCTAssertEqual(fake.log.all, reached + cancelOrder, "\(name): 取り消しの後に、始める操作が残っている、または片付けが1回ではない")
+            recordingRef = nil
+        }
+    }
+
+    /// 録音中にシステムが止めたら、片付けは1回・知らせは .interrupted の1回。後から来た止めは何もしない（V5b）
+    func testSystemDeactivationWhileRecordingCleansUpOnceAndReportsInterruptedOnce() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        var events: [SpeechEvent] = []
+        let recording = try await readyRecording(adapter)
+        let started = try recording.start(onEvent: { events.append($0) })
+        fake.log.clear()
+        fake.fireDeactivation()
+        fake.fireDeactivation()
+        XCTAssertEqual(events, [.interrupted])
+        XCTAssertEqual(fake.log.all, cancelOrder, "片付けが1回分ではない")
+        do {
+            _ = try await valueWithin(Task { try await started.result() })
+            XCTFail("中断された録音の結果が返った")
+        } catch {
+            XCTAssertNotNil(error as? SpeechFailure)
+        }
+    }
+
+    /// 止めた後に、システムが止めても、知らせない・片付け直さない。結果は届いたものを返す（V5b）
+    func testDeactivationAfterStopAudioIsNotReported() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        var events: [SpeechEvent] = []
+        let recording = try await readyRecording(adapter)
+        let started = try recording.start(onEvent: { events.append($0) })
+        try feedOneFrame(fake.tapBlock)
+        started.stopAudio()
+        fake.log.clear()
+        fake.fireRetiredDeactivation()   // 外す前に送られた知らせが、止めた後に届く
+        XCTAssertEqual(fake.log.all, [], "止めた後の中断で、片付けを繰り返した")
+        fake.ports[0].finish(.finished("本文"))
+        let text = try await valueWithin(Task { try await started.result() })
+        XCTAssertEqual(text, "本文", "止めた後の中断で、結果が取り消された")
+        XCTAssertEqual(events, [], "止めた後の中断を知らせた")
     }
 
     func testCancelCleansUpInTheSameOrderAsStop() async throws {
