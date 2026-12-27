@@ -163,10 +163,15 @@ struct DeadlineExceeded: Error {}
     }
 
     /// 音声セッションは、シミュレータでも録音用に切り替わり、片付けで元の値に戻る（エンジンは動かさない）
-    func testRealSessionBecomesRecordAndIsRestored() {
+    func testRealSessionBecomesRecordAndIsRestored() throws {
         let platform = OSAnalyzerPlatform()
         let session = AVAudioSession.sharedInstance()
+        let original = (session.category, session.mode, session.categoryOptions)
+        defer { try? session.setCategory(original.0, mode: original.1, options: original.2) }   // 試験の後に、元の形へ戻す
+        // 既定でない形を先に入れてから比べる（カテゴリ・モード・オプションの3つとも、戻ることを見る）
+        try session.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
         let before = (session.category, session.mode, session.categoryOptions)
+        XCTAssertEqual(before.0, .playback, "前提: 既定でない形を入れた")
         XCTAssertNoThrow(try platform.activateSession())
         XCTAssertEqual(session.category, .record)
         platform.restoreSession()
