@@ -73,23 +73,30 @@ final class FrameGate<Element: Sendable>: Sendable {
     var lost: Bool { state.withLock { $0.lost } }
 }
 
+/// 送り役の終わり方。入力を閉じる前に決めておく（読み手が閉じた入力を見た時に、理由を読めるように）
+enum SenderEnd: Sendable, Equatable {
+    case unfinished              // まだ終わっていない（入力を閉じていない）
+    case finished                // ふつうに終わった（音を全部、入力へ積んだ）
+    case failed(String)          // 失敗した（その文）。取り消しは空の文
+}
+
 /// 読み手が、終わりまで読んだかが分かる入力の列（SpeechAnalyzer.start(inputSequence:) にそのまま渡せる）
 struct TrackedInputs<Element: Sendable>: AsyncSequence, Sendable {
     let base: AsyncStream<Element>
-    /// 送り役が、ふつうに終わって入力を閉じる時だけ true にする（失敗・取り消しで閉じた時は false のまま）。閉じる前に true にする
-    let senderFinished: OSAllocatedUnfairLock<Bool>
+    /// 送り役の終わり方。失敗・取り消しで閉じる前に、その理由を入れる（閉じた後に読み手が読んでも、理由が残っている）
+    let senderEnd: OSAllocatedUnfairLock<SenderEnd>
     /// 終わりまで読んだ: 送り役がふつうに終わって閉じた後に、読み手が nil を受け取り、読み手の Task が取り消されていない時だけ true
     let readToEnd = OSAllocatedUnfairLock(initialState: false)
 
     struct AsyncIterator: AsyncIteratorProtocol {
         var base: AsyncStream<Element>.Iterator
-        let senderFinished: OSAllocatedUnfairLock<Bool>
+        let senderEnd: OSAllocatedUnfairLock<SenderEnd>
         let readToEnd: OSAllocatedUnfairLock<Bool>
 
         mutating func next() async -> Element? {
             let element = await base.next()
             // 取り消された読み手には、nil が返る（終わりではない）。送り役の終わりを見てから、取り消しでないかも確かめる
-            if element == nil, senderFinished.withLock({ $0 }), !Task.isCancelled {
+            if element == nil, senderEnd.withLock({ $0 == .finished }), !Task.isCancelled {
                 readToEnd.withLock { $0 = true }
             }
             return element
@@ -97,7 +104,7 @@ struct TrackedInputs<Element: Sendable>: AsyncSequence, Sendable {
     }
 
     func makeAsyncIterator() -> AsyncIterator {
-        AsyncIterator(base: base.makeAsyncIterator(), senderFinished: senderFinished, readToEnd: readToEnd)
+        AsyncIterator(base: base.makeAsyncIterator(), senderEnd: senderEnd, readToEnd: readToEnd)
     }
 }
 
@@ -200,7 +207,7 @@ final class TranscriptionRun<Steps: RecognitionSteps>: TranscriptionPort {
         let work = self.work
         guard !work.withLock({ $0.ended }) else { return }
         let inputs = FrameGate<Steps.Input>(limit: 200)
-        let senderFinished = OSAllocatedUnfairLock(initialState: false)
+        let senderEnd = OSAllocatedUnfairLock(initialState: SenderEnd.unfinished)
         let steps = self.steps, frames = self.frames, partialsIn = self.partialsIn
         await withTaskGroup(of: Result<String?, any Error>.self) { group in
             // 送り役: 音を変換して入力の列へ積む
@@ -219,18 +226,21 @@ final class TranscriptionRun<Steps: RecognitionSteps>: TranscriptionPort {
                     for input in try converter.flush() {
                         guard inputs.offer(input) == .accepted else { throw SpeechFailure.failed(Self.lostText) }
                     }
-                    senderFinished.withLock { $0 = true }   // ふつうに終わった。閉じる（defer）の前に知らせる
+                    senderEnd.withLock { $0 = .finished }   // ふつうに終わった。閉じる（defer）の前に知らせる
                     return .success(nil)
                 } catch {
+                    senderEnd.withLock { $0 = .failed(Self.message(of: error)) }   // 理由を、閉じる（defer）の前に残す
                     return .failure(error)
                 }
             }
             // 進め役: 認識を進める。終わりまで読まずに返ったら失敗
             group.addTask {
                 guard !work.withLock({ $0.ended }) else { return .success(nil) }
-                let tracked = TrackedInputs(base: inputs.stream, senderFinished: senderFinished)
+                let tracked = TrackedInputs(base: inputs.stream, senderEnd: senderEnd)
                 do {
                     try await steps.analyze(tracked)
+                    // 送り役が失敗して閉じた入力を、途中まで読んで返った: 送り役の理由を、空の文で隠さない
+                    if case .failed(let text) = senderEnd.withLock({ $0 }) { throw SpeechFailure.failed(text) }
                     guard tracked.readToEnd.withLock({ $0 }) else { throw SpeechFailure.failed("") }
                     return .success(nil)
                 } catch {

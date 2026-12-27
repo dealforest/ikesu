@@ -362,6 +362,18 @@ private func collect<S: RecognitionSteps>(_ run: TranscriptionRun<S>) -> (box: O
         XCTAssertEqual(fake.counts.cancelNow, 1, "\(label): 戻った後も、cancelNow は1回のまま")
     }
 
+    /// 変換が失敗し、認識の段が入力の終わりで先に戻っても、変換の失敗の文が残る（競合なので、何度も流す）
+    func testConversionFailureReasonSurvivesWhenReaderReturnsFirst() async {
+        for round in 0..<50 {
+            let fake = FakeSteps(analyze: FakeAnalyze(reading: .all), read: FakeRead(), convert: FakeConvert(fails: true))
+            let run = TranscriptionRun(steps: fake)
+            run.begin()
+            run.append(frame())   // 変換が失敗し、送り役が入力を閉じる
+            let end = await run.result()
+            XCTAssertEqual(end, .failed("変換の失敗"), "round \(round): 失敗の文が、空の文に置き換わった")
+        }
+    }
+
     /// 変換・認識・読み取りの失敗と、外からの取り消し、のどれでも、結果は返り、認識器は1回だけ止まる（子は、待ったまま）
     func testFailureStopsTheRecognizerWithoutWaitingForChildren() async {
         // 変換が失敗する（子は、送り役の後も、両方が門で待つ）
@@ -661,7 +673,7 @@ private func collect<S: RecognitionSteps>(_ run: TranscriptionRun<S>) -> (box: O
     func testCallsAfterCancelNowNeverStart() async {
         let fake = FakeSteps()
         await fake.cancelNow()
-        let inputs = TrackedInputs(base: AsyncStream<Int> { $0.finish() }, senderFinished: OSAllocatedUnfairLock(initialState: true))
+        let inputs = TrackedInputs(base: AsyncStream<Int> { $0.finish() }, senderEnd: OSAllocatedUnfairLock(initialState: SenderEnd.finished))
         do {
             try await fake.analyze(inputs)
             XCTFail("取り消しの後の analyze が、戻った")
