@@ -1481,9 +1481,8 @@ func (s *Server) attach(conn net.Conn) {
 			})
 		case "decision_answer":
 			tries := 0
-			answer := func(read *claudeTranscriptRead) (unread int) {
+			answer := func() (unread int) {
 				s.app.Do(func() {
-					defer s.useClaudeTranscript(read.paneID(), read)()
 					if m.DecisionAnswer == nil {
 						c.post(clientMsg{Type: "error", Reason: "decision_answer missing"})
 						return
@@ -1507,7 +1506,7 @@ func (s *Server) attach(conn net.Conn) {
 				})
 				return unread
 			}
-			if unread := answer(nil); unread != 0 {
+			if unread := answer(); unread != 0 {
 				// Reading may take seconds; this client's keys must not wait.
 				go s.answerAfterReading(unread, answer)
 			}

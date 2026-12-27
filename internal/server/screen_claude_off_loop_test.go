@@ -64,23 +64,38 @@ func (f *review2Fixture) append(t *testing.T, records ...any) {
 }
 
 // read lets the app loop know the transcript as it is now.
-func (f *review2Fixture) read() {
-	read := f.s.readClaudeTranscriptNow(1)
-	f.s.app.Do(func() { f.s.useClaudeTranscript(1, read) })
+func (f *review2Fixture) read() (read *claudeTranscriptRead) {
+	f.s.refreshClaudeTranscript(1)
+	f.s.app.Do(func() { read = f.s.claudeTranscriptScan(1).read })
+	return read
 }
 
-// reading waits until someone is held at the transcript.
-func (f *review2Fixture) reading(t *testing.T) {
-	t.Helper()
-	waitPromptCondition(t, func() (held bool) {
-		f.s.app.Do(func() {
-			scan := f.s.claudeTranscriptScan(1)
-			if held = !scan.reading.TryLock(); !held {
-				scan.reading.Unlock()
+// reading waits until someone is held at the transcript. It asks the app loop,
+// so it reports false when the loop itself waits.
+func (f *review2Fixture) reading() bool {
+	held := make(chan bool, 1)
+	go func() {
+		for until := time.Now().Add(2 * time.Second); time.Now().Before(until); time.Sleep(time.Millisecond) {
+			waits := false
+			f.s.app.Do(func() {
+				scan := f.s.claudeTranscriptScan(1)
+				if waits = !scan.reading.TryLock(); !waits {
+					scan.reading.Unlock()
+				}
+			})
+			if waits {
+				held <- true
+				return
 			}
-		})
-		return held
-	})
+		}
+		held <- false
+	}()
+	select {
+	case ok := <-held:
+		return ok
+	case <-time.After(3 * time.Second):
+		return false
+	}
 }
 
 func (f *review2Fixture) typed(t *testing.T) string {
@@ -132,11 +147,7 @@ func TestAnswerReadsTheTranscriptOffTheAppLoop(t *testing.T) {
 	release := f.holdTranscript(t)
 	answered := make(chan api.Response, 1)
 	go func() { answered <- answerScreen(f.s, d, "1", nil) }()
-	waiting := make(chan struct{})
-	go func() { f.reading(t); close(waiting) }() // asks the app loop
-	select {
-	case <-waiting:
-	case <-time.After(2 * time.Second):
+	if !f.reading() {
 		t.Error("the app loop waited for the transcript")
 	}
 	select {
@@ -191,7 +202,9 @@ func TestWindowIsServedWhileItsAnswerReadsTheTranscript(t *testing.T) {
 	if reason, ok := result(2 * time.Second); !ok || !strings.HasPrefix(reason, api.ErrDecisionNotFound) {
 		t.Errorf("the next message waited for the transcript: ok=%v %q", ok, reason)
 	}
-	f.reading(t)
+	if !f.reading() {
+		t.Error("the answer does not read the transcript")
+	}
 	release()
 	// One result, whatever the pipe gave the first reader, and the key it says.
 	reason, ok := result(2 * time.Second)
@@ -372,7 +385,7 @@ func TestScanBindsOnlyWhatTheTranscriptSaysNow(t *testing.T) {
 	f.known(t)
 	waitPromptCondition(t, func() bool { _, _, _, ok, _ := f.s.store.ClaudeScreenContext(d.DecisionID); return ok })
 	f.transcript(t, f.recorded(d, "tool", before))
-	read := f.s.readClaudeTranscriptNow(1)
+	read := f.read()
 	scan := func() (bound string) {
 		f.s.app.Do(func() {
 			w := f.s.screenPrompts.watches[1]
@@ -393,8 +406,115 @@ func TestScanBindsOnlyWhatTheTranscriptSaysNow(t *testing.T) {
 		t.Fatalf("bound to %s, which was answered meanwhile", bound)
 	}
 	f.transcript(t, f.recorded(d, "tool", before))
-	read = f.s.readClaudeTranscriptNow(1)
+	read = f.read()
 	if bound := scan(); bound == "" {
 		t.Fatal("not bound to the question the transcript has")
+	}
+}
+
+// A read that failed says only what was there when it began. The transcript
+// can be back before the app loop uses it.
+func TestFailedReadIsUsedOnlyWhileNothingChanged(t *testing.T) {
+	teststate.Lock(t)
+	f := newReview2Fixture(t)
+	before := time.Now()
+	review2After(t, before.UnixMilli())
+	d := f.create(t, "")
+	f.known(t)
+	usable := func(read *claudeTranscriptRead) (usable bool) {
+		t.Helper()
+		f.s.app.Do(func() {
+			f.s.claudeTranscriptScan(1).read = read
+			_, _, ok, _, _, unread := f.s.claudeTranscriptPrompt(1, f.s.readScreenPrompt(1))
+			if ok {
+				t.Error("found a question without a transcript")
+			}
+			usable = !unread
+		})
+		return usable
+	}
+	missing := f.read()
+	if missing.readable || !usable(missing) {
+		t.Fatal("a question without a transcript cannot be answered")
+	}
+	if err := os.WriteFile(f.path(), []byte("{broken\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if usable(missing) {
+		t.Error("used the failed read after the transcript appeared")
+	}
+	broken := f.read()
+	if broken.readable || !usable(broken) {
+		t.Fatal("a question with a broken transcript cannot be answered")
+	}
+	f.transcript(t, f.recorded(d, "tool", before), f.result("tool", time.Now()))
+	if usable(broken) {
+		t.Error("used the failed read after the transcript was repaired")
+	}
+}
+
+func TestAnswerNoticesASecondTranscriptAtOnce(t *testing.T) {
+	teststate.Lock(t)
+	f := newReview2Fixture(t)
+	d := f.asked(t)
+	f.read()
+	data, err := os.ReadFile(f.path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(f.root, "projects", "other")
+	if err := os.MkdirAll(other, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, f.id+".jsonl"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if r := answerScreen(f.s, d, "1", nil); r.Err == nil || f.typed(t) != "" {
+		t.Errorf("answered from one of two transcripts: %+v, typed %q", r, f.typed(t))
+	}
+}
+
+// Two answers on their way to one pane could not be told apart, so the second
+// one waits for its turn.
+func TestPaneTakesOneAnswerAtATime(t *testing.T) {
+	teststate.Lock(t)
+	f := newReview2Fixture(t)
+	d := f.asked(t)
+	first := &screenPromptWatch{decisionID: "dec-before"}
+	f.s.app.Do(func() { f.s.screenPrompts.answering = map[int]*screenPromptWatch{1: first} })
+	if r := answerScreen(f.s, d, "1", nil); r.Err == nil || r.Err.Code != api.ErrDecisionStale || f.typed(t) != "" {
+		t.Fatalf("a second answer started: %+v, typed %q", r, f.typed(t))
+	}
+	if got, err := f.s.store.Decision(d.DecisionID); err != nil || got.Status != "pending" {
+		t.Fatalf("the refused answer changed the decision: %+v %v", got, err)
+	}
+	f.s.app.Do(func() { f.s.screenAnswerTyped(1, first) })
+	if r := answerScreen(f.s, d, "1", nil); r.Err != nil {
+		t.Fatal(r.Err)
+	}
+	waitPromptCondition(t, func() bool { return f.typed(t) == "1" })
+}
+
+// The file is as it was, but the pane shows another session or none.
+func TestReadEndsWithTheSessionOfThePane(t *testing.T) {
+	teststate.Lock(t)
+	f := newReview2Fixture(t)
+	f.asked(t)
+	read := f.read()
+	if !read.readable || !read.current(f.pane) {
+		t.Fatal("the transcript is not readable")
+	}
+	records, err := filepath.Glob(filepath.Join(f.root, "sessions", "*.json"))
+	if err != nil || len(records) != 1 {
+		t.Fatal(records, err)
+	}
+	if err := os.Remove(records[0]); err != nil {
+		t.Fatal(err)
+	}
+	if read.current(f.pane) {
+		t.Error("used the transcript of a session the pane no longer shows")
+	}
+	if changed := (claudeTranscriptRead{}); changed.current(f.pane) {
+		t.Error("used a read during which the process changed")
 	}
 }

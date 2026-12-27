@@ -201,22 +201,19 @@ func chooseClaudeQuestion(p *screenprompt.Prompt, questions []session.ClaudeQues
 // with the process and the file it came from. A transcript can be gigabytes, so
 // it is read off the app loop; the loop checks that nothing changed since.
 type claudeTranscriptRead struct {
-	pid       int
-	pane      *runtime.Pane
-	at        time.Time
-	readable  bool // everything below is set
-	sessionID string
+	pane      *runtime.Pane // nil when the process changed while reading
+	sessionID string        // "" when the process or its session could not be told
 	start     time.Time
 	group     int
+	version   session.ClaudeTranscriptVersion
+	readable  bool // the questions are set
 	questions []session.ClaudeQuestion
 	noPending bool
-	version   session.ClaudeTranscriptVersion
 }
 
 // readClaudeTranscript must not run on the app loop.
 func readClaudeTranscript(pane *runtime.Pane, agent string, cache *session.ClaudeQuestionCache) (read claudeTranscriptRead) {
 	read.pane = pane
-	defer func() { read.at = time.Now() }()
 	snapshot := pane.Snapshot()
 	if agent != "claude" || foregroundAgent(pane) != "claude" {
 		return read
@@ -247,6 +244,10 @@ func readClaudeTranscript(pane *runtime.Pane, agent string, cache *session.Claud
 		}
 		root = filepath.Join(home, ".claude")
 	}
+	// Looked up before reading: a transcript that appears or is completed while
+	// this read fails is not the one that failed.
+	read.version = session.FindClaudeTranscript(root, id)
+	read.sessionID, read.start, read.group = id, start, job.ProcessGroupID
 	questions, ok := cache.ReadAll(root, id)
 	if !ok {
 		return read
@@ -254,36 +255,36 @@ func readClaudeTranscript(pane *runtime.Pane, agent string, cache *session.Claud
 	currentJob := pane.ForegroundJob()
 	currentStart, live := session.ProcessStart(currentJob)
 	if !live || !currentStart.Equal(start) || currentJob.ProcessGroupID != job.ProcessGroupID || pane.Snapshot().Cwd != snapshot.Cwd {
+		read.pane = nil
 		return read
 	}
 	currentID, live := session.ObserveProcessSession("claude", snapshot.Cwd, currentStart, currentJob, pane.SessionEnvironment())
 	if !live || currentID != id {
+		read.pane = nil
 		return read
 	}
-	read.readable, read.sessionID, read.start, read.group = true, id, start, job.ProcessGroupID
-	read.questions, read.noPending, read.version = questions, cache.LastReadHadNoPending(), cache.Version()
+	read.readable, read.version = true, cache.Version()
+	read.questions, read.noPending = questions, cache.LastReadHadNoPending()
 	return read
 }
 
-// claudeUnreadableFor is how long "there is nothing to read" may be used: it
-// has no file whose later change could be noticed.
-const claudeUnreadableFor = 2 * time.Second
-
 // current reports whether the read still holds: the same process runs in the
-// pane and the transcript did not change. It never reads the transcript.
+// pane and the transcript did not change. That goes for a read that failed as
+// well: what could not be read, or did not exist, is still so. It never reads
+// the transcript.
 func (read *claudeTranscriptRead) current(pane *runtime.Pane) bool {
 	if read == nil || read.pane != pane {
 		return false
 	}
-	if !read.readable {
-		return time.Since(read.at) < claudeUnreadableFor
-	}
 	id, start, ok := observedClaudeSession(pane)
+	if read.sessionID == "" {
+		return !ok
+	}
 	return ok && id == read.sessionID && start.Equal(read.start) && pane.ForegroundJob().ProcessGroupID == read.group && read.version.Current()
 }
 
 // errClaudeTranscriptUnread asks the caller to leave the app loop, read the
-// transcript (readClaudeTranscriptNow) and try again.
+// transcript (refreshClaudeTranscript) and try again.
 const errClaudeTranscriptUnread = "claude_transcript_unread"
 
 // claudeTranscriptTries bounds how often one step reads a transcript that
@@ -321,9 +322,9 @@ func (s *Server) claudeTranscriptScan(pid int) *claudeTranscriptScan {
 	return scan
 }
 
-// readClaudeTranscriptNow reads the pane's transcript on the caller's
-// goroutine, for the one step that found no usable read.
-func (s *Server) readClaudeTranscriptNow(pid int) *claudeTranscriptRead {
+// refreshClaudeTranscript reads the pane's transcript on the caller's
+// goroutine and leaves the result for the app loop.
+func (s *Server) refreshClaudeTranscript(pid int) {
 	var pane *runtime.Pane
 	var agent string
 	var scan *claudeTranscriptScan
@@ -334,34 +335,10 @@ func (s *Server) readClaudeTranscriptNow(pid int) *claudeTranscriptRead {
 		}
 	})
 	if pane == nil {
-		return nil
+		return
 	}
 	read := scan.readNow(pane, agent)
-	read.pid = pid
-	return &read
-}
-
-func (read *claudeTranscriptRead) paneID() int {
-	if read == nil {
-		return 0
-	}
-	return read.pid
-}
-
-// useClaudeTranscript offers a read to the rest of this app-loop turn. "There
-// is nothing to read" is forgotten at its end: only the step that looked may
-// go on without the transcript.
-func (s *Server) useClaudeTranscript(pid int, read *claudeTranscriptRead) (done func()) {
-	if read == nil {
-		return func() {}
-	}
-	scan := s.claudeTranscriptScan(pid)
-	scan.read = read
-	return func() {
-		if !read.readable && scan.read == read {
-			scan.read = nil
-		}
-	}
+	s.app.Do(func() { scan.read = &read })
 }
 
 // match reports the transcript's question shown by p. absent: the transcript
@@ -432,7 +409,7 @@ type claudeTranscriptResult struct {
 type claudeTranscriptScan struct {
 	result chan claudeTranscriptResult
 	latest claudeTranscriptResult
-	read   *claudeTranscriptRead // the newest one that reached the app loop
+	read   *claudeTranscriptRead // the last one; current decides about its use
 
 	reading sync.Mutex
 	cache   session.ClaudeQuestionCache
@@ -465,11 +442,7 @@ func (s *Server) pollClaudeTranscript(pid int, p *screenprompt.Prompt) (string, 
 		select {
 		case scan.latest = <-scan.result:
 			scan.result = nil
-			// Only an answer's own look may say that there is nothing to read,
-			// and it may have read later than this scan.
-			if read := scan.latest.read; read.readable && (scan.read == nil || read.at.After(scan.read.at)) {
-				scan.read = read
-			}
+			scan.read = scan.latest.read
 		default:
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -33,6 +34,7 @@ func PendingClaudeQuestions(root, sessionID string) ([]ClaudeQuestion, bool) {
 
 // ClaudeQuestionCache is owned by one scanner; callers must not share it across goroutines.
 type ClaudeQuestionCache struct {
+	root      string
 	path      string
 	sessionID string
 	size      int64
@@ -54,30 +56,50 @@ type ClaudeQuestionCache struct {
 	walkedAt time.Time // when the projects were last searched for the file
 }
 
-// ClaudeTranscriptVersion is a transcript file as one ReadAll saw it.
+// ClaudeTranscriptVersion is what the projects of a Claude root held for one
+// session: no file, the transcript, or several files, which are ambiguous.
 type ClaudeTranscriptVersion struct {
+	root, sessionID string
+	files           []claudeTranscriptFile
+}
+
+type claudeTranscriptFile struct {
 	path     string
 	info     os.FileInfo
 	size     int64
 	modified time.Time
 }
 
+// FindClaudeTranscript looks the session's files up without reading them. It
+// costs one lookup per project, whatever the size of the transcript.
+func FindClaudeTranscript(root, sessionID string) ClaudeTranscriptVersion {
+	v := ClaudeTranscriptVersion{root: root, sessionID: sessionID}
+	if !SafeSessionID(sessionID) {
+		return v
+	}
+	projects, _ := os.ReadDir(filepath.Join(root, "projects"))
+	for _, project := range projects {
+		path := filepath.Join(root, "projects", project.Name(), sessionID+".jsonl")
+		if info, err := os.Stat(path); err == nil {
+			v.files = append(v.files, claudeTranscriptFile{path, info, info.Size(), info.ModTime()})
+		}
+	}
+	return v
+}
+
 // Version is the file the last successful ReadAll read.
 func (cache *ClaudeQuestionCache) Version() ClaudeTranscriptVersion {
-	return ClaudeTranscriptVersion{path: cache.path, info: cache.fileInfo, size: cache.size, modified: cache.modified}
+	return ClaudeTranscriptVersion{root: cache.root, sessionID: cache.sessionID, files: []claudeTranscriptFile{{cache.path, cache.fileInfo, cache.size, cache.modified}}}
 }
 
 // LastFullRead is when the whole transcript was last read.
 func (cache *ClaudeQuestionCache) LastFullRead() time.Time { return cache.fullAt }
 
-// Current reports whether the file is still the one that was read. It only
-// looks the file up, so its cost does not grow with the transcript.
+// Current reports whether the projects still hold exactly those files.
 func (v ClaudeTranscriptVersion) Current() bool {
-	if v.info == nil {
-		return false
-	}
-	info, err := os.Stat(v.path)
-	return err == nil && os.SameFile(v.info, info) && v.size == info.Size() && v.modified.Equal(info.ModTime())
+	return slices.EqualFunc(v.files, FindClaudeTranscript(v.root, v.sessionID).files, func(was, is claudeTranscriptFile) bool {
+		return was.path == is.path && os.SameFile(was.info, is.info) && was.size == is.size && was.modified.Equal(is.modified)
+	})
 }
 
 const transcriptAnchorBytes int64 = 4096
@@ -319,6 +341,7 @@ func (cache *ClaudeQuestionCache) readAll(root, sessionID string) ([]ClaudeQuest
 		if err != nil {
 			return nil, false
 		}
+		cache.root = root
 		cache.path, cache.sessionID, cache.size, cache.modified, cache.questions, cache.valid = paths[0], sessionID, info.Size(), info.ModTime(), out, true
 		cache.fileInfo, cache.offset, cache.anchor = info, offset, anchor
 		cache.pending, cache.answered, cache.matched = pending, answered, matched

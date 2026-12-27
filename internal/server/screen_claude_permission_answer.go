@@ -288,6 +288,9 @@ func (s *Server) claudePermissionEditInput(pid int, original *screenprompt.Promp
 		}
 		sequence := w.answerInputSequence
 		_, err = pane.WriteScreenPrompt([]byte(data), &sequence, w.permissionDeadline)
+		if data == "\r" {
+			s.screenAnswerTyped(pid, w) // only the wait for Claude's record is left
+		}
 	})
 	return err
 }
