@@ -263,6 +263,8 @@ final class FakeAnalyzerSteps: RecognitionSteps, Sendable {
     }
 
     func readResults(_ onPiece: @escaping @Sendable (VoicePiece) throws -> Void) async throws {
+        // 取り消し済みの入口は、作業を始めずに投げる（契約）
+        if state.withLock({ $0.cancelled }) { throw CancellationError() }
         if let slowFailure {
             state.withLock { $0.readEntered += 1 }
             // 入力が来るか、取り消されるまで待つ。取り消しの後も、失敗を投げる（取り消しと失敗が競合する順）
@@ -754,7 +756,11 @@ struct NotReady: Error {}
         let steps = FakeAnalyzerSteps(pieces: [VoicePiece(text: "後", start: 0, end: 1, isFinal: true)])
         await steps.cancelNow()
         let delivered = OSAllocatedUnfairLock(initialState: 0)
-        try await steps.readResults { _ in delivered.withLock { $0 += 1 } }
+        do {
+            try await steps.readResults { _ in delivered.withLock { $0 += 1 } }
+            XCTFail("取り消した後の読み取りが、投げずに終わった")
+        } catch is CancellationError {
+        }
         XCTAssertEqual(delivered.withLock { $0 }, 0, "取り消した後に、結果を渡した")
         XCTAssertEqual(steps.delivered, 0, "取り消した後の結果を、数えた")
         let inputs = TrackedInputs(base: AsyncStream<Int> { c in c.yield(1); c.finish() }, senderFinished: OSAllocatedUnfairLock(initialState: true), isClosed: { true })
