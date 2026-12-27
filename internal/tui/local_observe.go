@@ -36,6 +36,22 @@ func (a *App) observeLocalSessions() {
 				}
 				job := rp.ForegroundJob()
 				start, hasStart := session.ProcessStart(job)
+				if agent == "claude" && hasStart {
+					previous := ""
+					if rec.Agent == agent {
+						previous = rec.Value
+					}
+					id, source, update := session.SelectClaudeSession(start, job, rp.SessionEnvironment(), previous, a.localObservedStart[pid].Equal(start))
+					if update {
+						next := AgentRecord{Agent: agent, Value: id, Title: rec.Title, Source: source}
+						if id != "" {
+							next.Kind = "id"
+						}
+						a.RecordSession(pid, next)
+						a.localObservedStart[pid] = start
+					}
+					continue
+				}
 				if hasStart && hasRec && rec.Value != "" && a.localObservedStart[pid].Equal(start) {
 					continue
 				}

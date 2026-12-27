@@ -114,6 +114,7 @@ type clientMsg struct {
 
 // Server is one running session.
 type Server struct {
+	savingHandoffTimes  atomic.Bool
 	runaway             runawayState
 	resources           resourceState
 	stall               stallMonitor
