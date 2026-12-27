@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"github.com/kazuph/ikesu/internal/platform"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -159,34 +161,123 @@ func TestPaneLaunchSessionRootsOverrideServerHome(t *testing.T) {
 	if !ok || id != "configured-id" {
 		t.Fatal(id, ok)
 	}
-	claude := t.TempDir()
-	projects := filepath.Join(claude, "projects", "project")
-	os.MkdirAll(projects, 0700)
-	data, _ := json.Marshal(map[string]string{"sessionId": "claude-current", "cwd": "/work", "timestamp": start.Format(time.RFC3339Nano)})
-	os.WriteFile(filepath.Join(projects, "session.jsonl"), append(data, '\n'), 0600)
-	id, ok = ObserveProcessSession("claude", "/work", start, platform.ForegroundJob{}, []string{"HOME=" + child, "CLAUDE_CONFIG_DIR=" + claude})
-	if !ok || id != "claude-current" {
-		t.Fatal(id, ok)
-	}
 }
 
 func TestClaudeRuntimePIDAndStartAreExact(t *testing.T) {
 	root := t.TempDir()
 	os.MkdirAll(filepath.Join(root, "sessions"), 0700)
-	start := time.Now()
-	job := platform.ForegroundJob{Processes: []platform.ForegroundProcess{{PID: 42}}}
-	file := filepath.Join(root, "sessions", "42.json")
+	pid := os.Getpid()
+	start, ok := platform.ProcStart(pid)
+	if !ok {
+		t.Fatal("no start time")
+	}
+	file := filepath.Join(root, "sessions", strconv.Itoa(pid)+".json")
 	for _, test := range []struct {
 		pid    int
 		cwd    string
 		offset time.Duration
 		want   bool
-	}{{42, "/work", 0, true}, {43, "/work", 0, false}, {42, "/other", 0, false}, {42, "/work", -121 * time.Second, false}} {
+	}{{pid, "/work", 0, true}, {pid + 1, "/work", 0, false}, {pid, "/renamed", 0, true}, {pid, "/work", -121 * time.Second, false}} {
 		raw, _ := json.Marshal(map[string]any{"pid": test.pid, "cwd": test.cwd, "startedAt": start.Add(test.offset).UnixMilli(), "sessionId": "current-runtime"})
 		os.WriteFile(file, raw, 0600)
-		id, ok := observeClaudeRuntime(root, "/work", start, job)
-		if ok != test.want || ok && id != "current-runtime" {
-			t.Fatal(test, id, ok)
+		// The process is the leader of the job, or was started long after it.
+		for _, group := range []int{pid, 1 << 30} {
+			leader := start
+			if group != pid {
+				leader = start.Add(-time.Hour)
+			}
+			job := platform.ForegroundJob{ProcessGroupID: group, Processes: []platform.ForegroundProcess{{PID: pid}}}
+			id, _ := observeClaudeRuntime(root, leader, job)
+			ok := id != ""
+			if ok != test.want || ok && id != "current-runtime" {
+				t.Fatal(test, group, id, ok)
+			}
 		}
 	}
+}
+
+func TestSelectClaudeSessionByProcess(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "sessions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	child := exec.Command("sleep", "60")
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = child.Process.Kill(); _ = child.Wait() })
+	leader := os.Getpid()
+	start, ok := platform.ProcStart(leader)
+	if !ok {
+		t.Fatal("no start time")
+	}
+	record := func(pid int, id string) {
+		t.Helper()
+		path := filepath.Join(root, "sessions", strconv.Itoa(pid)+".json")
+		if id == "" {
+			if err := os.RemoveAll(path); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+		began, ok := platform.ProcStart(pid)
+		if !ok {
+			t.Fatal("no start time")
+		}
+		// The folder was renamed after Claude had started in it.
+		raw, err := json.Marshal(map[string]any{"pid": pid, "sessionId": id, "cwd": "/before", "startedAt": began.UnixMilli()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claude := []string{"claude", "--resume", "resumed-long-ago"}
+	node := []string{"node", "/opt/claude", "--resume", "resumed-long-ago"}
+	shell := []string{"sh", "-c", "claude"}
+	for _, test := range []struct {
+		name          string
+		argv          []string // of the leader
+		leader, child string   // the sessions in their records
+		previous      string
+		same          bool
+		want          string
+		update        bool
+	}{
+		{name: "renamed folder, new to the server", argv: claude, leader: "own", previous: "own", want: "own", update: true},
+		{name: "renamed folder, known process", argv: claude, leader: "own", previous: "own", same: true, want: "own"},
+		{name: "renamed folder, after /clear", argv: claude, leader: "after-clear", previous: "own", same: true, want: "after-clear", update: true},
+		{name: "a child Claude has its own session", argv: claude, leader: "own", child: "child", want: "own", update: true},
+		{name: "a child Claude, known process", argv: claude, leader: "own", child: "child", previous: "own", same: true, want: "own"},
+		{name: "only the child of a Claude has a record", argv: claude, child: "child", previous: "own", same: true},
+		{name: "a wrapper started Claude", argv: node, child: "own", want: "own", update: true},
+		{name: "a script started Claude", argv: shell, child: "own", want: "own", update: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			record(leader, test.leader)
+			record(child.Process.Pid, test.child)
+			job := platform.ForegroundJob{ProcessGroupID: leader, Processes: []platform.ForegroundProcess{
+				{PID: child.Process.Pid, Name: "claude", Argv: []string{"claude", "-p"}},
+				{PID: leader, Name: test.argv[0], Argv: test.argv},
+			}}
+			id, _, update := SelectClaudeSession(start, job, []string{"CLAUDE_CONFIG_DIR=" + root}, test.previous, test.same)
+			if update != test.update || update && id != test.want {
+				t.Fatalf("got %q %v, want %q %v", id, update, test.want, test.update)
+			}
+		})
+	}
+	t.Run("two candidates keep what is known", func(t *testing.T) {
+		record(leader, "one")
+		record(child.Process.Pid, "two")
+		job := platform.ForegroundJob{ProcessGroupID: 1 << 30, Processes: []platform.ForegroundProcess{
+			{PID: child.Process.Pid, Name: "claude", Argv: claude},
+			{PID: leader, Name: "claude", Argv: claude},
+		}}
+		for _, same := range []bool{true, false} {
+			if id, _, update := SelectClaudeSession(start, job, []string{"CLAUDE_CONFIG_DIR=" + root}, "known", same); update {
+				t.Fatalf("same=%v: became %q", same, id)
+			}
+		}
+	})
 }

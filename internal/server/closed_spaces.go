@@ -70,7 +70,9 @@ func (s *Server) closedSpaceEntries() []closedSpaceEntry {
 // recordClosedSpace runs on the app loop before the space's panes die.
 func (s *Server) recordClosedSpace(ws session.Workspace, label, reason string) {
 	// Session ids come from the records and ledger the periodic observation
-	// keeps current; observing here would scan processes on the app loop.
+	// keeps current; observing here would scan processes on the app loop. Only
+	// Claude, which is cheap to ask, is looked at once more: nothing can correct
+	// its session after the process is gone.
 	pane := 0
 	for ti := range ws.Tabs {
 		pane += len(ws.Tabs[ti].Panes)
@@ -79,6 +81,14 @@ func (s *Server) recordClosedSpace(ws session.Workspace, label, reason string) {
 	// be reopened, so it is not listed.
 	if pane == 0 || !dirIsPresent(ws.Cwd) {
 		return
+	}
+	for ti := range ws.Tabs {
+		for pi := range ws.Tabs[ti].Panes {
+			pid := ws.Tabs[ti].Panes[pi].ID
+			if rp := s.sup.Get(pid); rp != nil && rp.Snapshot().ScreenAgent() == "claude" {
+				s.observePaneSession(pid)
+			}
+		}
 	}
 	fill := s.paneRecordFiller()
 	for ti := range ws.Tabs {
@@ -148,10 +158,23 @@ func (s *Server) reopenClosedSpace(id string) (int, error) {
 		return 0, fmt.Errorf("the saved space is damaged: %s", strings.Join(warnings, "; "))
 	}
 	ws = check.Workspaces[0]
+	claudeAsked := false
 	for ti := range ws.Tabs {
 		for pi := range ws.Tabs[ti].Panes {
-			if p := &ws.Tabs[ti].Panes[pi]; !dirIsPresent(p.Cwd) {
+			p := &ws.Tabs[ti].Panes[pi]
+			if !dirIsPresent(p.Cwd) {
 				p.Cwd = ws.Cwd
+			}
+			if p.Agent != "claude" || p.SessionID == "" {
+				continue
+			}
+			if !claudeAsked { // which sessions run now, also after a /clear
+				claudeAsked = true
+				s.observeClaudeSessions()
+			}
+			if s.claudeSessionIsLive(p.SessionID) {
+				s.app.ShowToast("reopen space", "Claude の会話 "+p.SessionID+" はほかのペインで動いているため、シェルだけを開きました", "warning", -1)
+				p.SessionID, p.SessionKind, p.SessionStartSource = "", "", ""
 			}
 		}
 	}
