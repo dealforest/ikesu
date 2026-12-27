@@ -105,7 +105,11 @@ import IkesuLink
         // 利用者が設定を下へ払う（UIKit の閉じ方。SwiftUI がそれを知らせて、設定の表示が閉じる）
         var topmost = window.rootViewController
         while let next = topmost?.presentedViewController { topmost = next }
-        topmost?.dismiss(animated: false)
+        // 出し終わるまで待つ（出し始めた直後に閉じると、出し終わるまでの約0.5秒が、閉じる待ちの1秒に入る）
+        let top = try XCTUnwrap(topmost)
+        let presented = await settle { !top.isBeingPresented && top.transitionCoordinator == nil }
+        XCTAssertTrue(presented, "（土台）設定が出し終わった")
+        top.dismiss(animated: false)
         let closed = await until { !app.ui.showSettings }
         XCTAssertTrue(closed, "（土台）設定が閉じて、状態も閉じた")
         let backOnScreen = await testMarkAppears("mark.screen.banner", in: window)
