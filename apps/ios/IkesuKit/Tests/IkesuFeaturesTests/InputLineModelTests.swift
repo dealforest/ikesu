@@ -144,6 +144,23 @@ import IkesuFeatures
         XCTAssertEqual(f.line.text, "", "送れた時は欄を空にする")
     }
 
+    /// ⏎（送るボタン）の「送信」: 文字があれば、文字を1回だけ送る。改行は足さない（Enter を続けて送らない）
+    func testSubmitTextSendsTextOnceWithoutNewline() async throws {
+        let f = try await operable()
+        f.line.restore("ls -la")
+        f.line.submit()
+        let all = sent(f.link)
+        XCTAssertEqual(all, [Data("ls -la".utf8)], "文字だけを、1回だけ送る（改行を足さない）")
+        XCTAssertFalse(all.contains { $0.contains(0x0d) || $0.contains(0x0a) }, "文字の送信に、改行（CR・LF）が混ざっている")
+    }
+
+    /// ⏎（送るボタン）の「改行」: 欄が空なら、Enter を1回だけ送る。ほかの物は送らない
+    func testSubmitEmptySendsExactlyOneEnter() async throws {
+        let f = try await operable()
+        f.line.submit()
+        XCTAssertEqual(sent(f.link), [KeyBytes.code(.enter, mods: [], cursorApp: false)!], "欄が空なら、Enter を1回だけ送る")
+    }
+
     func testSubmitEmptySendsEnterWithModifier() async throws {
         let f = try await operable()
         f.keys.touchDown(ExtraKey(label: "SHIFT", main: .modifier(.shift)), y: 0); f.keys.touchUp()
