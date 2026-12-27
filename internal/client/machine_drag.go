@@ -39,6 +39,9 @@ func (m *machineClient) dragInput(event input.Event) error {
 		if !d.started {
 			m.drag = nil
 			if d.selected && event.Mouse.Y == d.y && contains(d.pressHit.Rect.X, d.pressHit.Rect.Y, d.pressHit.Rect.W, d.pressHit.Rect.H, event.Mouse.X, event.Mouse.Y) {
+				if handled, err := m.openWorkspaceMenu(d.pressHit, event); handled || err != nil {
+					return err
+				}
 				press, err := m.sidebarBytes(d.pressHit, d.pressEvent)
 				if err != nil {
 					return err
