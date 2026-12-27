@@ -3550,22 +3550,15 @@
       {
         "kind": "discarded-error",
         "path": "internal/guard/assets.go",
-        "decl": "Assets.sync",
+        "decl": "Assets.syncWithRuntime",
         "ordinal": 1,
         "text": "a.remove()"
       },
       {
         "kind": "discarded-error",
         "path": "internal/guard/assets.go",
-        "decl": "Assets.sync",
+        "decl": "Assets.syncWithRuntime",
         "ordinal": 2,
-        "text": "a.remove()"
-      },
-      {
-        "kind": "discarded-error",
-        "path": "internal/guard/assets.go",
-        "decl": "Assets.sync",
-        "ordinal": 3,
         "text": "a.remove()"
       },
       {
@@ -27794,6 +27787,22 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/runtime",
+        "function": "TestHandoffRelativeSocketFailsWithoutPanic",
+        "fingerprint": "50096012c947fb94",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `panes` lacking guarding; accessed field `guard`",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/runtime",
+        "function": "TestHandoffThreePaneMidFailureRollsBackAllPanes",
+        "fingerprint": "316db9781d20f128",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `panes` lacking guarding; accessed field `guard` via the assignment(s): - `s.panes[id]` to `p` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/runtime",
         "function": "appendFilePathLinks",
         "fingerprint": "ef6a351e1ea9b419",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `text` passed as arg `text` to `appendFilePathLinks()` - \u003c位置\u003e: function parameter `text` sliced into (Same nil source could also cause potential nil panic(s) at 6 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
@@ -35044,6 +35053,22 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/runtime",
+        "function": "TestHandoffRelativeSocketFailsWithoutPanic",
+        "fingerprint": "50096012c947fb94",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `panes` lacking guarding; accessed field `guard`",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/runtime",
+        "function": "TestHandoffThreePaneMidFailureRollsBackAllPanes",
+        "fingerprint": "316db9781d20f128",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `panes` lacking guarding; accessed field `guard` via the assignment(s): - `s.panes[id]` to `p` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/runtime",
         "function": "appendFilePathLinks",
         "fingerprint": "ef6a351e1ea9b419",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `text` passed as arg `text` to `appendFilePathLinks()` - \u003c位置\u003e: function parameter `text` sliced into (Same nil source could also cause potential nil panic(s) at 6 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
@@ -36905,6 +36930,7 @@
         "internal/guard/github.go",
         "internal/guard/gitindex.go",
         "internal/guard/handoff.go",
+        "internal/guard/handoff_rebind_test.go",
         "internal/guard/homebrew_bash_test.go",
         "internal/guard/http_config.go",
         "internal/guard/http_config_test.go",
@@ -39027,6 +39053,7 @@
         "internal/guard/github.go",
         "internal/guard/gitindex.go",
         "internal/guard/handoff.go",
+        "internal/guard/handoff_rebind_test.go",
         "internal/guard/homebrew_bash_test.go",
         "internal/guard/http_config.go",
         "internal/guard/http_config_test.go",
