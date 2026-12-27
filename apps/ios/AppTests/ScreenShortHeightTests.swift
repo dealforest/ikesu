@@ -75,6 +75,61 @@ import IkesuLink
 
     /// 横向きの iPhone で、キーの段とキーボードが両方出ている時: 上の帯（≡・ベル）・取っ手・「キーボードを閉じる」・入力欄が全部、残りの広さの中にあり、端末も2行ぶんより高く残る。最大の文字でも、パネルを並べて幅が狭い時（435）も同じ
     func testShortHeightKeepsTheBarAndTheTerminal() async throws {
+        try await checkShortHeight(partial: false)
+    }
+
+    /// 同じ5つの組（高さ 178）で、途中の文字を出したまま、同じ確かめを全部通す。送り先は、出す前と同じ
+    func testShortHeightKeepsTheTerminalWhilePartialIsShown() async throws {
+        let target = try XCTUnwrap(app.screen.currentTarget(), "前提: 送り先がある")
+        models.voice.startForScreen(restoreToInputLine: { _ in })
+        let recording = await settle { models.voice.state == .recording }
+        XCTAssertTrue(recording, "前提: 録音が始まった")
+        world.speech.partial("途中の文")
+        try await checkShortHeight(partial: true)
+        // 送り先の PC（source）と世代（generation）が、出す前と同じ。画面を作り直すと、開く印（openToken・screenId）は変わるので比べない
+        let after = try XCTUnwrap(app.screen.currentTarget(), "送り先がある")
+        XCTAssertEqual(after.source, target.source, "送り先の PC が、出す前と同じ")
+        XCTAssertEqual(after.generation, target.generation, "送り先の世代が、出す前と同じ")
+        models.voice.cancel()
+    }
+
+    /// 知らせ（取得中・取得できた・取得できなかった）が順に出ても、端末は縮まない。知らせの目印が出たことを見てから比べる
+    func testModelToastsDoNotShrinkTheTerminal() async throws {
+        let m = models!
+        let screen = ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
+                                files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
+                                touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
+        window?.isHidden = true
+        window = try mountForTest(VStack(spacing: 0) {
+            screen
+                .modifier(OverlayPresenter(app: app, viewer: m.viewer, host: .root))
+                .background(TestMark(id: "test.area"))
+                .frame(width: 750, height: 178)
+                .environment(\.verticalSizeClass, .compact)
+                .environment(\.dynamicTypeSize, .large)
+            Color.clear
+        }.ignoresSafeArea())
+        let areaShown = await testMarkAppears("test.area", in: window)
+        XCTAssertNotNil(areaShown, "置いた場所の目印が出る")
+        try await waitFor { self.findTextField(self.window) != nil }
+        let field = try XCTUnwrap(findTextField(window))
+        let terminal = try XCTUnwrap(firstSubview(TerminalHostView.self, in: window), "前提: 実際の端末の部品がある")
+        let baseTerminal = frameIn(terminal, window)
+        let baseField = frameIn(field, window)
+        for text in ["取得中", "取得できました", "取得できませんでした"] {
+            app.showToast(text)
+            let shown = await testMarkAppears("mark.screen.toast", in: window)
+            XCTAssertNotNil(shown, "\(text): 知らせの目印が出ている（比べる前に確かめる）")
+            XCTAssertEqual(frameIn(terminal, window), baseTerminal, "\(text): 端末の枠が替わらない")
+            XCTAssertEqual(frameIn(field, window), baseField, "\(text): 入力欄の枠が替わらない")
+            world.clock.advance(by: .seconds(4))
+            let gone = await testMarkDisappears("mark.screen.toast", in: window)
+            XCTAssertTrue(gone, "\(text): 知らせが消える")
+        }
+    }
+
+    /// 同じ5つの組の確かめ。partial が true なら、途中の文字の目印が出ていることを、比べる前に見る
+    private func checkShortHeight(partial: Bool) async throws {
         let m = models!
         m.keys.open = true
         for (width, size) in [(750.0, DynamicTypeSize.large), (750, .accessibility5), (451, .large), (451, .accessibility5), (395, .accessibility5)] {
@@ -92,6 +147,10 @@ import IkesuLink
             }.ignoresSafeArea())
             let shown = await testMarkAppears("test.area", in: window)
             let areaView = try XCTUnwrap(shown, "置いた場所の目印が出る")
+            if partial {
+                let p = await testMarkAppears("mark.screen.voice.partial", in: window)
+                XCTAssertNotNil(p, "\(size): 前提: 途中の文字の目印が出ている（比べる前に確かめる）")
+            }
             let area = areaView.convert(areaView.bounds, to: window)
             try await waitFor { self.findTextField(self.window) != nil }
             let field = try XCTUnwrap(findTextField(window))

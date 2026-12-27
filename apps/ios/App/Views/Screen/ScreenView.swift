@@ -143,9 +143,24 @@ struct ScreenView: View {
             centerStatus
         }
         .overlay(alignment: .bottom) {
-            // 送っている間の文は、端末の下の端に重ねる（入力欄の行に足すと、端末の広さが変わるため）
-            if let progress = files.progress {
-                FileProgressLine(progress: progress)
+            // 途中の文字（上）と、送っている間の文（下）は、端末の下の端に重ねる同じ入れ物（入力欄の行に足すと、端末の広さが変わるため。行を足さないので、端末の大きさは変わらない）
+            VStack(spacing: 0) {
+                if let partial = VoiceButton.shownPartial(voice, owner: voiceOwner) {
+                    Text(verbatim: partial)
+                        .font(.footnote)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.regularMaterial)
+                        .allowsHitTesting(false)
+                        .accessibilityIdentifier("screen.voice.partial")
+                        .background(TestMark(id: "mark.screen.voice.partial"))
+                }
+                if let progress = files.progress {
+                    FileProgressLine(progress: progress)
+                }
             }
         }
     }

@@ -32,6 +32,12 @@ struct VoiceButton: View {
         return voice.owner == nil || voice.owner == owner ? message : nil
     }
 
+    /// 途中の文字を出すか（持ち主が今の物の時だけ。持ち主が無い・ほかの持ち主の録音の文字は出さない）。下書きには入れない
+    static func shownPartial(_ voice: VoiceModel, owner: VoiceModel.Owner) -> String? {
+        guard voice.owner == owner, let text = voice.partial, !text.isEmpty else { return nil }
+        return text
+    }
+
     var body: some View {
         HStack(alignment: .center, spacing: 8) {
             button
