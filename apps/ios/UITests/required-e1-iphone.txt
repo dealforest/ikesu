@@ -32,3 +32,5 @@ IkesuE2ETests/S19RevokedTests/testS19RevokedDeviceLosesTheBody
 IkesuE2ETests/PanelDetailsTests/testPanelRowsSingleAndGroup
 IkesuE2ETests/PanelDetailsTests/testPanelCommentVoiceAndReadOnly
 IkesuE2ETests/PanelDetailsTests/testPanelMultiDeselect
+# L15 の守り（入力欄にカーソルがあるまま、PC 名の一覧と設定の間に打った物が、PC にも入力欄にも入らない）。iPhone だけ: iPad ではシートの中の typeKey が60秒待つ事がある（DESIGN.md の外付けキーの節）
+IkesuE2ETests/L15KeyPathE2ETests/testL15KeysInListAndSettingsReachNeitherPcNorField
