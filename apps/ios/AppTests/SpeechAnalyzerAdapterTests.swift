@@ -662,12 +662,11 @@ struct NotReady: Error {}
         let fake = FakeAnalyzerPlatform()
         let adapter = SpeechAnalyzerAdapter(platform: fake)
         weak var released: Recording?
-        do {
-            let recording = try await readyRecording(adapter)
-            released = recording
-            _ = try recording.start(onEvent: { _ in })
-            fake.log.clear()
-        }
+        var holder: Recording? = try await readyRecording(adapter)
+        released = holder
+        _ = try holder?.start(onEvent: { _ in })
+        fake.log.clear()
+        holder = nil   // ログを消した後に、最後の取っ手を手放す
         XCTAssertNil(released, "取っ手を全部手放したのに、録音が残った")
         XCTAssertEqual(fake.log.all, cancelOrder, "片付けが1回分ではない")
         let next = try await readyRecording(adapter)
@@ -720,8 +719,16 @@ struct NotReady: Error {}
 
     /// 古い持ち分を、新しい持ち分が登録された後に解除しても、装置の記録は増えない。片付けは1回だけ（V5a 指摘1）
     func testReleasingOldLeaseAfterNewClaimAddsNoDeviceCalls() async throws {
+        try checkReleasingOldLeaseAfterNewClaimAddsNoDeviceCalls(FakeOwnerRegistry(), FakeAnalyzerPlatform())
+    }
+
+    /// 同じ試験を、実物の SpeechAnalyzerAdapter の登録で流す（V4 指摘11）
+    func testReleasingOldLeaseAfterNewClaimAddsNoDeviceCallsOnAdapter() async throws {
         let fake = FakeAnalyzerPlatform()
-        let registry = FakeOwnerRegistry()
+        try checkReleasingOldLeaseAfterNewClaimAddsNoDeviceCalls(SpeechAnalyzerAdapter(platform: fake), fake)
+    }
+
+    private func checkReleasingOldLeaseAfterNewClaimAddsNoDeviceCalls(_ registry: any AudioOwnerRegistry, _ fake: FakeAnalyzerPlatform) throws {
         let oldPort = FakeTranscriptionPort(log: fake.log)
         let newPort = FakeTranscriptionPort(log: fake.log)
         let oldLease = AudioLease(platform: fake, port: oldPort)
@@ -739,19 +746,26 @@ struct NotReady: Error {}
 
     /// 前の録音が消えていても、次の録音が登録される時に、前の持ち分は片付く（録音の有無に関わらず）
     func testOldLeaseIsCleanedUpAtNextClaimEvenWhenOldRecordingIsGone() async throws {
+        try checkOldLeaseIsCleanedUpAtNextClaimEvenWhenOldRecordingIsGone(FakeOwnerRegistry(), FakeAnalyzerPlatform())
+    }
+
+    /// 同じ試験を、実物の SpeechAnalyzerAdapter の登録で流す。録音が消えた後も、持ち分は登録に残っている（V4 指摘11）
+    func testOldLeaseIsCleanedUpAtNextClaimEvenWhenOldRecordingIsGoneOnAdapter() async throws {
         let fake = FakeAnalyzerPlatform()
-        let registry = FakeOwnerRegistry()
+        try checkOldLeaseIsCleanedUpAtNextClaimEvenWhenOldRecordingIsGone(SpeechAnalyzerAdapter(platform: fake), fake)
+    }
+
+    private func checkOldLeaseIsCleanedUpAtNextClaimEvenWhenOldRecordingIsGone(_ registry: any AudioOwnerRegistry, _ fake: FakeAnalyzerPlatform) throws {
         let oldPort = FakeTranscriptionPort(log: fake.log)
         let oldLease = AudioLease(platform: fake, port: oldPort)
         weak var goneRecording: Recording?
-        do {
-            let gone = Recording(platform: fake, port: oldPort, registry: registry)
-            goneRecording = gone
-            try registry.claimAudio(gone, lease: oldLease)
-        }
+        var gone: Recording? = Recording(platform: fake, port: oldPort, registry: registry)
+        goneRecording = gone
+        try registry.claimAudio(gone!, lease: oldLease)
+        fake.log.clear()
+        gone = nil   // 前の録音を手放す（持ち分は登録に残っている）
         XCTAssertNil(goneRecording, "前の録音が、まだ残っている（試験が意味を持たない）")
         let newLease = AudioLease(platform: fake, port: FakeTranscriptionPort(log: fake.log))
-        fake.log.clear()
         try registry.claimAudio(Recording(platform: fake, port: FakeTranscriptionPort(log: fake.log), registry: registry), lease: newLease)
         XCTAssertEqual(fake.log.all, ["tap.remove", "engine.stop", "port.cancel", "session.restore"], "前の持ち分が、次の録音の登録で片付かなかった")
     }
@@ -913,11 +927,11 @@ struct NotReady: Error {}
         let registry = FakeOwnerRegistry()
         let port = FakeTranscriptionPort(log: fake.log)
         weak var weakRecording: Recording?
-        do {
-            let recording = Recording(platform: fake, port: port, registry: registry)
-            weakRecording = recording
-            _ = try start(recording)
-        }
+        var recording: Recording? = Recording(platform: fake, port: port, registry: registry)
+        weakRecording = recording
+        _ = try start(recording!)
+        fake.log.clear()
+        recording = nil   // ログを消した後に、最後の取っ手を手放す
         XCTAssertNil(weakRecording, "録音が、取っ手を手放した後も残っている（試験が意味を持たない）")
         let ended = await waitUntil { port.partialsEnded }
         XCTAssertTrue(ended, "取っ手を手放した録音の、途中の文字の Task が止まっていない")
@@ -1014,13 +1028,14 @@ struct NotReady: Error {}
         let adapter = SpeechAnalyzerAdapter(platform: fake)
         var events: [SpeechEvent] = []
         let first = try await readyRecording(adapter)
-        _ = try first.start(onEvent: { events.append($0) })
+        let started = try first.start(onEvent: { events.append($0) })
         fake.log.clear()
         fake.port(0).finish(.failed("直後の失敗"))
         let reported = await waitUntil { events.count == 1 }
         XCTAssertTrue(reported)
         XCTAssertEqual(events, [.failed("直後の失敗")])
         XCTAssertEqual(fake.log.all, cancelOrder, "片付けが1回分ではない")
+        withExtendedLifetime(started) {}   // 知らせと片付けを確かめた後まで、録音を生かす
         let next = try await readyRecording(adapter)
         fake.log.clear()
         _ = try next.start(onEvent: { _ in })
@@ -1036,11 +1051,12 @@ struct NotReady: Error {}
         let error = NSError(domain: "AnalyzerTest", code: 9, userInfo: [NSLocalizedDescriptionKey: "認識エラー"])
         let steps = FakeAnalyzerSteps(slowFailure: error)
         let recording = Recording(platform: fake, port: TranscriptionRun(steps: steps), registry: adapter)
-        _ = try recording.start(onEvent: { events.append($0) })
+        let started = try recording.start(onEvent: { events.append($0) })
         try feedOneFrame(fake.tapBlock)   // 音が1つ届いてから、段が失敗する
         let reported = await waitUntil { events.count == 1 }
         XCTAssertTrue(reported)
         XCTAssertEqual(events, [.failed("認識エラー")])
+        withExtendedLifetime(started) {}   // 知らせを確かめた後まで、録音を生かす
     }
 
     /// 始めている最中の段（観測の登録・音声セッション・tap・エンジン）で、システムが止めた時: その段で止まり、片付けは1回
@@ -1211,10 +1227,17 @@ struct NotReady: Error {}
         let adapter = SpeechAnalyzerAdapter(platform: fake)
         var events: [SpeechEvent] = []
         let started = try await readyRecording(adapter).start(onEvent: { events.append($0) })
+        fake.log.clear()
         fake.port(0).finish(.failed("待ちの失敗"))   // 失敗は届いたが、まだ処理していない
         fake.fireDeactivation()                        // 先に中断を処理する
-        for _ in 0..<50 { await Task.yield() }
-        XCTAssertEqual(events, [.interrupted])
+        do {
+            _ = try await valueWithin(Task { try await started.result() })
+            XCTFail("中断された録音が、成功になった")
+        } catch {
+            XCTAssertEqual(error as? SpeechFailure, .failed(""), "中断の後の結果が、中断と違う文になった")
+        }
+        XCTAssertEqual(events, [.interrupted], "中断の1回だけを知らせていない")
+        XCTAssertEqual(fake.log.all, cancelOrder, "片付けの記録が、1組になっていない")
         withExtendedLifetime(started) {}   // 確かめの後まで、取っ手を持ち続ける（手放すと、録音は片付く）
     }
 
