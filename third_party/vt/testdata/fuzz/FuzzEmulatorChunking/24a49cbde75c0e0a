@@ -1,0 +1,6 @@
+go test fuzz v1
+byte('\x10')
+byte('\x18')
+[]byte("0000\x9800000000000000️")
+[]byte("\x12")
+[]byte("0")

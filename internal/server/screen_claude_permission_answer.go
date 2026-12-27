@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -69,16 +70,30 @@ func claudePermissionPath(pane *runtime.Pane) (string, os.FileInfo, error) {
 	return paths[0], info, nil
 }
 
-func claudePermissionReceipt(path, toolID, text string, previous os.FileInfo) (bool, error) {
-	info, err := os.Stat(path)
-	if err != nil || previous == nil || !os.SameFile(info, previous) || info.Size() < previous.Size() {
-		return false, fmt.Errorf("Claude transcript changed")
+// readTranscriptSince reads what was added to the transcript after previous:
+// it can be gigabytes, and only what follows the answer matters.
+func readTranscriptSince(path string, previous os.FileInfo) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
 	}
-	data, err := os.ReadFile(path)
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || previous == nil || !os.SameFile(info, previous) || info.Size() < previous.Size() {
+		return nil, fmt.Errorf("Claude transcript changed")
+	}
+	if _, err := f.Seek(previous.Size(), io.SeekStart); err != nil {
+		return nil, err
+	}
+	return io.ReadAll(f)
+}
+
+func claudePermissionReceipt(path, toolID, text string, previous os.FileInfo) (bool, error) {
+	data, err := readTranscriptSince(path, previous)
 	if err != nil {
 		return false, err
 	}
-	for _, line := range strings.Split(string(data[previous.Size():]), "\n") {
+	for _, line := range strings.Split(string(data), "\n") {
 		var row claudePermissionRecord
 		if json.Unmarshal([]byte(line), &row) != nil || row.Type != "user" || row.ToolDenialKind != "user-rejected" || row.UserFeedback != text || row.PermissionDecision != nil && row.PermissionDecision.Decision != "reject" {
 			continue
@@ -101,15 +116,11 @@ func claudePermissionReceipt(path, toolID, text string, previous os.FileInfo) (b
 }
 
 func claudePermissionReceiptAny(path, text string, previous os.FileInfo) (bool, error) {
-	info, err := os.Stat(path)
-	if err != nil || previous == nil || !os.SameFile(info, previous) || info.Size() < previous.Size() {
-		return false, fmt.Errorf("Claude transcript changed")
-	}
-	data, err := os.ReadFile(path)
+	data, err := readTranscriptSince(path, previous)
 	if err != nil {
 		return false, err
 	}
-	for _, line := range strings.Split(string(data[previous.Size():]), "\n") {
+	for _, line := range strings.Split(string(data), "\n") {
 		var row claudePermissionRecord
 		if json.Unmarshal([]byte(line), &row) != nil || row.Type != "user" || row.ToolDenialKind != "user-rejected" || row.UserFeedback != text || row.PermissionDecision != nil && row.PermissionDecision.Decision != "reject" {
 			continue
@@ -277,6 +288,9 @@ func (s *Server) claudePermissionEditInput(pid int, original *screenprompt.Promp
 		}
 		sequence := w.answerInputSequence
 		_, err = pane.WriteScreenPrompt([]byte(data), &sequence, w.permissionDeadline)
+		if data == "\r" {
+			s.screenAnswerTyped(pid, w) // only the wait for Claude's record is left
+		}
 	})
 	return err
 }

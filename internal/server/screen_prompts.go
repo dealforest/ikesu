@@ -19,6 +19,7 @@ type screenPromptHub struct {
 	rebuilds        map[int][]time.Time
 	flows           map[int]*screenAnswerFlow
 	watches         map[int]*screenPromptWatch
+	answering       map[int]*screenPromptWatch // the question whose answer is being typed
 	transcripts     map[int]*claudeTranscriptScan
 	agyTranscripts  map[int]*agyTranscriptScan
 	late            map[string]*lateCodexQuestion
@@ -334,7 +335,11 @@ func (h *screenPromptHub) scan(s *Server) {
 					same = matchesClaudeDisplay(w.prompt, p, display)
 				}
 				if same && w.transcriptID == "" && w.decisionID != "" {
-					if !s.claudeDecisionMatchesIdentity(pid, w.decisionID, transcriptID) {
+					read := s.claudeTranscriptScan(pid).latest.read
+					if !read.current(s.sup.Get(pid)) {
+						continue // bind only what the transcript says now; the next scan has it
+					}
+					if !s.claudeDecisionMatchesIdentity(pid, w.decisionID, transcriptID, read) {
 						if h.claudeRestore == nil {
 							h.claudeRestore = map[string]int{}
 						}

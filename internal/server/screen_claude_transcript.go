@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -196,42 +197,36 @@ func chooseClaudeQuestion(p *screenprompt.Prompt, questions []session.ClaudeQues
 	return match, false, false
 }
 
-func (s *Server) claudeTranscriptPrompt(pid int, p *screenprompt.Prompt) (string, api.DecisionCreateParams, bool, bool, bool) {
-	pane := s.sup.Get(pid)
-	if pane == nil || p == nil || p.Params.Kind != "agent_prompt" || p.MCPServer != "" || p.CodexQuestion || pane.Snapshot().Dead {
-		return "", api.DecisionCreateParams{}, false, false, false
-	}
-	agent := s.screenAgentKind(pid, pane.Snapshot().AgentID)
-	return readClaudeTranscript(pane, p, agent, nil)
+// claudeTranscriptRead is what one reading of a pane's Claude transcript found,
+// with the process and the file it came from. A transcript can be gigabytes, so
+// it is read off the app loop; the loop checks that nothing changed since.
+type claudeTranscriptRead struct {
+	pane      *runtime.Pane // nil when the process changed while reading
+	sessionID string        // "" when the process or its session could not be told
+	start     time.Time
+	group     int
+	version   session.ClaudeTranscriptVersion
+	readable  bool // the questions are set
+	questions []session.ClaudeQuestion
+	noPending bool
 }
 
-func readClaudeTranscript(pane *runtime.Pane, p *screenprompt.Prompt, agent string, cache *session.ClaudeQuestionCache) (string, api.DecisionCreateParams, bool, bool, bool) {
-	id, params, ok, unverified, resolved, _ := readClaudeTranscriptState(pane, p, agent, cache)
-	return id, params, ok, unverified, resolved
-}
-
-// readClaudeTranscriptState also reports absent: the transcript was read and
-// holds no unanswered question at all. Claude Code 2.1.319 writes the
-// question to the transcript only after it is answered (measured 2026-11-09),
-// so waiting for it there only delays the decision.
-func readClaudeTranscriptState(pane *runtime.Pane, p *screenprompt.Prompt, agent string, cache *session.ClaudeQuestionCache) (string, api.DecisionCreateParams, bool, bool, bool, bool) {
-	return readClaudeTranscriptQuestions(pane, p, agent, cache)
-}
-
-func readClaudeTranscriptQuestions(pane *runtime.Pane, p *screenprompt.Prompt, agent string, cache *session.ClaudeQuestionCache) (string, api.DecisionCreateParams, bool, bool, bool, bool) {
+// readClaudeTranscript must not run on the app loop.
+func readClaudeTranscript(pane *runtime.Pane, agent string, cache *session.ClaudeQuestionCache) (read claudeTranscriptRead) {
+	read.pane = pane
 	snapshot := pane.Snapshot()
 	if agent != "claude" || foregroundAgent(pane) != "claude" {
-		return "", api.DecisionCreateParams{}, false, false, false, false
+		return read
 	}
 	job := pane.ForegroundJob()
 	start, ok := session.ProcessStart(job)
 	if !ok {
-		return "", api.DecisionCreateParams{}, false, false, false, false
+		return read
 	}
 	env := pane.SessionEnvironment()
 	id, ok := session.ObserveProcessSession("claude", snapshot.Cwd, start, job, env)
 	if !ok {
-		return "", api.DecisionCreateParams{}, false, false, false, false
+		return read
 	}
 	home, root := "", ""
 	for _, item := range env {
@@ -249,22 +244,112 @@ func readClaudeTranscriptQuestions(pane *runtime.Pane, p *screenprompt.Prompt, a
 		}
 		root = filepath.Join(home, ".claude")
 	}
-	if cache == nil {
-		cache = new(session.ClaudeQuestionCache)
-	}
+	// Looked up before reading: a transcript that appears or is completed while
+	// this read fails is not the one that failed.
+	read.version = session.FindClaudeTranscript(root, id)
+	read.sessionID, read.start, read.group = id, start, job.ProcessGroupID
 	questions, ok := cache.ReadAll(root, id)
 	if !ok {
-		return "", api.DecisionCreateParams{}, false, false, false, false
+		return read
 	}
 	currentJob := pane.ForegroundJob()
 	currentStart, live := session.ProcessStart(currentJob)
 	if !live || !currentStart.Equal(start) || currentJob.ProcessGroupID != job.ProcessGroupID || pane.Snapshot().Cwd != snapshot.Cwd {
-		return "", api.DecisionCreateParams{}, false, false, false, false
+		read.pane = nil
+		return read
 	}
 	currentID, live := session.ObserveProcessSession("claude", snapshot.Cwd, currentStart, currentJob, pane.SessionEnvironment())
 	if !live || currentID != id {
+		read.pane = nil
+		return read
+	}
+	read.readable, read.version = true, cache.Version()
+	read.questions, read.noPending = questions, cache.LastReadHadNoPending()
+	return read
+}
+
+// current reports whether the read still holds: the same process runs in the
+// pane and the transcript did not change. That goes for a read that failed as
+// well: what could not be read, or did not exist, is still so. It never reads
+// the transcript.
+func (read *claudeTranscriptRead) current(pane *runtime.Pane) bool {
+	if read == nil || read.pane != pane {
+		return false
+	}
+	id, start, ok := observedClaudeSession(pane)
+	if read.sessionID == "" {
+		return !ok
+	}
+	return ok && id == read.sessionID && start.Equal(read.start) && pane.ForegroundJob().ProcessGroupID == read.group && read.version.Current()
+}
+
+// errClaudeTranscriptUnread asks the caller to leave the app loop, read the
+// transcript (refreshClaudeTranscript) and try again.
+const errClaudeTranscriptUnread = "claude_transcript_unread"
+
+// claudeTranscriptTries bounds how often one step reads a transcript that
+// keeps changing before it gives up.
+const claudeTranscriptTries = 5
+
+// claudeTranscriptPrompt finds the question p shows in the pane's transcript.
+// It runs on the app loop and uses only a read that is still current; unread
+// reports that there is none.
+func (s *Server) claudeTranscriptPrompt(pid int, p *screenprompt.Prompt) (id string, params api.DecisionCreateParams, ok, unverified, resolved, unread bool) {
+	pane := s.sup.Get(pid)
+	if pane == nil || p == nil || p.Params.Kind != "agent_prompt" || p.MCPServer != "" || p.CodexQuestion || pane.Snapshot().Dead {
 		return "", api.DecisionCreateParams{}, false, false, false, false
 	}
+	if s.screenAgentKind(pid, pane.Snapshot().AgentID) != "claude" || foregroundAgent(pane) != "claude" {
+		return "", api.DecisionCreateParams{}, false, false, false, false
+	}
+	read := s.claudeTranscriptScan(pid).read
+	if !read.current(pane) {
+		return "", api.DecisionCreateParams{}, false, false, false, true
+	}
+	id, params, ok, unverified, resolved, _ = read.match(p)
+	return id, params, ok, unverified, resolved, false
+}
+
+func (s *Server) claudeTranscriptScan(pid int) *claudeTranscriptScan {
+	if s.screenPrompts.transcripts == nil {
+		s.screenPrompts.transcripts = map[int]*claudeTranscriptScan{}
+	}
+	scan := s.screenPrompts.transcripts[pid]
+	if scan == nil {
+		scan = &claudeTranscriptScan{}
+		s.screenPrompts.transcripts[pid] = scan
+	}
+	return scan
+}
+
+// refreshClaudeTranscript reads the pane's transcript on the caller's
+// goroutine and leaves the result for the app loop.
+func (s *Server) refreshClaudeTranscript(pid int) {
+	var pane *runtime.Pane
+	var agent string
+	var scan *claudeTranscriptScan
+	s.app.Do(func() {
+		if pane = s.sup.Get(pid); pane != nil {
+			agent = s.screenAgentKind(pid, pane.Snapshot().AgentID)
+			scan = s.claudeTranscriptScan(pid)
+		}
+	})
+	if pane == nil {
+		return
+	}
+	read := scan.readNow(pane, agent)
+	s.app.Do(func() { scan.read = &read })
+}
+
+// match reports the transcript's question shown by p. absent: the transcript
+// was read and holds no unanswered question at all. Claude Code 2.1.319 writes
+// the question to the transcript only after it is answered (measured
+// 2026-11-09), so waiting for it there only delays the decision.
+func (read *claudeTranscriptRead) match(p *screenprompt.Prompt) (string, api.DecisionCreateParams, bool, bool, bool, bool) {
+	if !read.readable {
+		return "", api.DecisionCreateParams{}, false, false, false, false
+	}
+	questions := read.questions
 	match, unverified, resolvedMatch := chooseClaudeQuestion(p, questions)
 	if match == nil {
 		if resolvedMatch {
@@ -279,14 +364,14 @@ func readClaudeTranscriptQuestions(pane *runtime.Pane, p *screenprompt.Prompt, a
 				resolved = &questions[i]
 			}
 			if resolved != nil {
-				identity, _ := json.Marshal([]any{id, resolved.ToolID, resolved.Index})
+				identity, _ := json.Marshal([]any{read.sessionID, resolved.ToolID, resolved.Index})
 				return string(identity), api.DecisionCreateParams{}, false, false, true, false
 			}
 		}
 		// No question matched: absent when the transcript has none unanswered.
-		return "", api.DecisionCreateParams{}, false, unverified, resolvedMatch, !unverified && !resolvedMatch && cache.LastReadHadNoPending()
+		return "", api.DecisionCreateParams{}, false, unverified, resolvedMatch, !unverified && !resolvedMatch && read.noPending
 	}
-	identity, _ := json.Marshal([]any{id, match.ToolID, match.Index})
+	identity, _ := json.Marshal([]any{read.sessionID, match.ToolID, match.Index})
 	return string(identity), claudeTranscriptParams(p, *match), true, false, false, false
 }
 
@@ -315,11 +400,25 @@ type claudeTranscriptResult struct {
 	unverified bool
 	resolved   bool
 	absent     bool
+	read       *claudeTranscriptRead
 }
+
+// claudeTranscriptScan belongs to the app loop, except the cache: a background
+// scan and an answer may both read, one after the other, and the second reads
+// only what was added.
 type claudeTranscriptScan struct {
 	result chan claudeTranscriptResult
 	latest claudeTranscriptResult
-	cache  session.ClaudeQuestionCache
+	read   *claudeTranscriptRead // the last one; current decides about its use
+
+	reading sync.Mutex
+	cache   session.ClaudeQuestionCache
+}
+
+func (scan *claudeTranscriptScan) readNow(pane *runtime.Pane, agent string) claudeTranscriptRead {
+	scan.reading.Lock()
+	defer scan.reading.Unlock()
+	return readClaudeTranscript(pane, agent, &scan.cache)
 }
 
 // Transcript discovery and reading can be slow on large histories, so the app
@@ -338,18 +437,12 @@ func (s *Server) pollClaudeTranscript(pid int, p *screenprompt.Prompt) (string, 
 	if agent != "claude" || observedForegroundAgent(pane) != "claude" {
 		return "", api.DecisionCreateParams{}, false, false, false, false
 	}
-	if s.screenPrompts.transcripts == nil {
-		s.screenPrompts.transcripts = map[int]*claudeTranscriptScan{}
-	}
-	scan := s.screenPrompts.transcripts[pid]
-	if scan == nil {
-		scan = &claudeTranscriptScan{}
-		s.screenPrompts.transcripts[pid] = scan
-	}
+	scan := s.claudeTranscriptScan(pid)
 	if scan.result != nil {
 		select {
 		case scan.latest = <-scan.result:
 			scan.result = nil
+			scan.read = scan.latest.read
 		default:
 		}
 	}
@@ -361,8 +454,9 @@ func (s *Server) pollClaudeTranscript(pid int, p *screenprompt.Prompt) (string, 
 		copy.Params.Options = append([]api.DecisionOption(nil), p.Params.Options...)
 		started := time.Now()
 		go func() {
-			id, params, ok, unverified, resolved, absent := readClaudeTranscriptState(pane, &copy, agent, &scan.cache)
-			result <- claudeTranscriptResult{started: started, signature: signature, id: id, params: params, ok: ok, unverified: unverified, resolved: resolved, absent: absent}
+			read := scan.readNow(pane, agent)
+			id, params, ok, unverified, resolved, absent := read.match(&copy)
+			result <- claudeTranscriptResult{read: &read, started: started, signature: signature, id: id, params: params, ok: ok, unverified: unverified, resolved: resolved, absent: absent}
 		}()
 	}
 	if scan.latest.signature == signature {
