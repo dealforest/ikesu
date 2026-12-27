@@ -11205,6 +11205,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/platform/platform_darwin.go",
+        "decl": "procName",
+        "ordinal": 1,
+        "text": "result 2 of procNameResult(pid)"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/plugin/actions_test.go",
         "decl": "TestActionFailureAndDisabled",
         "ordinal": 6,
@@ -18148,6 +18155,13 @@
         "decl": "PPID",
         "ordinal": 1,
         "text": "result 2 of strconv.Atoi(strings.TrimSpace(string(out)))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/platform/platform_linux.go",
+        "decl": "procName",
+        "ordinal": 1,
+        "text": "result 2 of procNameResult(pid)"
       },
       {
         "kind": "discarded-result",
@@ -37246,6 +37260,7 @@
         "internal/notify/notifier_text_darwin_test.go"
       ],
       "github.com/kazuph/ikesu/internal/platform": [
+        "internal/platform/foreground_job_test.go",
         "internal/platform/input_source.go",
         "internal/platform/input_source_test.go",
         "internal/platform/main_test.go",
@@ -37982,6 +37997,7 @@
         "internal/session/codex_questions_test.go",
         "internal/session/durable.go",
         "internal/session/durable_test.go",
+        "internal/session/foreground_incomplete_test.go",
         "internal/session/history.go",
         "internal/session/history_test.go",
         "internal/session/main_test.go",
@@ -39367,6 +39383,8 @@
         "internal/notify/main_test.go"
       ],
       "github.com/kazuph/ikesu/internal/platform": [
+        "internal/platform/foreground_job_linux_test.go",
+        "internal/platform/foreground_job_test.go",
         "internal/platform/input_source.go",
         "internal/platform/input_source_test.go",
         "internal/platform/main_test.go",
@@ -40100,6 +40118,7 @@
         "internal/session/codex_questions_test.go",
         "internal/session/durable.go",
         "internal/session/durable_test.go",
+        "internal/session/foreground_incomplete_test.go",
         "internal/session/history.go",
         "internal/session/history_test.go",
         "internal/session/main_test.go",
