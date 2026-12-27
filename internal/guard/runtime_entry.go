@@ -47,7 +47,7 @@ func (a *Assets) publishRuntime() error {
 // Never truncate an inode another shell is currently reading. Identical
 // content keeps its inode and mtime, including repeated startup/CLI calls.
 func writeGenerated(path string, data []byte, mode os.FileMode) error {
-	if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() && info.Mode().Perm() == mode {
+	if info, err := os.Lstat(path); err == nil && info.Mode() == mode {
 		if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) {
 			return nil
 		}

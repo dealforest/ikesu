@@ -689,9 +689,9 @@ Go 1.27.5、スキーマ 2
 
 ## パッケージ別の捨てた戻り値と解析診断
 
-- linux/amd64 の解析対象は 61 パッケージ（テスト構成を含む）、1992 ファイル。
+- linux/amd64 の解析対象は 61 パッケージ（テスト構成を含む）、1993 ファイル。
 
-- darwin/arm64 の解析対象は 61 パッケージ（テスト構成を含む）、2002 ファイル。
+- darwin/arm64 の解析対象は 61 パッケージ（テスト構成を含む）、2003 ファイル。
 
 全タグの列は構文走査で見つかった単独代入と変数宣言で呼び出し結果を `_` に捨てた件数です。対象別の破棄は型検査で見つかった複数代入・複数変数宣言の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 
@@ -717,7 +717,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/distribution | 0 | 16 | 2 | 2 | 16 | 2 | 2 |
 | github.com/kazuph/ikesu/internal/endpoint | 0 | 0 | 29 | 30 | 0 | 29 | 30 |
 | github.com/kazuph/ikesu/internal/filewatch | 0 | 0 | 3 | 4 | 0 | 3 | 4 |
-| github.com/kazuph/ikesu/internal/guard | 39 | 183 | 32 | 39 | 183 | 31 | 36 |
+| github.com/kazuph/ikesu/internal/guard | 38 | 183 | 32 | 39 | 183 | 31 | 36 |
 | github.com/kazuph/ikesu/internal/herdrimport | 0 | 6 | 0 | 0 | 6 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/input | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/kitty | 1 | 2 | 0 | 0 | 2 | 0 | 0 |
@@ -730,7 +730,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/platform | 12 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/plugin | 5 | 5 | 2 | 3 | 5 | 2 | 3 |
 | github.com/kazuph/ikesu/internal/render | 4 | 32 | 85 | 116 | 32 | 85 | 116 |
-| github.com/kazuph/ikesu/internal/runtime | 38 | 41 | 46 | 78 | 42 | 46 | 78 |
+| github.com/kazuph/ikesu/internal/runtime | 38 | 41 | 48 | 80 | 42 | 48 | 80 |
 | github.com/kazuph/ikesu/internal/sandbox | 3 | 6 | 0 | 0 | 2 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/screenprompt | 0 | 3 | 13 | 25 | 3 | 13 | 25 |
 | github.com/kazuph/ikesu/internal/server | 226 | 254 | 89 | 160 | 258 | 89 | 160 |
@@ -748,7 +748,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 873 | 980 | 906 | 1273 | 999 | 908 | 1278 |
+| 合計 | 872 | 980 | 908 | 1275 | 999 | 910 | 1280 |
 
 ## 有界全数検査 (1 件)
 

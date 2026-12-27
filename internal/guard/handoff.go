@@ -34,22 +34,37 @@ func Import(t Transfer) *Assets {
 // RebindSocket preserves the marker location inherited by an existing shell.
 // Publication is atomic; a failed handoff can restore the old endpoint.
 func (a *Assets) RebindSocket(socket string) error {
+	_, err := a.RebindSocketWithCheckpoint(socket)
+	return err
+}
+
+// RebindSocketWithCheckpoint captures the pre-rebind checkpoint and rebinds
+// the socket under a single lock, returning the checkpoint so callers can
+// roll back already-rebound panes if a later pane fails.
+func (a *Assets) RebindSocketWithCheckpoint(socket string) (*RuntimeCheckpoint, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	defer a.refreshChanges()
 	if !filepath.IsAbs(socket) {
-		return a.setIssue("引き継ぎ先のソケットは絶対パスで指定してください")
+		const msg = "引き継ぎ先のソケットは絶対パスで指定してください"
+		if err := a.setIssue(msg); err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%s", msg)
+	}
+	checkpoint, err := a.checkpointLocked()
+	if err != nil {
+		return nil, err
 	}
 	// Disabled and never-injected panes must remain free of guard assets.
 	if !a.injected || !a.Config.Active() {
 		a.meta.Socket = socket
-		return nil
+		return checkpoint, nil
 	}
-	checkpoint, err := a.checkpointLocked()
-	if err != nil {
-		return err
+	if err := a.rebindSocket(checkpoint, socket); err != nil {
+		return nil, err
 	}
-	return a.rebindSocket(checkpoint, socket)
+	return checkpoint, nil
 }
 
 func (a *Assets) rebindSocket(checkpoint *RuntimeCheckpoint, socket string) (err error) {
@@ -60,7 +75,6 @@ func (a *Assets) rebindSocket(checkpoint *RuntimeCheckpoint, socket string) (err
 			}
 		}
 	}()
-	old := a.meta.Socket
 	agent := a.active
 	exe, err := os.Executable()
 	if err != nil {
@@ -75,15 +89,14 @@ func (a *Assets) rebindSocket(checkpoint *RuntimeCheckpoint, socket string) (err
 	if err != nil {
 		return err
 	}
+	a.meta.Socket, a.active = socket, ""
 	if err = a.publishRuntime(); err != nil {
 		return err
 	}
-	a.meta.Socket, a.active = socket, ""
 	if agent == "" {
 		return nil
 	}
-	if err := a.sync(agent); err != nil {
-		a.meta.Socket, a.active = old, agent
+	if err := a.syncWithRuntime(agent, true); err != nil {
 		return err
 	}
 	if a.issue != "" || !a.intact() {
