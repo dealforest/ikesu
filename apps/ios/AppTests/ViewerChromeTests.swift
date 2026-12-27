@@ -64,4 +64,178 @@ import IkesuFeatures
         let white = await eventually { (try? self.edgeColor(in: window)).map { $0.r > 240 && $0.g > 240 && $0.b > 240 } == true }
         XCTAssertTrue(white, "HTML の後ろが、システムの地（白）になっていない")
     }
+
+    /// 動画を1つ取り終えて、今出している状態にする（確かめの答えは、引数で決める）
+    private func openedVideo(_ rig: ViewerRig, playable: Bool) async throws -> ViewerModel.Item {
+        rig.probe.setAnswer(playable: playable, seconds: playable ? 3 : 0)
+        let state = try await fetch(rig, kind: "video", mime: "video/mp4", name: "v.mp4", bytes: Data("video".utf8), asked: .video)
+        await rig.viewer.mediaStateChanged(state)
+        switch rig.viewer.presented {
+        case .video(let item)?, .exportOnly(let item, _)?: return item
+        default: throw FakeFailure()
+        }
+    }
+
+    /// 目印（識別子）の付いた、窓の中の部品を1つ。窓の座標での大きさを返す
+    private func frame(of id: String, in window: UIWindow) -> CGRect? {
+        findMarks(id, in: window).first.map { $0.convert($0.bounds, to: nil) }
+    }
+
+    /// 帯の中のボタン（UIKit の _UIButtonBarButton）の、窓での位置。いちばん左が閉じる（SwiftUI の識別子・目印は、帯の中では UIKit の木に届かない）
+    private func leadingBarButtonFrame(in window: UIWindow) -> CGRect? {
+        let frames = allViews(under: window)
+            .filter { String(describing: type(of: $0)).contains("BarButton") }
+            .map { $0.convert($0.bounds, to: nil) }
+        return frames.min { $0.minX < $1.minX }
+    }
+
+    /// 閉じるの位置が出るまで、最大3秒待つ（状態を見て待つ）
+    private func closeFrame(_ window: UIWindow) async -> CGRect? {
+        _ = await eventually { self.leadingBarButtonFrame(in: window) != nil }
+        return leadingBarButtonFrame(in: window)
+    }
+
+    /// 窓の中の部品を全部（自分を含めて）集める
+    private func allViews(under root: UIView) -> [UIView] {
+        var out: [UIView] = []
+        var stack = [root]
+        while let v = stack.popLast() {
+            out.append(v)
+            stack.append(contentsOf: v.subviews)
+        }
+        return out
+    }
+
+    /// 窓の中の、ほかの部品（ボタン）を、識別子の部品の中から探す
+    private func button(under view: UIView) -> UIButton? {
+        var stack: [UIView] = [view]
+        while let current = stack.popLast() {
+            if let button = current as? UIButton { return button }
+            stack.append(contentsOf: current.subviews)
+        }
+        return nil
+    }
+
+    /// 残り時間の要素は、開いている項目のときに出る（文字の中身は、UIKit の木に出ないため、画面の写真で確かめる）
+    func testRemainingTimeTextIsShownForTheOpenedItem() async throws {
+        let rig = try await makeRig()
+        let window = try mountForTest(ViewerHost(viewer: rig.viewer))
+        defer { window.isHidden = true }
+        let item = try await openedImage(rig)
+        XCTAssertFalse(item.remaining.isEmpty, "残り時間の文が空")
+        let shownRemaining = await testMarkAppears("mark.viewer.remaining", in: window)
+        XCTAssertNotNil(shownRemaining, "残り時間が出ていない")
+    }
+
+    /// 期限が切れたら、文だけを出す。残り時間と共有は出さず、閉じるは出す
+    func testExpiredItemShowsOnlyTheMessageAndClose() async throws {
+        let rig = try await makeRig()
+        let window = try mountForTest(ViewerHost(viewer: rig.viewer))
+        defer { window.isHidden = true }
+        let state = try await fetch(rig, kind: "image", mime: "image/png", name: "a.png", bytes: pngBytes)
+        await rig.viewer.mediaStateChanged(state)
+        guard case .done(let origin, _, _, _, _) = state else { throw FakeFailure() }
+        rig.now.date = rig.now.date.addingTimeInterval(60 * 60 * 24 * 365)   // 期限を過ぎさせる
+        await rig.viewer.open(origin)
+        let shownMark1 = await testMarkAppears("mark.viewer.message", in: window)
+        XCTAssertNotNil(shownMark1, "期限切れの文が出ていない")
+        XCTAssertNil(rig.viewer.presented, "期限切れなのに、中身を出している")
+        XCTAssertTrue(findMarks("mark.viewer.remaining", in: window).isEmpty, "期限切れなのに、残り時間を出している")
+        XCTAssertTrue(findMarks("viewer.share", in: window).isEmpty, "期限切れなのに、共有を出している")
+        let shownMark2 = await closeFrame(window)
+        XCTAssertNotNil(shownMark2, "閉じるが無い")
+    }
+
+    /// 開けなかった理由だけの時は、残り時間と共有を出さない（閉じるは出す）
+    func testMessageOnlyHasNoRemainingNorShare() async throws {
+        let rig = try await makeRig()
+        let window = try mountForTest(ViewerHost(viewer: rig.viewer))
+        defer { window.isHidden = true }
+        let state = try await fetch(rig, kind: "image", mime: "image/png", name: "bad.png", bytes: Data("not an image".utf8))
+        await rig.viewer.mediaStateChanged(state)
+        let shownMark3 = await testMarkAppears("mark.viewer.message", in: window)
+        XCTAssertNotNil(shownMark3, "開けなかった文が出ていない")
+        XCTAssertTrue(findMarks("mark.viewer.remaining", in: window).isEmpty, "開けなかったのに、残り時間を出している")
+        XCTAssertTrue(findMarks("viewer.share", in: window).isEmpty, "開けなかったのに、共有を出している")
+        let shownMark4 = await closeFrame(window)
+        XCTAssertNotNil(shownMark4, "閉じるが無い")
+    }
+
+    /// 書き出しだけの面（再生できない動画）は、残り時間と共有を出し、中身の代わりに説明の文を出す
+    func testExportOnlyShowsRemainingAndShareWithTheNote() async throws {
+        let rig = try await makeRig()
+        let window = try mountForTest(ViewerHost(viewer: rig.viewer))
+        defer { window.isHidden = true }
+        _ = try await openedVideo(rig, playable: false)
+        let shownMark5 = await testMarkAppears("viewer.share", in: window)
+        XCTAssertNotNil(shownMark5, "書き出しの共有が出ていない")
+        let shownMark6 = await testMarkAppears("mark.viewer.remaining", in: window)
+        XCTAssertNotNil(shownMark6, "書き出しの残り時間が出ていない")
+        let shownMark7 = await closeFrame(window)
+        XCTAssertNotNil(shownMark7, "閉じるが無い")
+        XCTAssertTrue(findMarks("mark.viewer.sound", in: window).isEmpty, "再生できない動画に、音のボタンを出している")
+    }
+
+    /// 共有は、押した時だけ作って出す（出した時に勝手に走らない）。出す先は、押したボタンを起点にする（iPad の popover の起点）
+    func testShareIsPresentedOnlyAfterTapAndAnchoredOnTheButton() async throws {
+        let rig = try await makeRig()
+        let window = try mountForTest(ViewerHost(viewer: rig.viewer))
+        defer { window.isHidden = true }
+        _ = try await openedImage(rig)
+        let markFound = await testMarkAppears("viewer.share", in: window)
+        let mark = try XCTUnwrap(markFound, "共有が出ていない")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNil(window.rootViewController?.presentedViewController, "押していないのに、共有シートが出た")
+        let shareButton = try XCTUnwrap(button(under: mark), "共有のボタンが無い")
+        shareButton.sendActions(for: .primaryActionTriggered)
+        let presented = await eventually { window.rootViewController?.presentedViewController is UIActivityViewController }
+        XCTAssertTrue(presented, "押したのに、共有シートが出ない")
+        let activity = try XCTUnwrap(window.rootViewController?.presentedViewController as? UIActivityViewController)
+        XCTAssertTrue(activity.popoverPresentationController?.sourceView === shareButton, "共有シートの起点が、押したボタンではない")
+        activity.dismiss(animated: false)
+    }
+
+    /// 閉じるは、どの状態でも同じ場所（左上）にある。状態ごとに、別の試験の組（rig と窓）で1つずつ開く（同じ組で続けて取ると、前の取得の途中の状態と混ざる）
+    func testCloseKeepsTheSameTopLeftPlaceInEveryState() async throws {
+        var places: [String: CGRect] = [:]
+        func record(_ name: String, open: (ViewerRig) async throws -> Void) async throws {
+            let rig = try await makeRig()
+            let window = try mountForTest(ViewerHost(viewer: rig.viewer))
+            defer { window.isHidden = true }
+            try await open(rig)
+            let closeFound = await closeFrame(window)
+            let close = try XCTUnwrap(closeFound, "\(name): 閉じるが無い")
+            places[name] = close
+        }
+        try await record("画像") { rig in _ = try await self.openedImage(rig) }
+        try await record("HTML") { rig in _ = try await self.openedHTML(rig) }
+        try await record("書き出し") { rig in _ = try await self.openedVideo(rig, playable: false) }
+        try await record("開けなかった") { rig in
+            let bad = try await fetch(rig, kind: "image", mime: "image/png", name: "bad.png", bytes: Data("x".utf8))
+            await rig.viewer.mediaStateChanged(bad)
+        }
+        let first = try XCTUnwrap(places["画像"])
+        XCTAssertLessThan(first.minX, 80, "閉じるが左にない")
+        XCTAssertLessThan(first.minY, 120, "閉じるが上にない")
+        for (name, rect) in places {
+            XCTAssertEqual(rect.minX, first.minX, accuracy: 1, "\(name): 閉じるの横の位置が違う")
+            XCTAssertEqual(rect.minY, first.minY, accuracy: 1, "\(name): 閉じるの縦の位置が違う")
+        }
+    }
+
+    /// 中の知らせと「音を出す」は、重ならない（動画を出している間に、知らせを出す）
+    func testNoticeDoesNotOverlapTheSoundButton() async throws {
+        let rig = try await makeRig()
+        let window = try mountForTest(ViewerHost(viewer: rig.viewer))
+        defer { window.isHidden = true }
+        _ = try await openedVideo(rig, playable: true)
+        let soundFound = await testMarkAppears("mark.viewer.sound", in: window)
+        let sound = try XCTUnwrap(soundFound, "音を出すボタンが無い")
+        rig.viewer.linkBlocked()
+        let noticeFound = await testMarkAppears("mark.viewer.notice", in: window)
+        let notice = try XCTUnwrap(noticeFound, "中の知らせが出ていない")
+        let soundRect = sound.convert(sound.bounds, to: nil)
+        let noticeRect = notice.convert(notice.bounds, to: nil)
+        XCTAssertFalse(soundRect.intersects(noticeRect), "中の知らせと「音を出す」が重なっている（音: \(soundRect)・知らせ: \(noticeRect)）")
+    }
 }
