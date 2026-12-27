@@ -238,7 +238,6 @@ struct ScreenView: View {
         }
         .padding()
         .presentationDetents([.medium])
-        .presentationSizing(.fitted)
     }
 
     /// 短いシート（ただ1つ）の中身。ikesu のメニュー・ダイアログ、長押しのメニュー、ペインの文字、PC 名の一覧
