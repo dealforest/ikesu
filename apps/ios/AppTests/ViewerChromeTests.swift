@@ -238,4 +238,19 @@ import IkesuFeatures
         let noticeRect = notice.convert(notice.bounds, to: nil)
         XCTAssertFalse(soundRect.intersects(noticeRect), "中の知らせと「音を出す」が重なっている（音: \(soundRect)・知らせ: \(noticeRect)）")
     }
+
+    /// 「音を出す」は、プレイヤーの下の段にある（プレイヤーの上に重ねない）。プレイヤーの下の辺より下から始まる
+    func testSoundButtonSitsBelowThePlayerNotOverlaid() async throws {
+        let rig = try await makeRig()
+        let window = try mountForTest(ViewerHost(viewer: rig.viewer))
+        defer { window.isHidden = true }
+        _ = try await openedVideo(rig, playable: true)
+        let playerFound = await testMarkAppears("mark.viewer.player", in: window)
+        let player = try XCTUnwrap(playerFound, "動画のプレイヤーが出ていない")
+        let soundFound = await testMarkAppears("mark.viewer.sound", in: window)
+        let sound = try XCTUnwrap(soundFound, "音を出すボタンが無い")
+        let playerRect = player.convert(player.bounds, to: nil)
+        let soundRect = sound.convert(sound.bounds, to: nil)
+        XCTAssertGreaterThanOrEqual(soundRect.minY, playerRect.maxY - 1, "「音を出す」がプレイヤーの上に重なっている（音: \(soundRect)・プレイヤー: \(playerRect)）")
+    }
 }

@@ -12,6 +12,7 @@ struct VideoPlayerView: View {
         VStack(spacing: 12) {
             PlayerRepresentable(url: url, muted: !sound)
                 .frame(maxHeight: .infinity)
+                .background(TestMark(id: "mark.viewer.player"))
             Button(sound ? "音を消す" : "音を出す") { sound.toggle() }
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier("viewer.sound")
