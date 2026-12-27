@@ -574,12 +574,16 @@ func (m *machineClient) input(event input.Event) error {
 						return nil
 					}
 					if event.Mouse.Button == uv.MouseRight {
+						e := m.endpoints[hit.Machine]
+						canSuppress := e != nil && e.connection != nil && endpoint.Allows(e.connection.writer.available, endpoint.MachineGeneration, e.connection.writer.methods, endpoint.WorkspaceMenuClick)
 						if hit.Oyagoi {
-							m.suppressRelease = true
+							if canSuppress {
+								m.suppressRelease = true
+							}
 							return m.openOyagoiMenu(hit.Machine, event.Mouse.X, event.Mouse.Y)
 						}
 						if handled, err := m.openWorkspaceMenu(hit, event); handled || err != nil {
-							if err == nil {
+							if err == nil && canSuppress {
 								m.suppressRelease = true
 							}
 							return err
@@ -707,15 +711,26 @@ func (m *machineClient) sendInput(id string, data []byte) error {
 	return e.connection.enqueue(msg{Type: "input", Data: base64.StdEncoding.EncodeToString(data)})
 }
 
+func endpointSidebarRowY(in render.Input, target render.SidebarRow) (int, bool) {
+	top := 0
+	if in.State != nil && in.State.Mobile() && in.MobileSwitcher {
+		// The narrow switcher draws the endpoint's sidebar below its header.
+		in, top = render.MobileSwitcherInput(in), render.MobileSwitcherRect(in.State).Y
+	}
+	for _, position := range render.SidebarViewForInput(in).Rows {
+		if position.Row == target {
+			return position.Y + top, true
+		}
+	}
+	return 0, false
+}
+
 func (m *machineClient) openWorkspaceMenu(hit render.MachineHit, event input.Event) (bool, error) {
 	if hit.Right || hit.Workspace == 0 {
 		return false, nil
 	}
 	e := m.endpoints[hit.Machine]
 	if e == nil || e.connection == nil || e.snapshot == nil || e.snapshot.State == nil {
-		return false, nil
-	}
-	if !endpoint.Allows(e.connection.writer.available, endpoint.MachineGeneration, e.connection.writer.methods, "workspace_menu") {
 		return false, nil
 	}
 	var target *model.Workspace
@@ -730,8 +745,20 @@ func (m *machineClient) openWorkspaceMenu(hit render.MachineHit, event input.Eve
 			}
 		}
 	}
-	if target == nil || target.Generation == "" {
+	if target == nil {
+		// Target workspace disappeared; never fall back to raw coordinates that
+		// could target a shifted neighbor workspace.
+		return true, nil
+	}
+	if !endpoint.Allows(e.connection.writer.available, endpoint.MachineGeneration, e.connection.writer.methods, "workspace_menu") || target.Generation == "" {
 		return false, nil
+	}
+	// Servers predating WorkspaceMenuClick do not clear justOpened on menu press,
+	// so keep coordinate input when the row is visible in the server's viewport.
+	if !endpoint.Allows(e.connection.writer.available, endpoint.MachineGeneration, e.connection.writer.methods, endpoint.WorkspaceMenuClick) {
+		if _, visible := endpointSidebarRowY(*e.snapshot, hit.Row); visible {
+			return false, nil
+		}
 	}
 	return true, e.connection.enqueue(msg{
 		Type:                "workspace_menu",
@@ -771,29 +798,20 @@ func (m *machineClient) sidebarBytes(hit render.MachineHit, event input.Event) (
 	if e.connection == nil || e.snapshot == nil {
 		return nil, nil
 	}
-	in, top := *e.snapshot, 0
-	if in.State != nil && in.State.Mobile() && in.MobileSwitcher {
-		// The narrow switcher draws the endpoint's sidebar below its header.
-		in, top = render.MobileSwitcherInput(in), render.MobileSwitcherRect(in.State).Y
+	rowY, ok := endpointSidebarRowY(*e.snapshot, hit.Row)
+	if !ok {
+		return nil, fmt.Errorf("unsupported sidebar row outside endpoint viewport")
 	}
-	view := render.SidebarViewForInput(in)
-	for _, position := range view.Rows {
-		if position.Row != hit.Row {
-			continue
-		}
-		position.Y += top
-		var button, x, y int
-		var final byte
-		if _, err := fmt.Sscanf(string(event.Raw), "\x1b[<%d;%d;%d%c", &button, &x, &y, &final); err != nil {
-			return nil, fmt.Errorf("unsupported sidebar mouse encoding")
-		}
-		x, y, err := m.sidebarMousePosition(e, event, position.Y)
-		if err != nil {
-			return nil, err
-		}
-		return []byte(fmt.Sprintf("\x1b[<%d;%d;%d%c", button, x, y, final)), nil
+	var button, x, y int
+	var final byte
+	if _, err := fmt.Sscanf(string(event.Raw), "\x1b[<%d;%d;%d%c", &button, &x, &y, &final); err != nil {
+		return nil, fmt.Errorf("unsupported sidebar mouse encoding")
 	}
-	return nil, fmt.Errorf("unsupported sidebar row outside endpoint viewport")
+	x, y, err := m.sidebarMousePosition(e, event, rowY)
+	if err != nil {
+		return nil, err
+	}
+	return []byte(fmt.Sprintf("\x1b[<%d;%d;%d%c", button, x, y, final)), nil
 }
 
 func remoteImagePasteKey(c config.Config, key uv.Key, prefix bool) bool {

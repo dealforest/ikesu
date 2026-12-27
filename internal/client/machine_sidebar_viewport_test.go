@@ -368,3 +368,122 @@ func TestMachineSidebarScrolledRealServerOpensAndActivatesWorkspaceMenu(t *testi
 		return local.snapshot.Dialog != nil && local.snapshot.Dialog.Title == "Rename workspace" && local.snapshot.Dialog.Input == wantName
 	})
 }
+
+func TestMachineSidebarOldServerWithoutWorkspaceMenuClickPreservesCoordinateBehavior(t *testing.T) {
+	m, localConn, _, localState, _ := newScrolledSidebarClient(t)
+	// Simulate an older server that supports workspace_menu but not WorkspaceMenuClick.
+	oldMethods := make([]string, 0, len(localConn.writer.methods))
+	for _, method := range localConn.writer.methods {
+		if method != endpoint.WorkspaceMenuClick {
+			oldMethods = append(oldMethods, method)
+		}
+	}
+	localConn.writer.methods = oldMethods
+
+	// 1) Visible workspace right-click on old server uses coordinate input and does not suppress release.
+	var visibleHit *render.MachineHit
+	for i := range m.sidebar.Hits {
+		h := &m.sidebar.Hits[i]
+		if !h.Right && h.Machine == "local" && h.Workspace != 0 && h.Row.Kind == render.RowWorkspace &&
+			hasRowInEndpointViewport(*m.endpoints["local"].snapshot, h.Row) {
+			cp := *h
+			visibleHit = &cp
+			break
+		}
+	}
+	if visibleHit == nil {
+		t.Fatal("missing visible local workspace hit")
+	}
+	clearQueue(localConn)
+	m.suppressRelease = false
+	if err := m.input(mouseEvent(t, fmt.Sprintf("\x1b[<2;%d;%dM", visibleHit.Rect.X+2, visibleHit.Rect.Y+1))); err != nil {
+		t.Fatalf("old-server visible right-click failed: %v", err)
+	}
+	if msgs := snapshotQueue(localConn); len(msgs) != 1 || msgs[0].Type != "input" {
+		t.Fatalf("old-server visible right-click sent %+v, want coordinate input", msgs)
+	}
+	if m.suppressRelease {
+		t.Fatal("old-server visible right-click must not suppress release")
+	}
+
+	// 2) Visible active workspace left-click release on old server uses coordinate press+release.
+	clearQueue(localConn)
+	if err := m.input(mouseEvent(t, fmt.Sprintf("\x1b[<0;%d;%dM", visibleHit.Rect.X+2, visibleHit.Rect.Y+1))); err != nil {
+		t.Fatalf("old-server visible left-press failed: %v", err)
+	}
+	if err := m.input(mouseEvent(t, fmt.Sprintf("\x1b[<0;%d;%dm", visibleHit.Rect.X+2, visibleHit.Rect.Y+1))); err != nil {
+		t.Fatalf("old-server visible left-release failed: %v", err)
+	}
+	if msgs := snapshotQueue(localConn); len(msgs) != 1 || msgs[0].Type != "input" {
+		t.Fatalf("old-server visible left-click sent %+v, want coordinate input", msgs)
+	}
+
+	// 3) Out-of-viewport workspace right-click on old server falls back to workspace_menu RPC
+	// without suppressing the triggering release (so old server's justOpened absorbs it).
+	var hiddenHit *render.MachineHit
+	for scroll := 0; scroll <= m.sidebar.MaxScroll && hiddenHit == nil; scroll++ {
+		m.sidebar.Scroll = scroll
+		if err := m.paint(); err != nil {
+			t.Fatal(err)
+		}
+		for i := range m.sidebar.Hits {
+			h := &m.sidebar.Hits[i]
+			if !h.Right && h.Machine == "local" && h.Workspace != 0 && h.Row.Kind == render.RowWorkspace &&
+				!hasRowInEndpointViewport(*m.endpoints["local"].snapshot, h.Row) {
+				cp := *h
+				hiddenHit = &cp
+				break
+			}
+		}
+	}
+	if hiddenHit == nil {
+		t.Fatal("missing out-of-viewport local workspace hit")
+	}
+	clearQueue(localConn)
+	m.suppressRelease = false
+	if err := m.input(mouseEvent(t, fmt.Sprintf("\x1b[<2;%d;%dM", hiddenHit.Rect.X+2, hiddenHit.Rect.Y+1))); err != nil {
+		t.Fatalf("old-server hidden right-click failed: %v", err)
+	}
+	wantWS := localState.Workspaces[hiddenHit.Row.Ws]
+	if msgs := snapshotQueue(localConn); len(msgs) != 1 || msgs[0].Type != "workspace_menu" || msgs[0].Workspace != wantWS.ID {
+		t.Fatalf("old-server hidden right-click sent %+v, want workspace_menu for ws=%d", msgs, wantWS.ID)
+	}
+	if m.suppressRelease {
+		t.Fatal("old-server hidden right-click must not suppress release")
+	}
+}
+
+func TestMachineSidebarDisappearedWorkspaceDoesNotFallbackToNeighbor(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("legacy=%t", legacy), func(t *testing.T) {
+			m, localConn, _, localState, _ := newScrolledSidebarClient(t)
+			if legacy {
+				localConn.writer.methods = []string{"input", "rendered"}
+			}
+			var hit *render.MachineHit
+			for i := range m.sidebar.Hits {
+				h := &m.sidebar.Hits[i]
+				if !h.Right && h.Machine == "local" && h.Workspace == localState.Workspaces[0].ID && h.Row.Kind == render.RowWorkspace {
+					cp := *h
+					hit = &cp
+					break
+				}
+			}
+			if hit == nil {
+				t.Fatal("missing active workspace hit")
+			}
+			if err := m.input(mouseEvent(t, fmt.Sprintf("\x1b[<0;%d;%dM", hit.Rect.X+2, hit.Rect.Y+1))); err != nil {
+				t.Fatalf("left press failed: %v", err)
+			}
+			// Remove the pressed workspace so the next workspace shifts into row index 0.
+			localState.Workspaces = localState.Workspaces[1:]
+			clearQueue(localConn)
+			if err := m.input(mouseEvent(t, fmt.Sprintf("\x1b[<0;%d;%dm", hit.Rect.X+2, hit.Rect.Y+1))); err != nil {
+				t.Fatalf("left release after workspace disappeared failed: %v", err)
+			}
+			if msgs := snapshotQueue(localConn); len(msgs) != 0 {
+				t.Fatalf("disappeared workspace release sent messages to neighbor: %+v", msgs)
+			}
+		})
+	}
+}
