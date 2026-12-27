@@ -71,6 +71,8 @@ final class FrameGate<Element: Sendable>: Sendable {
 
     var accepted: Int { state.withLock { $0.accepted } }
     var lost: Bool { state.withLock { $0.lost } }
+    /// 入力を閉じたか（試験が、閉じた後に読み手を取り消すことを確かめるための読み取り専用の口）
+    var isClosed: Bool { state.withLock { $0.closed } }
 }
 
 /// 送り役の終わり方。入力を閉じる前に決めておく（読み手が閉じた入力を見た時に、理由を読めるように）
@@ -85,6 +87,8 @@ struct TrackedInputs<Element: Sendable>: AsyncSequence, Sendable {
     let base: AsyncStream<Element>
     /// 送り役の終わり方。失敗・取り消しで閉じる前に、その理由を入れる（閉じた後に読み手が読んでも、理由が残っている）
     let senderEnd: OSAllocatedUnfairLock<SenderEnd>
+    /// 入力を閉じたかを見る口（試験用。読むだけで、入力には触らない）
+    let isClosed: @Sendable () -> Bool
     /// 終わりまで読んだ: 送り役がふつうに終わって閉じた後に、読み手が nil を受け取り、読み手の Task が取り消されていない時だけ true
     let readToEnd = OSAllocatedUnfairLock(initialState: false)
 
@@ -236,7 +240,7 @@ final class TranscriptionRun<Steps: RecognitionSteps>: TranscriptionPort {
             // 進め役: 認識を進める。終わりまで読まずに返ったら失敗
             group.addTask {
                 guard !work.withLock({ $0.ended }) else { return .success(nil) }
-                let tracked = TrackedInputs(base: inputs.stream, senderEnd: senderEnd)
+                let tracked = TrackedInputs(base: inputs.stream, senderEnd: senderEnd, isClosed: { inputs.isClosed })
                 do {
                     try await steps.analyze(tracked)
                     // 送り役が失敗して閉じた入力を、途中まで読んで返った: 送り役の理由を、空の文で隠さない

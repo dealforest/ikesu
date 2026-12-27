@@ -58,6 +58,7 @@ private final class FakeSteps: RecognitionSteps, Sendable {
 
     private struct State: Sendable {
         var counts = Counts()
+        var closedBeforeCancel: Bool?      // 読み取りの子を取り消す前に、入力が閉じていたか（childCancelled の時だけ）
         var received: [Int] = []
         var sawCancelled: [Bool] = []      // 門で待っていた子が戻った時に、その子が取り消されていたか
         var analyzeFinished = false
@@ -97,6 +98,7 @@ private final class FakeSteps: RecognitionSteps, Sendable {
     var analyzeExited: Bool { state.withLock { $0.analyzeExited } }
     var readExited: Bool { state.withLock { $0.readExited } }
     var flushes: Int { state.withLock { $0.flushes } }
+    var closedBeforeCancel: Bool? { state.withLock { $0.closedBeforeCancel } }
 
     /// 門で待っている子を、開ける（以後の待ちも通る）
     func open() { release.open() }
@@ -154,9 +156,21 @@ private final class FakeSteps: RecognitionSteps, Sendable {
             break
         case .childCancelled:
             // 読み取りだけを子の Task に任せ、その子を取り消して、analyze は何事もなく返る（OS の段が、読みを途中で止めた形）
-            await release.wait()   // 試験が開けるまで待つ（送り役が終わって閉じた後に、取り消しが起きる順にするため）
-            let child = Task { for await input in inputs { state.withLock { $0.received.append(input) } } }
+            await release.wait()   // 試験が開けるまで待つ
+            // 入力が閉じるまで待つ（閉じたのを確かめてから、子を取り消す。閉じずに取り消す順は試さない）
+            var spins = 0
+            while !inputs.isClosed() && spins < 2000 { spins += 1; await Task.yield() }
+            state.withLock { $0.closedBeforeCancel = inputs.isClosed() }
+            let go = TestGate()   // 子は、取り消しを済ませてから読み始める（取り消しの前に読まない）
+            let child = Task {
+                await go.wait()
+                for await input in inputs {
+                    if Task.isCancelled { break }   // 取り消された読み手は、受け取った入力も記録せずに止まる
+                    state.withLock { $0.received.append(input) }
+                }
+            }
             child.cancel()
+            go.open()
             await child.value
         }
         if analyzePlan.gated { await hold() }
@@ -650,11 +664,11 @@ private func collect<S: RecognitionSteps>(_ run: TranscriptionRun<S>) -> (box: O
         run.append(frame())
         run.begin()
         run.endAudio()
-        let senderDone = await settle { fake.flushes == 1 }   // 送り役が、変換の終わりまで済ませた（この後に、ふつうに閉じる）
-        XCTAssertTrue(senderDone)
-        fake.open()   // 読み手の取り消しは、送り役が閉じた後に起きる
+        fake.open()   // 読み手の取り消しの順は、fake の中で決める（入力が閉じるまで待ち、閉じたのを確かめてから、子を取り消す）
         let end = await run.result()
         XCTAssertEqual(end, .failed(""), "読み手が取り消されて戻った。終わりまで読んだ、とは数えない")
+        XCTAssertEqual(fake.closedBeforeCancel, true, "入力が閉じる前に、読み手を取り消した")
+        XCTAssertEqual(fake.received, [], "取り消した後に、読み手が入力を読んだ")
     }
 
     /// 契約: 認識器の入口に入った後で取り消しが来ても、作業は始めず、子の Task は残らない（OS の段の、待ちの途中の取り消し）
@@ -679,7 +693,7 @@ private func collect<S: RecognitionSteps>(_ run: TranscriptionRun<S>) -> (box: O
     func testCallsAfterCancelNowNeverStart() async {
         let fake = FakeSteps()
         await fake.cancelNow()
-        let inputs = TrackedInputs(base: AsyncStream<Int> { $0.finish() }, senderEnd: OSAllocatedUnfairLock(initialState: SenderEnd.finished))
+        let inputs = TrackedInputs(base: AsyncStream<Int> { $0.finish() }, senderEnd: OSAllocatedUnfairLock(initialState: SenderEnd.finished), isClosed: { true })
         do {
             try await fake.analyze(inputs)
             XCTFail("取り消しの後の analyze が、戻った")
