@@ -3,37 +3,36 @@ name: Assure delta
 # workflow_run runs this file as it is on the default branch after CI
 # finishes for a pull request, so a PR cannot edit the audit that judges it.
 # GitHub blocks pull_request_target on public repositories by default; this
-# trigger needs no policy exception. The PR tree is only read and
-# type-checked by tools built from the base. No step may run PR code here:
-# this job holds a token that can write commit statuses, and it runs in the
-# default branch's context, where PR code could reach the Actions runtime
-# and caches the release workflows restore. Checks that run PR code (the
-# checker against the base tests) live in ci.yml.
+# trigger needs no policy exception. The workflow splits privileges across
+# three jobs so the runner that checks out and type-checks the PR merge tree
+# holds only contents: read (no status write token or secrets), while only
+# checkout-free jobs hold statuses: write. No step may run PR code here;
+# checks that run PR code (the checker against the base tests) live in ci.yml.
 on:
   workflow_run:
     workflows: [CI]
     types: [completed]
 
-permissions:
-  contents: read
-  pull-requests: read
-  statuses: write
+permissions: {}
 
 jobs:
-  assure-delta:
+  identify:
     if: github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+      statuses: write
+    outputs:
+      head: ${{ steps.identify.outputs.head }}
+      pr: ${{ steps.identify.outputs.pr }}
+      base: ${{ steps.identify.outputs.base }}
+      merge_ref: ${{ steps.identify.outputs.merge_ref }}
     env:
       ASSURE_HEAD: ${{ github.event.workflow_run.head_sha }}
-      GOTOOLCHAIN: local
-      GOWORK: 'off'
-      GOFLAGS: -mod=readonly
-      CGO_ENABLED: '0'
-      GOPROXY: https://proxy.golang.org
-      GOVCS: '*:off'
     steps:
       - name: Identify the pull request and mark the audit pending
+        id: identify
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -87,21 +86,53 @@ jobs:
           # Verified below: parent 1 is the base and parent 2 the PR head.
           ASSURE_MERGE_REF="refs/pull/$ASSURE_PR/merge"
           {
-            echo "ASSURE_PR=$ASSURE_PR"
-            echo "ASSURE_BASE=$ASSURE_BASE"
-            echo "ASSURE_MERGE_REF=$ASSURE_MERGE_REF"
-          } >> "$GITHUB_ENV"
+            echo "head=$ASSURE_HEAD"
+            echo "pr=$ASSURE_PR"
+            echo "base=$ASSURE_BASE"
+            echo "merge_ref=$ASSURE_MERGE_REF"
+          } >> "$GITHUB_OUTPUT"
           gh api "repos/$GITHUB_REPOSITORY/statuses/$ASSURE_HEAD" -f state=pending -f context=assure-delta \
             -f target_url="$RUN_URL" -f description='auditing the PR merge tree' >/dev/null
+      - name: Report identification failure on the PR head
+        if: (failure() || cancelled()) && env.ASSURE_HEAD != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          [[ $ASSURE_HEAD =~ ^[0-9a-f]{40}$ ]] || exit 0
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$ASSURE_HEAD" -f state=failure -f context=assure-delta \
+            -f target_url="$RUN_URL" -f description='assure-delta identification failure' >/dev/null
+
+  assure-delta:
+    needs: identify
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      ASSURE_HEAD: ${{ needs.identify.outputs.head }}
+      ASSURE_PR: ${{ needs.identify.outputs.pr }}
+      ASSURE_BASE: ${{ needs.identify.outputs.base }}
+      ASSURE_MERGE_REF: ${{ needs.identify.outputs.merge_ref }}
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      GOFLAGS: -mod=readonly
+      CGO_ENABLED: '0'
+      GOPROXY: https://proxy.golang.org
+      GOVCS: '*:off'
+    steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.ASSURE_BASE }}
           path: base
           fetch-depth: 0
           persist-credentials: false
-      # Safe here because this job only reads and type-checks the PR tree with
-      # base tools and never executes PR code. Remove allow-unsafe-pr-checkout
-      # if any step that runs PR code is ever added.
+      # Safe here because this job holds only contents: read (no status write
+      # token or secrets), only reads and type-checks the PR tree with base
+      # tools, and never executes PR code. Remove allow-unsafe-pr-checkout if
+      # any step that runs PR code is ever added.
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.ASSURE_MERGE_REF }}
@@ -172,15 +203,65 @@ jobs:
           "$RUNNER_TEMP/ikesu-ledger" delta --root "$GITHUB_WORKSPACE/merged" \
             --base "$ASSURE_BASE" --head "$ASSURE_MERGE" \
             --vet-json "linux/amd64=$RUNNER_TEMP/linux.json" --vet-json "darwin/arm64=$RUNNER_TEMP/darwin.json"
+
+  report:
+    needs: [identify, assure-delta]
+    if: always() && github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    env:
+      ASSURE_HEAD: ${{ needs.identify.outputs.head }}
+    steps:
+      - name: Download the audited PR identity
+        if: needs.identify.result == 'success' && needs.assure-delta.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: assure-run-identity-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/identity
       - name: Report the audit result on the PR head
         if: always() && env.ASSURE_HEAD != ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          JOB_STATUS: ${{ job.status }}
+          IDENTIFY_RESULT: ${{ needs.identify.result }}
+          AUDIT_RESULT: ${{ needs.assure-delta.result }}
+          ASSURE_PR: ${{ needs.identify.outputs.pr }}
+          ASSURE_BASE: ${{ needs.identify.outputs.base }}
+          IDENTITY_FILE: ${{ runner.temp }}/identity/assure-run-identity.json
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           state=failure
-          [[ $JOB_STATUS == success ]] && state=success
+          description="assure-delta failure"
+          if [[ $IDENTIFY_RESULT == success && $AUDIT_RESULT == success ]]; then
+            if [[ $ASSURE_PR =~ ^[1-9][0-9]*$ && $ASSURE_BASE =~ ^[0-9a-f]{40}$ && $ASSURE_HEAD =~ ^[0-9a-f]{40}$ ]] &&
+               [[ -f $IDENTITY_FILE ]] &&
+               jq -e --arg repo "$GITHUB_REPOSITORY" --argjson pr "$ASSURE_PR" \
+                 --arg base "$ASSURE_BASE" --arg head "$ASSURE_HEAD" \
+                 --argjson run "$RUN_ID" --argjson attempt "$RUN_ATTEMPT" \
+                 '
+                   type == "object"
+                   and (keys | sort) == ["attempt", "base", "head", "merge", "pr", "repo", "run"]
+                   and .repo == $repo
+                   and .pr == $pr
+                   and .base == $base
+                   and .head == $head
+                   and (.merge | type == "string" and test("^[0-9a-f]{40}$"))
+                   and .run == $run
+                   and .attempt == $attempt
+                 ' "$IDENTITY_FILE" >/dev/null; then
+              state=success
+              description="assure-delta success"
+            else
+              description="assure-delta identity verification failed"
+            fi
+          fi
           gh api "repos/$GITHUB_REPOSITORY/statuses/$ASSURE_HEAD" -f state="$state" -f context=assure-delta \
-            -f target_url="$RUN_URL" -f description="assure-delta $JOB_STATUS" >/dev/null
+            -f target_url="$RUN_URL" -f description="$description" >/dev/null
+          if [[ $IDENTIFY_RESULT == success && $AUDIT_RESULT == success && $state != success ]]; then
+            echo "$description" >&2
+            exit 1
+          fi
