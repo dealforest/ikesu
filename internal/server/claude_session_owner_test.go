@@ -41,7 +41,11 @@ func newClaudePair(t *testing.T, firstArgs ...string) *claudePair {
 	t.Cleanup(s.ledgerWG.Wait)
 	t.Cleanup(s.flushClosedSpaces)
 	cwd := s.app.State().Workspaces[0].Cwd
-	argv := append([]string{"/bin/sh", "-c", "read line", "claude"}, firstArgs...)
+	claude := filepath.Join(home, "claude") // what the pane runs is named claude
+	if err := os.Symlink("/bin/sh", claude); err != nil {
+		t.Fatal(err)
+	}
+	argv := append([]string{claude, "-c", "read line", "claude"}, firstArgs...)
 	if _, err := s.sup.SpawnWith(1, cwd, 80, 24, []string{"HOME=" + home}, argv); err != nil {
 		t.Fatal(err)
 	}
@@ -53,6 +57,7 @@ func newClaudePair(t *testing.T, firstArgs ...string) *claudePair {
 	if len(ids) != 2 || s.sup.Get(ids[1]) == nil {
 		t.Fatal("second pane was not started", ids)
 	}
+	s.observedStart = map[int]time.Time{}
 	c := &claudePair{t: t, s: s, root: filepath.Join(home, ".claude"), first: ids[0], second: ids[1]}
 	for _, pid := range ids {
 		s.sup.Get(pid).SetAgent("claude")
@@ -238,6 +243,39 @@ func TestClaudeKnownSessionIsKept(t *testing.T) {
 			c.want("second-session", "second-session")
 		}
 	})
+	t.Run("resumed the conversation that began just now", func(t *testing.T) {
+		c := newClaudePair(t, "--resume", "new-session")
+		c.conversation("new-session")
+		for range 3 {
+			c.s.observeAgentSessions()
+			c.want("new-session", "")
+		}
+	})
+	t.Run("read from its record, next to a half written one", func(t *testing.T) {
+		c := newClaudePair(t)
+		c.processRecord(c.first, "first-session")
+		c.processRecord(c.second, "second-session")
+		c.s.observeAgentSessions()
+		if err := os.Remove(c.recordPath(c.first)); err != nil {
+			t.Fatal(err)
+		}
+		c.write(c.recordPath(c.second), []byte(`{"pid":`))
+		c.s.observeAgentSessions()
+		c.want("first-session", "second-session")
+	})
+	t.Run("read from its record, then continued in the other pane too", func(t *testing.T) {
+		c := newClaudePair(t)
+		c.processRecord(c.first, "first-session")
+		c.s.observeAgentSessions()
+		if err := os.Remove(c.recordPath(c.first)); err != nil {
+			t.Fatal(err)
+		}
+		c.processRecord(c.second, "first-session")
+		for range 2 {
+			c.s.observeAgentSessions()
+			c.want("first-session", "first-session")
+		}
+	})
 	t.Run("resumed next to an unidentified neighbour", func(t *testing.T) {
 		c := newClaudePair(t, "--resume", "resumed-session")
 		c.conversation("new-session")
@@ -296,42 +334,110 @@ func TestClaudeGuessStillWorksForASinglePane(t *testing.T) {
 	c.want("first-session", "second-session")
 }
 
-// A space closed by an older server holds the neighbour's id.
-func TestClosedSpaceGivesBackTheSessionOfALivePane(t *testing.T) {
+// A guess has to stay the only candidate.
+func TestClaudeGuessIsWithdrawnWhenItBecomesAmbiguous(t *testing.T) {
 	teststate.Lock(t)
 	c := newClaudePair(t)
-	c.processRecord(c.first, "first-session")
 	c.processRecord(c.second, "second-session")
-	closed := func(pane int, id, how string, at time.Time) closedSpaceEntry {
-		return closedSpaceEntry{ID: fmt.Sprint("entry-", pane), ClosedAt: at, Reason: "closed", Workspace: session.Workspace{Cwd: "/", Tabs: []session.Tab{{Panes: []session.Pane{
-			{ID: pane, Agent: "claude", SessionKind: "id", SessionID: id, SessionStartSource: how},
-		}}}}}
-	}
-	now := time.Now().Add(time.Second)
-	c.s.closedSpaces.loaded = true
-	c.s.closedSpaces.entries = []closedSpaceEntry{
-		closed(91, "first-session", "", now),
-		closed(92, "own-session", "", now),
-		closed(93, "first-session", "resume", now),              // opened on purpose
-		closed(94, "first-session", "", now.Add(-24*time.Hour)), // its own, continued in the live pane later
-		closed(95, "first-session", "", now),
-	}
-	c.s.closedSpaces.entries[4].OwnSessions = true // written by this version
+	c.conversation("first-session")
 	c.s.observeAgentSessions()
-	c.s.flushClosedSpaces()
-	data, err := os.ReadFile(closedSpacesPath(c.s.dir))
-	if err != nil {
-		t.Fatal(err)
+	c.want("first-session", "second-session")
+	c.conversation("one-more-session")
+	for range 3 {
+		c.s.observeAgentSessions()
+		c.want("", "second-session")
 	}
-	var kept []closedSpaceEntry
-	if err := json.Unmarshal(data, &kept); err != nil {
-		t.Fatal(err)
+}
+
+// The session of the process that ran in the pane before is not the one of the
+// Claude started there now.
+func TestClaudeStartedAgainInThePaneLosesTheOldSession(t *testing.T) {
+	teststate.Lock(t)
+	for _, test := range []struct {
+		name string
+		args []string
+		pid  func(*claudePair) int
+		want string
+	}{
+		{name: "new", want: ""},
+		{name: "resumed", args: []string{"--resume", "resumed-session"}, want: "resumed-session"},
+		{name: "forked", args: []string{"--resume", "old-session", "--fork-session"}, want: ""},
+		{name: "only a shell runs", pid: func(c *claudePair) int { return c.second }, want: "old-session"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := newClaudePair(t, test.args...)
+			pid := c.first
+			if test.pid != nil {
+				pid = test.pid(c)
+			}
+			old := tui.AgentRecord{Agent: "claude", Kind: "id", Value: "old-session", Source: claudeRecordSource}
+			c.s.app.RecordSession(pid, old)
+			c.s.ledgerPut(pid, old)
+			c.s.observedStart[pid] = c.start(pid).Add(-time.Hour)
+			for range 2 {
+				c.s.observeAgentSessions()
+				if got := c.value(pid); got != test.want {
+					t.Fatalf("session = %q, want %q", got, test.want)
+				}
+			}
+			if file, ledger := c.saved(pid); file != test.want || ledger != test.want {
+				t.Fatalf("saved %q, %q, want %q", file, ledger, test.want)
+			}
+		})
 	}
-	var got []string
-	for _, e := range kept {
-		got = append(got, e.Workspace.Tabs[0].Panes[0].SessionID)
+}
+
+// A space closed right after the server was replaced: what the older server
+// recorded is looked at once more while the process still runs.
+func TestClosingASpaceAsksClaudeOnceMore(t *testing.T) {
+	teststate.Lock(t)
+	c := newClaudePair(t)
+	c.s.app.RecordSession(c.first, tui.AgentRecord{Agent: "claude", Kind: "id", Value: "second-session", Source: "observed:file"})
+	c.s.observedStart[c.first] = c.start(c.first)
+	c.processRecord(c.first, "first-session")
+	c.processRecord(c.second, "second-session") // nothing is recorded for this pane yet
+	f := c.s.app.State().Snapshot()
+	c.s.recordClosedSpace(f.Workspaces[0], "label", "closed")
+	got := map[int]string{}
+	for _, p := range c.s.closedSpaceEntries()[0].Workspace.Tabs[0].Panes {
+		got[p.ID] = p.SessionID
 	}
-	if want := ",own-session,first-session,first-session,first-session"; strings.Join(got, ",") != want {
-		t.Fatalf("closed sessions = %q, want %q", strings.Join(got, ","), want)
+	if got[c.first] != "first-session" || got[c.second] != "second-session" {
+		t.Fatalf("closed sessions = %v", got)
+	}
+}
+
+// An older server may have given a closed pane the session of a pane that is
+// still open. Nothing in the record tells, so it is kept, but not opened twice.
+func TestReopenedSpaceDoesNotOpenALiveSessionAgain(t *testing.T) {
+	teststate.Lock(t)
+	for _, test := range []struct{ closed, want string }{{"first-session", ""}, {"own-session", "own-session"}} {
+		t.Run(test.closed, func(t *testing.T) {
+			c := newClaudePair(t)
+			c.processRecord(c.first, "first-session")
+			c.s.observeAgentSessions()
+			cwd := c.cwd(c.first)
+			f := c.s.app.State().Snapshot()
+			ws := f.Workspaces[0]
+			ws.ID, ws.Cwd = 91, cwd
+			ws.Tabs = ws.Tabs[:1]
+			ws.Tabs[0].ID = 91
+			ws.Tabs[0].Layout = &session.Node{Leaf: 91}
+			ws.Tabs[0].Order, ws.Tabs[0].Focused = []int{91}, 91
+			ws.Tabs[0].Panes = []session.Pane{{ID: 91, Cwd: cwd, Agent: "claude", SessionKind: "id", SessionID: test.closed}}
+			c.s.closedSpaces.loaded = true
+			c.s.closedSpaces.entries = []closedSpaceEntry{{ID: "entry", ClosedAt: time.Now(), Reason: "closed", Workspace: ws}}
+			index, err := c.s.reopenClosedSpace("entry")
+			if err != nil {
+				t.Fatal(err)
+			}
+			pid := c.s.app.State().Workspaces[index].Tabs[0].Layout.PaneIDs()[0]
+			if got := c.value(pid); got != test.want {
+				t.Fatalf("reopened session = %q, want %q", got, test.want)
+			}
+			if got := c.value(c.first); got != "first-session" {
+				t.Fatalf("live session = %q", got)
+			}
+		})
 	}
 }

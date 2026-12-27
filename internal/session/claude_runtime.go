@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kazuph/ikesu/internal/detect"
 	"github.com/kazuph/ikesu/internal/platform"
 )
 
@@ -36,21 +37,38 @@ func ObserveClaudeSession(cwd string, start time.Time, job platform.ForegroundJo
 		return id, evidence
 	}
 	id, ok := observeClaudeRoot(root, cwd, start)
-	if !ok || claudeRunsElsewhere(root, id, job) {
+	if !ok || claudeRunsElsewhere(root, id, job, true) {
 		return "", ClaudeUndetermined
 	}
 	// A resumed conversation began long ago: the one that began near this start
-	// is of someone else. A fork is a new conversation.
-	if resumed, ok := ObserveCmdline(job); ok && resumed != id && !hasArg(job, "--fork-session") {
+	// is of someone else.
+	if resumed, ok := ObserveCmdline(job); ok && resumed != id {
 		return "", ClaudeUndetermined
 	}
 	return id, ClaudeGuessed
 }
 
+// RecordedClaudeSession only reads Claude's own record of the process.
+func RecordedClaudeSession(cwd string, start time.Time, job platform.ForegroundJob, environment []string) (string, ClaudeEvidence) {
+	return observeClaudeRuntime(claudeRoot(environment), cwd, start, job)
+}
+
 // ClaudeSessionRunsElsewhere reports whether a live Claude process outside job
 // records that it is in the session.
 func ClaudeSessionRunsElsewhere(id string, job platform.ForegroundJob, environment []string) bool {
-	return claudeRunsElsewhere(claudeRoot(environment), id, job)
+	return claudeRunsElsewhere(claudeRoot(environment), id, job, false)
+}
+
+// ClaudeRuns reports whether a process of job is Claude itself, not only a
+// shell or an editor in a pane where Claude was.
+func ClaudeRuns(job platform.ForegroundJob) bool {
+	return slices.ContainsFunc(job.Processes, func(p platform.ForegroundProcess) bool {
+		argv0 := ""
+		if len(p.Argv) > 0 {
+			argv0 = p.Argv[0]
+		}
+		return detect.Identify(p.Name, argv0) == "claude"
+	})
 }
 
 func claudeRoot(environment []string) string {
@@ -70,10 +88,6 @@ func claudeRoot(environment []string) string {
 		home, _ = os.UserHomeDir()
 	}
 	return filepath.Join(home, ".claude")
-}
-
-func hasArg(job platform.ForegroundJob, arg string) bool {
-	return slices.ContainsFunc(job.Processes, func(p platform.ForegroundProcess) bool { return slices.Contains(p.Argv, arg) })
 }
 
 type claudeRecord struct {
@@ -125,13 +139,13 @@ func observeClaudeRuntime(root, cwd string, start time.Time, job platform.Foregr
 	return "", ClaudeUndetermined
 }
 
-// claudeRunsElsewhere also says yes when the record of a live process cannot be
-// read: that process may be in the session.
-func claudeRunsElsewhere(root, id string, job platform.ForegroundJob) bool {
+// claudeRunsElsewhere looks for another live process in the session. With
+// orUnreadable one whose record cannot be read counts: it may be in it.
+func claudeRunsElsewhere(root, id string, job platform.ForegroundJob, orUnreadable bool) bool {
 	dir := filepath.Join(root, "sessions")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return !os.IsNotExist(err)
+		return orUnreadable && !os.IsNotExist(err)
 	}
 	for _, entry := range entries {
 		name, isRecord := strings.CutSuffix(entry.Name(), ".json")
@@ -148,7 +162,7 @@ func claudeRunsElsewhere(root, id string, job platform.ForegroundJob) bool {
 		if readable && record.ID != id {
 			continue
 		}
-		if start, live := platform.ProcStart(pid); live && (!readable || record.of(pid, start)) {
+		if start, live := platform.ProcStart(pid); live && (!readable && orUnreadable || readable && record.of(pid, start)) {
 			return true
 		}
 	}

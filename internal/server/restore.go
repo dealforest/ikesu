@@ -545,8 +545,6 @@ type sessionObservation struct {
 	result        tui.AgentRecord
 	found         bool
 	agyFailed     bool
-	recorded      string // the session in Claude's own record of this process
-	resumed       bool
 }
 
 func (s *Server) prepareSessionObservations() []sessionObservation {
@@ -650,7 +648,6 @@ func (o *sessionObservation) observe() {
 }
 
 func (s *Server) applySessionObservation(o sessionObservation) {
-	s.takeBackClosedClaudeSession(o)
 	if (!o.found && o.snapshot.ScreenAgent() != "agy") || s.sup.Get(o.pid) != o.pane {
 		return
 	}

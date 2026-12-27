@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -315,6 +316,9 @@ func ObserveCmdline(job platform.ForegroundJob) (string, bool) {
 				found = id
 			}
 			continue
+		}
+		if slices.Contains(pr.Argv, "--fork-session") {
+			continue // it names the conversation this one was copied from
 		}
 		for i, arg := range pr.Argv {
 			var v string

@@ -81,6 +81,9 @@ func TestClaudeGuessYieldsToOtherEvidence(t *testing.T) {
 			if id, evidence := ObserveClaudeSession("/work", start, job, env); id != test.want || evidence != test.wantEvidence {
 				t.Fatalf("got %q %v, want %q %v", id, evidence, test.want, test.wantEvidence)
 			}
+			if resumed, ok := ObserveCmdline(job); ok != (len(test.argv) == 3) || ok && resumed != test.argv[2] {
+				t.Fatalf("command line = %q %v", resumed, ok) // a fork is not the session it names
+			}
 			// The question reader asks the same way.
 			if id, ok := ObserveProcessSession("claude", "/work", start, job, env); id != test.want || ok != (test.want != "") {
 				t.Fatalf("ObserveProcessSession = %q %v, want %q", id, ok, test.want)

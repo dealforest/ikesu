@@ -29,9 +29,6 @@ type closedSpaceEntry struct {
 	Reason    string            `json:"reason"`
 	Label     string            `json:"label"`
 	Workspace session.Workspace `json:"workspace"`
-	// OwnSessions: no pane was given the session of its neighbour (servers
-	// before 0.4.434 could do that; see takeBackClosedClaudeSession).
-	OwnSessions bool `json:"own_sessions,omitempty"`
 }
 
 type closedSpaceStore struct {
@@ -74,8 +71,8 @@ func (s *Server) closedSpaceEntries() []closedSpaceEntry {
 func (s *Server) recordClosedSpace(ws session.Workspace, label, reason string) {
 	// Session ids come from the records and ledger the periodic observation
 	// keeps current; observing here would scan processes on the app loop. Only
-	// a guessed Claude session is looked at once more: nothing can correct it
-	// after its process is gone.
+	// Claude, which is cheap to ask, is looked at once more: nothing can correct
+	// its session after the process is gone.
 	pane := 0
 	for ti := range ws.Tabs {
 		pane += len(ws.Tabs[ti].Panes)
@@ -88,7 +85,7 @@ func (s *Server) recordClosedSpace(ws session.Workspace, label, reason string) {
 	for ti := range ws.Tabs {
 		for pi := range ws.Tabs[ti].Panes {
 			pid := ws.Tabs[ti].Panes[pi].ID
-			if rec, ok := s.app.SessionRecord(pid); ok && rec.Agent == "claude" && (rec.Source == claudeGuessSource || rec.Value == "") {
+			if rp := s.sup.Get(pid); rp != nil && rp.Snapshot().ScreenAgent() == "claude" {
 				s.observePaneSession(pid)
 			}
 		}
@@ -99,7 +96,7 @@ func (s *Server) recordClosedSpace(ws session.Workspace, label, reason string) {
 			fill(&ws, &ws.Tabs[ti].Panes[pi])
 		}
 	}
-	entry := closedSpaceEntry{ID: rand.Text(), ClosedAt: time.Now(), Reason: reason, Label: label, Workspace: ws, OwnSessions: true}
+	entry := closedSpaceEntry{ID: rand.Text(), ClosedAt: time.Now(), Reason: reason, Label: label, Workspace: ws}
 	entries := append([]closedSpaceEntry{entry}, s.closedSpaceEntries()...)
 	if len(entries) > closedSpacesMax {
 		entries = entries[:closedSpacesMax]
@@ -163,8 +160,13 @@ func (s *Server) reopenClosedSpace(id string) (int, error) {
 	ws = check.Workspaces[0]
 	for ti := range ws.Tabs {
 		for pi := range ws.Tabs[ti].Panes {
-			if p := &ws.Tabs[ti].Panes[pi]; !dirIsPresent(p.Cwd) {
+			p := &ws.Tabs[ti].Panes[pi]
+			if !dirIsPresent(p.Cwd) {
 				p.Cwd = ws.Cwd
+			}
+			if p.Agent == "claude" && p.SessionID != "" && s.claudeSessionIsLive(p.SessionID) {
+				s.app.ShowToast("reopen space", "Claude の会話 "+p.SessionID+" はほかのペインで動いているため、シェルだけを開きました", "warning", -1)
+				p.SessionID, p.SessionKind, p.SessionStartSource = "", "", ""
 			}
 		}
 	}

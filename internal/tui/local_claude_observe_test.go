@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/kazuph/ikesu/internal/layout"
+	"github.com/kazuph/ikesu/internal/model"
 	"github.com/kazuph/ikesu/internal/session"
 	"github.com/kazuph/ikesu/internal/teststate"
 )
@@ -54,10 +56,19 @@ func TestLocalClaudeSessionFollowsItsOwnRecord(t *testing.T) {
 	}
 	cwd := pane.Snapshot().Cwd
 	write(filepath.Join(home, ".claude", "projects", "project", "near.jsonl"), map[string]any{"sessionId": "near", "cwd": cwd, "timestamp": start.Format("2006-01-02T15:04:05.000Z07:00")})
-	a.RecordSession(2, AgentRecord{Agent: "claude", Kind: "id", Value: "near", Source: "report:test"})
-	want("")
-	a.ClearSession(2)
 	want("near")
+	// A second Claude in the folder: the conversation can be of either.
+	a.ExecCmd(model.CmdSplitFocused{Dir: layout.Vertical})
+	ids := a.st.Workspaces[0].Tabs[0].Layout.PaneIDs()
+	if len(ids) != 2 || a.sup.Get(ids[1]) == nil {
+		t.Fatal("second pane was not started", ids)
+	}
+	other := a.sup.Get(ids[1])
+	other.SetAgent("claude")
+	if got := other.Snapshot().Cwd; got != cwd {
+		t.Fatalf("second pane is in %q, not %q", got, cwd)
+	}
+	want("")
 	for _, id := range []string{"mine", "after-clear"} {
 		write(filepath.Join(home, ".claude", "sessions", fmt.Sprint(job.ProcessGroupID)+".json"), map[string]any{"pid": job.ProcessGroupID, "sessionId": id, "cwd": cwd, "startedAt": start.UnixMilli()})
 		want(id)
