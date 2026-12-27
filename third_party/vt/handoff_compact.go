@@ -251,8 +251,20 @@ func encodeStyledRow(dst *[]byte, pal *appearanceEncoder, sr *styledRow) error {
 	b = binary.AppendUvarint(b, uint64(len(sr.glyphs)))
 	b = binary.AppendUvarint(b, uint64(len(sr.text)))
 	b = append(b, sr.text...)
+	prevEnd := 0
 	for _, g := range sr.glyphs {
-		b = binary.LittleEndian.AppendUint32(b, uint32(g))
+		end := g.end()
+		delta := uint64(end - prevEnd)
+		prevEnd = end
+		v := (delta << 3) | (uint64(g.width()) << 1)
+		if g.zero() {
+			v |= 1
+		}
+		if v < 0x80 {
+			b = append(b, byte(v))
+		} else {
+			b = binary.AppendUvarint(b, v)
+		}
 	}
 	b = binary.AppendUvarint(b, uint64(len(sr.runs)))
 	for _, run := range sr.runs {
@@ -560,7 +572,7 @@ func decodeCompactHistory(data []byte, historyLimit int, byteLimited bool, byteL
 				sb.appendDecodedRow(unpackRow(raw), nil, nil, n)
 			}
 		case rowTagStyled:
-			glyphCount, err := r.readIntBounded(min(r.remaining()/4, maxCols))
+			glyphCount, err := r.readIntBounded(min(r.remaining(), maxCols))
 			if err != nil {
 				return nil, err
 			}
@@ -575,22 +587,36 @@ func decodeCompactHistory(data []byte, historyLimit int, byteLimited bool, byteL
 			if err != nil {
 				return nil, err
 			}
-			glyphBytes, err := r.readBytes(glyphCount * 4)
-			if err != nil {
-				return nil, err
+			if r.remaining() < glyphCount {
+				return nil, errors.New("truncated compact terminal history")
 			}
 			glyphs := make([]savedGlyph, glyphCount)
 			prevEnd := 0
 			for i := range glyphCount {
-				g := savedGlyph(binary.LittleEndian.Uint32(glyphBytes[i*4 : (i+1)*4]))
-				end := g.end()
-				if end < prevEnd || end > textLen {
+				var v uint64
+				if r.pos >= len(r.data) {
+					return nil, errors.New("truncated compact terminal history")
+				}
+				if b := r.data[r.pos]; b < 0x80 {
+					v = uint64(b)
+					r.pos++
+				} else {
+					v, err = r.readUvarint()
+					if err != nil {
+						return nil, err
+					}
+				}
+				zero := v&1 != 0
+				width := int((v >> 1) & glyphWidthMask)
+				delta := v >> 3
+				if delta > uint64(textLen-prevEnd) {
 					return nil, errors.New("invalid glyph offset in compact terminal history")
 				}
-				if g.zero() && (end != prevEnd || g.width() != 0) {
+				if zero && (delta != 0 || width != 0) {
 					return nil, errors.New("invalid zero glyph in compact terminal history")
 				}
-				glyphs[i] = g
+				end := prevEnd + int(delta)
+				glyphs[i] = makeSavedGlyph(end, width, zero)
 				prevEnd = end
 			}
 			runCount, err := r.readIntBounded(min(glyphCount, r.remaining()/2))

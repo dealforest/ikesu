@@ -324,27 +324,25 @@ func TestCompactHandoffRejectsCorruptAndOversizedInputs(t *testing.T) {
 		{"styled_zero_glyphs", makeHeader(1, 1, 0, rowTagStyled, 0)},
 		{"styled_huge_glyphs", makeHeader(1, 1, 0, rowTagStyled, 0xff, 0xff, 0xff, 0xff, 0x0f)},
 		{"styled_palette_empty_oob", func() []byte {
-			// 1 glyph ("a", end=1, w=1), 1 run (end=1, palIdx=0) but paletteCount=0
-			tail := []byte{rowTagStyled, 1, 1, 'a'}
-			tail = binary.LittleEndian.AppendUint32(tail, uint32(makeSavedGlyph(1, 1, false)))
-			tail = append(tail, 1, 1, 0)
+			// 1 glyph ("a", delta=1, w=1, zero=0 => (1<<3)|(1<<1)=10), 1 run (end=1, palIdx=0) but paletteCount=0
+			tail := []byte{rowTagStyled, 1, 1, 'a', 10, 1, 1, 0}
 			return makeHeader(1, 1, 0, tail...)
 		}()},
-		{"styled_non_monotonic_glyph_end", func() []byte {
-			// paletteCount=1 (plain entry), 2 glyphs with end 2 then 1
+		{"styled_glyph_overflow_text", func() []byte {
+			// paletteCount=1 (plain entry), 2 glyphs whose delta sum (2+1=3) exceeds textLen(2)
 			pal := []byte{0, 0, colorTagNil, colorTagNil, colorTagNil, 0, 0}
-			tail := append(pal, rowTagStyled, 2, 2, 'a', 'b')
-			tail = binary.LittleEndian.AppendUint32(tail, uint32(makeSavedGlyph(2, 1, false)))
-			tail = binary.LittleEndian.AppendUint32(tail, uint32(makeSavedGlyph(1, 1, false)))
-			tail = append(tail, 1, 2, 0)
+			tail := append(pal, rowTagStyled, 2, 2, 'a', 'b', (2<<3)|(1<<1), (1<<3)|(1<<1), 1, 2, 0)
+			return makeHeader(1, 1, 1, tail...)
+		}()},
+		{"styled_invalid_zero_glyph", func() []byte {
+			// zero=1 with non-zero delta=1 must fail
+			pal := []byte{0, 0, colorTagNil, colorTagNil, colorTagNil, 0, 0}
+			tail := append(pal, rowTagStyled, 1, 1, 'a', (1<<3)|1, 1, 1, 0)
 			return makeHeader(1, 1, 1, tail...)
 		}()},
 		{"styled_incomplete_runs", func() []byte {
 			pal := []byte{0, 0, colorTagNil, colorTagNil, colorTagNil, 0, 0}
-			tail := append(pal, rowTagStyled, 2, 2, 'a', 'b')
-			tail = binary.LittleEndian.AppendUint32(tail, uint32(makeSavedGlyph(1, 1, false)))
-			tail = binary.LittleEndian.AppendUint32(tail, uint32(makeSavedGlyph(2, 1, false)))
-			tail = append(tail, 1, 1, 0) // run ends at 1 < glyphCount(2)
+			tail := append(pal, rowTagStyled, 2, 2, 'a', 'b', 10, 10, 1, 1, 0) // run ends at 1 < glyphCount(2)
 			return makeHeader(1, 1, 1, tail...)
 		}()},
 		{"unknown_color_tag", makeHeader(1, 0, 1, 0, 0, 99, 0, 0, 0, 0)},
