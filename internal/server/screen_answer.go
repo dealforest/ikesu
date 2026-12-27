@@ -75,15 +75,8 @@ func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams
 		s.applyClaudeTranscriptFlow(pid, current, id)
 	}
 	if ok && w != nil && w.decisionID == d.DecisionID && w.transcriptID == "" && current != nil {
-		if w.claudeSessionID != "" {
-			pane := s.sup.Get(pid)
-			if pane == nil {
-				return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "cannot verify recorded question context"}
-			}
-			sessionID, currentStart, valid := observedClaudeSession(pane)
-			if !valid || sessionID != w.claudeSessionID || currentStart.UnixMilli() != w.claudeSessionStart.UnixMilli() {
-				return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "recorded question context changed"}
-			}
+		if current.Final && !s.claudeFinalContextMatches(pid, w, d.DecisionID) {
+			return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "recorded question context changed"}
 		}
 		if s.store.Opened() {
 			paneID, expected, start, found, err := s.store.ClaudeScreenContext(d.DecisionID)
@@ -298,6 +291,12 @@ func (s *Server) screenInputOnce(pid int, signature, data string, verify bool, n
 			if !agyPromptMatches(origPrompt, signature, p, editingAgy) {
 				err = fmt.Errorf("question changed during input delivery")
 				return
+			}
+			if w := s.screenPrompts.watches[pid]; w != nil && w.prompt != nil && w.prompt.Final {
+				if !s.claudeFinalContextMatches(pid, w, w.decisionID) {
+					err = fmt.Errorf("Claude session changed during input delivery")
+					return
+				}
 			}
 			if w := s.screenPrompts.watches[pid]; w != nil && w.transcriptID != "" {
 				var id string

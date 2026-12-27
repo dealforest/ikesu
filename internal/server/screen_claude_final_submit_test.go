@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/teststate"
 )
 
@@ -390,6 +391,94 @@ func TestScreenClaudeFinalConfirmSafetyBoundaries(t *testing.T) {
 		resp := answerScreen(f.s, d, "1", nil)
 		if resp.Err == nil || resp.Err.Code != "decision_stale" {
 			t.Fatalf("manual Final with mismatched watch session must fail with decision_stale, got %+v", resp)
+		}
+	})
+
+	t.Run("external input after first submit exposes 最終確認 instead of hiding it", func(t *testing.T) {
+		f := newReview2Fixture(t)
+		f.transcript(t, multiAskTranscriptRecord(f.id, "toolu_ext", time.Now()))
+		f.known(t)
+		f.read()
+		paintScreen(f.pane, screenDialog(t, "claude-ask-tabs-narrow-submit"))
+		f.s.app.Do(func() {
+			p := f.s.readScreenPrompt(1)
+			f.s.screenPrompts.flows = map[int]*screenAnswerFlow{
+				1: {
+					name:           p.Flow,
+					toolID:         "toolu_ext",
+					total:          2,
+					inputSequence:  f.pane.ExternalInputSequence(),
+					answered:       map[int]bool{0: true, 1: true},
+					submitted:      true,
+					submittedAt:    time.Now(),
+					submitAttempts: 1,
+				},
+			}
+		})
+		f.pane.RecordExternalInput()
+		// Wait past user-active window isn't needed if we test screenFlowSubmitting directly.
+		var submitting bool
+		f.s.app.Do(func() {
+			p := f.s.readScreenPrompt(1)
+			submitting = f.s.screenFlowSubmitting(1, p)
+		})
+		if submitting {
+			t.Fatal("screenFlowSubmitting stayed true after external input changed sequence")
+		}
+	})
+
+	t.Run("stale transcript snapshot refuses auto-submit for known ToolID", func(t *testing.T) {
+		f := newReview2Fixture(t)
+		f.transcript(t, multiAskTranscriptRecord(f.id, "toolu_stale_file", time.Now()))
+		f.known(t)
+		f.read()
+		// Modify transcript on disk after the last read so read.version.Current() is false.
+		f.append(t, f.result("toolu_stale_file", time.Now().Add(time.Second)))
+		paintScreen(f.pane, screenDialog(t, "claude-ask-tabs-narrow-submit"))
+		f.s.app.Do(func() {
+			p := f.s.readScreenPrompt(1)
+			f.s.screenPrompts.flows = map[int]*screenAnswerFlow{
+				1: {name: p.Flow, toolID: "toolu_stale_file", total: 2, inputSequence: f.pane.ExternalInputSequence(), answered: map[int]bool{0: true, 1: true}},
+			}
+		})
+		scanScreen(f.s)
+		if got := readTestInput(t, f.input); got != "" {
+			t.Fatalf("stale transcript snapshot still auto-submitted: %q", got)
+		}
+	})
+
+	t.Run("manual Final without captured session or DB context refuses when live Claude runs", func(t *testing.T) {
+		f := newReview2Fixture(t)
+		f.transcript(t, multiAskTranscriptRecord(f.id, "toolu_noctx", time.Now()))
+		f.known(t)
+		paintScreen(f.pane, screenDialog(t, "claude-ask-tabs-narrow-submit"))
+		var dID string
+		f.s.app.Do(func() {
+			store, err := f.s.db()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			p := f.s.readScreenPrompt(1)
+			w := &screenPromptWatch{prompt: p, signature: p.Signature(), lastMatched: true}
+			f.s.screenPrompts.watches = map[int]*screenPromptWatch{1: w}
+			params := p.Params
+			params.Origin = &api.DecisionOrigin{PaneID: "p1", Agent: "claude", Machine: "local", Reason: "screen_prompt"}
+			created, err := store.CreateDecision(params, time.Now())
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			w.decisionID = created.DecisionID
+			dID = created.DecisionID
+		})
+		d, err := f.s.store.Decision(dID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp := answerScreen(f.s, d, "1", nil)
+		if resp.Err == nil || resp.Err.Code != "decision_stale" {
+			t.Fatalf("unbound Final without watch/DB session context must fail with decision_stale, got %+v", resp)
 		}
 	})
 }
