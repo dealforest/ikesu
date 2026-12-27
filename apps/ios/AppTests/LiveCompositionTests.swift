@@ -208,7 +208,9 @@ import IkesuFeatures
         XCTAssertFalse(deps.urlPolicy.accepts("ws://127.0.0.1:8791"))
         XCTAssertFalse(deps.urlPolicy.allowInsecureLoopback)
         XCTAssertTrue(deps.qr is DataScannerAdapter, "QR は読み取りのアダプター")
-        XCTAssertTrue(deps.speech is SFSpeechAdapter, "音声は SFSpeechAdapter を使う")
+        // 音声は、本物の部品（OSAnalyzerPlatform）を持つ SpeechAnalyzerAdapter。差し込み口と取り違えない
+        let speech = try XCTUnwrap(deps.speech as? SpeechAnalyzerAdapter, "音声は SpeechAnalyzerAdapter を使う")
+        XCTAssertTrue(speech.platform is OSAnalyzerPlatform, "部品は本物の OSAnalyzerPlatform")
         let link = """
         {"v":1,"kind":"ikesu-link","relay":"ws://127.0.0.1:8791","room":"\(b64(1))","bridge":"\(b64(2))","device":"\(B64.urlEncode(Data(repeating: 3, count: 16)))","tag":"\(String(repeating: "a", count: 64))","name":"PC"}
         """
@@ -230,8 +232,10 @@ import IkesuFeatures
         XCTAssertTrue(Live.qr() is DataScannerAdapter, "QR の読み取りは本物")
     }
 
-    /// 最後の組み立て: 音声は「使えない」実装ではなく、本物の音声認識（SFSpeechAdapter）
+    /// 最後の組み立て: 音声は「使えない」実装ではなく、本物の音声認識（SpeechAnalyzerAdapter の上の OSAnalyzerPlatform）
     func testLiveSpeechIsTheSpeechAdapter() {
-        XCTAssertTrue(Live.speech() is SFSpeechAdapter, "音声の入力は本物")
+        let speech = Live.speech() as? SpeechAnalyzerAdapter
+        XCTAssertNotNil(speech, "音声の入力は本物")
+        XCTAssertTrue(speech?.platform is OSAnalyzerPlatform, "部品は本物")
     }
 }
