@@ -16,13 +16,15 @@ struct OverlayPresenter: ViewModifier {
                 closed: { viewer.close() })) {
                 ViewerHost(viewer: viewer)
             }
-            .overlay(alignment: .bottom) {
+            // 固定した回答のバーの高さの分だけ、上へ上げる（バーに隠れないように）。バーが無ければ 0
+            .overlayPreferenceValue(AnswerBarHeight.self, alignment: .bottom) { bar in
                 if app.overlayHost == host {
                     VStack(spacing: 8) {
                         MediaProgressView(app: app)
                         ToastView(app: app)
                     }
                     .padding()
+                    .padding(.bottom, bar)
                 }
             }
     }

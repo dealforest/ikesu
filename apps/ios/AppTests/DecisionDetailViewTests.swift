@@ -672,4 +672,141 @@ import IkesuFeatures
         let after = await settle { host.sizeThatFits(in: CGSize(width: 2000, height: 2000)).width > before }
         XCTAssertTrue(after, "理由の文が出て、幅が広がる")
     }
+    private func framesOf(_ id: String, in window: UIWindow) -> [CGRect] {
+        findMarks(id, in: window).map { $0.convert($0.bounds, to: window) }
+    }
+
+    /// 失敗の文に添える、目印の枠の値（窓の座標。何が重なったか・外れたかを、そのまま読めるように）
+    private func debugFrames(_ window: UIWindow) -> String {
+        ["test.area", "mark.decisions.answer", "mark.decisions.later", "mark.decisions.summary"].map { id in
+            "\(id)=" + framesOf(id, in: window).map { "(\(Int($0.minX)),\(Int($0.minY)),\(Int($0.width)),\(Int($0.height)))" }.joined(separator: ",")
+        }.joined(separator: " ")
+    }
+
+    /// 本文の枠・2つのボタン・要約（あれば）の枠を、読んだ時点で返す。本文・ボタンが無ければ nil
+    /// 重なりの試験の共通の組み立て: 判断待ち1件（本文は長い）・詳細を開いて o1 を選んだ・偽の通信つきの窓の材料
+    private func overlapFixture() async throws -> (ViewerRig, DecisionsPanelModel, VoiceModel) {
+        let rig = try await makeRig()
+        rig.link.emit(.message(jmsg("snapshot", ["decisions": .array([longDecisionItem()])])))
+        try await waitFor { rig.app.store.items.count == 1 }
+        let panel = DecisionsPanelModel(app: rig.app)
+        panel.open(id: rig.app.store.items[0].id)
+        try XCTUnwrap(panel.detail).toggle(option: "o1")
+        return (rig, panel, VoiceModel(app: rig.app))
+    }
+
+    /// 一時の知らせと、取得の表示（取得の途中・キャンセルのボタン）を出す
+    private func showToastAndFetch(_ rig: ViewerRig) throws {
+        rig.app.showToast("一時の知らせ")
+        _ = try begin(rig, kind: "image", mime: "image/png", name: "s.png", bytes: Data([1, 2, 3]))
+    }
+
+    /// 知らせ・取得の表示の目印が出ている事を先に見て、2つのボタンの枠が、それらと重ならない事を見る（枠の値は失敗の文に添える）
+    private func assertBarClearOfOverlay(_ window: UIWindow, _ label: String, file: StaticString = #filePath, line: UInt = #line) async {
+        _ = await testMarkAppears("mark.decisions.answer", in: window)
+        let toast = await testMarkAppears("mark.screen.toast", in: window)
+        let media = await testMarkAppears("mark.media.progress", in: window)
+        XCTAssertNotNil(toast, "\(label): 対照: 知らせの目印が出ている", file: file, line: line)
+        XCTAssertNotNil(media, "\(label): 対照: 取得の表示の目印が出ている", file: file, line: line)
+        guard let answer = framesOf("mark.decisions.answer", in: window).first,
+              let later = framesOf("mark.decisions.later", in: window).first,
+              let toastRect = framesOf("mark.screen.toast", in: window).first,
+              let mediaRect = framesOf("mark.media.progress", in: window).first else {
+            return XCTFail("\(label): 目印が無い [\(debugFrames(window))]", file: file, line: line)
+        }
+        for button in [answer, later] {
+            XCTAssertFalse(button.intersects(toastRect), "\(label): ボタン \(button) は知らせ \(toastRect) と重ならない [\(debugFrames(window))]", file: file, line: line)
+            XCTAssertFalse(button.intersects(mediaRect), "\(label): ボタン \(button) は取得の表示 \(mediaRect) と重ならない [\(debugFrames(window))]", file: file, line: line)
+        }
+    }
+
+    /// 狭い幅（パネルがシートで出ている = OverlayPresenter(.panel) を DecisionsPanel に付けて枠に入れる）: 知らせと取得の表示が、回答のバーと重ならない
+    func testBarIsNotCoveredByToastOrMediaProgress() async throws {
+        let (rig, panel, voice) = try await overlapFixture()
+        rig.app.setDecisionsShown(true)
+        ScreenModel(app: rig.app).panelLayoutChanged(shown: true, compactWidth: true)
+        try showToastAndFetch(rig)
+        let window = try mountForTest(HeightHost(box: HeightBox(height: 800), width: 375,
+            content: DecisionsPanel(app: rig.app, panel: panel, voice: voice)
+                .modifier(OverlayPresenter(app: rig.app, viewer: rig.viewer, host: .panel))))
+        defer { window.isHidden = true }
+        await assertBarClearOfOverlay(window, "狭い幅（.panel）")
+    }
+
+    /// 広い幅（パネルは右の列。外側の .root の重ね）: 同じ確かめを、本物の AdaptiveLayout の上で
+    func testBarIsNotCoveredByToastOrMediaProgressWide() async throws {
+        let (rig, panel, voice) = try await overlapFixture()
+        rig.app.setDecisionsShown(true)
+        try showToastAndFetch(rig)
+        let box = WidthBox()
+        let window = try mountForTest(WidthHost(box: box, content: Color.clear
+            .modifier(AdaptiveLayout(app: rig.app, screen: ScreenModel(app: rig.app),
+                                     panel: DecisionsPanel(app: rig.app, panel: panel, voice: voice)
+                                        .modifier(OverlayPresenter(app: rig.app, viewer: rig.viewer, host: .panel))))
+            .modifier(OverlayPresenter(app: rig.app, viewer: rig.viewer, host: .root))))
+        defer { window.isHidden = true }
+        await assertBarClearOfOverlay(window, "広い幅（.root・右の列）")
+    }
+
+    /// 余白は、バーを出している時だけ付く。知らせの下端は、窓の下端から 16pt（パディング）の所にあり、固定している間だけ、バーの上へ上がる。固定しない・鍵・閉じた時は、その 16pt の所へ戻る
+    func testOverlayMarginIsZeroWhenBarIsNotShown() async throws {
+        let (rig, panel, voice) = try await overlapFixture()
+        let app = rig.app
+        app.setDecisionsShown(true)
+        ScreenModel(app: app).panelLayoutChanged(shown: true, compactWidth: true)
+        try showToastAndFetch(rig)
+        let box = HeightBox(height: 800)
+        let window = try mountForTest(HeightHost(box: box, width: 375,
+            content: DecisionsPanel(app: app, panel: panel, voice: voice)
+                .modifier(OverlayPresenter(app: app, viewer: rig.viewer, host: .panel))))
+        defer { window.isHidden = true }
+        _ = await testMarkAppears("mark.screen.toast", in: window)
+        /// 知らせの下端（窓の座標）。出ていなければ nil
+        func toastBottom() -> CGFloat? { framesOf("mark.screen.toast", in: window).first.map { $0.maxY } }
+        /// 窓の下端から 16pt（パディング）の所か
+        func atRest(_ height: CGFloat) -> Bool { abs((toastBottom() ?? -1) - (height - 16)) < 1 }
+        // 1. 詳細を閉じた（一覧）: バーは無く、知らせは下端の 16pt の所
+        panel.closeDetail()
+        let listed = await testMarkDisappears("mark.decisions.answer", in: window)
+        XCTAssertTrue(listed, "対照: 一覧では、回答のバーが出ていない")
+        let restedInList = await settle { atRest(800) }
+        XCTAssertTrue(restedInList, "一覧では、知らせが下端の 16pt の所（今 \(String(describing: toastBottom())) [\(debugFrames(window))]）")
+        // 2. 詳細を固定して開いた: 知らせは、バーの上へ上がる（回答のボタンより上で終わる）
+        panel.open(id: app.store.items[0].id)
+        _ = await testMarkAppears("mark.decisions.answer", in: window)
+        let raised = await settle {
+            guard let bottom = toastBottom(), let answer = framesOf("mark.decisions.answer", in: window).first else { return false }
+            return bottom <= answer.minY && framesOf("mark.decisions.summary", in: window).count == 1
+        }
+        XCTAssertTrue(raised, "固定した時は、知らせがバーの上へ上がる（今 \(String(describing: toastBottom())) [\(debugFrames(window))]）")
+        // 3. 固定しない（高さを下げる）: 知らせは、また下端の 16pt の所へ戻る
+        box.height = 300
+        let unpinned = await settle { framesOf("mark.decisions.summary", in: window).isEmpty && atRest(300) }
+        XCTAssertTrue(unpinned, "固定しない時は、知らせが下端の 16pt の所（今 \(String(describing: toastBottom())) 窓の下端 300 [\(debugFrames(window))]）")
+        // 4. 鍵がかかった（固定していた状態に戻して）: 知らせは下端の 16pt の所
+        box.height = 800
+        _ = await settle { framesOf("mark.decisions.summary", in: window).count == 1 }
+        rig.link.emit(.message(jmsg("snapshot", ["decisions": .array([longDecisionItem(locked: true)])])))
+        let lockedRest = await settle { framesOf("mark.decisions.answer", in: window).isEmpty && atRest(800) }
+        XCTAssertTrue(lockedRest, "鍵の時は、知らせが下端の 16pt の所（今 \(String(describing: toastBottom())) [\(debugFrames(window))]）")
+    }
+}
+
+@MainActor @Observable final class HeightBox {
+    var height: CGFloat
+    init(height: CGFloat) { self.height = height }
+}
+
+/// 箱の高さで、中身の枠を決める（枠の中に、test.area の目印を置く）。安全域は外す（見えている高さ = 枠の高さ）
+struct HeightHost<Content: View>: View {
+    let box: HeightBox
+    var width: CGFloat = 375
+    let content: Content
+    var body: some View {
+        ZStack(alignment: .top) {
+            content.frame(width: width, height: box.height).background(TestMark(id: "test.area"))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .ignoresSafeArea()
+    }
 }

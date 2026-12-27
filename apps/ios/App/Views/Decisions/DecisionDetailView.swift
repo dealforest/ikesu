@@ -32,6 +32,7 @@ struct DecisionDetailView: View {
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var visibleHeight = 0.0     // キーボードを除いた、見えている高さ（バーの外側で測る）
+    @State private var barHeight = 0.0         // 固定した回答のバーの高さ（重なりを避けるために、重ねる側へ知らせる）
     private var barPinned: Bool {
         AnswerBar.pinned(visibleHeight: visibleHeight, accessibilitySize: typeSize.isAccessibilitySize)
     }
@@ -74,7 +75,9 @@ struct DecisionDetailView: View {
             }
         }
         .safeAreaBar(edge: .bottom, spacing: 0) {
-            if !detail.locked && barPinned { answerBar }
+            if !detail.locked && barPinned {
+                answerBar.onGeometryChange(for: Double.self) { $0.size.height } action: { barHeight = $0 }
+            }
         }
         .scrollEdgeEffectStyle(.hard, for: .bottom)
         // safeAreaBar の外側で測る。内側で測ると、バーの高さの分だけ縮んで、固定と解除を行き来する
@@ -83,6 +86,8 @@ struct DecisionDetailView: View {
         } action: { visibleHeight = $0 }
         .onChange(of: commentFocused) { _, on in app.setCommentFocused(on) }
         .onDisappear { app.setCommentFocused(false) }
+        // 固定している間だけ、バーの高さを重ねる側（OverlayPresenter）へ知らせる。固定しない・鍵・閉じた時は 0
+        .preference(key: AnswerBarHeight.self, value: !detail.locked && barPinned ? barHeight : 0)
     }
 
     private func indexedParts(_ parts: [DecisionPart]) -> [IndexedPart] {
@@ -282,4 +287,10 @@ struct IndexedMedia: Identifiable {
     let index: Int
     let row: MediaRow
     var id: String { "\(index)\u{0}\(row.id)" }
+}
+
+/// 固定した回答のバーの高さ。取得の表示・知らせを、バーの上へ持ち上げるために使う（0 = バーなし）
+struct AnswerBarHeight: PreferenceKey {
+    static let defaultValue = 0.0
+    static func reduce(value: inout Double, nextValue: () -> Double) { value = max(value, nextValue()) }
 }
