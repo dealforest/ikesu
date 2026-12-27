@@ -5,6 +5,8 @@ import XCTest
 /// 対照として、何も出ていない時は、入力欄の送る道（k）と、外付けの q が入力欄に入る事を先に見る。
 /// PC 側は `cat > ~/l15.txt`。PC に届いた物はそのまま書かれるので、最後のファイルの中身で見る。
 /// iPhone だけで流す（iPad では、シートの中の typeKey が60秒待つ事があるため。DESIGN.md の外付けキーの節）。
+/// 「CTRL を押したまま待つ」形は XCUITest では作れない（修飾キーだけを押し続けられない）。ここは CTRL+1字を1度に打つ形だけ。
+/// 欄の文字と PC の中身だけで見る（XCUI の hasFocus は、欄が第一応答者の時でも false を返すので使わない）。
 @MainActor
 final class L15KeyPathE2ETests: E2ECase {
     private var fixtures: Fixtures {
@@ -59,7 +61,8 @@ final class L15KeyPathE2ETests: E2ECase {
         app.typeKey("\r", modifierFlags: [])
         XCTAssertEqual((input.value as? String) ?? "", "q", "設定の間に打った物が入力欄に入った")
 
-        // 設定を閉じる。遅れて届く物が無い事を見るため、少し待ってから PC の中身を見る（無い事を見る待ち）
+        // 設定を閉じる。遅れて届く物が無い事を見るため、少し待ってから PC の中身を見る（無い事を見る待ち）。
+        // 欄に残った q を Return で送っても PC に q が届かない事も、この最後の比較で見る（中身は "k\n" のみ）
         close.tap()
         XCTAssertTrue(waitUntil(within: 10) { !close.exists }, "設定を閉じた後も、設定の閉じるボタンが残っている")
         RunLoop.current.run(until: Date().addingTimeInterval(3))
