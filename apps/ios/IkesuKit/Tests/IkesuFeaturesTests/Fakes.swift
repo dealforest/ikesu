@@ -340,8 +340,11 @@ struct FakePrefs: PreferencesStoring { func double(_ key: String) -> Double? { n
         if let readiness { return readiness }
         return accessGranted ? .ready(FakeTicket(speech: self)) : .denied
     }
+    /// 取得の途中で止める門（試験が「取得中」の知らせを見てから、取得を進める）。無ければ、すぐ終わる
+    var installGate: (@MainActor () async -> Void)?
     func installModel() async throws {
         installCalls += 1
+        await installGate?()
         if let installFailure { throw installFailure }
     }
     fileprivate func started() { running = true; rec?.add("speech.start") }
