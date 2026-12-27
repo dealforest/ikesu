@@ -662,6 +662,44 @@ struct NotReady: Error {}
         XCTAssertEqual(text, "本文", "待つ人がいるのに、結果が返らなかった")
     }
 
+    /// 古い持ち分を、新しい持ち分が登録された後に解除しても、装置の記録は増えない。片付けは1回だけ（V5a 指摘1）
+    func testReleasingOldLeaseAfterNewClaimAddsNoDeviceCalls() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let registry = FakeOwnerRegistry()
+        let oldPort = FakeTranscriptionPort(log: fake.log)
+        let newPort = FakeTranscriptionPort(log: fake.log)
+        let oldLease = AudioLease(platform: fake, port: oldPort)
+        let newLease = AudioLease(platform: fake, port: newPort)
+        try registry.claimAudio(Recording(platform: fake, port: oldPort, registry: registry), lease: oldLease)
+        try registry.claimAudio(Recording(platform: fake, port: newPort, registry: registry), lease: newLease)   // 古い持ち分を片付けてから登録
+        fake.log.clear()
+        oldLease.release(endAudio: false)   // 古い持ち分を、今頃解除する
+        XCTAssertEqual(fake.log.all, [], "古い持ち分の解除が、新しい録音の装置に触った")
+        newLease.release(endAudio: false)
+        fake.log.clear()
+        newLease.release(endAudio: false)   // 2回目は何もしない
+        XCTAssertEqual(fake.log.all, [], "同じ持ち分の2回目の解除が、片付けを繰り返した")
+    }
+
+    /// 前の録音が消えていても、次の録音が登録される時に、前の持ち分は片付く（録音の有無に関わらず）
+    func testOldLeaseIsCleanedUpAtNextClaimEvenWhenOldRecordingIsGone() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let registry = FakeOwnerRegistry()
+        let oldPort = FakeTranscriptionPort(log: fake.log)
+        let oldLease = AudioLease(platform: fake, port: oldPort)
+        weak var goneRecording: Recording?
+        do {
+            let gone = Recording(platform: fake, port: oldPort, registry: registry)
+            goneRecording = gone
+            try registry.claimAudio(gone, lease: oldLease)
+        }
+        XCTAssertNil(goneRecording, "前の録音が、まだ残っている（試験が意味を持たない）")
+        let newLease = AudioLease(platform: fake, port: FakeTranscriptionPort(log: fake.log))
+        fake.log.clear()
+        try registry.claimAudio(Recording(platform: fake, port: FakeTranscriptionPort(log: fake.log), registry: registry), lease: newLease)
+        XCTAssertEqual(fake.log.all, ["tap.remove", "engine.stop", "port.cancel", "session.restore"], "前の持ち分が、次の録音の登録で片付かなかった")
+    }
+
     /// 始めている最中（activate の中）に別の券で始めようとしたら断られ、前の録音は続き、装置の記録は1組だけ（V5a 指摘2）
     func testStartingAnotherTicketWhileStartingIsRefusedAndPreviousContinues() async throws {
         let fake = FakeAnalyzerPlatform()
