@@ -17,7 +17,11 @@ func (s *AppState) allocatePane(transient bool) PaneID {
 	if s.reservedPanes != nil {
 		reserved, err := s.reservedPanes()
 		if err != nil {
-			id := max(s.nextPaneID, s.nextRuntimePaneID) + 1
+			id := max(s.nextPaneID, s.nextRuntimePaneID)
+			for known := range reserved {
+				id = max(id, known)
+			}
+			id++
 			if !transient {
 				s.nextPaneID = id
 			}

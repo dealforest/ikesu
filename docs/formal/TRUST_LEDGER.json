@@ -5,7 +5,7 @@
   "tcb": {
     "go": "1.27.5",
     "tool_inputs": {
-      "sha256": "9d1390e9103b275500ad0192762d3f6d916065ba2857e76eab4a3a00c2270411",
+      "sha256": "fa92ae6012a466f67cfb8a429fdf39528c2300511a796db08e0263e101e0c521",
       "files": [
         ".github/workflows/assure-delta.yml",
         ".github/workflows/ci.yml",
@@ -299,6 +299,7 @@
         "third_party/vt/csi_screen.go",
         "third_party/vt/csi_sgr.go",
         "third_party/vt/cursor.go",
+        "third_party/vt/cut_short_sequence_test.go",
         "third_party/vt/damage.go",
         "third_party/vt/dcs.go",
         "third_party/vt/emulator.go",
@@ -399,6 +400,8 @@
         "third_party/vt/scrollback_styled_contract_test.go",
         "third_party/vt/scrollback_test.go",
         "third_party/vt/terminal.go",
+        "third_party/vt/testdata/fuzz/FuzzEmulatorChunking/0d27553ec3fae3c3",
+        "third_party/vt/testdata/fuzz/FuzzEmulatorChunking/24a49cbde75c0e0a",
         "third_party/vt/testdata/fuzz/FuzzEmulatorChunking/4efe4407ac537b81",
         "third_party/vt/utf8.go",
         "third_party/vt/utf8_run_flat.go",
@@ -12773,6 +12776,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/server/screen_claude_off_loop_test.go",
+        "decl": "TestScanBindsOnlyWhatTheTranscriptSaysNow",
+        "ordinal": 4,
+        "text": "result 5 of f.s.store.ClaudeScreenContext(d.DecisionID)"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/server/screen_claude_permission_answer.go",
         "decl": "Server.claudePermissionEditInput",
         "ordinal": 1,
@@ -12886,8 +12896,8 @@
       {
         "kind": "discarded-result",
         "path": "internal/server/screen_claude_restore.go",
-        "decl": "restoredUnidentifiedClaudeQuestion",
-        "ordinal": 2,
+        "decl": "unidentifiedClaudeQuestion",
+        "ordinal": 1,
         "text": "result 2 of json.Marshal([]any{id, found.ToolID, found.Index})"
       },
       {
@@ -12956,23 +12966,23 @@
       {
         "kind": "discarded-result",
         "path": "internal/server/screen_claude_transcript.go",
-        "decl": "readClaudeTranscriptQuestions",
+        "decl": "claudeTranscriptRead.match",
+        "ordinal": 1,
+        "text": "result 2 of json.Marshal([]any{read.sessionID, resolved.ToolID, resolved.Index})"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_claude_transcript.go",
+        "decl": "claudeTranscriptRead.match",
+        "ordinal": 2,
+        "text": "result 2 of json.Marshal([]any{read.sessionID, match.ToolID, match.Index})"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_claude_transcript.go",
+        "decl": "readClaudeTranscript",
         "ordinal": 1,
         "text": "result 2 of os.UserHomeDir()"
-      },
-      {
-        "kind": "discarded-result",
-        "path": "internal/server/screen_claude_transcript.go",
-        "decl": "readClaudeTranscriptQuestions",
-        "ordinal": 2,
-        "text": "result 2 of json.Marshal([]any{id, resolved.ToolID, resolved.Index})"
-      },
-      {
-        "kind": "discarded-result",
-        "path": "internal/server/screen_claude_transcript.go",
-        "decl": "readClaudeTranscriptQuestions",
-        "ordinal": 3,
-        "text": "result 2 of json.Marshal([]any{id, match.ToolID, match.Index})"
       },
       {
         "kind": "discarded-result",
@@ -13316,6 +13326,13 @@
         "decl": "ClaudeQuestionCache.readAll",
         "ordinal": 3,
         "text": "result 2 of time.Parse(time.RFC3339Nano, record.Timestamp)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/session/claude_questions.go",
+        "decl": "FindClaudeTranscript",
+        "ordinal": 1,
+        "text": "result 2 of os.ReadDir(filepath.Join(root, \"projects\"))"
       },
       {
         "kind": "discarded-result",
@@ -19705,6 +19722,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/server/screen_claude_off_loop_test.go",
+        "decl": "TestScanBindsOnlyWhatTheTranscriptSaysNow",
+        "ordinal": 4,
+        "text": "result 5 of f.s.store.ClaudeScreenContext(d.DecisionID)"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/server/screen_claude_permission_answer.go",
         "decl": "Server.claudePermissionEditInput",
         "ordinal": 1,
@@ -19818,8 +19842,8 @@
       {
         "kind": "discarded-result",
         "path": "internal/server/screen_claude_restore.go",
-        "decl": "restoredUnidentifiedClaudeQuestion",
-        "ordinal": 2,
+        "decl": "unidentifiedClaudeQuestion",
+        "ordinal": 1,
         "text": "result 2 of json.Marshal([]any{id, found.ToolID, found.Index})"
       },
       {
@@ -19888,23 +19912,23 @@
       {
         "kind": "discarded-result",
         "path": "internal/server/screen_claude_transcript.go",
-        "decl": "readClaudeTranscriptQuestions",
+        "decl": "claudeTranscriptRead.match",
+        "ordinal": 1,
+        "text": "result 2 of json.Marshal([]any{read.sessionID, resolved.ToolID, resolved.Index})"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_claude_transcript.go",
+        "decl": "claudeTranscriptRead.match",
+        "ordinal": 2,
+        "text": "result 2 of json.Marshal([]any{read.sessionID, match.ToolID, match.Index})"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_claude_transcript.go",
+        "decl": "readClaudeTranscript",
         "ordinal": 1,
         "text": "result 2 of os.UserHomeDir()"
-      },
-      {
-        "kind": "discarded-result",
-        "path": "internal/server/screen_claude_transcript.go",
-        "decl": "readClaudeTranscriptQuestions",
-        "ordinal": 2,
-        "text": "result 2 of json.Marshal([]any{id, resolved.ToolID, resolved.Index})"
-      },
-      {
-        "kind": "discarded-result",
-        "path": "internal/server/screen_claude_transcript.go",
-        "decl": "readClaudeTranscriptQuestions",
-        "ordinal": 3,
-        "text": "result 2 of json.Marshal([]any{id, match.ToolID, match.Index})"
       },
       {
         "kind": "discarded-result",
@@ -20248,6 +20272,13 @@
         "decl": "ClaudeQuestionCache.readAll",
         "ordinal": 3,
         "text": "result 2 of time.Parse(time.RFC3339Nano, record.Timestamp)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/session/claude_questions.go",
+        "decl": "FindClaudeTranscript",
+        "ordinal": 1,
+        "text": "result 2 of os.ReadDir(filepath.Join(root, \"projects\"))"
       },
       {
         "kind": "discarded-result",
@@ -21857,14 +21888,6 @@
       {
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/dispatch",
-        "function": "ErrNotYet",
-        "fingerprint": "75d2d4afafbf1450",
-        "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
-        "count": 1
-      },
-      {
-        "analyzer": "checklocks",
-        "package": "github.com/kazuph/ikesu/internal/dispatch",
         "function": "Store",
         "fingerprint": "83c266265fc1ca25",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
@@ -22105,6 +22128,38 @@
       {
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/runtime",
+        "function": "TestHandoffCanceledWhilePackingTheLastPanes",
+        "fingerprint": "44a866235d19f470",
+        "message": "\u0026({*ssa.Call:2}.mu) already unlocked or locked differently (locks: no locks held)",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/runtime",
+        "function": "TestHandoffCanceledWhilePackingTheLastPanes",
+        "fingerprint": "8c7e69f2e95ef8c1",
+        "message": "return with unexpected locks held (locks: \u0026({*ssa.Call:1}.mu) exclusively,\u0026({*ssa.Call:2}.mu) exclusively)",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/runtime",
+        "function": "TestHandoffCanceledWhilePackingTheLastPanes",
+        "fingerprint": "922b563bf23a7281",
+        "message": "incompatible return states (first: no locks held, second: \u0026({*ssa.Call:1}.mu) exclusively,\u0026({*ssa.Call:2}.mu) exclusively)",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/runtime",
+        "function": "TestHandoffCanceledWhilePackingTheLastPanes",
+        "fingerprint": "9dd647d4f482ed51",
+        "message": "\u0026({*ssa.Call:1}.mu) already unlocked or locked differently (locks: no locks held)",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/runtime",
         "function": "TestObservedForegroundJobDoesNotWaitForScanInProgress",
         "fingerprint": "72d3bf347130f41c",
         "message": "return with unexpected locks held (locks: \u0026(\u0026({*ssa.Call:6}[0].processCache).mu) exclusively)",
@@ -22292,7 +22347,7 @@
         "function": "Server.liveHandoff",
         "fingerprint": "63e2aaf889f24572",
         "message": "\u0026({param:s}.handoffMu) already unlocked or locked differently (locks: no locks held)",
-        "count": 22
+        "count": 24
       },
       {
         "analyzer": "checklocks",
@@ -22309,6 +22364,14 @@
         "fingerprint": "1c44927205a9da0a",
         "message": "\u0026({*ssa.Call:5}.mailDelivery) already unlocked or locked differently (locks: no locks held)",
         "count": 3
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "claudeTranscriptScan",
+        "fingerprint": "42f8481ee4b075ed",
+        "message": "may require checklocks annotation for reading, used with lock held 100% of the time",
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -22421,6 +22484,14 @@
         "fingerprint": "fdd83048eb3f8a14",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
         "count": 2
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "review2Fixture.reading",
+        "fingerprint": "f5546bb36a0f5baf",
+        "message": "\u0026({*ssa.Call:2}.reading) already unlocked or locked differently (locks: no locks held)",
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -27441,14 +27512,6 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/runtime",
-        "function": "TestHandoffDeliversQueuedClipboardFromExitedPane",
-        "fingerprint": "eaaba449cf55d7c7",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `states` returned from `PauseHandoffContext()` in position 0 - \u003c位置\u003e: result 0 of `PauseHandoffContext()` returned from `PauseHandoff()` in position 0 - \u003c位置\u003e: result 0 of `PauseHandoff()` sliced into via the assignment(s): - `old.PauseHandoff()` to `states` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/runtime",
         "function": "appendFilePathLinks",
         "fingerprint": "ef6a351e1ea9b419",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `text` passed as arg `text` to `appendFilePathLinks()` - \u003c位置\u003e: function parameter `text` sliced into (Same nil source could also cause potential nil panic(s) at 6 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
@@ -27721,6 +27784,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "TestFailedReadIsUsedOnlyWhileNothingChanged",
+        "fingerprint": "53bbb96d90d90b21",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `read` returned from `read()` in position 0 - \u003c位置\u003e: result 0 of `read()` accessed field `readable` via the assignment(s): - `newReview2Fixture(t)` to `f` at \u003c位置\u003e, - `f.read()` to `missing` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
         "function": "TestGraphicsNativeProjectionDoesNotExposeAnotherTerminalsImage",
         "fingerprint": "0f8d4eb545a39ce3",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `Panes` lacking guarding; accessed field `Graphics` (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
@@ -27921,9 +27992,25 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "claudeTranscriptScan.readNow",
+        "fingerprint": "c2d26813694e7f2b",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `scan` used as receiver to call `readNow()` - \u003c位置\u003e: read by method receiver `scan` accessed field `reading` (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
         "function": "dirIsPresent",
         "fingerprint": "5f5ad0d6e14bbaa2",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `Stat()` lacking guarding; called `IsDir()` via the assignment(s): - `os.Stat(p)` to `st` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "handoffTimes.write",
+        "fingerprint": "92b56a643194304f",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `names` sliced into",
         "count": 1
       },
       {
@@ -27985,6 +28072,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/session",
+        "function": "Save",
+        "fingerprint": "540db677a29858f5",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Load()` in position 0 - \u003c位置\u003e: result 0 of `Load()` passed as arg `f` to `Save()` via the assignment(s): - `Load(...)` to `f` at \u003c位置\u003e - \u003c位置\u003e: function parameter `f` accessed field `SavedAt`",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/session",
         "function": "TestMoveAsideKeepsEveryUnusableFile",
         "fingerprint": "dbc9366a765daa20",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `backups` sliced into (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
@@ -27994,8 +28089,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/session",
         "function": "TestSaveLoadRoundTrip",
-        "fingerprint": "ac306e2cd5f121f2",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Load()` in position 0 - \u003c位置\u003e: result 0 of `Load()` accessed field `NextPaneID` via the assignment(s): - `Load(...)` to `got` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 3 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "fingerprint": "802c009060d1cb65",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Load()` in position 0 - \u003c位置\u003e: result 0 of `Load()` accessed field `NextPaneID` via the assignment(s): - `Load(...)` to `got` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 7 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -28947,14 +29042,6 @@
       {
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/dispatch",
-        "function": "ErrNotYet",
-        "fingerprint": "75d2d4afafbf1450",
-        "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
-        "count": 1
-      },
-      {
-        "analyzer": "checklocks",
-        "package": "github.com/kazuph/ikesu/internal/dispatch",
         "function": "Store",
         "fingerprint": "83c266265fc1ca25",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
@@ -29179,6 +29266,38 @@
       {
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/runtime",
+        "function": "TestHandoffCanceledWhilePackingTheLastPanes",
+        "fingerprint": "44a866235d19f470",
+        "message": "\u0026({*ssa.Call:2}.mu) already unlocked or locked differently (locks: no locks held)",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/runtime",
+        "function": "TestHandoffCanceledWhilePackingTheLastPanes",
+        "fingerprint": "8c7e69f2e95ef8c1",
+        "message": "return with unexpected locks held (locks: \u0026({*ssa.Call:1}.mu) exclusively,\u0026({*ssa.Call:2}.mu) exclusively)",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/runtime",
+        "function": "TestHandoffCanceledWhilePackingTheLastPanes",
+        "fingerprint": "922b563bf23a7281",
+        "message": "incompatible return states (first: no locks held, second: \u0026({*ssa.Call:1}.mu) exclusively,\u0026({*ssa.Call:2}.mu) exclusively)",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/runtime",
+        "function": "TestHandoffCanceledWhilePackingTheLastPanes",
+        "fingerprint": "9dd647d4f482ed51",
+        "message": "\u0026({*ssa.Call:1}.mu) already unlocked or locked differently (locks: no locks held)",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/runtime",
         "function": "TestObservedForegroundJobDoesNotWaitForScanInProgress",
         "fingerprint": "72d3bf347130f41c",
         "message": "return with unexpected locks held (locks: \u0026(\u0026({*ssa.Call:6}[0].processCache).mu) exclusively)",
@@ -29366,7 +29485,7 @@
         "function": "Server.liveHandoff",
         "fingerprint": "63e2aaf889f24572",
         "message": "\u0026({param:s}.handoffMu) already unlocked or locked differently (locks: no locks held)",
-        "count": 22
+        "count": 24
       },
       {
         "analyzer": "checklocks",
@@ -29383,6 +29502,14 @@
         "fingerprint": "1c44927205a9da0a",
         "message": "\u0026({*ssa.Call:5}.mailDelivery) already unlocked or locked differently (locks: no locks held)",
         "count": 3
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "claudeTranscriptScan",
+        "fingerprint": "42f8481ee4b075ed",
+        "message": "may require checklocks annotation for reading, used with lock held 100% of the time",
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -29495,6 +29622,14 @@
         "fingerprint": "fdd83048eb3f8a14",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
         "count": 2
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "review2Fixture.reading",
+        "fingerprint": "f5546bb36a0f5baf",
+        "message": "\u0026({*ssa.Call:2}.reading) already unlocked or locked differently (locks: no locks held)",
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -34523,14 +34658,6 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/runtime",
-        "function": "TestHandoffDeliversQueuedClipboardFromExitedPane",
-        "fingerprint": "eaaba449cf55d7c7",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `states` returned from `PauseHandoffContext()` in position 0 - \u003c位置\u003e: result 0 of `PauseHandoffContext()` returned from `PauseHandoff()` in position 0 - \u003c位置\u003e: result 0 of `PauseHandoff()` sliced into via the assignment(s): - `old.PauseHandoff()` to `states` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/runtime",
         "function": "appendFilePathLinks",
         "fingerprint": "ef6a351e1ea9b419",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `text` passed as arg `text` to `appendFilePathLinks()` - \u003c位置\u003e: function parameter `text` sliced into (Same nil source could also cause potential nil panic(s) at 6 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
@@ -34803,6 +34930,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "TestFailedReadIsUsedOnlyWhileNothingChanged",
+        "fingerprint": "53bbb96d90d90b21",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `read` returned from `read()` in position 0 - \u003c位置\u003e: result 0 of `read()` accessed field `readable` via the assignment(s): - `newReview2Fixture(t)` to `f` at \u003c位置\u003e, - `f.read()` to `missing` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
         "function": "TestGraphicsNativeProjectionDoesNotExposeAnotherTerminalsImage",
         "fingerprint": "0f8d4eb545a39ce3",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `Panes` lacking guarding; accessed field `Graphics` (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
@@ -35003,9 +35138,25 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "claudeTranscriptScan.readNow",
+        "fingerprint": "c2d26813694e7f2b",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `scan` used as receiver to call `readNow()` - \u003c位置\u003e: read by method receiver `scan` accessed field `reading` (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
         "function": "dirIsPresent",
         "fingerprint": "5f5ad0d6e14bbaa2",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `Stat()` lacking guarding; called `IsDir()` via the assignment(s): - `os.Stat(p)` to `st` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "handoffTimes.write",
+        "fingerprint": "92b56a643194304f",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `names` sliced into",
         "count": 1
       },
       {
@@ -35067,6 +35218,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/session",
+        "function": "Save",
+        "fingerprint": "540db677a29858f5",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Load()` in position 0 - \u003c位置\u003e: result 0 of `Load()` passed as arg `f` to `Save()` via the assignment(s): - `Load(...)` to `f` at \u003c位置\u003e - \u003c位置\u003e: function parameter `f` accessed field `SavedAt`",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/session",
         "function": "TestMoveAsideKeepsEveryUnusableFile",
         "fingerprint": "dbc9366a765daa20",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `backups` sliced into (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
@@ -35076,8 +35235,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/session",
         "function": "TestSaveLoadRoundTrip",
-        "fingerprint": "ac306e2cd5f121f2",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Load()` in position 0 - \u003c位置\u003e: result 0 of `Load()` accessed field `NextPaneID` via the assignment(s): - `Load(...)` to `got` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 3 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "fingerprint": "802c009060d1cb65",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Load()` in position 0 - \u003c位置\u003e: result 0 of `Load()` accessed field `NextPaneID` via the assignment(s): - `Load(...)` to `got` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 7 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -36892,6 +37051,7 @@
         "internal/runtime/guard_worker.go",
         "internal/runtime/guard_worker_test.go",
         "internal/runtime/handoff.go",
+        "internal/runtime/handoff_parallel_test.go",
         "internal/runtime/handoff_read.go",
         "internal/runtime/handoff_test.go",
         "internal/runtime/history.go",
@@ -37139,6 +37299,8 @@
         "internal/server/handoff_disconnect_test.go",
         "internal/server/handoff_listener_test.go",
         "internal/server/handoff_mail_ack_test.go",
+        "internal/server/handoff_times.go",
+        "internal/server/handoff_times_test.go",
         "internal/server/idle_activity_test.go",
         "internal/server/ids.go",
         "internal/server/import_herdr.go",
@@ -37251,6 +37413,7 @@
         "internal/server/screen_claude_ask_tabs_test.go",
         "internal/server/screen_claude_delayed_identity_test.go",
         "internal/server/screen_claude_handoff_unidentified_test.go",
+        "internal/server/screen_claude_off_loop_test.go",
         "internal/server/screen_claude_permission_answer.go",
         "internal/server/screen_claude_permission_answer_test.go",
         "internal/server/screen_claude_realpty_test.go",
@@ -37296,6 +37459,7 @@
         "internal/server/stopping_api_test.go",
         "internal/server/timeout_ms.go",
         "internal/server/timeout_ms_test.go",
+        "internal/server/unchecked_panes_kept_test.go",
         "internal/server/upgrade_job.go",
         "internal/server/upgrade_job_test.go",
         "internal/server/viewer_input.go",
@@ -37329,6 +37493,7 @@
         "internal/session/resume_command_test.go",
         "internal/session/session.go",
         "internal/session/session_test.go",
+        "internal/session/unchecked_test.go",
         "internal/session/validate_fuzz_test.go"
       ],
       "github.com/kazuph/ikesu/internal/sidebarplugin": [
@@ -38992,6 +39157,7 @@
         "internal/runtime/guard_worker.go",
         "internal/runtime/guard_worker_test.go",
         "internal/runtime/handoff.go",
+        "internal/runtime/handoff_parallel_test.go",
         "internal/runtime/handoff_read.go",
         "internal/runtime/handoff_test.go",
         "internal/runtime/history.go",
@@ -39240,6 +39406,8 @@
         "internal/server/handoff_disconnect_test.go",
         "internal/server/handoff_listener_test.go",
         "internal/server/handoff_mail_ack_test.go",
+        "internal/server/handoff_times.go",
+        "internal/server/handoff_times_test.go",
         "internal/server/idle_activity_test.go",
         "internal/server/ids.go",
         "internal/server/import_herdr.go",
@@ -39352,6 +39520,7 @@
         "internal/server/screen_claude_ask_tabs_test.go",
         "internal/server/screen_claude_delayed_identity_test.go",
         "internal/server/screen_claude_handoff_unidentified_test.go",
+        "internal/server/screen_claude_off_loop_test.go",
         "internal/server/screen_claude_permission_answer.go",
         "internal/server/screen_claude_permission_answer_test.go",
         "internal/server/screen_claude_realpty_test.go",
@@ -39397,6 +39566,7 @@
         "internal/server/stopping_api_test.go",
         "internal/server/timeout_ms.go",
         "internal/server/timeout_ms_test.go",
+        "internal/server/unchecked_panes_kept_test.go",
         "internal/server/upgrade_job.go",
         "internal/server/upgrade_job_test.go",
         "internal/server/viewer_input.go",
@@ -39430,6 +39600,7 @@
         "internal/session/resume_command_test.go",
         "internal/session/session.go",
         "internal/session/session_test.go",
+        "internal/session/unchecked_test.go",
         "internal/session/validate_fuzz_test.go"
       ],
       "github.com/kazuph/ikesu/internal/sidebarplugin": [
@@ -40065,7 +40236,7 @@
   ],
   "specs": {
     "github.com/kazuph/ikesu/internal/cli": {
-      "sha256": "f4eb9be119ebe2d7132b9b44266ec61b939088a8733164d8d213ad9e5590c0d4",
+      "sha256": "e35f14e15bbf075a0dcacb08107868efcec61c26fd543ee93d9f65fe129a82f5",
       "files": [
         "internal/cli/agent_explain_test.go",
         "internal/cli/agent_prompt_test.go",

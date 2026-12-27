@@ -53,11 +53,7 @@ func (s *Server) importHerdr(req *api.Request) api.Response {
 // the session database still refers to and the open popups/overlay.
 func (s *Server) reservedPaneIDs() (map[int]bool, error) {
 	state := s.app.State()
-	reserved := map[int]bool{}
-	store, dbErr := s.dbForPaneNumbers()
-	if dbErr == nil {
-		reserved, dbErr = store.ReservedPaneIDs(s.session)
-	}
+	reserved, dbErr := s.usedPaneNumbers()
 	if reserved == nil {
 		reserved = map[int]bool{}
 	}

@@ -117,3 +117,43 @@ func TestStoreDoesNotRetryAtOnceNorAfterClose(t *testing.T) {
 		t.Fatal("the database is created after the server closed it")
 	}
 }
+
+// A check that refuses only for a moment is asked again by the very next use.
+func TestStoreAsksAgainAtOnceAfterNotYet(t *testing.T) {
+	quickReopen(t, time.Hour)
+	asked := 0
+	s := Later(filepath.Join(t.TempDir(), "ikesu.db"), func(*Store) error {
+		if asked++; asked == 1 {
+			return ErrNotYet
+		}
+		return nil
+	})
+	defer s.Close()
+	if err := s.EnsureOpen(); !errors.Is(err, ErrNotYet) || s.Opened() {
+		t.Fatalf("opened too early: %v", err)
+	}
+	if err := s.EnsureOpen(); err != nil || asked != 2 {
+		t.Fatalf("asked %d times: %v", asked, err)
+	}
+}
+
+// Such a recipient is not a pane, and does not keep the others from being listed.
+func TestNumbersThatNoPaneCanHaveAreNotReserved(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "ikesu.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, id := range []int{2, 1 << 40, 1<<63 - 1} {
+		if err := s.PutPaneSession(PaneSession{Session: "test", PaneID: id, SessionID: "x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.InsertCommand("j0001", "label", "true", "/", "p9223372036854775808", "p1", "none", ""); err != nil {
+		t.Fatal(err)
+	}
+	used, err := s.ReservedPaneIDs("test")
+	if err != nil || len(used) != 1 || !used[2] {
+		t.Fatalf("reserved %v, %v", used, err)
+	}
+}

@@ -167,6 +167,7 @@ func (s Snapshot) ScreenAgent() string {
 
 // Supervisor runs all panes of the app.
 type Supervisor struct {
+	handoffReport   func(stage string)
 	graphicsEnabled bool
 	graphicsVersion string
 	guardConfig     *guard.Config
