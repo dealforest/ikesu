@@ -20,6 +20,8 @@ import IkesuLink
     @ObservationIgnored private var modelNumber = 0
     /// 取得の Task（片付けで取り消す）
     @ObservationIgnored private var modelInstall: Task<Void, Never>?
+    /// 試験だけが入れる口（本番は nil）。取得の Task が動き出した直後、番号と取り消しを見る前に1回呼ぶ（動き出す前の片付けを、試験が決めるため）
+    @ObservationIgnored var installStartHook: (@MainActor () async -> Void)?
 
     /// 1回の録音の、始めた時の値（持ち主・PC・送り先・入力欄へ戻す関数）と、自分が始めた録音の取っ手（準備中は nil）
     private struct Session {
@@ -224,6 +226,9 @@ import IkesuLink
         app.showToast(Self.modelInstallingText)
         modelInstall = Task { [weak self] in
             guard let self else { return }
+            await self.installStartHook?()
+            // 動き出す前に片付け（番号が進んだ・取り消された）が来ていたら、通信を始めない。知らせも出さない（片付けが済ませている）
+            guard self.modelNumber == m, !Task.isCancelled else { return }
             let result: Result<Void, any Error>
             do {
                 try await self.speech.installModel()

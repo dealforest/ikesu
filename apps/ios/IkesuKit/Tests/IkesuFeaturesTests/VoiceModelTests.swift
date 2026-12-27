@@ -1828,6 +1828,18 @@ final class VoiceModelTests: XCTestCase {
         XCTAssertEqual(sp.startCalls, 0)
     }
 
+    /// 取得の Task が動き出す前に片付け（sweep(.all)）が来たら、取得を始めない（入口で番号と取り消しを見る）
+    @MainActor func testSweepBeforeInstallTaskStartsNeverInstalls() async throws {
+        let (app, _, sp) = try await voiceCommentApp()
+        sp.readiness = .modelMissing
+        let v = VoiceModel(app: app)
+        v.installStartHook = { @MainActor in v.sweep(.all) }   // Task が動いた直後に、片付けが来る
+        try await v.startForComment(detailOf(app, "A~d1"))?.value
+        await settle()
+        XCTAssertEqual(sp.installCalls, 0, "片付けの後に、取得を始めた")
+        XCTAssertFalse(v.modelInstalling)
+    }
+
     /// 取り消した準備の後に来た .modelMissing は、取得を始めない（番号が違う）
     @MainActor func testModelMissingAfterCancelNeverInstalls() async throws {
         let (app, _, sp) = try await voiceCommentApp()
