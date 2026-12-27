@@ -151,7 +151,6 @@ final class TranscriptionRun<Steps: RecognitionSteps>: TranscriptionPort {
     private struct Work {
         var begun = false
         var ended = false
-        var stopped = false   // 子を取り消し、認識器を止める依頼は、1回だけ出す
         var task: Task<Void, Never>?
     }
     private let work = OSAllocatedUnfairLock(initialState: Work())
@@ -189,18 +188,8 @@ final class TranscriptionRun<Steps: RecognitionSteps>: TranscriptionPort {
         partialsIn.finish()
         frames.close()
         if case .finished = end { return }
-        stopWorkOnce()
-    }
-
-    /// 子の処理を取り消し、認識器を止める依頼を、1回だけ出す（子の終わりを待たない）。失敗が分かった時と、結果が決まった時の両方から呼ばれる
-    private func stopWorkOnce() {
-        let (go, task) = work.withLock { w -> (Bool, Task<Void, Never>?) in
-            if w.stopped { return (false, nil) }
-            w.stopped = true
-            return (true, w.task)
-        }
-        guard go else { return }
-        task?.cancel()
+        // 子の処理が終わるのを待たず、取り消しと、認識器を止める依頼を、1回だけ出す
+        first.1?.cancel()
         let steps = self.steps
         Task.detached { await steps.cancelNow() }
     }
@@ -256,6 +245,7 @@ final class TranscriptionRun<Steps: RecognitionSteps>: TranscriptionPort {
                     guard tracked.readToEnd.withLock({ $0 }) else { throw SpeechFailure.failed("") }
                     return .success(nil)
                 } catch {
+                    self.settle(.failed(Self.message(of: error)))   // 失敗は、戻る時にその場で結果にする（子の終わりを待たない）
                     return .failure(error)
                 }
             }
@@ -271,24 +261,20 @@ final class TranscriptionRun<Steps: RecognitionSteps>: TranscriptionPort {
                     }
                     return .success(transcript.withLock { $0.confirmed })
                 } catch {
+                    self.settle(.failed(Self.message(of: error)))   // 失敗は、戻る時にその場で結果にする（子の終わりを待たない）
                     return .failure(error)
                 }
             }
             var text = ""
-            var childFailure: String?
             for await child in group {
                 switch child {
                 case .success(let confirmed):
                     if let confirmed { text = confirmed }
-                case .failure(let error):
-                    // 段の失敗は、その場では決めない。入力を止めて送り役を終わらせ、送り役の理由（変換の失敗など）が先にあれば、それを採る
-                    childFailure = childFailure ?? Self.message(of: error)
-                    frames.close()
-                    stopWorkOnce()   // 子を止める（結果は、送り役の理由を見てから決める）
+                case .failure:
+                    break   // 失敗は、子の中で settle 済み（ここでは待ち合わせだけ）
                 }
             }
-            if let childFailure { settle(.failed(childFailure)) }   // 送り役が理由を決めていれば、ここは通らない（先に決まっている）
-            settle(.finished(text))   // 3つとも、ふつうに終わった時だけ
+            settle(.finished(text))   // 3つとも、ふつうに終わった時だけ（失敗が先に通っていれば、通らない）
         }
     }
 

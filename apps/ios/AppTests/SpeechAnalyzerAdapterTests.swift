@@ -98,6 +98,9 @@ final class FakeTranscriptionPort: TranscriptionPort, Sendable {
     /// 始めている最中の各段で1回行う（観測の登録の後・tap の取り付けの中・エンジンの開始の中）
     var duringObserve: (() -> Void)?
     /// n 番目の認識の口（券から作られた順）。無ければ、範囲外で落とさず、試験の失敗にする（直接作った録音の口は、ここに無い）
+    /// 作った認識器の強い参照を、記録から外す（持ち分が残していなければ、認識器は消える）
+    func dropPortReferences() { ports.removeAll() }
+
     func port(_ n: Int, file: StaticString = #filePath, line: UInt = #line) -> FakeTranscriptionPort {
         if n < ports.count { return ports[n] }
         XCTFail("ports[\(n)] が無い（券から作られていない録音の口を、番号で使った）", file: file, line: line)
@@ -209,9 +212,11 @@ final class FakeTranscriptionPort: TranscriptionPort, Sendable {
         currentLease = lease
         current = recording
     }
-    func releaseAudio(_ recording: Recording) {
+    func releaseAudio(_ lease: AudioLease) {
         releases += 1
-        if current === recording { current = nil }
+        guard currentLease === lease else { return }   // 登録されているのが別の持ち分なら、外さない（実物と同じ）
+        currentLease = nil
+        current = nil
     }
 }
 
@@ -263,6 +268,8 @@ final class FakeAnalyzerSteps: RecognitionSteps, Sendable {
     }
 
     func readResults(_ onPiece: @escaping @Sendable (VoicePiece) throws -> Void) async throws {
+        // 取り消し済みの入口は、作業を始めずに投げる（契約）
+        if state.withLock({ $0.cancelled }) { throw CancellationError() }
         if let slowFailure {
             state.withLock { $0.readEntered += 1 }
             // 入力が来るか、取り消されるまで待つ。取り消しの後も、失敗を投げる（取り消しと失敗が競合する順）
@@ -576,7 +583,7 @@ struct NotReady: Error {}
         let second = try await readyRecording(adapter)
         let secondStarted = try start(second)   // 前の録音を取り消して、登録し直す
         firstStarted.cancel()                    // 終わった録音の取り消し。登録されている録音を外してはいけない
-        adapter.releaseAudio(first)              // 解除を、古い録音の名前で直接頼む（登録されているのは別の録音）
+        adapter.releaseAudio(AudioLease(platform: fake, port: FakeTranscriptionPort(log: fake.log)))   // 登録されていない持ち分の解除（登録されているのは別の持ち分）
         let third = try await readyRecording(adapter)
         fake.log.clear()
         _ = try start(third)
@@ -754,7 +761,11 @@ struct NotReady: Error {}
         let steps = FakeAnalyzerSteps(pieces: [VoicePiece(text: "後", start: 0, end: 1, isFinal: true)])
         await steps.cancelNow()
         let delivered = OSAllocatedUnfairLock(initialState: 0)
-        try await steps.readResults { _ in delivered.withLock { $0 += 1 } }
+        do {
+            try await steps.readResults { _ in delivered.withLock { $0 += 1 } }
+            XCTFail("取り消した後の読み取りが、投げずに終わった")
+        } catch is CancellationError {
+        }
         XCTAssertEqual(delivered.withLock { $0 }, 0, "取り消した後に、結果を渡した")
         XCTAssertEqual(steps.delivered, 0, "取り消した後の結果を、数えた")
         let inputs = TrackedInputs(base: AsyncStream<Int> { c in c.yield(1); c.finish() }, senderFinished: OSAllocatedUnfairLock(initialState: true), isClosed: { true })
@@ -813,6 +824,87 @@ struct NotReady: Error {}
         fake.port(0).finish(.finished("本文"))
         let text = try await valueWithin(Task { try await firstStarted.result() })
         XCTAssertEqual(text, "本文")
+    }
+
+    /// 片付けの最中（前の持ち分が片付け中）に、ほかの録音が登録を頼んでも断られ、装置にも記録にも触れない（V4 指摘2）
+    func testStartWhileOwnerIsCleaningUpIsRefusedAndTouchesNothing() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let first = try await readyRecording(adapter)
+        let second = try await readyRecording(adapter)
+        let third = try await readyRecording(adapter)
+        _ = try start(first)
+        var refusal: (any Error)?
+        var duringCleanup: [String] = []
+        fake.duringRemoveTap = {
+            fake.duringRemoveTap = nil
+            let before = fake.log.all.count
+            do { _ = try third.start(onEvent: { _ in }) } catch { refusal = error }
+            duringCleanup = Array(fake.log.all.dropFirst(before))
+        }
+        _ = try start(second)   // 前の録音（first）を片付けている最中に、third が登録を頼む
+        XCTAssertEqual(refusal.map { SpeechAnalyzerAdapter.text(of: $0) }, "音声認識の準備ができていません", "片付け中の持ち分を、断らなかった")
+        XCTAssertEqual(duringCleanup.filter { $0 != "port.cancel" }, [], "断られた録音が、装置に触った")
+        XCTAssertEqual(fake.port(0).cancelCount, 1, "片付けた前の録音の認識器が、1回止まっていない")
+        XCTAssertEqual(fake.port(1).cancelCount, 0, "登録された後の録音が、取り消された")
+    }
+
+    /// 断られた券は使い切り。認識器を1回だけ止め、知らせは出さず、後の破棄・2回目の開始は、認識器にも装置にも触らない（V4 指摘3）
+    func testRefusedTicketIsSingleUseAndTouchesNothingAfter() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let first = try await readyRecording(adapter)
+        let refused = try await readyRecording(adapter)
+        var events = 0
+        var refusal: (any Error)?
+        fake.duringActivate = {
+            fake.duringActivate = nil
+            do { _ = try refused.start(onEvent: { _ in events += 1 }) } catch { refusal = error }
+        }
+        _ = try start(first)   // 始めている最中に、もう1つの券が登録を頼む（断られる）
+        XCTAssertEqual(refusal.map { SpeechAnalyzerAdapter.text(of: $0) }, "音声認識の準備ができていません", "始めている最中の持ち主を、断らなかった")
+        XCTAssertEqual(fake.port(1).cancelCount, 1, "断られた券の認識器が、1回止まっていない")
+        XCTAssertEqual(events, 0, "断られた券が、知らせを出した")
+        fake.log.clear()
+        refused.discard()
+        XCTAssertThrowsError(try start(refused), "使い切りの券が、もう一度始まった")
+        XCTAssertEqual(fake.port(1).cancelCount, 1, "破棄や2回目の開始が、認識器をもう一度止めた")
+        XCTAssertEqual(fake.log.all, [], "使い切りの券が、装置に触った")
+        XCTAssertEqual(events, 0, "使い切りの券が、後から知らせを出した")
+    }
+
+    /// 登録の途中で取り消されたら、装置は始まらず、片付けは1回。取り消しの結果は取り消しのまま（V4 指摘4）
+    func testCancelDuringRegisterStartsNoDeviceAndCleansOnce() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let first = try await readyRecording(adapter)
+        let second = try await readyRecording(adapter)
+        _ = try start(first)
+        fake.log.clear()
+        fake.duringRemoveTap = {   // 前の録音を片付けている最中（登録の途中）に、後の録音を取り消す
+            fake.duringRemoveTap = nil
+            second.cancel()
+        }
+        XCTAssertThrowsError(try start(second), "登録の途中で取り消された録音が、始まった")
+        XCTAssertEqual(fake.log.all.filter { startOrder.contains($0) }, [], "取り消された録音が、装置を始めた")
+        XCTAssertEqual(fake.port(1).cancelCount, 1, "取り消された録音の認識器が、1回止まっていない")
+    }
+
+    /// 片付けが済んだ録音の持ち分は、登録からも外れ、認識器を手放す（登録の外し方は持ち分の実体で照合する）（V4 指摘6）
+    func testCleanedUpRecordingReleasesItsRecognizer() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        weak var weakPort: FakeTranscriptionPort?
+        do {
+            let rec = try await readyRecording(adapter)
+            weakPort = fake.port(0)
+            let started = try start(rec)
+            started.cancel()
+        }
+        fake.dropPortReferences()   // 作った認識器を、fake の記録からも外す（残れば、登録された持ち分が持っている）
+        // 結果を待つ Task は、認識器が結果を返すと終わり、認識器を手放す。その終わりを状態で待つ（残れば、待ちは時間切れになる）
+        let released = await settle { weakPort == nil }
+        XCTAssertTrue(released, "片付けの済んだ持ち分が、認識器を手放していない")
     }
 
     /// 録音の取っ手を全部手放すと、途中の文字を読む Task も止まる（流れを読み続けない）（V5a 指摘10）
@@ -1295,7 +1387,7 @@ struct NotReady: Error {}
         XCTAssertTrue(registry.current === second, "新しい録音が持ち主になっていない")
         XCTAssertEqual(firstPort.cancelCount, 1, "前の録音が取り消されていない")
         firstStarted.cancel()                    // 終わった録音の取り消し。登録されている録音を外してはいけない
-        registry.releaseAudio(first)             // 古い録音の名前で、解除を頼む（登録されているのは別の録音）
+        registry.releaseAudio(AudioLease(platform: fake, port: FakeTranscriptionPort(log: fake.log)))   // 登録されていない持ち分の解除（登録されているのは別の持ち分）
         XCTAssertTrue(registry.current === second, "古い録音の解除が、新しい録音を外した")
         second.cancel()
     }

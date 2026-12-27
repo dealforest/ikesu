@@ -40,11 +40,11 @@ enum SpeechModulePick: Equatable, Sendable {
 
 /// 録音装置を今持っている録音の登録先（SpeechAnalyzerAdapter が持つ）
 @MainActor protocol AudioOwnerRegistry: AnyObject {
-    /// 前の持ち主が残っていて、別の実体なら cancel() してから、登録する
-    /// 前の持ち主が残っていれば取り消してから、前の持ち分を片付けて、この録音の持ち分を登録する。前の持ち主が始めている最中なら、断る（何も触らない）
+    /// 前の持ち主が残っていれば取り消してから、前の持ち分を片付けて、この録音の持ち分を登録する。
+    /// 前の持ち主が始めている最中、または登録中の持ち分を片付けている最中なら、断る（何も触らない）
     func claimAudio(_ recording: Recording, lease: AudioLease) throws
-    /// 登録されているのが同じ実体の時だけ、外す
-    func releaseAudio(_ recording: Recording)
+    /// 登録されているのが同じ持ち分の時だけ、外す（持ち分の実体で照合する）
+    func releaseAudio(_ lease: AudioLease)
 }
 
 /// 始めている最中に来た止める依頼（段の間で確かめる。片付けは start の1か所だけ）
@@ -103,6 +103,8 @@ enum RecordingEnd: Equatable {
     }
 
     func claimAudio(_ recording: Recording, lease: AudioLease) throws {
+        // 片付け中の持ち分がある間は、何にも触らずに断る（録音の弱い参照が消えていても、持ち分の状態で効く）
+        if activeLease?.isReleasing == true { throw SpeechFailure.failed("音声認識の準備ができていません") }
         if let old = active, old !== recording {
             // 始めている最中の持ち主には触らない。断られた録音は、装置にも前の録音にも触れない
             if old.phase == .starting { throw SpeechFailure.failed("音声認識の準備ができていません") }
@@ -113,8 +115,10 @@ enum RecordingEnd: Equatable {
         active = recording
     }
 
-    func releaseAudio(_ recording: Recording) {
-        if active === recording { active = nil }
+    func releaseAudio(_ lease: AudioLease) {
+        guard activeLease === lease else { return }   // 登録されているのが別の持ち分なら、外さない
+        activeLease = nil
+        active = nil
     }
 
     /// 投げた物から、認識の失敗の文を取り出す（SpeechFailure ならその文、ほかは OS の文）
@@ -133,11 +137,14 @@ enum RecordingEnd: Equatable {
 
 /// 録音装置1組（エンジン・tap・音声セッション・中断の観測・認識器）の持ち分。片付けは1回だけ行う。録音と登録の両方が強く持つ
 @MainActor final class AudioLease {
+    /// 使用中・片付け中・片付け済み（片付け中は、ほかの録音の登録を断る）
+    enum State { case inUse, releasing, released }
     private let platform: any AnalyzerPlatform
     private let port: any TranscriptionPort
     /// 中断の観測の番号（観測を始めた後に入る）
     var observer: Int?
-    private var released = false
+    private(set) var state: State = .inUse
+    var isReleasing: Bool { state == .releasing }
 
     init(platform: any AnalyzerPlatform, port: any TranscriptionPort) {
         self.platform = platform
@@ -146,8 +153,8 @@ enum RecordingEnd: Equatable {
 
     /// 片付ける。2回目からは何もしない。順は、観測 → tap → エンジン → 認識器 → 音声セッション
     func release(endAudio: Bool) {
-        guard !released else { return }
-        released = true
+        guard state == .inUse else { return }
+        state = .releasing
         if let observer {
             platform.stopObserving(observer)
             self.observer = nil
@@ -156,6 +163,7 @@ enum RecordingEnd: Equatable {
         platform.stopEngine()
         if endAudio { port.endAudio() } else { port.cancel() }
         platform.restoreSession()
+        state = .released
     }
 }
 
@@ -193,17 +201,18 @@ enum RecordingEnd: Equatable {
     func start(onEvent: @escaping @MainActor (SpeechEvent) -> Void) throws -> any SpeechRecording {
         guard phase == .prepared else { throw SpeechFailure.failed("音声認識の準備ができていません") }
         self.onEvent = onEvent
+        phase = .starting   // 登録の前に、始めている最中にする（登録の途中の取り消しは、印として残る）
         let lease = AudioLease(platform: platform, port: port)
         do {
             try registry?.claimAudio(self, lease: lease)
         } catch {
-            port.cancel()   // 認識器だけを止める（装置には触らない）。この録音は始まらなかったので、終わりは決めない
-            self.onEvent = nil
+            // 断られた券は使い切り。認識器を1回だけ止め、知らせは出さない（start が投げる）。装置には触らない
+            finish(.failed(SpeechAnalyzerAdapter.failure(of: error)))
             throw error
         }
-        phase = .starting
         self.lease = lease
         do {
+            try checkStop()   // 登録から戻った時に、取り消されていたら、次の段へ進まずに片付けて投げる
             lease.observer = platform.observeDeactivation { [weak self] in self?.deactivated() }
             try checkStop()
             try platform.activateSession()
@@ -351,6 +360,6 @@ enum RecordingEnd: Equatable {
         guard let lease else { return }
         self.lease = nil
         lease.release(endAudio: endAudio)
-        registry?.releaseAudio(self)
+        registry?.releaseAudio(lease)
     }
 }
