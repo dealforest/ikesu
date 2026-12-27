@@ -156,6 +156,14 @@ m_1e_audio_tap_ok() { mkdir -p App/Adapters; printf 'input.installAudioTap(onBus
 m_1f_tapframe_in_views() { mkdir -p App/Views; printf 'let f: TapFrame? = nil\n' > App/Views/Mut.swift; }
 m_1f_buffer_in_kit() { printf 'import AVFoundation\nlet b: AVReadOnlyAudioPCMBuffer? = nil\n' > IkesuKit/Sources/IkesuCore/Mut4.swift; }
 m_1f_allowed_ok() { printf '// TapFrame の行き先（許された所）\n' >> App/Adapters/TranscriptionRun.swift; }
+m_1e_multiline() { mkdir -p App/Adapters; printf 'input.installTap(\n    onBus: 0, bufferSize: 4096, format: nil, block: b)\n' > App/Adapters/Mut.swift; }
+m_1e_own_api_ok() { mkdir -p App/Adapters; printf 'func installTap(_ tap: @escaping Tap) throws {}\n' > App/Adapters/Mut.swift; }
+m_1f_audiotap_in_views() { mkdir -p App/Views; printf 'let t: AudioTap? = nil\n' > App/Views/Mut.swift; }
+m_1f_pcmbuffer_in_views() { mkdir -p App/Views; printf 'let b = AVAudioPCMBuffer()\n' > App/Views/Mut.swift; }
+m_1g_code_after_endif() { printf 'let late = 1\n' >> App/TestHooks/HookQRScanner.swift; }
+m_1g_code_before_if() { { printf 'let early = 1\n'; cat App/TestHooks/HookQRScanner.swift; } > App/TestHooks/Mut.swift; }
+m_1g_code_between() { printf '#if IKESU_TEST_HOOKS && targetEnvironment(simulator)\nlet a = 1\n#endif\nlet b = 2\n#if IKESU_TEST_HOOKS && targetEnvironment(simulator)\n#endif\n' > App/TestHooks/Mut.swift; }
+m_1g_hook_ok() { printf '#if IKESU_TEST_HOOKS && targetEnvironment(simulator)\nlet a = 1\n#endif\n' > App/TestHooks/Mut.swift; }
 m_dot_print_ok() { mkdir -p App/Views; printf 'let v = x.print(1)\n' > App/Views/Mut.swift; }
 m_log_plain_ok() { mkdir -p App/Adapters; printf 'logger.info("plain")\n' > App/Adapters/Mut.swift; }
 m_2b_allowlist_prefix() { mkdir -p App/Adapters; printf 'logger.info("state \\(state.rawValue)")\n' > App/Adapters/Mut.swift
@@ -324,6 +332,14 @@ expect_not_mentioned p_1e_audio_tap m_1e_audio_tap_ok "App/Adapters/Mut.swift"
 expect_violation 1f v_1f_tapframe_in_views m_1f_tapframe_in_views "App/Views/Mut.swift"
 expect_violation 1f v_1f_buffer_in_kit m_1f_buffer_in_kit "IkesuCore/Mut4.swift"
 expect_not_mentioned p_1f_allowed m_1f_allowed_ok "App/Adapters/TranscriptionRun.swift"
+expect_violation 1e v_1e_multiline m_1e_multiline "App/Adapters/Mut.swift"
+expect_not_mentioned p_1e_own_api m_1e_own_api_ok "[1e]"
+expect_violation 1f v_1f_audiotap_in_views m_1f_audiotap_in_views "App/Views/Mut.swift"
+expect_violation 1f v_1f_pcmbuffer_in_views m_1f_pcmbuffer_in_views "App/Views/Mut.swift"
+expect_violation 1g v_1g_code_after_endif m_1g_code_after_endif "App/TestHooks/HookQRScanner.swift"
+expect_violation 1g v_1g_code_before_if m_1g_code_before_if "App/TestHooks/Mut.swift"
+expect_violation 1g v_1g_code_between m_1g_code_between "App/TestHooks/Mut.swift"
+expect_not_mentioned p_1g_hook_ok m_1g_hook_ok "[1g]"
 expect_not_mentioned p_dot_print m_dot_print_ok "App/Views/Mut.swift"
 expect_not_mentioned p_log_plain m_log_plain_ok "App/Adapters/Mut.swift"
 expect_violation 2b v_2b_allowlist_prefix m_2b_allowlist_prefix "App/Adapters/Mut.swift"
