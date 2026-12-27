@@ -12,14 +12,14 @@ import IkesuLink
         self.keys = keys
         app.register(selection: self)
     }
-    /// 上に物が出ている間（InputLineView が stopped の値を合わせる）。Return の道は、ここを呼ぶ時に読む（SwiftUI の onSubmit の中の値は古いことがある）
+    /// 上に物が出ている間（InputLineView が stopped の値を合わせる）。3つの道（Return・Ctrl+Tab・1字）は、すべてここを読む（SwiftUI の onSubmit の中の値は古いことがある）
     public var stopped = false
     public var text: String = ""   // **打ちかけの文字は、片付け ①②③ のどれでも残す**（利用者自身が打った文字。K/ScreenActivity.kt:1138-1157）。捨てるのは、今見ている PC が替わった・消えたとき（selectedMachineChanged）
     /// 修飾キーが待っていれば、次の1文字をすぐ送る。**画面は、TextField を text に直接つなぎ、.onChange(of: input.text) から呼ぶ**（TextField は、1文字ごとに同じ値を2回書く。Binding の set から呼ぶと、CTRL の後の1文字が欄に残る。測って確かめた）。
     /// **「前に見た文字」を1つ持つ。送るのは、newText が「前に見た文字に、1文字だけ挿入した物」の時だけ**（**「1文字」は、ExtraKeysModel.takeMods の上の決まり。差は unicodeScalars で見る**: 1つの挿入だけ。ほかは、送らずに残す。先頭・途中・末尾のどこでも。置き換え・2文字以上・削除は送らない。**文字列の差だけで決める**: 「c を選んで cd を貼る」は「c の後に d を打つ」と同じ扱いで、d を送る。操作を区別する情報は受け取らない）。**送るのは、挿入された文字**（末尾の文字ではない）。送れたら、text を、挿入の前の文字に戻す。**終わりに、前に見た文字を、欄に実際に残した text にする**（送って取り除いた時は、取り除いた後。newText ではない）。**restore と selectedMachineChanged は、text を変えたら、前に見た文字も同じ値にする**
     /// （自分で入れた文字を、利用者の打った文字として扱わない = 声から戻した c と、待っている CTRL で、Ctrl+C を送らない。入力欄が画面に無い間に戻した時も、同じ。両方の形を測った）
     /// stopped（上に物が出ている）の間は送らず、文字と修飾キーを残す（前に見た文字は newText にそろえる）
-    public func changed(_ newText: String, stopped: Bool = false) {
+    public func changed(_ newText: String) {
         guard let app else { text = newText; previous = newText; return }
         guard !stopped, let inserted = Self.singleInsertion(of: previous, in: newText), inserted.value >= 0x20,
               !keys.pendingMods.isEmpty else {

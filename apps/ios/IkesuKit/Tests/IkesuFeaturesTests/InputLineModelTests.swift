@@ -104,7 +104,8 @@ import IkesuFeatures
     func testStoppedChangeKeepsTextAndModifierAndSendsNothing() async throws {
         let f = try await operable()
         pressCtrl(f)
-        f.line.changed("c", stopped: true)
+        f.line.stopped = true
+        f.line.changed("c")
         XCTAssertTrue(sent(f.link).isEmpty, "上に物が出ている間は、CTRL を待っていても送らない")
         XCTAssertEqual(f.line.text, "c", "止めた時は文字を残す")
         XCTAssertEqual(f.keys.pendingMods, .ctrl, "止めた時は修飾キーを残す")
@@ -113,7 +114,9 @@ import IkesuFeatures
     func testCharacterAfterStopSendsWithKeptModifier() async throws {
         let f = try await operable()
         pressCtrl(f)
-        f.line.changed("c", stopped: true)
+        f.line.stopped = true
+        f.line.changed("c")
+        f.line.stopped = false
         f.line.changed("cd")
         XCTAssertEqual(sent(f.link), [KeyBytes.text("d", mods: .ctrl)], "止めた後の1字は、残した CTRL で送る")
         XCTAssertEqual(f.line.text, "c", "送った文字は欄から取り除き、止める前の文字は残す")

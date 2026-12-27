@@ -55,7 +55,7 @@ struct InputLineView<Voice: View>: View {
             .textFieldStyle(.roundedBorder)
             .focused(focus)
             .onChange(of: input.text) { _, newText in
-                input.changed(newText, stopped: stopped)
+                input.changed(newText)
             }
             .onChange(of: stopped) { _, now in input.stopped = now }
             .onAppear { input.stopped = stopped }
@@ -66,7 +66,7 @@ struct InputLineView<Voice: View>: View {
             }
             .onKeyPress(.tab, phases: .down) { press in
                 guard ForwardedTab.accepts(press.modifiers) else { return .ignored }
-                if stopped { return .handled }
+                if input.stopped { return .handled }
                 input.hardwareKeyOnce(usage: 43, characters: "\t", charactersIgnoringModifiers: "\t", mods: .ctrl)
                 return .handled
             }
