@@ -487,3 +487,52 @@ func TestMachineSidebarDisappearedWorkspaceDoesNotFallbackToNeighbor(t *testing.
 		})
 	}
 }
+
+func TestMachineSidebarReorderedWorkspaceDoesNotUseStaleCoordinates(t *testing.T) {
+	for _, mode := range []string{"old_rpc", "legacy"} {
+		t.Run(mode, func(t *testing.T) {
+			m, localConn, _, localState, _ := newScrolledSidebarClient(t)
+			if mode == "old_rpc" {
+				oldMethods := make([]string, 0, len(localConn.writer.methods))
+				for _, method := range localConn.writer.methods {
+					if method != endpoint.WorkspaceMenuClick {
+						oldMethods = append(oldMethods, method)
+					}
+				}
+				localConn.writer.methods = oldMethods
+			} else {
+				localConn.writer.methods = []string{"input", "rendered"}
+			}
+			pressedWS := localState.Workspaces[0]
+			var hit *render.MachineHit
+			for i := range m.sidebar.Hits {
+				h := &m.sidebar.Hits[i]
+				if !h.Right && h.Machine == "local" && h.Workspace == pressedWS.ID && h.Row.Kind == render.RowWorkspace {
+					cp := *h
+					hit = &cp
+					break
+				}
+			}
+			if hit == nil {
+				t.Fatal("missing active workspace hit")
+			}
+			if err := m.input(mouseEvent(t, fmt.Sprintf("\x1b[<0;%d;%dM", hit.Rect.X+2, hit.Rect.Y+1))); err != nil {
+				t.Fatalf("left press failed: %v", err)
+			}
+			// Reorder while button is held so pressedWS moves from index 0 to index 1.
+			localState.Workspaces[0], localState.Workspaces[1] = localState.Workspaces[1], localState.Workspaces[0]
+			clearQueue(localConn)
+			if err := m.input(mouseEvent(t, fmt.Sprintf("\x1b[<0;%d;%dm", hit.Rect.X+2, hit.Rect.Y+1))); err != nil {
+				t.Fatalf("left release after reorder failed: %v", err)
+			}
+			msgs := snapshotQueue(localConn)
+			if mode == "old_rpc" {
+				if len(msgs) != 1 || msgs[0].Type != "workspace_menu" || msgs[0].Workspace != pressedWS.ID {
+					t.Fatalf("old_rpc reordered release sent %+v, want workspace_menu for ws=%d", msgs, pressedWS.ID)
+				}
+			} else if len(msgs) != 0 {
+				t.Fatalf("legacy reordered release sent stale coordinates: %+v", msgs)
+			}
+		})
+	}
+}

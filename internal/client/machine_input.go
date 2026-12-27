@@ -588,6 +588,7 @@ func (m *machineClient) input(event input.Event) error {
 							}
 							return err
 						}
+						return m.sidebarRawInput(hit, event)
 					}
 					if event.Mouse.Button == uv.MouseLeft {
 						m.suppressRelease = true
@@ -734,13 +735,14 @@ func (m *machineClient) openWorkspaceMenu(hit render.MachineHit, event input.Eve
 		return false, nil
 	}
 	var target *model.Workspace
+	targetIdx := -1
 	workspaces := e.snapshot.State.Workspaces
 	if hit.Row.Ws >= 0 && hit.Row.Ws < len(workspaces) && workspaces[hit.Row.Ws].ID == hit.Workspace {
-		target = workspaces[hit.Row.Ws]
+		target, targetIdx = workspaces[hit.Row.Ws], hit.Row.Ws
 	} else {
-		for _, ws := range workspaces {
+		for i, ws := range workspaces {
 			if ws.ID == hit.Workspace {
-				target = ws
+				target, targetIdx = ws, i
 				break
 			}
 		}
@@ -751,13 +753,17 @@ func (m *machineClient) openWorkspaceMenu(hit render.MachineHit, event input.Eve
 		return true, nil
 	}
 	if !endpoint.Allows(e.connection.writer.available, endpoint.MachineGeneration, e.connection.writer.methods, "workspace_menu") || target.Generation == "" {
-		return false, nil
+		// Never fall back to stale coordinates when the workspace shifted index.
+		return targetIdx != hit.Row.Ws, nil
 	}
 	// Servers predating WorkspaceMenuClick do not clear justOpened on menu press,
-	// so keep coordinate input when the row is visible in the server's viewport.
+	// so keep coordinate input when the row is visible in the server's viewport
+	// at its original index.
 	if !endpoint.Allows(e.connection.writer.available, endpoint.MachineGeneration, e.connection.writer.methods, endpoint.WorkspaceMenuClick) {
-		if _, visible := endpointSidebarRowY(*e.snapshot, hit.Row); visible {
-			return false, nil
+		if targetIdx == hit.Row.Ws {
+			if _, visible := endpointSidebarRowY(*e.snapshot, hit.Row); visible {
+				return false, nil
+			}
 		}
 	}
 	return true, e.connection.enqueue(msg{
@@ -778,6 +784,10 @@ func (m *machineClient) sidebarInput(hit render.MachineHit, event input.Event) e
 			return err
 		}
 	}
+	return m.sidebarRawInput(hit, event)
+}
+
+func (m *machineClient) sidebarRawInput(hit render.MachineHit, event input.Event) error {
 	data, err := m.sidebarBytes(hit, event)
 	if err != nil {
 		return err
