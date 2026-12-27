@@ -11,6 +11,8 @@ import (
 type screenAnswerFlow struct {
 	name           string
 	toolID         string
+	sessionID      string
+	sessionStart   time.Time
 	total          int
 	inputSequence  uint64
 	answered       map[int]bool
@@ -72,8 +74,9 @@ func (s *Server) beginScreenFlowAnswer(pid int, w *screenPromptWatch) {
 		s.screenPrompts.flows = map[int]*screenAnswerFlow{}
 	}
 	f := s.screenPrompts.flows[pid]
-	if f == nil || f.submitted || !sameAnswerFlow(f, p, toolID) {
-		f = &screenAnswerFlow{name: p.Flow, toolID: toolID, total: p.Total, inputSequence: pane.ExternalInputSequence(), answered: map[int]bool{}}
+	sid, sStart, hasSession := observedClaudeSession(pane)
+	if f == nil || f.submitted || !sameAnswerFlow(f, p, toolID) || (hasSession && f.sessionID != "" && (f.sessionID != sid || f.sessionStart.UnixMilli() != sStart.UnixMilli())) {
+		f = &screenAnswerFlow{name: p.Flow, toolID: toolID, sessionID: sid, sessionStart: sStart, total: p.Total, inputSequence: pane.ExternalInputSequence(), answered: map[int]bool{}}
 		s.screenPrompts.flows[pid] = f
 	} else {
 		if f.toolID == "" && toolID != "" {
@@ -81,6 +84,9 @@ func (s *Server) beginScreenFlowAnswer(pid int, w *screenPromptWatch) {
 		}
 		if f.name == "" && p.Flow != "" {
 			f.name = p.Flow
+		}
+		if f.sessionID == "" && hasSession {
+			f.sessionID, f.sessionStart = sid, sStart
 		}
 	}
 	f.delivering = true
@@ -131,7 +137,16 @@ func (s *Server) screenFlowSubmitting(pid int, p *screenprompt.Prompt) bool {
 	if !flowMatchesFinal(f, p) {
 		return false
 	}
-	return f.delivering || f.submitted && (f.submitAttempts < 2 || time.Since(f.submittedAt) < 2*time.Second)
+	if f.delivering {
+		return true
+	}
+	if !f.submitted {
+		return false
+	}
+	if _, ready := finalSubmitOption(p); !ready {
+		return false
+	}
+	return f.submitAttempts < 2 || time.Since(f.submittedAt) < 2*time.Second
 }
 
 func flowMatchesFinal(f *screenAnswerFlow, p *screenprompt.Prompt) bool {
@@ -141,10 +156,23 @@ func flowMatchesFinal(f *screenAnswerFlow, p *screenprompt.Prompt) bool {
 	if p.Total > 0 && p.Total != f.total {
 		return false
 	}
-	if p.Flow != "" && f.name != "" {
-		return sameFlowNames(p.Flow, f.name)
+	return sameFlowNames(f.name, p.Flow)
+}
+
+// finalSubmitOption reports the option ID of Submit on p when the cursor is
+// confirmed to be on that row. Auto-submit only presses Enter on a confirmed
+// Submit cursor row and never falls back to a number key.
+func finalSubmitOption(p *screenprompt.Prompt) (string, bool) {
+	if p == nil || p.Cursor < 0 || p.Cursor >= len(p.Items) {
+		return "", false
 	}
-	return true
+	focused := p.Items[p.Cursor]
+	for _, o := range p.Params.Options {
+		if o.ID == focused && strings.HasPrefix(strings.ToLower(o.Label), "submit") {
+			return o.ID, true
+		}
+	}
+	return "", false
 }
 
 func (s *Server) submitScreenFlow(pid int, p *screenprompt.Prompt) {
@@ -159,32 +187,35 @@ func (s *Server) submitScreenFlow(pid int, p *screenprompt.Prompt) {
 	if !flowMatchesFinal(f, p) {
 		return
 	}
+	if f.sessionID != "" {
+		sid, sStart, ok := observedClaudeSession(pane)
+		if !ok || sid != f.sessionID || sStart.UnixMilli() != f.sessionStart.UnixMilli() {
+			return
+		}
+	}
+	if f.toolID != "" {
+		if scan := s.screenPrompts.transcripts[pid]; scan != nil && scan.read != nil && scan.read.current(pane) && scan.read.readable {
+			if _, _, pending := claudeTranscriptFlow(scan.read.questions, f.toolID); !pending {
+				return
+			}
+		}
+	}
 	for i := 0; i < f.total; i++ {
 		if !f.answered[i] {
 			return
 		}
 	}
-	for _, o := range p.Params.Options {
-		if !strings.HasPrefix(strings.ToLower(o.Label), "submit") {
-			continue
-		}
-		if p.Cursor >= 0 && (p.Cursor >= len(p.Items) || p.Items[p.Cursor] != o.ID) {
-			return
-		}
-		key := p.Keys[o.ID]
-		if p.Cursor >= 0 {
-			key = "\r"
-		}
-		n, err := pane.WriteScreenPrompt([]byte(key), &f.inputSequence, time.Time{})
-		if err != nil || n != len(key) {
-			message := fmt.Sprintf("screen prompt Submit failed: written=%d: %v", n, err)
-			fmt.Fprintln(os.Stderr, "ikesu: "+message)
-			s.app.SetConfigWarning(message)
-			return
-		}
-		f.submitted = true
-		f.submittedAt = time.Now()
-		f.submitAttempts++
+	if _, ready := finalSubmitOption(p); !ready {
 		return
 	}
+	n, err := pane.WriteScreenPrompt([]byte("\r"), &f.inputSequence, time.Time{})
+	if err != nil || n != 1 {
+		message := fmt.Sprintf("screen prompt Submit failed: written=%d: %v", n, err)
+		fmt.Fprintln(os.Stderr, "ikesu: "+message)
+		s.app.SetConfigWarning(message)
+		return
+	}
+	f.submitted = true
+	f.submittedAt = time.Now()
+	f.submitAttempts++
 }

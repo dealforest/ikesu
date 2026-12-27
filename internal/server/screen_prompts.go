@@ -53,6 +53,8 @@ type screenPromptWatch struct {
 	permissionDeadline  time.Time
 	signature           string
 	transcriptID        string
+	claudeSessionID     string
+	claudeSessionStart  time.Time
 	agyIdentity         string
 	displayParams       *api.DecisionCreateParams
 	decisionID          string
@@ -238,6 +240,10 @@ func (h *screenPromptHub) scan(s *Server) {
 			// becomes a decision instead of waiting unseen.
 			if !p.AskTabs || s.screenFlowSubmitting(pid, p) {
 				p = nil
+			}
+		} else if p == nil && w == nil {
+			if f := h.flows[pid]; f != nil && f.submitted && !f.delivering {
+				delete(h.flows, pid)
 			}
 		}
 		transcriptScreen := p
@@ -707,6 +713,9 @@ func (s *Server) createScreenPrompt(pid int, w *screenPromptWatch) {
 	w.decisionID = d.DecisionID
 	s.decisionChanged("decision_created", d)
 	if d.Kind == "agent_prompt" && d.Origin != nil && d.Origin.Agent == "claude" && d.Origin.Reason == "screen_prompt" && d.Origin.Tool == "" && w.transcriptID == "" && w.prompt.MCPServer == "" {
+		if sid, st, ok := observedClaudeSession(pane); ok {
+			w.claudeSessionID, w.claudeSessionStart = sid, st
+		}
 		s.captureClaudeQuestionContext(pid, d.DecisionID)
 	}
 }

@@ -75,6 +75,16 @@ func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams
 		s.applyClaudeTranscriptFlow(pid, current, id)
 	}
 	if ok && w != nil && w.decisionID == d.DecisionID && w.transcriptID == "" && current != nil {
+		if w.claudeSessionID != "" {
+			pane := s.sup.Get(pid)
+			if pane == nil {
+				return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "cannot verify recorded question context"}
+			}
+			sessionID, currentStart, valid := observedClaudeSession(pane)
+			if !valid || sessionID != w.claudeSessionID || currentStart.UnixMilli() != w.claudeSessionStart.UnixMilli() {
+				return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "recorded question context changed"}
+			}
+		}
 		if s.store.Opened() {
 			paneID, expected, start, found, err := s.store.ClaudeScreenContext(d.DecisionID)
 			if err != nil {
@@ -145,6 +155,9 @@ func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams
 	}
 	if d.MultiSelect && (w.prompt.Progress < 0 || w.prompt.Cursor < 0) {
 		return nil, 0, &api.Error{Code: "screen_prompt_unsupported", Message: "multi-select prompt has no supported cursor or Next/Submit row"}
+	}
+	if w.prompt.Final && w.prompt.Cursor < 0 {
+		return nil, 0, &api.Error{Code: "screen_prompt_unsupported", Message: "final confirmation prompt has no supported cursor row"}
 	}
 	if d.MultiSelect && w.prompt.TextID != "" && w.prompt.Checked[w.prompt.TextID] && p.Text == nil {
 		// The checked free input would be submitted with the answer. Refuse
@@ -452,7 +465,10 @@ func (s *Server) deliverScreenAnswer(pid int, signature string, prompt *screenpr
 			if answer.OptionID == nil {
 				return fmt.Errorf("missing option")
 			}
-			if prompt.Final && prompt.Cursor >= 0 {
+			if prompt.Final {
+				if prompt.Cursor < 0 {
+					return fmt.Errorf("final confirmation prompt has no supported cursor row")
+				}
 				if err := s.navigateScreenRow(pid, signature, *answer.OptionID); err != nil {
 					return err
 				}
