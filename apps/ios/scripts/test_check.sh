@@ -238,6 +238,7 @@ lanes_once() {
   (
     cd "$LANES"
     export CHECK_IOS="$LANES" CHECK_SCRIPTS="$HERE"
+    E1_CALM_READS=0   # 代役の端末は動いていないので、待たずに始める（待ち方は、下の calm_once で見る）
     build_ui_tests() { echo "build" >> "$CALLS"; }
     check_result() { echo "check $(basename "$1" .xcresult)" >> "$CALLS"; return "${CHECK_RC:-0}"; }
     run_ui_tests() {
@@ -439,32 +440,46 @@ expect "端末の一覧を取れなければ失敗" 1 1 "$rc"
 if [ -f "$RECLAIM/.build/e1-owned/$dead.udid.KEEP-1" ]; then echo "ok: 一覧を取れない時は、控えを残す"; else echo "失敗: 控えが消えた" >&2; fails=$((fails + 1)); fi
 same "相手の一時フォルダの形でない場所は消さない" "ike.live01 other" "$(ls "$RECLAIM/hosts" | tr '\n' ' ' | sed 's/ $//')"
 
-# 端末が静まるのを待つ（e1_wait_calm）。ps は、端末の処理の重さを1回に1つずつ返す代役（最後の値を繰り返す）。引数: 重さの並び
+# 端末が静まるのを待つ（e1_wait_calm）。ps は、1回に「起動している端末の数 重さの合計」を1つずつ使う代役（最後の値を繰り返す）。引数: その並び
+CALM="$SCRATCH/calm"
 calm_once() {
   : > "$CALLS"
-  printf '%s\n' "$@" > "$SCRATCH/calm-loads"
+  rm -rf "$CALM"; mkdir -p "$CALM/$E1_OWNED"
+  printf '%s\n' "$@" > "$CALM/loads"
   (
-    E1_LANE_UDID=CALM-1
+    cd "$CALM"
+    for k in 1 2 3 4; do : > "$E1_OWNED/$E1_OWNER.udid.CALM-$k"; done
+    if [ -n "${CALM_MARK:-}" ]; then : > ".build/${E1_DEVICE_PREFIX}iphone.calm"; fi
     sleep() { :; }
     ps() {
-      if [ "$2" = "pid,command" ]; then
-        printf '  70 launchd_sim /x/OTHER-1/launchd_bootstrap.plist\n  71 launchd_sim /x/CALM-1/launchd_bootstrap.plist\n'
-        return 0
-      fi
+      local up load k
       echo read >> "$CALLS"
-      printf '   70 999.0\n   71 %s\n   71 1.0\n' "$(head -1 "$SCRATCH/calm-loads")"
-      if [ "$(wc -l < "$SCRATCH/calm-loads")" -gt 1 ]; then sed 1d "$SCRATCH/calm-loads" > "$SCRATCH/calm-next"; mv "$SCRATCH/calm-next" "$SCRATCH/calm-loads"; fi
+      read -r up load < loads
+      echo '   70     1   0.0 launchd_sim /x/USER-1/bootstrap.plist'
+      echo '  700    70 999.0 SpringBoard'
+      for k in $(seq "$up"); do printf '  8%s     1   0.0 launchd_sim /x/CALM-%s/bootstrap.plist\n' "$k" "$k"; done
+      printf '  801    81 %s chronod\n  802    82 1.0 lsd\n' "$load"
+      if [ "$(wc -l < loads)" -gt 1 ]; then sed 1d loads > next; mv next loads; fi
     }
-    e1_wait_calm dev
+    e1_wait_calm "${E1_DEVICE_PREFIX}iphone-4"
+    if [ -f ".build/${E1_DEVICE_PREFIX}iphone.calm" ]; then echo mark >> "$CALLS"; fi
   ) > "$LANES/out.txt" 2>&1 || echo "calm-rc=$?" >> "$CALLS"
 }
-calm_once 900.0 100.0 900.0 100.0 90.0 900.0
-count_is "2回続けて静かになるまで待つ（ほかの端末の重さは数えない）" '^read$' 5
-if grep -q '端末が静まった' "$LANES/out.txt"; then echo "ok: 静まったと出す"; else echo "失敗: 静まったと出ていない" >&2; fails=$((fails + 1)); fi
-calm_once 900.0
+calm_once "4 900.0" "4 100.0" "4 900.0" "4 100.0" "4 90.0" "4 900.0"
+count_is "2回続けて静かになるまで待つ（利用者の端末の重さは数えない）" '^read$' 5
+seen "静まったら、ほかの列のために印を置く" '^mark$'
+calm_once "1 5.0" "3 5.0" "3 5.0" "4 900.0" "4 5.0" "4 5.0"
+count_is "全部の端末が起動するまでは、軽くても始めない" '^read$' 6
+calm_once "4 900.0"
 count_is "静まらなければ、上限の回数で始める" '^read$' "$E1_CALM_READS"
 unseen "静まらなくても、支度の失敗にはしない" '^calm-rc='
+unseen "静まらなければ、印は置かない" '^mark$'
 if grep -q '静まらないまま始める' "$LANES/out.txt"; then echo "ok: 静まらないまま始めたと出す"; else echo "失敗: 静まらないと出ていない" >&2; fails=$((fails + 1)); fi
+CALM_MARK=1 calm_once "4 900.0"
+unseen "ほかの列が静まったと見ていれば、待たない" '^read$'
+
+rc=$(lanes_once iPhone)
+same "4つの列が、どれも待つ" 4 "$(cat "$LANES"/.build/e1-iphone-[1-4].log | grep -c '端末が静まらないまま始める')"
 
 rc=$(KILL_LANE=ui-iphone-1 lanes_once iPhone); rc_is "列1が利用者に止められたら、失敗で終わる" 1 "$rc"
 count_is "止められた列も、相手を止める（立てた3つとも止まる）" '^stop ' 3

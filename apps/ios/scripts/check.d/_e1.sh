@@ -3,7 +3,7 @@
 
 # 端末1台ぶんの結果だけを消す（ほかの端末・保存の分離の結果は消さない）。引数: iphone か ipad
 e1_clean_device() {
-  rm -f ".build/e1-$1.done"
+  rm -f ".build/e1-$1.done" .build/ikesu-e1-*-"$1".calm
   rm -rf ".build/ui-$1.xcresult" ".build/ui-$1-1.xcresult" ".build/ui-$1-2.xcresult" ".build/ui-$1-3.xcresult" ".build/app-$1.xcresult"
 }
 
@@ -173,19 +173,28 @@ e1_split_lanes() {
     --out-prefix ".build/e1-$1-lane" "UITests/required-e1-$1.txt"
 }
 
-# 起動した端末の、初めの準備（ウィジェット・壁紙・検索の索引など。1台で約10コアを1分ほど使う）が静まるまで待つ。
+# この機種の端末が全部起動して、初めの準備（ウィジェット・壁紙・検索の索引など。1台で約10コアを1分ほど使う）が静まるまで待つ。
 # 待たないと、4台の準備が重なり、各列の最初の試験だけが時間の上限を超える。3分で静まらなければ、そのまま始める（合否は、試験とその時間で決まる）。
-# 見るのは、この列が作った端末（E1_LANE_UDID）の処理だけ。利用者の端末やほかの列の重さでは待たない。
-E1_CALM_CPU=150     # 端末の処理の合計がこれ（%。100 で1コア）より小さければ、静か
+# 自分の端末だけを見ると、ほかの端末に CPU を取られて軽く見えた時に早く始めてしまうので、この実行が作った端末を全部足して見る（利用者の端末は数えない）。
+# 先に静まったと見た列が印を置き、ほかの列もそれで始める（始めた列の試験の重さで、残りの列が待ち続けないように）。引数: 端末の名前
+E1_LANES=4          # 同時に流す列の数（= この機種の端末の数）
+E1_CALM_CPU=200     # 端末の処理の合計がこれ（%。100 で1コア）より小さければ、静か
 E1_CALM_READS=60    # 見る回数の上限（3秒おき）
 e1_wait_calm() {
-  local root used calm=0 i
-  root="$(ps -Ao pid,command | awk -v udid="$E1_LANE_UDID" '/launchd_sim/ && index($0, udid) { print $1; exit }')"
-  if [ -z "$root" ]; then echo "端末の処理が見つからない（待たずに始める）: $1"; return 0; fi
+  local mark=".build/${1%-*}.calm" udids f found used="?" calm=0 i
   for i in $(seq "$E1_CALM_READS"); do
-    used="$(ps -Ao ppid,pcpu | awk -v root="$root" '$1 == root { sum += $2 } END { printf "%d", sum }')"
-    if [ "$used" -lt "$E1_CALM_CPU" ]; then calm=$((calm + 1)); else calm=0; fi
-    if [ "$calm" -ge 2 ]; then echo "端末が静まった: $1（$i 回目）"; return 0; fi   # 1回だけ下がった所では始めない
+    if [ -f "$mark" ]; then echo "端末が静まった: $1（ほかの列が見た）"; return 0; fi
+    udids=""
+    for f in "$E1_OWNED/$E1_OWNER".udid.*; do udids="$udids ${f##*.udid.}"; done
+    # 1つ目の数は、起動している端末の数。2つ目は、その端末の処理の重さの合計
+    found="$(ps -Ao pid,ppid,pcpu,command | awk -v udids="$udids" '
+      BEGIN { n = split(udids, want, " ") }
+      { cpu[$2] += $3 }
+      /launchd_sim/ { for (k = 1; k <= n; k++) if (index($0, want[k])) root[$1] = 1 }
+      END { for (r in root) { count++; sum += cpu[r] } printf "%d %d", count, sum }')"
+    used="${found#* }"
+    if [ "${found% *}" -ge "$E1_LANES" ] && [ "$used" -lt "$E1_CALM_CPU" ]; then calm=$((calm + 1)); else calm=0; fi
+    if [ "$calm" -ge 2 ]; then : > "$mark"; echo "端末が静まった: $1（$i 回目）"; return 0; fi   # 1回だけ下がった所では始めない
     sleep 3
   done
   echo "端末が静まらないまま始める: $1（$used%）"
@@ -296,6 +305,7 @@ e1_device_run() {
   wait "$p4" || r4=$?
   E1_LANE_PIDS=""
   trap - TERM INT
+  rm -f ".build/$E1_DEVICE_PREFIX$d.calm"
 
   cat ".build/e1-$d-1.log" ".build/e1-$d-2.log" ".build/e1-$d-3.log" ".build/e1-$d-4.log"
   if [ "$r1" -ne 0 ] || [ "$r2" -ne 0 ] || [ "$r3" -ne 0 ] || [ "$r4" -ne 0 ]; then
