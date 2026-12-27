@@ -199,6 +199,75 @@ final class S15SettingsTests: E2ECase {
         XCTAssertTrue(close.waitForNonExistence(timeout: 10), "設定が閉じない")
     }
 
+    /// PC を1台だけ登録して、はじき（行の文・全幅・はじきの「外す」）の確かめ。全幅では消えず、確認を通って初めて消える
+    func testS15SwipeRemoveAsksFirst() throws {
+        let f = fixtures
+        try f.resetHost()
+        try f.setBiometry(.approve)
+        let app = f.launchFresh()
+        try f.registerA(app: app)
+        openSettings(app)
+        XCTAssertEqual(app.descendants(matching: .any)["settings.close"].label, "閉じる", "閉じるの読み上げの名前が「閉じる」でない")
+        let rowA = app.descendants(matching: .any)["settings.machine.A"]
+        scrollInto(rowA, app)
+        // 普通の大きさ: 「外す」は指紋の右にあり、押せる大きさが 44pt 以上
+        let fingerprintA = app.descendants(matching: .any)["settings.machine.fingerprint.A"]
+        let deleteA = app.descendants(matching: .any)["settings.delete.A"]
+        XCTAssertTrue(deleteA.waitForExistence(timeout: 10), "行の「外す」（settings.delete.A）が無い")
+        XCTAssertGreaterThan(deleteA.frame.minX, fingerprintA.frame.maxX, "「外す」が指紋の右に無い")
+        XCTAssertGreaterThanOrEqual(deleteA.frame.width, 44, "「外す」の幅が 44pt より小さい")
+        XCTAssertGreaterThanOrEqual(deleteA.frame.height, 44, "「外す」の高さが 44pt より小さい")
+        // 行の文を触っても、確認は出ない
+        rowA.tap()
+        XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 3), "PC の名前を触っただけで、外すの確認が出た")
+        // 全幅のはじき（画面の右端から左の端の外まで）。確認は出ず、行も残る
+        let rowY = (rowA.frame.midY - app.frame.minY) / app.frame.height
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: rowY))
+            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.0, dy: rowY)))
+        XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 3), "全幅のはじきで、外すの確認が出た")
+        XCTAssertTrue(rowA.exists, "全幅のはじきで、A が一覧から消えた")
+        // はじきで出た「外す」→ 確認 →「やめる」で、A は残る
+        let swipeA = app.descendants(matching: .any)["settings.swipeDelete.A"]
+        XCTAssertTrue(waitHittable(swipeA, timeout: 10), "はじきで「外す」（settings.swipeDelete.A）が出ない")
+        swipeA.tap()
+        XCTAssertTrue(app.alerts.staticTexts["A を外しますか？"].firstMatch.waitForExistence(timeout: 10), "はじきの「外す」で確認が出ない")
+        app.alerts.buttons["やめる"].firstMatch.tap()
+        XCTAssertTrue(waitUntil(within: 10) { !app.alerts.firstMatch.exists }, "「やめる」で確認が閉じない")
+        XCTAssertTrue(rowA.exists, "「やめる」で A が消えた")
+        // もう一度はじき → 「外す」→ 確認の「外す」で、A が一覧から消える
+        rowA.tap()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: rowY))
+            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.0, dy: rowY)))
+        XCTAssertTrue(waitHittable(swipeA, timeout: 10), "もう一度のはじきで「外す」が出ない")
+        swipeA.tap()
+        XCTAssertTrue(app.alerts.staticTexts["A を外しますか？"].firstMatch.waitForExistence(timeout: 10), "2回目の確認が出ない")
+        app.alerts.buttons["外す"].firstMatch.tap()
+        XCTAssertTrue(waitUntil(within: 10) { !app.descendants(matching: .any)["settings.machine.A"].exists },
+                      "確認の「外す」で、A が設定の一覧から消えない")
+    }
+
+    /// 文字が大きい時は、「外す」は指紋の下に置き、指紋は全部読める（前の行の文を狭めない）
+    func testS15RowLayoutAtLargeText() throws {
+        let f = fixtures
+        try f.resetHost()
+        try f.setBiometry(.approve)
+        let first = f.launchFresh()
+        try f.registerA(app: first)
+        first.terminate()
+        let app = XCUIApplication()
+        app.launchEnvironment["IKESU_HOOK_DIR"] = f.hooksDirectory.path
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
+        app.launch()
+        openSettings(app)
+        let rowA = app.descendants(matching: .any)["settings.machine.A"]
+        scrollInto(rowA, app)
+        let fingerprintA = app.descendants(matching: .any)["settings.machine.fingerprint.A"]
+        let deleteA = app.descendants(matching: .any)["settings.delete.A"]
+        XCTAssertTrue(deleteA.waitForExistence(timeout: 10), "行の「外す」（settings.delete.A）が無い")
+        XCTAssertGreaterThanOrEqual(deleteA.frame.minY, fingerprintA.frame.maxY, "大きい文字で「外す」が指紋の下に無い")
+        XCTAssertEqual(fingerprintA.label.filter { $0 == ":" }.count, 7, "指紋が全部出ていない: \(fingerprintA.label)")
+    }
+
     /// 一覧の中の物を見えるまで送る（UITests/Shared の関数だけを使う）
     private func scrollInto(_ element: XCUIElement, _ app: XCUIApplication) {
         let limit = Date().addingTimeInterval(60)

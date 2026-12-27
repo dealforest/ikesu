@@ -49,6 +49,10 @@ final class S01PairingTests: E2ECase {
         // 前に出ていて押せるボタンだけを見る（後ろの設定の画面のボタンは押せないので、数えない）
         let pressable = app.buttons.allElementsBoundByIndex.filter { $0.isHittable }.map { $0.label }
         XCTAssertEqual(pressable, ["やめる"], "6桁の画面で押せるボタンが「やめる」だけでない: \(pressable)")
+        // 後ろの設定の「閉じる」は、登録の途中は押せない（シートの下でも、押せない状態のまま）
+        let closeBehind = app.descendants(matching: .any)["settings.close"]
+        XCTAssertTrue(closeBehind.exists, "設定の「閉じる」（settings.close）が、登録の途中に見えない")
+        XCTAssertFalse(closeBehind.isEnabled, "登録の途中なのに、設定の「閉じる」が押せる")
         let confirmed = try fixtures.bridge.run(["pair-confirm", "A", digits])
         XCTAssertEqual(confirmed.rc, 0, "pair-confirm A が失敗: \(confirmed.err)")
         let result = try XCTUnwrap(lastJSONObject(confirmed.out), "pair-confirm の結果が JSON で返らない: \(confirmed.out)")
@@ -110,7 +114,7 @@ final class S01PairingTests: E2ECase {
 
         // 2. 鍵の1行を JSON として読む（v が 1、kind が ikesu-device）。指紋は、この端末の鍵の物
         let deviceLine = element(app, "settings.deviceLine")
-        XCTAssertTrue(waitHittable(deviceLine, timeout: 10), "この端末の鍵の1行（settings.deviceLine）が前に出ない")
+        XCTAssertTrue(scrollIntoView(deviceLine, in: app), "この端末の鍵の1行（settings.deviceLine）が前に出ない")
         let line = deviceLine.label
         let device = try XCTUnwrap(lastJSONObject(line), "鍵の1行が JSON でない: \(line)")
         XCTAssertEqual(device["v"] as? Int, 1, "鍵の1行の v が 1 でない")
@@ -188,7 +192,7 @@ final class S01PairingTests: E2ECase {
 
         // 有効な接続情報の元（鍵の1行を PC A に渡して返してもらう。これは、壊す条件を1つだけ入れるための元）
         let deviceLine = element(app, "settings.deviceLine")
-        XCTAssertTrue(waitHittable(deviceLine, timeout: 10), "この端末の鍵の1行（settings.deviceLine）が前に出ない")
+        XCTAssertTrue(scrollIntoView(deviceLine, in: app), "この端末の鍵の1行（settings.deviceLine）が前に出ない")
         let added = try fixtures.bridge.run(["devices-add", "A", deviceLine.label])
         XCTAssertEqual(added.rc, 0, "devices-add A が失敗: \(added.err)")
         let valid = try XCTUnwrap(lastJSONObject(added.out), "接続情報が JSON でない: \(added.out)")

@@ -16,15 +16,7 @@ struct SettingsView: View {
         // 前面へ戻ると描き直し、鍵の1行を読み直す（設定アプリで Face ID を登録して戻った時のため）
         let _ = scenePhase
         let key = settings.deviceKey
-        VStack(spacing: 0) {
-            HStack {
-                Text("設定").font(.headline)
-                Spacer()
-                Button("閉じる") { dismiss() }
-                    .disabled(pairing.inProgress)
-                    .accessibilityIdentifier("settings.close")
-            }
-            .padding()
+        NavigationStack {
             Form {
                 if let error = settings.error {
                     Section { Text(error).foregroundStyle(.red) }
@@ -33,13 +25,6 @@ struct SettingsView: View {
                     MachineListView(settings: settings)
                 }
                 Section("PC を追加") {
-                    Text("外出中など QR を読めないときは、下の「この端末の鍵」の1行を PC の持ち主へ送り、返ってきた接続情報を貼ってください。秘密鍵はこの端末から出ません。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    DeviceKeyView(settings: settings, key: key)
-                    ManualLinkView(settings: settings, focus: $linkFocused)
-                }
-                Section {
                     Text("PC の ikesu で [menu] → Android pairing QR... を開き、表示された QR を読んでください。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -52,12 +37,31 @@ struct SettingsView: View {
                     pairingStatus
                 }
                 Section {
+                    Text("外出中など QR を読めないときは、下の「この端末の鍵」の1行を PC の持ち主へ送り、返ってきた接続情報を貼ってください。秘密鍵はこの端末から出ません。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    DeviceKeyView(settings: settings, key: key)
+                    ManualLinkView(settings: settings, focus: $linkFocused)
+                } header: {
+                    Text("QR を読めない時")
+                }
+                Section("鍵の管理") {
                     Button("鍵を作り直す", role: .destructive) { settings.askRegenerate() }
                         .disabled(pairing.inProgress)   // 登録の確認やカメラの画面と、重ねて出さない
                         .accessibilityIdentifier("settings.regenerateKey")
                 }
             }
             .scrollDismissesKeyboard(.interactively)
+            .navigationTitle("設定")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(role: .close) { dismiss() }   // システムの × の印。読み上げの名前は日本語に
+                        .disabled(pairing.inProgress)   // 登録の途中は閉じない（下へ払うのも同じ）
+                        .accessibilityLabel("閉じる")
+                        .accessibilityIdentifier("settings.close")
+                }
+            }
         }
         .interactiveDismissDisabled(pairing.inProgress)
         .onDisappear { settings.cancelRegenerate() }   // 閉じた後に、確認の印を残さない（次に開いた時に出てしまう）
