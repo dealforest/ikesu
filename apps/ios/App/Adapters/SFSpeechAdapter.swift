@@ -1,6 +1,7 @@
 import AVFoundation
 import IkesuCore
 import IkesuFeatures
+import os
 import Speech
 
 // Speech・AVFAudio の本物の呼び出しだけを置く。判定・順序・終わりの決め方は置かない（`TranscriptionRun.swift`・`SpeechAnalyzerAdapter.swift` にある）
@@ -12,6 +13,12 @@ struct OSRecognitionSteps: RecognitionSteps {
     /// 認識器に渡したのと同じ実体（選んだ部品と、認識器に渡す部品を、別々に作らない）
     let module: any SpeechModule
     let format: AVAudioFormat
+    /// 取り消しの印（cancelNow で立つ）。analyze・readResults の始めと、結果を渡す直前で見る（取り消しの後に、作業を始めない）
+    private let cancelled = OSAllocatedUnfairLock(initialState: false)
+
+    private func checkCancelled() throws {
+        if cancelled.withLock({ $0 }) { throw CancellationError() }
+    }
 
     /// 部品を選び、認識器を作り、形式を決め、モデルを読み込む。使える部品が無ければ nil
     static func make(locale: Locale) async throws -> OSRecognitionSteps? {
@@ -50,18 +57,22 @@ struct OSRecognitionSteps: RecognitionSteps {
     }
 
     func analyze(_ inputs: TrackedInputs<AnalyzerInput>) async throws {
+        try checkCancelled()
         try await analyzer.start(inputSequence: inputs)
         try await analyzer.finalizeAndFinishThroughEndOfInput()
     }
 
     func readResults(_ onPiece: @escaping @Sendable (VoicePiece) throws -> Void) async throws {
+        try checkCancelled()
         // 結果の型が違うので、同じ形の輪を2つ書く
         if let transcriber = module as? SpeechTranscriber {
             for try await result in transcriber.results {
+                try checkCancelled()
                 try onPiece(Self.piece(result.text, result.range, result.isFinal))
             }
         } else if let dictation = module as? DictationTranscriber {
             for try await result in dictation.results {
+                try checkCancelled()
                 try onPiece(Self.piece(result.text, result.range, result.isFinal))
             }
         } else {
@@ -71,6 +82,7 @@ struct OSRecognitionSteps: RecognitionSteps {
     }
 
     func cancelNow() async {
+        cancelled.withLock { $0 = true }
         await analyzer.cancelAndFinishNow()
     }
 
@@ -168,10 +180,14 @@ nonisolated func askRecordPermission() async -> Bool {
         guard let module = await OSRecognitionSteps.module(locale: locale) else {
             throw SpeechFailure.failed("この端末では端末内の文字起こしが使えません")
         }
+        try Task.checkCancellation()
         do {
             // 要らない（入っている・対象外）なら nil。入ったかは、アダプタが modelStatus() で確かめる
             guard let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) else { return }
+            try Task.checkCancellation()   // 取り消されたら、通信を始めない（取り消しは、知らせの文に包まない）
             try await request.downloadAndInstall()
+        } catch let error as CancellationError {
+            throw error
         } catch {
             throw SpeechFailure.failed(error.localizedDescription)
         }
@@ -188,7 +204,7 @@ nonisolated func askRecordPermission() async -> Bool {
         let session = AVAudioSession.sharedInstance()
         priorSession = (session.category, session.mode, session.categoryOptions)
         try session.setCategory(.record, mode: .measurement, options: [])
-        try session.setActive(true, options: .notifyOthersOnDeactivation)
+        try session.setActive(true)   // .notifyOthersOnDeactivation は、無効にする時だけ使える（SDK の宣言）
         sessionActivated = true
     }
 

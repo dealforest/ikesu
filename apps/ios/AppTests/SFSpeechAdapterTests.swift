@@ -215,6 +215,36 @@ struct DeadlineExceeded: Error {}
         }
         XCTAssertEqual(delivered.withLock { $0 }, 0, "何も渡さない")
     }
+
+    /// 取り消された段は、作業を始めずに CancellationError で投げる（包まない）。読み役も、結果を渡さない
+    func testCancelledStepsThrowCancellationWithoutReading() async throws {
+        let module = UnknownSpeechModule()
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1))
+        let steps = OSRecognitionSteps(analyzer: SpeechAnalyzer(modules: [module]), module: module, format: format)
+        await steps.cancelNow()
+        let delivered = OSAllocatedUnfairLock(initialState: 0)
+        do {
+            try await steps.readResults { _ in delivered.withLock { $0 += 1 } }
+            XCTFail("取り消した後の読み取りは投げるはず")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "取り消しが、知らせの文に包まれた: \(error)")
+        }
+        XCTAssertEqual(delivered.withLock { $0 }, 0, "取り消した後に結果を渡した")
+    }
+
+    /// 取得の要求を作る前に取り消されたら、通信を始めず、取り消しとして投げる（包まない）。試験の Task は、取り消されてから始まる
+    func testInstallModelStopsWhenCancelledBeforeTheRequest() async {
+        let platform = OSAnalyzerPlatform()
+        let task = Task { try await platform.installModel() }
+        task.cancel()   // 試験の Task は、この関数が待つまで始まらない（取り消しは、通信より前に届く）
+        do {
+            try await task.value
+            XCTFail("取り消した取得が戻った")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "取り消しが、知らせの文に包まれた: \(error)")
+        }
+    }
+
 }
 
 /// 文字起こしでも口述でもない、知らない部品（readResults の知らない部品の分岐を試す。結果は無い）
