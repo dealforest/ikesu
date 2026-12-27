@@ -72,6 +72,7 @@ func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams
 			return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "cannot verify the recorded question against the current screen"}
 		}
 		w.signature = current.Signature()
+		s.applyClaudeTranscriptFlow(pid, current, id)
 	}
 	if ok && w != nil && w.decisionID == d.DecisionID && w.transcriptID == "" && current != nil {
 		if s.store.Opened() {
@@ -109,6 +110,7 @@ func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams
 				return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "cannot bind recorded question to this decision"}
 			}
 			w.transcriptID, w.displayParams = id, &params
+			s.applyClaudeTranscriptFlow(pid, current, id)
 		}
 	}
 	damaged := current == nil && s.hasScreenOptions(pid)
@@ -198,7 +200,7 @@ func (s *Server) startScreenAnswer(pid int, w *screenPromptWatch, answer api.Dec
 		}
 	}
 	recovering := s.screenPrompts.verifying[w.decisionID] != nil && s.screenPrompts.verifying[w.decisionID].delivery != nil
-	s.beginScreenFlowAnswer(pid, w.prompt)
+	s.beginScreenFlowAnswer(pid, w)
 	prompt := w.prompt
 	signature := w.signature
 	recorded := w.transcriptID != ""
@@ -450,6 +452,12 @@ func (s *Server) deliverScreenAnswer(pid int, signature string, prompt *screenpr
 			if answer.OptionID == nil {
 				return fmt.Errorf("missing option")
 			}
+			if prompt.Final && prompt.Cursor >= 0 {
+				if err := s.navigateScreenRow(pid, signature, *answer.OptionID); err != nil {
+					return err
+				}
+				return s.inputOnRow(pid, signature, *answer.OptionID, "\r", nil)
+			}
 			verify := recorded || prompt.Params.Origin != nil && prompt.Params.Origin.Tool != ""
 			if err := s.screenInput(pid, signature, prompt.Keys[*answer.OptionID], verify, nil); err != nil {
 				return err
@@ -581,7 +589,7 @@ func (s *Server) navigateScreenRow(pid int, signature, row string) error {
 	for {
 		var current *screenprompt.Prompt
 		s.app.Do(func() { current = s.readScreenPrompt(pid) })
-		if current == nil || current.Signature() != signature || (!current.CodexQuestion && !current.AgyQuestion && current.Progress < 0 && (current.Params.Origin == nil || current.Params.Origin.Tool == "")) || current.Cursor < 0 {
+		if current == nil || current.Signature() != signature || (!current.CodexQuestion && !current.AgyQuestion && !current.Final && current.Progress < 0 && (current.Params.Origin == nil || current.Params.Origin.Tool == "")) || current.Cursor < 0 {
 			return fmt.Errorf("cannot locate multi-select row")
 		}
 		target := -1

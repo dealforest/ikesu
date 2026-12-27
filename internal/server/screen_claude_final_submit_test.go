@@ -1,0 +1,318 @@
+package server
+
+import (
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kazuph/ikesu/internal/teststate"
+)
+
+func multiAskTranscriptRecord(sessionID, toolID string, at time.Time) any {
+	return map[string]any{
+		"timestamp": at.UTC().Format(time.RFC3339Nano),
+		"sessionId": sessionID,
+		"message": map[string]any{
+			"content": []any{
+				map[string]any{
+					"type": "tool_use",
+					"name": "AskUserQuestion",
+					"id":   toolID,
+					"input": map[string]any{
+						"questions": []any{
+							map[string]any{
+								"header":   "Color",
+								"question": "Which color do you want?",
+								"options": []map[string]string{
+									{"label": "Red", "description": "Choose red."},
+									{"label": "Blue", "description": "Choose blue."},
+								},
+							},
+							map[string]any{
+								"header":   "Size",
+								"question": "Which size do you want?",
+								"options": []map[string]string{
+									{"label": "Small", "description": "Choose small."},
+									{"label": "Large", "description": "Choose large."},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+}
+
+// Reproduces the production failure where answering a Claude "最終確認"
+// (Submit answers / Cancel) decision while the transcript still has the
+// unanswered AskUserQuestion records returned decision_stale:
+// "cannot verify the recorded question against the current screen".
+func TestScreenClaudeFinalConfirmAnswersWithPendingTranscript(t *testing.T) {
+	teststate.Lock(t)
+	f := newReview2Fixture(t)
+	f.transcript(t, multiAskTranscriptRecord(f.id, "toolu_final", time.Now()))
+	f.known(t)
+	f.read()
+
+	paintScreen(f.pane, screenDialog(t, "claude-ask-tabs-narrow-submit"))
+	scanScreen(f.s)
+	d := screenRecord(t, f.s)
+	if d.QuestionLabel == nil || *d.QuestionLabel != "最終確認" {
+		t.Fatalf("got decision %+v, want 最終確認", d)
+	}
+
+	if resp := answerScreen(f.s, d, "1", nil); resp.Err != nil {
+		t.Fatalf("answering Submit answers failed: %+v", resp.Err)
+	}
+	waitPromptCondition(t, func() bool {
+		keys, _ := os.ReadFile(f.input)
+		return string(keys) == "\r"
+	})
+}
+
+// Reproduces the case where the tab bar is absent from the visible screen on
+// one or more questions of a multi-question AskUserQuestion: transcript knows
+// the full flow, so answering all questions through ikesu must still auto-submit
+// the review screen without creating a 最終確認 decision.
+func TestScreenClaudeAskTabsAutoSubmitsWhenTabBarMissingWithTranscript(t *testing.T) {
+	teststate.Lock(t)
+	f := newReview2Fixture(t)
+	f.transcript(t, multiAskTranscriptRecord(f.id, "toolu_auto", time.Now()))
+	f.known(t)
+
+	// Q1 without tab bar (simulating a tall question whose tab bar scrolled off).
+	q1NoTabs := strings.Join([]string{
+		"Which color do you want?",
+		" ❯ 1. Red",
+		"      Choose red.",
+		"   2. Blue",
+		"      Choose blue.",
+		"   3. Type something.",
+		"Enter to select · ↑/↓ to navigate · Esc to cancel",
+	}, "\n")
+	paintScreen(f.pane, q1NoTabs)
+	waitPromptCondition(t, func() bool {
+		scanScreen(f.s)
+		var matched bool
+		f.s.app.Do(func() {
+			if w := f.s.screenPrompts.watches[1]; w != nil && w.decisionID != "" && w.transcriptID != "" {
+				matched = true
+			}
+		})
+		return matched
+	})
+	first := screenRecord(t, f.s)
+	if resp := answerScreen(f.s, first, "1", nil); resp.Err != nil {
+		t.Fatalf("answer Q1 failed: %+v", resp.Err)
+	}
+	waitPromptCondition(t, func() bool { keys, _ := os.ReadFile(f.input); return string(keys) == "1" })
+
+	// Q2 also without tab bar.
+	q2NoTabs := strings.Join([]string{
+		"Which size do you want?",
+		" ❯ 1. Small",
+		"      Choose small.",
+		"   2. Large",
+		"      Choose large.",
+		"   3. Type something.",
+		"Enter to select · ↑/↓ to navigate · Esc to cancel",
+	}, "\n")
+	paintScreen(f.pane, q2NoTabs)
+	waitPromptCondition(t, func() bool {
+		scanScreen(f.s)
+		var id string
+		f.s.app.Do(func() {
+			if w := f.s.screenPrompts.watches[1]; w != nil && w.transcriptID != "" {
+				id = w.decisionID
+			}
+		})
+		return id != "" && id != first.DecisionID
+	})
+	second := screenRecord(t, f.s)
+	if resp := answerScreen(f.s, second, "2", nil); resp.Err != nil {
+		t.Fatalf("answer Q2 failed: %+v", resp.Err)
+	}
+	waitPromptCondition(t, func() bool { keys, _ := os.ReadFile(f.input); return string(keys) == "12" })
+	waitPromptCondition(t, func() bool {
+		ready := false
+		f.s.app.Do(func() {
+			fl := f.s.screenPrompts.flows[1]
+			ready = fl != nil && !fl.delivering && fl.answered[0] && fl.answered[1]
+		})
+		return ready
+	})
+
+	paintScreen(f.pane, screenDialog(t, "claude-ask-tabs-narrow-submit"))
+	waitPromptCondition(t, func() bool {
+		scanScreen(f.s)
+		keys, _ := os.ReadFile(f.input)
+		return string(keys) == "12\r"
+	})
+	all, err := f.s.store.Decisions("")
+	if err != nil || len(all) != 2 {
+		t.Fatalf("review screen became a decision instead of auto-submitting: count=%d err=%v", len(all), err)
+	}
+}
+
+// Verifies that answering a 最終確認 decision uses arrow navigation + Enter when
+// the target option is not currently focused (both Down for Cancel and Up for
+// Submit answers).
+func TestScreenClaudeFinalConfirmUsesArrowNavigationAndEnter(t *testing.T) {
+	teststate.Lock(t)
+	submitFocused := screenDialog(t, "claude-ask-tabs-narrow-submit")
+	cancelFocused := strings.Replace(
+		strings.Replace(submitFocused, "❯ 1. Submit answers", "  1. Submit answers", 1),
+		"  2. Cancel", "❯ 2. Cancel", 1,
+	)
+
+	t.Run("select Cancel moves cursor down then presses Enter", func(t *testing.T) {
+		f := newReview2Fixture(t)
+		f.transcript(t, multiAskTranscriptRecord(f.id, "toolu_nav_down", time.Now()))
+		f.known(t)
+		f.read()
+		paintScreen(f.pane, submitFocused)
+		scanScreen(f.s)
+		d := screenRecord(t, f.s)
+
+		done := make(chan struct{})
+		var respErr string
+		go func() {
+			if resp := answerScreen(f.s, d, "2", nil); resp.Err != nil {
+				respErr = resp.Err.Message
+			}
+			close(done)
+		}()
+		waitPromptCondition(t, func() bool {
+			keys, _ := os.ReadFile(f.input)
+			return string(keys) == "\x1b[B"
+		})
+		paintScreen(f.pane, cancelFocused)
+		<-done
+		if respErr != "" {
+			t.Fatalf("answer Cancel failed: %s", respErr)
+		}
+		waitPromptCondition(t, func() bool {
+			keys, _ := os.ReadFile(f.input)
+			return string(keys) == "\x1b[B\r"
+		})
+	})
+
+	t.Run("select Submit answers moves cursor up then presses Enter", func(t *testing.T) {
+		f := newReview2Fixture(t)
+		f.transcript(t, multiAskTranscriptRecord(f.id, "toolu_nav_up", time.Now()))
+		f.known(t)
+		f.read()
+		paintScreen(f.pane, cancelFocused)
+		scanScreen(f.s)
+		d := screenRecord(t, f.s)
+
+		done := make(chan struct{})
+		var respErr string
+		go func() {
+			if resp := answerScreen(f.s, d, "1", nil); resp.Err != nil {
+				respErr = resp.Err.Message
+			}
+			close(done)
+		}()
+		waitPromptCondition(t, func() bool {
+			keys, _ := os.ReadFile(f.input)
+			return string(keys) == "\x1b[A"
+		})
+		paintScreen(f.pane, submitFocused)
+		<-done
+		if respErr != "" {
+			t.Fatalf("answer Submit failed: %s", respErr)
+		}
+		waitPromptCondition(t, func() bool {
+			keys, _ := os.ReadFile(f.input)
+			return string(keys) == "\x1b[A\r"
+		})
+	})
+}
+
+// Verifies safety boundaries for auto-submit and Final verification:
+//   - A stale decision bound to a question must still be rejected if the screen
+//     has already advanced to 最終確認.
+//   - Truncated tab headers ("…") match the full transcript headers, while
+//     different flows, different question counts, or a cursor moved off Submit
+//     do not auto-submit.
+func TestScreenClaudeFinalConfirmSafetyBoundaries(t *testing.T) {
+	teststate.Lock(t)
+
+	t.Run("bound question decision refuses answer once screen reaches Final", func(t *testing.T) {
+		f := newReview2Fixture(t)
+		f.transcript(t, multiAskTranscriptRecord(f.id, "toolu_stale_q", time.Now()))
+		f.known(t)
+		q1 := strings.Join([]string{
+			"Which color do you want?",
+			" ❯ 1. Red",
+			"      Choose red.",
+			"   2. Blue",
+			"      Choose blue.",
+			"   3. Type something.",
+			"Enter to select · ↑/↓ to navigate · Esc to cancel",
+		}, "\n")
+		paintScreen(f.pane, q1)
+		waitPromptCondition(t, func() bool {
+			scanScreen(f.s)
+			var ok bool
+			f.s.app.Do(func() {
+				if w := f.s.screenPrompts.watches[1]; w != nil && w.decisionID != "" && w.transcriptID != "" {
+					ok = true
+				}
+			})
+			return ok
+		})
+		q1Decision := screenRecord(t, f.s)
+		paintScreen(f.pane, screenDialog(t, "claude-ask-tabs-narrow-submit"))
+		resp := answerScreen(f.s, q1Decision, "1", nil)
+		if resp.Err == nil || resp.Err.Code != "decision_stale" {
+			t.Fatalf("answering Q1 while Final is on screen must fail with decision_stale, got %+v", resp)
+		}
+	})
+
+	t.Run("sameFlowNames handles narrow truncation without accepting mismatches", func(t *testing.T) {
+		if !sameFlowNames("VeryLongHeader…\x00Second", "VeryLongHeaderFull\x00Second") {
+			t.Fatal("truncated header should match full header")
+		}
+		if !sameFlowNames("VeryLongHeaderFull\x00Second", "VeryLongHeader…\x00Second") {
+			t.Fatal("full header should match truncated header")
+		}
+		if sameFlowNames("Color\x00Size", "Color\x00Other") {
+			t.Fatal("different header matched")
+		}
+		if sameFlowNames("Color\x00Size", "Color\x00Size\x00Extra") {
+			t.Fatal("different tab count matched")
+		}
+		if sameFlowNames("…\x00Size", "Color\x00Size") || sameFlowNames("\x00Size", "\x00Size") {
+			t.Fatal("ellipsis-only or empty header matched")
+		}
+	})
+
+	t.Run("auto-submit does not fire when cursor is on Cancel", func(t *testing.T) {
+		f := newReview2Fixture(t)
+		f.transcript(t, multiAskTranscriptRecord(f.id, "toolu_cursor_cancel", time.Now()))
+		f.known(t)
+		cancelFocused := strings.Replace(
+			strings.Replace(screenDialog(t, "claude-ask-tabs-narrow-submit"), "❯ 1. Submit answers", "  1. Submit answers", 1),
+			"  2. Cancel", "❯ 2. Cancel", 1,
+		)
+		paintScreen(f.pane, cancelFocused)
+		f.s.app.Do(func() {
+			p := f.s.readScreenPrompt(1)
+			f.s.screenPrompts.flows = map[int]*screenAnswerFlow{
+				1: {name: p.Flow, total: 2, inputSequence: f.pane.ExternalInputSequence(), answered: map[int]bool{0: true, 1: true}},
+			}
+		})
+		scanScreen(f.s)
+		if keys, _ := os.ReadFile(f.input); len(keys) != 0 {
+			t.Fatalf("auto-submit fired while cursor was on Cancel: %q", keys)
+		}
+		d := screenRecord(t, f.s)
+		if d.QuestionLabel == nil || *d.QuestionLabel != "最終確認" {
+			t.Fatalf("expected fallback 最終確認 decision when cursor is on Cancel, got %+v", d)
+		}
+	})
+}

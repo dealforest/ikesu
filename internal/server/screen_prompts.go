@@ -245,16 +245,14 @@ func (h *screenPromptHub) scan(s *Server) {
 			transcriptScreen = w.prompt
 		}
 		transcriptID, display, transcriptOK, transcriptPending, transcriptUnverified, transcriptResolved := s.pollClaudeTranscript(pid, transcriptScreen)
-		if p != nil && p.AskTabs {
-			// The transcript names the question on screen; the tab bar only lets
-			// the parser guess it.
+		if p != nil && !p.Final {
+			// The transcript names the question on screen and its multi-question
+			// flow even when a tall question scrolls the tab bar above the viewport.
 			identity := transcriptID
 			if !transcriptOK && w != nil && w.signature == p.Signature() {
 				identity = w.transcriptID
 			}
-			if index, ok := claudeIdentityIndex(identity); ok {
-				p.SetAskQuestion(index)
-			}
+			s.applyClaudeTranscriptFlow(pid, p, identity)
 		}
 		agyID, agyDisplay, agyOK, agyPending := s.pollAgyTranscript(pid, p)
 		if transcriptResolved {
