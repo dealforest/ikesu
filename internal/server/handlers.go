@@ -368,7 +368,7 @@ func (s *Server) dispatchOnLoop(req *api.Request) api.Response {
 		if err := req.DecodeParams(&p); err != nil {
 			return api.Failure(req.ID, api.ErrInvalidRequest, err.Error())
 		}
-		return s.runStart(req.ID, p, req.PeerPID)
+		return s.runStart(req.ID, p, processIdentity{pid: req.PeerPID, start: req.PeerStart})
 	case api.MethodRunCancel:
 		var p api.RunCancelParams
 		if err := req.DecodeParams(&p); err != nil {

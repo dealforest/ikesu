@@ -141,6 +141,8 @@ func (e *Error) Error() string {
 //	{"id": "...", "method": "...", "params": {...}}
 type Request struct {
 	PeerPID int `json:"-"`
+	// PeerStart is when that process started, as it was when it connected.
+	PeerStart string `json:"-"`
 	// DesktopApp は、この接続の相手を Ikesu.app と確かめてあり、要求がその合言葉を付けていること。
 	DesktopApp bool `json:"-"`
 	// GuardWaits は、返事を待っている guard 自身からの要求で、選ばれた返事をそのまま返してよいこと。

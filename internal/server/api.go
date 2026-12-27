@@ -75,7 +75,7 @@ func (s *Server) serveAPIWithPeer(conn net.Conn, accepted latency.PeerIdentity, 
 		current := latency.PeerIdentityOf(conn)
 		_, start, peerErr := guard.ApprovalProcess(accepted.PID)
 		if accepted.PID > 1 && accepted == current && peerErr == nil && start == acceptedStart {
-			req.PeerPID = accepted.PID
+			req.PeerPID, req.PeerStart = accepted.PID, acceptedStart
 		}
 		req.DesktopApp = desktop.shows(req)
 		if s.closing.Load() != 0 {

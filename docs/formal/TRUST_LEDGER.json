@@ -4816,6 +4816,34 @@
       },
       {
         "kind": "discarded-error",
+        "path": "internal/server/guard_bridge_test.go",
+        "decl": "TestGuardBridgeRefusesOthers",
+        "ordinal": 1,
+        "text": "pane.Process.Kill()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_bridge_test.go",
+        "decl": "TestGuardBridgeRefusesOthers",
+        "ordinal": 2,
+        "text": "pane.Wait()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_bridge_test.go",
+        "decl": "newGuardBridgeFixture",
+        "ordinal": 1,
+        "text": "in.Close()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_bridge_test.go",
+        "decl": "newGuardBridgeFixture",
+        "ordinal": 2,
+        "text": "cmd.Wait()"
+      },
+      {
+        "kind": "discarded-error",
         "path": "internal/server/guard_desktop_test.go",
         "decl": "TestDesktopAppRequirement",
         "ordinal": 1,
@@ -4925,6 +4953,20 @@
         "decl": "TestGuardJobInsideJobIsJudged",
         "ordinal": 2,
         "text": "runner.Wait()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_provenance_test.go",
+        "decl": "TestGuardJobIsNotJudgedByALaterProcess",
+        "ordinal": 1,
+        "text": "outside.Process.Kill()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_provenance_test.go",
+        "decl": "TestGuardJobIsNotJudgedByALaterProcess",
+        "ordinal": 2,
+        "text": "outside.Wait()"
       },
       {
         "kind": "discarded-error",
@@ -22336,14 +22378,6 @@
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/server",
         "function": "Server",
-        "fingerprint": "a08bccc2057beea0",
-        "message": "may require checklocks annotation for guardBridgeMu, used with lock held 93% of the time",
-        "count": 1
-      },
-      {
-        "analyzer": "checklocks",
-        "package": "github.com/kazuph/ikesu/internal/server",
-        "function": "Server",
         "fingerprint": "a5a45ccd01a7d358",
         "message": "may require checklocks annotation for cleanupMu, used with lock held 100% of the time",
         "count": 2
@@ -22394,7 +22428,7 @@
         "function": "Server",
         "fingerprint": "da9922bdfda461d2",
         "message": "may require checklocks annotation for guardBridgeMu, used with lock held 100% of the time",
-        "count": 2
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -22794,6 +22828,14 @@
         "function": "TestImportHerdrOfflineAppendAndErrorsPreserveTarget",
         "fingerprint": "e7dea50b2ab80d26",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Load()` in position 0 - \u003c位置\u003e: result 0 of `Load()` accessed field `Workspaces` via the assignment(s): - `session.Load(...)` to `f` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/cli",
+        "function": "decisionWatchEntry.changed",
+        "fingerprint": "906c0e32056672fb",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `currentDecisionWatchEntry()` lacking guarding; used as receiver to call `changed()` via the assignment(s): - `currentDecisionWatchEntry(...)` to `entry` at \u003c位置\u003e - \u003c位置\u003e: read by method receiver `w` accessed field `entry` (Same nil source could also cause potential nil panic(s) at 5 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -29474,14 +29516,6 @@
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/server",
         "function": "Server",
-        "fingerprint": "a08bccc2057beea0",
-        "message": "may require checklocks annotation for guardBridgeMu, used with lock held 93% of the time",
-        "count": 1
-      },
-      {
-        "analyzer": "checklocks",
-        "package": "github.com/kazuph/ikesu/internal/server",
-        "function": "Server",
         "fingerprint": "a5a45ccd01a7d358",
         "message": "may require checklocks annotation for cleanupMu, used with lock held 100% of the time",
         "count": 2
@@ -29532,7 +29566,7 @@
         "function": "Server",
         "fingerprint": "da9922bdfda461d2",
         "message": "may require checklocks annotation for guardBridgeMu, used with lock held 100% of the time",
-        "count": 2
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -29932,6 +29966,14 @@
         "function": "TestImportHerdrOfflineAppendAndErrorsPreserveTarget",
         "fingerprint": "e7dea50b2ab80d26",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Load()` in position 0 - \u003c位置\u003e: result 0 of `Load()` accessed field `Workspaces` via the assignment(s): - `session.Load(...)` to `f` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/cli",
+        "function": "decisionWatchEntry.changed",
+        "fingerprint": "906c0e32056672fb",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `currentDecisionWatchEntry()` lacking guarding; used as receiver to call `changed()` via the assignment(s): - `currentDecisionWatchEntry(...)` to `entry` at \u003c位置\u003e - \u003c位置\u003e: read by method receiver `w` accessed field `entry` (Same nil source could also cause potential nil panic(s) at 5 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -36005,7 +36047,8 @@
         "internal/bridge/core/spec.go",
         "internal/bridge/core/spec_option_group_test.go",
         "internal/bridge/core/types.go",
-        "internal/bridge/core/watch.go"
+        "internal/bridge/core/watch.go",
+        "internal/bridge/core/watch_end_test.go"
       ],
       "github.com/kazuph/ikesu/internal/bridge/macdialog": [
         "internal/bridge/macdialog/config.go",
@@ -38124,7 +38167,8 @@
         "internal/bridge/core/spec.go",
         "internal/bridge/core/spec_option_group_test.go",
         "internal/bridge/core/types.go",
-        "internal/bridge/core/watch.go"
+        "internal/bridge/core/watch.go",
+        "internal/bridge/core/watch_end_test.go"
       ],
       "github.com/kazuph/ikesu/internal/bridge/macdialog": [
         "internal/bridge/macdialog/config.go",
@@ -40317,7 +40361,7 @@
   ],
   "specs": {
     "github.com/kazuph/ikesu/internal/cli": {
-      "sha256": "1fd57b3d32e645f00b7257323213ed7126fdaafb22e47142074b60d9b333b686",
+      "sha256": "efd37b49597c10f0991abfe110d8bedebc47f15044d21f9fd6ef6316f625a19f",
       "files": [
         "internal/cli/agent_explain_test.go",
         "internal/cli/agent_line_test.go",
