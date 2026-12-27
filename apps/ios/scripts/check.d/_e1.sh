@@ -4,7 +4,7 @@
 # 端末1台ぶんの結果だけを消す（ほかの端末・保存の分離の結果は消さない）。引数: iphone か ipad
 e1_clean_device() {
   rm -f ".build/e1-$1.done"
-  rm -rf ".build/ui-$1.xcresult" ".build/ui-$1-1.xcresult" ".build/ui-$1-2.xcresult" ".build/app-$1.xcresult"
+  rm -rf ".build/ui-$1.xcresult" ".build/ui-$1-1.xcresult" ".build/ui-$1-2.xcresult" ".build/ui-$1-3.xcresult" ".build/app-$1.xcresult"
 }
 
 # 保存の分離の結果を消す
@@ -167,9 +167,9 @@ e1_stop_lanes() {
   E1_LANE_PIDS=""
 }
 
-# 必須の一覧を、2つの列に分ける（scripts/split-tests.py）。引数: 端末の部品名（iphone・ipad）
+# 必須の一覧を、3つの列に分ける（scripts/split-tests.py）。引数: 端末の部品名（iphone・ipad）
 e1_split_lanes() {
-  python3 "$CHECK_SCRIPTS/split-tests.py" --lanes 2 --slow-lists "$CHECK_SCRIPTS/check.d/slow-tests.d" \
+  python3 "$CHECK_SCRIPTS/split-tests.py" --lanes 3 --slow-lists "$CHECK_SCRIPTS/check.d/slow-tests.d" \
     --out-prefix ".build/e1-$1-lane" "UITests/required-e1-$1.txt"
 }
 
@@ -183,7 +183,7 @@ e1_prepare_ui() {
   fi
 }
 
-# 2つの列の相手が使うポート（中継・HTTP・中継の点検用 = 中継の2つ後ろ。列2 は 10 ずつ後ろ）が、1つも重ならないか。
+# 3つの列の相手が使うポート（中継・HTTP・中継の点検用 = 中継の2つ後ろ。列2 は 10、列3 は 20 ずつ後ろ）が、1つも重ならないか。
 # 起こす前の「空いているか」の確かめでは分からない（どちらの列も、まだ起きていない）
 e1_check_ports() {
   local relay="${IKESU_IOS_E2E_RELAY_PORT:-8797}" http="${IKESU_IOS_E2E_HTTP_PORT:-8798}" port twice
@@ -192,14 +192,15 @@ e1_check_ports() {
       0*|*[!0-9]*) echo "失敗: ポートの番号は、頭に 0 の無い数字だけで書く: $port" >&2; return 1 ;;
     esac
   done
-  twice="$(printf '%s\n' "$relay" "$((relay + 2))" "$http" "$((relay + 10))" "$((relay + 12))" "$((http + 10))" | sort | uniq -d)"
+  twice="$(printf '%s\n' "$relay" "$((relay + 2))" "$http" "$((relay + 10))" "$((relay + 12))" "$((http + 10))" \
+    "$((relay + 20))" "$((relay + 22))" "$((http + 20))" | sort | uniq -d)"
   if [ -n "$twice" ]; then
-    echo "失敗: 2つの列の相手のポートが重なる: $(echo $twice)（IKESU_IOS_E2E_RELAY_PORT・IKESU_IOS_E2E_HTTP_PORT で変える）" >&2
+    echo "失敗: 列の相手のポートが重なる: $(echo $twice)（IKESU_IOS_E2E_RELAY_PORT・IKESU_IOS_E2E_HTTP_PORT で変える）" >&2
     return 1
   fi
 }
 
-# UI テストの列（列1・列2）。相手を立てて、分けた一覧で UI テストを流し、相手と作った端末を片付ける。
+# UI テストの列（列1・列2・列3）。相手を立てて、分けた一覧で UI テストを流し、相手と作った端末を片付ける。
 # 引数: 端末の部品名, 列の番号, 作る端末の種類（渡された端末の名前と同じ機種）, 分けた一覧, 相手のポートの増分（0 は今のまま）
 # 端末は作った物（ikesu-e1-<実行の番号>-<d>-<列>）を使う。利用者の端末は、前の状態や残ったファイルに左右されるため使わない。
 # 列は別のプロセスで流すので、E1_HOST_DIR・E1_UPLOAD・E1_LANE_UDID は列ごとの値になる。
@@ -217,7 +218,7 @@ e1_lane_ui() {
   trap 'e1_lane_finish || true' EXIT
   E1_LANE_UDID="$(e1_new_device "$device" "$make")" || rc=1
   if [ "$rc" -eq 0 ]; then
-    # 列2 は、相手のポートを列1と分ける（同じポートでは立てられない）
+    # 相手のポートは、列ごとに分ける（同じポートでは立てられない）
     # 片付けが見る名前へ直に受ける（別の名前で受けてから写すと、その間に止められた時に相手が残る）
     E1_HOST_DIR="$(IKESU_IOS_E2E_RELAY_PORT=$((relay + offset)) IKESU_IOS_E2E_HTTP_PORT=$((http + offset)) \
       IKESU_E2E_RECORD="$E1_HOST_RECORD" env -u BASH_ENV -u ENV "$CHECK_IOS/e2e/run.sh" --env-only)" || rc=1
@@ -232,7 +233,7 @@ e1_lane_ui() {
   return "$rc"
 }
 
-# アプリの単体試験と軽い UI テストの列（列3）。相手は要らない。作った端末は終わりに消す。
+# アプリの単体試験と軽い UI テストの列（列4）。相手は要らない。作った端末は終わりに消す。
 # 引数: 端末の部品名, 作る端末の名前, 端末の種類
 e1_lane_app() {
   local d="$1" device="$2" make="$3" rc=0
@@ -248,11 +249,11 @@ e1_lane_app() {
   return "$rc"
 }
 
-# 1台ぶんの E1: 一覧を2つに分け、列1・列2（UI テスト。別の相手・別の端末）と列3（アプリの単体試験と軽い UI テスト）を同時に流す。
-# 3つとも終わるまで待ち、記録を順に出してから判定する（1つが落ちても、ほかの結果も残す）。
+# 1台ぶんの E1: 一覧を3つに分け、列1〜列3（UI テスト。別の相手・別の端末）と列4（アプリの単体試験と軽い UI テスト）を同時に流す。
+# 4つとも終わるまで待ち、記録を順に出してから判定する（1つが落ちても、ほかの結果も残す）。
 # 引数: 端末の部品名（iphone・ipad）、端末の名前。1つでも失敗したら失敗で返す。
 e1_device_run() {
-  local d="$1" device="$2" lane rc=0 r1=0 r2=0 r3=0 p1 p2 p3
+  local d="$1" device="$2" lane rc=0 r1=0 r2=0 r3=0 r4=0 p1 p2 p3 p4
   e1_check_ports || return 1
   e1_clean_device "$d"
   e1_reclaim || return 1
@@ -265,31 +266,34 @@ e1_device_run() {
   p1=$!
   ( e1_lane_ui "$d" 2 "$device" ".build/e1-$d-lane-2.txt" 10 ) > ".build/e1-$d-2.log" 2>&1 &
   p2=$!
-  ( e1_lane_app "$d" "$E1_DEVICE_PREFIX$d-3" "$device" ) > ".build/e1-$d-3.log" 2>&1 &
+  ( e1_lane_ui "$d" 3 "$device" ".build/e1-$d-lane-3.txt" 20 ) > ".build/e1-$d-3.log" 2>&1 &
   p3=$!
-  E1_LANE_PIDS="$p1 $p2 $p3"
+  ( e1_lane_app "$d" "$E1_DEVICE_PREFIX$d-4" "$device" ) > ".build/e1-$d-4.log" 2>&1 &
+  p4=$!
+  E1_LANE_PIDS="$p1 $p2 $p3 $p4"
   wait "$p1" || r1=$?
   wait "$p2" || r2=$?
   wait "$p3" || r3=$?
+  wait "$p4" || r4=$?
   E1_LANE_PIDS=""
   trap - TERM INT
 
-  cat ".build/e1-$d-1.log" ".build/e1-$d-2.log" ".build/e1-$d-3.log"
-  if [ "$r1" -ne 0 ] || [ "$r2" -ne 0 ] || [ "$r3" -ne 0 ]; then
-    echo "失敗: 列の終了 列1=$r1 列2=$r2 列3=$r3" >&2
+  cat ".build/e1-$d-1.log" ".build/e1-$d-2.log" ".build/e1-$d-3.log" ".build/e1-$d-4.log"
+  if [ "$r1" -ne 0 ] || [ "$r2" -ne 0 ] || [ "$r3" -ne 0 ] || [ "$r4" -ne 0 ]; then
+    echo "失敗: 列の終了 列1=$r1 列2=$r2 列3=$r3 列4=$r4" >&2
     rc=1
   fi
 
-  # UI テストの2つの結果を1つにして、分ける前の必須の一覧と比べる（分け方で抜けた試験は、ここで落ちる）
-  if [ "$r1" -eq 0 ] && [ "$r2" -eq 0 ]; then
-    if xcrun xcresulttool merge ".build/ui-$d-1.xcresult" ".build/ui-$d-2.xcresult" --output-path ".build/ui-$d.xcresult"; then
+  # UI テストの3つの結果を1つにして、分ける前の必須の一覧と比べる（分け方で抜けた試験は、ここで落ちる）
+  if [ "$r1" -eq 0 ] && [ "$r2" -eq 0 ] && [ "$r3" -eq 0 ]; then
+    if xcrun xcresulttool merge ".build/ui-$d-1.xcresult" ".build/ui-$d-2.xcresult" ".build/ui-$d-3.xcresult" --output-path ".build/ui-$d.xcresult"; then
       check_result ".build/ui-$d.xcresult" "UITests/required-e1-$d.txt" || rc=1
     else
       echo "失敗: UI テストの結果を合わせられない" >&2
       rc=1
     fi
   fi
-  if [ "$r3" -eq 0 ]; then
+  if [ "$r4" -eq 0 ]; then
     check_result ".build/app-$d.xcresult" .build/app-classes.txt "UITests/required-a1-$d.txt" || rc=1
   fi
   # 試験・一覧の確かめ・片付けの全部が通った時だけ、最後まで通った印を付ける（e1-final が見る）

@@ -232,7 +232,7 @@ chmod +x "$LANES/e2e/run.sh"
 # 1回流す。引数: 端末の名前。終わりの番号を標準出力へ（記録は $LANES/out.txt と $CALLS）。環境変数で代役の振る舞いを変える。
 lanes_once() {
   rm -rf "$LANES/.build" "$LANES/hosts" "$LANES/uploads"
-  mkdir -p "$LANES/.build" "$HOSTS" "$LANES/uploads/ikesu-e1-$$-iphone-1" "$LANES/uploads/ikesu-e1-$$-iphone-2" "$LANES/uploads/ikesu-e1-$$-iphone-3"
+  mkdir -p "$LANES/.build" "$HOSTS" "$LANES/uploads/ikesu-e1-$$-iphone-1" "$LANES/uploads/ikesu-e1-$$-iphone-2" "$LANES/uploads/ikesu-e1-$$-iphone-3" "$LANES/uploads/ikesu-e1-$$-iphone-4"
   : > "$CALLS"
   local rc=0
   (
@@ -251,9 +251,9 @@ lanes_once() {
       return 0
     }
     xcrun() {
-      if [ "$1" = xcresulttool ]; then   # merge A B --output-path OUT
-        [ -d "$3" ] && [ -d "$4" ] || return 1
-        echo "merge $(basename "$3") $(basename "$4")" >> "$CALLS"
+      if [ "$1" = xcresulttool ]; then   # merge A B C --output-path OUT
+        [ -d "$3" ] && [ -d "$4" ] && [ -d "$5" ] || return 1
+        echo "merge $(basename "$3") $(basename "$4") $(basename "$5")" >> "$CALLS"
         mkdir -p "${@: -1}"
         return 0
       fi
@@ -315,26 +315,31 @@ rc_is "列そのものが止められても、終わりの値は0以外" 1 "$rc"
 count_is "列そのものが止められても、相手を止める" '^stop ' 1
 count_is "列そのものが止められても、作った端末を消す" '^delete udid-ikesu-e1-[0-9]+-iphone-1$' 1
 
-rc=$(lanes_once iPhone); rc_is "3つの列が流れて通る" 0 "$rc"
+rc=$(lanes_once iPhone); rc_is "4つの列が流れて通る" 0 "$rc"
 seen "列1は作った端末で、分けた一覧の UI テスト・相手と置いたファイルがある" '^run ui-iphone-1 device=ikesu-e1-[0-9]+-iphone-1 e2e=/.* upload=yes$'
 unseen "渡された端末の名前では、何も流さない（UI も app も）" '^run .* device=iPhone 18 Pro '
 seen "列2は作った端末で、別の UI テストの一覧・相手と置いたファイルがある" '^run ui-iphone-2 device=ikesu-e1-[0-9]+-iphone-2 e2e=/.* upload=yes$'
-seen "列3はアプリの単体試験の端末（相手なし・ファイルなし）" '^run app-iphone device=ikesu-e1-[0-9]+-iphone-3 e2e=none upload=no$'
+seen "列3も作った端末で、別の UI テストの一覧・相手と置いたファイルがある" '^run ui-iphone-3 device=ikesu-e1-[0-9]+-iphone-3 e2e=/.* upload=yes$'
+seen "列4はアプリの単体試験の端末（相手なし・ファイルなし）" '^run app-iphone device=ikesu-e1-[0-9]+-iphone-4 e2e=none upload=no$'
 seen "列1の相手は今のポート（既定 8797・8798）" '^env-only relay=8797 http=8798$'
 seen "列2の相手は列1と違うポート（+10）" '^env-only relay=8807 http=8808$'
+seen "列3の相手は、列1・列2と違うポート（+20）" '^env-only relay=8817 http=8818$'
 seen "列1の端末も、渡された端末と同じ機種で作る" '^create ikesu-e1-[0-9]+-iphone-1 as iPhone 18 Pro$'
 seen "列2の端末は、渡された端末と同じ機種で作る" '^create ikesu-e1-[0-9]+-iphone-2 as iPhone 18 Pro$'
+seen "列3の端末も、渡された端末と同じ機種で作る" '^create ikesu-e1-[0-9]+-iphone-3 as iPhone 18 Pro$'
 seen "列1の端末が終わりに消える" '^delete udid-ikesu-e1-[0-9]+-iphone-1$'
 seen "列1の端末に、S13 のファイルと、キーボードを隠さない設定を書く" '^spawn ikesu-e1-[0-9]+-iphone-1 defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool false$'
 seen "列2の端末にも、同じ設定を書く" '^spawn ikesu-e1-[0-9]+-iphone-2 defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool false$'
-unseen "列3の端末には、UI の支度（設定の書き込み）をしない" '^spawn ikesu-e1-[0-9]+-iphone-3 '
-seen "列3の端末も作る" '^create ikesu-e1-[0-9]+-iphone-3 as iPhone 18 Pro$'
+seen "列3の端末にも、同じ設定を書く" '^spawn ikesu-e1-[0-9]+-iphone-3 defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool false$'
+unseen "列4の端末には、UI の支度（設定の書き込み）をしない" '^spawn ikesu-e1-[0-9]+-iphone-4 '
+seen "列4の端末も作る" '^create ikesu-e1-[0-9]+-iphone-4 as iPhone 18 Pro$'
 seen "作った端末は終わりに消す（列2）" '^delete udid-ikesu-e1-[0-9]+-iphone-2$'
 seen "作った端末は終わりに消す（列3）" '^delete udid-ikesu-e1-[0-9]+-iphone-3$'
-seen "2つの UI 結果を1つに合わせる" '^merge ui-iphone-1.xcresult ui-iphone-2.xcresult$'
+seen "作った端末は終わりに消す（列4）" '^delete udid-ikesu-e1-[0-9]+-iphone-4$'
+seen "3つの UI 結果を1つに合わせる" '^merge ui-iphone-1.xcresult ui-iphone-2.xcresult ui-iphone-3.xcresult$'
 seen "合わせた結果を、分ける前の一覧で確かめる" '^check ui-iphone$'
 seen "アプリの結果を確かめる" '^check app-iphone$'
-count_is "相手は2つ立てて、2つ止める" '^stop ' 2
+count_is "相手は3つ立てて、3つ止める" '^stop ' 3
 if [ -n "$(find "$LANES/uploads" -name s13-upload.txt 2>/dev/null)" ]; then
   echo "失敗: 置いたファイルが残った" >&2; fails=$((fails + 1))
 else echo "ok: 置いたファイルは残らない"; fi
@@ -344,13 +349,19 @@ else echo "ok: 相手の一時フォルダは残らない"; fi
 
 rc=$(FAIL_RESULT=ui-iphone-1 lanes_once iPhone); rc_is "列1が落ちたら、全体は失敗" 1 "$rc"
 seen "列1が落ちても列2が最後まで流れる" '^run ui-iphone-2 '
-seen "列1が落ちても列3が最後まで流れる" '^run app-iphone '
+seen "列1が落ちても列3が最後まで流れる" '^run ui-iphone-3 '
+seen "列1が落ちても列4が最後まで流れる" '^run app-iphone '
 unseen "列1が落ちたら、結果の合わせと確かめはしない" '^merge '
-count_is "列1が落ちても、相手は2つとも止める" '^stop ' 2
+count_is "列1が落ちても、相手は3つとも止める" '^stop ' 3
 
 rc=$(FAIL_RESULT=ui-iphone-2 lanes_once iPhone); rc_is "列2が落ちたら、全体は失敗" 1 "$rc"
 seen "列2が落ちても、作った端末を消す" '^delete udid-ikesu-e1-[0-9]+-iphone-2$'
-count_is "列2が落ちても、相手は2つとも止める" '^stop ' 2
+count_is "列2が落ちても、相手は3つとも止める" '^stop ' 3
+
+rc=$(FAIL_RESULT=ui-iphone-3 lanes_once iPhone); rc_is "列3が落ちたら、全体は失敗" 1 "$rc"
+unseen "列3が落ちたら、結果の合わせと確かめはしない" '^merge '
+seen "列3が落ちても、作った端末を消す" '^delete udid-ikesu-e1-[0-9]+-iphone-3$'
+count_is "列3が落ちても、相手は3つとも止める" '^stop ' 3
 
 rc=$(SPAWN_RC=1 lanes_once iPhone); rc_is "端末の設定を書けなければ、全体は失敗" 1 "$rc"
 unseen "設定を書けなければ、その列は試験を流さない" '^run ui-iphone-1 '
@@ -360,13 +371,13 @@ if grep -q '端末のキーボードの設定を書けない' "$LANES/out.txt"; 
 rc=$(FAIL_RESULT=ui-iphone-1 lanes_once iPhone); rc_is "列1が落ちたら、作った端末を消す" 1 "$rc"
 seen "列1が落ちても、作った端末を消す（列1）" '^delete udid-ikesu-e1-[0-9]+-iphone-1$'
 
-rc=$(FAIL_RESULT=app-iphone lanes_once iPhone); rc_is "列3が落ちたら、全体は失敗" 1 "$rc"
-seen "列3が落ちても、作った端末を消す" '^delete udid-ikesu-e1-[0-9]+-iphone-3$'
-seen "列3が落ちても、列1と列2の結果は確かめる" '^check ui-iphone$'
+rc=$(FAIL_RESULT=app-iphone lanes_once iPhone); rc_is "列4が落ちたら、全体は失敗" 1 "$rc"
+seen "列4が落ちても、作った端末を消す" '^delete udid-ikesu-e1-[0-9]+-iphone-4$'
+seen "列4が落ちても、列1〜列3の結果は確かめる" '^check ui-iphone$'
 
 rc=$(STOP_FAIL=1 lanes_once iPhone); rc_is "相手を止められなければ、試験が通っても失敗" 1 "$rc"
 if grep -q '止められない' "$LANES/out.txt"; then echo "ok: 止められないと出す"; else echo "失敗: 止められないと出ていない" >&2; fails=$((fails + 1)); fi
-count_is "止められなければ、列ごとにもう一度試す（2列×2回）" '^stop ' 4
+count_is "止められなければ、列ごとにもう一度試す（3列×2回）" '^stop ' 6
 
 rc=$(KEEP_DIR=1 lanes_once iPhone); rc_is "相手の一時フォルダが残っていれば失敗" 1 "$rc"
 
@@ -429,15 +440,17 @@ if [ -f "$RECLAIM/.build/e1-owned/$dead.udid.KEEP-1" ]; then echo "ok: 一覧を
 same "相手の一時フォルダの形でない場所は消さない" "ike.live01 other" "$(ls "$RECLAIM/hosts" | tr '\n' ' ' | sed 's/ $//')"
 
 rc=$(KILL_LANE=ui-iphone-1 lanes_once iPhone); rc_is "列1が利用者に止められたら、失敗で終わる" 1 "$rc"
-count_is "止められた列も、相手を止める（立てた2つとも止まる）" '^stop ' 2
+count_is "止められた列も、相手を止める（立てた3つとも止まる）" '^stop ' 3
 unseen "止められた列は、結果の確かめに進まない" '^check ui-iphone$'
 
 rc=$(IKESU_IOS_E2E_RELAY_PORT=9000 lanes_once iPhone); rc_is "既定のポートを変えても、列2は列1と違うポート" 0 "$rc"
 seen "ポートの基準（9000）の列1" '^env-only relay=9000 http=8798$'
 seen "ポートの基準（9000）の列2は +10" '^env-only relay=9010 http=8808$'
+seen "ポートの基準（9000）の列3は +20" '^env-only relay=9020 http=8818$'
 rc=$(IKESU_IOS_E2E_RELAY_PORT=8796 lanes_once iPhone); rc_is "中継の点検用のポートが HTTP と重なるなら、始めない" 1 "$rc"
 unseen "重なるなら、相手を立てない" '^env-only'
 rc=$(IKESU_IOS_E2E_HTTP_PORT=8809 lanes_once iPhone); rc_is "列1の HTTP が、列2の点検用のポートと重なるなら、始めない" 1 "$rc"
+rc=$(IKESU_IOS_E2E_HTTP_PORT=8819 lanes_once iPhone); rc_is "列1の HTTP が、列3の点検用のポートと重なるなら、始めない" 1 "$rc"
 for port in +8809 08809 88x; do
   rc=$(IKESU_IOS_E2E_HTTP_PORT="$port" lanes_once iPhone); rc_is "ポートの番号の書き方が違う（${port}）なら、始めない" 1 "$rc"
 done
@@ -450,7 +463,7 @@ SPLIT_CHECK='
 import glob, os, sys
 def rows(path):
     return [l.strip() for l in open(path, encoding="utf-8") if l.strip() and not l.lstrip().startswith("#")]
-src, lane1, lane2, slow = sys.argv[1:5]
+src, slow, *paths = sys.argv[1:]
 weights = {}
 for f in glob.glob(os.path.join(slow, "*.txt")):
     for l in open(f, encoding="utf-8"):
@@ -460,34 +473,34 @@ for f in glob.glob(os.path.join(slow, "*.txt")):
 def w(row):
     t, c, x = row.split("/")
     return weights.get(t + "." + c + "/" + x, 10.0)
-a, b, orig = rows(lane1), rows(lane2), rows(src)
-if sorted(a + b) != sorted(orig):
+orig, lanes = rows(src), [rows(x) for x in paths]
+if sorted(sum(lanes, [])) != sorted(orig):
     print("試験が1回ずつ入っていない", file=sys.stderr); sys.exit(1)
-ca = {"/".join(r.split("/")[:2]) for r in a}
-cb = {"/".join(r.split("/")[:2]) for r in b}
-if ca & cb:
+owners = [{"/".join(r.split("/")[:2]) for r in lane} for lane in lanes]
+if sum(map(len, owners)) != len(set().union(*owners)):
     print("クラスが2つの列に割れた", file=sys.stderr); sys.exit(1)
 cls = {}
 for r in orig:
     k = "/".join(r.split("/")[:2])
     cls[k] = cls.get(k, 0.0) + w(r)
-wa, wb = sum(w(r) for r in a), sum(w(r) for r in b)
-if abs(wa - wb) > max(cls.values()):
-    print("重さの差が大きい: %g と %g" % (wa, wb), file=sys.stderr); sys.exit(1)
-print("重さ %g 秒と %g 秒（いちばん重いクラス %g 秒以下の差）" % (wa, wb, max(cls.values())))
+loads = [sum(w(r) for r in lane) for lane in lanes]
+shown = "・".join("%g" % x for x in loads)
+if max(loads) - min(loads) > max(cls.values()):
+    print("重さの差が大きい: %s" % shown, file=sys.stderr); sys.exit(1)
+print("重さ %s 秒（いちばん重いクラス %g 秒以下の差）" % (shown, max(cls.values())))
 '
 for d in iphone ipad; do
-  rc=0; python3 "$HERE/split-tests.py" --lanes 2 --slow-lists "$HERE/check.d/slow-tests.d" --out-prefix "$SPLIT/$d" \
+  rc=0; python3 "$HERE/split-tests.py" --lanes 3 --slow-lists "$HERE/check.d/slow-tests.d" --out-prefix "$SPLIT/$d" \
     "$HERE/../UITests/required-e1-$d.txt" >/dev/null 2>&1 || rc=$?
-  expect "本物の required-e1-$d の一覧を2つに分けて通る" 0 0 "$rc"
-  if out="$(python3 -I -c "$SPLIT_CHECK" "$HERE/../UITests/required-e1-$d.txt" "$SPLIT/$d-1.txt" "$SPLIT/$d-2.txt" "$HERE/check.d/slow-tests.d" 2>&1)"; then
+  expect "本物の required-e1-$d の一覧を3つに分けて通る" 0 0 "$rc"
+  if out="$(python3 -I -c "$SPLIT_CHECK" "$HERE/../UITests/required-e1-$d.txt" "$HERE/check.d/slow-tests.d" "$SPLIT/$d-1.txt" "$SPLIT/$d-2.txt" "$SPLIT/$d-3.txt" 2>&1)"; then
     echo "ok: $d の分け方（${out}）"
   else
     echo "失敗: $d の分け方: $out" >&2; fails=$((fails + 1))
   fi
-  rc=0; python3 "$HERE/split-tests.py" --lanes 2 --slow-lists "$HERE/check.d/slow-tests.d" --out-prefix "$SPLIT/again-$d" \
+  rc=0; python3 "$HERE/split-tests.py" --lanes 3 --slow-lists "$HERE/check.d/slow-tests.d" --out-prefix "$SPLIT/again-$d" \
     "$HERE/../UITests/required-e1-$d.txt" >/dev/null 2>&1 || rc=$?
-  same "同じ一覧は毎回同じに分かれる（${d}）" "$(cat "$SPLIT/$d-1.txt" "$SPLIT/$d-2.txt")" "$(cat "$SPLIT/again-$d-1.txt" "$SPLIT/again-$d-2.txt")"
+  same "同じ一覧は毎回同じに分かれる（${d}）" "$(cat "$SPLIT/$d"-[123].txt)" "$(cat "$SPLIT/again-$d"-[123].txt)"
 done
 printf 'IkesuE2ETests/S01PairingTests/testA\nIkesuE2ETests/S01PairingTests\nIkesuE2ETests/S03DecisionsTests/testB\n' > "$SPLIT/bad-shape.txt"
 printf 'IkesuE2ETests/S01PairingTests/testA\nIkesuE2ETests/S01PairingTests/testA\n' > "$SPLIT/dup.txt"
