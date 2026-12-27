@@ -69,6 +69,7 @@ private final class FakeSteps: RecognitionSteps, Sendable {
         var analyzeExited = false          // analyze の Task が戻った（どの戻り方でも残らない事を見る）
         var readExited = false
         var flushes = 0                    // 変換の終わり（flush）を呼んだ回数。送り役が、閉じる前まで済ませた事を見る
+        var childEnded = false             // 取り消された読み手が、入力の終わりまで読み終えた（childCancelled の時だけ）
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
@@ -78,6 +79,8 @@ private final class FakeSteps: RecognitionSteps, Sendable {
     private let readStarted = TestGate()
     /// 進め役が始まった事を知らせる門
     private let analyzeStarted = TestGate()
+    /// 送り役が入力を閉じた（finish の後）事を知らせる門。試験は、TranscriptionRun の afterInputsClosed から開ける
+    let inputsClosed = TestGate()
     private let analyzePlan: FakeAnalyze
     private let readPlan: FakeRead
     private let convertPlan: FakeConvert
@@ -99,6 +102,7 @@ private final class FakeSteps: RecognitionSteps, Sendable {
     var readExited: Bool { state.withLock { $0.readExited } }
     var flushes: Int { state.withLock { $0.flushes } }
     var closedBeforeCancel: Bool? { state.withLock { $0.closedBeforeCancel } }
+    var childEnded: Bool { state.withLock { $0.childEnded } }
 
     /// 門で待っている子を、開ける（以後の待ちも通る）
     func open() { release.open() }
@@ -157,17 +161,17 @@ private final class FakeSteps: RecognitionSteps, Sendable {
         case .childCancelled:
             // 読み取りだけを子の Task に任せ、その子を取り消して、analyze は何事もなく返る（OS の段が、読みを途中で止めた形）
             await release.wait()   // 試験が開けるまで待つ
-            // 入力が閉じるまで待つ（閉じたのを確かめてから、子を取り消す。閉じずに取り消す順は試さない）
-            var spins = 0
-            while !inputs.isClosed() && spins < 2000 { spins += 1; await Task.yield() }
+            // 送り役が入力を閉じた（finish の後）の合図を待ってから、子を取り消す。合図は試験の門（時間では待たない）
+            await inputsClosed.wait()
             state.withLock { $0.closedBeforeCancel = inputs.isClosed() }
             let go = TestGate()   // 子は、取り消しを済ませてから読み始める（取り消しの前に読まない）
             let child = Task {
                 await go.wait()
                 for await input in inputs {
-                    if Task.isCancelled { break }   // 取り消された読み手は、受け取った入力も記録せずに止まる
-                    state.withLock { $0.received.append(input) }
+                    // 取り消された読み手は、受け取った入力を記録しない（終わりまでは読み切る）
+                    if !Task.isCancelled { state.withLock { $0.received.append(input) } }
                 }
+                state.withLock { $0.childEnded = true }   // 入力の終わりまで、子が読み切った
             }
             child.cancel()
             go.open()
@@ -399,9 +403,7 @@ private func collect<S: RecognitionSteps>(_ run: TranscriptionRun<S>) -> (box: O
             let waiting = Task<RunEnd, Error> { await run.result() }
             let end = try await valueWithin(waiting)   // 送り役は、まだ閉じた所で止まっている
             XCTAssertEqual(end, .failed("変換の失敗"), "\(c.name): 理由が空の文に隠れた")
-            gate.open()
-            let done = await settle { fake.analyzeExited && fake.readExited }
-            XCTAssertTrue(done, "\(c.name): 取り消し後の子が残っている")
+            gate.open()   // 門を開けて送り役を終わらせる（子の終わりは、ここでは待たない。取り消しの後の終わりは、別の試験が確かめる）
         }
     }
 
@@ -671,14 +673,16 @@ private func collect<S: RecognitionSteps>(_ run: TranscriptionRun<S>) -> (box: O
     /// 読み手の Task だけが取り消され、analyze が何事もなく返った時は、終わりまで読んだとは数えず、失敗（送り役は、ふつうに終わって入力を閉じている）
     func testReaderCancelledAfterSenderFinishedIsNotReadToEnd() async {
         let fake = FakeSteps(analyze: FakeAnalyze(reading: .childCancelled), read: FakeRead(pieces: [final("確定", 0, 1)]))
-        let run = TranscriptionRun(steps: fake)
+        // 入力を閉じた直後（finish の後）に、門を開ける。読み手の取り消しは、その後に行う
+        let run = TranscriptionRun(steps: fake, afterInputsClosed: { fake.inputsClosed.open() })
         run.append(frame())
         run.begin()
         run.endAudio()
-        fake.open()   // 読み手の取り消しの順は、fake の中で決める（入力が閉じるまで待ち、閉じたのを確かめてから、子を取り消す）
+        fake.open()
         let end = await run.result()
         XCTAssertEqual(end, .failed(""), "読み手が取り消されて戻った。終わりまで読んだ、とは数えない")
         XCTAssertEqual(fake.closedBeforeCancel, true, "入力が閉じる前に、読み手を取り消した")
+        XCTAssertTrue(fake.childEnded, "取り消された読み手が、入力の終わりまで読み切っていない（試験の前提が崩れた）")
         XCTAssertEqual(fake.received, [], "取り消した後に、読み手が入力を読んだ")
     }
 
