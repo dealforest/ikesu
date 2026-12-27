@@ -97,6 +97,10 @@ struct DeadlineExceeded: Error {}
         // 返った値と SpeechTranscriber.isAvailable は、DESIGN.md 1章の記録に使う
         print("試験の記録: modelStatus=\(status) SpeechTranscriber.isAvailable=\(SpeechTranscriber.isAvailable)")
         XCTAssertTrue([SpeechModelStatus.unsupported, .missing, .installed].contains(status))
+        // 部品が選べる端末では、使えない（.unsupported）と答えない
+        if await OSRecognitionSteps.module(locale: Locale(identifier: "ja-JP")) != nil {
+            XCTAssertNotEqual(status, .unsupported, "部品が選べるのに、使えないと答えた")
+        }
     }
 
     /// 日本語の部品を選べない言語（zz-ZZ）は、.unsupported を返す（部品が無い時の答え）
@@ -140,18 +144,26 @@ struct DeadlineExceeded: Error {}
         }
         guard status == .installed else { return }
         let steps = try await OSRecognitionSteps.make(locale: ja)
-        XCTAssertNotNil(steps, "入っている部品は、認識器まで作れるはず")
+        let made = try XCTUnwrap(steps, "入っている部品は、認識器まで作れるはず")
+        // 製作した部品は、選んだ部品と同じ型（別の部品を選んで製作していないこと）
+        switch pick {
+        case .transcriber: XCTAssertTrue(made.module is SpeechTranscriber, "製作の部品が文字起こしではない")
+        case .dictation: XCTAssertTrue(made.module is DictationTranscriber, "製作の部品が口述ではない")
+        case .none: XCTFail("部品が無いのに製作できた")
+        }
     }
 
     /// 音声セッションは、シミュレータでも録音用に切り替わり、片付けで元の値に戻る（エンジンは動かさない）
     func testRealSessionBecomesRecordAndIsRestored() {
         let platform = OSAnalyzerPlatform()
         let session = AVAudioSession.sharedInstance()
-        let before = session.category
+        let before = (session.category, session.mode, session.categoryOptions)
         XCTAssertNoThrow(try platform.activateSession())
         XCTAssertEqual(session.category, .record)
         platform.restoreSession()
-        XCTAssertEqual(session.category, before)
+        XCTAssertEqual(session.category, before.0, "カテゴリが戻らない")
+        XCTAssertEqual(session.mode, before.1, "モードが戻らない")
+        XCTAssertEqual(session.categoryOptions, before.2, "オプションが戻らない")
     }
 
     /// システムが止めた理由だけを、中断として扱う（アプリが自分で止めた物は、中断ではない）
