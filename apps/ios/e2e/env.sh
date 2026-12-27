@@ -49,6 +49,7 @@ e2e_ask_spec() {
     s17a-2) E2E_TITLE="S17a 判断 2"; E2E_BODY="S17a 本文 二 ikesu-s17a-2"; E2E_OPTS="$std" ;;
     s17b)  E2E_TITLE="S17b 判断"; E2E_BODY="S17b 本文 ikesu-s17b"; E2E_OPTS="$std" ;;
     s19)   E2E_TITLE="S19 判断"; E2E_BODY="S19 本文 ikesu-s19"; E2E_OPTS="$std" ;;
+    d-long) E2E_TITLE="長い判断"; E2E_BODY="$(printf '長い本文 ikesu-d-long %s\n' $(seq 1 200))"; E2E_OPTS="$std" ;;
     *) return 1 ;;
   esac
   E2E_NAME="$1"
