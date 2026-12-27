@@ -12773,6 +12773,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/server/screen_claude_off_loop_test.go",
+        "decl": "TestScanBindsOnlyWhatTheTranscriptSaysNow",
+        "ordinal": 4,
+        "text": "result 5 of f.s.store.ClaudeScreenContext(d.DecisionID)"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/server/screen_claude_permission_answer.go",
         "decl": "Server.claudePermissionEditInput",
         "ordinal": 1,
@@ -12886,8 +12893,8 @@
       {
         "kind": "discarded-result",
         "path": "internal/server/screen_claude_restore.go",
-        "decl": "restoredUnidentifiedClaudeQuestion",
-        "ordinal": 2,
+        "decl": "unidentifiedClaudeQuestion",
+        "ordinal": 1,
         "text": "result 2 of json.Marshal([]any{id, found.ToolID, found.Index})"
       },
       {
@@ -12956,23 +12963,23 @@
       {
         "kind": "discarded-result",
         "path": "internal/server/screen_claude_transcript.go",
-        "decl": "readClaudeTranscriptQuestions",
+        "decl": "claudeTranscriptRead.match",
+        "ordinal": 1,
+        "text": "result 2 of json.Marshal([]any{read.sessionID, resolved.ToolID, resolved.Index})"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_claude_transcript.go",
+        "decl": "claudeTranscriptRead.match",
+        "ordinal": 2,
+        "text": "result 2 of json.Marshal([]any{read.sessionID, match.ToolID, match.Index})"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_claude_transcript.go",
+        "decl": "readClaudeTranscript",
         "ordinal": 1,
         "text": "result 2 of os.UserHomeDir()"
-      },
-      {
-        "kind": "discarded-result",
-        "path": "internal/server/screen_claude_transcript.go",
-        "decl": "readClaudeTranscriptQuestions",
-        "ordinal": 2,
-        "text": "result 2 of json.Marshal([]any{id, resolved.ToolID, resolved.Index})"
-      },
-      {
-        "kind": "discarded-result",
-        "path": "internal/server/screen_claude_transcript.go",
-        "decl": "readClaudeTranscriptQuestions",
-        "ordinal": 3,
-        "text": "result 2 of json.Marshal([]any{id, match.ToolID, match.Index})"
       },
       {
         "kind": "discarded-result",
@@ -13316,6 +13323,13 @@
         "decl": "ClaudeQuestionCache.readAll",
         "ordinal": 3,
         "text": "result 2 of time.Parse(time.RFC3339Nano, record.Timestamp)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/session/claude_questions.go",
+        "decl": "FindClaudeTranscript",
+        "ordinal": 1,
+        "text": "result 2 of os.ReadDir(filepath.Join(root, \"projects\"))"
       },
       {
         "kind": "discarded-result",
@@ -19705,6 +19719,13 @@
       },
       {
         "kind": "discarded-result",
+        "path": "internal/server/screen_claude_off_loop_test.go",
+        "decl": "TestScanBindsOnlyWhatTheTranscriptSaysNow",
+        "ordinal": 4,
+        "text": "result 5 of f.s.store.ClaudeScreenContext(d.DecisionID)"
+      },
+      {
+        "kind": "discarded-result",
         "path": "internal/server/screen_claude_permission_answer.go",
         "decl": "Server.claudePermissionEditInput",
         "ordinal": 1,
@@ -19818,8 +19839,8 @@
       {
         "kind": "discarded-result",
         "path": "internal/server/screen_claude_restore.go",
-        "decl": "restoredUnidentifiedClaudeQuestion",
-        "ordinal": 2,
+        "decl": "unidentifiedClaudeQuestion",
+        "ordinal": 1,
         "text": "result 2 of json.Marshal([]any{id, found.ToolID, found.Index})"
       },
       {
@@ -19888,23 +19909,23 @@
       {
         "kind": "discarded-result",
         "path": "internal/server/screen_claude_transcript.go",
-        "decl": "readClaudeTranscriptQuestions",
+        "decl": "claudeTranscriptRead.match",
+        "ordinal": 1,
+        "text": "result 2 of json.Marshal([]any{read.sessionID, resolved.ToolID, resolved.Index})"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_claude_transcript.go",
+        "decl": "claudeTranscriptRead.match",
+        "ordinal": 2,
+        "text": "result 2 of json.Marshal([]any{read.sessionID, match.ToolID, match.Index})"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_claude_transcript.go",
+        "decl": "readClaudeTranscript",
         "ordinal": 1,
         "text": "result 2 of os.UserHomeDir()"
-      },
-      {
-        "kind": "discarded-result",
-        "path": "internal/server/screen_claude_transcript.go",
-        "decl": "readClaudeTranscriptQuestions",
-        "ordinal": 2,
-        "text": "result 2 of json.Marshal([]any{id, resolved.ToolID, resolved.Index})"
-      },
-      {
-        "kind": "discarded-result",
-        "path": "internal/server/screen_claude_transcript.go",
-        "decl": "readClaudeTranscriptQuestions",
-        "ordinal": 3,
-        "text": "result 2 of json.Marshal([]any{id, match.ToolID, match.Index})"
       },
       {
         "kind": "discarded-result",
@@ -20248,6 +20269,13 @@
         "decl": "ClaudeQuestionCache.readAll",
         "ordinal": 3,
         "text": "result 2 of time.Parse(time.RFC3339Nano, record.Timestamp)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/session/claude_questions.go",
+        "decl": "FindClaudeTranscript",
+        "ordinal": 1,
+        "text": "result 2 of os.ReadDir(filepath.Join(root, \"projects\"))"
       },
       {
         "kind": "discarded-result",
@@ -22313,6 +22341,14 @@
       {
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "claudeTranscriptScan",
+        "fingerprint": "42f8481ee4b075ed",
+        "message": "may require checklocks annotation for reading, used with lock held 100% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
         "function": "clientConn",
         "fingerprint": "0456a1408eb2f60b",
         "message": "may require checklocks annotation for wmu, used with lock held 100% of the time",
@@ -22421,6 +22457,14 @@
         "fingerprint": "fdd83048eb3f8a14",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
         "count": 2
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "review2Fixture.reading",
+        "fingerprint": "f5546bb36a0f5baf",
+        "message": "\u0026({*ssa.Call:2}.reading) already unlocked or locked differently (locks: no locks held)",
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -27721,6 +27765,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "TestFailedReadIsUsedOnlyWhileNothingChanged",
+        "fingerprint": "53bbb96d90d90b21",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `read` returned from `read()` in position 0 - \u003c位置\u003e: result 0 of `read()` accessed field `readable` via the assignment(s): - `newReview2Fixture(t)` to `f` at \u003c位置\u003e, - `f.read()` to `missing` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
         "function": "TestGraphicsNativeProjectionDoesNotExposeAnotherTerminalsImage",
         "fingerprint": "0f8d4eb545a39ce3",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `Panes` lacking guarding; accessed field `Graphics` (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
@@ -27917,6 +27969,14 @@
         "fingerprint": "87cc7ba6dfe31dc1",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `ActiveWorkspace()` in position 0 - \u003c位置\u003e: result 0 of `ActiveWorkspace()` used as receiver to call `TabRef()` - \u003c位置\u003e: read by method receiver `ws` accessed field `Tabs`",
         "count": 2
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "claudeTranscriptScan.readNow",
+        "fingerprint": "c2d26813694e7f2b",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `scan` used as receiver to call `readNow()` - \u003c位置\u003e: read by method receiver `scan` accessed field `reading` (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "count": 1
       },
       {
         "analyzer": "nilaway",
@@ -29387,6 +29447,14 @@
       {
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "claudeTranscriptScan",
+        "fingerprint": "42f8481ee4b075ed",
+        "message": "may require checklocks annotation for reading, used with lock held 100% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
         "function": "clientConn",
         "fingerprint": "0456a1408eb2f60b",
         "message": "may require checklocks annotation for wmu, used with lock held 100% of the time",
@@ -29495,6 +29563,14 @@
         "fingerprint": "fdd83048eb3f8a14",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
         "count": 2
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "review2Fixture.reading",
+        "fingerprint": "f5546bb36a0f5baf",
+        "message": "\u0026({*ssa.Call:2}.reading) already unlocked or locked differently (locks: no locks held)",
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -34803,6 +34879,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "TestFailedReadIsUsedOnlyWhileNothingChanged",
+        "fingerprint": "53bbb96d90d90b21",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `read` returned from `read()` in position 0 - \u003c位置\u003e: result 0 of `read()` accessed field `readable` via the assignment(s): - `newReview2Fixture(t)` to `f` at \u003c位置\u003e, - `f.read()` to `missing` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
         "function": "TestGraphicsNativeProjectionDoesNotExposeAnotherTerminalsImage",
         "fingerprint": "0f8d4eb545a39ce3",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `Panes` lacking guarding; accessed field `Graphics` (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
@@ -34999,6 +35083,14 @@
         "fingerprint": "87cc7ba6dfe31dc1",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `ActiveWorkspace()` in position 0 - \u003c位置\u003e: result 0 of `ActiveWorkspace()` used as receiver to call `TabRef()` - \u003c位置\u003e: read by method receiver `ws` accessed field `Tabs`",
         "count": 2
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "claudeTranscriptScan.readNow",
+        "fingerprint": "c2d26813694e7f2b",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `scan` used as receiver to call `readNow()` - \u003c位置\u003e: read by method receiver `scan` accessed field `reading` (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "count": 1
       },
       {
         "analyzer": "nilaway",
@@ -37251,6 +37343,7 @@
         "internal/server/screen_claude_ask_tabs_test.go",
         "internal/server/screen_claude_delayed_identity_test.go",
         "internal/server/screen_claude_handoff_unidentified_test.go",
+        "internal/server/screen_claude_off_loop_test.go",
         "internal/server/screen_claude_permission_answer.go",
         "internal/server/screen_claude_permission_answer_test.go",
         "internal/server/screen_claude_realpty_test.go",
@@ -39352,6 +39445,7 @@
         "internal/server/screen_claude_ask_tabs_test.go",
         "internal/server/screen_claude_delayed_identity_test.go",
         "internal/server/screen_claude_handoff_unidentified_test.go",
+        "internal/server/screen_claude_off_loop_test.go",
         "internal/server/screen_claude_permission_answer.go",
         "internal/server/screen_claude_permission_answer_test.go",
         "internal/server/screen_claude_realpty_test.go",
