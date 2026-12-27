@@ -16,7 +16,7 @@ import IkesuLink
         let voice = VoiceModel(app: app)
         await voice.startForScreen(restoreToInputLine: { i.restore($0) })?.value
         s.reopenTapped(); s.screenSheetChanged(shown: false); s.panelLayoutChanged(shown: true, compactWidth: true)
-        k.touchDown(ExtraKeys.fixedRow[0], y: 0); k.touchUp(); _ = k.handleLabel
+        k.touchDown(ExtraKeys.fixedRow[0], y: 0); k.touchUp(); _ = k.handleLabel(visible: [])
         XCTAssertEqual(s.status?.button, .openSettings)
         _ = ScreenStatus.resolve(.init(machineName: nil, keyError: false, auth: .disconnected, lost: .none, isOpening: false, canInput: false, hasLastScreen: false, displayable: true, manualReopenRequired: false))
         _ = KeyFocusPolicy.forwardsCtrlTab(focus: .terminalInput)

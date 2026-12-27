@@ -143,6 +143,106 @@ import IkesuFeatures
         XCTAssertGreaterThan(width, 390 / 2, "入力欄は、幅 390 の半分より広い")
     }
 
+    /// どの画面の幅・どの文字の大きさでも、キーの名前は、縮めれば1つの幅に入る（「CT…」のように欠けない）
+    func testKeyNamesFitAtEveryTextSize() {
+        let sizes: [UIContentSizeCategory] = [.extraSmall, .large, .extraExtraLarge, .extraExtraExtraLarge, .accessibilityMedium,
+                                              .accessibilityLarge, .accessibilityExtraLarge, .accessibilityExtraExtraLarge, .accessibilityExtraExtraExtraLarge]
+        let limit = UIFont.preferredFont(forTextStyle: .callout, compatibleWith: UITraitCollection(preferredContentSizeCategory: .accessibilityExtraLarge)).pointSize
+        XCTAssertEqual(ExtraKeyButton.largestType, .accessibility3, "前提: キーの文字の上限")
+        // 縦: iPhone SE・18 Pro・iPad mini でパネルを並べた時・iPad 13 インチ。横（1段）: SE・18 Pro・大きい iPhone でパネルを並べた時（取っ手・切り替え・閉じるの幅を引く）
+        for (compactHeight, width) in [(false, 359.0), (false, 386), (false, 348), (false, 1008), (true, 651.0), (true, 734), (true, 435)] {
+            for size in sizes {
+                let traits = UITraitCollection(preferredContentSizeCategory: size)
+                let scaled = UIFont.preferredFont(forTextStyle: .callout, compatibleWith: traits)
+                let label = UIFontMetrics(forTextStyle: .callout).scaledValue(for: 44, compatibleWith: traits)
+                let layout = KeyLayout.resolve(compactHeight: compactHeight, width: width, labelWidth: label)
+                let largest = compactHeight ? 26.0 : limit   // 縦が短い画面は、帯ごと accessibility1 まで
+                let font = scaled.withSize(min(scaled.pointSize, largest))
+                let cell = KeyLayout.cellWidth(width - (compactHeight ? KeyLayout.stripButtons(labelWidth: label) : 0), columns: layout.columns)
+                for page in layout.pages {
+                    for key in page.rows.flatMap({ $0 }) {
+                        let needed = (key.label as NSString).size(withAttributes: [.font: font]).width * ExtraKeyButton.smallestScale
+                        XCTAssertLessThanOrEqual(needed, cell, "\(key.label) が欠ける: 幅 \(width)・\(size.rawValue)・\(layout)")
+                    }
+                }
+            }
+        }
+    }
+
+    /// キーの文字は、accessibility3 より大きくならない（上限が無いと、最大の文字で名前が欠ける。同じ絵になることで見る）
+    func testKeyTextStopsGrowingAtTheLimit() async throws {
+        var images: [Data] = []
+        for size in [DynamicTypeSize.large, .accessibility3, .accessibility5] {
+            let window = try mountForTest(ExtraKeyButton(key: key("ESC"), keys: keys, identifier: "test.key").frame(width: 200).dynamicTypeSize(size))
+            let found = await testMarkAppears("mark.test.key", in: window)
+            XCTAssertNotNil(found)
+            images.append(snapshot(window))
+            window.isHidden = true
+        }
+        XCTAssertNotEqual(images[0], images[1], "前提: 文字の大きさで、絵が変わる")
+        XCTAssertEqual(images[1], images[2], "accessibility3 より大きくなっている")
+    }
+
+    /// 下の段の ESC も、どの文字の大きさでも名前が欠けない（描いた幅で見る。決まった幅のままだと、最大の文字で「E…」になった）
+    func testEscapeNameFitsInTheRenderedKey() async throws {
+        for (size, category) in [(DynamicTypeSize.large, UIContentSizeCategory.large), (.accessibility5, .accessibilityExtraLarge)] {   // キーの文字は accessibility3 まで
+            for stacked in [false, true] {
+                let flag = ShownFlag()
+                flag.value = stacked
+                let window = try mountForTest(InputLineHost(input: InputLineModel(app: app, keys: keys), keys: keys, enabled: true, stacked: flag)
+                    .frame(width: 390).dynamicTypeSize(size))
+                let found = await testMarkAppears("mark.screen.key.ESC", in: window)
+                let mark = try XCTUnwrap(found)
+                let font = UIFont.preferredFont(forTextStyle: .callout, compatibleWith: UITraitCollection(preferredContentSizeCategory: category))
+                let needed = ("ESC" as NSString).size(withAttributes: [.font: font]).width * ExtraKeyButton.smallestScale
+                XCTAssertGreaterThanOrEqual(mark.bounds.width, needed, "\(size)・2段 \(stacked): ESC が欠ける")
+            }
+        }
+    }
+
+    /// 文字が大きくなって、下の段が2段に分かれても、入力欄は作り直されず、フォーカスと変換中の文字も残る（作り直されると、打っている途中でキーボードが閉じる）
+    func testInputFieldSurvivesTheStackedLayout() async throws {
+        let stacked = ShownFlag()
+        stacked.value = false
+        let window = try mountForTest(InputLineHost(input: InputLineModel(app: app, keys: keys), keys: keys, enabled: true, stacked: stacked).frame(width: 390))
+        let shown = await testMarkAppears("mark.test.voice", in: window)
+        let voice = try XCTUnwrap(shown)
+        let before = try XCTUnwrap(findTextField(placeholder: "打つ", in: window))
+        XCTAssertEqual(before.convert(before.bounds, to: nil).midY, voice.convert(voice.bounds, to: nil).midY, accuracy: 2, "前提: ふつうは同じ行")
+        window.makeKey()
+        XCTAssertTrue(before.becomeFirstResponder(), "前提: 入力欄にカーソルが入る")
+        before.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0))
+        XCTAssertNotNil(before.markedTextRange, "前提: 変換中")
+        let narrow = before.bounds.width
+        stacked.value = true
+        try await waitFor { (self.findTextField(placeholder: "打つ", in: window)?.bounds.width ?? 0) > narrow + 50 }
+        XCTAssertTrue(findTextField(placeholder: "打つ", in: window) === before, "入力欄が作り直された")
+        XCTAssertGreaterThan(before.bounds.width, 380, "入力欄は、段の幅いっぱい")
+        XCTAssertTrue(before.isFirstResponder, "カーソルが外れた（キーボードが閉じる）")
+        XCTAssertNotNil(before.markedTextRange, "変換中の文字が、確定か取り消しになった")
+        XCTAssertEqual(before.text, "か")
+        before.resignFirstResponder()
+    }
+
+    /// ESC を上へはじいた時の吹き出しは、キーの上に出る（キーに重なると、指で隠れて、離すと exit が送られることが見えない）
+    func testEscapeBubbleIsAboveTheKey() async throws {
+        for size in [DynamicTypeSize.large, .accessibility5] {
+            let shown = ShownFlag()
+            let window = try mountForTest(RemovableKey(shown: shown, key: key("ESC"), keys: keys, press: HeldKey())
+                .frame(width: 60).padding(.top, 200).dynamicTypeSize(size))
+            let keyFound = await testMarkAppears("mark.test.key", in: window)
+            let keyView = try XCTUnwrap(keyFound)
+            let number = keys.touchDown(key("ESC"), y: 0)
+            keys.touchMoved(y: -40, press: number)
+            let bubbleFound = await testMarkAppears("mark.screen.bubble", in: window)
+            let bubble = try XCTUnwrap(bubbleFound, "上げたら、吹き出しが出る")
+            let top = keyView.convert(keyView.bounds, to: nil).minY
+            try await waitFor { bubble.convert(bubble.bounds, to: nil).maxY <= top }
+            XCTAssertLessThanOrEqual(bubble.convert(bubble.bounds, to: nil).maxY, top, "\(size): 吹き出しがキーに重なる")
+            keys.touchCancelled(press: number)
+        }
+    }
+
     private func findTextField(placeholder: String, in window: UIWindow) -> UITextField? {
         var stack: [UIView] = window.subviews
         while let view = stack.popLast() {
@@ -175,16 +275,18 @@ private struct InputLineHost: View {
     @Bindable var input: InputLineModel
     let keys: ExtraKeysModel
     let enabled: Bool
+    let stacked: ShownFlag?
     @FocusState private var focused: Bool
 
-    init(input: InputLineModel, keys: ExtraKeysModel, enabled: Bool) {
+    init(input: InputLineModel, keys: ExtraKeysModel, enabled: Bool, stacked: ShownFlag? = nil) {
+        self.stacked = stacked
         _input = Bindable(wrappedValue: input)
         self.keys = keys
         self.enabled = enabled
     }
 
     var body: some View {
-        InputLineView(input: input, keys: keys, placeholder: "打つ", enabled: enabled, focus: $focused) {
+        InputLineView(input: input, keys: keys, placeholder: "打つ", enabled: enabled, stacked: stacked?.value ?? false, focus: $focused) {
             Text("音声").background(TestMark(id: "mark.test.voice"))
         }
     }

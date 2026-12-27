@@ -6,7 +6,7 @@ import IkesuCore
 import IkesuFeatures
 import IkesuLink
 
-/// 縦の広さが、帯とキーの段の最小の高さより小さい時（横向きの iPhone で、キーの段とキーボードが両方出ている時）の置き方の試験
+/// 縦の広さが足りない時の置き方の試験。横向きの iPhone でキーの段とキーボードが両方出ている時と、それでも最小の高さに足りない時
 @MainActor final class ScreenShortHeightTests: XCTestCase {
     private var app: AppModel!
     private var world: World!
@@ -34,6 +34,10 @@ import IkesuLink
         return view.subviews.lazy.compactMap { self.findTextField($0) }.first
     }
 
+    private func findMark(_ id: String, _ view: UIView) -> Bool {
+        view.accessibilityIdentifier == id || view.subviews.contains { findMark(id, $0) }
+    }
+
     /// 高さが足りない時は、上がはみ出し、入力欄はその高さの中に残る（中央にそろえると、入力欄がキーボードの後ろへ隠れる）
     func testInputStaysInsideAShortArea() async throws {
         let height: CGFloat = 178   // 横向きの iPhone で、キーボードの上に残る高さ
@@ -55,5 +59,85 @@ import IkesuLink
         let areaFrame = area.convert(area.bounds, to: window)
         XCTAssertEqual(areaFrame.height, height, accuracy: 0.5, "画面が、渡された高さより高いと申告している")
         XCTAssertLessThanOrEqual(field.convert(field.bounds, to: window).maxY, areaFrame.maxY, "入力欄が、残りの高さの外（キーボードの後ろ）に出ている")
+    }
+
+    /// 縦が短い画面のキーの名前が、描いた幅に入るか（文字は accessibility1 まで。縮めてよいのは ExtraKeyButton.smallestScale まで）。今出ている組だけを見る
+    private func checkKeyWidths(_ size: DynamicTypeSize, _ note: String) async throws {
+        let category: UIContentSizeCategory = size == .large ? .large : .accessibilityMedium
+        let font = UIFont.preferredFont(forTextStyle: .callout, compatibleWith: UITraitCollection(preferredContentSizeCategory: category))
+        for label in ["BKSP", "⏎", "ESC"] {
+            let found = await testMarkAppears("mark.screen.key.\(label)", in: window)
+            let width = try XCTUnwrap(found, "\(note): \(label) が出る").bounds.width
+            let needed = (label as NSString).size(withAttributes: [.font: font]).width * ExtraKeyButton.smallestScale
+            XCTAssertGreaterThanOrEqual(width, needed, "\(note): \(label) が欠ける")
+        }
+    }
+
+    /// 横向きの iPhone で、キーの段とキーボードが両方出ている時: 上の帯（≡・ベル）・取っ手・「キーボードを閉じる」・入力欄が全部、残りの広さの中にあり、端末も2行ぶんより高く残る。最大の文字でも、パネルを並べて幅が狭い時（435）も同じ
+    func testShortHeightKeepsTheBarAndTheTerminal() async throws {
+        let m = models!
+        m.keys.open = true
+        for (width, size) in [(750.0, DynamicTypeSize.large), (750, .accessibility5), (451, .large), (451, .accessibility5), (395, .accessibility5)] {
+            let screen = ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
+                                    files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
+                                    touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
+            window?.isHidden = true
+            window = try mountForTest(VStack(spacing: 0) {
+                screen
+                    .background(TestMark(id: "test.area"))
+                    .frame(width: width, height: 178)   // 750 = 横向きの iPhone 18 Pro、451・395 = 大きい iPhone と iPhone Air でパネルを並べた時に、キーボードの上に残る広さ
+                    .environment(\.verticalSizeClass, .compact)
+                    .environment(\.dynamicTypeSize, size)
+                Color.clear
+            }.ignoresSafeArea())
+            let shown = await testMarkAppears("test.area", in: window)
+            let areaView = try XCTUnwrap(shown, "置いた場所の目印が出る")
+            let area = areaView.convert(areaView.bounds, to: window)
+            try await waitFor { self.findTextField(self.window) != nil }
+            let field = try XCTUnwrap(findTextField(window))
+            XCTAssertLessThanOrEqual(field.convert(field.bounds, to: window).maxY, area.maxY, "\(size): 入力欄が、キーボードの後ろに出ている")
+            window.makeKey()
+            XCTAssertTrue(field.becomeFirstResponder(), "前提: 入力欄にカーソルが入る（「キーボードを閉じる」が出る）")
+            var barBottom = area.minY
+            for id in ["mark.screen.menu", "mark.screen.bell", "mark.screen.keys.handle", "mark.screen.keyboard.hide"] {
+                let found = await testMarkAppears(id, in: window)
+                let view = try XCTUnwrap(found, "\(size): \(id) が出る")
+                let frame = view.convert(view.bounds, to: window)
+                XCTAssertGreaterThanOrEqual(frame.minY, area.minY, "\(width)・\(size): \(id) が、画面の上へはみ出している")
+                XCTAssertGreaterThanOrEqual(frame.minX, area.minX, "\(width)・\(size): \(id) が、画面の左へはみ出している")
+                XCTAssertLessThanOrEqual(frame.maxX, area.maxX, "\(width)・\(size): \(id) が、画面の右へはみ出している")
+                if id == "mark.screen.keys.handle" {
+                    XCTAssertGreaterThan(frame.minY - barBottom, 30, "\(size): 帯とキーの間に、端末が2行ぶん残らない")
+                } else if id != "mark.screen.keyboard.hide" {
+                    barBottom = max(barBottom, frame.maxY)
+                }
+            }
+            try await checkKeyWidths(size, "\(width)・\(size)")
+            field.resignFirstResponder()
+        }
+    }
+
+    /// PC 名の一覧も 📎 の選択も、iPhone では画面の幅いっぱい、広い幅の iPad では標準の大きさのシートで出る（中身の幅に合わせると、iPad で一覧は細長くなり、📎 は上下のボタンが切れた）。一覧には、今見ている PC の印が出る
+    func testShortSheetsAreNotNarrow() async throws {
+        let m = models!
+        window = try mountForTest(ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
+                                             files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
+                                             touch: m.touch, settings: m.settings, pairing: m.pairing, models: m))
+        let ready = await testMarkAppears("mark.screen.menu", in: window)
+        XCTAssertNotNil(ready)
+        app.setMachineListShown(true)
+        try await waitFor { (self.window.rootViewController?.presentedViewController?.view.bounds.width ?? 0) > 0 }
+        let enough = min(450, window.bounds.width - 40)
+        let list = try XCTUnwrap(window.rootViewController?.presentedViewController?.view)
+        XCTAssertGreaterThan(list.bounds.width, enough, "一覧のシートが細長い")
+        try await waitFor { self.findMark("mark.screen.machine.current", list) }
+        app.setMachineListShown(false)
+        try await waitFor { self.window.rootViewController?.presentedViewController == nil }
+        let clip = try XCTUnwrap(ExtraKeys.rows.joined().first { $0.label == "📎" })
+        let number = m.keys.touchDown(clip, y: 0)
+        m.keys.touchUp(press: number)
+        try await waitFor { (self.window.rootViewController?.presentedViewController?.view.bounds.width ?? 0) > 0 }
+        XCTAssertGreaterThan(window.rootViewController?.presentedViewController?.view.bounds.width ?? 0, enough, "📎 のシートが小さい")
+        window.rootViewController?.dismiss(animated: false)
     }
 }

@@ -31,7 +31,13 @@ struct ScreenView: View {
     @State private var flag = KeyboardFocusFlag()
     @State private var waits = PickWaitState()
     @Environment(\.scenePhase) private var phase
+    @Environment(\.verticalSizeClass) private var height
     @FocusState private var inputFocused: Bool
+    @State private var barWidth: CGFloat = 0
+    /// 下の安全領域（キーボードが出ている間は、その高さ）
+    @State private var safeBottom: CGFloat = 0
+    /// 追加のキーのいちばん長い名前（BKSP・CTRL）の、今の文字の大きさでの幅
+    @ScaledMetric(relativeTo: .callout) private var keyLabelWidth = 44.0
 
     /// PC の画面から出す短いシートの、今の1つ（出していなければ nil）。前に設定・狭い幅のパネル・📎 の選択・選ぶ画面があれば出さない（ScreenSheetGate）
     private var shortSheet: ShortSheet? {
@@ -53,6 +59,16 @@ struct ScreenView: View {
     private var shrinks: Bool {
         KeyFocusPolicy.shrinksTerminalForKeyboard(inputFocused: inputFocused, commentFocused: app.ui.commentFocused,
                                                   compactWidth: app.ui.compactWidth)
+    }
+
+    /// 縦が短い画面（横向きの iPhone）
+    private var shortHeight: Bool { height == .compact }
+    private var keyLayout: KeyLayout {
+        KeyLayout.resolve(compactHeight: shortHeight, width: barWidth, labelWidth: keyLabelWidth)
+    }
+    /// 上の帯と下の段の、文字の大きさの上限。縦が短い画面では、これより大きいと、キーボードを出した時に、上の帯と端末が画面の外へ出る
+    private var barTypeLimit: PartialRangeThrough<DynamicTypeSize> {
+        shortHeight ? ...DynamicTypeSize.accessibility1 : ...DynamicTypeSize.accessibility5
     }
 
     var body: some View {
@@ -93,8 +109,10 @@ struct ScreenView: View {
             terminalArea
             bottomArea
         }
-        // 列の最小の高さを外へ伝えない。横向きの iPhone でキーの段を開くと、最小の高さがキーボードの上の残りより高く、伝えると列が上下にはみ出して、
+                .dynamicTypeSize(barTypeLimit)
+        // 列の最小の高さを外へ伝えない。最小の高さがキーボードの上の残りより高い時（大きな文字でキーの段を開いた時など）に、伝えると列が上下にはみ出して、
         // 縮めない時も端末の高さが変わる。足りない分は上へはみ出させ、入力欄をキーボードのすぐ上に残す
+                .dynamicTypeSize(barTypeLimit)
             .onChange(of: presenting) { _, now in
                 if now { keys.touchCancelled() }   // 押している途中で上に何か出たら、押し続けを止める（隠れたキーには、指を離した知らせが来ないことがある）
             }
@@ -161,17 +179,15 @@ struct ScreenView: View {
     /// 追加のキーと、いつも出ている1行（ESC・入力欄・🎤・⏎）
     private var bottomArea: some View {
         VStack(spacing: 4) {
-            ExtraKeysView(keys: keys)
-                .overlay(alignment: .topTrailing) {
-                    keyboardHideButton
-                }
+            ExtraKeysView(keys: keys, layout: keyLayout, hideKeyboard: inputFocused ? { hideKeyboard() } : nil)
             voiceMessage
             InputLineView(input: input, keys: keys, placeholder: screen.inputPlaceholder,
-                          enabled: screen.inputFieldEnabled, focus: $inputFocused) {
+                          enabled: screen.inputFieldEnabled, stacked: keyLayout == .grid, focus: $inputFocused) {
                 voiceButton
             }
         }
         .padding(.horizontal, 8)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
         .padding(.bottom, 4)
     }
 
@@ -197,19 +213,10 @@ struct ScreenView: View {
         }
     }
 
-    /// キーボードを閉じる（入力欄にフォーカスがある間だけ。取っ手の段の右端）。段の高さは変わらない
-    @ViewBuilder private var keyboardHideButton: some View {
-        if inputFocused {
-            Button {
-                inputFocused = false
-                box.controller?.takeKeys()
-            } label: {
-                Image(systemName: "keyboard.chevron.compact.down")
-                    .padding(6)
-            }
-            .accessibilityLabel("キーボードを閉じる")
-            .accessibilityIdentifier("screen.keyboard.hide")
-        }
+    /// キーボードを閉じる（ボタンは ExtraKeysView が、入力欄にフォーカスがある間だけ出す）
+    private func hideKeyboard() {
+        inputFocused = false
+        box.controller?.takeKeys()
     }
 
     /// 📎 の選択（写真・ファイル・やめる）。押したら、先に選ぶ依頼を作ってから閉じる（閉じる知らせで、待たせていた依頼を出す）

@@ -119,6 +119,9 @@ final class ExtraKeysTests: XCTestCase {
         // 開いているときは、待っている修飾キーはキーの上に出るので、文字は出さない。
         XCTAssertEqual(KeyPanel.handleLabel(open: true, mods: []), "")
         XCTAssertEqual(KeyPanel.handleLabel(open: true, mods: .ctrl), "")
+        XCTAssertEqual(KeyPanel.handleLabel(open: true, mods: [.ctrl, .shift], visible: []), "CTRL ⇧", "今の組に無い修飾キーは、開いていても出す")
+        XCTAssertEqual(KeyPanel.handleLabel(open: true, mods: [.ctrl, .shift], visible: .shift), "CTRL")
+        XCTAssertEqual(KeyPanel.handleLabel(open: false, mods: .ctrl, visible: .ctrl), "CTRL", "閉じている間は、いつも出す")
     }
 
     func testClosedListsWaitingModifiersInOrder() {

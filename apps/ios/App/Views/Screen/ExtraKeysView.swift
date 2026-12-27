@@ -1,31 +1,102 @@
 import SwiftUI
 import IkesuCore
 import IkesuFeatures
-/// 追加のキーの出し入れする3段と、取っ手（ExtraKeys.rows）。取っ手は、閉じている間は待っている修飾キーの文字を出す（KeyPanel.handleLabel）。
-/// 識別子: screen.keys.handle・screen.key.<label>（下の1行は InputLineView が、ESC と ⏎ に screen.key.ESC・screen.enter を付ける）
+/// 追加のキーの段と、取っ手。並べ方（3段・1段・大きな文字）は layout（KeyLayout）が決め、ここは KeyLayout.pages を描くだけ。取っ手は、閉じている間は待っている修飾キーの文字を出す（KeyPanel.handleLabel）。
+/// 1段の時（横向きの iPhone）は、開いている間、取っ手・切り替え・「キーボードを閉じる」も、キーと同じ段に入れる（段を増やすと、キーボードの上に端末が残らない）。
+/// 待っている修飾キーが、今の組に無い時は、開いている間も取っ手に出す（見えないまま、次の1打に付くのを防ぐ）。
+/// 識別子: screen.keys.handle・screen.keys.page（組の切り替え）・screen.keyboard.hide・screen.key.<label>（下の1行は InputLineView が、ESC と ⏎ に screen.key.ESC・screen.enter を付ける）
 struct ExtraKeysView: View {
     let keys: ExtraKeysModel
+    var layout: KeyLayout = .rows
+    /// キーボードを閉じる（入力欄にフォーカスがある間だけ渡す。nil ならボタンを出さない）
+    var hideKeyboard: (() -> Void)?
+    /// 出している組（KeyLayout.pages の番号）
+    @State private var page = 0
+    @ScaledMetric(relativeTo: .caption) private var stripHandleWidth = 30.0
+
+    private var pages: [KeyLayout.Page] { layout.pages }
+    private var shown: Int { min(page, pages.count - 1) }
+    private var rows: [[ExtraKey]] { pages[shown].rows }
+    private var isStrip: Bool { layout == .strip || layout == .narrowStrip }
+
     var body: some View {
-        VStack(spacing: 6) {
-            Button {
-                keys.open.toggle()
-            } label: {
-                Text(keys.handleLabel.isEmpty ? "キー" : keys.handleLabel)
-                    .font(.caption.bold())
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 4)
+        if isStrip && keys.open {
+            HStack(spacing: KeyLayout.spacing) {
+                handle.frame(width: max(44, stripHandleWidth))
+                keyButtons(rows.flatMap { $0 })
+                pageButton.fixedSize()
+                hideButton
             }
-            .accessibilityLabel(keys.open ? "キーを閉じる" : "キーを開く")
-            .accessibilityIdentifier("screen.keys.handle")
-            if keys.open {
-                ForEach(Array(ExtraKeys.rows.enumerated()), id: \.offset) { _, row in
-                    HStack(spacing: 4) {
-                        ForEach(row, id: \.label) { key in
-                            ExtraKeyButton(key: key, keys: keys, identifier: "screen.key.\(key.label)")
+        } else {
+            VStack(spacing: 6) {
+                handle
+                    .overlay(alignment: .trailing) { hideButton }
+                if keys.open {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                        HStack(spacing: KeyLayout.spacing) {
+                            keyButtons(row)
+                            if pages.count > 1 && index == rows.count - 1 { pageButton }
                         }
                     }
                 }
             }
+        }
+    }
+
+    private var handle: some View {
+        Button {
+            keys.open.toggle()
+        } label: {
+            let mods = keys.handleLabel(visible: pages[shown].modifiers)
+            Text(mods.isEmpty ? "キー" : mods)
+                .font(.caption.bold())
+                .lineLimit(isStrip && keys.open ? 2 : 1)
+                .minimumScaleFactor(ExtraKeyButton.smallestScale)
+                .padding(.vertical, 4)
+                .frame(minWidth: 44, maxWidth: .infinity, minHeight: isStrip && keys.open ? 40 : nil)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(keys.open ? "キーを閉じる" : "キーを開く")
+        .accessibilityValue(keys.handleLabel(visible: pages[shown].modifiers))   // 待っている修飾キー（文字で出しているのと同じ物）
+        .accessibilityIdentifier("screen.keys.handle")
+        .background(TestMark(id: "mark.screen.keys.handle"))
+    }
+
+    private func keyButtons(_ row: [ExtraKey]) -> some View {
+        ForEach(row, id: \.label) { key in
+            ExtraKeyButton(key: key, keys: keys, identifier: "screen.key.\(key.label)")
+        }
+    }
+
+    /// 組の切り替え。文字は、押すと出る組
+    private var pageButton: some View {
+        let next = (shown + 1) % pages.count
+        return Button {
+            page = next
+        } label: {
+            Text(pages[next].name)
+                .font(.callout)
+                .lineLimit(1)
+                .minimumScaleFactor(ExtraKeyButton.smallestScale)
+                .frame(minWidth: 44, maxWidth: .infinity, minHeight: 40)
+                .contentShape(Rectangle())
+        }
+        .dynamicTypeSize(...ExtraKeyButton.largestType)
+        .accessibilityLabel("\(pages[next].spoken)のキーを出す")
+        .accessibilityIdentifier("screen.keys.page")
+    }
+
+    /// キーボードを閉じる（取っ手の段の右端。段の高さは変わらない）
+    @ViewBuilder private var hideButton: some View {
+        if let hideKeyboard {
+            Button(action: hideKeyboard) {
+                Image(systemName: "keyboard.chevron.compact.down")
+                    .padding(6)
+            }
+            .dynamicTypeSize(...ExtraKeyButton.largestType)   // キーと同じ上限（これより大きいと、印が下のキーにかかる）
+            .accessibilityLabel("キーボードを閉じる")
+            .accessibilityIdentifier("screen.keyboard.hide")
+            .background(TestMark(id: "mark.screen.keyboard.hide"))
         }
     }
 }
@@ -63,6 +134,10 @@ struct ExtraKeyButton: View {
     let identifier: String?
     @State private var press: HeldKey
     @GestureState private var touching = false
+    /// 名前を、キーの幅に入れるために縮めてよい割合（「CT…」のように欠けると、どのキーか分からない）
+    static let smallestScale = 0.5
+    /// キーの文字の上限。これより大きいと、4列でも名前が入らず、段だけが高くなって端末が隠れる
+    static let largestType = DynamicTypeSize.accessibility3
 
     init(key: ExtraKey, keys: ExtraKeysModel, identifier: String?, press: HeldKey = HeldKey()) {
         self.key = key
@@ -76,7 +151,7 @@ struct ExtraKeyButton: View {
         Text(key.label)
             .font(.callout)
             .lineLimit(1)
-            .minimumScaleFactor(0.7)   // 狭い列の CTRL・BKSP を2行にしない
+            .minimumScaleFactor(Self.smallestScale)   // 狭い列の CTRL・BKSP を、2行にしない・途中で切らない
             .frame(maxWidth: .infinity, minHeight: 40)
             .foregroundStyle(pending ? Color.black : Color.primary)
             .background(RoundedRectangle(cornerRadius: 6).fill(pending ? Color.accentColor : Color.secondary.opacity(0.2)))
@@ -85,10 +160,12 @@ struct ExtraKeyButton: View {
                 if let bubble = keys.bubble, bubble.key == key, let popup = bubble.key.popupLabel {
                     Text(popup)
                         .font(.caption.bold())
+                        .fixedSize()
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                         .background(RoundedRectangle(cornerRadius: 6).fill(bubble.up ? Color.accentColor : Color.secondary.opacity(0.3)))
-                        .offset(y: -42)
+                        .background(TestMark(id: "mark.screen.bubble"))
+                        .visualEffect { content, proxy in content.offset(y: -proxy.size.height - 8) }   // 文字の大きさによらず、キーのすぐ上に出す（キーに重ねると、指で隠れる）
                 }
             }
             .gesture(
@@ -112,6 +189,7 @@ struct ExtraKeyButton: View {
                 keys.touchUp(press: number)
             }
             .modifier(OptionalIdentifier(identifier: identifier))
+            .dynamicTypeSize(...Self.largestType)
     }
 
     /// このキーが、待っている修飾キーか（キーの main が修飾キーで、その修飾が待っている）
@@ -126,7 +204,9 @@ private struct OptionalIdentifier: ViewModifier {
     let identifier: String?
     func body(content: Content) -> some View {
         if let identifier {
-            content.accessibilityIdentifier(identifier)
+            content
+                .accessibilityIdentifier(identifier)
+                .background(TestMark(id: "mark.\(identifier)"))   // 描いた幅（名前が欠けないか）を試験で見る
         } else {
             content
         }

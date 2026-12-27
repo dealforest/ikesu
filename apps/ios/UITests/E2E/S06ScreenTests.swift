@@ -318,6 +318,23 @@ final class S06ScreenTests: E2ECase {
         XCTAssertGreaterThan(rows * cols, 0, "端末の行・列が読めない")
 
         let terminal = element(app, "screen.terminal")
+        // 段とキーボードを両方出しても、上の帯・段・「キーボードを閉じる」が押せる。記号の組へ替えて戻せる
+        element(app, "screen.input").tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 20), "入力欄を押したのに、画面のキーボードが出ない")
+        for id in ["screen.keyboard.hide", "screen.menu", "screen.machine", "screen.bell", "screen.keys.handle", "screen.key.CTRL", "screen.key.⏎"] {
+            XCTAssertTrue(waitHittable(element(app, id)), "横向きで段とキーボードを両方出した時に、\(id) が押せない")
+        }
+        // 待っている修飾キー（CTRL）は、そのキーの無い組へ替えた間も、取っ手に出る
+        element(app, "screen.key.CTRL").tap()
+        element(app, "screen.keys.page").tap()
+        XCTAssertTrue(waitHittable(element(app, "screen.key.貼付")), "記号の組に替えても、貼付が押せない")
+        XCTAssertTrue(waitUntil(within: 10) { element(app, "screen.keys.handle").value as? String == "CTRL" }, "待っている CTRL が、記号の組で見えない")
+        element(app, "screen.keys.page").tap()
+        XCTAssertTrue(waitHittable(element(app, "screen.key.CTRL")), "矢印の組に戻しても、CTRL が押せない")
+        element(app, "screen.key.CTRL").tap()
+        element(app, "screen.keyboard.hide").tap()
+        XCTAssertTrue(waitGone(app.keyboards.firstMatch, timeout: 10), "「キーボードを閉じる」で、キーボードが閉じない")
+
         XCTAssertTrue(waitHittable(terminal, timeout: 10), "端末（screen.terminal）が押せない")
         let frame = terminal.frame
         let cellWidth = frame.width / CGFloat(cols)

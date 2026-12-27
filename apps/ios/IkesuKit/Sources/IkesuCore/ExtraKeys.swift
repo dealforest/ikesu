@@ -65,6 +65,85 @@ public enum ExtraKeys {
         ]
     }
 }
+/// 追加のキーの並べ方。キーそのもの（ラベル・中身・上へはじいたとき）は、どの並べ方でも ExtraKeys.rows と同じ物
+public enum KeyLayout: Equatable, Sendable {
+    case rows         // ふつう: 3段を全部出す（Android と同じ並び）
+    case strip        // 縦が短い画面（横向きの iPhone）: 1段。キーボードを一緒に出しても、上の帯と端末が残る
+    case narrowStrip  // 縦が短く、幅も足りない（大きい iPhone の横向きでパネルを並べた時など）: 1段のまま、組を細かく分ける
+    case grid         // 文字が大きくて、3段の1つの幅に名前が入らない: 1段に4つまで
+
+    /// 切り替えて出す1組。name は切り替えのボタンの文字、spoken は読み上げ（「<spoken>のキーを出す」）
+    public struct Page: Equatable, Sendable {
+        public let name: String
+        public let spoken: String
+        public let rows: [[ExtraKey]]
+        /// この組にある修飾キー（ここに無い修飾キーが待っている時は、取っ手の文字で見せる）
+        public var modifiers: KeyMods {
+            rows.joined().reduce(into: []) { mods, key in
+                if case .modifier(let m) = key.main { mods.formUnion(m) }
+            }
+        }
+    }
+
+    /// キーの間の空き
+    public static let spacing = 4.0
+    /// キーの名前を、列に入れるために縮めてよい割合。これより縮むなら、3段をやめる
+    public static let smallestScale = 0.7
+    /// 1段の時の、縮めてよい割合。これより縮むなら、組を細かく分ける
+    public static let smallestStripScale = 0.6
+    /// 1段の時の文字は accessibility1 まで（画面の側が上限を付ける）なので、名前の幅も、そこまでで見積もる
+    public static let largestStripLabel = 72.0
+
+    /// 1段の時に、取っ手・組の切り替え・「キーボードを閉じる」が使う幅（キーとの空きを含む）
+    public static func stripButtons(labelWidth: Double) -> Double {
+        max(3 * 44, min(labelWidth, largestStripLabel) * 2.2) + 3 * spacing
+    }
+
+    /// width = 段の幅（まだ測っていなければ 0）。labelWidth = いちばん長い名前（BKSP）の、今の文字の大きさでの幅
+    public static func resolve(compactHeight: Bool, width: Double, labelWidth: Double) -> KeyLayout {
+        if compactHeight {
+            guard width > 0 else { return .strip }
+            let cell = cellWidth(width - stripButtons(labelWidth: labelWidth), columns: strip.columns)
+            return cell < min(labelWidth, largestStripLabel) * smallestStripScale ? .narrowStrip : .strip
+        }
+        guard width > 0 else { return .rows }
+        return cellWidth(width, columns: rows.columns) < labelWidth * smallestScale ? .grid : .rows
+    }
+
+    /// いちばん多い段の、キーの数
+    public var columns: Int { pages.flatMap(\.rows).map(\.count).max() ?? 1 }
+
+    /// 1つのキーの幅
+    public static func cellWidth(_ width: Double, columns: Int) -> Double {
+        (width - spacing * Double(columns - 1)) / Double(columns)
+    }
+
+    /// 切り替えて出す組。1組だけなら、切り替えのボタンは出さない（ボタンは、画面が最後の段の右に足す）
+    public var pages: [Page] {
+        switch self {
+        case .rows:
+            return [Page(name: "", spoken: "", rows: ExtraKeys.rows)]
+        case .strip:
+            return [Page(name: "矢印", spoken: "矢印と修飾", rows: [Self.keys("TAB", "CTRL", "ALT", "⇧", "⌘", "←", "↓", "↑", "→", "BKSP", "⏎")]),
+                    Page(name: "記号", spoken: "記号と貼付", rows: [Self.keys("^T", "貼付", "📎", "|", "$", "/", "#", "@", "\\", "!", "~")])]
+        case .narrowStrip:
+            return [Page(name: "矢印", spoken: "矢印と Enter", rows: [Self.keys("←", "↓", "↑", "→", "BKSP", "⏎")]),
+                    Page(name: "修飾", spoken: "修飾と TAB", rows: [Self.keys("TAB", "CTRL", "ALT", "⇧", "⌘", "^T")]),
+                    Page(name: "ほか", spoken: "貼付とファイル", rows: [Self.keys("貼付", "📎", "|", "$", "/")]),
+                    Page(name: "記号", spoken: "記号", rows: [Self.keys("#", "@", "\\", "!", "~")])]
+        case .grid:
+            return [Page(name: "矢印", spoken: "矢印と修飾",
+                         rows: [Self.keys("TAB", "CTRL", "ALT", "BKSP"), Self.keys("⇧", "↑", "⌘", "⏎"), Self.keys("←", "↓", "→")]),
+                    Page(name: "記号", spoken: "記号と貼付",
+                         rows: [Self.keys("^T", "貼付", "📎", "|"), Self.keys("$", "/", "#", "@"), Self.keys("\\", "!", "~")])]
+        }
+    }
+
+    private static func keys(_ labels: String...) -> [ExtraKey] {
+        let all = ExtraKeys.rows.flatMap { $0 }
+        return labels.compactMap { label in all.first { $0.label == label } }
+    }
+}
 public enum KeyRepeat {
     public static let delay = 0.35
     public static let interval = 0.05
@@ -78,9 +157,9 @@ public enum KeyRepeat {
     }
 }
 public enum KeyPanel {
-    // 閉じているときだけ、待っている修飾キーを、CTRL・ALT・⌘・⇧ の順で文字にする（開いているときは、キーの上に出るので空）
-    public static func handleLabel(open: Bool, mods: KeyMods) -> String {
-        if open { return "" }
+    // 待っている修飾キーを、CTRL・ALT・⌘・⇧ の順で文字にする。開いているときは、今の組に出ているキー（visible）は色で分かるので除く（全部出ていれば空）
+    public static func handleLabel(open: Bool, mods: KeyMods, visible: KeyMods = [.ctrl, .alt, .meta, .shift]) -> String {
+        let mods = open ? mods.subtracting(visible) : mods
         var parts: [String] = []
         if mods.contains(.ctrl) { parts.append("CTRL") }
         if mods.contains(.alt) { parts.append("ALT") }
