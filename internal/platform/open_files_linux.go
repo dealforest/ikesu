@@ -43,6 +43,7 @@ func OpenRegularFiles(pid int) ([]string, error) {
 // OpenJSONLFiles returns the .jsonl files pid has open. ok is false when any of
 // them cannot be told; a process that has ended has none.
 func OpenJSONLFiles(pid int) (paths []string, ok bool) {
+	first, _ := processIdentity(pid)
 	dir := filepath.Join("/proc", strconv.Itoa(pid), "fd")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -59,6 +60,10 @@ func OpenJSONLFiles(pid int) (paths []string, ok bool) {
 		if filepath.Ext(path) == ".jsonl" {
 			paths = append(paths, path)
 		}
+	}
+	// If it ended meanwhile, the links read so far may not be all of them.
+	if now, _ := processIdentity(pid); first == "" || now != first {
+		return nil, false
 	}
 	return paths, true
 }

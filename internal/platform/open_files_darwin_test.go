@@ -214,6 +214,15 @@ func TestJSONLFilesAreCertainOrUnknown(t *testing.T) {
 			n := 0
 			ask.identity = func(int) (string, bool) { n++; return fmt.Sprint(n), true }
 		}, -1},
+		{"the pid becomes another process once", func(ask *openFiles) {
+			n := 0
+			ask.identity = func(int) (string, bool) {
+				if n++; n == 1 {
+					return "first", true
+				}
+				return "second", true
+			}
+		}, -1},
 		{"its start cannot be read", func(ask *openFiles) { ask.identity = func(int) (string, bool) { return "", false } }, -1},
 	} {
 		ask := steady()

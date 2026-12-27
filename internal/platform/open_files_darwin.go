@@ -62,13 +62,17 @@ type openFiles struct {
 
 func jsonlFiles(pid int, ask openFiles) ([]string, bool) {
 	// The files are read one by one, so look twice: another conversation may be
-	// opened meanwhile, or the pid may become that of another process.
+	// opened meanwhile. The pid must stay that of the same process all along.
+	first, _ := ask.identity(pid)
 	for range 3 {
 		paths, err := readJSONLFiles(pid, ask)
 		if errors.Is(err, unix.ESRCH) {
 			return nil, true
 		}
 		if err != nil {
+			return nil, false
+		}
+		if now, _ := ask.identity(pid); first == "" || now != first {
 			return nil, false
 		}
 		if paths != nil {
@@ -80,7 +84,6 @@ func jsonlFiles(pid int, ask openFiles) ([]string, bool) {
 
 // readJSONLFiles returns nil when the two looks differ.
 func readJSONLFiles(pid int, ask openFiles) (*[]string, error) {
-	before, _ := ask.identity(pid)
 	paths, err := openJSONL(pid, ask)
 	if err != nil {
 		return nil, err
@@ -93,7 +96,7 @@ func readJSONLFiles(pid int, ask openFiles) (*[]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if after, _ := ask.identity(pid); before == "" || before != after || !slices.Equal(paths, again) {
+	if !slices.Equal(paths, again) {
 		return nil, nil
 	}
 	for _, path := range mapped {
