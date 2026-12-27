@@ -17,12 +17,16 @@ struct MachineListView: View {
                     .accessibilityIdentifier("settings.machine.\(row.name)")
                 Text(row.fingerprint)
                     .font(.footnote.monospaced())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary)   // 指紋は、PC の端末と見比べる物なので濃く
                 Text(row.status)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Button("外す", role: .destructive) { settings.askRemove(id: row.id) }
                     .accessibilityIdentifier("settings.delete.\(row.name)")
+            }
+            // 横はじき: 全幅では消さない（確認の alert を通るまで消えない）
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                Button("外す", role: .destructive) { settings.askRemove(id: row.id) }
             }
         }
     }
