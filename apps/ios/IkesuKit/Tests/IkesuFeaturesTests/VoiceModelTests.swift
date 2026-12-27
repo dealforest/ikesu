@@ -1872,6 +1872,46 @@ final class VoiceModelTests: XCTestCase {
         XCTAssertEqual(sp.startCalls, 0)
     }
 
+    /// 片付けによらない取り消しの投げ（番号は変わらない）は、失敗として知らせる（1回）。もう一度押すと、取得をやり直す
+    @MainActor func testCancellationThrownWithoutCleanupIsAFailureToast() async throws {
+        let (app, _, sp) = try await voiceCommentApp()
+        sp.readiness = .modelMissing
+        sp.holdInstall = true
+        sp.installFailure = CancellationError()
+        let v = VoiceModel(app: app)
+        try await v.startForComment(detailOf(app, "A~d1"))?.value
+        try await waitFor { sp.pendingInstall == 1 }
+        sp.releaseInstall()
+        try await waitFor { !v.modelInstalling }
+        XCTAssertTrue(app.ui.toast?.hasSuffix("日本語の音声認識を準備できませんでした。通信できる所で、もう一度 🎤 を押してください") == true,
+                      "番号が変わらない取り消しの投げが、失敗の知らせを出さない: \(app.ui.toast ?? "無い")")
+        let shown = app.ui.toast
+        await settle()
+        XCTAssertEqual(app.ui.toast, shown, "知らせが、2回目以降に変わった")
+        sp.installFailure = nil
+        try await v.startForComment(detailOf(app, "A~d1"))?.value
+        try await waitFor { sp.pendingInstall == 1 }
+        XCTAssertEqual(sp.installCalls, 2, "もう一度押すと、取得が始まらない")
+        sp.releaseInstall()
+    }
+
+    /// 片付けの後に取り消しが投げられたら、知らせは出さない（番号が進んでいるので、結果は捨てる）
+    @MainActor func testCancellationAfterCleanupShowsNothing() async throws {
+        let (app, _, sp) = try await voiceCommentApp()
+        sp.readiness = .modelMissing
+        sp.holdInstall = true
+        sp.installFailure = CancellationError()
+        let v = VoiceModel(app: app)
+        try await v.startForComment(detailOf(app, "A~d1"))?.value
+        try await waitFor { sp.pendingInstall == 1 }
+        v.sweep(.all)
+        let toastAtSweep = app.ui.toast
+        sp.releaseInstall()
+        await settle()
+        XCTAssertFalse(v.modelInstalling)
+        XCTAssertEqual(app.ui.toast, toastAtSweep, "片付けの後の取り消しの投げが、知らせを出した")
+    }
+
     /// 取得の Task が動き出す前に片付け（sweep(.all)）が来たら、取得を始めない（入口で番号と取り消しを見る）
     @MainActor func testSweepBeforeInstallTaskStartsNeverInstalls() async throws {
         let (app, _, sp) = try await voiceCommentApp()

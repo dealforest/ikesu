@@ -238,9 +238,7 @@ import IkesuLink
             do {
                 try await self.speech.installModel()
                 result = .success(())
-            } catch is CancellationError {
-                return   // 取り消された取得は、知らせも出さない（番号・片付けが、状態を決めている）
-            } catch {
+            } catch {   // 片付けによる取り消しは、番号が進んでいるので modelInstallFinished が捨てる（ここでは区別しない）
                 result = .failure(error)
             }
             self.modelInstallFinished(number: m, result)
