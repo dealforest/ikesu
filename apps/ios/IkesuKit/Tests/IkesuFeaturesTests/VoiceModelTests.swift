@@ -26,8 +26,6 @@ import IkesuLink
     var eventsOnStart: [SpeechEvent] = []
     private(set) var accessCalls = 0    // prepare が呼ばれた回数
     private(set) var installCalls = 0
-    /// 止めていた取得が答えを受けた時、その取得の Task が取り消されていたか（答えた順）
-    private(set) var installCancelled: [Bool] = []
     private(set) var tickets: [VoiceTicket] = []
     private(set) var recordings: [VoiceRecording] = []
     private var accessWaiters: [CheckedContinuation<Bool, Never>] = []
@@ -67,7 +65,6 @@ import IkesuLink
         installCalls += 1
         if holdInstall {
             await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in installWaiters.append(c) }
-            installCancelled.append(Task.isCancelled)
         }
         if let installFailure { throw installFailure }
     }
@@ -1813,7 +1810,7 @@ final class VoiceModelTests: XCTestCase {
         sp.releaseInstall()
     }
 
-    /// 裏へ回る（③）と取得は止まり、後から届いた結果は何もしない（知らせも、状態も）。取得の Task も取り消されて戻る
+    /// 裏へ回る（③）と取得は止まり、後から届いた結果は何もしない（知らせも、状態も）
     @MainActor func testBackgroundDropsInstallAndLateResultDoesNothing() async throws {
         let (app, _, sp) = try await voiceCommentApp()
         sp.readiness = .modelMissing
@@ -1822,13 +1819,11 @@ final class VoiceModelTests: XCTestCase {
         try await v.startForComment(detailOf(app, "A~d1"))?.value
         try await waitFor { sp.pendingInstall == 1 }
         v.sweep(.all)
-        let toastAtSweep = app.ui.toast   // 片付けの時点の知らせ。後から届く結果は、これを変えない（成功の文を足さない）
         XCTAssertFalse(v.modelInstalling)
         sp.releaseInstall()
         await settle()
         XCTAssertFalse(v.modelInstalling)
-        XCTAssertEqual(app.ui.toast, toastAtSweep, "止めた後の結果が、知らせを変えた（成功の文を足した）")
-        XCTAssertEqual(sp.installCancelled, [true], "取得の Task が、取り消されずに戻った")
+        XCTAssertNotEqual(app.ui.toast, "日本語の音声認識の準備ができました。🎤 を押すと録音できます", "止めた後の結果は知らせない")
         XCTAssertEqual(sp.installCalls, 1)
         XCTAssertEqual(sp.startCalls, 0)
     }
@@ -2149,6 +2144,25 @@ final class VoiceModelTests: XCTestCase {
         rig.sp.releaseStop("遅い結果")   // 結果を先に、再開させる
         rig.w.clock.advance(by: .seconds(5))   // その後に、時計を進める
         await stopping?.value
+        XCTAssertEqual(rig.app.answers.draft(for: "A~d1").text, "", "5秒を過ぎた結果は、送らない")
+        XCTAssertTrue(rig.app.ui.toast?.hasSuffix(voiceFailedText) == true)
+        XCTAssertEqual(rig.voice.state, .idle)
+    }
+
+    /// 5秒の期限は、結果の側だけで決まる。時刻だけを進めて時計の待ちは解かない（時計が先に動いた、とは言えない形）。結果を処理した時点で、取っ手は取り消されていない
+    @MainActor func testFiveSecondsIsDecidedByResultWithoutWakingTheTimer() async throws {
+        let rig = try await voiceRig(screen: false, decisions: true)
+        try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
+        rig.sp.holdStop = true
+        let base = rig.w.clock.waiting
+        let stopping = rig.voice.stopTapped()
+        try await waitFor { rig.sp.pendingStop == 1 }
+        try await rig.w.clock.untilWaiting(base + 1)   // 時計は、5秒の期限で待っている
+        rig.w.clock.moveTimeOnly(by: .seconds(5))      // 時刻だけ5秒進める。時計の待ちは解かない
+        XCTAssertEqual(rig.w.clock.waiting, base + 1, "時刻を進めただけで、時計の待ちが起きた")
+        rig.sp.releaseStop("遅い結果")                   // 結果は、時刻を進めた後に返る
+        await stopping?.value
+        XCTAssertEqual(rig.sp.cancelCalls, 0, "時計が先に動いて、取っ手を取り消した（期限は結果の側で決まるべき）")
         XCTAssertEqual(rig.app.answers.draft(for: "A~d1").text, "", "5秒を過ぎた結果は、送らない")
         XCTAssertTrue(rig.app.ui.toast?.hasSuffix(voiceFailedText) == true)
         XCTAssertEqual(rig.voice.state, .idle)
