@@ -10,7 +10,7 @@ import IkesuLink
 /// 本物の PC の画面（ScreenView）の中の外付けキーボードの出し分けの試験。
 /// 短いシート・設定・写真の選ぶ画面が出ている間は、キーを PC へ送らず、閉じると送る。
 /// 窓の中の HardwareKeyController を探し、偽のキーを pressesBegan に直接渡す。「待つ」は、状態を見る待ち（waitFor）。
-/// 追加のキーの押し続けが、シートで止まる所は、SwiftUI のジェスチャーが止める（AppTests からは動かせない。UI テストで見る）。
+/// 追加のキーの押し続けも、シートが出たら ScreenView が止める（指の動きそのものは AppTests からは作れないので、モデルの押しの口から始める）。
 @MainActor final class ScreenKeyRoutingTests: XCTestCase {
     private var app: AppModel!
     private var world: World!
@@ -67,6 +67,41 @@ import IkesuLink
     /// 偽の接続へ送られた screen_input の数
     private func sentInputs() -> Int {
         link.sent.filter { $0["type"]?.stringValue == "screen_input" }.count
+    }
+
+    private func findTextField(_ view: UIView) -> UITextField? {
+        if let field = view as? UITextField { return field }
+        return view.subviews.lazy.compactMap { self.findTextField($0) }.first
+    }
+
+    /// 追加のキーを押し続けたまま PC 名の一覧が出たら、押し続けを止める（隠れたキーには、指を離した知らせが来ないことがある）。
+    /// 入力欄にカーソルがある間も同じ（外付けキーの部品は、その間はキーを送っていないので、止める知らせを出さない）
+    func testSheetStopsTheHeldExtraKey() async throws {
+        let key = try XCTUnwrap(ExtraKeys.rows.joined().first { KeyRepeat.repeats($0) })
+        let field = try XCTUnwrap(findTextField(window))
+        window.makeKey()
+        for focused in [false, true] {
+            if focused {
+                XCTAssertTrue(field.becomeFirstResponder(), "前提: 入力欄にカーソルが入る")
+                try await waitFor { !self.models.input.terminalChosen }
+            }
+            let before = sentInputs()
+            models.keys.touchDown(key, y: 0)
+            XCTAssertEqual(sentInputs(), before + 1, "前提: 押した時に1打")
+            // 押し続けが動いていることを見る（1回くり返すまで進める）
+            try await waitFor { self.world.clock.advance(by: .milliseconds(50)); return self.sentInputs() >= before + 2 }
+            app.setMachineListShown(true)
+            try await waitFor { self.window.rootViewController?.presentedViewController != nil }
+            for _ in 0..<200 { await Task.yield() }
+            let stopped = sentInputs()
+            for _ in 0..<10 {
+                world.clock.advance(by: .milliseconds(100))
+                for _ in 0..<200 { await Task.yield() }
+            }
+            XCTAssertEqual(sentInputs(), stopped, "一覧が出た後も、押し続けが送られた（入力欄 \(focused)）")
+            app.setMachineListShown(false)
+            try await waitFor { self.window.rootViewController?.presentedViewController == nil }
+        }
     }
 
     /// 1打（押して、離す）。送るかどうかは、部品が pressesBegan で決める
