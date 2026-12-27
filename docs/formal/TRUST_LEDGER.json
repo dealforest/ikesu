@@ -1361,6 +1361,13 @@
     },
     {
       "kind": "unsafe-import",
+      "path": "internal/platform/open_files_darwin.go",
+      "decl": "import",
+      "ordinal": 1,
+      "text": "\"unsafe\""
+    },
+    {
+      "kind": "unsafe-import",
       "path": "internal/platform/platform_darwin.go",
       "decl": "import",
       "ordinal": 1,
@@ -1603,6 +1610,27 @@
       "decl": "executablePath",
       "ordinal": 1,
       "text": "unsafe.Pointer SAFETY: proc_pidpath の同期呼び出しに固定長の出力領域を渡し、カーネルにそのバイト数を渡す。\n_, _, err := unix.Syscall6(unix.SYS_PROC_INFO, procInfoCallPIDInfo, uintptr(pid), procPIDPathInfo, 0, uintptr(unsafe.Pointer(\u0026path[0])), uintptr(len(path)))"
+    },
+    {
+      "kind": "unsafe-use",
+      "path": "internal/platform/open_files_darwin.go",
+      "decl": "mappedFiles",
+      "ordinal": 1,
+      "text": "unsafe.Pointer SAFETY: proc_info の同期呼び出しに固定長配列の先頭と、その長さを渡す。\nn, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, procCallPIDInfo, uintptr(pid), regionPathInfo, uintptr(address), uintptr(unsafe.Pointer(\u0026info[0])), infoSize)"
+    },
+    {
+      "kind": "unsafe-use",
+      "path": "internal/platform/open_files_darwin.go",
+      "decl": "vnodeFDPath",
+      "ordinal": 1,
+      "text": "unsafe.Pointer SAFETY: proc_info の同期呼び出しに固定長配列の先頭と、その長さを渡す。\nn, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, procCallPIDFDInfo, uintptr(pid), vnodePathInfo, uintptr(fd), uintptr(unsafe.Pointer(\u0026info[0])), infoSize)"
+    },
+    {
+      "kind": "unsafe-use",
+      "path": "internal/platform/open_files_darwin.go",
+      "decl": "vnodeFDs",
+      "ordinal": 1,
+      "text": "unsafe.Pointer SAFETY: proc_info の同期呼び出しに空でない fdInfo 配列の先頭と、その全体のバイト数を渡す。\nn, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, procCallPIDInfo, uintptr(pid), listFDs, 0, uintptr(unsafe.Pointer(\u0026buf[0])), uintptr(len(buf)*fdInfoSize))"
     },
     {
       "kind": "unsafe-use",
@@ -3885,6 +3913,41 @@
       },
       {
         "kind": "discarded-error",
+        "path": "internal/platform/open_files_darwin_test.go",
+        "decl": "TestMappedJSONLFilesMatchLsof",
+        "ordinal": 1,
+        "text": "unix.Munmap(data)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/platform/open_files_darwin_test.go",
+        "decl": "TestOpenJSONLFilesOfAnEndedProcess",
+        "ordinal": 1,
+        "text": "cmd.Wait()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/platform/open_files_darwin_test.go",
+        "decl": "createFile",
+        "ordinal": 1,
+        "text": "file.Close()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/platform/open_files_darwin_test.go",
+        "decl": "holdOpen",
+        "ordinal": 1,
+        "text": "cmd.Process.Kill()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/platform/open_files_darwin_test.go",
+        "decl": "holdOpen",
+        "ordinal": 2,
+        "text": "cmd.Wait()"
+      },
+      {
+        "kind": "discarded-error",
         "path": "internal/platform/session_test.go",
         "decl": "TestLiveSessionsOutlivesLeader",
         "ordinal": 1,
@@ -5712,6 +5775,20 @@
       },
       {
         "kind": "discarded-error",
+        "path": "internal/server/screen_codex_late_identity_test.go",
+        "decl": "runBeside",
+        "ordinal": 1,
+        "text": "beside.Process.Kill()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/screen_codex_late_identity_test.go",
+        "decl": "runBeside",
+        "ordinal": 2,
+        "text": "beside.Wait()"
+      },
+      {
+        "kind": "discarded-error",
         "path": "internal/server/server.go",
         "decl": "Server.attach",
         "ordinal": 1,
@@ -5849,6 +5926,20 @@
         "decl": "Server.deliverUpgradeNotice",
         "ordinal": 1,
         "text": "file.Close()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/session/observe_delta_test.go",
+        "decl": "TestCodexJobThatIsPartlyUnreadable",
+        "ordinal": 1,
+        "text": "child.Process.Kill()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/session/observe_delta_test.go",
+        "decl": "TestCodexJobThatIsPartlyUnreadable",
+        "ordinal": 2,
+        "text": "child.Wait()"
       },
       {
         "kind": "discarded-error",
@@ -13082,6 +13173,27 @@
         "decl": "TestScreenQuestionAnswerKeepsUnidentifiedRecords",
         "ordinal": 1,
         "text": "result 2 of os.ReadFile(input)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_codex_beside_darwin_test.go",
+        "decl": "TestCodexSessionStaysWhileUnreadable",
+        "ordinal": 2,
+        "text": "result 2 of json.Marshal(map[string]any{\"type\": \"session_meta\", \"payload\": map[string]string{\"id\": \"session\", \"cwd\": cwd, \"timestamp\": time.Now().UTC().Format(time.RFC3339Nano)}})"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_codex_beside_darwin_test.go",
+        "decl": "askInRollout",
+        "ordinal": 1,
+        "text": "result 2 of json.Marshal(map[string]any{\"questions\": []any{map[string]any{\"id\": \"q\", \"question\": params.Title, \"options\": options}, map[string]any{\"id\": \"q2\", \"question\": \"Scope?\", \"options\": []any{map[string]string{\"label\": \"Small\"}}}}})"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/screen_codex_beside_darwin_test.go",
+        "decl": "askInRollout",
+        "ordinal": 2,
+        "text": "result 2 of json.Marshal(map[string]any{\"timestamp\": at.UTC().Format(time.RFC3339Nano), \"type\": \"response_item\", \"payload\": map[string]any{\"type\": \"function_call\", \"name\": \"request_user_input\", \"call_id\": \"call\", \"arguments\": string(arguments)}})"
       },
       {
         "kind": "discarded-result",
@@ -36821,6 +36933,7 @@
         "internal/platform/input_source_test.go",
         "internal/platform/main_test.go",
         "internal/platform/open_files_darwin.go",
+        "internal/platform/open_files_darwin_test.go",
         "internal/platform/pasteboard.go",
         "internal/platform/platform.go",
         "internal/platform/platform_darwin.go",
@@ -37491,6 +37604,7 @@
         "internal/server/screen_claude_transcript.go",
         "internal/server/screen_claude_transcript_test.go",
         "internal/server/screen_codex_answer.go",
+        "internal/server/screen_codex_beside_darwin_test.go",
         "internal/server/screen_codex_delivery.go",
         "internal/server/screen_codex_delivery_control_test.go",
         "internal/server/screen_codex_late_identity_test.go",

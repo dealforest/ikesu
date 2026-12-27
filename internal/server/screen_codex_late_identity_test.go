@@ -32,6 +32,7 @@ func TestCodexRolloutPTYEmulator(t *testing.T) {
 	if stty.Run() != nil {
 		os.Exit(2)
 	}
+	go runBeside(os.Getenv("EMULATOR_BESIDE"))
 	picture, err := os.ReadFile(os.Getenv("EMULATOR_SCREEN"))
 	if err != nil {
 		os.Exit(2)
@@ -54,7 +55,42 @@ func TestCodexRolloutPTYEmulator(t *testing.T) {
 	}
 }
 
+// runBeside runs the command named in the file in the same process group, for as
+// long as the file is there.
+func runBeside(path string) {
+	var beside *exec.Cmd
+	for ; path != ""; time.Sleep(5 * time.Millisecond) {
+		command, err := os.ReadFile(path)
+		if err == nil && len(command) != 0 && beside == nil {
+			words := strings.Fields(string(command))
+			beside = exec.Command(words[0], words[1:]...)
+			if beside.Start() != nil {
+				os.Exit(3)
+			}
+		} else if err != nil && beside != nil {
+			_ = beside.Process.Kill()
+			_ = beside.Wait()
+			beside = nil
+		}
+	}
+}
+
 func codexRolloutTerminal(t *testing.T) (*Server, *runtime.Pane, string, string) {
+	t.Helper()
+	s, pane, rollout, keys := startCodexRollout(t, "")
+	waitPromptCondition(t, func() bool {
+		scanScreen(s)
+		var ready bool
+		s.app.Do(func() {
+			w := s.screenPrompts.watches[1]
+			ready = w != nil && w.decisionID != "" && w.codexAnchorPath != ""
+		})
+		return ready
+	})
+	return s, pane, rollout, keys
+}
+
+func startCodexRollout(t *testing.T, beside string) (*Server, *runtime.Pane, string, string) {
 	t.Helper()
 	teststate.Lock(t)
 	s := newTestServer(t, "codex-late-duplicate")
@@ -75,7 +111,7 @@ func codexRolloutTerminal(t *testing.T) (*Server, *runtime.Pane, string, string)
 		t.Fatal(err)
 	}
 	keys := filepath.Join(root, "keys")
-	env := []string{"CODEX_PTY_EMULATOR=1", "EMULATOR_KEYS=" + keys, "EMULATOR_ROLLOUT=" + rollout, "EMULATOR_SCREEN=" + screen}
+	env := []string{"CODEX_PTY_EMULATOR=1", "EMULATOR_KEYS=" + keys, "EMULATOR_ROLLOUT=" + rollout, "EMULATOR_SCREEN=" + screen, "EMULATOR_BESIDE=" + beside}
 	pane, err := s.sup.SpawnWith(1, root, 160, 60, env, []string{link, "-test.run=^TestCodexRolloutPTYEmulator$"})
 	if err != nil {
 		t.Fatal(err)
@@ -96,15 +132,6 @@ func codexRolloutTerminal(t *testing.T) (*Server, *runtime.Pane, string, string)
 	})
 	waitPromptCondition(t, func() bool {
 		return strings.Contains(pane.ScreenText(), "enter to submit answer") && foregroundAgent(pane) == "codex"
-	})
-	waitPromptCondition(t, func() bool {
-		scanScreen(s)
-		var ready bool
-		s.app.Do(func() {
-			w := s.screenPrompts.watches[1]
-			ready = w != nil && w.decisionID != "" && w.codexAnchorPath != ""
-		})
-		return ready
 	})
 	return s, pane, rollout, keys
 }
