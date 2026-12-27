@@ -812,6 +812,23 @@ struct NotReady: Error {}
         XCTAssertEqual(afterCancel, "採った", "採った後の取り消しで、結果が変わった")
     }
 
+    /// 始めていない券: 結果は投げ、stopAudio は記録に何も足さない（取っ手が無ければ、録音装置にも触らない）
+    func testUnstartedTicketResultThrowsAndStopAudioDoesNothing() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let recording = try await readyRecording(adapter)
+        fake.log.clear()
+        recording.stopAudio()
+        XCTAssertEqual(fake.log.all, [], "始めていない券の stopAudio が、記録に何か足した")
+        do {
+            _ = try await valueWithin(Task { try await recording.result() })
+            XCTFail("始めていない券の結果が、返った")
+        } catch {
+            XCTAssertEqual(error as? SpeechFailure, .failed(""), "始めていない券の結果が、投げた物が違う")
+        }
+        XCTAssertEqual(fake.log.all, [], "結果を読んだだけで、記録に何か足した")
+    }
+
     func testFailureRacingCancelCleansUpOnce() async throws {
         let fake = FakeAnalyzerPlatform()
         let adapter = SpeechAnalyzerAdapter(platform: fake)
