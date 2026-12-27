@@ -260,6 +260,26 @@ final class S06ScreenTests: E2ECase {
                       "押し直した録音が PC に届かない: \(pcText("A", "vi.txt") ?? "無い")")
     }
 
+    /// 録音中に止めるつもりで押し続けている間に、割り込みで録音が止まったら、指を離しても録音は始まらない（押下は、押し始めの状態で決まる）
+    func testVoiceHeldStopPressDoesNotStartAfterInterrupt() throws {
+        clearVoiceHooks()
+        defer { clearVoiceHooks() }
+        let app = try startRegisteredApp()
+        try fixtures.setHookFile("speech.partials", "ZZPARTIAL\nZZPARTIAL2")
+        try fixtures.setHookFile("speech", "kakutei")
+        startCat(app, "hold.txt")
+        startVoiceWithPartial(app)
+        let mic = element(app, "screen.voice")
+        let hooks = fixtures.hooksDirectory
+        // 押している間（0.5 秒後）に、割り込みの合図を別の列から置く（XCUI の押下は、この列で待つ）
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) {
+            try? "1".write(to: hooks.appendingPathComponent("speech.interrupt"), atomically: true, encoding: .utf8)
+        }
+        mic.press(forDuration: 1.5)
+        XCTAssertFalse(waitUntil(within: 5) { self.micValue(app) == "録音中" }, "止めるつもりの押下が、割り込みの後に録音を始めた")
+        XCTAssertEqual(micValue(app), "待機")
+    }
+
     /// モデルの取得の間は、録音が始まらない。取得の間にもう一度押しても録音しない。取得できたあとも、押していないのに録音しない。もう一度押すと録音中になる。取得の完了で録音を始める（押していないのに録音を始める）ように壊すと、この試験が落ちる
     func testVoiceModelMissingNeverRecordsUntilPressedAgain() throws {
         clearVoiceHooks()

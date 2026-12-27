@@ -65,5 +65,7 @@ struct VoiceButton: View {
         .disabled(!voice.buttonEnabled(for: owner, canStart: canStart))
         .accessibilityLabel(recordingHere ? "録音を止める" : "話して入力")
         .accessibilityValue(valueText)
+        // 押している間に録音の状態が替わったら、押下は捨てる（ID が替わると、押し続けていたボタンは作り直され、指を離しても押下の動作を起こさない）
+        .id(recordingHere)
     }
 }
