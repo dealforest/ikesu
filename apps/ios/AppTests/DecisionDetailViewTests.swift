@@ -227,23 +227,28 @@ import IkesuFeatures
         let typed = await settle { panel.detail?.draft.text == "途中" }
         XCTAssertTrue(typed)
         let detail = panel.detail
-        // 閲覧のみの帯が、詳細の部品に入るまで待つ（回答の目印は前から出ているので、目印では待たない）
+        // 閲覧のみの帯が、詳細の部品に入り、描き直されて欄の位置が変わるまで待つ（部品だけで待つと、描き直す前の画面を見る）
+        let beforeBanner = view.convert(view.bounds, to: window).minY
         link.emit(.message(jmsg("snapshot", ["decisions": .array([decisionItem("d0", readOnly: true)])])))
         try await waitFor { hasPart(panel.detail) { if case .readOnlyBanner = $0 { return true }; return false } }
+        let movedBanner = await viewMoved(view, from: beforeBanner, in: window)
+        XCTAssertTrue(movedBanner, "帯が足されたら、コメントの欄の位置が変わる（描き直しの後で見る）")
         XCTAssertTrue(findTextView(in: window) === view, "閲覧のみの帯が足されても、同じ UITextView の実体")
         XCTAssertEqual(findTextView(in: window)?.text, "途中")
-        // 質問のラベルが、詳細の部品に入るまで待つ（閲覧のみの帯は、そのまま残す）
+        // 質問のラベルが、詳細の部品に入り、欄の位置が変わるまで待つ（閲覧のみの帯は、そのまま残す）
+        let beforeLabel = view.convert(view.bounds, to: window).minY
         guard case .object(var withQuestion) = decisionItem("d0", readOnly: true) else { return XCTFail("形") }
         withQuestion["question_label"] = .string("質問です")
         link.emit(.message(jmsg("snapshot", ["decisions": .array([.object(withQuestion)])])))
         try await waitFor { hasPart(panel.detail) { if case .questionLabel = $0 { return true }; return false } }
+        let movedLabel = await viewMoved(view, from: beforeLabel, in: window)
+        XCTAssertTrue(movedLabel, "質問のラベルが足されたら、コメントの欄の位置が変わる（描き直しの後で見る）")
         XCTAssertTrue(hasPart(panel.detail) { if case .readOnlyBanner = $0 { return true }; return false }, "帯は残っている")
         XCTAssertTrue(findTextView(in: window) === view, "質問のラベルが足されても、同じ UITextView の実体")
         XCTAssertEqual(findTextView(in: window)?.text, "途中")
         XCTAssertTrue(panel.detail === detail, "同じ詳細のまま")
     }
 
-    /// 開いた判断待ちは、読み上げの焦点を1回だけ入れる（詳細1つにつき1回）。別の判断待ちを開くと、新しい詳細で、また1回入る
     /// 部品の名前（id）は、並びの番号ではなく部品の中身で決まる。閲覧のみの帯と質問のラベルが足された後も、
     /// 足す前からあった同じ部品は、同じ id のまま。見出しの id は heading で、読み上げを始める部品は1つだけ。
     /// （位置の番号に戻すと、帯が前に入った時に、足す前の部品の id が変わって、この試験が落ちる）
@@ -268,11 +273,22 @@ import IkesuFeatures
         XCTAssertEqual(afterIndexed.first(where: \.spokenStart)?.id, "heading", "読み上げは見出しから")
     }
 
+    /// 欄の位置（窓の座標の上端）が、前の位置から動くまで待つ。描き直しが済んだ後の位置を見るため。3秒が上限
+    private func viewMoved(_ view: UIView, from before: CGFloat, in window: UIWindow) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while abs(view.convert(view.bounds, to: window).minY - before) < 1 {
+            if ContinuousClock.now >= deadline { return false }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return true
+    }
+
     /// 詳細の部品に、条件に合う物があるか（見る物の名前は、試験の中で決める）
     private func hasPart(_ detail: DecisionDetailModel?, _ match: (DecisionPart) -> Bool) -> Bool {
         detail?.parts.contains(where: match) ?? false
     }
 
+    /// 開いた判断待ちは、読み上げの焦点を1回だけ入れる（詳細1つにつき1回）。別の判断待ちを開くと、新しい詳細で、また1回入る
     func testHeadingFocusIsGivenOncePerDetail() async throws {
         let (app, _, _, panel, voice) = try await fixture([decisionItem("d0"), decisionItem("d1")])
         panel.open(id: app.store.items[0].id)
