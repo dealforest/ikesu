@@ -537,7 +537,7 @@ func decodeCompactHistory(data []byte, historyLimit int, byteLimited bool, byteL
 		}
 		switch tag {
 		case rowTagEmpty:
-			sb.appendDecodedRow(uv.Line{}, nil, nil, 0)
+			sb.appendDecodedRow(nil, nil, nil, 0)
 		case rowTagPacked:
 			n, err := r.readIntBounded(min(r.remaining(), maxCols))
 			if err != nil {

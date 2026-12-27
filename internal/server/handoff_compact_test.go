@@ -11,78 +11,79 @@ import (
 	"github.com/kazuph/ikesu/internal/teststate"
 )
 
-func TestLiveHandoffCompactHistoryNegotiationAndFallback(t *testing.T) {
-	for _, tc := range []struct {
-		name        string
-		faultEnv    string
-		wantCompact bool
-	}{
-		{name: "matching_version_uses_compact", faultEnv: "", wantCompact: true},
-		{name: "legacy_version_0_falls_back_to_gob", faultEnv: "compact-version:0", wantCompact: false},
-		{name: "unknown_future_version_falls_back_to_gob", faultEnv: "compact-version:99", wantCompact: false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if runIsolatedParallel(t) {
-				return
-			}
-			teststate.Lock(t)
-			useTestShellPrompt(t)
-			if tc.faultEnv != "" {
-				teststate.Setenv(t, handoffImportFaultEnv, tc.faultEnv)
-			}
-			dir, done := startTestServer(t)
-			transferred := false
-			defer func() {
-				if transferred {
-					apiOK(t, dir, api.MethodServerStop, api.EmptyParams{}, nil)
-					waitAPISocketGone(t, dir)
-				} else {
-					stopServer(t, dir, done)
-				}
-			}()
-			pane := firstPaneID(t, dir)
-			waitRead(t, dir, pane, "ikesu-test-ready")
+func TestLiveHandoffCompactHistoryMatchingUsesCompact(t *testing.T) {
+	runCompactHistoryNegotiationTest(t, "", true)
+}
 
-			// Generate styled scrollback rows so compact vs legacy payload is observable.
-			apiOK(t, dir, api.MethodPaneSendText, api.PaneSendTextParams{
-				PaneID: pane,
-				Text:   "i=0; while [ $i -lt 120 ]; do printf '\\033[32mhist-%03d\\033[0m 日本語 row\\n' $i; i=$((i+1)); done; echo HIST_READY\n",
-			}, nil)
-			waitRead(t, dir, pane, "HIST_READY")
+func TestLiveHandoffCompactHistoryLegacyVersionFallsBackToGob(t *testing.T) {
+	runCompactHistoryNegotiationTest(t, "compact-version:0", false)
+}
 
-			var sawCompact bool
-			handoffTestBeforeSendState = func(st *handoffState) {
-				if len(st.Panes) > 0 && bytes.Contains(st.Panes[0].Terminal, []byte("IKSB")) {
-					sawCompact = true
-				}
-			}
-			defer func() { handoffTestBeforeSendState = nil }()
+func TestLiveHandoffCompactHistoryFutureVersionFallsBackToGob(t *testing.T) {
+	runCompactHistoryNegotiationTest(t, "compact-version:99", false)
+}
 
-			exe, err := os.Executable()
-			if err != nil {
-				t.Fatal(err)
-			}
-			resp := apiReq(t, dir, api.MethodServerLiveHandoff, api.ServerLiveHandoffParams{ImportExe: &exe})
-			if resp.Err != nil {
-				t.Fatalf("live handoff failed: %+v", resp.Err)
-			}
-			transferred = true
-			waitServerExit(t, done)
+func runCompactHistoryNegotiationTest(t *testing.T, faultEnv string, wantCompact bool) {
+	if runIsolatedParallel(t) {
+		return
+	}
+	teststate.Lock(t)
+	useTestShellPrompt(t)
+	if faultEnv != "" {
+		teststate.Setenv(t, handoffImportFaultEnv, faultEnv)
+	}
+	dir, done := startTestServer(t)
+	transferred := false
+	defer func() {
+		if transferred {
+			apiOK(t, dir, api.MethodServerStop, api.EmptyParams{}, nil)
+			waitAPISocketGone(t, dir)
+		} else {
+			stopServer(t, dir, done)
+		}
+	}()
+	pane := firstPaneID(t, dir)
+	waitRead(t, dir, pane, "ikesu-test-ready")
 
-			if sawCompact != tc.wantCompact {
-				t.Fatalf("sawCompact=%v want=%v", sawCompact, tc.wantCompact)
-			}
-			var pong api.PongResult
-			apiOK(t, dir, api.MethodPing, api.EmptyParams{}, &pong)
-			if pong.Version != "test-importer" {
-				t.Fatalf("expected importer version, got %+v", pong)
-			}
-			var read api.PaneReadResult
-			apiOK(t, dir, api.MethodPaneRead, api.PaneReadParams{PaneID: pane, Lines: 150}, &read)
-			if !strings.Contains(read.Text, "hist-000") || !strings.Contains(read.Text, "hist-119") || !strings.Contains(read.Text, "HIST_READY") {
-				t.Fatalf("history missing after live handoff:\n%s", read.Text)
-			}
-		})
+	// Generate styled scrollback rows so compact vs legacy payload is observable.
+	apiOK(t, dir, api.MethodPaneSendText, api.PaneSendTextParams{
+		PaneID: pane,
+		Text:   "i=0; while [ $i -lt 120 ]; do printf '\\033[32mhist-%03d\\033[0m 日本語 row\\n' $i; i=$((i+1)); done; echo HIST_READY\n",
+	}, nil)
+	waitRead(t, dir, pane, "HIST_READY")
+
+	var sawCompact bool
+	handoffTestBeforeSendState = func(st *handoffState) {
+		if len(st.Panes) > 0 && bytes.Contains(st.Panes[0].Terminal, []byte("IKSB")) {
+			sawCompact = true
+		}
+	}
+	defer func() { handoffTestBeforeSendState = nil }()
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := apiReq(t, dir, api.MethodServerLiveHandoff, api.ServerLiveHandoffParams{ImportExe: &exe})
+	if resp.Err != nil {
+		t.Fatalf("live handoff failed: %+v", resp.Err)
+	}
+	transferred = true
+	waitServerExit(t, done)
+
+	if sawCompact != wantCompact {
+		t.Fatalf("sawCompact=%v want=%v", sawCompact, wantCompact)
+	}
+	var pong api.PongResult
+	apiOK(t, dir, api.MethodPing, api.EmptyParams{}, &pong)
+	if pong.Version != "test-importer" {
+		t.Fatalf("expected importer version, got %+v", pong)
+	}
+	var read api.PaneReadResultEnvelope
+	lines := uint32(150)
+	apiOK(t, dir, api.MethodPaneRead, api.PaneReadParams{PaneID: pane, Source: "recent", Format: "text", Lines: &lines}, &read)
+	if !strings.Contains(read.Read.Text, "hist-000") || !strings.Contains(read.Read.Text, "hist-119") || !strings.Contains(read.Read.Text, "HIST_READY") {
+		t.Fatalf("history missing after live handoff:\n%s", read.Read.Text)
 	}
 }
 
@@ -148,9 +149,10 @@ func TestLiveHandoffCorruptCompactHistoryKeepsOldServerRunning(t *testing.T) {
 		Text:   "echo STILL_ALIVE_ON_OLD\n",
 	}, nil)
 	waitRead(t, dir, pane, "STILL_ALIVE_ON_OLD")
-	var read api.PaneReadResult
-	apiOK(t, dir, api.MethodPaneRead, api.PaneReadParams{PaneID: pane, Lines: 120}, &read)
-	if !strings.Contains(read.Text, "row-000") || !strings.Contains(read.Text, "BEFORE_CORRUPT") {
-		t.Fatalf("old server lost history after rollback:\n%s", read.Text)
+	var read api.PaneReadResultEnvelope
+	lines := uint32(120)
+	apiOK(t, dir, api.MethodPaneRead, api.PaneReadParams{PaneID: pane, Source: "recent", Format: "text", Lines: &lines}, &read)
+	if !strings.Contains(read.Read.Text, "row-000") || !strings.Contains(read.Read.Text, "BEFORE_CORRUPT") {
+		t.Fatalf("old server lost history after rollback:\n%s", read.Read.Text)
 	}
 }

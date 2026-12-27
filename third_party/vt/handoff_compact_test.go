@@ -18,6 +18,21 @@ type unknownTestColor struct{}
 
 func (unknownTestColor) RGBA() (r, g, b, a uint32) { return 0, 0, 0, 0 }
 
+func equalScrollbackLines(a, b []uv.Line) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if len(a[i]) == 0 && len(b[i]) == 0 {
+			continue
+		}
+		if !reflect.DeepEqual(a[i], b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
 func TestCompactHandoffEquivalenceWithLegacyGob(t *testing.T) {
 	t.Parallel()
 	for _, byteLimited := range []bool{true, false} {
@@ -125,9 +140,15 @@ func TestCompactHandoffEquivalenceWithLegacyGob(t *testing.T) {
 					t.Fatalf("scrollback bytes differ: compact=%d legacy=%d", compactDst.Scrollback().Bytes(), legacyDst.Scrollback().Bytes())
 				}
 				if !reflect.DeepEqual(compactDst.Scrollback().Lines(), legacyDst.Scrollback().Lines()) {
-					t.Fatal("scrollback lines differ between compact and legacy gob")
+					cl, ll := compactDst.Scrollback().Lines(), legacyDst.Scrollback().Lines()
+					for idx := range min(len(cl), len(ll)) {
+						if !reflect.DeepEqual(cl[idx], ll[idx]) {
+							t.Fatalf("row %d differs: compact=%#v (nil=%v) legacy=%#v (nil=%v)", idx, cl[idx], cl[idx] == nil, ll[idx], ll[idx] == nil)
+						}
+					}
+					t.Fatalf("scrollback lines len differ: compact=%d legacy=%d", len(cl), len(ll))
 				}
-				if !reflect.DeepEqual(compactDst.Scrollback().Lines(), orig.Scrollback().Lines()) {
+				if !equalScrollbackLines(compactDst.Scrollback().Lines(), orig.Scrollback().Lines()) {
 					t.Fatal("scrollback lines differ from original")
 				}
 			})
@@ -260,7 +281,9 @@ func TestCompactHandoffRejectsCorruptAndOversizedInputs(t *testing.T) {
 	e := NewEmulator(30, 4)
 	defer e.Close()
 	e.Scrollback().SetMaxBytes(100_000)
-	_, _ = e.WriteString("plain row\r\n\x1b[31mstyled row\x1b[0m\r\n")
+	for i := range 10 {
+		_, _ = e.WriteString(fmt.Sprintf("plain row %d\r\n\x1b[31mstyled row %d\x1b[0m\r\n", i, i))
+	}
 	valid, err := encodeCompactHistory(e.Scrollback())
 	if err != nil {
 		t.Fatal(err)
