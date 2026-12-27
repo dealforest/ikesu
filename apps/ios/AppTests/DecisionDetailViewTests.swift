@@ -888,6 +888,68 @@ import IkesuFeatures
         await assertBarClearOfOverlay(window, "広い幅（.root・右の列）")
     }
 
+    /// 固定しない（高さ 300・文字が最大の 800）で、取得の表示と知らせを出したまま本文の末尾まで動かすと、2つのボタンは知らせ・取得の表示と重ならず、枠の中に見える。
+    /// 重ねる物の高さの分だけ、本文の末尾を上へ上げている事の確かめ（末尾まで動かし直しながら、空く所を待つ）
+    func testUnpinnedButtonsClearOverlayAtEnd() async throws {
+        for (height, size) in [(CGFloat(300), DynamicTypeSize.large), (CGFloat(800), DynamicTypeSize.accessibility5)] {
+            let (rig, panel, voice) = try await overlapFixture()
+            rig.app.setDecisionsShown(true)
+            ScreenModel(app: rig.app).panelLayoutChanged(shown: true, compactWidth: true)
+            try showToastAndFetch(rig)
+            let window = try mountForTest(DetailHost(box: HeightBox(height: height), width: 375,
+                content: DecisionDetailView(app: rig.app, detail: try XCTUnwrap(panel.detail), voice: voice)
+                    .modifier(OverlayPresenter(app: rig.app, viewer: rig.viewer, host: .panel)))
+                .environment(\.dynamicTypeSize, size))
+            defer { window.isHidden = true }
+            _ = await testMarkAppears("mark.media.progress", in: window)
+            _ = await testMarkAppears("mark.screen.toast", in: window)
+            var clear = false
+            let deadline = ContinuousClock.now + .seconds(4)
+            while ContinuousClock.now < deadline {
+                await scrollDetailToEnd("mark.decisions.answer", in: window)
+                if let area = framesOf("test.area", in: window).first,
+                   let answer = framesOf("mark.decisions.answer", in: window).first,
+                   let later = framesOf("mark.decisions.later", in: window).first,
+                   let toast = framesOf("mark.screen.toast", in: window).first,
+                   let media = framesOf("mark.media.progress", in: window).first,
+                   [answer, later].allSatisfy({ !$0.intersects(toast) && !$0.intersects(media) && area.contains($0) }) {
+                    clear = true
+                    break
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            XCTAssertTrue(clear, "高さ \(height)・\(size): 末尾まで動かすと、ボタンが知らせ・取得の表示と重ならず、枠の中に見える [\(debugFrames(window))]")
+        }
+    }
+
+    /// 取得が終わって、知らせも無くなると、本文の末尾は 16pt（パディング）の所へ戻る（上げていた余白が 0 に戻る）
+    func testMarginReturnsToZeroAfterFetchEnds() async throws {
+        let (rig, panel, voice) = try await overlapFixture()
+        rig.app.setDecisionsShown(true)
+        ScreenModel(app: rig.app).panelLayoutChanged(shown: true, compactWidth: true)
+        _ = try begin(rig, kind: "image", mime: "image/png", name: "s.png", bytes: Data([1, 2, 3]))
+        let window = try mountForTest(DetailHost(box: HeightBox(height: 300), width: 375,
+            content: DecisionDetailView(app: rig.app, detail: try XCTUnwrap(panel.detail), voice: voice)
+                .modifier(OverlayPresenter(app: rig.app, viewer: rig.viewer, host: .panel))))
+        defer { window.isHidden = true }
+        _ = await testMarkAppears("mark.media.progress", in: window)
+        rig.app.media.cancelCurrent()
+        let gone = await testMarkDisappears("mark.media.progress", in: window)
+        XCTAssertTrue(gone, "対照: 取得の表示が消えた")
+        var rested = false
+        let deadline = ContinuousClock.now + .seconds(3)
+        while ContinuousClock.now < deadline {
+            await scrollDetailToEnd("mark.decisions.later", in: window)
+            if let area = framesOf("test.area", in: window).first, let later = framesOf("mark.decisions.later", in: window).first,
+               abs(later.maxY - (area.maxY - 16)) < 1 {
+                rested = true
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertTrue(rested, "取得が終わると、本文の末尾が 16pt の所へ戻る [\(debugFrames(window))]")
+    }
+
     /// 余白は、バーを出している時だけ付く。知らせの下端は、窓の下端から 16pt（パディング）の所にあり、固定している間だけ、バーの上へ上がる。固定しない・鍵・閉じた時は、その 16pt の所へ戻る
     func testOverlayMarginIsZeroWhenBarIsNotShown() async throws {
         let (rig, panel, voice) = try await overlapFixture()

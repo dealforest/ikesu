@@ -31,6 +31,7 @@ struct DecisionDetailView: View {
     }
 
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.noticeHeight) private var noticeHeight   // 重ねている物（取得の表示・知らせ）の高さ。固定しない時、末尾をその上まで上げる
     @State private var visibleHeight = 0.0     // キーボードを除いた、見えている高さ（バーの外側で測る）
     @State private var barHeight = 0.0         // 固定した回答のバーの高さ（重なりを避けるために、重ねる側へ知らせる）
     private var barPinned: Bool {
@@ -65,6 +66,10 @@ struct DecisionDetailView: View {
                                 .id("decisions.failure")
                         }
                         if !barPinned { answerButtons }   // 固定しない時だけ、本文の末尾に出す
+                    }
+                    // 固定しない時は、取得の表示・知らせの高さの分だけ、末尾を上へ上げる（末尾まで動かしても、ボタンが重ねる物の下に隠れないように）
+                    if !barPinned && noticeHeight > 0 {
+                        Color.clear.frame(height: noticeHeight + 16)
                     }
                 }
                 .padding()
@@ -287,6 +292,11 @@ struct IndexedMedia: Identifiable {
     let index: Int
     let row: MediaRow
     var id: String { "\(index)\u{0}\(row.id)" }
+}
+
+extension EnvironmentValues {
+    /// 重ねている物（取得の表示・一時の知らせ）の高さ（pt）。0 = 重ねていない。OverlayPresenter が渡す
+    @Entry var noticeHeight: Double = 0
 }
 
 /// 固定した回答のバーの高さ。取得の表示・知らせを、バーの上へ持ち上げるために使う（0 = バーなし）
