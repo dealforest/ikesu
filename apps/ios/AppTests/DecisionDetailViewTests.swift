@@ -286,21 +286,6 @@ import IkesuFeatures
         XCTAssertEqual(afterIndexed.first(where: \.spokenStart)?.id, "heading", "読み上げは見出しから")
     }
 
-    /// 欄の位置（窓の座標の上端）が、前の位置から動くまで待つ。描き直しが済んだ後の位置を見るため。3秒が上限
-    private func viewMoved(_ view: UIView, from before: CGFloat, in window: UIWindow) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(3)
-        while abs(view.convert(view.bounds, to: window).minY - before) < 1 {
-            if ContinuousClock.now >= deadline { return false }
-            try? await Task.sleep(for: .milliseconds(20))
-        }
-        return true
-    }
-
-    /// 詳細の部品に、条件に合う物があるか（見る物の名前は、試験の中で決める）
-    private func hasPart(_ detail: DecisionDetailModel?, _ match: (DecisionPart) -> Bool) -> Bool {
-        detail?.parts.contains(where: match) ?? false
-    }
-
     /// 読み上げの焦点の試験の土台: 判断待ちが2つ。幅は狭い（シート）か広い（横に並ぶ）
     private func focusFixture(compact: Bool) async throws -> (AppModel, FakeLink, DecisionsPanelModel, VoiceModel) {
         let (app, _, link, panel, voice) = try await fixture([decisionItem("d0"), decisionItem("d1")])
@@ -1523,6 +1508,58 @@ import IkesuFeatures
         let counted = await settle { detail.reservedMargin > 0 }
         XCTAssertTrue(counted, "固定が外れた時に、まだ出ている知らせの高さを数える")
     }
+
+    /// 固定している間に知らせが出て消え、その後に固定が外れた時は、もう知らせが無いので余白は付かない（ボタンが末尾へ動くまで、状態で待つ）
+    func testMarginStaysZeroWhenNoticeCameAndWentWhilePinned() async throws {
+        let (rig, panel, voice) = try await overlapFixture()
+        let app = rig.app
+        app.setDecisionsShown(true)
+        ScreenModel(app: app).panelLayoutChanged(shown: true, compactWidth: true)
+        let detail = try XCTUnwrap(panel.detail)
+        let box = HeightBox(height: 800)
+        let window = try mountForTest(HeightHost(box: box, width: 375,
+            content: DecisionsPanel(app: app, panel: panel, voice: voice)
+                .modifier(OverlayPresenter(app: app, viewer: rig.viewer, host: .panel))))
+        defer { window.isHidden = true }
+        let pinned = await settle { framesOf("mark.decisions.answer", in: window).count == 1 && framesOf("mark.decisions.summary", in: window).count == 1 }
+        XCTAssertTrue(pinned, "前提: 見えている高さ 800pt で、固定している")
+        let pinnedY = framesOf("mark.decisions.answer", in: window).first?.minY ?? .nan
+        app.showToast("一時の知らせ")
+        let shown = await testMarkAppears("mark.screen.toast", in: window)
+        XCTAssertNotNil(shown, "前提: 固定している間に知らせが出た")
+        rig.w.clock.advance(by: .seconds(4))
+        let gone = await testMarkDisappears("mark.screen.toast", in: window)
+        XCTAssertTrue(gone, "前提: 固定している間に知らせが消えた")
+        box.height = 300
+        let moved = await settle { abs((framesOf("mark.decisions.answer", in: window).first?.minY ?? .nan) - pinnedY) >= 1 }
+        XCTAssertTrue(moved, "固定が外れて、回答のボタンが本文の末尾へ動いた")
+        let zero = await stableFor5Frames { detail.reservedMargin == 0 }
+        XCTAssertTrue(zero, "固定中に出て消えた知らせは数えず、固定が外れた後も余白は付かない")
+    }
+
+    /// 一覧を見ている間に知らせが出ていて、その後に詳細を開く（使う人の実際の順）。最初の描画で知らせの高さは分かっているが、固定しているので余白は0のまま
+    func testMarginStaysZeroWhenDetailOpensWhileNoticeIsShown() async throws {
+        let (rig, panel, voice) = try await overlapFixture()
+        let app = rig.app
+        app.setDecisionsShown(true)
+        ScreenModel(app: app).panelLayoutChanged(shown: true, compactWidth: true)
+        panel.closeDetail()
+        let box = HeightBox(height: 800)
+        let window = try mountForTest(HeightHost(box: box, width: 375,
+            content: DecisionsPanel(app: app, panel: panel, voice: voice)
+                .modifier(OverlayPresenter(app: app, viewer: rig.viewer, host: .panel))))
+        defer { window.isHidden = true }
+        app.showToast("一時の知らせ")
+        let shown = await testMarkAppears("mark.screen.toast", in: window)
+        XCTAssertNotNil(shown, "前提: 一覧を見ている間に、知らせが出ている")
+        panel.open(id: app.store.items[0].id)
+        let detail = try XCTUnwrap(panel.detail)
+        let pinned = await settle { framesOf("mark.decisions.answer", in: window).count == 1 && framesOf("mark.decisions.summary", in: window).count == 1 }
+        XCTAssertTrue(pinned, "前提: 詳細を開いて、見えている高さ 800pt で固定している")
+        let zero = await stableFor5Frames { detail.reservedMargin == 0 }
+        XCTAssertTrue(zero, "最初の描画で知らせの高さが分かっていても、固定している間は余白に数えない")
+    }
+
     /// 権限の行の名前は、見出しの文字（コマンド・理由）で決まる。理由が後から足されても、コマンドの名前は変わらない
     func testCommandKeyStaysWhenReasonIsAdded() throws {
         guard case .object(var before) = decisionItem("d0") else { return XCTFail("形") }
@@ -1581,20 +1618,42 @@ import IkesuFeatures
             XCTAssertTrue(clear, "\(width): 末尾まで動かすと、両方のボタンが知らせ・取得の表示と重ならない [\(debugFrames(window))]")
             XCTAssertEqual(framesOf("mark.decisions.answer", in: window).count, 1, "\(width): 回答するは窓の全体で1つ")
             XCTAssertEqual(framesOf("mark.decisions.later", in: window).count, 1, "\(width): あとでは窓の全体で1つ")
-            // 両方のボタンが、窓の中に入っている（画面の外へ押し出されていない）
+            // 両方のボタンが、見えている範囲（スクロールの枠から adjustedContentInset を除いた範囲）に入っている
             if let a = framesOf("mark.decisions.answer", in: window).first, let l = framesOf("mark.decisions.later", in: window).first {
-                XCTAssertTrue(window.bounds.contains(a) && window.bounds.contains(l), "\(width): 両方のボタンが窓の中に入る [\(debugFrames(window))]")
+                let body = bodyBounds(window)
+                XCTAssertTrue(body.contains(a) && body.contains(l), "\(width): 両方のボタンが見えている範囲に入る [\(debugFrames(window))]")
+            } else {
+                XCTFail("\(width): 両方のボタンが見つかる")
             }
         }
     }
 
-    /// 両方のボタンが窓の中にあり、知らせ・取得の表示と重ならない
+    /// 回答のボタンの上の UIScrollView の、窓での見えている範囲（adjustedContentInset を除いた範囲）。無ければ nil
+    private func visibleBodyRect(_ id: String, in window: UIWindow) -> CGRect? {
+        guard let mark = findMarks(id, in: window).first else { return nil }
+        var view: UIView? = mark.superview
+        while let v = view, !(v is UIScrollView) { view = v.superview }
+        guard let scroll = view as? UIScrollView else { return nil }
+        let frame = scroll.convert(scroll.bounds, to: window)
+        let inset = scroll.adjustedContentInset
+        return CGRect(x: frame.minX + inset.left, y: frame.minY + inset.top,
+                      width: frame.width - inset.left - inset.right, height: frame.height - inset.top - inset.bottom)
+    }
+
+    /// 見えている範囲: 本文の UIScrollView があればその範囲。無ければ（狭い幅のシートは UIScrollView を持たない）窓の全体。
+    /// 狭い幅では、末尾へ動かす（scrollDetailToEnd）ことも、この範囲も効かない（下の注記）
+    private func bodyBounds(_ window: UIWindow) -> CGRect {
+        visibleBodyRect("mark.decisions.answer", in: window) ?? window.bounds
+    }
+
+    /// 両方のボタンが、見えている範囲に入り、知らせと取得の表示（両方が出ている時）と重ならない
     private func bothButtonsClear(_ window: UIWindow) -> Bool {
         guard let a = framesOf("mark.decisions.answer", in: window).first,
-              let l = framesOf("mark.decisions.later", in: window).first else { return false }
-        let covers = framesOf("mark.screen.toast", in: window) + framesOf("mark.media.progress", in: window)
-        return window.bounds.contains(a) && window.bounds.contains(l)
-            && [a, l].allSatisfy { b in !covers.contains { $0.intersects(b) } }
+              let l = framesOf("mark.decisions.later", in: window).first,
+              let t = framesOf("mark.screen.toast", in: window).first,
+              let m = framesOf("mark.media.progress", in: window).first else { return false }
+        let body = bodyBounds(window)
+        return body.contains(a) && body.contains(l) && ![a, l].contains { $0.intersects(t) || $0.intersects(m) }
     }
 
     /// 条件が5回続けて成り立つまで待つ（最大5秒）。一度だけ成り立った所で返さない（移り終わりの途中を見ないため）
