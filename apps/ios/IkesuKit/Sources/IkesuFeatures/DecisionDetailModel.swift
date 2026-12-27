@@ -11,7 +11,24 @@ import IkesuLink
     /// 読み込み中の添付の数（受け付けた addAttachment のうち、Attachment.prepare から戻っていないもの）
     private var loadingCount = 0
     /// 開いた時の読み上げの焦点を、もう入れたか（詳細1つにつき1回）
-    @ObservationIgnored public var headingFocusGiven = false
+    @ObservationIgnored private var headingFocusGiven = false
+    /// 読み上げの焦点を見出しへ入れた回数（試験から見る。入れるのは画面の enterSpokenHeading だけ）
+    @ObservationIgnored public private(set) var headingFocusEntries = 0
+
+    public enum HeadingFocusReason { case opened, lockChanged }
+    /// 読み上げの焦点を見出しへ移すか。開いた時は詳細1つにつき1回。鍵が変わった時は、狭い幅（手前の1枚のシート）の時だけ。
+    /// 広い幅（PC の画面と横に並ぶ）では、PC の画面を読んでいるかもしれないので動かさない
+    public func headingFocusRequest(_ reason: HeadingFocusReason, compactWidth: Bool) -> Bool {
+        switch reason {
+        case .opened:
+            if headingFocusGiven { return false }
+            headingFocusGiven = true
+            return true
+        case .lockChanged:
+            return compactWidth
+        }
+    }
+    public func noteHeadingFocusEntered() { headingFocusEntries += 1 }
 
     init(app: AppModel, panel: DecisionsPanelModel, decisionId: String) {   // 作るのは DecisionsPanelModel だけ
         self.app = app

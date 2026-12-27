@@ -34,9 +34,15 @@ struct DecisionDetailView: View {
     @AccessibilityFocusState(for: .voiceOver) private var spokenHeading: Bool   // 読み上げを、質問の見出し（鍵の時は鍵の見出し）から始める
     @Environment(\.noticeHeight) private var noticeHeight   // 重ねている物（取得の表示・知らせ）の高さ。固定しない時、末尾をその上まで上げる
     /// 一度付いた余白の高さ。大きい時だけ書き換え、この詳細を閉じるまで減らさない（知らせが消えても、本文の末尾が動かないように）
+    /// 一度付いた余白の高さ。大きい時だけ書き換え、この詳細を閉じるまで減らさない（知らせが消えても、本文の末尾が動かないように）
     @State private var reservedHeight = 0.0
     @State private var visibleHeight = 0.0     // キーボードを除いた、見えている高さ（バーの外側で測る）
     @State private var barHeight = 0.0         // 固定した回答のバーの高さ（重なりを避けるために、重ねる側へ知らせる）
+    /// 読み上げの焦点を見出しへ入れる、ただ1つの道。入れた回数を詳細モデルに数える（試験から見える）
+    private func enterSpokenHeading() {
+        spokenHeading = true
+        detail.noteHeadingFocusEntered()
+    }
     private var barPinned: Bool {
         AnswerBar.pinned(visibleHeight: visibleHeight, accessibilitySize: typeSize.isAccessibilitySize)
     }
@@ -100,8 +106,10 @@ struct DecisionDetailView: View {
         } action: { visibleHeight = $0 }
         .onChange(of: commentFocused) { _, on in app.setCommentFocused(on) }
         // 読み上げの焦点は、この2か所だけで動かす（開いた時に1回。鍵がかかった・開いた時）。並びや幅の変化では動かさない
-        .task { if !detail.headingFocusGiven { detail.headingFocusGiven = true; spokenHeading = true } }
-        .onChange(of: detail.locked) { _, _ in spokenHeading = true }
+        .task { if detail.headingFocusRequest(.opened, compactWidth: app.ui.compactWidth) { enterSpokenHeading() } }
+        .onChange(of: detail.locked) { _, _ in
+            if detail.headingFocusRequest(.lockChanged, compactWidth: app.ui.compactWidth) { enterSpokenHeading() }
+        }
         .onChange(of: noticeHeight, initial: true) { _, now in if now > reservedHeight { reservedHeight = now } }
         .onDisappear { app.setCommentFocused(false) }
         // 固定している間だけ、バーの高さを重ねる側（OverlayPresenter）へ知らせる。固定しない・鍵・閉じた時は 0
