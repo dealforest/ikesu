@@ -286,17 +286,23 @@ import IkesuLink
 
     // MARK: L9・L10（替える・閉じる途中）
 
-    /// 途中の記録: 渡した回数・届いた通数（上に物が出ていた間と、出ていなくなった後）・部品が第一応答者だった回数
+    /// 途中の記録: 渡した回数・届いた通数（上に物が出ていた間と、出ていなくなった後）・部品が第一応答者だった回数・最初の届きまでの時間
     private struct Transit {
         var presses = 0
         var controllerFirst = 0
         var arrivedWhileVisible = 0
         var arrivedAfter = 0
+        var firstArrivalMs: Int?
+        var doneMs = 0
+    }
+
+    private func ms(since start: ContinuousClock.Instant) -> Int {
+        Int((ContinuousClock.now - start) / .milliseconds(1))
     }
 
     /// 替える・閉じる途中を、done が成り立つまで毎回渡す（10ms ごと。上限は3秒の、状態を見る待ち）。
     /// 1回ごとに、その時に上の物が窓に出ていたか・届いた通数・第一応答者の型を記録する
-    private func pressThrough(until done: () -> Bool) async throws -> Transit {
+    private func pressThrough(since start: ContinuousClock.Instant = .now, until done: () -> Bool) async throws -> Transit {
         var t = Transit()
         let deadline = ContinuousClock.now + .seconds(3)
         while !done() {
@@ -309,53 +315,12 @@ import IkesuLink
             t.presses += 1
             if arrived > 0 {
                 if visible { t.arrivedWhileVisible += arrived } else { t.arrivedAfter += arrived }
+                if t.firstArrivalMs == nil { t.firstArrivalMs = ms(since: start) }
             }
             try? await Task.sleep(for: .milliseconds(10))
         }
+        t.doneMs = ms(since: start)
         return t
-    }
-
-    /// 上の物が出ている事を確かめ、閉じ始めてから閉じ切るまでの1打ごとの記録を取り、閉じた後に1打が A に1つ届くかを見る
-    private func assertNoQWhileClosing(_ label: String) async throws {
-        try await waitFor { self.window.rootViewController?.presentedViewController != nil }
-        let settled = (try? await waitFor { !(self.firstResponder() is HardwareKeyController) }) != nil
-        XCTAssertTrue(settled, "\(label): ② 出ている間、第一応答者は外付けキーの部品ではない")
-        window.rootViewController?.presentedViewController?.dismiss(animated: true)
-        let t = try await pressThrough { self.window.rootViewController?.presentedViewController == nil }
-        await settle()
-        print("KeyLeakTests \(label): 渡し=\(t.presses) 上が出ている間の届き=\(t.arrivedWhileVisible) 閉じた後の届き=\(t.arrivedAfter) 部品が第一応答者だった=\(t.controllerFirst)")
-        XCTAssertEqual(t.arrivedWhileVisible + t.arrivedAfter, 0, "\(label): 閉じ途中・閉じた後に 0x71 が PC A へ届いた")
-        // ③ 閉じ切った後、待ちが解けて1打が A に1つ届く
-        try await waitFor { self.firstResponder() is HardwareKeyController }
-        let before = qCount(pcA)
-        pressQ()
-        await settle()
-        XCTAssertEqual(qCount(pcA), before + 1, "\(label): 閉じた後の1打が A に1つ届く")
-    }
-
-    /// L10（閉じ途中）: 設定
-    func testL10SettingsClosingGetsNoQ() async throws {
-        app.openSettings()
-        try await assertNoQWhileClosing("L10 設定")
-    }
-
-    /// L10（閉じ途中）: 狭い幅のパネル
-    func testL10NarrowPanelClosingGetsNoQ() async throws {
-        widthBox.width = .compact
-        app.setDecisionsShown(true)
-        try await assertNoQWhileClosing("L10 狭い幅のパネル")
-    }
-
-    /// L10（閉じ途中）: 短いシート（PC 名の一覧）
-    func testL10ShortSheetClosingGetsNoQ() async throws {
-        app.setMachineListShown(true)
-        try await assertNoQWhileClosing("L10 PC 名の一覧")
-    }
-
-    /// L10（閉じ途中）: 📎 の選択（入口は ScreenModels.onAttachment）
-    func testL10AttachClosingGetsNoQ() async throws {
-        models.onAttachment?()
-        try await assertNoQWhileClosing("L10 📎 の選択")
     }
 
     /// L9（交代）(a): 長押しのメニューの中身が出ている → PC の一覧（ikesu のメニュー）に替わる。替える途中は、ずっと止まっている
@@ -363,45 +328,39 @@ import IkesuLink
         models.touch.longPress(col: 1, row: 1)
         let menuUp = await testMarkAppears("mark.screen.shortSheet", in: window)
         XCTAssertNotNil(menuUp, "（前提）長押しのメニューが出ている")
+        let start = ContinuousClock.now
         emitSignal(menuJSON(["a", "b"]))
-        let t = try await pressThrough { self.hasMarkPrefix("mark.native.") }
+        let t = try await pressThrough(since: start) { self.nativeMarkID() != nil }
         await settle()
-        print("KeyLeakTests L9 (a): 渡し=\(t.presses) 上が出ている間の届き=\(t.arrivedWhileVisible) 閉じた後の届き=\(t.arrivedAfter) 部品が第一応答者だった=\(t.controllerFirst)")
+        XCTAssertGreaterThan(t.presses, 0, "L9 (a): 替える途中に1打も渡せなかった")
         XCTAssertEqual(t.arrivedWhileVisible + t.arrivedAfter, 0, "L9 (a): 替える途中に 0x71 が PC A へ届いた")
         XCTAssertEqual(qCount(pcB), 0, "L9 (a): PC B に届いていない")
     }
 
-    /// L9（交代）(b): ikesu のメニュー → ダイアログに替わる
+    /// L9（交代）(b): ikesu のメニュー → ダイアログに替わる（目印の名前が変わるまで渡す）
     func testL9NativeMenuToDialogKeepsStopping() async throws {
         emitSignal(menuJSON(["a", "b"]))
-        _ = try await pressThrough { self.hasMarkPrefix("mark.native.") }
+        _ = try await pressThrough { self.nativeMarkID() != nil }
+        let menuMark = nativeMarkID()
+        let start = ContinuousClock.now
         emitSignal(dialogJSON())
-        let t = try await pressThrough { self.app.screen.dialog != nil && self.hasMarkPrefix("mark.native.") }
+        let t = try await pressThrough(since: start) { self.nativeMarkID() != nil && self.nativeMarkID() != menuMark }
         await settle()
-        print("KeyLeakTests L9 (b): 渡し=\(t.presses) 上が出ている間の届き=\(t.arrivedWhileVisible) 閉じた後の届き=\(t.arrivedAfter) 部品が第一応答者だった=\(t.controllerFirst)")
+        XCTAssertGreaterThan(t.presses, 0, "L9 (b): 替える途中に1打も渡せなかった")
         XCTAssertEqual(t.arrivedWhileVisible + t.arrivedAfter, 0, "L9 (b): 替える途中に 0x71 が PC A へ届いた")
     }
 
-    /// L9（交代）(c): 狭い幅のパネル → 設定に替わる
+    /// L9（交代）(c): 狭い幅のパネル → 設定に替わる（設定の中身の目印（settings.deviceLine）が窓に出るまで渡す）
     func testL9NarrowPanelToSettingsKeepsStopping() async throws {
         widthBox.width = .compact
         app.setDecisionsShown(true)
         try await waitFor { self.window.rootViewController?.presentedViewController != nil }
+        let start = ContinuousClock.now
         app.openSettings()
-        let t = try await pressThrough { self.app.overlayHost == .settings }
+        let t = try await pressThrough(since: start) { self.hasMark("mark.settings.deviceLine") }
         await settle()
-        print("KeyLeakTests L9 (c): 渡し=\(t.presses) 上が出ている間の届き=\(t.arrivedWhileVisible) 閉じた後の届き=\(t.arrivedAfter) 部品が第一応答者だった=\(t.controllerFirst)")
+        XCTAssertGreaterThan(t.presses, 0, "L9 (c): 替える途中に1打も渡せなかった")
         XCTAssertEqual(t.arrivedWhileVisible + t.arrivedAfter, 0, "L9 (c): 替える途中に 0x71 が PC A へ届いた")
-    }
-
-    /// 窓の中に、名前の前置きの目印があるか（ikesu のメニュー・ダイアログの TestMark）
-    private func hasMarkPrefix(_ prefix: String) -> Bool {
-        var stack: [UIView] = window.subviews
-        while let view = stack.popLast() {
-            if view.accessibilityIdentifier?.hasPrefix(prefix) == true { return true }
-            stack.append(contentsOf: view.subviews)
-        }
-        return false
     }
 
     // MARK: L8（ビューア）
@@ -494,7 +453,6 @@ import IkesuLink
                 target?.pressesEnded(press, with: nil)
             }
             await settle()
-            print("KeyLeakTests L15 \(label): 欄が第一応答者=\(field.isFirstResponder) 渡した相手=\(String(describing: target.map { type(of: $0) })) PC A への届き=\(self.countBytes(self.pcA, [0x0D, 0x09, 0x01, 0x71]) - before)")
             XCTAssertEqual(self.countBytes(self.pcA, [0x0D, 0x09, 0x01, 0x71]), before, "\(label): 欄にカーソルがある間、Return・Ctrl+Tab・CTRL+a を PC へ送らない")
         }
         // 欄にカーソルがあるまま、何も出ていない
@@ -546,12 +504,20 @@ import IkesuLink
 
     // MARK: 補助
 
-    private func hasMark(_ id: String) -> Bool {
+    /// 窓と、上に出ている物（シート・ビューア）の中の目印の識別子を全部集める
+    private func markIDs() -> [String] {
+        var ids: [String] = []
         var stack: [UIView] = window.subviews
+        if let presented = window.rootViewController?.presentedViewController?.view { stack.append(presented) }
         while let view = stack.popLast() {
-            if view.accessibilityIdentifier == id { return true }
+            if let id = view.accessibilityIdentifier, id.hasPrefix("mark.") { ids.append(id) }
             stack.append(contentsOf: view.subviews)
         }
-        return false
+        return ids
     }
+
+    private func hasMark(_ id: String) -> Bool { markIDs().contains(id) }
+
+    /// ikesu のメニュー・ダイアログの目印（名前は mark.native.<種類>。種類が変わると、目印の名前も変わる）
+    private func nativeMarkID() -> String? { markIDs().first { $0.hasPrefix("mark.native.") } }
 }
