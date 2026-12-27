@@ -658,11 +658,13 @@ import IkesuFeatures
                                 files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
                                 touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
         let box = WidthBox()
+        // ScreenView は本番の AdaptiveLayout を自分で持つ。ここで足さない（二重の構成にならないように）
         let window = try mountForTest(WidthHost(box: box, content: screen
-            .modifier(AdaptiveLayout(app: app, screen: m.screen,
-                                     panel: DecisionsPanel(app: app, panel: m.panel, voice: m.voice)
-                                        .modifier(OverlayPresenter(app: app, viewer: m.viewer, host: .panel))))
             .modifier(OverlayPresenter(app: app, viewer: m.viewer, host: .root))))
+        // 判断待ちの詳細は、一つだけ出ている（画面の中の判断待ちと、二重に出ない）
+        let heading = await testMarkAppears("mark.decisions.heading", in: window)
+        XCTAssertNotNil(heading, "前提: 判断待ちの詳細が出ている")
+        XCTAssertEqual(findMarks("mark.decisions.heading", in: window).count, 1, "判断待ちの詳細が、二重に出ている")
         return (w, m, window)
     }
 

@@ -156,7 +156,7 @@ struct ScreenView: View {
                         .background(.regularMaterial)
                         .allowsHitTesting(false)
                         .accessibilityIdentifier("screen.voice.partial")
-                        .background(TestMark(id: "mark.screen.voice.partial"))
+                        .background(TestMark(id: "mark.screen.voice.partial", text: partial))
                 }
                 if let progress = files.progress {
                     FileProgressLine(progress: progress)

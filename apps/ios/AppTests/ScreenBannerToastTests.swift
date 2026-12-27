@@ -85,8 +85,9 @@ import IkesuLink
                 let gone = await testMarkDisappears("mark.screen.voice.partial", in: window)
                 XCTAssertTrue(gone, "空の文字では、途中の文字は消える")
             } else {
-                let shown = await testMarkAppears("mark.screen.voice.partial", in: window)
-                XCTAssertNotNil(shown, "\(text.count) 字: 途中の文字の目印が出ている（比べる前に確かめる）")
+                // 表示の文が、この文に替わったことを見てから、枠を比べる（前の文の目印が残っていても通さない）
+                let replaced = await testTextAppears("mark.screen.voice.partial", equal: text, in: window)
+                XCTAssertTrue(replaced, "\(text.count) 字: 途中の文字の表示が、この文に替わった（表示: \(shownText("mark.screen.voice.partial", in: window) ?? "無い")）")
             }
             XCTAssertEqual(frameIn(terminal, window), baseTerminal, "\(text.count) 字: 端末の枠が替わらない")
             XCTAssertEqual(frameIn(field, window), baseField, "\(text.count) 字: 下の帯（入力欄）の枠が替わらない")

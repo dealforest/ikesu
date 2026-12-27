@@ -257,7 +257,7 @@ struct DecisionDetailView: View {
                     .lineLimit(3)
                     .truncationMode(.head)
                     .accessibilityIdentifier("decisions.voice.partial")
-                    .background(TestMark(id: "mark.decisions.voice.partial"))
+                    .background(TestMark(id: "mark.decisions.voice.partial", text: partial))
             }
             HStack {
                 Spacer()

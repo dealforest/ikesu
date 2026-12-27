@@ -73,6 +73,26 @@ enum MountError: Error {
     }
 }
 
+/// 目印の文（表示の文）が、指定の文に替わるまで、最大1秒待つ（状態を見て待つ）。替わったら true
+@MainActor func testTextAppears(_ id: String, equal text: String, in window: UIWindow) async -> Bool {
+    let deadline = ContinuousClock.now + .seconds(1)
+    while true {
+        if shownText(id, in: window) == text { return true }
+        if ContinuousClock.now >= deadline { return false }
+        try? await Task.sleep(for: .milliseconds(20))
+    }
+}
+
+/// 目印の表示の文（TestMark の text）。無ければ nil
+@MainActor func shownText(_ id: String, in window: UIWindow) -> String? {
+    var stack: [UIView] = window.subviews
+    while let view = stack.popLast() {
+        if view.accessibilityIdentifier == id { return view.accessibilityLabel }
+        stack.append(contentsOf: view.subviews)
+    }
+    return nil
+}
+
 /// 目印が消えるまで、最大1秒待つ。消えたら true、1秒たっても残っていれば false
 @MainActor func testMarkDisappears(_ id: String, in window: UIWindow) async -> Bool {
     let deadline = ContinuousClock.now + .seconds(1)
