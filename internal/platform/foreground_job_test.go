@@ -177,6 +177,15 @@ func TestForegroundJobMarksIncompleteWhenLiveMemberCannotBeRead(t *testing.T) {
 		}
 	})
 
+	t.Run("only non-positive pids while leader is alive sets Incomplete", func(t *testing.T) {
+		p := baseProbe()
+		p.list = func(int) ([]int, bool) { return []int{0, -1}, true }
+		job := foregroundJobWith(pgid, p)
+		if !job.Incomplete || len(job.Processes) != 0 {
+			t.Fatalf("got %+v", job)
+		}
+	})
+
 	t.Run("real current process group is complete and includes self", func(t *testing.T) {
 		pg := os.Getpid()
 		if g, gone, err := processGroup(pg); err != nil || gone {

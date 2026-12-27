@@ -76,16 +76,12 @@ func foregroundJobWith(pgid int, probe foregroundProbe) ForegroundJob {
 		job.Incomplete = true
 		return job
 	}
-	if len(pids) == 0 {
-		if g, gone, err := probe.pgrp(pgid); err != nil && !gone || err == nil && g == pgid {
-			job.Incomplete = true
-		}
-		return job
-	}
+	checked := 0
 	for _, pid := range pids {
 		if pid <= 0 {
 			continue
 		}
+		checked++
 		// Re-validate membership; the pid may have been reused or moved
 		// between the listing and this check.
 		g, gone, err := probe.pgrp(pid)
@@ -116,6 +112,11 @@ func foregroundJobWith(pgid int, probe foregroundProbe) ForegroundJob {
 			Argv:    argv,
 			Cmdline: strings.Join(argv, " "),
 		})
+	}
+	if checked == 0 {
+		if g, gone, err := probe.pgrp(pgid); err != nil && !gone || err == nil && g == pgid {
+			job.Incomplete = true
+		}
 	}
 	return job
 }
