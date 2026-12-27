@@ -26,6 +26,9 @@ type WatchEvent struct {
 	Reason   string        `json:"reason,omitempty"`
 }
 
+// watchEndWait is how long a watch may take to end its connections.
+const watchEndWait = 2 * time.Second
+
 // WatchStream spawns `ikesu decision watch --all-machines` and streams WatchEvents until ctx is cancelled.
 func WatchStream(ctx context.Context, ikesuBin string, logFn func(string), onEvent func(WatchEvent)) {
 	if logFn == nil {
@@ -51,7 +54,13 @@ func WatchStream(ctx context.Context, ikesuBin string, logFn func(string), onEve
 }
 
 func watchOnce(ctx context.Context, ikesuBin string, logFn func(string), onEvent func(WatchEvent)) error {
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
 	cmd := childenv.CommandContext(ctx, ikesuBin, "decision", "watch", "--all-machines")
+	// The watch ends its own SSH connections. Killed at once, it would leave them,
+	// and the watches at their other ends, behind.
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = watchEndWait
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
@@ -77,6 +86,9 @@ func watchOnce(ctx context.Context, ikesuBin string, logFn func(string), onEvent
 		onEvent(ev)
 	}
 	scanErr := scanner.Err()
+	if scanErr != nil {
+		stop() // nobody reads what it writes from here on
+	}
 	waitErr := cmd.Wait()
 	if errText := strings.TrimSpace(stderr.String()); errText != "" {
 		for _, l := range strings.Split(errText, "\n") {

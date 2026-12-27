@@ -254,6 +254,7 @@ func (s *Server) liveHandoff(ctx context.Context, req *api.Request) api.Response
 	defer cancelLedger()
 	for {
 		var handoffErr error
+		var times *handoffTimes
 		var ledgerIdle <-chan struct{}
 		if !s.app.DoWithProcessPollingPausedContext(ctx, func() {
 			s.ledgerMu.Lock()
@@ -271,7 +272,9 @@ func (s *Server) liveHandoff(ctx context.Context, req *api.Request) api.Response
 			defer s.app.EndHandoff()
 			transferCtx, cancelTransfer := context.WithTimeout(context.Background(), handoffTransferWait)
 			defer cancelTransfer()
-			handoffErr = s.transferHandoff(transferCtx, exe, p)
+			times = startHandoffTimes(p.ExpectedVersion)
+			handoffErr = s.transferHandoff(transferCtx, exe, p, times)
+			times.finish(handoffErr)
 		}) {
 			return api.Failure(req.ID, "handoff_failed", "request canceled before handoff")
 		}
@@ -280,6 +283,9 @@ func (s *Server) liveHandoff(ctx context.Context, req *api.Request) api.Response
 				handoffTestBeforeReply()
 			}
 			s.flushClosedClients()
+			if times != nil {
+				s.saveHandoffTimes(times)
+			}
 			if handoffErr != nil {
 				return api.Failure(req.ID, "handoff_failed", handoffErr.Error())
 			}
@@ -329,7 +335,7 @@ func (s *Server) holdDisplayInput() (resume func()) {
 	}
 }
 
-func (s *Server) transferHandoff(ctx context.Context, exe string, p api.ServerLiveHandoffParams) (err error) {
+func (s *Server) transferHandoff(ctx context.Context, exe string, p api.ServerLiveHandoffParams, times *handoffTimes) (err error) {
 	apiListener, ok := s.apiLn.(*net.UnixListener)
 	if !ok {
 		return fmt.Errorf("cannot hand off API listener of type %T", s.apiLn)
@@ -350,9 +356,16 @@ func (s *Server) transferHandoff(ctx context.Context, exe string, p api.ServerLi
 	if err := s.retryMailAcknowledgementsLocked(); err != nil {
 		return fmt.Errorf("mail acknowledgement pending: %w", err)
 	}
+	times.done("finish saves")
+	s.sup.OnHandoffStage(times.done)
 	panes, files, err := s.sup.PauseHandoffContext(ctx)
+	s.sup.OnHandoffStage(nil)
 	if err != nil {
 		return err
+	}
+	times.record.Panes = len(panes)
+	for _, pane := range panes {
+		times.record.TerminalBytes += len(pane.Terminal)
 	}
 	transferred := false
 	var guardState []runtime.GuardCheckpoint
@@ -429,6 +442,7 @@ func (s *Server) transferHandoff(ctx context.Context, exe string, p api.ServerLi
 	if err = dec.Decode(&identity); err != nil {
 		return handoffStreamError(err)
 	}
+	times.done("start new server")
 	if p.ExpectedProtocol != nil && identity.Protocol != int(*p.ExpectedProtocol) || p.ExpectedVersion != nil && identity.Version != *p.ExpectedVersion || identity.Protocol != api.Protocol {
 		return fmt.Errorf("handoff stream closed while reading line")
 	}
@@ -449,10 +463,12 @@ func (s *Server) transferHandoff(ctx context.Context, exe string, p api.ServerLi
 	if err = enc.Encode(state); err != nil {
 		return err
 	}
+	times.done("send state")
 	var result handoffResult
 	if err = dec.Decode(&result); err != nil {
 		return handoffStreamError(err)
 	}
+	times.done("restore panes in new server")
 	if result.State != "ready" {
 		return fmt.Errorf("handoff import failed: %s", result.Error)
 	}
@@ -482,6 +498,7 @@ func (s *Server) transferHandoff(ctx context.Context, exe string, p api.ServerLi
 		restartListeners()
 		return handoffStreamError(err)
 	}
+	times.done("run new server")
 	if result.State != "running" {
 		restartListeners()
 		return fmt.Errorf("handoff import failed: %s", result.Error)

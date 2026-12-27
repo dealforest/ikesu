@@ -41,7 +41,7 @@ func TestRemoteCommandsAcrossShells(t *testing.T) {
 			argv := []string{"", "a'b", `a\\b`, `\'`, `end\`, "$HOME", "a b\tc", "line\nbreak", "日本語"}
 			encoded := strings.Join(argv, "\x00") + "\x00"
 			execArgs := append([]string{"./ikesu"}, argv...)
-			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second) // for all the shells below; takes 1 to 2 s
 			defer cancel()
 			run := func(args []string, input, want string, code int) string {
 				t.Helper()
@@ -63,6 +63,12 @@ func TestRemoteCommandsAcrossShells(t *testing.T) {
 			run(ForwardArgs(p, "ikesu", argv), "", forwarded, 0)
 			run(ForwardArgs(p, override, argv), "", forwarded, 0)
 			run(ProbeArgs(p.Target), "", "", 0)
+			run(StreamArgs(p, "ikesu", argv), "", forwarded, 0)
+			run(StreamArgs(p, override, argv), "", forwarded, 0)
+			show := filepath.Join(home, "show")
+			writeExecutable(t, show, `if [ -z "$`+EndWithEnv+`" ]; then printf unset; elif [ "$`+EndWithEnv+`" = "$PPID" ]; then printf parent; fi`)
+			run(ForwardArgs(p, show, argv), "", "unset", 0)
+			run(StreamArgs(p, show, argv), "", "parent", 0)
 			script := `set -eu; printf '%s\000' "$@"; cat`
 			stdin := "画像データ\x00\n"
 			run(SSHArgs(p, append([]string{"sh", "-c", script, "clipboard"}, argv...)), stdin, encoded+stdin, 0)
@@ -112,7 +118,7 @@ exec "$TEST_SHELL" -c "$*"`)
 			if err != nil {
 				t.Fatal(err)
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second) // for all the shells below; takes 1 to 2 s
 			defer cancel()
 			env := append(shellEnv(home), "TEST_SHELL="+shell, "PATH="+home+":"+filepath.Dir(rsync)+":/usr/bin:/bin")
 			mkdir := exec.CommandContext(ctx, shell, "-c", steps[0][len(steps[0])-1])

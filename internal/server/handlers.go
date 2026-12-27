@@ -368,7 +368,7 @@ func (s *Server) dispatchOnLoop(req *api.Request) api.Response {
 		if err := req.DecodeParams(&p); err != nil {
 			return api.Failure(req.ID, api.ErrInvalidRequest, err.Error())
 		}
-		return s.runStart(req.ID, p, req.PeerPID)
+		return s.runStart(req.ID, p, processIdentity{pid: req.PeerPID, start: req.PeerStart})
 	case api.MethodRunCancel:
 		var p api.RunCancelParams
 		if err := req.DecodeParams(&p); err != nil {
@@ -506,6 +506,15 @@ func (s *Server) tabInfo(wsIdx, tabIdx int) api.TabInfo {
 	}
 }
 
+// agentSessionInfo is the session a pane is known to be in, or nil.
+func (s *Server) agentSessionInfo(pid int) *api.AgentSessionInfo {
+	rec, ok := s.app.SessionRecord(pid)
+	if !ok || rec.Value == "" {
+		return nil
+	}
+	return &api.AgentSessionInfo{Source: rec.Source, Agent: rec.Agent, Kind: rec.Kind, Value: rec.Value, SessionStartSource: rec.SessionStartSource}
+}
+
 func (s *Server) paneInfo(pid int) (api.PaneInfo, bool) {
 	st := s.app.State()
 	_, wsIdx, tabIdx, _ := s.findPane(fmtPaneID(pid))
@@ -544,12 +553,8 @@ func (s *Server) paneInfo(pid int) (api.PaneInfo, bool) {
 			metadata.Title = rec.Title
 		}
 	}
-	var agentSession *api.AgentSessionInfo
-	if rec, ok := s.app.SessionRecord(pid); ok && rec.Value != "" {
-		agentSession = &api.AgentSessionInfo{Source: rec.Source, Agent: rec.Agent, Kind: rec.Kind, Value: rec.Value, SessionStartSource: rec.SessionStartSource}
-	}
 	return api.PaneInfo{
-		AgentSession: agentSession,
+		AgentSession: s.agentSessionInfo(pid),
 		Title:        optString(metadata.Title), DisplayAgent: optString(metadata.DisplayAgent), StateLabels: metadata.StateLabels, Tokens: metadata.Tokens,
 		PaneID:      fmtPaneID(pid),
 		WorkspaceID: wsID,

@@ -127,7 +127,9 @@ func TestPaneSnapshotCLIThroughServer(t *testing.T) {
 	for _, pane := range []string{"p1", "p2"} {
 		ok(api.MethodPaneReportAgent, api.PaneReportAgentParams{PaneID: pane, Source: "test", Agent: "codex", State: "blocked"})
 	}
-	sendInput(`stty -echo; PS1=''; printf '> older turn\nold answer\n\033[32m› latest request\033[0m\nanswer AWS_SECRET_KEY=example-value\nSNAPSHOT_%s\n' READY`)
+	// Without job control the shell does not move its children to their own process
+	// groups, and cannot print an error about that between the lines compared below.
+	sendInput(`set +m; stty -echo; PS1=''; printf '> older turn\nold answer\n\033[32m› latest request\033[0m\nanswer AWS_SECRET_KEY=example-value\nSNAPSHOT_%s\n' READY`)
 	waitOutput("SNAPSHOT_READY")
 	const secret = "SNAPSHOT_TEST_ONLY"
 	sendInput(`printf '%s\n' '{"password":"SNAPSHOT_TEST_ONLY"}' 'token: SNAPSHOT_TEST_ONLY' '-----BEGIN PRIVATE KEY-----' 'SNAPSHOT_TEST_ONLY' '-----END PRIVATE KEY-----'; printf 'REDACT_%s\n' READY`)

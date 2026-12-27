@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/kazuph/ikesu/internal/childenv"
 	"github.com/kazuph/ikesu/internal/guard"
 	"github.com/kazuph/ikesu/internal/monitor"
@@ -209,34 +211,72 @@ func observeDecisionWatches(scan decisionWatchScan, version string, out, warning
 	}
 }
 
+// decisionWatchEntry follows the installed ikesu command for a watch that runs
+// executable.
 type decisionWatchEntry struct {
 	entry, executable, version string
+	known                      entryLink // the entry itself as the watch found it; zero if it is newer than the watch
 }
 
-func currentDecisionWatchEntry(version string) (decisionWatchEntry, bool) {
+// newDecisionWatchEntry is for a watch whose process began at began.
+func newDecisionWatchEntry(entry, executable, version string, began time.Time) *decisionWatchEntry {
+	known, err := lookAtEntry(entry)
+	if err != nil || !known.placed.Before(began) {
+		known = entryLink{}
+	}
+	return &decisionWatchEntry{entry, executable, version, known}
+}
+
+// entryLink tells one placing of the entry from another. The time is that of the
+// last change of the file itself, which its renaming into place is.
+type entryLink struct {
+	inode  uint64
+	placed time.Time
+}
+
+func lookAtEntry(entry string) (entryLink, error) {
+	var st unix.Stat_t
+	if err := unix.Lstat(entry, &st); err != nil {
+		return entryLink{}, err
+	}
+	return entryLink{st.Ino, time.Unix(st.Ctim.Unix())}, nil
+}
+
+func currentDecisionWatchEntry(version string) (*decisionWatchEntry, bool) {
 	if !watchCanSelfExit(version) {
-		return decisionWatchEntry{}, false
+		return nil, false
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return decisionWatchEntry{}, false
+		return nil, false
 	}
 	executable, err := os.Executable()
 	if err != nil {
-		return decisionWatchEntry{}, false
+		return nil, false
 	}
 	executable, err = filepath.EvalSymlinks(executable)
 	if err != nil {
-		return decisionWatchEntry{}, false
+		return nil, false
 	}
 	releases, err := filepath.EvalSymlinks(filepath.Join(home, ".local", "lib", "ikesu", "releases"))
 	if err != nil || retainedWatchVersion(releases, executable) != version {
-		return decisionWatchEntry{}, false
+		return nil, false
 	}
-	return decisionWatchEntry{filepath.Join(home, ".local", "bin", "ikesu"), executable, version}, true
+	began, ok := platform.ProcStart(os.Getpid())
+	if !ok {
+		return nil, false
+	}
+	return newDecisionWatchEntry(filepath.Join(home, ".local", "bin", "ikesu"), executable, version, began), true
 }
 
-func (w decisionWatchEntry) changed(ctx context.Context) bool {
+// changed reports whether the command is another version and was switched since
+// the watch began. An upgrade starts the new bridges before it switches the
+// command, so their watches first see the old one there. They must not end for
+// it: they would be started again and again if the upgrade stopped halfway.
+func (w *decisionWatchEntry) changed(ctx context.Context) bool {
+	if now, err := lookAtEntry(w.entry); err != nil || now == w.known {
+		return false
+	}
 	target, err := filepath.EvalSymlinks(w.entry)
 	if err != nil || target == w.executable || guard.CheckExecutable(target) != nil {
 		return false

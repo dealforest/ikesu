@@ -12,6 +12,9 @@ func Append(target, imported *File, reserved map[int]bool, dbUnavailable bool) (
 	used := map[int]bool{}
 	for id := range reserved {
 		used[id] = true
+		if dbUnavailable {
+			out.NextPaneID = max(out.NextPaneID, id)
+		}
 	}
 	target.EachPane(func(_ *Workspace, _ *Tab, pane *Pane) { used[pane.ID] = true })
 	out.Workspaces = append([]Workspace(nil), target.Workspaces...)

@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/machine"
+	"github.com/kazuph/ikesu/internal/platform"
 	"golang.org/x/sys/unix"
 )
 
@@ -125,6 +127,9 @@ func (r *runner) decisionWatch(args []string) int {
 	}()
 	stopPipe := watchOutputClosed(r.out(), cancel)
 	defer stopPipe()
+	if session, err := strconv.Atoi(os.Getenv(machine.EndWithEnv)); err == nil && session > 0 {
+		go endWithProcess(ctx, session, lookAtProcess, decisionSessionInterval, cancel)
+	}
 	lines := make(chan decisionWatchLine)
 	var workers sync.WaitGroup
 	workers.Add(1)
@@ -246,6 +251,39 @@ func (r *runner) watchRemoteMachines(ctx context.Context, lines chan<- decisionW
 
 // Poll an owned descriptor without altering stdout or the user's terminal.
 // A pipe consumer that exits while the stream is idle still ends the watch.
+const decisionSessionInterval = 2 * time.Second
+
+// lookAtProcess returns what tells process pid from a later one with its number,
+// or "" if that cannot be read. ended is only true when there is no such process.
+func lookAtProcess(pid int) (identity string, ended bool) {
+	identity, _ = platform.ProcessIdentity(pid)
+	return identity, identity == "" && unix.Kill(pid, 0) == unix.ESRCH
+}
+
+// endWithProcess cancels once process pid has ended. Tailscale's SSH server
+// keeps the output open after the connection has gone, so a watch it had
+// started would never see watchOutputClosed.
+func endWithProcess(ctx context.Context, pid int, look func(int) (string, bool), interval time.Duration, cancel context.CancelFunc) {
+	first, ended := look(pid)
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
+	// Pid 1 took over a command whose session had ended before it began.
+	for !ended && pid != 1 {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			var now string
+			now, ended = look(pid)
+			if first == "" {
+				first = now
+			}
+			ended = ended || now != "" && now != first
+		}
+	}
+	cancel()
+}
+
 func watchOutputClosed(out io.Writer, cancel context.CancelFunc) func() {
 	file, ok := out.(*os.File)
 	if !ok {

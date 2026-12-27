@@ -125,13 +125,13 @@ func TestGuardJobFromPaneIsJudged(t *testing.T) {
 	for name, peer := range map[string]int{"child": f.child, "orphan": f.orphan} {
 		var resp api.Response
 		f.do(func() {
-			resp = f.s.runStart("run", api.RunStartParams{Completion: "none", Cwd: f.root, Argv: []string{"git", "push", "-f", "origin", "main"}}, peer)
+			resp = f.s.runStart("run", api.RunStartParams{Completion: "none", Cwd: f.root, Argv: []string{"git", "push", "-f", "origin", "main"}}, identityOf(t, peer))
 		})
 		if resp.Err == nil || resp.Err.Code != "guard_denied" {
 			t.Fatalf("%s: job bypassed the guard: %+v", name, resp)
 		}
 		f.do(func() {
-			resp = f.s.runStart("run", api.RunStartParams{Completion: "none", Cwd: f.root, Argv: []string{"/bin/sh", "-c", "git push --force origin main"}}, peer)
+			resp = f.s.runStart("run", api.RunStartParams{Completion: "none", Cwd: f.root, Argv: []string{"/bin/sh", "-c", "git push --force origin main"}}, identityOf(t, peer))
 		})
 		if resp.Err == nil || resp.Err.Code != "guard_denied" {
 			t.Fatalf("%s: nested job bypassed the guard: %+v", name, resp)
@@ -140,7 +140,7 @@ func TestGuardJobFromPaneIsJudged(t *testing.T) {
 	// 通る job の子には、ペインのシムの環境を渡す。
 	var env []string
 	var apiErr *api.Error
-	f.do(func() { env, apiErr = f.s.guardJob(f.orphan, f.root, []string{"/bin/echo", "ok"}) })
+	f.do(func() { env, apiErr = f.s.guardJob(identityOf(t, f.orphan), f.root, []string{"/bin/echo", "ok"}) })
 	if apiErr != nil {
 		t.Fatal(apiErr)
 	}
@@ -151,7 +151,7 @@ func TestGuardJobFromPaneIsJudged(t *testing.T) {
 	}
 	// ペインと関係ないプロセス（この試験）からの job は、従来どおり（環境も変えない）。
 	f.do(func() {
-		env, apiErr = f.s.guardJob(os.Getpid(), f.root, []string{"git", "push", "-f", "origin", "main"})
+		env, apiErr = f.s.guardJob(identityOf(t, os.Getpid()), f.root, []string{"git", "push", "-f", "origin", "main"})
 	})
 	if apiErr != nil || env != nil {
 		t.Fatalf("outside job changed: %v %v", env, apiErr)
@@ -181,14 +181,16 @@ func TestGuardJobInsideJobIsJudged(t *testing.T) {
 	var apiErr *api.Error
 	// 頼んだペインが分からない job の中からは、サーバーの設定で判定する。
 	f.do(func() {
-		env, apiErr = f.s.guardJob(runner.Process.Pid, f.root, []string{"git", "push", "-f", "origin", "main"})
+		env, apiErr = f.s.guardJob(identityOf(t, runner.Process.Pid), f.root, []string{"git", "push", "-f", "origin", "main"})
 	})
 	if apiErr == nil || apiErr.Code != "guard_denied" {
 		t.Fatalf("job inside a job bypassed the guard: %v %v", env, apiErr)
 	}
 	// ペインから頼まれた job の中からは、そのペインの guard とシムを受ける。
 	f.s.recordGuardJob(runner.Process.Pid, 1)
-	f.do(func() { env, apiErr = f.s.guardJob(runner.Process.Pid, f.root, []string{"/bin/echo", "ok"}) })
+	f.do(func() {
+		env, apiErr = f.s.guardJob(identityOf(t, runner.Process.Pid), f.root, []string{"/bin/echo", "ok"})
+	})
 	if apiErr != nil || guard.EnvMap(env)["IKESU_PANE_ID"] != "p1" {
 		t.Fatalf("job inside a pane job lost the pane guard: %v %v", env, apiErr)
 	}
@@ -209,7 +211,7 @@ func (f guardPaneFixture) startDoubleForkJob(t *testing.T, peer int, name string
 		if ownGroup {
 			script = "set -m; " + script
 		}
-		resp = f.s.runStart("run", api.RunStartParams{Completion: "none", Cwd: f.root, Argv: []string{"/bin/sh", "-c", script, pidFile}}, peer)
+		resp = f.s.runStart("run", api.RunStartParams{Completion: "none", Cwd: f.root, Argv: []string{"/bin/sh", "-c", script, pidFile}}, identityOf(t, peer))
 	})
 	if resp.Err != nil {
 		t.Fatalf("start job: %+v", resp.Err)
@@ -276,7 +278,7 @@ func TestGuardJobDoubleForkedGrandchildStaysInJob(t *testing.T) {
 		if !prov.inJob {
 			t.Fatalf("double-forked grandchild escaped the job (own group %v): %+v", ownGroup, prov)
 		}
-		f.do(func() { env, apiErr = f.s.guardJob(grandchild, f.root, []string{"npm", "publish"}) })
+		f.do(func() { env, apiErr = f.s.guardJob(identityOf(t, grandchild), f.root, []string{"npm", "publish"}) })
 		if apiErr == nil || apiErr.Code != "guard_denied" {
 			t.Fatalf("grandchild started npm publish unjudged (own group %v): %v %v", ownGroup, env, apiErr)
 		}
@@ -288,11 +290,13 @@ func TestGuardJobDoubleForkedGrandchildStaysInJob(t *testing.T) {
 	}
 	// guard の効いたペインから頼んだ job の孫は、job が終わった後もそのペインの guard とシムを受ける。
 	fromPane := f.startDoubleForkJob(t, f.child, "pane", true)
-	f.do(func() { env, apiErr = f.s.guardJob(fromPane, f.root, []string{"git", "push", "-f", "origin", "main"}) })
+	f.do(func() {
+		env, apiErr = f.s.guardJob(identityOf(t, fromPane), f.root, []string{"git", "push", "-f", "origin", "main"})
+	})
 	if apiErr == nil || apiErr.Code != "guard_denied" {
 		t.Fatalf("pane job grandchild bypassed the guard: %v %v", env, apiErr)
 	}
-	f.do(func() { env, apiErr = f.s.guardJob(fromPane, f.root, []string{"/bin/echo", "ok"}) })
+	f.do(func() { env, apiErr = f.s.guardJob(identityOf(t, fromPane), f.root, []string{"/bin/echo", "ok"}) })
 	if apiErr != nil || guard.EnvMap(env)["IKESU_PANE_ID"] != "p1" {
 		t.Fatalf("pane job grandchild lost the pane guard: %v %v", env, apiErr)
 	}
@@ -326,7 +330,7 @@ func TestGuardJobNewSessionUnderDetachedJobProcess(t *testing.T) {
 	script := `( /usr/bin/perl -MPOSIX -e 'POSIX::setsid() or die; open(F, ">", $ARGV[0]) or die; print F $$; close F; exec "/bin/sleep", "60"' "$0"; : ) </dev/null >/dev/null 2>&1 &`
 	var resp api.Response
 	f.do(func() {
-		resp = f.s.runStart("run", api.RunStartParams{Completion: "none", Cwd: f.root, Argv: []string{"/bin/sh", "-c", script, pidFile}}, os.Getpid())
+		resp = f.s.runStart("run", api.RunStartParams{Completion: "none", Cwd: f.root, Argv: []string{"/bin/sh", "-c", script, pidFile}}, identityOf(t, os.Getpid()))
 	})
 	if resp.Err != nil {
 		t.Fatal(resp.Err)
@@ -378,7 +382,7 @@ func TestGuardJobFromClosedOrUnmarkedPaneIsJudged(t *testing.T) {
 	var apiErr *api.Error
 	// 頼んだペイン（p2）はもう無い。
 	f.s.recordGuardJob(runner.Process.Pid, 2)
-	f.do(func() { env, apiErr = f.s.guardJob(runner.Process.Pid, f.root, push) })
+	f.do(func() { env, apiErr = f.s.guardJob(identityOf(t, runner.Process.Pid), f.root, push) })
 	if apiErr == nil || apiErr.Code != "guard_denied" {
 		t.Fatalf("job of a closed pane bypassed the guard: %v %v", env, apiErr)
 	}
@@ -390,11 +394,11 @@ func TestGuardJobFromClosedOrUnmarkedPaneIsJudged(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, peer := range map[string]int{"job": runner.Process.Pid, "pane": f.child} {
-		f.do(func() { env, apiErr = f.s.guardJob(peer, f.root, push) })
+		f.do(func() { env, apiErr = f.s.guardJob(identityOf(t, peer), f.root, push) })
 		if apiErr == nil || apiErr.Code != "guard_denied" {
 			t.Fatalf("%s: unmarked pane bypassed the guard: %v %v", name, env, apiErr)
 		}
-		f.do(func() { env, apiErr = f.s.guardJob(peer, f.root, []string{"/bin/echo", "ok"}) })
+		f.do(func() { env, apiErr = f.s.guardJob(identityOf(t, peer), f.root, []string{"/bin/echo", "ok"}) })
 		if apiErr != nil {
 			t.Fatalf("%s: allowed job refused: %v", name, apiErr)
 		}
@@ -412,7 +416,7 @@ func TestGuardJobUnidentifiedRequesterIsRefused(t *testing.T) {
 	for _, peer := range []int{0, gone.Process.Pid} {
 		var env []string
 		var apiErr *api.Error
-		f.do(func() { env, apiErr = f.s.guardJob(peer, f.root, []string{"/bin/echo", "ok"}) })
+		f.do(func() { env, apiErr = f.s.guardJob(processIdentity{pid: peer}, f.root, []string{"/bin/echo", "ok"}) })
 		if apiErr == nil || apiErr.Code != "guard_denied" {
 			t.Fatalf("peer %d: unidentified requester started a job without the shim: %v %v", peer, env, apiErr)
 		}
@@ -449,5 +453,33 @@ func TestGuardJobSessionForgetsReusedLeader(t *testing.T) {
 		if prov.inJob != tc.inJob {
 			t.Fatalf("identity %q: inJob = %v, want %v", tc.identity, prov.inJob, tc.inJob)
 		}
+	}
+}
+
+// The process that asked may end, and its pid may belong to one outside every
+// pane, before the server looks where the request came from.
+func TestGuardJobIsNotJudgedByALaterProcess(t *testing.T) {
+	f := newGuardPaneFixture(t)
+	outside := exec.Command("sleep", "60")
+	if err := outside.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = outside.Process.Kill(); _ = outside.Wait() })
+	now := identityOf(t, outside.Process.Pid)
+	for _, argv := range [][]string{{"git", "push", "-f", "origin", "main"}, {"/bin/echo", "ok"}} {
+		for _, start := range []string{"", "1:1"} {
+			var resp api.Response
+			f.do(func() {
+				resp = f.s.runStart("run", api.RunStartParams{Completion: "none", Cwd: f.root, Argv: argv}, processIdentity{pid: now.pid, start: start})
+			})
+			if resp.Err == nil || resp.Err.Code != "guard_denied" {
+				t.Fatalf("%v from a process that has ended (%q): %+v", argv, start, resp)
+			}
+		}
+	}
+	var err *api.Error
+	f.do(func() { _, err = f.s.guardJob(now, f.root, []string{"/bin/echo", "ok"}) })
+	if err != nil {
+		t.Fatalf("the process itself was refused: %+v", err)
 	}
 }

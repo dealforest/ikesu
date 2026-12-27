@@ -75,7 +75,7 @@ func (s *Server) serveAPIWithPeer(conn net.Conn, accepted latency.PeerIdentity, 
 		current := latency.PeerIdentityOf(conn)
 		_, start, peerErr := guard.ApprovalProcess(accepted.PID)
 		if accepted.PID > 1 && accepted == current && peerErr == nil && start == acceptedStart {
-			req.PeerPID = accepted.PID
+			req.PeerPID, req.PeerStart = accepted.PID, acceptedStart
 		}
 		req.DesktopApp = desktop.shows(req)
 		if s.closing.Load() != 0 {
@@ -252,19 +252,25 @@ func (s *Server) dispatchContext(ctx context.Context, req *api.Request) (respons
 	if strings.HasPrefix(req.Method, "decision.") {
 		var resp api.Response
 		var delivery <-chan error
-		s.app.DoContext(ctx, func() {
-			resp = s.decisionRequest(req)
-			if req.Method == api.MethodDecisionAnswer && resp.Err == nil {
-				var p api.DecisionAnswerParams
-				if req.DecodeParams(&p) == nil {
-					for _, w := range s.screenPrompts.watches {
-						if w.decisionID == p.DecisionID {
-							delivery = w.delivery
+		request := func() (unread int) {
+			resp = api.Response{} // a stopped server gives no answer, also after a first try
+			s.app.DoContext(ctx, func() {
+				resp = s.decisionRequest(req)
+				unread = s.unreadClaudeTranscript(req, resp)
+				if req.Method == api.MethodDecisionAnswer && resp.Err == nil {
+					var p api.DecisionAnswerParams
+					if req.DecodeParams(&p) == nil {
+						for _, w := range s.screenPrompts.watches {
+							if w.decisionID == p.DecisionID {
+								delivery = w.delivery
+							}
 						}
 					}
 				}
-			}
-		})
+			})
+			return unread
+		}
+		s.answerAfterReading(request(), request)
 		if delivery != nil {
 			select {
 			case err := <-delivery:

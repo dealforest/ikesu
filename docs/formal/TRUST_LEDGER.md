@@ -18,7 +18,7 @@ Go 1.27.5、スキーマ 2
 | existing lint, pure-package race, fuzz, TLC, vulnerability scan | CI |
 | full tests and full race | mini only |
 
-基盤全体の SHA-256 は `b7e0ee2d5b4bc958337ec48e1dca5f4d9eef22c73a052709964ad957cb37763f`。仮定の SHA-256 は `e8c1730a15acbd3ab179ad9d90bad858d2d87563bfb03f52e3593f45878bc140`。
+基盤全体の SHA-256 は `81be80458a7957a0c9f23d51c06791108149a7b6c704fa1d092992d56375905f`。仮定の SHA-256 は `e8c1730a15acbd3ab179ad9d90bad858d2d87563bfb03f52e3593f45878bc140`。
 
 - .github/workflows/ci.yml `e9d4d8ef36e2002bba066c37c86a6c97361041bd53d2252386c03b1a8c37123e`
 - .golangci.yml `8b9fce3436cd6b4f3bb07f035e184c998430722819f4102854b8829fa8de97c0`
@@ -90,6 +90,7 @@ Go 1.27.5、スキーマ 2
 - internal/assure/proof/proof.go
 - internal/assure/proof/proof_test.go
 - internal/assure/proof/receipt.go
+- internal/teststate/child_test.go
 - internal/teststate/isolate.go
 - internal/teststate/isolation_test.go
 - internal/teststate/login_shell.go
@@ -341,6 +342,7 @@ Go 1.27.5、スキーマ 2
 - third_party/vt/csi_screen.go
 - third_party/vt/csi_sgr.go
 - third_party/vt/cursor.go
+- third_party/vt/cut_short_sequence_test.go
 - third_party/vt/damage.go
 - third_party/vt/dcs.go
 - third_party/vt/emulator.go
@@ -441,6 +443,8 @@ Go 1.27.5、スキーマ 2
 - third_party/vt/scrollback_styled_contract_test.go
 - third_party/vt/scrollback_test.go
 - third_party/vt/terminal.go
+- third_party/vt/testdata/fuzz/FuzzEmulatorChunking/0d27553ec3fae3c3
+- third_party/vt/testdata/fuzz/FuzzEmulatorChunking/24a49cbde75c0e0a
 - third_party/vt/testdata/fuzz/FuzzEmulatorChunking/4efe4407ac537b81
 - third_party/vt/utf8.go
 - third_party/vt/utf8_run_flat.go
@@ -493,7 +497,7 @@ Go 1.27.5、スキーマ 2
 
 </details>
 
-## 例外と監査対象 (177 件)
+## 例外と監査対象 (176 件)
 
 | 種類 | ファイル | 宣言 | 通番 | 内容 |
 | --- | --- | --- | ---: | --- |
@@ -550,7 +554,6 @@ Go 1.27.5、スキーマ 2
 | nolint | internal/guard/shell_runtime_test.go | runGuardOptionsScript | 1 | nolint:staticcheck // ST1008: (err, output) order is shared by every caller in this package. |
 | nolint | internal/guard/trap_runtime_test.go | runGuardEntry | 1 | nolint:staticcheck // ST1008: (err, output) order is shared by every caller in this package. |
 | nolint | internal/server/handoff.go | Server.transferHandoff | 1 | nolint:errcheck // a killed import server exits with an error by design |
-| nolint | internal/session/observe_agent.go | observeClaudeRoot | 1 | nolint:nilerr // WalkDir must visit entries returned alongside a ReadDir error. |
 | nolint | internal/session/session.go | Load | 1 | nolint:nilnil // The session load contract treats a missing file as a fresh session. |
 | nolint | tests/e2e/client_upgrade_test.go | buildStoppedClientUpgradeVersions | 1 | nolint:unused // used by the darwin-only upgrade tests |
 | nolint | tests/e2e/isolated_server_test.go | migrationRPC | 1 | nolint:unused // used by rename_ssh_test.go (build tag stage3_ssh) |
@@ -682,9 +685,9 @@ Go 1.27.5、スキーマ 2
 
 ## パッケージ別の捨てた戻り値と解析診断
 
-- linux/amd64 の解析対象は 61 パッケージ（テスト構成を含む）、1977 ファイル。
+- linux/amd64 の解析対象は 61 パッケージ（テスト構成を含む）、1988 ファイル。
 
-- darwin/arm64 の解析対象は 61 パッケージ（テスト構成を含む）、1984 ファイル。
+- darwin/arm64 の解析対象は 61 パッケージ（テスト構成を含む）、1996 ファイル。
 
 全タグの列は構文走査で見つかった単独代入と変数宣言で呼び出し結果を `_` に捨てた件数です。対象別の破棄は型検査で見つかった複数代入・複数変数宣言の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 
@@ -701,12 +704,12 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/bridge/slack | 36 | 16 | 14 | 26 | 16 | 14 | 26 |
 | github.com/kazuph/ikesu/internal/childenv | 2 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/claudeteam | 0 | 2 | 1 | 3 | 2 | 1 | 3 |
-| github.com/kazuph/ikesu/internal/cli | 35 | 54 | 7 | 7 | 54 | 7 | 7 |
+| github.com/kazuph/ikesu/internal/cli | 35 | 54 | 8 | 8 | 54 | 8 | 8 |
 | github.com/kazuph/ikesu/internal/client | 73 | 43 | 403 | 447 | 44 | 403 | 447 |
 | github.com/kazuph/ikesu/internal/config | 0 | 5 | 4 | 5 | 5 | 4 | 5 |
 | github.com/kazuph/ikesu/internal/copybuf | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/detect | 1 | 3 | 3 | 3 | 3 | 3 | 3 |
-| github.com/kazuph/ikesu/internal/dispatch | 7 | 27 | 8 | 11 | 27 | 8 | 11 |
+| github.com/kazuph/ikesu/internal/dispatch | 7 | 27 | 7 | 10 | 27 | 7 | 10 |
 | github.com/kazuph/ikesu/internal/distribution | 0 | 16 | 2 | 2 | 16 | 2 | 2 |
 | github.com/kazuph/ikesu/internal/endpoint | 0 | 0 | 29 | 30 | 0 | 29 | 30 |
 | github.com/kazuph/ikesu/internal/filewatch | 0 | 0 | 3 | 4 | 0 | 3 | 4 |
@@ -723,14 +726,14 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/platform | 7 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/plugin | 5 | 5 | 2 | 3 | 5 | 2 | 3 |
 | github.com/kazuph/ikesu/internal/render | 4 | 32 | 85 | 116 | 32 | 85 | 116 |
-| github.com/kazuph/ikesu/internal/runtime | 38 | 41 | 43 | 75 | 42 | 43 | 75 |
+| github.com/kazuph/ikesu/internal/runtime | 38 | 41 | 46 | 78 | 42 | 46 | 78 |
 | github.com/kazuph/ikesu/internal/sandbox | 3 | 6 | 0 | 0 | 2 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/screenprompt | 0 | 3 | 13 | 25 | 3 | 13 | 25 |
-| github.com/kazuph/ikesu/internal/server | 218 | 253 | 85 | 155 | 254 | 85 | 155 |
-| github.com/kazuph/ikesu/internal/session | 1 | 15 | 5 | 5 | 15 | 5 | 5 |
+| github.com/kazuph/ikesu/internal/server | 224 | 254 | 89 | 160 | 255 | 89 | 160 |
+| github.com/kazuph/ikesu/internal/session | 2 | 14 | 6 | 6 | 14 | 6 | 6 |
 | github.com/kazuph/ikesu/internal/sidebarplugin | 1 | 2 | 4 | 8 | 2 | 4 | 8 |
 | github.com/kazuph/ikesu/internal/snapshot | 2 | 2 | 2 | 2 | 2 | 2 | 2 |
-| github.com/kazuph/ikesu/internal/teststate | 1 | 0 | 2 | 2 | 0 | 2 | 2 |
+| github.com/kazuph/ikesu/internal/teststate | 8 | 0 | 2 | 2 | 0 | 2 | 2 |
 | github.com/kazuph/ikesu/internal/tui | 171 | 54 | 64 | 126 | 54 | 64 | 126 |
 | github.com/kazuph/ikesu/internal/weblink | 1 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/worktree | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
@@ -741,19 +744,19 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 846 | 979 | 885 | 1251 | 995 | 887 | 1256 |
+| 合計 | 860 | 979 | 893 | 1260 | 995 | 895 | 1265 |
 
 ## 有界全数検査 (1 件)
 
 - lean-layout-operations (internal/layout/lean_diff_spec_test.go) Go and Lean agree after each reachable bounded transition。深さ 4、遷移 2846、除外 0、定義域 map[initial:New(1) operations:one concrete input per admissible operation per state]、有効遷移 map[0:178 1:178 10:178 11:178 12:176 13:178 14:178 15:178 2:178 3:178 4:178 5:178 6:178 7:178 8:178 9:178]。
 
-- github.com/kazuph/ikesu/internal/cli（テスト 41 ファイル） `f4eb9be119ebe2d7132b9b44266ec61b939088a8733164d8d213ad9e5590c0d4`
+- github.com/kazuph/ikesu/internal/cli（テスト 42 ファイル） `efd37b49597c10f0991abfe110d8bedebc47f15044d21f9fd6ef6316f625a19f`
 
 - github.com/kazuph/ikesu/internal/layout（テスト 11 ファイル） `89c57e143b30aa24b24aa5a2bb9e9b7c870030c8a2fb521d8ff6e9cde83bd69b`
 
 - github.com/kazuph/ikesu/internal/render（テスト 154 ファイル） `b11045ea988bfcfbbd18a6b66ce0efa2a8f8b61b205c4dabea33a96eb4018d68`
 
-- github.com/kazuph/ikesu/internal/tui（テスト 197 ファイル） `d91d13c6d94f9920bc7212582d731fdad53e19f7561de159abbc408dea108b89`
+- github.com/kazuph/ikesu/internal/tui（テスト 198 ファイル） `8a3726061979b7fbe4b085d166ea8d7fded92d7a953856ada75eae43cf87e377`
 
 ## Lean 4 の定理 (15 件)
 
