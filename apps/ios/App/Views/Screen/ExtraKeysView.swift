@@ -10,6 +10,8 @@ struct ExtraKeysView: View {
     var layout: KeyLayout = .rows
     /// キーボードを閉じる（入力欄にフォーカスがある間だけ渡す。nil ならボタンを出さない）
     var hideKeyboard: (() -> Void)?
+    /// 縦が短い場所（キーの高さ 40）
+    var low = false
     /// 出している組（KeyLayout.pages の番号）
     @State private var page = 0
     @ScaledMetric(relativeTo: .caption) private var stripHandleWidth = 30.0
@@ -64,7 +66,7 @@ struct ExtraKeysView: View {
 
     private func keyButtons(_ row: [ExtraKey]) -> some View {
         ForEach(row, id: \.label) { key in
-            ExtraKeyButton(key: key, keys: keys, identifier: "screen.key.\(key.label)")
+            ExtraKeyButton(key: key, keys: keys, identifier: "screen.key.\(key.label)", spokenName: key.label == "⏎" ? "PC に Enter を送る" : nil, low: low)
         }
     }
 
@@ -132,6 +134,12 @@ struct ExtraKeyButton: View {
     let key: ExtraKey
     let keys: ExtraKeysModel
     let identifier: String?
+    /// 表示の題（送る値は key のまま。「改行」「送信」など）。nil なら key.label
+    var title: String?
+    /// 読み上げの名前（nil なら key.label）
+    var spokenName: String?
+    /// 縦が短い場所（横向きの iPhone・低い iPad の窓）。高さ 40（ほかは 44）
+    var low = false
     @State private var press: HeldKey
     @GestureState private var touching = false
     /// 名前を、キーの幅に入れるために縮めてよい割合（「CT…」のように欠けると、どのキーか分からない）
@@ -139,22 +147,29 @@ struct ExtraKeyButton: View {
     /// キーの文字の上限。これより大きいと、4列でも名前が入らず、段だけが高くなって端末が隠れる
     static let largestType = DynamicTypeSize.accessibility3
 
-    init(key: ExtraKey, keys: ExtraKeysModel, identifier: String?, press: HeldKey = HeldKey()) {
+    init(key: ExtraKey, keys: ExtraKeysModel, identifier: String?, title: String? = nil, spokenName: String? = nil,
+         low: Bool = false, press: HeldKey = HeldKey()) {
         self.key = key
         self.keys = keys
         self.identifier = identifier
+        self.title = title
+        self.spokenName = spokenName
+        self.low = low
         _press = State(initialValue: press)
     }
 
     var body: some View {
         let pending = isPendingModifier
-        Text(key.label)
+        HStack(spacing: 3) {
+            if pending { Image(systemName: "checkmark").font(.caption.bold()) }   // 待っている修飾キーの印（色だけに頼らない）
+            Text(Self.displayTitle(key: key, title: title))
+        }
             .font(.callout)
             .lineLimit(1)
             .minimumScaleFactor(Self.smallestScale)   // 狭い列の CTRL・BKSP を、2行にしない・途中で切らない
-            .frame(maxWidth: .infinity, minHeight: 40)
+            .frame(maxWidth: .infinity, minHeight: low ? 40 : 44)
             .foregroundStyle(pending ? Color.black : Color.primary)
-            .background(RoundedRectangle(cornerRadius: 6).fill(pending ? Color.accentColor : Color.secondary.opacity(0.2)))
+            .background(RoundedRectangle(cornerRadius: GlassShape.key).fill(fill(pending: pending)))
             .contentShape(Rectangle())
             .overlay(alignment: .top) {
                 if let bubble = keys.bubble, bubble.key == key, let popup = bubble.key.popupLabel {
@@ -181,7 +196,7 @@ struct ExtraKeyButton: View {
             }
             .onDisappear { press.cancelled(keys) }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(key.label)
+            .accessibilityLabel(spokenName ?? key.label)
             .accessibilityAddTraits(.isButton)
             .accessibilityAddTraits(pending ? .isSelected : [])
             .accessibilityAction {
@@ -191,6 +206,15 @@ struct ExtraKeyButton: View {
             .modifier(OptionalIdentifier(identifier: identifier))
             .dynamicTypeSize(...Self.largestType)
     }
+
+    /// キーの地の色: 待っている修飾キーは強調色、押している間は少し濃く、ほかは薄く
+    private func fill(pending: Bool) -> Color {
+        if pending { return Color.accentColor }
+        return touching ? Color.secondary.opacity(0.45) : Color.secondary.opacity(0.2)
+    }
+
+    /// 画面に描く文字（題があればそれ、なければキーの名前）。試験は、この関数の値の幅を測る（描く物と同じ）
+    static func displayTitle(key: ExtraKey, title: String?) -> String { title ?? key.label }
 
     /// このキーが、待っている修飾キーか（キーの main が修飾キーで、その修飾が待っている）
     private var isPendingModifier: Bool {
