@@ -700,7 +700,7 @@ struct NotReady: Error {}
     }
 
     /// 止めた後に、システムが止めても、知らせない・片付け直さない。結果は届いたものを返す（V5b）
-    func testDeactivationAfterStopAudioIsNotReported() async throws {
+    func testSavedHandlerCalledAfterStopAudioKeepsTheResult() async throws {
         let fake = FakeAnalyzerPlatform()
         let adapter = SpeechAnalyzerAdapter(platform: fake)
         var events: [SpeechEvent] = []
@@ -715,6 +715,112 @@ struct NotReady: Error {}
         let text = try await valueWithin(Task { try await started.result() })
         XCTAssertEqual(text, "本文", "止めた後の中断で、結果が取り消された")
         XCTAssertEqual(events, [], "止めた後の中断を知らせた")
+    }
+
+    /// 認識の失敗が先に届いていれば、後のシステムの中断は知らせない（失敗の1回だけ）（V5b）
+    func testFailureThenDeactivationReportsOnlyFailure() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        var events: [SpeechEvent] = []
+        _ = try await readyRecording(adapter).start(onEvent: { events.append($0) })
+        fake.ports[0].finish(.failed("先の失敗"))
+        let reported = await waitUntil { events.count == 1 }
+        XCTAssertTrue(reported)
+        fake.fireDeactivation()
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertEqual(events, [.failed("先の失敗")])
+    }
+
+    /// システムの中断が先に来ていれば、後の認識の失敗は知らせない（中断の1回だけ）（V5b）
+    func testDeactivationThenFailureReportsOnlyInterrupted() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        var events: [SpeechEvent] = []
+        _ = try await readyRecording(adapter).start(onEvent: { events.append($0) })
+        fake.fireDeactivation()
+        XCTAssertEqual(events, [.interrupted])
+        fake.ports[0].finish(.failed("後の失敗"))
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertEqual(events, [.interrupted])
+    }
+
+    /// 失敗が届いて待っている間に、システムの中断が先に処理されたら、中断の1回だけ（同じ場の順番を試す）（V5b）
+    func testFailureQueuedButDeactivationHandledFirstReportsOnlyInterrupted() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        var events: [SpeechEvent] = []
+        _ = try await readyRecording(adapter).start(onEvent: { events.append($0) })
+        fake.ports[0].finish(.failed("待ちの失敗"))   // 失敗は届いたが、まだ処理していない
+        fake.fireDeactivation()                        // 先に中断を処理する
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertEqual(events, [.interrupted])
+    }
+
+    /// 片付けは、観測を外してから、音声セッションを戻す（この順）（V5b）
+    func testObservationIsRemovedBeforeSessionIsRestored() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let recording = try await readyRecording(adapter)
+        let started = try recording.start(onEvent: { _ in })
+        try feedOneFrame(fake.tapBlock)
+        fake.log.clear()
+        started.stopAudio()
+        let order = fake.log.all
+        let observe = order.firstIndex(of: "deactivation.stop")
+        let restore = order.firstIndex(of: "session.restore")
+        XCTAssertNotNil(observe)
+        XCTAssertNotNil(restore)
+        if let observe, let restore { XCTAssertLessThan(observe, restore, "観測を外す前に、音声セッションを戻した") }
+        fake.ports[0].finish(.finished("完了"))
+        _ = try await valueWithin(Task { try await started.result() })
+    }
+
+    /// 録音ごとに観測は1つ。前の録音の観測は、取り消した時に外れている（V5b）
+    func testEachRecordingHasItsOwnObservation() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        var firstEvents: [SpeechEvent] = []
+        var secondEvents: [SpeechEvent] = []
+        let first = try await readyRecording(adapter).start(onEvent: { firstEvents.append($0) })
+        first.cancel()
+        let second = try await readyRecording(adapter).start(onEvent: { secondEvents.append($0) })
+        fake.fireDeactivation()
+        let reported = await waitUntil { secondEvents.count == 1 }
+        XCTAssertTrue(reported)
+        XCTAssertEqual(secondEvents, [.interrupted], "今の録音が中断を受けていない")
+        XCTAssertEqual(firstEvents, [], "取り消した前の録音が、知らせを受けた")
+        _ = second
+    }
+
+    /// 外した前の録音の観測が、遅れて届いても、今の録音には何もしない（V5b）
+    func testOldRecordingsHandlerDoesNothing() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        var secondEvents: [SpeechEvent] = []
+        let first = try await readyRecording(adapter).start(onEvent: { _ in })
+        first.cancel()
+        let second = try await readyRecording(adapter).start(onEvent: { secondEvents.append($0) })
+        fake.log.clear()
+        fake.fireRetiredDeactivation()   // 前の録音の、外した後の知らせ
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertEqual(fake.log.all, [], "前の録音の知らせが、片付けを起こした")
+        XCTAssertEqual(secondEvents, [], "前の録音の知らせが、今の録音に効いた")
+        second.cancel()
+    }
+
+    /// 共通の入口に届いた遅い知らせは、今の録音を終わらせる（取り消し済みの前の録音ではない）（V5b）
+    func testLateSystemNoticeOnTheSharedEntranceEndsTheCurrentRecording() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        var events: [SpeechEvent] = []
+        let first = try await readyRecording(adapter).start(onEvent: { _ in })
+        first.cancel()
+        let second = try await readyRecording(adapter).start(onEvent: { events.append($0) })
+        fake.fireDeactivation()   // 共通の入口に、遅れて届いた知らせ
+        let reported = await waitUntil { events.count == 1 }
+        XCTAssertTrue(reported)
+        XCTAssertEqual(events, [.interrupted])
+        _ = second
     }
 
     func testCancelCleansUpInTheSameOrderAsStop() async throws {
