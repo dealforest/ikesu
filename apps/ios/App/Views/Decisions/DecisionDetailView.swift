@@ -30,37 +30,57 @@ struct DecisionDetailView: View {
         return result
     }
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var visibleHeight = 0.0     // キーボードを除いた、見えている高さ（バーの外側で測る）
+    private var barPinned: Bool {
+        AnswerBar.pinned(visibleHeight: visibleHeight, accessibilitySize: typeSize.isAccessibilitySize)
+    }
+
     var body: some View {
         let parts = detail.parts
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                ForEach(indexedParts(parts)) { keyed in
-                    partView(keyed.part)
-                }
-                OptionRows(detail: detail, rows: detail.optionRows)
-                if let guide = detail.multiSelectGuide {
-                    Text(guide)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                if detail.allowText && !detail.locked {
-                    commentSection
-                    AttachmentSection(app: app, detail: detail)
-                }
-                if !detail.locked {   // 鍵がかかっている間は、見出しと「解除」だけ（PC の失敗の文も出さない）
-                    if case .failed(let message) = detail.status {
-                        Text(message)
-                            .font(.body)
-                            .foregroundStyle(.red)
-                            .textSelection(.enabled)
-                            .background(TestMark(id: "mark.decisions.failure"))
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(indexedParts(parts)) { keyed in
+                        partView(keyed.part)
                     }
-                    answerControls
+                    OptionRows(detail: detail, rows: detail.optionRows)
+                    if let guide = detail.multiSelectGuide {
+                        Text(guide)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    if detail.allowText && !detail.locked {
+                        commentSection
+                        AttachmentSection(app: app, detail: detail)
+                    }
+                    if !detail.locked {   // 鍵がかかっている間は、見出しと「解除」だけ（PC の失敗の文も出さない）
+                        if case .failed(let message) = detail.status {
+                            Text(message)
+                                .font(.body)
+                                .foregroundStyle(.red)
+                                .textSelection(.enabled)
+                                .background(TestMark(id: "mark.decisions.failure"))
+                                .id("decisions.failure")
+                        }
+                        if !barPinned { answerButtons }   // 固定しない時だけ、本文の末尾に出す
+                    }
                 }
+                .padding()
             }
-            .padding()
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: detail.status) { _, new in     // 失敗の文が出たら、そこまで動かす
+                if case .failed = new { withAnimation { proxy.scrollTo("decisions.failure", anchor: .bottom) } }
+            }
         }
-        .scrollDismissesKeyboard(.interactively)
+        .safeAreaBar(edge: .bottom, spacing: 0) {
+            if !detail.locked && barPinned { answerBar }
+        }
+        .scrollEdgeEffectStyle(.hard, for: .bottom)
+        // safeAreaBar の外側で測る。内側で測ると、バーの高さの分だけ縮んで、固定と解除を行き来する
+        .onGeometryChange(for: Double.self) { proxy in
+            Double(proxy.size.height - proxy.safeAreaInsets.top - proxy.safeAreaInsets.bottom)
+        } action: { visibleHeight = $0 }
         .onChange(of: commentFocused) { _, on in app.setCommentFocused(on) }
         .onDisappear { app.setCommentFocused(false) }
     }
@@ -84,6 +104,7 @@ struct DecisionDetailView: View {
             Text(text).font(.subheadline).foregroundStyle(.secondary)
         case .heading(let text):
             Text(Self.linkified(text)).font(.headline).textSelection(.enabled)
+                .background(TestMark(id: "mark.decisions.heading"))
         case .unitsHeading(let text):
             Text(text).font(.subheadline.bold())
         case .unit(let unit):
@@ -200,25 +221,52 @@ struct DecisionDetailView: View {
         }
     }
 
-    private var answerControls: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Button {
-                detail.answer(voiceBusy: voice.owner == .comment(decisionId: detail.decisionId))
-            } label: {
-                Text(detail.answerLabel)
-                    .font(.headline)
-                    .foregroundStyle(detail.canAnswer ? Color.black : Color.secondary)   // 明るい緑の上の白は読めない
-                    .frame(maxWidth: .infinity)
+    /// 選んだ内容の1行 + 2つのボタン（下に固定する時だけ出す）
+    private var answerBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let summary = detail.answerSummary {
+                Text(verbatim: summary)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .accessibilityIdentifier("decisions.summary")
+                    .background(TestMark(id: "mark.decisions.summary"))
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(!detail.canAnswer)
-            .accessibilityIdentifier("decisions.answer")
-            .background(TestMark(id: "mark.decisions.answer"))
-            Button("あとで") { detail.later() }
-                .buttonStyle(.bordered)
-                .disabled(!detail.canLater)
-                .accessibilityIdentifier("decisions.later")
+            answerButtons
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    /// 2つのボタン。入る幅なら横に並べ、入らなければ縦に並べる（バーと本文の末尾が、同じこの部品を使う）
+    private var answerButtons: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { answerButton; laterButton }
+            VStack(alignment: .leading, spacing: 10) { answerButton; laterButton }
+        }
+    }
+
+    private var answerButton: some View {
+        Button {
+            detail.answer(voiceBusy: voice.owner == .comment(decisionId: detail.decisionId))
+        } label: {
+            Text(detail.answerLabel)
+                .font(.headline)
+                .foregroundStyle(detail.canAnswer ? Color.black : Color.secondary)   // 明るい緑の上の白は読めない
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(!detail.canAnswer)
+        .accessibilityIdentifier("decisions.answer")
+        .background(TestMark(id: "mark.decisions.answer"))
+    }
+
+    private var laterButton: some View {
+        Button("あとで") { detail.later() }
+            .buttonStyle(.bordered)
+            .disabled(!detail.canLater)
+            .accessibilityIdentifier("decisions.later")
+            .background(TestMark(id: "mark.decisions.later"))
     }
 }
 

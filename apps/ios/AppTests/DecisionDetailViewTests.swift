@@ -128,13 +128,15 @@ import IkesuFeatures
     func testDetailFitsAtLargestTextAndBothWidths() async throws {
         let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
         panel.open(id: app.store.items[0].id)
-        for width in [CGFloat(375), CGFloat(1024)] {
+        for width in [CGFloat(375), CGFloat(380), CGFloat(1024)] {
             let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice)
                 .frame(width: width, height: 800)
                 .environment(\.dynamicTypeSize, .accessibility5))
             defer { window.isHidden = true }
             let mark = await answerMarkMinY(window)
             XCTAssertNotNil(mark, "幅 \(width)")
+            let later = await testMarkAppears("mark.decisions.later", in: window)
+            XCTAssertNotNil(later, "幅 \(width): あとで が出る")
         }
     }
 
@@ -485,28 +487,171 @@ import IkesuFeatures
     func testBannerPushesDetailDown() async throws {
         let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
         panel.open(id: app.store.items[0].id)
-        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice))
-        defer { window.isHidden = true }
-        let before = await answerMarkMinY(window)
+        try XCTUnwrap(panel.detail).toggle(option: "o1")
+        // 固定している時: 見出しは帯の分だけ下がり、回答のボタンの下端は動かない（バーは下に固定）
+        let pinned = try mountDetail(app, panel, voice, height: 800)
+        defer { pinned.isHidden = true }
+        _ = await testMarkAppears("mark.decisions.heading", in: pinned)
+        _ = await testMarkAppears("mark.decisions.answer", in: pinned)
+        let headingBefore = try XCTUnwrap(frameNow("mark.decisions.heading", in: pinned)).minY
+        let answerBefore = try XCTUnwrap(frameNow("mark.decisions.answer", in: pinned)).maxY
         app.ui.banner = UIState.Banner(text: "鍵が合いません", source: nil, kind: .other)
-        let after = await settle {
-            guard let before, let now = answerMarkMinYSync(window) else { return false }
-            return now > before
-        }
-        XCTAssertTrue(after)
+        let headingDown = await settle { (frameNow("mark.decisions.heading", in: pinned)?.minY ?? 0) > headingBefore }
+        XCTAssertTrue(headingDown, "固定した時も、見出しは帯の分だけ下がる")
+        let answerAfter = try XCTUnwrap(frameNow("mark.decisions.answer", in: pinned)).maxY
+        XCTAssertEqual(answerAfter, answerBefore, accuracy: 0.5, "固定した時は、回答のボタンの下端が動かない")
+        app.ui.banner = nil
+        pinned.isHidden = true
+        // 固定しない時（文字が最大）: 回答のボタンも、帯の分だけ下がる
+        let plain = try mountDetail(app, panel, voice, height: 800, size: .accessibility5)
+        defer { plain.isHidden = true }
+        _ = await testMarkAppears("mark.decisions.answer", in: plain)
+        let answerTop = try XCTUnwrap(frameNow("mark.decisions.answer", in: plain)).minY
+        app.ui.banner = UIState.Banner(text: "鍵が合いません", source: nil, kind: .other)
+        let answerDown = await settle { (frameNow("mark.decisions.answer", in: plain)?.minY ?? 0) > answerTop }
+        XCTAssertTrue(answerDown, "固定しない時は、回答のボタンも帯の分だけ下がる")
         app.ui.banner = nil
     }
 
-    /// 目印の上端（同期版。読んだ時点の位置）
-    private func answerMarkMinYSync(_ window: UIWindow) -> CGFloat? {
+    // MARK: 回答のバー（D2a）
+
+    /// 長い本文の判断待ち（本文は200行。ボタンを本文の末尾に置くと、下まで動かさないと届かない）
+    private func longDecisionItem(_ id: String = "d0", locked: Bool = false) -> JSONValue {
+        let item = decisionItem(id, locked: locked)
+        guard case .object(var fields) = item else { return item }
+        fields["body"] = .string((1...200).map { "本文の行 \($0)" }.joined(separator: "\n"))
+        return .object(fields)
+    }
+
+    /// 目印の枠（窓の座標）。今の見た目を、読んだ時点で返す（同期。無ければ nil）
+    private func frameNow(_ id: String, in window: UIWindow) -> CGRect? {
         var stack: [UIView] = window.subviews
         while let view = stack.popLast() {
-            if view.accessibilityIdentifier == "mark.decisions.answer" {
-                return view.convert(view.bounds, to: window).minY
-            }
+            if view.accessibilityIdentifier == id { return view.convert(view.bounds, to: window) }
             stack.append(contentsOf: view.subviews)
         }
         return nil
+    }
+
+    /// 目印の上にある UIScrollView を、末尾まで動かす（無ければ何もしない。固定したバーは、スクロールの中に無い）
+    private func scrollDetailToEnd(_ id: String, in window: UIWindow) async {
+        guard let mark = await testMarkAppears(id, in: window) else { return }
+        var view: UIView? = mark.superview
+        while let v = view, !(v is UIScrollView) { view = v.superview }
+        guard let scroll = view as? UIScrollView else { return }
+        scroll.layoutIfNeeded()
+        let bottom = max(0, scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height)
+        scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: bottom), animated: false)
+        scroll.layoutIfNeeded()
+    }
+
+    /// 判断待ちの詳細を、枠の高さと文字の大きさを決めて載せる（test.area の枠の中で、置いた場所を見る）
+    private func mountDetail(_ app: AppModel, _ panel: DecisionsPanelModel, _ voice: VoiceModel,
+                             width: CGFloat = 375, height: CGFloat, size: DynamicTypeSize = .large) throws -> UIWindow {
+        try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice)
+            .frame(width: width, height: height)
+            .background(TestMark(id: "test.area"))
+            .environment(\.dynamicTypeSize, size))
+    }
+
+    /// 長い本文でも、固定した時は2つのボタンが、スクロールせずに test.area の中に出る。選んだ後は要約も出る
+    func testButtonsArePinnedWithLongBody() async throws {
+        let (app, _, _, panel, voice) = try await fixture([longDecisionItem()])
+        panel.open(id: app.store.items[0].id)
+        try XCTUnwrap(panel.detail).toggle(option: "o1")
+        let window = try mountDetail(app, panel, voice, height: 800)
+        defer { window.isHidden = true }
+        _ = await testMarkAppears("mark.decisions.answer", in: window)
+        let placed = await settle {
+            frameNow("mark.decisions.later", in: window) != nil && frameNow("mark.decisions.summary", in: window) != nil
+        }
+        XCTAssertTrue(placed)
+        let area = try XCTUnwrap(frameNow("test.area", in: window))
+        let answer = try XCTUnwrap(frameNow("mark.decisions.answer", in: window))
+        let later = try XCTUnwrap(frameNow("mark.decisions.later", in: window))
+        let summary = try XCTUnwrap(frameNow("mark.decisions.summary", in: window))
+        XCTAssertTrue(area.contains(answer), "回答のボタンが、スクロールせずに見える")
+        XCTAssertTrue(area.contains(later), "あとで が、スクロールせずに見える")
+        XCTAssertFalse(answer.intersects(later), "2つのボタンは重ならない")
+        XCTAssertGreaterThan(summary.height, 0, "選んだ内容の1行が出ている")
+    }
+
+    /// 文字が最大の大きさ、または縦が固定の高さより短い時は、固定しない。要約は出ず、2つのボタンは本文の末尾にあり、末尾まで動かせば両方見える
+    func testAccessibilitySizeAndShortHeightKeepButtonsInContent() async throws {
+        let cases: [(height: CGFloat, size: DynamicTypeSize)] = [(800, .accessibility5), (CGFloat(AnswerBar.pinHeight) - 100, .large)]
+        for (height, size) in cases {
+            let (app, _, _, panel, voice) = try await fixture([longDecisionItem()])
+            panel.open(id: app.store.items[0].id)
+            try XCTUnwrap(panel.detail).toggle(option: "o1")
+            let window = try mountDetail(app, panel, voice, height: height, size: size)
+            defer { window.isHidden = true }
+            _ = await testMarkAppears("mark.decisions.answer", in: window)
+            let noSummary = await testMarkDisappears("mark.decisions.summary", in: window)
+            XCTAssertTrue(noSummary, "高さ \(height)・\(size): 要約は出ない")
+            await scrollDetailToEnd("mark.decisions.answer", in: window)
+            let inside = await settle {
+                guard let area = frameNow("test.area", in: window),
+                      let answer = frameNow("mark.decisions.answer", in: window),
+                      let later = frameNow("mark.decisions.later", in: window) else { return false }
+                return area.contains(answer) && area.contains(later)
+            }
+            XCTAssertTrue(inside, "高さ \(height)・\(size): 末尾まで動かすと、両方のボタンが見える")
+        }
+    }
+
+    /// 固定した状態で鍵がかかると、バーも本文のボタンも要約も出ない（見出しと鍵の知らせだけ）
+    func testLockRemovesBarAndButtons() async throws {
+        let (app, _, link, panel, voice) = try await fixture([longDecisionItem()])
+        panel.open(id: app.store.items[0].id)
+        try XCTUnwrap(panel.detail).toggle(option: "o1")
+        let window = try mountDetail(app, panel, voice, height: 800)
+        defer { window.isHidden = true }
+        let answerShown = await testMarkAppears("mark.decisions.answer", in: window)
+        let summaryShown = await testMarkAppears("mark.decisions.summary", in: window)
+        XCTAssertNotNil(answerShown, "対照: 鍵の前は回答のボタンが出ている")
+        XCTAssertNotNil(summaryShown, "対照: 鍵の前は要約が出ている")
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([longDecisionItem(locked: true)])])))
+        let locked = await testMarkAppears("mark.decisions.locked", in: window)
+        XCTAssertNotNil(locked, "鍵の知らせが出ている")
+        for id in ["mark.decisions.answer", "mark.decisions.later", "mark.decisions.summary"] {
+            let gone = await testMarkDisappears(id, in: window)
+            XCTAssertTrue(gone, "鍵の後は \(id) が出ない")
+        }
+    }
+
+    /// 回答が失敗すると、失敗の文は本文の中にある。長い本文でも、そこまで動かして見える所に出す
+    func testFailureTextScrollsIntoViewWhenAnswerFails() async throws {
+        let (app, _, link, panel, voice) = try await fixture([longDecisionItem()])
+        panel.open(id: app.store.items[0].id)
+        let detail = try XCTUnwrap(panel.detail)
+        detail.toggle(option: "o1")
+        let window = try mountDetail(app, panel, voice, height: 800)
+        defer { window.isHidden = true }
+        _ = await testMarkAppears("mark.decisions.answer", in: window)
+        detail.answer(voiceBusy: false)
+        try await waitFor { link.sent.contains { $0.string("type") == "answer" } }
+        let seq = try XCTUnwrap(link.sent.first { $0.string("type") == "answer" }?.string("sequence"))
+        link.emit(.message(jmsg("error", ["message": .string("回答できませんでした"), "sequence": .string(seq)])))
+        _ = await testMarkAppears("mark.decisions.failure", in: window)
+        let visible = await settle {
+            guard let area = frameNow("test.area", in: window), let failure = frameNow("mark.decisions.failure", in: window) else { return false }
+            return area.contains(failure)
+        }
+        XCTAssertTrue(visible, "失敗の文が、スクロールした先で test.area の中に入る")
+    }
+
+    /// 選んだ内容の1行は、選ぶ前は「まだ選んでいません」、選ぶと押した時に送る内容の文に変わる
+    func testSummaryShowsWhatWillBeSent() async throws {
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        let window = try mountDetail(app, panel, voice, height: 800)
+        defer { window.isHidden = true }
+        _ = await testMarkAppears("mark.decisions.summary", in: window)
+        XCTAssertEqual(panel.detail?.answerSummary, "まだ選んでいません", "対照: 選ぶ前")
+        try XCTUnwrap(panel.detail).toggle(option: "o1")
+        let height = await settle { (frameNow("mark.decisions.summary", in: window)?.height ?? 0) > 0 }
+        XCTAssertTrue(height, "要約の目印の高さが0でない")
+        XCTAssertEqual(panel.detail?.answerSummary, "選択: L1")
     }
 
     // MARK: 🎤 の理由の文（VoiceButton を単体で載せる）
