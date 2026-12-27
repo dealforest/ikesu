@@ -218,40 +218,67 @@ final class FakeTranscriptionPort: TranscriptionPort, Sendable {
 /// 認識の4つの段の偽物（TranscriptionRun に入れる）。音を数え、読み役の結果を決め、取り消しの回数を数える
 final class FakeAnalyzerSteps: RecognitionSteps, Sendable {
     typealias Input = Int
-    private struct State: Sendable { var cancelNow = 0; var received = 0; var cancelled = false; var readEntered = 0 }
+    private struct State: Sendable {
+        var cancelNow = 0, received = 0, readEntered = 0, analyzeStarted = 0, delivered = 0
+        var cancelled = false
+    }
     private let state = OSAllocatedUnfairLock(initialState: State())
     private let pieces: [VoicePiece]
-    private let readError: (any Error)?
+    /// わざと遅く失敗する設定（通常の偽物とは分ける）。入力が届くか取り消されるまで待ち、取り消しの後にも投げる
+    private let slowFailure: (any Error)?
 
-    /// readError があれば、入力を1つ受けてから投げる（音が届いた後に、認識が失敗する形）
-    init(pieces: [VoicePiece] = [], readError: (any Error)? = nil) {
+    /// slowFailure: 競合の試験のための、わざと遅い失敗（音が届いた後に、取り消しと競合して失敗する形）
+    init(pieces: [VoicePiece] = [], slowFailure: (any Error)? = nil) {
         self.pieces = pieces
-        self.readError = readError
+        self.slowFailure = slowFailure
     }
 
     var cancelCount: Int { state.withLock { $0.cancelNow } }
     var readEntered: Int { state.withLock { $0.readEntered } }
+    var analyzeStarted: Int { state.withLock { $0.analyzeStarted } }
+    var received: Int { state.withLock { $0.received } }
+    var delivered: Int { state.withLock { $0.delivered } }
 
     func makeConverter() -> FrameConverter<Int> {
         FrameConverter(convert: { _ in [1] }, flush: { [] })
     }
 
     func analyze(_ inputs: TrackedInputs<Int>) async throws {
-        // 取り消された後に始める解析は、作業を始めずに投げる（契約）。入力を読む前に確かめる
-        try state.withLock { s in
-            if s.cancelled { throw CancellationError() }
+        // 作業を始めるかの判定と、始めた数の記録を、1つのロックで行う。取り消された後は、始めずに投げる（契約）
+        let started = state.withLock { s -> Bool in
+            if s.cancelled { return false }
+            s.analyzeStarted += 1
+            return true
         }
-        for await _ in inputs { state.withLock { $0.received += 1 } }
+        guard started else { throw CancellationError() }
+        for await _ in inputs {
+            // 取り消された後に届いた入力は、数えずに読むのをやめる
+            let counted = state.withLock { s -> Bool in
+                if s.cancelled { return false }
+                s.received += 1
+                return true
+            }
+            if !counted { break }
+        }
     }
 
     func readResults(_ onPiece: @escaping @Sendable (VoicePiece) throws -> Void) async throws {
-        if let readError {
+        if let slowFailure {
             state.withLock { $0.readEntered += 1 }
             // 入力が来るか、取り消されるまで待つ。取り消しの後も、失敗を投げる（取り消しと失敗が競合する順）
             while state.withLock({ $0.received == 0 && !$0.cancelled }) { await Task.yield() }
-            throw readError
+            throw slowFailure
         }
-        for piece in pieces { try onPiece(piece) }
+        for piece in pieces {
+            // 取り消された後は、結果を渡さない（判定と記録を1つのロックで行う）
+            let deliver = state.withLock { s -> Bool in
+                if s.cancelled { return false }
+                s.delivered += 1
+                return true
+            }
+            guard deliver else { return }
+            try onPiece(piece)
+        }
     }
 
     func cancelNow() async { state.withLock { $0.cancelNow += 1; $0.cancelled = true } }
@@ -700,6 +727,24 @@ struct NotReady: Error {}
         XCTAssertEqual(fake.log.all, ["tap.remove", "engine.stop", "port.cancel", "session.restore"], "前の持ち分が、次の録音の登録で片付かなかった")
     }
 
+    /// 偽の認識の段は、取り消した後に、作業を始めず・入力を数えず・結果を渡さない（V5a 指摘5）
+    func testFakeStepsDoNothingAfterCancel() async throws {
+        let steps = FakeAnalyzerSteps(pieces: [VoicePiece(text: "後", start: 0, end: 1, isFinal: true)])
+        await steps.cancelNow()
+        let delivered = OSAllocatedUnfairLock(initialState: 0)
+        try await steps.readResults { _ in delivered.withLock { $0 += 1 } }
+        XCTAssertEqual(delivered.withLock { $0 }, 0, "取り消した後に、結果を渡した")
+        XCTAssertEqual(steps.delivered, 0, "取り消した後の結果を、数えた")
+        let inputs = TrackedInputs(base: AsyncStream<Int> { c in c.yield(1); c.finish() }, senderFinished: OSAllocatedUnfairLock(initialState: true), isClosed: { true })
+        do {
+            try await steps.analyze(inputs)
+            XCTFail("取り消した後の解析が、投げずに終わった")
+        } catch is CancellationError {
+        }
+        XCTAssertEqual(steps.analyzeStarted, 0, "取り消した後に、解析が作業を始めた")
+        XCTAssertEqual(steps.received, 0, "取り消した後の入力を、数えた")
+    }
+
     /// 始めている最中（activate の中）に別の券で始めようとしたら断られ、前の録音は続き、装置の記録は1組だけ（V5a 指摘2）
     func testStartingAnotherTicketWhileStartingIsRefusedAndPreviousContinues() async throws {
         let fake = FakeAnalyzerPlatform()
@@ -852,7 +897,7 @@ struct NotReady: Error {}
         let adapter = SpeechAnalyzerAdapter(platform: fake)
         var events: [SpeechEvent] = []
         let error = NSError(domain: "AnalyzerTest", code: 9, userInfo: [NSLocalizedDescriptionKey: "認識エラー"])
-        let steps = FakeAnalyzerSteps(readError: error)
+        let steps = FakeAnalyzerSteps(slowFailure: error)
         let recording = Recording(platform: fake, port: TranscriptionRun(steps: steps), registry: adapter)
         _ = try recording.start(onEvent: { events.append($0) })
         try feedOneFrame(fake.tapBlock)   // 音が1つ届いてから、段が失敗する
@@ -1476,7 +1521,7 @@ struct NotReady: Error {}
     func testCancelBeforeFailureCleansUpOnce() async throws {
         let fake = FakeAnalyzerPlatform()
         let adapter = SpeechAnalyzerAdapter(platform: fake)
-        let steps = FakeAnalyzerSteps(readError: SpeechFailure.failed("認識の失敗"))
+        let steps = FakeAnalyzerSteps(slowFailure: SpeechFailure.failed("認識の失敗"))
         let recording = Recording(platform: fake, port: TranscriptionRun(steps: steps), registry: adapter)
         let started = try start(recording)
         let readerEntered = await waitUntil { steps.readEntered == 1 }
@@ -1515,7 +1560,7 @@ struct NotReady: Error {}
     func testFailureRacingCancelCleansUpOnce() async throws {
         let fake = FakeAnalyzerPlatform()
         let adapter = SpeechAnalyzerAdapter(platform: fake)
-        let steps = FakeAnalyzerSteps(readError: SpeechFailure.failed("認識の失敗"))
+        let steps = FakeAnalyzerSteps(slowFailure: SpeechFailure.failed("認識の失敗"))
         let recording = Recording(platform: fake, port: TranscriptionRun(steps: steps), registry: adapter)
         let started = try start(recording)
         try feedOneFrame(fake.tapBlock)
@@ -1537,7 +1582,7 @@ struct NotReady: Error {}
         let fake = FakeAnalyzerPlatform()
         let adapter = SpeechAnalyzerAdapter(platform: fake)
         let error = NSError(domain: "AnalyzerTest", code: 7, userInfo: [NSLocalizedDescriptionKey: "認識エラー"])
-        let steps = FakeAnalyzerSteps(readError: error)
+        let steps = FakeAnalyzerSteps(slowFailure: error)
         let recording = Recording(platform: fake, port: TranscriptionRun(steps: steps), registry: adapter)
         let started = try start(recording)
         try feedOneFrame(fake.tapBlock)
