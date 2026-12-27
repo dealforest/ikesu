@@ -1995,6 +1995,27 @@ final class VoiceModelTests: XCTestCase {
         XCTAssertNil(rig.voice.partial)
     }
 
+    /// PC の画面の録音: 途中の文字の間は、PC へ送らず、入力欄へも戻さない。止めた後に、確定の文字だけが1件届く
+    @MainActor func testScreenPartialNeverTypedOrRestoredBeforeStopThenFinalOnce() async throws {
+        let rig = try await voiceRig(screen: true)
+        rig.sp.holdStop = true
+        await rig.voice.startForScreen(restoreToInputLine: rig.restores.closure())?.value
+        rig.sp.recordings[0].emit(.partial("途中の文字"))
+        rig.sp.recordings[0].emit(.partial("途中の文字です"))
+        XCTAssertEqual(rig.voice.partial, "途中の文字です")
+        XCTAssertEqual(voiceTyped(rig.a), [], "途中の文字を、PC へ送った")
+        XCTAssertEqual(rig.restores.texts, [], "途中の文字を、入力欄へ戻した")
+        let stopping = rig.voice.stopTapped()
+        try await waitFor { rig.sp.pendingStop == 1 }
+        XCTAssertEqual(voiceTyped(rig.a), [], "文字にしている間に、送った")
+        XCTAssertEqual(rig.restores.texts, [], "文字にしている間に、入力欄へ戻した")
+        rig.sp.releaseStop("確定の文字")
+        await stopping?.value
+        XCTAssertEqual(voiceTyped(rig.a), ["確定の文字"], "確定の文字が、1件だけ届いていない")
+        XCTAssertEqual(rig.restores.texts, [])
+        XCTAssertNil(rig.voice.partial)
+    }
+
     /// 途中の文字は、取り消し・片付け・PC の切り替え・詳細を離れた、のどれでも消える
     @MainActor func testPartialClearsOnCancelSweepPCSwitchAndDetailLeft() async throws {
         do {
