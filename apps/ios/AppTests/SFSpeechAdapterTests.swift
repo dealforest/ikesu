@@ -15,6 +15,12 @@ final class SpeechCallLog: Sendable {
 
 struct FakeSpeechError: Error {}
 
+/// 準備の結果が、券（録音できる）か
+private func isReady(_ readiness: SpeechReadiness) -> Bool {
+    if case .ready = readiness { return true }
+    return false
+}
+
 /// 偽の認識の要求。append は音声のスレッドから呼ばれるので、数はロックで数える
 final class FakeRecognitionPort: RecognitionPort {
     private let log: SpeechCallLog
@@ -395,7 +401,7 @@ struct DeadlineExceeded: Error {}
             fake.micGranted = c.mic
             fake.recognitionGranted = c.recognition
             let adapter = SFSpeechAdapter(platform: fake)
-            let granted = await adapter.requestAccess()
+            let granted = isReady(await adapter.prepare())
             XCTAssertEqual(granted, c.expected, "マイク \(c.mic)・音声認識 \(c.recognition)")
             let asked = c.mic ? ["mic", "recognition.auth"] : ["mic"]
             XCTAssertEqual(fake.log.all, asked, "許可を求めるだけのはずが、ほかに触った")
@@ -407,7 +413,7 @@ struct DeadlineExceeded: Error {}
         let fake = FakeSpeechPlatform()
         let adapter = SFSpeechAdapter(platform: fake)
         fake.duringMicrophone = { withUnsafeCurrentTask { $0?.cancel() } }
-        let granted = await Task { await adapter.requestAccess() }.value
+        let granted = await Task { isReady(await adapter.prepare()) }.value
         XCTAssertFalse(granted)
         XCTAssertEqual(fake.log.all, ["mic"], "やめた後に、次の許可を聞いた")
     }
@@ -466,11 +472,14 @@ struct DeadlineExceeded: Error {}
         XCTAssertEqual(sink.withLock { $0 }, [.failed("認識の失敗")])
     }
 
-    func testIsAvailableFollowsThePlatform() {
+    /// 端末の中で文字にできない端末は、.unsupported を返し、マイクも音声認識の許可も聞かない
+    func testIsAvailableFollowsThePlatform() async {
         let fake = FakeSpeechPlatform()
         let adapter = SFSpeechAdapter(platform: fake)
         fake.onDeviceAvailable = false
         XCTAssertFalse(adapter.isAvailable)
+        guard case .unsupported = await adapter.prepare() else { return XCTFail("使えない端末は .unsupported") }
+        XCTAssertEqual(fake.log.all, [], "許可を1回も聞かない")
         fake.onDeviceAvailable = true
         XCTAssertTrue(adapter.isAvailable)
     }

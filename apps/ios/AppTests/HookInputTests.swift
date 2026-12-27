@@ -59,18 +59,17 @@ import IkesuFeatures
     /// 文字起こし: ファイルの中身を結果として返す。ファイルが無いときは投げる（空で聞き取れなかったことにしない）
     func testSpeechReturnsFileContentAndThrowsWhenMissing() async throws {
         let speech = HookSpeech(directory: folder)
-        XCTAssertTrue(speech.isAvailable)
-        let granted = await speech.requestAccess()
-        XCTAssertTrue(granted)
+        guard case .ready(let first) = await speech.prepare() else { return XCTFail("試験用の券が出るはず") }
+        let missing = try first.start(onEvent: { _ in })
         do {
-            _ = try await speech.stop()
+            _ = try await missing.result()
             XCTFail("ファイルが無いときは投げる")
         } catch {
             XCTAssertEqual(error as? SpeechFailure, .failed("試験用の文字起こしの値が無い"))
         }
         try write("speech", "こんにちは")
-        try speech.start()
-        let text = try await speech.stop()
+        guard case .ready(let second) = await speech.prepare() else { return XCTFail("試験用の券が出るはず") }
+        let text = try await second.start(onEvent: { _ in }).result()
         XCTAssertEqual(text, "こんにちは")
     }
 

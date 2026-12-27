@@ -8,63 +8,119 @@ import IkesuLink
 // 偽の音声認識（VoiceSpeech）は、許可と文字起こしを試験が止めたり返したり投げたりできる。
 // 道具は、この試験ファイルの中の private（Fakes.swift・AppModelTests.swift の startedApp 系・waitFor・settle・jmsg は共用）。
 
-/// 偽の音声認識。requestAccess と stop は、試験が答えるまで止められる（止めた順に、答えを選べる）。start・stop が投げる物と、stop が返す文字を選べる。呼ばれた回数を数える
+/// 偽の音声認識。prepare の答えは試験が選ぶ（holdAccess で止めて、answerAccess で答える。readiness を入れると、その答えを返す）。券と取っ手は、この中の物を使う。
+/// startCalls・stopCalls・cancelCalls・discardCalls は、全部の券・取っ手の合計。個別の値は tickets・recordings の中。止められる stop（result）と取得は、holdStop・holdInstall で止める
 @MainActor private final class VoiceSpeech: SpeechRecognizing {
-    var isAvailable = true
+    var readiness: SpeechReadiness?   // 入れると、prepare はこれを返す（止めている時も、この答えを使う）
     var holdAccess = false
-    var accessAnswer = true
+    var accessAnswer = true           // readiness が無い時: true = ready（券を出す）、false = denied
     var holdStop = false
     var stopText = ""
     var stopFailure: SpeechFailure?
     var startFailure: SpeechFailure?
-    /// stop が呼ばれた時、結果を返す前に1回呼ぶ（期限を張った直後に、時計を進めるため）
+    /// stopAudio が呼ばれた時、結果を返す前に1回呼ぶ（期限を張った直後に、時計を進めるため）
     var onStop: (() -> Void)?
-    private(set) var accessCalls = 0
-    private(set) var startCalls = 0
-    private(set) var stopCalls = 0
-    private(set) var cancelCalls = 0
+    var holdInstall = false
+    var installFailure: Error?
+    private(set) var accessCalls = 0    // prepare が呼ばれた回数
+    private(set) var installCalls = 0
+    private(set) var tickets: [VoiceTicket] = []
+    private(set) var recordings: [VoiceRecording] = []
     private var accessWaiters: [CheckedContinuation<Bool, Never>] = []
     private var stopWaiters: [CheckedContinuation<String, any Error>] = []
+    private var installWaiters: [CheckedContinuation<Void, Never>] = []
+    /// 止めていた prepare に答えた時、その準備の Task が取り消されていたか（答えた順）
+    private(set) var cancelledAtAnswer: [Bool] = []
 
+    var startCalls: Int { tickets.reduce(0) { $0 + $1.startCalls } }
+    var discardCalls: Int { tickets.reduce(0) { $0 + $1.discardCalls } }
+    var stopCalls: Int { recordings.reduce(0) { $0 + $1.stopCalls } }
+    var cancelCalls: Int { recordings.reduce(0) { $0 + $1.cancelCalls } }
     var pendingAccess: Int { accessWaiters.count }
     var pendingStop: Int { stopWaiters.count }
+    var pendingInstall: Int { installWaiters.count }
 
-    func requestAccess() async -> Bool {
+    func prepare() async -> SpeechReadiness {
         accessCalls += 1
-        guard holdAccess else { return accessAnswer }
+        guard holdAccess else { return currentAnswer(accessAnswer) }
         let granted = await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in accessWaiters.append(c) }
         cancelledAtAnswer.append(Task.isCancelled)
-        return granted
+        return currentAnswer(granted)
     }
-    /// 止めていた requestAccess に答えた時、その準備の Task が取り消されていたか（答えた順）
-    private(set) var cancelledAtAnswer: [Bool] = []
-    /// 止めている requestAccess の、呼ばれた順で index 番目に答える
+    /// 答え。readiness が入っていればそれ。無ければ granted で、ready（券を1枚作る）か denied
+    private func currentAnswer(_ granted: Bool) -> SpeechReadiness {
+        if let readiness { return readiness }
+        guard granted else { return .denied }
+        let ticket = VoiceTicket(speech: self)
+        tickets.append(ticket)
+        return .ready(ticket)
+    }
+    /// 止めている prepare に答える。呼ばれた順で index 番目
     func answerAccess(_ granted: Bool, at index: Int = 0) {
         accessWaiters.remove(at: index).resume(returning: granted)
     }
-    func start() throws {
-        startCalls += 1
-        if let startFailure { throw startFailure }
+    func installModel() async throws {
+        installCalls += 1
+        if holdInstall {
+            await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in installWaiters.append(c) }
+        }
+        if let installFailure { throw installFailure }
     }
-    func stop() async throws -> String {
-        stopCalls += 1
-        onStop?()
+    /// 止めている取得のうち最も古いものに答える
+    func releaseInstall() { installWaiters.removeFirst().resume() }
+    fileprivate func register(_ recording: VoiceRecording) { recordings.append(recording) }
+    /// 止めている result のうち最も古いものに、文字を返す（holdStop のとき）
+    fileprivate func resultOf() async throws -> String {
         guard holdStop else {
             if let stopFailure { throw stopFailure }
             return stopText
         }
         return try await withCheckedThrowingContinuation { (c: CheckedContinuation<String, any Error>) in stopWaiters.append(c) }
     }
-    /// 止めている stop のうち最も古いものに、文字を返す
+    /// 止めている result のうち最も古いものに、文字を返す
     func releaseStop(_ text: String) { stopWaiters.removeFirst().resume(returning: text) }
-    /// 止めている stop のうち最も古いものに、投げる
+    /// 止めている result のうち最も古いものに、投げる
     func releaseStop(throwing failure: SpeechFailure) { stopWaiters.removeFirst().resume(throwing: failure) }
-    func cancel() { cancelCalls += 1 }
     /// 止めている物を全部、既定の答えで返す（試験の後片付け）
     func drain() {
         while !accessWaiters.isEmpty { accessWaiters.removeFirst().resume(returning: false) }
         while !stopWaiters.isEmpty { stopWaiters.removeFirst().resume(returning: "") }
+        while !installWaiters.isEmpty { installWaiters.removeFirst().resume() }
     }
+}
+
+/// 偽の券。start の回数と、捨てた回数を、この券ごとに数える
+@MainActor private final class VoiceTicket: PreparedSpeech {
+    private weak var speech: VoiceSpeech?
+    private(set) var startCalls = 0
+    private(set) var discardCalls = 0
+    init(speech: VoiceSpeech) { self.speech = speech }
+    func start(onEvent: @escaping @MainActor (SpeechEvent) -> Void) throws -> any SpeechRecording {
+        startCalls += 1
+        guard let speech else { throw SpeechFailure.failed("") }
+        if let failure = speech.startFailure { throw failure }
+        let recording = VoiceRecording(speech: speech)
+        speech.register(recording)
+        return recording
+    }
+    func discard() { discardCalls += 1 }
+}
+
+/// 偽の取っ手。止めた回数（stopAudio）と取り消した回数（cancel）を、この録音ごとに数える
+@MainActor private final class VoiceRecording: SpeechRecording {
+    private weak var speech: VoiceSpeech?
+    private(set) var stopCalls = 0
+    private(set) var cancelCalls = 0
+    init(speech: VoiceSpeech) { self.speech = speech }
+    func stopAudio() {
+        stopCalls += 1
+        speech?.onStop?()
+    }
+    func result() async throws -> String {
+        guard let speech else { return "" }
+        return try await speech.resultOf()
+    }
+    func cancel() { cancelCalls += 1 }
 }
 
 /// 送り先への入力欄へ戻された文字を、戻された順に残す
@@ -212,10 +268,10 @@ final class VoiceModelTests: XCTestCase {
         XCTAssertNil(v.message)
     }
 
-    /// 使えない端末では、許可も録音も始めず、文を出す（画面を出す側の 🎤 で、どちらの持ち主でも同じ）
-    @MainActor func testUnavailableSpeechShowsMessageWithoutAskingOrStarting() async throws {
+    /// 使えない端末（.unsupported）では、録音を始めず、文を出す（画面を出す側の 🎤 で、どちらの持ち主でも同じ）。許可の判断は prepare の中の1か所で、ここでは券を使わない
+    @MainActor func testUnsupportedShowsMessageAndNeverStarts() async throws {
         let (app, _, sp) = try await voiceCommentApp()
-        sp.isAvailable = false
+        sp.readiness = .unsupported
         let v = VoiceModel(app: app)
         await v.startForScreen(restoreToInputLine: { _ in })?.value
         XCTAssertEqual(v.message, "この端末では端末内の文字起こしが使えません")
@@ -223,7 +279,8 @@ final class VoiceModelTests: XCTestCase {
         XCTAssertEqual(v.message, "この端末では端末内の文字起こしが使えません")
         XCTAssertEqual(v.state, .idle)
         XCTAssertNil(v.owner)
-        XCTAssertEqual(sp.accessCalls, 0)
+        XCTAssertEqual(sp.accessCalls, 2, "準備は2回呼ばれた（許可を聞くかは、準備の中で決まる）")
+        XCTAssertEqual(sp.tickets.count, 0)
         XCTAssertEqual(sp.startCalls, 0)
     }
 
@@ -1653,5 +1710,212 @@ final class VoiceModelTests: XCTestCase {
             if got != want { wrong.append("待ち \(wait)・持ち主 \(own)・出来事 \(e): 表は \(want)、結果は \(got)") }
         }
         return wrong
+    }
+
+    // MARK: V2: 準備の結果・券・モデルの取得
+
+    /// 準備が失敗（.failed）したら、理由を出して .idle に戻り、もう一度押せる（券は作られない）
+    @MainActor func testPrepareFailedShowsReasonAndRetryWorks() async throws {
+        let (app, _, sp) = try await voiceCommentApp()
+        let v = VoiceModel(app: app)
+        sp.readiness = .failed("boom")
+        try await v.startForComment(detailOf(app, "A~d1"))?.value
+        XCTAssertEqual(v.message, "録音を始められませんでした: boom")
+        XCTAssertEqual(v.state, .idle)
+        XCTAssertNil(v.owner)
+        sp.readiness = nil
+        try await v.startForComment(detailOf(app, "A~d1"))?.value
+        XCTAssertEqual(v.state, .recording)
+        XCTAssertEqual(sp.startCalls, 1)
+    }
+
+    /// モデルが無いと、取得を1回だけ始め、録音は始めない。取得の間は、知らせだけ
+    @MainActor func testModelMissingReturnsToIdleToastsAndInstallsOnce() async throws {
+        let (app, _, sp) = try await voiceCommentApp()
+        sp.readiness = .modelMissing
+        sp.holdInstall = true
+        let v = VoiceModel(app: app)
+        try await v.startForComment(detailOf(app, "A~d1"))?.value
+        XCTAssertEqual(v.state, .idle)
+        XCTAssertNil(v.owner)
+        XCTAssertEqual(app.ui.toast, VoiceModel.modelInstallingText)
+        try await waitFor { sp.pendingInstall == 1 }
+        XCTAssertTrue(v.modelInstalling)
+        sp.releaseInstall()
+        try await waitFor { !v.modelInstalling }
+        XCTAssertEqual(sp.installCalls, 1)
+        XCTAssertEqual(sp.startCalls, 0, "取得が終わっても、録音は始めない")
+    }
+
+    /// 取得の最中に 🎤 を押しても、知らせだけ出し、準備も録音も始めない（画面の側も、詳細の側も同じ）
+    @MainActor func testPressWhileInstallingOnlyToastsAndNeverPrepares() async throws {
+        let (app, _, sp) = try await voiceCommentApp()
+        sp.readiness = .modelMissing
+        sp.holdInstall = true
+        let v = VoiceModel(app: app)
+        try await v.startForComment(detailOf(app, "A~d1"))?.value
+        try await waitFor { sp.pendingInstall == 1 }
+        let prepared = sp.accessCalls
+        sp.readiness = nil   // 準備の答えは ready にしておく（始まらない事を見る）
+        XCTAssertNil(try v.startForComment(detailOf(app, "A~d1")))
+        XCTAssertNil(v.startForScreen(restoreToInputLine: { _ in }))
+        XCTAssertEqual(app.ui.toast, VoiceModel.modelInstallingText)
+        XCTAssertEqual(sp.accessCalls, prepared, "取得の間は、準備を呼ばない")
+        XCTAssertEqual(sp.startCalls, 0)
+        XCTAssertEqual(v.state, .idle)
+        sp.releaseInstall()
+    }
+
+    /// 取得が成功したら、成功の知らせを出す。録音は始めない
+    @MainActor func testInstallSuccessToastsAndNeverStartsRecording() async throws {
+        let (app, _, sp) = try await voiceCommentApp()
+        sp.readiness = .modelMissing
+        sp.holdInstall = true
+        let v = VoiceModel(app: app)
+        try await v.startForComment(detailOf(app, "A~d1"))?.value
+        try await waitFor { sp.pendingInstall == 1 }
+        sp.releaseInstall()
+        try await waitFor { !v.modelInstalling }
+        XCTAssertTrue(app.ui.toast?.hasSuffix("日本語の音声認識の準備ができました。🎤 を押すと録音できます") == true, "知らせは、取得中の文の後ろに続く")
+        XCTAssertEqual(v.state, .idle)
+        XCTAssertEqual(sp.startCalls, 0)
+    }
+
+    /// 取得が失敗したら、失敗の知らせを出す。もう一度押すと、取得をやり直す（録音は始めない）
+    @MainActor func testInstallFailureToastsAndRetryInstallsAgain() async throws {
+        let (app, _, sp) = try await voiceCommentApp()
+        sp.readiness = .modelMissing
+        sp.holdInstall = true
+        sp.installFailure = SpeechFailure.failed("net")
+        let v = VoiceModel(app: app)
+        try await v.startForComment(detailOf(app, "A~d1"))?.value
+        try await waitFor { sp.pendingInstall == 1 }
+        sp.releaseInstall()
+        try await waitFor { !v.modelInstalling }
+        XCTAssertTrue(app.ui.toast?.hasSuffix("日本語の音声認識を準備できませんでした。通信できる所で、もう一度 🎤 を押してください") == true)
+        sp.installFailure = nil
+        try await v.startForComment(detailOf(app, "A~d1"))?.value
+        try await waitFor { sp.pendingInstall == 1 }
+        XCTAssertEqual(sp.installCalls, 2, "もう一度押すと、取得をやり直す")
+        XCTAssertEqual(sp.startCalls, 0)
+        sp.releaseInstall()
+    }
+
+    /// 裏へ回る（③）と取得は止まり、後から届いた結果は何もしない（知らせも、状態も）
+    @MainActor func testBackgroundDropsInstallAndLateResultDoesNothing() async throws {
+        let (app, _, sp) = try await voiceCommentApp()
+        sp.readiness = .modelMissing
+        sp.holdInstall = true
+        let v = VoiceModel(app: app)
+        try await v.startForComment(detailOf(app, "A~d1"))?.value
+        try await waitFor { sp.pendingInstall == 1 }
+        v.sweep(.all)
+        XCTAssertFalse(v.modelInstalling)
+        sp.releaseInstall()
+        await settle()
+        XCTAssertFalse(v.modelInstalling)
+        XCTAssertNotEqual(app.ui.toast, "日本語の音声認識の準備ができました。🎤 を押すと録音できます", "止めた後の結果は知らせない")
+        XCTAssertEqual(sp.installCalls, 1)
+        XCTAssertEqual(sp.startCalls, 0)
+    }
+
+    /// 取り消した準備の後に来た .modelMissing は、取得を始めない（番号が違う）
+    @MainActor func testModelMissingAfterCancelNeverInstalls() async throws {
+        let (app, _, sp) = try await voiceCommentApp()
+        sp.holdAccess = true
+        let v = VoiceModel(app: app)
+        let starting = try v.startForComment(detailOf(app, "A~d1"))
+        try await waitFor { sp.pendingAccess == 1 }
+        v.cancel()
+        sp.readiness = .modelMissing
+        sp.answerAccess(true)
+        await starting?.value
+        XCTAssertFalse(v.modelInstalling)
+        XCTAssertEqual(sp.installCalls, 0)
+    }
+
+    /// 取得の最中でも、その判断待ちに回答できる（取得は続いたまま）。送られた回答は、偽の相手に1回届く
+    @MainActor func testAnswerIsNotHeldWhileInstalling() async throws {
+        let rig = try await voiceRig(screen: false, decisions: true)
+        rig.sp.readiness = .modelMissing
+        rig.sp.holdInstall = true
+        try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
+        try await waitFor { rig.sp.pendingInstall == 1 }
+        let decision = try XCTUnwrap(rig.app.store.items.first { $0.id == "A~d1" })
+        XCTAssertNotNil(rig.app.answers.submit(decision: decision), "取得の最中でも、回答を送れる")
+        try await waitFor { voiceSent(rig.a, "answer").count == 1 }
+        let sent = try XCTUnwrap(voiceSent(rig.a, "answer").first)
+        XCTAssertEqual(sent["id"]?.stringValue, decision.remoteId, "届いた回答は、この判断待ちの回答")
+        XCTAssertEqual(sent["text"]?.stringValue, "")
+        XCTAssertNotNil(sent["sequence"]?.stringValue)
+        XCTAssertTrue(rig.voice.modelInstalling, "回答を送っても、取得は続いている")
+        XCTAssertEqual(rig.sp.installCalls, 1)
+        XCTAssertEqual(rig.sp.startCalls, 0)
+        rig.sp.releaseInstall()
+    }
+
+    /// 切れた・閲覧のみ・ 機械の片付け（② と ①）では、取得は止まらない（③ だけ止める）
+    @MainActor func testSweepMachineAndTransportLostKeepInstall() async throws {
+        let (app, _, sp) = try await voiceCommentApp()
+        sp.readiness = .modelMissing
+        sp.holdInstall = true
+        let v = VoiceModel(app: app)
+        try await v.startForComment(detailOf(app, "A~d1"))?.value
+        try await waitFor { sp.pendingInstall == 1 }
+        v.sweep(.transportLost(source: "A"))
+        v.sweep(.machine(source: "A", reason: .machineRemoved))
+        XCTAssertTrue(v.modelInstalling)
+        XCTAssertEqual(sp.installCalls, 1)
+        sp.releaseInstall()
+        try await waitFor { !v.modelInstalling }
+        XCTAssertTrue(app.ui.toast?.hasSuffix("日本語の音声認識の準備ができました。🎤 を押すと録音できます") == true)
+    }
+
+    /// 古い準備が .ready を返したら、その券は捨てられ、一度も始まらない。新しい録音の取っ手には触らない（cancelCalls == 0）
+    @MainActor func testStaleReadyTicketIsDiscardedAndNeverStarted() async throws {
+        let (app, _, sp) = try await voiceCommentApp()
+        let v = VoiceModel(app: app)
+        sp.holdAccess = true
+        let stale = try v.startForComment(detailOf(app, "A~d1"))
+        try await waitFor { sp.pendingAccess == 1 }
+        v.cancel()
+        sp.holdAccess = false
+        try await v.startForComment(detailOf(app, "A~d1"))?.value
+        XCTAssertEqual(v.state, .recording)
+        sp.answerAccess(true)   // A の準備が、今 .ready を返す
+        await stale?.value
+        XCTAssertEqual(sp.cancelledAtAnswer, [true], "取り消された準備の Task が、答えを受けた")
+        XCTAssertEqual(sp.tickets.count, 2)
+        // 券は、答えた時に作られる。B の準備が先に答えたので、B の券が先（tickets[0]）、A の券が後（tickets[1]）
+        let b = sp.tickets[0], a = sp.tickets[1]
+        XCTAssertEqual(a.startCalls, 0, "A の券は、始まらない")
+        XCTAssertEqual(a.discardCalls, 1, "A の券は捨てられる")
+        XCTAssertEqual(b.startCalls, 1, "B の券だけが始まる")
+        XCTAssertEqual(b.discardCalls, 0)
+        XCTAssertEqual(sp.startCalls, 1, "合計の開始は1")
+        XCTAssertEqual(sp.discardCalls, 1, "合計の破棄は1")
+        XCTAssertEqual(sp.cancelCalls, 0, "新しい録音の取っ手に、取り消しを呼ばない")
+        XCTAssertEqual(v.state, .recording)
+    }
+
+    /// 前の録音の結果（止めている途中に取り消し、新しい録音を始めた）は、新しい録音の取っ手に触らない
+    @MainActor func testOldRecordingsStopNeverTouchesNewRecording() async throws {
+        let (app, _, sp) = try await voiceCommentApp()
+        let v = VoiceModel(app: app)
+        try await v.startForComment(detailOf(app, "A~d1"))?.value
+        sp.holdStop = true
+        let stopping = Task { await v.stop() }
+        try await waitFor { sp.pendingStop == 1 }
+        v.cancel()
+        sp.holdStop = false
+        try await v.startForComment(detailOf(app, "A~d1"))?.value
+        XCTAssertEqual(v.state, .recording)
+        sp.releaseStop("古い文字")
+        await stopping.value
+        XCTAssertEqual(v.state, .recording, "遅れた結果は、新しい録音を終わらせない")
+        XCTAssertEqual(sp.recordings.count, 2)
+        XCTAssertEqual(sp.recordings[1].stopCalls, 0, "新しい録音は止められていない")
+        XCTAssertEqual(sp.recordings[1].cancelCalls, 0, "新しい録音は取り消されていない")
+        XCTAssertEqual(sp.recordings[0].cancelCalls, 1, "前の録音は、取り消しで1回だけ止まった")
     }
 }
