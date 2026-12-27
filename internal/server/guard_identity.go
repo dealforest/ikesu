@@ -125,6 +125,55 @@ func readAncestry(peer int, top processIdentity, process func(int) (int, string,
 	return chain, nil
 }
 
+// ancestryToBridge checks the ancestry from peer up to (and including) a
+// registered bridge in bridges. What is above the matched bridge (such as the
+// job supervisor or a retiring server ending right after a live handoff) is not
+// inspected, so reparenting above the bridge does not break verification. Every
+// process strictly below the bridge must keep both parent and start across two
+// looks, and the matched bridge itself must keep its registered start.
+func ancestryToBridge(peer int, bridges map[int]guardBridgeProcess, process func(int) (int, string, error)) (guardBridgeProcess, int, error) {
+	if peer <= 1 || len(bridges) == 0 {
+		return guardBridgeProcess{}, 0, errNotUnder
+	}
+	seen := map[int]bool{}
+	var below []processIdentity
+	var matched guardBridgeProcess
+	matchedPID := 0
+	for pid := peer; pid > 1; {
+		if seen[pid] {
+			return guardBridgeProcess{}, 0, fmt.Errorf("process ancestry is cyclic or too deep")
+		}
+		seen[pid] = true
+		parent, start, err := process(pid)
+		if err != nil || parent < 1 || start == "" {
+			return guardBridgeProcess{}, 0, fmt.Errorf("cannot inspect process ancestry")
+		}
+		if len(below) > 0 && !guardStartBefore(start, below[len(below)-1].start) {
+			return guardBridgeProcess{}, 0, fmt.Errorf("process ancestry generation order is inconsistent")
+		}
+		if b, ok := bridges[pid]; ok && b.Start != "" && start == b.Start {
+			matched = b
+			matchedPID = pid
+			break
+		}
+		below = append(below, processIdentity{pid, parent, start})
+		pid = parent
+	}
+	if matchedPID == 0 {
+		return guardBridgeProcess{}, 0, errNotUnder
+	}
+	for _, p := range below {
+		parent, start, err := process(p.pid)
+		if err != nil || parent != p.parent || start != p.start {
+			return guardBridgeProcess{}, 0, fmt.Errorf("process identity changed during verification")
+		}
+	}
+	if _, start, err := process(matchedPID); err != nil || start != matched.Start {
+		return guardBridgeProcess{}, 0, fmt.Errorf("process identity changed during verification")
+	}
+	return matched, matchedPID, nil
+}
+
 func (s *Server) guardIdentity(req *api.Request) api.Response {
 	var p api.GuardIdentityParams
 	if err := req.DecodeParams(&p); err != nil {

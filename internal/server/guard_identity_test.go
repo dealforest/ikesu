@@ -90,3 +90,96 @@ func TestAncestryUnderTheServer(t *testing.T) {
 		t.Errorf("a whole ancestry that changed was accepted: %+v", chain)
 	}
 }
+
+func TestAncestryToBridge(t *testing.T) {
+	t.Parallel()
+	const before, supervisor, bridge, child, grand, stranger = 40, 50, 60, 70, 80, 90
+	bridges := map[int]guardBridgeProcess{
+		bridge: {Kind: "android", Start: "3", Binary: "/bin/ikesu"},
+	}
+	type table struct {
+		moves  int            // gets parent=1 after first look
+		start  map[int]string // overrides start time
+		parent map[int]int    // overrides parent
+		blind  int            // returns ESRCH
+		swaps  int            // changes start time after first look
+	}
+	look := func(c table) func(int) (int, string, error) {
+		parent := map[int]int{before: 1, supervisor: before, bridge: supervisor, child: bridge, grand: child, stranger: 1}
+		start := map[int]string{before: "1", supervisor: "2", bridge: "3", child: "4", grand: "5", stranger: "6"}
+		maps.Copy(parent, c.parent)
+		maps.Copy(start, c.start)
+		return func(pid int) (int, string, error) {
+			if pid == c.blind {
+				return 0, "", syscall.ESRCH
+			}
+			is, was := parent[pid], start[pid]
+			if pid == c.swaps {
+				start[pid] = "99"
+			}
+			if pid == c.moves {
+				parent[pid] = 1
+			}
+			return is, was, nil
+		}
+	}
+
+	// Succeeds when processes above the bridge (or the bridge's own parent link)
+	// change or exit right after a handoff, for both the bridge itself and its descendants.
+	for _, tc := range []struct {
+		name  string
+		peer  int
+		table table
+	}{
+		{"bridge itself while supervisor reparents", bridge, table{moves: supervisor}},
+		{"bridge itself while bridge reparents", bridge, table{moves: bridge}},
+		{"bridge itself while old server is gone", bridge, table{blind: before}},
+		{"bridge itself while supervisor is gone", bridge, table{blind: supervisor}},
+		{"bridge child while supervisor reparents", child, table{moves: supervisor}},
+		{"bridge child while bridge reparents", child, table{moves: bridge}},
+		{"bridge child while old server is gone", child, table{blind: before}},
+		{"bridge grandchild while old server is gone", grand, table{blind: before}},
+	} {
+		t.Run("ok/"+tc.name, func(t *testing.T) {
+			got, pid, err := ancestryToBridge(tc.peer, bridges, look(tc.table))
+			if err != nil || pid != bridge || got.Kind != "android" {
+				t.Fatalf("got (%+v, %d, %v), want android pid %d", got, pid, err, bridge)
+			}
+		})
+	}
+
+	// Verify the old whole-chain walk indeed fails under the same handoff reparenting.
+	if chain, err := readAncestry(bridge, processIdentity{}, look(table{moves: supervisor})); err == nil {
+		t.Fatalf("readAncestry unexpectedly accepted changing supervisor: %+v", chain)
+	}
+
+	// Fail-closed cases: anything at or below the bridge changing, unreadable,
+	// out of generation order, cyclic, or outside the registered bridge set.
+	for _, tc := range []struct {
+		name    string
+		peer    int
+		bridges map[int]guardBridgeProcess
+		table   table
+	}{
+		{"bridge swapped on second look", bridge, bridges, table{swaps: bridge}},
+		{"bridge unreadable", bridge, bridges, table{blind: bridge}},
+		{"bridge start mismatch", bridge, bridges, table{start: map[int]string{bridge: "9"}}},
+		{"bridge empty registered start", bridge, map[int]guardBridgeProcess{bridge: {Kind: "android", Start: ""}}, table{}},
+		{"child reparents during check", child, bridges, table{moves: child}},
+		{"child swapped during check", child, bridges, table{swaps: child}},
+		{"child unreadable", child, bridges, table{blind: child}},
+		{"grandchild parent reparents", grand, bridges, table{moves: child}},
+		{"generation order inverted", child, bridges, table{start: map[int]string{bridge: "5", child: "4"}}},
+		{"cyclic ancestry", child, bridges, table{parent: map[int]int{child: grand, grand: child}}},
+		{"process above bridge", supervisor, bridges, table{}},
+		{"unrelated process", stranger, bridges, table{}},
+		{"empty bridge map", bridge, nil, table{}},
+		{"invalid peer pid", 1, bridges, table{}},
+	} {
+		t.Run("fail/"+tc.name, func(t *testing.T) {
+			if got, pid, err := ancestryToBridge(tc.peer, tc.bridges, look(tc.table)); err == nil {
+				t.Fatalf("expected failure, got (%+v, %d)", got, pid)
+			}
+		})
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -245,23 +246,27 @@ func (s *Server) registerGuardBridge(pid int, started string, launch guardBridge
 }
 
 func (s *Server) guardBridgeMatches(peer int) bool {
-	chain, err := guardAncestry(peer)
+	s.guardBridgeMu.Lock()
+	if len(s.guardBridges) == 0 {
+		s.guardBridgeMu.Unlock()
+		return false
+	}
+	bridges := maps.Clone(s.guardBridges)
+	s.guardBridgeMu.Unlock()
+
+	p, pid, err := ancestryToBridge(peer, bridges, lookAtBridgeProcess)
 	if err != nil {
 		return false
 	}
-	s.guardBridgeMu.Lock()
-	defer s.guardBridgeMu.Unlock()
-	for _, entry := range chain {
-		p := s.guardBridges[entry.pid]
-		if p.Start != entry.start || !matchingExecutable(entry.pid, p.Binary) {
-			continue
-		}
-		argv := guardArgv(guardProcArgs(entry.pid))
-		if len(argv) == 4 && slices.Equal(argv[1:], []string{"bridge", p.Kind, "run"}) {
-			return true
-		}
+	if !matchingExecutable(pid, p.Binary) {
+		return false
 	}
-	return false
+	argv := guardArgv(guardProcArgs(pid))
+	if len(argv) != 4 || !slices.Equal(argv[1:], []string{"bridge", p.Kind, "run"}) {
+		return false
+	}
+	_, start, err := lookAtBridgeProcess(pid)
+	return err == nil && start == p.Start
 }
 
 func isSpaceOption(o api.DecisionOption) bool {
