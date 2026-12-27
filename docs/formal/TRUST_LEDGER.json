@@ -5,7 +5,7 @@
   "tcb": {
     "go": "1.27.5",
     "tool_inputs": {
-      "sha256": "fa92ae6012a466f67cfb8a429fdf39528c2300511a796db08e0263e101e0c521",
+      "sha256": "1688ff105fa8753053b36e419a109aec92da897b20dfb437a972212a41209872",
       "files": [
         ".github/workflows/assure-delta.yml",
         ".github/workflows/ci.yml",
@@ -48,6 +48,7 @@
         "internal/assure/proof/proof.go",
         "internal/assure/proof/proof_test.go",
         "internal/assure/proof/receipt.go",
+        "internal/teststate/child_test.go",
         "internal/teststate/isolate.go",
         "internal/teststate/isolation_test.go",
         "internal/teststate/login_shell.go",
@@ -5841,6 +5842,55 @@
         "decl": "runGit",
         "ordinal": 2,
         "text": "cmd.Cancel()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/teststate/child_test.go",
+        "decl": "TestCleanupLeavesTheNoteOfALateChild",
+        "ordinal": 1,
+        "text": "cmd.Process.Kill()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/teststate/child_test.go",
+        "decl": "TestCleanupLeavesTheNoteOfALateChild",
+        "ordinal": 2,
+        "text": "cmd.Wait()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/teststate/child_test.go",
+        "decl": "TestFirstBinaryRemovesTheRootsOfEndedChildren",
+        "ordinal": 1,
+        "text": "cmd.Process.Kill()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/teststate/child_test.go",
+        "decl": "TestFirstBinaryRemovesTheRootsOfEndedChildren",
+        "ordinal": 2,
+        "text": "cmd.Wait()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/teststate/child_test.go",
+        "decl": "TestFirstBinaryRemovesTheRootsOfEndedChildren",
+        "ordinal": 3,
+        "text": "cmd.Process.Kill()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/teststate/isolate.go",
+        "decl": "Run",
+        "ordinal": 1,
+        "text": "os.Remove(note)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/teststate/isolate.go",
+        "decl": "Run",
+        "ordinal": 2,
+        "text": "os.Remove(filepath.Dir(note))"
       },
       {
         "kind": "discarded-error",
@@ -37498,6 +37548,7 @@
         "internal/status/status_test.go"
       ],
       "github.com/kazuph/ikesu/internal/teststate": [
+        "internal/teststate/child_test.go",
         "internal/teststate/isolate.go",
         "internal/teststate/isolation_test.go",
         "internal/teststate/login_shell.go",
@@ -39608,6 +39659,7 @@
         "internal/status/status_test.go"
       ],
       "github.com/kazuph/ikesu/internal/teststate": [
+        "internal/teststate/child_test.go",
         "internal/teststate/isolate.go",
         "internal/teststate/isolation_test.go",
         "internal/teststate/login_shell.go",
