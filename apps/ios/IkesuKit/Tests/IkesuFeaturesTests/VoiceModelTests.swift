@@ -26,6 +26,8 @@ import IkesuLink
     var eventsOnStart: [SpeechEvent] = []
     private(set) var accessCalls = 0    // prepare が呼ばれた回数
     private(set) var installCalls = 0
+    /// 止めていた取得が答えを受けた時、その取得の Task が取り消されていたか（答えた順）
+    private(set) var installCancelled: [Bool] = []
     private(set) var tickets: [VoiceTicket] = []
     private(set) var recordings: [VoiceRecording] = []
     private var accessWaiters: [CheckedContinuation<Bool, Never>] = []
@@ -65,6 +67,7 @@ import IkesuLink
         installCalls += 1
         if holdInstall {
             await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in installWaiters.append(c) }
+            installCancelled.append(Task.isCancelled)
         }
         if let installFailure { throw installFailure }
     }
@@ -1810,7 +1813,7 @@ final class VoiceModelTests: XCTestCase {
         sp.releaseInstall()
     }
 
-    /// 裏へ回る（③）と取得は止まり、後から届いた結果は何もしない（知らせも、状態も）
+    /// 裏へ回る（③）と取得は止まり、後から届いた結果は何もしない（知らせも、状態も）。取得の Task も取り消されて戻る
     @MainActor func testBackgroundDropsInstallAndLateResultDoesNothing() async throws {
         let (app, _, sp) = try await voiceCommentApp()
         sp.readiness = .modelMissing
@@ -1819,11 +1822,13 @@ final class VoiceModelTests: XCTestCase {
         try await v.startForComment(detailOf(app, "A~d1"))?.value
         try await waitFor { sp.pendingInstall == 1 }
         v.sweep(.all)
+        let toastAtSweep = app.ui.toast   // 片付けの時点の知らせ。後から届く結果は、これを変えない（成功の文を足さない）
         XCTAssertFalse(v.modelInstalling)
         sp.releaseInstall()
         await settle()
         XCTAssertFalse(v.modelInstalling)
-        XCTAssertNotEqual(app.ui.toast, "日本語の音声認識の準備ができました。🎤 を押すと録音できます", "止めた後の結果は知らせない")
+        XCTAssertEqual(app.ui.toast, toastAtSweep, "止めた後の結果が、知らせを変えた（成功の文を足した）")
+        XCTAssertEqual(sp.installCancelled, [true], "取得の Task が、取り消されずに戻った")
         XCTAssertEqual(sp.installCalls, 1)
         XCTAssertEqual(sp.startCalls, 0)
     }
