@@ -45,7 +45,7 @@ func (s *Server) observeClaudeSessions() {
 }
 
 // claudeSessionIsLive reports whether a pane is in the session now, so that a
-// closed space does not open it a second time: a server before 0.4.434 may have
+// closed space does not open it a second time: a server before 0.4.433 may have
 // given it to the closed pane by mistake. Call after
 // observeClaudeSessions.
 func (s *Server) claudeSessionIsLive(id string) bool {
