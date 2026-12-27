@@ -18,7 +18,7 @@ Go 1.27.5、スキーマ 2
 | existing lint, pure-package race, fuzz, TLC, vulnerability scan | CI |
 | full tests and full race | mini only |
 
-基盤全体の SHA-256 は `81be80458a7957a0c9f23d51c06791108149a7b6c704fa1d092992d56375905f`。仮定の SHA-256 は `e8c1730a15acbd3ab179ad9d90bad858d2d87563bfb03f52e3593f45878bc140`。
+基盤全体の SHA-256 は `f0780823750676a2459ec16fa4cebd3cce23736fe581acdb2237f61827f96b75`。仮定の SHA-256 は `e8c1730a15acbd3ab179ad9d90bad858d2d87563bfb03f52e3593f45878bc140`。
 
 - .github/workflows/ci.yml `e9d4d8ef36e2002bba066c37c86a6c97361041bd53d2252386c03b1a8c37123e`
 - .golangci.yml `8b9fce3436cd6b4f3bb07f035e184c998430722819f4102854b8829fa8de97c0`
@@ -365,6 +365,8 @@ Go 1.27.5、スキーマ 2
 - third_party/vt/handlers_csi.go
 - third_party/vt/handlers_csi_status_test.go
 - third_party/vt/handoff.go
+- third_party/vt/handoff_compact.go
+- third_party/vt/handoff_compact_test.go
 - third_party/vt/handoff_ring_test.go
 - third_party/vt/handoff_test.go
 - third_party/vt/hot_mode_flags_test.go
@@ -463,6 +465,7 @@ Go 1.27.5、スキーマ 2
 - tools/assure/analyzers/unsafeaudit/testdata/src/example/example.go
 - tools/assure/analyzers/unsafeaudit/unsafeaudit.go
 - tools/assure/analyzers/unsafeaudit/unsafeaudit_test.go
+- tools/assure/cmd/ikesu-ledger/assure_delta_workflow_test.go
 - tools/assure/cmd/ikesu-ledger/config.go
 - tools/assure/cmd/ikesu-ledger/config_test.go
 - tools/assure/cmd/ikesu-ledger/delta.go
@@ -497,7 +500,7 @@ Go 1.27.5、スキーマ 2
 
 </details>
 
-## 例外と監査対象 (180 件)
+## 例外と監査対象 (182 件)
 
 | 種類 | ファイル | 宣言 | 通番 | 内容 |
 | --- | --- | --- | ---: | --- |
@@ -669,6 +672,8 @@ Go 1.27.5、スキーマ 2
 | unsafe-use | internal/runtime/legacy_guard_identity_darwin.go | legacyShellStart | 1 | unsafe.Pointer SAFETY: TIOCPTYGNAME の同期 ioctl に固定長の書き込み可能な端末名バッファを渡し、戻った後に NUL 終端を検査する。<br>_, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), uintptr(unix.TIOCPTYGNAME), uintptr(unsafe.Pointer(&amp;name[0]))) |
 | unsafe-use | internal/runtime/read_buffer_drop_batch_test.go | TestShortLineDropBatchMatchesByteWrites | 1 | unsafe.Sizeof SAFETY: 行とセルの型が占めるバイト数を求め、テストの容量境界を計算する。<br>rowBytes := int(unsafe.Sizeof(uv.Line{})) + 8*int(unsafe.Sizeof(uv.Cell{})) |
 | unsafe-use | internal/runtime/read_buffer_drop_batch_test.go | TestShortLineDropBatchMatchesByteWrites | 2 | unsafe.Sizeof SAFETY: 行とセルの型が占めるバイト数を求め、テストの容量境界を計算する。<br>rowBytes := int(unsafe.Sizeof(uv.Line{})) + 8*int(unsafe.Sizeof(uv.Cell{})) |
+| unsafe-use | internal/runtime/reflow_indexed_test.go | TestIndexedHistoryCompactHandoffMetadataStayAligned | 1 | unsafe.Sizeof SAFETY: 行とセルの型が占めるバイト数を求め、テストの容量境界を計算する。<br>rowBytes := int(unsafe.Sizeof(uv.Line{})) + 8*int(unsafe.Sizeof(uv.Cell{})) |
+| unsafe-use | internal/runtime/reflow_indexed_test.go | TestIndexedHistoryCompactHandoffMetadataStayAligned | 2 | unsafe.Sizeof SAFETY: 行とセルの型が占めるバイト数を求め、テストの容量境界を計算する。<br>rowBytes := int(unsafe.Sizeof(uv.Line{})) + 8*int(unsafe.Sizeof(uv.Cell{})) |
 | unsafe-use | internal/runtime/reflow_indexed_test.go | TestIndexedHistoryOutputAndHandoffMetadataStayAligned | 1 | unsafe.Sizeof SAFETY: 行とセルの型が占めるバイト数を求め、テストの容量境界を計算する。<br>rowBytes := int(unsafe.Sizeof(uv.Line{})) + 8*int(unsafe.Sizeof(uv.Cell{})) |
 | unsafe-use | internal/runtime/reflow_indexed_test.go | TestIndexedHistoryOutputAndHandoffMetadataStayAligned | 2 | unsafe.Sizeof SAFETY: 行とセルの型が占めるバイト数を求め、テストの容量境界を計算する。<br>rowBytes := int(unsafe.Sizeof(uv.Line{})) + 8*int(unsafe.Sizeof(uv.Cell{})) |
 | unsafe-use | internal/runtime/scrollback_bytes_test.go | TestByteBoundedScrollbackKeepsLogicalRowsStylesAndResize | 1 | unsafe.Sizeof SAFETY: 行とセルの型が占めるバイト数を求め、テストの容量境界を計算する。<br>rowBytes := int(unsafe.Sizeof(uv.Line{})) + 8*int(unsafe.Sizeof(uv.Cell{})) |
@@ -689,9 +694,9 @@ Go 1.27.5、スキーマ 2
 
 ## パッケージ別の捨てた戻り値と解析診断
 
-- linux/amd64 の解析対象は 61 パッケージ（テスト構成を含む）、1989 ファイル。
+- linux/amd64 の解析対象は 61 パッケージ（テスト構成を含む）、1994 ファイル。
 
-- darwin/arm64 の解析対象は 61 パッケージ（テスト構成を含む）、1999 ファイル。
+- darwin/arm64 の解析対象は 61 パッケージ（テスト構成を含む）、2004 ファイル。
 
 全タグの列は構文走査で見つかった単独代入と変数宣言で呼び出し結果を `_` に捨てた件数です。対象別の破棄は型検査で見つかった複数代入・複数変数宣言の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 
@@ -708,7 +713,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/bridge/slack | 36 | 16 | 14 | 26 | 16 | 14 | 26 |
 | github.com/kazuph/ikesu/internal/childenv | 2 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/claudeteam | 0 | 2 | 1 | 3 | 2 | 1 | 3 |
-| github.com/kazuph/ikesu/internal/cli | 35 | 54 | 8 | 8 | 54 | 8 | 8 |
+| github.com/kazuph/ikesu/internal/cli | 38 | 56 | 8 | 8 | 56 | 8 | 8 |
 | github.com/kazuph/ikesu/internal/client | 74 | 43 | 410 | 454 | 44 | 410 | 454 |
 | github.com/kazuph/ikesu/internal/config | 0 | 5 | 4 | 5 | 5 | 4 | 5 |
 | github.com/kazuph/ikesu/internal/copybuf | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
@@ -717,7 +722,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/distribution | 0 | 16 | 2 | 2 | 16 | 2 | 2 |
 | github.com/kazuph/ikesu/internal/endpoint | 0 | 0 | 29 | 30 | 0 | 29 | 30 |
 | github.com/kazuph/ikesu/internal/filewatch | 0 | 0 | 3 | 4 | 0 | 3 | 4 |
-| github.com/kazuph/ikesu/internal/guard | 39 | 183 | 32 | 39 | 183 | 31 | 36 |
+| github.com/kazuph/ikesu/internal/guard | 38 | 183 | 32 | 39 | 183 | 31 | 36 |
 | github.com/kazuph/ikesu/internal/herdrimport | 0 | 6 | 0 | 0 | 6 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/input | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/kitty | 1 | 2 | 0 | 0 | 2 | 0 | 0 |
@@ -730,12 +735,12 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/platform | 12 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/plugin | 5 | 5 | 2 | 3 | 5 | 2 | 3 |
 | github.com/kazuph/ikesu/internal/render | 4 | 32 | 85 | 116 | 32 | 85 | 116 |
-| github.com/kazuph/ikesu/internal/runtime | 38 | 41 | 46 | 78 | 42 | 46 | 78 |
+| github.com/kazuph/ikesu/internal/runtime | 38 | 41 | 48 | 80 | 42 | 48 | 80 |
 | github.com/kazuph/ikesu/internal/sandbox | 3 | 6 | 0 | 0 | 2 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/screenprompt | 0 | 3 | 13 | 25 | 3 | 13 | 25 |
-| github.com/kazuph/ikesu/internal/server | 226 | 254 | 89 | 160 | 258 | 89 | 160 |
+| github.com/kazuph/ikesu/internal/server | 227 | 254 | 89 | 160 | 258 | 89 | 160 |
 | github.com/kazuph/ikesu/internal/session | 4 | 14 | 6 | 6 | 14 | 6 | 6 |
-| github.com/kazuph/ikesu/internal/sidebarplugin | 1 | 2 | 4 | 8 | 2 | 4 | 8 |
+| github.com/kazuph/ikesu/internal/sidebarplugin | 1 | 1 | 10 | 14 | 1 | 10 | 14 |
 | github.com/kazuph/ikesu/internal/snapshot | 2 | 2 | 2 | 2 | 2 | 2 | 2 |
 | github.com/kazuph/ikesu/internal/teststate | 8 | 0 | 2 | 2 | 0 | 2 | 2 |
 | github.com/kazuph/ikesu/internal/tui | 171 | 54 | 64 | 126 | 54 | 64 | 126 |
@@ -748,13 +753,13 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 870 | 979 | 900 | 1267 | 998 | 902 | 1272 |
+| 合計 | 873 | 980 | 908 | 1275 | 999 | 910 | 1280 |
 
 ## 有界全数検査 (1 件)
 
 - lean-layout-operations (internal/layout/lean_diff_spec_test.go) Go and Lean agree after each reachable bounded transition。深さ 4、遷移 2846、除外 0、定義域 map[initial:New(1) operations:one concrete input per admissible operation per state]、有効遷移 map[0:178 1:178 10:178 11:178 12:176 13:178 14:178 15:178 2:178 3:178 4:178 5:178 6:178 7:178 8:178 9:178]。
 
-- github.com/kazuph/ikesu/internal/cli（テスト 42 ファイル） `efd37b49597c10f0991abfe110d8bedebc47f15044d21f9fd6ef6316f625a19f`
+- github.com/kazuph/ikesu/internal/cli（テスト 43 ファイル） `fa41e3e692eace0dad4b9583c4be568406ce115de9b401398830fccb8a8c0685`
 
 - github.com/kazuph/ikesu/internal/layout（テスト 11 ファイル） `89c57e143b30aa24b24aa5a2bb9e9b7c870030c8a2fb521d8ff6e9cde83bd69b`
 
