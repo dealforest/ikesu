@@ -550,7 +550,7 @@ final class VoiceModelTests: XCTestCase {
         try await v.startForComment(detailOf(app, "A~d1"))?.value
         XCTAssertEqual(v.state, .idle)
         XCTAssertNil(v.owner)
-        XCTAssertEqual(v.message, "録音を始められませんでした: マイクと音声認識が許可されていません")
+        XCTAssertEqual(v.message, "録音を始められませんでした: マイクが許可されていません")
         XCTAssertEqual(sp.startCalls, 0)
         XCTAssertEqual(sp.cancelCalls, 0)
     }
@@ -1413,7 +1413,7 @@ final class VoiceModelTests: XCTestCase {
         ]
         for (name, clear) in clears {
             try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
-            XCTAssertEqual(rig.voice.message, "録音を始められませんでした: マイクと音声認識が許可されていません", name)
+            XCTAssertEqual(rig.voice.message, "録音を始められませんでした: マイクが許可されていません", name)
             clear()
             XCTAssertNil(rig.voice.message, name)
         }

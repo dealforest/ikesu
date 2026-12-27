@@ -209,7 +209,7 @@ import IkesuLink
             state = .recording
         case .denied:
             endSession()
-            message = "録音を始められませんでした: マイクと音声認識が許可されていません"
+            message = "録音を始められませんでした: マイクが許可されていません"
         case .unsupported:
             endSession()
             message = "この端末では端末内の文字起こしが使えません"
