@@ -42,6 +42,10 @@ func (s *Server) beginScreenFlowAnswer(pid int, p *screenprompt.Prompt) {
 func (s *Server) screenAnswerInterrupted(pid int) bool {
 	pane := s.sup.Get(pid)
 	w := s.screenPrompts.watches[pid]
+	if answering := s.screenPrompts.answering[pid]; answering != nil && w != answering {
+		// The answer is for the question before this one, even if both look alike.
+		return true
+	}
 	return pane == nil || w == nil || pane.ExternalInputSequence() != w.answerInputSequence
 }
 func (s *Server) finishScreenFlowAnswer(pid int, w *screenPromptWatch, p *screenprompt.Prompt, err error) {

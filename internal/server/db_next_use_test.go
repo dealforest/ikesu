@@ -404,10 +404,10 @@ func TestDatabaseStaysClosedWhileAShellIsReplaced(t *testing.T) {
 		t.Fatal("the shell was not replaced")
 	}
 	// Refused for a moment only: the next use looks at once, and finds the old p1.
-	waitPromptCondition(t, func() bool {
-		_, err := s.db()
-		return err != nil && strings.Contains(err.Error(), "close the new p1")
-	})
+	waitPromptCondition(t, func() bool { return !s.isPaneStarting() })
+	if _, err := s.db(); err == nil || !strings.Contains(err.Error(), "close the new p1") {
+		t.Fatalf("the use after the start: %v", err)
+	}
 }
 
 // Another use may open the database between the end of a pane and its deletion.

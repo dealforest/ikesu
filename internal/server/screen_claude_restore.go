@@ -118,6 +118,11 @@ func restoredUnidentifiedClaudeQuestion(pane *runtime.Pane, expected string, pro
 	if !ok || currentID != id || currentStart.UnixMilli() != start.UnixMilli() {
 		return "", false
 	}
+	return unidentifiedClaudeQuestion(pane, id, start, d, questions)
+}
+
+// unidentifiedClaudeQuestion finds the one question d can have been made from.
+func unidentifiedClaudeQuestion(pane *runtime.Pane, id string, start time.Time, d api.Decision, questions []session.ClaudeQuestion) (string, bool) {
 	p := &screenprompt.Prompt{Params: api.DecisionCreateParams{Kind: d.Kind, Title: d.Title, Body: d.Body, Options: d.Options, MultiSelect: d.MultiSelect, QuestionLabel: d.QuestionLabel}}
 	var found *session.ClaudeQuestion
 	for i := range questions {
@@ -147,9 +152,10 @@ func restoredUnidentifiedClaudeQuestion(pane *runtime.Pane, expected string, pro
 }
 
 // A visible match alone cannot identify a decision created before a later call.
-func (s *Server) claudeDecisionMatchesIdentity(pid int, decisionID, identity string) bool {
+// It runs on the app loop and uses what was already read from the transcript.
+func (s *Server) claudeDecisionMatchesIdentity(pid int, decisionID, identity string, read *claudeTranscriptRead) bool {
 	pane := s.sup.Get(pid)
-	if pane == nil || !s.store.Opened() {
+	if pane == nil || !s.store.Opened() || read == nil || !read.readable || read.pane != pane {
 		return false
 	}
 	paneID, sessionID, start, found, err := s.store.ClaudeScreenContext(decisionID)
@@ -160,7 +166,11 @@ func (s *Server) claudeDecisionMatchesIdentity(pid int, decisionID, identity str
 	if err != nil || d.Status != "pending" {
 		return false
 	}
-	identified, done := restoredUnidentifiedClaudeQuestion(pane, sessionID, start, d, nil)
+	id, currentStart, ok := observedClaudeSession(pane)
+	if !ok || id != sessionID || id != read.sessionID || !currentStart.Equal(read.start) || currentStart.UnixMilli() != start.UnixMilli() || currentStart.UnixMilli() > d.CreatedUnixMS {
+		return false
+	}
+	identified, done := unidentifiedClaudeQuestion(pane, id, currentStart, d, read.questions)
 	return !done && identified == identity
 }
 

@@ -32,7 +32,10 @@ type File struct {
 	NextPaneID        int             `json:"next_pane_id"`
 	NextWorkspaceID   int             `json:"next_workspace_id"`
 	NextTabID         int             `json:"next_tab_id"`
-	Workspaces        []Workspace     `json:"workspaces"`
+	// The panes from this number on were made while the database did not open: an
+	// older pane may have had their numbers. Zero for none.
+	UncheckedPanesFrom int         `json:"unchecked_panes_from,omitempty"`
+	Workspaces         []Workspace `json:"workspaces"`
 }
 
 // Workspace is one saved workspace.
@@ -275,6 +278,9 @@ func (f *File) Validate() (warnings []string) {
 	if numberingBad {
 		warnings = append(warnings, "saved pane numbers are missing, zero, duplicated, or inconsistent with the layouts; renumbered all panes")
 		f.renumber()
+		if f.UncheckedPanesFrom != 0 { // it was for the numbers before
+			f.UncheckedPanesFrom = 1
+		}
 	}
 	// Workspace and tab ids get the same uniqueness treatment; they are
 	// display-only so a renumber is silent.
