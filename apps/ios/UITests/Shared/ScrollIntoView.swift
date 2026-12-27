@@ -10,7 +10,10 @@ import XCTest
 @discardableResult
 func scrollIntoView(_ element: XCUIElement, in list: XCUIElement, maxSwipes: Int = 8, upFirst: Bool = false) -> Bool {
     let homeStrip: CGFloat = 34
-    func reachable() -> Bool { element.exists && element.isHittable && element.frame.midY < list.frame.maxY - homeStrip }
+    // 上の帯（ナビゲーションバー）の下にもぐった物は、isHittable が真でも、押すと帯に当たる（S18 で、部品の枠を測って確かめた）
+    let bar = list.navigationBars.firstMatch
+    func belowBar() -> Bool { !bar.exists || element.frame.minY >= bar.frame.maxY }
+    func reachable() -> Bool { element.exists && element.isHittable && element.frame.midY < list.frame.maxY - homeStrip && belowBar() }
     if reachable() { return true }
     let distance: CGFloat = 0.35
     let middle: CGFloat = 0.5
