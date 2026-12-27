@@ -1614,7 +1614,8 @@ final class VoiceModelTests: XCTestCase {
         var draft = ""
         var toast: String?
         var signs = 0
-        var description: String { "state=\(state) owner=\(String(describing: owner)) starts=\(starts) cancels=\(cancels) typed=\(typed) restored=\(restored) draft=\(draft) toast=\(toast ?? "nil") signs=\(signs)" }
+        var discards = 0
+        var description: String { "state=\(state) owner=\(String(describing: owner)) starts=\(starts) cancels=\(cancels) discards=\(discards) typed=\(typed) restored=\(restored) draft=\(draft) toast=\(toast ?? "nil") signs=\(signs)" }
     }
 
     /// 設計 7.3・7.6 の表から、この升の答えを決める（実装を読んで決めたのではなく、表の文を当てはめる）
@@ -1636,6 +1637,7 @@ final class VoiceModelTests: XCTestCase {
         }
         if dropped {
             c.cancels = started ? 1 : 0   // 録音装置を動かしていた時だけ取り消す（準備中は触っていない）
+            c.discards = wait == .access ? 1 : 0   // 許可を待っていた券は、あとから届いた時に1回だけ捨てられる（持ち主は、もう無い）
             switch e {
             case .sweepAll: c.toast = voiceAbandonedText
             case .detailLeft: c.toast = voiceMovedText
@@ -1743,6 +1745,7 @@ final class VoiceModelTests: XCTestCase {
         c.draft = app.answers.draft(for: "A~d1").text
         c.toast = app.ui.toast
         c.signs = w.key.signing.calls - signsBefore
+        c.discards = sp.discardCalls
         // 後片付け（止めている物を返して、待ちの Task を終わらせる）
         sp.drain()
         if let pending { await pending.value }
