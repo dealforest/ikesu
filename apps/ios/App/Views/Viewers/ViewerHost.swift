@@ -90,6 +90,7 @@ struct ViewerHost: View {
         switch viewer.presented {
         case .image(let item)?:
             ImagePreview(url: item.url)
+                .environment(\.colorScheme, .dark)   // 明るい設定の端末でも、画像の後ろは黒（QuickLook の地は、設定に合わせて白になる）
                 .accessibilityIdentifier("viewer.image")
         case .video(let item)?:
             VideoPlayerView(url: item.url)
