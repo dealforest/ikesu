@@ -3,6 +3,7 @@
 package platform
 
 import (
+	"errors"
 	"os"
 	"strconv"
 	"strings"
@@ -20,11 +21,16 @@ func foregroundPID(fd int) int {
 }
 
 func procName(pid int) string {
+	name, _ := procNameResult(pid)
+	return name
+}
+
+func procNameResult(pid int) (string, error) {
 	b, err := os.ReadFile("/proc/" + itoa(pid) + "/comm")
 	if err != nil {
-		return ""
+		return "", err
 	}
-	return strings.TrimSpace(string(b))
+	return strings.TrimSpace(string(b)), nil
 }
 
 func procArgs(pid int) []string {
@@ -61,37 +67,39 @@ func procCwd(pid int) string {
 // foregroundJob enumerates every process in the terminal's foreground
 // process group by scanning /proc for entries whose pgrp matches.
 func foregroundJob(fd int) ForegroundJob {
-	pgid := foregroundPID(fd)
-	if pgid <= 0 {
-		return ForegroundJob{}
+	return foregroundJobWith(foregroundPID(fd), foregroundProbe{
+		list: groupPids,
+		pgrp: processGroup,
+		name: procNameResult,
+		args: procArgs,
+		sudo: foregroundSudo,
+	})
+}
+
+func processGroup(pid int) (int, bool, error) {
+	g, err := unix.Getpgid(pid)
+	if err != nil {
+		return 0, errors.Is(err, unix.ESRCH), err
 	}
-	job := ForegroundJob{ProcessGroupID: pgid, Sudo: foregroundSudo(pgid)}
+	return g, false, nil
+}
+
+func groupPids(pgid int) ([]int, bool) {
 	ents, err := os.ReadDir("/proc")
 	if err != nil {
-		return job
+		return nil, false
 	}
+	var out []int
 	for _, e := range ents {
 		pid := atoi(e.Name())
 		if pid <= 0 {
 			continue
 		}
-		if procPgrp(pid) != pgid {
-			continue
+		if procPgrp(pid) == pgid {
+			out = append(out, pid)
 		}
-		name := procName(pid)
-		if name == "" {
-			continue
-		}
-		job.Sudo = job.Sudo || name == "sudo"
-		argv := procArgs(pid)
-		job.Processes = append(job.Processes, ForegroundProcess{
-			PID:     pid,
-			Name:    name,
-			Argv:    argv,
-			Cmdline: strings.Join(argv, " "),
-		})
 	}
-	return job
+	return out, true
 }
 
 // procPgrp parses the pgrp field (field 5) of /proc/<pid>/stat; comm may

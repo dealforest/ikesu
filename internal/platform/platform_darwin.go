@@ -5,8 +5,8 @@ package platform
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"strconv"
-	"strings"
 	"time"
 	"unsafe"
 
@@ -38,15 +38,23 @@ func procStartTime(pid int) (time.Time, bool) {
 }
 
 func procName(pid int) string {
+	name, _ := procNameResult(pid)
+	return name
+}
+
+func procNameResult(pid int) (string, error) {
 	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
 	if err != nil {
-		return ""
+		return "", err
+	}
+	if kp.Proc.P_pid != int32(pid) {
+		return "", unix.ESRCH
 	}
 	name := kp.Proc.P_comm[:]
 	if i := bytes.IndexByte(name, 0); i >= 0 {
 		name = name[:i]
 	}
-	return string(name)
+	return string(name), nil
 }
 
 // procArgs parses KERN_PROCARGS2: int32 argc, NUL-terminated exec path
@@ -136,37 +144,27 @@ func procCwd(pid int) string {
 // foregroundJob enumerates every process in the terminal's foreground
 // process group via proc_info(PROC_LISTPIDS, PROC_PGRP_ONLY).
 func foregroundJob(fd int) ForegroundJob {
-	pgid := foregroundPID(fd)
-	if pgid <= 0 {
-		return ForegroundJob{}
+	return foregroundJobWith(foregroundPID(fd), foregroundProbe{
+		list: groupPids,
+		pgrp: processGroup,
+		name: procNameResult,
+		args: procArgs,
+		sudo: foregroundSudo,
+	})
+}
+
+func processGroup(pid int) (int, bool, error) {
+	g, err := unix.Getpgid(pid)
+	if err != nil {
+		return 0, errors.Is(err, unix.ESRCH), err
 	}
-	job := ForegroundJob{ProcessGroupID: pgid, Sudo: foregroundSudo(pgid)}
-	for _, pid := range groupPids(pgid) {
-		// Re-validate membership; the pid may have been reused or moved
-		// between the listing and this check.
-		if g, err := unix.Getpgid(pid); err != nil || g != pgid {
-			continue
-		}
-		name := procName(pid)
-		if name == "" {
-			continue
-		}
-		job.Sudo = job.Sudo || name == "sudo"
-		argv := procArgs(pid)
-		job.Processes = append(job.Processes, ForegroundProcess{
-			PID:     pid,
-			Name:    name,
-			Argv:    argv,
-			Cmdline: strings.Join(argv, " "),
-		})
-	}
-	return job
+	return g, false, nil
 }
 
 // groupPids lists the pids in process group pgid using the proc_info
 // syscall directly (libproc's proc_listpids is a thin wrapper over
 // proc_info(PROC_LISTPIDS), so no cgo is required).
-func groupPids(pgid int) []int {
+func groupPids(pgid int) ([]int, bool) {
 	const (
 		callListPids = 1 // PROC_LISTPIDS
 		typePgrpOnly = 2 // PROC_PGRP_ONLY
@@ -176,18 +174,23 @@ func groupPids(pgid int) []int {
 		n, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, callListPids,
 			typePgrpOnly, uintptr(pgid), 0,
 			uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)*4)) // SAFETY: proc_info の同期呼び出しに空でない int32 配列と、要素数を 4 倍したバイト長を渡す。
-		if errno != 0 || n <= 0 {
-			return nil
+		if errno != 0 {
+			return nil, false
+		}
+		if n <= 0 {
+			return nil, true
 		}
 		if int(n) < capacity {
-			out := make([]int, n)
-			for i := range out {
-				out[i] = int(buf[i])
+			out := make([]int, 0, n)
+			for i := range int(n) {
+				if buf[i] > 0 {
+					out = append(out, int(buf[i]))
+				}
 			}
-			return out
+			return out, true
 		}
 	}
-	return nil
+	return nil, false
 }
 
 func lineEditing(fd int) bool {
