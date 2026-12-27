@@ -21,6 +21,7 @@ struct ViewerHost: View {
                             .padding(8)
                             .noteSurface()
                             .accessibilityIdentifier("viewer.notice")
+                            .background(TestMark(id: "mark.viewer.notice"))
                     }
                     if let message = viewer.message {
                         Text(message)
@@ -42,11 +43,13 @@ struct ViewerHost: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(role: .close) { viewer.close() }
                         .accessibilityIdentifier("viewer.close")
+                        .background(TestMark(id: "mark.viewer.close"))
                 }
                 if let item = shownItem {
                     ToolbarItem(placement: .principal) {
                         Text(item.remaining)
                             .accessibilityIdentifier("viewer.remaining")
+                            .background(TestMark(id: "mark.viewer.remaining"))
                     }
                     ToolbarItem(placement: .topBarTrailing) {
                         ExportButton(viewer: viewer)

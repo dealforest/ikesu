@@ -15,6 +15,7 @@ struct VideoPlayerView: View {
             Button(sound ? "音を消す" : "音を出す") { sound.toggle() }
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier("viewer.sound")
+                .background(TestMark(id: "mark.viewer.sound"))
         }
     }
 }
