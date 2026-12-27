@@ -169,6 +169,50 @@ import IkesuFeatures
         XCTAssertEqual(inputs(f.link), [Data("A".utf8)], "上にはじいて離すと、別のキー")
     }
 
+    /// ESC を素早く上へはじく: 指が上にある間は、吹き出し（exit）を出すだけで、何も送らない。離した時に1回だけ送る
+    func testEscapeSwipeSendsExitOnlyOnRelease() async throws {
+        let f = try await operable()
+        let esc = ExtraKeys.fixedRow[0]
+        let press = f.keys.touchDown(esc, y: 100)
+        f.keys.touchMoved(y: 60, press: press)
+        XCTAssertEqual(f.keys.bubble?.key, esc, "350ms を待たずに、何が打たれるかを出す")
+        XCTAssertEqual(f.keys.bubble?.up, true)
+        f.keys.touchMoved(y: 20, press: press)
+        f.w.clock.advance(by: .seconds(1))
+        await settle()
+        XCTAssertTrue(inputs(f.link).isEmpty, "指を離すまで、exit を送らない")
+        f.keys.touchUp(press: press)
+        XCTAssertEqual(inputs(f.link), [Data("exit\r".utf8)])
+        XCTAssertNil(f.keys.bubble)
+    }
+
+    /// 上へはじいた後、元の位置へ戻して離す・途中で止められる: 何も送らない（exit も Esc も）
+    func testEscapeSwipeCanBeTakenBack() async throws {
+        let f = try await operable()
+        let esc = ExtraKeys.fixedRow[0]
+        let press = f.keys.touchDown(esc, y: 100)
+        f.keys.touchMoved(y: 60, press: press)
+        f.keys.touchMoved(y: 98, press: press)
+        XCTAssertEqual(f.keys.bubble?.up, false, "戻すと、吹き出しは「打たない」見た目になる")
+        f.keys.touchUp(press: press)
+        let second = f.keys.touchDown(esc, y: 100)
+        f.keys.touchMoved(y: 60, press: second)
+        f.keys.touchCancelled(press: second)
+        f.keys.touchUp(press: second)
+        XCTAssertTrue(inputs(f.link).isEmpty)
+        XCTAssertNil(f.keys.bubble)
+    }
+
+    /// ESC でないキーの素早いはじきは、今までどおり、その場で送る
+    func testOtherKeysStillSendOnTheSwipe() async throws {
+        let f = try await operable()
+        let press = f.keys.touchDown(popupKey, y: 100)
+        f.keys.touchMoved(y: 60, press: press)
+        XCTAssertEqual(inputs(f.link), [Data("A".utf8)])
+        f.keys.touchUp(press: press)
+        XCTAssertEqual(inputs(f.link), [Data("A".utf8)], "離した時に、もう一度は送らない")
+    }
+
     func testReleaseWithoutSwipeSendsNothingWhenBubbleShown() async throws {
         let f = try await operable()
         f.keys.touchDown(popupKey, y: 100)
@@ -414,6 +458,58 @@ import IkesuFeatures
         XCTAssertEqual(inputs(f.link), [Data("/".utf8), Data("$".utf8)])
         f.keys.touchUp(press: second)
         XCTAssertEqual(inputs(f.link).count, 2, "もう一度離しても打たない")
+    }
+
+    /// ESC を上げている（まだ指を離していない）間に、別の指で次のキーを押しても、exit は送らない。上げていない ESC は、ほかのキーと同じに打つ
+    func testSecondFingerNeverSendsExit() async throws {
+        let f = try await operable()
+        let esc = try XCTUnwrap(ExtraKeys.fixedRow.first)
+        let slash = try XCTUnwrap(ExtraKeys.rows.joined().first { $0.label == "/" })
+        let first = f.keys.touchDown(esc, y: 0)
+        f.keys.touchMoved(y: -40, press: first)
+        let second = f.keys.touchDown(slash, y: 0)
+        XCTAssertNil(f.keys.bubble, "吹き出しも消える")
+        f.keys.touchMoved(y: 0, press: first)
+        f.keys.touchUp(press: first, y: 0)
+        XCTAssertEqual(inputs(f.link), [], "指を離す前に exit が送られた")
+        f.keys.touchUp(press: second, y: 0)
+        XCTAssertEqual(inputs(f.link), [Data("/".utf8)])
+        f.keys.touchDown(esc, y: 0)
+        f.keys.touchDown(slash, y: 0)
+        XCTAssertEqual(inputs(f.link), [Data("/".utf8), Data([0x1B])], "上げていなければ、次を押した時に ESC を打つ")
+    }
+
+    /// 下へ戻した知らせが来ないまま、下で離した時も、exit は送らない（離した所の高さで決め直す）。取り消した後の指の知らせでは、何も起きない
+    func testEscapeUsesTheHeightWhereTheFingerLeaves() async throws {
+        let f = try await operable()
+        let esc = try XCTUnwrap(ExtraKeys.fixedRow.first)
+        let back = f.keys.touchDown(esc, y: 0)
+        f.keys.touchMoved(y: -40, press: back)
+        f.keys.touchUp(press: back, y: -3)
+        XCTAssertEqual(inputs(f.link), [], "戻して離したのに、送られた")
+        XCTAssertNil(f.keys.bubble)
+        let up = f.keys.touchDown(esc, y: 0)
+        f.keys.touchMoved(y: -40, press: up)
+        f.keys.touchUp(press: up, y: -41)
+        XCTAssertEqual(inputs(f.link), [Data("exit\r".utf8)], "上で離したら、1回だけ送る")
+        let gone = f.keys.touchDown(esc, y: 0)
+        f.keys.touchMoved(y: -40, press: gone)
+        f.keys.touchCancelled(press: gone)
+        f.keys.touchUp(press: gone, y: -41)
+        XCTAssertEqual(inputs(f.link).count, 1, "取り消した押しは、離しても打たない")
+        let late = f.keys.touchDown(esc, y: 100)
+        f.keys.touchMoved(y: 80, press: late)
+        XCTAssertNil(f.keys.bubble, "前提: まだ上がっていない")
+        f.keys.touchUp(press: late, y: 70)
+        XCTAssertEqual(inputs(f.link).count, 1, "吹き出しを見せないまま、exit も ESC も送らない")
+        // 押し続けて、まだ選ばれていない色の吹き出しが出ている。離した知らせだけが、上がったと言う
+        let held = f.keys.touchDown(esc, y: 100)
+        f.w.clock.advance(by: .milliseconds(350))
+        try await waitFor { f.keys.bubble != nil }
+        f.keys.touchMoved(y: 80, press: held)
+        XCTAssertEqual(f.keys.bubble?.up, false, "前提: 吹き出しは、まだ選ばれていない色")
+        f.keys.touchUp(press: held, y: 70)
+        XCTAssertEqual(inputs(f.link).count, 1, "選ばれた色を見せないまま、exit も ESC も送らない")
     }
 
     /// くり返すキーを押している間に、前の指を離しても・中断しても、くり返しは続く。自分の指が中断したら止まる

@@ -38,15 +38,18 @@ import IkesuLink
     public var handleLabel: String { KeyPanel.handleLabel(open: open, mods: pendingMods) }   // KeyPanel.handleLabel(open:mods:)
 
     /// 返すのは、この1回の押しの番号。動いた・離した・中断した、は、その番号を付けて知らせる（指が2本重なった時に、前の指の知らせで、後のキーを動かさない）。
-    /// **前のキーを離す前に次のキーを押したら、前のキーを、離した時と同じに終わらせてから始める**（速く打った時に、前のキーが消えない）
+    /// **前のキーを離す前に次のキーを押したら、前のキーを、離した時と同じに終わらせてから始める**（速く打った時に、前のキーが消えない）。
+    /// **例外は、離した時だけ打つキー（ESC の exit）を上げている間**: まだ指を離していないので、打たずに取り消す
     @discardableResult public func touchDown(_ key: ExtraKey, y: Double) -> Int {
-        if pressed != nil { touchUp() }
+        if let before = pressed {
+            if before.popupOnRelease, swipe?.up == true { cancelHold() } else { touchUp() }
+        }
         cancelHold()
         pressNumber += 1
         let number = pressNumber
         pressed = key
         pressTarget = app?.screen.currentTarget()
-        swipe = KeySwipe(hasAlternative: key.popup != nil, threshold: Self.swipeThreshold)
+        swipe = KeySwipe(hasAlternative: key.popup != nil, threshold: Self.swipeThreshold, waitsForRelease: key.popupOnRelease)
         swipe?.down(y: y)
         if KeyRepeat.repeats(key) {
             // くり返すキーは、押した時に1打。最初の1打が .sent の時だけ、くり返しの時計を始める
@@ -78,7 +81,11 @@ import IkesuLink
     public func touchMoved(y: Double, press number: Int? = nil) {
         guard isLatest(number), let key = pressed, let swipe else { return }
         let (changed, press) = swipe.move(y: y, bubbleShown: bubble != nil)
-        if changed, bubble != nil { bubble = Bubble(key: key, up: swipe.up) }
+        if changed {
+            // 離した時だけ打つキー（ESC の exit）は、上がったら、350ms を待たずに吹き出しを出す（離すと何が打たれるかを先に見せる。下へ戻して離せば、何も打たない）
+            if bubble == nil, key.popupOnRelease, swipe.up { stopClock() }
+            if bubble != nil || (key.popupOnRelease && swipe.up) { bubble = Bubble(key: key, up: swipe.up) }
+        }
         // 吹き出しを待たずに素早く上へはじいた: 代わりのキーを、その場で1回だけ打つ
         if press == .alternative, let alt = key.popup {
             clock?.cancel()
@@ -89,9 +96,12 @@ import IkesuLink
         }
     }
 
-    public func touchUp(press number: Int? = nil) {
+    /// y = 離した所の高さ（渡せば、離した時だけ打つキー = ESC は、そこで上か下かを決め直す。動いた知らせが来ないまま、下へ戻して離すことがある。「離すと exit」の吹き出しを見せないまま上で離した時は、何も打たない）
+    public func touchUp(press number: Int? = nil, y: Double? = nil) {
         guard isLatest(number) else { return }
         let shown = bubble != nil
+        let announced = bubble?.up == true   // 「離すと exit」の色の吹き出しを、離す前に見せていたか
+        if let y, pressed?.popupOnRelease == true { _ = swipe?.move(y: y, bubbleShown: bubble != nil) }
         let key = pressed
         let sw = swipe
         let target = pressTarget
@@ -103,6 +113,8 @@ import IkesuLink
         // くり返すキーは、押した時に打ち終えている。離しても打たない
         if KeyRepeat.repeats(key) { return }
         switch sw.release(bubbleShown: shown) {
+        // 離した時だけ打つキー（ESC の exit）は、離した所で初めて上がったと分かった時も、何も打たない（押し続けて出た、まだ選ばれていない色の吹き出しのまま、送らない）
+        if key.popupOnRelease, sw.up, !announced { return }
         case .main?: _ = fire(key.main, press: target, silent: false)
         case .alternative?: if let alt = key.popup { _ = fire(alt, press: target, silent: false) }
         case nil: break

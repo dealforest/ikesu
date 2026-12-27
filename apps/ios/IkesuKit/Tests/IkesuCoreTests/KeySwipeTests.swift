@@ -103,4 +103,37 @@ final class KeySwipeTests: XCTestCase {
         XCTAssertFalse(swipe.move(y: 465, bubbleShown: true).changed)
         XCTAssertTrue(swipe.up)
     }
+
+    // MARK: 離した時だけ打つキー（ESC の exit）
+
+    func testWaitingKeyTypesNothingUntilReleased() {
+        let swipe = KeySwipe(hasAlternative: true, threshold: 24, waitsForRelease: true)
+        swipe.down(y: 500)
+        for y in [480.0, 460, 440, 400] {
+            XCTAssertNil(swipe.move(y: y, bubbleShown: false).press, "動かしただけでは打たない")
+        }
+        XCTAssertEqual(swipe.release(bubbleShown: true), .alternative)
+        XCTAssertNil(swipe.release(bubbleShown: true), "1回だけ")
+    }
+
+    func testWaitingKeyTypesNothingWhenTheBubbleWasNeverShown() {
+        let swipe = KeySwipe(hasAlternative: true, threshold: 24, waitsForRelease: true)
+        swipe.down(y: 500)
+        XCTAssertTrue(swipe.move(y: 400, bubbleShown: false).changed)
+        XCTAssertNil(swipe.release(bubbleShown: false), "何が打たれるかを見せないまま、打った")
+    }
+
+    func testWaitingKeyBroughtBackDownTypesNothing() {
+        let swipe = KeySwipe(hasAlternative: true, threshold: 24, waitsForRelease: true)
+        swipe.down(y: 500)
+        XCTAssertTrue(swipe.move(y: 460, bubbleShown: false).changed)
+        XCTAssertTrue(swipe.move(y: 499, bubbleShown: true).changed)
+        XCTAssertNil(swipe.release(bubbleShown: true))
+    }
+
+    func testWaitingKeyTapStillTypesTheMainKey() {
+        let swipe = KeySwipe(hasAlternative: true, threshold: 24, waitsForRelease: true)
+        swipe.down(y: 500)
+        XCTAssertEqual(swipe.release(bubbleShown: false), .main)
+    }
 }

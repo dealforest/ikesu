@@ -39,10 +39,10 @@ struct ExtraKeysView: View {
         keys.touchMoved(y: y, press: number)
     }
 
-    func ended(_ keys: ExtraKeysModel) {
+    func ended(_ keys: ExtraKeysModel, y: Double) {
         guard let current = number else { return }
         number = nil
-        keys.touchUp(press: current)
+        keys.touchUp(press: current, y: y)
     }
 
     /// 押している途中なら、止める（番号が残っている時だけ。ended が先に済ませていれば、何もしない）
@@ -97,7 +97,7 @@ struct ExtraKeyButton: View {
                     .onChanged { value in
                         press.moved(key, keys, startY: value.startLocation.y, y: value.location.y)
                     }
-                    .onEnded { _ in press.ended(keys) }
+                    .onEnded { value in press.ended(keys, y: value.location.y) }
             )
             .onChange(of: touching) { _, isTouching in
                 if !isTouching { press.cancelled(keys) }

@@ -13,11 +13,13 @@ public struct ExtraKey: Equatable, Sendable {
     public let main: ScreenKey
     public let popupLabel: String?        // 上へはじいたときのキーの表示（無ければ nil）
     public let popup: ScreenKey?
-    public init(label: String, main: ScreenKey, popupLabel: String? = nil, popup: ScreenKey? = nil) {
+    public let popupOnRelease: Bool       // 上へはじいたときのキーを、指を離した時だけ打つ（取り消せない操作 = ESC の exit だけ。ほかのキーは、はじいたその場で打つ）
+    public init(label: String, main: ScreenKey, popupLabel: String? = nil, popup: ScreenKey? = nil, popupOnRelease: Bool = false) {
         self.label = label
         self.main = main
         self.popupLabel = popupLabel
         self.popup = popup
+        self.popupOnRelease = popupOnRelease
     }
 }
 public enum ExtraKeys {
@@ -54,10 +56,10 @@ public enum ExtraKeys {
             ],
         ]
     }
-    // いつも出ている段のキー: ESC（上へはじくと exit と Enter）・🎤・⏎（K/ScreenActivity.kt:500-504。間に入力欄が入る）
+    // いつも出ている段のキー: ESC（上へはじいて離すと exit と Enter。Android は、はじいたその場で打つ）・🎤・⏎（K/ScreenActivity.kt:500-504。間に入力欄が入る）
     public static var fixedRow: [ExtraKey] {
         [
-            ExtraKey(label: "ESC", main: .code(.escape, mods: []), popupLabel: "exit", popup: .bytes(Data("exit\r".utf8))),
+            ExtraKey(label: "ESC", main: .code(.escape, mods: []), popupLabel: "exit", popup: .bytes(Data("exit\r".utf8)), popupOnRelease: true),
             ExtraKey(label: "🎤", main: .action(.voice)),
             ExtraKey(label: "⏎", main: .action(.submit)),
         ]

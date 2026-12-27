@@ -80,6 +80,8 @@ final class ExtraKeysTests: XCTestCase {
         XCTAssertEqual(row[0].popupLabel, "exit")
         // 上へはじくと exit と Enter（exit の4文字 + CR）。
         XCTAssertEqual(row[0].popup, .bytes(Data("exit\r".utf8)))
+        // 指を離した時だけ打つのは、ESC の exit だけ
+        XCTAssertEqual((row + ExtraKeys.rows.flatMap { $0 }).filter(\.popupOnRelease).map(\.label), ["ESC"])
         XCTAssertEqual(row[1].main, .action(.voice))
         XCTAssertEqual(row[2].main, .action(.submit))
         XCTAssertNil(row[2].popup)
