@@ -44,14 +44,14 @@ func (s *Server) guardApprover(req *api.Request) api.Response {
 	fail := func(err error) api.Response { return api.Failure(req.ID, "guard_approver", err.Error()) }
 	switch p.Op {
 	case "attest":
-		result.Bridge = s.guardBridgeMatches(req.PeerPID)
-		if !result.Bridge && p.Ticket != "" && s.guardAnswerHuman(req.PeerPID, false, false) == nil {
+		result.Bridge = s.guardBridgeMatchesPeer(req.PeerPID, req.PeerStart)
+		if !result.Bridge && p.Ticket != "" && s.guardAnswerHumanPeer(req.PeerPID, req.PeerStart, false, false) == nil {
 			if text, ok := s.useGuardTicket(p, time.Now()); ok {
 				result.Bridge, result.Text = true, &text
 			}
 		}
 	case "ticket":
-		if denied := s.guardAnswerHuman(req.PeerPID, false, false); denied != nil {
+		if denied := s.guardAnswerHumanPeer(req.PeerPID, req.PeerStart, false, false); denied != nil {
 			return api.Failure(req.ID, denied.Code, denied.Message)
 		}
 		if !req.DesktopApp {
@@ -81,7 +81,7 @@ func (s *Server) guardApprover(req *api.Request) api.Response {
 			denied = s.guardHumanTerminal(req.PeerPID)
 		} else {
 			// 外すのは権限を減らすだけなので、ペイン・job の外であればよい（端末は要らない）。
-			denied = s.guardAnswerHuman(req.PeerPID, false, false)
+			denied = s.guardAnswerHumanPeer(req.PeerPID, req.PeerStart, false, false)
 		}
 		if denied != nil {
 			return api.Failure(req.ID, denied.Code, denied.Message)

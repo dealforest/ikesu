@@ -29,8 +29,10 @@ type guardBridgeProcess struct {
 
 // Replaced only by tests.
 var (
-	guardBridgeLog      io.Writer = os.Stderr
-	lookAtBridgeProcess           = guard.ApprovalProcess
+	guardBridgeLog          io.Writer = os.Stderr
+	lookAtBridgeProcess               = guard.ApprovalProcess
+	bridgeExecutableMatches           = matchingExecutable
+	bridgeProcArgs                    = guardProcArgs
 )
 
 // logGuardBridge leaves the steps of a bridge's start in the server's log. A
@@ -246,6 +248,10 @@ func (s *Server) registerGuardBridge(pid int, started string, launch guardBridge
 }
 
 func (s *Server) guardBridgeMatches(peer int) bool {
+	return s.guardBridgeMatchesPeer(peer, "")
+}
+
+func (s *Server) guardBridgeMatchesPeer(peer int, peerStart string) bool {
 	s.guardBridgeMu.Lock()
 	if len(s.guardBridges) == 0 {
 		s.guardBridgeMu.Unlock()
@@ -254,19 +260,33 @@ func (s *Server) guardBridgeMatches(peer int) bool {
 	bridges := maps.Clone(s.guardBridges)
 	s.guardBridgeMu.Unlock()
 
-	p, pid, err := ancestryToBridge(peer, bridges, lookAtBridgeProcess)
+	p, pid, err := ancestryToBridge(peer, peerStart, bridges, lookAtBridgeProcess)
 	if err != nil {
 		return false
 	}
-	if !matchingExecutable(pid, p.Binary) {
-		return false
+	matchesImage := func() bool {
+		if !bridgeExecutableMatches(pid, p.Binary) {
+			return false
+		}
+		argv := guardArgv(bridgeProcArgs(pid))
+		return len(argv) == 4 && slices.Equal(argv[1:], []string{"bridge", p.Kind, "run"})
 	}
-	argv := guardArgv(guardProcArgs(pid))
-	if len(argv) != 4 || !slices.Equal(argv[1:], []string{"bridge", p.Kind, "run"}) {
-		return false
+	for range 2 {
+		if !matchesImage() {
+			return false
+		}
 	}
 	_, start, err := lookAtBridgeProcess(pid)
-	return err == nil && start == p.Start
+	if err != nil || start != p.Start {
+		return false
+	}
+	if peerStart != "" && pid != peer {
+		_, pStart, pErr := lookAtBridgeProcess(peer)
+		if pErr != nil || pStart != peerStart {
+			return false
+		}
+	}
+	return true
 }
 
 func isSpaceOption(o api.DecisionOption) bool {
@@ -296,7 +316,14 @@ func withoutDayAllow(options []api.DecisionOption) []api.DecisionOption {
 
 // guardInsidePane は、peer がペイン・job の中にいるか（確かめられないときも中と見なす）。
 func (s *Server) guardInsidePane(peer int) bool {
+	return s.guardInsidePanePeer(peer, "")
+}
+
+func (s *Server) guardInsidePanePeer(peer int, peerStart string) bool {
 	prov, err := s.guardProvenance(peer)
+	if err == nil && peerStart != "" && prov.chain[0].start != peerStart {
+		return true
+	}
 	return err != nil || prov.pane != 0 || prov.inJob
 }
 
@@ -304,17 +331,26 @@ func (s *Server) guardInsidePane(peer int) bool {
 // したことを見せない（AI には、承認されたことだけが分かる。2026-12-25 店長の決定）。
 // 返事を待つ guard 自身の decision.wait だけは、これを通さない（Request.GuardWaits）。
 func (s *Server) guardDecisionForPeer(d api.Decision, peer int) api.Decision {
-	return s.guardDecisionView(peer)(d)
+	return s.guardDecisionViewPeer(peer, "")(d)
+}
+
+func (s *Server) guardDecisionForPeerStart(d api.Decision, peer int, peerStart string) api.Decision {
+	return s.guardDecisionViewPeer(peer, peerStart)(d)
 }
 
 // guardSeesPane は、peer から任せる選択肢を隠すべきか。テストは、調べた回数を数えるために差し替える。
 var guardSeesPane = func(s *Server, peer int) bool { return !s.guardBridgeMatches(peer) && s.guardInsidePane(peer) }
 
-// guardDecisionView は、1回の返事に載せる判断待ちの全部に使う guardDecisionForPeer。peer の居場所は、
+// guardDecisionViewPeer は、1回の返事に載せる判断待ちの全部に使う guardDecisionForPeer。peer の居場所は、
 // 要る判断待ちが初めて来た時に1回だけ調べる。一覧の全件で調べ直すと、画面の処理が何秒も止まる。
 // 結果を次の要求へ持ち越さないよう、要求のたびに作り直す。
-func (s *Server) guardDecisionView(peer int) func(api.Decision) api.Decision {
-	inside := sync.OnceValue(func() bool { return guardSeesPane(s, peer) })
+func (s *Server) guardDecisionViewPeer(peer int, peerStart string) func(api.Decision) api.Decision {
+	inside := sync.OnceValue(func() bool {
+		if peerStart == "" {
+			return guardSeesPane(s, peer)
+		}
+		return !s.guardBridgeMatchesPeer(peer, peerStart) && s.guardInsidePanePeer(peer, peerStart)
+	})
 	return func(d api.Decision) api.Decision {
 		if d.Kind != "command_guard" || !slices.ContainsFunc(d.Options, isSpaceOption) || !inside() {
 			return d
@@ -338,10 +374,14 @@ func withoutSpaceGrant(d api.Decision) api.Decision {
 }
 
 func (s *Server) guardEventForPeer(env api.EventEnvelope, peer int) api.EventEnvelope {
+	return s.guardEventForPeerStart(env, peer, "")
+}
+
+func (s *Server) guardEventForPeerStart(env api.EventEnvelope, peer int, peerStart string) api.EventEnvelope {
 	if strings.HasPrefix(env.Event, "decision_") {
 		var d api.Decision
 		if json.Unmarshal(env.Data, &d) == nil && d.Kind == "command_guard" {
-			env.Data = api.MarshalParams(s.guardDecisionForPeer(d, peer))
+			env.Data = api.MarshalParams(s.guardDecisionForPeerStart(d, peer, peerStart))
 		}
 	}
 	return env

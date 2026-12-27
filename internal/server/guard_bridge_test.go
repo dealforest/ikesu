@@ -334,6 +334,7 @@ func TestGuardBridgeMatchesWhileOldServerEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	bridgeID := identityOf(t, bridgePID)
+	childID := identityOf(t, childPID)
 	s := &Server{
 		executable: bash,
 		guardBridges: map[int]guardBridgeProcess{
@@ -342,7 +343,13 @@ func TestGuardBridgeMatchesWhileOldServerEnds(t *testing.T) {
 	}
 
 	real := lookAtBridgeProcess
-	t.Cleanup(func() { lookAtBridgeProcess = real })
+	realExe := bridgeExecutableMatches
+	realArgs := bridgeProcArgs
+	t.Cleanup(func() {
+		lookAtBridgeProcess = real
+		bridgeExecutableMatches = realExe
+		bridgeProcArgs = realArgs
+	})
 
 	// Reparenting of the bridge's parent link and disappearance of ancestors above
 	// the bridge must not reject the bridge or its child.
@@ -360,12 +367,18 @@ func TestGuardBridgeMatchesWhileOldServerEnds(t *testing.T) {
 		}
 		return parent, start, err
 	}
-	for name, peer := range map[string]int{"bridge": bridgePID, "child": childPID} {
-		if !s.guardBridgeMatches(peer) {
+	for name, tc := range map[string]struct {
+		pid   int
+		start string
+	}{
+		"bridge": {bridgePID, bridgeID.start},
+		"child":  {childPID, childID.start},
+	} {
+		if !s.guardBridgeMatchesPeer(tc.pid, tc.start) {
 			t.Fatalf("%s rejected while ancestors above bridge were changing", name)
 		}
-		if err := s.guardAnswerHuman(peer, false, true); err != nil {
-			t.Fatalf("%s guardAnswerHuman failed: %v", name, err)
+		if err := s.guardAnswerHumanPeer(tc.pid, tc.start, false, true); err != nil {
+			t.Fatalf("%s guardAnswerHumanPeer failed: %v", name, err)
 		}
 	}
 	decision := api.Decision{
@@ -375,9 +388,50 @@ func TestGuardBridgeMatchesWhileOldServerEnds(t *testing.T) {
 			{ID: "space_10m", Label: "10m", Role: "approve"},
 		},
 	}
-	if got := s.guardDecisionForPeer(decision, bridgePID); len(got.Options) != 2 {
+	if got := s.guardDecisionForPeerStart(decision, bridgePID, bridgeID.start); len(got.Options) != 2 {
 		t.Fatalf("bridge lost space options during handoff: %+v", got.Options)
 	}
+
+	// Fail closed when peerStart does not match the current process (PID reused
+	// after API entry check by a registered bridge or its child).
+	lookAtBridgeProcess = real
+	if s.guardBridgeMatchesPeer(bridgePID, "1:1") {
+		t.Fatal("stale peerStart was accepted on bridge pid")
+	}
+	if s.guardBridgeMatchesPeer(childPID, "1:1") {
+		t.Fatal("stale peerStart was accepted on bridge child pid")
+	}
+	if err := s.guardAnswerHumanPeer(bridgePID, "1:1", false, true); err == nil {
+		t.Fatal("stale peerStart passed guardAnswerHumanPeer on bridge pid")
+	}
+
+	// Fail closed when executable or argv changes between the two image checks
+	// (simulating an in-place exec with the same PID and start time).
+	exeCalls := 0
+	bridgeExecutableMatches = func(pid int, path string) bool {
+		exeCalls++
+		if exeCalls >= 2 {
+			return false
+		}
+		return realExe(pid, path)
+	}
+	if s.guardBridgeMatchesPeer(bridgePID, bridgeID.start) {
+		t.Fatal("bridge whose executable changed between image checks was accepted")
+	}
+	bridgeExecutableMatches = realExe
+
+	argCalls := 0
+	bridgeProcArgs = func(pid int) []string {
+		argCalls++
+		if argCalls >= 2 {
+			return []string{bash, "other"}
+		}
+		return realArgs(pid)
+	}
+	if s.guardBridgeMatchesPeer(bridgePID, bridgeID.start) {
+		t.Fatal("bridge whose argv changed between image checks was accepted")
+	}
+	bridgeProcArgs = realArgs
 
 	// Fail closed if the child's parent changes during verification.
 	childLooks := 0
@@ -391,7 +445,7 @@ func TestGuardBridgeMatchesWhileOldServerEnds(t *testing.T) {
 		}
 		return parent, start, err
 	}
-	if s.guardBridgeMatches(childPID) {
+	if s.guardBridgeMatchesPeer(childPID, childID.start) {
 		t.Fatal("child whose parent changed during verification was accepted")
 	}
 
@@ -408,7 +462,7 @@ func TestGuardBridgeMatchesWhileOldServerEnds(t *testing.T) {
 		}
 		return parent, start, err
 	}
-	if s.guardBridgeMatches(bridgePID) {
+	if s.guardBridgeMatchesPeer(bridgePID, bridgeID.start) {
 		t.Fatal("bridge whose start changed on final re-check was accepted")
 	}
 
@@ -418,14 +472,14 @@ func TestGuardBridgeMatchesWhileOldServerEnds(t *testing.T) {
 		executable:   bash,
 		guardBridges: map[int]guardBridgeProcess{bridgePID: {Kind: "slack", Start: bridgeID.start, Binary: bash}},
 	}
-	if sWrongKind.guardBridgeMatches(bridgePID) {
+	if sWrongKind.guardBridgeMatchesPeer(bridgePID, bridgeID.start) {
 		t.Fatal("bridge with mismatched kind was accepted")
 	}
 	sWrongBin := &Server{
 		executable:   bash,
 		guardBridges: map[int]guardBridgeProcess{bridgePID: {Kind: "android", Start: bridgeID.start, Binary: "/nonexistent/ikesu"}},
 	}
-	if sWrongBin.guardBridgeMatches(bridgePID) {
+	if sWrongBin.guardBridgeMatchesPeer(bridgePID, bridgeID.start) {
 		t.Fatal("bridge with mismatched binary was accepted")
 	}
 	if s.guardBridgeMatches(os.Getpid()) {
@@ -434,7 +488,8 @@ func TestGuardBridgeMatchesWhileOldServerEnds(t *testing.T) {
 }
 
 // TestGuardBridgeAnswerWhileOldServerEnds exercises real OS reparenting when a
-// retiring parent exits while a registered bridge keeps sending approvals.
+// retiring parent or grandparent exits while a registered bridge keeps sending
+// approvals.
 func TestGuardBridgeAnswerWhileOldServerEnds(t *testing.T) {
 	bash, err := exec.LookPath("bash")
 	if err != nil {
@@ -444,97 +499,98 @@ func TestGuardBridgeAnswerWhileOldServerEnds(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "bridge"), []byte("echo $$\nsleep 60\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for attempt := range 5 {
-		retiring := exec.Command(bash, "-c", `
-			`+bash+` -c 'echo $$; `+bash+` bridge android run & sleep 60' &
-			read line
-			exit 0
-		`)
-		retiring.Dir = dir
-		retiring.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-		in, err := retiring.StdinPipe()
-		if err != nil {
-			t.Fatal(err)
-		}
-		out, err := retiring.StdoutPipe()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := retiring.Start(); err != nil {
-			t.Fatal(err)
-		}
-		pgid := retiring.Process.Pid
-		cleanup := func() {
-			_ = syscall.Kill(-pgid, syscall.SIGKILL)
-		}
-		t.Cleanup(cleanup)
-		reader := bufio.NewReader(out)
-		supLine, err := reader.ReadString('\n')
-		if err != nil {
-			_ = in.Close()
-			cleanup()
-			_ = retiring.Wait()
-			t.Fatal(err)
-		}
-		bridgeLine, err := reader.ReadString('\n')
-		if err != nil {
-			_ = in.Close()
-			cleanup()
-			_ = retiring.Wait()
-			t.Fatal(err)
-		}
-		if _, err := strconv.Atoi(strings.TrimSpace(supLine)); err != nil {
-			_ = in.Close()
-			cleanup()
-			_ = retiring.Wait()
-			t.Fatal(err)
-		}
-		bridgePID, err := strconv.Atoi(strings.TrimSpace(bridgeLine))
-		if err != nil {
-			_ = in.Close()
-			cleanup()
-			_ = retiring.Wait()
-			t.Fatal(err)
-		}
-		bridgeID := identityOf(t, bridgePID)
-		s := &Server{
-			executable: bash,
-			guardBridges: map[int]guardBridgeProcess{
-				bridgePID: {Kind: "android", Start: bridgeID.start, Binary: bash},
-			},
-		}
-		if err := s.guardAnswerHuman(bridgePID, false, true); err != nil {
-			cleanup()
-			_ = in.Close()
-			_ = retiring.Wait()
-			t.Fatalf("attempt %d: before retiring exit: %v", attempt, err)
-		}
-		_ = in.Close()
-		done := make(chan struct{})
-		go func() {
-			_ = retiring.Wait()
-			close(done)
-		}()
-		var deniedErr *api.Error
-		for {
-			if err := s.guardAnswerHuman(bridgePID, false, true); err != nil {
-				deniedErr = err
-				break
+	for _, tc := range []struct {
+		name         string
+		script       string
+		directParent bool
+	}{
+		{
+			name:   "grandparent exits",
+			script: bash + ` -c '` + bash + ` bridge android run & sleep 60' & read line; exit 0`,
+		},
+		{
+			name:         "direct parent exits",
+			script:       bash + ` bridge android run & read line; exit 0`,
+			directParent: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for attempt := range 5 {
+				retiring := exec.Command(bash, "-c", tc.script)
+				retiring.Dir = dir
+				retiring.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+				in, err := retiring.StdinPipe()
+				if err != nil {
+					t.Fatal(err)
+				}
+				out, err := retiring.StdoutPipe()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := retiring.Start(); err != nil {
+					t.Fatal(err)
+				}
+				retiringPID := retiring.Process.Pid
+				cleanup := func() { _ = syscall.Kill(-retiringPID, syscall.SIGKILL) }
+				t.Cleanup(cleanup)
+				bridgeLine, err := bufio.NewReader(out).ReadString('\n')
+				if err != nil {
+					cleanup()
+					t.Fatal(err)
+				}
+				bridgePID, err := strconv.Atoi(strings.TrimSpace(bridgeLine))
+				if err != nil {
+					cleanup()
+					t.Fatal(err)
+				}
+				bridgeID := identityOf(t, bridgePID)
+				s := &Server{
+					executable: bash,
+					guardBridges: map[int]guardBridgeProcess{
+						bridgePID: {Kind: "android", Start: bridgeID.start, Binary: bash},
+					},
+				}
+				if err := s.guardAnswerHumanPeer(bridgePID, bridgeID.start, false, true); err != nil {
+					cleanup()
+					t.Fatalf("attempt %d: before retiring exit: %v", attempt, err)
+				}
+				if err := in.Close(); err != nil {
+					cleanup()
+					t.Fatal(err)
+				}
+				done := make(chan struct{})
+				go func() {
+					_ = retiring.Wait()
+					close(done)
+				}()
+				var deniedErr *api.Error
+				for {
+					if err := s.guardAnswerHumanPeer(bridgePID, bridgeID.start, false, true); err != nil {
+						deniedErr = err
+						break
+					}
+					select {
+					case <-done:
+						goto afterExit
+					default:
+					}
+				}
+			afterExit:
+				<-done
+				if tc.directParent {
+					if parent, _, err := lookAtBridgeProcess(bridgePID); err != nil || parent == retiringPID {
+						cleanup()
+						t.Fatalf("attempt %d: bridge did not reparent off exited parent %d (parent=%d err=%v)", attempt, retiringPID, parent, err)
+					}
+				}
+				if deniedErr == nil {
+					deniedErr = s.guardAnswerHumanPeer(bridgePID, bridgeID.start, false, true)
+				}
+				cleanup()
+				if deniedErr != nil {
+					t.Fatalf("attempt %d: registered bridge approval was denied while retiring server ended: %v", attempt, deniedErr)
+				}
 			}
-			select {
-			case <-done:
-				goto afterExit
-			default:
-			}
-		}
-	afterExit:
-		<-done
-		if deniedErr == nil {
-			deniedErr = s.guardAnswerHuman(bridgePID, false, true)
-		}
-		cleanup()
-		if deniedErr != nil {
-			t.Fatalf("attempt %d: registered bridge approval was denied while retiring server ended: %v", attempt, deniedErr)
-		}
+		})
 	}
 }

@@ -4869,6 +4869,34 @@
       {
         "kind": "discarded-error",
         "path": "internal/server/guard_bridge_test.go",
+        "decl": "TestGuardBridgeAnswerWhileOldServerEnds",
+        "ordinal": 1,
+        "text": "syscall.Kill(-retiringPID, syscall.SIGKILL)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_bridge_test.go",
+        "decl": "TestGuardBridgeAnswerWhileOldServerEnds",
+        "ordinal": 2,
+        "text": "retiring.Wait()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_bridge_test.go",
+        "decl": "TestGuardBridgeMatchesWhileOldServerEnds",
+        "ordinal": 1,
+        "text": "in.Close()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_bridge_test.go",
+        "decl": "TestGuardBridgeMatchesWhileOldServerEnds",
+        "ordinal": 2,
+        "text": "cmd.Wait()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_bridge_test.go",
         "decl": "TestGuardBridgeRefusesOthers",
         "ordinal": 1,
         "text": "pane.Process.Kill()"

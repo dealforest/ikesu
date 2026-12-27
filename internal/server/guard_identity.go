@@ -126,12 +126,14 @@ func readAncestry(peer int, top processIdentity, process func(int) (int, string,
 }
 
 // ancestryToBridge checks the ancestry from peer up to (and including) a
-// registered bridge in bridges. What is above the matched bridge (such as the
-// job supervisor or a retiring server ending right after a live handoff) is not
-// inspected, so reparenting above the bridge does not break verification. Every
-// process strictly below the bridge must keep both parent and start across two
-// looks, and the matched bridge itself must keep its registered start.
-func ancestryToBridge(peer int, bridges map[int]guardBridgeProcess, process func(int) (int, string, error)) (guardBridgeProcess, int, error) {
+// registered bridge in bridges. When peerStart is non-empty, peer itself must
+// still belong to that process generation. What is above the matched bridge
+// (such as the job supervisor or a retiring server ending right after a live
+// handoff) is not inspected, so reparenting above the bridge does not break
+// verification. Every process strictly below the bridge must keep both parent
+// and start across two looks, and the matched bridge itself must keep its
+// registered start.
+func ancestryToBridge(peer int, peerStart string, bridges map[int]guardBridgeProcess, process func(int) (int, string, error)) (guardBridgeProcess, int, error) {
 	if peer <= 1 || len(bridges) == 0 {
 		return guardBridgeProcess{}, 0, errNotUnder
 	}
@@ -147,6 +149,9 @@ func ancestryToBridge(peer int, bridges map[int]guardBridgeProcess, process func
 		parent, start, err := process(pid)
 		if err != nil || parent < 1 || start == "" {
 			return guardBridgeProcess{}, 0, fmt.Errorf("cannot inspect process ancestry")
+		}
+		if pid == peer && peerStart != "" && start != peerStart {
+			return guardBridgeProcess{}, 0, errNotPeer
 		}
 		if len(below) > 0 && !guardStartBefore(start, below[len(below)-1].start) {
 			return guardBridgeProcess{}, 0, fmt.Errorf("process ancestry generation order is inconsistent")

@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"maps"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -127,21 +128,22 @@ func TestAncestryToBridge(t *testing.T) {
 	// Succeeds when processes above the bridge (or the bridge's own parent link)
 	// change or exit right after a handoff, for both the bridge itself and its descendants.
 	for _, tc := range []struct {
-		name  string
-		peer  int
-		table table
+		name      string
+		peer      int
+		peerStart string
+		table     table
 	}{
-		{"bridge itself while supervisor reparents", bridge, table{moves: supervisor}},
-		{"bridge itself while bridge reparents", bridge, table{moves: bridge}},
-		{"bridge itself while old server is gone", bridge, table{blind: before}},
-		{"bridge itself while supervisor is gone", bridge, table{blind: supervisor}},
-		{"bridge child while supervisor reparents", child, table{moves: supervisor}},
-		{"bridge child while bridge reparents", child, table{moves: bridge}},
-		{"bridge child while old server is gone", child, table{blind: before}},
-		{"bridge grandchild while old server is gone", grand, table{blind: before}},
+		{"bridge itself while supervisor reparents", bridge, "3", table{moves: supervisor}},
+		{"bridge itself while bridge reparents", bridge, "3", table{moves: bridge}},
+		{"bridge itself while old server is gone", bridge, "3", table{blind: before}},
+		{"bridge itself while supervisor is gone", bridge, "", table{blind: supervisor}},
+		{"bridge child while supervisor reparents", child, "4", table{moves: supervisor}},
+		{"bridge child while bridge reparents", child, "4", table{moves: bridge}},
+		{"bridge child while old server is gone", child, "4", table{blind: before}},
+		{"bridge grandchild while old server is gone", grand, "5", table{blind: before}},
 	} {
 		t.Run("ok/"+tc.name, func(t *testing.T) {
-			got, pid, err := ancestryToBridge(tc.peer, bridges, look(tc.table))
+			got, pid, err := ancestryToBridge(tc.peer, tc.peerStart, bridges, look(tc.table))
 			if err != nil || pid != bridge || got.Kind != "android" {
 				t.Fatalf("got (%+v, %d, %v), want android pid %d", got, pid, err, bridge)
 			}
@@ -154,31 +156,43 @@ func TestAncestryToBridge(t *testing.T) {
 	}
 
 	// Fail-closed cases: anything at or below the bridge changing, unreadable,
-	// out of generation order, cyclic, or outside the registered bridge set.
+	// out of generation order, cyclic, mismatched peerStart, or outside the registered bridge set.
 	for _, tc := range []struct {
-		name    string
-		peer    int
-		bridges map[int]guardBridgeProcess
-		table   table
+		name      string
+		peer      int
+		peerStart string
+		bridges   map[int]guardBridgeProcess
+		table     table
+		wantSub   string
+		wantErr   error
 	}{
-		{"bridge swapped on second look", bridge, bridges, table{swaps: bridge}},
-		{"bridge unreadable", bridge, bridges, table{blind: bridge}},
-		{"bridge start mismatch", bridge, bridges, table{start: map[int]string{bridge: "9"}}},
-		{"bridge empty registered start", bridge, map[int]guardBridgeProcess{bridge: {Kind: "android", Start: ""}}, table{}},
-		{"child reparents during check", child, bridges, table{moves: child}},
-		{"child swapped during check", child, bridges, table{swaps: child}},
-		{"child unreadable", child, bridges, table{blind: child}},
-		{"grandchild parent reparents", grand, bridges, table{moves: child}},
-		{"generation order inverted", child, bridges, table{start: map[int]string{bridge: "5", child: "4"}}},
-		{"cyclic ancestry", child, bridges, table{parent: map[int]int{child: grand, grand: child}}},
-		{"process above bridge", supervisor, bridges, table{}},
-		{"unrelated process", stranger, bridges, table{}},
-		{"empty bridge map", bridge, nil, table{}},
-		{"invalid peer pid", 1, bridges, table{}},
+		{"bridge swapped on second look", bridge, "3", bridges, table{swaps: bridge}, "", nil},
+		{"bridge unreadable", bridge, "3", bridges, table{blind: bridge}, "", nil},
+		{"bridge start mismatch", bridge, "", bridges, table{start: map[int]string{bridge: "9"}}, "", nil},
+		{"bridge peerStart mismatch after pid reuse", bridge, "2", bridges, table{}, "", errNotPeer},
+		{"child peerStart mismatch after pid reuse", child, "2", bridges, table{}, "", errNotPeer},
+		{"bridge empty registered start", bridge, "", map[int]guardBridgeProcess{bridge: {Kind: "android", Start: ""}}, table{}, "", nil},
+		{"child reparents during check", child, "4", bridges, table{moves: child}, "", nil},
+		{"child swapped during check", child, "4", bridges, table{swaps: child}, "", nil},
+		{"child unreadable", child, "4", bridges, table{blind: child}, "", nil},
+		{"grandchild parent reparents", grand, "5", bridges, table{moves: child}, "", nil},
+		{"generation order inverted", child, "4", bridges, table{start: map[int]string{bridge: "5", child: "4"}}, "generation order", nil},
+		{"cyclic ancestry", child, "4", bridges, table{parent: map[int]int{child: grand, grand: child}, start: map[int]string{child: "4", grand: "4"}}, "cyclic", nil},
+		{"process above bridge", supervisor, "2", bridges, table{}, "", errNotUnder},
+		{"unrelated process", stranger, "6", bridges, table{}, "", errNotUnder},
+		{"empty bridge map", bridge, "3", nil, table{}, "", errNotUnder},
+		{"invalid peer pid", 1, "", bridges, table{}, "", errNotUnder},
 	} {
 		t.Run("fail/"+tc.name, func(t *testing.T) {
-			if got, pid, err := ancestryToBridge(tc.peer, tc.bridges, look(tc.table)); err == nil {
+			got, pid, err := ancestryToBridge(tc.peer, tc.peerStart, tc.bridges, look(tc.table))
+			if err == nil {
 				t.Fatalf("expected failure, got (%+v, %d)", got, pid)
+			}
+			if tc.wantSub != "" && !strings.Contains(err.Error(), tc.wantSub) {
+				t.Fatalf("err = %q, want substring %q", err.Error(), tc.wantSub)
+			}
+			if tc.wantErr != nil && !errors.Is(err, tc.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tc.wantErr)
 			}
 		})
 	}
