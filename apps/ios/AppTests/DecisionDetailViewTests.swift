@@ -882,7 +882,7 @@ import IkesuFeatures
     /// 始められなかった理由の文が出ると、🎤 の部品の幅が広がる。出ていない時は広がらない
     func testVoiceMessageWidensButton() async throws {
         let (app, w, _, panel, voice) = try await fixture([decisionItem("d0")])
-        w.speech.accessGranted = false
+        w.speech.readiness = .denied
         panel.open(id: app.store.items[0].id)
         let detail = try XCTUnwrap(panel.detail)
         let host = UIHostingController(rootView: VoiceButton(voice: voice, owner: .comment(decisionId: detail.decisionId),

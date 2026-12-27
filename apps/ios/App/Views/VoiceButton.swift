@@ -2,7 +2,7 @@ import SwiftUI
 import IkesuFeatures
 
 /// 🎤。押せるかは voice.buttonEnabled(for:canStart:) の1つだけで決める。自分の録音中は「止める」。
-/// start は同期（呼ぶ側は Task で包まない）。止めるときだけ voice.stop() を Task で待つ。
+/// start と stop は同期（呼ぶ側は Task で包まない）。止めるのは voice.stopTapped() が、押した時点で受け付ける。結果は、モデルの中で待つ。
 struct VoiceButton: View {
     let voice: VoiceModel
     let owner: VoiceModel.Owner
@@ -47,7 +47,7 @@ struct VoiceButton: View {
     private var button: some View {
         Button {
             if recordingHere {
-                Task { await voice.stop() }
+                voice.stopTapped()
             } else {
                 start()
             }

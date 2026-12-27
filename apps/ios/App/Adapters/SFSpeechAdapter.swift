@@ -245,6 +245,14 @@ private func makeListener(_ continuation: AsyncStream<RecognitionEvent>.Continua
 
     var isAvailable: Bool { platform.onDeviceAvailable }
 
+    /// 準備: 使えるか（許可より先）→ マイクと音声認識の許可 → 券。許可を聞くのは、ここだけ（使えない端末では聞かない）
+    func prepare() async -> SpeechReadiness {
+        guard isAvailable else { return .unsupported }
+        return await requestAccess() ? .ready(LegacySpeechTicket(adapter: self)) : .denied
+    }
+    /// 古い認識器は、モデルを取り込まない（V8 で、端末内のモデルの取得に替える）
+    func installModel() async throws {}
+
     func requestAccess() async -> Bool {
         guard await platform.requestMicrophone() else { return false }
         guard !Task.isCancelled else { return false }   // 待っている間にやめた: 続きの許可は聞かない
@@ -332,5 +340,32 @@ private func makeListener(_ continuation: AsyncStream<RecognitionEvent>.Continua
     /// 結果を受け取り終えた録音を、待つ一覧から外す
     private func dropSettled() {
         stopping.removeAll { rec in rec.settled.withLock { $0 } }
+    }
+}
+
+/// 古いアダプタを、新しい口に合わせる券（V8 で消える）。1枚で1回
+@MainActor final class LegacySpeechTicket: PreparedSpeech, SpeechRecording {
+    private let adapter: SFSpeechAdapter
+    private var started = false
+    private var cancelled = false
+
+    init(adapter: SFSpeechAdapter) { self.adapter = adapter }
+
+    func start(onEvent: @escaping @MainActor (SpeechEvent) -> Void) throws -> any SpeechRecording {
+        guard !started else { throw SpeechFailure.failed("") }   // 2回目は投げる
+        started = true
+        try adapter.start()   // 失敗した時は、アダプタが先に片付けてある
+        return self
+    }
+    func discard() {}       // 何もしない（まだ何も始めていない）
+    func stopAudio() {}     // 何もしない（古いアダプタは、result() の中で止める。今と同じ）
+    func result() async throws -> String {
+        guard !cancelled else { throw SpeechFailure.failed("") }   // 取り消し済み: 古い停止が後の録音を止めない
+        return try await adapter.stop()
+    }
+    func cancel() {
+        guard !cancelled else { return }   // 2回目からは何もしない
+        cancelled = true
+        adapter.cancel()
     }
 }

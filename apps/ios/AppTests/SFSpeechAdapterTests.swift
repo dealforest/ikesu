@@ -15,6 +15,12 @@ final class SpeechCallLog: Sendable {
 
 struct FakeSpeechError: Error {}
 
+/// 準備の結果が、券（録音できる）か
+private func isReady(_ readiness: SpeechReadiness) -> Bool {
+    if case .ready = readiness { return true }
+    return false
+}
+
 /// 偽の認識の要求。append は音声のスレッドから呼ばれるので、数はロックで数える
 final class FakeRecognitionPort: RecognitionPort {
     private let log: SpeechCallLog
@@ -39,6 +45,12 @@ final class FakeRecognitionPort: RecognitionPort {
     var tapError: Error = FakeSpeechError()
     private(set) var tapBlock: AVAudioNodeTapBlock?
     private(set) var ports: [FakeRecognitionPort] = []
+    /// n 番目の録音の口（無ければ失敗として記録し、落ちない。SpeechAnalyzerAdapterTests の port(_:) と同じ作り）
+    func port(_ n: Int, file: StaticString = #filePath, line: UInt = #line) -> FakeRecognitionPort {
+        if n < ports.count { return ports[n] }
+        XCTFail("ports[\(n)] が無い（作られていない録音の口を、番号で使った）", file: file, line: line)
+        return FakeRecognitionPort(log: log)
+    }
     private(set) var listeners: [@Sendable (RecognitionEvent) -> Void] = []
 
     /// マイクの許可を待っている間に1回行う（待っている間の取り消しの試験）
@@ -382,7 +394,7 @@ struct DeadlineExceeded: Error {}
         let oldText = try await oldStop.value
         XCTAssertEqual(oldText, "古い結果")
         XCTAssertEqual(fake.log.all, startOrder, "古い停止の結果が、新しい録音の tap・エンジン・認識に触った")
-        XCTAssertEqual(fake.ports[1].appendCount, 1, "新しい録音の音が古い結果で止まった")
+        XCTAssertEqual(fake.port(1).appendCount, 1, "新しい録音の音が古い結果で止まった")
         adapter.cancel()
     }
 
@@ -395,7 +407,7 @@ struct DeadlineExceeded: Error {}
             fake.micGranted = c.mic
             fake.recognitionGranted = c.recognition
             let adapter = SFSpeechAdapter(platform: fake)
-            let granted = await adapter.requestAccess()
+            let granted = isReady(await adapter.prepare())
             XCTAssertEqual(granted, c.expected, "マイク \(c.mic)・音声認識 \(c.recognition)")
             let asked = c.mic ? ["mic", "recognition.auth"] : ["mic"]
             XCTAssertEqual(fake.log.all, asked, "許可を求めるだけのはずが、ほかに触った")
@@ -407,7 +419,7 @@ struct DeadlineExceeded: Error {}
         let fake = FakeSpeechPlatform()
         let adapter = SFSpeechAdapter(platform: fake)
         fake.duringMicrophone = { withUnsafeCurrentTask { $0?.cancel() } }
-        let granted = await Task { await adapter.requestAccess() }.value
+        let granted = await Task { isReady(await adapter.prepare()) }.value
         XCTAssertFalse(granted)
         XCTAssertEqual(fake.log.all, ["mic"], "やめた後に、次の許可を聞いた")
     }
@@ -466,11 +478,14 @@ struct DeadlineExceeded: Error {}
         XCTAssertEqual(sink.withLock { $0 }, [.failed("認識の失敗")])
     }
 
-    func testIsAvailableFollowsThePlatform() {
+    /// 端末の中で文字にできない端末は、.unsupported を返し、マイクも音声認識の許可も聞かない
+    func testIsAvailableFollowsThePlatform() async {
         let fake = FakeSpeechPlatform()
         let adapter = SFSpeechAdapter(platform: fake)
         fake.onDeviceAvailable = false
         XCTAssertFalse(adapter.isAvailable)
+        guard case .unsupported = await adapter.prepare() else { return XCTFail("使えない端末は .unsupported") }
+        XCTAssertEqual(fake.log.all, [], "許可を1回も聞かない")
         fake.onDeviceAvailable = true
         XCTAssertTrue(adapter.isAvailable)
     }

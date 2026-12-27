@@ -319,28 +319,64 @@ struct FakePrefs: PreferencesStoring { func double(_ key: String) -> Double? { n
     func deliver(_ text: String) { onText?(text) }
     func fail() { onFailure?() }
 }
-/// 偽の音声。requestAccess・start・stop・cancel の結果を、試験が選ぶ（startFailure・stopFailure は、投げる値。text は、stop が返す文字）
+/// 偽の音声。prepare の答え（readiness。無ければ accessGranted で ready か denied）・券の start・取っ手の結果を、試験が選ぶ（startFailure・stopFailure は、投げる値。text は、結果が返す文字）
 @MainActor final class FakeSpeech: SpeechRecognizing {
-    var isAvailable = true
+    var readiness: SpeechReadiness?
     var accessGranted = true
-    var text = ""   // stop が返す文字（空 = 聞き取れなかった）
+    var text = ""   // 結果が返す文字（空 = 聞き取れなかった）
     var startFailure: SpeechFailure?
     var stopFailure: SpeechFailure?
     var rec: Recorder?
     private(set) var running = false
-    func requestAccess() async -> Bool { accessGranted }
-    func start() throws {
-        if let f = startFailure { running = false; throw f }
-        running = true
-        rec?.add("speech.start")
+    private(set) var prepareCalls = 0
+    private(set) var installCalls = 0
+    var installFailure: Error?
+    func prepare() async -> SpeechReadiness {
+        prepareCalls += 1
+        if let readiness { return readiness }
+        return accessGranted ? .ready(FakeTicket(speech: self)) : .denied
     }
-    func stop() async throws -> String {
-        running = false
-        rec?.add("speech.stop")
-        if let f = stopFailure { throw f }
-        return text
+    func installModel() async throws {
+        installCalls += 1
+        if let installFailure { throw installFailure }
     }
-    func cancel() { running = false; rec?.add("speech.cancel") }
+    fileprivate func started() { running = true; rec?.add("speech.start") }
+    fileprivate func startFailed() { running = false }
+    fileprivate func stopped() { running = false; rec?.add("speech.stop") }
+    fileprivate func cancelled() { running = false; rec?.add("speech.cancel") }
+}
+/// 偽の券。1枚で1回だけ start する（startFailure なら投げる）
+@MainActor final class FakeTicket: PreparedSpeech {
+    private weak var speech: FakeSpeech?
+    private(set) var startCalls = 0
+    private(set) var discardCalls = 0
+    private var used = false
+    init(speech: FakeSpeech) { self.speech = speech }
+    func start(onEvent: @escaping @MainActor (SpeechEvent) -> Void) throws -> any SpeechRecording {
+        startCalls += 1
+        guard let speech, !used else { throw SpeechFailure.failed("券は1回だけ使える") }
+        used = true
+        if let f = speech.startFailure { speech.startFailed(); throw f }
+        speech.started()
+        return FakeRecording(speech: speech)
+    }
+    func discard() { discardCalls += 1 }
+}
+/// 偽の取っ手。stopAudio・result・cancel は、この録音にだけ効く
+@MainActor final class FakeRecording: SpeechRecording {
+    private weak var speech: FakeSpeech?
+    private var finished = false
+    init(speech: FakeSpeech) { self.speech = speech }
+    func stopAudio() { speech?.stopped() }
+    func result() async throws -> String {
+        if let f = speech?.stopFailure { throw f }
+        return speech?.text ?? ""
+    }
+    func cancel() {
+        guard !finished else { return }
+        finished = true
+        speech?.cancelled()
+    }
 }
 @MainActor final class FakeTerminal: TerminalRendering {
     let rec: Recorder; init(_ r: Recorder) { rec = r }
@@ -435,6 +471,8 @@ final class FakeClock: Clock {
             seen.forEach { $0.resume(returning: true) }
         }
     }
+    /// 時刻だけを進める。待っている sleep は起こさない（期限の判定が、結果の側だけで決まる事を見る）。起こすのは advance(by:)
+    func moveTimeOnly(by d: Swift.Duration) { state.withLock { $0.now += d } }
     /// 時刻を進め、期限の来た sleep を、期限の早い順に起こす。**起こした先が次の sleep を始めるのは、この後**（待たない。次の待ちは untilWaiting で待つ）
     func advance(by d: Swift.Duration) {
         let (due, seen): ([CheckedContinuation<Void, any Error>], [CheckedContinuation<Bool, Never>]) = state.withLock { s in
