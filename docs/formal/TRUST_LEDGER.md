@@ -685,9 +685,9 @@ Go 1.27.5、スキーマ 2
 
 ## パッケージ別の捨てた戻り値と解析診断
 
-- linux/amd64 の解析対象は 61 パッケージ（テスト構成を含む）、1978 ファイル。
+- linux/amd64 の解析対象は 61 パッケージ（テスト構成を含む）、1980 ファイル。
 
-- darwin/arm64 の解析対象は 61 パッケージ（テスト構成を含む）、1985 ファイル。
+- darwin/arm64 の解析対象は 61 パッケージ（テスト構成を含む）、1987 ファイル。
 
 全タグの列は構文走査で見つかった単独代入と変数宣言で呼び出し結果を `_` に捨てた件数です。対象別の破棄は型検査で見つかった複数代入・複数変数宣言の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 
@@ -709,7 +709,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/config | 0 | 5 | 4 | 5 | 5 | 4 | 5 |
 | github.com/kazuph/ikesu/internal/copybuf | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/detect | 1 | 3 | 3 | 3 | 3 | 3 | 3 |
-| github.com/kazuph/ikesu/internal/dispatch | 7 | 27 | 8 | 11 | 27 | 8 | 11 |
+| github.com/kazuph/ikesu/internal/dispatch | 7 | 27 | 7 | 10 | 27 | 7 | 10 |
 | github.com/kazuph/ikesu/internal/distribution | 0 | 16 | 2 | 2 | 16 | 2 | 2 |
 | github.com/kazuph/ikesu/internal/endpoint | 0 | 0 | 29 | 30 | 0 | 29 | 30 |
 | github.com/kazuph/ikesu/internal/filewatch | 0 | 0 | 3 | 4 | 0 | 3 | 4 |
@@ -730,7 +730,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/sandbox | 3 | 6 | 0 | 0 | 2 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/screenprompt | 0 | 3 | 13 | 25 | 3 | 13 | 25 |
 | github.com/kazuph/ikesu/internal/server | 218 | 254 | 89 | 159 | 255 | 89 | 159 |
-| github.com/kazuph/ikesu/internal/session | 1 | 16 | 5 | 5 | 16 | 5 | 5 |
+| github.com/kazuph/ikesu/internal/session | 1 | 16 | 6 | 6 | 16 | 6 | 6 |
 | github.com/kazuph/ikesu/internal/sidebarplugin | 1 | 2 | 4 | 8 | 2 | 4 | 8 |
 | github.com/kazuph/ikesu/internal/snapshot | 2 | 2 | 2 | 2 | 2 | 2 | 2 |
 | github.com/kazuph/ikesu/internal/teststate | 1 | 0 | 2 | 2 | 0 | 2 | 2 |
