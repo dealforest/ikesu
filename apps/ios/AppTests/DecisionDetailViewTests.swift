@@ -822,6 +822,60 @@ import IkesuFeatures
         }
     }
 
+    /// 窓を描いて、点（窓の座標）の色を読む
+    private func colors(at points: [CGPoint], in window: UIWindow) -> [[UInt8]] {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.preferredRange = .standard
+        let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        guard let cg = image.cgImage else { return [] }
+        let w = cg.width, h = cg.height
+        var bytes = [UInt8](repeating: 0, count: w * h * 4)
+        bytes.withUnsafeMutableBytes { raw in
+            CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        }
+        return points.map { p in
+            let i = (min(h - 1, max(0, Int(p.y))) * w + min(w - 1, max(0, Int(p.x)))) * 4
+            return Array(bytes[i..<(i + 3)])
+        }
+    }
+
+    /// 固定したバーは不透明（1色）で、パネルの地とほぼ同じ色（下を通る本文の文字が透けない）。広い幅の列と、狭い幅の本物のシートの両方で見る
+    func testPinnedBarIsOpaqueAndMatchesThePanel() async throws {
+        for width in [UserInterfaceSizeClass.regular, .compact] {
+            let (rig, panel, voice) = try await overlapFixture()
+            rig.app.setDecisionsShown(true)
+            let box = WidthBox()
+            box.width = width
+            let window = try mountForTest(WidthHost(box: box, content: Color.clear
+                .modifier(AdaptiveLayout(app: rig.app, screen: ScreenModel(app: rig.app), panel: DecisionsPanel(app: rig.app, panel: panel, voice: voice)))))
+            defer { window.isHidden = true }
+            _ = await testMarkAppears("mark.decisions.summary", in: window)
+            // 要約のすぐ上（バーの上の余白 8pt の中。線の下）の横一列と、見出しの左の余白（パネルの地）
+            // 枠の値は、シートが出てくる途中でも最後の場所を返し、絵とずれる。出終わりの合図を待ってから絵を読む
+            let shown = await settle {
+                guard width == .compact else { return true }
+                guard let sheet = window.rootViewController?.presentedViewController else { return false }
+                return !sheet.isBeingPresented && sheet.transitionCoordinator == nil
+            }
+            XCTAssertTrue(shown, "\(width): 前提: シートが出終わる")
+            var panelColor: [UInt8] = [], bar: Set<[UInt8]> = []
+            let opaque = await settle {
+                guard let summary = frameNow("mark.decisions.summary", in: window), let heading = frameNow("mark.decisions.heading", in: window) else { return false }
+                let row = stride(from: summary.minX, to: summary.minX + 180, by: 1).map { CGPoint(x: $0, y: summary.minY - 4) }
+                let found = colors(at: [CGPoint(x: heading.minX - 8, y: heading.midY)] + row, in: window)
+                panelColor = found.first ?? []
+                bar = Set(found.dropFirst())
+                guard bar.count == 1, let one = bar.first, panelColor != [0, 0, 0] else { return false }   // 黒は、パネルの外（端末の側）
+                return zip(one, panelColor).allSatisfy { abs(Int($0) - Int($1)) <= 16 }   // iPad のシートの地は、OS の材質で少し色づく（測って各 11 以内）
+            }
+            XCTAssertTrue(opaque, "\(width): バーに本文が透けている、または地の色がパネルと違う（地 \(panelColor)、バー \(bar.count)色 \(bar.prefix(4))）")
+        }
+    }
+
     /// 固定した状態で鍵がかかると、バーも本文のボタンも要約も出ない（見出しと鍵の知らせだけ）
     func testLockRemovesBarAndButtons() async throws {
         let (app, _, link, panel, voice) = try await fixture([longDecisionItem()])
