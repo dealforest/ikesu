@@ -149,6 +149,8 @@ final class TranscriptionRun<Steps: RecognitionSteps>: TranscriptionPort {
     private let steps: Steps
     /// run() の最初で待つ。試験が、始まる前の取り消しの順を決めるため（本番では空）
     private let beforeSteps: @Sendable () async -> Void
+    /// 入力を閉じた直後、送り役が戻る前で1回待つ（試験が、閉じた後の順を決めるため。本番では空）
+    private let afterInputsClosed: @Sendable () async -> Void
     private let frames = FrameGate<TapFrame>(limit: 25)
     /// 結果の列。1つだけ入る（settle の通った1回）
     private let outcome = FrameGate<RunEnd>(limit: 1)
@@ -162,9 +164,10 @@ final class TranscriptionRun<Steps: RecognitionSteps>: TranscriptionPort {
     let partials: AsyncStream<String>
     private let partialsIn: AsyncStream<String>.Continuation
 
-    init(steps: Steps, beforeSteps: @escaping @Sendable () async -> Void = {}) {
+    init(steps: Steps, beforeSteps: @escaping @Sendable () async -> Void = {}, afterInputsClosed: @escaping @Sendable () async -> Void = {}) {
         self.steps = steps
         self.beforeSteps = beforeSteps
+        self.afterInputsClosed = afterInputsClosed
         let made = AsyncStream.makeStream(of: String.self, bufferingPolicy: .bufferingNewest(1))
         partials = made.stream
         partialsIn = made.continuation
@@ -212,30 +215,33 @@ final class TranscriptionRun<Steps: RecognitionSteps>: TranscriptionPort {
         guard !work.withLock({ $0.ended }) else { return }
         let inputs = FrameGate<Steps.Input>(limit: 200)
         let senderEnd = OSAllocatedUnfairLock(initialState: SenderEnd.unfinished)
-        let steps = self.steps, frames = self.frames, partialsIn = self.partialsIn
+        let steps = self.steps, frames = self.frames, partialsIn = self.partialsIn, afterClosed = self.afterInputsClosed
         await withTaskGroup(of: Result<String?, any Error>.self) { group in
-            // 送り役: 音を変換して入力の列へ積む
+            // 送り役: 音を変換して入力の列へ積む。閉じるのは、ここで明示する（閉じた後に、試験の待ちを挟むため）
             group.addTask {
-                defer { inputs.close() }
-                guard !work.withLock({ $0.ended }) else { return .success(nil) }
-                do {
-                    let converter = steps.makeConverter()
-                    for await frame in frames.stream {
+                var sent: Result<String?, any Error> = .success(nil)
+                if !work.withLock({ $0.ended }) {
+                    do {
+                        let converter = steps.makeConverter()
+                        for await frame in frames.stream {
+                            if frames.lost { throw SpeechFailure.failed(Self.lostText) }
+                            for input in try converter.convert(frame) {
+                                guard inputs.offer(input) == .accepted else { throw SpeechFailure.failed(Self.lostText) }
+                            }
+                        }
                         if frames.lost { throw SpeechFailure.failed(Self.lostText) }
-                        for input in try converter.convert(frame) {
+                        for input in try converter.flush() {
                             guard inputs.offer(input) == .accepted else { throw SpeechFailure.failed(Self.lostText) }
                         }
+                        senderEnd.withLock { $0 = .finished }   // ふつうに終わった。閉じる前に知らせる
+                    } catch {
+                        senderEnd.withLock { $0 = .failed(Self.message(of: error)) }   // 理由を、閉じる前に残す
+                        sent = .failure(error)
                     }
-                    if frames.lost { throw SpeechFailure.failed(Self.lostText) }
-                    for input in try converter.flush() {
-                        guard inputs.offer(input) == .accepted else { throw SpeechFailure.failed(Self.lostText) }
-                    }
-                    senderEnd.withLock { $0 = .finished }   // ふつうに終わった。閉じる（defer）の前に知らせる
-                    return .success(nil)
-                } catch {
-                    senderEnd.withLock { $0 = .failed(Self.message(of: error)) }   // 理由を、閉じる（defer）の前に残す
-                    return .failure(error)
                 }
+                inputs.close()
+                await afterClosed()
+                return sent
             }
             // 進め役: 認識を進める。終わりまで読まずに返ったら失敗
             group.addTask {

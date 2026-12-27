@@ -382,15 +382,26 @@ private func collect<S: RecognitionSteps>(_ run: TranscriptionRun<S>) -> (box: O
         XCTAssertEqual(fake.counts.cancelNow, 1, "\(label): 戻った後も、cancelNow は1回のまま")
     }
 
-    /// 変換が失敗し、認識の段が入力の終わりで先に戻っても、変換の失敗の文が残る（競合なので、何度も流す）
-    func testConversionFailureReasonSurvivesWhenReaderReturnsFirst() async {
-        for round in 0..<50 {
-            let fake = FakeSteps(analyze: FakeAnalyze(reading: .all), read: FakeRead(), convert: FakeConvert(fails: true))
-            let run = TranscriptionRun(steps: fake)
+    /// 変換が失敗し、入力を閉じた後で送り役を止めたままでも、認識の段がどう戻っても、結果は変換の失敗の文
+    func testConversionFailureWinsWhileSenderIsHeldAfterClose() async throws {
+        let cases: [(name: String, analyze: FakeAnalyze, read: FakeRead)] = [
+            ("段が正常に戻る", FakeAnalyze(reading: .all), FakeRead()),
+            ("段が取り消しの例外を投げる", FakeAnalyze(reading: .all, outcome: .cancellation), FakeRead()),
+            ("段が別の文で投げる", FakeAnalyze(reading: .all, outcome: .speech("別の文")), FakeRead()),
+            ("読み役が空の失敗を投げる", FakeAnalyze(reading: .all), FakeRead(outcome: .speech(""))),
+        ]
+        for c in cases {
+            let gate = TestGate()
+            let fake = FakeSteps(analyze: c.analyze, read: c.read, convert: FakeConvert(fails: true))
+            let run = TranscriptionRun(steps: fake, afterInputsClosed: { await gate.wait() })
             run.begin()
-            run.append(frame())   // 変換が失敗し、送り役が入力を閉じる
-            let end = await run.result()
-            XCTAssertEqual(end, .failed("変換の失敗"), "round \(round): 失敗の文が、空の文に置き換わった")
+            run.append(frame())
+            let waiting = Task<RunEnd, Error> { await run.result() }
+            let end = try await valueWithin(waiting)   // 送り役は、まだ閉じた所で止まっている
+            XCTAssertEqual(end, .failed("変換の失敗"), "\(c.name): 理由が空の文に隠れた")
+            gate.open()
+            let done = await settle { fake.analyzeExited && fake.readExited }
+            XCTAssertTrue(done, "\(c.name): 取り消し後の子が残っている")
         }
     }
 
