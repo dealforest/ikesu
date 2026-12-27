@@ -127,14 +127,21 @@ private final class FakeSteps: RecognitionSteps, Sendable {
         if state.withLock({ $0.cancelNowCalled }) { throw CancellationError() }
     }
 
+    /// 作業を始める。取り消されていなければ数えて始める（確かめと数えるのは、同じロックの中。確かめの後に取り消しが割り込まない）
+    private func beginWork(_ count: @Sendable (inout State) -> Void) throws {
+        try state.withLock { s in
+            if s.cancelNowCalled { throw CancellationError() }
+            count(&s)
+        }
+    }
+
     func analyze(_ inputs: TrackedInputs<Int>) async throws {
         defer { state.withLock { $0.analyzeExited = true } }
         state.withLock { $0.counts.analyze += 1 }
         analyzeStarted.open()
         try refuseIfCancelled()
         if analyzePlan.hopBeforeWork { await release.wait() }
-        try refuseIfCancelled()   // 待っている間に取り消されていたら、作業は始めない
-        state.withLock { $0.startedAnalyze += 1 }
+        try beginWork { $0.startedAnalyze += 1 }   // 待っている間に取り消されていたら、作業は始めない（確かめと数えるのは1つのロック）
         switch analyzePlan.reading {
         case .all:
             for await input in inputs { state.withLock { $0.received.append(input) } }
@@ -164,8 +171,7 @@ private final class FakeSteps: RecognitionSteps, Sendable {
         readStarted.open()
         try refuseIfCancelled()
         if readPlan.hopBeforeWork { await release.wait() }
-        try refuseIfCancelled()
-        state.withLock { $0.startedRead += 1 }
+        try beginWork { $0.startedRead += 1 }
         for piece in readPlan.pieces { try onPiece(piece) }
         if readPlan.waitForAnalyzeStart { await analyzeStarted.wait() }
         if readPlan.gated { await hold() }

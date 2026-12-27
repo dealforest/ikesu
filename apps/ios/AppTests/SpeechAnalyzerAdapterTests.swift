@@ -197,6 +197,10 @@ final class FakeAnalyzerSteps: RecognitionSteps, Sendable {
     }
 
     func analyze(_ inputs: TrackedInputs<Int>) async throws {
+        // 取り消された後に始める解析は、作業を始めずに投げる（契約）。入力を読む前に確かめる
+        try state.withLock { s in
+            if s.cancelled { throw CancellationError() }
+        }
         for await _ in inputs { state.withLock { $0.received += 1 } }
     }
 
