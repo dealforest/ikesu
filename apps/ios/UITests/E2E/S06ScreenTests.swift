@@ -192,15 +192,20 @@ final class S06ScreenTests: E2ECase {
         XCTAssertTrue(waitUntil(within: 20) { self.pcText("A", file) != nil }, "PC 側で cat が始まらない（\(file)）")
     }
 
-    /// 🎤 を押して録音中にし、途中の文字（ZZPARTIAL）が欄の下に出るまで待つ
+    /// 🎤 を押して録音中にし、途中の文字が欄の下に出るまで待つ。途中の文字は、1つ目（ZZPARTIAL）から2つ目（ZZPARTIAL2）に、表示の文が替わる（画面の文字の label で見る）
     private func startVoiceWithPartial(_ app: XCUIApplication) {
         let mic = element(app, "screen.voice")
         XCTAssertTrue(waitHittable(mic), "🎤 が押せない")
         mic.tap()
         XCTAssertTrue(waitUntil(within: 10) { self.micValue(app) == "録音中" }, "🎤 が録音中にならない: \(micValue(app))")
         let partial = element(app, "screen.voice.partial")
-        XCTAssertTrue(waitUntil(within: 15) { partial.exists && partial.label == "ZZPARTIAL" },
-                      "途中の文字（ZZPARTIAL）が出ない: \(partial.exists ? partial.label : "無い")")
+        var seen: [String] = []
+        XCTAssertTrue(waitUntil(within: 15) {
+            let text = partial.exists ? partial.label : ""
+            if seen.last != text { seen.append(text) }
+            return text == "ZZPARTIAL2"
+        }, "途中の文字が、2つ目（ZZPARTIAL2）まで出ない: \(seen)")
+        XCTAssertTrue(seen.contains("ZZPARTIAL"), "途中の文字の1つ目（ZZPARTIAL）が、2つ目に替わる前に出ていない: \(seen)")
     }
 
     /// 途中の文字は、入力欄にも PC にも届かない。確定の文は、止めた後に PC へ直接打たれ、⏎ で行になる。途中の文字を入力欄へ入れると、この試験が落ちる
@@ -208,7 +213,7 @@ final class S06ScreenTests: E2ECase {
         clearVoiceHooks()
         defer { clearVoiceHooks() }
         let app = try startRegisteredApp()
-        try fixtures.setHookFile("speech.partials", "ZZPARTIAL")
+        try fixtures.setHookFile("speech.partials", "ZZPARTIAL\nZZPARTIAL2")
         try fixtures.setHookFile("speech", "kakutei")
         startCat(app, "v.txt")
 
@@ -233,7 +238,7 @@ final class S06ScreenTests: E2ECase {
         clearVoiceHooks()
         defer { clearVoiceHooks() }
         let app = try startRegisteredApp()
-        try fixtures.setHookFile("speech.partials", "ZZPARTIAL")
+        try fixtures.setHookFile("speech.partials", "ZZPARTIAL\nZZPARTIAL2")
         try fixtures.setHookFile("speech", "kakutei")
         startCat(app, "vi.txt")
 

@@ -147,8 +147,10 @@ struct HookRecognitionSteps: RecognitionSteps {
         for await _ in heard.stream { break }
         guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
         if sawSound.withLock({ $0 }) {
-            for line in try lines("speech.partials") {
+            for (index, line) in try lines("speech.partials").enumerated() {
                 guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
+                // 2つ目の行の前に少し空ける（試験が、1つ目の文字が出てから2つ目に替わるのを見られるように）
+                if index > 0 { try await Task.sleep(for: .seconds(1)) }
                 try onPiece(VoicePiece(text: line, start: 0, end: nil, isFinal: false))
             }
         }
