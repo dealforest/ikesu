@@ -158,6 +158,7 @@ func (s *Server) reopenClosedSpace(id string) (int, error) {
 		return 0, fmt.Errorf("the saved space is damaged: %s", strings.Join(warnings, "; "))
 	}
 	ws = check.Workspaces[0]
+	s.observeAgentSessions() // which sessions run now, also after a /clear
 	for ti := range ws.Tabs {
 		for pi := range ws.Tabs[ti].Panes {
 			p := &ws.Tabs[ti].Panes[pi]

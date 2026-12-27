@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -13,62 +12,36 @@ import (
 	"github.com/kazuph/ikesu/internal/platform"
 )
 
-// ClaudeEvidence says what a Claude session id was found by.
-type ClaudeEvidence int
-
+// The sources of a Claude session id. There is no guess: another pane's
+// conversation in the same folder looks just like the pane's own.
 const (
-	// ClaudeUndetermined: nothing says which session the process is in.
-	ClaudeUndetermined ClaudeEvidence = iota
-	// ClaudeUnreadable: the process has a record of its own, but it does not
-	// give one usable id now (it may be being replaced).
-	ClaudeUnreadable
-	// ClaudeGuessed: the only conversation in the folder that began near the
-	// start of the process, and no other live process is known to be in it.
-	ClaudeGuessed
-	// ClaudeRecorded: Claude's own record of this very process.
-	ClaudeRecorded
+	claudeRecordSource  = "observed:file"
+	claudeCmdlineSource = "observed:cmdline"
+	claudeNoneSource    = "observed:none"
 )
 
-// ObserveClaudeSession finds the session of the Claude process in job. The id
-// is empty unless the evidence is ClaudeGuessed or ClaudeRecorded.
-func ObserveClaudeSession(cwd string, start time.Time, job platform.ForegroundJob, environment []string) (string, ClaudeEvidence) {
-	root := claudeRoot(environment)
-	if id, evidence := observeClaudeRuntime(root, cwd, start, job); evidence != ClaudeUndetermined {
-		return id, evidence
+// SelectClaudeSession decides what to record for a pane whose foreground job
+// began at start. previousID is what is recorded now and same whether that was
+// recorded for this very process. Without update the record stays; an update
+// without an id says that the session is not known.
+func SelectClaudeSession(cwd string, start time.Time, job platform.ForegroundJob, environment []string, previousID string, same bool) (id, source string, update bool) {
+	if id, ok := observeClaudeRuntime(claudeRoot(environment), cwd, start, job); ok {
+		// Read each time: Claude writes the record a moment after it starts, and
+		// it moves to another session on /clear.
+		return id, claudeRecordSource, !same || id != previousID
 	}
-	id, ok := observeClaudeRoot(root, cwd, start)
-	if !ok || claudeRunsElsewhere(root, id, job, true) {
-		return "", ClaudeUndetermined
+	if same && previousID != "" {
+		return "", "", false
 	}
-	// A resumed conversation began long ago: the one that began near this start
-	// is of someone else.
-	if resumed, ok := ObserveCmdline(job); ok && resumed != id {
-		return "", ClaudeUndetermined
+	runs := claudeRuns(job)
+	if previousID != "" && !runs {
+		return "", "", false // only a shell is left: what ran before can be resumed
 	}
-	return id, ClaudeGuessed
-}
-
-// RecordedClaudeSession only reads Claude's own record of the process.
-func RecordedClaudeSession(cwd string, start time.Time, job platform.ForegroundJob, environment []string) (string, ClaudeEvidence) {
-	return observeClaudeRuntime(claudeRoot(environment), cwd, start, job)
-}
-
-// ClaudeSessionRunsElsewhere reports whether a live Claude process outside job
-// records that it is in the session.
-func ClaudeSessionRunsElsewhere(id string, job platform.ForegroundJob, environment []string) bool {
-	return claudeRunsElsewhere(claudeRoot(environment), id, job, false)
-}
-
-// ClaudeRuns reports whether a process of job is Claude itself, not only a
-// shell or an editor in a pane where Claude was.
-func ClaudeRuns(job platform.ForegroundJob) bool {
-	return slices.ContainsFunc(job.Processes, func(p platform.ForegroundProcess) bool {
-		argv0 := ""
-		if len(p.Argv) > 0 {
-			argv0 = p.Argv[0]
-		}
-		return detect.Identify(p.Name, argv0) == "claude"
-	})
+	if id, ok := ObserveCmdline(job); ok {
+		return id, claudeCmdlineSource, true
+	}
+	// What is recorded is of the process that ran in the pane before this one.
+	return "", claudeNoneSource, previousID != ""
 }
 
 func claudeRoot(environment []string) string {
@@ -90,81 +63,54 @@ func claudeRoot(environment []string) string {
 	return filepath.Join(home, ".claude")
 }
 
-type claudeRecord struct {
-	PID     int    `json:"pid"`
-	ID      string `json:"sessionId"`
-	Cwd     string `json:"cwd"`
-	Started int64  `json:"startedAt"`
-}
-
-// of reports whether the record is about the process pid that began at start,
-// not about an earlier process with the same number.
-func (r claudeRecord) of(pid int, start time.Time) bool {
-	return r.PID == pid && r.Started > 0 && absDur(time.UnixMilli(r.Started).Sub(start)) <= sessionFileWindow
+// claudeRuns sees through the wrappers (node, a shell script) that the pane's
+// own agent detection knows.
+func claudeRuns(job platform.ForegroundJob) bool {
+	seen := detect.Job{ProcessGroupID: job.ProcessGroupID}
+	for _, p := range job.Processes {
+		seen.Processes = append(seen.Processes, detect.JobProcess{PID: p.PID, Name: p.Name, Argv: p.Argv, Cmdline: p.Cmdline})
+	}
+	id, _ := detect.IdentifyJob(seen)
+	return id == "claude"
 }
 
 // Claude publishes a pid-bound runtime record before a conversation has its
-// first project transcript. Only the live foreground pid can supply this id.
-func observeClaudeRuntime(root, cwd string, start time.Time, job platform.ForegroundJob) (string, ClaudeEvidence) {
-	found, unreadable := "", false
+// first project transcript. Only the live foreground pid can supply this id,
+// and only when the record began with that process: a record is left behind
+// when the machine goes down, and the number is given out again.
+func observeClaudeRuntime(root, cwd string, start time.Time, job platform.ForegroundJob) (string, bool) {
+	found := ""
 	for _, process := range job.Processes {
 		if process.PID <= 0 {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(root, "sessions", strconv.Itoa(process.PID)+".json"))
 		if err != nil {
-			unreadable = unreadable || !os.IsNotExist(err)
 			continue
 		}
-		var record claudeRecord
-		if json.Unmarshal(data, &record) != nil {
-			unreadable = true
+		var record struct {
+			PID     int    `json:"pid"`
+			ID      string `json:"sessionId"`
+			Cwd     string `json:"cwd"`
+			Started int64  `json:"startedAt"`
+		}
+		if json.Unmarshal(data, &record) != nil || record.PID != process.PID || record.Cwd != cwd || !SafeSessionID(record.ID) || record.Started <= 0 {
 			continue
 		}
-		if !record.of(process.PID, start) {
+		began := start
+		if process.PID != job.ProcessGroupID {
+			var live bool
+			if began, live = platform.ProcStart(process.PID); !live {
+				continue
+			}
+		}
+		if absDur(time.UnixMilli(record.Started).Sub(began)) > sessionFileWindow {
 			continue
 		}
-		if record.Cwd != cwd || !SafeSessionID(record.ID) || found != "" && found != record.ID {
-			unreadable = true
-			continue
+		if found != "" && found != record.ID {
+			return "", false
 		}
 		found = record.ID
 	}
-	switch {
-	case unreadable:
-		return "", ClaudeUnreadable
-	case found != "":
-		return found, ClaudeRecorded
-	}
-	return "", ClaudeUndetermined
-}
-
-// claudeRunsElsewhere looks for another live process in the session. With
-// orUnreadable one whose record cannot be read counts: it may be in it.
-func claudeRunsElsewhere(root, id string, job platform.ForegroundJob, orUnreadable bool) bool {
-	dir := filepath.Join(root, "sessions")
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return orUnreadable && !os.IsNotExist(err)
-	}
-	for _, entry := range entries {
-		name, isRecord := strings.CutSuffix(entry.Name(), ".json")
-		pid, err := strconv.Atoi(name)
-		if !isRecord || err != nil || slices.ContainsFunc(job.Processes, func(p platform.ForegroundProcess) bool { return p.PID == pid }) {
-			continue
-		}
-		var record claudeRecord
-		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
-		if os.IsNotExist(err) {
-			continue
-		}
-		readable := err == nil && json.Unmarshal(data, &record) == nil
-		if readable && record.ID != id {
-			continue
-		}
-		if start, live := platform.ProcStart(pid); live && (!readable && orUnreadable || readable && record.of(pid, start)) {
-			return true
-		}
-	}
-	return false
+	return found, found != ""
 }

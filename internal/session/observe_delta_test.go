@@ -5,6 +5,7 @@ import (
 	"github.com/kazuph/ikesu/internal/platform"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -159,35 +160,36 @@ func TestPaneLaunchSessionRootsOverrideServerHome(t *testing.T) {
 	if !ok || id != "configured-id" {
 		t.Fatal(id, ok)
 	}
-	claude := t.TempDir()
-	projects := filepath.Join(claude, "projects", "project")
-	os.MkdirAll(projects, 0700)
-	data, _ := json.Marshal(map[string]string{"sessionId": "claude-current", "cwd": "/work", "timestamp": start.Format(time.RFC3339Nano)})
-	os.WriteFile(filepath.Join(projects, "session.jsonl"), append(data, '\n'), 0600)
-	id, ok = ObserveProcessSession("claude", "/work", start, platform.ForegroundJob{}, []string{"HOME=" + child, "CLAUDE_CONFIG_DIR=" + claude})
-	if !ok || id != "claude-current" {
-		t.Fatal(id, ok)
-	}
 }
 
 func TestClaudeRuntimePIDAndStartAreExact(t *testing.T) {
 	root := t.TempDir()
 	os.MkdirAll(filepath.Join(root, "sessions"), 0700)
-	start := time.Now()
-	job := platform.ForegroundJob{Processes: []platform.ForegroundProcess{{PID: 42}}}
-	file := filepath.Join(root, "sessions", "42.json")
+	pid := os.Getpid()
+	start, ok := platform.ProcStart(pid)
+	if !ok {
+		t.Fatal("no start time")
+	}
+	file := filepath.Join(root, "sessions", strconv.Itoa(pid)+".json")
 	for _, test := range []struct {
 		pid    int
 		cwd    string
 		offset time.Duration
 		want   bool
-	}{{42, "/work", 0, true}, {43, "/work", 0, false}, {42, "/other", 0, false}, {42, "/work", -121 * time.Second, false}} {
+	}{{pid, "/work", 0, true}, {pid + 1, "/work", 0, false}, {pid, "/other", 0, false}, {pid, "/work", -121 * time.Second, false}} {
 		raw, _ := json.Marshal(map[string]any{"pid": test.pid, "cwd": test.cwd, "startedAt": start.Add(test.offset).UnixMilli(), "sessionId": "current-runtime"})
 		os.WriteFile(file, raw, 0600)
-		id, evidence := observeClaudeRuntime(root, "/work", start, job)
-		ok := evidence == ClaudeRecorded
-		if ok != test.want || ok && id != "current-runtime" {
-			t.Fatal(test, id, ok)
+		// The process is the leader of the job, or was started long after it.
+		for _, group := range []int{pid, 1 << 30} {
+			leader := start
+			if group != pid {
+				leader = start.Add(-time.Hour)
+			}
+			job := platform.ForegroundJob{ProcessGroupID: group, Processes: []platform.ForegroundProcess{{PID: pid}}}
+			id, ok := observeClaudeRuntime(root, "/work", leader, job)
+			if ok != test.want || ok && id != "current-runtime" {
+				t.Fatal(test, group, id, ok)
+			}
 		}
 	}
 }

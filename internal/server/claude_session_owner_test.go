@@ -27,6 +27,12 @@ type claudePair struct {
 
 func newClaudePair(t *testing.T, firstArgs ...string) *claudePair {
 	t.Helper()
+	return newClaudePairNamed(t, false, firstArgs...)
+}
+
+// With node the first pane runs Claude the way npm installs it.
+func newClaudePairNamed(t *testing.T, node bool, firstArgs ...string) *claudePair {
+	t.Helper()
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -41,11 +47,22 @@ func newClaudePair(t *testing.T, firstArgs ...string) *claudePair {
 	t.Cleanup(s.ledgerWG.Wait)
 	t.Cleanup(s.flushClosedSpaces)
 	cwd := s.app.State().Workspaces[0].Cwd
-	claude := filepath.Join(home, "claude") // what the pane runs is named claude
-	if err := os.Symlink("/bin/sh", claude); err != nil {
+	script := filepath.Join(home, "claude")
+	if err := os.WriteFile(script, []byte("read line\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	argv := append([]string{claude, "-c", "read line", "claude"}, firstArgs...)
+	name := "claude"
+	if node {
+		name = "node"
+	}
+	program := filepath.Join(home, "bin", name) // the shell, under the name of the agent
+	if err := os.MkdirAll(filepath.Dir(program), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/bin/sh", program); err != nil {
+		t.Fatal(err)
+	}
+	argv := append([]string{program, script}, firstArgs...)
 	if _, err := s.sup.SpawnWith(1, cwd, 80, 24, []string{"HOME=" + home}, argv); err != nil {
 		t.Fatal(err)
 	}
@@ -164,14 +181,12 @@ func TestClaudePaneDoesNotTakeTheSessionOfItsNeighbour(t *testing.T) {
 }
 
 // Neither Claude has written its record: the conversation can be of either pane.
-func TestClaudePanesStartedTogetherDoNotGuess(t *testing.T) {
+func TestClaudePanesStartedTogetherHaveNoSession(t *testing.T) {
 	teststate.Lock(t)
 	c := newClaudePair(t)
 	c.conversation("either-session")
-	for range 3 { // stays so, whichever pane is looked at first
-		c.s.observePaneSession(c.second)
-		c.want("", "")
-		c.s.observePaneSession(c.first)
+	for range 2 {
+		c.s.observeAgentSessions()
 		c.want("", "")
 	}
 	c.processRecord(c.second, "either-session")
@@ -192,15 +207,6 @@ func TestClaudeSessionIsCorrectedWhenItsOwnRecordAppears(t *testing.T) {
 	c.s.ledgerPut(c.second, wrong)
 	c.s.observedStart[c.second] = c.start(c.second)
 
-	c.s.observeAgentSessions() // no record of its own yet: only known to be wrong
-	c.want("first-session", "")
-	if file, ledger := c.saved(c.second); file != "" || ledger != "" {
-		t.Fatalf("the neighbour's session is still saved: %q %q", file, ledger)
-	}
-
-	c.s.app.RecordSession(c.second, wrong)
-	c.s.ledgerPut(c.second, wrong)
-	c.s.observedStart[c.second] = c.start(c.second)
 	c.processRecord(c.second, "second-session")
 	var log strings.Builder
 	defer func(w io.Writer) { claudeSessionLog = w }(claudeSessionLog)
@@ -209,7 +215,7 @@ func TestClaudeSessionIsCorrectedWhenItsOwnRecordAppears(t *testing.T) {
 		c.s.observeAgentSessions()
 	}
 	c.want("first-session", "second-session")
-	if want := fmt.Sprintf("ikesu: %s: Claude session first-session -> second-session (Claude's own record)\n", fmtPaneID(c.second)); log.String() != want {
+	if want := fmt.Sprintf("ikesu: %s: Claude session first-session -> second-session (observed:file)\n", fmtPaneID(c.second)); log.String() != want {
 		t.Fatalf("log = %q, want %q", log.String(), want)
 	}
 	if file, ledger := c.saved(c.second); file != "second-session" || ledger != "second-session" {
@@ -276,14 +282,6 @@ func TestClaudeKnownSessionIsKept(t *testing.T) {
 			c.want("first-session", "first-session")
 		}
 	})
-	t.Run("resumed next to an unidentified neighbour", func(t *testing.T) {
-		c := newClaudePair(t, "--resume", "resumed-session")
-		c.conversation("new-session")
-		c.s.observeAgentSessions()
-		if got := c.value(c.first); got != "resumed-session" {
-			t.Fatalf("resumed pane took %q", got)
-		}
-	})
 	t.Run("cleared, by its process record", func(t *testing.T) {
 		c := newClaudePair(t)
 		c.processRecord(c.first, "before-clear")
@@ -324,31 +322,6 @@ func TestClaudeKnownSessionIsKept(t *testing.T) {
 	})
 }
 
-// A pane alone in its folder still finds its session without a process record.
-func TestClaudeGuessStillWorksForASinglePane(t *testing.T) {
-	teststate.Lock(t)
-	c := newClaudePair(t)
-	c.processRecord(c.second, "second-session")
-	c.conversation("first-session")
-	c.s.observeAgentSessions()
-	c.want("first-session", "second-session")
-}
-
-// A guess has to stay the only candidate.
-func TestClaudeGuessIsWithdrawnWhenItBecomesAmbiguous(t *testing.T) {
-	teststate.Lock(t)
-	c := newClaudePair(t)
-	c.processRecord(c.second, "second-session")
-	c.conversation("first-session")
-	c.s.observeAgentSessions()
-	c.want("first-session", "second-session")
-	c.conversation("one-more-session")
-	for range 3 {
-		c.s.observeAgentSessions()
-		c.want("", "second-session")
-	}
-}
-
 // The session of the process that ran in the pane before is not the one of the
 // Claude started there now.
 func TestClaudeStartedAgainInThePaneLosesTheOldSession(t *testing.T) {
@@ -356,21 +329,26 @@ func TestClaudeStartedAgainInThePaneLosesTheOldSession(t *testing.T) {
 	for _, test := range []struct {
 		name string
 		args []string
+		node bool
 		pid  func(*claudePair) int
 		want string
 	}{
 		{name: "new", want: ""},
 		{name: "resumed", args: []string{"--resume", "resumed-session"}, want: "resumed-session"},
 		{name: "forked", args: []string{"--resume", "old-session", "--fork-session"}, want: ""},
+		{name: "forked from the pane's own session", args: []string{"--resume", "near-session", "--fork-session"}, want: ""},
+		{name: "through node", node: true, want: ""},
+		{name: "resumed through node", node: true, args: []string{"--resume", "resumed-session"}, want: "resumed-session"},
 		{name: "only a shell runs", pid: func(c *claudePair) int { return c.second }, want: "old-session"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			c := newClaudePair(t, test.args...)
+			c := newClaudePairNamed(t, test.node, test.args...)
+			c.conversation("near-session")
 			pid := c.first
 			if test.pid != nil {
 				pid = test.pid(c)
 			}
-			old := tui.AgentRecord{Agent: "claude", Kind: "id", Value: "old-session", Source: claudeRecordSource}
+			old := tui.AgentRecord{Agent: "claude", Kind: "id", Value: "old-session", Source: "observed:file"}
 			c.s.app.RecordSession(pid, old)
 			c.s.ledgerPut(pid, old)
 			c.s.observedStart[pid] = c.start(pid).Add(-time.Hour)
@@ -411,11 +389,12 @@ func TestClosingASpaceAsksClaudeOnceMore(t *testing.T) {
 // still open. Nothing in the record tells, so it is kept, but not opened twice.
 func TestReopenedSpaceDoesNotOpenALiveSessionAgain(t *testing.T) {
 	teststate.Lock(t)
-	for _, test := range []struct{ closed, want string }{{"first-session", ""}, {"own-session", "own-session"}} {
+	for _, test := range []struct{ closed, want string }{{"first-session", ""}, {"before-clear", "before-clear"}, {"own-session", "own-session"}} {
 		t.Run(test.closed, func(t *testing.T) {
 			c := newClaudePair(t)
-			c.processRecord(c.first, "first-session")
+			c.processRecord(c.first, "before-clear")
 			c.s.observeAgentSessions()
+			c.processRecord(c.first, "first-session")
 			cwd := c.cwd(c.first)
 			f := c.s.app.State().Snapshot()
 			ws := f.Workspaces[0]

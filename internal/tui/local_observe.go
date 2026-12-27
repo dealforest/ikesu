@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"github.com/kazuph/ikesu/internal/platform"
 	"github.com/kazuph/ikesu/internal/session"
 	"strings"
 	"time"
@@ -37,12 +36,23 @@ func (a *App) observeLocalSessions() {
 				}
 				job := rp.ForegroundJob()
 				start, hasStart := session.ProcessStart(job)
-				same := hasStart && hasRec && rec.Value != "" && a.localObservedStart[pid].Equal(start)
 				if agent == "claude" && hasStart {
-					a.observeLocalClaude(pid, rec, same, start, job)
+					previous := ""
+					if rec.Agent == agent {
+						previous = rec.Value
+					}
+					id, source, update := session.SelectClaudeSession(snap.Cwd, start, job, rp.SessionEnvironment(), previous, a.localObservedStart[pid].Equal(start))
+					if update {
+						next := AgentRecord{Agent: agent, Value: id, Title: rec.Title, Source: source}
+						if id != "" {
+							next.Kind = "id"
+						}
+						a.RecordSession(pid, next)
+						a.localObservedStart[pid] = start
+					}
 					continue
 				}
-				if same {
+				if hasStart && hasRec && rec.Value != "" && a.localObservedStart[pid].Equal(start) {
 					continue
 				}
 				if agent == "codex" {
@@ -78,52 +88,6 @@ func (a *App) observeLocalSessions() {
 			}
 		}
 	}
-}
-
-// observeLocalClaude follows the rules of the server (claude_session_owner.go
-// there) for the few panes of a client without one: a guess needs the pane to
-// be the only Claude in its folder.
-func (a *App) observeLocalClaude(pid int, rec AgentRecord, same bool, start time.Time, job platform.ForegroundJob) {
-	const guess = "observed:file-guess"
-	pane := a.sup.Get(pid)
-	cwd, env := pane.Snapshot().Cwd, pane.SessionEnvironment()
-	known := rec.Agent == "claude" && rec.Value != ""
-	id, evidence := session.RecordedClaudeSession(cwd, start, job, env)
-	source := "observed:process-record"
-	switch {
-	case evidence == session.ClaudeRecorded:
-	case same && (rec.Source != guess || evidence == session.ClaudeUnreadable), known && !same && !session.ClaudeRuns(job):
-		return
-	case evidence == session.ClaudeUndetermined:
-		if resumed, ok := session.ObserveCmdline(job); ok {
-			id, source = resumed, "observed:cmdline"
-		} else if !a.anotherClaudeIn(pid, cwd) {
-			id, _ = session.ObserveClaudeSession(cwd, start, job, env)
-			source = guess
-		}
-	}
-	switch {
-	case id == "" && known:
-		a.RecordSession(pid, AgentRecord{Agent: "claude", Title: rec.Title, Source: "observed:claude-undetermined"})
-	case id != "" && (!same || rec.Value != id || rec.Source != source):
-		a.RecordSession(pid, AgentRecord{Agent: "claude", Kind: "id", Value: id, Title: rec.Title, Source: source})
-		a.localObservedStart[pid] = start
-	}
-}
-
-func (a *App) anotherClaudeIn(pid int, cwd string) bool {
-	for _, ws := range a.st.Workspaces {
-		for _, tab := range ws.Tabs {
-			for _, other := range tab.Layout.Order() {
-				if pane := a.sup.Get(other); other != pid && pane != nil {
-					if snap := pane.Snapshot(); !snap.Dead && snap.ScreenAgent() == "claude" && snap.Cwd == cwd {
-						return true
-					}
-				}
-			}
-		}
-	}
-	return false
 }
 
 func (a *App) codexSessionInOtherPane(pid int, id string) bool {

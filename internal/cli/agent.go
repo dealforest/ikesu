@@ -133,11 +133,19 @@ func (r *runner) agentListCLI() int {
 		return 1
 	}
 	for _, a := range res.Agents {
-		fmt.Fprintf(r.out(), "%s name=%s agent=%s status=%s ws=%s tab=%s\n",
-			a.PaneID, strOr(a.Name, "-"), strOr(a.Agent, "-"), a.AgentStatus,
-			a.WorkspaceID, a.TabID)
+		fmt.Fprintln(r.out(), agentLine(a))
 	}
 	return 0
+}
+
+func agentLine(a api.AgentInfo) string {
+	line := fmt.Sprintf("%s name=%s agent=%s status=%s ws=%s tab=%s",
+		a.PaneID, strOr(a.Name, "-"), strOr(a.Agent, "-"), a.AgentStatus,
+		a.WorkspaceID, a.TabID)
+	if a.AgentSession == nil {
+		line += " session=none" // not known, so it is not resumed after a restart
+	}
+	return line
 }
 
 func strOr(p *string, def string) string {
