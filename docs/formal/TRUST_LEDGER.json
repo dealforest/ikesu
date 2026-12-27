@@ -4869,6 +4869,34 @@
       {
         "kind": "discarded-error",
         "path": "internal/server/guard_bridge_test.go",
+        "decl": "TestGuardBridgeAnswerWhileOldServerEnds",
+        "ordinal": 1,
+        "text": "syscall.Kill(-retiringPID, syscall.SIGKILL)"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_bridge_test.go",
+        "decl": "TestGuardBridgeAnswerWhileOldServerEnds",
+        "ordinal": 2,
+        "text": "retiring.Wait()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_bridge_test.go",
+        "decl": "TestGuardBridgeMatchesWhileOldServerEnds",
+        "ordinal": 1,
+        "text": "in.Close()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_bridge_test.go",
+        "decl": "TestGuardBridgeMatchesWhileOldServerEnds",
+        "ordinal": 2,
+        "text": "cmd.Wait()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/guard_bridge_test.go",
         "decl": "TestGuardBridgeRefusesOthers",
         "ordinal": 1,
         "text": "pane.Process.Kill()"
@@ -5971,6 +5999,20 @@
         "decl": "Server.deliverUpgradeNotice",
         "ordinal": 1,
         "text": "file.Close()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/session/foreground_incomplete_test.go",
+        "decl": "TestSessionObservationStaysUnknownWhenForegroundJobIsIncomplete",
+        "ordinal": 1,
+        "text": "child.Process.Kill()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/session/foreground_incomplete_test.go",
+        "decl": "TestSessionObservationStaysUnknownWhenForegroundJobIsIncomplete",
+        "ordinal": 2,
+        "text": "child.Wait()"
       },
       {
         "kind": "discarded-error",
@@ -11188,6 +11230,13 @@
         "decl": "PPID",
         "ordinal": 1,
         "text": "result 2 of strconv.Atoi(strings.TrimSpace(string(out)))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/platform/platform_darwin.go",
+        "decl": "procName",
+        "ordinal": 1,
+        "text": "result 2 of procNameResult(pid)"
       },
       {
         "kind": "discarded-result",
@@ -18134,6 +18183,13 @@
         "decl": "PPID",
         "ordinal": 1,
         "text": "result 2 of strconv.Atoi(strings.TrimSpace(string(out)))"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/platform/platform_linux.go",
+        "decl": "procName",
+        "ordinal": 1,
+        "text": "result 2 of procNameResult(pid)"
       },
       {
         "kind": "discarded-result",
@@ -37232,6 +37288,7 @@
         "internal/notify/notifier_text_darwin_test.go"
       ],
       "github.com/kazuph/ikesu/internal/platform": [
+        "internal/platform/foreground_job_test.go",
         "internal/platform/input_source.go",
         "internal/platform/input_source_test.go",
         "internal/platform/main_test.go",
@@ -37968,6 +38025,7 @@
         "internal/session/codex_questions_test.go",
         "internal/session/durable.go",
         "internal/session/durable_test.go",
+        "internal/session/foreground_incomplete_test.go",
         "internal/session/history.go",
         "internal/session/history_test.go",
         "internal/session/main_test.go",
@@ -39353,6 +39411,8 @@
         "internal/notify/main_test.go"
       ],
       "github.com/kazuph/ikesu/internal/platform": [
+        "internal/platform/foreground_job_linux_test.go",
+        "internal/platform/foreground_job_test.go",
         "internal/platform/input_source.go",
         "internal/platform/input_source_test.go",
         "internal/platform/main_test.go",
@@ -40086,6 +40146,7 @@
         "internal/session/codex_questions_test.go",
         "internal/session/durable.go",
         "internal/session/durable_test.go",
+        "internal/session/foreground_incomplete_test.go",
         "internal/session/history.go",
         "internal/session/history_test.go",
         "internal/session/main_test.go",

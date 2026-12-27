@@ -1494,7 +1494,7 @@ func (s *Server) attach(conn net.Conn) {
 					p.Responder = "client"
 					req := &api.Request{ID: "client:decision:answer", Method: api.MethodDecisionAnswer, Params: api.MarshalParams(p)}
 					if _, start, err := guard.ApprovalProcess(peer.PID); peerStart != "" && start == peerStart && err == nil && latency.PeerIdentityOf(conn) == peer {
-						req.PeerPID = peer.PID
+						req.PeerPID, req.PeerStart = peer.PID, peerStart
 					}
 					resp := s.decisionRequestFromDisplay(req, c)
 					tries++

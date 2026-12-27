@@ -25,6 +25,9 @@ const (
 // recorded for this very process. Without update the record stays; an update
 // without an id says that the session is not known.
 func SelectClaudeSession(start time.Time, job platform.ForegroundJob, environment []string, previousID string, same bool) (id, source string, update bool) {
+	if job.Incomplete {
+		return "", "", false
+	}
 	recorded, candidates := observeClaudeRuntime(claudeRoot(environment), start, job)
 	if recorded != "" {
 		// Read each time: Claude writes the record a moment after it starts, and
@@ -84,6 +87,9 @@ func claudeRuns(job platform.ForegroundJob) bool {
 // A Claude can start another one (claude -p) in the same job. The leader's own
 // record decides; the others count only where the leader is not Claude itself.
 func observeClaudeRuntime(root string, start time.Time, job platform.ForegroundJob) (id string, candidates int) {
+	if job.Incomplete {
+		return "", 0
+	}
 	found := map[string]bool{}
 	for _, process := range job.Processes {
 		began, live := start, true
