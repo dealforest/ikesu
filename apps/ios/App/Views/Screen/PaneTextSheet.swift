@@ -4,6 +4,11 @@ import IkesuFeatures
 struct PaneTextSheet: View {
     let model: TerminalInteractionModel
     var body: some View {
+        content.background(TestMark(id: "mark.screen.paneText"))
+    }
+
+    /// 中身（目印は、この外側に付ける）
+    private var content: some View {
         VStack(spacing: 12) {
             ScrollView {
                 Text(model.paneText?.joined ?? "")

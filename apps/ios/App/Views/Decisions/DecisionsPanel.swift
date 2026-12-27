@@ -11,6 +11,11 @@ struct DecisionsPanel: View {
     let voice: VoiceModel
 
     var body: some View {
+        content.background(TestMark(id: "mark.decisions.panel"))
+    }
+
+    /// 中身（目印は、この外側に付ける）
+    private var content: some View {
         VStack(spacing: 0) {
             topBar
             if let banner = app.ui.banner {

@@ -30,6 +30,7 @@ private struct NativeMenuBody: View {
         Text(menu.title)
             .font(.headline)
             .background { if let shown { TestMark(id: "mark.native.\(shown)") } }
+            .background(TestMark(id: "mark.native.kind.menu"))
         Text(native.sourceLabel)
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -99,6 +100,7 @@ private struct NativeDialogBody: View {
         Text(dialog.title)
             .font(.headline)
             .background { if let shown { TestMark(id: "mark.native.\(shown)") } }
+            .background(TestMark(id: "mark.native.kind.dialog"))
         Text(native.sourceLabel)
             .font(.caption)
             .foregroundStyle(.secondary)

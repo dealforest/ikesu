@@ -8,6 +8,11 @@ struct MachineListSheet: View {
     let app: AppModel
     let screen: ScreenModel
     var body: some View {
+        content.background(TestMark(id: "mark.screen.machines"))
+    }
+
+    /// 中身（目印は、この外側に付ける）
+    private var content: some View {
         List {
             if !screen.machineChoices.isEmpty {
                 Section("PC") {
