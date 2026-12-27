@@ -646,6 +646,10 @@ func (o *sessionObservation) observe() {
 	job := o.pane.LiveForegroundJob()
 	o.start, o.startKnown = session.ProcessStart(job)
 	o.processGroup = job.ProcessGroupID
+	if o.snapshot.ScreenAgent() == "claude" && o.startKnown {
+		o.observeClaude(job)
+		return
+	}
 	if o.snapshot.ScreenAgent() != "agy" && !o.forceRecheck && o.startKnown && o.hasRecord && o.record.Value != "" && o.previousStart.Equal(o.start) {
 		return
 	}
@@ -759,6 +763,9 @@ func (s *Server) applySessionObservation(o sessionObservation) {
 			s.observedStart[o.pid] = o.start
 		}
 		return
+	}
+	if o.result.Agent == "claude" && hasRec && rec.Agent == "claude" && rec.Value != "" && rec.Value != o.result.Value {
+		logClaudeSession(o.pid, rec.Value, o.result)
 	}
 	s.app.RecordSession(o.pid, o.result)
 	if o.result.Value == "" {

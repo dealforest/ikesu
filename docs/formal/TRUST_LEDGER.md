@@ -496,7 +496,7 @@ Go 1.27.5、スキーマ 2
 
 </details>
 
-## 例外と監査対象 (177 件)
+## 例外と監査対象 (176 件)
 
 | 種類 | ファイル | 宣言 | 通番 | 内容 |
 | --- | --- | --- | ---: | --- |
@@ -553,7 +553,6 @@ Go 1.27.5、スキーマ 2
 | nolint | internal/guard/shell_runtime_test.go | runGuardOptionsScript | 1 | nolint:staticcheck // ST1008: (err, output) order is shared by every caller in this package. |
 | nolint | internal/guard/trap_runtime_test.go | runGuardEntry | 1 | nolint:staticcheck // ST1008: (err, output) order is shared by every caller in this package. |
 | nolint | internal/server/handoff.go | Server.transferHandoff | 1 | nolint:errcheck // a killed import server exits with an error by design |
-| nolint | internal/session/observe_agent.go | observeClaudeRoot | 1 | nolint:nilerr // WalkDir must visit entries returned alongside a ReadDir error. |
 | nolint | internal/session/session.go | Load | 1 | nolint:nilnil // The session load contract treats a missing file as a fresh session. |
 | nolint | tests/e2e/client_upgrade_test.go | buildStoppedClientUpgradeVersions | 1 | nolint:unused // used by the darwin-only upgrade tests |
 | nolint | tests/e2e/isolated_server_test.go | migrationRPC | 1 | nolint:unused // used by rename_ssh_test.go (build tag stage3_ssh) |
@@ -685,9 +684,9 @@ Go 1.27.5、スキーマ 2
 
 ## パッケージ別の捨てた戻り値と解析診断
 
-- linux/amd64 の解析対象は 61 パッケージ（テスト構成を含む）、1983 ファイル。
+- linux/amd64 の解析対象は 61 パッケージ（テスト構成を含む）、1986 ファイル。
 
-- darwin/arm64 の解析対象は 61 パッケージ（テスト構成を含む）、1990 ファイル。
+- darwin/arm64 の解析対象は 61 パッケージ（テスト構成を含む）、1993 ファイル。
 
 全タグの列は構文走査で見つかった単独代入と変数宣言で呼び出し結果を `_` に捨てた件数です。対象別の破棄は型検査で見つかった複数代入・複数変数宣言の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 
@@ -730,7 +729,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/sandbox | 3 | 6 | 0 | 0 | 2 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/screenprompt | 0 | 3 | 13 | 25 | 3 | 13 | 25 |
 | github.com/kazuph/ikesu/internal/server | 218 | 254 | 90 | 162 | 255 | 90 | 162 |
-| github.com/kazuph/ikesu/internal/session | 1 | 16 | 6 | 6 | 16 | 6 | 6 |
+| github.com/kazuph/ikesu/internal/session | 2 | 14 | 6 | 6 | 14 | 6 | 6 |
 | github.com/kazuph/ikesu/internal/sidebarplugin | 1 | 2 | 4 | 8 | 2 | 4 | 8 |
 | github.com/kazuph/ikesu/internal/snapshot | 2 | 2 | 2 | 2 | 2 | 2 | 2 |
 | github.com/kazuph/ikesu/internal/teststate | 1 | 0 | 2 | 2 | 0 | 2 | 2 |
@@ -744,19 +743,19 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 846 | 981 | 893 | 1261 | 997 | 895 | 1266 |
+| 合計 | 847 | 979 | 893 | 1261 | 995 | 895 | 1266 |
 
 ## 有界全数検査 (1 件)
 
 - lean-layout-operations (internal/layout/lean_diff_spec_test.go) Go and Lean agree after each reachable bounded transition。深さ 4、遷移 2846、除外 0、定義域 map[initial:New(1) operations:one concrete input per admissible operation per state]、有効遷移 map[0:178 1:178 10:178 11:178 12:176 13:178 14:178 15:178 2:178 3:178 4:178 5:178 6:178 7:178 8:178 9:178]。
 
-- github.com/kazuph/ikesu/internal/cli（テスト 41 ファイル） `e35f14e15bbf075a0dcacb08107868efcec61c26fd543ee93d9f65fe129a82f5`
+- github.com/kazuph/ikesu/internal/cli（テスト 42 ファイル） `1fd57b3d32e645f00b7257323213ed7126fdaafb22e47142074b60d9b333b686`
 
 - github.com/kazuph/ikesu/internal/layout（テスト 11 ファイル） `89c57e143b30aa24b24aa5a2bb9e9b7c870030c8a2fb521d8ff6e9cde83bd69b`
 
 - github.com/kazuph/ikesu/internal/render（テスト 154 ファイル） `b11045ea988bfcfbbd18a6b66ce0efa2a8f8b61b205c4dabea33a96eb4018d68`
 
-- github.com/kazuph/ikesu/internal/tui（テスト 197 ファイル） `d91d13c6d94f9920bc7212582d731fdad53e19f7561de159abbc408dea108b89`
+- github.com/kazuph/ikesu/internal/tui（テスト 198 ファイル） `8a3726061979b7fbe4b085d166ea8d7fded92d7a953856ada75eae43cf87e377`
 
 ## Lean 4 の定理 (15 件)
 

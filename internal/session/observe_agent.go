@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -24,22 +25,6 @@ func ProcessStart(job platform.ForegroundJob) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return platform.ProcStart(pid)
-}
-
-// observeSessionFile finds the agent's session file written near the
-// process start, restricted to the pane's cwd. Exactly one candidate
-// within the window is required; zero or many means "not determined".
-func ObserveSessionFile(agent, cwd string, start time.Time) (string, bool) {
-	if cwd == "" {
-		return "", false
-	}
-	switch agent {
-	case "claude":
-		return ObserveClaudeSessionFile(cwd, start)
-	case "codex":
-		return ObserveCodexSessionFile(cwd, start)
-	}
-	return "", false
 }
 
 // jsonStringField reads a string field from one complete JSON record.
@@ -92,86 +77,6 @@ func headLines(path string, n int, fn func(line string) bool) {
 	}
 }
 
-// observeClaudeSessionFile scans ~/.claude/projects/**/*.jsonl for the
-// unique file whose first 64 lines record this cwd and a timestamp
-// within the window of the agent process's start (SPEC G3). The project
-// folder name is not trusted — distinct cwds slugify to the same dir —
-// so the recorded cwd field decides, and the id is the recorded
-// sessionId, never the file name.
-func ObserveClaudeSessionFile(cwd string, start time.Time) (string, bool) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", false
-	}
-	return observeClaudeRoot(filepath.Join(home, ".claude"), cwd, start)
-}
-
-func claudeProjectDir(cwd string) string {
-	b := []byte(cwd)
-	for i, c := range b {
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') {
-			b[i] = '-'
-		}
-	}
-	return string(b)
-}
-
-func observeClaudeRoot(configRoot, cwd string, start time.Time) (string, bool) {
-	root := filepath.Join(configRoot, "projects")
-	// Claude は会話を projects/<cwd の英数字以外を - にした名前>/ に置く。そのフォルダがあれば
-	// そこだけを見る（全プロジェクトを毎回歩くと、ペインの観察のたびに千件近いファイルを stat していた）。
-	// 無ければ今までどおり全体を見る。
-	if dir := filepath.Join(root, claudeProjectDir(cwd)); cwd != "" {
-		if info, err := os.Stat(dir); err == nil && info.IsDir() {
-			root = dir
-		}
-	}
-	// A session file's recorded timestamp precedes its last write, so a
-	// file untouched since before the window cannot qualify; checking
-	// mtime first keeps the scan cheap.
-	cutoff := start.Add(-sessionFileWindow)
-	found := ""
-	count := 0
-	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return nil //nolint:nilerr // WalkDir must visit entries returned alongside a ReadDir error.
-		}
-		if d.IsDir() || !strings.HasSuffix(d.Name(), ".jsonl") {
-			return nil
-		}
-		if info, err := d.Info(); err == nil && !info.ModTime().Before(cutoff) {
-			var id, fcwd string
-			var ts time.Time
-			headLines(path, 64, func(line string) bool {
-				if id == "" {
-					id = jsonStringField(line, "sessionId")
-				}
-				if fcwd == "" {
-					fcwd = jsonStringField(line, "cwd")
-				}
-				if ts.IsZero() {
-					if v := jsonStringField(line, "timestamp"); v != "" {
-						if t, ok := parseSessionTS(v); ok {
-							ts = t
-						}
-					}
-				}
-				return id == "" || fcwd == "" || ts.IsZero()
-			})
-			if id == "" || fcwd != cwd || ts.IsZero() || absDur(ts.Sub(start)) > sessionFileWindow {
-				return nil
-			}
-			count++
-			found = id
-		}
-		return nil
-	})
-	if count != 1 {
-		return "", false
-	}
-	return found, true
-}
-
 // codexSessionMeta reads a rollout file's session_meta record (the first
 // line carrying one) and returns payload.id (or payload.session_id),
 // payload.cwd, and payload.timestamp.
@@ -207,27 +112,10 @@ func ObserveProcessSession(agent, cwd string, start time.Time, job platform.Fore
 	if len(environments) > 0 {
 		env = environments[0]
 	}
-	values := map[string]string{}
-	for _, kv := range env {
-		k, v, ok := strings.Cut(kv, "=")
-		if ok {
-			values[k] = v
-		}
-	}
-	home := values["HOME"]
-	if home == "" {
-		home, _ = os.UserHomeDir()
-	}
 	switch agent {
 	case "claude":
-		root := values["CLAUDE_CONFIG_DIR"]
-		if root == "" {
-			root = filepath.Join(home, ".claude")
-		}
-		if id, ok := observeClaudeRuntime(root, cwd, start, job); ok {
-			return id, true
-		}
-		return observeClaudeRoot(root, cwd, start)
+		id, _ := observeClaudeRuntime(claudeRoot(env), start, job)
+		return id, id != ""
 	case "codex":
 		var paths []string
 		for _, process := range job.Processes {
@@ -332,6 +220,9 @@ func ObserveCmdline(job platform.ForegroundJob) (string, bool) {
 				found = id
 			}
 			continue
+		}
+		if slices.Contains(pr.Argv, "--fork-session") {
+			continue // it names the conversation this one was copied from
 		}
 		for i, arg := range pr.Argv {
 			var v string
