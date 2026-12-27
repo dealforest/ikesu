@@ -75,18 +75,11 @@ final class FrameGate<Element: Sendable>: Sendable {
     var isClosed: Bool { state.withLock { $0.closed } }
 }
 
-/// 送り役の終わり方。入力を閉じる前に決めておく（読み手が閉じた入力を見た時に、理由を読めるように）
-enum SenderEnd: Sendable, Equatable {
-    case unfinished              // まだ終わっていない（入力を閉じていない）
-    case finished                // ふつうに終わった（音を全部、入力へ積んだ）
-    case failed(String)          // 失敗した（その文）。取り消しは空の文
-}
-
 /// 読み手が、終わりまで読んだかが分かる入力の列（SpeechAnalyzer.start(inputSequence:) にそのまま渡せる）
 struct TrackedInputs<Element: Sendable>: AsyncSequence, Sendable {
     let base: AsyncStream<Element>
-    /// 送り役の終わり方。失敗・取り消しで閉じる前に、その理由を入れる（閉じた後に読み手が読んでも、理由が残っている）
-    let senderEnd: OSAllocatedUnfairLock<SenderEnd>
+    /// 送り役が、ふつうに終わって入力を閉じる時だけ true にする（失敗・取り消しで閉じた時は false のまま）。閉じる前に true にする
+    let senderFinished: OSAllocatedUnfairLock<Bool>
     /// 入力を閉じたかを見る口（試験用。読むだけで、入力には触らない）
     let isClosed: @Sendable () -> Bool
     /// 終わりまで読んだ: 送り役がふつうに終わって閉じた後に、読み手が nil を受け取り、読み手の Task が取り消されていない時だけ true
@@ -94,13 +87,13 @@ struct TrackedInputs<Element: Sendable>: AsyncSequence, Sendable {
 
     struct AsyncIterator: AsyncIteratorProtocol {
         var base: AsyncStream<Element>.Iterator
-        let senderEnd: OSAllocatedUnfairLock<SenderEnd>
+        let senderFinished: OSAllocatedUnfairLock<Bool>
         let readToEnd: OSAllocatedUnfairLock<Bool>
 
         mutating func next() async -> Element? {
             let element = await base.next()
             // 取り消された読み手には、nil が返る（終わりではない）。送り役の終わりを見てから、取り消しでないかも確かめる
-            if element == nil, senderEnd.withLock({ $0 == .finished }), !Task.isCancelled {
+            if element == nil, senderFinished.withLock({ $0 }), !Task.isCancelled {
                 readToEnd.withLock { $0 = true }
             }
             return element
@@ -108,7 +101,7 @@ struct TrackedInputs<Element: Sendable>: AsyncSequence, Sendable {
     }
 
     func makeAsyncIterator() -> AsyncIterator {
-        AsyncIterator(base: base.makeAsyncIterator(), senderEnd: senderEnd, readToEnd: readToEnd)
+        AsyncIterator(base: base.makeAsyncIterator(), senderFinished: senderFinished, readToEnd: readToEnd)
     }
 }
 
@@ -158,6 +151,7 @@ final class TranscriptionRun<Steps: RecognitionSteps>: TranscriptionPort {
     private struct Work {
         var begun = false
         var ended = false
+        var stopped = false   // 子を取り消し、認識器を止める依頼は、1回だけ出す
         var task: Task<Void, Never>?
     }
     private let work = OSAllocatedUnfairLock(initialState: Work())
@@ -195,8 +189,18 @@ final class TranscriptionRun<Steps: RecognitionSteps>: TranscriptionPort {
         partialsIn.finish()
         frames.close()
         if case .finished = end { return }
-        // 子の処理が終わるのを待たず、取り消しと、認識器を止める依頼を、1回だけ出す
-        first.1?.cancel()
+        stopWorkOnce()
+    }
+
+    /// 子の処理を取り消し、認識器を止める依頼を、1回だけ出す（子の終わりを待たない）。失敗が分かった時と、結果が決まった時の両方から呼ばれる
+    private func stopWorkOnce() {
+        let (go, task) = work.withLock { w -> (Bool, Task<Void, Never>?) in
+            if w.stopped { return (false, nil) }
+            w.stopped = true
+            return (true, w.task)
+        }
+        guard go else { return }
+        task?.cancel()
         let steps = self.steps
         Task.detached { await steps.cancelNow() }
     }
@@ -214,7 +218,7 @@ final class TranscriptionRun<Steps: RecognitionSteps>: TranscriptionPort {
         let work = self.work
         guard !work.withLock({ $0.ended }) else { return }
         let inputs = FrameGate<Steps.Input>(limit: 200)
-        let senderEnd = OSAllocatedUnfairLock(initialState: SenderEnd.unfinished)
+        let senderFinished = OSAllocatedUnfairLock(initialState: false)
         let steps = self.steps, frames = self.frames, partialsIn = self.partialsIn, afterClosed = self.afterInputsClosed
         await withTaskGroup(of: Result<String?, any Error>.self) { group in
             // 送り役: 音を変換して入力の列へ積む。閉じるのは、ここで明示する（閉じた後に、試験の待ちを挟むため）
@@ -233,9 +237,9 @@ final class TranscriptionRun<Steps: RecognitionSteps>: TranscriptionPort {
                         for input in try converter.flush() {
                             guard inputs.offer(input) == .accepted else { throw SpeechFailure.failed(Self.lostText) }
                         }
-                        senderEnd.withLock { $0 = .finished }   // ふつうに終わった。閉じる前に知らせる
+                        senderFinished.withLock { $0 = true }   // ふつうに終わった。閉じる前に知らせる
                     } catch {
-                        senderEnd.withLock { $0 = .failed(Self.message(of: error)) }   // 理由を、閉じる前に残す
+                        self.settle(.failed(Self.message(of: error)))   // 送り役の理由は、入力を閉じる前に結果として決める（段が何を投げても、この理由が勝つ）
                         sent = .failure(error)
                     }
                 }
@@ -246,11 +250,9 @@ final class TranscriptionRun<Steps: RecognitionSteps>: TranscriptionPort {
             // 進め役: 認識を進める。終わりまで読まずに返ったら失敗
             group.addTask {
                 guard !work.withLock({ $0.ended }) else { return .success(nil) }
-                let tracked = TrackedInputs(base: inputs.stream, senderEnd: senderEnd, isClosed: { inputs.isClosed })
+                let tracked = TrackedInputs(base: inputs.stream, senderFinished: senderFinished, isClosed: { inputs.isClosed })
                 do {
                     try await steps.analyze(tracked)
-                    // 送り役が失敗して閉じた入力を、途中まで読んで返った: 送り役の理由を、空の文で隠さない
-                    if case .failed(let text) = senderEnd.withLock({ $0 }) { throw SpeechFailure.failed(text) }
                     guard tracked.readToEnd.withLock({ $0 }) else { throw SpeechFailure.failed("") }
                     return .success(nil)
                 } catch {
@@ -273,15 +275,20 @@ final class TranscriptionRun<Steps: RecognitionSteps>: TranscriptionPort {
                 }
             }
             var text = ""
+            var childFailure: String?
             for await child in group {
                 switch child {
                 case .success(let confirmed):
                     if let confirmed { text = confirmed }
                 case .failure(let error):
-                    settle(.failed(Self.message(of: error)))   // 失敗が分かったその場で終える
+                    // 段の失敗は、その場では決めない。入力を止めて送り役を終わらせ、送り役の理由（変換の失敗など）が先にあれば、それを採る
+                    childFailure = childFailure ?? Self.message(of: error)
+                    frames.close()
+                    stopWorkOnce()   // 子を止める（結果は、送り役の理由を見てから決める）
                 }
             }
-            settle(.finished(text))   // 3つとも、ふつうに終わった時だけ（失敗が先に通っていれば通らない）
+            if let childFailure { settle(.failed(childFailure)) }   // 送り役が理由を決めていれば、ここは通らない（先に決まっている）
+            settle(.finished(text))   // 3つとも、ふつうに終わった時だけ
         }
     }
 

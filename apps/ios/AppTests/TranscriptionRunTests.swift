@@ -704,7 +704,7 @@ private func collect<S: RecognitionSteps>(_ run: TranscriptionRun<S>) -> (box: O
     func testCallsAfterCancelNowNeverStart() async {
         let fake = FakeSteps()
         await fake.cancelNow()
-        let inputs = TrackedInputs(base: AsyncStream<Int> { $0.finish() }, senderEnd: OSAllocatedUnfairLock(initialState: SenderEnd.finished), isClosed: { true })
+        let inputs = TrackedInputs(base: AsyncStream<Int> { $0.finish() }, senderFinished: OSAllocatedUnfairLock(initialState: true), isClosed: { true })
         do {
             try await fake.analyze(inputs)
             XCTFail("取り消しの後の analyze が、戻った")
