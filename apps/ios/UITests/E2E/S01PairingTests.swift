@@ -232,7 +232,7 @@ final class S01PairingTests: E2ECase {
         let scan = element(app, "settings.scanQR")
         for (name, text, expected) in qrCases {
             try fixtures.setHookFile("qr", text)
-            XCTAssertTrue(scrollIntoView(scan, in: app), "\(name): QR で追加（settings.scanQR）が出ない")
+            XCTAssertTrue(scrollIntoView(scan, in: app, upFirst: true), "\(name): QR で追加（settings.scanQR）が出ない")   // 貼り付けの欄より上にある
             scan.tap()
             let error = element(app, "pairing.error")
             XCTAssertTrue(error.waitForExistence(timeout: 20), "\(name): 理由の文（pairing.error）が出ない")
