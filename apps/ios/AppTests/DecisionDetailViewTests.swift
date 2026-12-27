@@ -848,6 +848,9 @@ import IkesuFeatures
         let media = await testMarkAppears("mark.media.progress", in: window)
         XCTAssertNotNil(toast, "\(label): 対照: 知らせの目印が出ている", file: file, line: line)
         XCTAssertNotNil(media, "\(label): 対照: 取得の表示の目印が出ている", file: file, line: line)
+        // 重ねる物は、窓の中に1つずつだけ（外側と内側の両方の場所で描いていないこと）
+        XCTAssertEqual(framesOf("mark.screen.toast", in: window).count, 1, "\(label): 知らせは1つだけ出る [\(debugFrames(window))]", file: file, line: line)
+        XCTAssertEqual(framesOf("mark.media.progress", in: window).count, 1, "\(label): 取得の表示は1つだけ出る [\(debugFrames(window))]", file: file, line: line)
         guard let answer = framesOf("mark.decisions.answer", in: window).first,
               let later = framesOf("mark.decisions.later", in: window).first,
               let toastRect = framesOf("mark.screen.toast", in: window).first,
@@ -1139,6 +1142,8 @@ import IkesuFeatures
             XCTAssertTrue(panel.detail === detail, "\(width): 詳細は開いたまま")
             XCTAssertEqual(detail.draft.text, "下書き", "\(width): 下書きの文字は同じ")
             XCTAssertEqual(detail.draft.options, ["o1"], "\(width): 選択は同じ")
+            XCTAssertEqual(framesOf("mark.screen.toast", in: window).count, 1, "\(width): 知らせは1つだけ出る [\(debugFrames(window))]")
+            XCTAssertEqual(framesOf("mark.media.progress", in: window).count, 1, "\(width): 取得の表示は1つだけ出る [\(debugFrames(window))]")
             if let answer = framesOf("mark.decisions.answer", in: window).first,
                let toast = framesOf("mark.screen.toast", in: window).first {
                 XCTAssertLessThanOrEqual(toast.maxY, answer.minY, "\(width): 知らせがバーの上にある [\(debugFrames(window))]")
