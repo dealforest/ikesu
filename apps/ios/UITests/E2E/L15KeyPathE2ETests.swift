@@ -35,8 +35,8 @@ final class L15KeyPathE2ETests: E2ECase {
         // 対照 ア（何も出ていない）: 入力欄の Return で、欄の文「k」が PC へ届く。改行で行を閉じる
         input.tap()
         input.typeText("k")
-        enter.tap()
-        enter.tap()
+        app.typeKey("\n", modifierFlags: [])   // 外付けの Return（欄の送る道）
+        app.typeKey("\n", modifierFlags: [])   // 空の欄の Return（改行で行を閉じる）
         expected += "k\n"
         XCTAssertTrue(waitUntil(within: 20) { self.pcText("A", "l15.txt") == expected }, "対照 ア: k の行が PC へ届かない")
 
@@ -68,7 +68,7 @@ final class L15KeyPathE2ETests: E2ECase {
         let settings = app.descendants(matching: .any)["screen.settings"]
         XCTAssertTrue(waitHittable(settings, timeout: 10), "PC 名の一覧の設定（screen.settings）が押せない")
         app.typeKey("q", modifierFlags: [])
-        app.typeKey("\r", modifierFlags: [])
+        app.typeKey("\n", modifierFlags: [])
         app.typeKey("a", modifierFlags: .control)
         XCTAssertEqual(pcFile(), expected, "一覧の間に打った物が PC へ届いた")
 
@@ -84,6 +84,7 @@ final class L15KeyPathE2ETests: E2ECase {
         XCTAssertEqual(fieldAfterList, "q", "一覧を開け閉めした後も、待たせた CTRL が1字を取る（欄は q のまま）")
 
         // 設定の間: PC 名の一覧をもう一度開いてから設定を開き、CTRL+a・q・Return を打つ。欄の文は動かない
+        // （設定の前に CTRL を待たせ直すと、設定を閉じた後の z が Ctrl+Z になり、欄は「q」のまま。「qz」と両立しないので、待たせ直さない）
         machine.tap()
         XCTAssertTrue(waitHittable(settings, timeout: 10), "PC 名の一覧の設定（screen.settings）が押せない（一覧を開き直した後）")
         settings.tap()
@@ -91,7 +92,7 @@ final class L15KeyPathE2ETests: E2ECase {
         XCTAssertTrue(waitHittable(close, timeout: 10), "設定の閉じるボタン（settings.close）が前に出ない")
         app.typeKey("a", modifierFlags: .control)
         app.typeKey("q", modifierFlags: [])
-        app.typeKey("\r", modifierFlags: [])
+        app.typeKey("\n", modifierFlags: [])
         XCTAssertEqual((input.value as? String) ?? "", fieldAfterList, "設定の間に打った物が入力欄に入った")
         XCTAssertEqual(pcFile().debugDescription, expected.debugDescription, "設定の間に打った物が PC へ届いた")
 
@@ -100,11 +101,11 @@ final class L15KeyPathE2ETests: E2ECase {
         XCTAssertTrue(waitUntil(within: 10) { !close.exists }, "設定を閉じた後も、設定の閉じるボタンが残っている")
         input.tap()
         input.typeText("z")
-        let fieldBeforeSend = (input.value as? String) ?? ""
+        XCTAssertEqual((input.value as? String) ?? "", "qz", "欄の文が qz でない（待たせた CTRL が z を取った可能性）")
         enter.tap()
         enter.tap()
         // 0x01 は、改行が来るまで cat の中に溜まる。ここで、待たせた CTRL の分（\u{1}）を足す
-        expected += "\u{1}" + fieldBeforeSend + "\n"
+        expected += "\u{1}" + "qz" + "\n"
         XCTAssertTrue(waitUntil(within: 20) { self.pcFile() == expected },
                       "PC の中身が期待と一致しない: 実際 \(self.pcFile().debugDescription) 期待 \(expected.debugDescription)")
     }
