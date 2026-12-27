@@ -10,6 +10,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
+    @FocusState private var linkFocused: Bool   // 接続情報の欄
 
     var body: some View {
         // 前面へ戻ると描き直し、鍵の1行を読み直す（設定アプリで Face ID を登録して戻った時のため）
@@ -36,13 +37,16 @@ struct SettingsView: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     DeviceKeyView(settings: settings, key: key)
-                    ManualLinkView(settings: settings)
+                    ManualLinkView(settings: settings, focus: $linkFocused)
                 }
                 Section {
                     Text("PC の ikesu で [menu] → Android pairing QR... を開き、表示された QR を読んでください。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                    Button("QR で PC を追加") { pairing.begin() }
+                    Button("QR で PC を追加") {
+                        linkFocused = false   // キーボードを閉じる。残すと、下に出る断った理由が、その裏に隠れる
+                        pairing.begin()
+                    }
                         .disabled(!pairing.canBegin)
                         .accessibilityIdentifier("settings.scanQR")
                     pairingStatus

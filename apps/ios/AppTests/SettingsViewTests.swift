@@ -18,6 +18,13 @@ private struct RemovableSettings: View {
     }
 }
 
+/// 接続情報の欄を窓に載せる形。欄の @FocusState は、ここが持つ（SettingsView と同じ置き方）
+private struct ManualLinkForm: View {
+    let settings: SettingsModel
+    @FocusState private var focused: Bool
+    var body: some View { Form { ManualLinkView(settings: settings, focus: $focused) } }
+}
+
 /// 設定の画面（SettingsView と、その部品）を窓に載せて見る試験。画面の文字は AppTests からは読めないので、
 /// 目印（mark.settings.deviceLine）と、モデルが出す鍵の1行で見る。ボタンを押す試験は UI テストが受け持つ
 @MainActor final class SettingsViewTests: XCTestCase {
@@ -187,7 +194,7 @@ private struct RemovableSettings: View {
         settings.pasted("断られる文字")
         let list = try mountForTest(Form { MachineListView(settings: settings) })
         defer { list.isHidden = true }
-        let manual = try mountForTest(Form { ManualLinkView(settings: settings) })
+        let manual = try mountForTest(ManualLinkForm(settings: settings))
         defer { manual.isHidden = true }
         XCTAssertNotNil(list.rootViewController)
         XCTAssertNotNil(manual.rootViewController)
