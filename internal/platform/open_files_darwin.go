@@ -82,6 +82,7 @@ func vnodeFDs(pid int) ([]int32, error) {
 		listFDs     = 1 // PROC_PIDLISTFDS
 		typeVnode   = 1 // PROX_FDTYPE_VNODE
 		maxCapacity = 1 << 20
+		fdInfoSize  = 8 // struct proc_fdinfo
 	)
 	type fdInfo struct { // struct proc_fdinfo
 		fd     int32
@@ -89,13 +90,12 @@ func vnodeFDs(pid int) ([]int32, error) {
 	}
 	for capacity := 256; capacity <= maxCapacity; capacity *= 4 {
 		buf := make([]fdInfo, capacity)
-		size := unsafe.Sizeof(buf[0])
 		n, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, procCallPIDInfo, uintptr(pid), listFDs, 0,
-			uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf))*size) // SAFETY: proc_info の同期呼び出しに空でない fdInfo 配列の先頭と、その全体のバイト数を渡す。
+			uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)*fdInfoSize)) // SAFETY: proc_info の同期呼び出しに空でない fdInfo 配列の先頭と、その全体のバイト数を渡す。
 		if errno != 0 {
 			return nil, errno
 		}
-		count := int(n / size)
+		count := int(n) / fdInfoSize
 		if count == capacity {
 			continue // there may be more
 		}
