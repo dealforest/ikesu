@@ -62,7 +62,6 @@ import IkesuLink
         return true
     }
 
-    /// 窓の座標での、目印の枠
     /// この PC の画面で、録音を始める（持ち主は画面）。録音が始まるまで待つ
     private func startScreenRecording() async -> Bool {
         models.voice.startForScreen(restoreToInputLine: { _ in })
@@ -117,6 +116,7 @@ import IkesuLink
         models.voice.cancel()
     }
 
+    /// 窓の座標での、目印の枠
     private func frameInWindow(_ view: UIView) -> CGRect {
         view.convert(view.bounds, to: window)
     }
