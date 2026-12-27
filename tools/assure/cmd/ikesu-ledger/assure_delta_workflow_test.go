@@ -227,6 +227,9 @@ func validateAssureDeltaWorkflowLayout(wf map[string]any) error {
 	if _, hasDefaults := identifyJob["defaults"]; hasDefaults {
 		return fmt.Errorf("identify job must not declare defaults")
 	}
+	if identifyJob["if"] != "github.event.workflow_run.event == 'pull_request'" {
+		return fmt.Errorf("identify job if = %#v, want pull_request event guard", identifyJob["if"])
+	}
 	idPerm, idHasPerm := identifyJob["permissions"]
 	if err := checkPermExact(idPerm, idHasPerm, map[string]int{"pull-requests": 1, "statuses": 2}); err != nil {
 		return fmt.Errorf("identify job: %w", err)
@@ -257,6 +260,9 @@ func validateAssureDeltaWorkflowLayout(wf map[string]any) error {
 	}
 	if idSteps[0].fields["id"] != "identify" {
 		return fmt.Errorf("identify step id = %#v, want %q", idSteps[0].fields["id"], "identify")
+	}
+	if cond, hasCond := idSteps[0].fields["if"]; hasCond {
+		return fmt.Errorf("identify step must not be conditional: if=%#v", cond)
 	}
 	if _, overridden := child(idSteps[0].fields, "env")["ASSURE_HEAD"]; overridden {
 		return fmt.Errorf("identify step must not override ASSURE_HEAD")
@@ -883,6 +889,8 @@ jobs:
 		{"audit_has_defaults_shell", "    permissions:\n      contents: read", "    permissions:\n      contents: read\n    defaults:\n      run:\n        shell: bash {0} || true"},
 		{"audit_job_continue_on_error", "    permissions:\n      contents: read", "    permissions:\n      contents: read\n    continue-on-error: false"},
 		{"identify_missing_assure_head_env", "    env:\n      ASSURE_HEAD: ${{ github.event.workflow_run.head_sha }}\n", ""},
+		{"identify_job_if_weakened", "  identify:\n    if: github.event.workflow_run.event == 'pull_request'", "  identify:\n    if: false"},
+		{"identify_first_step_conditional", "      - name: Identify the pull request and mark the audit pending\n        id: identify", "      - name: Identify the pull request and mark the audit pending\n        id: identify\n        if: false"},
 		{"identify_checks_out_code", "      - name: Identify the pull request and mark the audit pending", "      - uses: actions/checkout@v4\n      - name: Identify the pull request and mark the audit pending"},
 		{"identify_output_mismatch", "      head: ${{ steps.identify.outputs.head }}", "      head: ${{ steps.other.outputs.head }}"},
 		{"identify_missing_failure_step", "      - name: Report identification failure on the PR head\n" + strings.Split(strings.Split(validSplit, "      - name: Report identification failure on the PR head\n")[1], "\n  assure-delta:")[0], ""},
