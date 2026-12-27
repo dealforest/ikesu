@@ -46,9 +46,11 @@ const (
 )
 
 const (
-	// Hard caps for untrusted/corrupted wire headers when byteLimited is false.
-	maxCompactHistoryLimit = 1_000_000
-	maxCompactRowCols      = 1 << 20
+	// Hard caps for untrusted/corrupted wire headers and total decode memory.
+	maxCompactHistoryLimit   = 1_000_000
+	maxCompactRowCols        = 1 << 20
+	maxCompactPaletteEntries = 1 << 16
+	maxCompactTotalCells     = 2_000_000
 )
 
 // errCompactHistoryUnsupported signals that a scrollback row cannot be
@@ -86,6 +88,9 @@ func (p *appearanceEncoder) intern(style uv.Style, link uv.Link) (int, error) {
 		}
 	} else {
 		p.index = make(map[appearanceKey]int, 32)
+	}
+	if len(p.entries) >= maxCompactPaletteEntries {
+		return 0, errCompactHistoryUnsupported
 	}
 	idx := len(p.entries)
 	p.entries = append(p.entries, paletteEntry{style: style, link: link})
@@ -165,6 +170,9 @@ func encodeCompactHistory(sb *Scrollback) ([]byte, error) {
 	if sb == nil || sb.Len() == 0 {
 		return nil, nil
 	}
+	if !sb.byteLimited && sb.maxLines > maxCompactHistoryLimit {
+		return nil, errCompactHistoryUnsupported
+	}
 	total := sb.Len()
 	indexed := sb.indexedLen()
 	var pal appearanceEncoder
@@ -172,6 +180,20 @@ func encodeCompactHistory(sb *Scrollback) ([]byte, error) {
 	var scratch uv.Line
 	var plainScratch []byte
 	var styledReuse *styledRow
+	encodedCells := 0
+
+	checkCols := func(cols int) error {
+		if cols > maxCompactRowCols {
+			return errCompactHistoryUnsupported
+		}
+		if !sb.byteLimited {
+			encodedCells += cols
+			if encodedCells > maxCompactTotalCells {
+				return errCompactHistoryUnsupported
+			}
+		}
+		return nil
+	}
 
 	encodeLine := func(line uv.Line) error {
 		// Trim trailing blanks exactly like Scrollback.Push so indexed or uncompacted
@@ -191,6 +213,9 @@ func encodeCompactHistory(sb *Scrollback) ([]byte, error) {
 		if len(line) == 0 {
 			rowsBuf = append(rowsBuf, rowTagEmpty)
 			return nil
+		}
+		if err := checkCols(len(line)); err != nil {
+			return err
 		}
 		if cap(plainScratch) < len(line) {
 			plainScratch = make([]byte, len(line))
@@ -224,12 +249,18 @@ func encodeCompactHistory(sb *Scrollback) ([]byte, error) {
 				rowsBuf = append(rowsBuf, rowTagEmpty)
 				continue
 			}
+			if err := checkCols(len(text)); err != nil {
+				return nil, err
+			}
 			rowsBuf = append(rowsBuf, rowTagPacked)
 			rowsBuf = binary.AppendUvarint(rowsBuf, uint64(len(text)))
 			rowsBuf = append(rowsBuf, text...)
 			continue
 		}
 		if len(sb.styled) > idx && sb.styled[idx] != nil {
+			if err := checkCols(len(sb.styled[idx].glyphs)); err != nil {
+				return nil, err
+			}
 			if err := encodeStyledRow(&rowsBuf, &pal, sb.styled[idx]); err != nil {
 				return nil, err
 			}
@@ -520,7 +551,14 @@ func decodeCompactHistory(data []byte, historyLimit int, byteLimited bool, byteL
 	if err != nil {
 		return nil, err
 	}
-	paletteCount, err := r.readIntBounded(r.remaining() / 7)
+	maxPalette := min(r.remaining()/7, maxCompactPaletteEntries)
+	if rowCount == 0 {
+		maxPalette = 0
+	} else if byteLimited {
+		maxCells := max(0, byteLimit/scrollbackCellBytes)
+		maxPalette = min(maxPalette, maxCells)
+	}
+	paletteCount, err := r.readIntBounded(maxPalette)
 	if err != nil {
 		return nil, err
 	}
@@ -587,6 +625,22 @@ func decodeCompactHistory(data []byte, historyLimit int, byteLimited bool, byteL
 		sb.SetMaxBytes(byteLimit)
 	}
 
+	decodedCells := 0
+	reserveRowBudget := func(cols int) error {
+		if byteLimited {
+			cost := scrollbackRowBytes + cols*scrollbackCellBytes
+			if sb.bytes+cost > sb.maxBytes || sb.Len() >= sb.maxLines {
+				return errors.New("compact terminal history exceeds byte budget")
+			}
+			return nil
+		}
+		if cols > maxCompactTotalCells-decodedCells {
+			return errors.New("compact terminal history exceeds total cell limit")
+		}
+		decodedCells += cols
+		return nil
+	}
+
 	for range rowCount {
 		tag, err := r.readByte()
 		if err != nil {
@@ -594,10 +648,16 @@ func decodeCompactHistory(data []byte, historyLimit int, byteLimited bool, byteL
 		}
 		switch tag {
 		case rowTagEmpty:
+			if err := reserveRowBudget(0); err != nil {
+				return nil, err
+			}
 			sb.appendDecodedRow(nil, nil, nil, 0)
 		case rowTagPacked:
 			n, err := r.readIntBounded(min(r.remaining(), maxCols))
 			if err != nil {
+				return nil, err
+			}
+			if err := reserveRowBudget(n); err != nil {
 				return nil, err
 			}
 			raw, err := r.readBytes(n)
@@ -623,6 +683,9 @@ func decodeCompactHistory(data []byte, historyLimit int, byteLimited bool, byteL
 			}
 			if glyphCount == 0 {
 				return nil, errors.New("empty styled row in compact terminal history")
+			}
+			if err := reserveRowBudget(glyphCount); err != nil {
+				return nil, err
 			}
 			textLen, err := r.readIntBounded(min(r.remaining(), glyphEndMask))
 			if err != nil {
@@ -721,6 +784,9 @@ func decodeCompactHistory(data []byte, historyLimit int, byteLimited bool, byteL
 			}
 			if cellCount == 0 {
 				return nil, errors.New("empty cell row in compact terminal history")
+			}
+			if err := reserveRowBudget(cellCount); err != nil {
+				return nil, err
 			}
 			line := make(uv.Line, cellCount)
 			for i := range cellCount {

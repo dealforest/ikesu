@@ -431,6 +431,44 @@ func TestCompactHandoffRejectsCorruptAndOversizedInputs(t *testing.T) {
 	if _, err := decodeCompactHistory(oversizedPacked, 100, true, scrollbackRowBytes+2*scrollbackCellBytes); err == nil {
 		t.Fatal("rowTagPacked exceeding byteLimit unexpectedly succeeded")
 	}
+	// Unused palette entries exceeding byteLimit cell capacity or with rowCount=0 must be rejected.
+	zeroRowPalette := makeHeader(1, 0, 1, 0, 0, colorTagNil, colorTagNil, colorTagNil, 0, 0)
+	if _, err := decodeCompactHistory(zeroRowPalette, 100, true, 100_000); err == nil {
+		t.Fatal("non-zero palette with zero rows unexpectedly succeeded")
+	}
+	smallBudget := scrollbackRowBytes + 2*scrollbackCellBytes
+	tooManyPalettes := makeHeader(1, 1, 5)
+	for range 5 {
+		tooManyPalettes = append(tooManyPalettes, 0, 0, colorTagNil, colorTagNil, colorTagNil, 0, 0)
+	}
+	tooManyPalettes = append(tooManyPalettes, rowTagEmpty)
+	if _, err := decodeCompactHistory(tooManyPalettes, 100, true, smallBudget); err == nil {
+		t.Fatal("paletteCount exceeding small byte budget unexpectedly succeeded")
+	}
+	// Cumulative cost exceeding byteLimit across individually valid rows must fail instead of silently dropping rows.
+	twoRowsLimit := 2 * (scrollbackRowBytes + 2*scrollbackCellBytes)
+	threeRowsPayload := makeHeader(1, 3, 0,
+		rowTagPacked, 2, 'a', 'b',
+		rowTagPacked, 2, 'c', 'd',
+		rowTagPacked, 2, 'e', 'f',
+	)
+	if _, err := decodeCompactHistory(threeRowsPayload, 100, true, twoRowsLimit); err == nil {
+		t.Fatal("cumulative byte budget overflow unexpectedly succeeded by dropping rows")
+	}
+	// Non-byteLimited cumulative cell count exceeding maxCompactTotalCells must be rejected.
+	const bigRowLen = 100_000
+	bigRowCount := (maxCompactTotalCells / bigRowLen) + 1
+	bigRow := make([]byte, 0, bigRowLen+4)
+	bigRow = append(bigRow, rowTagPacked)
+	bigRow = binary.AppendUvarint(bigRow, bigRowLen)
+	bigRow = append(bigRow, bytes.Repeat([]byte{'x'}, bigRowLen)...)
+	tooManyTotalCells := makeHeader(1, uint64(bigRowCount), 0)
+	for range bigRowCount {
+		tooManyTotalCells = append(tooManyTotalCells, bigRow...)
+	}
+	if _, err := decodeCompactHistory(tooManyTotalCells, bigRowCount+10, false, 0); err == nil {
+		t.Fatal("cumulative cell count exceeding maxCompactTotalCells unexpectedly succeeded")
+	}
 
 	// Conflicting CompactHistory + History in the same terminalTransfer must fail.
 	var tt terminalTransfer
@@ -450,5 +488,34 @@ func TestCompactHandoffRejectsCorruptAndOversizedInputs(t *testing.T) {
 	defer dst.Close()
 	if err := dst.UnmarshalHandoff(badBuf.Bytes()); err == nil {
 		t.Fatal("conflicting compact and legacy history unexpectedly succeeded")
+	}
+}
+
+func TestCompactHandoffExceedingHistoryLimitFallsBackToGob(t *testing.T) {
+	t.Parallel()
+	orig := NewEmulator(20, 4)
+	defer orig.Close()
+	orig.SetScrollbackSize(maxCompactHistoryLimit + 1)
+	for i := range 6 {
+		_, _ = orig.WriteString(fmt.Sprintf("line-%d\r\n", i))
+	}
+	data, err := orig.MarshalHandoffCompact()
+	if err != nil {
+		t.Fatalf("MarshalHandoffCompact failed when HistoryLimit > maxCompactHistoryLimit: %v", err)
+	}
+	var tt terminalTransfer
+	if err := gob.NewDecoder(bytes.NewReader(data)).Decode(&tt); err != nil {
+		t.Fatal(err)
+	}
+	if tt.Screens[0].CompactHistory != nil || len(tt.Screens[0].History) == 0 {
+		t.Fatal("expected fallback to legacy gob History when HistoryLimit exceeds compact cap")
+	}
+	dst := NewEmulator(1, 1)
+	defer dst.Close()
+	if err := dst.UnmarshalHandoff(data); err != nil {
+		t.Fatalf("UnmarshalHandoff failed after gob fallback: %v", err)
+	}
+	if !equalScrollbackLines(dst.Scrollback().Lines(), orig.Scrollback().Lines()) {
+		t.Fatal("restored lines differ after HistoryLimit fallback")
 	}
 }
