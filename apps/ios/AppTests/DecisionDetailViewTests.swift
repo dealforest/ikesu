@@ -1042,7 +1042,11 @@ import IkesuFeatures
         _ = await testMarkAppears("mark.screen.toast", in: window)
         let pinned = await settle { framesOf("mark.decisions.summary", in: window).count == 1 }
         XCTAssertTrue(pinned, "対照: 要約が出ている（2行の詳細）")
-        // 要約の無い詳細へ直接替える。バーは要約の分だけ低くなり、知らせもそれに合わせて下がる
+        // 替える前: 知らせの下端 = バーの上端（要約の上端 − 8）− 16 の前後1pt（5回続けて）
+        let placedBefore = await stableFor5Frames { pinnedToastIsPlaced(window) }
+        XCTAssertTrue(placedBefore, "替える前: 知らせの下端がバーの上端の 16pt 上 [\(debugFrames(window))]")
+        let beforeBottom = framesOf("mark.screen.toast", in: window).first?.maxY ?? .nan
+        // 要約の出ない詳細へ直接替える。バーは要約の分だけ低くなり、知らせもそれに合わせて下がる（差は 1pt より大きい）
         panel.open(id: second)
         let moved = await settle {
             guard framesOf("mark.decisions.summary", in: window).isEmpty,
@@ -1051,6 +1055,8 @@ import IkesuFeatures
             return abs(toast.maxY - (answer.minY - 8 - 16)) < 1
         }
         XCTAssertTrue(moved, "要約の出ない詳細では、知らせが新しいバーの上端の 16pt 上 [\(debugFrames(window))]")
+        let afterBottom = framesOf("mark.screen.toast", in: window).first?.maxY ?? .nan
+        XCTAssertGreaterThan(afterBottom - beforeBottom, 1, "替えた後に、知らせが下がった（前 \(beforeBottom)、後 \(afterBottom)）")
     }
 
     /// 余白は、バーを出している時だけ付く。知らせの下端は、窓の下端から 16pt（パディング）の所にあり、固定している間だけ、バーの上へ上がる。固定しない・鍵・閉じた時は、その 16pt の所へ戻る
@@ -1199,12 +1205,55 @@ import IkesuFeatures
             XCTAssertEqual(detail.draft.options, ["o1"], "\(width): 選択は同じ")
             XCTAssertEqual(framesOf("mark.screen.toast", in: window).count, 1, "\(width): 知らせは1つだけ出る [\(debugFrames(window))]")
             XCTAssertEqual(framesOf("mark.media.progress", in: window).count, 1, "\(width): 取得の表示は1つだけ出る [\(debugFrames(window))]")
-            if let answer = framesOf("mark.decisions.answer", in: window).first,
-               let toast = framesOf("mark.screen.toast", in: window).first {
-                XCTAssertLessThanOrEqual(toast.maxY, answer.minY, "\(width): 知らせがバーの上にある [\(debugFrames(window))]")
-            } else {
-                XCTFail("\(width): 対照: 知らせと回答のボタンの目印が出ている [\(debugFrames(window))]")
+            // 固定している: 知らせの下端 = バーの上端（要約の上端 − 8）− 16 の、前後1pt。上がり過ぎていないことも見る（5回続けて）
+            let placed = await stableFor5Frames { pinnedToastIsPlaced(window) }
+            XCTAssertTrue(placed, "\(width): 固定した時、知らせの下端がバーの上端の 16pt 上 [\(debugFrames(window))]")
+        }
+    }
+
+    /// 固定している時、知らせの下端がバーの上端（要約の上端 − 8）の 16pt 上（前後1pt）にある。目印が揃っていなければ false
+    @MainActor private func pinnedToastIsPlaced(_ window: UIWindow) -> Bool {
+        guard let summary = framesOf("mark.decisions.summary", in: window).first,
+              let toast = framesOf("mark.screen.toast", in: window).first else { return false }
+        return abs(toast.maxY - (summary.minY - 8 - 16)) < 1
+    }
+
+    /// 幅の区分を、広い → 狭い → 広いと切り替える（固定しない = 文字が最大）。各幅で、末尾まで動かすと両方のボタンが、知らせ・取得の表示と重ならず、窓の中に見える
+    func testWidthRoundTripUnpinnedKeepsButtonsClear() async throws {
+        let (rig, panel, voice) = try await overlapFixture()
+        let app = rig.app
+        app.setDecisionsShown(true)
+        try showToastAndFetch(rig)
+        let box = WidthBox()
+        let window = try mountForTest(WidthHost(box: box, content: Color.clear
+            .modifier(AdaptiveLayout(app: app, screen: ScreenModel(app: app),
+                                     panel: DecisionsPanel(app: app, panel: panel, voice: voice)
+                                        .modifier(OverlayPresenter(app: app, viewer: rig.viewer, host: .panel))))
+            .modifier(OverlayPresenter(app: app, viewer: rig.viewer, host: .root))
+            .environment(\.dynamicTypeSize, .accessibility5)))
+        defer { window.isHidden = true }
+        for width in [UserInterfaceSizeClass.regular, .compact, .regular] {
+            box.width = width
+            let compact = width == .compact
+            let moved = await stableFor5Frames { (window.rootViewController?.presentedViewController != nil) == compact }
+            XCTAssertTrue(moved, "\(width): 移り終わらない [\(debugFrames(window))]")
+            var clear = false
+            let deadline = ContinuousClock.now + .seconds(3)
+            while ContinuousClock.now < deadline {
+                await scrollDetailToEnd("mark.decisions.answer", in: window)
+                if let a = framesOf("mark.decisions.answer", in: window).first,
+                   let l = framesOf("mark.decisions.later", in: window).first,
+                   let t = framesOf("mark.screen.toast", in: window).first,
+                   let m = framesOf("mark.media.progress", in: window).first,
+                   [a, l].allSatisfy({ !$0.intersects(t) && !$0.intersects(m) }) {
+                    clear = true
+                    break
+                }
+                try? await Task.sleep(for: .milliseconds(50))
             }
+            XCTAssertTrue(clear, "\(width): 末尾まで動かすと、両方のボタンが知らせ・取得の表示と重ならない [\(debugFrames(window))]")
+            XCTAssertEqual(framesOf("mark.decisions.answer", in: window).count, 1, "\(width): 回答するは窓の全体で1つ")
+            XCTAssertEqual(framesOf("mark.decisions.later", in: window).count, 1, "\(width): あとでは窓の全体で1つ")
         }
     }
 
