@@ -27,7 +27,7 @@ private enum FakeOutcome: Sendable {
 
 /// analyze の偽物の振る舞い
 private struct FakeAnalyze: Sendable {
-    enum Reading: Sendable { case all, firstOnly, none }
+    enum Reading: Sendable { case all, firstOnly, none, childCancelled }
     var reading: Reading = .all
     var gated = false
     var waitForReadStart = false     // 読み役が始まる（counts.read == 1）まで待ってから、結果を投げる・返す
@@ -60,6 +60,7 @@ private final class FakeSteps: RecognitionSteps, Sendable {
         var sawCancelled: [Bool] = []      // 門で待っていた子が戻った時に、その子が取り消されていたか
         var analyzeFinished = false
         var readFinished = false
+        var flushes = 0                    // 変換の終わり（flush）を呼んだ回数。送り役が、閉じる前まで済ませた事を見る
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
@@ -84,6 +85,7 @@ private final class FakeSteps: RecognitionSteps, Sendable {
     var sawCancelled: [Bool] { state.withLock { $0.sawCancelled } }
     var analyzeFinished: Bool { state.withLock { $0.analyzeFinished } }
     var readFinished: Bool { state.withLock { $0.readFinished } }
+    var flushes: Int { state.withLock { $0.flushes } }
 
     /// 門で待っている子を、開ける（以後の待ちも通る）
     func open() { release.open() }
@@ -103,7 +105,10 @@ private final class FakeSteps: RecognitionSteps, Sendable {
                 if plan.fails { throw SpeechFailure.failed("変換の失敗") }
                 return plan.perFrame
             },
-            flush: { plan.flush })
+            flush: {
+                self.state.withLock { $0.flushes += 1 }
+                return plan.flush
+            })
     }
 
     func analyze(_ inputs: TrackedInputs<Int>) async throws {
@@ -119,6 +124,12 @@ private final class FakeSteps: RecognitionSteps, Sendable {
             }
         case .none:
             break
+        case .childCancelled:
+            // 読み取りだけを子の Task に任せ、その子を取り消して、analyze は何事もなく返る（OS の段が、読みを途中で止めた形）
+            await release.wait()   // 試験が開けるまで待つ（送り役が終わって閉じた後に、取り消しが起きる順にするため）
+            let child = Task { for await input in inputs { state.withLock { $0.received.append(input) } } }
+            child.cancel()
+            await child.value
         }
         if analyzePlan.gated { await hold() }
         if analyzePlan.waitForReadStart { await readStarted.wait() }
@@ -567,6 +578,20 @@ private func collect<S: RecognitionSteps>(_ run: TranscriptionRun<S>) -> (box: O
         run.endAudio()
         let end = await run.result()
         XCTAssertEqual(end, .failed(""), "入力を閉じる前に返ったので、成功にしない")
+    }
+
+    /// 読み手の Task だけが取り消され、analyze が何事もなく返った時は、終わりまで読んだとは数えず、失敗（送り役は、ふつうに終わって入力を閉じている）
+    func testReaderCancelledAfterSenderFinishedIsNotReadToEnd() async {
+        let fake = FakeSteps(analyze: FakeAnalyze(reading: .childCancelled), read: FakeRead(pieces: [final("確定", 0, 1)]))
+        let run = TranscriptionRun(steps: fake)
+        run.append(frame())
+        run.begin()
+        run.endAudio()
+        let senderDone = await settle { fake.flushes == 1 }   // 送り役が、変換の終わりまで済ませた（この後に、ふつうに閉じる）
+        XCTAssertTrue(senderDone)
+        fake.open()   // 読み手の取り消しは、送り役が閉じた後に起きる
+        let end = await run.result()
+        XCTAssertEqual(end, .failed(""), "読み手が取り消されて戻った。終わりまで読んだ、とは数えない")
     }
 
     /// 入力を閉じた後も、進め役が残りを読まずに返ったら、失敗。対照: 終わりまで読んで返ると成功

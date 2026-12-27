@@ -76,22 +76,28 @@ final class FrameGate<Element: Sendable>: Sendable {
 /// 読み手が、終わりまで読んだかが分かる入力の列（SpeechAnalyzer.start(inputSequence:) にそのまま渡せる）
 struct TrackedInputs<Element: Sendable>: AsyncSequence, Sendable {
     let base: AsyncStream<Element>
-    /// 読み手の next() が nil を受け取ったら true
+    /// 送り役が、ふつうに終わって入力を閉じる時だけ true にする（失敗・取り消しで閉じた時は false のまま）。閉じる前に true にする
+    let senderFinished: OSAllocatedUnfairLock<Bool>
+    /// 終わりまで読んだ: 送り役がふつうに終わって閉じた後に、読み手が nil を受け取り、読み手の Task が取り消されていない時だけ true
     let readToEnd = OSAllocatedUnfairLock(initialState: false)
 
     struct AsyncIterator: AsyncIteratorProtocol {
         var base: AsyncStream<Element>.Iterator
+        let senderFinished: OSAllocatedUnfairLock<Bool>
         let readToEnd: OSAllocatedUnfairLock<Bool>
 
         mutating func next() async -> Element? {
             let element = await base.next()
-            if element == nil { readToEnd.withLock { $0 = true } }
+            // 取り消された読み手には、nil が返る（終わりではない）。送り役の終わりを見てから、取り消しでないかも確かめる
+            if element == nil, senderFinished.withLock({ $0 }), !Task.isCancelled {
+                readToEnd.withLock { $0 = true }
+            }
             return element
         }
     }
 
     func makeAsyncIterator() -> AsyncIterator {
-        AsyncIterator(base: base.makeAsyncIterator(), readToEnd: readToEnd)
+        AsyncIterator(base: base.makeAsyncIterator(), senderFinished: senderFinished, readToEnd: readToEnd)
     }
 }
 
@@ -193,6 +199,7 @@ final class TranscriptionRun<Steps: RecognitionSteps>: TranscriptionPort {
         let work = self.work
         guard !work.withLock({ $0.ended }) else { return }
         let inputs = FrameGate<Steps.Input>(limit: 200)
+        let senderFinished = OSAllocatedUnfairLock(initialState: false)
         let steps = self.steps, frames = self.frames, partialsIn = self.partialsIn
         await withTaskGroup(of: Result<String?, any Error>.self) { group in
             // 送り役: 音を変換して入力の列へ積む
@@ -211,6 +218,7 @@ final class TranscriptionRun<Steps: RecognitionSteps>: TranscriptionPort {
                     for input in try converter.flush() {
                         guard inputs.offer(input) == .accepted else { throw SpeechFailure.failed(Self.lostText) }
                     }
+                    senderFinished.withLock { $0 = true }   // ふつうに終わった。閉じる（defer）の前に知らせる
                     return .success(nil)
                 } catch {
                     return .failure(error)
@@ -219,7 +227,7 @@ final class TranscriptionRun<Steps: RecognitionSteps>: TranscriptionPort {
             // 進め役: 認識を進める。終わりまで読まずに返ったら失敗
             group.addTask {
                 guard !work.withLock({ $0.ended }) else { return .success(nil) }
-                let tracked = TrackedInputs(base: inputs.stream)
+                let tracked = TrackedInputs(base: inputs.stream, senderFinished: senderFinished)
                 do {
                     try await steps.analyze(tracked)
                     guard tracked.readToEnd.withLock({ $0 }) else { throw SpeechFailure.failed("") }
