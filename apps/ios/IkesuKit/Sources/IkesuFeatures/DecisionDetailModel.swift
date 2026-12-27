@@ -10,8 +10,22 @@ import IkesuLink
     @ObservationIgnored weak var panel: DecisionsPanelModel?
     /// 読み込み中の添付の数（受け付けた addAttachment のうち、Attachment.prepare から戻っていないもの）
     private var loadingCount = 0
-    /// 開いた時の読み上げの焦点を、もう入れたか（詳細1つにつき1回）
-    @ObservationIgnored public var headingFocusGiven = false
+    /// 最後に扱った鍵の状態（まだ扱っていなければ nil）。読み上げの焦点を入れるかは、これとの違いで決める
+    @ObservationIgnored private var lastLocked: Bool?
+    /// 読み上げの焦点を見出しへ入れた回数（試験から見る。入れるのは画面の enterSpokenHeading だけ）
+    @ObservationIgnored public private(set) var headingFocusEntries = 0
+    /// 固定しない時に本文の末尾へ足す余白（知らせの高さの最大）。詳細を閉じるまで減らさない。画面が作り直されても残る（幅の切り替え）
+    public private(set) var reservedMargin = 0.0
+
+    /// 読み上げの焦点を見出しへ移すか。初めて呼ばれた時は true。2回目からは、前に扱った鍵の状態と違い、かつ狭い幅（手前の1枚のシート）の時だけ true。
+    /// 広い幅（PC の画面と横に並ぶ）で変わった分は、扱ったものとして覚える（後で幅を替えても、読み直さない）
+    public func headingFocusRequest(locked: Bool, compactWidth: Bool) -> Bool {
+        defer { lastLocked = locked }
+        guard let before = lastLocked else { return true }
+        return before != locked && compactWidth
+    }
+    public func noteHeadingFocusEntered() { headingFocusEntries += 1 }
+    public func reserveMargin(_ height: Double) { if height > reservedMargin { reservedMargin = height } }
 
     init(app: AppModel, panel: DecisionsPanelModel, decisionId: String) {   // 作るのは DecisionsPanelModel だけ
         self.app = app

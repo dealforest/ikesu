@@ -129,7 +129,7 @@ public enum DecisionPresentation {
         }
     }
     /// 部品ごとの、並びが変わっても変わらない名前。見出し（.heading・.lockedHeading）は、いつも "heading"。
-    /// ほかは「種類の名前#その種類の中で何番目か」（例: "unit#0"・"detail#1"）
+    /// 権限の行は見出しの文字（"permission:コマンド#0"）、警告はその文（"warning:<文>#0"）を種類に入れる。ほかは「種類の名前#その種類の中で何番目か」（例: "unit#0"・"detail#1"）
     public static func partKeys(_ parts: [DecisionPart]) -> [String] {
         var counts: [String: Int] = [:]
         return parts.map { part in
@@ -149,10 +149,10 @@ public enum DecisionPresentation {
         case .questionLabel: return "questionLabel"
         case .unitsHeading: return "unitsHeading"
         case .unit: return "unit"
-        case .permission: return "permission"
+        case .permission(let label, _): return "permission:\(label)"
         case .variable: return "variable"
         case .detail: return "detail"
-        case .warning: return "warning"
+        case .warning(let text): return "warning:\(text)"
         case .body: return "body"
         case .media: return "media"
         case .deadline: return "deadline"

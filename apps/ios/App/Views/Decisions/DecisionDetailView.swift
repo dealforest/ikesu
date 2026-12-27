@@ -33,10 +33,15 @@ struct DecisionDetailView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @AccessibilityFocusState(for: .voiceOver) private var spokenHeading: Bool   // 読み上げを、質問の見出し（鍵の時は鍵の見出し）から始める
     @Environment(\.noticeHeight) private var noticeHeight   // 重ねている物（取得の表示・知らせ）の高さ。固定しない時、末尾をその上まで上げる
-    /// 一度付いた余白の高さ。大きい時だけ書き換え、この詳細を閉じるまで減らさない（知らせが消えても、本文の末尾が動かないように）
-    @State private var reservedHeight = 0.0
     @State private var visibleHeight = 0.0     // キーボードを除いた、見えている高さ（バーの外側で測る）
     @State private var barHeight = 0.0         // 固定した回答のバーの高さ（重なりを避けるために、重ねる側へ知らせる）
+    /// 読み上げの焦点を見出しへ入れる、ただ1つの道。入れた回数を詳細モデルに数える（試験から見える）
+    private func enterSpokenHeading() {
+        spokenHeading = true
+        detail.noteHeadingFocusEntered()
+    }
+    /// 余白に数える知らせの高さ。高さを測り終えていて（visibleHeight > 0）、固定していない時だけ。ほかは 0
+    private var marginNotice: Double { visibleHeight > 0 && !barPinned ? noticeHeight : 0 }
     private var barPinned: Bool {
         AnswerBar.pinned(visibleHeight: visibleHeight, accessibilitySize: typeSize.isAccessibilitySize)
     }
@@ -46,7 +51,7 @@ struct DecisionDetailView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    ForEach(indexedParts(parts)) { keyed in
+                    ForEach(Self.indexedParts(parts)) { keyed in
                         if keyed.spokenStart {
                             partView(keyed.part)
                                 .accessibilityAddTraits(.isHeader)
@@ -77,8 +82,8 @@ struct DecisionDetailView: View {
                         if !barPinned { answerButtons }   // 固定しない時だけ、本文の末尾に出す
                     }
                     // 固定しない時は、取得の表示・知らせの高さの分だけ、末尾を上へ上げる（末尾まで動かしても、ボタンが重ねる物の下に隠れないように）
-                    if !barPinned && reservedHeight > 0 {
-                        Color.clear.frame(height: reservedHeight + 16)
+                    if !barPinned && detail.reservedMargin > 0 {
+                        Color.clear.frame(height: detail.reservedMargin + 16)
                     }
                 }
                 .padding()
@@ -100,15 +105,19 @@ struct DecisionDetailView: View {
         } action: { visibleHeight = $0 }
         .onChange(of: commentFocused) { _, on in app.setCommentFocused(on) }
         // 読み上げの焦点は、この2か所だけで動かす（開いた時に1回。鍵がかかった・開いた時）。並びや幅の変化では動かさない
-        .task { if !detail.headingFocusGiven { detail.headingFocusGiven = true; spokenHeading = true } }
-        .onChange(of: detail.locked) { _, _ in spokenHeading = true }
-        .onChange(of: noticeHeight, initial: true) { _, now in if now > reservedHeight { reservedHeight = now } }
+        .task { if detail.headingFocusRequest(locked: detail.locked, compactWidth: app.ui.compactWidth) { enterSpokenHeading() } }
+        .onChange(of: detail.locked) { _, now in
+            if detail.headingFocusRequest(locked: now, compactWidth: app.ui.compactWidth) { enterSpokenHeading() }
+        }
+        // 余白に数えるのは、高さを測り終えていて固定していない時の知らせの高さだけ（固定中に出て消えた知らせは数えない）
+        .onChange(of: marginNotice, initial: true) { _, now in detail.reserveMargin(now) }
         .onDisappear { app.setCommentFocused(false) }
         // 固定している間だけ、バーの高さを重ねる側（OverlayPresenter）へ知らせる。固定しない・鍵・閉じた時は 0
         .preference(key: AnswerBarHeight.self, value: !detail.locked && barPinned ? barHeight : 0)
     }
 
-    private func indexedParts(_ parts: [DecisionPart]) -> [IndexedPart] {
+    /// 試験から見えるように static（internal）。並びの名前と、読み上げを始める部品をここで決める
+    static func indexedParts(_ parts: [DecisionPart]) -> [IndexedPart] {
         let keys = DecisionPresentation.partKeys(parts)
         let start = DecisionPresentation.spokenStart(parts)
         return parts.enumerated().map { IndexedPart(key: keys[$0.offset], part: $0.element, spokenStart: $0.offset == start) }
@@ -124,9 +133,9 @@ struct DecisionDetailView: View {
         case .lockedNote:
             LockedNoteView(app: app).background(TestMark(id: "mark.decisions.locked"))
         case .readOnlyBanner(let connected):
-            ReadOnlyBannerView(app: app, connected: connected)
+            ReadOnlyBannerView(app: app, connected: connected).background(TestMark(id: "mark.decisions.readonly"))
         case .questionLabel(let text):
-            Text(text).font(.subheadline).foregroundStyle(.secondary)
+            Text(text).font(.subheadline).foregroundStyle(.secondary).background(TestMark(id: "mark.decisions.question"))
         case .heading(let text):
             Text(Self.linkified(text)).font(.headline).textSelection(.enabled)
                 .background(TestMark(id: "mark.decisions.heading"))
