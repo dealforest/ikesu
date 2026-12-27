@@ -7,6 +7,17 @@ import IkesuProtocol
 import IkesuLink
 import IkesuFeatures
 
+@MainActor @Observable private final class SettingsShown { var value = true }
+
+private struct RemovableSettings: View {
+    let shown: SettingsShown
+    let settings: SettingsModel
+    let pairing: PairingModel
+    var body: some View {
+        if shown.value { SettingsView(settings: settings, pairing: pairing, qrPreview: nil) }
+    }
+}
+
 /// 設定の画面（SettingsView と、その部品）を窓に載せて見る試験。画面の文字は AppTests からは読めないので、
 /// 目印（mark.settings.deviceLine）と、モデルが出す鍵の1行で見る。ボタンを押す試験は UI テストが受け持つ
 @MainActor final class SettingsViewTests: XCTestCase {
@@ -43,6 +54,19 @@ import IkesuFeatures
                                                 machinesFile: folder.appendingPathComponent("machines.json"),
                                                 mediaRoot: folder))
         return (app, SettingsModel(app: app), PairingModel(app: app))
+    }
+
+    /// 鍵を作り直す確認を出したまま設定が閉じたら、確認の印も消える（残ると、次に設定を開いた時に出る）
+    func testClosingSettingsDropsTheRegenerateConfirmation() async throws {
+        let (_, settings, pairing) = makeScreen(HookOperateKey(secrets: MemorySecrets(), directory: folder))
+        let shown = SettingsShown()
+        let window = try mountForTest(RemovableSettings(shown: shown, settings: settings, pairing: pairing))
+        defer { window.isHidden = true }
+        let mark = await testMarkAppears("mark.settings.deviceLine", in: window)
+        XCTAssertNotNil(mark)
+        settings.askRegenerate()
+        shown.value = false
+        try await waitFor { !settings.confirmsRegenerate }
     }
 
     /// 鍵の1行が出ている画面は、目印が出る。その1行は、ikesu の鍵の形（v = 1・kind = ikesu-device）

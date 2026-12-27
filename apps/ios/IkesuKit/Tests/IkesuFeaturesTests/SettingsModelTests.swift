@@ -545,6 +545,41 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(r.settings.deviceFingerprint(), RelayMath.fingerprint(noise))
     }
 
+    /// 「鍵を作り直す」を押しただけ・「やめる」では、鍵も接続も変わらない。「作り直す」で、1回だけ変わる
+    @MainActor func testRegenerateNeedsConfirmation() async throws {
+        let r = Rig(start: true)
+        r.w.key.signing.setOutcome(.signed(Data([1])))
+        let a = try await addHandshaken(r.app, r.w, machineOf("A"))
+        let old = r.settings.deviceKey
+        r.settings.confirmRegenerate()
+        XCTAssertEqual(r.settings.deviceKey, old, "確認を出していなければ、何もしない")
+        r.settings.askRegenerate()
+        XCTAssertTrue(r.settings.confirmsRegenerate)
+        XCTAssertEqual(r.settings.deviceKey, old, "押しただけでは変わらない")
+        r.settings.cancelRegenerate()
+        XCTAssertFalse(r.settings.confirmsRegenerate)
+        XCTAssertEqual(r.settings.deviceKey, old, "やめたら変わらない")
+        XCTAssertFalse(a.log.contains("close"), "やめた時に、接続を閉じない: \(a.log)")
+        r.settings.askRegenerate()
+        r.settings.confirmRegenerate()
+        XCTAssertFalse(r.settings.confirmsRegenerate)
+        let new = r.settings.deviceKey
+        XCTAssertNotEqual(new, old, "確かめた後に変わる")
+        XCTAssertTrue(a.log.contains("close"), "確かめた後に、前の接続を閉じる: \(a.log)")
+        r.settings.confirmRegenerate()
+        XCTAssertEqual(r.settings.deviceKey, new, "2度押しても、作り直しは1回")
+    }
+
+    /// 裏へ回った（③）ら、鍵を作り直す確認も閉じる。1台の片付けでは閉じない
+    @MainActor func testSweepAllClosesRegenerateConfirmation() {
+        let r = Rig()
+        r.settings.askRegenerate()
+        r.settings.sweep(.transportLost(source: "A"))
+        XCTAssertTrue(r.settings.confirmsRegenerate)
+        r.settings.sweep(.all)
+        XCTAssertFalse(r.settings.confirmsRegenerate)
+    }
+
     /// 作り直す前に生きていた接続は全部閉じ、作り直した後は、接続の条件を満たす PC に1つずつ作り直す
     @MainActor func testRegenerateClosesLiveConnectionsAndReopensEachOnce() async throws {
         let r = Rig(start: true)

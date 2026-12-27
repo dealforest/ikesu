@@ -111,18 +111,29 @@ public enum DeviceKey: Equatable, Sendable { case line(String), failed(String) }
         paste = .none
     }
 
-    /// 「鍵を作り直す」。app.regenerateOperateKey()（失敗は ui.keyError に入る）。読み直させるために番号も進める
+    /// 「鍵を作り直す」を押した後の確認（出している間は true）。全部の PC の登録が使えなくなり、取り消せないので、押しただけでは作り直さない
+    public private(set) var confirmsRegenerate = false
+    public func askRegenerate() { confirmsRegenerate = true }       // 確認を出す（まだ作り直さない）
+    public func cancelRegenerate() { confirmsRegenerate = false }   // 「やめる」・確認が閉じた知らせ。何も変わらない
+    public func confirmRegenerate() {                               // 「作り直す」。確認を出していなければ、何もしない
+        guard confirmsRegenerate else { return }
+        confirmsRegenerate = false
+        regenerateKey()
+    }
+
+    /// 鍵を作り直す（確認の後と、失敗したままの「もう一度」から）。app.regenerateOperateKey()（失敗は ui.keyError に入る）。読み直させるために番号も進める
     public func regenerateKey() {
         app.regenerateOperateKey()
         keyRevision += 1
     }
 
-    /// 設計 7.6 の片付けの表の、このクラスの行。③（.all）だけ: 貼った文字・確認・外すの確認を消す。①②は触らない（欄の文字は残る）。PC の一覧・保存の文は、どれでも残す
+    /// 設計 7.6 の片付けの表の、このクラスの行。③（.all）だけ: 貼った文字・確認・外すの確認・鍵を作り直す確認を消す。①②は触らない（欄の文字は残る）。PC の一覧・保存の文は、どれでも残す
     public func sweep(_ scope: SweepScope) {
         guard case .all = scope else { return }
         paste = .none
         linkText = ""
         removal = nil
+        confirmsRegenerate = false
     }
 
     // MARK: internal

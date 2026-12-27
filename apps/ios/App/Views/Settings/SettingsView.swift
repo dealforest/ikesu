@@ -47,15 +47,27 @@ struct SettingsView: View {
                         .accessibilityIdentifier("settings.scanQR")
                     pairingStatus
                 }
+                Section {
+                    Button("鍵を作り直す", role: .destructive) { settings.askRegenerate() }
+                        .disabled(pairing.inProgress)   // 登録の確認やカメラの画面と、重ねて出さない
+                        .accessibilityIdentifier("settings.regenerateKey")
+                }
             }
             .scrollDismissesKeyboard(.interactively)
         }
         .interactiveDismissDisabled(pairing.inProgress)
+        .onDisappear { settings.cancelRegenerate() }   // 閉じた後に、確認の印を残さない（次に開いた時に出てしまう）
         .alert(settings.removal?.title ?? "", isPresented: .presented({ settings.removal != nil }, closed: { settings.cancelRemove() })) {
             Button("外す", role: .destructive) { settings.confirmRemove() }
             Button("やめる", role: .cancel) { settings.cancelRemove() }
         } message: {
             Text(settings.removal?.message ?? "")
+        }
+        .alert("この端末の鍵を作り直しますか？", isPresented: .presented({ settings.confirmsRegenerate }, closed: { settings.cancelRegenerate() })) {
+            Button("作り直す", role: .destructive) { settings.confirmRegenerate() }
+            Button("やめる", role: .cancel) { settings.cancelRegenerate() }
+        } message: {
+            Text("すべての PC で登録し直すまで、この端末から操作できなくなります。書きかけの回答も消えます。元には戻せません。")
         }
         .alert(pasteTitle, isPresented: .presented({ isConfirmingPaste }, closed: { settings.cancelPasted() })) {
             Button("追加する") { settings.confirmPasted() }
@@ -150,7 +162,7 @@ struct SettingsView: View {
 
 }
 
-/// 「この端末の鍵」の節。1行（コピー・共有）と指紋、失敗のときは文と「もう一度」
+/// この端末の鍵の1行（コピー・共有）と指紋、失敗のときは文と「もう一度」。作り直すボタンは、コピーと押し間違えないように、別の節に置く（SettingsView）
 struct DeviceKeyView: View {
     let settings: SettingsModel
     let key: DeviceKey
@@ -177,7 +189,5 @@ struct DeviceKeyView: View {
                 .accessibilityIdentifier("settings.keyError")
             Button("もう一度") { settings.retryKey() }
         }
-        Button("鍵を作り直す") { settings.regenerateKey() }
-            .accessibilityIdentifier("settings.regenerateKey")
     }
 }

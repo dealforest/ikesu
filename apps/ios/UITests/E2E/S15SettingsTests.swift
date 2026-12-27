@@ -84,8 +84,20 @@ final class S15SettingsTests: E2ECase {
         let keyBefore = deviceLine.label
         let regen = app.descendants(matching: .any)["settings.regenerateKey"]
         let logBefore = biometryLineCount(f)   // 押す前に数える（押した直後の自動の認証を見逃さないため）
-        scrollInto(regen, app)
+        XCTAssertTrue(scrollIntoView(regen, in: app), "「鍵を作り直す」が見えない")
         regen.tap()
+        let question = app.alerts.staticTexts["この端末の鍵を作り直しますか？"].firstMatch
+        XCTAssertTrue(question.waitForExistence(timeout: 10), "「この端末の鍵を作り直しますか？」の確認が出ない")
+        app.alerts.buttons["やめる"].firstMatch.tap()
+        XCTAssertTrue(waitUntil(within: 10) { !app.alerts.firstMatch.exists }, "「やめる」で確認が閉じない")
+        XCTAssertTrue(scrollIntoView(deviceLine, in: app, upFirst: true), "鍵の1行が見えない")
+        XCTAssertEqual(deviceLine.label, keyBefore, "「やめる」で、鍵の1行が変わった")
+        XCTAssertTrue(scrollIntoView(regen, in: app), "「鍵を作り直す」が見えない")
+        regen.tap()
+        XCTAssertTrue(question.waitForExistence(timeout: 10), "2回目の確認が出ない")
+        app.alerts.buttons["作り直す"].firstMatch.tap()
+        XCTAssertTrue(waitUntil(within: 10) { !app.alerts.firstMatch.exists }, "「作り直す」で確認が閉じない")
+        XCTAssertTrue(scrollIntoView(deviceLine, in: app, upFirst: true), "鍵の1行が見えない")
         XCTAssertTrue(waitUntil(within: 15) { deviceLine.exists && deviceLine.label != keyBefore }, "鍵を作り直しても、鍵の1行が変わらない")
 
         // 8: 設定を閉じ、つなぎ直すのを待つ（つなぎ直した印 = 鍵がかかった文とボタン）。自動では認証が出ない
