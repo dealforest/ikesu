@@ -90,6 +90,12 @@ final class FakeTranscriptionPort: TranscriptionPort, Sendable {
     var duringActivate: (() -> Void)?
     /// 始めている最中の各段で1回行う（観測の登録の後・tap の取り付けの中・エンジンの開始の中）
     var duringObserve: (() -> Void)?
+    /// n 番目の認識の口（券から作られた順）。無ければ、範囲外で落とさず、試験の失敗にする（直接作った録音の口は、ここに無い）
+    func port(_ n: Int, file: StaticString = #filePath, line: UInt = #line) -> FakeTranscriptionPort {
+        if n < ports.count { return ports[n] }
+        XCTFail("ports[\(n)] が無い（券から作られていない録音の口を、番号で使った）", file: file, line: line)
+        return FakeTranscriptionPort(log: log)
+    }
     /// 今いる観測の数（始めると1つ増え、外すと1つ減る）
     var observationCount: Int { deactivationHandlers.count }
     var duringTap: (() -> Void)?
@@ -558,20 +564,20 @@ struct NotReady: Error {}
         var events: [SpeechEvent] = []
         let recording = try await readyRecording(adapter)
         let started = try recording.start(onEvent: { events.append($0) })
-        fake.ports[0].emitPartial("途中")
+        fake.port(0).emitPartial("途中")
         let shown = await waitUntil { events.count == 1 }
         XCTAssertTrue(shown, "録音中の途中の文字が、知らせられていない")
         XCTAssertEqual(events, [.partial("途中")])
         try feedOneFrame(fake.tapBlock)
         started.stopAudio()
-        fake.ports[0].emitPartial("止めた後")
+        fake.port(0).emitPartial("止めた後")
         for _ in 0..<50 { await Task.yield() }
         XCTAssertEqual(events, [.partial("途中")], "止めた後の文字を知らせた")
         let second = try await readyRecording(adapter)
         var secondEvents: [SpeechEvent] = []
         let secondStarted = try second.start(onEvent: { secondEvents.append($0) })
         second.cancel()
-        fake.ports[1].emitPartial("取り消した後")
+        fake.port(1).emitPartial("取り消した後")
         for _ in 0..<50 { await Task.yield() }
         XCTAssertEqual(secondEvents, [], "取り消した後の文字を知らせた")
         _ = secondStarted
@@ -611,7 +617,7 @@ struct NotReady: Error {}
         }
         XCTAssertNotNil(released, "結果を待っているのに、録音が解放された")
         XCTAssertFalse(fake.log.all.contains("tap.remove"), "結果を待っている間に、録音装置を片付けた")
-        fake.ports[0].finish(.failed("待ちの失敗"))
+        fake.port(0).finish(.failed("待ちの失敗"))
         do {
             _ = try await valueWithin(waiting)
             XCTFail("失敗の結果が返らなかった")
@@ -633,7 +639,7 @@ struct NotReady: Error {}
             recording.stopAudio()
             waiting = Task { try await recording.result() }
         }
-        fake.ports[0].finish(.finished("本文"))
+        fake.port(0).finish(.finished("本文"))
         let text = try await valueWithin(waiting)
         XCTAssertEqual(text, "本文", "待つ人がいるのに、結果が返らなかった")
     }
@@ -647,7 +653,7 @@ struct NotReady: Error {}
         let recording = try await readyRecording(adapter)
         let started = try recording.start(onEvent: { events.append($0); endWhenReported = recording.end })
         fake.log.clear()
-        fake.ports[0].finish(.failed("認識の失敗"))
+        fake.port(0).finish(.failed("認識の失敗"))
         let reported = await waitUntil { events.count == 1 }
         XCTAssertTrue(reported)
         XCTAssertEqual(events, [.failed("認識の失敗")])
@@ -669,7 +675,7 @@ struct NotReady: Error {}
         let adapter = SpeechAnalyzerAdapter(platform: fake)
         var events: [SpeechEvent] = []
         let started = try await readyRecording(adapter).start(onEvent: { events.append($0) })
-        fake.ports[0].finish(.finished("途中で終わった"))
+        fake.port(0).finish(.finished("途中で終わった"))
         let reported = await waitUntil { events.count == 1 }
         XCTAssertTrue(reported)
         XCTAssertEqual(events, [.failed("")])
@@ -691,7 +697,7 @@ struct NotReady: Error {}
         try feedOneFrame(fake.tapBlock)
         started.stopAudio()
         let waiting = Task { try await started.result() }
-        fake.ports[0].finish(.failed("後の失敗"))
+        fake.port(0).finish(.failed("後の失敗"))
         do {
             _ = try await valueWithin(waiting)
             XCTFail("止めた後の失敗が、結果として返った")
@@ -710,7 +716,7 @@ struct NotReady: Error {}
         let first = try await readyRecording(adapter)
         _ = try first.start(onEvent: { events.append($0) })
         fake.log.clear()
-        fake.ports[0].finish(.failed("直後の失敗"))
+        fake.port(0).finish(.failed("直後の失敗"))
         let reported = await waitUntil { events.count == 1 }
         XCTAssertTrue(reported)
         XCTAssertEqual(events, [.failed("直後の失敗")])
@@ -831,7 +837,7 @@ struct NotReady: Error {}
         fake.log.clear()
         fake.fireDeactivation()   // 止めた後は、観測が外れているので届かない
         XCTAssertEqual(fake.log.all, [], "止めた後の中断で、片付けを繰り返した")
-        fake.ports[0].finish(.finished("本文"))
+        fake.port(0).finish(.finished("本文"))
         let text = try await valueWithin(Task { try await started.result() })
         XCTAssertEqual(text, "本文")
         XCTAssertEqual(events, [], "止めた後の中断を知らせた")
@@ -862,7 +868,7 @@ struct NotReady: Error {}
         let adapter = SpeechAnalyzerAdapter(platform: fake)
         var events: [SpeechEvent] = []
         let started = try await readyRecording(adapter).start(onEvent: { events.append($0) })
-        fake.ports[0].finish(.failed("先の失敗"))
+        fake.port(0).finish(.failed("先の失敗"))
         let reported = await waitUntil { events.count == 1 }
         XCTAssertTrue(reported)
         fake.fireDeactivation()
@@ -879,7 +885,7 @@ struct NotReady: Error {}
         let started = try await readyRecording(adapter).start(onEvent: { events.append($0) })
         fake.fireDeactivation()
         XCTAssertEqual(events, [.interrupted])
-        fake.ports[0].finish(.failed("後の失敗"))
+        fake.port(0).finish(.failed("後の失敗"))
         for _ in 0..<50 { await Task.yield() }
         XCTAssertEqual(events, [.interrupted])
         _ = started   // 取っ手を持ち続ける（手放すと、録音は片付く）
@@ -891,7 +897,7 @@ struct NotReady: Error {}
         let adapter = SpeechAnalyzerAdapter(platform: fake)
         var events: [SpeechEvent] = []
         let started = try await readyRecording(adapter).start(onEvent: { events.append($0) })
-        fake.ports[0].finish(.failed("待ちの失敗"))   // 失敗は届いたが、まだ処理していない
+        fake.port(0).finish(.failed("待ちの失敗"))   // 失敗は届いたが、まだ処理していない
         fake.fireDeactivation()                        // 先に中断を処理する
         for _ in 0..<50 { await Task.yield() }
         XCTAssertEqual(events, [.interrupted])
@@ -913,7 +919,7 @@ struct NotReady: Error {}
         XCTAssertNotNil(observe)
         XCTAssertNotNil(restore)
         if let observe, let restore { XCTAssertLessThan(observe, restore, "観測を外す前に、音声セッションを戻した") }
-        fake.ports[0].finish(.finished("完了"))
+        fake.port(0).finish(.finished("完了"))
         _ = try await valueWithin(Task { try await started.result() })
     }
 
@@ -1000,7 +1006,7 @@ struct NotReady: Error {}
         let second = try await readyRecording(adapter)
         fake.log.clear()
         _ = try start(second)
-        XCTAssertEqual(fake.ports[0].cancelCount, 1, "録音中の前の録音が、取り消されていない")
+        XCTAssertEqual(fake.port(0).cancelCount, 1, "録音中の前の録音が、取り消されていない")
         XCTAssertEqual(fake.log.all, cancelOrder + startOrder)
         do {
             _ = try await firstStarted.result()
@@ -1078,7 +1084,7 @@ struct NotReady: Error {}
         let started = try start(recording)
         try feedOneFrame(fake.tapBlock)
         started.stopAudio()
-        fake.ports[0].finish(.finished("済み"))
+        fake.port(0).finish(.finished("済み"))
         let text = try await valueWithin(Task { try await started.result() })
         XCTAssertEqual(text, "済み")
         fake.log.clear()
@@ -1114,7 +1120,7 @@ struct NotReady: Error {}
         fake.log.clear()
         started.stopAudio()
         XCTAssertEqual(fake.log.all, stopOrder, "stopAudio が返った時点で、片付けがそろっていない")
-        fake.ports[0].finish(.finished("後で"))
+        fake.port(0).finish(.finished("後で"))
         _ = try await valueWithin(Task { try await started.result() })
         XCTAssertEqual(fake.log.all, stopOrder, "結果を待った後に、片付けを繰り返した")
     }
@@ -1126,7 +1132,7 @@ struct NotReady: Error {}
         try feedOneFrame(fake.tapBlock)
         started.stopAudio()
         let waiting = Task { try await started.result() }
-        fake.ports[0].finish(.finished("確定した文"))
+        fake.port(0).finish(.finished("確定した文"))
         let got = try await valueWithin(waiting)
         XCTAssertEqual(got, "確定した文")
     }
@@ -1151,7 +1157,7 @@ struct NotReady: Error {}
         try feedOneFrame(fake.tapBlock)
         started.stopAudio()
         let waiting = Task { try await started.result() }
-        fake.ports[0].finish(.failed("認識エラー"))
+        fake.port(0).finish(.failed("認識エラー"))
         do {
             _ = try await valueWithin(waiting)
             XCTFail("認識の失敗が、結果として返った")
@@ -1167,7 +1173,7 @@ struct NotReady: Error {}
         try feedOneFrame(fake.tapBlock)
         started.stopAudio()
         let waiting = Task { try await started.result() }
-        fake.ports[0].finish(.finished(""))
+        fake.port(0).finish(.finished(""))
         let got = try await valueWithin(waiting)
         XCTAssertEqual(got, "")
     }
@@ -1179,7 +1185,7 @@ struct NotReady: Error {}
         try feedOneFrame(fake.tapBlock)
         started.stopAudio()
         let waiting = Task { try await started.result() }
-        fake.ports[0].finish(.failed("途中で失敗"))
+        fake.port(0).finish(.failed("途中で失敗"))
         do {
             _ = try await valueWithin(waiting)
             XCTFail("失敗が結果として返った")
@@ -1195,7 +1201,7 @@ struct NotReady: Error {}
         try feedOneFrame(fake.tapBlock)
         started.stopAudio()
         let waiting = Task { try await started.result() }
-        let waitingBegan = await waitUntil { fake.ports[0].resultCalls == 1 }
+        let waitingBegan = await waitUntil { fake.port(0).resultCalls == 1 }
         XCTAssertTrue(waitingBegan, "結果の待ちが始まっていない")
         started.cancel()
         do {
@@ -1213,19 +1219,19 @@ struct NotReady: Error {}
         try feedOneFrame(fake.tapBlock)
         oldStarted.stopAudio()
         let oldResult = Task { try await oldStarted.result() }
-        let oldWaiting = await waitUntil { fake.ports[0].resultCalls == 1 }
+        let oldWaiting = await waitUntil { fake.port(0).resultCalls == 1 }
         XCTAssertTrue(oldWaiting, "古い録音の結果の待ちが始まっていない")
         let newRecording = try await readyRecording(adapter)
         fake.log.clear()
         let newStarted = try start(newRecording)
         XCTAssertEqual(fake.log.all, startOrder, "新しい録音の開始に、古い録音の片付けが混ざった")
         try feedOneFrame(fake.tapBlock)
-        XCTAssertEqual(fake.ports[1].acceptedFrames, 1, "新しい録音に、音が1つ届いていない")
-        fake.ports[0].finish(.finished("古い結果"))
+        XCTAssertEqual(fake.port(1).acceptedFrames, 1, "新しい録音に、音が1つ届いていない")
+        fake.port(0).finish(.finished("古い結果"))
         let got = try await valueWithin(oldResult)
         XCTAssertEqual(got, "古い結果", "古い録音が、ふつうの結果を返さなかった")
         XCTAssertEqual(fake.log.all, startOrder, "古い録音の結果が、新しい録音に触った")
-        XCTAssertEqual(fake.ports[1].acceptedFrames, 1)
+        XCTAssertEqual(fake.port(1).acceptedFrames, 1)
         newStarted.cancel()
     }
 
@@ -1284,11 +1290,11 @@ struct NotReady: Error {}
         let second = try await readyRecording(adapter)
         let started = try start(first)
         second.discard()   // 使わない方の券を捨てる。始めた方には触らない
-        XCTAssertEqual(fake.ports[1].cancelCount, 1)
-        XCTAssertEqual(fake.ports[0].cancelCount, 0, "捨てた券が、始めた録音を止めた")
+        XCTAssertEqual(fake.port(1).cancelCount, 1)
+        XCTAssertEqual(fake.port(0).cancelCount, 0, "捨てた券が、始めた録音を止めた")
         try feedOneFrame(fake.tapBlock)
         started.stopAudio()
-        XCTAssertEqual(fake.ports[0].endAudioCount, 1, "始めた録音が、止められていない")
+        XCTAssertEqual(fake.port(0).endAudioCount, 1, "始めた録音が、止められていない")
     }
 
     // MARK: 認識の段（本物の TranscriptionRun に偽の段を入れた組み合わせ）
@@ -1434,16 +1440,16 @@ struct NotReady: Error {}
         let started = try start(try await readyRecording(adapter))
         try feedOneFrame(fake.tapBlock)
         started.stopAudio()
-        fake.ports[0].finish(.finished("一つ目"))
+        fake.port(0).finish(.finished("一つ目"))
         let got = try await valueWithin(Task { try await started.result() })
         XCTAssertEqual(got, "一つ目")
         started.cancel()
-        XCTAssertEqual(fake.ports[0].cancelCount, 0, "成功が決まった後の取り消しが、認識器を止めた")
+        XCTAssertEqual(fake.port(0).cancelCount, 0, "成功が決まった後の取り消しが、認識器を止めた")
 
         let second = try start(try await readyRecording(adapter))
         try feedOneFrame(fake.tapBlock)
         second.cancel()
-        fake.ports[1].finish(.finished("遅い"))   // 取り消しの後に来た結果は、採らない
+        fake.port(1).finish(.finished("遅い"))   // 取り消しの後に来た結果は、採らない
         do {
             _ = try await valueWithin(Task { try await second.result() })
             XCTFail("取り消した後の結果が返った")
@@ -1459,9 +1465,9 @@ struct NotReady: Error {}
         try feedOneFrame(fake.tapBlock)
         started.stopAudio()
         let waiting = Task { try await started.result() }
-        let waitingBegan = await waitUntil { fake.ports[0].resultCalls == 1 }
+        let waitingBegan = await waitUntil { fake.port(0).resultCalls == 1 }
         XCTAssertTrue(waitingBegan)
-        fake.ports[0].finish(.finished("終わり"))
+        fake.port(0).finish(.finished("終わり"))
         let got = try await valueWithin(waiting)
         XCTAssertEqual(got, "終わり", "結果が決まったのに、待ちが終わらない")
     }
