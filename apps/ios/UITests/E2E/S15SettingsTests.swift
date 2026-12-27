@@ -29,6 +29,26 @@ final class S15SettingsTests: E2ECase {
 
         // 2: 設定を開き、B の「外す」→「やめる」（何も変わらない）→「外す」→「外す」（一覧から消える）
         openSettings(app)
+        // 2a: 行の文は押しても確認が出ない。全幅のはじきでは消えず（確認も出ず）、はじきで出た「外す」を通して初めて確認が出る
+        let rowB0 = app.descendants(matching: .any)["settings.machine.B"]
+        scrollInto(rowB0, app)
+        rowB0.tap()
+        XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 3), "PC の名前を触っただけで、外すの確認が出た")
+        // 行の右側（名前の文は狭いので、文の幅ではなく画面の右端から）を、左の端の外まで全部はじく
+        let rowY = (rowB0.frame.midY - app.frame.minY) / app.frame.height
+        let fromRight = app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: rowY))
+        let toLeftEdge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.0, dy: rowY))
+        fromRight.press(forDuration: 0.1, thenDragTo: toLeftEdge)
+        XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 3), "全幅のはじきで、外すの確認が出た")
+        XCTAssertTrue(rowB0.exists, "全幅のはじきで、B が一覧から消えた")
+        let swipeB = app.descendants(matching: .any)["settings.swipeDelete.B"]
+        XCTAssertTrue(waitHittable(swipeB, timeout: 10), "はじきで「外す」（settings.swipeDelete.B）が出ない")
+        swipeB.tap()
+        XCTAssertTrue(app.alerts.staticTexts["B を外しますか？"].firstMatch.waitForExistence(timeout: 10), "はじきの「外す」で確認が出ない")
+        app.alerts.buttons["やめる"].firstMatch.tap()
+        XCTAssertTrue(waitUntil(within: 10) { !app.alerts.firstMatch.exists }, "「やめる」で確認が閉じない")
+        XCTAssertTrue(rowB0.exists, "「やめる」で B が消えた")
+        rowB0.tap()   // はじきを閉じる（名前を触っても、確認は出ない）
         let deleteB = app.descendants(matching: .any)["settings.delete.B"]
         scrollInto(deleteB, app)
         deleteB.tap()
