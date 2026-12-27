@@ -647,7 +647,7 @@ struct NotReady: Error {}
         fake.port(1).emitPartial("取り消した後")
         for _ in 0..<50 { await Task.yield() }
         XCTAssertEqual(secondEvents, [], "取り消した後の文字を知らせた")
-        _ = secondStarted
+        withExtendedLifetime(secondStarted) {}   // 確かめの後まで、録音を生かす
     }
 
     /// 取っ手を録音中に全部手放すと、録音装置を1回片付け、認識器を1回止め、録音は解放される（V5a 指摘4）
@@ -1064,7 +1064,7 @@ struct NotReady: Error {}
         fake.fireRetiredDeactivation()   // 観測を外した後に、保存していた閉包が届く
         XCTAssertEqual(events, [.failed("先の失敗")], "失敗の後の中断を、知らせた")
         XCTAssertEqual(fake.log.all, cancelOrder, "片付けの記録が、1組になっていない")
-        _ = started   // 取っ手を持ち続ける（手放すと、録音は片付く）
+        withExtendedLifetime(started) {}   // 確かめの後まで、取っ手を持ち続ける（手放すと、録音は片付く）
     }
 
     /// システムの中断が先に来ていれば、遅れて届いた認識の失敗は知らせない。結果も片付けの記録も1組（V5b・V5a 指摘7）
@@ -1100,7 +1100,7 @@ struct NotReady: Error {}
         fake.fireDeactivation()                        // 先に中断を処理する
         for _ in 0..<50 { await Task.yield() }
         XCTAssertEqual(events, [.interrupted])
-        _ = started   // 取っ手を持ち続ける（手放すと、録音は片付く）
+        withExtendedLifetime(started) {}   // 確かめの後まで、取っ手を持ち続ける（手放すと、録音は片付く）
     }
 
     /// 片付けは、観測を外してから、音声セッションを戻す（この順）（V5b）
@@ -1157,6 +1157,7 @@ struct NotReady: Error {}
         for _ in 0..<50 { await Task.yield() }
         XCTAssertEqual(fake.log.all, [], "前の録音の知らせが、片付けを起こした")
         XCTAssertEqual(secondEvents, [], "前の録音の知らせが、今の録音に効いた")
+        withExtendedLifetime(first) {}   // 前の録音を、知らせを受けるまで生かす（先に解放されると、試験が何も見ない）
         second.cancel()
     }
 
@@ -1172,7 +1173,7 @@ struct NotReady: Error {}
         let reported = await waitUntil { events.count == 1 }
         XCTAssertTrue(reported)
         XCTAssertEqual(events, [.interrupted])
-        _ = second
+        withExtendedLifetime(second) {}   // 確かめの後まで、録音を生かす
     }
 
     func testCancelCleansUpInTheSameOrderAsStop() async throws {
