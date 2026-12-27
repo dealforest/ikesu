@@ -10,7 +10,8 @@ struct ViewerHost: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                if isMedia { Color.black.ignoresSafeArea() }   // 黒い地は、画像・動画の後ろだけ
+                // 地は、いつも敷く。長押しのメニュー（半分の高さのシート）が閉じきる前に開くと、OS は全画面の重ねの地を透明にするので、敷かないと後ろの端末の文字が透ける。黒は、画像・動画の後ろだけ
+                (isMedia ? Color.black : Color(uiColor: .systemBackground)).ignoresSafeArea()
                 VStack(spacing: 12) {
                     content
                         .id(shownItem?.origin.openToken)
