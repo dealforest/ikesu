@@ -76,7 +76,8 @@ import os
         let id = lastObserver
         observers[id] = Task { [weak self] in
             while !Task.isCancelled {
-                if let self, self.consumeInterruptFile() { handler() }
+                guard let self else { return }   // 持ち主が消えたら、見張りも終わる
+                if self.consumeInterruptFile() { handler() }
                 try? await Task.sleep(for: .milliseconds(100))   // QR と同じ間隔で、状態を見る
             }
         }
