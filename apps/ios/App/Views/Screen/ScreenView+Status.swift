@@ -27,6 +27,7 @@ extension ScreenView {
         }
     }
 
+    /// 上の帯の中の物（エラー・保存先・状態）。状態を帯に出している時は、状態は帯の中（ScreenToolbar）に出す
     @ViewBuilder private var topBanners: some View {
         VStack(spacing: 6) {
             // 設定を開いている間は、帯を設定の中（settings.banner）だけに出す
@@ -36,9 +37,9 @@ extension ScreenView {
             if let saved = files.savedBanner {
                 SavedBannerLine(text: saved)
             }
-            if let result = screen.status, result.place == .banner {
+            if let result = screen.status, !statusInBar, result.place == .banner {
                 ScreenStatusView(result: result, onAction: screen.statusTapped)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                    .noteSurface()
             }
         }
         .frame(maxWidth: 420)   // 広い幅で、帯が横いっぱいに伸びないように（狭い幅では、端末の幅のまま）

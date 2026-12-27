@@ -34,6 +34,11 @@ struct ScreenView: View {
     @Environment(\.verticalSizeClass) private var height
     @FocusState var inputFocused: Bool
     @State var barWidth: CGFloat = 0
+    /// 上の帯の幅（追加のキーの幅 barWidth とは別の値）
+    @State var toolbarWidth: CGFloat = 0
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// 状態を帯に出すか。幅 360 以上で、文字が xLarge より小さい時だけ（この範囲で、区画が 44 に収まる。xLarge 以上は端末の上端）
+    var statusInBar: Bool { typeSize < .xLarge && toolbarWidth >= 360 }
     /// 下の安全領域（キーボードが出ている間は、その高さ）
     @State var safeBottom: CGFloat = 0
     /// 追加のキーのいちばん長い名前（BKSP・CTRL）の、今の文字の大きさでの幅
@@ -110,8 +115,9 @@ struct ScreenView: View {
     /// 上の帯・端末・追加のキー・入力欄の縦の列。端末の広さは、キーボードで縮めるかの1つの値で決まる
     private var column: some View {
         VStack(spacing: 0) {
-            ScreenToolbar(app: app, screen: screen)
+            ScreenToolbar(app: app, screen: screen, statusInBar: statusInBar)
                 .dynamicTypeSize(barTypeLimit)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { toolbarWidth = $0 }
             terminalArea
             bottomArea
                 .dynamicTypeSize(barTypeLimit)
