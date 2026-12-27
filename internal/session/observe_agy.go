@@ -24,7 +24,7 @@ const (
 )
 
 func observeAgyPresence(home string, job platform.ForegroundJob) (string, AgyPresenceState) {
-	if !filepath.IsAbs(home) || job.ProcessGroupID <= 0 {
+	if !filepath.IsAbs(home) || job.ProcessGroupID <= 0 || job.Incomplete {
 		return "", AgyPresenceUnknown
 	}
 	root := filepath.Join(home, ".gemini", "antigravity-cli", "presence")
@@ -97,6 +97,9 @@ func ObserveAgyPresence(job platform.ForegroundJob, env []string) (string, AgyPr
 // previous association. An unknown previous start is common after handoff;
 // retain its confirmed ID until a live FD identifies the current session.
 func SelectAgySession(state AgyPresenceState, id string, job platform.ForegroundJob, previousStart, start time.Time, previousGroup, group int, previousAgent, previousID, previousSource string) (string, string, bool) {
+	if job.Incomplete {
+		return "", "", false
+	}
 	if state == AgyPresenceUnique {
 		return id, "observed:file", true
 	}
