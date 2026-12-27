@@ -1,6 +1,7 @@
 import XCTest
 import SwiftUI
 import UIKit
+import WebKit
 import IkesuFeatures
 @testable import Ikesu
 
@@ -117,6 +118,20 @@ import IkesuFeatures
         let state = try await fetch(rig, kind: "image", mime: "image/png", name: "bad.png", bytes: Data("not an image".utf8))
         await rig.viewer.mediaStateChanged(state)
         guard rig.viewer.presented == nil, rig.viewer.message != nil else { throw FakeFailure() }
+    }
+
+    /// HTML のページは、左右と下の端まで使い、上は帯の下から始まる。画像では、今までどおり余白がある
+    func testThePageUsesTheWholeWidthBelowTheBar() async throws {
+        let rig = try await makeRig()
+        let window = try mountForTest(ViewerHost(viewer: rig.viewer))
+        defer { window.isHidden = true }
+        _ = try await openedHTML(rig)
+        func page() -> CGRect? { allViews(under: window).first { $0 is WKWebView }.map { $0.convert($0.bounds, to: nil) } }
+        let full = await eventually { page().map { $0.minX == 0 && $0.maxX == window.bounds.width && $0.maxY == window.bounds.height } == true }
+        XCTAssertTrue(full, "ページが、左右と下の端まで届いていない \(String(describing: page())) 窓 \(window.bounds)")
+        let close = await closeFrame(window)
+        let bar = try XCTUnwrap(close, "閉じるが無い")
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(page()).minY, bar.maxY, "ページが、上の帯の下に潜っている")
     }
 
     /// 動画を1つ取り終えて、今出している状態にする（確かめの答えは、引数で決める）

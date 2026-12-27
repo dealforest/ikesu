@@ -31,7 +31,7 @@ struct ViewerHost: View {
                             .background(TestMark(id: "mark.viewer.message"))
                     }
                 }
-                .padding()
+                .padding(isPage ? [] : .all)   // HTML は、画面の端まで使う（ページの余白は、ページが決める）
             }
             .foregroundStyle(isMedia ? .white : .primary)
             .navigationBarTitleDisplayMode(.inline)
@@ -72,6 +72,12 @@ struct ViewerHost: View {
         }
     }
 
+    /// HTML のページを出している間だけ true
+    private var isPage: Bool {
+        if case .html(_)? = viewer.presented { return true }
+        return false
+    }
+
     /// 今出している項目（文だけの時は nil）
     private var shownItem: ViewerModel.Item? {
         switch viewer.presented {
@@ -89,6 +95,7 @@ struct ViewerHost: View {
             VideoPlayerView(url: item.url)
         case .html(let item)?:
             HtmlViewer(item: item, viewer: viewer)
+                .ignoresSafeArea(edges: .bottom)   // 下の端まで使う（最後の行がホームの印に隠れないよう、WKWebView が中の余白を足す）
         case .exportOnly(_, let note)?:
             Text(note)
                 .multilineTextAlignment(.center)
