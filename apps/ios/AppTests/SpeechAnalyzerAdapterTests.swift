@@ -821,6 +821,29 @@ struct NotReady: Error {}
         XCTAssertEqual(text, "本文")
     }
 
+    /// 片付けの最中（前の持ち分が片付け中）に、ほかの録音が登録を頼んでも断られ、装置にも記録にも触れない（V4 指摘2）
+    func testStartWhileOwnerIsCleaningUpIsRefusedAndTouchesNothing() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let first = try await readyRecording(adapter)
+        let second = try await readyRecording(adapter)
+        let third = try await readyRecording(adapter)
+        _ = try start(first)
+        var refusal: (any Error)?
+        var duringCleanup: [String] = []
+        fake.duringRemoveTap = {
+            fake.duringRemoveTap = nil
+            let before = fake.log.all.count
+            do { _ = try third.start(onEvent: { _ in }) } catch { refusal = error }
+            duringCleanup = Array(fake.log.all.dropFirst(before))
+        }
+        _ = try start(second)   // 前の録音（first）を片付けている最中に、third が登録を頼む
+        XCTAssertEqual(refusal.map { SpeechAnalyzerAdapter.text(of: $0) }, "音声認識の準備ができていません", "片付け中の持ち分を、断らなかった")
+        XCTAssertEqual(duringCleanup.filter { $0 != "port.cancel" }, [], "断られた録音が、装置に触った")
+        XCTAssertEqual(fake.port(0).cancelCount, 1, "片付けた前の録音の認識器が、1回止まっていない")
+        XCTAssertEqual(fake.port(1).cancelCount, 0, "登録された後の録音が、取り消された")
+    }
+
     /// 録音の取っ手を全部手放すと、途中の文字を読む Task も止まる（流れを読み続けない）（V5a 指摘10）
     func testDroppingRecordingCancelsItsPartialTask() async throws {
         let fake = FakeAnalyzerPlatform()
