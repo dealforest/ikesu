@@ -212,8 +212,8 @@ enum RecordingEnd: Equatable {
     /// 録音を止める（同期）。録音装置を片付け、音の受け付けを閉じる。止めた後も、結果は待ち続ける
     func stopAudio() {
         guard end == nil, phase == .recording else { return }
+        phase = .stopped   // 先に止めた状態にする（片付けの途中で届いた中断は、録音中ではないので知らせない）
         releaseAudio(endAudio: true)
-        phase = .stopped
         if port.acceptedFrames == 0 { finish(.failed(.noAudio)) }
     }
 
