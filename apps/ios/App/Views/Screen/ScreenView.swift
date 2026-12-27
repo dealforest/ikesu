@@ -185,7 +185,7 @@ struct ScreenView: View {
             ExtraKeysView(keys: keys, layout: keyLayout, hideKeyboard: inputFocused ? { hideKeyboard() } : nil)
             voiceMessage
             InputLineView(input: input, keys: keys, placeholder: screen.inputPlaceholder,
-                          enabled: screen.inputFieldEnabled, stacked: keyLayout == .grid, focus: $inputFocused) {
+                          enabled: screen.inputFieldEnabled, stacked: keyLayout == .grid, stopped: presenting, focus: $inputFocused) {
                 voiceButton
             }
         }
