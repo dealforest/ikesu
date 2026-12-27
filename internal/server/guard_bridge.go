@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -112,6 +113,30 @@ func matchingExecutable(pid int, path string) bool {
 	return err == nil && os.SameFile(actual, expected)
 }
 
+// A look at processes that start and end can fail for a moment. The checks below
+// are then made again from the beginning, on the app loop, so only for a moment.
+const (
+	bridgeLooks    = 4
+	bridgeLookWait = 20 * time.Millisecond
+)
+
+// lookAgain calls check until it does not ask for another look.
+func lookAgain(check func() (again bool, err error)) error {
+	var err error
+	for i := range bridgeLooks {
+		if i > 0 {
+			time.Sleep(bridgeLookWait)
+		}
+		var again bool
+		if again, err = check(); !again {
+			return err
+		}
+	}
+	return fmt.Errorf("%w (looked %d times)", err, bridgeLooks)
+}
+
+// guardBridgeLaunch returns the ensure of this server that peer is under, when
+// peer asks to run that bridge.
 func (s *Server) guardBridgeLaunch(peer int, argv []string) guardBridgeProcess {
 	if len(argv) < 4 {
 		return guardBridgeProcess{}
@@ -120,41 +145,67 @@ func (s *Server) guardBridgeLaunch(peer int, argv []string) guardBridgeProcess {
 	if cmd[1] != "bridge" || cmd[3] != "run" {
 		return guardBridgeProcess{}
 	}
-	// The server itself is known. Right after a handoff its parent, the server
-	// before it, is about to end, and that must not make the ensure unknown.
-	chain, err := ancestryWithin(peer, os.Getpid(), lookAtBridgeProcess)
-	if err != nil {
+	var launch guardBridgeProcess
+	if err := lookAgain(func() (again bool, err error) {
+		launch, again, err = s.guardBridgeEnsureOf(peer, cmd[2], cmd[0])
+		return again, err
+	}); err != nil {
 		logGuardBridge(cmd[2], "asked to run by pid %d, not registered: %v", peer, err)
 		return guardBridgeProcess{}
 	}
+	logGuardBridge(launch.Kind, "asked to run by its ensure, %d ms after that started", time.Since(launch.begun).Milliseconds())
+	return launch
+}
+
+// guardBridgeEnsureOf looks once. again says that a process could not be read or
+// changed meanwhile; without it the answer is final.
+func (s *Server) guardBridgeEnsureOf(peer int, kind, binary string) (launch guardBridgeProcess, again bool, err error) {
 	s.guardBridgeMu.Lock()
 	defer s.guardBridgeMu.Unlock()
-	for _, entry := range chain {
-		p := s.guardBridgeEnsures[entry.pid]
-		if p.Start != entry.start || p.Kind != cmd[2] || p.Binary != cmd[0] || !matchingExecutable(entry.pid, p.Binary) {
-			continue
-		}
-		argv := guardArgv(guardProcArgs(entry.pid))
-		if len(argv) == 4 && slices.Equal(argv[1:], []string{"bridge", p.Kind, "ensure"}) {
-			logGuardBridge(p.Kind, "asked to run by its ensure (pid %d), %d ms after that started", entry.pid, time.Since(p.begun).Milliseconds())
-			return p
+	if s.guardSelf.start == "" {
+		if _, start, err := lookAtBridgeProcess(os.Getpid()); err == nil {
+			s.guardSelf = processIdentity{pid: os.Getpid(), start: start}
 		}
 	}
-	logGuardBridge(cmd[2], "asked to run by pid %d, not registered: not under an ensure of this server", peer)
-	return guardBridgeProcess{}
+	// Right after a handoff this server's parent, the server before it, is about
+	// to end. That must not make the ensure unknown, so the look ends here.
+	chain, err := ancestryUnder(peer, s.guardSelf, lookAtBridgeProcess)
+	if err != nil {
+		return guardBridgeProcess{}, !errors.Is(err, errNotUnder), err
+	}
+	for _, entry := range chain {
+		p := s.guardBridgeEnsures[entry.pid]
+		if p.Start != entry.start || p.Kind != kind || p.Binary != binary {
+			continue
+		}
+		args := guardArgv(guardProcArgs(entry.pid))
+		if !matchingExecutable(entry.pid, p.Binary) || len(args) != 4 || !slices.Equal(args[1:], []string{"bridge", p.Kind, "ensure"}) {
+			return guardBridgeProcess{}, true, fmt.Errorf("its ensure (pid %d) does not run as it was started", entry.pid)
+		}
+		return p, false, nil
+	}
+	return guardBridgeProcess{}, false, errors.New("not under an ensure of this server")
 }
 
 func (s *Server) registerGuardBridge(pid int, started string, launch guardBridgeProcess) {
 	if launch.Kind == "" {
 		return
 	}
-	_, start, err := guard.ApprovalProcess(pid)
-	if err != nil || start == "" || start != started {
-		logGuardBridge(launch.Kind, "started (pid %d), not registered: its process has ended or changed (%v)", pid, err)
+	if err := lookAgain(func() (bool, error) {
+		_, start, err := lookAtBridgeProcess(pid)
+		if err != nil || start == "" {
+			return true, fmt.Errorf("its process cannot be read: %v", err)
+		}
+		if start != started {
+			return false, errors.New("its process is another one now")
+		}
+		return false, nil
+	}); err != nil {
+		logGuardBridge(launch.Kind, "started (pid %d), not registered: %v", pid, err)
 		return
 	}
 	logGuardBridge(launch.Kind, "registered (pid %d), %d ms after its ensure started", pid, time.Since(launch.begun).Milliseconds())
-	launch.Start = start
+	launch.Start = started
 	s.guardBridgeMu.Lock()
 	defer s.guardBridgeMu.Unlock()
 	if s.guardBridges == nil {

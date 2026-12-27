@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -54,15 +55,26 @@ func guardStartBefore(parent, child string) bool {
 // guardAncestry checks each generation twice, including parent links. An
 // unreadable or changing process is indeterminate, never an outside result.
 func guardAncestry(peer int) ([]processIdentity, error) {
-	return ancestryWithin(peer, 0, guard.ApprovalProcess)
+	return readAncestry(peer, processIdentity{}, guard.ApprovalProcess)
 }
 
-// ancestryWithin is guardAncestry up to but without the process top. What is
-// above it is not looked at, so it may change meanwhile.
-func ancestryWithin(peer, top int, process func(int) (int, string, error)) ([]processIdentity, error) {
+var errNotUnder = errors.New("the process is not under this server")
+
+// ancestryUnder is guardAncestry for the processes between peer and top, which
+// it must lead to: the same pid with the same start. What is above top is not
+// looked at, so it may change meanwhile.
+func ancestryUnder(peer int, top processIdentity, process func(int) (int, string, error)) ([]processIdentity, error) {
+	if top.pid <= 1 || top.start == "" {
+		return nil, fmt.Errorf("this server's own identity is unavailable")
+	}
+	return readAncestry(peer, top, process)
+}
+
+func readAncestry(peer int, top processIdentity, process func(int) (int, string, error)) ([]processIdentity, error) {
 	seen := map[int]bool{}
 	var chain []processIdentity
-	for pid := peer; pid > 1 && pid != top; {
+	reached := false
+	for pid := peer; pid > 1; {
 		if seen[pid] {
 			return nil, fmt.Errorf("process ancestry is cyclic or too deep")
 		}
@@ -71,11 +83,21 @@ func ancestryWithin(peer, top int, process func(int) (int, string, error)) ([]pr
 		if err != nil || parent < 1 || start == "" {
 			return nil, fmt.Errorf("cannot inspect process ancestry")
 		}
-		chain = append(chain, processIdentity{pid, parent, start})
-		if len(chain) > 1 && !guardStartBefore(start, chain[len(chain)-2].start) {
+		if len(chain) > 0 && !guardStartBefore(start, chain[len(chain)-1].start) {
 			return nil, fmt.Errorf("process ancestry generation order is inconsistent")
 		}
+		if pid == top.pid {
+			if start != top.start {
+				return nil, errNotUnder
+			}
+			reached = true
+			break
+		}
+		chain = append(chain, processIdentity{pid, parent, start})
 		pid = parent
+	}
+	if top.pid != 0 && !reached {
+		return nil, errNotUnder
 	}
 	if len(chain) == 0 {
 		return nil, fmt.Errorf("missing peer identity")
@@ -83,6 +105,11 @@ func ancestryWithin(peer, top int, process func(int) (int, string, error)) ([]pr
 	for _, p := range chain {
 		parent, start, err := process(p.pid)
 		if err != nil || parent != p.parent || start != p.start {
+			return nil, fmt.Errorf("process identity changed during verification")
+		}
+	}
+	if reached {
+		if _, start, err := process(top.pid); err != nil || start != top.start {
 			return nil, fmt.Errorf("process identity changed during verification")
 		}
 	}
