@@ -13,11 +13,15 @@ extension ScreenView {
             touch.terminalAttached()
         }
         .accessibilityIdentifier("screen.terminal")
-        .overlay(alignment: .top) {
-            topBanners
+        // 中央の状態のとき、端末の上に不透明な地を重ね、端末への当たりを取る
+        .overlay {
+            centerBackdrop
         }
         .overlay {
             centerStatus
+        }
+        .overlay(alignment: .top) {
+            topBanners
         }
         .overlay(alignment: .bottom) {
             // 送っている間の文は、端末の下の端に重ねる（入力欄の行に足すと、端末の広さが変わるため）
@@ -44,14 +48,34 @@ extension ScreenView {
         }
         .frame(maxWidth: 420)   // 広い幅で、帯が横いっぱいに伸びないように（狭い幅では、端末の幅のまま）
         .padding(8)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bannersHeight = $0 }
     }
 
+    /// 中央の状態のときの、端末の上の不透明な地（端末の当たりを取る）
+    @ViewBuilder private var centerBackdrop: some View {
+        if let result = screen.status, result.place == .center {
+            Color(uiColor: .systemBackground)
+        }
+    }
+
+    /// 中央の状態の文（とボタン）。上の帯の高さの分だけ下へずらし、帯の × と重ねない
     @ViewBuilder private var centerStatus: some View {
         if let result = screen.status, result.place == .center {
-            ScreenStatusView(result: result, onAction: screen.statusTapped)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-                .frame(maxWidth: 420)   // 広い幅で、案内が横いっぱいに伸びないように
-                .padding(16)
+            VStack(spacing: 12) {
+                Text(result.text)
+                    .multilineTextAlignment(.center)
+                    .accessibilityIdentifier("screen.status")
+                if let title = ScreenStatusView.title(for: result.button) {
+                    Button(title) {
+                        screen.statusTapped(result.button)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("screen.statusAction")
+                }
+            }
+            .frame(maxWidth: 420)   // 広い幅で、案内が横いっぱいに伸びないように
+            .padding(16)
+            .padding(.top, bannersHeight)
         }
     }
 }
