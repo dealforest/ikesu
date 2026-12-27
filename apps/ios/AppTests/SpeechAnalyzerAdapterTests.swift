@@ -699,6 +699,24 @@ struct NotReady: Error {}
         }
     }
 
+    /// 止めた後にシステムが止めても、片付け直さず、知らせず、結果も取り消さない（V5b）
+    func testDeactivationAfterStopAudioIsNotReported() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        var events: [SpeechEvent] = []
+        let recording = try await readyRecording(adapter)
+        let started = try recording.start(onEvent: { events.append($0) })
+        try feedOneFrame(fake.tapBlock)
+        started.stopAudio()
+        fake.log.clear()
+        fake.fireDeactivation()   // 止めた後は、観測が外れているので届かない
+        XCTAssertEqual(fake.log.all, [], "止めた後の中断で、片付けを繰り返した")
+        fake.ports[0].finish(.finished("本文"))
+        let text = try await valueWithin(Task { try await started.result() })
+        XCTAssertEqual(text, "本文")
+        XCTAssertEqual(events, [], "止めた後の中断を知らせた")
+    }
+
     /// 止めた後に、システムが止めても、知らせない・片付け直さない。結果は届いたものを返す（V5b）
     func testSavedHandlerCalledAfterStopAudioKeepsTheResult() async throws {
         let fake = FakeAnalyzerPlatform()
