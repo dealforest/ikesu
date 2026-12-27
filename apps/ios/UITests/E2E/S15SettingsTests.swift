@@ -207,6 +207,7 @@ final class S15SettingsTests: E2ECase {
         let app = f.launchFresh()
         try f.registerA(app: app)
         openSettings(app)
+        XCTAssertEqual(app.descendants(matching: .any)["settings.close"].label, "閉じる", "閉じるの読み上げの名前が「閉じる」でない")
         let rowA = app.descendants(matching: .any)["settings.machine.A"]
         scrollInto(rowA, app)
         // 行の文を触っても、確認は出ない

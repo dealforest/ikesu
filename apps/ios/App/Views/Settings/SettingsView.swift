@@ -56,8 +56,9 @@ struct SettingsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("閉じる", role: .close) { dismiss() }
+                    Button(role: .close) { dismiss() }   // システムの × の印。読み上げの名前は日本語に
                         .disabled(pairing.inProgress)   // 登録の途中は閉じない（下へ払うのも同じ）
+                        .accessibilityLabel("閉じる")
                         .accessibilityIdentifier("settings.close")
                 }
             }
