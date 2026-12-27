@@ -90,6 +90,8 @@ final class FakeTranscriptionPort: TranscriptionPort, Sendable {
     var duringActivate: (() -> Void)?
     /// 始めている最中の各段で1回行う（観測の登録の後・tap の取り付けの中・エンジンの開始の中）
     var duringObserve: (() -> Void)?
+    /// 今いる観測の数（始めると1つ増え、外すと1つ減る）
+    var observationCount: Int { deactivationHandlers.count }
     var duringTap: (() -> Void)?
     var duringEngine: (() -> Void)?
 
@@ -650,6 +652,12 @@ struct NotReady: Error {}
                 XCTAssertEqual(error as? SpeechFailure, .failed("電話などで音声が止められました"), "\(name): 投げた文")
             }
             XCTAssertEqual(fake.log.all, reached + cancelOrder, "\(name): 段の後に、始める操作が残っている、または片付けが1回ではない")
+            hook(fake) {}   // 次の券では、中断を起こさない
+            let next = try await readyRecording(adapter)
+            fake.log.clear()
+            _ = try next.start(onEvent: { _ in })
+            XCTAssertEqual(fake.log.all, startOrder, "\(name): 片付けの後に、新しい券で始められない")
+            next.cancel()
         }
     }
 
@@ -675,6 +683,12 @@ struct NotReady: Error {}
                 XCTAssertEqual(error as? SpeechFailure, .failed(""), "\(name): 投げた文")
             }
             XCTAssertEqual(fake.log.all, reached + cancelOrder, "\(name): 取り消しの後に、始める操作が残っている、または片付けが1回ではない")
+            hook(fake) {}
+            let next = try await readyRecording(adapter)
+            fake.log.clear()
+            _ = try next.start(onEvent: { _ in })
+            XCTAssertEqual(fake.log.all, startOrder, "\(name): 取り消しの後に、新しい券で始められない")
+            next.cancel()
             recordingRef = nil
         }
     }
@@ -722,14 +736,15 @@ struct NotReady: Error {}
         let fake = FakeAnalyzerPlatform()
         let adapter = SpeechAnalyzerAdapter(platform: fake)
         var events: [SpeechEvent] = []
-        let recording = try await readyRecording(adapter)
+        // 本物の認識の列（TranscriptionRun）に、偽の段を入れる
+        let run = TranscriptionRun(steps: FakeAnalyzerSteps(pieces: [VoicePiece(text: "本文", start: 0, end: 1, isFinal: true)]))
+        let recording = Recording(platform: fake, port: run, registry: adapter)
         let started = try recording.start(onEvent: { events.append($0) })
         try feedOneFrame(fake.tapBlock)
         started.stopAudio()
         fake.log.clear()
         fake.fireRetiredDeactivation()   // 外す前に送られた知らせが、止めた後に届く
         XCTAssertEqual(fake.log.all, [], "止めた後の中断で、片付けを繰り返した")
-        fake.ports[0].finish(.finished("本文"))
         let text = try await valueWithin(Task { try await started.result() })
         XCTAssertEqual(text, "本文", "止めた後の中断で、結果が取り消された")
         XCTAssertEqual(events, [], "止めた後の中断を知らせた")
@@ -799,15 +814,20 @@ struct NotReady: Error {}
         let adapter = SpeechAnalyzerAdapter(platform: fake)
         var firstEvents: [SpeechEvent] = []
         var secondEvents: [SpeechEvent] = []
+        XCTAssertEqual(fake.observationCount, 0)
         let first = try await readyRecording(adapter).start(onEvent: { firstEvents.append($0) })
+        XCTAssertEqual(fake.observationCount, 1, "始めたら観測が1つ増えていない")
         first.cancel()
+        XCTAssertEqual(fake.observationCount, 0, "取り消したのに観測が残っている")
         let second = try await readyRecording(adapter).start(onEvent: { secondEvents.append($0) })
+        XCTAssertEqual(fake.observationCount, 1, "2つ目を始めたら観測が1つ")
         fake.fireDeactivation()
         let reported = await waitUntil { secondEvents.count == 1 }
         XCTAssertTrue(reported)
         XCTAssertEqual(secondEvents, [.interrupted], "今の録音が中断を受けていない")
         XCTAssertEqual(firstEvents, [], "取り消した前の録音が、知らせを受けた")
-        _ = second
+        second.cancel()
+        XCTAssertEqual(fake.observationCount, 0, "終わったのに観測が残っている")
     }
 
     /// 外した前の録音の観測が、遅れて届いても、今の録音には何もしない（V5b）
