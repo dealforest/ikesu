@@ -29,9 +29,9 @@
 	<key>NSCameraUsageDescription</key>
 	<string>QR コードの読み取りと、回答に添付する写真の撮影にカメラを使います。</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>音声で回答を入力するために、マイクを使います。</string>
+	<string>PC の画面への入力と、判断待ちの回答を、声で行うためにマイクを使います。</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>話した内容を文字に変えて、回答の欄に入れるために音声認識を使います。</string>
+	<string>話した内容をこの端末の中で文字に変え、PC の画面や回答の欄に入れるために音声認識を使います。</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>PC への操作を許可するために、Face ID で本人かどうかを確かめます。</string>
 	<key>UIApplicationSceneManifest</key>
