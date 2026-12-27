@@ -56,20 +56,23 @@ import os
     func activateSession() throws {}
     func restoreSession() {}
 
-    /// speech.silent があれば、音を1つも渡さない（結果は、音が無かった扱い）。無ければ、無音の1つ分を1回渡す。
-    /// 渡すのは、この中で（録音の口は、取り付けより前に begin 済み。取り付けの後に録音を止められても、音は1つ届いている）
-    func installTap(_ tap: @escaping AudioTap) throws {
-        guard contents("speech.silent") == nil else { return }
+    /// tap を覚える。音は、エンジンを始めた後に渡す（本物と同じ順）
+    private var pendingTap: AudioTap?
+    func installTap(_ tap: @escaping AudioTap) throws { pendingTap = tap }
+
+    func removeTap() { pendingTap = nil }
+    private var running = false
+    var engineIsRunning: Bool { running }
+
+    /// エンジンを始めた後に、無音の1つ分を1回渡す。speech.silent があれば、1つも渡さない（結果は、音が無かった扱い）
+    func startEngine() throws {
+        running = true
+        guard contents("speech.silent") == nil, let tap = pendingTap else { return }
         let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
         let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1_600)!
         pcm.frameLength = 1_600
         tap(AVReadOnlyAudioPCMBuffer(copying: pcm), AVAudioTime(hostTime: 0))
     }
-
-    func removeTap() {}
-    private var running = false
-    var engineIsRunning: Bool { running }
-    func startEngine() throws { running = true }
     func stopEngine() { running = false }
 
     /// speech.interrupt のファイルができたら、消してから、観測の閉包を呼ぶ（観測が付いている間だけ見る）
@@ -107,11 +110,17 @@ struct HookRecognitionSteps: RecognitionSteps {
     private let directory: URL?
     /// 「入力が終わった」印。analyze が入力を読み終えたら閉じる。cancelNow でも閉じる（待っている読み役が戻る）
     private let inputsEnded: FrameGate<Int>
+    /// 「最初の音が来た、または入力が終わった・取り消された」印。途中の文字は、この後に出す
+    private let heard: FrameGate<Int>
+    /// 音が1つでも来たか（来ないまま閉じたら、途中の文字は出さない）
+    private let sawSound: OSAllocatedUnfairLock<Bool>
     private let cancelled: OSAllocatedUnfairLock<Bool>
 
     init(directory: URL?) {
         self.directory = directory
         inputsEnded = FrameGate<Int>(limit: 1)
+        heard = FrameGate<Int>(limit: 1)
+        sawSound = OSAllocatedUnfairLock(initialState: false)
         cancelled = OSAllocatedUnfairLock(initialState: false)
     }
 
@@ -124,15 +133,24 @@ struct HookRecognitionSteps: RecognitionSteps {
         guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
         for await _ in inputs {
             if cancelled.withLock({ $0 }) { break }
+            sawSound.withLock { $0 = true }
+            heard.offer(1, thenClose: true)
         }
+        heard.offer(0, thenClose: true)   // 音が来ないまま閉じた時も、読み役を戻す（途中の文字は出さない）
         inputsEnded.close()
     }
 
     /// 途中の文字（speech.partials の行の順）を知らせ、入力の終わりを待ってから、確定の区間を知らせる。取り消されたら投げる（作業を再開しない）
     func readResults(_ onPiece: @escaping @Sendable (VoicePiece) throws -> Void) async throws {
         guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
-        for line in try lines("speech.partials") {
-            try onPiece(VoicePiece(text: line, start: 0, end: nil, isFinal: false))
+        // 途中の文字は、最初の音を受けてから（音が1つも来なければ、出さない）
+        for await _ in heard.stream { break }
+        guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
+        if sawSound.withLock({ $0 }) {
+            for line in try lines("speech.partials") {
+                guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
+                try onPiece(VoicePiece(text: line, start: 0, end: nil, isFinal: false))
+            }
         }
         for await _ in inputsEnded.stream {}
         guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
@@ -150,6 +168,7 @@ struct HookRecognitionSteps: RecognitionSteps {
     /// 取り消す。入力の印を閉じ、待っている読み役を戻す。以後に始まる段は、作業を始めずに投げる
     func cancelNow() async {
         cancelled.withLock { $0 = true }
+        heard.offer(0, thenClose: true)
         inputsEnded.close()
     }
 

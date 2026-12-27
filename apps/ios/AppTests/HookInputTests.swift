@@ -105,6 +105,29 @@ import IkesuFeatures
         }
     }
 
+    /// 音が1つも来なければ、途中の文字は止めるまで1つも出ない（結果は .noAudio）
+    func testSilentRecordingNeverShowsPartials() async throws {
+        try write("speech.silent", "")
+        try write("speech.partials", "途中")
+        try write("speech", "無視される")
+        let speech = SpeechAnalyzerAdapter(platform: HookAnalyzerPlatform(directory: folder))
+        guard case .ready(let ticket) = await speech.prepare() else { return XCTFail("試験用の券が出るはず") }
+        var partials = 0
+        let recording = try ticket.start(onEvent: { event in
+            if case .partial = event { partials += 1 }
+        })
+        let stayed = await staysFalse { partials > 0 }
+        XCTAssertTrue(stayed, "音が無いのに途中の文字が出た")
+        recording.stopAudio()
+        do {
+            _ = try await recording.result()
+            XCTFail("音が無ければ投げる")
+        } catch {
+            XCTAssertEqual(error as? SpeechFailure, .noAudio)
+        }
+        XCTAssertEqual(partials, 0, "途中の文字が止めるまでに出た")
+    }
+
     /// 取得が要る間は、installModel が待つ。ファイルが installed になると、戻る（状態を見て待つ）
     func testSpeechHookModelMissingWaitsUntilFileChanges() async throws {
         try write("speech.model", "missing")
@@ -177,6 +200,11 @@ import IkesuFeatures
     func testSpeechHookCancelEndsAWaitingReadResults() async throws {
         try write("speech.partials", "途中")
         let steps = HookRecognitionSteps(directory: folder)
+        // 最初の音を入力として渡す（途中の文字は、音を受けてから出る）。入力は閉じないまま
+        let (stream, sound) = AsyncStream.makeStream(of: Int.self)
+        let inputs = TrackedInputs<Int>(base: stream, senderFinished: OSAllocatedUnfairLock(initialState: false), isClosed: { false })
+        let analyzing = Task { try? await steps.analyze(inputs) }
+        sound.yield(1)
         let sawPartial = OSAllocatedUnfairLock(initialState: false)
         var ended = false
         let read = Task {
@@ -190,6 +218,8 @@ import IkesuFeatures
         let done = await waitUntilCount(1) { ended ? 1 : 0 }
         XCTAssertTrue(done, "取り消しで、待っている読み役が戻る")
         read.cancel()
+        analyzing.cancel()
+        sound.finish()
     }
 
     /// 途中の文字（speech.partials）は、確定の前に、行の順に届く
