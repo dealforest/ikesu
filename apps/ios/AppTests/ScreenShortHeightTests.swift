@@ -80,16 +80,20 @@ import IkesuLink
 
     /// 同じ5つの組（高さ 178）で、途中の文字を出したまま、同じ確かめを全部通す。送り先は、出す前と同じ
     func testShortHeightKeepsTheTerminalWhilePartialIsShown() async throws {
+        // 画面を載せ終えてから、送り先を取る（途中の文字は、まだ出していない）。載せ直すと開く印が替わるので、比べ終えるまで載せ直さない
+        _ = try await mountShortArea(width: 750, size: .large)
         let target = try XCTUnwrap(app.screen.currentTarget(), "前提: 送り先がある")
         models.voice.startForScreen(restoreToInputLine: { _ in })
         let recording = await settle { models.voice.state == .recording }
         XCTAssertTrue(recording, "前提: 録音が始まった")
         world.speech.partial("途中の文")
+        let shown = await testMarkAppears("mark.screen.voice.partial", in: window)
+        XCTAssertNotNil(shown, "前提: 途中の文字が出ている（比べる前に確かめる）")
+        // 送り先の全体（PC・世代・画面の番号・開く印）が、出す前と同じで、今も有効
+        XCTAssertEqual(app.screen.currentTarget(), target, "途中の文字を出した後に、送り先が替わった")
+        XCTAssertTrue(app.screen.isCurrent(target), "送り先が、今の画面として有効でない")
+        // 載せ直して、短い高さの枠の確かめ（送り先は、ここまでで比べ終えた）
         try await checkShortHeight(partial: true)
-        // 送り先の PC（source）と世代（generation）が、出す前と同じ。画面を作り直すと、開く印（openToken・screenId）は変わるので比べない
-        let after = try XCTUnwrap(app.screen.currentTarget(), "送り先がある")
-        XCTAssertEqual(after.source, target.source, "送り先の PC が、出す前と同じ")
-        XCTAssertEqual(after.generation, target.generation, "送り先の世代が、出す前と同じ")
         models.voice.cancel()
     }
 
@@ -154,24 +158,29 @@ import IkesuLink
     }
 
     /// 同じ5つの組の確かめ。partial が true なら、途中の文字の目印が出ていることを、比べる前に見る
-    private func checkShortHeight(partial: Bool) async throws {
+    /// 短い高さの画面を、1つの組（幅・文字の大きさ）で高さ 178 の場所に載せ、置いた場所の目印を返す（送り先を取る前の準備にも使う）
+    private func mountShortArea(width: CGFloat, size: DynamicTypeSize) async throws -> UIView {
         let m = models!
         m.keys.open = true
+        let screen = ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
+                                files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
+                                touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
+        window?.isHidden = true
+        window = try mountForTest(VStack(spacing: 0) {
+            screen
+                .background(TestMark(id: "test.area"))
+                .frame(width: width, height: 178)   // 750 = 横向きの iPhone 18 Pro、451・395 = 大きい iPhone と iPhone Air でパネルを並べた時に、キーボードの上に残る広さ
+                .environment(\.verticalSizeClass, .compact)
+                .environment(\.dynamicTypeSize, size)
+            Color.clear
+        }.ignoresSafeArea())
+        let shown = await testMarkAppears("test.area", in: window)
+        return try XCTUnwrap(shown, "置いた場所の目印が出る")
+    }
+
+    private func checkShortHeight(partial: Bool) async throws {
         for (width, size) in [(750.0, DynamicTypeSize.large), (750, .accessibility5), (451, .large), (451, .accessibility5), (395, .accessibility5)] {
-            let screen = ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
-                                    files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
-                                    touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
-            window?.isHidden = true
-            window = try mountForTest(VStack(spacing: 0) {
-                screen
-                    .background(TestMark(id: "test.area"))
-                    .frame(width: width, height: 178)   // 750 = 横向きの iPhone 18 Pro、451・395 = 大きい iPhone と iPhone Air でパネルを並べた時に、キーボードの上に残る広さ
-                    .environment(\.verticalSizeClass, .compact)
-                    .environment(\.dynamicTypeSize, size)
-                Color.clear
-            }.ignoresSafeArea())
-            let shown = await testMarkAppears("test.area", in: window)
-            let areaView = try XCTUnwrap(shown, "置いた場所の目印が出る")
+            let areaView = try await mountShortArea(width: width, size: size)
             if partial {
                 let p = await testMarkAppears("mark.screen.voice.partial", in: window)
                 XCTAssertNotNil(p, "\(size): 前提: 途中の文字の目印が出ている（比べる前に確かめる）")
