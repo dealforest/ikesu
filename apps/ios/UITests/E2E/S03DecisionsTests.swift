@@ -147,7 +147,9 @@ final class S03DecisionsTests: E2ECase {
         decisionRow(app, title: ask.title).tap()
         XCTAssertTrue(waitHittable(bodyMarker(ask.marker, in: app), timeout: 30), "もう一度開いても、本文が出ない")
         let option = element(app, "decisions.option.ok")
-        XCTAssertTrue(scrollIntoView(option, in: app), "選択肢（decisions.option.ok）が押せない")
+        // 送るのは詳細の ScrollView（画面全体をなぞると、iPad では端末の側の操作になる）。本文は200行あり、届く回数まで送る
+        let detailScroll = app.scrollViews.containing(.any, identifier: "decisions.option.ok").firstMatch
+        XCTAssertTrue(scrollIntoView(option, in: detailScroll, maxSwipes: 30), "選択肢（decisions.option.ok）が押せない")
         option.tap()
         let answer = element(app, "decisions.answer")
         XCTAssertTrue(waitHittable(answer), "回答する（decisions.answer）が押せない")
