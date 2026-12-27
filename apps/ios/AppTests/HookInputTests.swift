@@ -121,6 +121,27 @@ import IkesuFeatures
         try await install.value
     }
 
+    /// 取得を待っている間に、ファイルが fail に変わったら、直ちに投げる（待ち続けない）
+    func testSpeechHookModelFailAfterWaitingThrows() async throws {
+        try write("speech.model", "missing")
+        let speech = SpeechAnalyzerAdapter(platform: HookAnalyzerPlatform(directory: folder))
+        let readiness = await speech.prepare()
+        guard case .modelMissing = readiness else { return XCTFail("取得が要るはず") }
+        var thrown: Error?
+        var finished = false
+        let install = Task {
+            do { try await speech.installModel() } catch { thrown = error }
+            finished = true
+        }
+        let early = await staysFalse { finished }
+        XCTAssertTrue(early, "前提: missing の間は、まだ戻らない")
+        try write("speech.model", "fail")
+        let done = await waitUntilCount(1) { finished ? 1 : 0 }
+        XCTAssertTrue(done, "fail に変わったら、直ちに戻る（投げる）")
+        XCTAssertEqual(thrown as? SpeechFailure, .failed("試験用のモデルの取得が失敗した"))
+        install.cancel()
+    }
+
     /// fail は、待ち続けずに直ちに投げる（始めからでも、途中で変わっても）
     func testSpeechHookModelFailThrowsImmediately() async throws {
         try write("speech.model", "fail")
