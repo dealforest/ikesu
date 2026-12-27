@@ -266,7 +266,42 @@ final class S06ScreenTests: E2ECase {
                       "選ばずに閉じた後、PC 側の s7.txt に closed の行が出ない")
     }
 
-    /// S7 の横向き（iPhone だけ）: 横向きにして、追加のキーの3段を開き、同じ道でダイアログを出し、欄を押して、名前を入れて決定
+    /// ESC を上へはじいて離すと、PC に exit と Enter が1回届く（cat が受けた行で見る）。iPad では、窓の下の縁の「大きさを変える」動きに取られない
+    // 標準の上限（30秒）を超える理由（slow-tests.d/e2e-screen.txt と同じ）: 登録の済んだアプリを起動して PC の画面を開き、cat を始めてからはじく。PC 側のファイルに届くまで待つ
+    func testEscapeSwipeReachesThePC() throws {
+        let app = try startRegisteredApp()
+        let input = element(app, "screen.input")
+        let window = app.windows.firstMatch
+        let key = element(app, "screen.key.ESC")
+        XCTAssertTrue(waitHittable(key), "ESC が押せない")
+        let resting = key.frame
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            XCTAssertGreaterThanOrEqual(window.frame.maxY - resting.maxY, 52, "ESC が、窓の下の縁（大きさを変える動きに取られる所）に近い")
+        }
+        input.tap()
+        input.typeText("cat > ~/esc.txt")
+        let enter = element(app, "screen.enter")
+        enter.tap()
+        enter.tap()
+        XCTAssertTrue(waitUntil(within: 20) { self.pcText("A", "esc.txt") != nil }, "PC 側で cat が始まらない")
+        element(app, "screen.keyboard.hide").tap()
+        XCTAssertTrue(waitGone(app.keyboards.firstMatch, timeout: 10), "キーボードが閉じない（下の縁の近くで試すため）")
+
+        XCTAssertTrue(waitUntil(within: 10) { key.frame == resting }, "キーボードを閉じても、下の段が元の高さに戻らない: \(resting) → \(key.frame)")
+        let before = window.frame
+        // キーの下の端の近くから始める（縁にいちばん近い所）
+        let start = key.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -40)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertTrue(waitUntil(within: 20) { self.pcText("A", "esc.txt") == "exit\n" },
+                      "ESC を上へはじいて離しても、exit が届かない: \(pcText("A", "esc.txt") ?? "（読めない）")")
+        XCTAssertEqual(window.frame, before, "窓の大きさが変わった")
+        // 続けて Enter を1回: 空の行がちょうど1つ増える（exit の後に、余分な Enter が届いていない）
+        enter.tap()
+        XCTAssertTrue(waitUntil(within: 20) { self.pcText("A", "esc.txt") == "exit\n\n" },
+                      "exit の後に、余分な物が届いた: \(pcText("A", "esc.txt") ?? "（読めない）")")
+    }
+
+    /// S7 の横向き（iPhone だけ）: 横向きにして、追加のキーの段（横向きは1段）を開き、同じ道でダイアログを出し、欄を押して、名前を入れて決定
     // 標準の上限（30秒）を超える理由（slow-tests.d/e2e-screen.txt と同じ）: 横向きにしてキーの段を開き、ダイアログの欄のキーボードで端末の高さが変わらないことを、画面の大きさの変化を待って見る
     func testS7LandscapeDialog() throws {
         let app = try startRegisteredApp()
@@ -282,6 +317,23 @@ final class S06ScreenTests: E2ECase {
         if handle.label == "キーを開く" { handle.tap() }
         XCTAssertTrue(waitLabel(handle, equals: "キーを閉じる"), "段を開いた後、取っ手が「キーを閉じる」にならない: \(handle.label)")
         XCTAssertTrue(waitHittable(element(app, "screen.key.CTRL")), "横向きで段を開いた後、段のキー（CTRL）が押せない")
+
+        // 段とキーボードを両方出しても、上の帯・段・「キーボードを閉じる」が押せる。記号の組へ替えて戻せる
+        element(app, "screen.input").tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 20), "入力欄を押したのに、画面のキーボードが出ない")
+        for id in ["screen.keyboard.hide", "screen.menu", "screen.machine", "screen.bell", "screen.keys.handle", "screen.key.CTRL", "screen.key.⏎"] {
+            XCTAssertTrue(waitHittable(element(app, id)), "横向きで段とキーボードを両方出した時に、\(id) が押せない")
+        }
+        // 待っている修飾キー（CTRL）は、そのキーの無い組へ替えた間も、取っ手に出る
+        element(app, "screen.key.CTRL").tap()
+        element(app, "screen.keys.page").tap()
+        XCTAssertTrue(waitHittable(element(app, "screen.key.貼付")), "記号の組に替えても、貼付が押せない")
+        XCTAssertTrue(waitUntil(within: 10) { element(app, "screen.keys.handle").value as? String == "CTRL" }, "待っている CTRL が、記号の組で見えない")
+        element(app, "screen.keys.page").tap()
+        XCTAssertTrue(waitHittable(element(app, "screen.key.CTRL")), "矢印の組に戻しても、CTRL が押せない")
+        element(app, "screen.key.CTRL").tap()
+        element(app, "screen.keyboard.hide").tap()
+        XCTAssertTrue(waitGone(app.keyboards.firstMatch, timeout: 10), "「キーボードを閉じる」で、キーボードが閉じない")
 
         openPaneMenu(app)
         chooseRename(app)
@@ -318,23 +370,6 @@ final class S06ScreenTests: E2ECase {
         XCTAssertGreaterThan(rows * cols, 0, "端末の行・列が読めない")
 
         let terminal = element(app, "screen.terminal")
-        // 段とキーボードを両方出しても、上の帯・段・「キーボードを閉じる」が押せる。記号の組へ替えて戻せる
-        element(app, "screen.input").tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 20), "入力欄を押したのに、画面のキーボードが出ない")
-        for id in ["screen.keyboard.hide", "screen.menu", "screen.machine", "screen.bell", "screen.keys.handle", "screen.key.CTRL", "screen.key.⏎"] {
-            XCTAssertTrue(waitHittable(element(app, id)), "横向きで段とキーボードを両方出した時に、\(id) が押せない")
-        }
-        // 待っている修飾キー（CTRL）は、そのキーの無い組へ替えた間も、取っ手に出る
-        element(app, "screen.key.CTRL").tap()
-        element(app, "screen.keys.page").tap()
-        XCTAssertTrue(waitHittable(element(app, "screen.key.貼付")), "記号の組に替えても、貼付が押せない")
-        XCTAssertTrue(waitUntil(within: 10) { element(app, "screen.keys.handle").value as? String == "CTRL" }, "待っている CTRL が、記号の組で見えない")
-        element(app, "screen.keys.page").tap()
-        XCTAssertTrue(waitHittable(element(app, "screen.key.CTRL")), "矢印の組に戻しても、CTRL が押せない")
-        element(app, "screen.key.CTRL").tap()
-        element(app, "screen.keyboard.hide").tap()
-        XCTAssertTrue(waitGone(app.keyboards.firstMatch, timeout: 10), "「キーボードを閉じる」で、キーボードが閉じない")
-
         XCTAssertTrue(waitHittable(terminal, timeout: 10), "端末（screen.terminal）が押せない")
         let frame = terminal.frame
         let cellWidth = frame.width / CGFloat(cols)

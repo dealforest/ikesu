@@ -8,3 +8,4 @@ IkesuE2ETests.S08LifecycleTests/testS9KeyCancelAndInvalidatedPhone	90	起こし�
 IkesuE2ETests.S10ReconnectTests/testS10ReconnectAndReturn	120	bridge と中継を止めて起こし、つなぎ直しと自動の認証の記録が増えるのを待つ。実測 63〜81 秒
 IkesuE2ETests.S12SizeTests/testS12PhoneSize	75	stty size の値が向きを変えるたびに変わるのを待つ。シートのコメントを入れてから向きを変える。実測 42〜47 秒
 IkesuE2ETests.S12SizeTests/testS12IPadSize	150	パネルを並べる・向きを変える・コメントを入れ直す、のたびに PC 側の大きさが変わるのを待つ。外付けキーの前に送り先を確かめる。実測 53〜97 秒（iPad）
+IkesuE2ETests.S06ScreenTests/testEscapeSwipeReachesThePC	75	登録の済んだアプリを起動して PC の画面を開き、PC 側で cat を始めてから、ESC を上へはじく。PC 側のファイルに届くまで待つ。実測 34〜35 秒

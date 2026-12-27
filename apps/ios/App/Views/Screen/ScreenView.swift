@@ -95,6 +95,9 @@ struct ScreenView: View {
             .onChange(of: inputFocused) { _, now in
                 flag.editing = now
             }
+            .onChange(of: presenting) { _, now in
+                if now { keys.touchCancelled() }   // 押している途中で上に何か出たら、押し続けを止める（隠れたキーには、指を離した知らせが来ないことがある）
+            }
             .onChange(of: phase) { _, now in
                 waits.phaseChanged(to: now)
             }
@@ -106,17 +109,15 @@ struct ScreenView: View {
     private var column: some View {
         VStack(spacing: 0) {
             ScreenToolbar(app: app, screen: screen)
+                .dynamicTypeSize(barTypeLimit)
             terminalArea
             bottomArea
-        }
                 .dynamicTypeSize(barTypeLimit)
+        }
         // 列の最小の高さを外へ伝えない。最小の高さがキーボードの上の残りより高い時（大きな文字でキーの段を開いた時など）に、伝えると列が上下にはみ出して、
         // 縮めない時も端末の高さが変わる。足りない分は上へはみ出させ、入力欄をキーボードのすぐ上に残す
-                .dynamicTypeSize(barTypeLimit)
-            .onChange(of: presenting) { _, now in
-                if now { keys.touchCancelled() }   // 押している途中で上に何か出たら、押し続けを止める（隠れたキーには、指を離した知らせが来ないことがある）
-            }
         .frame(minHeight: 0, maxHeight: .infinity, alignment: .bottom)
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { safeBottom = $0 }
         .ignoresSafeArea(shrinks ? [] : .keyboard, edges: .bottom)
         .background(HardwareKeyHost(box: box, input: input, screenOperable: screen.screenOperable, presenting: presenting))
         .background {
@@ -186,9 +187,9 @@ struct ScreenView: View {
                 voiceButton
             }
         }
-        .padding(.horizontal, 8)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
-        .padding(.bottom, 4)
+        .padding(.horizontal, 8)
+        .padding(.bottom, WindowEdge.bottomGap(isPad: UIDevice.current.userInterfaceIdiom == .pad && !shortHeight, safeBottom: safeBottom))   // iPad は、いつも縦が短くない
     }
 
     /// 🎤の持ち主は、この PC の画面（source）
