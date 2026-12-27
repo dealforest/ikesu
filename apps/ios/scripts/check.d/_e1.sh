@@ -173,6 +173,24 @@ e1_split_lanes() {
     --out-prefix ".build/e1-$1-lane" "UITests/required-e1-$1.txt"
 }
 
+# 起動した端末の、初めの準備（ウィジェット・壁紙・検索の索引など。1台で約10コアを1分ほど使う）が静まるまで待つ。
+# 待たないと、4台の準備が重なり、各列の最初の試験だけが時間の上限を超える。3分で静まらなければ、そのまま始める（合否は、試験とその時間で決まる）。
+# 見るのは、この列が作った端末（E1_LANE_UDID）の処理だけ。利用者の端末やほかの列の重さでは待たない。
+E1_CALM_CPU=150     # 端末の処理の合計がこれ（%。100 で1コア）より小さければ、静か
+E1_CALM_READS=60    # 見る回数の上限（3秒おき）
+e1_wait_calm() {
+  local root used calm=0 i
+  root="$(ps -Ao pid,command | awk -v udid="$E1_LANE_UDID" '/launchd_sim/ && index($0, udid) { print $1; exit }')"
+  if [ -z "$root" ]; then echo "端末の処理が見つからない（待たずに始める）: $1"; return 0; fi
+  for i in $(seq "$E1_CALM_READS"); do
+    used="$(ps -Ao ppid,pcpu | awk -v root="$root" '$1 == root { sum += $2 } END { printf "%d", sum }')"
+    if [ "$used" -lt "$E1_CALM_CPU" ]; then calm=$((calm + 1)); else calm=0; fi
+    if [ "$calm" -ge 2 ]; then echo "端末が静まった: $1（$i 回目）"; return 0; fi   # 1回だけ下がった所では始めない
+    sleep 3
+  done
+  echo "端末が静まらないまま始める: $1（$used%）"
+}
+
 # UI の試験の支度（UI_TEST_PREPARE）。端末が起動した後・試験の前に、作った端末へ S13 のファイルを置き、
 # 外付けキーを打った後も画面のキーボードを隠さないようにする（これが無いと前の状態に左右されて S6 が落ちる）。失敗したら試験を流さない。引数: 端末の名前
 e1_prepare_ui() {
@@ -181,6 +199,7 @@ e1_prepare_ui() {
     echo "失敗: 端末のキーボードの設定を書けない: $1" >&2
     return 1
   fi
+  e1_wait_calm "$1"
 }
 
 # 3つの列の相手が使うポート（中継・HTTP・中継の点検用 = 中継の2つ後ろ。列2 は 10、列3 は 20 ずつ後ろ）が、1つも重ならないか。
@@ -243,7 +262,7 @@ e1_lane_app() {
   trap 'e1_lane_finish || true' EXIT
   E1_LANE_UDID="$(e1_new_device "$device" "$make")" || rc=1
   if [ "$rc" -eq 0 ]; then
-    run_ui_tests ".build/app-$d.xcresult" "$device" .build/app-classes.txt "UITests/required-a1-$d.txt" || rc=$?
+    UI_TEST_PREPARE=e1_wait_calm run_ui_tests ".build/app-$d.xcresult" "$device" .build/app-classes.txt "UITests/required-a1-$d.txt" || rc=$?
   fi
   if ! e1_lane_finish && [ "$rc" -eq 0 ]; then rc=1; fi
   return "$rc"
