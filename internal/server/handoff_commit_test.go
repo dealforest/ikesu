@@ -46,8 +46,9 @@ func installHandoffImportFault(spec string) {
 			_ = os.WriteFile(filepath.Join(dir, "importer-served"), nil, 0600)
 		}
 	case "compact-version":
-		ver, _ := strconv.Atoi(dir)
-		handoffTestCompactHistoryVersion = func() int { return ver }
+		if ver, err := strconv.Atoi(dir); err == nil {
+			handoffTestCompactHistoryVersion = func() int { return ver }
+		}
 	case "corrupt-compact":
 		handoffTestServing = func() {
 			_ = os.WriteFile(filepath.Join(dir, "importer-served"), nil, 0600)
