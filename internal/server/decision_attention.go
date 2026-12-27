@@ -27,7 +27,7 @@ func (s *Server) completeDecisionOrigin(origin *api.DecisionOrigin) {
 }
 
 func (s *Server) syncDecisionAttention() {
-	if s.store == nil {
+	if !s.store.Opened() {
 		return
 	}
 	pending, err := s.pendingDecisionsCached()
