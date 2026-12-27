@@ -1465,8 +1465,15 @@ struct NotReady: Error {}
     /// 本物の認識の列を包み、result() が返った（認識が決まった）印を、MainActor の外で付ける。採る（Recording の待ち）は、その後に MainActor で行う
     final class MarkedPort: TranscriptionPort, Sendable {
         let run: TranscriptionRun<FakeAnalyzerSteps>
+        /// 実際に決まった結果（試験が、採る前に成功を確かめるため）
+        let recorded = OSAllocatedUnfairLock<RunEnd?>(initialState: nil)
+        /// 結果を返す直前で止まる門（試験が、門を開けるまで採らせない）
+        let gate: TestGate?
         let returned = OSAllocatedUnfairLock(initialState: false)
-        init(run: TranscriptionRun<FakeAnalyzerSteps>) { self.run = run }
+        init(run: TranscriptionRun<FakeAnalyzerSteps>, gate: TestGate? = nil) {
+            self.run = run
+            self.gate = gate
+        }
         var partials: AsyncStream<String> { run.partials }
         func begin() { run.begin() }
         func append(_ frame: TapFrame) { run.append(frame) }
@@ -1474,26 +1481,28 @@ struct NotReady: Error {}
         func cancel() { run.cancel() }
         func result() async -> RunEnd {
             let end = await run.result()
+            recorded.withLock { $0 = end }
             returned.withLock { $0 = true }   // 認識は決まった。まだ MainActor は採っていない
+            await gate?.wait()                // 門を開けるまで、結果を返さない（採るのは、門の後）
             return end
         }
         var acceptedFrames: Int { run.acceptedFrames }
     }
 
-    /// 採る前の取り消し: 本物の run が成功を決めた後、MainActor が採る前に取り消すと、取り消しが勝つ（同じ MainActor の中で、待たずに行う）
+    /// 採る前の取り消し: 本物の run が成功を決めた後、MainActor が採る前に取り消すと、取り消しが勝つ（門で、採る前を固定する）
     func testRunFinishedThenCancelBeforeAdoptionIsCancelled() async throws {
         let fake = FakeAnalyzerPlatform()
         let adapter = SpeechAnalyzerAdapter(platform: fake)
-        let port = MarkedPort(run: TranscriptionRun(steps: FakeAnalyzerSteps(pieces: [VoicePiece(text: "確定", start: 0, end: 1, isFinal: true)])))
+        let gate = TestGate()
+        let port = MarkedPort(run: TranscriptionRun(steps: FakeAnalyzerSteps(pieces: [VoicePiece(text: "確定", start: 0, end: 1, isFinal: true)])), gate: gate)
         let started = try start(Recording(platform: fake, port: port, registry: adapter))
-        for _ in 0..<50 { await Task.yield() }   // 結果を待つ Task を先に動かし、result() で待たせておく（採るのは、まだ）
         try feedOneFrame(fake.tapBlock)
         started.stopAudio()
-        // 認識が成功を決めるまで、MainActor を譲らずに待つ（待つ間に、採る Task は動けない）
-        let deadline = Date().addingTimeInterval(2)
-        while !port.returned.withLock({ $0 }) && Date() < deadline { usleep(1_000) }
-        XCTAssertTrue(port.returned.withLock { $0 }, "認識が2秒以内に決まらなかった")
-        started.cancel()   // 採る前に取り消す（待たずに、同じ MainActor の中で行う）
+        let decided = await waitUntil { port.returned.withLock { $0 } }
+        XCTAssertTrue(decided, "認識が決まらなかった")
+        XCTAssertEqual(port.recorded.withLock { $0 }, .finished("確定"), "認識の本当の結果が、成功ではなかった（この試験の前提が崩れた）")
+        started.cancel()   // 採る前に取り消す（門の向こうで、まだ採られていない）
+        gate.open()
         do {
             _ = try await valueWithin(Task { try await started.result() })
             XCTFail("取り消した後に、成功が採られた")
