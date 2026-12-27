@@ -157,7 +157,10 @@ func TestHandoffThreePaneMidFailureRollsBackAllPanes(t *testing.T) {
 	if err := s.RebindGuardSocket(newSock); err == nil {
 		t.Fatal("mid-pane failure unexpectedly succeeded")
 	}
-	wantExe, _ := os.Stat("/usr/bin/true")
+	wantExe, err := os.Stat("/usr/bin/true")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for id := 1; id <= 3; id++ {
 		paneName := fmt.Sprintf("p_%d", id)
 		p := s.panes[id]
@@ -250,5 +253,34 @@ func TestHandoffReboundGuardAllowsSafeAndBlocksUnauthorized(t *testing.T) {
 		Env:     guard.EnvMap(env),
 	}, "shim", &blockOut, nil) {
 		t.Fatal("unauthorized command was allowed after rebind")
+	}
+}
+
+func TestHandoffRelativeSocketFailsWithoutPanic(t *testing.T) {
+	s := NewSupervisor()
+	root := t.TempDir()
+	oldSock := filepath.Join(root, "old.sock")
+	for id := 1; id <= 2; id++ {
+		a := guard.NewAssets(root, fmt.Sprintf("p_%d", id), "/usr/bin/true", guard.Config{})
+		if _, err := a.Prepare([]string{
+			"HOME=" + root,
+			"PATH=/usr/bin:/bin",
+			fmt.Sprintf("IKESU_PANE_ID=p%d", id),
+			"IKESU_SOCKET_PATH=" + oldSock,
+		}, root); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.Sync("codex"); err != nil {
+			t.Fatal(err)
+		}
+		s.panes[id] = &Pane{ID: id, guard: guard.Import(a.Transfer())}
+	}
+	if err := s.RebindGuardSocket("relative.sock"); err == nil {
+		t.Fatal("relative socket unexpectedly succeeded")
+	}
+	for id := 1; id <= 2; id++ {
+		if got := s.panes[id].guard.Transfer().Meta.Socket; got != oldSock {
+			t.Fatalf("pane %d socket=%q want %q", id, got, oldSock)
+		}
 	}
 }

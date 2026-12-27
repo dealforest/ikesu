@@ -24,8 +24,8 @@ func TestWriteGeneratedEnforcesModeAcrossUmasks(t *testing.T) {
 			}
 			assertRegularModeAndData(t, fresh, 0o700, want)
 
-			// 2. Existing file with matching content but wrong permissions (0600 and 0755).
-			for _, badMode := range []os.FileMode{0o600, 0o755} {
+			// 2. Existing file with matching content but wrong permissions (0600, 0755, and sticky 01700).
+			for _, badMode := range []os.FileMode{0o600, 0o755, os.ModeSticky | 0o700} {
 				sameContent := filepath.Join(dir, "same-"+badMode.String())
 				if err := os.WriteFile(sameContent, want, 0o600); err != nil {
 					t.Fatal(err)
@@ -34,7 +34,7 @@ func TestWriteGeneratedEnforcesModeAcrossUmasks(t *testing.T) {
 					t.Fatal(err)
 				}
 				if err := writeGenerated(sameContent, want, 0o700); err != nil {
-					t.Fatalf("umask %04o same content mode %o: %v", mask, badMode, err)
+					t.Fatalf("umask %04o same content mode %v: %v", mask, badMode, err)
 				}
 				assertRegularModeAndData(t, sameContent, 0o700, want)
 			}
@@ -62,8 +62,8 @@ func assertRegularModeAndData(t *testing.T, path string, wantMode os.FileMode, w
 	if err != nil {
 		t.Fatalf("lstat %s: %v", path, err)
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm() != wantMode {
-		t.Fatalf("%s mode=%v perm=%04o want regular %04o", path, info.Mode(), info.Mode().Perm(), wantMode)
+	if info.Mode() != wantMode {
+		t.Fatalf("%s mode=%v want %v", path, info.Mode(), wantMode)
 	}
 	got, err := os.ReadFile(path)
 	if err != nil {
@@ -85,7 +85,9 @@ func TestRebindSocketFailureLeavesNoHalfUpdatedState(t *testing.T) {
 			corrupt: func(t *testing.T, a *Assets) {
 				t.Helper()
 				a.prompt = true
-				_ = os.Remove(filepath.Join(a.Root, "guard", "shell", a.Pane, "ready"))
+				if err := os.Remove(filepath.Join(a.Root, "guard", "shell", a.Pane, "ready")); err != nil && !os.IsNotExist(err) {
+					t.Fatal(err)
+				}
 			},
 		},
 		{
@@ -100,6 +102,19 @@ func TestRebindSocketFailureLeavesNoHalfUpdatedState(t *testing.T) {
 					t.Fatal(err)
 				}
 				if err := os.WriteFile(filepath.Join(target, "keep"), []byte("x"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "shim_write_fails_on_empty_dir_after_runtime_publish",
+			corrupt: func(t *testing.T, a *Assets) {
+				t.Helper()
+				target := filepath.Join(a.Bin, a.Config.Commands()[0])
+				if err := os.Remove(target); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(target, 0o700); err != nil {
 					t.Fatal(err)
 				}
 			},
@@ -158,9 +173,15 @@ func TestRebindSocketFailureLeavesNoHalfUpdatedState(t *testing.T) {
 				t.Fatalf("generation changed after failed rebind: got=%q want=%q err=%v", gotGen, oldGen, err)
 			}
 			actualExe, err := os.Stat(imported.RuntimePath())
-			wantExe, _ := os.Stat("/usr/bin/true")
-			if err != nil || !os.SameFile(actualExe, wantExe) {
-				t.Fatalf("runtime executable not restored to /usr/bin/true: actual=%v err=%v", actualExe, err)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantExe, err := os.Stat("/usr/bin/true")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !os.SameFile(actualExe, wantExe) {
+				t.Fatalf("runtime executable not restored to /usr/bin/true: actual=%v", actualExe)
 			}
 			gotPrefix, err := os.ReadFile(filepath.Join(shellDir, "claude-prefix"))
 			if err != nil || !bytes.Equal(gotPrefix, oldPrefix) || strings.Contains(string(gotPrefix), newSock) {
@@ -182,5 +203,29 @@ func TestRebindSocketFailureLeavesNoHalfUpdatedState(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRebindSocketRejectsRelativeSocket(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	oldSock := filepath.Join(root, "old.sock")
+	a := NewAssets(root, "p_1", "/usr/bin/true", Config{})
+	if _, err := a.Prepare([]string{"HOME=" + root, "PATH=/usr/bin:/bin", "IKESU_PANE_ID=p1", "IKESU_SOCKET_PATH=" + oldSock}, root); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Sync("codex"); err != nil {
+		t.Fatal(err)
+	}
+	imported := Import(a.Transfer())
+	cp, err := imported.RebindSocketWithCheckpoint("relative.sock")
+	if err == nil || cp != nil {
+		t.Fatalf("relative socket must fail with nil checkpoint, got cp=%v err=%v", cp, err)
+	}
+	if imported.meta.Socket != oldSock {
+		t.Fatalf("socket changed on relative socket error: got=%q want=%q", imported.meta.Socket, oldSock)
+	}
+	if imported.Issue() == "" {
+		t.Fatal("expected coverage issue to be recorded on relative socket")
 	}
 }

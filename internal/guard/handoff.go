@@ -46,7 +46,11 @@ func (a *Assets) RebindSocketWithCheckpoint(socket string) (*RuntimeCheckpoint, 
 	defer a.mu.Unlock()
 	defer a.refreshChanges()
 	if !filepath.IsAbs(socket) {
-		return nil, a.setIssue("引き継ぎ先のソケットは絶対パスで指定してください")
+		const msg = "引き継ぎ先のソケットは絶対パスで指定してください"
+		if err := a.setIssue(msg); err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%s", msg)
 	}
 	checkpoint, err := a.checkpointLocked()
 	if err != nil {
