@@ -71,7 +71,8 @@ struct ScreenView: View {
     var lowArea: Bool { Self.isLowArea(shortHeight: shortHeight, pad: UIDevice.current.userInterfaceIdiom == .pad, columnHeight: columnHeight) }
     /// 低い場所の決まり（純粋な関数。試験は、iPhone でも iPad でも同じ値で見る）
     static func isLowArea(shortHeight: Bool, pad: Bool, columnHeight: CGFloat) -> Bool {
-        shortHeight || (pad && columnHeight < 400)
+        // 高さがまだ測れていない時（0）は、低い場所にしない（iPad で開いた一瞬に、盆を外して端末の大きさを余分に変えないため）
+        shortHeight || (pad && columnHeight > 0 && columnHeight < 400)
     }
     var keyLayout: KeyLayout {
         KeyLayout.resolve(compactHeight: lowArea, width: barWidth, labelWidth: keyLabelWidth)
