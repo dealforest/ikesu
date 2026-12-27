@@ -144,6 +144,12 @@ struct DeadlineExceeded: Error {}
         }
         guard status == .installed else { return }
         let steps = try await OSRecognitionSteps.make(locale: ja)
+        // シミュレータの OS は「入っている」と答えても、使える音の形を返さない（形を決め打ちして準備しても Model not available と断る。測って確かめた）。
+        // その時は、作れたことにせず nil を返す。形がある時は、必ず作れる
+        guard let module, await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]) != nil else {
+            XCTAssertNil(steps, "使える音の形が無いのに、認識器を作れたことにした")
+            return
+        }
         let made = try XCTUnwrap(steps, "入っている部品は、認識器まで作れるはず")
         // 製作した部品は、選んだ部品と同じ型（別の部品を選んで製作していないこと）
         switch pick {
