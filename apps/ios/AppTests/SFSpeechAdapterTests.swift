@@ -45,6 +45,12 @@ final class FakeRecognitionPort: RecognitionPort {
     var tapError: Error = FakeSpeechError()
     private(set) var tapBlock: AVAudioNodeTapBlock?
     private(set) var ports: [FakeRecognitionPort] = []
+    /// n 番目の録音の口（無ければ失敗として記録し、落ちない。SpeechAnalyzerAdapterTests の port(_:) と同じ作り）
+    func port(_ n: Int, file: StaticString = #filePath, line: UInt = #line) -> FakeRecognitionPort {
+        if n < ports.count { return ports[n] }
+        XCTFail("ports[\(n)] が無い（作られていない録音の口を、番号で使った）", file: file, line: line)
+        return FakeRecognitionPort(log: log)
+    }
     private(set) var listeners: [@Sendable (RecognitionEvent) -> Void] = []
 
     /// マイクの許可を待っている間に1回行う（待っている間の取り消しの試験）
@@ -388,7 +394,7 @@ struct DeadlineExceeded: Error {}
         let oldText = try await oldStop.value
         XCTAssertEqual(oldText, "古い結果")
         XCTAssertEqual(fake.log.all, startOrder, "古い停止の結果が、新しい録音の tap・エンジン・認識に触った")
-        XCTAssertEqual(fake.ports[1].appendCount, 1, "新しい録音の音が古い結果で止まった")
+        XCTAssertEqual(fake.port(1).appendCount, 1, "新しい録音の音が古い結果で止まった")
         adapter.cancel()
     }
 
