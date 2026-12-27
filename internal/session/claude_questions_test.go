@@ -353,10 +353,38 @@ func TestClaudeFullReadsOfAHugeTranscriptAreRarer(t *testing.T) {
 		{10 * time.Millisecond, 61 * time.Second, true},
 		{3 * time.Second, 299 * time.Second, false},
 		{3 * time.Second, 301 * time.Second, true},
+		{time.Minute, 11 * time.Minute, true},
 	} {
 		cache := ClaudeQuestionCache{fullTook: c.took, fullAt: time.Now().Add(-c.ago)}
 		if got := cache.fullReadDue(); got != c.due {
 			t.Errorf("took %v, %v ago: due=%v", c.took, c.ago, got)
 		}
+	}
+}
+
+// A session recorded twice is ambiguous, however long a full read takes.
+func TestClaudeSecondTranscriptIsFoundBetweenFullReads(t *testing.T) {
+	root := t.TempDir()
+	const id = "77777777-7777-7777-7777-777777777777"
+	write := func(project string) {
+		t.Helper()
+		dir := filepath.Join(root, "projects", project)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, id+".jsonl"), []byte(`{"sessionId":"`+id+`"}`+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("one")
+	var cache ClaudeQuestionCache
+	if _, ok := cache.ReadAll(root, id); !ok {
+		t.Fatal("unreadable")
+	}
+	write("two")
+	cache.fullTook = 3 * time.Second
+	cache.walkedAt = time.Now().Add(-transcriptFullReadInterval)
+	if _, ok := cache.ReadAll(root, id); ok {
+		t.Fatal("the second transcript went unnoticed")
 	}
 }

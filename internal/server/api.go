@@ -252,9 +252,10 @@ func (s *Server) dispatchContext(ctx context.Context, req *api.Request) (respons
 	if strings.HasPrefix(req.Method, "decision.") {
 		var resp api.Response
 		var delivery <-chan error
-		request := func() (unread int) {
+		request := func(read *claudeTranscriptRead) (unread int) {
 			resp = api.Response{} // a stopped server gives no answer, also after a first try
 			s.app.DoContext(ctx, func() {
+				defer s.useClaudeTranscript(read.paneID(), read)()
 				resp = s.decisionRequest(req)
 				unread = s.unreadClaudeTranscript(req, resp)
 				if req.Method == api.MethodDecisionAnswer && resp.Err == nil {
@@ -270,7 +271,7 @@ func (s *Server) dispatchContext(ctx context.Context, req *api.Request) (respons
 			})
 			return unread
 		}
-		s.answerAfterReading(request(), request)
+		s.answerAfterReading(request(nil), request)
 		if delivery != nil {
 			select {
 			case err := <-delivery:

@@ -201,6 +201,7 @@ func chooseClaudeQuestion(p *screenprompt.Prompt, questions []session.ClaudeQues
 // with the process and the file it came from. A transcript can be gigabytes, so
 // it is read off the app loop; the loop checks that nothing changed since.
 type claudeTranscriptRead struct {
+	pid       int
 	pane      *runtime.Pane
 	at        time.Time
 	readable  bool // everything below is set
@@ -282,7 +283,7 @@ func (read *claudeTranscriptRead) current(pane *runtime.Pane) bool {
 }
 
 // errClaudeTranscriptUnread asks the caller to leave the app loop, read the
-// transcript (refreshClaudeTranscript) and try again.
+// transcript (readClaudeTranscriptNow) and try again.
 const errClaudeTranscriptUnread = "claude_transcript_unread"
 
 // claudeTranscriptTries bounds how often one step reads a transcript that
@@ -300,13 +301,9 @@ func (s *Server) claudeTranscriptPrompt(pid int, p *screenprompt.Prompt) (id str
 	if s.screenAgentKind(pid, pane.Snapshot().AgentID) != "claude" || foregroundAgent(pane) != "claude" {
 		return "", api.DecisionCreateParams{}, false, false, false, false
 	}
-	scan := s.claudeTranscriptScan(pid)
-	read := scan.read
+	read := s.claudeTranscriptScan(pid).read
 	if !read.current(pane) {
 		return "", api.DecisionCreateParams{}, false, false, false, true
-	}
-	if !read.readable {
-		scan.read = nil // good for this answer only; the next one looks again
 	}
 	id, params, ok, unverified, resolved, _ = read.match(p)
 	return id, params, ok, unverified, resolved, false
@@ -324,9 +321,9 @@ func (s *Server) claudeTranscriptScan(pid int) *claudeTranscriptScan {
 	return scan
 }
 
-// refreshClaudeTranscript reads the pane's transcript on the caller's
-// goroutine and leaves the result for the app loop.
-func (s *Server) refreshClaudeTranscript(pid int) {
+// readClaudeTranscriptNow reads the pane's transcript on the caller's
+// goroutine, for the one step that found no usable read.
+func (s *Server) readClaudeTranscriptNow(pid int) *claudeTranscriptRead {
 	var pane *runtime.Pane
 	var agent string
 	var scan *claudeTranscriptScan
@@ -337,10 +334,34 @@ func (s *Server) refreshClaudeTranscript(pid int) {
 		}
 	})
 	if pane == nil {
-		return
+		return nil
 	}
 	read := scan.readNow(pane, agent)
-	s.app.Do(func() { scan.read = &read })
+	read.pid = pid
+	return &read
+}
+
+func (read *claudeTranscriptRead) paneID() int {
+	if read == nil {
+		return 0
+	}
+	return read.pid
+}
+
+// useClaudeTranscript offers a read to the rest of this app-loop turn. "There
+// is nothing to read" is forgotten at its end: only the step that looked may
+// go on without the transcript.
+func (s *Server) useClaudeTranscript(pid int, read *claudeTranscriptRead) (done func()) {
+	if read == nil {
+		return func() {}
+	}
+	scan := s.claudeTranscriptScan(pid)
+	scan.read = read
+	return func() {
+		if !read.readable && scan.read == read {
+			scan.read = nil
+		}
+	}
 }
 
 // match reports the transcript's question shown by p. absent: the transcript
@@ -443,7 +464,12 @@ func (s *Server) pollClaudeTranscript(pid int, p *screenprompt.Prompt) (string, 
 	if scan.result != nil {
 		select {
 		case scan.latest = <-scan.result:
-			scan.result, scan.read = nil, scan.latest.read
+			scan.result = nil
+			// Only an answer's own look may say that there is nothing to read,
+			// and it may have read later than this scan.
+			if read := scan.latest.read; read.readable && (scan.read == nil || read.at.After(scan.read.at)) {
+				scan.read = read
+			}
 		default:
 		}
 	}

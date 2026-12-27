@@ -174,6 +174,10 @@ func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams
 func (s *Server) startScreenAnswer(pid int, w *screenPromptWatch, answer api.DecisionAnswer) {
 	result := make(chan error, 1)
 	w.delivery = result
+	if s.screenPrompts.answering == nil {
+		s.screenPrompts.answering = map[int]*screenPromptWatch{}
+	}
+	s.screenPrompts.answering[pid] = w
 	w.resolved = true
 	if w.prompt.CodexQuestion && w.codex != nil && w.codex.identity != "" && s.store.Opened() {
 		identity, err := s.store.ScreenQuestionIdentity(w.decisionID)
@@ -200,6 +204,9 @@ func (s *Server) startScreenAnswer(pid int, w *screenPromptWatch, answer api.Dec
 		s.app.Do(func() {
 			w.editingText = false
 			w.deliveryFinished = true
+			if s.screenPrompts.answering[pid] == w {
+				delete(s.screenPrompts.answering, pid)
+			}
 			w.deliveryErr = err
 			if err != nil && prompt.CodexQuestion && s.cfg.ScreenPrompts() {
 				current := s.readScreenPrompt(pid)
@@ -233,20 +240,22 @@ func (s *Server) screenInputChecked(pid int, signature, data string, verify bool
 // check, when set, inspects the same screen read that the cursor is checked
 // against, in the app-loop turn that writes data.
 func (s *Server) screenInputCheckedPaste(pid int, signature, data string, verify bool, notesOpen *bool, cursor *int, paste bool, expectedText *string, check func(*screenprompt.Prompt) error) error {
+	var read *claudeTranscriptRead
 	for try := 1; ; try++ {
-		unread, err := s.screenInputOnce(pid, signature, data, verify, notesOpen, cursor, paste, expectedText, check)
+		unread, err := s.screenInputOnce(pid, signature, data, verify, notesOpen, cursor, paste, expectedText, check, read)
 		if !unread || try == claudeTranscriptTries {
 			return err
 		}
-		s.refreshClaudeTranscript(pid)
+		read = s.readClaudeTranscriptNow(pid)
 	}
 }
 
 // screenInputOnce writes nothing when it reports unread: the transcript has to
 // be read again, off the app loop, before the question can be verified.
-func (s *Server) screenInputOnce(pid int, signature, data string, verify bool, notesOpen *bool, cursor *int, paste bool, expectedText *string, check func(*screenprompt.Prompt) error) (unread bool, err error) {
+func (s *Server) screenInputOnce(pid int, signature, data string, verify bool, notesOpen *bool, cursor *int, paste bool, expectedText *string, check func(*screenprompt.Prompt) error, read *claudeTranscriptRead) (unread bool, err error) {
 	err = fmt.Errorf("server stopped before input delivery")
 	s.app.Do(func() {
+		defer s.useClaudeTranscript(pid, read)()
 		pane := s.sup.Get(pid)
 		if pane == nil || pane.Snapshot().Dead || !s.cfg.ScreenPrompts() {
 			err = fmt.Errorf("pane closed or screen prompts disabled")
@@ -343,11 +352,10 @@ func (s *Server) unreadClaudeTranscript(req *api.Request, resp api.Response) int
 // answerAfterReading repeats an answer that needs the pane's transcript, which
 // it reads off the app loop. answer runs the whole request again on the loop,
 // so an answer, a new question or a closed pane in between is noticed there.
-// It returns the pane that still has to be read, 0 for none.
-func (s *Server) answerAfterReading(pid int, answer func() (unread int)) {
+// answer returns the pane that still has to be read, or 0.
+func (s *Server) answerAfterReading(pid int, answer func(*claudeTranscriptRead) (unread int)) {
 	for try := 1; pid != 0 && try < claudeTranscriptTries; try++ {
-		s.refreshClaudeTranscript(pid)
-		pid = answer()
+		pid = answer(s.readClaudeTranscriptNow(pid))
 	}
 }
 

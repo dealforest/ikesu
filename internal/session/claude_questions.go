@@ -51,6 +51,7 @@ type ClaudeQuestionCache struct {
 	noPending bool
 	// fullTook is how long the last full read took.
 	fullTook time.Duration
+	walkedAt time.Time // when the projects were last searched for the file
 }
 
 // ClaudeTranscriptVersion is a transcript file as one ReadAll saw it.
@@ -83,11 +84,14 @@ const transcriptAnchorBytes int64 = 4096
 const transcriptFullReadInterval = 60 * time.Second
 
 // transcriptFullReadShare keeps repeated full reads of a huge transcript (3.3s
-// for 1.9 GB) to about 1% of the time a question stays on screen.
+// for 1.9 GB) to about 1% of the time a question stays on screen. What was
+// added is read every time, and a second file of the session is still looked
+// for every transcriptFullReadInterval.
 const transcriptFullReadShare = 100
+const transcriptFullReadLimit = 10 * time.Minute
 
 func (cache *ClaudeQuestionCache) fullReadDue() bool {
-	return time.Since(cache.fullAt) >= max(transcriptFullReadInterval, transcriptFullReadShare*cache.fullTook)
+	return time.Since(cache.fullAt) >= min(transcriptFullReadLimit, max(transcriptFullReadInterval, transcriptFullReadShare*cache.fullTook))
 }
 
 func transcriptAnchor(f *os.File, offset int64) ([sha256.Size]byte, int64, error) {
@@ -151,7 +155,7 @@ func (cache *ClaudeQuestionCache) readAll(root, sessionID string) ([]ClaudeQuest
 	}
 	var paths []string
 	projects := filepath.Join(root, "projects")
-	if cache.valid && cache.sessionID == sessionID && strings.HasPrefix(cache.path, projects+string(filepath.Separator)) && !cache.fullReadDue() {
+	if cache.valid && cache.sessionID == sessionID && strings.HasPrefix(cache.path, projects+string(filepath.Separator)) && !cache.fullReadDue() && time.Since(cache.walkedAt) < transcriptFullReadInterval {
 		// Between full reads, reuse the found path instead of walking every
 		// project directory (thousands of files) on each scan.
 		if _, err := os.Stat(cache.path); err == nil {
@@ -159,7 +163,8 @@ func (cache *ClaudeQuestionCache) readAll(root, sessionID string) ([]ClaudeQuest
 		}
 	}
 	var err error
-	if paths == nil {
+	walked := paths == nil
+	if walked {
 		err = filepath.WalkDir(projects, func(path string, entry os.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -172,6 +177,9 @@ func (cache *ClaudeQuestionCache) readAll(root, sessionID string) ([]ClaudeQuest
 	}
 	if err != nil || len(paths) != 1 {
 		return nil, false
+	}
+	if walked {
+		cache.walkedAt = began
 	}
 	info, err := os.Stat(paths[0])
 	if err != nil {

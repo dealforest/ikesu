@@ -70,26 +70,26 @@ func claudePermissionPath(pane *runtime.Pane) (string, os.FileInfo, error) {
 	return paths[0], info, nil
 }
 
-// readFileFrom reads what a file holds after offset: a transcript can be
-// gigabytes, and only what was added after the answer matters.
-func readFileFrom(path string, offset int64) ([]byte, error) {
+// readTranscriptSince reads what was added to the transcript after previous:
+// it can be gigabytes, and only what follows the answer matters.
+func readTranscriptSince(path string, previous os.FileInfo) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	if _, err := f.Seek(offset, io.SeekStart); err != nil {
+	info, err := f.Stat()
+	if err != nil || previous == nil || !os.SameFile(info, previous) || info.Size() < previous.Size() {
+		return nil, fmt.Errorf("Claude transcript changed")
+	}
+	if _, err := f.Seek(previous.Size(), io.SeekStart); err != nil {
 		return nil, err
 	}
 	return io.ReadAll(f)
 }
 
 func claudePermissionReceipt(path, toolID, text string, previous os.FileInfo) (bool, error) {
-	info, err := os.Stat(path)
-	if err != nil || previous == nil || !os.SameFile(info, previous) || info.Size() < previous.Size() {
-		return false, fmt.Errorf("Claude transcript changed")
-	}
-	data, err := readFileFrom(path, previous.Size())
+	data, err := readTranscriptSince(path, previous)
 	if err != nil {
 		return false, err
 	}
@@ -116,11 +116,7 @@ func claudePermissionReceipt(path, toolID, text string, previous os.FileInfo) (b
 }
 
 func claudePermissionReceiptAny(path, text string, previous os.FileInfo) (bool, error) {
-	info, err := os.Stat(path)
-	if err != nil || previous == nil || !os.SameFile(info, previous) || info.Size() < previous.Size() {
-		return false, fmt.Errorf("Claude transcript changed")
-	}
-	data, err := readFileFrom(path, previous.Size())
+	data, err := readTranscriptSince(path, previous)
 	if err != nil {
 		return false, err
 	}

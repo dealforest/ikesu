@@ -27,12 +27,18 @@ func (f *review2Fixture) asked(t *testing.T) api.Decision {
 	review2After(t, before.UnixMilli())
 	d := f.create(t, `["`+f.id+`","tool",0]`)
 	f.transcript(t, f.recorded(d, "tool", before))
-	waitPromptCondition(t, func() bool { // the pane's folder is known a moment after its start
+	f.known(t)
+	return d
+}
+
+// known waits for the pane's folder, which is known a moment after its start.
+func (f *review2Fixture) known(t *testing.T) {
+	t.Helper()
+	waitPromptCondition(t, func() bool {
 		f.pane.PollProcess()
 		_, _, ok := observedClaudeSession(f.pane)
 		return ok
 	})
-	return d
 }
 
 // recorded is the question as Claude records it, with the header on screen.
@@ -55,6 +61,26 @@ func (f *review2Fixture) append(t *testing.T, records ...any) {
 			t.Fatal(err)
 		}
 	}
+}
+
+// read lets the app loop know the transcript as it is now.
+func (f *review2Fixture) read() {
+	read := f.s.readClaudeTranscriptNow(1)
+	f.s.app.Do(func() { f.s.useClaudeTranscript(1, read) })
+}
+
+// reading waits until someone is held at the transcript.
+func (f *review2Fixture) reading(t *testing.T) {
+	t.Helper()
+	waitPromptCondition(t, func() (held bool) {
+		f.s.app.Do(func() {
+			scan := f.s.claudeTranscriptScan(1)
+			if held = !scan.reading.TryLock(); !held {
+				scan.reading.Unlock()
+			}
+		})
+		return held
+	})
 }
 
 func (f *review2Fixture) typed(t *testing.T) string {
@@ -106,16 +132,12 @@ func TestAnswerReadsTheTranscriptOffTheAppLoop(t *testing.T) {
 	release := f.holdTranscript(t)
 	answered := make(chan api.Response, 1)
 	go func() { answered <- answerScreen(f.s, d, "1", nil) }()
-	for until := time.Now().Add(300 * time.Millisecond); time.Now().Before(until); time.Sleep(time.Millisecond) {
-		served := make(chan struct{})
-		go func() { f.s.app.Do(func() {}); close(served) }()
-		select {
-		case <-served:
-			continue
-		case <-time.After(2 * time.Second):
-			t.Error("the app loop waited for the transcript")
-		}
-		break
+	waiting := make(chan struct{})
+	go func() { f.reading(t); close(waiting) }() // asks the app loop
+	select {
+	case <-waiting:
+	case <-time.After(2 * time.Second):
+		t.Error("the app loop waited for the transcript")
 	}
 	select {
 	case r := <-answered:
@@ -169,13 +191,24 @@ func TestWindowIsServedWhileItsAnswerReadsTheTranscript(t *testing.T) {
 	if reason, ok := result(2 * time.Second); !ok || !strings.HasPrefix(reason, api.ErrDecisionNotFound) {
 		t.Errorf("the next message waited for the transcript: ok=%v %q", ok, reason)
 	}
+	f.reading(t)
 	release()
-	// One result, whatever the pipe gave the first reader.
-	if reason, ok := result(2 * time.Second); !ok || reason != "" && !strings.HasPrefix(reason, api.ErrDecisionStale) {
+	// One result, whatever the pipe gave the first reader, and the key it says.
+	reason, ok := result(2 * time.Second)
+	want := "1"
+	if reason != "" {
+		want = ""
+	}
+	if !ok || reason != "" && !strings.HasPrefix(reason, api.ErrDecisionStale) {
 		t.Errorf("result of the answer: ok=%v %q", ok, reason)
 	}
-	if strings.Trim(f.typed(t), "1") != "" {
-		t.Errorf("typed %q", f.typed(t))
+	waitPromptCondition(t, func() bool { return f.typed(t) == want })
+	c.send(t, clientMsg{Type: "decision_answer", DecisionAnswer: &api.DecisionAnswerParams{DecisionID: "dec-unknown", OptionID: &option}})
+	if reason, ok := result(2 * time.Second); !ok || !strings.HasPrefix(reason, api.ErrDecisionNotFound) {
+		t.Errorf("a second result for one answer: ok=%v %q", ok, reason)
+	}
+	if got := f.typed(t); got != want {
+		t.Errorf("typed %q, want %q", got, want)
 	}
 }
 
@@ -211,7 +244,7 @@ func TestAnswerRefusesWhatChangedAfterReading(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newReview2Fixture(t)
 			d := f.asked(t)
-			f.s.refreshClaudeTranscript(1)
+			f.read()
 			var ok, unread bool
 			var signature string
 			f.s.app.Do(func() {
@@ -242,7 +275,7 @@ func TestAnswerFollowsAGrowingTranscript(t *testing.T) {
 	teststate.Lock(t)
 	f := newReview2Fixture(t)
 	d := f.asked(t)
-	f.s.refreshClaudeTranscript(1)
+	f.read()
 	full := func() (at time.Time) {
 		f.s.app.Do(func() {
 			scan := f.s.claudeTranscriptScan(1)
@@ -260,5 +293,108 @@ func TestAnswerFollowsAGrowingTranscript(t *testing.T) {
 	waitPromptCondition(t, func() bool { return f.typed(t) == "1" })
 	if first.IsZero() || !full().Equal(first) {
 		t.Fatal("answering read the whole transcript again")
+	}
+}
+
+// While a key waits for the transcript, the background scan can move on to the
+// next question. One that looks the same must not get the answer.
+func TestKeyIsNotTypedIntoTheNextSameQuestion(t *testing.T) {
+	teststate.Lock(t)
+	f := newReview2Fixture(t)
+	d := f.asked(t)
+	var signature string
+	f.s.app.Do(func() {
+		w := f.s.screenPrompts.watches[1]
+		signature = w.signature
+		f.s.screenPrompts.answering = map[int]*screenPromptWatch{1: w} // startScreenAnswer
+	})
+	f.append(t, f.result("tool", time.Now()), f.recorded(d, "next", time.Now()))
+	f.s.app.Do(func() {
+		p := f.s.readScreenPrompt(1)
+		f.s.screenPrompts.watches[1] = &screenPromptWatch{prompt: p, signature: signature, lastMatched: true, transcriptID: `["` + f.id + `","next",0]`}
+	})
+	if err := f.s.screenInput(1, signature, "1", true, nil); err == nil {
+		t.Error("the answer went to the next question")
+	}
+	if got := f.typed(t); got != "" {
+		t.Errorf("typed %q", got)
+	}
+}
+
+func TestAnswerRemembersItsQuestionOnlyWhileTyping(t *testing.T) {
+	teststate.Lock(t)
+	f := newReview2Fixture(t)
+	d := f.asked(t)
+	if r := answerScreen(f.s, d, "1", nil); r.Err != nil {
+		t.Fatal(r.Err)
+	}
+	f.s.app.Do(func() {
+		if len(f.s.screenPrompts.answering) != 0 {
+			t.Error("still answering after the key was typed")
+		}
+	})
+}
+
+// The background scan could not read the transcript a moment ago. An answer
+// looks for itself and finds that the question was answered in the pane.
+func TestAnswerDoesNotTrustAFailedBackgroundRead(t *testing.T) {
+	teststate.Lock(t)
+	f := newReview2Fixture(t)
+	before := time.Now()
+	review2After(t, before.UnixMilli())
+	d := f.create(t, "")
+	f.known(t)
+	waitPromptCondition(t, func() bool {
+		scanScreen(f.s)
+		failed := false
+		f.s.app.Do(func() {
+			read := f.s.claudeTranscriptScan(1).latest.read
+			failed = read != nil && !read.readable
+		})
+		return failed
+	})
+	f.transcript(t, f.recorded(d, "tool", before), f.result("tool", time.Now()))
+	if r := answerScreen(f.s, d, "1", nil); r.Err == nil {
+		t.Error("an answered question took another answer")
+	}
+	if got := f.typed(t); got != "" {
+		t.Errorf("typed %q", got)
+	}
+}
+
+// The scan matched a read made a moment ago; the question was answered since.
+func TestScanBindsOnlyWhatTheTranscriptSaysNow(t *testing.T) {
+	teststate.Lock(t)
+	f := newReview2Fixture(t)
+	before := time.Now()
+	review2After(t, before.UnixMilli())
+	d := f.create(t, "")
+	f.known(t)
+	waitPromptCondition(t, func() bool { _, _, _, ok, _ := f.s.store.ClaudeScreenContext(d.DecisionID); return ok })
+	f.transcript(t, f.recorded(d, "tool", before))
+	read := f.s.readClaudeTranscriptNow(1)
+	scan := func() (bound string) {
+		f.s.app.Do(func() {
+			w := f.s.screenPrompts.watches[1]
+			id, params, ok, _, _, _ := read.match(w.prompt)
+			if !ok {
+				t.Error("the question was not read")
+			}
+			background := f.s.claudeTranscriptScan(1)
+			background.result = nil
+			background.latest = claudeTranscriptResult{signature: w.signature, id: id, params: params, ok: ok, read: read, started: time.Now()}
+			f.s.scanScreenPrompts()
+			bound = w.transcriptID
+		})
+		return bound
+	}
+	f.append(t, f.result("tool", time.Now()))
+	if bound := scan(); bound != "" {
+		t.Fatalf("bound to %s, which was answered meanwhile", bound)
+	}
+	f.transcript(t, f.recorded(d, "tool", before))
+	read = f.s.readClaudeTranscriptNow(1)
+	if bound := scan(); bound == "" {
+		t.Fatal("not bound to the question the transcript has")
 	}
 }
