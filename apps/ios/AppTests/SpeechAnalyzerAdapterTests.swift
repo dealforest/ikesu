@@ -192,9 +192,12 @@ final class FakeTranscriptionPort: TranscriptionPort, Sendable {
     private(set) var claims = 0
     private(set) var releases = 0
     private var currentLease: AudioLease?
-    func claimAudio(_ recording: Recording, lease: AudioLease) {
+    func claimAudio(_ recording: Recording, lease: AudioLease) throws {
         claims += 1
-        if let old = current, old !== recording { old.cancel() }   // 前の持ち主を先に片付ける（実物と同じ）
+        if let old = current, old !== recording {
+            if old.phase == .starting { throw SpeechFailure.failed("音声認識の準備ができていません") }   // 実物と同じ
+            old.cancel()   // 前の持ち主を先に片付ける（実物と同じ）
+        }
         currentLease?.release(endAudio: false)                      // 前の持ち分を片付ける（実物と同じ）
         currentLease = lease
         current = recording

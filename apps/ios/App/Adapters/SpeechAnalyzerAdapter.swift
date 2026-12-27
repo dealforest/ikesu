@@ -41,8 +41,8 @@ enum SpeechModulePick: Equatable, Sendable {
 /// 録音装置を今持っている録音の登録先（SpeechAnalyzerAdapter が持つ）
 @MainActor protocol AudioOwnerRegistry: AnyObject {
     /// 前の持ち主が残っていて、別の実体なら cancel() してから、登録する
-    /// 前の持ち主が残っていれば取り消してから、前の持ち分を片付けて、この録音の持ち分を登録する
-    func claimAudio(_ recording: Recording, lease: AudioLease)
+    /// 前の持ち主が残っていれば取り消してから、前の持ち分を片付けて、この録音の持ち分を登録する。前の持ち主が始めている最中なら、断る（何も触らない）
+    func claimAudio(_ recording: Recording, lease: AudioLease) throws
     /// 登録されているのが同じ実体の時だけ、外す
     func releaseAudio(_ recording: Recording)
 }
@@ -102,8 +102,12 @@ enum RecordingEnd: Equatable {
         guard await platform.modelStatus() == .installed else { throw SpeechFailure.failed("") }
     }
 
-    func claimAudio(_ recording: Recording, lease: AudioLease) {
-        if let old = active, old !== recording { old.cancel() }   // 前の持ち主を先に片付ける
+    func claimAudio(_ recording: Recording, lease: AudioLease) throws {
+        if let old = active, old !== recording {
+            // 始めている最中の持ち主には触らない。断られた録音は、装置にも前の録音にも触れない
+            if old.phase == .starting { throw SpeechFailure.failed("音声認識の準備ができていません") }
+            old.cancel()   // 前の持ち主を先に片付ける
+        }
         activeLease?.release(endAudio: false)                      // 前の持ち分（もう片付いていれば何もしない）
         activeLease = lease
         active = recording
@@ -190,7 +194,13 @@ enum RecordingEnd: Equatable {
         guard phase == .prepared else { throw SpeechFailure.failed("音声認識の準備ができていません") }
         self.onEvent = onEvent
         let lease = AudioLease(platform: platform, port: port)
-        registry?.claimAudio(self, lease: lease)
+        do {
+            try registry?.claimAudio(self, lease: lease)
+        } catch {
+            port.cancel()   // 認識器だけを止める（装置には触らない）。この録音は始まらなかったので、終わりは決めない
+            self.onEvent = nil
+            throw error
+        }
         phase = .starting
         self.lease = lease
         do {
