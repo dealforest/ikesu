@@ -8,6 +8,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -264,8 +265,15 @@ func (r *Runner) scan(now time.Time) {
 		r.files = map[string]os.FileInfo{}
 	}
 	changed := false
+	unreadable := map[string]bool{}
 	for _, subdir := range []string{"", string(Left), string(Right)} {
-		entries, _ := os.ReadDir(filepath.Join(r.Dir, subdir))
+		entries, err := os.ReadDir(filepath.Join(r.Dir, subdir))
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				unreadable[subdir] = true
+			}
+			continue
+		}
 		for _, e := range entries {
 			name, every, ok := ParseName(e.Name())
 			if !ok || e.IsDir() {
@@ -302,13 +310,21 @@ func (r *Runner) scan(now time.Time) {
 		}
 	}
 	for file := range r.items {
-		if !seen[file] {
-			delete(r.items, file)
-			delete(r.next, file)
-			delete(r.every, file)
-			delete(r.files, file)
-			changed = true
+		if seen[file] {
+			continue
 		}
+		dir := filepath.Dir(file)
+		if dir == "." {
+			dir = ""
+		}
+		if unreadable[dir] {
+			continue
+		}
+		delete(r.items, file)
+		delete(r.next, file)
+		delete(r.every, file)
+		delete(r.files, file)
+		changed = true
 	}
 	r.publishLocked()
 	r.mu.Unlock()
@@ -401,9 +417,7 @@ func (r *Runner) runOne(ctx context.Context, file string) {
 		r.publishLocked()
 		changed = !slices.Equal(prevLines, it.Lines) || prevErr != it.Err || prevRan != it.Ran
 	}
-	r.publishLocked()
 	r.mu.Unlock()
-	r.markScanDone()
 	if changed && r.OnChange != nil {
 		r.OnChange()
 	}

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -296,10 +297,10 @@ func TestRunnerUpdatedAtAndTimeoutPreservesPreviousOutput(t *testing.T) {
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	onChangeCalls := 0
+	var onChangeCalls atomic.Int32
 	changed := make(chan struct{}, 16)
 	r := &Runner{Dir: dir, OnChange: func() {
-		onChangeCalls++
+		onChangeCalls.Add(1)
 		select {
 		case changed <- struct{}{}:
 		default:
@@ -354,7 +355,15 @@ func TestRunnerUpdatedAtAndTimeoutPreservesPreviousOutput(t *testing.T) {
 	if okItem.UpdatedAt.IsZero() {
 		t.Fatalf("expected non-zero UpdatedAt on success: %+v", okItem)
 	}
-	callsAfterFirst := onChangeCalls
+	// Wait until the first run's OnChange callback has completed.
+	deadlineFirst := time.Now().Add(5 * time.Second)
+	for onChangeCalls.Load() < 2 && time.Now().Before(deadlineFirst) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	callsAfterFirst := onChangeCalls.Load()
+	if callsAfterFirst < 2 {
+		t.Fatalf("expected scan + first-run OnChange (>=2), got %d", callsAfterFirst)
+	}
 
 	// Re-running with identical output must advance UpdatedAt without firing OnChange.
 	time.Sleep(10 * time.Millisecond)
@@ -363,8 +372,19 @@ func TestRunnerUpdatedAtAndTimeoutPreservesPreviousOutput(t *testing.T) {
 		t.Fatalf("second RunDue = %d, want 1", n)
 	}
 	secondItem := wait("second identical success", func(it Item) bool { return it.UpdatedAt.After(okItem.UpdatedAt) })
-	if onChangeCalls != callsAfterFirst {
-		t.Fatalf("OnChange fired on identical output: before=%d after=%d", callsAfterFirst, onChangeCalls)
+	// Wait until runOne's defer releases running[file], which runs strictly after OnChange would have fired.
+	deadlineSecond := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadlineSecond) {
+		r.mu.Lock()
+		stillRunning := r.running["flaky.1m.sh"]
+		r.mu.Unlock()
+		if !stillRunning {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := onChangeCalls.Load(); got != callsAfterFirst {
+		t.Fatalf("OnChange fired on identical output: before=%d after=%d", callsAfterFirst, got)
 	}
 	origUpdatedAt := secondItem.UpdatedAt
 
