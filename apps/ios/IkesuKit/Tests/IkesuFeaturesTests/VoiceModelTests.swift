@@ -18,6 +18,8 @@ import IkesuLink
     var stopText = ""
     var stopFailure: SpeechFailure?
     var startFailure: SpeechFailure?
+    /// 券の start の中で、判定より前に1回呼ぶ（始めている最中に、取り消しが割り込む道の試験）
+    var onStart: (@MainActor () -> Void)?
     /// stopAudio が呼ばれた時、結果を返す前に1回呼ぶ（期限を張った直後に、時計を進めるため）
     var onStop: (() -> Void)?
     var holdInstall = false
@@ -103,6 +105,7 @@ import IkesuLink
     func start(onEvent: @escaping @MainActor (SpeechEvent) -> Void) throws -> any SpeechRecording {
         startCalls += 1
         guard let speech else { throw SpeechFailure.failed("") }
+        speech.onStart?()
         if let failure = speech.startFailure { throw failure }
         let recording = VoiceRecording(speech: speech, onEvent: onEvent)
         speech.register(recording)
@@ -568,6 +571,39 @@ final class VoiceModelTests: XCTestCase {
         XCTAssertEqual(v.state, .recording)
         XCTAssertNil(v.message, "次に 🎤 を押した時に、前の文は消える")
         XCTAssertEqual(sp.startCalls, 2)
+    }
+
+    /// 始めている最中に取り消しが割り込み、始めた録音が成功した: 録音は止めて、何も出さずに戻る。状態は待機（番号が進んでいたら、取っ手を入れない）
+    @MainActor func testCancelInsideSuccessfulStartStopsTheRecordingAndSaysNothing() async throws {
+        let (app, _, sp) = try await voiceCommentApp()
+        let v = VoiceModel(app: app)
+        sp.onStart = { v.cancel() }
+        try await v.startForComment(detailOf(app, "A~d1"))?.value
+        XCTAssertEqual(v.state, .idle, "取り消した後なのに、録音中になった")
+        XCTAssertNil(v.message, "取り消した後に、文が出た")
+        XCTAssertEqual(sp.recordings.count, 1)
+        XCTAssertEqual(sp.recordings.first?.cancelCalls, 1, "割り込まれた録音の止めが1回ではない")
+
+        sp.onStart = nil
+        try await v.startForComment(detailOf(app, "A~d1"))?.value
+        XCTAssertEqual(v.state, .recording, "次の録音が始められない")
+    }
+
+    /// 始めている最中に取り消しが割り込み、始められなかった: 何も出さず、待機に戻る。次の録音は始められる
+    @MainActor func testCancelInsideFailingStartSaysNothingAndRetryWorks() async throws {
+        let (app, _, sp) = try await voiceCommentApp()
+        let v = VoiceModel(app: app)
+        sp.onStart = { v.cancel() }
+        sp.startFailure = .failed("音声が使えません")
+        try await v.startForComment(detailOf(app, "A~d1"))?.value
+        XCTAssertEqual(v.state, .idle)
+        XCTAssertNil(v.owner)
+        XCTAssertNil(v.message, "取り消したのに、失敗の文が出た")
+
+        sp.onStart = nil
+        sp.startFailure = nil
+        try await v.startForComment(detailOf(app, "A~d1"))?.value
+        XCTAssertEqual(v.state, .recording, "次の録音が始められない")
     }
 
     /// 音が取れていない種類の失敗は、「録音できませんでした」の文で出す
