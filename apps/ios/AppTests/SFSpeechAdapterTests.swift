@@ -75,7 +75,10 @@ struct DeadlineExceeded: Error {}
             (0, 0, 16000, 1, false),   // ハードの側が無い（入力が無い・出力側に前の形が残っている）
             (0, 1, 16000, 1, false),
             (16000, 1, 0, 0, false),   // tap の側が無い
-            (48000, 2, 16000, 1, true),
+            (48000, 2, 16000, 1, false),   // 速さも数も違う
+            (48000, 1, 16000, 1, false),   // 速さだけ違う
+            (16000, 2, 16000, 1, false),   // 数だけ違う
+            (48000, 2, 48000, 2, true),    // 同じ形なら使える
         ]
         for c in cases {
             XCTAssertEqual(OSAnalyzerPlatform.tapFormatUsable(hardware: c.hw, hardwareChannels: c.hwCh, tap: c.tap, tapChannels: c.tapCh),

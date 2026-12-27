@@ -143,6 +143,7 @@ nonisolated func askRecordPermission() async -> Bool {
     static func tapFormatUsable(hardware: Double, hardwareChannels: UInt32, tap: Double, tapChannels: UInt32) -> Bool {
         micFormatUsable(sampleRate: hardware, channelCount: hardwareChannels)
             && micFormatUsable(sampleRate: tap, channelCount: tapChannels)
+            && hardware == tap && hardwareChannels == tapChannels   // AVAudioIONode: output の形は input と同じでなければ、tap は動かない
     }
 
     /// エンジンだけが止まった知らせを出してよいか: 観測が有り、エンジンを始めた後で、今は止まっている時だけ
