@@ -188,8 +188,20 @@ func TestGuardBridgeRefusesOthers(t *testing.T) {
 	refuse := func(name string, peer int, argv []string, reason string) {
 		t.Helper()
 		f.log.Reset()
+		looks := 0
+		real := lookAtBridgeProcess
+		lookAtBridgeProcess = func(pid int) (int, string, error) {
+			if pid == peer {
+				looks++
+			}
+			return real(pid)
+		}
+		defer func() { lookAtBridgeProcess = real }()
 		if launch := f.s.guardBridgeLaunch(peer, argv); launch.Kind != "" {
 			t.Errorf("%s was accepted: %+v", name, launch)
+		}
+		if looks > 2 { // up to its parents and once more to be sure
+			t.Errorf("%s: a final answer was asked for again (%d looks)", name, looks)
 		}
 		f.wantLog(t, "not registered: "+reason)
 	}

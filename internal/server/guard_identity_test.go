@@ -32,6 +32,7 @@ func TestAncestryUnderTheServer(t *testing.T) {
 		moves int            // gets another parent once it was looked at
 		start map[int]string // instead of the usual
 		blind int            // cannot be read
+		swaps int            // is another process once it was looked at
 	}
 	look := func(c table) func(int) (int, string, error) {
 		parent := map[int]int{before: 1, server: before, ensure: server, run: ensure, stranger: 1, late: 30, 30: 1}
@@ -41,11 +42,14 @@ func TestAncestryUnderTheServer(t *testing.T) {
 			if pid == c.blind {
 				return 0, "", syscall.ESRCH
 			}
-			is := parent[pid]
+			is, was := parent[pid], start[pid]
+			if pid == c.swaps {
+				start[pid] = "7"
+			}
 			if pid == c.moves {
 				parent[pid] = 1
 			}
-			return is, start[pid], nil
+			return is, was, nil
 		}
 	}
 	chain, err := ancestryUnder(run, top, look(table{moves: server}))
@@ -60,6 +64,8 @@ func TestAncestryUnderTheServer(t *testing.T) {
 		final bool
 	}{
 		{"the ensure gets another parent", run, top, table{moves: ensure}, false},
+		{"the ensure is another process at the second look", run, top, table{swaps: ensure}, false},
+		{"the server is another process at the second look", run, top, table{swaps: server}, false},
 		{"the ensure cannot be read", run, top, table{blind: ensure}, false},
 		{"the server cannot be read", run, top, table{blind: server}, false},
 		{"the peer cannot be read", run, top, table{blind: run}, false},
