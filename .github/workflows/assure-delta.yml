@@ -30,6 +30,8 @@ jobs:
       GOWORK: 'off'
       GOFLAGS: -mod=readonly
       CGO_ENABLED: '0'
+      GOPROXY: https://proxy.golang.org
+      GOVCS: '*:off'
     steps:
       - name: Identify the pull request and mark the audit pending
         shell: bash
@@ -97,12 +99,16 @@ jobs:
           path: base
           fetch-depth: 0
           persist-credentials: false
+      # Safe here because this job only reads and type-checks the PR tree with
+      # base tools and never executes PR code. Remove allow-unsafe-pr-checkout
+      # if any step that runs PR code is ever added.
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.ASSURE_MERGE_REF }}
           path: merged
           fetch-depth: 0
           persist-credentials: false
+          allow-unsafe-pr-checkout: true
       - name: Record the audited PR tree
         shell: bash
         run: |

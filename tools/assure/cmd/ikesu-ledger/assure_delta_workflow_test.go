@@ -302,3 +302,62 @@ fi
 		})
 	}
 }
+
+func TestAssureDeltaWorkflowForkCheckoutAndEnvHardening(t *testing.T) {
+	wfPath := filepath.Join("..", "..", "..", "..", ".github", "workflows", "assure-delta.yml")
+	raw, err := os.ReadFile(wfPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wf, err := yamlMap(raw)
+	if err != nil {
+		t.Fatalf("parse assure-delta.yml: %v", err)
+	}
+	jobs := child(wf, "jobs")
+	job, _ := jobs["assure-delta"].(map[string]any)
+	env := child(job, "env")
+	if got := env["GOPROXY"]; got != "https://proxy.golang.org" {
+		t.Errorf("jobs.assure-delta.env.GOPROXY = %#v, want %q", got, "https://proxy.golang.org")
+	}
+	if got := env["GOVCS"]; got != "*:off" {
+		t.Errorf("jobs.assure-delta.env.GOVCS = %#v, want %q", got, "*:off")
+	}
+
+	steps := workflowSteps(job["steps"])
+	var baseCount, mergedCount int
+	for _, s := range steps {
+		uses, _ := s.fields["uses"].(string)
+		if !strings.HasPrefix(uses, "actions/checkout@") {
+			continue
+		}
+		with := child(s.fields, "with")
+		path, _ := with["path"].(string)
+		ref, _ := with["ref"].(string)
+		allow, hasAllow := with["allow-unsafe-pr-checkout"]
+		switch path {
+		case "base":
+			baseCount++
+			if ref != "${{ env.ASSURE_BASE }}" {
+				t.Errorf("base checkout ref = %q, want %q", ref, "${{ env.ASSURE_BASE }}")
+			}
+			if hasAllow {
+				t.Errorf("base checkout must not set allow-unsafe-pr-checkout (got %#v)", allow)
+			}
+		case "merged":
+			mergedCount++
+			if ref != "${{ env.ASSURE_MERGE_REF }}" {
+				t.Errorf("merged checkout ref = %q, want %q", ref, "${{ env.ASSURE_MERGE_REF }}")
+			}
+			if !hasAllow || allow != true {
+				t.Errorf("merged checkout must set allow-unsafe-pr-checkout: true (present=%v, got %#v)", hasAllow, allow)
+			}
+		default:
+			if hasAllow {
+				t.Errorf("unexpected checkout step %q sets allow-unsafe-pr-checkout=%#v", path, allow)
+			}
+		}
+	}
+	if baseCount != 1 || mergedCount != 1 {
+		t.Fatalf("expected exactly one base and one merged checkout step (base=%d, merged=%d)", baseCount, mergedCount)
+	}
+}
