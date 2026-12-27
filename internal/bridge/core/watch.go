@@ -54,6 +54,8 @@ func WatchStream(ctx context.Context, ikesuBin string, logFn func(string), onEve
 }
 
 func watchOnce(ctx context.Context, ikesuBin string, logFn func(string), onEvent func(WatchEvent)) error {
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
 	cmd := childenv.CommandContext(ctx, ikesuBin, "decision", "watch", "--all-machines")
 	// The watch ends its own SSH connections. Killed at once, it would leave them,
 	// and the watches at their other ends, behind.
@@ -84,6 +86,9 @@ func watchOnce(ctx context.Context, ikesuBin string, logFn func(string), onEvent
 		onEvent(ev)
 	}
 	scanErr := scanner.Err()
+	if scanErr != nil {
+		stop() // nobody reads what it writes from here on
+	}
 	waitErr := cmd.Wait()
 	if errText := strings.TrimSpace(stderr.String()); errText != "" {
 		for _, l := range strings.Split(errText, "\n") {

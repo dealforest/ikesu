@@ -93,24 +93,52 @@ func TestDeliveryRecoveryUsesExistingWatchUpdatedLine(t *testing.T) {
 	}
 }
 
-func TestWatchEndsWithItsParent(t *testing.T) {
+func TestWatchEndsWithItsSession(t *testing.T) {
 	t.Parallel()
-	var parent atomic.Int32
-	parent.Store(100)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	looks := make(chan struct{}, 100)
-	go watchParentEnded(ctx, func() int { looks <- struct{}{}; return int(parent.Load()) }, time.Millisecond, cancel)
-	for range 3 {
-		<-looks
-	}
-	if ctx.Err() != nil {
-		t.Fatal("ended while its parent was there")
-	}
-	parent.Store(1)
-	select {
-	case <-ctx.Done():
-	case <-time.After(5 * time.Second):
-		t.Fatal("did not end with its parent")
+	for _, tc := range []struct {
+		name  string
+		pid   int
+		later string // the identity of pid at later looks; "" once it has ended
+		looks int32  // before that
+		end   bool
+	}{
+		{"it goes on", 100, "first", 0, false},
+		{"it ends", 100, "", 3, true},
+		{"its pid is another process", 100, "second", 3, true},
+		{"it had ended before the watch began", 100, "", 0, true},
+		{"it had ended and pid 1 took over", 1, "first", 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var looks atomic.Int32
+			many := make(chan struct{})
+			go endWithProcess(ctx, tc.pid, func(pid int) (string, bool) {
+				n := looks.Add(1)
+				if n == 10 {
+					close(many)
+				}
+				if pid != tc.pid {
+					t.Errorf("looked at %d", pid)
+				}
+				if n <= tc.looks {
+					return "first", true
+				}
+				return tc.later, tc.later != ""
+			}, time.Millisecond, cancel)
+			if tc.end {
+				many = nil
+			}
+			select {
+			case <-ctx.Done():
+				if !tc.end || looks.Load() < tc.looks {
+					t.Fatalf("ended after %d looks", looks.Load())
+				}
+			case <-many:
+			case <-time.After(5 * time.Second):
+				t.Fatal("did not end")
+			}
+		})
 	}
 }

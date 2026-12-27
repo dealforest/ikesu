@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/kazuph/ikesu/internal/guard"
 	"github.com/kazuph/ikesu/internal/plugin"
 )
 
@@ -45,8 +46,17 @@ func TestOfficialGuardBridgeLaunchers(t *testing.T) {
 type guardBridgeFixture struct {
 	s    *Server
 	argv []string
-	run  int
+	run  processIdentity
 	log  *bytes.Buffer
+}
+
+func identityOf(t *testing.T, pid int) processIdentity {
+	t.Helper()
+	_, start, err := guard.ApprovalProcess(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return processIdentity{pid: pid, start: start}
 }
 
 func newGuardBridgeFixture(t *testing.T) guardBridgeFixture {
@@ -92,7 +102,7 @@ func newGuardBridgeFixture(t *testing.T) guardBridgeFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return guardBridgeFixture{s, []string{"env", "A=b", bash, "bridge", "android", "run"}, run, log}
+	return guardBridgeFixture{s, []string{"env", "A=b", bash, "bridge", "android", "run"}, identityOf(t, run), log}
 }
 
 func (f guardBridgeFixture) wantLog(t *testing.T, wants ...string) {
@@ -121,16 +131,15 @@ func TestGuardBridgeIsRegisteredWhileTheOldServerEnds(t *testing.T) {
 		return parent, start, err
 	}
 	launch := f.s.guardBridgeLaunch(f.run, f.argv)
-	_, started, err := real(f.run)
-	if err != nil || launch.Kind != "android" {
-		t.Fatalf("launch %+v, %v\n%s", launch, err, f.log)
+	if launch.Kind != "android" {
+		t.Fatalf("launch %+v\n%s", launch, f.log)
 	}
-	f.s.registerGuardBridge(f.run, "another start", launch)
+	f.s.registerGuardBridge(f.run.pid, "another start", launch)
 	if len(f.s.guardBridges) != 0 {
 		t.Fatalf("another process was registered: %+v", f.s.guardBridges)
 	}
-	f.s.registerGuardBridge(f.run, started, launch)
-	if p := f.s.guardBridges[f.run]; p.Kind != "android" || p.Start != started {
+	f.s.registerGuardBridge(f.run.pid, f.run.start, launch)
+	if p := f.s.guardBridges[f.run.pid]; p.Kind != "android" || p.Start != f.run.start {
 		t.Fatalf("not registered: %+v\n%s", f.s.guardBridges, f.log)
 	}
 	f.wantLog(t, "ensure started (pid ", "asked to run by its ensure", "not registered: its process is another one now", "registered (pid ")
@@ -145,13 +154,9 @@ func TestGuardBridgeLooksAgain(t *testing.T) {
 	}{{"three failures", bridgeLooks - 1, true}, {"only failures", 1 << 30, false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newGuardBridgeFixture(t)
-			_, started, err := lookAtBridgeProcess(f.run)
-			if err != nil {
-				t.Fatal(err)
-			}
 			real, left := lookAtBridgeProcess, tc.fails
 			lookAtBridgeProcess = func(pid int) (int, string, error) {
-				if pid == f.run && left > 0 {
+				if pid == f.run.pid && left > 0 {
 					left--
 					return 0, "", syscall.ESRCH
 				}
@@ -167,15 +172,15 @@ func TestGuardBridgeLooksAgain(t *testing.T) {
 				}
 				f.wantLog(t, "ensure started", "not registered: cannot inspect process ancestry (looked 4 times)")
 				// The same at the later step.
-				f.s.registerGuardBridge(f.run, started, guardBridgeProcess{Kind: "android"})
+				f.s.registerGuardBridge(f.run.pid, f.run.start, guardBridgeProcess{Kind: "android"})
 				if len(f.s.guardBridges) != 0 {
 					t.Fatalf("an unreadable process was registered: %+v", f.s.guardBridges)
 				}
 				return
 			}
 			left = tc.fails
-			f.s.registerGuardBridge(f.run, started, launch)
-			if f.s.guardBridges[f.run].Kind != "android" {
+			f.s.registerGuardBridge(f.run.pid, f.run.start, launch)
+			if f.s.guardBridges[f.run.pid].Kind != "android" {
 				t.Fatalf("not registered\n%s", f.log)
 			}
 		})
@@ -185,13 +190,13 @@ func TestGuardBridgeLooksAgain(t *testing.T) {
 // Only what the server's own ensure started may become a bridge.
 func TestGuardBridgeRefusesOthers(t *testing.T) {
 	f := newGuardBridgeFixture(t)
-	refuse := func(name string, peer int, argv []string, reason string) {
+	refuse := func(name string, peer processIdentity, argv []string, reason string) {
 		t.Helper()
 		f.log.Reset()
 		looks := 0
 		real := lookAtBridgeProcess
 		lookAtBridgeProcess = func(pid int) (int, string, error) {
-			if pid == peer {
+			if pid == peer.pid {
 				looks++
 			}
 			return real(pid)
@@ -205,14 +210,14 @@ func TestGuardBridgeRefusesOthers(t *testing.T) {
 		}
 		f.wantLog(t, "not registered: "+reason)
 	}
-	refuse("a process above the server", os.Getppid(), f.argv, errNotUnder.Error())
+	refuse("a process above the server", identityOf(t, os.Getppid()), f.argv, errNotUnder.Error())
 	// A child of the server that is no ensure, with the arguments of one: a pane's shell.
 	pane := exec.Command(f.s.executable, "-c", "sleep 60", "bridge", "android", "ensure")
 	if err := pane.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = pane.Process.Kill(); _ = pane.Wait() })
-	refuse("a pane", pane.Process.Pid, f.argv, "not under an ensure of this server")
+	refuse("a pane", identityOf(t, pane.Process.Pid), f.argv, "not under an ensure of this server")
 	other := slices.Clone(f.argv)
 	other[4] = "slack"
 	f.log.Reset()
@@ -222,6 +227,9 @@ func TestGuardBridgeRefusesOthers(t *testing.T) {
 	other = slices.Clone(f.argv)
 	other[2] = "/tmp/ikesu"
 	refuse("another program", f.run, other, "not under an ensure of this server")
+	for _, start := range []string{"", "1:1", "1"} {
+		refuse("another process with the pid of the one that asked", processIdentity{pid: f.run.pid, start: start}, f.argv, errNotPeer.Error())
+	}
 	f.s.guardSelf.start = "1"
 	refuse("a server with this pid and another start", f.run, f.argv, errNotUnder.Error())
 }
@@ -231,9 +239,49 @@ func TestGuardBridgeRefusesPanes(t *testing.T) {
 	argv := []string{"env", p.s.executable, "bridge", "android", "run"}
 	for name, peer := range map[string]int{"child": p.child, "orphan": p.orphan} {
 		p.do(func() {
-			if launch := p.s.guardBridgeLaunch(peer, argv); launch.Kind != "" {
+			if launch := p.s.guardBridgeLaunch(identityOf(t, peer), argv); launch.Kind != "" {
 				t.Errorf("%s of a pane was accepted: %+v", name, launch)
 			}
 		})
+	}
+}
+
+// The pid of a process that could not be read may belong to another one, under
+// the same ensure, by the next look.
+func TestGuardBridgeRetryKeepsThePeer(t *testing.T) {
+	f := newGuardBridgeFixture(t)
+	real, first := lookAtBridgeProcess, true
+	lookAtBridgeProcess = func(pid int) (int, string, error) {
+		if pid == f.run.pid && first {
+			first = false
+			return 0, "", syscall.ESRCH
+		}
+		return real(pid)
+	}
+	ended := processIdentity{pid: f.run.pid, start: "1:1"}
+	if launch := f.s.guardBridgeLaunch(ended, f.argv); launch.Kind != "" {
+		t.Fatalf("a new process was taken for the one that asked: %+v", launch)
+	}
+	f.wantLog(t, "ensure started", "not registered: "+errNotPeer.Error())
+}
+
+func TestGuardBridgeKeepsAnEnsureThatCannotBeRead(t *testing.T) {
+	f := newGuardBridgeFixture(t)
+	real := lookAtBridgeProcess
+	lookAtBridgeProcess = func(int) (int, string, error) { return 0, "", syscall.EAGAIN }
+	pruneGuardBridgeProcesses(f.s.guardBridgeEnsures)
+	if len(f.s.guardBridgeEnsures) != 1 {
+		t.Fatal("a running ensure was forgotten")
+	}
+	lookAtBridgeProcess = real
+	ended := exec.Command(f.s.executable, "-c", ":")
+	if err := ended.Run(); err != nil {
+		t.Fatal(err)
+	}
+	f.s.guardBridgeEnsures[ended.Process.Pid] = guardBridgeProcess{Kind: "android", Start: "1:1"}
+	f.s.guardBridgeEnsures[os.Getpid()] = guardBridgeProcess{Kind: "android", Start: "1:1"}
+	pruneGuardBridgeProcesses(f.s.guardBridgeEnsures)
+	if len(f.s.guardBridgeEnsures) != 1 {
+		t.Fatalf("ended or replaced processes were kept: %+v", f.s.guardBridgeEnsures)
 	}
 }

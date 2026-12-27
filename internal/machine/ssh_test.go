@@ -66,9 +66,9 @@ func TestRemoteCommandsAcrossShells(t *testing.T) {
 			run(StreamArgs(p, "ikesu", argv), "", forwarded, 0)
 			run(StreamArgs(p, override, argv), "", forwarded, 0)
 			show := filepath.Join(home, "show")
-			writeExecutable(t, show, `printf %s "${`+EndWithParentEnv+`-unset}"`)
+			writeExecutable(t, show, `if [ -z "$`+EndWithEnv+`" ]; then printf unset; elif [ "$`+EndWithEnv+`" = "$PPID" ]; then printf parent; fi`)
 			run(ForwardArgs(p, show, argv), "", "unset", 0)
-			run(StreamArgs(p, show, argv), "", "1", 0)
+			run(StreamArgs(p, show, argv), "", "parent", 0)
 			script := `set -eu; printf '%s\000' "$@"; cat`
 			stdin := "画像データ\x00\n"
 			run(SSHArgs(p, append([]string{"sh", "-c", script, "clipboard"}, argv...)), stdin, encoded+stdin, 0)

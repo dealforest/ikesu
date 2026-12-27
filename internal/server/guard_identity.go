@@ -58,16 +58,25 @@ func guardAncestry(peer int) ([]processIdentity, error) {
 	return readAncestry(peer, processIdentity{}, guard.ApprovalProcess)
 }
 
-var errNotUnder = errors.New("the process is not under this server")
+var (
+	errNotUnder = errors.New("the process is not under this server")
+	errNotPeer  = errors.New("the process that asked has ended")
+)
 
 // ancestryUnder is guardAncestry for the processes between peer and top, which
 // it must lead to: the same pid with the same start. What is above top is not
 // looked at, so it may change meanwhile.
-func ancestryUnder(peer int, top processIdentity, process func(int) (int, string, error)) ([]processIdentity, error) {
+// peer must be the process that connected: by the time of another look its pid
+// may belong to a new one.
+func ancestryUnder(peer, top processIdentity, process func(int) (int, string, error)) ([]processIdentity, error) {
 	if top.pid <= 1 || top.start == "" {
 		return nil, fmt.Errorf("this server's own identity is unavailable")
 	}
-	return readAncestry(peer, top, process)
+	chain, err := readAncestry(peer.pid, top, process)
+	if err == nil && chain[0].start != peer.start {
+		return nil, errNotPeer
+	}
+	return chain, err
 }
 
 func readAncestry(peer int, top processIdentity, process func(int) (int, string, error)) ([]processIdentity, error) {

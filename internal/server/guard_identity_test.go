@@ -52,7 +52,7 @@ func TestAncestryUnderTheServer(t *testing.T) {
 			return is, was, nil
 		}
 	}
-	chain, err := ancestryUnder(run, top, look(table{moves: server}))
+	chain, err := ancestryUnder(processIdentity{pid: run, start: "4"}, top, look(table{moves: server}))
 	if err != nil || len(chain) != 2 || chain[0].pid != run || chain[1].pid != ensure {
 		t.Fatalf("got %+v, %v", chain, err)
 	}
@@ -76,9 +76,14 @@ func TestAncestryUnderTheServer(t *testing.T) {
 		{"the server itself", server, top, table{}, false},
 		{"the server does not know itself", run, processIdentity{pid: server}, table{}, false},
 	} {
-		chain, err := ancestryUnder(tc.peer, tc.top, look(tc.table))
+		chain, err := ancestryUnder(processIdentity{pid: tc.peer, start: map[int]string{before: "1", server: "2", run: "4", stranger: "5", late: "6"}[tc.peer]}, tc.top, look(tc.table))
 		if err == nil || errors.Is(err, errNotUnder) != tc.final {
 			t.Errorf("%s: got %+v, %v", tc.name, chain, err)
+		}
+	}
+	for _, start := range []string{"", "3", "5"} {
+		if chain, err := ancestryUnder(processIdentity{pid: run, start: start}, top, look(table{})); !errors.Is(err, errNotPeer) {
+			t.Errorf("a process that started at %q was taken for the peer: %+v, %v", start, chain, err)
 		}
 	}
 	if chain, err := readAncestry(run, processIdentity{}, look(table{moves: server})); err == nil {

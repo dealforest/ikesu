@@ -20,25 +20,28 @@ func Command(argv []string) string {
 // remoteScript lets sshd's login shell parse only a portable command line.
 func remoteScript(script string) string { return "exec /bin/sh -c " + Quote(script) }
 
-// EndWithParentEnv tells a command that goes on until it is stopped to end when
-// the SSH session that started it does.
-const EndWithParentEnv = "IKESU_END_WITH_PARENT"
+// EndWithEnv names the process of the SSH session that started a command. A
+// command that goes on until it is stopped ends when that process does.
+const EndWithEnv = "IKESU_END_WITH_PID"
 
 func ForwardArgs(p Profile, binary string, argv []string) []string {
 	return forwardArgs(p, binary, argv, false)
 }
 
 // StreamArgs is ForwardArgs for a command that goes on until it is stopped. A
-// version that does not know EndWithParentEnv runs it as before.
+// version that does not know EndWithEnv runs it as before.
 func StreamArgs(p Profile, binary string, argv []string) []string {
 	return forwardArgs(p, binary, argv, true)
 }
+
+// The shell of remoteScript is started by the session, then becomes the command.
+const exportSession = "export " + EndWithEnv + "=$PPID; "
 
 func forwardArgs(p Profile, binary string, argv []string, stream bool) []string {
 	if binary == "ikesu" {
 		set := ""
 		if stream {
-			set = "export " + EndWithParentEnv + "=1; "
+			set = exportSession
 		}
 		args := append([]string{"--session", p.Session}, argv...)
 		command := `bin="$HOME/.local/bin/ikesu"; if [ ! -x "$bin" ]; then printf '%s%s\n' ` + Quote("ikesu missing on "+p.Target+": ") + ` "$bin" >&2; exit 127; fi; ` + set + `exec "$bin" ` + Command(args)
@@ -46,7 +49,7 @@ func forwardArgs(p Profile, binary string, argv []string, stream bool) []string 
 	}
 	words := append([]string{binary, "--session", p.Session}, argv...)
 	if stream {
-		words = append([]string{"env", EndWithParentEnv + "=1"}, words...)
+		return append(sshTarget(p.Target), remoteScript(exportSession+"exec "+Command(words)))
 	}
 	return SSHArgs(p, words)
 }

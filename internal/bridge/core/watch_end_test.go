@@ -1,7 +1,9 @@
 package core
 
 import (
+	"bufio"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -39,5 +41,24 @@ func TestWatchIsAskedToEndFirst(t *testing.T) {
 				t.Fatalf("the watch was killed without being asked: %v", err)
 			}
 		})
+	}
+}
+
+// A line too long to read ends the watch, although it goes on writing.
+func TestWatchThatCannotBeReadIsEnded(t *testing.T) {
+	t.Parallel()
+	bin := filepath.Join(t.TempDir(), "ikesu")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexec tr '\\0' x </dev/zero\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- watchOnce(t.Context(), bin, func(string) {}, func(WatchEvent) {}) }()
+	select {
+	case err := <-ended:
+		if !errors.Is(err, bufio.ErrTooLong) {
+			t.Fatal(err)
+		}
+	case <-time.After(watchEndWait + 20*time.Second):
+		t.Fatal("the watch was not ended")
 	}
 }

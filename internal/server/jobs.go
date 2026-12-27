@@ -72,8 +72,8 @@ func (s *Server) jobLogPath(jobID, label string) string {
 
 // runStart handles run.start: insert the row, spawn the detached process,
 // and hand execution and logging to a detached runner.
-func (s *Server) runStart(id string, p api.RunStartParams, peer int) api.Response {
-	return s.runStartJob(id, p, false, s.guardBridgeLaunch(peer, p.Argv), peer)
+func (s *Server) runStart(id string, p api.RunStartParams, peer processIdentity) api.Response {
+	return s.runStartJob(id, p, false, s.guardBridgeLaunch(peer, p.Argv), peer.pid)
 }
 
 func (s *Server) runStartJob(id string, p api.RunStartParams, upgrade bool, bridge guardBridgeProcess, peer int) api.Response {

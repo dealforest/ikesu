@@ -125,13 +125,13 @@ func TestGuardJobFromPaneIsJudged(t *testing.T) {
 	for name, peer := range map[string]int{"child": f.child, "orphan": f.orphan} {
 		var resp api.Response
 		f.do(func() {
-			resp = f.s.runStart("run", api.RunStartParams{Completion: "none", Cwd: f.root, Argv: []string{"git", "push", "-f", "origin", "main"}}, peer)
+			resp = f.s.runStart("run", api.RunStartParams{Completion: "none", Cwd: f.root, Argv: []string{"git", "push", "-f", "origin", "main"}}, processIdentity{pid: peer})
 		})
 		if resp.Err == nil || resp.Err.Code != "guard_denied" {
 			t.Fatalf("%s: job bypassed the guard: %+v", name, resp)
 		}
 		f.do(func() {
-			resp = f.s.runStart("run", api.RunStartParams{Completion: "none", Cwd: f.root, Argv: []string{"/bin/sh", "-c", "git push --force origin main"}}, peer)
+			resp = f.s.runStart("run", api.RunStartParams{Completion: "none", Cwd: f.root, Argv: []string{"/bin/sh", "-c", "git push --force origin main"}}, processIdentity{pid: peer})
 		})
 		if resp.Err == nil || resp.Err.Code != "guard_denied" {
 			t.Fatalf("%s: nested job bypassed the guard: %+v", name, resp)
@@ -209,7 +209,7 @@ func (f guardPaneFixture) startDoubleForkJob(t *testing.T, peer int, name string
 		if ownGroup {
 			script = "set -m; " + script
 		}
-		resp = f.s.runStart("run", api.RunStartParams{Completion: "none", Cwd: f.root, Argv: []string{"/bin/sh", "-c", script, pidFile}}, peer)
+		resp = f.s.runStart("run", api.RunStartParams{Completion: "none", Cwd: f.root, Argv: []string{"/bin/sh", "-c", script, pidFile}}, processIdentity{pid: peer})
 	})
 	if resp.Err != nil {
 		t.Fatalf("start job: %+v", resp.Err)
@@ -326,7 +326,7 @@ func TestGuardJobNewSessionUnderDetachedJobProcess(t *testing.T) {
 	script := `( /usr/bin/perl -MPOSIX -e 'POSIX::setsid() or die; open(F, ">", $ARGV[0]) or die; print F $$; close F; exec "/bin/sleep", "60"' "$0"; : ) </dev/null >/dev/null 2>&1 &`
 	var resp api.Response
 	f.do(func() {
-		resp = f.s.runStart("run", api.RunStartParams{Completion: "none", Cwd: f.root, Argv: []string{"/bin/sh", "-c", script, pidFile}}, os.Getpid())
+		resp = f.s.runStart("run", api.RunStartParams{Completion: "none", Cwd: f.root, Argv: []string{"/bin/sh", "-c", script, pidFile}}, processIdentity{pid: os.Getpid()})
 	})
 	if resp.Err != nil {
 		t.Fatal(resp.Err)

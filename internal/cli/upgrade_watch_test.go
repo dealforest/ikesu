@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kazuph/ikesu/internal/monitor"
 )
@@ -67,23 +68,26 @@ func TestWatchSelfExitVersionBoundary(t *testing.T) {
 	}
 }
 
-// Each step switches the installed command and says whether a watch must end.
+// Each step switches the installed command, if to is set, and may then ask
+// whether the watch must end.
 func TestWatchEndsOnlyWhenTheCommandIsSwitchedAway(t *testing.T) {
 	t.Parallel()
-	type step struct {
-		to  string
-		end bool
-	}
+	const stay, end, unasked = "stay", "end", "unasked"
+	type step struct{ to, want string }
 	for _, tc := range []struct {
 		name, own, first string
+		late             bool // the watch began before the first switch and looks only now
 		steps            []step
 	}{
-		{"the upgrade stopped before the switch", "0.4.2", "0.4.1", []step{{"0.4.1", false}, {"0.4.1", false}}},
-		{"the upgrade was finished later", "0.4.2", "0.4.1", []step{{"0.4.1", false}, {"0.4.2", false}, {"0.4.3", true}}},
-		{"back to the old version after a finished upgrade", "0.4.2", "0.4.1", []step{{"0.4.2", false}, {"0.4.1", true}}},
-		{"an older watch when the upgrade is done", "0.4.1", "0.4.1", []step{{"0.4.1", false}, {"0.4.2", true}}},
-		{"back to the old version", "0.4.2", "0.4.2", []step{{"0.4.1", true}}},
-		{"no command at first", "0.4.2", "", []step{{"0.4.2", false}, {"0.4.3", true}}},
+		{"the upgrade stopped before the switch", "0.4.2", "0.4.1", false, []step{{"", stay}, {"", stay}}},
+		{"the upgrade was finished later", "0.4.2", "0.4.1", false, []step{{"", stay}, {"0.4.2", stay}, {"", stay}, {"0.4.3", end}}},
+		{"back to the old version after a finished upgrade", "0.4.2", "0.4.1", false, []step{{"0.4.2", stay}, {"0.4.1", end}}},
+		{"there and back between two looks", "0.4.2", "0.4.1", false, []step{{"0.4.2", unasked}, {"0.4.1", end}}},
+		{"an older watch when the upgrade is done", "0.4.1", "0.4.1", false, []step{{"", stay}, {"0.4.2", end}}},
+		{"an older watch that began just before the switch", "0.4.1", "0.4.2", true, []step{{"", end}}},
+		{"a new watch that began just before the switch", "0.4.2", "0.4.2", true, []step{{"", stay}, {"0.4.3", end}}},
+		{"back to the old version", "0.4.2", "0.4.2", false, []step{{"", stay}, {"0.4.1", end}}},
+		{"no command at first", "0.4.2", "", false, []step{{"", stay}, {"0.4.2", stay}, {"0.4.3", end}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -100,21 +104,34 @@ func TestWatchEndsOnlyWhenTheCommandIsSwitchedAway(t *testing.T) {
 			entry := filepath.Join(dir, "ikesu")
 			point := func(version string) {
 				t.Helper()
-				if err := os.RemoveAll(entry); err != nil {
+				time.Sleep(20 * time.Millisecond) // the times of files may be that coarse
+				if err := publishUpgradeEntry(entry, release(version)); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Symlink(release(version), entry); err != nil {
-					t.Fatal(err)
-				}
+				time.Sleep(20 * time.Millisecond)
 			}
+			began := time.Now()
 			if tc.first != "" {
 				point(tc.first)
 			}
-			watch := newDecisionWatchEntry(entry, release(tc.own), tc.own)
+			if !tc.late {
+				began = time.Now()
+			}
+			watch := newDecisionWatchEntry(entry, release(tc.own), tc.own, began)
 			for i, step := range tc.steps {
-				point(step.to)
-				if got := watch.changed(t.Context()); got != step.end {
-					t.Fatalf("step %d, to %s: end %v, want %v", i, step.to, got, step.end)
+				if step.to != "" {
+					point(step.to)
+				}
+				if step.want == unasked {
+					continue
+				}
+				got := watch.changed(t.Context())
+				// A busy computer may take too long to tell the version; the watch then looks again.
+				for again := 0; again < 5 && !got && step.want == end; again++ {
+					got = watch.changed(t.Context())
+				}
+				if got != (step.want == end) {
+					t.Fatalf("step %d (%q): end %v, want %s", i, step.to, got, step.want)
 				}
 			}
 		})

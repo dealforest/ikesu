@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/kazuph/ikesu/internal/api"
@@ -75,26 +76,51 @@ func (s *Server) startGuardPlugin(p plugin.Installed, argv []string, cmd *exec.C
 	}
 	cmd.Env = append(cmd.Env, "IKESU_BIN_PATH="+s.executable,
 		"PATH="+filepath.Join(os.Getenv("HOME"), ".local/bin")+":/opt/homebrew/bin:/usr/local/bin:"+path)
-	s.guardBridgeMu.Lock()
-	defer s.guardBridgeMu.Unlock()
-	if err := cmd.Start(); err != nil {
+	started := guardBridgeProcess{Kind: kind, Binary: s.executable, begun: time.Now()}
+	pid, readErr, err := s.startGuardEnsure(cmd, started)
+	switch {
+	case err != nil:
 		return err
-	}
-	_, start, err := guard.ApprovalProcess(cmd.Process.Pid)
-	if err == nil && start != "" {
-		if s.guardBridgeEnsures == nil {
-			s.guardBridgeEnsures = map[int]guardBridgeProcess{}
-		}
-		pruneGuardBridgeProcesses(s.guardBridgeEnsures)
-		s.guardBridgeEnsures[cmd.Process.Pid] = guardBridgeProcess{Kind: kind, Start: start, Binary: s.executable, begun: time.Now()}
-		logGuardBridge(kind, "ensure started (pid %d)", cmd.Process.Pid)
+	case readErr != nil:
+		logGuardBridge(kind, "ensure started (pid %d), its bridge will not be registered: it cannot be read: %v", pid, readErr)
+	default:
+		logGuardBridge(kind, "ensure started (pid %d)", pid)
 	}
 	return nil
 }
 
+// startGuardEnsure keeps the lock until the ensure is known, because the ensure
+// may ask to run its bridge at once.
+func (s *Server) startGuardEnsure(cmd *exec.Cmd, started guardBridgeProcess) (pid int, readErr, err error) {
+	s.guardBridgeMu.Lock()
+	defer s.guardBridgeMu.Unlock()
+	if err := cmd.Start(); err != nil {
+		return 0, nil, err
+	}
+	pid = cmd.Process.Pid
+	if readErr = lookAgain(func() (bool, error) {
+		_, start, err := lookAtBridgeProcess(pid)
+		if err == nil && start == "" {
+			err = errors.New("no start time")
+		}
+		started.Start = start
+		return err != nil, err
+	}); readErr != nil {
+		return pid, readErr, nil
+	}
+	if s.guardBridgeEnsures == nil {
+		s.guardBridgeEnsures = map[int]guardBridgeProcess{}
+	}
+	pruneGuardBridgeProcesses(s.guardBridgeEnsures)
+	s.guardBridgeEnsures[pid] = started
+	return pid, nil, nil
+}
+
 func pruneGuardBridgeProcesses(processes map[int]guardBridgeProcess) {
 	for pid, p := range processes {
-		if _, start, err := guard.ApprovalProcess(pid); err != nil || start != p.Start {
+		_, start, err := lookAtBridgeProcess(pid)
+		// One that cannot be read now may still be there.
+		if err == nil && start != p.Start || err != nil && syscall.Kill(pid, 0) == syscall.ESRCH {
 			delete(processes, pid)
 		}
 	}
@@ -117,7 +143,7 @@ func matchingExecutable(pid int, path string) bool {
 // are then made again from the beginning, on the app loop, so only for a moment.
 const (
 	bridgeLooks    = 4
-	bridgeLookWait = 20 * time.Millisecond
+	bridgeLookWait = 10 * time.Millisecond
 )
 
 // lookAgain calls check until it does not ask for another look.
@@ -137,7 +163,7 @@ func lookAgain(check func() (again bool, err error)) error {
 
 // guardBridgeLaunch returns the ensure of this server that peer is under, when
 // peer asks to run that bridge.
-func (s *Server) guardBridgeLaunch(peer int, argv []string) guardBridgeProcess {
+func (s *Server) guardBridgeLaunch(peer processIdentity, argv []string) guardBridgeProcess {
 	if len(argv) < 4 {
 		return guardBridgeProcess{}
 	}
@@ -150,7 +176,7 @@ func (s *Server) guardBridgeLaunch(peer int, argv []string) guardBridgeProcess {
 		launch, again, err = s.guardBridgeEnsureOf(peer, cmd[2], cmd[0])
 		return again, err
 	}); err != nil {
-		logGuardBridge(cmd[2], "asked to run by pid %d, not registered: %v", peer, err)
+		logGuardBridge(cmd[2], "asked to run by pid %d, not registered: %v", peer.pid, err)
 		return guardBridgeProcess{}
 	}
 	logGuardBridge(launch.Kind, "asked to run by its ensure, %d ms after that started", time.Since(launch.begun).Milliseconds())
@@ -159,7 +185,7 @@ func (s *Server) guardBridgeLaunch(peer int, argv []string) guardBridgeProcess {
 
 // guardBridgeEnsureOf looks once. again says that a process could not be read or
 // changed meanwhile; without it the answer is final.
-func (s *Server) guardBridgeEnsureOf(peer int, kind, binary string) (launch guardBridgeProcess, again bool, err error) {
+func (s *Server) guardBridgeEnsureOf(peer processIdentity, kind, binary string) (launch guardBridgeProcess, again bool, err error) {
 	s.guardBridgeMu.Lock()
 	defer s.guardBridgeMu.Unlock()
 	if s.guardSelf.start == "" {
@@ -171,7 +197,7 @@ func (s *Server) guardBridgeEnsureOf(peer int, kind, binary string) (launch guar
 	// to end. That must not make the ensure unknown, so the look ends here.
 	chain, err := ancestryUnder(peer, s.guardSelf, lookAtBridgeProcess)
 	if err != nil {
-		return guardBridgeProcess{}, !errors.Is(err, errNotUnder), err
+		return guardBridgeProcess{}, !errors.Is(err, errNotUnder) && !errors.Is(err, errNotPeer), err
 	}
 	for _, entry := range chain {
 		p := s.guardBridgeEnsures[entry.pid]
