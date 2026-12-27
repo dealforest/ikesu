@@ -12,6 +12,8 @@ final class TestGate: Sendable {
 
     /// 門に来た人の数（開いていても数える）
     var arrivals: Int { state.withLock { $0.arrived } }
+    /// 門が開いているか（試験が、開けた合図を状態で待つため）
+    var isOpen: Bool { state.withLock { $0.open } }
 
     func wait() async {
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
