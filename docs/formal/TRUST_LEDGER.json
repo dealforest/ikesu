@@ -28091,17 +28091,81 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/server",
-        "function": "Server.beginScreenFlowAnswer",
-        "fingerprint": "d88b17880e79635c",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `watches` lacking guarding; accessed field `answerInputSequence` via the assignment(s): - `s.screenPrompts.watches[pid]` to `w` at \u003c位置\u003e",
+        "function": "Server.decisionRequestFromDisplay",
+        "fingerprint": "0ebcf15b718b81d0",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `late` lacking guarding; accessed field `delivery` via the assignment(s): - `s.screenPrompts.late[...]` to `late` at \u003c位置\u003e",
         "count": 1
       },
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/server",
-        "function": "Server.decisionRequestFromDisplay",
-        "fingerprint": "0ebcf15b718b81d0",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `late` lacking guarding; accessed field `delivery` via the assignment(s): - `s.screenPrompts.late[...]` to `late` at \u003c位置\u003e",
+        "function": "Server.finishScreenFlowAnswer",
+        "fingerprint": "08c2e81e44bdb038",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `flows` lacking guarding; accessed field `answered` via the assignment(s): - `s.screenPrompts.flows[pid]` to `f` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server.finishScreenFlowAnswer",
+        "fingerprint": "544d19425deba464",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `flows` lacking guarding; accessed field `delivering` via the assignment(s): - `s.screenPrompts.flows[pid]` to `f` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server.finishScreenFlowAnswer",
+        "fingerprint": "c1b3ae6711782256",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `flows` lacking guarding; accessed field `total` via the assignment(s): - `s.screenPrompts.flows[pid]` to `f` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server.screenFlowSubmitting",
+        "fingerprint": "1191ecbc07f9299a",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `flows` lacking guarding; accessed field `submitAttempts` via the assignment(s): - `s.screenPrompts.flows[pid]` to `f` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server.screenFlowSubmitting",
+        "fingerprint": "5065bbc0ee0199a1",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `flows` lacking guarding; accessed field `toolID` via the assignment(s): - `s.screenPrompts.flows[pid]` to `f` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server.screenFlowSubmitting",
+        "fingerprint": "742ef955a38361e2",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `flows` lacking guarding; accessed field `delivering` via the assignment(s): - `s.screenPrompts.flows[pid]` to `f` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server.screenFlowSubmitting",
+        "fingerprint": "7613019447355deb",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `flows` lacking guarding; accessed field `submitted` via the assignment(s): - `s.screenPrompts.flows[pid]` to `f` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server.screenFlowSubmitting",
+        "fingerprint": "8e2c580f78932135",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `flows` lacking guarding; accessed field `submittedAt` via the assignment(s): - `s.screenPrompts.flows[pid]` to `f` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server.screenFlowSubmitting",
+        "fingerprint": "c74c86357cad1389",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `flows` lacking guarding; accessed field `inputSequence` via the assignment(s): - `s.screenPrompts.flows[pid]` to `f` at \u003c位置\u003e",
         "count": 1
       },
       {
@@ -35357,17 +35421,81 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/server",
-        "function": "Server.beginScreenFlowAnswer",
-        "fingerprint": "d88b17880e79635c",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `watches` lacking guarding; accessed field `answerInputSequence` via the assignment(s): - `s.screenPrompts.watches[pid]` to `w` at \u003c位置\u003e",
+        "function": "Server.decisionRequestFromDisplay",
+        "fingerprint": "0ebcf15b718b81d0",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `late` lacking guarding; accessed field `delivery` via the assignment(s): - `s.screenPrompts.late[...]` to `late` at \u003c位置\u003e",
         "count": 1
       },
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/server",
-        "function": "Server.decisionRequestFromDisplay",
-        "fingerprint": "0ebcf15b718b81d0",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `late` lacking guarding; accessed field `delivery` via the assignment(s): - `s.screenPrompts.late[...]` to `late` at \u003c位置\u003e",
+        "function": "Server.finishScreenFlowAnswer",
+        "fingerprint": "08c2e81e44bdb038",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `flows` lacking guarding; accessed field `answered` via the assignment(s): - `s.screenPrompts.flows[pid]` to `f` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server.finishScreenFlowAnswer",
+        "fingerprint": "544d19425deba464",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `flows` lacking guarding; accessed field `delivering` via the assignment(s): - `s.screenPrompts.flows[pid]` to `f` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server.finishScreenFlowAnswer",
+        "fingerprint": "c1b3ae6711782256",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `flows` lacking guarding; accessed field `total` via the assignment(s): - `s.screenPrompts.flows[pid]` to `f` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server.screenFlowSubmitting",
+        "fingerprint": "1191ecbc07f9299a",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `flows` lacking guarding; accessed field `submitAttempts` via the assignment(s): - `s.screenPrompts.flows[pid]` to `f` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server.screenFlowSubmitting",
+        "fingerprint": "5065bbc0ee0199a1",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `flows` lacking guarding; accessed field `toolID` via the assignment(s): - `s.screenPrompts.flows[pid]` to `f` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server.screenFlowSubmitting",
+        "fingerprint": "742ef955a38361e2",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `flows` lacking guarding; accessed field `delivering` via the assignment(s): - `s.screenPrompts.flows[pid]` to `f` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server.screenFlowSubmitting",
+        "fingerprint": "7613019447355deb",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `flows` lacking guarding; accessed field `submitted` via the assignment(s): - `s.screenPrompts.flows[pid]` to `f` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server.screenFlowSubmitting",
+        "fingerprint": "8e2c580f78932135",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `flows` lacking guarding; accessed field `submittedAt` via the assignment(s): - `s.screenPrompts.flows[pid]` to `f` at \u003c位置\u003e",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server.screenFlowSubmitting",
+        "fingerprint": "c74c86357cad1389",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from field `flows` lacking guarding; accessed field `inputSequence` via the assignment(s): - `s.screenPrompts.flows[pid]` to `f` at \u003c位置\u003e",
         "count": 1
       },
       {
