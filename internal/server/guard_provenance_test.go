@@ -121,7 +121,6 @@ func (f guardPaneFixture) do(fn func()) {
 // BUG-1（2026-12-14）: guard の効いたペインから頼んだ ikesu run の job は、ペインで打ったのと同じ判定を
 // 受ける。ペインの子からでも、`( cmd & )` で離れた孤児からでも、git push -f は始めない。
 func TestGuardJobFromPaneIsJudged(t *testing.T) {
-	var asked processIdentity
 	f := newGuardPaneFixture(t)
 	for name, peer := range map[string]int{"child": f.child, "orphan": f.orphan} {
 		var resp api.Response
@@ -141,8 +140,7 @@ func TestGuardJobFromPaneIsJudged(t *testing.T) {
 	// 通る job の子には、ペインのシムの環境を渡す。
 	var env []string
 	var apiErr *api.Error
-	asked = identityOf(t, f.orphan)
-	f.do(func() { env, apiErr = f.s.guardJob(asked, f.root, []string{"/bin/echo", "ok"}) })
+	f.do(func() { env, apiErr = f.s.guardJob(identityOf(t, f.orphan), f.root, []string{"/bin/echo", "ok"}) })
 	if apiErr != nil {
 		t.Fatal(apiErr)
 	}
@@ -266,7 +264,6 @@ func (f guardPaneFixture) startDoubleForkJob(t *testing.T, peer int, name string
 // runner の pid も消える。job の監視役のセッションに残っている限り、孫は job の中のプロセスとして
 // 扱う（ikesu run はサーバーの設定で判定し、判断待ちの回答の窓口にもならない）。
 func TestGuardJobDoubleForkedGrandchildStaysInJob(t *testing.T) {
-	var asked processIdentity
 	f := newGuardPaneFixture(t)
 	var env []string
 	var apiErr *api.Error
@@ -281,8 +278,7 @@ func TestGuardJobDoubleForkedGrandchildStaysInJob(t *testing.T) {
 		if !prov.inJob {
 			t.Fatalf("double-forked grandchild escaped the job (own group %v): %+v", ownGroup, prov)
 		}
-		asked = identityOf(t, grandchild)
-		f.do(func() { env, apiErr = f.s.guardJob(asked, f.root, []string{"npm", "publish"}) })
+		f.do(func() { env, apiErr = f.s.guardJob(identityOf(t, grandchild), f.root, []string{"npm", "publish"}) })
 		if apiErr == nil || apiErr.Code != "guard_denied" {
 			t.Fatalf("grandchild started npm publish unjudged (own group %v): %v %v", ownGroup, env, apiErr)
 		}
@@ -300,8 +296,7 @@ func TestGuardJobDoubleForkedGrandchildStaysInJob(t *testing.T) {
 	if apiErr == nil || apiErr.Code != "guard_denied" {
 		t.Fatalf("pane job grandchild bypassed the guard: %v %v", env, apiErr)
 	}
-	asked = identityOf(t, fromPane)
-	f.do(func() { env, apiErr = f.s.guardJob(asked, f.root, []string{"/bin/echo", "ok"}) })
+	f.do(func() { env, apiErr = f.s.guardJob(identityOf(t, fromPane), f.root, []string{"/bin/echo", "ok"}) })
 	if apiErr != nil || guard.EnvMap(env)["IKESU_PANE_ID"] != "p1" {
 		t.Fatalf("pane job grandchild lost the pane guard: %v %v", env, apiErr)
 	}
@@ -375,7 +370,6 @@ func TestGuardJobNewSessionUnderDetachedJobProcess(t *testing.T) {
 // 2026-12-14 レビュー（重大）: job を頼んだペインが閉じた・目印が消えたときも、サーバーの guard が
 // 効いていれば、サーバーの設定で判定する（目印が無いことを「guard の無いペイン」と見なさない）。
 func TestGuardJobFromClosedOrUnmarkedPaneIsJudged(t *testing.T) {
-	var asked processIdentity
 	f := newGuardPaneFixture(t)
 	runner := exec.Command("/bin/sleep", "30")
 	runner.SysProcAttr = detachedAttr()
@@ -388,8 +382,7 @@ func TestGuardJobFromClosedOrUnmarkedPaneIsJudged(t *testing.T) {
 	var apiErr *api.Error
 	// 頼んだペイン（p2）はもう無い。
 	f.s.recordGuardJob(runner.Process.Pid, 2)
-	asked = identityOf(t, runner.Process.Pid)
-	f.do(func() { env, apiErr = f.s.guardJob(asked, f.root, push) })
+	f.do(func() { env, apiErr = f.s.guardJob(identityOf(t, runner.Process.Pid), f.root, push) })
 	if apiErr == nil || apiErr.Code != "guard_denied" {
 		t.Fatalf("job of a closed pane bypassed the guard: %v %v", env, apiErr)
 	}
@@ -401,13 +394,11 @@ func TestGuardJobFromClosedOrUnmarkedPaneIsJudged(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, peer := range map[string]int{"job": runner.Process.Pid, "pane": f.child} {
-		asked = identityOf(t, peer)
-		f.do(func() { env, apiErr = f.s.guardJob(asked, f.root, push) })
+		f.do(func() { env, apiErr = f.s.guardJob(identityOf(t, peer), f.root, push) })
 		if apiErr == nil || apiErr.Code != "guard_denied" {
 			t.Fatalf("%s: unmarked pane bypassed the guard: %v %v", name, env, apiErr)
 		}
-		asked = identityOf(t, peer)
-		f.do(func() { env, apiErr = f.s.guardJob(asked, f.root, []string{"/bin/echo", "ok"}) })
+		f.do(func() { env, apiErr = f.s.guardJob(identityOf(t, peer), f.root, []string{"/bin/echo", "ok"}) })
 		if apiErr != nil {
 			t.Fatalf("%s: allowed job refused: %v", name, apiErr)
 		}

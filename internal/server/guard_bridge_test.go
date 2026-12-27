@@ -50,11 +50,12 @@ type guardBridgeFixture struct {
 	log  *bytes.Buffer
 }
 
+// identityOf may be called on the app loop, which t.Fatal would leave waiting.
 func identityOf(t *testing.T, pid int) processIdentity {
 	t.Helper()
 	_, start, err := guard.ApprovalProcess(pid)
 	if err != nil {
-		t.Fatal(err)
+		t.Error(err)
 	}
 	return processIdentity{pid: pid, start: start}
 }
@@ -238,9 +239,8 @@ func TestGuardBridgeRefusesPanes(t *testing.T) {
 	p := newGuardPaneFixture(t)
 	argv := []string{"env", p.s.executable, "bridge", "android", "run"}
 	for name, peer := range map[string]int{"child": p.child, "orphan": p.orphan} {
-		asked := identityOf(t, peer)
 		p.do(func() {
-			if launch := p.s.guardBridgeLaunch(asked, argv); launch.Kind != "" {
+			if launch := p.s.guardBridgeLaunch(identityOf(t, peer), argv); launch.Kind != "" {
 				t.Errorf("%s of a pane was accepted: %+v", name, launch)
 			}
 		})
