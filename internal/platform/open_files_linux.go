@@ -3,9 +3,12 @@
 package platform
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
+
+	"golang.org/x/sys/unix"
 )
 
 // OpenRegularFiles returns paths held by numeric file descriptors only.
@@ -37,19 +40,36 @@ func OpenRegularFiles(pid int) ([]string, error) {
 	return paths, nil
 }
 
-// OpenJSONLFiles keeps the original JSONL discovery semantics for Codex.
-func OpenJSONLFiles(pid int) []string {
+// OpenJSONLFiles returns the .jsonl files pid has open. ok is false when any of
+// them cannot be told; paths then lack those. A process that has ended has none.
+func OpenJSONLFiles(pid int) (paths []string, ok bool) {
+	first, _ := processIdentity(pid)
 	dir := filepath.Join("/proc", strconv.Itoa(pid), "fd")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil
+		return nil, ended(err)
 	}
-	var paths []string
+	ok = true
 	for _, entry := range entries {
 		path, err := os.Readlink(filepath.Join(dir, entry.Name()))
-		if err == nil && filepath.Ext(path) == ".jsonl" {
+		if ended(err) {
+			continue // closed since it was listed
+		}
+		if err != nil {
+			ok = false
+			continue
+		}
+		if filepath.Ext(path) == ".jsonl" {
 			paths = append(paths, path)
 		}
 	}
-	return paths
+	// If it ended meanwhile, the links read so far may not be all of them.
+	if now, _ := processIdentity(pid); first == "" || now != first {
+		return paths, false
+	}
+	return paths, ok
+}
+
+func ended(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, unix.ESRCH)
 }

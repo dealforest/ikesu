@@ -44,11 +44,12 @@ type CodexQuestion struct {
 // OpenCodexRollout requires one JSONL file held open by the foreground job.
 // It never searches by working directory or session-file timestamps.
 func OpenCodexRollout(job platform.ForegroundJob) (string, string, error) {
+	// A process that cannot be read, such as one of another user, is left out:
+	// a question is only taken from a conversation that has it.
+	opened, _ := openedCodexFiles(job, platform.OpenJSONLFiles)
 	paths := map[string]bool{}
-	for _, process := range job.Processes {
-		for _, path := range platform.OpenJSONLFiles(process.PID) {
-			paths[path] = true
-		}
+	for _, path := range opened {
+		paths[path] = true
 	}
 	if len(paths) != 1 {
 		return "", "", errors.New("foreground rollout is missing or ambiguous")

@@ -117,13 +117,25 @@ func ObserveProcessSession(agent, cwd string, start time.Time, job platform.Fore
 		id, _ := observeClaudeRuntime(claudeRoot(env), start, job)
 		return id, id != ""
 	case "codex":
-		var paths []string
-		for _, process := range job.Processes {
-			paths = append(paths, platform.OpenJSONLFiles(process.PID)...)
+		paths, ok := openedCodexFiles(job, platform.OpenJSONLFiles)
+		if !ok {
+			return "", false
 		}
 		return observeOpenedCodexFiles(paths, cwd)
 	}
 	return "", false
+}
+
+// openedCodexFiles returns the files of the whole job. ok is false when those of
+// any process cannot be told: it may have another conversation open. paths are
+// then those that could be read.
+func openedCodexFiles(job platform.ForegroundJob, open func(pid int) ([]string, bool)) (paths []string, ok bool) {
+	ok = true
+	for _, process := range job.Processes {
+		opened, all := open(process.PID)
+		paths, ok = append(paths, opened...), ok && all
+	}
+	return paths, ok
 }
 
 func observeOpenedCodexFiles(paths []string, cwd string) (string, bool) {
