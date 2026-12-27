@@ -158,14 +158,21 @@ func (s *Server) reopenClosedSpace(id string) (int, error) {
 		return 0, fmt.Errorf("the saved space is damaged: %s", strings.Join(warnings, "; "))
 	}
 	ws = check.Workspaces[0]
-	s.observeAgentSessions() // which sessions run now, also after a /clear
+	claudeAsked := false
 	for ti := range ws.Tabs {
 		for pi := range ws.Tabs[ti].Panes {
 			p := &ws.Tabs[ti].Panes[pi]
 			if !dirIsPresent(p.Cwd) {
 				p.Cwd = ws.Cwd
 			}
-			if p.Agent == "claude" && p.SessionID != "" && s.claudeSessionIsLive(p.SessionID) {
+			if p.Agent != "claude" || p.SessionID == "" {
+				continue
+			}
+			if !claudeAsked { // which sessions run now, also after a /clear
+				claudeAsked = true
+				s.observeClaudeSessions()
+			}
+			if s.claudeSessionIsLive(p.SessionID) {
 				s.app.ShowToast("reopen space", "Claude の会話 "+p.SessionID+" はほかのペインで動いているため、シェルだけを開きました", "warning", -1)
 				p.SessionID, p.SessionKind, p.SessionStartSource = "", "", ""
 			}

@@ -41,7 +41,7 @@ func (a *App) observeLocalSessions() {
 					if rec.Agent == agent {
 						previous = rec.Value
 					}
-					id, source, update := session.SelectClaudeSession(snap.Cwd, start, job, rp.SessionEnvironment(), previous, a.localObservedStart[pid].Equal(start))
+					id, source, update := session.SelectClaudeSession(start, job, rp.SessionEnvironment(), previous, a.localObservedStart[pid].Equal(start))
 					if update {
 						next := AgentRecord{Agent: agent, Value: id, Title: rec.Title, Source: source}
 						if id != "" {

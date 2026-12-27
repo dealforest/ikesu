@@ -114,7 +114,8 @@ func ObserveProcessSession(agent, cwd string, start time.Time, job platform.Fore
 	}
 	switch agent {
 	case "claude":
-		return observeClaudeRuntime(claudeRoot(env), cwd, start, job)
+		id, _ := observeClaudeRuntime(claudeRoot(env), start, job)
+		return id, id != ""
 	case "codex":
 		var paths []string
 		for _, process := range job.Processes {
