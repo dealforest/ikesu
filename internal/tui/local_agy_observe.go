@@ -98,7 +98,7 @@ func (a *App) applyLocalAgyObservations() {
 			job := r.pane.ForegroundJob()
 			start, ok := session.ProcessStart(job)
 			_, inputSeq := r.pane.IdleActivity()
-			if inputSeq != r.key.inputSeq || snap.ScreenAgent() != "agy" || snap.Revision != r.snapshot.Revision || snap.FgPID != r.snapshot.FgPID || rec != r.key.record || hasRec != r.key.hasRecord || (!r.start.IsZero() && (!ok || job.ProcessGroupID != r.group || !start.Equal(r.start))) {
+			if job.Incomplete || inputSeq != r.key.inputSeq || snap.ScreenAgent() != "agy" || snap.Revision != r.snapshot.Revision || snap.FgPID != r.snapshot.FgPID || rec != r.key.record || hasRec != r.key.hasRecord || (!r.start.IsZero() && (!ok || job.ProcessGroupID != r.group || !start.Equal(r.start))) {
 				delete(a.localAgySeen, r.pid)
 				continue
 			}

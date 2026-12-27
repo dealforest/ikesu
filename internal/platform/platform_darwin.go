@@ -171,18 +171,21 @@ func groupPids(pgid int) ([]int, bool) {
 	)
 	for capacity := 16; capacity <= 1<<16; capacity *= 4 {
 		buf := make([]int32, capacity)
+		bufBytes := len(buf) * 4
 		n, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, callListPids,
 			typePgrpOnly, uintptr(pgid), 0,
-			uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)*4)) // SAFETY: proc_info の同期呼び出しに空でない int32 配列と、要素数を 4 倍したバイト長を渡す。
+			uintptr(unsafe.Pointer(&buf[0])), uintptr(bufBytes)) // SAFETY: proc_info の同期呼び出しに空でない int32 配列と、要素数を 4 倍したバイト長を渡す。
 		if errno != 0 {
 			return nil, false
 		}
-		if n <= 0 {
+		if n == 0 {
 			return nil, true
 		}
-		if int(n) < capacity {
-			out := make([]int, 0, n)
-			for i := range int(n) {
+		// proc_info(PROC_LISTPIDS) returns the number of bytes written.
+		if int(n) < bufBytes {
+			count := int(n) / 4
+			out := make([]int, 0, count)
+			for i := range count {
 				if buf[i] > 0 {
 					out = append(out, int(buf[i]))
 				}

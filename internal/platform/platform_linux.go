@@ -89,36 +89,30 @@ func groupPids(pgid int) ([]int, bool) {
 	if err != nil {
 		return nil, false
 	}
-	var out []int
+	pids := make([]int, 0, len(ents))
 	for _, e := range ents {
-		pid := atoi(e.Name())
-		if pid <= 0 {
-			continue
+		if pid := atoi(e.Name()); pid > 0 {
+			pids = append(pids, pid)
 		}
-		if procPgrp(pid) == pgid {
+	}
+	return filterGroupPids(pgid, pids, processGroup)
+}
+
+func filterGroupPids(pgid int, pids []int, pgrp func(pid int) (int, bool, error)) ([]int, bool) {
+	var out []int
+	for _, pid := range pids {
+		g, gone, err := pgrp(pid)
+		if err != nil {
+			if gone {
+				continue
+			}
+			return nil, false
+		}
+		if g == pgid {
 			out = append(out, pid)
 		}
 	}
 	return out, true
-}
-
-// procPgrp parses the pgrp field (field 5) of /proc/<pid>/stat; comm may
-// contain spaces or parens, so parsing starts after the last ')'.
-func procPgrp(pid int) int {
-	b, err := os.ReadFile("/proc/" + itoa(pid) + "/stat")
-	if err != nil {
-		return -1
-	}
-	s := string(b)
-	i := strings.LastIndex(s, ")")
-	if i < 0 {
-		return -1
-	}
-	f := strings.Fields(s[i+1:])
-	if len(f) < 3 {
-		return -1
-	}
-	return atoi(f[2])
 }
 
 func atoi(s string) int {

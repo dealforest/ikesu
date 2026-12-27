@@ -168,6 +168,48 @@ func TestForegroundJobMarksIncompleteWhenLiveMemberCannotBeRead(t *testing.T) {
 		}
 	})
 
+	t.Run("member leaving group after name read is excluded without setting Incomplete", func(t *testing.T) {
+		p := baseProbe()
+		looks := 0
+		p.pgrp = func(pid int) (int, bool, error) {
+			if pid == 501 {
+				looks++
+				if looks >= 2 {
+					return pgid + 1, false, nil
+				}
+			}
+			return pgid, false, nil
+		}
+		job := foregroundJobWith(pgid, p)
+		if job.Incomplete {
+			t.Fatalf("member leaving group mid-read must not mark Incomplete: %+v", job)
+		}
+		if len(job.Processes) != 1 || job.Processes[0].PID != 500 {
+			t.Fatalf("member that left group mid-read must not be included: %+v", job.Processes)
+		}
+	})
+
+	t.Run("unreadable pgrp on post-read confirmation sets Incomplete and excludes member", func(t *testing.T) {
+		p := baseProbe()
+		looks := 0
+		p.pgrp = func(pid int) (int, bool, error) {
+			if pid == 501 {
+				looks++
+				if looks >= 2 {
+					return 0, false, errDenied
+				}
+			}
+			return pgid, false, nil
+		}
+		job := foregroundJobWith(pgid, p)
+		if !job.Incomplete {
+			t.Fatalf("unreadable pgrp on post-read check must set Incomplete: %+v", job)
+		}
+		if len(job.Processes) != 1 || job.Processes[0].PID != 500 {
+			t.Fatalf("unconfirmed member must not be included: %+v", job.Processes)
+		}
+	})
+
 	t.Run("non-positive pids in listing are ignored", func(t *testing.T) {
 		p := baseProbe()
 		p.list = func(int) ([]int, bool) { return []int{500, 0, -1}, true }

@@ -104,8 +104,18 @@ func foregroundJobWith(pgid int, probe foregroundProbe) ForegroundJob {
 			}
 			continue
 		}
-		job.Sudo = job.Sudo || name == "sudo"
 		argv := probe.args(pid)
+		// Re-confirm membership after reading name/argv so a process that
+		// exited or moved to another group mid-read is not included.
+		if g2, gone2, err2 := probe.pgrp(pid); err2 != nil {
+			if !gone2 {
+				job.Incomplete = true
+			}
+			continue
+		} else if g2 != pgid {
+			continue
+		}
+		job.Sudo = job.Sudo || name == "sudo"
 		job.Processes = append(job.Processes, ForegroundProcess{
 			PID:     pid,
 			Name:    name,
