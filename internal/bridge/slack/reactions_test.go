@@ -24,6 +24,29 @@ func (c advancingReactionClock) AfterFunc(delay time.Duration, fn func()) Timer 
 	return timer
 }
 
+// testServerClient has the connections of srv to itself. httptest.Server.Close
+// also closes the idle connections of http.DefaultTransport, which could cost a
+// test running next to it the answer it was about to get.
+func testServerClient(srv *httptest.Server, token, channel string) *Client {
+	c := NewClient(token, "", channel, srv.URL)
+	c.HTTP = srv.Client() // srv.Close closes its connections
+	return c
+}
+
+// loggedReactions shows in a failed test why each attempt failed.
+type loggedReactions struct {
+	clientAPIAdapter
+	t *testing.T
+}
+
+func (s loggedReactions) AddReaction(ctx context.Context, ts, name string) error {
+	err := s.clientAPIAdapter.AddReaction(ctx, ts, name)
+	if err != nil {
+		s.t.Logf("add %s: %v (transport error: %v)", name, err, IsTransportError(err))
+	}
+	return err
+}
+
 func TestPostReactionRetries(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -94,7 +117,7 @@ func TestPostReactionRetries(t *testing.T) {
 			}))
 			defer srv.Close()
 			d := NewDaemon(DaemonOptions{
-				Slack: clientAPIAdapter{NewClient("", "", "C1", srv.URL)}, Clock: clock, BotUserID: "U_BOT",
+				Slack: loggedReactions{clientAPIAdapter{testServerClient(srv, "", "C1")}, t}, Clock: clock, BotUserID: "U_BOT",
 				Log: func(msg string) { logs = append(logs, msg) },
 			})
 			d.setPostReactions(t.Context(), "1.2", []string{"one", "two"})
