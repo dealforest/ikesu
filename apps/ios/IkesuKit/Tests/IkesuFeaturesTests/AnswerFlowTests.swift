@@ -690,6 +690,39 @@ final class AnswerFlowTests: XCTestCase {
         XCTAssertNil(detail.answerSummary, "確認待ちは、鍵を挟んでも出さない")
     }
 
+    /// 確認待ち（unknown）の後に、認証が切れ（operate_expired）、認証し直して（unlock → operate_ok）、詳細を開き直しても、要約は出ない。
+    /// 施錠で下書きが消えた後の、本当の順（確認待ち → 切れる → 認証し直す → 開き直す）で見る
+    @MainActor func testAnswerSummaryStaysHiddenAfterUnknownThenExpiredThenReauth() async throws {
+        let (app, w) = startedApp()
+        let link = try await addOperable(app, w, machineOf("A"))
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([ansDetailItem(options: [("o1", "承認")])])])))
+        try await waitFor { app.store.items.count == 1 }
+        let panel = DecisionsPanelModel(app: app)
+        app.setDecisionsShown(true)
+        panel.open(id: "A~d1")
+        let detail = try XCTUnwrap(panel.detail)
+        detail.toggle(option: "o1")
+        detail.answer(voiceBusy: false)
+        try await waitFor { ansSent(link, "answer").count == 1 }
+        let seq = try XCTUnwrap(ansSent(link, "answer").first?.string("sequence"))
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("unknown")])))
+        try await waitFor { app.answers.status(for: "A~d1") == .unknown(sequence: seq) }
+        XCTAssertNil(detail.answerSummary, "対照: 確認待ちの間は出ない")
+
+        link.emit(.message(jmsg("operate_expired")))
+        try await waitFor { app.connections.sources["A"]?.auth == .headingsOnly }
+        let signed = w.key.signing.calls
+        app.unlockTapped()
+        try await waitFor { w.key.signing.calls == signed + 1 && ansSent(link, "operate").count >= 1 }
+        link.emit(.message(jmsg("operate_ok")))
+        try await waitFor { app.connections.sources["A"]?.auth == .operable }
+
+        panel.open(id: "A~d1")   // 詳細を開き直す
+        let reopened = try XCTUnwrap(panel.detail)
+        XCTAssertNil(reopened.answerSummary, "認証し直して開き直しても、確認待ちの要約は出ない")
+        XCTAssertFalse(reopened.canAnswer, "確認待ちの判断は、もう一度は送れない")
+    }
+
     /// 送って結果を待っている間に切れた（再接続待ち）時は、要約を出さない
     @MainActor func testAnswerSummaryIsNilWhileAwaitingReconnect() async throws {
         let (app, link, detail) = try await ansDetail([ansDetailItem(options: [("o1", "承認")])])
