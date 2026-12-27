@@ -40,6 +40,8 @@ struct DecisionDetailView: View {
         spokenHeading = true
         detail.noteHeadingFocusEntered()
     }
+    /// 余白に数える知らせの高さ。高さを測り終えていて（visibleHeight > 0）、固定していない時だけ。ほかは 0
+    private var marginNotice: Double { visibleHeight > 0 && !barPinned ? noticeHeight : 0 }
     private var barPinned: Bool {
         AnswerBar.pinned(visibleHeight: visibleHeight, accessibilitySize: typeSize.isAccessibilitySize)
     }
@@ -103,13 +105,12 @@ struct DecisionDetailView: View {
         } action: { visibleHeight = $0 }
         .onChange(of: commentFocused) { _, on in app.setCommentFocused(on) }
         // 読み上げの焦点は、この2か所だけで動かす（開いた時に1回。鍵がかかった・開いた時）。並びや幅の変化では動かさない
-        .task { if detail.headingFocusRequest(.opened, compactWidth: app.ui.compactWidth) { enterSpokenHeading() } }
-        .onChange(of: detail.locked) { _, _ in
-            if detail.headingFocusRequest(.lockChanged, compactWidth: app.ui.compactWidth) { enterSpokenHeading() }
+        .task { if detail.headingFocusRequest(locked: detail.locked, compactWidth: app.ui.compactWidth) { enterSpokenHeading() } }
+        .onChange(of: detail.locked) { _, now in
+            if detail.headingFocusRequest(locked: now, compactWidth: app.ui.compactWidth) { enterSpokenHeading() }
         }
-        // 固定しない時だけ余白の高さを数える。固定が外れた時は、その時に出ている知らせの高さから数える（固定中に出て消えた知らせは数えない）
-        .onChange(of: noticeHeight, initial: true) { _, now in if !barPinned { detail.reserveMargin(now) } }
-        .onChange(of: barPinned) { _, pinned in if !pinned { detail.reserveMargin(noticeHeight) } }
+        // 余白に数えるのは、高さを測り終えていて固定していない時の知らせの高さだけ（固定中に出て消えた知らせは数えない）
+        .onChange(of: marginNotice, initial: true) { _, now in detail.reserveMargin(now) }
         .onDisappear { app.setCommentFocused(false) }
         // 固定している間だけ、バーの高さを重ねる側（OverlayPresenter）へ知らせる。固定しない・鍵・閉じた時は 0
         .preference(key: AnswerBarHeight.self, value: !detail.locked && barPinned ? barHeight : 0)
@@ -132,9 +133,9 @@ struct DecisionDetailView: View {
         case .lockedNote:
             LockedNoteView(app: app).background(TestMark(id: "mark.decisions.locked"))
         case .readOnlyBanner(let connected):
-            ReadOnlyBannerView(app: app, connected: connected)
+            ReadOnlyBannerView(app: app, connected: connected).background(TestMark(id: "mark.decisions.readonly"))
         case .questionLabel(let text):
-            Text(text).font(.subheadline).foregroundStyle(.secondary)
+            Text(text).font(.subheadline).foregroundStyle(.secondary).background(TestMark(id: "mark.decisions.question"))
         case .heading(let text):
             Text(Self.linkified(text)).font(.headline).textSelection(.enabled)
                 .background(TestMark(id: "mark.decisions.heading"))
