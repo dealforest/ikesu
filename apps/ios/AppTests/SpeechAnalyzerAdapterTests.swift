@@ -655,6 +655,31 @@ struct NotReady: Error {}
         XCTAssertEqual(text, "本文", "待つ人がいるのに、結果が返らなかった")
     }
 
+    /// 始めている最中（activate の中）に別の券で始めようとしたら断られ、前の録音は続き、装置の記録は1組だけ（V5a 指摘2）
+    func testStartingAnotherTicketWhileStartingIsRefusedAndPreviousContinues() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let first = try await readyRecording(adapter)
+        let second = try await readyRecording(adapter)
+        var refusal: (any Error)?
+        fake.duringActivate = {
+            fake.duringActivate = nil
+            do { _ = try second.start(onEvent: { _ in }) } catch { refusal = error }
+        }
+        fake.log.clear()
+        let firstStarted = try start(first)
+        XCTAssertEqual(refusal.map { SpeechAnalyzerAdapter.text(of: $0) }, "音声認識の準備ができていません", "始めている最中の録音を、断らずに受けた")
+        // 断られた録音の認識器だけが止まる（装置の記録は、前の録音の1組だけ）
+        XCTAssertEqual(fake.log.all.filter { $0 != "port.cancel" }, startOrder, "断られた録音が装置に触った")
+        XCTAssertEqual(fake.log.all.filter { $0 == "port.cancel" }.count, 1, "断られた録音の認識器が止まっていない")
+        try feedOneFrame(fake.tapBlock)   // 前の録音はまだ録音中（取り消されていない）
+        XCTAssertEqual(fake.port(0).cancelCount, 0, "前の録音が取り消された")
+        firstStarted.stopAudio()
+        fake.port(0).finish(.finished("本文"))
+        let text = try await valueWithin(Task { try await firstStarted.result() })
+        XCTAssertEqual(text, "本文")
+    }
+
     /// 止める途中（観測を外した後・tap を外した後）に、外す前に送られた中断が届いても、結果は返り、知らせは0（V5a 指摘3）
     func testDeactivationDuringStopAudioKeepsResultAndReportsNothing() async throws {
         for step in ["観測を外した後", "tap を外した後"] {
