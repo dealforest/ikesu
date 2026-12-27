@@ -36,7 +36,8 @@ import IkesuProtocol
                                                                                files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
                                                                                touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)))
         // 画面の入口（onAppear）と、外付けキーボードの部品が載るまで待つ（状態を見て待つ）
-        _ = await testMarkAppears("mark.screen.menu", in: window)
+        let menu = await testMarkAppears("mark.screen.menu", in: window)
+        XCTAssertNotNil(menu, "画面の入口（メニューの目印）が出る")
         try await waitFor { self.findController(self.window.rootViewController) != nil }
         controller = findController(window.rootViewController)
         XCTAssertNotNil(controller)
@@ -114,8 +115,27 @@ import IkesuProtocol
     /// 1打（押して、離す）。送るかどうかは、部品が pressesBegan で決める
     private func press() {
         let set: Set<UIPress> = [FakeKeyPress(key: fakeKey("a", usage: .keyboardA))]
-        controller.pressesBegan(set, with: nil)
-        controller.pressesEnded(set, with: nil)
+        let current = findController(window.rootViewController) ?? controller!
+        current.pressesBegan(set, with: nil)
+        current.pressesEnded(set, with: nil)
+    }
+
+    /// 今の窓の外付けキーの部品（画面が作り直された後も、今のものを探す）
+    private func currentController() -> HardwareKeyController? {
+        findController(window.rootViewController)
+    }
+
+    /// 機械の鍵を解く（顔・指紋の署名 → 通った → 画面を開き直す。PC が screen_opened で応える）
+    private func unlockMachineAndReopenScreen() async throws {
+        let signed = world.key.signing.calls
+        app.unlockTapped()
+        try await waitFor { self.world.key.signing.calls == signed + 1 && self.link.sent.contains { $0["type"]?.stringValue == "operate" } }
+        link.emit(.message(jmsg("operate_ok")))
+        try await waitFor { self.app.connections.sources["a"]?.auth == .operable }
+        // 機械の鍵で画面が閉じている（番号が無い）。開け直すと、アプリが screen_open を送っている。PC がそれに応える（setUp と同じ手順）
+        try await waitFor { self.link.sent.last?["type"]?.stringValue == "screen_open" }
+        link.emit(.message(jmsg("screen_opened", ["screen": .int(2), "terminal_reply": .bool(false)])))
+        try await waitFor { self.app.screen.screenId == 2 }
     }
 
     /// 写真の選ぶ画面が、出ている鎖の中にあるか
@@ -146,7 +166,8 @@ import IkesuProtocol
         try await waitFor { self.app.store.items.count == items.count }
         app.setDecisionsShown(true)
         models.panel.open(id: app.store.items[0].id)
-        _ = await testMarkAppears("mark.decisions.answer", in: window)
+        let answer = await testMarkAppears("mark.decisions.answer", in: window)
+        XCTAssertNotNil(answer, "判断待ちの詳細が出ている")
     }
 
     /// 窓の中の、コメントの UITextView（深さ優先）
@@ -227,34 +248,46 @@ import IkesuProtocol
         XCTAssertEqual(sentInputs(), after + 1, "見出しだけになっても、前と同じく届く")
     }
 
-    /// 1台の鍵で詳細が閉じた後（sweep(.machine)）、鍵を開け直すと、キーは PC へ届く（対照: 閉じる前も届く）
+    /// 機械の鍵がかかると（PC の operate_expired の通知だけで）詳細が閉じる。施錠の間に打っても PC へ0件。解錠の後は、今の窓の部品が第一応答者になってから打つと届く
     func testMachineLockClosingDetailKeepsKeyRouting() async throws {
-        widthBox.width = .regular
+        widthBox.width = .regular   // 広い幅（PC の画面と横に並ぶ）
         try await showDecision([decision("d0")])
         let open = sentInputs()
         press()
         XCTAssertEqual(sentInputs(), open + 1, "対照: 閉じる前は、届く")
-        models.panel.sweep(.machine(source: app.store.items[0].source, reason: .operateExpired))
-        try await waitFor { self.models.panel.detail == nil }
-        // 機械の鍵がかかる（操作の期限切れ）→ 顔・指紋で開け直す → 操作できる
+        // 試験が閉じるのではなく、施錠の通知だけで詳細が閉じる
         link.emit(.message(jmsg("operate_expired")))
-        try await waitFor { self.app.connections.sources["a"]?.auth == .headingsOnly }
-        let signed = world.key.signing.calls
-        app.unlockTapped()
-        try await waitFor { self.world.key.signing.calls == signed + 1 && self.link.sent.contains { $0["type"]?.stringValue == "operate" } }
-        link.emit(.message(jmsg("operate_ok")))
-        try await waitFor { self.app.connections.sources["a"]?.auth == .operable }
-        // 機械の鍵で画面が閉じている（番号が無い）。開け直すと、アプリが screen_open を送っている。PC がそれに応える（setUp と同じ手順）
-        try await waitFor { self.link.sent.last?["type"]?.stringValue == "screen_open" }
-        link.emit(.message(jmsg("screen_opened", ["screen": .int(2), "terminal_reply": .bool(false)])))
-        try await waitFor { self.app.screen.screenId == 2 }
-        // 端末を押さずに打つ（使う人の動き）
-        // 開け直した後、送る判断になるまでは 22〜66ms（測った値）。それを状態で待つ
-        let ready = await settle { self.controller.canBecomeFirstResponder }
-        XCTAssertTrue(ready, "鍵を開け直して3秒待っても、部品が送る判断にならない（acceptsUI=\(app.screen.acceptsUserInput) host=\(app.overlayHost) viewer=\(models.viewer.hasContent) chosen=\(models.input.terminalChosen)）")
+        try await waitFor { self.models.panel.detail == nil }
+        let locked = sentInputs()
+        press()
+        XCTAssertEqual(sentInputs(), locked, "施錠の間は、打っても PC へ届かない")
+        try await unlockMachineAndReopenScreen()
+        try await waitFor { self.currentController()?.isFirstResponder == true }
         let after = sentInputs()
         press()
-        XCTAssertEqual(sentInputs(), after + 1, "鍵を開け直した後、端末を押さなくてもキーは PC へ届く")
+        XCTAssertEqual(sentInputs(), after + 1, "解錠の後、第一応答者になってから打つと届く")
+    }
+
+    /// コメントを編集中に機械の鍵がかかり、解かれても、端末を押すまで送らない（選び直しが要る）。端末を押すと届く
+    func testLockWhileEditingCommentNeedsTerminalTapAfterUnlock() async throws {
+        widthBox.width = .regular   // 広い幅（コメントの編集中は、キーを PC へ送らない）
+        try await showDecision([decision("d0")])
+        let view = try XCTUnwrap(findCommentView(), "対照: コメントの欄がある")
+        window.makeKey()
+        XCTAssertTrue(view.becomeFirstResponder(), "前提: コメントの編集を始める")
+        try await waitFor { self.app.ui.commentFocused }
+        link.emit(.message(jmsg("operate_expired")))
+        try await waitFor { self.models.panel.detail == nil }
+        try await unlockMachineAndReopenScreen()
+        await settle()
+        let before = sentInputs()
+        press()
+        XCTAssertEqual(sentInputs(), before, "編集の後の解錠では、端末を押すまで届かない")
+        currentController()?.takeKeys()
+        try await waitFor { self.currentController()?.isFirstResponder == true }
+        let tapped = sentInputs()
+        press()
+        XCTAssertEqual(sentInputs(), tapped + 1, "端末を押した後は届く")
     }
 
     /// 何も出ていない時は、外付けキーを PC へ送る（以降の試験の基準）

@@ -728,8 +728,11 @@ final class AnswerFlowTests: XCTestCase {
         // operate_ok の後は、本文が戻る（snapshot）まで見出しだけ。戻ってから開き直す
         link.emit(.message(jmsg("snapshot", ["decisions": .array([ansDetailItem(options: [("o1", "承認")])])])))
         try await waitFor { !locked.locked }
+        // 同じ id の open は何もしないので、一度閉じてから開き直す（別の詳細の実体になる）
+        panel.closeDetail()
         panel.open(id: "A~d1")
         let reopened = try XCTUnwrap(panel.detail)
+        XCTAssertFalse(reopened === locked, "閉じてから開き直したので、別の詳細（別の実体）")
         XCTAssertFalse(reopened.locked, "本文が戻ったので、鍵はかからない")
         XCTAssertEqual(reopened.status, .unknown(sequence: seq), "確認待ちのまま（同じ sequence）")
         XCTAssertNil(reopened.answerSummary, "確認待ちの要約は出ない")
