@@ -14,6 +14,12 @@ public struct Draft: Equatable, Sendable {   // 見える状態。判断待ち�
         self.groupChoice = groupChoice
     }
 }
+/// 下書きから送る中身（選択肢の並び・コメント・写真）。**送る時と、画面の要約が、同じこの値を使う**
+public struct AnswerPayload: Equatable, Sendable {
+    public let options: [String]
+    public let text: String
+    public let images: [Data]
+}
 public struct FrozenAnswer: Equatable, Sendable {   // 「回答する」を押した時点で固めた値。後から変えない
     public let source: String   // PC の登録の UUID
     public let decisionId: String   // 表示用の id
@@ -140,6 +146,14 @@ public enum AnswerOutcome: Equatable, Sendable {
         return out
     }
 
+    /// 下書きから、送る中身を作る。allow_text が false なら、コメントと写真を外す（下書きには残す）。選択肢は orderedOptions の並び（一覧に無い物も捨てない）
+    public static func payload(draft: Draft, decision: Decision) -> AnswerPayload {
+        let allowText = decision.raw.bool("allow_text")
+        return AnswerPayload(options: orderedOptions(draft.options, decision: decision),
+                             text: allowText ? draft.text : "",
+                             images: allowText ? draft.images : [])
+    }
+
     /// 新しい回答を、もう1件持ってよいか。**1件も持っていなければ、大きさに関係なくよい**（1通の上限は別に見る）。
     /// 今ある送信待ちは、上限を理由に捨てない（届いたか分からない回答を、黙って消さない）
     private func canHold(_ size: Int) -> Bool {
@@ -200,17 +214,15 @@ public enum AnswerOutcome: Equatable, Sendable {
         if case .answered = statuses[id] { return nil }
         guard canOperate(decision) else { return nil }
         let sequence = UUID().uuidString
-        var draft = drafts[id] ?? Draft()
-        if !decision.raw.bool("allow_text") { draft.text = ""; draft.images = [] }   // 画面に出ていないコメントと写真を、知らないうちに送らない（下書きには残す）
-        let options = Self.orderedOptions(draft.options, decision: decision)
-        let estimate = Self.estimatedSize(remoteId: decision.remoteId, options: options, text: draft.text, images: draft.images)
+        let payload = Self.payload(draft: drafts[id] ?? Draft(), decision: decision)   // 画面に出ていないコメントと写真を、知らないうちに送らない（下書きには残す）
+        let estimate = Self.estimatedSize(remoteId: decision.remoteId, options: payload.options, text: payload.text, images: payload.images)
         guard canHold(estimate <= maxMessage ? estimate : 0) else {   // 画像を base64 にする前に断る（断る回答のために、大きな写しを作らない）
             statuses[id] = .failed(Self.tooManyText)
             return nil
         }
         let message = Outgoing.answer(
-            id: decision.remoteId, options: options,
-            text: draft.text, images: draft.images, sequence: sequence)
+            id: decision.remoteId, options: payload.options,
+            text: payload.text, images: payload.images, sequence: sequence)
         let size: Int
         if estimate <= maxMessage {
             size = estimate

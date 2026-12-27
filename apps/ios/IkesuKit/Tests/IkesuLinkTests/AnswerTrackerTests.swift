@@ -1297,4 +1297,42 @@ final class AnswerTrackerTests: XCTestCase {
         XCTAssertEqual(answers.pendingCount, 0)
         XCTAssertNil(answers.submittedDecision(for: "A~d1"))
     }
+
+    // MARK: 送る中身（送る時と、画面の要約が同じ値を使う）
+
+    /// コメントを書けない判断待ちでは、送る中身のコメントと写真を外す。下書きには残す
+    func testPayloadDropsTextAndImagesWhenTextIsNotAllowed() async throws {
+        let f = AnswerFixture()
+        try await f.addOperablePC("A", decisions: ["d1"])
+        f.current("A").emit(.message(cmsg("snapshot", answerPayload(["d1"], allowText: false))))
+        try await f.rig.until { !f.decision("A~d1").raw.bool("allow_text") }
+        f.answers.setDraft(Draft(options: ["o2"], text: "はい", images: [Data([1])]), for: "A~d1")
+        let payload = AnswerTracker.payload(draft: f.answers.draft(for: "A~d1"), decision: f.decision("A~d1"))
+        XCTAssertEqual(payload.options, ["o2"])
+        XCTAssertEqual(payload.text, "")
+        XCTAssertEqual(payload.images, [])
+        XCTAssertEqual(f.answers.draft(for: "A~d1").text, "はい", "下書きには残す")
+    }
+
+    /// 一覧に無い選択も捨てず、判断待ちの並びの後ろに、入れた順で付ける（同じ物は1つにする）
+    func testPayloadKeepsUnlistedOptionsAtTheEnd() async throws {
+        let f = AnswerFixture()
+        try await f.addOperablePC("A", decisions: ["d1"])
+        let draft = Draft(options: ["o3", "x9", "o1", "x9"])
+        let payload = AnswerTracker.payload(draft: draft, decision: f.decision("A~d1"))
+        XCTAssertEqual(payload.options, ["o1", "o3", "x9"])
+    }
+
+    /// 送った通の選択肢・コメント・写真の数が、同じ下書きから作った中身と一致する
+    func testSubmitSendsExactlyThePayload() async throws {
+        let f = AnswerFixture()
+        try await f.addOperablePC("A", decisions: ["d1"])
+        let draft = Draft(options: ["o2", "x9"], text: "はい", images: [Data([1]), Data([2])])
+        let payload = AnswerTracker.payload(draft: draft, decision: f.decision("A~d1"))
+        _ = f.submit("A~d1", options: ["o2", "x9"], text: "はい", images: [Data([1]), Data([2])])
+        let sent = try XCTUnwrap(f.sentAnswers("A").first)
+        XCTAssertEqual(sent.array("options").compactMap { $0.stringValue }, payload.options)
+        XCTAssertEqual(sent.string("text"), payload.text)
+        XCTAssertEqual(sent.array("images").count, payload.images.count)
+    }
 }
