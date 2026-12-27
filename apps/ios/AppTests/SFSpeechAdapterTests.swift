@@ -154,4 +154,33 @@ struct DeadlineExceeded: Error {}
         platform.stopObserving(second)
         platform.stopObserving(first)   // 外し済みの番号は何もしない
     }
+
+    /// 文字起こしでも口述でもない部品は、何も読まずに正常に終わらず、投げる（「聞き取れなかった」と区別する）
+    func testReadResultsThrowsForAnUnknownModule() async throws {
+        let module = UnknownSpeechModule()
+        let analyzer = SpeechAnalyzer(modules: [module])
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1))
+        let steps = OSRecognitionSteps(analyzer: analyzer, module: module, format: format)
+        let delivered = OSAllocatedUnfairLock(initialState: 0)
+        do {
+            try await steps.readResults { _ in delivered.withLock { $0 += 1 } }
+            XCTFail("知らない部品は投げるはず")
+        } catch {
+            XCTAssertEqual(error as? SpeechFailure, .failed("この端末では端末内の文字起こしが使えません"))
+        }
+        XCTAssertEqual(delivered.withLock { $0 }, 0, "何も渡さない")
+    }
+}
+
+/// 文字起こしでも口述でもない、知らない部品（readResults の知らない部品の分岐を試す。結果は無い）
+final class UnknownSpeechModule: SpeechModule, Sendable {
+    struct Piece: SpeechModuleResult, Sendable {
+        let range: CMTimeRange
+        let resultsFinalizationTime: CMTime
+        let text: AttributedString
+    }
+    typealias Results = AsyncThrowingStream<Piece, any Error>
+    typealias Result = Piece
+    let results: AsyncThrowingStream<Piece, any Error> = AsyncThrowingStream { $0.finish() }
+    var availableCompatibleAudioFormats: [AVAudioFormat] { get async { [] } }
 }

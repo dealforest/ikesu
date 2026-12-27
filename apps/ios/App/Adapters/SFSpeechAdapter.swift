@@ -64,6 +64,9 @@ struct OSRecognitionSteps: RecognitionSteps {
             for try await result in dictation.results {
                 try onPiece(Self.piece(result.text, result.range, result.isFinal))
             }
+        } else {
+            // 知らない部品では、何も読まずに終わらない（「聞き取れなかった」と区別が付かなくなるため）
+            throw SpeechFailure.failed("この端末では端末内の文字起こしが使えません")
         }
     }
 
