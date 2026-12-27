@@ -9,4 +9,4 @@ IkesuE2ETests.S10ReconnectTests/testS10ReconnectAndReturn	120	bridge と中継�
 IkesuE2ETests.S12SizeTests/testS12PhoneSize	75	stty size の値が向きを変えるたびに変わるのを待つ。シートのコメントを入れてから向きを変える。実測 42〜47 秒
 IkesuE2ETests.S12SizeTests/testS12IPadSize	150	パネルを並べる・向きを変える・コメントを入れ直す、のたびに PC 側の大きさが変わるのを待つ。外付けキーの前に送り先を確かめる。実測 53〜97 秒（iPad）
 IkesuE2ETests.S06ScreenTests/testEscapeSwipeReachesThePC	75	登録の済んだアプリを起動して PC の画面を開き、PC 側で cat を始めてから、ESC を上へはじく。PC 側のファイルに届くまで待つ。実測 34〜35 秒
-IkesuE2ETests.L15KeyPathE2ETests/testL15KeysInListAndSettingsReachNeitherPcNorField	80	入力欄にカーソルがあるまま、PC 名の一覧と設定を開き、外付けキーで q・Return・CTRL+a を打つ。PC に届いた物と入力欄の文字を見る。実測 43〜55 秒（iPhone）
+IkesuE2ETests.L15KeyPathE2ETests/testL15KeysInListAndSettingsReachNeitherPcNorField	70	入力欄にカーソルがあるまま、PC 名の一覧と設定を開き、外付けキーで q・Return・CTRL+a を打つ。PC に届いた物と入力欄の文字を見る。実測 42〜44 秒（iPhone。負荷 57〜80 の時の3回）
