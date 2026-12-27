@@ -222,6 +222,20 @@ import IkesuFeatures
         sound.finish()
     }
 
+    /// 音が一度も来ないまま入力が閉じたら、読み取りは途中の文字を一つも渡さない（音のゲートを、録音の側の判定とは別に見る）。ゲートを外すと、この試験が落ちる
+    func testSpeechHookSilentInputYieldsNoPartialPieces() async throws {
+        try write("speech.partials", "途中\n途中の文")
+        try write("speech", "最後")   // 確定の文（音が無くても、確定は届く）
+        let steps = HookRecognitionSteps(directory: folder)
+        let (stream, sound) = AsyncStream.makeStream(of: Int.self)
+        let inputs = TrackedInputs<Int>(base: stream, senderFinished: OSAllocatedUnfairLock(initialState: false), isClosed: { false })
+        sound.finish()   // 音を一つも渡さず、入力を閉じる
+        try await steps.analyze(inputs)
+        let partials = OSAllocatedUnfairLock(initialState: 0)
+        try await steps.readResults { piece in if !piece.isFinal { partials.withLock { $0 += 1 } } }
+        XCTAssertEqual(partials.withLock { $0 }, 0, "音が無いのに途中の文字を渡した")
+    }
+
     /// 途中の文字（speech.partials）は、確定の前に、行の順に届く
     func testSpeechHookPartialsReachTheEvents() async throws {
         try write("speech.partials", "途中\n途中の文")
