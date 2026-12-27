@@ -365,22 +365,24 @@ import IkesuLink
 
     // MARK: L8（ビューア）
 
-    /// L8: ビューア（ルートの上）が出ている → 0 通。PC A（machineOf("a") の source は "a"）から、html を取り終えて開く。
-    /// 取得の流し方は ViewerRig の fetch と同じ（meta・1片・end）。ビューアは、この窓の ScreenModels の viewer
+    /// L8: ビューア（ルートの上）が出ている → 0 通。PC A から画像を取り、中身を壊れた物にして開く（読めないので、ビューアは文だけを出す）。
+    /// 出ている事は、ビューアの文の目印（mark.viewer.message）が窓の上に見える事で確かめる。取得の流し方は ViewerRig の fetch と同じ
     func testL8ViewerOnRootGetsNoQ() async throws {
-        guard app.media.open(source: "a", locator: .path("/h"), kind: .html, name: "h.html", decisionId: nil) else {
+        let broken = Data("this is not a png".utf8)
+        guard app.media.open(source: "a", locator: .path("/i"), kind: .image, name: "bad.png", decisionId: nil) else {
             throw FakeFailure()
         }
         guard let sent = pcA.sent.last(where: { $0["type"]?.stringValue == "media_fetch" }),
               let rid = sent["request_id"]?.stringValue else { throw FakeFailure() }
-        pcA.emit(.message(jmsg("media_meta", ["request_id": .string(rid), "kind": .string("html"), "size": .int(Int64(htmlBytes.count)),
-                                              "mime": .string("text/html"), "name": .string("h.html")])))
-        pcA.emit(.message(jmsg("media_chunk", ["request_id": .string(rid), "index": .int(0), "data": .string(htmlBytes.base64EncodedString())])))
-        let sha = SHA256.hash(data: htmlBytes).map { String(format: "%02x", $0) }.joined()
+        pcA.emit(.message(jmsg("media_meta", ["request_id": .string(rid), "kind": .string("image"), "size": .int(Int64(broken.count)),
+                                              "mime": .string("image/png"), "name": .string("bad.png")])))
+        pcA.emit(.message(jmsg("media_chunk", ["request_id": .string(rid), "index": .int(0), "data": .string(broken.base64EncodedString())])))
+        let sha = SHA256.hash(data: broken).map { String(format: "%02x", $0) }.joined()
         pcA.emit(.message(jmsg("media_end", ["request_id": .string(rid), "sha256": .string(sha)])))
         try await waitFor { self.models.viewer.hasContent }
+        try await waitFor { self.hasMark("mark.viewer.message") }
         try await assertNoQWhileShown("L8 ビューア（ルート）") {
-            self.window.rootViewController?.presentedViewController != nil
+            self.window.rootViewController?.presentedViewController != nil && self.hasMark("mark.viewer.message")
         }
     }
 
@@ -430,10 +432,10 @@ import IkesuLink
         return nil
     }
 
-    /// L15: 入力欄にカーソルがある間に、設定・短いシートを出す。欄がまだ第一応答者かを記録し、
-    /// 欄が第一応答者なら、Return・Ctrl+Tab・CTRL+a（1文字）を欄へ渡す。PC A の 0x0D・0x09・0x01・0x71 はどれも0であること
+    /// L15: 入力欄にカーソルがある間に、設定・短いシートを出す。欄が第一応答者のままかを記録し、
+    /// 外付けキーの部品へ Return・Ctrl+Tab・CTRL+a を渡す。PC A の 0x0D・0x09・0x01 はどれも0であること（作り物の打鍵。実機の道は E2E で見る）
     /// 注: 欄の中の Return・Ctrl+Tab・CTRL の処理（InputLineView）は、作り物のキーでは通せない（欄へ直接渡すと落ちる）。ここで見るのは、部品が PC へ送らない事まで。欄の3つの道は層3。
-    func testL15FieldKeepsKeysOutOfThePc() async throws {
+    func testL15HardwareKeyPartSendsNothingWhileFieldEdits() async throws {
         let field = try XCTUnwrap(findTextField(window))
         window.makeKey()
         XCTAssertTrue(field.becomeFirstResponder(), "（前提）入力欄にカーソルが入る")
