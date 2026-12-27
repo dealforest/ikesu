@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -88,6 +89,9 @@ func TestLiveHandoffImporterRunningFailureRollsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitRead(t, dir, pane, rollbackMarker)
+	if times := readHandoffTimes(t, dir, 1); times[0].Error == "" || times[0].Panes != 1 {
+		t.Errorf("times of the failed handoff: %+v", times)
+	}
 }
 
 // LiveHandoff fixed.cfg (PendingInputsHandedOver): "running" arrives just
@@ -137,6 +141,21 @@ func TestLiveHandoffPendingInputsSurviveExpiredDeadline(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitServerExit(t, done)
+	times := readHandoffTimes(t, dir, 1)
+	if times[0].Error != "" || times[0].Panes != 1 || times[0].TerminalBytes == 0 {
+		t.Fatalf("times of the handoff: %+v", times)
+	}
+	var stages []string
+	var sum int64
+	for _, stage := range times[0].Stages {
+		stages, sum = append(stages, stage.Name), sum+stage.MS
+	}
+	if want := []string{"finish saves", "pause panes", "pack panes", "start new server", "send state", "restore panes in new server", "run new server"}; !slices.Equal(stages, want) {
+		t.Errorf("stages %q, want %q", stages, want)
+	}
+	if sum > times[0].TotalMS {
+		t.Errorf("the stages took %dms of %dms", sum, times[0].TotalMS)
+	}
 	var pong api.PongResult
 	apiOK(t, dir, api.MethodPing, api.EmptyParams{}, &pong)
 	if pong.Version != "test-importer" {

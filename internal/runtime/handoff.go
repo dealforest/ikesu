@@ -10,6 +10,8 @@ import (
 	"maps"
 	"os"
 	"sort"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -81,7 +83,6 @@ func (s *Supervisor) PauseHandoffContext(ctx context.Context) ([]PaneTransfer, [
 	}
 	s.mu.Unlock()
 	sort.Ints(ids)
-	var states []PaneTransfer
 	var files []*os.File
 	fail := func(err error) ([]PaneTransfer, []*os.File, error) {
 		for _, f := range files {
@@ -134,41 +135,104 @@ func (s *Supervisor) PauseHandoffContext(ctx context.Context) ([]PaneTransfer, [
 			}
 		}
 	}
-	for _, id := range ids {
+	s.handoffStage("pause panes")
+	states := make([]PaneTransfer, len(ids))
+	packed := make([]*os.File, len(ids))
+	err := eachPaneAtOnce(len(ids), func(i int) (err error) {
 		if err := ctx.Err(); err != nil {
-			return fail(err)
+			return err
 		}
-		p := s.Get(id)
-		if err := p.pauseWriterForHandoff(); err != nil {
-			return fail(err)
-		}
-		p.mu.Lock()
-		terminal, err := p.emu.MarshalHandoff()
-		if err != nil {
-			p.mu.Unlock()
-			return fail(err)
-		}
-		v := PaneTransfer{ID: id, PID: p.ShellPID(), Cwd: p.cwd, Argv: p.spawnArgv, Terminal: terminal, AgentOverride: p.agentOverride, GuardStarted: p.guardStarted, Modes: p.modes, Read: p.read.transfer()}
-		v.ShellStart = p.shellStart
-		v.Graphics, v.GraphicsEnabled, v.CellWidth, v.CellHeight = p.graphics, p.graphicsEnabled, p.cellWidth, p.cellHeight
-		v.TapState, v.TapBody, v.Clipboard = int(p.tap.state), p.tap.body, p.clipboard
-		if p.guard != nil {
-			g := p.guard.Transfer()
-			v.Guard = &g
-		}
-		p.mu.Unlock()
-		v.LastMailExternalInput = p.lastMailExternalInput.Load()
-		v.IdleActivityAt, v.IdleActivitySeq = p.IdleActivity()
-		v.Snapshot = p.Snapshot()
-		fd, err := unix.FcntlInt(uintptr(p.ptyFD), unix.F_DUPFD_CLOEXEC, 0)
-		if err != nil {
-			return fail(err)
-		}
-		files = append(files, os.NewFile(uintptr(fd), "handoff-pty"))
-		states = append(states, v)
+		states[i], packed[i], err = s.Get(ids[i]).packForHandoff()
+		return err
+	})
+	if err == nil {
+		err = ctx.Err() // canceled while the last panes were packed
 	}
+	for _, f := range packed {
+		if f != nil {
+			files = append(files, f)
+		}
+	}
+	if err != nil {
+		return fail(err)
+	}
+	s.handoffStage("pack panes")
 	return states, files, nil
 }
+
+// handoffPanesAtOnce bounds how many panes are packed or restored together.
+// Four take 40% of the time of one after another; more hardly help and hold
+// more unfinished copies (44 panes with 62,582 full rows, 10 cores).
+const handoffPanesAtOnce = 4
+
+// eachPaneAtOnce runs do for every index, a few together. After a failure no
+// further one starts, and the error is the first in pane order.
+func eachPaneAtOnce(n int, do func(i int) error) error {
+	errs := make([]error, n)
+	var next atomic.Int64
+	var failed atomic.Bool
+	var workers sync.WaitGroup
+	for range min(n, handoffPanesAtOnce) {
+		workers.Go(func() {
+			for !failed.Load() {
+				i := int(next.Add(1)) - 1
+				if i >= n {
+					return
+				}
+				if errs[i] = do(i); errs[i] != nil {
+					failed.Store(true)
+				}
+			}
+		})
+	}
+	workers.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// packForHandoff copies one paused pane and duplicates its PTY.
+func (p *Pane) packForHandoff() (PaneTransfer, *os.File, error) {
+	if err := p.pauseWriterForHandoff(); err != nil {
+		return PaneTransfer{}, nil, err
+	}
+	p.mu.Lock()
+	terminal, err := p.emu.MarshalHandoff()
+	if err != nil {
+		p.mu.Unlock()
+		return PaneTransfer{}, nil, err
+	}
+	v := PaneTransfer{ID: p.ID, PID: p.ShellPID(), Cwd: p.cwd, Argv: p.spawnArgv, Terminal: terminal, AgentOverride: p.agentOverride, GuardStarted: p.guardStarted, Modes: p.modes, Read: p.read.transfer()}
+	v.ShellStart = p.shellStart
+	v.Graphics, v.GraphicsEnabled, v.CellWidth, v.CellHeight = p.graphics, p.graphicsEnabled, p.cellWidth, p.cellHeight
+	v.TapState, v.TapBody, v.Clipboard = int(p.tap.state), p.tap.body, p.clipboard
+	if p.guard != nil {
+		g := p.guard.Transfer()
+		v.Guard = &g
+	}
+	p.mu.Unlock()
+	v.LastMailExternalInput = p.lastMailExternalInput.Load()
+	v.IdleActivityAt, v.IdleActivitySeq = p.IdleActivity()
+	v.Snapshot = p.Snapshot()
+	fd, err := unix.FcntlInt(uintptr(p.ptyFD), unix.F_DUPFD_CLOEXEC, 0)
+	if err != nil {
+		return PaneTransfer{}, nil, err
+	}
+	return v, os.NewFile(uintptr(fd), "handoff-pty"), nil
+}
+
+// OnHandoffStage, when set, is told the name of each finished stage.
+func (s *Supervisor) OnHandoffStage(report func(string)) { s.handoffReport = report }
+
+func (s *Supervisor) handoffStage(name string) {
+	if s.handoffReport != nil {
+		s.handoffReport(name)
+	}
+}
+
 func (s *Supervisor) ResumeHandoff() {
 	s.mu.Lock()
 	for _, p := range s.panes {
@@ -202,18 +266,38 @@ func (s *Supervisor) resumePaneLocked(p *Pane) {
 	p.resumeWriterAfterHandoff()
 }
 
-func (s *Supervisor) ImportHandoff(states []PaneTransfer, files []*os.File) error {
+func (s *Supervisor) ImportHandoff(states []PaneTransfer, files []*os.File) (err error) {
 	if len(states) != len(files) {
 		return fmt.Errorf("handoff PTY count mismatch")
 	}
+	panes := make([]*Pane, len(states))
+	defer func() {
+		if err == nil {
+			return
+		}
+		for _, p := range panes { // the supervisor does not own them yet
+			if p != nil {
+				p.closePTY()
+			}
+		}
+	}()
 	for i, v := range states {
-		p := s.newPane(v.ID, v.Cwd, 1, 1)
-		if err := p.installPTY(files[i]); err != nil {
+		panes[i] = s.newPane(v.ID, v.Cwd, 1, 1)
+		if err := panes[i].installPTY(files[i]); err != nil {
 			return err
 		}
-		if err := p.emu.UnmarshalHandoff(v.Terminal); err != nil {
-			return err
-		}
+	}
+	// The packed panes can be hundreds of megabytes: let go of each one once it
+	// is restored.
+	if err := eachPaneAtOnce(len(states), func(i int) error {
+		data := states[i].Terminal
+		states[i].Terminal = nil
+		return panes[i].emu.UnmarshalHandoff(data)
+	}); err != nil {
+		return err
+	}
+	for i, v := range states {
+		p := panes[i]
 		p.lastMailExternalInput.Store(v.LastMailExternalInput)
 		p.RestoreIdleActivity(v.IdleActivityAt, v.IdleActivitySeq)
 		p.importedPID = v.PID
