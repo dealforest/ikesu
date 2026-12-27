@@ -227,25 +227,52 @@ import IkesuFeatures
         let typed = await settle { panel.detail?.draft.text == "途中" }
         XCTAssertTrue(typed)
         let detail = panel.detail
-        // 閲覧のみの帯が足された（部品が1つ増え、並びの位置がずれる）
+        // 閲覧のみの帯が、詳細の部品に入るまで待つ（回答の目印は前から出ているので、目印では待たない）
         link.emit(.message(jmsg("snapshot", ["decisions": .array([decisionItem("d0", readOnly: true)])])))
-        let banner = await testMarkAppears("mark.decisions.answer", in: window)
-        XCTAssertNotNil(banner, "対照: 詳細が出ている")
+        try await waitFor { hasPart(panel.detail) { if case .readOnlyBanner = $0 { return true }; return false } }
         XCTAssertTrue(findTextView(in: window) === view, "閲覧のみの帯が足されても、同じ UITextView の実体")
         XCTAssertEqual(findTextView(in: window)?.text, "途中")
-        // 質問のラベルが足された（もう1つ増える）
-        guard case .object(var withQuestion) = decisionItem("d0") else { return XCTFail("形") }
+        // 質問のラベルが、詳細の部品に入るまで待つ（閲覧のみの帯は、そのまま残す）
+        guard case .object(var withQuestion) = decisionItem("d0", readOnly: true) else { return XCTFail("形") }
         withQuestion["question_label"] = .string("質問です")
         link.emit(.message(jmsg("snapshot", ["decisions": .array([.object(withQuestion)])])))
-        try await waitFor { panel.detail?.draft.text == "途中" }
-        let questionShown = await testMarkAppears("mark.decisions.answer", in: window)
-        XCTAssertNotNil(questionShown)
+        try await waitFor { hasPart(panel.detail) { if case .questionLabel = $0 { return true }; return false } }
+        XCTAssertTrue(hasPart(panel.detail) { if case .readOnlyBanner = $0 { return true }; return false }, "帯は残っている")
         XCTAssertTrue(findTextView(in: window) === view, "質問のラベルが足されても、同じ UITextView の実体")
         XCTAssertEqual(findTextView(in: window)?.text, "途中")
         XCTAssertTrue(panel.detail === detail, "同じ詳細のまま")
     }
 
     /// 開いた判断待ちは、読み上げの焦点を1回だけ入れる（詳細1つにつき1回）。別の判断待ちを開くと、新しい詳細で、また1回入る
+    /// 部品の名前（id）は、並びの番号ではなく部品の中身で決まる。閲覧のみの帯と質問のラベルが足された後も、
+    /// 足す前からあった同じ部品は、同じ id のまま。見出しの id は heading で、読み上げを始める部品は1つだけ。
+    /// （位置の番号に戻すと、帯が前に入った時に、足す前の部品の id が変わって、この試験が落ちる）
+    func testPartIdsStayWhenBannerAndQuestionLabelAreAdded() throws {
+        let before = DecisionPresentation.parts(item: decisionItem("d0"), locked: false, readOnly: false, connected: true)
+        guard case .object(var withQuestion) = decisionItem("d0", readOnly: true) else { return XCTFail("形") }
+        withQuestion["question_label"] = .string("質問です")
+        let after = DecisionPresentation.parts(item: .object(withQuestion), locked: false, readOnly: true, connected: true)
+        XCTAssertTrue(before.contains { if case .heading = $0 { return true }; return false }, "対照: 足す前に見出しがある")
+        XCTAssertTrue(after.contains { if case .readOnlyBanner = $0 { return true }; return false }, "前提: 足した後に帯がある")
+        XCTAssertTrue(after.contains { if case .questionLabel = $0 { return true }; return false }, "前提: 足した後に質問のラベルがある")
+
+        let beforeIndexed = DecisionDetailView.indexedParts(before)
+        let afterIndexed = DecisionDetailView.indexedParts(after)
+        for old in beforeIndexed {
+            let same = try XCTUnwrap(afterIndexed.first { $0.part == old.part }, "足した後も同じ部品がある: \(old.part)")
+            XCTAssertEqual(same.id, old.id, "足す前からあった部品の id が、足した後も同じ: \(old.part)")
+        }
+        let headings = afterIndexed.filter { if case .heading = $0.part { return true }; return false }
+        XCTAssertEqual(headings.map(\.id), ["heading"], "見出しの id は heading")
+        XCTAssertEqual(afterIndexed.filter(\.spokenStart).count, 1, "読み上げを始める部品は1つだけ")
+        XCTAssertEqual(afterIndexed.first(where: \.spokenStart)?.id, "heading", "読み上げは見出しから")
+    }
+
+    /// 詳細の部品に、条件に合う物があるか（見る物の名前は、試験の中で決める）
+    private func hasPart(_ detail: DecisionDetailModel?, _ match: (DecisionPart) -> Bool) -> Bool {
+        detail?.parts.contains(where: match) ?? false
+    }
+
     func testHeadingFocusIsGivenOncePerDetail() async throws {
         let (app, _, _, panel, voice) = try await fixture([decisionItem("d0"), decisionItem("d1")])
         panel.open(id: app.store.items[0].id)
