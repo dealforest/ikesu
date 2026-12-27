@@ -286,23 +286,19 @@ import IkesuLink
 
     // MARK: L9・L10（替える・閉じる途中）
 
-    /// 途中の記録: 渡した回数・届いた通数（上に物が出ていた間と、出ていなくなった後）・部品が第一応答者だった回数・最初の届きまでの時間
+    /// 途中の記録: 渡した回数・届いた通数（上に物が出ていた間と、出ていなくなった後）・部品が第一応答者だった回数・
+    /// 最初に届いた後に届かなかった回数
     private struct Transit {
         var presses = 0
         var controllerFirst = 0
         var arrivedWhileVisible = 0
         var arrivedAfter = 0
-        var firstArrivalMs: Int?
-        var doneMs = 0
-    }
-
-    private func ms(since start: ContinuousClock.Instant) -> Int {
-        Int((ContinuousClock.now - start) / .milliseconds(1))
+        var droppedAfterFirst = 0
     }
 
     /// 替える・閉じる途中を、done が成り立つまで毎回渡す（10ms ごと。上限は3秒の、状態を見る待ち）。
     /// 1回ごとに、その時に上の物が窓に出ていたか・届いた通数・第一応答者の型を記録する
-    private func pressThrough(since start: ContinuousClock.Instant = .now, until done: () -> Bool) async throws -> Transit {
+    private func pressThrough(until done: () -> Bool) async throws -> Transit {
         var t = Transit()
         let deadline = ContinuousClock.now + .seconds(3)
         while !done() {
@@ -315,12 +311,52 @@ import IkesuLink
             t.presses += 1
             if arrived > 0 {
                 if visible { t.arrivedWhileVisible += arrived } else { t.arrivedAfter += arrived }
-                if t.firstArrivalMs == nil { t.firstArrivalMs = ms(since: start) }
+            } else if t.arrivedWhileVisible + t.arrivedAfter > 0 {
+                t.droppedAfterFirst += 1
             }
             try? await Task.sleep(for: .milliseconds(10))
         }
-        t.doneMs = ms(since: start)
         return t
+    }
+
+    /// 閉じ始めた後の打鍵の決まり（DESIGN.md の外付けキーボードの節）: 閉じる操作の後、画面が動き終わる前から、打った字は A へ届く。
+    /// 1打以上届き、最初に届いた後は1打も落ちず、B へは届かず、閉じた後の1打も A に1つ届く
+    private func assertKeysReachPcWhileClosing(_ label: String, close: () -> Void) async throws {
+        try await waitFor { self.window.rootViewController?.presentedViewController != nil }
+        let settled = (try? await waitFor { !(self.firstResponder() is HardwareKeyController) }) != nil
+        XCTAssertTrue(settled, "\(label): ② 出ている間、第一応答者は外付けキーの部品ではない")
+        close()
+        let t = try await pressThrough { self.window.rootViewController?.presentedViewController == nil }
+        await settle()
+        XCTAssertGreaterThan(t.presses, 0, "\(label): 閉じ途中に1打も渡せなかった")
+        XCTAssertGreaterThanOrEqual(t.arrivedWhileVisible + t.arrivedAfter, 1, "\(label): 閉じ始めた後の打鍵が A に1つも届かない")
+        XCTAssertEqual(t.droppedAfterFirst, 0, "\(label): 最初に届いた後に、届かなかった打鍵がある")
+        XCTAssertEqual(qCount(pcB), 0, "\(label): 閉じ始めた後の打鍵が B に届いた")
+        // 閉じ切った後、待ちが解けて1打が A に1つ届く
+        try await waitFor { self.firstResponder() is HardwareKeyController }
+        let before = qCount(pcA)
+        pressQ()
+        await settle()
+        XCTAssertEqual(qCount(pcA), before + 1, "\(label): 閉じた後の1打が A に1つ届く")
+    }
+
+    /// 閉じ始めた後の打鍵: 設定（入口は app.closeSettings）
+    func testL10SettingsClosingSendsKeysToPc() async throws {
+        app.openSettings()
+        try await assertKeysReachPcWhileClosing("L10 設定") { self.app.closeSettings() }
+    }
+
+    /// 閉じ始めた後の打鍵: 狭い幅のパネル（入口は app.setDecisionsShown(false)）
+    func testL10NarrowPanelClosingSendsKeysToPc() async throws {
+        widthBox.width = .compact
+        app.setDecisionsShown(true)
+        try await assertKeysReachPcWhileClosing("L10 狭い幅のパネル") { self.app.setDecisionsShown(false) }
+    }
+
+    /// 閉じ始めた後の打鍵: 短いシート（PC 名の一覧。入口は app.setMachineListShown(false)）
+    func testL10PcListClosingSendsKeysToPc() async throws {
+        app.setMachineListShown(true)
+        try await assertKeysReachPcWhileClosing("L10 PC 名の一覧") { self.app.setMachineListShown(false) }
     }
 
     /// L9（交代）(a): 長押しのメニューの中身が出ている → PC の一覧（ikesu のメニュー）に替わる。替える途中は、ずっと止まっている
@@ -328,9 +364,8 @@ import IkesuLink
         models.touch.longPress(col: 1, row: 1)
         let menuUp = await testMarkAppears("mark.screen.shortSheet", in: window)
         XCTAssertNotNil(menuUp, "（前提）長押しのメニューが出ている")
-        let start = ContinuousClock.now
         emitSignal(menuJSON(["a", "b"]))
-        let t = try await pressThrough(since: start) { self.nativeMarkID() != nil }
+        let t = try await pressThrough { self.nativeMarkID() != nil }
         await settle()
         XCTAssertGreaterThan(t.presses, 0, "L9 (a): 替える途中に1打も渡せなかった")
         XCTAssertEqual(t.arrivedWhileVisible + t.arrivedAfter, 0, "L9 (a): 替える途中に 0x71 が PC A へ届いた")
@@ -342,9 +377,8 @@ import IkesuLink
         emitSignal(menuJSON(["a", "b"]))
         _ = try await pressThrough { self.nativeMarkID() != nil }
         let menuMark = nativeMarkID()
-        let start = ContinuousClock.now
         emitSignal(dialogJSON())
-        let t = try await pressThrough(since: start) { self.nativeMarkID() != nil && self.nativeMarkID() != menuMark }
+        let t = try await pressThrough { self.nativeMarkID() != nil && self.nativeMarkID() != menuMark }
         await settle()
         XCTAssertGreaterThan(t.presses, 0, "L9 (b): 替える途中に1打も渡せなかった")
         XCTAssertEqual(t.arrivedWhileVisible + t.arrivedAfter, 0, "L9 (b): 替える途中に 0x71 が PC A へ届いた")
@@ -355,9 +389,8 @@ import IkesuLink
         widthBox.width = .compact
         app.setDecisionsShown(true)
         try await waitFor { self.window.rootViewController?.presentedViewController != nil }
-        let start = ContinuousClock.now
         app.openSettings()
-        let t = try await pressThrough(since: start) { self.hasMark("mark.settings.deviceLine") }
+        let t = try await pressThrough { self.hasMark("mark.settings.deviceLine") }
         await settle()
         XCTAssertGreaterThan(t.presses, 0, "L9 (c): 替える途中に1打も渡せなかった")
         XCTAssertEqual(t.arrivedWhileVisible + t.arrivedAfter, 0, "L9 (c): 替える途中に 0x71 が PC A へ届いた")
@@ -455,6 +488,7 @@ import IkesuLink
                 target?.pressesEnded(press, with: nil)
             }
             await settle()
+            print("KeyLeakTests L15 \(label): 欄が第一応答者=\(field.isFirstResponder) 渡した相手=\(String(describing: target.map { type(of: $0) })) PC A への届き=\(self.countBytes(self.pcA, [0x0D, 0x09, 0x01, 0x71]) - before)")
             XCTAssertEqual(self.countBytes(self.pcA, [0x0D, 0x09, 0x01, 0x71]), before, "\(label): 欄にカーソルがある間、Return・Ctrl+Tab・CTRL+a を PC へ送らない")
         }
         // 欄にカーソルがあるまま、何も出ていない
