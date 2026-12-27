@@ -1395,12 +1395,14 @@ struct NotReady: Error {}
         let recording = Recording(platform: fake, port: TranscriptionRun(steps: steps), registry: adapter)
         let started = try start(recording)
         try feedOneFrame(fake.tapBlock)
-        let failedAndStopped = await waitUntil { steps.cancelCount == 1 }   // 認識が自分で失敗し、認識器が止められた
-        XCTAssertTrue(failedAndStopped, "認識の失敗が、認識器を止めていない")
         // 本物の run は port.begin・port.cancel を記録しないので、記録は録音装置の片付けだけ（1回分）
         let record = ["deactivation.observe", "session.activate", "tap.install", "engine.start",
                       "deactivation.stop", "tap.remove", "engine.stop", "session.restore"]
-        XCTAssertEqual(fake.log.all, record, "失敗の時の片付けの記録が、1回分ではない")
+        // 片付けの記録が揃うまで待つ（認識器を止める依頼は、片付けより先に出ることがある）
+        let cleaned = await waitUntil { fake.log.all == record }
+        XCTAssertTrue(cleaned, "失敗の時の片付けの記録が、揃わなかった: \(fake.log.all)")
+        let stopped = await waitUntil { steps.cancelCount == 1 }   // 認識器を止める依頼は、片付けより後に届くことがある
+        XCTAssertTrue(stopped, "認識の失敗が、認識器を止めていない")
         started.cancel()   // 失敗と取り消しが続けて起きても、片付けは1回（記録の全体が変わらない）
         started.cancel()
         XCTAssertEqual(fake.log.all, record, "取り消しの後に、片付けの記録が増えた")
