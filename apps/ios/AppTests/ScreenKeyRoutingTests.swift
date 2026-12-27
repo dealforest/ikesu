@@ -113,11 +113,18 @@ import IkesuProtocol
     }
 
     /// 1打（押して、離す）。送るかどうかは、部品が pressesBegan で決める
-    private func press() {
+    /// 今の窓の外付けキーの部品で押す。部品が無ければ失敗（古い部品へ打たない）
+    private func press() throws {
         let set: Set<UIPress> = [FakeKeyPress(key: fakeKey("a", usage: .keyboardA))]
-        let current = findController(window.rootViewController) ?? controller!
+        let current = try XCTUnwrap(findController(window.rootViewController), "今の窓に外付けキーの部品がある")
         current.pressesBegan(set, with: nil)
         current.pressesEnded(set, with: nil)
+    }
+
+    /// 送られるはずの所で使う: 今の部品が第一応答者になるまで待ってから押す
+    private func pressWhenReady() async throws {
+        try await waitFor { self.currentController()?.isFirstResponder == true }
+        try press()
     }
 
     /// 今の窓の外付けキーの部品（画面が作り直された後も、今のものを探す）
@@ -128,8 +135,12 @@ import IkesuProtocol
     /// 機械の鍵を解く（顔・指紋の署名 → 通った → 画面を開き直す。PC が screen_opened で応える）
     private func unlockMachineAndReopenScreen() async throws {
         let signed = world.key.signing.calls
+        let operates = link.sent.filter { $0["type"]?.stringValue == "operate" }.count
         app.unlockTapped()
-        try await waitFor { self.world.key.signing.calls == signed + 1 && self.link.sent.contains { $0["type"]?.stringValue == "operate" } }
+        // 認証し直す前の operate が1つ増え、待っている（awaitingOperateOK）になってから、operate_ok を返す
+        try await waitFor { self.world.key.signing.calls == signed + 1
+            && self.link.sent.filter { $0["type"]?.stringValue == "operate" }.count == operates + 1
+            && self.app.connections.sources["a"]?.auth == .awaitingOperateOK }
         link.emit(.message(jmsg("operate_ok")))
         try await waitFor { self.app.connections.sources["a"]?.auth == .operable }
         // 機械の鍵で画面が閉じている（番号が無い）。開け直すと、アプリが screen_open を送っている。PC がそれに応える（setUp と同じ手順）
@@ -183,13 +194,13 @@ import IkesuProtocol
     /// 広い幅で判断待ちを開いた後も、押したキーは PC へ1件届く（対照: 開く前も届く）
     func testOpeningDetailBesideTerminalKeepsHardwareKeysGoingToThePC() async throws {
         let before = sentInputs()
-        press()
+        try await pressWhenReady()
         XCTAssertEqual(sentInputs(), before + 1, "対照: 開く前は、PC へ1件届く")
         widthBox.width = .regular
         try await showDecision([decision("d0")])
         XCTAssertFalse(app.ui.compactWidth, "前提: 広い幅で、パネルは右の列")
         let shown = sentInputs()
-        press()
+        try await pressWhenReady()
         XCTAssertEqual(sentInputs(), shown + 1, "広い幅で判断待ちを開いた後も、1件届く")
     }
 
@@ -199,12 +210,12 @@ import IkesuProtocol
         try await showDecision([decision("d0")])
         let view = try XCTUnwrap(findCommentView(), "対照: コメントの欄がある")
         let open = sentInputs()
-        press()
+        try await pressWhenReady()
         XCTAssertEqual(sentInputs(), open + 1, "対照: 編集の前は、PC へ届く")
         XCTAssertTrue(view.becomeFirstResponder(), "前提: コメントの欄に入力が入る")
         try await waitFor { self.app.ui.commentFocused }
         let editing = sentInputs()
-        press()
+        try press()
         XCTAssertEqual(sentInputs(), editing, "コメントの編集の間は、PC へ届かない")
         XCTAssertTrue(view.resignFirstResponder())
         try await waitFor { !self.app.ui.commentFocused }
@@ -212,7 +223,7 @@ import IkesuProtocol
         controller.takeKeys()
         try await waitFor { self.controller.canBecomeFirstResponder }
         let left = sentInputs()
-        press()
+        try await pressWhenReady()
         XCTAssertEqual(sentInputs(), left + 1, "端末を押した後は、また届く")
     }
 
@@ -223,14 +234,14 @@ import IkesuProtocol
         let sheet = await settle { self.window.rootViewController?.presentedViewController != nil }
         XCTAssertTrue(sheet, "前提: 狭い幅では、判断待ちがシートで出ている")
         let shown = sentInputs()
-        press()
+        try press()
         XCTAssertEqual(sentInputs(), shown, "シートの間は、PC へ届かない")
         app.setDecisionsShown(false)
         try await waitFor { self.window.rootViewController?.presentedViewController == nil }
         try await waitFor { self.controller.canBecomeFirstResponder }   // 送る判断になるまで待つ（端末は押さない）
         await settle()
         let closed = sentInputs()
-        press()
+        try await pressWhenReady()
         XCTAssertEqual(sentInputs(), closed + 1, "閉じたら、届く")
     }
 
@@ -239,12 +250,12 @@ import IkesuProtocol
         widthBox.width = .regular
         try await showDecision([decision("d0")])
         let before = sentInputs()
-        press()
+        try await pressWhenReady()
         XCTAssertEqual(sentInputs(), before + 1, "対照: 見出しだけになる前は、届く")
         link.emit(.message(jmsg("snapshot", ["decisions": .array([decision("d0", locked: true)])])))
         try await waitFor { self.models.panel.detail?.locked == true }
         let after = sentInputs()
-        press()
+        try await pressWhenReady()
         XCTAssertEqual(sentInputs(), after + 1, "見出しだけになっても、前と同じく届く")
     }
 
@@ -253,18 +264,18 @@ import IkesuProtocol
         widthBox.width = .regular   // 広い幅（PC の画面と横に並ぶ）
         try await showDecision([decision("d0")])
         let open = sentInputs()
-        press()
+        try await pressWhenReady()
         XCTAssertEqual(sentInputs(), open + 1, "対照: 閉じる前は、届く")
         // 試験が閉じるのではなく、施錠の通知だけで詳細が閉じる
         link.emit(.message(jmsg("operate_expired")))
         try await waitFor { self.models.panel.detail == nil }
         let locked = sentInputs()
-        press()
+        try press()
         XCTAssertEqual(sentInputs(), locked, "施錠の間は、打っても PC へ届かない")
         try await unlockMachineAndReopenScreen()
         try await waitFor { self.currentController()?.isFirstResponder == true }
         let after = sentInputs()
-        press()
+        try await pressWhenReady()
         XCTAssertEqual(sentInputs(), after + 1, "解錠の後、第一応答者になってから打つと届く")
     }
 
@@ -281,19 +292,19 @@ import IkesuProtocol
         try await unlockMachineAndReopenScreen()
         await settle()
         let before = sentInputs()
-        press()
+        try press()
         XCTAssertEqual(sentInputs(), before, "編集の後の解錠では、端末を押すまで届かない")
         currentController()?.takeKeys()
         try await waitFor { self.currentController()?.isFirstResponder == true }
         let tapped = sentInputs()
-        press()
+        try await pressWhenReady()
         XCTAssertEqual(sentInputs(), tapped + 1, "端末を押した後は届く")
     }
 
     /// 何も出ていない時は、外付けキーを PC へ送る（以降の試験の基準）
     func testHardwareKeySendsWhenNothingIsShown() async throws {
         let before = sentInputs()
-        press()
+        try await pressWhenReady()
         XCTAssertEqual(sentInputs(), before + 1, "何も出ていない画面では、1通送る")
     }
 
@@ -303,7 +314,7 @@ import IkesuProtocol
         try await waitFor { app.overlayHost == .waiting }
         await settle()
         let shown = sentInputs()
-        press()
+        try press()
         XCTAssertEqual(sentInputs(), shown, "短いシートが出ている間は、PC へ送らない")
 
         app.setMachineListShown(false)
@@ -312,7 +323,7 @@ import IkesuProtocol
         try await waitFor { self.models.input.terminalChosen }
         await settle()
         let closed = sentInputs()
-        press()
+        try await pressWhenReady()
         XCTAssertEqual(sentInputs(), closed + 1, "閉じたら、また送る")
     }
 
@@ -322,7 +333,7 @@ import IkesuProtocol
         try await waitFor { app.overlayHost == .settings }
         await settle()
         let shown = sentInputs()
-        press()
+        try press()
         XCTAssertEqual(sentInputs(), shown, "設定が出ている間は、PC へ送らない")
 
         app.closeSettings()
@@ -331,7 +342,7 @@ import IkesuProtocol
         try await waitFor { self.models.input.terminalChosen }
         await settle()
         let closed = sentInputs()
-        press()
+        try await pressWhenReady()
         XCTAssertEqual(sentInputs(), closed + 1, "設定を閉じたら、また送る")
     }
 
@@ -342,7 +353,7 @@ import IkesuProtocol
         try await waitFor { self.pickerIsPresented() }
         await settle()
         let shown = sentInputs()
-        press()
+        try press()
         XCTAssertEqual(sentInputs(), shown, "選ぶ画面が出ている間は、PC へ送らない")
     }
 
@@ -352,7 +363,7 @@ import IkesuProtocol
         try await waitFor { link.sent.contains { $0["type"]?.stringValue == "screen_open" } && app.screen.screenId == nil }
         await settle()
         let before = sentInputs()
-        press()
+        try press()
         XCTAssertEqual(sentInputs(), before, "画面が開いていない間は、外付けキーを送らない")
     }
 }
