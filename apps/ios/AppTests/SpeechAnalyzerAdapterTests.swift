@@ -844,6 +844,47 @@ struct NotReady: Error {}
         XCTAssertEqual(fake.port(1).cancelCount, 0, "登録された後の録音が、取り消された")
     }
 
+    /// 断られた券は使い切り。認識器を1回だけ止め、知らせは出さず、後の破棄・2回目の開始は、認識器にも装置にも触らない（V4 指摘3）
+    func testRefusedTicketIsSingleUseAndTouchesNothingAfter() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let first = try await readyRecording(adapter)
+        let refused = try await readyRecording(adapter)
+        var events = 0
+        var refusal: (any Error)?
+        fake.duringActivate = {
+            fake.duringActivate = nil
+            do { _ = try refused.start(onEvent: { _ in events += 1 }) } catch { refusal = error }
+        }
+        _ = try start(first)   // 始めている最中に、もう1つの券が登録を頼む（断られる）
+        XCTAssertEqual(refusal.map { SpeechAnalyzerAdapter.text(of: $0) }, "音声認識の準備ができていません", "始めている最中の持ち主を、断らなかった")
+        XCTAssertEqual(fake.port(1).cancelCount, 1, "断られた券の認識器が、1回止まっていない")
+        XCTAssertEqual(events, 0, "断られた券が、知らせを出した")
+        fake.log.clear()
+        refused.discard()
+        XCTAssertThrowsError(try start(refused), "使い切りの券が、もう一度始まった")
+        XCTAssertEqual(fake.port(1).cancelCount, 1, "破棄や2回目の開始が、認識器をもう一度止めた")
+        XCTAssertEqual(fake.log.all, [], "使い切りの券が、装置に触った")
+        XCTAssertEqual(events, 0, "使い切りの券が、後から知らせを出した")
+    }
+
+    /// 登録の途中で取り消されたら、装置は始まらず、片付けは1回。取り消しの結果は取り消しのまま（V4 指摘4）
+    func testCancelDuringRegisterStartsNoDeviceAndCleansOnce() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let first = try await readyRecording(adapter)
+        let second = try await readyRecording(adapter)
+        _ = try start(first)
+        fake.log.clear()
+        fake.duringRemoveTap = {   // 前の録音を片付けている最中（登録の途中）に、後の録音を取り消す
+            fake.duringRemoveTap = nil
+            second.cancel()
+        }
+        XCTAssertThrowsError(try start(second), "登録の途中で取り消された録音が、始まった")
+        XCTAssertEqual(fake.log.all.filter { startOrder.contains($0) }, [], "取り消された録音が、装置を始めた")
+        XCTAssertEqual(fake.port(1).cancelCount, 1, "取り消された録音の認識器が、1回止まっていない")
+    }
+
     /// 録音の取っ手を全部手放すと、途中の文字を読む Task も止まる（流れを読み続けない）（V5a 指摘10）
     func testDroppingRecordingCancelsItsPartialTask() async throws {
         let fake = FakeAnalyzerPlatform()
