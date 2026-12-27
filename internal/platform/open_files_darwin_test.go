@@ -63,9 +63,10 @@ func TestOpenJSONLFilesMatchesLsof(t *testing.T) {
 	removed := createFile(t, filepath.Join(dir, "removed.jsonl"))
 	files := []*os.File{createFile(t, filepath.Join(dir, "a.jsonl")), createFile(t, filepath.Join(dir, "with space.jsonl")),
 		createFile(t, filepath.Join(dir, "notes.txt")), removed}
-	// More descriptors than one listing asks for at first.
+	// More descriptors than one listing asks for at first, and fewer than the 256 a
+	// shell may allow.
 	many := createFile(t, filepath.Join(dir, "many.log"))
-	for range 300 {
+	for range 100 {
 		files = append(files, many)
 	}
 	reader, writer, err := os.Pipe()
