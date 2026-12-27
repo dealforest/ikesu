@@ -690,6 +690,52 @@ final class AnswerFlowTests: XCTestCase {
         XCTAssertNil(detail.answerSummary, "確認待ちは、鍵を挟んでも出さない")
     }
 
+    /// 確認待ち（unknown）の後に、認証が切れ（operate_expired）、認証し直して（operate_ok）、本文付きの snapshot が戻ってから詳細を開き直すと、
+    /// 確認待ちのまま（同じ sequence）・鍵はかからず・要約は出ず・「保存状態を確認」が押せる（DESIGN.md の「回答の状態ごとの操作」の表の unknown の行）。
+    /// 施錠の間は、前の詳細と下書きが消えている（開き直した見出しだけの詳細は、下書きが空で、押せない）
+    @MainActor func testAnswerSummaryStaysHiddenAfterUnknownThenExpiredThenReauth() async throws {
+        let (app, w) = startedApp()
+        let link = try await addOperable(app, w, machineOf("A"))
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([ansDetailItem(options: [("o1", "承認")])])])))
+        try await waitFor { app.store.items.count == 1 }
+        let panel = DecisionsPanelModel(app: app)
+        app.setDecisionsShown(true)
+        panel.open(id: "A~d1")
+        let detail = try XCTUnwrap(panel.detail)
+        detail.toggle(option: "o1")
+        ansSetDraft(detail, text: "理由")
+        detail.answer(voiceBusy: false)
+        try await waitFor { ansSent(link, "answer").count == 1 }
+        let seq = try XCTUnwrap(ansSent(link, "answer").first?.string("sequence"))
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("unknown")])))
+        try await waitFor { app.answers.status(for: "A~d1") == .unknown(sequence: seq) }
+        XCTAssertNil(detail.answerSummary, "対照: 確認待ちの間は出ない")
+
+        link.emit(.message(jmsg("operate_expired")))
+        try await waitFor { app.connections.sources["A"]?.auth == .headingsOnly }
+        XCTAssertFalse(panel.detail === detail, "施錠で、前の詳細は閉じている（前の詳細の下書きを、もう使わない）")
+        panel.open(id: "A~d1")
+        let locked = try XCTUnwrap(panel.detail)
+        XCTAssertTrue(locked.locked, "対照: 鍵の間は見出しだけ")
+        XCTAssertEqual(locked.draft.text, "", "施錠で、下書きは消えている")
+        XCTAssertFalse(locked.canAnswer, "鍵の間は、回答を押せない")
+
+        let signed = w.key.signing.calls
+        app.unlockTapped()
+        try await waitFor { w.key.signing.calls == signed + 1 && ansSent(link, "operate").count >= 1 }
+        link.emit(.message(jmsg("operate_ok")))
+        try await waitFor { app.connections.sources["A"]?.auth == .operable }
+        // operate_ok の後は、本文が戻る（snapshot）まで見出しだけ。戻ってから開き直す
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([ansDetailItem(options: [("o1", "承認")])])])))
+        try await waitFor { !locked.locked }
+        panel.open(id: "A~d1")
+        let reopened = try XCTUnwrap(panel.detail)
+        XCTAssertFalse(reopened.locked, "本文が戻ったので、鍵はかからない")
+        XCTAssertEqual(reopened.status, .unknown(sequence: seq), "確認待ちのまま（同じ sequence）")
+        XCTAssertNil(reopened.answerSummary, "確認待ちの要約は出ない")
+        XCTAssertTrue(reopened.canAnswer, "確認待ちは、本文が戻れば「保存状態を確認」を押せる（操作できるとき）")
+    }
+
     /// 送って結果を待っている間に切れた（再接続待ち）時は、要約を出さない
     @MainActor func testAnswerSummaryIsNilWhileAwaitingReconnect() async throws {
         let (app, link, detail) = try await ansDetail([ansDetailItem(options: [("o1", "承認")])])

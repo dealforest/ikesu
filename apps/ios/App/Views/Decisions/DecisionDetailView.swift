@@ -31,7 +31,12 @@ struct DecisionDetailView: View {
     }
 
     @Environment(\.dynamicTypeSize) private var typeSize
+    @AccessibilityFocusState(for: .voiceOver) private var spokenHeading: Bool   // 読み上げを、質問の見出し（鍵の時は鍵の見出し）から始める
+    @Environment(\.noticeHeight) private var noticeHeight   // 重ねている物（取得の表示・知らせ）の高さ。固定しない時、末尾をその上まで上げる
+    /// 一度付いた余白の高さ。大きい時だけ書き換え、この詳細を閉じるまで減らさない（知らせが消えても、本文の末尾が動かないように）
+    @State private var reservedHeight = 0.0
     @State private var visibleHeight = 0.0     // キーボードを除いた、見えている高さ（バーの外側で測る）
+    @State private var barHeight = 0.0         // 固定した回答のバーの高さ（重なりを避けるために、重ねる側へ知らせる）
     private var barPinned: Bool {
         AnswerBar.pinned(visibleHeight: visibleHeight, accessibilitySize: typeSize.isAccessibilitySize)
     }
@@ -42,7 +47,13 @@ struct DecisionDetailView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     ForEach(indexedParts(parts)) { keyed in
-                        partView(keyed.part)
+                        if keyed.spokenStart {
+                            partView(keyed.part)
+                                .accessibilityAddTraits(.isHeader)
+                                .accessibilityFocused($spokenHeading)
+                        } else {
+                            partView(keyed.part)
+                        }
                     }
                     OptionRows(detail: detail, rows: detail.optionRows)
                     if let guide = detail.multiSelectGuide {
@@ -65,6 +76,10 @@ struct DecisionDetailView: View {
                         }
                         if !barPinned { answerButtons }   // 固定しない時だけ、本文の末尾に出す
                     }
+                    // 固定しない時は、取得の表示・知らせの高さの分だけ、末尾を上へ上げる（末尾まで動かしても、ボタンが重ねる物の下に隠れないように）
+                    if !barPinned && reservedHeight > 0 {
+                        Color.clear.frame(height: reservedHeight + 16)
+                    }
                 }
                 .padding()
             }
@@ -74,7 +89,9 @@ struct DecisionDetailView: View {
             }
         }
         .safeAreaBar(edge: .bottom, spacing: 0) {
-            if !detail.locked && barPinned { answerBar }
+            if !detail.locked && barPinned {
+                answerBar.onGeometryChange(for: Double.self) { $0.size.height } action: { barHeight = $0 }
+            }
         }
         .scrollEdgeEffectStyle(.hard, for: .bottom)
         // safeAreaBar の外側で測る。内側で測ると、バーの高さの分だけ縮んで、固定と解除を行き来する
@@ -82,11 +99,19 @@ struct DecisionDetailView: View {
             Double(proxy.size.height - proxy.safeAreaInsets.top - proxy.safeAreaInsets.bottom)
         } action: { visibleHeight = $0 }
         .onChange(of: commentFocused) { _, on in app.setCommentFocused(on) }
+        // 読み上げの焦点は、この2か所だけで動かす（開いた時に1回。鍵がかかった・開いた時）。並びや幅の変化では動かさない
+        .task { if !detail.headingFocusGiven { detail.headingFocusGiven = true; spokenHeading = true } }
+        .onChange(of: detail.locked) { _, _ in spokenHeading = true }
+        .onChange(of: noticeHeight, initial: true) { _, now in if now > reservedHeight { reservedHeight = now } }
         .onDisappear { app.setCommentFocused(false) }
+        // 固定している間だけ、バーの高さを重ねる側（OverlayPresenter）へ知らせる。固定しない・鍵・閉じた時は 0
+        .preference(key: AnswerBarHeight.self, value: !detail.locked && barPinned ? barHeight : 0)
     }
 
     private func indexedParts(_ parts: [DecisionPart]) -> [IndexedPart] {
-        parts.enumerated().map { IndexedPart(index: $0.offset, part: $0.element) }
+        let keys = DecisionPresentation.partKeys(parts)
+        let start = DecisionPresentation.spokenStart(parts)
+        return parts.enumerated().map { IndexedPart(key: keys[$0.offset], part: $0.element, spokenStart: $0.offset == start) }
     }
 
     @ViewBuilder
@@ -115,6 +140,7 @@ struct DecisionDetailView: View {
                     .font(.system(.body, design: .monospaced))
                     .foregroundStyle(.red)
                     .textSelection(.enabled)
+                    .speechAlwaysIncludesPunctuation()
             } else {
                 Text(Self.linkified(text)).textSelection(.enabled)
             }
@@ -123,6 +149,7 @@ struct DecisionDetailView: View {
                 .font(.system(.body, design: .monospaced))
                 .foregroundStyle(.green)
                 .textSelection(.enabled)
+                .speechAlwaysIncludesPunctuation()
         case .detail(let text):
             Text(Self.linkified(text)).textSelection(.enabled)
         case .warning(let text):
@@ -144,11 +171,13 @@ struct DecisionDetailView: View {
                 .foregroundStyle(unit.flagged ? Color.red : Color.primary)
                 .lineLimit(unit.flagged ? nil : 2)
                 .textSelection(.enabled)
+                .speechAlwaysIncludesPunctuation()
             ForEach(Array(unit.variables.enumerated()), id: \.offset) { _, variable in
                 Text(variable)
                     .font(.system(.body, design: .monospaced))
                     .foregroundStyle(.green)
                     .textSelection(.enabled)
+                    .speechAlwaysIncludesPunctuation()
             }
             ForEach(Array(unit.notes.enumerated()), id: \.offset) { _, note in
                 Text(note).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
@@ -270,11 +299,12 @@ struct DecisionDetailView: View {
     }
 }
 
-/// ForEach 用。中身に id が無いので、並びの番号で見分ける
+/// ForEach 用。部品の名前（DecisionPresentation.partKeys）で見分ける。並びが変わっても、同じ部品は同じ id
 struct IndexedPart: Identifiable {
-    let index: Int
+    let key: String                 // 並びが変わっても変わらない名前（DecisionPresentation.partKeys）
     let part: DecisionPart
-    var id: Int { index }
+    let spokenStart: Bool           // 読み上げを始める部品か
+    var id: String { key }
 }
 
 /// ForEach 用。並びの番号と id を組にして見分ける
@@ -282,4 +312,15 @@ struct IndexedMedia: Identifiable {
     let index: Int
     let row: MediaRow
     var id: String { "\(index)\u{0}\(row.id)" }
+}
+
+extension EnvironmentValues {
+    /// 重ねている物（取得の表示・一時の知らせ）の高さ（pt）。0 = 重ねていない。OverlayPresenter が渡す
+    @Entry var noticeHeight: Double = 0
+}
+
+/// 固定した回答のバーの高さ。取得の表示・知らせを、バーの上へ持ち上げるために使う（0 = バーなし）
+struct AnswerBarHeight: PreferenceKey {
+    static let defaultValue = 0.0
+    static func reduce(value: inout Double, nextValue: () -> Double) { value = max(value, nextValue()) }
 }

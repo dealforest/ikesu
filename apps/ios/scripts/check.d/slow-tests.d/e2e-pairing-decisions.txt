@@ -4,5 +4,6 @@ IkesuE2ETests.S01PairingTests/testS2PasteRegistration	90	本物の PC に2台目
 IkesuE2ETests.S01PairingTests/testS18BadLinks	150	不正な接続情報を6つ・QR を3つ、1つずつ打って理由の文を確かめる（各々に画面の待ち）。実測 112 秒。
 IkesuE2ETests.S03DecisionsTests/testS3LockedListAndUnlock	60	鍵の解除（認証の待ち）と本物の判断待ちの一覧を通す。実測 34 秒。
 IkesuE2ETests.S03DecisionsTests/testS4OpenChooseAnswer	70	本物の判断を開いて回答し、PC 側の回答まで待つ。実測 41 秒。
+IkesuE2ETests.S03DecisionsTests/testLongDecisionButtonsStayReachable	110	本物の PC の長い判断（本文200行）を2回開き、選択肢まで送って、あとでと回答を1回ずつ通す。実測 69 秒。
 IkesuE2ETests.S03DecisionsTests/testS5MultiCommentGroupLater	100	複数選択・コメント・組の選択肢・あとでを4件分、本物の PC を通して流す。実測 62 秒。
 IkesuE2ETests.S19RevokedTests/testS19RevokedDeviceLosesTheBody	70	本物の PC で端末を取り消し、画面が変わるのを待つ。実測 42 秒。

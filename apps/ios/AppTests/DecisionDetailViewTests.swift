@@ -215,6 +215,68 @@ import IkesuFeatures
         XCTAssertEqual(panel.detail?.draft.text, "ほげ")
     }
 
+    /// コメントを打っている途中で、閲覧のみの帯が足され・質問のラベルが足されても、同じ UITextView の実体・同じ文字・同じ詳細のまま
+    func testCommentEditorSurvivesBannerAndQuestionLabelChanges() async throws {
+        let (app, _, link, panel, voice) = try await fixture([decisionItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice))
+        defer { window.isHidden = true }
+        _ = await answerMarkMinY(window)
+        let view = try XCTUnwrap(findTextView(in: window), "コメントの欄がある（対照）")
+        view.insertText("途中")
+        let typed = await settle { panel.detail?.draft.text == "途中" }
+        XCTAssertTrue(typed)
+        let detail = panel.detail
+        // 閲覧のみの帯が足された（部品が1つ増え、並びの位置がずれる）
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([decisionItem("d0", readOnly: true)])])))
+        let banner = await testMarkAppears("mark.decisions.answer", in: window)
+        XCTAssertNotNil(banner, "対照: 詳細が出ている")
+        XCTAssertTrue(findTextView(in: window) === view, "閲覧のみの帯が足されても、同じ UITextView の実体")
+        XCTAssertEqual(findTextView(in: window)?.text, "途中")
+        // 質問のラベルが足された（もう1つ増える）
+        guard case .object(var withQuestion) = decisionItem("d0") else { return XCTFail("形") }
+        withQuestion["question_label"] = .string("質問です")
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([.object(withQuestion)])])))
+        try await waitFor { panel.detail?.draft.text == "途中" }
+        let questionShown = await testMarkAppears("mark.decisions.answer", in: window)
+        XCTAssertNotNil(questionShown)
+        XCTAssertTrue(findTextView(in: window) === view, "質問のラベルが足されても、同じ UITextView の実体")
+        XCTAssertEqual(findTextView(in: window)?.text, "途中")
+        XCTAssertTrue(panel.detail === detail, "同じ詳細のまま")
+    }
+
+    /// 開いた判断待ちは、読み上げの焦点を1回だけ入れる（詳細1つにつき1回）。別の判断待ちを開くと、新しい詳細で、また1回入る
+    func testHeadingFocusIsGivenOncePerDetail() async throws {
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0"), decisionItem("d1")])
+        panel.open(id: app.store.items[0].id)
+        let first = try XCTUnwrap(panel.detail)
+        XCTAssertFalse(first.headingFocusGiven, "前提: まだ入れていない")
+        let window = try mountDetailView(app, first, voice, height: 800).0
+        defer { window.isHidden = true }
+        let given = await settle { first.headingFocusGiven }
+        XCTAssertTrue(given, "開いた時に、読み上げの焦点を1回入れた")
+        XCTAssertTrue(first.headingFocusGiven)
+        // 別の判断待ちを開く: 新しい詳細は、まだ入れていない（前の詳細の印を持ち越さない）
+        panel.open(id: app.store.items[1].id)
+        let second = try XCTUnwrap(panel.detail)
+        XCTAssertFalse(second === first)
+        XCTAssertFalse(second.headingFocusGiven, "新しい詳細は、まだ焦点を入れていない")
+        let window2 = try mountDetailView(app, second, voice, height: 800).0
+        defer { window2.isHidden = true }
+        let givenAgain = await settle { second.headingFocusGiven }
+        XCTAssertTrue(givenAgain, "新しい詳細でも、開いた時に1回入れた")
+    }
+
+    /// 詳細の画面は、読み上げの焦点を既定の焦点（accessibilityDefaultFocus）で入れない（一覧の更新・幅の切り替えで焦点が動かないように、明示の代入だけで動かす）
+    func testNoDefaultFocusModifierInDetailView() throws {
+        let source = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()   // AppTests → apps/ios
+            .appendingPathComponent("App/Views/Decisions/DecisionDetailView.swift")
+        let text = try String(contentsOf: source, encoding: .utf8)
+        XCTAssertFalse(text.contains("accessibilityDefaultFocus"), "既定の焦点を使わない")
+        XCTAssertTrue(text.contains("accessibilityFocused($spokenHeading)"), "対照: 明示の焦点は付いている")
+    }
+
     /// コメントの欄にフォーカスがあると commentFocused が true。詳細を閉じると false
     func testCommentFocusReportsToApp() async throws {
         let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
@@ -671,5 +733,639 @@ import IkesuFeatures
         XCTAssertTrue(failed)
         let after = await settle { host.sizeThatFits(in: CGSize(width: 2000, height: 2000)).width > before }
         XCTAssertTrue(after, "理由の文が出て、幅が広がる")
+    }
+
+    // MARK: 回答のバーの境界・重なり・鍵・幅（D2b。アプリのコードは変えない。見える所を、枠で測る）
+
+    /// 選択肢のラベルを長くした判断待ち（選んだ内容の1行が2行になる）
+    private func longOptionItem(_ id: String = "d0") -> JSONValue {
+        guard case .object(var fields) = decisionItem(id) else { return decisionItem(id) }
+        let long = "ラベルが長い選択肢で、要約が二行になるように並べた文字列"
+        fields["options"] = .array([.object(["id": .string("o1"), "label": .string(long)]),
+                                    .object(["id": .string("o2"), "label": .string(long + "の二つ目")])])
+        return .object(fields)
+    }
+
+    /// 窓の中の目印の枠（窓の座標）を、全部返す（数と場所を見る）
+    private func framesOf(_ id: String, in window: UIWindow) -> [CGRect] {
+        findMarks(id, in: window).map { $0.convert($0.bounds, to: window) }
+    }
+
+    /// 失敗の文に添える、目印の枠の値（窓の座標。何が重なったか・外れたかを、そのまま読めるように）
+    private func debugFrames(_ window: UIWindow) -> String {
+        ["test.area", "mark.decisions.answer", "mark.decisions.later", "mark.decisions.summary"].map { id in
+            "\(id)=" + framesOf(id, in: window).map { "(\(Int($0.minX)),\(Int($0.minY)),\(Int($0.width)),\(Int($0.height)))" }.joined(separator: ",")
+        }.joined(separator: " ")
+    }
+
+    /// 本文の枠・2つのボタン・要約（あれば）の枠を、読んだ時点で返す。本文・ボタンが無ければ nil
+    private func barFrames(in window: UIWindow) -> (area: CGRect, answer: CGRect, later: CGRect, summary: CGRect?)? {
+        guard let area = framesOf("test.area", in: window).first,
+              let answer = framesOf("mark.decisions.answer", in: window).first,
+              let later = framesOf("mark.decisions.later", in: window).first else { return nil }
+        return (area, answer, later, framesOf("mark.decisions.summary", in: window).first)
+    }
+
+    /// 詳細をじかに載せる（パネルの上の部分は入れない）。窓の上から 100pt 下げ、安全域に掛からない所で、枠の高さ = 見えている高さにする（固定の判断は、見えている高さで決まる）
+    private func mountDetailView(_ app: AppModel, _ detail: DecisionDetailModel, _ voice: VoiceModel,
+                                 width: CGFloat = 375, height: CGFloat, size: DynamicTypeSize = .large) throws -> (UIWindow, HeightBox) {
+        let box = HeightBox(height: height)
+        let window = try mountForTest(DetailHost(box: box, width: width, content: DecisionDetailView(app: app, detail: detail, voice: voice))
+            .environment(\.dynamicTypeSize, size))
+        return (window, box)
+    }
+
+    /// 境界（pinHeight ちょうど）・文字が大きい・2行の要約で、両方のボタンが各1つ・全部が見える・要約がボタンと重ならない。本文の見えている高さ（詳細の枠の上端 〜 バーの上端 = 要約の上端 − 8）が 160pt 以上
+    func testBarFitsAtTheThresholdWithLongSummary() async throws {
+        let pin = CGFloat(AnswerBar.pinHeight)
+        for width in [CGFloat(375), CGFloat(380)] {
+            let (app, _, _, panel, voice) = try await fixture([longOptionItem()])
+            panel.open(id: app.store.items[0].id)
+            let detail = try XCTUnwrap(panel.detail)
+            detail.toggle(option: "o1")
+            let (window, _) = try mountDetailView(app, detail, voice, width: width, height: pin, size: .xxxLarge)
+            defer { window.isHidden = true }
+            let placed = await settle { barFrames(in: window)?.summary != nil }
+            XCTAssertTrue(placed, "幅 \(width): 要約が出ている [\(debugFrames(window))]")
+            XCTAssertEqual(framesOf("mark.decisions.answer", in: window).count, 1, "幅 \(width): 回答のボタンは1つ")
+            XCTAssertEqual(framesOf("mark.decisions.later", in: window).count, 1, "幅 \(width): あとで は1つ")
+            guard let f = barFrames(in: window), let summary = f.summary else { return XCTFail("幅 \(width): 目印が無い") }
+            XCTAssertTrue(f.area.contains(f.answer), "幅 \(width): 回答が見える [\(debugFrames(window))]")
+            XCTAssertTrue(f.area.contains(f.later), "幅 \(width): あとで が見える [\(debugFrames(window))]")
+            XCTAssertFalse(f.answer.intersects(f.later), "幅 \(width): 2つは重ならない")
+            XCTAssertFalse(summary.intersects(f.answer) || summary.intersects(f.later), "幅 \(width): 要約はボタンと重ならない")
+            let body = summary.minY - 8 - f.area.minY
+            XCTAssertGreaterThanOrEqual(body, 160, "幅 \(width): 本文の見えている高さが160pt以上（今 \(body)） [\(debugFrames(window))]")
+        }
+    }
+
+    /// 上のエラーの帯・文字が大きい・長い要約・パネルごと高さ 800 で、両方のボタンが各1つ・全部が見える（帯は、パネルの中にあり、詳細の外）
+    func testBarFitsInPanelWithBannerAtLargeSize() async throws {
+        for width in [CGFloat(375), CGFloat(380)] {
+            let (app, _, _, panel, voice) = try await fixture([longOptionItem()])
+            panel.open(id: app.store.items[0].id)
+            try XCTUnwrap(panel.detail).toggle(option: "o1")
+            app.ui.banner = UIState.Banner(text: "鍵が合いません", source: nil, kind: .other)
+            let window = try mountDetail(app, panel, voice, width: width, height: 800, size: .xxxLarge)
+            defer { window.isHidden = true }
+            let placed = await settle { barFrames(in: window)?.summary != nil }
+            XCTAssertTrue(placed, "幅 \(width): 要約が出ている [\(debugFrames(window))]")
+            XCTAssertEqual(framesOf("mark.decisions.answer", in: window).count, 1, "幅 \(width): 回答のボタンは1つ")
+            XCTAssertEqual(framesOf("mark.decisions.later", in: window).count, 1, "幅 \(width): あとで は1つ")
+            guard let f = barFrames(in: window) else { return XCTFail("幅 \(width): 目印が無い") }
+            XCTAssertTrue(f.area.contains(f.answer), "幅 \(width): 回答が見える [\(debugFrames(window))]")
+            XCTAssertTrue(f.area.contains(f.later), "幅 \(width): あとで が見える [\(debugFrames(window))]")
+            app.ui.banner = nil
+        }
+    }
+
+    /// 確認待ち（ボタンが「保存状態を確認」）でも、同じ境界・幅・文字で、両方が各1つ・全部が見える。要約は出ない
+    func testBarFitsAtTheThresholdWithLongButtonLabel() async throws {
+        let pin = CGFloat(AnswerBar.pinHeight)
+        for width in [CGFloat(375), CGFloat(380)] {
+            let (app, _, link, panel, voice) = try await fixture([longOptionItem()])
+            panel.open(id: app.store.items[0].id)
+            let detail = try XCTUnwrap(panel.detail)
+            detail.toggle(option: "o1")
+            detail.answer(voiceBusy: false)
+            try await waitFor { link.sent.contains { $0.string("type") == "answer" } }
+            let seq = try XCTUnwrap(link.sent.first { $0.string("type") == "answer" }?.string("sequence"))
+            link.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("unknown"), "message": .string("保存結果を確認できません")])))
+            try await waitFor { detail.answerLabel == "保存状態を確認" }
+            let (window, _) = try mountDetailView(app, detail, voice, width: width, height: pin, size: .xxxLarge)
+            defer { window.isHidden = true }
+            _ = await testMarkAppears("mark.decisions.answer", in: window)
+            let placed = await settle { barFrames(in: window) != nil }
+            XCTAssertTrue(placed, "幅 \(width): 目印が出ている")
+            XCTAssertEqual(framesOf("mark.decisions.answer", in: window).count, 1, "幅 \(width): 回答のボタンは1つ")
+            XCTAssertEqual(framesOf("mark.decisions.later", in: window).count, 1, "幅 \(width): あとで は1つ")
+            XCTAssertTrue(framesOf("mark.decisions.summary", in: window).isEmpty, "幅 \(width): 要約は出ない")
+            guard let f = barFrames(in: window) else { return XCTFail("幅 \(width): 目印が無い") }
+            XCTAssertTrue(f.area.contains(f.answer), "幅 \(width): 保存状態を確認が見える [\(debugFrames(window))]")
+            XCTAssertTrue(f.area.contains(f.later), "幅 \(width): あとで が見える [\(debugFrames(window))]")
+            XCTAssertFalse(f.answer.intersects(f.later), "幅 \(width): 2つは重ならない")
+        }
+    }
+
+    /// 固定の境界より1pt低い時は、固定しない。要約は出ず、2つのボタンは本文の末尾に各1つ・末尾まで動かせば両方見える
+    func testBelowTheThresholdButtonsAreInContentWithoutSummary() async throws {
+        let (app, _, _, panel, voice) = try await fixture([longOptionItem()])
+        panel.open(id: app.store.items[0].id)
+        let detail = try XCTUnwrap(panel.detail)
+        detail.toggle(option: "o1")
+        let (window, _) = try mountDetailView(app, detail, voice, height: CGFloat(AnswerBar.pinHeight) - 1)
+        defer { window.isHidden = true }
+        _ = await testMarkAppears("mark.decisions.answer", in: window)
+        let noSummary = await testMarkDisappears("mark.decisions.summary", in: window)
+        XCTAssertTrue(noSummary, "要約は出ない")
+        XCTAssertEqual(framesOf("mark.decisions.answer", in: window).count, 1, "回答のボタンは本文の側に1つ")
+        XCTAssertEqual(framesOf("mark.decisions.later", in: window).count, 1, "あとで は本文の側に1つ")
+        await scrollDetailToEnd("mark.decisions.answer", in: window)
+        let inside = await settle {
+            guard let f = barFrames(in: window) else { return false }
+            return f.area.contains(f.answer) && f.area.contains(f.later)
+        }
+        XCTAssertTrue(inside, "末尾まで動かすと、両方のボタンが見える [\(debugFrames(window))]")
+    }
+
+    /// 送信中は「回答する」が押せず（「送信中」）、「あとで」は押せる。どちらの目印も1つずつ
+    func testCanAnswerAndCanLaterAreCheckedSeparately() async throws {
+        let (app, _, link, panel, voice) = try await fixture([decisionItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        let detail = try XCTUnwrap(panel.detail)
+        detail.toggle(option: "o1")
+        detail.answer(voiceBusy: false)
+        try await waitFor { link.sent.contains { $0.string("type") == "answer" } }
+        XCTAssertEqual(detail.answerLabel, "送信中")
+        XCTAssertFalse(detail.canAnswer, "送信中は、回答できない")
+        XCTAssertTrue(detail.canLater, "送信中も、あとで は押せる")
+        let window = try mountDetail(app, panel, voice, height: 800)
+        defer { window.isHidden = true }
+        _ = await testMarkAppears("mark.decisions.later", in: window)
+        XCTAssertEqual(framesOf("mark.decisions.answer", in: window).count, 1, "回答のボタンは1つ")
+        XCTAssertEqual(framesOf("mark.decisions.later", in: window).count, 1, "あとで は1つ")
+    }
+
+    /// 重なりの試験の共通の組み立て: 判断待ち1件（本文は長い）・詳細を開いて o1 を選んだ・偽の通信つきの窓の材料
+    private func overlapFixture() async throws -> (ViewerRig, DecisionsPanelModel, VoiceModel) {
+        let rig = try await makeRig()
+        rig.link.emit(.message(jmsg("snapshot", ["decisions": .array([longDecisionItem()])])))
+        try await waitFor { rig.app.store.items.count == 1 }
+        let panel = DecisionsPanelModel(app: rig.app)
+        panel.open(id: rig.app.store.items[0].id)
+        try XCTUnwrap(panel.detail).toggle(option: "o1")
+        return (rig, panel, VoiceModel(app: rig.app))
+    }
+
+    /// 一時の知らせと、取得の表示（取得の途中・キャンセルのボタン）を出す
+    private func showToastAndFetch(_ rig: ViewerRig) throws {
+        rig.app.showToast("一時の知らせ")
+        _ = try begin(rig, kind: "image", mime: "image/png", name: "s.png", bytes: Data([1, 2, 3]))
+    }
+
+    /// 知らせ・取得の表示の目印が出ている事を先に見て、2つのボタンの枠が、それらと重ならない事を見る（枠の値は失敗の文に添える）
+    private func assertBarClearOfOverlay(_ window: UIWindow, _ label: String, file: StaticString = #filePath, line: UInt = #line) async {
+        _ = await testMarkAppears("mark.decisions.answer", in: window)
+        let toast = await testMarkAppears("mark.screen.toast", in: window)
+        let media = await testMarkAppears("mark.media.progress", in: window)
+        XCTAssertNotNil(toast, "\(label): 対照: 知らせの目印が出ている", file: file, line: line)
+        XCTAssertNotNil(media, "\(label): 対照: 取得の表示の目印が出ている", file: file, line: line)
+        // 重ねる物は、窓の中に1つずつだけ（外側と内側の両方の場所で描いていないこと）
+        XCTAssertEqual(framesOf("mark.screen.toast", in: window).count, 1, "\(label): 知らせは1つだけ出る [\(debugFrames(window))]", file: file, line: line)
+        XCTAssertEqual(framesOf("mark.media.progress", in: window).count, 1, "\(label): 取得の表示は1つだけ出る [\(debugFrames(window))]", file: file, line: line)
+        guard let answer = framesOf("mark.decisions.answer", in: window).first,
+              let later = framesOf("mark.decisions.later", in: window).first,
+              let toastRect = framesOf("mark.screen.toast", in: window).first,
+              let mediaRect = framesOf("mark.media.progress", in: window).first else {
+            return XCTFail("\(label): 目印が無い [\(debugFrames(window))]", file: file, line: line)
+        }
+        for button in [answer, later] {
+            XCTAssertFalse(button.intersects(toastRect), "\(label): ボタン \(button) は知らせ \(toastRect) と重ならない [\(debugFrames(window))]", file: file, line: line)
+            XCTAssertFalse(button.intersects(mediaRect), "\(label): ボタン \(button) は取得の表示 \(mediaRect) と重ならない [\(debugFrames(window))]", file: file, line: line)
+        }
+        // 固定している（要約の目印が1つ）。両方のボタンは見える枠の中にあり、知らせの下端は、バーの上端（要約の上端 − 8）の 16pt 上（前後1pt）
+        let summary = framesOf("mark.decisions.summary", in: window)
+        XCTAssertEqual(summary.count, 1, "\(label): 固定している（要約の目印が1つ） [\(debugFrames(window))]", file: file, line: line)
+        let visible = window.bounds.inset(by: window.safeAreaInsets)
+        for button in [answer, later] {
+            XCTAssertTrue(visible.contains(button), "\(label): ボタン \(button) は見える枠 \(visible) の中にある", file: file, line: line)
+        }
+        if let top = summary.first {
+            XCTAssertEqual(toastRect.maxY, top.minY - 8 - 16, accuracy: 1, "\(label): 知らせの下端がバーの上端の 16pt 上（今 \(toastRect.maxY)、要約の上端 \(top.minY)）", file: file, line: line)
+        }
+    }
+
+    /// 狭い幅（パネルがシートで出ている = OverlayPresenter(.panel) を DecisionsPanel に付けて枠に入れる）: 知らせと取得の表示が、回答のバーと重ならない
+    func testBarIsNotCoveredByToastOrMediaProgress() async throws {
+        let (rig, panel, voice) = try await overlapFixture()
+        rig.app.setDecisionsShown(true)
+        ScreenModel(app: rig.app).panelLayoutChanged(shown: true, compactWidth: true)
+        try showToastAndFetch(rig)
+        let window = try mountForTest(HeightHost(box: HeightBox(height: 800), width: 375,
+            content: DecisionsPanel(app: rig.app, panel: panel, voice: voice)
+                .modifier(OverlayPresenter(app: rig.app, viewer: rig.viewer, host: .panel))))
+        defer { window.isHidden = true }
+        await assertBarClearOfOverlay(window, "狭い幅（.panel）")
+    }
+
+    /// 広い幅（パネルは右の列。外側の .root の重ね）: 同じ確かめを、本物の AdaptiveLayout の上で
+    func testBarIsNotCoveredByToastOrMediaProgressWide() async throws {
+        let (rig, panel, voice) = try await overlapFixture()
+        rig.app.setDecisionsShown(true)
+        try showToastAndFetch(rig)
+        let box = WidthBox()
+        let window = try mountForTest(WidthHost(box: box, content: Color.clear
+            .modifier(AdaptiveLayout(app: rig.app, screen: ScreenModel(app: rig.app),
+                                     panel: DecisionsPanel(app: rig.app, panel: panel, voice: voice)
+                                        .modifier(OverlayPresenter(app: rig.app, viewer: rig.viewer, host: .panel))))
+            .modifier(OverlayPresenter(app: rig.app, viewer: rig.viewer, host: .root))))
+        defer { window.isHidden = true }
+        await assertBarClearOfOverlay(window, "広い幅（.root・右の列）")
+    }
+
+    /// 固定しない（高さ 300・文字が最大の 800）で、取得の表示と知らせを出したまま本文の末尾まで動かすと、2つのボタンは知らせ・取得の表示と重ならず、枠の中に見える。
+    /// 重ねる物の高さの分だけ、本文の末尾を上へ上げている事の確かめ（末尾まで動かし直しながら、空く所を待つ）
+    func testUnpinnedButtonsClearOverlayAtEnd() async throws {
+        for (height, size) in [(CGFloat(300), DynamicTypeSize.large), (CGFloat(800), DynamicTypeSize.accessibility5)] {
+            let (rig, panel, voice) = try await overlapFixture()
+            rig.app.setDecisionsShown(true)
+            ScreenModel(app: rig.app).panelLayoutChanged(shown: true, compactWidth: true)
+            try showToastAndFetch(rig)
+            let window = try mountForTest(DetailHost(box: HeightBox(height: height), width: 375,
+                content: DecisionDetailView(app: rig.app, detail: try XCTUnwrap(panel.detail), voice: voice)
+                    .modifier(OverlayPresenter(app: rig.app, viewer: rig.viewer, host: .panel)))
+                .environment(\.dynamicTypeSize, size))
+            defer { window.isHidden = true }
+            _ = await testMarkAppears("mark.media.progress", in: window)
+            _ = await testMarkAppears("mark.screen.toast", in: window)
+            var clear = false
+            let deadline = ContinuousClock.now + .seconds(4)
+            while ContinuousClock.now < deadline {
+                await scrollDetailToEnd("mark.decisions.answer", in: window)
+                if let area = framesOf("test.area", in: window).first,
+                   let answer = framesOf("mark.decisions.answer", in: window).first,
+                   let later = framesOf("mark.decisions.later", in: window).first,
+                   let toast = framesOf("mark.screen.toast", in: window).first,
+                   let media = framesOf("mark.media.progress", in: window).first,
+                   [answer, later].allSatisfy({ !$0.intersects(toast) && !$0.intersects(media) && area.contains($0) }) {
+                    clear = true
+                    break
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            XCTAssertTrue(clear, "高さ \(height)・\(size): 末尾まで動かすと、ボタンが知らせ・取得の表示と重ならず、枠の中に見える [\(debugFrames(window))]")
+        }
+    }
+
+    /// 固定しない（高さ 300・文字が最大の 800）で、知らせと取得の表示を出したまま末尾まで動かし、それらを消す。
+    /// 再スクロールせずに、［回答する］［あとで］の枠は消す前と同じ（前後1pt）。一度付いた余白は、その詳細を閉じるまで減らさない
+    func testButtonsDoNotMoveWhenNoticeClears() async throws {
+        for (height, size) in [(CGFloat(300), DynamicTypeSize.large), (CGFloat(800), DynamicTypeSize.accessibility5)] {
+            let (rig, panel, voice) = try await overlapFixture()
+            rig.app.setDecisionsShown(true)
+            ScreenModel(app: rig.app).panelLayoutChanged(shown: true, compactWidth: true)
+            try showToastAndFetch(rig)
+            let window = try mountForTest(DetailHost(box: HeightBox(height: height), width: 375,
+                content: DecisionDetailView(app: rig.app, detail: try XCTUnwrap(panel.detail), voice: voice)
+                    .modifier(OverlayPresenter(app: rig.app, viewer: rig.viewer, host: .panel)))
+                .environment(\.dynamicTypeSize, size))
+            defer { window.isHidden = true }
+            _ = await testMarkAppears("mark.media.progress", in: window)
+            _ = await testMarkAppears("mark.screen.toast", in: window)
+            // 末尾まで動かし、ボタンが知らせの上に出るまで待つ。ここから先は、再スクロールしない
+            var before: (answer: CGRect, later: CGRect)?
+            let deadline = ContinuousClock.now + .seconds(4)
+            while ContinuousClock.now < deadline {
+                await scrollDetailToEnd("mark.decisions.answer", in: window)
+                if let a = framesOf("mark.decisions.answer", in: window).first,
+                   let l = framesOf("mark.decisions.later", in: window).first,
+                   let t = framesOf("mark.screen.toast", in: window).first,
+                   let m = framesOf("mark.media.progress", in: window).first,
+                   [a, l].allSatisfy({ !$0.intersects(t) && !$0.intersects(m) }) {
+                    before = (a, l)
+                    break
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard let before else { return XCTFail("高さ \(height)・\(size): 末尾まで動かしても、ボタンが知らせの上に出ない [\(debugFrames(window))]") }
+            // 知らせと取得の表示を消す（取得を取り消し、時計を進めて知らせを消す）
+            rig.app.media.cancelCurrent()
+            rig.w.clock.advance(by: .seconds(4))
+            let gone = await testMarkDisappears("mark.screen.toast", in: window)
+            XCTAssertTrue(gone, "対照: 知らせが消えた")
+            try? await Task.sleep(for: .milliseconds(300))
+            let answerDY = (framesOf("mark.decisions.answer", in: window).first?.minY ?? .nan) - before.answer.minY
+            let laterDY = (framesOf("mark.decisions.later", in: window).first?.minY ?? .nan) - before.later.minY
+            XCTAssertLessThanOrEqual(abs(answerDY), 1, "高さ \(height)・\(size): 知らせが消えた後も［回答する］は動かない（\(answerDY) pt 動いた）")
+            XCTAssertLessThanOrEqual(abs(laterDY), 1, "高さ \(height)・\(size): 知らせが消えた後も［あとで］は動かない（\(laterDY) pt 動いた）")
+        }
+    }
+
+    /// 別の詳細へ替えると、余白は 0 から始まる（前の詳細の余白を持ち越さない）。替えた詳細は、末尾まで動かすと、あとでの下端が窓の下端の 16pt の所
+    func testMarginStartsAtZeroForAnotherDetail() async throws {
+        let rig = try await makeRig()
+        rig.link.emit(.message(jmsg("snapshot", ["decisions": .array([longDecisionItem("d0"), longDecisionItem("d1")])])))
+        try await waitFor { rig.app.store.items.count == 2 }
+        let panel = DecisionsPanelModel(app: rig.app)
+        let voice = VoiceModel(app: rig.app)
+        rig.app.setDecisionsShown(true)
+        ScreenModel(app: rig.app).panelLayoutChanged(shown: true, compactWidth: true)
+        let first = try XCTUnwrap(rig.app.store.items.first { $0.remoteId == "d0" }).id
+        let second = try XCTUnwrap(rig.app.store.items.first { $0.remoteId == "d1" }).id
+        panel.open(id: first)
+        try showToastAndFetch(rig)
+        let window = try mountForTest(HeightHost(box: HeightBox(height: 300), width: 375,
+            content: DecisionsPanel(app: rig.app, panel: panel, voice: voice)
+                .modifier(OverlayPresenter(app: rig.app, viewer: rig.viewer, host: .panel))))
+        defer { window.isHidden = true }
+        _ = await testMarkAppears("mark.media.progress", in: window)
+        _ = await testMarkAppears("mark.screen.toast", in: window)
+        await scrollDetailToEnd("mark.decisions.answer", in: window)   // 前の詳細で、余白を付ける
+        rig.app.media.cancelCurrent()
+        rig.w.clock.advance(by: .seconds(4))
+        _ = await testMarkDisappears("mark.screen.toast", in: window)
+        panel.open(id: second)
+        _ = await testMarkAppears("mark.decisions.later", in: window)
+        var rested = false
+        let deadline = ContinuousClock.now + .seconds(3)
+        while ContinuousClock.now < deadline {
+            await scrollDetailToEnd("mark.decisions.later", in: window)
+            if let area = framesOf("test.area", in: window).first, let later = framesOf("mark.decisions.later", in: window).first,
+               abs(later.maxY - (area.maxY - 16)) < 1 {
+                rested = true
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertTrue(rested, "別の詳細では、余白が 0 から始まり、あとでの下端が窓の下端の 16pt の所 [\(debugFrames(window))]")
+    }
+
+    /// 要約が2行の詳細から、要約の出ない詳細（選ぶ物が無い判断）へ直接替えると、知らせは新しいバーの上端の 16pt 上へ動く（バーの高さに合わせる）
+    func testToastFollowsBarWhenDetailChangesToNoSummary() async throws {
+        let rig = try await makeRig()
+        // 選ぶ物が無い判断（選択肢が無く、コメントも無い）は、要約が出ない。選択肢のある「まだ選んでいません」とは違う
+        guard case .object(var noOptions) = decisionItem("d1") else { return XCTFail("形") }
+        noOptions["options"] = .array([])
+        rig.link.emit(.message(jmsg("snapshot", ["decisions": .array([longOptionItem("d0"), .object(noOptions)])])))
+        try await waitFor { rig.app.store.items.count == 2 }
+        let panel = DecisionsPanelModel(app: rig.app)
+        let voice = VoiceModel(app: rig.app)
+        rig.app.setDecisionsShown(true)
+        ScreenModel(app: rig.app).panelLayoutChanged(shown: true, compactWidth: true)
+        let first = try XCTUnwrap(rig.app.store.items.first { $0.remoteId == "d0" }).id
+        let second = try XCTUnwrap(rig.app.store.items.first { $0.remoteId == "d1" }).id
+        panel.open(id: first)
+        try XCTUnwrap(panel.detail).toggle(option: "o1")
+        rig.app.showToast("一時の知らせ")
+        let window = try mountForTest(HeightHost(box: HeightBox(height: 800), width: 375,
+            content: DecisionsPanel(app: rig.app, panel: panel, voice: voice)
+                .modifier(OverlayPresenter(app: rig.app, viewer: rig.viewer, host: .panel))))
+        defer { window.isHidden = true }
+        _ = await testMarkAppears("mark.screen.toast", in: window)
+        let pinned = await settle { framesOf("mark.decisions.summary", in: window).count == 1 }
+        XCTAssertTrue(pinned, "対照: 要約が出ている（2行の詳細）")
+        // 替える前: 知らせの下端 = バーの上端（要約の上端 − 8）− 16 の前後1pt（5回続けて）
+        let placedBefore = await stableFor5Frames { pinnedToastIsPlaced(window) }
+        XCTAssertTrue(placedBefore, "替える前: 知らせの下端がバーの上端の 16pt 上 [\(debugFrames(window))]")
+        let beforeBottom = framesOf("mark.screen.toast", in: window).first?.maxY ?? .nan
+        // 要約の出ない詳細へ直接替える。バーは要約の分だけ低くなり、知らせもそれに合わせて下がる（差は 1pt より大きい）
+        panel.open(id: second)
+        let moved = await settle {
+            guard framesOf("mark.decisions.summary", in: window).isEmpty,
+                  let answer = framesOf("mark.decisions.answer", in: window).first,
+                  let toast = framesOf("mark.screen.toast", in: window).first else { return false }
+            return abs(toast.maxY - (answer.minY - 8 - 16)) < 1
+        }
+        XCTAssertTrue(moved, "要約の出ない詳細では、知らせが新しいバーの上端の 16pt 上 [\(debugFrames(window))]")
+        let afterBottom = framesOf("mark.screen.toast", in: window).first?.maxY ?? .nan
+        XCTAssertGreaterThan(afterBottom - beforeBottom, 1, "替えた後に、知らせが下がった（前 \(beforeBottom)、後 \(afterBottom)）")
+    }
+
+    /// 余白は、バーを出している時だけ付く。知らせの下端は、窓の下端から 16pt（パディング）の所にあり、固定している間だけ、バーの上へ上がる。固定しない・鍵・閉じた時は、その 16pt の所へ戻る
+    func testOverlayMarginIsZeroWhenBarIsNotShown() async throws {
+        let (rig, panel, voice) = try await overlapFixture()
+        let app = rig.app
+        app.setDecisionsShown(true)
+        ScreenModel(app: app).panelLayoutChanged(shown: true, compactWidth: true)
+        try showToastAndFetch(rig)
+        let box = HeightBox(height: 800)
+        let window = try mountForTest(HeightHost(box: box, width: 375,
+            content: DecisionsPanel(app: app, panel: panel, voice: voice)
+                .modifier(OverlayPresenter(app: app, viewer: rig.viewer, host: .panel))))
+        defer { window.isHidden = true }
+        _ = await testMarkAppears("mark.screen.toast", in: window)
+        /// 知らせの下端（窓の座標）。出ていなければ nil
+        func toastBottom() -> CGFloat? { framesOf("mark.screen.toast", in: window).first.map { $0.maxY } }
+        /// 窓の下端から 16pt（パディング）の所か
+        func atRest(_ height: CGFloat) -> Bool { abs((toastBottom() ?? -1) - (height - 16)) < 1 }
+        // 1. 詳細を閉じた（一覧）: バーは無く、知らせは下端の 16pt の所
+        panel.closeDetail()
+        let listed = await testMarkDisappears("mark.decisions.answer", in: window)
+        XCTAssertTrue(listed, "対照: 一覧では、回答のバーが出ていない")
+        let restedInList = await settle { atRest(800) }
+        XCTAssertTrue(restedInList, "一覧では、知らせが下端の 16pt の所（今 \(String(describing: toastBottom())) [\(debugFrames(window))]）")
+        // 2. 詳細を固定して開いた: 知らせは、バーの上へ上がる（回答のボタンより上で終わる）
+        panel.open(id: app.store.items[0].id)
+        _ = await testMarkAppears("mark.decisions.answer", in: window)
+        let raised = await settle {
+            guard let bottom = toastBottom(), let answer = framesOf("mark.decisions.answer", in: window).first else { return false }
+            return bottom <= answer.minY && framesOf("mark.decisions.summary", in: window).count == 1
+        }
+        XCTAssertTrue(raised, "固定した時は、知らせがバーの上へ上がる（今 \(String(describing: toastBottom())) [\(debugFrames(window))]）")
+        // 3. 固定しない（高さを下げる）: 知らせは、また下端の 16pt の所へ戻る
+        box.height = 300
+        let unpinned = await settle { framesOf("mark.decisions.summary", in: window).isEmpty && atRest(300) }
+        XCTAssertTrue(unpinned, "固定しない時は、知らせが下端の 16pt の所（今 \(String(describing: toastBottom())) 窓の下端 300 [\(debugFrames(window))]）")
+        // 4. 鍵がかかった（固定していた状態に戻して）: 知らせは下端の 16pt の所
+        box.height = 800
+        _ = await settle { framesOf("mark.decisions.summary", in: window).count == 1 }
+        rig.link.emit(.message(jmsg("snapshot", ["decisions": .array([longDecisionItem(locked: true)])])))
+        let lockedRest = await settle { framesOf("mark.decisions.answer", in: window).isEmpty && atRest(800) }
+        XCTAssertTrue(lockedRest, "鍵の時は、知らせが下端の 16pt の所（今 \(String(describing: toastBottom())) [\(debugFrames(window))]）")
+    }
+
+    /// 期待する状態（ボタン各1つ・要約が固定なら1つ・固定しなければ0）になり、ボタンの場所が5回続けて同じになるまで待つ（最大5秒）。落ち着けば、その場所を返す
+    private func steadyBar(in window: UIWindow, pinned: Bool) async -> (answer: CGRect, later: CGRect)? {
+        var last: (answer: CGRect, later: CGRect)?
+        var same = 0
+        let deadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < deadline {
+            let ok = framesOf("mark.decisions.answer", in: window).count == 1
+                && framesOf("mark.decisions.later", in: window).count == 1
+                && framesOf("mark.decisions.summary", in: window).count == (pinned ? 1 : 0)
+            if ok, let f = barFrames(in: window) {
+                if let l = last, l.answer == f.answer, l.later == f.later { same += 1 } else { same = 1 }
+                last = (f.answer, f.later)
+                if same >= 5, let l = last { return l }
+            } else {
+                same = 0
+                last = nil
+            }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return nil
+    }
+
+    /// 固定の境界の上と下を行ったり来たり（pin → pin+20 → pin-20 → pin+20）しても、期待する状態（固定なら要約が1つ、固定しなければ0）になるまで待ってから、10回見て、同じ数・同じ場所のまま
+    func testPinningDoesNotOscillate() async throws {
+        let pin = CGFloat(AnswerBar.pinHeight)
+        let (app, _, _, panel, voice) = try await fixture([longOptionItem()])
+        panel.open(id: app.store.items[0].id)
+        let detail = try XCTUnwrap(panel.detail)
+        detail.toggle(option: "o1")
+        let (window, box) = try mountDetailView(app, detail, voice, height: pin)
+        defer { window.isHidden = true }
+        for (height, pinned) in [(pin, true), (pin + 20, true), (pin - 20, false), (pin + 20, true)] {
+            box.height = height
+            guard let steady = await steadyBar(in: window, pinned: pinned) else {
+                return XCTFail("高さ \(height): 固定 \(pinned) の状態に落ち着かない [\(debugFrames(window))]")
+            }
+            for _ in 0..<10 {   // 落ち着いた後も、少し間をおいて10回見る（同じ数・同じ場所のまま）
+                try? await Task.sleep(for: .milliseconds(20))
+                XCTAssertEqual(framesOf("mark.decisions.answer", in: window).count, 1, "高さ \(height): 回答のボタンは1つのまま")
+                XCTAssertEqual(framesOf("mark.decisions.later", in: window).count, 1, "高さ \(height): あとで は1つのまま")
+                let now = barFrames(in: window)
+                XCTAssertEqual(now?.answer, steady.answer, "高さ \(height): 回答の場所が動かない [\(debugFrames(window))]")
+                XCTAssertEqual(now?.later, steady.later, "高さ \(height): あとで の場所が動かない [\(debugFrames(window))]")
+            }
+        }
+    }
+
+    /// 鍵がかかると、固定した時も本文の側の時も、回答・あとで・要約・失敗の文が全部出ない（見出しと鍵の知らせだけ）
+    func testLockRemovesEverythingFromBarAndContent() async throws {
+        for (height, size) in [(CGFloat(AnswerBar.pinHeight), DynamicTypeSize.large), (CGFloat(800), DynamicTypeSize.accessibility5)] {
+            let (app, _, link, panel, voice) = try await fixture([longOptionItem()])
+            panel.open(id: app.store.items[0].id)
+            let detail = try XCTUnwrap(panel.detail)
+            detail.toggle(option: "o1")
+            let (window, _) = try mountDetailView(app, detail, voice, height: height, size: size)
+            defer { window.isHidden = true }
+            _ = await testMarkAppears("mark.decisions.answer", in: window)
+            detail.answer(voiceBusy: false)
+            try await waitFor { link.sent.contains { $0.string("type") == "answer" } }
+            let seq = try XCTUnwrap(link.sent.first { $0.string("type") == "answer" }?.string("sequence"))
+            link.emit(.message(jmsg("error", ["message": .string("回答できませんでした"), "sequence": .string(seq)])))
+            let failed = await testMarkAppears("mark.decisions.failure", in: window)
+            XCTAssertNotNil(failed, "高さ \(height)・\(size): 対照: 失敗の文が出ている")
+            link.emit(.message(jmsg("snapshot", ["decisions": .array([longDecisionItem(locked: true)])])))
+            let locked = await testMarkAppears("mark.decisions.locked", in: window)
+            XCTAssertNotNil(locked, "高さ \(height)・\(size): 鍵の知らせが出ている")
+            for id in ["mark.decisions.answer", "mark.decisions.later", "mark.decisions.summary", "mark.decisions.failure"] {
+                let gone = await testMarkDisappears(id, in: window)
+                XCTAssertTrue(gone, "高さ \(height)・\(size): 鍵の後は \(id) が出ない")
+            }
+        }
+    }
+
+    /// 幅の区分を、広い → 狭い → 広いと、本物の AdaptiveLayout（広い = 右の列、狭い = シート）と、両方の OverlayPresenter（.panel・.root）で実際に切り替える。
+    /// 各幅へ移り終わった事を先に待つ（狭い = シートが出ている、広い = 出ていない。5回続けて同じ）。窓の全体で、両方のボタンが各1つ・詳細・下書き・選択が同じ・知らせがバーの上にある
+    func testWidthClassSwitchKeepsDetailDraftAndSingleButtons() async throws {
+        let (rig, panel, voice) = try await overlapFixture()
+        let app = rig.app
+        let detail = try XCTUnwrap(panel.detail)
+        detail.draft.text = "下書き"
+        app.setDecisionsShown(true)
+        try showToastAndFetch(rig)
+        let box = WidthBox()
+        let window = try mountForTest(WidthHost(box: box, content: Color.clear
+            .modifier(AdaptiveLayout(app: app, screen: ScreenModel(app: app),
+                                     panel: DecisionsPanel(app: app, panel: panel, voice: voice)
+                                        .modifier(OverlayPresenter(app: app, viewer: rig.viewer, host: .panel))))
+            .modifier(OverlayPresenter(app: app, viewer: rig.viewer, host: .root))))
+        defer { window.isHidden = true }
+        for width in [UserInterfaceSizeClass.regular, .compact, .regular] {
+            box.width = width
+            let compact = width == .compact
+            let moved = await stableFor5Frames { (window.rootViewController?.presentedViewController != nil) == compact }
+            XCTAssertTrue(moved, "\(width): 移り終わらない（狭い = シートが出ている、広い = 出ていない [\(debugFrames(window))]）")
+            let steady = await settle {
+                framesOf("mark.decisions.answer", in: window).count == 1 && framesOf("mark.decisions.later", in: window).count == 1
+            }
+            XCTAssertTrue(steady, "\(width): 両方のボタンが窓の全体で各1つ [\(debugFrames(window))]")
+            XCTAssertTrue(panel.detail === detail, "\(width): 詳細は開いたまま")
+            XCTAssertEqual(detail.draft.text, "下書き", "\(width): 下書きの文字は同じ")
+            XCTAssertEqual(detail.draft.options, ["o1"], "\(width): 選択は同じ")
+            XCTAssertEqual(framesOf("mark.screen.toast", in: window).count, 1, "\(width): 知らせは1つだけ出る [\(debugFrames(window))]")
+            XCTAssertEqual(framesOf("mark.media.progress", in: window).count, 1, "\(width): 取得の表示は1つだけ出る [\(debugFrames(window))]")
+            // 固定している: 知らせの下端 = バーの上端（要約の上端 − 8）− 16 の、前後1pt。上がり過ぎていないことも見る（5回続けて）
+            let placed = await stableFor5Frames { pinnedToastIsPlaced(window) }
+            XCTAssertTrue(placed, "\(width): 固定した時、知らせの下端がバーの上端の 16pt 上 [\(debugFrames(window))]")
+        }
+    }
+
+    /// 固定している時、知らせの下端がバーの上端（要約の上端 − 8）の 16pt 上（前後1pt）にある。目印が揃っていなければ false
+    @MainActor private func pinnedToastIsPlaced(_ window: UIWindow) -> Bool {
+        guard let summary = framesOf("mark.decisions.summary", in: window).first,
+              let toast = framesOf("mark.screen.toast", in: window).first else { return false }
+        return abs(toast.maxY - (summary.minY - 8 - 16)) < 1
+    }
+
+    /// 幅の区分を、広い → 狭い → 広いと切り替える（固定しない = 文字が最大）。各幅で、末尾まで動かすと両方のボタンが、知らせ・取得の表示と重ならず、窓の中に見える
+    func testWidthRoundTripUnpinnedKeepsButtonsClear() async throws {
+        let (rig, panel, voice) = try await overlapFixture()
+        let app = rig.app
+        app.setDecisionsShown(true)
+        try showToastAndFetch(rig)
+        let box = WidthBox()
+        let window = try mountForTest(WidthHost(box: box, content: Color.clear
+            .modifier(AdaptiveLayout(app: app, screen: ScreenModel(app: app),
+                                     panel: DecisionsPanel(app: app, panel: panel, voice: voice)
+                                        .modifier(OverlayPresenter(app: app, viewer: rig.viewer, host: .panel))))
+            .modifier(OverlayPresenter(app: app, viewer: rig.viewer, host: .root))
+            .environment(\.dynamicTypeSize, .accessibility5)))
+        defer { window.isHidden = true }
+        for width in [UserInterfaceSizeClass.regular, .compact, .regular] {
+            box.width = width
+            let compact = width == .compact
+            let moved = await stableFor5Frames { (window.rootViewController?.presentedViewController != nil) == compact }
+            XCTAssertTrue(moved, "\(width): 移り終わらない [\(debugFrames(window))]")
+            var clear = false
+            let deadline = ContinuousClock.now + .seconds(3)
+            while ContinuousClock.now < deadline {
+                await scrollDetailToEnd("mark.decisions.answer", in: window)
+                if let a = framesOf("mark.decisions.answer", in: window).first,
+                   let l = framesOf("mark.decisions.later", in: window).first,
+                   let t = framesOf("mark.screen.toast", in: window).first,
+                   let m = framesOf("mark.media.progress", in: window).first,
+                   [a, l].allSatisfy({ !$0.intersects(t) && !$0.intersects(m) }) {
+                    clear = true
+                    break
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            XCTAssertTrue(clear, "\(width): 末尾まで動かすと、両方のボタンが知らせ・取得の表示と重ならない [\(debugFrames(window))]")
+            XCTAssertEqual(framesOf("mark.decisions.answer", in: window).count, 1, "\(width): 回答するは窓の全体で1つ")
+            XCTAssertEqual(framesOf("mark.decisions.later", in: window).count, 1, "\(width): あとでは窓の全体で1つ")
+        }
+    }
+
+    /// 条件が5回続けて成り立つまで待つ（最大5秒）。一度だけ成り立った所で返さない（移り終わりの途中を見ないため）
+    private func stableFor5Frames(_ shape: () -> Bool) async -> Bool {
+        var stable = 0
+        let deadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < deadline {
+            if shape() { stable += 1; if stable >= 5 { return true } } else { stable = 0 }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return false
+    }
+}
+
+/// 高さを試験の側から変えられる箱（固定の境界の試験で、高さを替える）
+@MainActor @Observable final class HeightBox {
+    var height: CGFloat
+    init(height: CGFloat) { self.height = height }
+}
+
+/// 箱の高さで、中身の枠を決める（枠の中に、test.area の目印を置く）。安全域は外す（見えている高さ = 枠の高さ）
+struct HeightHost<Content: View>: View {
+    let box: HeightBox
+    var width: CGFloat = 375
+    let content: Content
+    var body: some View {
+        ZStack(alignment: .top) {
+            content.frame(width: width, height: box.height).background(TestMark(id: "test.area"))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .ignoresSafeArea()
+    }
+}
+
+/// 詳細を、窓の上から 100pt 下げ（安全域に掛からない所）、枠の幅と高さ（box.height）で置く。枠 = 見えている高さ
+struct DetailHost<Content: View>: View {
+    let box: HeightBox
+    let width: CGFloat
+    let content: Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Color.clear.frame(height: 100)
+            content
+                .frame(width: width, height: box.height)
+                .background(TestMark(id: "test.area"))
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .ignoresSafeArea()
     }
 }

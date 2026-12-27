@@ -36,6 +36,17 @@ enum MountError: Error {
     return nil
 }
 
+/// その id の目印を、窓の中から全部探す（数と場所を見るため）。同じ探し方（subviews をたどる）で、1つ目で止めない
+@MainActor func findMarks(_ id: String, in window: UIWindow) -> [UIView] {
+    var found: [UIView] = []
+    var stack: [UIView] = window.subviews
+    while let view = stack.popLast() {
+        if view.accessibilityIdentifier == id { found.append(view) }
+        stack.append(contentsOf: view.subviews)
+    }
+    return found
+}
+
 /// 目印が出るまで、最大1秒待つ（状態を見て待つ。決まった時間だけの sleep ではない）。出たら、見つけた UIView を返す。1秒出なければ nil
 @MainActor func testMarkAppears(_ id: String, in window: UIWindow) async -> UIView? {
     let deadline = ContinuousClock.now + .seconds(1)
