@@ -508,62 +508,108 @@ func (m *machineClient) input(event input.Event) error {
 					m.suppressRelease = true
 					return m.toggleMachineHeading(hit.Machine, hit.Right, toggled)
 				}
-				if hit.OyagoiHeading && event.Kind == input.KindMouseClick && event.Mouse.Button == uv.MouseLeft {
-					m.suppressRelease = true
-					return m.toggleOyagoiHeading()
+				if hit.Header || hit.Resources || hit.IsHeaderButton() {
+					if event.Kind == input.KindMouseClick {
+						m.suppressRelease = true
+						return nil
+					}
+					break
+				}
+				if hit.OyagoiHeading {
+					if event.Kind == input.KindMouseClick {
+						m.suppressRelease = true
+						if event.Mouse.Button == uv.MouseLeft {
+							return m.toggleOyagoiHeading()
+						}
+						return nil
+					}
+					break
+				}
+				if hit.Row.Kind == render.RowRule || hit.Row.Kind == render.RowBlank {
+					if event.Kind == input.KindMouseClick {
+						m.suppressRelease = true
+						return nil
+					}
+					break
 				}
 				if hit.Row.Kind == render.RowSection {
 					if event.Kind != input.KindMouseClick {
 						return nil
 					}
-					if event.Mouse.Button == uv.MouseLeft {
-						e := m.endpoints[hit.Machine]
-						if e.connection != nil {
-							if hit.SectionNew.Contains(event.Mouse.X, event.Mouse.Y) {
-								m.suppressRelease = true
-								return m.createSectionWorkspace(hit.Machine, hit.Row.Section)
-							}
-							if endpoint.Allows(e.connection.writer.available, endpoint.MachineGeneration, e.connection.writer.methods, "section_toggle") {
-								m.suppressRelease = true
-								return m.toggleSectionHeading(hit.Machine, hit.Row.Section)
-							}
+					if event.Mouse.Button != uv.MouseLeft {
+						m.suppressRelease = true
+						return nil
+					}
+					e := m.endpoints[hit.Machine]
+					if e.connection != nil {
+						if hit.SectionNew.Contains(event.Mouse.X, event.Mouse.Y) {
+							m.suppressRelease = true
+							return m.createSectionWorkspace(hit.Machine, hit.Row.Section)
+						}
+						if endpoint.Allows(e.connection.writer.available, endpoint.MachineGeneration, e.connection.writer.methods, "section_toggle") {
+							m.suppressRelease = true
+							return m.toggleSectionHeading(hit.Machine, hit.Row.Section)
 						}
 					}
 				}
-				if hit.Workspace != 0 && event.Kind == input.KindMouseClick && (event.Mouse.Button == uv.MouseLeft || event.Mouse.Button == uv.MouseRight) {
+				if hit.Workspace != 0 {
+					if event.Kind != input.KindMouseClick {
+						break
+					}
+					if event.Mouse.Button != uv.MouseLeft && event.Mouse.Button != uv.MouseRight {
+						m.suppressRelease = true
+						return nil
+					}
 					if e := m.endpoints[hit.Machine]; hit.Machine != "local" && e.connection == nil {
 						return m.rejectOfflineSwitch(e)
 					}
-				}
-				if hit.Workspace != 0 && hit.Machine != m.active && event.Kind == input.KindMouseClick && event.Mouse.Button == uv.MouseRight {
-					e := m.endpoints[hit.Machine]
-					if e.snapshot == nil {
-						return fmt.Errorf("endpoint_action_unsupported: workspace sidebar target unavailable")
+					if hit.Machine != m.active && event.Mouse.Button == uv.MouseRight {
+						e := m.endpoints[hit.Machine]
+						if e.snapshot == nil {
+							return fmt.Errorf("endpoint_action_unsupported: workspace sidebar target unavailable")
+						}
+						m.suppressRelease = true
+						m.pending = &pendingMachine{id: hit.Machine, workspace: hit.Workspace, deadline: time.Now().Add(machineSwitchWait), sidebar: &machineSidebarAction{hit: hit, event: event}}
+						m.requestPending()
+						return nil
 					}
-					m.suppressRelease = true
-					m.pending = &pendingMachine{id: hit.Machine, workspace: hit.Workspace, deadline: time.Now().Add(machineSwitchWait), sidebar: &machineSidebarAction{hit: hit, event: event}}
-					m.requestPending()
-					return nil
-				}
-				if hit.Workspace != 0 && event.Kind == input.KindMouseClick && event.Mouse.Button == uv.MouseLeft {
-					m.suppressRelease = true
-					e := m.endpoints[hit.Machine]
-					selected := hit.Machine == m.active && e.snapshot.State.ActiveWorkspace().ID == hit.Workspace
-					if hit.Oyagoi {
-						if selected {
+					if event.Mouse.Button == uv.MouseRight {
+						e := m.endpoints[hit.Machine]
+						canSuppress := e != nil && e.connection != nil && endpoint.Allows(e.connection.writer.available, endpoint.MachineGeneration, e.connection.writer.methods, endpoint.WorkspaceMenuClick)
+						if hit.Oyagoi {
+							if canSuppress {
+								m.suppressRelease = true
+							}
 							return m.openOyagoiMenu(hit.Machine, event.Mouse.X, event.Mouse.Y)
 						}
-						return m.selectOyagoi()
-					}
-					m.drag = &machineDrag{id: hit.Machine, workspace: hit.Workspace, source: hit.Row.Ws, pressHit: hit, pressEvent: event, selected: selected, x: event.Mouse.X, y: event.Mouse.Y, drop: -1, section: e.snapshot.State.Workspaces[hit.Row.Ws].SidebarSection()}
-					if !selected {
-						m.pending = &pendingMachine{id: hit.Machine, workspace: hit.Workspace, deadline: time.Now().Add(machineSwitchWait)}
-						if e.connection == nil && hit.Machine == "local" {
-							m.start(hit.Machine, nil)
+						if handled, err := m.openWorkspaceMenu(hit, event); handled || err != nil {
+							if err == nil && canSuppress {
+								m.suppressRelease = true
+							}
+							return err
 						}
-						m.requestPending()
+						return m.sidebarRawInput(hit, event)
 					}
-					return nil
+					if event.Mouse.Button == uv.MouseLeft {
+						m.suppressRelease = true
+						e := m.endpoints[hit.Machine]
+						selected := hit.Machine == m.active && e.snapshot.State.ActiveWorkspace().ID == hit.Workspace
+						if hit.Oyagoi {
+							if selected {
+								return m.openOyagoiMenu(hit.Machine, event.Mouse.X, event.Mouse.Y)
+							}
+							return m.selectOyagoi()
+						}
+						m.drag = &machineDrag{id: hit.Machine, workspace: hit.Workspace, source: hit.Row.Ws, pressHit: hit, pressEvent: event, selected: selected, x: event.Mouse.X, y: event.Mouse.Y, drop: -1, section: e.snapshot.State.Workspaces[hit.Row.Ws].SidebarSection()}
+						if !selected {
+							m.pending = &pendingMachine{id: hit.Machine, workspace: hit.Workspace, deadline: time.Now().Add(machineSwitchWait)}
+							if e.connection == nil && hit.Machine == "local" {
+								m.start(hit.Machine, nil)
+							}
+							m.requestPending()
+						}
+						return nil
+					}
 				}
 				return m.sidebarInput(hit, event)
 			}
@@ -666,10 +712,82 @@ func (m *machineClient) sendInput(id string, data []byte) error {
 	return e.connection.enqueue(msg{Type: "input", Data: base64.StdEncoding.EncodeToString(data)})
 }
 
+func endpointSidebarRowY(in render.Input, target render.SidebarRow) (int, bool) {
+	top := 0
+	if in.State != nil && in.State.Mobile() && in.MobileSwitcher {
+		// The narrow switcher draws the endpoint's sidebar below its header.
+		in, top = render.MobileSwitcherInput(in), render.MobileSwitcherRect(in.State).Y
+	}
+	for _, position := range render.SidebarViewForInput(in).Rows {
+		if position.Row == target {
+			return position.Y + top, true
+		}
+	}
+	return 0, false
+}
+
+func (m *machineClient) openWorkspaceMenu(hit render.MachineHit, event input.Event) (bool, error) {
+	if hit.Right || hit.Workspace == 0 {
+		return false, nil
+	}
+	e := m.endpoints[hit.Machine]
+	if e == nil || e.connection == nil || e.snapshot == nil || e.snapshot.State == nil {
+		return false, nil
+	}
+	var target *model.Workspace
+	targetIdx := -1
+	workspaces := e.snapshot.State.Workspaces
+	if hit.Row.Ws >= 0 && hit.Row.Ws < len(workspaces) && workspaces[hit.Row.Ws].ID == hit.Workspace {
+		target, targetIdx = workspaces[hit.Row.Ws], hit.Row.Ws
+	} else {
+		for i, ws := range workspaces {
+			if ws.ID == hit.Workspace {
+				target, targetIdx = ws, i
+				break
+			}
+		}
+	}
+	if target == nil {
+		// Target workspace disappeared; never fall back to raw coordinates that
+		// could target a shifted neighbor workspace.
+		return true, nil
+	}
+	if !endpoint.Allows(e.connection.writer.available, endpoint.MachineGeneration, e.connection.writer.methods, "workspace_menu") || target.Generation == "" {
+		// Never fall back to stale coordinates when the workspace shifted index.
+		return targetIdx != hit.Row.Ws, nil
+	}
+	// Servers predating WorkspaceMenuClick do not clear justOpened on menu press,
+	// so keep coordinate input when the row is visible in the server's viewport
+	// at its original index.
+	if !endpoint.Allows(e.connection.writer.available, endpoint.MachineGeneration, e.connection.writer.methods, endpoint.WorkspaceMenuClick) {
+		if targetIdx == hit.Row.Ws {
+			if _, visible := endpointSidebarRowY(*e.snapshot, hit.Row); visible {
+				return false, nil
+			}
+		}
+	}
+	return true, e.connection.enqueue(msg{
+		Type:                "workspace_menu",
+		Workspace:           target.ID,
+		WorkspaceGeneration: target.Generation,
+		MenuX:               event.Mouse.X,
+		MenuY:               event.Mouse.Y,
+	})
+}
+
 func (m *machineClient) sidebarInput(hit render.MachineHit, event input.Event) error {
 	if hit.Oyagoi && event.Kind == input.KindMouseClick && event.Mouse.Button == uv.MouseRight {
 		return m.openOyagoiMenu(hit.Machine, event.Mouse.X, event.Mouse.Y)
 	}
+	if !hit.Right && hit.Workspace != 0 && event.Kind == input.KindMouseClick && event.Mouse.Button == uv.MouseRight {
+		if handled, err := m.openWorkspaceMenu(hit, event); handled || err != nil {
+			return err
+		}
+	}
+	return m.sidebarRawInput(hit, event)
+}
+
+func (m *machineClient) sidebarRawInput(hit render.MachineHit, event input.Event) error {
 	data, err := m.sidebarBytes(hit, event)
 	if err != nil {
 		return err
@@ -690,29 +808,20 @@ func (m *machineClient) sidebarBytes(hit render.MachineHit, event input.Event) (
 	if e.connection == nil || e.snapshot == nil {
 		return nil, nil
 	}
-	in, top := *e.snapshot, 0
-	if in.State != nil && in.State.Mobile() && in.MobileSwitcher {
-		// The narrow switcher draws the endpoint's sidebar below its header.
-		in, top = render.MobileSwitcherInput(in), render.MobileSwitcherRect(in.State).Y
+	rowY, ok := endpointSidebarRowY(*e.snapshot, hit.Row)
+	if !ok {
+		return nil, fmt.Errorf("unsupported sidebar row outside endpoint viewport")
 	}
-	view := render.SidebarViewForInput(in)
-	for _, position := range view.Rows {
-		if position.Row != hit.Row {
-			continue
-		}
-		position.Y += top
-		var button, x, y int
-		var final byte
-		if _, err := fmt.Sscanf(string(event.Raw), "\x1b[<%d;%d;%d%c", &button, &x, &y, &final); err != nil {
-			return nil, fmt.Errorf("unsupported sidebar mouse encoding")
-		}
-		x, y, err := m.sidebarMousePosition(e, event, position.Y)
-		if err != nil {
-			return nil, err
-		}
-		return []byte(fmt.Sprintf("\x1b[<%d;%d;%d%c", button, x, y, final)), nil
+	var button, x, y int
+	var final byte
+	if _, err := fmt.Sscanf(string(event.Raw), "\x1b[<%d;%d;%d%c", &button, &x, &y, &final); err != nil {
+		return nil, fmt.Errorf("unsupported sidebar mouse encoding")
 	}
-	return nil, fmt.Errorf("unsupported sidebar row outside endpoint viewport")
+	x, y, err := m.sidebarMousePosition(e, event, rowY)
+	if err != nil {
+		return nil, err
+	}
+	return []byte(fmt.Sprintf("\x1b[<%d;%d;%d%c", button, x, y, final)), nil
 }
 
 func remoteImagePasteKey(c config.Config, key uv.Key, prefix bool) bool {
