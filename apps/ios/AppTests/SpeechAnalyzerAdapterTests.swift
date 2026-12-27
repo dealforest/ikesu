@@ -155,7 +155,7 @@ final class FakeTranscriptionPort: TranscriptionPort, Sendable {
 /// 認識の4つの段の偽物（TranscriptionRun に入れる）。音を数え、読み役の結果を決め、取り消しの回数を数える
 final class FakeAnalyzerSteps: RecognitionSteps, Sendable {
     typealias Input = Int
-    private struct State: Sendable { var cancelNow = 0; var received = 0 }
+    private struct State: Sendable { var cancelNow = 0; var received = 0; var cancelled = false; var readEntered = 0 }
     private let state = OSAllocatedUnfairLock(initialState: State())
     private let pieces: [VoicePiece]
     private let readError: (any Error)?
@@ -167,6 +167,7 @@ final class FakeAnalyzerSteps: RecognitionSteps, Sendable {
     }
 
     var cancelCount: Int { state.withLock { $0.cancelNow } }
+    var readEntered: Int { state.withLock { $0.readEntered } }
 
     func makeConverter() -> FrameConverter<Int> {
         FrameConverter(convert: { _ in [1] }, flush: { [] })
@@ -178,13 +179,15 @@ final class FakeAnalyzerSteps: RecognitionSteps, Sendable {
 
     func readResults(_ onPiece: @escaping @Sendable (VoicePiece) throws -> Void) async throws {
         if let readError {
-            while state.withLock({ $0.received }) == 0 { await Task.yield() }
+            state.withLock { $0.readEntered += 1 }
+            // 入力が来るか、取り消されるまで待つ。取り消しの後も、失敗を投げる（取り消しと失敗が競合する順）
+            while state.withLock({ $0.received == 0 && !$0.cancelled }) { await Task.yield() }
             throw readError
         }
         for piece in pieces { try onPiece(piece) }
     }
 
-    func cancelNow() async { state.withLock { $0.cancelNow += 1 } }
+    func cancelNow() async { state.withLock { $0.cancelNow += 1; $0.cancelled = true } }
 }
 
 /// 音声のスレッドの代わり: 別のスレッドで tap を1回呼び、終わったら知らせる（MainActor の閉包を別のスレッドから呼ぶと落ちる）
@@ -810,6 +813,29 @@ struct NotReady: Error {}
         started.cancel()
         let afterCancel = try await valueWithin(Task { try await started.result() })
         XCTAssertEqual(afterCancel, "採った", "採った後の取り消しで、結果が変わった")
+    }
+
+    /// 取り消しが先（cancel() の後に、認識の段が失敗を投げる）でも、片付けの記録は1回分、cancelNow は1回、result() は投げる
+    func testCancelBeforeFailureCleansUpOnce() async throws {
+        let fake = FakeAnalyzerPlatform()
+        let adapter = SpeechAnalyzerAdapter(platform: fake)
+        let steps = FakeAnalyzerSteps(readError: SpeechFailure.failed("認識の失敗"))
+        let recording = Recording(platform: fake, port: TranscriptionRun(steps: steps), registry: adapter)
+        let started = try start(recording)
+        let readerEntered = await waitUntil { steps.readEntered == 1 }
+        XCTAssertTrue(readerEntered, "読み役が、まだ入っていない")
+        fake.log.clear()
+        started.cancel()   // 失敗より先に取り消す。段は、取り消された後に失敗を投げる
+        let stopped = await waitUntil { steps.cancelCount == 1 }
+        XCTAssertTrue(stopped, "取り消しが、認識器を止めていない")
+        do {
+            _ = try await valueWithin(Task { try await started.result() })
+            XCTFail("取り消された結果が返った")
+        } catch {
+            XCTAssertEqual(error as? SpeechFailure, .failed(""), "取り消した録音の結果が、失敗の文を返した")
+        }
+        XCTAssertEqual(fake.log.all, ["deactivation.stop", "tap.remove", "engine.stop", "session.restore"], "片付けの記録が1回分ではない")
+        XCTAssertEqual(steps.cancelCount, 1, "認識器が2回止められた")
     }
 
     /// 始めていない券: 結果は投げ、stopAudio は記録に何も足さない（取っ手が無ければ、録音装置にも触らない）
