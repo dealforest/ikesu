@@ -4,6 +4,8 @@ import IkesuFeatures
 /// 判断待ちの一覧。並びは DecisionsPanelModel.rows のとおり。押すと詳細を開く。
 struct DecisionListView: View {
     let panel: DecisionsPanelModel
+    /// 広い幅は、パネルの地（列の地）の上に一覧を置く。地を外し、行は1段明るい地にする（上の帯と同じ段）
+    var wide: Bool = false
 
     var body: some View {
         let rows = panel.rows
@@ -48,14 +50,29 @@ struct DecisionListView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("decisions.row.\(keyed.row.id)")
+                    .modifier(WideRowBackground(wide: wide))
                 }
             }
         }
         .listStyle(.insetGrouped)
+        .scrollContentBackground(wide ? .hidden : .automatic)
     }
 
     private func indexedRows(_ rows: [DecisionsPanelModel.Row]) -> [IndexedRow] {
         rows.enumerated().map { IndexedRow(index: $0.offset, row: $0.element) }
+    }
+}
+
+/// 広い幅の行の地（1段明るい地）。狭い幅は今の地のまま
+private struct WideRowBackground: ViewModifier {
+    let wide: Bool
+
+    func body(content: Content) -> some View {
+        if wide {
+            content.listRowBackground(Color(uiColor: .tertiarySystemBackground))
+        } else {
+            content
+        }
     }
 }
 

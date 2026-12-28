@@ -30,7 +30,7 @@ struct DecisionsPanel: View {
                 DecisionDetailView(app: app, detail: detail, voice: voice)
                     .id(ObjectIdentifier(detail))
             } else {
-                DecisionListView(panel: panel)
+                DecisionListView(panel: panel, wide: true)
             }
         }
     }

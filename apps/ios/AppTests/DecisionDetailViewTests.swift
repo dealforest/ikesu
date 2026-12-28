@@ -933,6 +933,20 @@ import IkesuFeatures
         XCTAssertEqual(detailFrame.height, 44, accuracy: 1, "詳細の上のボタンの高さ")
     }
 
+    /// 広い幅の一覧: 一覧は自分の地を持たず、パネルの地の上に乗る（境目の段が出ない）
+    /// 壊し方: scrollContentBackground(.hidden) を外すと、一覧の地が付いて落ちる
+    func testWideListHasNoOwnBackground() async throws {
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice)
+            .frame(width: 1024, height: 800))
+        defer { window.isHidden = true }
+        let rowMark = await testMarkAppears("mark.decisions.topbutton", in: window)
+        XCTAssertNotNil(rowMark, "一覧が出ていない")
+        let lists = findViews(in: window) { $0 is UIScrollView }.compactMap { $0 as? UIScrollView }
+        let list = try XCTUnwrap(lists.max { $0.contentSize.height < $1.contentSize.height }, "一覧の scroll が無い")
+        XCTAssertEqual(list.backgroundColor?.cgColor.alpha ?? 0, 0, accuracy: 0.01, "一覧が自分の地を持っている")
+    }
+
     /// 狭い幅: 詳細を出したままでも、一覧に戻っても、エラーの帯は窓の中に見え、回答のボタンより上にある。「閉じる」で消える
     /// 壊し方: 詳細の側の帯を外すと、詳細の時に帯が出ず落ちる
     func testNarrowBannerShowsOnDetailAndListAboveAnswerAndCloses() async throws {
