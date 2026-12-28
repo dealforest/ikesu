@@ -31,6 +31,7 @@ private struct FakeAnalyze: Sendable {
     var reading: Reading = .all
     var gated = false
     var waitForReadStart = false     // 読み役が始まる（counts.read == 1）まで待ってから、結果を投げる・返す
+    var waitForSenderStart = false   // 送り役が始まる（変換器を作る）まで待ってから、結果を投げる・返す（待たないと、送り役が1度も動かずに終わる事がある）
     var outcome: FakeOutcome = .ok
     var hopBeforeWork = false        // 入口の後で、取り消し（cancelNow）が来るまで待つ（認識の作業を始める前に、取り消しが来る順）
     var holdExit = false             // 戻る（投げる）直前に、exit の門で止まる（取り消された後にも止まる）
@@ -85,6 +86,8 @@ private final class FakeSteps: RecognitionSteps, Sendable {
     private let readStarted = TestGate()
     /// 進め役が始まった事を知らせる門
     private let analyzeStarted = TestGate()
+    /// 送り役が始まった（変換器を作った）事を知らせる門
+    private let senderStarted = TestGate()
     /// 子が戻る直前の門（試験が、取り消しの後も子を止める。試験の最後に開ける）
     let exitGate = TestGate()
     /// 送り役が入力を閉じた（finish の後）事を知らせる門。試験は、TranscriptionRun の afterInputsClosed から開ける
@@ -125,6 +128,7 @@ private final class FakeSteps: RecognitionSteps, Sendable {
 
     func makeConverter() -> FrameConverter<Int> {
         state.withLock { $0.counts.converter += 1 }
+        senderStarted.open()
         let plan = convertPlan
         return FrameConverter(
             convert: { _ in
@@ -190,6 +194,7 @@ private final class FakeSteps: RecognitionSteps, Sendable {
         }
         if analyzePlan.gated { await hold() }
         if analyzePlan.waitForReadStart { await readStarted.wait() }
+        if analyzePlan.waitForSenderStart { await senderStarted.wait() }
         state.withLock { $0.analyzeFinished = true }
         if analyzePlan.holdExit { await exitGate.wait() }
         try analyzePlan.outcome.throwIfFailed()
@@ -507,7 +512,7 @@ private func collect<S: RecognitionSteps>(_ run: TranscriptionRun<S>) -> (box: O
     /// 認識の段が先に失敗すると、その失敗が結果。送り役が後で（入力を閉じた後に）終わっても、結果は変わらない（V4 指摘1）
     func testRecognitionFailureFirstWinsOverLaterSenderEnd() async {
         // 認識の段は、読まずに先に失敗する。送り役は後で入力を閉じ、終わり（flush）で別の失敗を投げる
-        let fake = FakeSteps(analyze: FakeAnalyze(reading: .none, outcome: .speech("先の失敗")), read: FakeRead(), convert: FakeConvert(flushFails: true))
+        let fake = FakeSteps(analyze: FakeAnalyze(reading: .none, waitForSenderStart: true, outcome: .speech("先の失敗")), read: FakeRead(), convert: FakeConvert(flushFails: true))
         let run = TranscriptionRun(steps: fake, afterInputsClosed: { fake.inputsClosed.open() })
         run.begin()
         let (box, _) = collect(run)
