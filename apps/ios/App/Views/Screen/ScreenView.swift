@@ -130,32 +130,29 @@ struct ScreenView: View {
     }
 
     var attachContent: some View {
-        VStack(spacing: 8) {
+        List {
             Button {
                 pick(.sendPhoto)
                 waits.attachShown = false
             } label: {
-                Text("写真（カメラロール）").frame(maxWidth: .infinity)
+                Text("写真（カメラロール）")
             }
-            .buttonStyle(.bordered)
             .accessibilityIdentifier("screen.attach.photo")
             Button {
                 pick(.sendDocument)
                 waits.attachShown = false
             } label: {
-                Text("ファイル（ファイラー）").frame(maxWidth: .infinity)
+                Text("ファイル（ファイラー）")
             }
-            .buttonStyle(.bordered)
             .accessibilityIdentifier("screen.attach.file")
-            Button {
+            Button(role: .cancel) {
                 waits.attachShown = false
             } label: {
-                Text("やめる").frame(maxWidth: .infinity)
+                Text("やめる")
             }
-            .buttonStyle(.bordered)
             .accessibilityIdentifier("screen.attach.cancel")
         }
-        .padding()
+        .contentMargins(.top, 28, for: .scrollContent)   // 行を、シートの上のつまみから離す
         .modifier(ShortSheetHeight(compactWidth: app.ui.compactWidth, shortHeight: shortHeight))
     }
 
