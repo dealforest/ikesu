@@ -717,6 +717,40 @@ import IkesuProtocol
         XCTAssertNil(found, "狭い幅では、送り先の1行は出ない")
     }
 
+    /// PC のメニューの項目を選んで、応答を待っている間（シートは消えている）は、送り先の文は「オフ」で、q は両 PC に届かない。
+    /// 応答（none の合図）の後は、文と届く先が戻る（Astra 1回目・重大1）
+    /// 壊し方: `ScreenModel.screenOperable` の `acceptsUserInput` を外すと、待つ間も「→ PC 名」と出て、q が A に届き、この試験が落ちる
+    func testWaitingForAMenuResponseSendsNothingAndSaysOff() async throws {
+        widthBox.width = .regular
+        try await waitFor { !self.app.ui.compactWidth }
+        try await waitFor { self.hardwareController()?.isFirstResponder == true }
+        let sending = await keyTargetLabel { $0.hasPrefix("外付けキーの送り先は ") }
+        XCTAssertNotNil(sending, "（前提）送る文が出ている")
+        emitSignal(menuJSON(["a", "b"]))
+        try await waitFor { self.nativeKind() == "menu" }
+        let item = try XCTUnwrap(app.screen.menu?.items.last, "（前提）PC の一覧に項目がある")
+        app.screen.chooseMenu(item: item)   // シートが消えて、PC の応答を待つ
+        try await waitFor { self.app.screen.progressing && self.app.screen.menu == nil }
+        try await waitFor { self.app.overlayHost == .root }   // シートが消えた後（ここから応答を待つ）
+
+        let waiting = await keyTargetLabel { $0 == "端末への直接入力はオフ" }
+        XCTAssertNotNil(waiting, "応答を待っている間は、送り先の文が「オフ」")
+        let beforeA = qCount(pcA)
+        let beforeB = qCount(pcB)
+        pressQ()
+        await settle()
+        XCTAssertEqual(qCount(pcA), beforeA, "応答を待っている間に、q が PC A に届いた")
+        XCTAssertEqual(qCount(pcB), beforeB, "応答を待っている間に、q が PC B に届いた")
+
+        emitSignal(jsonText(["kind": "none"]))   // 応答（none）で、待ちが終わる
+        let back = await keyTargetLabel { $0.hasPrefix("外付けキーの送り先は ") }
+        XCTAssertNotNil(back, "応答の後は、送り先の文が戻る")
+        pressQ()
+        await settle()
+        XCTAssertEqual(qCount(pcA), beforeA + 1, "応答の後は、q が PC A に1つ届く")
+        XCTAssertEqual(qCount(pcB), beforeB, "PC B には届かない")
+    }
+
     /// L14: 狭い幅のパネル（シート）→ 広い幅へ戻す。狭い間は届かず、戻った後に端末を選ぶと届く
     func testL14NarrowToWideSendsAfterChoosing() async throws {
         widthBox.width = .compact
