@@ -14,6 +14,8 @@ struct InputLineView<Voice: View>: View {
     let placeholder: String
     let enabled: Bool
     var stacked = false
+    /// 縦が短い場所（キーの高さ 40）
+    var low = false
     /// 上に物が出ている間（ScreenView の presenting）。Ctrl+Tab は、欄の onKeyPress の道でも送らない（欄にも入れない）
     var stopped = false
     var focus: FocusState<Bool>.Binding
@@ -42,13 +44,19 @@ struct InputLineView<Voice: View>: View {
     }
 
     private var escape: some View {
-        ExtraKeyButton(key: Self.key(labeled: "ESC"), keys: keys, identifier: "screen.key.ESC")
+        ExtraKeyButton(key: Self.key(labeled: "ESC"), keys: keys, identifier: "screen.key.ESC", low: low)
     }
 
+    /// ⏎ の題。欄が空なら「改行」（Enter が1回）、文字があれば「送信」（文字だけ。改行は足さない）。送る値は変えない
     private var submit: some View {
-        ExtraKeyButton(key: Self.submitKey, keys: keys, identifier: "screen.enter")
+        let title = Self.submitTitle(empty: input.text.isEmpty)
+        return ExtraKeyButton(key: Self.submitKey, keys: keys, identifier: "screen.enter",
+                              title: title, spokenName: title, low: low)
             .disabled(!enabled)
     }
+
+    /// ⏎ の題（空の欄は「改行」、文字があれば「送信」）。送る値とは関係なく、見た目と読み上げの名前だけを決める
+    static func submitTitle(empty: Bool) -> String { empty ? "改行" : "送信" }
 
     private var field: some View {
         TextField(placeholder, text: $input.text)

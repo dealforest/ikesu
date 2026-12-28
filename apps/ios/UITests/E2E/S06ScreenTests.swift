@@ -490,6 +490,15 @@ final class S06ScreenTests: E2ECase {
         element(app, "screen.keys.page").tap()
         XCTAssertTrue(waitHittable(element(app, "screen.key.CTRL")), "矢印の組に戻しても、CTRL が押せない")
         element(app, "screen.key.CTRL").tap()
+        // 「閉じる」の外（上 1pt・左 2pt）を押しても閉じない（端末か取っ手）。真ん中を押すと閉じる
+        let hideBox = element(app, "screen.keyboard.hide").frame
+        func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x - app.frame.minX, dy: y - app.frame.minY))
+        }
+        point(hideBox.midX, hideBox.minY - 1).tap()
+        XCTAssertTrue(element(app, "screen.keyboard.hide").exists, "「閉じる」の上 1pt を押したら、閉じた")
+        point(hideBox.minX - 2, hideBox.midY).tap()
+        XCTAssertTrue(element(app, "screen.keyboard.hide").exists, "「閉じる」の左 2pt の外を押したら、閉じた")
         element(app, "screen.keyboard.hide").tap()
         XCTAssertTrue(waitGone(app.keyboards.firstMatch, timeout: 10), "「キーボードを閉じる」で、キーボードが閉じない")
 

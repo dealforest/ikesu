@@ -74,10 +74,19 @@ struct ScreenView: View {
 
     /// 縦が短い画面（横向きの iPhone）
     var shortHeight: Bool { height == .compact }
-    var keyLayout: KeyLayout {
-        KeyLayout.resolve(compactHeight: shortHeight, width: barWidth, labelWidth: keyLabelWidth)
+    /// 列の高さ（キーボードで縮んだ後の値。`column` の高さを測る）
+    @State var columnHeight: CGFloat = 0
+    /// 低い場所: 横向きの iPhone。または、低い iPad の窓（列が 400 より低い）。キーは 40、盆のガラスは無し、段は1つに詰める
+    var lowArea: Bool { Self.isLowArea(shortHeight: shortHeight, pad: UIDevice.current.userInterfaceIdiom == .pad, columnHeight: columnHeight) }
+    /// 低い場所の決まり（純粋な関数。試験は、iPhone でも iPad でも同じ値で見る）
+    static func isLowArea(shortHeight: Bool, pad: Bool, columnHeight: CGFloat) -> Bool {
+        // 高さがまだ測れていない時（0）は、低い場所にしない（iPad で開いた一瞬に、盆を外して端末の大きさを余分に変えないため）
+        shortHeight || (pad && columnHeight > 0 && columnHeight < 400)
     }
-    /// 上の帯と下の段の、文字の大きさの上限。縦が短い画面では、これより大きいと、キーボードを出した時に、上の帯と端末が画面の外へ出る
+    var keyLayout: KeyLayout {
+        KeyLayout.resolve(compactHeight: lowArea, width: barWidth, labelWidth: keyLabelWidth)
+    }
+    /// 上の帯の、文字の大きさの上限。縦が短い画面では、これより大きいと、キーボードを出した時に、上の帯と端末が画面の外へ出る
     private var barTypeLimit: PartialRangeThrough<DynamicTypeSize> {
         shortHeight ? ...DynamicTypeSize.accessibility1 : ...DynamicTypeSize.accessibility5
     }
@@ -125,12 +134,12 @@ struct ScreenView: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { toolbarWidth = $0 }
             terminalArea
             bottomArea
-                .dynamicTypeSize(barTypeLimit)
         }
         // 列の最小の高さを外へ伝えない。最小の高さがキーボードの上の残りより高い時（大きな文字でキーの段を開いた時など）に、伝えると列が上下にはみ出して、
         // 縮めない時も端末の高さが変わる。足りない分は上へはみ出させ、入力欄をキーボードのすぐ上に残す
         .frame(minHeight: 0, maxHeight: .infinity, alignment: .bottom)
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { safeBottom = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { columnHeight = $0 }
         .ignoresSafeArea(shrinks ? [] : .keyboard, edges: .bottom)
         .background(HardwareKeyHost(box: box, input: input, screenOperable: screen.screenOperable, presenting: presenting))
         .background {

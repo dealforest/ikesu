@@ -60,8 +60,11 @@ struct VoiceButton: View {
         } label: {
             Image(systemName: recordingHere ? "stop.circle.fill" : "mic.fill")
                 .imageScale(.large)
+                .foregroundStyle(recordingHere ? Color.accentColor : Color.primary)   // 待機は文字の色。録音中の印は今のまま（強調色）
                 .frame(minWidth: 44, minHeight: 44)
+                .opacity(voice.buttonEnabled(for: owner, canStart: canStart) ? 1 : 0.35)   // 押せない時の薄さを、.plain でも保つ
         }
+        .buttonStyle(.plain)
         .disabled(!voice.buttonEnabled(for: owner, canStart: canStart))
         .accessibilityLabel(recordingHere ? "録音を止める" : "話して入力")
         .accessibilityValue(valueText)
