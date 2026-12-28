@@ -1701,7 +1701,7 @@ import IkesuFeatures
         func failureVisible() -> Bool {
             guard let body = visibleBodyRect("mark.decisions.failure", in: window),
                   let failure = frameNow("mark.decisions.failure", in: window) else { return false }
-            return body.contains(failure)
+            return body.insetBy(dx: 0, dy: -0.5).contains(failure)   // 0.5pt は、枠を足し引きした時の端数の分（617.0 と 617.0000000000001 を同じと見る）
         }
         let pinned = await testMarkAppears("mark.decisions.summary", in: window)
         XCTAssertNotNil(pinned, "前提: 回答のバーは固定されている（回答のボタンはスクロールの外）")
