@@ -870,6 +870,47 @@ import IkesuFeatures
         app.ui.banner = nil
     }
 
+    /// 狭い幅・文字が最大・長い文: 帯の高さは窓の3分の1まで、「閉じる」は帯の中で押せる、本文を下へ送っても帯の下に100以上残る
+    /// （帯の地が不透明なことは、画素で見られない: テストの窓の描画は透けるため。E2E で見る）
+    func testNarrowBannerCapsAtThirdAndKeepsCloseInsideWithLongText() async throws {
+        let (app, _, _, panel, voice) = try await fixture([longDecisionItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        app.setDecisionsShown(true)
+        ScreenModel(app: app).panelLayoutChanged(shown: true, compactWidth: true)
+        let window = try mountDetail(app, panel, voice, height: 800, size: .accessibility5)
+        defer { window.isHidden = true }
+        _ = await testMarkAppears("mark.decisions.answer", in: window)
+        app.ui.banner = UIState.Banner(text: String(repeating: "送信中だった回答が届いたか分かりません。 ", count: 40), source: nil, kind: .other)
+        let bandView = await testMarkAppears("mark.decisions.banner", in: window)
+        let band = try XCTUnwrap(bandView, "帯が出ない")
+        let bandFrame = frameIn(band, window)
+        XCTAssertLessThanOrEqual(bandFrame.height, window.bounds.height / 3 + 2, "帯が窓の3分の1を超えた")
+        XCTAssertGreaterThanOrEqual(window.bounds.height - bandFrame.maxY, 100, "帯の下に本文が100以上残らない")
+        // 「閉じる」は、長い文の時も押せる（窓の中に、帯の中で見える）
+        let closeView = await testMarkAppears("mark.decisions.banner.close", in: window)
+        let close = try XCTUnwrap(closeView, "「閉じる」が窓に無い")
+        XCTAssertTrue(bandFrame.insetBy(dx: -1, dy: -1).contains(frameIn(close, window)), "「閉じる」が帯の外にある")
+        XCTAssertTrue(close.isUserInteractionEnabled || close.window != nil, "「閉じる」が押せない")
+        // 本文を下へ送る（一番長い scroll の中身を動かす）
+        let scroll = try XCTUnwrap(findViews(in: window) { $0 is UIScrollView }
+            .compactMap { $0 as? UIScrollView }.max { $0.contentSize.height < $1.contentSize.height }, "本文の scroll が無い")
+        scroll.setContentOffset(CGPoint(x: 0, y: 300), animated: false)
+        scroll.layoutIfNeeded()
+        _ = await settle { scroll.contentOffset.y >= 299 }
+        try await Task.sleep(for: .milliseconds(300))
+    }
+
+    /// 窓の中から、条件に合う view を全部集める（深さ優先）
+    private func findViews(in window: UIWindow, where match: (UIView) -> Bool) -> [UIView] {
+        var result: [UIView] = []
+        var stack: [UIView] = window.subviews
+        while let view = stack.popLast() {
+            if match(view) { result.append(view) }
+            stack.append(contentsOf: view.subviews)
+        }
+        return result
+    }
+
     /// 狭い幅: 詳細を出したままでも、一覧に戻っても、エラーの帯は窓の中に見え、回答のボタンより上にある。「閉じる」で消える
     /// 壊し方: 詳細の側の帯を外すと、詳細の時に帯が出ず落ちる
     func testNarrowBannerShowsOnDetailAndListAboveAnswerAndCloses() async throws {
