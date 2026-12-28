@@ -46,15 +46,15 @@ targets:
           PRODUCT_BUNDLE_IDENTIFIER: "$(IKESU_BUNDLE_ID).uitest"
           INFOPLIST_FILE: App/Info-UITest.plist
     postBuildScripts:
-      # Xcode から直接 Archive した時も、守りの外れた配布物を作らせない（無料のアカウント用に外したまま、有料のチームで配布してしまう道をふさぐ）
+      # Xcode から直接 Archive した時も、守りの外れた配布物を作らせない（Archive でない時は、すぐ終わる）。
+      # 「Install の時だけ流す」の設定は使わない（DEPLOYMENT_POSTPROCESSING = NO で、検査ごと飛ばされる）。
       - name: 配布の守りを確かめる
-        runOnlyWhenInstalling: true
         basedOnDependencyAnalysis: false
-        script: |
-          if [ "$ENABLE_ENHANCED_SECURITY" != YES ] || [ -z "$CODE_SIGN_ENTITLEMENTS" ]; then
-            echo "error: Enhanced Security が外れている。Local.xcconfig の IKESU_ENHANCED_SECURITY の行を消してから Archive する"
-            exit 1
-          fi
+        inputFiles:
+          - $(SRCROOT)/scripts/check-archive.sh
+          - $(SRCROOT)/scripts/check-entitlements.sh
+          - $(SRCROOT)/App/Ikesu.entitlements
+        script: '"$SRCROOT/scripts/check-archive.sh"'
     dependencies:
       - package: IkesuKit
         product: IkesuKit

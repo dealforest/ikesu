@@ -61,14 +61,14 @@ if [ -z "$SETTINGS" ]; then
   [ -f Ikesu.xcodeproj/project.pbxproj ] || { echo "失敗: Ikesu.xcodeproj が無い（check.sh r1 は先に作る）" >&2; exit 1; }
   xcodebuild -showBuildSettings -project Ikesu.xcodeproj -target Ikesu -configuration Release > "$SETTINGS"
 fi
-# Release 以外の構成の設定（7d・7e で、守りの権限が付いていないことを見る）
-write_settings() { # 構成 書く先
-  rm -f "$2"
+# Release 以外の構成の設定（7d・7e で、守りの権限が付いていないことを見る）。使う相手の SDK で読む（UITest は実機向けに作れない）
+write_settings() { # 構成 SDK 書く先
+  rm -f "$3"
   [ -f Ikesu.xcodeproj/project.pbxproj ] || { echo "失敗: Ikesu.xcodeproj が無い（check.sh r1 は先に作る）" >&2; exit 1; }
-  xcodebuild -showBuildSettings -project Ikesu.xcodeproj -target Ikesu -configuration "$1" > "$2"
+  xcodebuild -showBuildSettings -project Ikesu.xcodeproj -target Ikesu -configuration "$1" -sdk "$2" > "$3"
 }
-if [ -z "$DEBUG_SETTINGS" ]; then DEBUG_SETTINGS="$OUT/debug-settings.txt"; write_settings Debug "$DEBUG_SETTINGS"; fi
-if [ -z "$UITEST_SETTINGS" ]; then UITEST_SETTINGS="$OUT/uitest-settings.txt"; write_settings UITest "$UITEST_SETTINGS"; fi
+if [ -z "$DEBUG_SETTINGS" ]; then DEBUG_SETTINGS="$OUT/debug-settings.txt"; write_settings Debug iphoneos "$DEBUG_SETTINGS"; fi
+if [ -z "$UITEST_SETTINGS" ]; then UITEST_SETTINGS="$OUT/uitest-settings.txt"; write_settings UITest iphonesimulator "$UITEST_SETTINGS"; fi
 
 # 作る。失敗してもここでは止めない（終了値と製品の有無で判定する）。終了値は、そのビルドの .rc に書く
 # （背景で流すので変数では返せない）。今回の実行の結果だけを読むため、前の製品と終了値は先に消す。
@@ -539,9 +539,8 @@ check_6_device_uitest() {
 # ---------------------------------------------------------------- 7 Enhanced Security（メモリを壊す攻撃への守り）
 
 # 設定・権限・arm64e は、1つ欠けても組み立ては通り、守りだけが黙って外れる。できたものまで見る。
-# 値は、Xcode が権限を足した時に入れる物と同じ（ハードウェアのメモリの印付けは、対応する実機で試していないので入れない）。
 check_7_enhanced_security() {
-  local ent type key want got conf file arch
+  local ent got line conf file arch
   if [ "$(setting_line ENABLE_ENHANCED_SECURITY "$SETTINGS" || true)" != YES ]; then
     fail 7a "Release で Enhanced Security が有効になっていない（Local.xcconfig で外していないかも見る）"
   fi
@@ -549,20 +548,7 @@ check_7_enhanced_security() {
   if [ -z "$ent" ]; then
     fail 7b "Release に権限のファイルが付いていない（Local.xcconfig で外していないかも見る）"
   elif [ -f "$ent" ]; then   # 読めない時は 5c が落とす
-    # 型も見る（真偽の true と文字の "true" は、値だけ取り出すと同じ文字になる）
-    while read -r type key want; do
-      got="$(plutil -extract "${key//./\\.}" raw -expect "$type" -o - "$ent" 2>/dev/null)" || got=""
-      if [ "$got" != "$want" ]; then fail 7b "権限のファイルの値か型が違う: ${key}（要る値: ${want}、型: ${type}）"; fi
-    done <<'KEYS'
-bool com.apple.security.hardened-process true
-bool com.apple.security.hardened-process.dyld-ro true
-string com.apple.security.hardened-process.enhanced-security-version-string 2
-bool com.apple.security.hardened-process.hardened-heap true
-string com.apple.security.hardened-process.platform-restrictions-string 2
-KEYS
-    if grep -qF 'com.apple.security.hardened-process.checked-allocations' "$ent"; then
-      fail 7b "権限のファイルに checked-allocations がある（ハードウェアのメモリの印付けは、対応する実機で確かめてから入れる）"
-    fi
+    got="$("$HERE/check-entitlements.sh" "$ent")" || while IFS= read -r line; do fail 7b "$line"; done <<< "${got:-権限のファイルを調べられない: $ent}"
   fi
   for arch in arm64 arm64e; do
     case " $ARCHS " in
