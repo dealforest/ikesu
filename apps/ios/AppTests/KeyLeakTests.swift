@@ -412,6 +412,53 @@ import IkesuProtocol
         }
     }
 
+    /// L3（詳細）: 狭い幅のパネルで判断を開いて重ねている間 → 0 通（一覧の時と同じく、パネルが出ている間は止める）
+    func testL3NarrowDetailOverlayGetsNoQ() async throws {
+        widthBox.width = .compact
+        pcA.emit(.message(jmsg("snapshot", ["decisions": .array([decisionJSON("d0")])])))
+        try await waitFor { self.app.store.items.count == 1 }
+        app.setDecisionsShown(true)
+        models.panel.open(id: app.store.items[0].id)
+        let answerUp = await testMarkAppears("mark.decisions.answer", in: window)
+        XCTAssertNotNil(answerUp, "（前提）狭い幅で判断の詳細が重なって出ている")
+        try await assertNoQWhileShown("L3 狭い幅の詳細") {
+            self.hasMark("mark.decisions.answer")
+        }
+    }
+
+    /// L9（戻る）: 狭い幅の詳細から一覧へ戻る動きの途中（待たずに）と、戻った後のパネルが出ている間は 0 通。
+    /// 対照: パネルを閉じたあとの1打は、A に1通届く（届く道がある事を、同じ試験の中で見る）
+    func testL9NarrowDetailBackMotionGetsNoQ() async throws {
+        widthBox.width = .compact
+        pcA.emit(.message(jmsg("snapshot", ["decisions": .array([decisionJSON("d0")])])))
+        try await waitFor { self.app.store.items.count == 1 }
+        app.setDecisionsShown(true)
+        models.panel.open(id: app.store.items[0].id)
+        let answerUp = await testMarkAppears("mark.decisions.answer", in: window)
+        XCTAssertNotNil(answerUp, "（前提）狭い幅で判断の詳細が重なって出ている")
+        let aBefore = qCount(pcA), bBefore = qCount(pcB)
+        // 戻る（待たない）: 戻る動きの途中に、2打
+        models.panel.closeDetail()
+        pressQ()
+        pressQ()
+        XCTAssertEqual(qCount(pcA) - aBefore, 0, "戻る動きの途中に、PC A へ 0x71 が届いた")
+        XCTAssertEqual(qCount(pcB) - bBefore, 0, "戻る動きの途中に、PC B へ 0x71 が届いた")
+        // 一覧に戻った後も、パネルが出ている間は届かない
+        await settle()
+        pressQ()
+        await settle()
+        XCTAssertEqual(qCount(pcA) - aBefore, 0, "一覧に戻った後も、パネルが出ている間に PC A へ届いた")
+        // 対照: パネルを閉じた後の1打は、A にちょうど1通届く
+        app.setDecisionsShown(false)
+        try await waitFor { !self.hasMark("mark.decisions.panel") }
+        try await waitFor { self.firstResponder() is HardwareKeyController }
+        let beforeClose = qCount(pcA)
+        pressQ()
+        await settle()
+        XCTAssertEqual(qCount(pcA) - beforeClose, 1, "対照: パネルを閉じた後の1打が、A にちょうど1通届く")
+        XCTAssertEqual(qCount(pcB) - bBefore, 0, "対照: B には届いていない")
+    }
+
     // MARK: L9・L10（替える・閉じる途中）
 
     /// 途中の記録: 渡した回数・届いた通数（上に物が出ていた間と、出ていなくなった後）
