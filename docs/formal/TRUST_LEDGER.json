@@ -27091,6 +27091,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/render",
+        "function": "TestBrowserOpenTabKeepsServerHitsAndScroll",
+        "fingerprint": "c532413a057ecc82",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `ActiveWorkspace()` in position 0 - \u003c位置\u003e: result 0 of `ActiveWorkspace()` accessed field `ID` via the assignment(s): - `s.ActiveWorkspace()` to `ws` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 19 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/render",
         "function": "TestBusyGPUIsMarkedAlone",
         "fingerprint": "7574d820202a9920",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `gpuItems()` in position 0 - \u003c位置\u003e: result 0 of `gpuItems()` sliced into",
@@ -27156,8 +27164,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/render",
         "function": "TestG5TaskTitleBranchZoomWorkspaceAndFooter",
-        "fingerprint": "05a781705bee8475",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `TabRef()` in position 0 - \u003c位置\u003e: result 0 of `TabRef()` accessed field `Layout` via the assignment(s): - `s.ActiveWorkspace().TabRef()` to `tab` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 37 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "fingerprint": "c55690379ff363c9",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `TabRef()` in position 0 - \u003c位置\u003e: result 0 of `TabRef()` accessed field `Layout` via the assignment(s): - `s.ActiveWorkspace().TabRef()` to `tab` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 40 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -27454,7 +27462,7 @@
         "function": "Workspace.TabRef",
         "fingerprint": "1c80ff6cca9bd4a5",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `ActiveWorkspace()` in position 0 - \u003c位置\u003e: result 0 of `ActiveWorkspace()` used as receiver to call `TabRef()` via the assignment(s): - `s.ActiveWorkspace()` to `ws` at \u003c位置\u003e - \u003c位置\u003e: read by method receiver `ws` accessed field `Tabs`",
-        "count": 2
+        "count": 5
       },
       {
         "analyzer": "nilaway",
@@ -27548,16 +27556,16 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/render",
         "function": "drawTabBar",
-        "fingerprint": "5df5bac4d017ec4c",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `starts` sliced into (Same nil source could also cause potential nil panic(s) at 7 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "fingerprint": "e46fff0d2fc0c4c1",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `widths` sliced into (Same nil source could also cause potential nil panic(s) at 4 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/render",
         "function": "drawTabBar",
-        "fingerprint": "e437c09992ab8084",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `widths` sliced into (Same nil source could also cause potential nil panic(s) at 3 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "fingerprint": "fadc8fb3c1011bd0",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `starts` sliced into (Same nil source could also cause potential nil panic(s) at 8 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -27622,14 +27630,6 @@
         "function": "sidebarRows",
         "fingerprint": "928d55d70ac86998",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from parameter `panes` lacking guarding; accessed field `Agent` (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/render",
-        "function": "tabBackgroundExpectation",
-        "fingerprint": "c6e9ae09ffbbbcdc",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `ActiveWorkspace()` in position 0 - \u003c位置\u003e: result 0 of `ActiveWorkspace()` accessed field `ActiveTab` (Same nil source could also cause potential nil panic(s) at 15 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -34421,6 +34421,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/render",
+        "function": "TestBrowserOpenTabKeepsServerHitsAndScroll",
+        "fingerprint": "c532413a057ecc82",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `ActiveWorkspace()` in position 0 - \u003c位置\u003e: result 0 of `ActiveWorkspace()` accessed field `ID` via the assignment(s): - `s.ActiveWorkspace()` to `ws` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 19 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/render",
         "function": "TestBusyGPUIsMarkedAlone",
         "fingerprint": "7574d820202a9920",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `gpuItems()` in position 0 - \u003c位置\u003e: result 0 of `gpuItems()` sliced into",
@@ -34486,8 +34494,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/render",
         "function": "TestG5TaskTitleBranchZoomWorkspaceAndFooter",
-        "fingerprint": "05a781705bee8475",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `TabRef()` in position 0 - \u003c位置\u003e: result 0 of `TabRef()` accessed field `Layout` via the assignment(s): - `s.ActiveWorkspace().TabRef()` to `tab` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 37 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "fingerprint": "c55690379ff363c9",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `TabRef()` in position 0 - \u003c位置\u003e: result 0 of `TabRef()` accessed field `Layout` via the assignment(s): - `s.ActiveWorkspace().TabRef()` to `tab` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 40 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -34784,7 +34792,7 @@
         "function": "Workspace.TabRef",
         "fingerprint": "1c80ff6cca9bd4a5",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `ActiveWorkspace()` in position 0 - \u003c位置\u003e: result 0 of `ActiveWorkspace()` used as receiver to call `TabRef()` via the assignment(s): - `s.ActiveWorkspace()` to `ws` at \u003c位置\u003e - \u003c位置\u003e: read by method receiver `ws` accessed field `Tabs`",
-        "count": 2
+        "count": 5
       },
       {
         "analyzer": "nilaway",
@@ -34878,16 +34886,16 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/render",
         "function": "drawTabBar",
-        "fingerprint": "5df5bac4d017ec4c",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `starts` sliced into (Same nil source could also cause potential nil panic(s) at 7 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "fingerprint": "e46fff0d2fc0c4c1",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `widths` sliced into (Same nil source could also cause potential nil panic(s) at 4 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/render",
         "function": "drawTabBar",
-        "fingerprint": "e437c09992ab8084",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `widths` sliced into (Same nil source could also cause potential nil panic(s) at 3 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "fingerprint": "fadc8fb3c1011bd0",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `starts` sliced into (Same nil source could also cause potential nil panic(s) at 8 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -34952,14 +34960,6 @@
         "function": "sidebarRows",
         "fingerprint": "928d55d70ac86998",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: deep read from parameter `panes` lacking guarding; accessed field `Agent` (Same nil source could also cause potential nil panic(s) at 1 other place(s): \"\u003c位置\u003e\".)",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/render",
-        "function": "tabBackgroundExpectation",
-        "fingerprint": "c6e9ae09ffbbbcdc",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `ActiveWorkspace()` in position 0 - \u003c位置\u003e: result 0 of `ActiveWorkspace()` accessed field `ActiveTab` (Same nil source could also cause potential nil panic(s) at 15 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -37468,6 +37468,7 @@
         "internal/render/background_status_review_test.go",
         "internal/render/background_surface_review_test.go",
         "internal/render/blocked_pane_border_test.go",
+        "internal/render/browser_open_test.go",
         "internal/render/browser_playback_test.go",
         "internal/render/client_version.go",
         "internal/render/client_version_test.go",
@@ -39591,6 +39592,7 @@
         "internal/render/background_status_review_test.go",
         "internal/render/background_surface_review_test.go",
         "internal/render/blocked_pane_border_test.go",
+        "internal/render/browser_open_test.go",
         "internal/render/browser_playback_test.go",
         "internal/render/client_version.go",
         "internal/render/client_version_test.go",
@@ -40927,7 +40929,7 @@
   ],
   "specs": {
     "github.com/kazuph/ikesu/internal/cli": {
-      "sha256": "fa41e3e692eace0dad4b9583c4be568406ce115de9b401398830fccb8a8c0685",
+      "sha256": "3dc3ef5899804811a30f3d5c20cc53b9447761060163128c66621aca668dbcfc",
       "files": [
         "internal/cli/agent_explain_test.go",
         "internal/cli/agent_line_test.go",
@@ -40991,7 +40993,7 @@
       ]
     },
     "github.com/kazuph/ikesu/internal/render": {
-      "sha256": "b11045ea988bfcfbbd18a6b66ce0efa2a8f8b61b205c4dabea33a96eb4018d68",
+      "sha256": "2725fc2a494843c2439326c6bbd85ecee968be4cdc9ed3d05c2b82cb5bd631a7",
       "files": [
         "internal/render/agent_priority_test.go",
         "internal/render/agent_ui_contract_test.go",
@@ -41004,6 +41006,7 @@
         "internal/render/background_status_review_test.go",
         "internal/render/background_surface_review_test.go",
         "internal/render/blocked_pane_border_test.go",
+        "internal/render/browser_open_test.go",
         "internal/render/browser_playback_test.go",
         "internal/render/client_version_test.go",
         "internal/render/clipboard_parity_test.go",
