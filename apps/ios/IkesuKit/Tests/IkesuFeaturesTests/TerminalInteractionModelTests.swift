@@ -787,6 +787,40 @@ final class TerminalGesturesTests: XCTestCase {
         XCTAssertEqual(r.term.fontSize, 7, "下限 7")
     }
 
+    /// 指2本の途中で設定が開いて、設定で大きさを変えた後に、離した知らせ（取り消しでも来る）が来ても、設定で選んだ大きさを上書きしない
+    func testPinchEndedWhileSettingsShownKeepsTheChosenSize() async throws {
+        let prefs = MemPrefs()
+        let r = try await rig(prefs: prefs)
+        r.m.terminalAttached()          // 13 を当てた
+        r.m.pinchChanged(scale: 2)      // 指2本の途中
+        r.app.ui.showSettings = true
+        let settings = SettingsModel(app: r.app)
+        settings.stepFont(by: 5)        // 設定で 18 にする（保存 18）
+        r.m.pinchEnded()                // 離した（取り消しでも来る）
+        XCTAssertEqual(r.term.fontSize, 13, "設定の間は端末を変えない")
+        XCTAssertEqual(settings.terminalFontSize, 18, "見えている値は、設定で選んだ 18")
+        XCTAssertEqual(prefs.double("terminalFontSize"), 18, "保存も 18")
+        r.app.ui.showSettings = false
+        r.m.applySavedTextSize()
+        XCTAssertEqual(r.term.fontSize, 18, "閉じた後は、設定で選んだ 18")
+    }
+
+    /// ピンチで確定した後に設定を開き直しても、見えている値を読み直し、そこから続けて変えられる
+    func testPinchThenReopenSettingsStepsFromTheSavedSize() async throws {
+        let prefs = MemPrefs()
+        let r = try await rig(prefs: prefs)
+        r.m.terminalAttached()
+        r.m.pinchChanged(scale: 2)
+        r.m.pinchEnded()                // 26 に確定して保存
+        XCTAssertEqual(prefs.double("terminalFontSize"), 26)
+        let settings = SettingsModel(app: r.app)
+        settings.reloadTerminalFontSize()
+        XCTAssertEqual(settings.terminalFontSize, 26, "開き直すと、保存の 26 を読む")
+        settings.stepFont(by: 1)
+        XCTAssertEqual(settings.terminalFontSize, 27)
+        XCTAssertEqual(prefs.double("terminalFontSize"), 27, "続けて変えた値を保存する")
+    }
+
     func testPinchEndedAgainDoesNotScaleTwice() async throws {
         let prefs = MemPrefs()
         let r = try await rig(prefs: prefs)
@@ -917,5 +951,74 @@ final class TerminalGesturesTests: XCTestCase {
         try await waitFor { r.app.connections.sources["A"]?.auth != .operable }
         r.m.choose(open)
         XCTAssertEqual(r.app.ui.toast, "顔・指紋で開いて接続中にすると取得できます", "通信が切れてから選んでも、何もしないにはならない")
+    }
+
+    // 文字の大きさ（U13 の a）。設定では、見本と保存だけ。端末へは、設定を閉じた時に当てる
+
+    func testStepFontClampsToSevenAndTwentyEightAndSaves() async throws {
+        let prefs = MemPrefs()
+        let r = try await rig(prefs: prefs)
+        let settings = SettingsModel(app: r.app)
+        XCTAssertEqual(settings.terminalFontSize, 13, "保存値が無ければ 13")
+        settings.stepFont(by: 100)
+        XCTAssertEqual(settings.terminalFontSize, 28, "上限 28")
+        XCTAssertEqual(prefs.double("terminalFontSize"), 28, "変えた値を保存する")
+        settings.stepFont(by: -100)
+        XCTAssertEqual(settings.terminalFontSize, 7, "下限 7")
+        XCTAssertEqual(prefs.double("terminalFontSize"), 7)
+    }
+
+    func testStepFontDoesNotTouchTheTerminal() async throws {
+        let r = try await rig()
+        r.m.terminalAttached()
+        let before = r.term.fontSizeSets
+        let settings = SettingsModel(app: r.app)
+        settings.stepFont(by: 5)
+        XCTAssertEqual(settings.terminalFontSize, 18)
+        XCTAssertEqual(r.term.fontSize, 13, "設定で変えても、端末の文字は変わらない")
+        XCTAssertEqual(r.term.fontSizeSets, before, "端末へ、一度も入れていない")
+    }
+
+    func testResetFontGoesToThirteenAndSaves() async throws {
+        let prefs = MemPrefs(["terminalFontSize": 20])
+        let r = try await rig(prefs: prefs)
+        let settings = SettingsModel(app: r.app)
+        XCTAssertEqual(settings.terminalFontSize, 20, "開いた時に保存値を読む")
+        settings.resetFont()
+        XCTAssertEqual(settings.terminalFontSize, 13)
+        XCTAssertEqual(prefs.double("terminalFontSize"), 13)
+    }
+
+    func testApplySavedTextSizeAppliesOnlyWhenCalled() async throws {
+        let r = try await rig()
+        r.m.terminalAttached()
+        let settings = SettingsModel(app: r.app)
+        settings.stepFont(by: 5)
+        XCTAssertEqual(r.term.fontSize, 13, "閉じるまでは、端末は前のまま")
+        r.m.applySavedTextSize()
+        XCTAssertEqual(r.term.fontSize, 18, "閉じた時に、保存値を端末へ当てる")
+    }
+
+    func testTerminalAttachedWhileSettingsShownKeepsTheAppliedSize() async throws {
+        let r = try await rig()
+        r.m.terminalAttached()   // 13 を当てた
+        r.app.ui.showSettings = true
+        let settings = SettingsModel(app: r.app)
+        settings.stepFont(by: 5)   // 保存は 18
+        r.m.terminalAttached()   // 設定を出したまま、端末が付け直された
+        XCTAssertEqual(r.term.fontSize, 13, "設定の間は、当てた大きさを使う（変えた値は閉じた後）")
+        r.app.ui.showSettings = false
+        r.m.applySavedTextSize()
+        XCTAssertEqual(r.term.fontSize, 18)
+    }
+
+    func testTerminalAttachedAfterSettingsClosedUsesTheSavedSize() async throws {
+        let r = try await rig()
+        r.m.terminalAttached()
+        r.app.ui.showSettings = true
+        SettingsModel(app: r.app).stepFont(by: 5)
+        r.app.ui.showSettings = false
+        r.m.terminalAttached()
+        XCTAssertEqual(r.term.fontSize, 18, "閉じた後に付いたら、保存値を使う")
     }
 }

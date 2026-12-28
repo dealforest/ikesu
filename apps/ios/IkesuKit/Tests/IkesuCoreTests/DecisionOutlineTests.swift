@@ -24,12 +24,19 @@ final class DecisionOutlineTests: XCTestCase {
     }
 
     func testThreeKindsWithSevenPartsShowsNothing() {
+        // 本当に3種類（注意・コマンド・資料）。部品が7つなので、出さない
         let parts = [DecisionPart.location("場所"), .heading("見出し"), .body("本文"), .deadline("期限"), .media, unit(1), .warning("w")]
         XCTAssertEqual(parts.count, 7)
-        XCTAssertEqual(entries(parts, media: 1, options: 1, text: true), [])
+        XCTAssertEqual(entries(parts, media: 1), [])
     }
 
     func testThreeKindsWithEightPartsShowsTheOutline() {
+        // 本当に3種類（注意・コマンド・資料）。部品が8つなので、出す
+        let parts = base + [unit(1), .warning("w"), .body("b")]   // 8部品
+        XCTAssertEqual(entries(parts, media: 1).map(\.kind), [.warning, .command, .media])
+    }
+
+    func testFiveKindsWithEightPartsShowsTheOutline() {
         let parts = base + [unit(1), .warning("w"), .body("b")]   // 8部品
         XCTAssertEqual(entries(parts, media: 1, options: 1, text: true).map(\.kind), [.warning, .command, .media, .options, .comment], "注意・コマンド・資料・選択肢・コメントの5つ")
     }

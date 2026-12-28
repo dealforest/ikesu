@@ -14,7 +14,7 @@ import IkesuLink
         guard let app, let src = app.screen.source, let source = app.connections.sources[src] else { return "" }
         return source.machine.name + (source.auth != .operable && status?.place == .banner ? "（閲覧のみ）" : "")
     }
-    public struct MachineChoice: Equatable, Identifiable, Sendable { public let id: String; public let name: String; public let label: String; public let isCurrent: Bool }   // isCurrent = 今見ている PC（一覧で印を付ける）
+    public struct MachineChoice: Equatable, Identifiable, Sendable { public let id: String; public let name: String; public let label: String; public let isCurrent: Bool; public let count: Int? }   // isCurrent = 今見ている PC（一覧で印を付ける）。count = その PC の判断待ちの数（つながっていない PC は nil）
     public var machineChoices: [MachineChoice] { // 上の帯の一覧。つながっていない PC は「<名前>（未接続）」。**一番下の「設定」は、台数に関係なく画面が足す**（0台・1台でも名前を押すと一覧が出る。K/ScreenActivity.kt:346-360）
         guard let app else { return [] }
         return app.machines.map { m in
@@ -23,7 +23,8 @@ import IkesuLink
             case .headingsOnly?, .awaitingOperateOK?, .operable?: connected = true
             case .disconnected?, .connecting?, nil: connected = false
             }
-            return MachineChoice(id: m.id, name: m.name, label: connected ? m.name : "\(m.name)（未接続）", isCurrent: m.id == app.screen.source)
+            let count = connected ? app.store.items.filter { $0.source == m.id }.count : nil
+            return MachineChoice(id: m.id, name: m.name, label: connected ? m.name : "\(m.name)（未接続）", isCurrent: m.id == app.screen.source, count: count)
         }
     }
     public var spaceName: String { // スペース名。最後の画面（panes）は残しても、画面の番号が無い間は空（表示だけを空にする）

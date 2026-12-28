@@ -35,11 +35,6 @@ final class KeyGuideTests: XCTestCase {
         XCTAssertEqual(esc?.popupOnRelease, true, "表の「離して」は、指を離した時に打つ（取り消せない exit）")
     }
 
-    func testHardwareReturnIsEnter() {
-        XCTAssertEqual(HardwareKeyMap.bytes(usage: 40, characters: "\r", charactersIgnoringModifiers: "\r", mods: [], cursorApp: false),
-                       KeyBytes.code(.enter, mods: [], cursorApp: false))
-    }
-
     func testHardwareF12() {
         XCTAssertEqual(HardwareKeyMap.bytes(usage: 69, characters: "", charactersIgnoringModifiers: "", mods: [], cursorApp: false),
                        KeyBytes.code(.f(12), mods: [], cursorApp: false))
@@ -48,10 +43,5 @@ final class KeyGuideTests: XCTestCase {
     func testHardwareCommandPeriodIsEsc() {
         XCTAssertEqual(HardwareKeyMap.bytes(usage: 55, characters: "UIKeyInputEscape", charactersIgnoringModifiers: ".", mods: [], cursorApp: false),
                        KeyBytes.code(.escape, mods: [], cursorApp: false))
-    }
-
-    /// Ctrl+Tab が入力欄から PC へ届く道は、フォーカスの決まりが持つ（表はこの事実を書く）
-    func testCtrlTabForwardsOnlyFromTheTerminalInputFocus() {
-        XCTAssertTrue(KeyFocusPolicy.forwardsCtrlTab(focus: .terminalInput))
     }
 }

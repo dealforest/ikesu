@@ -86,6 +86,7 @@ import IkesuFeatures
         var guarded: [Way: LocalSocket] = [:]
         var control: [Way: LocalSocket] = [:]
         var pages: [WKWebView] = []
+        var controls: [WKWebView] = []
         for way in ways {
             let inside = try LocalSocket(host: host), outside = try LocalSocket(host: host)
             guarded[way] = inside
@@ -102,6 +103,7 @@ import IkesuFeatures
             let open = WKWebView(frame: .zero, configuration: plain)
             open.load(URLRequest(url: LocalContentPolicy.entryURL))
             keep.append(open)
+            controls.append(open)
         }
         defer {
             for socket in Array(guarded.values) + Array(control.values) { socket.close() }
@@ -120,17 +122,50 @@ import IkesuFeatures
             XCTAssertTrue(ran, "ページの処理が動いた")
         }
         try await Task.sleep(for: .seconds(2))
+        var kinds: [String] = []
+        for (way, web) in zip(ways, pages) {
+            let kind = (try? await web.evaluateJavaScript("typeof RTCPeerConnection")) as? String ?? "?"
+            kinds.append("\(way.rawValue)=\(kind)")
+        }
+        let leaked = ways.filter { guarded[$0]!.hits > 0 }
+        let arrived = leaked.map { "\($0.rawValue): " + guarded[$0]!.arrivals.map(\.description).joined(separator: " / ") }
         XCTAssertEqual(ways.filter { control[$0]!.hits == 0 }.map(\.rawValue), [], "対照: 守りが無ければ、全部届く")
-        XCTAssertEqual(ways.filter { guarded[$0]!.hits > 0 }.map(\.rawValue), [], "本物のビューア: 1つも届かない")
+        XCTAssertEqual(leaked.map(\.rawValue), [], "本物のビューア: 1つも届かない。届いた物 \(arrived)。本物の画面 \(kinds)")
+        // 送る側を止めてから、待ち受けを閉じる（閉じた番号を次の試験が使っても、前の試験の送り直しが届かないように）
+        await stopSenders(controls: controls, pages: pages)
         withExtendedLifetime(keep) {}
+    }
+
+    /// 送る側（対照と本物の画面の中の peer）を止める。peer を close するのは両方。空のページへ移すのは対照だけ
+    /// （本物の画面は、別の URL へ移るのを断る作りなので、移しても何も起きない）。対照の移り終わりを、最大2秒待つ
+    private func stopSenders(controls: [WKWebView], pages: [WKWebView]) async {
+        for web in controls + pages {
+            _ = try? await web.evaluateJavaScript("(window.kept || []).forEach(p => p.close()); true")
+        }
+        for web in controls {
+            _ = web.load(URLRequest(url: URL(string: "about:blank")!))
+        }
+        let deadline = ContinuousClock.now + .seconds(2)
+        while ContinuousClock.now < deadline, controls.contains(where: { $0.isLoading }) {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
     }
 }
 
-/// 手元に開く、UDP（この Mac のネットワークの番地）と TCP（127.0.0.1）の待ち受け。届いた通の数と、つながった数を数える（中身が無くても数える）
+/// 手元に開く、UDP（この Mac のネットワークの番地）と TCP（127.0.0.1）の待ち受け。届いた通の数と、つながった数を数える（中身が無くても数える）。
+/// 届いた物は、1通ずつ覚える（UDP か TCP か・送り元・初めの 20 バイト）。落ちた時に、どこから何が届いたかを文に出すため
 private final class LocalSocket {
+    struct Arrival: CustomStringConvertible {
+        let proto: String
+        let from: String
+        let head: String
+        var description: String { "\(proto) \(from) [\(head)]" }
+    }
+
     private let udp: Int32
     private let tcp: Int32
-    private var count = 0
+    private var closed = false
+    private(set) var arrivals: [Arrival] = []
     let udpPort: UInt16
     let tcpPort: UInt16
 
@@ -152,21 +187,51 @@ private final class LocalSocket {
         (tcp, tcpPort) = try open(SOCK_STREAM, "127.0.0.1")
     }
 
-    /// 今までに届いた数（呼んだ時に、溜まっている分を読む）
+    /// 今までに届いた数（呼んだ時に、溜まっている分を読んで覚える）
     var hits: Int {
-        var byte: UInt8 = 0
-        while recv(udp, &byte, 1, 0) >= 0 { count += 1 }
+        var buffer = [UInt8](repeating: 0, count: 64)
         while true {
-            let client = accept(tcp, nil, nil)
-            if client < 0 { return count }
-            Darwin.close(client)
-            count += 1
+            var from = sockaddr_in()
+            var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let n = withUnsafeMutablePointer(to: &from) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { recvfrom(udp, &buffer, buffer.count, 0, $0, &len) }
+            }
+            if n < 0 { break }
+            arrivals.append(Arrival(proto: "UDP", from: Self.text(from), head: Self.hex(buffer.prefix(n))))
         }
+        while true {
+            var from = sockaddr_in()
+            var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let client = withUnsafeMutablePointer(to: &from) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { accept(tcp, $0, &len) }
+            }
+            if client < 0 { break }
+            _ = fcntl(client, F_SETFL, O_NONBLOCK)
+            var head = [UInt8](repeating: 0, count: 20)
+            let n = recv(client, &head, head.count, 0)   // 届いていれば初めの 20 バイト。無ければ空（読まずに待たない）
+            arrivals.append(Arrival(proto: "TCP", from: Self.text(from), head: Self.hex(head.prefix(max(n, 0)))))
+            Darwin.close(client)
+        }
+        return arrivals.count
     }
 
+    /// 2回目以降は何もしない（後始末で閉じた後に、defer でもう一度呼ばれても、閉じた番号を触らない）
     func close() {
+        guard !closed else { return }
+        closed = true
         Darwin.close(udp)
         Darwin.close(tcp)
+    }
+
+    private static func text(_ a: sockaddr_in) -> String {
+        var addr = a.sin_addr
+        var host = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+        _ = inet_ntop(AF_INET, &addr, &host, socklen_t(host.count))
+        return "\(String(cString: host)):\(UInt16(bigEndian: a.sin_port))"
+    }
+
+    private static func hex(_ bytes: some Collection<UInt8>) -> String {
+        bytes.map { String(format: "%02x", $0) }.joined(separator: " ")
     }
 
     /// この Mac のネットワークの番地（WebRTC は、127.0.0.1 からは送らない）

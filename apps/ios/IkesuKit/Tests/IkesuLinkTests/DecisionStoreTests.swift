@@ -293,5 +293,107 @@ final class DecisionStoreTests: XCTestCase {
         store.applySnapshot(source: "S", machineName: "M", message: try snapshot(body("3")))
         XCTAssertEqual(store.items.map(\.id), ["T~2", "S~3"])
     }
-}
 
+    // MARK: 作成時刻（U6 の 3）。PC が送った created_unix_ms だけを、同じ id の間持つ
+
+    /// 判断待ちの id から、その作成時刻を読む（一覧にある項目だけ。外した PC の項目は一覧に無いので、読む前に取っておく）
+    private func created(_ store: DecisionStore, _ id: String) -> Int64? {
+        store.items.first { $0.id == id }.flatMap { store.createdMs(for: $0) }
+    }
+
+    private func noticeWithTime(_ id: String, created: String?) throws -> JSONValue {
+        try notice("{\"id\":\"\(id)\",\"title\":\"題 \(id)\",\"notify\":true\(created.map { ",\"created_unix_ms\":\($0)" } ?? "")}")
+    }
+
+    func testCreatedTimeIsThePCsNotTheTimeWeReceivedIt() throws {
+        let store = DecisionStore(nowMs: { 9_000_000 })   // 受けた時刻（試験の now）と違う値にして、表の値を直に比べる
+        store.applyNotice(source: "PC-A", machineName: "m", message: try noticeWithTime("a1", created: "1000"))
+        XCTAssertEqual(created(store, "PC-A~a1"), 1_000, "PC の作成時刻を入れる（受けた時刻 9,000,000 ではない）")
+    }
+
+    func testCreatedTimeSurvivesSnapshotThenReadOnlyThenNotice() throws {
+        let store = DecisionStore(nowMs: { 9_000_000 })
+        store.applyNotice(source: "PC-A", machineName: "m", message: try noticeWithTime("a1", created: "1000"))
+        store.applySnapshot(source: "PC-A", machineName: "m", message: try snapshot(body("a1")))
+        XCTAssertEqual(created(store, "PC-A~a1"), 1_000, "snapshot は時刻を送らない。同じ id の間は、値を変えない")
+        store.markReadOnly(source: "PC-A")
+        let kept = try XCTUnwrap(store.items.first)
+        XCTAssertTrue(kept.readOnly, "閲覧のみに残した直後の状態")
+        XCTAssertFalse(kept.headingOnly, "閲覧のみの項目は、鍵の行にしない（直後）")
+        XCTAssertEqual(created(store, "PC-A~a1"), 1_000, "閲覧のみに残した直後も時刻は残る")
+        store.applyNotice(source: "PC-A", machineName: "m", message: try noticeWithTime("a1", created: "1000"))
+        let d = try XCTUnwrap(store.items.first)
+        XCTAssertTrue(d.readOnly, "閲覧のみに残した項目は、同じ時刻の notice が重なっても残る")
+        XCTAssertFalse(d.headingOnly, "閲覧のみの項目は鍵の行にしない")
+        XCTAssertEqual(created(store, "PC-A~a1"), 1_000)
+    }
+
+    func testCreatedTimeSurvivesLock() throws {
+        let store = DecisionStore(nowMs: { 9_000_000 })
+        store.applyNotice(source: "PC-A", machineName: "m", message: try noticeWithTime("a1", created: "1000"))
+        store.applySnapshot(source: "PC-A", machineName: "m", message: try snapshot(body("a1")))
+        store.lock(source: "PC-A")
+        let d = try XCTUnwrap(store.items.first)
+        XCTAssertTrue(d.headingOnly)
+        XCTAssertEqual(created(store, "PC-A~a1"), 1_000, "鍵をかけても同じ値")
+    }
+
+    func testMissingOrInvalidTimeGivesNil() throws {
+        // 受けた時刻は 9,000,000。未来は +60,000 まで認める（59秒は通り、61秒は無い物）
+        let cases: [(String?, Int64?)] = [(nil, nil), ("0", nil), ("-5", nil), ("\"1000\"", nil), ("9060001", nil), ("9059000", 9_059_000)]
+        for (value, expected) in cases {
+            let store = DecisionStore(nowMs: { 9_000_000 })
+            store.applyNotice(source: "PC-A", machineName: "m", message: try noticeWithTime("a1", created: value))
+            XCTAssertEqual(created(store, "PC-A~a1"), expected, "created = \(value ?? "無し")")
+        }
+    }
+
+    func testIdLeavingTheListDropsTheTimeAndComingBackWithoutTimeGivesNil() throws {
+        let store = DecisionStore(nowMs: { 9_000_000 })
+        store.applyNotice(source: "PC-A", machineName: "m", message: try noticeWithTime("a1", created: "1000"))
+        store.applyNotice(source: "PC-A", machineName: "m", message: try noticeWithTime("a2", created: "2000"))
+        store.applySnapshot(source: "PC-A", machineName: "m", message: try snapshot(body("a2")))
+        XCTAssertNil(created(store, "PC-A~a1"), "一覧から消えた id は、表からも消す")
+        XCTAssertEqual(created(store, "PC-A~a2"), 2_000, "残っている id は同じ値")
+        store.applyNotice(source: "PC-A", machineName: "m", message: try noticeWithTime("a1", created: nil))
+        XCTAssertNil(created(store, "PC-A~a1"), "時刻の無い同じ id がもう一度来た → nil（古い値は戻らない）")
+    }
+
+    func testVanishedIdBackInASnapshotWithoutTimeIsNil() throws {
+        let store = DecisionStore(nowMs: { 9_000_000 })
+        store.applyNotice(source: "PC-A", machineName: "m", message: try noticeWithTime("a1", created: "1000"))
+        store.applySnapshot(source: "PC-A", machineName: "m", message: try snapshot(body("a2")))
+        XCTAssertFalse(store.items.contains { $0.id == "PC-A~a1" }, "前提: a1 は一覧から消えた")
+        store.applySnapshot(source: "PC-A", machineName: "m", message: try snapshot(body("a1") + "," + body("a2")))
+        XCTAssertTrue(store.items.contains { $0.id == "PC-A~a1" }, "前提: a1 は一覧に戻った")
+        XCTAssertNil(created(store, "PC-A~a1"), "消えた後に戻った id は、古い時刻を持ち直さない")
+    }
+
+    func testRemovingOnePCDropsOnlyItsTimes() throws {
+        let store = DecisionStore(nowMs: { 9_000_000 })
+        store.applyNotice(source: "PC-A", machineName: "m", message: try noticeWithTime("a1", created: "1000"))
+        store.applyNotice(source: "PC-B", machineName: "n", message: try noticeWithTime("b1", created: "2000"))
+        store.remove(source: "PC-A")
+        XCTAssertNil(created(store, "PC-A~a1"))
+        XCTAssertEqual(created(store, "PC-B~b1"), 2_000, "ほかの PC の値は変わらない")
+        store.applySnapshot(source: "PC-A", machineName: "m", message: try snapshot(body("a1")))
+        XCTAssertTrue(store.items.contains { $0.id == "PC-A~a1" }, "前提: PC-A をもう一度つなぐと、同じ id が一覧に戻る")
+        XCTAssertNil(created(store, "PC-A~a1"), "外した PC の時刻は、同じ id で戻っても持ち直さない")
+    }
+
+    func testSnapshotAloneGivesNoTime() throws {
+        let store = DecisionStore(nowMs: { 9_000_000 })
+        store.applySnapshot(source: "PC-A", machineName: "m", message: try snapshot(body("a1")))
+        XCTAssertNil(created(store, "PC-A~a1"))
+    }
+
+    /// 元の id が結合文字で始まっても、PC を外せば時刻は消える（文字の前方一致で分けない）
+    func testRemovingPCDropsTheTimeEvenWhenTheRemoteIdStartsWithACombiningMark() throws {
+        let store = DecisionStore(nowMs: { 9_000_000 })
+        store.applyNotice(source: "A", machineName: "m", message: try noticeWithTime("\u{301}x", created: "1000"))
+        let d = try XCTUnwrap(store.items.first)
+        XCTAssertEqual(store.createdMs(for: d), 1_000)
+        store.remove(source: "A")
+        XCTAssertNil(store.createdMs(for: d), "外した PC の時刻は、結合文字で始まる id でも残らない")
+    }
+}

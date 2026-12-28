@@ -4,7 +4,8 @@ import IkesuProtocol
 import IkesuCore
 import IkesuLink
 @MainActor @Observable public final class DecisionsPanelModel: LockSweeping, DecisionsObserving {
-    public struct Row: Equatable, Identifiable, Sendable { public let id: String; public let heading: String; public let place: String; public let questionLabel: String?; public let locked: Bool }   // heading は「<番号>. 」+ decisionHeading(raw_title, raw_body, kind)（**一覧は raw_title・raw_body、詳細は title・body**。K/MainActivity.kt:384, 425）。questionLabel は一覧の行の補足。locked・空白だけなら nil。**locked は app.connections.isLocked(その項目)**（詳細と同じ1つの関数）
+    /// 一覧の1行。heading は「<番号>. 」+ decisionHeading(raw_title, raw_body, kind)（**一覧は raw_title・raw_body、詳細は title・body**。K/MainActivity.kt:384, 425）。questionLabel は一覧の行の補足。locked・空白だけなら nil。**locked は app.connections.isLocked(その項目)**（詳細と同じ1つの関数）。createdMs は PC が送った作成時刻（無ければ nil）。note は「書きかけ」（下書きがある行。鍵の行は必ず nil）
+    public struct Row: Equatable, Identifiable, Sendable { public let id: String; public let heading: String; public let place: String; public let questionLabel: String?; public let locked: Bool; public let createdMs: Int64?; public let note: String? }
     // 強い参照でよい: AppModel と、このモデルは、どちらもアプリの終わりまで生きる（register で互いに持ち合うので、試験の中でも解放されない）
     @ObservationIgnored let app: AppModel
 
@@ -23,10 +24,12 @@ import IkesuLink
             let blank = question.unicodeScalars.allSatisfy { CharacterSet.whitespacesAndNewlines.contains($0) }
             return Row(
                 id: d.id,
-                heading: "\(index + 1). " + DecisionPresentation.decisionHeading(title: item.string("raw_title"), body: item.string("raw_body"), kind: item.string("kind")),
+                heading: "\(index + 1). " + DecisionPresentation.decisionHeading(title: item.string("raw_title"), body: locked ? "" : item.string("raw_body"), kind: locked ? "agent_prompt" : item.string("kind")),
                 place: item.string("location"),
                 questionLabel: locked || blank ? nil : question,
-                locked: locked)
+                locked: locked,
+                createdMs: app.store.createdMs(for: d),
+                note: locked || !app.answers.hasUnsentDraft(for: d.id) ? nil : "書きかけ")
         }
     }
     public var count: Int { app.store.items.count }

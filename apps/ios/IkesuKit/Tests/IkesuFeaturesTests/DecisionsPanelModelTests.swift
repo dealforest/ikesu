@@ -182,6 +182,66 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         XCTAssertEqual(panel.disconnectedNote, "未接続: PC B", "同じ判定で、未接続の名前は変わらない")
     }
 
+    /// 行は、PC の作成時刻と「書きかけ」の印を持つ（U6 の 4）。鍵のかかった行には、印を出さない
+    @MainActor func testRowCarriesCreatedTimeAndDraftNote() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("x1")])
+        app.store.applyNotice(source: "A", machineName: "PC A", message: try JSONValue(parsing: Data(
+            "{\"type\":\"notice\",\"decisions\":[{\"id\":\"x1\",\"title\":\"題\",\"notify\":true,\"created_unix_ms\":1000}]}".utf8)))
+        XCTAssertEqual(panel.rows.first?.createdMs, 1_000)
+        XCTAssertNil(panel.rows.first?.note, "下書きが無ければ印は無い")
+        app.answers.setDraft(Draft(options: ["o1"]), for: "A~x1")
+        XCTAssertEqual(panel.rows.first?.note, "書きかけ")
+    }
+
+    /// 鍵をかけた PC の下書き（印・写真）は消え、認証し直しても戻らない。同じ元の id の別の PC は、そのまま残る
+    @MainActor func testLockedPCDraftNoteAndPhotosAreGoneButSameIdOnAnotherPCStays() async throws {
+        let (app, w, linkA, panel) = try await panelFixture([decision("d1")])
+        let linkB = try await addOperable(app, w, machineOf("B"))
+        linkB.emit(.message(snapshot([decision("d1")])))
+        try await waitLine(#line) { app.store.items.count == 2 }
+        let png = Data([1, 2, 3])
+        app.answers.setDraft(Draft(options: ["o1"], images: [png]), for: "A~d1")
+        app.answers.setDraft(Draft(options: ["o1"], images: [png]), for: "B~d1")
+        let bIds = app.answers.draft(for: "B~d1").imageIds
+        XCTAssertEqual(panel.rows.first { $0.id == "A~d1" }?.note, "書きかけ", "前提: A に印がある")
+        XCTAssertEqual(panel.rows.first { $0.id == "B~d1" }?.note, "書きかけ", "前提: B に印がある")
+        linkA.emit(.message(jmsg("operate_expired")))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .headingsOnly }
+        XCTAssertNil(panel.rows.first { $0.id == "A~d1" }?.note, "鍵の後、A の印は無い")
+        XCTAssertFalse(app.answers.hasUnsentDraft(for: "A~d1"))
+        XCTAssertTrue(app.answers.draft(for: "A~d1").imageIds.isEmpty, "鍵の後、A の写真は残らない")
+        XCTAssertEqual(app.answers.draft(for: "B~d1").imageIds, bIds, "B の写真の id は初めと同じ")
+        XCTAssertEqual(panel.rows.first { $0.id == "B~d1" }?.note, "書きかけ")
+        let signed = w.key.signing.calls
+        app.unlockTapped()
+        try await waitLine(#line) { w.key.signing.calls == signed + 1 && count(linkA, "operate") >= 1 }
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .awaitingOperateOK }
+        linkA.emit(.message(jmsg("operate_ok")))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .operable }
+        linkA.emit(.message(snapshot([decision("d1")])))   // 鍵の行は、一覧の知らせで鍵が外れる（operate_ok だけでは鍵の行のまま）
+        try await waitLine(#line) { panel.rows.first { $0.id == "A~d1" }?.locked == false }
+        XCTAssertFalse(app.answers.hasUnsentDraft(for: "A~d1"), "認証し直して鍵が外れた後も、A の印は残らない")
+        XCTAssertNil(panel.rows.first { $0.id == "A~d1" }?.note, "認証し直して鍵が外れた後も、A の印は出ない")
+        XCTAssertTrue(app.answers.draft(for: "A~d1").imageIds.isEmpty, "認証し直して鍵が外れた後も、A の写真は残らない")
+        XCTAssertEqual(app.answers.draft(for: "B~d1").imageIds, bIds)
+    }
+
+    /// 鍵の行の見出しは、本文の先頭を使わない（題が空でも、詳細と同じ「エージェントの質問」）
+    @MainActor func testLockedRowHeadingNeverUsesTheBody() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("x1", extra: [
+            "locked": .bool(true), "raw_title": .string(""), "raw_body": .string("本文の秘密"), "title": .string(""),
+        ])])
+        XCTAssertEqual(panel.rows.first?.heading, "1. エージェントの質問", "鍵の行は、題が空なら本文でなく種類の名前")
+        XCTAssertFalse(panel.rows.first?.heading.contains("本文の秘密") ?? true)
+    }
+
+    @MainActor func testLockedRowHasNoDraftNoteEvenWithADraft() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("x1", extra: ["locked": .bool(true)])])
+        app.answers.setDraft(Draft(options: ["o1"]), for: "A~x1")
+        XCTAssertEqual(panel.rows.first?.locked, true)
+        XCTAssertNil(panel.rows.first?.note, "鍵の行は、下書きがあっても印を出さない（式の最初で止める）")
+    }
+
     @MainActor func testDisconnectedNoteNamesOnlyUnconnectedMachinesInListOrder() async throws {
         let (app, w) = startedApp()
         _ = try await addHandshaken(app, w, machineOf("A"))   // 握手まで。見出しだけの状態（つながっている）
