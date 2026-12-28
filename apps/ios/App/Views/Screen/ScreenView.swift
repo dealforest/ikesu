@@ -34,6 +34,15 @@ struct ScreenView: View {
     @Environment(\.verticalSizeClass) private var height
     @FocusState var inputFocused: Bool
     @State var barWidth: CGFloat = 0
+    /// 上の帯の幅（追加のキーの幅 barWidth とは別の値）
+    @State var toolbarWidth: CGFloat = 0
+    /// 上の帯（エラー・保存先・状態）の高さ。中央の状態の文を、帯の下へずらすのに使う
+    @State var bannersHeight: CGFloat = 0
+    /// 端末（TerminalContainer）の高さ。上の帯は、この半分までしか広がらない（低い窓で、端末を覆い過ぎないように）
+    @State var terminalHeight: CGFloat = 0
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// 状態を帯に出すか。幅 375 以上で、文字が xLarge より小さい時だけ（この範囲で、ボタンの題が切れない。xLarge 以上は端末の上端）
+    var statusInBar: Bool { typeSize < .xLarge && toolbarWidth >= 375 }
     /// 下の安全領域（キーボードが出ている間は、その高さ）
     @State var safeBottom: CGFloat = 0
     /// 追加のキーのいちばん長い名前（BKSP・CTRL）の、今の文字の大きさでの幅
@@ -84,6 +93,7 @@ struct ScreenView: View {
 
     var body: some View {
         column
+            .testHookWidth()
             .modifier(AdaptiveLayout(app: app, screen: screen, panel: panelView, pickPending: pickPending))
             .sheet(isPresented: .presented({ shortSheet != nil }, closed: { closeShortSheet() }),
                    onDismiss: { sheetDismissed() }) {
@@ -119,8 +129,9 @@ struct ScreenView: View {
     /// 上の帯・端末・追加のキー・入力欄の縦の列。端末の広さは、キーボードで縮めるかの1つの値で決まる
     private var column: some View {
         VStack(spacing: 0) {
-            ScreenToolbar(app: app, screen: screen)
+            ScreenToolbar(app: app, screen: screen, statusInBar: statusInBar)
                 .dynamicTypeSize(barTypeLimit)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { toolbarWidth = $0 }
             terminalArea
             bottomArea
         }
@@ -136,36 +147,6 @@ struct ScreenView: View {
                 TestMark(id: "mark.screen.accepts")
             }
         }
-    }
-
-    var attachContent: some View {
-        VStack(spacing: 8) {
-            Button {
-                pick(.sendPhoto)
-                waits.attachShown = false
-            } label: {
-                Text("写真（カメラロール）").frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("screen.attach.photo")
-            Button {
-                pick(.sendDocument)
-                waits.attachShown = false
-            } label: {
-                Text("ファイル（ファイラー）").frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("screen.attach.file")
-            Button {
-                waits.attachShown = false
-            } label: {
-                Text("やめる").frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("screen.attach.cancel")
-        }
-        .padding()
-        .presentationDetents([.medium])
     }
 
     // MARK: 操作（モデルへ渡すだけ）

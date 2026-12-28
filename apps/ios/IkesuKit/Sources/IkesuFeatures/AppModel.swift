@@ -40,7 +40,8 @@ import IkesuLink
 
     public init(_ deps: Dependencies) {
         self.deps = deps
-        store = DecisionStore()
+        let now = deps.now
+        store = DecisionStore(nowMs: { Int64(now().timeIntervalSince1970 * 1000) })
         connections = ConnectionManager(links: deps.links, store: store, clock: deps.clock)
         answers = AnswerTracker(connections: connections)
         mediaStore = SecureMediaStore(root: deps.mediaRoot, now: deps.now)

@@ -5,14 +5,40 @@ import IkesuCore
 public struct Draft: Equatable, Sendable {   // 見える状態。判断待ちの id ごと
     public var options: [String]   // 選んだ順ではなく、判断待ちの選択肢の並びの順に保つ
     public var text: String
-    public var images: [Data]   // 4枚まで
+    /// 写真（4枚まで）。変える道は appendImage・removeImage(id:)・insertImage だけ（imageIds と一緒に動かすため）
+    public private(set) var images: [Data]
+    /// images と同じ並び・同じ数の、写真ごとの id（画面が行を見分けるのに使う）。送る物には入らない
+    public private(set) var imageIds: [UUID]
     public var groupChoice: [ExactText: String]   // 組の名前 → その行に出す選択肢の id
     public init(options: [String] = [], text: String = "", images: [Data] = [], groupChoice: [ExactText: String] = [:]) {
         self.options = options
         self.text = text
         self.images = images
+        self.imageIds = images.map { _ in UUID() }   // 渡された数だけ、新しい id
         self.groupChoice = groupChoice
     }
+    public mutating func appendImage(_ data: Data) {
+        images.append(data)
+        imageIds.append(UUID())
+    }
+    /// id の写真を外し、その中身と場所を返す（無ければ何もしない）
+    @discardableResult public mutating func removeImage(id: UUID) -> (data: Data, index: Int)? {
+        guard let index = imageIds.firstIndex(of: id) else { return nil }
+        imageIds.remove(at: index)
+        return (images.remove(at: index), index)
+    }
+    /// 外した写真を、元の id と場所へ戻す（場所は今の数を超えない）
+    public mutating func insertImage(_ data: Data, id: UUID, at index: Int) {
+        let place = min(max(index, 0), images.count)
+        images.insert(data, at: place)
+        imageIds.insert(id, at: place)
+    }
+    /// 中身（選択・文字・写真・組）が同じなら等しい。写真の id は比べない
+    public static func == (l: Draft, r: Draft) -> Bool {
+        l.options == r.options && l.text == r.text && l.images == r.images && l.groupChoice == r.groupChoice
+    }
+    /// 下書きの中身が無い（選択・文字・写真が全部空）。送れるかは、allow_text も見る payload で決まる（ここは下書きだけを見る）。組の選択は下書きの中身ではないので見ない。文字は trim しない（空白1つでも空でない）
+    public var isBlank: Bool { options.isEmpty && text.isEmpty && images.isEmpty }
 }
 /// 下書きから送る中身（選択肢の並び・コメント・写真）。**送る時と、画面の要約が、同じこの値を使う**
 public struct AnswerPayload: Equatable, Sendable {
@@ -76,6 +102,7 @@ public enum AnswerOutcome: Equatable, Sendable {
     /// 持っている送信待ちの上限（256件・256 MiB）。画像つきの回答が結果を待ったまま増え続けて、メモリを使い切らないため。
     /// 件数の上限は、結果が1件返るたびに全部を見直す処理（sendWaiting・reconcile）の重さも抑える
     static let defaultMaxHeld = (count: 256, bytes: 268_435_456)
+    static let emptyText = "回答が空です"   // PC が断る文と同じ（registry.go:820）。送らずに、この文を出す
     static let tooLargeText = "回答が大きすぎて送れません。コメントか画像を減らしてください"
     static let tooManyText = "結果を待っている回答が多すぎます。先の回答の結果を待ってから、もう一度回答してください"
     private var drafts: [String: Draft] = [:]
@@ -204,6 +231,13 @@ public enum AnswerOutcome: Equatable, Sendable {
     }
 
     public func draft(for decisionId: String) -> Draft { drafts[decisionId] ?? Draft() }
+    /// 送らずに残っている下書きがあるか。下書きが空でなく、送信待ちが無く、回答済みでもない時だけ true（後の U2・U3・U4・U6 は、これだけを使う）
+    public func hasUnsentDraft(for decisionId: String) -> Bool {
+        guard let draft = drafts[decisionId], !draft.isBlank else { return false }
+        if pending[decisionId] != nil { return false }
+        if case .answered = statuses[decisionId] { return false }
+        return true
+    }
     public func setDraft(_ d: Draft, for decisionId: String) {   // **送信中でも拒まない**（触れなくするのは DecisionDetailModel.canEdit）。失敗の後の下書きは、その時に持っている下書きのまま
         drafts[decisionId] = d
         if case .failed = statuses[decisionId] { statuses[decisionId] = nil }   // 次に setDraft したら .idle に戻る
@@ -215,6 +249,10 @@ public enum AnswerOutcome: Equatable, Sendable {
         guard canOperate(decision) else { return nil }
         let sequence = UUID().uuidString
         let payload = Self.payload(draft: drafts[id] ?? Draft(), decision: decision)   // 画面に出ていないコメントと写真を、知らないうちに送らない（下書きには残す）
+        if payload.options.isEmpty && payload.text.isEmpty && payload.images.isEmpty {   // 送る中身が無い回答は、PC が必ず断るので送らない（送信待ちを作らない。下書きは残す）
+            statuses[id] = .failed(Self.emptyText)
+            return nil
+        }
         let estimate = Self.estimatedSize(remoteId: decision.remoteId, options: payload.options, text: payload.text, images: payload.images)
         guard canHold(estimate <= maxMessage ? estimate : 0) else {   // 画像を base64 にする前に断る（断る回答のために、大きな写しを作らない）
             statuses[id] = .failed(Self.tooManyText)

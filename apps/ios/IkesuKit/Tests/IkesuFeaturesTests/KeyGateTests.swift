@@ -106,4 +106,34 @@ final class KeyGateTests: XCTestCase {
     func testNotOperableDoesNotSend() {
         XCTAssertFalse(sends(Shown(operable: false)))
     }
+
+    /// 出す文（U13 の b）: 送る時は PC 名、送らない時は「端末への直接入力はオフ」。3つの値の8通りで見る
+    func testLabelIsTheMachineNameExactlyWhenKeysSendAndOffOtherwise() {
+        for operable in [false, true] {
+            for stops in [false, true] {
+                for chosen in [false, true] {
+                    let sends = KeyGate.sends(screenOperable: operable, stops: stops, terminalChosen: chosen)
+                    let label = KeyGate.label(sends: sends, machineName: "自宅Mac")
+                    if sends {
+                        XCTAssertEqual(label, "外付けキー → 自宅Mac", "operable=\(operable) stops=\(stops) chosen=\(chosen)")
+                    } else {
+                        XCTAssertEqual(label, "端末への直接入力はオフ", "operable=\(operable) stops=\(stops) chosen=\(chosen)")
+                    }
+                }
+            }
+        }
+    }
+
+    /// 送るのは、操作できて・止める間でなくて・端末を選んでいる時だけ（8通りのうち1通りだけ true）
+    func testOnlyTheOperableUnstoppedChosenCombinationSends() {
+        var sending: [String] = []
+        for operable in [false, true] {
+            for stops in [false, true] {
+                for chosen in [false, true] where KeyGate.sends(screenOperable: operable, stops: stops, terminalChosen: chosen) {
+                    sending.append("\(operable)/\(stops)/\(chosen)")
+                }
+            }
+        }
+        XCTAssertEqual(sending, ["true/false/true"])
+    }
 }

@@ -56,6 +56,23 @@ final class S13MediaTests: E2ECase {
         // 5: 端末の真ん中を長押し →「アプリ内で開く」
         let terminal = app.descendants(matching: .any)["screen.terminal"]
         XCTAssertTrue(waitHittable(terminal, timeout: 10), "端末（screen.terminal）が無い")
+        // 4a: 長押しのメニューの「ペインの文字をコピー」で、ペインの文字の画面を開き、題の帯の閉じるで閉じる。次に長押しのメニューを、題の帯の「やめる」で閉じる
+        terminalPathPoint(terminal).press(forDuration: 1.2)
+        let paneItem = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'ペインの文字'")).firstMatch
+        XCTAssertTrue(waitHittable(paneItem, timeout: 10), "長押しのメニューの「ペインの文字をコピー」が押せない")
+        paneItem.tap()
+        let paneClose = element(app, "paneText.close")
+        XCTAssertTrue(waitHittable(paneClose, timeout: 10), "ペインの文字の画面の閉じる（paneText.close）が押せない")
+        paneClose.tap()
+        XCTAssertTrue(waitGone(paneClose, timeout: 10), "ペインの文字の画面が閉じない")
+        XCTAssertTrue(waitHittable(terminal, timeout: 10), "ペインの文字の画面を閉じた後、端末が押せない")
+        terminalPathPoint(terminal).press(forDuration: 1.2)
+        let menuCancel = element(app, "termMenu.cancel")
+        XCTAssertTrue(waitHittable(menuCancel, timeout: 10), "長押しのメニューの「やめる」（termMenu.cancel）が押せない")
+        menuCancel.tap()
+        XCTAssertTrue(waitGone(menuCancel, timeout: 10), "長押しのメニューが閉じない")
+        XCTAssertTrue(waitHittable(terminal, timeout: 10), "長押しのメニューを閉じた後、端末が押せない")
+
         attachScreen(named: "S13 長押しの前")
         terminalPathPoint(terminal).press(forDuration: 1.2)
         // メニューは動きながら出るので、押せるようになるまで待つ
@@ -79,6 +96,20 @@ final class S13MediaTests: E2ECase {
         handle.tap()
         let attach = app.descendants(matching: .any)["screen.key.📎"]
         XCTAssertTrue(waitUntil(within: 10) { attach.exists && attach.isHittable }, "📎 が押せない（段が開かない）")
+
+        // 7b: 📎 →「やめる」（×）→ 選ぶ画面は出ず、保存の帯も出ない。もう一度 📎 で出て、もう一度 × で閉じる
+        attach.tap()
+        let cancel = app.descendants(matching: .any)["screen.attach.cancel"]
+        XCTAssertTrue(waitHittable(cancel, timeout: 10), "📎 の「やめる」（×）が押せない")
+        cancel.tap()
+        let photoRow = app.descendants(matching: .any)["screen.attach.photo"]
+        XCTAssertTrue(waitGone(photoRow, timeout: 10), "× で閉じた後も、📎 の選択が残っている")
+        XCTAssertFalse(app.images.matching(identifier: "PXGGridLayout-Info").firstMatch.exists, "× の後に、写真を選ぶ画面が出た")
+        XCTAssertFalse(app.descendants(matching: .any)["screen.saved"].exists, "× の後に、保存の帯が出た（何か送られた）")
+        attach.tap()
+        XCTAssertTrue(waitHittable(photoRow, timeout: 10), "× の後にもう一度 📎 を押しても、選択が出ない")
+        cancel.tap()
+        XCTAssertTrue(waitGone(photoRow, timeout: 10), "2回目の × で閉じない")
 
         // 8: 📎 →「ファイル（ファイラー）」
         attach.tap()
@@ -200,13 +231,8 @@ final class S13MediaTests: E2ECase {
 
     /// パネルを閉じる: 詳細 →「戻る」→ 一覧 →「戻る」→ 閉じた（ベルが押せて、戻るが無い）
     private func closePanel(_ app: XCUIApplication) {
-        let back = app.descendants(matching: .any)["decisions.back"]
-        if back.exists, back.isHittable { back.tap() }
-        let count = app.descendants(matching: .any)["decisions.count"]
-        XCTAssertTrue(waitUntil(within: 10) { count.exists && count.isHittable }, "一覧に戻らない")
-        back.tap()
-        let bell = app.descendants(matching: .any)["screen.bell"]
-        XCTAssertTrue(waitUntil(within: 10) { bell.exists && bell.isHittable && !back.exists }, "パネルが閉じない")
+        if panelDetailIsShown(app) { XCTAssertTrue(panelBackToList(app), "一覧に戻らない") }
+        XCTAssertTrue(panelCloseByButton(app), "パネルが閉じない")
     }
 
     /// 文字を打って、Enter を2回（1回目は文字を送り、2回目は空の改行で実行する）

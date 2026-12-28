@@ -46,9 +46,12 @@ private struct NativeMenuBody: View {
                 }
             }
         }
-        Button("閉じる") {
+        Button {
             if let shown { native.cancel(shown: shown) }
+        } label: {
+            Text("閉じる").frame(maxWidth: .infinity)
         }
+        .buttonStyle(.bordered)
         .accessibilityIdentifier("nativeMenu.close")
     }
 
@@ -119,15 +122,21 @@ private struct NativeDialogBody: View {
         if !dialog.noButtons {
             HStack {
                 if !dialog.continueOnly {
-                    Button(dialog.cancelLabel) {
+                    Button {
                         if let shown { native.cancel(shown: shown) }
+                    } label: {
+                        Text(dialog.cancelLabel).frame(maxWidth: .infinity)
                     }
+                    .buttonStyle(.bordered)
                     .accessibilityIdentifier("nativeDialog.cancel")
                 }
                 if let label = dialog.confirmLabel {
-                    Button(label) {
+                    Button {
                         if let shown { native.confirm(text: dialog.input == nil ? nil : text, shown: shown) }
+                    } label: {
+                        Text(label).frame(maxWidth: .infinity)
                     }
+                    .buttonStyle(.bordered)
                     .accessibilityIdentifier("nativeDialog.ok")
                 }
             }

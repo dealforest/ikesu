@@ -182,11 +182,7 @@ final class PanelDetailsTests: E2ECase {
         XCTAssertFalse(waitUntil(within: 3) { app.keyboards.firstMatch.exists }, "閲覧のみの間にキーボードが出た")
     }
 
-    /// 詳細の「戻る」で一覧へ戻る。一覧の件数（decisions.count）が押せるまで待つ
     private func backToList(_ app: XCUIApplication) -> Bool {
-        let back = element(app, "decisions.back")
-        guard waitHittable(back, timeout: 10) else { return false }
-        back.tap()
-        return waitHittable(element(app, "decisions.count"), timeout: 10)
+        panelBackToList(app)
     }
 }

@@ -4,7 +4,8 @@ import IkesuProtocol
 import IkesuCore
 import IkesuLink
 @MainActor @Observable public final class DecisionsPanelModel: LockSweeping, DecisionsObserving {
-    public struct Row: Equatable, Identifiable, Sendable { public let id: String; public let heading: String; public let place: String; public let questionLabel: String?; public let locked: Bool }   // heading は「<番号>. 」+ decisionHeading(raw_title, raw_body, kind)（**一覧は raw_title・raw_body、詳細は title・body**。K/MainActivity.kt:384, 425）。questionLabel は一覧の行の補足。locked・空白だけなら nil。**locked は app.connections.isLocked(その項目)**（詳細と同じ1つの関数）
+    /// 一覧の1行。heading は「<番号>. 」+ decisionHeading(raw_title, raw_body, kind)（**一覧は raw_title・raw_body、詳細は title・body**。K/MainActivity.kt:384, 425）。questionLabel は一覧の行の補足。locked・空白だけなら nil。**locked は app.connections.isLocked(その項目)**（詳細と同じ1つの関数）。createdMs は PC が送った作成時刻（無ければ nil）。note は「書きかけ」（下書きがある行。鍵の行は必ず nil）
+    public struct Row: Equatable, Identifiable, Sendable { public let id: String; public let heading: String; public let place: String; public let questionLabel: String?; public let locked: Bool; public let createdMs: Int64?; public let note: String? }
     // 強い参照でよい: AppModel と、このモデルは、どちらもアプリの終わりまで生きる（register で互いに持ち合うので、試験の中でも解放されない）
     @ObservationIgnored let app: AppModel
 
@@ -23,20 +24,34 @@ import IkesuLink
             let blank = question.unicodeScalars.allSatisfy { CharacterSet.whitespacesAndNewlines.contains($0) }
             return Row(
                 id: d.id,
-                heading: "\(index + 1). " + DecisionPresentation.decisionHeading(title: item.string("raw_title"), body: item.string("raw_body"), kind: item.string("kind")),
+                heading: "\(index + 1). " + DecisionPresentation.decisionHeading(title: item.string("raw_title"), body: locked ? "" : item.string("raw_body"), kind: locked ? "agent_prompt" : item.string("kind")),
                 place: item.string("location"),
                 questionLabel: locked || blank ? nil : question,
-                locked: locked)
+                locked: locked,
+                createdMs: app.store.createdMs(for: d),
+                note: locked || !app.answers.hasUnsentDraft(for: d.id) ? nil : "書きかけ")
         }
     }
     public var count: Int { app.store.items.count }
-    public var disconnectedNote: String? {   // 一覧の上に出す「未接続: <名前>、<名前>」（つながっていない PC の名前を、一覧の順に）。全部つながっていれば nil（K/MainActivity.kt:216, 233, 362）
-        let names = app.machines.filter { m in
+    /// つながっていない PC（切れている・つなぎ中）。一覧の順。「未接続」の文と、0件の文が同じ判定を使う
+    private var unconnectedMachines: [Machine] {
+        app.machines.filter { m in
             let auth = app.connections.sources[m.id]?.auth ?? .disconnected
             return auth == .disconnected || auth == .connecting
-        }.map(\.name)
+        }
+    }
+    public var disconnectedNote: String? {   // 一覧の上に出す「未接続: <名前>、<名前>」（つながっていない PC の名前を、一覧の順に）。全部つながっていれば nil（K/MainActivity.kt:216, 233, 362）
+        let names = unconnectedMachines.map(\.name)
         guard !names.isEmpty else { return nil }
         return "未接続: " + names.joined(separator: "、")
+    }
+    /// 判断待ちが0件の時の文。全部つながっている・0台は「判断待ちはありません」、一部だけつながっていない・1台もつながっていないは、つながりに合わせて言い分ける
+    public var emptyNote: String {
+        let total = app.machines.count
+        let unconnected = unconnectedMachines.count
+        if total == 0 || unconnected == 0 { return "判断待ちはありません" }
+        if unconnected == total { return "まだ判断待ちを確認できません" }
+        return "接続済みの PC に判断待ちはありません"
     }
     public private(set) var detail: DecisionDetailModel?
     /// 一覧に無い id は、何もしない（詳細を開かず、前の詳細も閉じない）。今の詳細と同じ id も、何もしない（一覧が変わっても、開いている詳細を作り直さない）。前の詳細は、別の id に替える所で離す（取得の停止と detailLeft）
@@ -48,6 +63,11 @@ import IkesuLink
     }
     /// **利用者が閉じた・替えた・判断待ちが一覧から消えた**とき。開いている詳細が無ければ何もしない。**詳細を閉じる道（ここ・open(id:) で前の詳細を替える・片付け sweep）は、どれも同じ1つの内部の手順を通り、そこで app.media.cancel(decisionId: 前の詳細の id) を1回呼ぶ**（その詳細から始めた取得だけが止まる。ほかの判断待ち・端末から始めた取得には触らない）。**app.detailLeft(decisionId:)（録音を止める）は、ここと open(id:) だけ**で、片付けからは呼ばない（録音は VoiceModel の sweep が片付ける）
     public func closeDetail() { leaveDetail(notify: true) }
+    /// 渡された詳細が、今の詳細の時だけ閉じる（替わった後に届いた、前の詳細の「閉じた」では何もしない）
+    public func closeDetail(_ shown: DecisionDetailModel) {
+        guard detail === shown else { return }
+        closeDetail()
+    }
     /// パネルから設定を開く: closeDetail() → app.openSettings()
     public func openSettings() {
         closeDetail()
@@ -61,8 +81,8 @@ import IkesuLink
     public private(set) var answeredHere: Bool = false
     /// **閉じる判定は、ここ1つ**。(1) answered で、パネルが開いていれば（ui.showDecisions）answeredHere = true。(2) **開いている詳細に、出す中身が無ければ closeDetail()**（判断待ちが store.items に無く、app.answers.submittedDecision も無い。**回答の状態は見ない** = 送信待ちが残っていても、中身が片付けで消えていれば閉じる。別の判断待ちの詳細は閉じない）。
     /// (3) PanelClose.afterAnswer(answeredHere:remaining:sending:settingsVisible:) が true なら app.setDecisionsShown(false)
-    public func decisionsOrAnswersChanged(answered: Bool) {
-        if answered && app.ui.showDecisions { answeredHere = true }
+    public func decisionsOrAnswersChanged(result: AnswerEvent?) {
+        if result?.outcome == .answered && app.ui.showDecisions { answeredHere = true }
         if let d = detail, !app.store.ids.contains(d.decisionId),
            app.answers.submittedDecision(for: d.decisionId) == nil {
             closeDetail()

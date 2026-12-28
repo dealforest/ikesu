@@ -13,3 +13,8 @@ extension View {
         background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: GlassShape.note))
     }
 }
+
+extension Color {
+    /// 緑（AccentColor）の地の上の文字。緑は明るさが明暗で変わらないので、黒（対比約15.6:1）を両方で使う（白は明るい表示で約1.3:1で読めない）
+    static let onAccent = Color.black
+}

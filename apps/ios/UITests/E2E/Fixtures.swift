@@ -71,10 +71,12 @@ struct Fixtures {
     }
 
     // (3) アプリを起こす。保存の領域を空にして（IKESU_HOOK_RESET=1）、差し込み口のフォルダを渡す。未登録で始まる
-    func launchFresh() -> XCUIApplication {
+    /// 起動する。columnWidth を渡すと、画面の列の幅をその pt にする（試験用の差し込み口。文字の大きさは毎回の起動で元に戻る）
+    func launchFresh(columnWidth: CGFloat? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["IKESU_HOOK_DIR"] = hooksDirectory.path
         app.launchEnvironment["IKESU_HOOK_RESET"] = "1"
+        if let columnWidth { app.launchEnvironment["IKESU_HOOK_COLUMN_WIDTH"] = String(Int(columnWidth)) }
         app.launch()
         return app
     }

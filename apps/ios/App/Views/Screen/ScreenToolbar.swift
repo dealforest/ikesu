@@ -2,57 +2,115 @@ import SwiftUI
 import IkesuCore
 import IkesuFeatures
 
-/// PC の画面の上の帯（1行。HStack）: ≡（F12）・PC 名（押すと PC 名の一覧）・スペース名・ベル（判断待ちのパネル）。
-/// 縮めない物（≡・ベル）は .fixedSize()。PC 名とスペース名は1行に収め、長いと中ほどを省く。
+/// PC の画面の上の帯（1行。高さ 48 固定）: ≡（F12）・PC 名（押すと PC 名の一覧）・スペース名（または、帯に出す状態）・ベル（判断待ちのパネル）。
+/// 3つのボタンは、ガラスの丸の上に文字を置く。当たりは 44 の枠まで広げる（目印 mark.screen.hit.* で見る）。
 /// 識別子が先、目印が後（TestMark の決まり）。
 struct ScreenToolbar: View {
     let app: AppModel
     let screen: ScreenModel
+    /// 状態を帯に出すか（ScreenView が、帯の幅と文字の大きさで決める）
+    let statusInBar: Bool
 
     var body: some View {
-        HStack(spacing: 10) {
-            menuButton
-            machineButton
-            spaceLabel
-            Spacer(minLength: 0)
-            bellButton
+        GlassEffectContainer(spacing: 4) {
+            HStack(spacing: 8) {
+                menuButton
+                machineButton
+                middle
+                bellButton
+            }
         }
         .font(.callout)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 2)
+        .frame(height: 48)
+    }
+
+    /// 帯に状態を出している時だけ true（文は banner の時。placeholder は入力欄の案内なので、ここには出さない）
+    private var statusShown: Bool {
+        guard statusInBar, let result = screen.status else { return false }
+        return result.place == .banner   // 入力欄の案内（placeholder）は、ここには出さない
     }
 
     private var menuButton: some View {
         Button {
             screen.menuTapped()
         } label: {
-            Text("≡")
+            Image(systemName: "line.3.horizontal")
                 .font(.title3)
                 .frame(minWidth: 36, minHeight: 36)
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .background(TestMark(id: "mark.screen.menu"))
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(.rect)
         }
-        .fixedSize()
+        .buttonStyle(.plain)
         .accessibilityLabel("スペース一覧")
         .accessibilityIdentifier("screen.menu")
-        .background(TestMark(id: "mark.screen.menu"))
+        .background(TestMark(id: "mark.screen.hit.menu"))
     }
 
-    /// PC 名は、ふつうのボタン。文字は headerLabel の1つの文（▾ は2台以上の時だけ）
+    /// PC 名は、ふつうのボタン。文字は headerLabel の1つの文（▾ は2台以上の時だけ）。
+    /// 状態を帯に出している間は、見える文字は名前だけにする（読み上げは今のまま、PC 名）
     @ViewBuilder private var machineButton: some View {
         let label = ScreenRouting.headerLabel(base: screen.machineName, sourceCount: app.machines.count)
         // PC が無い間は出さない（中央の文の「設定を開く」だけにする）
         if !label.isEmpty {
+            let shown = statusShown ? (screen.machineChoices.first(where: \.isCurrent)?.name ?? screen.machineName) : label
             Button {
                 app.setMachineListShown(true)
             } label: {
-                Text(label)
+                let face = Text(shown)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    .padding(.horizontal, 10)
                     .frame(minWidth: 36, minHeight: 36)   // 名前が1文字でも、指で押せる広さにする
-                    .contentShape(Rectangle())
+                // 帯に状態を出す間は、余白込みで 72pt まで（文とボタンの題の幅を残す）。ふだんは上限なし。
+                // 出入りで丸ごと作り直されないように、いつも同じ Layout を通す
+                CappedWidthLayout(cap: statusShown ? 72 : .infinity) { face }
+                .glassEffect(.regular.interactive(), in: .capsule)
+                    .background(TestMark(id: "mark.screen.machine"))
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(.rect)
             }
+            .buttonStyle(.plain)
+            // 状態を帯に出す間は、読み上げを「PC 名（閲覧のみ）」にする。ふだんは見える文字（▾ を含む）のまま
+            .accessibilityLabel(label)   // 状態が帯に出ていても、読み上げは PC 名のまま（状態が変わった知らせは、ここでは足さない）
             .accessibilityIdentifier("screen.machine")
-            .background(TestMark(id: "mark.screen.machine"))
+            .background(TestMark(id: "mark.screen.hit.machine"))
         }
+    }
+
+    /// 真ん中の区画。状態を帯に出す時は状態の文（とボタン）、ふつうはスペース名
+    @ViewBuilder private var middle: some View {
+        if statusShown, let result = screen.status {
+            statusArea(result)
+        } else {
+            spaceLabel
+        }
+    }
+
+    /// 帯の中の状態。文は2行まで（ボタンが無い時）、ボタンがある時は1行 + ボタン（高さ 48 に収まる大きさ）
+    private func statusArea(_ result: ScreenStatus.Result) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(result.text)
+                .font(.caption)
+                .lineLimit(result.button == .none ? 2 : 1)
+                .minimumScaleFactor(0.8)
+                .accessibilityIdentifier("screen.status")
+                .background(TestMark(id: "mark.screen.statusText"))
+            if let title = ScreenStatusView.title(for: result.button) {
+                Button(title) {
+                    screen.statusTapped(result.button)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .accessibilityIdentifier("screen.statusAction")
+                .background(TestMark(id: "mark.screen.statusAction"))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(TestMark(id: "mark.screen.space"))
     }
 
     private var spaceLabel: some View {
@@ -60,6 +118,7 @@ struct ScreenToolbar: View {
             .lineLimit(1)
             .truncationMode(.middle)
             .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityLabel(screen.spaceName.isEmpty ? "" : "スペース \(screen.spaceName)")
             .accessibilityIdentifier("screen.space")
             .background(TestMark(id: "mark.screen.space"))
@@ -78,14 +137,40 @@ struct ScreenToolbar: View {
                     Text("\(count)")
                         .font(.caption.bold())
                         .accessibilityIdentifier("screen.bell.count")
+                        .background(TestMark(id: "mark.screen.bell.count", text: "\(count)"))
                 }
             }
             .frame(minWidth: 36, minHeight: 36)
-            .contentShape(Rectangle())
+            .padding(.horizontal, screen.decisionCount > 0 ? 10 : 0)   // 件数が無い時は、≡ と同じ丸
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .background(TestMark(id: "mark.screen.bell"))
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(.rect)
         }
+        .buttonStyle(.plain)
         .fixedSize()
         .accessibilityLabel("判断待ち")
         .accessibilityIdentifier("screen.bell")
-        .background(TestMark(id: "mark.screen.bell"))
+        .background(TestMark(id: "mark.screen.hit.bell"))
+    }
+}
+
+/// PC 名のボタンの幅: 中身の自然な幅と上限（余白込み）のうち小さい方。短い名前は縮み、長い名前は上限で止まる
+private struct CappedWidthLayout: Layout {
+    let cap: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let face = subviews.first else { return .zero }
+        // 文字の幅は切り上げて、整数の点にする（小数のままだと、カプセルの右の縁に細い線が出るため）。切り捨てると、名前の最後が「…」になる
+        let natural = face.sizeThatFits(.unspecified).width.rounded(.up)
+        // 親が決めた幅は、切り捨てて整数の点にする（切り上げると、親の幅を越えるため）
+        let width = min(natural, cap, proposal.width.map { $0.rounded(.down) } ?? .infinity)
+        let height = face.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: CGPoint(x: bounds.minX, y: bounds.minY), anchor: .topLeading,
+                              proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
     }
 }

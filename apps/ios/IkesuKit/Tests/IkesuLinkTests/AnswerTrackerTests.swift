@@ -1,5 +1,7 @@
 import XCTest
 import IkesuProtocol
+import Observation
+import os
 @testable import IkesuLink
 
 /// 判断待ちの一覧（選択肢は o1・o2・o3。並びはこの順）
@@ -82,8 +84,9 @@ final class AnswerFixture {
         try await handshake(rig, pc, link, byte: byte)
     }
 
-    /// 判断待ちに下書きを入れて「回答する」を押す。送れた回答の sequence を返す（送れなければ XCTFail）
-    func submit(_ id: String, options: [String] = [], text: String = "", images: [Data] = []) -> String {
+    /// 判断待ちに下書きを入れて「回答する」を押す。送れた回答の sequence を返す（送れなければ XCTFail）。
+    /// 既定は選択肢1つ（空の回答は、送る前に止まる。U0 の c）。空の回答を見たい時は、options: [] と呼ぶ
+    func submit(_ id: String, options: [String] = ["o1"], text: String = "", images: [Data] = []) -> String {
         answers.setDraft(Draft(options: options, text: text, images: images), for: id)
         guard let seq = answers.submit(decision: decision(id)) else {
             XCTFail("回答を固められなかった: \(id)")
@@ -1270,6 +1273,10 @@ final class AnswerTrackerTests: XCTestCase {
         let d = f.decision("A~d1")
         XCTAssertTrue(d.readOnly, "試験の前提: 切れた後は閲覧のみで残る")
         XCTAssertNil(f.answers.submit(decision: d))
+        XCTAssertEqual(f.answers.status(for: "A~d1"), .idle, "閲覧のみの間は、空の下書きでも状態を変えない（失敗の文も出さない）")
+        f.answers.setDraft(Draft(options: ["o1"]), for: "A~d1")   // 送る中身が有っても、閲覧のみは送らない
+        XCTAssertNil(f.answers.submit(decision: d), "閲覧のみは、選択肢を入れても送らない")
+        XCTAssertEqual(f.answers.status(for: "A~d1"), .idle)
         XCTAssertFalse(f.answers.later(decision: d))
         XCTAssertEqual(f.answers.pendingCount, 0)
         XCTAssertEqual(f.sentAnswers("A").count, 0)
@@ -1334,5 +1341,222 @@ final class AnswerTrackerTests: XCTestCase {
         XCTAssertEqual(sent.array("options").compactMap { $0.stringValue }, payload.options)
         XCTAssertEqual(sent.string("text"), payload.text)
         XCTAssertEqual(sent.array("images").count, payload.images.count)
+    }
+
+    // MARK: 下書きの有無（U0 の a）
+
+    /// 下書きの中身が空かどうか。選んだ・文字・空白・写真は空でない。組の選択だけは空（PC の式と同じ。文字は trim しない）
+    func testIsBlankOnlyForAnEmptyDraftWithoutGroupChoice() {
+        XCTAssertTrue(Draft().isBlank)
+        XCTAssertFalse(Draft(options: ["o1"]).isBlank)
+        XCTAssertFalse(Draft(text: "a").isBlank)
+        XCTAssertFalse(Draft(text: " ").isBlank, "空白1つは空でない")
+        XCTAssertFalse(Draft(text: "\n").isBlank, "改行だけも空でない")
+        XCTAssertFalse(Draft(images: [Data([1])]).isBlank)
+        XCTAssertTrue(Draft(groupChoice: ["g": "h1"]).isBlank, "組の選択だけは、送る中身ではない")
+    }
+
+    /// 送らずに残っている下書きがあるか。空・組の選択だけ・送信待ちのある物・回答済みの物は false。空でない下書きの時だけ true
+    func testHasUnsentDraftTable() async throws {
+        let f = AnswerFixture()
+        try await f.addOperablePC("A", decisions: ["d1"])
+        XCTAssertFalse(f.answers.hasUnsentDraft(for: "A~d1"), "下書きが無い")
+        let cases: [(Draft, Bool)] = [
+            (Draft(options: ["o1"]), true),
+            (Draft(text: "a"), true),
+            (Draft(text: " "), true),
+            (Draft(text: "\n"), true),
+            (Draft(images: [Data([1])]), true),
+            (Draft(groupChoice: ["g": "h1"]), false),
+        ]
+        for (draft, expected) in cases {
+            f.answers.setDraft(draft, for: "A~d1")
+            XCTAssertEqual(f.answers.hasUnsentDraft(for: "A~d1"), expected, "\(draft)")
+        }
+        f.answers.setDraft(Draft(text: "a"), for: "A~d1")
+        f.answers.setDraft(Draft(), for: "A~d1")
+        XCTAssertFalse(f.answers.hasUnsentDraft(for: "A~d1"), "文字を入れてから全部消した")
+    }
+
+    /// 空でない下書きを送った後は、送信待ちがある間は false（下書きは残っていても、もう「送っていない」物ではない）
+    func testHasUnsentDraftIsFalseWhilePendingEvenWithNonEmptyDraft() async throws {
+        let f = AnswerFixture()
+        try await f.addOperablePC("A", decisions: ["d1"])
+        _ = f.submit("A~d1", text: "送った")
+        XCTAssertEqual(f.answers.draft(for: "A~d1").text, "送った", "下書きは残っている")
+        XCTAssertEqual(f.answers.status(for: "A~d1"), .sending)
+        XCTAssertFalse(f.answers.hasUnsentDraft(for: "A~d1"))
+    }
+
+    /// 回答済みの判断待ちは、空でない下書きが残っていても false（回答済みの後に打ち直した物も、送っていない物として出さない）
+    func testHasUnsentDraftIsFalseAfterAnsweredEvenWithNonEmptyDraft() async throws {
+        let f = AnswerFixture()
+        try await f.addOperablePC("A", decisions: ["d1"])
+        let seq = f.submit("A~d1", text: "送った")
+        f.answers.handle(result: answerResult("answered", seq), source: "A")
+        XCTAssertEqual(f.answers.status(for: "A~d1"), .answered)
+        f.answers.setDraft(Draft(text: "回答の後に打った"), for: "A~d1")
+        XCTAssertFalse(f.answers.hasUnsentDraft(for: "A~d1"))
+    }
+
+    // MARK: 空の回答を、送る前に止める（U0 の c）。PC の式（registry.go:820）と同じ見方
+
+    /// 突き合わせの表。判断待ちは選択肢 o1・o2・o3 の d1。allowText が false の行は、コメントと写真を外す一覧にする
+    func testEmptyAnswerCheckMatchesThePCForEveryRow() async throws {
+        let rows: [(label: String, draft: Draft, allowText: Bool, sent: Int, stopped: Bool)] = [
+            ("選択・文字・画像なし", Draft(), true, 0, true),
+            ("選択肢1つだけ", Draft(options: ["o1"]), true, 1, false),
+            ("コメントだけ", Draft(text: "コメント"), true, 1, false),
+            ("半角の空白1つだけ", Draft(text: " "), true, 1, false),
+            ("改行だけ", Draft(text: "\n"), true, 1, false),
+            ("画像だけ", Draft(images: [Data([1])]), true, 1, false),
+            ("組の選択だけ", Draft(groupChoice: ["g": "h1"]), true, 0, true),
+            ("allow_text が false で、文字と写真だけ残っている", Draft(text: "見えない", images: [Data([2])]), false, 0, true),
+            ("allow_text が false で、文字と写真と選択肢がある", Draft(options: ["o2"], text: "見えない", images: [Data([2])]), false, 1, false),
+        ]
+        for row in rows {
+            let f = AnswerFixture()
+            try await f.addOperablePC("A", decisions: ["d1"])
+            if !row.allowText {
+                f.current("A").emit(.message(cmsg("snapshot", answerPayload(["d1"], allowText: false))))
+                try await f.rig.until { !f.decision("A~d1").raw.bool("allow_text") }
+            }
+            f.answers.setDraft(row.draft, for: "A~d1")
+            let seq = f.answers.submit(decision: f.decision("A~d1"))
+            let sent = f.sentAnswers("A")
+            XCTAssertEqual(sent.count, row.sent, row.label)
+            XCTAssertEqual(seq == nil, row.stopped, row.label)
+            XCTAssertEqual(f.answers.pendingCount, row.stopped ? 0 : 1, row.label)
+            if row.stopped {
+                XCTAssertEqual(f.answers.status(for: "A~d1"), .failed("回答が空です"), row.label)
+                XCTAssertEqual(f.answers.draft(for: "A~d1"), row.draft, "下書きは残す: \(row.label)")
+            }
+        }
+    }
+
+    /// 送った中身の見え方（止めない行）: 空白1つ・改行だけは、文字のまま送る。allow_text が false の時は、送る物に文字と写真を入れない
+    func testEmptyCheckSendsWhitespaceAndHiddenFieldsAsPayloadHas() async throws {
+        for text in [" ", "\n"] {   // 空白1つ・改行だけは、選択肢が空のまま、文字をそのまま送る（止めない）
+            let f = AnswerFixture()
+            try await f.addOperablePC("A", decisions: ["d1"])
+            _ = f.submit("A~d1", options: [], text: text)
+            let sent = try XCTUnwrap(f.sentAnswers("A").first)
+            XCTAssertEqual(sent.array("options").count, 0, "選択肢は空のまま")
+            XCTAssertEqual(sent.string("text"), text, "文字は消さず、そのまま送る")
+            XCTAssertEqual(f.answers.pendingCount, 1)
+        }
+
+        let g = AnswerFixture()
+        try await g.addOperablePC("A", decisions: ["d1"])
+        g.current("A").emit(.message(cmsg("snapshot", answerPayload(["d1"], allowText: false))))
+        try await g.rig.until { !g.decision("A~d1").raw.bool("allow_text") }
+        g.answers.setDraft(Draft(options: ["o2"], text: "見えない", images: [Data([2])]), for: "A~d1")
+        XCTAssertNotNil(g.answers.submit(decision: g.decision("A~d1")))
+        let sent = try XCTUnwrap(g.sentAnswers("A").first)
+        XCTAssertEqual(sent.array("options").compactMap { $0.stringValue }, ["o2"])
+        XCTAssertEqual(sent.string("text"), "")
+        XCTAssertEqual(sent.array("images").count, 0)
+    }
+
+    /// 止めた回答は、結果を待たないので、結果の知らせも observer も起きない。下書きを変えると、失敗の文は .idle に戻る
+    func testStoppedEmptyAnswerLeavesNoResultAndClearsOnDraftChange() async throws {
+        let f = AnswerFixture()
+        try await f.addOperablePC("A", decisions: ["d1"])
+        XCTAssertNil(f.answers.submit(decision: f.decision("A~d1")))
+        XCTAssertEqual(f.answers.status(for: "A~d1"), .failed("回答が空です"))
+        f.answers.setDraft(Draft(text: "書いた"), for: "A~d1")
+        XCTAssertEqual(f.answers.status(for: "A~d1"), .idle)
+        XCTAssertNotNil(f.answers.submit(decision: f.decision("A~d1")))
+    }
+
+    /// PC が「回答が空です」を sequence 付きの error で返した時も（今の PC の形）、送信待ちを解いて失敗の文にする。空でない回答を送ってから返すので、送る前の止めとは別の道
+    func testPCEmptyErrorWithSequenceFailsTheSend() async throws {
+        let f = AnswerFixture()
+        try await f.addOperablePC("A", decisions: ["d1"])
+        let seq = f.submit("A~d1", text: "送った")
+        let outcome = f.answers.handle(result: cmsg("error", ["sequence": .string(seq), "message": .string("回答が空です")]), source: "A")
+        XCTAssertEqual(outcome, .failed("回答が空です"))
+        XCTAssertEqual(f.answers.pendingCount, 0)
+        XCTAssertEqual(f.answers.status(for: "A~d1"), .failed("回答が空です"))
+        XCTAssertEqual(f.answers.draft(for: "A~d1").text, "送った", "下書きは変えない")
+    }
+}
+
+/// 添付の画像ごとの id（U8 の1）。id は画像と同じ所（Draft）に持ち、画像を変える道は3つだけ
+@MainActor final class DraftImageIdTests: XCTestCase {
+    private let a = Data([1]), b = Data([2]), c = Data([3])
+
+    func testAppendAddsOneNewIdAndKeepsTheOthers() {
+        var d = Draft(images: [a, b])
+        let before = d.imageIds
+        d.appendImage(c)
+        XCTAssertEqual(d.images, [a, b, c])
+        XCTAssertEqual(d.imageIds.count, 3)
+        XCTAssertEqual(Array(d.imageIds.prefix(2)), before, "前の2枚の id は変わらない")
+        XCTAssertFalse(before.contains(d.imageIds[2]), "新しい1枚には新しい id")
+    }
+
+    func testRemovingTheFirstKeepsTheIdsOfTheRest() {
+        var d = Draft(images: [a, b, c])
+        let ids = d.imageIds
+        let removed = d.removeImage(id: ids[0])
+        XCTAssertEqual(removed?.data, a)
+        XCTAssertEqual(removed?.index, 0)
+        XCTAssertEqual(d.images, [b, c])
+        XCTAssertEqual(d.imageIds, [ids[1], ids[2]], "B・C の id が、外したあとも変わらない")
+    }
+
+    func testRemoveThenInsertBackRestoresBytesOrderAndIds() {
+        var d = Draft(images: [a, b, c])
+        let before = d.imageIds
+        let removed = d.removeImage(id: before[1])
+        XCTAssertEqual(removed?.index, 1)
+        d.insertImage(removed!.data, id: before[1], at: removed!.index)
+        XCTAssertEqual(d.images, [a, b, c])
+        XCTAssertEqual(d.imageIds, before, "元に戻すと、並びも id も元のまま")
+    }
+
+    func testRemovingAnUnknownIdChangesNothing() {
+        var d = Draft(images: [a])
+        XCTAssertNil(d.removeImage(id: UUID()))
+        XCTAssertEqual(d.images, [a])
+    }
+
+    func testSameBytesTwiceGetDifferentIds() {
+        let d = Draft(images: [a, a])
+        XCTAssertEqual(d.images, [a, a])
+        XCTAssertNotEqual(d.imageIds[0], d.imageIds[1])
+    }
+
+    func testReplacingTheDraftWithAnotherSingleImageChangesTheId() {
+        let f = AnswerFixture()
+        f.answers.setDraft(Draft(images: [a]), for: "A~d1")
+        let firstId = f.answers.draft(for: "A~d1").imageIds
+        f.answers.setDraft(Draft(images: [b]), for: "A~d1")
+        XCTAssertNotEqual(f.answers.draft(for: "A~d1").imageIds, firstId, "同じ枚数の別の画像に替えても、id は替わる")
+    }
+
+    func testEqualityIgnoresTheIds() {
+        XCTAssertEqual(Draft(images: [a]), Draft(images: [a]), "中身が同じなら、id が違っても等しい")
+        XCTAssertNotEqual(Draft(images: [a]), Draft(images: [b]))
+    }
+
+    /// 同じ写真のままで id だけ替わった下書きを入れても、それを見ている画面へ知らせが行く（画面が id を読むため）
+    func testSameBytesWithNewIdsNotifiesTheObserver() {
+        let f = AnswerFixture()
+        f.answers.setDraft(Draft(images: [a]), for: "A~d1")
+        let fired = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking({ _ = f.answers.draft(for: "A~d1").imageIds }, onChange: { fired.withLock { $0 = true } })
+        f.answers.setDraft(Draft(images: [a]), for: "A~d1")
+        XCTAssertTrue(fired.withLock { $0 }, "同じ写真でも、id が替わった下書きは知らせる")
+    }
+
+    func testIdsAreNotSentInThePayload() async throws {
+        let f = AnswerFixture()
+        try await f.addOperablePC("A", decisions: ["d1"])
+        let seq = f.submit("A~d1", options: ["o1"], text: "", images: [a, a])
+        let sent = try XCTUnwrap(f.sentAnswers("A").first)
+        XCTAssertEqual(sent, Outgoing.answer(id: "d1", options: ["o1"], text: "", images: [a, a], sequence: seq),
+                       "送った通は丸ごと同じ（画像の id は、どの欄にも入らない）")
     }
 }
