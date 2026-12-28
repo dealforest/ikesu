@@ -211,7 +211,7 @@ final class S01PairingTests: E2ECase {
         let before = try observeCount("relay-requests")
         let input = element(app, "settings.linkInput")
         for (name, text, expected) in linkCases {
-            XCTAssertTrue(input.waitForExistence(timeout: 10), "\(name): 接続情報の欄が出ない")
+            XCTAssertTrue(scrollIntoView(input, in: app), "\(name): 接続情報の欄（settings.linkInput）が前に出ない")
             replaceText(in: input, with: text)
             addLink.tap()
             let error = element(app, "settings.linkError")
