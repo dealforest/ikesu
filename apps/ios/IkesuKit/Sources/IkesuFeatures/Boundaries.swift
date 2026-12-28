@@ -24,9 +24,43 @@ public enum QRReadiness: Equatable, Sendable { case ready, unsupported, denied }
 /// start: 読み取りを始めるように頼む（**投げない**）。**始められなかった・始めた後に使えなくなった、は onFailure の1つ**（どちらも1回。start の中から同期で呼んでもよい）。onText も、start の中から同期で呼ばれることがある。stop: 止める。**start より後・カメラの画面が出るより前に stop が来ていたら、始めない**
 @MainActor public protocol QRScanning: AnyObject { func prepare() async -> QRReadiness; func start(onText: @escaping @MainActor (String) -> Void, onFailure: @escaping @MainActor () -> Void); func stop() }
 public enum SpeechFailure: Error, Equatable, Sendable { case noAudio, failed(String) }   // noAudio = 録音できなかった（「録音できませんでした」）。failed = 文字起こしの失敗（文があればそれ、無ければ「文字起こしに失敗しました」）
-/// requestAccess: マイクと音声認識の許可だけを求めて待つ（**録音装置には触らない**。許可済みならすぐ true）。start: **同期**。録音を始める（録音装置を動かすのは、ここだけ）。始められなければ SpeechFailure を投げる。**投げる前に、cancel() と同じ片付け（その呼び出しで付けた tap・エンジン・認識の要求・音声セッション）を済ませる**（失敗した後に、もう一度 start() を呼べる。呼ぶ側は、start() が投げた後に cancel() を呼ばない）。
-/// stop: 録音を止めて文字にする。空の文字 = 聞き取れなかった（「声を聞き取れませんでした」）。失敗は SpeechFailure を投げる。cancel: 今の録音を止めて捨てる（**呼ぶのは、今の録音の持ち主の道だけ**。古い開始の後始末では呼ばない）
-@MainActor public protocol SpeechRecognizing: AnyObject { var isAvailable: Bool { get }; func requestAccess() async -> Bool; func start() throws; func stop() async throws -> String; func cancel() }
+/// 録音中の知らせ
+public enum SpeechEvent: Equatable, Sendable {
+    case partial(String)       // 話している途中の文字（全文）。画面に出すだけ
+    case interrupted           // 録音中に、システム（電話など）が音声を止めた。**その録音は、もう片付いている**
+    case failed(String)        // 録音中に、認識が失敗した（音が欠けた、を含む）。**その録音は、もう片付いている**
+}
+/// 録音1回分の取っ手。**どの関数も、この録音にだけ効く**（後から始めた録音には触らない）
+@MainActor public protocol SpeechRecording: AnyObject, Sendable {
+    /// **同期**。録音を止める（録音装置と中断の観測を片付け、音の受け付けを閉じる）。2回目からは何もしない
+    func stopAudio()
+    /// 結果を待つ。成功なら確定した文字。取り消した・失敗した・音が無い、なら SpeechFailure を投げる
+    func result() async throws -> String
+    /// **同期**。今すぐ止めて捨てる。終わりが決まった後は、何もしない
+    func cancel()
+}
+/// 準備済みの部品（券）。**使うのも捨てるのも、受け取った側だけ**
+@MainActor public protocol PreparedSpeech: AnyObject, Sendable {
+    /// **同期**。録音を始める（録音装置を動かすのは、ここだけ。1枚の券で1回）。知らせは onEvent へ（MainActor で、その録音が録音中の間だけ）。
+    /// 始められなければ SpeechFailure を投げる（投げる前に、片付けを済ませる）
+    func start(onEvent: @escaping @MainActor (SpeechEvent) -> Void) throws -> any SpeechRecording
+    /// 使わずに捨てる（認識器も止める。録音装置にも、ほかの録音にも触らない）
+    func discard()
+}
+/// 録音の準備の結果（Equatable ではない。試験は switch で見る）
+public enum SpeechReadiness: Sendable {
+    case ready(any PreparedSpeech)   // 始められる（呼ぶ側は、待たずに start を呼ぶ）
+    case denied                      // マイクが許可されていない
+    case unsupported                 // この端末・言語では、端末の中で文字にできない
+    case modelMissing                // 認識のモデルが、まだ端末に入っていない
+    case failed(String)
+}
+/// prepare: 端末の中で文字にできるかを確かめ、できる時だけマイクの許可を求め、モデルを確かめ、認識の部品を用意する（**録音装置にも通信にも触らない**）。
+/// installModel: モデルを取得して入れる（**通信するのは、ここだけ。音声は送らない**）。入った事を確かめてから返る
+@MainActor public protocol SpeechRecognizing: AnyObject {
+    func prepare() async -> SpeechReadiness
+    func installModel() async throws
+}
 @MainActor public protocol TerminalRendering: AnyObject {
     func feed(_ data: Data)
     func reset()

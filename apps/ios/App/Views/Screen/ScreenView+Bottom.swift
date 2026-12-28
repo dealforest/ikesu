@@ -20,7 +20,7 @@ extension ScreenView {
     }
 
     /// 🎤の持ち主は、この PC の画面（source）
-    private var voiceOwner: VoiceModel.Owner { .screen(source: app.screen.source ?? "") }
+    var voiceOwner: VoiceModel.Owner { .screen(source: app.screen.source ?? "") }
 
     /// 🎤。押せるかは VoiceModel.buttonEnabled の1つだけで決める。理由の文は、下の行の上に出す（ここには出さない）
     private var voiceButton: some View {

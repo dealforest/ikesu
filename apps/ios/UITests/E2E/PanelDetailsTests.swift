@@ -132,18 +132,34 @@ final class PanelDetailsTests: E2ECase {
         let micPredicate = NSPredicate(format: "label == %@ AND identifier != %@", "話して入力", "screen.voice")
         let start = app.buttons.matching(micPredicate).firstMatch
         XCTAssertTrue(start.waitForExistence(timeout: 30), "🎤（話して入力）が出ない")
+        // 途中の文字（ZZPARTIAL）は欄の下に出るだけで、コメントには入らない。確定は2行の区間を、つないだ文字になる
+        let spoken = "panel-voice-text"
+        defer { for name in ["speech.partials", "speech.segments"] { try? FileManager.default.removeItem(at: f.hooksDirectory.appendingPathComponent(name)) } }
+        try f.setHookFile("speech.partials", "ZZPARTIAL\nZZPARTIAL2")
+        try f.setHookFile("speech.segments", "panel-voice-\ntext\n")
+        let commentBefore = (element(app, "decisions.comment").value as? String) ?? ""
         start.tap()
+        // 途中の文字は、録音が始まった直後から出る（1つ目を見逃さないように、押してすぐ見る）
+        let partial = element(app, "decisions.voice.partial")
+        var seen: [String] = []
+        XCTAssertTrue(waitUntil(within: 15) {
+            let text = partial.exists ? partial.label : ""
+            if seen.last != text { seen.append(text) }
+            return text == "ZZPARTIAL2"
+        }, "途中の文字が、判断待ちのコメントの欄の下に2つ目まで出ない: \(seen)")
+        XCTAssertTrue(seen.contains("ZZPARTIAL"), "途中の文字の1つ目が、2つ目に替わる前に出ていない: \(seen)")
         let stop = app.buttons["録音を止める"]
         XCTAssertTrue(waitHittable(stop, timeout: 10), "録音を止めるボタンが出ない")
         XCTAssertEqual(stop.value as? String, "録音中", "録音中の文（値）が出ない")
-        let spoken = "panel-voice-text"
-        try spoken.write(to: f.hooksDirectory.appendingPathComponent("speech"), atomically: true, encoding: .utf8)
+        XCTAssertEqual((element(app, "decisions.comment").value as? String) ?? "", commentBefore,
+                       "途中の文字が、コメントの欄に入っている")
         stop.tap()
         XCTAssertTrue(waitUntil(within: 15) { app.buttons.matching(micPredicate).firstMatch.exists && (app.buttons.matching(micPredicate).firstMatch.value as? String) == "待機" },
                       "止めた後に「待機」に戻らない")
         let comment = element(app, "decisions.comment")
         XCTAssertTrue(waitUntil(within: 15) { ((comment.value as? String) ?? "").contains(spoken) },
                       "文字がコメントの欄に入らない: \((comment.value as? String) ?? "（読めない）")")
+        XCTAssertFalse(((comment.value as? String) ?? "").contains("ZZPARTIAL"), "途中の文字が、止めた後もコメントに入っている")
         let input = element(app, "screen.input")
         XCTAssertFalse(((input.value as? String) ?? "").contains(spoken), "文字が PC の入力欄に入っている")
 

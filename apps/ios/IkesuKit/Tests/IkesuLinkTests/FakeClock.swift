@@ -59,6 +59,8 @@ final class FakeClock: Clock {
             seen.forEach { $0.resume(returning: true) }
         }
     }
+    /// 時刻だけを進める。待っている sleep は起こさない（期限の判定が、結果の側だけで決まる事を見る）。起こすのは advance(by:)
+    func moveTimeOnly(by d: Swift.Duration) { state.withLock { $0.now += d } }
     /// 時刻を進め、期限の来た sleep を、期限の早い順に起こす。**起こした先が次の sleep を始めるのは、この後**（待たない。次の待ちは untilWaiting で待つ）
     func advance(by d: Swift.Duration) {
         let (due, seen): ([CheckedContinuation<Void, any Error>], [CheckedContinuation<Bool, Never>]) = state.withLock { s in

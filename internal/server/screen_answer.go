@@ -72,8 +72,12 @@ func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams
 			return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "cannot verify the recorded question against the current screen"}
 		}
 		w.signature = current.Signature()
+		s.applyClaudeTranscriptFlow(pid, current, id)
 	}
 	if ok && w != nil && w.decisionID == d.DecisionID && w.transcriptID == "" && current != nil {
+		if current.Final && !s.claudeFinalContextMatches(pid, w, d.DecisionID) {
+			return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "recorded question context changed"}
+		}
 		if s.store.Opened() {
 			paneID, expected, start, found, err := s.store.ClaudeScreenContext(d.DecisionID)
 			if err != nil {
@@ -109,6 +113,7 @@ func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams
 				return nil, 0, &api.Error{Code: api.ErrDecisionStale, Message: "cannot bind recorded question to this decision"}
 			}
 			w.transcriptID, w.displayParams = id, &params
+			s.applyClaudeTranscriptFlow(pid, current, id)
 		}
 	}
 	damaged := current == nil && s.hasScreenOptions(pid)
@@ -143,6 +148,9 @@ func (s *Server) validateScreenAnswer(d api.Decision, p api.DecisionAnswerParams
 	}
 	if d.MultiSelect && (w.prompt.Progress < 0 || w.prompt.Cursor < 0) {
 		return nil, 0, &api.Error{Code: "screen_prompt_unsupported", Message: "multi-select prompt has no supported cursor or Next/Submit row"}
+	}
+	if w.prompt.Final && w.prompt.Cursor < 0 {
+		return nil, 0, &api.Error{Code: "screen_prompt_unsupported", Message: "final confirmation prompt has no supported cursor row"}
 	}
 	if d.MultiSelect && w.prompt.TextID != "" && w.prompt.Checked[w.prompt.TextID] && p.Text == nil {
 		// The checked free input would be submitted with the answer. Refuse
@@ -198,7 +206,7 @@ func (s *Server) startScreenAnswer(pid int, w *screenPromptWatch, answer api.Dec
 		}
 	}
 	recovering := s.screenPrompts.verifying[w.decisionID] != nil && s.screenPrompts.verifying[w.decisionID].delivery != nil
-	s.beginScreenFlowAnswer(pid, w.prompt)
+	s.beginScreenFlowAnswer(pid, w)
 	prompt := w.prompt
 	signature := w.signature
 	recorded := w.transcriptID != ""
@@ -283,6 +291,12 @@ func (s *Server) screenInputOnce(pid int, signature, data string, verify bool, n
 			if !agyPromptMatches(origPrompt, signature, p, editingAgy) {
 				err = fmt.Errorf("question changed during input delivery")
 				return
+			}
+			if w := s.screenPrompts.watches[pid]; w != nil && w.prompt != nil && w.prompt.Final {
+				if !s.claudeFinalContextMatches(pid, w, w.decisionID) {
+					err = fmt.Errorf("Claude session changed during input delivery")
+					return
+				}
 			}
 			if w := s.screenPrompts.watches[pid]; w != nil && w.transcriptID != "" {
 				var id string
@@ -450,6 +464,15 @@ func (s *Server) deliverScreenAnswer(pid int, signature string, prompt *screenpr
 			if answer.OptionID == nil {
 				return fmt.Errorf("missing option")
 			}
+			if prompt.Final {
+				if prompt.Cursor < 0 {
+					return fmt.Errorf("final confirmation prompt has no supported cursor row")
+				}
+				if err := s.navigateScreenRow(pid, signature, *answer.OptionID); err != nil {
+					return err
+				}
+				return s.inputOnRow(pid, signature, *answer.OptionID, "\r", nil)
+			}
 			verify := recorded || prompt.Params.Origin != nil && prompt.Params.Origin.Tool != ""
 			if err := s.screenInput(pid, signature, prompt.Keys[*answer.OptionID], verify, nil); err != nil {
 				return err
@@ -581,7 +604,7 @@ func (s *Server) navigateScreenRow(pid int, signature, row string) error {
 	for {
 		var current *screenprompt.Prompt
 		s.app.Do(func() { current = s.readScreenPrompt(pid) })
-		if current == nil || current.Signature() != signature || (!current.CodexQuestion && !current.AgyQuestion && current.Progress < 0 && (current.Params.Origin == nil || current.Params.Origin.Tool == "")) || current.Cursor < 0 {
+		if current == nil || current.Signature() != signature || (!current.CodexQuestion && !current.AgyQuestion && !current.Final && current.Progress < 0 && (current.Params.Origin == nil || current.Params.Origin.Tool == "")) || current.Cursor < 0 {
 			return fmt.Errorf("cannot locate multi-select row")
 		}
 		target := -1

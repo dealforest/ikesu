@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -41,6 +42,14 @@ func installHandoffImportFault(spec string) {
 			}
 			_ = in.Control.SetWriteDeadline(time.Now().Add(-time.Second))
 		}
+		handoffTestServing = func() {
+			_ = os.WriteFile(filepath.Join(dir, "importer-served"), nil, 0600)
+		}
+	case "compact-version":
+		if ver, err := strconv.Atoi(dir); err == nil {
+			handoffTestCompactHistoryVersion = func() int { return ver }
+		}
+	case "corrupt-compact":
 		handoffTestServing = func() {
 			_ = os.WriteFile(filepath.Join(dir, "importer-served"), nil, 0600)
 		}
@@ -150,7 +159,7 @@ func TestLiveHandoffPendingInputsSurviveExpiredDeadline(t *testing.T) {
 	for _, stage := range times[0].Stages {
 		stages, sum = append(stages, stage.Name), sum+stage.MS
 	}
-	if want := []string{"finish saves", "pause panes", "pack panes", "start new server", "send state", "restore panes in new server", "run new server"}; !slices.Equal(stages, want) {
+	if want := []string{"finish saves", "pause panes", "start new server", "pack panes", "send state", "restore panes in new server", "run new server"}; !slices.Equal(stages, want) {
 		t.Errorf("stages %q, want %q", stages, want)
 	}
 	if sum > times[0].TotalMS {
