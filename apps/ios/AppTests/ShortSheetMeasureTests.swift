@@ -1,84 +1,79 @@
+import XCTest
 import SwiftUI
 import UIKit
-import XCTest
-import IkesuFeatures
 @testable import Ikesu
+import IkesuCore
+import IkesuFeatures
+import IkesuLink
 
-/// P7（短いシート）の先に測る事: 半分の高さ（`.medium`）の PC 名の一覧で、文字の大きさごとに、項目が何個まるごと見えるか。
-/// 測った数は、print に出す（作り替える前の、今の作りの数）。合格の基準は、数を見てから決める。
-/// 測る前に、シートが本当に `.medium` になっている事を確かめる（大きいまま測ると、数は意味が無い）。
+/// PC 名の一覧（短いシート）の高さの試験。実際の ScreenView を出し、一覧を開いて、シートの枠と行の位置を測る。
+/// 幅が狭く、端末の高さが普通の時は、半分の高さ（つまみ付き）で始め、文字がアクセシビリティの大きさの時は全部の高さ（計画 2.5 節）。
 @MainActor final class ShortSheetMeasureTests: XCTestCase {
-    /// 本物の PC 名の一覧を、シートで出す（ScreenView の短いシートと同じ出し方）。幅は狭い（iPhone の縦）
-    private struct SheetHost: View {
-        let app: AppModel
-        let screen: ScreenModel
-        @State private var shown = true
-        var body: some View {
-            Color.red.ignoresSafeArea()
-                .sheet(isPresented: $shown) { MachineListSheet(app: app, screen: screen) }
-        }
-    }
-
+    private var app: AppModel!
+    private var world: World!
+    private var models: ScreenModels!
+    private var window: UIWindow!
     private let names = ["A", "B", "C", "D", "E", "F"]
 
-    func testMediumSheetRowsAtXXXLarge() async throws {
-        try await measure(.extraExtraExtraLarge, label: "xxxLarge")
-    }
-
-    func testMediumSheetRowsAtAccessibilityMedium() async throws {
-        try await measure(.accessibilityMedium, label: "accessibilityMedium")
-    }
-
-    private func measure(_ category: UIContentSizeCategory, label: String) async throws {
-        let w = World()
-        let app = AppModel(w.deps())
-        try? w.key.reset()
-        w.key.signing.setOutcome(.signed(Data([1])))
-        app.start()
+    override func setUp() async throws {
+        let (a, w) = startedApp()
+        app = a
+        world = w
         for name in names {
             _ = try await addOperable(app, w, machineOf(name))
         }
-        let models = ScreenModels(app: app)
-        try await waitFor { models.screen.machineChoices.count == self.names.count }
-        // 行の目印は、一覧の行の名前（machine.name）で付く。試験の PC の名前（PC A 等）を、そのまま使う
-        let rowNames = models.screen.machineChoices.map { $0.name }
-        print("測定 [\(label)]: 行の名前 \(rowNames)")
-        app.ui.compactWidth = true   // iPhone の縦（狭い幅）。MachineListSheet が半分の高さを要求する条件
-        let window = try mountForTest(SheetHost(app: app, screen: models.screen), category: category)
-        defer { window.isHidden = true }
-        let sheetFound = await testMarkAppears("mark.screen.machines", in: window)
-        let sheet = try XCTUnwrap(sheetFound, "PC 名の一覧の目印が出ていない（\(label)）")
-        let sheetRect = sheet.convert(sheet.bounds, to: nil).intersection(window.bounds)
-        let screenHeight = window.bounds.height
-        print("測定 [\(label)]: 窓の高さ \(Int(screenHeight))pt・シートの見える高さ \(Int(sheetRect.height))pt（窓の \(Int(sheetRect.height * 100 / screenHeight))%）")
-        print("測定 [\(label)]: シートの枠 y \(Int(sheetRect.minY))〜\(Int(sheetRect.maxY))pt（窓の下端 \(Int(window.bounds.maxY))pt）")
-        // 半分の高さ（.medium）になっている事を確かめる。大きい（.large）なら、ここで止める
-        XCTAssertLessThan(sheetRect.height, screenHeight * 0.75, "シートが .medium になっていない（\(label)。測った数は使えない）")
+        models = ScreenModels(app: app)
+        app.ui.compactWidth = true
+    }
 
-        var fullyVisible = 0
-        var lines: [String] = []
-        for name in rowNames {
-            let rowFound = await testMarkAppears("mark.screen.machines.row.\(name)", in: window)
-            let row = try XCTUnwrap(rowFound, "行 \(name) の目印が出ていない（\(label)）")
-            let rect = row.convert(row.bounds, to: nil)
-            let whole = sheetRect.contains(rect)
-            if whole { fullyVisible += 1 }
-            lines.append("  PC \(name): y \(Int(rect.minY))〜\(Int(rect.maxY))pt \(whole ? "見える" : "見えない・一部か全部が外")")
+    override func tearDown() async throws {
+        window?.isHidden = true
+        window = nil
+        models = nil
+        world = nil
+        app = nil
+    }
+
+    private func findMark(_ id: String, _ view: UIView) -> Bool {
+        view.accessibilityIdentifier == id || view.subviews.contains { findMark(id, $0) }
+    }
+
+    /// 一覧を開いて、シートの枠（presentedView）を返す
+    private func openListSheet(_ category: UIContentSizeCategory) async throws -> UIView {
+        let m = models!
+        let screen = ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
+                                files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
+                                touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
+        window = try mountForTest(screen, category: category)
+        let ready = await testMarkAppears("mark.screen.menu", in: window)
+        XCTAssertNotNil(ready)
+        app.setMachineListShown(true)
+        try await waitFor { (self.window.rootViewController?.presentedViewController?.view.bounds.width ?? 0) > 0 }
+        return try XCTUnwrap(window.rootViewController?.presentedViewController?.view)
+    }
+
+    private func rowFrames(in sheet: UIView) async throws -> (visible: Int, total: Int) {
+        let sheetRect = sheet.convert(sheet.bounds, to: nil)
+        var visible = 0
+        for name in models.screen.machineChoices.map({ $0.name }) {
+            let row = await testMarkAppears("mark.screen.machines.row.\(name)", in: window)
+            let frame = try XCTUnwrap(row, "行 \(name) の目印が出ない").convert(row!.bounds, to: nil)
+            if sheetRect.contains(frame) { visible += 1 }
         }
-        var bottomVisible = 0
-        for key in ["settings", "close"] {
-            let rowFound = await testMarkAppears("mark.screen.machines.row.\(key)", in: window)
-            // 行が描かれていない（リストが遅れて作るので、画面の外の行は作られない）なら、見えていないと数える
-            guard let row = rowFound else {
-                lines.append("  下の行 \(key): 描かれていない（画面の外。見えない）")
-                continue
-            }
-            let rect = row.convert(row.bounds, to: nil)
-            let whole = sheetRect.contains(rect)
-            if whole { bottomVisible += 1 }
-            lines.append("  下の行 \(key): y \(Int(rect.minY))〜\(Int(rect.maxY))pt \(whole ? "見える" : "見えない・一部か全部が外")")
-        }
-        print("測定 [\(label)]: PC の行がまるごと見える数 \(fullyVisible) / \(rowNames.count)・下の行（設定・閉じる）が見える数 \(bottomVisible) / 2")
-        lines.forEach { print("測定 [\(label)]: \($0)") }
+        return (visible, names.count)
+    }
+
+    /// 文字が普通の大きさ・特大（xxxLarge）では、一覧は半分の高さから始まり、閉じるが見え、PC の行が3つ以上まるごと見える
+    func testMediumSheetAtXXXLargeShowsRows() async throws {
+        let sheet = try await openListSheet(.extraExtraExtraLarge)
+        XCTAssertLessThan(sheet.bounds.height, window.bounds.height * 0.75, "半分の高さで始まっていない")
+        let rows = try await rowFrames(in: sheet)
+        XCTAssertGreaterThanOrEqual(rows.visible, 3, "半分の高さで、PC の行が3つ以上まるごと見えない（\(rows.visible)/\(rows.total)）")
+    }
+
+    /// アクセシビリティの大きさでは、半分の高さにならず、全部の高さで出る
+    func testFullSheetAtAccessibilitySize() async throws {
+        let sheet = try await openListSheet(.accessibilityMedium)
+        XCTAssertGreaterThanOrEqual(sheet.bounds.height, window.bounds.height * 0.9, "アクセシビリティの大きさで、全部の高さになっていない")
     }
 }

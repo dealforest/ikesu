@@ -20,7 +20,9 @@ final class AppSourceRulesTests: XCTestCase {
     /// 使わない部品が、その行にあるか。帯の項目（.toolbar { }）は、端末と並ばない設定のシートだけよい。隠す指定（.toolbar(.hidden …)）は項目ではない
     private func usesForbiddenPart(_ line: String, path: String) -> Bool {
         var patterns = [#"\bMenu\s*[({]"#, #"\.contextMenu\b"#, #"\bPicker\s*[({]"#, #"\.pickerStyle\b"#]
-        if !(path.hasPrefix("Views/Settings/") || path == "Views/Viewers/ViewerHost.swift") { patterns.append(#"\.toolbar\s*(\{|\((?!\.hidden\b))"#) }
+        let toolbarAllowed = path.hasPrefix("Views/Settings/") || path == "Views/Viewers/ViewerHost.swift"
+            || ["Views/Screen/MachineListSheet.swift", "Views/Screen/LongPressMenuSheet.swift", "Views/Screen/PaneTextSheet.swift"].contains(path)   // 短いシートの題の帯（計画 2.5）
+        if !toolbarAllowed { patterns.append(#"\.toolbar\s*(\{|\((?!\.hidden\b))"#) }
         return patterns.contains { line.range(of: $0, options: .regularExpression) != nil }
     }
 
