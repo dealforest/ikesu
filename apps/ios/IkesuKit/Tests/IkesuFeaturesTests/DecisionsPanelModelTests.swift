@@ -1245,6 +1245,21 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         XCTAssertEqual(d.attachments, kept, "下書きは残る")
     }
 
+    @MainActor func testFailedSendKeepsTheRestorableOneAndSentOneDropsIt() async throws {
+        let (_, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        await d.addAttachment(load: { pngData(1) })
+        d.removeAttachment(id: try XCTUnwrap(d.attachments.first).id)
+        d.answer(voiceBusy: false)   // 写真が無い（空）: 送られない
+        XCTAssertTrue(answers(link).isEmpty, "空の回答は送られない")
+        XCTAssertNotNil(d.removed, "送れなかった時は、取り消しの1枚が残る")
+        d.restoreAttachment()
+        XCTAssertEqual(d.attachments.count, 1)
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { !answers(link).isEmpty }
+        XCTAssertNil(d.removed, "送った時は、取り消しの1枚は消える")
+    }
+
     @MainActor func testSendingDropsTheRestorableOne() async throws {
         let (_, _, _, panel) = try await panelFixture([decision("d1")])
         let d = try openDetail(panel, "A~d1")

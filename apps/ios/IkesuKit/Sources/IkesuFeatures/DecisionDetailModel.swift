@@ -289,8 +289,12 @@ public struct AttachmentItem: Identifiable, Equatable, Sendable {
             retryUnknownAnswer(sequence)
             return
         }
-        discardTransient()   // 送る: 取り消しの1枚は消す（送った中身に、戻す物は残さない）
-        if app.answers.submit(decision: d) == nil, case .failed = status { failureNotice += 1 }   // 送れなかった（空・上限超え）で、失敗の文が出た時だけ数える。画面は、同じ文のままでも、失敗の文まで動かす
+        if app.answers.submit(decision: d) == nil {
+            // 送れなかった（空・上限超え）: 取り消しの1枚は残す（直して送り直せるように）。失敗の文が出た時だけ数える
+            if case .failed = status { failureNotice += 1 }   // 画面は、同じ文のままでも、失敗の文まで動かす
+        } else {
+            discardTransient()   // 本当に送った: 取り消しの1枚は消す（送った中身に、戻す物は残さない）
+        }
     }
     /// 「あとで」。answers.later が true を返したときだけ、一覧へ戻る（判断待ちは一覧に残る）。false なら詳細のまま
     public func later() {
