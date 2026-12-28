@@ -680,36 +680,42 @@ import IkesuProtocol
         return nil
     }
 
-    /// 送り先の1行の文と、q が PC に届いた数が合う（U13 の b）。送る文の時は1つ届き、「オフ」の文（設定を出している間）では届かない。
-    /// 文が替わっても1行の高さは同じ。端末の行の数は ScreenTrayTests で本物の端末を見る。狭い幅では出ない
+    /// 送り先の1行の文と、q が PC に届いた数が合う（U13 の b）。送る文（PC a の名）の時は PC A に1つ届き、「オフ」の文の時は両 PC に届かない。
+    /// 文は全部（PC 名まで）で比べる。どの場面でも同じ確認（scene は落ちた時の印）
+    private func assertKeyTargetMatchesQ(_ scene: String, sending: Bool) async {
+        let expected = sending ? "外付けキーの送り先は PC a" : "端末への直接入力はオフ"
+        let said = await keyTargetLabel { $0 == expected }
+        let now = await testElementAppears("screen.keyTarget", in: window, seconds: 1)?.accessibilityLabel ?? "（出ていない）"
+        XCTAssertNotNil(said, "\(scene)：送り先の文が「\(expected)」（今は「\(now)」・端末を選んだ=\(models.input.terminalChosen)・入力欄にカーソル=\(hardwareController()?.isFirstResponder == true)）")
+        let beforeA = qCount(pcA)
+        let beforeB = qCount(pcB)
+        pressQ()
+        await settle()
+        XCTAssertEqual(qCount(pcA), beforeA + (sending ? 1 : 0), "\(scene)：PC A に届いた数")
+        XCTAssertEqual(qCount(pcB), beforeB, "\(scene)：PC B には届かない")
+    }
+
+    /// 送り先の1行は、文が替わっても高さが同じ。狭い幅では出ない（ほかの決まりは ScreenTrayTests）
     func testKeyTargetTextMatchesWhetherQReachesPc() async throws {
         widthBox.width = .regular
         try await waitFor { !self.app.ui.compactWidth }
         try await waitFor { self.hardwareController()?.isFirstResponder == true }
-        let sending = await keyTargetLabel { $0.hasPrefix("外付けキーの送り先は ") }
-        XCTAssertNotNil(sending, "（前提）送る時の文が出ている")
-        XCTAssertFalse(sending?.contains("→") ?? true, "読み上げに矢印を入れない")
+        await assertKeyTargetMatchesQ("最初", sending: true)
         let sendingHeight = await testElementAppears("screen.keyTarget", in: window)?.accessibilityFrame.height ?? -1
         XCTAssertLessThan(sendingHeight, 30, "送る文は1行に収まる")
-        let before = qCount(pcA)
-        pressQ()
-        await settle()
-        XCTAssertEqual(qCount(pcA), before + 1, "送る文の時は、q が PC A に1つ届く")
 
         app.openSettings()
-        let stopped = await keyTargetLabel { $0 == "端末への直接入力はオフ" }
-        XCTAssertNotNil(stopped, "設定を出している間は、送らない文が出ている")
+        await assertKeyTargetMatchesQ("設定を出している間", sending: false)
         let stoppedHeight = await testElementAppears("screen.keyTarget", in: window)?.accessibilityFrame.height ?? -1
         XCTAssertEqual(stoppedHeight, sendingHeight, accuracy: 0.5, "文が替わって、1行の高さが変わった")
-        let during = qCount(pcA)
-        pressQ()
-        await settle()
-        XCTAssertEqual(qCount(pcA), during, "「オフ」の文の時は、q が PC A に届かない")
-        XCTAssertEqual(qCount(pcB), 0, "PC B にも届かない")
 
         app.closeSettings()
-        let back = await keyTargetLabel { $0.hasPrefix("外付けキーの送り先は ") }
-        XCTAssertNotNil(back, "設定を閉じたら、送る文に戻る")
+        await assertKeyTargetMatchesQ("設定を閉じた後", sending: true)
+
+        // 端末を選び直した後（端末をタップする操作と同じ入口）
+        hardwareController()?.takeKeys()
+        await assertKeyTargetMatchesQ("端末を選び直した後", sending: true)
+
 
         widthBox.width = .compact
         try await waitFor { self.app.ui.compactWidth }
