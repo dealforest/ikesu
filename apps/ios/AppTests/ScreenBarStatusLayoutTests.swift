@@ -574,4 +574,36 @@ import IkesuProtocol
         }
         return out
     }
+    /// PC 名のカプセルは、既定・大・XXL で、幅が整数の点・名前が切れない（文字の幅 + 余白 20 以上）、状態を出す時は 72 以下
+    func testMachineNameCapsuleIsWholeAndNotCut() async throws {
+        var failures: [String] = []
+        let longName = "とても長い PC の名前 " + String(repeating: "あ", count: 40)
+        let sizes: [(String, UIContentSizeCategory, DynamicTypeSize)] = [("既定", .large, .large),
+                                                                       ("大", .extraLarge, .xLarge),
+                                                                       ("XXL", .accessibilityExtraLarge, .accessibility1)]
+        for (label, category, typeSize) in sizes {
+            for (state, name) in [("ふだん", "a"), ("状態あり", longName)] {
+                try await prepare(machine: name)
+                let window = try mountScreen(category: category)
+                try await openScreenWithLastScreen()
+                if state == "状態あり" { try await disconnect() }
+                window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+                window.layoutIfNeeded()
+                let key = "\(label)・\(state)"
+                guard let cap = await frame("mark.screen.machine", in: window) else {
+                    failures.append("\(key): PC 名の目印が出ない"); window.isHidden = true; continue
+                }
+                if abs(cap.width - cap.width.rounded()) > 0.001 { failures.append("\(key): 幅が整数の点でない（\(cap.width)）") }
+                if state == "ふだん" {
+                    let text = UIHostingController(rootView: Text(name).dynamicTypeSize(typeSize).padding(.horizontal, 10))
+                        .sizeThatFits(in: CGSize(width: 100_000, height: 100_000)).width
+                    if cap.width < text - 0.5 { failures.append("\(key): 名前が切れる（文字 \(Int(text)) / 実際 \(Int(cap.width))）") }
+                } else if category == .large, cap.width > 72.5 {   // 大きな文字では、状態は帯に出ず（banner）、上限は掛からない
+                    failures.append("\(key): 状態を出す時の幅が 72 を超えた（\(Int(cap.width))）")
+                }
+                window.isHidden = true
+            }
+        }
+        XCTAssertTrue(failures.isEmpty, "\n" + failures.joined(separator: "\n"))
+    }
 }

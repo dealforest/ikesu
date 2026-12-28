@@ -65,14 +65,9 @@ struct ScreenToolbar: View {
                     .truncationMode(.middle)
                     .padding(.horizontal, 10)
                     .frame(minWidth: 36, minHeight: 36)   // 名前が1文字でも、指で押せる広さにする
-                Group {
-                    // 帯に状態を出す間は、余白込みで 72pt まで（文とボタンの題の幅を残す）。短い名前は中身の幅まで縮む
-                    if statusShown {
-                        CappedWidthLayout(cap: 72) { face }
-                    } else {
-                        face
-                    }
-                }
+                // 帯に状態を出す間は、余白込みで 72pt まで（文とボタンの題の幅を残す）。ふだんは上限なし。
+                // 出入りで丸ごと作り直されないように、いつも同じ Layout を通す
+                CappedWidthLayout(cap: statusShown ? 72 : .infinity) { face }
                 .glassEffect(.regular.interactive(), in: .capsule)
                     .background(TestMark(id: "mark.screen.machine"))
                     .frame(minWidth: 44, minHeight: 44)
@@ -166,8 +161,10 @@ private struct CappedWidthLayout: Layout {
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard let face = subviews.first else { return .zero }
-        let natural = face.sizeThatFits(.unspecified).width
-        let width = min(natural, cap, proposal.width ?? cap)
+        // 文字の幅は切り上げて、整数の点にする（小数のままだと、カプセルの右の縁に細い線が出るため）。切り捨てると、名前の最後が「…」になる
+        let natural = face.sizeThatFits(.unspecified).width.rounded(.up)
+        // 親が決めた幅は、切り捨てて整数の点にする（切り上げると、親の幅を越えるため）
+        let width = min(natural, cap, proposal.width.map { $0.rounded(.down) } ?? .infinity)
         let height = face.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
         return CGSize(width: width, height: height)
     }
