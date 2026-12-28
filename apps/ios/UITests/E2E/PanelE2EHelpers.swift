@@ -15,18 +15,19 @@ import XCTest
     return waitUntil(within: seconds) { bell.isHittable && !anyPanel.exists }
 }
 
+/// 詳細の「戻る」（今の画面に出ている物を探すだけ。押さない）。詳細が出ていなければ nil。
+/// 広い幅は decisions.back。狭い幅は、詳細の navigationBar の中の、decisions.close でないボタン（系の戻る）
+@MainActor func panelBackButton(_ app: XCUIApplication) -> XCUIElement? {
+    guard panelDetailIsShown(app) else { return nil }
+    let wide = element(app, "decisions.back")
+    if wide.exists { return wide }
+    return app.navigationBars.buttons.allElementsBoundByIndex.first(where: { $0.identifier != "decisions.close" })
+}
+
 /// 詳細の「戻る」で一覧へ戻す。広い幅は decisions.back。狭い幅は、詳細の navigationBar の中の、decisions.close でないボタン（系の戻る）。
 /// 詳細が出ている事を先に確かめる。押した後、一覧（件数）が出て、詳細の本文が消えるまで待つ
 @MainActor func panelBackToList(_ app: XCUIApplication) -> Bool {
-    guard panelDetailIsShown(app) else { return false }
-    let wide = element(app, "decisions.back")
-    let back: XCUIElement
-    if wide.exists {
-        back = wide
-    } else {
-        guard let narrow = app.navigationBars.buttons.allElementsBoundByIndex.first(where: { $0.identifier != "decisions.close" }) else { return false }
-        back = narrow
-    }
+    guard let back = panelBackButton(app) else { return false }
     guard waitHittable(back, timeout: 10) else { return false }
     back.tap()
     let count = element(app, "decisions.count")

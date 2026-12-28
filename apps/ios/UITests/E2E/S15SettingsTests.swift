@@ -167,7 +167,7 @@ final class S15SettingsTests: E2ECase {
 
     /// 詳細 →「戻る」→ 一覧（一覧に戻る）
     private func closeDetailToList(_ app: XCUIApplication) {
-        if panelDetailIsShown(app) { _ = panelBackToList(app) }
+        if panelDetailIsShown(app) { XCTAssertTrue(panelBackToList(app), "詳細の戻るで一覧へ戻らない") }
     }
 
     /// パネルを閉じる: 一覧の「戻る」で閉じる（ベルが押せて、戻るが無い）

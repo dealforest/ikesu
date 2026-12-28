@@ -57,7 +57,7 @@ final class S03DecisionsTests: E2ECase {
                       "認証の後に、本文の決まった文字（\(first.marker)）が画面に出ない")
         XCTAssertTrue(waitHittable(element(app, "decisions.option.ok"), timeout: 30), "認証の後に選択肢（decisions.option.ok）が出ない")
         XCTAssertFalse(element(app, "decisions.unlock").exists, "認証の後も鍵の表示が残っている")
-        XCTAssertTrue(panelDetailIsShown(app), "認証の後に詳細（本文）が出ていない")
+        XCTAssertTrue(panelBackButton(app)?.isHittable ?? false, "認証の後に詳細の「戻る」が押せない")
     }
 
     // S4: 認証は approve。開く → 選ぶ → 回答 → 知らせと、パネルが閉じたのを見る
