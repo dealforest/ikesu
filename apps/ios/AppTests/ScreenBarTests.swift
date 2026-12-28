@@ -4,6 +4,7 @@ import SwiftUI
 import IkesuCore
 import IkesuFeatures
 import IkesuLink
+import IkesuProtocol
 
 /// PC の画面の上の帯（≡・PC 名・スペース名・ベル）の試験。窓に本物の ScreenView を載せ、目印が窓の中に出ることを見る。
 /// 「待つ」は、目印が出るまでの、状態を見る待ち（testMarkAppears。最大1秒）。
@@ -37,6 +38,29 @@ import IkesuLink
         return try mountForTest(ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
                                            files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
                                            touch: m.touch, settings: m.settings, pairing: m.pairing, models: m))
+    }
+
+    /// 判断待ちの1件（ベルの件数の試験の用。選ぶ形の、最小の項目）
+    private func bellItem(_ id: String) -> JSONValue {
+        .object([
+            "id": .string(id), "title": .string("題 \(id)"), "notify": .bool(true),
+            "options": .array([.object(["id": .string("o1"), "label": .string("L1")])]),
+            "allow_text": .bool(false), "multi_select": .bool(false), "media_items": .array([]),
+            "location": .string("場所"), "kind": .string("agent_prompt"), "locked": .bool(false), "offline_readonly": .bool(false),
+        ])
+    }
+
+    /// ベルの読み上げに件数が出る: 判断待ちが無い時は付けず、2件届くと「2件」。件数は、目印の数字とは別に読み上げで分かる
+    func testBellSpeaksItsDecisionCount() async throws {
+        let window = try mountScreen()
+        defer { window.isHidden = true }
+        let none = await testElementAppears("screen.bell", in: window)
+        XCTAssertEqual(none?.accessibilityValue ?? "", "", "判断待ちが無い時は、件数を付けない")
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([bellItem("d0"), bellItem("d1")])])))
+        try await waitFor { self.app.store.items.count == 2 }
+        await settle()
+        let two = await testElementAppears("screen.bell", in: window)
+        XCTAssertEqual(two?.accessibilityValue, "2件", "判断待ちの件数を読み上げる")
     }
 
     /// 帯の4つの目印が、窓の中に出て、左右とも窓の幅の中に収まる（長い名前が ≡ やベルを外へ押し出さない）

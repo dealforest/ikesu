@@ -152,6 +152,7 @@ struct ScreenToolbar: View {
         .buttonStyle(.plain)
         .fixedSize()
         .accessibilityLabel("判断待ち")
+        .accessibilityValue(screen.decisionCount > 0 ? "\(screen.decisionCount)件" : "")   // 件数を読み上げる（数字の文字は、ラベルの中では読まれない）
         .accessibilityIdentifier("screen.bell")
         .background(TestMark(id: "mark.screen.hit.bell"))
     }

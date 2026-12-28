@@ -184,6 +184,14 @@ private enum ViewerPlace: Equatable { case root, panel }
         XCTAssertEqual(resizeCount(link, cols: 100), 1, "2回は送らない")
     }
 
+    /// AdaptiveLayout に、本物の DecisionsPanel を載せて、幅の箱の中に置く（一覧と詳細の目印を、画面で見る試験の用）
+    private func mountLayoutWithRealPanel(_ box: WidthBox, app: AppModel, screen: ScreenModel, panel: DecisionsPanelModel, voice: VoiceModel) throws -> UIWindow {
+        let window = try mountForTest(WidthHost(box: box, content: Color.clear.modifier(
+            AdaptiveLayout(app: app, screen: screen, panel: DecisionsPanel(app: app, panel: panel, voice: voice)))))
+        windows.append(window)
+        return window
+    }
+
     /// 狭い幅: ベルで、判断待ちが1件なら、パネル（シート）の中で詳細が直に開く。「戻る」で一覧、閉じてもう一度ベルで、また直に詳細
     func testNarrowBellOnOneDecisionOpensItsDetailInTheSheet() async throws {
         let (app, w, link, _) = try await openedScreen()
@@ -195,21 +203,29 @@ private enum ViewerPlace: Equatable { case root, panel }
         await assertUntil("前提: 判断待ちが1件ある") { app.store.items.count == 1 }
         let box = WidthBox()
         box.width = .compact
-        let window = try mountLayout(box, app: app, screen: screen)
+        let voice = VoiceModel(app: app)
+        held.append(voice)
+        let window = try mountLayoutWithRealPanel(box, app: app, screen: screen, panel: panel, voice: voice)
         let id = try XCTUnwrap(app.store.items.first?.id)
 
         panel.bellTapped()
         await assertUntil("狭い幅で、パネルがシートで出る") { app.ui.compactWidth && app.ui.showDecisions && presentedChain(window).count == 2 }
         XCTAssertEqual(panel.detail?.decisionId, id, "1件のベルで、その詳細が直に開く")
+        let detailMark = await testMarkAppears("mark.decisions.answer", in: window)
+        XCTAssertNotNil(detailMark, "直に開いた詳細が、画面に出ている（回答の目印）")
 
         panel.closeDetail()   // 「戻る」と同じ（詳細を閉じて、一覧へ）
         XCTAssertNil(panel.detail, "戻ると詳細が無くなる")
         XCTAssertTrue(app.ui.showDecisions, "戻っても、パネルは出たまま（一覧）")
+        let listFound = await testElementAppears("decisions.count", in: window)
+        XCTAssertNotNil(listFound, "戻った後、一覧が画面に出ている")
 
         app.setDecisionsShown(false)
         await assertUntil("閉じると、パネルのシートが消える") { presentedChain(window).count == 1 }
         panel.bellTapped()
         XCTAssertEqual(panel.detail?.decisionId, id, "閉じた後のベルでも、また直に詳細が開く")
+        let again = await testMarkAppears("mark.decisions.answer", in: window)
+        XCTAssertNotNil(again, "閉じた後のベルの詳細も、画面に出ている")
     }
 
     /// パネルを閉じた・開いたときも、端末が隠れていたかどうかで送る・送らないが決まる（showDecisions だけを変えた場合）

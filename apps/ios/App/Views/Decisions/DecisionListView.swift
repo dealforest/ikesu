@@ -31,17 +31,17 @@ struct DecisionListView: View {
                 ContentUnavailableView(panel.emptyNote, systemImage: panel.disconnectedNote == nil ? "checkmark.circle" : "wifi.slash")
                     .listRowBackground(Color.clear.background(TestMark(id: "mark.decisions.emptyclear")))   // 押せる物に見える箱にしない（0件の文だけを置く）
             } else {
-                ForEach(indexedRows(rows)) { keyed in
+                ForEach(rows) { row in
                     Button {
-                        panel.open(id: keyed.row.id)
+                        panel.open(id: row.id)
                     } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(keyed.row.heading)
+                                Text(row.heading)
                                     .font(.headline)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                placeAndMeta(keyed.row)
-                                if let question = keyed.row.questionLabel {
+                                placeAndMeta(row)
+                                if let question = row.questionLabel {
                                     Text(question)
                                         .font(.subheadline)
                                         .foregroundStyle(.secondary)
@@ -55,7 +55,8 @@ struct DecisionListView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityIdentifier("decisions.row.\(keyed.row.id)")
+                    .accessibilityIdentifier("decisions.row.\(row.id)")
+                    .background(TestMark(id: "mark.decisions.rowid.\(row.id)"))   // 試験: 行の部品が作り直されたかを、目印の同一性で見る
                     .modifier(WideRowBackground(wide: wide))
                 }
             }
@@ -111,10 +112,6 @@ struct DecisionListView: View {
             .background(TestMark(id: "mark.decisions.row.note"))
         }
     }
-
-    private func indexedRows(_ rows: [DecisionsPanelModel.Row]) -> [IndexedRow] {
-        rows.enumerated().map { IndexedRow(index: $0.offset, row: $0.element) }
-    }
 }
 
 /// 広い幅の行の地（1段明るい地）。狭い幅は今の地のまま
@@ -128,11 +125,4 @@ private struct WideRowBackground: ViewModifier {
             content
         }
     }
-}
-
-/// ForEach 用。並びの番号と id を組にして見分ける（PC の値で id が重なっても、行が入れ替わらない）
-struct IndexedRow: Identifiable {
-    let index: Int
-    let row: DecisionsPanelModel.Row
-    var id: String { "\(index)\u{0}\(row.id)" }
 }

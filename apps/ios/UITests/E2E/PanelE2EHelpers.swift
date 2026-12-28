@@ -68,7 +68,9 @@ import XCTest
     if shown.detail {
         guard panelBackToList(app) else { return false }
     }
-    return element(app, "decisions.count").waitForExistence(timeout: 20)
+    // 一覧が前に出ている（数が押せる・詳細が背後に残っていない）まで待つ。exists だけでは、背後の一覧で通ってしまう
+    let count = element(app, "decisions.count")
+    return waitUntil(within: 20) { count.exists && count.isHittable && !panelDetailIsShown(app) }
 }
 
 /// 詳細の見出しに、題が出ているか（直に開いた詳細が、その質問かを見る。一覧の行は、詳細が出ている間は無い）
