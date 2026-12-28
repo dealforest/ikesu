@@ -10,6 +10,8 @@ struct ScreenToolbar: View {
     let screen: ScreenModel
     /// 状態を帯に出すか（ScreenView が、帯の幅と文字の大きさで決める）
     let statusInBar: Bool
+    /// ベルを押した時（判断待ちのパネルの入口は DecisionsPanelModel.bellTapped() の1つ）
+    let onBell: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
 
     /// 特に大きい文字の時だけ足す、絵だけのボタンの左右の余白（絵が、丸い地の縁に触れないように）
@@ -134,7 +136,7 @@ struct ScreenToolbar: View {
     /// ベル。件数は全部の PC の判断待ちの合計（0 のときは数字を出さない）
     private var bellButton: some View {
         Button {
-            app.setDecisionsShown(!app.ui.showDecisions)
+            onBell()
         } label: {
             HStack(spacing: 2) {
                 Image(systemName: "bell")
@@ -157,6 +159,7 @@ struct ScreenToolbar: View {
         .buttonStyle(.plain)
         .fixedSize()
         .accessibilityLabel("判断待ち")
+        .accessibilityValue(screen.decisionCount > 0 ? "\(screen.decisionCount)件" : "")   // 件数を読み上げる（数字の文字は、ラベルの中では読まれない）
         .accessibilityIdentifier("screen.bell")
         .background(TestMark(id: "mark.screen.hit.bell"))
     }

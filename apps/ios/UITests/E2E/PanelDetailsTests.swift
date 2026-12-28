@@ -28,7 +28,7 @@ final class PanelDetailsTests: E2ECase {
         // 1: 一覧の2件目の行を押すと、2件目の本文（決まった文字）が出る。1件目の本文は出ない
         let bell = element(app, "screen.bell")
         XCTAssertTrue(waitHittable(bell), "ベル（screen.bell）が押せない")
-        bell.tap()
+        XCTAssertTrue(openDecisionList(app), "判断待ちの一覧が開かない")
         let rows = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH %@", "decisions.row."))
         XCTAssertTrue(rows.element(boundBy: 1).waitForExistence(timeout: 20), "2件目の行（decisions.row）が出ない")
@@ -84,10 +84,7 @@ final class PanelDetailsTests: E2ECase {
         waitForScreenReady(app)
         let bell = element(app, "screen.bell")
         XCTAssertTrue(bell.waitForExistence(timeout: 15), "ベル（screen.bell）が無い")
-        bell.tap()
-        let row = decisionRow(app, title: multi.title)
-        XCTAssertTrue(scrollIntoView(row, in: app), "判断待ちの行（decisions.row）が押せない")
-        row.tap()
+        XCTAssertTrue(openDecisionDetail(app, title: multi.title), "判断待ちの詳細が出ない")
         XCTAssertTrue(bodyMarker(multi.marker, in: app).waitForExistence(timeout: 30), "本文が出ない")
 
         let a = element(app, "decisions.option.a"), c = element(app, "decisions.option.c")
@@ -121,10 +118,7 @@ final class PanelDetailsTests: E2ECase {
         waitForScreenReady(app)
         let bell = element(app, "screen.bell")
         XCTAssertTrue(bell.waitForExistence(timeout: 15), "ベル（screen.bell）が無い")
-        bell.tap()
-        let row = decisionRow(app, title: ask.title)
-        XCTAssertTrue(scrollIntoView(row, in: app), "判断待ちの行（decisions.row）が押せない")
-        row.tap()
+        XCTAssertTrue(openDecisionDetail(app, title: ask.title), "判断待ちの詳細が出ない")
         XCTAssertTrue(bodyMarker(ask.marker, in: app).waitForExistence(timeout: 30), "本文が出ない")
 
         // 4: 🎤 →「録音中」→ もう一度で「待機」。差し込み口の文字が、コメントの欄に入る。PC の入力欄には入らない

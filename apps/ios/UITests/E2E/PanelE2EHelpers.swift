@@ -42,6 +42,55 @@ import XCTest
     return waitPanelGone(app)
 }
 
+/// ベルを押す（押せる物が現れるまで待つ）。押したかどうかだけ返す。押した後に何が出るかは、呼ぶ側の助けが見る
+@MainActor func tapBell(_ app: XCUIApplication) -> Bool {
+    let bell = element(app, "screen.bell")
+    guard bell.waitForExistence(timeout: 15) else { return false }
+    bell.tap()
+    return true
+}
+
+/// ベルの後に出る物を待つ: 詳細が出る（1件の直接）か、一覧の件数が出る（2件以上）か、どちらかになるまで。どちらになったかを返す
+@MainActor private func awaitDecisionPanel(_ app: XCUIApplication, within seconds: TimeInterval = 20) -> (detail: Bool, list: Bool) {
+    let count = element(app, "decisions.count")
+    var result = (detail: false, list: false)
+    _ = waitUntil(within: seconds) {
+        result = (detail: panelDetailIsShown(app), list: count.exists)
+        return result.detail || result.list
+    }
+    return result
+}
+
+/// (ii) 一覧へ行く助け: ベルを押す → 詳細が直に出たら「戻る」→ 一覧の件数が見えるまで待つ。1件でも一覧そのものを見る試験はこれを使う
+@MainActor func openDecisionList(_ app: XCUIApplication) -> Bool {
+    guard tapBell(app) else { return false }
+    let shown = awaitDecisionPanel(app)
+    if shown.detail {
+        guard panelBackToList(app) else { return false }
+    }
+    // 一覧が前に出ている（数が押せる・詳細が背後に残っていない）まで待つ。exists だけでは、背後の一覧で通ってしまう
+    let count = element(app, "decisions.count")
+    return waitUntil(within: 20) { count.exists && count.isHittable && !panelDetailIsShown(app) }
+}
+
+/// 詳細の見出しに、題が出ているか（直に開いた詳細が、その質問かを見る。一覧の行は、詳細が出ている間は無い）
+@MainActor private func detailShowsTitle(_ app: XCUIApplication, _ title: String) -> Bool {
+    app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch.exists
+}
+
+/// (i) 詳細へ行く助け: ベルを押す → 1件なら、その題の詳細が直に出ている（何も押さない。題を確かめる）。一覧なら、その題の行を押す。詳細が出て題が合えば true
+@MainActor func openDecisionDetail(_ app: XCUIApplication, title: String) -> Bool {
+    guard tapBell(app) else { return false }
+    let shown = awaitDecisionPanel(app)
+    if !shown.detail {
+        guard shown.list else { return false }
+        let row = decisionRow(app, title: title)
+        guard scrollIntoView(row, in: app) else { return false }
+        row.tap()
+    }
+    return waitUntil(within: 20) { panelDetailIsShown(app) && detailShowsTitle(app, title) }
+}
+
 extension E2ECase {
     /// パネルを閉じる（詳細 → 一覧 → 閉じる）。閉じたことは、端末の ベル が押せて、判断待ちの識別子が無い事で見る
     func closeDecisionPanel(_ app: XCUIApplication) {
