@@ -2088,6 +2088,75 @@ import IkesuFeatures
         XCTAssertFalse(AttachmentSection.acceptsThumbnail(photo, detail: detail, cancelled: false), "鍵が掛かったら載せない")
     }
 
+    /// 続けて外して、戻しても、場所は動かず、押した所に別の写真の「外す」が来ない（幅 320・380、普通・アクセシビリティ 1・5）。
+    /// 外すでは、後ろの「外す」は上へ動かない（普通の文字では動かない）。戻すでは、押した「元に戻す」の所に、戻した写真の「外す」だけが来る
+    func testTwoRemovalsThenRestoreNeverMisdirectAPress() async throws {
+        func center(_ r: CGRect) -> CGPoint { CGPoint(x: r.midX, y: r.midY) }
+        for width: CGFloat in [320, 380] {
+            for size: DynamicTypeSize in [.large, .accessibility1, .accessibility5] {
+                let label = "\(width) 点・\(size)"
+                let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+                let id = app.store.items[0].id
+                app.answers.setDraft(Draft(images: [realPNG(1), realPNG(2), realPNG(3)]), for: id)
+                panel.open(id: id)
+                let detail = try XCTUnwrap(panel.detail)
+                let window = try mountDetail(app, panel, voice, width: width, height: 900, size: size)
+                defer { window.isHidden = true }
+                let a = detail.attachments[0].id, b = detail.attachments[1].id, c = detail.attachments[2].id
+                await attachmentLayoutSettled(in: window)
+
+                // 1. A を外す（A の「外す」を押す）
+                let pressARaw = await removeButtonRect(for: a, in: window)
+                let pressA = try XCTUnwrap(pressARaw, "前提: A の「外す」（\(label)）")
+                let cBefore1Raw = await removeButtonRect(for: c, in: window)
+                let cBefore1 = try XCTUnwrap(cBefore1Raw, "前提: C の「外す」（\(label)）")
+                detail.removeAttachment(id: a)
+                await attachmentLayoutSettled(in: window)
+                let shown12 = await markRect("mark.attach.restore", in: window)
+                XCTAssertNotNil(shown12, "外した行（元に戻す）が出た（\(label)）")
+                let cAfter1Raw = await removeButtonRect(for: c, in: window)
+                let cAfter1 = try XCTUnwrap(cAfter1Raw, "\(label): C の「外す」が測れる")
+                XCTAssertGreaterThanOrEqual(cAfter1.minY - cBefore1.minY, -1, "\(label): A を外して、C は上へ動かない")
+                if size == .large { XCTAssertEqual(cAfter1.minY, cBefore1.minY, accuracy: 1, "\(label): 普通の文字では、C は動かない") }
+                for other in [b, c] {
+                    if let rect = await removeButtonRect(for: other, in: window) {
+                        XCTAssertFalse(rect.contains(center(pressA)), "\(label): A を押した所に、別の写真の「外す」が来た")
+                    }
+                }
+
+                // 2. B を外す（B の「外す」を押す）
+                let pressBRaw = await removeButtonRect(for: b, in: window)
+                let pressB = try XCTUnwrap(pressBRaw, "前提: B の「外す」（\(label)）")
+                let cBefore2Raw = await removeButtonRect(for: c, in: window)
+                let cBefore2 = try XCTUnwrap(cBefore2Raw, "前提: C の「外す」（\(label)）")
+                detail.removeAttachment(id: b)
+                await attachmentLayoutSettled(in: window)
+                let shown13 = await markRect("mark.attach.restore", in: window)
+                XCTAssertNotNil(shown13, "B の「元に戻す」が出た（\(label)）")
+                let cAfter2Raw = await removeButtonRect(for: c, in: window)
+                let cAfter2 = try XCTUnwrap(cAfter2Raw, "\(label): C の「外す」が測れる")
+                XCTAssertGreaterThanOrEqual(cAfter2.minY - cBefore2.minY, -1, "\(label): B を外して、C は上へ動かない")
+                if let rect = await removeButtonRect(for: c, in: window) {
+                    XCTAssertFalse(rect.contains(center(pressB)), "\(label): B を押した所に、C の「外す」が来た")
+                }
+
+                // 3. 「元に戻す」（B を戻す）を押す: 押した所に、戻した B の「外す」以外は来ない
+                let restoreRectRaw = await markRect("mark.attach.restore", in: window)
+                let restoreRect = try XCTUnwrap(restoreRectRaw, "前提: 元に戻す（\(label)）")
+                detail.restoreAttachment()
+                await attachmentLayoutSettled(in: window)
+                XCTAssertNil(detail.removed, "\(label): 戻した")
+                let cAfter3Raw = await removeButtonRect(for: c, in: window)
+                let cAfter3 = try XCTUnwrap(cAfter3Raw, "\(label): C の「外す」が測れる")
+                if size == .large { XCTAssertEqual(cAfter3.minY, cBefore2.minY, accuracy: 1, "\(label): 普通の文字では、戻しても C は動かない") }
+                if let rect = await removeButtonRect(for: c, in: window) {
+                    XCTAssertFalse(rect.contains(center(restoreRect)), "\(label): 「元に戻す」を押した所に、C の「外す」が来た")
+                }
+                XCTAssertEqual(detail.attachments.map(\.id), [b, c], "\(label): 戻したのは B（場所は B の所）")
+            }
+        }
+    }
+
     /// 真ん中を外して「元に戻す」の行が出ても、押した「外す」の所に、別の写真の「外す」が来ない（続けて押して、別の写真を外さない）。
     /// 普通の文字では、3枚目の行は1点も動かない。アクセシビリティの大きさでは、後ろの行は上へ動かない（動く量は行の高さの差）
     func testRestoreRowNeverPutsAnotherRemoveUnderThePressedOne() async throws {
@@ -2107,7 +2176,8 @@ import IkesuFeatures
                 let thirdBefore = await removeButtonRect(for: third, in: window)
                 detail.removeAttachment(id: middle)
                 XCTAssertNotNil(detail.removed, "前提: 真ん中を外した（\(label)）")
-                _ = await markRect("mark.attach.restore", in: window)   // 外した行が出てから測る（前の位置のまま測らない）
+                let restoreShown = await markRect("mark.attach.restore", in: window)   // 外した行が出てから測る（前の位置のまま測らない）
+                XCTAssertNotNil(restoreShown, "外した行（元に戻す）が出た（\(label)）")
                 let thirdAfter = await removeButtonRect(for: third, in: window)
                 guard let pressed, let thirdBefore, let thirdAfter else {
                     XCTFail("\(label): 押す所と3枚目の「外す」の位置が測れる")
@@ -2129,6 +2199,20 @@ import IkesuFeatures
     }
 
     /// 外す（画像ごとの押すボタン）の位置を、その画像の id で見る（目印の文が id）
+    /// 添付の行の位置が動かなくなるまで待つ。変えた直後は、前の位置の印がまだ残っていて、settle はすぐ通ってしまうため
+    private func attachmentLayoutSettled(in window: UIWindow) async {
+        var last: [String] = []
+        var stable = 0
+        let deadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < deadline {
+            let now = allMarks(in: window)
+                .filter { $0.accessibilityIdentifier?.hasPrefix("mark.attach") == true }
+                .map { "\($0.accessibilityIdentifier ?? "")@\($0.convert($0.bounds, to: window).minY)" }
+            if now == last, !now.isEmpty { stable += 1; if stable >= 10 { return } } else { stable = 0; last = now }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
     private func removeButtonRect(for id: UUID, in window: UIWindow) async -> CGRect? {
         let text = id.uuidString
         _ = await settle { allMarks(in: window).contains { $0.accessibilityIdentifier?.hasPrefix("mark.attach.remove.") == true && $0.accessibilityLabel == text } }
