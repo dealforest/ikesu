@@ -67,5 +67,58 @@ import IkesuProtocol
         XCTAssertFalse(PairingCheck.mayConfirm(shownAt: shown, now: shown + .milliseconds(599)), "599ms では受けない")
         XCTAssertTrue(PairingCheck.mayConfirm(shownAt: shown, now: shown + .milliseconds(600)), "600ms の後は受ける")
     }
+    /// 押す道は読み上げと同じ（testPress）。面が出た直後の1打は登録にしない。窓（1秒）の後の1打は登録する
+    func testImmediatePressIsRefusedInsideTheWindowThenAcceptedAfterIt() async throws {
+        let taps = TapCount()
+        let window = try mountForTest(PairingCheck(title: "この PC を登録しますか？", name: "自宅Mac", fingerprint: "ab:cd",
+                                                   note: "確かめてください。", confirmTitle: "登録する",
+                                                   confirmID: "pairing.confirm",
+                                                   onConfirm: { taps.count += 1 }, settle: .seconds(1)), category: .large)
+        defer { window.isHidden = true }
+        let early = await testPress("pairing.confirm", in: window)
+        XCTAssertTrue(early, "押す道で肯定の部品に届かない")
+        XCTAssertEqual(taps.count, 0, "面が出た直後の1打で登録された")
+        try await Task.sleep(for: .milliseconds(1200))
+        let later = await testPress("pairing.confirm", in: window)
+        XCTAssertTrue(later, "窓の後の1打が届かない")
+        XCTAssertEqual(taps.count, 1, "窓の後の1打は、ちょうど1回登録する")
+    }
+
+    /// 指紋が替わったら、面は計り直す。替わった直後の1打は登録にしない
+    func testChangedFingerprintRestartsTheWindow() async throws {
+        let taps = TapCount()
+        let source = FingerprintSource()
+        let window = try mountForTest(FingerprintHost(source: source, taps: taps), category: .large)
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(1200))   // 最初の面の窓は過ぎている
+        source.fingerprint = "ef:01"
+        try await Task.sleep(for: .milliseconds(100))    // 替わった知らせが届く時間
+        let early = await testPress("pairing.confirm", in: window)
+        XCTAssertTrue(early, "押す道で肯定の部品に届かない")
+        XCTAssertEqual(taps.count, 0, "指紋が替わった直後の1打で登録された（計り直していない）")
+        try await Task.sleep(for: .milliseconds(1200))
+        _ = await testPress("pairing.confirm", in: window)
+        XCTAssertEqual(taps.count, 1, "計り直した後の1打は登録する")
+    }
+}
+
+/// 肯定の回数（試験の中で、閉じ込めずに数える箱）
+@MainActor private final class TapCount {
+    var count = 0
+}
+
+@Observable @MainActor private final class FingerprintSource {
+    var fingerprint = "ab:cd"
+}
+
+/// 指紋だけが替わる照合の面（指紋の変化で窓を計り直すかを見る）
+@MainActor private struct FingerprintHost: View {
+    let source: FingerprintSource
+    let taps: TapCount
+    var body: some View {
+        PairingCheck(title: "この PC を登録しますか？", name: "自宅Mac", fingerprint: source.fingerprint,
+                     note: "確かめてください。", confirmTitle: "登録する", confirmID: "pairing.confirm",
+                     onConfirm: { taps.count += 1 }, settle: .seconds(1))
+    }
 }
 #endif

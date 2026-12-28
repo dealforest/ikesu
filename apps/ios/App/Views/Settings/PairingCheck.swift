@@ -9,6 +9,8 @@ struct PairingCheck: View {
     let confirmTitle: String
     let confirmID: String
     let onConfirm: () -> Void
+    /// 面が出てから肯定を受けない時間。既定は 600ms（試験だけ、長さを変えて窓の中・外を確かめる）
+    var settle: Duration = PairingCheck.settleDelay
     @AccessibilityFocusState private var titleFocused: Bool
     /// この照合の面が出た時刻（別の照合に替わった時も計り直す）
     @State private var shownAt: ContinuousClock.Instant?
@@ -17,9 +19,10 @@ struct PairingCheck: View {
     static let settleDelay: Duration = .milliseconds(600)
 
     /// 肯定を受けてよいか。面が出ていない（時刻が無い）・出てから settleDelay に満たない時は受けない
-    static func mayConfirm(shownAt: ContinuousClock.Instant?, now: ContinuousClock.Instant) -> Bool {
+    static func mayConfirm(shownAt: ContinuousClock.Instant?, now: ContinuousClock.Instant,
+                           settle: Duration = settleDelay) -> Bool {
         guard let shownAt else { return false }
-        return shownAt.duration(to: now) >= settleDelay
+        return shownAt.duration(to: now) >= settle
     }
 
     var body: some View {
@@ -47,7 +50,7 @@ struct PairingCheck: View {
                 }
                 Text(note).font(.footnote).foregroundStyle(.secondary)
                 Button {
-                    if Self.mayConfirm(shownAt: shownAt, now: ContinuousClock.now) { onConfirm() }
+                    if Self.mayConfirm(shownAt: shownAt, now: ContinuousClock.now, settle: settle) { onConfirm() }
                 } label: {
                     Text(confirmTitle)
                         .frame(maxWidth: .infinity)
