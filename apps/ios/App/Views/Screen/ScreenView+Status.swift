@@ -91,6 +91,7 @@ extension ScreenView {
     @ViewBuilder private var centerBackdrop: some View {
         if let result = screen.status, result.place == .center {
             Color(uiColor: .systemBackground)
+                .background(TestMark(id: "mark.screen.centerBackdrop"))
         }
     }
 
@@ -118,6 +119,7 @@ extension ScreenView {
                 }
                 .buttonStyle(.borderedProminent)
                 .accessibilityIdentifier("screen.statusAction")
+                .background(TestMark(id: "mark.screen.centerButton"))
             }
         }
         .frame(maxWidth: 420)   // 広い幅で、案内が横いっぱいに伸びないように
