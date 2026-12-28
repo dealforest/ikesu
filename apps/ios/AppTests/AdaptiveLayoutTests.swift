@@ -364,3 +364,81 @@ private func pickerItem(_ id: String) -> JSONValue {
         try await runPickerAcrossWidthChange(from: .compact, to: .regular)
     }
 }
+
+/// 数えるだけの、詳細を離れた知らせの受け手（register(detail:) へ渡す）
+@MainActor final class DetailLeftCounter: DetailObserving {
+    private(set) var left = 0
+    private(set) var commentClosed = 0
+    func detailLeft(decisionId: String) { left += 1 }
+    func commentClosed(decisionId: String) { commentClosed += 1 }
+}
+
+@MainActor extension AdaptiveLayoutTests {
+    /// 狭い → 広い → 狭い を、間隔 delayMs で替える（nil = 待たない。0 = 1回の描画だけ待つ）。
+    /// 詳細（A）は同じ物のまま、選択・コメント・添付1枚が残り、詳細を離れた知らせと取得の停止（media_cancel）が 0 回。
+    /// 壊し方: 閉じる入口を「幅が替わったら閉じる」に変えると、詳細が同じ物で残らず、離れた知らせが届く
+    func runRapidFlip(delayMs: Int?) async throws {
+        let (app, w) = startedApp()
+        let link = try await addOperable(app, w, machineOf("A"))
+        held.append(app)
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([pickerItem("d0"), pickerItem("d1")])])))
+        try await waitFor { app.store.items.count == 2 }
+        let panel = DecisionsPanelModel(app: app)
+        let voice = VoiceModel(app: app)
+        held.append(panel)
+        held.append(voice)
+        let screen = ScreenModel(app: app)
+        held.append(screen)
+        let counter = DetailLeftCounter()
+        held.append(counter)
+        app.register(detail: counter)
+        let box = WidthBox()
+        box.width = .compact
+        let window = try mountForTest(WidthHost(box: box, content: Color.clear.modifier(
+            AdaptiveLayout(app: app, screen: screen, panel: DecisionsPanel(app: app, panel: panel, voice: voice)))))
+        windows.append(window)
+        app.setDecisionsShown(true)
+        await assertUntil("前提: 狭い幅で知らされる") { app.ui.compactWidth }
+        panel.open(id: app.store.items[0].id)
+        let detail = try XCTUnwrap(panel.detail)
+        // 選択・コメント・添付1枚を入れる（添付は、画面が渡す閉包と同じ道で入れる）
+        detail.toggle(option: "o1")
+        detail.draft.text = "途中のコメント"
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).pngData { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+        await detail.addAttachment(load: { png })
+        XCTAssertEqual(detail.draft.images.count, 1, "（前提）添付が1枚入っている")
+        let beforeMediaCancel = link.sent.filter { $0["type"]?.stringValue == "media_cancel" }.count
+
+        // 狭い → 広い → 狭い（間隔の分だけ待って、戻す）
+        box.width = .regular
+        if let ms = delayMs { try await Task.sleep(for: .milliseconds(ms)) } else { await Task.yield() }
+        box.width = .compact
+        try await Task.sleep(for: .milliseconds(800))   // 遅れて届く「閉じた」の知らせを待つ（0.5 秒ほどで届く）
+        await settle()
+
+        XCTAssertTrue(panel.detail === detail, "幅を往復した後、詳細が同じ物で残っていない（今の詳細: \(String(describing: panel.detail?.decisionId)))")
+        XCTAssertEqual(detail.draft.options, ["o1"], "選択が残っていない")
+        XCTAssertEqual(detail.draft.text, "途中のコメント", "コメントが残っていない")
+        XCTAssertEqual(detail.draft.images.count, 1, "添付が残っていない")
+        XCTAssertEqual(counter.left, 0, "詳細を離れた知らせが届いた（\(counter.left) 回）")
+        let mediaCancels = link.sent.filter { $0["type"]?.stringValue == "media_cancel" }.count - beforeMediaCancel
+        XCTAssertEqual(mediaCancels, 0, "取得の停止（media_cancel）が送られた（\(mediaCancels) 通）")
+        // 替わった後の、A の閉じる（今の詳細を閉じない）: B へ替えてから、A の閉じるを呼んでも B が残る
+        let otherId = try XCTUnwrap(app.store.ids.first { $0 != detail.decisionId })
+        panel.open(id: otherId)
+        let bDetail = try XCTUnwrap(panel.detail)
+        XCTAssertFalse(bDetail === detail, "（前提）B に替わった")
+        panel.closeDetail(detail)
+        XCTAssertTrue(panel.detail === bDetail, "B に替わった後、A の閉じるで B が閉じた")
+    }
+
+    func testRapidFlipWithNoWaitKeepsDetail() async throws { try await runRapidFlip(delayMs: nil) }
+    func testRapidFlipWithOneRenderKeepsDetail() async throws { try await runRapidFlip(delayMs: 0) }
+    func testRapidFlipAt50msKeepsDetail() async throws { try await runRapidFlip(delayMs: 50) }
+    func testRapidFlipAt150msKeepsDetail() async throws { try await runRapidFlip(delayMs: 150) }
+    func testRapidFlipAt300msKeepsDetail() async throws { try await runRapidFlip(delayMs: 300) }
+    func testRapidFlipAt600msKeepsDetail() async throws { try await runRapidFlip(delayMs: 600) }
+}
