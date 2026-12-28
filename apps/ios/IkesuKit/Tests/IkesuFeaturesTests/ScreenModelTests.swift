@@ -157,6 +157,26 @@ import IkesuLink
         XCTAssertEqual(s.machineChoices.map { $0.label }, ["PC a（未接続）"], "切れた PC は未接続と出す")
     }
 
+    /// 件数の合計は、ベルの数字と同じ（全部の PC がつながっている時）
+    func testCountsOfAllConnectedMachinesSumToTheBellCount() async throws {
+        let (app, w) = startedApp()
+        let a = try await addOperable(app, w, machineOf("a"))
+        let c = try await addOperable(app, w, machineOf("c"))
+        a.emit(.message(jmsg("snapshot", ["decisions": .array([
+            .object(["id": .string("x1"), "title": .string("題"), "notify": .bool(true)]),
+            .object(["id": .string("x2"), "title": .string("題"), "notify": .bool(true)]),
+        ])])))
+        c.emit(.message(jmsg("snapshot", ["decisions": .array([
+            .object(["id": .string("y1"), "title": .string("題"), "notify": .bool(true)]),
+        ])])))
+        try await waitFor { app.store.items.count == 3 }
+        let s = ScreenModel(app: app)
+        kept = app
+        let counts = s.machineChoices.compactMap { $0.count }
+        XCTAssertEqual(counts.reduce(0, +), s.decisionCount, "PC ごとの数の合計 = ベルの数字")
+        XCTAssertEqual(s.decisionCount, 3)
+    }
+
     /// 件数（U10）: つながっている PC は、その PC の判断待ちの数。つながっていない PC は nil
     func testMachineChoicesCountDecisionsOfConnectedMachinesOnly() async throws {
         let (app, w) = startedApp()

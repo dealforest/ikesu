@@ -6,4 +6,13 @@ public enum MachineSwitch {
     public static func needsConfirm(inputText: String, voiceOnScreen: Bool) -> Bool {
         !inputText.isEmpty || voiceOnScreen
     }
+    /// 確かめの文。実際に消える物だけを書く。何も消えない時は nil（確かめは出さない。needsConfirm と同じ条件）
+    public static func confirmMessage(inputText: String, voiceOnScreen: Bool) -> String? {
+        switch (!inputText.isEmpty, voiceOnScreen) {
+        case (true, true): return "切り替えると、打ちかけの文字と録音が消えます"
+        case (true, false): return "切り替えると、打ちかけの文字が消えます"
+        case (false, true): return "切り替えると、録音が消えます"
+        case (false, false): return nil
+        }
+    }
 }
