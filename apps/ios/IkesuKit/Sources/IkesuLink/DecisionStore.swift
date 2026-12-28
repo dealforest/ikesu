@@ -24,7 +24,7 @@ public struct Decision: Identifiable, Equatable, Sendable {
     public init(nowMs: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }) {
         self.nowMs = nowMs
     }
-    /// PC の登録 → 元の id → 作成時刻（ms）。PC が notice で送った値だけ。届いた時刻は入れない。
+    /// PC の登録 → 判断待ちの id（"<source>~<元の id>"。Decision.id と同じ）→ 作成時刻（ms）。PC が notice で送った値だけ。届いた時刻は入れない。
     /// PC ごとに分けて持つ（id の文字で前方一致を見ない。結合文字で始まる id でも、外した PC の分は消える）。画面が読むので、変わったら知らせる
     private var createdBySource: [String: [String: Int64]] = [:]
     /// この判断待ちの作成時刻（ms）。無い・無効なら nil（U6）
