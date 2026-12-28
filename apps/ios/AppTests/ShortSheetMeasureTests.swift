@@ -65,10 +65,11 @@ import IkesuLink
 
     /// 文字が普通の大きさ・特大（xxxLarge）では、一覧は半分の高さから始まり、閉じるが見え、PC の行が3つ以上まるごと見える
     func testMediumSheetAtXXXLargeShowsRows() async throws {
-        // 幅の区分は、画面の大きさ（size class）で決まる。iPad の広い幅は、半分の高さの対象ではない（全部の高さが正しい）
-        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "iPad は幅が広く、半分の高さの対象ではない")
         let sheet = try await openListSheet(.extraExtraExtraLarge)
-        XCTAssertLessThan(sheet.bounds.height, window.bounds.height * 0.75, "半分の高さで始まっていない")
+        // 高さの 75% は、狭い幅（iPhone）の時だけ見る。iPad は幅が広く、半分の高さの見た目にならない（決まりの数と行は両方で見る）
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            XCTAssertLessThan(sheet.bounds.height, window.bounds.height * 0.75, "半分の高さで始まっていない")
+        }
         let detents = window.rootViewController?.presentedViewController?.sheetPresentationController?.detents.count
         XCTAssertEqual(detents, 2, "半分の高さと全部の高さの、2つの決まりになっていない")
         let rows = try await rowFrames(in: sheet)
