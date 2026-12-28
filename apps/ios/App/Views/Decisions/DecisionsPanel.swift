@@ -47,9 +47,12 @@ struct DecisionsPanel: View {
                 }
             } label: {
                 Image(systemName: shownDetail ? "chevron.backward" : "xmark")
-                    .frame(minWidth: 44, minHeight: 44)
+                    .frame(width: 44, height: 44)
+                    .background(TestMark(id: "mark.decisions.topbutton"))
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .contentShape(.circle)
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.plain)
             .accessibilityLabel(shownDetail ? "戻る" : "閉じる")
             .accessibilityIdentifier(shownDetail ? "decisions.back" : "decisions.close")
             Spacer()

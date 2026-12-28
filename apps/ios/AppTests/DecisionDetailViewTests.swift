@@ -911,6 +911,28 @@ import IkesuFeatures
         return result
     }
 
+    /// 広い幅: 上の丸いボタン（戻る・閉じる）は、一覧でも詳細でも 44×44 の当たり（±1）。見た目の余白で大きくならない
+    /// 壊し方: 枠を 44 から外す（frame を minWidth に戻す）と、横長になって落ちる
+    func testWideTopButtonIsFortyFourPointsInListAndDetail() async throws {
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice)
+            .frame(width: 1024, height: 800))
+        defer { window.isHidden = true }
+        let listMark = await testMarkAppears("mark.decisions.topbutton", in: window)
+        let list = try XCTUnwrap(listMark, "一覧で上のボタンが出ない")
+        let listFrame = frameIn(list, window)
+        XCTAssertEqual(listFrame.width, 44, accuracy: 1, "一覧の上のボタンの幅")
+        XCTAssertEqual(listFrame.height, 44, accuracy: 1, "一覧の上のボタンの高さ")
+        panel.open(id: app.store.items[0].id)
+        let opened = await settle { panel.detail != nil }
+        XCTAssertTrue(opened, "詳細を出せない")
+        let detailMark = await testMarkAppears("mark.decisions.topbutton", in: window)
+        let detail = try XCTUnwrap(detailMark, "詳細で上のボタンが出ない")
+        let detailFrame = frameIn(detail, window)
+        XCTAssertEqual(detailFrame.width, 44, accuracy: 1, "詳細の上のボタンの幅")
+        XCTAssertEqual(detailFrame.height, 44, accuracy: 1, "詳細の上のボタンの高さ")
+    }
+
     /// 狭い幅: 詳細を出したままでも、一覧に戻っても、エラーの帯は窓の中に見え、回答のボタンより上にある。「閉じる」で消える
     /// 壊し方: 詳細の側の帯を外すと、詳細の時に帯が出ず落ちる
     func testNarrowBannerShowsOnDetailAndListAboveAnswerAndCloses() async throws {
