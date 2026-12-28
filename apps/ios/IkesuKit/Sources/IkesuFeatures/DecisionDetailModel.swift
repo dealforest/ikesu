@@ -72,7 +72,7 @@ import IkesuLink
         default: return false
         }
     }
-    public var canAnswer: Bool {   // **選択の条件は付けない**（操作できれば押せる。K/MainActivity.kt:529。全部が空なら PC が「回答が空です」を返し、その文が出る）
+    public var canAnswer: Bool {   // **選択の条件は付けない**（操作できれば押せる。K/MainActivity.kt:529。全部が空なら、AnswerTracker.submit が送らずに .failed("回答が空です") にする）
         guard acceptsInput else { return false }
         switch status {
         case .idle, .failed, .unknown: return true
