@@ -1680,7 +1680,7 @@ import IkesuFeatures
             rig.w.clock.advance(by: .seconds(4))
             let gone = await testMarkDisappears("mark.screen.toast", in: window)
             XCTAssertTrue(gone, "対照: 知らせが消えた")
-            try? await Task.sleep(for: .milliseconds(300))
+            await layoutSettled(in: window, prefix: "mark.")   // 固定の時間ではなく、行の位置が落ち着くまで待つ
             let answerDY = (framesOf("mark.decisions.answer", in: window).first?.minY ?? .nan) - before.answer.minY
             let laterDY = (framesOf("mark.decisions.later", in: window).first?.minY ?? .nan) - before.later.minY
             XCTAssertLessThanOrEqual(abs(answerDY), 1, "高さ \(height)・\(size): 知らせが消えた後も［回答する］は動かない（\(answerDY) pt 動いた）")
@@ -2383,7 +2383,7 @@ import IkesuFeatures
                 let window = try mountDetail(app, panel, voice, width: width, height: 900, size: size)
                 defer { window.isHidden = true }
                 let a = detail.attachments[0].id, b = detail.attachments[1].id, c = detail.attachments[2].id
-                await attachmentLayoutSettled(in: window)
+                await layoutSettled(in: window, prefix: "mark.attach")
 
                 // 1. A を外す（A の「外す」を押す）
                 let pressARaw = await removeButtonRect(for: a, in: window)
@@ -2391,7 +2391,7 @@ import IkesuFeatures
                 let cBefore1Raw = await removeButtonRect(for: c, in: window)
                 let cBefore1 = try XCTUnwrap(cBefore1Raw, "前提: C の「外す」（\(label)）")
                 detail.removeAttachment(id: a)
-                await attachmentLayoutSettled(in: window)
+                await layoutSettled(in: window, prefix: "mark.attach")
                 let shown12 = await markRect("mark.attach.restore", in: window)
                 XCTAssertNotNil(shown12, "外した行（元に戻す）が出た（\(label)）")
                 let cAfter1Raw = await removeButtonRect(for: c, in: window)
@@ -2410,7 +2410,7 @@ import IkesuFeatures
                 let cBefore2Raw = await removeButtonRect(for: c, in: window)
                 let cBefore2 = try XCTUnwrap(cBefore2Raw, "前提: C の「外す」（\(label)）")
                 detail.removeAttachment(id: b)
-                await attachmentLayoutSettled(in: window)
+                await layoutSettled(in: window, prefix: "mark.attach")
                 let shown13 = await markRect("mark.attach.restore", in: window)
                 XCTAssertNotNil(shown13, "B の「元に戻す」が出た（\(label)）")
                 let cAfter2Raw = await removeButtonRect(for: c, in: window)
@@ -2424,7 +2424,7 @@ import IkesuFeatures
                 let restoreRectRaw = await markRect("mark.attach.restore", in: window)
                 let restoreRect = try XCTUnwrap(restoreRectRaw, "前提: 元に戻す（\(label)）")
                 detail.restoreAttachment()
-                await attachmentLayoutSettled(in: window)
+                await layoutSettled(in: window, prefix: "mark.attach")
                 XCTAssertNil(detail.removed, "\(label): 戻した")
                 let cAfter3Raw = await removeButtonRect(for: c, in: window)
                 let cAfter3 = try XCTUnwrap(cAfter3Raw, "\(label): C の「外す」が測れる")
@@ -2458,6 +2458,7 @@ import IkesuFeatures
                 XCTAssertNotNil(detail.removed, "前提: 真ん中を外した（\(label)）")
                 let restoreShown = await markRect("mark.attach.restore", in: window)   // 外した行が出てから測る（前の位置のまま測らない）
                 XCTAssertNotNil(restoreShown, "外した行（元に戻す）が出た（\(label)）")
+                await layoutSettled(in: window, prefix: "mark.attach")   // 行の位置が落ち着いてから測る（印が残っていて settle がすぐ通るため）
                 let thirdAfter = await removeButtonRect(for: third, in: window)
                 guard let pressed, let thirdBefore, let thirdAfter else {
                     XCTFail("\(label): 押す所と3枚目の「外す」の位置が測れる")
@@ -2479,14 +2480,14 @@ import IkesuFeatures
     }
 
     /// 外す（画像ごとの押すボタン）の位置を、その画像の id で見る（目印の文が id）
-    /// 添付の行の位置が動かなくなるまで待つ。変えた直後は、前の位置の印がまだ残っていて、settle はすぐ通ってしまうため
-    private func attachmentLayoutSettled(in window: UIWindow) async {
+    /// 目印（接頭辞で選ぶ）の位置が動かなくなるまで待つ。変えた直後は、前の位置の印がまだ残っていて、settle はすぐ通ってしまうため
+    private func layoutSettled(in window: UIWindow, prefix: String) async {
         var last: [String] = []
         var stable = 0
         let deadline = ContinuousClock.now + .seconds(5)
         while ContinuousClock.now < deadline {
             let now = allMarks(in: window)
-                .filter { $0.accessibilityIdentifier?.hasPrefix("mark.attach") == true }
+                .filter { $0.accessibilityIdentifier?.hasPrefix(prefix) == true }
                 .map { "\($0.accessibilityIdentifier ?? "")@\($0.convert($0.bounds, to: window).minY)" }
             if now == last, !now.isEmpty { stable += 1; if stable >= 10 { return } } else { stable = 0; last = now }
             try? await Task.sleep(for: .milliseconds(20))
