@@ -69,6 +69,7 @@ import IkesuLink
         // 半分か全部かは、幅の区分（app.ui.compactWidth）が決める。画面の幅の区分は、画面が読んだ実際の値で見る。
         // iPad の広い幅では区分が「広い」になり、全部の高さが正しい（半分の高さを強制しない）
         let half = app.ui.compactWidth
+        XCTAssertEqual(half, UIDevice.current.userInterfaceIdiom == .phone, "幅の区分が、端末の想定と違う")
         let detents = window.rootViewController?.presentedViewController?.sheetPresentationController?.detents.count
         XCTAssertEqual(detents, half ? 2 : 1, "幅の区分と、決まりの数が合っていない（半分: \(half)）")
         if half {

@@ -56,6 +56,7 @@ import IkesuLink
     private func assertShape(_ label: String) throws {
         let sheet = try XCTUnwrap(window.rootViewController?.presentedViewController?.view, "シートが出ていない（\(label)）")
         let half = app.ui.compactWidth
+        XCTAssertEqual(half, UIDevice.current.userInterfaceIdiom == .phone, "幅の区分が、端末の想定と違う（\(label)）")
         let detents = window.rootViewController?.presentedViewController?.sheetPresentationController?.detents.count
         XCTAssertEqual(detents, half ? 2 : 1, "幅の区分と決まりの数が合わない（\(label)）")
         if half && UIDevice.current.userInterfaceIdiom == .phone {
