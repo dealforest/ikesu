@@ -54,12 +54,14 @@ struct ExtraKeysView: View {
             let mods = keys.handleLabel(visible: pages[shown].modifiers)
             Text(mods.isEmpty ? "キー" : mods)
                 .font(.caption.bold())
+                .foregroundStyle(mods.isEmpty ? Color.primary : Color.accentColor)   // 緑は、待っている修飾キーの時だけ
                 .lineLimit(isStrip && keys.open ? 2 : 1)
                 .minimumScaleFactor(ExtraKeyButton.smallestScale)
                 .padding(.vertical, 4)
                 .frame(minWidth: 44, maxWidth: .infinity, minHeight: isStrip && keys.open ? 40 : nil)
                 .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)   // 既定の強調色（緑）を付けない
         .accessibilityLabel(keys.open ? "キーを閉じる" : "キーを開く")
         .accessibilityValue(keys.handleLabel(visible: pages[shown].modifiers))   // 待っている修飾キー（文字で出しているのと同じ物）
         .accessibilityIdentifier("screen.keys.handle")
@@ -80,11 +82,13 @@ struct ExtraKeysView: View {
         } label: {
             Text(pages[next].name)
                 .font(.callout)
+                .foregroundStyle(.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(ExtraKeyButton.smallestScale)
                 .frame(minWidth: 44, maxWidth: .infinity, minHeight: 40)
                 .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .dynamicTypeSize(...ExtraKeyButton.largestType)
         .accessibilityLabel("\(pages[next].spoken)のキーを出す")
         .accessibilityIdentifier("screen.keys.page")
@@ -95,9 +99,11 @@ struct ExtraKeysView: View {
         if let hideKeyboard {
             Button(action: hideKeyboard) {
                 Image(systemName: "keyboard.chevron.compact.down")
+                    .foregroundStyle(.primary)
                     .frame(minWidth: 44, minHeight: 44)   // 当たりは 44（押しにくい取っ手の横の印を、そのまま当たりにしない）
                     .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .dynamicTypeSize(...ExtraKeyButton.largestType)   // キーと同じ上限（これより大きいと、印が下のキーにかかる）
             .accessibilityLabel("キーボードを閉じる")
             .accessibilityIdentifier("screen.keyboard.hide")
