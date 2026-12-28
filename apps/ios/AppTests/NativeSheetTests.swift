@@ -630,6 +630,37 @@ import IkesuProtocol
         XCTAssertEqual(newMessage?.accessibilityLabel, "切り替えると、打ちかけの文字と録音が消えます", "新しい文の確かめが出たまま")
     }
 
+    /// 確かめの行き先の PC が一覧から消えると、確かめも消え、同じ PC が戻っても確かめは復活しない
+    func testConfirmDoesNotComeBackWhenItsTargetReturns() async throws {
+        try await connectB()
+        let (input, voice) = makeInputAndVoice()
+        input.text = "打ちかけ"
+        let window = try openMachines(input: input, voice: voice)
+        defer { window.isHidden = true }
+        let rowB = await testElementAppears("screen.machine.PC b", in: window)
+        XCTAssertNotNil(rowB, "一覧の PC b の行が出る")
+        let pressed = await testPress("screen.machine.PC b", in: window)
+        XCTAssertTrue(pressed, "押せる")
+        let shown = await testMarkAppears("mark.screen.machines.confirm", in: window)
+        XCTAssertNotNil(shown, "前提: 確かめが出た")
+        // 行き先が一覧から消える
+        try app.removeMachine(id: "b")
+        let gone = await waitUntil { !markShown("mark.screen.machines.confirm", in: window) && !markShown("mark.screen.machines.row.PC b", in: window) }
+        XCTAssertTrue(gone, "行き先が消えると、確かめも消える")
+        // 同じ PC が戻る
+        _ = try await addOperable(app, world, machineOf("b"))
+        let back = await waitUntil { markShown("mark.screen.machines.row.PC b", in: window) }
+        XCTAssertTrue(back, "（前提）PC b が一覧へ戻った")
+        var revived = false
+        let until = ContinuousClock.now + .milliseconds(400)
+        while ContinuousClock.now < until {
+            if markShown("mark.screen.machines.confirm", in: window) { revived = true; break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertFalse(revived, "同じ PC が戻っても、確かめは復活しない")
+        XCTAssertEqual(app.screen.source, "a", "まだ替わらない")
+    }
+
     /// 一覧を、題の帯の閉じる（ui.showMachines）で出し入れする、本物の親（ScreenView の一覧の入口と同じ条件）
     private struct ListHost: View {
         let app: AppModel

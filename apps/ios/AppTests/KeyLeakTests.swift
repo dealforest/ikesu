@@ -230,6 +230,22 @@ import IkesuProtocol
         }
     }
 
+    /// U10: 確かめが出ている（欄の編集を終えた直後。カーソルは無く、端末も選んでいない）→ 0x71 は A・B のどちらへも0通
+    func testU10ConfirmGetsNoQRightAfterEditingEnded() async throws {
+        let field = try await beginEditingInputField()
+        models.input.changed("打ちかけ")
+        XCTAssertTrue(field.resignFirstResponder(), "（前提）編集を終える")
+        XCTAssertFalse(field.isFirstResponder, "（前提）カーソルが入力欄に無い")
+        XCTAssertFalse(models.input.terminalChosen, "（前提）編集を終えただけでは、端末を選んだ事にならない")
+        app.setMachineListShown(true)
+        let pressed = await testPress("screen.machine.PC b", in: window)
+        XCTAssertTrue(pressed, "前提: PC b の行を押せる")
+        try await waitFor { self.hasMark("mark.screen.machines.confirm") }
+        try await assertNoQWhileShown("U10 確かめ（編集を終えた直後）") {
+            self.hasMark("mark.screen.machines.confirm")
+        }
+    }
+
     /// U10: 確かめの「やめる」「切り替える」を押しても、PC へ入力の通は増えない（押す道具で押す）
     func testU10ConfirmButtonsSendNoInput() async throws {
         try await showConfirm(editing: true)
