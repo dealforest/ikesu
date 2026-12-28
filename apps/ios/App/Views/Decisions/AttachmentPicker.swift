@@ -31,6 +31,18 @@ struct AttachmentSection: View {
                 let live = Set(now.map(\.id))
                 thumbnails = thumbnails.filter { live.contains($0.key) }
             }
+            if detail.removed != nil {
+                HStack {
+                    Text("画像を外しました")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Button("元に戻す") { detail.restoreAttachment() }
+                        .buttonStyle(.bordered)
+                        .frame(minHeight: 44)
+                        .disabled(!detail.canAddImage)
+                        .background(TestMark(id: "mark.attach.restore"))
+                }
+            }
             ViewThatFits(in: .horizontal) {
                 HStack { pickButtons }
                 VStack(alignment: .leading) { pickButtons }

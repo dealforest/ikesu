@@ -226,6 +226,7 @@ public struct AttachmentItem: Identifiable, Equatable, Sendable {
                 attachmentError = Attachment.message(rejection)
             } else {
                 next.appendImage(data)
+                removed = nil   // 別の画像を足した: 取り消しの1枚は、もう戻せない
                 app.answers.setDraft(next, for: decisionId)
             }
         }
@@ -240,10 +241,29 @@ public struct AttachmentItem: Identifiable, Equatable, Sendable {
         guard canEdit else { return }
         attachmentError = nil
         var next = app.answers.draft(for: decisionId)
-        guard next.removeImage(id: id) != nil else { return }
+        guard let taken = next.removeImage(id: id) else { return }
         app.answers.setDraft(next, for: decisionId)
+        removed = RemovedAttachment(id: id, data: taken.data, index: taken.index)   // 直前の1枚だけ持つ（前のは捨てる）
     }
+    /// 「元に戻す」: 直前に外した1枚を、元の id と場所へ戻す。今の詳細で、足せる時（canAddImage）だけ。それ以外は何もせず、removed は残す
+    public func restoreAttachment() {
+        guard isCurrent, canAddImage, let r = removed else { return }
+        var next = app.answers.draft(for: decisionId)
+        next.insertImage(r.data, id: r.id, at: min(r.index, next.images.count))
+        app.answers.setDraft(next, for: decisionId)
+        removed = nil
+    }
+    /// 取り消し用の1枚を消す（詳細を離れる・① の切れた・送る時に呼ぶ。下書きは消さない）
+    func discardTransient() { removed = nil }
     public private(set) var attachmentError: String?
+    /// 直前に外した1枚（「元に戻す」の材料）。足した時・送った時・詳細を離れた時・① で消える（直前の1枚だけ）
+    public private(set) var removed: RemovedAttachment?
+    /// 外した1枚の、元の id・中身・場所
+    public struct RemovedAttachment: Equatable, Sendable {
+        public let id: UUID
+        public let data: Data
+        public let index: Int
+    }
     /// 「カメラで撮る」を押したが、カメラが許可されていない（画面が CameraAccess.isDenied を見て、撮る画面を出さずに呼ぶ）。自分が今の詳細なら、attachmentError を「カメラが許可されていません。設定アプリで、ikesu のカメラを許可してください。」（設計 6.7。登録の画面と同じ文）にする。消える時は、ほかの attachmentError と同じ
     public func cameraDenied() {
         guard isCurrent else { return }
@@ -269,6 +289,7 @@ public struct AttachmentItem: Identifiable, Equatable, Sendable {
             retryUnknownAnswer(sequence)
             return
         }
+        discardTransient()   // 送る: 取り消しの1枚は消す（送った中身に、戻す物は残さない）
         if app.answers.submit(decision: d) == nil, case .failed = status { failureNotice += 1 }   // 送れなかった（空・上限超え）で、失敗の文が出た時だけ数える。画面は、同じ文のままでも、失敗の文まで動かす
     }
     /// 「あとで」。answers.later が true を返したときだけ、一覧へ戻る（判断待ちは一覧に残る）。false なら詳細のまま
