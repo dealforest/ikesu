@@ -49,7 +49,8 @@ public struct AttachmentItem: Identifiable, Equatable, Sendable {
         app.store.items.first(where: { $0.id == decisionId }) ?? app.answers.submittedDecision(for: decisionId)
     }
     /// 今の詳細か（panel.detail === self の1つの判定。パネルが無くなった後は、今の詳細ではない）
-    private var isCurrent: Bool { panel?.detail === self }
+    /// 今の詳細か（閉じた・替えた後の古い詳細では false）。画面が、遅れて届いた結果を入れる前に見る
+    public var isCurrent: Bool { panel?.detail === self }
     private var operable: Bool { app.connections.sources[source]?.auth == .operable }
     private var connected: Bool {
         guard let auth = app.connections.sources[source]?.auth else { return false }

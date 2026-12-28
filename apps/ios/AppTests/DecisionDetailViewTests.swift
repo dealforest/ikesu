@@ -1915,6 +1915,39 @@ import IkesuFeatures
 
     /// 写真（中身は見ない。添付の枚数と並びだけを見る）
     private var png: Data { Data([1, 2, 3]) }
+    /// 縮小画像が作れる本物の PNG（色で区別する）
+    private func realPNG(_ seed: CGFloat) -> Data {
+        UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).pngData { ctx in
+            UIColor(red: seed / 10, green: 0.5, blue: 0.5, alpha: 1).setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+    }
+
+    /// 縮小画像: 作られて入り、先頭を外すと残りが行 1 に移り、同じ枚数の別の画像に替えると新しい分が入る（替えた後も、行の数は変わらない）
+    func testAttachmentThumbnailsFollowTheirImages() async throws {
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+        let id = app.store.items[0].id
+        app.answers.setDraft(Draft(images: [realPNG(1), realPNG(2)]), for: id)
+        panel.open(id: id)
+        let window = try mountDetail(app, panel, voice, width: 375, height: 900)
+        defer { window.isHidden = true }
+        func label(_ index: Int) -> String? { findMarks("mark.attach.thumb.\(index)", in: window).first?.accessibilityLabel }
+        let bothShown = await settle { label(0)?.hasPrefix("shown") == true && label(1)?.hasPrefix("shown") == true }
+        XCTAssertTrue(bothShown, "縮小画像が2枚とも入る")
+
+        let detail = try XCTUnwrap(panel.detail)
+        XCTAssertTrue(detail.canEdit, "前提: 外せる（編集できる）詳細")
+        detail.removeAttachment(id: try XCTUnwrap(detail.attachments.first).id)
+        let remaining = try XCTUnwrap(detail.attachments.first).id
+        let movedUp = await settle { label(0) == "shown:\(remaining)" && findMarks("mark.attach.thumb.1", in: window).isEmpty }
+        XCTAssertTrue(movedUp, "先頭を外すと、残った1枚の縮小が行 1 に出て、行 2 は無い")
+
+        detail.draft = Draft(images: [realPNG(3)])
+        let fresh = try XCTUnwrap(detail.attachments.first).id
+        XCTAssertNotEqual(fresh, remaining)
+        let replaced = await settle { label(0) == "shown:\(fresh)" }
+        XCTAssertTrue(replaced, "同じ枚数の別の画像に替えると、行には新しい id の縮小が入る（古い id の縮小は残らない）")
+    }
 
     /// 選択肢と組の目印が、どれも 44 以上の高さ（普通の文字と、最大の文字の両方）
     func testOptionAndGroupTargetsAreAtLeast44High() async throws {
