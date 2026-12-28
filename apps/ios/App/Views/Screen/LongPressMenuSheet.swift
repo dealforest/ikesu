@@ -2,15 +2,26 @@ import SwiftUI
 import IkesuCore
 import IkesuFeatures
 /// 長押しのメニューの中身（出すのは ScreenView の、ただ1つの短いシート。ここは部品だけ）。
-/// model.menu の items を、上から順にボタンで並べる。押すと model.choose(item)。いちばん下に「やめる」= model.dismissMenu()。
+/// model.menu の items を、上から順にボタンで並べる。押すと model.choose(item)。やめるは題の帯の閉じるボタン（model.dismissMenu()）。
 struct LongPressMenuSheet: View {
     let model: TerminalInteractionModel
     var body: some View {
-        List {
-            ForEach(Array((model.menu?.items ?? []).enumerated()), id: \.offset) { _, item in
-                row(item)
+        NavigationStack {
+            List {
+                ForEach(Array((model.menu?.items ?? []).enumerated()), id: \.offset) { i, item in
+                    row(item).background(TestMark(id: "mark.lp.row.\(i)"))
+                }
             }
-            Button("やめる", role: .cancel) { model.dismissMenu() }
+            .contentMargins(.top, 8, for: .scrollContent)
+            .navigationTitle("ペインの操作")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(role: .close) { model.dismissMenu() }
+                        .accessibilityLabel("やめる")
+                        .accessibilityIdentifier("termMenu.cancel")
+                }
+            }
         }
     }
 

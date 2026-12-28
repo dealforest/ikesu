@@ -112,6 +112,28 @@ import IkesuProtocol
         XCTAssertEqual(sentReplies(), 0, "問いを替えただけでは、何も送らない")
     }
 
+    /// (1b) 問いが替わった後に、前の問い（問A）の番号で決定・取消を押しても、何も送らず、問B が出たまま: 番号の確かめ（shown）が、遅れて届いた操作を止める
+    func testOldDialogButtonsDoNotAnswerNewQuestion() async throws {
+        let window = try mountForTest(SheetHost(native: native))
+        emitSignal(dialogJSON(title: "問A"))
+        try await waitFor { self.native.shownID != nil }
+        let idA = try XCTUnwrap(native.shownID)
+        _ = await testMarkAppears("mark.native.\(idA)", in: window)
+
+        emitSignal(dialogJSON(title: "問B"))
+        try await waitFor { self.native.shownID != idA }
+        let idB = try XCTUnwrap(native.shownID)
+        let showsB = await testMarkAppears("mark.native.\(idB)", in: window)
+        XCTAssertNotNil(showsB, "問B の目印が出る")
+
+        // 問A のボタンが、遅れて押された想定（番号は問A のまま）
+        native.confirm(text: nil, shown: idA)
+        native.cancel(shown: idA)
+        XCTAssertEqual(sentReplies(), 0, "替わった後の古い番号で、返事を送っている")
+        XCTAssertEqual(native.shownID, idB, "問B が出たままでない")
+        XCTAssertEqual(native.dialog?.title, "問B")
+    }
+
     /// (4) 絞り込み中に、別のメニューへ直接替わる: 前の文字（1行だけに当たる文字）は、次のメニューの欄に残らない。欄は空で、全部の行が出る（.id が、欄の文字を次の回へ持ち越さない）
     func testFilterTextDoesNotCarryIntoNextMenu() async throws {
         let window = try mountForTest(SheetHost(native: native))

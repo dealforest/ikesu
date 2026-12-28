@@ -98,8 +98,8 @@ import IkesuCore
         let viewer = ViewerModel(app: makeApp(), probe: NeverProbe())
         let window = try mountForTest(ViewerHost(viewer: viewer))
         defer { window.isHidden = true }
-        let mark = await testMarkAppears("mark.viewer.message", in: window)
-        XCTAssertNil(mark, "文が無いので、入れ物も出ない")
+        let hidden = await testMarkStaysAbsent("mark.viewer.message", in: window)
+        XCTAssertTrue(hidden, "文が無いので、入れ物も出ない")
     }
 
     // MARK: 規則の結果（ruleResult）

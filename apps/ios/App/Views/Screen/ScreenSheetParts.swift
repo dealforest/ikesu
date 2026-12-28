@@ -3,6 +3,29 @@ import IkesuCore
 import IkesuLink
 import IkesuFeatures
 
+/// 短いシートの高さ（計画 2.5 節）。幅が狭く、端末の高さが普通で、文字がアクセシビリティの大きさでない時だけ、半分の高さ（つまみ付き）から始める。ほかは全部の高さ。
+enum ShortSheetRule {
+    static func startsHalf(compactWidth: Bool, shortHeight: Bool, accessibilitySize: Bool) -> Bool {
+        compactWidth && !shortHeight && !accessibilitySize
+    }
+}
+
+/// 短いシートに、上の決まりの高さを付ける（文字の大きさは、この部品が環境から読む）
+struct ShortSheetHeight: ViewModifier {
+    let compactWidth: Bool
+    let shortHeight: Bool
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    /// 枝は1つだけにする（枝が替わると、SwiftUI は中身を作り直し、@State が消える）。替わるのは高さとつまみだけ
+    func body(content: Content) -> some View {
+        let half = ShortSheetRule.startsHalf(compactWidth: compactWidth, shortHeight: shortHeight,
+                                             accessibilitySize: dynamicTypeSize.isAccessibilitySize)
+        content
+            .presentationDetents(half ? [.medium, .large] : [.large])
+            .presentationDragIndicator(half ? .visible : .automatic)
+    }
+}
+
 /// PC の画面の短いシートを、前に何も出ていない時だけ出す（判断は、ここ1か所）。
 /// 前にあるのは、設定・狭い幅のパネル・📎 の選択・写真・ファイルを選ぶ画面。前にある間は、出すのを待つ（シートは出さない）。
 enum ScreenSheetGate {

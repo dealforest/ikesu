@@ -203,6 +203,43 @@ import IkesuProtocol
         }
     }
 
+    /// 狭い幅で、短いシートが半分の高さで出ている事を確かめる（決まりの数 2。iPhone では枠が窓の75%未満）。出るまで待つ（状態を見て待つ）
+    private func assertHalfSheet(_ label: String, shown: () -> Bool) async throws {
+        try await waitFor(shown)
+        let presented = try XCTUnwrap(window.rootViewController?.presentedViewController, "（前提）シートが出ていない: \(label)")
+        XCTAssertEqual(presented.sheetPresentationController?.detents.count, 2, "\(label): 半分の決まりになっていない")
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            XCTAssertLessThan(presented.view.bounds.height, window.bounds.height * 0.75, "\(label): 半分の高さで始まっていない")
+        }
+    }
+
+    /// 狭い幅の長押しのメニュー: 半分の高さで出ている → 0 通（広い幅の L4 と同じ確かめ）
+    func testNarrowL4LongPressMenuGetsNoQ() async throws {
+        widthBox.width = .compact
+        try await waitFor { self.app.ui.compactWidth }
+        models.touch.longPress(col: 1, row: 1)
+        try await assertHalfSheet("狭い・L4 長押しのメニュー") { self.hasMark("mark.screen.shortSheet") }
+        try await assertNoQWhileShown("狭い・L4 長押しのメニュー") { self.hasMark("mark.screen.shortSheet") }
+    }
+
+    /// 狭い幅の PC 名の一覧: 半分の高さで出ている → 0 通
+    func testNarrowL4MachineListGetsNoQ() async throws {
+        widthBox.width = .compact
+        try await waitFor { self.app.ui.compactWidth }
+        app.setMachineListShown(true)
+        try await assertHalfSheet("狭い・L4 PC 名の一覧") { self.hasMark("mark.screen.machines") }
+        try await assertNoQWhileShown("狭い・L4 PC 名の一覧") { self.hasMark("mark.screen.machines") }
+    }
+
+    /// 狭い幅の 📎 の選択: 半分の高さで出ている → 0 通
+    func testNarrowL5AttachSheetGetsNoQ() async throws {
+        widthBox.width = .compact
+        try await waitFor { self.app.ui.compactWidth }
+        models.onAttachment?()
+        try await assertHalfSheet("狭い・L5 📎 の選択") { self.hasMark("mark.screen.attach") }
+        try await assertNoQWhileShown("狭い・L5 📎 の選択") { self.hasMark("mark.screen.attach") }
+    }
+
     /// L7: 写真を選ぶ画面が出ている → 0 通
     func testL7PickerGetsNoQ() async throws {
         models.touch.onPickPhoto?()

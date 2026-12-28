@@ -129,36 +129,6 @@ struct ScreenView: View {
         }
     }
 
-    var attachContent: some View {
-        VStack(spacing: 8) {
-            Button {
-                pick(.sendPhoto)
-                waits.attachShown = false
-            } label: {
-                Text("写真（カメラロール）").frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("screen.attach.photo")
-            Button {
-                pick(.sendDocument)
-                waits.attachShown = false
-            } label: {
-                Text("ファイル（ファイラー）").frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("screen.attach.file")
-            Button {
-                waits.attachShown = false
-            } label: {
-                Text("やめる").frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("screen.attach.cancel")
-        }
-        .padding()
-        .presentationDetents([.medium])
-    }
-
     // MARK: 操作（モデルへ渡すだけ）
 
     /// 写真・ファイルを選ぶ画面を出す。送り先が取れない時は出さない（送り先は、今この時に固定する）。短いシート・📎 の選択が画面に出ている間は、onDismiss で閉じ切った後に出す（閉じ途中に出すと、選ぶ画面が出ない）
