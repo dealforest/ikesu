@@ -1199,11 +1199,14 @@ import IkesuFeatures
 
     /// 判断待ちの詳細を、枠の高さと文字の大きさを決めて載せる（test.area の枠の中で、置いた場所を見る）
     private func mountDetail(_ app: AppModel, _ panel: DecisionsPanelModel, _ voice: VoiceModel,
-                             width: CGFloat = 375, height: CGFloat, size: DynamicTypeSize = .large) throws -> UIWindow {
-        try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice)
+                             width: CGFloat = 375, height: CGFloat, size: DynamicTypeSize = .large,
+                             thumbnails: (any ThumbnailMaking)? = nil) throws -> UIWindow {
+        let view = DecisionsPanel(app: app, panel: panel, voice: voice)
             .frame(width: width, height: height)
             .background(TestMark(id: "test.area"))
-            .environment(\.dynamicTypeSize, size))
+            .environment(\.dynamicTypeSize, size)
+        guard let thumbnails else { return try mountForTest(view) }
+        return try mountForTest(view.environment(\.thumbnailMaker, thumbnails))
     }
 
     /// 長い本文でも、固定した時は2つのボタンが、スクロールせずに test.area の中に出る。選んだ後は要約も出る
@@ -2171,6 +2174,532 @@ import IkesuFeatures
             try? await Task.sleep(for: .milliseconds(20))
         }
         return false
+    }
+    // MARK: 選択肢と添付（P9a）: 押せる大きさ・横と縦の並び・印は1つ・組の開閉の題
+
+    /// 組を持つ選択肢の判断待ち。行0は普通の選択肢、行1は組 g の選択肢2つ（行1の組は「選択肢を開く」）
+    private func groupedItem() -> JSONValue {
+        let options: JSONValue = .array([
+            .object(["id": .string("o1"), "label": .string("普通")]),
+            .object(["id": .string("g1"), "label": .string("任せる A"), "group": .string("g"), "group_label": .string("任せる"), "choice_label": .string("A")]),
+            .object(["id": .string("g2"), "label": .string("任せる B"), "group": .string("g"), "group_label": .string("任せる"), "choice_label": .string("B")]),
+        ])
+        guard case .object(var fields) = decisionItem("d0") else { return decisionItem("d0") }
+        fields["options"] = options
+        return .object(fields)
+    }
+
+    /// 長い題（60字）の組と、長い題（60字）・長い補足（80字）の普通の行。組の補足は空（モデルの決まり）
+    private func longTitleItem() -> JSONValue {
+        let title = String(repeating: "長い題", count: 20)
+        let note = String(repeating: "補足", count: 40)
+        let options: JSONValue = .array([
+            .object(["id": .string("g1"), "label": .string("任せる A"), "group": .string("g"), "group_label": .string(title), "choice_label": .string("A")]),
+            .object(["id": .string("g2"), "label": .string("任せる B"), "group": .string("g"), "group_label": .string(title), "choice_label": .string("B")]),
+            .object(["id": .string("o3"), "label": .string(title), "description": .string(note)]),
+        ])
+        guard case .object(var fields) = decisionItem("d0") else { return decisionItem("d0") }
+        fields["options"] = options
+        return .object(fields)
+    }
+
+    /// 目印の枠（窓の座標）。出るまで待つ。無ければ nil
+    private func markRect(_ id: String, in window: UIWindow) async -> CGRect? {
+        _ = await testMarkAppears(id, in: window)
+        return findMarks(id, in: window).first.map { $0.convert($0.bounds, to: window) }
+    }
+
+    /// 写真（中身は見ない。添付の枚数と並びだけを見る）
+    private var png: Data { Data([1, 2, 3]) }
+    /// 縮小画像が作れる本物の PNG（色で区別する）
+    private func realPNG(_ seed: CGFloat) -> Data {
+        UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).pngData { ctx in
+            UIColor(red: seed / 10, green: 0.5, blue: 0.5, alpha: 1).setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+    }
+
+    /// 縮小画像: 作られて入り、先頭を外すと残りが行 1 に移り、同じ枚数の別の画像に替えると新しい分が入る（替えた後も、行の数は変わらない）
+    func testAttachmentThumbnailsFollowTheirImages() async throws {
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+        let id = app.store.items[0].id
+        app.answers.setDraft(Draft(images: [realPNG(1), realPNG(2)]), for: id)
+        panel.open(id: id)
+        let window = try mountDetail(app, panel, voice, width: 375, height: 900)
+        defer { window.isHidden = true }
+        func label(_ index: Int) -> String? { findMarks("mark.attach.thumb.\(index)", in: window).first?.accessibilityLabel }
+        let bothShown = await settle { label(0)?.hasPrefix("shown:") == true && label(1)?.hasPrefix("shown:") == true }
+        XCTAssertTrue(bothShown, "縮小画像が2枚とも入る")
+
+        let detail = try XCTUnwrap(panel.detail)
+        XCTAssertTrue(detail.canEdit, "前提: 外せる（編集できる）詳細")
+        detail.removeAttachment(id: try XCTUnwrap(detail.attachments.first).id)
+        let remaining = try XCTUnwrap(detail.attachments.first).id
+        let movedUp = await settle { label(0)?.hasPrefix("shown:\(remaining):") == true && findMarks("mark.attach.thumb.1", in: window).isEmpty }
+        XCTAssertTrue(movedUp, "先頭を外すと、残った1枚の縮小が行 0 に出て、行 1 は無い")
+
+        detail.draft = Draft(images: [realPNG(3)])
+        let fresh = try XCTUnwrap(detail.attachments.first).id
+        XCTAssertNotEqual(fresh, remaining)
+        let replaced = await settle { label(0)?.hasPrefix("shown:\(fresh):") == true }
+        XCTAssertTrue(replaced, "同じ枚数の別の画像に替えると、行には新しい id の縮小が入る（古い id の縮小は残らない）")
+    }
+
+    /// 同じ枚数の別の画像に替えると、行には新しい画像（作り物が作った物）の縮小が入り、古い分は残らない（件数も見る）
+    func testThumbnailFollowsAReplacedImageWithTheSameCount() async throws {
+        let gate = ThumbnailGate()
+        let a = realPNG(1), b = realPNG(2)
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+        let id = app.store.items[0].id
+        app.answers.setDraft(Draft(images: [a]), for: id)
+        panel.open(id: id)
+        let detail = try XCTUnwrap(panel.detail)
+        let window = try mountDetail(app, panel, voice, height: 900, thumbnails: gate)
+        defer { window.isHidden = true }
+        func label(_ i: Int) -> String? { findMarks("mark.attach.thumb.\(i)", in: window).first?.accessibilityLabel }
+        let idA = try XCTUnwrap(detail.attachments.first).id
+        let tagAFound = await gate.waitForTag(of: a)
+        let tagA = try XCTUnwrap(tagAFound)
+        let shownA = await settle { label(0) == "shown:\(idA):\(tagA)" }
+        XCTAssertTrue(shownA, "先頭の縮小は、A から作った物")
+
+        detail.draft = Draft(images: [b])
+        let idB = try XCTUnwrap(detail.attachments.first).id
+        let tagBFound = await gate.waitForTag(of: b)
+        let tagB = try XCTUnwrap(tagBFound)
+        XCTAssertNotEqual(tagA, tagB, "作り物は、作るたびに別の画像を返す")
+        let shownB = await settle { label(0) == "shown:\(idB):\(tagB)" }
+        XCTAssertTrue(shownB, "同じ枚数の別の画像に替えると、B から作った縮小が入る（A の縮小は残らない）")
+        let count = await settle { findMarks("mark.attach.thumbs", in: window).first?.accessibilityLabel == "1" }
+        XCTAssertTrue(count, "縮小は、今の画像の数だけ残る（件数は 1）")
+    }
+
+    /// 縮小を作っている間に画像を替えても、後から届いた古い縮小は入らない（件数で見る）。
+    /// 前提の確かめ: 先の画像の作りが、本当に待ちに入ってから替える（作られないまま通らない）。放した後は、作りが終わって画面が受け取るまで待ってから見る
+    func testLateThumbnailOfAReplacedImageIsDropped() async throws {
+        let gate = ThumbnailGate()
+        let a = realPNG(1), b = realPNG(2)
+        await gate.hold(a)
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+        let id = app.store.items[0].id
+        app.answers.setDraft(Draft(images: [a]), for: id)
+        panel.open(id: id)
+        let detail = try XCTUnwrap(panel.detail)
+        let window = try mountDetail(app, panel, voice, height: 900, thumbnails: gate)
+        defer { window.isHidden = true }
+        func label(_ i: Int) -> String? { findMarks("mark.attach.thumb.\(i)", in: window).first?.accessibilityLabel }
+        let parked = await gate.waitUntilParked(a)
+        XCTAssertTrue(parked, "前提: A の縮小の作りが待ちに入った（空い枠のまま止まっている）")
+        XCTAssertEqual(label(0), "empty")
+
+        detail.draft = Draft(images: [b])   // A を替える（A の作りは、まだ止まっている）
+        let idB = try XCTUnwrap(detail.attachments.first).id
+        let tagBFound = await gate.waitForTag(of: b)
+        let tagB = try XCTUnwrap(tagBFound)
+        let shownB = await settle { label(0) == "shown:\(idB):\(tagB)" }
+        XCTAssertTrue(shownB, "B の縮小が入る")
+
+        await gate.release(a)   // 替えた後に、A の縮小が届く
+        let tagAFound = await gate.waitForTag(of: a)
+        XCTAssertNotNil(tagAFound, "前提: A の作りが終わった")
+        await pumpMainActor()   // A の結果を画面が受け取るまで進める
+        XCTAssertEqual(findMarks("mark.attach.thumbs", in: window).first?.accessibilityLabel, "1", "替えた後に届いた A の縮小は入らない（件数は 1 のまま）")
+        XCTAssertEqual(label(0), "shown:\(idB):\(tagB)", "行には、ずっと B の縮小")
+    }
+
+    /// 受け取った結果が描き直されるまで、main の走行を回す。「入らない」を見る試験は、出てこない物を待てないので、描き直しの機会を作ってから見る（約 0.2 秒。main を空けるための待ちで、結果の判定には使わない）
+    private func pumpMainActor() async {
+        for _ in 0..<10 { try? await Task.sleep(for: .milliseconds(20)) }
+    }
+
+    /// 大きい文字では、写真の行どうしの間が、行の中の間（8）より 12 以上広い（どの「外す」の物かを見分けられる）。普通の文字は、今のまま
+    func testPhotoRowsAreSeparatedMoreAtLargestText() async throws {
+        func gap(_ size: DynamicTypeSize) async throws -> CGFloat {
+            let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+            let id = app.store.items[0].id
+            app.answers.setDraft(Draft(images: [realPNG(1), realPNG(2)]), for: id)
+            panel.open(id: id)
+            let window = try mountDetail(app, panel, voice, width: 320, height: 900, size: size)
+            defer { window.isHidden = true }
+            let remove0 = await markRect("mark.attach.remove.0", in: window)
+            let thumb1 = await markRect("mark.attach.thumb.1", in: window)
+            let r0 = try XCTUnwrap(remove0)
+            let t1 = try XCTUnwrap(thumb1)
+            return t1.minY - r0.maxY
+        }
+        let normal = try await gap(.large)
+        let largest = try await gap(.accessibility5)
+        XCTAssertLessThan(normal, 20, "普通の文字: 写真の行どうしの間は、今のまま（行の中の間 8 に近い）")
+        XCTAssertGreaterThanOrEqual(largest, 20, "大きい文字: 写真の行どうしの間は、行の中の間（8）より 12 以上広い（実際 \(largest)）")
+    }
+
+    /// 縮小を載せてよいかの規則（読み終えた時点）: 取り消し・詳細が今のものでない・鍵・写真が無い、のどれでも載せない
+    func testAThumbnailIsAcceptedOnlyWhileItsPhotoIsCurrentAndUnlocked() async throws {
+        let (app, _, _, panel, _) = try await fixture([decisionItem("d0"), decisionItem("d1")])
+        let id = app.store.items[0].id
+        app.answers.setDraft(Draft(images: [realPNG(1)]), for: id)
+        panel.open(id: id)
+        let detail = try XCTUnwrap(panel.detail)
+        let photo = try XCTUnwrap(detail.attachments.first).id
+        XCTAssertTrue(AttachmentSection.acceptsThumbnail(photo, detail: detail, cancelled: false), "前提: 今の詳細で、鍵が無く、写真がある")
+        XCTAssertFalse(AttachmentSection.acceptsThumbnail(photo, detail: detail, cancelled: true), "取り消されたら載せない")
+        XCTAssertFalse(AttachmentSection.acceptsThumbnail(UUID(), detail: detail, cancelled: false), "写真が無い（別の id）なら載せない")
+        detail.removeAttachment(id: photo)
+        XCTAssertFalse(AttachmentSection.acceptsThumbnail(photo, detail: detail, cancelled: false), "外した写真は載せない")
+        app.answers.setDraft(Draft(images: [realPNG(2)]), for: id)
+        let kept = try XCTUnwrap(detail.attachments.first).id
+        panel.open(id: app.store.items[1].id)
+        XCTAssertFalse(detail.isCurrent, "前提: 別の判断待ちを開いた")
+        XCTAssertFalse(AttachmentSection.acceptsThumbnail(kept, detail: detail, cancelled: false), "今の詳細でなければ載せない")
+    }
+
+    func testAThumbnailIsNotAcceptedWhileTheQuestionIsLocked() async throws {
+        let (app, _, link, panel, _) = try await fixture([decisionItem("d0")])
+        let id = app.store.items[0].id
+        app.answers.setDraft(Draft(images: [realPNG(1)]), for: id)
+        panel.open(id: id)
+        let detail = try XCTUnwrap(panel.detail)
+        let photo = try XCTUnwrap(detail.attachments.first).id
+        XCTAssertTrue(AttachmentSection.acceptsThumbnail(photo, detail: detail, cancelled: false), "前提: 鍵が無い時は載せる")
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([decisionItem("d0", locked: true)])])))
+        let lockedNow = await settle { detail.locked }
+        XCTAssertTrue(lockedNow, "前提: 鍵が掛かった")
+        XCTAssertFalse(AttachmentSection.acceptsThumbnail(photo, detail: detail, cancelled: false), "鍵が掛かったら載せない")
+    }
+
+    /// 6秒ほど: 幅2つ × 大きさ3つの組ごとに、変えた後で行の位置が落ち着くまで待つ（待つ処理は状態を見て抜ける。決まった時間は待たない）
+    /// 続けて外して、戻しても、場所は動かず、押した所に別の写真の「外す」が来ない（幅 320・380、普通・アクセシビリティ 1・5）。
+    /// 外すでは、後ろの「外す」は上へ動かない（普通の文字では動かない）。戻すでは、押した「元に戻す」の所に、戻した写真の「外す」だけが来る
+    func testTwoRemovalsThenRestoreNeverMisdirectAPress() async throws {
+        func center(_ r: CGRect) -> CGPoint { CGPoint(x: r.midX, y: r.midY) }
+        for width: CGFloat in [320, 380] {
+            for size: DynamicTypeSize in [.large, .accessibility1, .accessibility5] {
+                let label = "\(width) 点・\(size)"
+                let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+                let id = app.store.items[0].id
+                app.answers.setDraft(Draft(images: [realPNG(1), realPNG(2), realPNG(3)]), for: id)
+                panel.open(id: id)
+                let detail = try XCTUnwrap(panel.detail)
+                let window = try mountDetail(app, panel, voice, width: width, height: 900, size: size)
+                defer { window.isHidden = true }
+                let a = detail.attachments[0].id, b = detail.attachments[1].id, c = detail.attachments[2].id
+                await attachmentLayoutSettled(in: window)
+
+                // 1. A を外す（A の「外す」を押す）
+                let pressARaw = await removeButtonRect(for: a, in: window)
+                let pressA = try XCTUnwrap(pressARaw, "前提: A の「外す」（\(label)）")
+                let cBefore1Raw = await removeButtonRect(for: c, in: window)
+                let cBefore1 = try XCTUnwrap(cBefore1Raw, "前提: C の「外す」（\(label)）")
+                detail.removeAttachment(id: a)
+                await attachmentLayoutSettled(in: window)
+                let shown12 = await markRect("mark.attach.restore", in: window)
+                XCTAssertNotNil(shown12, "外した行（元に戻す）が出た（\(label)）")
+                let cAfter1Raw = await removeButtonRect(for: c, in: window)
+                let cAfter1 = try XCTUnwrap(cAfter1Raw, "\(label): C の「外す」が測れる")
+                XCTAssertGreaterThanOrEqual(cAfter1.minY - cBefore1.minY, -1, "\(label): A を外して、C は上へ動かない")
+                if size == .large { XCTAssertEqual(cAfter1.minY, cBefore1.minY, accuracy: 1, "\(label): 普通の文字では、C は動かない") }
+                for other in [b, c] {
+                    if let rect = await removeButtonRect(for: other, in: window) {
+                        XCTAssertFalse(rect.contains(center(pressA)), "\(label): A を押した所に、別の写真の「外す」が来た")
+                    }
+                }
+
+                // 2. B を外す（B の「外す」を押す）
+                let pressBRaw = await removeButtonRect(for: b, in: window)
+                let pressB = try XCTUnwrap(pressBRaw, "前提: B の「外す」（\(label)）")
+                let cBefore2Raw = await removeButtonRect(for: c, in: window)
+                let cBefore2 = try XCTUnwrap(cBefore2Raw, "前提: C の「外す」（\(label)）")
+                detail.removeAttachment(id: b)
+                await attachmentLayoutSettled(in: window)
+                let shown13 = await markRect("mark.attach.restore", in: window)
+                XCTAssertNotNil(shown13, "B の「元に戻す」が出た（\(label)）")
+                let cAfter2Raw = await removeButtonRect(for: c, in: window)
+                let cAfter2 = try XCTUnwrap(cAfter2Raw, "\(label): C の「外す」が測れる")
+                XCTAssertGreaterThanOrEqual(cAfter2.minY - cBefore2.minY, -1, "\(label): B を外して、C は上へ動かない")
+                if let rect = await removeButtonRect(for: c, in: window) {
+                    XCTAssertFalse(rect.contains(center(pressB)), "\(label): B を押した所に、C の「外す」が来た")
+                }
+
+                // 3. 「元に戻す」（B を戻す）を押す: 押した所に、戻した B の「外す」以外は来ない
+                let restoreRectRaw = await markRect("mark.attach.restore", in: window)
+                let restoreRect = try XCTUnwrap(restoreRectRaw, "前提: 元に戻す（\(label)）")
+                detail.restoreAttachment()
+                await attachmentLayoutSettled(in: window)
+                XCTAssertNil(detail.removed, "\(label): 戻した")
+                let cAfter3Raw = await removeButtonRect(for: c, in: window)
+                let cAfter3 = try XCTUnwrap(cAfter3Raw, "\(label): C の「外す」が測れる")
+                if size == .large { XCTAssertEqual(cAfter3.minY, cBefore2.minY, accuracy: 1, "\(label): 普通の文字では、戻しても C は動かない") }
+                if let rect = await removeButtonRect(for: c, in: window) {
+                    XCTAssertFalse(rect.contains(center(restoreRect)), "\(label): 「元に戻す」を押した所に、C の「外す」が来た")
+                }
+                XCTAssertEqual(detail.attachments.map(\.id), [b, c], "\(label): 戻したのは B（場所は B の所）")
+            }
+        }
+    }
+
+    /// 真ん中を外して「元に戻す」の行が出ても、押した「外す」の所に、別の写真の「外す」が来ない（続けて押して、別の写真を外さない）。
+    /// 普通の文字では、3枚目の行は1点も動かない。アクセシビリティの大きさでは、後ろの行は上へ動かない（動く量は行の高さの差）
+    func testRestoreRowNeverPutsAnotherRemoveUnderThePressedOne() async throws {
+        for width: CGFloat in [320, 380] {
+            for size: DynamicTypeSize in [.large, .accessibility1, .accessibility5] {
+                let label = "\(width) 点・\(size)"
+                let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+                let id = app.store.items[0].id
+                app.answers.setDraft(Draft(images: [realPNG(1), realPNG(2), realPNG(3)]), for: id)
+                panel.open(id: id)
+                let detail = try XCTUnwrap(panel.detail)
+                let window = try mountDetail(app, panel, voice, width: width, height: 900, size: size)
+                defer { window.isHidden = true }
+                let middle = detail.attachments[1].id
+                let third = detail.attachments[2].id
+                let pressed = await removeButtonRect(for: middle, in: window)   // 押す所（外す前の、真ん中の「外す」）
+                let thirdBefore = await removeButtonRect(for: third, in: window)
+                detail.removeAttachment(id: middle)
+                XCTAssertNotNil(detail.removed, "前提: 真ん中を外した（\(label)）")
+                let restoreShown = await markRect("mark.attach.restore", in: window)   // 外した行が出てから測る（前の位置のまま測らない）
+                XCTAssertNotNil(restoreShown, "外した行（元に戻す）が出た（\(label)）")
+                let thirdAfter = await removeButtonRect(for: third, in: window)
+                guard let pressed, let thirdBefore, let thirdAfter else {
+                    XCTFail("\(label): 押す所と3枚目の「外す」の位置が測れる")
+                    continue
+                }
+                let moved = thirdAfter.minY - thirdBefore.minY
+                if size == .large {
+                    XCTAssertEqual(moved, 0, accuracy: 1, "\(label): 3枚目の行は動かない")
+                } else {
+                    XCTAssertGreaterThanOrEqual(moved, -1, "\(label): 後ろの行は上へ動かない（動いた量 \(moved)）")
+                }
+                let point = CGPoint(x: pressed.midX, y: pressed.midY)
+                for attachment in detail.attachments {
+                    guard let rect = await removeButtonRect(for: attachment.id, in: window) else { continue }
+                    XCTAssertFalse(rect.contains(point), "\(label): 押した所に、別の写真の「外す」が来た")
+                }
+            }
+        }
+    }
+
+    /// 外す（画像ごとの押すボタン）の位置を、その画像の id で見る（目印の文が id）
+    /// 添付の行の位置が動かなくなるまで待つ。変えた直後は、前の位置の印がまだ残っていて、settle はすぐ通ってしまうため
+    private func attachmentLayoutSettled(in window: UIWindow) async {
+        var last: [String] = []
+        var stable = 0
+        let deadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < deadline {
+            let now = allMarks(in: window)
+                .filter { $0.accessibilityIdentifier?.hasPrefix("mark.attach") == true }
+                .map { "\($0.accessibilityIdentifier ?? "")@\($0.convert($0.bounds, to: window).minY)" }
+            if now == last, !now.isEmpty { stable += 1; if stable >= 10 { return } } else { stable = 0; last = now }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    private func removeButtonRect(for id: UUID, in window: UIWindow) async -> CGRect? {
+        let text = id.uuidString
+        _ = await settle { allMarks(in: window).contains { $0.accessibilityIdentifier?.hasPrefix("mark.attach.remove.") == true && $0.accessibilityLabel == text } }
+        return allMarks(in: window).first { $0.accessibilityIdentifier?.hasPrefix("mark.attach.remove.") == true && $0.accessibilityLabel == text }
+            .map { $0.convert($0.bounds, to: window) }
+    }
+
+    private func allMarks(in view: UIView) -> [UIView] {
+        var found: [UIView] = view.accessibilityIdentifier == nil ? [] : [view]
+        for sub in view.subviews { found += allMarks(in: sub) }
+        return found
+    }
+
+    /// 選択肢と組の目印が、どれも 44 以上の高さ（普通の文字と、最大の文字の両方）
+    func testOptionAndGroupTargetsAreAtLeast44High() async throws {
+        let (app, _, _, panel, voice) = try await fixture([groupedItem()])
+        panel.open(id: app.store.items[0].id)
+        try XCTUnwrap(panel.detail).toggleGroup("g")
+        for size in [DynamicTypeSize.large, .accessibility5] {
+            let window = try mountDetail(app, panel, voice, width: 375, height: 900, size: size)
+            defer { window.isHidden = true }
+            for id in ["mark.option.0", "mark.option.1", "mark.group.1", "mark.groupchoice.1.0", "mark.groupchoice.1.1"] {
+                let rect = await markRect(id, in: window)
+                XCTAssertNotNil(rect, "\(size): \(id) が出る")
+                XCTAssertGreaterThanOrEqual(rect?.height ?? 0, leastTouch, "\(size): \(id) の高さ")
+                if size == .large {   // 普通の文字では、枠を含めて 44 ちょうど（大きすぎない）
+                    XCTAssertLessThanOrEqual(rect?.height ?? 1000, 46, "\(size): \(id) の高さが大きすぎる（44 から 46 まで）")
+                }
+                XCTAssertGreaterThanOrEqual(rect?.width ?? 0, leastTouch, "\(size): \(id) の幅（1文字の題でも）")
+            }
+        }
+    }
+
+    /// 長い題・長い補足: 普通の文字では、組の開閉は行の右のまま、題は折り返して全部出る（高さで見る）。アクセシビリティの大きさの時は、開閉は行の下
+    func testLongTitlesWrapBesideTheToggleAtNormalTextAndStackAtAccessibilitySizes() async throws {
+        let (app, _, _, panel, voice) = try await fixture([longTitleItem()])
+        panel.open(id: app.store.items[0].id)
+        let normal = try mountDetail(app, panel, voice, width: 375, height: 900)
+        defer { normal.isHidden = true }
+        let rowRect = await markRect("mark.option.0", in: normal)
+        let row = try XCTUnwrap(rowRect)
+        let toggleRect = await markRect("mark.group.0", in: normal)
+        let toggle = try XCTUnwrap(toggleRect)
+        XCTAssertGreaterThanOrEqual(row.height, 60, "普通の文字: 長い題は2行以上に折り返す（1行に切らない）")
+        XCTAssertLessThanOrEqual(row.maxX, toggle.minX + 1, "普通の文字: 開閉は行の右にあり、重ならない")
+        XCTAssertLessThan(toggle.minY, row.maxY, "普通の文字: 開閉は行と同じ段")
+        let plainRect = await markRect("mark.option.1", in: normal)
+        let plain = try XCTUnwrap(plainRect)
+        XCTAssertGreaterThanOrEqual(plain.height, 100, "普通の文字: 長い題と長い補足が、両方とも全部出る")
+
+        let largest = try mountDetail(app, panel, voice, width: 375, height: 900, size: .accessibility5)
+        defer { largest.isHidden = true }
+        let row2Rect = await markRect("mark.option.0", in: largest)
+        let row2 = try XCTUnwrap(row2Rect)
+        let toggle2Rect = await markRect("mark.group.0", in: largest)
+        let toggle2 = try XCTUnwrap(toggle2Rect)
+        XCTAssertGreaterThanOrEqual(toggle2.minY, row2.maxY - 1, "アクセシビリティの大きさ: 開閉は行の下に並ぶ")
+    }
+
+    /// 組の開閉の題: 閉じている時は「選択肢を開く」、開いている時は「選択肢を閉じる」（識別子は変えない）
+    func testGroupToggleTitleFollowsOpenState() async throws {
+        let (app, _, _, panel, voice) = try await fixture([groupedItem()])
+        panel.open(id: app.store.items[0].id)
+        let detail = try XCTUnwrap(panel.detail)
+        let window = try mountDetail(app, panel, voice, height: 900)
+        defer { window.isHidden = true }
+        _ = await markRect("mark.group.1", in: window)
+        XCTAssertEqual(findMarks("mark.group.1", in: window).first?.accessibilityLabel, "選択肢を開く")
+        detail.toggleGroup("g")
+        let shown = await settle { findMarks("mark.group.1", in: window).first?.accessibilityLabel == "選択肢を閉じる" }
+        XCTAssertTrue(shown, "開いたら「選択肢を閉じる」")
+        detail.toggleGroup("g")
+        let back = await settle { findMarks("mark.group.1", in: window).first?.accessibilityLabel == "選択肢を開く" }
+        XCTAssertTrue(back, "閉じたら「選択肢を開く」に戻る")
+    }
+
+    /// 選んだ選択肢の印は、見出しの1つだけ（画面は記号を足さない。見出しが印を持つ）
+    func testOneSelectionMarkInTheHeading() async throws {
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        let detail = try XCTUnwrap(panel.detail)
+        detail.toggle(option: "o1")
+        let window = try mountDetail(app, panel, voice, height: 900)
+        defer { window.isHidden = true }
+        _ = await markRect("mark.option.0", in: window)
+        let shown = try XCTUnwrap(findMarks("mark.option.0", in: window).first?.accessibilityLabel)
+        XCTAssertEqual(shown, detail.optionRows[0].heading, "見出しの文が、そのまま出る")
+        XCTAssertEqual(shown.filter { "✓☑☐".contains($0) }.count, 1, "印は1つだけ: \(shown)")
+    }
+
+    /// 普通の文字・幅 375: 選択肢の行と組の開閉は横に並ぶ。目印は、どちらも1つだけ（ViewThatFits の両方が出ない）
+    func testRowAndGroupToggleSideBySideAtNormalSize() async throws {
+        let (app, _, _, panel, voice) = try await fixture([groupedItem()])
+        panel.open(id: app.store.items[0].id)
+        try XCTUnwrap(panel.detail).toggleGroup("g")
+        let window = try mountDetail(app, panel, voice, width: 375, height: 900)
+        defer { window.isHidden = true }
+        let choice = await markRect("mark.option.1", in: window)
+        let toggle = await markRect("mark.group.1", in: window)
+        XCTAssertEqual(findMarks("mark.option.1", in: window).count, 1, "選択肢の行は1つだけ")
+        XCTAssertEqual(findMarks("mark.group.1", in: window).count, 1, "組の開閉は1つだけ")
+        let c = try XCTUnwrap(choice), t = try XCTUnwrap(toggle)
+        XCTAssertEqual(c.minY, t.minY, accuracy: 1, "横に並ぶ（上がそろう）")
+        XCTAssertGreaterThanOrEqual(t.minX, c.maxX - 1, "開閉は行の右")
+    }
+
+    /// アクセシビリティの大きさ・幅 320: 選択肢の行と組の開閉は縦に並ぶ。画面からはみ出さない。目印は1つだけ
+    func testRowAndGroupToggleStackAtAccessibilitySizesAndNarrowWidth() async throws {
+        let (app, _, _, panel, voice) = try await fixture([groupedItem()])
+        panel.open(id: app.store.items[0].id)
+        try XCTUnwrap(panel.detail).toggleGroup("g")
+        let window = try mountDetail(app, panel, voice, width: 320, height: 900, size: .accessibility5)
+        defer { window.isHidden = true }
+        let choice = await markRect("mark.option.1", in: window)
+        let toggle = await markRect("mark.group.1", in: window)
+        XCTAssertEqual(findMarks("mark.option.1", in: window).count, 1)
+        XCTAssertEqual(findMarks("mark.group.1", in: window).count, 1)
+        let c = try XCTUnwrap(choice), t = try XCTUnwrap(toggle)
+        XCTAssertGreaterThanOrEqual(t.minY, c.maxY - 1, "縦に並ぶ（開閉は行の下）")
+        XCTAssertEqual(t.minX, c.minX, accuracy: 1, "左をそろえる")
+        XCTAssertLessThanOrEqual(c.maxX, window.bounds.maxX, "選択肢の行は画面からはみ出さない")
+        XCTAssertLessThanOrEqual(t.maxX, window.bounds.maxX, "開閉は画面からはみ出さない")
+        XCTAssertGreaterThanOrEqual(c.height, leastTouch, "縦に並んでも、押せる高さは 44 以上")
+    }
+
+    /// 添付の「写真を選ぶ」「カメラで撮る」と、画像ごとの「外す」: 普通の文字は横、アクセシビリティの大きさで幅 320 は縦。外すは 44 以上
+    func testAttachmentButtonsSideBySideNormalAndStackedAtAccessibilitySizes() async throws {
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+        let id = app.store.items[0].id
+        app.answers.setDraft(Draft(images: [png, png]), for: id)
+        panel.open(id: id)
+        let normal = try mountDetail(app, panel, voice, width: 375, height: 900)
+        defer { normal.isHidden = true }
+        let photo = await markRect("mark.attach.photo", in: normal)
+        let camera = await markRect("mark.attach.camera", in: normal)
+        let p = try XCTUnwrap(photo), k = try XCTUnwrap(camera)
+        XCTAssertEqual(p.minY, k.minY, accuracy: 1, "普通の文字・幅 375: 2つは横に並ぶ")
+        XCTAssertGreaterThanOrEqual(k.minX, p.maxX - 1)
+        let remove = await markRect("mark.attach.remove.1", in: normal)
+        XCTAssertGreaterThanOrEqual(remove?.height ?? 0, leastTouch, "外すは押せる高さ 44 以上（枠を含めた大きさ）")
+        XCTAssertLessThanOrEqual(remove?.height ?? 1000, 46, "外すの高さは 44 から 46 まで（大きすぎない）")
+        XCTAssertGreaterThanOrEqual(remove?.width ?? 0, leastTouch, "外すは押せる幅 44 以上")
+        XCTAssertEqual(findMarks("mark.attach.remove.1", in: normal).count, 1)
+
+        let narrow = try mountDetail(app, panel, voice, width: 320, height: 900, size: .accessibility5)
+        defer { narrow.isHidden = true }
+        let photo2 = await markRect("mark.attach.photo", in: narrow)
+        let camera2 = await markRect("mark.attach.camera", in: narrow)
+        let p2 = try XCTUnwrap(photo2), k2 = try XCTUnwrap(camera2)
+        XCTAssertGreaterThanOrEqual(k2.minY, p2.maxY - 1, "アクセシビリティの大きさ・幅 320: 縦に並ぶ")
+        XCTAssertLessThanOrEqual(k2.maxX, narrow.bounds.maxX, "はみ出さない")
+        XCTAssertEqual(findMarks("mark.attach.photo", in: narrow).count, 1)
+        XCTAssertEqual(findMarks("mark.attach.camera", in: narrow).count, 1)
+    }
+
+}
+
+/// 縮小の作り物: 試験が、終わる時を決める（hold で止め、release で進める）。作った画像の印を、データごとに覚える。作った画像は試験の間ずっと持つ（印の番号が、解放の後に再利用されないように）
+actor ThumbnailGate: ThumbnailMaking {
+    private var held: Set<Data> = []
+    private var waiting: [Data: [CheckedContinuation<Void, Never>]] = [:]
+    private var tags: [Data: String] = [:]
+    private var made: [UIImage] = []
+
+    func hold(_ data: Data) { held.insert(data) }
+
+    func release(_ data: Data) {
+        held.remove(data)
+        for resume in waiting.removeValue(forKey: data) ?? [] { resume.resume() }
+    }
+
+    private func wait(_ data: Data) async {
+        guard held.contains(data) else { return }
+        await withCheckedContinuation { waiting[data, default: []].append($0) }
+    }
+
+    /// 縮小を返す（ThumbnailMaking）。待つ物なら、解放されるまで止まる。返す画像は、呼ぶたびに新しい物
+    func make(_ data: Data) async -> UIImage? {
+        await wait(data)
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { ctx in
+            UIColor.systemTeal.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+        made.append(image)
+        tags[data] = "\(ObjectIdentifier(image))"
+        return image
+    }
+
+    /// 作り物が、このデータの縮小を作って止まっている（待ちに入った）のを待つ。最大 3 秒。入ったら true
+    func waitUntilParked(_ data: Data) async -> Bool {
+        for _ in 0..<150 {
+            if !(waiting[data]?.isEmpty ?? true) { return true }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return false
+    }
+
+    /// データから作った画像の印（作り終えた後にだけ、値が出る）
+    func tag(of data: Data) -> String? { tags[data] }
+
+    /// 作り終えるまで待つ（作り物が作り終えた時の印。最大 3 秒）
+    func waitForTag(of data: Data) async -> String? {
+        for _ in 0..<150 {
+            if let tag = tags[data] { return tag }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return nil
     }
 }
 

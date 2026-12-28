@@ -268,7 +268,7 @@ import IkesuProtocol
         let hideFrame = hide.convert(hide.bounds, to: window)
         let handleFrame = handle.convert(handle.bounds, to: window)
         let keyFrame = key.convert(key.bounds, to: window)
-        XCTAssertGreaterThanOrEqual(hideFrame.width, 44, "閉じるの当たりの幅が 44 未満")
+        XCTAssertGreaterThanOrEqual(hideFrame.width, leastTouch, "閉じるの当たりの幅が 44 未満")
         XCTAssertGreaterThanOrEqual(hideFrame.height, 28, "閉じるの当たりの高さが 28 未満（HIG の最小）")
         XCTAssertFalse(hideFrame.intersects(handleFrame), "閉じるの当たりが、取っ手と重なっている（閉じる \(hideFrame)・取っ手 \(handleFrame)）")
         XCTAssertFalse(hideFrame.intersects(keyFrame), "閉じるの当たりが、下のキーと重なっている（閉じる \(hideFrame)・キー \(keyFrame)）")

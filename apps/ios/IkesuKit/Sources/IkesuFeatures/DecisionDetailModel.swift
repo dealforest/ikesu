@@ -3,6 +3,19 @@ import Observation
 import IkesuProtocol
 import IkesuCore
 import IkesuLink
+/// 添付の1枚（id は Draft.imageIds のもの。画面の行を見分ける）
+public struct AttachmentItem: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let data: Data
+}
+
+/// 添付の並びの1か所。外す・戻すでは、場所は動かさず、中身だけがその場で替わる（押した所に、別の写真のボタンを来させない）
+public enum AttachmentSlot: Equatable, Sendable {
+    case image(UUID)
+    case restore(UUID)   // 直前に外した1枚（「元に戻す」がある）
+    case gone(UUID)      // その前に外した物（写真の中身は持たない。場所だけ）
+}
+
 /// 判断待ちの1件の詳細（設計 6.1・6.7・7.6）。作るのは DecisionsPanelModel だけ。`panel.detail === self` が「今の詳細か」の1つの判定
 @MainActor @Observable public final class DecisionDetailModel {
     @ObservationIgnored let app: AppModel
@@ -43,7 +56,8 @@ import IkesuLink
         app.store.items.first(where: { $0.id == decisionId }) ?? app.answers.submittedDecision(for: decisionId)
     }
     /// 今の詳細か（panel.detail === self の1つの判定。パネルが無くなった後は、今の詳細ではない）
-    private var isCurrent: Bool { panel?.detail === self }
+    /// 今の詳細か（閉じた・替えた後の古い詳細では false）。画面が、遅れて届いた結果を入れる前に見る
+    public var isCurrent: Bool { panel?.detail === self }
     private var operable: Bool { app.connections.sources[source]?.auth == .operable }
     private var connected: Bool {
         guard let auth = app.connections.sources[source]?.auth else { return false }
@@ -218,22 +232,94 @@ import IkesuLink
             if let rejection = Attachment.check(count: next.images.count, bytes: data.count) {
                 attachmentError = Attachment.message(rejection)
             } else {
+                var slots = attachmentSlots
                 next.appendImage(data)
+                if let r = removed {   // 別の画像を足した: 取り消しの1枚は、もう戻せない（場所だけ残す）
+                    for i in slots.indices where slots[i] == .restore(r.id) { slots[i] = .gone(r.id) }
+                }
+                if let added = next.imageIds.last { slots.append(.image(added)) }
+                slotState = slots
+                removed = nil
                 app.answers.setDraft(next, for: decisionId)
             }
         }
     }
     var attachmentLimit: Int = Attachment.maxBytes   // prepare に渡す上限。変えるのは試験だけ（小さくして、変えた後に超える場合を作る）
-    /// 添付を1枚外す（canEdit のときだけ。文は消す）
-    public func removeAttachment(at index: Int) {
+    /// 今の下書きの添付（並びは下書きの並びどおり。読む時に何も書き換えない）。行の識別子は id で、画像と一緒に動く
+    public var attachments: [AttachmentItem] {
+        zip(draft.imageIds, draft.images).map { AttachmentItem(id: $0.0, data: $0.1) }
+    }
+    /// 添付を1枚外す（id で選ぶ。canEdit のときだけ。文は消す。無い id は何もしない）。その場所は「元に戻す」の行になり、前の「元に戻す」は場所だけ残して中身を捨てる
+    public func removeAttachment(id: UUID) {
         guard canEdit else { return }
         attachmentError = nil
         var next = app.answers.draft(for: decisionId)
-        guard next.imageIds.indices.contains(index) else { return }
-        next.removeImage(id: next.imageIds[index])
+        guard let taken = next.removeImage(id: id) else { return }
+        var slots = attachmentSlots
+        guard let at = slots.firstIndex(of: .image(id)) else { return }
+        for i in slots.indices {
+            if case .restore(let previous) = slots[i] { slots[i] = .gone(previous) }
+        }
+        slots[at] = .restore(id)
+        slotState = slots
+        removed = RemovedAttachment(id: id, data: taken.data)   // 直前の1枚だけ持つ（前のは捨てる）
         app.answers.setDraft(next, for: decisionId)
     }
+    /// 「元に戻す」: 直前に外した1枚を、元の id と、その場所（前にある写真の数の位置）へ戻す。今の詳細で、足せる時（canAddImage）だけ。それ以外は何もせず、removed は残す
+    public func restoreAttachment() {
+        guard isCurrent, canAddImage, let r = removed else { return }
+        var slots = attachmentSlots
+        guard let at = slots.firstIndex(of: .restore(r.id)) else { return }
+        let place = slots[..<at].filter { if case .image = $0 { return true } else { return false } }.count
+        var next = app.answers.draft(for: decisionId)
+        next.insertImage(r.data, id: r.id, at: place)
+        slots[at] = .image(r.id)
+        slotState = slots
+        removed = nil
+        app.answers.setDraft(next, for: decisionId)
+    }
+    /// 添付の並び（画面が読む物）。下書きと必ず合わせる（読む時に、下書きの写真の並びと、外した1枚の有無から作る）
+    public var attachmentSlots: [AttachmentSlot] {
+        Self.reconciled(slotState, imageIds: draft.imageIds, restoring: removed?.id)
+    }
+    /// 並びを下書きに合わせる（純粋）。下書きに無い写真は出さず、並びに無い写真は最後に足す。戻せる1枚（restoring）以外の「戻す」は出さない。「外した」の場所は残す
+    static func reconciled(_ slots: [AttachmentSlot], imageIds: [UUID], restoring: UUID?) -> [AttachmentSlot] {
+        var out: [AttachmentSlot] = []
+        var placed = Set<UUID>()
+        for slot in slots {
+            switch slot {
+            case .image(let id):
+                guard imageIds.contains(id), placed.insert(id).inserted else { continue }
+                out.append(slot)
+            case .restore(let id):
+                guard id == restoring, placed.insert(id).inserted else { continue }
+                out.append(slot)
+            case .gone:
+                out.append(slot)
+            }
+        }
+        for id in imageIds where !placed.contains(id) { out.append(.image(id)) }
+        return out
+    }
+    /// 「写真を選ぶ」「カメラで撮る」を押した時だけ、外した物の場所（.gone）を片付ける（選ぶ画面が前に出るので、動いても押し間違えない。.restore は残す）
+    public func clearGone() {
+        slotState = attachmentSlots.filter { if case .gone = $0 { return false } else { return true } }
+    }
+    /// 取り消し用の1枚と、外した場所を消す（詳細を離れる・① の切れた・鍵・送る時に呼ぶ。下書きは消さない）
+    func discardTransient() {
+        removed = nil
+        slotState = []
+    }
     public private(set) var attachmentError: String?
+    /// 直前に外した1枚（「元に戻す」の材料）。足した時・送った時・詳細を離れた時・① で消える（直前の1枚だけ）
+    public private(set) var removed: RemovedAttachment?
+    /// 外した1枚の、元の id と中身（場所は、並び（attachmentSlots）が持つ）
+    public struct RemovedAttachment: Equatable, Sendable {
+        public let id: UUID
+        public let data: Data
+    }
+    /// 添付の並びの元（画面に出す前の物。読む時は attachmentSlots が下書きに合わせる）
+    private var slotState: [AttachmentSlot] = []
     /// 「カメラで撮る」を押したが、カメラが許可されていない（画面が CameraAccess.isDenied を見て、撮る画面を出さずに呼ぶ）。自分が今の詳細なら、attachmentError を「カメラが許可されていません。設定アプリで、ikesu のカメラを許可してください。」（設計 6.7。登録の画面と同じ文）にする。消える時は、ほかの attachmentError と同じ
     public func cameraDenied() {
         guard isCurrent else { return }
@@ -259,7 +345,12 @@ import IkesuLink
             retryUnknownAnswer(sequence)
             return
         }
-        if app.answers.submit(decision: d) == nil, case .failed = status { failureNotice += 1 }   // 送れなかった（空・上限超え）で、失敗の文が出た時だけ数える。画面は、同じ文のままでも、失敗の文まで動かす
+        if app.answers.submit(decision: d) == nil {
+            // 送れなかった（空・上限超え）: 取り消しの1枚は残す（直して送り直せるように）。失敗の文が出た時だけ数える
+            if case .failed = status { failureNotice += 1 }   // 画面は、同じ文のままでも、失敗の文まで動かす
+        } else {
+            discardTransient()   // 本当に送った: 取り消しの1枚は消す（送った中身に、戻す物は残さない）
+        }
     }
     /// 「あとで」。answers.later が true を返したときだけ、一覧へ戻る（判断待ちは一覧に残る）。false なら詳細のまま
     public func later() {

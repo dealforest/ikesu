@@ -150,7 +150,7 @@ struct HookRecognitionSteps: RecognitionSteps {
             // 途中の文字は、入力が終わるまで見回る（行が増えた分だけ送る）。試験は、1つ目を画面で見てから2つ目を書き足せる
             let watch = Task { try await self.sendNewPartials(onPiece) }
             for await _ in inputsEnded.stream {}
-            // 録音が止まった・取り消された後は、見回りを必ず止めてから進む（次の録音に前の行を混ぜない）
+            // 録音が止まった・取り消された後は、見回りを必ず止めてから進む（次の録音に前の行を混ぜない）。止め忘れても画面の試験では分からない。ここで必ず止める
             watch.cancel()
             do { try await watch.value } catch is CancellationError {}
         }
