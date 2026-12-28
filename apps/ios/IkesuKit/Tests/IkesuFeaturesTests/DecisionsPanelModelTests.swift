@@ -50,6 +50,13 @@ private func mediaItem(_ key: String, name: String = "a.png", kind: String = "im
     func commentClosed(decisionId: String) { closed.append(decisionId) }
 }
 
+/// パネルが開いた時に、一覧を差し替える観察者（ベルの試験用）
+@MainActor private final class ShowReplacesList: DecisionsObserving {
+    var onShow: (() -> Void)?
+    func decisionsOrAnswersChanged(result: AnswerEvent?) {}
+    func panelShownChanged(_ shown: Bool) { if shown { onShow?() } }
+}
+
 /// 条件を待つ（AppModelTests の waitFor と同じ。失敗した行を報告する）
 @MainActor private func waitLine(_ line: Int, _ cond: () -> Bool) async throws {
     do { try await waitFor(cond) } catch {
@@ -2180,6 +2187,61 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
     }
 
     // 1通の上限を超える回答は、送らず .failed にする（小さい上限での試験は IkesuLinkTests/AnswerLimitTests。ここでは、失敗の表示だけを見る: testAnswerFailedWithEmptyShowsPCTextAndNoSecondTry）
+
+    // MARK: ベル（bellTapped）
+
+    @MainActor func testBellWithNoDecisionShowsTheList() async throws {
+        let (app, _, _, panel) = try await panelFixture([])
+        panel.bellTapped()
+        XCTAssertTrue(app.ui.showDecisions)
+        XCTAssertNil(panel.detail, "0件は一覧（開く物が無い）")
+    }
+
+    @MainActor func testBellWithOneDecisionOpensItDirectly() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("d1")])
+        panel.bellTapped()
+        XCTAssertTrue(app.ui.showDecisions)
+        XCTAssertEqual(panel.detail?.decisionId, "A~d1", "1件なら、その詳細を直に開く")
+    }
+
+    @MainActor func testBellWithTwoDecisionsShowsTheListOnly() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("d1"), decision("d2")])
+        panel.bellTapped()
+        XCTAssertTrue(app.ui.showDecisions)
+        XCTAssertNil(panel.detail, "2件以上は一覧だけ（勝手に開かない）")
+    }
+
+    @MainActor func testBellWhileShowingHidesAndOpensNothing() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("d1")])
+        app.setDecisionsShown(true)
+        panel.bellTapped()
+        XCTAssertFalse(app.ui.showDecisions, "出ている時のベルは閉じるだけ")
+        XCTAssertNil(panel.detail, "閉じる時に、詳細を開かない")
+    }
+
+    @MainActor func testBellOnOneLockedDecisionOpensTheLockedDetail() async throws {
+        let (app, w) = startedApp()
+        let link = try await addHandshaken(app, w, machineOf("A"))
+        link.emit(.message(jmsg("notice", ["decisions": .array([decision("d1")])])))
+        try await waitLine(#line) { app.store.items.count == 1 }
+        let panel = DecisionsPanelModel(app: app)
+        panel.bellTapped()
+        XCTAssertTrue(app.ui.showDecisions)
+        XCTAssertEqual(panel.detail?.decisionId, "A~d1", "鍵のかかった1件も直に開く（中身は出さない表示）")
+        XCTAssertEqual(panel.detail?.locked, true)
+    }
+
+    /// 押した後で、パネルを開く所で一覧を差し替える（id を押した時に読んでいれば、押した時の質問を開く。読み直すと、差し替えた別の質問を開いてしまう）
+    @MainActor func testBellDoesNotRereadTheIdAfterThePanelOpens() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("a")])
+        let spy = ShowReplacesList()
+        app.register(decisions: spy)
+        // 差し替えは同じ場で行う（link.emit は後で届くので、開く判断より後になってしまう）
+        spy.onShow = { app.store.applySnapshot(source: "A", machineName: "A", message: snapshot([decision("b")])) }
+        panel.bellTapped()
+        XCTAssertTrue(app.ui.showDecisions)
+        XCTAssertNil(panel.detail, "押した時の A は、もう一覧に無い。差し替えた B も開かず、一覧を出す")
+    }
 
     @MainActor func testAllowTextFalseHidesCommentVoiceAndAttachments() async throws {
         let (_, _, _, panel) = try await panelFixture([decision("d1", allowText: false)])

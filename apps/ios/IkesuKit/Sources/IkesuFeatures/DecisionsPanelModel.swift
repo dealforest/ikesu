@@ -56,6 +56,13 @@ import IkesuLink
         return "接続済みの PC に\n判断待ちはありません"   // 途中で折れないよう、切れ目を決めて置く
     }
     public private(set) var detail: DecisionDetailModel?
+    /// ベルを押した時の入口（1つだけ）。出ていれば閉じる。出ていなければ、判断待ちがちょうど1件の時は、その詳細を直に開く（id は押した時に1回だけ読む。出した後に読み直さない）。0件・2件以上は、一覧が出る
+    public func bellTapped() {
+        if app.ui.showDecisions { app.setDecisionsShown(false); return }
+        let only: String? = app.store.items.count == 1 ? app.store.items[0].id : nil
+        app.setDecisionsShown(true)
+        if let only { open(id: only) }
+    }
     /// 一覧に無い id は、何もしない（詳細を開かず、前の詳細も閉じない）。今の詳細と同じ id も、何もしない（一覧が変わっても、開いている詳細を作り直さない）。前の詳細は、別の id に替える所で離す（取得の停止と detailLeft）
     public func open(id: String) {
         guard app.store.ids.contains(id) else { return }
