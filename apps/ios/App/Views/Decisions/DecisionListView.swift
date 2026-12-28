@@ -7,46 +7,51 @@ struct DecisionListView: View {
 
     var body: some View {
         let rows = panel.rows
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                if let note = panel.disconnectedNote {
+        List {
+            if let note = panel.disconnectedNote {
+                Section {
                     Text(note)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
                 }
-                if rows.isEmpty {
-                    Text("判断待ちはありません")
-                        .font(.body)
-                        .foregroundStyle(.secondary)
-                }
+            }
+            if rows.isEmpty {
+                ContentUnavailableView("判断待ちはありません", systemImage: "checkmark.circle")
+            } else {
                 ForEach(indexedRows(rows)) { keyed in
                     Button {
                         panel.open(id: keyed.row.id)
                     } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(keyed.row.heading)
-                                .font(.headline)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            if !keyed.row.place.isEmpty {
-                                Text(keyed.row.place)
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(keyed.row.heading)
+                                    .font(.headline)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                if !keyed.row.place.isEmpty {
+                                    Text(keyed.row.place)
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                }
+                                if let question = keyed.row.questionLabel {
+                                    Text(question)
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
-                            if let question = keyed.row.questionLabel {
-                                Text(question)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .foregroundStyle(.tertiary)
                         }
+                        .frame(minHeight: 44)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("decisions.row.\(keyed.row.id)")
                 }
             }
-            .padding()
         }
+        .listStyle(.insetGrouped)
     }
 
     private func indexedRows(_ rows: [DecisionsPanelModel.Row]) -> [IndexedRow] {

@@ -3,8 +3,8 @@ import IkesuLink
 import IkesuCore
 import IkesuFeatures
 
-/// 判断待ちのパネル。中身のいちばん上に自分の1行（戻る・件数・エラーの帯）を置き、その下に一覧か詳細のどちらかを出す。
-/// NavigationStack・toolbar は使わない。
+/// 判断待ちのパネル。広い幅は、中身のいちばん上に1行（戻る／閉じる・件数）、その下にエラーの帯、そのまた下に一覧か詳細。
+/// 狭い幅は DecisionsNarrowPanel（NavigationStack）。
 struct DecisionsPanel: View {
     let app: AppModel
     let panel: DecisionsPanelModel
@@ -21,23 +21,11 @@ struct DecisionsPanel: View {
         .background(TestMark(id: "mark.decisions.panel"))
     }
 
-    /// 中身（目印は、この外側に付ける）
+    /// 広い幅の中身（目印は、この外側に付ける）
     private var content: some View {
         VStack(spacing: 0) {
             topBar
-            if let banner = app.ui.banner {
-                HStack(alignment: .top) {
-                    Text(banner.text)
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                        .textSelection(.enabled)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("decisions.banner")
-                    Spacer()
-                    Button("閉じる") { app.dismissBanner() }
-                }
-                .padding(.horizontal)
-            }
+            PanelBanner(app: app)
             if let detail = panel.detail {
                 DecisionDetailView(app: app, detail: detail, voice: voice)
                     .id(ObjectIdentifier(detail))
@@ -47,20 +35,25 @@ struct DecisionsPanel: View {
         }
     }
 
+    /// 詳細が出ている時は「戻る」（decisions.back）、一覧の時は「閉じる」（decisions.close）
     private var topBar: some View {
         HStack {
+            let shownDetail = panel.detail != nil
             Button {
                 switch panel.back() {
-                case .toList: panel.closeDetail()
+                case .toList: if let shown = panel.detail { panel.closeDetail(shown) }   // 詳細を閉じる入口は closeDetail(_:) の1つ
                 case .nothing: app.setDecisionsShown(false)
                 case .closeSettings: app.closeSettings()
                 }
             } label: {
-                Label("戻る", systemImage: "chevron.backward")
+                Image(systemName: shownDetail ? "chevron.backward" : "xmark")
+                    .frame(minWidth: 44, minHeight: 44)
             }
-            .accessibilityIdentifier("decisions.back")
+            .buttonStyle(.glass)
+            .accessibilityLabel(shownDetail ? "戻る" : "閉じる")
+            .accessibilityIdentifier(shownDetail ? "decisions.back" : "decisions.close")
             Spacer()
-            if panel.detail == nil {
+            if !shownDetail {
                 Text("判断待ち \(panel.count) 件")
                     .font(.headline)
                     .accessibilityIdentifier("decisions.count")
