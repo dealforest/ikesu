@@ -1893,6 +1893,169 @@ import IkesuFeatures
         }
         return false
     }
+    // MARK: 選択肢と添付（P9a）: 押せる大きさ・横と縦の並び・印は1つ・組の開閉の題
+
+    /// 組を持つ選択肢の判断待ち。行0は普通の選択肢、行1は組 g の選択肢2つ（行1の組は「選択肢を開く」）
+    private func groupedItem() -> JSONValue {
+        let options: JSONValue = .array([
+            .object(["id": .string("o1"), "label": .string("普通")]),
+            .object(["id": .string("g1"), "label": .string("任せる A"), "group": .string("g"), "group_label": .string("任せる"), "choice_label": .string("A")]),
+            .object(["id": .string("g2"), "label": .string("任せる B"), "group": .string("g"), "group_label": .string("任せる"), "choice_label": .string("B")]),
+        ])
+        guard case .object(var fields) = decisionItem("d0") else { return decisionItem("d0") }
+        fields["options"] = options
+        return .object(fields)
+    }
+
+    /// 目印の枠（窓の座標）。出るまで待つ。無ければ nil
+    private func markRect(_ id: String, in window: UIWindow) async -> CGRect? {
+        _ = await testMarkAppears(id, in: window)
+        return findMarks(id, in: window).first.map { $0.convert($0.bounds, to: window) }
+    }
+
+    /// 写真（中身は見ない。添付の枚数と並びだけを見る）
+    private var png: Data { Data([1, 2, 3]) }
+
+    /// 選択肢と組の目印が、どれも 44 以上の高さ（普通の文字と、最大の文字の両方）
+    func testOptionAndGroupTargetsAreAtLeast44High() async throws {
+        let (app, _, _, panel, voice) = try await fixture([groupedItem()])
+        panel.open(id: app.store.items[0].id)
+        try XCTUnwrap(panel.detail).toggleGroup("g")
+        for size in [DynamicTypeSize.large, .accessibility5] {
+            let window = try mountDetail(app, panel, voice, width: 375, height: 900, size: size)
+            defer { window.isHidden = true }
+            for id in ["mark.option.0", "mark.option.1", "mark.group.1", "mark.groupchoice.1.0", "mark.groupchoice.1.1"] {
+                let rect = await markRect(id, in: window)
+                XCTAssertNotNil(rect, "\(size): \(id) が出る")
+                XCTAssertGreaterThanOrEqual(rect?.height ?? 0, 44, "\(size): \(id) の高さ")
+            }
+        }
+    }
+
+    /// 組の開閉の題: 閉じている時は「選択肢を開く」、開いている時は「選択肢を閉じる」（識別子は変えない）
+    func testGroupToggleTitleFollowsOpenState() async throws {
+        let (app, _, _, panel, voice) = try await fixture([groupedItem()])
+        panel.open(id: app.store.items[0].id)
+        let detail = try XCTUnwrap(panel.detail)
+        let window = try mountDetail(app, panel, voice, height: 900)
+        defer { window.isHidden = true }
+        _ = await markRect("mark.group.1", in: window)
+        XCTAssertEqual(findMarks("mark.group.1", in: window).first?.accessibilityLabel, "選択肢を開く")
+        detail.toggleGroup("g")
+        let shown = await settle { findMarks("mark.group.1", in: window).first?.accessibilityLabel == "選択肢を閉じる" }
+        XCTAssertTrue(shown, "開いたら「選択肢を閉じる」")
+        detail.toggleGroup("g")
+        let back = await settle { findMarks("mark.group.1", in: window).first?.accessibilityLabel == "選択肢を開く" }
+        XCTAssertTrue(back, "閉じたら「選択肢を開く」に戻る")
+    }
+
+    /// 選んだ選択肢の印は、見出しの1つだけ（画面は記号を足さない。見出しが印を持つ）
+    func testOneSelectionMarkInTheHeading() async throws {
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        let detail = try XCTUnwrap(panel.detail)
+        detail.toggle(option: "o1")
+        let window = try mountDetail(app, panel, voice, height: 900)
+        defer { window.isHidden = true }
+        _ = await markRect("mark.option.0", in: window)
+        let shown = try XCTUnwrap(findMarks("mark.option.0", in: window).first?.accessibilityLabel)
+        XCTAssertEqual(shown, detail.optionRows[0].heading, "見出しの文が、そのまま出る")
+        XCTAssertEqual(shown.filter { "✓☑☐".contains($0) }.count, 1, "印は1つだけ: \(shown)")
+    }
+
+    /// 普通の文字・幅 375: 選択肢の行と組の開閉は横に並ぶ。目印は、どちらも1つだけ（ViewThatFits の両方が出ない）
+    func testRowAndGroupToggleSideBySideAtNormalSize() async throws {
+        let (app, _, _, panel, voice) = try await fixture([groupedItem()])
+        panel.open(id: app.store.items[0].id)
+        try XCTUnwrap(panel.detail).toggleGroup("g")
+        let window = try mountDetail(app, panel, voice, width: 375, height: 900)
+        defer { window.isHidden = true }
+        let choice = await markRect("mark.option.1", in: window)
+        let toggle = await markRect("mark.group.1", in: window)
+        XCTAssertEqual(findMarks("mark.option.1", in: window).count, 1, "選択肢の行は1つだけ")
+        XCTAssertEqual(findMarks("mark.group.1", in: window).count, 1, "組の開閉は1つだけ")
+        let c = try XCTUnwrap(choice), t = try XCTUnwrap(toggle)
+        XCTAssertEqual(c.minY, t.minY, accuracy: 1, "横に並ぶ（上がそろう）")
+        XCTAssertGreaterThanOrEqual(t.minX, c.maxX - 1, "開閉は行の右")
+    }
+
+    /// 最大の文字・幅 320: 選択肢の行と組の開閉は縦に並ぶ。画面からはみ出さない。目印は1つだけ
+    func testRowAndGroupToggleStackAtLargestTextAndNarrowWidth() async throws {
+        let (app, _, _, panel, voice) = try await fixture([groupedItem()])
+        panel.open(id: app.store.items[0].id)
+        try XCTUnwrap(panel.detail).toggleGroup("g")
+        let window = try mountDetail(app, panel, voice, width: 320, height: 900, size: .accessibility5)
+        defer { window.isHidden = true }
+        let choice = await markRect("mark.option.1", in: window)
+        let toggle = await markRect("mark.group.1", in: window)
+        XCTAssertEqual(findMarks("mark.option.1", in: window).count, 1)
+        XCTAssertEqual(findMarks("mark.group.1", in: window).count, 1)
+        let c = try XCTUnwrap(choice), t = try XCTUnwrap(toggle)
+        XCTAssertGreaterThanOrEqual(t.minY, c.maxY - 1, "縦に並ぶ（開閉は行の下）")
+        XCTAssertEqual(t.minX, c.minX, accuracy: 1, "左をそろえる")
+        XCTAssertLessThanOrEqual(c.maxX, window.bounds.maxX, "選択肢の行は画面からはみ出さない")
+        XCTAssertLessThanOrEqual(t.maxX, window.bounds.maxX, "開閉は画面からはみ出さない")
+        XCTAssertGreaterThanOrEqual(c.height, 44, "縦に並んでも、押せる高さは 44 以上")
+    }
+
+    /// 添付の「写真を選ぶ」「カメラで撮る」と、画像ごとの「外す」: 普通の文字は横、最大の文字で幅 320 は縦。外すは 44 以上
+    func testAttachmentButtonsSideBySideNormalAndStackedLargest() async throws {
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+        let id = app.store.items[0].id
+        app.answers.setDraft(Draft(images: [png, png]), for: id)
+        panel.open(id: id)
+        let normal = try mountDetail(app, panel, voice, width: 375, height: 900)
+        defer { normal.isHidden = true }
+        let photo = await markRect("mark.attach.photo", in: normal)
+        let camera = await markRect("mark.attach.camera", in: normal)
+        let p = try XCTUnwrap(photo), k = try XCTUnwrap(camera)
+        XCTAssertEqual(p.minY, k.minY, accuracy: 1, "普通の文字・幅 375: 2つは横に並ぶ")
+        XCTAssertGreaterThanOrEqual(k.minX, p.maxX - 1)
+        let remove = await markRect("mark.attach.remove.1", in: normal)
+        XCTAssertGreaterThanOrEqual(remove?.height ?? 0, 44, "外すは押せる高さ 44 以上")
+        XCTAssertEqual(findMarks("mark.attach.remove.1", in: normal).count, 1)
+
+        let narrow = try mountDetail(app, panel, voice, width: 320, height: 900, size: .accessibility5)
+        defer { narrow.isHidden = true }
+        let photo2 = await markRect("mark.attach.photo", in: narrow)
+        let camera2 = await markRect("mark.attach.camera", in: narrow)
+        let p2 = try XCTUnwrap(photo2), k2 = try XCTUnwrap(camera2)
+        XCTAssertGreaterThanOrEqual(k2.minY, p2.maxY - 1, "最大の文字・幅 320: 縦に並ぶ")
+        XCTAssertLessThanOrEqual(k2.maxX, narrow.bounds.maxX, "はみ出さない")
+        XCTAssertEqual(findMarks("mark.attach.photo", in: narrow).count, 1)
+        XCTAssertEqual(findMarks("mark.attach.camera", in: narrow).count, 1)
+    }
+
+    /// 画面の写真（P9a の前と後の比べ用）。環境変数 IKESU_SHOT_DIR が有る時だけ書く（無ければ飛ばす）。iPhone・iPad で別の場所
+    func testP9aScreenshots() async throws {
+        guard let root = ProcessInfo.processInfo.environment["IKESU_SHOT_DIR"] else {
+            throw XCTSkip("IKESU_SHOT_DIR が無い（写真は、流す時だけ書く）")
+        }
+        let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+        let dir = URL(fileURLWithPath: root).appendingPathComponent(device)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let screen = UIScreen.main.bounds.size
+        let (app, _, _, panel, voice) = try await fixture([groupedItem()])
+        let id = app.store.items[0].id
+        panel.open(id: id)
+        let detail = try XCTUnwrap(panel.detail)
+        detail.toggle(option: "o1")
+        detail.toggleGroup("g")
+        func shot(_ name: String, size: DynamicTypeSize) async throws {
+            let window = try mountDetail(app, panel, voice, width: screen.width, height: screen.height, size: size)
+            defer { window.isHidden = true }
+            _ = await markRect("mark.option.0", in: window)
+            await quiet()
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            try XCTUnwrap(image.pngData()).write(to: dir.appendingPathComponent(name + ".png"))
+        }
+        try await shot("choices", size: .large)
+        app.answers.setDraft(Draft(images: [png, png]), for: id)
+        try await shot("attachments", size: .large)
+        try await shot("attachments-largest", size: .accessibility5)
+    }
 }
 
 /// 高さを試験の側から変えられる箱（固定の境界の試験で、高さを替える）
