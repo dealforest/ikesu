@@ -292,6 +292,7 @@ final class AnswerLimitTests: XCTestCase {
         let seq = f.submit("A~d1", text: "大きい")
         setDraft(f, "次", "A~d2")
         XCTAssertNil(f.answers.submit(decision: f.decision("A~d2")))
+        XCTAssertEqual(f.answers.status(for: "A~d2"), .failed(AnswerTracker.tooManyText), "断られた理由（上限の文）まで比べる")
         f.answers.handle(result: result(seq), source: "A")
         XCTAssertNotNil(f.answers.submit(decision: f.decision("A~d2")))
     }

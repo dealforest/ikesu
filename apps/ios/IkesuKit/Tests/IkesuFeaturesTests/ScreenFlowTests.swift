@@ -611,8 +611,8 @@ final class ScreenFlowTests: XCTestCase {
     /// ②（A の operate_expired）: A の分は全部消え、画面の reset はちょうど1回。B の下書きは残り、送信待ちも残る。偽の片付けは A で1回
     @MainActor func testS8_sweepMachineADropsAllOfAResetOnceBKept() async throws {
         let (app, w, linkA, linkB, t, sweeper) = try await scTwoPCs()
-        _ = try XCTUnwrap(scSubmit(app, "B~d2"))
-        _ = try XCTUnwrap(scSubmit(app, "A~d1"))
+        _ = try XCTUnwrap(app.answers.submit(decision: try scItem(app, "B~d2")))
+        _ = try XCTUnwrap(app.answers.submit(decision: try scItem(app, "A~d1")))
         try await waitFor { scSent(linkB, "answer").count == 1 && scSent(linkA, "answer").count == 1 }
         let resets = t.resets
         linkA.emit(.message(jmsg("operate_expired")))
@@ -647,7 +647,7 @@ final class ScreenFlowTests: XCTestCase {
         let (app, _, linkA, linkB, t, sweeper) = try await scTwoPCs()
         app.setDecisionsShown(true)
         app.setMachineListShown(true)
-        _ = try XCTUnwrap(scSubmit(app, "B~d2"))
+        _ = try XCTUnwrap(app.answers.submit(decision: try scItem(app, "B~d2")))
         try await waitFor { scSent(linkB, "answer").count == 1 }
         let resets = t.resets
         await app.scenePhaseChanged(.background)
@@ -667,7 +667,7 @@ final class ScreenFlowTests: XCTestCase {
     /// PC を消すと、その PC の送信待ちは 0
     @MainActor func testS8_removingPCClearsItsPending() async throws {
         let (app, _, _, linkB, _, _) = try await scTwoPCs()
-        _ = try XCTUnwrap(scSubmit(app, "B~d2"))
+        _ = try XCTUnwrap(app.answers.submit(decision: try scItem(app, "B~d2")))
         try await waitFor { scSent(linkB, "answer").count == 1 }
         try app.removeMachine(id: "B")
         XCTAssertEqual(app.answers.pendingCount, 0)
@@ -1030,12 +1030,6 @@ final class ScreenFlowTests: XCTestCase {
 
     @MainActor private func scItem(_ app: AppModel, _ id: String) throws -> Decision {
         try XCTUnwrap(app.store.items.first { $0.id == id })
-    }
-
-    /// 回答を押す（U0 の c）。送る中身が無い下書きは PC へ送る前に止まるので、空の時だけ選択肢 o1 を入れる（中身のある下書きは変えない）
-    @MainActor private func scSubmit(_ app: AppModel, _ id: String) throws -> String? {
-        if app.answers.draft(for: id).isBlank { app.answers.setDraft(Draft(options: ["o1"]), for: id) }
-        return app.answers.submit(decision: try scItem(app, id))
     }
 
     /// 取得の元の PC（取っている途中・取り終えた物の状態のとき）。ほかの状態は nil

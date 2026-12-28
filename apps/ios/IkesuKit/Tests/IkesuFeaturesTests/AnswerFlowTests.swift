@@ -9,7 +9,7 @@ import IkesuLink
 
 /// 判断待ちの一覧（snapshot）の入力。項目は id と題だけ
 private func ansSnapshot(_ ids: [String]) -> JSONValue {
-    jmsg("snapshot", ["decisions": .array(ids.map { .object(["id": .string($0), "title": .string("題"), "notify": .bool(true), "allow_text": .bool(true)]) })])
+    jmsg("snapshot", ["decisions": .array(ids.map { .object(["id": .string($0), "title": .string("題"), "notify": .bool(true), "allow_text": .bool(true), "options": .array([.object(["id": .string("o1"), "label": .string("L1")])])]) })])
 }
 
 /// その型の送った通を、送った順に

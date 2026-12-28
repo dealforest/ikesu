@@ -159,13 +159,13 @@ import IkesuLink
 
 /// 判断待ち d1・d2 を入れた一覧（コメントの試験が使う。どちらも文字を書ける）
 private func voiceSnapshot() -> JSONValue {
-    jmsg("snapshot", ["decisions": .array(["d1", "d2"].map { .object(["id": .string($0), "title": .string("題"), "notify": .bool(true), "allow_text": .bool(true)]) })])
+    jmsg("snapshot", ["decisions": .array(["d1", "d2"].map { .object(["id": .string($0), "title": .string("題"), "notify": .bool(true), "allow_text": .bool(true), "options": .array([.object(["id": .string("o1"), "label": .string("L1")])])]) })])
 }
 
 /// PC の1台に、判断待ち x を1つ入れる（ほかの PC の判断待ちの録音を始める試験が使う）
 @MainActor private func voiceAddDecision(_ app: AppModel, _ link: FakeLink, id: String) async throws {
     let remote = String(id.drop(while: { $0 != "~" }).dropFirst())
-    link.emit(.message(jmsg("snapshot", ["decisions": .array([.object(["id": .string(remote), "title": .string("題"), "notify": .bool(true), "allow_text": .bool(true)])])])))
+    link.emit(.message(jmsg("snapshot", ["decisions": .array([.object(["id": .string(remote), "title": .string("題"), "notify": .bool(true), "allow_text": .bool(true), "options": .array([.object(["id": .string("o1"), "label": .string("L1")])])])])])))
     try await waitFor { app.store.items.contains { $0.id == id } }
 }
 

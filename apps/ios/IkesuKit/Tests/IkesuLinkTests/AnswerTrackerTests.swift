@@ -1272,6 +1272,9 @@ final class AnswerTrackerTests: XCTestCase {
         XCTAssertTrue(d.readOnly, "試験の前提: 切れた後は閲覧のみで残る")
         XCTAssertNil(f.answers.submit(decision: d))
         XCTAssertEqual(f.answers.status(for: "A~d1"), .idle, "閲覧のみの間は、空の下書きでも状態を変えない（失敗の文も出さない）")
+        f.answers.setDraft(Draft(options: ["o1"]), for: "A~d1")   // 送る中身が有っても、閲覧のみは送らない
+        XCTAssertNil(f.answers.submit(decision: d), "閲覧のみは、選択肢を入れても送らない")
+        XCTAssertEqual(f.answers.status(for: "A~d1"), .idle)
         XCTAssertFalse(f.answers.later(decision: d))
         XCTAssertEqual(f.answers.pendingCount, 0)
         XCTAssertEqual(f.sentAnswers("A").count, 0)
@@ -1431,11 +1434,15 @@ final class AnswerTrackerTests: XCTestCase {
 
     /// 送った中身の見え方（止めない行）: 空白1つ・改行だけは、文字のまま送る。allow_text が false の時は、送る物に文字と写真を入れない
     func testEmptyCheckSendsWhitespaceAndHiddenFieldsAsPayloadHas() async throws {
-        let f = AnswerFixture()
-        try await f.addOperablePC("A", decisions: ["d1"])
-        _ = f.submit("A~d1", text: " ")
-        XCTAssertEqual(f.sentAnswers("A").first?.string("text"), " ")
-        f.answers.handle(result: answerResult("answered", f.sentAnswers("A")[0].string("sequence")), source: "A")
+        for text in [" ", "\n"] {   // 空白1つ・改行だけは、選択肢が空のまま、文字をそのまま送る（止めない）
+            let f = AnswerFixture()
+            try await f.addOperablePC("A", decisions: ["d1"])
+            _ = f.submit("A~d1", options: [], text: text)
+            let sent = try XCTUnwrap(f.sentAnswers("A").first)
+            XCTAssertEqual(sent.array("options").count, 0, "選択肢は空のまま")
+            XCTAssertEqual(sent.string("text"), text, "文字は消さず、そのまま送る")
+            XCTAssertEqual(f.answers.pendingCount, 1)
+        }
 
         let g = AnswerFixture()
         try await g.addOperablePC("A", decisions: ["d1"])

@@ -609,9 +609,10 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         let before = d.draft
-        d.toggle(option: "o1")
+        d.toggle(option: "o2")
+        XCTAssertEqual(d.draft, before, "送信中は、選ぶ操作で下書きが変わらない")
         d.draft = Draft(options: ["o2"], text: "変えた")
-        XCTAssertEqual(d.draft, before, "送信中は、下書きが変わらない")
+        XCTAssertEqual(d.draft, before, "送信中は、下書きを直接替えても変わらない")
     }
 
     @MainActor func testLockedHeadingOnlyAllFiveFalseEvenWhenOperable() async throws {
