@@ -683,4 +683,79 @@ import IkesuProtocol
         window.isHidden = true
         XCTAssertTrue(failures.isEmpty, "\n" + failures.joined(separator: "\n"))
     }
+
+    /// 普通の文字・縦 390×800 で、長いファイル名の「送っています…」は2行で出る（1行の余白に縮めない）
+    func testLongFileNameSendingLineIsTwoLinesAtNormalSize() async throws {
+        try await prepare(machine: "a")
+        let window = try mountScreen(category: .large)
+        try await openScreenWithLastScreen()
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+        window.layoutIfNeeded()
+        let target = try XCTUnwrap(app.screen.currentTarget(), "前提: 送り先がある")
+        let longName = String(repeating: "長いファイル名", count: 6) + ".jpg"
+        let job = Task {
+            await models.files.picked(target: target, name: longName, fileExtension: "jpg",
+                                      load: { try? await Task.sleep(for: .seconds(60)); return nil })
+        }
+        let line = await frame("mark.screen.fileProgress", in: window)
+        job.cancel()
+        await job.value
+        window.isHidden = true
+        let r = try XCTUnwrap(line, "前提: 読み込みの行が出ている")
+        // 1行の文は約 19pt、2行は約 38pt。余白（外側 16 ＋内側 16）を足すと、1行は約 51、2行は約 70
+        XCTAssertGreaterThanOrEqual(r.height, 62, "長いファイル名が2行で出ていない（高さ \(Int(r.height))）")
+    }
+
+    /// 途中の文字の出入りで、端末の枠・列と行の数・配置の値が変わらない（縦 390×300・大きな文字）
+    func testPartialLineComingAndGoingKeepsTheTerminal() async throws {
+        try await prepare(machine: "a")
+        let window = try mountScreen(category: .accessibilityExtraLarge)
+        try await openScreenWithLastScreen()
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 300)
+        window.layoutIfNeeded()
+        let term = try XCTUnwrap(findTerminal(window), "前提: 端末がある")
+        let before = await settledTerminal(window, term)
+        let layoutBefore = term.lastLayout
+        models.voice.startForScreen(restoreToInputLine: { _ in })
+        let recording = await settle { self.models.voice.state == .recording }
+        XCTAssertTrue(recording, "前提: 録音が始まった")
+        world.speech.partial("途中の文")
+        let shown = await frame("mark.screen.voice.partial", in: window)
+        XCTAssertNotNil(shown, "前提: 途中の文字が出ている")
+        let during = await settledTerminal(window, term)
+        let layoutDuring = term.lastLayout
+        models.voice.cancel()
+        let gone = await settle { self.frameNow("mark.screen.voice.partial", in: window) == nil }
+        XCTAssertTrue(gone, "前提: 途中の文字が消えた")
+        let after = await settledTerminal(window, term)
+        let layoutAfter = term.lastLayout
+        window.isHidden = true
+        XCTAssertEqual(during, before, "途中の文字を出したら、端末の枠が変わった")
+        XCTAssertEqual(after, before, "途中の文字を消したら、端末の枠が変わった")
+        XCTAssertEqual(layoutDuring, layoutBefore, "途中の文字を出したら、列と行の数が変わった")
+        XCTAssertEqual(layoutAfter, layoutBefore, "途中の文字を消したら、列と行の数が変わった")
+    }
+
+    /// 途中の文字だけが出ている時、端末の下の半分の空いた所は、端末が受け取る（下の文の重ねが当たりを取らない）
+    func testLowerHalfOfTheTerminalIsTappableWithOnlyThePartialLine() async throws {
+        try await prepare(machine: "a")
+        let window = try mountScreen(category: .large)
+        try await openScreenWithLastScreen()
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+        window.layoutIfNeeded()
+        let term = try XCTUnwrap(findTerminal(window), "前提: 端末がある")
+        let t = await settledTerminal(window, term)
+        models.voice.startForScreen(restoreToInputLine: { _ in })
+        let recording = await settle { self.models.voice.state == .recording }
+        XCTAssertTrue(recording, "前提: 録音が始まった")
+        world.speech.partial("途中の文")
+        let shown = await frame("mark.screen.voice.partial", in: window)
+        XCTAssertNotNil(shown, "前提: 途中の文字が出ている")
+        // 下の半分の中で、途中の文字より上の空いた所（端末の高さの 3/4 の所）
+        let point = CGPoint(x: t.midX, y: t.minY + t.height * 0.75)
+        let hit = window.hitTest(point, with: nil)
+        models.voice.cancel()
+        window.isHidden = true
+        XCTAssertTrue(hit?.isDescendant(of: term) == true, "下の半分の空いた所が、端末に届かない（届いた先: \(String(describing: hit)))")
+    }
 }
