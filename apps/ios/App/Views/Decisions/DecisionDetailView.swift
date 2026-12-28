@@ -59,11 +59,11 @@ struct DecisionDetailView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     ForEach(Self.indexedParts(parts)) { keyed in
                         if keyed.spokenStart {
-                            partView(keyed.part)
+                            partView(keyed.part, firstVariable: keyed.firstVariable)
                                 .accessibilityAddTraits(.isHeader)
                                 .accessibilityFocused($spokenHeading)
                         } else {
-                            partView(keyed.part)
+                            partView(keyed.part, firstVariable: keyed.firstVariable)
                         }
                     }
                     OptionRows(detail: detail, rows: detail.optionRows)
@@ -130,11 +130,14 @@ struct DecisionDetailView: View {
     static func indexedParts(_ parts: [DecisionPart]) -> [IndexedPart] {
         let keys = DecisionPresentation.partKeys(parts)
         let start = DecisionPresentation.spokenStart(parts)
-        return parts.enumerated().map { IndexedPart(key: keys[$0.offset], part: $0.element, spokenStart: $0.offset == start) }
+        let firstVariable = parts.firstIndex { if case .variable = $0 { return true } else { return false } }
+        return parts.enumerated().map {
+            IndexedPart(key: keys[$0.offset], part: $0.element, spokenStart: $0.offset == start, firstVariable: $0.offset == firstVariable)
+        }
     }
 
     @ViewBuilder
-    private func partView(_ part: DecisionPart) -> some View {
+    private func partView(_ part: DecisionPart, firstVariable: Bool = false) -> some View {
         switch part {
         case .location(let text):
             Text(text).font(.footnote).foregroundStyle(.secondary)
@@ -155,24 +158,38 @@ struct DecisionDetailView: View {
             unitView(unit)
         case .permission(let label, let text):
             if label == "コマンド" {
-                Text(text)
-                    .font(.system(.body, design: .monospaced))
-                    .foregroundStyle(.red)
-                    .textSelection(.enabled)
-                    .speechAlwaysIncludesPunctuation()
+                VStack(alignment: .leading, spacing: 4) {
+                    commandHeading("確認するコマンド")
+                    Text(text)
+                        .font(.system(.body, design: .monospaced))
+                        .foregroundStyle(.red)
+                        .textSelection(.enabled)
+                        .speechAlwaysIncludesPunctuation()
+                }
+            } else if label == "警告" {
+                VStack(alignment: .leading, spacing: 4) {
+                    warningHeading()
+                    Text(Self.linkified(text)).textSelection(.enabled)
+                }
             } else {
                 Text(Self.linkified(text)).textSelection(.enabled)
             }
         case .variable(let text):
-            Text(text)
-                .font(.system(.body, design: .monospaced))
-                .foregroundStyle(.green)
-                .textSelection(.enabled)
-                .speechAlwaysIncludesPunctuation()
+            VStack(alignment: .leading, spacing: 4) {
+                if firstVariable { commandHeading("変数") }
+                Text(text)
+                    .font(.system(.body, design: .monospaced))
+                    .foregroundStyle(Color.accentColor)
+                    .textSelection(.enabled)
+                    .speechAlwaysIncludesPunctuation()
+            }
         case .detail(let text):
             Text(Self.linkified(text)).textSelection(.enabled)
         case .warning(let text):
-            Text(Self.linkified(text)).foregroundStyle(.red).textSelection(.enabled)
+            VStack(alignment: .leading, spacing: 4) {
+                warningHeading()
+                Text(Self.linkified(text)).foregroundStyle(.red).textSelection(.enabled)
+            }
         case .body(let text):
             Text(Self.linkified(text)).textSelection(.enabled).accessibilityIdentifier("decisions.body")
         case .media:
@@ -182,19 +199,30 @@ struct DecisionDetailView: View {
         }
     }
 
+    /// コマンドの見出し（「変数」「確認するコマンド」）。`.isHeader` は付けない（開いた時の読み上げの始まりは、題だけ）
+    private func commandHeading(_ title: String) -> some View {
+        Text(title).font(.footnote.bold())
+    }
+
+    /// 危険なコマンドの見出し（赤い三角と「注意」）
+    private func warningHeading() -> some View {
+        Label("注意", systemImage: "exclamationmark.triangle").font(.footnote.bold()).foregroundStyle(.red)
+    }
+
     @ViewBuilder
     private func unitView(_ unit: CommandUnit) -> some View {
         VStack(alignment: .leading, spacing: 4) {
+            if unit.flagged { warningHeading() }
             Text(unit.line)
                 .font(.body)
                 .foregroundStyle(unit.flagged ? Color.red : Color.primary)
-                .lineLimit(unit.flagged ? nil : 2)
                 .textSelection(.enabled)
                 .speechAlwaysIncludesPunctuation()
+            if !unit.variables.isEmpty { commandHeading("変数") }
             ForEach(Array(unit.variables.enumerated()), id: \.offset) { _, variable in
                 Text(variable)
                     .font(.system(.body, design: .monospaced))
-                    .foregroundStyle(.green)
+                    .foregroundStyle(Color.accentColor)
                     .textSelection(.enabled)
                     .speechAlwaysIncludesPunctuation()
             }
@@ -343,6 +371,7 @@ struct IndexedPart: Identifiable {
     let key: String                 // 並びが変わっても変わらない名前（DecisionPresentation.partKeys）
     let part: DecisionPart
     let spokenStart: Bool           // 読み上げを始める部品か
+    var firstVariable = false       // 変数の最初の部品か（「変数」の見出しは、ここだけに付ける）
     var id: String { key }
 }
 
