@@ -186,40 +186,43 @@ import IkesuProtocol
         return nil
     }
 
-    /// 状態が切れた・操作再開と変わっても、端末の列と行は変わらない。つなぎ直した後の送り（screen_open・screen_resize）も同じ大きさ
+    /// 端末の大きさが決まるまで待つ（配置し直して、大きさが2回続けて同じになるまで。時間では待たない）
+    private func settledTerminal(_ window: UIWindow, _ term: TerminalHostView) async -> CGRect {
+        var last: CGRect?
+        for _ in 0..<200 {
+            window.layoutIfNeeded()
+            let now = term.convert(term.bounds, to: window)
+            if now == last && now.height > 0 { return now }
+            last = now
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return last ?? .zero
+    }
+
+    /// 状態が切れた・操作再開と変わっても、端末の大きさ（pt と列・行）は変わらない。開き直した後の送りは、ここでは見ていない（つなぎ直しの後に、送りが出ない流れのため）
     func testStatusChangesDoNotResizeTheTerminal() async throws {
         try await prepare(machine: "a")
         let window = try mountScreen(category: .large)
         try await openScreenWithLastScreen()
         guard let term = findTerminal(window) else { return XCTFail("端末が見つからない") }
-        // 大きさは、レイアウトの後に決まる（状態が変わったら、配置し直して落ち着くまで待つ）
-        func settledGrid() async -> (cols: Int, rows: Int, size: CGSize) {
-            window.layoutIfNeeded()
-            try? await Task.sleep(for: .milliseconds(300))
-            return (term.gridSize.cols, term.gridSize.rows, term.convert(term.bounds, to: window).size)
-        }
-        let connected = await settledGrid()
+        let connected = await settledTerminal(window, term)
+        let grid = term.gridSize
         try await disconnect()
-        let cut = await settledGrid()
+        let cut = await settledTerminal(window, term)
+        let cutGrid = term.gridSize
         try await reconnectLocked()
-        let resumed = await settledGrid()
+        let resumed = await settledTerminal(window, term)
+        let resumedGrid = term.gridSize
         window.isHidden = true
-        XCTAssertEqual(cut.cols, connected.cols, "切れた時に列が変わった")
-        XCTAssertEqual(cut.rows, connected.rows, "切れた時に行が変わった")
-        XCTAssertEqual(resumed.cols, connected.cols, "操作再開の時に列が変わった")
-        XCTAssertEqual(resumed.rows, connected.rows, "操作再開の時に行が変わった")
-        XCTAssertEqual(cut.size, connected.size, "切れた時に端末の大きさ（pt）が変わった")
-        XCTAssertEqual(resumed.size, connected.size, "操作再開の時に端末の大きさ（pt）が変わった")
-        let sizes = world.links.made[1].sent.compactMap { m -> (Int, Int)? in
-            guard let type = m["type"]?.stringValue, type == "screen_open" || type == "screen_resize",
-                  let cols = m["cols"]?.intValue, let rows = m["rows"]?.intValue else { return nil }
-            return (Int(cols), Int(rows))
-        }
-        for size in sizes {
-            XCTAssertEqual(size.0, connected.cols, "つなぎ直した後の送りの列")
-            XCTAssertEqual(size.1, connected.rows, "つなぎ直した後の送りの行")
-        }
-    }    /// 上の帯（文字が大きくて、状態を帯の外へ出す時）は、端末の半分までしか広がらず、中身が短い時は中身の高さだけ
+        XCTAssertEqual(cut, connected, "切れた時に端末の大きさ（pt）が変わった")
+        XCTAssertEqual(cutGrid.cols, grid.cols, "切れた時に列が変わった")
+        XCTAssertEqual(cutGrid.rows, grid.rows, "切れた時に行が変わった")
+        XCTAssertEqual(resumed, connected, "操作再開の時に端末の大きさ（pt）が変わった")
+        XCTAssertEqual(resumedGrid.cols, grid.cols, "操作再開の時に列が変わった")
+        XCTAssertEqual(resumedGrid.rows, grid.rows, "操作再開の時に行が変わった")
+    }
+
+    /// 上の帯（文字が大きくて、状態を帯の外へ出す時）は、端末の半分までしか広がらない
     func testTopBannersStayWithinHalfTheTerminal() async throws {
         try await prepare(machine: "a")
         let window = try mountScreen(category: .extraLarge)
@@ -229,14 +232,76 @@ import IkesuProtocol
         for height in [CGFloat(800), 320] {
             window.frame = CGRect(x: 0, y: 0, width: 390, height: height)
             window.layoutIfNeeded()
-            try? await Task.sleep(for: .milliseconds(300))
-            guard let banners = await frame("mark.screen.banners", in: window), let term = findTerminal(window) else {
+            guard let term = findTerminal(window) else { return XCTFail("端末が見つからない") }
+            let termRect = await settledTerminal(window, term)
+            guard let banners = await frame("mark.screen.banners", in: window) else {
                 failures.append("高さ \(Int(height)): 目印が出ない"); continue
             }
-            let termH = term.convert(term.bounds, to: window).height
-            if banners.height > termH / 2 + 0.5 { failures.append("高さ \(Int(height)): 帯 \(Int(banners.height)) > 端末の半分 \(Int(termH / 2))") }
-            if banners.height > 200 { failures.append("高さ \(Int(height)): 帯 \(Int(banners.height)) が、中身より広い") }
+            if banners.height > termRect.height / 2 + 0.5 { failures.append("高さ \(Int(height)): 帯 \(Int(banners.height)) > 端末の半分 \(Int(termRect.height / 2))") }
         }
         window.isHidden = true
         XCTAssertTrue(failures.isEmpty, "落ちた組み合わせ:\n" + failures.joined(separator: "\n"))
-    }}
+    }
+
+    /// 長い知らせ（1000字）を出しても、上の帯は端末の半分で止まる（高さ 320 の窓で、上限に届く）
+    func testLongBannerStopsAtHalfTheTerminal() async throws {
+        try await prepare(machine: "a")
+        let window = try mountScreen(category: .large)
+        try await openScreenWithLastScreen()
+        app.ui.banner = UIState.Banner(text: String(repeating: "長い知らせ。", count: 200), source: nil, kind: .key)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 320)
+        window.layoutIfNeeded()
+        guard let term = findTerminal(window) else { return XCTFail("端末が見つからない") }
+        let termRect = await settledTerminal(window, term)
+        let banners = await frame("mark.screen.banners", in: window)
+        window.isHidden = true
+        guard let b = banners else { return XCTFail("目印が出ない") }
+        XCTAssertLessThanOrEqual(b.height, termRect.height / 2 + 0.5, "上の帯が端末の半分を超えた")
+        XCTAssertGreaterThan(b.height, termRect.height / 2 - 2, "長い知らせが、半分の上限に届いていない（上限の試験になっていない）")
+    }
+
+    /// 空の上の帯は、端末の上端の当たりを取らない（知らせが無い時。左・中・右の上端 4pt）
+    func testEmptyTopBannersDoNotTakeTheTerminalTop() async throws {
+        try await prepare(machine: "a")
+        let window = try mountScreen(category: .large)
+        try await openScreenWithLastScreen()
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+        window.layoutIfNeeded()
+        guard let term = findTerminal(window) else { return XCTFail("端末が見つからない") }
+        _ = await settledTerminal(window, term)
+        let empty = await frame("mark.screen.banners", in: window)
+        XCTAssertLessThanOrEqual(empty?.height ?? -1, 40, "知らせが無い時、上の帯は中身の高さ（小さい）だけ")
+        var failures: [String] = []
+        for x in [CGFloat(20), 195, 370] {
+            let p = term.convert(CGPoint(x: x, y: 4), to: window)
+            guard let hit = window.hitTest(p, with: nil), hit.isDescendant(of: term) else {
+                failures.append("x \(Int(x)): 端末の上端で、端末以外が当たりを取る")
+                continue
+            }
+        }
+        window.isHidden = true
+        XCTAssertTrue(failures.isEmpty, "\n" + failures.joined(separator: "\n"))
+    }
+
+    /// 広い窓で、上の帯の横の空いた所は、端末が当たりを取る（知らせは中央の 420 だけ）
+    func testTopBannerSideSpaceGoesToTheTerminal() async throws {
+        try await prepare(machine: "a")
+        let window = try mountScreen(category: .extraLarge)
+        try await openScreenWithLastScreen()
+        try await disconnect()
+        window.frame = CGRect(x: 0, y: 0, width: 820, height: 800)
+        window.layoutIfNeeded()
+        guard let term = findTerminal(window) else { return XCTFail("端末が見つからない") }
+        _ = await settledTerminal(window, term)
+        var failures: [String] = []
+        for x in [CGFloat(20), 800] {
+            let p = term.convert(CGPoint(x: x, y: 24), to: window)
+            guard let hit = window.hitTest(p, with: nil), hit.isDescendant(of: term) else {
+                failures.append("x \(Int(x)): 知らせの横で、端末以外が当たりを取る")
+                continue
+            }
+        }
+        window.isHidden = true
+        XCTAssertTrue(failures.isEmpty, "\n" + failures.joined(separator: "\n"))
+    }
+}
