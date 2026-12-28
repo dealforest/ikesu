@@ -34,15 +34,26 @@ extension ScreenView {
 
     /// 上の帯の中の物（エラー・保存先・状態）。状態を帯に出している時は、状態は帯の中（ScreenToolbar）に出す
     @ViewBuilder private var topBanners: some View {
-        ScrollView {
-            bannerStack
-                .frame(maxWidth: 420)   // 広い幅で、帯が横いっぱいに伸びないように（狭い幅では、端末の幅のまま）
-                .padding(8)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bannersHeight = $0 }
+        // 中身が端末の半分に入る時は、動かせない普通の積み重ね（ScrollView は中が空でも端末の上端の当たりを取るので、入る時は使わない）。
+        // 入らない時だけ、端末の半分の高さの ScrollView に入れる（中身の高さは、直前に測った値で決める）
+        if terminalHeight > 0 && bannersHeight > terminalHeight / 2 {
+            ScrollView {
+                bannerBox
+            }
+            .frame(maxWidth: 436, maxHeight: terminalHeight / 2)   // 中身の幅まで。端末の半分まで
+            .background(TestMark(id: "mark.screen.banners"))
+        } else {
+            bannerBox
+                .background(TestMark(id: "mark.screen.banners"))
         }
-        // 中身の高さまで（空いた所が端末の当たりを取らない）。端末の半分を超える時は、半分で止めて中を動かす
-        .frame(height: terminalHeight > 0 ? min(bannersHeight, terminalHeight / 2) : bannersHeight)
-        .background(TestMark(id: "mark.screen.banners"))
+    }
+
+    /// 上の帯の中身の箱（幅は 420 まで。高さを測って、中身の高さを知る）
+    private var bannerBox: some View {
+        bannerStack
+            .frame(maxWidth: 420)   // 広い幅で、帯が横いっぱいに伸びないように（狭い幅では、端末の幅のまま）
+            .padding(8)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bannersHeight = $0 }
     }
 
     private var bannerStack: some View {
