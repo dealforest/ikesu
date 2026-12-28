@@ -52,8 +52,14 @@ func TestLiveHandoffFromAndToBaselineRelease(t *testing.T) {
 		t.Fatalf("baseline and new binary report the same version %s", oldVersion)
 	}
 	s := startVersionMode(t, nil, false, baseline, baseline)
-	s.send("printf 'BASELINE_BEFORE_OK\\n'\r")
+	s.send("i=0; while [ $i -lt 60 ]; do printf '\\033[32mhist-%03d\\033[0m 日本語\\n' $i; i=$((i+1)); done; printf 'BASELINE_BEFORE_OK\\n'\r")
 	s.waitFor("input on the released server", 15*time.Second, func(text string) bool { return strings.Contains(text, "BASELINE_BEFORE_OK") })
+	readRecent := func() string {
+		var read api.PaneReadResultEnvelope
+		lines := uint32(120)
+		s.rpc(api.MethodPaneRead, api.PaneReadParams{PaneID: "p1", StripANSI: true, Source: "recent", Format: "text", Lines: &lines}, &read)
+		return read.Read.Text
+	}
 	serverVersion := func() string {
 		var pong api.PongResult
 		s.rpc(api.MethodPing, api.EmptyParams{}, &pong)
@@ -72,6 +78,9 @@ func TestLiveHandoffFromAndToBaselineRelease(t *testing.T) {
 	if got := serverVersion(); got != newVersion {
 		t.Fatalf("server version after upgrade %s, want %s", got, newVersion)
 	}
+	if recent := readRecent(); !strings.Contains(recent, "hist-000") || !strings.Contains(recent, "hist-059") || !strings.Contains(recent, "BASELINE_BEFORE_OK") {
+		t.Fatalf("history/screen lost after upgrade:\n%s", recent)
+	}
 	s.send("printf 'AFTER_UPGRADE_OK\\n'\r")
 	s.waitFor("input after the upgrade", 15*time.Second, func(text string) bool { return strings.Contains(text, "AFTER_UPGRADE_OK") })
 
@@ -83,6 +92,9 @@ func TestLiveHandoffFromAndToBaselineRelease(t *testing.T) {
 	}
 	if got := serverVersion(); got != oldVersion {
 		t.Fatalf("server version after rollback %s, want %s", got, oldVersion)
+	}
+	if recent := readRecent(); !strings.Contains(recent, "hist-000") || !strings.Contains(recent, "hist-059") || !strings.Contains(recent, "AFTER_UPGRADE_OK") {
+		t.Fatalf("history/screen lost after rollback:\n%s", recent)
 	}
 	s.send("printf 'AFTER_ROLLBACK_OK\\n'\r")
 	s.waitFor("input after the rollback", 15*time.Second, func(text string) bool { return strings.Contains(text, "AFTER_ROLLBACK_OK") })
