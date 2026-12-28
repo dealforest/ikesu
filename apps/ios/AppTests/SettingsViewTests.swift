@@ -251,5 +251,28 @@ private struct ManualLinkForm: View {
         for sub in view.subviews { if let s = findScrollView(sub) { return s } }
         return nil
     }
+
+    /// PC が6台あり、文字が最大で、鍵が読めずに失敗して一覧へ戻った時、理由は窓の中に見えている（一覧の先頭から作り直されても、理由まで送られる）
+    func testFailureReasonIsInViewWithManyMachines() async throws {
+        let key = SwitchableKey(inner: HookOperateKey(secrets: MemorySecrets(), directory: folder))
+        let (app, settings, pairing) = makeScreen(key)
+        for index in 1...6 {
+            try app.addMachine(Machine(id: "machine-\(index)", name: "試験の PC \(index)", relay: "https://relay.example",
+                                       room: "", bridge: "", device: "", tag: "", permissions: []))
+        }
+        key.failing = true
+        pairing.begin()
+        guard case .unavailable = pairing.step else { return XCTFail("前提: 鍵が読めず、理由が出ている") }
+        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil), category: .accessibilityExtraExtraExtraLarge)
+        defer { window.isHidden = true }
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+        window.layoutIfNeeded()
+        let found = await testMarkAppears("mark.pairing.error", in: window)
+        let mark = try XCTUnwrap(found, "前提: 理由の目印が木にある")
+        try await Task.sleep(for: .milliseconds(800))   // 理由へ送る動き（見える所まで）を待つ
+        window.layoutIfNeeded()
+        let frame = mark.convert(mark.bounds, to: window)
+        XCTAssertTrue(frame.midY > 0 && frame.midY < window.bounds.maxY, "理由が窓の外にある（\(frame)、窓 \(window.bounds)）")
+    }
 }
 #endif

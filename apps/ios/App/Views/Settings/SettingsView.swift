@@ -12,6 +12,7 @@ struct SettingsView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @FocusState private var linkFocused: Bool   // 接続情報の欄
+    @AccessibilityFocusState private var reasonFocused: Bool   // 失敗して一覧へ戻った時の理由（読み上げの焦点）
 
     /// 登録の段階（計画 2.6）。PC の追加（QR）が優先し、貼り付けの照合は、その次
     enum Stage: Equatable {
@@ -89,7 +90,8 @@ struct SettingsView: View {
     /// 設定の一覧（登録の段階が「form」の時）
     private var formContent: some View {
         let key = settings.deviceKey
-        return Form {
+        return ScrollViewReader { proxy in
+        Form {
             if let error = settings.error {
                 Section { Text(error).foregroundStyle(.red) }
             }
@@ -113,6 +115,7 @@ struct SettingsView: View {
                 .disabled(!pairing.canBegin)
                 .accessibilityIdentifier("settings.scanQR")
                 pairingStatus
+                    .id("pairing.status")
             }
             Section {
                 Text("外出中など QR を読めないときは、下の「この端末の鍵」の1行を PC の持ち主へ送り、返ってきた接続情報を貼ってください。秘密鍵はこの端末から出ません。")
@@ -130,6 +133,7 @@ struct SettingsView: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
+        .onAppear { revealReason(proxy) }   // 失敗して一覧へ戻ったら、理由まで送る（一覧は先頭から作り直されるため）
         .navigationTitle("設定")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -139,6 +143,20 @@ struct SettingsView: View {
                     .accessibilityLabel("閉じる")
                     .accessibilityIdentifier("settings.close")
             }
+        }
+        }
+    }
+
+    /// 理由（失敗・許可の案内）が出ている時は、その行の真ん中まで送り、読み上げの焦点も移す。出ていなければ何もしない
+    private func revealReason(_ proxy: ScrollViewProxy) {
+        switch pairing.step {
+        case .failed, .unavailable, .cameraDenied:
+            Task { @MainActor in
+                proxy.scrollTo("pairing.status", anchor: .center)
+                reasonFocused = true
+            }
+        default:
+            break
         }
     }
 
@@ -157,9 +175,12 @@ struct SettingsView: View {
         switch pairing.step {
         case .failed(let text), .unavailable(let text):
             Text(text).foregroundStyle(.red).accessibilityIdentifier("pairing.error")
+                .background(TestMark(id: "mark.pairing.error", text: text))
+                .accessibilityFocused($reasonFocused)
         case .cameraDenied:
             Text("カメラが許可されていません。設定アプリで、ikesu のカメラを許可してください。")
                 .foregroundStyle(.red)
+                .accessibilityFocused($reasonFocused)
             Button("設定アプリを開く") {
                 if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
             }
