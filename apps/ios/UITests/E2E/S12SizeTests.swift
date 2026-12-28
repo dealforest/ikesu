@@ -44,11 +44,15 @@ final class S12SizeTests: E2ECase {
         let spec = try XCTUnwrap(Fixtures.asks["s5-1"])
         try fixtures.ask("s5-1")
         XCTAssertTrue(try fixtures.waitForPending(title: spec.title, pc: "A", within: 30), "判断待ち（s5-1）が一覧に出ない")
-        element(app, "screen.bell").tap()
-        let row = decisionRow(app, title: spec.title)
-        XCTAssertTrue(waitHittable(row, timeout: 20), "判断待ちの行が押せない")
-        row.tap()
+        XCTAssertTrue(openDecisionDetail(app, title: spec.title), "判断待ちの詳細が出ない")
+        // 横向きでは、コメントの欄は画面の下へ送られている。送る前に、判断に要る物（題と、選択肢の1つ目）は見えている事を先に見る
+        let heading = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", spec.title)).firstMatch
+        XCTAssertTrue(waitHittable(heading, timeout: 10), "送る前に、題（判断の見出し）が見えていない")
+        let firstOption = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "decisions.option.")).firstMatch
+        XCTAssertTrue(waitHittable(firstOption, timeout: 10), "送る前に、選択肢の1つ目が見えていない")
+        // 送ってから押す（送らずに押すと、下の物に当たる。scrollIntoView は、下のバーの上にある物だけを押せると認める）
         let comment = element(app, "decisions.comment")
+        XCTAssertTrue(scrollIntoView(comment, in: app), "コメントの欄（decisions.comment）が、送っても前に出ない")
         XCTAssertTrue(waitHittable(comment, timeout: 20), "コメントの欄（decisions.comment）が押せない")
         comment.tap()
         comment.typeText("abc")
@@ -118,8 +122,7 @@ final class S12SizeTests: E2ECase {
         XCTAssertNotEqual(a, b, "向きを変えても、大きさを送らない")
 
         // (2) 横のままパネルを開き、値が変わるのを待つ（c）。パネルが並ぶと、端末は狭くなる
-        element(app, "screen.bell").tap()
-        XCTAssertTrue(waitHittable(element(app, "decisions.count"), timeout: 20), "パネルが前に出ない")
+        XCTAssertTrue(openDecisionList(app), "パネルが前に出ない")
         guard let c = waitForChangedSize(from: b, within: 30) else {
             XCTFail("パネルが並んだ後、ペインの大きさが変わらない（b: \(b)）")
             return

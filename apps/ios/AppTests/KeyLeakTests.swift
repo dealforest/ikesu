@@ -119,6 +119,8 @@ import IkesuProtocol
     @discardableResult
     private func pressQ() -> UIResponder? {
         guard let target = firstResponder() ?? frontmost() else { return nil }
+        // 入力欄にカーソルがある時は、本物のキーボードと同じく文字として入れる（作り物の UIPress を渡すと、UIKit のキーボードの中で呼び合いが終わらず、アプリごと落ちる）
+        if let field = target as? UITextField { field.insertText("q"); return field }
         let press: Set<UIPress> = [FakeKeyPress(key: fakeKey("q", usage: .keyboardQ))]
         target.pressesBegan(press, with: nil)
         target.pressesEnded(press, with: nil)
@@ -430,6 +432,75 @@ import IkesuProtocol
         app.setDecisionsShown(true)
         try await assertNoQWhileShown("L3 狭い幅のパネル") {
             self.hasMark("mark.decisions.panel")
+        }
+    }
+
+    /// ベルの2つの状態（閉じている → 1件で直に詳細が開く／出ている → ベルで閉じる）。出ている間は PC へキー（0x71）が届かない（L3 と同じ確かめ）。ベルで閉じたら、出し入れは1回ずつ
+    /// 注: ベルとキーの経路は直接つながっていない（ベルは出し入れだけ。キーは第一応答者の持ち主が決める）。だから、ベルを壊してキーが届く形は作れない。守るのは、パネルが出ている間の経路（L3）。
+    func testBellOpenAndCloseSendNoKeysToPc() async throws {
+        widthBox.width = .compact   // 狭い幅（シート）。広い幅では、パネルは端末と並ぶので、キーの守りの対象ではない（L3 と同じ前提）
+        pcA.emit(.message(jmsg("snapshot", ["decisions": .array([decisionJSON("d0")])])))
+        try await waitFor { self.app.store.items.count == 1 }
+
+        models.panel.bellTapped()
+        // 前提: 詳細が窓に描かれている（描かれる前に打つと、まだ端末が第一応答者で、判定の前提が違う）
+        let answerUp = await testMarkAppears("mark.decisions.answer", in: window)
+        XCTAssertNotNil(answerUp, "（前提）1件のベルで、詳細が窓に出ている")
+        try await assertNoQWhileShown("ベル（1件で詳細が直に開いている）") {
+            self.app.ui.showDecisions && self.models.panel.detail != nil
+        }
+
+        models.panel.bellTapped()
+        XCTAssertFalse(app.ui.showDecisions, "出ている時のベルで、パネルが閉じる（1回）")
+        XCTAssertNil(models.panel.detail, "閉じたら詳細も無い")
+        await settle()
+        XCTAssertEqual(qCount(pcA), 0, "ベルで閉じただけでは、キーは送られない")
+    }
+
+    /// ベルの詳細を、入力欄を編集している間（カーソルが入力欄にある）に開いて閉じても、開く前から閉じた後まで、両方の PC へ1通も送らない
+    func testBellWhileEditingSendsNothingToPcs() async throws {
+        try await beginEditingInputField()
+        try await assertBellSendsNothing("編集している間")
+    }
+
+    /// 同じ確かめを、編集を終えた直後（カーソルはどこにも無く、端末も選んでいない）で
+    func testBellRightAfterEditingSendsNothingToPcs() async throws {
+        let field = try await beginEditingInputField()
+        XCTAssertTrue(field.resignFirstResponder(), "（前提）編集を終える")
+        XCTAssertFalse(field.isFirstResponder, "（前提）カーソルが入力欄に無い")
+        XCTAssertFalse(models.input.terminalChosen, "（前提）編集を終えただけでは、端末を選んだ事にならない")
+        try await assertBellSendsNothing("編集を終えた直後")
+    }
+
+    /// 入力欄に本当にカーソルを入れる（狭い幅にしてから）
+    @discardableResult
+    private func beginEditingInputField() async throws -> UITextField {
+        widthBox.width = .compact
+        let field = try XCTUnwrap(findTextField(window), "入力欄がある")
+        window.makeKey()
+        XCTAssertTrue(field.becomeFirstResponder(), "（前提）入力欄にカーソルが入る")
+        try await waitFor { field.isFirstResponder && !self.models.input.terminalChosen }
+        return field
+    }
+
+    /// 打つ → 画面のベルを押して1件の詳細を開く → 打つ → 閉じる → 打つ。その間ずっと、A・B へ screen_input が1通も無い
+    private func assertBellSendsNothing(_ label: String) async throws {
+        pcA.emit(.message(jmsg("snapshot", ["decisions": .array([decisionJSON("d0")])])))
+        try await waitFor { self.app.store.items.count == 1 }
+        pressQ()
+        let pressed = await testPress("screen.bell", in: window)
+        XCTAssertTrue(pressed, "\(label): ベルが押せる")
+        XCTAssertTrue(app.ui.showDecisions, "\(label): ベルの1回で、パネルが1回開く（2回動けば閉じている）")
+        let answerUp = await testMarkAppears("mark.decisions.answer", in: window)
+        XCTAssertNotNil(answerUp, "\(label): （前提）1件のベルで、詳細が窓に出ている")
+        try await assertNoQWhileShown("\(label): ベルの詳細") { self.app.ui.showDecisions && self.models.panel.detail != nil }
+        app.setDecisionsShown(false)
+        pressQ()   // 閉じている途中
+        try await waitFor { !self.hasMark("mark.decisions.panel") }
+        pressQ()
+        await settle()
+        for (name, pc) in [("A", pcA!), ("B", pcB!)] {
+            XCTAssertFalse(pc.sent.contains { $0["type"]?.stringValue == "screen_input" }, "\(label): PC \(name) へキーが届いた")
         }
     }
 
