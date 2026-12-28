@@ -11,7 +11,7 @@ struct OptionRows: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(indexedRows) { keyed in
-                optionRow(keyed.row)
+                optionRow(keyed.row, index: keyed.index)
             }
         }
     }
@@ -21,37 +21,12 @@ struct OptionRows: View {
     }
 
     @ViewBuilder
-    private func optionRow(_ row: OptionRow) -> some View {
+    private func optionRow(_ row: OptionRow, index: Int) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 8) {
-                Button {
-                    detail.toggle(option: row.id)
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(row.heading)
-                            .font(.body)
-                            .fontWeight(row.checked ? .semibold : .regular)
-                        if !row.supplement.isEmpty {
-                            Text(row.supplement)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(!detail.canEdit)
-                .accessibilityIdentifier("decisions.option.\(row.id)")
-                .accessibilityAddTraits(row.checked ? .isSelected : [])
-                if let group = row.group {
-                    Button("選択肢を開く") {
-                        detail.toggleGroup(group)
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(!detail.canEdit)
-                    .accessibilityIdentifier("decisions.group.\(group)")
-                }
+            // 横に入らない時（文字が大きい・幅が狭い）は、縦に並べる。両方を作るのは測るためで、画面に出るのは選んだ1つ
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 8) { rowParts(row, index: index) }
+                VStack(alignment: .leading, spacing: 8) { rowParts(row, index: index) }
             }
             if let group = row.group {
                 ForEach(Self.openChoices(row, openGroup: detail.openGroup)) { keyed in
@@ -59,11 +34,50 @@ struct OptionRows: View {
                         detail.choose(group: group, option: keyed.choice.id)
                     }
                     .buttonStyle(.bordered)
+                    .frame(minHeight: 44)
                     .disabled(!detail.canEdit)
                     .padding(.leading, 16)
                     .accessibilityIdentifier("decisions.groupChoice.\(keyed.choice.id)")
+                    .background(TestMark(id: "mark.groupchoice.\(index).\(keyed.index)"))
                 }
             }
+        }
+    }
+
+    /// 行の本体と、組の開閉（横並びと縦並びで、同じ中身を使う）
+    @ViewBuilder
+    private func rowParts(_ row: OptionRow, index: Int) -> some View {
+        Button {
+            detail.toggle(option: row.id)
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(Self.shownHeading(row))
+                    .font(.body)
+                    .fontWeight(row.checked ? .semibold : .regular)
+                if !row.supplement.isEmpty {
+                    Text(row.supplement)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!detail.canEdit)
+        .accessibilityIdentifier("decisions.option.\(row.id)")
+        .accessibilityAddTraits(row.checked ? .isSelected : [])
+        .background(TestMark(id: "mark.option.\(index)", text: Self.shownHeading(row)))
+        if let group = row.group {
+            let title = Self.groupIsOpen(detail.openGroup, group) ? "選択肢を閉じる" : "選択肢を開く"
+            Button(title) {
+                detail.toggleGroup(group)
+            }
+            .buttonStyle(.bordered)
+            .frame(minHeight: 44)
+            .disabled(!detail.canEdit)
+            .accessibilityIdentifier("decisions.group.\(group)")
+            .background(TestMark(id: "mark.group.\(index)", text: title))
         }
     }
 }
@@ -83,6 +97,9 @@ struct IndexedOptionChoice: Identifiable {
 }
 
 extension OptionRows {
+    /// 選択肢の行に出す見出し。印は見出しが持つ（ここで記号を足さない）。表示と目印（試験）が、同じ物を使う
+    static func shownHeading(_ row: OptionRow) -> String { row.heading }
+
     /// 開いている組が、この組か（UTF-16 の並びで比べる。見え方が同じ別の組を、開いたことにしない）
     static func groupIsOpen(_ openGroup: String?, _ group: String) -> Bool {
         openGroup.map { ExactText($0) } == ExactText(group)
