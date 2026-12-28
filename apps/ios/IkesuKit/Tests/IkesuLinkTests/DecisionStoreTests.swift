@@ -293,5 +293,65 @@ final class DecisionStoreTests: XCTestCase {
         store.applySnapshot(source: "S", machineName: "M", message: try snapshot(body("3")))
         XCTAssertEqual(store.items.map(\.id), ["T~2", "S~3"])
     }
-}
 
+    // MARK: 作成時刻（U6 の 3）。PC が送った created_unix_ms だけを、同じ id の間持つ
+
+    private func noticeWithTime(_ id: String, created: String?) throws -> JSONValue {
+        try notice("{\"id\":\"\(id)\",\"title\":\"題 \(id)\",\"notify\":true\(created.map { ",\"created_unix_ms\":\($0)" } ?? "")}")
+    }
+
+    func testCreatedTimeIsThePCsNotTheTimeWeReceivedIt() throws {
+        let store = DecisionStore(nowMs: { 9_000_000 })   // 受けた時刻（試験の now）と違う値にして、表の値を直に比べる
+        store.applyNotice(source: "PC-A", machineName: "m", message: try noticeWithTime("a1", created: "1000"))
+        XCTAssertEqual(store.createdMs(for: "PC-A~a1"), 1_000, "PC の作成時刻を入れる（受けた時刻 9,000,000 ではない）")
+    }
+
+    func testCreatedTimeIsTheSameThroughSnapshotLockAndReadOnlyAndAnotherNotice() throws {
+        let store = DecisionStore(nowMs: { 9_000_000 })
+        store.applyNotice(source: "PC-A", machineName: "m", message: try noticeWithTime("a1", created: "1000"))
+        store.applySnapshot(source: "PC-A", machineName: "m", message: try snapshot(body("a1")))
+        XCTAssertEqual(store.createdMs(for: "PC-A~a1"), 1_000, "snapshot は時刻を送らない。同じ id の間は、値を変えない")
+        store.lock(source: "PC-A")
+        XCTAssertEqual(store.createdMs(for: "PC-A~a1"), 1_000, "鍵をかけても同じ値")
+        store.markReadOnly(source: "PC-A")
+        XCTAssertEqual(store.createdMs(for: "PC-A~a1"), 1_000, "閲覧のみに残しても同じ値")
+        store.applyNotice(source: "PC-A", machineName: "m", message: try noticeWithTime("a1", created: "1000"))
+        XCTAssertEqual(store.createdMs(for: "PC-A~a1"), 1_000, "閲覧のみの項目に同じ時刻の notice が重なっても残る")
+    }
+
+    func testMissingOrInvalidTimeGivesNil() throws {
+        // 受けた時刻は 9,000,000。未来は +60,000 まで認める（59秒は通り、61秒は無い物）
+        let cases: [(String?, Int64?)] = [(nil, nil), ("0", nil), ("-5", nil), ("\"1000\"", nil), ("9060001", nil), ("9059000", 9_059_000)]
+        for (created, expected) in cases {
+            let store = DecisionStore(nowMs: { 9_000_000 })
+            store.applyNotice(source: "PC-A", machineName: "m", message: try noticeWithTime("a1", created: created))
+            XCTAssertEqual(store.createdMs(for: "PC-A~a1"), expected, "created = \(created ?? "無し")")
+        }
+    }
+
+    func testIdLeavingTheListDropsTheTimeAndComingBackWithoutTimeGivesNil() throws {
+        let store = DecisionStore(nowMs: { 9_000_000 })
+        store.applyNotice(source: "PC-A", machineName: "m", message: try noticeWithTime("a1", created: "1000"))
+        store.applyNotice(source: "PC-A", machineName: "m", message: try noticeWithTime("a2", created: "2000"))
+        store.applySnapshot(source: "PC-A", machineName: "m", message: try snapshot(body("a2")))
+        XCTAssertNil(store.createdMs(for: "PC-A~a1"), "一覧から消えた id は、表からも消す")
+        XCTAssertEqual(store.createdMs(for: "PC-A~a2"), 2_000, "残っている id は同じ値")
+        store.applyNotice(source: "PC-A", machineName: "m", message: try noticeWithTime("a1", created: nil))
+        XCTAssertNil(store.createdMs(for: "PC-A~a1"), "時刻の無い同じ id がもう一度来た → nil（古い値は戻らない）")
+    }
+
+    func testRemovingOnePCDropsOnlyItsTimes() throws {
+        let store = DecisionStore(nowMs: { 9_000_000 })
+        store.applyNotice(source: "PC-A", machineName: "m", message: try noticeWithTime("a1", created: "1000"))
+        store.applyNotice(source: "PC-B", machineName: "n", message: try noticeWithTime("b1", created: "2000"))
+        store.remove(source: "PC-A")
+        XCTAssertNil(store.createdMs(for: "PC-A~a1"))
+        XCTAssertEqual(store.createdMs(for: "PC-B~b1"), 2_000, "ほかの PC の値は変わらない")
+    }
+
+    func testSnapshotAloneGivesNoTime() throws {
+        let store = DecisionStore(nowMs: { 9_000_000 })
+        store.applySnapshot(source: "PC-A", machineName: "m", message: try snapshot(body("a1")))
+        XCTAssertNil(store.createdMs(for: "PC-A~a1"))
+    }
+}

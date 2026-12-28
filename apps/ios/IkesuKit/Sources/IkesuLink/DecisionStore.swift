@@ -19,7 +19,15 @@ public struct Decision: Identifiable, Equatable, Sendable {
     }
 }
 @MainActor @Observable public final class DecisionStore {
-    public init() {}
+    /// 受けた時刻（ms）。作成時刻が「今より1分を超えて未来」かを見るのに使う（本番はアプリの時計。試験は固定）
+    @ObservationIgnored private let nowMs: () -> Int64
+    public init(nowMs: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }) {
+        self.nowMs = nowMs
+    }
+    /// PC が notice で送った作成時刻（ms）。キーは "<source>~<元の id>"。届いた時刻は入れない。一覧から消えた id と、外した PC の値は消す
+    @ObservationIgnored private var createdById: [String: Int64] = [:]
+    /// 作成時刻（ms）。PC が notice で送った値だけ。無い・無効なら nil（U6）
+    public func createdMs(for id: String) -> Int64? { createdById[id] }
     public private(set) var items: [Decision] = []
     /// 今の一覧の id（全部の PC）。items を作り直す時にだけ作る（回答の結果ごとに一覧を数え直さない）。画面は読まない（変化は知らせない）
     @ObservationIgnored public private(set) var ids: Set<String> = []
@@ -32,6 +40,14 @@ public struct Decision: Identifiable, Equatable, Sendable {
         let incoming = Self.normalize(message, source: source, machineName: machineName, notice: true)
         let current = rawBySource[source] ?? []
         store(source, ReadRetentionPolicy.mergeNoticePreservingReadOnly(current: current, incomingNoticeItems: incoming))
+        // 作成時刻は、この notice の値で置く（無い・無効なら、その id の値は消す）。一覧に無い id は入れない
+        var seen = Set<String>()
+        for original in message.array("decisions") {
+            let remote = original.string("id")
+            let id = source + "~" + remote
+            guard !remote.isEmpty, seen.insert(remote).inserted, ids.contains(id) else { continue }
+            createdById[id] = Self.validCreated(original["created_unix_ms"], nowMs: nowMs())
+        }
     }
     /// 全部（snapshot）。この PC の一覧を入れ替える。
     public func applySnapshot(source: String, machineName: String, message: JSONValue) {
@@ -62,13 +78,23 @@ public struct Decision: Identifiable, Equatable, Sendable {
     public func remove(source: String) {
         rawBySource[source] = nil
         sourceOrder.removeAll { $0 == source }
+        createdById = createdById.filter { !$0.key.hasPrefix(source + "~") }
         rebuild()
     }
 
     private func store(_ source: String, _ raws: [JSONValue]) {
         if rawBySource[source] == nil { sourceOrder.append(source) }
         rawBySource[source] = raws
+        // 一覧に無くなった id の時刻は、消す（同じ id がまた来ても、時刻が無ければ nil）
+        let live = Set(raws.map { $0.string("id") })
+        createdById = createdById.filter { !$0.key.hasPrefix(source + "~") || live.contains($0.key) }
         rebuild()
+    }
+
+    /// 作成時刻として使える値（数で、0 より大きく、今より1分を超えて未来でない）。それ以外は nil
+    private static func validCreated(_ value: JSONValue?, nowMs: Int64) -> Int64? {
+        guard let ms = value?.intValue, ms > 0, ms <= nowMs + 60_000 else { return nil }
+        return ms
     }
 
     private func rebuild() {
