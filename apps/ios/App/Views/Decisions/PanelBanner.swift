@@ -44,6 +44,7 @@ struct PanelBanner: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { textHeight = $0 }
         if limit > 0, textHeight > limit {
             ScrollView { line }
+                .id(text)   // 文が替わったら、先頭から（前の文の送った位置を残さない）
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(height: limit)
         } else {

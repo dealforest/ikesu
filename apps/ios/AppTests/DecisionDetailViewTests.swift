@@ -939,6 +939,37 @@ import IkesuFeatures
         }
     }
 
+    /// 長い文の帯を一番下まで送った後で、文が替わると、新しい文は先頭から見える（前の文の送った位置を残さない）
+    /// 壊し方: 文の ScrollView の `.id(text)` を外すと、送った位置が残って落ちる（確認する）
+    func testBandScrollStartsAtTopWhenTextChanges() async throws {
+        let (app, _, _, panel, voice) = try await fixture([longDecisionItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        app.setDecisionsShown(true)
+        ScreenModel(app: app).panelLayoutChanged(shown: true, compactWidth: true)
+        let window = try mountDetail(app, panel, voice, height: 800, size: .accessibility5)
+        defer { window.isHidden = true }
+        _ = await testMarkAppears("mark.decisions.answer", in: window)
+        let first = String(repeating: "最初の知らせ。", count: 120)
+        app.ui.banner = UIState.Banner(text: first, source: nil, kind: .other)
+        let bandRaw = await testMarkAppears("mark.decisions.banner.detail", in: window)
+        let band = try XCTUnwrap(bandRaw)
+        let scrollRaw = findViews(in: window) { ($0 as? UIScrollView).map { frameIn($0, window).height > 0 && frameIn(band, window).contains(frameIn($0, window).insetBy(dx: 2, dy: 2)) } ?? false }
+            .compactMap { $0 as? UIScrollView }.first
+        let scroll = try XCTUnwrap(scrollRaw, "帯の中の scroll が無い")
+        scroll.setContentOffset(CGPoint(x: 0, y: max(0, scroll.contentSize.height - scroll.bounds.height)), animated: false)
+        scroll.layoutIfNeeded()
+        XCTAssertGreaterThan(scroll.contentOffset.y, 10, "（前提）最初の文を送っている")
+        app.ui.banner = UIState.Banner(text: String(repeating: "次の知らせ。", count: 120), source: nil, kind: .other)
+        await settle()
+        // 文を替えると、文の枠は作り直される（.id(text)）。今の帯の中の scroll を、もう一度探す
+        let bandNowRaw = await testMarkAppears("mark.decisions.banner.detail", in: window)
+        let bandNow = try XCTUnwrap(bandNowRaw)
+        let nowScroll = try XCTUnwrap(findViews(in: window) { ($0 as? UIScrollView).map { frameIn(bandNow, window).contains(frameIn($0, window).insetBy(dx: 2, dy: 2)) } ?? false }
+            .compactMap { $0 as? UIScrollView }.first, "文を替えた後、帯の中の scroll が無い")
+        XCTAssertLessThanOrEqual(nowScroll.contentOffset.y, 1, "文が替わったのに、前の文の送った位置が残っている（\(nowScroll.contentOffset.y)）")
+        app.ui.banner = nil
+    }
+
     /// 窓の中から、条件に合う view を全部集める（深さ優先）
     private func findViews(in window: UIWindow, where match: (UIView) -> Bool) -> [UIView] {
         var result: [UIView] = []
