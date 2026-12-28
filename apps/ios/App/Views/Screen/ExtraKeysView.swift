@@ -197,7 +197,7 @@ struct ExtraKeyButton: View {
             .font(.callout)
             .lineLimit(1)
             .minimumScaleFactor(minScale)   // 狭い列の CTRL・BKSP を、2行にしない・途中で切らない
-            .background(TestMark(id: "mark.keylabel.\(key.label)"))   // 文字の描いた幅（試験で、待っている時と同じ広さかを見る）
+            .background(TestMark(id: "mark.keylabel.\(key.label)", text: "\(minScale)"))   // 文字の描いた幅（試験で、待っている時と同じ広さかを見る）と、縮める割合（試験で照合）
             .frame(maxWidth: .infinity, minHeight: (low ? 40 : 44) - 2 * inset)   // 塗りの高さ。当たりは下の padding で 44 になる
             .foregroundStyle(pending ? Color.black : Color.primary)
             .background(RoundedRectangle(cornerRadius: GlassShape.key).fill(fill(pending: pending)))
