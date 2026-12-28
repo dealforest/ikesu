@@ -208,7 +208,7 @@ OS との境界（`IkesuFeatures` に protocol を置き、`App/Adapters` が実
 - ビルド構成は `Debug`・`UITest`・`Release` の3つ。試験用の差し込み口が入るのは `UITest` だけ（9.4節）。
 - Bundle ID の案は `com.kazuph.ikesu.mobile`。`project.yml` では `$(IKESU_BUNDLE_ID)` とし、`Local.xcconfig` で `IKESU_BUNDLE_ID` と `DEVELOPMENT_TEAM` を上書きできるようにする（12章）。`UITest` 構成だけは `$(IKESU_BUNDLE_ID).uitest`（別のアプリとして入り、保存する場所が分かれる。9.4節）。
 - PC の登録には、登録のたびに作る UUID を付け、これを保存・下書き・置き場の鍵・送り先の固定に使う（Android と同じ。`Machines.kt:21-31, 60, 80`、`Pairing.kt:49-57`）。同じ PC かどうかの判定（重複の登録を断る・置き換える）は `(room, bridge)` の組で別に行う。登録し直すと UUID が変わるので、前の登録の下書き・送信待ち・置き場の中身は引き継がない（**置き換え後の一覧を先に保存し、保存できてから、消える前の登録に PC を消したときと同じ片付けをする**。保存できなければ何も変えない。7.6節「PC を消す・置き換える」）。判断待ちを指す ID は「登録の UUID + `~` + 判断待ちの id」で、最初の `~` で切る（`DecisionService.kt:68-82`。UUID に `~` は入らない）。
-- 最低の iOS は **27.0**（依頼者が決めた。2026-12-27）。声の入力をこれから SpeechAnalyzer・`installAudioTap`・`AnalyzerInputConverter`・型付きの中断の知らせなど 27.0 の API に作り替えるため、この版にする（作り替えは未着手）。手元で試せるのは 27.0 だけなので、試していない古い版を対象に含めない。
+- 最低の iOS は **27.0**（依頼者が決めた。2026-12-27）。声の入力を SpeechAnalyzer・`installAudioTap`・`AnalyzerInputConverter`・型付きの中断の知らせなど 27.0 の API に作り替えた（V8）ため、この版にする。手元で試せるのは 27.0 だけなので、試していない古い版を対象に含めない。
 - `UIApplicationSupportsMultipleScenes` は false（窓は1つ。接続の組も1つ）。`UIRequiresFullScreen` は false（分割表示に入れる）。向きは全部。
 
 ### 4.1 並行処理
