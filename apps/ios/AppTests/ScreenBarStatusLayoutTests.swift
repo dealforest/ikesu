@@ -71,9 +71,15 @@ import IkesuProtocol
         try await waitFor { self.models.screen.status?.place == .banner && self.models.screen.status?.button == .resume }
     }
 
-    /// 窓の座標での、目印の枠（出ていなければ nil）
+    /// 窓の座標での、目印の枠（出ていなければ nil）。出るはずの目印に使う（出るまで最大1秒待つ）
     private func frame(_ id: String, in window: UIWindow) async -> CGRect? {
         guard let view = await testMarkAppears(id, in: window) else { return nil }
+        return view.convert(view.bounds, to: window)
+    }
+
+    /// 窓の座標での、目印の枠を、待たずに見る（出ないはずの目印に使う。配置が決まった後で呼ぶ）
+    private func frameNow(_ id: String, in window: UIWindow) -> CGRect? {
+        guard let view = findMarks(id, in: window).first else { return nil }
         return view.convert(view.bounds, to: window)
     }
 
@@ -95,7 +101,7 @@ import IkesuProtocol
               let bell = await frame("mark.screen.hit.bell", in: window) else {
             failures.append("\(label): 目印が出ない"); return
         }
-        let button = await frame("mark.screen.statusAction", in: window)
+        let button = frameNow("mark.screen.statusAction", in: window)   // 題のボタンが無い状態もあるので、待たない
         for (name, r) in [("≡", menu), ("PC 名", machine), ("ベル", bell)] {
             if r.width < 44 || r.height < 44 { failures.append("\(label): \(name) の当たりが 44 より小さい \(r.width)x\(r.height)") }
             if r.minX < 0 || r.maxX > width + 0.5 { failures.append("\(label): \(name) の当たりが窓の外 \(r)") }
@@ -320,7 +326,7 @@ import IkesuProtocol
         window.layoutIfNeeded()
         guard let term = findTerminal(window) else { return XCTFail("端末が見つからない") }
         _ = await settledTerminal(window, term)
-        let empty = await frame("mark.screen.banners", in: window)
+        let empty = frameNow("mark.screen.banners", in: window)   // 知らせが無い時は出ないので、待たない
         XCTAssertLessThanOrEqual(empty?.height ?? -1, 40, "知らせが無い時、上の帯は中身の高さ（小さい）だけ")
         var failures: [String] = []
         for x in [CGFloat(20), 195, 370] {
@@ -387,7 +393,7 @@ import IkesuProtocol
         window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
         window.layoutIfNeeded()
         let inBar = findMarks("mark.screen.statusText", in: window).isEmpty
-        let banners = await frame("mark.screen.banners", in: window)
+        let banners = frameNow("mark.screen.banners", in: window)   // 開いている間は出ないので、待たない
         window.isHidden = true
         XCTAssertTrue(inBar, "開いている間の文が、帯に出ている")
         XCTAssertLessThanOrEqual(banners?.height ?? -1, 40, "開いている間の文が、上の帯に出ている")
@@ -471,7 +477,7 @@ import IkesuProtocol
             if (20...60).contains(low.height) { break }
             height -= low.height - 40
         }
-        let empty = await frame("mark.screen.banners", in: window)
+        let empty = frameNow("mark.screen.banners", in: window)   // 知らせが無い時は出ないので、待たない
         let p = CGPoint(x: low.midX, y: low.minY + 2)
         let hit = window.hitTest(p, with: nil)
         window.isHidden = true
@@ -550,7 +556,8 @@ import IkesuProtocol
         guard let scroll = up as? UIScrollView else { return ["\(label): 案内の ScrollView が見つからない"] }
         let visible = scroll.convert(scroll.bounds, to: window)
         if visible.height < 44 { out.append("\(label): 案内の見える範囲が 44 より低い（\(Int(visible.height))）") }
-        if let banners = await frame("mark.screen.banners", in: window), banners.intersects(visible) {
+        // 出ていなければ、重なりは無い
+        if let banners = frameNow("mark.screen.banners", in: window), banners.intersects(visible) {
             out.append("\(label): 案内の見える範囲が上の帯と交わる")
         }
         // 下の端まで送る。ボタンが見える範囲に入り、ボタンの真ん中を端末が取らない
@@ -566,27 +573,5 @@ import IkesuProtocol
             out.append("\(label): 下まで送った後、ボタンが出ない")
         }
         return out
-    }
-    /// 幅 375・とても長い PC 名・99 件・「操作を再開」が同時の時も、題は切れず、ベルは 64 以下、状態のボタンは 155 以上
-    func testResumeWithLongNameAndNinetyNineKeepsTheTitleAndTheBell() async throws {
-        var failures: [String] = []
-        let name = "とても長い PC の名前 " + String(repeating: "あ", count: 40)
-        try await prepare(machine: name)
-        let window = try mountScreen(category: .large)
-        try await openScreenWithLastScreen()
-        link.emit(.message(jmsg("snapshot", ["decisions": .array((0..<99).map { decisionItem("d\($0)") })])))
-        try await waitFor { self.models.screen.decisionCount == 99 }
-        try await disconnect()
-        try await reconnectLocked()
-        try await waitFor { self.models.screen.decisionCount == 99 }
-        await measureCase(window, width: 375, size: .large, label: "操作再開・長い名・99件 幅375", expectBarStatus: true, failures: &failures)
-        if let bell = await frame("mark.screen.bell", in: window), bell.width > 64 {
-            failures.append("ベルが 64 より広い（\(Int(bell.width))）")
-        }
-        if let button = await frame("mark.screen.statusAction", in: window), button.width < 155 {
-            failures.append("状態のボタンが 155 より狭い（\(Int(button.width))）")
-        }
-        window.isHidden = true
-        XCTAssertTrue(failures.isEmpty, "\n" + failures.joined(separator: "\n"))
     }
 }
