@@ -1882,3 +1882,85 @@ struct NotReady: Error {}
         XCTAssertEqual(got, "終わり", "結果が決まったのに、待ちが終わらない")
     }
 }
+
+/// VoiceModel と本物の SpeechAnalyzerAdapter（偽の platform）をつないだ試験。エンジンがシステムに止められる順を2通り見る。
+/// A: 知らせが先、止めるボタンが後。B: 止めるボタンが先、遅れた知らせが後。どちらも、文は1回だけ、PC へ文字は送らない、もう一度録音できる
+@MainActor final class VoiceInterruptionFlowTests: XCTestCase {
+    private struct Rig {
+        let w: World
+        let app: AppModel
+        let link: FakeLink
+        let voice: VoiceModel
+        let terminal: FakeTerminal
+        let fake: FakeAnalyzerPlatform
+    }
+
+    private func makeRig() async throws -> Rig {
+        let fake = FakeAnalyzerPlatform()
+        let w = World()
+        var d = w.deps()
+        d.speech = SpeechAnalyzerAdapter(platform: fake)
+        let app = AppModel(d)
+        try? w.key.reset()
+        w.key.signing.setOutcome(.signed(Data([1])))
+        app.start()
+        // 端末は弱く持たれるので、試験の中で生かしておく（Rig が持つ）
+        let terminal = FakeTerminal(w.rec)
+        let link = try await addOperableWithScreen(app, w, "a", terminal: terminal)
+        return Rig(w: w, app: app, link: link, voice: VoiceModel(app: app), terminal: terminal, fake: fake)
+    }
+
+    private func screenInputCount(_ rig: Rig) -> Int {
+        rig.link.sent.filter { $0["type"]?.stringValue == "screen_input" }.count
+    }
+
+    /// 録音を始め、録音中になるまで待つ
+    private func startRecording(_ rig: Rig, restored: @escaping (String) -> Void) async throws {
+        rig.voice.startForScreen(restoreToInputLine: restored)
+        try await waitFor { rig.voice.state == .recording }
+    }
+
+    /// 割り込みの後に、もう一度録音を始められる（エンジンが動く状態に戻して、録音中になる）
+    private func recordsAgain(_ rig: Rig, restored: @escaping (String) -> Void) async throws {
+        rig.fake.engineRunning = true
+        try await startRecording(rig, restored: restored)
+    }
+
+    func testNoticeFirstThenStopButtonAddsNothing() async throws {
+        let rig = try await makeRig()
+        var restored: [String] = []
+        try await startRecording(rig) { restored.append($0) }
+        let inputs = screenInputCount(rig)
+        let notice = "電話などで音声が止められたので、録音を止めました"
+        // A: 知らせが先（システムがエンジンを止めた）
+        rig.fake.engineRunning = false
+        rig.fake.engineStoppedBySystem()
+        try await waitFor { rig.app.ui.toast == notice }
+        // その後の止めるボタンは、録音中ではないので何もしない（知らせを上書きしない）
+        XCTAssertNil(rig.voice.stopTapped(), "録音中でないのに、止めるボタンが仕事を始めた")
+        await settle()
+        XCTAssertEqual(rig.app.ui.toast, notice, "止めるボタンの後に、知らせが変わった")
+        XCTAssertEqual(rig.voice.state, .idle)
+        XCTAssertEqual(screenInputCount(rig), inputs, "PC へ文字が送られた")
+        XCTAssertEqual(restored, [], "入力欄へ戻された")
+        try await recordsAgain(rig) { restored.append($0) }
+    }
+
+    func testStopButtonFirstThenLateNoticeShowsOnlyTheResultText() async throws {
+        let rig = try await makeRig()
+        var restored: [String] = []
+        try await startRecording(rig) { restored.append($0) }
+        let inputs = screenInputCount(rig)
+        // B: 止めるボタンが先（止める処理の途中で、システムがエンジンを止める）
+        rig.fake.engineRunning = false
+        let stop = rig.voice.stopTapped()
+        rig.fake.engineStoppedBySystem()   // 遅れた知らせ
+        await stop?.value
+        await settle()
+        XCTAssertEqual(rig.app.ui.toast, "電話などで音声が止められました", "結果の文ではない、または遅れた知らせが出た")
+        XCTAssertEqual(rig.voice.state, .idle)
+        XCTAssertEqual(screenInputCount(rig), inputs, "PC へ文字が送られた")
+        XCTAssertEqual(restored, [], "入力欄へ戻された")
+        try await recordsAgain(rig) { restored.append($0) }
+    }
+}
