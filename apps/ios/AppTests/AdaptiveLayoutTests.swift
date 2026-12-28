@@ -449,7 +449,7 @@ private func pickerItem(_ id: String) -> JSONValue {
     func testRapidFlipAt300msKeepsDetail() async throws { try await runRapidFlip(delayMs: 300) }
     func testRapidFlipAt600msKeepsDetail() async throws { try await runRapidFlip(delayMs: 600) }
     /// 幅を替える前の「閉じた」の Binding（A の時に作った物）を、B に替わった後に書いても、B は残る（今の詳細は閉じない）
-    /// 壊し方: narrowDetailBinding の閉じる処理を「今の詳細を閉じる」に変えると、B が閉じて落ちる
+    /// 壊し方: narrowDetailClosed の閉じる処理を「今の詳細を閉じる」に変えると、B が閉じて落ちる
     func testOldDetailBindingAfterSwitchKeepsNewDetail() async throws {
         let (app, w) = startedApp()
         let link = try await addOperable(app, w, machineOf("A"))
@@ -464,7 +464,8 @@ private func pickerItem(_ id: String) -> JSONValue {
         screen.panelLayoutChanged(shown: true, compactWidth: true)
         panel.open(id: app.store.items[0].id)
         let a = try XCTUnwrap(panel.detail)
-        let bindingA = narrowDetailBinding(app: app, panel: panel, shown: a)
+        let bindingA = Binding<Bool>.presented({ narrowDetailShown(app: app, panel: panel) },
+                                               closed: { narrowDetailClosed(panel: panel, shown: a) })
         panel.open(id: app.store.items[1].id)
         let b = try XCTUnwrap(panel.detail)
         XCTAssertFalse(a === b, "（前提）B に替わった")
