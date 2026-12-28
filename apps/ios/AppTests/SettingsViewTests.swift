@@ -166,6 +166,17 @@ private struct ManualLinkForm: View {
         XCTAssertNotNil(mark, "PC が1台あっても、鍵の1行は出る")
     }
 
+    /// 案内の文は、PC のターミナルで打つ本物のコマンドを示す（今の「Android pairing QR」の案内は無い）
+    func testPairingGuideNamesTheRealCommand() async throws {
+        let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
+        let (_, settings, pairing) = makeScreen(key)
+        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil))
+        defer { window.isHidden = true }
+        let found = await testMarkAppears("mark.settings.pairCommand", in: window)
+        let mark = try XCTUnwrap(found, "前提: 案内のコマンドが出ている")
+        XCTAssertEqual(mark.accessibilityLabel, "ikesu bridge android pair --name 自宅Mac", "案内のコマンドが、本物のコマンドと違う")
+    }
+
     /// 差し込み口の画面（カメラの画面を持つ読み取り）を渡しても、載る。画面の無い時は nil を渡す
     func testMountsWithQRPreviewProvider() async throws {
         let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)

@@ -106,4 +106,13 @@ final class AppSourceRulesTests: XCTestCase {
         XCTAssertTrue(usesMaterialSurface(".background(.thinMaterial, in: Capsule())"), "見逃している: thinMaterial")
         XCTAssertFalse(usesMaterialSurface(".noteSurface()"), "使ってよい書き方を止めている")
     }
+
+    /// 登録の案内は、PC で実際に動くコマンドを書く（今の [menu] → Android pairing QR は、そのメニューが無いので使わない）
+    func testAppDoesNotGuideWithTheOldMenuPath() throws {
+        for source in try appSources() {
+            for (index, line) in source.lines.enumerated() where line.contains("Android pairing QR") {
+                XCTFail("App/\(source.path):\(index + 1) 存在しないメニューの案内が残っている: \(line.trimmingCharacters(in: .whitespaces))")
+            }
+        }
+    }
 }
