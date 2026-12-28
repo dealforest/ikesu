@@ -1335,4 +1335,60 @@ final class AnswerTrackerTests: XCTestCase {
         XCTAssertEqual(sent.string("text"), payload.text)
         XCTAssertEqual(sent.array("images").count, payload.images.count)
     }
+
+    // MARK: 下書きの有無（U0 の a）
+
+    /// 下書きの中身が空かどうか。選んだ・文字・空白・写真は空でない。組の選択だけは空（PC の式と同じ。文字は trim しない）
+    func testIsBlankOnlyForAnEmptyDraftWithoutGroupChoice() {
+        XCTAssertTrue(Draft().isBlank)
+        XCTAssertFalse(Draft(options: ["o1"]).isBlank)
+        XCTAssertFalse(Draft(text: "a").isBlank)
+        XCTAssertFalse(Draft(text: " ").isBlank, "空白1つは空でない")
+        XCTAssertFalse(Draft(text: "\n").isBlank, "改行だけも空でない")
+        XCTAssertFalse(Draft(images: [Data([1])]).isBlank)
+        XCTAssertTrue(Draft(groupChoice: ["g": "h1"]).isBlank, "組の選択だけは、送る中身ではない")
+    }
+
+    /// 送らずに残っている下書きがあるか。空・組の選択だけ・送信待ちのある物・回答済みの物は false。空でない下書きの時だけ true
+    func testHasUnsentDraftTable() async throws {
+        let f = AnswerFixture()
+        try await f.addOperablePC("A", decisions: ["d1"])
+        XCTAssertFalse(f.answers.hasUnsentDraft(for: "A~d1"), "下書きが無い")
+        let cases: [(Draft, Bool)] = [
+            (Draft(options: ["o1"]), true),
+            (Draft(text: "a"), true),
+            (Draft(text: " "), true),
+            (Draft(text: "\n"), true),
+            (Draft(images: [Data([1])]), true),
+            (Draft(groupChoice: ["g": "h1"]), false),
+        ]
+        for (draft, expected) in cases {
+            f.answers.setDraft(draft, for: "A~d1")
+            XCTAssertEqual(f.answers.hasUnsentDraft(for: "A~d1"), expected, "\(draft)")
+        }
+        f.answers.setDraft(Draft(text: "a"), for: "A~d1")
+        f.answers.setDraft(Draft(), for: "A~d1")
+        XCTAssertFalse(f.answers.hasUnsentDraft(for: "A~d1"), "文字を入れてから全部消した")
+    }
+
+    /// 空でない下書きを送った後は、送信待ちがある間は false（下書きは残っていても、もう「送っていない」物ではない）
+    func testHasUnsentDraftIsFalseWhilePendingEvenWithNonEmptyDraft() async throws {
+        let f = AnswerFixture()
+        try await f.addOperablePC("A", decisions: ["d1"])
+        _ = f.submit("A~d1", text: "送った")
+        XCTAssertEqual(f.answers.draft(for: "A~d1").text, "送った", "下書きは残っている")
+        XCTAssertEqual(f.answers.status(for: "A~d1"), .sending)
+        XCTAssertFalse(f.answers.hasUnsentDraft(for: "A~d1"))
+    }
+
+    /// 回答済みの判断待ちは、空でない下書きが残っていても false（回答済みの後に打ち直した物も、送っていない物として出さない）
+    func testHasUnsentDraftIsFalseAfterAnsweredEvenWithNonEmptyDraft() async throws {
+        let f = AnswerFixture()
+        try await f.addOperablePC("A", decisions: ["d1"])
+        let seq = f.submit("A~d1", text: "送った")
+        f.answers.handle(result: answerResult("answered", seq), source: "A")
+        XCTAssertEqual(f.answers.status(for: "A~d1"), .answered)
+        f.answers.setDraft(Draft(text: "回答の後に打った"), for: "A~d1")
+        XCTAssertFalse(f.answers.hasUnsentDraft(for: "A~d1"))
+    }
 }

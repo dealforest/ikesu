@@ -13,6 +13,8 @@ public struct Draft: Equatable, Sendable {   // 見える状態。判断待ち�
         self.images = images
         self.groupChoice = groupChoice
     }
+    /// 送る中身が無い（選択・文字・写真が全部空）。組の選択は送る中身ではないので見ない。文字は trim しない（空白1つでも空でない）
+    public var isBlank: Bool { options.isEmpty && text.isEmpty && images.isEmpty }
 }
 /// 下書きから送る中身（選択肢の並び・コメント・写真）。**送る時と、画面の要約が、同じこの値を使う**
 public struct AnswerPayload: Equatable, Sendable {
@@ -204,6 +206,13 @@ public enum AnswerOutcome: Equatable, Sendable {
     }
 
     public func draft(for decisionId: String) -> Draft { drafts[decisionId] ?? Draft() }
+    /// 送らずに残っている下書きがあるか。下書きが空でなく、送信待ちが無く、回答済みでもない時だけ true（後の U2・U3・U4・U6 は、これだけを使う）
+    public func hasUnsentDraft(for decisionId: String) -> Bool {
+        guard let draft = drafts[decisionId], !draft.isBlank else { return false }
+        if pending[decisionId] != nil { return false }
+        if case .answered = statuses[decisionId] { return false }
+        return true
+    }
     public func setDraft(_ d: Draft, for decisionId: String) {   // **送信中でも拒まない**（触れなくするのは DecisionDetailModel.canEdit）。失敗の後の下書きは、その時に持っている下書きのまま
         drafts[decisionId] = d
         if case .failed = statuses[decisionId] { statuses[decisionId] = nil }   // 次に setDraft したら .idle に戻る
