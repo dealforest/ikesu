@@ -63,7 +63,7 @@ struct ScreenToolbar: View {
                 Text(shown)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .frame(maxWidth: statusShown ? 120 : nil)
+                    .frame(maxWidth: statusShown ? 72 : nil)   // 帯に状態を出す間は、PC 名を 72pt まで（文とボタンの題の幅を残す）
                     .padding(.horizontal, 10)
                     .frame(minWidth: 36, minHeight: 36)   // 名前が1文字でも、指で押せる広さにする
                     .glassEffect(.regular.interactive(), in: .capsule)
