@@ -135,10 +135,7 @@ final class S16FailureTests: E2ECase {
         waitForScreenReady(app)
         let bell = app.descendants(matching: .any)["screen.bell"]
         XCTAssertTrue(bell.waitForExistence(timeout: 15), "ベル（screen.bell）が無い")
-        bell.tap()  // 押すのは tap()（isHittable を待たない。手順の表の「押す」の決まり）
-        let row = decisionRow(app, title: title)
-        XCTAssertTrue(waitHittable(row, timeout: 15), "判断待ちの行が出ない")
-        row.tap()
+        XCTAssertTrue(openDecisionDetail(app, title: title), "判断待ちの詳細が出ない")
         XCTAssertTrue(waitHittable(bodyMarker(marker, in: app), timeout: 30), "本文が出ない（認証の後）")
     }
 

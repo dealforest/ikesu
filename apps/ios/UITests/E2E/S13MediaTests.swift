@@ -222,10 +222,7 @@ final class S13MediaTests: E2ECase {
     private func openDecision(_ app: XCUIApplication, title: String) {
         let bell = app.descendants(matching: .any)["screen.bell"]
         XCTAssertTrue(waitUntil(within: 15) { bell.exists }, "ベル（screen.bell）が無い")
-        bell.tap()
-        let row = decisionRow(app, title: title)
-        XCTAssertTrue(waitHittable(row, timeout: 15), "判断待ちの行が出ない")
-        row.tap()
+        XCTAssertTrue(openDecisionDetail(app, title: title), "判断待ちの詳細が出ない")
         XCTAssertTrue(waitHittable(app.descendants(matching: .any)["decisions.body"], timeout: 30), "本文が出ない（認証の後）")
     }
 
