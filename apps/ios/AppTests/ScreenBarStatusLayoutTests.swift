@@ -77,7 +77,7 @@ import IkesuProtocol
         return view.convert(view.bounds, to: window)
     }
 
-    /// 組み合わせを1つ測って、落ちた所を失敗の文に書き出す。帯に状態が出るのは、幅 360 以上・accessibility でない文字の時だけ
+    /// 組み合わせを1つ測って、落ちた所を失敗の文に書き出す。帯に状態が出るのは、幅 360 以上・文字が xLarge より小さい時だけ
     private func measureCase(_ window: UIWindow, width: CGFloat, size: UIContentSizeCategory, label: String,
                              expectBarStatus: Bool, failures: inout [String]) async {
         window.frame = CGRect(x: 0, y: 0, width: width, height: 800)
