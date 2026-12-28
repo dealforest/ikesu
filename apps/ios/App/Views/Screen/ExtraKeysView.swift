@@ -82,7 +82,7 @@ struct ExtraKeysView: View {
 
     private func keyButtons(_ row: [ExtraKey]) -> some View {
         ForEach(row, id: \.label) { key in
-            ExtraKeyButton(key: key, keys: keys, identifier: "screen.key.\(key.label)", spokenName: key.label == "⏎" ? "PC に Enter を送る" : nil, low: low, inset: low ? 0 : 2)
+            ExtraKeyButton(key: key, keys: keys, identifier: "screen.key.\(key.label)", spokenName: key.label == "⏎" ? "PC に Enter を送る" : nil, low: low, minScale: layout == .narrowStrip ? ExtraKeyButton.smallestNarrowScale : ExtraKeyButton.smallestScale, inset: low ? 0 : 2)
         }
     }
 
@@ -163,39 +163,51 @@ struct ExtraKeyButton: View {
     var spokenName: String?
     /// 縦が短い場所（横向きの iPhone・低い iPad の窓）。高さ 40（ほかは 44）
     var low = false
+    /// 名前を縮めてよい割合（既定 smallestScale。細い組だけ smallestNarrowScale）
+    var minScale: CGFloat = ExtraKeyButton.smallestScale
     /// 地（塗り）を、当たりの上下から空ける量。当たりは 44 のまま、塗りだけ 40 にする（見た目の間）
     var inset: CGFloat = 0
     @State private var press: HeldKey
     @GestureState private var touching = false
     /// 名前を、キーの幅に入れるために縮めてよい割合（「CT…」のように欠けると、どのキーか分からない）
     static let smallestScale = 0.5
+    /// 細い組（narrowStrip）だけ、もっと縮めてよい割合。この組は、低い・細い・文字が大きい・修飾の組が全部重なった時にだけ出る。
+    /// 24pt の CTRL を入れると文字は約 10pt になり、ふつうの文字の大きさで見る物（16pt の 0.6 倍）と同じ。欠けるよりよく、組を増やすと押す回数が増える
+    static let smallestNarrowScale = 0.35
     /// キーの文字の上限。これより大きいと、4列でも名前が入らず、段だけが高くなって端末が隠れる
     static let largestType = DynamicTypeSize.accessibility3
 
     init(key: ExtraKey, keys: ExtraKeysModel, identifier: String?, title: String? = nil, spokenName: String? = nil,
-         low: Bool = false, inset: CGFloat = 0, press: HeldKey = HeldKey()) {
+         low: Bool = false, minScale: CGFloat = ExtraKeyButton.smallestScale, inset: CGFloat = 0, press: HeldKey = HeldKey()) {
         self.key = key
         self.keys = keys
         self.identifier = identifier
         self.title = title
         self.spokenName = spokenName
         self.low = low
+        self.minScale = minScale
         self.inset = inset
         _press = State(initialValue: press)
     }
 
     var body: some View {
         let pending = isPendingModifier
-        HStack(spacing: 3) {
-            if pending { Image(systemName: "checkmark").font(.caption.bold()) }   // 待っている修飾キーの印（色だけに頼らない）
-            Text(Self.displayTitle(key: key, title: title))
-        }
+        Text(Self.displayTitle(key: key, title: title))
             .font(.callout)
             .lineLimit(1)
-            .minimumScaleFactor(Self.smallestScale)   // 狭い列の CTRL・BKSP を、2行にしない・途中で切らない
+            .minimumScaleFactor(minScale)   // 狭い列の CTRL・BKSP を、2行にしない・途中で切らない
+            .background(TestMark(id: "mark.keylabel.\(key.label)"))   // 文字の描いた幅（試験で、待っている時と同じ広さかを見る）
             .frame(maxWidth: .infinity, minHeight: (low ? 40 : 44) - 2 * inset)   // 塗りの高さ。当たりは下の padding で 44 になる
             .foregroundStyle(pending ? Color.black : Color.primary)
             .background(RoundedRectangle(cornerRadius: GlassShape.key).fill(fill(pending: pending)))
+            .overlay(alignment: .bottom) {
+                if pending {   // 待っている修飾キーの印（色だけに頼らない）。文字の下の短い線。文字の幅を取らない（iOS の Caps Lock と同じ考え）
+                    Capsule().fill(Color.black).frame(height: 3)
+                        .background(TestMark(id: "mark.screen.key.pending.\(key.label)"))
+                        .padding(.horizontal, 10).padding(.bottom, 2)
+                        .accessibilityHidden(true)
+                }
+            }
             .overlay(alignment: .top) {
                 if let bubble = keys.bubble, bubble.key == key, let popup = bubble.key.popupLabel {
                     Text(popup)
