@@ -27,6 +27,14 @@ final class S11MachinesTests: E2ECase {
         let input = app.descendants(matching: .any)["screen.input"]
         XCTAssertTrue(waitUntil(within: 15) { input.exists && input.isHittable && placeholder(input) == sendablePlaceholder },
                       "A の入力欄の案内が、送れるときの文にならない: \(placeholder(input))")
+        // 上の帯の押す所は、それぞれ1つだけ（同じ識別子を2つ置かない）
+        for id in ["screen.menu", "screen.machine", "screen.bell"] {
+            let n = app.descendants(matching: .any).matching(identifier: id).count
+            XCTAssertEqual(n, 1, "\(id) は1つだけのはず（今 \(n)）")
+            let buttons = app.buttons.matching(identifier: id)
+            XCTAssertEqual(buttons.count, 1, "\(id) のボタンは1つだけのはず（今 \(buttons.count)）")
+            XCTAssertTrue(waitHittable(buttons.element(boundBy: 0), timeout: 10), "\(id) のボタンが押せる状態にならない")
+        }
         sendLine(app, "echo a >> ~/s11.txt")
 
         // 2: 帯の PC 名 →「B」。一覧が閉じて、端末が前に戻る

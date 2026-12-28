@@ -5,6 +5,7 @@
 import Foundation
 import OSLog
 import Security
+import SwiftUI
 import IkesuProtocol
 
 /// 試験用の差し込み口の入口（設計 9.4）。このフォルダの中だけに置く。
@@ -25,6 +26,11 @@ enum TestHooks {
             Logger(subsystem: "com.kazuph.ikesu", category: "test-hooks").notice("\(presentMark, privacy: .public)")
         }
         return on
+    }
+
+    /// 画面の列の幅（IKESU_HOOK_COLUMN_WIDTH、pt）。無ければ nil。iPhone では文字を最大にしても「小さすぎ」が出ないので、狭い列を作るために使う
+    static var columnWidth: CGFloat? {
+        ProcessInfo.processInfo.environment["IKESU_HOOK_COLUMN_WIDTH"].flatMap(Double.init).map { CGFloat($0) }
     }
 
     /// 接続先の方針。ws://127.0.0.1 などを許す。**許す引数を true にしてよいのは、このファイルだけ**（検査が見る）
@@ -49,6 +55,13 @@ enum TestHooks {
         if let bundleID = Bundle.main.bundleIdentifier {
             UserDefaults.standard.removePersistentDomain(forName: bundleID)
         }
+    }
+}
+
+extension View {
+    /// 試験用の列の幅を掛ける（IKESU_HOOK_COLUMN_WIDTH がある時だけ。無ければ何もしない）
+    @ViewBuilder func testHookWidth() -> some View {
+        if let w = TestHooks.columnWidth { frame(width: w) } else { self }
     }
 }
 #endif

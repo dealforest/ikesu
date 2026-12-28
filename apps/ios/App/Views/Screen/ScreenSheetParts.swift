@@ -86,6 +86,8 @@ struct PendingPick: Equatable {
 /// 送っている間の文（入力欄の上に重ねる）。文は files.progress の3状態から作る（判断は FileSendModel）
 struct FileProgressLine: View {
     let progress: FileSendModel.Progress
+    /// 文の行数の上限（普段は2行。入りきらない時だけ、下の端の重ねで1行にする）
+    var lines: Int = 2
 
     static func text(for progress: FileSendModel.Progress) -> String {
         switch progress {
@@ -98,12 +100,14 @@ struct FileProgressLine: View {
     var body: some View {
         Text(Self.text(for: progress))
             .font(.footnote)
-            .lineLimit(2)
+            .lineLimit(lines)
             .truncationMode(.middle)
-            .padding(8)
+            .padding(.horizontal, 8)
+            .padding(.vertical, lines == 1 ? 4 : 8)   // 1行の時だけ詰める（下の端の重ねが、半分の高さに入るように）
             .frame(maxWidth: 420)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-            .padding(8)
+            .padding(.horizontal, 8)
+            .padding(.vertical, lines == 1 ? 2 : 8)
             .accessibilityIdentifier("screen.fileProgress")
             .background(TestMark(id: "mark.screen.fileProgress"))
     }

@@ -126,3 +126,11 @@ enum Live {
         }
     }
 }
+
+// 試験用の差し込み口が無い組み立てでは、画面の列の幅の呼び出しを何もしない（呼び出し側の形は変えない）
+#if !(IKESU_TEST_HOOKS && targetEnvironment(simulator))
+import SwiftUI
+extension View {
+    func testHookWidth() -> some View { self }
+}
+#endif
