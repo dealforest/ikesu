@@ -52,8 +52,15 @@ import IkesuLink
 
     /// 文字の大きさ（pt）。端末が付いた時に入れ、確定した時に変える
     @ObservationIgnored private var textSize: Double = 13
+    /// 最後に端末へ当てた大きさ。設定を出している間の端末の付け直しは、これを使う（設定で変えた値は、閉じた後に当てる）
+    @ObservationIgnored private var appliedTextSize: Double?
     @ObservationIgnored private var pinchScale: Double = 1
-    private static let fontKey = "terminalFontSize"
+    /// 保存の鍵（文字の大きさ）。設定の節とこのモデルが、この1か所を使う
+    public static let fontKey = "terminalFontSize"
+    /// 保存された文字の大きさ（7〜28 に丸める。無ければ 13）
+    public static func savedTextSize(_ preferences: PreferencesStoring) -> Double {
+        preferences.double(fontKey).map(TerminalGeometry.clampFont) ?? 13
+    }
 
     /// 1回のタップ。cell は、TerminalGeometry.cellAt の結果そのまま（余白なら nil）。マスがあれば、その時の送り先でクリックを1つ送り、マスと送り先を1組で覚える（送れなくても覚える）。nil なら覚えを消し、何も送らない。知らせは出さない（設計 6.7）
     public func tap(_ cell: (col: Int, row: Int)?) {
@@ -116,19 +123,24 @@ import IkesuLink
         let next = TerminalGestures.fontSize(base: textSize, scale: pinchScale)
         pinchScale = 1
         guard abs(next - textSize) >= 0.25 else { return }
-        textSize = next
         app.deps.preferences.set(next, Self.fontKey)
-        app.terminal?.fontSize = next
+        apply(next)
     }
 
-    /// 端末が付いた（TerminalContainer の configure が呼ぶ）。保存値を 7〜28 に丸めた値（無ければ 13）を端末に入れる
+    /// 端末が付いた（TerminalContainer の configure が呼ぶ）。設定を出している間は、最後に当てた大きさを入れる。そうでなければ保存値（7〜28・無ければ 13）
     public func terminalAttached() {
-        if let saved = app.deps.preferences.double(Self.fontKey) {
-            textSize = TerminalGeometry.clampFont(saved)
-        } else {
-            textSize = 13
-        }
-        app.terminal?.fontSize = textSize
+        let size = (app.ui.showSettings ? appliedTextSize : nil) ?? Self.savedTextSize(app.deps.preferences)
+        apply(size)
+    }
+    /// 設定を閉じた時に、保存値を端末へ当てる（設定の画面が閉じる所から呼ぶ）
+    public func applySavedTextSize() {
+        apply(Self.savedTextSize(app.deps.preferences))
+    }
+    /// 端末へ大きさを入れて、覚える
+    private func apply(_ size: Double) {
+        textSize = size
+        appliedTextSize = size
+        app.terminal?.fontSize = size
     }
 
     /// 長押し。切れて閲覧のみの間も、端末の最後の画面の文字からメニューを出す。送り先が無いときは、PC へ送る項目を出さない

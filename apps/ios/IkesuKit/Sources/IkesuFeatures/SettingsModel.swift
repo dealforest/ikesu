@@ -1,4 +1,5 @@
 import Foundation
+import IkesuCore
 import Observation
 import IkesuProtocol
 import IkesuLink
@@ -15,10 +16,31 @@ public enum DeviceKey: Equatable, Sendable { case line(String), failed(String) }
     /// 「もう一度」の番号。進めると、画面が鍵の1行を読み直す（鍵そのものは変えない）
     private var keyRevision = 0
 
+    /// 文字の大きさ（見える値）。端末へは入れない。閉じた時に TerminalInteractionModel.applySavedTextSize が当てる（U13 の a）
+    public private(set) var terminalFontSize: Double = 13
+
     public init(app: AppModel) {
         self.app = app
         // 全部の保存されるプロパティが入ってから、自分を登録する（作る側・試験は呼ばない）
         app.register(self)
+        reloadTerminalFontSize()
+    }
+
+    /// 保存値を読み直す（設定を開いた時）
+    public func reloadTerminalFontSize() {
+        terminalFontSize = TerminalInteractionModel.savedTextSize(app.deps.preferences)
+    }
+    /// 「−」「＋」: 7〜28 に丸めて、保存する。端末へは入れない
+    public func stepFont(by delta: Double) {
+        setTerminalFontSize(TerminalGeometry.clampFont(terminalFontSize + delta))
+    }
+    /// 「標準に戻す」: 13 に戻して、保存する。端末へは入れない
+    public func resetFont() {
+        setTerminalFontSize(13)
+    }
+    private func setTerminalFontSize(_ size: Double) {
+        terminalFontSize = size
+        app.deps.preferences.set(size, TerminalInteractionModel.fontKey)
     }
 
     /// PC の一覧（今の登録の順）。状態の文は、接続の状態から毎回出す（保存しない）
