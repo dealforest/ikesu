@@ -193,6 +193,15 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         XCTAssertEqual(panel.rows.first?.note, "書きかけ")
     }
 
+    /// 鍵の行の見出しは、本文の先頭を使わない（題が空でも、詳細と同じ「エージェントの質問」）
+    @MainActor func testLockedRowHeadingNeverUsesTheBody() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("x1", extra: [
+            "locked": .bool(true), "raw_title": .string(""), "raw_body": .string("本文の秘密"), "title": .string(""),
+        ])])
+        XCTAssertEqual(panel.rows.first?.heading, "1. エージェントの質問", "鍵の行は、題が空なら本文でなく種類の名前")
+        XCTAssertFalse(panel.rows.first?.heading.contains("本文の秘密") ?? true)
+    }
+
     @MainActor func testLockedRowHasNoDraftNoteEvenWithADraft() async throws {
         let (app, _, _, panel) = try await panelFixture([decision("x1", extra: ["locked": .bool(true)])])
         app.answers.setDraft(Draft(options: ["o1"]), for: "A~x1")

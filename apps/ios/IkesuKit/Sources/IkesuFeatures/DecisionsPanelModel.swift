@@ -24,7 +24,7 @@ import IkesuLink
             let blank = question.unicodeScalars.allSatisfy { CharacterSet.whitespacesAndNewlines.contains($0) }
             return Row(
                 id: d.id,
-                heading: "\(index + 1). " + DecisionPresentation.decisionHeading(title: item.string("raw_title"), body: item.string("raw_body"), kind: item.string("kind")),
+                heading: "\(index + 1). " + DecisionPresentation.decisionHeading(title: item.string("raw_title"), body: locked ? "" : item.string("raw_body"), kind: locked ? "agent_prompt" : item.string("kind")),
                 place: item.string("location"),
                 questionLabel: locked || blank ? nil : question,
                 locked: locked,
