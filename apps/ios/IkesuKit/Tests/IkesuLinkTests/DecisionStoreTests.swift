@@ -311,17 +311,27 @@ final class DecisionStoreTests: XCTestCase {
         XCTAssertEqual(created(store, "PC-A~a1"), 1_000, "PC の作成時刻を入れる（受けた時刻 9,000,000 ではない）")
     }
 
-    func testCreatedTimeIsTheSameThroughSnapshotLockAndReadOnlyAndAnotherNotice() throws {
+    func testCreatedTimeSurvivesSnapshotThenReadOnlyThenNotice() throws {
         let store = DecisionStore(nowMs: { 9_000_000 })
         store.applyNotice(source: "PC-A", machineName: "m", message: try noticeWithTime("a1", created: "1000"))
         store.applySnapshot(source: "PC-A", machineName: "m", message: try snapshot(body("a1")))
         XCTAssertEqual(created(store, "PC-A~a1"), 1_000, "snapshot は時刻を送らない。同じ id の間は、値を変えない")
-        store.lock(source: "PC-A")
-        XCTAssertEqual(created(store, "PC-A~a1"), 1_000, "鍵をかけても同じ値")
         store.markReadOnly(source: "PC-A")
-        XCTAssertEqual(created(store, "PC-A~a1"), 1_000, "閲覧のみに残しても同じ値")
         store.applyNotice(source: "PC-A", machineName: "m", message: try noticeWithTime("a1", created: "1000"))
-        XCTAssertEqual(created(store, "PC-A~a1"), 1_000, "閲覧のみの項目に同じ時刻の notice が重なっても残る")
+        let d = try XCTUnwrap(store.items.first)
+        XCTAssertTrue(d.readOnly, "閲覧のみに残した項目は、同じ時刻の notice が重なっても残る")
+        XCTAssertFalse(d.headingOnly, "閲覧のみの項目は鍵の行にしない")
+        XCTAssertEqual(created(store, "PC-A~a1"), 1_000)
+    }
+
+    func testCreatedTimeSurvivesLock() throws {
+        let store = DecisionStore(nowMs: { 9_000_000 })
+        store.applyNotice(source: "PC-A", machineName: "m", message: try noticeWithTime("a1", created: "1000"))
+        store.applySnapshot(source: "PC-A", machineName: "m", message: try snapshot(body("a1")))
+        store.lock(source: "PC-A")
+        let d = try XCTUnwrap(store.items.first)
+        XCTAssertTrue(d.headingOnly)
+        XCTAssertEqual(created(store, "PC-A~a1"), 1_000, "鍵をかけても同じ値")
     }
 
     func testMissingOrInvalidTimeGivesNil() throws {
