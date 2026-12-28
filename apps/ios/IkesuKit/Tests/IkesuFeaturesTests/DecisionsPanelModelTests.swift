@@ -182,6 +182,24 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         XCTAssertEqual(panel.disconnectedNote, "未接続: PC B", "同じ判定で、未接続の名前は変わらない")
     }
 
+    /// 行は、PC の作成時刻と「書きかけ」の印を持つ（U6 の 4）。鍵のかかった行には、印を出さない
+    @MainActor func testRowCarriesCreatedTimeAndDraftNote() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("x1")])
+        app.store.applyNotice(source: "A", machineName: "PC A", message: try JSONValue(parsing: Data(
+            "{\"type\":\"notice\",\"decisions\":[{\"id\":\"x1\",\"title\":\"題\",\"notify\":true,\"created_unix_ms\":1000}]}".utf8)))
+        XCTAssertEqual(panel.rows.first?.createdMs, 1_000)
+        XCTAssertNil(panel.rows.first?.note, "下書きが無ければ印は無い")
+        app.answers.setDraft(Draft(options: ["o1"]), for: "A~x1")
+        XCTAssertEqual(panel.rows.first?.note, "書きかけ")
+    }
+
+    @MainActor func testLockedRowHasNoDraftNoteEvenWithADraft() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("x1", extra: ["locked": .bool(true)])])
+        app.answers.setDraft(Draft(options: ["o1"]), for: "A~x1")
+        XCTAssertEqual(panel.rows.first?.locked, true)
+        XCTAssertNil(panel.rows.first?.note, "鍵の行は、下書きがあっても印を出さない（式の最初で止める）")
+    }
+
     @MainActor func testDisconnectedNoteNamesOnlyUnconnectedMachinesInListOrder() async throws {
         let (app, w) = startedApp()
         _ = try await addHandshaken(app, w, machineOf("A"))   // 握手まで。見出しだけの状態（つながっている）
