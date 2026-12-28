@@ -151,6 +151,37 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         XCTAssertEqual(panel.rows.map(\.locked), [false], "操作できて本文がある行は、鍵がかかっていない")
     }
 
+    /// 0件の文は、つながりの状態で4通りに分かれる（0台は今の文）。「つながっていない」は disconnectedNote と同じ判定
+    @MainActor func testEmptyNoteWithNoMachinesIsTheOldSentence() async throws {
+        let (app, _) = startedApp()
+        let panel = DecisionsPanelModel(app: app)
+        XCTAssertEqual(panel.emptyNote, "判断待ちはありません")
+    }
+
+    @MainActor func testEmptyNoteWhenEveryMachineIsConnected() async throws {
+        let (app, w) = startedApp()
+        _ = try await addHandshaken(app, w, machineOf("A"))
+        let panel = DecisionsPanelModel(app: app)
+        XCTAssertEqual(panel.emptyNote, "判断待ちはありません")
+    }
+
+    @MainActor func testEmptyNoteWhenNoMachineIsConnected() async throws {
+        let (app, _) = startedApp()
+        try app.addMachine(machineOf("A"))
+        let panel = DecisionsPanelModel(app: app)
+        XCTAssertEqual(panel.emptyNote, "まだ判断待ちを確認できません")
+    }
+
+    @MainActor func testEmptyNoteWhenSomeMachinesAreNotConnected() async throws {
+        let (app, w) = startedApp()
+        _ = try await addHandshaken(app, w, machineOf("A"))
+        try app.addMachine(machineOf("B"))
+        try await waitLine(#line) { w.links.made.count == 2 }
+        let panel = DecisionsPanelModel(app: app)
+        XCTAssertEqual(panel.emptyNote, "接続済みの PC に判断待ちはありません")
+        XCTAssertEqual(panel.disconnectedNote, "未接続: PC B", "同じ判定で、未接続の名前は変わらない")
+    }
+
     @MainActor func testDisconnectedNoteNamesOnlyUnconnectedMachinesInListOrder() async throws {
         let (app, w) = startedApp()
         _ = try await addHandshaken(app, w, machineOf("A"))   // 握手まで。見出しだけの状態（つながっている）
