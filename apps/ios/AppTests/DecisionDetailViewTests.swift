@@ -870,6 +870,33 @@ import IkesuFeatures
         app.ui.banner = nil
     }
 
+    /// 狭い幅: 詳細を出したままでも、一覧に戻っても、エラーの帯は窓の中に見え、回答のボタンより上にある。「閉じる」で消える
+    /// 壊し方: 詳細の側の帯を外すと、詳細の時に帯が出ず落ちる
+    func testNarrowBannerShowsOnDetailAndListAboveAnswerAndCloses() async throws {
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        app.setDecisionsShown(true)
+        ScreenModel(app: app).panelLayoutChanged(shown: true, compactWidth: true)
+        let window = try mountDetail(app, panel, voice, height: 800)
+        defer { window.isHidden = true }
+        _ = await testMarkAppears("mark.decisions.answer", in: window)
+        app.ui.banner = UIState.Banner(text: "送信中だった回答が届いたか分かりません", source: nil, kind: .other)
+        let band = await testMarkAppears("mark.decisions.banner", in: window)
+        let onDetail = try XCTUnwrap(band, "詳細を出したまま、エラーの帯が窓に出ない")
+        let bandFrame = frameIn(onDetail, window)
+        let answer = try XCTUnwrap(frameNow("mark.decisions.answer", in: window))
+        XCTAssertTrue(window.bounds.contains(bandFrame), "帯が窓の外にある: \(bandFrame)")
+        XCTAssertLessThanOrEqual(bandFrame.maxY, answer.minY, "詳細の帯が回答のボタンと重なる")
+        // 一覧に戻った時も、帯は見える（一覧の側に付けている）
+        panel.closeDetail()
+        let onList = await testMarkAppears("mark.decisions.banner", in: window)
+        XCTAssertNotNil(onList, "一覧に戻った後、エラーの帯が出ない")
+        // 「閉じる」で消える
+        app.dismissBanner()
+        let gone = await testMarkDisappears("mark.decisions.banner", in: window)
+        XCTAssertTrue(gone, "閉じても、エラーの帯が残る")
+    }
+
     // MARK: 回答のバー（D2a）
 
     /// 長い本文の判断待ち（本文は200行。ボタンを本文の末尾に置くと、下まで動かさないと届かない）
