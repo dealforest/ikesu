@@ -539,11 +539,20 @@ import IkesuProtocol
             let mark = link.sent.count
             let previous = findTerminal(window)?.bounds.height ?? 0
             let gridBefore = term.gridSize
+            let startedBefore = world.clock.started
             box.height = height
             try await waitFor { (self.findTerminal(self.window)?.bounds.height ?? previous) != previous }   // 測り直しが済んでから、送りの時計を進める
-            world.clock.advance(by: .milliseconds(250))
-            await world.clock.settle()
             let changed = term.gridSize.cols != gridBefore.cols || term.gridSize.rows != gridBefore.rows
+            if changed {
+                // 送りの待ち（200ms）が時計に登録されるのを見てから進める。混んでいると、登録の前に進んで、送りが次の回へずれるため
+                try await waitFor { self.world.clock.started > startedBefore }
+                world.clock.advance(by: .milliseconds(250))
+                // 送りが出るまで待ってから数える（出ない時は、ここで時間切れ）
+                try await waitFor { self.link.sent.dropFirst(mark).contains { $0["type"]?.stringValue == "screen_resize" } }
+            } else {
+                world.clock.advance(by: .milliseconds(250))
+            }
+            await world.clock.settle()
             let sizes = link.sent.dropFirst(mark).compactMap { m -> (Int64, Int64)? in
                 guard let type = m["type"]?.stringValue, type == "screen_resize",
                       let cols = m["cols"]?.intValue, let rows = m["rows"]?.intValue else { return nil }
