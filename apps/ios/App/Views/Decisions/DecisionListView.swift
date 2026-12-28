@@ -64,18 +64,21 @@ struct DecisionListView: View {
         .scrollContentBackground(wide ? .hidden : .automatic)
     }
 
-    /// 場所の行と、右端の「経った時間」「書きかけ」。入らない時（大きな文字）は下の行へ折れる（切らない）。場所の文は全文のまま
+    /// 場所の行の右端に「経った時間」（大きな文字で入らない時は、場所の下に、時刻を続ける）。その下の行に「書きかけ」（左そろえ）。場所の文は全文のまま
     @ViewBuilder private func placeAndMeta(_ row: DecisionsPanelModel.Row) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                placeText(row)
-                Spacer(minLength: 8)
-                meta(row)
+        VStack(alignment: .leading, spacing: 4) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    placeText(row)
+                    Spacer(minLength: 8)
+                    ageText(row)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    placeText(row)
+                    ageText(row)
+                }
             }
-            VStack(alignment: .leading, spacing: 4) {
-                placeText(row)
-                meta(row)
-            }
+            noteText(row)
         }
     }
 
@@ -87,17 +90,25 @@ struct DecisionListView: View {
         }
     }
 
-    /// 経った時間（作成時刻が無い行には出さない）と、書きかけの印（色だけに頼らず、鉛筆の印と文字で出す）
-    @ViewBuilder private func meta(_ row: DecisionsPanelModel.Row) -> some View {
+    /// 経った時間（作成時刻が無い行には出さない）
+    @ViewBuilder private func ageText(_ row: DecisionsPanelModel.Row) -> some View {
         if let createdMs = row.createdMs {
             DecisionAgeText(createdMs: createdMs, nowMs: clock)
         }
+    }
+
+    /// 書きかけの印（色だけに頼らず、鉛筆の絵と文字で出す。絵は読み上げない）
+    @ViewBuilder private func noteText(_ row: DecisionsPanelModel.Row) -> some View {
         if let note = row.note {
-            Label(note, systemImage: "pencil")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .accessibilityIdentifier("decisions.row.note")
-                .background(TestMark(id: "mark.decisions.row.note"))
+            HStack(spacing: 4) {
+                Image(systemName: "pencil")
+                    .accessibilityHidden(true)
+                Text(note)
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .accessibilityIdentifier("decisions.row.note")
+            .background(TestMark(id: "mark.decisions.row.note"))
         }
     }
 
