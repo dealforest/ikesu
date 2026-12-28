@@ -11,7 +11,14 @@ struct DecisionsPanel: View {
     let voice: VoiceModel
 
     var body: some View {
-        content.background(TestMark(id: "mark.decisions.panel"))
+        Group {
+            if app.ui.compactWidth {
+                DecisionsNarrowPanel(app: app, panel: panel, voice: voice)
+            } else {
+                content
+            }
+        }
+        .background(TestMark(id: "mark.decisions.panel"))
     }
 
     /// 中身（目印は、この外側に付ける）

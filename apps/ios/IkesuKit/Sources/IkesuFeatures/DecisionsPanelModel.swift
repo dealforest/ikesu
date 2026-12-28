@@ -48,6 +48,11 @@ import IkesuLink
     }
     /// **利用者が閉じた・替えた・判断待ちが一覧から消えた**とき。開いている詳細が無ければ何もしない。**詳細を閉じる道（ここ・open(id:) で前の詳細を替える・片付け sweep）は、どれも同じ1つの内部の手順を通り、そこで app.media.cancel(decisionId: 前の詳細の id) を1回呼ぶ**（その詳細から始めた取得だけが止まる。ほかの判断待ち・端末から始めた取得には触らない）。**app.detailLeft(decisionId:)（録音を止める）は、ここと open(id:) だけ**で、片付けからは呼ばない（録音は VoiceModel の sweep が片付ける）
     public func closeDetail() { leaveDetail(notify: true) }
+    /// 渡された詳細が、今の詳細の時だけ閉じる（替わった後に届いた、前の詳細の「閉じた」では何もしない）
+    public func closeDetail(_ shown: DecisionDetailModel) {
+        guard detail === shown else { return }
+        closeDetail()
+    }
     /// パネルから設定を開く: closeDetail() → app.openSettings()
     public func openSettings() {
         closeDetail()
