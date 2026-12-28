@@ -109,6 +109,7 @@ struct MachineListSheet: View {
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
         layout {
             Text(machine.label).foregroundStyle(Color.primary)
+                .background(TestMark(id: "mark.screen.machine.name", text: machine.name))
             if let text = countText(machine) {
                 Text(text)
                     .font(.footnote)

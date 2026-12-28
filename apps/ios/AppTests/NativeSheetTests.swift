@@ -14,6 +14,7 @@ import IkesuProtocol
     private var terminal: FakeTerminal!
     private var link: FakeLink!
     private var native: NativeUiModel!
+    private var world: World!
 
     /// 窓に載せる形。shownID を、描く時に読む（回が替わると作り直される = ScreenView と同じ .id）
     private struct SheetHost: View {
@@ -26,6 +27,7 @@ import IkesuProtocol
     override func setUp() async throws {
         let (a, w) = startedApp()
         app = a
+        world = w
         terminal = FakeTerminal(w.rec)
         link = try await addOperableWithScreen(app, w, "a", terminal: terminal)
         native = NativeUiModel(app: app)
@@ -34,6 +36,7 @@ import IkesuProtocol
     override func tearDown() async throws {
         native = nil
         link = nil
+        world = nil
         terminal = nil
         app = nil
     }
@@ -176,5 +179,60 @@ import IkesuProtocol
         let field = findTextField(withText: "ls", in: window)
         XCTAssertNotNil(field, "入力欄の初めの文字は、PC が渡した「ls」")
         XCTAssertEqual(native.dialog?.input, "ls")
+    }
+
+    // MARK: 一覧の件数の見え方（押さない試験）
+
+    /// PC b をつながった状態で加える（画面は開かない。今見ている PC は a のまま）
+    private func connectB() async throws {
+        _ = try await addOperable(app, world, machineOf("b"))
+    }
+
+    /// 件数の印は、判断待ちのある PC（a）にだけ1つ付く（0件の b には付かない）
+    func testCountMarkAppearsOnlyForAPCWithDecisions() async throws {
+        try await connectB()
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([
+            .object(["id": .string("x1"), "title": .string("題"), "notify": .bool(true)]),
+            .object(["id": .string("x2"), "title": .string("題"), "notify": .bool(true)]),
+        ])])))
+        let counted = await waitUntil { app.store.items.count == 2 }
+        XCTAssertTrue(counted, "前提: a に判断待ちが2件")
+        let window = try mountForTest(MachineListSheet(app: app, screen: ScreenModel(app: app), input: InputLineModel(app: app, keys: ExtraKeysModel(app: app)), voice: VoiceModel(app: app)))
+        defer { window.isHidden = true }
+        let counts = await waitUntil { findMarks("mark.screen.machine.count", in: window).count == 1 }
+        XCTAssertTrue(counts, "件数は、判断待ちのある PC（a）にだけ1つ出る")
+        let names = await waitUntil { findMarks("mark.screen.machine.name", in: window).count == 2 }
+        XCTAssertTrue(names, "前提: 名前が2つ（a・b）出る")
+    }
+
+    /// 件数は、普通の文字では名前と同じ行の右（名前と同じ高さ）、最大の文字では名前の下へ回る（名前を切らない）
+    func testCountSitsBesideTheNameNormallyAndBelowItAtLargestText() async throws {
+        try await connectB()
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([
+            .object(["id": .string("x1"), "title": .string("題"), "notify": .bool(true)]),
+        ])])))
+        let counted = await waitUntil { app.store.items.count == 1 }
+        XCTAssertTrue(counted, "前提: a に判断待ちが1件")
+        for (category, below) in [(UIContentSizeCategory.large, false), (UIContentSizeCategory.accessibilityExtraExtraExtraLarge, true)] {
+            let window = try mountForTest(MachineListSheet(app: app, screen: ScreenModel(app: app), input: InputLineModel(app: app, keys: ExtraKeysModel(app: app)), voice: VoiceModel(app: app)), category: category)
+            defer { window.isHidden = true }
+            let appeared = await waitUntil { findMarks("mark.screen.machine.count", in: window).count == 1 }
+            XCTAssertTrue(appeared, "\(category): 件数が出る")
+            let namesOut = await waitUntil { findMarks("mark.screen.machine.name", in: window).count == 2 }
+            XCTAssertTrue(namesOut, "\(category): 名前が2つ出る")
+            guard let count = findMarks("mark.screen.machine.count", in: window).first else {
+                XCTFail("\(category): 件数が測れる"); continue
+            }
+            // 件数の行の名前は、件数に一番近い名前（同じ行）
+            let c = frameIn(count, window)
+            let nearest = findMarks("mark.screen.machine.name", in: window).min { abs(frameIn($0, window).midY - c.midY) < abs(frameIn($1, window).midY - c.midY) }
+            guard let name = nearest else { XCTFail("\(category): 名前が測れる"); continue }
+            let n = frameIn(name, window)
+            if below {
+                XCTAssertGreaterThanOrEqual(c.minY, n.maxY - 1, "\(category): 件数は名前の下へ回る（名前を切らない）")
+            } else {
+                XCTAssertLessThan(abs(c.midY - n.midY), n.height, "\(category): 件数は名前と同じ行の右")
+            }
+        }
     }
 }
