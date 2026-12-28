@@ -3538,6 +3538,20 @@
       },
       {
         "kind": "discarded-error",
+        "path": "internal/dispatch/pending_index_test.go",
+        "decl": "TestPendingForAgentMultipleActorsWithSameNameKeepOrderAndResults",
+        "ordinal": 1,
+        "text": "insertMsg(DefaultRoom, fromA, toAgent, \"already-delivered\", \"2026-01-01T00:00:00Z\", \"delivered\")"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/dispatch/pending_index_test.go",
+        "decl": "TestPendingForAgentMultipleActorsWithSameNameKeepOrderAndResults",
+        "ordinal": 2,
+        "text": "insertMsg(DefaultRoom, fromA, toOther, \"other-recipient\", \"2026-01-01T00:00:00Z\", \"queued\")"
+      },
+      {
+        "kind": "discarded-error",
         "path": "internal/dispatch/store.go",
         "decl": "Store.EnsureOpen",
         "ordinal": 1,
@@ -37102,6 +37116,7 @@
         "internal/dispatch/open_concurrent_test.go",
         "internal/dispatch/pane_reservations.go",
         "internal/dispatch/pane_reservations_test.go",
+        "internal/dispatch/pending_index_test.go",
         "internal/dispatch/screen_question_identity_test.go",
         "internal/dispatch/session_paths_test.go",
         "internal/dispatch/store.go",
@@ -39233,6 +39248,7 @@
         "internal/dispatch/open_concurrent_test.go",
         "internal/dispatch/pane_reservations.go",
         "internal/dispatch/pane_reservations_test.go",
+        "internal/dispatch/pending_index_test.go",
         "internal/dispatch/screen_question_identity_test.go",
         "internal/dispatch/session_paths_test.go",
         "internal/dispatch/store.go",
