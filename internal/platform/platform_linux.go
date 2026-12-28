@@ -3,6 +3,7 @@
 package platform
 
 import (
+	"errors"
 	"os"
 	"strconv"
 	"strings"
@@ -20,11 +21,16 @@ func foregroundPID(fd int) int {
 }
 
 func procName(pid int) string {
+	name, _ := procNameResult(pid)
+	return name
+}
+
+func procNameResult(pid int) (string, error) {
 	b, err := os.ReadFile("/proc/" + itoa(pid) + "/comm")
 	if err != nil {
-		return ""
+		return "", err
 	}
-	return strings.TrimSpace(string(b))
+	return strings.TrimSpace(string(b)), nil
 }
 
 func procArgs(pid int) []string {
@@ -61,56 +67,53 @@ func procCwd(pid int) string {
 // foregroundJob enumerates every process in the terminal's foreground
 // process group by scanning /proc for entries whose pgrp matches.
 func foregroundJob(fd int) ForegroundJob {
-	pgid := foregroundPID(fd)
-	if pgid <= 0 {
-		return ForegroundJob{}
-	}
-	job := ForegroundJob{ProcessGroupID: pgid, Sudo: foregroundSudo(pgid)}
-	ents, err := os.ReadDir("/proc")
-	if err != nil {
-		return job
-	}
-	for _, e := range ents {
-		pid := atoi(e.Name())
-		if pid <= 0 {
-			continue
-		}
-		if procPgrp(pid) != pgid {
-			continue
-		}
-		name := procName(pid)
-		if name == "" {
-			continue
-		}
-		job.Sudo = job.Sudo || name == "sudo"
-		argv := procArgs(pid)
-		job.Processes = append(job.Processes, ForegroundProcess{
-			PID:     pid,
-			Name:    name,
-			Argv:    argv,
-			Cmdline: strings.Join(argv, " "),
-		})
-	}
-	return job
+	return foregroundJobWith(foregroundPID(fd), foregroundProbe{
+		list: groupPids,
+		pgrp: processGroup,
+		name: procNameResult,
+		args: procArgs,
+		sudo: foregroundSudo,
+	})
 }
 
-// procPgrp parses the pgrp field (field 5) of /proc/<pid>/stat; comm may
-// contain spaces or parens, so parsing starts after the last ')'.
-func procPgrp(pid int) int {
-	b, err := os.ReadFile("/proc/" + itoa(pid) + "/stat")
+func processGroup(pid int) (int, bool, error) {
+	g, err := unix.Getpgid(pid)
 	if err != nil {
-		return -1
+		return 0, errors.Is(err, unix.ESRCH), err
 	}
-	s := string(b)
-	i := strings.LastIndex(s, ")")
-	if i < 0 {
-		return -1
+	return g, false, nil
+}
+
+func groupPids(pgid int) ([]int, bool) {
+	ents, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil, false
 	}
-	f := strings.Fields(s[i+1:])
-	if len(f) < 3 {
-		return -1
+	pids := make([]int, 0, len(ents))
+	for _, e := range ents {
+		if pid := atoi(e.Name()); pid > 0 {
+			pids = append(pids, pid)
+		}
 	}
-	return atoi(f[2])
+	return filterGroupPids(pgid, pids, processGroup)
+}
+
+func filterGroupPids(pgid int, pids []int, pgrp func(pid int) (int, bool, error)) ([]int, bool) {
+	var out []int
+	complete := true
+	for _, pid := range pids {
+		g, gone, err := pgrp(pid)
+		if err != nil {
+			if !gone {
+				complete = false
+			}
+			continue
+		}
+		if g == pgid {
+			out = append(out, pid)
+		}
+	}
+	return out, complete
 }
 
 func atoi(s string) int {

@@ -17,40 +17,40 @@ UPDATE_API_COVERAGE=1 go test ./internal/api -run TestAPICoverageDocListsEveryMe
 |---|---|---|---|---|---|
 | `agent.explain` | `MethodAgentExplain` | yes | yes | herdr schema | `internal/server/agent_explain_test.go` |
 | `agent.focus` | `MethodAgentFocus` | yes | yes | herdr schema | `internal/server/spec_restore_target_test.go` |
-| `agent.get` | `MethodAgentGet` | yes | yes | herdr schema | — |
-| `agent.list` | `MethodAgentList` | yes | yes | herdr schema | `internal/server/agent_view_test.go` |
+| `agent.get` | `MethodAgentGet` | yes | yes | herdr schema | `internal/server/claude_session_owner_test.go` |
+| `agent.list` | `MethodAgentList` | yes | yes | herdr schema | `internal/server/agent_view_test.go`, `internal/server/claude_session_owner_test.go` |
 | `agent.prompt` | `MethodAgentPrompt` | yes | yes | herdr schema | `internal/server/api_disconnect_test.go`, `internal/server/timeout_ms_test.go` |
 | `agent.read` | `MethodAgentRead` | yes | yes | herdr schema | — |
 | `agent.rename` | `MethodAgentRename` | yes | yes | herdr schema | `internal/server/agent_attach_test.go`, `internal/server/agent_explain_test.go` (+2) |
 | `agent.restore` | `MethodAgentRestore` | yes | yes | herdr schema | `internal/server/endpoint_restore_test.go`, `internal/server/restore_review_test.go` (+2) |
 | `agent.send` | `MethodAgentSend` | yes | yes | herdr schema | `internal/server/screen_stability_test.go` |
-| `agent.start` | `MethodAgentStart` | yes | yes | herdr schema, `docs/ref/focus-selection.md` | `internal/server/agent_path_test.go`, `internal/server/caller_scope_test.go` (+1) |
+| `agent.start` | `MethodAgentStart` | yes | yes | herdr schema, `SPEC.md`, `docs/ref/focus-selection.md` | `internal/server/agent_path_test.go`, `internal/server/agy_shell_start_test.go` (+2) |
 | `agent.view.clear` | — | yes | yes | herdr schema | `internal/server/agent_view_test.go`, `internal/server/stopping_api_test.go` |
 | `agent.view.set` | — | yes | yes | herdr schema | `internal/server/agent_view_test.go` |
-| `browser.close` | `MethodBrowserClose` | no | yes | — | `internal/server/browser_test.go`, `internal/server/caller_scope_test.go` (+1) |
-| `browser.open` | `MethodBrowserOpen` | no | yes | — | `internal/server/browser_test.go`, `internal/server/caller_scope_test.go` (+1) |
+| `browser.close` | `MethodBrowserClose` | no | yes | — | `internal/server/browser_right_sidebar_test.go`, `internal/server/browser_test.go` (+2) |
+| `browser.open` | `MethodBrowserOpen` | no | yes | — | `internal/server/browser_right_sidebar_test.go`, `internal/server/browser_test.go` (+2) |
 | `browser.reload` | `MethodBrowserReload` | no | yes | — | `internal/server/browser_test.go`, `internal/server/caller_scope_test.go` (+1) |
 | `browser.side` | `MethodBrowserSide` | no | yes | — | `internal/server/browser_test.go`, `internal/server/caller_scope_test.go` (+1) |
-| `browser.status` | `MethodBrowserStatus` | no | yes | — | `internal/server/browser_test.go`, `internal/server/caller_scope_test.go` (+1) |
-| `browser.url` | `MethodBrowserURL` | no | yes | — | `internal/server/browser_test.go`, `internal/server/caller_scope_test.go` (+1) |
-| `client.view.list` | `MethodClientViewList` | no | yes | `SPEC.md`, `docs/ref/client-view-api.md` | `tests/e2e/multi_client_size_lifecycle_test.go` |
+| `browser.status` | `MethodBrowserStatus` | no | yes | — | `internal/server/browser_right_sidebar_test.go`, `internal/server/browser_test.go` (+2) |
+| `browser.url` | `MethodBrowserURL` | no | yes | — | `internal/server/browser_right_sidebar_test.go`, `internal/server/browser_test.go` (+2) |
+| `client.view.list` | `MethodClientViewList` | no | yes | `SPEC.md`, `docs/ref/client-view-api.md` | `internal/client/approval_integration_test.go`, `tests/e2e/multi_client_size_lifecycle_test.go` |
 | `client.window_title.clear` | — | yes | no | herdr schema | — |
 | `client.window_title.set` | — | yes | no | herdr schema | — |
-| `decision.answer` | `MethodDecisionAnswer` | no | yes | — | `internal/server/decision_projection_test.go`, `internal/server/decision_watch_upgrade_test.go` (+11) |
+| `decision.answer` | `MethodDecisionAnswer` | no | yes | — | `internal/server/decision_projection_test.go`, `internal/server/decision_watch_brief_test.go` (+14) |
 | `decision.cancel` | `MethodDecisionCancel` | no | yes | — | `internal/server/decision_attention_test.go`, `internal/server/decision_projection_test.go` (+3) |
-| `decision.create` | `MethodDecisionCreate` | no | yes | — | `internal/server/decision_attention_test.go`, `internal/server/decision_projection_test.go` (+18) |
-| `decision.get` | `MethodDecisionGet` | no | yes | — | `internal/server/decision_reach_test.go`, `internal/server/decisions_test.go` (+6) |
+| `decision.create` | `MethodDecisionCreate` | no | yes | — | `internal/server/decision_attention_test.go`, `internal/server/decision_projection_test.go` (+20) |
+| `decision.get` | `MethodDecisionGet` | no | yes | — | `internal/server/decision_reach_test.go`, `internal/server/decisions_test.go` (+7) |
 | `decision.guard-approved` | `MethodDecisionGuardApproved` | no | yes | — | `tests/e2e/guard_runtime_reason_test.go` |
 | `decision.guard-revoke` | `MethodDecisionGuardRevoke` | no | yes | — | — |
-| `decision.list` | `MethodDecisionList` | no | yes | — | `internal/server/decision_details_test.go`, `internal/server/decision_read_offloop_test.go` (+14) |
-| `decision.reach` | `MethodDecisionReach` | no | yes | — | `internal/server/decision_reach_test.go` |
-| `decision.wait` | `MethodDecisionWait` | no | yes | — | `internal/server/decision_shutdown_test.go`, `internal/server/decisions_test.go` (+2) |
+| `decision.list` | `MethodDecisionList` | no | yes | — | `internal/server/decision_details_test.go`, `internal/server/decision_read_offloop_test.go` (+18) |
+| `decision.reach` | `MethodDecisionReach` | no | yes | — | `internal/server/decision_reach_test.go`, `internal/server/guard_desktop_test.go` |
+| `decision.wait` | `MethodDecisionWait` | no | yes | — | `internal/server/decision_shutdown_test.go`, `internal/server/decisions_test.go` (+3) |
 | `events.subscribe` | `MethodEventsSubscribe` | yes | yes | herdr schema, `SPEC.md`, `docs/ref/client-view-api.md` | `internal/server/decisions_test.go`, `internal/server/events_subscribe_deadline_test.go` (+3) |
 | `events.wait` | `MethodEventsWait` | yes | yes | herdr schema | `internal/server/handlers_layout_test.go`, `internal/server/pane_metadata_test.go` (+1) |
-| `guard.approver` | `MethodGuardApprover` | no | yes | — | `internal/server/guard_approver_test.go`, `internal/cli/guard_approver_test.go` |
-| `guard.bridge-ensure` | `MethodGuardBridgeEnsure` | no | yes | — | — |
-| `guard.bridge-status` | `MethodGuardBridgeStatus` | no | yes | — | `tests/e2e/guard_space_grants_test.go` |
-| `guard.grants` | `MethodGuardGrants` | no | yes | — | `tests/e2e/guard_space_grants_test.go` |
+| `guard.approver` | `MethodGuardApprover` | no | yes | `SPEC.md` | `internal/server/guard_approver_test.go`, `internal/server/guard_desktop_test.go` (+1) |
+| `guard.bridge-ensure` | `MethodGuardBridgeEnsure` | no | yes | — | `internal/cli/upgrade_bridge_stop_test.go`, `tests/e2e/bridge_upgrade_test.go` |
+| `guard.bridge-status` | `MethodGuardBridgeStatus` | no | yes | — | `internal/cli/upgrade_bridge_stop_test.go`, `tests/e2e/guard_space_grants_test.go` |
+| `guard.grants` | `MethodGuardGrants` | no | yes | — | `internal/server/guard_desktop_test.go`, `tests/e2e/guard_space_grants_test.go` |
 | `guard.identity` | `MethodGuardIdentity` | no | yes | — | `internal/server/guard_reload_barrier_test.go`, `tests/e2e/guard_outside_pane_test.go` |
 | `layout.apply` | `MethodLayoutApply` | yes | yes | herdr schema | `internal/server/caller_scope_test.go`, `internal/server/handlers_layout_test.go` (+2) |
 | `layout.export` | `MethodLayoutExport` | yes | yes | herdr schema | `internal/server/caller_scope_test.go`, `internal/server/handlers_layout_test.go` (+1) |
@@ -58,12 +58,12 @@ UPDATE_API_COVERAGE=1 go test ./internal/api -run TestAPICoverageDocListsEveryMe
 | `msg.history` | `MethodMsgHistory` | yes | yes | herdr schema | — |
 | `msg.inbox` | `MethodMsgInbox` | yes | yes | herdr schema | — |
 | `msg.rooms` | `MethodMsgRooms` | yes | yes | herdr schema | — |
-| `msg.send` | `MethodMsgSend` | yes | yes | herdr schema | `internal/server/mail_delta_test.go`, `internal/server/mail_shutdown_race_test.go` |
+| `msg.send` | `MethodMsgSend` | yes | yes | herdr schema | `internal/server/db_next_use_test.go`, `internal/server/mail_delta_test.go` (+1) |
 | `notification.show` | `MethodNotificationShow` | yes | yes | herdr schema | `internal/server/notification_fix_test.go`, `internal/server/notification_show_test.go` |
 | `pane.agent.start` | — | yes | no | herdr schema | — |
 | `pane.arrange` | `MethodPaneArrange` | yes | yes | herdr schema | `internal/server/handlers_layout_test.go` |
 | `pane.clear_agent_authority` | — | yes | no | herdr schema | — |
-| `pane.close` | `MethodPaneClose` | yes | yes | herdr schema | `internal/server/api_test.go`, `internal/server/last_close_api_test.go` (+7) |
+| `pane.close` | `MethodPaneClose` | yes | yes | herdr schema | `internal/server/api_test.go`, `internal/server/db_next_use_test.go` (+9) |
 | `pane.command.execute` | — | yes | yes | herdr schema | `internal/server/handlers_popup_test.go`, `internal/server/plugins_test.go` (+1) |
 | `pane.copy_motion` | `MethodPaneCopyMotion` | yes | yes | herdr schema | `internal/server/handlers_copy_test.go`, `internal/copybuf/copybuf_test.go` |
 | `pane.copy_search` | `MethodPaneCopySearch` | yes | yes | herdr schema | `internal/server/handlers_copy_test.go` |
@@ -71,31 +71,31 @@ UPDATE_API_COVERAGE=1 go test ./internal/api -run TestAPICoverageDocListsEveryMe
 | `pane.edges` | `MethodPaneEdges` | yes | yes | herdr schema | `internal/server/handlers_layout_test.go` |
 | `pane.focus` | `MethodPaneFocus` | yes | yes | herdr schema | `internal/server/api_test.go` |
 | `pane.focus_direction` | `MethodPaneFocusDir` | yes | yes | herdr schema | `internal/server/handlers_layout_test.go` |
-| `pane.get` | `MethodPaneGet` | yes | yes | herdr schema | `internal/server/api_test.go`, `internal/server/endpoint_machine_visibility_test.go` (+10) |
+| `pane.get` | `MethodPaneGet` | yes | yes | herdr schema | `internal/server/agy_shell_start_test.go`, `internal/server/api_test.go` (+11) |
 | `pane.graphics.clear` | `MethodPaneGraphicsClear` | yes | yes | herdr schema | `internal/server/graphics_api_test.go`, `internal/server/graphics_stream_test.go` |
 | `pane.graphics.info` | `MethodPaneGraphicsInfo` | yes | yes | herdr schema | `internal/server/graphics_api_test.go`, `internal/server/graphics_file_protocol_test.go` (+1) |
 | `pane.graphics.set` | `MethodPaneGraphicsSet` | yes | yes | herdr schema | `internal/server/graphics_api_test.go`, `internal/server/graphics_resize_receipt_test.go` (+1) |
 | `pane.graphics.stream` | `MethodPaneGraphicsStream` | no | yes | — | `internal/server/graphics_api_test.go`, `internal/server/graphics_file_protocol_test.go` (+1) |
 | `pane.layout` | `MethodPaneLayout` | yes | yes | herdr schema | `internal/server/caller_scope_test.go`, `internal/server/handlers_layout_test.go` |
-| `pane.list` | `MethodPaneList` | yes | yes | herdr schema | `internal/server/agent_path_test.go`, `internal/server/api_disconnect_test.go` (+17) |
+| `pane.list` | `MethodPaneList` | yes | yes | herdr schema | `internal/server/agent_path_test.go`, `internal/server/agy_shell_start_test.go` (+19) |
 | `pane.move` | `MethodPaneMove` | yes | yes | herdr schema | `internal/server/focus_stability_test.go`, `internal/server/plugin_panes_test.go` (+3) |
 | `pane.neighbor` | `MethodPaneNeighbor` | yes | yes | herdr schema | `internal/server/handlers_layout_test.go` |
 | `pane.process_info` | — | yes | no | herdr schema | — |
-| `pane.read` | `MethodPaneRead` | yes | yes | herdr schema | `internal/server/api_test.go`, `internal/server/endpoint_restore_test.go` (+12) |
+| `pane.read` | `MethodPaneRead` | yes | yes | herdr schema | `internal/server/agy_shell_start_test.go`, `internal/server/api_test.go` (+13) |
 | `pane.release_agent` | — | yes | no | herdr schema | — |
 | `pane.rename` | `MethodPaneRename` | yes | yes | herdr schema | `internal/server/api_disconnect_test.go`, `internal/server/api_test.go` (+2) |
-| `pane.report_agent` | `MethodPaneReportAgent` | yes | yes | herdr schema | `internal/server/agent_attach_test.go`, `internal/server/agent_explain_test.go` (+36) |
+| `pane.report_agent` | `MethodPaneReportAgent` | yes | yes | herdr schema | `internal/server/agent_attach_test.go`, `internal/server/agent_explain_test.go` (+38) |
 | `pane.report_agent_session` | — | yes | no | herdr schema | — |
 | `pane.report_metadata` | — | yes | yes | herdr schema | `internal/server/pane_metadata_test.go`, `tests/e2e/handoff_metadata_expiry_test.go` |
 | `pane.resize` | `MethodPaneResize` | yes | yes | herdr schema | `internal/server/handlers_layout_test.go`, `tests/e2e/kitty_test.go` (+1) |
 | `pane.scroll` | `MethodPaneScroll` | yes | yes | herdr schema | — |
 | `pane.scrollback.edit` | — | yes | no | herdr schema | — |
 | `pane.selection.read` | — | yes | no | herdr schema | — |
-| `pane.send_input` | `MethodPaneSendInput` | yes | yes | herdr schema | `internal/server/agent_view_test.go`, `internal/server/api_test.go` (+13) |
+| `pane.send_input` | `MethodPaneSendInput` | yes | yes | herdr schema | `internal/server/agent_view_test.go`, `internal/server/api_test.go` (+14) |
 | `pane.send_keys` | `MethodPaneSendKeys` | yes | yes | herdr schema | `internal/server/api_test.go`, `internal/server/screen_stability_test.go` |
 | `pane.send_text` | `MethodPaneSendText` | yes | yes | herdr schema | `internal/server/api_test.go`, `internal/server/import_herdr_test.go` (+6) |
 | `pane.snapshot` | `MethodPaneSnapshot` | no | yes | — | `internal/cli/pane_snapshot_test.go` |
-| `pane.split` | `MethodPaneSplit` | yes | yes | herdr schema | `internal/server/api_test.go`, `internal/server/caller_scope_test.go` (+23) |
+| `pane.split` | `MethodPaneSplit` | yes | yes | herdr schema | `internal/server/api_test.go`, `internal/server/caller_scope_test.go` (+24) |
 | `pane.swap` | `MethodPaneSwap` | yes | yes | herdr schema | `internal/server/handlers_layout_test.go`, `tests/e2e/kitty_test.go` (+1) |
 | `pane.wait_for_output` | `MethodPaneWaitForOutput` | yes | yes | herdr schema | `internal/server/api_disconnect_test.go`, `internal/server/graphics_file_protocol_test.go` (+4) |
 | `pane.zoom` | `MethodPaneZoom` | yes | yes | herdr schema, `docs/ref/focus-selection.md` | `internal/server/graphics_surface_test.go`, `internal/server/handlers_layout_test.go` (+2) |
@@ -104,7 +104,7 @@ UPDATE_API_COVERAGE=1 go test ./internal/api -run TestAPICoverageDocListsEveryMe
 | `plugin.action.list` | — | yes | yes | herdr schema | — |
 | `plugin.disable` | — | yes | yes | herdr schema | `internal/server/plugin_api_order_test.go`, `internal/server/plugin_event_lock_test.go` (+2) |
 | `plugin.enable` | — | yes | yes | herdr schema | `internal/server/plugin_api_order_test.go` |
-| `plugin.link` | — | yes | yes | herdr schema | `internal/server/caller_scope_test.go`, `internal/server/decisions_test.go` (+12) |
+| `plugin.link` | — | yes | yes | herdr schema | `internal/server/caller_scope_test.go`, `internal/server/decisions_test.go` (+13) |
 | `plugin.list` | — | yes | yes | herdr schema | `internal/server/stopping_api_test.go`, `tests/e2e/handoff_state_test.go` |
 | `plugin.log.list` | — | yes | yes | herdr schema | `internal/server/decisions_test.go`, `internal/server/plugin_event_lock_test.go` (+3) |
 | `plugin.pane.close` | — | yes | yes | herdr schema | `internal/server/plugin_panes_test.go` |
@@ -117,22 +117,23 @@ UPDATE_API_COVERAGE=1 go test ./internal/api -run TestAPICoverageDocListsEveryMe
 | `popup.selection.read` | — | yes | yes | herdr schema | — |
 | `run.cancel` | `MethodRunCancel` | no | yes | — | `internal/server/mail_delta_test.go`, `tests/e2e/job_handoff_test.go` |
 | `run.log.open` | — | yes | no | herdr schema | — |
-| `run.start` | `MethodRunStart` | yes | yes | herdr schema, `SPEC.md`, `docs/ref/ikesu-run-api.md` | `internal/server/endpoint_sidebar_plugins_test.go`, `internal/server/mail_delta_test.go` (+8) |
+| `run.start` | `MethodRunStart` | yes | yes | herdr schema, `SPEC.md`, `docs/ref/ikesu-run-api.md` | `internal/server/db_next_use_test.go`, `internal/server/endpoint_sidebar_plugins_test.go` (+9) |
 | `server.agent_manifests` | — | yes | no | herdr schema | — |
-| `server.live_handoff` | `MethodServerLiveHandoff` | yes | yes | herdr schema | `internal/server/handlers_worktree_test.go`, `internal/server/handoff_commit_test.go` (+4) |
+| `server.live_handoff` | `MethodServerLiveHandoff` | yes | yes | herdr schema | `internal/server/db_next_use_test.go`, `internal/server/handlers_worktree_test.go` (+6) |
 | `server.pane_history.get` | — | yes | no | herdr schema | — |
 | `server.pane_history.set` | — | yes | no | herdr schema | — |
 | `server.profile` | `MethodServerProfile` | no | yes | — | — |
 | `server.reload_agent_manifests` | — | yes | no | herdr schema | — |
-| `server.reload_config` | `MethodServerReloadConfig` | yes | yes | herdr schema | `internal/server/graphics_api_test.go`, `internal/server/guard_reload_barrier_test.go` (+2) |
+| `server.reload_config` | `MethodServerReloadConfig` | yes | yes | herdr schema | `internal/server/graphics_api_test.go`, `internal/server/guard_reload_barrier_test.go` (+3) |
 | `server.restart` | `MethodServerRestart` | yes | yes | herdr schema | `internal/server/persist_test.go`, `internal/server/restore_test.go` (+1) |
 | `server.runaway` | `MethodServerRunaway` | no | yes | — | `internal/client/runaway_test.go` |
 | `server.stacks` | `MethodServerStacks` | no | yes | — | `internal/server/diagnostics_test.go` |
-| `server.stop` | `MethodServerStop` | yes | yes | herdr schema, `SPEC.md` | `internal/server/agent_attach_test.go`, `internal/server/agent_explain_test.go` (+18) |
+| `server.stop` | `MethodServerStop` | yes | yes | herdr schema, `SPEC.md` | `internal/server/agent_attach_test.go`, `internal/server/agent_explain_test.go` (+20) |
 | `session.import_herdr` | `MethodSessionImportHerdr` | no | yes | — | `internal/server/import_herdr_test.go` |
 | `session.snapshot` | — | yes | no | herdr schema | — |
+| `sidebar.list` | `MethodSidebarList` | no | yes | — | `internal/server/sidebar_list_test.go` |
 | `tab.close` | `MethodTabClose` | yes | yes | herdr schema | `internal/server/api_test.go`, `internal/server/last_close_api_test.go` |
-| `tab.create` | `MethodTabCreate` | yes | yes | herdr schema | `internal/server/api_test.go`, `internal/server/caller_scope_test.go` (+7) |
+| `tab.create` | `MethodTabCreate` | yes | yes | herdr schema | `internal/server/api_test.go`, `internal/server/caller_scope_test.go` (+9) |
 | `tab.focus` | `MethodTabFocus` | yes | yes | herdr schema | `internal/server/api_test.go`, `tests/e2e/kitty_test.go` (+1) |
 | `tab.get` | `MethodTabGet` | yes | yes | herdr schema | `internal/server/api_test.go` |
 | `tab.list` | `MethodTabList` | yes | yes | herdr schema | `internal/server/api_test.go`, `internal/server/spawn_failure_api_test.go` (+1) |
@@ -140,7 +141,7 @@ UPDATE_API_COVERAGE=1 go test ./internal/api -run TestAPICoverageDocListsEveryMe
 | `tab.rename` | `MethodTabRename` | yes | yes | herdr schema | `internal/server/api_test.go` |
 | `upgrade.start` | `MethodUpgradeStart` | no | yes | — | — |
 | `workspace.close` | `MethodWorkspaceClose` | yes | yes | herdr schema | `internal/server/api_test.go`, `internal/server/browser_test.go` (+3) |
-| `workspace.create` | `MethodWorkspaceCreate` | yes | yes | herdr schema | `internal/server/agent_attach_test.go`, `internal/server/agent_explain_test.go` (+30) |
+| `workspace.create` | `MethodWorkspaceCreate` | yes | yes | herdr schema | `internal/server/agent_attach_test.go`, `internal/server/agent_explain_test.go` (+33) |
 | `workspace.duplicate` | `MethodWorkspaceDuplicate` | yes | yes | herdr schema | `internal/server/handlers_sidebar_test.go` |
 | `workspace.focus` | `MethodWorkspaceFocus` | yes | yes | herdr schema | `internal/server/api_test.go`, `internal/server/handlers_popup_test.go` (+6) |
 | `workspace.get` | `MethodWorkspaceGet` | yes | yes | herdr schema | `internal/server/api_test.go`, `internal/server/workspace_metadata_test.go` |
@@ -209,6 +210,7 @@ UPDATE_API_COVERAGE=1 go test ./internal/api -run TestAPICoverageDocListsEveryMe
 - `server.stacks`: サーバーの全 goroutine のスタックを状態フォルダへ書く。
 - `server.runaway`: 暴走の見張りの設定と、出た警告の一覧を返す。
 - `session.import_herdr`: herdr v5 のセッションを取り込む（`ikesu session import-herdr`）。
+- `sidebar.list`: サイドバープラグインの最新のキャッシュ結果を一覧で返す（`ikesu sidebar`）。
 - `upgrade.start`: Homebrew の新版を入れ、保存マシンと手元のサーバーを順に入れ替えるジョブを始める。
 <!-- api-coverage:ikesu-only:end -->
 

@@ -1,77 +1,212 @@
 import AVFoundation
+import IkesuCore
 import IkesuFeatures
 import os
 import Speech
 
-/// 認識の知らせ（途中の結果・最後の結果・失敗・取り消し）。stop() は最後の結果・失敗・取り消しだけで返る
-enum RecognitionEvent: Sendable, Equatable {
-    case partial(String)
-    case final(String)
-    case failed(String)
-    case cancelled
+// Speech・AVFAudio の本物の呼び出しだけを置く。判定・順序・終わりの決め方は置かない（`TranscriptionRun.swift`・`SpeechAnalyzerAdapter.swift` にある）
 
-    /// 流れを閉じる知らせ（途中の結果以外）
-    var isTerminal: Bool {
-        if case .partial = self { return false }
-        return true
+/// 本物の認識の4つの段（SpeechAnalyzer を呼ぶだけ）
+struct OSRecognitionSteps: RecognitionSteps {
+    typealias Input = AnalyzerInput
+    let analyzer: SpeechAnalyzer
+    /// 認識器に渡したのと同じ実体（選んだ部品と、認識器に渡す部品を、別々に作らない）
+    let module: any SpeechModule
+    let format: AVAudioFormat
+    /// 取り消しの印（cancelNow で立つ）。analyze・readResults の始めと、結果を渡す直前で見る（取り消しの後に、作業を始めない）
+    private let cancelled = OSAllocatedUnfairLock(initialState: false)
+
+    private func checkCancelled() throws {
+        if cancelled.withLock({ $0 }) { throw CancellationError() }
+    }
+
+    /// 部品を選び、認識器を作り、形式を決め、モデルを読み込む。使える部品が無ければ nil
+    static func make(locale: Locale) async throws -> OSRecognitionSteps? {
+        guard let module = await Self.module(locale: locale) else { return nil }
+        let analyzer = SpeechAnalyzer(modules: [module], options: .init(priority: .userInitiated, modelRetention: .lingering))
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]) else { return nil }
+        try await analyzer.prepareToAnalyze(in: format)
+        return OSRecognitionSteps(analyzer: analyzer, module: module, format: format)
+    }
+
+    /// 日本語の部品を選んで作る（OS に3つ聞き、SpeechModulePick.choose で決める）
+    static func module(locale: Locale) async -> (any SpeechModule)? {
+        let transcriberLocale = await SpeechTranscriber.supportedLocale(equivalentTo: locale)
+        let dictationLocale = await DictationTranscriber.supportedLocale(equivalentTo: locale)
+        let pick = SpeechModulePick.choose(transcriberAvailable: SpeechTranscriber.isAvailable,
+                                           transcriberHasLocale: transcriberLocale != nil,
+                                           dictationHasLocale: dictationLocale != nil)
+        switch pick {
+        case .transcriber:
+            guard let transcriberLocale else { return nil }
+            return SpeechTranscriber(locale: transcriberLocale, preset: .progressiveTranscription)
+        case .dictation:
+            guard let dictationLocale else { return nil }
+            return DictationTranscriber(locale: dictationLocale, preset: .progressiveShortDictation)
+        case .none:
+            return nil
+        }
+    }
+
+    func makeConverter() -> FrameConverter<AnalyzerInput> {
+        let converter = AnalyzerInputConverter(analyzerFormat: format)
+        // どちらも配列をそのまま返す。全部を流すのは TranscriptionRun
+        return FrameConverter(
+            convert: { frame in try converter.convert(AVAudioPCMBuffer(copying: frame.buffer), at: frame.time) },
+            flush: { try converter.flush() })
+    }
+
+    func analyze(_ inputs: TrackedInputs<AnalyzerInput>) async throws {
+        try checkCancelled()
+        try await analyzer.start(inputSequence: inputs)
+        try checkCancelled()   // 開始の最中に止められていたら、確定を進めない
+        try await analyzer.finalizeAndFinishThroughEndOfInput()
+    }
+
+    func readResults(_ onPiece: @escaping @Sendable (VoicePiece) throws -> Void) async throws {
+        try checkCancelled()
+        // 結果の型が違うので、同じ形の輪を2つ書く
+        if let transcriber = module as? SpeechTranscriber {
+            for try await result in transcriber.results {
+                try checkCancelled()
+                try onPiece(Self.piece(result.text, result.range, result.isFinal))
+            }
+        } else if let dictation = module as? DictationTranscriber {
+            for try await result in dictation.results {
+                try checkCancelled()
+                try onPiece(Self.piece(result.text, result.range, result.isFinal))
+            }
+        } else {
+            // 知らない部品では、何も読まずに終わらない（「聞き取れなかった」と区別が付かなくなるため）
+            throw SpeechFailure.failed("この端末では端末内の文字起こしが使えません")
+        }
+    }
+
+    func cancelNow() async {
+        cancelled.withLock { $0 = true }
+        await analyzer.cancelAndFinishNow()
+    }
+
+    /// 秒が有限の数でなければ nil にする
+    private static func piece(_ text: AttributedString, _ range: CMTimeRange, _ isFinal: Bool) -> VoicePiece {
+        let start = range.start.seconds
+        let end = range.end.seconds
+        return VoicePiece(text: String(text.characters),
+                          start: start.isFinite ? start : nil,
+                          end: end.isFinite ? end : nil,
+                          isFinal: isFinal)
     }
 }
 
-/// 録音の認識の要求。append は音声のスレッドから呼ばれるので、どれも MainActor に属さない
-protocol RecognitionPort: AnyObject {
-    nonisolated func append(_ buffer: AVAudioPCMBuffer)
-    nonisolated func endAudio()
-    nonisolated func cancel()
+/// AssetInventory の状態を、アプリの3つの値に直す（知らない状態では録音しない）
+func speechModelStatus(_ status: AssetInventory.Status) -> SpeechModelStatus {
+    switch status {
+    case .unsupported: return .unsupported
+    case .supported, .downloading: return .missing
+    case .installed: return .installed
+    @unknown default: return .unsupported
+    }
 }
 
-/// OS の録音・認識の部品の口（本物は OSSpeechPlatform。試験は偽物に替える）
-@MainActor protocol SpeechPlatform: AnyObject {
-    /// 端末の中だけで文字にできる（認識器が作れて supportsOnDeviceRecognition が true）
-    var onDeviceAvailable: Bool { get }
-    /// マイクの許可を求めて待つ（録音装置には触らない）
-    func requestMicrophone() async -> Bool
-    /// 音声認識の許可を求めて待つ（録音装置には触らない）
-    func requestRecognition() async -> Bool
-    /// 音声セッションを録音用にし、前の値を覚える
-    func activateSession() throws
-    /// 覚えた音声セッションの値に戻す（何も覚えていなければ何もしない）
-    func restoreSession()
-    /// 端末内だけの認識の要求を作り、認識を始める。知らせは onEvent へ
-    func beginRecognition(onEvent: @escaping @Sendable (RecognitionEvent) -> Void) throws -> any RecognitionPort
-    /// 入力のバスに tap を付ける
-    func installTap(_ tap: @escaping AVAudioNodeTapBlock) throws
-    /// 入力のバスの tap を外す（付いていなくても呼べる）
-    func removeTap()
-    /// エンジンを動かす
-    func startEngine() throws
-    /// エンジンを止める（動いていなくても呼べる）
-    func stopEngine()
+/// マイクの許可を OS に求めて返事を待つ。閉包はこの関数の中で作り、MainActor に属さない（OS の返事は別の列から来る）
+nonisolated func awaitRecordPermission(_ ask: @escaping @Sendable (@escaping @Sendable (Bool) -> Void) -> Void) async -> Bool {
+    await withCheckedContinuation { continuation in
+        ask { granted in continuation.resume(returning: granted) }
+    }
 }
 
-/// 本物の部品（AVAudioSession・AVAudioEngine・SFSpeechRecognizer）。MainActor から使う
-@MainActor final class OSSpeechPlatform: SpeechPlatform {
-    private let engine = AVAudioEngine()
-    private let recognizer: SFSpeechRecognizer?
+nonisolated func askRecordPermission() async -> Bool {
+    await awaitRecordPermission { handler in
+        AVAudioApplication.requestRecordPermission { granted in handler(granted) }
+    }
+}
+
+/// 本物の部品（AVAudioSession・AVAudioEngine・SpeechAnalyzer）。MainActor から使う
+@MainActor final class OSAnalyzerPlatform: AnalyzerPlatform {
+    /// 試験が、エンジンの構成の知らせを流せるように、internal（ほかは触らない）
+    let engine = AVAudioEngine()
+    private let locale: Locale
     /// 録音の前の音声セッションの値（戻すため）。覚えていなければ nil
     private var priorSession: (category: AVAudioSession.Category, mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions)?
     private var sessionActivated = false
+    /// 観測の番号と、外すための登録の印
+    /// 観測の番号ごとの登録（音声セッションの中断と、エンジンの構成の変化の2つ）
+    private var observers: [Int: (session: NotificationCenter.ObservationToken, engine: NSObjectProtocol)] = [:]
+    private var nextObserverId = 0
+    /// エンジンを始めた後（startEngine が成功し、stopEngine の前）だけ true
+    private var engineStarted = false
 
-    /// 認識器は、この言語で作る（既定は日本語。作れない言語では nil のまま）
     init(locale: Locale = Locale(identifier: "ja-JP")) {
-        recognizer = SFSpeechRecognizer(locale: locale)
+        self.locale = locale
     }
 
-    var onDeviceAvailable: Bool { recognizer?.supportsOnDeviceRecognition ?? false }
+    /// tap を付けてよいか: ハードの側と tap の側の、どちらも使える形の時だけ（0 の側が1つでもあれば、付けない）
+    static func tapFormatUsable(hardware: Double, hardwareChannels: UInt32, tap: Double, tapChannels: UInt32) -> Bool {
+        micFormatUsable(sampleRate: hardware, channelCount: hardwareChannels)
+            && micFormatUsable(sampleRate: tap, channelCount: tapChannels)
+            && hardware == tap && hardwareChannels == tapChannels   // AVAudioIONode: output の形は input と同じでなければ、tap は動かない
+    }
+
+    /// エンジンだけが止まった知らせを出してよいか: 観測が有り、エンジンを始めた後で、今は止まっている時だけ
+    static func engineStopCounts(observed: Bool, started: Bool, running: Bool) -> Bool {
+        observed && started && !running
+    }
+
+    var engineIsRunning: Bool { engine.isRunning }
+    /// 今の観測の数（試験が、登録と解除を読むため）
+    var observationCount: Int { observers.count }
+
+    /// 音声セッションが止まった理由が、システムによる物か（アプリが自分で止めた物は false）
+    nonisolated static func bySystem(_ result: AVAudioSession.DeactivationResult) -> Bool {
+        switch result {
+        case .systemInterruption: return true
+        case .appDeactivated: return false
+        // 知らない理由は、録音を止める側に倒す（音声セッションが止まったまま、録音を続けない）
+        @unknown default: return true
+        }
+    }
+
+    /// 入力の形式が使えるか（サンプルの速さと、チャンネル数が、どちらも 0 より大きい）
+    static func micFormatUsable(sampleRate: Double, channelCount: UInt32) -> Bool {
+        sampleRate > 0 && channelCount > 0
+    }
+
+    func modelStatus() async -> SpeechModelStatus {
+        guard let module = await OSRecognitionSteps.module(locale: locale) else { return .unsupported }
+        return speechModelStatus(await AssetInventory.status(forModules: [module]))
+    }
 
     func requestMicrophone() async -> Bool { await askRecordPermission() }
 
-    func requestRecognition() async -> Bool { await askRecognitionAuthorization() }
+    func installModel() async throws {
+        guard let module = await OSRecognitionSteps.module(locale: locale) else {
+            throw SpeechFailure.failed("この端末では端末内の文字起こしが使えません")
+        }
+        try Task.checkCancellation()
+        do {
+            // 要らない（入っている・対象外）なら nil。入ったかは、アダプタが modelStatus() で確かめる
+            guard let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) else { return }
+            try Task.checkCancellation()   // 取り消されたら、通信を始めない（取り消しは、知らせの文に包まない）
+            try await request.downloadAndInstall()
+        } catch let error as CancellationError {
+            throw error
+        } catch {
+            throw SpeechFailure.failed(error.localizedDescription)
+        }
+    }
+
+    func makePort() async throws -> any TranscriptionPort {
+        guard let steps = try await OSRecognitionSteps.make(locale: locale) else {
+            throw SpeechFailure.failed("この端末では端末内の文字起こしが使えません")
+        }
+        return TranscriptionRun(steps: steps)
+    }
 
     func activateSession() throws {
         let session = AVAudioSession.sharedInstance()
         priorSession = (session.category, session.mode, session.categoryOptions)
         try session.setCategory(.record, mode: .measurement, options: [])
-        try session.setActive(true, options: .notifyOthersOnDeactivation)
+        try session.setActive(true)   // .notifyOthersOnDeactivation は、無効にする時だけ使える（SDK の宣言）
         sessionActivated = true
     }
 
@@ -85,23 +220,17 @@ protocol RecognitionPort: AnyObject {
         sessionActivated = false
     }
 
-    func beginRecognition(onEvent: @escaping @Sendable (RecognitionEvent) -> Void) throws -> any RecognitionPort {
-        guard let recognizer, recognizer.supportsOnDeviceRecognition else {
-            throw SpeechFailure.failed("この端末では端末内の文字起こしが使えません")
-        }
-        let request = Self.makeRequest()
-        let task = recognizer.recognitionTask(with: request, resultHandler: makeResultHandler(onEvent))
-        return SpeechRecognitionPort(request: request, task: task)
-    }
-
-    func installTap(_ tap: @escaping AVAudioNodeTapBlock) throws {
+    func installTap(_ tap: @escaping AudioTap) throws {
         let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
-        // 入力が無い（0 Hz・0 チャンネル）まま tap を付けると、throws ではなく例外で落ちるので、先に確かめる
-        guard Self.micFormatUsable(sampleRate: format.sampleRate, channelCount: format.channelCount) else {
+        let hardware = input.inputFormat(forBus: 0)   // ハードの側（機器が実際に出す形）
+        let format = input.outputFormat(forBus: 0)    // tap に渡す側
+        // 入力が無い（0 Hz・0 チャンネル）まま tap を付けると、throws ではなく例外で落ちるので、先に確かめる。ハードの側が無いのに、出力側に前の形が残っていることもあるので、両方を見る
+        guard Self.tapFormatUsable(hardware: hardware.sampleRate, hardwareChannels: hardware.channelCount,
+                                   tap: format.sampleRate, tapChannels: format.channelCount) else {
             throw SpeechFailure.failed("マイクを使えません")
         }
-        input.installTap(onBus: 0, bufferSize: 4096, format: format, block: tap)
+        try input.installAudioTap(onBus: 0, bufferSize: TapSizing.frames(sampleRate: format.sampleRate),
+                                  format: format, tapProvider: tap)
     }
 
     func removeTap() {
@@ -111,226 +240,40 @@ protocol RecognitionPort: AnyObject {
     func startEngine() throws {
         engine.prepare()
         try engine.start()
+        engineStarted = true
     }
 
     func stopEngine() {
+        engineStarted = false   // 先に外す（止める最中に来た知らせを、止めたものとして扱わない）
         engine.stop()
     }
 
-    /// 入力の形式が使えるか（サンプルの速さと、チャンネル数が、どちらも 0 より大きい）
-    static func micFormatUsable(sampleRate: Double, channelCount: UInt32) -> Bool {
-        sampleRate > 0 && channelCount > 0
-    }
-
-    /// 端末の中だけで文字にする要求（音声を外へ送らない）
-    static func makeRequest() -> SFSpeechAudioBufferRecognitionRequest {
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        request.requiresOnDeviceRecognition = true
-        return request
-    }
-}
-
-/// 本物の認識の要求と、その認識の仕事。音声のスレッドから append を呼ぶので、MainActor に属さない
-final class SpeechRecognitionPort: RecognitionPort {
-    private let request: SFSpeechAudioBufferRecognitionRequest
-    private let task: SFSpeechRecognitionTask
-
-    init(request: SFSpeechAudioBufferRecognitionRequest, task: SFSpeechRecognitionTask) {
-        self.request = request
-        self.task = task
-    }
-
-    nonisolated func append(_ buffer: AVAudioPCMBuffer) { request.append(buffer) }
-    nonisolated func endAudio() { request.endAudio() }
-    nonisolated func cancel() { task.cancel() }
-}
-
-/// 取り込んだ音の数（音声のスレッドから数えるので、ロックで守る）
-final class BufferCounter: Sendable {
-    private let lock = OSAllocatedUnfairLock(initialState: 0)
-    func add() { lock.withLock { $0 += 1 } }
-    var count: Int { lock.withLock { $0 } }
-}
-
-/// マイクの許可の返事を待つ。OS の関数に閉包を渡し、返事はどの列から来てもよい（閉包は MainActor に属さない）
-nonisolated func awaitRecordPermission(_ ask: @escaping @Sendable (@escaping @Sendable (Bool) -> Void) -> Void) async -> Bool {
-    await withCheckedContinuation { continuation in
-        ask { granted in continuation.resume(returning: granted) }
-    }
-}
-
-/// 音声認識の許可の返事を待つ。認められたのは .authorized だけ。返事はどの列から来てもよい（閉包は MainActor に属さない）
-nonisolated func awaitRecognitionAuthorization(_ ask: @escaping @Sendable (@escaping @Sendable (SFSpeechRecognizerAuthorizationStatus) -> Void) -> Void) async -> Bool {
-    await withCheckedContinuation { continuation in
-        ask { status in continuation.resume(returning: status == .authorized) }
-    }
-}
-
-/// マイクの許可を OS に求めて返事を待つ。閉包はこの関数の中で作り、MainActor に属さない（OS の返事は別の列から来る）
-nonisolated func askRecordPermission() async -> Bool {
-    await awaitRecordPermission { handler in
-        AVAudioApplication.requestRecordPermission { granted in handler(granted) }
-    }
-}
-
-/// 音声認識の許可を OS に求めて返事を待つ。閉包はこの関数の中で作り、MainActor に属さない（OS の返事は別の列から来る）
-nonisolated func askRecognitionAuthorization() async -> Bool {
-    await awaitRecognitionAuthorization { handler in
-        SFSpeechRecognizer.requestAuthorization { status in handler(status) }
-    }
-}
-
-/// 認識の結果の閉包（認識の列から呼ばれる。MainActor に属さない）
-nonisolated func makeResultHandler(_ onEvent: @escaping @Sendable (RecognitionEvent) -> Void) -> @Sendable (SFSpeechRecognitionResult?, Error?) -> Void {
-    return { result, error in
-        if let error {
-            onEvent(.failed(error.localizedDescription))
-            return
+    func observeDeactivation(_ handler: @escaping @MainActor () -> Void) -> Int {
+        let session = NotificationCenter.default.addObserver(of: AVAudioSession.sharedInstance(),
+                                                             for: .didBecomeInactive) { message in
+            if Self.bySystem(message.deactivationResult) { handler() }
         }
-        guard let result else { return }
-        let text = result.bestTranscription.formattedString
-        onEvent(result.isFinal ? .final(text) : .partial(text))
-    }
-}
-
-/// 音声のスレッドで呼ばれる tap。MainActor に属さない閉包（属すると、音声のスレッドから呼んだ時に実行時に落ちる）
-private func makeTap(_ port: any RecognitionPort, _ counter: BufferCounter) -> AVAudioNodeTapBlock {
-    return { buffer, _ in
-        counter.add()
-        port.append(buffer)
-    }
-}
-
-/// 認識の知らせを流れに入れる。最後の結果・失敗・取り消しで流れを閉じる。持つのは Sendable な部品だけ
-private func makeListener(_ continuation: AsyncStream<RecognitionEvent>.Continuation,
-                          _ settled: OSAllocatedUnfairLock<Bool>) -> @Sendable (RecognitionEvent) -> Void {
-    return { event in
-        continuation.yield(event)
-        if event.isTerminal {
-            settled.withLock { $0 = true }
-            continuation.finish()
+        // エンジンは、構成が変わると自分で止まる（音が来なくなる）。その知らせは OS の内側の列から来て、その中で片付けると固まるので、MainActor へ移ってから見る
+        nextObserverId += 1
+        let id = nextObserverId
+        let engineToken = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
+                                                                 object: engine, queue: nil) { [weak self] _ in
+            Task { @MainActor in self?.engineConfigurationChanged(id, handler) }
         }
+        observers[id] = (session, engineToken)
+        return id
     }
-}
 
-@MainActor final class SFSpeechAdapter: SpeechRecognizing {
-    /// 録音の1回分。持ち物は、この録音を始めた時にできた物
-    @MainActor private final class Recording {
-        let counter = BufferCounter()
-        /// 最後の知らせが来た（止めて待つ一覧から外してよい）
-        let settled = OSAllocatedUnfairLock(initialState: false)
-        let events: AsyncStream<RecognitionEvent>
-        let continuation: AsyncStream<RecognitionEvent>.Continuation
-        var port: (any RecognitionPort)?
-
-        init() {
-            let stream = AsyncStream.makeStream(of: RecognitionEvent.self)
-            events = stream.stream
-            continuation = stream.continuation
+    /// 構成の知らせ（MainActor）。エンジンだけが止まった時だけ、同じ閉包を呼ぶ
+    private func engineConfigurationChanged(_ id: Int, _ handler: @MainActor () -> Void) {
+        if Self.engineStopCounts(observed: observers[id] != nil, started: engineStarted, running: engine.isRunning) {
+            handler()
         }
     }
 
-    /// 片付けの決まり: 止める（認識の要求を終える）か、取り消す（認識を止める）か
-    private enum Ending { case stop, cancel }
-
-    private let platform: any SpeechPlatform
-    /// 今の録音（まだ止めていない・取り消していない）
-    private var recording: Recording?
-    /// 止めて、結果を待っている録音（取り消しが待ちを返せるように持つ）
-    private var stopping: [Recording] = []
-
-    init(platform: any SpeechPlatform = OSSpeechPlatform()) {
-        self.platform = platform
-    }
-
-    var isAvailable: Bool { platform.onDeviceAvailable }
-
-    func requestAccess() async -> Bool {
-        guard await platform.requestMicrophone() else { return false }
-        guard !Task.isCancelled else { return false }   // 待っている間にやめた: 続きの許可は聞かない
-        return await platform.requestRecognition()
-    }
-
-    func start() throws {
-        dropSettled()
-        if let old = recording {
-            recording = nil
-            cleanup(old, .cancel)
-            old.continuation.yield(.cancelled)
-            old.continuation.finish()
-        }
-        let rec = Recording()
-        do {
-            try platform.activateSession()
-            let port = try platform.beginRecognition(onEvent: makeListener(rec.continuation, rec.settled))
-            rec.port = port
-            try platform.installTap(makeTap(port, rec.counter))
-            try platform.startEngine()
-        } catch {
-            cleanup(rec, .cancel)
-            throw error
-        }
-        recording = rec
-    }
-
-    func stop() async throws -> String {
-        dropSettled()
-        guard let rec = recording else { throw SpeechFailure.noAudio }
-        recording = nil
-        cleanup(rec, .stop)
-        let heard = rec.counter.count
-        guard heard > 0 else {
-            rec.continuation.finish()
-            throw SpeechFailure.noAudio
-        }
-        stopping.append(rec)
-        let events = rec.events
-        for await event in events {
-            switch event {
-            case .partial:
-                continue
-            case .final(let text):
-                return text
-            case .failed(let message):
-                throw SpeechFailure.failed(message)
-            case .cancelled:
-                throw SpeechFailure.failed("")
-            }
-        }
-        throw SpeechFailure.failed("")
-    }
-
-    func cancel() {
-        dropSettled()
-        if let rec = recording {
-            recording = nil
-            cleanup(rec, .cancel)
-            rec.continuation.yield(.cancelled)
-            rec.continuation.finish()
-        }
-        for rec in stopping {
-            rec.port?.cancel()
-            rec.continuation.yield(.cancelled)
-            rec.continuation.finish()
-        }
-        stopping.removeAll()
-    }
-
-    /// 片付けの1つの関数（取り消し・止めた時の始め・start() の失敗が呼ぶ）。決めた順: tap を外す → エンジンを止める → 認識の要求を終える（止める）か取り消す → 音声セッションを戻す
-    private func cleanup(_ rec: Recording, _ ending: Ending) {
-        platform.removeTap()
-        platform.stopEngine()
-        if let port = rec.port {
-            switch ending {
-            case .stop: port.endAudio()
-            case .cancel: port.cancel()
-            }
-        }
-        platform.restoreSession()
-    }
-
-    /// 結果を受け取り終えた録音を、待つ一覧から外す
-    private func dropSettled() {
-        stopping.removeAll { rec in rec.settled.withLock { $0 } }
+    func stopObserving(_ id: Int) {
+        guard let pair = observers.removeValue(forKey: id) else { return }
+        NotificationCenter.default.removeObserver(pair.session)
+        NotificationCenter.default.removeObserver(pair.engine)
     }
 }

@@ -110,18 +110,98 @@ func claudeScreenHeader(p *screenprompt.Prompt, params api.DecisionCreateParams)
 	return p.FlowHeader()
 }
 
+// claudeIdentityParts reads [session, tool call, index] of a transcript identity.
+func claudeIdentityParts(identity string) (toolID string, index int, ok bool) {
+	var parts []json.RawMessage
+	if json.Unmarshal([]byte(identity), &parts) != nil || len(parts) != 3 {
+		return "", 0, false
+	}
+	if json.Unmarshal(parts[1], &toolID) != nil || json.Unmarshal(parts[2], &index) != nil {
+		return "", 0, false
+	}
+	return toolID, index, true
+}
+
 // claudeIdentityIndex reads the question index of a transcript identity
 // [session, tool call, index].
 func claudeIdentityIndex(identity string) (int, bool) {
-	var parts []json.RawMessage
-	if json.Unmarshal([]byte(identity), &parts) != nil || len(parts) != 3 {
-		return 0, false
+	_, index, ok := claudeIdentityParts(identity)
+	return index, ok
+}
+
+// claudeTranscriptFlow extracts the ordered tab flow and question count of a
+// multi-question AskUserQuestion tool call from transcript questions. It returns
+// ok=false unless the tool call has at least two unanswered questions indexed
+// contiguously from 0..N-1.
+func claudeTranscriptFlow(questions []session.ClaudeQuestion, toolID string) (flow string, total int, ok bool) {
+	if toolID == "" {
+		return "", 0, false
 	}
-	var index int
-	if json.Unmarshal(parts[2], &index) != nil {
-		return 0, false
+	byIndex := map[int]string{}
+	for _, q := range questions {
+		if q.ToolID != toolID || q.Answered {
+			continue
+		}
+		if q.Index < 0 {
+			return "", 0, false
+		}
+		if _, dup := byIndex[q.Index]; dup {
+			return "", 0, false
+		}
+		byIndex[q.Index] = strings.TrimSpace(q.Header)
 	}
-	return index, true
+	total = len(byIndex)
+	if total < 2 {
+		return "", 0, false
+	}
+	headers := make([]string, total)
+	allNamed := true
+	for i := range total {
+		h, exists := byIndex[i]
+		if !exists {
+			return "", 0, false
+		}
+		if h == "" {
+			allNamed = false
+		}
+		headers[i] = h
+	}
+	if allNamed {
+		flow = strings.Join(headers, "\x00")
+	}
+	return flow, total, true
+}
+
+// applyClaudeTranscriptFlow populates flow metadata (Flow, Total, Question,
+// and QuestionLabel) on p from the latest readable transcript when a multi-
+// question AskUserQuestion lost its tab bar (e.g. scrolled above the viewport)
+// or when the transcript corrects the guessed tab index.
+func (s *Server) applyClaudeTranscriptFlow(pid int, p *screenprompt.Prompt, identity string) {
+	if p == nil || p.Final || identity == "" {
+		return
+	}
+	toolID, index, ok := claudeIdentityParts(identity)
+	if !ok {
+		return
+	}
+	if scan := s.screenPrompts.transcripts[pid]; scan != nil && scan.read != nil && scan.read.readable {
+		if flow, total, hasFlow := claudeTranscriptFlow(scan.read.questions, toolID); hasFlow && index >= 0 && index < total {
+			if p.Total == 0 {
+				p.Total = total
+			}
+			if p.Flow == "" && flow != "" {
+				p.Flow = flow
+			}
+			p.Question = index
+			if p.AskTabs {
+				p.SetAskQuestion(index)
+			}
+			return
+		}
+	}
+	if p.AskTabs {
+		p.SetAskQuestion(index)
+	}
 }
 
 // containsShown reports whether text shown on screen comes from whole.
@@ -296,7 +376,7 @@ const claudeTranscriptTries = 5
 // reports that there is none.
 func (s *Server) claudeTranscriptPrompt(pid int, p *screenprompt.Prompt) (id string, params api.DecisionCreateParams, ok, unverified, resolved, unread bool) {
 	pane := s.sup.Get(pid)
-	if pane == nil || p == nil || p.Params.Kind != "agent_prompt" || p.MCPServer != "" || p.CodexQuestion || pane.Snapshot().Dead {
+	if pane == nil || p == nil || p.Params.Kind != "agent_prompt" || p.MCPServer != "" || p.CodexQuestion || p.Final || pane.Snapshot().Dead {
 		return "", api.DecisionCreateParams{}, false, false, false, false
 	}
 	if s.screenAgentKind(pid, pane.Snapshot().AgentID) != "claude" || foregroundAgent(pane) != "claude" {
@@ -372,14 +452,23 @@ func (read *claudeTranscriptRead) match(p *screenprompt.Prompt) (string, api.Dec
 		return "", api.DecisionCreateParams{}, false, unverified, resolvedMatch, !unverified && !resolvedMatch && read.noPending
 	}
 	identity, _ := json.Marshal([]any{read.sessionID, match.ToolID, match.Index})
-	return string(identity), claudeTranscriptParams(p, *match), true, false, false, false
+	return string(identity), claudeTranscriptParamsForFlow(p, *match, questions), true, false, false, false
 }
 
 // claudeTranscriptParams presents the screen question with the transcript's
 // full text. A question of several takes its "質問 i/N" label from the
 // transcript's index, not from the tab bar's guess.
 func claudeTranscriptParams(p *screenprompt.Prompt, match session.ClaudeQuestion) api.DecisionCreateParams {
+	return claudeTranscriptParamsForFlow(p, match, nil)
+}
+
+func claudeTranscriptParamsForFlow(p *screenprompt.Prompt, match session.ClaudeQuestion, questions []session.ClaudeQuestion) api.DecisionCreateParams {
 	shown := *p
+	if shown.Flow == "" {
+		if flow, total, ok := claudeTranscriptFlow(questions, match.ToolID); ok && flow != "" {
+			shown.Flow, shown.Total, shown.AskTabs = flow, total, true
+		}
+	}
 	shown.SetAskQuestion(match.Index)
 	params := claudeQuestionPresentation(shown.Params, match)
 	params.Options = append([]api.DecisionOption(nil), p.Params.Options...)

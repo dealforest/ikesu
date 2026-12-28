@@ -82,7 +82,7 @@ enum Live {
         let hooked = TestHooks.enabled
         let operate: any OperateKeyProviding = hooked ? HookOperateKey(secrets: secrets, directory: TestHooks.directory) : SecureEnclaveOperateKey(secrets: secrets)
         let qr: any QRScanning = hooked ? HookQRScanner(directory: TestHooks.directory) : Live.qr()
-        let speech: any SpeechRecognizing = hooked ? HookSpeech(directory: TestHooks.directory) : Live.speech()
+        let speech: any SpeechRecognizing = hooked ? SpeechAnalyzerAdapter(platform: HookAnalyzerPlatform(directory: TestHooks.directory)) : Live.speech()
         let policy: RelayURLPolicy = hooked ? TestHooks.urlPolicy : RelayURLPolicy()
         #else
         let operate: any OperateKeyProviding = SecureEnclaveOperateKey(secrets: secrets)

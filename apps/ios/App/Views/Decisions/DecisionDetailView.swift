@@ -252,6 +252,16 @@ struct DecisionDetailView: View {
                 .allowsHitTesting(detail.canEdit)
                 .focused($commentFocused)
                 .accessibilityIdentifier("decisions.comment")
+            // 途中の文字は、欄の下（🎤 の行の上）に出す。下書き（TextEditor の文字）には入れない
+            if let partial = VoiceButton.shownPartial(voice, owner: .comment(decisionId: detail.decisionId)) {
+                Text(verbatim: partial)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+                    .truncationMode(.head)
+                    .accessibilityIdentifier("decisions.voice.partial")
+                    .background(TestMark(id: "mark.decisions.voice.partial", text: partial))
+            }
             HStack {
                 Spacer()
                 VoiceButton(voice: voice,
