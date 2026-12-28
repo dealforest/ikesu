@@ -336,7 +336,7 @@ struct DecisionDetailView: View {
     @ViewBuilder
     private func answerButton(glass: Bool) -> some View {
         let busy = voice.owner == .comment(decisionId: detail.decisionId) || detail.attachmentLoading
-        let strong = detail.canAnswer && !busy
+        let strong = Self.answerIsEmphasized(canAnswer: detail.canAnswer, busy: busy)
         let base = Button {
             detail.answer(voiceBusy: voice.owner == .comment(decisionId: detail.decisionId))
         } label: {
@@ -353,19 +353,23 @@ struct DecisionDetailView: View {
         }
     }
 
+    /// 「回答する」を目立たせるか。押せて、録音・画像の読み込みが終わっている時だけ。試験から見えるように static
+    static func answerIsEmphasized(canAnswer: Bool, busy: Bool) -> Bool { canAnswer && !busy }
+
     /// 「回答する」の文字。目立つ（押せて処理中でない）時だけ、緑の地の上の黒にする。ほかは OS の色（押せない時は OS が薄くする）
     @ViewBuilder
     private func answerLabel(strong: Bool) -> some View {
         if strong {
-            Text(detail.answerLabel).font(.headline).foregroundStyle(Color.onAccent).frame(maxWidth: .infinity)
+            Text(detail.answerLabel).font(.headline).foregroundStyle(Color.onAccent).frame(maxWidth: .infinity, minHeight: 44)
         } else {
-            Text(detail.answerLabel).font(.headline).frame(maxWidth: .infinity)
+            Text(detail.answerLabel).font(.headline).frame(maxWidth: .infinity, minHeight: 44)
         }
     }
 
     @ViewBuilder
     private func laterButton(glass: Bool) -> some View {
         let base = Button("あとで") { detail.later() }
+            .frame(minHeight: 44)
             .disabled(!detail.canLater)
             .accessibilityIdentifier("decisions.later")
             .background(TestMark(id: "mark.decisions.later"))
