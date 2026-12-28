@@ -2101,36 +2101,6 @@ import IkesuFeatures
         XCTAssertEqual(findMarks("mark.attach.camera", in: narrow).count, 1)
     }
 
-    /// 画面の写真（P9a の前と後の比べ用）。環境変数 IKESU_SHOT_DIR が有る時だけ書く（無ければ飛ばす）。iPhone・iPad で別の場所
-    func testP9aScreenshots() async throws {
-        guard let root = ProcessInfo.processInfo.environment["IKESU_SHOT_DIR"] else {
-            throw XCTSkip("IKESU_SHOT_DIR が無い（写真は、流す時だけ書く）")
-        }
-        let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
-        let dir = URL(fileURLWithPath: root).appendingPathComponent(device)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let screen = UIScreen.main.bounds.size
-        let (app, _, _, panel, voice) = try await fixture([groupedItem()])
-        let id = app.store.items[0].id
-        panel.open(id: id)
-        let detail = try XCTUnwrap(panel.detail)
-        detail.toggle(option: "o1")
-        detail.toggleGroup("g")
-        func shot(_ name: String, size: DynamicTypeSize) async throws {
-            let window = try mountDetail(app, panel, voice, width: screen.width, height: screen.height, size: size)
-            defer { window.isHidden = true }
-            _ = await markRect("mark.option.0", in: window)
-            await quiet()
-            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
-                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
-            }
-            try XCTUnwrap(image.pngData()).write(to: dir.appendingPathComponent(name + ".png"))
-        }
-        try await shot("choices", size: .large)
-        app.answers.setDraft(Draft(images: [png, png]), for: id)
-        try await shot("attachments", size: .large)
-        try await shot("attachments-largest", size: .accessibility5)
-    }
 }
 
 /// 高さを試験の側から変えられる箱（固定の境界の試験で、高さを替える）
