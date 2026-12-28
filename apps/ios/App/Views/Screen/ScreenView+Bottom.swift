@@ -33,7 +33,7 @@ extension ScreenView {
         return lowArea ? gap : max(0, gap - WindowEdge.plainGap)
     }
 
-    /// キーの送り先の1行を出すのは、広い幅で、低い場所でない時だけ（出すと高さが増えるため）
+    /// キーの送り先の1行を出すのは、広い幅で、低い場所でない時だけ（低い場所は1段に詰めていて、取っ手の行に空きが無いため）
     private var showsKeyTarget: Bool { !app.ui.compactWidth && !lowArea }
 
     /// キーの送り先。取っ手の行の左の空きに重ねる（高さは増やさない）。文は KeyGate が作る（画面は3つの値を渡すだけ）。どの文でも1行
