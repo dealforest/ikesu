@@ -121,7 +121,7 @@ struct AttachmentSection: View {
     private func loadThumbnail(_ item: AttachmentItem) async {
         guard thumbnails[item.id] == nil else { return }
         guard let image = await makeThumbnail(item.data) else { return }
-        guard detail.isCurrent,
+        guard !Task.isCancelled, detail.isCurrent, !detail.locked,
               let now = detail.attachments.first(where: { $0.id == item.id }), now.data == item.data else { return }
         thumbnails[item.id] = image
     }

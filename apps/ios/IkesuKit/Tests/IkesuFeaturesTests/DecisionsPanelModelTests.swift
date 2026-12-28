@@ -1467,6 +1467,24 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         XCTAssertEqual(spy.closed, [])
     }
 
+    /// 写真を外したあと、同じ質問が鍵のかかった物になったら、外した1枚は残さない（鍵を解いても戻せない）。下書きの残りは、そのまま
+    @MainActor func testLockingTheQuestionDropsTheRestorableOneAndUnlockDoesNotBringItBack() async throws {
+        let (_, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        await d.addAttachment(load: { pngData(1) })
+        await d.addAttachment(load: { pngData(2) })
+        d.removeAttachment(id: try XCTUnwrap(d.attachments.first).id)
+        XCTAssertNotNil(d.removed)
+        link.emit(.message(snapshot([decision("d1", extra: ["locked": .bool(true)])])))
+        try await waitLine(#line) { d.locked }
+        XCTAssertNil(d.removed, "鍵がかかったら、取り消しの1枚は残さない")
+        link.emit(.message(snapshot([decision("d1")])))
+        try await waitLine(#line) { !d.locked }
+        d.restoreAttachment()
+        XCTAssertEqual(d.attachments.count, 1, "鍵を解いても、外した1枚は戻せない")
+        XCTAssertEqual(d.draft.images.count, 1, "下書きの残りは、そのまま")
+    }
+
     @MainActor func testNilLoadThenAnswerSendsWithoutPhoto() async throws {
         let (_, _, link, panel) = try await panelFixture([decision("d1")])
         let d = try openDetail(panel, "A~d1")
