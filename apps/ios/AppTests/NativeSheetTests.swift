@@ -410,4 +410,27 @@ import IkesuProtocol
         let gone = await waitUntil { !markShown("mark.screen.machines.confirm", in: window) }
         XCTAssertTrue(gone, "見ている PC が替わったら、確かめは消える")
     }
+
+    /// 確かめを出したまま一覧を閉じ（設定へ移る・閉じる）、開き直すと、確かめは出ていない（確かめは一覧の中だけの状態）
+    func testReopenedListHasNoConfirm() async throws {
+        try await connectB()
+        let (input, voice) = makeInputAndVoice()
+        input.text = "打ちかけ"
+        let first = try openMachines(input: input, voice: voice)
+        let rowFirst = await testElementAppears("screen.machine.PC b", in: first)
+        XCTAssertNotNil(rowFirst, "一覧の PC b の行が出る")
+        let pressed = await testPress("screen.machine.PC b", in: first)
+        XCTAssertTrue(pressed, "押せる")
+        let shown = await testMarkAppears("mark.screen.machines.confirm", in: first)
+        XCTAssertNotNil(shown, "前提: 確かめが出た")
+        first.isHidden = true
+
+        let second = try openMachines(input: input, voice: voice)
+        defer { second.isHidden = true }
+        let rowSecond = await testElementAppears("screen.machine.PC b", in: second)
+        XCTAssertNotNil(rowSecond, "開き直した一覧にも PC b の行が出る")
+        let absent = await testMarkStaysAbsent("mark.screen.machines.confirm", for: .milliseconds(300), in: second)
+        XCTAssertTrue(absent, "開き直した一覧には、確かめが出ていない")
+        XCTAssertEqual(app.screen.source, "a", "閉じただけでは PC は替わらない")
+    }
 }
