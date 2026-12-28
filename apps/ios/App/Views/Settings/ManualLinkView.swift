@@ -8,6 +8,7 @@ struct ManualLinkView: View {
     var focus: FocusState<Bool>.Binding
 
     var body: some View {
+        Text("接続情報").font(.footnote).foregroundStyle(.secondary)
         TextField("接続情報（{\"v\":1,\"kind\":\"ikesu-link\",…}）を貼る",
                   text: Bindable(settings).linkText, axis: .vertical)
             .lineLimit(1...4)
