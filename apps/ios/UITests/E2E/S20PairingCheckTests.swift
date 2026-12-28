@@ -197,7 +197,7 @@ final class S20PairingCheckTests: E2ECase {
 
     /// QR から、期限切れの QR を作る（期限の項目を過去の時刻にする。ほかの項目は変えない）
     private func expiredQRText(_ qr: String) throws -> String {
-        let object = try XCTUnwrap(lastJSONObject(qr), "QR が JSON でない: \(qr)")
+        let object = try XCTUnwrap(lastJSONObject(qr), "QR が JSON でない（中身は出さない）")
         var copy = object
         copy["exp"] = Int(Date().timeIntervalSince1970) - 3600
         let data = try JSONSerialization.data(withJSONObject: copy, options: [.sortedKeys])
@@ -205,7 +205,7 @@ final class S20PairingCheckTests: E2ECase {
     }
 
     private func pairingFromPairHelper(_ out: String) throws -> (qr: String, fingerprint: String) {
-        let object = try XCTUnwrap(lastJSONObject(out), "pair-start の出力が JSON でない: \(out)")
+        let object = try XCTUnwrap(lastJSONObject(out), "pair-start の出力が JSON でない（中身は出さない）")
         let qr = try XCTUnwrap(object["qr"] as? String, "QR が無い")
         let fingerprint = try XCTUnwrap(object["fingerprint"] as? String, "指紋が無い")
         return (qr, fingerprint)
