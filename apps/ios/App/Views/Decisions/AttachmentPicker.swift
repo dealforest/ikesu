@@ -10,14 +10,14 @@ struct AttachmentSection: View {
     @State private var picker = PickerSheetState<DecisionDetailModel>()
 
     var body: some View {
-        let images = detail.draft.images
+        let items = detail.attachments
         VStack(alignment: .leading, spacing: 8) {
-            Text("画像")
+            Text("画像 \(items.count) / \(Attachment.maxCount)枚")
                 .font(.headline)
-            ForEach(images.indices, id: \.self) { index in
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                 ViewThatFits(in: .horizontal) {
-                    HStack { attachmentName(index); removeButton(index) }
-                    VStack(alignment: .leading) { attachmentName(index); removeButton(index) }
+                    HStack { attachmentName(index); removeButton(item, index) }
+                    VStack(alignment: .leading) { attachmentName(index); removeButton(item, index) }
                 }
             }
             ViewThatFits(in: .horizontal) {
@@ -58,8 +58,8 @@ struct AttachmentSection: View {
     }
 
     @ViewBuilder
-    private func removeButton(_ index: Int) -> some View {
-        Button("外す") { detail.removeAttachment(at: index) }
+    private func removeButton(_ item: AttachmentItem, _ index: Int) -> some View {
+        Button("外す") { detail.removeAttachment(id: item.id) }
             .buttonStyle(.bordered)
             .frame(minHeight: 44)
             .disabled(!detail.canEdit)

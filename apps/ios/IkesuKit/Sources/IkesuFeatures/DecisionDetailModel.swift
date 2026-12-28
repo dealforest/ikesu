@@ -3,6 +3,12 @@ import Observation
 import IkesuProtocol
 import IkesuCore
 import IkesuLink
+/// 添付の1枚（id は Draft.imageIds のもの。画面の行を見分ける）
+public struct AttachmentItem: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let data: Data
+}
+
 /// 判断待ちの1件の詳細（設計 6.1・6.7・7.6）。作るのは DecisionsPanelModel だけ。`panel.detail === self` が「今の詳細か」の1つの判定
 @MainActor @Observable public final class DecisionDetailModel {
     @ObservationIgnored let app: AppModel
@@ -224,13 +230,16 @@ import IkesuLink
         }
     }
     var attachmentLimit: Int = Attachment.maxBytes   // prepare に渡す上限。変えるのは試験だけ（小さくして、変えた後に超える場合を作る）
-    /// 添付を1枚外す（canEdit のときだけ。文は消す）
-    public func removeAttachment(at index: Int) {
+    /// 今の下書きの添付（並びは下書きの並びどおり。読む時に何も書き換えない）。行の識別子は id で、画像と一緒に動く
+    public var attachments: [AttachmentItem] {
+        zip(draft.imageIds, draft.images).map { AttachmentItem(id: $0.0, data: $0.1) }
+    }
+    /// 添付を1枚外す（id で選ぶ。canEdit のときだけ。文は消す。無い id は何もしない）
+    public func removeAttachment(id: UUID) {
         guard canEdit else { return }
         attachmentError = nil
         var next = app.answers.draft(for: decisionId)
-        guard next.imageIds.indices.contains(index) else { return }
-        next.removeImage(id: next.imageIds[index])
+        guard next.removeImage(id: id) != nil else { return }
         app.answers.setDraft(next, for: decisionId)
     }
     public private(set) var attachmentError: String?
