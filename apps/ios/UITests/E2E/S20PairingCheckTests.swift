@@ -101,10 +101,8 @@ final class S20PairingCheckTests: E2ECase {
         let addLink = element(app, "settings.addLink")
         XCTAssertTrue(scrollIntoView(addLink, in: app), "貼り付けの「追加」（settings.addLink）が見えない")
         addLink.tap()
-        // 連打: 「追加」の直後に、面の肯定を2回打つ（面が出たばかりの600ms の中）。登録されず、面が残る
+        // 注: 面が出てから 600ms の連打の確かめは、XCUI の打つ速さに左右されるため E2E には置かない（肯定の決まりは PairingStageTests で見る）
         let confirm = app.buttons["pairing.confirm"].firstMatch
-        confirm.doubleTap()
-        XCTAssertTrue(confirm.waitForExistence(timeout: 2), "連打で照合の面が消えた（指紋を確かめずに登録された）")
         XCTAssertTrue(waitHittable(confirm, timeout: 20), "照合の面（pairing.confirm）が出ない")
         XCTAssertEqual(app.buttons.matching(identifier: "pairing.confirm").count, 1, "肯定のボタンが1つでない")
         XCTAssertTrue(faceShows(app, "B を追加しますか"), "照合の題に B が出ない")
