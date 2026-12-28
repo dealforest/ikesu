@@ -1961,6 +1961,7 @@ import IkesuFeatures
                 let rect = await markRect(id, in: window)
                 XCTAssertNotNil(rect, "\(size): \(id) が出る")
                 XCTAssertGreaterThanOrEqual(rect?.height ?? 0, 44, "\(size): \(id) の高さ")
+                XCTAssertGreaterThanOrEqual(rect?.width ?? 0, 44, "\(size): \(id) の幅（1文字の題でも）")
             }
         }
     }
@@ -2045,7 +2046,8 @@ import IkesuFeatures
         XCTAssertEqual(p.minY, k.minY, accuracy: 1, "普通の文字・幅 375: 2つは横に並ぶ")
         XCTAssertGreaterThanOrEqual(k.minX, p.maxX - 1)
         let remove = await markRect("mark.attach.remove.1", in: normal)
-        XCTAssertGreaterThanOrEqual(remove?.height ?? 0, 44, "外すは押せる高さ 44 以上")
+        XCTAssertGreaterThanOrEqual(remove?.height ?? 0, 44, "外すは押せる高さ 44 以上（枠を含めた大きさ）")
+        XCTAssertGreaterThanOrEqual(remove?.width ?? 0, 44, "外すは押せる幅 44 以上")
         XCTAssertEqual(findMarks("mark.attach.remove.1", in: normal).count, 1)
 
         let narrow = try mountDetail(app, panel, voice, width: 320, height: 900, size: .accessibility5)

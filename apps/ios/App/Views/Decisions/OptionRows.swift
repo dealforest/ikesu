@@ -30,15 +30,16 @@ struct OptionRows: View {
             }
             if let group = row.group {
                 ForEach(Self.openChoices(row, openGroup: detail.openGroup)) { keyed in
-                    Button(keyed.choice.text) {
+                    Button {
                         detail.choose(group: group, option: keyed.choice.id)
+                    } label: {
+                        Text(keyed.choice.text).borderedTouchLabel()
                     }
                     .buttonStyle(.bordered)
-                    .frame(minHeight: 44)
                     .disabled(!detail.canEdit)
-                    .padding(.leading, 16)
                     .accessibilityIdentifier("decisions.groupChoice.\(keyed.choice.id)")
                     .background(TestMark(id: "mark.groupchoice.\(index).\(keyed.index)"))
+                    .padding(.leading, 16)
                 }
             }
         }
@@ -70,11 +71,12 @@ struct OptionRows: View {
         .background(TestMark(id: "mark.option.\(index)", text: Self.shownHeading(row)))
         if let group = row.group {
             let title = Self.groupIsOpen(detail.openGroup, group) ? "選択肢を閉じる" : "選択肢を開く"
-            Button(title) {
+            Button {
                 detail.toggleGroup(group)
+            } label: {
+                Text(title).borderedTouchLabel()
             }
             .buttonStyle(.bordered)
-            .frame(minHeight: 44)
             .disabled(!detail.canEdit)
             .accessibilityIdentifier("decisions.group.\(group)")
             .background(TestMark(id: "mark.group.\(index)", text: title))

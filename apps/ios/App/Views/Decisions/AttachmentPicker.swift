@@ -36,11 +36,14 @@ struct AttachmentSection: View {
                     Text("画像を外しました")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                    Button("元に戻す") { detail.restoreAttachment() }
-                        .buttonStyle(.bordered)
-                        .frame(minHeight: 44)
-                        .disabled(!detail.canAddImage)
-                        .background(TestMark(id: "mark.attach.restore"))
+                    Button {
+                        detail.restoreAttachment()
+                    } label: {
+                        Text("元に戻す").borderedTouchLabel()
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(!detail.canAddImage)
+                    .background(TestMark(id: "mark.attach.restore"))
                 }
             }
             ViewThatFits(in: .horizontal) {
@@ -110,31 +113,38 @@ struct AttachmentSection: View {
 
     @ViewBuilder
     private func removeButton(_ item: AttachmentItem, _ index: Int) -> some View {
-        Button("外す") { detail.removeAttachment(id: item.id) }
-            .buttonStyle(.bordered)
-            .frame(minHeight: 44)
-            .disabled(!detail.canEdit)
-            .background(TestMark(id: "mark.attach.remove.\(index)"))
+        Button {
+            detail.removeAttachment(id: item.id)
+        } label: {
+            Text("外す").borderedTouchLabel()
+        }
+        .buttonStyle(.bordered)
+        .disabled(!detail.canEdit)
+        .background(TestMark(id: "mark.attach.remove.\(index)"))
     }
 
     /// 「写真を選ぶ」「カメラで撮る」（横並びと縦並びで、同じ中身を使う）
     @ViewBuilder
     private var pickButtons: some View {
-        Button("写真を選ぶ") { detail.onPickPhoto?() }
-            .buttonStyle(.bordered)
-            .frame(minHeight: 44)
-            .disabled(!detail.canAddImage)
-            .background(TestMark(id: "mark.attach.photo"))
-        Button("カメラで撮る") {
+        Button {
+            detail.onPickPhoto?()
+        } label: {
+            Text("写真を選ぶ").borderedTouchLabel()
+        }
+        .buttonStyle(.bordered)
+        .disabled(!detail.canAddImage)
+        .background(TestMark(id: "mark.attach.photo"))
+        Button {
             guard detail.canAddImage else { return }
             if CameraAccess.isDenied {
                 detail.cameraDenied()
             } else {
                 picker.present(.attachmentCamera, context: detail)
             }
+        } label: {
+            Text("カメラで撮る").borderedTouchLabel()
         }
         .buttonStyle(.bordered)
-        .frame(minHeight: 44)
         .disabled(!CameraAccess.isAvailable || !detail.canAddImage)
         .background(TestMark(id: "mark.attach.camera"))
     }
