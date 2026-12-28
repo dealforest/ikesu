@@ -184,6 +184,34 @@ private enum ViewerPlace: Equatable { case root, panel }
         XCTAssertEqual(resizeCount(link, cols: 100), 1, "2回は送らない")
     }
 
+    /// 狭い幅: ベルで、判断待ちが1件なら、パネル（シート）の中で詳細が直に開く。「戻る」で一覧、閉じてもう一度ベルで、また直に詳細
+    func testNarrowBellOnOneDecisionOpensItsDetailInTheSheet() async throws {
+        let (app, w, link, _) = try await openedScreen()
+        let screen = ScreenModel(app: app)
+        held.append(screen)
+        let panel = DecisionsPanelModel(app: app)
+        held.append(panel)
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([pickerItem("d0")])])))
+        await assertUntil("前提: 判断待ちが1件ある") { app.store.items.count == 1 }
+        let box = WidthBox()
+        box.width = .compact
+        let window = try mountLayout(box, app: app, screen: screen)
+        let id = try XCTUnwrap(app.store.items.first?.id)
+
+        panel.bellTapped()
+        await assertUntil("狭い幅で、パネルがシートで出る") { app.ui.compactWidth && app.ui.showDecisions && presentedChain(window).count == 2 }
+        XCTAssertEqual(panel.detail?.decisionId, id, "1件のベルで、その詳細が直に開く")
+
+        panel.closeDetail()   // 「戻る」と同じ（詳細を閉じて、一覧へ）
+        XCTAssertNil(panel.detail, "戻ると詳細が無くなる")
+        XCTAssertTrue(app.ui.showDecisions, "戻っても、パネルは出たまま（一覧）")
+
+        app.setDecisionsShown(false)
+        await assertUntil("閉じると、パネルのシートが消える") { presentedChain(window).count == 1 }
+        panel.bellTapped()
+        XCTAssertEqual(panel.detail?.decisionId, id, "閉じた後のベルでも、また直に詳細が開く")
+    }
+
     /// パネルを閉じた・開いたときも、端末が隠れていたかどうかで送る・送らないが決まる（showDecisions だけを変えた場合）
     func testClosingPanelWhileCompactSendsSizeOnce() async throws {
         let (app, w, link, term) = try await openedScreen()
