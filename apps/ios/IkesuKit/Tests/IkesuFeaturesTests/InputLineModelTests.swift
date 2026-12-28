@@ -327,4 +327,14 @@ import IkesuFeatures
         await settle()
         XCTAssertEqual(sent(f.link).count, 1, "一打は、離した知らせを自分で出すので、くり返さない")
     }
+
+    /// キーの一覧の「入力欄の Return」（KeyGuide の1行目）: 文字があれば文字を送り、空なら Enter を送る（入力欄の道を見る）
+    func testGuideReturnSendsTheLineWhenFilledAndEnterWhenEmpty() async throws {
+        let f = try await operable()
+        f.line.restore("ls")
+        f.line.submit()
+        XCTAssertEqual(sent(f.link), [Data("ls".utf8)], "文字がある → その文字を送る")
+        f.line.submit()   // 欄は送って空になっている
+        XCTAssertEqual(sent(f.link), [Data("ls".utf8), KeyBytes.code(.enter, mods: [], cursorApp: false)!], "空 → Enter を送る")
+    }
 }
