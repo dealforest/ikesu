@@ -28,6 +28,9 @@ struct MachineListSheet: View {
     enum FocusTarget: Hashable {
         case message
         case row(String)
+
+        /// PC の行の焦点（id で作る。行を作る側と戻す側が、同じ作り方を使う）
+        static func rowTarget(_ id: String) -> FocusTarget { .row(id) }
     }
 
     var body: some View {
@@ -47,6 +50,8 @@ struct MachineListSheet: View {
         .onChange(of: input.text) { _, _ in dropStaleConfirm() }
         .onChange(of: voiceOnScreen) { _, _ in dropStaleConfirm() }
         .onChange(of: app.screen.source) { _, _ in dropStaleConfirm() }
+        // 行き先の PC が一覧から消えた時も、確かめを消す（同じ id の PC が戻っても、確かめは復活させない）
+        .onChange(of: screen.machineChoices.map(\.id)) { _, _ in dropStaleConfirm() }
     }
 
     /// 確かめが成り立たなくなった（見ている PC が替わった・行き先が消えた・文が無くなった）時は、確かめを消す
@@ -116,7 +121,7 @@ struct MachineListSheet: View {
         .accessibilityValue(countText(machine) ?? "")
         .accessibilityAddTraits(machine.isCurrent ? .isSelected : [])
         .accessibilityIdentifier("screen.machine.\(machine.name)")
-        .accessibilityFocused($focus, equals: .row(machine.name))
+        .accessibilityFocused($focus, equals: .rowTarget(machine.id))
         .background(TestMark(id: "mark.screen.machines.row.\(machine.name)"))
     }
 
@@ -171,7 +176,7 @@ struct MachineListSheet: View {
             .background(TestMark(id: "mark.screen.machines.confirm"))
             Button {
                 pending = nil
-                focus = .row(p.to)   // 押した PC の行へ、焦点を戻す
+                focus = .rowTarget(p.to)   // 押した PC の行へ、焦点を戻す（行と同じ作り方）
             } label: {
                 Text("やめる")
             }
@@ -194,7 +199,11 @@ struct MachineListSheet: View {
     private func confirm(_ p: Pending) {
         guard pending == p else { return }
         guard let now = liveMessage else { pending = nil; return }
-        guard now == p.text else { pending = Pending(from: p.from, to: p.to, text: now); return }
+        guard now == p.text else {
+            pending = Pending(from: p.from, to: p.to, text: now)
+            focus = .message   // 替わった新しい文を、読み上げの焦点の先にする（行は作り直されないので、onAppear では移らない）
+            return
+        }
         pending = nil
         guard app.screen.source == p.from, screen.machineChoices.contains(where: { $0.id == p.to }) else { return }
         app.selectMachine(id: p.to)
