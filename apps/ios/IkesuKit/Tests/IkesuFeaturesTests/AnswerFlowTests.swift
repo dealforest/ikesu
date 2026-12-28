@@ -727,7 +727,9 @@ final class AnswerFlowTests: XCTestCase {
     @MainActor private func ansSetDraft(_ detail: DecisionDetailModel, text: String? = nil, images: Int? = nil) {
         var d = detail.draft
         if let text { d.text = text }
-        if let images { d.images = (0..<images).map { Data([UInt8($0)]) } }
+        if let images {
+            d = Draft(options: d.options, text: d.text, images: (0..<images).map { Data([UInt8($0)]) }, groupChoice: d.groupChoice)
+        }
         detail.draft = d
     }
 

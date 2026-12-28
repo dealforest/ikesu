@@ -5,13 +5,37 @@ import IkesuCore
 public struct Draft: Equatable, Sendable {   // 見える状態。判断待ちの id ごと
     public var options: [String]   // 選んだ順ではなく、判断待ちの選択肢の並びの順に保つ
     public var text: String
-    public var images: [Data]   // 4枚まで
+    /// 写真（4枚まで）。変える道は appendImage・removeImage(id:)・insertImage だけ（imageIds と一緒に動かすため）
+    public private(set) var images: [Data]
+    /// images と同じ並び・同じ数の、写真ごとの id（画面が行を見分けるのに使う）。送る物には入らない
+    public private(set) var imageIds: [UUID]
     public var groupChoice: [ExactText: String]   // 組の名前 → その行に出す選択肢の id
     public init(options: [String] = [], text: String = "", images: [Data] = [], groupChoice: [ExactText: String] = [:]) {
         self.options = options
         self.text = text
         self.images = images
+        self.imageIds = images.map { _ in UUID() }   // 渡された数だけ、新しい id
         self.groupChoice = groupChoice
+    }
+    public mutating func appendImage(_ data: Data) {
+        images.append(data)
+        imageIds.append(UUID())
+    }
+    /// id の写真を外し、その中身と場所を返す（無ければ何もしない）
+    @discardableResult public mutating func removeImage(id: UUID) -> (data: Data, index: Int)? {
+        guard let index = imageIds.firstIndex(of: id) else { return nil }
+        imageIds.remove(at: index)
+        return (images.remove(at: index), index)
+    }
+    /// 外した写真を、元の id と場所へ戻す（場所は今の数を超えない）
+    public mutating func insertImage(_ data: Data, id: UUID, at index: Int) {
+        let place = min(max(index, 0), images.count)
+        images.insert(data, at: place)
+        imageIds.insert(id, at: place)
+    }
+    /// 中身（選択・文字・写真・組）が同じなら等しい。写真の id は比べない
+    public static func == (l: Draft, r: Draft) -> Bool {
+        l.options == r.options && l.text == r.text && l.images == r.images && l.groupChoice == r.groupChoice
     }
     /// 下書きの中身が無い（選択・文字・写真が全部空）。送れるかは、allow_text も見る payload で決まる（ここは下書きだけを見る）。組の選択は下書きの中身ではないので見ない。文字は trim しない（空白1つでも空でない）
     public var isBlank: Bool { options.isEmpty && text.isEmpty && images.isEmpty }

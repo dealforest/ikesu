@@ -1479,3 +1479,71 @@ final class AnswerTrackerTests: XCTestCase {
         XCTAssertEqual(f.answers.draft(for: "A~d1").text, "送った", "下書きは変えない")
     }
 }
+
+/// 添付の画像ごとの id（U8 の1）。id は画像と同じ所（Draft）に持ち、画像を変える道は3つだけ
+@MainActor final class DraftImageIdTests: XCTestCase {
+    private let a = Data([1]), b = Data([2]), c = Data([3])
+
+    func testAppendAddsOneNewIdAndKeepsTheOthers() {
+        var d = Draft(images: [a, b])
+        let before = d.imageIds
+        d.appendImage(c)
+        XCTAssertEqual(d.images, [a, b, c])
+        XCTAssertEqual(d.imageIds.count, 3)
+        XCTAssertEqual(Array(d.imageIds.prefix(2)), before, "前の2枚の id は変わらない")
+        XCTAssertFalse(before.contains(d.imageIds[2]), "新しい1枚には新しい id")
+    }
+
+    func testRemovingTheFirstKeepsTheIdsOfTheRest() {
+        var d = Draft(images: [a, b, c])
+        let ids = d.imageIds
+        let removed = d.removeImage(id: ids[0])
+        XCTAssertEqual(removed?.data, a)
+        XCTAssertEqual(removed?.index, 0)
+        XCTAssertEqual(d.images, [b, c])
+        XCTAssertEqual(d.imageIds, [ids[1], ids[2]], "B・C の id が、外したあとも変わらない")
+    }
+
+    func testRemoveThenInsertBackRestoresBytesOrderAndIds() {
+        var d = Draft(images: [a, b, c])
+        let before = d.imageIds
+        let removed = d.removeImage(id: before[1])
+        XCTAssertEqual(removed?.index, 1)
+        d.insertImage(removed!.data, id: before[1], at: removed!.index)
+        XCTAssertEqual(d.images, [a, b, c])
+        XCTAssertEqual(d.imageIds, before, "元に戻すと、並びも id も元のまま")
+    }
+
+    func testRemovingAnUnknownIdChangesNothing() {
+        var d = Draft(images: [a])
+        XCTAssertNil(d.removeImage(id: UUID()))
+        XCTAssertEqual(d.images, [a])
+    }
+
+    func testSameBytesTwiceGetDifferentIds() {
+        let d = Draft(images: [a, a])
+        XCTAssertEqual(d.images, [a, a])
+        XCTAssertNotEqual(d.imageIds[0], d.imageIds[1])
+    }
+
+    func testReplacingTheDraftWithAnotherSingleImageChangesTheId() {
+        let f = AnswerFixture()
+        f.answers.setDraft(Draft(images: [a]), for: "A~d1")
+        let firstId = f.answers.draft(for: "A~d1").imageIds
+        f.answers.setDraft(Draft(images: [b]), for: "A~d1")
+        XCTAssertNotEqual(f.answers.draft(for: "A~d1").imageIds, firstId, "同じ枚数の別の画像に替えても、id は替わる")
+    }
+
+    func testEqualityIgnoresTheIds() {
+        XCTAssertEqual(Draft(images: [a]), Draft(images: [a]), "中身が同じなら、id が違っても等しい")
+        XCTAssertNotEqual(Draft(images: [a]), Draft(images: [b]))
+    }
+
+    func testIdsAreNotSentInThePayload() async throws {
+        let f = AnswerFixture()
+        try await f.addOperablePC("A", decisions: ["d1"])
+        _ = f.submit("A~d1", options: ["o1"], text: "", images: [a, a])
+        let sent = try XCTUnwrap(f.sentAnswers("A").first)
+        XCTAssertEqual(sent.array("images").count, 2, "送るのは画像のバイト列の2枚（id は入らない）")
+    }
+}

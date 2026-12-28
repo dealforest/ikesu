@@ -218,7 +218,7 @@ import IkesuLink
             if let rejection = Attachment.check(count: next.images.count, bytes: data.count) {
                 attachmentError = Attachment.message(rejection)
             } else {
-                next.images.append(data)
+                next.appendImage(data)
                 app.answers.setDraft(next, for: decisionId)
             }
         }
@@ -229,8 +229,8 @@ import IkesuLink
         guard canEdit else { return }
         attachmentError = nil
         var next = app.answers.draft(for: decisionId)
-        guard next.images.indices.contains(index) else { return }
-        next.images.remove(at: index)
+        guard next.imageIds.indices.contains(index) else { return }
+        next.removeImage(id: next.imageIds[index])
         app.answers.setDraft(next, for: decisionId)
     }
     public private(set) var attachmentError: String?
