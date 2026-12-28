@@ -355,6 +355,16 @@ final class DecisionStoreTests: XCTestCase {
         XCTAssertNil(created(store, "PC-A~a1"), "時刻の無い同じ id がもう一度来た → nil（古い値は戻らない）")
     }
 
+    func testVanishedIdBackInASnapshotWithoutTimeIsNil() throws {
+        let store = DecisionStore(nowMs: { 9_000_000 })
+        store.applyNotice(source: "PC-A", machineName: "m", message: try noticeWithTime("a1", created: "1000"))
+        store.applySnapshot(source: "PC-A", machineName: "m", message: try snapshot(body("a2")))
+        XCTAssertFalse(store.items.contains { $0.id == "PC-A~a1" }, "前提: a1 は一覧から消えた")
+        store.applySnapshot(source: "PC-A", machineName: "m", message: try snapshot(body("a1") + "," + body("a2")))
+        XCTAssertTrue(store.items.contains { $0.id == "PC-A~a1" }, "前提: a1 は一覧に戻った")
+        XCTAssertNil(created(store, "PC-A~a1"), "消えた後に戻った id は、古い時刻を持ち直さない")
+    }
+
     func testRemovingOnePCDropsOnlyItsTimes() throws {
         let store = DecisionStore(nowMs: { 9_000_000 })
         store.applyNotice(source: "PC-A", machineName: "m", message: try noticeWithTime("a1", created: "1000"))
