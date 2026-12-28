@@ -42,6 +42,12 @@ struct DecisionDetailView: View {
     }
     /// 余白に数える知らせの高さ。高さを測り終えていて（visibleHeight > 0）、固定していない時だけ。ほかは 0
     private var marginNotice: Double { visibleHeight > 0 && !barPinned ? noticeHeight : 0 }
+    /// 失敗の文の移動の合図: 文と、止めた回数の組。鍵がかかっている時と、失敗の文が無い時は nil（動かさない）
+    private struct FailureTarget: Equatable { let message: String; let notice: Int }
+    private var failureTarget: FailureTarget? {
+        guard !detail.locked, case .failed(let message) = detail.status else { return nil }
+        return FailureTarget(message: message, notice: detail.failureNotice)
+    }
     private var barPinned: Bool {
         AnswerBar.pinned(visibleHeight: visibleHeight, accessibilitySize: typeSize.isAccessibilitySize)
     }
@@ -89,10 +95,8 @@ struct DecisionDetailView: View {
                 .padding()
             }
             .scrollDismissesKeyboard(.interactively)
-            .onChange(of: detail.status) { _, new in     // 失敗の文が出たら、そこまで動かす
-                if case .failed = new { withAnimation { proxy.scrollTo("decisions.failure", anchor: .bottom) } }
-            }
-            .onChange(of: detail.failureNotice) { _, _ in     // 空のまま・上限超えで押し直した時も、同じ文の所まで動かす（文が変わらなくても、押したことが見える）
+            .onChange(of: failureTarget) { _, new in     // 失敗の文が出た時と、押し直して止めた時（文が同じでも回数が変わる）に、そこまで動かす。文が消えた・鍵がかかった時（nil）は動かさない
+                guard new != nil else { return }
                 withAnimation { proxy.scrollTo("decisions.failure", anchor: .bottom) }
             }
         }

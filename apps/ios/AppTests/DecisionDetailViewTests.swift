@@ -1697,19 +1697,23 @@ import IkesuFeatures
         let detail = try XCTUnwrap(panel.detail)
         let window = try mountDetail(app, panel, voice, height: 480)
         defer { window.isHidden = true }
-        let screen = window.bounds
+        // 失敗の文が、本文（固定していない部分）の見えている範囲に丸ごと入っているか
         func failureVisible() -> Bool {
-            framesOf("mark.decisions.failure", in: window).contains { screen.intersects($0) }
+            guard let body = visibleBodyRect("mark.decisions.failure", in: window),
+                  let failure = frameNow("mark.decisions.failure", in: window) else { return false }
+            return body.contains(failure)
         }
+        let pinned = await testMarkAppears("mark.decisions.summary", in: window)
+        XCTAssertNotNil(pinned, "前提: 回答のバーは固定されている（回答のボタンはスクロールの外）")
         detail.answer(voiceBusy: false)
-        let shown = await testMarkAppears("mark.decisions.failure", in: window)
-        XCTAssertNotNil(shown, "前提: 空で押すと、失敗の文の所が出る")
-        await scrollDetailToTop("mark.decisions.answer", in: window)
+        let first = await stableFor5Frames { failureVisible() }
+        XCTAssertTrue(first, "空で押すと、失敗の文が丸ごと見える所まで動く")
+        await scrollDetailToTop("mark.decisions.failure", in: window)
         let hiddenNow = await stableFor5Frames { !failureVisible() }
         XCTAssertTrue(hiddenNow, "前提: 上へ戻すと、失敗の文は見えない")
         detail.answer(voiceBusy: false)   // 同じ文のまま押し直す
         let backInView = await stableFor5Frames { failureVisible() }
-        XCTAssertTrue(backInView, "押し直すと、失敗の文が見える所まで戻る")
+        XCTAssertTrue(backInView, "押し直すと、失敗の文が丸ごと見える所まで戻る")
         XCTAssertEqual(detail.failureNotice, 2)
     }
 
