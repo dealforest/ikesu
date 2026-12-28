@@ -50,10 +50,10 @@ import IkesuLink
     @ObservationIgnored private var scroll = TerminalGestures.Scroll()
     @ObservationIgnored private var inertiaTask: Task<Void, Never>?
 
-    /// 文字の大きさ（pt）。端末が付いた時に入れ、確定した時に変える
-    @ObservationIgnored private var textSize: Double = 13
-    /// 最後に端末へ当てた大きさ。設定を出している間の端末の付け直しは、これを使う（設定で変えた値は、閉じた後に当てる）
+    /// 最後に端末へ当てた大きさ（まだ1度も当てていなければ nil）。設定を出している間の端末の付け直しは、これを使う（設定で変えた値は、閉じた後に当てる）
     @ObservationIgnored private var appliedTextSize: Double?
+    /// 文字の大きさ（pt）。最後に当てた値で、まだ当てていなければ 13。ピンチの確定の基準にする
+    private var textSize: Double { appliedTextSize ?? 13 }
     @ObservationIgnored private var pinchScale: Double = 1
     /// 保存の鍵（文字の大きさ）。設定の節とこのモデルが、この1か所を使う
     public static let fontKey = "terminalFontSize"
@@ -138,7 +138,6 @@ import IkesuLink
     }
     /// 端末へ大きさを入れて、覚える
     private func apply(_ size: Double) {
-        textSize = size
         appliedTextSize = size
         app.terminal?.fontSize = size
     }
