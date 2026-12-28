@@ -183,12 +183,6 @@ import IkesuProtocol
 
     // MARK: 一覧の件数の見え方（押さない試験）
 
-    /// PC b をつながった状態で加える（画面は開かない。今見ている PC は a のまま）
-    private func connectB() async throws {
-        _ = try await addOperable(app, world, machineOf("b"))
-    }
-
-    /// 件数の印は、判断待ちのある PC（a）にだけ1つ付く（0件の b には付かない）
     func testCountMarkAppearsOnlyForAPCWithDecisions() async throws {
         try await connectB()
         link.emit(.message(jmsg("snapshot", ["decisions": .array([
@@ -234,5 +228,186 @@ import IkesuProtocol
                 XCTAssertLessThan(abs(c.midY - n.midY), n.height, "\(category): 件数は名前と同じ行の右")
             }
         }
+    }
+
+    // MARK: 押す試験（押す道具は Support/Pressing.swift）
+
+    /// 窓に見えている目印があるか。一覧は、外した行を隠して取っておくので、隠れた物は数えない
+    private func markShown(_ id: String, in window: UIWindow) -> Bool {
+        findMarks(id, in: window).contains { view in
+            var cur: UIView? = view
+            while let c = cur, c !== window {
+                if c.isHidden || c.alpha < 0.01 { return false }
+                cur = c.superview
+            }
+            return true
+        }
+    }
+
+    /// PC b をつながった状態で加える（a は今見ている PC）
+    private func connectB() async throws {
+        _ = try await addOperable(app, world, machineOf("b"))   // 画面は開かない（今見ている PC は a のまま）
+    }
+
+    /// 一覧（ScreenView と同じ材料。入力欄と声は、試験が動かす）
+    private func openMachines(input: InputLineModel, voice: VoiceModel) throws -> UIWindow {
+        try mountForTest(MachineListSheet(app: app, screen: ScreenModel(app: app), input: input, voice: voice))
+    }
+
+    private func makeInputAndVoice() -> (InputLineModel, VoiceModel) {
+        (InputLineModel(app: app, keys: ExtraKeysModel(app: app)), VoiceModel(app: app))
+    }
+
+    /// 打ちかけの文字があると、別の PC を押した時に、替えずに確かめの文・切り替える・やめる の3行が出る。やめるで、何も変わらない
+    func testTypedTextAsksBeforeAnotherPCAndCancelKeepsEverything() async throws {
+        try await connectB()
+        let (input, voice) = makeInputAndVoice()
+        input.text = "打ちかけ"
+        let window = try openMachines(input: input, voice: voice)
+        defer { window.isHidden = true }
+        let rowB = await testElementAppears("screen.machine.PC b", in: window)
+        XCTAssertNotNil(rowB, "一覧の PC b の行が出る")
+        let pressed1 = await testPress("screen.machine.PC b", in: window)
+        XCTAssertTrue(pressed1, "押せる")
+        let confirm = await testMarkAppears("mark.screen.machines.confirm", in: window)
+        XCTAssertNotNil(confirm, "打ちかけがあるので、確かめの「切り替える」が出る")
+        XCTAssertEqual(app.screen.source, "a", "確かめの間は、まだ替わらない")
+        let message = await testMarkAppears("mark.screen.machines.confirm.message", in: window)
+        XCTAssertEqual(message.flatMap { $0.accessibilityLabel }, "切り替えると、打ちかけの文字が消えます", "消える物（文字）だけを書く")
+        let pressed2 = await testPress("screen.machines.cancel", in: window)
+        XCTAssertTrue(pressed2, "押せる")
+        let gone = await waitUntil { !markShown("mark.screen.machines.confirm", in: window) }
+        XCTAssertTrue(gone, "やめるで、確かめの行が消える")
+        XCTAssertEqual(app.screen.source, "a", "やめるでは PC は替わらない")
+        XCTAssertEqual(input.text, "打ちかけ", "やめるでは打ちかけも残る")
+    }
+
+    /// 切り替えるで、PC が替わり、打ちかけは消える
+    func testConfirmSwitchesAndClearsTheTypedText() async throws {
+        try await connectB()
+        let (input, voice) = makeInputAndVoice()
+        input.text = "打ちかけ"
+        let window = try openMachines(input: input, voice: voice)
+        defer { window.isHidden = true }
+        let rowB = await testElementAppears("screen.machine.PC b", in: window)
+        XCTAssertNotNil(rowB, "一覧の PC b の行が出る")
+        let pressed3 = await testPress("screen.machine.PC b", in: window)
+        XCTAssertTrue(pressed3, "押せる")
+        let confirm = await testMarkAppears("mark.screen.machines.confirm", in: window)
+        XCTAssertNotNil(confirm, "前提: 確かめが出た")
+        let pressed4 = await testPress("screen.machines.confirm", in: window)
+        XCTAssertTrue(pressed4, "押せる")
+        let switched = await waitUntil { app.screen.source == "b" }
+        XCTAssertTrue(switched, "切り替えるで PC b に替わる")
+        XCTAssertEqual(input.text, "", "替わったら打ちかけは消える")
+    }
+
+    /// 声だけ（端末への声が準備中）でも確かめが出て、文は「録音が消えます」だけ。コメントの声は数えない（ここでは準備中の1つを見る）
+    func testVoiceAloneAsksWithTheRecordingLine() async throws {
+        try await connectB()
+        let (input, voice) = makeInputAndVoice()
+        voice.startForScreen(restoreToInputLine: { _ in })
+        let window = try openMachines(input: input, voice: voice)
+        defer { window.isHidden = true }
+        let rowB = await testElementAppears("screen.machine.PC b", in: window)
+        XCTAssertNotNil(rowB, "一覧の PC b の行が出る")
+        let pressed5 = await testPress("screen.machine.PC b", in: window)
+        XCTAssertTrue(pressed5, "押せる")
+        let message = await testMarkAppears("mark.screen.machines.confirm.message", in: window)
+        XCTAssertEqual(message.flatMap { $0.accessibilityLabel }, "切り替えると、録音が消えます")
+    }
+
+    /// 今見ている PC を押した時は、確かめを出さない（閉じるだけ）。打ちかけがあっても
+    func testCurrentPCNeverAsks() async throws {
+        try await connectB()
+        let (input, voice) = makeInputAndVoice()
+        input.text = "打ちかけ"
+        let window = try openMachines(input: input, voice: voice)
+        defer { window.isHidden = true }
+        let rowA = await testElementAppears("screen.machine.PC a", in: window)
+        XCTAssertNotNil(rowA, "一覧の PC a の行が出る")
+        let pressed6 = await testPress("screen.machine.PC a", in: window)
+        XCTAssertTrue(pressed6, "押せる")
+        let absent = await testMarkStaysAbsent("mark.screen.machines.confirm", for: .milliseconds(300), in: window)
+        XCTAssertTrue(absent, "今の PC の行では、確かめは出ない")
+        XCTAssertEqual(app.screen.source, "a")
+    }
+
+    /// 打ちかけも声も無い時は、確かめを出さずにそのまま替える
+    func testNothingOnScreenSwitchesAtOnce() async throws {
+        try await connectB()
+        let (input, voice) = makeInputAndVoice()
+        let window = try openMachines(input: input, voice: voice)
+        defer { window.isHidden = true }
+        let rowB = await testElementAppears("screen.machine.PC b", in: window)
+        XCTAssertNotNil(rowB, "一覧の PC b の行が出る")
+        let pressed7 = await testPress("screen.machine.PC b", in: window)
+        XCTAssertTrue(pressed7, "押せる")
+        let switched = await waitUntil { app.screen.source == "b" }
+        XCTAssertTrue(switched, "確かめる物が無いので、すぐ替わる")
+        let absent = await testMarkStaysAbsent("mark.screen.machines.confirm", for: .milliseconds(200), in: window)
+        XCTAssertTrue(absent)
+    }
+
+    /// 確かめの行は、押した PC の行のすぐ下に並ぶ（文 → 切り替える → やめる。切り替えるとやめるは別々の行）
+    func testConfirmRowsSitDirectlyBelowThePressedRowInOrder() async throws {
+        try await connectB()
+        let (input, voice) = makeInputAndVoice()
+        input.text = "打ちかけ"
+        let window = try openMachines(input: input, voice: voice)
+        defer { window.isHidden = true }
+        let rowB = await testElementAppears("screen.machine.PC b", in: window)
+        XCTAssertNotNil(rowB, "一覧の PC b の行が出る")
+        let pressed8 = await testPress("screen.machine.PC b", in: window)
+        XCTAssertTrue(pressed8, "押せる")
+        _ = await testMarkAppears("mark.screen.machines.confirm", in: window)
+        // 位置は、目印（実際の部品）で測る
+        let rowBMark = findMarks("mark.screen.machines.row.PC b", in: window).first.map { frameIn($0, window) }
+        let message = findMarks("mark.screen.machines.confirm.message", in: window).first.map { frameIn($0, window) }
+        let confirm = findMarks("mark.screen.machines.confirm", in: window).first.map { frameIn($0, window) }
+        let cancel = findMarks("mark.screen.machines.cancel", in: window).first.map { frameIn($0, window) }
+        guard let rowBMark, let message, let confirm, let cancel else {
+            return XCTFail("押した行・文・切り替える・やめる の位置が測れる")
+        }
+        XCTAssertLessThanOrEqual(rowBMark.maxY, message.minY + 1, "文は押した行の下")
+        XCTAssertLessThan(message.minY, confirm.minY, "文の次に切り替える")
+        XCTAssertLessThan(confirm.maxY, cancel.minY + 1, "切り替える とやめる は別々の行（重ならない）")
+    }
+
+    /// 件数は、読み上げの値（判断待ち n件）。0件と未接続の PC には、値を付けない
+    func testCountIsReadOutAsValueOnlyWhenThereAreDecisions() async throws {
+        try await connectB()
+        let (input, voice) = makeInputAndVoice()
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([
+            .object(["id": .string("x1"), "title": .string("題"), "notify": .bool(true)]),
+            .object(["id": .string("x2"), "title": .string("題"), "notify": .bool(true)]),
+        ])])))
+        let counted = await waitUntil { app.store.items.count == 2 }
+        XCTAssertTrue(counted, "前提: a に判断待ちが2件")
+        let window = try openMachines(input: input, voice: voice)
+        defer { window.isHidden = true }
+        let rowBAppears = await testElementAppears("screen.machine.PC b", in: window)
+        XCTAssertNotNil(rowBAppears, "一覧の PC b の行が出る")
+        let rowA = await testElementAppears("screen.machine.PC a", in: window)
+        XCTAssertEqual(rowA?.accessibilityValue, "判断待ち 2件")
+        let rowB = await testElementAppears("screen.machine.PC b", in: window)
+        XCTAssertEqual(rowB?.accessibilityValue ?? "", "", "0件には値を付けない")
+    }
+
+    /// 確かめを出した後に、見ている PC が替わったら（片付けなど）、確かめは消える
+    func testPCChangeClearsTheConfirm() async throws {
+        try await connectB()
+        let (input, voice) = makeInputAndVoice()
+        input.text = "打ちかけ"
+        let window = try openMachines(input: input, voice: voice)
+        defer { window.isHidden = true }
+        let rowB = await testElementAppears("screen.machine.PC b", in: window)
+        XCTAssertNotNil(rowB, "一覧の PC b の行が出る")
+        let pressed9 = await testPress("screen.machine.PC b", in: window)
+        XCTAssertTrue(pressed9, "押せる")
+        _ = await testMarkAppears("mark.screen.machines.confirm", in: window)
+        app.selectMachine(id: "b")
+        let gone = await waitUntil { !markShown("mark.screen.machines.confirm", in: window) }
+        XCTAssertTrue(gone, "見ている PC が替わったら、確かめは消える")
     }
 }
