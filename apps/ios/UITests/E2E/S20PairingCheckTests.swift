@@ -33,7 +33,6 @@ final class S20PairingCheckTests: E2ECase {
         scan.tap()
         let reason = element(app, "pairing.error")
         XCTAssertTrue(reason.waitForExistence(timeout: 20), "使えない QR の理由の文（pairing.error）が出ない")
-        photo("qr-1-reason")
         XCTAssertFalse(app.buttons["pairing.confirm"].exists, "使えない QR で照合の面が出た")
 
         // 3. もう一度 QR（同じ回の、期限の内の QR）。照合の面: 題・名前・指紋・肯定1つ・取り消し1つ・設定の「閉じる」は無い
@@ -47,18 +46,15 @@ final class S20PairingCheckTests: E2ECase {
         XCTAssertTrue(app.staticTexts["A"].exists, "照合に PC の名前（A）が出ない")
         XCTAssertTrue(app.staticTexts[pairing.fingerprint].exists, "照合の指紋が、bridge の指紋（\(pairing.fingerprint)）と違う")
         XCTAssertFalse(app.descendants(matching: .any)["settings.close"].exists, "照合の途中に、設定の「閉じる」が見える")
-        photo("qr-2-confirm")
 
         // 4. 下へ払っても閉じない（照合の面はまだ出ている）
         app.swipeDown(velocity: .fast)
         XCTAssertTrue(app.buttons["pairing.confirm"].waitForExistence(timeout: 5), "下へ払ったら照合の面が閉じた")
-        photo("qr-3-after-swipe")
 
         // 5. やめる → Form に戻り、PC A は増えていない
         app.buttons["pairing.cancel"].firstMatch.tap()
         XCTAssertTrue(waitGone(app.buttons["pairing.confirm"]), "やめるの後も照合の面が残っている")
         XCTAssertTrue(scrollIntoView(scan, in: app), "やめるの後に Form（settings.scanQR）が出ない")
-        photo("qr-4-cancelled-form")
         element(app, "settings.close").tap()
         XCTAssertTrue(waitHittable(element(app, "screen.statusAction")), "設定を閉じた後に未登録の入口（screen.statusAction）が押せない")
         XCTAssertFalse(element(app, "screen.machine.A").exists, "やめたのに PC A が増えている")
@@ -75,7 +71,6 @@ final class S20PairingCheckTests: E2ECase {
         app.activate()
         XCTAssertTrue(waitGone(app.buttons["pairing.confirm"], timeout: 20), "裏へ回って戻ったのに、照合の面が残っている")
         XCTAssertTrue(scrollIntoView(scan, in: app), "裏へ回って戻った後に Form（settings.scanQR）が出ない")
-        photo("qr-5-back-form")
         element(app, "settings.close").tap()
         XCTAssertTrue(waitHittable(element(app, "screen.statusAction")), "設定を閉じた後に未登録の入口が押せない（最後）")
         XCTAssertFalse(element(app, "screen.machine.A").exists, "裏へ回って戻った後に PC A が増えている")
@@ -112,7 +107,6 @@ final class S20PairingCheckTests: E2ECase {
         XCTAssertEqual(app.buttons.matching(identifier: "pairing.confirm").count, 1, "肯定のボタンが1つでない")
         XCTAssertTrue(faceShows(app, "B を追加しますか"), "照合の題に B が出ない")
         XCTAssertFalse(app.descendants(matching: .any)["settings.close"].exists, "照合の途中に、設定の「閉じる」が見える")
-        photo("paste-1-confirm")
 
         // 3. 下へ払っても閉じない → いいえ → Form に戻り、欄の文字が残る
         app.swipeDown(velocity: .fast)
@@ -121,7 +115,6 @@ final class S20PairingCheckTests: E2ECase {
         XCTAssertTrue(waitGone(app.buttons["pairing.confirm"]), "いいえの後も照合の面が残っている")
         XCTAssertTrue(scrollIntoView(input, in: app), "いいえの後に欄（settings.linkInput）が見えない")
         XCTAssertFalse((input.value as? String ?? "").isEmpty, "いいえの後に欄の文字が消えた")
-        photo("paste-2-kept-form")
 
         // 4. もう一度「追加」→ 照合 → 追加する → 一覧に B だけ、設定は開いたまま
         XCTAssertTrue(scrollIntoView(addLink, in: app), "貼り付けの「追加」（settings.addLink）が見えない（2回目）")
@@ -166,13 +159,6 @@ final class S20PairingCheckTests: E2ECase {
     private func faceShows(_ app: XCUIApplication, _ text: String) -> Bool {
         app.descendants(matching: .any)
             .containing(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.exists
-    }
-
-    /// 写真（環境変数 IKESU_E2E_SHOT_DIR が有る時だけ。確かめには使わない）
-    private func photo(_ name: String) {
-        guard let dir = ProcessInfo.processInfo.environment["IKESU_E2E_SHOT_DIR"] else { return }
-        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir + "/" + name + ".png"))
     }
 
     /// 要素が消えるまで待つ（状態を見て待つ。決まった時間は待たない）
