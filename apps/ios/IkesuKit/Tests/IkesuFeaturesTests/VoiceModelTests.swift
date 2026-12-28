@@ -495,6 +495,7 @@ final class VoiceModelTests: XCTestCase {
                 XCTAssertTrue(panel.detail === detail, "前提: 詳細は開いたまま")
             case "locked": app.connections.lock(source: "A", reason: .operateRequired)
             case "sending":
+                detail.draft = Draft(options: ["o1"])   // 送る中身のある回答（空の回答は止まる）
                 detail.answer(voiceBusy: false)
                 XCTAssertEqual(detail.status, .sending, "前提: 送信中")
             default: break
@@ -1000,6 +1001,7 @@ final class VoiceModelTests: XCTestCase {
         let stopping = Task { await rig.voice.stop() }
         try await waitFor { rig.sp.pendingStop == 1 }
         let decision = try XCTUnwrap(rig.app.store.items.first { $0.id == "A~d1" })
+        rig.app.answers.setDraft(Draft(options: ["o1"]), for: "A~d1")   // 送る中身のある回答（空の回答は止まる）
         XCTAssertNotNil(rig.app.answers.submit(decision: decision))
         XCTAssertEqual(rig.app.answers.status(for: "A~d1"), .sending)
         rig.sp.releaseStop("こんにちは")
@@ -1158,6 +1160,7 @@ final class VoiceModelTests: XCTestCase {
         let v = rig.voice
         await v.startForScreen(restoreToInputLine: rig.restores.closure())?.value
         XCTAssertEqual(v.owner, .screen(source: "A"))
+        detail.draft = Draft(options: ["o1"])   // 送る中身のある回答（空の回答は止まる）
         detail.answer(voiceBusy: v.owner == .comment(decisionId: "A~d1"))
         try await waitFor { voiceSent(rig.a, "answer").count == 1 }
         XCTAssertNil(rig.app.ui.toast)
@@ -1947,6 +1950,7 @@ final class VoiceModelTests: XCTestCase {
         try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
         try await waitFor { rig.sp.pendingInstall == 1 }
         let decision = try XCTUnwrap(rig.app.store.items.first { $0.id == "A~d1" })
+        rig.app.answers.setDraft(Draft(options: ["o1"]), for: "A~d1")   // 送る中身のある回答（空の回答は止まる）
         XCTAssertNotNil(rig.app.answers.submit(decision: decision), "取得の最中でも、回答を送れる")
         try await waitFor { voiceSent(rig.a, "answer").count == 1 }
         let sent = try XCTUnwrap(voiceSent(rig.a, "answer").first)

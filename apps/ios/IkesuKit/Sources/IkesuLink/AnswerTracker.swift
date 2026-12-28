@@ -78,6 +78,7 @@ public enum AnswerOutcome: Equatable, Sendable {
     /// 持っている送信待ちの上限（256件・256 MiB）。画像つきの回答が結果を待ったまま増え続けて、メモリを使い切らないため。
     /// 件数の上限は、結果が1件返るたびに全部を見直す処理（sendWaiting・reconcile）の重さも抑える
     static let defaultMaxHeld = (count: 256, bytes: 268_435_456)
+    static let emptyText = "回答が空です"   // PC が断る文と同じ（registry.go:820）。送らずに、この文を出す
     static let tooLargeText = "回答が大きすぎて送れません。コメントか画像を減らしてください"
     static let tooManyText = "結果を待っている回答が多すぎます。先の回答の結果を待ってから、もう一度回答してください"
     private var drafts: [String: Draft] = [:]
@@ -224,6 +225,10 @@ public enum AnswerOutcome: Equatable, Sendable {
         guard canOperate(decision) else { return nil }
         let sequence = UUID().uuidString
         let payload = Self.payload(draft: drafts[id] ?? Draft(), decision: decision)   // 画面に出ていないコメントと写真を、知らないうちに送らない（下書きには残す）
+        if payload.options.isEmpty && payload.text.isEmpty && payload.images.isEmpty {   // 送る中身が無い回答は、PC が必ず断るので送らない（送信待ちを作らない。下書きは残す）
+            statuses[id] = .failed(Self.emptyText)
+            return nil
+        }
         let estimate = Self.estimatedSize(remoteId: decision.remoteId, options: payload.options, text: payload.text, images: payload.images)
         guard canHold(estimate <= maxMessage ? estimate : 0) else {   // 画像を base64 にする前に断る（断る回答のために、大きな写しを作らない）
             statuses[id] = .failed(Self.tooManyText)

@@ -82,8 +82,9 @@ final class AnswerFixture {
         try await handshake(rig, pc, link, byte: byte)
     }
 
-    /// 判断待ちに下書きを入れて「回答する」を押す。送れた回答の sequence を返す（送れなければ XCTFail）
-    func submit(_ id: String, options: [String] = [], text: String = "", images: [Data] = []) -> String {
+    /// 判断待ちに下書きを入れて「回答する」を押す。送れた回答の sequence を返す（送れなければ XCTFail）。
+    /// 既定は選択肢1つ（空の回答は、送る前に止まる。U0 の c）。空の回答を見たい時は、options: [] と呼ぶ
+    func submit(_ id: String, options: [String] = ["o1"], text: String = "", images: [Data] = []) -> String {
         answers.setDraft(Draft(options: options, text: text, images: images), for: id)
         guard let seq = answers.submit(decision: decision(id)) else {
             XCTFail("回答を固められなかった: \(id)")
@@ -1390,5 +1391,83 @@ final class AnswerTrackerTests: XCTestCase {
         XCTAssertEqual(f.answers.status(for: "A~d1"), .answered)
         f.answers.setDraft(Draft(text: "回答の後に打った"), for: "A~d1")
         XCTAssertFalse(f.answers.hasUnsentDraft(for: "A~d1"))
+    }
+
+    // MARK: 空の回答を、送る前に止める（U0 の c）。PC の式（registry.go:820）と同じ見方
+
+    /// 突き合わせの表。判断待ちは選択肢 o1・o2・o3 の d1。allowText が false の行は、コメントと写真を外す一覧にする
+    func testEmptyAnswerCheckMatchesThePCForEveryRow() async throws {
+        let rows: [(label: String, draft: Draft, allowText: Bool, sent: Int, stopped: Bool)] = [
+            ("選択・文字・画像なし", Draft(), true, 0, true),
+            ("選択肢1つだけ", Draft(options: ["o1"]), true, 1, false),
+            ("コメントだけ", Draft(text: "コメント"), true, 1, false),
+            ("半角の空白1つだけ", Draft(text: " "), true, 1, false),
+            ("改行だけ", Draft(text: "\n"), true, 1, false),
+            ("画像だけ", Draft(images: [Data([1])]), true, 1, false),
+            ("組の選択だけ", Draft(groupChoice: ["g": "h1"]), true, 0, true),
+            ("allow_text が false で、文字と写真だけ残っている", Draft(text: "見えない", images: [Data([2])]), false, 0, true),
+            ("allow_text が false で、文字と写真と選択肢がある", Draft(options: ["o2"], text: "見えない", images: [Data([2])]), false, 1, false),
+        ]
+        for row in rows {
+            let f = AnswerFixture()
+            try await f.addOperablePC("A", decisions: ["d1"])
+            if !row.allowText {
+                f.current("A").emit(.message(cmsg("snapshot", answerPayload(["d1"], allowText: false))))
+                try await f.rig.until { !f.decision("A~d1").raw.bool("allow_text") }
+            }
+            f.answers.setDraft(row.draft, for: "A~d1")
+            let seq = f.answers.submit(decision: f.decision("A~d1"))
+            let sent = f.sentAnswers("A")
+            XCTAssertEqual(sent.count, row.sent, row.label)
+            XCTAssertEqual(seq == nil, row.stopped, row.label)
+            XCTAssertEqual(f.answers.pendingCount, row.stopped ? 0 : 1, row.label)
+            if row.stopped {
+                XCTAssertEqual(f.answers.status(for: "A~d1"), .failed("回答が空です"), row.label)
+                XCTAssertEqual(f.answers.draft(for: "A~d1"), row.draft, "下書きは残す: \(row.label)")
+            }
+        }
+    }
+
+    /// 送った中身の見え方（止めない行）: 空白1つ・改行だけは、文字のまま送る。allow_text が false の時は、送る物に文字と写真を入れない
+    func testEmptyCheckSendsWhitespaceAndHiddenFieldsAsPayloadHas() async throws {
+        let f = AnswerFixture()
+        try await f.addOperablePC("A", decisions: ["d1"])
+        _ = f.submit("A~d1", text: " ")
+        XCTAssertEqual(f.sentAnswers("A").first?.string("text"), " ")
+        f.answers.handle(result: answerResult("answered", f.sentAnswers("A")[0].string("sequence")), source: "A")
+
+        let g = AnswerFixture()
+        try await g.addOperablePC("A", decisions: ["d1"])
+        g.current("A").emit(.message(cmsg("snapshot", answerPayload(["d1"], allowText: false))))
+        try await g.rig.until { !g.decision("A~d1").raw.bool("allow_text") }
+        g.answers.setDraft(Draft(options: ["o2"], text: "見えない", images: [Data([2])]), for: "A~d1")
+        XCTAssertNotNil(g.answers.submit(decision: g.decision("A~d1")))
+        let sent = try XCTUnwrap(g.sentAnswers("A").first)
+        XCTAssertEqual(sent.array("options").compactMap { $0.stringValue }, ["o2"])
+        XCTAssertEqual(sent.string("text"), "")
+        XCTAssertEqual(sent.array("images").count, 0)
+    }
+
+    /// 止めた回答は、結果を待たないので、結果の知らせも observer も起きない。下書きを変えると、失敗の文は .idle に戻る
+    func testStoppedEmptyAnswerLeavesNoResultAndClearsOnDraftChange() async throws {
+        let f = AnswerFixture()
+        try await f.addOperablePC("A", decisions: ["d1"])
+        XCTAssertNil(f.answers.submit(decision: f.decision("A~d1")))
+        XCTAssertEqual(f.answers.status(for: "A~d1"), .failed("回答が空です"))
+        f.answers.setDraft(Draft(text: "書いた"), for: "A~d1")
+        XCTAssertEqual(f.answers.status(for: "A~d1"), .idle)
+        XCTAssertNotNil(f.answers.submit(decision: f.decision("A~d1")))
+    }
+
+    /// PC が「回答が空です」を sequence 付きの error で返した時も（今の PC の形）、送信待ちを解いて失敗の文にする。空でない回答を送ってから返すので、送る前の止めとは別の道
+    func testPCEmptyErrorWithSequenceFailsTheSend() async throws {
+        let f = AnswerFixture()
+        try await f.addOperablePC("A", decisions: ["d1"])
+        let seq = f.submit("A~d1", text: "送った")
+        let outcome = f.answers.handle(result: cmsg("error", ["sequence": .string(seq), "message": .string("回答が空です")]), source: "A")
+        XCTAssertEqual(outcome, .failed("回答が空です"))
+        XCTAssertEqual(f.answers.pendingCount, 0)
+        XCTAssertEqual(f.answers.status(for: "A~d1"), .failed("回答が空です"))
+        XCTAssertEqual(f.answers.draft(for: "A~d1").text, "送った", "下書きは変えない")
     }
 }

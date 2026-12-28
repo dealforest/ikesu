@@ -477,6 +477,9 @@ import IkesuFeatures
         defer { window.isHidden = true }
         let secret = "PC だけが知る失敗の文 d0"
         let detail = try XCTUnwrap(panel.detail)
+        var filled = detail.draft   // 送る中身のある回答（空の回答は PC へ送る前に止まる）
+        filled.options = ["o1"]
+        detail.draft = filled
         detail.answer(voiceBusy: false)
         try await waitFor { link.sent.contains { $0["type"]?.stringValue == "answer" } }
         let sequence = try XCTUnwrap(link.sent.last { $0["type"]?.stringValue == "answer" }?["sequence"]?.stringValue)
@@ -555,6 +558,9 @@ import IkesuFeatures
         defer { window.isHidden = true }
         _ = await answerMarkMinY(window)
         let detail = try XCTUnwrap(panel.detail)
+        var filled = detail.draft   // 送る中身のある回答（空の回答は PC へ送る前に止まる）
+        filled.options = ["o1"]
+        detail.draft = filled
         detail.answer(voiceBusy: false)
         XCTAssertTrue(link.sent.contains { $0.string("type") == "answer" }, "対照: 送った")
         let view = try XCTUnwrap(findTextView(in: window))

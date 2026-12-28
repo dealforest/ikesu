@@ -9,7 +9,7 @@ import IkesuLink
 
 /// 判断待ちの一覧（snapshot）の入力。項目は id と題だけ
 private func ansSnapshot(_ ids: [String]) -> JSONValue {
-    jmsg("snapshot", ["decisions": .array(ids.map { .object(["id": .string($0), "title": .string("題"), "notify": .bool(true)]) })])
+    jmsg("snapshot", ["decisions": .array(ids.map { .object(["id": .string($0), "title": .string("題"), "notify": .bool(true), "allow_text": .bool(true)]) })])
 }
 
 /// その型の送った通を、送った順に
@@ -72,6 +72,12 @@ private func ansScreenOpened(_ n: Int64 = 5) -> JSONValue {
     jmsg("screen_opened", ["screen": .int(n)])
 }
 
+/// 回答を押す（U0 の c）。送る中身が無い下書きは、PC へ送る前に止まるので、空の時だけ選択肢 o1 を入れる（中身のある下書きは変えない）
+@MainActor private func ansSubmit(_ app: AppModel, _ id: String) throws -> String? {
+    if app.answers.draft(for: id).isBlank { app.answers.setDraft(Draft(options: ["o1"]), for: id) }
+    return app.answers.submit(decision: try ansItem(app, id))
+}
+
 /// 回答の試験の共通の始まり: A を操作できる状態にし、判断待ち A~d1 を一覧に入れる
 @MainActor private func ansApp() async throws -> (AppModel, World, FakeLink) {
     let (app, w) = startedApp()
@@ -93,7 +99,7 @@ final class AnswerFlowTests: XCTestCase {
         try await waitFor { !ansSent(link1, "screen_open").isEmpty }
         link1.emit(.message(ansScreenOpened(5)))
         try await waitFor { app.screen.screenId == 5 }
-        let seq = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        let seq = try XCTUnwrap(ansSubmit(app, "A~d1"))
         try await waitFor { ansSent(link1, "answer").count == 1 }
         try await ansDrop(link1, app)
         XCTAssertEqual(app.answers.status(for: "A~d1"), .awaitingReconnect)
@@ -114,8 +120,10 @@ final class AnswerFlowTests: XCTestCase {
     @MainActor func testA1_E5_answerOver60000BytesResentAfterAuth() async throws {
         let (app, w, link1) = try await ansApp()
         app.answers.setDraft(Draft(text: "大きい", images: [Data(repeating: 7, count: 60_000)]), for: "A~d1")
-        let seq = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        let seq = try XCTUnwrap(ansSubmit(app, "A~d1"))
         try await waitFor { ansSent(link1, "answer").count == 1 }
+        let first = try XCTUnwrap(ansSent(link1, "answer").first)
+        XCTAssertGreaterThan(first.serialized().count, 60_000, "1通が 60000 バイトを超える（画像入り）")
         try await ansDrop(link1, app)
 
         let link2 = try await ansReconnect(app, w)
@@ -123,12 +131,13 @@ final class AnswerFlowTests: XCTestCase {
         try await ansOperateOK(app, link2)
         try await waitFor { ansSent(link2, "answer").count == 1 }
         XCTAssertEqual(ansSent(link2, "answer").first?["sequence"]?.stringValue, seq)
+        XCTAssertEqual(ansSent(link2, "answer").first?.serialized(), first.serialized(), "送り直した中身は、1バイトも違わない")
     }
 
     /// A8: 上限（renewal）で閉じた後も、つなぎ直して認証すると、1回だけ送り直す
     @MainActor func testA8_renewalClosedThenReauthResendsOnce() async throws {
         let (app, w, link1) = try await ansApp()
-        let seq = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        let seq = try XCTUnwrap(ansSubmit(app, "A~d1"))
         try await waitFor { ansSent(link1, "answer").count == 1 }
         try await ansDrop(link1, app, kind: .renewal)
         XCTAssertEqual(app.answers.status(for: "A~d1"), .awaitingReconnect)
@@ -145,7 +154,7 @@ final class AnswerFlowTests: XCTestCase {
     @MainActor func testA2_E10_resultWaitingAnswerEndsLockedWithBannerNoToast() async throws {
         let (app, w, link) = try await ansApp()
         app.answers.setDraft(Draft(text: "下書き"), for: "A~d1")
-        _ = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        _ = try XCTUnwrap(ansSubmit(app, "A~d1"))
         try await waitFor { ansSent(link, "answer").count == 1 }
 
         link.emit(.message(jmsg("error", ["message": .string("operate required"), "sequence": .string(try XCTUnwrap(ansSent(link, "answer").first?["sequence"]?.stringValue))])))
@@ -163,7 +172,7 @@ final class AnswerFlowTests: XCTestCase {
     @MainActor func testA2_E10_unknownAnswerStaysUnknownAfterOperateRequired() async throws {
         let (app, _, link) = try await ansApp()
         app.answers.setDraft(Draft(text: "下書き"), for: "A~d1")
-        let seq = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        let seq = try XCTUnwrap(ansSubmit(app, "A~d1"))
         try await waitFor { ansSent(link, "answer").count == 1 }
         link.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("unknown")])))
         try await waitFor { app.answers.status(for: "A~d1") == .unknown(sequence: seq) }
@@ -181,7 +190,7 @@ final class AnswerFlowTests: XCTestCase {
     /// 送信待ちがある時の帯（全文・種類）。送信待ちは 0 になり、その後のつなぎ直しでは認証しない
     @MainActor func testA3_E12_bannerFullTextWithPendingAndPendingZero() async throws {
         let (app, w, link) = try await ansApp()
-        _ = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        _ = try XCTUnwrap(ansSubmit(app, "A~d1"))
         try await waitFor { ansSent(link, "answer").count == 1 }
         link.emit(.message(jmsg("error", ["message": .string("operate rejected")])))
         try await waitFor { app.ui.banner != nil }
@@ -226,7 +235,7 @@ final class AnswerFlowTests: XCTestCase {
     /// answered → 「回答しました」、送信待ちは 0
     @MainActor func testA4_answeredToastExact() async throws {
         let (app, _, link) = try await ansApp()
-        let seq = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        let seq = try XCTUnwrap(ansSubmit(app, "A~d1"))
         try await waitFor { ansSent(link, "answer").count == 1 }
         link.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("answered")])))
         try await waitFor { app.ui.toast == "回答しました" }
@@ -237,7 +246,7 @@ final class AnswerFlowTests: XCTestCase {
     /// answered_elsewhere → 「ほかの窓口で回答されました」
     @MainActor func testA4_answeredElsewhereToastExact() async throws {
         let (app, _, link) = try await ansApp()
-        let seq = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        let seq = try XCTUnwrap(ansSubmit(app, "A~d1"))
         try await waitFor { ansSent(link, "answer").count == 1 }
         link.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("answered_elsewhere")])))
         try await waitFor { app.ui.toast == "ほかの窓口で回答されました" }
@@ -246,7 +255,7 @@ final class AnswerFlowTests: XCTestCase {
     /// sequence 付きの error（message あり）→ その文。message が無ければ「回答できませんでした」
     @MainActor func testA4_seqErrorWithMessageShowsItsText() async throws {
         let (app, _, link) = try await ansApp()
-        let seq = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        let seq = try XCTUnwrap(ansSubmit(app, "A~d1"))
         try await waitFor { ansSent(link, "answer").count == 1 }
         link.emit(.message(jmsg("error", ["message": .string("boom"), "sequence": .string(seq)])))
         try await waitFor { app.ui.toast == "boom" }
@@ -255,7 +264,7 @@ final class AnswerFlowTests: XCTestCase {
 
     @MainActor func testA4_seqErrorWithoutMessageShowsDefaultText() async throws {
         let (app, _, link) = try await ansApp()
-        let seq = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        let seq = try XCTUnwrap(ansSubmit(app, "A~d1"))
         try await waitFor { ansSent(link, "answer").count == 1 }
         link.emit(.message(jmsg("error", ["message": .string(""), "sequence": .string(seq)])))
         try await waitFor { app.ui.toast == "回答できませんでした" }
@@ -264,7 +273,7 @@ final class AnswerFlowTests: XCTestCase {
     /// 合わない sequence の結果は、何も変えない（知らせも送信待ちも）
     @MainActor func testA4_mismatchedSequenceChangesNothing() async throws {
         let (app, _, link) = try await ansApp()
-        _ = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        _ = try XCTUnwrap(ansSubmit(app, "A~d1"))
         try await waitFor { ansSent(link, "answer").count == 1 }
         link.emit(.message(jmsg("answer_result", ["sequence": .string("no-such"), "status": .string("answered")])))
         await w_settle()
@@ -277,7 +286,7 @@ final class AnswerFlowTests: XCTestCase {
         let (app, w, linkA) = try await ansApp()
         let linkB = try await addOperable(app, w, machineOf("B"))
         linkB.emit(.message(ansSnapshot(["d1"])))
-        let seq = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        let seq = try XCTUnwrap(ansSubmit(app, "A~d1"))
         try await waitFor { ansSent(linkA, "answer").count == 1 }
         linkB.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("answered")])))
         await w_settle()
@@ -288,7 +297,7 @@ final class AnswerFlowTests: XCTestCase {
     /// 同じ結果を2回受けても、知らせは1回。2回目で3秒を数え直さない（1回目の3秒の後に消える）
     @MainActor func testA4_sameResultTwiceToastOnceNotRestarted() async throws {
         let (app, w, link) = try await ansApp()
-        let seq = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        let seq = try XCTUnwrap(ansSubmit(app, "A~d1"))
         try await waitFor { ansSent(link, "answer").count == 1 }
         link.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("answered")])))
         try await waitFor { app.ui.toast == "回答しました" }
@@ -305,7 +314,7 @@ final class AnswerFlowTests: XCTestCase {
     @MainActor func testA5_reauthToastNoResendDraftKeptThenRemovedWithList() async throws {
         let (app, _, link) = try await ansApp()
         app.answers.setDraft(Draft(text: "下書き"), for: "A~d1")
-        let seq = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        let seq = try XCTUnwrap(ansSubmit(app, "A~d1"))
         try await waitFor { ansSent(link, "answer").count == 1 }
         link.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("reauth"), "message": .string("SSH の再承認が必要です")])))
         try await waitFor { app.ui.toast == "SSH の再承認が必要です" }
@@ -329,7 +338,7 @@ final class AnswerFlowTests: XCTestCase {
         link.emit(.message(ansSnapshot(["d1"])))
         try await waitFor { spy.changes.count == 1 }
         XCTAssertEqual(spy.changes, [false])
-        let seq = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        let seq = try XCTUnwrap(ansSubmit(app, "A~d1"))
         try await waitFor { ansSent(link, "answer").count == 1 }
         link.emit(.message(jmsg("answer_result", ["sequence": .string("zz"), "status": .string("answered")])))
         await w_settle()
@@ -350,13 +359,13 @@ final class AnswerFlowTests: XCTestCase {
         try await waitFor { spy.events.count == 1 }
         XCTAssertEqual(spy.events, [nil], "一覧が変わった時は nil")
 
-        let seqA = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        let seqA = try XCTUnwrap(ansSubmit(app, "A~d1"))
         try await waitFor { ansSent(linkA, "answer").count == 1 }
         linkA.emit(.message(jmsg("error", ["message": .string("boom"), "sequence": .string(seqA)])))
         try await waitFor { spy.events.count == 2 }
         XCTAssertEqual(spy.events[1], AnswerEvent(decisionId: "A~d1", outcome: .failed("boom")), "失敗も、その id と結果で1回")
 
-        let seqB = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "B~e1")))
+        let seqB = try XCTUnwrap(ansSubmit(app, "B~e1"))
         try await waitFor { ansSent(linkB, "answer").count == 1 }
         linkB.emit(.message(jmsg("answer_result", ["sequence": .string("zz"), "status": .string("answered")])))
         await w_settle()
@@ -375,7 +384,7 @@ final class AnswerFlowTests: XCTestCase {
         let (app, _, link) = try await ansApp()
         let spy = AnsObserverSpy()
         app.register(decisions: spy)
-        let seq = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        let seq = try XCTUnwrap(ansSubmit(app, "A~d1"))
         try await waitFor { ansSent(link, "answer").count == 1 }
         link.emit(.message(jmsg("error", ["message": .string("boom"), "sequence": .string(seq)])))
         try await waitFor { spy.changes.count == 1 }
@@ -386,7 +395,7 @@ final class AnswerFlowTests: XCTestCase {
     /// unknown → 一覧から消える: 最初は PC の文、一覧から消えると「判断待ちは終わりました」だけ
     @MainActor func testA6_unknownThenRemovedFromListShowsEndedText() async throws {
         let (app, w, link) = try await ansApp()
-        let seq = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        let seq = try XCTUnwrap(ansSubmit(app, "A~d1"))
         try await waitFor { ansSent(link, "answer").count == 1 }
         link.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("unknown"), "message": .string("届いたか確認できません")])))
         try await waitFor { app.ui.toast == "届いたか確認できません" }
@@ -401,7 +410,7 @@ final class AnswerFlowTests: XCTestCase {
     /// 送信中に一覧から消えて、あとから unknown の結果が来ても、「判断待ちは終わりました」だけ（PC の文は出ない）
     @MainActor func testA6_removedFromListThenUnknownShowsOnlyEndedText() async throws {
         let (app, _, link) = try await ansApp()
-        let seq = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        let seq = try XCTUnwrap(ansSubmit(app, "A~d1"))
         try await waitFor { ansSent(link, "answer").count == 1 }
         link.emit(.message(ansSnapshot([])))
         try await waitFor { app.store.items.isEmpty }
@@ -418,7 +427,7 @@ final class AnswerFlowTests: XCTestCase {
         try await waitFor { app.store.items.count == 2 }
         app.answers.setDraft(Draft(text: "送る"), for: "A~d1")
         app.answers.setDraft(Draft(text: "ほか"), for: "A~d2")
-        let seq = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        let seq = try XCTUnwrap(ansSubmit(app, "A~d1"))
         try await waitFor { ansSent(link, "answer").count == 1 }
         link.emit(.message(ansSnapshot(["d2"])))
         try await waitFor { app.store.ids == ["A~d2"] }
@@ -433,7 +442,7 @@ final class AnswerFlowTests: XCTestCase {
     /// 一覧に残っている unknown は解かない（一覧を受けても、残っている限り送信待ちは残る）
     @MainActor func testA6_unknownStillListedIsNotResolved() async throws {
         let (app, _, link) = try await ansApp()
-        let seq = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        let seq = try XCTUnwrap(ansSubmit(app, "A~d1"))
         try await waitFor { ansSent(link, "answer").count == 1 }
         link.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("unknown")])))
         try await waitFor { app.answers.status(for: "A~d1") == .unknown(sequence: seq) }
@@ -456,7 +465,7 @@ final class AnswerFlowTests: XCTestCase {
     /// 解けた unknown は、retryUnknown → answered で、知らせは「回答しました」
     @MainActor func testA6_retryUnknownThenAnsweredToast() async throws {
         let (app, w, link) = try await ansApp()
-        let seq = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        let seq = try XCTUnwrap(ansSubmit(app, "A~d1"))
         try await waitFor { ansSent(link, "answer").count == 1 }
         link.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("unknown")])))
         try await waitFor { app.answers.status(for: "A~d1") == .unknown(sequence: seq) }
@@ -472,7 +481,7 @@ final class AnswerFlowTests: XCTestCase {
     /// 確認待ちの間に同じ sequence の結果が来ても、受け入れない（知らせは1回だけ、3秒を数え直さない）
     @MainActor func testA6_unknownDuplicateToastOnceNotRestarted() async throws {
         let (app, w, link) = try await ansApp()
-        let seq = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        let seq = try XCTUnwrap(ansSubmit(app, "A~d1"))
         try await waitFor { ansSent(link, "answer").count == 1 }
         link.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("unknown"), "message": .string("確認")])))
         try await waitFor { app.ui.toast == "確認" }
@@ -487,7 +496,7 @@ final class AnswerFlowTests: XCTestCase {
     @MainActor func testA6_noticeAloneDoesNotResolveUnknownUntilSnapshot() async throws {
         let (app, w, link1) = try await ansApp()
         app.answers.setDraft(Draft(text: "残す"), for: "A~d1")
-        let seq = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        let seq = try XCTUnwrap(ansSubmit(app, "A~d1"))
         try await waitFor { ansSent(link1, "answer").count == 1 }
         link1.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("unknown")])))
         try await waitFor { app.answers.status(for: "A~d1") == .unknown(sequence: seq) }
@@ -510,7 +519,7 @@ final class AnswerFlowTests: XCTestCase {
     /// 回答を送る → operate_expired → 同じ sequence の answered → 認証 → 送り直さない（合計1通）
     @MainActor func testA7_resultDuringReconnectAcceptedNotResent() async throws {
         let (app, w, link1) = try await ansApp()
-        let seq = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        let seq = try XCTUnwrap(ansSubmit(app, "A~d1"))
         try await waitFor { ansSent(link1, "answer").count == 1 }
         try await ansDrop(link1, app)
         let link2 = try await ansReconnect(app, w)
@@ -526,7 +535,7 @@ final class AnswerFlowTests: XCTestCase {
     /// 裏へ回って前面へ戻り、認証が通ると、同じ回答がちょうど1通送り直される
     @MainActor func testA9_backgroundAndReturnResendsSameAnswerExactlyOnce() async throws {
         let (app, w, link1) = try await ansApp()
-        let seq = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        let seq = try XCTUnwrap(ansSubmit(app, "A~d1"))
         try await waitFor { ansSent(link1, "answer").count == 1 }
         let before = w.links.made.count
         await app.scenePhaseChanged(.background)
@@ -545,7 +554,7 @@ final class AnswerFlowTests: XCTestCase {
     @MainActor func testA9_failedBeforeTheNewListIsTidiedOnlyAfterTheList() async throws {
         let (app, w, link1) = try await ansApp()
         app.answers.setDraft(Draft(text: "書いた文"), for: "A~d1")
-        let seq = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        let seq = try XCTUnwrap(ansSubmit(app, "A~d1"))
         try await waitFor { ansSent(link1, "answer").count == 1 }
         link1.emit(.message(ansSnapshot(["d2"])))
         try await waitFor { app.store.ids == ["A~d2"] }
@@ -566,7 +575,7 @@ final class AnswerFlowTests: XCTestCase {
     /// 送信中に切れる → 知らせの全文
     @MainActor func testA10_E19_transportLostWithPendingToastExact() async throws {
         let (app, _, link) = try await ansApp()
-        _ = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        _ = try XCTUnwrap(ansSubmit(app, "A~d1"))
         try await waitFor { ansSent(link, "answer").count == 1 }
         try await ansDrop(link, app)
         XCTAssertEqual(app.ui.toast, "接続が切れました。つながったら、回答を送り直します")
@@ -589,8 +598,8 @@ final class AnswerFlowTests: XCTestCase {
         let linkB = try await addOperable(app, w, machineOf("B"))
         linkB.emit(.message(ansSnapshot(["d2"])))
         try await waitFor { app.store.items.count == 2 }
-        _ = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
-        _ = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "B~d2")))
+        _ = try XCTUnwrap(ansSubmit(app, "A~d1"))
+        _ = try XCTUnwrap(ansSubmit(app, "B~d2"))
         try await waitFor { ansSent(linkA, "answer").count == 1 && ansSent(linkB, "answer").count == 1 }
 
         w.links.makeError = FakeFailure()
@@ -627,7 +636,7 @@ final class AnswerFlowTests: XCTestCase {
     /// 取り消し: 送信待ちは 0、帯（片付けの後に出る）
     @MainActor func testA12_revokedDiscardsAllAndAnswerBanner() async throws {
         let (app, _, link) = try await ansApp()
-        _ = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        _ = try XCTUnwrap(ansSubmit(app, "A~d1"))
         try await waitFor { ansSent(link, "answer").count == 1 }
         try await ansDrop(link, app, kind: .revoked)
         try await waitFor { app.ui.banner != nil }
@@ -640,7 +649,7 @@ final class AnswerFlowTests: XCTestCase {
     /// PC を消した: 送信待ちは 0。消えた PC の古い帯は消え、回答の帯が残る（隠れない）
     @MainActor func testA12_removeMachineDiscardsAndAnswerBannerNotHidden() async throws {
         let (app, _, link) = try await ansApp()
-        _ = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        _ = try XCTUnwrap(ansSubmit(app, "A~d1"))
         try await waitFor { ansSent(link, "answer").count == 1 }
         app.showBanner("PC 側: 古い", source: "A", kind: .auth)
         try app.removeMachine(id: "A")
