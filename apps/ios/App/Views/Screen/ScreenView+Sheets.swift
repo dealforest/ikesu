@@ -18,10 +18,13 @@ extension ScreenView {
                 .interactiveDismissDisabled(native.dismissDisabled)
         case .longPress?:
             LongPressMenuSheet(model: touch)
+                .modifier(ShortSheetHeight(compactWidth: app.ui.compactWidth, shortHeight: shortHeight))
         case .paneText?:
             PaneTextSheet(model: touch)
+                .modifier(ShortSheetHeight(compactWidth: app.ui.compactWidth, shortHeight: shortHeight))
         case .machines?:
             MachineListSheet(app: app, screen: screen)
+                .modifier(ShortSheetHeight(compactWidth: app.ui.compactWidth, shortHeight: shortHeight))
         case nil:
             EmptyView()
         }

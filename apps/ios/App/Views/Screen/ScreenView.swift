@@ -156,7 +156,7 @@ struct ScreenView: View {
             .accessibilityIdentifier("screen.attach.cancel")
         }
         .padding()
-        .presentationDetents([.medium])
+        .modifier(ShortSheetHeight(compactWidth: app.ui.compactWidth, shortHeight: shortHeight))
     }
 
     // MARK: 操作（モデルへ渡すだけ）
