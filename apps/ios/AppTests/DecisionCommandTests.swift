@@ -56,8 +56,13 @@ import IkesuFeatures
         return found
     }
 
-    /// 送れる長い行（2行の制限を超える）と、短い行
-    private let longLine = "echo " + String(repeating: "abcdefghij", count: 16)   // 165 文字
+    /// 12行の原文（改行つき。2行や3行の制限が掛かれば、高さが足りなくなる）
+    private let twelveLines = (0..<12).map { "echo line \($0) " + String(repeating: "abcdefghij", count: 4) }.joined(separator: "\n")
+
+    /// 窓の中の、見出しの目印の文字（TestMark の text。見出しの文字そのもの）
+    private func headingTexts(_ id: String, in window: UIWindow) -> [String] {
+        findMarks(id, in: window).compactMap { $0.accessibilityLabel }.sorted()
+    }
 
     private func unit(_ text: String, verdict: String, extra: [String: JSONValue] = [:]) -> JSONValue {
         var fields: [String: JSONValue] = ["label": .string("L"), "text": .string(text), "verdict": .string(verdict), "op": .string("")]
@@ -67,9 +72,9 @@ import IkesuFeatures
 
     // MARK: 全文
 
-    /// 危険でない長い行も、2行で切らず全文が出る（短い行の何倍もの高さ）。コピーの文字は、元の行そのまま
+    /// 危険でない長い行（12行の原文）も、2行で切らず全文が出る（1行の何倍もの高さ）。コピーの文字は、元の原文のまま
     func testLongSafeLineShowsItsWholeText() async throws {
-        let (app, detail, voice) = try await openedDetail(["approval_units": .array([unit("ls", verdict: "allow"), unit(longLine, verdict: "allow")])])
+        let (app, detail, voice) = try await openedDetail(["approval_units": .array([unit("ls", verdict: "allow"), unit(twelveLines, verdict: "allow")])])
         let window = try mount(app, detail, voice)
         defer { window.isHidden = true }
         _ = await testMarkAppears("mark.decisions.unit.line", in: window)
@@ -77,9 +82,9 @@ import IkesuFeatures
         XCTAssertEqual(lines.count, 2, "対照: 行が2つ")
         XCTAssertTrue(AccessibilityTree.enable(), "部品の木を出せる（読み上げの設定の入口）")
         let short = try XCTUnwrap(lines.first), long = try XCTUnwrap(lines.last)
-        XCTAssertGreaterThanOrEqual(long.height, 3 * short.height, "長い行は3行以上の高さで、切られていない（短い行 \(short.height)、長い行 \(long.height)）")
-        let copied = await settle { selectableTexts(in: window).contains(longLine) }   // 木が出るまで待つ（状態を見る）
-        XCTAssertTrue(copied, "選べる文に、長い行が全部入っている")
+        XCTAssertGreaterThanOrEqual(long.height, short.height * 11.5, "12行の原文は、全部の行が出ている（1行 \(short.height)、原文 \(long.height)）")
+        let copied = await settle { selectableTexts(in: window).contains(twelveLines) }   // 木が出るまで待つ（状態を見る）
+        XCTAssertTrue(copied, "選べる文に、12行の原文が全部入っている")
     }
 
     // MARK: 見出し
@@ -93,7 +98,7 @@ import IkesuFeatures
         defer { window.isHidden = true }
         _ = await testMarkAppears("mark.decisions.unit.line", in: window)
         let caution = frames("mark.decisions.heading.caution", in: window)
-        XCTAssertEqual(caution.count, 1, "危険な行の注意の見出しは1つ")
+        XCTAssertEqual(headingTexts("mark.decisions.heading.caution", in: window), ["注意"], "危険な行の注意の見出しは1つ（文字は「注意」）")
         let line = try XCTUnwrap(frames("mark.decisions.unit.line", in: window).first)
         XCTAssertLessThan(try XCTUnwrap(caution.first).maxY, line.minY + 1, "注意は行の上にある")
     }
@@ -107,7 +112,18 @@ import IkesuFeatures
         let window = try mount(app, detail, voice)
         defer { window.isHidden = true }
         _ = await testMarkAppears("mark.decisions.heading.caution", in: window)
-        XCTAssertEqual(frames("mark.decisions.heading.caution", in: window).count, 2, "危険な行と警告で、注意が2つ")
+        XCTAssertEqual(headingTexts("mark.decisions.heading.caution", in: window), ["注意", "注意"], "危険な行と警告で、注意が2つ（どちらも「注意」）")
+    }
+
+    /// 送れなかった理由（retry_error）の警告にも「注意」が付き、理由の文字は出る（警告の道）
+    func testCautionHeadingForRetryWarning() async throws {
+        let (app, detail, voice) = try await openedDetail(["retry_error": .string("送信に失敗しました")])
+        let window = try mount(app, detail, voice)
+        defer { window.isHidden = true }
+        _ = await testMarkAppears("mark.decisions.heading.caution", in: window)
+        XCTAssertEqual(headingTexts("mark.decisions.heading.caution", in: window), ["注意"], "警告の注意は1つ（文字は「注意」）")
+        let reason = await settle { selectableTexts(in: window).contains("送信に失敗しました") }
+        XCTAssertTrue(reason, "警告の理由の文字が出ている")
     }
 
     /// 変数の見出しは、変数のかたまりごとに1つ（3つ並んでも1つ）。PC の変数（approval_variables）も同じく1つ
@@ -119,7 +135,7 @@ import IkesuFeatures
         let window = try mount(app, detail, voice)
         defer { window.isHidden = true }
         _ = await testMarkAppears("mark.decisions.heading.variable", in: window)
-        XCTAssertEqual(frames("mark.decisions.heading.variable", in: window).count, 2, "行の変数の見出し1つ + PC の変数の見出し1つ（それぞれ3行でも1つ）")
+        XCTAssertEqual(headingTexts("mark.decisions.heading.variable", in: window), ["変数", "変数"], "行の変数の見出し1つ + PC の変数の見出し1つ（それぞれ3行でも1つ。文字は「変数」）")
     }
 
     /// 「確認するコマンド」は、コマンド（承認の行が無い時の1行）の前に1つ
@@ -130,7 +146,7 @@ import IkesuFeatures
         _ = await testMarkAppears("mark.decisions.heading.command", in: window)
         _ = await testMarkAppears("mark.decisions.command.text", in: window)
         let headings = frames("mark.decisions.heading.command", in: window)
-        XCTAssertEqual(headings.count, 1, "確認するコマンドの見出しは1つ")
+        XCTAssertEqual(headingTexts("mark.decisions.heading.command", in: window), ["確認するコマンド"], "確認するコマンドの見出しは1つ（文字も）")
         let command = try XCTUnwrap(frames("mark.decisions.command.text", in: window).first)
         XCTAssertLessThan(try XCTUnwrap(headings.first).maxY, command.minY + 1, "見出しは、コマンドの上にある")
     }
