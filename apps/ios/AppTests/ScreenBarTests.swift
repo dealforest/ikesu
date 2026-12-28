@@ -151,6 +151,10 @@ import IkesuProtocol
                 defer { window.isHidden = true }
                 let rendered = await testTextAppears("mark.screen.space", equal: space, in: window)
                 XCTAssertTrue(rendered, "（前提）\(label): スペース名が画面に渡っている")
+                if shape.count > 0 {
+                    let counted = await testTextAppears("mark.screen.bell.count", equal: "\(shape.count)", in: window)
+                    XCTAssertTrue(counted, "（前提）\(label): ベルに件数が出る")
+                }
                 window.layoutIfNeeded()
                 func frame(_ id: String) async throws -> CGRect {
                     let found = await testMarkAppears(id, in: window)

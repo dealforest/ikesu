@@ -85,7 +85,8 @@ struct ScreenToolbar: View {
                     Text(shown)
                         .lineLimit(1)
                         .minimumScaleFactor(typeSize.isAccessibilitySize ? Self.nameScale : 1)
-                        .truncationMode(narrow ? .tail : .middle)   // 狭い時に真ん中を省くと、始めも終わりも入らず「…」だけになる
+                        // 特に大きい文字で狭い時に真ん中を省くと、始めも終わりも入らず「…」だけになる。ほかの時は、末尾の「▾」を残すために真ん中を省く
+                        .truncationMode(typeSize.isAccessibilitySize && narrow ? .tail : .middle)
                 }
                     .padding(.horizontal, 10)
                     .frame(minWidth: 36, minHeight: 36)   // 名前が1文字でも、指で押せる広さにする
