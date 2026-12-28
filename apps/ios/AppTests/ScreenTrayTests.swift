@@ -237,6 +237,8 @@ import IkesuProtocol
     /// 閉 termH 729 → (25 + 852) − (48 + 729) = 100、開 termH 591 → (25 + 852) − (48 + 591) = 238。
     /// 余白の値（盆の上 0・下 4、取っ手の上 4、外側の空き 0）を守る。戻すと、この試験が落ちる
     func testBottomAreaIsNoTallerThanBeforeAtPhoneWidth() async throws {
+        // iPad の窓は、枠が別の位置に載るので、この数字（iPhone の窓）は当てはまらない。iPad の前の値は grid-matrix の iPad の行で見る
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "iPad の窓では、この試験の数字（iPhone の窓）が当てはまらない")
         for (open, limit) in [(false, CGFloat(100)), (true, CGFloat(238))] {
             window?.isHidden = true
             let m = ScreenModels(app: app)
