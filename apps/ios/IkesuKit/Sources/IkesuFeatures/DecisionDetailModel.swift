@@ -242,6 +242,8 @@ import IkesuLink
     public var attachmentLoading: Bool { loadingCount > 0 }   // この詳細で受け付けた addAttachment(load:) が、まだ終わっていない（1つ以上）。**Attachment.prepare から戻るまで**（読み終えても、変換が終わるまでは true）
     /// voiceBusy は、**この判断待ちの**コメントの準備中・録音中・文字にしている最中か（画面が voice.owner == .comment(decisionId:) を渡す。PC の画面への録音や、ほかの判断待ちの文字起こしでは false）。true なら送らずに app.showToast（「話した内容を文字にし終わってから送ってください」。K/MainActivity.kt:875）
     /// **この詳細で写真・カメラの読み込み中（attachmentLoading）も、送らずに app.showToast（「写真を読み込み終わってから送ってください」）**。読み込みが終わった・失敗した・片付けで解ける（選ばずに閉じた・撮らずに閉じた時は、addAttachment が呼ばれないので、読み込み中にならない）
+    /// この端末の中で止めた・持てなかった回答の回数（空の回答・上限超えで、失敗の文が出た時に1つ増える）。画面が、失敗の文まで動かすのに使う（文が同じでも、押し直したことが分かる）
+    public private(set) var failureNotice = 0
     public func answer(voiceBusy: Bool) {
         guard isCurrent else { return }   // 閉じた・替えた後の古い詳細からは、知らせも出さない
         if voiceBusy {
@@ -257,7 +259,7 @@ import IkesuLink
             retryUnknownAnswer(sequence)
             return
         }
-        _ = app.answers.submit(decision: d)   // nil（送れない・上限超え）でも、知らせは出さない（上限超えは .failed の文が詳細に出る）
+        if app.answers.submit(decision: d) == nil, case .failed = status { failureNotice += 1 }   // 送れなかった（空・上限超え）で、失敗の文が出た時だけ数える。画面は、同じ文のままでも、失敗の文まで動かす
     }
     /// 「あとで」。answers.later が true を返したときだけ、一覧へ戻る（判断待ちは一覧に残る）。false なら詳細のまま
     public func later() {

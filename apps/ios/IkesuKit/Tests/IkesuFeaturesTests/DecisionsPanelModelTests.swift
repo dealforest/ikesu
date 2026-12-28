@@ -1667,6 +1667,39 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         XCTAssertEqual(current.attachmentError, "カメラが許可されていません。設定アプリで、ikesu のカメラを許可してください。")
     }
 
+    /// 空のまま2回押すと、失敗の回数が2になる（同じ文のままでも、押したことが分かる）。送った通は0
+    @MainActor func testFailureNoticeCountsEveryStoppedEmptyPress() async throws {
+        let (_, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        XCTAssertEqual(d.failureNotice, 0)
+        d.answer(voiceBusy: false)
+        d.answer(voiceBusy: false)
+        await settle()
+        XCTAssertEqual(d.failureNotice, 2)
+        XCTAssertEqual(count(link, "answer"), 0)
+    }
+
+    /// 送れた回答は、失敗の回数を増やさない
+    @MainActor func testFailureNoticeNotCountedWhenSent() async throws {
+        let (_, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        answerWithDefault(d)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        XCTAssertEqual(d.failureNotice, 0)
+    }
+
+    /// つながっていない間の押下は、送らず、失敗の回数も増やさない（操作できない時は、押せない物として何もしない）
+    @MainActor func testFailureNoticeNotCountedWhileDisconnected() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        link.finish(LinkClose(kind: .timeout))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
+        d.answer(voiceBusy: false)
+        await settle()
+        XCTAssertEqual(d.failureNotice, 0)
+        XCTAssertEqual(count(link, "answer"), 0)
+    }
+
     @MainActor func testAnswerWithUnknownWhileNotOperableSaysNothing() async throws {
         let (app, _, link, panel) = try await panelFixture([decision("d1")])
         let d = try openDetail(panel, "A~d1")

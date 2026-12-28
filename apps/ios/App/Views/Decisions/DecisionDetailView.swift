@@ -92,6 +92,9 @@ struct DecisionDetailView: View {
             .onChange(of: detail.status) { _, new in     // 失敗の文が出たら、そこまで動かす
                 if case .failed = new { withAnimation { proxy.scrollTo("decisions.failure", anchor: .bottom) } }
             }
+            .onChange(of: detail.failureNotice) { _, _ in     // 空のまま・上限超えで押し直した時も、同じ文の所まで動かす（文が変わらなくても、押したことが見える）
+                withAnimation { proxy.scrollTo("decisions.failure", anchor: .bottom) }
+            }
         }
         // safeAreaBar は使わない: 自動で付く「端をぼかす効果」が、キーボードの動きと重なると、終わりの合図を1つ落とす（UI テストが待ち続けて止まる）
         .safeAreaInset(edge: .bottom, spacing: 0) {

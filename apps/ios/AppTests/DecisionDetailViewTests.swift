@@ -22,9 +22,9 @@ import IkesuFeatures
     }
 
     /// 判断待ちの1件（一覧の項目）。選択肢は2つ。allowText・locked・readOnly は、項目の値で決める
-    private func decisionItem(_ id: String, allowText: Bool = true, locked: Bool = false, readOnly: Bool = false) -> JSONValue {
+    private func decisionItem(_ id: String, allowText: Bool = true, locked: Bool = false, readOnly: Bool = false, title: String? = nil) -> JSONValue {
         .object([
-            "id": .string(id), "title": .string("題 \(id)"), "notify": .bool(true),
+            "id": .string(id), "title": .string(title ?? "題 \(id)"), "notify": .bool(true),
             "options": .array([.object(["id": .string("o1"), "label": .string("L1")]),
                                .object(["id": .string("o2"), "label": .string("L2")])]),
             "allow_text": .bool(allowText), "multi_select": .bool(false), "media_items": .array([]),
@@ -908,6 +908,16 @@ import IkesuFeatures
         scroll.layoutIfNeeded()
     }
 
+    /// 目印の上にある UIScrollView を、先頭まで動かす（無ければ何もしない）
+    private func scrollDetailToTop(_ id: String, in window: UIWindow) async {
+        guard let mark = await testMarkAppears(id, in: window) else { return }
+        var view: UIView? = mark.superview
+        while let v = view, !(v is UIScrollView) { view = v.superview }
+        guard let scroll = view as? UIScrollView else { return }
+        scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: -scroll.adjustedContentInset.top), animated: false)
+        scroll.layoutIfNeeded()
+    }
+
     /// 判断待ちの詳細を、枠の高さと文字の大きさを決めて載せる（test.area の枠の中で、置いた場所を見る）
     private func mountDetail(_ app: AppModel, _ panel: DecisionsPanelModel, _ voice: VoiceModel,
                              width: CGFloat = 375, height: CGFloat, size: DynamicTypeSize = .large) throws -> UIWindow {
@@ -1677,6 +1687,30 @@ import IkesuFeatures
         await scrollDetailToEnd("mark.decisions.answer", in: window)
         let backY = framesOf("mark.decisions.answer", in: window).first?.minY ?? .nan
         XCTAssertEqual(backY, endY ?? .nan, accuracy: 1, "広い → 狭い → 広いの後、末尾のボタンの位置が替える前と同じ")
+    }
+
+    /// 長い質問で、空のまま押すと失敗の文の所まで動く。上へ戻してから同じ文のまま押し直すと、もう一度その所まで動く（文が変わらなくても、押したことで動く）
+    func testEmptyPressAgainScrollsFailureBackIntoView() async throws {
+        let long = String(repeating: "長い質問の文です。", count: 80)
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0", title: long)])
+        panel.open(id: app.store.items[0].id)
+        let detail = try XCTUnwrap(panel.detail)
+        let window = try mountDetail(app, panel, voice, height: 480)
+        defer { window.isHidden = true }
+        let screen = window.bounds
+        func failureVisible() -> Bool {
+            framesOf("mark.decisions.failure", in: window).contains { screen.intersects($0) }
+        }
+        detail.answer(voiceBusy: false)
+        let shown = await testMarkAppears("mark.decisions.failure", in: window)
+        XCTAssertNotNil(shown, "前提: 空で押すと、失敗の文の所が出る")
+        await scrollDetailToTop("mark.decisions.answer", in: window)
+        let hiddenNow = await stableFor5Frames { !failureVisible() }
+        XCTAssertTrue(hiddenNow, "前提: 上へ戻すと、失敗の文は見えない")
+        detail.answer(voiceBusy: false)   // 同じ文のまま押し直す
+        let backInView = await stableFor5Frames { failureVisible() }
+        XCTAssertTrue(backInView, "押し直すと、失敗の文が見える所まで戻る")
+        XCTAssertEqual(detail.failureNotice, 2)
     }
 
     /// 固定している間に出て消えた知らせの高さは、余白に数えない。固定が外れた時に、もう知らせが無ければ余白は付かない
