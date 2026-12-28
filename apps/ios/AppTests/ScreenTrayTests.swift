@@ -230,6 +230,12 @@ import IkesuProtocol
         XCTAssertGreaterThanOrEqual(hideFrame.height, 28, "閉じるの当たりの高さが 28 未満（HIG の最小）")
         XCTAssertFalse(hideFrame.intersects(handleFrame), "閉じるの当たりが、取っ手と重なっている（閉じる \(hideFrame)・取っ手 \(handleFrame)）")
         XCTAssertFalse(hideFrame.intersects(keyFrame), "閉じるの当たりが、下のキーと重なっている（閉じる \(hideFrame)・キー \(keyFrame)）")
+        // 上へ出た分（枠の上端から 1pt 下）は、端末ではなく閉じるの側が受ける
+        let probe = CGPoint(x: hideFrame.midX, y: hideFrame.minY + 1)
+        let hit = window.hitTest(probe, with: nil)
+        let term = findTerminal(window)
+        XCTAssertNotNil(hit, "上へ出た閉じるの当たり（上端から 1pt 下）に、何も当たらない")
+        if let term, let hit { XCTAssertFalse(hit.isDescendant(of: term), "上へ出た閉じるの当たりが、端末に取られている（当たった先: \(type(of: hit))）") }
     }
 
     /// 段の高さ（取っ手の段）は、「閉じる」の有無で変わらない（閉じるの当たりは、取っ手の段を広げない）
@@ -254,13 +260,16 @@ import IkesuProtocol
     }
 
     /// 盆の下の空き（画面の枠の下から、端末の下まで）は、前（da7804c9）と同じか、それより小さい。
-    /// 前の値: grid-matrix.txt の before（iPhone 縦・393×852。枠の上は窓の 25、端末の上は 48）で、
-    /// 閉 termH 729 → (25 + 852) − (48 + 729) = 100、開 termH 591 → (25 + 852) − (48 + 591) = 238。
+    /// 前の値は、この試験の窓（393×852 の画面の枠）で前の版を測った数。iPhone: 閉 100・開 238
+    /// （grid-matrix.txt の before から、(25 + 852) − (48 + 729) と (25 + 852) − (48 + 591)）。
+    /// iPad: 閉 126.5・開 264.5（前の版の App を一時に入れて、この窓で測った。grid-matrix の iPad の行は、この窓と座標が違うので使わない）。
     /// 余白の値（盆の上 0・下 4、取っ手の上 4、外側の空き 0）を守る。戻すと、この試験が落ちる
     func testBottomAreaIsNoTallerThanBeforeAtPhoneWidth() async throws {
-        // iPad の窓は、枠が別の位置に載るので、この数字（iPhone の窓）は当てはまらない。iPad の前の値は grid-matrix の iPad の行で見る
-        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "iPad の窓では、この試験の数字（iPhone の窓）が当てはまらない")
-        for (open, limit) in [(false, CGFloat(100)), (true, CGFloat(238))] {
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        let limits: [(open: Bool, limit: CGFloat)] = pad
+            ? [(false, 126.5), (true, 264.5)]
+            : [(false, 100), (true, 238)]
+        for (open, limit) in limits {
             window?.isHidden = true
             let m = ScreenModels(app: app)
             m.keys.open = open
