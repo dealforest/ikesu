@@ -98,6 +98,42 @@ func TestCodexRecentRolloutsFailClosed(t *testing.T) {
 		t.Fatalf("session_id fallback: %q %v", id, ok)
 	}
 }
+
+func TestObserveCodexSessionRechecksOpenFiles(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	start := time.Now()
+	first := rolloutFile(t, dir, "rollout-first.jsonl", "first-id", "/work", start)
+	second := rolloutFile(t, dir, "rollout-second.jsonl", "second-id", "/work", start)
+	job := platform.ForegroundJob{Processes: []platform.ForegroundProcess{{PID: 100}}}
+	for _, tc := range []struct {
+		name         string
+		secondPaths  []string
+		secondOK     bool
+		wantID       string
+		wantAccepted bool
+	}{
+		{"unchanged", []string{first}, true, "first-id", true},
+		{"closed_on_second_read", nil, true, "", false},
+		{"another_opened_on_second_read", []string{first, second}, true, "", false},
+		{"second_read_unknown", []string{first}, false, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			open := func(int) ([]string, bool) {
+				calls++
+				if calls == 1 {
+					return []string{first}, true
+				}
+				return tc.secondPaths, tc.secondOK
+			}
+			id, ok := observeCodexSession(job, "/work", open)
+			if id != tc.wantID || ok != tc.wantAccepted {
+				t.Fatalf("got (%q, %v), want (%q, %v)", id, ok, tc.wantID, tc.wantAccepted)
+			}
+		})
+	}
+}
 func TestCodexOpenJSONLCorrelation(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

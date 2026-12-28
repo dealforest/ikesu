@@ -107,13 +107,27 @@ func ObserveProcessSession(agent, cwd string, start time.Time, job platform.Fore
 		id, _ := observeClaudeRuntime(claudeRoot(env), start, job)
 		return id, id != ""
 	case "codex":
-		paths, ok := openedCodexFiles(job, platform.OpenJSONLFiles)
-		if !ok {
-			return "", false
-		}
-		return observeOpenedCodexFiles(paths, cwd)
+		return observeCodexSession(job, cwd, platform.OpenJSONLFiles)
 	}
 	return "", false
+}
+
+func observeCodexSession(job platform.ForegroundJob, cwd string, open func(int) ([]string, bool)) (string, bool) {
+	before, ok := openedCodexFiles(job, open)
+	if !ok {
+		return "", false
+	}
+	id, found := observeOpenedCodexFiles(before, cwd)
+	if !found {
+		return "", false
+	}
+	// codex resume lists candidates by opening rollout files one by one;
+	// accept only a conversation that stays open across a second read.
+	after, ok := openedCodexFiles(job, open)
+	if !ok || !slices.Equal(before, after) {
+		return "", false
+	}
+	return id, true
 }
 
 // openedCodexFiles returns the files of the whole job. ok is false when the
