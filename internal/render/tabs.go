@@ -4,6 +4,7 @@ import (
 	"fmt"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/layout"
 	"github.com/kazuph/ikesu/internal/model"
 )
@@ -114,6 +115,14 @@ func drawTabBar(f *Frame, s *model.AppState, in Input, out *Output) {
 		label := "   " + labels[i]
 		strip.Fill(starts[i], 0, widths[i], 1, " ", style)
 		strip.Text(starts[i], 0, label, style, starts[i]+widths[i])
+		// The server computes mouse hits without window-local state. Use two
+		// of the three trailing cells so its hits and scroll offsets stay exact.
+		// Leave a cell for the ellipsis at either clipped viewport edge.
+		icon := starts[i] + widths[i] - 3
+		if len(in.BrowserOpenTabs) > 0 && in.BrowserOpenTabs[api.FormatTabID(ws.ID, t.ID)] &&
+			icon > offset && icon+2 < offset+viewport {
+			strip.Text(icon, 0, browserOpenIcon, style, icon+2)
+		}
 		g := tabGlyph(t, in)
 		if g.Rune == " " {
 			g.Rune = "·"

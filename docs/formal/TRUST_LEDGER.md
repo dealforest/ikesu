@@ -694,9 +694,9 @@ Go 1.27.5、スキーマ 2
 
 ## パッケージ別の捨てた戻り値と解析診断
 
-- linux/amd64 の解析対象は 61 パッケージ（テスト構成を含む）、1998 ファイル。
+- linux/amd64 の解析対象は 61 パッケージ（テスト構成を含む）、1999 ファイル。
 
-- darwin/arm64 の解析対象は 61 パッケージ（テスト構成を含む）、2007 ファイル。
+- darwin/arm64 の解析対象は 61 パッケージ（テスト構成を含む）、2008 ファイル。
 
 全タグの列は構文走査で見つかった単独代入と変数宣言で呼び出し結果を `_` に捨てた件数です。対象別の破棄は型検査で見つかった複数代入・複数変数宣言の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 
@@ -734,7 +734,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/notify | 0 | 2 | 1 | 1 | 2 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/platform | 12 | 2 | 0 | 0 | 2 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/plugin | 5 | 5 | 2 | 3 | 5 | 2 | 3 |
-| github.com/kazuph/ikesu/internal/render | 4 | 32 | 85 | 116 | 32 | 85 | 116 |
+| github.com/kazuph/ikesu/internal/render | 4 | 32 | 85 | 119 | 32 | 85 | 119 |
 | github.com/kazuph/ikesu/internal/runtime | 38 | 41 | 48 | 80 | 42 | 48 | 80 |
 | github.com/kazuph/ikesu/internal/sandbox | 3 | 6 | 0 | 0 | 2 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/screenprompt | 0 | 3 | 13 | 25 | 3 | 13 | 25 |
@@ -753,17 +753,17 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 879 | 981 | 916 | 1283 | 1000 | 918 | 1288 |
+| 合計 | 879 | 981 | 916 | 1286 | 1000 | 918 | 1291 |
 
 ## 有界全数検査 (1 件)
 
 - lean-layout-operations (internal/layout/lean_diff_spec_test.go) Go and Lean agree after each reachable bounded transition。深さ 4、遷移 2846、除外 0、定義域 map[initial:New(1) operations:one concrete input per admissible operation per state]、有効遷移 map[0:178 1:178 10:178 11:178 12:176 13:178 14:178 15:178 2:178 3:178 4:178 5:178 6:178 7:178 8:178 9:178]。
 
-- github.com/kazuph/ikesu/internal/cli（テスト 43 ファイル） `fa41e3e692eace0dad4b9583c4be568406ce115de9b401398830fccb8a8c0685`
+- github.com/kazuph/ikesu/internal/cli（テスト 43 ファイル） `3dc3ef5899804811a30f3d5c20cc53b9447761060163128c66621aca668dbcfc`
 
 - github.com/kazuph/ikesu/internal/layout（テスト 11 ファイル） `89c57e143b30aa24b24aa5a2bb9e9b7c870030c8a2fb521d8ff6e9cde83bd69b`
 
-- github.com/kazuph/ikesu/internal/render（テスト 154 ファイル） `b11045ea988bfcfbbd18a6b66ce0efa2a8f8b61b205c4dabea33a96eb4018d68`
+- github.com/kazuph/ikesu/internal/render（テスト 155 ファイル） `2725fc2a494843c2439326c6bbd85ecee968be4cdc9ed3d05c2b82cb5bd631a7`
 
 - github.com/kazuph/ikesu/internal/tui（テスト 198 ファイル） `f3469a71a0df5aa21f640c247d3dfe2e5c7aa6393cd58eaad816bd199a3c62b4`
 
