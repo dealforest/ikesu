@@ -177,6 +177,23 @@ final class S12SizeTests: E2ECase {
     // MARK: - 文字の大きさ（本物のつまむ動き。小さすぎる状態から、案内の上でつまんで戻す）
 
     // 列の幅を 300pt にして起動する（文字は 13pt から始まり、広げると 17 列を切る。iPhone の実幅では 28pt でも出ないため）。標準の上限（30秒）を超える理由: 広げて案内が出るのを待つ・縮めて案内が消えるのを待つ、の2段
+    /// 送り先の1行の上を押すと、取っ手（キー）が開く（当たりは取っ手のまま）。iPad の広い幅で。
+    /// 注: 1行の `.allowsHitTesting(false)` を外しても、この試験は落ちなかった（文字は押しを取らず、下の取っ手に届く）。その modifier は念のため残す
+    func testS12IPadKeyTargetTextOpensTheHandle() throws {
+        try fixtures.resetHost()
+        try fixtures.setBiometry(.approve)
+        let app = fixtures.launchFresh()
+        try fixtures.registerA(app: app)
+        waitForScreenReady(app)
+        let target = element(app, "screen.keyTarget")
+        XCTAssertTrue(waitHittable(target, timeout: 10), "送り先の1行が出ない（iPad の広い幅で出る）")
+        let handle = element(app, "screen.keys.handle")
+        XCTAssertTrue(waitHittable(handle), "追加のキーの取っ手（screen.keys.handle）が押せない")
+        XCTAssertEqual(handle.label, "キーを開く", "（前提）段は閉じている")
+        target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()   // 送り先の文字の真ん中
+        XCTAssertTrue(waitLabel(handle, equals: "キーを閉じる"), "文字の上を押しても、段が開かない: \(handle.label)")
+    }
+
     func testS12PinchRecoversFromTooSmall() throws {
         try fixtures.resetHost()
         try fixtures.setBiometry(.approve)
