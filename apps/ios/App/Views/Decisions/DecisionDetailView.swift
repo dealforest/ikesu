@@ -159,7 +159,7 @@ struct DecisionDetailView: View {
         case .permission(let label, let text):
             if label == "コマンド" {
                 VStack(alignment: .leading, spacing: 4) {
-                    commandHeading("確認するコマンド")
+                    commandHeading("確認するコマンド").background(TestMark(id: "mark.decisions.heading.command"))
                     Text(text)
                         .font(.system(.body, design: .monospaced))
                         .foregroundStyle(.red)
@@ -168,7 +168,7 @@ struct DecisionDetailView: View {
                 }
             } else if label == "警告" {
                 VStack(alignment: .leading, spacing: 4) {
-                    warningHeading()
+                    warningHeading().background(TestMark(id: "mark.decisions.heading.caution"))
                     Text(Self.linkified(text)).textSelection(.enabled)
                 }
             } else {
@@ -176,7 +176,7 @@ struct DecisionDetailView: View {
             }
         case .variable(let text):
             VStack(alignment: .leading, spacing: 4) {
-                if firstVariable { commandHeading("変数") }
+                if firstVariable { commandHeading("変数").background(TestMark(id: "mark.decisions.heading.variable")) }
                 Text(text)
                     .font(.system(.body, design: .monospaced))
                     .foregroundStyle(Color.accentColor)
@@ -187,7 +187,7 @@ struct DecisionDetailView: View {
             Text(Self.linkified(text)).textSelection(.enabled)
         case .warning(let text):
             VStack(alignment: .leading, spacing: 4) {
-                warningHeading()
+                warningHeading().background(TestMark(id: "mark.decisions.heading.caution"))
                 Text(Self.linkified(text)).foregroundStyle(.red).textSelection(.enabled)
             }
         case .body(let text):
@@ -212,13 +212,14 @@ struct DecisionDetailView: View {
     @ViewBuilder
     private func unitView(_ unit: CommandUnit) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            if unit.flagged { warningHeading() }
+            if unit.flagged { warningHeading().background(TestMark(id: "mark.decisions.heading.caution")) }
             Text(unit.line)
                 .font(.body)
                 .foregroundStyle(unit.flagged ? Color.red : Color.primary)
                 .textSelection(.enabled)
                 .speechAlwaysIncludesPunctuation()
-            if !unit.variables.isEmpty { commandHeading("変数") }
+                .background(TestMark(id: "mark.decisions.unit.line"))
+            if !unit.variables.isEmpty { commandHeading("変数").background(TestMark(id: "mark.decisions.heading.variable")) }
             ForEach(Array(unit.variables.enumerated()), id: \.offset) { _, variable in
                 Text(variable)
                     .font(.system(.body, design: .monospaced))
