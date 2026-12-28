@@ -6,5 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 dir=Ikesu.xcodeproj/project.xcworkspace/xcshareddata
 mkdir -p "$dir"
-plutil -create xml1 "$dir/WorkspaceSettings.xcsettings"
-plutil -insert iOSPackagesShouldBuildARM64e -bool YES "$dir/WorkspaceSettings.xcsettings"
+file="$dir/WorkspaceSettings.xcsettings"
+# Xcode が書いたほかの設定は残す（この指定だけを足すか、直す）
+[ -f "$file" ] || plutil -create xml1 "$file"
+plutil -replace iOSPackagesShouldBuildARM64e -bool YES "$file"
