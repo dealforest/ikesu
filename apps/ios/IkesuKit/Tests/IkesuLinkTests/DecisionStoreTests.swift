@@ -372,6 +372,9 @@ final class DecisionStoreTests: XCTestCase {
         store.remove(source: "PC-A")
         XCTAssertNil(created(store, "PC-A~a1"))
         XCTAssertEqual(created(store, "PC-B~b1"), 2_000, "ほかの PC の値は変わらない")
+        store.applySnapshot(source: "PC-A", machineName: "m", message: try snapshot(body("a1")))
+        XCTAssertTrue(store.items.contains { $0.id == "PC-A~a1" }, "前提: PC-A をもう一度つなぐと、同じ id が一覧に戻る")
+        XCTAssertNil(created(store, "PC-A~a1"), "外した PC の時刻は、同じ id で戻っても持ち直さない")
     }
 
     func testSnapshotAloneGivesNoTime() throws {
