@@ -11,4 +11,9 @@ public enum KeyGate {
     public static func sends(screenOperable: Bool, stops: Bool, terminalChosen: Bool) -> Bool {
         KeyFocusPolicy.shouldCaptureHardwareKeys(screenOperable: screenOperable, presenting: stops) && terminalChosen
     }
+
+    /// キーの送り先の文（U13 の b）。送る時は PC 名、送らない時は「端末への直接入力はオフ」。止まっているのは端末へ直に打つ道だけ（入力欄の Return などは PC へ届くので、「PC へのキーは停止中」とは言わない）
+    public static func label(sends: Bool, machineName: String) -> String {
+        sends ? "外付けキー → \(machineName)" : "端末への直接入力はオフ"
+    }
 }
