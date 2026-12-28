@@ -39,14 +39,7 @@ extension ScreenView {
     /// キーの送り先。取っ手の行の左の空きに重ねる（高さは増やさない）。文は KeyGate が作る（画面は3つの値を渡すだけ）。どの文でも1行
     private var keyTarget: some View {
         let sends = KeyGate.sends(screenOperable: screen.screenOperable, stops: presenting, terminalChosen: input.terminalChosen)
-        return Text(KeyGate.label(sends: sends, machineName: screen.machineName))
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-            .minimumScaleFactor(ExtraKeyButton.smallestScale)
-            .truncationMode(.middle)
-            .padding(.top, 4)            // 取っ手の文字と、同じ高さ
-            .padding(.leading, 8)        // 下の ESC の左端
+        return KeyTargetLine(text: KeyGate.label(sends: sends, machineName: screen.machineName))
             .frame(maxWidth: barWidth * 0.4, alignment: .leading)   // 中央の「キー」に重ならない
             .allowsHitTesting(false)     // 取っ手の行の上の押す所は、そのまま取っ手
             .accessibilityLabel(KeyGate.spokenLabel(sends: sends, machineName: screen.machineName))
@@ -81,5 +74,22 @@ extension ScreenView {
     private func hideKeyboard() {
         inputFocused = false
         box.controller?.takeKeys()
+    }
+}
+
+/// 送り先の文の見た目。普通の大きさでは縮めず、長い PC 名は真ん中を省く（大きい文字の時だけ縮める）
+private struct KeyTargetLine: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .minimumScaleFactor(typeSize.isAccessibilitySize ? ExtraKeyButton.smallestScale : 1)
+            .truncationMode(.middle)
+            .padding(.top, 4)            // 取っ手の文字と、同じ高さ
+            .padding(.leading, 8)        // 下の ESC の左端
     }
 }
