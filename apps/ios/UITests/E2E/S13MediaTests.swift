@@ -56,6 +56,21 @@ final class S13MediaTests: E2ECase {
         // 5: 端末の真ん中を長押し →「アプリ内で開く」
         let terminal = app.descendants(matching: .any)["screen.terminal"]
         XCTAssertTrue(waitHittable(terminal, timeout: 10), "端末（screen.terminal）が無い")
+        // 4a: 長押しのメニューの「ペインの文字をコピー」で、ペインの文字の画面を開き、題の帯の閉じるで閉じる。次に長押しのメニューを、題の帯の「やめる」で閉じる
+        terminalPathPoint(terminal).press(forDuration: 1.2)
+        let paneItem = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'ペインの文字'")).firstMatch
+        XCTAssertTrue(waitHittable(paneItem, timeout: 10), "長押しのメニューの「ペインの文字をコピー」が押せない")
+        paneItem.tap()
+        let paneClose = element(app, "paneText.close")
+        XCTAssertTrue(waitHittable(paneClose, timeout: 10), "ペインの文字の画面の閉じる（paneText.close）が押せない")
+        paneClose.tap()
+        XCTAssertTrue(waitUntil(within: 10) { !paneClose.exists || !paneClose.isHittable }, "ペインの文字の画面が閉じない")
+        terminalPathPoint(terminal).press(forDuration: 1.2)
+        let menuCancel = element(app, "termMenu.cancel")
+        XCTAssertTrue(waitHittable(menuCancel, timeout: 10), "長押しのメニューの「やめる」（termMenu.cancel）が押せない")
+        menuCancel.tap()
+        XCTAssertTrue(waitUntil(within: 10) { !menuCancel.exists || !menuCancel.isHittable }, "長押しのメニューが閉じない")
+
         attachScreen(named: "S13 長押しの前")
         terminalPathPoint(terminal).press(forDuration: 1.2)
         // メニューは動きながら出るので、押せるようになるまで待つ
