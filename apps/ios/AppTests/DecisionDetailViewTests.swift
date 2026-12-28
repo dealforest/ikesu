@@ -1907,6 +1907,20 @@ import IkesuFeatures
         return .object(fields)
     }
 
+    /// 長い題（60字）の組と、長い題（60字）・長い補足（80字）の普通の行。組の補足は空（モデルの決まり）
+    private func longTitleItem() -> JSONValue {
+        let title = String(repeating: "長い題", count: 20)
+        let note = String(repeating: "補足", count: 40)
+        let options: JSONValue = .array([
+            .object(["id": .string("g1"), "label": .string("任せる A"), "group": .string("g"), "group_label": .string(title), "choice_label": .string("A")]),
+            .object(["id": .string("g2"), "label": .string("任せる B"), "group": .string("g"), "group_label": .string(title), "choice_label": .string("B")]),
+            .object(["id": .string("o3"), "label": .string(title), "description": .string(note)]),
+        ])
+        guard case .object(var fields) = decisionItem("d0") else { return decisionItem("d0") }
+        fields["options"] = options
+        return .object(fields)
+    }
+
     /// 目印の枠（窓の座標）。出るまで待つ。無ければ nil
     private func markRect(_ id: String, in window: UIWindow) async -> CGRect? {
         _ = await testMarkAppears(id, in: window)
@@ -1964,6 +1978,32 @@ import IkesuFeatures
                 XCTAssertGreaterThanOrEqual(rect?.width ?? 0, 44, "\(size): \(id) の幅（1文字の題でも）")
             }
         }
+    }
+
+    /// 長い題・長い補足: 普通の文字では、組の開閉は行の右のまま、題は折り返して全部出る（高さで見る）。最大の文字では、開閉は行の下
+    func testLongTitlesWrapBesideTheToggleAtNormalTextAndStackAtLargest() async throws {
+        let (app, _, _, panel, voice) = try await fixture([longTitleItem()])
+        panel.open(id: app.store.items[0].id)
+        let normal = try mountDetail(app, panel, voice, width: 375, height: 900)
+        defer { normal.isHidden = true }
+        let rowRect = await markRect("mark.option.0", in: normal)
+        let row = try XCTUnwrap(rowRect)
+        let toggleRect = await markRect("mark.group.0", in: normal)
+        let toggle = try XCTUnwrap(toggleRect)
+        XCTAssertGreaterThanOrEqual(row.height, 60, "普通の文字: 長い題は2行以上に折り返す（1行に切らない）")
+        XCTAssertLessThanOrEqual(row.maxX, toggle.minX + 1, "普通の文字: 開閉は行の右にあり、重ならない")
+        XCTAssertLessThan(toggle.minY, row.maxY, "普通の文字: 開閉は行と同じ段")
+        let plainRect = await markRect("mark.option.1", in: normal)
+        let plain = try XCTUnwrap(plainRect)
+        XCTAssertGreaterThanOrEqual(plain.height, 100, "普通の文字: 長い題と長い補足が、両方とも全部出る")
+
+        let largest = try mountDetail(app, panel, voice, width: 375, height: 900, size: .accessibility5)
+        defer { largest.isHidden = true }
+        let row2Rect = await markRect("mark.option.0", in: largest)
+        let row2 = try XCTUnwrap(row2Rect)
+        let toggle2Rect = await markRect("mark.group.0", in: largest)
+        let toggle2 = try XCTUnwrap(toggle2Rect)
+        XCTAssertGreaterThanOrEqual(toggle2.minY, row2.maxY - 1, "最大の文字: 開閉は行の下に並ぶ")
     }
 
     /// 組の開閉の題: 閉じている時は「選択肢を開く」、開いている時は「選択肢を閉じる」（識別子は変えない）

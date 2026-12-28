@@ -7,6 +7,7 @@ import IkesuFeatures
 struct OptionRows: View {
     let detail: DecisionDetailModel
     let rows: [OptionRow]
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -23,11 +24,12 @@ struct OptionRows: View {
     @ViewBuilder
     private func optionRow(_ row: OptionRow, index: Int) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            // 横に入らない時（文字が大きい・幅が狭い）は、縦に並べる。両方を作るのは測るためで、画面に出るのは選んだ1つ
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 8) { rowParts(row, index: index) }
-                VStack(alignment: .leading, spacing: 8) { rowParts(row, index: index) }
-            }
+            // 並びは文字の大きさだけで決める（題や補足の長さでは決めない。ViewThatFits は1行の長さで測るため、長い題で縦になる）。
+            // 最大の文字だけ縦に並べ、それ以外は横（題は行の中で折り返す）
+            let layout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
+            layout { rowParts(row, index: index) }
             if let group = row.group {
                 ForEach(Self.openChoices(row, openGroup: detail.openGroup)) { keyed in
                     Button {
