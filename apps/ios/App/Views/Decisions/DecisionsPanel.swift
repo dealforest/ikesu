@@ -9,15 +9,18 @@ struct DecisionsPanel: View {
     let app: AppModel
     let panel: DecisionsPanelModel
     let voice: VoiceModel
+    /// パネルの高さ（帯の文の上限は、その3分の1）。測るまでは 0
+    @State private var panelHeight: CGFloat = 0
 
     var body: some View {
         Group {
             if app.ui.compactWidth {
-                DecisionsNarrowPanel(app: app, panel: panel, voice: voice)
+                DecisionsNarrowPanel(app: app, panel: panel, voice: voice, bannerLimit: panelHeight / 3)
             } else {
                 content
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 }
         .background(TestMark(id: "mark.decisions.panel"))
     }
 
@@ -25,7 +28,7 @@ struct DecisionsPanel: View {
     private var content: some View {
         VStack(spacing: 0) {
             topBar
-            PanelBanner(app: app)
+            PanelBanner(app: app, place: panel.detail == nil ? "list" : "detail", limit: panelHeight / 3)
             if let detail = panel.detail {
                 DecisionDetailView(app: app, detail: detail, voice: voice)
                     .id(ObjectIdentifier(detail))
@@ -39,9 +42,10 @@ struct DecisionsPanel: View {
     private var topBar: some View {
         HStack {
             let shownDetail = panel.detail != nil
+            let shown = panel.detail   // 描いた時の詳細。押した時に替わっていれば、古い操作として何もしない
             Button {
                 switch panel.back() {
-                case .toList: if let shown = panel.detail { panel.closeDetail(shown) }   // 詳細を閉じる入口は closeDetail(_:) の1つ
+                case .toList: if let shown { panel.closeDetail(shown) }   // 詳細を閉じる入口は closeDetail(_:) の1つ
                 case .nothing: app.setDecisionsShown(false)
                 case .closeSettings: app.closeSettings()
                 }

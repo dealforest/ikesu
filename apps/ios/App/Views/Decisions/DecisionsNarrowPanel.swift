@@ -9,12 +9,14 @@ struct DecisionsNarrowPanel: View {
     let app: AppModel
     let panel: DecisionsPanelModel
     let voice: VoiceModel
+    /// 帯の文の上限（パネルの高さの3分の1）。0 なら、まだ測っていない
+    var bannerLimit: CGFloat = 0
 
     var body: some View {
         let shown = panel.detail   // この回に出している詳細を覚える（閉じた時に、替わった後の詳細を閉じないため）
         NavigationStack {
             DecisionListView(panel: panel)
-                .safeAreaInset(edge: .top, spacing: 0) { PanelBanner(app: app) }
+                .safeAreaInset(edge: .top, spacing: 0) { PanelBanner(app: app, place: "list", limit: bannerLimit) }
                 .navigationTitle("判断待ち")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -34,7 +36,7 @@ struct DecisionsNarrowPanel: View {
                     if let detail = panel.detail {
                         DecisionDetailView(app: app, detail: detail, voice: voice)
                             .id(ObjectIdentifier(detail))
-                            .safeAreaInset(edge: .top, spacing: 0) { PanelBanner(app: app) }
+                            .safeAreaInset(edge: .top, spacing: 0) { PanelBanner(app: app, place: "detail", limit: bannerLimit) }
                     }
                 }
         }
