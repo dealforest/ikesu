@@ -304,6 +304,8 @@ func (s *Server) dispatchContext(ctx context.Context, req *api.Request) (respons
 		return s.notificationShowOffLoop(ctx, req)
 	case api.MethodPaneSnapshot:
 		return s.paneSnapshot(ctx, req)
+	case api.MethodSidebarList:
+		return s.sidebarListOffLoop(ctx, req)
 	case api.MethodClientViewList:
 		return api.Success(req.ID, s.clientViewList())
 	case api.MethodAgentStart:

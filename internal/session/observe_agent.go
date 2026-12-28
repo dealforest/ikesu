@@ -126,11 +126,12 @@ func ObserveProcessSession(agent, cwd string, start time.Time, job platform.Fore
 	return "", false
 }
 
-// openedCodexFiles returns the files of the whole job. ok is false when those of
-// any process cannot be told: it may have another conversation open. paths are
-// then those that could be read.
+// openedCodexFiles returns the files of the whole job. ok is false when the
+// foreground job listing is incomplete or the files of any process cannot be
+// told: another conversation may be open. paths are then those that could be
+// read.
 func openedCodexFiles(job platform.ForegroundJob, open func(pid int) ([]string, bool)) (paths []string, ok bool) {
-	ok = true
+	ok = !job.Incomplete
 	for _, process := range job.Processes {
 		opened, all := open(process.PID)
 		paths, ok = append(paths, opened...), ok && all
@@ -219,6 +220,9 @@ func observeCodexFiles(root, cwd string, start time.Time, opened []string) (stri
 // file-observed or reported id. All candidate processes must agree on one
 // id or the observation is ambiguous.
 func ObserveCmdline(job platform.ForegroundJob) (string, bool) {
+	if job.Incomplete {
+		return "", false
+	}
 	found := ""
 	for _, pr := range job.Processes {
 		if id, native, ok := ObserveNativeResume(pr); native {

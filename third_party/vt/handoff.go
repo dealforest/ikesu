@@ -3,6 +3,7 @@ package vt
 import (
 	"bytes"
 	"encoding/gob"
+	"errors"
 	"fmt"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
@@ -29,6 +30,7 @@ type screenTransfer struct {
 	Width, Height           int
 	Cells                   []uv.Line
 	History                 []uv.Line
+	CompactHistory          []byte
 	HistoryLimit, ByteLimit int
 	ByteLimited             bool
 	Cursor, Saved           Cursor
@@ -54,6 +56,17 @@ type terminalTransfer struct {
 // MarshalHandoff captures terminal state rather than replaying terminal output.
 // Incomplete sequences are restored into the parser without replaying effects.
 func (e *Emulator) MarshalHandoff() ([]byte, error) {
+	return e.marshalHandoff(false)
+}
+
+// MarshalHandoffCompact captures terminal state using the compact binary
+// scrollback representation when history is non-empty, avoiding full-cell
+// expansion and gob reflection over scrollback lines.
+func (e *Emulator) MarshalHandoffCompact() ([]byte, error) {
+	return e.marshalHandoff(true)
+}
+
+func (e *Emulator) marshalHandoff(compactHistory bool) ([]byte, error) {
 	t := terminalTransfer{Alternate: e.scr == &e.scrs[1], Modes: e.modes, Colors: e.colors,
 		DefaultFg: e.defaultFg, DefaultBg: e.defaultBg, DefaultCur: e.defaultCur, Fg: e.fgColor, Bg: e.bgColor, Cur: e.curColor,
 		Charsets: e.charsets, GL: e.gl, GR: e.gr, GSingle: e.gsingle, Keyboard: len(e.keyboard.Stack), KeyboardState: &e.keyboard, Last: e.lastChar, Grapheme: e.grapheme,
@@ -68,7 +81,11 @@ func (e *Emulator) MarshalHandoff() ([]byte, error) {
 		if i == 1 && s.buf == nil {
 			s = NewScreen(e.scrs[0].Width(), e.scrs[0].Height())
 		}
-		t.Screens[i] = transferScreen(s)
+		scr, err := transferScreenWithMode(s, compactHistory)
+		if err != nil {
+			return nil, err
+		}
+		t.Screens[i] = scr
 	}
 	var b bytes.Buffer
 	err := gob.NewEncoder(&b).Encode(t)
@@ -85,6 +102,28 @@ func transferScreen(s *Screen) screenTransfer {
 	return v
 }
 
+func transferScreenWithMode(s *Screen, compactHistory bool) (screenTransfer, error) {
+	if !compactHistory {
+		return transferScreen(s), nil
+	}
+	v := screenTransfer{Width: s.Width(), Height: s.Height(), Cursor: s.cur, Saved: s.saved, Scroll: s.scroll, HistoryLimit: s.scrollback.maxLines, ByteLimited: s.scrollback.byteLimited, ByteLimit: s.scrollback.maxBytes}
+	for y := 0; y < s.Height(); y++ {
+		v.Cells = append(v.Cells, s.buf.Line(y))
+	}
+	if s.scrollback.Len() > 0 {
+		compact, err := encodeCompactHistory(s.scrollback)
+		if errors.Is(err, errCompactHistoryUnsupported) {
+			v.History = s.scrollback.Lines()
+			return v, nil
+		}
+		if err != nil {
+			return screenTransfer{}, err
+		}
+		v.CompactHistory = compact
+	}
+	return v, nil
+}
+
 func (e *Emulator) UnmarshalHandoff(data []byte) error {
 	var t terminalTransfer
 	if err := gob.NewDecoder(bytes.NewReader(data)).Decode(&t); err != nil {
@@ -93,6 +132,9 @@ func (e *Emulator) UnmarshalHandoff(data []byte) error {
 	for i, v := range t.Screens {
 		if v.Width <= 0 || v.Height <= 0 || len(v.Cells) != v.Height {
 			return fmt.Errorf("invalid terminal handoff dimensions")
+		}
+		if v.CompactHistory != nil && len(v.History) > 0 {
+			return fmt.Errorf("conflicting compact and legacy terminal handoff history")
 		}
 		if i == 1 && !t.Alternate && v.Width == t.Screens[0].Width && v.Height == t.Screens[0].Height && reflect.DeepEqual(v, transferScreen(NewScreen(v.Width, v.Height))) {
 			e.scrs[i] = Screen{cb: &e.cb}
@@ -106,18 +148,26 @@ func (e *Emulator) UnmarshalHandoff(data []byte) error {
 			s.writeScreenLine(y, line)
 		}
 		s.cur, s.saved, s.scroll = v.Cursor, v.Saved, v.Scroll
-		ring := v.HistoryLimit
-		if v.ByteLimited {
-			// A byte budget allows limit/24 rows; start at the imported size and
-			// let pushes double the ring as a freshly spawned pane does.
-			ring = max(1, min(ring, len(v.History)))
-		}
-		s.scrollback = NewScrollback(ring)
-		if v.ByteLimited {
-			s.scrollback.SetMaxBytes(v.ByteLimit)
-		}
-		for _, line := range v.History {
-			s.scrollback.Push(line)
+		if v.CompactHistory != nil {
+			sb, err := decodeCompactHistory(v.CompactHistory, v.HistoryLimit, v.ByteLimited, v.ByteLimit)
+			if err != nil {
+				return err
+			}
+			s.scrollback = sb
+		} else {
+			ring := v.HistoryLimit
+			if v.ByteLimited {
+				// A byte budget allows limit/24 rows; start at the imported size and
+				// let pushes double the ring as a freshly spawned pane does.
+				ring = max(1, min(ring, len(v.History)))
+			}
+			s.scrollback = NewScrollback(ring)
+			if v.ByteLimited {
+				s.scrollback.SetMaxBytes(v.ByteLimit)
+			}
+			for _, line := range v.History {
+				s.scrollback.Push(line)
+			}
 		}
 		e.scrs[i] = *s
 		e.scrs[i].cb = &e.cb

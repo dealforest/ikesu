@@ -106,13 +106,13 @@ func (a *App) applyLocalAgyObservations() {
 			if entry.key != r.key {
 				continue
 			}
-			if r.failed {
+			if r.failed || job.Incomplete {
 				entry.retry.Fail()
 			} else {
 				entry.retry.Complete()
 			}
 			a.localAgySeen[r.pid] = entry
-			if !r.found {
+			if !r.found || job.Incomplete {
 				continue
 			}
 			a.localAgyGroup[r.pid] = r.group

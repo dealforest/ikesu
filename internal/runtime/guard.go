@@ -111,11 +111,8 @@ func (s *Supervisor) RebindGuardSocket(socket string) error {
 		if p.guard == nil {
 			continue
 		}
-		checkpoint, err := p.guard.Checkpoint()
+		checkpoint, err := p.guard.RebindSocketWithCheckpoint(socket)
 		if err != nil {
-			return rollbackGuardCheckpoints(changed, err)
-		}
-		if err = p.guard.RebindSocket(socket); err != nil {
 			return rollbackGuardCheckpoints(changed, err)
 		}
 		changed = append(changed, GuardCheckpoint{p.guard, checkpoint})

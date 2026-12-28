@@ -293,6 +293,10 @@ func cloneConfig(c Config) Config {
 	return c
 }
 func (a *Assets) sync(agent string) error {
+	return a.syncWithRuntime(agent, false)
+}
+
+func (a *Assets) syncWithRuntime(agent string, runtimePublished bool) error {
 	if a.closed {
 		return nil
 	}
@@ -317,11 +321,13 @@ func (a *Assets) sync(agent string) error {
 	if e := os.MkdirAll(filepath.Dir(a.MarkerPath), 0700); e != nil {
 		return a.setIssue(e.Error())
 	}
-	if err := os.MkdirAll(filepath.Dir(a.RuntimePath()), 0700); err != nil {
-		return a.setIssue(err.Error())
-	}
-	if err := a.publishRuntime(); err != nil {
-		return a.setIssue(err.Error())
+	if !runtimePublished {
+		if err := os.MkdirAll(filepath.Dir(a.RuntimePath()), 0700); err != nil {
+			return a.setIssue(err.Error())
+		}
+		if err := a.publishRuntime(); err != nil {
+			return a.setIssue(err.Error())
+		}
 	}
 	// Publish only after all forwarding entries exist. Repair deleted assets
 	// even when the detected agent has not changed.
@@ -329,10 +335,6 @@ func (a *Assets) sync(agent string) error {
 		s := shimScript(a.identity(), a.RuntimePath(), cmd)
 		path := filepath.Join(a.Bin, cmd)
 		if e := writeGenerated(path, []byte(s), 0700); e != nil {
-			_ = a.remove()
-			return a.setIssue(e.Error())
-		}
-		if e := os.Chmod(path, 0700); e != nil {
 			_ = a.remove()
 			return a.setIssue(e.Error())
 		}
