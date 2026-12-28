@@ -295,6 +295,51 @@ import IkesuProtocol
             }
         }
     }
+
+    /// 入力欄にフォーカスがある時の「キーボードを閉じる」（本物の ScreenView）: 端末と重なるのは少しだけ（縦は 2pt 以下・低い場所は 4pt 以下）。
+    /// 左 2pt の外・上 1pt の上の点は「閉じる」に当たらない（端末か取っ手）。全部のキー（📎 を含む）とは重ならない
+    func testHideButtonOverlapsTheTerminalOnlySlightly() async throws {
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        let cases: [(name: String, limit: CGFloat, make: (ScreenModels) -> AnyView)] = [
+            ("縦", 2, { m in AnyView(self.screen(m).frame(width: 393, height: 852).ignoresSafeArea()) }),
+            ("低い", 4, { m in
+                pad ? AnyView(self.screen(m).frame(width: 820, height: 399).ignoresSafeArea())
+                    : AnyView(self.screen(m).frame(width: 852, height: 390).ignoresSafeArea().environment(\.verticalSizeClass, .compact))
+            }),
+        ]
+        for c in cases {
+            window?.isHidden = true
+            let m = ScreenModels(app: app)
+            m.keys.open = true
+            window = try mountForTest(c.make(m))
+            try await waitFor { self.findTerminal(self.window)?.gridSize.rows ?? 0 > 0 }
+            let field = try XCTUnwrap(findField(window), "入力欄が出る")
+            field.becomeFirstResponder()
+            let hideFound = await testMarkAppears("mark.screen.keyboard.hide", in: window)
+            let hideMark = try XCTUnwrap(hideFound, "\(c.name): フォーカスの後に「キーボードを閉じる」が出る")
+            let term = try XCTUnwrap(findTerminal(window), "端末が出る")
+            let hide = hideMark.convert(hideMark.bounds, to: window)
+            let termFrame = term.convert(term.bounds, to: window)
+            let overlap = termFrame.maxY - hide.minY
+            XCTAssertLessThanOrEqual(overlap, c.limit, "\(c.name): 「閉じる」が端末に \(overlap) 重なる（上限 \(c.limit)）")
+            // 全部のキー（📎 を含む）と重ならない（当たりの重なりは端末だけ）
+            for key in allMarks(window, prefix: "mark.screen.key.") + allMarks(window, prefix: "mark.screen.enter") {
+                let f = key.convert(key.bounds, to: window)
+                XCTAssertFalse(hide.intersects(f), "\(c.name): 「閉じる」が \(key.accessibilityIdentifier ?? "") と重なる（閉じる \(hide)・キー \(f)）")
+            }
+            // 左 2pt の外と、上 1pt の上は、「閉じる」に当たらない（端末か取っ手）
+            for probe in [CGPoint(x: hide.minX - 2, y: hide.midY), CGPoint(x: hide.midX, y: hide.minY - 1)] {
+                let hit = window.hitTest(probe, with: nil)
+                XCTAssertFalse(hit?.isDescendant(of: hideMark) ?? false, "\(c.name): \(probe) が「閉じる」に当たった")
+            }
+        }
+    }
+
+    private func findField(_ view: UIView) -> UIView? {
+        if view is UITextField || view is UITextView { return view }
+        for s in view.subviews { if let f = findField(s) { return f } }
+        return nil
+    }
 }
 
 /// 試験の高さを、窓の中で変えるための箱（変えると、載せた画面が測り直す）
