@@ -67,7 +67,7 @@ struct ScreenToolbar: View {
                     .padding(.horizontal, 10)
                     .frame(minWidth: 36, minHeight: 36)   // 名前が1文字でも、指で押せる広さにする
                     .glassEffect(.regular.interactive(), in: .capsule)
-                .background(TestMark(id: "mark.screen.machine"))
+                    .background(TestMark(id: "mark.screen.machine"))
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(.rect)
             }
@@ -140,7 +140,7 @@ struct ScreenToolbar: View {
             .frame(minWidth: 36, minHeight: 36)
             .padding(.horizontal, 10)
             .glassEffect(.regular.interactive(), in: .capsule)
-                .background(TestMark(id: "mark.screen.bell"))
+            .background(TestMark(id: "mark.screen.bell"))
             .frame(minWidth: 44, minHeight: 44)
             .contentShape(.rect)
         }
