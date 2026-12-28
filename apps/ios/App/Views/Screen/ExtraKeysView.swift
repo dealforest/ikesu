@@ -29,8 +29,9 @@ struct ExtraKeysView: View {
                 pageButton.fixedSize()
                 hideButton
             }
+            .padding(.bottom, 4)   // 入力の段との間（帯は、今の高さのまま）
         } else {
-            VStack(spacing: KeyLayout.spacing) {   // 段と段の間は、キーの横の間と同じ（4）
+            VStack(spacing: 0) {   // 段と段の間は 0（見た目の間は、キーの塗りの上下 2 ずつ。当たりは切れ目なく 44）
                 HStack(spacing: 6) {   // 取っ手と、「キーボードを閉じる」は、別の区画（当たりが重ならない）
                     handle.frame(maxWidth: .infinity)
                     hideButton
@@ -44,11 +45,10 @@ struct ExtraKeysView: View {
                     }
                 }
             }
+            // 取っ手と次の段の間は、取っ手の下の余白に入れる（帯は、閉じている時も下に 4 要る）。キーの段の下は、入力の段との間 2（塗りが下に 2 空くので、見た目は 4）
+            .padding(.bottom, isStrip ? 4 : (keys.open ? 2 : 0))
         }
     }
-
-    /// 段の表示の取っ手の文字の上の余白（盆の上の余白 0 と合わせて、今の文字の位置）
-    static let handleTop: CGFloat = 10
 
     private var handle: some View {
         Button {
@@ -60,8 +60,8 @@ struct ExtraKeysView: View {
                 .foregroundStyle(mods.isEmpty ? Color.primary : Color.accentColor)   // 緑は、待っている修飾キーの時だけ
                 .lineLimit(isStrip && keys.open ? 2 : 1)
                 .minimumScaleFactor(ExtraKeyButton.smallestScale)
-                .padding(.top, isStrip ? 4 : Self.handleTop)   // 段の表示は、盆の上の縁まで当たりを広げる（帯の表示は今の 4 のまま）
-                .padding(.bottom, 4)
+                .padding(.top, 4)
+                .padding(.bottom, isStrip ? 4 : 8)   // 下の 4 は、取っ手と次の段の間（段の表示）
                 .frame(minWidth: 44, maxWidth: .infinity, minHeight: isStrip && keys.open ? 40 : nil)
                 .contentShape(Rectangle())
         }
@@ -74,7 +74,7 @@ struct ExtraKeysView: View {
 
     private func keyButtons(_ row: [ExtraKey]) -> some View {
         ForEach(row, id: \.label) { key in
-            ExtraKeyButton(key: key, keys: keys, identifier: "screen.key.\(key.label)", spokenName: key.label == "⏎" ? "PC に Enter を送る" : nil, low: low)
+            ExtraKeyButton(key: key, keys: keys, identifier: "screen.key.\(key.label)", spokenName: key.label == "⏎" ? "PC に Enter を送る" : nil, low: low, inset: low ? 0 : 2)
         }
     }
 
@@ -89,7 +89,7 @@ struct ExtraKeysView: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(ExtraKeyButton.smallestScale)
-                .frame(minWidth: 44, maxWidth: .infinity, minHeight: 40)
+                .frame(minWidth: 44, maxWidth: .infinity, minHeight: isStrip ? 40 : 44)   // 当たりは 44（段の表示）。帯の表示は今の 40 のまま
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -103,8 +103,9 @@ struct ExtraKeysView: View {
         if let hideKeyboard {
             Button(action: hideKeyboard) {
                 Image(systemName: "keyboard.chevron.compact.down")
+                    .font(.callout)
                     .foregroundStyle(.primary)
-                    .frame(minWidth: 44, minHeight: 44)   // 当たりは 44（押しにくい取っ手の横の印を、そのまま当たりにしない）
+                    .frame(minWidth: 44, minHeight: 28)   // 当たりは幅 44・高さ 28（HIG の最小）。取っ手の段の高さを広げない
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -153,6 +154,8 @@ struct ExtraKeyButton: View {
     var spokenName: String?
     /// 縦が短い場所（横向きの iPhone・低い iPad の窓）。高さ 40（ほかは 44）
     var low = false
+    /// 地（塗り）を、当たりの上下から空ける量。当たりは 44 のまま、塗りだけ 40 にする（見た目の間）
+    var inset: CGFloat = 0
     @State private var press: HeldKey
     @GestureState private var touching = false
     /// 名前を、キーの幅に入れるために縮めてよい割合（「CT…」のように欠けると、どのキーか分からない）
@@ -161,13 +164,14 @@ struct ExtraKeyButton: View {
     static let largestType = DynamicTypeSize.accessibility3
 
     init(key: ExtraKey, keys: ExtraKeysModel, identifier: String?, title: String? = nil, spokenName: String? = nil,
-         low: Bool = false, press: HeldKey = HeldKey()) {
+         low: Bool = false, inset: CGFloat = 0, press: HeldKey = HeldKey()) {
         self.key = key
         self.keys = keys
         self.identifier = identifier
         self.title = title
         self.spokenName = spokenName
         self.low = low
+        self.inset = inset
         _press = State(initialValue: press)
     }
 
@@ -180,10 +184,9 @@ struct ExtraKeyButton: View {
             .font(.callout)
             .lineLimit(1)
             .minimumScaleFactor(Self.smallestScale)   // 狭い列の CTRL・BKSP を、2行にしない・途中で切らない
-            .frame(maxWidth: .infinity, minHeight: low ? 40 : 44)
+            .frame(maxWidth: .infinity, minHeight: (low ? 40 : 44) - 2 * inset)   // 塗りの高さ。当たりは下の padding で 44 になる
             .foregroundStyle(pending ? Color.black : Color.primary)
             .background(RoundedRectangle(cornerRadius: GlassShape.key).fill(fill(pending: pending)))
-            .contentShape(Rectangle())
             .overlay(alignment: .top) {
                 if let bubble = keys.bubble, bubble.key == key, let popup = bubble.key.popupLabel {
                     Text(popup)
@@ -196,6 +199,8 @@ struct ExtraKeyButton: View {
                         .visualEffect { content, proxy in content.offset(y: -proxy.size.height - 8) }   // 文字の大きさによらず、キーのすぐ上に出す（キーに重ねると、指で隠れる）
                 }
             }
+            .padding(.vertical, inset)
+            .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .local)
                     .updating($touching) { _, state, _ in state = true }
