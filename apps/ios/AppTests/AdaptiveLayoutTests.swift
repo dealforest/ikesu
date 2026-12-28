@@ -410,13 +410,17 @@ private func pickerItem(_ id: String) -> JSONValue {
         }
         await detail.addAttachment(load: { png })
         XCTAssertEqual(detail.draft.images.count, 1, "（前提）添付が1枚入っている")
+        // 取得を始めておく（閉じると取り消される取得）。media_fetch が PC へ出るのを待つ
+        let fetchOpened = app.media.open(source: "A", locator: .path("/p0"), kind: .image, name: "p0.png", decisionId: detail.decisionId)
+        XCTAssertTrue(fetchOpened, "（前提）取得が始まる")
+        try await waitFor { link.sent.contains { $0["type"]?.stringValue == "media_fetch" } }
         let beforeMediaCancel = link.sent.filter { $0["type"]?.stringValue == "media_cancel" }.count
 
         // 狭い → 広い → 狭い（間隔の分だけ待って、戻す）
         box.width = .regular
         if let n = renders {
-            // 描画の回数で間を取る（描き直しを n 回待つ。その間に閉じる知らせが届くかを見る）
-            for _ in 0..<n { await settle() }
+            // 描画の回数で間を取る。1回の描画は、広い幅になったのを待ってから戻す（時間では待たない）
+            if n == 1 { try await waitFor { !app.ui.compactWidth } } else { for _ in 0..<n { await settle() } }
         } else if let ms = delayMs { try await Task.sleep(for: .milliseconds(ms)) } else { await Task.yield() }
         box.width = .compact
         try await Task.sleep(for: .milliseconds(800))   // 遅れて届く「閉じた」の知らせを待つ（0.5 秒ほどで届く）
@@ -444,6 +448,30 @@ private func pickerItem(_ id: String) -> JSONValue {
     func testRapidFlipAt150msKeepsDetail() async throws { try await runRapidFlip(delayMs: 150) }
     func testRapidFlipAt300msKeepsDetail() async throws { try await runRapidFlip(delayMs: 300) }
     func testRapidFlipAt600msKeepsDetail() async throws { try await runRapidFlip(delayMs: 600) }
+    /// 幅を替える前の「閉じた」の Binding（A の時に作った物）を、B に替わった後に書いても、B は残る（今の詳細は閉じない）
+    /// 壊し方: narrowDetailBinding の閉じる処理を「今の詳細を閉じる」に変えると、B が閉じて落ちる
+    func testOldDetailBindingAfterSwitchKeepsNewDetail() async throws {
+        let (app, w) = startedApp()
+        let link = try await addOperable(app, w, machineOf("A"))
+        held.append(app)
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([pickerItem("d0"), pickerItem("d1")])])))
+        try await waitFor { app.store.items.count == 2 }
+        let panel = DecisionsPanelModel(app: app)
+        held.append(panel)
+        let screen = ScreenModel(app: app)
+        held.append(screen)
+        app.setDecisionsShown(true)
+        screen.panelLayoutChanged(shown: true, compactWidth: true)
+        panel.open(id: app.store.items[0].id)
+        let a = try XCTUnwrap(panel.detail)
+        let bindingA = narrowDetailBinding(app: app, panel: panel, shown: a)
+        panel.open(id: app.store.items[1].id)
+        let b = try XCTUnwrap(panel.detail)
+        XCTAssertFalse(a === b, "（前提）B に替わった")
+        bindingA.wrappedValue = false   // A の「閉じた」が、遅れて届いた
+        XCTAssertTrue(panel.detail === b, "A の「閉じた」で、B が閉じた")
+    }
+
     func testRapidFlipAfter0RendersKeepsDetail() async throws { try await runRapidFlip(delayMs: nil, renders: 0) }
     func testRapidFlipAfter1RenderKeepsDetail() async throws { try await runRapidFlip(delayMs: nil, renders: 1) }
     func testRapidFlipAfter2RendersKeepsDetail() async throws { try await runRapidFlip(delayMs: nil, renders: 2) }
