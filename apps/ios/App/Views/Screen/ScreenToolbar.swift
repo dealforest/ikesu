@@ -20,6 +20,7 @@ struct ScreenToolbar: View {
             HStack(spacing: 8) {
                 menuButton
                 machineButton
+                    .layoutPriority(typeSize.isAccessibilitySize ? 1 : 0)   // 特に大きい文字では、PC 名を先に広げる（スペース名と半分ずつだと「…」だけになる）
                 middle
                 bellButton
             }
@@ -50,6 +51,7 @@ struct ScreenToolbar: View {
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .fixedSize()   // PC 名が広がっても縮まない（縮むと、絵が丸い地からはみ出す）
         .accessibilityLabel("スペース一覧")
         .accessibilityIdentifier("screen.menu")
         .background(TestMark(id: "mark.screen.hit.menu"))

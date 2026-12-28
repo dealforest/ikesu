@@ -64,8 +64,8 @@ import IkesuLink
 
     /// 画面を窓に載せ、端末の大きさが決まって開き直した画面を開いて、スペース名（PC が送る panes の文）を届ける。
     /// 載せる前に届けた名前は、開き直しの間は表示から消える
-    private func mountOpenedScreen(space: String) async throws -> UIWindow {
-        let window = try mountScreen()
+    private func mountOpenedScreen(space: String, category: UIContentSizeCategory? = nil) async throws -> UIWindow {
+        let window = try mountScreen(category: category)
         try await waitFor { self.link.sent.filter { $0["type"]?.stringValue == "screen_open" }.count >= 2 }
         link.emit(.message(jmsg("screen_opened", ["screen": .int(2)])))
         try await waitFor { self.app.screen.screenId == 2 }
@@ -105,6 +105,28 @@ import IkesuLink
         if let t = view as? TerminalHostView { return t }
         for sub in view.subviews { if let t = findTerminal(sub) { return t } }
         return nil
+    }
+
+    /// 特に大きい文字でも、PC 名は「…」だけにならない: スペース名があっても、PC 名の地は 140 より広い（最大の文字で、2文字と「…」と余白が入る幅）。
+    /// 4つの物は、窓の中に収まる
+    func testMachineNameStaysReadableAtAccessibilitySizes() async throws {
+        for category in [UIContentSizeCategory.accessibilityMedium, .accessibilityExtraLarge, .accessibilityExtraExtraExtraLarge] {
+            try await prepare(machine: "開発用の MacBook Pro")
+            let window = try await mountOpenedScreen(space: "長いスペース名 " + String(repeating: "い", count: 20), category: category)
+            defer { window.isHidden = true }
+            let found = await testMarkAppears("mark.screen.machine", in: window)
+            let machine = try XCTUnwrap(found, "\(category.rawValue): PC 名が出る")
+            XCTAssertGreaterThan(machine.bounds.width, 140, "\(category.rawValue): PC 名が「…」だけにならない")
+            let menuFound = await testMarkAppears("mark.screen.menu", in: window)
+            let menu = try XCTUnwrap(menuFound, "\(category.rawValue): ≡ が出る")
+            let glyph = UIImage(systemName: "line.3.horizontal", withConfiguration: UIImage.SymbolConfiguration(
+                font: .preferredFont(forTextStyle: .title3, compatibleWith: UITraitCollection(preferredContentSizeCategory: category))))
+            XCTAssertGreaterThanOrEqual(menu.bounds.width, (glyph?.size.width ?? .infinity) + 8, "\(category.rawValue): ≡ の絵が、丸い地からはみ出さない")
+            let bellFound = await testMarkAppears("mark.screen.bell", in: window)
+            let bell = try XCTUnwrap(bellFound, "\(category.rawValue): ベルが出る")
+            XCTAssertLessThanOrEqual(machine.convert(machine.bounds, to: window).maxX, bell.convert(bell.bounds, to: window).minX, "\(category.rawValue): PC 名がベルに重ならない")
+            XCTAssertLessThanOrEqual(bell.convert(bell.bounds, to: window).maxX, window.bounds.width + 0.5, "\(category.rawValue): ベルが窓の中")
+        }
     }
 
     /// どの文字の大きさでも、≡・PC 名・ベルの丸い地は、上の安全領域より下から始まり、端末の上の端までに収まる（上下が切れない）。
