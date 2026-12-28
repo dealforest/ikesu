@@ -296,4 +296,37 @@ import IkesuProtocol
                                   "縦に並んだ次のキーが、すき間なく続いていない（上 \(upper)）")
         XCTAssertEqual(lower.minY, upper.maxY, accuracy: 0.5)
     }
+
+    /// 低い場所（低い iPad の窓・横向きの iPhone）では、文字を最大にしても下の段は accessibility1 の時と同じ大きさ（1段の幅は、その上限を前提に決めている）。
+    /// 上の帯は今のまま（この試験は下の段だけを見る）
+    func testLowBottomAreaKeepsItsSizeAtTheLargestType() async throws {
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        func bottomFrames(_ size: DynamicTypeSize) async throws -> [String: CGRect] {
+            window?.isHidden = true
+            let m = ScreenModels(app: app)
+            m.keys.open = true
+            // iPad は列の高さ 399（低い窓）。iPhone は横向きの道（縦が短い）で低い場所にする
+            let base = screen(m).ignoresSafeArea().environment(\.dynamicTypeSize, size)
+            window = try mountForTest(pad ? AnyView(base.frame(width: 390, height: 399))
+                                          : AnyView(base.frame(width: 852, height: 390).environment(\.verticalSizeClass, .compact)))
+            try await waitFor { self.allMarks(self.window, prefix: "mark.screen.key.").count >= 3 }
+            try await Task.sleep(for: .milliseconds(300))
+            var out: [String: CGRect] = [:]
+            for v in allMarks(window, prefix: "mark.screen.") {
+                guard let id = v.accessibilityIdentifier,
+                      id.hasPrefix("mark.screen.key") || id == "mark.screen.enter" || id == "mark.screen.keyboard.hide" else { continue }
+                out[id] = v.convert(v.bounds, to: window)
+            }
+            return out
+        }
+        let small = try await bottomFrames(.accessibility1)
+        let large = try await bottomFrames(.accessibility5)
+        XCTAssertGreaterThanOrEqual(small.count, 3, "下の段の目印が足りない（\(small.count)）")
+        XCTAssertEqual(Set(large.keys), Set(small.keys), "最大の文字で、下の段の目印の組が変わった")
+        for (id, frame) in small {
+            guard let other = large[id] else { continue }
+            XCTAssertEqual(other.width, frame.width, accuracy: 0.5, "\(id): 最大の文字で幅が変わった（上限 accessibility1 の時 \(frame.width)・最大 \(other.width)）")
+            XCTAssertEqual(other.height, frame.height, accuracy: 0.5, "\(id): 最大の文字で高さが変わった")
+        }
+    }
 }
