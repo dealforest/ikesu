@@ -382,6 +382,27 @@ import IkesuProtocol
         }
     }
 
+    /// ベルの2つの状態（閉じている → 1件で直に詳細が開く／出ている → ベルで閉じる）。出ている間は PC へキー（0x71）が届かない（L3 と同じ確かめ）。ベルで閉じたら、出し入れは1回ずつ
+    func testBellOpenAndCloseSendNoKeysToPc() async throws {
+        widthBox.width = .compact   // 狭い幅（シート）。広い幅では、パネルは端末と並ぶので、キーの守りの対象ではない（L3 と同じ前提）
+        pcA.emit(.message(jmsg("snapshot", ["decisions": .array([decisionJSON("d0")])])))
+        try await waitFor { self.app.store.items.count == 1 }
+
+        models.panel.bellTapped()
+        // 前提: 詳細が窓に描かれている（描かれる前に打つと、まだ端末が第一応答者で、判定の前提が違う）
+        let answerUp = await testMarkAppears("mark.decisions.answer", in: window)
+        XCTAssertNotNil(answerUp, "（前提）1件のベルで、詳細が窓に出ている")
+        try await assertNoQWhileShown("ベル（1件で詳細が直に開いている）") {
+            self.app.ui.showDecisions && self.models.panel.detail != nil
+        }
+
+        models.panel.bellTapped()
+        XCTAssertFalse(app.ui.showDecisions, "出ている時のベルで、パネルが閉じる（1回）")
+        XCTAssertNil(models.panel.detail, "閉じたら詳細も無い")
+        await settle()
+        XCTAssertEqual(qCount(pcA), 0, "ベルで閉じただけでは、キーは送られない")
+    }
+
     /// L4（ikesu のメニュー）: PC が出した一覧（メニュー）→ 0 通。
     /// ScreenSession.input は、進めている最中（メニュー）は .held を返す（PC へ送らない）。画面の止める値（上に出ている）と、この二重の守り（進めている最中は .held）の両方で止まる。
     func testL4NativeMenuGetsNoQ() async throws {
