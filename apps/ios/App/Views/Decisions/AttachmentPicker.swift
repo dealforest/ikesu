@@ -27,8 +27,8 @@ struct AttachmentSection: View {
                 }
                 .task(id: item.id) { await makeThumbnail(item) }
             }
-            .onChange(of: items) { _, now in
-                let live = Set(now.map(\.id))
+            .onChange(of: items.map(\.id)) { _, now in   // 並びの id だけを比べる（写真の中身は比べない。コメントを打つたびに比べ直さない）
+                let live = Set(now)
                 thumbnails = thumbnails.filter { live.contains($0.key) }
             }
             if detail.removed != nil {
