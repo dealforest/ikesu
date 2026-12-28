@@ -22,10 +22,7 @@ final class S10ReconnectTests: E2ECase {
         // 行 1: 画面が開くのを待ってから、ベル → 行 → 本文を見る → 回答が押せる
         try fixtures.ask("s10")
         XCTAssertTrue(try fixtures.waitForPending(title: spec.title, pc: "A", within: 30), "判断待ち（s10）が一覧に出ない")
-        element(app, "screen.bell").tap()
-        let row = decisionRow(app, title: spec.title)
-        XCTAssertTrue(waitHittable(row, timeout: 20), "判断待ちの行が押せない")
-        row.tap()
+        XCTAssertTrue(openDecisionDetail(app, title: spec.title), "判断待ちの詳細が出ない")
         XCTAssertTrue(waitHittable(bodyMarker(spec.marker, in: app), timeout: 20), "本文の決まった文字が前に出ない")
         let answer = element(app, "decisions.answer")
         XCTAssertTrue(waitHittable(answer, timeout: 10) && answer.isEnabled, "回答のボタンが前に出て有効でない（認証の後）")

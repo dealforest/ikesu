@@ -23,11 +23,7 @@ final class S19RevokedTests: E2ECase {
         XCTAssertTrue(element(app, "mark.screen.accepts").waitForExistence(timeout: 30), "画面が次の入力を受けられる状態にならない")
         let bell = element(app, "screen.bell")
         XCTAssertTrue(element(app, "screen.bell.count").waitForExistence(timeout: 20), "件数（screen.bell.count）が出ない")
-        bell.tap()
-        XCTAssertTrue(element(app, "decisions.count").waitForExistence(timeout: 20), "ベルを押しても判断待ちの一覧が開かない")
-        let row = decisionRow(app, title: ask.title)
-        XCTAssertTrue(scrollIntoView(row, in: app), "判断待ちの行（decisions.row）が押せない")
-        row.tap()
+        XCTAssertTrue(openDecisionDetail(app, title: ask.title), "ベルから判断待ちの詳細が出ない")
         XCTAssertTrue(waitHittable(bodyMarker(ask.marker, in: app), timeout: 30),
                       "行を開いた後に、本文の決まった文字（\(ask.marker)）が出ない")
         XCTAssertTrue(waitHittable(element(app, "decisions.answer")), "取り消す前に、回答するが前に出ていない")

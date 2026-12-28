@@ -26,10 +26,9 @@ final class S08LifecycleTests: E2ECase {
         input.typeText("echo kept >> ~/s8.txt")  // 送らない
         try fixtures.ask("s8")
         XCTAssertTrue(try fixtures.waitForPending(title: specS8.title, pc: "A", within: 30), "判断待ち（s8）が一覧に出ない")
+        // 1件なので、ベルで詳細が直に出る（行は押さない。鍵の表示が出る）
         element(app, "screen.bell").tap()
-        let row = decisionRow(app, title: specS8.title)
-        XCTAssertTrue(waitHittable(row, timeout: 20), "判断待ちの行が押せない")
-        row.tap()
+        XCTAssertTrue(waitHittable(element(app, "decisions.unlock"), timeout: 20), "1件のベルで、詳細（鍵の表示）が直に出ない")
         XCTAssertTrue(waitHittable(bodyMarker(specS8.marker, in: app), timeout: 20), "認証の後に、本文の決まった文字が前に出ない")
 
         // 行 2: 認証を wait にして、ホームへ出て、PC 側で1件足して、戻る

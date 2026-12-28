@@ -165,10 +165,7 @@ final class S15SettingsTests: E2ECase {
     private func openDecisionsListOnly(_ app: XCUIApplication) {
         let count = app.descendants(matching: .any)["decisions.count"]
         if count.exists { return }
-        let bell = app.descendants(matching: .any)["screen.bell"]
-        XCTAssertTrue(bell.waitForExistence(timeout: 15), "ベル（screen.bell）が無い")
-        bell.tap()
-        XCTAssertTrue(waitHittable(app.descendants(matching: .any)["decisions.count"], timeout: 30), "判断待ちの一覧が開かない")
+        XCTAssertTrue(openDecisionList(app), "判断待ちの一覧が開かない")
     }
 
     /// 詳細 →「戻る」→ 一覧（一覧に戻る）

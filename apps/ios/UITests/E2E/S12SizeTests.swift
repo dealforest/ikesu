@@ -44,10 +44,7 @@ final class S12SizeTests: E2ECase {
         let spec = try XCTUnwrap(Fixtures.asks["s5-1"])
         try fixtures.ask("s5-1")
         XCTAssertTrue(try fixtures.waitForPending(title: spec.title, pc: "A", within: 30), "判断待ち（s5-1）が一覧に出ない")
-        element(app, "screen.bell").tap()
-        let row = decisionRow(app, title: spec.title)
-        XCTAssertTrue(waitHittable(row, timeout: 20), "判断待ちの行が押せない")
-        row.tap()
+        XCTAssertTrue(openDecisionDetail(app, title: spec.title), "判断待ちの詳細が出ない")
         let comment = element(app, "decisions.comment")
         XCTAssertTrue(waitHittable(comment, timeout: 20), "コメントの欄（decisions.comment）が押せない")
         comment.tap()
@@ -118,8 +115,7 @@ final class S12SizeTests: E2ECase {
         XCTAssertNotEqual(a, b, "向きを変えても、大きさを送らない")
 
         // (2) 横のままパネルを開き、値が変わるのを待つ（c）。パネルが並ぶと、端末は狭くなる
-        element(app, "screen.bell").tap()
-        XCTAssertTrue(waitHittable(element(app, "decisions.count"), timeout: 20), "パネルが前に出ない")
+        XCTAssertTrue(openDecisionList(app), "パネルが前に出ない")
         guard let c = waitForChangedSize(from: b, within: 30) else {
             XCTFail("パネルが並んだ後、ペインの大きさが変わらない（b: \(b)）")
             return
