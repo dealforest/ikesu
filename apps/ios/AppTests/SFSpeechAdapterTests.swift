@@ -154,6 +154,11 @@ struct DeadlineExceeded: Error {}
             return
         }
         let made = try XCTUnwrap(steps, "入っている部品は、認識器まで作れるはず")
+        // 認識器が持つ部品は1件だけで、製作に選んだ部品と同じ実体（同じ物）
+        let modules = await made.analyzer.modules
+        XCTAssertEqual(modules.count, 1, "認識器が持つ部品の数が1件ではない")
+        XCTAssertTrue(modules.first.map { ($0 as AnyObject) === (made.module as AnyObject) } == true,
+                      "認識器が持つ部品が、製作に選んだ部品と同じ実体ではない")
         // 製作した部品は、選んだ部品と同じ型（別の部品を選んで製作していないこと）
         switch pick {
         case .transcriber: XCTAssertTrue(made.module is SpeechTranscriber, "製作の部品が文字起こしではない")
