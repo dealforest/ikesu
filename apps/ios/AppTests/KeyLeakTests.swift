@@ -195,6 +195,57 @@ import IkesuProtocol
         }
     }
 
+    // MARK: U10 確かめの3行が出ている間（一覧で、打ちかけがあるまま別の PC を押した時）
+
+    /// PC へ送られた screen_input の通の数（どの文字でも）
+    private func inputCount(_ link: FakeLink) -> Int {
+        link.sent.filter { $0["type"]?.stringValue == "screen_input" }.count
+    }
+
+    /// 打ちかけを欄に入れ（editing: 欄を編集中にした後）、一覧で別の PC（b）を押して、確かめの3行を出す
+    private func showConfirm(editing: Bool) async throws {
+        if editing { models.input.fieldEditingBegan() }
+        models.input.changed("打ちかけ")
+        app.setMachineListShown(true)
+        let pressed = await testPress("screen.machine.PC b", in: window)
+        XCTAssertTrue(pressed, "前提: PC b の行を押せる")
+        try await waitFor { self.hasMark("mark.screen.machines.confirm") }
+    }
+
+    /// U10: 確かめが出ている（端末を選んでいる）→ 0x71 は A・B のどちらへも0通
+    func testU10ConfirmGetsNoQWhileTerminalIsChosen() async throws {
+        try await showConfirm(editing: false)
+        try await assertNoQWhileShown("U10 確かめ（端末を選んでいる）") {
+            self.hasMark("mark.screen.machines.confirm")
+        }
+    }
+
+    /// U10: 確かめが出ている（欄を編集した後）→ 0x71 は A・B のどちらへも0通
+    func testU10ConfirmGetsNoQAfterTheFieldWasEdited() async throws {
+        try await showConfirm(editing: true)
+        try await assertNoQWhileShown("U10 確かめ（欄を編集した後）") {
+            self.hasMark("mark.screen.machines.confirm")
+        }
+    }
+
+    /// U10: 確かめの「やめる」「切り替える」を押しても、PC へ入力の通は増えない（押す道具で押す）
+    func testU10ConfirmButtonsSendNoInput() async throws {
+        try await showConfirm(editing: true)
+        let aBefore = inputCount(pcA), bBefore = inputCount(pcB)
+        let cancelled = await testPress("screen.machines.cancel", in: window)
+        XCTAssertTrue(cancelled, "前提: やめるを押せる")
+        XCTAssertEqual(inputCount(pcA), aBefore, "やめる: PC A へ入力の通は増えない")
+        XCTAssertEqual(inputCount(pcB), bBefore, "やめる: PC B へ入力の通は増えない")
+
+        try await showConfirm(editing: true)
+        let aBefore2 = inputCount(pcA), bBefore2 = inputCount(pcB)
+        let confirmed = await testPress("screen.machines.confirm", in: window)
+        XCTAssertTrue(confirmed, "前提: 切り替えるを押せる")
+        try await waitFor { self.app.screen.source == "b" }
+        XCTAssertEqual(inputCount(pcA), aBefore2, "切り替える: PC A へ入力の通は増えない")
+        XCTAssertEqual(inputCount(pcB), bBefore2, "切り替える: PC B へ入力の通は増えない")
+    }
+
     /// L5: 📎 の選択が出ている → 0 通（📎 の入口は ScreenModels.onAttachment。キーの .pickFile が同じ入口を呼ぶ）
     func testL5AttachSheetGetsNoQ() async throws {
         models.onAttachment?()
