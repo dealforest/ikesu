@@ -160,7 +160,8 @@ struct MachineListSheet: View {
         }
     }
 
-    /// 「切り替える」: 今も同じ PC を見ていて、行き先がまだ一覧にある時だけ替える。違えば、確かめを消すだけ
+    /// 「切り替える」: 今も同じ PC を見ていて、行き先がまだ一覧にある時だけ替える。違えば、確かめを消すだけ。
+    /// 注: 試験では、onChange が先に消し、欄の文字・声も PC が替わると消えるので、この `from` の比べだけを外しても落ちない（二重の守り）
     private func confirm(_ p: Pending) {
         pending = nil
         guard app.screen.source == p.from, screen.machineChoices.contains(where: { $0.id == p.to }) else { return }
