@@ -147,14 +147,13 @@ struct HookRecognitionSteps: RecognitionSteps {
         for await _ in heard.stream { break }
         guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
         if sawSound.withLock({ $0 }) {
-            for (index, line) in try lines("speech.partials").enumerated() {
-                guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
-                // 2つ目の行の前に少し空ける（試験が、1つ目の文字が出てから2つ目に替わるのを見られるように）
-                if index > 0 { try await Task.sleep(for: .seconds(1)) }
-                try onPiece(VoicePiece(text: line, start: 0, end: nil, isFinal: false))
-            }
+            // 途中の文字は、入力が終わるまで見回る（行が増えた分だけ送る）。試験は、1つ目を画面で見てから2つ目を書き足せる
+            let watch = Task { try await self.sendNewPartials(onPiece) }
+            for await _ in inputsEnded.stream {}
+            // 録音が止まった・取り消された後は、見回りを必ず止めてから進む（次の録音に前の行を混ぜない）。止め忘れても画面の試験では分からない。ここで必ず止める
+            watch.cancel()
+            do { try await watch.value } catch is CancellationError {}
         }
-        for await _ in inputsEnded.stream {}
         guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
         // 確定: speech.segments（1行が i〜i+1 秒の1区間）が優先。無ければ speech（1区間）。どちらも無ければ、聞き取れなかったことにせず投げる
         if let segments = try contents("speech.segments") {
@@ -183,6 +182,20 @@ struct HookRecognitionSteps: RecognitionSteps {
             return try String(contentsOf: file, encoding: .utf8)
         } catch {
             throw SpeechFailure.failed("試験用の文字起こしの値を読めない")
+        }
+    }
+
+    /// 途中の文字の見回り: 0.1 秒ごとに speech.partials を見て、前に送った行の数より増えた分だけ送る。取り消し・入力の終わりで抜ける
+    private func sendNewPartials(_ onPiece: @escaping @Sendable (VoicePiece) throws -> Void) async throws {
+        var sent = 0
+        while !Task.isCancelled, !cancelled.withLock({ $0 }) {
+            let all = try lines("speech.partials")
+            while sent < all.count {
+                guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
+                try onPiece(VoicePiece(text: all[sent], start: 0, end: nil, isFinal: false))
+                sent += 1
+            }
+            try await Task.sleep(for: .milliseconds(100))
         }
     }
 

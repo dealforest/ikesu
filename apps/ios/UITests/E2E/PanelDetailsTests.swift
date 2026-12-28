@@ -129,13 +129,19 @@ final class PanelDetailsTests: E2ECase {
         // 途中の文字（ZZPARTIAL）は欄の下に出るだけで、コメントには入らない。確定は2行の区間を、つないだ文字になる
         let spoken = "panel-voice-text"
         defer { for name in ["speech.partials", "speech.segments"] { try? FileManager.default.removeItem(at: f.hooksDirectory.appendingPathComponent(name)) } }
-        try f.setHookFile("speech.partials", "ZZPARTIAL\nZZPARTIAL2")
+        try f.setHookFile("speech.partials", "ZZPARTIAL")
         try f.setHookFile("speech.segments", "panel-voice-\ntext\n")
         let commentBefore = (element(app, "decisions.comment").value as? String) ?? ""
         start.tap()
-        // 途中の文字は、録音が始まった直後から出る（1つ目を見逃さないように、押してすぐ見る）
+        // 途中の文字は、録音が始まった直後から出る。1つ目を画面で見てから、2つ目を書き足す（1つ目を見逃さないように、押してすぐ見る）
         let partial = element(app, "decisions.voice.partial")
         var seen: [String] = []
+        XCTAssertTrue(waitUntil(within: 15) {
+            let text = partial.exists ? partial.label : ""
+            if seen.last != text { seen.append(text) }
+            return text == "ZZPARTIAL"
+        }, "途中の文字の1つ目（ZZPARTIAL）が、判断待ちのコメントの欄の下に出ない: \(seen)")
+        try f.setHookFile("speech.partials", "ZZPARTIAL\nZZPARTIAL2")
         XCTAssertTrue(waitUntil(within: 15) {
             let text = partial.exists ? partial.label : ""
             if seen.last != text { seen.append(text) }

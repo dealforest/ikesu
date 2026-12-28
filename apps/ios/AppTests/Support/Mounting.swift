@@ -112,3 +112,6 @@ enum MountError: Error {
 @MainActor func testMarkDisappears(_ id: String, in window: UIWindow) async -> Bool {
     await pollUntil { findMark(id, in: window) == nil ? true : nil } ?? false
 }
+
+/// 押せる大きさの下限（44）と比べる時の値。枠は、窓の座標の引き算で出すので、44 ちょうどの部品が 43.99999999999997 になる事がある。その端数だけを許す
+let leastTouch: CGFloat = 44 - 0.01
