@@ -371,6 +371,12 @@ import IkesuProtocol
             .background(TestMark(id: "mark.zz.screen"))), category: .accessibilityExtraExtraExtraLarge)
         let screenMark = await testMarkAppears("mark.zz.screen", in: window)
         _ = try XCTUnwrap(screenMark, "画面が出る")
+        // 画面が出ると、端末は開き直す（PC の応答待ち）。応答（screen_opened・画面 2）を返して、送り先が決まってから測る
+        try await waitFor { self.app.screen.isOpening(source: "a") }
+        link.emit(.message(jmsg("screen_opened", ["screen": .int(2)])))
+        let name = String(repeating: "あ", count: 40)
+        let said = await keyTargetText { $0 == "外付けキーの送り先は " + name }
+        XCTAssertNotNil(said, "（前提）送り先の文が、40 字の PC 名の全部で出る（「オフ」のままでは測らない）")
         let targetFound = await testMarkAppears("mark.screen.keyTarget", in: window)
         let target = try XCTUnwrap(targetFound, "送り先の1行が出る")
         let frame = target.convert(target.bounds, to: window)
