@@ -145,7 +145,7 @@ struct ScreenToolbar: View {
                 }
             }
             .frame(minWidth: 36, minHeight: 36)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, screen.decisionCount > 0 ? 10 : 0)   // 件数が無い時は、≡ と同じ丸
             .glassEffect(.regular.interactive(), in: .capsule)
             .background(TestMark(id: "mark.screen.bell"))
             .frame(minWidth: 44, minHeight: 44)
