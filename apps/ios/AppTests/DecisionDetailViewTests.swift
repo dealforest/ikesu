@@ -921,13 +921,13 @@ import IkesuFeatures
     /// 判断待ちの詳細を、枠の高さと文字の大きさを決めて載せる（test.area の枠の中で、置いた場所を見る）
     private func mountDetail(_ app: AppModel, _ panel: DecisionsPanelModel, _ voice: VoiceModel,
                              width: CGFloat = 375, height: CGFloat, size: DynamicTypeSize = .large,
-                             thumbnails: (@Sendable (Data) async -> UIImage?)? = nil) throws -> UIWindow {
+                             thumbnails: (any ThumbnailMaking)? = nil) throws -> UIWindow {
         let view = DecisionsPanel(app: app, panel: panel, voice: voice)
             .frame(width: width, height: height)
             .background(TestMark(id: "test.area"))
             .environment(\.dynamicTypeSize, size)
         guard let thumbnails else { return try mountForTest(view) }
-        return try mountForTest(view.environment(\.makeThumbnail, thumbnails))
+        return try mountForTest(view.environment(\.thumbnailMaker, thumbnails))
     }
 
     /// 長い本文でも、固定した時は2つのボタンが、スクロールせずに test.area の中に出る。選んだ後は要約も出る
@@ -1975,7 +1975,7 @@ import IkesuFeatures
         app.answers.setDraft(Draft(images: [a]), for: id)
         panel.open(id: id)
         let detail = try XCTUnwrap(panel.detail)
-        let window = try mountDetail(app, panel, voice, height: 900, thumbnails: gate.maker)
+        let window = try mountDetail(app, panel, voice, height: 900, thumbnails: gate)
         defer { window.isHidden = true }
         func label(_ i: Int) -> String? { findMarks("mark.attach.thumb.\(i)", in: window).first?.accessibilityLabel }
         let idA = try XCTUnwrap(detail.attachments.first).id
@@ -1995,7 +1995,8 @@ import IkesuFeatures
         XCTAssertTrue(count, "縮小は、今の画像の数だけ残る（件数は 1）")
     }
 
-    /// 縮小を作っている間に画像を替えても、後から届いた古い縮小は入らない（件数で見る）
+    /// 縮小を作っている間に画像を替えても、後から届いた古い縮小は入らない（件数で見る）。
+    /// 前提の確かめ: 先の画像の作りが、本当に待ちに入ってから替える（作られないまま通らない）。放した後は、作りが終わって画面が受け取るまで待ってから見る
     func testLateThumbnailOfAReplacedImageIsDropped() async throws {
         let gate = ThumbnailGate()
         let a = realPNG(1), b = realPNG(2)
@@ -2005,13 +2006,14 @@ import IkesuFeatures
         app.answers.setDraft(Draft(images: [a]), for: id)
         panel.open(id: id)
         let detail = try XCTUnwrap(panel.detail)
-        let window = try mountDetail(app, panel, voice, height: 900, thumbnails: gate.maker)
+        let window = try mountDetail(app, panel, voice, height: 900, thumbnails: gate)
         defer { window.isHidden = true }
         func label(_ i: Int) -> String? { findMarks("mark.attach.thumb.\(i)", in: window).first?.accessibilityLabel }
-        let waiting = await settle { label(0) == "empty" }
-        XCTAssertTrue(waiting, "A の縮小はまだ作っている最中（空い枠）")
+        let parked = await gate.waitUntilParked(a)
+        XCTAssertTrue(parked, "前提: A の縮小の作りが待ちに入った（空い枠のまま止まっている）")
+        XCTAssertEqual(label(0), "empty")
 
-        detail.draft = Draft(images: [b])   // A を替える
+        detail.draft = Draft(images: [b])   // A を替える（A の作りは、まだ止まっている）
         let idB = try XCTUnwrap(detail.attachments.first).id
         let tagBFound = await gate.waitForTag(of: b)
         let tagB = try XCTUnwrap(tagBFound)
@@ -2019,10 +2021,16 @@ import IkesuFeatures
         XCTAssertTrue(shownB, "B の縮小が入る")
 
         await gate.release(a)   // 替えた後に、A の縮小が届く
-        _ = await gate.waitForTag(of: a)
-        try await Task.sleep(for: .milliseconds(200))
+        let tagAFound = await gate.waitForTag(of: a)
+        XCTAssertNotNil(tagAFound, "前提: A の作りが終わった")
+        await pumpMainActor()   // A の結果を画面が受け取るまで進める
         XCTAssertEqual(findMarks("mark.attach.thumbs", in: window).first?.accessibilityLabel, "1", "替えた後に届いた A の縮小は入らない（件数は 1 のまま）")
         XCTAssertEqual(label(0), "shown:\(idB):\(tagB)", "行には、ずっと B の縮小")
+    }
+
+    /// 受け取った結果が描き直されるまで、main の走行を回す。「入らない」を見る試験は、出てこない物を待てないので、描き直しの機会を作ってから見る（約 0.2 秒。main を空けるための待ちで、結果の判定には使わない）
+    private func pumpMainActor() async {
+        for _ in 0..<10 { try? await Task.sleep(for: .milliseconds(20)) }
     }
 
     /// 真ん中を外しても、後ろの行の位置が動かない（外した1枚は、外した場所に同じ高さの行として出る）
@@ -2205,11 +2213,12 @@ import IkesuFeatures
 
 }
 
-/// 縮小の作り物: 試験が、終わる時を決める（hold で止め、release で進める）。作った画像の印を、データごとに覚える
-actor ThumbnailGate {
+/// 縮小の作り物: 試験が、終わる時を決める（hold で止め、release で進める）。作った画像の印を、データごとに覚える。作った画像は試験の間ずっと持つ（印の番号が、解放の後に再利用されないように）
+actor ThumbnailGate: ThumbnailMaking {
     private var held: Set<Data> = []
     private var waiting: [Data: [CheckedContinuation<Void, Never>]] = [:]
     private var tags: [Data: String] = [:]
+    private var made: [UIImage] = []
 
     func hold(_ data: Data) { held.insert(data) }
 
@@ -2223,7 +2232,26 @@ actor ThumbnailGate {
         await withCheckedContinuation { waiting[data, default: []].append($0) }
     }
 
-    private func record(_ data: Data, _ tag: String) { tags[data] = tag }
+    /// 縮小を返す（ThumbnailMaking）。待つ物なら、解放されるまで止まる。返す画像は、呼ぶたびに新しい物
+    func make(_ data: Data) async -> UIImage? {
+        await wait(data)
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { ctx in
+            UIColor.systemTeal.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+        made.append(image)
+        tags[data] = "\(ObjectIdentifier(image))"
+        return image
+    }
+
+    /// 作り物が、このデータの縮小を作って止まっている（待ちに入った）のを待つ。最大 3 秒。入ったら true
+    func waitUntilParked(_ data: Data) async -> Bool {
+        for _ in 0..<150 {
+            if !(waiting[data]?.isEmpty ?? true) { return true }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return false
+    }
 
     /// データから作った画像の印（作り終えた後にだけ、値が出る）
     func tag(of data: Data) -> String? { tags[data] }
@@ -2235,19 +2263,6 @@ actor ThumbnailGate {
             try? await Task.sleep(for: .milliseconds(20))
         }
         return nil
-    }
-
-    /// 縮小を返す作り物（画面の環境の値に入れる）。返す画像は、呼ぶたびに新しい物
-    nonisolated var maker: @Sendable (Data) async -> UIImage? {
-        { data in
-            await self.wait(data)
-            let image = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { ctx in
-                UIColor.systemTeal.setFill()
-                ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
-            }
-            await self.record(data, "\(ObjectIdentifier(image))")
-            return image
-        }
     }
 }
 

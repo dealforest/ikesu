@@ -11,7 +11,7 @@ struct AttachmentSection: View {
     @State private var picker = PickerSheetState<DecisionDetailModel>()
     /// 縮小画像（メモリの上だけ。ファイルに書かない）。id が消えたら、無い分は捨てる
     @State private var thumbnails: [UUID: UIImage] = [:]
-    @Environment(\.makeThumbnail) private var makeThumbnail
+    @Environment(\.thumbnailMaker) private var thumbnailMaker
 
     var body: some View {
         let items = detail.attachments
@@ -116,13 +116,14 @@ struct AttachmentSection: View {
         .background(TestMark(id: "mark.attach.thumb.\(index)", text: thumbnails[item.id].map { "shown:\(item.id):\(ObjectIdentifier($0))" } ?? "empty"))
     }
 
-    /// 縮小を作って入れる。作るのは外（非同期）。入れるのは、(1) 今の詳細 (2) 今も同じ id (3) 同じ中身の時だけ。替えた後の遅れた結果は捨てる
+    /// 縮小を作って入れる。作るのは外（非同期）。入れるのは、今の詳細で、取り消されず、鍵が掛かっておらず、今も同じ id の画像がある時だけ。
+    /// 同じ id の画像は中身が替わらない（替えると id も替わる）ので、中身は比べない。詳細を閉じると画面ごと消えるので、閉じた後の結果は画面からは見えない（試験は足さない）
     @MainActor
     private func loadThumbnail(_ item: AttachmentItem) async {
         guard thumbnails[item.id] == nil else { return }
-        guard let image = await makeThumbnail(item.data) else { return }
+        guard let image = await thumbnailMaker.make(item.data) else { return }
         guard !Task.isCancelled, detail.isCurrent, !detail.locked,
-              let now = detail.attachments.first(where: { $0.id == item.id }), now.data == item.data else { return }
+              detail.attachments.contains(where: { $0.id == item.id }) else { return }
         thumbnails[item.id] = image
     }
 
@@ -207,15 +208,19 @@ struct AttachmentSection: View {
     }
 }
 
-/// 縮小画像を作る道（環境の値）。本物は ImageIO の縮小。試験は、終わる時と作る中身を決める作り物に替える
+/// 縮小画像を作る道。環境の値で渡す（試験は、終わる時と作る中身を決める物に替える）
+protocol ThumbnailMaking: Sendable {
+    func make(_ data: Data) async -> UIImage?
+}
+
 extension EnvironmentValues {
-    @Entry var makeThumbnail: @Sendable (Data) async -> UIImage? = { data in await AttachmentThumbnail.make(data) }
+    @Entry var thumbnailMaker: any ThumbnailMaking = ImageIOThumbnailMaker()
 }
 
 /// 縮小画像の作り方（ImageIO。長い辺 88px。読めなければ nil）。ファイルには書かない。主の流れの外で作る
-enum AttachmentThumbnail {
+struct ImageIOThumbnailMaker: ThumbnailMaking {
     @concurrent
-    static func make(_ data: Data) async -> UIImage? {
+    func make(_ data: Data) async -> UIImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
