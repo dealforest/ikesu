@@ -383,6 +383,7 @@ import IkesuProtocol
     }
 
     /// ベルの2つの状態（閉じている → 1件で直に詳細が開く／出ている → ベルで閉じる）。出ている間は PC へキー（0x71）が届かない（L3 と同じ確かめ）。ベルで閉じたら、出し入れは1回ずつ
+    /// 注: ベルとキーの経路は直接つながっていない（ベルは出し入れだけ。キーは第一応答者の持ち主が決める）。だから、ベルを壊してキーが届く形は作れない。守るのは、パネルが出ている間の経路（L3）。
     func testBellOpenAndCloseSendNoKeysToPc() async throws {
         widthBox.width = .compact   // 狭い幅（シート）。広い幅では、パネルは端末と並ぶので、キーの守りの対象ではない（L3 と同じ前提）
         pcA.emit(.message(jmsg("snapshot", ["decisions": .array([decisionJSON("d0")])])))
