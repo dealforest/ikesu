@@ -167,13 +167,13 @@ import IkesuLink
         let pickerUp = await waitForPicker(in: window)
         XCTAssertTrue(pickerUp, "（前提）写真を選ぶ画面が出ている")
         app.setMachineListShown(true)
-        let appeared = await markWithin3Seconds("mark.screen.shortSheet", in: window)
-        XCTAssertNil(appeared, "選ぶ画面が出ている間は、PC 名の一覧を出さない（3秒、出ないことを見る）")
+        let stayedHidden = await testMarkStaysAbsent("mark.screen.shortSheet", for: .seconds(3), in: window)
+        XCTAssertTrue(stayedHidden, "選ぶ画面が出ている間は、PC 名の一覧を出さない（3秒、出ないことを見る）")
         XCTAssertTrue(pickerIsTopPresented(in: window), "選ぶ画面は、そのまま出ている")
 
         // 選ぶ画面を閉じると、待っていた PC 名の一覧が1つだけ出る（永久に出ないままにしない）
         window.rootViewController?.presentedViewController?.dismiss(animated: false)
-        let after = await markWithin3Seconds("mark.screen.shortSheet", in: window)
+        let after = await testMarkAppears("mark.screen.shortSheet", in: window)
         XCTAssertNotNil(after, "選ぶ画面を閉じた後、PC 名の一覧が出る")
         XCTAssertFalse(pickerIsPresented(in: window))
         XCTAssertNil(window.rootViewController?.presentedViewController?.presentedViewController, "出ているのは一覧の1つだけ")
@@ -227,14 +227,6 @@ import IkesuLink
         XCTAssertTrue(gone, "設定が閉じる")
         let late = await until(seconds: 1) { pickerIsPresented(in: window) }
         XCTAssertFalse(late, "設定を閉じた後に、前の依頼の選ぶ画面を出さない")
-    }
-
-    /// 目印が出るまで、最大3秒、状態を見て待つ（出なければ nil）
-    private func markWithin3Seconds(_ id: String, in window: UIWindow) async -> UIView? {
-        for _ in 0..<3 {
-            if let view = await testMarkAppears(id, in: window) { return view }
-        }
-        return nil
     }
 
     /// 数えるのは、出ている鎖の中の選ぶ画面の数

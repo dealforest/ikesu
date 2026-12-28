@@ -83,6 +83,16 @@ enum MountError: Error {
     await pollUntil { findMark(id, in: window) }
 }
 
+/// 目印が、指定の時間のあいだ一度も出ない事を見る（出ない事は、時間いっぱい見てから決める）。途中で出たら、すぐ false
+@MainActor func testMarkStaysAbsent(_ id: String, for duration: Duration = .seconds(1), in window: UIWindow) async -> Bool {
+    let start = ContinuousClock.now
+    while ContinuousClock.now - start < duration {
+        if findMark(id, in: window) != nil { return false }
+        try? await Task.sleep(for: .milliseconds(20))
+    }
+    return findMark(id, in: window) == nil
+}
+
 /// 目印の文（表示の文）が、指定の文に替わるまで待つ（待ち方は pollUntil）。替わったら true
 @MainActor func testTextAppears(_ id: String, equal text: String, in window: UIWindow) async -> Bool {
     await pollUntil { shownText(id, in: window) == text ? true : nil } ?? false

@@ -99,8 +99,8 @@ private struct ManualLinkForm: View {
         let (_, settings, pairing) = makeScreen(key)
         let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil))
         defer { window.isHidden = true }
-        let mark = await testMarkAppears("mark.settings.deviceLine", in: window)
-        XCTAssertNil(mark, "鍵が作れないときは1行を出さない")
+        let hidden = await testMarkStaysAbsent("mark.settings.deviceLine", in: window)
+        XCTAssertTrue(hidden, "鍵が作れないときは1行を出さない")
         guard case .failed(let text) = settings.deviceKey else {
             return XCTFail("鍵の所は失敗の文になる")
         }
@@ -114,8 +114,8 @@ private struct ManualLinkForm: View {
         let (_, settings, pairing) = makeScreen(key)
         let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil))
         defer { window.isHidden = true }
-        let before = await testMarkAppears("mark.settings.deviceLine", in: window)
-        XCTAssertNil(before)
+        let before = await testMarkStaysAbsent("mark.settings.deviceLine", in: window)
+        XCTAssertTrue(before)
         key.failing = false
         settings.retryKey()
         let after = await testMarkAppears("mark.settings.deviceLine", in: window)
@@ -129,8 +129,8 @@ private struct ManualLinkForm: View {
         app.ui.keyError = "鍵を作り直せませんでした"
         let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil))
         defer { window.isHidden = true }
-        let mark = await testMarkAppears("mark.settings.deviceLine", in: window)
-        XCTAssertNil(mark)
+        let hidden = await testMarkStaysAbsent("mark.settings.deviceLine", in: window)
+        XCTAssertTrue(hidden)
         guard case .failed(let text) = settings.deviceKey else {
             return XCTFail("鍵の所は失敗の文になる")
         }
