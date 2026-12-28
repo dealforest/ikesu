@@ -167,51 +167,82 @@ import IkesuProtocol
         }
     }
 
-    /// 本物の下の段を、いちばん狭い窓（320・360）と、上限の文字（accessibility3 = accessibilityExtraLarge）で、本番に出る組（narrowStrip・grid）で載せ、描いた幅を読む。
-    /// 送るボタン（⏎）と、待っている修飾キーの印（チェック）付きの「CTRL」は、必ず見つける（無ければ落ちる）。文字は最も縮めて（0.5）、印の幅と間隔を足しても入る
-    func testShownTitlesFitInTheNarrowestWindowsAtTheLargestSize() async throws {
+    /// 本物の下の段を、実際に出る組（KeyLayout.resolve が、本物の幅と文字の大きさで選ぶ並び）で載せ、描いた幅を読む。
+    /// 低い場所は文字が accessibility1 まで、段は accessibility3 まで（ScreenView の上限）。送るボタン（⏎）と CTRL は、最も縮めて（0.5）入る
+    func testShownTitlesFitInTheLayoutsThatShowAtTheSizesTheyCanShow() async throws {
         let m = models!
         m.keys.open = true
         m.keys.touchDown(ExtraKey(label: "CTRL", main: .modifier(.ctrl)), y: 0)   // 待っている修飾キー（印が付く）
         m.keys.touchUp()
-        let category: UIContentSizeCategory = .accessibilityExtraLarge   // DynamicTypeSize.accessibility3（ExtraKeyButton.largestType）
-        let traits = UITraitCollection(preferredContentSizeCategory: category)
-        let font = UIFont.preferredFont(forTextStyle: .callout, compatibleWith: traits)
-        let checkFont = UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: traits)
-        let check = UIImage(systemName: "checkmark", withConfiguration: UIImage.SymbolConfiguration(font: UIFont.systemFont(ofSize: checkFont.pointSize, weight: .bold)))?.size.width ?? 0
+        // 低い場所（文字は accessibility1 まで）と、段の表示（文字は accessibility3 まで）
+        let cases: [(low: Bool, category: UIContentSizeCategory, dynamic: DynamicTypeSize, width: CGFloat)] = [
+            (true, .accessibilityMedium, .accessibility1, 320), (true, .accessibilityMedium, .accessibility1, 360),
+            (false, .accessibilityExtraLarge, .accessibility3, 320), (false, .accessibilityExtraLarge, .accessibility3, 360),
+            (false, .accessibilityExtraLarge, .accessibility3, 393),
+        ]
         func mark(_ id: String) -> UIView? { allMarks(window, prefix: id).first { $0.accessibilityIdentifier == id } }
-        // CTRL のある組を、組ごとに見る（組は1つずつ出る。CTRL の無い組では、印は取っ手に出る）
-        let cases: [(KeyLayout, Int)] = [KeyLayout.narrowStrip, .grid].flatMap { layout in
-            layout.pages.indices.filter { layout.pages[$0].rows.contains { $0.contains { $0.label == "CTRL" } } }.map { (layout, $0) }
-        }
-        XCTAssertFalse(cases.isEmpty, "CTRL のある組が無い")
-        for (layout, page) in cases {
-            for width in [CGFloat(320), 360] {
-                for typed in [false, true] {
+        var checkedCtrl = false
+        for c in cases {
+            for typed in [false, true] {
+                window?.isHidden = true
+                m.input.text = typed ? "a" : ""
+                let traits = UITraitCollection(preferredContentSizeCategory: c.category)
+                let labelWidth = UIFontMetrics(forTextStyle: .callout).scaledValue(for: 44, compatibleWith: traits)
+                let layout = KeyLayout.resolve(compactHeight: c.low, width: c.width, labelWidth: labelWidth)
+                // 組は1つずつ出る。どの組も見る（CTRL のある組では、CTRL も見る）
+                for page in layout.pages.indices {
                     window?.isHidden = true
-                    m.input.text = typed ? "a" : ""
                     window = try mountForTest(VStack(spacing: 6) {
-                        ExtraKeysView(keys: m.keys, layout: layout, hideKeyboard: {}, low: true, initialPage: page)
-                        InputHost(models: m, low: true)
+                        ExtraKeysView(keys: m.keys, layout: layout, hideKeyboard: {}, low: c.low, initialPage: page)
+                        InputHost(models: m, low: c.low)
                     }
-                    .frame(width: width)
-                    .dynamicTypeSize(.accessibility3)
-                    .environment(\.dynamicTypeSize, .accessibility3))
-                    try await waitFor { mark("mark.screen.key.CTRL") != nil && mark("mark.screen.enter") != nil }
-                    let ctrlView = try XCTUnwrap(mark("mark.screen.key.CTRL"), "\(layout) \(Int(width)): CTRL の印が出ない（待っている修飾キー）")
-                    let enterView = try XCTUnwrap(mark("mark.screen.enter"), "\(layout) \(Int(width)): 送るボタンが出ない")
+                    .frame(width: c.width)
+                    .dynamicTypeSize(c.dynamic)
+                    .environment(\.dynamicTypeSize, c.dynamic))
+                    try await waitFor { mark("mark.screen.enter") != nil }
+                    let enterView = try XCTUnwrap(mark("mark.screen.enter"), "\(layout)・\(Int(c.width)): 送るボタンが出ない")
+                    let font = UIFont.preferredFont(forTextStyle: .callout, compatibleWith: traits)
                     let enterTitle = ExtraKeyButton.displayTitle(key: ExtraKey(label: "⏎", main: .action(.submit)), title: InputLineView<EmptyView>.submitTitle(empty: !typed))
                     let enterText = (enterTitle as NSString).size(withAttributes: [.font: font]).width
-                    let ctrlText = ("CTRL" as NSString).size(withAttributes: [.font: font]).width
-                    let tag = "\(layout)・\(Int(width))・\(typed ? "送信" : "改行")"
-                    // 送るボタンの題（今回の変更）は、最も縮めても入る
-                    XCTAssertLessThanOrEqual(enterText * ExtraKeyButton.smallestScale, enterView.bounds.width,
+                    // この組で縮めてよい割合（細い組だけ 0.35。ほかは 0.5）
+                    let scale = layout == .narrowStrip ? ExtraKeyButton.smallestNarrowScale : ExtraKeyButton.smallestScale
+                    let tag = "\(layout)・組\(page)・\(Int(c.width))・\(c.low ? "低い" : "段")・\(typed ? "送信" : "改行")"
+                    XCTAssertLessThanOrEqual(enterText * scale, enterView.bounds.width,
                                              "\(tag): \(enterTitle) が縮めても欠ける（字 \(enterText)・幅 \(enterView.bounds.width)）")
-                    // 待っている CTRL: 印（チェック）付きの幅を、報告のために出す。字と印が入るかは、下の段の決め（上限と組）の判断なので、ここでは落とさない
-                    print("FITPRINT \(tag) ctrl=\(ctrlText * ExtraKeyButton.smallestScale) check=\(check) button=\(ctrlView.bounds.width) enter=\(enterText * ExtraKeyButton.smallestScale) enterButton=\(enterView.bounds.width)")
+                    // 縮めた文字が読める大きさ（9pt 以上）。割合だけ下げて読めない大きさにすることを防ぐ
+                    let drawnPoints = font.pointSize * scale
+                    XCTAssertGreaterThanOrEqual(drawnPoints, 9, "\(tag): 縮めた文字が \(drawnPoints)pt で、読めない")
+                    if let ctrlView = mark("mark.screen.key.CTRL") {
+                        let ctrlText = ("CTRL" as NSString).size(withAttributes: [.font: font]).width
+                        XCTAssertLessThanOrEqual(ctrlText * scale, ctrlView.bounds.width,
+                                                 "\(tag): CTRL が縮めても欠ける（字 \(ctrlText)・幅 \(ctrlView.bounds.width)）")
+                        XCTAssertGreaterThanOrEqual(font.pointSize * scale, 9, "\(tag): CTRL の文字が読めない大きさ")
+                        checkedCtrl = true
+                    }
                 }
             }
         }
+        XCTAssertTrue(checkedCtrl, "CTRL のある組を1つも見なかった")
+    }
+
+    /// 待っている CTRL は、文字の幅を変えない（印は文字の下の線で、文字と並ばない）。印は待っている時だけ出て、キーの中に収まる
+    func testPendingCtrlKeepsItsTextWidthAndItsMarkStaysOnTheKey() async throws {
+        let m = models!
+        m.keys.open = true
+        window = try mountForTest(ExtraKeysView(keys: m.keys, layout: .rows).frame(width: 393))
+        func mark(_ id: String) -> UIView? { allMarks(window, prefix: id).first { $0.accessibilityIdentifier == id } }
+        try await waitFor { mark("mark.keylabel.CTRL") != nil }
+        let idleText = try XCTUnwrap(mark("mark.keylabel.CTRL")).bounds.width
+        XCTAssertNil(mark("mark.screen.key.pending.CTRL"), "待っていないのに、印が出ている")
+        m.keys.touchDown(ExtraKey(label: "CTRL", main: .modifier(.ctrl)), y: 0)
+        m.keys.touchUp()
+        try await waitFor { mark("mark.screen.key.pending.CTRL") != nil }
+        let pendingText = try XCTUnwrap(mark("mark.keylabel.CTRL")).bounds.width
+        XCTAssertEqual(pendingText, idleText, accuracy: 0.5, "待っている時に、CTRL の文字の幅が変わった（印が文字と並んでいる）")
+        let key = try XCTUnwrap(mark("mark.screen.key.CTRL")).convert(mark("mark.screen.key.CTRL")!.bounds, to: window)
+        let bar = try XCTUnwrap(mark("mark.screen.key.pending.CTRL")).convert(mark("mark.screen.key.pending.CTRL")!.bounds, to: window)
+        XCTAssertTrue(key.contains(bar), "印が、キーの外へ出ている（キー \(key)・印 \(bar)）")
+        XCTAssertLessThanOrEqual(bar.height, 4, "印が太すぎる（高さ \(bar.height)）")
     }
 
     // MARK: 「キーボードを閉じる」
