@@ -312,22 +312,35 @@ func drawConfiguredSpace(f *Frame, s *model.AppState, in Input, r SidebarRow, co
 	if r.Kind == RowGit {
 		indent = 3
 	}
-	if in.BrowserPlaying[ws.ID] || in.BrowserOpen[ws.ID] {
+	if (in.BrowserPlaying[ws.ID] || in.BrowserOpen[ws.ID]) && r.Line == browserIndicatorLine(s, in, r.Ws) {
 		// Leave room for the fixed tokens (including the number and job dots)
 		// and their separators before shrinking the name.
-		hasName, fixed := false, indent
+		fixed := indent
 		for _, token := range tokens {
-			hasName = hasName || token.name == "workspace"
 			if token.fixed && token.text != "" {
 				fixed += ansi.StringWidth(token.text) + 1
 			}
 		}
-		if hasName {
-			w = in.numberedSpaceWidth(x, w, number.width)
-			w = in.drawBrowserIndicators(f, ws.ID, x+max(6, fixed-1), x+w, y, base) - x
-		}
+		w = in.numberedSpaceWidth(x, w, number.width)
+		w = in.drawBrowserIndicators(f, ws.ID, x+max(6, fixed-1), x+w, y, base) - x
 	}
 	drawTokens(f, x+indent, y, max(0, w-indent), tokens)
+}
+
+// Mark the first visible workspace name, or the first row of a nameless card.
+func browserIndicatorLine(s *model.AppState, in Input, wi int) int {
+	ws := s.Workspaces[wi]
+	if s.WorkspaceDensity == "oneline" || (ws.Worktree != nil && ws.Worktree.IsLinkedWorktree) {
+		return 0
+	}
+	for line, row := range in.SidebarConfig.UI.Sidebar.Spaces.Rows {
+		for _, token := range row {
+			if token.Token == "workspace" {
+				return line
+			}
+		}
+	}
+	return 0
 }
 
 // sidebarPaneName keeps the same name when an endpoint switches presentation.

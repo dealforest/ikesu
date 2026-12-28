@@ -240,9 +240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         bridge.onLiveTabsPolled = { [weak splitVC] tabs in
             splitVC?.liveTabs = tabs
         }
-        bridge.onActiveContextChanged = { [weak splitVC] context in
-            splitVC?.switchBrowserContext(context)
-        }
+        splitVC.connectBrowser(to: bridge)
         browserPane.trackPlayback(instance: bridge.desktopAppInstance)
         bridge.onActiveTabPanesChanged = { [weak browserPane] panes in
             browserPane?.updateActiveTabPanes(panes)
@@ -250,9 +248,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         bridge.onDecisionEvent = { [weak self] event in
             self?.decisionDialogController?.applyEvent(event)
             self?.handleDecisionEvent(event)
-        }
-        bridge.onBrowserEvent = { [weak splitVC] event in
-            splitVC?.applyBrowserEvent(event)
         }
 
         GhosttyRuntime.shared.onBellRang = { [weak self] in
@@ -311,28 +306,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             name: NSApplication.didBecomeActiveNotification,
             object: nil
         )
-        splitVC.onManualLayoutChanged = { [weak bridge, weak splitVC] isBrowserOnLeft, isBrowserCollapsed in
-            let side = isBrowserOnLeft ? "left" : "right"
-            let wsID = splitVC?.currentBrowserContext?.workspaceID
-            var wsArgs: [String] = []
-            if let wsID, !wsID.isEmpty {
-                wsArgs = ["--workspace", wsID]
-            }
-            if isBrowserCollapsed {
-                bridge?.sendBrowserCommand(subcommand: "close", args: wsArgs)
-            } else {
-                bridge?.sendBrowserCommand(subcommand: "open", args: ["--side", side] + wsArgs)
-            }
-        }
-        splitVC.onManualURLOpened = { [weak bridge, weak splitVC] isBrowserOnLeft, url in
-            let side = isBrowserOnLeft ? "left" : "right"
-            let wsID = splitVC?.currentBrowserContext?.workspaceID
-            var args = [url, "--side", side]
-            if let wsID, !wsID.isEmpty {
-                args += ["--workspace", wsID]
-            }
-            bridge?.sendBrowserCommand(subcommand: "open", args: args)
-        }
         browserPane.onRequestRefreshPanes = { [weak bridge] in
             bridge?.refreshActiveTabPanes()
         }

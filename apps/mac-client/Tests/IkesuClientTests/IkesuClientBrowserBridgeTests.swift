@@ -119,3 +119,121 @@ final class IkesuClientBrowserBridgeTests: XCTestCase {
         XCTAssertEqual(splitVC.splitView.subviews.first, splitVC.terminalContainerVC.view)
     }
 }
+
+extension IkesuClientBrowserBridgeTests {
+    // Run the real command and NDJSON watch paths against a private CLI. Each
+    // command returns a revision, but watch delivery waits until after navigation.
+    @MainActor
+    private func checkWatch(
+        commands: [String], events: [BrowserWatchEvent], delivered: [UInt64],
+        prepare: (IkesuBridge, MainSplitViewController) -> Void,
+        check: (MainSplitViewController) -> Void
+    ) async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let tool = dir.appendingPathComponent("ikesu")
+        let script = #"""
+        #!/bin/sh
+        cd "$(dirname "$0")" || exit 1
+        shift 3
+        if [ "$1" = watch ]; then
+            cat events
+            for i in $(seq 1 200); do
+                [ -e done ] || [ ! -e events ] && break
+                sleep 0.02
+            done
+            exit 2
+        fi
+        echo "$*" >> commands
+        printf '{"result":{"browser":{"revision":%d}}}\n' "$(wc -l < commands)"
+        """#
+        try script.write(to: tool, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: tool.path)
+        var stream = Data()
+        for event in events {
+            stream.append(try JSONEncoder().encode(event))
+            stream.append(10)
+        }
+        try stream.write(to: dir.appendingPathComponent("events"))
+        let bridge = IkesuBridge(explicitBin: tool.path, sessionName: "test")
+        let pane = BrowserPaneViewController(urlStore: WorkspaceURLStore(fileURL: dir.appendingPathComponent("urls")), initialURLString: nil)
+        let split = MainSplitViewController(terminalSurface: StubBrowserTestTerminalSurface(), browserPane: pane, browserCollapsed: true)
+        _ = split.view
+        split.connectBrowser(to: bridge)
+        let received = expectation(description: "last watch event")
+        let apply = bridge.onBrowserEvent
+        var revisions: [UInt64] = []
+        bridge.onBrowserEvent = { event in
+            apply?(event)
+            revisions.append(event.browser.revision)
+            if event.browser.revision == delivered.last { received.fulfill() }
+        }
+        let workspace = WorkspaceItem(workspaceID: "s1", label: "test", focused: true)
+        bridge.updateBrowserSelection(workspace: workspace, tabID: "s1:t1", targets: [])
+        prepare(bridge, split)
+        bridge.startBrowserWatch()
+        await fulfillment(of: [received], timeout: 5)
+        try Data().write(to: dir.appendingPathComponent("done"))
+        bridge.stop()
+        XCTAssertEqual(revisions, delivered)
+        let sent = try String(contentsOf: dir.appendingPathComponent("commands"), encoding: .utf8)
+        XCTAssertEqual(sent.components(separatedBy: "\n").filter { !$0.isEmpty }, commands)
+        check(split)
+    }
+
+    @MainActor
+    func testWatchRestoresServerOpenAcrossScopeAndTerminalTabChanges() async throws {
+        let open = "open --workspace s1 --side right"
+        let close = "close --workspace s1"
+        try await checkWatch(commands: [open, close, open, close, open, close, open], events: [
+            BrowserWatchEvent(event: "updated", action: "side", browser: BrowserStateModel(
+                open: false, side: "left", url: "", workspaceID: "s1", revision: 8)),
+            BrowserWatchEvent(event: "updated", action: "reload", browser: BrowserStateModel(
+                open: false, side: "right", url: "", workspaceID: "s1", reloadSeq: 1, revision: 9))
+        ], delivered: [8, 9]) { bridge, split in
+            split.toggleBrowserPane()
+            bridge.browserScope = .tab
+            split.toggleBrowserPane()
+            let ws = WorkspaceItem(workspaceID: "s1", label: "test", focused: true)
+            bridge.updateBrowserSelection(workspace: ws, tabID: "s1:t2", targets: [])
+            bridge.updateBrowserSelection(workspace: ws, tabID: "s1:t1", targets: [])
+            split.toggleBrowserPane()
+            bridge.browserScope = .space
+        } check: { split in
+            XCTAssertFalse(split.isBrowserCollapsed)
+            XCTAssertTrue(split.isBrowserOnLeft)
+            XCTAssertTrue(split.tabState(for: "s1").open)
+            XCTAssertFalse(split.tabState(for: "s1::s1:t1").open)
+        }
+    }
+
+    @MainActor
+    func testWatchDelayedOwnOpenDoesNotLeakIntoTabOrSuppressExternalOpen() async throws {
+        let url = "https://source.example.test"
+        let own = BrowserStateModel(open: true, side: "right", url: url, workspaceID: "s1", revision: 1)
+        try await checkWatch(commands: ["open \(url) --side right --workspace s1", "close --workspace s1"], events: [
+            BrowserWatchEvent(event: "updated", action: "open", browser: own),
+            BrowserWatchEvent(event: "updated", action: "close", browser: BrowserStateModel(
+                open: false, side: "right", url: url, workspaceID: "s1", revision: 2)),
+            BrowserWatchEvent(event: "updated", action: "reload", browser: BrowserStateModel(
+                open: true, side: "right", url: url, workspaceID: "s1", reloadSeq: 1, revision: 3)),
+            BrowserWatchEvent(event: "updated", action: "open", browser: BrowserStateModel(
+                open: true, side: "right", url: url, workspaceID: "s2", revision: 4)),
+            BrowserWatchEvent(event: "updated", action: "side", browser: BrowserStateModel(
+                open: false, side: "left", url: url, workspaceID: "s2", revision: 5))
+        ], delivered: [3, 4, 5]) { bridge, split in
+            split.openURLInBrowser(url)
+            bridge.browserScope = .tab
+        } check: { split in
+            XCTAssertTrue(split.isBrowserCollapsed)
+            XCTAssertEqual(split.tabState(for: "s1").url, url)
+            XCTAssertNil(split.tabState(for: "s1::s1:t1").url)
+            XCTAssertFalse(split.tabState(for: "s1::s1:t1").open)
+            split.switchBrowserContext(BrowserTabContext(workspaceID: "s2", workspaceLabel: "other", tabID: "s2:t1", scope: .tab))
+            XCTAssertFalse(split.isBrowserCollapsed)
+            XCTAssertTrue(split.isBrowserOnLeft)
+            XCTAssertEqual(split.browserPane.urlField.stringValue, url)
+        }
+    }
+}

@@ -52,6 +52,34 @@ func TestBrowserOpenSpaceIndicators(t *testing.T) {
 	}
 }
 
+func TestBrowserOpenConfiguredCardHasOneIndicator(t *testing.T) {
+	in := continuousInput(t, true, false)
+	in.BrowserOpen = map[int]bool{in.State.Workspaces[0].ID: true}
+	branch := []config.SidebarToken{{Token: "branch"}}
+	name := []config.SidebarToken{{Token: "workspace"}}
+	for _, tc := range []struct {
+		rows     [][]config.SidebarToken
+		density  string
+		wantLine int
+	}{
+		{[][]config.SidebarToken{branch}, "full", 0},
+		{[][]config.SidebarToken{branch, branch}, "full", 0},
+		{[][]config.SidebarToken{branch, name, name}, "full", 1},
+		{[][]config.SidebarToken{branch, name}, "oneline", 0},
+	} {
+		in.State.WorkspaceDensity = tc.density
+		in.SidebarConfig.UI.Sidebar.Spaces.Rows = tc.rows
+		rows := WorkspaceCardRows(in.State, in.SidebarConfig, 0)
+		f := NewFrame(22, len(rows))
+		for y, row := range rows {
+			drawSidebarRowContent(f, in.State, in, row, 0, y, 20, false, sidebarSpaceNumber{})
+			if got := f.Cell(18, y).Content == "🌐"; got != (y == tc.wantLine) {
+				t.Fatalf("rows=%v density=%s y=%d: %q", tc.rows, tc.density, y, frameLine(f, y))
+			}
+		}
+	}
+}
+
 func TestBrowserOpenTabKeepsServerHitsAndScroll(t *testing.T) {
 	s := testState(100, 28)
 	ws := s.ActiveWorkspace()

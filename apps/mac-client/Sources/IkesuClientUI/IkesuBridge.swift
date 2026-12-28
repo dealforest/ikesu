@@ -16,6 +16,10 @@ final class IkesuBridge {
     private let pollQueue = DispatchQueue(label: "com.kazuph.ikesu.client.poll", qos: .utility)
     private let watchQueue = DispatchQueue(label: "com.kazuph.ikesu.client.watch", qos: .utility)
     private let browserWatchQueue = DispatchQueue(label: "com.kazuph.ikesu.client.browserwatch", qos: .utility)
+    // A watch update can arrive before the command's stdout. Process both in
+    // order off the main thread, so an echo is identified by its exact revision.
+    private let browserCommandQueue = DispatchQueue(label: "com.kazuph.ikesu.client.browserCommands", qos: .utility)
+    private var localBrowserRevisions: Set<UInt64> = []
     private var isPollingInFlight = false
 
     /// Given to the terminal this app runs (IKESU_DESKTOP_APP_INSTANCE), which reports it back in its client view.
@@ -381,7 +385,7 @@ final class IkesuBridge {
         selection = (workspace, tabID)
         let context = BrowserTabContext(workspaceID: workspace.workspaceID, workspaceLabel: workspace.label,
                                         tabID: tabID, scope: browserScope)
-        let changed = lastBrowserContext?.key != context.key
+        let changed = lastBrowserContext?.key != context.key || lastBrowserContext?.scope != context.scope
         if changed || lastBrowserContext?.workspaceLabel != workspace.label {
             lastBrowserContext = context
             onActiveContextChanged?(context)
@@ -508,9 +512,7 @@ final class IkesuBridge {
                     buffer.removeSubrange(buffer.startIndex...nlIndex)
                     if !lineData.isEmpty {
                         if let event = try? decoder.decode(BrowserWatchEvent.self, from: lineData) {
-                            DispatchQueue.main.async {
-                                self?.onBrowserEvent?(event)
-                            }
+                            self?.receiveBrowserWatchEvent(event)
                         } else {
                             decodeErrorCount += 1
                             if decodeErrorCount == 1 || decodeErrorCount % 50 == 0 {
@@ -551,14 +553,36 @@ final class IkesuBridge {
         }
     }
 
+    private struct BrowserCommandReply: Decodable {
+        struct Result: Decodable {
+            struct Browser: Decodable { let revision: UInt64 }
+            let browser: Browser
+        }
+        let result: Result
+    }
+
+    private func receiveBrowserWatchEvent(_ event: BrowserWatchEvent) {
+        browserCommandQueue.async { [weak self] in
+            guard let self else { return }
+            let revision = event.browser.revision
+            let echo = self.localBrowserRevisions.contains(revision)
+            // Watch emits increasing revisions. A reconnect snapshot also
+            // retires commands missed while the watch was disconnected.
+            self.localBrowserRevisions = self.localBrowserRevisions.filter { $0 > revision }
+            guard event.event == "snapshot" || !echo else { return }
+            DispatchQueue.main.async { [weak self] in self?.onBrowserEvent?(event) }
+        }
+    }
+
     func sendBrowserCommand(subcommand: String, args: [String] = []) {
         let parsed = LinkOpenLog.parseBrowserCommandArgs(args)
-        DispatchQueue.global(qos: .utility).async { [ikesuBin, sessionName] in
+        browserCommandQueue.async { [weak self, ikesuBin, sessionName] in
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: ikesuBin)
             proc.arguments = ["--session", sessionName, "browser", subcommand] + args
             proc.environment = Self.sanitizedChildEnvironmentDict()
-            proc.standardOutput = FileHandle.nullDevice
+            let reply = Pipe()
+            proc.standardOutput = reply
             let errPipe = Pipe()
             proc.standardError = errPipe
 
@@ -601,7 +625,13 @@ final class IkesuBridge {
                 ])
                 return
             }
+            let output = reply.fileHandleForReading.readDataToEndOfFile()
             proc.waitUntilExit()
+            if proc.terminationStatus == 0,
+               let reply = try? JSONDecoder().decode(BrowserCommandReply.self, from: output),
+               reply.result.browser.revision > 0 {
+                self?.localBrowserRevisions.insert(reply.result.browser.revision)
+            }
             let eofReached = errEOF.wait(timeout: .now() + .milliseconds(200)) == .success
             errPipe.fileHandleForReading.readabilityHandler = nil
             errLock.lock()

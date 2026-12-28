@@ -69,12 +69,11 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
     private let preferencesStore: ClientPreferencesStore?
 
     private struct PendingWorkspaceBrowserUpdate {
-        var open: Bool
-        var browserOnLeft: Bool
+        var open: Bool?
+        var browserOnLeft: Bool?
         var url: String?
-        var action: String
-        var reloadSeq: UInt64
-        var revision: UInt64
+        var action: String?
+        var reloadSeq: UInt64 = 0
     }
 
     private(set) var terminalContainerVC: TerminalContainerViewController!
@@ -90,7 +89,7 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
     private var lastAppliedReloadSeq: UInt64 = 0
 
     var onLayoutStateChanged: ((_ isBrowserOnLeft: Bool, _ isBrowserCollapsed: Bool) -> Void)?
-    var onManualLayoutChanged: ((_ isBrowserOnLeft: Bool, _ isBrowserCollapsed: Bool) -> Void)?
+    var onBrowserLayoutCommand: ((_ isBrowserOnLeft: Bool, _ isBrowserCollapsed: Bool) -> Void)?
     var onManualURLOpened: ((_ isBrowserOnLeft: Bool, _ url: String) -> Void)?
     var onDividerRatioChanged: ((CGFloat) -> Void)?
 
@@ -370,7 +369,7 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
     func publishBrowserOpen() {
         guard let browserOpenPublisher, let preferencesStore else { return }
         browserOpenPublisher.publish(preferencesStore.snapshot(), liveTabs: liveTabs,
-                                     pending: pendingWorkspaceBrowserUpdates.mapValues(\.open))
+                                     pending: pendingWorkspaceBrowserUpdates.compactMapValues(\.open))
     }
 
     func tabState(for contextKey: String) -> TabBrowserState {
@@ -418,7 +417,23 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
         mutateTabState(for: context.key, mutate)
     }
 
+    func connectBrowser(to bridge: IkesuBridge) {
+        bridge.onActiveContextChanged = { [weak self] in self?.switchBrowserContext($0) }
+        bridge.onBrowserEvent = { [weak self] in self?.applyBrowserEvent($0) }
+        onBrowserLayoutCommand = { [weak self, weak bridge] left, collapsed in
+            guard let ws = self?.currentBrowserContext?.workspaceID, !ws.isEmpty else { return }
+            var args = ["--workspace", ws]
+            if !collapsed { args += ["--side", left ? "left" : "right"] }
+            bridge?.sendBrowserCommand(subcommand: collapsed ? "close" : "open", args: args)
+        }
+        onManualURLOpened = { [weak self, weak bridge] left, url in
+            guard let ws = self?.currentBrowserContext?.workspaceID, !ws.isEmpty else { return }
+            bridge?.sendBrowserCommand(subcommand: "open", args: [url, "--side", left ? "left" : "right", "--workspace", ws])
+        }
+    }
+
     func switchBrowserContext(_ context: BrowserTabContext) {
+        let previousScope = currentBrowserContext?.scope
         let previousWorkspace = currentBrowserContext?.workspaceID
         let previousKey = currentBrowserContext?.key
         let wasCollapsed = isBrowserCollapsed
@@ -426,14 +441,14 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
         let pending = pendingWorkspaceBrowserUpdates.removeValue(forKey: context.workspaceID)
         if let pending {
             mutateTabState(for: context.key) { tab in
-                tab.open = pending.open
-                tab.browserOnLeft = pending.browserOnLeft
+                if let open = pending.open { tab.open = open }
+                if let left = pending.browserOnLeft { tab.browserOnLeft = left }
                 if let url = pending.url, !url.isEmpty, pending.action == "open" || pending.action == "url" {
                     tab.url = url
                 }
             }
         }
-        if previousKey == context.key && pending == nil { return }
+        if previousKey == context.key && previousScope == context.scope && pending == nil { return }
         let state = tabState(for: context.key)
 
         if let storedRatio = state.dividerRatio, storedRatio.isFinite {
@@ -491,14 +506,21 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
 
         if let pending {
             if let url = pending.url, !url.isEmpty, pending.action == "open" || pending.action == "url" {
-                if pending.open || pending.action == "url" {
+                if state.open || pending.action == "url" {
                     browserPane.openURL(url, inNewTab: pending.action == "open", persistToWorkspace: false)
                 }
             }
             if pending.reloadSeq > lastAppliedReloadSeq {
                 lastAppliedReloadSeq = pending.reloadSeq
-                browserPane.reloadPage()
+                if state.open { browserPane.reloadPage() }
             }
+        }
+        // The server only has one open flag per space. Restore the selected
+        // browser's layout without sending its URL or echoing a server command.
+        if pending?.open == nil && (wasCollapsed != targetCollapsed ||
+            (previousScope != nil && previousScope != context.scope) ||
+            (context.scope == .tab && previousWorkspace != context.workspaceID)) {
+            onBrowserLayoutCommand?(targetLeft, targetCollapsed)
         }
     }
 
@@ -582,30 +604,22 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
             effectiveURL = state.url
         }
 
-        let targetLeft = state.side.lowercased() == "left"
         let action = event.action ?? ""
+        // Side and reload carry a snapshot, not an instruction to open or close.
+        let requestedOpen: Bool? = action == "side" || action == "reload" ? nil : state.open
+        let requestedLeft: Bool? = action == "reload" ? nil : state.side.lowercased() == "left"
 
         if let targetWS = state.workspaceID, !targetWS.isEmpty {
             let currentWS = currentBrowserContext?.workspaceID ?? ""
             if currentWS.isEmpty || targetWS != currentWS {
-                var merged = pendingWorkspaceBrowserUpdates[targetWS] ?? PendingWorkspaceBrowserUpdate(
-                    open: state.open,
-                    browserOnLeft: targetLeft,
-                    url: nil,
-                    action: action,
-                    reloadSeq: state.reloadSeq,
-                    revision: state.revision
-                )
-                merged.open = state.open
-                merged.browserOnLeft = targetLeft
+                var merged = pendingWorkspaceBrowserUpdates[targetWS] ?? PendingWorkspaceBrowserUpdate()
+                if let requestedOpen { merged.open = requestedOpen }
+                if let requestedLeft { merged.browserOnLeft = requestedLeft }
                 if !effectiveURL.isEmpty, action == "open" || action == "url" {
                     merged.url = effectiveURL
                     merged.action = action
-                } else if merged.url == nil && !effectiveURL.isEmpty {
-                    merged.url = effectiveURL
                 }
-                merged.reloadSeq = max(merged.reloadSeq, state.reloadSeq)
-                merged.revision = max(merged.revision, state.revision)
+                if action == "reload" { merged.reloadSeq = state.reloadSeq }
                 pendingWorkspaceBrowserUpdates[targetWS] = merged
                 publishBrowserOpen()
                 if !currentWS.isEmpty {
@@ -615,17 +629,19 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
             }
         }
 
+        let open = requestedOpen ?? !isBrowserCollapsed
+        let targetLeft = requestedLeft ?? isBrowserOnLeft
         let wasCollapsed = isBrowserCollapsed
         let logURL: String? = (action == "open" || action == "url") ? effectiveURL : nil
         LinkOpenLog.log("server.browser_event.apply", [
-            "ws": .id(currentBrowserContext?.workspaceID), "open": .bool(state.open),
-            "was_collapsed": .bool(wasCollapsed), "collapsed": .bool(!state.open),
+            "ws": .id(currentBrowserContext?.workspaceID), "open": .bool(open),
+            "was_collapsed": .bool(wasCollapsed), "collapsed": .bool(!open),
             "action": .id(action), "url": .link(logURL),
         ])
-        setBrowserLayout(open: state.open, browserOnLeft: targetLeft)
+        setBrowserLayout(open: open, browserOnLeft: targetLeft)
 
         mutateCurrentTabState { tab in
-            tab.open = state.open
+            tab.open = open
             tab.browserOnLeft = targetLeft
             if !effectiveURL.isEmpty, action == "open" || action == "url" {
                 tab.url = effectiveURL
@@ -633,15 +649,15 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
         }
 
         if !effectiveURL.isEmpty, action == "open" || action == "url" {
-            if state.open || action == "url" {
+            if open || action == "url" {
                 browserPane.openURL(effectiveURL, inNewTab: action == "open", persistToWorkspace: false)
             }
-        } else if state.open && wasCollapsed {
+        } else if open && wasCollapsed {
             activateVisibleBrowserForCurrentContext()
         }
-        if state.reloadSeq > lastAppliedReloadSeq {
+        if action == "reload", state.reloadSeq > lastAppliedReloadSeq {
             lastAppliedReloadSeq = state.reloadSeq
-            browserPane.reloadPage()
+            if open { browserPane.reloadPage() }
         }
     }
 
@@ -662,7 +678,7 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
         applyFrames()
         activateVisibleBrowserForCurrentContext()
         onLayoutStateChanged?(isBrowserOnLeft, isBrowserCollapsed)
-        onManualLayoutChanged?(isBrowserOnLeft, isBrowserCollapsed)
+        onBrowserLayoutCommand?(isBrowserOnLeft, isBrowserCollapsed)
     }
 
     func toggleBrowserPane() {
@@ -679,7 +695,7 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
             activateVisibleBrowserForCurrentContext()
         }
         onLayoutStateChanged?(isBrowserOnLeft, isBrowserCollapsed)
-        onManualLayoutChanged?(isBrowserOnLeft, isBrowserCollapsed)
+        onBrowserLayoutCommand?(isBrowserOnLeft, isBrowserCollapsed)
     }
 
     func openURLInBrowser(_ rawURL: String, inNewTab: Bool = true) {
@@ -718,7 +734,7 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
         applyFrames()
         terminalSurface.focus()
         onLayoutStateChanged?(isBrowserOnLeft, isBrowserCollapsed)
-        onManualLayoutChanged?(isBrowserOnLeft, isBrowserCollapsed)
+        onBrowserLayoutCommand?(isBrowserOnLeft, isBrowserCollapsed)
     }
 
     /// Whether the keys belong to the browser: it holds them, or AppKit dropped
@@ -766,7 +782,7 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
 
         if wasCollapsed {
             onLayoutStateChanged?(isBrowserOnLeft, isBrowserCollapsed)
-            onManualLayoutChanged?(isBrowserOnLeft, isBrowserCollapsed)
+            onBrowserLayoutCommand?(isBrowserOnLeft, isBrowserCollapsed)
         }
     }
 
@@ -788,7 +804,7 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
 
         if wasCollapsed {
             onLayoutStateChanged?(isBrowserOnLeft, isBrowserCollapsed)
-            onManualLayoutChanged?(isBrowserOnLeft, isBrowserCollapsed)
+            onBrowserLayoutCommand?(isBrowserOnLeft, isBrowserCollapsed)
         }
         return true
     }
@@ -803,7 +819,7 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
         applyFrames()
         activateVisibleBrowserForCurrentContext()
         onLayoutStateChanged?(isBrowserOnLeft, isBrowserCollapsed)
-        onManualLayoutChanged?(isBrowserOnLeft, isBrowserCollapsed)
+        onBrowserLayoutCommand?(isBrowserOnLeft, isBrowserCollapsed)
     }
 
     func focusURLBar() {
@@ -816,7 +832,7 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
             applyFrames()
             activateVisibleBrowserForCurrentContext()
             onLayoutStateChanged?(isBrowserOnLeft, isBrowserCollapsed)
-            onManualLayoutChanged?(isBrowserOnLeft, isBrowserCollapsed)
+            onBrowserLayoutCommand?(isBrowserOnLeft, isBrowserCollapsed)
         }
         browserPane.focusURLBar()
     }
