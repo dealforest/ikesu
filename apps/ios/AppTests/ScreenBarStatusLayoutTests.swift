@@ -304,4 +304,74 @@ import IkesuProtocol
         window.isHidden = true
         XCTAssertTrue(failures.isEmpty, "\n" + failures.joined(separator: "\n"))
     }
+    /// 3つの押す所（≡・PC 名・ベル）の当たりは、互いに重ならない（識別子の数は、UI テスト側で見る）
+    func testThreeTargetsAreUniqueAndDoNotOverlap() async throws {
+        try await prepare(machine: "a")
+        let window = try mountScreen(category: .large)
+        try await openScreenWithLastScreen()
+        try await disconnect()
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+        window.layoutIfNeeded()
+        var failures: [String] = []
+        var rects: [(String, CGRect)] = []
+        for (name, id) in [("≡", "mark.screen.hit.menu"), ("PC 名", "mark.screen.hit.machine"), ("ベル", "mark.screen.hit.bell")] {
+            guard let r = await frame(id, in: window) else { failures.append("\(name): 目印が出ない"); continue }
+            rects.append((name, r))
+        }
+        for i in 0..<rects.count { for j in (i + 1)..<rects.count where rects[i].1.intersects(rects[j].1) {
+            failures.append("\(rects[i].0) と \(rects[j].0) の当たりが重なる")
+        } }
+        window.isHidden = true
+        XCTAssertTrue(failures.isEmpty, "\n" + failures.joined(separator: "\n"))
+    }
+    /// 画面を開いている間（placeholder）は、文を帯にも上の帯にも出さない（入力欄の下の案内だけ）
+    func testPlaceholderNeverShowsOnTheBarOrTheTop() async throws {
+        let (a, w) = startedApp()
+        app = a
+        world = w
+        link = try await addOperable(a, w, machineOf("a", name: "a"))
+        models = ScreenModels(app: a)
+        let window = try mountScreen(category: .large)
+        try await waitFor { self.models.screen.status?.place == .placeholder }
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+        window.layoutIfNeeded()
+        let inBar = findMarks("mark.screen.statusText", in: window).isEmpty
+        let banners = await frame("mark.screen.banners", in: window)
+        window.isHidden = true
+        XCTAssertTrue(inBar, "開いている間の文が、帯に出ている")
+        XCTAssertLessThanOrEqual(banners?.height ?? -1, 40, "開いている間の文が、上の帯に出ている")
+    }
+    /// 中央の案内は、横向きの低い窓（縦の段が compact）でもボタンが窓の中に収まり、端末の上端は地が取る
+    func testCentreStatusStaysInsideAShortWindow() async throws {
+        let (a, w) = startedApp()
+        app = a
+        world = w
+        link = try await addOperableWithScreen(a, w, "a", terminal: FakeTerminal(w.rec))
+        models = ScreenModels(app: a)
+        let m = models!
+        let screen = ScreenView(app: a, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
+                                files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
+                                touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
+        let window = try mountForTest(screen.environment(\.verticalSizeClass, .compact), category: .large)
+        window.frame = CGRect(x: 0, y: 0, width: 568, height: 320)
+        window.layoutIfNeeded()
+        link.finish(LinkClose(kind: .timeout))
+        try await waitFor { self.models.screen.status?.place == .center }
+        let term = try XCTUnwrap(findTerminal(window), "端末が見つからない")
+        _ = await settledTerminal(window, term)
+        let text = await frame("mark.screen.centerText", in: window)
+        let button = await frame("screen.statusAction", in: window)
+        let bounds = window.bounds
+        let top = term.convert(CGPoint(x: term.bounds.midX, y: 4), to: nil)
+        let hit = window.hitTest(top, with: nil)
+        window.isHidden = true
+        XCTAssertNotNil(text, "中央の案内の文が出ていない")
+        if let t = text {
+            XCTAssertTrue(bounds.contains(t), "中央の文が窓の外に出た: \(t) / \(bounds)")
+        }
+        if let b = button {
+            XCTAssertTrue(bounds.contains(b), "中央のボタンが窓の外に出た: \(b) / \(bounds)")
+        }
+        XCTAssertFalse(hit.map { $0.isDescendant(of: term) } ?? false, "中央の地が、端末の上端の当たりを取っていない")
+    }
 }
