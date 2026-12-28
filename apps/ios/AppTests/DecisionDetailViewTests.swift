@@ -892,11 +892,24 @@ import IkesuFeatures
         let textH = frameIn(shortText, shortWindow).height, closeH = frameIn(shortClose, shortWindow).height
         let expected = max(textH, closeH) + 12 + 1 / shortWindow.screen.scale
         XCTAssertEqual(frameIn(shortBand, shortWindow).height, expected, accuracy: 2, "短い文の帯が、文の高さ＋余白＋線と違う（空いた所がある）")
+        XCTAssertLessThanOrEqual(frameIn(shortBand, shortWindow).height, 60, "短い1行の帯が 60 を超えた（狭い幅）")
         app.ui.banner = nil
+        // 短い1行・広い幅（同じ帯を、広い詳細の中で）
+        ScreenModel(app: app).panelLayoutChanged(shown: true, compactWidth: false)
+        let wideWindow = try mountDetail(app, panel, voice, height: 800)
+        defer { wideWindow.isHidden = true }
+        _ = await testMarkAppears("mark.decisions.answer", in: wideWindow)
+        app.ui.banner = UIState.Banner(text: "短い知らせ", source: nil, kind: .other)
+        let wideBandRaw = await testMarkAppears("mark.decisions.banner.detail", in: wideWindow)
+        let wideBand = try XCTUnwrap(wideBandRaw)
+        XCTAssertLessThanOrEqual(frameIn(wideBand, wideWindow).height, 60, "短い1行の帯が 60 を超えた（広い幅）")
+        app.ui.banner = nil
+        ScreenModel(app: app).panelLayoutChanged(shown: true, compactWidth: true)
         // 長い文（1,000字）を、普通の画面・低い画面・横で
         let long = String(repeating: "送信中だった回答が届いたか分かりません。", count: 60)
         // 横向きは試験の窓（402×874 の固定）に入らないため、ここでは縦の2つだけ。横は E2E で見る
-        for (w, h) in [(CGFloat(375), CGFloat(800)), (375, 667)] {
+        // 横向きに近い低い窓（高さ 400）も、帯の下に本文（回答の上まで）が 100 以上残る
+        for (w, h) in [(CGFloat(375), CGFloat(800)), (375, 667), (375, 400)] {
             let window = try mountDetail(app, panel, voice, width: w, height: h, size: .accessibility5)
             defer { window.isHidden = true }
             _ = await testMarkAppears("mark.decisions.answer", in: window)
@@ -905,16 +918,19 @@ import IkesuFeatures
             let band = try XCTUnwrap(bandRaw, "幅 \(w)×\(h): 帯が出ない")
             let bandFrame = frameIn(band, window)
             let limit = h / 3
-            XCTAssertLessThanOrEqual(bandFrame.height, limit + 14, "幅 \(w)×\(h): 帯が上限（3分の1）を超えた")
+            // 帯全体は、文の上限に余白（上下 6・線 1）を足したもの。文の中の scroll が上限を超えないことを、下で別に見る
+            XCTAssertLessThanOrEqual(bandFrame.height, limit + 20, "幅 \(w)×\(h): 帯が上限（3分の1）を超えた")
             let closeRaw = await testMarkAppears("mark.decisions.banner.close", in: window)
             let close = try XCTUnwrap(closeRaw)
             XCTAssertTrue(bandFrame.insetBy(dx: -1, dy: -1).contains(frameIn(close, window)), "幅 \(w)×\(h): 「閉じる」が帯の外にある")
             XCTAssertTrue(window.bounds.contains(frameIn(close, window)), "幅 \(w)×\(h): 「閉じる」が窓の外にある \(frameIn(close, window)) 窓 \(window.bounds) 帯 \(bandFrame)")
             let answer = try XCTUnwrap(frameNow("mark.decisions.answer", in: window))
             XCTAssertLessThanOrEqual(bandFrame.maxY, answer.minY, "幅 \(w)×\(h): 帯が回答と重なる")
+            if h == 400 { XCTAssertGreaterThanOrEqual(answer.minY - bandFrame.maxY, 100, "幅 \(w)×\(h): 帯の下に本文が 100 残らない（残り \(answer.minY - bandFrame.maxY)）") }
             // 文の UIScrollView を最後まで送る: 最後の位置に着き、文の終わりが見える
             let scroll = try XCTUnwrap(findViews(in: window) { ($0 as? UIScrollView).map { bandFrame.contains(frameIn($0, window).insetBy(dx: 2, dy: 2)) } ?? false }
                 .compactMap { $0 as? UIScrollView }.first, "幅 \(w)×\(h): 文の中を動かす scroll が無い")
+            XCTAssertLessThanOrEqual(frameIn(scroll, window).height, CGFloat(limit) + 1, "幅 \(w)×\(h): 文の枠が上限（3分の1）を超えた")
             scroll.setContentOffset(CGPoint(x: 0, y: max(0, scroll.contentSize.height - scroll.bounds.height)), animated: false)
             scroll.layoutIfNeeded()
             XCTAssertGreaterThan(scroll.contentSize.height, scroll.bounds.height, "幅 \(w)×\(h): 長い文が中に収まっている（動かす必要が無い）")
