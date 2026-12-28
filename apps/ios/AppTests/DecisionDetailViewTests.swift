@@ -2518,11 +2518,11 @@ import IkesuFeatures
             for id in ["mark.option.0", "mark.option.1", "mark.group.1", "mark.groupchoice.1.0", "mark.groupchoice.1.1"] {
                 let rect = await markRect(id, in: window)
                 XCTAssertNotNil(rect, "\(size): \(id) が出る")
-                XCTAssertGreaterThanOrEqual(rect?.height ?? 0, 44, "\(size): \(id) の高さ")
+                XCTAssertGreaterThanOrEqual(rect?.height ?? 0, leastTouch, "\(size): \(id) の高さ")
                 if size == .large {   // 普通の文字では、枠を含めて 44 ちょうど（大きすぎない）
                     XCTAssertLessThanOrEqual(rect?.height ?? 1000, 46, "\(size): \(id) の高さが大きすぎる（44 から 46 まで）")
                 }
-                XCTAssertGreaterThanOrEqual(rect?.width ?? 0, 44, "\(size): \(id) の幅（1文字の題でも）")
+                XCTAssertGreaterThanOrEqual(rect?.width ?? 0, leastTouch, "\(size): \(id) の幅（1文字の題でも）")
             }
         }
     }
@@ -2616,7 +2616,7 @@ import IkesuFeatures
         XCTAssertEqual(t.minX, c.minX, accuracy: 1, "左をそろえる")
         XCTAssertLessThanOrEqual(c.maxX, window.bounds.maxX, "選択肢の行は画面からはみ出さない")
         XCTAssertLessThanOrEqual(t.maxX, window.bounds.maxX, "開閉は画面からはみ出さない")
-        XCTAssertGreaterThanOrEqual(c.height, 44, "縦に並んでも、押せる高さは 44 以上")
+        XCTAssertGreaterThanOrEqual(c.height, leastTouch, "縦に並んでも、押せる高さは 44 以上")
     }
 
     /// 添付の「写真を選ぶ」「カメラで撮る」と、画像ごとの「外す」: 普通の文字は横、アクセシビリティの大きさで幅 320 は縦。外すは 44 以上
@@ -2633,9 +2633,9 @@ import IkesuFeatures
         XCTAssertEqual(p.minY, k.minY, accuracy: 1, "普通の文字・幅 375: 2つは横に並ぶ")
         XCTAssertGreaterThanOrEqual(k.minX, p.maxX - 1)
         let remove = await markRect("mark.attach.remove.1", in: normal)
-        XCTAssertGreaterThanOrEqual(remove?.height ?? 0, 44, "外すは押せる高さ 44 以上（枠を含めた大きさ）")
+        XCTAssertGreaterThanOrEqual(remove?.height ?? 0, leastTouch, "外すは押せる高さ 44 以上（枠を含めた大きさ）")
         XCTAssertLessThanOrEqual(remove?.height ?? 1000, 46, "外すの高さは 44 から 46 まで（大きすぎない）")
-        XCTAssertGreaterThanOrEqual(remove?.width ?? 0, 44, "外すは押せる幅 44 以上")
+        XCTAssertGreaterThanOrEqual(remove?.width ?? 0, leastTouch, "外すは押せる幅 44 以上")
         XCTAssertEqual(findMarks("mark.attach.remove.1", in: normal).count, 1)
 
         let narrow = try mountDetail(app, panel, voice, width: 320, height: 900, size: .accessibility5)
