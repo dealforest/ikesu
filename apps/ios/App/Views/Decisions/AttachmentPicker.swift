@@ -23,15 +23,13 @@ struct AttachmentSection: View {
                 switch row {
                 case .image(let index, let item):
                     attachmentRowLayout {
-                        thumbnail(item, index)
-                        attachmentName(index, item)
+                        HStack(spacing: 12) { thumbnail(item, index); attachmentName(index, item) }
                         removeButton(item, index)
                     }
                     .task(id: item.id) { await loadThumbnail(item) }
                 case .restore:
                     attachmentRowLayout {
-                        restoreThumbnail
-                        restoreName
+                        HStack(spacing: 12) { restoreThumbnail; restoreName }
                         restoreButton
                     }
                 }
@@ -130,8 +128,8 @@ struct AttachmentSection: View {
         thumbnails[item.id] = image
     }
 
-    /// 写真の行と「元に戻す」の行の並び（同じ部品）。アクセシビリティの大きさの時だけ縦に積み、ほかの大きさは横に並べる。
-    /// 子は、呼ぶ側で3つを平らに書く（入れ子にすると、並びの子が1つになってしまうため）
+    /// 写真の行と「元に戻す」の行の並び（同じ部品）。子は2つ（縮小と名前の組・ボタン）。アクセシビリティの大きさの時だけ、ボタンを下に置き、ほかは横に並べる。
+    /// 縮小と名前は、どの大きさでも横のまま（全部縦に積むと、1枚が高くなりすぎるため）
     private func attachmentRowLayout(@ViewBuilder _ parts: () -> some View) -> some View {
         let layout = dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
