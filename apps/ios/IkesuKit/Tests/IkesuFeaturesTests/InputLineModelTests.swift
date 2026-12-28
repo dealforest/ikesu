@@ -26,6 +26,15 @@ import IkesuFeatures
         }
     }
 
+    /// 送った入力は、開いている画面（screen 5。openedScreen）へ、1通ずつ届く（送り先の番号も見る）
+    private func assertInputsGoToOpenedScreen(_ link: FakeLink, file: StaticString = #filePath, line: UInt = #line) {
+        let inputs = link.sent.filter { $0["type"]?.stringValue == "screen_input" }
+        XCTAssertEqual(inputs.count, sent(link).count, "入力の通数が、送ったデータの数と違う", file: file, line: line)
+        for m in inputs {
+            XCTAssertEqual(m["screen"]?.intValue, 5, "入力の送り先の画面が 5 ではない", file: file, line: line)
+        }
+    }
+
     private let ctrl = ExtraKey(label: "CTRL", main: .modifier(.ctrl))
 
     private func pressCtrl(_ f: Fixture) {
@@ -141,6 +150,7 @@ import IkesuFeatures
         f.line.restore("hi")
         f.line.submit()
         XCTAssertEqual(sent(f.link), [Data("hi".utf8)])
+        assertInputsGoToOpenedScreen(f.link)
         XCTAssertEqual(f.line.text, "", "送れた時は欄を空にする")
     }
 
@@ -151,6 +161,7 @@ import IkesuFeatures
         f.line.submit()
         let all = sent(f.link)
         XCTAssertEqual(all, [Data("ls -la".utf8)], "文字だけを、1回だけ送る（改行を足さない）")
+        assertInputsGoToOpenedScreen(f.link)
         XCTAssertFalse(all.contains { $0.contains(0x0d) || $0.contains(0x0a) }, "文字の送信に、改行（CR・LF）が混ざっている")
     }
 
@@ -159,6 +170,7 @@ import IkesuFeatures
         let f = try await operable()
         f.line.submit()
         XCTAssertEqual(sent(f.link), [KeyBytes.code(.enter, mods: [], cursorApp: false)!], "欄が空なら、Enter を1回だけ送る")
+        assertInputsGoToOpenedScreen(f.link)
     }
 
     func testSubmitEmptySendsEnterWithModifier() async throws {
