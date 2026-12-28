@@ -63,14 +63,15 @@ final class DecisionStoreTests: XCTestCase {
         XCTAssertEqual(store.items.map(\.id), ["A~3", "B~2"])
     }
 
-    func testTenOrMoreItemsWithTheSameTimeKeepTheirOrder() throws {
-        let store = DecisionStore()
+    func testTenOrMoreItemsWithTheSameTimeAreOrderedByIdNotByArrival() throws {
+        // 仕様変更（作成時刻の古い順に並べる）: 同じ時刻どうしは id の順。届いた順（item1…item12）には頼らない
+        let store = DecisionStore(nowMs: { 10_000_000 })
         let ids = (1...12).map { "item\($0)" }
         let items = ids.map { "{\"id\":\"\($0)\",\"raw_title\":\"t\",\"created_unix_ms\":1000,\"notify\":true}" }.joined(separator: ",")
         store.applySnapshot(source: "S", machineName: "m", message: try snapshot(items))
-        XCTAssertEqual(store.items.map(\.remoteId), ids)
+        XCTAssertEqual(store.items.map(\.remoteId), ids.sorted())
         store.applyNotice(source: "S", machineName: "m", message: try notice(items))
-        XCTAssertEqual(store.items.map(\.remoteId), ids)
+        XCTAssertEqual(store.items.map(\.remoteId), ids.sorted())
     }
 
     // MARK: notice（見出しだけ）
@@ -95,7 +96,9 @@ final class DecisionStoreTests: XCTestCase {
         let store = DecisionStore()
         store.applyNotice(source: "S", machineName: "M", message: try notice(
             "{\"id\":\"s\",\"title\":\"a\",\"origin\":\"ws-only\"},{\"id\":\"m\",\"title\":\"b\"},{\"id\":\"n\",\"title\":\"c\",\"origin\":null},{\"id\":\"e\",\"title\":\"d\",\"origin\":\"\"}"))
-        XCTAssertEqual(store.items.map { $0.raw.string("location") }, ["M｜ws-only", "M", "M", "M"])
+        // 並びは id の順（仕様変更）。場所は id ごとに見る
+        let location = Dictionary(uniqueKeysWithValues: store.items.map { ($0.remoteId, $0.raw.string("location")) })
+        XCTAssertEqual(location, ["s": "M｜ws-only", "m": "M", "n": "M", "e": "M"])
     }
 
     func testNoticeNotifyDefaultsToTrueWhenMissingOrNotBoolean() throws {
@@ -132,9 +135,10 @@ final class DecisionStoreTests: XCTestCase {
             body("good2"),
         ].joined(separator: ",")
         store.applySnapshot(source: "S", machineName: "M", message: try snapshot(items))
-        XCTAssertEqual(store.items.map(\.remoteId), ["good1", "dup", "good2"])
-        XCTAssertEqual(store.items.map(\.id), ["S~good1", "S~dup", "S~good2"])
-        XCTAssertEqual(store.items[1].raw.string("kind"), "command_approval", "同じ id の2つ目は捨て、1つ目を残す")
+        // 並びは id の順（仕様変更。届いた順ではない）
+        XCTAssertEqual(store.items.map(\.remoteId), ["dup", "good1", "good2"])
+        XCTAssertEqual(store.items.map(\.id), ["S~dup", "S~good1", "S~good2"])
+        XCTAssertEqual(store.items.first { $0.remoteId == "dup" }?.raw.string("kind"), "command_approval", "同じ id の2つ目は捨て、1つ目を残す")
     }
 
     func testBrokenNoticeItemsAreSkippedAndTheRestKept() throws {
@@ -395,5 +399,45 @@ final class DecisionStoreTests: XCTestCase {
         XCTAssertEqual(store.createdMs(for: d), 1_000)
         store.remove(source: "A")
         XCTAssertNil(store.createdMs(for: d), "外した PC の時刻は、結合文字で始まる id でも残らない")
+    }
+    // MARK: 並び（作成時刻の古い順。届いた順に頼らない）
+
+    private func timedNotice(_ items: [(id: String, created: String?)]) throws -> JSONValue {
+        try notice(items.map { "{\"id\":\"\($0.id)\",\"title\":\"題 \($0.id)\",\"notify\":true\($0.created.map { ",\"created_unix_ms\":\($0)" } ?? "")}" }.joined(separator: ","))
+    }
+
+    func testSameItemsInAnyArrivalOrderGiveTheSameListOldestFirst() throws {
+        let a = DecisionStore(nowMs: { 10_000_000 }), b = DecisionStore(nowMs: { 10_000_000 })
+        a.applyNotice(source: "S", machineName: "m", message: try timedNotice([("c", "3000"), ("a", "1000"), ("b", "2000")]))
+        b.applyNotice(source: "S", machineName: "m", message: try timedNotice([("b", "2000"), ("c", "3000"), ("a", "1000")]))
+        XCTAssertEqual(a.items.map(\.remoteId), ["a", "b", "c"], "作成時刻の古い順")
+        XCTAssertEqual(b.items.map(\.remoteId), ["a", "b", "c"], "届いた順が違っても、同じ並び")
+    }
+
+    func testSnapshotInReverseOrderAfterNoticeKeepsTheOrder() throws {
+        let store = DecisionStore(nowMs: { 10_000_000 })
+        store.applyNotice(source: "S", machineName: "m", message: try timedNotice([("a", "1000"), ("b", "2000"), ("c", "3000")]))
+        store.applySnapshot(source: "S", machineName: "m", message: try snapshot("{\"id\":\"c\",\"raw_title\":\"t\"},{\"id\":\"b\",\"raw_title\":\"t\"},{\"id\":\"a\",\"raw_title\":\"t\"}"))
+        XCTAssertEqual(store.items.map(\.remoteId), ["a", "b", "c"], "全部の送り直しで、並びが変わらない")
+    }
+
+    func testNewItemAppendsAtTheEndAndOldRowsKeepTheirPlace() throws {
+        let store = DecisionStore(nowMs: { 10_000_000 })
+        store.applyNotice(source: "S", machineName: "m", message: try timedNotice([("a", "1000"), ("b", "2000")]))
+        store.applyNotice(source: "S", machineName: "m", message: try timedNotice([("a", "1000"), ("b", "2000"), ("c", "5000")]))
+        XCTAssertEqual(store.items.map(\.remoteId), ["a", "b", "c"], "新しい1件は最後に付き、前からの行は動かない")
+    }
+
+    func testItemsWithoutTimeGoLastAndSameTimeOrdersByIdThenNoTimeByIdAgain() throws {
+        let store = DecisionStore(nowMs: { 10_000_000 })
+        store.applyNotice(source: "S", machineName: "m", message: try timedNotice([("y", nil), ("t2", "1000"), ("x", nil), ("t1", "1000")]))
+        XCTAssertEqual(store.items.map(\.remoteId), ["t1", "t2", "x", "y"], "時刻のある物が先（同じ時刻は id の順）、無い物は後ろ（id の順）")
+    }
+
+    func testPCGroupsKeepTheirOrderAndAreNotMixed() throws {
+        let store = DecisionStore(nowMs: { 10_000_000 })
+        store.applyNotice(source: "A", machineName: "m", message: try timedNotice([("a2", "2000"), ("a1", "1000")]))
+        store.applyNotice(source: "B", machineName: "n", message: try timedNotice([("b", "500")]))
+        XCTAssertEqual(store.items.map(\.id), ["A~a1", "A~a2", "B~b"], "PC のまとまりは初めて入れた順。その中を時刻で並べる")
     }
 }
