@@ -93,7 +93,6 @@ import IkesuProtocol
                   let cols = m["cols"]?.intValue, let rows = m["rows"]?.intValue else { return nil }
             return (cols, rows)
         }
-        print("SENDS \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone") count=\(sizes.count) final=\(final.cols)x\(final.rows) sent=\(sizes.map { "\($0.0)x\($0.1)" })")
         XCTAssertFalse(sizes.isEmpty, "端末の大きさが1回も送られない")
         for (cols, rows) in sizes {
             XCTAssertEqual(Int(cols), final.cols, "途中の列の数が送られた")
@@ -200,8 +199,6 @@ import IkesuProtocol
                     let pending = drawn == "CTRL"
                     let text = (drawn as NSString).size(withAttributes: [.font: font]).width + (pending ? check + 3 : 0)
                     // 送るボタンの題（今回の変更）は必ず入る。ほかのキーは、入らなければ数字だけ出す（直す割合は決めない・報告）
-                    let fits = text * ExtraKeyButton.smallestScale <= view.bounds.width
-                    print("FIT \(Int(width)) \(typed ? "送信" : "改行") \(drawn) fits=\(fits) text=\(text) cell=\(view.bounds.width)")
                     if isEnter {
                         XCTAssertLessThanOrEqual(text * ExtraKeyButton.smallestScale, view.bounds.width,
                                                  "\(Int(width))・\(typed ? "送信" : "改行"): \(drawn) が縮めても欠ける（字 \(text)・幅 \(view.bounds.width)）")
