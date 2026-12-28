@@ -157,6 +157,21 @@ import IkesuLink
         XCTAssertEqual(s.machineChoices.map { $0.label }, ["PC a（未接続）"], "切れた PC は未接続と出す")
     }
 
+    /// 件数（U10）: つながっている PC は、その PC の判断待ちの数。つながっていない PC は nil
+    func testMachineChoicesCountDecisionsOfConnectedMachinesOnly() async throws {
+        let (app, w) = startedApp()
+        let a = try await addOperable(app, w, machineOf("a"))
+        try app.addMachine(machineOf("b"))
+        a.emit(.message(jmsg("snapshot", ["decisions": .array([
+            .object(["id": .string("x1"), "title": .string("題"), "notify": .bool(true)]),
+            .object(["id": .string("x2"), "title": .string("題"), "notify": .bool(true)]),
+        ])])))
+        try await waitFor { app.store.items.count == 2 }
+        let s = ScreenModel(app: app)
+        kept = app
+        XCTAssertEqual(s.machineChoices.map { $0.count }, [2, nil], "a は2件、未接続の b は nil")
+    }
+
     func testMachineChoicesMarkDisconnectedMachines() async throws {
         let (app, w) = startedApp()
         _ = try await addOperable(app, w, machineOf("a"))
