@@ -416,4 +416,84 @@ import IkesuProtocol
         XCTAssertTrue(backdrop.contains(top), "中央の地が、端末の上端の当たりを覆っていない")
         XCTAssertFalse(hit.map { $0.isDescendant(of: term) } ?? false, "中央の地が、端末の上端の当たりを取っていない")
     }
+
+    /// 未登録（PC が無い）で長いエラーが出ている時も、中央の「設定を開く」は端末の中に収まり、上の帯と重ならない（縦・横の2つの窓）
+    func testUnregisteredLongErrorKeepsTheCentreButtonClear() async throws {
+        var failures: [String] = []
+        for (label, size, compact) in [("縦 390×800", CGSize(width: 390, height: 800), false),
+                                       ("横 568×320", CGSize(width: 568, height: 320), true)] {
+            let (a, w) = startedApp()
+            app = a
+            world = w
+            models = ScreenModels(app: a)
+            let m = models!
+            let screen = ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
+                                    files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
+                                    touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
+            let root = compact ? AnyView(screen.environment(\.verticalSizeClass, .compact)) : AnyView(screen)
+            let window = try mountForTest(root, category: .large)
+            window.frame = CGRect(origin: .zero, size: size)
+            window.layoutIfNeeded()
+            try await waitFor { self.models.screen.status?.place == .center && self.models.screen.status?.button == .openSettings }
+            app.ui.banner = UIState.Banner(text: String(repeating: "長い知らせ。", count: 200), source: nil, kind: .key)
+            window.layoutIfNeeded()
+            guard let term = findTerminal(window) else { failures.append("\(label): 端末が見つからない"); window.isHidden = true; continue }
+            let termRect = await settledTerminal(window, term)
+            let button = await frame("mark.screen.centerButton", in: window)
+            let banners = await frame("mark.screen.banners", in: window)
+            window.isHidden = true
+            guard let b = button else { failures.append("\(label): 設定を開くボタンが出ない"); continue }
+            if !termRect.contains(b) { failures.append("\(label): ボタンが端末の外（\(b) / 端末 \(termRect)）") }
+            if let bn = banners, bn.intersects(b) { failures.append("\(label): ボタンが上の帯と重なる") }
+        }
+        XCTAssertTrue(failures.isEmpty, "\n" + failures.joined(separator: "\n"))
+    }
+
+    /// 空の上の帯は、端末が低い（高さ 40）時も枠を取らず、端末の上端の当たりが端末に届く（C）。
+    /// 端末の高さは窓の高さから一定の分を引いたものなので、800 の窓で測ってから、高さ 40 の端末になる窓の高さを決める
+    func testEmptyBannersInALowWindowLeaveTheTerminalTop() async throws {
+        try await prepare(machine: "a")
+        let window = try mountScreen(category: .large)
+        try await openScreenWithLastScreen()
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+        window.layoutIfNeeded()
+        guard let term = findTerminal(window) else { return XCTFail("端末が見つからない") }
+        let tall = await settledTerminal(window, term)
+        let windowHeight = 800 - tall.height + 40   // 40 は目安（行の高さで刻むので、20〜60 に入れば低い端末として扱う）
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: windowHeight)
+        window.layoutIfNeeded()
+        let low = await settledTerminal(window, term)
+        let empty = await frame("mark.screen.banners", in: window)
+        let p = CGPoint(x: low.midX, y: low.minY + 2)
+        let hit = window.hitTest(p, with: nil)
+        window.isHidden = true
+        XCTAssertTrue((20...60).contains(low.height), "端末が低い高さ（20〜60）にならない（前提）: \(low.height)")
+        XCTAssertLessThanOrEqual(empty?.height ?? 0, 1, "知らせが無いのに、上の帯が高さを取っている")
+        XCTAssertTrue(hit?.isDescendant(of: term) ?? false, "端末が低い時、上端の当たりを端末が取れていない")
+    }
+
+    /// 低い窓で、長いエラー・途中の文字（下の端）・送っている間の文を同時に出しても、上の帯と下の重ねは交わらず、どちらも端末の半分まで（D）
+    func testBottomPartialAndLongBannerDoNotOverlapInALowWindow() async throws {
+        try await prepare(machine: "a")
+        let window = try mountScreen(category: .large)
+        try await openScreenWithLastScreen()
+        app.ui.banner = UIState.Banner(text: String(repeating: "長い知らせ。", count: 200), source: nil, kind: .key)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 260)
+        window.layoutIfNeeded()
+        models.voice.startForScreen(restoreToInputLine: { _ in })
+        let recording = await settle { self.models.voice.state == .recording }
+        XCTAssertTrue(recording, "前提: 録音が始まった")
+        world.speech.partial(String(repeating: "途中の長い文。", count: 40))
+        guard let term = findTerminal(window) else { models.voice.cancel(); return XCTFail("端末が見つからない") }
+        let termRect = await settledTerminal(window, term)
+        let banners = await frame("mark.screen.banners", in: window)
+        let partial = await frame("mark.screen.voice.partial", in: window)
+        models.voice.cancel()
+        window.isHidden = true
+        let b = try XCTUnwrap(banners, "前提: 上の帯が出ている")
+        let p = try XCTUnwrap(partial, "前提: 途中の文字が出ている")
+        XCTAssertFalse(b.intersects(p), "上の帯と途中の文字が重なる")
+        XCTAssertLessThanOrEqual(b.height, termRect.height / 2 + 0.5, "上の帯が端末の半分を超えた")
+        XCTAssertLessThanOrEqual(p.height, termRect.height / 2 + 0.5, "途中の文字が端末の半分を超えた")
+    }
 }
