@@ -77,7 +77,7 @@ struct ScreenView: View {
     var keyLayout: KeyLayout {
         KeyLayout.resolve(compactHeight: lowArea, width: barWidth, labelWidth: keyLabelWidth)
     }
-    /// 上の帯と下の段の、文字の大きさの上限。縦が短い画面では、これより大きいと、キーボードを出した時に、上の帯と端末が画面の外へ出る
+    /// 上の帯の、文字の大きさの上限。縦が短い画面では、これより大きいと、キーボードを出した時に、上の帯と端末が画面の外へ出る
     private var barTypeLimit: PartialRangeThrough<DynamicTypeSize> {
         shortHeight ? ...DynamicTypeSize.accessibility1 : ...DynamicTypeSize.accessibility5
     }
@@ -123,7 +123,6 @@ struct ScreenView: View {
                 .dynamicTypeSize(barTypeLimit)
             terminalArea
             bottomArea
-                .dynamicTypeSize(barTypeLimit)
         }
         // 列の最小の高さを外へ伝えない。最小の高さがキーボードの上の残りより高い時（大きな文字でキーの段を開いた時など）に、伝えると列が上下にはみ出して、
         // 縮めない時も端末の高さが変わる。足りない分は上へはみ出させ、入力欄をキーボードのすぐ上に残す

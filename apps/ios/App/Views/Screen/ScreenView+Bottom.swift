@@ -22,6 +22,8 @@ extension ScreenView {
         .background { if !lowArea { Color.clear.glassEffect(.regular, in: .rect(cornerRadius: GlassShape.tray)) } }
         .padding(.horizontal, 2)
         .padding(.bottom, bottomOuterGap)
+        // 低い場所の1段は、文字の上限が accessibility1 までを前提に幅を決める（ExtraKeys の1段の幅）。上の帯は今の上限のまま
+        .dynamicTypeSize(lowArea ? ...DynamicTypeSize.accessibility1 : ...DynamicTypeSize.accessibility5)
     }
 
     /// 盆の外側の下の空き。低くない時は、盆の内側の下 4 を引く（合計は前と同じ 4。0 未満にしない）。低い場所は今のまま
