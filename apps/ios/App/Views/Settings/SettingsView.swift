@@ -164,7 +164,10 @@ struct SettingsView: View {
     private func cancelItem(_ title: String, id: String, action: @escaping () -> Void) -> some ToolbarContent {
         ToolbarItem(placement: .cancellationAction) {
             Button(title, role: .cancel, action: action)
+                .frame(minHeight: 44)   // 取り消しの当たりを 44 以上にする（測ると、標準の帯の部品は高さ 36）
+                .contentShape(.rect)
                 .accessibilityIdentifier(id)
+                .background(TestMark(id: "mark." + id))
         }
     }
 

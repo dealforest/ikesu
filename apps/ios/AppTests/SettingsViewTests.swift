@@ -224,7 +224,7 @@ private struct ManualLinkForm: View {
             ("iPhone 縦・既定", CGSize(width: 390, height: 800), .large, false),
             ("iPhone 横・既定", CGSize(width: 667, height: 375), .large, true),
             ("iPad・既定", CGSize(width: 768, height: 1024), .large, false),
-            ("iPhone 縦・最大", CGSize(width: 390, height: 800), .accessibilityExtraLarge, false),
+            ("iPhone 縦・最大", CGSize(width: 390, height: 800), .accessibilityExtraExtraExtraLarge, false),
         ]
         for (label, size, category, landscape) in sizes {
             let view = SettingsView(settings: settings, pairing: pairing, qrPreview: nil)
@@ -243,6 +243,13 @@ private struct ManualLinkForm: View {
             XCTAssertGreaterThanOrEqual(frame.height, 44, "\(label): 肯定の高さが 44 より低い（\(Int(frame.height))）")
             XCTAssertGreaterThanOrEqual(frame.width, 44, "\(label): 肯定の幅が 44 より狭い")
             XCTAssertTrue(window.bounds.contains(frame), "\(label): 一番下まで送っても、肯定が窓の外（\(frame)）")
+            // 取り消し（帯の左）も、枠の高さ・幅が 44 以上で、窓の中にある
+            let cancelFound = await testMarkAppears("mark.pairing.pasteCancel", in: window)
+            let cancelMark = try XCTUnwrap(cancelFound, "\(label): 取り消しが出ている")
+            let cancel = cancelMark.convert(cancelMark.bounds, to: window)
+            XCTAssertGreaterThanOrEqual(cancel.height, 44, "\(label): 取り消しの高さが 44 より低い（\(Int(cancel.height))）")
+            XCTAssertGreaterThanOrEqual(cancel.width, 44, "\(label): 取り消しの幅が 44 より狭い")
+            XCTAssertTrue(window.bounds.contains(cancel), "\(label): 取り消しが窓の外（\(cancel)）")
         }
     }
 
