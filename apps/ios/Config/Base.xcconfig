@@ -2,6 +2,9 @@
 IKESU_BUNDLE_ID = com.kazuph.ikesu.mobile
 // Keychain のサービス名。UITest 構成では Bundle ID が別なので、自動で別の名前になる（9.4章）。
 IKESU_KEYCHAIN_SERVICE = $(PRODUCT_BUNDLE_IDENTIFIER)
+// シミュレータは Apple シリコンだけにする。パッケージを arm64e でも作る指定を入れると、シミュレータ向けの x86_64 がパッケージから抜け、組み立てが落ちる。
+// Xcode 27 も iOS 27 のシミュレータも Apple シリコンでしか動かないので、x86_64 は使わない。
+EXCLUDED_ARCHS[sdk=iphonesimulator*] = x86_64
 ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor
 SWIFT_VERSION = 6.0
 IPHONEOS_DEPLOYMENT_TARGET = 27.0

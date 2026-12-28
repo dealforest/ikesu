@@ -5,6 +5,8 @@ options:
   bundleIdPrefix: com.kazuph
   deploymentTarget:
     iOS: "27.0"
+  # Swift パッケージも arm64e で作る指定を、作ったプロジェクトに書き足す（無いと、実機向けの組み立てが落ちる）
+  postGenCommand: scripts/write-workspace-settings.sh
 settings:
   base:
     SWIFT_VERSION: "6.0"
