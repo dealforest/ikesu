@@ -121,7 +121,8 @@ struct ExtraKeysView: View {
             .accessibilityLabel("キーボードを閉じる")
             .accessibilityIdentifier("screen.keyboard.hide")
             .background(TestMark(id: "mark.screen.keyboard.hide"))   // 目印は、当たり（28）そのもの
-            .padding(.top, -4)   // 当たりの 28 のうち 1.7 は、盆の上の縁の方へ出す（段の高さは取っ手の段のまま）
+            // 下の端でそろえているので、この値では位置は変わらない（段の高さを広げないため）。当たりの 28 のうち 1.7 は、盆の上の縁の方へ出す（段の高さは取っ手の段のまま）
+            .padding(.top, -4)
         }
     }
 }
