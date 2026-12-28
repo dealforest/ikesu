@@ -60,13 +60,20 @@ struct ScreenToolbar: View {
             Button {
                 app.setMachineListShown(true)
             } label: {
-                Text(shown)
+                let face = Text(shown)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .frame(maxWidth: statusShown ? 72 : nil)   // 帯に状態を出す間は、PC 名を 72pt まで（文とボタンの題の幅を残す）
                     .padding(.horizontal, 10)
                     .frame(minWidth: 36, minHeight: 36)   // 名前が1文字でも、指で押せる広さにする
-                    .glassEffect(.regular.interactive(), in: .capsule)
+                Group {
+                    // 帯に状態を出す間は、余白込みで 72pt まで（文とボタンの題の幅を残す）。短い名前は中身の幅まで縮む
+                    if statusShown {
+                        CappedWidthLayout(cap: 72) { face }
+                    } else {
+                        face
+                    }
+                }
+                .glassEffect(.regular.interactive(), in: .capsule)
                     .background(TestMark(id: "mark.screen.machine"))
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(.rect)
@@ -149,5 +156,23 @@ struct ScreenToolbar: View {
         .accessibilityLabel("判断待ち")
         .accessibilityIdentifier("screen.bell")
         .background(TestMark(id: "mark.screen.hit.bell"))
+    }
+}
+
+/// PC 名のボタンの幅: 中身の自然な幅と上限（余白込み）のうち小さい方。短い名前は縮み、長い名前は上限で止まる
+private struct CappedWidthLayout: Layout {
+    let cap: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let face = subviews.first else { return .zero }
+        let natural = face.sizeThatFits(.unspecified).width
+        let width = min(natural, cap, proposal.width ?? cap)
+        let height = face.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: CGPoint(x: bounds.minX, y: bounds.minY), anchor: .topLeading,
+                              proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
     }
 }
