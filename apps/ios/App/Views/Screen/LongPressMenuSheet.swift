@@ -8,8 +8,8 @@ struct LongPressMenuSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                ForEach(Array((model.menu?.items ?? []).enumerated()), id: \.offset) { _, item in
-                    row(item)
+                ForEach(Array((model.menu?.items ?? []).enumerated()), id: \.offset) { i, item in
+                    row(item).background(TestMark(id: "mark.lp.row.\(i)"))
                 }
             }
             .navigationTitle("ペインの操作")

@@ -138,6 +138,7 @@ struct ScreenView: View {
                 Text("写真（カメラロール）")
             }
             .accessibilityIdentifier("screen.attach.photo")
+            .background(TestMark(id: "mark.attach.row.photo"))
             Button {
                 pick(.sendDocument)
                 waits.attachShown = false
@@ -145,12 +146,14 @@ struct ScreenView: View {
                 Text("ファイル（ファイラー）")
             }
             .accessibilityIdentifier("screen.attach.file")
+            .background(TestMark(id: "mark.attach.row.file"))
             Button(role: .cancel) {
                 waits.attachShown = false
             } label: {
                 Text("やめる")
             }
             .accessibilityIdentifier("screen.attach.cancel")
+            .background(TestMark(id: "mark.attach.row.cancel"))
         }
         .contentMargins(.top, 28, for: .scrollContent)   // 行を、シートの上のつまみから離す
         .modifier(ShortSheetHeight(compactWidth: app.ui.compactWidth, shortHeight: shortHeight))
