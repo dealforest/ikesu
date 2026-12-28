@@ -337,4 +337,12 @@ import IkesuFeatures
         f.line.submit()   // 欄は送って空になっている
         XCTAssertEqual(sent(f.link), [Data("ls".utf8), KeyBytes.code(.enter, mods: [], cursorApp: false)!], "空 → Enter を送る")
     }
+
+    /// 表の「入力欄を編集している間の Ctrl+Tab」: 本番の入力欄の道（hardwareKeyOnce）で、PC へ1通だけ届く
+    func testGuideCtrlTabFromTheFieldReachesThePCOnce() async throws {
+        let f = try await operable()
+        f.line.fieldEditingBegan()
+        f.line.hardwareKeyOnce(usage: 43, characters: "\t", charactersIgnoringModifiers: "\t", mods: .ctrl)
+        XCTAssertEqual(sent(f.link), [Data("\u{1b}[9;5u".utf8)], "PC へは Ctrl+Tab の1通だけ")
+    }
 }

@@ -44,9 +44,4 @@ final class KeyGuideTests: XCTestCase {
         XCTAssertEqual(HardwareKeyMap.bytes(usage: 55, characters: "UIKeyInputEscape", charactersIgnoringModifiers: ".", mods: [], cursorApp: false),
                        KeyBytes.code(.escape, mods: [], cursorApp: false))
     }
-
-    /// Ctrl+Tab が入力欄から PC へ届く道は、フォーカスの決まりが持つ（表はこの事実を書く）
-    func testCtrlTabForwardsOnlyFromTheTerminalInputFocus() {
-        XCTAssertTrue(KeyFocusPolicy.forwardsCtrlTab(focus: .terminalInput))
-    }
 }
