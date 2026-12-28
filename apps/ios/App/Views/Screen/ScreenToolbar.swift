@@ -10,6 +10,8 @@ struct ScreenToolbar: View {
     let screen: ScreenModel
     /// 状態を帯に出すか（ScreenView が、帯の幅と文字の大きさで決める）
     let statusInBar: Bool
+    /// ベルを押した時（判断待ちのパネルの入口は DecisionsPanelModel.bellTapped() の1つ）
+    let onBell: () -> Void
 
     var body: some View {
         GlassEffectContainer(spacing: 4) {
@@ -127,7 +129,7 @@ struct ScreenToolbar: View {
     /// ベル。件数は全部の PC の判断待ちの合計（0 のときは数字を出さない）
     private var bellButton: some View {
         Button {
-            app.setDecisionsShown(!app.ui.showDecisions)
+            onBell()
         } label: {
             HStack(spacing: 2) {
                 Image(systemName: "bell")
