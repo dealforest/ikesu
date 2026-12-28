@@ -388,7 +388,7 @@ final class AnswerFlowTests: XCTestCase {
         app.register(decisions: spy)
         let cases: [(id: String, status: String, message: String?, outcome: AnswerOutcome)] = [
             ("d2", "unknown", "届いたか確認できません", .unknown("届いたか確認できません")),
-            ("d3", "reauth", "SSH の再承認が必要です", .reauth("SSH の再承認が必要です")),
+            ("d3", "reauth", "PC固有の再承認文", .reauth("PC固有の再承認文")),
             ("d4", "answered_elsewhere", nil, .answeredElsewhere),
             ("d5", "cancelled", nil, .cancelled),
             ("d6", "expired", nil, .expired),
