@@ -2088,6 +2088,7 @@ import IkesuFeatures
         XCTAssertFalse(AttachmentSection.acceptsThumbnail(photo, detail: detail, cancelled: false), "鍵が掛かったら載せない")
     }
 
+    /// 6秒ほど: 幅2つ × 大きさ3つの組ごとに、変えた後で行の位置が落ち着くまで待つ（待つ処理は状態を見て抜ける。決まった時間は待たない）
     /// 続けて外して、戻しても、場所は動かず、押した所に別の写真の「外す」が来ない（幅 320・380、普通・アクセシビリティ 1・5）。
     /// 外すでは、後ろの「外す」は上へ動かない（普通の文字では動かない）。戻すでは、押した「元に戻す」の所に、戻した写真の「外す」だけが来る
     func testTwoRemovalsThenRestoreNeverMisdirectAPress() async throws {
