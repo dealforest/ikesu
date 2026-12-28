@@ -26,8 +26,10 @@ struct MachineListSheet: View {
                     Label("設定", systemImage: "gearshape")
                 }
                 .accessibilityIdentifier("screen.settings")
+                .background(TestMark(id: "mark.screen.machines.row.settings"))
                 Button("閉じる") { app.setMachineListShown(false) }
                     .accessibilityIdentifier("screen.machines.close")
+                    .background(TestMark(id: "mark.screen.machines.row.close"))
             }
         }
         .contentMargins(.top, 28, for: .scrollContent)   // 見出しを、シートの上のつまみから離す
@@ -53,5 +55,6 @@ struct MachineListSheet: View {
         .accessibilityLabel(machine.label)
         .accessibilityAddTraits(machine.isCurrent ? .isSelected : [])
         .accessibilityIdentifier("screen.machine.\(machine.name)")
+        .background(TestMark(id: "mark.screen.machines.row.\(machine.name)"))
     }
 }
