@@ -178,7 +178,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         try app.addMachine(machineOf("B"))
         try await waitLine(#line) { w.links.made.count == 2 }
         let panel = DecisionsPanelModel(app: app)
-        XCTAssertEqual(panel.emptyNote, "接続済みの PC に判断待ちはありません")
+        XCTAssertEqual(panel.emptyNote, "接続済みの PC に\n判断待ちはありません", "一部だけつながっていない時の文は、切れ目を決めて置く")
         XCTAssertEqual(panel.disconnectedNote, "未接続: PC B", "同じ判定で、未接続の名前は変わらない")
     }
 

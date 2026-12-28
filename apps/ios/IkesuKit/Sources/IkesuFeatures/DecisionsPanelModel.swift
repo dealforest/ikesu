@@ -53,7 +53,7 @@ import IkesuLink
         let unconnected = unconnectedMachines.count
         if total == 0 || unconnected == 0 { return "判断待ちはありません" }
         if unconnected == total { return "まだ判断待ちを確認できません" }
-        return "接続済みの PC に判断待ちはありません"
+        return "接続済みの PC に\n判断待ちはありません"   // 途中で折れないよう、切れ目を決めて置く
     }
     public private(set) var detail: DecisionDetailModel?
     /// 一覧に無い id は、何もしない（詳細を開かず、前の詳細も閉じない）。今の詳細と同じ id も、何もしない（一覧が変わっても、開いている詳細を作り直さない）。前の詳細は、別の id に替える所で離す（取得の停止と detailLeft）
