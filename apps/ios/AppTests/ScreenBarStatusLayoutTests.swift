@@ -5,6 +5,7 @@ import UIKit
 import IkesuCore
 import IkesuFeatures
 import IkesuLink
+import IkesuProtocol
 
 /// 帯の中に出した状態の区画が、帯の高さ 48 の中（上下の余白 2 を除く 44）に収まり、ボタンの高さが 28 以上、
 /// 3つの当たり（mark.screen.hit.*）が 44 以上のままかを、窓の幅（359・360・361・430）と文字の大きさを変えながら確かめる。
@@ -95,15 +96,15 @@ import IkesuLink
             failures.append("\(label): 目印が出ない"); return
         }
         let button = await frame("mark.screen.statusAction", in: window)
+        for (name, r) in [("≡", menu), ("PC 名", machine), ("ベル", bell)] {
+            if r.width < 44 || r.height < 44 { failures.append("\(label): \(name) の当たりが 44 より小さい \(r.width)x\(r.height)") }
+            if r.minX < 0 || r.maxX > width + 0.5 { failures.append("\(label): \(name) の当たりが窓の外 \(r)") }
+        }
         let inBar = !findMarks("mark.screen.statusText", in: window).isEmpty
         if inBar != expectBarStatus { failures.append("\(label): 帯に状態が出るかが違う（期待 \(expectBarStatus)）") }
         guard expectBarStatus else { return }
         if space.height > 44 { failures.append("\(label): 区画の高さ \(space.height) > 44") }
         if let b = button, b.height < 28 { failures.append("\(label): ボタンの高さ \(b.height) < 28") }
-        for (name, r) in [("≡", menu), ("PC 名", machine), ("ベル", bell)] {
-            if r.width < 44 || r.height < 44 { failures.append("\(label): \(name) の当たりが 44 より小さい \(r.width)x\(r.height)") }
-            if r.minX < 0 || r.maxX > width + 0.5 { failures.append("\(label): \(name) の当たりが窓の外 \(r)") }
-        }
     }
 
     /// 1つの状態・1つの文字の大きさで、幅 359・360・361・430 の境を見る（試験を分けて、1つを短く保つ）
@@ -127,4 +128,44 @@ import IkesuLink
     func testCutOffStatusAtXLargeText() async throws { try await runBoundary(state: "切れた", size: .extraLarge) }
     func testResumeStatusAtLargeText() async throws { try await runBoundary(state: "操作再開", size: .large) }
     func testResumeStatusAtXLargeText() async throws { try await runBoundary(state: "操作再開", size: .extraLarge) }
+    /// 判断待ちの1件（一覧の項目）。件数だけを使う試験で使う
+    private func decisionItem(_ id: String) -> JSONValue {
+        .object([
+            "id": .string(id), "title": .string("題 \(id)"), "notify": .bool(true),
+            "options": .array([.object(["id": .string("o1"), "label": .string("L1")])]),
+            "allow_text": .bool(true), "multi_select": .bool(false), "media_items": .array([]),
+            "location": .string("場所 \(id)"), "kind": .string("agent_prompt"),
+            "locked": .bool(false), "offline_readonly": .bool(false),
+        ])
+    }
+
+    /// ベルの件数: 0 件では数字が出ず、99 件では数字が出ても、ベルの当たりは 44 以上のまま窓の中に残る
+    func testBellCountKeepsTheTargetAtZeroAndNinetyNine() async throws {
+        var failures: [String] = []
+        try await prepare(machine: "a")
+        let window = try mountScreen(category: .large)
+        try await openScreenWithLastScreen()
+        // つながっている間に判断待ちを入れる（切れている間は、一覧の更新を受けない）
+        for count in [0, 99] {
+            link.emit(.message(jmsg("snapshot", ["decisions": .array((0..<count).map { decisionItem("d\($0)") })])))
+            try await waitFor { self.models.screen.decisionCount == count }
+            await measureCase(window, width: 360, size: .large, label: "件数 \(count)",
+                              expectBarStatus: false, failures: &failures)
+        }
+        window.isHidden = true
+        XCTAssertTrue(failures.isEmpty, "落ちた件数:\n" + failures.joined(separator: "\n"))
+    }
+
+    /// 状態が切れた・操作再開と変わっても、端末の大きさは変わらない（screen_resize を送らない）
+    func testStatusChangesDoNotResizeTheTerminal() async throws {
+        try await prepare(machine: "a")
+        let window = try mountScreen(category: .large)
+        try await openScreenWithLastScreen()
+        let resizes = { self.link.sent.filter { $0["type"]?.stringValue == "screen_resize" }.count }
+        let before = resizes()
+        try await disconnect()
+        try await reconnectLocked()
+        window.isHidden = true
+        XCTAssertEqual(resizes(), before, "状態の変化で screen_resize を送っている")
+    }
 }
