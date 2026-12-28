@@ -208,19 +208,36 @@ import IkesuProtocol
         guard let term = findTerminal(window) else { return XCTFail("端末が見つからない") }
         let connected = await settledTerminal(window, term)
         let grid = term.gridSize
+        let layout = term.lastLayout
+        let cell = term.cellSize
+        let resizes = resizeCount()
         try await disconnect()
+        // 状態のたびに端末を取り直す（作り直しや、行って戻る変化も見逃さない）
+        let cutTerm = findTerminal(window)
         let cut = await settledTerminal(window, term)
         let cutGrid = term.gridSize
         try await reconnectLocked()
+        let resumedTerm = findTerminal(window)
         let resumed = await settledTerminal(window, term)
         let resumedGrid = term.gridSize
         window.isHidden = true
+        XCTAssertTrue(cutTerm === term, "切れた時に端末が作り直された")
+        XCTAssertTrue(resumedTerm === term, "操作再開の時に端末が作り直された")
         XCTAssertEqual(cut, connected, "切れた時に端末の大きさ（pt）が変わった")
         XCTAssertEqual(cutGrid.cols, grid.cols, "切れた時に列が変わった")
         XCTAssertEqual(cutGrid.rows, grid.rows, "切れた時に行が変わった")
+        XCTAssertEqual(term.lastLayout, layout, "切れた時に端末の配置の値が変わった")
+        XCTAssertEqual(term.cellSize.width, cell.width, "切れた時に 1 文字の幅が変わった")
         XCTAssertEqual(resumed, connected, "操作再開の時に端末の大きさ（pt）が変わった")
         XCTAssertEqual(resumedGrid.cols, grid.cols, "操作再開の時に列が変わった")
         XCTAssertEqual(resumedGrid.rows, grid.rows, "操作再開の時に行が変わった")
+        XCTAssertEqual(term.lastLayout, layout, "操作再開の時に端末の配置の値が変わった")
+        XCTAssertEqual(resizeCount(), resizes, "状態が変わった時に、PC へ screen_resize が増えた")
+    }
+
+    /// 今まで PC へ出た screen_resize の数（つなぎ直した先の回線も含む）
+    private func resizeCount() -> Int {
+        world.links.made.reduce(0) { $0 + $1.sent.filter { $0["type"]?.stringValue == "screen_resize" }.count }
     }
 
     /// 上の帯（文字が大きくて、状態を帯の外へ出す時）は、端末の半分までしか広がらない
