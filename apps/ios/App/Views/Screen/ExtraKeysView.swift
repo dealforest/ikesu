@@ -12,9 +12,17 @@ struct ExtraKeysView: View {
     var hideKeyboard: (() -> Void)?
     /// 縦が短い場所（キーの高さ 40）
     var low = false
-    /// 出している組（KeyLayout.pages の番号）
-    @State private var page = 0
+    /// 出している組（KeyLayout.pages の番号）。最初に出す組は initialPage（試験で、どの組でも見るため。普段は 0）
+    @State private var page: Int
     @ScaledMetric(relativeTo: .caption) private var stripHandleWidth = 30.0
+
+    init(keys: ExtraKeysModel, layout: KeyLayout = .rows, hideKeyboard: (() -> Void)? = nil, low: Bool = false, initialPage: Int = 0) {
+        self.keys = keys
+        self.layout = layout
+        self.hideKeyboard = hideKeyboard
+        self.low = low
+        _page = State(initialValue: initialPage)
+    }
 
     private var pages: [KeyLayout.Page] { layout.pages }
     private var shown: Int { min(page, pages.count - 1) }

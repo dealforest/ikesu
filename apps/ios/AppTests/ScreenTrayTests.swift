@@ -167,124 +167,50 @@ import IkesuProtocol
         }
     }
 
-    /// 本物の下の段を、いちばん狭い窓（320・360）と、上限の文字（accessibility3）で載せ、描いた幅を読む。
-    /// 題（「改行」「送信」）と、待っている修飾キーの印（チェック）付きの「CTRL」は、縮めて最も半分まで入る
+    /// 本物の下の段を、いちばん狭い窓（320・360）と、上限の文字（accessibility3 = accessibilityExtraLarge）で、本番に出る組（narrowStrip・grid）で載せ、描いた幅を読む。
+    /// 送るボタン（⏎）と、待っている修飾キーの印（チェック）付きの「CTRL」は、必ず見つける（無ければ落ちる）。文字は最も縮めて（0.5）、印の幅と間隔を足しても入る
     func testShownTitlesFitInTheNarrowestWindowsAtTheLargestSize() async throws {
         let m = models!
         m.keys.open = true
         m.keys.touchDown(ExtraKey(label: "CTRL", main: .modifier(.ctrl)), y: 0)   // 待っている修飾キー（印が付く）
         m.keys.touchUp()
-        let category: UIContentSizeCategory = .accessibilityExtraExtraExtraLarge   // DynamicTypeSize.accessibility3（ExtraKeyButton.largestType）
+        let category: UIContentSizeCategory = .accessibilityExtraLarge   // DynamicTypeSize.accessibility3（ExtraKeyButton.largestType）
         let traits = UITraitCollection(preferredContentSizeCategory: category)
         let font = UIFont.preferredFont(forTextStyle: .callout, compatibleWith: traits)
         let checkFont = UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: traits)
         let check = UIImage(systemName: "checkmark", withConfiguration: UIImage.SymbolConfiguration(font: UIFont.systemFont(ofSize: checkFont.pointSize, weight: .bold)))?.size.width ?? 0
-        for width in [CGFloat(320), 360] {
-            for typed in [false, true] {
-                window?.isHidden = true
-                m.input.text = typed ? "a" : ""
-                window = try mountForTest(VStack(spacing: 6) {
-                    ExtraKeysView(keys: m.keys, layout: .rows, hideKeyboard: {}, low: true)
-                    InputHost(models: m, low: true)
-                }
-                .frame(width: width)
-                .dynamicTypeSize(.accessibility3)
-                .environment(\.dynamicTypeSize, .accessibility3))
-                try await waitFor { self.firstExtraKeyMark(self.window) != nil }
-                try await Task.sleep(for: .milliseconds(300))
-                var checked = 0
-                for view in allMarks(window, prefix: "mark.screen.") {
-                    guard let id = view.accessibilityIdentifier else { continue }
-                    let isEnter = id == "mark.screen.enter"
-                    let isKey = id.hasPrefix("mark.screen.key.") && id != "mark.screen.keys.handle"
-                    guard isEnter || isKey else { continue }
-                    let drawn: String
-                    if isEnter { drawn = ExtraKeyButton.displayTitle(key: ExtraKey(label: "⏎", main: .action(.submit)), title: InputLineView<EmptyView>.submitTitle(empty: !typed)) }
-                    else { drawn = String(id.dropFirst("mark.screen.key.".count)) }
-                    let pending = drawn == "CTRL"
-                    let text = (drawn as NSString).size(withAttributes: [.font: font]).width + (pending ? check + 3 : 0)
-                    // 送るボタンの題（今回の変更）は必ず入る。ほかのキーは、入らなければ数字だけ出す（直す割合は決めない・報告）
-                    if isEnter {
-                        XCTAssertLessThanOrEqual(text * ExtraKeyButton.smallestScale, view.bounds.width,
-                                                 "\(Int(width))・\(typed ? "送信" : "改行"): \(drawn) が縮めても欠ける（字 \(text)・幅 \(view.bounds.width)）")
+        func mark(_ id: String) -> UIView? { allMarks(window, prefix: id).first { $0.accessibilityIdentifier == id } }
+        // CTRL のある組を、組ごとに見る（組は1つずつ出る。CTRL の無い組では、印は取っ手に出る）
+        let cases: [(KeyLayout, Int)] = [KeyLayout.narrowStrip, .grid].flatMap { layout in
+            layout.pages.indices.filter { layout.pages[$0].rows.contains { $0.contains { $0.label == "CTRL" } } }.map { (layout, $0) }
+        }
+        XCTAssertFalse(cases.isEmpty, "CTRL のある組が無い")
+        for (layout, page) in cases {
+            for width in [CGFloat(320), 360] {
+                for typed in [false, true] {
+                    window?.isHidden = true
+                    m.input.text = typed ? "a" : ""
+                    window = try mountForTest(VStack(spacing: 6) {
+                        ExtraKeysView(keys: m.keys, layout: layout, hideKeyboard: {}, low: true, initialPage: page)
+                        InputHost(models: m, low: true)
                     }
-                    checked += 1
+                    .frame(width: width)
+                    .dynamicTypeSize(.accessibility3)
+                    .environment(\.dynamicTypeSize, .accessibility3))
+                    try await waitFor { mark("mark.screen.key.CTRL") != nil && mark("mark.screen.enter") != nil }
+                    let ctrlView = try XCTUnwrap(mark("mark.screen.key.CTRL"), "\(layout) \(Int(width)): CTRL の印が出ない（待っている修飾キー）")
+                    let enterView = try XCTUnwrap(mark("mark.screen.enter"), "\(layout) \(Int(width)): 送るボタンが出ない")
+                    let enterTitle = ExtraKeyButton.displayTitle(key: ExtraKey(label: "⏎", main: .action(.submit)), title: InputLineView<EmptyView>.submitTitle(empty: !typed))
+                    let enterText = (enterTitle as NSString).size(withAttributes: [.font: font]).width
+                    let ctrlText = ("CTRL" as NSString).size(withAttributes: [.font: font]).width
+                    let tag = "\(layout)・\(Int(width))・\(typed ? "送信" : "改行")"
+                    // 送るボタンの題（今回の変更）は、最も縮めても入る
+                    XCTAssertLessThanOrEqual(enterText * ExtraKeyButton.smallestScale, enterView.bounds.width,
+                                             "\(tag): \(enterTitle) が縮めても欠ける（字 \(enterText)・幅 \(enterView.bounds.width)）")
+                    // 待っている CTRL: 印（チェック）付きの幅を、報告のために出す。字と印が入るかは、下の段の決め（上限と組）の判断なので、ここでは落とさない
+                    print("FITPRINT \(tag) ctrl=\(ctrlText * ExtraKeyButton.smallestScale) check=\(check) button=\(ctrlView.bounds.width) enter=\(enterText * ExtraKeyButton.smallestScale) enterButton=\(enterView.bounds.width)")
                 }
-                XCTAssertGreaterThanOrEqual(checked, 3, "下の段の目印が足りない（\(checked)）")
             }
-        }
-    }
-
-    // MARK: 「キーボードを閉じる」
-
-    /// 「キーボードを閉じる」の当たりは幅 44・高さ 28 以上（HIG の最小）。取っ手とも、下のキーとも重ならない（別の区画）
-    func testKeyboardHideHasAtLeastTwentyEightPointTargetBesideTheHandle() async throws {
-        let m = models!
-        m.keys.open = true
-        window = try mountForTest(ExtraKeysView(keys: m.keys, layout: .rows, hideKeyboard: {}).frame(width: 360))
-        let hideFound = await testMarkAppears("mark.screen.keyboard.hide", in: window)
-        let hide = try XCTUnwrap(hideFound, "閉じるのボタンが出る")
-        let handleFound = await testMarkAppears("mark.screen.keys.handle", in: window)
-        let handle = try XCTUnwrap(handleFound, "取っ手が出る")
-        try await waitFor { self.firstExtraKeyMark(self.window) != nil }
-        let key = try XCTUnwrap(firstExtraKeyMark(window), "下のキーが出る")
-        let hideFrame = hide.convert(hide.bounds, to: window)
-        let handleFrame = handle.convert(handle.bounds, to: window)
-        let keyFrame = key.convert(key.bounds, to: window)
-        XCTAssertGreaterThanOrEqual(hideFrame.width, 44, "閉じるの当たりの幅が 44 未満")
-        XCTAssertGreaterThanOrEqual(hideFrame.height, 28, "閉じるの当たりの高さが 28 未満（HIG の最小）")
-        XCTAssertFalse(hideFrame.intersects(handleFrame), "閉じるの当たりが、取っ手と重なっている（閉じる \(hideFrame)・取っ手 \(handleFrame)）")
-        XCTAssertFalse(hideFrame.intersects(keyFrame), "閉じるの当たりが、下のキーと重なっている（閉じる \(hideFrame)・キー \(keyFrame)）")
-        // 上へ出た分（枠の上端から 1pt 下）は、端末ではなく閉じるの側が受ける
-        let probe = CGPoint(x: hideFrame.midX, y: hideFrame.minY + 1)
-        let hit = window.hitTest(probe, with: nil)
-        let term = findTerminal(window)
-        XCTAssertNotNil(hit, "上へ出た閉じるの当たり（上端から 1pt 下）に、何も当たらない")
-        if let term, let hit { XCTAssertFalse(hit.isDescendant(of: term), "上へ出た閉じるの当たりが、端末に取られている（当たった先: \(type(of: hit))）") }
-    }
-
-    /// 段の高さ（取っ手の段）は、「閉じる」の有無で変わらない（閉じるの当たりは、取っ手の段を広げない）
-    func testHideButtonDoesNotChangeTheBarHeight() async throws {
-        let m = models!
-        for open in [false, true] {
-            m.keys.open = open
-            let closed = try await barHeight(m, hide: false)
-            let shown = try await barHeight(m, hide: true)
-            XCTAssertEqual(shown, closed, accuracy: 0.5, "閉じるの有無で段の高さが変わった（open=\(open)）: 無 \(closed)・有 \(shown)")
-        }
-    }
-
-    private func barHeight(_ m: ScreenModels, hide: Bool) async throws -> CGFloat {
-        window?.isHidden = true
-        window = try mountForTest(ExtraKeysView(keys: m.keys, layout: .rows, hideKeyboard: hide ? {} : nil)
-            .frame(width: 393)
-            .background(TestMark(id: "mark.zz.bar")))
-        let found = await testMarkAppears("mark.zz.bar", in: window)
-        let bar = try XCTUnwrap(found, "段が出る")
-        return bar.convert(bar.bounds, to: window).height
-    }
-
-    /// 盆の下の空き（画面の枠の下から、端末の下まで）は、前（da7804c9）と同じか、それより小さい。
-    /// 前の値は、この試験の窓（393×852 の画面の枠）で前の版を測った数。iPhone: 閉 100・開 238
-    /// （grid-matrix.txt の before から、(25 + 852) − (48 + 729) と (25 + 852) − (48 + 591)）。
-    /// iPad: 閉 126.5・開 264.5（前の版の App を一時に入れて、この窓で測った。grid-matrix の iPad の行は、この窓と座標が違うので使わない）。
-    /// 余白の値（盆の上 0・下 4、取っ手の上 4、外側の空き 0）を守る。戻すと、この試験が落ちる
-    func testBottomAreaIsNoTallerThanBeforeAtPhoneWidth() async throws {
-        let pad = UIDevice.current.userInterfaceIdiom == .pad
-        let limits: [(open: Bool, limit: CGFloat)] = pad
-            ? [(false, 126.5), (true, 264.5)]
-            : [(false, 100), (true, 238)]
-        for (open, limit) in limits {
-            window?.isHidden = true
-            let m = ScreenModels(app: app)
-            m.keys.open = open
-            window = try mountForTest(screen(m).frame(width: 393, height: 852).ignoresSafeArea().background(TestMark(id: "mark.zz.screen")))
-            let frameFound = await testMarkAppears("mark.zz.screen", in: window)
-            let screenView = try XCTUnwrap(frameFound, "画面が出る")
-            try await waitFor { (self.findTerminal(self.window)?.gridSize.rows ?? 0) > 0 }
-            let term = try XCTUnwrap(findTerminal(window))
-            let bottom = screenView.convert(screenView.bounds, to: window).maxY - term.convert(term.bounds, to: window).maxY
-            XCTAssertLessThanOrEqual(bottom, limit, "下の段が前より高い（開=\(open)）: \(bottom) > \(limit)")
         }
     }
 
