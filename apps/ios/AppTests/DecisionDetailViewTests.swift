@@ -2033,6 +2033,27 @@ import IkesuFeatures
         for _ in 0..<10 { try? await Task.sleep(for: .milliseconds(20)) }
     }
 
+    /// 大きい文字では、写真の行どうしの間が、行の中の間（8）より 12 以上広い（どの「外す」の物かを見分けられる）。普通の文字は、今のまま
+    func testPhotoRowsAreSeparatedMoreAtLargestText() async throws {
+        func gap(_ size: DynamicTypeSize) async throws -> CGFloat {
+            let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+            let id = app.store.items[0].id
+            app.answers.setDraft(Draft(images: [realPNG(1), realPNG(2)]), for: id)
+            panel.open(id: id)
+            let window = try mountDetail(app, panel, voice, width: 320, height: 900, size: size)
+            defer { window.isHidden = true }
+            let remove0 = await markRect("mark.attach.remove.0", in: window)
+            let thumb1 = await markRect("mark.attach.thumb.1", in: window)
+            let r0 = try XCTUnwrap(remove0)
+            let t1 = try XCTUnwrap(thumb1)
+            return t1.minY - r0.maxY
+        }
+        let normal = try await gap(.large)
+        let largest = try await gap(.accessibility5)
+        XCTAssertLessThan(normal, 20, "普通の文字: 写真の行どうしの間は、今のまま（行の中の間 8 に近い）")
+        XCTAssertGreaterThanOrEqual(largest, 20, "大きい文字: 写真の行どうしの間は、行の中の間（8）より 12 以上広い（実際 \(largest)）")
+    }
+
     /// 真ん中を外して「元に戻す」の行が出ても、押した「外す」の所に、別の写真の「外す」が来ない（続けて押して、別の写真を外さない）。
     /// 普通の文字では、3枚目の行は1点も動かない。アクセシビリティの大きさでは、後ろの行は上へ動かない（動く量は行の高さの差）
     func testRestoreRowNeverPutsAnotherRemoveUnderThePressedOne() async throws {

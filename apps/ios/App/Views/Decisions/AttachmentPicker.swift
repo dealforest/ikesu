@@ -20,19 +20,23 @@ struct AttachmentSection: View {
             Text("画像 \(items.count) / \(Attachment.maxCount)枚")
                 .font(.headline)
             ForEach(attachmentRows(items)) { row in
-                switch row {
-                case .image(let index, let item):
-                    attachmentRowLayout {
-                        HStack(spacing: 12) { thumbnail(item, index); attachmentName(index, item) }
-                        removeButton(item, index)
-                    }
-                    .task(id: item.id) { await loadThumbnail(item) }
-                case .restore:
-                    attachmentRowLayout {
-                        HStack(spacing: 12) { restoreThumbnail; restoreName }
-                        restoreButton
+                Group {
+                    switch row {
+                    case .image(let index, let item):
+                        attachmentRowLayout {
+                            HStack(spacing: 12) { thumbnail(item, index); attachmentName(index, item) }
+                            removeButton(item, index)
+                        }
+                        .task(id: item.id) { await loadThumbnail(item) }
+                    case .restore:
+                        attachmentRowLayout {
+                            HStack(spacing: 12) { restoreThumbnail; restoreName }
+                            restoreButton
+                        }
                     }
                 }
+                // 大きい文字では、写真の行どうしの間を広げる（行の中の間 8 と区別して、どの「外す」の物かを見分けやすくする）
+                .padding(.bottom, dynamicTypeSize.isAccessibilitySize ? 16 : 0)
             }
             .onChange(of: items.map(\.id)) { _, now in   // 並びの id だけを比べる（写真の中身は比べない。コメントを打つたびに比べ直さない）
                 let live = Set(now)
