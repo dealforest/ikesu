@@ -114,14 +114,14 @@ shipped_files() {
   find App IkesuKit/Sources -type f -name '*.swift' -not -path 'App/TestHooks/*' | LC_ALL=C sort
 }
 
-# 配布するソースの中で、正規表現に当たる行を「ファイル:行:中身」で出す（一致が無ければ何も出さない）。
-# $2 は除くファイルの glob（__none__ で除かない）、$3 は調べるファイルの glob（* で全部）。
-# 読めない時は非 0 で終わる（grep の 2）。
 # 音の検査で使う: App/ と IkesuKit/Sources のすべての Swift（App/TestHooks を含む）
 all_swift_files() {
   find App IkesuKit/Sources -type f -name '*.swift' | LC_ALL=C sort
 }
 
+# 配布するソースの中で、正規表現に当たる行を「ファイル:行:中身」で出す（一致が無ければ何も出さない）。
+# $2 は除くファイルの glob（__none__ で除かない）、$3 は調べるファイルの glob（* で全部）。
+# 読めない時は非 0 で終わる（grep の 2）。
 scan() { scan_from shipped_files "$@"; }
 scan_audio() { scan_from all_swift_files "$@"; }
 

@@ -157,7 +157,6 @@ import IkesuLink
         XCTAssertTrue(gone, "\(label): 知らせが消える")
     }
 
-    /// 同じ5つの組の確かめ。partial が true なら、途中の文字の目印が出ていることを、比べる前に見る
     /// 短い高さの画面を、1つの組（幅・文字の大きさ）で高さ 178 の場所に載せ、置いた場所の目印を返す（送り先を取る前の準備にも使う）
     private func mountShortArea(width: CGFloat, size: DynamicTypeSize) async throws -> UIView {
         let m = models!
@@ -178,6 +177,7 @@ import IkesuLink
         return try XCTUnwrap(shown, "置いた場所の目印が出る")
     }
 
+    /// 同じ5つの組の確かめ。partial が true なら、途中の文字の目印が出ていることを、比べる前に見る
     private func checkShortHeight(partial: Bool) async throws {
         for (width, size) in [(750.0, DynamicTypeSize.large), (750, .accessibility5), (451, .large), (451, .accessibility5), (395, .accessibility5)] {
             let areaView = try await mountShortArea(width: width, size: size)
