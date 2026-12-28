@@ -361,14 +361,18 @@ struct DecisionDetailView: View {
     private func answerLabel(strong: Bool) -> some View {
         if strong {
             Text(detail.answerLabel).font(.headline).foregroundStyle(Color.onAccent).frame(maxWidth: .infinity).borderedTouchLabel()
+                .background(TestMark(id: "mark.decisions.answer.label"))
         } else {
             Text(detail.answerLabel).font(.headline).frame(maxWidth: .infinity).borderedTouchLabel()
+                .background(TestMark(id: "mark.decisions.answer.label"))
         }
     }
 
     @ViewBuilder
     private func laterButton(glass: Bool) -> some View {
-        let base = Button { detail.later() } label: { Text("あとで").borderedTouchLabel() }
+        let base = Button { detail.later() } label: {
+            Text("あとで").borderedTouchLabel().background(TestMark(id: "mark.decisions.later.label"))
+        }
             .disabled(!detail.canLater)
             .accessibilityIdentifier("decisions.later")
             .background(TestMark(id: "mark.decisions.later"))

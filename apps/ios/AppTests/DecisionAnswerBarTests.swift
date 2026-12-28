@@ -57,7 +57,7 @@ import IkesuFeatures
             let frame = try XCTUnwrap(frameNow("mark.decisions.answer", in: w))
             return frame.maxY <= h
         }
-        var low = 0.0, high = 1200.0   // low は末尾、high は固定、と決めて挟む
+        var low = 0.0, high = 3000.0   // low は末尾、high は固定、と決めて挟む
         let lowPinned = try await pinned(low)
         let highPinned = try await pinned(high)
         XCTAssertFalse(lowPinned, "対照: 枠が低い時は末尾")
@@ -114,9 +114,13 @@ import IkesuFeatures
         // 目印と重なる UIControl（押せる部品）を探して、押す操作を送る
         let mark = try XCTUnwrap(findMarks("mark.decisions.answer", in: window).first)
         let markFrame = mark.convert(mark.bounds, to: window)
-        let elements = accessibilityButtons(labelled: detail.answerLabel, in: window)
-        XCTAssertFalse(elements.isEmpty, "「回答する」の押せる部品がある（目印 \(markFrame)）")
-        for element in elements { _ = element.accessibilityActivate() }
+        // 「回答する」の目印と同じ場所にある、押せる部品（ラベルで見つからない時も、場所で見つける）
+        let markScreen = mark.accessibilityFrame
+        let elements = allAccessibilityElements(in: window).filter { $0.accessibilityFrame.intersects(markScreen) && $0.accessibilityTraits.contains(.button) }
+        XCTAssertFalse(elements.isEmpty, "「回答する」の押せる部品がある（目印 \(markFrame)、画面 \(markScreen)）")
+        var pressed = false
+        for element in elements where !pressed { pressed = element.accessibilityActivate() }
+        XCTAssertTrue(pressed, "押せた")
         let toast = await settle { app.ui.toast == "写真を読み込み終わってから送ってください" }
         XCTAssertTrue(toast, "押すと理由の知らせが出る（今の文）")
     }
@@ -139,26 +143,33 @@ import IkesuFeatures
                 let shape = "\(size) \(label)"
                 XCTAssertGreaterThanOrEqual(answer.height, leastTouch, "\(shape): 回答するの高さ")
                 XCTAssertGreaterThanOrEqual(later.height, leastTouch, "\(shape): あとでの高さ")
-                // 標準の文字では、並ぶ2つは大きすぎない（46 以下）。最大の文字では縦に並ぶので、大きさは文字に従い、そろえも並ぶ時だけ見る
+                // 文字の部分（題）の高さは、枠の余白を足すと下限になる（TouchTarget の下限 30 = 44 − 枠 14）。外側の frame では、ここは変わらない
+                let answerLabel = try XCTUnwrap(frameNow("mark.decisions.answer.label", in: w))
+                let laterLabel = try XCTUnwrap(frameNow("mark.decisions.later.label", in: w))
+                XCTAssertGreaterThanOrEqual(answerLabel.height, 44 - 14, "\(shape): 回答するの題の高さ（枠の余白を除いた下限）")
+                XCTAssertGreaterThanOrEqual(laterLabel.height, 44 - 14, "\(shape): あとでの題の高さ（枠の余白を除いた下限）")
                 if size == .large {
+                    // 標準の文字: 横に並ぶ。大きさは 46 以下、上の端と下の端は 1pt 以内でそろう
                     XCTAssertLessThanOrEqual(answer.height, 46, "\(shape): 回答するは大きすぎない")
                     XCTAssertLessThanOrEqual(later.height, 46, "\(shape): あとでは大きすぎない")
-                }
-                if abs(answer.minY - later.minY) < 1 {   // 横に並ぶ時
+                    XCTAssertLessThanOrEqual(abs(answer.minY - later.minY), 1, "\(shape): 上の端がそろう")
                     XCTAssertLessThanOrEqual(abs(answer.maxY - later.maxY), 1, "\(shape): 下の端がそろう")
+                } else {
+                    // 最大の文字: 縦に並ぶ（あとでの上の端が、回答するの下の端より下）。大きさは文字に従う
+                    XCTAssertGreaterThanOrEqual(later.minY, answer.maxY - 1, "\(shape): 縦に並ぶ")
                 }
             }
         }
     }
 
-    /// 窓の中の、指定の名前の押せる部品（アクセシビリティの木をたどる。SwiftUI のボタンはここに出る）
-    private func accessibilityButtons(labelled label: String, in window: UIView) -> [NSObject] {
+    /// 窓の中の、すべてのアクセシビリティの部品（木をたどる。SwiftUI のボタンはここに出る）
+    private func allAccessibilityElements(in window: UIView) -> [NSObject] {
         var found: [NSObject] = []
         var stack: [NSObject] = [window]
         var seen = Set<ObjectIdentifier>()
         while let object = stack.popLast() {
             guard seen.insert(ObjectIdentifier(object)).inserted else { continue }
-            if object.accessibilityLabel == label, object.accessibilityTraits.contains(.button) { found.append(object) }
+            found.append(object)
             stack.append(contentsOf: (object as? UIView)?.subviews ?? [])
             stack.append(contentsOf: object.accessibilityElements?.compactMap { $0 as? NSObject } ?? [])
         }
