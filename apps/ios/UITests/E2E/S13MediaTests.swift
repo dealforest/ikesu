@@ -97,6 +97,20 @@ final class S13MediaTests: E2ECase {
         let attach = app.descendants(matching: .any)["screen.key.📎"]
         XCTAssertTrue(waitUntil(within: 10) { attach.exists && attach.isHittable }, "📎 が押せない（段が開かない）")
 
+        // 7b: 📎 →「やめる」（×）→ 選ぶ画面は出ず、保存の帯も出ない。もう一度 📎 で出て、もう一度 × で閉じる
+        attach.tap()
+        let cancel = app.descendants(matching: .any)["screen.attach.cancel"]
+        XCTAssertTrue(waitHittable(cancel, timeout: 10), "📎 の「やめる」（×）が押せない")
+        cancel.tap()
+        let photoRow = app.descendants(matching: .any)["screen.attach.photo"]
+        XCTAssertTrue(waitGone(photoRow, timeout: 10), "× で閉じた後も、📎 の選択が残っている")
+        XCTAssertFalse(app.images.matching(identifier: "PXGGridLayout-Info").firstMatch.exists, "× の後に、写真を選ぶ画面が出た")
+        XCTAssertFalse(app.descendants(matching: .any)["screen.saved"].exists, "× の後に、保存の帯が出た（何か送られた）")
+        attach.tap()
+        XCTAssertTrue(waitHittable(photoRow, timeout: 10), "× の後にもう一度 📎 を押しても、選択が出ない")
+        cancel.tap()
+        XCTAssertTrue(waitGone(photoRow, timeout: 10), "2回目の × で閉じない")
+
         // 8: 📎 →「ファイル（ファイラー）」
         attach.tap()
         let fileItem = app.descendants(matching: .any)["screen.attach.file"]
