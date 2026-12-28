@@ -165,6 +165,7 @@ struct DecisionDetailView: View {
                         .foregroundStyle(.red)
                         .textSelection(.enabled)
                         .speechAlwaysIncludesPunctuation()
+                        .background(TestMark(id: "mark.decisions.command.text"))
                 }
             } else if label == "警告" {
                 VStack(alignment: .leading, spacing: 4) {
