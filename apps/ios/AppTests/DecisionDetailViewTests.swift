@@ -2492,6 +2492,8 @@ import IkesuFeatures
             if now == last, !now.isEmpty { stable += 1; if stable >= 10 { return } } else { stable = 0; last = now }
             try? await Task.sleep(for: .milliseconds(20))
         }
+        // 時間切れは成功にしない（落ち着かない位置のまま試験へ進むと、古い位置を測ってしまう）
+        XCTFail("目印の位置が落ち着かなかった: \(prefix)（最後の位置: \(last)）")
     }
 
     private func removeButtonRect(for id: UUID, in window: UIWindow) async -> CGRect? {
