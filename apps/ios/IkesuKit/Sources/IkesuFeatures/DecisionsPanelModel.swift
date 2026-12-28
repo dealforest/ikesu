@@ -32,6 +32,8 @@ import IkesuLink
                 note: locked || !app.answers.hasUnsentDraft(for: d.id) ? nil : "書きかけ")
         }
     }
+    /// 今の時刻（ms）。行の「経った時間」を描く時に使う（時計は依存の now を通す。試験では差し替えられる）
+    public func nowMs() -> Int64 { let now = app.deps.now; return Int64(now().timeIntervalSince1970 * 1000) }
     public var count: Int { app.store.items.count }
     /// つながっていない PC（切れている・つなぎ中）。一覧の順。「未接続」の文と、0件の文が同じ判定を使う
     private var unconnectedMachines: [Machine] {

@@ -6,6 +6,13 @@ struct DecisionListView: View {
     let panel: DecisionsPanelModel
     /// 広い幅は、パネルの地（列の地）の上に一覧を置く。地を外し、行は1段明るい地にする（上の帯と同じ段）
     var wide: Bool = false
+    /// 今の時刻（ms）。空けておくと、パネルの時計を使う（試験だけ、進められる時計を入れる）
+    var nowMs: (() -> Int64)? = nil
+
+    private var clock: () -> Int64 {
+        if let nowMs { return nowMs }
+        return { panel.nowMs() }
+    }
 
     var body: some View {
         let rows = panel.rows
@@ -20,7 +27,8 @@ struct DecisionListView: View {
                 }
             }
             if rows.isEmpty {
-                ContentUnavailableView("判断待ちはありません", systemImage: "checkmark.circle")
+                // 全部つながっている時は確認の印、つながっていない PC がある時は、つながらない印（同じ判定を、注記とも共有する）
+                ContentUnavailableView(panel.emptyNote, systemImage: panel.disconnectedNote == nil ? "checkmark.circle" : "wifi.slash")
                     .listRowBackground(Color.clear.background(TestMark(id: "mark.decisions.emptyclear")))   // 押せる物に見える箱にしない（0件の文だけを置く）
             } else {
                 ForEach(indexedRows(rows)) { keyed in
@@ -32,11 +40,7 @@ struct DecisionListView: View {
                                 Text(keyed.row.heading)
                                     .font(.headline)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                if !keyed.row.place.isEmpty {
-                                    Text(keyed.row.place)
-                                        .font(.footnote)
-                                        .foregroundStyle(.secondary)
-                                }
+                                placeAndMeta(keyed.row)
                                 if let question = keyed.row.questionLabel {
                                     Text(question)
                                         .font(.subheadline)
@@ -58,6 +62,43 @@ struct DecisionListView: View {
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(wide ? .hidden : .automatic)
+    }
+
+    /// 場所の行と、右端の「経った時間」「書きかけ」。入らない時（大きな文字）は下の行へ折れる（切らない）。場所の文は全文のまま
+    @ViewBuilder private func placeAndMeta(_ row: DecisionsPanelModel.Row) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                placeText(row)
+                Spacer(minLength: 8)
+                meta(row)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                placeText(row)
+                meta(row)
+            }
+        }
+    }
+
+    @ViewBuilder private func placeText(_ row: DecisionsPanelModel.Row) -> some View {
+        if !row.place.isEmpty {
+            Text(row.place)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    /// 経った時間（作成時刻が無い行には出さない）と、書きかけの印（色だけに頼らず、鉛筆の印と文字で出す）
+    @ViewBuilder private func meta(_ row: DecisionsPanelModel.Row) -> some View {
+        if let createdMs = row.createdMs {
+            DecisionAgeText(createdMs: createdMs, nowMs: clock)
+        }
+        if let note = row.note {
+            Label(note, systemImage: "pencil")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("decisions.row.note")
+                .background(TestMark(id: "mark.decisions.row.note"))
+        }
     }
 
     private func indexedRows(_ rows: [DecisionsPanelModel.Row]) -> [IndexedRow] {

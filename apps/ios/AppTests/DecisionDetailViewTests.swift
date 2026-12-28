@@ -1062,6 +1062,85 @@ import IkesuFeatures
         }
     }
 
+    /// 作成時刻が無い行には、経った時間の目印を置かない（TimelineView ごと置かない）
+    func testRowWithoutCreatedTimeHasNoAgeMark() async throws {
+        let (_, _, _, panel, _) = try await fixture([decisionItem("d0")])
+        let window = try mountForTest(DecisionListView(panel: panel).frame(width: 375, height: 800).environment(\.dynamicTypeSize, .large))
+        defer { window.isHidden = true }
+        await settle()
+        XCTAssertNil(findViews(in: window) { $0.accessibilityIdentifier == "mark.decisions.row.age" }.first, "作成時刻の無い行に、経った時間の目印がある")
+    }
+
+    /// 作成時刻のある行: 経った時間は、場所とは別の文（目印）で出る
+    func testRowShowsAgeFromNoticeCreatedTime() async throws {
+        let created = Int64(Date().timeIntervalSince1970 * 1000) - 180_000
+        let (_, _, _, panel) = try await noticeFixture([decisionItem("d0")], created: created)
+        let window = try mountForTest(DecisionListView(panel: panel).frame(width: 375, height: 800).environment(\.dynamicTypeSize, .large))
+        defer { window.isHidden = true }
+        let mark = await testMarkAppears("mark.decisions.row.age", in: window)
+        XCTAssertEqual(mark?.accessibilityLabel, "3分前", "経った時間の文が、作成時刻から出ていない")
+    }
+
+    /// 時計が1分進むと、文が替わる（本物の TimelineView を、短い刻みで動かす。60秒は待たない）
+    func testAgeTextChangesWhenClockPassesAMinute() async throws {
+        let created: Int64 = 1_700_000_000_000
+        let (_, _, _, panel) = try await noticeFixture([decisionItem("d0")], created: created)
+        let clock = NowBox(created + 59_000)
+        let window = try mountForTest(DecisionListView(panel: panel, nowMs: { clock.now }).frame(width: 375, height: 800)
+            .environment(\.dynamicTypeSize, .large).environment(\.decisionAgePeriod, 0.05))
+        defer { window.isHidden = true }
+        let first = await waitForAgeLabel(window, "たった今")
+        XCTAssertTrue(first, "1分未満は「たった今」")
+        clock.now = created + 119_000
+        let changed = await waitForAgeLabel(window, "1分前")
+        XCTAssertTrue(changed, "1分を過ぎたのに、文が「1分前」に変わらない")
+    }
+
+    /// 描き直しを何度重ねても、一覧の送った位置が残り、行の目印は同じ物のまま（行を作り直さない）
+    func testRedrawingAgeKeepsScrollAndRowParts() async throws {
+        let items = (0..<30).map { decisionItem("d\($0)") }
+        let created: Int64 = 1_700_000_000_000
+        let (_, _, _, panel) = try await noticeFixture(items, created: created)
+        let clock = NowBox(created + 59_000)
+        let window = try mountForTest(DecisionListView(panel: panel, nowMs: { clock.now }).frame(width: 375, height: 800)
+            .environment(\.dynamicTypeSize, .large).environment(\.decisionAgePeriod, 0.05))
+        defer { window.isHidden = true }
+        _ = await testMarkAppears("mark.decisions.row.age", in: window)
+        let scroll = try XCTUnwrap(findViews(in: window) { $0 is UIScrollView }.first as? UIScrollView, "一覧の scroll が無い")
+        XCTAssertGreaterThan(scroll.contentSize.height, scroll.bounds.height, "（前提）一覧が送れる長さ")
+        // 一覧は、出した後に組み立て直して、送った位置が動くことがある。動かなくなってから、送った位置を決める
+        _ = await waitForStableOffset(scroll)
+        let target = min(200, max(0, scroll.contentSize.height - scroll.bounds.height))
+        XCTAssertGreaterThan(target, 100, "（前提）一覧が送れる長さ（送った位置を決められる）")
+        scroll.setContentOffset(CGPoint(x: 0, y: target), animated: false)
+        let offset = await waitForStableOffset(scroll)
+        XCTAssertEqual(offset, target, accuracy: 1, "（前提）送った位置が、組み立ての後も残っている")
+        let markBefore = try XCTUnwrap(findViews(in: window) { $0.accessibilityIdentifier == "mark.decisions.row.age" }.first)
+        for step in 1...3 {
+            clock.now = created + Int64(60_000 * step) + 59_000
+            let shown = await waitForAgeLabel(window, "\(step)分前")
+            XCTAssertTrue(shown, "時計が \(step) 分進んだのに、文が「\(step)分前」に変わらない")
+        }
+        XCTAssertEqual(scroll.contentOffset.y, offset, accuracy: 1, "描き直した後、一覧の送った位置が変わった")
+        let markAfter = findViews(in: window) { $0.accessibilityIdentifier == "mark.decisions.row.age" }.first
+        XCTAssertTrue(markAfter === markBefore, "描き直しで、行の時刻の目印が作り直された")
+    }
+
+    /// 刻みは作成時刻から60秒ごと（境目が作成時刻からちょうど N 分に乗る）
+    func testAgeScheduleIsAlignedToCreatedTimeEveryMinute() {
+        let created: Int64 = 1_700_000_000_000
+        let schedule = DecisionAgeSchedule.schedule(createdMs: created, by: DecisionAgeSchedule.livePeriod)
+        let dates = Array(schedule.entries(from: Date(timeIntervalSince1970: TimeInterval(created) / 1000 + 150), mode: .normal).prefix(3))
+        XCTAssertEqual(dates.count, 3)
+        for pair in zip(dates, dates.dropFirst()) {
+            XCTAssertEqual(pair.1.timeIntervalSince(pair.0), 60, accuracy: 0.001, "刻みが1分ごとでない")
+        }
+        for date in dates {
+            let fromCreated = (date.timeIntervalSince1970 * 1000 - Double(created)) / 60_000
+            XCTAssertEqual(fromCreated, fromCreated.rounded(), accuracy: 0.000_001, "刻みが作成時刻からちょうど N 分の境目に乗っていない")
+        }
+    }
+
     /// 窓の中から、条件に合う view を全部集める（深さ優先）
     private func findViews(in window: UIWindow, where match: (UIView) -> Bool) -> [UIView] {
         var result: [UIView] = []
@@ -2211,4 +2290,64 @@ struct DetailHost<Content: View>: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea()
     }
+}
+
+/// 一覧の送った位置が、一定のあいだ動かなくなるまで待つ（最大5秒。決まった時間の sleep ではない）。動かなくなった位置を返す
+@MainActor private func waitForStableOffset(_ scroll: UIScrollView) async -> CGFloat {
+    var last = scroll.contentOffset.y
+    var same = 0
+    let deadline = ContinuousClock.now + .seconds(5)
+    while ContinuousClock.now < deadline, same < 10 {
+        try? await Task.sleep(for: .milliseconds(20))
+        let now = scroll.contentOffset.y
+        if now == last { same += 1 } else { same = 0; last = now }
+    }
+    return last
+}
+
+/// 試験の時計（ms）。進めると、一覧と経った時間の文が、描き直される
+@MainActor private final class NowBox {
+    var now: Int64
+    init(_ now: Int64) { self.now = now }
+}
+
+/// 作成時刻つきの判断待ちを、PC の notice で入れる（notice は操作を許す前だけ受ける）。そのあと操作を許して、操作できる状態にする
+@MainActor private func noticeFixture(_ items: [JSONValue], created: Int64) async throws -> (AppModel, World, FakeLink, DecisionsPanelModel) {
+    let (app, w) = startedApp()
+    let m = machineOf("A")
+    let link = try await addHandshaken(app, w, m)
+    link.emit(.message(jmsg("notice", ["decisions": .array(items.map { withCreated($0, created) })])))
+    try await waitFor { app.store.items.count == items.count && app.store.items.allSatisfy { app.store.createdMs(for: $0) == created } }
+    app.unlockTapped()
+    try await waitFor { link.sent.contains { $0["type"]?.stringValue == "operate" } }
+    link.emit(.message(jmsg("operate_ok")))
+    try await waitFor { app.connections.sources[m.id]?.auth == .operable }
+    return (app, w, link, DecisionsPanelModel(app: app))
+}
+
+/// 作成時刻（ms）を項目に足す（PC が notice で送る形）
+private func withCreated(_ item: JSONValue, _ createdMs: Int64) -> JSONValue {
+    guard case .object(var fields) = item else { return item }
+    fields["created_unix_ms"] = .int(createdMs)
+    return .object(fields)
+}
+
+/// 経った時間の目印の文が、望む文になるまで待つ（最大5秒。決まった時間の sleep ではない）
+@MainActor private func waitForAgeLabel(_ window: UIWindow, _ text: String) async -> Bool {
+    let deadline = ContinuousClock.now + .seconds(5)
+    while ContinuousClock.now < deadline {
+        let label = findAgeLabel(window)
+        if label == text { return true }
+        try? await Task.sleep(for: .milliseconds(20))
+    }
+    return false
+}
+
+@MainActor private func findAgeLabel(_ window: UIWindow) -> String? {
+    var stack: [UIView] = [window]
+    while let v = stack.popLast() {
+        if v.accessibilityIdentifier == "mark.decisions.row.age" { return v.accessibilityLabel }
+        stack.append(contentsOf: v.subviews)
+    }
+    return nil
 }
