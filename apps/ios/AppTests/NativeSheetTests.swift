@@ -302,19 +302,81 @@ import IkesuProtocol
         XCTAssertEqual(input.text, "", "替わったら打ちかけは消える")
     }
 
-    /// 声だけ（端末への声が準備中）でも確かめが出て、文は「録音が消えます」だけ。コメントの声は数えない（ここでは準備中の1つを見る）
-    func testVoiceAloneAsksWithTheRecordingLine() async throws {
+    /// 準備・録音・文字にしている最中のどれでも、確かめが出る（声の状態は、偽の音声の門で作る）
+    private func voiceAskTest(state: VoiceModel.State, gate: StepGate, start: (VoiceModel) -> Void, finish: (VoiceModel) -> Void) async throws -> String? {
         try await connectB()
         let (input, voice) = makeInputAndVoice()
-        voice.startForScreen(restoreToInputLine: { _ in })
+        start(voice)
+        let reached = await waitUntil { voice.state == state }
+        XCTAssertTrue(reached, "前提: 声が \(state)")
         let window = try openMachines(input: input, voice: voice)
         defer { window.isHidden = true }
         let rowB = await testElementAppears("screen.machine.PC b", in: window)
         XCTAssertNotNil(rowB, "一覧の PC b の行が出る")
-        let pressed5 = await testPress("screen.machine.PC b", in: window)
-        XCTAssertTrue(pressed5, "押せる")
+        let pressed = await testPress("screen.machine.PC b", in: window)
+        XCTAssertTrue(pressed, "押せる")
         let message = await testMarkAppears("mark.screen.machines.confirm.message", in: window)
-        XCTAssertEqual(message.flatMap { $0.accessibilityLabel }, "切り替えると、録音が消えます")
+        finish(voice)
+        gate.release()
+        return message?.accessibilityLabel
+    }
+
+    /// 準備中に別の PC を押すと、「録音が消えます」の確かめが出る
+    func testVoicePreparingAsks() async throws {
+        let gate = StepGate()
+        world.speech.prepareGate = { await gate.wait() }
+        let text = try await voiceAskTest(state: .preparing, gate: gate,
+            start: { $0.startForScreen(restoreToInputLine: { _ in }) }, finish: { $0.cancel() })
+        XCTAssertEqual(text, "切り替えると、録音が消えます", "準備中も、録音が消える物として確かめる")
+    }
+
+    /// 録音中に別の PC を押すと、確かめが出る
+    func testVoiceRecordingAsks() async throws {
+        let gate = StepGate()
+        let text = try await voiceAskTest(state: .recording, gate: gate,
+            start: { $0.startForScreen(restoreToInputLine: { _ in }) }, finish: { $0.cancel() })
+        XCTAssertEqual(text, "切り替えると、録音が消えます")
+    }
+
+    /// 文字にしている最中（止めた後、結果を待っている）にも、確かめが出る
+    func testVoiceTranscribingAsks() async throws {
+        let gate = StepGate()
+        world.speech.stopGate = { await gate.wait() }
+        let text = try await voiceAskTest(state: .transcribing, gate: gate,
+            start: { voice in
+                voice.startForScreen(restoreToInputLine: { _ in })
+                Task { @MainActor in
+                    _ = await self.waitUntil { voice.state == .recording }
+                    voice.stopTapped()
+                }
+            }, finish: { $0.cancel() })
+        XCTAssertEqual(text, "切り替えると、録音が消えます")
+    }
+
+    /// コメントの録音だけでは、確かめは出ない（替えてよい PC は、そのまま替わる）
+    func testCommentVoiceNeverAsks() async throws {
+        try await connectB()
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([
+            .object(["id": .string("x1"), "title": .string("題"), "notify": .bool(true), "allow_text": .bool(true)]),
+        ])])))
+        let counted = await waitUntil { app.store.items.count == 1 }
+        XCTAssertTrue(counted, "前提: 判断待ちが1件")
+        let (input, voice) = makeInputAndVoice()
+        let panel = DecisionsPanelModel(app: app)
+        panel.open(id: app.store.items[0].id)
+        let detail = try XCTUnwrap(panel.detail)
+        voice.startForComment(detail)
+        let recording = await waitUntil { voice.state == .recording }
+        XCTAssertTrue(recording, "前提: コメントの録音が始まった")
+        let window = try openMachines(input: input, voice: voice)
+        defer { window.isHidden = true }
+        let rowB = await testElementAppears("screen.machine.PC b", in: window)
+        XCTAssertNotNil(rowB, "一覧の PC b の行が出る")
+        let pressed = await testPress("screen.machine.PC b", in: window)
+        XCTAssertTrue(pressed, "押せる")
+        let switched = await waitUntil { app.screen.source == "b" }
+        XCTAssertTrue(switched, "コメントの声だけなら、確かめず、そのまま替わる")
+        voice.cancel()
     }
 
     /// 今見ている PC を押した時は、確かめを出さない（閉じるだけ）。打ちかけがあっても
@@ -423,6 +485,8 @@ import IkesuProtocol
         XCTAssertTrue(pressed, "押せる")
         let shown = await testMarkAppears("mark.screen.machines.confirm", in: first)
         XCTAssertNotNil(shown, "前提: 確かめが出た")
+        first.rootViewController = nil   // 閉じる（一覧の中の状態を、捨てる）
+        try? await Task.sleep(for: .milliseconds(300))   // 外した一覧が、片付けを済ませる（その後に開き直す）
         first.isHidden = true
 
         let second = try openMachines(input: input, voice: voice)
@@ -432,5 +496,20 @@ import IkesuProtocol
         let absent = await testMarkStaysAbsent("mark.screen.machines.confirm", for: .milliseconds(300), in: second)
         XCTAssertTrue(absent, "開き直した一覧には、確かめが出ていない")
         XCTAssertEqual(app.screen.source, "a", "閉じただけでは PC は替わらない")
+    }
+}
+
+/// 試験が開けるまで止める門（偽の音声の prepareGate・stopGate に入れる）
+@MainActor final class StepGate {
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var opened = false
+    func wait() async {
+        if opened { return }
+        await withCheckedContinuation { continuation = $0 }
+    }
+    func release() {
+        opened = true
+        continuation?.resume()
+        continuation = nil
     }
 }
