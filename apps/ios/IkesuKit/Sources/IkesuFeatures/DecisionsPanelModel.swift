@@ -87,6 +87,8 @@ import IkesuLink
            app.answers.submittedDecision(for: d.decisionId) == nil {
             closeDetail()
         }
+        // 質問ごとの鍵が掛かった: 取り消し用の1枚を残さない（鍵を解いても戻せないように。下書きは今のまま）
+        if let d = detail, d.locked { d.discardTransient() }
         // コメントを書けない物になった: 🎤 が消えて止められないので、録音を止める（詳細は開いたまま）
         if let d = detail, d.locked || !d.allowText { app.commentClosed(decisionId: d.decisionId) }
         if PanelClose.afterAnswer(answeredHere: answeredHere, remaining: app.store.items.count,
@@ -103,8 +105,8 @@ import IkesuLink
     /// 設計 7.6 の片付けの表の、このクラスの行。① は何もしない（詳細も読み込みも続ける）。② は、開いている詳細がその PC のときだけ閉じる。③ は詳細を閉じる（パネルは開いたまま）。片付けでは app.detailLeft を呼ばない
     public func sweep(_ scope: SweepScope) {
         switch scope {
-        case .transportLost:
-            break
+        case .transportLost(let source):   // ①: 下書きと読み込みは残す。取り消しの1枚だけ、その PC の詳細から消す
+            if detail?.source == source { detail?.discardTransient() }
         case .machine(let source, _):
             if detail?.source == source { leaveDetail(notify: false) }
         case .all:
@@ -115,6 +117,7 @@ import IkesuLink
     /// 詳細を離れる、ただ1つの手順。取得を止める（その詳細から始めた分だけ）→ 通知（利用者の操作だけ）→ 外す
     private func leaveDetail(notify: Bool) {
         guard let old = detail else { return }
+        old.discardTransient()
         detail = nil
         app.media.cancel(decisionId: old.decisionId)
         if notify { app.detailLeft(decisionId: old.decisionId) }
