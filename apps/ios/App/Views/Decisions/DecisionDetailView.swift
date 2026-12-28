@@ -340,10 +340,7 @@ struct DecisionDetailView: View {
         let base = Button {
             detail.answer(voiceBusy: voice.owner == .comment(decisionId: detail.decisionId))
         } label: {
-            Text(detail.answerLabel)
-                .font(.headline)
-                .foregroundStyle(strong ? Color("OnAccent") : Color.primary)
-                .frame(maxWidth: .infinity)
+            answerLabel(strong: strong)
         }
         .disabled(!detail.canAnswer)
         .accessibilityIdentifier("decisions.answer")
@@ -353,6 +350,16 @@ struct DecisionDetailView: View {
         case (true, false): base.buttonStyle(.glass)
         case (false, true): base.buttonStyle(.borderedProminent)
         case (false, false): base.buttonStyle(.bordered)   // 本文の末尾でも、処理中・送れない時は目立たせない
+        }
+    }
+
+    /// 「回答する」の文字。目立つ（押せて処理中でない）時だけ、緑の地の上の黒にする。ほかは OS の色（押せない時は OS が薄くする）
+    @ViewBuilder
+    private func answerLabel(strong: Bool) -> some View {
+        if strong {
+            Text(detail.answerLabel).font(.headline).foregroundStyle(Color.onAccent).frame(maxWidth: .infinity)
+        } else {
+            Text(detail.answerLabel).font(.headline).frame(maxWidth: .infinity)
         }
     }
 
