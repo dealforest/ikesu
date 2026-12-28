@@ -16,11 +16,13 @@ struct MediaProgressView: View {
                         .font(.footnote)
                     Spacer()
                     Button("キャンセル") { app.media.cancelCurrent() }
+                        .buttonStyle(.bordered)
+                        .frame(minWidth: 44, minHeight: 44)   // 押せる大きさは枠を含めて 44×44 以上（題の側に付ける）
                         .accessibilityIdentifier("mediaProgress.cancel")
                 }
             }
             .padding(12)
-            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .noteSurface()
             .background(TestMark(id: "mark.media.progress"))
         }
     }

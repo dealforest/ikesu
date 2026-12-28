@@ -105,7 +105,7 @@ struct FileProgressLine: View {
             .padding(.horizontal, 8)
             .padding(.vertical, lines == 1 ? 4 : 8)   // 1行の時だけ詰める（下の端の重ねが、半分の高さに入るように）
             .frame(maxWidth: 420)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+            .noteSurface()
             .padding(.horizontal, 8)
             .padding(.vertical, lines == 1 ? 2 : 8)
             .accessibilityIdentifier("screen.fileProgress")
@@ -124,7 +124,7 @@ struct SavedBannerLine: View {
             .truncationMode(.middle)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(10)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+            .noteSurface()
             .accessibilityIdentifier("screen.saved")
             .background(TestMark(id: "mark.screen.saved"))
     }

@@ -51,7 +51,7 @@ extension ScreenView {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.regularMaterial)
+                .noteSurface()
                 .allowsHitTesting(false)
                 .accessibilityIdentifier("screen.voice.partial")
                 .background(TestMark(id: "mark.screen.voice.partial", text: partial))
