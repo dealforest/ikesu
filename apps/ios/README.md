@@ -31,7 +31,7 @@ iPhone と iPad から ikesu の判断待ちに答え、PC の画面を見て打
    swift test
    ```
 
-配布用の構成（`Release`）にだけ、Apple の「Enhanced Security」（メモリを壊す攻撃への守り）を入れています。この権限は、有料の Apple Developer Program のチームでしか署名できません。Xcode の「Run」で使う `Debug` には入れていないので、無料のアカウントでも今までどおり実機に入れられます。無料のアカウントで `Release` を入れるときは、`Local.xcconfig` に `IKESU_ENHANCED_SECURITY = NO` と書きます。
+配布用の構成（`Release`）にだけ、Apple の「Enhanced Security」（メモリを壊す攻撃への守り）を入れています。この権限は、有料の Apple Developer Program のチームでしか署名できません。Xcode の「Run」で使う `Debug` は、この権限を求めません。無料のアカウントで `Release` を実機に入れるときは、`Local.xcconfig` に `IKESU_ENHANCED_SECURITY = NO` と書いて外します。書いている間は、Archive と、配布の検査（`check.sh` の `r1` と `e1`）が失敗します。終わったら消してください。
 
 Bundle ID の既定は `com.kazuph.ikesu.mobile` です。`UITest` 構成だけは `$(IKESU_BUNDLE_ID).uitest` になり、別のアプリとして入ります。保存する場所も分かれます。
 
