@@ -377,7 +377,7 @@ private func pickerItem(_ id: String) -> JSONValue {
     /// 狭い → 広い → 狭い を、間隔 delayMs で替える（nil = 待たない。0 = 1回の描画だけ待つ）。
     /// 詳細（A）は同じ物のまま、選択・コメント・添付1枚が残り、詳細を離れた知らせと取得の停止（media_cancel）が 0 回。
     /// 壊し方: 閉じる入口を「幅が替わったら閉じる」に変えると、詳細が同じ物で残らず、離れた知らせが届く
-    func runRapidFlip(delayMs: Int?) async throws {
+    func runRapidFlip(delayMs: Int?, renders: Int? = nil) async throws {
         let (app, w) = startedApp()
         let link = try await addOperable(app, w, machineOf("A"))
         held.append(app)
@@ -414,7 +414,10 @@ private func pickerItem(_ id: String) -> JSONValue {
 
         // 狭い → 広い → 狭い（間隔の分だけ待って、戻す）
         box.width = .regular
-        if let ms = delayMs { try await Task.sleep(for: .milliseconds(ms)) } else { await Task.yield() }
+        if let n = renders {
+            // 描画の回数で間を取る（描き直しを n 回待つ。その間に閉じる知らせが届くかを見る）
+            for _ in 0..<n { await settle() }
+        } else if let ms = delayMs { try await Task.sleep(for: .milliseconds(ms)) } else { await Task.yield() }
         box.width = .compact
         try await Task.sleep(for: .milliseconds(800))   // 遅れて届く「閉じた」の知らせを待つ（0.5 秒ほどで届く）
         await settle()
@@ -441,4 +444,10 @@ private func pickerItem(_ id: String) -> JSONValue {
     func testRapidFlipAt150msKeepsDetail() async throws { try await runRapidFlip(delayMs: 150) }
     func testRapidFlipAt300msKeepsDetail() async throws { try await runRapidFlip(delayMs: 300) }
     func testRapidFlipAt600msKeepsDetail() async throws { try await runRapidFlip(delayMs: 600) }
+    func testRapidFlipAfter0RendersKeepsDetail() async throws { try await runRapidFlip(delayMs: nil, renders: 0) }
+    func testRapidFlipAfter1RenderKeepsDetail() async throws { try await runRapidFlip(delayMs: nil, renders: 1) }
+    func testRapidFlipAfter2RendersKeepsDetail() async throws { try await runRapidFlip(delayMs: nil, renders: 2) }
+    func testRapidFlipAfter5RendersKeepsDetail() async throws { try await runRapidFlip(delayMs: nil, renders: 5) }
+    func testRapidFlipAfter10RendersKeepsDetail() async throws { try await runRapidFlip(delayMs: nil, renders: 10) }
+    func testRapidFlipAfter20RendersKeepsDetail() async throws { try await runRapidFlip(delayMs: nil, renders: 20) }
 }
