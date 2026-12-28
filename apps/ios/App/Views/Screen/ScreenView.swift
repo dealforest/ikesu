@@ -129,40 +129,6 @@ struct ScreenView: View {
         }
     }
 
-    var attachContent: some View {
-        NavigationStack {
-            List {
-                Button {
-                    pick(.sendPhoto)
-                    waits.attachShown = false
-                } label: {
-                    Text("写真（カメラロール）")
-                }
-                .accessibilityIdentifier("screen.attach.photo")
-                .background(TestMark(id: "mark.attach.row.photo"))
-                Button {
-                    pick(.sendDocument)
-                    waits.attachShown = false
-                } label: {
-                    Text("ファイル（ファイラー）")
-                }
-                .accessibilityIdentifier("screen.attach.file")
-                .background(TestMark(id: "mark.attach.row.file"))
-            }
-            .contentMargins(.top, 8, for: .scrollContent)
-            .navigationTitle("写真・ファイルを送る")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(role: .close) { waits.attachShown = false }
-                        .accessibilityLabel("やめる")
-                        .accessibilityIdentifier("screen.attach.cancel")
-                }
-            }
-        }
-        .modifier(ShortSheetHeight(compactWidth: app.ui.compactWidth, shortHeight: shortHeight))
-    }
-
     // MARK: 操作（モデルへ渡すだけ）
 
     /// 写真・ファイルを選ぶ画面を出す。送り先が取れない時は出さない（送り先は、今この時に固定する）。短いシート・📎 の選択が画面に出ている間は、onDismiss で閉じ切った後に出す（閉じ途中に出すと、選ぶ画面が出ない）
