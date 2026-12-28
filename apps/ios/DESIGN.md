@@ -14,7 +14,7 @@ Android アプリ（`apps/android`）と同じ役割のアプリを iPhone と i
 | WebSocket | `URLSessionWebSocketTask` は `Authorization` ヘッダーをそのまま送る。既定の `maximumMessageSize` は 1 MiB | 手元の HTTP サーバーで要求を見た |
 | 操作用の鍵 | `SecureEnclave.P256.Signing.PrivateKey(accessControl:authenticationContext:)`、公開鍵と署名の `derRepresentation` がある | iOS 27 SDK の `CryptoKit.swiftinterface` |
 | シミュレータの Secure Enclave | `SecureEnclave.isAvailable` は true。条件なしの鍵は作れて署名でき、検証も通る。`.biometryCurrentSet` を付けた鍵は作れない（`LAError -1020 "This call is not supported on iOS Simulator."`）。生体認証は未登録（`canEvaluatePolicy` が false） | iPhone 18 Pro（iOS 27.0）のシミュレータで XCTest を流した |
-| シミュレータの音声認識 | `SFSpeechRecognizer(ja-JP)` は作れて `isAvailable` は true だが、`supportsOnDeviceRecognition` は false | 同上 |
+| シミュレータの音声認識 | `SpeechTranscriber.isAvailable` は false。`modelStatus` は、iPhone のシミュレータで `installed`、iPad で `missing`。`installed` でも `bestAvailableAudioFormat` は nil で、認識器は作れない（録音を始めない） | `testRealModelStatusAnswersWithoutCrash` の記録（2026-12-28） |
 | 端末表示 | SwiftTerm 1.11.2 が iOS シミュレータ向けにビルドできた。全角と絵文字は幅2。端末の自動応答は delegate の `send` にだけ出る。OSC 52 の書き込みは `clipboardCopy` に来て、読み出しには応答しない | 試し書きと `xcodebuild` |
 | SwiftTerm 1.19.0 | **このマシンではビルドできない**。`Shaders.metal` のコンパイルに Metal Toolchain が要り、`xcodebuild -showComponent MetalToolchain` は `uninstalled` | `swift build` の失敗 |
 | SwiftTerm 1.11.2 と悪い出力 | 短い Sixel の列（`ESC P q #0;2;0;0;0#0~~@@vv@@~~ ESC \\`）で落ちる（`Index out of range`）。`ESC P q #0!999999999~ ESC \\` は25秒たっても返らない。大きな CSI・OSC・Kitty 画像の大きさ・くり返し（REP）・カーソル移動の大きな数では落ちず、メモリも増えなかった | Mac でエンジン（`Terminal`）に直接食べさせた。5.2節 |
@@ -124,7 +124,7 @@ Android アプリ（`apps/android`）と同じ役割のアプリを iPhone と i
 
 | # | 機能 | Android での挙動 | iOS での作り方 | 区分 |
 |---|---|---|---|---|
-| E1 | 録音と文字起こし | `VoiceInput.kt`。AAC で録り、設定した OpenAI 互換の接続先へ送る。転送は断る | `SFSpeechRecognizer`（`requiresOnDeviceRecognition = true`）と `AVAudioEngine`。シミュレータでは使えない（1章）ので実機で確かめる | 置換 |
+| E1 | 録音と文字起こし | `VoiceInput.kt`。AAC で録り、設定した OpenAI 互換の接続先へ送る。転送は断る | `SpeechAnalyzer`（`SpeechTranscriber` か `DictationTranscriber`）と `AVAudioEngine` の tap（`installAudioTap`）。アダプタは `SpeechAnalyzerAdapter`。シミュレータでは使えない（1章）ので実機で確かめる | 置換 |
 | E2 | 文字起こしの接続先の設定 | `MainActivity.kt:818-835`、`VoiceInput.kt:17-43` | — | 作らない（標準機能に置き換えるので要らない。12章） |
 | E3 | コメント欄への追記 | `VoiceInput.kt:110-116`、`MainActivity.kt:350-355, 688-737`。**録音中**に画面を移ったら録音を止めて知らせる。**文字にしている間**に移っても、終わったら元の判断待ちの下書きに入る。🎤 は、録音中の判断待ちのものだけが「止める」で、ほかは押せない | `IkesuCore.VoiceText.append` | 同じ |
 | E4 | 設定の画面 | `MainActivity.kt:745-835` | SwiftUI の `Form` | 置換 |
@@ -194,7 +194,7 @@ OS との境界（`IkesuFeatures` に protocol を置き、`App/Adapters` が実
 | `URLOpening` | `UIApplicationURLOpener` | 外のブラウザで開く |
 | `QRScanning` | `DataScannerAdapter` | カメラでの QR の読み取り |
 | `PrivacyCovering` | `PrivacyCoverWindow` | 覆いの窓を出す・消す（7.1節） |
-| `SpeechRecognizing` | `SFSpeechAdapter` | 録音と文字起こし |
+| `SpeechRecognizing` | `SpeechAnalyzerAdapter`（`App/Adapters/SpeechAnalyzerAdapter.swift`） | 録音と文字起こし |
 | `TerminalRendering` | `TerminalHostView`（SwiftTerm） | 端末への書き込み、大きさ、マスの読み取り、応答 |
 | `PreferencesStoring` | `UserDefaultsAdapter` | 端末の文字の大きさなど |
 
@@ -652,6 +652,8 @@ iPad の広い幅でパネルを開くと端末の幅が狭くなる。そのぶ
 | 録音を止めたが、音が取れていなかった | 「録音できませんでした」（`MainActivity.kt:701`） |
 | 文字起こしに失敗した（5秒で返らなかったときも） | 認識の部品の文。無ければ「文字起こしに失敗しました」（`MainActivity.kt:715`） |
 | 声を聞き取れなかった（結果が空） | 「声を聞き取れませんでした」 |
+| 録音中に電話などで音声が止められた | 「電話などで音声が止められたので、録音を止めました」（1回。途中の文は送らない）。止めるボタンを先に押していた時は「電話などで音声が止められました」（知らせは出さない） |
+| 日本語の音声認識のモデルを取りに行った | 取得中は「日本語の音声認識を準備しています。終わったら、もう一度 🎤 を押してください」。できた時は「日本語の音声認識の準備ができました。🎤 を押すと録音できます」。取れなかった時は「日本語の音声認識を準備できませんでした。通信できる所で、もう一度 🎤 を押してください」（録音は始めない） |
 | PC の登録が終わった | 「<名前> を登録しました」（出して、設定を閉じる。`Pairing.kt:60`） |
 | 今見ている PC の、顔・指紋で開いた時間が切れた（E9・E11） | 「顔・指紋で開いた時間が切れました」（Android は「接続が切れたか、顔・指紋で開いた時間が切れました」。iOS は切断を別の帯で出すので、後ろ半分だけ。`ScreenActivity.kt:1216`） |
 | キーの無い `error` のうち、`later` の返事・ファイルの保存の失敗・`stale beat` と `permission denied`（待っているファイルがある時）。分け方は 7.6節「キーが無い `error` の分け方」 | 「PC 側: <message>」 |
@@ -910,8 +912,8 @@ iOS には、アプリがスクリーンショットを止める公開の方法�
 
 ### 7.3 音声
 
-- `SFSpeechRecognizer(locale: ja-JP)` の `supportsOnDeviceRecognition` が false なら、録音を始めずに「この端末では端末内の文字起こしが使えません」と出す。
-- `SFSpeechAudioBufferRecognitionRequest.requiresOnDeviceRecognition = true`。音声は端末から出ない。
+- `prepare()` が `.unsupported`（部品が無い・使えない）なら、録音を始めずに「この端末では端末内の文字起こしが使えません」と出す。
+- 部品は `SpeechTranscriber` か `DictationTranscriber` を、`SpeechModulePick.choose` で選ぶ。音声は端末から出ない（要求は変わらない）。
 - マイクと音声認識の許可は、初めて 🎤 を押したときに求める。
 - **録音の持ち主**: `VoiceModel` は、今の録音・文字起こしの持ち主（PC の画面／判断待ちの id）を1つ公開する。🎤 は、自分の録音中だけ「止める」になり、ほかの持ち主の録音中・文字起こし中は押せない（iPad で端末とパネルが並んでいても、片方の録音がもう片方に見えない。`MainActivity.kt:688-695`）。**押せるかの判定は1つ**: 自分の録音中は、いつでも止められる（録音を始めた後に通信が切れて閲覧のみになっても、止めて元の下書きに入れられる）。待っているときは、始められる条件（詳細なら、操作できて・コメントを書ける・送信中でない）を見る。準備中・ほかの持ち主の録音中・文字起こし中は押せない。**コメントの録音を始める入口も、同じ条件を見る**: 今開いている詳細そのものを受け取り、始められない詳細（閉じた・替えた後の古い詳細、閲覧のみ、鍵、コメントの無い判断待ち）からは始めない（始まると、止める 🎤 がどこにも無い）。
 - **準備中**: 録音を始める処理は時間がかかる（初めての許可の問い合わせを含む）。**押したその場で（同期で）**、状態を「準備中」にして持ち主を決める（動き出すまでに間があると、その間に来た鍵・詳細を離れた、の片付けをすり抜けて、後から始まる）。コメントの録音の PC は、呼ぶ側に渡させず、判断待ちから引く。**本文を読めない判断待ち（見出しだけ）では、始めない**。**準備中に、その録音が片付く出来事（詳細を離れた・PC を替えた・片付け・裏へ回った）が起きたら、その開始を無効にし、後で許可が返っても録音を始めない**。準備中は、どの 🎤 も押せない。**境界の口を2つに分ける**: 許可だけを待つ口（録音装置に触らない）と、**待たずに終わる**録音を始める口。**番号の決まりは1つ: 待ちから戻るたびに（許可の返り・文字起こしの返り・5秒の時計）番号を見て、違えば何もしない**（録音の取り消しも呼ばず、知らせも出さない）。持ち主・行き先・送り先は、始めた時の値を手元に持ち、戻った後に「今の持ち主」を読み直さない。許可が返って番号が同じなら、その場で録音を始める。これで、古い開始・古い文字起こしが、後から録音装置を動かす・後から始まった別の録音を止める・別の行き先へ文字を入れる、の道が無い（A の許可待ち・文字起こしを止めて B を始め、その後で A の許可・結果・時計が来ても、B は録音を続ける）。**準備中は、止まる条件も知らせも、録音中と全部同じ**。**録音を始める口は、途中で失敗したら、付けたもの（音声の取り込み・エンジン・認識の要求・音声セッション）を片付けてから失敗を返す**（片付けの手順は、取り消しと同じ1つ。失敗した後に、もう一度始められる）。**録音を止めて文字にする口は、片付けを、結果を待つ前に済ませ、待った後は何も片付けない**（待っている間に取り消され、次の録音が始まっていても、遅れて返った前の認識が、次の録音を止めない）。
@@ -919,7 +921,7 @@ iOS には、アプリがスクリーンショットを止める公開の方法�
 - **PC の画面へ打つ録音**: 始めた時の送り先（7.0節「送り先の固定」）を覚える。文字になったら、同じ PC を見ている限り、**覚えた送り先で**送れれば打ち、送れなければ（切れている・鍵・画面なし・**始めた後に画面が開き直された**）入力欄の末尾に足す（知らせと認証は、6.7節「送れなかった時の知らせと認証」の表の、声の文字の行）（`ScreenActivity.kt:1066-1078`）。PC を替えた・消したら捨てる。
 - **裏へ回る**と、準備中・録音中・文字起こし中のものは止めて捨て、前面に戻った時に「アプリから離れたので、録音を止めました」を1回出す（`MainActivity.kt:729-737`）。
 - **失敗の文を分ける**: 音が取れていない =「録音できませんでした」、認識の失敗 = 認識の部品の文（無ければ「文字起こしに失敗しました」）、5秒で返らない =「文字起こしに失敗しました」、結果が空 =「声を聞き取れませんでした」。**録音を始められなかった時**は、🎤 の理由の文に出す: 許可が無い =「録音を始められませんでした: マイクと音声認識が許可されていません」、ほか =「録音を始められませんでした: <理由>」（`ScreenActivity.kt:1089`、`MainActivity.kt:729`）。
-- 録音のファイルは作らない（`AVAudioEngine` のバッファを直接渡す）。Android の「残った録音ファイルを起動時に消す」（`ScreenActivity.kt:415`）は要らない。
+- 録音のファイルは作らない（`AVAudioEngine` の tap のバッファを、`AnalyzerInputConverter` で変換して直接渡す）。Android の「残った録音ファイルを起動時に消す」（`ScreenActivity.kt:415`）は要らない。
 
 ### 7.4 鍵
 
@@ -1428,7 +1430,7 @@ Android のアプリにだけある食い違い: `video_chunk`・`video_end` を
 | `Adapters/SecureEnclaveOperateKey.swift` | `.biometryCurrentSet` 付きの鍵はシミュレータで作れない（1章） | 実機（9.5節） |
 | `Adapters/DataScannerAdapter.swift` | シミュレータにカメラが無い | 実機 |
 | `Adapters/CameraPicker.swift` | 同上 | 実機 |
-| `Adapters/SFSpeechAdapter.swift` | シミュレータは端末内の認識に対応しない（1章） | 実機 |
+| `Adapters/SpeechAnalyzerAdapter.swift`、`Adapters/SFSpeechAdapter.swift`（`installAudioTap` の入口） | シミュレータは認識の部品が使えない（1章） | 実機 |
 
 - 除外の一覧（`coverage-exclusions.txt`）は、パスも理由の文も、検査のスクリプトの中の固定の値と**1文字も違わない**こと（違えば失敗）。
 - 除いた行の合計が、`TestHooks` を除いたアプリ本体の計測できる行の 10% を超えたら失敗にする。
