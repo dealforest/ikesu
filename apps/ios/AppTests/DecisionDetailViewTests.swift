@@ -1028,6 +1028,23 @@ import IkesuFeatures
         XCTAssertGreaterThanOrEqual(answer.minY, frameIn(band, window).maxY, "回答するが帯と重なる")
     }
 
+    /// 未接続の PC の注記の行は、押せる箱に見えない（背景を消した目印が出る）。狭い幅と広い幅の両方
+    /// 壊し方: 注記の行の listRowBackground（Color.clear）を外すと、目印が無くなって落ちる
+    func testDisconnectedNoteRowHasClearBackgroundInBothWidths() async throws {
+        for compact in [true, false] {
+            let (app, w, _, panel, voice) = try await fixture([decisionItem("d0")])
+            try app.addMachine(machineOf("B"))
+            app.setDecisionsShown(true)
+            ScreenModel(app: app).panelLayoutChanged(shown: true, compactWidth: compact)
+            let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice)
+                .frame(width: 375, height: 800).environment(\.dynamicTypeSize, .large))
+            defer { window.isHidden = true }
+            let note = await testMarkAppears("mark.decisions.noteclear", in: window)
+            XCTAssertNotNil(note, "（\(compact ? "狭い" : "広い")幅）未接続の注記の行に、背景を消した目印が無い")
+            _ = voice; _ = w
+        }
+    }
+
     /// 窓の中から、条件に合う view を全部集める（深さ優先）
     private func findViews(in window: UIWindow, where match: (UIView) -> Bool) -> [UIView] {
         var result: [UIView] = []

@@ -16,6 +16,7 @@ struct DecisionListView: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
+                        .listRowBackground(Color.clear.background(TestMark(id: "mark.decisions.noteclear")))   // 押せる物に見えない（注記は、判断待ちの行の箱の中に入れない）
                 }
             }
             if rows.isEmpty {
