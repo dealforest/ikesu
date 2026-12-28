@@ -1,5 +1,7 @@
 import XCTest
 import IkesuProtocol
+import Observation
+import os
 @testable import IkesuLink
 
 /// 判断待ちの一覧（選択肢は o1・o2・o3。並びはこの順）
@@ -1537,6 +1539,16 @@ final class AnswerTrackerTests: XCTestCase {
     func testEqualityIgnoresTheIds() {
         XCTAssertEqual(Draft(images: [a]), Draft(images: [a]), "中身が同じなら、id が違っても等しい")
         XCTAssertNotEqual(Draft(images: [a]), Draft(images: [b]))
+    }
+
+    /// 同じ写真のままで id だけ替わった下書きを入れても、それを見ている画面へ知らせが行く（画面が id を読むため）
+    func testSameBytesWithNewIdsNotifiesTheObserver() {
+        let f = AnswerFixture()
+        f.answers.setDraft(Draft(images: [a]), for: "A~d1")
+        let fired = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking({ _ = f.answers.draft(for: "A~d1").imageIds }, onChange: { fired.withLock { $0 = true } })
+        f.answers.setDraft(Draft(images: [a]), for: "A~d1")
+        XCTAssertTrue(fired.withLock { $0 }, "同じ写真でも、id が替わった下書きは知らせる")
     }
 
     func testIdsAreNotSentInThePayload() async throws {
