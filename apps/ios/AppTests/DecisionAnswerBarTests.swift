@@ -123,17 +123,31 @@ import IkesuFeatures
 
     // MARK: 大きさ: 44pt 以上（標準と最大の文字）
 
-    /// 「回答する」の高さが 44pt 以上（標準の文字と、最大の文字の両方）
-    func testAnswerButtonAtLeast44ptAtStandardAndLargestText() async throws {
+    /// 押せる大きさ: 「回答する」と「あとで」の枠を含めた高さが、下限（leastTouch）以上・46 以下。上の端と下の端は、そろう（1pt 以内）。
+    /// 固定（glass）と末尾（bordered）、標準の文字と最大の文字、の4つの形で測る
+    func testBothButtonsTouchSizeAndAlignedInEveryShape() async throws {
         let (app, _, _, detail, voice) = try await openedDetail()
+        let switchAt = try await pinSwitchHeight(app, detail, voice)
         for size in [DynamicTypeSize.large, .accessibility5] {
-            let window = try mountBody(app, detail, voice, height: AnswerBar.pinHeight, size: size)
-            defer { window.isHidden = true }
-            _ = await testMarkAppears("mark.decisions.answer", in: window)
-            let answer = try XCTUnwrap(frameNow("mark.decisions.answer", in: window))
-            let later = try XCTUnwrap(frameNow("mark.decisions.later", in: window))
-            XCTAssertGreaterThanOrEqual(answer.height, 44, "\(size): 回答するの高さ")
-            XCTAssertGreaterThanOrEqual(later.height, 44, "\(size): あとでの高さ")
+            for (label, h) in [("末尾", switchAt - 1), ("固定", switchAt)] {
+                let w = try mountBody(app, detail, voice, height: h, size: size)
+                defer { w.isHidden = true }
+                _ = await testMarkAppears("mark.decisions.answer", in: w)
+                _ = await testMarkAppears("mark.decisions.later", in: w)
+                let answer = try XCTUnwrap(frameNow("mark.decisions.answer", in: w))
+                let later = try XCTUnwrap(frameNow("mark.decisions.later", in: w))
+                let shape = "\(size) \(label)"
+                XCTAssertGreaterThanOrEqual(answer.height, leastTouch, "\(shape): 回答するの高さ")
+                XCTAssertGreaterThanOrEqual(later.height, leastTouch, "\(shape): あとでの高さ")
+                // 標準の文字では、並ぶ2つは大きすぎない（46 以下）。最大の文字では縦に並ぶので、大きさは文字に従い、そろえも並ぶ時だけ見る
+                if size == .large {
+                    XCTAssertLessThanOrEqual(answer.height, 46, "\(shape): 回答するは大きすぎない")
+                    XCTAssertLessThanOrEqual(later.height, 46, "\(shape): あとでは大きすぎない")
+                }
+                if abs(answer.minY - later.minY) < 1 {   // 横に並ぶ時
+                    XCTAssertLessThanOrEqual(abs(answer.maxY - later.maxY), 1, "\(shape): 下の端がそろう")
+                }
+            }
         }
     }
 
