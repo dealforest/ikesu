@@ -222,22 +222,14 @@ final class S13MediaTests: E2ECase {
     private func openDecision(_ app: XCUIApplication, title: String) {
         let bell = app.descendants(matching: .any)["screen.bell"]
         XCTAssertTrue(waitUntil(within: 15) { bell.exists }, "ベル（screen.bell）が無い")
-        bell.tap()
-        let row = decisionRow(app, title: title)
-        XCTAssertTrue(waitHittable(row, timeout: 15), "判断待ちの行が出ない")
-        row.tap()
+        XCTAssertTrue(openDecisionDetail(app, title: title), "判断待ちの詳細が出ない")
         XCTAssertTrue(waitHittable(app.descendants(matching: .any)["decisions.body"], timeout: 30), "本文が出ない（認証の後）")
     }
 
     /// パネルを閉じる: 詳細 →「戻る」→ 一覧 →「戻る」→ 閉じた（ベルが押せて、戻るが無い）
     private func closePanel(_ app: XCUIApplication) {
-        let back = app.descendants(matching: .any)["decisions.back"]
-        if back.exists, back.isHittable { back.tap() }
-        let count = app.descendants(matching: .any)["decisions.count"]
-        XCTAssertTrue(waitUntil(within: 10) { count.exists && count.isHittable }, "一覧に戻らない")
-        back.tap()
-        let bell = app.descendants(matching: .any)["screen.bell"]
-        XCTAssertTrue(waitUntil(within: 10) { bell.exists && bell.isHittable && !back.exists }, "パネルが閉じない")
+        if panelDetailIsShown(app) { XCTAssertTrue(panelBackToList(app), "一覧に戻らない") }
+        XCTAssertTrue(panelCloseByButton(app), "パネルが閉じない")
     }
 
     /// 文字を打って、Enter を2回（1回目は文字を送り、2回目は空の改行で実行する）

@@ -32,6 +32,8 @@ import IkesuLink
                 note: locked || !app.answers.hasUnsentDraft(for: d.id) ? nil : "書きかけ")
         }
     }
+    /// 今の時刻（ms）。行の「経った時間」を描く時に使う（時計は依存の now を通す。試験では差し替えられる）
+    public func nowMs() -> Int64 { let now = app.deps.now; return Int64(now().timeIntervalSince1970 * 1000) }
     public var count: Int { app.store.items.count }
     /// つながっていない PC（切れている・つなぎ中）。一覧の順。「未接続」の文と、0件の文が同じ判定を使う
     private var unconnectedMachines: [Machine] {
@@ -51,9 +53,16 @@ import IkesuLink
         let unconnected = unconnectedMachines.count
         if total == 0 || unconnected == 0 { return "判断待ちはありません" }
         if unconnected == total { return "まだ判断待ちを確認できません" }
-        return "接続済みの PC に判断待ちはありません"
+        return "接続済みの PC に\n判断待ちはありません"   // 途中で折れないよう、切れ目を決めて置く
     }
     public private(set) var detail: DecisionDetailModel?
+    /// ベルを押した時の入口（1つだけ）。出ていれば閉じる。出ていなければ、判断待ちがちょうど1件の時は、その詳細を直に開く（id は押した時に1回だけ読む。出した後に読み直さない）。0件・2件以上は、一覧が出る
+    public func bellTapped() {
+        if app.ui.showDecisions { app.setDecisionsShown(false); return }
+        let only: String? = app.store.items.count == 1 ? app.store.items[0].id : nil
+        app.setDecisionsShown(true)
+        if let only { open(id: only) }
+    }
     /// 一覧に無い id は、何もしない（詳細を開かず、前の詳細も閉じない）。今の詳細と同じ id も、何もしない（一覧が変わっても、開いている詳細を作り直さない）。前の詳細は、別の id に替える所で離す（取得の停止と detailLeft）
     public func open(id: String) {
         guard app.store.ids.contains(id) else { return }
@@ -63,6 +72,11 @@ import IkesuLink
     }
     /// **利用者が閉じた・替えた・判断待ちが一覧から消えた**とき。開いている詳細が無ければ何もしない。**詳細を閉じる道（ここ・open(id:) で前の詳細を替える・片付け sweep）は、どれも同じ1つの内部の手順を通り、そこで app.media.cancel(decisionId: 前の詳細の id) を1回呼ぶ**（その詳細から始めた取得だけが止まる。ほかの判断待ち・端末から始めた取得には触らない）。**app.detailLeft(decisionId:)（録音を止める）は、ここと open(id:) だけ**で、片付けからは呼ばない（録音は VoiceModel の sweep が片付ける）
     public func closeDetail() { leaveDetail(notify: true) }
+    /// 渡された詳細が、今の詳細の時だけ閉じる（替わった後に届いた、前の詳細の「閉じた」では何もしない）
+    public func closeDetail(_ shown: DecisionDetailModel) {
+        guard detail === shown else { return }
+        closeDetail()
+    }
     /// パネルから設定を開く: closeDetail() → app.openSettings()
     public func openSettings() {
         closeDetail()
@@ -82,6 +96,8 @@ import IkesuLink
            app.answers.submittedDecision(for: d.decisionId) == nil {
             closeDetail()
         }
+        // 質問ごとの鍵が掛かった: 取り消し用の1枚を残さない（鍵を解いても戻せないように。下書きは今のまま）
+        if let d = detail, d.locked { d.discardTransient() }
         // コメントを書けない物になった: 🎤 が消えて止められないので、録音を止める（詳細は開いたまま）
         if let d = detail, d.locked || !d.allowText { app.commentClosed(decisionId: d.decisionId) }
         if PanelClose.afterAnswer(answeredHere: answeredHere, remaining: app.store.items.count,
@@ -98,8 +114,8 @@ import IkesuLink
     /// 設計 7.6 の片付けの表の、このクラスの行。① は何もしない（詳細も読み込みも続ける）。② は、開いている詳細がその PC のときだけ閉じる。③ は詳細を閉じる（パネルは開いたまま）。片付けでは app.detailLeft を呼ばない
     public func sweep(_ scope: SweepScope) {
         switch scope {
-        case .transportLost:
-            break
+        case .transportLost(let source):   // ①: 下書きと読み込みは残す。取り消しの1枚だけ、その PC の詳細から消す
+            if detail?.source == source { detail?.discardTransient() }
         case .machine(let source, _):
             if detail?.source == source { leaveDetail(notify: false) }
         case .all:
@@ -110,6 +126,7 @@ import IkesuLink
     /// 詳細を離れる、ただ1つの手順。取得を止める（その詳細から始めた分だけ）→ 通知（利用者の操作だけ）→ 外す
     private func leaveDetail(notify: Bool) {
         guard let old = detail else { return }
+        old.discardTransient()
         detail = nil
         app.media.cancel(decisionId: old.decisionId)
         if notify { app.detailLeft(decisionId: old.decisionId) }

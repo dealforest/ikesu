@@ -50,6 +50,13 @@ private func mediaItem(_ key: String, name: String = "a.png", kind: String = "im
     func commentClosed(decisionId: String) { closed.append(decisionId) }
 }
 
+/// パネルが開いた時に、一覧を差し替える観察者（ベルの試験用）
+@MainActor private final class ShowReplacesList: DecisionsObserving {
+    var onShow: (() -> Void)?
+    func decisionsOrAnswersChanged(result: AnswerEvent?) {}
+    func panelShownChanged(_ shown: Bool) { if shown { onShow?() } }
+}
+
 /// 条件を待つ（AppModelTests の waitFor と同じ。失敗した行を報告する）
 @MainActor private func waitLine(_ line: Int, _ cond: () -> Bool) async throws {
     do { try await waitFor(cond) } catch {
@@ -76,12 +83,12 @@ private func mediaItem(_ key: String, name: String = "a.png", kind: String = "im
 }
 
 /// 小さい PNG（ImageIO で作る。描き直さない試験の材料）
-private func pngData() -> Data {
+private func pngData(_ seed: Int = 0) -> Data {   // seed で色を変える（同じ大きさでも中身が違う PNG）
     let width = 2, height = 2
     let space = CGColorSpaceCreateDeviceRGB()
     let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                         bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
-    ctx.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+    ctx.setFillColor(CGColor(red: 1, green: CGFloat(seed) / 10, blue: 0, alpha: 1))
     ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
     let image = ctx.makeImage()!
     let out = NSMutableData()
@@ -178,7 +185,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         try app.addMachine(machineOf("B"))
         try await waitLine(#line) { w.links.made.count == 2 }
         let panel = DecisionsPanelModel(app: app)
-        XCTAssertEqual(panel.emptyNote, "接続済みの PC に判断待ちはありません")
+        XCTAssertEqual(panel.emptyNote, "接続済みの PC に\n判断待ちはありません", "一部だけつながっていない時の文は、切れ目を決めて置く")
         XCTAssertEqual(panel.disconnectedNote, "未接続: PC B", "同じ判定で、未接続の名前は変わらない")
     }
 
@@ -291,6 +298,64 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         let first = try XCTUnwrap(panel.detail)
         panel.open(id: "A~d1")
         XCTAssertTrue(panel.detail === first, "同じ id をもう一度開いても、詳細を作り直さない")
+    }
+
+    /// 狭い幅の「閉じた」は、閉じようとした詳細が今も出ている時だけ閉じる。替わった後の古い「閉じた」（前の詳細）では、今の詳細も片付けもしない
+    @MainActor func testClosingAnOldDetailLeavesTheNewOneAndNotifiesNothing() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("d1"), decision("d2")])
+        let spy = DetailSpy()
+        app.register(detail: spy)
+        panel.open(id: "A~d1")
+        let old = try XCTUnwrap(panel.detail)
+        panel.open(id: "A~d2")
+        let new = try XCTUnwrap(panel.detail)
+        let before = spy.left.count
+        panel.closeDetail(old)
+        XCTAssertTrue(panel.detail === new, "古い詳細の「閉じた」で、今の詳細が閉じた")
+        XCTAssertEqual(spy.left.count, before, "古い詳細の「閉じた」で、片付けの通知が出た")
+        panel.closeDetail(new)
+        XCTAssertNil(panel.detail)
+        XCTAssertEqual(spy.left.count, before + 1, "今の詳細を閉じた時は、片付けが1回")
+    }
+
+    /// (i) パネルを開いた時に、もう詳細が入っている: 詳細が出たまま、戻る（closeDetail(_:)）で一覧へ戻り、片付けは1回。2回目の「戻る」では何もしない
+    @MainActor func testPanelShownWithDetailAlreadyOpenCloseReturnsToListOnce() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("d1")])
+        let spy = DetailSpy()
+        app.register(detail: spy)
+        panel.open(id: "A~d1")
+        app.setDecisionsShown(true)
+        let shown = try XCTUnwrap(panel.detail, "パネルを開いても、先に入れた詳細が残る")
+        XCTAssertEqual(shown.decisionId, "A~d1")
+        panel.closeDetail(shown)
+        XCTAssertNil(panel.detail, "戻ったのに詳細が残る")
+        XCTAssertEqual(spy.left, ["A~d1"], "片付けが1回ではない")
+        panel.closeDetail(shown)
+        XCTAssertEqual(spy.left.count, 1, "もう一度の戻るで片付けが増えた")
+    }
+
+    /// (ii) 詳細を A から B に直に替えた後（一覧へ戻らずに open(id: B)）: 古い A の「戻る」では B が残る。B の「戻る」で B が閉じ、片付けは B の1回。
+    /// 途中でやめた払い（戻る操作を呼ばない）では B が残る
+    @MainActor func testDirectReplaceThenStaleCloseKeepsBAndStandardBackClosesB() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("d1"), decision("d2")])
+        let spy = DetailSpy()
+        app.register(detail: spy)
+        app.setDecisionsShown(true)
+        panel.open(id: "A~d1")
+        let a = try XCTUnwrap(panel.detail)
+        panel.open(id: "A~d2")
+        let b = try XCTUnwrap(panel.detail)
+        XCTAssertEqual(spy.left, ["A~d1"], "A から B へ替えた時の片付けが1回ではない")
+        // 古い A の閉包（前の詳細の「戻る」）: B は残り、片付けは増えない
+        panel.closeDetail(a)
+        XCTAssertTrue(panel.detail === b, "古い A の戻るで B が閉じた")
+        XCTAssertEqual(spy.left.count, 1)
+        // 途中でやめた払い（戻るを呼ばない）でも B は残る
+        XCTAssertTrue(panel.detail === b)
+        // B の戻る: B が閉じ、片付けは1回増える
+        panel.closeDetail(b)
+        XCTAssertNil(panel.detail)
+        XCTAssertEqual(spy.left, ["A~d1", "A~d2"])
     }
 
     @MainActor func testDetailLeftIsCalledOncePerLeaveAndNotForSameIdOrSweepAll() async throws {
@@ -998,7 +1063,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         old.toggle(option: "h2")
         old.choose(group: "hours", option: "h2")
         old.toggleGroup("hours")
-        old.removeAttachment(at: 0)
+        old.removeAttachment(id: old.attachments.first?.id ?? UUID())
         old.draft = Draft(text: "書き換え")
         old.fetch(row: row)
         XCTAssertEqual(count(link, "answer") + count(link, "later") + count(link, "media_fetch"), 0)
@@ -1151,11 +1216,284 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         await d.addAttachment(load: { png })
         await d.addAttachment(load: { nil })
         XCTAssertEqual(d.attachmentError, "画像を開けません")
-        d.removeAttachment(at: 0)
+        d.removeAttachment(id: try XCTUnwrap(d.attachments.first).id)
         XCTAssertEqual(d.draft.images, [])
         XCTAssertNil(d.attachmentError, "外すと文は消える")
-        d.removeAttachment(at: 5)   // 範囲外は何もしない
+        d.removeAttachment(id: UUID())   // 無い id は何もしない
         XCTAssertEqual(d.draft.images, [])
+    }
+
+    @MainActor func testRemovingAnEarlierAttachmentKeepsLaterIdsWithTheirImages() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        await d.addAttachment(load: { pngData() })
+        await d.addAttachment(load: { pngData(2) })
+        await d.addAttachment(load: { pngData(3) })
+        let before = d.attachments
+        XCTAssertEqual(before.count, 3)
+        XCTAssertEqual(Set(before.map(\.id)).count, 3, "同じバイト列でも、足した数だけ別の id")
+        d.removeAttachment(id: before[0].id)
+        XCTAssertEqual(d.attachments, Array(before.dropFirst()), "外した後も、残りの id と中身が動かない")
+        XCTAssertEqual(d.draft.images, before.dropFirst().map(\.data), "送る物は、残った画像の順")
+    }
+
+    @MainActor func testRestoreBringsBackTheSameIdAndPlace() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        await d.addAttachment(load: { pngData(1) })
+        await d.addAttachment(load: { pngData(2) })
+        await d.addAttachment(load: { pngData(3) })
+        let before = d.attachments
+        d.removeAttachment(id: before[1].id)
+        XCTAssertEqual(d.removed?.id, before[1].id, "外した1枚は、元の id を覚える")
+        XCTAssertEqual(d.attachmentSlots, [.image(before[0].id), .restore(before[1].id), .image(before[2].id)], "場所は、そのまま（外した所に「戻す」）")
+        d.restoreAttachment()
+        XCTAssertEqual(d.attachments, before, "戻すと、元の id・中身・場所に戻る")
+        XCTAssertNil(d.removed, "戻したら、取り消しの1枚は消える")
+        XCTAssertEqual(d.draft.images, before.map(\.data), "送る物も元の並び")
+    }
+
+    @MainActor func testAddingAnAttachmentLosesTheRestorableOne() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        await d.addAttachment(load: { pngData(1) })
+        await d.addAttachment(load: { pngData(2) })
+        d.removeAttachment(id: try XCTUnwrap(d.attachments.first).id)
+        await d.addAttachment(load: { pngData(3) })
+        XCTAssertNil(d.removed, "別の画像を足したら、取り消しの1枚はもう戻せない")
+        let kept = d.attachments
+        d.restoreAttachment()
+        XCTAssertEqual(d.attachments, kept, "戻せない時は何もしない")
+    }
+
+    @MainActor func testRestoreDoesNothingWhenFourAreAttachedOrNotEditable() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        await d.addAttachment(load: { pngData(1) })
+        await d.addAttachment(load: { pngData(2) })
+        d.removeAttachment(id: try XCTUnwrap(d.attachments.first).id)
+        let pending = try XCTUnwrap(d.removed)
+        d.draft = Draft(images: [pngData(5), pngData(6), pngData(7), pngData(8)])   // 4枚: 足せない
+        d.restoreAttachment()
+        XCTAssertEqual(d.draft.images.count, 4, "4枚あると、戻さない")
+        XCTAssertEqual(d.removed, pending, "戻さなかった時は、取り消しの1枚は残す")
+        link.finish(LinkClose(kind: .timeout))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
+        d.restoreAttachment()
+        XCTAssertEqual(d.draft.images.count, 4, "閲覧のみの間は、戻さない")
+    }
+
+    @MainActor func testLeavingTheDetailDropsRestoreButKeepsTheDraft() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        await d.addAttachment(load: { pngData(1) })
+        await d.addAttachment(load: { pngData(2) })
+        d.removeAttachment(id: try XCTUnwrap(d.attachments.first).id)
+        let kept = d.attachments
+        panel.closeDetail()
+        XCTAssertNil(d.removed, "詳細を離れたら、取り消しの1枚は消える")
+        let again = try openDetail(panel, "A~d1")
+        XCTAssertNil(again.removed)
+        XCTAssertEqual(again.attachments, kept, "下書きの添付は残る")
+    }
+
+    @MainActor func testTransportLostDropsRestoreButKeepsTheDraft() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        await d.addAttachment(load: { pngData(1) })
+        await d.addAttachment(load: { pngData(2) })
+        d.removeAttachment(id: try XCTUnwrap(d.attachments.first).id)
+        let kept = d.attachments
+        panel.sweep(.transportLost(source: "A"))
+        XCTAssertNil(d.removed, "① で、その PC の詳細の取り消しの1枚は消える")
+        XCTAssertTrue(panel.detail === d, "① では詳細は閉じない")
+        XCTAssertEqual(d.attachments, kept, "下書きは残る")
+    }
+
+    @MainActor func testFailedSendKeepsTheRestorableOneAndSentOneDropsIt() async throws {
+        let (_, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        await d.addAttachment(load: { pngData(1) })
+        d.removeAttachment(id: try XCTUnwrap(d.attachments.first).id)
+        d.answer(voiceBusy: false)   // 写真が無い（空）: 送られない
+        XCTAssertTrue(answers(link).isEmpty, "空の回答は送られない")
+        XCTAssertNotNil(d.removed, "送れなかった時は、取り消しの1枚が残る")
+        d.restoreAttachment()
+        XCTAssertEqual(d.attachments.count, 1)
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { !answers(link).isEmpty }
+        XCTAssertNil(d.removed, "送った時は、取り消しの1枚は消える")
+    }
+
+    @MainActor func testSendingDropsTheRestorableOne() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        await d.addAttachment(load: { pngData(1) })
+        await d.addAttachment(load: { pngData(2) })
+        d.removeAttachment(id: try XCTUnwrap(d.attachments.first).id)
+        XCTAssertNotNil(d.removed)
+        answerWithDefault(d)
+        XCTAssertNil(d.removed, "送ったら、取り消しの1枚は消える（送った中身に戻す物を残さない）")
+    }
+
+    /// 外す・戻す・足すの後に送ると、PC へ出た通の画像は、いま見えている並びと同じ中身・同じ順
+    @MainActor func testSentImagesMatchTheVisibleOrderAfterRemoveRestoreAndAdd() async throws {
+        let (_, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        await d.addAttachment(load: { pngData(1) })
+        await d.addAttachment(load: { pngData(2) })
+        await d.addAttachment(load: { pngData(3) })
+        d.removeAttachment(id: try XCTUnwrap(d.attachments.first).id)   // 先頭を外す
+        d.restoreAttachment()                                             // 戻す（先頭へ）
+        d.removeAttachment(id: d.attachments[1].id)                       // 真ん中を外す
+        await d.addAttachment(load: { pngData(4) })                       // 足す（末尾へ）
+        let visible = d.attachments
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { !answers(link).isEmpty }
+        let sent = try XCTUnwrap(answers(link).first)
+        XCTAssertEqual(sent.array("images"), visible.map { .string($0.data.base64EncodedString()) },
+                       "送った通の画像は、見えている並びと同じ中身・同じ順")
+    }
+
+    /// 先頭を外して送ると、先頭の画像は送られない（残りの中身と順が送られる）
+    @MainActor func testSentImagesDropTheRemovedFirstOne() async throws {
+        let (_, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        await d.addAttachment(load: { pngData(1) })
+        await d.addAttachment(load: { pngData(2) })
+        await d.addAttachment(load: { pngData(3) })
+        d.removeAttachment(id: try XCTUnwrap(d.attachments.first).id)
+        let visible = d.attachments
+        XCTAssertEqual(visible.count, 2)
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { !answers(link).isEmpty }
+        let sent = try XCTUnwrap(answers(link).first)
+        XCTAssertEqual(sent.array("images"), visible.map { .string($0.data.base64EncodedString()) })
+        XCTAssertEqual(sent.array("images").count, 2, "外した先頭は、送る通に入らない")
+    }
+
+    /// 添付の並び（場所）の試験: 外す・戻す・足す・片付け・鍵・送った後の並びと、下書きの中身と順が合う
+    @MainActor private func imagesInSlots(_ d: DecisionDetailModel) -> [UUID] {
+        d.attachmentSlots.compactMap { if case .image(let id) = $0 { return id } else { return nil } }
+    }
+
+    @MainActor func testRemovingInOrderLeavesGoneSlotsAndOneRestore() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        await d.addAttachment(load: { pngData(1) })
+        await d.addAttachment(load: { pngData(2) })
+        await d.addAttachment(load: { pngData(3) })
+        let ids = d.attachments.map(\.id)
+        d.removeAttachment(id: ids[0])
+        XCTAssertEqual(d.attachmentSlots, [.restore(ids[0]), .image(ids[1]), .image(ids[2])])
+        d.removeAttachment(id: ids[1])
+        XCTAssertEqual(d.attachmentSlots, [.gone(ids[0]), .restore(ids[1]), .image(ids[2])], "前の「戻す」は場所だけ残る")
+        d.removeAttachment(id: ids[2])
+        XCTAssertEqual(d.attachmentSlots, [.gone(ids[0]), .gone(ids[1]), .restore(ids[2])])
+        XCTAssertEqual(d.draft.images, [], "全部外した")
+        XCTAssertEqual(d.removed?.id, ids[2], "取り消しは直前の1枚だけ")
+    }
+
+    @MainActor func testRemovingFromTheEndKeepsEachPlace() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        await d.addAttachment(load: { pngData(1) })
+        await d.addAttachment(load: { pngData(2) })
+        await d.addAttachment(load: { pngData(3) })
+        let ids = d.attachments.map(\.id)
+        d.removeAttachment(id: ids[2])
+        d.removeAttachment(id: ids[1])
+        d.removeAttachment(id: ids[0])
+        XCTAssertEqual(d.attachmentSlots, [.restore(ids[0]), .gone(ids[1]), .gone(ids[2])], "場所は、並びの位置のまま（後ろから外しても、前の場所は動かない）")
+    }
+
+    @MainActor func testRemoveRestoreRemoveAgainKeepsThePlace() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        await d.addAttachment(load: { pngData(1) })
+        await d.addAttachment(load: { pngData(2) })
+        await d.addAttachment(load: { pngData(3) })
+        let ids = d.attachments.map(\.id)
+        d.removeAttachment(id: ids[0])
+        d.removeAttachment(id: ids[1])
+        d.restoreAttachment()
+        XCTAssertEqual(d.attachmentSlots, [.gone(ids[0]), .image(ids[1]), .image(ids[2])], "戻すと、元の場所の写真に戻る")
+        XCTAssertEqual(imagesInSlots(d), d.draft.imageIds)
+        d.removeAttachment(id: ids[1])
+        XCTAssertEqual(d.attachmentSlots, [.gone(ids[0]), .restore(ids[1]), .image(ids[2])], "戻した1枚を、また外すと同じ場所")
+        XCTAssertEqual(d.draft.images, [pngData(3)])
+    }
+
+    @MainActor func testRemovingThenAddingDropsTheRestorableOneKeepsItsPlace() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        await d.addAttachment(load: { pngData(1) })
+        await d.addAttachment(load: { pngData(2) })
+        let ids = d.attachments.map(\.id)
+        d.removeAttachment(id: ids[0])
+        await d.addAttachment(load: { pngData(4) })
+        XCTAssertNil(d.removed)
+        XCTAssertEqual(d.attachmentSlots.first, .gone(ids[0]), "読み終えて足した時、外した場所は残るが戻せない")
+        XCTAssertEqual(imagesInSlots(d), d.draft.imageIds)
+        XCTAssertEqual(d.draft.images, [pngData(2), pngData(4)])
+    }
+
+    @MainActor func testPickingClearsGoneButKeepsTheRestorableOne() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        await d.addAttachment(load: { pngData(1) })
+        await d.addAttachment(load: { pngData(2) })
+        await d.addAttachment(load: { pngData(3) })
+        let ids = d.attachments.map(\.id)
+        d.removeAttachment(id: ids[0])
+        d.removeAttachment(id: ids[1])
+        d.clearGone()
+        XCTAssertEqual(d.attachmentSlots, [.restore(ids[1]), .image(ids[2])], "片付けは、外した場所だけ。戻せる1枚は残る")
+    }
+
+    @MainActor func testLockedQuestionKeepsOnlyTheDraftOrder() async throws {
+        let (_, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        await d.addAttachment(load: { pngData(1) })
+        await d.addAttachment(load: { pngData(2) })
+        await d.addAttachment(load: { pngData(3) })
+        let ids = d.attachments.map(\.id)
+        d.removeAttachment(id: ids[0])
+        d.removeAttachment(id: ids[1])
+        link.emit(.message(snapshot([decision("d1", extra: ["locked": .bool(true)])])))
+        try await waitLine(#line) { d.locked }
+        XCTAssertNil(d.removed)
+        XCTAssertEqual(d.attachmentSlots, [.image(ids[2])], "鍵が掛かったら、外した場所は消え、下書きの並びだけ")
+        d.restoreAttachment()
+        XCTAssertEqual(d.draft.images, [pngData(3)], "解いても、戻せない")
+    }
+
+    @MainActor func testSentDraftMatchesTheSlotsAfterRemove() async throws {
+        let (_, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        await d.addAttachment(load: { pngData(1) })
+        await d.addAttachment(load: { pngData(2) })
+        await d.addAttachment(load: { pngData(3) })
+        d.removeAttachment(id: try XCTUnwrap(d.attachments.first).id)
+        XCTAssertEqual(imagesInSlots(d), d.draft.imageIds)
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { !answers(link).isEmpty }
+        XCTAssertEqual(d.attachmentSlots, d.attachments.map { .image($0.id) }, "送った後は、下書きの並びだけ")
+    }
+
+    @MainActor func testReplacingTheDraftWithSameCountGivesNewIds() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        d.draft = Draft(images: [pngData(1), pngData(1)])
+        let made = d.attachments.map(\.id)
+        XCTAssertEqual(Set(made).count, 2, "作る時に渡した数だけ、別々の id（同じバイト列でも）")
+        d.draft = Draft(images: [pngData(2)])
+        let first = try XCTUnwrap(d.attachments.first).id
+        XCTAssertFalse(made.contains(first), "作り直すと、前の id は残らない")
+        d.draft = Draft(images: [pngData(3)])
+        let second = try XCTUnwrap(d.attachments.first).id
+        XCTAssertEqual(d.attachments.count, 1)
+        XCTAssertNotEqual(first, second, "同じ枚数の別の画像に替えたら、古い id は残らない")
     }
 
     @MainActor func testCameraDeniedShowsMessageAndNextAcceptedAttachmentClearsIt() async throws {
@@ -1337,6 +1675,24 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
         await settle()
         XCTAssertEqual(spy.closed, [])
+    }
+
+    /// 写真を外したあと、同じ質問が鍵のかかった物になったら、外した1枚は残さない（鍵を解いても戻せない）。下書きの残りは、そのまま
+    @MainActor func testLockingTheQuestionDropsTheRestorableOneAndUnlockDoesNotBringItBack() async throws {
+        let (_, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        await d.addAttachment(load: { pngData(1) })
+        await d.addAttachment(load: { pngData(2) })
+        d.removeAttachment(id: try XCTUnwrap(d.attachments.first).id)
+        XCTAssertNotNil(d.removed)
+        link.emit(.message(snapshot([decision("d1", extra: ["locked": .bool(true)])])))
+        try await waitLine(#line) { d.locked }
+        XCTAssertNil(d.removed, "鍵がかかったら、取り消しの1枚は残さない")
+        link.emit(.message(snapshot([decision("d1")])))
+        try await waitLine(#line) { !d.locked }
+        d.restoreAttachment()
+        XCTAssertEqual(d.attachments.count, 1, "鍵を解いても、外した1枚は戻せない")
+        XCTAssertEqual(d.draft.images.count, 1, "下書きの残りは、そのまま")
     }
 
     @MainActor func testNilLoadThenAnswerSendsWithoutPhoto() async throws {
@@ -1744,7 +2100,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         XCTAssertEqual(d.draft.images.count, 1)
         link.finish(LinkClose(kind: .timeout))
         try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
-        d.removeAttachment(at: 0)
+        d.removeAttachment(id: try XCTUnwrap(d.attachments.first).id)
         XCTAssertEqual(d.draft.images.count, 1, "閲覧のみの間は、外せない")
     }
 
@@ -2122,6 +2478,61 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
     }
 
     // 1通の上限を超える回答は、送らず .failed にする（小さい上限での試験は IkesuLinkTests/AnswerLimitTests。ここでは、失敗の表示だけを見る: testAnswerFailedWithEmptyShowsPCTextAndNoSecondTry）
+
+    // MARK: ベル（bellTapped）
+
+    @MainActor func testBellWithNoDecisionShowsTheList() async throws {
+        let (app, _, _, panel) = try await panelFixture([])
+        panel.bellTapped()
+        XCTAssertTrue(app.ui.showDecisions)
+        XCTAssertNil(panel.detail, "0件は一覧（開く物が無い）")
+    }
+
+    @MainActor func testBellWithOneDecisionOpensItDirectly() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("d1")])
+        panel.bellTapped()
+        XCTAssertTrue(app.ui.showDecisions)
+        XCTAssertEqual(panel.detail?.decisionId, "A~d1", "1件なら、その詳細を直に開く")
+    }
+
+    @MainActor func testBellWithTwoDecisionsShowsTheListOnly() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("d1"), decision("d2")])
+        panel.bellTapped()
+        XCTAssertTrue(app.ui.showDecisions)
+        XCTAssertNil(panel.detail, "2件以上は一覧だけ（勝手に開かない）")
+    }
+
+    @MainActor func testBellWhileShowingHidesAndOpensNothing() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("d1")])
+        app.setDecisionsShown(true)
+        panel.bellTapped()
+        XCTAssertFalse(app.ui.showDecisions, "出ている時のベルは閉じるだけ")
+        XCTAssertNil(panel.detail, "閉じる時に、詳細を開かない")
+    }
+
+    @MainActor func testBellOnOneLockedDecisionOpensTheLockedDetail() async throws {
+        let (app, w) = startedApp()
+        let link = try await addHandshaken(app, w, machineOf("A"))
+        link.emit(.message(jmsg("notice", ["decisions": .array([decision("d1")])])))
+        try await waitLine(#line) { app.store.items.count == 1 }
+        let panel = DecisionsPanelModel(app: app)
+        panel.bellTapped()
+        XCTAssertTrue(app.ui.showDecisions)
+        XCTAssertEqual(panel.detail?.decisionId, "A~d1", "鍵のかかった1件も直に開く（中身は出さない表示）")
+        XCTAssertEqual(panel.detail?.locked, true)
+    }
+
+    /// 押した後で、パネルを開く所で一覧を差し替える（id を押した時に読んでいれば、押した時の質問を開く。読み直すと、差し替えた別の質問を開いてしまう）
+    @MainActor func testBellDoesNotRereadTheIdAfterThePanelOpens() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("a")])
+        let spy = ShowReplacesList()
+        app.register(decisions: spy)
+        // 差し替えは同じ場で行う（link.emit は後で届くので、開く判断より後になってしまう）
+        spy.onShow = { app.store.applySnapshot(source: "A", machineName: "A", message: snapshot([decision("b")])) }
+        panel.bellTapped()
+        XCTAssertTrue(app.ui.showDecisions)
+        XCTAssertNil(panel.detail, "押した時の A は、もう一覧に無い。差し替えた B も開かず、一覧を出す")
+    }
 
     @MainActor func testAllowTextFalseHidesCommentVoiceAndAttachments() async throws {
         let (_, _, _, panel) = try await panelFixture([decision("d1", allowText: false)])

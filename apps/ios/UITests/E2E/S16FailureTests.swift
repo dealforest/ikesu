@@ -45,7 +45,7 @@ final class S16FailureTests: E2ECase {
         XCTAssertTrue(waitToast(app, contains: "回答しました", timeout: 60), "「回答しました」の知らせが出ない、または文が違う")
         let bell = app.descendants(matching: .any)["screen.bell"]
         XCTAssertTrue(waitUntil(within: 15) { bell.exists && bell.isHittable }, "パネルが閉じず、ベルが押せない")
-        XCTAssertFalse(app.descendants(matching: .any)["decisions.back"].exists, "パネルが閉じていない（戻るが残っている）")
+        XCTAssertTrue(waitPanelGone(app), "パネルが閉じていない（判断待ちの識別子が残っている）")
 
         // PC 側: 選んだ選択肢で1回だけ終わっている
         let result = try f.bridge.run(["answer-of", "s16"])
@@ -135,10 +135,7 @@ final class S16FailureTests: E2ECase {
         waitForScreenReady(app)
         let bell = app.descendants(matching: .any)["screen.bell"]
         XCTAssertTrue(bell.waitForExistence(timeout: 15), "ベル（screen.bell）が無い")
-        bell.tap()  // 押すのは tap()（isHittable を待たない。手順の表の「押す」の決まり）
-        let row = decisionRow(app, title: title)
-        XCTAssertTrue(waitHittable(row, timeout: 15), "判断待ちの行が出ない")
-        row.tap()
+        XCTAssertTrue(openDecisionDetail(app, title: title), "判断待ちの詳細が出ない")
         XCTAssertTrue(waitHittable(bodyMarker(marker, in: app), timeout: 30), "本文が出ない（認証の後）")
     }
 

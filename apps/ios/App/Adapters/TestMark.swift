@@ -21,6 +21,7 @@ struct TestMark: UIViewRepresentable {
         return view
     }
     func updateUIView(_ view: UIView, context: Context) {
+        view.accessibilityIdentifier = id   // 行の並びが変わると、同じ入れ物に別の id が来る（添字で付ける目印）
         view.accessibilityLabel = text
     }
 }

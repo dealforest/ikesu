@@ -24,7 +24,7 @@ final class S03DecisionsTests: E2ECase {
         // 1. ベル → 一覧の件数が2
         let bell = element(app, "screen.bell")
         XCTAssertTrue(waitHittable(bell), "ベル（screen.bell）が押せない")
-        bell.tap()
+        XCTAssertTrue(openDecisionList(app), "判断待ちの一覧が開かない")
         let count = element(app, "decisions.count")
         XCTAssertTrue(count.waitForExistence(timeout: 20), "判断待ちの件数（decisions.count）が出ない")
         XCTAssertTrue(waitLabel(count, equals: "判断待ち 2 件"), "件数が 2 件でない: \(count.label)")
@@ -57,7 +57,7 @@ final class S03DecisionsTests: E2ECase {
                       "認証の後に、本文の決まった文字（\(first.marker)）が画面に出ない")
         XCTAssertTrue(waitHittable(element(app, "decisions.option.ok"), timeout: 30), "認証の後に選択肢（decisions.option.ok）が出ない")
         XCTAssertFalse(element(app, "decisions.unlock").exists, "認証の後も鍵の表示が残っている")
-        XCTAssertTrue(element(app, "decisions.back").isHittable, "認証の後に詳細の「戻る」が見えない")
+        XCTAssertTrue(panelBackButton(app)?.isHittable ?? false, "認証の後に詳細の「戻る」が押せない")
     }
 
     // S4: 認証は approve。開く → 選ぶ → 回答 → 知らせと、パネルが閉じたのを見る
@@ -78,11 +78,7 @@ final class S03DecisionsTests: E2ECase {
         XCTAssertTrue(countBadge.waitForExistence(timeout: 20), "件数（screen.bell.count）が出ない")
         XCTAssertEqual(countBadge.label, "1", "件数が 1 でない: \(countBadge.label)")
         // 押す。押せる判定（isHittable）は、画面が描き終わる前は false のことがあるので使わず、押した後に一覧が開いたのを見る
-        bell.tap()
-        XCTAssertTrue(element(app, "decisions.count").waitForExistence(timeout: 20), "ベルを押しても判断待ちの一覧が開かない")
-        let row = decisionRow(app, title: ask.title)
-        XCTAssertTrue(scrollIntoView(row, in: app), "判断待ちの行（decisions.row）が押せない")
-        row.tap()
+        XCTAssertTrue(openDecisionDetail(app, title: ask.title), "判断待ちの詳細が出ない")
         XCTAssertTrue(waitHittable(bodyMarker(ask.marker, in: app), timeout: 30),
                       "行を開いた後に、本文の決まった文字（\(ask.marker)）が出ない")
 
@@ -99,7 +95,7 @@ final class S03DecisionsTests: E2ECase {
         //    （PC 側の結果を待つ前に、画面の確かめを終える。知らせは3秒で消えるため）
         XCTAssertTrue(waitToast(app, contains: "回答しました"), "回答の知らせ（screen.toast）が出ない、または文が違う")
         // パネルが閉じたのを見てから、知らせがまだ出ているのを見る（閉じた瞬間に知らせが消える実装を通さない）
-        let panelClosed = waitUntil(within: 10) { bell.isHittable && !element(app, "decisions.back").exists }
+        let panelClosed = waitPanelGone(app)
         let closeSeconds = Date().timeIntervalSince(answeredAt)
         XCTAssertTrue(panelClosed, "パネルが閉じていない（ベルが押せない、または戻るが残っている）")
         XCTAssertTrue(waitToast(app, contains: "回答しました", timeout: 0),
@@ -126,11 +122,7 @@ final class S03DecisionsTests: E2ECase {
         let bell = element(app, "screen.bell")
         XCTAssertTrue(element(app, "mark.screen.accepts").waitForExistence(timeout: 30), "画面が次の入力を受けられる状態にならない")
         XCTAssertTrue(element(app, "screen.bell.count").waitForExistence(timeout: 20), "件数（screen.bell.count）が出ない")
-        bell.tap()
-        XCTAssertTrue(element(app, "decisions.count").waitForExistence(timeout: 20), "ベルを押しても判断待ちの一覧が開かない")
-        let row = decisionRow(app, title: ask.title)
-        XCTAssertTrue(scrollIntoView(row, in: app), "判断待ちの行（decisions.row）が押せない")
-        row.tap()
+        XCTAssertTrue(openDecisionDetail(app, title: ask.title), "判断待ちの詳細が出ない")
         XCTAssertTrue(waitHittable(bodyMarker(ask.marker, in: app), timeout: 30),
                       "行を開いた後に、本文の決まった文字（\(ask.marker)）が出ない")
 
@@ -181,10 +173,7 @@ final class S03DecisionsTests: E2ECase {
         let bell = element(app, "screen.bell")
         XCTAssertTrue(element(app, "mark.screen.accepts").waitForExistence(timeout: 30), "画面が次の入力を受けられる状態にならない")
         XCTAssertTrue(waitHittable(bell), "ベル（screen.bell）が押せない")
-        bell.tap()
-        let row1 = decisionRow(app, title: Fixtures.asks["s5-1"]!.title)
-        XCTAssertTrue(scrollIntoView(row1, in: app), "1件目の行（decisions.row）が押せない")
-        row1.tap()
+        XCTAssertTrue(openDecisionDetail(app, title: Fixtures.asks["s5-1"]!.title), "1件目の詳細が出ない")
         XCTAssertTrue(waitHittable(bodyMarker(Fixtures.asks["s5-1"]!.marker, in: app), timeout: 30), "1件目の本文が出ない")
         XCTAssertTrue(waitHittable(element(app, "decisions.comment")), "コメントの欄（decisions.comment）が出ない")
 

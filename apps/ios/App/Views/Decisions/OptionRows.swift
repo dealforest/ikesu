@@ -7,11 +7,12 @@ import IkesuFeatures
 struct OptionRows: View {
     let detail: DecisionDetailModel
     let rows: [OptionRow]
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(indexedRows) { keyed in
-                optionRow(keyed.row)
+                optionRow(keyed.row, index: keyed.index)
             }
         }
     }
@@ -21,49 +22,66 @@ struct OptionRows: View {
     }
 
     @ViewBuilder
-    private func optionRow(_ row: OptionRow) -> some View {
+    private func optionRow(_ row: OptionRow, index: Int) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 8) {
-                Button {
-                    detail.toggle(option: row.id)
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(row.heading)
-                            .font(.body)
-                            .fontWeight(row.checked ? .semibold : .regular)
-                        if !row.supplement.isEmpty {
-                            Text(row.supplement)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(!detail.canEdit)
-                .accessibilityIdentifier("decisions.option.\(row.id)")
-                .accessibilityAddTraits(row.checked ? .isSelected : [])
-                if let group = row.group {
-                    Button("選択肢を開く") {
-                        detail.toggleGroup(group)
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(!detail.canEdit)
-                    .accessibilityIdentifier("decisions.group.\(group)")
-                }
-            }
+            // 並びは文字の大きさだけで決める（題や補足の長さでは決めない。ViewThatFits は1行の長さで測るため、長い題で縦になる）。
+            // アクセシビリティの大きさの時だけ縦に並べ（5段とも）、それ以外は横（題は行の中で折り返す）
+            let layout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
+            layout { rowParts(row, index: index) }
             if let group = row.group {
                 ForEach(Self.openChoices(row, openGroup: detail.openGroup)) { keyed in
-                    Button(keyed.choice.text) {
+                    Button {
                         detail.choose(group: group, option: keyed.choice.id)
+                    } label: {
+                        Text(keyed.choice.text).borderedTouchLabel()
                     }
                     .buttonStyle(.bordered)
                     .disabled(!detail.canEdit)
-                    .padding(.leading, 16)
                     .accessibilityIdentifier("decisions.groupChoice.\(keyed.choice.id)")
+                    .background(TestMark(id: "mark.groupchoice.\(index).\(keyed.index)"))
+                    .padding(.leading, 16)
                 }
             }
+        }
+    }
+
+    /// 行の本体と、組の開閉（横並びと縦並びで、同じ中身を使う）
+    @ViewBuilder
+    private func rowParts(_ row: OptionRow, index: Int) -> some View {
+        Button {
+            detail.toggle(option: row.id)
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(Self.shownHeading(row))
+                    .font(.body)
+                    .fontWeight(row.checked ? .semibold : .regular)
+                if !row.supplement.isEmpty {
+                    Text(row.supplement)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!detail.canEdit)
+        .accessibilityIdentifier("decisions.option.\(row.id)")
+        .accessibilityAddTraits(row.checked ? .isSelected : [])
+        .background(TestMark(id: "mark.option.\(index)", text: Self.shownHeading(row)))
+        if let group = row.group {
+            let title = Self.groupIsOpen(detail.openGroup, group) ? "選択肢を閉じる" : "選択肢を開く"
+            Button {
+                detail.toggleGroup(group)
+            } label: {
+                Text(title).borderedTouchLabel()
+            }
+            .buttonStyle(.bordered)
+            .disabled(!detail.canEdit)
+            .accessibilityIdentifier("decisions.group.\(group)")
+            .background(TestMark(id: "mark.group.\(index)", text: title))
         }
     }
 }
@@ -83,6 +101,9 @@ struct IndexedOptionChoice: Identifiable {
 }
 
 extension OptionRows {
+    /// 選択肢の行に出す見出し。印は見出しが持つ（ここで記号を足さない）。表示と目印（試験）が、同じ物を使う
+    static func shownHeading(_ row: OptionRow) -> String { row.heading }
+
     /// 開いている組が、この組か（UTF-16 の並びで比べる。見え方が同じ別の組を、開いたことにしない）
     static func groupIsOpen(_ openGroup: String?, _ group: String) -> Bool {
         openGroup.map { ExactText($0) } == ExactText(group)

@@ -193,14 +193,22 @@ final class S06ScreenTests: E2ECase {
         XCTAssertTrue(waitUntil(within: 20) { self.pcText("A", file) != nil }, "PC 側で cat が始まらない（\(file)）")
     }
 
-    /// 🎤 を押して録音中にし、途中の文字が欄の下に出るまで待つ。途中の文字は、1つ目（ZZPARTIAL）から2つ目（ZZPARTIAL2）に、表示の文が替わる（画面の文字の label で見る）
-    private func startVoiceWithPartial(_ app: XCUIApplication) {
+    /// 🎤 を押して録音中にし、途中の文字が欄の下に出るまで待つ。途中の文字は、1つ目（ZZPARTIAL）から2つ目（ZZPARTIAL2）に、表示の文が替わる（画面の文字の label で見る）。
+    /// 1つ目だけを書いて録音を始め、画面に1つ目が出たのを見てから、2つ目を書き足す（混んでいても、1つ目を見逃さないように）
+    private func startVoiceWithPartial(_ app: XCUIApplication) throws {
+        try fixtures.setHookFile("speech.partials", "ZZPARTIAL")
         let mic = element(app, "screen.voice")
         XCTAssertTrue(waitHittable(mic), "🎤 が押せない")
         mic.tap()
         XCTAssertTrue(waitUntil(within: 10) { self.micValue(app) == "録音中" }, "🎤 が録音中にならない: \(micValue(app))")
         let partial = element(app, "screen.voice.partial")
         var seen: [String] = []
+        XCTAssertTrue(waitUntil(within: 15) {
+            let text = partial.exists ? partial.label : ""
+            if seen.last != text { seen.append(text) }
+            return text == "ZZPARTIAL"
+        }, "途中の文字の1つ目（ZZPARTIAL）が出ない: \(seen)")
+        try fixtures.setHookFile("speech.partials", "ZZPARTIAL\nZZPARTIAL2")
         XCTAssertTrue(waitUntil(within: 15) {
             let text = partial.exists ? partial.label : ""
             if seen.last != text { seen.append(text) }
@@ -214,11 +222,10 @@ final class S06ScreenTests: E2ECase {
         clearVoiceHooks()
         defer { clearVoiceHooks() }
         let app = try startRegisteredApp()
-        try fixtures.setHookFile("speech.partials", "ZZPARTIAL\nZZPARTIAL2")
         try fixtures.setHookFile("speech", "kakutei")
         startCat(app, "v.txt")
 
-        startVoiceWithPartial(app)
+        try startVoiceWithPartial(app)
         assertInputEmpty(app, "途中の文字が出ている間")
         tapEnter(app)
         XCTAssertTrue(waitUntil(within: 20) { self.pcText("A", "v.txt") == "\n" },
@@ -239,11 +246,10 @@ final class S06ScreenTests: E2ECase {
         clearVoiceHooks()
         defer { clearVoiceHooks() }
         let app = try startRegisteredApp()
-        try fixtures.setHookFile("speech.partials", "ZZPARTIAL\nZZPARTIAL2")
         try fixtures.setHookFile("speech", "kakutei")
         startCat(app, "vi.txt")
 
-        startVoiceWithPartial(app)
+        try startVoiceWithPartial(app)
         try fixtures.setHookFile("speech.interrupt", "1")
         XCTAssertTrue(waitUntil(within: 15) { self.micValue(app) == "待機" }, "割り込みの後に待機に戻らない: \(micValue(app))")
         XCTAssertTrue(waitToast(app, contains: "電話などで音声が止められた"), "割り込みの知らせが出ない")
@@ -253,7 +259,7 @@ final class S06ScreenTests: E2ECase {
                       "割り込みの文字が PC に届いた: \(pcText("A", "vi.txt") ?? "無い")")
         XCTAssertFalse(waitUntil(within: 3) { self.micValue(app) == "録音中" }, "押していないのに録音が始まった")
 
-        startVoiceWithPartial(app)
+        try startVoiceWithPartial(app)
         element(app, "screen.voice").tap()
         XCTAssertTrue(waitUntil(within: 20) { self.micValue(app) == "待機" }, "押し直した録音が止まらない")
         tapEnter(app)
@@ -266,10 +272,9 @@ final class S06ScreenTests: E2ECase {
         clearVoiceHooks()
         defer { clearVoiceHooks() }
         let app = try startRegisteredApp()
-        try fixtures.setHookFile("speech.partials", "ZZPARTIAL\nZZPARTIAL2")
         try fixtures.setHookFile("speech", "kakutei")
         startCat(app, "hold.txt")
-        startVoiceWithPartial(app)
+        try startVoiceWithPartial(app)
         let mic = element(app, "screen.voice")
         let hooks = fixtures.hooksDirectory
         // 押している間（2 秒後）に、割り込みの合図を別の列から置く（XCUI の押下は、この列で待つ）。端末が混んで押し始めが遅れても、押している間に入るように、押す長さは 4 秒
@@ -490,6 +495,15 @@ final class S06ScreenTests: E2ECase {
         element(app, "screen.keys.page").tap()
         XCTAssertTrue(waitHittable(element(app, "screen.key.CTRL")), "矢印の組に戻しても、CTRL が押せない")
         element(app, "screen.key.CTRL").tap()
+        // 「閉じる」の外（上 1pt・左 2pt）を押しても閉じない（端末か取っ手）。真ん中を押すと閉じる
+        let hideBox = element(app, "screen.keyboard.hide").frame
+        func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x - app.frame.minX, dy: y - app.frame.minY))
+        }
+        point(hideBox.midX, hideBox.minY - 1).tap()
+        XCTAssertTrue(element(app, "screen.keyboard.hide").exists, "「閉じる」の上 1pt を押したら、閉じた")
+        point(hideBox.minX - 2, hideBox.midY).tap()
+        XCTAssertTrue(element(app, "screen.keyboard.hide").exists, "「閉じる」の左 2pt の外を押したら、閉じた")
         element(app, "screen.keyboard.hide").tap()
         XCTAssertTrue(waitGone(app.keyboards.firstMatch, timeout: 10), "「キーボードを閉じる」で、キーボードが閉じない")
 
