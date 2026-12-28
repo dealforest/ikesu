@@ -1,6 +1,6 @@
 import SwiftUI
 import IkesuFeatures
-/// ペインの文字のシートの中身（model.paneText の joined を選べる文字で出し、ボタン「すべてコピー」「元のままコピー」= model.copyPaneText(raw:)）。出すのは ScreenView の、ただ1つの短いシート。ここは部品だけ。
+/// ペインの文字のシートの中身（model.paneText の joined を選べる文字で出し、ボタン「折り返しをつないでコピー」「画面の改行を残してコピー」= model.copyPaneText(raw:)）。出すのは ScreenView の、ただ1つの短いシート。ここは部品だけ。
 struct PaneTextSheet: View {
     let model: TerminalInteractionModel
     var body: some View {
@@ -28,8 +28,8 @@ struct PaneTextSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding()
             }
-            Button("すべてコピー") { model.copyPaneText(raw: false) }
-            Button("元のままコピー") { model.copyPaneText(raw: true) }
+            Button("折り返しをつないでコピー") { model.copyPaneText(raw: false) }
+            Button("画面の改行を残してコピー") { model.copyPaneText(raw: true) }
         }
         .padding()
     }
