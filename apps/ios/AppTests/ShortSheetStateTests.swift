@@ -43,6 +43,6 @@ import IkesuFeatures
         flip.short = true   // 端末の高さが替わった（回した・文字を大きくした）のと同じ変化
         try await waitFor { sheet() > window.bounds.height * 0.9 }   // 全部の高さに替わった事を確かめる（替わらなければ、試験は意味が無い）
         await settle()
-        XCTAssertEqual(seen.values.last, 5, "高さが替わって、中身の値が初めに戻った")
+        XCTAssertEqual(seen.values, [1, 5], "高さが替わって、中身の値が作り直された（作り直されると、もう一度 1 が入る）")
     }
 }
