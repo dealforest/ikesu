@@ -108,6 +108,7 @@ extension ScreenView {
                 ScrollView { centerBody(result).frame(maxWidth: .infinity) }
                     .scrollBounceBehavior(.basedOnSize)
                     .defaultScrollAnchor(.center, for: .alignment)
+                    .scrollIndicatorsFlash(onAppear: true)   // 動かせる事が分かるように、出た時に印を一度見せる
                     .padding(.top, hasBanners ? min(bannersHeight, terminalHeight / 2) : 0)
             }
             .simultaneousGesture(
