@@ -65,8 +65,12 @@ import IkesuLink
 
     /// 文字が普通の大きさ・特大（xxxLarge）では、一覧は半分の高さから始まり、閉じるが見え、PC の行が3つ以上まるごと見える
     func testMediumSheetAtXXXLargeShowsRows() async throws {
+        // 幅の区分は、画面の大きさ（size class）で決まる。iPad の広い幅は、半分の高さの対象ではない（全部の高さが正しい）
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "iPad は幅が広く、半分の高さの対象ではない")
         let sheet = try await openListSheet(.extraExtraExtraLarge)
         XCTAssertLessThan(sheet.bounds.height, window.bounds.height * 0.75, "半分の高さで始まっていない")
+        let detents = window.rootViewController?.presentedViewController?.sheetPresentationController?.detents.count
+        XCTAssertEqual(detents, 2, "半分の高さと全部の高さの、2つの決まりになっていない")
         let rows = try await rowFrames(in: sheet)
         XCTAssertGreaterThanOrEqual(rows.visible, 3, "半分の高さで、PC の行が3つ以上まるごと見えない（\(rows.visible)/\(rows.total)）")
     }
@@ -74,6 +78,11 @@ import IkesuLink
     /// アクセシビリティの大きさでは、半分の高さにならず、全部の高さで出る
     func testFullSheetAtAccessibilitySize() async throws {
         let sheet = try await openListSheet(.accessibilityMedium)
-        XCTAssertGreaterThanOrEqual(sheet.bounds.height, window.bounds.height * 0.9, "アクセシビリティの大きさで、全部の高さになっていない")
+        // 決まりの数は両方の端末で見る。窓の高さの 90% 以上は、狭い幅（iPhone）の時だけ見る（iPad は固定の大きさの枠）
+        let detents = window.rootViewController?.presentedViewController?.sheetPresentationController?.detents.count
+        XCTAssertEqual(detents, 1, "アクセシビリティの大きさで、全部の高さだけの決まりになっていない")
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            XCTAssertGreaterThanOrEqual(sheet.bounds.height, window.bounds.height * 0.9, "アクセシビリティの大きさで、全部の高さになっていない")
+        }
     }
 }

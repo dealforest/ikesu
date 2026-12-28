@@ -38,10 +38,13 @@ import IkesuFeatures
         let window = try mountForTest(Host(flip: flip, seen: seen))
         defer { window.isHidden = true }
         try await waitFor { seen.values.contains(5) }
+        // 待つ条件は、シートの決まりの数（iPad の固定の枠でも見える）。iPhone では、高さの条件も両方見る
+        let detents = { window.rootViewController?.presentedViewController?.sheetPresentationController?.detents.count ?? 0 }
         let sheet = { window.rootViewController?.presentedViewController?.view.bounds.height ?? 0 }
-        try await waitFor { sheet() > 0 && sheet() < window.bounds.height * 0.75 }   // 最初は半分の高さ
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        try await waitFor { detents() == 2 && (!phone || (sheet() > 0 && sheet() < window.bounds.height * 0.75)) }   // 最初は半分の高さ
         flip.short = true   // 端末の高さが替わった（回した・文字を大きくした）のと同じ変化
-        try await waitFor { sheet() > window.bounds.height * 0.9 }   // 全部の高さに替わった事を確かめる（替わらなければ、試験は意味が無い）
+        try await waitFor { detents() == 1 && (!phone || sheet() > window.bounds.height * 0.9) }   // 全部の高さに替わった事を確かめる
         await settle()
         XCTAssertEqual(seen.values, [1, 5], "高さが替わって、中身の値が作り直された（作り直されると、もう一度 1 が入る）")
     }
