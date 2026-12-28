@@ -428,9 +428,16 @@ import IkesuProtocol
         guard let term = findTerminal(window) else { return XCTFail("端末が見つからない") }
         let tall = await settledTerminal(window, term)
         let windowHeight = 800 - tall.height + 40   // 40 は目安（行の高さで刻むので、20〜60 に入れば低い端末として扱う）
-        window.frame = CGRect(x: 0, y: 0, width: 390, height: windowHeight)
-        window.layoutIfNeeded()
-        let low = await settledTerminal(window, term)
+        var height = windowHeight
+        var low = tall
+        // 行の高さで刻むので、一度で狙えない時は、測った分だけ窓を縮めて測り直す（機種で刻みが違う）
+        for _ in 0..<5 {
+            window.frame = CGRect(x: 0, y: 0, width: 390, height: height)
+            window.layoutIfNeeded()
+            low = await settledTerminal(window, term)
+            if (20...60).contains(low.height) { break }
+            height -= low.height - 40
+        }
         let empty = await frame("mark.screen.banners", in: window)
         let p = CGPoint(x: low.midX, y: low.minY + 2)
         let hit = window.hitTest(p, with: nil)
