@@ -111,16 +111,8 @@ import IkesuFeatures
         _ = await settle { detail.attachmentLoading }
         XCTAssertTrue(detail.attachmentLoading, "対照: 読み込み中")
         XCTAssertTrue(detail.canAnswer, "読み込み中も、押せる（押せなくはしない）")
-        // 目印と重なる UIControl（押せる部品）を探して、押す操作を送る
-        let mark = try XCTUnwrap(findMarks("mark.decisions.answer", in: window).first)
-        let markFrame = mark.convert(mark.bounds, to: window)
-        // 「回答する」の目印と同じ場所にある、押せる部品（ラベルで見つからない時も、場所で見つける）
-        let markScreen = mark.accessibilityFrame
-        let elements = allAccessibilityElements(in: window).filter { $0.accessibilityFrame.intersects(markScreen) && $0.accessibilityTraits.contains(.button) }
-        XCTAssertFalse(elements.isEmpty, "「回答する」の押せる部品がある（目印 \(markFrame)、画面 \(markScreen)）")
-        var pressed = false
-        for element in elements where !pressed { pressed = element.accessibilityActivate() }
-        XCTAssertTrue(pressed, "押せた")
+        let pressed = await testPress("decisions.answer", in: window)
+        XCTAssertTrue(pressed, "読み込み中の「回答する」を押せる")
         let toast = await settle { app.ui.toast == "写真を読み込み終わってから送ってください" }
         XCTAssertTrue(toast, "押すと理由の知らせが出る（今の文）")
     }
@@ -160,20 +152,6 @@ import IkesuFeatures
                 }
             }
         }
-    }
-
-    /// 窓の中の、すべてのアクセシビリティの部品（木をたどる。SwiftUI のボタンはここに出る）
-    private func allAccessibilityElements(in window: UIView) -> [NSObject] {
-        var found: [NSObject] = []
-        var stack: [NSObject] = [window]
-        var seen = Set<ObjectIdentifier>()
-        while let object = stack.popLast() {
-            guard seen.insert(ObjectIdentifier(object)).inserted else { continue }
-            found.append(object)
-            stack.append(contentsOf: (object as? UIView)?.subviews ?? [])
-            stack.append(contentsOf: object.accessibilityElements?.compactMap { $0 as? NSObject } ?? [])
-        }
-        return found
     }
 
     private func frameNow(_ id: String, in window: UIWindow) -> CGRect? {
