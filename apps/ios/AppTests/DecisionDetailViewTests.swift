@@ -2073,6 +2073,9 @@ import IkesuFeatures
                 let rect = await markRect(id, in: window)
                 XCTAssertNotNil(rect, "\(size): \(id) が出る")
                 XCTAssertGreaterThanOrEqual(rect?.height ?? 0, 44, "\(size): \(id) の高さ")
+                if size == .large {   // 普通の文字では、枠を含めて 44 ちょうど（大きすぎない）
+                    XCTAssertLessThanOrEqual(rect?.height ?? 1000, 46, "\(size): \(id) の高さが大きすぎる（44 から 46 まで）")
+                }
                 XCTAssertGreaterThanOrEqual(rect?.width ?? 0, 44, "\(size): \(id) の幅（1文字の題でも）")
             }
         }
@@ -2185,6 +2188,7 @@ import IkesuFeatures
         XCTAssertGreaterThanOrEqual(k.minX, p.maxX - 1)
         let remove = await markRect("mark.attach.remove.1", in: normal)
         XCTAssertGreaterThanOrEqual(remove?.height ?? 0, 44, "外すは押せる高さ 44 以上（枠を含めた大きさ）")
+        XCTAssertLessThanOrEqual(remove?.height ?? 1000, 46, "外すの高さは 44 から 46 まで（大きすぎない）")
         XCTAssertGreaterThanOrEqual(remove?.width ?? 0, 44, "外すは押せる幅 44 以上")
         XCTAssertEqual(findMarks("mark.attach.remove.1", in: normal).count, 1)
 
