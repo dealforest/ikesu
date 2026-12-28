@@ -26,7 +26,7 @@ struct MachineListSheet: View {
     private var content: some View {
         List {
             if !screen.machineChoices.isEmpty {
-                Section("PC") {
+                Section {
                     ForEach(screen.machineChoices) { machine in row(machine) }
                 }
             }
@@ -40,6 +40,7 @@ struct MachineListSheet: View {
                 .background(TestMark(id: "mark.screen.machines.row.settings"))
             }
         }
+        .contentMargins(.top, 8, for: .scrollContent)
     }
 
     /// PC の1行。今見ている PC には、チェックの印を付ける
