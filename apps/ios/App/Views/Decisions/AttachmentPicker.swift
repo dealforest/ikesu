@@ -12,6 +12,7 @@ struct AttachmentSection: View {
     /// 縮小画像（メモリの上だけ。ファイルに書かない）。id が消えたら、無い分は捨てる
     @State private var thumbnails: [UUID: UIImage] = [:]
     @Environment(\.thumbnailMaker) private var thumbnailMaker
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         let items = detail.attachments
@@ -21,16 +22,18 @@ struct AttachmentSection: View {
             ForEach(attachmentRows(items)) { row in
                 switch row {
                 case .image(let index, let item):
-                    ViewThatFits(in: .horizontal) {
-                        HStack { thumbnail(item, index); attachmentName(index, item); removeButton(item, index) }
-                        VStack(alignment: .leading) {
-                            HStack { thumbnail(item, index); attachmentName(index, item) }
-                            removeButton(item, index)
-                        }
+                    attachmentRowLayout {
+                        thumbnail(item, index)
+                        attachmentName(index, item)
+                        removeButton(item, index)
                     }
                     .task(id: item.id) { await loadThumbnail(item) }
-                case .restore(let removed):
-                    restoreRow(removed)
+                case .restore:
+                    attachmentRowLayout {
+                        restoreThumbnail
+                        restoreName
+                        restoreButton
+                    }
                 }
             }
             .onChange(of: items.map(\.id)) { _, now in   // 並びの id だけを比べる（写真の中身は比べない。コメントを打つたびに比べ直さない）
@@ -127,16 +130,13 @@ struct AttachmentSection: View {
         thumbnails[item.id] = image
     }
 
-    /// 外した1枚の行。写真の行と同じ形（縮小の場所・名前の2行・ボタン）で、外した場所に出す
-    @ViewBuilder
-    private func restoreRow(_ removed: DecisionDetailModel.RemovedAttachment) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack { restoreThumbnail; restoreName; restoreButton }
-            VStack(alignment: .leading) {
-                HStack { restoreThumbnail; restoreName }
-                restoreButton
-            }
-        }
+    /// 写真の行と「元に戻す」の行の並び（同じ部品）。アクセシビリティの大きさの時だけ縦に積み、ほかの大きさは横に並べる。
+    /// 子は、呼ぶ側で3つを平らに書く（入れ子にすると、並びの子が1つになってしまうため）
+    private func attachmentRowLayout(@ViewBuilder _ parts: () -> some View) -> some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+        return layout { parts() }
     }
 
     private var restoreThumbnail: some View {
@@ -150,9 +150,16 @@ struct AttachmentSection: View {
         VStack(alignment: .leading, spacing: 2) {
             Text("画像を外しました")
                 .font(.body)
-            Text("直前に外した画像")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+            if dynamicTypeSize.isAccessibilitySize {
+                // 大きい文字では2行目の文は出さない。写真の行の2行目と同じ高さだけ、読み上げに出さない空きで取る（後ろの行を上へ動かさない）
+                Text(" ")
+                    .font(.footnote)
+                    .accessibilityHidden(true)
+            } else {
+                Text("直前に外した画像")   // 普通の文字では、写真の行と高さをそろえる2行目
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

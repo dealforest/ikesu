@@ -2033,26 +2033,44 @@ import IkesuFeatures
         for _ in 0..<10 { try? await Task.sleep(for: .milliseconds(20)) }
     }
 
-    /// 真ん中を外しても、後ろの行の位置が動かない（外した1枚は、外した場所に同じ高さの行として出る）
-    func testRestoreRowKeepsTheLaterRowsPlace() async throws {
-        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
-        let id = app.store.items[0].id
-        app.answers.setDraft(Draft(images: [realPNG(1), realPNG(2), realPNG(3)]), for: id)
-        panel.open(id: id)
-        let detail = try XCTUnwrap(panel.detail)
-        let window = try mountDetail(app, panel, voice, height: 900)
-        defer { window.isHidden = true }
-        let third = try XCTUnwrap(detail.attachments.last).id
-        let middle = detail.attachments[1].id
-        let before = await removeButtonRect(for: third, in: window)
-        detail.removeAttachment(id: middle)
-        XCTAssertNotNil(detail.removed, "前提: 真ん中を外した")
-        _ = await markRect("mark.attach.restore", in: window)   // 外した行が出てから測る（前の位置のまま測らない）
-        let after = await removeButtonRect(for: third, in: window)
-        XCTAssertNotNil(before)
-        XCTAssertEqual(after?.minY ?? -1000, before?.minY ?? 1000, accuracy: 1, "3枚目の行は、真ん中を外しても動かない")
-        let restore = await markRect("mark.attach.restore", in: window)
-        XCTAssertNotNil(restore, "外した場所に「元に戻す」が出る")
+    /// 真ん中を外して「元に戻す」の行が出ても、押した「外す」の所に、別の写真の「外す」が来ない（続けて押して、別の写真を外さない）。
+    /// 普通の文字では、3枚目の行は1点も動かない。アクセシビリティの大きさでは、後ろの行は上へ動かない（動く量は行の高さの差）
+    func testRestoreRowNeverPutsAnotherRemoveUnderThePressedOne() async throws {
+        for width: CGFloat in [320, 380] {
+            for size: DynamicTypeSize in [.large, .accessibility1, .accessibility5] {
+                let label = "\(width) 点・\(size)"
+                let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+                let id = app.store.items[0].id
+                app.answers.setDraft(Draft(images: [realPNG(1), realPNG(2), realPNG(3)]), for: id)
+                panel.open(id: id)
+                let detail = try XCTUnwrap(panel.detail)
+                let window = try mountDetail(app, panel, voice, width: width, height: 900, size: size)
+                defer { window.isHidden = true }
+                let middle = detail.attachments[1].id
+                let third = detail.attachments[2].id
+                let pressed = await removeButtonRect(for: middle, in: window)   // 押す所（外す前の、真ん中の「外す」）
+                let thirdBefore = await removeButtonRect(for: third, in: window)
+                detail.removeAttachment(id: middle)
+                XCTAssertNotNil(detail.removed, "前提: 真ん中を外した（\(label)）")
+                _ = await markRect("mark.attach.restore", in: window)   // 外した行が出てから測る（前の位置のまま測らない）
+                let thirdAfter = await removeButtonRect(for: third, in: window)
+                guard let pressed, let thirdBefore, let thirdAfter else {
+                    XCTFail("\(label): 押す所と3枚目の「外す」の位置が測れる")
+                    continue
+                }
+                let moved = thirdAfter.minY - thirdBefore.minY
+                if size == .large {
+                    XCTAssertEqual(moved, 0, accuracy: 1, "\(label): 3枚目の行は動かない")
+                } else {
+                    XCTAssertGreaterThanOrEqual(moved, -1, "\(label): 後ろの行は上へ動かない（動いた量 \(moved)）")
+                }
+                let point = CGPoint(x: pressed.midX, y: pressed.midY)
+                for attachment in detail.attachments {
+                    guard let rect = await removeButtonRect(for: attachment.id, in: window) else { continue }
+                    XCTAssertFalse(rect.contains(point), "\(label): 押した所に、別の写真の「外す」が来た")
+                }
+            }
+        }
     }
 
     /// 外す（画像ごとの押すボタン）の位置を、その画像の id で見る（目印の文が id）
@@ -2089,8 +2107,8 @@ import IkesuFeatures
         }
     }
 
-    /// 長い題・長い補足: 普通の文字では、組の開閉は行の右のまま、題は折り返して全部出る（高さで見る）。最大の文字では、開閉は行の下
-    func testLongTitlesWrapBesideTheToggleAtNormalTextAndStackAtLargest() async throws {
+    /// 長い題・長い補足: 普通の文字では、組の開閉は行の右のまま、題は折り返して全部出る（高さで見る）。アクセシビリティの大きさの時は、開閉は行の下
+    func testLongTitlesWrapBesideTheToggleAtNormalTextAndStackAtAccessibilitySizes() async throws {
         let (app, _, _, panel, voice) = try await fixture([longTitleItem()])
         panel.open(id: app.store.items[0].id)
         let normal = try mountDetail(app, panel, voice, width: 375, height: 900)
@@ -2112,7 +2130,7 @@ import IkesuFeatures
         let row2 = try XCTUnwrap(row2Rect)
         let toggle2Rect = await markRect("mark.group.0", in: largest)
         let toggle2 = try XCTUnwrap(toggle2Rect)
-        XCTAssertGreaterThanOrEqual(toggle2.minY, row2.maxY - 1, "最大の文字: 開閉は行の下に並ぶ")
+        XCTAssertGreaterThanOrEqual(toggle2.minY, row2.maxY - 1, "アクセシビリティの大きさ: 開閉は行の下に並ぶ")
     }
 
     /// 組の開閉の題: 閉じている時は「選択肢を開く」、開いている時は「選択肢を閉じる」（識別子は変えない）
@@ -2162,8 +2180,8 @@ import IkesuFeatures
         XCTAssertGreaterThanOrEqual(t.minX, c.maxX - 1, "開閉は行の右")
     }
 
-    /// 最大の文字・幅 320: 選択肢の行と組の開閉は縦に並ぶ。画面からはみ出さない。目印は1つだけ
-    func testRowAndGroupToggleStackAtLargestTextAndNarrowWidth() async throws {
+    /// アクセシビリティの大きさ・幅 320: 選択肢の行と組の開閉は縦に並ぶ。画面からはみ出さない。目印は1つだけ
+    func testRowAndGroupToggleStackAtAccessibilitySizesAndNarrowWidth() async throws {
         let (app, _, _, panel, voice) = try await fixture([groupedItem()])
         panel.open(id: app.store.items[0].id)
         try XCTUnwrap(panel.detail).toggleGroup("g")
@@ -2181,8 +2199,8 @@ import IkesuFeatures
         XCTAssertGreaterThanOrEqual(c.height, 44, "縦に並んでも、押せる高さは 44 以上")
     }
 
-    /// 添付の「写真を選ぶ」「カメラで撮る」と、画像ごとの「外す」: 普通の文字は横、最大の文字で幅 320 は縦。外すは 44 以上
-    func testAttachmentButtonsSideBySideNormalAndStackedLargest() async throws {
+    /// 添付の「写真を選ぶ」「カメラで撮る」と、画像ごとの「外す」: 普通の文字は横、アクセシビリティの大きさで幅 320 は縦。外すは 44 以上
+    func testAttachmentButtonsSideBySideNormalAndStackedAtAccessibilitySizes() async throws {
         let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
         let id = app.store.items[0].id
         app.answers.setDraft(Draft(images: [png, png]), for: id)
@@ -2205,7 +2223,7 @@ import IkesuFeatures
         let photo2 = await markRect("mark.attach.photo", in: narrow)
         let camera2 = await markRect("mark.attach.camera", in: narrow)
         let p2 = try XCTUnwrap(photo2), k2 = try XCTUnwrap(camera2)
-        XCTAssertGreaterThanOrEqual(k2.minY, p2.maxY - 1, "最大の文字・幅 320: 縦に並ぶ")
+        XCTAssertGreaterThanOrEqual(k2.minY, p2.maxY - 1, "アクセシビリティの大きさ・幅 320: 縦に並ぶ")
         XCTAssertLessThanOrEqual(k2.maxX, narrow.bounds.maxX, "はみ出さない")
         XCTAssertEqual(findMarks("mark.attach.photo", in: narrow).count, 1)
         XCTAssertEqual(findMarks("mark.attach.camera", in: narrow).count, 1)

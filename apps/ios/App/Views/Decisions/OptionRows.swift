@@ -25,7 +25,7 @@ struct OptionRows: View {
     private func optionRow(_ row: OptionRow, index: Int) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             // 並びは文字の大きさだけで決める（題や補足の長さでは決めない。ViewThatFits は1行の長さで測るため、長い題で縦になる）。
-            // 最大の文字だけ縦に並べ、それ以外は横（題は行の中で折り返す）
+            // アクセシビリティの大きさの時だけ縦に並べ（5段とも）、それ以外は横（題は行の中で折り返す）
             let layout = dynamicTypeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
                 : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
