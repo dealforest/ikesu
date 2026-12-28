@@ -8,6 +8,7 @@ extension ScreenView {
     var bottomArea: some View {
         VStack(spacing: 0) {   // 段の間は、各段が持つ（取っ手の下・キーの段の下・🎤 の文の下）
             ExtraKeysView(keys: keys, layout: keyLayout, hideKeyboard: inputFocused ? { hideKeyboard() } : nil, low: lowArea)
+                .overlay(alignment: .topLeading) { if showsKeyTarget { keyTarget } }   // 取っ手の行の左の空き（高さは増やさない）
             voiceMessage
             InputLineView(input: input, keys: keys, placeholder: screen.inputPlaceholder,
                           enabled: screen.inputFieldEnabled, stacked: keyLayout == .grid, low: lowArea, stopped: presenting, focus: $inputFocused) {
@@ -30,6 +31,27 @@ extension ScreenView {
     var bottomOuterGap: Double {
         let gap = WindowEdge.bottomGap(isPad: UIDevice.current.userInterfaceIdiom == .pad && !shortHeight, safeBottom: safeBottom)
         return lowArea ? gap : max(0, gap - WindowEdge.plainGap)
+    }
+
+    /// キーの送り先の1行を出すのは、広い幅で、低い場所でない時だけ（出すと高さが増えるため）
+    private var showsKeyTarget: Bool { !app.ui.compactWidth && !lowArea }
+
+    /// キーの送り先。取っ手の行の左の空きに重ねる（高さは増やさない）。文は KeyGate が作る（画面は3つの値を渡すだけ）。どの文でも1行
+    private var keyTarget: some View {
+        let sends = KeyGate.sends(screenOperable: screen.screenOperable, stops: presenting, terminalChosen: input.terminalChosen)
+        return Text(KeyGate.label(sends: sends, machineName: screen.machineName))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .minimumScaleFactor(ExtraKeyButton.smallestScale)
+            .truncationMode(.middle)
+            .padding(.top, 4)            // 取っ手の文字と、同じ高さ
+            .padding(.leading, 8)        // 下の ESC の左端
+            .frame(maxWidth: barWidth * 0.4, alignment: .leading)   // 中央の「キー」に重ならない
+            .allowsHitTesting(false)     // 取っ手の行の上の押す所は、そのまま取っ手
+            .accessibilityLabel(KeyGate.spokenLabel(sends: sends, machineName: screen.machineName))
+            .accessibilityIdentifier("screen.keyTarget")
+            .background(TestMark(id: "mark.screen.keyTarget"))
     }
 
     /// 🎤の持ち主は、この PC の画面（source）

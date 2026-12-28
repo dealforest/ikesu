@@ -649,6 +649,61 @@ import IkesuProtocol
         XCTAssertEqual(qCount(pcB), 0, "B には届かない")
     }
 
+    /// 送り先の1行の読み上げの文を、画面の目印の部品から読む（条件が成り立つまで、5秒まで待つ）
+    private func keyTargetLabel(_ ok: (String) -> Bool) async -> String? {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < deadline {
+            if let text = await testElementAppears("screen.keyTarget", in: window, seconds: 1)?.accessibilityLabel, ok(text) { return text }
+            await settle()
+        }
+        return nil
+    }
+
+    /// 送り先の1行の文と、q が PC に届いた数が合う（U13 の b）。送る文の時は1つ届き、「オフ」の文（設定を出している間）では届かない。
+    /// 文が替わっても1行の高さは同じで、設定を出して閉じても screen_resize は増えない（高さが動くと端末の行の数が変わるため）。狭い幅では出ない
+    func testKeyTargetTextMatchesWhetherQReachesPc() async throws {
+        widthBox.width = .regular
+        try await waitFor { !self.app.ui.compactWidth }
+        try await waitFor { self.hardwareController()?.isFirstResponder == true }
+        let sending = await keyTargetLabel { $0.hasPrefix("外付けキーの送り先は ") }
+        XCTAssertNotNil(sending, "（前提）送る時の文が出ている")
+        XCTAssertFalse(sending?.contains("→") ?? true, "読み上げに矢印を入れない")
+        let sendingHeight = await testElementAppears("screen.keyTarget", in: window)?.accessibilityFrame.height ?? -1
+        XCTAssertLessThan(sendingHeight, 30, "送る文は1行に収まる")
+        let resizesBefore = screenResizeCount(pcA)
+        let before = qCount(pcA)
+        pressQ()
+        await settle()
+        XCTAssertEqual(qCount(pcA), before + 1, "送る文の時は、q が PC A に1つ届く")
+
+        app.openSettings()
+        let stopped = await keyTargetLabel { $0 == "端末への直接入力はオフ" }
+        XCTAssertNotNil(stopped, "設定を出している間は、送らない文が出ている")
+        let stoppedHeight = await testElementAppears("screen.keyTarget", in: window)?.accessibilityFrame.height ?? -1
+        XCTAssertEqual(stoppedHeight, sendingHeight, accuracy: 0.5, "文が替わって、1行の高さが変わった")
+        let during = qCount(pcA)
+        pressQ()
+        await settle()
+        XCTAssertEqual(qCount(pcA), during, "「オフ」の文の時は、q が PC A に届かない")
+        XCTAssertEqual(qCount(pcB), 0, "PC B にも届かない")
+
+        app.closeSettings()
+        let back = await keyTargetLabel { $0.hasPrefix("外付けキーの送り先は ") }
+        XCTAssertNotNil(back, "設定を閉じたら、送る文に戻る")
+        try? await Task.sleep(for: .milliseconds(400))   // 端末の大きさの知らせ（200ms の後）を待つ
+        XCTAssertEqual(screenResizeCount(pcA), resizesBefore, "設定を出して閉じても、PC へ screen_resize が増えない")
+
+        widthBox.width = .compact
+        try await waitFor { self.app.ui.compactWidth }
+        let found = await testElementAppears("screen.keyTarget", in: window, seconds: 2)
+        XCTAssertNil(found, "狭い幅では、送り先の1行は出ない")
+    }
+
+    /// PC へ送られた screen_resize の数
+    private func screenResizeCount(_ link: FakeLink) -> Int {
+        link.sent.filter { $0["type"]?.stringValue == "screen_resize" }.count
+    }
+
     /// L14: 狭い幅のパネル（シート）→ 広い幅へ戻す。狭い間は届かず、戻った後に端末を選ぶと届く
     func testL14NarrowToWideSendsAfterChoosing() async throws {
         widthBox.width = .compact

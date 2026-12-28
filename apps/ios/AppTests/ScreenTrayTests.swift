@@ -325,6 +325,51 @@ import IkesuProtocol
         }
     }
 
+    // MARK: 送り先の1行（U13 の b）
+
+    /// 最大の文字（accessibility5）で、PC 名が 40 字でも、送り先の1行は窓の中に収まり、1行に収まる（高さが 70 より低い）
+    func testKeyTargetStaysInsideTheWindowAtTheLargestTypeWithALongName() async throws {
+        let (a, w) = startedApp()
+        app = a
+        world = w
+        link = try await addOperableWithScreen(app, w, "a", terminal: FakeTerminal(w.rec), name: String(repeating: "あ", count: 40))
+        let m = ScreenModels(app: app)
+        models = m
+        let box = WidthBox()
+        box.width = .regular
+        window?.isHidden = true
+        window = try mountForTest(WidthHost(box: box, content: screen(m).frame(width: 393, height: 852).ignoresSafeArea()
+            .background(TestMark(id: "mark.zz.screen"))), category: .accessibilityExtraExtraExtraLarge)
+        let screenMark = await testMarkAppears("mark.zz.screen", in: window)
+        _ = try XCTUnwrap(screenMark, "画面が出る")
+        let targetFound = await testMarkAppears("mark.screen.keyTarget", in: window)
+        let target = try XCTUnwrap(targetFound, "送り先の1行が出る")
+        let frame = target.convert(target.bounds, to: window)
+        XCTAssertGreaterThanOrEqual(frame.minX, 0, "左の端から出ない")
+        XCTAssertLessThanOrEqual(frame.maxX, window.bounds.width, "右の端から出ない")
+        XCTAssertLessThanOrEqual(frame.maxY, window.bounds.height, "下の端から出ない")
+        XCTAssertLessThan(frame.height, 70, "1行に収まる（折れると高さが2行ぶんになる）: \(frame.height)")
+        // 取っ手の行の中に収まり、中央の「キー」の文字（幅 40 ほど）に重ならない
+        let handleFound = await testMarkAppears("mark.screen.keys.handle", in: window)
+        let handle = try XCTUnwrap(handleFound, "取っ手（キー）が出る")
+        let handleFrame = handle.convert(handle.bounds, to: window)
+        XCTAssertLessThan(frame.maxX, handleFrame.midX - 20, "中央の「キー」の文字に重ならない")
+        XCTAssertLessThanOrEqual(frame.maxY, handleFrame.maxY, "取っ手の行の中に収まる")
+    }
+
+    /// 送り先の1行は、低い場所（横向きの iPhone。低い iPad の窓＝列が 400 より低い）では出ない（出すと、低い場所の段の高さが増える）
+    func testKeyTargetIsNotShownInALowArea() async throws {
+        let m = models!
+        // iPhone は横向き（縦が compact）。iPad は、列が 400 より低くなる窓（縦が 360 の列）
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        window?.isHidden = true
+        window = try mountForTest(screen(m).frame(width: pad ? 1000 : 874, height: pad ? 360 : 402).ignoresSafeArea().background(TestMark(id: "mark.zz.screen")))
+        let shown = await testMarkAppears("mark.zz.screen", in: window)
+        _ = try XCTUnwrap(shown, "画面が出る")
+        let found = await testElementAppears("screen.keyTarget", in: window, seconds: 2)
+        XCTAssertNil(found, "低い場所では出ない")
+    }
+
     /// 縦に並んだ2つのキーは、当たりが 44 ずつ、すき間も重なりも無く切れ目なくつながる（見た目の間は塗りの 2 ずつ）
     func testNeighbouringKeyTargetsAreFortyFourAndTouch() async throws {
         let m = models!
