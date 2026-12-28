@@ -214,6 +214,46 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         XCTAssertEqual(spy.left.count, before + 1, "今の詳細を閉じた時は、片付けが1回")
     }
 
+    /// (i) パネルを開いた時に、もう詳細が入っている: 詳細が出たまま、戻る（closeDetail(_:)）で一覧へ戻り、片付けは1回。2回目の「戻る」では何もしない
+    @MainActor func testPanelShownWithDetailAlreadyOpenCloseReturnsToListOnce() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("d1")])
+        let spy = DetailSpy()
+        app.register(detail: spy)
+        panel.open(id: "A~d1")
+        app.setDecisionsShown(true)
+        let shown = try XCTUnwrap(panel.detail, "パネルを開いても、先に入れた詳細が残る")
+        XCTAssertEqual(shown.decisionId, "A~d1")
+        panel.closeDetail(shown)
+        XCTAssertNil(panel.detail, "戻ったのに詳細が残る")
+        XCTAssertEqual(spy.left, ["A~d1"], "片付けが1回ではない")
+        panel.closeDetail(shown)
+        XCTAssertEqual(spy.left.count, 1, "もう一度の戻るで片付けが増えた")
+    }
+
+    /// (ii) 詳細を A から B に直に替えた後（一覧へ戻らずに open(id: B)）: 古い A の「戻る」では B が残る。B の「戻る」で B が閉じ、片付けは B の1回。
+    /// 途中でやめた払い（戻る操作を呼ばない）では B が残る
+    @MainActor func testDirectReplaceThenStaleCloseKeepsBAndStandardBackClosesB() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("d1"), decision("d2")])
+        let spy = DetailSpy()
+        app.register(detail: spy)
+        app.setDecisionsShown(true)
+        panel.open(id: "A~d1")
+        let a = try XCTUnwrap(panel.detail)
+        panel.open(id: "A~d2")
+        let b = try XCTUnwrap(panel.detail)
+        XCTAssertEqual(spy.left, ["A~d1"], "A から B へ替えた時の片付けが1回ではない")
+        // 古い A の閉包（前の詳細の「戻る」）: B は残り、片付けは増えない
+        panel.closeDetail(a)
+        XCTAssertTrue(panel.detail === b, "古い A の戻るで B が閉じた")
+        XCTAssertEqual(spy.left.count, 1)
+        // 途中でやめた払い（戻るを呼ばない）でも B は残る
+        XCTAssertTrue(panel.detail === b)
+        // B の戻る: B が閉じ、片付けは1回増える
+        panel.closeDetail(b)
+        XCTAssertNil(panel.detail)
+        XCTAssertEqual(spy.left, ["A~d1", "A~d2"])
+    }
+
     @MainActor func testDetailLeftIsCalledOncePerLeaveAndNotForSameIdOrSweepAll() async throws {
         let (app, _, _, panel) = try await panelFixture([decision("d1"), decision("d2")])
         let spy = DetailSpy()
