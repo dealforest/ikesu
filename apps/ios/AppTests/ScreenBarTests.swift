@@ -32,11 +32,11 @@ import IkesuLink
     }
 
     /// 本物の ScreenView を、窓に載せる（models の入れ物は、この試験の間ずっと持つ）
-    private func mountScreen() throws -> UIWindow {
+    private func mountScreen(category: UIContentSizeCategory? = nil) throws -> UIWindow {
         let m = models!
         return try mountForTest(ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
                                            files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
-                                           touch: m.touch, settings: m.settings, pairing: m.pairing, models: m))
+                                           touch: m.touch, settings: m.settings, pairing: m.pairing, models: m), category: category)
     }
 
     /// 帯の4つの目印が、窓の中に出て、左右とも窓の幅の中に収まる（長い名前が ≡ やベルを外へ押し出さない）
@@ -98,6 +98,44 @@ import IkesuLink
                 XCTAssertGreaterThan(view.bounds.width, 100, "\(id) は、もう片方の長い名前に押されて潰れない")
             }
             XCTAssertLessThanOrEqual(view.bounds.height, 40, "\(id) は1行に収まる（長い名前で2行になり、帯が高くならない）。高さ \(view.bounds.height)")
+        }
+    }
+
+    private func findTerminal(_ view: UIView) -> TerminalHostView? {
+        if let t = view as? TerminalHostView { return t }
+        for sub in view.subviews { if let t = findTerminal(sub) { return t } }
+        return nil
+    }
+
+    /// どの文字の大きさでも、≡・PC 名・ベルの丸い地は、上の安全領域より下から始まり、端末の上の端までに収まる（上下が切れない）。
+    /// 標準から accessibility2 までは、帯の高さは 48 のまま（端末の行の数を変えない）。それより大きい時は、伸びても 72 まで
+    func testBarCapsulesAreNotCutAtAnyTextSize() async throws {
+        let sizes: [(UIContentSizeCategory, keeps48: Bool)] = [
+            (.large, true), (.extraExtraExtraLarge, true), (.accessibilityMedium, true), (.accessibilityLarge, true), (.accessibilityExtraLarge, false),
+            (.accessibilityExtraExtraLarge, false), (.accessibilityExtraExtraExtraLarge, false)]
+        try await prepare(machine: "とても長い PC の名前 " + String(repeating: "あ", count: 40))
+        for (category, keeps48) in sizes {
+            let window = try mountScreen(category: category)
+            defer { window.isHidden = true }
+            let shown = await testMarkAppears("mark.screen.bell", in: window)
+            XCTAssertNotNil(shown, "\(category.rawValue): 帯が出る")
+            let terminal = try XCTUnwrap(findTerminal(window), "\(category.rawValue): 端末が出る")
+            let terminalTop = terminal.convert(terminal.bounds, to: window).minY
+            let safeTop = window.safeAreaInsets.top
+            for id in ["mark.screen.menu", "mark.screen.machine", "mark.screen.bell"] {
+                let found = await testMarkAppears(id, in: window)
+                let view = try XCTUnwrap(found, "\(category.rawValue): \(id) が出る")
+                let frame = view.convert(view.bounds, to: window)
+                XCTAssertGreaterThanOrEqual(frame.minY, safeTop - 0.5, "\(category.rawValue): \(id) の上が切れない（枠 \(frame)）")
+                XCTAssertLessThanOrEqual(frame.maxY, terminalTop + 0.5, "\(category.rawValue): \(id) の下が端末に隠れない（枠 \(frame)、端末の上の端 \(terminalTop)）")
+                XCTAssertGreaterThanOrEqual(frame.minX, 0, "\(category.rawValue): \(id) は左の外へ出ない")
+                XCTAssertLessThanOrEqual(frame.maxX, window.bounds.width + 0.5, "\(category.rawValue): \(id) は右の外へ出ない")
+            }
+            if keeps48 {
+                XCTAssertEqual(terminalTop - safeTop, 48, accuracy: 0.5, "\(category.rawValue): 帯の高さは 48 のまま")
+            } else {
+                XCTAssertLessThanOrEqual(terminalTop - safeTop, 72, "\(category.rawValue): 帯が高くなりすぎない")
+            }
         }
     }
 

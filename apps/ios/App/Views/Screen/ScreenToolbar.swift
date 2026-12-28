@@ -2,7 +2,7 @@ import SwiftUI
 import IkesuCore
 import IkesuFeatures
 
-/// PC の画面の上の帯（1行。高さ 48 固定）: ≡（F12）・PC 名（押すと PC 名の一覧）・スペース名（または、帯に出す状態）・ベル（判断待ちのパネル）。
+/// PC の画面の上の帯（1行。高さは 48。特に大きい文字では、中身に合わせて伸びる）: ≡（F12）・PC 名（押すと PC 名の一覧）・スペース名（または、帯に出す状態）・ベル（判断待ちのパネル）。
 /// 3つのボタンは、ガラスの丸の上に文字を置く。当たりは 44 の枠まで広げる（目印 mark.screen.hit.* で見る）。
 /// 識別子が先、目印が後（TestMark の決まり）。
 struct ScreenToolbar: View {
@@ -10,6 +10,10 @@ struct ScreenToolbar: View {
     let screen: ScreenModel
     /// 状態を帯に出すか（ScreenView が、帯の幅と文字の大きさで決める）
     let statusInBar: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// 特に大きい文字の時だけ足す、絵だけのボタンの左右の余白（絵が、丸い地の縁に触れないように）
+    private var iconMargin: CGFloat { typeSize.isAccessibilitySize ? 8 : 0 }
 
     var body: some View {
         GlassEffectContainer(spacing: 4) {
@@ -23,7 +27,7 @@ struct ScreenToolbar: View {
         .font(.callout)
         .padding(.horizontal, 8)
         .padding(.vertical, 2)
-        .frame(height: 48)
+        .frame(minHeight: 48)   // 特に大きい文字では、中身に合わせて伸びる（固定すると、丸い地の上下が切れる）
     }
 
     /// 帯に状態を出している時だけ true（文は banner の時。placeholder は入力欄の案内なので、ここには出さない）
@@ -38,6 +42,7 @@ struct ScreenToolbar: View {
         } label: {
             Image(systemName: "line.3.horizontal")
                 .font(.title3)
+                .padding(.horizontal, iconMargin)
                 .frame(minWidth: 36, minHeight: 36)
                 .glassEffect(.regular.interactive(), in: .capsule)
                 .background(TestMark(id: "mark.screen.menu"))
@@ -131,7 +136,7 @@ struct ScreenToolbar: View {
         } label: {
             HStack(spacing: 2) {
                 Image(systemName: "bell")
-                    .imageScale(.large)
+                    .imageScale(typeSize.isAccessibilitySize ? .medium : .large)   // 特に大きい文字では、文字の高さにそろえる
                 let count = screen.decisionCount
                 if count > 0 {
                     Text("\(count)")
@@ -141,7 +146,7 @@ struct ScreenToolbar: View {
                 }
             }
             .frame(minWidth: 36, minHeight: 36)
-            .padding(.horizontal, screen.decisionCount > 0 ? 10 : 0)   // 件数が無い時は、≡ と同じ丸
+            .padding(.horizontal, screen.decisionCount > 0 ? 10 : iconMargin)   // 件数が無い時は、≡ と同じ丸
             .glassEffect(.regular.interactive(), in: .capsule)
             .background(TestMark(id: "mark.screen.bell"))
             .frame(minWidth: 44, minHeight: 44)
