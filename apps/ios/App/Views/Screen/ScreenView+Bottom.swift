@@ -7,7 +7,8 @@ extension ScreenView {
     /// 追加のキーと、いつも出ている1行（ESC・入力欄・🎤・⏎）
     var bottomArea: some View {
         VStack(spacing: 0) {   // 段の間は、各段が持つ（取っ手の下・キーの段の下・🎤 の文の下）
-            ExtraKeysView(keys: keys, layout: keyLayout, hideKeyboard: inputFocused ? { hideKeyboard() } : nil, low: lowArea)
+            ExtraKeysView(keys: keys, layout: keyLayout, hideKeyboard: inputFocused ? { hideKeyboard() } : nil, low: lowArea,
+                          onHandleLeft: { handleLeft = $0 })
                 .overlay(alignment: .topLeading) { if showsKeyTarget { keyTarget } }   // 取っ手の行の左の空き（高さは増やさない）
             voiceMessage
             InputLineView(input: input, keys: keys, placeholder: screen.inputPlaceholder,
@@ -40,7 +41,7 @@ extension ScreenView {
     private var keyTarget: some View {
         let sends = KeyGate.sends(screenOperable: screen.screenOperable, stops: presenting, terminalChosen: input.terminalChosen)
         return KeyTargetLine(text: KeyGate.label(sends: sends, machineName: screen.machineName))
-            .frame(maxWidth: barWidth * 0.4, alignment: .leading)   // 中央の「キー」に重ならない
+            .frame(maxWidth: max(0, min(barWidth * 0.4, handleLeft - 6)), alignment: .leading)   // 取っ手の文字の手前で止まる（40% を上限に）
             .allowsHitTesting(false)     // 取っ手の行の上の押す所は、そのまま取っ手
             .accessibilityLabel(KeyGate.spokenLabel(sends: sends, machineName: screen.machineName))
             .accessibilityIdentifier("screen.keyTarget")

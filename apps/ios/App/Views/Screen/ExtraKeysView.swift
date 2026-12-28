@@ -14,13 +14,17 @@ struct ExtraKeysView: View {
     var low = false
     /// 出している組（KeyLayout.pages の番号）。最初に出す組は initialPage（試験で、どの組でも見るため。普段は 0）
     @State private var page: Int
+    /// 取っ手の文字の左の端（この段の座標）。送り先の1行が、文字の手前で止まるために使う
+    var onHandleLeft: ((CGFloat) -> Void)?
     @ScaledMetric(relativeTo: .caption) private var stripHandleWidth = 30.0
 
-    init(keys: ExtraKeysModel, layout: KeyLayout = .rows, hideKeyboard: (() -> Void)? = nil, low: Bool = false, initialPage: Int = 0) {
+    init(keys: ExtraKeysModel, layout: KeyLayout = .rows, hideKeyboard: (() -> Void)? = nil, low: Bool = false, initialPage: Int = 0,
+         onHandleLeft: ((CGFloat) -> Void)? = nil) {
         self.keys = keys
         self.layout = layout
         self.hideKeyboard = hideKeyboard
         self.low = low
+        self.onHandleLeft = onHandleLeft
         _page = State(initialValue: initialPage)
     }
 
@@ -30,6 +34,7 @@ struct ExtraKeysView: View {
     private var isStrip: Bool { layout == .strip || layout == .narrowStrip }
 
     var body: some View {
+        Group {
         if isStrip && keys.open {
             HStack(spacing: KeyLayout.spacing) {
                 handle.frame(width: max(44, stripHandleWidth))
@@ -56,6 +61,8 @@ struct ExtraKeysView: View {
             // 取っ手と次の段の間は、取っ手の下の余白に入れる（帯は、閉じている時も下に 4 要る）。キーの段の下は、入力の段との間 2（塗りが下に 2 空くので、見た目は 4）
             .padding(.bottom, isStrip ? 4 : (keys.open ? 2 : 0))
         }
+        }
+        .coordinateSpace(name: "extraKeys")
     }
 
     private var handle: some View {
@@ -64,6 +71,8 @@ struct ExtraKeysView: View {
         } label: {
             let mods = keys.handleLabel(visible: pages[shown].modifiers)
             Text(mods.isEmpty ? "キー" : mods)
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("extraKeys")).minX } action: { onHandleLeft?($0) }
+                .background(TestMark(id: "mark.screen.keys.handleLabel"))
                 .font(.caption.bold())
                 .foregroundStyle(mods.isEmpty ? Color.primary : Color.accentColor)   // 緑は、待っている修飾キーの時だけ
                 .lineLimit(isStrip && keys.open ? 2 : 1)

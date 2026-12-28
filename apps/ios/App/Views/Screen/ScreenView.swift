@@ -34,6 +34,7 @@ struct ScreenView: View {
     @Environment(\.verticalSizeClass) private var height
     @FocusState var inputFocused: Bool
     @State var barWidth: CGFloat = 0
+    @State var handleLeft: CGFloat = 0   // 取っ手の文字の左の端（送り先の1行は、ここより手前で止まる）
     /// 上の帯の幅（追加のキーの幅 barWidth とは別の値）
     @State var toolbarWidth: CGFloat = 0
     /// 上の帯（エラー・保存先・状態）の高さ。中央の状態の文を、帯の下へずらすのに使う
