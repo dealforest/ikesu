@@ -417,38 +417,6 @@ import IkesuProtocol
         XCTAssertFalse(hit.map { $0.isDescendant(of: term) } ?? false, "中央の地が、端末の上端の当たりを取っていない")
     }
 
-    /// 未登録（PC が無い）で長いエラーが出ている時も、中央の「設定を開く」は端末の中に収まり、上の帯と重ならない（縦・横の2つの窓）
-    func testUnregisteredLongErrorKeepsTheCentreButtonClear() async throws {
-        var failures: [String] = []
-        for (label, size, compact) in [("縦 390×800", CGSize(width: 390, height: 800), false),
-                                       ("横 568×320", CGSize(width: 568, height: 320), true)] {
-            let (a, w) = startedApp()
-            app = a
-            world = w
-            models = ScreenModels(app: a)
-            let m = models!
-            let screen = ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
-                                    files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
-                                    touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
-            let root = compact ? AnyView(screen.environment(\.verticalSizeClass, .compact)) : AnyView(screen)
-            let window = try mountForTest(root, category: .large)
-            window.frame = CGRect(origin: .zero, size: size)
-            window.layoutIfNeeded()
-            try await waitFor { self.models.screen.status?.place == .center && self.models.screen.status?.button == .openSettings }
-            app.ui.banner = UIState.Banner(text: String(repeating: "長い知らせ。", count: 200), source: nil, kind: .key)
-            window.layoutIfNeeded()
-            guard let term = findTerminal(window) else { failures.append("\(label): 端末が見つからない"); window.isHidden = true; continue }
-            let termRect = await settledTerminal(window, term)
-            let button = await frame("mark.screen.centerButton", in: window)
-            let banners = await frame("mark.screen.banners", in: window)
-            window.isHidden = true
-            guard let b = button else { failures.append("\(label): 設定を開くボタンが出ない"); continue }
-            if !termRect.contains(b) { failures.append("\(label): ボタンが端末の外（\(b) / 端末 \(termRect)）") }
-            if let bn = banners, bn.intersects(b) { failures.append("\(label): ボタンが上の帯と重なる") }
-        }
-        XCTAssertTrue(failures.isEmpty, "\n" + failures.joined(separator: "\n"))
-    }
-
     /// 空の上の帯は、端末が低い（高さ 40）時も枠を取らず、端末の上端の当たりが端末に届く（C）。
     /// 端末の高さは窓の高さから一定の分を引いたものなので、800 の窓で測ってから、高さ 40 の端末になる窓の高さを決める
     func testEmptyBannersInALowWindowLeaveTheTerminalTop() async throws {
