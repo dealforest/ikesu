@@ -329,7 +329,8 @@ import IkesuProtocol
     /// 値は、同じ窓で1行を出さない版を一時に測った数（閉 126.5・開 260.5。行は 縦 62・54、横 40・31）。1行は重ねるだけなので、同じになる。
     /// 壊し方: 1行を足す形に戻すと、下の段が高くなり、この試験が落ちる
     func testKeyTargetLineKeepsTheBottomAreaAndRowsOnIPadSizes() async throws {
-        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "値は iPad の画面で測ったもの（iPhone では測らない）")
+        // iPhone で、同じ窓の大きさを試すと、下の段の高さは 74（iPad の値は 126.5）。下の段の作りが機種で違うため、iPad の値だけを見る
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "値は iPad の画面で測ったもの（iPhone は値が違う）")
         let cases: [(w: CGFloat, h: CGFloat, open: Bool, gap: CGFloat, rows: Int)] = [
             (820, 1180, false, 126.5, 62), (820, 1180, true, 260.5, 54),
             (1180, 820, false, 126.5, 40), (1180, 820, true, 260.5, 31)]
