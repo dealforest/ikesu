@@ -49,6 +49,8 @@ private struct NativeMenuBody: View {
         Button("閉じる") {
             if let shown { native.cancel(shown: shown) }
         }
+        .buttonStyle(.bordered)
+        .frame(maxWidth: .infinity)
         .accessibilityIdentifier("nativeMenu.close")
     }
 
@@ -122,12 +124,16 @@ private struct NativeDialogBody: View {
                     Button(dialog.cancelLabel) {
                         if let shown { native.cancel(shown: shown) }
                     }
+                    .buttonStyle(.bordered)
+                    .frame(maxWidth: .infinity)
                     .accessibilityIdentifier("nativeDialog.cancel")
                 }
                 if let label = dialog.confirmLabel {
                     Button(label) {
                         if let shown { native.confirm(text: dialog.input == nil ? nil : text, shown: shown) }
                     }
+                    .buttonStyle(.bordered)
+                    .frame(maxWidth: .infinity)
                     .accessibilityIdentifier("nativeDialog.ok")
                 }
             }
