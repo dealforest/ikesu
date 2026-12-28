@@ -80,7 +80,7 @@ struct ScreenToolbar: View {
             }
             .buttonStyle(.plain)
             // 状態を帯に出す間は、読み上げを「PC 名（閲覧のみ）」にする。ふだんは見える文字（▾ を含む）のまま
-            .accessibilityLabel(statusShown ? screen.machineName : label)
+            .accessibilityLabel(label)   // 状態が帯に出ていても、読み上げは PC 名のまま（状態が変わった知らせは、ここでは足さない）
             .accessibilityIdentifier("screen.machine")
             .background(TestMark(id: "mark.screen.hit.machine"))
         }
