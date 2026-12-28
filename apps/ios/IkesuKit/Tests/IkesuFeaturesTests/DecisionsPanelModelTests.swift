@@ -215,10 +215,14 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         let signed = w.key.signing.calls
         app.unlockTapped()
         try await waitLine(#line) { w.key.signing.calls == signed + 1 && count(linkA, "operate") >= 1 }
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .awaitingOperateOK }
         linkA.emit(.message(jmsg("operate_ok")))
         try await waitLine(#line) { app.connections.sources["A"]?.auth == .operable }
-        XCTAssertNil(panel.rows.first { $0.id == "A~d1" }?.note, "認証し直した後も、A の印は戻らない")
-        XCTAssertTrue(app.answers.draft(for: "A~d1").imageIds.isEmpty, "認証し直した後も、A の写真は戻らない")
+        linkA.emit(.message(snapshot([decision("d1")])))   // 鍵の行は、一覧の知らせで鍵が外れる（operate_ok だけでは鍵の行のまま）
+        try await waitLine(#line) { panel.rows.first { $0.id == "A~d1" }?.locked == false }
+        XCTAssertFalse(app.answers.hasUnsentDraft(for: "A~d1"), "認証し直して鍵が外れた後も、A の印は残らない")
+        XCTAssertNil(panel.rows.first { $0.id == "A~d1" }?.note, "認証し直して鍵が外れた後も、A の印は出ない")
+        XCTAssertTrue(app.answers.draft(for: "A~d1").imageIds.isEmpty, "認証し直して鍵が外れた後も、A の写真は残らない")
         XCTAssertEqual(app.answers.draft(for: "B~d1").imageIds, bIds)
     }
 
