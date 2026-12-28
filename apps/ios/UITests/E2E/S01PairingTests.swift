@@ -121,7 +121,7 @@ final class S01PairingTests: E2ECase {
         XCTAssertEqual(device["v"] as? Int, 1, "鍵の1行の v が 1 でない")
         XCTAssertEqual(device["kind"] as? String, "ikesu-device", "鍵の1行の kind が違う")
         let fingerprintText = element(app, "settings.fingerprint")
-        XCTAssertTrue(waitHittable(fingerprintText, timeout: 10), "鍵の指紋（settings.fingerprint）が前に出ない")
+        XCTAssertTrue(scrollIntoView(fingerprintText, in: app), "鍵の指紋（settings.fingerprint）が前に出ない")
         let deviceFingerprint = try XCTUnwrap(fingerprints(in: fingerprintText.label).first,
                                               "鍵の指紋の形が違う: \(fingerprintText.label)")
 
