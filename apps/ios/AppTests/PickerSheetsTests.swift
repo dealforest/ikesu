@@ -1,6 +1,7 @@
 import XCTest
 import SwiftUI
 import UIKit
+import PhotosUI
 import UniformTypeIdentifiers
 @testable import Ikesu
 import IkesuCore
@@ -121,6 +122,24 @@ import IkesuFeatures
         let binding = state.binding(fullScreen: false) { _, _ in XCTFail("取り消しでは呼ばない") }
         binding.wrappedValue = nil
         XCTAssertNil(state.current)
+    }
+
+    // MARK: 選ぶ画面の設定（PhotoPickerSheet.configuration）
+
+    /// 判断待ちの添付は、撮影場所と説明文を除いて受け取る。枚数と形式の決まりは変わらない
+    func testAttachmentPickerRemovesLocationAndCaptions() {
+        let config = PhotoPickerSheet.configuration(for: .attachmentPhotos(limit: 3))
+        XCTAssertEqual(config.metadataOptions, [.removeLocation, .removeCaptions])
+        XCTAssertEqual(config.selectionLimit, 3)
+        XCTAssertEqual(config.preferredAssetRepresentationMode, .compatible)
+    }
+
+    /// PC の画面へ送る写真と動画は、元のまま送る（何も除かない）
+    func testSendPhotoPickerKeepsMetadata() {
+        let config = PhotoPickerSheet.configuration(for: .sendPhoto)
+        XCTAssertEqual(config.metadataOptions, [])
+        XCTAssertEqual(config.selectionLimit, 1)
+        XCTAssertEqual(config.preferredAssetRepresentationMode, .current)
     }
 
     // MARK: 選んだファイルを読む（PickedFile.read）
