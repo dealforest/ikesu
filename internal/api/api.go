@@ -29,6 +29,7 @@ const (
 	MethodServerRunaway           = "server.runaway"
 	MethodServerReloadConfig      = "server.reload_config"
 	MethodServerLiveHandoff       = "server.live_handoff"
+	MethodSidebarList             = "sidebar.list"
 	MethodWorkspaceList           = "workspace.list"
 	MethodWorkspaceCreate         = "workspace.create"
 	MethodWorkspaceGet            = "workspace.get"

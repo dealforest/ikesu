@@ -188,6 +188,14 @@ func TestGuardApproverTrustRequiresTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = terminal.Process.Kill(); _ = terminal.Wait(); _ = tty.Close() })
+	// 受付後に PID が外部端末プロセスへ再利用された場合は PeerStart 不一致で断る。
+	var staleResp api.Response
+	f.do(func() {
+		staleResp = f.s.guardApprover(&api.Request{ID: "approver-stale", Method: api.MethodGuardApprover, PeerPID: terminal.Process.Pid, PeerStart: "1:1", Params: api.MarshalParams(api.GuardApproverParams{Op: "trust", Key: key, Label: "stale"})})
+	})
+	if staleResp.Err == nil || staleResp.Err.Code != "permission_denied" {
+		t.Fatalf("trust with stale PeerStart accepted: %+v", staleResp.Err)
+	}
 	if resp := f.approverOp(terminal.Process.Pid, api.GuardApproverParams{Op: "trust", Key: key, Label: "mac"}); resp.Err != nil {
 		t.Fatalf("trust from a terminal refused: %+v", resp.Err)
 	}

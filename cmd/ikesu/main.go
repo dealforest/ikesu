@@ -21,7 +21,7 @@ import (
 	"github.com/kazuph/ikesu/internal/tui"
 )
 
-const version = "0.4.442"
+const version = "0.4.452"
 
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "__job-runner" {
@@ -149,7 +149,7 @@ dispatch:
 				os.Exit(code)
 			}
 			fallthrough
-		case "session", "status", "guard", "decision", "browser", "bridge", "config", "wait", "plugin", "tb", "mac-dialog", "pane", "workspace", "worktree", "tab",
+		case "session", "status", "guard", "decision", "browser", "bridge", "config", "wait", "plugin", "sidebar", "tb", "mac-dialog", "pane", "workspace", "worktree", "tab",
 			"send", "inbox", "msg", "run", "log", "agent", "machine", "upgrade",
 			"help", "--help", "-h", "__pane-run":
 			os.Exit(cli.Run(args, cli.Options{
