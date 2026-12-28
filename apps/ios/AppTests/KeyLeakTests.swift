@@ -179,6 +179,15 @@ import IkesuProtocol
         }
     }
 
+    /// L2b（貼り付けの照合）: 照合の面が出ている → 0 通。6桁の面は、同じ根の中身が替わるだけなので、足さない
+    func testL2bPasteConfirmGetsNoQ() async throws {
+        app.openSettings()
+        models.settings.pasted("{\"v\":1,\"kind\":\"ikesu-link\",\"relay\":\"wss://relay.example\",\"room\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE\",\"bridge\":\"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI\",\"device\":\"AwMDAwMDAwMDAwMDAwMDAw\",\"tag\":\"\(String(repeating: "a", count: 64))\",\"name\":\"PC A\"}")
+        try await assertNoQWhileShown("L2b 貼り付けの照合") {
+            self.hasMark("mark.pairing.check.confirm")
+        }
+    }
+
     /// L4（長押しのメニュー）: 短いシートの中身が出ている → 0 通
     func testL4LongPressMenuGetsNoQ() async throws {
         models.touch.longPress(col: 1, row: 1)

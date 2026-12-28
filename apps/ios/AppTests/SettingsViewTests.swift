@@ -212,5 +212,44 @@ private struct ManualLinkForm: View {
         XCTAssertNotNil(manual.rootViewController)
         guard case .invalid = settings.paste else { return XCTFail("断られた状態") }
     }
+
+    /// 貼り付けの照合の面で、肯定のボタンは、一番下まで送れば窓の中に入り、高さ・幅とも 44 以上（横向き・iPad・最大の文字でも）
+    func testPasteConfirmButtonIsReachableAtEverySize() async throws {
+        let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
+        let (_, settings, pairing) = makeScreen(key)
+        // 正しい接続情報（作り物。鍵は 0x01・0x02・0x03 のバイトを base64url にした値）
+        settings.pasted("{\"v\":1,\"kind\":\"ikesu-link\",\"relay\":\"wss://relay.example\",\"room\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE\",\"bridge\":\"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI\",\"device\":\"AwMDAwMDAwMDAwMDAwMDAw\",\"tag\":\"\(String(repeating: "a", count: 64))\",\"name\":\"PC A\"}")
+        guard case .confirm = settings.paste else { return XCTFail("前提: 貼り付けの照合の面が出ている") }
+        let sizes: [(String, CGSize, UIContentSizeCategory, Bool)] = [
+            ("iPhone 縦・既定", CGSize(width: 390, height: 800), .large, false),
+            ("iPhone 横・既定", CGSize(width: 667, height: 375), .large, true),
+            ("iPad・既定", CGSize(width: 768, height: 1024), .large, false),
+            ("iPhone 縦・最大", CGSize(width: 390, height: 800), .accessibilityExtraLarge, false),
+        ]
+        for (label, size, category, landscape) in sizes {
+            let view = SettingsView(settings: settings, pairing: pairing, qrPreview: nil)
+            let window = try mountForTest(landscape ? AnyView(view.environment(\.verticalSizeClass, .compact)) : AnyView(view), category: category)
+            defer { window.isHidden = true }
+            window.frame = CGRect(origin: .zero, size: size)
+            window.layoutIfNeeded()
+            let found = await testMarkAppears("mark.pairing.check.confirm", in: window)
+            let button = try XCTUnwrap(found, "\(label): 肯定が出ている")
+            // 一番下まで送る（照合の面の中の ScrollView）
+            if let scroll = findScrollView(window) {
+                scroll.setContentOffset(CGPoint(x: 0, y: max(0, scroll.contentSize.height - scroll.bounds.height)), animated: false)
+            }
+            window.layoutIfNeeded()
+            let frame = button.convert(button.bounds, to: window)
+            XCTAssertGreaterThanOrEqual(frame.height, 44, "\(label): 肯定の高さが 44 より低い（\(Int(frame.height))）")
+            XCTAssertGreaterThanOrEqual(frame.width, 44, "\(label): 肯定の幅が 44 より狭い")
+            XCTAssertTrue(window.bounds.contains(frame), "\(label): 一番下まで送っても、肯定が窓の外（\(frame)）")
+        }
+    }
+
+    private func findScrollView(_ view: UIView) -> UIScrollView? {
+        if let s = view as? UIScrollView { return s }
+        for sub in view.subviews { if let s = findScrollView(sub) { return s } }
+        return nil
+    }
 }
 #endif
