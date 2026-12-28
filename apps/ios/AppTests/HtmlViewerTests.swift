@@ -207,6 +207,20 @@ import IkesuCore
         XCTAssertTrue(sized, "取得中は大きさがある")
     }
 
+    /// 取得中の「キャンセル」は、枠を含めて 44×44 以上（高さは 46 以下）。当たりは枠の中に作る
+    func testMediaCancelHasA44HitArea() async throws {
+        let rig = try await makeRig()
+        _ = try begin(rig, kind: "image", mime: "image/png", name: "s.png", bytes: pngBytes)
+        let window = try mountForTest(MediaProgressView(app: rig.app))
+        defer { window.isHidden = true }
+        let found = await testMarkAppears("mark.mediaProgress.cancel", in: window)
+        let view = try XCTUnwrap(found, "前提: 取得中のキャンセルがある")
+        let frame = view.convert(view.bounds, to: window)
+        XCTAssertGreaterThanOrEqual(frame.width, 44, "キャンセルの幅が 44 より狭い")
+        XCTAssertGreaterThanOrEqual(frame.height, 44, "キャンセルの高さが 44 より狭い")
+        XCTAssertLessThanOrEqual(frame.height, 46, "キャンセルの高さが 46 より高い")
+    }
+
     /// 取得の流れのとおり、合計が分かる前の取得中の画面は、文を出して（% は無し）、途中の画面は % を出す
     func testMediaProgressWhileFetchingBeforeAndAfterTotal() async throws {
         let rig = try await makeRig()

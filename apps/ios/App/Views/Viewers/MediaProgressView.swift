@@ -15,10 +15,13 @@ struct MediaProgressView: View {
                         .accessibilityIdentifier("mediaProgress.text")
                         .font(.footnote)
                     Spacer()
-                    Button("キャンセル") { app.media.cancelCurrent() }
-                        .buttonStyle(.bordered)
-                        .frame(minWidth: 44, minHeight: 44)   // 押せる大きさは枠を含めて 44×44 以上（題の側に付ける）
-                        .accessibilityIdentifier("mediaProgress.cancel")
+                    Button { app.media.cancelCurrent() } label: {
+                        Text("キャンセル").frame(minWidth: 21, minHeight: 30)   // 標準の枠の余白（縦 14・横 24、測った値）を足すと、枠を含めて 44 以上
+                    }
+                    .buttonStyle(.bordered)
+                    .contentShape(.rect)   // 当たりを、枠の四辺まで広げる（標準の当たりは文字の周りだけ）
+                    .background(TestMark(id: "mark.mediaProgress.cancel"))
+                    .accessibilityIdentifier("mediaProgress.cancel")
                 }
             }
             .padding(12)
