@@ -10,6 +10,17 @@ struct PairingCheck: View {
     let confirmID: String
     let onConfirm: () -> Void
     @AccessibilityFocusState private var titleFocused: Bool
+    /// この照合の面が出た時刻（別の照合に替わった時も計り直す）
+    @State private var shownAt: ContinuousClock.Instant?
+
+    /// 面が出てから、この時間の間は肯定を受けない。「追加」の連打の2打目が、出たばかりの面の肯定に当たり、指紋を見ないまま登録されるのを防ぐ
+    static let settleDelay: Duration = .milliseconds(600)
+
+    /// 肯定を受けてよいか。面が出ていない（時刻が無い）・出てから settleDelay に満たない時は受けない
+    static func mayConfirm(shownAt: ContinuousClock.Instant?, now: ContinuousClock.Instant) -> Bool {
+        guard let shownAt else { return false }
+        return shownAt.duration(to: now) >= settleDelay
+    }
 
     var body: some View {
         ScrollView {
@@ -31,7 +42,9 @@ struct PairingCheck: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Text(note).font(.footnote).foregroundStyle(.secondary)
-                Button(action: onConfirm) {
+                Button {
+                    if Self.mayConfirm(shownAt: shownAt, now: ContinuousClock.now) { onConfirm() }
+                } label: {
                     Text(confirmTitle)
                         .frame(maxWidth: .infinity)
                         .foregroundStyle(Color.onAccent)
@@ -43,6 +56,10 @@ struct PairingCheck: View {
             }
             .padding()
         }
-        .onAppear { titleFocused = true }
+        .onAppear {
+            titleFocused = true
+            shownAt = ContinuousClock.now
+        }
+        .onChange(of: fingerprint) { shownAt = ContinuousClock.now }
     }
 }

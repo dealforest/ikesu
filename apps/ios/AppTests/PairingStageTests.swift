@@ -58,5 +58,14 @@ import IkesuProtocol
         XCTAssertNotNil(mark, "照合の面に肯定のボタンが出る")
         XCTAssertEqual(findMarks("mark.pairing.check.confirm", in: window).count, 1, "肯定のボタンは1つ")
     }
+
+    /// 照合の面は、出てから 600ms の間は肯定を受けない（連打の2打目が、出たばかりの肯定に当たらない）。その後の1打は受ける
+    func testConfirmIsRefusedRightAfterTheFaceAppears() {
+        let shown = ContinuousClock.now
+        XCTAssertFalse(PairingCheck.mayConfirm(shownAt: nil, now: shown), "面が出ていない時は受けない")
+        XCTAssertFalse(PairingCheck.mayConfirm(shownAt: shown, now: shown), "出た直後（0ms）は受けない")
+        XCTAssertFalse(PairingCheck.mayConfirm(shownAt: shown, now: shown + .milliseconds(599)), "599ms では受けない")
+        XCTAssertTrue(PairingCheck.mayConfirm(shownAt: shown, now: shown + .milliseconds(600)), "600ms の後は受ける")
+    }
 }
 #endif
