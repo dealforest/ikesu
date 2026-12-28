@@ -84,6 +84,7 @@ struct ScreenView: View {
 
     var body: some View {
         column
+            .testHookWidth()
             .modifier(AdaptiveLayout(app: app, screen: screen, panel: panelView, pickPending: pickPending))
             .sheet(isPresented: .presented({ shortSheet != nil }, closed: { closeShortSheet() }),
                    onDismiss: { sheetDismissed() }) {
@@ -211,3 +212,4 @@ struct ScreenView: View {
         models.onAttachment = { waits.attachShown = true }
     }
 }
+
