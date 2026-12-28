@@ -25,7 +25,9 @@ struct PairingView: View {
                         }
                     }
                     .font(.largeTitle.monospacedDigit().weight(.semibold))
-                    .speechSpellsOutCharacters()
+                    // 6桁は1つの要素として読ませる（2行に割れても、読み上げは1回。1桁ずつ読む）
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text(digits).speechSpellsOutCharacters())
                     .accessibilityIdentifier("pairing.sas")
                     Text("打つと登録が終わります。")
                         .font(.footnote)
