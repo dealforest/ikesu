@@ -404,6 +404,34 @@ import IkesuProtocol
         XCTAssertEqual(qCount(pcA), 0, "ベルで閉じただけでは、キーは送られない")
     }
 
+    /// ベルの詳細を、入力欄の編集の間（端末を選んでいない）に開いても、閉じても、q は両方の PC へ0通。閉じた後の送り先は、開く前と同じ（0通のまま）
+    func testBellWhileEditingSendsNoQBeforeOrAfter() async throws {
+        widthBox.width = .compact
+        pcA.emit(.message(jmsg("snapshot", ["decisions": .array([decisionJSON("d0")])])))
+        try await waitFor { self.app.store.items.count == 1 }
+        models.input.fieldEditingBegan()   // 入力欄を編集している（端末を選んでいない）
+        XCTAssertFalse(models.input.terminalChosen, "（前提）編集の間は、端末を選んでいない")
+        let before = qCount(pcA)
+        pressQ()
+        await settle()
+        XCTAssertEqual(qCount(pcA), before, "（前提）編集の間は、開く前から送らない")
+
+        models.panel.bellTapped()
+        let answerUp = await testMarkAppears("mark.decisions.answer", in: window)
+        XCTAssertNotNil(answerUp, "（前提）1件のベルで、詳細が窓に出ている")
+        try await assertNoQWhileShown("ベル（編集の間に、1件の詳細が直に開いている）") {
+            self.app.ui.showDecisions && self.models.panel.detail != nil
+        }
+
+        models.panel.bellTapped()   // 閉じる
+        await settle()
+        let afterClose = qCount(pcA)
+        pressQ()
+        await settle()
+        XCTAssertEqual(qCount(pcA), afterClose, "閉じた後も、端末を選ぶまでは送らない（開く前と同じ）")
+        XCTAssertEqual(qCount(pcB), 0, "PC B にも届かない")
+    }
+
     /// L4（ikesu のメニュー）: PC が出した一覧（メニュー）→ 0 通。
     /// ScreenSession.input は、進めている最中（メニュー）は .held を返す（PC へ送らない）。画面の止める値（上に出ている）と、この二重の守り（進めている最中は .held）の両方で止まる。
     func testL4NativeMenuGetsNoQ() async throws {
