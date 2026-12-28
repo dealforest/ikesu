@@ -212,4 +212,3 @@ struct ScreenView: View {
         models.onAttachment = { waits.attachShown = true }
     }
 }
-
