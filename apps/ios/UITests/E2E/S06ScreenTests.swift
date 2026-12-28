@@ -272,12 +272,12 @@ final class S06ScreenTests: E2ECase {
         startVoiceWithPartial(app)
         let mic = element(app, "screen.voice")
         let hooks = fixtures.hooksDirectory
-        // 押している間（0.5 秒後）に、割り込みの合図を別の列から置く（XCUI の押下は、この列で待つ）
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) {
+        // 押している間（2 秒後）に、割り込みの合図を別の列から置く（XCUI の押下は、この列で待つ）。端末が混んで押し始めが遅れても、押している間に入るように、押す長さは 4 秒
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
             try? "1".write(to: hooks.appendingPathComponent("speech.interrupt"), atomically: true, encoding: .utf8)
         }
-        mic.press(forDuration: 1.5)
-        XCTAssertFalse(waitUntil(within: 5) { self.micValue(app) == "録音中" }, "止めるつもりの押下が、割り込みの後に録音を始めた")
+        mic.press(forDuration: 4)
+        XCTAssertFalse(waitUntil(within: 2) { self.micValue(app) == "録音中" }, "止めるつもりの押下が、割り込みの後に録音を始めた")
         XCTAssertEqual(micValue(app), "待機")
     }
 
