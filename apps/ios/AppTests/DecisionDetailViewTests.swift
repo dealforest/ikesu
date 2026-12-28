@@ -893,6 +893,9 @@ import IkesuFeatures
         let expected = max(textH, closeH) + 12 + 1 / shortWindow.screen.scale
         XCTAssertEqual(frameIn(shortBand, shortWindow).height, expected, accuracy: 2, "短い文の帯が、文の高さ＋余白＋線と違う（空いた所がある）")
         XCTAssertLessThanOrEqual(frameIn(shortBand, shortWindow).height, 60, "短い1行の帯が 60 を超えた（狭い幅）")
+        // 1行の文と「閉じる」の文字の線がそろう（文の下端と、閉じるの下端の差が小さい。上に寄ると、差が大きい）
+        let textNow = frameIn(shortText, shortWindow), closeNow = frameIn(shortClose, shortWindow)
+        XCTAssertLessThanOrEqual(abs(textNow.midY - closeNow.midY), 4, "短い文と「閉じる」がそろっていない（文の中心 \(textNow.midY)、閉じるの中心 \(closeNow.midY)）")
         app.ui.banner = nil
         // 短い1行・広い幅（同じ帯を、広い詳細の中で）
         ScreenModel(app: app).panelLayoutChanged(shown: true, compactWidth: false)

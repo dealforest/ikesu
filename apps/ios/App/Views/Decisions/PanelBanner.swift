@@ -15,7 +15,8 @@ struct PanelBanner: View {
     var body: some View {
         if let banner = app.ui.banner {
             VStack(spacing: 0) {
-                HStack(alignment: .top) {
+                // 長い文（送る）は最初の行を上にそろえる。短い文は、文の1行目と「閉じる」の文字の下の線をそろえる
+                HStack(alignment: limit > 0 && textHeight > limit ? .top : .firstTextBaseline) {
                     message(banner.text)
                     Button("閉じる") { app.dismissBanner() }
                         .buttonStyle(.bordered)
