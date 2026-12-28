@@ -342,33 +342,59 @@ import IkesuProtocol
         XCTAssertTrue(inBar, "開いている間の文が、帯に出ている")
         XCTAssertLessThanOrEqual(banners?.height ?? -1, 40, "開いている間の文が、上の帯に出ている")
     }
-    /// 中央の案内は、横向きの低い窓（縦の段が compact）でも、文とボタンが窓の中に収まり、端末の上端は地が取る（PC が無い時の案内）
-    func testCentreStatusStaysInsideAShortWindow() async throws {
+    /// 中央の案内は、横向きの低い窓（縦の段が compact）でも、窓の中に収まり、端末の上端は地が取る。
+    /// 2つの状態を見る: 接続が切れた時（ボタン無し・文と地）と、PC が無い時（文・ボタン・地）
+    func testCentreCutStaysInsideAShortWindow() async throws {
+        let (a, w) = startedApp()
+        app = a
+        world = w
+        link = try await addOperableWithScreen(a, w, "a", terminal: FakeTerminal(w.rec))
+        models = ScreenModels(app: a)
+        let window = try mountCentreWindow()
+        link.finish(LinkClose(kind: .timeout))
+        try await waitFor { self.models.screen.status?.place == .center }
+        try await assertCentreFits(window, expectButton: false)
+    }
+
+    func testCentreNoPCStaysInsideAShortWindow() async throws {
         let (a, w) = startedApp()
         app = a
         world = w
         models = ScreenModels(app: a)
+        let window = try mountCentreWindow()
+        try await waitFor { self.models.screen.status?.place == .center && self.models.screen.status?.button == .openSettings }
+        try await assertCentreFits(window, expectButton: true)
+    }
+
+    /// 横向きの低い窓（compact）に、画面を載せる
+    private func mountCentreWindow() throws -> UIWindow {
         let m = models!
-        let screen = ScreenView(app: a, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
+        let screen = ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
                                 files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
                                 touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
         let window = try mountForTest(screen.environment(\.verticalSizeClass, .compact), category: .large)
         window.frame = CGRect(x: 0, y: 0, width: 568, height: 320)
         window.layoutIfNeeded()
-        try await waitFor { self.models.screen.status?.place == .center && self.models.screen.status?.button == .openSettings }
+        return window
+    }
+
+    /// 文・（ボタン）・地が窓の中に収まり、地が端末の上端を覆い、上端の当たりを端末が取らないこと
+    private func assertCentreFits(_ window: UIWindow, expectButton: Bool) async throws {
         let term = try XCTUnwrap(findTerminal(window), "端末が見つからない")
         _ = await settledTerminal(window, term)
         let textFrame = await frame("mark.screen.centerText", in: window)
         let buttonFrame = await frame("mark.screen.centerButton", in: window)
-        let text = try XCTUnwrap(textFrame, "中央の案内の文が出ていない")
-        let button = try XCTUnwrap(buttonFrame, "中央の案内のボタンが出ていない")
-        let bounds = window.bounds
+        let backdropFrame = await frame("mark.screen.centerBackdrop", in: window)
         let top = term.convert(CGPoint(x: term.bounds.midX, y: 4), to: nil)
         let hit = window.hitTest(top, with: nil)
-        let backdropFrame = await frame("mark.screen.centerBackdrop", in: window)
         window.isHidden = true
+        let text = try XCTUnwrap(textFrame, "中央の案内の文が出ていない")
+        let bounds = window.bounds
         XCTAssertTrue(bounds.contains(text), "中央の文が窓の外に出た: \(text) / \(bounds)")
-        XCTAssertTrue(bounds.contains(button), "中央のボタンが窓の外に出た: \(button) / \(bounds)")
+        if expectButton {
+            let button = try XCTUnwrap(buttonFrame, "中央の案内のボタンが出ていない")
+            XCTAssertTrue(bounds.contains(button), "中央のボタンが窓の外に出た: \(button) / \(bounds)")
+        }
         let backdrop = try XCTUnwrap(backdropFrame, "中央の地が出ていない")
         XCTAssertTrue(backdrop.contains(top), "中央の地が、端末の上端の当たりを覆っていない")
         XCTAssertFalse(hit.map { $0.isDescendant(of: term) } ?? false, "中央の地が、端末の上端の当たりを取っていない")
