@@ -16,7 +16,8 @@ extension ScreenView {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
         .padding(.horizontal, 6)
-        .padding(.vertical, lowArea ? 0 : 6)
+        .padding(.top, 0)   // 盆の上の余白は 0（取っ手が上の余白を持つ）
+        .padding(.bottom, lowArea ? 0 : 4)
         // 盆は、ガラス1枚（角 20）。低い場所では盆を置かない（段を詰める）
         .background { if !lowArea { Color.clear.glassEffect(.regular, in: .rect(cornerRadius: GlassShape.tray)) } }
         .padding(.horizontal, 2)

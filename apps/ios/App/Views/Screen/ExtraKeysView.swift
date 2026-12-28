@@ -30,7 +30,7 @@ struct ExtraKeysView: View {
                 hideButton
             }
         } else {
-            VStack(spacing: 6) {
+            VStack(spacing: KeyLayout.spacing) {   // 段と段の間は、キーの横の間と同じ（4）
                 HStack(spacing: 6) {   // 取っ手と、「キーボードを閉じる」は、別の区画（当たりが重ならない）
                     handle.frame(maxWidth: .infinity)
                     hideButton
@@ -47,6 +47,9 @@ struct ExtraKeysView: View {
         }
     }
 
+    /// 段の表示の取っ手の文字の上の余白（盆の上の余白 0 と合わせて、今の文字の位置）
+    static let handleTop: CGFloat = 10
+
     private var handle: some View {
         Button {
             keys.open.toggle()
@@ -57,7 +60,8 @@ struct ExtraKeysView: View {
                 .foregroundStyle(mods.isEmpty ? Color.primary : Color.accentColor)   // 緑は、待っている修飾キーの時だけ
                 .lineLimit(isStrip && keys.open ? 2 : 1)
                 .minimumScaleFactor(ExtraKeyButton.smallestScale)
-                .padding(.vertical, 4)
+                .padding(.top, isStrip ? 4 : Self.handleTop)   // 段の表示は、盆の上の縁まで当たりを広げる（帯の表示は今の 4 のまま）
+                .padding(.bottom, 4)
                 .frame(minWidth: 44, maxWidth: .infinity, minHeight: isStrip && keys.open ? 40 : nil)
                 .contentShape(Rectangle())
         }
