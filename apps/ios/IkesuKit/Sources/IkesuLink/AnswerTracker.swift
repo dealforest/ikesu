@@ -13,7 +13,7 @@ public struct Draft: Equatable, Sendable {   // 見える状態。判断待ち�
         self.images = images
         self.groupChoice = groupChoice
     }
-    /// 送る中身が無い（選択・文字・写真が全部空）。組の選択は送る中身ではないので見ない。文字は trim しない（空白1つでも空でない）
+    /// 下書きの中身が無い（選択・文字・写真が全部空）。送れるかは、allow_text も見る payload で決まる（ここは下書きだけを見る）。組の選択は下書きの中身ではないので見ない。文字は trim しない（空白1つでも空でない）
     public var isBlank: Bool { options.isEmpty && text.isEmpty && images.isEmpty }
 }
 /// 下書きから送る中身（選択肢の並び・コメント・写真）。**送る時と、画面の要約が、同じこの値を使う**
