@@ -6,7 +6,7 @@ import IkesuFeatures
 import IkesuLink
 
 /// 長押しのメニューと 📎 の選択（半分の高さで出る2つ）で、項目がまるごと見える数を、標準と特大の文字で測る。
-/// 3つより少なければ、その大きさでは全部の高さにする判断の材料（計画 2.5・依頼の決まり）。
+/// 形（決まりの数・枠の高さ）も見てから数える。空や、全部の高さで開いても通らないように、項目数も確かめる。
 @MainActor final class ShortSheetCountTests: XCTestCase {
     private var app: AppModel!
     private var world: World!
@@ -51,6 +51,18 @@ import IkesuLink
         return (visible, ids.count, rect.height)
     }
 
+    /// 半分か全部かの形を確かめる。決まりの数は、画面が読んだ幅の区分（app.ui.compactWidth）と合うこと。
+    /// 半分の時は、狭い幅（iPhone）で枠が窓の75%未満。iPad の広い幅は全部の高さが正しい（半分は強制しない）
+    private func assertShape(_ label: String) throws {
+        let sheet = try XCTUnwrap(window.rootViewController?.presentedViewController?.view, "シートが出ていない（\(label)）")
+        let half = app.ui.compactWidth
+        let detents = window.rootViewController?.presentedViewController?.sheetPresentationController?.detents.count
+        XCTAssertEqual(detents, half ? 2 : 1, "幅の区分と決まりの数が合わない（\(label)）")
+        if half && UIDevice.current.userInterfaceIdiom == .phone {
+            XCTAssertLessThan(sheet.bounds.height, window.bounds.height * 0.75, "半分の高さで始まっていない（\(label)）")
+        }
+    }
+
     func testLongPressMenuItemsStandard() async throws { try await longPress(.large, "標準") }
     func testLongPressMenuItemsXXXLarge() async throws { try await longPress(.extraExtraExtraLarge, "特大") }
     func testAttachItemsStandard() async throws { try await attach(.large, "標準") }
@@ -64,9 +76,11 @@ import IkesuLink
         let ids = (0..<total).map { "mark.lp.row.\($0)" }
         let found = await testMarkAppears("mark.screen.shortSheet", in: window)
         XCTAssertNotNil(found, "長押しのメニューが出ない（\(label)）")
+        try assertShape("長押し・\(label)")
         let r = try await countVisible(ids)
         print("測定 長押しのメニュー [\(label)]: 項目 \(r.total) 個のうち、まるごと見える \(r.visible) 個・シートの高さ \(Int(r.sheetHeight))pt")
-        XCTAssertGreaterThanOrEqual(r.visible, min(3, r.total), "項目が3つより少なく見える（\(label)）。全部の高さにする判断の材料")
+        XCTAssertGreaterThanOrEqual(r.total, 3, "長押しの項目が3つより少ない（\(label)）")
+        XCTAssertGreaterThanOrEqual(r.visible, 3, "項目が3つ以上まるごと見えない（\(label)）")
     }
 
     private func attach(_ category: UIContentSizeCategory, _ label: String) async throws {
@@ -75,8 +89,11 @@ import IkesuLink
         models.onAttachment?()
         let found = await testMarkAppears("mark.screen.attach", in: window)
         XCTAssertNotNil(found, "📎 の選択が出ない（\(label)）")
+        try assertShape("📎・\(label)")
         let r = try await countVisible(["mark.attach.row.photo", "mark.attach.row.file"])
         print("測定 📎 [\(label)]: 項目 \(r.total) 個のうち、まるごと見える \(r.visible) 個・シートの高さ \(Int(r.sheetHeight))pt")
-        XCTAssertGreaterThanOrEqual(r.visible, min(3, r.total), "項目が3つより少なく見える（\(label)）")
+        // 📎 は項目が2つ（写真・ファイル）。閉じるは題の帯にあるので、2つとも見えること
+        XCTAssertEqual(r.total, 2, "📎 の項目数が2つではない（\(label)）")
+        XCTAssertEqual(r.visible, 2, "📎 の項目が2つともまるごと見えない（\(label)）")
     }
 }
