@@ -193,6 +193,35 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         XCTAssertEqual(panel.rows.first?.note, "書きかけ")
     }
 
+    /// 鍵をかけた PC の下書き（印・写真）は消え、認証し直しても戻らない。同じ元の id の別の PC は、そのまま残る
+    @MainActor func testLockedPCDraftNoteAndPhotosAreGoneButSameIdOnAnotherPCStays() async throws {
+        let (app, w, linkA, panel) = try await panelFixture([decision("d1")])
+        let linkB = try await addOperable(app, w, machineOf("B"))
+        linkB.emit(.message(snapshot([decision("d1")])))
+        try await waitLine(#line) { app.store.items.count == 2 }
+        let png = Data([1, 2, 3])
+        app.answers.setDraft(Draft(options: ["o1"], images: [png]), for: "A~d1")
+        app.answers.setDraft(Draft(options: ["o1"], images: [png]), for: "B~d1")
+        let bIds = app.answers.draft(for: "B~d1").imageIds
+        XCTAssertEqual(panel.rows.first { $0.id == "A~d1" }?.note, "書きかけ", "前提: A に印がある")
+        XCTAssertEqual(panel.rows.first { $0.id == "B~d1" }?.note, "書きかけ", "前提: B に印がある")
+        linkA.emit(.message(jmsg("operate_expired")))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .headingsOnly }
+        XCTAssertNil(panel.rows.first { $0.id == "A~d1" }?.note, "鍵の後、A の印は無い")
+        XCTAssertFalse(app.answers.hasUnsentDraft(for: "A~d1"))
+        XCTAssertTrue(app.answers.draft(for: "A~d1").imageIds.isEmpty, "鍵の後、A の写真は残らない")
+        XCTAssertEqual(app.answers.draft(for: "B~d1").imageIds, bIds, "B の写真の id は初めと同じ")
+        XCTAssertEqual(panel.rows.first { $0.id == "B~d1" }?.note, "書きかけ")
+        let signed = w.key.signing.calls
+        app.unlockTapped()
+        try await waitLine(#line) { w.key.signing.calls == signed + 1 && count(linkA, "operate") >= 1 }
+        linkA.emit(.message(jmsg("operate_ok")))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .operable }
+        XCTAssertNil(panel.rows.first { $0.id == "A~d1" }?.note, "認証し直した後も、A の印は戻らない")
+        XCTAssertTrue(app.answers.draft(for: "A~d1").imageIds.isEmpty, "認証し直した後も、A の写真は戻らない")
+        XCTAssertEqual(app.answers.draft(for: "B~d1").imageIds, bIds)
+    }
+
     /// 鍵の行の見出しは、本文の先頭を使わない（題が空でも、詳細と同じ「エージェントの質問」）
     @MainActor func testLockedRowHeadingNeverUsesTheBody() async throws {
         let (_, _, _, panel) = try await panelFixture([decision("x1", extra: [
