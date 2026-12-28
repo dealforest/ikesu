@@ -8,7 +8,7 @@ import IkesuLink
 import IkesuProtocol
 
 /// 帯の中に出した状態の区画が、帯の高さ 48 の中（上下の余白 2 を除く 44）に収まり、ボタンの高さが 28 以上、
-/// 3つの当たり（mark.screen.hit.*）が 44 以上のままかを、窓の幅（359・360・361・430）と文字の大きさを変えながら確かめる。
+/// 3つの当たり（mark.screen.hit.*）が 44 以上のままかを、窓の幅（374・375・376・430）と文字の大きさを変えながら確かめる。
 /// 状態は2つ: 「回線が切れました」（ボタン無し）と「再接続しました」（「顔・指紋で操作再開」のボタン）。PC 名は短い物と長い物。
 /// 落ちた組み合わせは、すべて1つの失敗にまとめて書き出す。
 @MainActor final class ScreenBarStatusLayoutTests: XCTestCase {
@@ -77,7 +77,7 @@ import IkesuProtocol
         return view.convert(view.bounds, to: window)
     }
 
-    /// 組み合わせを1つ測って、落ちた所を失敗の文に書き出す。帯に状態が出るのは、幅 360 以上・文字が xLarge より小さい時だけ
+    /// 組み合わせを1つ測って、落ちた所を失敗の文に書き出す。帯に状態が出るのは、幅 375 以上・文字が xLarge より小さい時だけ
     private func measureCase(_ window: UIWindow, width: CGFloat, size: UIContentSizeCategory, label: String,
                              expectBarStatus: Bool, failures: inout [String]) async {
         window.frame = CGRect(x: 0, y: 0, width: width, height: 800)
@@ -105,9 +105,31 @@ import IkesuProtocol
         guard expectBarStatus else { return }
         if space.height > 44 { failures.append("\(label): 区画の高さ \(space.height) > 44") }
         if let b = button, b.height < 28 { failures.append("\(label): ボタンの高さ \(b.height) < 28") }
+        failures += fitFailures(label: label, space: space, button: button)
     }
 
-    /// 1つの状態・1つの文字の大きさで、幅 359・360・361・430 の境を見る（試験を分けて、1つを短く保つ）
+    /// 文とボタンの題が切れないか。切れない時の幅（別の大きさ無しの版）と比べる。題は fixedSize の幅、文は1行の幅の 0.8 まで縮められる
+    private func fitFailures(label: String, space: CGRect, button: CGRect?) -> [String] {
+        guard let result = models.screen.status else { return [] }
+        var out: [String] = []
+        if let title = ScreenStatusView.title(for: result.button) {
+            let natural = UIHostingController(rootView: Button(title) {}.buttonStyle(.bordered).controlSize(.small).fixedSize().font(.callout).dynamicTypeSize(.large))
+                .sizeThatFits(in: CGSize(width: 100_000, height: 100_000)).width
+            if let b = button, b.width < natural - 0.5 { out.append("\(label): 題が切れる（必要 \(Int(natural)) / 実際 \(Int(b.width))）") }
+            let line = UIHostingController(rootView: Text(result.text).font(.caption).fixedSize().dynamicTypeSize(.large))
+                .sizeThatFits(in: CGSize(width: 100_000, height: 100_000)).width
+            if space.width < line * 0.8 { out.append("\(label): 文が切れる（必要 \(Int(line * 0.8)) / 区画 \(Int(space.width))）") }
+        } else {
+            let two = UIHostingController(rootView: Text("あ\nあ").font(.caption).dynamicTypeSize(.large))
+                .sizeThatFits(in: CGSize(width: 100_000, height: 100_000)).height
+            let h = UIHostingController(rootView: Text(result.text).font(.caption).fixedSize(horizontal: false, vertical: true).frame(width: space.width / 0.8).dynamicTypeSize(.large))
+                .sizeThatFits(in: CGSize(width: space.width / 0.8, height: 100_000)).height
+            if h > two + 1 { out.append("\(label): 文が2行に収まらない（高さ \(Int(h)) / 2行 \(Int(two))）") }
+        }
+        return out
+    }
+
+    /// 1つの状態・1つの文字の大きさで、幅 374・375・376・430 の境を見る（試験を分けて、1つを短く保つ）
     private func runBoundary(state: String, size: UIContentSizeCategory) async throws {
         var failures: [String] = []
         let name = "とても長い PC の名前 " + String(repeating: "あ", count: 40)
@@ -116,9 +138,9 @@ import IkesuProtocol
         try await openScreenWithLastScreen()
         try await disconnect()
         if state == "操作再開" { try await reconnectLocked() }
-        for width in [CGFloat(359), 360, 361, 430] {
+        for width in [CGFloat(374), 375, 376, 430] {
             await measureCase(window, width: width, size: size, label: "\(state) 幅\(Int(width)) \(size.rawValue)",
-                              expectBarStatus: width >= 360 && size == .large, failures: &failures)
+                              expectBarStatus: width >= 375 && size == .large, failures: &failures)
         }
         window.isHidden = true
         XCTAssertTrue(failures.isEmpty, "落ちた組み合わせ:\n" + failures.joined(separator: "\n"))
@@ -217,5 +239,4 @@ import IkesuProtocol
         }
         window.isHidden = true
         XCTAssertTrue(failures.isEmpty, "落ちた組み合わせ:\n" + failures.joined(separator: "\n"))
-    }
-}
+    }}
