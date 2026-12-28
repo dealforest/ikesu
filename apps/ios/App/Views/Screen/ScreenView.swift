@@ -38,6 +38,8 @@ struct ScreenView: View {
     @State var toolbarWidth: CGFloat = 0
     /// 上の帯（エラー・保存先・状態）の高さ。中央の状態の文を、帯の下へずらすのに使う
     @State var bannersHeight: CGFloat = 0
+    /// 端末（TerminalContainer）の高さ。上の帯は、この半分までしか広がらない（低い窓で、端末を覆い過ぎないように）
+    @State var terminalHeight: CGFloat = 0
     @Environment(\.dynamicTypeSize) private var typeSize
     /// 状態を帯に出すか。幅 360 以上で、文字が xLarge より小さい時だけ（この範囲で、区画が 44 に収まる。xLarge 以上は端末の上端）
     var statusInBar: Bool { typeSize < .xLarge && toolbarWidth >= 360 }
