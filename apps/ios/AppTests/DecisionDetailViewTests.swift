@@ -970,6 +970,61 @@ import IkesuFeatures
         app.ui.banner = nil
     }
 
+    /// 横向き（窓 667×375・縦の大きさの区分が compact）: 狭い幅の詳細 + 1,000字の帯。帯は 1/3 + 余白以下、帯の下に本文が 100 以上、「閉じる」は帯の中
+    func testBandInLandscapeLeavesBodyAndKeepsClose() async throws {
+        let (app, _, _, panel, voice) = try await fixture([longDecisionItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        app.setDecisionsShown(true)
+        ScreenModel(app: app).panelLayoutChanged(shown: true, compactWidth: true)
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice)
+            .frame(width: 667, height: 375)
+            .background(TestMark(id: "test.area"))
+            .environment(\.dynamicTypeSize, .large)
+            .environment(\.verticalSizeClass, .compact))
+        defer { window.isHidden = true }
+        window.frame = CGRect(x: 0, y: 0, width: 667, height: 375)
+        window.layoutIfNeeded()
+        _ = await testMarkAppears("mark.decisions.answer", in: window)
+        app.ui.banner = UIState.Banner(text: String(repeating: "送信中だった回答が届いたか分かりません。", count: 60), source: nil, kind: .other)
+        let bandRaw = await testMarkAppears("mark.decisions.banner.detail", in: window)
+        let band = try XCTUnwrap(bandRaw, "横向き: 帯が出ない")
+        await settle()
+        let bandFrame = frameIn(band, window)
+        XCTAssertLessThanOrEqual(bandFrame.height, 375 / 3 + 20, "横向き: 帯が 1/3 + 余白を超えた（\(bandFrame.height)）")
+        let closeRaw = await testMarkAppears("mark.decisions.banner.close", in: window)
+        let close = try XCTUnwrap(closeRaw)
+        XCTAssertTrue(bandFrame.insetBy(dx: -1, dy: -1).contains(frameIn(close, window)), "横向き: 「閉じる」が帯の外にある")
+        let answer = try XCTUnwrap(frameNow("mark.decisions.answer", in: window))
+        let gap = answer.minY - bandFrame.maxY
+        XCTAssertGreaterThanOrEqual(gap, 100, "横向き: 帯の下に本文が 100 残らない（残り \(gap)）")
+    }
+
+    /// 最大の文字（accessibility5）: 本文を一番下まで送ると、回答するの行が窓の中に入り、帯の下にある（回答の行は本文の最後に置かれる）
+    func testAnswerReachableAtLargestTextAfterScrollingBody() async throws {
+        let (app, _, _, panel, voice) = try await fixture([longDecisionItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        app.setDecisionsShown(true)
+        ScreenModel(app: app).panelLayoutChanged(shown: true, compactWidth: true)
+        let window = try mountDetail(app, panel, voice, height: 800, size: .accessibility5)
+        defer { window.isHidden = true }
+        _ = await testMarkAppears("mark.decisions.answer", in: window)
+        app.ui.banner = UIState.Banner(text: String(repeating: "送信中だった回答が届いたか分かりません。", count: 60), source: nil, kind: .other)
+        let bandRaw = await testMarkAppears("mark.decisions.banner.detail", in: window)
+        let band = try XCTUnwrap(bandRaw)
+        await settle()
+        // 本文を送る: 帯の中の scroll 以外で、一番長い scroll を、一番下まで送る
+        let scrolls = findViews(in: window) { $0 is UIScrollView }.compactMap { $0 as? UIScrollView }
+            .filter { !frameIn(band, window).contains(frameIn($0, window).insetBy(dx: 2, dy: 2)) }
+            .sorted { $0.contentSize.height > $1.contentSize.height }
+        let body = try XCTUnwrap(scrolls.first, "本文を送る scroll が無い")
+        body.setContentOffset(CGPoint(x: 0, y: max(0, body.contentSize.height - body.bounds.height)), animated: false)
+        body.layoutIfNeeded()
+        await settle()
+        let answer = try XCTUnwrap(frameNow("mark.decisions.answer", in: window), "回答するの行が出ていない")
+        XCTAssertTrue(window.bounds.contains(answer), "本文を一番下まで送っても、回答するが窓の外にある \(answer) 窓 \(window.bounds)")
+        XCTAssertGreaterThanOrEqual(answer.minY, frameIn(band, window).maxY, "回答するが帯と重なる")
+    }
+
     /// 窓の中から、条件に合う view を全部集める（深さ優先）
     private func findViews(in window: UIWindow, where match: (UIView) -> Bool) -> [UIView] {
         var result: [UIView] = []
