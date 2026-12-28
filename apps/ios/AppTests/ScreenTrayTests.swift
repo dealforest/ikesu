@@ -214,6 +214,79 @@ import IkesuProtocol
         }
     }
 
+    // MARK: 「キーボードを閉じる」
+
+    /// 「キーボードを閉じる」の当たりは幅 44・高さ 28 以上（HIG の最小）。取っ手とも、下のキーとも重ならない（別の区画）
+    func testKeyboardHideHasAtLeastTwentyEightPointTargetBesideTheHandle() async throws {
+        let m = models!
+        m.keys.open = true
+        window = try mountForTest(ExtraKeysView(keys: m.keys, layout: .rows, hideKeyboard: {}).frame(width: 360))
+        let hideFound = await testMarkAppears("mark.screen.keyboard.hide", in: window)
+        let hide = try XCTUnwrap(hideFound, "閉じるのボタンが出る")
+        let handleFound = await testMarkAppears("mark.screen.keys.handle", in: window)
+        let handle = try XCTUnwrap(handleFound, "取っ手が出る")
+        try await waitFor { self.firstExtraKeyMark(self.window) != nil }
+        let key = try XCTUnwrap(firstExtraKeyMark(window), "下のキーが出る")
+        let hideFrame = hide.convert(hide.bounds, to: window)
+        let handleFrame = handle.convert(handle.bounds, to: window)
+        let keyFrame = key.convert(key.bounds, to: window)
+        XCTAssertGreaterThanOrEqual(hideFrame.width, 44, "閉じるの当たりの幅が 44 未満")
+        XCTAssertGreaterThanOrEqual(hideFrame.height, 28, "閉じるの当たりの高さが 28 未満（HIG の最小）")
+        XCTAssertFalse(hideFrame.intersects(handleFrame), "閉じるの当たりが、取っ手と重なっている（閉じる \(hideFrame)・取っ手 \(handleFrame)）")
+        XCTAssertFalse(hideFrame.intersects(keyFrame), "閉じるの当たりが、下のキーと重なっている（閉じる \(hideFrame)・キー \(keyFrame)）")
+        // 上へ出た分（枠の上端から 1pt 下）は、端末ではなく閉じるの側が受ける
+        let probe = CGPoint(x: hideFrame.midX, y: hideFrame.minY + 1)
+        let hit = window.hitTest(probe, with: nil)
+        let term = findTerminal(window)
+        XCTAssertNotNil(hit, "上へ出た閉じるの当たり（上端から 1pt 下）に、何も当たらない")
+        if let term, let hit { XCTAssertFalse(hit.isDescendant(of: term), "上へ出た閉じるの当たりが、端末に取られている（当たった先: \(type(of: hit))）") }
+    }
+
+    /// 段の高さ（取っ手の段）は、「閉じる」の有無で変わらない（閉じるの当たりは、取っ手の段を広げない）
+    func testHideButtonDoesNotChangeTheBarHeight() async throws {
+        let m = models!
+        for open in [false, true] {
+            m.keys.open = open
+            let closed = try await barHeight(m, hide: false)
+            let shown = try await barHeight(m, hide: true)
+            XCTAssertEqual(shown, closed, accuracy: 0.5, "閉じるの有無で段の高さが変わった（open=\(open)）: 無 \(closed)・有 \(shown)")
+        }
+    }
+
+    private func barHeight(_ m: ScreenModels, hide: Bool) async throws -> CGFloat {
+        window?.isHidden = true
+        window = try mountForTest(ExtraKeysView(keys: m.keys, layout: .rows, hideKeyboard: hide ? {} : nil)
+            .frame(width: 393)
+            .background(TestMark(id: "mark.zz.bar")))
+        let found = await testMarkAppears("mark.zz.bar", in: window)
+        let bar = try XCTUnwrap(found, "段が出る")
+        return bar.convert(bar.bounds, to: window).height
+    }
+
+    /// 盆の下の空き（画面の枠の下から、端末の下まで）は、前（da7804c9）と同じか、それより小さい。
+    /// 前の値は、この試験の窓（393×852 の画面の枠）で前の版を測った数。iPhone: 閉 100・開 238
+    /// （grid-matrix.txt の before から、(25 + 852) − (48 + 729) と (25 + 852) − (48 + 591)）。
+    /// iPad: 閉 126.5・開 264.5（前の版の App を一時に入れて、この窓で測った。grid-matrix の iPad の行は、この窓と座標が違うので使わない）。
+    /// 余白の値（盆の上 0・下 4、取っ手の上 4、外側の空き 0）を守る。戻すと、この試験が落ちる
+    func testBottomAreaIsNoTallerThanBeforeAtPhoneWidth() async throws {
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        let limits: [(open: Bool, limit: CGFloat)] = pad
+            ? [(false, 126.5), (true, 264.5)]
+            : [(false, 100), (true, 238)]
+        for (open, limit) in limits {
+            window?.isHidden = true
+            let m = ScreenModels(app: app)
+            m.keys.open = open
+            window = try mountForTest(screen(m).frame(width: 393, height: 852).ignoresSafeArea().background(TestMark(id: "mark.zz.screen")))
+            let frameFound = await testMarkAppears("mark.zz.screen", in: window)
+            let screenView = try XCTUnwrap(frameFound, "画面が出る")
+            try await waitFor { (self.findTerminal(self.window)?.gridSize.rows ?? 0) > 0 }
+            let term = try XCTUnwrap(findTerminal(window))
+            let bottom = screenView.convert(screenView.bounds, to: window).maxY - term.convert(term.bounds, to: window).maxY
+            XCTAssertLessThanOrEqual(bottom, limit, "下の段が前より高い（開=\(open)）: \(bottom) > \(limit)")
+        }
+    }
+
     /// 縦に並んだ2つのキーは、当たりが 44 ずつ、すき間も重なりも無く切れ目なくつながる（見た目の間は塗りの 2 ずつ）
     func testNeighbouringKeyTargetsAreFortyFourAndTouch() async throws {
         let m = models!
