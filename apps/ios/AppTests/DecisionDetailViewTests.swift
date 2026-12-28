@@ -373,7 +373,8 @@ import IkesuFeatures
         let rowBefore = try XCTUnwrap(rowBeforeFound, "前提: d2 の行が窓にある（目印: \(seen)・件数: \(app.store.items.count)）")
         link.emit(.message(jmsg("snapshot", ["decisions": .array([decisionItem("d0"), decisionItem("d1"), decisionItem("d2")])])))
         try await waitFor { app.store.items.count == 3 }
-        await quiet()
+        let inserted = await testMarkAppears("mark.decisions.rowid.A~d0", in: window)
+        XCTAssertNotNil(inserted, "対照: 先頭に新しい行が描かれた（描かれる前の古い画面を見ていない）")
         let rowAfterFound = findViews(in: window) { $0.accessibilityIdentifier == "mark.decisions.rowid.A~d2" }.first
         let rowAfter = try XCTUnwrap(rowAfterFound, "d2 の行が、まだ窓にある")
         XCTAssertTrue(rowAfter === rowBefore, "上に1件入っても、d2 の行は作り直されない")
