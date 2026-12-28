@@ -34,10 +34,11 @@ final class S01PairingTests: E2ECase {
         scan.tap()
 
         // 3. 名前と指紋の確認。指紋は bridge が出したものと同じ
-        let confirm = app.alerts.buttons["pairing.confirm"].firstMatch
+        let confirm = app.buttons["pairing.confirm"].firstMatch
         XCTAssertTrue(waitHittable(confirm, timeout: 20), "名前と指紋の確認（pairing.confirm）が出ない。理由の文: \(element(app, "pairing.error").exists ? element(app, "pairing.error").label : "無い")")
-        XCTAssertTrue(alertShows(app, "PC の名前: A"), "確認に PC の名前（A）が出ない")
-        XCTAssertTrue(alertShows(app, "鍵の指紋: \(pairing.fingerprint)"),
+        XCTAssertEqual(app.buttons.matching(identifier: "pairing.confirm").count, 1, "肯定のボタンが1つでない")
+        XCTAssertTrue(app.staticTexts["A"].exists, "確認に PC の名前（A）が出ない")
+        XCTAssertTrue(app.staticTexts[pairing.fingerprint].exists,
                       "確認の指紋が、bridge の出した指紋（\(pairing.fingerprint)）と違う")
         confirm.tap()
 
@@ -50,9 +51,9 @@ final class S01PairingTests: E2ECase {
         let pressable = app.buttons.allElementsBoundByIndex.filter { $0.isHittable }.map { $0.label }
         XCTAssertEqual(pressable, ["やめる"], "6桁の画面で押せるボタンが「やめる」だけでない: \(pressable)")
         // 後ろの設定の「閉じる」は、登録の途中は押せない（シートの下でも、押せない状態のまま）
-        let closeBehind = app.descendants(matching: .any)["settings.close"]
-        XCTAssertTrue(closeBehind.exists, "設定の「閉じる」（settings.close）が、登録の途中に見えない")
-        XCTAssertFalse(closeBehind.isEnabled, "登録の途中なのに、設定の「閉じる」が押せる")
+        // 登録の途中は、設定の「閉じる」を出さない（取り消しは帯の左の「やめる」1つ）
+        XCTAssertFalse(app.descendants(matching: .any)["settings.close"].exists, "登録の途中に、設定の「閉じる」が見える")
+        XCTAssertEqual(app.buttons.matching(identifier: "pairing.cancel").count, 1, "取り消しが帯の左の1つでない")
         let confirmed = try fixtures.bridge.run(["pair-confirm", "A", digits])
         XCTAssertEqual(confirmed.rc, 0, "pair-confirm A が失敗: \(confirmed.err)")
         let result = try XCTUnwrap(lastJSONObject(confirmed.out), "pair-confirm の結果が JSON で返らない: \(confirmed.out)")
@@ -156,10 +157,10 @@ final class S01PairingTests: E2ECase {
         addLink.tap()
 
         // 4. 指紋の確認。確認の文に B の指紋が出る
-        let confirm = app.alerts.buttons["pairing.confirm"].firstMatch
+        let confirm = app.buttons["pairing.confirm"].firstMatch
         XCTAssertTrue(waitHittable(confirm, timeout: 20), "指紋の確認（pairing.confirm）が出ない")
-        XCTAssertTrue(alertShows(app, "B を追加しますか"), "確認の題に B が出ない")
-        XCTAssertTrue(alertShows(app, "PC の鍵の指紋: \(bridgeFingerprint)"), "確認に B の指紋（\(bridgeFingerprint)）が出ない")
+        XCTAssertTrue(faceShows(app, "B を追加しますか"), "確認の題に B が出ない")
+        XCTAssertTrue(app.staticTexts[bridgeFingerprint].exists, "確認に B の指紋（\(bridgeFingerprint)）が出ない")
         confirm.tap()
 
         // 5. 設定を閉じ、両方の PC が一覧に出て、どちらもつながっている（「（未接続）」が無い）
@@ -217,7 +218,7 @@ final class S01PairingTests: E2ECase {
             let error = element(app, "settings.linkError")
             XCTAssertTrue(error.waitForExistence(timeout: 10), "\(name): 理由の文（settings.linkError）が出ない")
             XCTAssertTrue(waitLabel(error, equals: expected), "\(name): 理由の文が違う: \(error.label)")
-            XCTAssertFalse(app.alerts.buttons["pairing.confirm"].exists, "\(name): 確認へ進んでしまった")
+            XCTAssertFalse(app.buttons["pairing.confirm"].exists, "\(name): 確認へ進んでしまった")
         }
 
         // 3. QR: 条件ごとに、QR で追加（差し込み口が文字を渡す）。断った理由の文は、表のとおり
@@ -250,9 +251,9 @@ final class S01PairingTests: E2ECase {
 
     // MARK: 試験の中だけで使う助け
 
-    /// 確認のダイアログ（alert）の中に、ある文字が出ている
-    private func alertShows(_ app: XCUIApplication, _ text: String) -> Bool {
-        app.alerts.firstMatch.descendants(matching: .any)
+    /// 照合の面（画面の中）に、ある文字が出ている
+    private func faceShows(_ app: XCUIApplication, _ text: String) -> Bool {
+        app.descendants(matching: .any)
             .containing(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.exists
     }
 

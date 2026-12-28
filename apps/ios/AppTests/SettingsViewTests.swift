@@ -21,8 +21,9 @@ private struct RemovableSettings: View {
 /// 接続情報の欄を窓に載せる形。欄の @FocusState は、ここが持つ（SettingsView と同じ置き方）
 private struct ManualLinkForm: View {
     let settings: SettingsModel
+    let pairing: PairingModel
     @FocusState private var focused: Bool
-    var body: some View { Form { ManualLinkView(settings: settings, focus: $focused) } }
+    var body: some View { Form { ManualLinkView(settings: settings, pairing: pairing, focus: $focused) } }
 }
 
 /// 設定の画面（SettingsView と、その部品）を窓に載せて見る試験。画面の文字は AppTests からは読めないので、
@@ -201,11 +202,11 @@ private struct ManualLinkForm: View {
     /// 一覧の部品（PC の行・外す）と、貼り付けの欄は、空の状態でも、断られた後でも載る
     func testMachineAndManualViewsMount() throws {
         let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
-        let (_, settings, _) = makeScreen(key)
+        let (_, settings, pairing) = makeScreen(key)
         settings.pasted("断られる文字")
         let list = try mountForTest(Form { MachineListView(settings: settings) })
         defer { list.isHidden = true }
-        let manual = try mountForTest(ManualLinkForm(settings: settings))
+        let manual = try mountForTest(ManualLinkForm(settings: settings, pairing: pairing))
         defer { manual.isHidden = true }
         XCTAssertNotNil(list.rootViewController)
         XCTAssertNotNil(manual.rootViewController)
