@@ -29,10 +29,13 @@ struct PairingCheck: View {
                     .font(.title2.bold())
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityFocused($titleFocused)
+                // 名前は項目名と値を1つの要素に読ませる（読み上げは「PC の名前、A」）。指紋は選べるので、組にしない
                 VStack(alignment: .leading, spacing: 4) {
                     Text("PC の名前").font(.footnote).foregroundStyle(.secondary)
                     Text(name).font(.body)
                 }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("pairing.check.name")
                 VStack(alignment: .leading, spacing: 4) {
                     Text("鍵の指紋").font(.footnote).foregroundStyle(.secondary)
                     Text(fingerprint)
@@ -40,6 +43,7 @@ struct PairingCheck: View {
                         .foregroundStyle(.primary)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("pairing.check.fingerprint")
                 }
                 Text(note).font(.footnote).foregroundStyle(.secondary)
                 Button {

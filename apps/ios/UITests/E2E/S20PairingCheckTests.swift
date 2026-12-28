@@ -43,8 +43,7 @@ final class S20PairingCheckTests: E2ECase {
         XCTAssertTrue(waitHittable(confirm, timeout: 20), "名前と指紋の確認（pairing.confirm）が出ない")
         XCTAssertEqual(app.buttons.matching(identifier: "pairing.confirm").count, 1, "肯定のボタンが1つでない")
         XCTAssertTrue(faceShows(app, "この PC を登録しますか"), "照合の題が出ない")
-        XCTAssertTrue(app.staticTexts["A"].exists, "照合に PC の名前（A）が出ない")
-        XCTAssertTrue(app.staticTexts[pairing.fingerprint].exists, "照合の指紋が、bridge の指紋（\(pairing.fingerprint)）と違う")
+        XCTAssertEqual(pairingCheckProblems(app, name: "A", fingerprint: pairing.fingerprint), [], "照合の名前・指紋が合わない")
         XCTAssertFalse(app.descendants(matching: .any)["settings.close"].exists, "照合の途中に、設定の「閉じる」が見える")
 
         // 4. 下へ払っても閉じない（照合の面はまだ出ている）

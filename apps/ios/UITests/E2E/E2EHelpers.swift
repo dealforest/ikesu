@@ -109,3 +109,23 @@ func answeredOptionID(_ out: String) -> String? {
     }
     return nil
 }
+
+/// 照合の面の「PC の名前」と「鍵の指紋」を、項目名と値の組で確かめる。合わない所を文にして返す（空なら合っている）
+@MainActor func pairingCheckProblems(_ app: XCUIApplication, name: String, fingerprint: String) -> [String] {
+    var problems: [String] = []
+    let nameItem = element(app, "pairing.check.name")
+    if !nameItem.exists {
+        problems.append("PC の名前の要素（pairing.check.name）が無い")
+    } else if !(nameItem.label.contains("PC の名前") && nameItem.label.contains(name)) {
+        problems.append("PC の名前の要素が「PC の名前」と「\(name)」の組でない: \(nameItem.label)")
+    }
+    let fingerprintItem = element(app, "pairing.check.fingerprint")
+    if !fingerprintItem.exists {
+        problems.append("鍵の指紋の要素（pairing.check.fingerprint）が無い")
+    } else if fingerprintItem.label != fingerprint {
+        problems.append("鍵の指紋が違う: \(fingerprintItem.label)（期待: \(fingerprint)）")
+    }
+    if !app.staticTexts["鍵の指紋"].exists { problems.append("項目名「鍵の指紋」が無い") }
+    if !app.staticTexts["PC の名前"].exists { problems.append("項目名「PC の名前」が無い") }
+    return problems
+}

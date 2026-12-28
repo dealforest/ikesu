@@ -37,9 +37,7 @@ final class S01PairingTests: E2ECase {
         let confirm = app.buttons["pairing.confirm"].firstMatch
         XCTAssertTrue(waitHittable(confirm, timeout: 20), "名前と指紋の確認（pairing.confirm）が出ない。理由の文: \(element(app, "pairing.error").exists ? element(app, "pairing.error").label : "無い")")
         XCTAssertEqual(app.buttons.matching(identifier: "pairing.confirm").count, 1, "肯定のボタンが1つでない")
-        XCTAssertTrue(app.staticTexts["A"].exists, "確認に PC の名前（A）が出ない")
-        XCTAssertTrue(app.staticTexts[pairing.fingerprint].exists,
-                      "確認の指紋が、bridge の出した指紋（\(pairing.fingerprint)）と違う")
+        XCTAssertEqual(pairingCheckProblems(app, name: "A", fingerprint: pairing.fingerprint), [], "照合の名前・指紋が合わない")
         confirm.tap()
 
         // 4. 6桁が出る。端末では押さず（ボタンは「やめる」だけ）、6桁を pairhelper へ渡す
@@ -160,7 +158,8 @@ final class S01PairingTests: E2ECase {
         let confirm = app.buttons["pairing.confirm"].firstMatch
         XCTAssertTrue(waitHittable(confirm, timeout: 20), "指紋の確認（pairing.confirm）が出ない")
         XCTAssertTrue(faceShows(app, "B を追加しますか"), "確認の題に B が出ない")
-        XCTAssertTrue(app.staticTexts[bridgeFingerprint].exists, "確認に B の指紋（\(bridgeFingerprint)）が出ない")
+        XCTAssertEqual(pairingCheckProblems(app, name: "B", fingerprint: bridgeFingerprint), [], "貼り付けの照合の名前・指紋が合わない")
+        XCTAssertEqual(app.buttons.matching(identifier: "pairing.confirm").count, 1, "貼り付けの照合の肯定が1つでない")
         confirm.tap()
 
         // 5. 設定を閉じ、両方の PC が一覧に出て、どちらもつながっている（「（未接続）」が無い）
