@@ -85,7 +85,7 @@ struct DecisionDetailView: View {
                                 .background(TestMark(id: "mark.decisions.failure"))
                                 .id("decisions.failure")
                         }
-                        if !barPinned { answerButtons }   // 固定しない時だけ、本文の末尾に出す
+                        if !barPinned { answerButtons(glass: false) }   // 固定しない時だけ、本文の末尾に出す
                     }
                     // 固定しない時は、取得の表示・知らせの高さの分だけ、末尾を上へ上げる（末尾まで動かしても、ボタンが重ねる物の下に隠れないように）
                     if !barPinned && detail.reservedMargin > 0 {
@@ -290,41 +290,51 @@ struct DecisionDetailView: View {
                     .accessibilityIdentifier("decisions.summary")
                     .background(TestMark(id: "mark.decisions.summary"))
             }
-            answerButtons
+            answerButtons(glass: true)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
     }
 
-    /// 2つのボタン。入る幅なら横に並べ、入らなければ縦に並べる（バーと本文の末尾が、同じこの部品を使う）
-    private var answerButtons: some View {
+    /// 2つのボタン。入る幅なら横に並べ、入らなければ縦に並べる（バーと本文の末尾が、同じこの部品を使う）。glass は固定している時
+    private func answerButtons(glass: Bool) -> some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) { answerButton; laterButton }
-            VStack(alignment: .leading, spacing: 10) { answerButton; laterButton }
+            HStack(spacing: 10) { answerButton(glass: glass); laterButton(glass: glass) }
+            VStack(alignment: .leading, spacing: 10) { answerButton(glass: glass); laterButton(glass: glass) }
         }
     }
 
-    private var answerButton: some View {
-        Button {
+    /// 「回答する」。押せて、録音・画像の読み込みが終わっている時だけ目立たせる（strong）。処理中は目立たせず、押すと今の理由の知らせが出る（押せなくはしない）
+    @ViewBuilder
+    private func answerButton(glass: Bool) -> some View {
+        let busy = voice.owner == .comment(decisionId: detail.decisionId) || detail.attachmentLoading
+        let strong = detail.canAnswer && !busy
+        let base = Button {
             detail.answer(voiceBusy: voice.owner == .comment(decisionId: detail.decisionId))
         } label: {
             Text(detail.answerLabel)
                 .font(.headline)
-                .foregroundStyle(detail.canAnswer ? Color.onAccent : Color.secondary)   // 緑の地の上の文字（黒）
+                .foregroundStyle(strong ? Color("OnAccent") : Color.primary)
                 .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.borderedProminent)
         .disabled(!detail.canAnswer)
         .accessibilityIdentifier("decisions.answer")
         .background(TestMark(id: "mark.decisions.answer"))
+        switch (glass, strong) {
+        case (true, true): base.buttonStyle(.glassProminent)
+        case (true, false): base.buttonStyle(.glass)
+        case (false, true): base.buttonStyle(.borderedProminent)
+        case (false, false): base.buttonStyle(.bordered)   // 本文の末尾でも、処理中・送れない時は目立たせない
+        }
     }
 
-    private var laterButton: some View {
-        Button("あとで") { detail.later() }
-            .buttonStyle(.bordered)
+    @ViewBuilder
+    private func laterButton(glass: Bool) -> some View {
+        let base = Button("あとで") { detail.later() }
             .disabled(!detail.canLater)
             .accessibilityIdentifier("decisions.later")
             .background(TestMark(id: "mark.decisions.later"))
+        if glass { base.buttonStyle(.glass) } else { base.buttonStyle(.bordered) }
     }
 }
 
