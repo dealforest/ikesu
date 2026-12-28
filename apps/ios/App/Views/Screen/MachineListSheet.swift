@@ -13,14 +13,21 @@ struct MachineListSheet: View {
     let input: InputLineModel
     let voice: VoiceModel
     @State private var pending: Pending?
-    @AccessibilityFocusState private var messageFocused: Bool
+    /// 読み上げの焦点の先: 確かめの文、または押した PC の行（「やめる」の後に戻る先）
+    @AccessibilityFocusState private var focus: FocusTarget?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    /// 確かめの状態。from = 押した時に見ていた PC、to = 押された行の PC
+    /// 確かめの状態。from = 押した時に見ていた PC、to = 押された行の PC、text = 押した時に見せていた文（替わったかを比べる）
     struct Pending: Equatable {
         let from: String?
         let to: String
+        let text: String
+    }
+
+    enum FocusTarget: Hashable {
+        case message
+        case row(String)
     }
 
     var body: some View {
@@ -36,6 +43,15 @@ struct MachineListSheet: View {
                 }
         }
         .background(TestMark(id: "mark.screen.machines"))
+        // 確かめの材料が替わった時は、確かめが今も成り立つかを見て、成り立たなければ消す（後で文が入っても復活させない）
+        .onChange(of: input.text) { _, _ in dropStaleConfirm() }
+        .onChange(of: voiceOnScreen) { _, _ in dropStaleConfirm() }
+        .onChange(of: app.screen.source) { _, _ in dropStaleConfirm() }
+    }
+
+    /// 確かめが成り立たなくなった（見ている PC が替わった・行き先が消えた・文が無くなった）時は、確かめを消す
+    private func dropStaleConfirm() {
+        if pending != nil, !confirmIsLive { pending = nil }
     }
 
     /// 中身（目印は、この外側に付ける）
@@ -46,7 +62,7 @@ struct MachineListSheet: View {
                     Section {
                         ForEach(screen.machineChoices) { machine in
                             row(machine)
-                            if let p = pending, p.to == machine.id {
+                            if let p = pending, p.to == machine.id, confirmIsLive {
                                 confirmRows(p, proxy: proxy)
                             }
                         }
@@ -63,22 +79,23 @@ struct MachineListSheet: View {
                 }
             }
             .contentMargins(.top, 8, for: .scrollContent)
-            .onChange(of: pending) { _, now in
-                guard now != nil else { return }
-                messageFocused = true   // 読み上げの焦点は、確かめの文へ（1回）
-                if reduceMotion {
-                    proxy.scrollTo(MachineListSheet.confirmID)
-                } else {
-                    withAnimation { proxy.scrollTo(MachineListSheet.confirmID) }
-                }
-            }
-            .onChange(of: app.screen.source) { _, _ in
-                pending = nil   // 見ている PC が替わった（片付けや登録の外し）時は、確かめを消す
-            }
         }
     }
 
-    static let confirmID = "machines.confirm"
+    static let cancelID = "machines.cancel"
+
+    /// 確かめが今も成り立つか: 見ている PC が押した時のまま・行き先が一覧にある・消える物がまだある
+    private var confirmIsLive: Bool {
+        guard let p = pending else { return false }
+        return app.screen.source == p.from
+            && screen.machineChoices.contains { $0.id == p.to }
+            && liveMessage != nil
+    }
+
+    /// 今の確かめの文（今実際に消える物だけ）。何も消えない時は nil
+    private var liveMessage: String? {
+        MachineSwitch.confirmMessage(inputText: input.text, voiceOnScreen: voiceOnScreen)
+    }
 
     /// 今の PC の行。今見ている PC には、チェックの印を付ける
     private func row(_ machine: ScreenModel.MachineChoice) -> some View {
@@ -99,6 +116,7 @@ struct MachineListSheet: View {
         .accessibilityValue(countText(machine) ?? "")
         .accessibilityAddTraits(machine.isCurrent ? .isSelected : [])
         .accessibilityIdentifier("screen.machine.\(machine.name)")
+        .accessibilityFocused($focus, equals: .row(machine.name))
         .background(TestMark(id: "mark.screen.machines.row.\(machine.name)"))
     }
 
@@ -113,7 +131,7 @@ struct MachineListSheet: View {
             if let text = countText(machine) {
                 Text(text)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)   // ボタンの中では、.secondary は強調色を薄めた色になり、読めなくなるため（確かめの文と同じ灰色）
                     .accessibilityHidden(true)   // 読み上げは、行の値（accessibilityValue）で言う
                     .background(TestMark(id: "mark.screen.machine.count"))
             }
@@ -128,22 +146,23 @@ struct MachineListSheet: View {
 
     /// 行を押した時。今見ている PC、または確かめる物が無ければ、そのまま替える（今と同じ）。残っていれば、替えずに確かめを出す
     private func press(_ machine: ScreenModel.MachineChoice) {
-        if !machine.isCurrent, MachineSwitch.confirmMessage(inputText: input.text, voiceOnScreen: voiceOnScreen) != nil {
-            pending = Pending(from: app.screen.source, to: machine.id)
+        if !machine.isCurrent, let text = liveMessage {
+            pending = Pending(from: app.screen.source, to: machine.id, text: text)
         } else {
             app.selectMachine(id: machine.id)
         }
     }
 
-    /// 確かめの3つの行（文・切り替える・やめる）。文は、今実際に消える物だけ。切り替える・やめるは、別々の行
+    /// 確かめの3つの行（文・切り替える・やめる）。文は、今実際に消える物だけ。切り替える・やめるは、別々の行。
+    /// 送り先は最後の行（「やめる」）。見えていれば動かない（押した行と文は、その上に続いているので見える）
     @ViewBuilder private func confirmRows(_ p: Pending, proxy: ScrollViewProxy) -> some View {
-        if let message = MachineSwitch.confirmMessage(inputText: input.text, voiceOnScreen: voiceOnScreen) {
+        if let message = liveMessage {
             Text(message)
                 .foregroundStyle(.secondary)
-                .accessibilityFocused($messageFocused)
-                .id(MachineListSheet.confirmID)
+                .accessibilityFocused($focus, equals: .message)
+                .onAppear { focus = .message }   // 文の行ができてから焦点を移す（できる前に指定しない）
                 .background(TestMark(id: "mark.screen.machines.confirm.message", text: message))
-            Button {
+            Button(role: .destructive) {
                 confirm(p)
             } label: {
                 Text("切り替える")
@@ -152,17 +171,30 @@ struct MachineListSheet: View {
             .background(TestMark(id: "mark.screen.machines.confirm"))
             Button {
                 pending = nil
+                focus = .row(p.to)   // 押した PC の行へ、焦点を戻す
             } label: {
                 Text("やめる")
             }
             .accessibilityIdentifier("screen.machines.cancel")
             .background(TestMark(id: "mark.screen.machines.cancel"))
+            .id(MachineListSheet.cancelID)
+            .onAppear {
+                if reduceMotion {
+                    proxy.scrollTo(MachineListSheet.cancelID)
+                } else {
+                    withAnimation { proxy.scrollTo(MachineListSheet.cancelID) }
+                }
+            }
         }
     }
 
-    /// 「切り替える」: 今も同じ PC を見ていて、行き先がまだ一覧にある時だけ替える。違えば、確かめを消すだけ。
-    /// 注: 試験では、onChange が先に消し、欄の文字・声も PC が替わると消えるので、この `from` の比べだけを外しても落ちない（二重の守り）
+    /// 「切り替える」: 押した時に見せていた文と今の文が同じで、今も同じ PC を見ていて、行き先がまだ一覧にある時だけ替える。
+    /// 文が替わっていれば（録音が入った直後など）替えず、新しい文の確かめを出したままにする。別の行の確かめに替わっていれば、何もしない。
+    /// 注: 試験では、onChange が先に確かめを消すので、この `from` の比べだけを外しても落ちない（二重の守り）
     private func confirm(_ p: Pending) {
+        guard pending == p else { return }
+        guard let now = liveMessage else { pending = nil; return }
+        guard now == p.text else { pending = Pending(from: p.from, to: p.to, text: now); return }
         pending = nil
         guard app.screen.source == p.from, screen.machineChoices.contains(where: { $0.id == p.to }) else { return }
         app.selectMachine(id: p.to)
