@@ -141,6 +141,12 @@ final class S15SettingsTests: E2ECase {
         XCTAssertTrue(waitHittable(decisionRow(app, title: "S4 判断"), timeout: 10), "新しく作った判断待ち（S4 判断）の見出しが一覧に出ない")
         XCTAssertTrue(banner.exists, "断られた帯が「戻る」を隠して、一覧から消えた")
         XCTAssertEqual(biometryLineCount(f), logBefore + 1, "断られた後、つなぎ直すたびに自動で署名をくり返した")
+
+        // 14: 帯の「閉じる」を本当に押すと、帯が消える（一覧に残る物は、ほかに無い）
+        let close = element(app, "decisions.banner.close")
+        XCTAssertTrue(waitHittable(close, timeout: 10), "帯の「閉じる」（decisions.banner.close）が押せない")
+        close.tap()
+        XCTAssertTrue(waitUntil(within: 10) { !banner.exists }, "「閉じる」を押しても、帯が消えない")
     }
 
     // MARK: 試験の中だけの道具
