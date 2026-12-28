@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# 配布ビルドの検査（設計 9.4 の3）。0（3つのビルドの終了値）と 1〜6 を全部流し、1つでも破っていれば最後に 1 で終わる。
+# 配布ビルドの検査（設計 9.4 の3）。0（3つのビルドの終了値）と 1〜7 を全部流し、1つでも破っていれば最後に 1 で終わる。
 # 読めない・動かない（ファイルが無い、道具が失敗した）は、その場で非 0 で終わる。
 #
 # 使い方: check-release.sh [--binary F] [--sim-binary F] [--device-build-log F] [--plist F]
-#                          [--settings-file F] [--allowlist F]
-# 省略すると、この作業フォルダで実際にビルドする（0・4〜6）。引数は、試験（test_check_release.sh）が
+#                          [--settings-file F] [--debug-settings-file F] [--archs "arm64 arm64e"] [--allowlist F]
+# 省略すると、この作業フォルダで実際にビルドする（0・4〜7）。引数は、試験（test_check_release.sh）が
 # ビルドの出力を差し替えて判定の文字だけを試すためのもの。外から渡した製品・ログには、その終了値を
 # --release-rc・--sim-rc・--device-uitest-rc で渡す（渡さなければ、その判定は失敗）。
 #
@@ -17,7 +17,7 @@ ROOT="$(cd "$HERE/.." && pwd)"
 cd "$ROOT"
 
 OUT=.build/release-check
-BIN=""; SIMBIN=""; DEVLOG=""; PLIST=""; SETTINGS=""; ALLOWLIST="$HERE/log-allowlist.txt"
+BIN=""; SIMBIN=""; DEVLOG=""; PLIST=""; SETTINGS=""; DEBUG_SETTINGS=""; ARCHS=""; ALLOWLIST="$HERE/log-allowlist.txt"
 # 3つのビルドの終了値。ビルドを流した時は、実際の終了値で上書きする。外から製品・ログを渡した時は、
 # この引数で渡す（渡さなければ、その判定は失敗になる＝通さない）。
 RC_REL=""; RC_SIM=""; RC_DEV=""
@@ -29,6 +29,8 @@ while [ "$#" -gt 0 ]; do
     --device-build-log) DEVLOG="$2" ;;
     --plist) PLIST="$2" ;;
     --settings-file) SETTINGS="$2" ;;
+    --debug-settings-file) DEBUG_SETTINGS="$2" ;;
+    --archs) ARCHS="$2" ;;
     --allowlist) ALLOWLIST="$2" ;;
     --release-rc) RC_REL="$2" ;;
     --sim-rc) RC_SIM="$2" ;;
@@ -57,6 +59,12 @@ if [ -z "$SETTINGS" ]; then
   rm -f "$SETTINGS"
   [ -f Ikesu.xcodeproj/project.pbxproj ] || { echo "失敗: Ikesu.xcodeproj が無い（check.sh r1 は先に作る）" >&2; exit 1; }
   xcodebuild -showBuildSettings -project Ikesu.xcodeproj -target Ikesu -configuration Release > "$SETTINGS"
+fi
+if [ -z "$DEBUG_SETTINGS" ]; then
+  DEBUG_SETTINGS="$OUT/debug-settings.txt"
+  rm -f "$DEBUG_SETTINGS"
+  [ -f Ikesu.xcodeproj/project.pbxproj ] || { echo "失敗: Ikesu.xcodeproj が無い（check.sh r1 は先に作る）" >&2; exit 1; }
+  xcodebuild -showBuildSettings -project Ikesu.xcodeproj -target Ikesu -configuration Debug > "$DEBUG_SETTINGS"
 fi
 
 # 作る。失敗してもここでは止めない（終了値と製品の有無で判定する）。終了値は、そのビルドの .rc に書く
@@ -105,6 +113,8 @@ fi
 [ -n "$BIN" ] || BIN="$OUT/device/Build/Products/Release-iphoneos/Ikesu.app/Ikesu"
 [ -n "$SIMBIN" ] || SIMBIN="$OUT/sim/Build/Products/UITest-iphonesimulator/Ikesu.app/Ikesu"
 APPDIR="$(dirname "$BIN")"
+# できた実行ファイルが、どの形（arm64・arm64e）で作られているか。読めなければ空（7c が落とす）
+[ -n "$ARCHS" ] || ARCHS="$(lipo -archs "$BIN" 2>/dev/null || true)"
 [ -n "$PLIST" ] || PLIST="$APPDIR/Info.plist"
 
 # ---------------------------------------------------------------- 検索の道具
@@ -523,6 +533,42 @@ check_6_device_uitest() {
   fi
 }
 
+# ---------------------------------------------------------------- 7 Enhanced Security（メモリを壊す攻撃への守り）
+
+# 設定・権限・arm64e は、1つ欠けても組み立ては通り、守りだけが黙って外れる。できたものまで見る。
+# 値は、Xcode が権限を足した時に入れる物と同じ（ハードウェアのメモリの印付けは、対応する実機で試していないので入れない）。
+check_7_enhanced_security() {
+  local ent key want got
+  if [ "$(setting_line ENABLE_ENHANCED_SECURITY "$SETTINGS" || true)" != YES ]; then
+    fail 7a "Release で Enhanced Security が有効になっていない（Local.xcconfig で外していないかも見る）"
+  fi
+  ent="$(cat "$OUT/release-entitlements-path.txt")"
+  if [ -z "$ent" ]; then
+    fail 7b "Release に権限のファイルが付いていない（Local.xcconfig で外していないかも見る）"
+  elif [ -f "$ent" ]; then   # 読めない時は 5c が落とす
+    while read -r key want; do
+      got="$(plutil -extract "${key//./\\.}" raw -o - "$ent" 2>/dev/null || true)"
+      if [ "$got" != "$want" ]; then fail 7b "権限のファイルの値が違う: ${key}（要る値: ${want}）"; fi
+    done <<'KEYS'
+com.apple.security.hardened-process true
+com.apple.security.hardened-process.dyld-ro true
+com.apple.security.hardened-process.enhanced-security-version-string 2
+com.apple.security.hardened-process.hardened-heap true
+com.apple.security.hardened-process.platform-restrictions-string 2
+KEYS
+  fi
+  case " $ARCHS " in
+    *" arm64e "*) ;;
+    *) fail 7c "配布の実行ファイルに arm64e が無い（形: ${ARCHS:-読めない}）" ;;
+  esac
+  # 権限は、有料の開発チームでだけ署名できる。Debug に付くと、無料のアカウントの人が実機に入れられなくなる
+  if ! got="$(setting_line PRODUCT_BUNDLE_IDENTIFIER "$DEBUG_SETTINGS")" || [ -z "$got" ]; then
+    fail 7e "Debug の設定が読めない（Bundle ID の行が無い）: $DEBUG_SETTINGS"
+  elif [ -n "$(setting_line CODE_SIGN_ENTITLEMENTS "$DEBUG_SETTINGS" || true)" ]; then
+    fail 7d "Debug に権限のファイルが付いている（無料のアカウントで、実機に入れられなくなる）"
+  fi
+}
+
 check_0_builds
 check_1_sources
 check_2_records
@@ -530,9 +576,10 @@ check_3_settings
 check_4_binaries
 check_5_plist_and_bundle
 check_6_device_uitest
+check_7_enhanced_security
 
 if [ "$FAILS" -gt 0 ]; then
   echo "配布ビルドの検査: 失敗 $FAILS 件" >&2
   exit 1
 fi
-echo "配布ビルドの検査: 1〜6 が通った"
+echo "配布ビルドの検査: 1〜7 が通った"
