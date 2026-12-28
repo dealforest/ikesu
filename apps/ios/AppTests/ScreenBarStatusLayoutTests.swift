@@ -128,6 +128,7 @@ import IkesuProtocol
     func testCutOffStatusAtXLargeText() async throws { try await runBoundary(state: "切れた", size: .extraLarge) }
     func testResumeStatusAtLargeText() async throws { try await runBoundary(state: "操作再開", size: .large) }
     func testResumeStatusAtXLargeText() async throws { try await runBoundary(state: "操作再開", size: .extraLarge) }
+
     /// 判断待ちの1件（一覧の項目）。件数だけを使う試験で使う
     private func decisionItem(_ id: String) -> JSONValue {
         .object([
@@ -156,16 +157,65 @@ import IkesuProtocol
         XCTAssertTrue(failures.isEmpty, "落ちた件数:\n" + failures.joined(separator: "\n"))
     }
 
-    /// 状態が切れた・操作再開と変わっても、端末の大きさは変わらない（screen_resize を送らない）
+    /// 窓の中の端末（TerminalHostView）を探す（深さ優先）
+    private func findTerminal(_ view: UIView) -> TerminalHostView? {
+        if let t = view as? TerminalHostView { return t }
+        for sub in view.subviews { if let t = findTerminal(sub) { return t } }
+        return nil
+    }
+
+    /// 状態が切れた・操作再開と変わっても、端末の列と行は変わらない。つなぎ直した後の送り（screen_open・screen_resize）も同じ大きさ
     func testStatusChangesDoNotResizeTheTerminal() async throws {
         try await prepare(machine: "a")
         let window = try mountScreen(category: .large)
         try await openScreenWithLastScreen()
-        let resizes = { self.link.sent.filter { $0["type"]?.stringValue == "screen_resize" }.count }
-        let before = resizes()
+        guard let term = findTerminal(window) else { return XCTFail("端末が見つからない") }
+        // 大きさは、レイアウトの後に決まる（状態が変わったら、配置し直して落ち着くまで待つ）
+        func settledGrid() async -> (cols: Int, rows: Int, size: CGSize) {
+            window.layoutIfNeeded()
+            try? await Task.sleep(for: .milliseconds(300))
+            return (term.gridSize.cols, term.gridSize.rows, term.convert(term.bounds, to: window).size)
+        }
+        let connected = await settledGrid()
         try await disconnect()
+        let cut = await settledGrid()
         try await reconnectLocked()
+        let resumed = await settledGrid()
         window.isHidden = true
-        XCTAssertEqual(resizes(), before, "状態の変化で screen_resize を送っている")
+        XCTAssertEqual(cut.cols, connected.cols, "切れた時に列が変わった")
+        XCTAssertEqual(cut.rows, connected.rows, "切れた時に行が変わった")
+        XCTAssertEqual(resumed.cols, connected.cols, "操作再開の時に列が変わった")
+        XCTAssertEqual(resumed.rows, connected.rows, "操作再開の時に行が変わった")
+        XCTAssertEqual(cut.size, connected.size, "切れた時に端末の大きさ（pt）が変わった")
+        XCTAssertEqual(resumed.size, connected.size, "操作再開の時に端末の大きさ（pt）が変わった")
+        let sizes = world.links.made[1].sent.compactMap { m -> (Int, Int)? in
+            guard let type = m["type"]?.stringValue, type == "screen_open" || type == "screen_resize",
+                  let cols = m["cols"]?.intValue, let rows = m["rows"]?.intValue else { return nil }
+            return (Int(cols), Int(rows))
+        }
+        for size in sizes {
+            XCTAssertEqual(size.0, connected.cols, "つなぎ直した後の送りの列")
+            XCTAssertEqual(size.1, connected.rows, "つなぎ直した後の送りの行")
+        }
+    }    /// 上の帯（文字が大きくて、状態を帯の外へ出す時）は、端末の半分までしか広がらず、中身が短い時は中身の高さだけ
+    func testTopBannersStayWithinHalfTheTerminal() async throws {
+        try await prepare(machine: "a")
+        let window = try mountScreen(category: .extraLarge)
+        try await openScreenWithLastScreen()
+        try await disconnect()
+        var failures: [String] = []
+        for height in [CGFloat(800), 320] {
+            window.frame = CGRect(x: 0, y: 0, width: 390, height: height)
+            window.layoutIfNeeded()
+            try? await Task.sleep(for: .milliseconds(300))
+            guard let banners = await frame("mark.screen.banners", in: window), let term = findTerminal(window) else {
+                failures.append("高さ \(Int(height)): 目印が出ない"); continue
+            }
+            let termH = term.convert(term.bounds, to: window).height
+            if banners.height > termH / 2 + 0.5 { failures.append("高さ \(Int(height)): 帯 \(Int(banners.height)) > 端末の半分 \(Int(termH / 2))") }
+            if banners.height > 200 { failures.append("高さ \(Int(height)): 帯 \(Int(banners.height)) が、中身より広い") }
+        }
+        window.isHidden = true
+        XCTAssertTrue(failures.isEmpty, "落ちた組み合わせ:\n" + failures.joined(separator: "\n"))
     }
 }
