@@ -112,8 +112,11 @@ extension ScreenView {
             }
             .simultaneousGesture(
                 MagnifyGesture()
-                    .onChanged { touch.pinchChanged(scale: Double($0.magnification)) }
-                    .onEnded { _ in touch.pinchEnded() },
+                    .onEnded { value in
+                        // 途中（onChanged）は送らない。回転などで面が途中で消えても、倍率が残らないように、終わりだけ渡す
+                        touch.pinchChanged(scale: Double(value.magnification))
+                        touch.pinchEnded()
+                    },
                 isEnabled: !app.screen.displayable
             )
         }
