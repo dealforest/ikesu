@@ -55,6 +55,7 @@ import IkesuProtocol
         let window = try mountScreen()
         defer { window.isHidden = true }
         let none = await testElementAppears("screen.bell", in: window)
+        XCTAssertNotNil(none, "判断待ちが無くても、ベルはある")
         XCTAssertEqual(none?.accessibilityValue ?? "", "", "判断待ちが無い時は、件数を付けない")
         link.emit(.message(jmsg("snapshot", ["decisions": .array([bellItem("d0"), bellItem("d1")])])))
         try await waitFor { self.app.store.items.count == 2 }
