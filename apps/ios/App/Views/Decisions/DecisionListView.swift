@@ -20,6 +20,8 @@ struct DecisionListView: View {
             }
             if rows.isEmpty {
                 ContentUnavailableView("判断待ちはありません", systemImage: "checkmark.circle")
+                    .modifier(WideRowBackground(wide: wide))
+                    .listRowBackground(Color.clear)   // 押せる物に見える箱にしない（0件の文だけを置く）
             } else {
                 ForEach(indexedRows(rows)) { keyed in
                     Button {
@@ -69,7 +71,7 @@ private struct WideRowBackground: ViewModifier {
 
     func body(content: Content) -> some View {
         if wide {
-            content.listRowBackground(Color(uiColor: .tertiarySystemBackground))
+            content.listRowBackground(Color(uiColor: .tertiarySystemBackground).background(TestMark(id: "mark.decisions.rowbox")))
         } else {
             content
         }

@@ -947,6 +947,21 @@ import IkesuFeatures
         XCTAssertEqual(list.backgroundColor?.cgColor.alpha ?? 0, 0, accuracy: 0.01, "一覧が自分の地を持っている")
     }
 
+    /// 広い幅の0件: 「判断待ちはありません」は、押せる行の箱（1段明るい地）の中に入らない。1件の時は、その箱が出る（対照）
+    /// 壊し方: 0件の行に listRowBackground(Color.clear) を付けない（箱が出て落ちる）
+    func testWideEmptyStateHasNoRowBox() async throws {
+        let (app, _, _, panel, voice) = try await fixture([])
+        let emptyWindow = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice).frame(width: 1024, height: 800))
+        defer { emptyWindow.isHidden = true }
+        let absent = await testMarkStaysAbsent("mark.decisions.rowbox", for: .seconds(1), in: emptyWindow)
+        XCTAssertTrue(absent, "0件の文が、押せる行の箱の中に入っている")
+        let (app2, _, _, panel2, voice2) = try await fixture([decisionItem("d0")])
+        let oneWindow = try mountForTest(DecisionsPanel(app: app2, panel: panel2, voice: voice2).frame(width: 1024, height: 800))
+        defer { oneWindow.isHidden = true }
+        let box = await testMarkAppears("mark.decisions.rowbox", in: oneWindow)
+        XCTAssertNotNil(box, "対照: 1件の行には、1段明るい箱が出る")
+    }
+
     /// 狭い幅: 詳細を出したままでも、一覧に戻っても、エラーの帯は窓の中に見え、回答のボタンより上にある。「閉じる」で消える
     /// 壊し方: 詳細の側の帯を外すと、詳細の時に帯が出ず落ちる
     func testNarrowBannerShowsOnDetailAndListAboveAnswerAndCloses() async throws {
