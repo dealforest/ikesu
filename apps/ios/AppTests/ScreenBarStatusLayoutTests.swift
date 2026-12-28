@@ -471,4 +471,67 @@ import IkesuProtocol
         XCTAssertLessThanOrEqual(b.height, termRect.height / 2 + 0.5, "上の帯が端末の半分を超えた")
         XCTAssertLessThanOrEqual(p.height, termRect.height / 2 + 0.5, "途中の文字が端末の半分を超えた")
     }
+
+    /// 未登録で長いエラーが出ても、「設定を開く」は届く（縦・横の2つ）。
+    /// (i) 案内の見える範囲は 44 以上の高さで、上の帯と交わらない。(ii) 下の端まで送ると、ボタンが見える範囲に入り、真ん中を端末が取らない。(iii) エラーを消した後も同じ
+    func testUnregisteredLongErrorKeepsTheCentreButtonReachable() async throws {
+        var failures: [String] = []
+        for (label, size, compact) in [("縦 390×800", CGSize(width: 390, height: 800), false),
+                                       ("横 667×375", CGSize(width: 667, height: 375), true)] {
+            let (a, w) = startedApp()
+            app = a
+            world = w
+            models = ScreenModels(app: a)
+            let m = models!
+            let screen = ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
+                                    files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
+                                    touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
+            let root = compact ? AnyView(screen.environment(\.verticalSizeClass, .compact)) : AnyView(screen)
+            let window = try mountForTest(root, category: .large)
+            window.frame = CGRect(origin: .zero, size: size)
+            window.layoutIfNeeded()
+            try await waitFor { self.models.screen.status?.place == .center && self.models.screen.status?.button == .openSettings }
+            app.ui.banner = UIState.Banner(text: String(repeating: "長い知らせ。", count: 200), source: nil, kind: .key)
+            window.layoutIfNeeded()
+            let before = await reachFailures(window, label: label + "・エラーあり")
+            app.dismissBanner()
+            try await waitFor { self.app.ui.banner == nil }
+            let after = await reachFailures(window, label: label + "・エラーを消した後")
+            window.isHidden = true
+            failures += before + after
+        }
+        XCTAssertTrue(failures.isEmpty, "\n" + failures.joined(separator: "\n"))
+    }
+
+    /// 案内の見える範囲（一番近い UIScrollView）と、ボタン・帯の位置を見て、落ちた所を返す
+    private func reachFailures(_ window: UIWindow, label: String) async -> [String] {
+        var out: [String] = []
+        guard let term = findTerminal(window) else { return ["\(label): 端末が見つからない"] }
+        let termRect = await settledTerminal(window, term)
+        _ = termRect
+        guard let buttonMark = findMarks("mark.screen.centerButton", in: window).first else {
+            return ["\(label): 設定を開くボタンが出ない"]
+        }
+        var up: UIView? = buttonMark.superview
+        while let v = up, !(v is UIScrollView) { up = v.superview }
+        guard let scroll = up as? UIScrollView else { return ["\(label): 案内の ScrollView が見つからない"] }
+        let visible = scroll.convert(scroll.bounds, to: window)
+        if visible.height < 44 { out.append("\(label): 案内の見える範囲が 44 より低い（\(Int(visible.height))）") }
+        if let banners = await frame("mark.screen.banners", in: window), banners.intersects(visible) {
+            out.append("\(label): 案内の見える範囲が上の帯と交わる")
+        }
+        // 下の端まで送る。ボタンが見える範囲に入り、ボタンの真ん中を端末が取らない
+        scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x,
+                                        y: max(0, scroll.contentSize.height - scroll.bounds.height)), animated: false)
+        window.layoutIfNeeded()
+        if let button = await frame("mark.screen.centerButton", in: window) {
+            let visibleNow = scroll.convert(scroll.bounds, to: window)
+            if !visibleNow.contains(button) { out.append("\(label): 下まで送っても、ボタンが見える範囲に入らない") }
+            let hit = window.hitTest(CGPoint(x: button.midX, y: button.midY), with: nil)
+            if hit?.isDescendant(of: term) ?? false { out.append("\(label): ボタンの真ん中を端末が取っている") }
+        } else {
+            out.append("\(label): 下まで送った後、ボタンが出ない")
+        }
+        return out
+    }
 }
