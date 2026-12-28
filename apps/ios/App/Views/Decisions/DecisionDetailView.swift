@@ -42,6 +42,12 @@ struct DecisionDetailView: View {
     }
     /// 余白に数える知らせの高さ。高さを測り終えていて（visibleHeight > 0）、固定していない時だけ。ほかは 0
     private var marginNotice: Double { visibleHeight > 0 && !barPinned ? noticeHeight : 0 }
+    /// 失敗の文の移動の合図: 文と、止めた回数の組。鍵がかかっている時と、失敗の文が無い時は nil（動かさない）
+    private struct FailureTarget: Equatable { let message: String; let notice: Int }
+    private var failureTarget: FailureTarget? {
+        guard !detail.locked, case .failed(let message) = detail.status else { return nil }
+        return FailureTarget(message: message, notice: detail.failureNotice)
+    }
     private var barPinned: Bool {
         AnswerBar.pinned(visibleHeight: visibleHeight, accessibilitySize: typeSize.isAccessibilitySize)
     }
@@ -89,8 +95,9 @@ struct DecisionDetailView: View {
                 .padding()
             }
             .scrollDismissesKeyboard(.interactively)
-            .onChange(of: detail.status) { _, new in     // 失敗の文が出たら、そこまで動かす
-                if case .failed = new { withAnimation { proxy.scrollTo("decisions.failure", anchor: .bottom) } }
+            .onChange(of: failureTarget) { _, new in     // 失敗の文が出た時と、押し直して止めた時（文が同じでも回数が変わる）に、そこまで動かす。文が消えた・鍵がかかった時（nil）は動かさない
+                guard new != nil else { return }
+                withAnimation { proxy.scrollTo("decisions.failure", anchor: .bottom) }
             }
         }
         // safeAreaBar は使わない: 自動で付く「端をぼかす効果」が、キーボードの動きと重なると、終わりの合図を1つ落とす（UI テストが待ち続けて止まる）

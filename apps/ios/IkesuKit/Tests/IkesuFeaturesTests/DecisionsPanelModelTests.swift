@@ -102,6 +102,12 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
     return try XCTUnwrap(panel.detail)
 }
 
+/// 「回答する」を押す（U0 の c）。送る中身が無い下書きは PC へ送る前に止まるので、空の時だけ選択肢 o1 を入れる（中身のある下書きは変えない）。空のまま押す試験は、d.answer(voiceBusy: false) を直に呼ぶ
+@MainActor private func answerWithDefault(_ d: DecisionDetailModel) {
+    if d.draft.isBlank { d.draft = Draft(options: ["o1"]) }
+    d.answer(voiceBusy: false)
+}
+
 @MainActor final class DecisionsPanelModelTests: XCTestCase {
     // MARK: 一覧（rows・count・未接続の一覧）
 
@@ -143,6 +149,37 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         let (app, _, _, panel) = try await panelFixture([decision("x1")])
         XCTAssertEqual(panel.rows.map(\.locked), app.store.items.map { app.connections.isLocked($0) })
         XCTAssertEqual(panel.rows.map(\.locked), [false], "操作できて本文がある行は、鍵がかかっていない")
+    }
+
+    /// 0件の文は、つながりの状態で4通りに分かれる（0台は今の文）。「つながっていない」は disconnectedNote と同じ判定
+    @MainActor func testEmptyNoteWithNoMachinesIsTheOldSentence() async throws {
+        let (app, _) = startedApp()
+        let panel = DecisionsPanelModel(app: app)
+        XCTAssertEqual(panel.emptyNote, "判断待ちはありません")
+    }
+
+    @MainActor func testEmptyNoteWhenEveryMachineIsConnected() async throws {
+        let (app, w) = startedApp()
+        _ = try await addHandshaken(app, w, machineOf("A"))
+        let panel = DecisionsPanelModel(app: app)
+        XCTAssertEqual(panel.emptyNote, "判断待ちはありません")
+    }
+
+    @MainActor func testEmptyNoteWhenNoMachineIsConnected() async throws {
+        let (app, _) = startedApp()
+        try app.addMachine(machineOf("A"))
+        let panel = DecisionsPanelModel(app: app)
+        XCTAssertEqual(panel.emptyNote, "まだ判断待ちを確認できません")
+    }
+
+    @MainActor func testEmptyNoteWhenSomeMachinesAreNotConnected() async throws {
+        let (app, w) = startedApp()
+        _ = try await addHandshaken(app, w, machineOf("A"))
+        try app.addMachine(machineOf("B"))
+        try await waitLine(#line) { w.links.made.count == 2 }
+        let panel = DecisionsPanelModel(app: app)
+        XCTAssertEqual(panel.emptyNote, "接続済みの PC に判断待ちはありません")
+        XCTAssertEqual(panel.disconnectedNote, "未接続: PC B", "同じ判定で、未接続の名前は変わらない")
     }
 
     @MainActor func testDisconnectedNoteNamesOnlyUnconnectedMachinesInListOrder() async throws {
@@ -297,7 +334,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         let (app, _, link, panel) = try await panelFixture([decision("d1")])
         app.setDecisionsShown(true)
         let d = try openDetail(panel, "A~d1")
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         let seq = lastSequence(link)
         link.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("answered")])))
@@ -314,7 +351,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         let (app, _, link, panel) = try await panelFixture([decision("d1")])
         app.setDecisionsShown(true)
         let d = try openDetail(panel, "A~d1")
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         let seq = lastSequence(link)
         link.emit(.message(snapshot([])))
@@ -332,7 +369,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         let (app, _, link, panel) = try await panelFixture([decision("d1"), decision("d2")])
         app.setDecisionsShown(true)
         let d = try openDetail(panel, "A~d1")
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered")])))
         link.emit(.message(snapshot([decision("d2")])))
@@ -345,7 +382,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         app.setDecisionsShown(true)
         _ = try openDetail(panel, "A~d1")
         let x = try XCTUnwrap(panel.detail)
-        x.answer(voiceBusy: false)
+        answerWithDefault(x)
         try await waitLine(#line) { count(link, "answer") == 1 }
         panel.closeDetail()
         panel.open(id: "A~d2")
@@ -359,7 +396,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         let (app, _, link, panel) = try await panelFixture([decision("d1")])
         app.setDecisionsShown(true)
         let d = try openDetail(panel, "A~d1")
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered_elsewhere")])))
         try await waitLine(#line) { app.ui.toast == "ほかの窓口で回答されました" }
@@ -373,7 +410,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         let (app, _, link, panel) = try await panelFixture([decision("d1"), decision("d2")])
         app.setDecisionsShown(true)
         let d = try openDetail(panel, "A~d1")
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered")])))
         try await waitLine(#line) { panel.answeredHere }
@@ -390,7 +427,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         let (app, _, link, panel) = try await panelFixture([decision("d1")])
         app.setDecisionsShown(true)
         let d = try openDetail(panel, "A~d1")
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         app.ui.showSettings = true   // 設定が出ている（PanelClose.afterAnswer の settingsVisible）
         link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered")])))
@@ -405,7 +442,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         let (app, _, link, panel) = try await panelFixture([decision("d1"), decision("d2")])
         app.setDecisionsShown(true)
         let d = try openDetail(panel, "A~d1")
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         let seq = lastSequence(link)
         app.setDecisionsShown(false)   // 結果の前にパネルを閉じる
@@ -483,7 +520,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
     @MainActor func testStateFailedRowsAllowAnswerAgain() async throws {
         let (app, _, link, panel) = try await panelFixture([decision("d1")])
         let d = try openDetail(panel, "A~d1")
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("failed"), "message": .string("回答が空です")])))
         try await waitLine(#line) { app.ui.toast == "回答が空です" }
@@ -499,7 +536,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
     @MainActor func testFailedTextIsGoneAfterLockAndReopen() async throws {
         let (app, w, link, panel) = try await panelFixture([decision("d1")])
         let d = try openDetail(panel, "A~d1")
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("failed"), "message": .string("PC だけが知る文")])))
         try await waitLine(#line) { d.status == .failed("PC だけが知る文") }
@@ -521,7 +558,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
     @MainActor func testAnsweredSurvivesLockAndUnlock() async throws {
         let (app, w, link, panel) = try await panelFixture([decision("d1")])
         let d = try openDetail(panel, "A~d1")
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered")])))
         try await waitLine(#line) { d.status == .answered }
@@ -540,7 +577,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
     @MainActor func testStateSendingRowsAllLockedExceptLater() async throws {
         let (_, _, link, panel) = try await panelFixture([decision("d1")])
         let d = try openDetail(panel, "A~d1")
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         XCTAssertEqual(d.status, .sending)
         XCTAssertFalse(d.canEdit)
@@ -553,7 +590,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
     @MainActor func testStateAwaitingReconnectRowsLikeSending() async throws {
         let (app, _, link, panel) = try await panelFixture([decision("d1")])
         let d = try openDetail(panel, "A~d1")
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         XCTAssertEqual(app.answers.awaitReconnect(source: "A"), 1)
         XCTAssertEqual(d.status, .awaitingReconnect)
@@ -567,7 +604,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
     @MainActor func testStateUnknownRowsOfferCheckButNoEdit() async throws {
         let (_, _, link, panel) = try await panelFixture([decision("d1")])
         let d = try openDetail(panel, "A~d1")
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         let seq = lastSequence(link)
         link.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("unknown"), "message": .string("保存結果を確認できません")])))
@@ -582,7 +619,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
     @MainActor func testStateAnsweredRowsAllLockedAndNoSecondAnswer() async throws {
         let (_, _, link, panel) = try await panelFixture([decision("d1")])
         let d = try openDetail(panel, "A~d1")
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered")])))
         try await waitLine(#line) { d.status == .answered }
@@ -591,8 +628,8 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         XCTAssertFalse(d.canAnswer)
         XCTAssertFalse(d.canStartVoice)
         XCTAssertFalse(d.canLater)
-        d.answer(voiceBusy: false)
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
+        answerWithDefault(d)
         await settle()
         XCTAssertEqual(count(link, "answer"), 1, "もう一度押しても、2通目は出ない")
     }
@@ -600,12 +637,13 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
     @MainActor func testSendingDraftChangesAreIgnored() async throws {
         let (_, _, link, panel) = try await panelFixture([decision("d1")])
         let d = try openDetail(panel, "A~d1")
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         let before = d.draft
-        d.toggle(option: "o1")
+        d.toggle(option: "o2")
+        XCTAssertEqual(d.draft, before, "送信中は、選ぶ操作で下書きが変わらない")
         d.draft = Draft(options: ["o2"], text: "変えた")
-        XCTAssertEqual(d.draft, before, "送信中は、下書きが変わらない")
+        XCTAssertEqual(d.draft, before, "送信中は、下書きを直接替えても変わらない")
     }
 
     @MainActor func testLockedHeadingOnlyAllFiveFalseEvenWhenOperable() async throws {
@@ -658,7 +696,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         XCTAssertFalse(d.canLater)
         XCTAssertFalse(d.canAddImage)
         XCTAssertEqual(d.answerLabel, "回答する")
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         await settle()
         XCTAssertEqual(count(link, "answer"), 0)
     }
@@ -710,7 +748,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         XCTAssertEqual(d.draft.options, ["h2"])
         XCTAssertNil(d.openGroup)
         // 既定のまま回答 → 送った options は、選んだ物だけ
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         XCTAssertEqual(answers(link).last?.array("options").map { $0.stringValue ?? "" }, ["h2"])
     }
@@ -729,7 +767,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         d.toggleGroup("g"); d.toggleGroup("k"); XCTAssertEqual(d.openGroup, "k", "別の group を開くと、前は閉じる")
         // canEdit が false の間は、開かない・選ばない（送信中）
         d.toggle(option: "h1")
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         d.toggleGroup("g"); XCTAssertEqual(d.openGroup, "k", "送信中は、toggleGroup で何も変わらない")
         _ = app
@@ -753,20 +791,22 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         XCTAssertEqual(d.draft.options, ["h2", "o9"], "ほかの group の物は、同じ group の選択を外さない")
     }
 
-    @MainActor func testAnswerWithNoSelectionSendsOnce() async throws {
-        let (_, _, link, panel) = try await panelFixture([decision("d1")])
+    /// 何も選ばず・文字も写真も無いまま押すと、PC へ送らず、送信待ちも作らず、失敗の文を出す（U0 の c。PC の「回答が空です」と同じ文）
+    @MainActor func testAnswerWithNoSelectionSendsNothing() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1")])
         let d = try openDetail(panel, "A~d1")
         d.answer(voiceBusy: false)
-        try await waitLine(#line) { count(link, "answer") == 1 }
-        XCTAssertEqual(answers(link)[0].array("options"), [])
-        XCTAssertEqual(d.status, .sending)
+        await settle()
+        XCTAssertEqual(count(link, "answer"), 0)
+        XCTAssertEqual(app.answers.pendingCount, 0)
+        XCTAssertEqual(d.status, .failed("回答が空です"))
     }
 
     @MainActor func testCommentOnlyAnswerSendsOneAnswer() async throws {
         let (app, _, link, panel) = try await panelFixture([decision("d1")])
         let d = try openDetail(panel, "A~d1")
         d.draft = Draft(options: [], text: "コメントだけ")
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         XCTAssertEqual(answers(link)[0].string("text"), "コメントだけ")
         _ = app
@@ -775,7 +815,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
     @MainActor func testAnswerFailedWithEmptyShowsPCTextAndNoSecondTry() async throws {
         let (app, _, link, panel) = try await panelFixture([decision("d1")])
         let d = try openDetail(panel, "A~d1")
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("failed"), "message": .string("回答が空です")])))
         try await waitLine(#line) { app.ui.toast == "回答が空です" }
@@ -787,6 +827,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         let (app, w, link, panel) = try await panelFixture((0...256).map { decision("d\($0)", options: ["o1"]) })
         for i in 0..<256 {
             let item = try XCTUnwrap(app.store.items.first { $0.id == "A~d\(i)" })
+            app.answers.setDraft(Draft(options: ["o1"]), for: item.id)   // 送る中身のある回答を、上限まで積む（空の回答は止まる）
             XCTAssertNotNil(app.answers.submit(decision: item))
         }
         XCTAssertEqual(app.answers.pendingCount, 256)
@@ -794,7 +835,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         panel.open(id: "A~d256")
         let detail = try XCTUnwrap(panel.detail)
         detail.draft.text = "最後の1件"
-        detail.answer(voiceBusy: false)
+        answerWithDefault(detail)
         XCTAssertEqual(detail.status, .failed("結果を待っている回答が多すぎます。先の回答の結果を待ってから、もう一度回答してください"))
         XCTAssertNil(app.ui.toast)
         XCTAssertEqual(w.key.signing.calls, signs)
@@ -803,7 +844,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         XCTAssertTrue(detail.canAnswer, "下書きを変えなくても押し直せる")
         link.emit(.message(jmsg("answer_result", ["sequence": .string(answers(link)[0].string("sequence")), "status": .string("answered")])))
         try await waitLine(#line) { app.answers.pendingCount == 255 }
-        detail.answer(voiceBusy: false)
+        answerWithDefault(detail)
         XCTAssertEqual(detail.status, .awaitingReconnect, "先に待っている回答の後に、順番を待つ")
         XCTAssertEqual(app.answers.pendingCount, 256)
     }
@@ -820,12 +861,12 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
     @MainActor func testUnknownResendsTheSameBytesWithSameSequence() async throws {
         let (_, _, link, panel) = try await panelFixture([decision("d1")])
         let d = try openDetail(panel, "A~d1")
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         let seq = lastSequence(link)
         link.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("unknown"), "message": .string("保存結果を確認できません")])))
         try await waitLine(#line) { d.status == .unknown(sequence: seq) }
-        d.answer(voiceBusy: false)   // 保存状態を確認（同じ sequence で同じバイト列を、もう1通）
+        answerWithDefault(d)   // 保存状態を確認（同じ sequence で同じバイト列を、もう1通）
         try await waitLine(#line) { count(link, "answer") == 2 }
         XCTAssertEqual(answers(link)[1], answers(link)[0], "同じ番号・同じ中身")
         d.retryUnknown()
@@ -835,7 +876,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
     /// 回答の結果が「届いたか分からない」になった詳細（確認待ち）と、その番号
     @MainActor private func unknownDetail(_ link: FakeLink, _ panel: DecisionsPanelModel) async throws -> (DecisionDetailModel, String) {
         let d = try openDetail(panel, "A~d1")
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         let seq = lastSequence(link)
         link.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("unknown"), "message": .string("保存結果を確認できません")])))
@@ -872,7 +913,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         link2.emit(.message(jmsg("operate_ok")))
         try await waitLine(#line) { app.connections.sources["A"]?.auth == .operable }
         d.retryUnknown()
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         XCTAssertEqual(count(link2, "answer"), 0, "閲覧のみの間は、どちらの入口からも送らない")
         XCTAssertEqual(d.status, .unknown(sequence: seq))
         link2.emit(.message(snapshot([decision("d1")])))
@@ -892,7 +933,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         let kept = old.draft
         let now = try openDetail(panel, "A~d2")
         XCTAssertFalse(old.canEdit || old.canAnswer || old.canLater || old.canStartVoice || old.canAddImage)
-        old.answer(voiceBusy: false)
+        answerWithDefault(old)
         old.later()
         old.toggle(option: "h2")
         old.choose(group: "hours", option: "h2")
@@ -1091,7 +1132,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         panel.open(id: "A~d2")
         let y = try XCTUnwrap(panel.detail)
         XCTAssertFalse(y.attachmentLoading)
-        x.answer(voiceBusy: false)
+        answerWithDefault(x)
         x.answer(voiceBusy: true)
         XCTAssertNil(app.ui.toast, "前の詳細からは、写真・声を待つ知らせも出さない")
         held.release(png)
@@ -1128,8 +1169,8 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         async let done: Void = d.addAttachment(load: { await held.load() })
         try await waitLine(#line) { held.isWaiting }
         XCTAssertTrue(d.attachmentLoading)
-        d.answer(voiceBusy: false)
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
+        answerWithDefault(d)
         XCTAssertEqual(app.ui.toast, "写真を読み込み終わってから送ってください")
         await settle()
         XCTAssertEqual(count(link, "answer"), 0)
@@ -1137,7 +1178,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         held.release(pngData())
         await done
         XCTAssertFalse(d.attachmentLoading)
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         XCTAssertEqual(answers(link)[0].array("images").count, 1, "読み終えた写真を含めて送る")
     }
@@ -1152,13 +1193,13 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         h1.release(pngData())
         try await waitLine(#line) { d.draft.images.count == 1 }
         XCTAssertTrue(d.attachmentLoading, "2つ目が終わるまでは、読み込み中")
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         XCTAssertEqual(app.ui.toast, "写真を読み込み終わってから送ってください")
         h2.release(nil)
         _ = await (a, b)
         XCTAssertFalse(d.attachmentLoading)
         XCTAssertEqual(d.attachmentError, "画像を開けません")
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
     }
 
@@ -1178,7 +1219,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
                 try await waitLine(#line) { d.allowText }
             }
             XCTAssertEqual(d.draft.text, "書きかけ", "下書きには残す")
-            d.answer(voiceBusy: false)
+            answerWithDefault(d)
             try await waitLine(#line) { count(link, "answer") == 1 }
             let sent = answers(link)[0]
             XCTAssertEqual(sent.array("options"), [.string("o2")], "選んだ物は送る")
@@ -1243,7 +1284,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         let d = try openDetail(panel, "A~d1")
         await d.addAttachment(load: { nil })
         XCTAssertFalse(d.attachmentLoading)
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         XCTAssertEqual(answers(link)[0].array("images").count, 0)
     }
@@ -1478,7 +1519,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         d.toggle(option: composed)
         XCTAssertEqual(d.draft.options.map { Array($0.utf16) }, [Array(combining.utf16)], "押した方だけが外れる")
         d.toggle(option: composed)
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         let sent = try XCTUnwrap(answers(link).first).array("options").map { value -> [UInt16] in
             if case .string(let id) = value { return Array(id.utf16) }
@@ -1564,7 +1605,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         panel.open(id: "A~d1")
         let d = try XCTUnwrap(panel.detail)
         d.toggle(option: "o1")
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         try await waitLine(#line) { answers(link).count == 1 }
         link.emit(.message(snapshot([decision("d2")])))
         try await waitLine(#line) { app.store.ids == ["A~d2"] }
@@ -1658,10 +1699,43 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         XCTAssertEqual(current.attachmentError, "カメラが許可されていません。設定アプリで、ikesu のカメラを許可してください。")
     }
 
+    /// 空のまま2回押すと、失敗の回数が2になる（同じ文のままでも、押したことが分かる）。送った通は0
+    @MainActor func testFailureNoticeCountsEveryStoppedEmptyPress() async throws {
+        let (_, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        XCTAssertEqual(d.failureNotice, 0)
+        d.answer(voiceBusy: false)
+        d.answer(voiceBusy: false)
+        await settle()
+        XCTAssertEqual(d.failureNotice, 2)
+        XCTAssertEqual(count(link, "answer"), 0)
+    }
+
+    /// 送れた回答は、失敗の回数を増やさない
+    @MainActor func testFailureNoticeNotCountedWhenSent() async throws {
+        let (_, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        answerWithDefault(d)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        XCTAssertEqual(d.failureNotice, 0)
+    }
+
+    /// つながっていない間の押下は、送らず、失敗の回数も増やさない（操作できない時は、押せない物として何もしない）
+    @MainActor func testFailureNoticeNotCountedWhileDisconnected() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        link.finish(LinkClose(kind: .timeout))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
+        d.answer(voiceBusy: false)
+        await settle()
+        XCTAssertEqual(d.failureNotice, 0)
+        XCTAssertEqual(count(link, "answer"), 0)
+    }
+
     @MainActor func testAnswerWithUnknownWhileNotOperableSaysNothing() async throws {
         let (app, _, link, panel) = try await panelFixture([decision("d1")])
         let d = try openDetail(panel, "A~d1")
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         let seq = lastSequence(link)
         link.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("unknown"), "message": .string("保存結果を確認できません")])))
@@ -1669,7 +1743,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         link.finish(LinkClose(kind: .timeout))
         try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
         let before = app.ui.toast
-        d.answer(voiceBusy: false)   // つながっていないので、何も送らず、知らせも出さない
+        answerWithDefault(d)   // つながっていないので、何も送らず、知らせも出さない
         await settle()
         XCTAssertEqual(app.ui.toast, before, "保存状態の確認は、押せない間は知らせも出さない")
         XCTAssertEqual(count(link, "answer"), 1)
@@ -1679,7 +1753,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
     @MainActor func testLaterIsIgnoredAfterAnswered() async throws {
         let (app, _, link, panel) = try await panelFixture([decision("d1")])
         let d = try openDetail(panel, "A~d1")
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered")])))
         try await waitLine(#line) { d.status == .answered }
@@ -1705,10 +1779,10 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         let (app, _, link, panel) = try await panelFixture([decision("d1"), decision("d2")])
         app.setDecisionsShown(true)
         let d1 = try openDetail(panel, "A~d1")
-        d1.answer(voiceBusy: false)
+        answerWithDefault(d1)
         try await waitLine(#line) { count(link, "answer") == 1 }
         let d2 = try openDetail(panel, "A~d2")
-        d2.answer(voiceBusy: false)
+        answerWithDefault(d2)
         try await waitLine(#line) { count(link, "answer") == 2 }
         link.emit(.message(snapshot([])))   // 両方とも一覧から消える（送った時の中身は残る）
         try await waitLine(#line) { app.store.items.isEmpty }
@@ -1738,7 +1812,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         app.setDecisionsShown(true)
         let d = try openDetail(panel, "A~d1")
         d.toggle(option: "o2")
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         link.emit(.message(snapshot([])))   // 回答の後で、判断待ちが無い snapshot
         try await waitLine(#line) { app.store.items.isEmpty }
@@ -1775,7 +1849,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         let (_, _, link, panel) = try await panelFixture([decision("d1")])
         let d = try openDetail(panel, "A~d1")
         await d.addAttachment(load: { pngData() })
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         XCTAssertEqual(answers(link).last?.array("options"), [], "選ばずに写真だけでも1通")
     }
@@ -1933,7 +2007,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         let d = try openDetail(panel, "A~d1")
         d.toggle(option: "o2")
         let before = d.parts
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         link.emit(.message(snapshot([])))
         try await waitLine(#line) { app.store.items.isEmpty }
@@ -1947,7 +2021,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         let (app, _, link, panel) = try await panelFixture([decision("d1")])
         app.setDecisionsShown(true)
         let d = try openDetail(panel, "A~d1")
-        d.answer(voiceBusy: false)
+        answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         link.emit(.message(jmsg("operate_expired")))
         try await waitLine(#line) { panel.detail == nil }

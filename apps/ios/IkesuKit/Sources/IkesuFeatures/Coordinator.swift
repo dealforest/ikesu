@@ -37,7 +37,7 @@ import IkesuLink
             }
         case .decisionsChanged(let source):
             if reconcileEnded(source) > 0 { app.showToast(AnswerOutcome.endedUnknown.toast ?? "") }
-            for o in app.decisionsObservers { o.decisionsOrAnswersChanged(answered: false) }
+            for o in app.decisionsObservers { o.decisionsOrAnswersChanged(result: nil) }
         }
     }
 
@@ -197,7 +197,7 @@ import IkesuLink
             if let t = outcome.toast { app.showToast(t) }
             if removed { app.answers.endRemoved(id: id) }
         }
-        for o in app.decisionsObservers { o.decisionsOrAnswersChanged(answered: outcome == .answered) }
+        for o in app.decisionsObservers { o.decisionsOrAnswersChanged(result: AnswerEvent(decisionId: id, outcome: outcome)) }
     }
 
     /// 今の世代の一覧を受けた PC について、一覧に無くなった判断待ちを整理する（E13a。解いた unknown の数）

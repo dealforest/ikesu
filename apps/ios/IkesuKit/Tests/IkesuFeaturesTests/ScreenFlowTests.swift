@@ -1013,9 +1013,9 @@ final class ScreenFlowTests: XCTestCase {
         let sweeper = FakeSweeper()
         app.register(sweeper)
         let linkA = try await addOperable(app, w, machineOf("A"))
-        linkA.emit(.message(jmsg("snapshot", ["decisions": .array([.object(["id": .string("d1"), "title": .string("題"), "notify": .bool(true)])])])))
+        linkA.emit(.message(jmsg("snapshot", ["decisions": .array([.object(["id": .string("d1"), "title": .string("題"), "notify": .bool(true), "allow_text": .bool(true)])])])))
         let linkB = try await addOperable(app, w, machineOf("B"))
-        linkB.emit(.message(jmsg("snapshot", ["decisions": .array([.object(["id": .string("d2"), "title": .string("題"), "notify": .bool(true)])])])))
+        linkB.emit(.message(jmsg("snapshot", ["decisions": .array([.object(["id": .string("d2"), "title": .string("題"), "notify": .bool(true), "allow_text": .bool(true)])])])))
         try await waitFor { app.store.items.count == 2 }
         try await waitFor { scSent(linkA, "screen_open").count == 1 }
         linkA.emit(.message(jmsg("screen_opened", ["screen": .int(5)])))

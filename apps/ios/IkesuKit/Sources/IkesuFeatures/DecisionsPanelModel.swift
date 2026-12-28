@@ -30,13 +30,25 @@ import IkesuLink
         }
     }
     public var count: Int { app.store.items.count }
-    public var disconnectedNote: String? {   // 一覧の上に出す「未接続: <名前>、<名前>」（つながっていない PC の名前を、一覧の順に）。全部つながっていれば nil（K/MainActivity.kt:216, 233, 362）
-        let names = app.machines.filter { m in
+    /// つながっていない PC（切れている・つなぎ中）。一覧の順。「未接続」の文と、0件の文が同じ判定を使う
+    private var unconnectedMachines: [Machine] {
+        app.machines.filter { m in
             let auth = app.connections.sources[m.id]?.auth ?? .disconnected
             return auth == .disconnected || auth == .connecting
-        }.map(\.name)
+        }
+    }
+    public var disconnectedNote: String? {   // 一覧の上に出す「未接続: <名前>、<名前>」（つながっていない PC の名前を、一覧の順に）。全部つながっていれば nil（K/MainActivity.kt:216, 233, 362）
+        let names = unconnectedMachines.map(\.name)
         guard !names.isEmpty else { return nil }
         return "未接続: " + names.joined(separator: "、")
+    }
+    /// 判断待ちが0件の時の文。全部つながっている・0台は「判断待ちはありません」、一部だけつながっていない・1台もつながっていないは、つながりに合わせて言い分ける
+    public var emptyNote: String {
+        let total = app.machines.count
+        let unconnected = unconnectedMachines.count
+        if total == 0 || unconnected == 0 { return "判断待ちはありません" }
+        if unconnected == total { return "まだ判断待ちを確認できません" }
+        return "接続済みの PC に判断待ちはありません"
     }
     public private(set) var detail: DecisionDetailModel?
     /// 一覧に無い id は、何もしない（詳細を開かず、前の詳細も閉じない）。今の詳細と同じ id も、何もしない（一覧が変わっても、開いている詳細を作り直さない）。前の詳細は、別の id に替える所で離す（取得の停止と detailLeft）
@@ -61,8 +73,8 @@ import IkesuLink
     public private(set) var answeredHere: Bool = false
     /// **閉じる判定は、ここ1つ**。(1) answered で、パネルが開いていれば（ui.showDecisions）answeredHere = true。(2) **開いている詳細に、出す中身が無ければ closeDetail()**（判断待ちが store.items に無く、app.answers.submittedDecision も無い。**回答の状態は見ない** = 送信待ちが残っていても、中身が片付けで消えていれば閉じる。別の判断待ちの詳細は閉じない）。
     /// (3) PanelClose.afterAnswer(answeredHere:remaining:sending:settingsVisible:) が true なら app.setDecisionsShown(false)
-    public func decisionsOrAnswersChanged(answered: Bool) {
-        if answered && app.ui.showDecisions { answeredHere = true }
+    public func decisionsOrAnswersChanged(result: AnswerEvent?) {
+        if result?.outcome == .answered && app.ui.showDecisions { answeredHere = true }
         if let d = detail, !app.store.ids.contains(d.decisionId),
            app.answers.submittedDecision(for: d.decisionId) == nil {
             closeDetail()
