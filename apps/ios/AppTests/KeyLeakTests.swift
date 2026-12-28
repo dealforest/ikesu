@@ -412,6 +412,57 @@ import IkesuProtocol
         }
     }
 
+    /// L3（詳細）: 狭い幅のパネルで判断を開いて重ねている間 → 0 通（一覧の時と同じく、パネルが出ている間は止める）
+    func testL3NarrowDetailOverlayGetsNoQ() async throws {
+        widthBox.width = .compact
+        pcA.emit(.message(jmsg("snapshot", ["decisions": .array([decisionJSON("d0")])])))
+        try await waitFor { self.app.store.items.count == 1 }
+        app.setDecisionsShown(true)
+        models.panel.open(id: app.store.items[0].id)
+        let answerUp = await testMarkAppears("mark.decisions.answer", in: window)
+        XCTAssertNotNil(answerUp, "（前提）狭い幅で判断の詳細が重なって出ている")
+        try await assertNoQWhileShown("L3 狭い幅の詳細") {
+            self.hasMark("mark.decisions.answer")
+        }
+    }
+
+    /// L9（戻る）: 狭い幅の詳細から一覧へ戻る動きの途中（待たずに）と、戻った後のパネルが出ている間は 0 通。
+    /// 対照: パネルを閉じたあとの1打は、A に1通届く（届く道がある事を、同じ試験の中で見る）
+    func testL9NarrowDetailBackMotionGetsNoQ() async throws {
+        widthBox.width = .compact
+        pcA.emit(.message(jmsg("snapshot", ["decisions": .array([decisionJSON("d0")])])))
+        try await waitFor { self.app.store.items.count == 1 }
+        app.setDecisionsShown(true)
+        models.panel.open(id: app.store.items[0].id)
+        let answerUp = await testMarkAppears("mark.decisions.answer", in: window)
+        XCTAssertNotNil(answerUp, "（前提）狭い幅で判断の詳細が重なって出ている")
+        let aBefore = qCount(pcA), bBefore = qCount(pcB)
+        // 戻る: 動いている途中（遷移が始まったのを見てから）に、2打。動いている間も、終わった後も、どちらの PC へも届かない
+        let nav = try XCTUnwrap(allNavigationControllers(window).first { $0.viewControllers.count >= 2 }, "（前提）狭い幅の詳細の画面がある")
+        models.panel.closeDetail()
+        try await waitFor { nav.transitionCoordinator != nil }
+        XCTAssertNotNil(pressQ(), "戻る動きの途中に、渡せる相手が無い")
+        XCTAssertNotNil(pressQ(), "戻る動きの途中に、渡せる相手が無い（2打目）")
+        XCTAssertEqual(qCount(pcA) - aBefore, 0, "戻る動きの途中に、PC A へ 0x71 が届いた")
+        XCTAssertEqual(qCount(pcB) - bBefore, 0, "戻る動きの途中に、PC B へ 0x71 が届いた")
+        try await waitFor { nav.transitionCoordinator == nil }
+        await settle()
+        // 一覧に戻った後も、パネルが出ている間は届かない
+        await settle()
+        pressQ()
+        await settle()
+        XCTAssertEqual(qCount(pcA) - aBefore, 0, "一覧に戻った後も、パネルが出ている間に PC A へ届いた")
+        // 対照: パネルを閉じた後の1打は、A にちょうど1通届く
+        app.setDecisionsShown(false)
+        try await waitFor { !self.hasMark("mark.decisions.panel") }
+        try await waitFor { self.firstResponder() is HardwareKeyController }
+        let beforeClose = qCount(pcA)
+        pressQ()
+        await settle()
+        XCTAssertEqual(qCount(pcA) - beforeClose, 1, "対照: パネルを閉じた後の1打が、A にちょうど1通届く")
+        XCTAssertEqual(qCount(pcB) - bBefore, 0, "対照: B には届いていない")
+    }
+
     // MARK: L9・L10（替える・閉じる途中）
 
     /// 途中の記録: 渡した回数・届いた通数（上に物が出ていた間と、出ていなくなった後）
@@ -896,6 +947,33 @@ import IkesuProtocol
     }
 
     private func hasMark(_ id: String) -> Bool { markIDs().contains(id) }
+
+    /// 窓の中の UINavigationController（提示の鎖と、子の物を全部）
+    private func allNavigationControllers(_ window: UIWindow) -> [UINavigationController] {
+        var found: [UINavigationController] = []
+        func walk(_ vc: UIViewController?) {
+            guard let vc else { return }
+            if let nav = vc as? UINavigationController { found.append(nav) }
+            vc.children.forEach(walk)
+            walk(vc.presentedViewController)
+        }
+        walk(window.rootViewController)
+        return found
+    }
+
+    /// 端末は A・質問は B のとき、B の質問への回答は B にだけ届く（A へは 1通も送らない）
+    func testAnswerOfPcBQuestionGoesOnlyToPcBWhileTerminalIsA() async throws {
+        pcB.emit(.message(jmsg("snapshot", ["decisions": .array([decisionJSON("b1")])])))
+        try await waitFor { self.app.store.items.count == 1 }
+        models.panel.open(id: app.store.items[0].id)
+        let detail = try XCTUnwrap(models.panel.detail)
+        detail.toggle(option: "o1")
+        detail.answer(voiceBusy: false)
+        try await waitFor { self.pcB.sent.contains { $0["type"]?.stringValue == "answer" } }
+        await settle()
+        XCTAssertFalse(pcA.sent.contains { $0["type"]?.stringValue == "answer" }, "B の質問への回答が、端末の A へ届いた")
+        XCTAssertTrue(pcB.sent.contains { $0["type"]?.stringValue == "answer" }, "B の質問への回答が、B へ届いていない")
+    }
 
     /// 出ている ikesu の物の種類（"menu" か "dialog"）。種類の目印（mark.native.kind.<種類>）で読む
     private func nativeKind() -> String? {

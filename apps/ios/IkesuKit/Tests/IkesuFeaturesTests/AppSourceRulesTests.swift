@@ -21,7 +21,7 @@ final class AppSourceRulesTests: XCTestCase {
     private func usesForbiddenPart(_ line: String, path: String) -> Bool {
         var patterns = [#"\bMenu\s*[({]"#, #"\.contextMenu\b"#, #"\bPicker\s*[({]"#, #"\.pickerStyle\b"#]
         let toolbarAllowed = path.hasPrefix("Views/Settings/") || path == "Views/Viewers/ViewerHost.swift"
-            || ["Views/Screen/MachineListSheet.swift", "Views/Screen/LongPressMenuSheet.swift", "Views/Screen/PaneTextSheet.swift", "Views/Screen/AttachSheet.swift"].contains(path)   // 短いシートの題の帯（計画 2.5）
+            || ["Views/Screen/MachineListSheet.swift", "Views/Screen/LongPressMenuSheet.swift", "Views/Screen/PaneTextSheet.swift", "Views/Screen/AttachSheet.swift", "Views/Decisions/DecisionsNarrowPanel.swift"].contains(path)   // 短いシートの題の帯（計画 2.5）
         if !toolbarAllowed { patterns.append(#"\.toolbar\s*(\{|\((?!\.hidden\b))"#) }
         return patterns.contains { line.range(of: $0, options: .regularExpression) != nil }
     }

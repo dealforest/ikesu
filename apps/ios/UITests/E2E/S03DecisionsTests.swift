@@ -57,7 +57,7 @@ final class S03DecisionsTests: E2ECase {
                       "認証の後に、本文の決まった文字（\(first.marker)）が画面に出ない")
         XCTAssertTrue(waitHittable(element(app, "decisions.option.ok"), timeout: 30), "認証の後に選択肢（decisions.option.ok）が出ない")
         XCTAssertFalse(element(app, "decisions.unlock").exists, "認証の後も鍵の表示が残っている")
-        XCTAssertTrue(element(app, "decisions.back").isHittable, "認証の後に詳細の「戻る」が見えない")
+        XCTAssertTrue(panelBackButton(app)?.isHittable ?? false, "認証の後に詳細の「戻る」が押せない")
     }
 
     // S4: 認証は approve。開く → 選ぶ → 回答 → 知らせと、パネルが閉じたのを見る
@@ -99,7 +99,7 @@ final class S03DecisionsTests: E2ECase {
         //    （PC 側の結果を待つ前に、画面の確かめを終える。知らせは3秒で消えるため）
         XCTAssertTrue(waitToast(app, contains: "回答しました"), "回答の知らせ（screen.toast）が出ない、または文が違う")
         // パネルが閉じたのを見てから、知らせがまだ出ているのを見る（閉じた瞬間に知らせが消える実装を通さない）
-        let panelClosed = waitUntil(within: 10) { bell.isHittable && !element(app, "decisions.back").exists }
+        let panelClosed = waitPanelGone(app)
         let closeSeconds = Date().timeIntervalSince(answeredAt)
         XCTAssertTrue(panelClosed, "パネルが閉じていない（ベルが押せない、または戻るが残っている）")
         XCTAssertTrue(waitToast(app, contains: "回答しました", timeout: 0),

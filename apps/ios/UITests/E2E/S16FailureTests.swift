@@ -45,7 +45,7 @@ final class S16FailureTests: E2ECase {
         XCTAssertTrue(waitToast(app, contains: "回答しました", timeout: 60), "「回答しました」の知らせが出ない、または文が違う")
         let bell = app.descendants(matching: .any)["screen.bell"]
         XCTAssertTrue(waitUntil(within: 15) { bell.exists && bell.isHittable }, "パネルが閉じず、ベルが押せない")
-        XCTAssertFalse(app.descendants(matching: .any)["decisions.back"].exists, "パネルが閉じていない（戻るが残っている）")
+        XCTAssertTrue(waitPanelGone(app), "パネルが閉じていない（判断待ちの識別子が残っている）")
 
         // PC 側: 選んだ選択肢で1回だけ終わっている
         let result = try f.bridge.run(["answer-of", "s16"])

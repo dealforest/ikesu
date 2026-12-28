@@ -876,6 +876,285 @@ import IkesuFeatures
         app.ui.banner = nil
     }
 
+    /// 帯の高さは文の高さで決まる: 短い1行の文は、文（または「閉じる」の高い方）＋余白12＋線。長い文は、パネルの3分の1（上限）で止まり、
+    /// 中を最後まで送れる。「閉じる」は帯の中に固定され、「回答する」にも届く。低い画面・横・1,000字でも同じ
+    /// 壊し方: 帯を containerRelativeFrame（3分の1に固定）へ戻すと、短い文の試験が落ちる
+    func testBandHeightFollowsTextAndLongTextScrollsWithinThird() async throws {
+        let (app, _, _, panel, voice) = try await fixture([longDecisionItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        app.setDecisionsShown(true)
+        ScreenModel(app: app).panelLayoutChanged(shown: true, compactWidth: true)
+        // 短い1行
+        let shortWindow = try mountDetail(app, panel, voice, height: 800)
+        defer { shortWindow.isHidden = true }
+        _ = await testMarkAppears("mark.decisions.answer", in: shortWindow)
+        app.ui.banner = UIState.Banner(text: "短い知らせ", source: nil, kind: .other)
+        let shortBandRaw = await testMarkAppears("mark.decisions.banner.detail", in: shortWindow)
+        let shortBand = try XCTUnwrap(shortBandRaw)
+        let shortTextRaw = await testMarkAppears("mark.decisions.banner.text", in: shortWindow)
+        let shortText = try XCTUnwrap(shortTextRaw)
+        let shortCloseRaw = await testMarkAppears("mark.decisions.banner.close", in: shortWindow)
+        let shortClose = try XCTUnwrap(shortCloseRaw)
+        let textH = frameIn(shortText, shortWindow).height, closeH = frameIn(shortClose, shortWindow).height
+        let expected = max(textH, closeH) + 12 + 1 / shortWindow.screen.scale
+        XCTAssertEqual(frameIn(shortBand, shortWindow).height, expected, accuracy: 2, "短い文の帯が、文の高さ＋余白＋線と違う（空いた所がある）")
+        XCTAssertLessThanOrEqual(frameIn(shortBand, shortWindow).height, 60, "短い1行の帯が 60 を超えた（狭い幅）")
+        // 1行の文と「閉じる」の文字の線がそろう（文の下端と、閉じるの下端の差が小さい。上に寄ると、差が大きい）
+        let textNow = frameIn(shortText, shortWindow), closeNow = frameIn(shortClose, shortWindow)
+        XCTAssertLessThanOrEqual(abs(textNow.midY - closeNow.midY), 4, "短い文と「閉じる」がそろっていない（文の中心 \(textNow.midY)、閉じるの中心 \(closeNow.midY)）")
+        app.ui.banner = nil
+        // 短い1行・広い幅（同じ帯を、広い詳細の中で）
+        ScreenModel(app: app).panelLayoutChanged(shown: true, compactWidth: false)
+        let wideWindow = try mountDetail(app, panel, voice, height: 800)
+        defer { wideWindow.isHidden = true }
+        _ = await testMarkAppears("mark.decisions.answer", in: wideWindow)
+        app.ui.banner = UIState.Banner(text: "短い知らせ", source: nil, kind: .other)
+        let wideBandRaw = await testMarkAppears("mark.decisions.banner.detail", in: wideWindow)
+        let wideBand = try XCTUnwrap(wideBandRaw)
+        XCTAssertLessThanOrEqual(frameIn(wideBand, wideWindow).height, 60, "短い1行の帯が 60 を超えた（広い幅）")
+        app.ui.banner = nil
+        ScreenModel(app: app).panelLayoutChanged(shown: true, compactWidth: true)
+        // 長い文（1,000字）を、普通の画面・低い画面・横で
+        let long = String(repeating: "送信中だった回答が届いたか分かりません。", count: 60)
+        // 横向きは試験の窓（402×874 の固定）に入らないため、ここでは縦の2つだけ。横は E2E で見る
+        // 横向きに近い低い窓（高さ 400）も、帯の下に本文（回答の上まで）が 100 以上残る
+        for (w, h) in [(CGFloat(375), CGFloat(800)), (375, 667), (375, 400)] {
+            let window = try mountDetail(app, panel, voice, width: w, height: h, size: .accessibility5)
+            defer { window.isHidden = true }
+            _ = await testMarkAppears("mark.decisions.answer", in: window)
+            app.ui.banner = UIState.Banner(text: long, source: nil, kind: .other)
+            let bandRaw = await testMarkAppears("mark.decisions.banner.detail", in: window)
+            let band = try XCTUnwrap(bandRaw, "幅 \(w)×\(h): 帯が出ない")
+            let bandFrame = frameIn(band, window)
+            let limit = h / 3
+            // 帯全体は、文の上限に余白（上下 6・線 1）を足したもの。文の中の scroll が上限を超えないことを、下で別に見る
+            XCTAssertLessThanOrEqual(bandFrame.height, limit + 20, "幅 \(w)×\(h): 帯が上限（3分の1）を超えた")
+            let closeRaw = await testMarkAppears("mark.decisions.banner.close", in: window)
+            let close = try XCTUnwrap(closeRaw)
+            XCTAssertTrue(bandFrame.insetBy(dx: -1, dy: -1).contains(frameIn(close, window)), "幅 \(w)×\(h): 「閉じる」が帯の外にある")
+            XCTAssertTrue(window.bounds.contains(frameIn(close, window)), "幅 \(w)×\(h): 「閉じる」が窓の外にある \(frameIn(close, window)) 窓 \(window.bounds) 帯 \(bandFrame)")
+            let answer = try XCTUnwrap(frameNow("mark.decisions.answer", in: window))
+            XCTAssertLessThanOrEqual(bandFrame.maxY, answer.minY, "幅 \(w)×\(h): 帯が回答と重なる")
+            if h == 400 { XCTAssertGreaterThanOrEqual(answer.minY - bandFrame.maxY, 100, "幅 \(w)×\(h): 帯の下に本文が 100 残らない（残り \(answer.minY - bandFrame.maxY)）") }
+            // 文の UIScrollView を最後まで送る: 最後の位置に着き、文の終わりが見える
+            let scroll = try XCTUnwrap(findViews(in: window) { ($0 as? UIScrollView).map { bandFrame.contains(frameIn($0, window).insetBy(dx: 2, dy: 2)) } ?? false }
+                .compactMap { $0 as? UIScrollView }.first, "幅 \(w)×\(h): 文の中を動かす scroll が無い")
+            XCTAssertLessThanOrEqual(frameIn(scroll, window).height, CGFloat(limit) + 1, "幅 \(w)×\(h): 文の枠が上限（3分の1）を超えた")
+            scroll.setContentOffset(CGPoint(x: 0, y: max(0, scroll.contentSize.height - scroll.bounds.height)), animated: false)
+            scroll.layoutIfNeeded()
+            XCTAssertGreaterThan(scroll.contentSize.height, scroll.bounds.height, "幅 \(w)×\(h): 長い文が中に収まっている（動かす必要が無い）")
+            XCTAssertGreaterThanOrEqual(scroll.contentOffset.y + scroll.bounds.height, scroll.contentSize.height - 1, "幅 \(w)×\(h): 文の最後まで送れない")
+            app.ui.banner = nil
+        }
+    }
+
+    /// 長い文の帯を一番下まで送った後で、文が替わると、新しい文は先頭から見える（前の文の送った位置を残さない）
+    /// 壊し方: 文の ScrollView の `.id(text)` を外すと、送った位置が残って落ちる（確認する）
+    func testBandScrollStartsAtTopWhenTextChanges() async throws {
+        let (app, _, _, panel, voice) = try await fixture([longDecisionItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        app.setDecisionsShown(true)
+        ScreenModel(app: app).panelLayoutChanged(shown: true, compactWidth: true)
+        let window = try mountDetail(app, panel, voice, height: 800, size: .accessibility5)
+        defer { window.isHidden = true }
+        _ = await testMarkAppears("mark.decisions.answer", in: window)
+        let first = String(repeating: "最初の知らせ。", count: 120)
+        app.ui.banner = UIState.Banner(text: first, source: nil, kind: .other)
+        let bandRaw = await testMarkAppears("mark.decisions.banner.detail", in: window)
+        let band = try XCTUnwrap(bandRaw)
+        let scrollRaw = findViews(in: window) { ($0 as? UIScrollView).map { frameIn($0, window).height > 0 && frameIn(band, window).contains(frameIn($0, window).insetBy(dx: 2, dy: 2)) } ?? false }
+            .compactMap { $0 as? UIScrollView }.first
+        let scroll = try XCTUnwrap(scrollRaw, "帯の中の scroll が無い")
+        scroll.setContentOffset(CGPoint(x: 0, y: max(0, scroll.contentSize.height - scroll.bounds.height)), animated: false)
+        scroll.layoutIfNeeded()
+        XCTAssertGreaterThan(scroll.contentOffset.y, 10, "（前提）最初の文を送っている")
+        app.ui.banner = UIState.Banner(text: String(repeating: "次の知らせ。", count: 120), source: nil, kind: .other)
+        // 文を替えると、文の枠は作り直される（.id(text)）。前の scroll が外れて、今の帯の中の scroll が1つだけになるまで待つ（決まった時間では待たない）
+        let bandNowRaw = await testMarkAppears("mark.decisions.banner.detail", in: window)
+        let bandNow = try XCTUnwrap(bandNowRaw)
+        func bandScrolls() -> [UIScrollView] {
+            findViews(in: window) { ($0 as? UIScrollView).map { frameIn(bandNow, window).contains(frameIn($0, window).insetBy(dx: 2, dy: 2)) } ?? false }
+                .compactMap { $0 as? UIScrollView }
+        }
+        let deadline = ContinuousClock.now + .seconds(5)
+        var replaced = false
+        while ContinuousClock.now < deadline {
+            let now = bandScrolls()
+            if now.count == 1, now[0] !== scroll { replaced = true; break }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(replaced, "文を替えても、前の文の ScrollView が残っている（.id(text) が効いていない）")
+        // 入れ替わった後の位置は、別に見る（位置が 0 になるまで待つ形にはしない。新しい物が途中から始まる不具合を隠さないため）
+        let nowScroll = try XCTUnwrap(bandScrolls().first, "文を替えた後、帯の中の scroll が無い")
+        XCTAssertLessThanOrEqual(nowScroll.contentOffset.y, 1, "文が替わったのに、前の文の送った位置が残っている（\(nowScroll.contentOffset.y)）")
+        app.ui.banner = nil
+    }
+
+    /// 横向き（窓 667×375・縦の大きさの区分が compact）: 狭い幅の詳細 + 1,000字の帯。帯は 1/3 + 余白以下、帯の下に本文が 100 以上、「閉じる」は帯の中
+    func testBandInLandscapeLeavesBodyAndKeepsClose() async throws {
+        let (app, _, _, panel, voice) = try await fixture([longDecisionItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        app.setDecisionsShown(true)
+        ScreenModel(app: app).panelLayoutChanged(shown: true, compactWidth: true)
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice)
+            .frame(width: 667, height: 375)
+            .background(TestMark(id: "test.area"))
+            .environment(\.dynamicTypeSize, .large)
+            .environment(\.verticalSizeClass, .compact))
+        defer { window.isHidden = true }
+        window.frame = CGRect(x: 0, y: 0, width: 667, height: 375)
+        window.layoutIfNeeded()
+        _ = await testMarkAppears("mark.decisions.answer", in: window)
+        app.ui.banner = UIState.Banner(text: String(repeating: "送信中だった回答が届いたか分かりません。", count: 60), source: nil, kind: .other)
+        let bandRaw = await testMarkAppears("mark.decisions.banner.detail", in: window)
+        let band = try XCTUnwrap(bandRaw, "横向き: 帯が出ない")
+        await settle()
+        let bandFrame = frameIn(band, window)
+        XCTAssertLessThanOrEqual(bandFrame.height, 375 / 3 + 20, "横向き: 帯が 1/3 + 余白を超えた（\(bandFrame.height)）")
+        let closeRaw = await testMarkAppears("mark.decisions.banner.close", in: window)
+        let close = try XCTUnwrap(closeRaw)
+        XCTAssertTrue(bandFrame.insetBy(dx: -1, dy: -1).contains(frameIn(close, window)), "横向き: 「閉じる」が帯の外にある")
+        let answer = try XCTUnwrap(frameNow("mark.decisions.answer", in: window))
+        let gap = answer.minY - bandFrame.maxY
+        XCTAssertGreaterThanOrEqual(gap, 100, "横向き: 帯の下に本文が 100 残らない（残り \(gap)）")
+    }
+
+    /// 最大の文字（accessibility5）: 本文を一番下まで送ると、回答するの行が窓の中に入り、帯の下にある（回答の行は本文の最後に置かれる）
+    func testAnswerReachableAtLargestTextAfterScrollingBody() async throws {
+        let (app, _, _, panel, voice) = try await fixture([longDecisionItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        app.setDecisionsShown(true)
+        ScreenModel(app: app).panelLayoutChanged(shown: true, compactWidth: true)
+        let window = try mountDetail(app, panel, voice, height: 800, size: .accessibility5)
+        defer { window.isHidden = true }
+        _ = await testMarkAppears("mark.decisions.answer", in: window)
+        app.ui.banner = UIState.Banner(text: String(repeating: "送信中だった回答が届いたか分かりません。", count: 60), source: nil, kind: .other)
+        let bandRaw = await testMarkAppears("mark.decisions.banner.detail", in: window)
+        let band = try XCTUnwrap(bandRaw)
+        await settle()
+        // 本文を送る: 帯の中の scroll 以外で、一番長い scroll を、一番下まで送る
+        let scrolls = findViews(in: window) { $0 is UIScrollView }.compactMap { $0 as? UIScrollView }
+            .filter { !frameIn(band, window).contains(frameIn($0, window).insetBy(dx: 2, dy: 2)) }
+            .sorted { $0.contentSize.height > $1.contentSize.height }
+        let body = try XCTUnwrap(scrolls.first, "本文を送る scroll が無い")
+        body.setContentOffset(CGPoint(x: 0, y: max(0, body.contentSize.height - body.bounds.height)), animated: false)
+        body.layoutIfNeeded()
+        await settle()
+        let answer = try XCTUnwrap(frameNow("mark.decisions.answer", in: window), "回答するの行が出ていない")
+        XCTAssertTrue(window.bounds.contains(answer), "本文を一番下まで送っても、回答するが窓の外にある \(answer) 窓 \(window.bounds)")
+        XCTAssertGreaterThanOrEqual(answer.minY, frameIn(band, window).maxY, "回答するが帯と重なる")
+    }
+
+    /// 未接続の PC の注記の行は、押せる箱に見えない（背景を消した目印が出る）。狭い幅と広い幅の両方
+    /// 壊し方: 注記の行の listRowBackground（Color.clear）を外すと、目印が無くなって落ちる
+    func testDisconnectedNoteRowHasClearBackgroundInBothWidths() async throws {
+        for compact in [true, false] {
+            let (app, w, _, panel, voice) = try await fixture([decisionItem("d0")])
+            try app.addMachine(machineOf("B"))
+            app.setDecisionsShown(true)
+            ScreenModel(app: app).panelLayoutChanged(shown: true, compactWidth: compact)
+            let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice)
+                .frame(width: 375, height: 800).environment(\.dynamicTypeSize, .large))
+            defer { window.isHidden = true }
+            let note = await testMarkAppears("mark.decisions.noteclear", in: window)
+            XCTAssertNotNil(note, "（\(compact ? "狭い" : "広い")幅）未接続の注記の行に、背景を消した目印が無い")
+            _ = voice; _ = w
+        }
+    }
+
+    /// 窓の中から、条件に合う view を全部集める（深さ優先）
+    private func findViews(in window: UIWindow, where match: (UIView) -> Bool) -> [UIView] {
+        var result: [UIView] = []
+        var stack: [UIView] = window.subviews
+        while let view = stack.popLast() {
+            if match(view) { result.append(view) }
+            stack.append(contentsOf: view.subviews)
+        }
+        return result
+    }
+
+    /// 広い幅: 上の丸いボタン（戻る・閉じる）は、一覧でも詳細でも 44×44 の当たり（±1）。見た目の余白で大きくならない
+    /// 壊し方: 枠を 44 から外す（frame を minWidth に戻す）と、横長になって落ちる
+    func testWideTopButtonIsFortyFourPointsInListAndDetail() async throws {
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice)
+            .frame(width: 1024, height: 800))
+        defer { window.isHidden = true }
+        let listMark = await testMarkAppears("mark.decisions.topbutton", in: window)
+        let list = try XCTUnwrap(listMark, "一覧で上のボタンが出ない")
+        let listFrame = frameIn(list, window)
+        XCTAssertEqual(listFrame.width, 44, accuracy: 1, "一覧の上のボタンの幅")
+        XCTAssertEqual(listFrame.height, 44, accuracy: 1, "一覧の上のボタンの高さ")
+        panel.open(id: app.store.items[0].id)
+        let opened = await settle { panel.detail != nil }
+        XCTAssertTrue(opened, "詳細を出せない")
+        let detailMark = await testMarkAppears("mark.decisions.topbutton", in: window)
+        let detail = try XCTUnwrap(detailMark, "詳細で上のボタンが出ない")
+        let detailFrame = frameIn(detail, window)
+        XCTAssertEqual(detailFrame.width, 44, accuracy: 1, "詳細の上のボタンの幅")
+        XCTAssertEqual(detailFrame.height, 44, accuracy: 1, "詳細の上のボタンの高さ")
+    }
+
+    /// 広い幅の一覧: 一覧は自分の地を持たず、パネルの地の上に乗る（境目の段が出ない）
+    /// 壊し方: scrollContentBackground(.hidden) を外すと、一覧の地が付いて落ちる
+    func testWideListHasNoOwnBackground() async throws {
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice)
+            .frame(width: 1024, height: 800))
+        defer { window.isHidden = true }
+        let rowMark = await testMarkAppears("mark.decisions.topbutton", in: window)
+        XCTAssertNotNil(rowMark, "一覧が出ていない")
+        let lists = findViews(in: window) { $0 is UIScrollView }.compactMap { $0 as? UIScrollView }
+        let list = try XCTUnwrap(lists.max { $0.contentSize.height < $1.contentSize.height }, "一覧の scroll が無い")
+        XCTAssertEqual(list.backgroundColor?.cgColor.alpha ?? 0, 0, accuracy: 0.01, "一覧が自分の地を持っている")
+    }
+
+    /// 広い幅の0件: 「判断待ちはありません」は、押せる行の箱（1段明るい地）の中に入らない。1件の時は、その箱が出る（対照）
+    /// 壊し方: 0件の行の透明な地（listRowBackground(Color.clear)）を外すと、目印が出ず落ちる
+    func testWideEmptyStateHasNoRowBox() async throws {
+        let (app, _, _, panel, voice) = try await fixture([])
+        let emptyWindow = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice).frame(width: 1024, height: 800))
+        defer { emptyWindow.isHidden = true }
+        let absent = await testMarkStaysAbsent("mark.decisions.rowbox", for: .seconds(1), in: emptyWindow)
+        XCTAssertTrue(absent, "0件の文が、押せる行の箱の中に入っている")
+        let cleared = await testMarkAppears("mark.decisions.emptyclear", in: emptyWindow)
+        XCTAssertNotNil(cleared, "0件の行の地が透明に変えられていない")
+        let (app2, _, _, panel2, voice2) = try await fixture([decisionItem("d0")])
+        let oneWindow = try mountForTest(DecisionsPanel(app: app2, panel: panel2, voice: voice2).frame(width: 1024, height: 800))
+        defer { oneWindow.isHidden = true }
+        let box = await testMarkAppears("mark.decisions.rowbox", in: oneWindow)
+        XCTAssertNotNil(box, "対照: 1件の行には、1段明るい箱が出る")
+    }
+
+    /// 狭い幅: 詳細を出したままでも、一覧に戻っても、エラーの帯は窓の中に見え、回答のボタンより上にある。「閉じる」で消える
+    /// 壊し方: 詳細の側の帯を外すと、詳細の時に帯が出ず落ちる
+    func testNarrowBannerShowsOnDetailAndListAboveAnswerAndCloses() async throws {
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        app.setDecisionsShown(true)
+        ScreenModel(app: app).panelLayoutChanged(shown: true, compactWidth: true)
+        let window = try mountDetail(app, panel, voice, height: 800)
+        defer { window.isHidden = true }
+        _ = await testMarkAppears("mark.decisions.answer", in: window)
+        app.ui.banner = UIState.Banner(text: "送信中だった回答が届いたか分かりません", source: nil, kind: .other)
+        let band = await testMarkAppears("mark.decisions.banner.detail", in: window)
+        let onDetail = try XCTUnwrap(band, "詳細を出したまま、エラーの帯が窓に出ない")
+        let bandFrame = frameIn(onDetail, window)
+        let answer = try XCTUnwrap(frameNow("mark.decisions.answer", in: window))
+        XCTAssertTrue(window.bounds.contains(bandFrame), "帯が窓の外にある: \(bandFrame)")
+        XCTAssertLessThanOrEqual(bandFrame.maxY, answer.minY, "詳細の帯が回答のボタンと重なる")
+        // 一覧に戻った時も、帯は見える（一覧の側に付けている）。詳細の側が消えたのを待ってから、一覧の側を見る（同じ窓の中の残りを拾わない）
+        panel.closeDetail()
+        let detailGone = await testMarkDisappears("mark.decisions.banner.detail", in: window)
+        XCTAssertTrue(detailGone, "一覧に戻っても、詳細の側の帯が残る")
+        let onList = await testMarkAppears("mark.decisions.banner.list", in: window)
+        XCTAssertNotNil(onList, "一覧に戻った後、エラーの帯が出ない")
+        // 「閉じる」で消える
+        app.dismissBanner()
+        let gone = await testMarkDisappears("mark.decisions.banner.list", in: window)
+        XCTAssertTrue(gone, "閉じても、エラーの帯が残る")
+    }
+
     // MARK: 回答のバー（D2a）
 
     /// 長い本文の判断待ち（本文は200行。ボタンを本文の末尾に置くと、下まで動かさないと届かない）

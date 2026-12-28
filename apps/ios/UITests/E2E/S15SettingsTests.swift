@@ -141,6 +141,12 @@ final class S15SettingsTests: E2ECase {
         XCTAssertTrue(waitHittable(decisionRow(app, title: "S4 判断"), timeout: 10), "新しく作った判断待ち（S4 判断）の見出しが一覧に出ない")
         XCTAssertTrue(banner.exists, "断られた帯が「戻る」を隠して、一覧から消えた")
         XCTAssertEqual(biometryLineCount(f), logBefore + 1, "断られた後、つなぎ直すたびに自動で署名をくり返した")
+
+        // 14: 帯の「閉じる」を本当に押すと、帯が消える（一覧に残る物は、ほかに無い）
+        let close = app.descendants(matching: .any).matching(identifier: "decisions.banner.close").firstMatch
+        XCTAssertTrue(waitHittable(close, timeout: 10), "帯の「閉じる」（decisions.banner.close）が押せない")
+        close.tap()
+        XCTAssertTrue(waitUntil(within: 10) { !banner.exists }, "「閉じる」を押しても、帯が消えない")
     }
 
     // MARK: 試験の中だけの道具
@@ -167,17 +173,13 @@ final class S15SettingsTests: E2ECase {
 
     /// 詳細 →「戻る」→ 一覧（一覧に戻る）
     private func closeDetailToList(_ app: XCUIApplication) {
-        let back = app.descendants(matching: .any)["decisions.back"]
-        if back.exists, !app.descendants(matching: .any)["decisions.count"].exists { back.tap() }
+        if panelDetailIsShown(app) { XCTAssertTrue(panelBackToList(app), "詳細の戻るで一覧へ戻らない") }
     }
 
     /// パネルを閉じる: 一覧の「戻る」で閉じる（ベルが押せて、戻るが無い）
     private func closePanel(_ app: XCUIApplication) {
         closeDetailToList(app)
-        let back = app.descendants(matching: .any)["decisions.back"]
-        if back.exists { back.tap() }
-        let bell = app.descendants(matching: .any)["screen.bell"]
-        XCTAssertTrue(waitUntil(within: 10) { bell.exists && bell.isHittable && !back.exists }, "パネルが閉じない")
+        XCTAssertTrue(panelCloseByButton(app), "パネルが閉じない")
     }
 
     /// 設定を開く（端末の PC 名の一覧から「設定」）
