@@ -1259,9 +1259,13 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
     @MainActor func testReplacingTheDraftWithSameCountGivesNewIds() async throws {
         let (_, _, _, panel) = try await panelFixture([decision("d1")])
         let d = try openDetail(panel, "A~d1")
-        await d.addAttachment(load: { pngData() })
-        let first = try XCTUnwrap(d.attachments.first).id
+        d.draft = Draft(images: [pngData(1), pngData(1)])
+        let made = d.attachments.map(\.id)
+        XCTAssertEqual(Set(made).count, 2, "作る時に渡した数だけ、別々の id（同じバイト列でも）")
         d.draft = Draft(images: [pngData(2)])
+        let first = try XCTUnwrap(d.attachments.first).id
+        XCTAssertFalse(made.contains(first), "作り直すと、前の id は残らない")
+        d.draft = Draft(images: [pngData(3)])
         let second = try XCTUnwrap(d.attachments.first).id
         XCTAssertEqual(d.attachments.count, 1)
         XCTAssertNotEqual(first, second, "同じ枚数の別の画像に替えたら、古い id は残らない")
