@@ -86,14 +86,19 @@ import IkesuProtocol
         let before = link.sent.count
         window = try mountForTest(screen(m).frame(width: 820, height: 1180).ignoresSafeArea())
         guard let term = await waitForTerminal() else { return XCTFail("端末が出る") }
-        try await Task.sleep(for: .milliseconds(600))   // 測り終えて落ち着くまで待つ（時間で待つのは、落ち着いた後の送りを見るため）
+        // 最初の screen_open を待ち、PC が開き直した画面（screen 2）で応える。端末の付け替えで画面が開き直るため、その後の送りも見る
+        try await waitFor { self.link.sent.dropFirst(before).contains { $0["type"]?.stringValue == "screen_open" } }
+        link.emit(.message(jmsg("screen_opened", ["screen": .int(2)])))
+        try await waitFor { self.app.screen.screenId == 2 }
+        world.clock.advance(by: .milliseconds(250))   // 送りの待ち（200ms）を越えて、落ち着かせる
+        await world.clock.settle()
         let final = term.gridSize
         let sizes = link.sent.dropFirst(before).compactMap { m -> (Int64, Int64)? in
             guard let type = m["type"]?.stringValue, type == "screen_open" || type == "screen_resize",
                   let cols = m["cols"]?.intValue, let rows = m["rows"]?.intValue else { return nil }
             return (cols, rows)
         }
-        XCTAssertFalse(sizes.isEmpty, "端末の大きさが1回も送られない")
+        XCTAssertEqual(sizes.count, 1, "端末の大きさが1回だけ送られるはずが \(sizes.count) 回")
         for (cols, rows) in sizes {
             XCTAssertEqual(Int(cols), final.cols, "途中の列の数が送られた")
             XCTAssertEqual(Int(rows), final.rows, "途中の行の数が送られた（低い場所の形が一瞬出た）")
@@ -329,4 +334,49 @@ import IkesuProtocol
             XCTAssertEqual(other.height, frame.height, accuracy: 0.5, "\(id): 最大の文字で高さが変わった")
         }
     }
+
+    /// 開いた後の高さの変化: 同じ端末のまま高さを 400 → 399 → 400 と変えると、変えた回ごとに最後の大きさが1回ずつ送られる（途中の大きさは送られない）
+    func testEachHeightChangeSendsOneFinalSize() async throws {
+        let m = models!
+        let box = ZZHeightBox()
+        window = try mountForTest(ZZHeightHost(box: box) { h in
+            self.screen(m).frame(width: 820, height: h).ignoresSafeArea()
+        })
+        guard let term = await waitForTerminal() else { return XCTFail("端末が出る") }
+        try await waitFor { self.link.sent.contains { $0["type"]?.stringValue == "screen_open" } }
+        link.emit(.message(jmsg("screen_opened", ["screen": .int(2)])))
+        try await waitFor { self.app.screen.screenId == 2 }
+        world.clock.advance(by: .milliseconds(250))
+        await world.clock.settle()
+        // 1pt の変化は、行と列が変わらなければ送らない（重複も送らない）。大きく変える 700 は、変わるので1回だけ送る
+        for height in [CGFloat(399), 400, 700, 400] {
+            let mark = link.sent.count
+            let previous = findTerminal(window)?.bounds.height ?? 0
+            box.height = height
+            try await waitFor { (self.findTerminal(self.window)?.bounds.height ?? previous) != previous }   // 測り直しが済んでから、送りの時計を進める
+            world.clock.advance(by: .milliseconds(250))
+            await world.clock.settle()
+            let sizes = link.sent.dropFirst(mark).compactMap { m -> (Int64, Int64)? in
+                guard let type = m["type"]?.stringValue, type == "screen_resize",
+                      let cols = m["cols"]?.intValue, let rows = m["rows"]?.intValue else { return nil }
+                return (cols, rows)
+            }
+            XCTAssertLessThanOrEqual(sizes.count, 1, "高さ \(height) に変えて、同じ大きさが \(sizes.count) 回送られた")
+            if height == 700 { XCTAssertEqual(sizes.count, 1, "行と列が変わる高さ 700 で、送りが \(sizes.count) 回（1回のはず）") }
+            if let last = sizes.last {
+                XCTAssertEqual(Int(last.0), term.gridSize.cols, "高さ \(height): 送った列が、落ち着いた後の列と違う")
+                XCTAssertEqual(Int(last.1), term.gridSize.rows, "高さ \(height): 送った行が、落ち着いた後の行と違う")
+            }
+        }
+    }
+}
+
+/// 試験の高さを、窓の中で変えるための箱（変えると、載せた画面が測り直す）
+@MainActor @Observable private final class ZZHeightBox { var height: CGFloat = 400 }
+
+/// 箱の高さを読んで、中身を組み直す（高さが変わると、画面も変わる）
+private struct ZZHeightHost<Content: View>: View {
+    let box: ZZHeightBox
+    let content: (CGFloat) -> Content
+    var body: some View { content(box.height) }
 }
