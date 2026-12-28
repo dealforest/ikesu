@@ -334,7 +334,8 @@ struct DecisionDetailView: View {
         }
     }
 
-    /// 「回答する」。押せて、録音・画像の読み込みが終わっている時だけ目立たせる（strong）。処理中は目立たせず、押すと今の理由の知らせが出る（押せなくはしない）
+    /// 「回答する」。形は固定（glass）か末尾（bordered）で決まり、目立つかは地の色（tint）と文字の色で替える。形は替えない（作り直すと、押した分や読み上げの焦点が消える）。
+    /// 目立たせるのは、押せて録音・画像の読み込みが終わっている時だけ。処理中は目立たせず、押すと今の理由の知らせが出る（押せなくはしない）
     @ViewBuilder
     private func answerButton(glass: Bool) -> some View {
         let busy = voice.owner == .comment(decisionId: detail.decisionId) || detail.attachmentLoading
@@ -342,32 +343,25 @@ struct DecisionDetailView: View {
         let base = Button {
             detail.answer(voiceBusy: voice.owner == .comment(decisionId: detail.decisionId))
         } label: {
-            answerLabel(strong: strong)
+            answerLabel(strong: strong, busy: busy)
         }
+        .tint(strong ? Color.accentColor : Color(.secondarySystemFill))
         .disabled(!detail.canAnswer)
         .accessibilityIdentifier("decisions.answer")
         .background(TestMark(id: "mark.decisions.answer"))
-        switch (glass, strong) {
-        case (true, true): base.buttonStyle(.glassProminent)
-        case (true, false): base.buttonStyle(.glass)
-        case (false, true): base.buttonStyle(.borderedProminent)
-        case (false, false): base.buttonStyle(.bordered)   // 本文の末尾でも、処理中・送れない時は目立たせない
-        }
+        if glass { base.buttonStyle(.glassProminent) } else { base.buttonStyle(.borderedProminent) }
     }
 
     /// 「回答する」を目立たせるか。押せて、録音・画像の読み込みが終わっている時だけ。試験から見えるように static
     static func answerIsEmphasized(canAnswer: Bool, busy: Bool) -> Bool { canAnswer && !busy }
 
-    /// 「回答する」の文字。目立つ（押せて処理中でない）時だけ、緑の地の上の黒にする。ほかは OS の色（押せない時は OS が薄くする）
-    @ViewBuilder
-    private func answerLabel(strong: Bool) -> some View {
-        if strong {
-            Text(detail.answerLabel).font(.headline).foregroundStyle(Color.onAccent).frame(maxWidth: .infinity).borderedTouchLabel()
-                .background(TestMark(id: "mark.decisions.answer.label"))
-        } else {
-            Text(detail.answerLabel).font(.headline).frame(maxWidth: .infinity).borderedTouchLabel()
-                .background(TestMark(id: "mark.decisions.answer.label"))
-        }
+    /// 「回答する」の文字。目立つ時は緑の地の上の黒、処理中は地の上の文字の色、押せない（送信中など）時は OS の副次の色。1つの部品のまま色だけ替える
+    private func answerLabel(strong: Bool, busy: Bool) -> some View {
+        let color: Color = strong ? Color.onAccent : (busy ? Color.primary : Color.secondary)
+        return Text(detail.answerLabel).font(.headline).foregroundStyle(color)
+            .frame(maxWidth: .infinity).borderedTouchLabel()
+            .background(TestMark(id: "mark.decisions.answer.label"))
+            .background(TestMark(id: "mark.decisions.answer.strong", text: strong ? "1" : "0"))
     }
 
     @ViewBuilder
