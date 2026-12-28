@@ -260,8 +260,9 @@ func TestAgyMailHoldsDuringAskAndDeliversAfterInputBoxReturns(t *testing.T) {
 		s.mailCh <- mailWrite{pane: 1, owner: p, payload: []byte("FIRST_MSG\r"), msgID: m1.ID}
 		s.mailCh <- mailWrite{pane: 1, owner: p, payload: []byte("SECOND_MSG\r"), msgID: m2.ID}
 
-		// Wait across a couple of worker ticks: must remain 0 bytes while ask is visible.
-		time.Sleep(250 * time.Millisecond)
+		// Wait across at least one mailWorker retry cycle (jobActiveRefresh = 1s)
+		// while the ask screen stays visible: PTY must remain 0 bytes.
+		time.Sleep(jobActiveRefresh + 300*time.Millisecond)
 		readFileSizeZero(t, capPath)
 
 		// Simulate Esc closing the question and the input box returning (idle).
@@ -272,8 +273,8 @@ func TestAgyMailHoldsDuringAskAndDeliversAfterInputBoxReturns(t *testing.T) {
 			b, _ := os.ReadFile(capPath)
 			return strings.Contains(string(b), "FIRST_MSG\r") && strings.Contains(string(b), "SECOND_MSG\r")
 		})
-		// Wait another tick to ensure neither message is delivered twice.
-		time.Sleep(150 * time.Millisecond)
+		// Wait across another retry cycle to ensure neither message is delivered twice.
+		time.Sleep(jobActiveRefresh + 300*time.Millisecond)
 		gotBytes, err := os.ReadFile(capPath)
 		if err != nil {
 			t.Fatal(err)
