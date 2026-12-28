@@ -2,3 +2,5 @@
 // 開発チームと Bundle ID を変えられる（設計 4章・12章）。
 // DEVELOPMENT_TEAM = XXXXXXXXXX
 // IKESU_BUNDLE_ID = com.example.ikesu.mobile
+// 無料のアカウントで、配布用の構成（Release）を実機に入れる時だけ書く。ふだんの Debug には関係ない。
+// IKESU_ENHANCED_SECURITY = NO

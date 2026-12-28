@@ -2,6 +2,16 @@
 IKESU_BUNDLE_ID = com.kazuph.ikesu.mobile
 // Keychain のサービス名。UITest 構成では Bundle ID が別なので、自動で別の名前になる（9.4章）。
 IKESU_KEYCHAIN_SERVICE = $(PRODUCT_BUNDLE_IDENTIFIER)
+// Apple の「Enhanced Security」（メモリを壊す攻撃への守り）。設定と権限のファイルを、必ず組で入れる。
+// 権限は、有料の Apple Developer Program のチームでだけ署名できる。Debug と UITest には入れず、配布する Release にだけ入れる。
+// 無料のアカウントで Release を実機に入れる時は、Local.xcconfig に「IKESU_ENHANCED_SECURITY = NO」と書いて外す。
+IKESU_ENHANCED_SECURITY = $(IKESU_ENHANCED_SECURITY_$(CONFIGURATION))
+IKESU_ENHANCED_SECURITY_Debug = NO
+IKESU_ENHANCED_SECURITY_UITest = NO
+IKESU_ENHANCED_SECURITY_Release = YES
+ENABLE_ENHANCED_SECURITY = $(IKESU_ENHANCED_SECURITY)
+IKESU_ENTITLEMENTS_YES = App/Ikesu.entitlements
+IKESU_ENTITLEMENTS = $(IKESU_ENTITLEMENTS_$(IKESU_ENHANCED_SECURITY))
 // シミュレータは Apple シリコンだけにする。パッケージを arm64e でも作る指定を入れると、シミュレータ向けの x86_64 がパッケージから抜け、組み立てが落ちる。
 // Xcode 27 も iOS 27 のシミュレータも Apple シリコンでしか動かないので、x86_64 は使わない。
 EXCLUDED_ARCHS[sdk=iphonesimulator*] = x86_64
