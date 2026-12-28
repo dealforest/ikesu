@@ -206,33 +206,59 @@ import IkesuProtocol
         let window = try mountScreen(category: .large)
         try await openScreenWithLastScreen()
         guard let term = findTerminal(window) else { return XCTFail("端末が見つからない") }
+        // 各状態の配置が決まった後で、端末を取り直して比べる（作り直し・配置の変化を、次の状態へ進む前に見る）
         let connected = await settledTerminal(window, term)
         let grid = term.gridSize
         let layout = term.lastLayout
         let cell = term.cellSize
+        try await Task.sleep(for: .milliseconds(500))   // 200ms の待ちを越えてから数える
         let resizes = resizeCount()
+
         try await disconnect()
-        // 状態のたびに端末を取り直す（作り直しや、行って戻る変化も見逃さない）
-        let cutTerm = findTerminal(window)
+        let cutFound = findTerminal(window)
         let cut = await settledTerminal(window, term)
         let cutGrid = term.gridSize
-        try await reconnectLocked()
-        let resumedTerm = findTerminal(window)
-        let resumed = await settledTerminal(window, term)
-        let resumedGrid = term.gridSize
-        window.isHidden = true
-        XCTAssertTrue(cutTerm === term, "切れた時に端末が作り直された")
-        XCTAssertTrue(resumedTerm === term, "操作再開の時に端末が作り直された")
+        XCTAssertTrue(cutFound === term, "切れた時に端末が作り直された")
         XCTAssertEqual(cut, connected, "切れた時に端末の大きさ（pt）が変わった")
         XCTAssertEqual(cutGrid.cols, grid.cols, "切れた時に列が変わった")
         XCTAssertEqual(cutGrid.rows, grid.rows, "切れた時に行が変わった")
         XCTAssertEqual(term.lastLayout, layout, "切れた時に端末の配置の値が変わった")
         XCTAssertEqual(term.cellSize.width, cell.width, "切れた時に 1 文字の幅が変わった")
-        XCTAssertEqual(resumed, connected, "操作再開の時に端末の大きさ（pt）が変わった")
-        XCTAssertEqual(resumedGrid.cols, grid.cols, "操作再開の時に列が変わった")
-        XCTAssertEqual(resumedGrid.rows, grid.rows, "操作再開の時に行が変わった")
-        XCTAssertEqual(term.lastLayout, layout, "操作再開の時に端末の配置の値が変わった")
+
+        try await reconnectLocked()
+        let lockedFound = findTerminal(window)
+        let locked = await settledTerminal(window, term)
+        XCTAssertTrue(lockedFound === term, "つなぎ直して鍵がかかっている時に端末が作り直された")
+        XCTAssertEqual(locked, connected, "鍵がかかっている時に端末の大きさ（pt）が変わった")
+        XCTAssertEqual(term.lastLayout, layout, "鍵がかかっている時に端末の配置の値が変わった")
+
+        // 操作できる所まで戻す（鍵を解いて、画面を開き直す）
+        try await unlockReconnected()
+        let resumedFound = findTerminal(window)
+        let resumed = await settledTerminal(window, term)
+        let resumedGrid = term.gridSize
+        window.isHidden = true
+        XCTAssertTrue(resumedFound === term, "操作できる時に端末が作り直された")
+        XCTAssertEqual(resumed, connected, "操作できる時に端末の大きさ（pt）が変わった")
+        XCTAssertEqual(resumedGrid.cols, grid.cols, "操作できる時に列が変わった")
+        XCTAssertEqual(resumedGrid.rows, grid.rows, "操作できる時に行が変わった")
+        XCTAssertEqual(term.lastLayout, layout, "操作できる時に端末の配置の値が変わった")
+        try await Task.sleep(for: .milliseconds(500))
         XCTAssertEqual(resizeCount(), resizes, "状態が変わった時に、PC へ screen_resize が増えた")
+    }
+
+    /// つなぎ直した回線の鍵を解き、PC が操作を許し、画面を開き直す（ScreenKeyRoutingTests と同じ手順）
+    private func unlockReconnected() async throws {
+        world.key.signing.setOutcome(.signed(Data([1])))
+        let fresh = world.links.made[1]
+        app.unlockTapped()
+        try await waitFor { self.app.connections.sources["a"]?.auth == .awaitingOperateOK }
+        fresh.emit(.message(jmsg("operate_ok")))
+        try await waitFor { self.app.connections.sources["a"]?.auth == .operable }
+        try await waitFor { fresh.sent.last?["type"]?.stringValue == "screen_open" }
+        fresh.emit(.message(jmsg("screen_opened", ["screen": .int(2), "terminal_reply": .bool(false)])))
+        try await waitFor { self.app.screen.screenId == 2 }
+        try await waitFor { self.models.screen.status == nil }
     }
 
     /// 今まで PC へ出た screen_resize の数（つなぎ直した先の回線も含む）
