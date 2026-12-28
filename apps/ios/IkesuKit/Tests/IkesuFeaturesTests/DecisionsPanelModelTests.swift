@@ -1271,6 +1271,42 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         XCTAssertNil(d.removed, "送ったら、取り消しの1枚は消える（送った中身に戻す物を残さない）")
     }
 
+    /// 外す・戻す・足すの後に送ると、PC へ出た通の画像は、いま見えている並びと同じ中身・同じ順
+    @MainActor func testSentImagesMatchTheVisibleOrderAfterRemoveRestoreAndAdd() async throws {
+        let (_, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        await d.addAttachment(load: { pngData(1) })
+        await d.addAttachment(load: { pngData(2) })
+        await d.addAttachment(load: { pngData(3) })
+        d.removeAttachment(id: try XCTUnwrap(d.attachments.first).id)   // 先頭を外す
+        d.restoreAttachment()                                             // 戻す（先頭へ）
+        d.removeAttachment(id: d.attachments[1].id)                       // 真ん中を外す
+        await d.addAttachment(load: { pngData(4) })                       // 足す（末尾へ）
+        let visible = d.attachments
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { !answers(link).isEmpty }
+        let sent = try XCTUnwrap(answers(link).first)
+        XCTAssertEqual(sent.array("images"), visible.map { .string($0.data.base64EncodedString()) },
+                       "送った通の画像は、見えている並びと同じ中身・同じ順")
+    }
+
+    /// 先頭を外して送ると、先頭の画像は送られない（残りの中身と順が送られる）
+    @MainActor func testSentImagesDropTheRemovedFirstOne() async throws {
+        let (_, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        await d.addAttachment(load: { pngData(1) })
+        await d.addAttachment(load: { pngData(2) })
+        await d.addAttachment(load: { pngData(3) })
+        d.removeAttachment(id: try XCTUnwrap(d.attachments.first).id)
+        let visible = d.attachments
+        XCTAssertEqual(visible.count, 2)
+        d.answer(voiceBusy: false)
+        try await waitLine(#line) { !answers(link).isEmpty }
+        let sent = try XCTUnwrap(answers(link).first)
+        XCTAssertEqual(sent.array("images"), visible.map { .string($0.data.base64EncodedString()) })
+        XCTAssertEqual(sent.array("images").count, 2, "外した先頭は、送る通に入らない")
+    }
+
     @MainActor func testReplacingTheDraftWithSameCountGivesNewIds() async throws {
         let (_, _, _, panel) = try await panelFixture([decision("d1")])
         let d = try openDetail(panel, "A~d1")
