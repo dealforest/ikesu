@@ -111,6 +111,7 @@ extension ScreenView {
             Text(result.text)
                 .multilineTextAlignment(.center)
                 .accessibilityIdentifier("screen.status")
+                .background(TestMark(id: "mark.screen.centerText"))
             if let title = ScreenStatusView.title(for: result.button) {
                 Button(title) {
                     screen.statusTapped(result.button)
