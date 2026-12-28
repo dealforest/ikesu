@@ -69,10 +69,9 @@ for conf in Debug UITest; do
   printf '    CONFIGURATION = %s\n    ENABLE_ENHANCED_SECURITY = NO\n    CODE_SIGN_ENTITLEMENTS = App/Ikesu.entitlements\n' "$conf" > "$FIX/$conf-ent.txt"
   printf '    CONFIGURATION = %s\n    ENABLE_ENHANCED_SECURITY = YES\n' "$conf" > "$FIX/$conf-es.txt"
 done
-cat > "$FIX/ent-bad.entitlements" <<'ENT'
-<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict><key>com.apple.developer.associated-domains</key><array><string>applinks:example.com</string></array></dict></plist>
-ENT
+# 正しい権限のファイルに、Associated Domains だけを足した物
+cp App/Ikesu.entitlements "$FIX/ent-bad.entitlements"
+plutil -insert 'com\.apple\.developer\.associated-domains' -json '["applinks:example.com"]' "$FIX/ent-bad.entitlements"
 
 # ---------------------------------------------------------------- 写しを作る・流す
 
@@ -236,6 +235,7 @@ m_7b_key_removed() { plutil -remove 'com\.apple\.security\.hardened-process\.har
 m_7b_old_version() { plutil -replace 'com\.apple\.security\.hardened-process\.enhanced-security-version-string' -string 1 App/Ikesu.entitlements; }
 m_7b_bool_as_string() { plutil -replace 'com\.apple\.security\.hardened-process' -string true App/Ikesu.entitlements; }
 m_7b_string_as_integer() { plutil -replace 'com\.apple\.security\.hardened-process\.platform-restrictions-string' -integer 2 App/Ikesu.entitlements; }
+m_7b_only_in_comment() { sed -i '' 's|<dict>|<dict><!-- com.apple.security.hardened-process.checked-allocations は、まだ入れない -->|' App/Ikesu.entitlements; }
 m_7b_memory_tagging() { plutil -insert 'com\.apple\.security\.hardened-process\.checked-allocations' -bool YES App/Ikesu.entitlements; }
 m_7c_no_arm64e() { ARCHARGS=(--archs "arm64"); }
 m_7c_no_arm64() { ARCHARGS=(--archs "arm64e"); }
@@ -350,7 +350,7 @@ expect_violation 4c v_4c_no_mark_in_sim m_4c_no_mark_in_sim "対照のアプリ�
 expect_violation 4a v_4_missing_binary m_4_missing_binary "配布ビルドの実行ファイルが無い"
 expect_violation 5a v_5a_url_types_in_source m_5a_url_types_in_source "App/Info.plist に禁じた鍵"
 expect_violation 5b v_5b_local_networking_in_built m_5b_local_networking_in_built "できた Info.plist に禁じた鍵"
-expect_violation 5c v_5c_associated_domains m_5c_associated_domains "権利のファイル"
+expect_violation 5c v_5c_associated_domains m_5c_associated_domains "Associated Domains か App Groups がある"
 expect_violation 5d v_5d_plugins_folder m_5d_plugins_folder "PlugIns・Extensions"
 expect_violation 7a v_7a_not_enabled m_7a_not_enabled "Enhanced Security が有効になっていない"
 expect_violation 7b v_7b_no_entitlements m_7b_no_entitlements "権限のファイルが付いていない"
@@ -359,6 +359,7 @@ expect_violation 7b v_7b_old_version m_7b_old_version "enhanced-security-version
 expect_violation 7b v_7b_bool_as_string m_7b_bool_as_string "hardened-process（要る値: true、型: bool）"
 expect_violation 7b v_7b_string_as_integer m_7b_string_as_integer "platform-restrictions-string（要る値: 2、型: string）"
 expect_violation 7b v_7b_memory_tagging m_7b_memory_tagging "checked-allocations がある"
+expect_clean p_7b_only_in_comment m_7b_only_in_comment
 expect_violation 7c v_7c_no_arm64e m_7c_no_arm64e "arm64e が無い"
 expect_violation 7c v_7c_no_arm64 m_7c_no_arm64 "arm64 が無い"
 expect_violation 7c v_7c_unreadable m_7c_unreadable "形: 読めない"
@@ -425,6 +426,31 @@ expect_clean p_device_path_error_ok m_device_path_error_ok
 expect_error e_missing_app_source m_missing_app_source
 expect_error e_unreadable_swift m_unreadable_swift
 expect_error e_missing_settings_file m_missing_settings_file
+
+# ---------------------------------------------------------------- Archive の時の検査（check-archive.sh）。ビルドが渡す値を変えて、直接呼ぶ
+
+# 引数: 名前 期待（pass か、失敗の文に出る文字）[値の上書き NAME=値…]
+archive_case() {
+  local name="$1" want="$2" out rc=0
+  shift 2
+  out="$(env ACTION=install CONFIGURATION=Release SRCROOT="$ROOT" ENABLE_ENHANCED_SECURITY=YES \
+    ENABLE_POINTER_AUTHENTICATION=YES CODE_SIGN_ENTITLEMENTS=App/Ikesu.entitlements ARCHS="arm64 arm64e" \
+    "$@" bash "$ROOT/scripts/check-archive.sh" 2>&1)" || rc=$?
+  if [ "$want" = pass ]; then
+    if [ "$rc" -eq 0 ] && [ -z "$out" ]; then record ok "$name → 通る"; else record ng "$name" "落ちた（終了 ${rc}）: $out"; fi
+  elif [ "$rc" -ne 0 ] && [[ "$out" == "error: "*"$want"* ]] && [ "$(wc -l <<< "$out" | tr -d ' ')" = 1 ]; then record ok "$name → 止まる"
+  else record ng "$name" "「${want}」の1行だけで止まらない（終了 ${rc}）: $out"; fi
+}
+cp App/Ikesu.entitlements "$FIX/ent-no-heap.entitlements"
+plutil -remove 'com\.apple\.security\.hardened-process\.hardened-heap' "$FIX/ent-no-heap.entitlements"
+archive_case a_release pass
+archive_case a_not_archive_is_silent pass ACTION=build CONFIGURATION=Debug ENABLE_ENHANCED_SECURITY=NO CODE_SIGN_ENTITLEMENTS= ARCHS=arm64
+archive_case a_turned_off "Enhanced Security が外れている" ENABLE_ENHANCED_SECURITY=NO
+archive_case a_no_entitlements "Enhanced Security が外れている" CODE_SIGN_ENTITLEMENTS=
+archive_case a_heap_removed "hardened-heap" CODE_SIGN_ENTITLEMENTS="$FIX/ent-no-heap.entitlements"
+archive_case a_entitlements_missing "読めない" CODE_SIGN_ENTITLEMENTS=App/none.entitlements
+archive_case a_no_pointer_authentication "ポインタの署名" ENABLE_POINTER_AUTHENTICATION=NO
+archive_case a_no_arm64e "arm64e が無い" ARCHS=arm64
 
 echo "試験: ok $PASSED 件・ng $FAILED 件"
 if [ "$FAILED" -gt 0 ]; then exit 1; fi
