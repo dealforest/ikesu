@@ -212,8 +212,8 @@ import IkesuProtocol
 
     // MARK: 「キーボードを閉じる」
 
-    /// 「キーボードを閉じる」の当たりは 44 以上で、取っ手と重ならない（別の区画）
-    func testKeyboardHideHasItsOwnFortyFourTargetBesideTheHandle() async throws {
+    /// 「キーボードを閉じる」の当たりは幅 44・高さ 28 以上（HIG の最小）。取っ手とも、下のキーとも重ならない（別の区画）
+    func testKeyboardHideHasAtLeastTwentyEightPointTargetBesideTheHandle() async throws {
         let m = models!
         m.keys.open = true
         window = try mountForTest(ExtraKeysView(keys: m.keys, layout: .rows, hideKeyboard: {}).frame(width: 360))
@@ -221,10 +221,47 @@ import IkesuProtocol
         let hide = try XCTUnwrap(hideFound, "閉じるのボタンが出る")
         let handleFound = await testMarkAppears("mark.screen.keys.handle", in: window)
         let handle = try XCTUnwrap(handleFound, "取っ手が出る")
+        try await waitFor { self.firstExtraKeyMark(self.window) != nil }
+        let key = try XCTUnwrap(firstExtraKeyMark(window), "下のキーが出る")
         let hideFrame = hide.convert(hide.bounds, to: window)
         let handleFrame = handle.convert(handle.bounds, to: window)
+        let keyFrame = key.convert(key.bounds, to: window)
         XCTAssertGreaterThanOrEqual(hideFrame.width, 44, "閉じるの当たりの幅が 44 未満")
-        XCTAssertGreaterThanOrEqual(hideFrame.height, 44, "閉じるの当たりの高さが 44 未満")
+        XCTAssertGreaterThanOrEqual(hideFrame.height, 28, "閉じるの当たりの高さが 28 未満（HIG の最小）")
         XCTAssertFalse(hideFrame.intersects(handleFrame), "閉じるの当たりが、取っ手と重なっている（閉じる \(hideFrame)・取っ手 \(handleFrame)）")
+        XCTAssertFalse(hideFrame.intersects(keyFrame), "閉じるの当たりが、下のキーと重なっている（閉じる \(hideFrame)・キー \(keyFrame)）")
+    }
+
+    /// 盆の下の空き（画面の枠の下から、端末の下まで）は、前（da7804c9）と同じか、それより小さい。
+    /// 前の値: grid-matrix.txt の before（iPhone 縦・393×852。枠の上は窓の 25、端末の上は 48）で、
+    /// 閉 termH 729 → (25 + 852) − (48 + 729) = 100、開 termH 591 → (25 + 852) − (48 + 591) = 238。
+    /// 余白の値（盆の上 0・下 4、取っ手の上 4、外側の空き 0）を守る。戻すと、この試験が落ちる
+    func testBottomAreaIsNoTallerThanBeforeAtPhoneWidth() async throws {
+        for (open, limit) in [(false, CGFloat(100)), (true, CGFloat(238))] {
+            window?.isHidden = true
+            let m = ScreenModels(app: app)
+            m.keys.open = open
+            window = try mountForTest(screen(m).frame(width: 393, height: 852).ignoresSafeArea().background(TestMark(id: "mark.zz.screen")))
+            let frameFound = await testMarkAppears("mark.zz.screen", in: window)
+            let screenView = try XCTUnwrap(frameFound, "画面が出る")
+            try await waitFor { (self.findTerminal(self.window)?.gridSize.rows ?? 0) > 0 }
+            let term = try XCTUnwrap(findTerminal(window))
+            let bottom = screenView.convert(screenView.bounds, to: window).maxY - term.convert(term.bounds, to: window).maxY
+            XCTAssertLessThanOrEqual(bottom, limit, "下の段が前より高い（開=\(open)）: \(bottom) > \(limit)")
+        }
+    }
+
+    /// 縦に並んだ2つのキーは、当たりが 44 ずつ、すき間も重なりも無く切れ目なくつながる（見た目の間は塗りの 2 ずつ）
+    func testNeighbouringKeyTargetsAreFortyFourAndTouch() async throws {
+        let m = models!
+        m.keys.open = true
+        window = try mountForTest(ExtraKeysView(keys: m.keys, layout: .rows).frame(width: 393))
+        try await waitFor { self.allMarks(self.window, prefix: "mark.screen.key.").count >= 6 }
+        let frames = allMarks(window, prefix: "mark.screen.key.").map { $0.convert($0.bounds, to: window) }
+        for f in frames { XCTAssertEqual(f.height, 44, accuracy: 0.5, "キーの当たりが 44 ではない: \(f)") }
+        let upper = try XCTUnwrap(frames.first, "キーが出る")
+        let lower = try XCTUnwrap(frames.first { abs($0.minX - upper.minX) < 1 && abs($0.minY - upper.maxY) < 0.5 },
+                                  "縦に並んだ次のキーが、すき間なく続いていない（上 \(upper)）")
+        XCTAssertEqual(lower.minY, upper.maxY, accuracy: 0.5)
     }
 }
