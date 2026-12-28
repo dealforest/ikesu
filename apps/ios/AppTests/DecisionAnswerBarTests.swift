@@ -182,3 +182,64 @@ import IkesuFeatures
     }
 }
 
+
+extension DecisionAnswerBarTests {
+    /// 写真（P10 の比べ用）。環境変数 IKESU_SHOT_DIR が有る時だけ書く（無ければ飛ばす）。暗い表示で、iPhone・iPad を別の場所へ。
+    /// 写真の代わりの小さい PNG（読み込みを成功させる）
+    fileprivate static func tinyPNG() -> Data {
+        UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).pngData { ctx in
+            UIColor.red.setFill(); ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+    }
+
+    func testP10AnswerBarShots() async throws {
+        guard let root = ProcessInfo.processInfo.environment["IKESU_SHOT_DIR"] else {
+            throw XCTSkip("IKESU_SHOT_DIR が無い（写真は、流す時だけ書く）")
+        }
+        let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+        let dir = URL(fileURLWithPath: root).appendingPathComponent(device)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let (app, _, _, detail, voice) = try await openedDetail()
+        let switchAt = try await pinSwitchHeight(app, detail, voice)
+        func snap(_ window: UIWindow, _ name: String) {
+            window.overrideUserInterfaceStyle = .dark
+            window.layoutIfNeeded()
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            try? image.pngData()?.write(to: dir.appendingPathComponent("\(name).png"))
+        }
+        // 固定・before（まだ選んでいない）
+        let before = try mountBody(app, detail, voice, height: switchAt)
+        _ = await testMarkAppears("mark.decisions.answer", in: before)
+        snap(before, "pinned-before")
+        before.isHidden = true
+        // 固定・after（選んだ）
+        detail.toggle(option: "o1")
+        let after = try mountBody(app, detail, voice, height: switchAt)
+        _ = await testMarkAppears("mark.decisions.summary", in: after)
+        snap(after, "pinned-after")
+        // 固定・処理中（写真の読み込みを終わらせない）
+        var finish: (() -> Void)?
+        let loading = Task { @MainActor in
+            await detail.addAttachment(load: { await withCheckedContinuation { (c: CheckedContinuation<Data?, Never>) in finish = { c.resume(returning: DecisionAnswerBarTests.tinyPNG()) } } })
+        }
+        _ = await settle { detail.attachmentLoading }
+        snap(after, "pinned-processing")
+        finish?()
+        _ = await settle { !detail.attachmentLoading }   // 読み込みが終わってから送る（途中では送らない）
+        after.isHidden = true
+        // 固定・押せない（送信中）
+        detail.answer(voiceBusy: false)
+        let sending = try mountBody(app, detail, voice, height: switchAt)
+        _ = await testMarkAppears("mark.decisions.answer", in: sending)
+        _ = await settle { !detail.canAnswer }
+        snap(sending, "pinned-sending")
+        sending.isHidden = true
+        // 末尾（固定しない）と、最大の文字（固定しない・大きい文字）
+        let unpinned = try mountBody(app, detail, voice, height: switchAt - 1)
+        _ = await testMarkAppears("mark.decisions.answer", in: unpinned)
+        snap(unpinned, "unpinned-sending")
+        unpinned.isHidden = true
+    }
+}
