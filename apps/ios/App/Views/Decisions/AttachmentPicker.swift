@@ -141,9 +141,13 @@ struct AttachmentSection: View {
     private func loadThumbnail(_ item: AttachmentItem) async {
         guard thumbnails[item.id] == nil else { return }
         guard let image = await thumbnailMaker.make(item.data) else { return }
-        guard !Task.isCancelled, detail.isCurrent, !detail.locked,
-              detail.attachments.contains(where: { $0.id == item.id }) else { return }
+        guard Self.acceptsThumbnail(item.id, detail: detail, cancelled: Task.isCancelled) else { return }
         thumbnails[item.id] = image
+    }
+
+    /// 作り終えた縮小を載せてよいか（読み終えた時点で確かめる）。取り消されず、詳細が今のもので、鍵が掛かっておらず、その写真がまだある時だけ
+    static func acceptsThumbnail(_ id: UUID, detail: DecisionDetailModel, cancelled: Bool) -> Bool {
+        !cancelled && detail.isCurrent && !detail.locked && detail.attachments.contains(where: { $0.id == id })
     }
 
     /// 写真の行と「元に戻す」の行の並び（同じ部品）。子は2つ（縮小と名前の組・ボタン）。アクセシビリティの大きさの時だけ、ボタンを下に置き、ほかは横に並べる。

@@ -2054,6 +2054,40 @@ import IkesuFeatures
         XCTAssertGreaterThanOrEqual(largest, 20, "大きい文字: 写真の行どうしの間は、行の中の間（8）より 12 以上広い（実際 \(largest)）")
     }
 
+    /// 縮小を載せてよいかの規則（読み終えた時点）: 取り消し・詳細が今のものでない・鍵・写真が無い、のどれでも載せない
+    func testAThumbnailIsAcceptedOnlyWhileItsPhotoIsCurrentAndUnlocked() async throws {
+        let (app, _, _, panel, _) = try await fixture([decisionItem("d0"), decisionItem("d1")])
+        let id = app.store.items[0].id
+        app.answers.setDraft(Draft(images: [realPNG(1)]), for: id)
+        panel.open(id: id)
+        let detail = try XCTUnwrap(panel.detail)
+        let photo = try XCTUnwrap(detail.attachments.first).id
+        XCTAssertTrue(AttachmentSection.acceptsThumbnail(photo, detail: detail, cancelled: false), "前提: 今の詳細で、鍵が無く、写真がある")
+        XCTAssertFalse(AttachmentSection.acceptsThumbnail(photo, detail: detail, cancelled: true), "取り消されたら載せない")
+        XCTAssertFalse(AttachmentSection.acceptsThumbnail(UUID(), detail: detail, cancelled: false), "写真が無い（別の id）なら載せない")
+        detail.removeAttachment(id: photo)
+        XCTAssertFalse(AttachmentSection.acceptsThumbnail(photo, detail: detail, cancelled: false), "外した写真は載せない")
+        app.answers.setDraft(Draft(images: [realPNG(2)]), for: id)
+        let kept = try XCTUnwrap(detail.attachments.first).id
+        panel.open(id: app.store.items[1].id)
+        XCTAssertFalse(detail.isCurrent, "前提: 別の判断待ちを開いた")
+        XCTAssertFalse(AttachmentSection.acceptsThumbnail(kept, detail: detail, cancelled: false), "今の詳細でなければ載せない")
+    }
+
+    func testAThumbnailIsNotAcceptedWhileTheQuestionIsLocked() async throws {
+        let (app, _, link, panel, _) = try await fixture([decisionItem("d0")])
+        let id = app.store.items[0].id
+        app.answers.setDraft(Draft(images: [realPNG(1)]), for: id)
+        panel.open(id: id)
+        let detail = try XCTUnwrap(panel.detail)
+        let photo = try XCTUnwrap(detail.attachments.first).id
+        XCTAssertTrue(AttachmentSection.acceptsThumbnail(photo, detail: detail, cancelled: false), "前提: 鍵が無い時は載せる")
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([decisionItem("d0", locked: true)])])))
+        let lockedNow = await settle { detail.locked }
+        XCTAssertTrue(lockedNow, "前提: 鍵が掛かった")
+        XCTAssertFalse(AttachmentSection.acceptsThumbnail(photo, detail: detail, cancelled: false), "鍵が掛かったら載せない")
+    }
+
     /// 真ん中を外して「元に戻す」の行が出ても、押した「外す」の所に、別の写真の「外す」が来ない（続けて押して、別の写真を外さない）。
     /// 普通の文字では、3枚目の行は1点も動かない。アクセシビリティの大きさでは、後ろの行は上へ動かない（動く量は行の高さの差）
     func testRestoreRowNeverPutsAnotherRemoveUnderThePressedOne() async throws {
