@@ -246,17 +246,17 @@ import IkesuFeatures
         let recording = try ticket.start(onEvent: { event in
             if case .partial(let text) = event { partials.append(text) }
         })
-        // 途中の文字は、録音の最中にだけ届く（止めた後の文字は、録音の画面へ出さない）。届くのを状態で待ってから止める（上限1秒）
-        let arrived = await waitUntilCount(1) { partials.contains("途中の文") ? 1 : 0 }
+        // 途中の文字は、録音の最中にだけ届く（止めた後の文字は、録音の画面へ出さない）。届くのを状態で待ってから止める（上限5秒。端末が混んでいる時に、1秒では足りなかった）
+        let arrived = await waitUntilCount(1, limit: 5) { partials.contains("途中の文") ? 1 : 0 }
         XCTAssertTrue(arrived, "途中の文字が、録音の最中に届いた")
         recording.stopAudio()
         let text = try await recording.result()
         XCTAssertEqual(text, "最後")
     }
 
-    /// 状態を見て待つ（上限1秒。決まった時間の sleep ではない）
-    private func waitUntilCount(_ n: Int, _ count: () -> Int) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(1)
+    /// 状態を見て待つ（上限は limit 秒、既定1秒。決まった時間の sleep ではない）
+    private func waitUntilCount(_ n: Int, limit: Int = 1, _ count: () -> Int) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(limit)
         while count() < n {
             if ContinuousClock.now >= deadline { return false }
             try? await Task.sleep(for: .milliseconds(20))
