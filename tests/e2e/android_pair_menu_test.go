@@ -30,7 +30,7 @@ func TestAndroidPairMenuRunsCurrentBridgeCommand(t *testing.T) {
 	// Every plugin file and relay setting lives under these test folders.
 	cfgDir := t.TempDir()
 	cfgPath := filepath.Join(cfgDir, "config.toml")
-	if err := os.WriteFile(cfgPath, []byte("onboarding=false\n[session]\nresume_agents_on_restore=false\n"), 0o600); err != nil {
+	if err := os.WriteFile(cfgPath, []byte("onboarding=false\n[experimental]\nallow_nested=true\n[session]\nresume_agents_on_restore=false\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	pluginRoot := t.TempDir()
