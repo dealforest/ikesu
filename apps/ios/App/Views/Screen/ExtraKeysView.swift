@@ -32,7 +32,7 @@ struct ExtraKeysView: View {
             .padding(.bottom, 4)   // 入力の段との間（帯は、今の高さのまま）
         } else {
             VStack(spacing: 0) {   // 段と段の間は 0（見た目の間は、キーの塗りの上下 2 ずつ。当たりは切れ目なく 44）
-                HStack(spacing: 6) {   // 取っ手と、「キーボードを閉じる」は、別の区画（当たりが重ならない）
+                HStack(alignment: .bottom, spacing: 6) {   // 取っ手と、「キーボードを閉じる」は、別の区画（当たりが重ならない）。下の端を揃える
                     handle.frame(maxWidth: .infinity)
                     hideButton
                 }
@@ -112,7 +112,8 @@ struct ExtraKeysView: View {
             .dynamicTypeSize(...ExtraKeyButton.largestType)   // キーと同じ上限（これより大きいと、印が下のキーにかかる）
             .accessibilityLabel("キーボードを閉じる")
             .accessibilityIdentifier("screen.keyboard.hide")
-            .background(TestMark(id: "mark.screen.keyboard.hide"))
+            .background(TestMark(id: "mark.screen.keyboard.hide"))   // 目印は、当たり（28）そのもの
+            .padding(.top, -4)   // 当たりの 28 のうち 1.7 は、盆の上の縁の方へ出す（段の高さは取っ手の段のまま）
         }
     }
 }
