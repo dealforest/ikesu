@@ -51,11 +51,15 @@ final class NarrowDetailE2ETests: E2ECase {
         let option = element(app, "decisions.option.ok")
         XCTAssertTrue(waitHittable(option), "選択肢（decisions.option.ok）が押せない")
         option.tap()
+        XCTAssertTrue(waitUntil(within: 5) { option.isSelected }, "選んだ直後、選択肢（decisions.option.ok）が選ばれていない")
+        XCTAssertTrue(waitUntil(within: 5) { element(app, "decisions.answer").isEnabled }, "選んだ直後、回答する（decisions.answer）が押せない")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
             .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)),
                    withVelocity: .slow, thenHoldForDuration: 0.5)
         XCTAssertTrue(waitHittable(bodyMarker(first.marker, in: app), timeout: 5), "途中で離した後、詳細のまま（本文が出ない）")
-        XCTAssertTrue(waitHittable(element(app, "decisions.answer"), timeout: 5), "途中で離した後、回答する（decisions.answer）が押せない")
+        XCTAssertTrue(waitUntil(within: 5) { element(app, "decisions.option.ok").isSelected }, "途中で離した後、選択肢（decisions.option.ok）の選択が消えた")
+        XCTAssertTrue(waitUntil(within: 5) { element(app, "decisions.answer").isEnabled }, "途中で離した後、回答する（decisions.answer）が押せない")
+        XCTAssertTrue(waitHittable(element(app, "decisions.answer"), timeout: 5), "途中で離した後、回答する（decisions.answer）に届かない")
         // 4. 戻ってすぐ別の行（2回）: 戻ると一覧、別の行の詳細が出て、消えない
         for i in 1...2 {
             if panelDetailIsShown(app) {
