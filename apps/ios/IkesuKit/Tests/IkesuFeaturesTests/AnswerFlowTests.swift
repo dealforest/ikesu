@@ -842,8 +842,10 @@ final class AnswerFlowTests: XCTestCase {
     @MainActor func testAnswerSummaryShowsChoiceWhenAllOptionsDisappeared() async throws {
         let (_, link, detail) = try await ansDetail([ansDetailItem(options: [("o1", "承認")])])
         detail.toggle(option: "o1")
+        XCTAssertEqual(detail.answerSummary, "選択: 承認")
         link.emit(.message(jmsg("snapshot", ["decisions": .array([ansDetailItem(options: [])])])))
-        try await waitFor { detail.answerSummary == "選択: 一覧に無い選択1件" }
+        try await waitFor { detail.answerSummary != "選択: 承認" }
+        XCTAssertEqual(detail.answerSummary, "選択: 一覧に無い選択1件")
     }
 
     /// 空白だけのコメントは、送る物と同じ判定で「コメントあり」に数える

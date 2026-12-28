@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -84,6 +85,35 @@ func (a *App) updateSidebarPanel() {
 		panel.rerunAt = time.Time{}
 		a.dirty = true
 	}
+}
+
+// SidebarPluginReader reports whether sidebar plugins are enabled and returns a
+// reader function that may be called off the app loop without blocking the UI.
+// When the runner's initial scan is still in flight, the reader waits for it
+// (respecting ctx) before returning the latest immutable snapshot.
+func (a *App) SidebarPluginReader() (bool, func(context.Context) ([]sidebarplugin.Item, error)) {
+	enabled := a.sidebarConfig.SidebarPluginsEnabled()
+	if !enabled {
+		return false, nil
+	}
+	if a.panel == nil {
+		return true, func(context.Context) ([]sidebarplugin.Item, error) { return nil, nil }
+	}
+	if runner := a.panel.runner; runner != nil {
+		return true, func(ctx context.Context) ([]sidebarplugin.Item, error) {
+			if err := runner.WaitInitialScan(ctx); err != nil {
+				return nil, err
+			}
+			return runner.Items(), nil
+		}
+	}
+	out := make([]sidebarplugin.Item, 0, len(a.panel.plugins))
+	for _, it := range a.panel.plugins {
+		cp := it
+		cp.Lines = slices.Clone(it.Lines)
+		out = append(out, cp)
+	}
+	return true, func(context.Context) ([]sidebarplugin.Item, error) { return out, nil }
 }
 
 // sidebarPanel builds the render input for one side.

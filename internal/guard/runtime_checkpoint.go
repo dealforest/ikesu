@@ -68,6 +68,9 @@ func restoreRuntimeFile(dir *privateDirectory, name string, f runtimeFile) error
 	if f.kind == os.ModeDir {
 		var st unix.Stat_t
 		if err := unix.Fstatat(dir.fd(), name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			if errors.Is(err, unix.ENOENT) {
+				return unix.Mkdirat(dir.fd(), name, uint32(f.mode))
+			}
 			return err
 		}
 		if st.Mode&unix.S_IFMT != unix.S_IFDIR {

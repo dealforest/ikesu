@@ -62,6 +62,61 @@ import IkesuLink
         return true
     }
 
+    /// この PC の画面で、録音を始める（持ち主は画面）。録音が始まるまで待つ
+    private func startScreenRecording() async -> Bool {
+        models.voice.startForScreen(restoreToInputLine: { _ in })
+        return await settle { models.voice.state == .recording }
+    }
+
+    /// 途中の文字は、端末の下の端に重なる（端末の枠も、下の帯の枠も、替えても変わらない）。空になると消え、短い・長い・空・短いと替えても、入力欄は空のまま
+    func testScreenPartialOverlaysTerminalWithoutResizing() async throws {
+        try mountScreen(withToast: true)
+        try await waitFor { self.findTextField(self.window) != nil }
+        let field = try XCTUnwrap(findTextField(window))
+        let terminal = try XCTUnwrap(firstSubview(TerminalHostView.self, in: window), "前提: 実際の端末の部品がある")
+        let baseTerminal = frameIn(terminal, window)
+        let baseField = frameIn(field, window)
+        let recording = await startScreenRecording()
+        XCTAssertTrue(recording, "前提: 録音が始まった")
+        let target = String(describing: app.screen.currentTarget())
+        for text in ["途中", String(repeating: "あ", count: 300), "", "短い"] {
+            world.speech.partial(text)
+            if text.isEmpty {
+                let gone = await testMarkDisappears("mark.screen.voice.partial", in: window)
+                XCTAssertTrue(gone, "空の文字では、途中の文字は消える")
+            } else {
+                // 表示の文が、この文に替わったことを見てから、枠を比べる（前の文の目印が残っていても通さない）
+                let replaced = await testTextAppears("mark.screen.voice.partial", equal: text, in: window)
+                XCTAssertTrue(replaced, "\(text.count) 字: 途中の文字の表示が、この文に替わった（表示: \(shownText("mark.screen.voice.partial", in: window) ?? "無い")）")
+            }
+            XCTAssertEqual(frameIn(terminal, window), baseTerminal, "\(text.count) 字: 端末の枠が替わらない")
+            XCTAssertEqual(frameIn(field, window), baseField, "\(text.count) 字: 下の帯（入力欄）の枠が替わらない")
+            XCTAssertEqual(models.input.text, "", "途中の文字は入力欄に入らない")
+            XCTAssertEqual(String(describing: app.screen.currentTarget()), target, "送り先が替わらない")
+        }
+        models.voice.cancel()
+    }
+
+    /// 途中の文字と、送っている間の文は、同じ入れ物の中で上と下に並ぶ（重ならない）
+    func testPartialAndFileProgressDoNotOverlap() async throws {
+        try mountScreen()
+        try await waitFor { self.findTextField(self.window) != nil }
+        let recording = await startScreenRecording()
+        XCTAssertTrue(recording, "前提: 録音が始まった")
+        world.speech.partial("途中の文")
+        let partial = await testMarkAppears("mark.screen.voice.partial", in: window)
+        let partialView = try XCTUnwrap(partial, "前提: 途中の文字の目印が出ている")
+        let target = try XCTUnwrap(models.files.begin())
+        let held = HeldLoad()
+        let job = Task { await models.files.picked(target: target, name: "a.jpg", fileExtension: "jpg", load: { await held.wait() }) }
+        let line = await testMarkAppears("mark.screen.fileProgress", in: window)
+        let lineView = try XCTUnwrap(line, "前提: 送っている間の文の目印が出ている")
+        XCTAssertFalse(frameIn(partialView, window).intersects(frameIn(lineView, window)), "途中の文字と送っている間の文が重ならない")
+        held.release()
+        await job.value
+        models.voice.cancel()
+    }
+
     /// 窓の座標での、目印の枠
     private func frameInWindow(_ view: UIView) -> CGRect {
         view.convert(view.bounds, to: window)

@@ -53,6 +53,9 @@ type screenPromptWatch struct {
 	permissionDeadline  time.Time
 	signature           string
 	transcriptID        string
+	claudeSessionID     string
+	claudeSessionStart  time.Time
+	claudeSessionGroup  int
 	agyIdentity         string
 	displayParams       *api.DecisionCreateParams
 	decisionID          string
@@ -239,22 +242,24 @@ func (h *screenPromptHub) scan(s *Server) {
 			if !p.AskTabs || s.screenFlowSubmitting(pid, p) {
 				p = nil
 			}
+		} else if p == nil && w == nil {
+			if f := h.flows[pid]; f != nil && !f.delivering && (f.submitted || flowAllAnswered(f)) {
+				delete(h.flows, pid)
+			}
 		}
 		transcriptScreen := p
 		if transcriptScreen == nil && w != nil && w.transcriptID != "" {
 			transcriptScreen = w.prompt
 		}
 		transcriptID, display, transcriptOK, transcriptPending, transcriptUnverified, transcriptResolved := s.pollClaudeTranscript(pid, transcriptScreen)
-		if p != nil && p.AskTabs {
-			// The transcript names the question on screen; the tab bar only lets
-			// the parser guess it.
+		if p != nil && !p.Final {
+			// The transcript names the question on screen and its multi-question
+			// flow even when a tall question scrolls the tab bar above the viewport.
 			identity := transcriptID
 			if !transcriptOK && w != nil && w.signature == p.Signature() {
 				identity = w.transcriptID
 			}
-			if index, ok := claudeIdentityIndex(identity); ok {
-				p.SetAskQuestion(index)
-			}
+			s.applyClaudeTranscriptFlow(pid, p, identity)
 		}
 		agyID, agyDisplay, agyOK, agyPending := s.pollAgyTranscript(pid, p)
 		if transcriptResolved {
@@ -709,6 +714,7 @@ func (s *Server) createScreenPrompt(pid int, w *screenPromptWatch) {
 	w.decisionID = d.DecisionID
 	s.decisionChanged("decision_created", d)
 	if d.Kind == "agent_prompt" && d.Origin != nil && d.Origin.Agent == "claude" && d.Origin.Reason == "screen_prompt" && d.Origin.Tool == "" && w.transcriptID == "" && w.prompt.MCPServer == "" {
+		w.claudeSessionID, w.claudeSessionStart, w.claudeSessionGroup = s.claudePaneIdentityOnLoop(pid)
 		s.captureClaudeQuestionContext(pid, d.DecisionID)
 	}
 }

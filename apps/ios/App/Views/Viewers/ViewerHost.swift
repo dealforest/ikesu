@@ -10,7 +10,9 @@ struct ViewerHost: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                if isMedia { Color.black.ignoresSafeArea() }   // 黒い地は、画像・動画の後ろだけ
+                // 地は、いつも敷く。長押しのメニュー（半分の高さのシート）が閉じきる前に開くと、OS は全画面の重ねの地を透明にするので、敷かないと後ろの端末の文字が透ける。黒は、画像・動画の後ろだけ
+                (isMedia ? Color.black : Color(uiColor: .systemBackground)).ignoresSafeArea()
+                // 画像・動画・HTML は、画面の端まで使う（余白を付けると、拡大した画像がその内側で切れる）。余白は、文の側に付ける
                 VStack(spacing: 12) {
                     content
                         .id(shownItem?.origin.openToken)
@@ -22,6 +24,8 @@ struct ViewerHost: View {
                             .noteSurface()
                             .accessibilityIdentifier("viewer.notice")
                             .background(TestMark(id: "mark.viewer.notice"))
+                            .padding(.horizontal)
+                            .padding(.bottom, 8)
                     }
                     if let message = viewer.message {
                         Text(message)
@@ -30,7 +34,6 @@ struct ViewerHost: View {
                             .background(TestMark(id: "mark.viewer.message"))
                     }
                 }
-                .padding()
             }
             .foregroundStyle(isMedia ? .white : .primary)
             .navigationBarTitleDisplayMode(.inline)
@@ -83,14 +86,18 @@ struct ViewerHost: View {
         switch viewer.presented {
         case .image(let item)?:
             ImagePreview(url: item.url)
+                .environment(\.colorScheme, .dark)   // 明るい設定の端末でも、画像の後ろは黒（QuickLook の地は、設定に合わせて白になる）
                 .accessibilityIdentifier("viewer.image")
+                .ignoresSafeArea(edges: .bottom)
         case .video(let item)?:
             VideoPlayerView(url: item.url)
         case .html(let item)?:
             HtmlViewer(item: item, viewer: viewer)
+                .ignoresSafeArea(edges: .bottom)   // 下の端まで使う（最後の行がホームの印に隠れないよう、WKWebView が中の余白を足す）
         case .exportOnly(_, let note)?:
             Text(note)
                 .multilineTextAlignment(.center)
+                .padding()
         case nil:
             EmptyView()
         }

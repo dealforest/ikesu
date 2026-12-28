@@ -10,12 +10,17 @@ import UIKit
 /// (3) **入れ物に識別子を付けるなら、先に .accessibilityElement(children: .contain) が要る**（無いと、中の識別子と目印が、UI テストから1つも見つからない）。**そう付けるのは root.content の1か所だけ**（RootView の中身の入れ物）。
 struct TestMark: UIViewRepresentable {
     let id: String
+    /// 目印が指す文字（途中の文字の表示の文）。試験が、表示の文が替わったかを、読めるように持つ（画面には出ない）
+    var text: String?
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
         view.accessibilityIdentifier = id
+        view.accessibilityLabel = text
         view.isUserInteractionEnabled = false
         view.isAccessibilityElement = false
         return view
     }
-    func updateUIView(_ view: UIView, context: Context) {}   // 何もしない
+    func updateUIView(_ view: UIView, context: Context) {
+        view.accessibilityLabel = text
+    }
 }
