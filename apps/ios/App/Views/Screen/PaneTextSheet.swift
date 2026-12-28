@@ -4,7 +4,18 @@ import IkesuFeatures
 struct PaneTextSheet: View {
     let model: TerminalInteractionModel
     var body: some View {
-        content.background(TestMark(id: "mark.screen.paneText"))
+        NavigationStack {
+            content
+                .navigationTitle("ペインの文字")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(role: .close) { model.closePaneText() }
+                            .accessibilityIdentifier("paneText.close")
+                    }
+                }
+        }
+        .background(TestMark(id: "mark.screen.paneText"))
     }
 
     /// 中身（目印は、この外側に付ける）
@@ -19,7 +30,6 @@ struct PaneTextSheet: View {
             }
             Button("すべてコピー") { model.copyPaneText(raw: false) }
             Button("元のままコピー") { model.copyPaneText(raw: true) }
-            Button("閉じる", role: .cancel) { model.closePaneText() }
         }
         .padding()
     }
