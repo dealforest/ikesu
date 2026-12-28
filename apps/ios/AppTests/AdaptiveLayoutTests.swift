@@ -84,9 +84,9 @@ private enum ViewerPlace: Equatable { case root, panel }
     XCTAssertTrue(ok, message, file: file, line: line)
 }
 
-/// 条件が成り立つまで、最大5秒待つ（状態を見て待つ。決まった時間だけの sleep ではない）。成り立てば true
-@MainActor private func until(_ condition: () -> Bool) async -> Bool {
-    let deadline = ContinuousClock.now + .seconds(5)
+/// 条件が成り立つまで、最大 within（既定は5秒）待つ（状態を見て待つ。決まった時間だけの sleep ではない）。成り立てば true
+@MainActor private func until(within: Duration = .seconds(5), _ condition: () -> Bool) async -> Bool {
+    let deadline = ContinuousClock.now + within
     while true {
         if condition() { return true }
         if ContinuousClock.now >= deadline { return false }
@@ -339,9 +339,14 @@ private func pickerItem(_ id: String) -> JSONValue {
         }
         let coordinator = try XCTUnwrap(presentedPicker(window)?.delegate as? PhotoPickerCoordinator)
         coordinator.deliver([PickedItem(name: nil, fileExtension: "png", load: { png })])
+        // 選ぶ画面は別のプロセスの部品。Mac が混むと閉じる動きに5秒を超えることがある（実測 5.3秒）ので、閉じ切るまでは長く待つ。置き場所は今までの上限で見る
+        let gone = await until(within: .seconds(15)) { !pickerPresented(window) }
+        XCTAssertTrue(gone, "選んだ後も、選ぶ画面が残っている")
         await assertUntil("選ぶ画面が閉じると、今の幅が知らされる") { app.ui.compactWidth == (to == .compact) && !app.ui.pickerShown }
         let placed = await settled(window) { markTotal(window, "mark.decisions.answer") == 1 && pickerPresented(window) == false }
         XCTAssertTrue(placed, "閉じた後、パネルは新しい置き場所に1つだけ出ている")
+        // 一番上が選ぶ画面のままなら、数えても合格してしまうので、先に一番上を見る
+        XCTAssertFalse(presentedChain(window).last is PHPickerViewController, "一番上に、選ぶ画面が残っている")
         XCTAssertEqual(presentedChain(window).count, to == .compact ? 2 : 1, "狭い幅ではシートが1つ、広い幅では出ていない")
 
         await assertUntil("選んだ写真は同じ詳細に付く") { detail.draft.images.count == 1 }
