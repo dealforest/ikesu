@@ -161,15 +161,19 @@ import IkesuLink
     func testMachineChoicesCountDecisionsOfConnectedMachinesOnly() async throws {
         let (app, w) = startedApp()
         let a = try await addOperable(app, w, machineOf("a"))
+        let c = try await addOperable(app, w, machineOf("c"))   // つながっている別の PC（件数が PC ごとに分かれることを見る）
         try app.addMachine(machineOf("b"))
         a.emit(.message(jmsg("snapshot", ["decisions": .array([
             .object(["id": .string("x1"), "title": .string("題"), "notify": .bool(true)]),
             .object(["id": .string("x2"), "title": .string("題"), "notify": .bool(true)]),
         ])])))
-        try await waitFor { app.store.items.count == 2 }
+        c.emit(.message(jmsg("snapshot", ["decisions": .array([
+            .object(["id": .string("y1"), "title": .string("題"), "notify": .bool(true)]),
+        ])])))
+        try await waitFor { app.store.items.count == 3 }
         let s = ScreenModel(app: app)
         kept = app
-        XCTAssertEqual(s.machineChoices.map { $0.count }, [2, nil], "a は2件、未接続の b は nil")
+        XCTAssertEqual(s.machineChoices.map { $0.count }, [2, 1, nil], "a は2件、c は1件、未接続の b は nil")
     }
 
     func testMachineChoicesMarkDisconnectedMachines() async throws {
