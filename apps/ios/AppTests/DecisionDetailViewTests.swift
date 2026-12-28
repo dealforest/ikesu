@@ -920,11 +920,14 @@ import IkesuFeatures
 
     /// 判断待ちの詳細を、枠の高さと文字の大きさを決めて載せる（test.area の枠の中で、置いた場所を見る）
     private func mountDetail(_ app: AppModel, _ panel: DecisionsPanelModel, _ voice: VoiceModel,
-                             width: CGFloat = 375, height: CGFloat, size: DynamicTypeSize = .large) throws -> UIWindow {
-        try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice)
+                             width: CGFloat = 375, height: CGFloat, size: DynamicTypeSize = .large,
+                             thumbnails: (@Sendable (Data) async -> UIImage?)? = nil) throws -> UIWindow {
+        let view = DecisionsPanel(app: app, panel: panel, voice: voice)
             .frame(width: width, height: height)
             .background(TestMark(id: "test.area"))
-            .environment(\.dynamicTypeSize, size))
+            .environment(\.dynamicTypeSize, size)
+        guard let thumbnails else { return try mountForTest(view) }
+        return try mountForTest(view.environment(\.makeThumbnail, thumbnails))
     }
 
     /// 長い本文でも、固定した時は2つのボタンが、スクロールせずに test.area の中に出る。選んだ後は要約も出る
@@ -1946,21 +1949,116 @@ import IkesuFeatures
         let window = try mountDetail(app, panel, voice, width: 375, height: 900)
         defer { window.isHidden = true }
         func label(_ index: Int) -> String? { findMarks("mark.attach.thumb.\(index)", in: window).first?.accessibilityLabel }
-        let bothShown = await settle { label(0)?.hasPrefix("shown") == true && label(1)?.hasPrefix("shown") == true }
+        let bothShown = await settle { label(0)?.hasPrefix("shown:") == true && label(1)?.hasPrefix("shown:") == true }
         XCTAssertTrue(bothShown, "縮小画像が2枚とも入る")
 
         let detail = try XCTUnwrap(panel.detail)
         XCTAssertTrue(detail.canEdit, "前提: 外せる（編集できる）詳細")
         detail.removeAttachment(id: try XCTUnwrap(detail.attachments.first).id)
         let remaining = try XCTUnwrap(detail.attachments.first).id
-        let movedUp = await settle { label(0) == "shown:\(remaining)" && findMarks("mark.attach.thumb.1", in: window).isEmpty }
-        XCTAssertTrue(movedUp, "先頭を外すと、残った1枚の縮小が行 1 に出て、行 2 は無い")
+        let movedUp = await settle { label(0)?.hasPrefix("shown:\(remaining):") == true && findMarks("mark.attach.thumb.1", in: window).isEmpty }
+        XCTAssertTrue(movedUp, "先頭を外すと、残った1枚の縮小が行 0 に出て、行 1 は無い")
 
         detail.draft = Draft(images: [realPNG(3)])
         let fresh = try XCTUnwrap(detail.attachments.first).id
         XCTAssertNotEqual(fresh, remaining)
-        let replaced = await settle { label(0) == "shown:\(fresh)" }
+        let replaced = await settle { label(0)?.hasPrefix("shown:\(fresh):") == true }
         XCTAssertTrue(replaced, "同じ枚数の別の画像に替えると、行には新しい id の縮小が入る（古い id の縮小は残らない）")
+    }
+
+    /// 同じ枚数の別の画像に替えると、行には新しい画像（作り物が作った物）の縮小が入り、古い分は残らない（件数も見る）
+    func testThumbnailFollowsAReplacedImageWithTheSameCount() async throws {
+        let gate = ThumbnailGate()
+        let a = realPNG(1), b = realPNG(2)
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+        let id = app.store.items[0].id
+        app.answers.setDraft(Draft(images: [a]), for: id)
+        panel.open(id: id)
+        let detail = try XCTUnwrap(panel.detail)
+        let window = try mountDetail(app, panel, voice, height: 900, thumbnails: gate.maker)
+        defer { window.isHidden = true }
+        func label(_ i: Int) -> String? { findMarks("mark.attach.thumb.\(i)", in: window).first?.accessibilityLabel }
+        let idA = try XCTUnwrap(detail.attachments.first).id
+        let tagAFound = await gate.waitForTag(of: a)
+        let tagA = try XCTUnwrap(tagAFound)
+        let shownA = await settle { label(0) == "shown:\(idA):\(tagA)" }
+        XCTAssertTrue(shownA, "先頭の縮小は、A から作った物")
+
+        detail.draft = Draft(images: [b])
+        let idB = try XCTUnwrap(detail.attachments.first).id
+        let tagBFound = await gate.waitForTag(of: b)
+        let tagB = try XCTUnwrap(tagBFound)
+        XCTAssertNotEqual(tagA, tagB, "作り物は、作るたびに別の画像を返す")
+        let shownB = await settle { label(0) == "shown:\(idB):\(tagB)" }
+        XCTAssertTrue(shownB, "同じ枚数の別の画像に替えると、B から作った縮小が入る（A の縮小は残らない）")
+        let count = await settle { findMarks("mark.attach.thumbs", in: window).first?.accessibilityLabel == "1" }
+        XCTAssertTrue(count, "縮小は、今の画像の数だけ残る（件数は 1）")
+    }
+
+    /// 縮小を作っている間に画像を替えても、後から届いた古い縮小は入らない（件数で見る）
+    func testLateThumbnailOfAReplacedImageIsDropped() async throws {
+        let gate = ThumbnailGate()
+        let a = realPNG(1), b = realPNG(2)
+        await gate.hold(a)
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+        let id = app.store.items[0].id
+        app.answers.setDraft(Draft(images: [a]), for: id)
+        panel.open(id: id)
+        let detail = try XCTUnwrap(panel.detail)
+        let window = try mountDetail(app, panel, voice, height: 900, thumbnails: gate.maker)
+        defer { window.isHidden = true }
+        func label(_ i: Int) -> String? { findMarks("mark.attach.thumb.\(i)", in: window).first?.accessibilityLabel }
+        let waiting = await settle { label(0) == "empty" }
+        XCTAssertTrue(waiting, "A の縮小はまだ作っている最中（空い枠）")
+
+        detail.draft = Draft(images: [b])   // A を替える
+        let idB = try XCTUnwrap(detail.attachments.first).id
+        let tagBFound = await gate.waitForTag(of: b)
+        let tagB = try XCTUnwrap(tagBFound)
+        let shownB = await settle { label(0) == "shown:\(idB):\(tagB)" }
+        XCTAssertTrue(shownB, "B の縮小が入る")
+
+        await gate.release(a)   // 替えた後に、A の縮小が届く
+        _ = await gate.waitForTag(of: a)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(findMarks("mark.attach.thumbs", in: window).first?.accessibilityLabel, "1", "替えた後に届いた A の縮小は入らない（件数は 1 のまま）")
+        XCTAssertEqual(label(0), "shown:\(idB):\(tagB)", "行には、ずっと B の縮小")
+    }
+
+    /// 真ん中を外しても、後ろの行の位置が動かない（外した1枚は、外した場所に同じ高さの行として出る）
+    func testRestoreRowKeepsTheLaterRowsPlace() async throws {
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+        let id = app.store.items[0].id
+        app.answers.setDraft(Draft(images: [realPNG(1), realPNG(2), realPNG(3)]), for: id)
+        panel.open(id: id)
+        let detail = try XCTUnwrap(panel.detail)
+        let window = try mountDetail(app, panel, voice, height: 900)
+        defer { window.isHidden = true }
+        let third = try XCTUnwrap(detail.attachments.last).id
+        let middle = detail.attachments[1].id
+        let before = await removeButtonRect(for: third, in: window)
+        detail.removeAttachment(id: middle)
+        XCTAssertNotNil(detail.removed, "前提: 真ん中を外した")
+        _ = await markRect("mark.attach.restore", in: window)   // 外した行が出てから測る（前の位置のまま測らない）
+        let after = await removeButtonRect(for: third, in: window)
+        XCTAssertNotNil(before)
+        XCTAssertEqual(after?.minY ?? -1000, before?.minY ?? 1000, accuracy: 1, "3枚目の行は、真ん中を外しても動かない")
+        let restore = await markRect("mark.attach.restore", in: window)
+        XCTAssertNotNil(restore, "外した場所に「元に戻す」が出る")
+    }
+
+    /// 外す（画像ごとの押すボタン）の位置を、その画像の id で見る（目印の文が id）
+    private func removeButtonRect(for id: UUID, in window: UIWindow) async -> CGRect? {
+        let text = id.uuidString
+        _ = await settle { allMarks(in: window).contains { $0.accessibilityIdentifier?.hasPrefix("mark.attach.remove.") == true && $0.accessibilityLabel == text } }
+        return allMarks(in: window).first { $0.accessibilityIdentifier?.hasPrefix("mark.attach.remove.") == true && $0.accessibilityLabel == text }
+            .map { $0.convert($0.bounds, to: window) }
+    }
+
+    private func allMarks(in view: UIView) -> [UIView] {
+        var found: [UIView] = view.accessibilityIdentifier == nil ? [] : [view]
+        for sub in view.subviews { found += allMarks(in: sub) }
+        return found
     }
 
     /// 選択肢と組の目印が、どれも 44 以上の高さ（普通の文字と、最大の文字の両方）
@@ -2101,6 +2199,52 @@ import IkesuFeatures
         XCTAssertEqual(findMarks("mark.attach.camera", in: narrow).count, 1)
     }
 
+}
+
+/// 縮小の作り物: 試験が、終わる時を決める（hold で止め、release で進める）。作った画像の印を、データごとに覚える
+actor ThumbnailGate {
+    private var held: Set<Data> = []
+    private var waiting: [Data: [CheckedContinuation<Void, Never>]] = [:]
+    private var tags: [Data: String] = [:]
+
+    func hold(_ data: Data) { held.insert(data) }
+
+    func release(_ data: Data) {
+        held.remove(data)
+        for resume in waiting.removeValue(forKey: data) ?? [] { resume.resume() }
+    }
+
+    private func wait(_ data: Data) async {
+        guard held.contains(data) else { return }
+        await withCheckedContinuation { waiting[data, default: []].append($0) }
+    }
+
+    private func record(_ data: Data, _ tag: String) { tags[data] = tag }
+
+    /// データから作った画像の印（作り終えた後にだけ、値が出る）
+    func tag(of data: Data) -> String? { tags[data] }
+
+    /// 作り終えるまで待つ（作り物が作り終えた時の印。最大 3 秒）
+    func waitForTag(of data: Data) async -> String? {
+        for _ in 0..<150 {
+            if let tag = tags[data] { return tag }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return nil
+    }
+
+    /// 縮小を返す作り物（画面の環境の値に入れる）。返す画像は、呼ぶたびに新しい物
+    nonisolated var maker: @Sendable (Data) async -> UIImage? {
+        { data in
+            await self.wait(data)
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { ctx in
+                UIColor.systemTeal.setFill()
+                ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+            }
+            await self.record(data, "\(ObjectIdentifier(image))")
+            return image
+        }
+    }
 }
 
 /// 高さを試験の側から変えられる箱（固定の境界の試験で、高さを替える）

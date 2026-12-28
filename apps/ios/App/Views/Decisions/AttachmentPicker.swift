@@ -11,40 +11,31 @@ struct AttachmentSection: View {
     @State private var picker = PickerSheetState<DecisionDetailModel>()
     /// 縮小画像（メモリの上だけ。ファイルに書かない）。id が消えたら、無い分は捨てる
     @State private var thumbnails: [UUID: UIImage] = [:]
+    @Environment(\.makeThumbnail) private var makeThumbnail
 
     var body: some View {
         let items = detail.attachments
         VStack(alignment: .leading, spacing: 8) {
             Text("画像 \(items.count) / \(Attachment.maxCount)枚")
                 .font(.headline)
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                ViewThatFits(in: .horizontal) {
-                    HStack { thumbnail(item, index); attachmentName(index, item); removeButton(item, index) }
-                    VStack(alignment: .leading) {
-                        HStack { thumbnail(item, index); attachmentName(index, item) }
-                        removeButton(item, index)
+            ForEach(attachmentRows(items)) { row in
+                switch row {
+                case .image(let index, let item):
+                    ViewThatFits(in: .horizontal) {
+                        HStack { thumbnail(item, index); attachmentName(index, item); removeButton(item, index) }
+                        VStack(alignment: .leading) {
+                            HStack { thumbnail(item, index); attachmentName(index, item) }
+                            removeButton(item, index)
+                        }
                     }
+                    .task(id: item.id) { await loadThumbnail(item) }
+                case .restore(let removed):
+                    restoreRow(removed)
                 }
-                .task(id: item.id) { await makeThumbnail(item) }
             }
             .onChange(of: items.map(\.id)) { _, now in   // 並びの id だけを比べる（写真の中身は比べない。コメントを打つたびに比べ直さない）
                 let live = Set(now)
                 thumbnails = thumbnails.filter { live.contains($0.key) }
-            }
-            if detail.removed != nil {
-                HStack {
-                    Text("画像を外しました")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    Button {
-                        detail.restoreAttachment()
-                    } label: {
-                        Text("元に戻す").borderedTouchLabel()
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(!detail.canAddImage)
-                    .background(TestMark(id: "mark.attach.restore"))
-                }
             }
             ViewThatFits(in: .horizontal) {
                 HStack { pickButtons }
@@ -69,11 +60,32 @@ struct AttachmentSection: View {
                 state.present(.attachmentPhotos(limit: Attachment.maxCount - model.draft.images.count), context: model)
             }
         }
+        .background(TestMark(id: "mark.attach.thumbs", text: "\(thumbnails.count)"))
         .modifier(PickerSheetHost(app: app, state: picker, onPicked: { target, items in
             for item in items {
                 Task { await target.addAttachment(load: item.load) }
             }
         }))
+    }
+
+    /// 並びの1行。外した1枚は、外した場所（removed.index）に、同じ形の行として出す（後ろの行を動かさない）
+    private enum AttachmentRow: Identifiable {
+        case image(Int, AttachmentItem)
+        case restore(DecisionDetailModel.RemovedAttachment)
+        var id: String {
+            switch self {
+            case .image(_, let item): return item.id.uuidString
+            case .restore(let removed): return "restore-\(removed.id)"
+            }
+        }
+    }
+
+    private func attachmentRows(_ items: [AttachmentItem]) -> [AttachmentRow] {
+        var rows = items.enumerated().map { AttachmentRow.image($0.offset, $0.element) }
+        if let removed = detail.removed {
+            rows.insert(.restore(removed), at: min(removed.index, rows.count))
+        }
+        return rows
     }
 
     @ViewBuilder
@@ -88,7 +100,7 @@ struct AttachmentSection: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// 44pt 角の縮小画像（作るまでは、同じ大きさの空いた枠）
+    /// 44pt 角の縮小画像（作るまでは、同じ大きさの空いた枠）。読み上げには出さない（名前と大きさの文で足りる）
     @ViewBuilder
     private func thumbnail(_ item: AttachmentItem, _ index: Int) -> some View {
         Group {
@@ -100,15 +112,59 @@ struct AttachmentSection: View {
         }
         .frame(width: 44, height: 44)
         .clipShape(RoundedRectangle(cornerRadius: 6))
-        .background(TestMark(id: "mark.attach.thumb.\(index)", text: thumbnails[item.id] == nil ? "empty" : "shown:\(item.id)"))
+        .accessibilityHidden(true)
+        .background(TestMark(id: "mark.attach.thumb.\(index)", text: thumbnails[item.id].map { "shown:\(item.id):\(ObjectIdentifier($0))" } ?? "empty"))
     }
 
-    /// 縮小を作って入れる。入れるのは、今の詳細で、今も同じ id の同じ中身の時だけ（替えた後の遅れた結果は捨てる）
+    /// 縮小を作って入れる。作るのは外（非同期）。入れるのは、(1) 今の詳細 (2) 今も同じ id (3) 同じ中身の時だけ。替えた後の遅れた結果は捨てる
     @MainActor
-    private func makeThumbnail(_ item: AttachmentItem) async {
-        guard thumbnails[item.id] == nil, let image = AttachmentThumbnail.make(item.data) else { return }
-        guard detail.isCurrent, detail.attachments.contains(where: { $0.id == item.id && $0.data == item.data }) else { return }
+    private func loadThumbnail(_ item: AttachmentItem) async {
+        guard thumbnails[item.id] == nil else { return }
+        guard let image = await makeThumbnail(item.data) else { return }
+        guard detail.isCurrent,
+              let now = detail.attachments.first(where: { $0.id == item.id }), now.data == item.data else { return }
         thumbnails[item.id] = image
+    }
+
+    /// 外した1枚の行。写真の行と同じ形（縮小の場所・名前の2行・ボタン）で、外した場所に出す
+    @ViewBuilder
+    private func restoreRow(_ removed: DecisionDetailModel.RemovedAttachment) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack { restoreThumbnail; restoreName; restoreButton }
+            VStack(alignment: .leading) {
+                HStack { restoreThumbnail; restoreName }
+                restoreButton
+            }
+        }
+    }
+
+    private var restoreThumbnail: some View {
+        Rectangle().fill(.quaternary)
+            .frame(width: 44, height: 44)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .accessibilityHidden(true)
+    }
+
+    private var restoreName: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("画像を外しました")
+                .font(.body)
+            Text("直前に外した画像")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var restoreButton: some View {
+        Button {
+            detail.restoreAttachment()
+        } label: {
+            Text("元に戻す").borderedTouchLabel()
+        }
+        .buttonStyle(.bordered)
+        .disabled(!detail.canAddImage)
+        .background(TestMark(id: "mark.attach.restore"))
     }
 
     @ViewBuilder
@@ -120,7 +176,8 @@ struct AttachmentSection: View {
         }
         .buttonStyle(.bordered)
         .disabled(!detail.canEdit)
-        .background(TestMark(id: "mark.attach.remove.\(index)"))
+        .accessibilityLabel("画像 \(index + 1) を外す")   // 4つ並ぶと、どれを外すか分かるように
+        .background(TestMark(id: "mark.attach.remove.\(index)", text: item.id.uuidString))
     }
 
     /// 「写真を選ぶ」「カメラで撮る」（横並びと縦並びで、同じ中身を使う）
@@ -150,10 +207,15 @@ struct AttachmentSection: View {
     }
 }
 
-/// 縮小画像の作り方（ImageIO。長い辺 88px。読めなければ nil）。ファイルには書かない
+/// 縮小画像を作る道（環境の値）。本物は ImageIO の縮小。試験は、終わる時と作る中身を決める作り物に替える
+extension EnvironmentValues {
+    @Entry var makeThumbnail: @Sendable (Data) async -> UIImage? = { data in await AttachmentThumbnail.make(data) }
+}
+
+/// 縮小画像の作り方（ImageIO。長い辺 88px。読めなければ nil）。ファイルには書かない。主の流れの外で作る
 enum AttachmentThumbnail {
-    @MainActor
-    static func make(_ data: Data) -> UIImage? {
+    @concurrent
+    static func make(_ data: Data) async -> UIImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
