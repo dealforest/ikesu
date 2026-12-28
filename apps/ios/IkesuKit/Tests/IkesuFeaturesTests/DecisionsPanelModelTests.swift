@@ -196,6 +196,24 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         XCTAssertTrue(panel.detail === first, "同じ id をもう一度開いても、詳細を作り直さない")
     }
 
+    /// 狭い幅の「閉じた」は、閉じようとした詳細が今も出ている時だけ閉じる。替わった後の古い「閉じた」（前の詳細）では、今の詳細も片付けもしない
+    @MainActor func testClosingAnOldDetailLeavesTheNewOneAndNotifiesNothing() async throws {
+        let (app, _, _, panel) = try await panelFixture([decision("d1"), decision("d2")])
+        let spy = DetailSpy()
+        app.register(detail: spy)
+        panel.open(id: "A~d1")
+        let old = try XCTUnwrap(panel.detail)
+        panel.open(id: "A~d2")
+        let new = try XCTUnwrap(panel.detail)
+        let before = spy.left.count
+        panel.closeDetail(old)
+        XCTAssertTrue(panel.detail === new, "古い詳細の「閉じた」で、今の詳細が閉じた")
+        XCTAssertEqual(spy.left.count, before, "古い詳細の「閉じた」で、片付けの通知が出た")
+        panel.closeDetail(new)
+        XCTAssertNil(panel.detail)
+        XCTAssertEqual(spy.left.count, before + 1, "今の詳細を閉じた時は、片付けが1回")
+    }
+
     @MainActor func testDetailLeftIsCalledOncePerLeaveAndNotForSameIdOrSweepAll() async throws {
         let (app, _, _, panel) = try await panelFixture([decision("d1"), decision("d2")])
         let spy = DetailSpy()
