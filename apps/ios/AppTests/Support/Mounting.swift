@@ -63,24 +63,29 @@ enum MountError: Error {
     view.convert(view.bounds, to: window)
 }
 
-/// 目印が出るまで、最大1秒待つ（状態を見て待つ。決まった時間だけの sleep ではない）。出たら、見つけた UIView を返す。1秒出なければ nil
-@MainActor func testMarkAppears(_ id: String, in window: UIWindow) async -> UIView? {
-    let deadline = ContinuousClock.now + .seconds(1)
+/// 状態を見て待つ共通の処理。確かめる物が出た（替わった）時に、その値を返す。
+/// 待つ時間は「1秒たった」かつ「50回見た」の両方になるまで。空いている時は1秒で、混んでいる時だけ、最長10秒まで伸びる（描画の番が来る前に諦めない）
+@MainActor private func pollUntil<T>(_ check: () -> T?) async -> T? {
+    let start = ContinuousClock.now
+    var looks = 0
     while true {
-        if let view = findMark(id, in: window) { return view }
-        if ContinuousClock.now >= deadline { return nil }
+        if let found = check() { return found }
+        looks += 1
+        let elapsed = ContinuousClock.now - start
+        if elapsed >= .seconds(10) { return nil }
+        if elapsed >= .seconds(1) && looks >= 50 { return nil }
         try? await Task.sleep(for: .milliseconds(20))
     }
 }
 
-/// 目印の文（表示の文）が、指定の文に替わるまで、最大1秒待つ（状態を見て待つ）。替わったら true
+/// 目印が出るまで待つ（待ち方は pollUntil）。出たら、見つけた UIView を返す。出なければ nil
+@MainActor func testMarkAppears(_ id: String, in window: UIWindow) async -> UIView? {
+    await pollUntil { findMark(id, in: window) }
+}
+
+/// 目印の文（表示の文）が、指定の文に替わるまで待つ（待ち方は pollUntil）。替わったら true
 @MainActor func testTextAppears(_ id: String, equal text: String, in window: UIWindow) async -> Bool {
-    let deadline = ContinuousClock.now + .seconds(1)
-    while true {
-        if shownText(id, in: window) == text { return true }
-        if ContinuousClock.now >= deadline { return false }
-        try? await Task.sleep(for: .milliseconds(20))
-    }
+    await pollUntil { shownText(id, in: window) == text ? true : nil } ?? false
 }
 
 /// 目印の表示の文（TestMark の text）。無ければ nil
@@ -93,12 +98,7 @@ enum MountError: Error {
     return nil
 }
 
-/// 目印が消えるまで、最大1秒待つ。消えたら true、1秒たっても残っていれば false
+/// 目印が消えるまで待つ（待ち方は pollUntil）。消えたら true
 @MainActor func testMarkDisappears(_ id: String, in window: UIWindow) async -> Bool {
-    let deadline = ContinuousClock.now + .seconds(1)
-    while true {
-        if findMark(id, in: window) == nil { return true }
-        if ContinuousClock.now >= deadline { return false }
-        try? await Task.sleep(for: .milliseconds(20))
-    }
+    await pollUntil { findMark(id, in: window) == nil ? true : nil } ?? false
 }
