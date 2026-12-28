@@ -16,10 +16,10 @@ final class IkesuBridge {
     private let pollQueue = DispatchQueue(label: "com.kazuph.ikesu.client.poll", qos: .utility)
     private let watchQueue = DispatchQueue(label: "com.kazuph.ikesu.client.watch", qos: .utility)
     private let browserWatchQueue = DispatchQueue(label: "com.kazuph.ikesu.client.browserwatch", qos: .utility)
-    // A watch update can arrive before the command's stdout. Process both in
-    // order off the main thread, so an echo is identified by its exact revision.
+    // Serialize command replies and watch delivery: watch may arrive before
+    // stdout. A confirmed revision supersedes older events only in its space.
     private let browserCommandQueue = DispatchQueue(label: "com.kazuph.ikesu.client.browserCommands", qos: .utility)
-    private var localBrowserRevisions: Set<UInt64> = []
+    private var syncedWorkspaces: [String: (revision: UInt64, open: Bool)] = [:]
     private var isPollingInFlight = false
 
     /// Given to the terminal this app runs (IKESU_DESKTOP_APP_INSTANCE), which reports it back in its client view.
@@ -555,8 +555,7 @@ final class IkesuBridge {
 
     private struct BrowserCommandReply: Decodable {
         struct Result: Decodable {
-            struct Browser: Decodable { let revision: UInt64 }
-            let browser: Browser
+            let browser: BrowserStateModel
         }
         let result: Result
     }
@@ -564,19 +563,30 @@ final class IkesuBridge {
     private func receiveBrowserWatchEvent(_ event: BrowserWatchEvent) {
         browserCommandQueue.async { [weak self] in
             guard let self else { return }
-            let revision = event.browser.revision
-            let echo = self.localBrowserRevisions.contains(revision)
-            // Watch emits increasing revisions. A reconnect snapshot also
-            // retires commands missed while the watch was disconnected.
-            self.localBrowserRevisions = self.localBrowserRevisions.filter { $0 > revision }
-            guard event.event == "snapshot" || !echo else { return }
+            let state = event.browser
+            if event.event == "snapshot" {
+                // A disconnected watcher may have missed layout reports.
+                // Keep newer replies if the snapshot was read before stdout.
+                self.syncedWorkspaces = self.syncedWorkspaces.filter { $0.value.revision >= state.revision }
+            } else if let ws = state.workspaceID, state.revision > 0 {
+                if let known = self.syncedWorkspaces[ws], state.revision <= known.revision { return }
+                self.syncedWorkspaces[ws] = (state.revision, state.open)
+            }
             DispatchQueue.main.async { [weak self] in self?.onBrowserEvent?(event) }
         }
     }
 
-    func sendBrowserCommand(subcommand: String, args: [String] = []) {
+    func syncBrowserLayout(workspaceID: String, open: Bool) {
+        sendBrowserCommand(subcommand: "sync", args: [open ? "open" : "close", "--workspace", workspaceID],
+                           syncOpen: open)
+    }
+
+    func sendBrowserCommand(subcommand: String, args: [String], syncOpen: Bool? = nil) {
         let parsed = LinkOpenLog.parseBrowserCommandArgs(args)
         browserCommandQueue.async { [weak self, ikesuBin, sessionName] in
+            // Compare after preceding commands have completed, even on rapid
+            // switches. A failed command must never count as a successful sync.
+            if let syncOpen, let ws = parsed.workspace, self?.syncedWorkspaces[ws]?.open == syncOpen { return }
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: ikesuBin)
             proc.arguments = ["--session", sessionName, "browser", subcommand] + args
@@ -629,8 +639,9 @@ final class IkesuBridge {
             proc.waitUntilExit()
             if proc.terminationStatus == 0,
                let reply = try? JSONDecoder().decode(BrowserCommandReply.self, from: output),
-               reply.result.browser.revision > 0 {
-                self?.localBrowserRevisions.insert(reply.result.browser.revision)
+               let ws = reply.result.browser.workspaceID, reply.result.browser.revision > 0 {
+                let state = reply.result.browser
+                self?.syncedWorkspaces[ws] = (state.revision, state.open)
             }
             let eofReached = errEOF.wait(timeout: .now() + .milliseconds(200)) == .success
             errPipe.fileHandleForReading.readabilityHandler = nil

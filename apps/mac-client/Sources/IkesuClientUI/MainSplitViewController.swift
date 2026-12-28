@@ -85,7 +85,9 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
     private var inMemoryTabStates: [String: TabBrowserState] = [:]
     private var isApplyingLayout = false
     private var lastAppliedSize: NSSize = .zero
-    private var lastAppliedBrowserRevision: UInt64 = 0
+    private var appliedBrowserRevisions: [String: UInt64] = [:]
+    private var snapshotRevision: UInt64 = 0
+    private var onBrowserLayoutRestored: ((_ workspaceID: String, _ open: Bool) -> Void)?
     private var lastAppliedReloadSeq: UInt64 = 0
 
     var onLayoutStateChanged: ((_ isBrowserOnLeft: Bool, _ isBrowserCollapsed: Bool) -> Void)?
@@ -420,6 +422,9 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
     func connectBrowser(to bridge: IkesuBridge) {
         bridge.onActiveContextChanged = { [weak self] in self?.switchBrowserContext($0) }
         bridge.onBrowserEvent = { [weak self] in self?.applyBrowserEvent($0) }
+        onBrowserLayoutRestored = { [weak bridge] ws, open in
+            bridge?.syncBrowserLayout(workspaceID: ws, open: open)
+        }
         onBrowserLayoutCommand = { [weak self, weak bridge] left, collapsed in
             guard let ws = self?.currentBrowserContext?.workspaceID, !ws.isEmpty else { return }
             var args = ["--workspace", ws]
@@ -515,13 +520,9 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
                 if state.open { browserPane.reloadPage() }
             }
         }
-        // The server only has one open flag per space. Restore the selected
-        // browser's layout without sending its URL or echoing a server command.
-        if pending?.open == nil && (wasCollapsed != targetCollapsed ||
-            (previousScope != nil && previousScope != context.scope) ||
-            (context.scope == .tab && previousWorkspace != context.workspaceID)) {
-            onBrowserLayoutCommand?(targetLeft, targetCollapsed)
-        }
+        // The previous view may belong to a different space. Check the
+        // destination against its own confirmed state on the command queue.
+        onBrowserLayoutRestored?(context.workspaceID, state.open)
     }
 
     // MARK: - Actions
@@ -569,14 +570,19 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
     }
 
     func applyBrowserEvent(_ event: BrowserWatchEvent) {
+        // Other windows' layout reports update the bridge's server cache
+        // only. Never turn them into a visible or pending tab command.
+        guard event.action != "sync" else { return }
         let state = event.browser
+        let workspace = state.workspaceID ?? ""
+        let lastAppliedBrowserRevision = max(snapshotRevision, appliedBrowserRevisions[workspace] ?? 0)
         if event.event == "snapshot" {
             LinkOpenLog.log("server.browser_event", [
                 "event": .id("snapshot"), "ws": .id(state.workspaceID), "open": .bool(state.open),
                 "rev": .int(state.revision), "applied_rev": .int(lastAppliedBrowserRevision),
                 "current_ws": .id(currentBrowserContext?.workspaceID),
             ])
-            lastAppliedBrowserRevision = max(lastAppliedBrowserRevision, state.revision)
+            snapshotRevision = max(snapshotRevision, state.revision)
             lastAppliedReloadSeq = max(lastAppliedReloadSeq, state.reloadSeq)
             return
         }
@@ -594,7 +600,7 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
             "current_ws": .id(currentBrowserContext?.workspaceID),
         ])
         if state.revision > 0 {
-            lastAppliedBrowserRevision = state.revision
+            appliedBrowserRevisions[workspace] = state.revision
         }
 
         let effectiveURL: String

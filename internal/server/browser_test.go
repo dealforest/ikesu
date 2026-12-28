@@ -237,6 +237,31 @@ func TestBrowserOpenBelongsToEachSpace(t *testing.T) {
 		}
 		want(step.method+" "+step.ws, false, true)
 	}
+	// A second window must be able to distinguish a layout report from
+	// an explicit open or close even when the resulting state is identical.
+	for _, open := range []bool{true, false} {
+		sent := run(api.MethodBrowserSync, first, api.BrowserCommandParams{Open: &open})
+		line, err := rd.ReadBytes('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		var env api.EventEnvelope
+		var ev api.BrowserEvent
+		if err := json.Unmarshal(line, &env); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(env.Data, &ev); err != nil {
+			t.Fatal(err)
+		}
+		if ev.Action != "sync" || ev.Browser.Revision != sent.Revision || ev.Browser.WorkspaceID != first ||
+			ev.Browser.Open != open || ev.Browser.URL != "http://localhost:3000" || ev.Browser.Side != "right" {
+			t.Fatalf("layout report changed navigation or sent a command: %+v", ev)
+		}
+		want("sync", open, true)
+	}
+	if resp := apiReq(t, dir, api.MethodBrowserSync, api.BrowserCommandParams{WorkspaceID: first}); resp.Err == nil {
+		t.Fatal("sync without open must not close a browser")
+	}
 	run(api.MethodBrowserURL, first, api.BrowserCommandParams{URL: "localhost:3001"})
 	run(api.MethodBrowserClose, second, api.BrowserCommandParams{})
 	want("second closed", true, false)
