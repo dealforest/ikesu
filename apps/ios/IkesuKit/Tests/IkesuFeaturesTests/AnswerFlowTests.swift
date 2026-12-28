@@ -57,9 +57,13 @@ private func ansSent(_ link: FakeLink, _ type: String) -> [JSONValue] {
 
 /// 偽の DecisionsObserving（呼ばれた順を残す）
 @MainActor private final class AnsObserverSpy: DecisionsObserving {
-    var changes: [Bool] = []
+    var changes: [Bool] = []   // 受けた結果が answered だった時だけ true（events の見方を変えた物）
+    var events: [AnswerEvent?] = []   // 呼ばれた順の、受け入れた結果（一覧が変わった時は nil）
     var panel: [Bool] = []
-    func decisionsOrAnswersChanged(answered: Bool) { changes.append(answered) }
+    func decisionsOrAnswersChanged(result: AnswerEvent?) {
+        events.append(result)
+        changes.append(result?.outcome == .answered)
+    }
     func panelShownChanged(_ shown: Bool) { panel.append(shown) }
 }
 
@@ -334,6 +338,36 @@ final class AnswerFlowTests: XCTestCase {
         try await waitFor { spy.changes.count == 2 }
         XCTAssertEqual(spy.changes, [false, true])
         XCTAssertEqual(app.ui.toast, "回答しました", "知らせが入った後に呼ばれる")
+    }
+
+    /// 観察者に渡る通知の中身（U0 の b）: 一覧が変わった時は nil。受け入れた結果は、表示用の id（PC~id）と、その結果。2台の PC のうち B の結果には B の id が付く。合わない結果・2回目の結果では呼ばれない
+    @MainActor func testU0b_observerGetsDisplayIdAndOutcomeOfEachAcceptedResult() async throws {
+        let (app, w, linkA) = try await ansApp()
+        let linkB = try await addOperable(app, w, machineOf("B"))
+        let spy = AnsObserverSpy()
+        app.register(decisions: spy)
+        linkB.emit(.message(ansSnapshot(["e1"])))
+        try await waitFor { spy.events.count == 1 }
+        XCTAssertEqual(spy.events, [nil], "一覧が変わった時は nil")
+
+        let seqA = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "A~d1")))
+        try await waitFor { ansSent(linkA, "answer").count == 1 }
+        linkA.emit(.message(jmsg("error", ["message": .string("boom"), "sequence": .string(seqA)])))
+        try await waitFor { spy.events.count == 2 }
+        XCTAssertEqual(spy.events[1], AnswerEvent(decisionId: "A~d1", outcome: .failed("boom")), "失敗も、その id と結果で1回")
+
+        let seqB = try XCTUnwrap(app.answers.submit(decision: try ansItem(app, "B~e1")))
+        try await waitFor { ansSent(linkB, "answer").count == 1 }
+        linkB.emit(.message(jmsg("answer_result", ["sequence": .string("zz"), "status": .string("answered")])))
+        await w_settle()
+        XCTAssertEqual(spy.events.count, 2, "合わない結果では呼ばれない")
+        linkB.emit(.message(jmsg("answer_result", ["sequence": .string(seqB), "status": .string("answered")])))
+        try await waitFor { spy.events.count == 3 }
+        XCTAssertEqual(spy.events[2], AnswerEvent(decisionId: "B~e1", outcome: .answered), "2台目の PC の結果は、その PC の id")
+        linkB.emit(.message(jmsg("answer_result", ["sequence": .string(seqB), "status": .string("answered")])))
+        await w_settle()
+        XCTAssertEqual(spy.events.count, 3, "同じ結果の2回目では呼ばれない")
+        XCTAssertEqual(spy.changes, [false, false, true])
     }
 
     /// 失敗（sequence 付きの error）の結果も、観察者には answered: false で1回（answered は「回答しました」の時だけ true）

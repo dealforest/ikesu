@@ -526,8 +526,12 @@ final class AppModelTests: XCTestCase {
 /// 判断待ちの知らせを記録する（試験用）
 @MainActor final class FakeDecisionsObserver: DecisionsObserving {
     var panel: [Bool] = []
-    var changes: [Bool] = []
-    func decisionsOrAnswersChanged(answered: Bool) { changes.append(answered) }
+    var changes: [Bool] = []   // 受けた結果が answered だった時だけ true（events の見方を変えた物）
+    var events: [AnswerEvent?] = []   // 呼ばれた順の、受け入れた結果（一覧が変わった時は nil）
+    func decisionsOrAnswersChanged(result: AnswerEvent?) {
+        events.append(result)
+        changes.append(result?.outcome == .answered)
+    }
     func panelShownChanged(_ shown: Bool) { panel.append(shown) }
 }
 

@@ -78,9 +78,18 @@ public enum SpeechReadiness: Sendable {
 }
 @MainActor public protocol LockSweeping: AnyObject { func sweep(_ scope: SweepScope) }   // 各モデルが実装する
 @MainActor public protocol SelectionObserving: AnyObject { func selectedMachineChanged(to source: String?) }   // 今見ている PC が替わった（設計 7.6 の組み合わせの表の コ）。実装するのは VoiceModel（録音を取り消す）と TerminalInteractionModel（長押しのメニューとペインの文字を消す）と InputLineModel（打ちかけの文字を消す）と ExtraKeysModel（押し続け・吹き出しを止める）。メディアの取得を止めるのは AppModel が自分で行う OperateSigning と LinkMaking は IkesuLink に宣言してある。ここでは宣言し直さず、import IkesuLink して使う
-/// 判断待ちの一覧が変わった（.decisionsChanged）・回答の結果を受け入れた、のどちらの後でも、Coordinator が同じこの1つを呼ぶ。実装するのは DecisionsPanelModel だけ。answered は、受け入れた結果が .answered のときだけ true
+/// 受け入れた回答の結果1件。decisionId は表示用の id（<PC の登録>~<PC の側の id>）
+public struct AnswerEvent: Equatable, Sendable {
+    public let decisionId: String
+    public let outcome: AnswerOutcome
+    public init(decisionId: String, outcome: AnswerOutcome) {
+        self.decisionId = decisionId
+        self.outcome = outcome
+    }
+}
+/// 判断待ちの一覧が変わった（.decisionsChanged）・回答の結果を受け入れた、のどちらの後でも、Coordinator が同じこの1つを呼ぶ。実装するのは DecisionsPanelModel だけ。一覧が変わった時は result が nil、受け入れた結果の時は、その id と結果
 /// パネルの開閉（panelShownChanged）は、AppModel.setDecisionsShown と openSettings が、ui.showDecisions の値が実際に変わったときだけ呼ぶ（幅の変化では呼ばない）
-@MainActor public protocol DecisionsObserving: AnyObject { func decisionsOrAnswersChanged(answered: Bool); func panelShownChanged(_ shown: Bool) }
+@MainActor public protocol DecisionsObserving: AnyObject { func decisionsOrAnswersChanged(result: AnswerEvent?); func panelShownChanged(_ shown: Bool) }
 /// 利用者が詳細を離れた（一覧へ戻る・別の詳細を開く・パネルを閉じる・設定へ移る）。DecisionsPanelModel が、詳細を閉じる・替える1か所から app.detailLeft を呼ぶ。実装するのは VoiceModel（その判断待ちの準備中・録音中なら止めて捨てる）。片付け（sweep）では呼ばない
 /// commentClosed は、開いている詳細が、コメントを書けない物になった（新しい一覧で allow_text が false になった・見出しだけになった）。🎤 が消えて止められなくなるので、DecisionsPanelModel が、一覧が変わるたびに見て呼ぶ
 @MainActor public protocol DetailObserving: AnyObject { func detailLeft(decisionId: String); func commentClosed(decisionId: String) }

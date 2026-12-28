@@ -61,8 +61,8 @@ import IkesuLink
     public private(set) var answeredHere: Bool = false
     /// **閉じる判定は、ここ1つ**。(1) answered で、パネルが開いていれば（ui.showDecisions）answeredHere = true。(2) **開いている詳細に、出す中身が無ければ closeDetail()**（判断待ちが store.items に無く、app.answers.submittedDecision も無い。**回答の状態は見ない** = 送信待ちが残っていても、中身が片付けで消えていれば閉じる。別の判断待ちの詳細は閉じない）。
     /// (3) PanelClose.afterAnswer(answeredHere:remaining:sending:settingsVisible:) が true なら app.setDecisionsShown(false)
-    public func decisionsOrAnswersChanged(answered: Bool) {
-        if answered && app.ui.showDecisions { answeredHere = true }
+    public func decisionsOrAnswersChanged(result: AnswerEvent?) {
+        if result?.outcome == .answered && app.ui.showDecisions { answeredHere = true }
         if let d = detail, !app.store.ids.contains(d.decisionId),
            app.answers.submittedDecision(for: d.decisionId) == nil {
             closeDetail()
