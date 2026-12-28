@@ -142,7 +142,7 @@ struct MachineListSheet: View {
                 .foregroundStyle(.secondary)
                 .accessibilityFocused($messageFocused)
                 .id(MachineListSheet.confirmID)
-                .background(TestMark(id: "mark.screen.machines.confirm.message"))
+                .background(TestMark(id: "mark.screen.machines.confirm.message", text: message))
             Button {
                 confirm(p)
             } label: {
