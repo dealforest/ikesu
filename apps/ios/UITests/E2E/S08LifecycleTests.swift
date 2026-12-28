@@ -26,9 +26,12 @@ final class S08LifecycleTests: E2ECase {
         input.typeText("echo kept >> ~/s8.txt")  // 送らない
         try fixtures.ask("s8")
         XCTAssertTrue(try fixtures.waitForPending(title: specS8.title, pc: "A", within: 30), "判断待ち（s8）が一覧に出ない")
-        // 1件なので、ベルで詳細が直に出る（行は押さない。詳細の中身が出る）
+        // 1件なので、ベルで詳細が直に出る（行は押さない。詳細の中身が出る）。押す前に、アプリが1件を受けた事を見る（PC の側の待ちだけでは足りない）
+        XCTAssertTrue(waitLabel(element(app, "screen.bell.count"), equals: "1"), "ベルの件数が1になっていない（アプリがまだ受けていない）")
         element(app, "screen.bell").tap()
         XCTAssertTrue(waitUntil(within: 20) { panelDetailIsShown(app) }, "1件のベルで、詳細が直に出ない")
+        let heading = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", specS8.title)).firstMatch
+        XCTAssertTrue(waitHittable(heading, timeout: 20), "直に開いた詳細に、題（\(specS8.title)）が出ていない")
         XCTAssertTrue(waitHittable(bodyMarker(specS8.marker, in: app), timeout: 20), "認証の後に、本文の決まった文字が前に出ない")
 
         // 行 2: 認証を wait にして、ホームへ出て、PC 側で1件足して、戻る
