@@ -963,12 +963,23 @@ import IkesuFeatures
         scroll.layoutIfNeeded()
         XCTAssertGreaterThan(scroll.contentOffset.y, 10, "（前提）最初の文を送っている")
         app.ui.banner = UIState.Banner(text: String(repeating: "次の知らせ。", count: 120), source: nil, kind: .other)
-        await settle()
-        // 文を替えると、文の枠は作り直される（.id(text)）。今の帯の中の scroll を、もう一度探す
+        // 文を替えると、文の枠は作り直される（.id(text)）。前の scroll が外れて、今の帯の中の scroll が1つだけになるまで待つ（決まった時間では待たない）
         let bandNowRaw = await testMarkAppears("mark.decisions.banner.detail", in: window)
         let bandNow = try XCTUnwrap(bandNowRaw)
-        let nowScroll = try XCTUnwrap(findViews(in: window) { ($0 as? UIScrollView).map { frameIn(bandNow, window).contains(frameIn($0, window).insetBy(dx: 2, dy: 2)) } ?? false }
-            .compactMap { $0 as? UIScrollView }.first, "文を替えた後、帯の中の scroll が無い")
+        func bandScrolls() -> [UIScrollView] {
+            findViews(in: window) { ($0 as? UIScrollView).map { frameIn(bandNow, window).contains(frameIn($0, window).insetBy(dx: 2, dy: 2)) } ?? false }
+                .compactMap { $0 as? UIScrollView }
+        }
+        let deadline = ContinuousClock.now + .seconds(5)
+        var replaced = false
+        while ContinuousClock.now < deadline {
+            let now = bandScrolls()
+            if now.count == 1, now[0] !== scroll { replaced = true; break }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(replaced, "文を替えても、前の文の ScrollView が残っている（.id(text) が効いていない）")
+        // 入れ替わった後の位置は、別に見る（位置が 0 になるまで待つ形にはしない。新しい物が途中から始まる不具合を隠さないため）
+        let nowScroll = try XCTUnwrap(bandScrolls().first, "文を替えた後、帯の中の scroll が無い")
         XCTAssertLessThanOrEqual(nowScroll.contentOffset.y, 1, "文が替わったのに、前の文の送った位置が残っている（\(nowScroll.contentOffset.y)）")
         app.ui.banner = nil
     }
