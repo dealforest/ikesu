@@ -156,7 +156,7 @@ struct ScreenView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(role: .close) { waits.attachShown = false }
                         .accessibilityLabel("やめる")
-                    .accessibilityIdentifier("screen.attach.cancel")
+                        .accessibilityIdentifier("screen.attach.cancel")
                 }
             }
         }
