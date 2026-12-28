@@ -646,6 +646,20 @@ final class SettingsModelTests: XCTestCase {
     }
 
     /// 6桁の画面で「やめる」: 接続が閉じ、6桁を持たない。やめた後の paired は何も変えない
+    /// 6桁の途中で裏へ回る（sweep(.all)）: 接続を閉じ、6桁を忘れ、一覧（待機）へ戻る。その後に届いた完了の知らせで PC を増やさない
+    @MainActor func testSweepWhileSixDigitsReturnsToTheListAndAddsNoPC() async throws {
+        let r = Rig()
+        let link = try await driveToSixDigits(r)
+        r.pairing.sweep(.all)
+        XCTAssertEqual(r.pairing.step, .idle, "裏へ回った後は、6桁を持たず一覧へ戻る")
+        XCTAssertFalse(r.pairing.inProgress)
+        XCTAssertTrue(link.log.contains("close"), "接続を閉じる")
+        link.emit(.message(pairedMessage()))
+        await r.w.clock.settle()
+        XCTAssertEqual(r.w.machines.stored.count, 0, "裏へ回った後に届いた完了で、PC を増やさない")
+        XCTAssertEqual(r.pairing.step, .idle)
+    }
+
     @MainActor func testSixDigitCancelClosesLinkAndForgetsDigits() async throws {
         let r = Rig()
         let link = try await driveToSixDigits(r)

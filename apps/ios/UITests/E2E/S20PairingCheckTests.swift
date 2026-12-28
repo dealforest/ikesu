@@ -66,7 +66,7 @@ final class S20PairingCheckTests: E2ECase {
         scan.tap()
         XCTAssertTrue(waitHittable(app.buttons["pairing.confirm"].firstMatch, timeout: 20), "照合の面が出ない（3回目）")
         XCUIDevice.shared.press(.home)
-        Thread.sleep(forTimeInterval: 2)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10), "裏へ回らない")
         app.activate()
         XCTAssertTrue(waitGone(app.buttons["pairing.confirm"], timeout: 20), "裏へ回って戻ったのに、照合の面が残っている")
         XCTAssertTrue(scrollIntoView(scan, in: app), "裏へ回って戻った後に Form（settings.scanQR）が出ない")
@@ -131,6 +131,66 @@ final class S20PairingCheckTests: E2ECase {
         let rowB = element(app, "screen.machine.B")
         XCTAssertTrue(rowB.waitForExistence(timeout: 20), "PC B の行（screen.machine.B）が出ない")
         XCTAssertFalse(element(app, "screen.machine.A").exists, "PC A が一覧に出ている（B だけのはず）")
+    }
+
+    // 準備の途中（カメラの準備を、試験の差し込みで止めている）: 読み取りの「追加」・貼り付けの「追加」・鍵の作り直しは押せず、肯定も出ない
+    func testS20PreparingKeepsTheThreeButtonsOff() throws {
+        try fixtures.resetHost()
+        try fixtures.setBiometry(.approve)
+        let app = fixtures.launchFresh()
+        let action = element(app, "screen.statusAction")
+        XCTAssertTrue(waitHittable(action), "設定への入口（screen.statusAction）が押せない")
+        action.tap()
+        XCTAssertTrue(waitSettingsOpen(app), "設定が開かない")
+        try fixtures.setHookFile("qr-readiness", "wait")   // 準備の結果を、試験が決めるまで返さない
+        let scan = element(app, "settings.scanQR")
+        XCTAssertTrue(scrollIntoView(scan, in: app), "QR で追加（settings.scanQR）が出ない")
+        scan.tap()
+        XCTAssertFalse(scan.isEnabled, "準備の途中に、QR で追加を押せる")
+        let regenerate = element(app, "settings.regenerateKey")
+        XCTAssertTrue(scrollIntoView(regenerate, in: app), "鍵の作り直し（settings.regenerateKey）が出ない")
+        XCTAssertFalse(regenerate.isEnabled, "準備の途中に、鍵の作り直しを押せる")
+        let addLink = element(app, "settings.addLink")
+        XCTAssertTrue(scrollIntoView(addLink, in: app), "貼り付けの追加（settings.addLink）が出ない")
+        XCTAssertFalse(addLink.isEnabled, "準備の途中に、貼り付けの追加を押せる")
+        XCTAssertFalse(app.buttons["pairing.confirm"].exists, "準備の途中に、肯定の面が出ている")
+    }
+
+    // 貼り付けの照合の途中で裏へ回る → 戻ると、照合の面は無く、欄は空、PC は増えていない
+    func testS20PasteBackgroundReturnKeepsTheListAndNoPC() throws {
+        try fixtures.resetHost()
+        try fixtures.setBiometry(.approve)
+        let app = fixtures.launchFresh()
+        let action = element(app, "screen.statusAction")
+        XCTAssertTrue(waitHittable(action), "設定への入口（screen.statusAction）が押せない")
+        action.tap()
+        XCTAssertTrue(waitSettingsOpen(app), "設定が開かない")
+        let deviceLine = element(app, "settings.deviceLine")
+        XCTAssertTrue(scrollIntoView(deviceLine, in: app), "この端末の鍵の1行が前に出ない")
+        let added = try fixtures.bridge.run(["devices-add", "B", deviceLine.label])
+        XCTAssertEqual(added.rc, 0, "devices-add B が失敗: \(added.err)")
+        let link = try Fixtures.linkText(fromCLIOutput: added.out)
+        let input = element(app, "settings.linkInput")
+        XCTAssertTrue(scrollIntoView(input, in: app), "接続情報の欄（settings.linkInput）が見えない")
+        input.tap()
+        input.typeText(link)
+        let addLink = element(app, "settings.addLink")
+        XCTAssertTrue(scrollIntoView(addLink, in: app), "貼り付けの追加（settings.addLink）が見えない")
+        addLink.tap()
+        XCTAssertTrue(waitHittable(app.buttons["pairing.confirm"].firstMatch, timeout: 20), "照合の面が出ない")
+
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10), "裏へ回らない")
+        app.activate()
+
+        XCTAssertTrue(waitGone(app.buttons["pairing.confirm"], timeout: 20), "裏へ回って戻ったのに、照合の面が残っている")
+        XCTAssertTrue(scrollIntoView(input, in: app), "戻った後に、欄（settings.linkInput）が見えない")
+        // 空の欄の値は、XCUI では案内の文（プレースホルダ）として読める。空か、案内の文だけなら、欄は空
+        let shown = (input.value as? String) ?? "（値なし）"
+        XCTAssertTrue(shown.isEmpty || shown == "接続情報（{\"v\":1,\"kind\":\"ikesu-link\",…}）を貼る", "戻った後に、欄の文字が残っている: \(shown.prefix(40))")
+        element(app, "settings.close").tap()
+        XCTAssertTrue(waitHittable(action), "設定を閉じた後に、未登録の入口が押せない（PC が増えたのかもしれない）")
+        XCTAssertFalse(element(app, "screen.machine.B").exists, "裏へ回った後に PC B が増えている")
     }
 
     // MARK: helpers（S01 と同じ形。ここでは照合の面の確かめに要るものだけ）
