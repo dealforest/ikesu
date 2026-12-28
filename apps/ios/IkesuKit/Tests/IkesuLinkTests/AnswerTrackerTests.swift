@@ -1542,8 +1542,9 @@ final class AnswerTrackerTests: XCTestCase {
     func testIdsAreNotSentInThePayload() async throws {
         let f = AnswerFixture()
         try await f.addOperablePC("A", decisions: ["d1"])
-        _ = f.submit("A~d1", options: ["o1"], text: "", images: [a, a])
+        let seq = f.submit("A~d1", options: ["o1"], text: "", images: [a, a])
         let sent = try XCTUnwrap(f.sentAnswers("A").first)
-        XCTAssertEqual(sent.array("images").count, 2, "送るのは画像のバイト列の2枚（id は入らない）")
+        XCTAssertEqual(sent, Outgoing.answer(id: "d1", options: ["o1"], text: "", images: [a, a], sequence: seq),
+                       "送った通は丸ごと同じ（画像の id は、どの欄にも入らない）")
     }
 }
