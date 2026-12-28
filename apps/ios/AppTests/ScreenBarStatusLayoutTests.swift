@@ -606,4 +606,81 @@ import IkesuProtocol
         }
         XCTAssertTrue(failures.isEmpty, "\n" + failures.joined(separator: "\n"))
     }
+
+    /// 低い窓で、大きな文字の途中の文字（下の端）と「読み込んでいます…」の行（下の端・長いファイル名）と長いエラーを同時に出しても、
+    /// 上の帯と交わらず、下の2つは端末の下の半分に収まる（縦 390×300）
+    func testBottomLinesAndLongBannerDoNotOverlapInALowWindow() async throws {
+        try await assertBottomLinesFit(width: 390, height: 300)
+    }
+
+    /// 横向き（キーボードを出した時の低い端末）でも、同じ3つが重ならず、下の2つは端末の下の半分に収まる（横 667×375）
+    func testBottomLinesDoNotOverlapInLandscape() async throws {
+        try await assertBottomLinesFit(width: 667, height: 375)
+    }
+
+    private func assertBottomLinesFit(width: CGFloat, height: CGFloat) async throws {
+        try await prepare(machine: "a")
+        let window = try mountScreen(category: .accessibilityExtraLarge)
+        try await openScreenWithLastScreen()
+        app.ui.banner = UIState.Banner(text: String(repeating: "長い知らせ。", count: 200), source: nil, kind: .key)
+        window.frame = CGRect(x: 0, y: 0, width: width, height: height)
+        window.layoutIfNeeded()
+        models.voice.startForScreen(restoreToInputLine: { _ in })
+        let recording = await settle { self.models.voice.state == .recording }
+        XCTAssertTrue(recording, "前提: 録音が始まった")
+        world.speech.partial(String(repeating: "途中の長い文。", count: 40))
+        let target = try XCTUnwrap(models.files.begin(), "前提: 送り先がある")
+        let longName = String(repeating: "長いファイル名", count: 6) + ".jpg"
+        let job = Task {
+            await models.files.picked(target: target, name: longName, fileExtension: "jpg",
+                                      load: { try? await Task.sleep(for: .seconds(60)); return nil })
+        }
+        let progress = await frame("mark.screen.fileProgress", in: window)
+        let partial = await frame("mark.screen.voice.partial", in: window)
+        let banners = await frame("mark.screen.banners", in: window)
+        var termRect: CGRect?
+        if let term = findTerminal(window) { termRect = await settledTerminal(window, term) }
+        models.voice.cancel()
+        job.cancel()
+        await job.value
+        window.isHidden = true
+        // 両方が半分に入らない時は、途中の文字を落とす（送っている間の文は必ず残る）。途中の文字が出ている時だけ、重なりを見る
+        let g = try XCTUnwrap(progress, "前提: 読み込みの行が出ている")
+        let b = try XCTUnwrap(banners, "前提: 上の帯が出ている")
+        let t = try XCTUnwrap(termRect, "端末が見つからない")
+        var bottom = [g]
+        if let p = partial {
+            bottom.append(p)
+            XCTAssertFalse(b.intersects(p), "上の帯と途中の文字が重なる")
+            XCTAssertFalse(p.intersects(g), "途中の文字と読み込みの行が重なる")
+        }
+        XCTAssertFalse(b.intersects(g), "上の帯と読み込みの行が重なる")
+        for r in bottom {
+            XCTAssertGreaterThanOrEqual(r.minY, t.midY - 1, "下の文が、端末の下の半分に収まらない（文の高さ \(Int(r.height))・端末 \(Int(t.height))・窓の高さ \(Int(height))）")
+            XCTAssertLessThanOrEqual(r.maxY, t.maxY + 1, "下の文が、端末の下の端を越えた")
+        }
+    }
+
+    /// 幅 375・とても長い PC 名・99 件・「操作を再開」が同時の時も、題は切れず、ベルは 64 以下、状態のボタンは 155 以上
+    func testResumeWithLongNameAndNinetyNineKeepsTheTitleAndTheBell() async throws {
+        var failures: [String] = []
+        let name = "とても長い PC の名前 " + String(repeating: "あ", count: 40)
+        try await prepare(machine: name)
+        let window = try mountScreen(category: .large)
+        try await openScreenWithLastScreen()
+        link.emit(.message(jmsg("snapshot", ["decisions": .array((0..<99).map { decisionItem("d\($0)") })])))
+        try await waitFor { self.models.screen.decisionCount == 99 }
+        try await disconnect()
+        try await reconnectLocked()
+        try await waitFor { self.models.screen.decisionCount == 99 }
+        await measureCase(window, width: 375, size: .large, label: "操作再開・長い名・99件 幅375", expectBarStatus: true, failures: &failures)
+        if let bell = await frame("mark.screen.bell", in: window), bell.width > 64 {
+            failures.append("ベルが 64 より広い（\(Int(bell.width))）")
+        }
+        if let button = await frame("mark.screen.statusAction", in: window), button.width < 155 {
+            failures.append("状態のボタンが 155 より狭い（\(Int(button.width))）")
+        }
+        window.isHidden = true
+        XCTAssertTrue(failures.isEmpty, "\n" + failures.joined(separator: "\n"))
+    }
 }
