@@ -24,37 +24,78 @@ func rolloutFile(t *testing.T, root, name, id, cwd string, ts time.Time) string 
 	return path
 }
 func TestCodexRecentRolloutsFailClosed(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
+	dir := t.TempDir()
 	start := time.Now()
-	root := filepath.Join(home, ".codex", "sessions", "older-folder")
-	valid := rolloutFile(t, root, "rollout-valid.jsonl", "current", "/work", start.Add(time.Minute))
-	if id, ok := ObserveCodexSessionFile("/work", start); !ok || id != "current" {
-		t.Fatal(id, ok)
+	ts := start.UTC().Format(time.RFC3339Nano)
+	writeRaw := func(name, line string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(line+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
 	}
-	stale := rolloutFile(t, root, "rollout-stale-incomplete-id.jsonl", "", "", start.Add(-121*time.Second))
-	if id, ok := ObserveCodexSessionFile("/work", start); !ok || id != "current" {
-		t.Fatal("known old metadata must not hide current session", id, ok)
+	job := platform.ForegroundJob{Processes: []platform.ForegroundProcess{{PID: os.Getpid()}}}
+
+	// Unopened rollouts on disk are never attributed.
+	valid := rolloutFile(t, dir, "rollout-valid.jsonl", "current", "/work", start)
+	if id, ok := ObserveProcessSession("codex", "/work", start, job); ok {
+		t.Fatalf("unopened rollout attributed: %q", id)
 	}
-	os.Remove(stale)
-	bad := filepath.Join(root, "rollout-incomplete.jsonl")
-	os.WriteFile(bad, []byte("{incomplete"), 0600)
-	if _, ok := ObserveCodexSessionFile("/work", start); ok {
-		t.Fatal("incomplete candidate hidden")
+
+	// One opened matching rollout is attributed; foreign cwd fails closed.
+	f1, err := os.Open(valid)
+	if err != nil {
+		t.Fatal(err)
 	}
-	old := start.Add(-sessionFileWindow - time.Second)
-	os.Chtimes(bad, old, old)
-	if _, ok := ObserveCodexSessionFile("/work", start); !ok {
-		t.Fatal("old mtime must be excluded")
+	if id, ok := ObserveProcessSession("codex", "/work", start, job); !ok || id != "current" {
+		f1.Close()
+		t.Fatalf("single opened rollout: %q %v", id, ok)
 	}
-	other := rolloutFile(t, root, "rollout-other.jsonl", "second", "/work", start)
-	if _, ok := ObserveCodexSessionFile("/work", start); ok {
-		t.Fatal("ambiguous sessions")
+	if id, ok := ObserveProcessSession("codex", "/other", start, job); ok {
+		f1.Close()
+		t.Fatalf("foreign cwd attributed: %q", id)
 	}
-	os.Remove(other)
-	os.Chtimes(valid, old, old)
-	if _, ok := ObserveCodexSessionFile("/work", start); ok {
-		t.Fatal("valid meta cannot override old mtime")
+
+	// Two distinct opened sessions for the same cwd fail closed.
+	other := rolloutFile(t, dir, "rollout-other.jsonl", "second", "/work", start)
+	f2, err := os.Open(other)
+	if err != nil {
+		f1.Close()
+		t.Fatal(err)
+	}
+	if id, ok := ObserveProcessSession("codex", "/work", start, job); ok {
+		f1.Close()
+		f2.Close()
+		t.Fatalf("ambiguous opened rollouts attributed: %q", id)
+	}
+	f2.Close()
+	f1.Close()
+
+	// Incomplete, missing-cwd, or non-session_meta opened files fail closed.
+	bad := writeRaw("rollout-incomplete.jsonl", "{incomplete")
+	noCWD := writeRaw("rollout-nocwd.jsonl", `{"type":"session_meta","payload":{"id":"nocwd","timestamp":"`+ts+`"}}`)
+	wrongType := writeRaw("rollout-wrong-type.jsonl", `{"type":"event_msg","label":"session_meta","payload":{"id":"wrong","timestamp":"`+ts+`","cwd":"/work"}}`)
+	for _, path := range []string{bad, noCWD, wrongType} {
+		f, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, ok := ObserveProcessSession("codex", "/work", start, job)
+		f.Close()
+		if ok {
+			t.Fatalf("%s must fail closed, got %q", filepath.Base(path), id)
+		}
+	}
+
+	// payload.session_id is accepted when payload.id is absent.
+	fallback := writeRaw("rollout-fallback.jsonl", `{"type":"session_meta","payload":{"session_id":"sess-fb","timestamp":"`+ts+`","cwd":"/work"}}`)
+	f3, err := os.Open(fallback)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f3.Close()
+	if id, ok := ObserveProcessSession("codex", "/work", start, job); !ok || id != "sess-fb" {
+		t.Fatalf("session_id fallback: %q %v", id, ok)
 	}
 }
 func TestCodexOpenJSONLCorrelation(t *testing.T) {
@@ -100,29 +141,6 @@ func TestCodexUnownedRolloutNotAttributed(t *testing.T) {
 	rolloutFile(t, filepath.Join(home, ".codex", "sessions"), "rollout-other.jsonl", "other", "/work", start)
 	if id, ok := ObserveProcessSession("codex", "/work", start, platform.ForegroundJob{}, []string{"HOME=" + home}); ok {
 		t.Fatalf("unowned session attributed: %s", id)
-	}
-}
-
-func TestCodexAuditResumedFileAndFutureRollout(t *testing.T) {
-	root := t.TempDir()
-	start := time.Date(2026, 11, 7, 7, 44, 0, 0, time.UTC)
-	active := rolloutFile(t, root, "rollout-a.jsonl", "A", "/work", start.Add(-48*time.Hour))
-	rolloutFile(t, root, "rollout-b.jsonl", "B", "/work", start.Add(47*time.Second))
-	if id, ok := observeCodexFiles(root, "/work", start, []string{active}); !ok || id != "A" {
-		t.Fatalf("opened rollout: %q %v", id, ok)
-	}
-	rolloutFile(t, root, "rollout-c.jsonl", "C", "/other", start.Add(23*time.Hour))
-	if id, ok := observeCodexFiles(root, "/other", start, nil); ok {
-		t.Fatalf("future rollout: %q", id)
-	}
-}
-
-func TestCodexRolloutTimestampHasUpperBound(t *testing.T) {
-	root := t.TempDir()
-	start := time.Now()
-	rolloutFile(t, root, "rollout-future.jsonl", "future", "/work", start.Add(sessionFileWindow+time.Second))
-	if id, ok := observeCodexFiles(root, "/work", start, nil); ok {
-		t.Fatalf("future rollout accepted: %s", id)
 	}
 }
 

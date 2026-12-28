@@ -6,7 +6,6 @@ import (
 	"github.com/kazuph/ikesu/internal/platform"
 	"io"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -97,16 +96,7 @@ func codexSessionMeta(path string) (id, cwd string, ts time.Time, ok bool) {
 	return id, cwd, ts, ok && id != "" && !ts.IsZero()
 }
 
-// ObserveCodexSessionFile correlates only recent, fully readable rollouts.
-func ObserveCodexSessionFile(cwd string, start time.Time) (string, bool) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", false
-	}
-	return observeCodexFiles(filepath.Join(home, ".codex", "sessions"), cwd, start, nil)
-}
-
-// ObserveProcessSession additionally uses rollouts opened by the live process.
+// ObserveProcessSession observes live process session files.
 func ObserveProcessSession(agent, cwd string, start time.Time, job platform.ForegroundJob, environments ...[]string) (string, bool) {
 	env := os.Environ()
 	if len(environments) > 0 {
@@ -151,65 +141,6 @@ func observeOpenedCodexFiles(paths []string, cwd string) (string, bool) {
 		for id := range ids {
 			return id, true
 		}
-	}
-	return "", false
-}
-
-func observeCodexFiles(root, cwd string, start time.Time, opened []string) (string, bool) {
-	if cwd == "" {
-		return "", false
-	}
-	if len(opened) != 0 {
-		return observeOpenedCodexFiles(opened, cwd)
-	}
-	paths := map[string]bool{}
-	for _, path := range opened {
-		paths[path] = true
-	}
-	uncertain := false
-	cutoff := start.Add(-sessionFileWindow)
-	if err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			if !os.IsNotExist(err) {
-				uncertain = true
-			}
-			return nil
-		}
-		if !d.IsDir() && strings.HasPrefix(d.Name(), "rollout-") && strings.HasSuffix(d.Name(), ".jsonl") {
-			paths[path] = true
-		}
-		return nil
-	}); err != nil {
-		uncertain = true
-	}
-	ids := map[string]bool{}
-	for path := range paths {
-		info, err := os.Stat(path)
-		if err != nil {
-			uncertain = true
-			continue
-		}
-		if info.ModTime().Before(cutoff) {
-			continue
-		}
-		id, fcwd, ts, ok := codexSessionMeta(path)
-		if !ts.IsZero() && ts.Before(cutoff) {
-			continue
-		}
-		if !ok || fcwd == "" {
-			uncertain = true
-			continue
-		}
-		if ts.Before(cutoff) || ts.After(start.Add(sessionFileWindow)) || fcwd != cwd {
-			continue
-		}
-		ids[id] = true
-	}
-	if uncertain || len(ids) != 1 {
-		return "", false
-	}
-	for id := range ids {
-		return id, true
 	}
 	return "", false
 }
