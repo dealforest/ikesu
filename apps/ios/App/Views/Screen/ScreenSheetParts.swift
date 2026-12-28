@@ -16,13 +16,13 @@ struct ShortSheetHeight: ViewModifier {
     let shortHeight: Bool
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    /// 枝は1つだけにする（枝が替わると、SwiftUI は中身を作り直し、@State が消える）。替わるのは高さとつまみだけ
     func body(content: Content) -> some View {
-        if ShortSheetRule.startsHalf(compactWidth: compactWidth, shortHeight: shortHeight,
-                                     accessibilitySize: dynamicTypeSize.isAccessibilitySize) {
-            content.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
-        } else {
-            content.presentationDetents([.large])
-        }
+        let half = ShortSheetRule.startsHalf(compactWidth: compactWidth, shortHeight: shortHeight,
+                                             accessibilitySize: dynamicTypeSize.isAccessibilitySize)
+        content
+            .presentationDetents(half ? [.medium, .large] : [.large])
+            .presentationDragIndicator(half ? .visible : .automatic)
     }
 }
 

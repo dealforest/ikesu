@@ -16,12 +16,13 @@ extension ScreenView {
             NativeSheet(native: native)
                 .id(native.shownID)
                 .interactiveDismissDisabled(native.dismissDisabled)
+                .presentationDetents([.large])   // 長押しのメニュー（半分）から替わっても、半分のまま残さない
         case .longPress?:
             LongPressMenuSheet(model: touch)
                 .modifier(ShortSheetHeight(compactWidth: app.ui.compactWidth, shortHeight: shortHeight))
         case .paneText?:
             PaneTextSheet(model: touch)
-                .modifier(ShortSheetHeight(compactWidth: app.ui.compactWidth, shortHeight: shortHeight))
+                .presentationDetents([.large])   // 読む物なので、いつも全部の高さ
         case .machines?:
             MachineListSheet(app: app, screen: screen)
                 .modifier(ShortSheetHeight(compactWidth: app.ui.compactWidth, shortHeight: shortHeight))
