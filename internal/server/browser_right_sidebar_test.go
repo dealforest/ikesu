@@ -32,6 +32,12 @@ func TestBrowserCommandsRecordOpenSpacesForScreens(t *testing.T) {
 	if s.app.State().BrowserOpen[id] {
 		t.Fatalf("close was not recorded: %v", s.app.State().BrowserOpen)
 	}
+	for _, open := range []bool{true, false} {
+		run(api.MethodBrowserSync, api.BrowserCommandParams{WorkspaceID: "s1", Open: &open})
+		if s.app.State().BrowserOpen[id] != open || s.browser.state.WorkspaceOpen["s1"] != open {
+			t.Fatalf("sync %v: sidebar %v, status %v", open, s.app.State().BrowserOpen, s.browser.state.WorkspaceOpen)
+		}
+	}
 	run(api.MethodBrowserURL, api.BrowserCommandParams{URL: "localhost:3000", WorkspaceID: "s1"})
 	if !s.app.State().BrowserOpen[id] {
 		t.Fatalf("url did not open the browser: %v", s.app.State().BrowserOpen)

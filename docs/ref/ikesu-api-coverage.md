@@ -32,6 +32,7 @@ UPDATE_API_COVERAGE=1 go test ./internal/api -run TestAPICoverageDocListsEveryMe
 | `browser.reload` | `MethodBrowserReload` | no | yes | — | `internal/server/browser_test.go`, `internal/server/caller_scope_test.go` (+1) |
 | `browser.side` | `MethodBrowserSide` | no | yes | — | `internal/server/browser_test.go`, `internal/server/caller_scope_test.go` (+1) |
 | `browser.status` | `MethodBrowserStatus` | no | yes | — | `internal/server/browser_right_sidebar_test.go`, `internal/server/browser_test.go` (+2) |
+| `browser.sync` | `MethodBrowserSync` | no | yes | `SPEC.md` | `internal/server/browser_right_sidebar_test.go`, `internal/server/browser_test.go` (+1) |
 | `browser.url` | `MethodBrowserURL` | no | yes | — | `internal/server/browser_right_sidebar_test.go`, `internal/server/browser_test.go` (+2) |
 | `client.view.list` | `MethodClientViewList` | no | yes | `SPEC.md`, `docs/ref/client-view-api.md` | `internal/client/approval_integration_test.go`, `tests/e2e/multi_client_size_lifecycle_test.go` |
 | `client.window_title.clear` | — | yes | no | herdr schema | — |
@@ -188,6 +189,7 @@ UPDATE_API_COVERAGE=1 go test ./internal/api -run TestAPICoverageDocListsEveryMe
 - `browser.url`: ブラウザペインに出している URL を返す。
 - `browser.reload`: ブラウザペインを読み込み直す。
 - `browser.status`: ブラウザペインの状態を返す。
+- `browser.sync`: 指定したスペースの表示状態をサーバーに反映し、他のウィンドウの表示は変えない。
 - `client.view.list`: 接続中の各端末が表示しているマシン・セッション・スペース・ペインを返す（`docs/ref/client-view-api.md`）。
 - `decision.create`: 判断待ちを作る（`ikesu decision ask`）。
 - `decision.get`: 判断待ちを1件返す。
