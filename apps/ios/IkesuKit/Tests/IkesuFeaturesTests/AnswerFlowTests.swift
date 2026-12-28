@@ -379,6 +379,47 @@ final class AnswerFlowTests: XCTestCase {
         XCTAssertEqual(spy.changes, [false, false, true])
     }
 
+    /// U0 の b の表: 受け入れた、ほかの結果（unknown・reauth・answered_elsewhere・cancelled・expired）も、表示用の id と結果のまま、1件ずつ渡る
+    @MainActor func testU0b_otherAcceptedOutcomesPassTheirIdAndOutcome() async throws {
+        let (app, _, link) = try await ansApp()
+        link.emit(.message(ansSnapshot(["d1", "d2", "d3", "d4", "d5", "d6"])))
+        try await waitFor { app.store.items.count == 6 }
+        let spy = AnsObserverSpy()
+        app.register(decisions: spy)
+        let cases: [(id: String, status: String, message: String?, outcome: AnswerOutcome)] = [
+            ("d2", "unknown", "届いたか確認できません", .unknown("届いたか確認できません")),
+            ("d3", "reauth", "SSH の再承認が必要です", .reauth("SSH の再承認が必要です")),
+            ("d4", "answered_elsewhere", nil, .answeredElsewhere),
+            ("d5", "cancelled", nil, .cancelled),
+            ("d6", "expired", nil, .expired),
+        ]
+        for (n, c) in cases.enumerated() {
+            let seq = try XCTUnwrap(ansSubmit(app, "A~\(c.id)"))
+            try await waitFor { ansSent(link, "answer").count == n + 1 }
+            var extra: [String: JSONValue] = ["sequence": .string(seq), "status": .string(c.status)]
+            if let m = c.message { extra["message"] = .string(m) }
+            link.emit(.message(jmsg("answer_result", extra)))
+            try await waitFor { spy.events.count == n + 1 }
+            XCTAssertEqual(spy.events[n], AnswerEvent(decisionId: "A~\(c.id)", outcome: c.outcome), c.status)
+        }
+        XCTAssertEqual(spy.events.count, cases.count, "受け入れた結果の数だけ、1回ずつ")
+    }
+
+    /// 操作の期限切れ（sequence 付きの error・operate required）は、Coordinator が結果として受け入れない。観察者へは何も渡さない（一覧の変化も無い）
+    @MainActor func testU0b_operateRequiredErrorNotifiesNoResult() async throws {
+        let (app, _, link) = try await ansApp()
+        let spy = AnsObserverSpy()
+        app.register(decisions: spy)
+        app.answers.setDraft(Draft(options: ["o1"]), for: "A~d1")
+        let seq = try XCTUnwrap(ansSubmit(app, "A~d1"))
+        try await waitFor { ansSent(link, "answer").count == 1 }
+        let before = spy.events.count
+        link.emit(.message(jmsg("error", ["message": .string("operate required"), "sequence": .string(seq)])))
+        try await waitFor { app.connections.sources["A"]?.auth != .operable }
+        await w_settle()
+        XCTAssertEqual(spy.events.count, before, "operate required では、結果の通知が増えない")
+    }
+
     /// 失敗（sequence 付きの error）の結果も、観察者には answered: false で1回（answered は「回答しました」の時だけ true）
     @MainActor func testA6_failedResultObserverGetsFalseOnce() async throws {
         let (app, _, link) = try await ansApp()
