@@ -15,28 +15,14 @@ struct AttachmentSection: View {
             Text("画像")
                 .font(.headline)
             ForEach(images.indices, id: \.self) { index in
-                HStack {
-                    Text("画像 \(index + 1)")
-                        .font(.body)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Button("外す") { detail.removeAttachment(at: index) }
-                        .disabled(!detail.canEdit)
+                ViewThatFits(in: .horizontal) {
+                    HStack { attachmentName(index); removeButton(index) }
+                    VStack(alignment: .leading) { attachmentName(index); removeButton(index) }
                 }
             }
-            HStack {
-                Button("写真を選ぶ") { detail.onPickPhoto?() }
-                    .buttonStyle(.bordered)
-                    .disabled(!detail.canAddImage)
-                Button("カメラで撮る") {
-                    guard detail.canAddImage else { return }
-                    if CameraAccess.isDenied {
-                        detail.cameraDenied()
-                    } else {
-                        picker.present(.attachmentCamera, context: detail)
-                    }
-                }
-                .buttonStyle(.bordered)
-                .disabled(!CameraAccess.isAvailable || !detail.canAddImage)
+            ViewThatFits(in: .horizontal) {
+                HStack { pickButtons }
+                VStack(alignment: .leading) { pickButtons }
             }
             if detail.attachmentLoading {
                 Text("読み込み中")
@@ -62,5 +48,43 @@ struct AttachmentSection: View {
                 Task { await target.addAttachment(load: item.load) }
             }
         }))
+    }
+
+    @ViewBuilder
+    private func attachmentName(_ index: Int) -> some View {
+        Text("画像 \(index + 1)")
+            .font(.body)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func removeButton(_ index: Int) -> some View {
+        Button("外す") { detail.removeAttachment(at: index) }
+            .buttonStyle(.bordered)
+            .frame(minHeight: 44)
+            .disabled(!detail.canEdit)
+            .background(TestMark(id: "mark.attach.remove.\(index)"))
+    }
+
+    /// 「写真を選ぶ」「カメラで撮る」（横並びと縦並びで、同じ中身を使う）
+    @ViewBuilder
+    private var pickButtons: some View {
+        Button("写真を選ぶ") { detail.onPickPhoto?() }
+            .buttonStyle(.bordered)
+            .frame(minHeight: 44)
+            .disabled(!detail.canAddImage)
+            .background(TestMark(id: "mark.attach.photo"))
+        Button("カメラで撮る") {
+            guard detail.canAddImage else { return }
+            if CameraAccess.isDenied {
+                detail.cameraDenied()
+            } else {
+                picker.present(.attachmentCamera, context: detail)
+            }
+        }
+        .buttonStyle(.bordered)
+        .frame(minHeight: 44)
+        .disabled(!CameraAccess.isAvailable || !detail.canAddImage)
+        .background(TestMark(id: "mark.attach.camera"))
     }
 }
