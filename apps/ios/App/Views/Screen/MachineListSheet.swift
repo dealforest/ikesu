@@ -38,7 +38,6 @@ struct MachineListSheet: View {
                 }
                 .accessibilityIdentifier("screen.settings")
                 .background(TestMark(id: "mark.screen.machines.row.settings"))
-                    .background(TestMark(id: "mark.screen.machines.row.close"))
             }
         }
     }
