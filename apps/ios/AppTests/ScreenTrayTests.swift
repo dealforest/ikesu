@@ -232,6 +232,27 @@ import IkesuProtocol
         XCTAssertFalse(hideFrame.intersects(keyFrame), "閉じるの当たりが、下のキーと重なっている（閉じる \(hideFrame)・キー \(keyFrame)）")
     }
 
+    /// 段の高さ（取っ手の段）は、「閉じる」の有無で変わらない（閉じるの当たりは、取っ手の段を広げない）
+    func testHideButtonDoesNotChangeTheBarHeight() async throws {
+        let m = models!
+        for open in [false, true] {
+            m.keys.open = open
+            let closed = try await barHeight(m, hide: false)
+            let shown = try await barHeight(m, hide: true)
+            XCTAssertEqual(shown, closed, accuracy: 0.5, "閉じるの有無で段の高さが変わった（open=\(open)）: 無 \(closed)・有 \(shown)")
+        }
+    }
+
+    private func barHeight(_ m: ScreenModels, hide: Bool) async throws -> CGFloat {
+        window?.isHidden = true
+        window = try mountForTest(ExtraKeysView(keys: m.keys, layout: .rows, hideKeyboard: hide ? {} : nil)
+            .frame(width: 393)
+            .background(TestMark(id: "mark.zz.bar")))
+        let found = await testMarkAppears("mark.zz.bar", in: window)
+        let bar = try XCTUnwrap(found, "段が出る")
+        return bar.convert(bar.bounds, to: window).height
+    }
+
     /// 盆の下の空き（画面の枠の下から、端末の下まで）は、前（da7804c9）と同じか、それより小さい。
     /// 前の値: grid-matrix.txt の before（iPhone 縦・393×852。枠の上は窓の 25、端末の上は 48）で、
     /// 閉 termH 729 → (25 + 852) − (48 + 729) = 100、開 termH 591 → (25 + 852) − (48 + 591) = 238。
