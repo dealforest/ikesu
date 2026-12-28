@@ -12,6 +12,7 @@ struct LongPressMenuSheet: View {
                     row(item).background(TestMark(id: "mark.lp.row.\(i)"))
                 }
             }
+            .contentMargins(.top, 8, for: .scrollContent)
             .navigationTitle("ペインの操作")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

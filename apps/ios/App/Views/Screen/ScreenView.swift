@@ -149,6 +149,7 @@ struct ScreenView: View {
                 .accessibilityIdentifier("screen.attach.file")
                 .background(TestMark(id: "mark.attach.row.file"))
             }
+            .contentMargins(.top, 8, for: .scrollContent)
             .navigationTitle("写真・ファイルを送る")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
