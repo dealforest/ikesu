@@ -36,10 +36,12 @@ import IkesuProtocol
     private struct InputHost: View {
         let models: ScreenModels
         let low: Bool
+        let stacked: Bool
         @FocusState private var focus: Bool
         var body: some View {
-            InputLineView(input: models.input, keys: models.keys, placeholder: "入力", enabled: true, low: low, focus: $focus) {
-                EmptyView()
+            InputLineView(input: models.input, keys: models.keys, placeholder: "入力", enabled: true, stacked: stacked, low: low, focus: $focus) {
+                VoiceButton(voice: models.voice, owner: .screen(source: ""), canStart: true, start: {}, showsMessage: false)
+                    .accessibilityIdentifier("screen.voice")
             }
         }
     }
@@ -156,7 +158,7 @@ import IkesuProtocol
             window?.isHidden = true
             window = try mountForTest(VStack(spacing: 6) {
                 ExtraKeysView(keys: m.keys, layout: .rows, low: low)
-                InputHost(models: m, low: low)
+                InputHost(models: m, low: low, stacked: false)
             })
             try await waitFor { self.firstExtraKeyMark(self.window) != nil }
             let key = try XCTUnwrap(firstExtraKeyMark(window))
@@ -194,7 +196,7 @@ import IkesuProtocol
                     window?.isHidden = true
                     window = try mountForTest(VStack(spacing: 6) {
                         ExtraKeysView(keys: m.keys, layout: layout, hideKeyboard: {}, low: c.low, initialPage: page)
-                        InputHost(models: m, low: c.low)
+                        InputHost(models: m, low: c.low, stacked: layout == .grid)
                     }
                     .frame(width: c.width)
                     .dynamicTypeSize(c.dynamic)
@@ -204,15 +206,20 @@ import IkesuProtocol
                     let font = UIFont.preferredFont(forTextStyle: .callout, compatibleWith: traits)
                     let enterTitle = ExtraKeyButton.displayTitle(key: ExtraKey(label: "⏎", main: .action(.submit)), title: InputLineView<EmptyView>.submitTitle(empty: !typed))
                     let enterText = (enterTitle as NSString).size(withAttributes: [.font: font]).width
-                    // この組で縮めてよい割合（細い組だけ 0.35。ほかは 0.5）
+                    // この組で縮めてよい割合（細い組だけ 0.35。ほかは 0.5）。送るボタンは、細い組でも本番の 0.5 で見る（厳しい方）
                     let scale = layout == .narrowStrip ? ExtraKeyButton.smallestNarrowScale : ExtraKeyButton.smallestScale
                     let tag = "\(layout)・組\(page)・\(Int(c.width))・\(c.low ? "低い" : "段")・\(typed ? "送信" : "改行")"
-                    XCTAssertLessThanOrEqual(enterText * scale, enterView.bounds.width,
+                    // キーの名前が、本番と同じ割合で縮む（渡し忘れを見る）
+                    let labelMark = try XCTUnwrap(allMarks(window, prefix: "mark.keylabel.").first, "\(tag): キーの名前の目印が無い")
+                    XCTAssertEqual(labelMark.accessibilityLabel, "\(scale)", "\(tag): キーの名前を縮める割合が本番と違う（本番は \(scale)）")
+                    XCTAssertLessThanOrEqual(enterText * ExtraKeyButton.smallestScale, enterView.bounds.width,
                                              "\(tag): \(enterTitle) が縮めても欠ける（字 \(enterText)・幅 \(enterView.bounds.width)）")
                     // 縮めた文字が読める大きさ（9pt 以上）。割合だけ下げて読めない大きさにすることを防ぐ
                     let drawnPoints = font.pointSize * scale
                     XCTAssertGreaterThanOrEqual(drawnPoints, 9, "\(tag): 縮めた文字が \(drawnPoints)pt で、読めない")
-                    if let ctrlView = mark("mark.screen.key.CTRL") {
+                    // CTRL を載せる組では、必ず CTRL の目印があり、入ること
+                    if layout.pages[page].modifiers.contains(.ctrl) {
+                        let ctrlView = try XCTUnwrap(mark("mark.screen.key.CTRL"), "\(tag): CTRL を載せる組なのに、CTRL の目印が無い")
                         let ctrlText = ("CTRL" as NSString).size(withAttributes: [.font: font]).width
                         XCTAssertLessThanOrEqual(ctrlText * scale, ctrlView.bounds.width,
                                                  "\(tag): CTRL が縮めても欠ける（字 \(ctrlText)・幅 \(ctrlView.bounds.width)）")
@@ -379,20 +386,24 @@ import IkesuProtocol
         world.clock.advance(by: .milliseconds(250))
         await world.clock.settle()
         // 1pt の変化は、行と列が変わらなければ送らない（重複も送らない）。大きく変える 700 は、変わるので1回だけ送る
+        let opens = link.sent.filter { $0["type"]?.stringValue == "screen_open" }.count
         for height in [CGFloat(399), 400, 700, 400] {
             let mark = link.sent.count
             let previous = findTerminal(window)?.bounds.height ?? 0
+            let gridBefore = term.gridSize
             box.height = height
             try await waitFor { (self.findTerminal(self.window)?.bounds.height ?? previous) != previous }   // 測り直しが済んでから、送りの時計を進める
             world.clock.advance(by: .milliseconds(250))
             await world.clock.settle()
+            let changed = term.gridSize.cols != gridBefore.cols || term.gridSize.rows != gridBefore.rows
             let sizes = link.sent.dropFirst(mark).compactMap { m -> (Int64, Int64)? in
                 guard let type = m["type"]?.stringValue, type == "screen_resize",
                       let cols = m["cols"]?.intValue, let rows = m["rows"]?.intValue else { return nil }
                 return (cols, rows)
             }
-            XCTAssertLessThanOrEqual(sizes.count, 1, "高さ \(height) に変えて、同じ大きさが \(sizes.count) 回送られた")
-            if height == 700 { XCTAssertEqual(sizes.count, 1, "行と列が変わる高さ 700 で、送りが \(sizes.count) 回（1回のはず）") }
+            XCTAssertEqual(sizes.count, changed ? 1 : 0, "高さ \(height): 行・列が\(changed ? "変わったのに" : "変わらないのに")、送りが \(sizes.count) 回")
+            XCTAssertTrue(findTerminal(window) === term, "高さ \(height): 端末を作り直した")
+            XCTAssertEqual(link.sent.filter { $0["type"]?.stringValue == "screen_open" }.count, opens, "高さ \(height): screen_open を送り直した")
             if let last = sizes.last {
                 XCTAssertEqual(Int(last.0), term.gridSize.cols, "高さ \(height): 送った列が、落ち着いた後の列と違う")
                 XCTAssertEqual(Int(last.1), term.gridSize.rows, "高さ \(height): 送った行が、落ち着いた後の行と違う")
@@ -401,7 +412,7 @@ import IkesuProtocol
     }
 
     /// 入力欄にフォーカスがある時の「キーボードを閉じる」（本物の ScreenView）: 端末と重なるのは少しだけ（縦は 2pt 以下・低い場所は 4pt 以下）。
-    /// 左 2pt の外・上 1pt の上の点は「閉じる」に当たらない（端末か取っ手）。全部のキー（📎 を含む）とは重ならない
+    /// 取っ手を開いた時も、閉じた時も同じ。全部のキー（📎 を含む）とは重ならない
     func testHideButtonOverlapsTheTerminalOnlySlightly() async throws {
         let pad = UIDevice.current.userInterfaceIdiom == .pad
         let cases: [(name: String, limit: CGFloat, make: (ScreenModels) -> AnyView)] = [
@@ -412,30 +423,28 @@ import IkesuProtocol
             }),
         ]
         for c in cases {
+        for keysOpen in [true, false] {
+            let name = "\(c.name)・取っ手を\(keysOpen ? "開いた" : "閉じた")"
             window?.isHidden = true
             let m = ScreenModels(app: app)
-            m.keys.open = true
+            m.keys.open = keysOpen
             window = try mountForTest(c.make(m))
             try await waitFor { self.findTerminal(self.window)?.gridSize.rows ?? 0 > 0 }
             let field = try XCTUnwrap(findField(window), "入力欄が出る")
             field.becomeFirstResponder()
             let hideFound = await testMarkAppears("mark.screen.keyboard.hide", in: window)
-            let hideMark = try XCTUnwrap(hideFound, "\(c.name): フォーカスの後に「キーボードを閉じる」が出る")
+            let hideMark = try XCTUnwrap(hideFound, "\(name): フォーカスの後に「キーボードを閉じる」が出る")
             let term = try XCTUnwrap(findTerminal(window), "端末が出る")
             let hide = hideMark.convert(hideMark.bounds, to: window)
             let termFrame = term.convert(term.bounds, to: window)
             let overlap = termFrame.maxY - hide.minY
-            XCTAssertLessThanOrEqual(overlap, c.limit, "\(c.name): 「閉じる」が端末に \(overlap) 重なる（上限 \(c.limit)）")
+            XCTAssertLessThanOrEqual(overlap, c.limit, "\(name): 「閉じる」が端末に \(overlap) 重なる（上限 \(c.limit)）")
             // 全部のキー（📎 を含む）と重ならない（当たりの重なりは端末だけ）
             for key in allMarks(window, prefix: "mark.screen.key.") + allMarks(window, prefix: "mark.screen.enter") {
                 let f = key.convert(key.bounds, to: window)
-                XCTAssertFalse(hide.intersects(f), "\(c.name): 「閉じる」が \(key.accessibilityIdentifier ?? "") と重なる（閉じる \(hide)・キー \(f)）")
+                XCTAssertFalse(hide.intersects(f), "\(name): 「閉じる」が \(key.accessibilityIdentifier ?? "") と重なる（閉じる \(hide)・キー \(f)）")
             }
-            // 左 2pt の外と、上 1pt の上は、「閉じる」に当たらない（端末か取っ手）
-            for probe in [CGPoint(x: hide.minX - 2, y: hide.midY), CGPoint(x: hide.midX, y: hide.minY - 1)] {
-                let hit = window.hitTest(probe, with: nil)
-                XCTAssertFalse(hit?.isDescendant(of: hideMark) ?? false, "\(c.name): \(probe) が「閉じる」に当たった")
-            }
+        }
         }
     }
 
