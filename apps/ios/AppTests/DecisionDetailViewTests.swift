@@ -361,6 +361,24 @@ import IkesuFeatures
         XCTAssertEqual(detail.headingFocusEntries, 1, "一覧が変わっても増えない")
     }
 
+    /// 一覧の途中（先頭）に新しい質問が入っても、後ろの行は同じ部品のまま（行の識別子は並びの位置を含まない）。
+    /// 見方: 行の目印（mark.decisions.rowid.<id>）の View の同一性。壊し方: 行の識別子を「位置 + id」に戻すと、後ろの行が別の行になって作り直され、落ちる
+    func testRowSurvivesAnInsertionAbove() async throws {
+        let (app, world, link, panel, _) = try await fixture([decisionItem("d1"), decisionItem("d2")])
+        let window = try mountForTest(DecisionListView(panel: panel).frame(width: 375, height: 800).environment(\.dynamicTypeSize, .large))
+        defer { window.isHidden = true; _ = world }   // 窓の寿命の間は、接続（World）を生かしておく
+        await settle()
+        let rowBeforeFound = await testMarkAppears("mark.decisions.rowid.A~d2", in: window)
+        let seen = findViews(in: window) { ($0.accessibilityIdentifier ?? "").hasPrefix("mark.decisions") }.map { $0.accessibilityIdentifier ?? "" }
+        let rowBefore = try XCTUnwrap(rowBeforeFound, "前提: d2 の行が窓にある（目印: \(seen)・件数: \(app.store.items.count)）")
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([decisionItem("d0"), decisionItem("d1"), decisionItem("d2")])])))
+        try await waitFor { app.store.items.count == 3 }
+        await quiet()
+        let rowAfterFound = findViews(in: window) { $0.accessibilityIdentifier == "mark.decisions.rowid.A~d2" }.first
+        let rowAfter = try XCTUnwrap(rowAfterFound, "d2 の行が、まだ窓にある")
+        XCTAssertTrue(rowAfter === rowBefore, "上に1件入っても、d2 の行は作り直されない")
+    }
+
     /// 幅を広い・狭い・広いと替えても（画面が作り直されても）増えない
     func testWidthRoundTripDoesNotEnterFocusAgain() async throws {
         let (rig, panel, voice) = try await overlapFixture()
