@@ -130,32 +130,35 @@ struct ScreenView: View {
     }
 
     var attachContent: some View {
-        List {
-            Button {
-                pick(.sendPhoto)
-                waits.attachShown = false
-            } label: {
-                Text("写真（カメラロール）")
+        NavigationStack {
+            List {
+                Button {
+                    pick(.sendPhoto)
+                    waits.attachShown = false
+                } label: {
+                    Text("写真（カメラロール）")
+                }
+                .accessibilityIdentifier("screen.attach.photo")
+                .background(TestMark(id: "mark.attach.row.photo"))
+                Button {
+                    pick(.sendDocument)
+                    waits.attachShown = false
+                } label: {
+                    Text("ファイル（ファイラー）")
+                }
+                .accessibilityIdentifier("screen.attach.file")
+                .background(TestMark(id: "mark.attach.row.file"))
             }
-            .accessibilityIdentifier("screen.attach.photo")
-            .background(TestMark(id: "mark.attach.row.photo"))
-            Button {
-                pick(.sendDocument)
-                waits.attachShown = false
-            } label: {
-                Text("ファイル（ファイラー）")
+            .navigationTitle("写真・ファイルを送る")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(role: .close) { waits.attachShown = false }
+                        .accessibilityLabel("やめる")
+                    .accessibilityIdentifier("screen.attach.cancel")
+                }
             }
-            .accessibilityIdentifier("screen.attach.file")
-            .background(TestMark(id: "mark.attach.row.file"))
-            Button(role: .cancel) {
-                waits.attachShown = false
-            } label: {
-                Text("やめる")
-            }
-            .accessibilityIdentifier("screen.attach.cancel")
-            .background(TestMark(id: "mark.attach.row.cancel"))
         }
-        .contentMargins(.top, 28, for: .scrollContent)   // 行を、シートの上のつまみから離す
         .modifier(ShortSheetHeight(compactWidth: app.ui.compactWidth, shortHeight: shortHeight))
     }
 

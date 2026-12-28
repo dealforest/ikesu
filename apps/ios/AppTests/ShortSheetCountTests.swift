@@ -75,7 +75,7 @@ import IkesuLink
         models.onAttachment?()
         let found = await testMarkAppears("mark.screen.attach", in: window)
         XCTAssertNotNil(found, "📎 の選択が出ない（\(label)）")
-        let r = try await countVisible(["mark.attach.row.photo", "mark.attach.row.file", "mark.attach.row.cancel"])
+        let r = try await countVisible(["mark.attach.row.photo", "mark.attach.row.file"])
         print("測定 📎 [\(label)]: 項目 \(r.total) 個のうち、まるごと見える \(r.visible) 個・シートの高さ \(Int(r.sheetHeight))pt")
         XCTAssertGreaterThanOrEqual(r.visible, min(3, r.total), "項目が3つより少なく見える（\(label)）")
     }
