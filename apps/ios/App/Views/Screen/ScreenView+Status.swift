@@ -25,10 +25,17 @@ extension ScreenView {
             // 途中の文字（上）と、送っている間の文（下）は、端末の下の端に重ねる同じ入れ物（入力欄の行に足すと、端末の広さが変わるため。行を足さないので、端末の大きさは変わらない）
             // 下の端の重ねは、端末の半分まで。両方が入らない時は途中の文字を落とし、送っている間の文だけ残す（途中の文字は、録音を止めれば入力欄に入るので失われない）
             // 上限は、外側の frame(maxHeight:) ではなく、ViewThatFits が受け取る高さとして固定で渡す（外側の上限は、中身の候補の選びに効かないため）
-            ViewThatFits(in: .vertical) {
-                VStack(spacing: 0) { partialLine; progressLine(lines: 2) }
-                VStack(spacing: 0) { partialLine; progressLine(lines: 1) }   // ファイル名を短くする方が、話している途中の文字を消すより害が小さい
-                VStack(spacing: 0) { progressLine(lines: 1) }                // 途中の文字は、録音を止めれば入力欄に入る
+            Group {
+                if files.progress == nil {
+                    // 送っている間の文が無い時は、途中の文字だけを出す（入らなくても、落とさない）
+                    VStack(spacing: 0) { partialLine }
+                } else {
+                    ViewThatFits(in: .vertical) {
+                        VStack(spacing: 0) { partialLine; progressLine(lines: 2) }
+                        VStack(spacing: 0) { partialLine; progressLine(lines: 1) }   // ファイル名を短くする方が、話している途中の文字を消すより害が小さい
+                        VStack(spacing: 0) { progressLine(lines: 1) }                // 途中の文字は、録音を止めれば入力欄に入る
+                    }
+                }
             }
             .frame(height: terminalHeight > 0 ? terminalHeight / 2 : nil, alignment: .bottom)
         }
