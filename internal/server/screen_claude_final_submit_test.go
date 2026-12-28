@@ -308,6 +308,9 @@ func TestScreenClaudeFinalConfirmSafetyBoundaries(t *testing.T) {
 				f := newReview2Fixture(t)
 				f.transcript(t, multiAskTranscriptRecord(f.id, "toolu_cursor", time.Now()))
 				f.known(t)
+				// Bind the session before creating Final so the answer reaches
+				// cursor validation instead of racing the first transcript read.
+				f.read()
 				paintScreen(f.pane, screen)
 				f.s.app.Do(func() {
 					p := f.s.readScreenPrompt(1)

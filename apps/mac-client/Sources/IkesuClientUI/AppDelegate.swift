@@ -235,9 +235,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
                 bridge?.nudgeContextPoll()
             }
         }
-        bridge.onActiveContextChanged = { [weak splitVC] context in
-            splitVC?.switchBrowserContext(context)
+        bridge.browserScope = prefs.browserScope
+        splitVC.browserOpenPublisher = BrowserOpenPublisher(instance: bridge.desktopAppInstance)
+        bridge.onLiveTabsPolled = { [weak splitVC] tabs in
+            splitVC?.liveTabs = tabs
         }
+        splitVC.connectBrowser(to: bridge)
         browserPane.trackPlayback(instance: bridge.desktopAppInstance)
         bridge.onActiveTabPanesChanged = { [weak browserPane] panes in
             browserPane?.updateActiveTabPanes(panes)
@@ -245,9 +248,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         bridge.onDecisionEvent = { [weak self] event in
             self?.decisionDialogController?.applyEvent(event)
             self?.handleDecisionEvent(event)
-        }
-        bridge.onBrowserEvent = { [weak splitVC] event in
-            splitVC?.applyBrowserEvent(event)
         }
 
         GhosttyRuntime.shared.onBellRang = { [weak self] in
@@ -306,28 +306,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             name: NSApplication.didBecomeActiveNotification,
             object: nil
         )
-        splitVC.onManualLayoutChanged = { [weak bridge, weak splitVC] isBrowserOnLeft, isBrowserCollapsed in
-            let side = isBrowserOnLeft ? "left" : "right"
-            let wsID = splitVC?.currentBrowserContext?.workspaceID
-            var wsArgs: [String] = []
-            if let wsID, !wsID.isEmpty {
-                wsArgs = ["--workspace", wsID]
-            }
-            if isBrowserCollapsed {
-                bridge?.sendBrowserCommand(subcommand: "close", args: wsArgs)
-            } else {
-                bridge?.sendBrowserCommand(subcommand: "open", args: ["--side", side] + wsArgs)
-            }
-        }
-        splitVC.onManualURLOpened = { [weak bridge, weak splitVC] isBrowserOnLeft, url in
-            let side = isBrowserOnLeft ? "left" : "right"
-            let wsID = splitVC?.currentBrowserContext?.workspaceID
-            var args = [url, "--side", side]
-            if let wsID, !wsID.isEmpty {
-                args += ["--workspace", wsID]
-            }
-            bridge?.sendBrowserCommand(subcommand: "open", args: args)
-        }
         browserPane.onRequestRefreshPanes = { [weak bridge] in
             bridge?.refreshActiveTabPanes()
         }
@@ -434,6 +412,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         yunomiManager.shutdownAll()
         appUpdater.stop()
         bridge?.stop()
+        splitVC?.browserOpenPublisher = nil
         terminalSurface?.terminate()
     }
 
@@ -486,6 +465,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         mainMenu.addItem(viewMenuItem)
         let viewMenu = NSMenu(title: "View")
         viewMenu.addItem(NSMenuItem(title: "ブラウザペインの開閉", action: #selector(toggleBrowser(_:)), keyEquivalent: "\\"))
+        let browserScopeItem = NSMenuItem(
+            title: "ブラウザを端末タブごとに分ける", action: #selector(toggleBrowserScope(_:)), keyEquivalent: ""
+        )
+        browserScopeItem.state = preferencesStore.snapshot().browserScope == .tab ? .on : .off
+        viewMenu.addItem(browserScopeItem)
         let swapItem = NSMenuItem(title: "左右ペインを入れ替え", action: #selector(swapPanes(_:)), keyEquivalent: "\\")
         swapItem.keyEquivalentModifierMask = [.command, .shift]
         viewMenu.addItem(swapItem)
@@ -603,6 +587,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
 
     @objc private func commentOnSelection(_ sender: Any?) {
         splitVC.browserPane.openCommentDialogForCurrentSelection()
+    }
+
+    @objc private func toggleBrowserScope(_ sender: NSMenuItem) {
+        let next: BrowserScope = preferencesStore.snapshot().browserScope == .space ? .tab : .space
+        preferencesStore.setBrowserScope(next)
+        bridge.browserScope = next
+        splitVC.publishBrowserOpen()
+        sender.state = next == .tab ? .on : .off
     }
 
     @objc private func toggleOpenMarkdownWithYunomi(_ sender: Any?) {

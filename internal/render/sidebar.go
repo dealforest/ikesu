@@ -626,10 +626,7 @@ func drawSidebarRowContent(f *Frame, s *model.AppState, in Input, r SidebarRow, 
 		}
 		x += nameIndent
 		nameEnd := ix + in.numberedSpaceWidth(ix, iw-len(dots), number.width)
-		if in.BrowserPlaying[ws.ID] && nameEnd-x >= 3 {
-			nameEnd -= 2
-			f.Text(nameEnd, y, "🔊", sty, nameEnd+2)
-		}
+		nameEnd = in.drawBrowserIndicators(f, ws.ID, x+1, nameEnd, y, sty)
 		f.Text(x, y, truncate(name, nameEnd-x), sty, nameEnd)
 		for i, d := range dots {
 			f.Set(ix+iw-len(dots)+i, y, "●", uv.Style{Fg: f.ThemeColor(d.Color), Bg: sty.Bg})
@@ -884,4 +881,19 @@ func drawTabNames(f *Frame, ws *model.Workspace, in Input, x, y, limit int, row 
 		x = f.Text(x, y, "  ", uv.Style{Bg: row.Bg}, limit)
 	}
 	return x
+}
+
+const browserOpenIcon = "🌐"
+
+// Reserve complete two-cell glyphs from the right. Keep playback visible first.
+func (in Input) drawBrowserIndicators(f *Frame, id, minEnd, end, y int, style uv.Style) int {
+	if in.BrowserPlaying[id] && end-minEnd >= 2 {
+		end -= 2
+		f.Text(end, y, "🔊", style, end+2)
+	}
+	if in.BrowserOpen[id] && end-minEnd >= 2 {
+		end -= 2
+		f.Text(end, y, browserOpenIcon, style, end+2)
+	}
+	return end
 }

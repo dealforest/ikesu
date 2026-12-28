@@ -16,6 +16,10 @@ final class IkesuBridge {
     private let pollQueue = DispatchQueue(label: "com.kazuph.ikesu.client.poll", qos: .utility)
     private let watchQueue = DispatchQueue(label: "com.kazuph.ikesu.client.watch", qos: .utility)
     private let browserWatchQueue = DispatchQueue(label: "com.kazuph.ikesu.client.browserwatch", qos: .utility)
+    // Serialize command replies and watch delivery: watch may arrive before
+    // stdout. A confirmed revision supersedes older events only in its space.
+    private let browserCommandQueue = DispatchQueue(label: "com.kazuph.ikesu.client.browserCommands", qos: .utility)
+    private var syncedWorkspaces: [String: (revision: UInt64, open: Bool)] = [:]
     private var isPollingInFlight = false
 
     /// Given to the terminal this app runs (IKESU_DESKTOP_APP_INSTANCE), which reports it back in its client view.
@@ -24,7 +28,17 @@ final class IkesuBridge {
     private var lastViewSignature: String?
     private var lastFullPollAt: Date = .distantPast
     private var lastFocusedKey: String?
-    private var lastActiveContextSignature: String?
+    // Main queue only. Keep the terminal selection even when its browser is shared.
+    private var selection: (workspace: WorkspaceItem, tabID: String)?
+    private var lastBrowserContext: BrowserTabContext?
+    var onLiveTabsPolled: (([String: Set<String>]) -> Void)?
+    var browserScope: BrowserScope = .space {
+        didSet {
+            if oldValue != browserScope, let selection {
+                updateBrowserSelection(workspace: selection.workspace, tabID: selection.tabID, targets: lastActiveTabPanes)
+            }
+        }
+    }
     private var lastActiveTabPanes: [TabPaneTarget] = []
     private(set) var activeFocusedPaneID: String?
     private var isNudgeScheduled = false
@@ -348,11 +362,11 @@ final class IkesuBridge {
             return
         }
 
-        guard let workspaces = queryWorkspaces(),
-              let focused = ActiveClientViewResolver.selectWorkspace(
-                  workspaces: workspaces,
-                  activeView: activeView
-              ) else {
+        guard let workspaces = queryWorkspaces() else { return }
+        guard let focused = ActiveClientViewResolver.selectWorkspace(workspaces: workspaces, activeView: activeView) else {
+            DispatchQueue.main.async { [weak self] in
+                self?.onLiveTabsPolled?([:])
+            }
             return
         }
         lastViewSignature = viewSignature
@@ -367,46 +381,39 @@ final class IkesuBridge {
         pollActiveTabPanesOnce(for: focused, activeView: activeView)
     }
 
-    private func emitContextIfChanged(workspace: WorkspaceItem, tabID: String) {
-        let context = BrowserTabContext(
-            workspaceID: workspace.workspaceID,
-            workspaceLabel: workspace.label,
-            tabID: tabID
-        )
-        let signature = "\(context.key)|\(context.workspaceLabel)"
-        guard signature != lastActiveContextSignature else { return }
-        lastActiveContextSignature = signature
-        DispatchQueue.main.async { [weak self] in
-            self?.onActiveContextChanged?(context)
+    func updateBrowserSelection(workspace: WorkspaceItem, tabID: String, targets: [TabPaneTarget]) {
+        selection = (workspace, tabID)
+        let context = BrowserTabContext(workspaceID: workspace.workspaceID, workspaceLabel: workspace.label,
+                                        tabID: tabID, scope: browserScope)
+        let changed = lastBrowserContext?.key != context.key || lastBrowserContext?.scope != context.scope
+        if changed || lastBrowserContext?.workspaceLabel != workspace.label {
+            lastBrowserContext = context
+            onActiveContextChanged?(context)
+        }
+        // Activating a new browser also resets its comment picker, even on a scope-only switch.
+        if changed || targets != lastActiveTabPanes {
+            lastActiveTabPanes = targets
+            activeFocusedPaneID = targets.first(where: { $0.focused })?.paneID ?? targets.first?.paneID
+            onActiveTabPanesChanged?(targets)
         }
     }
 
     private func pollActiveTabPanesOnce(for focused: WorkspaceItem, activeView: ClientViewItem?) {
         if stopped { return }
-        guard let panes = queryPanes() else {
-            emitContextIfChanged(
-                workspace: focused,
-                tabID: focused.activeTabID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            )
-            return
-        }
+        let panes = queryPanes()
         let targets = ActiveClientViewResolver.filterVisiblePanes(
-            panes: panes,
-            focusedWorkspace: focused,
-            activeView: activeView
+            panes: panes ?? [], focusedWorkspace: focused, activeView: activeView
         )
-        let activeTabID = ActiveClientViewResolver.resolveActiveTabID(
-            visiblePanes: targets,
-            focusedWorkspace: focused
-        )
-        emitContextIfChanged(workspace: focused, tabID: activeTabID)
-        if targets != lastActiveTabPanes {
-            lastActiveTabPanes = targets
-            let focusedPane = targets.first(where: { $0.focused })?.paneID ?? targets.first?.paneID
-            DispatchQueue.main.async { [weak self] in
-                self?.activeFocusedPaneID = focusedPane
-                self?.onActiveTabPanesChanged?(targets)
+        let tabID = ActiveClientViewResolver.resolveActiveTabID(visiblePanes: targets, focusedWorkspace: focused)
+        let tabs = panes.map { items in
+            items.reduce(into: [String: Set<String>]()) { result, pane in
+                result[pane.workspaceID, default: []].insert(pane.tabID)
             }
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if let tabs { self.onLiveTabsPolled?(tabs) }
+            self.updateBrowserSelection(workspace: focused, tabID: tabID, targets: targets)
         }
     }
 
@@ -505,9 +512,7 @@ final class IkesuBridge {
                     buffer.removeSubrange(buffer.startIndex...nlIndex)
                     if !lineData.isEmpty {
                         if let event = try? decoder.decode(BrowserWatchEvent.self, from: lineData) {
-                            DispatchQueue.main.async {
-                                self?.onBrowserEvent?(event)
-                            }
+                            self?.receiveBrowserWatchEvent(event)
                         } else {
                             decodeErrorCount += 1
                             if decodeErrorCount == 1 || decodeErrorCount % 50 == 0 {
@@ -548,14 +553,46 @@ final class IkesuBridge {
         }
     }
 
-    func sendBrowserCommand(subcommand: String, args: [String] = []) {
+    private struct BrowserCommandReply: Decodable {
+        struct Result: Decodable {
+            let browser: BrowserStateModel
+        }
+        let result: Result
+    }
+
+    private func receiveBrowserWatchEvent(_ event: BrowserWatchEvent) {
+        browserCommandQueue.async { [weak self] in
+            guard let self else { return }
+            let state = event.browser
+            if event.event == "snapshot" {
+                // A disconnected watcher may have missed layout reports.
+                // Keep newer replies if the snapshot was read before stdout.
+                self.syncedWorkspaces = self.syncedWorkspaces.filter { $0.value.revision >= state.revision }
+            } else if let ws = state.workspaceID, state.revision > 0 {
+                if let known = self.syncedWorkspaces[ws], state.revision <= known.revision { return }
+                self.syncedWorkspaces[ws] = (state.revision, state.open)
+            }
+            DispatchQueue.main.async { [weak self] in self?.onBrowserEvent?(event) }
+        }
+    }
+
+    func syncBrowserLayout(workspaceID: String, open: Bool) {
+        sendBrowserCommand(subcommand: "sync", args: [open ? "open" : "close", "--workspace", workspaceID],
+                           syncOpen: open)
+    }
+
+    func sendBrowserCommand(subcommand: String, args: [String], syncOpen: Bool? = nil) {
         let parsed = LinkOpenLog.parseBrowserCommandArgs(args)
-        DispatchQueue.global(qos: .utility).async { [ikesuBin, sessionName] in
+        browserCommandQueue.async { [weak self, ikesuBin, sessionName] in
+            // Compare after preceding commands have completed, even on rapid
+            // switches. A failed command must never count as a successful sync.
+            if let syncOpen, let ws = parsed.workspace, self?.syncedWorkspaces[ws]?.open == syncOpen { return }
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: ikesuBin)
             proc.arguments = ["--session", sessionName, "browser", subcommand] + args
             proc.environment = Self.sanitizedChildEnvironmentDict()
-            proc.standardOutput = FileHandle.nullDevice
+            let reply = Pipe()
+            proc.standardOutput = reply
             let errPipe = Pipe()
             proc.standardError = errPipe
 
@@ -598,7 +635,14 @@ final class IkesuBridge {
                 ])
                 return
             }
+            let output = reply.fileHandleForReading.readDataToEndOfFile()
             proc.waitUntilExit()
+            if proc.terminationStatus == 0,
+               let reply = try? JSONDecoder().decode(BrowserCommandReply.self, from: output),
+               let ws = reply.result.browser.workspaceID, reply.result.browser.revision > 0 {
+                let state = reply.result.browser
+                self?.syncedWorkspaces[ws] = (state.revision, state.open)
+            }
             let eofReached = errEOF.wait(timeout: .now() + .milliseconds(200)) == .success
             errPipe.fileHandleForReading.readabilityHandler = nil
             errLock.lock()

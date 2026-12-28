@@ -10,6 +10,7 @@ import (
 const (
 	MethodBrowserOpen   = "browser.open"
 	MethodBrowserClose  = "browser.close"
+	MethodBrowserSync   = "browser.sync"
 	MethodBrowserSide   = "browser.side"
 	MethodBrowserURL    = "browser.url"
 	MethodBrowserReload = "browser.reload"
@@ -74,6 +75,7 @@ type BrowserState struct {
 }
 
 type BrowserCommandParams struct {
+	Open        *bool  `json:"open,omitempty"` // browser.sync only
 	URL         string `json:"url,omitempty"`
 	Side        string `json:"side,omitempty"`
 	WorkspaceID string `json:"workspace_id,omitempty"`
