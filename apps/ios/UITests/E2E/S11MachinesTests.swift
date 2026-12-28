@@ -31,6 +31,9 @@ final class S11MachinesTests: E2ECase {
         for id in ["screen.menu", "screen.machine", "screen.bell"] {
             let n = app.descendants(matching: .any).matching(identifier: id).count
             XCTAssertEqual(n, 1, "\(id) は1つだけのはず（今 \(n)）")
+            let buttons = app.buttons.matching(identifier: id)
+            XCTAssertEqual(buttons.count, 1, "\(id) のボタンは1つだけのはず（今 \(buttons.count)）")
+            XCTAssertTrue(waitHittable(buttons.element(boundBy: 0), timeout: 10), "\(id) のボタンが押せる状態にならない")
         }
         sendLine(app, "echo a >> ~/s11.txt")
 
