@@ -751,6 +751,50 @@ import IkesuProtocol
         XCTAssertEqual(qCount(pcB), beforeB, "PC B には届かない")
     }
 
+    /// 段を閉じて、修飾キーを4つ待たせた時も、送り先の1行は取っ手の文字（「CTRL ALT ⌘ ⇧」）と重ならない。
+    /// 標準・最大の文字 × 「キーボードを閉じる」あり・なし。送り先の1行は、取っ手の文字の手前で止まる（Astra 2）
+    /// 壊し方: 1行の幅の上限（取っ手の文字の手前）を外す、または 40% だけに戻すと、長い文字と重なり、この試験が落ちる
+    func testKeyTargetStaysBeforeTheHandleLabelWhenFourModifiersWait() async throws {
+        widthBox.width = .regular
+        try await waitFor { !self.app.ui.compactWidth }
+        models.keys.open = false
+        for key in [ExtraKey(label: "CTRL", main: .modifier(.ctrl)), ExtraKey(label: "ALT", main: .modifier(.alt)),
+                    ExtraKey(label: "⌘", main: .modifier(.meta)), ExtraKey(label: "⇧", main: .modifier(.shift))] {
+            models.keys.touchDown(key, y: 0)
+            models.keys.touchUp()
+        }
+        for large in [false, true] {
+            for showHide in [false, true] {
+                window.isHidden = true
+                let m = models!
+                let view = ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
+                                      files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
+                                      touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
+                window = try mountForTest(WidthHost(box: widthBox, content: view.frame(width: 820, height: 1180).ignoresSafeArea()),
+                                          category: large ? .accessibilityExtraExtraExtraLarge : nil)
+                window.makeKey()
+                if showHide {
+                    try await waitFor { self.findTextField(self.window) != nil }
+                    let field = try XCTUnwrap(findTextField(window), "入力欄がある")
+                    XCTAssertTrue(field.becomeFirstResponder(), "（前提）入力欄にカーソルが入る")
+                    try await waitFor { field.isFirstResponder }
+                    let hideShown = await testMarkAppears("mark.screen.keyboard.hide", in: window)
+                    XCTAssertNotNil(hideShown, "（前提）「キーボードを閉じる」が出ている")
+                }
+                let targetFound = await testMarkAppears("mark.screen.keyTarget", in: window)
+                let target = try XCTUnwrap(targetFound, "送り先の1行が出る")
+                let labelFound = await testMarkAppears("mark.screen.keys.handleLabel", in: window)
+                let label = try XCTUnwrap(labelFound, "取っ手の文字が出る")
+                for _ in 0..<50 { await settle() }   // 取っ手の文字の位置が落ち着くまで（測り直しの後）
+                let targetFrame = target.convert(target.bounds, to: window)
+                let labelFrame = label.convert(label.bounds, to: window)
+                let where_ = "（大きな文字 \(large)・閉じるボタン \(showHide)）"
+                XCTAssertGreaterThan(targetFrame.width, 0, "送り先の1行の幅が 0（出ていない）" + where_)
+                XCTAssertFalse(targetFrame.intersects(labelFrame), "送り先の1行が、取っ手の文字と重なった" + where_ + "：送り先 \(targetFrame)・文字 \(labelFrame)")
+            }
+        }
+    }
+
     /// L14: 狭い幅のパネル（シート）→ 広い幅へ戻す。狭い間は届かず、戻った後に端末を選ぶと届く
     func testL14NarrowToWideSendsAfterChoosing() async throws {
         widthBox.width = .compact
