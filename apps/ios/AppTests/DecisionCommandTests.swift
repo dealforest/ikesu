@@ -75,10 +75,11 @@ import IkesuFeatures
         _ = await testMarkAppears("mark.decisions.unit.line", in: window)
         let lines = frames("mark.decisions.unit.line", in: window)
         XCTAssertEqual(lines.count, 2, "対照: 行が2つ")
+        XCTAssertTrue(AccessibilityTree.enable(), "部品の木を出せる（読み上げの設定の入口）")
         let short = try XCTUnwrap(lines.first), long = try XCTUnwrap(lines.last)
         XCTAssertGreaterThanOrEqual(long.height, 3 * short.height, "長い行は3行以上の高さで、切られていない（短い行 \(short.height)、長い行 \(long.height)）")
-        let copied = selectableTexts(in: window)
-        XCTAssertTrue(copied.contains(longLine), "選べる文に、長い行が全部入っている")
+        let copied = await settle { selectableTexts(in: window).contains(longLine) }   // 木が出るまで待つ（状態を見る）
+        XCTAssertTrue(copied, "選べる文に、長い行が全部入っている")
     }
 
     // MARK: 見出し
@@ -127,7 +128,11 @@ import IkesuFeatures
         let window = try mount(app, detail, voice)
         defer { window.isHidden = true }
         _ = await testMarkAppears("mark.decisions.heading.command", in: window)
-        XCTAssertEqual(frames("mark.decisions.heading.command", in: window).count, 1, "確認するコマンドの見出しは1つ")
+        _ = await testMarkAppears("mark.decisions.command.text", in: window)
+        let headings = frames("mark.decisions.heading.command", in: window)
+        XCTAssertEqual(headings.count, 1, "確認するコマンドの見出しは1つ")
+        let command = try XCTUnwrap(frames("mark.decisions.command.text", in: window).first)
+        XCTAssertLessThan(try XCTUnwrap(headings.first).maxY, command.minY + 1, "見出しは、コマンドの上にある")
     }
 
     /// 選んでコピーできる文字は、見出しを混ぜない元の行のまま
@@ -138,7 +143,8 @@ import IkesuFeatures
         let window = try mount(app, detail, voice)
         defer { window.isHidden = true }
         _ = await testMarkAppears("mark.decisions.unit.line", in: window)
-        let texts = selectableTexts(in: window)
-        XCTAssertTrue(texts.contains("rm -rf /tmp/x"), "行の文字は元のまま（見出しを混ぜない）: \(texts)")
+        XCTAssertTrue(AccessibilityTree.enable(), "部品の木を出せる（読み上げの設定の入口）")
+        let copied = await settle { selectableTexts(in: window).contains("rm -rf /tmp/x") }   // 木が出るまで待つ（状態を見る）
+        XCTAssertTrue(copied, "行の文字は元のまま（見出しを混ぜない）: \(selectableTexts(in: window))")
     }
 }
