@@ -3,9 +3,9 @@ import XCTest
 /// 判断待ちのパネル（S3・S13・S15・S16・PanelDetailsTests・NarrowDetailE2ETests が共有する道具）。
 /// 押す所は、下の2つ（panelBackToList・panelCloseByButton）だけ。押さずに見る所は waitPanelGone・panelDetailIsShown。
 
-/// 詳細が出ているか（一覧の行ではなく、詳細の中身で見る: 本文、または鍵の表示（認証の前は本文が無い））
+/// 詳細が出ているか（一覧の行ではなく、詳細の中身で見る: 本文、鍵の表示（認証の前は本文が無い）、回答の行（本文が空の質問でも出る））
 @MainActor func panelDetailIsShown(_ app: XCUIApplication) -> Bool {
-    element(app, "decisions.body").exists || element(app, "decisions.unlock").exists
+    element(app, "decisions.body").exists || element(app, "decisions.unlock").exists || element(app, "decisions.answer").exists
 }
 
 /// 判断待ちの識別子（decisions.* ）が1つも無く、ベルが押せる（パネルが閉じた）のを待つ。何も押さない
@@ -31,7 +31,7 @@ import XCTest
     guard waitHittable(back, timeout: 10) else { return false }
     back.tap()
     let count = element(app, "decisions.count")
-    return waitUntil(within: 10) { count.exists && !panelDetailIsShown(app) }
+    return waitUntil(within: 10) { count.exists && count.isHittable && !panelDetailIsShown(app) }
 }
 
 /// 一覧の「閉じる」（decisions.close）で閉じる。押した後、パネルが消えて、ベルが押せるまで待つ
