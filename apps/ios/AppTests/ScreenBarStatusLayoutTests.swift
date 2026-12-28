@@ -102,6 +102,9 @@ import IkesuProtocol
         }
         let inBar = !findMarks("mark.screen.statusText", in: window).isEmpty
         if inBar != expectBarStatus { failures.append("\(label): 帯に状態が出るかが違う（期待 \(expectBarStatus)）") }
+        // 状態は、帯の中と上の帯の外（banner）の、どちらか一方だけに出る
+        let inBanner = !findMarks("mark.screen.bannerStatus", in: window).isEmpty
+        if models.screen.status != nil, inBar == inBanner { failures.append("\(label): 状態が、帯の中と外の両方か、どちらにも無い（帯 \(inBar) / 外 \(inBanner)）") }
         guard expectBarStatus else { return }
         if space.height > 44 { failures.append("\(label): 区画の高さ \(space.height) > 44") }
         if let b = button, b.height < 28 { failures.append("\(label): ボタンの高さ \(b.height) < 28") }
@@ -175,6 +178,10 @@ import IkesuProtocol
             try await waitFor { self.models.screen.decisionCount == count }
             await measureCase(window, width: 360, size: .large, label: "件数 \(count)",
                               expectBarStatus: false, failures: &failures)
+            // 件数の文字（レイアウトの後で見る）: 0 件では出ず、99 件では「99」が出ている
+            let shownCount = findMarks("mark.screen.bell.count", in: window).first
+            if count == 0, shownCount != nil { failures.append("件数 0 で件数の文字が出ている") }
+            if count == 99, shownCount?.accessibilityLabel != "99" { failures.append("件数 99 で「99」が出ていない（今 \(shownCount?.accessibilityLabel ?? "なし")）") }
         }
         window.isHidden = true
         XCTAssertTrue(failures.isEmpty, "落ちた件数:\n" + failures.joined(separator: "\n"))
@@ -559,5 +566,27 @@ import IkesuProtocol
             out.append("\(label): 下まで送った後、ボタンが出ない")
         }
         return out
+    }
+    /// 幅 375・とても長い PC 名・99 件・「操作を再開」が同時の時も、題は切れず、ベルは 64 以下、状態のボタンは 155 以上
+    func testResumeWithLongNameAndNinetyNineKeepsTheTitleAndTheBell() async throws {
+        var failures: [String] = []
+        let name = "とても長い PC の名前 " + String(repeating: "あ", count: 40)
+        try await prepare(machine: name)
+        let window = try mountScreen(category: .large)
+        try await openScreenWithLastScreen()
+        link.emit(.message(jmsg("snapshot", ["decisions": .array((0..<99).map { decisionItem("d\($0)") })])))
+        try await waitFor { self.models.screen.decisionCount == 99 }
+        try await disconnect()
+        try await reconnectLocked()
+        try await waitFor { self.models.screen.decisionCount == 99 }
+        await measureCase(window, width: 375, size: .large, label: "操作再開・長い名・99件 幅375", expectBarStatus: true, failures: &failures)
+        if let bell = await frame("mark.screen.bell", in: window), bell.width > 64 {
+            failures.append("ベルが 64 より広い（\(Int(bell.width))）")
+        }
+        if let button = await frame("mark.screen.statusAction", in: window), button.width < 155 {
+            failures.append("状態のボタンが 155 より狭い（\(Int(button.width))）")
+        }
+        window.isHidden = true
+        XCTAssertTrue(failures.isEmpty, "\n" + failures.joined(separator: "\n"))
     }
 }

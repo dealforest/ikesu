@@ -142,6 +142,7 @@ struct ScreenToolbar: View {
                     Text("\(count)")
                         .font(.caption.bold())
                         .accessibilityIdentifier("screen.bell.count")
+                        .background(TestMark(id: "mark.screen.bell.count", text: "\(count)"))
                 }
             }
             .frame(minWidth: 36, minHeight: 36)

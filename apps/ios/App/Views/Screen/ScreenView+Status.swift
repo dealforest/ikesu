@@ -93,6 +93,7 @@ extension ScreenView {
             if let result = screen.status, !statusInBar, result.place == .banner {
                 ScreenStatusView(result: result, onAction: screen.statusTapped)
                     .noteSurface()
+                    .background(TestMark(id: "mark.screen.bannerStatus", text: result.text))
             }
         }
     }
