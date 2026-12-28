@@ -33,6 +33,13 @@ struct AttachmentSection: View {
                             HStack(spacing: 12) { restoreThumbnail; restoreName }
                             restoreButton
                         }
+                    case .gone:
+                        // その前に外した物: 場所だけ残す（同じ高さ・読み上げに出さない・押せない）
+                        attachmentRowLayout {
+                            HStack(spacing: 12) { restoreThumbnail; goneName }
+                            hiddenRestoreButton
+                        }
+                        .accessibilityHidden(true)
                     }
                 }
                 // 大きい文字では、写真の行どうしの間を広げる（行の中の間 8 と区別して、どの「外す」の物かを見分けやすくする）
@@ -62,6 +69,7 @@ struct AttachmentSection: View {
             let model = detail
             model.onPickPhoto = { [weak model] in
                 guard let model, model.canAddImage else { return }
+                model.clearGone()   // 選ぶ画面が前に出る（動いても押し間違えない）。外した物の場所は、ここで片付ける
                 state.present(.attachmentPhotos(limit: Attachment.maxCount - model.draft.images.count), context: model)
             }
         }
@@ -73,24 +81,30 @@ struct AttachmentSection: View {
         }))
     }
 
-    /// 並びの1行。外した1枚は、外した場所（removed.index）に、同じ形の行として出す（後ろの行を動かさない）
+    /// 並びの1行（場所は、並びの1か所（AttachmentSlot）ごと。外した・戻しても、場所は動かない）
     private enum AttachmentRow: Identifiable {
         case image(Int, AttachmentItem)
-        case restore(DecisionDetailModel.RemovedAttachment)
+        case restore(UUID)
+        case gone(UUID)
         var id: String {
             switch self {
             case .image(_, let item): return item.id.uuidString
-            case .restore(let removed): return "restore-\(removed.id)"
+            case .restore(let id): return "restore-\(id)"
+            case .gone(let id): return "gone-\(id)"
             }
         }
     }
 
     private func attachmentRows(_ items: [AttachmentItem]) -> [AttachmentRow] {
-        var rows = items.enumerated().map { AttachmentRow.image($0.offset, $0.element) }
-        if let removed = detail.removed {
-            rows.insert(.restore(removed), at: min(removed.index, rows.count))
+        detail.attachmentSlots.compactMap { slot in
+            switch slot {
+            case .image(let id):
+                guard let index = items.firstIndex(where: { $0.id == id }) else { return nil }
+                return .image(index, items[index])
+            case .restore(let id): return .restore(id)
+            case .gone(let id): return .gone(id)
+            }
         }
-        return rows
     }
 
     @ViewBuilder
@@ -148,6 +162,33 @@ struct AttachmentSection: View {
             .accessibilityHidden(true)
     }
 
+    /// 場所だけ残した、前に外した物の文（「元に戻す」の行と同じ形。読み上げには、行ごと出さない）
+    private var goneName: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("画像を外しました")
+                .font(.body)
+                .foregroundStyle(.secondary)
+            if dynamicTypeSize.isAccessibilitySize {
+                Text(" ").font(.footnote)
+            } else {
+                Text("直前に外した画像").font(.footnote).hidden()   // 高さを「元に戻す」の行と同じにする（見えない）
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// 場所だけ残した行の、同じ大きさの見えないボタン（押せない・読み上げに出ない）
+    private var hiddenRestoreButton: some View {
+        Button {
+        } label: {
+            Text("元に戻す").borderedTouchLabel()
+        }
+        .buttonStyle(.bordered)
+        .hidden()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
     private var restoreName: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("画像を外しました")
@@ -203,6 +244,7 @@ struct AttachmentSection: View {
         .background(TestMark(id: "mark.attach.photo"))
         Button {
             guard detail.canAddImage else { return }
+            detail.clearGone()
             if CameraAccess.isDenied {
                 detail.cameraDenied()
             } else {
