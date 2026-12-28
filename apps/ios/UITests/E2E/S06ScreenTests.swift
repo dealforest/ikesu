@@ -186,7 +186,8 @@ final class S06ScreenTests: E2ECase {
     /// PC で `cat > ~/<file>` を始める。cat は Enter ごとに、それまでの行を書く
     private func startCat(_ app: XCUIApplication, _ file: String) {
         typeIntoInput(app, "cat > ~/\(file)")
-        // 2回押す（今ある ESC の試験と同じ。1回では cat が始まらないことがある）
+        // 2回押す。1回目は、欄の文字（cat > ~/file）を改行なしで送る（InputLineModel.submit は、欄が空でない時は文字だけ送る）。
+        // 欄が空になった2回目で、改行（Enter）が届いて cat が始まる。ESC の試験と同じ2回。1回では、cat は始まらない（いつも同じ動き）
         tapEnter(app)
         tapEnter(app)
         XCTAssertTrue(waitUntil(within: 20) { self.pcText("A", file) != nil }, "PC 側で cat が始まらない（\(file)）")
