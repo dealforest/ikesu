@@ -31,6 +31,8 @@ iPhone と iPad から ikesu の判断待ちに答え、PC の画面を見て打
    swift test
    ```
 
+配布用の構成（`Release`）にだけ、Apple の「Enhanced Security」（メモリを壊す攻撃への守り）を入れています。この権限は、有料の Apple Developer Program のチームでしか署名できません。Xcode の「Run」で使う `Debug` には入れていないので、無料のアカウントでも今までどおり実機に入れられます。無料のアカウントで `Release` を入れるときは、`Local.xcconfig` に `IKESU_ENHANCED_SECURITY = NO` と書きます。
+
 Bundle ID の既定は `com.kazuph.ikesu.mobile` です。`UITest` 構成だけは `$(IKESU_BUNDLE_ID).uitest` になり、別のアプリとして入ります。保存する場所も分かれます。
 
 ## 構成
@@ -68,6 +70,7 @@ Bundle ID の既定は `com.kazuph.ikesu.mobile` です。`UITest` 構成だけ�
   - 録音の開始に失敗した後や、裏へ回った後に、押し直して録音できること。
   - VoiceOver で 🎤 を2回たたいて始め、そのまま止められること。
 - 画面の収録・ミラーリングを始めた時・止めた時に、中身が隠れる・戻ること。
+- 配布用の構成（`Release`）を有料のチームで署名して入れ、起動・接続・声・動画・ファイルの表示で落ちないこと（「Enhanced Security」が入るのは、この構成だけです）。
 - 外付けキーボード・トラックパッド（iPad）。Esc・削除・F1〜F12、押し続けの繰り返し、日本語配列の `\`。
 - 本物の中継（Cloudflare、wss）越しの接続と、回線の切り替わり。
 - 長時間の動き（10 分の無操作で鍵がかかる、24 時間でのつなぎ直し、メディアの期限）。
