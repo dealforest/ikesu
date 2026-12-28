@@ -205,6 +205,9 @@ func TestCompactHandoffByteLimitRingWrapAndOnDrop(t *testing.T) {
 				compactDst.Scrollback().maxBytes != orig.Scrollback().maxBytes {
 				t.Fatalf("initial metadata differs")
 			}
+			if !reflect.DeepEqual(compactDst.Scrollback().Lines(), orig.Scrollback().Lines()) {
+				t.Fatal("initial compact lines differ from original")
+			}
 
 			var origDrops, legacyDrops, compactDrops int
 			orig.Scrollback().OnDrop = func() { origDrops++ }
@@ -233,7 +236,8 @@ func TestCompactHandoffByteLimitRingWrapAndOnDrop(t *testing.T) {
 					compactDst.Scrollback().Len() != orig.Scrollback().Len() {
 					t.Fatalf("after %d writes: bytes/len differ", i+1)
 				}
-				if !reflect.DeepEqual(compactDst.Scrollback().Lines(), orig.Scrollback().Lines()) {
+				if !reflect.DeepEqual(compactDst.Scrollback().Lines(), orig.Scrollback().Lines()) ||
+					!reflect.DeepEqual(compactDst.Scrollback().Lines(), legacyDst.Scrollback().Lines()) {
 					t.Fatalf("after %d writes: lines differ", i+1)
 				}
 			}
@@ -267,6 +271,10 @@ func TestCompactHandoffRejectsInvalidIndicesAndLimits(t *testing.T) {
 		{"zero_glyph_nonzero_delta", &compactHistory{Palette: pal, Rows: []compactRow{{Text: "a", Glyphs: []uint32{(1 << 3) | 1}, Ends: []int{1}, Styles: []int{0}}}}},
 		{"run_end_oob", &compactHistory{Palette: pal, Rows: []compactRow{{Text: "a", Glyphs: []uint32{(1 << 3) | (1 << 1)}, Ends: []int{2}, Styles: []int{0}}}}},
 		{"packed_non_ascii", &compactHistory{Rows: []compactRow{{Packed: []byte{0x80}}}}},
+		{"empty_row_with_styles", &compactHistory{Palette: pal, Rows: []compactRow{{Styles: []int{0}}}}},
+		{"packed_row_with_styles", &compactHistory{Palette: pal, Rows: []compactRow{{Packed: []byte("a"), Styles: []int{0}}}}},
+		{"cells_styles_mismatch", &compactHistory{Palette: pal, Rows: []compactRow{{Cells: uv.Line{{Content: "a", Width: 1}}}}}},
+		{"cells_palette_oob", &compactHistory{Palette: pal, Rows: []compactRow{{Cells: uv.Line{{Content: "a", Width: 1}}, Styles: []int{1}}}}},
 		{"conflicting_row_kinds", &compactHistory{Rows: []compactRow{{Packed: []byte("a"), Cells: uv.Line{{Content: "a", Width: 1}}}}}},
 	}
 	for _, tc := range cases {
@@ -388,5 +396,77 @@ func TestLegacyGobFallbackWireCompatibilityWithV1FieldName(t *testing.T) {
 	if dst.Scrollback().Bytes() != orig.Scrollback().Bytes() || !equalScrollbackLines(dst.Scrollback().Lines(), orig.Scrollback().Lines()) {
 		t.Fatalf("scrollback differs after v1->v2 fallback: bytes %d vs %d, len %d vs %d",
 			dst.Scrollback().Bytes(), orig.Scrollback().Bytes(), dst.Scrollback().Len(), orig.Scrollback().Len())
+	}
+}
+
+func TestCompactHandoffExpandedRowDeduplicatesLinksAndKeepsOriginal(t *testing.T) {
+	t.Parallel()
+	const rowCount = 2000
+	longLink := uv.Link{URL: "https://example.com/" + strings.Repeat("a", 4096), Params: "id=dup"}
+
+	// Case 1: thousands of 1-cell rows carrying the same 4 KiB link (short rows
+	// stay expanded because packStyled is not smaller than 1 cell).
+	orig := NewEmulator(20, 4)
+	defer orig.Close()
+	orig.SetScrollbackSize(rowCount + 10)
+	orig.Scrollback().SetMaxBytes(10_000_000)
+	for range rowCount {
+		orig.Scrollback().Push(uv.Line{{
+			Content: "x",
+			Width:   1,
+			Style:   uv.Style{Fg: ansi.BasicColor(2)},
+			Link:    longLink,
+		}})
+	}
+	compactBytes, err := orig.MarshalHandoffCompact()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Without palette interning for Cells, 2000 * 4 KiB exceeds 8 MiB.
+	const maxExpected = 512 << 10
+	if len(compactBytes) > maxExpected {
+		t.Fatalf("compact handoff size %dB scaled with rows*linkLen (want <= %dB)", len(compactBytes), maxExpected)
+	}
+	dst := NewEmulator(1, 1)
+	defer dst.Close()
+	if err := dst.UnmarshalHandoff(compactBytes); err != nil {
+		t.Fatal(err)
+	}
+	if !equalScrollbackLines(dst.Scrollback().Lines(), orig.Scrollback().Lines()) {
+		t.Fatal("restored expanded link rows differ from original")
+	}
+
+	// Case 2: expanded row where every cell has distinct color and link;
+	// round-trip must preserve all cells and MarshalHandoffCompact must not
+	// mutate the original scrollback row.
+	denseOrig := NewEmulator(20, 4)
+	defer denseOrig.Close()
+	denseOrig.SetScrollbackSize(20)
+	denseOrig.Scrollback().SetMaxBytes(100_000)
+	denseRow := make(uv.Line, 8)
+	for i := range denseRow {
+		denseRow[i] = uv.Cell{
+			Content: fmt.Sprintf("%d", i),
+			Width:   1,
+			Style:   uv.Style{Fg: ansi.IndexedColor(uint8(16 + i)), Bg: ansi.RGBColor{R: uint8(i * 20), G: 40, B: 80}},
+			Link:    uv.Link{URL: fmt.Sprintf("https://example.com/cell/%d", i), Params: fmt.Sprintf("k=%d", i)},
+		}
+	}
+	denseOrig.Scrollback().Push(denseRow)
+	beforeSnap := denseOrig.Scrollback().Lines()
+	denseData, err := denseOrig.MarshalHandoffCompact()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(denseOrig.Scrollback().Lines(), beforeSnap) {
+		t.Fatal("MarshalHandoffCompact mutated original scrollback row")
+	}
+	denseDst := NewEmulator(1, 1)
+	defer denseDst.Close()
+	if err := denseDst.UnmarshalHandoff(denseData); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(denseDst.Scrollback().Lines(), beforeSnap) {
+		t.Fatal("restored dense expanded row differs from original")
 	}
 }

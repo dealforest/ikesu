@@ -157,7 +157,13 @@ func encodeCompactHistory(sb *Scrollback) (*compactHistory, error) {
 		}
 		cp := make(uv.Line, len(line))
 		copy(cp, line)
-		rows = append(rows, compactRow{Cells: cp})
+		styles := make([]int, len(cp))
+		for i := range cp {
+			styles[i] = pal.intern(cp[i].Style, cp[i].Link)
+			cp[i].Style = uv.Style{}
+			cp[i].Link = uv.Link{}
+		}
+		rows = append(rows, compactRow{Cells: cp, Styles: styles})
 		return nil
 	}
 
@@ -249,7 +255,7 @@ func decodeCompactHistory(h *compactHistory, historyLimit int, byteLimited bool,
 	for i := range h.Rows {
 		row := &h.Rows[i]
 		hasPacked := len(row.Packed) > 0
-		hasStyled := len(row.Glyphs) > 0 || len(row.Ends) > 0 || len(row.Styles) > 0 || row.Text != ""
+		hasStyled := len(row.Glyphs) > 0 || len(row.Ends) > 0 || row.Text != ""
 		hasCells := len(row.Cells) > 0
 		kinds := 0
 		if hasPacked {
@@ -266,11 +272,17 @@ func decodeCompactHistory(h *compactHistory, historyLimit int, byteLimited bool,
 		}
 		switch {
 		case kinds == 0:
+			if len(row.Styles) > 0 {
+				return nil, errors.New("unexpected styles on empty row in compact terminal history")
+			}
 			if err := reserveRowBudget(0); err != nil {
 				return nil, err
 			}
 			sb.appendDecodedRow(nil, nil, nil, 0)
 		case hasPacked:
+			if len(row.Styles) > 0 {
+				return nil, errors.New("unexpected styles on packed row in compact terminal history")
+			}
 			if err := reserveRowBudget(len(row.Packed)); err != nil {
 				return nil, err
 			}
@@ -342,8 +354,19 @@ func decodeCompactHistory(h *compactHistory, historyLimit int, byteLimited bool,
 				sb.appendDecodedRow(sr.line(), nil, nil, len(glyphs))
 			}
 		default:
+			if len(row.Styles) != len(row.Cells) {
+				return nil, errors.New("cell styles length mismatch in compact terminal history")
+			}
 			if err := reserveRowBudget(len(row.Cells)); err != nil {
 				return nil, err
+			}
+			for j, palIdx := range row.Styles {
+				if palIdx < 0 || palIdx >= len(h.Palette) {
+					return nil, errors.New("palette index out of range in compact terminal history")
+				}
+				entry := h.Palette[palIdx]
+				row.Cells[j].Style = entry.Style
+				row.Cells[j].Link = entry.Link
 			}
 			sb.appendDecodedRow(row.Cells, nil, nil, len(row.Cells))
 		}
