@@ -179,22 +179,25 @@ import IkesuProtocol
         }
     }
 
-    /// 判断待ちが届いてベルに件数が出ても、帯の高さは変わらない（変わると、端末の行の数が変わって PC へ screen_resize が出る）。最大の文字と長い PC 名で見る
+    /// 判断待ちが届いてベルに件数が出ても、帯の高さは変わらない（変わると、端末の行の数が変わって PC へ screen_resize が出る）。
+    /// 最大の文字で、件数が出る前はそのままか少し縮み、出た後はもっと縮む長さの名前で見る（長すぎる名前は、前も後も限界まで縮んでいて、違いが出ない）
     func testBarHeightDoesNotChangeWhenTheCountAppears() async throws {
-        try await prepare(machine: "開発用の MacBook Pro")
-        let window = try mountScreen(category: .accessibilityExtraExtraExtraLarge, width: 390)
-        defer { window.isHidden = true }
-        let machineFound = await testMarkAppears("mark.screen.machine", in: window)
-        let machine = try XCTUnwrap(machineFound, "PC 名が出る")
-        let terminal = try XCTUnwrap(findTerminal(window), "端末が出る")
-        window.layoutIfNeeded()
-        let widthBefore = machine.bounds.width, topBefore = terminal.convert(terminal.bounds, to: window).minY
-        link.emit(.message(jmsg("snapshot", ["decisions": .array((0..<12).map(decisionItem))])))
-        let counted = await testTextAppears("mark.screen.bell.count", equal: "12", in: window)
-        XCTAssertTrue(counted, "（前提）ベルに件数が出る")
-        window.layoutIfNeeded()
-        XCTAssertLessThan(machine.bounds.width, widthBefore, "（前提）件数の分だけ、PC 名の幅が狭くなる")
-        XCTAssertEqual(terminal.convert(terminal.bounds, to: window).minY, topBefore, accuracy: 0.1, "件数が出ても、端末の上の端は動かない")
+        for name in ["Mac min", "Mac mini", "Mac mini 2", "開発用の MacBook Pro"] {
+            try await prepare(machine: name)
+            let window = try mountScreen(category: .accessibilityExtraExtraExtraLarge, width: 390)
+            defer { window.isHidden = true }
+            let machineFound = await testMarkAppears("mark.screen.machine", in: window)
+            let machine = try XCTUnwrap(machineFound, "\(name): PC 名が出る")
+            let terminal = try XCTUnwrap(findTerminal(window), "\(name): 端末が出る")
+            window.layoutIfNeeded()
+            let widthBefore = machine.bounds.width, topBefore = terminal.convert(terminal.bounds, to: window).minY
+            link.emit(.message(jmsg("snapshot", ["decisions": .array((0..<12).map(decisionItem))])))
+            let counted = await testTextAppears("mark.screen.bell.count", equal: "12", in: window)
+            XCTAssertTrue(counted, "（前提）\(name): ベルに件数が出る")
+            window.layoutIfNeeded()
+            XCTAssertLessThan(machine.bounds.width, widthBefore, "（前提）\(name): 件数の分だけ、PC 名の幅が狭くなる")
+            XCTAssertEqual(terminal.convert(terminal.bounds, to: window).minY, topBefore, accuracy: 0.1, "\(name): 件数が出ても、端末の上の端は動かない")
+        }
     }
 
     /// 特に大きい文字の時は、≡ の読み上げの値にスペース名を入れる（狭い幅ではスペース名が見えなくなるため）。標準の大きさでは入れない
