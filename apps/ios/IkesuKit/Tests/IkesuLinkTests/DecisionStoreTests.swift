@@ -434,6 +434,13 @@ final class DecisionStoreTests: XCTestCase {
         XCTAssertEqual(store.items.map(\.remoteId), ["t1", "t2", "x", "y"], "時刻のある物が先（同じ時刻は id の順）、無い物は後ろ（id の順）")
     }
 
+    /// 時刻順と id 順が逆になる入力: 古い時刻（1000）の id（z）は、id では後ろになる。時刻を比べなければ、この試験が落ちる
+    func testOlderTimeComesFirstEvenWhenItsIdIsLater() throws {
+        let store = DecisionStore(nowMs: { 10_000_000 })
+        store.applyNotice(source: "S", machineName: "m", message: try timedNotice([("a", nil), ("b", "2000"), ("z", "1000")]))
+        XCTAssertEqual(store.items.map(\.remoteId), ["z", "b", "a"], "時刻の古い順（z の id は最後だが、時刻が一番古い）。時刻の無い物は最後")
+    }
+
     func testPCGroupsKeepTheirOrderAndAreNotMixed() throws {
         let store = DecisionStore(nowMs: { 10_000_000 })
         store.applyNotice(source: "A", machineName: "m", message: try timedNotice([("a2", "2000"), ("a1", "1000")]))
