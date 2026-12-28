@@ -132,18 +132,21 @@ import IkesuFeatures
         XCTAssertEqual(ways.filter { control[$0]!.hits == 0 }.map(\.rawValue), [], "対照: 守りが無ければ、全部届く")
         XCTAssertEqual(leaked.map(\.rawValue), [], "本物のビューア: 1つも届かない。届いた物 \(arrived)。本物の画面 \(kinds)")
         // 送る側を止めてから、待ち受けを閉じる（閉じた番号を次の試験が使っても、前の試験の送り直しが届かないように）
-        await stopSenders(controls + pages)
+        await stopSenders(controls: controls, pages: pages)
         withExtendedLifetime(keep) {}
     }
 
-    /// 送る側（対照と本物の画面の中の peer）を止め、WebView を空のページへ移して、移り終わるまで待つ（最大2秒）
-    private func stopSenders(_ views: [WKWebView]) async {
-        for web in views {
+    /// 送る側（対照と本物の画面の中の peer）を止める。peer を close するのは両方。空のページへ移すのは対照だけ
+    /// （本物の画面は、別の URL へ移るのを断る作りなので、移しても何も起きない）。対照の移り終わりを、最大2秒待つ
+    private func stopSenders(controls: [WKWebView], pages: [WKWebView]) async {
+        for web in controls + pages {
             _ = try? await web.evaluateJavaScript("(window.kept || []).forEach(p => p.close()); true")
+        }
+        for web in controls {
             _ = web.load(URLRequest(url: URL(string: "about:blank")!))
         }
         let deadline = ContinuousClock.now + .seconds(2)
-        while ContinuousClock.now < deadline, views.contains(where: { $0.isLoading }) {
+        while ContinuousClock.now < deadline, controls.contains(where: { $0.isLoading }) {
             try? await Task.sleep(for: .milliseconds(20))
         }
     }
