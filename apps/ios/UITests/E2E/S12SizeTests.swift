@@ -45,7 +45,14 @@ final class S12SizeTests: E2ECase {
         try fixtures.ask("s5-1")
         XCTAssertTrue(try fixtures.waitForPending(title: spec.title, pc: "A", within: 30), "判断待ち（s5-1）が一覧に出ない")
         XCTAssertTrue(openDecisionDetail(app, title: spec.title), "判断待ちの詳細が出ない")
+        // 横向きでは、コメントの欄は画面の下へ送られている。送る前に、判断に要る物（題と、選択肢の1つ目）は見えている事を先に見る
+        let heading = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", spec.title)).firstMatch
+        XCTAssertTrue(waitHittable(heading, timeout: 10), "送る前に、題（判断の見出し）が見えていない")
+        let firstOption = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "decisions.option.")).firstMatch
+        XCTAssertTrue(waitHittable(firstOption, timeout: 10), "送る前に、選択肢の1つ目が見えていない")
+        // 送ってから押す（送らずに押すと、下の物に当たる。scrollIntoView は、下のバーの上にある物だけを押せると認める）
         let comment = element(app, "decisions.comment")
+        XCTAssertTrue(scrollIntoView(comment, in: app), "コメントの欄（decisions.comment）が、送っても前に出ない")
         XCTAssertTrue(waitHittable(comment, timeout: 20), "コメントの欄（decisions.comment）が押せない")
         comment.tap()
         comment.typeText("abc")
