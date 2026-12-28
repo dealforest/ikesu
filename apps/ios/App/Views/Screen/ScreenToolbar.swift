@@ -10,12 +10,19 @@ struct ScreenToolbar: View {
     let screen: ScreenModel
     /// 状態を帯に出すか（ScreenView が、帯の幅と文字の大きさで決める）
     let statusInBar: Bool
+    /// 帯の幅が 375 より狭いか（iPad の細い窓など）
+    let narrow: Bool
     /// ベルを押した時（判断待ちのパネルの入口は DecisionsPanelModel.bellTapped() の1つ）
     let onBell: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
 
     /// 特に大きい文字の時だけ足す、絵だけのボタンの左右の余白（絵が、丸い地の縁に触れないように）
     private var iconMargin: CGFloat { typeSize.isAccessibilitySize ? 8 : 0 }
+
+    /// 絵だけのボタン（≡・ベル）の大きさの上限。最大まで大きくすると、狭い幅で PC 名の幅が無くなる
+    static let iconLimit = DynamicTypeSize.accessibility2
+    /// 特に大きい文字の PC 名は、「…」で切る前に、ここまで縮める（最大の文字でも accessibility3 ほどの大きさが残る）
+    static let nameScale: CGFloat = 0.7
 
     var body: some View {
         GlassEffectContainer(spacing: 4) {
@@ -54,6 +61,7 @@ struct ScreenToolbar: View {
         }
         .buttonStyle(.plain)
         .fixedSize()   // PC 名が広がっても縮まない（縮むと、絵が丸い地からはみ出す）
+        .dynamicTypeSize(...Self.iconLimit)
         .accessibilityLabel("スペース一覧")
         .accessibilityIdentifier("screen.menu")
         .background(TestMark(id: "mark.screen.hit.menu"))
@@ -69,9 +77,14 @@ struct ScreenToolbar: View {
             Button {
                 app.setMachineListShown(true)
             } label: {
-                let face = Text(shown)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                let face = ZStack {
+                    // 高さは、縮める前の1行で決める（名前の長さや件数の有無で帯の高さが変わると、端末の行の数まで変わるため）
+                    Text(verbatim: " ").accessibilityHidden(true)
+                    Text(shown)
+                        .lineLimit(1)
+                        .minimumScaleFactor(typeSize.isAccessibilitySize ? Self.nameScale : 1)
+                        .truncationMode(narrow ? .tail : .middle)   // 狭い時に真ん中を省くと、始めも終わりも入らず「…」だけになる
+                }
                     .padding(.horizontal, 10)
                     .frame(minWidth: 36, minHeight: 36)   // 名前が1文字でも、指で押せる広さにする
                 // 帯に状態を出す間は、余白込みで 72pt まで（文とボタンの題の幅を残す）。ふだんは上限なし。
@@ -130,7 +143,7 @@ struct ScreenToolbar: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityLabel(screen.spaceName.isEmpty ? "" : "スペース \(screen.spaceName)")
             .accessibilityIdentifier("screen.space")
-            .background(TestMark(id: "mark.screen.space"))
+            .background(TestMark(id: "mark.screen.space", text: screen.spaceName))
     }
 
     /// ベル。件数は全部の PC の判断待ちの合計（0 のときは数字を出さない）
@@ -158,6 +171,7 @@ struct ScreenToolbar: View {
         }
         .buttonStyle(.plain)
         .fixedSize()
+        .dynamicTypeSize(...Self.iconLimit)
         .accessibilityLabel("判断待ち")
         .accessibilityValue(screen.decisionCount > 0 ? "\(screen.decisionCount)件" : "")   // 件数を読み上げる（数字の文字は、ラベルの中では読まれない）
         .accessibilityIdentifier("screen.bell")
