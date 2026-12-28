@@ -30,9 +30,9 @@ import IkesuFeatures
     }
 
     /// 詳細の本文を、高さを十分に取って窓に載せる（全部が窓の中に入るように）
-    private func mount(_ app: AppModel, _ detail: DecisionDetailModel, _ voice: VoiceModel) throws -> UIWindow {
+    private func mount(_ app: AppModel, _ detail: DecisionDetailModel, _ voice: VoiceModel, height: CGFloat = 1600) throws -> UIWindow {
         try mountForTest(DecisionDetailView(app: app, detail: detail, voice: voice)
-            .frame(width: 375, height: 1600)
+            .frame(width: 375, height: height)
             .ignoresSafeArea()
             .environment(\.dynamicTypeSize, .large))
     }
@@ -140,5 +140,53 @@ import IkesuFeatures
         _ = await testMarkAppears("mark.decisions.unit.line", in: window)
         let texts = selectableTexts(in: window)
         XCTAssertTrue(texts.contains("rm -rf /tmp/x"), "行の文字は元のまま（見出しを混ぜない）: \(texts)")
+    }
+}
+
+extension DecisionCommandTests {
+    /// 写真（P9b の比べ用）。環境変数 IKESU_SHOT_DIR が有る時だけ書く（無ければ飛ばす）。暗い表示で、iPhone・iPad を別の場所へ。
+    func testP9bCommandShots() async throws {
+        guard let root = ProcessInfo.processInfo.environment["IKESU_SHOT_DIR"] else {
+            throw XCTSkip("IKESU_SHOT_DIR が無い（写真は、流す時だけ書く）")
+        }
+        let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+        let dir = URL(fileURLWithPath: root).appendingPathComponent(device)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        func snap(_ window: UIWindow, _ name: String) {
+            window.overrideUserInterfaceStyle = .dark
+            window.layoutIfNeeded()
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            try? image.pngData()?.write(to: dir.appendingPathComponent("\(name).png"))
+        }
+        let longText = "echo " + String(repeating: "abcdefghij", count: 16)
+        // 1つのコマンド（危険でない）
+        do {
+            let (app, detail, voice) = try await openedDetail(["approval_units": .array([unit("ls -la", verdict: "allow")])])
+            let window = try mount(app, detail, voice)
+            _ = await testMarkAppears("mark.decisions.unit.line", in: window)
+            snap(window, "command-one")
+            window.isHidden = true
+        }
+        // 危険なコマンド（注意と変数の見出し）
+        do {
+            let (app, detail, voice) = try await openedDetail(["approval_units": .array([
+                unit("rm -rf /tmp/x", verdict: "ask", extra: ["target": .string("/tmp/x"), "reason": .string("削除"), "rule": .string("r1"),
+                                                             "variables": .array([.string("A"), .string("B")])]),
+            ]), "permission_warning": .string("この操作は元に戻せません")])
+            let window = try mount(app, detail, voice, height: UIScreen.main.bounds.height)
+            _ = await testMarkAppears("mark.decisions.heading.variable", in: window)
+            snap(window, "command-danger")
+            window.isHidden = true
+        }
+        // 長いコマンド（全文）
+        do {
+            let (app, detail, voice) = try await openedDetail(["approval_units": .array([unit(longText, verdict: "allow")])])
+            let window = try mount(app, detail, voice)
+            _ = await testMarkAppears("mark.decisions.unit.line", in: window)
+            snap(window, "command-long")
+            window.isHidden = true
+        }
     }
 }

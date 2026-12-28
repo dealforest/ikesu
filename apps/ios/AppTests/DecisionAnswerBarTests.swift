@@ -163,6 +163,18 @@ import IkesuFeatures
 
 extension DecisionAnswerBarTests {
     /// 写真（P10 の比べ用）。環境変数 IKESU_SHOT_DIR が有る時だけ書く（無ければ飛ばす）。暗い表示で、iPhone・iPad を別の場所へ。
+    /// 窓の中の、全部の縦の送り（スクロール）を一番下へ
+    fileprivate func scrollToBottom(_ window: UIWindow) {
+        var stack: [UIView] = [window]
+        while let view = stack.popLast() {
+            if let scroll = view as? UIScrollView {
+                let y = max(0, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
+                scroll.setContentOffset(CGPoint(x: 0, y: y), animated: false)
+            }
+            stack.append(contentsOf: view.subviews)
+        }
+    }
+
     /// 写真の代わりの小さい PNG（読み込みを成功させる）
     fileprivate static func tinyPNG() -> Data {
         UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).pngData { ctx in
@@ -214,10 +226,17 @@ extension DecisionAnswerBarTests {
         _ = await settle { !detail.canAnswer }
         snap(sending, "pinned-sending")
         sending.isHidden = true
-        // 末尾（固定しない）と、最大の文字（固定しない・大きい文字）
-        let unpinned = try mountBody(app, detail, voice, height: switchAt - 1)
+        // 末尾（固定しない）: 一番下まで送って、本文の続きの「回答する」を写す
+        let unpinned = try mountBody(app, detail, voice, height: AnswerBar.pinHeight / 2)   // 固定の高さより十分に低い（境目の1ptに頼らない）
         _ = await testMarkAppears("mark.decisions.answer", in: unpinned)
+        scrollToBottom(unpinned)
         snap(unpinned, "unpinned-sending")
         unpinned.isHidden = true
+        // 最大の文字（末尾の形。固定しない）
+        let largest = try mountBody(app, detail, voice, height: AnswerBar.pinHeight / 2, size: .accessibility5)
+        _ = await testMarkAppears("mark.decisions.answer", in: largest)
+        scrollToBottom(largest)
+        snap(largest, "largest-unpinned-sending")
+        largest.isHidden = true
     }
 }
