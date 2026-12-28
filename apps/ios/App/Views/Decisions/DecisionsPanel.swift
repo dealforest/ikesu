@@ -44,6 +44,7 @@ struct DecisionsPanel: View {
             let shownDetail = panel.detail != nil
             let shown = panel.detail   // 描いた時の詳細。押した時に替わっていれば、古い操作として何もしない
             Button {
+                guard panel.detail === shown else { return }
                 switch panel.back() {
                 case .toList: if let shown { panel.closeDetail(shown) }   // 詳細を閉じる入口は closeDetail(_:) の1つ
                 case .nothing: app.setDecisionsShown(false)
