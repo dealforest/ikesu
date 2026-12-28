@@ -39,9 +39,9 @@ struct DecisionListView: View {
                                         .foregroundStyle(.secondary)
                                 }
                             }
-                            Spacer()
                             Image(systemName: "chevron.right")
                                 .foregroundStyle(.tertiary)
+                                .accessibilityHidden(true)   // 読み上げに「進む」を混ぜない（行の題・場所・質問だけを読む）
                         }
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
