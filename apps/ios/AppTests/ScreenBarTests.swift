@@ -197,6 +197,21 @@ import IkesuProtocol
         XCTAssertEqual(terminal.convert(terminal.bounds, to: window).minY, topBefore, accuracy: 0.1, "件数が出ても、端末の上の端は動かない")
     }
 
+    /// 特に大きい文字の時は、≡ の読み上げの値にスペース名を入れる（狭い幅ではスペース名が見えなくなるため）。標準の大きさでは入れない
+    func testMenuSpeaksTheSpaceNameOnlyAtAccessibilitySizes() async throws {
+        XCTAssertTrue(AccessibilityTree.enable(), "読み上げの木を作れる")
+        for (category, value) in [(UIContentSizeCategory.large, ""), (.accessibilityExtraExtraExtraLarge, "スペース 開発")] {
+            try await prepare(machine: "a")
+            let window = try await mountOpenedScreen(space: "開発", category: category)
+            defer { window.isHidden = true }
+            let rendered = await testTextAppears("mark.screen.space", equal: "開発", in: window)
+            XCTAssertTrue(rendered, "（前提）スペース名が画面に渡っている")
+            let menu = await testElementAppears("screen.menu", in: window)
+            XCTAssertNotNil(menu, "\(category.rawValue): ≡ が読み上げの木にある")
+            XCTAssertEqual(menu?.accessibilityValue ?? "", value, "\(category.rawValue): ≡ の値")
+        }
+    }
+
     private func decisionItem(_ n: Int) -> JSONValue {
         .object([
             "id": .string("d\(n)"), "title": .string("題 \(n)"), "notify": .bool(true),

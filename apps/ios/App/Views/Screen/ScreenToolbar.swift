@@ -63,6 +63,8 @@ struct ScreenToolbar: View {
         .fixedSize()   // PC 名が広がっても縮まない（縮むと、絵が丸い地からはみ出す）
         .dynamicTypeSize(...Self.iconLimit)
         .accessibilityLabel("スペース一覧")
+        // 特に大きい文字の狭い幅では、スペース名が見えなくなる事がある。読み上げでは、ここで言う
+        .accessibilityValue(typeSize.isAccessibilitySize && !screen.spaceName.isEmpty ? "スペース \(screen.spaceName)" : "")
         .accessibilityIdentifier("screen.menu")
         .background(TestMark(id: "mark.screen.hit.menu"))
     }
