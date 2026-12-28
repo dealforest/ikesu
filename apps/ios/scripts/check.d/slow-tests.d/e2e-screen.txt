@@ -13,3 +13,4 @@ IkesuE2ETests.S06ScreenTests/testVoicePartialNeverReachesThePC	60	録音の開�
 IkesuE2ETests.S06ScreenTests/testVoiceInterruptionDropsTheRecording	60	録音と割り込みの合図を書いて、知らせ・待機・入力欄の空を待ち、押し直して送る。実測 iPhone 42 秒。
 IkesuE2ETests.S06ScreenTests/testVoiceModelMissingNeverRecordsUntilPressedAgain	60	モデルの取得の知らせを待ち、取得の間と取得後に録音が始まらないことを3秒ずつ見る。実測 iPhone 37 秒。
 IkesuE2ETests.S06ScreenTests/testVoiceModelFailureToastsAndRetries	60	取得の失敗の知らせを待ち、取り直して録音が始まるまで見る。実測 iPhone 34 秒。
+IkesuE2ETests.S06ScreenTests/testVoiceHeldStopPressDoesNotStartAfterInterrupt	60	押している間に割り込みを置き、指を離した後に録音が始まらないことを見る。押す長さは4秒で、割り込みは2秒後。実測 iPhone・iPad とも 41 秒
