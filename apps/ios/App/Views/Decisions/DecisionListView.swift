@@ -20,8 +20,7 @@ struct DecisionListView: View {
             }
             if rows.isEmpty {
                 ContentUnavailableView("判断待ちはありません", systemImage: "checkmark.circle")
-                    .modifier(WideRowBackground(wide: wide))
-                    .listRowBackground(Color.clear)   // 押せる物に見える箱にしない（0件の文だけを置く）
+                    .listRowBackground(Color.clear.background(TestMark(id: "mark.decisions.emptyclear")))   // 押せる物に見える箱にしない（0件の文だけを置く）
             } else {
                 ForEach(indexedRows(rows)) { keyed in
                     Button {
