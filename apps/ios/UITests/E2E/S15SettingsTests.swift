@@ -167,17 +167,13 @@ final class S15SettingsTests: E2ECase {
 
     /// 詳細 →「戻る」→ 一覧（一覧に戻る）
     private func closeDetailToList(_ app: XCUIApplication) {
-        let back = app.descendants(matching: .any)["decisions.back"]
-        if back.exists, !app.descendants(matching: .any)["decisions.count"].exists { back.tap() }
+        if panelDetailIsShown(app) { _ = panelBackToList(app) }
     }
 
     /// パネルを閉じる: 一覧の「戻る」で閉じる（ベルが押せて、戻るが無い）
     private func closePanel(_ app: XCUIApplication) {
         closeDetailToList(app)
-        let back = app.descendants(matching: .any)["decisions.back"]
-        if back.exists { back.tap() }
-        let bell = app.descendants(matching: .any)["screen.bell"]
-        XCTAssertTrue(waitUntil(within: 10) { bell.exists && bell.isHittable && !back.exists }, "パネルが閉じない")
+        XCTAssertTrue(panelCloseByButton(app), "パネルが閉じない")
     }
 
     /// 設定を開く（端末の PC 名の一覧から「設定」）

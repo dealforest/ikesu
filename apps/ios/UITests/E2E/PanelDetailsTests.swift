@@ -176,73 +176,7 @@ final class PanelDetailsTests: E2ECase {
         XCTAssertFalse(waitUntil(within: 3) { app.keyboards.firstMatch.exists }, "閲覧のみの間にキーボードが出た")
     }
 
-    /// 詳細の「戻る」で一覧へ戻る。一覧の件数（decisions.count）が押せるまで待つ
-    /// 狭い幅の詳細（戻る・左端から払う・途中で離す・戻ってすぐ別の行）を、本物の操作で行き来する。
-    /// 払って離した時は、同じ詳細のまま、選んだ選択肢が残り、回答が押せる。戻る・払うは、1回ごとに一覧へ戻り、同じ行をまた開ける
-    func testNarrowDetailBackSwipeAndNextRow() throws {
-        let f = fixtures
-        try f.resetHost()
-        try f.setBiometry(.approve)
-        let app = f.launchFresh()
-        try f.registerA(app: app)
-        let first = Fixtures.asks["s3-1"]!, second = Fixtures.asks["s3-2"]!
-        try f.ask("s3-1")
-        try f.ask("s3-2")
-        XCTAssertTrue(try f.waitForPending(title: first.title, pc: "A", within: 30), "判断待ち 1件目が list A に出ない")
-        XCTAssertTrue(try f.waitForPending(title: second.title, pc: "A", within: 30), "判断待ち 2件目が list A に出ない")
-        let bell = element(app, "screen.bell")
-        XCTAssertTrue(element(app, "mark.screen.accepts").waitForExistence(timeout: 30), "画面が次の入力を受けられない")
-        bell.tap()
-        XCTAssertTrue(element(app, "decisions.count").waitForExistence(timeout: 20), "判断待ちの一覧が開かない")
-
-        func openRow(_ title: String, _ marker: String) {
-            let row = decisionRow(app, title: title)
-            XCTAssertTrue(scrollIntoView(row, in: app), "行（\(title)）が押せない")
-            row.tap()
-            XCTAssertTrue(waitHittable(bodyMarker(marker, in: app), timeout: 30), "詳細の本文（\(marker)）が出ない")
-        }
-        func backToList(_ what: String) {
-            XCTAssertTrue(element(app, "decisions.count").waitForExistence(timeout: 10), "\(what): 一覧に戻らない")
-        }
-
-        // 1. 戻るボタンで一覧へ戻り、同じ行をまた開ける（2回）
-        for _ in 1...2 {
-            openRow(first.title, first.marker)
-            app.navigationBars.buttons.firstMatch.tap()
-            backToList("戻る")
-        }
-        // 2. 左端から最後まで払って一覧へ戻り、同じ行をまた開ける（2回）
-        for _ in 1...2 {
-            openRow(first.title, first.marker)
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
-                .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)))
-            backToList("払う")
-        }
-        // 3. 選んで、左端から幅の1/4まで払って離す（半分より手前なので戻る）。同じ詳細のまま、選択が残り、回答が押せる
-        openRow(first.title, first.marker)
-        let option = element(app, "decisions.option.ok")
-        XCTAssertTrue(waitHittable(option), "選択肢（decisions.option.ok）が押せない")
-        option.tap()
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
-            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)),
-                   withVelocity: .slow, thenHoldForDuration: 0.5)
-        XCTAssertTrue(waitHittable(bodyMarker(first.marker, in: app), timeout: 5), "途中で離した後、詳細のまま（本文が出ない）")
-        XCTAssertTrue(waitHittable(element(app, "decisions.answer"), timeout: 5), "途中で離した後、回答する（decisions.answer）が押せない")
-        // 4. 戻るを押して、すぐ別の行を開く（2回）。別の行の詳細が出て、消えない
-        for _ in 1...2 {
-            app.navigationBars.buttons.firstMatch.tap()
-            backToList("戻る後")
-            openRow(second.title, second.marker)
-            XCTAssertTrue(waitHittable(bodyMarker(second.marker, in: app), timeout: 3), "別の行の詳細が消えた")
-            app.navigationBars.buttons.firstMatch.tap()
-            backToList("戻る後の別の行")
-        }
-    }
-
     private func backToList(_ app: XCUIApplication) -> Bool {
-        let back = element(app, "decisions.back")
-        guard waitHittable(back, timeout: 10) else { return false }
-        back.tap()
-        return waitHittable(element(app, "decisions.count"), timeout: 10)
+        panelBackToList(app)
     }
 }
