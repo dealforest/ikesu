@@ -122,6 +122,7 @@ import IkesuLink
     public func pinchEnded() {
         let next = TerminalGestures.fontSize(base: textSize, scale: pinchScale)
         pinchScale = 1
+        guard !app.ui.showSettings else { return }   // 設定を出している間は、設定で選んだ大きさを上書きしない
         guard abs(next - textSize) >= 0.25 else { return }
         app.deps.preferences.set(next, Self.fontKey)
         apply(next)

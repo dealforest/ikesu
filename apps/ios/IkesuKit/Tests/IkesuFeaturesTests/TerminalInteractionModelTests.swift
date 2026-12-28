@@ -787,6 +787,24 @@ final class TerminalGesturesTests: XCTestCase {
         XCTAssertEqual(r.term.fontSize, 7, "下限 7")
     }
 
+    /// 指2本の途中で設定が開いて、設定で大きさを変えた後に、離した知らせ（取り消しでも来る）が来ても、設定で選んだ大きさを上書きしない
+    func testPinchEndedWhileSettingsShownKeepsTheChosenSize() async throws {
+        let prefs = MemPrefs()
+        let r = try await rig(prefs: prefs)
+        r.m.terminalAttached()          // 13 を当てた
+        r.m.pinchChanged(scale: 2)      // 指2本の途中
+        r.app.ui.showSettings = true
+        let settings = SettingsModel(app: r.app)
+        settings.stepFont(by: 5)        // 設定で 18 にする（保存 18）
+        r.m.pinchEnded()                // 離した（取り消しでも来る）
+        XCTAssertEqual(r.term.fontSize, 13, "設定の間は端末を変えない")
+        XCTAssertEqual(settings.terminalFontSize, 18, "見えている値は、設定で選んだ 18")
+        XCTAssertEqual(prefs.double("terminalFontSize"), 18, "保存も 18")
+        r.app.ui.showSettings = false
+        r.m.applySavedTextSize()
+        XCTAssertEqual(r.term.fontSize, 18, "閉じた後は、設定で選んだ 18")
+    }
+
     func testPinchEndedAgainDoesNotScaleTwice() async throws {
         let prefs = MemPrefs()
         let r = try await rig(prefs: prefs)
