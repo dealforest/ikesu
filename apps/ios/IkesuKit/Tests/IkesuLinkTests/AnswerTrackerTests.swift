@@ -1271,6 +1271,7 @@ final class AnswerTrackerTests: XCTestCase {
         let d = f.decision("A~d1")
         XCTAssertTrue(d.readOnly, "試験の前提: 切れた後は閲覧のみで残る")
         XCTAssertNil(f.answers.submit(decision: d))
+        XCTAssertEqual(f.answers.status(for: "A~d1"), .idle, "閲覧のみの間は、空の下書きでも状態を変えない（失敗の文も出さない）")
         XCTAssertFalse(f.answers.later(decision: d))
         XCTAssertEqual(f.answers.pendingCount, 0)
         XCTAssertEqual(f.sentAnswers("A").count, 0)
