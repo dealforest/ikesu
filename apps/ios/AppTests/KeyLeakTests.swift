@@ -660,7 +660,7 @@ import IkesuProtocol
     }
 
     /// 送り先の1行の文と、q が PC に届いた数が合う（U13 の b）。送る文の時は1つ届き、「オフ」の文（設定を出している間）では届かない。
-    /// 文が替わっても1行の高さは同じで、設定を出して閉じても screen_resize は増えない（高さが動くと端末の行の数が変わるため）。狭い幅では出ない
+    /// 文が替わっても1行の高さは同じ。端末の行の数は ScreenTrayTests で本物の端末を見る。狭い幅では出ない
     func testKeyTargetTextMatchesWhetherQReachesPc() async throws {
         widthBox.width = .regular
         try await waitFor { !self.app.ui.compactWidth }
@@ -670,7 +670,6 @@ import IkesuProtocol
         XCTAssertFalse(sending?.contains("→") ?? true, "読み上げに矢印を入れない")
         let sendingHeight = await testElementAppears("screen.keyTarget", in: window)?.accessibilityFrame.height ?? -1
         XCTAssertLessThan(sendingHeight, 30, "送る文は1行に収まる")
-        let resizesBefore = screenResizeCount(pcA)
         let before = qCount(pcA)
         pressQ()
         await settle()
@@ -690,18 +689,11 @@ import IkesuProtocol
         app.closeSettings()
         let back = await keyTargetLabel { $0.hasPrefix("外付けキーの送り先は ") }
         XCTAssertNotNil(back, "設定を閉じたら、送る文に戻る")
-        try? await Task.sleep(for: .milliseconds(400))   // 端末の大きさの知らせ（200ms の後）を待つ
-        XCTAssertEqual(screenResizeCount(pcA), resizesBefore, "設定を出して閉じても、PC へ screen_resize が増えない")
 
         widthBox.width = .compact
         try await waitFor { self.app.ui.compactWidth }
         let found = await testElementAppears("screen.keyTarget", in: window, seconds: 2)
         XCTAssertNil(found, "狭い幅では、送り先の1行は出ない")
-    }
-
-    /// PC へ送られた screen_resize の数
-    private func screenResizeCount(_ link: FakeLink) -> Int {
-        link.sent.filter { $0["type"]?.stringValue == "screen_resize" }.count
     }
 
     /// L14: 狭い幅のパネル（シート）→ 広い幅へ戻す。狭い間は届かず、戻った後に端末を選ぶと届く
