@@ -261,13 +261,6 @@ func drawConfiguredSpace(f *Frame, s *model.AppState, in Input, r SidebarRow, co
 			if v.text == "" || ws.CustomName {
 				v.text = WorkspaceDisplayName(ws, in.Panes)
 			}
-			if in.BrowserPlaying[ws.ID] && w >= 8 {
-				w = in.numberedSpaceWidth(x, w, number.width)
-				if w >= 8 {
-					w -= 2
-					f.Text(x+w, y, "🔊", base, x+w+2)
-				}
-			}
 			if number.value > 0 {
 				w = in.numberedSpaceWidth(x, w, number.width)
 				padding, digits := number.parts()
@@ -318,6 +311,21 @@ func drawConfiguredSpace(f *Frame, s *model.AppState, in Input, r SidebarRow, co
 	indent := 1
 	if r.Kind == RowGit {
 		indent = 3
+	}
+	if in.BrowserPlaying[ws.ID] || in.BrowserOpen[ws.ID] {
+		// Leave room for the fixed tokens (including the number and job dots)
+		// and their separators before shrinking the name.
+		hasName, fixed := false, indent
+		for _, token := range tokens {
+			hasName = hasName || token.name == "workspace"
+			if token.fixed && token.text != "" {
+				fixed += ansi.StringWidth(token.text) + 1
+			}
+		}
+		if hasName {
+			w = in.numberedSpaceWidth(x, w, number.width)
+			w = in.drawBrowserIndicators(f, ws.ID, x+max(6, fixed-1), x+w, y, base) - x
+		}
 	}
 	drawTokens(f, x+indent, y, max(0, w-indent), tokens)
 }

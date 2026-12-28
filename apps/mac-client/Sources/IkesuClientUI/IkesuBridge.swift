@@ -24,7 +24,17 @@ final class IkesuBridge {
     private var lastViewSignature: String?
     private var lastFullPollAt: Date = .distantPast
     private var lastFocusedKey: String?
-    private var lastActiveContextSignature: String?
+    // Main queue only. Keep the terminal selection even when its browser is shared.
+    private var selection: (workspace: WorkspaceItem, tabID: String)?
+    private var lastBrowserContext: BrowserTabContext?
+    var onLiveTabsPolled: (([String: Set<String>]) -> Void)?
+    var browserScope: BrowserScope = .space {
+        didSet {
+            if oldValue != browserScope, let selection {
+                updateBrowserSelection(workspace: selection.workspace, tabID: selection.tabID, targets: lastActiveTabPanes)
+            }
+        }
+    }
     private var lastActiveTabPanes: [TabPaneTarget] = []
     private(set) var activeFocusedPaneID: String?
     private var isNudgeScheduled = false
@@ -348,11 +358,11 @@ final class IkesuBridge {
             return
         }
 
-        guard let workspaces = queryWorkspaces(),
-              let focused = ActiveClientViewResolver.selectWorkspace(
-                  workspaces: workspaces,
-                  activeView: activeView
-              ) else {
+        guard let workspaces = queryWorkspaces() else { return }
+        guard let focused = ActiveClientViewResolver.selectWorkspace(workspaces: workspaces, activeView: activeView) else {
+            DispatchQueue.main.async { [weak self] in
+                self?.onLiveTabsPolled?([:])
+            }
             return
         }
         lastViewSignature = viewSignature
@@ -367,46 +377,39 @@ final class IkesuBridge {
         pollActiveTabPanesOnce(for: focused, activeView: activeView)
     }
 
-    private func emitContextIfChanged(workspace: WorkspaceItem, tabID: String) {
-        let context = BrowserTabContext(
-            workspaceID: workspace.workspaceID,
-            workspaceLabel: workspace.label,
-            tabID: tabID
-        )
-        let signature = "\(context.key)|\(context.workspaceLabel)"
-        guard signature != lastActiveContextSignature else { return }
-        lastActiveContextSignature = signature
-        DispatchQueue.main.async { [weak self] in
-            self?.onActiveContextChanged?(context)
+    func updateBrowserSelection(workspace: WorkspaceItem, tabID: String, targets: [TabPaneTarget]) {
+        selection = (workspace, tabID)
+        let context = BrowserTabContext(workspaceID: workspace.workspaceID, workspaceLabel: workspace.label,
+                                        tabID: tabID, scope: browserScope)
+        let changed = lastBrowserContext?.key != context.key
+        if changed || lastBrowserContext?.workspaceLabel != workspace.label {
+            lastBrowserContext = context
+            onActiveContextChanged?(context)
+        }
+        // Activating a new browser also resets its comment picker, even on a scope-only switch.
+        if changed || targets != lastActiveTabPanes {
+            lastActiveTabPanes = targets
+            activeFocusedPaneID = targets.first(where: { $0.focused })?.paneID ?? targets.first?.paneID
+            onActiveTabPanesChanged?(targets)
         }
     }
 
     private func pollActiveTabPanesOnce(for focused: WorkspaceItem, activeView: ClientViewItem?) {
         if stopped { return }
-        guard let panes = queryPanes() else {
-            emitContextIfChanged(
-                workspace: focused,
-                tabID: focused.activeTabID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            )
-            return
-        }
+        let panes = queryPanes()
         let targets = ActiveClientViewResolver.filterVisiblePanes(
-            panes: panes,
-            focusedWorkspace: focused,
-            activeView: activeView
+            panes: panes ?? [], focusedWorkspace: focused, activeView: activeView
         )
-        let activeTabID = ActiveClientViewResolver.resolveActiveTabID(
-            visiblePanes: targets,
-            focusedWorkspace: focused
-        )
-        emitContextIfChanged(workspace: focused, tabID: activeTabID)
-        if targets != lastActiveTabPanes {
-            lastActiveTabPanes = targets
-            let focusedPane = targets.first(where: { $0.focused })?.paneID ?? targets.first?.paneID
-            DispatchQueue.main.async { [weak self] in
-                self?.activeFocusedPaneID = focusedPane
-                self?.onActiveTabPanesChanged?(targets)
+        let tabID = ActiveClientViewResolver.resolveActiveTabID(visiblePanes: targets, focusedWorkspace: focused)
+        let tabs = panes.map { items in
+            items.reduce(into: [String: Set<String>]()) { result, pane in
+                result[pane.workspaceID, default: []].insert(pane.tabID)
             }
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if let tabs { self.onLiveTabsPolled?(tabs) }
+            self.updateBrowserSelection(workspace: focused, tabID: tabID, targets: targets)
         }
     }
 

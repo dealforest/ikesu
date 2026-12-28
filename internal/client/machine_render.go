@@ -85,6 +85,7 @@ func (m *machineClient) paint() error {
 	in.LocalFileLinks = m.active == "local"
 	if m.active == "local" {
 		in.BrowserPlaying = m.playing
+		in.BrowserOpen, in.BrowserOpenTabs = m.browserSpaces, m.browserTabs
 	}
 	m.mouse.Geometry(m.size)
 	in.KoiCellW, in.KoiCellH = m.mouse.cellW, m.mouse.cellH
@@ -161,9 +162,10 @@ func (m *machineClient) paint() error {
 	for _, id := range m.displayMachineOrder() {
 		group := m.endpoints[id].machineGroup(id)
 		group.Resources = m.resourcesShown(m.endpoints[id], time.Now())
-		if id == "local" && group.Input != nil && len(m.playing) > 0 {
+		if id == "local" && group.Input != nil && (len(m.playing) > 0 || len(m.browserSpaces) > 0) {
 			local := *group.Input
 			local.BrowserPlaying = m.playing
+			local.BrowserOpen = m.browserSpaces
 			group.Input = &local
 		}
 		m.sidebar.Groups = append(m.sidebar.Groups, group)

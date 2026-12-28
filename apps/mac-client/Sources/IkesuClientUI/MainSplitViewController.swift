@@ -360,7 +360,18 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
         onDividerRatioChanged?(dividerRatio)
     }
 
-    // MARK: - Per-(space × tab) State
+    // MARK: - Browser state
+
+    var browserOpenPublisher: BrowserOpenPublisher?
+    var liveTabs: [String: Set<String>] = [:] {
+        didSet { publishBrowserOpen() }
+    }
+
+    func publishBrowserOpen() {
+        guard let browserOpenPublisher, let preferencesStore else { return }
+        browserOpenPublisher.publish(preferencesStore.snapshot(), liveTabs: liveTabs,
+                                     pending: pendingWorkspaceBrowserUpdates.mapValues(\.open))
+    }
 
     func tabState(for contextKey: String) -> TabBrowserState {
         if let preferencesStore {
@@ -378,7 +389,13 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
     private func mutateTabState(for contextKey: String, _ mutate: (inout TabBrowserState) -> Void) {
         guard !contextKey.isEmpty else { return }
         if let preferencesStore {
-            preferencesStore.updateTabBrowserState(for: contextKey, mutate)
+            var openChanged = false
+            preferencesStore.updateTabBrowserState(for: contextKey) { state in
+                let wasOpen = state.open
+                mutate(&state)
+                openChanged = wasOpen != state.open
+            }
+            if openChanged { publishBrowserOpen() }
             return
         }
         var state = inMemoryTabStates[contextKey] ?? TabBrowserState(
@@ -416,6 +433,7 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
                 }
             }
         }
+        if previousKey == context.key && pending == nil { return }
         let state = tabState(for: context.key)
 
         if let storedRatio = state.dividerRatio, storedRatio.isFinite {
@@ -589,6 +607,7 @@ final class MainSplitViewController: NSViewController, NSSplitViewDelegate {
                 merged.reloadSeq = max(merged.reloadSeq, state.reloadSeq)
                 merged.revision = max(merged.revision, state.revision)
                 pendingWorkspaceBrowserUpdates[targetWS] = merged
+                publishBrowserOpen()
                 if !currentWS.isEmpty {
                     LinkOpenLog.log("server.browser_event.pending", ["ws": .id(targetWS), "current_ws": .id(currentWS), "open": .bool(merged.open), "url": .link(merged.url)])
                     return
