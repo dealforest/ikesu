@@ -113,6 +113,7 @@ import IkesuProtocol
         guard let result = models.screen.status else { return [] }
         var out: [String] = []
         if let title = ScreenStatusView.title(for: result.button) {
+            if button == nil { out.append("\(label): 題のボタンの目印が出ない") }
             let natural = UIHostingController(rootView: Button(title) {}.buttonStyle(.bordered).controlSize(.small).fixedSize().font(.callout).dynamicTypeSize(.large))
                 .sizeThatFits(in: CGSize(width: 100_000, height: 100_000)).width
             if let b = button, b.width < natural - 0.5 { out.append("\(label): 題が切れる（必要 \(Int(natural)) / 実際 \(Int(b.width))）") }
@@ -305,7 +306,7 @@ import IkesuProtocol
         XCTAssertTrue(failures.isEmpty, "\n" + failures.joined(separator: "\n"))
     }
     /// 3つの押す所（≡・PC 名・ベル）の当たりは、互いに重ならない（識別子の数は、UI テスト側で見る）
-    func testThreeTargetsAreUniqueAndDoNotOverlap() async throws {
+    func testThreeTargetsDoNotOverlap() async throws {
         try await prepare(machine: "a")
         let window = try mountScreen(category: .large)
         try await openScreenWithLastScreen()
@@ -341,12 +342,11 @@ import IkesuProtocol
         XCTAssertTrue(inBar, "開いている間の文が、帯に出ている")
         XCTAssertLessThanOrEqual(banners?.height ?? -1, 40, "開いている間の文が、上の帯に出ている")
     }
-    /// 中央の案内は、横向きの低い窓（縦の段が compact）でもボタンが窓の中に収まり、端末の上端は地が取る
+    /// 中央の案内は、横向きの低い窓（縦の段が compact）でも、文とボタンが窓の中に収まり、端末の上端は地が取る（PC が無い時の案内）
     func testCentreStatusStaysInsideAShortWindow() async throws {
         let (a, w) = startedApp()
         app = a
         world = w
-        link = try await addOperableWithScreen(a, w, "a", terminal: FakeTerminal(w.rec))
         models = ScreenModels(app: a)
         let m = models!
         let screen = ScreenView(app: a, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
@@ -355,23 +355,22 @@ import IkesuProtocol
         let window = try mountForTest(screen.environment(\.verticalSizeClass, .compact), category: .large)
         window.frame = CGRect(x: 0, y: 0, width: 568, height: 320)
         window.layoutIfNeeded()
-        link.finish(LinkClose(kind: .timeout))
-        try await waitFor { self.models.screen.status?.place == .center }
+        try await waitFor { self.models.screen.status?.place == .center && self.models.screen.status?.button == .openSettings }
         let term = try XCTUnwrap(findTerminal(window), "端末が見つからない")
         _ = await settledTerminal(window, term)
-        let text = await frame("mark.screen.centerText", in: window)
-        let button = await frame("screen.statusAction", in: window)
+        let textFrame = await frame("mark.screen.centerText", in: window)
+        let buttonFrame = await frame("mark.screen.centerButton", in: window)
+        let text = try XCTUnwrap(textFrame, "中央の案内の文が出ていない")
+        let button = try XCTUnwrap(buttonFrame, "中央の案内のボタンが出ていない")
         let bounds = window.bounds
         let top = term.convert(CGPoint(x: term.bounds.midX, y: 4), to: nil)
         let hit = window.hitTest(top, with: nil)
+        let backdropFrame = await frame("mark.screen.centerBackdrop", in: window)
         window.isHidden = true
-        XCTAssertNotNil(text, "中央の案内の文が出ていない")
-        if let t = text {
-            XCTAssertTrue(bounds.contains(t), "中央の文が窓の外に出た: \(t) / \(bounds)")
-        }
-        if let b = button {
-            XCTAssertTrue(bounds.contains(b), "中央のボタンが窓の外に出た: \(b) / \(bounds)")
-        }
+        XCTAssertTrue(bounds.contains(text), "中央の文が窓の外に出た: \(text) / \(bounds)")
+        XCTAssertTrue(bounds.contains(button), "中央のボタンが窓の外に出た: \(button) / \(bounds)")
+        let backdrop = try XCTUnwrap(backdropFrame, "中央の地が出ていない")
+        XCTAssertTrue(backdrop.contains(top), "中央の地が、端末の上端の当たりを覆っていない")
         XCTAssertFalse(hit.map { $0.isDescendant(of: term) } ?? false, "中央の地が、端末の上端の当たりを取っていない")
     }
 }
