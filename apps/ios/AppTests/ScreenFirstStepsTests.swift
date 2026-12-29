@@ -29,6 +29,13 @@ import IkesuProtocol
         return view.convert(view.bounds, to: window)
     }
 
+    /// ボタン自身の押せる大きさ（accessibilityFrame の幅と高さ。外側の目印ではなく、押せる所を測る）
+    /// 目印の名前（mark.screen.scanQR・mark.screen.centerButton）から、ボタンの識別子を選んで測る
+    private func buttonSize(_ mark: String, in window: UIWindow) async -> CGSize? {
+        let identifier = mark == "mark.screen.scanQR" ? "screen.scanQR" : "screen.statusAction"
+        return await testElementAppears(identifier, in: window)?.accessibilityFrame.size
+    }
+
     /// 目印を含む一番内側の UIScrollView（中央の地の ScrollView）
     private func scrollAncestor(of id: String, in window: UIWindow) -> UIScrollView? {
         guard let mark = findMarks(id, in: window).first else { return nil }
@@ -64,11 +71,13 @@ import IkesuProtocol
         guard let handle = await frame("mark.screen.keys.handle", in: window) else {
             return XCTFail("キーの盆の取っ手の目印が無い", file: file, line: line)
         }
+        let size = await buttonSize(id, in: window)   // 押せる大きさは、ボタン自身の accessibilityFrame で測る
         // 動かさずに見える形（横に並べた時）は、動かさなくても盆の上に全部出ていること
         guard let scroll = scrollAncestor(of: id, in: window) else {
             let shown = target.convert(target.bounds, to: window)
             XCTAssertLessThanOrEqual(shown.maxY, handle.minY + 1, "\(id): 動かさずに盆の上に出ている", file: file, line: line)
-            XCTAssertGreaterThanOrEqual(shown.height, 43.5, "\(id) は 44pt 以上", file: file, line: line)
+            XCTAssertGreaterThanOrEqual(size?.height ?? 0, 44, "\(id) の押せる高さは 44pt 以上", file: file, line: line)
+            XCTAssertGreaterThanOrEqual(size?.width ?? 0, 44, "\(id) の押せる幅は 44pt 以上", file: file, line: line)
             return
         }
         let scrollFrame = scroll.convert(scroll.bounds, to: window)
@@ -78,7 +87,8 @@ import IkesuProtocol
         let shown = target.convert(target.bounds, to: window)
         XCTAssertGreaterThanOrEqual(shown.minY, scrollFrame.minY - 1, "\(id): 動かすと、上の端が見える", file: file, line: line)
         XCTAssertLessThanOrEqual(shown.maxY, min(scrollFrame.maxY, handle.minY) + 1, "\(id): 動かすと、盆の上に全部出る", file: file, line: line)
-        XCTAssertGreaterThanOrEqual(shown.height, 44, "\(id) は 44pt 以上", file: file, line: line)
+        XCTAssertGreaterThanOrEqual(size?.height ?? 0, 44, "\(id) の押せる高さは 44pt 以上", file: file, line: line)
+        XCTAssertGreaterThanOrEqual(size?.width ?? 0, 44, "\(id) の押せる幅は 44pt 以上", file: file, line: line)
     }
 
     /// 低い横向き・最大の文字・小さい窓では、手順が入りきらない。動かせば、「QR を読み取る」と「設定を開く」の両方が盆の上に届く
@@ -118,7 +128,9 @@ import IkesuProtocol
             guard let shown = await frame(id, in: window) else { return XCTFail("\(id) の目印が出ていない") }
             XCTAssertTrue(window.bounds.contains(shown), "\(id) が、動かさずに窓の中に出ている: \(shown)")
             XCTAssertLessThanOrEqual(shown.maxY, handle.minY + 1, "\(id) が、動かさずに盆の上に出ている（盆 \(handle.minY)、ボタン \(shown)）")
-            XCTAssertGreaterThanOrEqual(shown.height, 43.5, "\(id) は 44pt 以上（丸めの 0.5 を許す）")
+            let size = await buttonSize(id, in: window)
+            XCTAssertGreaterThanOrEqual(size?.height ?? 0, 44, "\(id) の押せる高さは 44pt 以上")
+            XCTAssertGreaterThanOrEqual(size?.width ?? 0, 44, "\(id) の押せる幅は 44pt 以上")
         }
     }
 

@@ -225,11 +225,14 @@ extension ScreenView {
 
     /// 主のボタン「QR を読み取る」。「設定を開く」は次の手（設定で登録する）として一段弱く置く
     private var scanButton: some View {
-        Button("QR を読み取る") { pairing.beginFromFirstScreen() }
-            .buttonStyle(.borderedProminent)
-            .foregroundStyle(Color.onAccent)
-            .frame(minHeight: 44)
-            .accessibilityIdentifier("screen.scanQR")
+        Button {
+            pairing.beginFromFirstScreen()
+        } label: {
+            Text("QR を読み取る").borderedTouchLabel()
+        }
+        .buttonStyle(.borderedProminent)
+        .foregroundStyle(Color.onAccent)
+        .accessibilityIdentifier("screen.scanQR")
             .background(TestMark(id: "mark.screen.scanQR"))
     }
 
@@ -237,18 +240,20 @@ extension ScreenView {
     @ViewBuilder private func statusButton(_ title: String, _ result: ScreenStatus.Result) -> some View {
         let action = { screen.statusTapped(result.button) }
         if result.extra == .pairingSteps {
-            Button(title, action: action)
-                .buttonStyle(.bordered)
-                .foregroundStyle(Color.primary)
-                .frame(minHeight: 44)
-                .accessibilityIdentifier("screen.statusAction")
+            Button(action: action) {
+                Text(title).borderedTouchLabel()
+            }
+            .buttonStyle(.bordered)
+            .foregroundStyle(Color.primary)
+            .accessibilityIdentifier("screen.statusAction")
                 .background(TestMark(id: "mark.screen.centerButton"))
         } else {
-            Button(title, action: action)
-                .buttonStyle(.borderedProminent)
-                .foregroundStyle(Color.onAccent)
-                .frame(minHeight: 44)
-                .accessibilityIdentifier("screen.statusAction")
+            Button(action: action) {
+                Text(title).borderedTouchLabel()
+            }
+            .buttonStyle(.borderedProminent)
+            .foregroundStyle(Color.onAccent)
+            .accessibilityIdentifier("screen.statusAction")
                 .background(TestMark(id: "mark.screen.centerButton"))
         }
     }
