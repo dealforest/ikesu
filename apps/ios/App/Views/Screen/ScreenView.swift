@@ -102,7 +102,8 @@ struct ScreenView: View {
                     .onAppear { waits.sheetOnScreen = true }
                     .background(TestMark(id: "mark.screen.shortSheet"))
             }
-            .sheet(isPresented: .presented({ app.ui.showSettings }, closed: { app.closeSettings() })) {
+            .sheet(isPresented: .presented({ app.ui.showSettings }, closed: { app.closeSettings() }),
+                   onDismiss: { touch.applySavedTextSize() }) {   // 閉じた時に、保存値を端末へ当てる（利用者が閉じても、プログラムが閉じても）
                 settingsSheet
             }
             .sheet(isPresented: .presented({ waits.attachShown }, closed: { waits.attachShown = false }),
