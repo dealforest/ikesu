@@ -377,11 +377,16 @@ public enum AttachmentSlot: Equatable, Sendable {
         guard canLater, let d = currentDecision else { return }
         if app.answers.later(decision: d) { panel?.laterAccepted(self) }
     }
-    /// 「10分後」。今の詳細で、鍵がかかっていず、回答済みでなく、もう一覧から消えた質問でない時だけ。PC には何も送らない。詳細も閉じない
+    /// 「10分後」を押せるか。押した時と画面の `.disabled` が、この1つを見る。今の詳細で、鍵がかかっていず、回答済みでない。
+    /// 新しく予約するのは、今も一覧にある質問だけ（送信の後で一覧から消えた質問は、通信が切れていても予約しない）。予約済みの取り消しは、いつでもできる
+    public var canRemind: Bool {
+        isCurrent && !locked && status != .answered
+            && (app.store.ids.contains(decisionId) || app.reminders.isSet(for: decisionId))
+    }
+    /// 「10分後」。canRemind の時だけ。PC には何も送らない。詳細も閉じない
     public func remindTapped() {
-        guard isCurrent, !locked, status != .answered, let d = currentDecision,
-              !(app.connections.hasSnapshot(source: d.source) && !app.store.ids.contains(d.id)) else { return }
-        app.reminders.toggle(.init(id: d.id, source: d.source))
+        guard canRemind else { return }
+        app.reminders.toggle(.init(id: decisionId, source: source))
     }
     /// メディアを開く（app.media.open に、この詳細の source・decisionId と、行の locator・kind・name を渡す）。false なら、知らせを出すだけ（開けるかの条件は MediaFetcher.open の1か所）。結果は app.media.state に出る
     public func fetch(row: MediaRow) {

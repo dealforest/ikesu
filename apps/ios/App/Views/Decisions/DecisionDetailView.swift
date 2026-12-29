@@ -494,7 +494,7 @@ struct DecisionDetailView: View {
                 .borderedTouchLabel()
                 .background(TestMark(id: "mark.decisions.remind.label"))
         }
-        .disabled(app.reminders.asking || detail.status == .answered)
+        .disabled(app.reminders.asking || !detail.canRemind)
         .accessibilityLabel(app.reminders.spoken(for: detail.decisionId))
         .accessibilityIdentifier("decisions.remind")
         .background(TestMark(id: "mark.decisions.remind"))
@@ -507,6 +507,7 @@ struct DecisionDetailView: View {
             Text("あとで").borderedTouchLabel().background(TestMark(id: "mark.decisions.later.label"))
         }
             .disabled(!detail.canLater)
+            .accessibilityHint("PC に伝えて一覧に戻ります")
             .accessibilityIdentifier("decisions.later")
             .background(TestMark(id: "mark.decisions.later"))
         if glass { base.buttonStyle(.glass) } else { base.buttonStyle(.bordered) }

@@ -2644,6 +2644,53 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         XCTAssertEqual(w.reminders.calls.filter { $0 == "prepare" }.count, 0, "閉じた詳細からは prepare を呼ばない")
     }
 
+    /// 2: 送信 → その質問の無い一覧 → 通信が切れた: 一覧から消えた質問は、押せず、予約も出さない
+    @MainActor func testCanRemindIsFalseAfterTheQuestionLeftTheListAndTheLinkDropped() async throws {
+        let (app, w, link, panel) = try await panelFixture([decision("d1"), decision("d2")])
+        let d = try openDetail(panel, "A~d1")
+        answerWithDefault(d)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(snapshot([decision("d2")])))
+        try await waitLine(#line) { !app.store.ids.contains("A~d1") }
+        link.finish(LinkClose(kind: .timeout))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
+        XCTAssertFalse(d.canRemind, "一覧から消えた質問は、予約できない")
+        d.remindTapped()
+        await settleTasks()
+        XCTAssertEqual(w.reminders.calls.filter { $0 == "prepare" }.count, 0, "prepare は0回")
+    }
+
+    /// 2: 通信が切れて閲覧のみになっても、一覧に残っている質問は押せて、予約できる
+    @MainActor func testCanRemindWhileReadOnlyButStillListedPreparesOnce() async throws {
+        let (app, w, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        link.finish(LinkClose(kind: .timeout))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
+        XCTAssertTrue(d.canRemind, "閲覧のみでも、一覧に残っていれば押せる")
+        d.remindTapped()
+        try await waitLine(#line) { w.reminders.calls.filter { $0 == "prepare" }.count == 1 }
+        w.reminders.resolveAll()
+    }
+
+    /// 2: 予約済みなら、通信が切れていても取り消せる（OS の予約も消える）
+    @MainActor func testCancelingASetReminderWhileDisconnectedWorks() async throws {
+        let (app, w, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        d.remindTapped()
+        try await waitLine(#line) { w.reminders.calls.contains("prepare") }
+        w.reminders.replyPrepare(0, .allowed(summaryOn: false))
+        try await waitLine(#line) { w.reminders.calls.contains("add") }
+        w.reminders.acceptAdd(0)
+        w.reminders.replyAdd(0, true)
+        try await waitLine(#line) { app.reminders.isSet(for: "A~d1") }
+        link.finish(LinkClose(kind: .timeout))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
+        XCTAssertTrue(d.canRemind, "予約済みなら、切れていても取り消せる")
+        d.remindTapped()
+        try await waitLine(#line) { !app.reminders.isSet(for: "A~d1") }
+        XCTAssertFalse(w.reminders.pending, "OS の予約も消える")
+    }
+
     /// V4: 送信中（一覧にある）は、押せば prepare を1回呼ぶ
     @MainActor func testV4RemindWhileSendingPreparesOnce() async throws {
         let (_, w, link, panel) = try await panelFixture([decision("d1")])
