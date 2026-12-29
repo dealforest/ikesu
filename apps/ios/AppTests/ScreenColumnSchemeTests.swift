@@ -39,10 +39,10 @@ import IkesuLink
         window = try mountForTest(screen.background(DarkChrome()))
     }
 
-    private func schemeMark(in view: UIView) -> String? {
-        if view.accessibilityIdentifier == "mark.screen.column.scheme" { return view.accessibilityLabel }
+    private func schemeMark(in view: UIView, id: String = "mark.screen.column.scheme") -> String? {
+        if view.accessibilityIdentifier == id { return view.accessibilityLabel }
         for sub in view.subviews {
-            if let found = schemeMark(in: sub) { return found }
+            if let found = schemeMark(in: sub, id: id) { return found }
         }
         return nil
     }
@@ -54,6 +54,33 @@ import IkesuLink
         while last != expected, ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(20))
             last = schemeMark(in: window)
+        }
+        return last
+    }
+
+    /// 押せる知らせの行も、明るい設定でも暗い配色（列の中。窓の根は DarkChrome）
+    func testArrivalRowStaysDarkWhetherTheWindowIsLightOrDark() async throws {
+        try mountScreen()
+        app.sceneAttached(capture: .inactive)   // 覆いを外す（押せる知らせの行は、覆いの外でだけ出る）
+        await app.scenePhaseChanged(.active)
+        app.showArrival(source: "a", id: "a~x1", count: 1, heading: "題A")
+        let row = await testMarkAppears("mark.screen.arrival", in: window)
+        XCTAssertNotNil(row, "（前提）押せる知らせの行が出ている")
+        window.overrideUserInterfaceStyle = .light
+        let light = await rowScheme(expecting: "dark")
+        XCTAssertEqual(light, "dark", "明るい設定でも、押せる知らせの行は暗い配色")
+        window.overrideUserInterfaceStyle = .dark
+        let dark = await rowScheme(expecting: "dark")
+        XCTAssertEqual(dark, "dark", "暗い設定でも、押せる知らせの行は暗い配色")
+    }
+
+    private func rowScheme(expecting expected: String) async -> String? {
+        let deadline = ContinuousClock.now + .seconds(3)
+        func read() -> String? { schemeMark(in: window, id: "mark.screen.arrival.scheme") }
+        var last = read()
+        while last != expected, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+            last = read()
         }
         return last
     }
