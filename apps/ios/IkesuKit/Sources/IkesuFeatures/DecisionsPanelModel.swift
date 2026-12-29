@@ -92,7 +92,10 @@ import IkesuLink
         guard app.store.ids.contains(id) else { return }
         if detail?.decisionId == id { return }
         leaveDetail(notify: true)
-        detail = DecisionDetailModel(app: app, panel: self, decisionId: id)
+        let opened = DecisionDetailModel(app: app, panel: self, decisionId: id)
+        // 自分が答えた行を開き直した時も、答えた後の詳細として扱う（消えた時に閉じる判定の入口。手順 4）
+        if app.answers.status(for: id) == .answered { opened.ownAnswered = true }
+        detail = opened
     }
     /// **利用者が閉じた・替えた・判断待ちが一覧から消えた**とき。開いている詳細が無ければ何もしない。**詳細を閉じる道（ここ・open(id:) で前の詳細を替える・片付け sweep）は、どれも同じ1つの内部の手順を通り、そこで app.media.cancel(decisionId: 前の詳細の id) を1回呼ぶ**（その詳細から始めた取得だけが止まる。ほかの判断待ち・端末から始めた取得には触らない）。**app.detailLeft(decisionId:)（録音を止める）は、ここと open(id:) だけ**で、片付けからは呼ばない（録音は VoiceModel の sweep が片付ける）
     public func closeDetail() { leaveDetail(notify: true) }
@@ -136,6 +139,7 @@ import IkesuLink
         if let d = detail, d.locked { d.discardTransient() }
         // コメントを書けない物になった: 🎤 が消えて止められないので、録音を止める（詳細は開いたまま）
         if let d = detail, d.locked || !d.allowText { app.commentClosed(decisionId: d.decisionId) }
+        discardExhaustedTour()
         // 手順 6: 一覧から消えた id を外す
         ended = ended.filter { app.store.ids.contains($0) }
         // 手順 7: 今の式。閉じるのを止めている時は閉じない
@@ -236,6 +240,13 @@ import IkesuLink
         guard detail === shown else { return }
         if var t = tour, t.running, t.ids[t.index] == shown.decisionId { t.running = false; tour = t }
         closeDetail()
+        discardExhaustedTour()
+    }
+
+    /// 中断している巡回で、今の位置より後ろ（今の質問を含む）に候補が無くなったら、巡回を消す。「続きを見る」は出ず、次に一覧から始める時は新しく数え直す。tourButton の getter では状態を変えない（ここで消す）
+    private func discardExhaustedTour() {
+        guard let t = tour, !t.running else { return }
+        if !t.ids[t.index...].contains(where: isTourCandidate) { tour = nil }
     }
 
     /// 「あとで」が受け入れられた時。今の詳細でなければ何もしない。巡回中でこの質問が今の位置なら次へ。そうでなければ今と同じく閉じる
