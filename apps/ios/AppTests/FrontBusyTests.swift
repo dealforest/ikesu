@@ -68,6 +68,21 @@ import IkesuFeatures
         XCTAssertFalse(FrontSurface.presenting(besides: cover), "閉じ終わった後は false")
     }
 
+    /// E15（隠れた窓）: 隠した窓に出しっぱなしで残った画面は、前に出ている物として数えない。同じ画面を見える窓に出すと、数える
+    func testE15_presentedScreenOnAHiddenWindowIsNotCountedButCountedWhenVisible() async throws {
+        let hidden = try mountForTest(Color.clear)
+        let cover = try mountForTest(Color.clear)
+        windows += [hidden, cover]
+        hidden.isHidden = true
+        let root = try XCTUnwrap(hidden.rootViewController)
+        root.present(UIViewController(), animated: false)
+        try await waitFor { root.presentedViewController != nil }
+        XCTAssertFalse(FrontSurface.presenting(besides: cover), "隠した窓に出している画面は、数えない")
+        hidden.isHidden = false
+        XCTAssertTrue(FrontSurface.presenting(besides: cover), "同じ画面を見える窓に出すと、数える")
+        root.dismiss(animated: false)
+    }
+
     /// E16: 本物の RootView を、PC 1台で載せる。載せる前に外から開いた要求は、前面になった時に開く
     func testE16_requestBeforeMountOpensOnceRootViewIsFront() async throws {
         let cover = PrivacyCoverWindow()
