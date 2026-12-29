@@ -217,9 +217,10 @@ struct ExtraKeyButton: View {
             }
             .overlay(alignment: .top) {
                 if let bubble = keys.bubble, bubble.key == key, let popup = bubble.key.popupLabel {
-                    Text(popup)
+                    Text(bubble.up ? "↑ \(popup)" : popup)   // 上へ滑らせた（exit になる）印は、色だけに頼らず矢印も付ける
                         .font(.caption.bold())
                         .fixedSize()
+                        .foregroundStyle(bubble.up ? Color.onAccent : Color.primary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                         .background(RoundedRectangle(cornerRadius: 6).fill(bubble.up ? Color.accentColor : Color.secondary.opacity(0.3)))
