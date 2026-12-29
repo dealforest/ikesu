@@ -227,6 +227,7 @@ import IkesuProtocol
                 XCTAssertGreaterThanOrEqual(c.minY, n.maxY - 1, "\(category): 件数は PC a の名前の下へ回る（名前を切らない）")
             } else {
                 XCTAssertGreaterThanOrEqual(c.minX, n.maxX - 1, "\(category): 件数は PC a の名前の右（同じ行）")
+                XCTAssertLessThan(abs(c.midY - n.midY), n.height, "\(category): 件数は名前と同じ高さ（縦の中心が近い）")
             }
         }
     }
@@ -492,6 +493,7 @@ import IkesuProtocol
     /// 確かめを出した後に、見ている PC が替わったら（片付けなど）、確かめは消える
     func testPCChangeClearsTheConfirm() async throws {
         try await connectB()
+        _ = try await addOperable(app, world, machineOf("c"))
         let (input, voice) = makeInputAndVoice()
         input.text = "打ちかけ"
         let window = try openMachines(input: input, voice: voice)
@@ -502,9 +504,14 @@ import IkesuProtocol
         XCTAssertTrue(pressed9, "押せる")
         let before = await testMarkAppears("mark.screen.machines.confirm", in: window)
         XCTAssertNotNil(before, "前提: 確かめが出た")
-        app.selectMachine(id: "b")
+        // 古い B の確かめの「切り替える」の部品を取っておき、見ている PC を B ではなく C へ替える
+        let oldConfirm = await testElementAppears("screen.machines.confirm", in: window)
+        XCTAssertNotNil(oldConfirm, "前提: 古い「切り替える」の部品が取れた")
+        app.selectMachine(id: "c")
         let gone = await waitUntil { !markShown("mark.screen.machines.confirm", in: window) }
-        XCTAssertTrue(gone, "見ている PC が替わったら、確かめは消える")
+        XCTAssertTrue(gone, "見ている PC が C に替わったら、確かめは消える")
+        _ = oldConfirm?.accessibilityActivate()   // 古い B の確かめを押す
+        XCTAssertEqual(app.screen.source, "c", "古い確かめの「切り替える」を押しても、C のまま")
     }
 
     /// 確かめを出したまま一覧を閉じ（題の帯の閉じる＝ app.setMachineListShown(false)）、開き直す（同じ親の画面から、本物の道で）と、確かめは出ていない
@@ -532,6 +539,26 @@ import IkesuProtocol
         let absent = await testMarkStaysAbsent("mark.screen.machines.confirm", for: .milliseconds(300), in: window)
         XCTAssertTrue(absent, "開き直した一覧には、確かめが出ていない")
         XCTAssertEqual(app.screen.source, "a", "閉じただけでは PC は替わらない")
+
+        // 設定を開く道と、アプリを背景へ送る道でも、開き直した一覧に確かめは残らない
+        func showThenLeaveAndReopen(_ label: String, _ leave: () async -> Void) async throws {
+            let rowX = await testElementAppears("screen.machine.PC b", in: window)
+            XCTAssertNotNil(rowX, "\(label): 一覧の PC b の行が出る")
+            let pressedX = await testPress("screen.machine.PC b", in: window)
+            XCTAssertTrue(pressedX, "\(label): 押せる")
+            let shownX = await testMarkAppears("mark.screen.machines.confirm", in: window)
+            XCTAssertNotNil(shownX, "\(label): 前提: 確かめが出た")
+            await leave()
+            let closedX = await waitUntil { !markShown("mark.screen.machines", in: window) }
+            XCTAssertTrue(closedX, "\(label): 一覧が消える")
+            app.setMachineListShown(true)
+            let rowY = await testElementAppears("screen.machine.PC b", in: window)
+            XCTAssertNotNil(rowY, "\(label): 開き直した一覧に PC b の行が出る")
+            let absentX = await testMarkStaysAbsent("mark.screen.machines.confirm", for: .milliseconds(300), in: window)
+            XCTAssertTrue(absentX, "\(label): 開き直した一覧には、確かめが出ていない")
+        }
+        try await showThenLeaveAndReopen("設定") { app.openSettings() }
+        try await showThenLeaveAndReopen("背景") { await app.scenePhaseChanged(.background) }
     }
 
     /// PC が多くて、一番下の行を押しても、確かめの3行（文・切り替える・やめる）が窓の中に見える（縦・横・低い窓）
@@ -559,16 +586,21 @@ import IkesuProtocol
             XCTAssertNotNil(message, "\(label): 確かめの文が出る")
             // 送る動き（アニメーション）が済むまで、状態を見て待つ。済んでも窓の外なら失敗
             let bounds = window.bounds
-            for id in ["mark.screen.machines.confirm.message", "mark.screen.machines.confirm", "mark.screen.machines.cancel"] {
-                let inside = await waitUntil {
+            let ids = ["mark.screen.machines.confirm.message", "mark.screen.machines.confirm", "mark.screen.machines.cancel"]
+            // 3行を一度に判定する（別々の時点で測らない）。送る動きが済んだ後で、3つとも窓の中であること
+            let allInside = await waitUntil {
+                ids.allSatisfy { id in
                     guard let mark = findMarks(id, in: window).first else { return false }
                     return bounds.contains(frameIn(mark, window))
                 }
-                let f = findMarks(id, in: window).first.map { frameIn($0, window) }
-                XCTAssertTrue(inside, "\(label): \(id) が窓の中に見える（窓 \(bounds) の中の \(String(describing: f))）")
             }
+            for id in ids {
+                guard let mark = findMarks(id, in: window).first else { XCTFail("\(label): \(id) が有る"); continue }
+                let f = frameIn(mark, window)
+                XCTAssertTrue(bounds.contains(f), "\(label): \(id) が窓の中に見える（窓 \(bounds) の中の \(f)）")
+            }
+            XCTAssertTrue(allInside, "\(label): 確かめの3行が、一度に窓の中に揃う")
             window.isHidden = true
-            try await Task.sleep(for: .milliseconds(200))
         }
     }
 
@@ -604,7 +636,30 @@ import IkesuProtocol
         XCTAssertEqual(app.screen.source, "a", "まだ替わらない")
     }
 
-    /// 文が替わった後（録音が入った直後）に「切り替える」を押しても、替えず、新しい文の確かめを出したままにする
+    /// 文字だけの確かめの後に録音が加わり、文の目印が新しい文になったら、「切り替える」は1打で替わる
+    func testConfirmSwitchesOnOnePressAfterTheMessageChanged() async throws {
+        try await connectB()
+        let (input, voice) = makeInputAndVoice()
+        input.text = "打ちかけ"
+        let window = try openMachines(input: input, voice: voice)
+        defer { window.isHidden = true }
+        let rowB = await testElementAppears("screen.machine.PC b", in: window)
+        XCTAssertNotNil(rowB, "一覧の PC b の行が出る")
+        let pressed = await testPress("screen.machine.PC b", in: window)
+        XCTAssertTrue(pressed, "押せる")
+        let shown = await testMarkAppears("mark.screen.machines.confirm.message", in: window)
+        XCTAssertEqual(shown?.accessibilityLabel, "切り替えると、打ちかけの文字が消えます", "前提: 最初の文")
+        voice.startForScreen(restoreToInputLine: { _ in })
+        defer { voice.cancel() }
+        let changed = await waitUntil { voice.state == .recording && findMarks("mark.screen.machines.confirm.message", in: window).first?.accessibilityLabel == "切り替えると、打ちかけの文字と録音が消えます" }
+        XCTAssertTrue(changed, "前提: 文の目印が「文字と録音」に替わった")
+        let pressedConfirm = await testPress("screen.machines.confirm", in: window)
+        XCTAssertTrue(pressedConfirm, "切り替えるを押せる")
+        let switched = await waitUntil { app.screen.source == "b" }
+        XCTAssertTrue(switched, "文が替わった後でも、1打で PC b に替わる")
+    }
+
+    /// 材料が替わった直後（文の目印が替わる前）に、替わる前に取った「切り替える」を押しても、替えない。文は新しい物になる
     func testChangedMessageDoesNotSwitchOnConfirm() async throws {
         try await connectB()
         let (input, voice) = makeInputAndVoice()
@@ -617,17 +672,18 @@ import IkesuProtocol
         XCTAssertTrue(pressed, "押せる")
         let shown = await testMarkAppears("mark.screen.machines.confirm.message", in: window)
         XCTAssertEqual(shown?.accessibilityLabel, "切り替えると、打ちかけの文字が消えます", "前提: 最初の文")
-        // 押す前に、録音が入って文が替わる
+        // 替わる前に、切り替えるの部品を取っておく
+        let oldConfirm = await testElementAppears("screen.machines.confirm", in: window)
+        XCTAssertNotNil(oldConfirm, "前提: 替わる前の「切り替える」の部品が取れた")
+        // 材料を替え、文の目印が替わるのを待たずに、取っておいた部品を押す
         voice.startForScreen(restoreToInputLine: { _ in })
         defer { voice.cancel() }
-        let changed = await waitUntil { voice.state == .recording && findMarks("mark.screen.machines.confirm.message", in: window).first?.accessibilityLabel == "切り替えると、打ちかけの文字と録音が消えます" }
-        XCTAssertTrue(changed, "前提: 文が「文字と録音」に替わった")
-        let pressedConfirm = await testPress("screen.machines.confirm", in: window)
-        XCTAssertTrue(pressedConfirm, "切り替えるを押せる")
-        try await Task.sleep(for: .milliseconds(200))   // 押した後の動きが済むのを見てから、替わっていない事を確かめる
+        let activated = oldConfirm?.accessibilityActivate() ?? false
+        XCTAssertTrue(activated, "前提: 古い部品が押せる（押せないなら、この試験は作れていない）")
+        // 押した後の文が替わるまで、状態を見て待つ（時間では待たない）
+        let newMessage = await waitUntil { findMarks("mark.screen.machines.confirm.message", in: window).first?.accessibilityLabel == "切り替えると、打ちかけの文字と録音が消えます" }
+        XCTAssertTrue(newMessage, "押した後、新しい文の確かめが出たまま")
         XCTAssertEqual(app.screen.source, "a", "文が替わった後の「切り替える」では替わらない")
-        let newMessage = await testMarkAppears("mark.screen.machines.confirm.message", in: window)
-        XCTAssertEqual(newMessage?.accessibilityLabel, "切り替えると、打ちかけの文字と録音が消えます", "新しい文の確かめが出たまま")
     }
 
     /// 確かめの行き先の PC が一覧から消えると、確かめも消え、同じ PC が戻っても確かめは復活しない
