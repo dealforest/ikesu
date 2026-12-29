@@ -72,7 +72,6 @@ import IkesuLink
         }.ignoresSafeArea())
         let found = await testMarkAppears("mark.screen.lower", in: window)
         _ = try XCTUnwrap(found, "前提: 下の重ねが出ている")
-        try await Task.sleep(for: .milliseconds(300))   // 欄の幅を、一度は測り終える
     }
 
     /// 長い書きかけに、長い声の文を足す → 全文の目印が出る。目印の文字は、足した全文そのもの
@@ -85,10 +84,15 @@ import IkesuLink
         XCTAssertEqual(shown?.accessibilityLabel, long, "前提: 足した全文が、目印の文字として出ている")
     }
 
-    /// 短い声の文は、欄に全部見えているので、出さない（欄の幅が分かった後で、出ない事を確かめる）
+    /// 短い声の文は、欄に全部見えているので、出さない。長い全文が出た事を見てから、短い文へ変えて消えるのを見る
     func testShortSpokenTextIsNotShownWhileTheFieldHoldsIt() async throws {
-        models.input.restore("短い")
+        models.input.restore(String(repeating: "長い声の文", count: 12))
         try await mount()
+        let long = await testMarkAppears("mark.screen.voice.spoken", in: window)
+        _ = try XCTUnwrap(long, "前提: 長い全文が出ている（見えてから短い文へ変える）")
+        models.input.text = ""
+        models.input.restore("短い")
+        XCTAssertEqual(models.input.lastSpoken, "短い", "前提: 短い声に変わった")
         let absent = await testMarkDisappears("mark.screen.voice.spoken", in: window)
         XCTAssertTrue(absent, "欄に入る短い文は、重ねに出さない")
     }
@@ -138,7 +142,7 @@ import IkesuLink
     /// 低い横向き（高さ 178）では、全文の重ねが2行を超えない（1行へ下がるのも可）。端末の下の行を大きく隠さない
     func testSpokenOverlayStaysWithinTwoLinesOnLowLandscape() async throws {
         models.input.restore(String(repeating: "長い声の文", count: 30))
-        let line = UIFont.preferredFont(forTextStyle: .footnote).lineHeight
+        let line = UIFont.preferredFont(forTextStyle: .footnote, compatibleWith: UITraitCollection(preferredContentSizeCategory: .large)).lineHeight   // 端末の文字の設定に左右されない
         for height in [178.0, 260, 340] {
             window?.isHidden = true
             try await mount(size: .large, width: 750, height: height, compact: true)
@@ -153,7 +157,8 @@ import IkesuLink
     func testPreviousSpokenTextIsHiddenAsSoonAsRecordingStarts() async throws {
         models.input.restore(String(repeating: "長い声の文", count: 12))
         try await mount()
-        _ = await testMarkAppears("mark.screen.voice.spoken", in: window)
+        let shown1 = await testMarkAppears("mark.screen.voice.spoken", in: window)
+        _ = try XCTUnwrap(shown1, "前提: 目印が出ている")
         models.voice.startForScreen(restoreToInputLine: { _ in })
         let recording = await settle { models.voice.state == .recording }
         XCTAssertTrue(recording, "前提: 録音が始まった")
@@ -166,12 +171,14 @@ import IkesuLink
     func testPreviousSpokenTextStaysHiddenWhenPartialGoesBackToEmpty() async throws {
         models.input.restore(String(repeating: "長い声の文", count: 12))
         try await mount()
-        _ = await testMarkAppears("mark.screen.voice.spoken", in: window)
+        let shown2 = await testMarkAppears("mark.screen.voice.spoken", in: window)
+        _ = try XCTUnwrap(shown2, "前提: 目印が出ている")
         models.voice.startForScreen(restoreToInputLine: { _ in })
         let recording = await settle { models.voice.state == .recording }
         XCTAssertTrue(recording, "前提: 録音が始まった")
         world.speech.partial("途中")
-        _ = await testMarkAppears("mark.screen.voice.partial", in: window)
+        let shown3 = await testMarkAppears("mark.screen.voice.partial", in: window)
+        _ = try XCTUnwrap(shown3, "前提: 目印が出ている")
         world.speech.partial("")
         let partialGone = await testMarkDisappears("mark.screen.voice.partial", in: window)
         XCTAssertTrue(partialGone, "前提: 途中の文字が空に戻った")
