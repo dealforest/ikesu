@@ -352,7 +352,7 @@ import IkesuLink
         onLayoutHoldEnded?()
     }
 
-    /// 端末が外された（片付け）。止めを解き、キーボードの呼び出しも切る
+    /// 端末が外された（片付け）。していることは、止めを解くだけ（キーボードは閉じない・呼び出しも切らない）
     public func terminalDetached() {
         releaseLayoutHold()
     }
