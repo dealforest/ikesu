@@ -129,7 +129,7 @@ struct ScreenView: View {
     /// 上の帯・端末・追加のキー・入力欄の縦の列。端末の広さは、キーボードで縮めるかの1つの値で決まる
     private var column: some View {
         VStack(spacing: 0) {
-            ScreenToolbar(app: app, screen: screen, statusInBar: statusInBar, onBell: { panel.bellTapped() })
+            ScreenToolbar(app: app, screen: screen, statusInBar: statusInBar, narrow: toolbarWidth > 0 && toolbarWidth < 375, onBell: { panel.bellTapped() })
                 .dynamicTypeSize(barTypeLimit)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { toolbarWidth = $0 }
             terminalArea
