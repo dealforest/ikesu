@@ -55,7 +55,7 @@ final class S20PairingCheckTests: E2ECase {
         XCTAssertTrue(waitGone(app.buttons["pairing.confirm"]), "やめるの後も照合の面が残っている")
         XCTAssertTrue(scrollIntoView(scan, in: app), "やめるの後に Form（settings.scanQR）が出ない")
         element(app, "settings.close").tap()
-        XCTAssertTrue(waitHittable(element(app, "screen.statusAction")), "設定を閉じた後に未登録の入口（screen.statusAction）が押せない")
+        expectNoRegisteredPCs(app, "設定を閉じた後に未登録の入口（screen.statusAction）が押せない")
         XCTAssertFalse(element(app, "screen.machine.A").exists, "やめたのに PC A が増えている")
 
         // 6. もう一度 QR（新しい回）。照合 → 裏へ回って戻る → 照合の面は無く、Form に戻る。PC は増えていない
@@ -71,7 +71,7 @@ final class S20PairingCheckTests: E2ECase {
         XCTAssertTrue(waitGone(app.buttons["pairing.confirm"], timeout: 20), "裏へ回って戻ったのに、照合の面が残っている")
         XCTAssertTrue(scrollIntoView(scan, in: app), "裏へ回って戻った後に Form（settings.scanQR）が出ない")
         element(app, "settings.close").tap()
-        XCTAssertTrue(waitHittable(element(app, "screen.statusAction")), "設定を閉じた後に未登録の入口が押せない（最後）")
+        expectNoRegisteredPCs(app, "設定を閉じた後に未登録の入口が押せない（最後）")
         XCTAssertFalse(element(app, "screen.machine.A").exists, "裏へ回って戻った後に PC A が増えている")
     }
 
@@ -190,7 +190,7 @@ final class S20PairingCheckTests: E2ECase {
         let shown = (input.value as? String) ?? "（値なし）"
         XCTAssertTrue(shown.isEmpty || shown == "接続情報（{\"v\":1,\"kind\":\"ikesu-link\",…}）を貼る", "戻った後に、欄の文字が残っている（中身は出さない）")
         element(app, "settings.close").tap()
-        XCTAssertTrue(waitHittable(action), "設定を閉じた後に、未登録の入口が押せない（PC が増えたのかもしれない）")
+        expectNoRegisteredPCs(app, "設定を閉じた後に、未登録の入口が押せない（PC が増えたのかもしれない）")
         XCTAssertFalse(element(app, "screen.machine.B").exists, "裏へ回った後に PC B が増えている")
     }
 
@@ -229,4 +229,14 @@ final class S20PairingCheckTests: E2ECase {
         let gone = NSPredicate(format: "exists == false")
         return XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: gone, object: element)], timeout: timeout) == .completed
     }
-}
+}    /// 設定を閉じた後の未登録を、設定の中の空の一覧（「まだ登録した PC はありません。」）で見る。見えなければ失敗する
+    @MainActor private func expectNoRegisteredPCs(_ app: XCUIApplication, _ message: String) {
+        let action = element(app, "screen.statusAction")
+        XCTAssertTrue(waitHittable(action), message)
+        action.tap()
+        XCTAssertTrue(waitSettingsOpen(app), "設定が開かない（未登録の確認）")
+        XCTAssertTrue(app.staticTexts["まだ登録した PC はありません。"].waitForExistence(timeout: 10), "設定の一覧が空でない（PC が増えたのかもしれない）")
+        element(app, "settings.close").tap()
+        XCTAssertTrue(waitHittable(action), "設定を閉じた後に未登録の入口が押せない")
+    }
+
