@@ -17,6 +17,8 @@ struct SettingsView: View {
     @AccessibilityFocusState private var reasonFocused: Bool   // 失敗して一覧へ戻った時の理由（読み上げの焦点）
     /// 貼り付けの照合から一覧へ戻った時の印（その時は、前の QR の理由へ送らない）
     @State private var returnedFromPaste = false
+    /// 次の段（キーの使い方）を出しているか。登録が始まると閉じる（根の登録の画面を隠さないため）
+    @State private var keyGuideShown = false
 
     /// 登録の段階（計画 2.6）。PC の追加（QR）が優先し、貼り付けの照合は、その次
     enum Stage: Equatable {
@@ -145,7 +147,7 @@ struct SettingsView: View {
                         .accessibilityIdentifier("settings.fontSmaller")
                     Text(String(format: "%g pt", settings.terminalFontSize))
                         .frame(maxWidth: .infinity)
-                        .accessibilityLabel("\(Int(settings.terminalFontSize))ポイント")
+                        .accessibilityLabel(String(format: "%gポイント", settings.terminalFontSize))
                         .background(TestMark(id: "mark.settings.fontValue", text: String(format: "%g pt", settings.terminalFontSize)))
                     Button { settings.stepFont(by: 1) } label: { Text("＋").borderedTouchLabel() }
                         .buttonStyle(.bordered)
@@ -159,13 +161,21 @@ struct SettingsView: View {
                     .accessibilityHidden(true)
                     .font(.system(size: settings.terminalFontSize, design: .monospaced))
                     .background(TestMark(id: "mark.settings.fontSample", text: String(format: "%g", settings.terminalFontSize)))
-                NavigationLink {
-                    KeyGuideView()
-                } label: {
-                    Text("キーの使い方")
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .background(TestMark(id: "mark.settings.keyGuideLink"))
+                // 次の段は、状態で出し入れする（段階が替わる時に閉じるため）。行の形は NavigationLink と同じ（次の段へ進む印）
+                Button { keyGuideShown = true } label: {
+                    HStack {
+                        Text("キーの使い方")
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .background(TestMark(id: "mark.settings.keyGuideLink"))
                 }
+                .foregroundStyle(.primary)
                 .accessibilityIdentifier("settings.keyGuideLink")
             }
             Section("鍵の管理") {
@@ -175,6 +185,8 @@ struct SettingsView: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
+        .navigationDestination(isPresented: $keyGuideShown) { KeyGuideView() }
+        .onChange(of: pairing.inProgress) { _, on in if on { keyGuideShown = false } }
         .onAppear {
             // 失敗して一覧へ戻ったら、理由まで送る（一覧は先頭から作り直されるため）。貼り付けの照合から戻った時は、送らない（前の QR の理由を出さない）
             if returnedFromPaste { returnedFromPaste = false } else { revealReason(proxy) }
