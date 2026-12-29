@@ -393,8 +393,11 @@ public enum AnswerOutcome: Equatable, Sendable {
     }
     /// 送った時の判断待ち（送信待ちがある間だけ持つ）。一覧から消えた後も、詳細がこの中身を出す（K/MainActivity.kt:246, 880）。**送信待ちと同じ時に消す。鍵がかかる片付け（②③）では、送信待ちが残っていても、これは消す**（中身を残さない。詳細は片付けで閉じている）
     public func submittedDecision(for decisionId: String) -> Decision? { pending[decisionId]?.decision }
-    public func discardDrafts(source: String?) {   // その PC の判断待ちの下書きと失敗の文を捨てる（送信待ちと .answered は残す）。nil は全部の PC
+    /// 返す値: 送らずに残っていた下書き（hasUnsentDraft）を捨てた PC の集まり。空の下書き・送信待ち・回答済みだけの PC は入らない
+    @discardableResult public func discardDrafts(source: String?) -> Set<String> {   // その PC の判断待ちの下書きと失敗の文を捨てる（送信待ちと .answered は残す）。nil は全部の PC
+        var dropped = Set<String>()
         for id in Array(drafts.keys) where source == nil || Self.source(of: id) == source {
+            if hasUnsentDraft(for: id) { dropped.insert(Self.source(of: id)) }
             drafts[id] = nil
         }
         for id in Array(pending.keys) where source == nil || pending[id]?.frozen.source == source {
@@ -404,6 +407,7 @@ public enum AnswerOutcome: Equatable, Sendable {
         for id in Array(statuses.keys) where source == nil || Self.source(of: id) == source {
             if case .failed = statuses[id] { statuses[id] = nil }
         }
+        return dropped
     }
     /// PC を消した・取り消された・operate rejected・接続を作れなかった（E27）。その PC の送信待ち・下書き・表示用の状態を、確認待ちも含めて捨てる。捨てた送信待ちの数を返す
     @discardableResult public func discardAll(source: String) -> Int {   // PC を消した・取り消された・operate rejected・**接続を作れなかった（E27 = .prepareFailed）**。送信待ちも捨てる（unknown も含めて、その PC の分を 0 にする。復旧しても送り直さない。ほかの PC の分には触らない）。捨てた送信待ちの数を返す（1 以上なら、呼ぶ側が帯に出す）
