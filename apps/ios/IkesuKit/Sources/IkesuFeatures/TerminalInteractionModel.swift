@@ -61,7 +61,10 @@ import IkesuLink
     /// キーボードを閉じる（画面の側が入れる。欄の文字は残す。閉じ方は「キーボードを閉じる」ボタンと同じ。端末を選ぶ道を通るので、どの欄が編集中でも編集をやめる）
     @ObservationIgnored public var onCloseKeyboard: (() -> Void)?
     /// 端末の大きさを変えるのを止めている（閉じた後に端末が広がるのを、指の操作が終わるまで待つ）。ホストが読み、解けた時に再配置する
-    @ObservationIgnored public private(set) var layoutHeld = false
+    /// 変わる所は、ここ1か所（大きさの送りも同じ値で止める・解く。画面の側の送りを、指の操作と揃える）
+    @ObservationIgnored public private(set) var layoutHeld = false {
+        didSet { app.screen.setSizeHeld(layoutHeld) }
+    }
     /// 大きさを止めるのを解いた（ホストが入れる。ここで再配置させる）
     @ObservationIgnored public var onLayoutHoldEnded: (() -> Void)?
     /// 保存の鍵（文字の大きさ）。設定の節とこのモデルが、この1か所を使う

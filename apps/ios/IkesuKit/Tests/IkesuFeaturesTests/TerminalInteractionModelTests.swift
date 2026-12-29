@@ -1133,4 +1133,22 @@ final class TerminalGesturesTests: XCTestCase {
         r.m.terminalDetached()
         XCTAssertEqual(c.released, 0, "止めていない時は、ホストに知らせない（余分な再配置をしない）")
     }
+
+    /// 止めている間は、画面の大きさを送らない（モデルの止めが、画面の送りの止めと同じ値になる）。解けた時に、その時の大きさを1通送る
+    func testHoldKeepsTheScreenSizeFromBeingSentUntilRelease() async throws {
+        let (r, _) = try await holdRig()
+        let resizes = { r.link.sent.filter { $0["type"]?.stringValue == "screen_resize" }.count }
+        r.m.dragBegan()
+        r.m.gestureScrollBegan()
+        r.app.screen.viewSize(cols: 100, rows: 30)
+        r.w.clock.advance(by: .milliseconds(300))
+        await r.w.clock.settle()
+        XCTAssertEqual(resizes(), 0, "止めている間は、大きさを送らない")
+        let base = r.w.clock.waiting
+        r.m.dragCancelled()
+        try await r.w.clock.untilWaiting(base + 1)
+        r.w.clock.advance(by: .milliseconds(200))
+        try await waitFor { resizes() == 1 }
+        XCTAssertEqual(resizes(), 1, "解けた時に、その時の大きさを1通")
+    }
 }

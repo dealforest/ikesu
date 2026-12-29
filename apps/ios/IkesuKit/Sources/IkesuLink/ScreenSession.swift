@@ -83,6 +83,8 @@ import IkesuCore
     @ObservationIgnored private var current: (cols: Int, rows: Int)?   // 今の大きさ（分からない時は nil）
     @ObservationIgnored private var lastSent: (cols: Int, rows: Int)?
     @ObservationIgnored private var sizeWait: Task<Void, Never>?
+    /// 大きさを送るのを止めている（指の操作の途中。端末の大きさは、止めの間は変わらないので、その間は送る理由も無い）。解いた時に settleSizeWait を呼び直す
+    @ObservationIgnored private var sizeHeld = false
     @ObservationIgnored private var progressTimer: Task<Void, Never>?
     @ObservationIgnored private var scanner = NativeUiScanner()
     @ObservationIgnored private var filter = TerminalInputFilter()
@@ -195,6 +197,13 @@ import IkesuCore
         guard visible != on else { return }
         visible = on
         if on { openIfNeeded() }
+        settleSizeWait()
+    }
+
+    /// 大きさの送りを止める・解く（端末の止めと同じ知らせ。モデルの layoutHeld が変わる所の1か所から入る）。止めると、待ちを取り消す。解くと、今の大きさで判定し直す（止めの間に変わった大きさは、ここで送られる）
+    public func setSizeHeld(_ on: Bool) {
+        guard sizeHeld != on else { return }
+        sizeHeld = on
         settleSizeWait()
     }
 
@@ -652,7 +661,7 @@ import IkesuCore
     }
 
     private func settleSizeWait() {
-        let want = ScreenSizing.shouldSend(hasScreen: screenId != nil, displayable: displayable, visible: visible, current: current, lastSent: lastSent)
+        let want = !sizeHeld && ScreenSizing.shouldSend(hasScreen: screenId != nil, displayable: displayable, visible: visible, current: current, lastSent: lastSent)
         if !want {
             cancelSizeWait()
         } else if sizeWait == nil {
@@ -662,7 +671,7 @@ import IkesuCore
                 guard !Task.isCancelled, let self else { return }
                 self.sizeWait = nil
                 // 待ちの後で、もう一度同じ関数で決める
-                if ScreenSizing.shouldSend(hasScreen: self.screenId != nil, displayable: self.displayable, visible: self.visible, current: self.current, lastSent: self.lastSent) {
+                if !self.sizeHeld, ScreenSizing.shouldSend(hasScreen: self.screenId != nil, displayable: self.displayable, visible: self.visible, current: self.current, lastSent: self.lastSent) {
                     self.sendSizeNow()
                 }
             }
