@@ -236,21 +236,21 @@ import IkesuFeatures
         }
     }
 
-    /// 状態の1行は、選んだ内容の1行と同じ高さ以下（送った後のバーが、選んだ時より高くならない）。固定の時だけ比べる
-    func testStatusLineNoTallerThanSummaryWhenPinned() async throws {
+    /// 固定のバー全体の高さ: 送った後のバーが、選んだ内容がある時のバーより高くならない（バー全体の枠を比べる）
+    func testBarIsNoTallerAfterSendingThanWithSelectionWhenPinned() async throws {
         let (app, _, link, detail, voice) = try await openedDetail()
         let window = try mountBody(app, detail, voice, height: CGFloat(AnswerBar.pinHeight))
         defer { window.isHidden = true }
         detail.toggle(option: "o1")
-        let summary = await testMarkAppears("mark.decisions.summary", in: window)
-        let before = try XCTUnwrap(frameNow("mark.decisions.summary", in: window))
+        let summaryMark = await testMarkAppears("mark.decisions.summary", in: window)
+        _ = try XCTUnwrap(summaryMark)
+        let before = try XCTUnwrap(frameNow("mark.decisions.answerBar", in: window))
         detail.answer(voiceBusy: false)
         try await waitFor { link.sent.contains { $0.string("type") == "answer" } }
-        _ = try XCTUnwrap(summary)
-        let line = await testMarkAppears("mark.decisions.answerState", in: window)
-        let after = try XCTUnwrap(frameNow("mark.decisions.answerState", in: window))
-        XCTAssertNotNil(line)
-        XCTAssertLessThanOrEqual(after.height, before.height + 1, "状態の1行が、選んだ内容の1行より高くならない（送った後のバー）")
+        let answerStateMark = await testMarkAppears("mark.decisions.answerState", in: window)
+        _ = try XCTUnwrap(answerStateMark)
+        let after = try XCTUnwrap(frameNow("mark.decisions.answerBar", in: window))
+        XCTAssertLessThanOrEqual(after.height, before.height + 0.5, "送った後のバーが、選んだ時より高くならない（選んだ時 \(before.height)、送った後 \(after.height)）")
     }
 
     /// 最大の文字: 状態の1行が折れても、2つのボタンは枠の中に入り、重ならない（末尾の形）
@@ -262,10 +262,13 @@ import IkesuFeatures
         detail.toggle(option: "o1")
         detail.answer(voiceBusy: false)
         try await waitFor { link.sent.contains { $0.string("type") == "answer" } }
-        _ = await testMarkAppears("mark.decisions.answerState", in: window)
+        let answerStateMark = await testMarkAppears("mark.decisions.answerState", in: window)
+        _ = try XCTUnwrap(answerStateMark, "状態の1行が出ている（末尾の形）")
+        let line = try XCTUnwrap(frameNow("mark.decisions.answerState", in: window))
         let area = try XCTUnwrap(frameNow("test.area", in: window))
         let answer = try XCTUnwrap(frameNow("mark.decisions.answer", in: window))
         let later = try XCTUnwrap(frameNow("mark.decisions.later", in: window))
+        XCTAssertLessThanOrEqual(line.maxY, answer.minY + 0.5, "状態の1行は、2つのボタンの上の端より上にある")
         // 末尾は本文の中（スクロールの中）にあるので、縦は比べない。横に切れず、重ならない事を見る
         XCTAssertGreaterThanOrEqual(answer.minX, area.minX - 0.5, "回答するが左で切れない")
         XCTAssertLessThanOrEqual(answer.maxX, area.maxX + 0.5, "回答するが右で切れない")

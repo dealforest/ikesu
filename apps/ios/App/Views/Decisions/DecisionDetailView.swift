@@ -334,6 +334,7 @@ struct DecisionDetailView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
+        .background(TestMark(id: "mark.decisions.answerBar"))
     }
 
     /// 2つのボタン。入る幅なら横に並べ、入らなければ縦に並べる（バーと本文の末尾が、同じこの部品を使う）。glass は固定している時
