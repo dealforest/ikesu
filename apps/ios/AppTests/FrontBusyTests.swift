@@ -81,4 +81,103 @@ import IkesuFeatures
         try await waitFor { app.ui.showDecisions }
         XCTAssertTrue(app.ui.showDecisions, "前面になったら、一覧が出る")
     }
+
+    private func screenView(_ app: AppModel, _ m: ScreenModels) -> ScreenView {
+        ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
+                   files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
+                   touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
+    }
+
+    /// E14（続き）: PC のメニュー・長押しのメニューは、前に出ている物として数える。閉じると数えない
+    func testE14_menusCountAsFrontBusy() async throws {
+        let cover = PrivacyCoverWindow()
+        let app = makeApp(cover)
+        let m = ScreenModels(app: app)
+        windows.append(try mountForTest(screenView(app, m)))
+        try await waitFor { m.pickBusy != nil }
+        XCTAssertFalse(m.frontBusy, "何も出ていない時は、false")
+        m.touch.secondaryTap(col: 0, row: 0)   // PC のメニュー
+        XCTAssertTrue(m.frontBusy, "PC のメニューが出ている間は、前に出ている物")
+        m.touch.dismissMenu()
+        XCTAssertFalse(m.frontBusy, "閉じたら、数えない")
+        m.touch.longPress(col: 0, row: 0)   // 長押しのメニュー
+        XCTAssertTrue(m.frontBusy, "長押しのメニューが出ている間は、前に出ている物")
+        m.touch.dismissMenu()
+    }
+
+    /// E15（続き）: 設定のシート。出す → 閉じる途中（まだ出ている）→ 閉じ終わり（出ていない）
+    func testE15_settingsSheetCountsUntilItIsGone() async throws {
+        let cover = PrivacyCoverWindow()
+        let app = makeApp(cover)
+        let m = ScreenModels(app: app)
+        let window = try mountForTest(screenView(app, m))
+        windows.append(window)
+        let coverWindow = try mountForTest(Color.clear)
+        windows.append(coverWindow)
+        try await waitFor { m.pickBusy != nil }
+        XCTAssertFalse(FrontSurface.presenting(besides: coverWindow), "何も出ていない時は false")
+        app.ui.showSettings = true   // 設定を出す
+        try await waitFor { window.rootViewController?.presentedViewController != nil }
+        XCTAssertTrue(FrontSurface.presenting(besides: coverWindow), "設定のシートが出ている間は true")
+        app.closeSettings()
+        XCTAssertTrue(FrontSurface.presenting(besides: coverWindow), "閉じる途中（まだ出ている）も true")
+        try await waitFor { window.rootViewController?.presentedViewController == nil }
+        XCTAssertFalse(FrontSurface.presenting(besides: coverWindow), "閉じ終わった後は false")
+    }
+
+    /// E16（続き）: 幅で変わる。狭い幅（iPhone）は一覧がシートで出て、前に出ている物になる。広い幅（iPad）は一覧が画面の中に出て、シートは出ない。
+    /// どちらの幅が来るかは、端末の幅で決まる（iPhone の試験では狭い幅を、iPad の試験では広い幅を見る）
+    func testE16_requestOpensAsSheetOnlyWhenNarrow() async throws {
+        let cover = PrivacyCoverWindow()
+        let app = makeApp(cover)
+        try app.addMachine(machineOf("A"))
+        let models = ScreenModels(app: app)
+        let window = try mountForTest(RootView(app: app, cover: cover, models: models))
+        windows.append(window)
+        let coverWindow = try mountForTest(Color.clear)
+        windows.append(coverWindow)
+        defer { cover.hide() }
+        let narrow = window.traitCollection.horizontalSizeClass == .compact
+        try await waitFor { app.ui.compactWidth == narrow }   // 幅が決まるのを待つ（画面が入れる）
+        app.captureStateChanged(.inactive)
+        await app.scenePhaseChanged(.active)
+        app.requestDecisionsFromOutside()
+        try await waitFor { app.ui.showDecisions }
+        if narrow {
+            try await waitFor { FrontSurface.presenting(besides: coverWindow) }
+            XCTAssertTrue(FrontSurface.presenting(besides: coverWindow), "狭い幅: 一覧はシートで出て、前に出ている物")
+        } else {
+            for _ in 0..<200 { await Task.yield() }
+            XCTAssertFalse(FrontSurface.presenting(besides: coverWindow), "広い幅: 一覧は画面の中に出て、シートは出ない")
+        }
+    }
+
+    /// E17: 起動の配線（IkesuApp.wireFront）を呼ぶ前は、入口が無い。呼んだ後は、3つの入口と frontBusy がつながる。設定を出すと frontBusy は true
+    func testE17_wireFrontConnectsTheEntryAndFrontBusy() async throws {
+        OutsideEntry.openDecisions = nil
+        OutsideEntry.snooze = nil
+        OutsideEntry.fired = nil
+        let cover = PrivacyCoverWindow()
+        cover.attach(to: try testWindowScene())
+        defer { cover.hide() }
+        let app = makeApp(cover)
+        let m = ScreenModels(app: app)
+        XCTAssertNil(app.frontBusy, "配線の前は、frontBusy が無い")
+        XCTAssertNil(OutsideEntry.openDecisions, "配線の前は、入口が無い")
+        IkesuApp.wireFront(app, models: m, cover: cover)
+        XCTAssertNotNil(app.frontBusy)
+        XCTAssertNotNil(OutsideEntry.openDecisions)
+        XCTAssertNotNil(OutsideEntry.snooze)
+        XCTAssertNotNil(OutsideEntry.fired)
+        let window = try mountForTest(screenView(app, m))
+        windows.append(window)
+        try await waitFor { m.pickBusy != nil }
+        // 前の試験が残した出しっぱなしを片付けてから数える（同じ場面の窓に残っていると、答えが変わる）
+        for w in cover.window?.windowScene?.windows ?? [] where w !== cover.window { w.rootViewController?.dismiss(animated: false) }
+        try await waitFor { app.frontBusy?() == false }
+        XCTAssertEqual(app.frontBusy?(), false, "何も出ていない時は false")
+        app.ui.showSettings = true
+        try await waitFor { window.rootViewController?.presentedViewController != nil }
+        XCTAssertEqual(app.frontBusy?(), true, "設定を出すと true")
+    }
 }
