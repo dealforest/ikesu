@@ -258,7 +258,7 @@ struct MachineListSheet: View {
             Button(role: .destructive) {
                 confirm(p)
             } label: {
-                Text("切り替える")
+                Text("切り替える").foregroundStyle(Color.danger)   // OS の赤は、灰色の行の上で薄いため（ほかの危ない操作と同じ赤）
             }
             .accessibilityIdentifier("screen.machines.confirm")
             .background(TestMark(id: "mark.screen.machines.confirm"))
