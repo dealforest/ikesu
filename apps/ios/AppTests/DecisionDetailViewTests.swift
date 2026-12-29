@@ -2773,18 +2773,6 @@ import IkesuFeatures
         ])
     }
 
-    /// 読み上げの名前が一致する要素を、アクセシビリティの木（accessibilityElements と subviews）から探す。SwiftUI のボタンは UIKit の subviews に出ないことがあるので、木の両方をたどる
-    private func findAccessibilityElement(labeled label: String, in root: NSObject) -> NSObject? {
-        if root.isAccessibilityElement, root.accessibilityLabel == label { return root }
-        for child in root.accessibilityElements ?? [] {
-            if let object = child as? NSObject, let found = findAccessibilityElement(labeled: label, in: object) { return found }
-        }
-        for sub in (root as? UIView)?.subviews ?? [] {
-            if let found = findAccessibilityElement(labeled: label, in: sub) { return found }
-        }
-        return nil
-    }
-
     /// 見ている部品が、その外側の UIScrollView の見えている範囲に入っているか
     private func isInsideScrollView(_ view: UIView) -> Bool {
         var ancestor = view.superview
@@ -2823,27 +2811,51 @@ import IkesuFeatures
         XCTAssertTrue(none, "2種類・部品8つ未満は、目次を出さない")
     }
 
-    /// 押すと、そこへ飛ぶ: コメントの欄は最初は下にあって見えず、「コメント」を押すと見える範囲に入る（飛ぶだけ・動きは押した後）
-    func testOutlineCommentButtonScrollsTheCommentFieldIntoView() async throws {
+    /// 押すと、そこへ飛ぶ: コメントの見出しは最初は下にあって見えず、「コメント」を押すと、回答のバーと覆いを除いた見えている範囲に丸ごと入る
+    func testOutlineCommentButtonScrollsTheCommentHeadingFullyIntoView() async throws {
         let (app, _, _, panel, voice) = try await fixture([longItem("d0")])
         panel.open(id: app.store.items[0].id)
         let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice).frame(width: 380, height: 800))
         defer { window.isHidden = true }
         let shown = await testTextAppears("mark.decisions.outline.comment", equal: "コメント", in: window)
-        XCTAssertTrue(shown)
-        let textView = try XCTUnwrap(findTextView(in: window), "コメントの欄")
-        XCTAssertFalse(isInsideScrollView(textView), "押す前は、コメントの欄は見えている範囲の外")
-        let button = try XCTUnwrap(findAccessibilityElement(labeled: "コメント。その場所へ移動", in: window), "目次の「コメント」")
-        XCTAssertTrue(button.accessibilityActivate(), "読み上げの押す操作が届く")
-        var inside = false
-        for _ in 0..<50 where !inside {
-            try await Task.sleep(for: .milliseconds(100))
-            inside = isInsideScrollView(textView)
+        XCTAssertTrue(shown, "前提: 目次の「コメント」が出ている")
+        let button = await testElementAppears("decisions.outline.comment", in: window)
+        XCTAssertEqual(button?.accessibilityLabel, "コメント。その場所へ移動", "読み上げの名前は、飛ぶ先を言う")
+        func headingInside() -> Bool {
+            guard let body = visibleBodyRect("mark.decisions.comment.heading", in: window),
+                  let heading = frameNow("mark.decisions.comment.heading", in: window) else { return false }
+            return body.insetBy(dx: 0, dy: -0.01).contains(heading)   // 0.01pt は、枠の端数の分
         }
-        XCTAssertTrue(inside, "押した後は、コメントの欄が見える範囲に入る")
+        let hiddenBefore = await stableFor5Frames { !headingInside() }
+        XCTAssertTrue(hiddenBefore, "押す前は、コメントの見出しが見えている範囲の外")
+        let pressed = await testPress("decisions.outline.comment", in: window)
+        XCTAssertTrue(pressed, "読み上げと同じ道で、目次の「コメント」を押せる")
+        let inside = await stableFor5Frames { headingInside() }
+        XCTAssertTrue(inside, "押した後は、コメントの見出しが丸ごと見えている範囲に入る")
     }
 
-    /// 並べて入る時は横に並び、最大の文字では縦に折り返す（ViewThatFits）。目印の上端で比べる
+    /// 鍵がかかると目次は消え、その直後は出ない。認証し直して新しい一覧（鍵が無い）を受けると、また出る（計画 0.4 の 5）
+    func testOutlineGoesAwayWhenLockedAndComesBackAfterNewList() async throws {
+        let open = longItem("d0")
+        guard case .object(var lockedFields) = open else { return XCTFail("前提: 項目は object") }
+        lockedFields["locked"] = .bool(true)
+        let (app, _, link, panel, voice) = try await fixture([open])
+        panel.open(id: app.store.items[0].id)
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice).frame(width: 380, height: 800))
+        defer { window.isHidden = true }
+        let before = await testMarkAppears("mark.decisions.outline.comment", in: window)
+        XCTAssertNotNil(before, "前提: 目次が出ている")
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([.object(lockedFields)])])))
+        let locked = await testMarkAppears("mark.decisions.locked", in: window)
+        XCTAssertNotNil(locked, "前提: 鍵の知らせが出ている")
+        let goneAtOnce = await testMarkStaysAbsent("mark.decisions.outline.comment", for: .milliseconds(300), in: window)
+        XCTAssertTrue(goneAtOnce, "鍵がかかった直後から、目次は出ない")
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([open])])))
+        let back = await testMarkAppears("mark.decisions.outline.comment", in: window)
+        XCTAssertNotNil(back, "新しい一覧（鍵が無い）を受けたら、目次がまた出る")
+    }
+
+    /// 並べて入る時は横に並び、最大の文字では1つずつ縦に並ぶ（OutlineFlowLayout。入らなければ次の行へ折り返す）。目印の上端で比べる
     func testOutlineButtonsRowAtStandardAndStackAtLargestText() async throws {
         let (app, _, _, panel, voice) = try await fixture([longItem("d0")])
         panel.open(id: app.store.items[0].id)
