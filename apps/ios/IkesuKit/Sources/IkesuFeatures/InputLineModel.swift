@@ -30,14 +30,17 @@ import IkesuLink
         let mods = keys.pendingMods
         let typed = String(Character(inserted))
         // 送れた時だけ、欄から取り除く（挿入の前の文字に戻す）。送れなかった時は、文字も修飾キーも残す
+        var sent = false
         switch app.screen.input(KeyBytes.text(typed, mods: mods)) {
         case .sent:
             _ = keys.takeMods()
             text = previous
+            sent = true
         case .held, .failed:
             text = newText
         }
         previous = text
+        if sent { compositionChanged(false) }   // 欄の変換は、モデルが text を戻した時に消えた。待っていた話した文字を、戻した欄の末尾へ入れる
     }
 
     /// Enter と ⏎。**screen.input の戻り値だけを見る**: .sent → 入力欄を空にする。.held・.failed → 文字を残す（**progressing・menu・dialog を、ここで見ない**）。**知らせ（ScreenRouting.sendBlock の結果の failureText を app.showToast。.none の文 = 列に積めなかった）と、認証（app.unlockTapped()。認証の後に自動では送らない。K/ScreenActivity.kt:1229-1232）を出すかは、設計 6.7 の「送れなかった時の知らせと認証」の表の、入力欄の行**。
@@ -125,10 +128,11 @@ import IkesuLink
     public func fieldEditingBegan() { terminalChosen = false }   // どの欄でも、編集が始まった（HardwareKeyController が、始まりの知らせで呼ぶ）。terminalChosen = false
     public func terminalChosenByUser() { terminalChosen = true }   // 端末を選ぶ操作（HardwareKeyController.takeKeys が呼ぶ）。terminalChosen = true
     public func hardwareKeysStopped() { keys.hardwareStopped() }   // 部品が「送らない」に変わった（何か出た・操作できない・欄に書き始めた）。keys.hardwareStopped()
-    public func selectedMachineChanged(to source: String?) {   // text を空にし、前に見た文字も空にする。待っていた声の結果も捨てる
+    public func selectedMachineChanged(to source: String?) {   // text を空にし、前に見た文字も空にする。待っていた声の結果も捨てる（変換の途中の文字も消える）
         text = ""
         previous = ""
         held = nil
+        compositionChanged(false)   // 前の PC の文字は足さない（held を先に消してから）
     }
 
     // MARK: 内部
