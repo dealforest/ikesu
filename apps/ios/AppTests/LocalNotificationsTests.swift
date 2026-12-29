@@ -7,8 +7,12 @@ import IkesuFeatures
 @MainActor final class LocalNotificationsTests: XCTestCase {
     private var folder: URL!
 
+    /// 試験の前の3つの口（tearDown で戻す）
+    private var savedEntry: (openDecisions: (@MainActor () -> Void)?, snooze: (@MainActor () async -> Void)?, fired: (@MainActor () -> Void)?)?
+
     override func setUp() async throws {
         folder = try makeTempFolder()
+        savedEntry = (OutsideEntry.openDecisions, OutsideEntry.snooze, OutsideEntry.fired)
     }
 
     /// N1: 依頼の中身は、決めた物だけ（本文・音・カテゴリ・固定の識別子・10分の引き金）。ほかの項目は空・無し
@@ -80,9 +84,11 @@ import IkesuFeatures
     // MARK: 押された後の振る舞い（N5）。配線（wire）と、押された通知の振る舞い（perform）
 
     override func tearDown() async throws {
-        OutsideEntry.openDecisions = nil   // 試験の終わりに、3つの口を外す
-        OutsideEntry.snooze = nil
-        OutsideEntry.fired = nil
+        if let saved = savedEntry {         // 試験の終わりに、3つの口を試験の前の値へ戻す
+            OutsideEntry.openDecisions = saved.openDecisions
+            OutsideEntry.snooze = saved.snooze
+            OutsideEntry.fired = saved.fired
+        }
         try? FileManager.default.removeItem(at: folder)
     }
 

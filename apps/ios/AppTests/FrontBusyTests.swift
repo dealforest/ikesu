@@ -57,12 +57,14 @@ import IkesuFeatures
         for w in cover.windowScene?.windows ?? [] where w !== cover { w.rootViewController?.dismiss(animated: false) }
         try await waitFor { !FrontSurface.presenting(besides: cover) }
         XCTAssertFalse(FrontSurface.presenting(besides: cover), "何も出ていない時は false")
-        root.present(UIViewController(), animated: true)
-        try await waitFor { root.presentedViewController != nil }
+        var shown = false
+        root.present(UIViewController(), animated: true) { shown = true }   // 出し終わるのを待つ（出している途中に閉じない）
+        try await waitFor { shown }
         XCTAssertTrue(FrontSurface.presenting(besides: cover), "出ている間は true")
-        root.dismiss(animated: true)
+        var closed = false
+        root.dismiss(animated: true) { closed = true }
         XCTAssertTrue(FrontSurface.presenting(besides: cover), "閉じる操作の直後（閉じている途中）も true")
-        try await waitFor { root.presentedViewController == nil }
+        try await waitFor { closed }
         XCTAssertFalse(FrontSurface.presenting(besides: cover), "閉じ終わった後は false")
     }
 
@@ -181,19 +183,32 @@ import IkesuFeatures
         let cover = PrivacyCoverWindow()
         let app = makeApp(cover)
         let m = ScreenModels(app: app)
+        app.start()                          // 起動（外から開く要求は、起動の後でないと受けない）
+        try app.addMachine(machineOf("A"))   // 一覧を開ける（PC が0台では、外から開く要求は捨てられる）
+        app.captureStateChanged(.inactive)
+        await app.scenePhaseChanged(.active)
         let window = try mountForTest(screenView(app, m))
         windows.append(window)
         let coverWindow = try mountForTest(Color.clear)
         windows.append(coverWindow)
+        app.frontBusy = { FrontSurface.presenting(besides: coverWindow) }   // 本番（wireFront）と同じく、窓に出ている物で前に出ている物を数える
         try await waitFor { m.pickBusy != nil }
         XCTAssertFalse(FrontSurface.presenting(besides: coverWindow), "何も出ていない時は false")
         app.ui.showSettings = true   // 設定を出す
         try await waitFor { window.rootViewController?.presentedViewController != nil }
+        try await waitFor { window.rootViewController?.presentedViewController?.transitionCoordinator == nil }   // 出し終わるのを待つ（出している途中に閉じない）
         XCTAssertTrue(FrontSurface.presenting(besides: coverWindow), "設定のシートが出ている間は true")
         app.closeSettings()
         XCTAssertTrue(FrontSurface.presenting(besides: coverWindow), "閉じる途中（まだ出ている）も true")
+        app.requestDecisionsFromOutside()   // 閉じかけに来た外から開く要求
         try await waitFor { window.rootViewController?.presentedViewController == nil }
         XCTAssertFalse(FrontSurface.presenting(besides: coverWindow), "閉じ終わった後は false")
+        for _ in 0..<200 { await Task.yield() }
+        XCTAssertFalse(app.ui.showDecisions, "閉じかけに来た要求は、閉じ終わった後に一覧を出さない")
+        app.requestDecisionsFromOutside()   // 対照: 閉じ終わった後の要求は、一覧を出す（これが出ないなら、上の「出ない」は何も確かめていない）
+        await app.scenePhaseChanged(.active)   // 前面へ戻る道（Lifecycle が要求を消費する）
+        await settle()
+        XCTAssertTrue(app.ui.showDecisions, "対照: 閉じ終わった後の要求は、一覧を出す（canOpen \(app.canOpenDecisionsFromOutside)・covered \(app.covered)・host \(app.overlayHost)・settings \(app.ui.showSettings)）")
     }
 
     /// E16（続き）: 幅で変わる。狭い幅（iPhone）は一覧がシートで出て、前に出ている物になる。広い幅（iPad）は一覧が画面の中に出て、シートは出ない。
@@ -225,6 +240,8 @@ import IkesuFeatures
 
     /// E17: 起動の配線（IkesuApp.wireFront）を呼ぶ前は、入口が無い。呼んだ後は、3つの入口と frontBusy がつながる。設定を出すと frontBusy は true
     func testE17_wireFrontConnectsTheEntryAndFrontBusy() async throws {
+        let saved = (OutsideEntry.openDecisions, OutsideEntry.snooze, OutsideEntry.fired)
+        defer { (OutsideEntry.openDecisions, OutsideEntry.snooze, OutsideEntry.fired) = saved }   // 3つの口は、元の値へ戻す
         OutsideEntry.openDecisions = nil
         OutsideEntry.snooze = nil
         OutsideEntry.fired = nil

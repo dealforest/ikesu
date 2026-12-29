@@ -463,7 +463,9 @@ final class LifecycleTests: XCTestCase {
 
         // 1件だけの時: 詳細は開かず、一覧が出る（panel.detail は nil のまま）
         let (one, w1) = startedApp()
-        _ = try await addOperable(one, w1, machineOf("B"))
+        let oneLink = try await addOperable(one, w1, machineOf("B"))
+        oneLink.emit(.message(jmsg("snapshot", ["decisions": .array([item("d1")])])))   // 本当に1件を受けてから開く
+        try await waitFor { one.store.items.count == 1 }
         one.sceneAttached(capture: .inactive)
         await one.scenePhaseChanged(.active)
         let onePanel = DecisionsPanelModel(app: one)

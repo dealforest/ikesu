@@ -1539,25 +1539,28 @@ import IkesuProtocol
         let shown = await testMarkAppears("mark.decisions.remind", in: window)
         XCTAssertNotNil(shown, "（前提）詳細の「10分後」が窓に出ている")
 
-        /// 外付けのキーを1打ずつ、今の持ち主へ渡す（欄にカーソルがあれば文字として入れる）
-        func pressOneByOne(_ label: String) {
-            for (chars, usage) in [(" ", UIKeyboardHIDUsage.keyboardSpacebar), ("\r", .keyboardReturnOrEnter), ("a", .keyboardA)] {
+        /// 外付けのキーを1打ずつ、今の持ち主へ渡す。押したままの間（くり返しの間）も待つ。欄にカーソルがあれば、空白と a は欄の文字として入れ、Return は欄へ送るだけ
+        func pressOneByOne(_ keys: [(String, UIKeyboardHIDUsage)] = [(" ", .keyboardSpacebar), ("\r", .keyboardReturnOrEnter), ("a", .keyboardA)]) async {
+            for (chars, usage) in keys {
                 if let field = firstResponder() as? UITextField {
-                    if chars != "\r" { field.insertText(chars) }
-                    continue
+                    // 欄: 文字は欄へ入れ、Return は欄の「確定」の道へ送る（UIKit の押下の道を欄へ渡すと、試験の中で転送が回り続けて落ちる）
+                    if chars == "\r" { field.sendActions(for: .editingDidEndOnExit) } else { field.insertText(chars) }
+                } else {
+                    let target = firstResponder() ?? frontmost()
+                    let press: Set<UIPress> = [FakeKeyPress(key: fakeKey(chars, usage: usage))]
+                    target?.pressesBegan(press, with: nil)
+                    try? await Task.sleep(for: .milliseconds(400))   // 押し続けている間（くり返しの間隔より長い）
+                    target?.pressesEnded(press, with: nil)
                 }
-                let target = firstResponder() ?? frontmost()
-                let press: Set<UIPress> = [FakeKeyPress(key: fakeKey(chars, usage: usage))]
-                target?.pressesBegan(press, with: nil)
-                target?.pressesEnded(press, with: nil)
+                await settle()
             }
         }
-        /// 「10分後」の動き（準備を呼んだ回数）。押されていれば、1回以上になる
-        func remindMoves() -> Int { world.reminders.calls.filter { $0 == "prepare" }.count }
+        /// 「10分後」に届いた、準備・追加・取り消しの全部の数（押されていれば1回以上になる）
+        func remindMoves() -> Int { world.reminders.calls.count }
 
         // 1. 端末を選んでいる（setUp で選んだまま）
         let sent0 = inputCount(pcA)
-        pressOneByOne("端末を選んでいる")
+        await pressOneByOne()
         await settle()
         XCTAssertEqual(remindMoves(), 0, "端末を選んでいる: 外付けのキーで「10分後」が動かない")
         XCTAssertGreaterThan(inputCount(pcA), sent0, "端末を選んでいる: 同じ打鍵は PC へ届く（キーの持ち主は画面）")
@@ -1567,13 +1570,18 @@ import IkesuProtocol
         window.makeKey()
         XCTAssertTrue(field.becomeFirstResponder(), "（前提）欄にカーソルが入る")
         try await waitFor { field.isFirstResponder }
-        pressOneByOne("欄を編集している")
+        let sentEditing = inputCount(pcA)
+        await pressOneByOne([(" ", .keyboardSpacebar), ("a", .keyboardA)])   // 欄の文字
         await settle()
         XCTAssertEqual(remindMoves(), 0, "欄を編集している: 外付けのキーで「10分後」が動かない")
+        XCTAssertEqual(inputCount(pcA), sentEditing, "欄を編集している: 欄の打鍵は PC へ届かない")
+        await pressOneByOne([("\r", .keyboardReturnOrEnter)])   // 欄の Return。端末の入力欄の Return は、欄の送信（PC へ行く）。「10分後」へは行かない
+        await settle()
+        XCTAssertEqual(remindMoves(), 0, "欄を編集している: Return でも「10分後」が動かない")
 
         // 3. 欄を閉じた直後（カーソルは無く、端末も選んでいない）
         XCTAssertTrue(field.resignFirstResponder(), "（前提）編集を終える")
-        pressOneByOne("欄を閉じた直後")
+        await pressOneByOne()
         await settle()
         XCTAssertEqual(remindMoves(), 0, "欄を閉じた直後: 外付けのキーで「10分後」が動かない")
         XCTAssertFalse(app.reminders.asking, "（対照）どの時も、聞いている状態にならない")
