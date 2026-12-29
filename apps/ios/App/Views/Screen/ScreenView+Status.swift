@@ -24,18 +24,12 @@ extension ScreenView {
         .overlay(alignment: .bottom) {
             // 下の端の重ね（端末の枠の中。上の帯・下の段へは出ない）。上から: 途中の文字 → 送っている間の文 → 取得中・知らせ
             // 知らせと取得中は、候補を選ぶ ViewThatFits の外に置く（候補が替わって「キャンセル」を作り直さない）。途中の文字と進みは、残りの高さで候補を選ぶ
-            // 上限は普段は端末の半分。知らせと取得中だけで半分を超える時は、端末の上端まで使う
-            let half = terminalHeight / 2
-            let cap = noticeHeight > half ? terminalHeight : half
-            let gap: CGFloat = noticeHeight > 0 ? 6 : 0
-            VStack(spacing: 0) {
+            NoticeStackLayout {
                 lowerLines
-                    .frame(height: terminalHeight > 0 ? max(0, cap - noticeHeight - gap) : nil, alignment: .bottom)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 NoticeLayer(app: app, host: .root)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { noticeHeight = $0 }
-                    .padding(.top, gap)
+                    .padding(8)   // 端末の縁から 8pt
             }
-            .frame(height: terminalHeight > 0 ? cap : nil, alignment: .bottom)
         }
     }
 
