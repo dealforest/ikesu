@@ -152,7 +152,7 @@ import IkesuLink
         connections.setMachines(list)
     }
 
-    /// internal。**登録の一覧を変える、ただ1つの道**（設計 7.6「PC を消す・置き換える」）。(1) 置き換え後の一覧を作る。(2) 保存する（1回だけ。投げたら、ここで投げて何も変えない）。
+    /// internal。**登録の一覧の中身（足す・消す・置き換え）を変える、ただ1つの道**（設計 7.6「PC を消す・置き換える」）。並べ替えは moveMachines（中身は変えない）。(1) 置き換え後の一覧を作る。(2) 保存する（1回だけ。投げたら、ここで投げて何も変えない）。
     /// 一覧をまだ読めていない間: 先に load() をやり直す。読めたら、その一覧を一時の値として持ち、(1) をその一覧から作り直す。読めなければ preserveUnreadable()（投げたら失敗）の後で保存する。
     /// 保存に成功して初めて、一覧・接続・「読めていない」の印・帯を変える。(3) 消える登録ごとに connections.lock(source:reason: .machineRemoved)。(4) machines を入れ替えて connections.setMachines。(5) 消えた登録の store.remove。(6) 今見ている PC を選び直す
     func forget(machineIds: [String], adding: Machine?) throws {
