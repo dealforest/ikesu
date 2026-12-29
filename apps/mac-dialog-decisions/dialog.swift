@@ -358,15 +358,62 @@ final class FirstClickTextView: NSTextView {
   }
 }
 
-// A non-activating panel becomes key (without activating the process) when
-// the clicked view asks for it, so every view in the panel does: after any
-// click inside, Esc / ⌘↩ / ⌘1… reach the panel.
-//
-// Showing a panel does not activate the process. Explicit window selection
-// (click, Dock, app switcher or Mission Control) may activate it for input.
-final class KeyPanel: NSPanel {
+// Showing a panel in front while the app is inactive temporarily enables
+// `.nonactivatingPanel` so it can accept keyboard shortcuts (Esc / ⌘↩ / ⌘1…)
+// without activating the process. Once the panel resigns key, another app
+// activates, or the user selects/clicks it, `.nonactivatingPanel` is removed
+// so Mission Control / Exposé / All Applications treat it as a normal window
+// that activates the app and rises above other apps.
+class KeyPanel: NSPanel {
   override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { true }
+  private var isOrderingFront = false
+  var isAppActive: () -> Bool = { NSApp.isActive }
+  var isSelfFrontmost: () -> Bool = {
+    NSWorkspace.shared.frontmostApplication?.processIdentifier
+      == ProcessInfo.processInfo.processIdentifier
+  }
+  var activateApp: () -> Void = { NSApp.activate(ignoringOtherApps: true) }
+
+  func disableNonActivating() {
+    if styleMask.contains(.nonactivatingPanel) {
+      styleMask.remove(.nonactivatingPanel)
+    }
+  }
+
+  func presentInFrontWithoutActivating() {
+    guard !isOrderingFront else { return }
+    if isAppActive() {
+      disableNonActivating()
+      raiseAndFocus()
+      return
+    }
+    isOrderingFront = true
+    defer { isOrderingFront = false }
+    if !styleMask.contains(.nonactivatingPanel) {
+      styleMask.insert(.nonactivatingPanel)
+    }
+    orderFrontRegardless()
+    makeKey()
+  }
+
+  func raiseAndFocus() {
+    guard !isOrderingFront else { return }
+    isOrderingFront = true
+    defer { isOrderingFront = false }
+    disableNonActivating()
+    makeKeyAndOrderFront(nil)
+    orderFrontRegardless()
+    if canBecomeMain { makeMain() }
+  }
+
+  func orderFrontIfActive() {
+    guard !isOrderingFront, isAppActive() else { return }
+    isOrderingFront = true
+    defer { isOrderingFront = false }
+    orderFrontRegardless()
+  }
+
   private static func enclosingPlayerView(for view: NSView?) -> AVPlayerView? {
     var cur = view
     while let v = cur {
@@ -395,13 +442,11 @@ final class KeyPanel: NSPanel {
     if event.type == .leftMouseDown {
       (delegate as? DialogController)?.noteVideo(at: event.locationInWindow)
       (delegate as? DecisionInboxWindow)?.selectedController?.noteVideo(at: event.locationInWindow)
-    }
-    if event.type == .leftMouseDown,
-      NSWorkspace.shared.frontmostApplication?.processIdentifier
-        != ProcessInfo.processInfo.processIdentifier
-    {
-      NSApp.activate(ignoringOtherApps: true)
-      makeKey()
+      disableNonActivating()
+      if !isAppActive() || !isSelfFrontmost() {
+        activateApp()
+      }
+      raiseAndFocus()
     }
     super.sendEvent(event)
   }
@@ -1073,6 +1118,21 @@ final class DialogController: NSObject, NSWindowDelegate {
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     later()
     return false
+  }
+
+  func windowDidBecomeKey(_ notification: Notification) {
+    guard (notification.object as? NSWindow) === panel else { return }
+    panel.orderFrontIfActive()
+  }
+
+  func windowDidBecomeMain(_ notification: Notification) {
+    guard (notification.object as? NSWindow) === panel else { return }
+    panel.orderFrontIfActive()
+  }
+
+  func windowDidResignKey(_ notification: Notification) {
+    guard (notification.object as? NSWindow) === panel else { return }
+    panel.disableNonActivating()
   }
 
   // At least one row of cards stays visible, but never more than a third of the window.
@@ -1811,7 +1871,7 @@ final class DialogController: NSObject, NSWindowDelegate {
     mediaColumn(wide ? (video + VideoLook.gutter) / width : 0.32)
     panel = KeyPanel(
       contentRect: NSRect(x: 0, y: 0, width: width, height: 400),
-      styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
+      styleMask: [.titled, .closable, .resizable],
       backing: .buffered, defer: false)
     panel.title = spec.window_title
     panel.contentView = root
@@ -1820,7 +1880,7 @@ final class DialogController: NSObject, NSWindowDelegate {
     panel.hidesOnDeactivate = false
     panel.isFloatingPanel = false
     panel.becomesKeyOnlyIfNeeded = false
-    panel.collectionBehavior = [.moveToActiveSpace]
+    panel.collectionBehavior = [.moveToActiveSpace, .managed]
     panel.minSize = NSSize(width: 720, height: 260)
     // Size: as tall as the content needs at the real width, capped to 85% of
     // the screen (the premise scrolls; the buttons never leave the window).
@@ -1901,16 +1961,15 @@ final class DialogController: NSObject, NSWindowDelegate {
 
   // A panel that is frontmost takes keyboard input at once, so ⌘1… and ⌘↩
   // work without a click (2026-11-09). A panel placed behind others does not.
-  // The panel is non-activating, so it becomes the keyboard target without
-  // activating the process; macOS no longer lets a background app activate
-  // itself, and this keeps the user's app from being pushed back.
+  // When the app is inactive, `.nonactivatingPanel` is inserted temporarily so
+  // it can take key focus without activating the process, and cleared on resign
+  // key / deactivation / explicit selection so Mission Control treats it normally.
   func takeInput() {
     if embeddedInHost {
       onFrontRequest?(self)
       return
     }
-    panel.orderFrontRegardless()
-    panel.makeKey()
+    panel.presentInFrontWithoutActivating()
   }
 
   func show(placement: PanelPlacement? = nil) {

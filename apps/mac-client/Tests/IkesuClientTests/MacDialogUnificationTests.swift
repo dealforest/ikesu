@@ -672,4 +672,278 @@ final class MacDialogUnificationTests: XCTestCase {
         XCTAssertEqual(restored.cards[1].choicePopup?.titleOfSelectedItem, "6時間")
         restored.close()
     }
+
+    @MainActor
+    func testKeyPanelFocusOrderingAndCoveredInboxPlacement() throws {
+        final class SpyKeyPanel: KeyPanel {
+            var events: [String] = []
+            var fakeVisible = false
+            var simulateDelegateOnKey = false
+            var simulateDelegateOnMain = false
+
+            override var isVisible: Bool { fakeVisible }
+
+            override func makeKeyAndOrderFront(_ sender: Any?) {
+                events.append("makeKeyAndOrderFront")
+                if simulateDelegateOnKey {
+                    let note = Notification(name: NSWindow.didBecomeKeyNotification, object: self)
+                    (delegate as? DecisionInboxWindow)?.windowDidBecomeKey(note)
+                    (delegate as? DialogController)?.windowDidBecomeKey(note)
+                }
+            }
+
+            override func orderFrontRegardless() {
+                events.append("orderFrontRegardless")
+            }
+
+            override func makeMain() {
+                events.append("makeMain")
+                if simulateDelegateOnMain {
+                    let note = Notification(name: NSWindow.didBecomeMainNotification, object: self)
+                    (delegate as? DecisionInboxWindow)?.windowDidBecomeMain(note)
+                    (delegate as? DialogController)?.windowDidBecomeMain(note)
+                }
+            }
+
+            override func makeKey() {
+                events.append("makeKey")
+            }
+
+            override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
+                events.append("orderBelow:\(otherWin)")
+            }
+
+            override func orderOut(_ sender: Any?) {
+                fakeVisible = false
+                events.append("orderOut")
+            }
+        }
+
+        func makeController(id: String) throws -> DialogController {
+            let specJSON = """
+            {
+              "kind": "ask",
+              "window_title": "Focus Test \(id)",
+              "title": "フォーカス試験 \(id)",
+              "options": [{"id": "ok", "label": "OK"}],
+              "multi_select": false,
+              "allow_text": false
+            }
+            """
+            let spec = try JSONDecoder().decode(DialogSpec.self, from: Data(specJSON.utf8))
+            let c = DialogController(spec: spec, specPath: "/tmp/ikesu-focus-\(id).json")
+            c.onEmit = { _ in }
+            c.build()
+            return c
+        }
+
+        func clickEvent(window: NSWindow) -> NSEvent {
+            NSEvent.mouseEvent(
+                with: .leftMouseDown,
+                location: NSPoint(x: 20, y: 20),
+                modifierFlags: [],
+                timestamp: 0,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: 1,
+                clickCount: 1,
+                pressure: 1
+            )!
+        }
+
+        // Default DecisionInboxWindow starts WITHOUT .nonactivatingPanel and WITH .managed.
+        let defaultInbox = DecisionInboxWindow()
+        XCTAssertFalse(defaultInbox.panel.styleMask.contains(.nonactivatingPanel))
+        XCTAssertTrue(defaultInbox.panel.collectionBehavior.contains(.managed))
+        XCTAssertTrue(defaultInbox.panel.collectionBehavior.contains(.moveToActiveSpace))
+        XCTAssertEqual(defaultInbox.panel.level, .normal)
+
+        let spy = SpyKeyPanel(
+            contentRect: NSRect(x: 0, y: 0, width: Look.width + DecisionInboxWindow.sidebarWidth, height: 600),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let inbox = DecisionInboxWindow(panel: spy)
+
+        XCTAssertFalse(spy.styleMask.contains(.nonactivatingPanel))
+        XCTAssertTrue(spy.collectionBehavior.contains(.managed))
+        XCTAssertEqual(spy.level, .normal)
+
+        var active = false
+        var selfFrontmost = false
+        var activateCalls = 0
+        spy.isAppActive = { active }
+        spy.isSelfFrontmost = { selfFrontmost }
+        spy.activateApp = { activateCalls += 1 }
+        spy.simulateDelegateOnKey = true
+        spy.simulateDelegateOnMain = true
+
+        // 1. Clicking while app is inactive removes .nonactivatingPanel, activates AND raises/focuses (without recursive orderFront).
+        spy.styleMask.insert(.nonactivatingPanel)
+        spy.events.removeAll()
+        spy.sendEvent(clickEvent(window: spy))
+        XCTAssertFalse(spy.styleMask.contains(.nonactivatingPanel))
+        XCTAssertEqual(activateCalls, 1)
+        XCTAssertEqual(spy.events, ["makeKeyAndOrderFront", "orderFrontRegardless", "makeMain"])
+
+        // 2. Clicking while app is ALREADY active (e.g. behind Ikesu main window) still raises/focuses without re-activating.
+        active = true
+        selfFrontmost = true
+        activateCalls = 0
+        spy.events.removeAll()
+        spy.sendEvent(clickEvent(window: spy))
+        XCTAssertFalse(spy.styleMask.contains(.nonactivatingPanel))
+        XCTAssertEqual(activateCalls, 0)
+        XCTAssertEqual(spy.events, ["makeKeyAndOrderFront", "orderFrontRegardless", "makeMain"])
+
+        // 3. windowDidBecomeKey / windowDidBecomeMain raise only when app is active and object matches panel.
+        let otherWindow = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+        active = false
+        spy.events.removeAll()
+        inbox.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: spy))
+        inbox.windowDidBecomeMain(Notification(name: NSWindow.didBecomeMainNotification, object: spy))
+        XCTAssertTrue(spy.events.isEmpty)
+
+        active = true
+        inbox.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: otherWindow))
+        inbox.windowDidBecomeMain(Notification(name: NSWindow.didBecomeMainNotification, object: otherWindow))
+        XCTAssertTrue(spy.events.isEmpty)
+
+        inbox.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: spy))
+        inbox.windowDidBecomeMain(Notification(name: NSWindow.didBecomeMainNotification, object: spy))
+        XCTAssertEqual(spy.events, ["orderFrontRegardless", "orderFrontRegardless"])
+
+        // windowDidResignKey immediately removes .nonactivatingPanel (ignores unrelated windows).
+        spy.styleMask.insert(.nonactivatingPanel)
+        inbox.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: otherWindow))
+        XCTAssertTrue(spy.styleMask.contains(.nonactivatingPanel))
+        inbox.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: spy))
+        XCTAssertFalse(spy.styleMask.contains(.nonactivatingPanel))
+
+        // 4. DialogController starts WITHOUT .nonactivatingPanel and WITH .managed, and obeys active-only ordering + resign key cleanup.
+        let standalone = try makeController(id: "standalone")
+        XCTAssertFalse(standalone.panel.styleMask.contains(.nonactivatingPanel))
+        XCTAssertTrue(standalone.panel.collectionBehavior.contains(.managed))
+        XCTAssertEqual(standalone.panel.level, .normal)
+        let standaloneSpy = SpyKeyPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        var standaloneActive = false
+        standaloneSpy.isAppActive = { standaloneActive }
+        standalone.panel = standaloneSpy
+        standaloneSpy.delegate = standalone
+        standalone.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: standaloneSpy))
+        standalone.windowDidBecomeMain(Notification(name: NSWindow.didBecomeMainNotification, object: standaloneSpy))
+        XCTAssertTrue(standaloneSpy.events.isEmpty)
+
+        // takeInput() while inactive temporarily inserts .nonactivatingPanel, orders front, and makes key.
+        standalone.takeInput()
+        XCTAssertTrue(standaloneSpy.styleMask.contains(.nonactivatingPanel))
+        XCTAssertEqual(standaloneSpy.events, ["orderFrontRegardless", "makeKey"])
+
+        // Resigning key clears .nonactivatingPanel immediately.
+        standalone.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: standaloneSpy))
+        XCTAssertFalse(standaloneSpy.styleMask.contains(.nonactivatingPanel))
+
+        standaloneSpy.events.removeAll()
+        standaloneActive = true
+        standalone.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: standaloneSpy))
+        standalone.windowDidBecomeMain(Notification(name: NSWindow.didBecomeMainNotification, object: standaloneSpy))
+        XCTAssertEqual(standaloneSpy.events, ["orderFrontRegardless", "orderFrontRegardless"])
+        standalone.close()
+
+        // 5. Already-open visible inbox placement rules.
+        active = false
+        selfFrontmost = false
+        activateCalls = 0
+        let c1 = try makeController(id: "1")
+        let c2 = try makeController(id: "2")
+        let c3 = try makeController(id: "3")
+        let c4 = try makeController(id: "4")
+
+        // Auto-open in front while inactive temporarily inserts .nonactivatingPanel, orders front, and makes key without activating NSApp.
+        spy.events.removeAll()
+        inbox.add(key: "1", controller: c1, selectIfEmpty: true, bringToFront: false, placement: nil)
+        spy.fakeVisible = true
+        XCTAssertEqual(activateCalls, 0)
+        XCTAssertTrue(spy.styleMask.contains(.nonactivatingPanel))
+        XCTAssertEqual(spy.events, ["orderFrontRegardless", "makeKey"])
+
+        // Resign key clears .nonactivatingPanel so Mission Control / All Applications treats the window as activating.
+        inbox.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: spy))
+        XCTAssertFalse(spy.styleMask.contains(.nonactivatingPanel))
+
+        // Covered inbox (`placement.behind == nil`) inserts .nonactivatingPanel, raises & takes key WITHOUT activating NSApp.
+        spy.events.removeAll()
+        inbox.add(
+            key: "2",
+            controller: c2,
+            selectIfEmpty: true,
+            bringToFront: false,
+            placement: PanelPlacement(behind: nil, reason: "all_panels_covered", openPanels: 1, coveredPanels: 1)
+        )
+        XCTAssertEqual(activateCalls, 0)
+        XCTAssertTrue(spy.styleMask.contains(.nonactivatingPanel))
+        XCTAssertEqual(spy.events, ["orderFrontRegardless", "makeKey"])
+
+        // Background placement (`placement.behind != nil`) clears .nonactivatingPanel and does NOT raise or steal key focus.
+        spy.events.removeAll()
+        inbox.add(
+            key: "3",
+            controller: c3,
+            selectIfEmpty: true,
+            bringToFront: false,
+            placement: PanelPlacement(behind: 99, reason: "panel_in_front", openPanels: 1, coveredPanels: 0)
+        )
+        XCTAssertFalse(spy.styleMask.contains(.nonactivatingPanel))
+        XCTAssertTrue(spy.events.isEmpty)
+
+        // Initial background placement (`placement.behind != nil`) does NOT leave .nonactivatingPanel set.
+        let bgSpy = SpyKeyPanel(
+            contentRect: NSRect(x: 0, y: 0, width: Look.width + DecisionInboxWindow.sidebarWidth, height: 600),
+            styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        bgSpy.isAppActive = { false }
+        let bgInbox = DecisionInboxWindow(panel: bgSpy)
+        let bgC = try makeController(id: "bg")
+        bgInbox.add(
+            key: "bg",
+            controller: bgC,
+            selectIfEmpty: true,
+            bringToFront: false,
+            placement: PanelPlacement(behind: 77, reason: "panel_in_front", openPanels: 1, coveredPanels: 0)
+        )
+        XCTAssertFalse(bgSpy.styleMask.contains(.nonactivatingPanel))
+        XCTAssertEqual(bgSpy.events, ["orderBelow:77"])
+        bgInbox.remove(key: "bg")
+        bgC.close()
+
+        // No placement passed on already-visible inbox does NOT raise or steal key focus.
+        spy.events.removeAll()
+        inbox.add(key: "4", controller: c4, selectIfEmpty: true, bringToFront: false, placement: nil)
+        XCTAssertTrue(spy.events.isEmpty)
+
+        // bringToFront removes .nonactivatingPanel and uses raiseAndFocus() (makeKeyAndOrderFront + orderFrontRegardless + makeMain).
+        spy.styleMask.insert(.nonactivatingPanel)
+        active = true
+        spy.events.removeAll()
+        inbox.bringToFront(selecting: "2")
+        XCTAssertFalse(spy.styleMask.contains(.nonactivatingPanel))
+        XCTAssertEqual(inbox.selectedKey, "2")
+        XCTAssertEqual(spy.events, ["makeKeyAndOrderFront", "orderFrontRegardless", "makeMain"])
+
+        for key in inbox.orderedKeys {
+            inbox.remove(key: key)
+        }
+        c1.close()
+        c2.close()
+        c3.close()
+        c4.close()
+    }
 }
