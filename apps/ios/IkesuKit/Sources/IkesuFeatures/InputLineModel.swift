@@ -111,6 +111,7 @@ import IkesuLink
     /// 声の文字を欄の末尾に足す（欄の文字と、前に見た文字と、声で足した全文をそろえる）
     private func addSpoken(_ spoken: String) {
         keys.cancelPendingSubmit()   // ⏎ を押している最中に、変換が決まって文が足されても、離した時に確かめていない文字を送らない
+        if text != previous { lastSpoken = nil }   // 欄が直接書き換えられていた（changed が来る前）: 前の声の全文は、もう欄の続きではない
         text += spoken
         previous = text
         lastSpoken = (lastSpoken ?? "") + spoken

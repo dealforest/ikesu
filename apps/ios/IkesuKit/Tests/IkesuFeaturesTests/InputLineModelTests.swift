@@ -522,6 +522,16 @@ import IkesuFeatures
         XCTAssertNil(f.line.lastSpoken)
     }
 
+    /// 欄が、知らせ（changed）の前に書き換えられていても、次の声の文は前の全文に続けない（全文は「後」だけ）
+    func testSpokenTextIsNotContinuedWhenFieldWasRewrittenBeforeNextSpeech() async throws {
+        let f = try await operable()
+        f.line.restore("前")
+        f.line.text = "修正"
+        f.line.restore("後")
+        XCTAssertEqual(f.line.text, "修正後", "欄は書き換えた後に足す")
+        XCTAssertEqual(f.line.lastSpoken, "後", "前の声の文は、もう重ねに出さない")
+    }
+
     /// 送れた時は、全文も消える（欄は空）
     func testSpokenTextIsClearedWhenSent() async throws {
         let f = try await operable()
