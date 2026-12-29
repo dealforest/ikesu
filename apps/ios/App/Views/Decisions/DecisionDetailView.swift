@@ -27,7 +27,6 @@ struct DecisionDetailView: View {
             cursor = range.upperBound
         }
         result += AttributedString(String(text[cursor...]))
-        result.languageIdentifier = "ja"   // 語の途中で折っても原文に無い「-」を足さない（コマンドと同じ印）
         return result
     }
 
@@ -211,7 +210,7 @@ struct DecisionDetailView: View {
         Label("注意", systemImage: "exclamationmark.triangle").font(.footnote.bold()).foregroundStyle(.red)
     }
 
-    /// 折り返しの言語を、コマンドの原文に付ける。日本語の言語にすると、単語の途中で折っても原文に無い「-」を足さない（写真で確かめた）
+    /// 折り返しの言語を、コマンドの原文に付ける。日本語の言語にすると、単語の途中で折っても原文に無い「-」を足さない（写真で確かめた）。承認する中身だけに付ける。題・本文には付けない（ほかの言語の字の形が変わるため）
     static func languageTagged(_ text: String) -> AttributedString {
         var attributed = AttributedString(text)
         attributed.languageIdentifier = "ja"
