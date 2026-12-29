@@ -205,11 +205,11 @@ struct ExtraKeyButton: View {
             .minimumScaleFactor(minScale)   // 狭い列の CTRL・BKSP を、2行にしない・途中で切らない
             .background(TestMark(id: "mark.keylabel.\(key.label)", text: "\(minScale)"))   // 文字の描いた幅（試験で、待っている時と同じ広さかを見る）と、縮める割合（試験で照合）
             .frame(maxWidth: .infinity, minHeight: (low ? 40 : 44) - 2 * inset)   // 塗りの高さ。当たりは下の padding で 44 になる
-            .foregroundStyle(pending ? Color.black : Color.primary)
+            .foregroundStyle(pending ? Color.onAccent : Color.primary)
             .background(RoundedRectangle(cornerRadius: GlassShape.key).fill(fill(pending: pending, key: key)))
             .overlay(alignment: .bottom) {
                 if pending {   // 待っている修飾キーの印（色だけに頼らない）。文字の下の短い線。文字の幅を取らない（iOS の Caps Lock と同じ考え）
-                    Capsule().fill(Color.black).frame(height: 3)
+                    Capsule().fill(Color.onAccent).frame(height: 3)
                         .background(TestMark(id: "mark.screen.key.pending.\(key.label)"))
                         .padding(.horizontal, 10).padding(.bottom, 2)
                         .accessibilityHidden(true)
