@@ -17,7 +17,7 @@ struct OverlayPresenter: ViewModifier {
             .fullScreenCover(isPresented: .presented(
                 { Self.presentsViewer(host: host, current: app.overlayHost, hasContent: viewer.hasContent) },
                 closed: { viewer.close() })) {
-                ViewerHost(viewer: viewer).followsSystemAppearance(app)
+                ViewerHost(viewer: viewer)
             }
             // 固定した回答のバーの高さの分だけ、上へ上げる（バーに隠れないように）。バーが無ければ 0
             .overlayPreferenceValue(AnswerBarHeight.self, alignment: .bottom) { bar in

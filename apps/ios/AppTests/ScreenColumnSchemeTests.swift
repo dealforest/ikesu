@@ -36,7 +36,7 @@ import IkesuLink
         let screen = ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
                                 files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
                                 touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
-        window = try mountForTest(screen)
+        window = try mountForTest(screen.background(DarkChrome()))
     }
 
     private func schemeMark(in view: UIView) -> String? {

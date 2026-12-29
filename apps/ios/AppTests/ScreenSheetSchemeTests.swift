@@ -6,19 +6,18 @@ import IkesuCore
 import IkesuFeatures
 import IkesuLink
 
-/// シート・全画面の配色は OS の見え方に従い、PC の画面の列は暗いまま。本物の ScreenView に、設定シートを出して見る。
+/// 窓の根の画面は、OS の見え方に関係なく暗い。その上の設定シートは窓の見え方（OS の代わり）に従い、途中で替えると替わる。本物の ScreenView で見る。
 @MainActor final class ScreenSheetSchemeTests: XCTestCase {
     private var app: AppModel!
     private var world: World!
     private var models: ScreenModels!
     private var window: UIWindow!
-    private var link: FakeLink!
 
     override func setUp() async throws {
         let (a, w) = startedApp()
         app = a
         world = w
-        link = try await addOperableWithScreen(app, w, "a", terminal: FakeTerminal(w.rec))
+        _ = try await addOperableWithScreen(app, w, "a", terminal: FakeTerminal(w.rec))
         models = ScreenModels(app: app)
     }
 
@@ -35,7 +34,7 @@ import IkesuLink
         let screen = ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
                                 files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
                                 touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
-        window = try mountForTest(screen)
+        window = try mountForTest(screen.background(DarkChrome()))
     }
 
     private func mark(_ id: String, in view: UIView) -> String? {
@@ -57,15 +56,21 @@ import IkesuLink
         return last
     }
 
-    func testSettingsSheetFollowsTheSystemAndChangesWithIt() async throws {
+    func testRootStaysDarkAndTheSettingsSheetFollowsTheWindow() async throws {
         try mountScreen()
-        app.ui.systemAppearance = .light
+        window.overrideUserInterfaceStyle = .light
         app.openSettings()
-        let light = await value(of: "mark.follows.scheme", expecting: "light")
-        XCTAssertEqual(light, "light", "OS が明るい時、設定シートは明るい（窓は暗くても）")
-        app.ui.systemAppearance = .dark
-        let dark = await value(of: "mark.follows.scheme", expecting: "dark")
-        XCTAssertEqual(dark, "dark", "開いたまま OS の見え方が替わると、設定シートも替わる")
-        XCTAssertEqual(mark("mark.screen.column.scheme", in: window), "dark", "PC の画面の列は、どちらでも暗いまま")
+        let sheetLight = await value(of: "mark.sheet.scheme", expecting: "light")
+        XCTAssertEqual(sheetLight, "light", "窓が明るい時、設定シートは明るい")
+        XCTAssertEqual(mark("mark.screen.column.scheme", in: window), "dark", "窓が明るくても、PC の画面の列は暗い")
+
+        window.overrideUserInterfaceStyle = .dark
+        let sheetDark = await value(of: "mark.sheet.scheme", expecting: "dark")
+        XCTAssertEqual(sheetDark, "dark", "開いたまま窓の見え方が替わると、設定シートも替わる")
+        XCTAssertEqual(mark("mark.screen.column.scheme", in: window), "dark", "シートが替わっても、PC の画面の列は暗いまま")
+
+        window.overrideUserInterfaceStyle = .light
+        let sheetLightAgain = await value(of: "mark.sheet.scheme", expecting: "light")
+        XCTAssertEqual(sheetLightAgain, "light", "明るい方へ戻しても、シートが追従する")
     }
 }
