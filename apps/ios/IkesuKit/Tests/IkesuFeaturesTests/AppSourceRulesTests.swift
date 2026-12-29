@@ -62,34 +62,25 @@ final class AppSourceRulesTests: XCTestCase {
 
     /// 暗い配色を固定するのは、窓の根の画面（DarkChrome）の1か所だけ。ほかで固定すると、シートが OS に従わなくなる
     func testDarkStyleIsSetOnlyAtTheRootChrome() throws {
-        var places: [String] = []
-        for source in try appSources() {
-            for (index, line) in source.lines.enumerated() {
-                let code = line.trimmingCharacters(in: .whitespaces)
-                if code.hasPrefix("//") { continue }
-                if code.contains("overrideUserInterfaceStyle") || code.contains("preferredColorScheme") || code.contains("UIUserInterfaceStyle") {
-                    places.append("\(source.path):\(index + 1)")
-                }
-            }
-        }
-        XCTAssertEqual(places.count, 1, "暗い配色を固定している所: \(places)")
-        XCTAssertTrue(places.first?.hasPrefix("Adapters/DarkChrome.swift:") ?? false, "固定の場所が DarkChrome ではない: \(places)")
+        let counts = try countsPerFile(["overrideUserInterfaceStyle", "preferredColorScheme", "UIUserInterfaceStyle"])
+        XCTAssertEqual(counts, ["Adapters/DarkChrome.swift": 1], "暗い配色を固定している所（ファイルごとの数）")
     }
 
     /// 配色を環境で上書きするのは、画像の後ろを黒にする1か所だけ（理由は ViewerHost に書く）。ほかで上書きすると、シートの見え方が固定される
     func testColorSchemeIsOverriddenOnlyForTheImageViewer() throws {
-        var places: [String] = []
+        let counts = try countsPerFile([".environment(\\.colorScheme"])
+        XCTAssertEqual(counts, ["Views/Viewers/ViewerHost.swift": 1], "配色を環境で上書きしている所（ファイルごとの数）")
+    }
+
+    /// 空白を除いたファイルの中で、語の出る数をファイルごとに数える（改行や空白で形を崩しても数える）
+    private func countsPerFile(_ needles: [String]) throws -> [String: Int] {
+        var counts: [String: Int] = [:]
         for source in try appSources() {
-            for (index, line) in source.lines.enumerated() {
-                let code = line.trimmingCharacters(in: .whitespaces)
-                if code.hasPrefix("//") { continue }
-                if code.contains(".environment(\\.colorScheme") {
-                    places.append("\(source.path):\(index + 1)")
-                }
-            }
+            let text = source.lines.joined(separator: "\n").filter { !$0.isWhitespace }
+            let n = needles.reduce(0) { $0 + text.components(separatedBy: $1).count - 1 }
+            if n > 0 { counts[source.path] = n }
         }
-        XCTAssertEqual(places.count, 1, "配色を環境で上書きしている所: \(places)")
-        XCTAssertTrue(places.first?.hasPrefix("Views/Viewers/ViewerHost.swift:") ?? false, "上書きの場所が画像の見る画面ではない: \(places)")
+        return counts
     }
 
     /// isPresented: は、どれも .presented( を通す（閉じたことを、モデルが必ず知る）
