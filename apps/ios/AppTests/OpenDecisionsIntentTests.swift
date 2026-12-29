@@ -56,6 +56,16 @@ import IkesuLink
         XCTAssertEqual(link.sent.count, sent, "PC へ出た通の数は増えない")
     }
 
+    /// 押せる知らせが出ている時に近道で一覧が開くと、知らせも消える（入口は通知と同じ OutsideEntry.openDecisions。一覧を開く時に知らせを消す）
+    func testShortcutWhileAnArrivalIsShownOpensTheListAndDropsTheArrival() async throws {
+        let (app, _, _, _) = try await readyApp()
+        app.showArrival(source: "A", id: "A~x1", count: 1, heading: "題A")
+        XCTAssertNotNil(app.ui.arrival, "（前提）押せる知らせが出ている")
+        OutsideEntry.openDecisions?()
+        try await waitFor { app.ui.showDecisions }
+        XCTAssertNil(app.ui.arrival, "一覧が開いたら、押せる知らせも消える（描く・読む・押すの条件に入る）")
+    }
+
     /// I2a の対照（別の試験）: 同じ状態で、アプリの中から一覧を開くと、署名役を頼み、署名も1回する。近道の試験が何も見ていないのではない事を見る
     func testI2aControlOpeningTheListInsideTheAppAsksForTheSigner() async throws {
         let (app, w, _, _) = try await readyApp()
