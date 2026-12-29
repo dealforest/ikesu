@@ -38,6 +38,9 @@ public enum AttachmentSlot: Equatable, Sendable {
         return before != locked && compactWidth
     }
     public func noteHeadingFocusEntered() { headingFocusEntries += 1 }
+    /// 目次のボタンで飛んだ回数（試験から見える。飛んだ時に1回だけ増える）
+    @ObservationIgnored public private(set) var outlineJumps = 0
+    public func noteOutlineJump() { outlineJumps += 1 }
     public func reserveMargin(_ height: Double) { if height > reservedMargin { reservedMargin = height } }
 
     init(app: AppModel, panel: DecisionsPanelModel, decisionId: String) {   // 作るのは DecisionsPanelModel だけ
@@ -49,6 +52,8 @@ public enum AttachmentSlot: Equatable, Sendable {
             ?? String(decisionId.prefix(while: { $0 != "~" }))
     }
     public let decisionId: String   // 表示用の id
+    /// この詳細の実体が開いている間に、この質問の自分の成功を受けた（巡回で閉じるのを止める判定に使う。詳細の実体と一緒に消える）
+    public internal(set) var ownAnswered = false
     public let source: String   // PC の登録の UUID
 
     /// 今の判断待ちの中身。一覧にあればそれ、無くて送った時の中身があればそれ（送信中に一覧から消えた分）
@@ -370,7 +375,7 @@ public enum AttachmentSlot: Equatable, Sendable {
     /// 「あとで」。answers.later が true を返したときだけ、一覧へ戻る（判断待ちは一覧に残る）。false なら詳細のまま
     public func later() {
         guard canLater, let d = currentDecision else { return }
-        if app.answers.later(decision: d) { panel?.closeDetail() }
+        if app.answers.later(decision: d) { panel?.laterAccepted(self) }
     }
     /// メディアを開く（app.media.open に、この詳細の source・decisionId と、行の locator・kind・name を渡す）。false なら、知らせを出すだけ（開けるかの条件は MediaFetcher.open の1か所）。結果は app.media.state に出る
     public func fetch(row: MediaRow) {
