@@ -26,6 +26,9 @@ func (s *Server) importHerdr(req *api.Request) api.Response {
 	reserved, dbErr := s.reservedPaneIDs()
 	target := state.Snapshot()
 	target.NextPaneID = max(target.NextPaneID, state.HandoffCounters().RuntimePane)
+	if dbErr != nil {
+		target.NextPaneID = max(target.NextPaneID, state.EnsureFallbackPaneBase(reserved))
+	}
 	merged, added := session.Append(target, p.File, reserved, dbErr != nil)
 	if err := s.app.AppendSession(merged, added); err != nil {
 		return api.Failure(req.ID, "import_failed", err.Error())

@@ -30,7 +30,7 @@ type screenTransfer struct {
 	Width, Height           int
 	Cells                   []uv.Line
 	History                 []uv.Line
-	CompactHistory          []byte
+	CompactRows             *compactHistory
 	HistoryLimit, ByteLimit int
 	ByteLimited             bool
 	Cursor, Saved           Cursor
@@ -59,11 +59,21 @@ func (e *Emulator) MarshalHandoff() ([]byte, error) {
 	return e.marshalHandoff(false)
 }
 
-// MarshalHandoffCompact captures terminal state using the compact binary
+// MarshalHandoffCompact captures terminal state using the compact gob
 // scrollback representation when history is non-empty, avoiding full-cell
-// expansion and gob reflection over scrollback lines.
+// expansion over scrollback lines.
 func (e *Emulator) MarshalHandoffCompact() ([]byte, error) {
 	return e.marshalHandoff(true)
+}
+
+// HasCompactHandoff reports whether a marshaled terminal handoff payload carries
+// compact scrollback rows rather than legacy expanded History lines.
+func HasCompactHandoff(data []byte) bool {
+	var t terminalTransfer
+	if err := gob.NewDecoder(bytes.NewReader(data)).Decode(&t); err != nil {
+		return false
+	}
+	return t.Screens[0].CompactRows != nil || t.Screens[1].CompactRows != nil
 }
 
 func (e *Emulator) marshalHandoff(compactHistory bool) ([]byte, error) {
@@ -119,7 +129,7 @@ func transferScreenWithMode(s *Screen, compactHistory bool) (screenTransfer, err
 		if err != nil {
 			return screenTransfer{}, err
 		}
-		v.CompactHistory = compact
+		v.CompactRows = compact
 	}
 	return v, nil
 }
@@ -133,7 +143,7 @@ func (e *Emulator) UnmarshalHandoff(data []byte) error {
 		if v.Width <= 0 || v.Height <= 0 || len(v.Cells) != v.Height {
 			return fmt.Errorf("invalid terminal handoff dimensions")
 		}
-		if v.CompactHistory != nil && len(v.History) > 0 {
+		if v.CompactRows != nil && len(v.History) > 0 {
 			return fmt.Errorf("conflicting compact and legacy terminal handoff history")
 		}
 		if i == 1 && !t.Alternate && v.Width == t.Screens[0].Width && v.Height == t.Screens[0].Height && reflect.DeepEqual(v, transferScreen(NewScreen(v.Width, v.Height))) {
@@ -148,8 +158,8 @@ func (e *Emulator) UnmarshalHandoff(data []byte) error {
 			s.writeScreenLine(y, line)
 		}
 		s.cur, s.saved, s.scroll = v.Cursor, v.Saved, v.Scroll
-		if v.CompactHistory != nil {
-			sb, err := decodeCompactHistory(v.CompactHistory, v.HistoryLimit, v.ByteLimited, v.ByteLimit)
+		if v.CompactRows != nil {
+			sb, err := decodeCompactHistory(v.CompactRows, v.HistoryLimit, v.ByteLimited, v.ByteLimit)
 			if err != nil {
 				return err
 			}

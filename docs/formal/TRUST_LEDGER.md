@@ -18,7 +18,7 @@ Go 1.27.5、スキーマ 2
 | existing lint, pure-package race, fuzz, TLC, vulnerability scan | CI |
 | full tests and full race | mini only |
 
-基盤全体の SHA-256 は `a572de4ce7f36b8af9ceb685c54791e5b412bddc143cbbf1d9698c30483452f8`。仮定の SHA-256 は `e8c1730a15acbd3ab179ad9d90bad858d2d87563bfb03f52e3593f45878bc140`。
+基盤全体の SHA-256 は `1d840157b10976c8fea07b40b7e973e3457174c94e2e223d3efe5077feb4c200`。仮定の SHA-256 は `e8c1730a15acbd3ab179ad9d90bad858d2d87563bfb03f52e3593f45878bc140`。
 
 - .github/workflows/ci.yml `e9d4d8ef36e2002bba066c37c86a6c97361041bd53d2252386c03b1a8c37123e`
 - .golangci.yml `8b9fce3436cd6b4f3bb07f035e184c998430722819f4102854b8829fa8de97c0`
@@ -693,9 +693,9 @@ Go 1.27.5、スキーマ 2
 
 ## パッケージ別の捨てた戻り値と解析診断
 
-- linux/amd64 の解析対象は 61 パッケージ（テスト構成を含む）、2001 ファイル。
+- linux/amd64 の解析対象は 61 パッケージ（テスト構成を含む）、2000 ファイル。
 
-- darwin/arm64 の解析対象は 61 パッケージ（テスト構成を含む）、2010 ファイル。
+- darwin/arm64 の解析対象は 61 パッケージ（テスト構成を含む）、2009 ファイル。
 
 全タグの列は構文走査で見つかった単独代入と変数宣言で呼び出し結果を `_` に捨てた件数です。対象別の破棄は型検査で見つかった複数代入・複数変数宣言の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 
@@ -717,7 +717,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/config | 0 | 5 | 4 | 5 | 5 | 4 | 5 |
 | github.com/kazuph/ikesu/internal/copybuf | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/detect | 1 | 3 | 3 | 3 | 3 | 3 | 3 |
-| github.com/kazuph/ikesu/internal/dispatch | 9 | 27 | 7 | 10 | 27 | 7 | 10 |
+| github.com/kazuph/ikesu/internal/dispatch | 8 | 27 | 7 | 9 | 27 | 7 | 9 |
 | github.com/kazuph/ikesu/internal/distribution | 0 | 16 | 2 | 2 | 16 | 2 | 2 |
 | github.com/kazuph/ikesu/internal/endpoint | 0 | 0 | 29 | 30 | 0 | 29 | 30 |
 | github.com/kazuph/ikesu/internal/filewatch | 0 | 0 | 3 | 4 | 0 | 3 | 4 |
@@ -737,8 +737,8 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/runtime | 38 | 41 | 48 | 80 | 42 | 48 | 80 |
 | github.com/kazuph/ikesu/internal/sandbox | 3 | 6 | 0 | 0 | 2 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/screenprompt | 0 | 3 | 13 | 25 | 3 | 13 | 25 |
-| github.com/kazuph/ikesu/internal/server | 232 | 259 | 98 | 169 | 263 | 98 | 169 |
-| github.com/kazuph/ikesu/internal/session | 6 | 14 | 6 | 6 | 14 | 6 | 6 |
+| github.com/kazuph/ikesu/internal/server | 232 | 259 | 96 | 166 | 263 | 96 | 166 |
+| github.com/kazuph/ikesu/internal/session | 6 | 14 | 5 | 5 | 14 | 5 | 5 |
 | github.com/kazuph/ikesu/internal/sidebarplugin | 1 | 1 | 10 | 14 | 1 | 10 | 14 |
 | github.com/kazuph/ikesu/internal/snapshot | 2 | 2 | 2 | 2 | 2 | 2 | 2 |
 | github.com/kazuph/ikesu/internal/teststate | 8 | 0 | 2 | 2 | 0 | 2 | 2 |
@@ -752,7 +752,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 881 | 986 | 917 | 1287 | 1005 | 919 | 1292 |
+| 合計 | 880 | 986 | 914 | 1282 | 1005 | 916 | 1287 |
 
 ## 有界全数検査 (1 件)
 
