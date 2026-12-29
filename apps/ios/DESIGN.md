@@ -434,6 +434,8 @@ NavigationStack
       .fullScreenCover               画像・動画・HTML のビューア（下の「置き場所」の3か所に同じ修飾を付ける）。QR の読み取りは、設定の中から出す
 ```
 
+**`App/` の見た目の決まり**（検査が見る。`AppSourceRulesTests`。決まりの一覧は `RULES.md`）: `.toolbar { }` は `Views/Settings/` と `Views/Viewers/ViewerHost.swift` の2つだけに書く（ほかの帯は項目を置かない。理由は下の「同じ理由で」）。`isPresented:` に渡す値は `.presented(` で始める（下の「標準の部品の『閉じた』の受け方は1つ」）。開いているかを読めない部品（`Menu`・`.contextMenu`・`Picker`・`.pickerStyle(.menu)`）は使わない。`safeAreaBar`・`scrollEdgeEffect*` は使わない。
+
 **重ねて出すものの置き場所**: 画面に名前を付けて測った結果（iPhone 18 Pro と iPad Pro 13-inch、iOS 27.0 のシミュレータ。各3回とも同じ）は次のとおり。
 
 | したこと | 起きたこと |
@@ -575,7 +577,7 @@ iPad の広い幅でパネルを開くと端末の幅が狭くなる。そのぶ
   - **押し続け**（Android は OS がくり返す）: **始める条件・止める条件・固定する物・送れなかった時は、ソースの `ExtraKeysModel.hardwareDown` のコメントが正**（追加のキーは `touchDown` のコメント。くり返さないキーは `HardwareKeyMap.repeats` のコメント。ここに書き写さない）。この形にした理由: iOS が、押し続けの知らせを自分でくり返しても・くり返さなくても、二重にならない（SwiftTerm 1.11.2 も、`pressesBegan` で自分の時計を始め、`pressesEnded` で止めている = `iOSTerminalView.swift` の 1479・1621・1636 行。読んだ）。速さと時計は、追加のキーの押し続けと同じ1つ（新しい時計を作らない）。
 - **入力欄の Return**: 文字を送った後、入力欄のフォーカスを入れ直す（SwiftUI の `TextField` は、Return でフォーカスを外す。外れたままだと、コマンドを動かす2回目の Return も、次の文字も、どこにも行かない。Android は Return を自分で受けるので、フォーカスが残る = `ScreenActivity.kt:782`。測って確かめた）。
 - 第一応答者の間は `pressesBegan` でキーを受け、`KeyBytes` で PC に送る（端末がカーソルキーの応用モードかどうか = `cursorApp` を渡す。`KeyBytesTest.kt:51-57`）。F1〜F12 もそのまま届く。⌘ 付きのキーは kitty の形（CSI u）で PC に送る。⌘H や ⌘Tab のように iPadOS が先に取るキーは届かない。
-- 文字を打つ部品にフォーカスがある間は、キーを PC へ転送しない。例外は Ctrl+Tab だけで、**端末の入力欄にフォーカスがあるときに限り** PC に送る（コメントや設定の欄では送らない。Shift・Option・⌘ が付いた Tab も送らない）。受けるのは、入力欄の SwiftUI の `onKeyPress(.tab)`（iPad Pro 13 のシミュレータで、欄に書いている間の Ctrl+Tab が1回だけ PC に届き、Ctrl+Shift+Tab が届かないことを見た。`UIKeyCommand` を足す必要は無い）。上に物が出ている間（設定・狭い幅のパネル・PC の画面の短いシートと選ぶ画面・ビューア。`presenting` と同じ式）は、欄の Ctrl+Tab も PC へ送らず、欄にも入れない。欄の Return（送る道）と、待っている CTRL の後の1字も、同じく送らず、文字と CTRL を残す（onSubmit と onChange の道。`InputLineView` の `stopped`。`InputLineModel.stopped` と `changed(_:stopped:)`）。
+- 文字を打つ部品にフォーカスがある間は、キーを PC へ転送しない。例外は Ctrl+Tab だけで、**端末の入力欄にフォーカスがあるときに限り** PC に送る（コメントや設定の欄では送らない。Shift・Option・⌘ が付いた Tab も送らない）。受けるのは、入力欄の SwiftUI の `onKeyPress(.tab, phases: .down)`（iPad Pro 13 のシミュレータで、欄に書いている間の Ctrl+Tab が1回だけ PC に届き、Ctrl+Shift+Tab が届かないことを見た。`UIKeyCommand` を足す必要は無い）。上に物が出ている間（設定・狭い幅のパネル・PC の画面の短いシートと選ぶ画面・ビューア。`presenting` と同じ式）は、欄の Ctrl+Tab も PC へ送らず、欄にも入れない。欄の Return（送る道）と、待っている CTRL の後の1字も、同じく送らず、文字と CTRL を残す（onSubmit と onChange の道。`InputLineView` の `stopped`。`InputLineModel.stopped`（上に物が出ている間の印）と `InputLineModel.changed(_:)`）。
 - 外付けキーボードでの日本語は、入力欄にフォーカスを移して打つ（⌘ 付きでない文字キーを打ち始めたら入力欄へ移る、という自動の切り替えはしない）。
 
 - **キーの送り先の1行（U13(b)）**: 端末の画面の下の段の、取っ手の行の左の空きに、今の送り先を1行で出す（高さは増やさない。`ExtraKeysView` の上に重ねる）。2通り: 外付けキーが PC へ行く時は「外付けキー → <PC 名>」、行かない時は「端末への直接入力はオフ」（止まっているのは、端末へ直に打つ道だけ。入力欄の Return などは PC へ行くので、「PC へのキーは停止中」とは言わない）。読み上げは「外付けキーの送り先は <PC 名>」と、「端末への直接入力はオフ」（矢印は読ませない）。送るかは `KeyGate.sends(screenOperable:stops:terminalChosen:)` の1つで決め、画面は別の判定を作らない。`screenOperable` は、入力を受けられる（メニュー・ダイアログ・PC の応答を待つ間は受けない）ことも含む。出すのは、広い幅で、低い場所（横向きの iPhone と、列が 400 より低い iPad の窓）でない時だけ。文字の幅は、40% と、取っ手の文字の手前（左の端より6 pt 手前）の小さい方で止める。文字は caption で、大きい文字（accessibility の大きさ）の時だけ縮め、長い名前は中央を省く（1行に収める）。押しは取っ手に届く（この1行は押しを取らない）。
