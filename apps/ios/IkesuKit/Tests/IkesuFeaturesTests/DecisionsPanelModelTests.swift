@@ -2581,6 +2581,34 @@ private extension JSONValue {
 // MARK: U2: N件を順に見る（巡回）。計画 2.7 の「変えた後の、表の全部の順」を、1行1つの試験にする
 
 @MainActor final class DecisionsTourTests: XCTestCase {
+    /// A-later: 最後の B で戻る → 行から B を開く → 下書きを入れて「あとで」→ 残り0件の中断した巡回は消える（laterAccepted の片付け）
+    @MainActor func testInterruptedTourWithNothingLeftIsDiscardedByLaterFromRow() async throws {
+        let (app, _, _, panel) = try await fixture(2)
+        panel.startTour()
+        panel.detail?.later()
+        try await waitLine(#line) { panel.detail?.decisionId == "A~d2" }
+        panel.backTapped(try XCTUnwrap(panel.detail))
+        XCTAssertNotNil(panel.tour, "（前提）戻ったので、巡回は中断している（残りは B）")
+        panel.open(id: "A~d2")
+        app.answers.setDraft(Draft(text: "書き"), for: "A~d2")
+        panel.detail?.later()
+        try await waitLine(#line) { panel.detail == nil }
+        XCTAssertNil(panel.tour, "残りが0件なので、「あとで」で閉じた時に、中断した巡回は消える")
+    }
+
+    /// A-update: 中断した巡回の残り（B）が、一覧の更新で消える → 残り0件なので、巡回は消える（decisionsOrAnswersChanged の片付け）
+    @MainActor func testInterruptedTourWithNothingLeftIsDiscardedByListUpdate() async throws {
+        let (_, _, link, panel) = try await fixture(2)
+        panel.startTour()
+        panel.detail?.later()
+        try await waitLine(#line) { panel.detail?.decisionId == "A~d2" }
+        panel.backTapped(try XCTUnwrap(panel.detail))
+        XCTAssertNotNil(panel.tour, "（前提）戻ったので、巡回は中断している（残りは B）")
+        link.emit(.message(snapshot([decision("d1")])))   // B（A~d2）だけが消える
+        try await waitLine(#line) { panel.rows.count == 1 }
+        XCTAssertNil(panel.tour, "残りが0件になったので、中断した巡回は消える")
+    }
+
     /// A: 中断した巡回で、今の位置より後ろの候補が無くなったら（最後の B に下書きを入れて戻る）巡回は消える。下書きを消しても「続きを見る」は出ず、新しく「2件を順に見る」と数え直す
     @MainActor func testInterruptedTourWithNothingLeftIsDiscarded() async throws {
         let (app, _, _, panel) = try await fixture(2)
