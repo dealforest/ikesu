@@ -383,14 +383,11 @@ class KeyPanel: NSPanel {
 
   func presentInFrontWithoutActivating() {
     guard !isOrderingFront else { return }
-    if isAppActive() {
-      disableNonActivating()
-      raiseAndFocus()
-      return
-    }
     isOrderingFront = true
     defer { isOrderingFront = false }
-    if !styleMask.contains(.nonactivatingPanel) {
+    if isAppActive() {
+      disableNonActivating()
+    } else if !styleMask.contains(.nonactivatingPanel) {
       styleMask.insert(.nonactivatingPanel)
     }
     orderFrontRegardless()

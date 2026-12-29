@@ -500,12 +500,6 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
       }
     } else if bringToFront {
       panel.raiseAndFocus()
-    } else if let placement {
-      if placement.behind == nil {
-        panel.presentInFrontWithoutActivating()
-      } else {
-        panel.disableNonActivating()
-      }
     }
   }
 

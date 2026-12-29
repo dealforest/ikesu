@@ -877,7 +877,7 @@ final class MacDialogUnificationTests: XCTestCase {
         inbox.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: spy))
         XCTAssertFalse(spy.styleMask.contains(.nonactivatingPanel))
 
-        // Covered inbox (`placement.behind == nil`) inserts .nonactivatingPanel, raises & takes key WITHOUT activating NSApp.
+        // Covered inbox (`placement.behind == nil`) while already visible does NOT raise, steal key focus, or activate NSApp.
         spy.events.removeAll()
         inbox.add(
             key: "2",
@@ -887,10 +887,10 @@ final class MacDialogUnificationTests: XCTestCase {
             placement: PanelPlacement(behind: nil, reason: "all_panels_covered", openPanels: 1, coveredPanels: 1)
         )
         XCTAssertEqual(activateCalls, 0)
-        XCTAssertTrue(spy.styleMask.contains(.nonactivatingPanel))
-        XCTAssertEqual(spy.events, ["orderFrontRegardless", "makeKey"])
+        XCTAssertFalse(spy.styleMask.contains(.nonactivatingPanel))
+        XCTAssertTrue(spy.events.isEmpty)
 
-        // Background placement (`placement.behind != nil`) clears .nonactivatingPanel and does NOT raise or steal key focus.
+        // Background placement (`placement.behind != nil`) on already-visible inbox does NOT raise or steal key focus.
         spy.events.removeAll()
         inbox.add(
             key: "3",
@@ -901,6 +901,15 @@ final class MacDialogUnificationTests: XCTestCase {
         )
         XCTAssertFalse(spy.styleMask.contains(.nonactivatingPanel))
         XCTAssertTrue(spy.events.isEmpty)
+
+        // Active presentInFrontWithoutActivating() clears .nonactivatingPanel and only orders front + makes key (never makeMain).
+        active = true
+        spy.styleMask.insert(.nonactivatingPanel)
+        spy.events.removeAll()
+        spy.presentInFrontWithoutActivating()
+        XCTAssertFalse(spy.styleMask.contains(.nonactivatingPanel))
+        XCTAssertEqual(spy.events, ["orderFrontRegardless", "makeKey"])
+        active = false
 
         // Initial background placement (`placement.behind != nil`) does NOT leave .nonactivatingPanel set.
         let bgSpy = SpyKeyPanel(
