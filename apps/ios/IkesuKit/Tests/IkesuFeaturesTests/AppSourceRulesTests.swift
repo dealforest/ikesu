@@ -60,6 +60,22 @@ final class AppSourceRulesTests: XCTestCase {
         }
     }
 
+    /// シート・全画面は、どれも配色を OS の見え方に従わせる（窓は暗いので、付け忘れると暗いまま出る）。写真・書類・カメラの選ぶ画面（PickerSheets）は、OS の物なので数えない
+    func testEverySheetOrCoverFollowsTheSystemAppearance() throws {
+        var presentations = 0
+        var followers = 0
+        for source in try appSources() where source.path != "Adapters/PickerSheets.swift" {
+            for line in source.lines {
+                let code = line.trimmingCharacters(in: .whitespaces)
+                if code.hasPrefix("//") { continue }
+                if code.contains(".sheet(") || code.contains(".fullScreenCover(") { presentations += 1 }
+                if code.contains(".followsSystemAppearance(app)") { followers += 1 }
+            }
+        }
+        XCTAssertEqual(presentations, followers, "シート・全画面の数と、followsSystemAppearance の数が合わない（付け忘れ）")
+        XCTAssertEqual(presentations, 5, "数えたシート・全画面の数（ScreenView 3・AdaptiveLayout 1・OverlayPresenter 1）")
+    }
+
     /// isPresented: は、どれも .presented( を通す（閉じたことを、モデルが必ず知る）
     func testEveryIsPresentedGoesThroughPresented() throws {
         var used = 0

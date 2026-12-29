@@ -102,14 +102,15 @@ struct ScreenView: View {
                 shortSheetBody
                     .onAppear { waits.sheetOnScreen = true }
                     .background(TestMark(id: "mark.screen.shortSheet"))
+                    .followsSystemAppearance(app)
             }
             .sheet(isPresented: .presented({ app.ui.showSettings }, closed: { app.closeSettings() }),
                    onDismiss: { touch.applySavedTextSize() }) {   // 閉じた時に、保存値を端末へ当てる（利用者が閉じても、プログラムが閉じても）
-                settingsSheet
+                settingsSheet.followsSystemAppearance(app)
             }
             .sheet(isPresented: .presented({ waits.attachShown }, closed: { waits.attachShown = false }),
                    onDismiss: { sheetDismissed() }) {
-                attachSheet.onAppear { waits.sheetOnScreen = true }
+                attachSheet.onAppear { waits.sheetOnScreen = true }.followsSystemAppearance(app)
             }
             .modifier(PickerSheetHost(app: app, state: picks, onPicked: deliver))
             .onAppear(perform: wire)
@@ -150,9 +151,8 @@ struct ScreenView: View {
                 TestMark(id: "mark.screen.accepts")
             }
         }
-        .background(ColumnSchemeMark())
-        // PC の画面の列は、明るい設定でも暗い配色（端末の黒とつながる。覆いと端末は、ここの外）
-        .environment(\.colorScheme, .dark)
+        .background(SchemeMark(id: "mark.screen.column.scheme"))
+        // PC の画面の列と、その窓は、明るい設定でも暗い（端末の黒とつながる）。シートと全画面は、それぞれが OS に従う（followsSystemAppearance）
         .preferredColorScheme(.dark)
     }
 
@@ -196,13 +196,5 @@ struct ScreenView: View {
             if !flag.editing { box.controller?.takeKeys() }
         }
         models.onAttachment = { waits.attachShown = true }
-    }
-}
-
-/// 列の配色の印（試験が、列の中で見える配色を読む。画面には出ない）
-private struct ColumnSchemeMark: View {
-    @Environment(\.colorScheme) private var colorScheme
-    var body: some View {
-        TestMark(id: "mark.screen.column.scheme", text: colorScheme == .dark ? "dark" : "light")
     }
 }

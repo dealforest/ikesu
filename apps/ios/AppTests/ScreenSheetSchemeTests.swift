@@ -1,0 +1,71 @@
+import XCTest
+import SwiftUI
+import UIKit
+@testable import Ikesu
+import IkesuCore
+import IkesuFeatures
+import IkesuLink
+
+/// シート・全画面の配色は OS の見え方に従い、PC の画面の列は暗いまま。本物の ScreenView に、設定シートを出して見る。
+@MainActor final class ScreenSheetSchemeTests: XCTestCase {
+    private var app: AppModel!
+    private var world: World!
+    private var models: ScreenModels!
+    private var window: UIWindow!
+    private var link: FakeLink!
+
+    override func setUp() async throws {
+        let (a, w) = startedApp()
+        app = a
+        world = w
+        link = try await addOperableWithScreen(app, w, "a", terminal: FakeTerminal(w.rec))
+        models = ScreenModels(app: app)
+    }
+
+    override func tearDown() async throws {
+        window?.isHidden = true
+        window = nil
+        models = nil
+        world = nil
+        app = nil
+    }
+
+    private func mountScreen() throws {
+        let m = models!
+        let screen = ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
+                                files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
+                                touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
+        window = try mountForTest(screen)
+    }
+
+    private func mark(_ id: String, in view: UIView) -> String? {
+        if view.accessibilityIdentifier == id { return view.accessibilityLabel }
+        for sub in view.subviews {
+            if let found = mark(id, in: sub) { return found }
+        }
+        return nil
+    }
+
+    /// 印が期待する値になるまで、状態を見て待つ（最大3秒）。読めた最後の値を返す
+    private func value(of id: String, expecting expected: String) async -> String? {
+        let deadline = ContinuousClock.now + .seconds(3)
+        var last = mark(id, in: window)
+        while last != expected, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+            last = mark(id, in: window)
+        }
+        return last
+    }
+
+    func testSettingsSheetFollowsTheSystemAndChangesWithIt() async throws {
+        try mountScreen()
+        app.ui.systemAppearance = .light
+        app.openSettings()
+        let light = await value(of: "mark.follows.scheme", expecting: "light")
+        XCTAssertEqual(light, "light", "OS が明るい時、設定シートは明るい（窓は暗くても）")
+        app.ui.systemAppearance = .dark
+        let dark = await value(of: "mark.follows.scheme", expecting: "dark")
+        XCTAssertEqual(dark, "dark", "開いたまま OS の見え方が替わると、設定シートも替わる")
+        XCTAssertEqual(mark("mark.screen.column.scheme", in: window), "dark", "PC の画面の列は、どちらでも暗いまま")
+    }
+}

@@ -40,7 +40,7 @@ struct AdaptiveLayout<Panel: View>: ViewModifier {
             screen.panelLayoutChanged(shown: app.ui.showDecisions, compactWidth: width == .compact)
         }
         .sheet(isPresented: .presented({ app.ui.showDecisions && app.ui.compactWidth }, closed: { app.setDecisionsShown(false) })) {
-            panel.presentationDetents([.large])
+            panel.presentationDetents([.large]).followsSystemAppearance(app)
         }
     }
 }
