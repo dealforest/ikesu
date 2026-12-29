@@ -2577,3 +2577,368 @@ private extension JSONValue {
         return .object(o)
     }
 }
+
+// MARK: U2: N件を順に見る（巡回）。計画 2.7 の「変えた後の、表の全部の順」を、1行1つの試験にする
+
+@MainActor final class DecisionsTourTests: XCTestCase {
+    /// n 件（A~d1…）を一覧に入れ、パネルを出す
+    private func fixture(_ n: Int) async throws -> (AppModel, World, FakeLink, DecisionsPanelModel) {
+        let (app, w, link, panel) = try await panelFixture((1...n).map { decision("d\($0)") })
+        app.setDecisionsShown(true)
+        return (app, w, link, panel)
+    }
+
+    // 各順の試験（表の行の順）
+
+    /// A 送信 → A の無い一覧 → A 成功: B が開く
+    @MainActor func testTourOrderSendThenRemovedThenSuccessOpensNext() async throws {
+        let (_, _, link, panel) = try await fixture(3)
+        panel.startTour()
+        answerWithDefault(try XCTUnwrap(panel.detail))
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(snapshot([decision("d2"), decision("d3")])))
+        try await waitLine(#line) { panel.rows.count == 2 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered")])))
+        try await waitLine(#line) { panel.detail?.decisionId == "A~d2" }
+        XCTAssertEqual(panel.tour?.index, 1)
+        XCTAssertEqual(panel.tour?.running, true)
+    }
+
+    /// A 送信 → A 成功 → A の無い一覧: B が開いたまま
+    @MainActor func testTourOrderSendThenSuccessThenRemovedKeepsNext() async throws {
+        let (_, _, link, panel) = try await fixture(3)
+        panel.startTour()
+        answerWithDefault(try XCTUnwrap(panel.detail))
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered")])))
+        try await waitLine(#line) { panel.detail?.decisionId == "A~d2" }
+        link.emit(.message(snapshot([decision("d2"), decision("d3")])))
+        try await waitLine(#line) { panel.rows.count == 2 }
+        XCTAssertEqual(panel.detail?.decisionId, "A~d2", "A が一覧から消えても、B は開いたまま")
+    }
+
+    /// A 送信 → あとで → B → A 成功: 今の位置（B）は動かない
+    @MainActor func testTourOrderLaterThenEarlierSuccessKeepsPosition() async throws {
+        let (app, _, link, panel) = try await fixture(3)
+        panel.startTour()
+        let d1 = try XCTUnwrap(panel.detail)
+        answerWithDefault(d1)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        d1.later()
+        try await waitLine(#line) { panel.detail?.decisionId == "A~d2" }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered")])))
+        try await waitLine(#line) { app.answers.status(for: "A~d1") == .answered }
+        XCTAssertEqual(panel.detail?.decisionId, "A~d2", "前の質問の成功では進まない")
+        XCTAssertEqual(panel.tour?.index, 1)
+    }
+
+    /// A 成功 → B → B がほかで消滅: 一覧に留まる（残りが0でも閉じない）
+    @MainActor func testTourOrderSuccessThenNextRemovedElsewhereStaysOpen() async throws {
+        let (app, _, link, panel) = try await fixture(2)
+        panel.startTour()
+        answerWithDefault(try XCTUnwrap(panel.detail))
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered")])))
+        try await waitLine(#line) { panel.detail?.decisionId == "A~d2" }
+        link.emit(.message(snapshot([])))
+        try await waitLine(#line) { panel.detail == nil }
+        XCTAssertTrue(panel.closeHeld)
+        XCTAssertTrue(app.ui.showDecisions, "残りが0でも、閉じない")
+    }
+
+    /// A 送信 → あとで → A 成功 → B 消滅: 同じく一覧に留まる
+    @MainActor func testTourOrderLaterThenEarlierSuccessThenNextRemovedStaysOpen() async throws {
+        let (app, _, link, panel) = try await fixture(2)
+        panel.startTour()
+        let d1 = try XCTUnwrap(panel.detail)
+        answerWithDefault(d1)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        d1.later()
+        try await waitLine(#line) { panel.detail?.decisionId == "A~d2" }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered")])))
+        try await waitLine(#line) { app.answers.status(for: "A~d1") == .answered }
+        link.emit(.message(snapshot([decision("d1")])))
+        try await waitLine(#line) { panel.detail == nil }
+        XCTAssertTrue(app.ui.showDecisions)
+    }
+
+    /// A 送信 → あとで → B 消滅 → A 成功、残り0: B の消滅で一覧に留まり、A の成功（今の詳細ではない）は閉じる判定を下ろさない
+    @MainActor func testTourOrderNextRemovedThenEarlierSuccessWithNothingLeftStaysOpen() async throws {
+        let (app, _, link, panel) = try await fixture(2)
+        panel.startTour()
+        let d1 = try XCTUnwrap(panel.detail)
+        answerWithDefault(d1)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        d1.later()
+        try await waitLine(#line) { panel.detail?.decisionId == "A~d2" }
+        link.emit(.message(snapshot([decision("d1")])))
+        try await waitLine(#line) { panel.detail == nil }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered")])))
+        try await waitLine(#line) { app.answers.status(for: "A~d1") == .answered }
+        link.emit(.message(snapshot([])))
+        try await waitLine(#line) { panel.rows.isEmpty }
+        XCTAssertTrue(app.ui.showDecisions, "閉じるのは止めたまま")
+    }
+
+    /// B で戻る → 行から B → B 成功 → B 消滅: 自分の成功なので、閉じる判定は今と同じ
+    @MainActor func testTourOrderBackThenRowThenOwnSuccessThenRemovedCloses() async throws {
+        let (app, _, link, panel) = try await fixture(2)
+        panel.startTour()
+        panel.backTapped(try XCTUnwrap(panel.detail))
+        panel.open(id: "A~d2")
+        answerWithDefault(try XCTUnwrap(panel.detail))
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered")])))
+        try await waitLine(#line) { app.answers.status(for: "A~d2") == .answered }
+        link.emit(.message(snapshot([decision("d1")])))
+        try await waitLine(#line) { panel.detail == nil }
+        XCTAssertFalse(panel.closeHeld)
+        XCTAssertTrue(app.ui.showDecisions, "判断待ちが残っているので、閉じない")
+        link.emit(.message(snapshot([])))
+        try await waitLine(#line) { !app.ui.showDecisions }
+    }
+
+    /// 最後の B 成功: 巡回は終わり、詳細は閉じる（一覧に残っていても）
+    @MainActor func testTourOrderLastSuccessEndsTour() async throws {
+        let (app, _, link, panel) = try await fixture(2)
+        panel.startTour()
+        answerWithDefault(try XCTUnwrap(panel.detail))
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered")])))
+        try await waitLine(#line) { panel.detail?.decisionId == "A~d2" }
+        answerWithDefault(try XCTUnwrap(panel.detail))
+        try await waitLine(#line) { count(link, "answer") == 2 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered")])))
+        try await waitLine(#line) { panel.detail == nil }
+        XCTAssertNil(panel.tour, "候補が尽きたら巡回は終わる")
+        XCTAssertTrue(app.ui.showDecisions, "一覧は残っている")
+    }
+
+    /// A のほかでの終了の結果（一覧に残っている）: すぐ閉じ、ended に入り、続きで開かない
+    @MainActor func testTourOrderOtherEndedWhileListedClosesAndSkipsOnResume() async throws {
+        let (app, _, link, panel) = try await fixture(3)
+        panel.startTour()
+        answerWithDefault(try XCTUnwrap(panel.detail))
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered_elsewhere")])))
+        try await waitLine(#line) { panel.detail == nil }
+        XCTAssertTrue(panel.ended.contains("A~d1"))
+        panel.resumeTour()
+        XCTAssertEqual(panel.detail?.decisionId, "A~d2", "ほかで終わった質問は、続きで開かない")
+        XCTAssertTrue(app.ui.showDecisions)
+    }
+
+    /// A の無い一覧の後で、A のほかでの終了の結果が届く: 結果を受けた時に閉じる
+    @MainActor func testTourOrderRemovedThenOtherEndedClosesOnResult() async throws {
+        let (app, _, link, panel) = try await fixture(2)
+        panel.startTour()
+        answerWithDefault(try XCTUnwrap(panel.detail))
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(snapshot([decision("d2")])))
+        try await waitLine(#line) { panel.rows.count == 1 }
+        XCTAssertEqual(panel.detail?.decisionId, "A~d1", "送信中に一覧から消えても、詳細は残る")
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered_elsewhere")])))
+        try await waitLine(#line) { panel.detail == nil }
+        XCTAssertTrue(panel.closeHeld)
+        XCTAssertTrue(app.ui.showDecisions)
+    }
+
+    /// A → 戻る → 続きを見る: 件数も開く物も、今の位置から
+    @MainActor func testTourOrderBackThenResumeOpensFromCurrent() async throws {
+        let (_, _, _, panel) = try await fixture(3)
+        panel.startTour()
+        panel.backTapped(try XCTUnwrap(panel.detail))
+        XCTAssertEqual(panel.tourButton, .resume(count: 3))
+        panel.resumeTour()
+        XCTAssertEqual(panel.detail?.decisionId, "A~d1")
+        XCTAssertEqual(panel.tour?.running, true)
+    }
+
+    /// 最後の B → 戻る → 続きを見る: 残り1件で B
+    @MainActor func testTourOrderBackOnLastThenResumeOpensLast() async throws {
+        let (_, _, link, panel) = try await fixture(2)
+        panel.startTour()
+        answerWithDefault(try XCTUnwrap(panel.detail))
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered")])))
+        try await waitLine(#line) { panel.detail?.decisionId == "A~d2" }
+        panel.backTapped(try XCTUnwrap(panel.detail))
+        XCTAssertEqual(panel.tourButton, .resume(count: 1))
+        panel.resumeTour()
+        XCTAssertEqual(panel.detail?.decisionId, "A~d2")
+    }
+
+    /// A → 戻る → 行から別の質問に答える: 巡回は進まない
+    @MainActor func testTourOrderBackThenRowAnswerDoesNotAdvance() async throws {
+        let (_, _, link, panel) = try await fixture(3)
+        panel.startTour()
+        panel.backTapped(try XCTUnwrap(panel.detail))
+        panel.open(id: "A~d3")
+        answerWithDefault(try XCTUnwrap(panel.detail))
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered")])))
+        try await waitLine(#line) { panel.detail?.decisionId == "A~d3" }
+        XCTAssertEqual(panel.tour?.index, 0)
+        XCTAssertEqual(panel.tour?.running, false)
+    }
+
+    /// A → B → 古い A の操作（戻る・あとで）: 今の詳細は動かない
+    @MainActor func testTourOrderOldDetailActionsDoNotTouchCurrent() async throws {
+        let (_, _, _, panel) = try await fixture(2)
+        panel.startTour()
+        let old = try XCTUnwrap(panel.detail)
+        old.later()
+        try await waitLine(#line) { panel.detail?.decisionId == "A~d2" }
+        panel.backTapped(old)
+        panel.laterAccepted(old)
+        XCTAssertEqual(panel.detail?.decisionId, "A~d2")
+        XCTAssertEqual(panel.tour?.running, true, "古い詳細の戻るでは中断しない")
+        XCTAssertEqual(panel.tour?.index, 1)
+    }
+
+    /// B が文字にしている最中: 巡回の候補に入らず、自動では開かない（B 宛ての回答も送られない）
+    @MainActor func testTourOrderVoiceBusyDecisionIsNotOpenedByTour() async throws {
+        let (_, _, link, panel) = try await fixture(3)
+        panel.voiceOwner = { VoiceModel.Owner.comment(decisionId: "A~d2") }
+        panel.startTour()
+        XCTAssertEqual(panel.tour?.ids, ["A~d1", "A~d3"], "文字にしている最中の質問は、数にも入らない")
+        answerWithDefault(try XCTUnwrap(panel.detail))
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered")])))
+        try await waitLine(#line) { panel.detail?.decisionId == "A~d3" }
+        XCTAssertEqual(answers(link).count, 1, "B 宛ての回答は送られない")
+    }
+
+    // 候補・件数・進まない物
+
+    /// 書きかけ・送信中・件数: 候補は、下書きが空で、送信中でない物だけ。1件ならボタンが出ない
+    @MainActor func testTourCandidatesExcludeDraftAndSending() async throws {
+        let (_, _, link, panel) = try await fixture(4)
+        let d1 = try openDetail(panel, "A~d1")
+        d1.draft = Draft(options: ["o1"])
+        answerWithDefault(try openDetail(panel, "A~d2"))
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        XCTAssertEqual(panel.tourButton, .start(count: 2), "書きかけ（d1）と送信中（d2）は数えない")
+    }
+
+    @MainActor func testSingleCandidateShowsNoTourButton() async throws {
+        let (_, _, _, panel) = try await fixture(1)
+        XCTAssertNil(panel.tourButton)
+    }
+
+    /// 送信失敗・確認待ち・再認証: その質問のまま、巡回は進まない
+    @MainActor func testTourFailedAndUnknownKeepCurrent() async throws {
+        let (app, _, link, panel) = try await fixture(2)
+        panel.startTour()
+        answerWithDefault(try XCTUnwrap(panel.detail))
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("failed"), "message": .string("NG")])))
+        try await waitLine(#line) { app.answers.status(for: "A~d1") == .failed("NG") }
+        XCTAssertEqual(panel.detail?.decisionId, "A~d1")
+        XCTAssertEqual(panel.tour?.running, true)
+        XCTAssertEqual(panel.tour?.index, 0)
+    }
+
+    @MainActor func testTourUnknownKeepsCurrent() async throws {
+        let (app, _, link, panel) = try await fixture(2)
+        panel.startTour()
+        answerWithDefault(try XCTUnwrap(panel.detail))
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("unknown"), "message": .string("保存結果を確認できません")])))
+        try await waitLine(#line) { if case .unknown = app.answers.status(for: "A~d1") { return true } else { return false } }
+        XCTAssertEqual(panel.detail?.decisionId, "A~d1")
+        XCTAssertEqual(panel.tour?.running, true)
+    }
+
+    /// 今の質問が、ほかで終わった（取り消し・期限切れ）: 閉じて、続きで開かない
+    @MainActor func testTourCancelledAndExpiredCloseAndSkip() async throws {
+        for status in ["cancelled", "expired"] {
+            let (_, _, link, panel) = try await fixture(3)
+            panel.startTour()
+            answerWithDefault(try XCTUnwrap(panel.detail))
+            try await waitLine(#line) { count(link, "answer") == 1 }
+            link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string(status)])))
+            try await waitLine(#line) { panel.detail == nil }
+            panel.resumeTour()
+            XCTAssertEqual(panel.detail?.decisionId, "A~d2", "\(status): 続きで開かない")
+        }
+    }
+
+    /// 一覧から消えた後は ended が空になる
+    @MainActor func testTourEndedIsClearedWhenRemoved() async throws {
+        let (_, _, link, panel) = try await fixture(3)
+        panel.startTour()
+        answerWithDefault(try XCTUnwrap(panel.detail))
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered_elsewhere")])))
+        try await waitLine(#line) { panel.detail == nil }
+        XCTAssertTrue(panel.ended.contains("A~d1"))
+        link.emit(.message(snapshot([decision("d2"), decision("d3")])))
+        try await waitLine(#line) { panel.rows.count == 2 }
+        XCTAssertTrue(panel.ended.isEmpty)
+    }
+
+    /// 送信中に一覧から消えて、結果が unknown のまま消えた（endedUnknown）: 閉じて、一覧に留まる
+    @MainActor func testTourUnknownRemovedClosesAndStaysOnList() async throws {
+        let (app, _, link, panel) = try await fixture(1)
+        let d = try openDetail(panel, "A~d1")
+        answerWithDefault(d)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("unknown"), "message": .string("保存結果を確認できません")])))
+        try await waitLine(#line) { if case .unknown = app.answers.status(for: "A~d1") { return true } else { return false } }
+        link.emit(.message(snapshot([])))
+        try await waitLine(#line) { panel.detail == nil }
+        XCTAssertTrue(panel.closeHeld)
+        XCTAssertTrue(app.ui.showDecisions)
+    }
+
+    /// 巡回の無い順: 行から A に答え、B を開いて、B がほかで消える → 残り0 → 開いたまま
+    @MainActor func testNoTourOrderRemovedNextStaysOpenWithNothingLeft() async throws {
+        let (app, _, link, panel) = try await fixture(2)
+        answerWithDefault(try openDetail(panel, "A~d1"))
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered")])))
+        try await waitLine(#line) { app.answers.status(for: "A~d1") == .answered }
+        _ = try openDetail(panel, "A~d2")
+        link.emit(.message(snapshot([])))
+        try await waitLine(#line) { panel.detail == nil }
+        XCTAssertTrue(app.ui.showDecisions)
+        XCTAssertTrue(panel.closeHeld)
+    }
+
+    // 片付け（②③ と、パネルを閉じる）
+
+    /// ③ は巡回と ended を消す。① は消さない
+    @MainActor func testSweepAllEndsTourButTransportLostKeepsIt() async throws {
+        let (_, _, _, panel) = try await fixture(3)
+        panel.startTour()
+        panel.sweep(.transportLost(source: "A"))
+        XCTAssertNotNil(panel.tour, "①は何もしない")
+        panel.sweep(.all)
+        XCTAssertNil(panel.tour)
+    }
+
+    /// ② は、どの PC のものでも巡回と ended を消す（閉じるのは、開いている詳細がその PC の時だけ）
+    @MainActor func testSweepMachineOfOtherPCEndsTour() async throws {
+        let (_, _, _, panel) = try await fixture(3)
+        panel.startTour()
+        panel.sweep(.machine(source: "Z", reason: .operateExpired))
+        XCTAssertNil(panel.tour)
+        XCTAssertNotNil(panel.detail, "ほかの PC の②では、開いている詳細は閉じない")
+    }
+
+    /// パネルを閉じると、巡回・ended・closeHeld が消える
+    @MainActor func testClosingPanelClearsTourEndedAndCloseHeld() async throws {
+        let (app, _, link, panel) = try await fixture(2)
+        panel.startTour()
+        answerWithDefault(try XCTUnwrap(panel.detail))
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered_elsewhere")])))
+        try await waitLine(#line) { panel.detail == nil }
+        XCTAssertTrue(panel.closeHeld)
+        app.setDecisionsShown(false)
+        try await waitLine(#line) { panel.tour == nil }
+        XCTAssertFalse(panel.closeHeld)
+        XCTAssertTrue(panel.ended.isEmpty)
+    }
+}
