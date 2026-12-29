@@ -2749,6 +2749,127 @@ import IkesuFeatures
         XCTAssertEqual(findMarks("mark.attach.camera", in: narrow).count, 1)
     }
 
+
+    // MARK: 長い質問の目次（U11）
+
+    /// 長い質問: 注意（危険な行 1・権限の警告 1 → 数は 2）・コマンド（2）・選択肢・コメントがそろい、部品は8つ以上。資料は0件。詳細は下へ長く続く
+    private func longItem(_ id: String) -> JSONValue {
+        .object([
+            "id": .string(id), "title": .string("長い質問 \(id)"), "notify": .bool(true),
+            "options": .array([.object(["id": .string("o1"), "label": .string("L1")]),
+                               .object(["id": .string("o2"), "label": .string("L2")])]),
+            "allow_text": .bool(true), "multi_select": .bool(false), "media_items": .array([]),
+            "location": .string("場所 \(id)"), "kind": .string("agent_prompt"),
+            "locked": .bool(false), "offline_readonly": .bool(false),
+            "approval_units_heading": .string("実行するコマンド"),
+            "approval_units": .array([
+                .object(["text": .string("rm -rf build"), "verdict": .string("ask"), "label": .string("1"), "op": .string(""),
+                         "target": .string("build"), "reason": .string("削除")]),
+                .object(["text": .string("ls"), "verdict": .string("allow"), "label": .string("2"), "op": .string("")]),
+            ]),
+            "permission_warning": .string("この操作は元に戻せません"),
+            "details": .array((1...3).map { .object(["label": .string("項目 \($0)"), "value": .string(String(repeating: "長い説明 ", count: 20))]) }),
+        ])
+    }
+
+    /// 読み上げの名前が一致する要素を、アクセシビリティの木（accessibilityElements と subviews）から探す。SwiftUI のボタンは UIKit の subviews に出ないことがあるので、木の両方をたどる
+    private func findAccessibilityElement(labeled label: String, in root: NSObject) -> NSObject? {
+        if root.isAccessibilityElement, root.accessibilityLabel == label { return root }
+        for child in root.accessibilityElements ?? [] {
+            if let object = child as? NSObject, let found = findAccessibilityElement(labeled: label, in: object) { return found }
+        }
+        for sub in (root as? UIView)?.subviews ?? [] {
+            if let found = findAccessibilityElement(labeled: label, in: sub) { return found }
+        }
+        return nil
+    }
+
+    /// 見ている部品が、その外側の UIScrollView の見えている範囲に入っているか
+    private func isInsideScrollView(_ view: UIView) -> Bool {
+        var ancestor = view.superview
+        while let current = ancestor, !(current is UIScrollView) { ancestor = current.superview }
+        guard let scroll = ancestor as? UIScrollView else { return false }
+        return scroll.bounds.intersects(view.convert(view.bounds, to: scroll))
+    }
+
+    /// 目次の数と並び: 長い質問に、注意 2・コマンド 2・選択肢・コメントが出る。資料は0件なので出ない
+    func testLongQuestionShowsOutlineWithCountsAndNoMediaEntry() async throws {
+        let (app, _, _, panel, voice) = try await fixture([longItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice).frame(width: 380, height: 800))
+        defer { window.isHidden = true }
+        let warning = await testTextAppears("mark.decisions.outline.warning", equal: "注意 2", in: window)
+        XCTAssertTrue(warning, "注意の行は、危険な行と権限の警告を数える")
+        let command = await testTextAppears("mark.decisions.outline.command", equal: "コマンド 2", in: window)
+        XCTAssertTrue(command, "コマンドの行は、承認の単位の数")
+        let options = await testTextAppears("mark.decisions.outline.options", equal: "選択肢", in: window)
+        XCTAssertTrue(options, "選択肢は数を出さない")
+        let comment = await testTextAppears("mark.decisions.outline.comment", equal: "コメント", in: window)
+        XCTAssertTrue(comment, "コメントは数を出さない")
+        let media = await testMarkStaysAbsent("mark.decisions.outline.media", for: .milliseconds(300), in: window)
+        XCTAssertTrue(media, "資料が0件なら、資料の行は出さない")
+    }
+
+    /// 種類が2つだけ（選択肢・コメント）の短い質問には、目次を出さない
+    func testShortQuestionHasNoOutline() async throws {
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice).frame(width: 380, height: 800))
+        defer { window.isHidden = true }
+        let answerMark = await answerMarkMinY(window)
+        XCTAssertNotNil(answerMark, "詳細が出た")
+        let none = await testMarkStaysAbsent("mark.decisions.outline.options", for: .milliseconds(300), in: window)
+        XCTAssertTrue(none, "2種類・部品8つ未満は、目次を出さない")
+    }
+
+    /// 押すと、そこへ飛ぶ: コメントの欄は最初は下にあって見えず、「コメント」を押すと見える範囲に入る（飛ぶだけ・動きは押した後）
+    func testOutlineCommentButtonScrollsTheCommentFieldIntoView() async throws {
+        let (app, _, _, panel, voice) = try await fixture([longItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice).frame(width: 380, height: 800))
+        defer { window.isHidden = true }
+        let shown = await testTextAppears("mark.decisions.outline.comment", equal: "コメント", in: window)
+        XCTAssertTrue(shown)
+        let textView = try XCTUnwrap(findTextView(in: window), "コメントの欄")
+        XCTAssertFalse(isInsideScrollView(textView), "押す前は、コメントの欄は見えている範囲の外")
+        let button = try XCTUnwrap(findAccessibilityElement(labeled: "コメント。その場所へ移動", in: window), "目次の「コメント」")
+        XCTAssertTrue(button.accessibilityActivate(), "読み上げの押す操作が届く")
+        var inside = false
+        for _ in 0..<50 where !inside {
+            try await Task.sleep(for: .milliseconds(100))
+            inside = isInsideScrollView(textView)
+        }
+        XCTAssertTrue(inside, "押した後は、コメントの欄が見える範囲に入る")
+    }
+
+    /// 並べて入る時は横に並び、最大の文字では縦に折り返す（ViewThatFits）。目印の上端で比べる
+    func testOutlineButtonsRowAtStandardAndStackAtLargestText() async throws {
+        let (app, _, _, panel, voice) = try await fixture([longItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        func tops(_ category: UIContentSizeCategory) async throws -> (warning: CGFloat, command: CGFloat) {
+            let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice).frame(width: 380, height: 800), category: category)
+            defer { window.isHidden = true }
+            let warningMark = await testMarkAppears("mark.decisions.outline.warning", in: window)
+            let commandMark = await testMarkAppears("mark.decisions.outline.command", in: window)
+            let warning = try XCTUnwrap(warningMark, "注意の行")
+            let command = try XCTUnwrap(commandMark, "コマンドの行")
+            // 置いた後の位置が、一定のあいだ変わらなくなるまで待つ（描いている途中の位置で比べない）
+            var last: (warning: CGFloat, command: CGFloat) = (-1, -1)
+            var stable = 0
+            for _ in 0..<250 where stable < 5 {
+                let now = (warning: warning.convert(.zero, to: window).y, command: command.convert(.zero, to: window).y)
+                stable = now == last ? stable + 1 : 0
+                last = now
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            return last
+        }
+        let standard = try await tops(.large)
+        XCTAssertEqual(standard.warning, standard.command, accuracy: 1, "標準の文字では、2つは横に並ぶ")
+        let largest = try await tops(.accessibilityExtraExtraExtraLarge)
+        XCTAssertGreaterThan(largest.command - largest.warning, 10, "最大の文字では、2つ目は下に折り返す")
+    }
+
 }
 
 /// 縮小の作り物: 試験が、終わる時を決める（hold で止め、release で進める）。作った画像の印を、データごとに覚える。作った画像は試験の間ずっと持つ（印の番号が、解放の後に再利用されないように）

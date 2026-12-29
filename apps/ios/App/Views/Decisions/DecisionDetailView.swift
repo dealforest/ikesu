@@ -35,6 +35,8 @@ struct DecisionDetailView: View {
     @Environment(\.noticeHeight) private var noticeHeight   // 重ねている物（取得の表示・知らせ）の高さ。固定しない時、末尾をその上まで上げる
     @State private var visibleHeight = 0.0     // キーボードを除いた、見えている高さ（バーの外側で測る）
     @State private var barHeight = 0.0         // 固定した回答のバーの高さ（重なりを避けるために、重ねる側へ知らせる）
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion   // 「視差効果を減らす」: 動かさず、位置だけ替える
+    @AccessibilityFocusState private var outlineFocus: OutlineFocus?      // 目次で飛んだ先の見出しへ、読み上げの焦点を移す
     /// 読み上げの焦点を見出しへ入れる、ただ1つの道。入れた回数を詳細モデルに数える（試験から見える）
     private func enterSpokenHeading() {
         spokenHeading = true
@@ -54,19 +56,30 @@ struct DecisionDetailView: View {
 
     var body: some View {
         let parts = detail.parts
+        let outline = DecisionOutline.entries(parts: parts, mediaCount: detail.mediaRows.count, optionCount: detail.optionRows.count,
+                                              allowText: detail.allowText, locked: detail.locked)
+        let slot = Self.outlineSlot(parts)
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     ForEach(Self.indexedParts(parts)) { keyed in
-                        if keyed.spokenStart {
-                            partView(keyed.part, firstVariable: keyed.firstVariable)
-                                .accessibilityAddTraits(.isHeader)
-                                .accessibilityFocused($spokenHeading)
-                        } else {
-                            partView(keyed.part, firstVariable: keyed.firstVariable)
+                        if keyed.index == slot, !outline.isEmpty { outlineView(outline, parts: parts, proxy: proxy) }
+                        Group {
+                            if keyed.spokenStart {
+                                partView(keyed.part, firstVariable: keyed.firstVariable)
+                                    .accessibilityAddTraits(.isHeader)
+                                    .accessibilityFocused($spokenHeading)
+                            } else {
+                                partView(keyed.part, firstVariable: keyed.firstVariable)
+                            }
                         }
+                        .id(keyed.key)
+                        .accessibilityFocused($outlineFocus, equals: .part(keyed.key))
                     }
+                    if slot >= parts.count, !outline.isEmpty { outlineView(outline, parts: parts, proxy: proxy) }
                     OptionRows(detail: detail, rows: detail.optionRows)
+                        .id(OutlineFocus.options.anchor)
+                        .accessibilityFocused($outlineFocus, equals: .options)
                     if let guide = detail.multiSelectGuide {
                         Text(guide)
                             .font(.footnote)
@@ -74,6 +87,8 @@ struct DecisionDetailView: View {
                     }
                     if detail.allowText && !detail.locked {
                         commentSection
+                            .id(OutlineFocus.comment.anchor)
+                            .accessibilityFocused($outlineFocus, equals: .comment)
                         AttachmentSection(app: app, detail: detail)
                     }
                     if !detail.locked {   // 鍵がかかっている間は、見出しと「解除」だけ（PC の失敗の文も出さない）
@@ -97,7 +112,7 @@ struct DecisionDetailView: View {
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: failureTarget) { _, new in     // 失敗の文が出た時と、押し直して止めた時（文が同じでも回数が変わる）に、そこまで動かす。文が消えた・鍵がかかった時（nil）は動かさない
                 guard new != nil else { return }
-                withAnimation { proxy.scrollTo("decisions.failure", anchor: .bottom) }
+                scroll(proxy, to: "decisions.failure", anchor: .bottom)
             }
         }
         // safeAreaBar は使わない: 自動で付く「端をぼかす効果」が、キーボードの動きと重なると、終わりの合図を1つ落とす（UI テストが待ち続けて止まる）
@@ -132,8 +147,79 @@ struct DecisionDetailView: View {
         let start = DecisionPresentation.spokenStart(parts)
         let firstVariable = parts.firstIndex { if case .variable = $0 { return true } else { return false } }
         return parts.enumerated().map {
-            IndexedPart(key: keys[$0.offset], part: $0.element, spokenStart: $0.offset == start, firstVariable: $0.offset == firstVariable)
+            IndexedPart(key: keys[$0.offset], part: $0.element, spokenStart: $0.offset == start, firstVariable: $0.offset == firstVariable, index: $0.offset)
         }
+    }
+
+    /// 目次を出す場所: 先頭の、場所・質問の題・見出し・接続の帯の並びの後ろ（見出しの下）。全部が見出しなら、末尾
+    static func outlineSlot(_ parts: [DecisionPart]) -> Int {
+        parts.firstIndex { part in
+            switch part {
+            case .location, .questionLabel, .heading, .readOnlyBanner: return false
+            default: return true
+            }
+        } ?? parts.count
+    }
+
+    /// 目次の題と読み上げ。数は、件数の付く物だけ（選択肢・コメントは数えない）。読み上げは、押すと何が起きるかを言う
+    static func outlineTitles(_ entry: DecisionOutline.Entry) -> (title: String, spoken: String) {
+        let name: String
+        switch entry.kind {
+        case .warning: name = "注意"
+        case .command: name = "コマンド"
+        case .media: name = "資料"
+        case .options: return ("選択肢", "選択肢。その場所へ移動")
+        case .comment: return ("コメント", "コメント。その場所へ移動")
+        }
+        let count = entry.count ?? 0
+        return ("\(name) \(count)", "\(name)、\(count)件。その場所へ移動")
+    }
+
+    /// 動きの決まり: 「視差効果を減らす」の時は、動かさずに位置だけ替える。そうでなければ、動かして移る
+    private func scroll(_ proxy: ScrollViewProxy, to id: String, anchor: UnitPoint) {
+        if reduceMotion {
+            proxy.scrollTo(id, anchor: anchor)
+        } else {
+            withAnimation { proxy.scrollTo(id, anchor: anchor) }
+        }
+    }
+
+    /// 目次の行。並べて入らなければ、縦に折り返す（ViewThatFits）。押すと、その見出しへ飛んで、読み上げの焦点も移す
+    @ViewBuilder
+    private func outlineView(_ entries: [DecisionOutline.Entry], parts: [DecisionPart], proxy: ScrollViewProxy) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 8) {
+                ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in outlineButton(entry, parts: parts, proxy: proxy) }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in outlineButton(entry, parts: parts, proxy: proxy) }
+            }
+        }
+    }
+
+    private func outlineButton(_ entry: DecisionOutline.Entry, parts: [DecisionPart], proxy: ScrollViewProxy) -> some View {
+        let names = Self.outlineTitles(entry)
+        return Button {
+            jump(entry.target, parts: parts, proxy: proxy)
+        } label: {
+            Text(names.title).font(.footnote.bold()).borderedTouchLabel()
+        }
+        .buttonStyle(.bordered)
+        .accessibilityLabel(names.spoken)
+        .accessibilityIdentifier("decisions.outline.\(entry.kind)")
+        .background(TestMark(id: "mark.decisions.outline.\(entry.kind)", text: names.title))
+    }
+
+    /// 飛ぶ先へ動き、読み上げの焦点をその見出しへ移す。飛ぶだけ（折りたたまない・省かない・順を変えない）
+    private func jump(_ target: DecisionOutline.Target, parts: [DecisionPart], proxy: ScrollViewProxy) {
+        let focus: OutlineFocus
+        switch target {
+        case .part(let index): focus = .part(DecisionPresentation.partKeys(parts)[index])
+        case .options: focus = .options
+        case .comment: focus = .comment
+        }
+        scroll(proxy, to: focus.anchor, anchor: .top)
+        outlineFocus = focus
     }
 
     @ViewBuilder
@@ -392,6 +478,7 @@ struct IndexedPart: Identifiable {
     let part: DecisionPart
     let spokenStart: Bool           // 読み上げを始める部品か
     var firstVariable = false       // 変数の最初の部品か（「変数」の見出しは、ここだけに付ける）
+    var index = 0                   // 並びの中の場所（目次を出す場所と比べる）
     var id: String { key }
 }
 
@@ -411,4 +498,19 @@ extension EnvironmentValues {
 struct AnswerBarHeight: PreferenceKey {
     static let defaultValue = 0.0
     static func reduce(value: inout Double, nextValue: () -> Double) { value = max(value, nextValue()) }
+}
+
+/// 目次の飛ぶ先。読み上げの焦点の名前と、scrollTo の id を兼ねる（同じ値から作るので、ずれない）
+enum OutlineFocus: Hashable {
+    case part(String)
+    case options
+    case comment
+
+    var anchor: String {
+        switch self {
+        case .part(let key): return key
+        case .options: return "decisions.outline.options"
+        case .comment: return "decisions.outline.comment"
+        }
+    }
 }
