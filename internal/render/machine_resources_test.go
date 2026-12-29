@@ -10,7 +10,7 @@ import (
 	"github.com/kazuph/ikesu/internal/machinestat"
 )
 
-func pct(n int) *int       { return &n }
+func pct(n int) *int             { return &n }
 func loadVal(v float64) *float64 { return &v }
 
 func diskFree(gib uint64) *machinestat.Disk {
