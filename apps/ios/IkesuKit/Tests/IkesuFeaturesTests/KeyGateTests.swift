@@ -107,6 +107,24 @@ final class KeyGateTests: XCTestCase {
         XCTAssertFalse(sends(Shown(operable: false)))
     }
 
+    /// 読み上げの文（U13 の b）: 送る時は「外付けキーの送り先は PC 名」、送らない時は同じ「端末への直接入力はオフ」。3つの値の8通りで見る
+    func testSpokenLabelNamesTheTargetWithoutTheArrow() {
+        for operable in [false, true] {
+            for stops in [false, true] {
+                for chosen in [false, true] {
+                    let sends = KeyGate.sends(screenOperable: operable, stops: stops, terminalChosen: chosen)
+                    let spoken = KeyGate.spokenLabel(sends: sends, machineName: "自宅Mac")
+                    if sends {
+                        XCTAssertEqual(spoken, "外付けキーの送り先は 自宅Mac", "operable=\(operable) stops=\(stops) chosen=\(chosen)")
+                    } else {
+                        XCTAssertEqual(spoken, "端末への直接入力はオフ", "operable=\(operable) stops=\(stops) chosen=\(chosen)")
+                    }
+                    XCTAssertFalse(spoken.contains("→"), "読み上げに矢印を入れない")
+                }
+            }
+        }
+    }
+
     /// 出す文（U13 の b）: 送る時は PC 名、送らない時は「端末への直接入力はオフ」。3つの値の8通りで見る
     func testLabelIsTheMachineNameExactlyWhenKeysSendAndOffOtherwise() {
         for operable in [false, true] {

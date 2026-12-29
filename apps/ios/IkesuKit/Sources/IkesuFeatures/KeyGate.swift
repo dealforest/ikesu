@@ -16,4 +16,8 @@ public enum KeyGate {
     public static func label(sends: Bool, machineName: String) -> String {
         sends ? "外付けキー → \(machineName)" : "端末への直接入力はオフ"
     }
+    /// 読み上げの文（U13 の b）。「→」は読みにくいので、送る時は「送り先は PC 名」と言う。文は、ここで組み立てる（画面では組み立てない）
+    public static func spokenLabel(sends: Bool, machineName: String) -> String {
+        sends ? "外付けキーの送り先は \(machineName)" : "端末への直接入力はオフ"
+    }
 }

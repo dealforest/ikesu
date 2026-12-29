@@ -161,8 +161,12 @@ import IkesuProtocol
         let goneA = await testMarkDisappears("mark.native.\(idA)", in: window)
         XCTAssertTrue(goneA, "メニュー a の目印は消える")
 
-        let fieldB = try XCTUnwrap(findTextField(placeholder: "絞り込み", in: window), "メニュー b の絞り込みの欄が見つかる")
-        let cleared = await waitUntil { fieldB.text == "" }
+        _ = try XCTUnwrap(findTextField(placeholder: "絞り込み", in: window), "メニュー b の絞り込みの欄が見つかる")
+        // 欄は、替わる途中で古い欄（文字は alp のまま）が残ることがあるので、待つ度に探し直す
+        let cleared = await waitUntil {
+            guard let field = self.findTextField(placeholder: "絞り込み", in: window) else { return false }
+            return field.text == ""
+        }
         XCTAssertTrue(cleared, "次のメニューの欄は空になる（前の文字 alp を持ち越さない）")
         XCTAssertEqual(try XCTUnwrap(native.menu).filtered("").count, 3, "空の文字では、b の全部の行が出る")
         XCTAssertEqual(sentReplies(), 0, "絞り込みの文字は、PC へ送らない")
