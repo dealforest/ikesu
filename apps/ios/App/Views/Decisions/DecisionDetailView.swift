@@ -27,6 +27,7 @@ struct DecisionDetailView: View {
             cursor = range.upperBound
         }
         result += AttributedString(String(text[cursor...]))
+        result.languageIdentifier = "ja"   // 語の途中で折っても原文に無い「-」を足さない（コマンドと同じ印）
         return result
     }
 
