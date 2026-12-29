@@ -73,7 +73,7 @@ Android アプリ（`apps/android`）と同じ役割のアプリを iPhone と i
 | B12 | 文中の URL | `VolumeNav.kt:119-138`、`MainActivity.kt:251-256, 286-290, 441`。押すとブラウザで開く。文字は選べる。**リンクにするのは、見出し・本文・警告・詳細・SSH の再承認の文（再承認の URL を含む）・再試行の失敗の文**。選択肢の行の中は、リンクにも文字選択にもしない | `IkesuCore.UrlFinder` で範囲を出し `AttributedString` のリンクにする（リンクにするのは `http`・`https` だけ）。`.textSelection(.enabled)` | 置換 |
 | B13 | 文字の大きさ | `MainActivity.kt:68-90`、`VolumeNav.kt:109-117`。ピンチで 0.6〜2.5 倍、保存 | Dynamic Type に従う（設定アプリやコントロールセンターで変える）。パネルの文字は標準の文字スタイルを使い、固定のポイントを書かない | 置換 |
 | B14 | 音量ボタンでの移動（上下で行を移る、下の長押しで決定、上の長押しで戻る。選んでいる行の強調） | `VolumeNav.kt:3-99`、`MainActivity.kt:98, 837-872, 891-904` | — | 今回は作らない（TODO。10.2節）。行のタップ・「回答する」・戻るは B2・B5・B8・B15 で移す |
-| B15 | 戻る | `VolumeNav.kt:101-107`、`MainActivity.kt:342-349` | パネルのいちばん上の1行に置く「戻る」（詳細 → 一覧 → 閉じる）、シートを下げる。**パネルの中では `NavigationStack`・`.toolbar` を使わない**（シートの中に置くと、iPhone では「戻る」が後ろの画面の帯に付いて押せず、詳細も後ろの画面に出る。測って確かめた） | 置換 |
+| B15 | 戻る | `VolumeNav.kt:101-107`、`MainActivity.kt:342-349` | パネルのいちばん上の1行に置く「戻る」（詳細 → 一覧 → 閉じる）、シートを下げる。**狭い幅の詳細は、シートの中の `NavigationStack` の `navigationDestination` で出す**（系の「戻る」と左端からの払いが、そのまま一覧へ戻る）。閉じる時は、出した時の箱の今の中身を閉じる（6.1節の「回の番号とは比べない」）。広い幅の「戻る」（`decisions.back`）は、今の詳細を閉じる | 置換 |
 | B16 | 試験用の文字の倍率 | `VolumeNav.kt:111`（デバッグ版だけ） | — | 作らない（Dynamic Type をシミュレータの設定で変えられる） |
 | B17 | 本文に埋まった画像・カード・動画 | `MainActivity.kt:444-451, 629-684`、`DecisionService.kt:568-592`（`video_chunk`・`video_end`） | — | 作らない（Go の bridge は `images`・`cards`・`videos` を常に空で送り、`video_*` を送らない。`registry.go:624-626`） |
 
