@@ -171,4 +171,87 @@ final class S11MachinesTests: E2ECase {
     private func readText(_ f: Fixtures, _ machine: String, _ name: String) -> String? {
         pcText(machine, name)?.trimmingCharacters(in: .whitespacesAndNewlines)
     }
+
+    /// 打ちかけの文字がある時、小さな一覧で B を押すと、替えずに下の一覧を B の確かめから開く。「やめる」で A のまま、文字が残る。
+    /// 閉じて送ると、文字は A に届く（替えていれば B に届く）
+    func testS11PopupConfirmCancelKeepsTypedTextAndSendsToA() throws {
+        let f = fixtures
+        try f.resetHost()
+        try f.setBiometry(.approve)
+        let app = f.launchFresh()
+        try f.registerAandB(app: app)
+        try f.ask("s11-a")
+        try f.ask("s11-b1")
+
+        let input = app.descendants(matching: .any)["screen.input"]
+        XCTAssertTrue(waitUntil(within: 15) { input.exists && input.isHittable && placeholder(input) == sendablePlaceholder },
+                      "A の入力欄の案内が、送れるときの文にならない: \(placeholder(input))")
+        input.tap()
+        input.typeText("echo s11 >> ~/s11-kept.txt")
+        let machine = app.descendants(matching: .any)["screen.machine"]
+        XCTAssertTrue(waitHittable(machine, timeout: 10), "PC 名（screen.machine）が押せない")
+
+        // 1: 長押し → B を押す → 替えずに、下の一覧が B の確かめから開く
+        machine.press(forDuration: 1.0)
+        let rowB = app.descendants(matching: .any)["screen.popup.machine.B"]
+        XCTAssertTrue(waitHittable(rowB, timeout: 10), "長押しで小さな一覧（B の行）が出ない")
+        rowB.tap()
+        let confirm = app.descendants(matching: .any)["screen.machines.confirm"]
+        let cancel = app.descendants(matching: .any)["screen.machines.cancel"]
+        let listClose = app.descendants(matching: .any)["screen.machines.close"]
+        XCTAssertTrue(waitHittable(listClose, timeout: 10), "打ちかけの文字があるのに、下の一覧が開かない")
+        XCTAssertTrue(waitHittable(confirm, timeout: 10), "確かめの「切り替える」が出ない")
+        XCTAssertEqual(machine.label, "A ▾", "確かめの前に、PC が替わった: \(machine.label)")
+
+        // 2: やめる → 確かめが消え、A のまま
+        XCTAssertTrue(waitHittable(cancel, timeout: 10), "確かめの「やめる」が出ない")
+        cancel.tap()
+        XCTAssertTrue(waitUntil(within: 10) { !confirm.exists }, "やめるを押しても、確かめが消えない")
+        XCTAssertEqual(machine.label, "A ▾", "やめるの後も A のまま、というのに違う: \(machine.label)")
+
+        // 3: 一覧を閉じる → 打ちかけの文字は残り、送ると A に届く
+        listClose.tap()
+        XCTAssertTrue(waitUntil(within: 10) { !listClose.exists }, "一覧が閉じない")
+        XCTAssertEqual((input.value as? String) ?? "", "echo s11 >> ~/s11-kept.txt", "打ちかけの文字が残っていない")
+        let enter = element(app, "screen.enter")
+        enter.tap()
+        enter.tap()
+        XCTAssertTrue(waitUntil(within: 20) { pcText("A", "s11-kept.txt")?.contains("s11") == true },
+                      "送った文字が A に届かない: [\(pcText("A", "s11-kept.txt") ?? "無い")]")
+        XCTAssertNil(pcText("B", "s11-kept.txt"), "送った文字が B に届いた")
+    }
+
+    /// iPad の広い幅で判断のパネルが横に並んでいる時も、長押しで小さな一覧が出る。パネルの中を押すと、小さな一覧だけが閉じ、
+    /// パネルの中は変わらない（押した行の詳細は開かない）
+    func testS11PopupBesideWidePanelClosesOnlyOnTap() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "横に並ぶパネルは iPad の広い幅でだけ")
+        let f = fixtures
+        try f.resetHost()
+        try f.setBiometry(.approve)
+        let app = f.launchFresh()
+        try f.registerAandB(app: app)
+        try f.ask("s11-a")
+        try f.ask("s11-b1")
+
+        let bell = element(app, "screen.bell")
+        XCTAssertTrue(waitHittable(bell, timeout: 15), "ベル（判断待ち）が押せない")
+        bell.tap()
+        let row = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "decisions.row.")
+        ).firstMatch
+        XCTAssertTrue(waitUntil(within: 10) { row.exists }, "判断待ちの一覧（パネル）が出ない")
+
+        // 1: パネルが出ている間も、長押しで小さな一覧が出る
+        let machine = app.descendants(matching: .any)["screen.machine"]
+        XCTAssertTrue(waitHittable(machine, timeout: 10), "PC 名（screen.machine）が押せない")
+        machine.press(forDuration: 1.0)
+        let rowB = app.descendants(matching: .any)["screen.popup.machine.B"]
+        XCTAssertTrue(waitHittable(rowB, timeout: 10), "パネルが出ている間、長押しで小さな一覧（B の行）が出ない")
+
+        // 2: パネルの中を押す → 小さな一覧だけが閉じ、パネルは変わらない（押した行の詳細は開かない）
+        row.tap()
+        XCTAssertTrue(waitUntil(within: 10) { !rowB.exists }, "パネルの中を押しても、小さな一覧が閉じない")
+        XCTAssertTrue(row.exists, "パネルの一覧が変わった（押しが抜けて、行が替わった）")
+        XCTAssertFalse(element(app, "decisions.body").exists, "押しが抜けて、押した行の詳細が開いた")
+    }
 }

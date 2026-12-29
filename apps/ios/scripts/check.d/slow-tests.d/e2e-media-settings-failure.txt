@@ -14,3 +14,5 @@ IkesuE2ETests.S13MediaTests/testS13FilesAndMedia	110	ファイルと写真の送
 IkesuE2ETests.S13MediaTests/testS14HtmlDoesNotCallOut	75	HTML を開いて、外への通信が出ないこと（設計 7.2 の窓）を確かめる。実測 iPhone 45 秒、iPad 54 秒。
 IkesuE2ETests.NarrowDetailE2ETests/testNarrowDetailBackSwipeAndNextRow	120	登録（約20秒）と、狭い幅の詳細を本物の操作で行き来する（戻る2回・払う2回・幅の1/4で離す・戻ってすぐ別の行2回）。実測 69〜77 秒。
 IkesuE2ETests.S11MachinesTests/testS11LongPressPopupSwitchesMachine	135	2台の登録（各約20秒）と、帯の PC 名の長押し・外を押す・替える・短く押す。実測 78 秒（iPhone）・90 秒（iPad）。
+IkesuE2ETests.S11MachinesTests/testS11PopupConfirmCancelKeepsTypedTextAndSendsToA	135	打ちかけ → 長押し → B → 確かめ → やめる → 送る。実測 75 秒（iPhone）。iPad は2本で 127 秒
+IkesuE2ETests.S11MachinesTests/testS11PopupBesideWidePanelClosesOnlyOnTap	135	iPad のみ。パネルを出す → 長押し → パネルの行を押す。iPad は2本で 127 秒（個別は未計測）
