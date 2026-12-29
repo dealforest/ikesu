@@ -3,6 +3,14 @@ import Observation
 import IkesuProtocol
 import IkesuLink
 
+/// 登録の手順の命令。設定の画面と、0台の面の手順が、この1つの値を使う（同じ文を2か所に書かない）
+public enum PairingCopy {
+    public static let command = "ikesu bridge android pair --name 自宅Mac"
+    /// 「Mac の準備のしかた」の開き先（README の節「Mac の準備」）。押した時だけ開く（画面が自動で開くことはない）
+    // 日本語の見出しは %エンコードして書く（URL(string:) が nil にならないように）。README の節「Mac の準備」へ直接行く
+    public static let guideURL = URL(string: "https://github.com/kazuph/ikesu/blob/main/apps/ios/README.md#mac-%E3%81%AE%E6%BA%96%E5%82%99")!
+}
+
 /// QR での PC の登録（設計 6.7「登録」・8.4・7.4）。読み取り → 名前と指紋の確認 → 登録（接続 → 6桁 → paired）→ 保存
 @MainActor @Observable public final class PairingModel: LockSweeping {
     public enum Step: Equatable, Sendable { case idle, unavailable(String), cameraDenied, scanning, confirmPC(name: String, fingerprint: String), connecting, confirmSAS(String), done, failed(String) }   // cameraDenied: 画面が「設定アプリを開く」ボタンを出す（UIApplication.openSettingsURLString）。confirmSAS: 6桁を見せるだけ（端末のボタンは「やめる」だけ。K/Pairing.kt:46）
@@ -49,6 +57,11 @@ import IkesuLink
     /// QR の登録を始められるか = 登録の途中でない（inProgress が false）、かつ app.ui.keyError が nil。画面は、これを見て QR のボタンを押せなくする（理由は、同じ画面の鍵の所に出ている）。**ui.keyError の文を、step に写さない**（作り直しに成功した後に、古い文が残る所を作らない）
     public var canBegin: Bool { !inProgress && app.ui.keyError == nil }
 
+/// 0台の面の「QR を読み取る」。設定を開き、始められる時だけ読み取りを始める（QR の面は設定の中。理由は、設定の鍵の所に出ている）
+    public func beginFromFirstScreen() {
+        app.openSettings()
+        begin()   // canBegin でなければ、begin が何もしない
+    }
     /// 読み取りを始める。canBegin が false なら、何もしない。始めに鍵（operateKey.publicSPKI）を確かめ、作れなければ始めない（.unavailable に OperateKeyFailure の文）。**ここでは、作れるかを見るだけで、値は持たない**（登録に使う公開鍵は、confirmPC() が取る）。次に番号を進めて qr.prepare() を待ち、unsupported → .unavailable(「この端末では読み取れません。貼り付けで登録してください」)、denied → .cameraDenied。
     /// ready → 先に step = .scanning にしてから qr.start(...)（start の中から同期で届いた文字・失敗も受ける）。失敗（onFailure）は、読み取りを1回止めて .unavailable（「QR の読み取りを始められませんでした。貼り付けで登録してください」）。
     /// 始められるのは、step が .idle・.unavailable・.cameraDenied・.failed・.done のときだけ（準備を待っている間・.scanning・.confirmPC・.connecting・.confirmSAS では、何もしない）

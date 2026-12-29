@@ -119,10 +119,10 @@ struct SettingsView: View {
             Section("PC を追加") {
                 Text("中継の設定が済んだ PC のターミナルで次を実行し、出た QR を読んでください。")
                     .font(.footnote)
-                Text("ikesu bridge android pair --name 自宅Mac")
+                Text(PairingCopy.command)
                     .font(.footnote.monospaced())
                     .textSelection(.enabled)
-                    .background(TestMark(id: "mark.settings.pairCommand", text: "ikesu bridge android pair --name 自宅Mac"))
+                    .background(TestMark(id: "mark.settings.pairCommand", text: PairingCopy.command))
                 Text("「自宅Mac」の所は、この PC に付けたい名前にします。QR の期限は5分です。読んだ後、PC の名前と鍵の指紋を確かめてから、この端末に出る6桁を PC に打ちます。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)

@@ -407,6 +407,7 @@ import IkesuProtocol
         link = try await addOperableWithScreen(a, w, "a", terminal: FakeTerminal(w.rec))
         models = ScreenModels(app: a)
         let window = try mountCentreWindow()
+        defer { window.isHidden = true }   // 窓を隠すのは終わりの defer に（途中で失敗しても、窓が残らない）
         link.finish(LinkClose(kind: .timeout))
         try await waitFor { self.models.screen.status?.place == .center }
         try await assertCentreFits(window, expectButton: false)
@@ -444,6 +445,7 @@ import IkesuProtocol
         world = w
         models = ScreenModels(app: a)
         let window = try mountCentreWindow()
+        defer { window.isHidden = true }
         try await waitFor { self.models.screen.status?.place == .center && self.models.screen.status?.button == .openSettings }
         try await assertCentreFits(window, expectButton: true)
     }
@@ -469,13 +471,22 @@ import IkesuProtocol
         let backdropFrame = await frame("mark.screen.centerBackdrop", in: window)
         let top = term.convert(CGPoint(x: term.bounds.midX, y: 4), to: nil)
         let hit = window.hitTest(top, with: nil)
-        window.isHidden = true
         let text = try XCTUnwrap(textFrame, "中央の案内の文が出ていない")
         let bounds = window.bounds
         XCTAssertTrue(bounds.contains(text), "中央の文が窓の外に出た: \(text) / \(bounds)")
         if expectButton {
-            let button = try XCTUnwrap(buttonFrame, "中央の案内のボタンが出ていない")
-            XCTAssertTrue(bounds.contains(button), "中央のボタンが窓の外に出た: \(button) / \(bounds)")
+            // 0台の手順は文が長く、ボタンは地を下へ動かして届く（U5 の要件）。届かなければ、動かしてから確かめる
+            var button = try XCTUnwrap(buttonFrame, "中央の案内のボタンが出ていない")
+            if !bounds.contains(button), let target = findMarks("mark.screen.centerButton", in: window).first {
+                var v: UIView? = target.superview
+                while let cur = v, !(cur is UIScrollView) { v = cur.superview }
+                if let scroll = v as? UIScrollView {
+                    scroll.scrollRectToVisible(target.convert(target.bounds, to: scroll), animated: false)
+                    window.layoutIfNeeded()
+                    button = target.convert(target.bounds, to: window)
+                }
+            }
+            XCTAssertTrue(bounds.contains(button), "中央のボタンが、動かしても窓の外に出たまま: \(button) / \(bounds)")
         }
         let backdrop = try XCTUnwrap(backdropFrame, "中央の地が出ていない")
         XCTAssertTrue(backdrop.contains(top), "中央の地が、端末の上端の当たりを覆っていない")
@@ -579,7 +590,14 @@ import IkesuProtocol
         }
         var up: UIView? = buttonMark.superview
         while let v = up, !(v is UIScrollView) { up = v.superview }
-        guard let scroll = up as? UIScrollView else { return ["\(label): 案内の ScrollView が見つからない"] }
+        guard let scroll = up as? UIScrollView else {
+            // 動かさずに見える形（横に並べた時、ボタンは動かない列に置く）。窓の中にあり、真ん中を端末が取らないこと
+            guard let button = await frame("mark.screen.centerButton", in: window) else { return ["\(label): 動かさずに見えるボタンが出ない"] }
+            if !window.bounds.contains(button) { out.append("\(label): 動かさずに、ボタンが窓の外に出ている") }
+            let hit = window.hitTest(CGPoint(x: button.midX, y: button.midY), with: nil)
+            if hit?.isDescendant(of: term) ?? false { out.append("\(label): ボタンの真ん中を端末が取っている") }
+            return out
+        }
         let visible = scroll.convert(scroll.bounds, to: window)
         if visible.height < 44 { out.append("\(label): 案内の見える範囲が 44 より低い（\(Int(visible.height))）") }
         // 出ていなければ、重なりは無い
