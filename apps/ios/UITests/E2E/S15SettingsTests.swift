@@ -14,7 +14,7 @@ final class S15SettingsTests: E2ECase {
 
     // 標準の上限（UI テスト 30 秒）を超える。速くできない理由: 2台の登録（各約 20 秒）と、設計 9.3 の S15 が決めた
     // 「期限まで見る」窓（B の見出しが出ないことを、20 秒のあいだ見る）、鍵の作り直しと認証の状態を待つ。
-    func testS15Settings() throws {
+    func testS15aDecisionsAndDeletion() throws {
         let f = fixtures
         try f.resetHost()
         try f.setBiometry(.approve)
@@ -74,6 +74,20 @@ final class S15SettingsTests: E2ECase {
         }
         XCTAssertTrue(count.exists && count.label.hasSuffix(" 1 件"), "期限のあとも件数が 1 件のまま: \(count.exists ? count.label : "（無い）")")
         XCTAssertTrue(decisionRow(app, title: "S15 A の見出し").exists, "A の見出しの行が無い")
+
+    }
+
+    /// S15 の後半（7〜14）: 鍵の作り直し・つなぎ直し・ベル・断られた鍵・閉じる。前半（1〜6）の PC の削除の後と同じ状態（PC は A だけ）から始める
+    func testS15bKeyRegenerationAndRefusal() throws {
+        let f = fixtures
+        try f.resetHost()
+        try f.setBiometry(.approve)
+        let app = f.launchFresh()
+        try f.registerA(app: app)
+        try f.ask("s15-a")
+        waitForScreenReady(app)
+        openDecisionsListOnly(app)   // 前半の終わり（6）と同じ: 判断待ちの一覧を開いたまま
+        let count = app.descendants(matching: .any)["decisions.count"]
 
         // 7: 認証を wait に替え、パネルを閉じ、設定で鍵を作り直す（鍵の1行が変わる）
         try f.setBiometry(.wait)

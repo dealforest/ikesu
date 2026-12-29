@@ -177,7 +177,7 @@ final class S01PairingTests: E2ECase {
 
     // S18: 未登録で、不正な接続情報と QR を断る。断った理由の文は、条件ごとに1つ（同じ文を続けて見ない）
     // 30秒を超える理由: 不正な接続情報を6つ・QR を3つ、1つずつ打って理由の文を確かめる。上限は slow-tests.d/e2e-pairing-decisions.txt
-    func testS18BadLinks() throws {
+    func testS18aBadLinkTexts() throws {
         try fixtures.resetHost()
         try fixtures.setBiometry(.approve)
         let app = fixtures.launchFresh()
@@ -210,9 +210,14 @@ final class S01PairingTests: E2ECase {
 
         let before = try observeCount("relay-requests")
         let input = element(app, "settings.linkInput")
+        // 押せる範囲は、画面の端ではなく、設定の面（シート）の中で見る（iPad のシートは画面の下の端より上で終わる）
+        let sheet = settingsScroll(app, containing: addLink)
         for (name, text, expected) in linkCases {
-            XCTAssertTrue(scrollIntoView(input, in: app), "\(name): 接続情報の欄（settings.linkInput）が前に出ない")
+            // 前の文の「追加」で、欄は上へ送られて隠れている。先に上へ送ると、無駄な往復が減る
+            XCTAssertTrue(scrollIntoView(input, in: app, upFirst: true), "\(name): 接続情報の欄（settings.linkInput）が前に出ない")
             replaceText(in: input, with: text)
+            // 貼ると欄が伸び、「追加」がシートの下へ出る事がある（iPad）。押す前に、押せる所まで送る
+            XCTAssertTrue(scrollIntoView(addLink, in: sheet, maxSwipes: 8), "\(name): 接続情報で追加（settings.addLink）が押せる所に出ない")
             addLink.tap()
             let error = element(app, "settings.linkError")
             XCTAssertTrue(error.waitForExistence(timeout: 10), "\(name): 理由の文（settings.linkError）が出ない")
@@ -220,6 +225,40 @@ final class S01PairingTests: E2ECase {
             XCTAssertFalse(app.buttons["pairing.confirm"].exists, "\(name): 確認へ進んでしまった")
         }
 
+        // 4. 設定を閉じ、登録が増えていない（「PC が登録されていません」が出る）。中継に登録の要求も届いていない
+        element(app, "settings.close").tap()
+        let status = element(app, "screen.status")
+        XCTAssertTrue(status.waitForExistence(timeout: 15), "登録が無いままの案内（screen.status）が出ない")
+        XCTAssertTrue(waitLabel(status, contains: "PC が登録されていません"), "登録が増えた: \(status.label)")
+        let after = try observeCount("relay-requests")
+        XCTAssertEqual(after, before, "断った後に、中継へ要求が届いた（\(before) → \(after)）")
+    }
+
+    /// S18 の2本目: QR の3件（貼り付けの6件は1本目）。前の状態には頼らず、同じ準備から始める
+    func testS18bBadQRCodes() throws {
+        try fixtures.resetHost()
+        try fixtures.setBiometry(.approve)
+        let app = fixtures.launchFresh()
+
+        // 1. 中央の「設定を開く」→ 貼り付けの欄
+        let action = element(app, "screen.statusAction")
+        XCTAssertTrue(waitHittable(action), "設定への入口（screen.statusAction）が押せない")
+        action.tap()
+        XCTAssertTrue(waitSettingsOpen(app), "設定が開かない")
+        let addLink = element(app, "settings.addLink")
+        XCTAssertTrue(scrollIntoView(addLink, in: app), "接続情報で追加（settings.addLink）が出ない")
+
+        // 有効な接続情報の元（鍵の1行を PC A に渡して返してもらう。これは、壊す条件を1つだけ入れるための元）
+        let deviceLine = element(app, "settings.deviceLine")
+        XCTAssertTrue(scrollIntoView(deviceLine, in: app), "この端末の鍵の1行（settings.deviceLine）が前に出ない")
+        let added = try fixtures.bridge.run(["devices-add", "A", deviceLine.label])
+        XCTAssertEqual(added.rc, 0, "devices-add A が失敗（中身は出さない）")
+        let valid = try XCTUnwrap(lastJSONObject(added.out), "接続情報が JSON でない（中身は出さない）")
+        let relay = try XCTUnwrap(valid["relay"] as? String, "接続情報に relay が無い")
+        let port = relay.components(separatedBy: ":").last ?? ""
+
+        _ = (valid, relay, port)   // 準備の確かめ（上と同じ）。QR の確かめでは、中身の文は使わない
+        let before = try observeCount("relay-requests")
         // 3. QR: 条件ごとに、QR で追加（差し込み口が文字を渡す）。断った理由の文は、表のとおり
         let started = try fixtures.bridge.run(["pair-start", "A"])
         XCTAssertEqual(started.rc, 0, "pair-start A が失敗（中身は出さない）")
@@ -256,14 +295,24 @@ final class S01PairingTests: E2ECase {
             .containing(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.exists
     }
 
-    /// 欄の中身を全部消してから、新しい文を入れる
+    /// 欄の中身を全部消してから、新しい文を入れる。右の端を押して、カーソルを末尾に置く（真ん中を押すと、折れた行の途中に
+    /// カーソルが入り、後ろの文字が消えずに残る）。消えた事と、入れた後の値が text と同じ事を確かめる。中身は出さず、長さだけ
     private func replaceText(in field: XCUIElement, with text: String) {
-        field.tap()
-        let current = (field.value as? String) ?? ""
-        if !current.isEmpty {
-            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
+        // 右の下の端を押す（折れた行の右の端を押すと、1行目の行末にカーソルが入り、後ろが残る）
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.85)).tap()
+        let before = ((field.value as? String) ?? "").count
+        // 消す文字の数は、入力の仕方で1回に1字ずつ消えない事がある。残りがあれば、残りの数だけ、少ない回数まで消し直す
+        for _ in 0..<4 {
+            let left = (field.value as? String) ?? ""
+            if left.isEmpty || left == (field.placeholderValue ?? "") { break }
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: left.count))
         }
+        let cleared = (field.value as? String) ?? ""
+        XCTAssertTrue(cleared.isEmpty || cleared == (field.placeholderValue ?? ""),
+                      "欄が消えていない（残り \(cleared.count) 字。消す前は \(before) 字）")
         field.typeText(text)
+        let typed = (field.value as? String) ?? ""
+        XCTAssertTrue(typed == text, "入れた後の欄の値が、入れた文と違う（長さ \(typed.count) / \(text.count)）")
     }
 
     /// pairhelper の標準出力の1行目（{"qr":…,"fingerprint":…}）から、QR と指紋を取る
@@ -337,4 +386,12 @@ final class S01PairingTests: E2ECase {
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
     }
+}
+
+/// 設定の面の中で、ある部品を含むスクロールの入れ物（シートの中の見える範囲）。見つからなければ画面全体
+func settingsScroll(_ app: XCUIApplication, containing element: XCUIElement) -> XCUIElement {
+    let forms = app.collectionViews.containing(.any, identifier: element.identifier).firstMatch
+    if forms.exists { return forms }
+    let scroll = app.scrollViews.containing(.any, identifier: element.identifier).firstMatch
+    return scroll.exists ? scroll : app
 }
