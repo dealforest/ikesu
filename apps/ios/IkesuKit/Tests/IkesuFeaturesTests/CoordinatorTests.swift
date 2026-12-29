@@ -220,6 +220,7 @@ final class CoordinatorTests: XCTestCase {
     /// 壊し方: 印を入れない（draftsDropped.formUnion を外す）と、知らせが出ずに落ちる
     @MainActor func testDroppedDraftNotifiesOnceWhenThatPCIsOperableAgain() async throws {
         let (app, w) = startedApp()
+        await uncovered(app)
         _ = try await addOperable(app, w, machineOf("A"))
         var written = Draft()
         written.text = "書きかけ"
@@ -238,17 +239,23 @@ final class CoordinatorTests: XCTestCase {
     /// U4: 印は PC ごと。A の印が残っている間に B が先に操作できても、B では出さず、A が操作できた時に出す
     @MainActor func testDroppedDraftMarkStaysForItsOwnPCOnly() async throws {
         let (app, w) = startedApp()
-        _ = try await addOperable(app, w, machineOf("A"))
-        _ = try await addOperable(app, w, machineOf("B"))
+        await uncovered(app)
+        let linkA = try await addOperable(app, w, machineOf("A"))
         var written = Draft()
         written.text = "書きかけ"
         app.answers.setDraft(written, for: "A~d1")
-        app.coordinator.sweep(.machine(source: "A", reason: .operateExpired))
-        app.coordinator.handle(.becameOperable(source: "B"))
-        XCTAssertNil(app.ui.toast, "B が先に操作できても、A の印では出さない")
+        linkA.emit(.message(jmsg("operate_expired")))   // 本物の道: A が鍵で止まり、書きかけを捨てて印が付く
+        try await waitFor { app.connections.sources["A"]?.auth == .headingsOnly }
+        try await waitFor { app.coordinator.draftsDropped == ["A"] }
+        _ = try await addOperable(app, w, machineOf("B"))   // B が先に操作できる
+        XCTAssertFalse(app.ui.toast?.contains("安全のため、書きかけの回答と添付を消しました") ?? false, "B が先に操作できても、A の印では出さない")
         XCTAssertEqual(app.coordinator.draftsDropped, ["A"], "A の印は残る")
-        app.coordinator.handle(.becameOperable(source: "A"))
-        XCTAssertEqual(app.ui.toast, "安全のため、書きかけの回答と添付を消しました", "A が操作できた時に出る")
+        // B の認証（unlockTapped）は、鍵がかかっている A にも認証を送る。A の operate への答え
+        try await waitFor { linkA.sent.contains { $0.string("type") == "operate" } }
+        linkA.emit(.message(jmsg("operate_ok")))
+        try await waitFor { app.connections.sources["A"]?.auth == .operable }
+        XCTAssertEqual(app.ui.toast?.components(separatedBy: "安全のため、書きかけの回答と添付を消しました").count, 2, "A が操作できた時に1回出る")
+        XCTAssertTrue(app.coordinator.draftsDropped.isEmpty)
     }
 
     /// U4: 空の下書きだけを捨てた PC には、印を付けない（書きかけではないので知らせない）
@@ -278,6 +285,7 @@ final class CoordinatorTests: XCTestCase {
     /// U4: ③（全部の PC の片付け）でも、書きかけを捨てた PC に印が付き、その PC が操作できた時に知らせる
     @MainActor func testAllSweepMarksDroppedDraftsForLaterNotice() async throws {
         let (app, w) = startedApp()
+        await uncovered(app)
         _ = try await addOperable(app, w, machineOf("A"))
         var written = Draft()
         written.text = "書きかけ"

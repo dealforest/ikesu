@@ -9,6 +9,15 @@ import IkesuLink
     private(set) var lastCount = 0
     /// 書きかけを鍵の片付けで捨てた PC（登録の id の集まり。中身・質問の id・数は持たない）。その PC が操作できるようになった時に、知らせて外す
     private(set) var draftsDropped = Set<String>()
+    /// 書きかけを捨てた事の知らせを出す、ただ1つの所。覆いが無い時（見えている時）だけ出し、出した PC の印を外す。
+    /// 呼ぶのは2か所: `.becameOperable`、覆いが外れた時（Lifecycle.applyCover）。2台が同時でも、知らせは1回
+    func announceDroppedDrafts() {
+        guard !app.covered else { return }
+        let ready = draftsDropped.filter { app.connections.sources[$0]?.auth == .operable }
+        guard !ready.isEmpty else { return }
+        draftsDropped.subtract(ready)
+        app.showToast("安全のため、書きかけの回答と添付を消しました")
+    }
 
     init(app: AppModel) { self.app = app }
 
@@ -27,9 +36,8 @@ import IkesuLink
             app.clearBanner(source: source, kind: .auth)
             app.answers.operable(source: source)
             if source == app.screen.source { app.screen.reopen() }
-            if draftsDropped.remove(source) != nil {   // 書きかけを捨てた PC が、また操作できた: 1回だけ知らせる
-                app.showToast("安全のため、書きかけの回答と添付を消しました")
-            }
+            announceDroppedDrafts()   // 書きかけを捨てた PC が、また操作できた: 見えている時に1回だけ知らせる
+
         case .message(let source, let generation, let json):
             handleMessage(json, source: source, generation: generation)
         case .transportLost(let source):
