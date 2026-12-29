@@ -20,6 +20,7 @@ import IkesuLink
     /// （自分で入れた文字を、利用者の打った文字として扱わない = 声から戻した c と、待っている CTRL で、Ctrl+C を送らない。入力欄が画面に無い間に戻した時も、同じ。両方の形を測った）
     /// stopped（上に物が出ている）の間は送らず、文字と修飾キーを残す（前に見た文字は newText にそろえる）
     public func changed(_ newText: String) {
+        if newText != previous { lastSpoken = nil }   // 利用者（や欄）が文字を変えた: 声で足した文字の全文は、もう今の欄の続きではない
         guard let app else { text = newText; previous = newText; return }
         guard !stopped, let inserted = Self.singleInsertion(of: previous, in: newText), inserted.value >= 0x20,
               !keys.pendingMods.isEmpty else {
@@ -30,14 +31,17 @@ import IkesuLink
         let mods = keys.pendingMods
         let typed = String(Character(inserted))
         // 送れた時だけ、欄から取り除く（挿入の前の文字に戻す）。送れなかった時は、文字も修飾キーも残す
+        var sent = false
         switch app.screen.input(KeyBytes.text(typed, mods: mods)) {
         case .sent:
             _ = keys.takeMods()
             text = previous
+            sent = true
         case .held, .failed:
             text = newText
         }
         previous = text
+        if sent { compositionChanged(false) }   // 欄の変換は、モデルが text を戻した時に消えた。待っていた話した文字を、戻した欄の末尾へ入れる
     }
 
     /// Enter と ⏎。**screen.input の戻り値だけを見る**: .sent → 入力欄を空にする。.held・.failed → 文字を残す（**progressing・menu・dialog を、ここで見ない**）。**知らせ（ScreenRouting.sendBlock の結果の failureText を app.showToast。.none の文 = 列に積めなかった）と、認証（app.unlockTapped()。認証の後に自動では送らない。K/ScreenActivity.kt:1229-1232）を出すかは、設計 6.7 の「送れなかった時の知らせと認証」の表の、入力欄の行**。
@@ -67,6 +71,8 @@ import IkesuLink
         case .sent:
             text = ""
             previous = ""
+            lastSpoken = nil   // 送った: 欄は空になった
+            compositionChanged(false)   // 送った後は、変換の文字も空の欄へ消えている。待っていた話した文字を、空の欄へ入れる
             if usesMods { _ = keys.takeMods() }
         case .held:
             break
@@ -77,8 +83,38 @@ import IkesuLink
 
     /// 声から戻した文字を、今の文字の末尾に足す（送らない）。前に見た文字も、足した後の text にする
     public func restore(_ spoken: String) {
+        keys.cancelPendingSubmit()   // ⏎ を押している間に結果が入っても、離した時に確かめていない文字を送らない
+        if composing {   // 変換の途中（未確定の文字がある）: 確定させない。確定した後に、1回だけ足す
+            held = (held ?? "") + spoken
+            return
+        }
+        addSpoken(spoken)
+    }
+
+    /// 声で足した文字の全文（欄に入り切らない時に、見せる物）。足した時に入れて、2回続けて足したらつなげる。文字を変えた・送った・PC を替えた時に消える
+    public private(set) var lastSpoken: String?
+
+    /// 欄で変換中か（未確定の文字がある）。替える口は、compositionChanged の1つだけ
+    public private(set) var composing = false
+    /// 変換の途中に届いた声の結果（変換が終わったら、末尾に1回だけ足す）
+    private var held: String?
+
+    /// 欄の変換の始まり・終わり（欄の側が知らせる、ただ1つの口）。終わったら、待っていた声の結果を末尾に1回だけ足す
+    public func compositionChanged(_ now: Bool) {
+        guard now != composing else { return }
+        composing = now
+        guard !now, let spoken = held else { return }
+        held = nil
+        addSpoken(spoken)
+    }
+
+    /// 声の文字を欄の末尾に足す（欄の文字と、前に見た文字と、声で足した全文をそろえる）
+    private func addSpoken(_ spoken: String) {
+        keys.cancelPendingSubmit()   // ⏎ を押している最中に、変換が決まって文が足されても、離した時に確かめていない文字を送らない
+        if text != previous { lastSpoken = nil }   // 欄が直接書き換えられていた（changed が来る前）: 前の声の全文は、もう欄の続きではない
         text += spoken
         previous = text
+        lastSpoken = (lastSpoken ?? "") + spoken
     }
 
     /// 外付けキーを押した知らせ。HardwareKeyMap.bytes が nil なら、**keys.hardwareStopped() を呼んで**（修飾キーだけを押した時も、前のくり返しは止まる）false（部品は super へ渡す）。通になれば keys.hardwareDown(usage:bytes:) を呼んで true（repeats は HardwareKeyMap.repeats(usage:mods:) の値）。**追加のキーで待っている修飾キー（keys.pendingMods）は付けず、外さない**（ExtraKeysModel.takeMods の上の表）
@@ -104,9 +140,12 @@ import IkesuLink
     public func fieldEditingBegan() { terminalChosen = false }   // どの欄でも、編集が始まった（HardwareKeyController が、始まりの知らせで呼ぶ）。terminalChosen = false
     public func terminalChosenByUser() { terminalChosen = true }   // 端末を選ぶ操作（HardwareKeyController.takeKeys が呼ぶ）。terminalChosen = true
     public func hardwareKeysStopped() { keys.hardwareStopped() }   // 部品が「送らない」に変わった（何か出た・操作できない・欄に書き始めた）。keys.hardwareStopped()
-    public func selectedMachineChanged(to source: String?) {   // text を空にし、前に見た文字も空にする
+    public func selectedMachineChanged(to source: String?) {   // text を空にし、前に見た文字も空にする。待っていた声の結果も捨てる（変換の途中の文字も消える）
         text = ""
         previous = ""
+        held = nil
+        lastSpoken = nil   // 前の PC で足した文字は、新しい PC の欄には続かない
+        compositionChanged(false)   // 前の PC の文字は足さない（held を先に消してから）
     }
 
     // MARK: 内部

@@ -14,9 +14,35 @@ struct DecisionListView: View {
         return { panel.nowMs() }
     }
 
+    /// 巡回のボタンの文（画面と目印が同じ値を使う）
+    static func tourLabel(_ button: DecisionsPanelModel.TourButton) -> String {
+        switch button {
+        case .start(let n): return "\(n)件を順に見る"
+        case .resume(let n): return "続きを見る（残り \(n)件）"
+        }
+    }
+
     var body: some View {
         let rows = panel.rows
         List {
+            if let button = panel.tourButton {   // 「N件を順に見る」・「続きを見る（残り N件）」（一覧の一番上）
+                Section {
+                    let label = Self.tourLabel(button)
+                    Button {
+                        switch button {
+                        case .start: panel.startTour()
+                        case .resume: panel.resumeTour()
+                        }
+                    } label: {
+                        Text(label).frame(maxWidth: .infinity).borderedTouchLabel()
+                    }
+                    .buttonStyle(.bordered)
+                    .listRowBackground(Color.clear)   // 外の角丸の箱を消す（ボタンが、それ自身の枠を持つ）
+                    .listRowInsets(EdgeInsets())
+                    .accessibilityIdentifier("decisions.tour.start")
+                    .background(TestMark(id: "mark.decisions.tour.start", text: label))
+                }
+            }
             if let note = panel.disconnectedNote {
                 Section {
                     Text(note)

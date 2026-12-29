@@ -138,7 +138,7 @@ fileprivate final class ManyMachines: MachinePersisting {
     let app: AppModel
     let settings: SettingsModel
     let pairing: PairingModel
-    init(start: Bool = false, machines: (any MachinePersisting)? = nil, secrets: (any SecretStoring)? = nil) {
+    init(start: Bool = false, machines: (any MachinePersisting)? = nil, secrets: (any SecretStoring)? = nil, prefs: (any PreferencesStoring)? = nil) {
         w = World()
         key = ScriptedKey(signer: w.key.signing)
         qr = ScriptedQR()
@@ -147,6 +147,7 @@ fileprivate final class ManyMachines: MachinePersisting {
         d.qr = qr
         if let machines { d.machines = machines }
         if let secrets { d.secrets = secrets }
+        if let prefs { d.preferences = prefs }
         app = AppModel(d)
         settings = SettingsModel(app: app)
         pairing = PairingModel(app: app)
@@ -598,6 +599,46 @@ final class SettingsModelTests: XCTestCase {
     }
 
     // MARK: QR の登録（PairingModel）
+
+    /// U5: 0台の面から押して、カメラが許可されない → 設定を開き、理由の番号が1つ進む（画面は、設定の一覧が描かれた後に、この番号を見て理由へ送る）
+    @MainActor func testFirstScreenButtonWithDeniedCameraOpensSettingsAndCountsReason() async throws {
+        let r = Rig()
+        r.app.closeSettings()
+        r.qr.readiness = .denied
+        r.pairing.beginFromFirstScreen()
+        XCTAssertTrue(r.app.ui.showSettings, "設定を開く")
+        try await waitUntil { r.pairing.reasonNumber == 1 }
+        XCTAssertEqual(r.pairing.step, .cameraDenied, "理由は、カメラの許可の案内")
+    }
+
+    /// U5: 登録の命令は1つの値（設定の画面と0台の面が同じ文を使う）
+    @MainActor func testPairingCommandIsOneValue() {
+        XCTAssertEqual(PairingCopy.command, "ikesu bridge android pair --name 自宅Mac", "命令の文")
+    }
+
+    /// U5: 0台の面の「QR を読み取る」: 設定を開き、読み取りの準備を1回始める（準備の間は step が変わらないので、準備の呼び出しを待つ）
+    /// 壊し方: beginFromFirstScreen の begin() を外すと、準備が始まらず落ちる
+    @MainActor func testFirstScreenButtonOpensSettingsAndStartsPreparationOnce() async throws {
+        let r = Rig()
+        r.app.closeSettings()
+        r.pairing.beginFromFirstScreen()
+        XCTAssertTrue(r.app.ui.showSettings, "設定を開く")
+        XCTAssertTrue(r.pairing.inProgress, "読み取りの途中に入る")
+        try await waitUntil { r.qr.prepareCalls == 1 }
+        XCTAssertEqual(r.qr.prepareCalls, 1, "準備は1回だけ")
+    }
+
+    /// U5: 作り直しに失敗している間は、設定を開くだけ。読み取りは始めない（理由は、設定の鍵の所に出ている）
+    @MainActor func testFirstScreenButtonOnlyOpensSettingsWhenKeyFailed() throws {
+        let r = Rig()
+        r.key.setResetFailure(.failed)
+        r.settings.regenerateKey()
+        r.app.closeSettings()
+        r.pairing.beginFromFirstScreen()
+        XCTAssertTrue(r.app.ui.showSettings, "設定を開く")
+        XCTAssertEqual(r.pairing.step, .idle, "読み取りは始めない")
+        XCTAssertEqual(r.qr.prepareCalls, 0)
+    }
 
     /// 読み取りの準備 → 読めた → 名前と指紋の確認。確認の前には、接続を作らない。読み取りは、読めた時に止まる
     @MainActor func testScanThenConfirmShowsNameAndFingerprintWithoutConnection() async throws {
@@ -1241,6 +1282,27 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(r.pairing.step, .idle, "鍵の文は、登録の側の文に写さない")
     }
 
+    /// 理由の数（画面が理由へ送る合図）: 理由（許可されない・失敗）に入るたびに進む。同じ理由で続けて失敗しても進む。読み取りの途中・成功・やめるでは進まない
+    @MainActor func testReasonNumberCountsReasonsOnly() async throws {
+        let r = Rig()
+        XCTAssertEqual(r.pairing.reasonNumber, 0)
+        r.qr.readiness = .denied
+        r.pairing.begin()
+        try await waitUntil { r.pairing.step == .cameraDenied }
+        XCTAssertEqual(r.pairing.reasonNumber, 1, "許可されない → 1")
+        r.pairing.begin()
+        try await waitUntil { r.pairing.reasonNumber == 2 }
+        XCTAssertEqual(r.pairing.reasonNumber, 2, "同じ理由で、もう1回失敗しても進む")
+        r.qr.readiness = .ready
+        r.pairing.begin()
+        try await waitUntil { r.pairing.step.isScanning }
+        XCTAssertEqual(r.pairing.reasonNumber, 2, "読み取りの途中では進まない")
+        r.qr.deliver(qrJSON())
+        XCTAssertEqual(r.pairing.reasonNumber, 2, "読み取りの成功では進まない")
+        r.pairing.cancel()
+        XCTAssertEqual(r.pairing.reasonNumber, 2, "やめるでは進まない")
+    }
+
     /// 1度ずつのシナリオ: 同じ PC を2回登録しても、2回目のものだけが残る（一覧の置き換え）
     @MainActor func testSecondPairingReplacesSamePC() async throws {
         let r = Rig()
@@ -1375,6 +1437,21 @@ final class SettingsModelTests: XCTestCase {
         r.app.machinesUnread = true
         r.app.reloadMachinesIfUnread()
         XCTAssertEqual(r.settings.rows.map { $0.fingerprint }, ["指紋を読めません"])
+    }
+
+    /// 「確かめてから送る」は既定で切。入れると保存され（1）、切れば 0 に戻って保存される（読む側も同じ値で見る）
+    @MainActor func testVoiceConfirmDefaultsOffAndIsSaved() {
+        let prefs = MemoryPrefs()
+        let r = Rig(prefs: prefs)
+        XCTAssertFalse(r.settings.voiceConfirmFirst)
+        XCTAssertFalse(SettingsModel.savedVoiceConfirmFirst(prefs))
+        r.settings.setVoiceConfirmFirst(true)
+        XCTAssertTrue(r.settings.voiceConfirmFirst)
+        XCTAssertEqual(prefs.double(SettingsModel.voiceConfirmFirstKey), 1)
+        XCTAssertTrue(SettingsModel.savedVoiceConfirmFirst(prefs))
+        r.settings.setVoiceConfirmFirst(false)
+        XCTAssertEqual(prefs.double(SettingsModel.voiceConfirmFirstKey), 0)
+        XCTAssertFalse(SettingsModel.savedVoiceConfirmFirst(prefs))
     }
 
 }

@@ -50,7 +50,7 @@ import IkesuLink
         let s = ScreenModel(app: app)
         XCTAssertEqual(s.status?.button, .openSettings, "PC が無い: 表の 1 の行")
         XCTAssertEqual(s.status?.text, "PC が登録されていません。設定で、PC を登録してください。")
-        XCTAssertEqual(s.inputFieldEnabled, true)
+        XCTAssertEqual(s.inputFieldEnabled, false, "PC が無い間は、入力欄を無効（手順が隠れないように）")
         XCTAssertEqual(s.machineName, "")
     }
 

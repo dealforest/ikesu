@@ -13,7 +13,7 @@ extension ScreenView {
                 .overlay(alignment: .topLeading) { if showsKeyTarget { keyTarget } }   // 取っ手の行の左の空き（高さは増やさない）
             voiceMessage
             InputLineView(input: input, keys: keys, placeholder: screen.inputPlaceholder,
-                          enabled: screen.inputFieldEnabled, stacked: keyLayout == .grid, low: lowArea, stopped: presenting, focus: $inputFocused) {
+                          enabled: screen.inputFieldEnabled, stacked: keyLayout == .grid, low: lowArea, stopped: presenting, focus: $inputFocused, width: $inputWidth) {
                 voiceButton
             }
         }
@@ -55,7 +55,7 @@ extension ScreenView {
 
     /// 🎤。押せるかは VoiceModel.buttonEnabled の1つだけで決める。理由の文は、下の行の上に出す（ここには出さない）
     private var voiceButton: some View {
-        VoiceButton(voice: voice, owner: voiceOwner, canStart: true, start: { models.startVoice() }, showsMessage: false)
+        VoiceButton(voice: voice, owner: voiceOwner, canStart: screen.inputFieldEnabled, start: { models.startVoice() }, showsMessage: false)   // 入力欄と同じ条件（0台・登録を外された間は、録音できても入れる先が無いので始めない）
             .accessibilityIdentifier("screen.voice")
     }
 

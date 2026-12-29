@@ -13,12 +13,13 @@ import IkesuLink
     private var world: World!
     private var models: ScreenModels!
     private var window: UIWindow!
+    private var link: FakeLink!
 
     override func setUp() async throws {
         let (a, w) = startedApp()
         app = a
         world = w
-        _ = try await addOperableWithScreen(app, w, "a", terminal: FakeTerminal(w.rec))
+        link = try await addOperableWithScreen(app, w, "a", terminal: FakeTerminal(w.rec))
         models = ScreenModels(app: app)
     }
 
@@ -173,6 +174,40 @@ import IkesuLink
         XCTAssertTrue(gone, "設定を閉じたら、設定の中の帯は消える")
     }
 
+    /// 知らせが出ていても、下の段の ESC・改行は押せて、PC へ送る数は知らせが無い時と同じ。🎤 も押せる
+    func testBottomKeysStillSendTheSameWithAToast() async throws {
+        func sentCount() -> Int { link.sent.filter { $0["type"]?.stringValue == "screen_input" }.count }
+        func pressBottomKeys() async throws -> Int {
+            try await waitFor { self.findTextField(self.window) != nil }   // 画面が出きってから押す（前の窓の部品を押さない）
+            // PC が画面を開いた（screen_open に応える screen_opened）。これで画面の番号が決まり、キーを送れる
+            try await waitFor { self.link.sent.contains { $0["type"]?.stringValue == "screen_open" } }
+            if app.screen.screenId == nil {
+                link.emit(.message(jmsg("screen_opened", ["screen": .int(1), "terminal_reply": .bool(false)])))
+                try await waitFor { self.app.screen.screenId == 1 }
+            }
+            let before = sentCount()
+            let esc = await testPress("screen.key.ESC", in: window)
+            XCTAssertTrue(esc, "ESC を押せる")
+            let enter = await testPress("screen.enter", in: window)
+            XCTAssertTrue(enter, "改行を押せる")
+            let mic = await testPress("screen.voice", in: window)
+            XCTAssertTrue(mic, "🎤 を押せる")
+            models.voice.cancel()
+            return sentCount() - before
+        }
+        models.keys.open = true   // 追加のキーの段を出す（ESC・改行は、この段と同じ組の中の物として押す）
+        try mountScreen(withToast: false)
+        let without = try await pressBottomKeys()
+        XCTAssertGreaterThan(without, 0, "前提: 知らせが無い時に、送った物がある")
+        window.isHidden = true
+        app.showToast("知らせの試験")
+        try mountScreen(withToast: true)
+        let toastShown = await testMarkAppears("mark.screen.toast", in: window)
+        XCTAssertNotNil(toastShown, "前提: 知らせが出ている")
+        let with = try await pressBottomKeys()
+        XCTAssertEqual(with, without, "知らせが出ている間に、PC へ送った数が、知らせが無い時と違う")
+    }
+
     // MARK: 知らせ（ToastView）の下も押せる
 
     /// 端末の上に出る知らせ（.root）は、触れを受けて捨てる。知らせの上の触れは、PC の端末へ届かない。知らせは端末の枠の中にあり、入力欄とは重ならない
@@ -192,25 +227,79 @@ import IkesuLink
         }
     }
 
+    /// 本物の設定の経路（OverlayPresenter の .settings）で、知らせが出ている間も、下の部品が押せて当たりが変わらない。
+    /// 注: 触れの横取りは、この試験では見つけられない（UIKit の hitTest は SwiftUI の触れの受け手を見ない）。横取りは、下の値の試験で見る
+    func testToastOnTheRealSettingsPassesTouchesThrough() async throws {
+        final class Hits { var count = 0 }
+        let hits = Hits()
+        let m = models!
+        window = try mountForTest(ZStack(alignment: .bottom) {
+            Button("下の部品") { hits.count += 1 }
+                .accessibilityIdentifier("under.button")
+                .frame(width: 300, height: 400, alignment: .bottom)
+        }.modifier(OverlayPresenter(app: app, viewer: m.viewer, host: .settings)))
+        app.openSettings()
+        app.showToast("知らせの試験")
+        let toastFound = await testMarkAppears("mark.screen.toast", in: window)
+        let toastView = try XCTUnwrap(toastFound, "前提: 設定の中に知らせが出ている")
+        let toast = frameInWindow(toastView)
+        let center = CGPoint(x: toast.midX, y: toast.midY)
+        let underToast = window.hitTest(center, with: nil)
+        let pressed = await testPress("under.button", in: window)
+        XCTAssertTrue(pressed, "設定の中の知らせが出ている間も、下の部品を押せる")
+        XCTAssertEqual(hits.count, 1, "押した動きが、下の部品に1回届く")
+
+        // 触れの当たり（実際に指が取る部品）が、知らせが無い時と同じ。知らせが触れを取ると、ここが変わる
+        app.ui.toast = nil
+        let gone = await testMarkDisappears("mark.screen.toast", in: window)
+        XCTAssertTrue(gone, "知らせを消すと、目印も消える")
+        let withoutToast = window.hitTest(center, with: nil)
+        XCTAssertNotNil(underToast, "知らせの下に、押せる部品がある")
+        XCTAssertTrue(underToast === withoutToast, "設定の中の知らせが、触れの当たりを取っている（知らせが無い時と違う部品）")
+    }
+
     /// 設定・パネルの中の知らせ（passesTouches）は、下の部品へ触れを通す（今と同じ）。設定の末尾の「登録する」などが押せなくならない
     func testToastPassesTouchesThroughOnSettingsAndPanel() async throws {
+        // 押す部品は、知らせと同じ下端の中央に置く（知らせの真下に、確かに部品がある）
+        final class Hits { var count = 0 }
+        let hits = Hits()
         window = try mountForTest(ZStack(alignment: .bottom) {
-            Button("下の部品") { }
-                .frame(width: 300, height: 400)
+            Button("下の部品") { hits.count += 1 }
+                .accessibilityIdentifier("under.button")
+                .frame(width: 300, height: 400, alignment: .bottom)
             ToastView(app: app, passesTouches: true)
         })
         app.showToast("知らせの試験")
         let toast = await testMarkAppears("mark.screen.toast", in: window)
         XCTAssertNotNil(toast, "知らせが出ている")
-        let center = CGPoint(x: frameInWindow(toast!).midX, y: frameInWindow(toast!).midY)
+        let toastFrame = frameInWindow(toast!)
+        XCTAssertEqual(toastFrame.midX, window.bounds.midX, accuracy: 1, "前提: 知らせの中心が、下の部品の中心と同じ列にある")
+        let center = CGPoint(x: toastFrame.midX, y: toastFrame.midY)
         let underToast = window.hitTest(center, with: nil)
         XCTAssertNotNil(underToast, "知らせの下に、押せる部品がある")
+        XCTAssertFalse(underToast?.isDescendant(of: toast!) ?? false, "知らせの上の触れを、知らせが取っている（passesTouches: true なのに）")
+        let pressed = await testPress("under.button", in: window)
+        XCTAssertTrue(pressed, "知らせが出ている間も、下の部品を押せる")
+        XCTAssertEqual(hits.count, 1, "押した動きが、下の部品に1回届く")
 
         app.ui.toast = nil
         let gone = await testMarkDisappears("mark.screen.toast", in: window)
         XCTAssertTrue(gone, "知らせを消すと、目印も消える")
         let withoutToast = window.hitTest(center, with: nil)
         XCTAssertTrue(underToast === withoutToast, "知らせが出ていても、知らせが無い時と同じ部品が押せる（知らせは当たりを取らない）")
+    }
+
+    /// 知らせの面が触れを通すかの値を、置き場所の全部で見る。新しい置き場所を足すと、switch が書き足しを求めて止まる
+    func testPassesTouchesValuePerHost() {
+        func expected(_ host: OverlayHost) -> Bool {
+            switch host {
+            case .root: return false
+            case .panel, .settings, .waiting: return true
+            }
+        }
+        for host in [OverlayHost.root, .panel, .settings, .waiting] {
+            XCTAssertEqual(NoticeLayer.passesTouches(host: host), expected(host), "\(host) の触れの値")
+        }
     }
 
     /// 窓の中の、端末の UIKit の面（PC へ触れを届ける所）
@@ -231,6 +320,9 @@ import IkesuLink
         window.layoutIfNeeded()
         let shortMark = await testMarkAppears("mark.screen.toast", in: window)
         let short = frameInWindow(try XCTUnwrap(shortMark, "1行の知らせが出る")).height
+        // 短い文が消えてから、長い文を出す（残っていると、2つの文が連結されて、長さの試験が別の理由で通る）
+        world.clock.advance(by: .seconds(4))
+        _ = await testMarkDisappears("mark.screen.toast", in: window)
         app.showToast("通知が許可されていません。設定アプリの「通知」→「ikesu」で許可してください")
         window.layoutIfNeeded()
         let longFound = await testMarkAppears("mark.screen.toast", in: window)
@@ -239,6 +331,25 @@ import IkesuLink
         let term = try XCTUnwrap(findTerminalHostView(window), "端末がある")
         XCTAssertGreaterThanOrEqual(long.height, short + 14, "長い知らせが2行に入っていない（1行 \(short)、長い \(long.height)、端末 \(term.convert(term.bounds, to: window))）")
         XCTAssertTrue(term.convert(term.bounds, to: window).contains(long), "長い知らせが端末の枠の外へ出ている")
+    }
+
+    /// 知らせは、出た時に全文を1回だけ読み上げる。置き場所が替わって同じ文が残っていても、読み直さない
+    func testNoticeIsAnnouncedOnceInFull() async throws {
+        var spoken: [String] = []
+        let saved = NoticeAnnounce.send
+        NoticeAnnounce.send = { spoken.append($0) }
+        defer { NoticeAnnounce.send = saved }
+        try mountScreen(withToast: false)
+        // 画面が一度描かれてから出す（描く前に出すと、最初の値が基準になって、変わった事にならない）
+        _ = await testMarkAppears("mark.screen.menu", in: window)
+        let text = "通知が許可されていません。設定アプリの「通知」→「ikesu」で許可してください"
+        app.showToast(text)
+        let shown = await testMarkAppears("mark.screen.toast", in: window)
+        XCTAssertNotNil(shown, "前提: 知らせが出ている（置き場所 \(app.overlayHost)、知らせ \(app.ui.toast ?? "なし")）")
+        XCTAssertEqual(spoken, [text], "出た知らせを、全文で1回読む")
+        app.openSettings()
+        window.layoutIfNeeded()
+        XCTAssertEqual(spoken, [text], "置き場所が替わっただけでは、読み直さない")
     }
 
     /// 最大の文字でも、長い知らせは端末の枠の中に収まり、入力欄と重ならない

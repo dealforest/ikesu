@@ -46,12 +46,13 @@ struct DecisionsPanel: View {
             Button {
                 guard panel.detail === shown else { return }
                 switch panel.back() {
-                case .toList: if let shown { panel.closeDetail(shown) }   // 詳細を閉じる入口は closeDetail(_:) の1つ
+                case .toList: if let shown { panel.backTapped(shown) }   // 利用者の「戻る」は backTapped（巡回の中断を含む）
                 case .nothing: app.setDecisionsShown(false)
                 case .closeSettings: app.closeSettings()
                 }
             } label: {
                 Image(systemName: shownDetail ? "chevron.backward" : "xmark")
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)   // 丸（44pt）からはみ出さないよう、字の大きさを下の段と同じ上限に抑える（題には付けない）
                     .frame(width: 44, height: 44)
                     .background(TestMark(id: "mark.decisions.topbutton"))
                     .glassEffect(.regular.interactive(), in: .circle)
@@ -65,6 +66,12 @@ struct DecisionsPanel: View {
                 Text("判断待ち \(panel.count) 件")
                     .font(.headline)
                     .accessibilityIdentifier("decisions.count")
+            } else if let position = panel.tourPositionText {   // 巡回中の詳細: 「2 / 5」（一覧の件数と同じ場所・同じ字の大きさ）
+                Text(position)
+                    .font(.headline)
+                    .accessibilityLabel(panel.tourPositionSpoken ?? position)
+                    .accessibilityIdentifier("decisions.tour.position")
+                    .background(TestMark(id: "mark.decisions.tour.position", text: position))
             }
         }
         .padding()

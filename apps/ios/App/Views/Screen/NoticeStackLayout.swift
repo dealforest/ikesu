@@ -10,7 +10,13 @@ struct NoticeStackLayout: Layout {
     static let inset: CGFloat = 8
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
+        CGSize(width: Self.finite(proposal.width), height: Self.finite(proposal.height))
+    }
+
+    /// 提案の寸法: 無い・無限・負は 0 にする（無限を返すと、端末の枠の外へ広がる）
+    static func finite(_ value: CGFloat?) -> CGFloat {
+        guard let value, value.isFinite else { return 0 }
+        return max(0, value)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
@@ -20,17 +26,24 @@ struct NoticeStackLayout: Layout {
         let contentWidth = max(0, width - 2 * Self.inset)
         // 知らせの高さ（縁を含む）。何も出ていない時は 0
         var noticeTotal: CGFloat = 0
+        // 知らせの上下の縁。普段は 8。端末が低くて入らない時は、入る分だけ（0 まで）縮める
+        var vInset = Self.inset
         let notice: LayoutSubview? = subviews.count == 2 ? subviews[1] : nil
         if let notice {
             let ideal = notice.sizeThatFits(ProposedViewSize(width: contentWidth, height: nil)).height
-            if ideal > 0 { noticeTotal = min(ideal + 2 * Self.inset, height) }
+            // いちばん小さい形（知らせは1行）が入るかで縁を決める。全文で決めると、長い知らせの時に縁が 0 になり、下の段にくっつく
+            let least = notice.sizeThatFits(ProposedViewSize(width: contentWidth, height: 0)).height
+            if ideal > 0 {
+                vInset = max(0, min(Self.inset, (height - least) / 2))
+                noticeTotal = min(ideal + 2 * vInset, height)
+            }
         }
         let cap = noticeTotal > height / 2 ? height : height / 2
         let gap = noticeTotal > 0 ? Self.gap : 0
         if let notice, noticeTotal > 0 {
-            notice.place(at: CGPoint(x: bounds.midX, y: bounds.maxY - Self.inset),
+            notice.place(at: CGPoint(x: bounds.midX, y: bounds.maxY - vInset),
                          anchor: .bottom,
-                         proposal: ProposedViewSize(width: contentWidth, height: max(0, noticeTotal - 2 * Self.inset)))
+                         proposal: ProposedViewSize(width: contentWidth, height: max(0, noticeTotal - 2 * vInset)))
         }
         let lowerHeight = max(0, cap - noticeTotal - gap)
         let lowerBottom = bounds.maxY - noticeTotal - gap

@@ -69,6 +69,17 @@ import IkesuLink
         return "接続済みの PC に\n判断待ちはありません"   // 途中で折れないよう、切れ目を決めて置く
     }
     public private(set) var detail: DecisionDetailModel?
+    /// 巡回（U2）。始めた時の候補を、その時の一覧の順で持つ。後から足さない。index は今の位置。running は、巡回中か（戻るで false になり、続きで true に戻る）
+    public struct Tour: Equatable, Sendable { public var ids: [String]; public var index: Int; public var running: Bool }
+    /// 一覧の上のボタン: 始める（候補が2件以上）・中断中の続き（残りの候補が1件以上）
+    public enum TourButton: Equatable, Sendable { case start(count: Int), resume(count: Int) }
+    public private(set) var tour: Tour?
+    /// 自動で閉じるのを止めている。最初は false。パネルを閉じた時だけ false に戻す
+    public private(set) var closeHeld = false
+    /// ほかで片付いた結果（answeredElsewhere・cancelled・expired）を受けたのに、まだ古い一覧に残っている id。一覧からその id が消えた時に外す
+    public private(set) var ended: Set<String> = []
+    /// 声の持ち主を読む入口（App の組み立てで入れる。初めは何も持たない）
+    public var voiceOwner: () -> VoiceModel.Owner? = { nil }
     /// ベルを押した時の入口（1つだけ）。出ていれば閉じる。出ていなければ、判断待ちがちょうど1件の時は、その詳細を直に開く（id は押した時に1回だけ読む。出した後に読み直さない）。0件・2件以上は、一覧が出る
     public func bellTapped() {
         if app.ui.showDecisions { app.setDecisionsShown(false); return }
@@ -81,7 +92,10 @@ import IkesuLink
         guard app.store.ids.contains(id) else { return }
         if detail?.decisionId == id { return }
         leaveDetail(notify: true)
-        detail = DecisionDetailModel(app: app, panel: self, decisionId: id)
+        let opened = DecisionDetailModel(app: app, panel: self, decisionId: id)
+        // 自分が答えた行を開き直した時も、答えた後の詳細として扱う（消えた時に閉じる判定の入口。手順 4）
+        if app.answers.status(for: id) == .answered { opened.ownAnswered = true }
+        detail = opened
     }
     /// **利用者が閉じた・替えた・判断待ちが一覧から消えた**とき。開いている詳細が無ければ何もしない。**詳細を閉じる道（ここ・open(id:) で前の詳細を替える・片付け sweep）は、どれも同じ1つの内部の手順を通り、そこで app.media.cancel(decisionId: 前の詳細の id) を1回呼ぶ**（その詳細から始めた取得だけが止まる。ほかの判断待ち・端末から始めた取得には触らない）。**app.detailLeft(decisionId:)（録音を止める）は、ここと open(id:) だけ**で、片付けからは呼ばない（録音は VoiceModel の sweep が片付ける）
     public func closeDetail() { leaveDetail(notify: true) }
@@ -102,6 +116,7 @@ import IkesuLink
 
     public func openSettings() {
         closeDetail()
+        endTour()
         app.openSettings()
     }
     /// 戻る操作の行き先（状態は変えない。呼ぶ側が、設定を閉じる・詳細を閉じる・パネルを閉じる、を行う）
@@ -114,16 +129,31 @@ import IkesuLink
     /// (3) PanelClose.afterAnswer(answeredHere:remaining:sending:settingsVisible:) が true なら app.setDecisionsShown(false)
     public func decisionsOrAnswersChanged(result: AnswerEvent?) {
         if result?.outcome == .answered && app.ui.showDecisions { answeredHere = true }
+        if let r = result { tourResultHead(r) }   // 手順 1・2（今の詳細の成功・ほかでの終わり）
+        // 手順 3: 巡回で次へ。今の位置の質問の、自分の成功だけ
+        if let r = result, r.outcome == .answered, let t = tour, t.running, t.ids[t.index] == r.decisionId,
+           detail?.decisionId == r.decisionId {
+            advanceTour()
+        }
+        // 手順 4: 出す中身が無ければ閉じる。自分の成功で無い時は、閉じるのを止める（一覧に留まる）
         if let d = detail, !app.store.ids.contains(d.decisionId),
            app.answers.submittedDecision(for: d.decisionId) == nil {
+            if !d.ownAnswered {
+                closeHeld = true
+                if var t = tour, t.running, t.ids[t.index] == d.decisionId { t.running = false; tour = t }
+            }
             closeDetail()
         }
         // 質問ごとの鍵が掛かった: 取り消し用の1枚を残さない（鍵を解いても戻せないように。下書きは今のまま）
         if let d = detail, d.locked { d.discardTransient() }
         // コメントを書けない物になった: 🎤 が消えて止められないので、録音を止める（詳細は開いたまま）
         if let d = detail, d.locked || !d.allowText { app.commentClosed(decisionId: d.decisionId) }
+        discardExhaustedTour()
+        // 手順 6: 一覧から消えた id を外す
+        ended = ended.filter { app.store.ids.contains($0) }
+        // 手順 7: 今の式。閉じるのを止めている時は閉じない
         if PanelClose.afterAnswer(answeredHere: answeredHere, remaining: app.store.items.count,
-                                  sending: app.answers.pendingCount, settingsVisible: app.ui.showSettings) {
+                                  sending: app.answers.pendingCount, settingsVisible: app.ui.showSettings), !closeHeld {
             app.setDecisionsShown(false)
         }
     }
@@ -131,6 +161,8 @@ import IkesuLink
     public func panelShownChanged(_ shown: Bool) {
         guard !shown else { return }
         answeredHere = false
+        closeHeld = false
+        endTour()
         closeDetail()
     }
     /// 設計 7.6 の片付けの表の、このクラスの行。① は何もしない（詳細も読み込みも続ける）。② は、開いている詳細がその PC のときだけ閉じる。③ は詳細を閉じる（パネルは開いたまま）。片付けでは app.detailLeft を呼ばない
@@ -138,10 +170,128 @@ import IkesuLink
         switch scope {
         case .transportLost(let source):   // ①: 下書きと読み込みは残す。取り消しの1枚だけ、その PC の詳細から消す
             if detail?.source == source { detail?.discardTransient() }
-        case .machine(let source, _):
+        case .machine(let source, _):   // 巡回と ended は、どの PC の②でも消す（閉じるのは、この詳細の PC の時だけ）
+            endTour()
             if detail?.source == source { leaveDetail(notify: false) }
         case .all:
+            endTour()
             leaveDetail(notify: false)
+        }
+    }
+
+    // MARK: 巡回（U2）
+
+    /// 巡回に入る質問（計画 2.7）。始める・再開・件数・次へ、の全部で、この1つの関数を使う。鍵のかかった質問も入る
+    func isTourCandidate(_ id: String) -> Bool {
+        guard app.store.ids.contains(id), !ended.contains(id) else { return false }
+        switch app.answers.status(for: id) {
+        case .idle, .failed: break
+        default: return false   // 送信中・送信待ち・確認待ち・回答しました
+        }
+        guard app.answers.draft(for: id).isBlank else { return false }   // 書きかけは開かない
+        return voiceOwner() != .comment(decisionId: id)   // 文字にしている最中の質問は、自動では開かない
+    }
+
+    /// 巡回中で、開いている詳細が巡回の今の質問（ids[index]）の時の位置（1始まりの今の数, 始めた時の数）。それ以外は nil
+    private var tourPosition: (now: Int, total: Int)? {
+        guard let t = tour, t.running, let d = detail, t.index < t.ids.count, t.ids[t.index] == d.decisionId else { return nil }
+        return (t.index + 1, t.ids.count)
+    }
+    /// 巡回中の詳細の帯に出す「今の位置 / 始めた時の数」（例: 2 / 5）
+    public var tourPositionText: String? {
+        tourPosition.map { "\($0.now) / \($0.total)" }
+    }
+    /// 同じ位置を、読み上げ用の言い方で（「5分の2」「2月5日」と読まれないように）
+    public var tourPositionSpoken: String? {
+        tourPosition.map { "\($0.total)件中 \($0.now)件目" }
+    }
+    /// 一覧の上のボタン。巡回中は出さない。中断中は残りの候補の数（今の位置を含む）。残りが0なら、新しく始める判定へ戻る
+    public var tourButton: TourButton? {
+        if let t = tour {
+            if t.running { return nil }
+            let rest = t.ids[t.index...].filter(isTourCandidate).count
+            if rest > 0 { return .resume(count: rest) }
+        }
+        let n = app.store.items.map(\.id).filter(isTourCandidate).count
+        return n >= 2 ? .start(count: n) : nil
+    }
+
+    /// 一覧の順で候補を集めて、最初の質問を開く（候補が2件より少なければ何もしない）
+    public func startTour() {
+        let ids = app.store.items.map(\.id).filter(isTourCandidate)
+        guard ids.count >= 2 else { return }
+        tour = Tour(ids: ids, index: 0, running: true)
+        open(id: ids[0])
+    }
+
+    /// 中断した巡回の続き。今の位置からの残りの候補の最初を開く。無ければ巡回を終える
+    public func resumeTour() {
+        guard let t = tour else { return }
+        guard let at = t.ids[t.index...].firstIndex(where: isTourCandidate) else { tour = nil; return }
+        tour = Tour(ids: t.ids, index: at, running: true)
+        open(id: t.ids[at])
+    }
+
+    /// 次へ進む（自分の成功・「あとで」が受け入れられた後）。今の位置より後ろの最初の候補。無ければ巡回を終えて、詳細を閉じる
+    private func advanceTour() {
+        guard let t = tour else { return }
+        if let next = ((t.index + 1)..<t.ids.count).first(where: { isTourCandidate(t.ids[$0]) }) {
+            tour = Tour(ids: t.ids, index: next, running: true)
+            open(id: t.ids[next])
+        } else {
+            tour = nil
+            closeDetail()
+        }
+    }
+
+    /// 利用者が、今の詳細を「戻る」で閉じた時の入口（閉じる道は、この1つと、ほかの閉じる道）。巡回中で、この質問が今の位置なら中断する。古い詳細では何もしない
+    public func backTapped(_ shown: DecisionDetailModel) {
+        guard detail === shown else { return }
+        if var t = tour, t.running, t.ids[t.index] == shown.decisionId { t.running = false; tour = t }
+        closeDetail()
+        discardExhaustedTour()
+    }
+
+    /// 中断している巡回で、今の位置より後ろ（今の質問を含む）に候補が無くなったら、巡回を消す。「続きを見る」は出ず、次に一覧から始める時は新しく数え直す。tourButton の getter では状態を変えない（ここで消す）
+    private func discardExhaustedTour() {
+        guard let t = tour, !t.running else { return }
+        if !t.ids[t.index...].contains(where: isTourCandidate) { tour = nil }
+    }
+
+    /// 「あとで」が受け入れられた時。今の詳細でなければ何もしない。巡回中でこの質問が今の位置なら次へ。そうでなければ今と同じく閉じる
+    public func laterAccepted(_ shown: DecisionDetailModel) {
+        guard detail === shown else { return }
+        if let t = tour, t.running, t.ids[t.index] == shown.decisionId {
+            advanceTour()
+        } else {
+            closeDetail()
+            discardExhaustedTour()   // 中断した巡回の、残りが0件の時の片付け（行から開いて「あとで」で閉じた時も）
+        }
+    }
+
+    /// 巡回と ended を消す（パネルを閉じた・設定を開いた・② ③）。closeHeld は、パネルを閉じた時だけ戻すので、ここでは触らない
+    private func endTour() {
+        tour = nil
+        ended = []
+    }
+
+    /// 結果の手順 1・2（計画 2.7）。成功は、今見ている質問の成功なら、その詳細が自分の成功を持ち、閉じるのを止めない。ほかでの終わりは、一覧に残っていれば ended に入れ、今の質問なら閉じて止める
+    private func tourResultHead(_ r: AnswerEvent) {
+        switch r.outcome {
+        case .answered:
+            if let d = detail, d.decisionId == r.decisionId {
+                d.ownAnswered = true
+                closeHeld = false
+            }
+        case .answeredElsewhere, .cancelled, .expired:
+            if app.store.ids.contains(r.decisionId) { ended.insert(r.decisionId) }
+            if let d = detail, d.decisionId == r.decisionId {
+                closeHeld = true
+                if var t = tour, t.running, t.ids[t.index] == r.decisionId { t.running = false; tour = t }
+                closeDetail()
+            }
+        default:
+            break   // 失敗・再認証・確認待ちでは、巡回は動かない
         }
     }
 

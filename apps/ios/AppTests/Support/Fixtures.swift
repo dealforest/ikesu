@@ -39,7 +39,8 @@ final class MemoryPreferences: PreferencesStoring {
                                      secrets: any SecretStoring,
                                      operateKey: any OperateKeyProviding,
                                      machinesFile: URL,
-                                     mediaRoot: URL) -> Dependencies {
+                                     mediaRoot: URL,
+                                     reminders: any ReminderScheduling = NoReminders()) -> Dependencies {
     Dependencies(
         secrets: secrets,
         operateKey: operateKey,
@@ -52,6 +53,7 @@ final class MemoryPreferences: PreferencesStoring {
         cover: cover,
         qr: FakeQR(),
         speech: FakeSpeech(),
+        reminders: reminders,
         links: LiveLinks(identity: DeviceIdentity(secrets: secrets), policy: RelayURLPolicy()),
         clock: ContinuousClock(),
         mediaRoot: mediaRoot,
@@ -66,4 +68,12 @@ func makeTempFolder() throws -> URL {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("ikesu-test-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url
+}
+
+/// 試験の通知: 許可は「失敗」を返し、予約はしない（本物の通知センターには触らない）
+@MainActor final class NoReminders: ReminderScheduling {
+    func prepare() async -> ReminderPermission { .failed }
+    func add(after: Duration) async -> Bool { false }
+    func cancelPending() {}
+    func clearDelivered() {}
 }

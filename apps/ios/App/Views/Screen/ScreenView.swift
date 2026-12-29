@@ -33,6 +33,10 @@ struct ScreenView: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.verticalSizeClass) private var height
     @FocusState var inputFocused: Bool
+    /// 入力欄の実際の幅（声で足した全文が入り切るか）。InputLineView が知らせる
+    @State var inputWidth: CGFloat = 0
+    /// 文字の大きさ（状態の重ねが、欄と同じ段階で声の全文を測るため。欄の clamp は ScreenView+Status の中で掛ける）
+    @Environment(\.dynamicTypeSize) var fieldTypeSize
     @State var barWidth: CGFloat = 0
     @State var handleLeft: CGFloat = 0   // 取っ手の文字の左の端（送り先の1行は、ここより手前で止まる）
     /// 上の帯の幅（追加のキーの幅 barWidth とは別の値）
@@ -42,7 +46,7 @@ struct ScreenView: View {
     /// 端末（TerminalContainer）の高さ。上の帯は、この半分までしか広がらない（低い窓で、端末を覆い過ぎないように）
     @State var terminalHeight: CGFloat = 0
     @State var terminalWidth: CGFloat = 0   // 端末の幅（低い場所で、知らせと取得中を横に並べるかの判断）
-    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.dynamicTypeSize) var typeSize
     /// 状態を帯に出すか。幅 375 以上で、文字が xLarge より小さい時だけ（この範囲で、ボタンの題が切れない。xLarge 以上は端末の上端）
     var statusInBar: Bool { typeSize < .xLarge && toolbarWidth >= 375 }
     /// 下の安全領域（キーボードが出ている間は、その高さ）
@@ -103,7 +107,8 @@ struct ScreenView: View {
                     .onAppear { waits.sheetOnScreen = true }
                     .background(TestMark(id: "mark.screen.shortSheet"))
             }
-            .sheet(isPresented: .presented({ app.ui.showSettings }, closed: { app.closeSettings() })) {
+            .sheet(isPresented: .presented({ app.ui.showSettings }, closed: { app.closeSettings() }),
+                   onDismiss: { touch.applySavedTextSize() }) {   // 閉じた時に、保存値を端末へ当てる（利用者が閉じても、プログラムが閉じても）
                 settingsSheet
             }
             .sheet(isPresented: .presented({ waits.attachShown }, closed: { waits.attachShown = false }),
@@ -191,5 +196,6 @@ struct ScreenView: View {
             if !flag.editing { box.controller?.takeKeys() }
         }
         models.onAttachment = { waits.attachShown = true }
+        models.pickBusy = { [waits, picks] in waits.attachShown || waits.pending != nil || picks.current != nil }
     }
 }
