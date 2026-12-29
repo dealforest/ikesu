@@ -17,6 +17,8 @@ struct MachineListSheet: View {
     @State private var pending: Pending?
     /// 小さな一覧から開いて確かめが始まった時の、その PC の行（行を上へ送るため。普通に押した時は使わない）
     @State private var handoffTo: String?
+    /// 行を押して確かめを出した回数（出すたびに、確かめの3行を窓の中へ送る合図）
+    @State private var confirmShown = 0
     /// 読み上げの焦点の先: 確かめの文、または押した PC の行（「やめる」の後に戻る先）
     @AccessibilityFocusState private var focus: FocusTarget?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -130,6 +132,9 @@ struct MachineListSheet: View {
                 handoffTo = nil
                 proxy.scrollTo(to, anchor: .top)
             }
+            // 行を押して確かめを出した時は、「やめる」まで送る。「やめる」の行の onAppear だけに頼ると、低い窓でその行が窓の外に
+            // 隠れた時に、一覧が行を作らず、送りが始まらない
+            .onChange(of: confirmShown) { showCancelRow(proxy) }
         }
     }
 
@@ -241,6 +246,7 @@ struct MachineListSheet: View {
         // 見ている PC は、描いた後に替わる事がある（描いた時の印に頼らず、今見ている PC と比べる）
         if machine.id != app.screen.source, let text = liveMessage {
             pending = Pending(from: app.screen.source, to: machine.id, text: text)
+            confirmShown += 1
         } else {
             app.selectMachine(id: machine.id)
         }
@@ -271,13 +277,16 @@ struct MachineListSheet: View {
             .accessibilityIdentifier("screen.machines.cancel")
             .background(TestMark(id: "mark.screen.machines.cancel"))
             .id(MachineListSheet.cancelID)
-            .onAppear {
-                if reduceMotion {
-                    proxy.scrollTo(MachineListSheet.cancelID)
-                } else {
-                    withAnimation { proxy.scrollTo(MachineListSheet.cancelID) }
-                }
-            }
+            .onAppear { showCancelRow(proxy) }
+        }
+    }
+
+    /// 確かめの最後の行（「やめる」）が見える所まで送る。もう見えていれば動かない
+    private func showCancelRow(_ proxy: ScrollViewProxy) {
+        if reduceMotion {
+            proxy.scrollTo(Self.cancelID)
+        } else {
+            withAnimation { proxy.scrollTo(Self.cancelID) }
         }
     }
 
