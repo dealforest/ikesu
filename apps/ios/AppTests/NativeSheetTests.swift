@@ -250,6 +250,19 @@ import IkesuProtocol
         }
     }
 
+    /// 小さな一覧から確かめが要る PC を押すと、一覧を開いた時にその PC の確かめが1つ出る。受け取ったら消す（次の一覧へ持ち越さない）
+    func testPopupHandsTheConfirmToTheListOnce() async throws {
+        try await connectB()
+        let (input, voice) = makeInputAndVoice()
+        input.text = "打ちかけ"
+        app.choosePopupMachine(id: "b", needsConfirm: true)
+        let window = try openMachines(input: input, voice: voice)
+        defer { window.isHidden = true }
+        let shown = await waitUntil { findMarks("mark.screen.machines.confirm", in: window).count == 1 }
+        XCTAssertTrue(shown, "確かめが1つ出る（PC b の分）")
+        XCTAssertNil(app.ui.machineConfirmFor, "受け取ったら消す")
+    }
+
     /// PC b をつながった状態で加える（a は今見ている PC）
     private func connectB() async throws {
         _ = try await addOperable(app, world, machineOf("b"))   // 画面は開かない（今見ている PC は a のまま）
