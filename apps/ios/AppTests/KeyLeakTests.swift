@@ -685,6 +685,9 @@ import IkesuProtocol
     private func assertKeyTargetMatchesQ(_ scene: String, sendingTo target: (name: String, link: FakeLink)?) async {
         let expected = target.map { "外付けキーの送り先は " + $0.name } ?? "端末への直接入力はオフ"
         let said = await keyTargetLabel { $0 == expected }
+        let visible = target.map { "外付けキー → " + $0.name } ?? "端末への直接入力はオフ"
+        let seen = await testTextAppears("mark.screen.keyTarget", equal: visible, in: window)
+        XCTAssertTrue(seen, "\(scene)：見えている文（目印）が「\(visible)」")
         let shownFrame = await testMarkAppears("mark.screen.keyTarget", in: window).map { $0.convert($0.bounds, to: window) }
         let shownText = await testElementAppears("screen.keyTarget", in: window, seconds: 1)?.accessibilityLabel ?? "（出ていない）"
         let state = "今は「\(shownText)」・行の枠 \(String(describing: shownFrame))・窓 \(window.bounds)・幅が狭い=\(app.ui.compactWidth)"
@@ -743,9 +746,9 @@ import IkesuProtocol
         XCTAssertNil(found, "狭い幅では、送り先の1行は出ない")
     }
 
-    /// PC のメニューの項目を選んで、応答を待っている間（シートは消えている）は、送り先の文は「オフ」で、q は両 PC に届かない。
-    /// 応答（none の合図）の後は、文と届く先が戻る（Astra 1回目・重大1）
-    /// 壊し方: `ScreenModel.screenOperable` の `acceptsUserInput` を外すと、待つ間も「→ PC 名」と出て、q が A に届き、この試験が落ちる
+    /// PC のメニューの項目を選んで、応答を待っている間（シートは閉じ終わっている）は、送り先の文は「オフ」で、q は両 PC に届かない。
+    /// 応答（none の合図）の後は、文と届く先が戻る（Astra 1回目・重大1、Astra 2回目の補強）
+    /// 壊し方: `ScreenModel.screenOperable` の `acceptsUserInput` を外すと、応答を待つ間に端末への入り口が第一応答者になれてしまい、入り口の確認が落ちる（文の確認も、送る文のまま落ちる）
     func testWaitingForAMenuResponseSendsNothingAndSaysOff() async throws {
         widthBox.width = .regular
         try await waitFor { !self.app.ui.compactWidth }
@@ -757,8 +760,16 @@ import IkesuProtocol
         let item = try XCTUnwrap(app.screen.menu?.items.last, "（前提）PC の一覧に項目がある")
         app.screen.chooseMenu(item: item)   // シートが消えて、PC の応答を待つ
         try await waitFor { self.app.screen.progressing && self.app.screen.menu == nil }
-        try await waitFor { self.app.overlayHost == .root }   // シートが消えた後（ここから応答を待つ）
+        // シートが閉じ終わるまで待つ（閉じる途中の「オフ」を拾わないため）
+        try await waitFor { self.window.rootViewController?.presentedViewController == nil }
+        try await waitFor { self.app.overlayHost == .root }
 
+        // 応答を待つ間の状態: 応答を待っている・端末を選んだ・入力の入り口は外れている
+        XCTAssertTrue(app.screen.progressing, "（前提）応答を待っている")
+        XCTAssertTrue(models.input.terminalChosen, "（前提）端末を選んだまま")
+        let controller = try XCTUnwrap(hardwareController(), "（前提）端末へのキーの入り口がある")
+        XCTAssertFalse(controller.canBecomeFirstResponder, "応答を待つ間は、入り口が第一応答者になれない")
+        XCTAssertFalse(controller.isFirstResponder, "応答を待つ間は、入り口が第一応答者でない")
         let waiting = await keyTargetLabel { $0 == "端末への直接入力はオフ" }
         XCTAssertNotNil(waiting, "応答を待っている間は、送り先の文が「オフ」")
         let beforeA = qCount(pcA)
@@ -769,12 +780,51 @@ import IkesuProtocol
         XCTAssertEqual(qCount(pcB), beforeB, "応答を待っている間に、q が PC B に届いた")
 
         emitSignal(jsonText(["kind": "none"]))   // 応答（none）で、待ちが終わる
-        let back = await keyTargetLabel { $0.hasPrefix("外付けキーの送り先は ") }
-        XCTAssertNotNil(back, "応答の後は、送り先の文が戻る")
-        pressQ()
-        await settle()
-        XCTAssertEqual(qCount(pcA), beforeA + 1, "応答の後は、q が PC A に1つ届く")
-        XCTAssertEqual(qCount(pcB), beforeB, "PC B には届かない")
+        try await waitFor { self.hardwareController()?.isFirstResponder == true }
+        await assertKeyTargetMatchesQ("応答の後", sendingTo: ("PC a", pcA))
+    }
+
+    /// 本物の画面（ScreenView）で、絞り込みの文字は次のメニューへ持ち越さない（Astra 2回目・4。本番の .id を守る試験）。
+    /// メニュー A で「alp」に絞り、メニュー B を出すと、B の欄は空で、B の3行が全部出る
+    /// 壊し方: 本番の ScreenView+Sheets.swift の `.id(native.shownID)` を外すと、欄の文字が残って、この試験が落ちる
+    func testFilterTextDoesNotCarryIntoRealNextMenu() async throws {
+        widthBox.width = .regular
+        try await waitFor { !self.app.ui.compactWidth }
+        emitSignal(filterableMenuJSON(title: "メニューA", labels: ["alpha", "beta"]))
+        try await waitFor { self.nativeKind() == "menu" }
+        let idA = try XCTUnwrap(models.native.shownID, "（前提）メニュー A が出ている")
+        let fieldA = try XCTUnwrap(fieldWithPlaceholder("絞り込み"), "（前提）メニュー A の絞り込みの欄がある")
+        fieldA.text = "alp"
+        fieldA.sendActions(for: .editingChanged)
+        XCTAssertEqual(models.native.menu?.filtered("alp").count, 1, "（前提）「alp」で1行に絞れる")
+
+        emitSignal(filterableMenuJSON(title: "メニューB", labels: ["gamma", "delta", "epsilon"]))
+        try await waitFor { self.models.native.shownID != idA }
+        // 欄は、替わる途中で古い欄が残ることがあるので、待つ度に探し直す
+        try await waitFor { self.fieldWithPlaceholder("絞り込み")?.text == "" }
+        XCTAssertEqual(models.native.menu?.filtered("").count, 3, "メニュー B は、欄が空で3行とも出る")
+    }
+
+    /// 絞り込みの欄（UITextField・placeholder が絞り込み）を、今出ている画面（窓と、出ているシート）の中から探す
+    private func fieldWithPlaceholder(_ placeholder: String) -> UITextField? {
+        var roots: [UIView] = [window]
+        for responder in everyResponder() {
+            if let vc = responder as? UIViewController, vc.isViewLoaded { roots.append(vc.view) }
+        }
+        for root in roots {
+            var stack: [UIView] = [root]
+            while let view = stack.popLast() {
+                if let field = view as? UITextField, field.placeholder == placeholder { return field }
+                stack.append(contentsOf: view.subviews)
+            }
+        }
+        return nil
+    }
+
+    /// 絞り込みのできるメニュー（filterable: true）
+    private func filterableMenuJSON(title: String, labels: [String]) -> String {
+        jsonText(["kind": "menu", "title": title, "sel": 0, "filterable": true,
+                  "items": labels.map { ["label": $0, "detail": "", "separator": false, "disabled": false, "status": ""] as [String: Any] }])
     }
 
     /// L14: 狭い幅のパネル（シート）→ 広い幅へ戻す。狭い間は届かず、戻った後に端末を選ぶと届く
