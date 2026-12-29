@@ -3,17 +3,16 @@ package model
 import (
 	"crypto/rand"
 	"fmt"
+	"time"
+
 	"github.com/kazuph/ikesu/internal/layout"
 )
 
 // --- internals ---
 
-// FallbackPaneOffset separates pane numbers assigned while the database cannot
-// open from any earlier pane number stored in the database.
-const FallbackPaneOffset PaneID = 1_000_000
-
 // EnsureFallbackPaneBase fixes the fallback base once per server lifetime
-// (current maximum pane ID + FallbackPaneOffset) when the database is unavailable.
+// (max of current maximum pane ID and current Unix seconds) when the database
+// is unavailable.
 func (s *AppState) EnsureFallbackPaneBase(reserved map[PaneID]bool) PaneID {
 	if s.fallbackPaneBase == 0 {
 		base := max(s.nextPaneID, s.nextRuntimePaneID)
@@ -41,7 +40,7 @@ func (s *AppState) EnsureFallbackPaneBase(reserved map[PaneID]bool) PaneID {
 		for id := range s.allocatingPanes {
 			base = max(base, id)
 		}
-		s.fallbackPaneBase = base + FallbackPaneOffset
+		s.fallbackPaneBase = max(base, PaneID(time.Now().Unix()))
 	}
 	return s.fallbackPaneBase
 }

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -115,6 +116,15 @@ func readSessionsSummary(t *testing.T, path string) string {
 	return strings.Join(out, " ")
 }
 
+func parsePaneNum(t *testing.T, id string) int {
+	t.Helper()
+	n, err := strconv.Atoi(strings.TrimPrefix(id, "p"))
+	if err != nil || !strings.HasPrefix(id, "p") {
+		t.Fatalf("invalid pane id %q: %v", id, err)
+	}
+	return n
+}
+
 // The server started while the database did not open. Panes created meanwhile
 // take numbers far above the current maximum, increasing by 1 each time; once
 // the database opens again, jobs, sessions and mail work without closing any
@@ -130,10 +140,13 @@ func TestDatabaseWorksAgainWithoutARestart(t *testing.T) {
 		apiOK(t, dir, api.MethodTabCreate, api.TabCreateParams{WorkspaceID: &workspace}, &created)
 		return created.RootPane.PaneID
 	}
-	// While the DB is closed, panes start from (max + 1,000,000) + 1 and advance by 1.
+	// While the DB is closed, panes start from max(maxID, unixSeconds) + 1 and advance by 1.
+	before := int(time.Now().Unix())
 	first, second, third := newPane(), newPane(), newPane()
-	if first != "p1000002" || second != "p1000003" || third != "p1000004" {
-		t.Fatalf("new panes while DB closed: %s %s %s", first, second, third)
+	after := int(time.Now().Unix())
+	n1, n2, n3 := parsePaneNum(t, first), parsePaneNum(t, second), parsePaneNum(t, third)
+	if n1 < before+1 || n1 > after+1 || n2 != n1+1 || n3 != n1+2 {
+		t.Fatalf("new panes while DB closed: %s %s %s (expected first in [%d,%d])", first, second, third, before+1, after+1)
 	}
 	screen := dialClient(t, dir)
 	defer screen.conn.Close()
@@ -166,8 +179,9 @@ func TestDatabaseWorksAgainWithoutARestart(t *testing.T) {
 	reportSession(t, dir, second, "fresh")
 	reportSession(t, dir, pane, "after-repair")
 	waitPromptCondition(t, func() bool { return strings.Contains(readSessionsSummary(t, path), "p1=after-repair") })
-	if got := readSessionsSummary(t, path); got != "p1=after-repair p4=old-session p1000003=fresh" {
-		t.Fatalf("the sessions are %s", got)
+	wantSummary := fmt.Sprintf("p1=after-repair p4=old-session %s=fresh", second)
+	if got := readSessionsSummary(t, path); got != wantSummary {
+		t.Fatalf("the sessions are %s, want %s", got, wantSummary)
 	}
 	if res := sendMail(t, dir, pane, "hello"); res.Err != nil {
 		t.Fatalf("%+v", res.Err)
@@ -196,6 +210,7 @@ func TestDatabaseWorksAgainWithoutARestart(t *testing.T) {
 func TestFallbackPaneWithoutSessionDoesNotInheritOldConversation(t *testing.T) {
 	teststate.Lock(t)
 	var path string
+	before := int(time.Now().Unix())
 	dir, done := startTestEndpointWithSetup(t, endpoint.Current(), wallReceiptClock{}, func() {
 		path = dispatch.DBPath("test")
 		store, err := dispatch.Open(path)
@@ -217,15 +232,18 @@ func TestFallbackPaneWithoutSessionDoesNotInheritOldConversation(t *testing.T) {
 	})
 	defer stopServer(t, dir, done)
 	initial := firstPaneID(t, dir)
-	if initial != "p1000001" {
-		t.Fatalf("initial pane without session/DB = %s, want p1000001", initial)
+	after := int(time.Now().Unix())
+	n1 := parsePaneNum(t, initial)
+	if n1 < before+1 || n1 > after+1 {
+		t.Fatalf("initial pane without session/DB = %s, want in [p%d, p%d]", initial, before+1, after+1)
 	}
 	// A second pane made while still closed advances by 1 only.
 	workspace := "s1"
 	var created api.TabCreatedResult
 	apiOK(t, dir, api.MethodTabCreate, api.TabCreateParams{WorkspaceID: &workspace}, &created)
-	if created.RootPane.PaneID != "p1000002" {
-		t.Fatalf("second pane while DB closed = %s, want p1000002", created.RootPane.PaneID)
+	wantSecond := fmt.Sprintf("p%d", n1+1)
+	if created.RootPane.PaneID != wantSecond {
+		t.Fatalf("second pane while DB closed = %s, want %s", created.RootPane.PaneID, wantSecond)
 	}
 	// Repair the DB and report on the initial pane: old p1 stays intact.
 	if err := os.Remove(path); err != nil {
@@ -236,9 +254,10 @@ func TestFallbackPaneWithoutSessionDoesNotInheritOldConversation(t *testing.T) {
 	}
 	startJobOnceOpen(t, dir)
 	reportSession(t, dir, initial, "new-session")
-	waitPromptCondition(t, func() bool { return strings.Contains(readSessionsSummary(t, path), "p1000001=new-session") })
-	if got := readSessionsSummary(t, path); got != "p1=old-p1 p1000001=new-session" {
-		t.Fatalf("sessions after repair = %s", got)
+	waitPromptCondition(t, func() bool { return strings.Contains(readSessionsSummary(t, path), initial+"=new-session") })
+	wantSummary := fmt.Sprintf("p1=old-p1 %s=new-session", initial)
+	if got := readSessionsSummary(t, path); got != wantSummary {
+		t.Fatalf("sessions after repair = %s, want %s", got, wantSummary)
 	}
 }
 
@@ -266,14 +285,17 @@ func TestFallbackPaneNumbersDoNotCollideAfterLiveHandoff(t *testing.T) {
 		apiOK(t, dir, api.MethodTabCreate, api.TabCreateParams{WorkspaceID: &workspace}, &created)
 		return created.RootPane.PaneID
 	}
+	before := int(time.Now().Unix())
 	fb := newPane()
-	if fb != "p1000002" {
-		t.Fatalf("fallback pane = %s, want p1000002", fb)
+	after := int(time.Now().Unix())
+	n := parsePaneNum(t, fb)
+	if n < before+1 || n > after+1 {
+		t.Fatalf("fallback pane = %s, want in [p%d, p%d]", fb, before+1, after+1)
 	}
 	repair()
 	startJobOnceOpen(t, dir)
 	reportSession(t, dir, fb, "before-handoff")
-	waitPromptCondition(t, func() bool { return strings.Contains(readSessionsSummary(t, path), "p1000002=before-handoff") })
+	waitPromptCondition(t, func() bool { return strings.Contains(readSessionsSummary(t, path), fb+"=before-handoff") })
 
 	exe, err := os.Executable()
 	if err != nil {
@@ -286,7 +308,7 @@ func TestFallbackPaneNumbersDoNotCollideAfterLiveHandoff(t *testing.T) {
 	waitServerExit(t, done)
 
 	// After handoff, panes allocate free low numbers (skipping p1 and DB-reserved p4)
-	// and never collide with existing p1000002.
+	// and never collide with existing fallback pane.
 	if a, b, c := newPane(), newPane(), newPane(); a != "p2" || b != "p3" || c != "p5" {
 		t.Fatalf("panes after handoff = %s %s %s", a, b, c)
 	}
@@ -299,7 +321,7 @@ func TestFallbackPaneNumbersDoNotCollideAfterLiveHandoff(t *testing.T) {
 		}
 		seen[p.PaneID] = true
 	}
-	if !seen["p1000002"] || !seen["p1"] || !seen["p2"] || !seen["p3"] || !seen["p5"] {
+	if !seen[fb] || !seen["p1"] || !seen["p2"] || !seen["p3"] || !seen["p5"] {
 		t.Fatalf("unexpected pane set after handoff: %v", seen)
 	}
 }

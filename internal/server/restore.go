@@ -141,9 +141,6 @@ var ledgerShutdownWait = 30 * time.Second
 
 const ledgerInitialBackoff = 50 * time.Millisecond
 
-// usedPaneNumbers, on the app loop, lists the numbers that new panes must not get.
-// If the database does not open or the query fails, allocatePane switches to a
-// separated fallback range so new panes cannot collide with stored records.
 func (s *Server) sessionToRestore(live bool) *session.File {
 	if live {
 		return nil
@@ -151,6 +148,9 @@ func (s *Server) sessionToRestore(live bool) *session.File {
 	return s.loadSession()
 }
 
+// usedPaneNumbers, on the app loop, lists the numbers that new panes must not get.
+// If the database does not open or the query fails, allocatePane switches to a
+// separated fallback range so new panes cannot collide with stored records.
 func (s *Server) usedPaneNumbers() (map[int]bool, error) {
 	store, err := s.openDB()
 	if err != nil {
