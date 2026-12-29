@@ -252,7 +252,12 @@ import IkesuLink
     /// 「あとで」が受け入れられた時。今の詳細でなければ何もしない。巡回中でこの質問が今の位置なら次へ。そうでなければ今と同じく閉じる
     public func laterAccepted(_ shown: DecisionDetailModel) {
         guard detail === shown else { return }
-        if let t = tour, t.running, t.ids[t.index] == shown.decisionId { advanceTour() } else { closeDetail() }
+        if let t = tour, t.running, t.ids[t.index] == shown.decisionId {
+            advanceTour()
+        } else {
+            closeDetail()
+            discardExhaustedTour()   // 中断した巡回の、残りが0件の時の片付け（行から開いて「あとで」で閉じた時も）
+        }
     }
 
     /// 巡回と ended を消す（パネルを閉じた・設定を開いた・② ③）。closeHeld は、パネルを閉じた時だけ戻すので、ここでは触らない
