@@ -122,6 +122,7 @@ import IkesuFeatures
         defer { window.isHidden = true }
         _ = await testMarkAppears("mark.decisions.heading.caution", in: window)
         XCTAssertEqual(headingTexts("mark.decisions.heading.caution", in: window), ["注意"], "警告の注意は1つ（文字は「注意」）")
+        XCTAssertTrue(AccessibilityTree.enable(), "部品の木を出せる（読み上げの設定の入口）")
         let reason = await settle { selectableTexts(in: window).contains("送信に失敗しました") }
         XCTAssertTrue(reason, "警告の理由の文字が出ている")
     }
