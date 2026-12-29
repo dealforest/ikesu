@@ -255,6 +255,7 @@ final class S03DecisionsTests: E2ECase {
     /// 3件とも同じ選択肢（a・b・c）で、コメントを許す質問（S6）。答えは質問ごとに違う（a と「文1」、b と「文2」、c と「文3」）。
     /// 取り違えると、PC が選択肢かコメントで比べて合わないので、試験は違う理由で落ちない。質問は、出た本文の目印で見分ける（表示の順には頼らない）。
     /// PC 側は、質問の名ごとに、選んだ選択肢とコメントを確かめる
+    /// 3件を答えるのに60秒を超える理由: 本物の PC 役（2台目の答え・画面の戻る・払う）を通すため（上限は実測から決めた。check の slow-tests 参照）
     func testS6TourAnswersThreeQuestionsInOrder() throws {
         try fixtures.resetHost()
         try fixtures.setBiometry(.approve)
@@ -290,8 +291,36 @@ final class S03DecisionsTests: E2ECase {
             XCTAssertTrue(scrollIntoView(answer, in: app), "回答する（decisions.answer）が押せない（\(name)）")
             answer.tap()
             answered.append(name)
+            if step == 1 {
+                // 1件目の後は2件目の詳細が出ている。押せる状態（押す所の描画が済んだ）まで待ってから一覧へ戻る（狭い幅は本物の「戻る」）。
+                // 戻るの後は、一覧の件数が出て、詳細が消えるまで待つ。「続きを見る」で同じ位置から続ける
+                _ = try waitForShownAsk(app, among: names, excluding: answered)
+                let back = panelBackButton(app)
+                XCTAssertNotNil(back, "1件目の後、詳細の「戻る」が見えない")
+                XCTAssertTrue(back.map { waitHittable($0, timeout: 10) } ?? false, "1件目の後、詳細の「戻る」が押せない")
+                back!.tap()
+                let count = element(app, "decisions.count")
+                XCTAssertTrue(waitUntil(within: 10) { count.exists && count.isHittable && !panelDetailIsShown(app) }, "1件目の後、戻っても一覧へ戻らない")
+                let resume = element(app, "decisions.tour.start")
+                XCTAssertTrue(waitHittable(resume, timeout: 10), "一覧の「続きを見る」（decisions.tour.start）が押せない")
+                XCTAssertTrue(waitLabel(resume, equals: "続きを見る（残り 2件）"), "一覧のボタンの文が「続きを見る（残り 2件）」でない")
+                resume.tap()
+            }
+            if step == 2, app.windows.firstMatch.frame.width < 600 {
+                // 狭い幅（iPhone）は、左端から払っても一覧へ戻れる（系の払う動き）。戻ると「続きを見る（残り 1件）」
+                _ = try waitForShownAsk(app, among: names, excluding: answered)
+                let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+                let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+                from.press(forDuration: 0.05, thenDragTo: to)
+                let count = element(app, "decisions.count")
+                XCTAssertTrue(waitUntil(within: 10) { count.exists && count.isHittable && !panelDetailIsShown(app) }, "左端から払っても一覧へ戻らない")
+                let resume = element(app, "decisions.tour.start")
+                XCTAssertTrue(waitHittable(resume, timeout: 10), "払って戻った後、「続きを見る」が押せない")
+                XCTAssertTrue(waitLabel(resume, equals: "続きを見る（残り 1件）"), "払って戻った後のボタンの文が違う")
+                resume.tap()
+            }
         }
-        XCTAssertTrue(waitGone(element(app, "mark.decisions.panel"), timeout: 30), "3件目の後、パネルが閉じない")
+        XCTAssertTrue(waitPanelGone(app, within: 30), "3件目の後、パネルが閉じない")
 
         // PC 側の確かめ（質問の名で見分ける。選んだ選択肢とコメントが、その質問の物と合う）
         for (i, name) in names.enumerated() {
@@ -302,12 +331,15 @@ final class S03DecisionsTests: E2ECase {
         }
     }
 
-    /// 出ている詳細が、どの質問か（本文の目印で見分ける）。答えた物は除く。見つかるまで待つ
+    /// 出ている詳細が、どの質問か（本文の目印と、その質問の題が、どちらも押せる見え方で出ているかで見分ける）。答えた物は除く。見つかるまで待つ
     private func waitForShownAsk(_ app: XCUIApplication, among names: [String], excluding answered: [String], timeout: TimeInterval = 30) throws -> String {
         let limit = Date().addingTimeInterval(timeout)
         while Date() < limit {
             for name in names where !answered.contains(name) {
-                if bodyMarker(Fixtures.asks[name]!.marker, in: app).exists { return name }
+                let ask = Fixtures.asks[name]!
+                let marker = bodyMarker(ask.marker, in: app)
+                let title = app.staticTexts[ask.title]
+                if marker.exists, marker.isHittable, title.exists, title.isHittable { return name }
             }
             Thread.sleep(forTimeInterval: 0.2)
         }
