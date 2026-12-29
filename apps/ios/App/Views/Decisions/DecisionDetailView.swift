@@ -507,7 +507,7 @@ struct DecisionDetailView: View {
             Text("あとで").borderedTouchLabel().background(TestMark(id: "mark.decisions.later.label"))
         }
             .disabled(!detail.canLater)
-            .accessibilityHint("PC に伝えて一覧に戻ります")
+            .accessibilityHint(detail.laterHint)
             .accessibilityIdentifier("decisions.later")
             .background(TestMark(id: "mark.decisions.later"))
         if glass { base.buttonStyle(.glass) } else { base.buttonStyle(.bordered) }

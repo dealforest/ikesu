@@ -2832,6 +2832,15 @@ private extension JSONValue {
     }
 
     /// 巡回 (a): 1件目で「10分後」を押しても、詳細と巡回の位置は変わらず、PC へは何も出ない
+    /// 「あとで」の読み上げの補足: 順に見ている間は「次へ進みます」、それ以外は「一覧に戻ります」
+    @MainActor func testLaterHintSaysNextWhileTouringAndBackToListOtherwise() async throws {
+        let (_, _, _, panel) = try await fixture(2)
+        panel.open(id: "A~d1")
+        XCTAssertEqual(panel.detail?.laterHint, "PC に伝えて一覧に戻ります", "（対照）順に見ていない時は、一覧に戻る")
+        panel.startTour()
+        XCTAssertEqual(panel.detail?.laterHint, "PC に伝えて次へ進みます", "順に見ている間は、次へ進む")
+    }
+
     @MainActor func testTourRemindOnFirstItemKeepsDetailAndPosition() async throws {
         let (app, w, link, panel) = try await fixture(3)
         panel.startTour()
@@ -2874,6 +2883,8 @@ private extension JSONValue {
     /// 巡回 (c): 巡回の途中で通知の「開く」が来ても、パネルが出ているので何も起きず、巡回も止まらない
     @MainActor func testTourOutsideOpenWhileShownChangesNothing() async throws {
         let (app, _, link, panel) = try await fixture(3)
+        app.sceneAttached(capture: .inactive)        // 外から開く要求を受けられる状態（起動して、前面にいる）にしてから
+        await app.scenePhaseChanged(.active)
         panel.startTour()
         let d = try XCTUnwrap(panel.detail)
         let tourBefore = panel.tour

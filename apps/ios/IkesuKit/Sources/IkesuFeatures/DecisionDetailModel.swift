@@ -379,6 +379,11 @@ public enum AttachmentSlot: Equatable, Sendable {
     }
     /// 「10分後」を押せるか。押した時と画面の `.disabled` が、この1つを見る。今の詳細で、鍵がかかっていず、回答済みでない。
     /// 新しく予約するのは、今も一覧にある質問だけ（送信の後で一覧から消えた質問は、通信が切れていても予約しない）。予約済みの取り消しは、いつでもできる
+    /// 「あとで」の読み上げの補足。順に見ている間（この詳細が巡回の今の質問）は「次へ進みます」、それ以外は「一覧に戻ります」
+    public var laterHint: String {
+        if let t = panel?.tour, t.running, t.index < t.ids.count, t.ids[t.index] == decisionId { return "PC に伝えて次へ進みます" }
+        return "PC に伝えて一覧に戻ります"
+    }
     public var canRemind: Bool {
         isCurrent && !locked && status != .answered
             && (app.store.ids.contains(decisionId) || app.reminders.isSet(for: decisionId))
