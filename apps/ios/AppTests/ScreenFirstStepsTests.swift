@@ -154,6 +154,27 @@ import IkesuProtocol
         await assertReachesAboveTray("mark.screen.centerButton", in: window)
     }
 
+    /// 最大の文字（縦）では、手順の4つ・命令・リンクの1つずつが、動かせば盆の上に全部出る（続きは動かして読む）
+    func testMaxTextEveryStepReachableByScrolling() async throws {
+        let (app, _) = startedApp()
+        let models = ScreenModels(app: app)
+        let window = try mount(models, app: app, width: 402, height: 874, size: .accessibility5)
+        defer { window.isHidden = true }
+        guard let handle = await frame("mark.screen.keys.handle", in: window) else { return XCTFail("キーの盆の取っ手の目印が無い") }
+        for id in ["mark.screen.pairStep1", "mark.screen.pairCommand", "mark.screen.pairStep2", "mark.screen.pairStep3", "mark.screen.pairStep4", "mark.screen.pairGuide"] {
+            guard let target = await testMarkAppears(id, in: window), let scroll = scrollAncestor(of: id, in: window) else {
+                XCTFail("\(id) の目印か、動かせる所が無い")
+                continue
+            }
+            scroll.scrollRectToVisible(target.convert(target.bounds, to: scroll), animated: false)
+            window.layoutIfNeeded()
+            let shown = target.convert(target.bounds, to: window)
+            let area = scroll.convert(scroll.bounds, to: window)
+            XCTAssertTrue(shown.minY >= area.minY - 1 && shown.maxY <= min(area.maxY, handle.minY) + 1,
+                          "\(id): 動かすと、盆の上に全部出る（ボタンではなく文の確認）")
+        }
+    }
+
     /// 手順の全部が確実に入らない大きさ（ごく小さい窓と最大の文字）でも、「QR を読み取る」は動かせば盆の上に届く
     func testTinyWindowAccessibility5StillReachesQR() async throws {
         let (app, _) = startedApp()

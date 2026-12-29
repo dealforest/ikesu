@@ -407,6 +407,7 @@ import IkesuProtocol
         link = try await addOperableWithScreen(a, w, "a", terminal: FakeTerminal(w.rec))
         models = ScreenModels(app: a)
         let window = try mountCentreWindow()
+        defer { window.isHidden = true }   // 窓を隠すのは終わりの defer に（途中で失敗しても、窓が残らない）
         link.finish(LinkClose(kind: .timeout))
         try await waitFor { self.models.screen.status?.place == .center }
         try await assertCentreFits(window, expectButton: false)
@@ -444,6 +445,7 @@ import IkesuProtocol
         world = w
         models = ScreenModels(app: a)
         let window = try mountCentreWindow()
+        defer { window.isHidden = true }
         try await waitFor { self.models.screen.status?.place == .center && self.models.screen.status?.button == .openSettings }
         try await assertCentreFits(window, expectButton: true)
     }
@@ -469,7 +471,6 @@ import IkesuProtocol
         let backdropFrame = await frame("mark.screen.centerBackdrop", in: window)
         let top = term.convert(CGPoint(x: term.bounds.midX, y: 4), to: nil)
         let hit = window.hitTest(top, with: nil)
-        window.isHidden = true
         let text = try XCTUnwrap(textFrame, "中央の案内の文が出ていない")
         let bounds = window.bounds
         XCTAssertTrue(bounds.contains(text), "中央の文が窓の外に出た: \(text) / \(bounds)")
