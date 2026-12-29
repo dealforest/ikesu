@@ -114,7 +114,7 @@ final class KeyboardDismissE2ETests: E2ECase {
         XCTAssertTrue(waitHittable(bodyMarker(ask.marker, in: app), timeout: 30), "本文が出ない")
         let comment = element(app, "decisions.comment")
         let detailScroll = app.scrollViews.containing(.any, identifier: "decisions.comment").firstMatch
-        XCTAssertTrue(scrollIntoView(comment, in: detailScroll, maxSwipes: 30), "コメントの欄が出ない")
+        XCTAssertTrue(scrollIntoView(comment, in: detailScroll, maxSwipes: 30, above: element(app, "mark.decisions.answerBar")), "コメントの欄が出ない")
         comment.tap()
         comment.typeText("kept")
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "キーボードが出ない")

@@ -141,7 +141,7 @@ final class S03DecisionsTests: E2ECase {
         let option = element(app, "decisions.option.ok")
         // 送るのは詳細の ScrollView（画面全体をなぞると、iPad では端末の側の操作になる）。本文は200行あり、届く回数まで送る
         let detailScroll = app.scrollViews.containing(.any, identifier: "decisions.option.ok").firstMatch
-        XCTAssertTrue(scrollIntoView(option, in: detailScroll, maxSwipes: 30), "選択肢（decisions.option.ok）が押せない")
+        XCTAssertTrue(scrollIntoView(option, in: detailScroll, maxSwipes: 30, above: element(app, "mark.decisions.answerBar")), "選択肢（decisions.option.ok）が押せない")
         option.tap()
         let answer = element(app, "decisions.answer")
         XCTAssertTrue(waitHittable(answer), "回答する（decisions.answer）が押せない")
@@ -350,7 +350,7 @@ final class S03DecisionsTests: E2ECase {
     /// コメントの欄に字を入れる（欄を押してから書く）
     private func typeComment(_ app: XCUIApplication, _ text: String) {
         let comment = element(app, "decisions.comment")
-        XCTAssertTrue(scrollIntoView(comment, in: app), "コメントの欄（decisions.comment）が出ない")
+        XCTAssertTrue(scrollIntoView(comment, in: app, above: element(app, "mark.decisions.answerBar")), "コメントの欄（decisions.comment）が出ない")
         comment.tap()
         comment.typeText(text)
     }

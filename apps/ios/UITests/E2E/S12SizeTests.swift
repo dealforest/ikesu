@@ -52,7 +52,7 @@ final class S12SizeTests: E2ECase {
         XCTAssertTrue(waitHittable(firstOption, timeout: 10), "送る前に、選択肢の1つ目が見えていない")
         // 送ってから押す（送らずに押すと、下の物に当たる。scrollIntoView は、下のバーの上にある物だけを押せると認める）
         let comment = element(app, "decisions.comment")
-        XCTAssertTrue(scrollIntoView(comment, in: app), "コメントの欄（decisions.comment）が、送っても前に出ない")
+        XCTAssertTrue(scrollIntoView(comment, in: app, above: element(app, "mark.decisions.answerBar")), "コメントの欄（decisions.comment）が、送っても前に出ない")
         XCTAssertTrue(waitHittable(comment, timeout: 20), "コメントの欄（decisions.comment）が押せない")
         comment.tap()
         comment.typeText("abc")
