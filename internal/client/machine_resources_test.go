@@ -84,7 +84,7 @@ func TestMachineResourcesFromRealServers(t *testing.T) {
 	h.until("the numbers of both machines", func() bool {
 		return !slices.ContainsFunc(h.m.order, func(id string) bool {
 			got := h.m.resourcesShown(h.m.endpoints[id], time.Now())
-			return got == nil || got.Stale || got.CPU == nil || got.Memory == nil || got.Disk == nil
+			return got == nil || got.Stale || got.Load == nil || got.CPU == nil || got.Memory == nil || got.Disk == nil
 		})
 	})
 }

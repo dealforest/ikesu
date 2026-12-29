@@ -109,7 +109,7 @@ chmod +x ~/.config/ikesu/plugins/sidebar/*
 
 ## Machine load
 
-With more than one machine in the sidebar, each connected machine shows its CPU and memory use and its free disk space (`空` means free) under its heading. Machines with NVIDIA GPUs also show GPU and VRAM use, one value per GPU. Nothing needs to be installed or configured. A value that cannot be read is shown as `--`.
+With more than one machine in the sidebar, each connected machine shows its 1-minute load average, CPU and memory use, and free disk space (`残` means remaining) under its heading, switching to a compact form (`L10 C80% M100% D 残28G`) in narrower sidebars. Machines with NVIDIA GPUs also show GPU and VRAM use, one value per GPU. Nothing needs to be installed or configured. A value that cannot be read is shown as `--`.
 
 - To show something else for a machine, put an executable script on it at `~/.config/ikesu/plugins/machine/<name>.<number><unit>[.<ext>]`. Up to four lines of its output replace the numbers.
 - To turn the rows off:

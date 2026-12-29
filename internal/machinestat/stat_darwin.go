@@ -3,6 +3,7 @@
 package machinestat
 
 import (
+	"encoding/binary"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -106,4 +107,26 @@ func memoryPercent() *int {
 	}
 	pages := uint64(vm[vmActive]) + uint64(vm[vmWired]) + uint64(vm[vmCompressor])
 	return percent(pages*uint64(size), total)
+}
+
+func loadAverage() *float64 {
+	raw, err := unix.SysctlRaw("vm.loadavg")
+	if err != nil {
+		return nil
+	}
+	return parseLoadavg(raw)
+}
+
+// parseLoadavg reads the 1-minute load average from macOS's 64-bit struct
+// loadavg: fixpt_t ldavg[3], 4 bytes of padding, and long fscale.
+func parseLoadavg(raw []byte) *float64 {
+	if len(raw) < 24 {
+		return nil
+	}
+	scale := int64(binary.NativeEndian.Uint64(raw[16:24]))
+	if scale <= 0 {
+		return nil
+	}
+	v := float64(binary.NativeEndian.Uint32(raw[:4])) / float64(scale)
+	return &v
 }
