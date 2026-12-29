@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import IkesuCore
 import IkesuFeatures
 
 /// 設定の画面。PC の一覧・この端末の鍵・PC の追加（貼り付け・QR）。値を出して、操作をモデルへ渡すだけ。
@@ -106,6 +107,16 @@ struct SettingsView: View {
             }
             Section("PC") {
                 MachineListView(settings: settings)
+            }
+            Section("キーの使い方") {   // 表は KeyGuide（値）。試験で、ExtraKeys と HardwareKeyMap の今の決まりと合うかを見る
+                ForEach(Array(KeyGuide.rows.enumerated()), id: \.offset) { index, row in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(row.keys).font(.body)
+                        Text(row.action).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .background(TestMark(id: "mark.settings.keyGuide.\(index)", text: "\(row.keys)｜\(row.action)"))
+                }
             }
             Section("PC を追加") {
                 Text("中継の設定が済んだ PC のターミナルで次を実行し、出た QR を読んでください。")
