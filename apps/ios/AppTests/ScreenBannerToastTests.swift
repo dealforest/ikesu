@@ -175,9 +175,30 @@ import IkesuLink
 
     // MARK: 知らせ（ToastView）の下も押せる
 
-    /// 知らせが出ている間も、その下にある部品が、知らせが無い時と同じに当たる（知らせは当たりを取らない）
-    func testToastDoesNotTakeHitsFromWhatIsUnderIt() async throws {
+    /// 端末の上に出る知らせ（.root）は、触れを受けて捨てる。知らせの上の触れは、PC の端末へ届かない。知らせは端末の枠の中にあり、入力欄とは重ならない
+    func testToastNeitherCoversKeysNorClicksThePC() async throws {
         try mountScreen(withToast: true)
+        app.showToast("知らせの試験")
+        let toastFound = await testMarkAppears("mark.screen.toast", in: window)
+        let toast = try XCTUnwrap(toastFound, "知らせが出ている")
+        let terminal = try XCTUnwrap(findTerminalHostView(window), "端末がある")
+        let toastRect = frameInWindow(toast)
+        let terminalRect = frameInWindow(terminal)
+        XCTAssertTrue(terminalRect.contains(toastRect), "知らせが端末の枠の外へ出ている（知らせ \(toastRect)、端末 \(terminalRect)）")
+        let hit = try XCTUnwrap(window.hitTest(CGPoint(x: toastRect.midX, y: toastRect.midY), with: nil), "知らせの上で、何かが当たる")
+        XCTAssertFalse(hit.isDescendant(of: terminal), "知らせの上の触れが、PC の端末へ届いている")
+        if let field = findTextField(window) {
+            XCTAssertFalse(frameInWindow(field).intersects(toastRect), "知らせが入力欄に重なる")
+        }
+    }
+
+    /// 設定・パネルの中の知らせ（passesTouches）は、下の部品へ触れを通す（今と同じ）。設定の末尾の「登録する」などが押せなくならない
+    func testToastPassesTouchesThroughOnSettingsAndPanel() async throws {
+        window = try mountForTest(ZStack(alignment: .bottom) {
+            Button("下の部品") { }
+                .frame(width: 300, height: 400)
+            ToastView(app: app, passesTouches: true)
+        })
         app.showToast("知らせの試験")
         let toast = await testMarkAppears("mark.screen.toast", in: window)
         XCTAssertNotNil(toast, "知らせが出ている")
@@ -190,6 +211,15 @@ import IkesuLink
         XCTAssertTrue(gone, "知らせを消すと、目印も消える")
         let withoutToast = window.hitTest(center, with: nil)
         XCTAssertTrue(underToast === withoutToast, "知らせが出ていても、知らせが無い時と同じ部品が押せる（知らせは当たりを取らない）")
+    }
+
+    /// 窓の中の、端末の UIKit の面（PC へ触れを届ける所）
+    private func findTerminalHostView(_ view: UIView) -> UIView? {
+        if view is TerminalHostView { return view }
+        for child in view.subviews {
+            if let found = findTerminalHostView(child) { return found }
+        }
+        return nil
     }
 
     // MARK: 🎤 の理由の文は、入力欄の幅を変えない

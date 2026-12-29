@@ -26,6 +26,8 @@ struct MediaProgressView: View {
             }
             .padding(12)
             .noteSurface()
+            .contentShape(.rect)
+            .onTapGesture { }   // 面を押しても、下の端末（PC）へ届けない（端末の上に出る時）
             .background(TestMark(id: "mark.media.progress"))
         }
     }

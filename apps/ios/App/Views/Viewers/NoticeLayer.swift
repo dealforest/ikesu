@@ -11,7 +11,7 @@ struct NoticeLayer: View {
         if app.overlayHost == host {
             VStack(spacing: 8) {
                 MediaProgressView(app: app)
-                ToastView(app: app)
+                ToastView(app: app, passesTouches: host != .root)
             }
         }
     }
