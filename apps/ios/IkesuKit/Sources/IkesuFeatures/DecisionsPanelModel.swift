@@ -32,6 +32,8 @@ import IkesuLink
                 note: rowNote(d.id, locked: locked))
         }
     }
+    /// 下書きが残っている行の印（鉛筆の絵を付けるのは、この印だけ。送信の状態の印には絵を付けない）
+    public static let draftNote = "書きかけ"
     /// 行の印。鍵がかかった行には出さない。送信の状態（送信中・送信待ち・確認待ち・回答しました）が優先し、ほかは下書きが残っている時だけ「書きかけ」
     private func rowNote(_ id: String, locked: Bool) -> String? {
         if locked { return nil }
@@ -40,7 +42,7 @@ import IkesuLink
         case .awaitingReconnect: return "送信待ち"
         case .unknown: return "確認待ち"
         case .answered: return "回答しました"
-        case .idle, .failed: return app.answers.hasUnsentDraft(for: id) ? "書きかけ" : nil
+        case .idle, .failed: return app.answers.hasUnsentDraft(for: id) ? DecisionsPanelModel.draftNote : nil
         }
     }
     /// 今の時刻（ms）。行の「経った時間」を描く時に使う（時計は依存の now を通す。試験では差し替えられる）
