@@ -19,7 +19,7 @@ struct ShortSheetHeight: ViewModifier {
 
     /// 枝は1つだけにする（枝が替わると、SwiftUI は中身を作り直し、@State が消える）。替わるのは高さとつまみ、地の色だけ。
     /// 半分の高さの明るい設定では、OS が後ろの画面を透かす（黒い端末が透けて、文字との対比が足りなくなる）。そこだけ、中身の後ろに不透明な地を敷く。
-    /// 暗い設定と全部の高さは、今のままの見た目（敷かない）。
+    /// 半分の高さから始まるシートでは、引き上げても敷いたまま（全部の高さの OS の地と同じ色。写真で確かめた: 同じ (242,242,247)）。暗い設定と、最初から全部の高さのシートは、今のままの見た目（敷かない）。
     func body(content: Content) -> some View {
         let half = ShortSheetRule.startsHalf(compactWidth: compactWidth, shortHeight: shortHeight,
                                              accessibilitySize: dynamicTypeSize.isAccessibilitySize)
