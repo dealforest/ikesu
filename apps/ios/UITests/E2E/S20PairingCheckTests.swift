@@ -151,6 +151,9 @@ final class S20PairingCheckTests: E2ECase {
         let addLink = element(app, "settings.addLink")
         XCTAssertTrue(scrollIntoView(addLink, in: app), "貼り付けの追加（settings.addLink）が出ない")
         XCTAssertFalse(addLink.isEnabled, "準備の途中に、貼り付けの追加を押せる")
+        let close = element(app, "settings.close")
+        XCTAssertTrue(close.waitForExistence(timeout: 10), "閉じる（settings.close）が出ない")
+        XCTAssertFalse(close.isEnabled, "準備の途中に、閉じる（×）を押せる")
         XCTAssertFalse(app.buttons["pairing.confirm"].exists, "準備の途中に、肯定の面が出ている")
     }
 
