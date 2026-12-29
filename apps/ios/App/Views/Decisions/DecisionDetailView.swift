@@ -159,7 +159,7 @@ struct DecisionDetailView: View {
         case .permission(let label, let text):
             if label == "コマンド" {
                 VStack(alignment: .leading, spacing: 4) {
-                    commandHeading("確認するコマンド").background(TestMark(id: "mark.decisions.heading.command", text: "確認するコマンド"))
+                    commandHeading("確認するコマンド", id: "mark.decisions.heading.command")
                     Text(Self.languageTagged(text))
                         .font(.system(.body, design: .monospaced))
                         .foregroundStyle(.red)
@@ -169,7 +169,7 @@ struct DecisionDetailView: View {
                 }
             } else if label == "警告" {
                 VStack(alignment: .leading, spacing: 4) {
-                    warningHeading().background(TestMark(id: "mark.decisions.heading.caution", text: "注意"))
+                    warningHeading(id: "mark.decisions.heading.caution")
                     Text(Self.linkified(text)).textSelection(.enabled)
                 }
             } else {
@@ -177,7 +177,7 @@ struct DecisionDetailView: View {
             }
         case .variable(let text):
             VStack(alignment: .leading, spacing: 4) {
-                if firstVariable { commandHeading("変数").background(TestMark(id: "mark.decisions.heading.variable", text: "変数")) }
+                if firstVariable { commandHeading("変数", id: "mark.decisions.heading.variable") }
                 Text(Self.languageTagged(text))
                     .font(.system(.body, design: .monospaced))
                     .foregroundStyle(Color.accentColor)
@@ -188,7 +188,7 @@ struct DecisionDetailView: View {
             Text(Self.linkified(text)).textSelection(.enabled)
         case .warning(let text):
             VStack(alignment: .leading, spacing: 4) {
-                warningHeading().background(TestMark(id: "mark.decisions.heading.caution", text: "注意"))
+                warningHeading(id: "mark.decisions.heading.caution")
                 Text(Self.linkified(text)).foregroundStyle(.red).textSelection(.enabled)
             }
         case .body(let text):
@@ -201,13 +201,16 @@ struct DecisionDetailView: View {
     }
 
     /// コマンドの見出し（「変数」「確認するコマンド」）。`.isHeader` は付けない（開いた時の読み上げの始まりは、題だけ）
-    private func commandHeading(_ title: String) -> some View {
-        Text(title).font(.footnote.bold())
+    /// 見出しの文字と、試験の目印の文字は、同じ値（title）から作る。見えている文字を変えると、目印も変わる
+    private func commandHeading(_ title: String, id: String) -> some View {
+        Text(title).font(.footnote.bold()).background(TestMark(id: id, text: title))
     }
 
     /// 危険なコマンドの見出し（赤い三角と「注意」）
-    private func warningHeading() -> some View {
-        Label("注意", systemImage: "exclamationmark.triangle").font(.footnote.bold()).foregroundStyle(.red)
+    private func warningHeading(id: String) -> some View {
+        let title = "注意"
+        return Label(title, systemImage: "exclamationmark.triangle").font(.footnote.bold()).foregroundStyle(.red)
+            .background(TestMark(id: id, text: title))
     }
 
     /// 折り返しの言語を、コマンドの原文に付ける。日本語の言語にすると、単語の途中で折っても原文に無い「-」を足さない（写真で確かめた）。承認する中身だけに付ける。題・本文には付けない（ほかの言語の字の形が変わるため）
@@ -220,14 +223,14 @@ struct DecisionDetailView: View {
     @ViewBuilder
     private func unitView(_ unit: CommandUnit) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            if unit.flagged { warningHeading().background(TestMark(id: "mark.decisions.heading.caution", text: "注意")) }
+            if unit.flagged { warningHeading(id: "mark.decisions.heading.caution") }
             Text(Self.languageTagged(unit.line))
                 .font(.body)
                 .foregroundStyle(unit.flagged ? Color.red : Color.primary)
                 .textSelection(.enabled)
                 .speechAlwaysIncludesPunctuation()
                 .background(TestMark(id: "mark.decisions.unit.line"))
-            if !unit.variables.isEmpty { commandHeading("変数").background(TestMark(id: "mark.decisions.heading.variable", text: "変数")) }
+            if !unit.variables.isEmpty { commandHeading("変数", id: "mark.decisions.heading.variable") }
             ForEach(Array(unit.variables.enumerated()), id: \.offset) { _, variable in
                 Text(Self.languageTagged(variable))
                     .font(.system(.body, design: .monospaced))
