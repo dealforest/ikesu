@@ -94,53 +94,6 @@ private struct ManualLinkForm: View {
         XCTAssertEqual(object?["kind"] as? String, "ikesu-device")
     }
 
-    /// 設定の Form（窓の中で一番長い UIScrollView）を、目印が出るまで少しずつ下へ動かす。List は見える所の行しか作らないため、
-    /// 目印を探す前に、その行の近くまで動かす。最後まで動かしても出なければ nil（出ない事の確かめにも使う）
-    private func scrollToMark(_ id: String, in window: UIWindow) async -> UIView? {
-        func forms() -> [UIScrollView] {
-            var found: [UIScrollView] = []
-            var stack: [UIView] = [window]
-            while let view = stack.popLast() {
-                if let scroll = view as? UIScrollView { found.append(scroll) }
-                stack.append(contentsOf: view.subviews)
-            }
-            return found
-        }
-        // 窓が組まれて、Form（スクロールの箱）が出来て高さが決まるまで待つ。出来る前に動かすと、一番下だと誤って判断する
-        var form: UIScrollView?
-        for _ in 0..<100 {
-            form = forms().max(by: { $0.contentSize.height < $1.contentSize.height })
-            if let form, form.contentSize.height > form.bounds.height { break }
-            try? await Task.sleep(for: .milliseconds(40))
-        }
-        guard let form else { return nil }
-        for _ in 0..<120 {
-            try? await Task.sleep(for: .milliseconds(80))   // 行を作る時間（List は、動かした後の次の周回で行を作る）
-            if let mark = findMarks(id, in: window).first { return mark }
-            let top = -form.adjustedContentInset.top
-            let bottom = max(top, form.contentSize.height - form.bounds.height + form.adjustedContentInset.bottom)
-            let current = form.contentOffset.y
-            if current >= bottom - 0.5 { return nil }
-            form.setContentOffset(CGPoint(x: form.contentOffset.x, y: min(bottom, current + form.bounds.height * 0.5)), animated: false)
-            form.layoutIfNeeded()
-        }
-        return findMarks(id, in: window).first
-    }
-
-    /// 「キーの使い方」の節は、KeyGuide の表の行を、その順に出す。表より多い行は出ない
-    func testShowsKeyGuideRowsFromTheTable() async throws {
-        let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
-        let (_, settings, pairing) = makeScreen(key)
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
-        defer { window.isHidden = true }
-        for (index, row) in KeyGuide.rows.enumerated() {
-            let mark = await scrollToMark("mark.settings.keyGuide.\(index)", in: window)
-            XCTAssertEqual(mark?.accessibilityLabel, "\(row.keys)｜\(row.action)", "\(index) 行目は、表の \(index) 行目と同じ")
-        }
-        let extra = await scrollToMark("mark.settings.keyGuide.\(KeyGuide.rows.count)", in: window)
-        XCTAssertNil(extra, "表より多い行は出ない（最後まで動かしても出ない）")
-    }
-
     /// 文字の大きさの行: 「−」で1つ小さく、「標準に戻す」で13 pt に戻る（読み上げと同じ道で押す）。見本も同じ大きさ
     func testFontRowStepsAndResets() async throws {
         let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
@@ -160,6 +113,23 @@ private struct ManualLinkForm: View {
         XCTAssertTrue(reset, "「標準に戻す」を押せる")
         let back = await settle { settings.terminalFontSize == 13 }
         XCTAssertTrue(back, "「標準に戻す」で 13 pt")
+    }
+
+    /// 「キーの使い方」は、一覧の行（settings.keyGuideLink）から次の段へ進み、表と同じ文・同じ順の行が出る。表より多い行は出ない
+    func testShowsKeyGuideRowsFromTheTable() async throws {
+        let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
+        let (_, settings, pairing) = makeScreen(key)
+        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
+        defer { window.isHidden = true }
+        _ = await scrollToMark("mark.settings.keyGuideLink", in: window)
+        let pressed = await testPress("settings.keyGuideLink", in: window)
+        XCTAssertTrue(pressed, "「キーの使い方」の行を押して、次の段へ進める")
+        for (index, row) in KeyGuide.rows.enumerated() {
+            let mark = await testMarkAppears("mark.settings.keyGuide.\(index)", in: window)
+            XCTAssertEqual(mark?.accessibilityLabel, "\(row.keys)｜\(row.action)", "\(index) 行目は、表の \(index) 行目と同じ")
+        }
+        let extra = await testMarkAppears("mark.settings.keyGuide.\(KeyGuide.rows.count)", in: window)
+        XCTAssertNil(extra, "表より多い行は出ない")
     }
 
     /// 鍵が作れないときは、1行の目印は出ない（文と「もう一度」を出す。画面は鍵の1行を出さない）

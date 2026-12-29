@@ -124,5 +124,26 @@ import IkesuProtocol
         XCTAssertEqual(shownSize, 14, "利用者が閉じた時も、保存された 14 pt を端末へ当てる")
         XCTAssertFalse(app.ui.showSettings, "閉じた後は、設定は出ていない状態になる")
     }
+
+    /// 次の段（キーの使い方）を出したまま設定を閉じたら、もう一度開いた時は一覧（根）から始まる
+    func testReopenedSettingsStartAtRootAfterClosingOnKeyGuide() async throws {
+        try await prepare()
+        app.openSettings()
+        let root = await testMarkAppears("mark.settings.deviceLine", in: window!)
+        XCTAssertNotNil(root, "設定の一覧が出ている")
+        _ = await scrollToMark("mark.settings.keyGuideLink", in: window!)
+        let pressed = await testPress("settings.keyGuideLink", in: window!)
+        XCTAssertTrue(pressed, "「キーの使い方」の行を押して、次の段へ進める")
+        let page = await testMarkAppears("mark.settings.keyGuide.0", in: window!)
+        XCTAssertNotNil(page, "次の段が出ている")
+        app.closeSettings()
+        let gone = await testMarkDisappears("mark.settings.keyGuide.0", in: window!)
+        XCTAssertTrue(gone, "閉じたら、次の段も消える")
+        app.openSettings()
+        let again = await testMarkAppears("mark.settings.deviceLine", in: window!)
+        XCTAssertNotNil(again, "もう一度開いた設定の一覧が出ている")
+        let staysAtRoot = await testMarkStaysAbsent("mark.settings.keyGuide.0", for: .milliseconds(300), in: window!)
+        XCTAssertTrue(staysAtRoot, "もう一度開いた時は、次の段から始まらない（根から始まる）")
+    }
 }
 #endif
