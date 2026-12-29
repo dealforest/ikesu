@@ -10,6 +10,7 @@ ROOT="$(cd "$HERE/.." && pwd)"
 cd "$ROOT"
 
 TOP=.build/test-release
+TOP="${IKESU_RELEASE_TEST_TOP:-$TOP}"   # 組ごとに別のフォルダ（同時に流すため）
 rm -rf "$TOP"
 mkdir -p "$TOP/fixtures" "$TOP/cases"
 FIX="$ROOT/$TOP/fixtures"
@@ -18,6 +19,13 @@ FAILED=0
 RC=0
 OUTTXT=""
 EXTRA=()
+# 組の分け（同時に流す用）。IKESU_RELEASE_TEST_SHARD=k/n のとき、場合を順に n 組へ回し、k 番目の組の分だけ流す。既定は全部（1/1）
+SHARD_K=1; SHARD_N=1; SHARD_I=0
+if [ -n "${IKESU_RELEASE_TEST_SHARD:-}" ]; then SHARD_K="${IKESU_RELEASE_TEST_SHARD%%/*}"; SHARD_N="${IKESU_RELEASE_TEST_SHARD##*/}"; fi
+mine() { # 今の場合を、この組で流すなら 0（場合の順は、どの組でも同じ）
+  SHARD_I=$((SHARD_I + 1))
+  [ $(( (SHARD_I - 1) % SHARD_N )) -eq $(( SHARD_K - 1 )) ]
+}
 
 # ---------------------------------------------------------------- 材料（実機・シミュレータのビルドの代わり）
 
@@ -129,6 +137,7 @@ record() { # 結果を1行に書く。引数: 判定（ok か ng）名前 理由
 # 実物の木に既にある違反で落ちているだけでは合格にしない。
 expect_violation() { # 番号 名前 変形 証拠の文
   local id="$1" name="$2" mut="$3" ev="$4"
+  mine || return 0
   run_case "$name" "$mut"
   if [ "$RC" -ne 0 ] && has_id "$id" && has_text "$ev"; then record ok "$name → [${id}]"
   else record ng "$name" "[${id}]「${ev}」の失敗が出ない、または通ってしまった（終了 ${RC}）"; fi
@@ -137,6 +146,7 @@ expect_violation() { # 番号 名前 変形 証拠の文
 # 違反ではないもの: 入れた物の場所が、失敗の文に出ないこと（木の残りの違反は見ない）
 expect_not_mentioned() { # 名前 変形 場所
   local name="$1" mut="$2" place="$3"
+  mine || return 0
   run_case "$name" "$mut"
   if has_text "$place"; then record ng "$name" "「${place}」で落ちた（落ちてはいけない）"; else record ok "${name}（「${place}」は出ない）"; fi
 }
@@ -144,6 +154,7 @@ expect_not_mentioned() { # 名前 変形 場所
 # 写しの読めない・動かない: 0 以外で終わり、通ったとは言わないこと
 expect_error() { # 名前 変形
   local name="$1" mut="$2"
+  mine || return 0
   run_case "$name" "$mut"
   if [ "$RC" -ne 0 ] && ! has_text "1〜6 が通った"; then record ok "$name → 非 0 で終わる"
   else record ng "$name" "非 0 で終わらない、または通ったと言っている（終了 ${RC}）"; fi
@@ -151,6 +162,7 @@ expect_error() { # 名前 変形
 
 expect_clean() { # 名前 変形（木の全部が通ること）
   local name="$1" mut="$2"
+  mine || return 0
   run_case "$name" "$mut"
   if [ "$RC" -eq 0 ]; then record ok "$name → 通る"; else record ng "$name" "違反の無い写しで落ちた（終了 ${RC}）: $(printf '%s' "$OUTTXT" | grep '失敗' | tr '\n' ' ')"; fi
 }
