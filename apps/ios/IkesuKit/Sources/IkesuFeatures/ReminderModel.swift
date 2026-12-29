@@ -66,7 +66,14 @@ import IkesuCore
     }
     public func ended(id: String) { drop { $0?.id == id } }                   // 答えた・ほかで答えた・取り消し・期限切れ
     public func machineGone(source: String) { drop { $0?.source == source } } // 外した・取り消された
-    public func allMachinesGone() { drop { _ in true } }                      // 0台（保存できた後だけ）。対象の無い予約も消す
+    public func allMachinesGone() {                                           // 0台（保存できた後だけ）。対象の無い予約も消す
+        if case .none = state {                                               // 再起動の後は、モデルが知らない予約が OS に残っている: それも消す
+            app.deps.reminders.cancelPending()
+            app.deps.reminders.clearDelivered()
+            return
+        }
+        drop { _ in true }
+    }
     public func listChanged(source: String) {                                 // その PC の snapshot を、今の接続で受けている時だけ
         guard app.connections.hasSnapshot(source: source) else { return }
         drop { t in t.map { $0.source == source && !self.app.store.ids.contains($0.id) } ?? false }
@@ -109,9 +116,9 @@ import IkesuCore
             } else {
                 sinceAdd = since
                 leave(to: .set(target, due: due, rung: since() >= Self.delay))
-                if !quiet {
+                if !quiet && !app.inBackground && since() < Self.delay {   // 裏で成った予約の文は、前面へ戻った後に出さない（鳴った後に「知らせます」と読めるため）
                     let time = due.formatted(date: .omitted, time: .shortened)
-                    app.showToast("10分後（\(time)）に、この端末で知らせます" + (summaryOn ? "\n通知の要約がオンなので、遅れる事があります" : ""))
+                    app.showToast("10分後（\(time)）に、この端末で知らせます。時刻を押すと取り消せます" + (summaryOn ? "\n通知の要約がオンなので、遅れる事があります" : ""))
                 }
             }
         }

@@ -179,6 +179,9 @@ final class ReminderModelTests: XCTestCase {
     @MainActor func testR13_sweepsDoNotTouchReminder() async throws {
         let (app, w) = startedApp()
         try await setReminder(app, w, a)
+        await app.scenePhaseChanged(.background)                  // ③ の裏回り（片付けの前に、裏へ回る）
+        XCTAssertTrue(app.reminders.isSet(for: "d1"), "裏へ回っても消えない")
+        XCTAssertTrue(w.reminders.pending, "OS の予約も残る")
         app.coordinator.sweep(.transportLost(source: "A"))
         app.coordinator.sweep(.machine(source: "A", reason: .operateExpired))
         XCTAssertTrue(app.reminders.isSet(for: "d1"), "消えない")
@@ -320,6 +323,22 @@ final class ReminderModelTests: XCTestCase {
         app.reminders.toggle(a)
         XCTAssertEqual(app.reminders.state, .none, "取り消しになる（Date では決めない）")
         XCTAssertTrue(app.ui.toast?.hasSuffix("知らせを取り消しました") == true)
+        await settle(app, w)
+    }
+
+    /// 3: 返事を待つ間に裏へ回り、そのまま予約が成った時は、前面へ戻っても「10分後に知らせます」を出さない
+    @MainActor func testSuccessWhileInBackgroundSaysNothingWhenBackAtFront() async throws {
+        let (app, w) = startedApp()
+        app.reminders.toggle(a)
+        try await waitFor { w.reminders.calls == ["prepare"] }
+        await app.scenePhaseChanged(.background)
+        w.reminders.replyPrepare(0, .allowed(summaryOn: false))
+        try await waitFor { w.reminders.calls == ["prepare", "add"] }
+        w.reminders.acceptAdd(0)
+        w.reminders.replyAdd(0, true)
+        try await waitFor { app.reminders.isSet(for: "d1") }
+        await app.scenePhaseChanged(.active)
+        XCTAssertFalse(app.ui.toast?.contains("知らせます") == true, "裏で成った予約の文は、前面へ戻っても出ない")
         await settle(app, w)
     }
 }

@@ -151,4 +151,46 @@ import IkesuLink
         try await waitFor { app.reminders.state == .none }
         XCTAssertEqual(app.reminders.state, .none, "0台になったら、対象の無い予約も消える")
     }
+
+    /// 再起動の後（モデルは予約を知らない）、最後の1台を外すと、OS に残った予約も消える。同じ OS（FakeReminders）を引き継いで AppModel だけ作り直す
+    func testRestartThenRemovingTheLastMachineCancelsTheUnknownReminder() async throws {
+        let (app, w) = startedApp()
+        _ = try await addHandshaken(app, w, machineOf("A"))
+        try await makeTargetlessReminder(app, w)
+        XCTAssertTrue(w.reminders.pending, "（前提）OS に予約が残っている")
+        let restarted = AppModel(w.deps())
+        restarted.start()
+        XCTAssertEqual(restarted.reminders.state, .none, "（前提）作り直したモデルは予約を知らない")
+        XCTAssertEqual(restarted.machines.map(\.id), ["A"], "（前提）PC は残っている")
+        try restarted.removeMachine(id: "A")
+        XCTAssertFalse(w.reminders.pending, "最後の1台を外したら、知らない予約も OS から消える")
+        _ = app
+    }
+
+    /// 再起動の後、最後でない PC を外しても、知らない予約は消さない
+    func testRestartRemovingANotLastMachineKeepsTheUnknownReminder() async throws {
+        let (app, w) = startedApp()
+        _ = try await addHandshaken(app, w, machineOf("A"))
+        _ = try await addHandshaken(app, w, machineOf("B"))
+        try await makeTargetlessReminder(app, w)
+        let restarted = AppModel(w.deps())
+        restarted.start()
+        let cancelsBefore = w.reminders.calls.filter { $0 == "cancel" }.count
+        try restarted.removeMachine(id: "B")
+        XCTAssertEqual(restarted.machines.map(\.id), ["A"], "（前提）B は外れた")
+        XCTAssertTrue(w.reminders.pending, "最後の1台ではないので、知らない予約は残る")
+        XCTAssertEqual(w.reminders.calls.filter { $0 == "cancel" }.count, cancelsBefore, "取り消しを呼ばない")
+        _ = app
+    }
+
+    /// 対象の無い予約（「もう10分後」の形）を、OS に足して成立させる
+    private func makeTargetlessReminder(_ app: AppModel, _ w: World) async throws {
+        let snooze = Task { @MainActor in await app.reminders.snoozed() }
+        try await waitFor { w.reminders.calls.last == "prepare" }
+        w.reminders.replyPrepare(0, .allowed(summaryOn: false))
+        try await waitFor { w.reminders.calls.contains("add") }
+        w.reminders.acceptAdd(0)                                  // OS が受けた（答えの前に、予約が残る）
+        w.reminders.replyAdd(0, true)
+        await snooze.value
+    }
 }
