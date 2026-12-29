@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import IkesuCore
 import IkesuFeatures
 
 /// 設定の画面。PC の一覧・この端末の鍵・PC の追加（貼り付け・QR）。値を出して、操作をモデルへ渡すだけ。
@@ -14,8 +15,13 @@ struct SettingsView: View {
     @Environment(\.openURL) private var openURL
     @FocusState private var linkFocused: Bool   // 接続情報の欄
     @AccessibilityFocusState private var reasonFocused: Bool   // 失敗して一覧へ戻った時の理由（読み上げの焦点）
-    /// 貼り付けの照合から一覧へ戻った時の印（その時は、前の QR の理由へ送らない）
-    @State private var returnedFromPaste = false
+    /// 最後に理由へ送った理由の番号。同じ番号は、一覧の出し直し（表から戻る・貼り付けから戻る）では送らない
+    @State private var revealedNumber: Int?
+    /// 一覧が描かれているか。描かれる前に来た理由は、描かれてから送る（描かれる前の送りは、一覧の行がまだ無く効かない）
+    @State private var formShown = false
+    @State private var revealDeferred = false
+    /// 次の段（キーの使い方）を出しているか。登録が始まると閉じる（根の登録の画面を隠さないため）
+    @State private var keyGuideShown = false
 
     /// 登録の段階（計画 2.6）。PC の追加（QR）が優先し、貼り付けの照合は、その次
     enum Stage: Equatable {
@@ -46,39 +52,42 @@ struct SettingsView: View {
         // 前面へ戻ると描き直し、鍵の1行を読み直す（設定アプリで Face ID を登録して戻った時のため）
         let _ = scenePhase
         NavigationStack {
-            switch stage {
-            case .form:
-                formContent
-            case .scanning:
-                QRScannerSheet(controller: qrPreview?.previewController)
-                    .navigationTitle("QR を読み取る")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { cancelItem("やめる", id: "pairing.cancel") { pairing.cancel() } }
-            case .confirmQR(let name, let fingerprint):
-                PairingCheck(title: "この PC を登録しますか？", name: name, fingerprint: fingerprint,
-                             note: "PC の端末に出ている名前と指紋が同じか確かめてください。",
-                             confirmTitle: "登録する", confirmID: "pairing.confirm", onConfirm: { pairing.confirmPC() },
-                             clock: clock)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { cancelItem("やめる", id: "pairing.cancel") { pairing.cancel() } }
-            case .progress:
-                PairingView(pairing: pairing)
-                    .navigationTitle("PC と登録")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { cancelItem("やめる", id: "pairing.cancel") { pairing.cancel() } }
-            case .confirmPaste(let name, let fingerprint):
-                PairingCheck(title: "\(name) を追加しますか？", name: name, fingerprint: fingerprint,
-                             note: "PC 側に出た指紋と同じか確かめてください。",
-                             confirmTitle: "追加する", confirmID: "pairing.confirm", onConfirm: { settings.confirmPasted() },
-                             clock: clock)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { cancelItem("いいえ", id: "pairing.pasteCancel") { settings.cancelPasted() } }
+            // 次の段（キーの使い方）は、根の中身（段階で替わる）の外に付ける。登録が始まって根が替わっても、次の段の印は残り、登録が始まると閉じる
+            Group {
+                switch stage {
+                case .form:
+                    formContent
+                case .scanning:
+                    QRScannerSheet(controller: qrPreview?.previewController)
+                        .navigationTitle("QR を読み取る")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar { cancelItem("やめる", id: "pairing.cancel") { pairing.cancel() } }
+                case .confirmQR(let name, let fingerprint):
+                    PairingCheck(title: "この PC を登録しますか？", name: name, fingerprint: fingerprint,
+                                 note: "PC の端末に出ている名前と指紋が同じか確かめてください。",
+                                 confirmTitle: "登録する", confirmID: "pairing.confirm", onConfirm: { pairing.confirmPC() },
+                                 clock: clock)
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar { cancelItem("やめる", id: "pairing.cancel") { pairing.cancel() } }
+                case .progress:
+                    PairingView(pairing: pairing)
+                        .navigationTitle("PC と登録")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar { cancelItem("やめる", id: "pairing.cancel") { pairing.cancel() } }
+                case .confirmPaste(let name, let fingerprint):
+                    PairingCheck(title: "\(name) を追加しますか？", name: name, fingerprint: fingerprint,
+                                 note: "PC 側に出た指紋と同じか確かめてください。",
+                                 confirmTitle: "追加する", confirmID: "pairing.confirm", onConfirm: { settings.confirmPasted() },
+                                 clock: clock)
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar { cancelItem("いいえ", id: "pairing.pasteCancel") { settings.cancelPasted() } }
+                }
+            }
+            .navigationDestination(isPresented: .presented({ keyGuideShown }, closed: { keyGuideShown = false })) {
+                KeyGuideView()
             }
         }
-        // 貼り付けの照合から一覧へ戻った印（一覧の出し直しより先に、段階の変わりを受ける）
-        .onChange(of: stage) { old, _ in
-            if case .confirmPaste = old { returnedFromPaste = true }
-        }
+        .onChange(of: pairing.inProgress) { _, on in if on { keyGuideShown = false } }   // 登録が始まったら、次の段は閉じる（根の登録の画面を隠さない）
         // 登録の途中（PC の確認・6桁・貼り付けの照合）は、払っても閉じない
         .interactiveDismissDisabled(pairing.inProgress || isConfirmingPaste)
         .onDisappear { settings.cancelRegenerate() }   // 閉じた後に、確認の印を残さない（次に開いた時に出てしまう）
@@ -135,6 +144,53 @@ struct SettingsView: View {
             } header: {
                 Text("QR を読めない時")
             }
+            Section("操作") {   // 端末の文字の大きさ → キーの使い方（次の段）。大きさは設定の中で変え、端末へは閉じた時に当てる
+                Text("端末の文字の大きさ")
+                HStack {
+                    Button { settings.stepFont(by: -1) } label: { Text("−").borderedTouchLabel() }
+                        .buttonStyle(.bordered)
+                        .disabled(settings.terminalFontSize <= TerminalGeometry.minFont)   // 7 のときは押せない（読み上げでも無効と分かる）
+                        .accessibilityLabel("文字を小さく")
+                        .accessibilityIdentifier("settings.fontSmaller")
+                    Text(String(format: "%g pt", settings.terminalFontSize))
+                        .frame(maxWidth: .infinity)
+                        .accessibilityLabel(String(format: "%gポイント", settings.terminalFontSize))
+                        .background(TestMark(id: "mark.settings.fontValue", text: String(format: "%g pt", settings.terminalFontSize)))
+                    Button { settings.stepFont(by: 1) } label: { Text("＋").borderedTouchLabel() }
+                        .buttonStyle(.bordered)
+                        .disabled(settings.terminalFontSize >= TerminalGeometry.maxFont)   // 28 のときは押せない
+                        .accessibilityLabel("文字を大きく")
+                        .accessibilityIdentifier("settings.fontLarger")
+                }
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }   // 区切り線の頭を、行の左にそろえる
+                Button { settings.resetFont() } label: { Text("標準に戻す").borderedTouchLabel() }
+                    .buttonStyle(.bordered)
+                    .disabled(settings.terminalFontSize == 13)   // 既定のときは、押しても変わらない
+                    .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+                    .accessibilityIdentifier("settings.fontReset")
+                Text("$ ls -la  見本")
+                    .accessibilityHidden(true)
+                    .font(.system(size: settings.terminalFontSize, design: .monospaced))
+                    .background(TestMark(id: "mark.settings.fontSample", text: String(format: "%g", settings.terminalFontSize)))
+                // 次の段は、状態で出し入れする（段階が替わる時に閉じるため）。行の形は NavigationLink と同じ（次の段へ進む印）
+                Button { keyGuideShown = true } label: {
+                    HStack {
+                        Text("キーの使い方")
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .background(TestMark(id: "mark.settings.keyGuideLink"))
+                }
+                .foregroundStyle(.primary)
+                .disabled(pairing.inProgress)   // 登録の準備中は開かない（準備が終わった時に閉じる通知が出ないため）
+                .accessibilityHint("キーの操作一覧を開きます")
+                .accessibilityIdentifier("settings.keyGuideLink")
+            }
             Section("鍵の管理") {
                 Button("鍵を作り直す", role: .destructive) { settings.askRegenerate() }
                     .disabled(pairing.inProgress)   // 登録の確認やカメラの画面と、重ねて出さない
@@ -142,10 +198,19 @@ struct SettingsView: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
-        .onAppear {
-            // 失敗して一覧へ戻ったら、理由まで送る（一覧は先頭から作り直されるため）。貼り付けの照合から戻った時は、送らない（前の QR の理由を出さない）
-            if returnedFromPaste { returnedFromPaste = false } else { revealReason(proxy) }
+        // 理由が出た回（番号が変わった時）だけ、理由まで送る。一覧で失敗した時も、戻って失敗した時も同じ。表から戻った時や貼り付けから戻った時は、番号が同じなので送らない
+        .onChange(of: pairing.reasonNumber, initial: true) { _, number in
+            guard revealedNumber != number else { return }
+            revealedNumber = number
+            if formShown { revealReason(proxy) } else { revealDeferred = true }
         }
+        .onAppear {
+            formShown = true
+            guard revealDeferred else { return }
+            revealDeferred = false
+            revealReason(proxy)
+        }
+        .onDisappear { formShown = false }
         .navigationTitle("設定")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -195,6 +260,7 @@ struct SettingsView: View {
         case .cameraDenied:
             Text("カメラが許可されていません。設定アプリで、ikesu のカメラを許可してください。")
                 .foregroundStyle(.red)
+                .background(TestMark(id: "mark.pairing.error", text: "カメラが許可されていません。設定アプリで、ikesu のカメラを許可してください。"))
                 .accessibilityFocused($reasonFocused)
             Button("設定アプリを開く") {
                 if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
