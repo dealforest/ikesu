@@ -27,6 +27,14 @@ func waitHittable(_ element: XCUIElement, timeout: TimeInterval = 15) -> Bool {
                             timeout: timeout) == .completed
 }
 
+/// 照合の肯定が、見えていて押せる（指紋を見せ終えた）状態になるまで、状態を見て待つ。照合の肯定を押す前は必ずこれを使う
+func waitConfirmReady(_ app: XCUIApplication, timeout: TimeInterval = 20) -> Bool {
+    let confirm = app.buttons["pairing.confirm"].firstMatch
+    let predicate = NSPredicate(format: "exists == true AND isHittable == true AND isEnabled == true")
+    return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: confirm)],
+                            timeout: timeout) == .completed
+}
+
 /// 画面から消えるまで、状態を見て待つ
 func waitGone(_ element: XCUIElement, timeout: TimeInterval = 15) -> Bool {
     let predicate = NSPredicate(format: "exists == false")

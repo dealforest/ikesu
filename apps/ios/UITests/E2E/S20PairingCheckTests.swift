@@ -40,7 +40,7 @@ final class S20PairingCheckTests: E2ECase {
         XCTAssertTrue(scrollIntoView(scan, in: app), "QR で追加（settings.scanQR）が出ない（2回目）")
         scan.tap()
         let confirm = app.buttons["pairing.confirm"].firstMatch
-        XCTAssertTrue(waitHittable(confirm, timeout: 20), "名前と指紋の確認（pairing.confirm）が出ない")
+        XCTAssertTrue(waitConfirmReady(app), "名前と指紋の確認（pairing.confirm）が出ない")
         XCTAssertEqual(app.buttons.matching(identifier: "pairing.confirm").count, 1, "肯定のボタンが1つでない")
         XCTAssertTrue(faceShows(app, "この PC を登録しますか"), "照合の題が出ない")
         XCTAssertEqual(pairingCheckProblems(app, name: "A", fingerprint: pairing.fingerprint), [], "照合の名前・指紋が合わない")
@@ -64,7 +64,7 @@ final class S20PairingCheckTests: E2ECase {
         XCTAssertTrue(waitSettingsOpen(app), "設定が開かない（2回目）")
         XCTAssertTrue(scrollIntoView(scan, in: app), "QR で追加（settings.scanQR）が出ない（3回目）")
         scan.tap()
-        XCTAssertTrue(waitHittable(app.buttons["pairing.confirm"].firstMatch, timeout: 20), "照合の面が出ない（3回目）")
+        XCTAssertTrue(waitConfirmReady(app), "照合の面が出ない（3回目）")
         XCUIDevice.shared.press(.home)
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10), "裏へ回らない")
         app.activate()
@@ -103,7 +103,7 @@ final class S20PairingCheckTests: E2ECase {
         addLink.tap()
         // 注: 面が出てから 600ms の連打の確かめは、XCUI の打つ速さに左右されるため E2E には置かない（肯定の決まりは PairingStageTests で見る）
         let confirm = app.buttons["pairing.confirm"].firstMatch
-        XCTAssertTrue(waitHittable(confirm, timeout: 20), "照合の面（pairing.confirm）が出ない")
+        XCTAssertTrue(waitConfirmReady(app), "照合の面（pairing.confirm）が出ない")
         XCTAssertEqual(app.buttons.matching(identifier: "pairing.confirm").count, 1, "肯定のボタンが1つでない")
         XCTAssertTrue(faceShows(app, "B を追加しますか"), "照合の題に B が出ない")
         XCTAssertFalse(app.descendants(matching: .any)["settings.close"].exists, "照合の途中に、設定の「閉じる」が見える")
@@ -119,7 +119,7 @@ final class S20PairingCheckTests: E2ECase {
         // 4. もう一度「追加」→ 照合 → 追加する → 一覧に B だけ、設定は開いたまま
         XCTAssertTrue(scrollIntoView(addLink, in: app), "貼り付けの「追加」（settings.addLink）が見えない（2回目）")
         addLink.tap()
-        XCTAssertTrue(waitHittable(app.buttons["pairing.confirm"].firstMatch, timeout: 20), "照合の面が出ない（2回目）")
+        XCTAssertTrue(waitConfirmReady(app), "照合の面が出ない（2回目）")
         app.buttons["pairing.confirm"].firstMatch.tap()
         XCTAssertTrue(waitGone(app.buttons["pairing.confirm"], timeout: 20), "追加する後も照合の面が残っている")
         XCTAssertTrue(element(app, "settings.close").waitForExistence(timeout: 10), "追加した後に設定が閉じた")
@@ -175,7 +175,7 @@ final class S20PairingCheckTests: E2ECase {
         let addLink = element(app, "settings.addLink")
         XCTAssertTrue(scrollIntoView(addLink, in: app), "貼り付けの追加（settings.addLink）が見えない")
         addLink.tap()
-        XCTAssertTrue(waitHittable(app.buttons["pairing.confirm"].firstMatch, timeout: 20), "照合の面が出ない")
+        XCTAssertTrue(waitConfirmReady(app), "照合の面が出ない")
 
         XCUIDevice.shared.press(.home)
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10), "裏へ回らない")
