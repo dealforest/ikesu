@@ -392,6 +392,81 @@ import IkesuProtocol
         XCTAssertLessThanOrEqual(frame.maxY, handleFrame.maxY, "取っ手の行の中に収まる")
     }
 
+    /// 段を閉じて、修飾キーを4つ待たせた時も、送り先の1行（送る文・PC 名は 40 字）は取っ手の文字（「CTRL ALT ⌘ ⇧」）と重ならない。
+    /// 標準・最大の文字 × 「キーボードを閉じる」あり・なし。文が送る文になってから、枠が落ち着いてから測る（Astra 2）
+    /// 壊し方: 1行の幅の上限（取っ手の文字の手前）を外す、または 40% だけに戻すと、長い文字の時に重なり、この試験が落ちる
+    func testKeyTargetStaysBeforeTheHandleLabelWhenFourModifiersWait() async throws {
+        let (a, w) = startedApp()
+        app = a
+        world = w
+        link = try await addOperableWithScreen(app, w, "a", terminal: FakeTerminal(w.rec), name: String(repeating: "あ", count: 40))
+        let m = ScreenModels(app: app)
+        models = m
+        m.keys.open = false
+        for key in [ExtraKey(label: "CTRL", main: .modifier(.ctrl)), ExtraKey(label: "ALT", main: .modifier(.alt)),
+                    ExtraKey(label: "⌘", main: .modifier(.meta)), ExtraKey(label: "⇧", main: .modifier(.shift))] {
+            m.keys.touchDown(key, y: 0)
+            m.keys.touchUp()
+        }
+        let sending = "外付けキーの送り先は " + String(repeating: "あ", count: 40)
+        for large in [false, true] {
+            for showHide in [false, true] {
+                let box = WidthBox()
+                box.width = .regular
+                window?.isHidden = true
+                window = try mountForTest(WidthHost(box: box, content: screen(m).frame(width: 820, height: 1180).ignoresSafeArea()
+                    .background(TestMark(id: "mark.zz.screen"))), category: large ? .accessibilityExtraExtraExtraLarge : nil)
+                window.makeKey()
+                let screenMark = await testMarkAppears("mark.zz.screen", in: window)
+                _ = try XCTUnwrap(screenMark, "画面が出る")
+                // 出し直す（最初・文字の大きさを変えた時）は、端末が開き直すので、応答（screen_opened・画面 2）を返す。出し直さない時は何もしない
+                for _ in 0..<20 where !app.screen.isOpening(source: "a") { await settle() }
+                if app.screen.isOpening(source: "a") {
+                    link.emit(.message(jmsg("screen_opened", ["screen": .int(2)])))
+                }
+                // 「キーボードを閉じる」が出るのは、入力欄にカーソルがある時だけ。その時は、端末を選んでいない（文は「オフ」）。
+                // 閉じるボタンが無い時は、端末を選んで送る文にする。2つの場合を、それぞれの文で測る
+                if showHide {
+                    try await waitFor { self.findTextField(self.window) != nil }
+                    let field = try XCTUnwrap(findTextField(window), "入力欄がある")
+                    XCTAssertTrue(field.becomeFirstResponder(), "（前提）入力欄にカーソルが入る")
+                    try await waitFor { field.isFirstResponder }
+                    let hideShown = await testMarkAppears("mark.screen.keyboard.hide", in: window)
+                    XCTAssertNotNil(hideShown, "（前提）「キーボードを閉じる」が出ている")
+                } else {
+                    try await waitFor { self.hardwareController() != nil }
+                    hardwareController()?.takeKeys()
+                }
+                let where_ = "（大きな文字 \(large)・閉じるボタン \(showHide)）"
+                let expected = showHide ? "端末への直接入力はオフ" : sending
+                let said = await keyTargetText { $0 == expected }
+                let shownElement = await testElementAppears("screen.keyTarget", in: window, seconds: 1)
+                let shownText = shownElement?.accessibilityLabel ?? "（出ていない）"
+                let gate = "操作=\(m.screen.screenOperable) 表示=\(app.screen.displayable) 対象=\(app.screen.currentTarget() != nil) 受付=\(app.screen.acceptsUserInput) 端末を選んだ=\(m.input.terminalChosen) 重ね=\(app.overlayHost) 欄=\(hardwareController()?.isFirstResponder == true)"
+                let state = "今の文は「" + shownText + "」・窓の幅 \(Int(window.bounds.width))・高さ \(Int(window.bounds.height))・" + gate
+                XCTAssertNotNil(said, "送り先の文が「\(expected)」" + where_ + "：" + state)
+                let targetFound = await testMarkAppears("mark.screen.keyTarget", in: window)
+                let target = try XCTUnwrap(targetFound, "送り先の1行が出る" + where_)
+                let labelFound = await testMarkAppears("mark.screen.keys.handleLabel", in: window)
+                let label = try XCTUnwrap(labelFound, "取っ手の文字が出る" + where_)
+                // 枠が落ち着くまで（同じ枠が2回続くまで。上限 50 回）
+                var previous: [CGRect] = []
+                var stableCount = 0
+                for _ in 0..<50 {
+                    let now = [target.convert(target.bounds, to: window), label.convert(label.bounds, to: window)]
+                    stableCount = now == previous ? stableCount + 1 : 0
+                    previous = now
+                    if stableCount >= 2 { break }
+                    await settle()
+                }
+                let targetFrame = previous[0]
+                let labelFrame = previous[1]
+                XCTAssertGreaterThan(targetFrame.width, 0, "送り先の1行の幅が 0（出ていない）" + where_)
+                XCTAssertFalse(targetFrame.intersects(labelFrame), "送り先の1行が、取っ手の文字と重なった" + where_ + "：送り先 \(targetFrame)・文字 \(labelFrame)")
+            }
+        }
+    }
+
     /// 送り先の1行は、低い場所（横向きの iPhone。低い iPad の窓＝列が 400 より低い）では出ない（出すと、低い場所の段の高さが増える）
     func testKeyTargetIsNotShownInALowArea() async throws {
         let m = models!
@@ -444,6 +519,27 @@ import IkesuProtocol
     }
 
     /// 送り先の1行の読み上げの文（条件が成り立つまで、5秒まで待つ）
+    /// 端末へのキーの入り口（HardwareKeyController）。窓の中から探す
+    private func hardwareController() -> HardwareKeyController? {
+        func find(_ vc: UIViewController?) -> HardwareKeyController? {
+            guard let vc else { return nil }
+            if let found = vc as? HardwareKeyController { return found }
+            for child in vc.children {
+                if let found = find(child) { return found }
+            }
+            return find(vc.presentedViewController)
+        }
+        return find(window.rootViewController)
+    }
+
+    private func findTextField(_ view: UIView) -> UITextField? {
+        if let field = view as? UITextField { return field }
+        for sub in view.subviews {
+            if let found = findTextField(sub) { return found }
+        }
+        return nil
+    }
+
     private func keyTargetText(_ ok: (String) -> Bool) async -> String? {
         let deadline = ContinuousClock.now + .seconds(5)
         while ContinuousClock.now < deadline {

@@ -680,19 +680,23 @@ import IkesuProtocol
         return nil
     }
 
-    /// 送り先の1行の文と、q が PC に届いた数が合う（U13 の b）。送る文（PC a の名）の時は PC A に1つ届き、「オフ」の文の時は両 PC に届かない。
-    /// 文は全部（PC 名まで）で比べる。どの場面でも同じ確認（scene は落ちた時の印）
-    private func assertKeyTargetMatchesQ(_ scene: String, sending: Bool) async {
-        let expected = sending ? "外付けキーの送り先は PC a" : "端末への直接入力はオフ"
+    /// 送り先の1行の文と、q が届いた先が合う（U13 の b）。送る先（sendingTo）が無い時は「オフ」の文で、両 PC に届かない。
+    /// 送る先がある時は、文は「外付けキーの送り先は PC 名」の全部で比べ、その PC に1つ届き、もう一方には届かない。
+    private func assertKeyTargetMatchesQ(_ scene: String, sendingTo target: (name: String, link: FakeLink)?) async {
+        let expected = target.map { "外付けキーの送り先は " + $0.name } ?? "端末への直接入力はオフ"
         let said = await keyTargetLabel { $0 == expected }
-        let now = await testElementAppears("screen.keyTarget", in: window, seconds: 1)?.accessibilityLabel ?? "（出ていない）"
-        XCTAssertNotNil(said, "\(scene)：送り先の文が「\(expected)」（今は「\(now)」・端末を選んだ=\(models.input.terminalChosen)・入力欄にカーソル=\(hardwareController()?.isFirstResponder == true)）")
+        let shownFrame = await testMarkAppears("mark.screen.keyTarget", in: window).map { $0.convert($0.bounds, to: window) }
+        let shownText = await testElementAppears("screen.keyTarget", in: window, seconds: 1)?.accessibilityLabel ?? "（出ていない）"
+        let state = "今は「\(shownText)」・行の枠 \(String(describing: shownFrame))・窓 \(window.bounds)・幅が狭い=\(app.ui.compactWidth)"
+        XCTAssertNotNil(said, "\(scene)：送り先の文が「\(expected)」（" + state + "）")
         let beforeA = qCount(pcA)
         let beforeB = qCount(pcB)
         pressQ()
         await settle()
-        XCTAssertEqual(qCount(pcA), beforeA + (sending ? 1 : 0), "\(scene)：PC A に届いた数")
-        XCTAssertEqual(qCount(pcB), beforeB, "\(scene)：PC B には届かない")
+        let toA = target.map { $0.link === pcA ? 1 : 0 } ?? 0
+        let toB = target.map { $0.link === pcB ? 1 : 0 } ?? 0
+        XCTAssertEqual(qCount(pcA), beforeA + toA, "\(scene)：PC A に届いた数")
+        XCTAssertEqual(qCount(pcB), beforeB + toB, "\(scene)：PC B に届いた数")
     }
 
     /// 送り先の1行は、文が替わっても高さが同じ。狭い幅では出ない（ほかの決まりは ScreenTrayTests）
@@ -700,21 +704,37 @@ import IkesuProtocol
         widthBox.width = .regular
         try await waitFor { !self.app.ui.compactWidth }
         try await waitFor { self.hardwareController()?.isFirstResponder == true }
-        await assertKeyTargetMatchesQ("最初", sending: true)
+        await assertKeyTargetMatchesQ("最初", sendingTo: ("PC a", pcA))
         let sendingHeight = await testElementAppears("screen.keyTarget", in: window)?.accessibilityFrame.height ?? -1
         XCTAssertLessThan(sendingHeight, 30, "送る文は1行に収まる")
 
         app.openSettings()
-        await assertKeyTargetMatchesQ("設定を出している間", sending: false)
+        await assertKeyTargetMatchesQ("設定を出している間", sendingTo: nil)
         let stoppedHeight = await testElementAppears("screen.keyTarget", in: window)?.accessibilityFrame.height ?? -1
         XCTAssertEqual(stoppedHeight, sendingHeight, accuracy: 0.5, "文が替わって、1行の高さが変わった")
 
         app.closeSettings()
-        await assertKeyTargetMatchesQ("設定を閉じた後", sending: true)
+        await assertKeyTargetMatchesQ("設定を閉じた後", sendingTo: ("PC a", pcA))
+
+        // 欄で編集を終えた直後（本文の編集が終わった時）。端末を選んでいないので「オフ」
+        // 欄にカーソルを入れて、編集を終える（beginEditingInputField は幅を狭くするので使わない。ここは広い幅のまま）
+        let field = try XCTUnwrap(findTextField(window), "入力欄がある")
+        XCTAssertTrue(field.becomeFirstResponder(), "（前提）入力欄にカーソルが入る")
+        try await waitFor { field.isFirstResponder }
+        field.resignFirstResponder()
+        try await waitFor { !field.isFirstResponder }
+        await assertKeyTargetMatchesQ("編集を終えた直後", sendingTo: nil)
 
         // 端末を選び直した後（端末をタップする操作と同じ入口）
         hardwareController()?.takeKeys()
-        await assertKeyTargetMatchesQ("端末を選び直した後", sending: true)
+        await assertKeyTargetMatchesQ("端末を選び直した後", sendingTo: ("PC a", pcA))
+
+        // PC B に替える。開き直しの間は「オフ」、B が画面を開いたら文は PC b になり、q は B に1つ届き、A には届かない
+        app.selectMachine(id: "b")
+        await assertKeyTargetMatchesQ("PC b に替えた直後（開き直し）", sendingTo: nil)
+        try await waitFor { self.pcB.sent.contains { $0["type"]?.stringValue == "screen_open" } }
+        pcB.emit(.message(jmsg("screen_opened", ["screen": .int(1), "terminal_reply": .bool(false)])))
+        await assertKeyTargetMatchesQ("PC b の画面が開いた後", sendingTo: ("PC b", pcB))
 
 
         widthBox.width = .compact
@@ -755,50 +775,6 @@ import IkesuProtocol
         await settle()
         XCTAssertEqual(qCount(pcA), beforeA + 1, "応答の後は、q が PC A に1つ届く")
         XCTAssertEqual(qCount(pcB), beforeB, "PC B には届かない")
-    }
-
-    /// 段を閉じて、修飾キーを4つ待たせた時も、送り先の1行は取っ手の文字（「CTRL ALT ⌘ ⇧」）と重ならない。
-    /// 標準・最大の文字 × 「キーボードを閉じる」あり・なし。送り先の1行は、取っ手の文字の手前で止まる（Astra 2）
-    /// 壊し方: 1行の幅の上限（取っ手の文字の手前）を外す、または 40% だけに戻すと、長い文字と重なり、この試験が落ちる
-    func testKeyTargetStaysBeforeTheHandleLabelWhenFourModifiersWait() async throws {
-        widthBox.width = .regular
-        try await waitFor { !self.app.ui.compactWidth }
-        models.keys.open = false
-        for key in [ExtraKey(label: "CTRL", main: .modifier(.ctrl)), ExtraKey(label: "ALT", main: .modifier(.alt)),
-                    ExtraKey(label: "⌘", main: .modifier(.meta)), ExtraKey(label: "⇧", main: .modifier(.shift))] {
-            models.keys.touchDown(key, y: 0)
-            models.keys.touchUp()
-        }
-        for large in [false, true] {
-            for showHide in [false, true] {
-                window.isHidden = true
-                let m = models!
-                let view = ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
-                                      files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
-                                      touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
-                window = try mountForTest(WidthHost(box: widthBox, content: view.frame(width: 820, height: 1180).ignoresSafeArea()),
-                                          category: large ? .accessibilityExtraExtraExtraLarge : nil)
-                window.makeKey()
-                if showHide {
-                    try await waitFor { self.findTextField(self.window) != nil }
-                    let field = try XCTUnwrap(findTextField(window), "入力欄がある")
-                    XCTAssertTrue(field.becomeFirstResponder(), "（前提）入力欄にカーソルが入る")
-                    try await waitFor { field.isFirstResponder }
-                    let hideShown = await testMarkAppears("mark.screen.keyboard.hide", in: window)
-                    XCTAssertNotNil(hideShown, "（前提）「キーボードを閉じる」が出ている")
-                }
-                let targetFound = await testMarkAppears("mark.screen.keyTarget", in: window)
-                let target = try XCTUnwrap(targetFound, "送り先の1行が出る")
-                let labelFound = await testMarkAppears("mark.screen.keys.handleLabel", in: window)
-                let label = try XCTUnwrap(labelFound, "取っ手の文字が出る")
-                for _ in 0..<50 { await settle() }   // 取っ手の文字の位置が落ち着くまで（測り直しの後）
-                let targetFrame = target.convert(target.bounds, to: window)
-                let labelFrame = label.convert(label.bounds, to: window)
-                let where_ = "（大きな文字 \(large)・閉じるボタン \(showHide)）"
-                XCTAssertGreaterThan(targetFrame.width, 0, "送り先の1行の幅が 0（出ていない）" + where_)
-                XCTAssertFalse(targetFrame.intersects(labelFrame), "送り先の1行が、取っ手の文字と重なった" + where_ + "：送り先 \(targetFrame)・文字 \(labelFrame)")
-            }
-        }
     }
 
     /// L14: 狭い幅のパネル（シート）→ 広い幅へ戻す。狭い間は届かず、戻った後に端末を選ぶと届く
