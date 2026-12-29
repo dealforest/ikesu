@@ -3546,13 +3546,6 @@
       {
         "kind": "discarded-error",
         "path": "internal/dispatch/store.go",
-        "decl": "Store.EnsureOpen",
-        "ordinal": 1,
-        "text": "opened.Close()"
-      },
-      {
-        "kind": "discarded-error",
-        "path": "internal/dispatch/store.go",
         "decl": "Store.MessagesForInboxRecipients",
         "ordinal": 1,
         "text": "s.execLocked(\"ROLLBACK\")"
@@ -22259,7 +22252,7 @@
         "function": "Store",
         "fingerprint": "83c266265fc1ca25",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
-        "count": 4
+        "count": 3
       },
       {
         "analyzer": "checklocks",
@@ -22585,14 +22578,6 @@
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/server",
         "function": "Server",
-        "fingerprint": "4327d93697ebb08b",
-        "message": "may require checklocks annotation for startingMu, used with lock held 100% of the time",
-        "count": 1
-      },
-      {
-        "analyzer": "checklocks",
-        "package": "github.com/kazuph/ikesu/internal/server",
-        "function": "Server",
         "fingerprint": "5a6c92d179ebe7cb",
         "message": "may require checklocks annotation for pluginQueueMu, used with lock held 100% of the time",
         "count": 3
@@ -22604,22 +22589,6 @@
         "fingerprint": "5bfc88ad06b65074",
         "message": "may require checklocks annotation for saveMu, used with lock held 100% of the time",
         "count": 3
-      },
-      {
-        "analyzer": "checklocks",
-        "package": "github.com/kazuph/ikesu/internal/server",
-        "function": "Server",
-        "fingerprint": "6179d35e9cc2ed95",
-        "message": "may require checklocks annotation for ledgerMu, used with lock held 96% of the time",
-        "count": 1
-      },
-      {
-        "analyzer": "checklocks",
-        "package": "github.com/kazuph/ikesu/internal/server",
-        "function": "Server",
-        "fingerprint": "68e09a4757af0022",
-        "message": "may require checklocks annotation for ledgerMu, used with lock held 92% of the time",
-        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -22641,8 +22610,8 @@
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/server",
         "function": "Server",
-        "fingerprint": "aca8b644183041a0",
-        "message": "may require checklocks annotation for ledgerMu, used with lock held 95% of the time",
+        "fingerprint": "ba41e9782b5e56ae",
+        "message": "may require checklocks annotation for ledgerMu, used with lock held 90% of the time",
         "count": 1
       },
       {
@@ -22675,7 +22644,15 @@
         "function": "Server",
         "fingerprint": "cbe23680703cce8c",
         "message": "may require checklocks annotation for ledgerMu, used with lock held 100% of the time",
-        "count": 4
+        "count": 3
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server",
+        "fingerprint": "cd09d53c76158a0c",
+        "message": "may require checklocks annotation for ledgerMu, used with lock held 94% of the time",
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -28592,14 +28569,6 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/session",
-        "function": "Save",
-        "fingerprint": "540db677a29858f5",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Load()` in position 0 - \u003c位置\u003e: result 0 of `Load()` passed as arg `f` to `Save()` via the assignment(s): - `Load(...)` to `f` at \u003c位置\u003e - \u003c位置\u003e: function parameter `f` accessed field `SavedAt`",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/session",
         "function": "TestMoveAsideKeepsEveryUnusableFile",
         "fingerprint": "dbc9366a765daa20",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `backups` sliced into (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
@@ -28609,8 +28578,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/session",
         "function": "TestSaveLoadRoundTrip",
-        "fingerprint": "802c009060d1cb65",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Load()` in position 0 - \u003c位置\u003e: result 0 of `Load()` accessed field `NextPaneID` via the assignment(s): - `Load(...)` to `got` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 7 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "fingerprint": "ac306e2cd5f121f2",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Load()` in position 0 - \u003c位置\u003e: result 0 of `Load()` accessed field `NextPaneID` via the assignment(s): - `Load(...)` to `got` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 3 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -29605,7 +29574,7 @@
         "function": "Store",
         "fingerprint": "83c266265fc1ca25",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
-        "count": 4
+        "count": 3
       },
       {
         "analyzer": "checklocks",
@@ -29915,14 +29884,6 @@
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/server",
         "function": "Server",
-        "fingerprint": "4327d93697ebb08b",
-        "message": "may require checklocks annotation for startingMu, used with lock held 100% of the time",
-        "count": 1
-      },
-      {
-        "analyzer": "checklocks",
-        "package": "github.com/kazuph/ikesu/internal/server",
-        "function": "Server",
         "fingerprint": "5a6c92d179ebe7cb",
         "message": "may require checklocks annotation for pluginQueueMu, used with lock held 100% of the time",
         "count": 3
@@ -29934,22 +29895,6 @@
         "fingerprint": "5bfc88ad06b65074",
         "message": "may require checklocks annotation for saveMu, used with lock held 100% of the time",
         "count": 3
-      },
-      {
-        "analyzer": "checklocks",
-        "package": "github.com/kazuph/ikesu/internal/server",
-        "function": "Server",
-        "fingerprint": "6179d35e9cc2ed95",
-        "message": "may require checklocks annotation for ledgerMu, used with lock held 96% of the time",
-        "count": 1
-      },
-      {
-        "analyzer": "checklocks",
-        "package": "github.com/kazuph/ikesu/internal/server",
-        "function": "Server",
-        "fingerprint": "68e09a4757af0022",
-        "message": "may require checklocks annotation for ledgerMu, used with lock held 92% of the time",
-        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -29971,8 +29916,8 @@
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/server",
         "function": "Server",
-        "fingerprint": "aca8b644183041a0",
-        "message": "may require checklocks annotation for ledgerMu, used with lock held 95% of the time",
+        "fingerprint": "ba41e9782b5e56ae",
+        "message": "may require checklocks annotation for ledgerMu, used with lock held 90% of the time",
         "count": 1
       },
       {
@@ -30005,7 +29950,15 @@
         "function": "Server",
         "fingerprint": "cbe23680703cce8c",
         "message": "may require checklocks annotation for ledgerMu, used with lock held 100% of the time",
-        "count": 4
+        "count": 3
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "Server",
+        "fingerprint": "cd09d53c76158a0c",
+        "message": "may require checklocks annotation for ledgerMu, used with lock held 94% of the time",
+        "count": 1
       },
       {
         "analyzer": "checklocks",
@@ -35930,14 +35883,6 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/session",
-        "function": "Save",
-        "fingerprint": "540db677a29858f5",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Load()` in position 0 - \u003c位置\u003e: result 0 of `Load()` passed as arg `f` to `Save()` via the assignment(s): - `Load(...)` to `f` at \u003c位置\u003e - \u003c位置\u003e: function parameter `f` accessed field `SavedAt`",
-        "count": 1
-      },
-      {
-        "analyzer": "nilaway",
-        "package": "github.com/kazuph/ikesu/internal/session",
         "function": "TestMoveAsideKeepsEveryUnusableFile",
         "fingerprint": "dbc9366a765daa20",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `backups` sliced into (Same nil source could also cause potential nil panic(s) at 2 other place(s): \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
@@ -35947,8 +35892,8 @@
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/session",
         "function": "TestSaveLoadRoundTrip",
-        "fingerprint": "802c009060d1cb65",
-        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Load()` in position 0 - \u003c位置\u003e: result 0 of `Load()` accessed field `NextPaneID` via the assignment(s): - `Load(...)` to `got` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 7 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
+        "fingerprint": "ac306e2cd5f121f2",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: literal `nil` returned from `Load()` in position 0 - \u003c位置\u003e: result 0 of `Load()` accessed field `NextPaneID` via the assignment(s): - `Load(...)` to `got` at \u003c位置\u003e (Same nil source could also cause potential nil panic(s) at 3 other place(s): \"\u003c位置\u003e\", \"\u003c位置\u003e\", and \"\u003c位置\u003e\".)",
         "count": 1
       },
       {
@@ -38229,7 +38174,6 @@
         "internal/server/stopping_api_test.go",
         "internal/server/timeout_ms.go",
         "internal/server/timeout_ms_test.go",
-        "internal/server/unchecked_panes_kept_test.go",
         "internal/server/upgrade_job.go",
         "internal/server/upgrade_job_test.go",
         "internal/server/viewer_input.go",
@@ -40354,7 +40298,6 @@
         "internal/server/stopping_api_test.go",
         "internal/server/timeout_ms.go",
         "internal/server/timeout_ms_test.go",
-        "internal/server/unchecked_panes_kept_test.go",
         "internal/server/upgrade_job.go",
         "internal/server/upgrade_job_test.go",
         "internal/server/viewer_input.go",
