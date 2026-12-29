@@ -20,6 +20,7 @@ struct MachinePopup: View {
     @State private var rowsHeight: CGFloat = 0
     /// 開いた時の読み上げの焦点（今見ている PC の行）
     @AccessibilityFocusState private var focused: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     /// 出す場所と大きさ（列の座標）
     struct Frame: Equatable {
@@ -33,15 +34,21 @@ struct MachinePopup: View {
     static let rowMinHeight: CGFloat = 44
 
     /// 位置と大きさ（純粋な関数）。幅は PC 名のボタン以上（最低 240）で、列の幅の中に収める。左は PC 名に合わせ、右の端からはみ出さない。
-    /// 高さは PC 名の下から列の下端まで（端末の枠の中に収める。下限 120）
+    /// 高さは PC 名の下から列の下端まで（端末の枠の中に収める）。残りが1行半（minListHeight）に足りない時は、上へずらして、その分を取る（上の端は margin まで）。
     static func layout(anchor: CGRect, columnWidth: CGFloat, columnHeight: CGFloat) -> Frame {
         let margin: CGFloat = 8
         let width = min(max(anchor.width, 240), max(columnWidth - margin * 2, 0))
         let x = min(max(anchor.minX, margin), max(columnWidth - width - margin, margin))
-        let y = anchor.maxY + 6
-        let maxHeight = max(columnHeight - y - margin, 120)
+        var y = anchor.maxY + 6
+        if columnHeight - y - margin < minListHeight {
+            y = max(columnHeight - margin - minListHeight, margin)
+        }
+        let maxHeight = max(columnHeight - y - margin, 0)
         return Frame(x: x, y: y, width: width, maxHeight: maxHeight)
     }
+
+    /// 一覧に見せる高さの下限の目安（行の1つと半分。下の行が半分見えて、続くと分かる高さ）
+    static let minListHeight: CGFloat = 66
 
     var body: some View {
         let frame = Self.layout(anchor: anchor, columnWidth: columnWidth, columnHeight: columnHeight)
@@ -83,20 +90,25 @@ struct MachinePopup: View {
 
     /// 1つの PC の行（押すと、choosePopupMachine）。名前は切らずに折り返す（大きな文字でも）
     private func row(_ machine: ScreenModel.MachineChoice) -> some View {
-        Button {
+        // 最大の文字では、件数を名前の下へ回す（名前を切らない。下の一覧の行と同じ分け方）
+        let below = typeSize.isAccessibilitySize
+        let count = MachineListSheet.countText(machine.count)
+        return Button {
             choose(machine)
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(machine.label)
-                    .foregroundStyle(Color.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .background(TestMark(id: "mark.screen.popup.name", text: machine.name))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(machine.label)
+                        .foregroundStyle(Color.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .background(TestMark(id: "mark.screen.popup.name", text: machine.name))
+                    if below, let count {
+                        countLabel(count)
+                    }
+                }
                 Spacer(minLength: 8)
-                if let text = MachineListSheet.countText(machine.count) {
-                    Text(text)
-                        .font(.footnote)
-                        .foregroundStyle(Color.primary.opacity(0.75))   // 暗いガラスの上の小さな字。secondary だと 4.5:1 に届かなかった
-                        .accessibilityHidden(true)   // 読み上げは、行の値で言う
+                if !below, let count {
+                    countLabel(count)
                 }
                 if machine.isCurrent {
                     Image(systemName: "checkmark")
@@ -115,6 +127,14 @@ struct MachinePopup: View {
         .accessibilityIdentifier("screen.popup.machine.\(machine.name)")
         .accessibilityFocused($focused, equals: machine.id)
         .background(TestMark(id: "mark.screen.popup.row.\(machine.name)"))
+    }
+
+    /// 判断待ちの件数（読み上げには、行の値で言う）
+    private func countLabel(_ text: String) -> some View {
+        Text(text)
+            .font(.footnote)
+            .foregroundStyle(Color.primary.opacity(0.75))   // 暗いガラスの上の小さな字。secondary だと 4.5:1 に届かなかった
+            .accessibilityHidden(true)
     }
 
     /// 行を押した。確かめが要るかは、今の打ちかけの文字と声から決める（一覧と同じ式: MachineSwitch.confirmMessage）

@@ -197,7 +197,7 @@ struct ScreenView: View {
             }
         }
         .allowsHitTesting(app.ui.machinePopupShown)
-        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: app.ui.machinePopupShown)
+        .animation(reduceMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.2), value: app.ui.machinePopupShown)
     }
 
     // MARK: 操作（モデルへ渡すだけ）

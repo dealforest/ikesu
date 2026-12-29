@@ -90,6 +90,11 @@ struct MachineListSheet: View {
                 }
             }
             .contentMargins(.top, 8, for: .scrollContent)
+            // 確かめが始まったら、その PC の行へ送る（PC が多くても、確かめの3行が窓の外に出ないように）
+            .onChange(of: pending?.to) { _, to in
+                guard let to else { return }
+                proxy.scrollTo(to, anchor: .center)
+            }
         }
     }
 
@@ -129,6 +134,7 @@ struct MachineListSheet: View {
         .accessibilityIdentifier("screen.machine.\(machine.name)")
         .accessibilityFocused($focus, equals: .rowTarget(machine.id))
         .background(TestMark(id: "mark.screen.machines.row.\(machine.name)"))
+        .id(machine.id)
     }
 
     /// 名前と件数。大きい文字では、件数を名前の下へ回す（名前を切らない）

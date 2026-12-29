@@ -19,8 +19,6 @@ struct ScreenToolbar: View {
     /// 読み上げの焦点（小さな一覧を閉じた後に、PC 名へ戻す）
     var barFocus: AccessibilityFocusState<Bool>.Binding
     @Environment(\.dynamicTypeSize) private var typeSize
-    /// 長押しで小さな一覧を出した回数（触感の合図に使う。増えた時だけ鳴る）
-    @State private var longPressTick = 0
 
     /// 特に大きい文字の時だけ足す、絵だけのボタンの左右の余白（絵が、丸い地の縁に触れないように）
     private var iconMargin: CGFloat { typeSize.isAccessibilitySize ? 8 : 0 }
@@ -104,7 +102,7 @@ struct ScreenToolbar: View {
                 // 1つの gesture の中で、長押しが先（成れば、離しても短押しは起きない）
                 .gesture(machineGesture)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("screenColumn")) } action: { onMachineFrame($0) }
-                .sensoryFeedback(.impact(weight: .medium), trigger: longPressTick)   // 長押しで小さな一覧が出た時だけ鳴る
+                .sensoryFeedback(trigger: app.ui.machinePopupShown) { _, now in now ? .impact(weight: .medium) : nil }   // 小さな一覧が実際に開いた時だけ鳴る
                 // 状態を帯に出す間は、読み上げを「PC 名（閲覧のみ）」にする。ふだんは見える文字（▾ を含む）のまま
                 .accessibilityElement()
                 .accessibilityLabel(label)   // 状態が帯に出ていても、読み上げは PC 名のまま（状態が変わった知らせは、ここでは足さない）
@@ -119,10 +117,7 @@ struct ScreenToolbar: View {
 
     /// 長押し（既定の長さ）は、小さな一覧。指を離すまでに長押しが成らなかったら、短押しの一覧（下から出る）
     private var machineGesture: some Gesture {
-        let press = LongPressGesture().onEnded { _ in
-            longPressTick += 1
-            app.openMachinePopup()
-        }
+        let press = LongPressGesture().onEnded { _ in app.openMachinePopup() }
         let tap = TapGesture().onEnded { app.setMachineListShown(true) }
         return press.exclusively(before: tap)
     }
