@@ -313,9 +313,13 @@ extension ScreenView {
             Text("4. この端末に出た6桁を Mac に打ち、Enter を押します")
                 .background(TestMark(id: "mark.screen.pairStep4"))
             // 押せる高さは 44pt。開くのは押した時だけ（自動では開かない）
-            Link("Mac の準備のしかた", destination: PairingCopy.guideURL)
-                .font(.footnote)
-                .frame(minHeight: 44, alignment: .leading)
+            Link(destination: PairingCopy.guideURL) {
+                // 2行になっても、2行目が中央へ寄らない（揃えは文の側に置く）
+                Text("Mac の準備のしかた")
+                    .font(.footnote)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }
                 .contentShape(Rectangle())
                 .accessibilityIdentifier("screen.pairGuide")
                 .background(TestMark(id: "mark.screen.pairGuide", text: PairingCopy.guideURL.absoluteString))

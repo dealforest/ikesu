@@ -7,7 +7,8 @@ import IkesuLink
 public enum PairingCopy {
     public static let command = "ikesu bridge android pair --name 自宅Mac"
     /// 「Mac の準備のしかた」の開き先（README の節「Mac の準備」）。押した時だけ開く（画面が自動で開くことはない）
-    public static let guideURL = URL(string: "https://github.com/kazuph/ikesu/blob/main/apps/ios/README.md")!
+    // 日本語の見出しは %エンコードして書く（URL(string:) が nil にならないように）。README の節「Mac の準備」へ直接行く
+    public static let guideURL = URL(string: "https://github.com/kazuph/ikesu/blob/main/apps/ios/README.md#mac-%E3%81%AE%E6%BA%96%E5%82%99")!
 }
 
 /// QR での PC の登録（設計 6.7「登録」・8.4・7.4）。読み取り → 名前と指紋の確認 → 登録（接続 → 6桁 → paired）→ 保存

@@ -134,6 +134,13 @@ import IkesuProtocol
         }
     }
 
+    /// 「Mac の準備のしかた」の開き先は、README の節「Mac の準備」へ直接行く値で、日本語の見出しは %エンコード済みで、URL として読める
+    func testGuideURLIsTheReadmeSectionAndParses() {
+        let expected = "https://github.com/kazuph/ikesu/blob/main/apps/ios/README.md#mac-%E3%81%AE%E6%BA%96%E5%82%99"
+        XCTAssertEqual(PairingCopy.guideURL.absoluteString, expected, "開き先は README の節（#mac-の準備）")
+        XCTAssertNotNil(URL(string: expected), "%エンコード済みの値が URL として読める")
+    }
+
     /// 命令は、標準の文字・幅390で1行に入る（折れない）
     func testCommandFitsOneLineAtStandardText() async throws {
         let (app, _) = startedApp()
