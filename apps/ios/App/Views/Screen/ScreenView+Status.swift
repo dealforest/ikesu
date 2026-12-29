@@ -13,6 +13,7 @@ extension ScreenView {
             touch.terminalAttached()
         }
         .accessibilityIdentifier("screen.terminal")
+        .background(TestMark(id: "mark.screen.terminal"))
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { terminalHeight = $0 }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { terminalWidth = $0 }
         // 中央の状態のとき、端末の上に不透明な地と案内を1つの重ねで出す（端末への当たりを取る）
@@ -27,11 +28,12 @@ extension ScreenView {
             // 知らせと取得中は、候補を選ぶ ViewThatFits の外に置く（候補が替わって「キャンセル」を作り直さない）。途中の文字と進みは、残りの高さで候補を選ぶ
             NoticeStackLayout {
                 lowerLines
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .bottom)   // 残りが 0 でも、子の最小高さを残さない
                     .clipped()   // 残りの高さが 0 の時は、途中の文字と進みを描かない（端末の上へはみ出さない）
+                    .background(TestMark(id: "mark.screen.lower"))
                     .dynamicTypeSize(lowArea ? ...DynamicTypeSize.accessibility1 : ...DynamicTypeSize.accessibility5)
                 NoticeLayer(app: app, host: .root, lowArea: lowArea, wide: terminalWidth >= 600,
-                            tight: terminalHeight > 0 && terminalHeight < 100)
+                            height: max(0, terminalHeight - bannersHeight))   // 上の帯の分を引いた高さで、形を決める
             }
         }
     }
