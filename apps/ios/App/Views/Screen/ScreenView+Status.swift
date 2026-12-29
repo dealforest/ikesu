@@ -137,10 +137,7 @@ extension ScreenView {
                 Color(uiColor: .systemBackground)
                     .background(TestMark(id: "mark.screen.centerBackdrop"))
                 // 案内は上の帯の下に置き、低い窓では上下に動かせる。中身が短い時は真ん中
-                ScrollView { centerBody(result).frame(maxWidth: .infinity) }
-                    .scrollBounceBehavior(.basedOnSize)
-                    .defaultScrollAnchor(.center, for: .alignment)
-                    .scrollIndicatorsFlash(onAppear: true)   // 動かせる事が分かるように、出た時に印を一度見せる
+                centreContent(result)
                     .padding(.top, hasBanners ? min(bannersHeight, terminalHeight / 2) : 0)
             }
             .simultaneousGesture(
@@ -155,18 +152,53 @@ extension ScreenView {
         }
     }
 
-    /// 中央の案内。0台の手順は、低い画面（横向き）では左に文と手順、右に2つのボタンを置く（下の段まで届かせない）。
-    /// 横に入らない（大きい文字など）時は縦に並べ、動かして届かせる
-    @ViewBuilder private func centerBody(_ result: ScreenStatus.Result) -> some View {
-        if result.extra == .pairingSteps && lowArea {
+    /// 中央の案内。0台の手順は、低い画面（横向き）で横に入る時だけ、左に文と手順（動かせる）・右に2つのボタン（動かさずに見える）。
+    /// 横に入らない時（大きい文字など）は、全部を1つの縦の地に並べ、動かして届かせる
+    @ViewBuilder private func centreContent(_ result: ScreenStatus.Result) -> some View {
+        if result.extra == .pairingSteps && lowArea && !typeSize.isAccessibilitySize {
             ViewThatFits(in: .horizontal) {
                 pairingWide(result)
-                pairingTall(result)
+                centreScroll(result)
             }
-            .padding(16)
         } else {
-            pairingTall(result).padding(16)
+            centreScroll(result)
         }
+    }
+
+    private func centreScroll(_ result: ScreenStatus.Result) -> some View {
+        ScrollView { centerBody(result).frame(maxWidth: .infinity) }
+            .scrollBounceBehavior(.basedOnSize)
+            .defaultScrollAnchor(.center, for: .alignment)
+            .scrollIndicatorsFlash(onAppear: true)   // 動かせる事が分かるように、出た時に印を一度見せる
+    }
+
+    /// 中央の縦の並び（0台の手順・ふつうの案内）
+    private func centerBody(_ result: ScreenStatus.Result) -> some View {
+        pairingTall(result).padding(16)
+    }
+
+    /// 横の並び（低い横向き）。左は文と手順（幅を決めて、中で動かせる）、右は2つのボタン（縦の中ほど。動かさずに見える）
+    private func pairingWide(_ result: ScreenStatus.Result) -> some View {
+        HStack(alignment: .center, spacing: 24) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    statusText(result, align: .leading)
+                    pairingSteps
+                }
+                .padding(.vertical, 8)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(width: 360)
+            VStack(spacing: 12) {
+                scanButton
+                if let title = ScreenStatusView.title(for: result.button) {
+                    statusButton(title, result)
+                }
+            }
+            .fixedSize()
+        }
+        .padding(.horizontal, 16)
+        .frame(maxWidth: 640, maxHeight: .infinity)
     }
 
     /// 縦の並び（文 → 手順 → QR → 設定）。読み上げの順も、この並び
@@ -182,24 +214,6 @@ extension ScreenView {
             }
         }
         .frame(maxWidth: 420)   // 広い幅で、案内が横いっぱいに伸びないように
-    }
-
-    /// 横の並び（低い横向き）。左は文と手順、右は「QR を読み取る」と「設定を開く」を縦に。読み上げの順は同じ
-    private func pairingWide(_ result: ScreenStatus.Result) -> some View {
-        HStack(alignment: .bottom, spacing: 24) {   // ボタンは下に揃える（文が長い時も、下まで動かせば必ず見える）
-            VStack(alignment: .leading, spacing: 12) {
-                statusText(result, align: .leading)
-                pairingSteps
-            }
-            VStack(spacing: 12) {
-                scanButton
-                if let title = ScreenStatusView.title(for: result.button) {
-                    statusButton(title, result)
-                }
-            }
-            .fixedSize()
-        }
-        .frame(maxWidth: 640)
     }
 
     private func statusText(_ result: ScreenStatus.Result, align: TextAlignment) -> some View {
@@ -242,14 +256,28 @@ extension ScreenView {
     /// 0台の手順（番号つきの4つの文）。1つの文が1つの読み上げ。命令は等幅で、長押しで写せる（写すボタンは置かない）
     private var pairingSteps: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("1. 中継の設定が済んだ PC で、次を実行します")
+            Text("1. Mac のターミナルで、次を実行します")
+                .background(TestMark(id: "mark.screen.pairStep1"))
             Text(PairingCopy.command)
                 .font(.footnote.monospaced())
                 .textSelection(.enabled)
                 .background(TestMark(id: "mark.screen.pairCommand", text: PairingCopy.command))
-            Text("2. この端末で QR を読み取る")
-            Text("3. PC の名前と鍵の指紋を確かめる")
-            Text("4. この端末に出た6桁を PC に打つ")
+            Text("「自宅Mac」は好きな名前に変えられます。長押しでコピーできます。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Text("2. 出た QR を、5分以内にこの端末で読み取ります")
+                .background(TestMark(id: "mark.screen.pairStep2"))
+            Text("3. 鍵の指紋を照合して、「登録する」を押します")
+                .background(TestMark(id: "mark.screen.pairStep3"))
+            Text("4. この端末に出た6桁を Mac に打ち、Enter を押します")
+                .background(TestMark(id: "mark.screen.pairStep4"))
+            // 押せる高さは 44pt。開くのは押した時だけ（自動では開かない）
+            Link("Mac の準備のしかた", destination: PairingCopy.guideURL)
+                .font(.footnote)
+                .frame(minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+                .accessibilityIdentifier("screen.pairGuide")
+                .background(TestMark(id: "mark.screen.pairGuide", text: PairingCopy.guideURL.absoluteString))
         }
         .font(.subheadline)
         .multilineTextAlignment(.leading)

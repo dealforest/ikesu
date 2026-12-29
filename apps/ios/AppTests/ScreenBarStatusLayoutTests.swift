@@ -589,7 +589,14 @@ import IkesuProtocol
         }
         var up: UIView? = buttonMark.superview
         while let v = up, !(v is UIScrollView) { up = v.superview }
-        guard let scroll = up as? UIScrollView else { return ["\(label): 案内の ScrollView が見つからない"] }
+        guard let scroll = up as? UIScrollView else {
+            // 動かさずに見える形（横に並べた時、ボタンは動かない列に置く）。窓の中にあり、真ん中を端末が取らないこと
+            guard let button = await frame("mark.screen.centerButton", in: window) else { return ["\(label): 動かさずに見えるボタンが出ない"] }
+            if !window.bounds.contains(button) { out.append("\(label): 動かさずに、ボタンが窓の外に出ている") }
+            let hit = window.hitTest(CGPoint(x: button.midX, y: button.midY), with: nil)
+            if hit?.isDescendant(of: term) ?? false { out.append("\(label): ボタンの真ん中を端末が取っている") }
+            return out
+        }
         let visible = scroll.convert(scroll.bounds, to: window)
         if visible.height < 44 { out.append("\(label): 案内の見える範囲が 44 より低い（\(Int(visible.height))）") }
         // 出ていなければ、重なりは無い

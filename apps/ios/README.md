@@ -10,6 +10,38 @@ iPhone と iPad から ikesu の判断待ちに答え、PC の画面を見て打
 - スクリーンショットは止められません（iOS の決まり）。アプリの切り替え画面と、画面の収録・ミラーリングの間は、中身を隠します。
 - 生体認証つきの鍵・QR の読み取り・音声の認識は、シミュレータでは確かめられません。実機で確かめます（後の「実機でしか確かめられないこと」）。
 
+## Mac の準備
+
+iPhone や iPad から Mac の ikesu を見るには、先に Mac 側を準備します。アプリの「Mac の準備のしかた」からも、この節に来られます。Mac 以外の PC は、このアプリの対象ではありません。
+
+1. ikesu を入れます。
+
+   ```bash
+   brew install kazuph/tap/ikesu
+   ```
+
+2. 中継を置き、Mac に中継の設定を入れます。中継の作り方は `apps/relay/README.md` にあります。`<…>` は、中継を置いたときの値に置き換えます。
+
+   ```bash
+   ikesu bridge android relay-setup --url wss://<中継のアドレス> --key <中継の鍵>
+   ```
+
+3. 端末を登録します。Mac で次を実行し、表示された QR を端末で読み取ります（QR は5分以内に読み取ります）。`<PC の名前>` は、端末の設定に出る名前になります。
+
+   ```bash
+   ikesu bridge android pair --name <PC の名前>
+   ```
+
+   端末に出た6桁を Mac に打ち、Enter を押すと登録が終わります。
+
+4. 登録の後に、Mac で次を実行します。連携 `kazuph.android` を入れてあれば、これで bridge が常駐して、自動で始まります。
+
+   ```bash
+   ikesu bridge android ensure
+   ```
+
+   登録が済んだら、`ensure` で bridge を常駐させてから端末で操作します。
+
 ## 作り方
 
 開発環境は Xcode 27.0、Swift 6.4、xcodegen 2.46.0 です。シミュレータは iOS 27.0 だけで試しています。最低の iOS は 27.0 です。

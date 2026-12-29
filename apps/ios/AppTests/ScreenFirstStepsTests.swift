@@ -58,11 +58,18 @@ import IkesuProtocol
 
     /// 中央の地（動かせる所）は、キーの盆（取っ手の目印より下）に入らず、動かせば、ボタンが盆の上に全部出る
     private func assertReachesAboveTray(_ id: String, in window: UIWindow, file: StaticString = #filePath, line: UInt = #line) async {
-        guard let scroll = scrollAncestor(of: id, in: window), let target = findMarks(id, in: window).first else {
-            return XCTFail("\(id) の目印か、動かせる所が無い", file: file, line: line)
+        guard let target = findMarks(id, in: window).first else {
+            return XCTFail("\(id) の目印が無い", file: file, line: line)
         }
         guard let handle = await frame("mark.screen.keys.handle", in: window) else {
             return XCTFail("キーの盆の取っ手の目印が無い", file: file, line: line)
+        }
+        // 動かさずに見える形（横に並べた時）は、動かさなくても盆の上に全部出ていること
+        guard let scroll = scrollAncestor(of: id, in: window) else {
+            let shown = target.convert(target.bounds, to: window)
+            XCTAssertLessThanOrEqual(shown.maxY, handle.minY + 1, "\(id): 動かさずに盆の上に出ている", file: file, line: line)
+            XCTAssertGreaterThanOrEqual(shown.height, 43.5, "\(id) は 44pt 以上", file: file, line: line)
+            return
         }
         let scrollFrame = scroll.convert(scroll.bounds, to: window)
         XCTAssertLessThanOrEqual(scrollFrame.maxY, handle.minY + 1, "動かせる所は、キーの盆の上で止まる", file: file, line: line)
@@ -84,18 +91,34 @@ import IkesuProtocol
         await assertReachesAboveTray("mark.screen.centerButton", in: window)
     }
 
-    /// 低い横向き・標準の文字では、動かさなくても、2つのボタンが盆の上に全部見える（左に文と手順、右にボタン）
+    /// 手順は4つの文（1つずつ読み上げる）と、「Mac の準備のしかた」のリンク（押せる高さ 44pt、開く先の値）
+    func testFourStepSentencesAndGuideLink() async throws {
+        let (app, _) = startedApp()
+        let models = ScreenModels(app: app)
+        let window = try mount(models, app: app, width: 402, height: 874, size: .large)
+        defer { window.isHidden = true }
+        for id in ["mark.screen.pairStep1", "mark.screen.pairStep2", "mark.screen.pairStep3", "mark.screen.pairStep4"] {
+            let stepFrame = await frame(id, in: window)
+            XCTAssertNotNil(stepFrame, "\(id) の文が出ている")
+        }
+        guard let guide = await frame("mark.screen.pairGuide", in: window) else { return XCTFail("「Mac の準備のしかた」の目印が出ていない") }
+        XCTAssertGreaterThanOrEqual(guide.height, 44, "リンクは押せる高さ 44pt 以上")
+        let value = await testMarkAppears("mark.screen.pairGuide", in: window)
+        XCTAssertEqual(value?.accessibilityLabel, PairingCopy.guideURL.absoluteString, "リンクの開き先の値")
+    }
+
+    /// 低い横向き・標準の文字（568×320）では、動かさなくても、2つのボタンが盆の上に全部見える（左に文と手順、右にボタン）
     func testLowLandscapeStandardShowsBothButtonsWithoutScrolling() async throws {
         let (app, _) = startedApp()
         let models = ScreenModels(app: app)
-        let window = try mount(models, app: app, width: 844, height: 390, size: .large)
+        let window = try mount(models, app: app, width: 568, height: 320, size: .large)
         defer { window.isHidden = true }
         guard let handle = await frame("mark.screen.keys.handle", in: window) else { return XCTFail("キーの盆の取っ手の目印が無い") }
         for id in ["mark.screen.scanQR", "mark.screen.centerButton"] {
             guard let shown = await frame(id, in: window) else { return XCTFail("\(id) の目印が出ていない") }
             XCTAssertTrue(window.bounds.contains(shown), "\(id) が、動かさずに窓の中に出ている: \(shown)")
             XCTAssertLessThanOrEqual(shown.maxY, handle.minY + 1, "\(id) が、動かさずに盆の上に出ている（盆 \(handle.minY)、ボタン \(shown)）")
-            XCTAssertGreaterThanOrEqual(shown.height, 44, "\(id) は 44pt 以上")
+            XCTAssertGreaterThanOrEqual(shown.height, 43.5, "\(id) は 44pt 以上（丸めの 0.5 を許す）")
         }
     }
 
