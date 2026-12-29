@@ -210,6 +210,50 @@ import IkesuLink
         }
     }
 
+    /// 取得中（「キャンセル」）と知らせを出したまま、5つの組・高さ 178 で載せ直す。「キャンセル」は端末の枠の中にあり、上の帯（≡・ベル）と交わらず、当たりは 44 以上。知らせも、「キャンセル」と交わらない
+    func testShortHeightKeepsCancelAndNoticeWhileFetching() async throws {
+        _ = app.media.open(source: "a", locator: .path("/x"), kind: .image, name: "s.png", decisionId: nil)
+        app.showToast("通知が許可されていません。設定アプリの「通知」→「ikesu」で許可してください")
+        for (width, size) in [(750.0, DynamicTypeSize.large), (750, .accessibility5), (451, .large), (451, .accessibility5), (395, .accessibility5)] {
+            let areaView = try await mountShortArea(width: width, size: size)
+            let area = areaView.convert(areaView.bounds, to: window)
+            let cancelFound = await testMarkAppears("mark.mediaProgress.cancel", in: window)
+            let cancelView = try XCTUnwrap(cancelFound, "\(width)・\(size): 「キャンセル」が出る")
+            let cancel = cancelView.convert(cancelView.bounds, to: window)
+            XCTAssertGreaterThanOrEqual(cancel.minY, area.minY, "\(width)・\(size): 「キャンセル」が端末の上へはみ出している")
+            XCTAssertLessThanOrEqual(cancel.maxY, area.maxY, "\(width)・\(size): 「キャンセル」が端末の下へはみ出している")
+            XCTAssertGreaterThanOrEqual(cancel.height, 43.5, "\(width)・\(size): 「キャンセル」の当たりが 44 より低い（43.5 は小数の誤差の許し）")
+            for id in ["mark.screen.menu", "mark.screen.bell"] {
+                let found = await testMarkAppears(id, in: window)
+                let view = try XCTUnwrap(found, "\(width)・\(size): \(id) が出る")
+                let bar = view.convert(view.bounds, to: window)
+                XCTAssertFalse(bar.intersects(cancel), "\(width)・\(size): 「キャンセル」が \(id) と交わる")
+            }
+            // 幅が 600 未満の低い端末は、取得中を優先して知らせを描かない（NoticeLayer の tight）。600 以上の時だけ、知らせを出して並べる
+            let toast = await testMarkAppears("mark.screen.toast", in: window)
+            if width < 600 {
+                XCTAssertNil(toast, "\(width)・\(size): 低い端末で幅が 600 未満の時、知らせは描かない（取得中を優先）")
+            } else {
+                let noticeView = try XCTUnwrap(toast, "\(width)・\(size): 知らせが出る（取得中と並べて見る）")
+                let notice = noticeView.convert(noticeView.bounds, to: window)
+                XCTAssertFalse(notice.intersects(cancel), "\(width)・\(size): 知らせが「キャンセル」と交わる")
+            }
+        }
+    }
+
+    /// 取得中の「キャンセル」を、高さ 178 の本物の画面で押すと、取得が止まる（押せない・届かないなら落ちる）
+    func testShortHeightCancelWhileFetchingStopsTheFetch() async throws {
+        _ = app.media.open(source: "a", locator: .path("/x"), kind: .image, name: "s.png", decisionId: nil)
+        _ = try await mountShortArea(width: 750, size: .large)
+        guard case .fetching = app.media.state else { return XCTFail("前提: 取得が始まっている") }
+        let pressed = await testPress("mediaProgress.cancel", in: window)
+        XCTAssertTrue(pressed, "「キャンセル」を押せる")
+        try await waitFor {
+            if case .fetching = self.app.media.state { return false }
+            return true
+        }
+    }
+
     /// PC 名の一覧も 📎 の選択も、iPhone では画面の幅いっぱい、広い幅の iPad では標準の大きさのシートで出る（中身の幅に合わせると、iPad で一覧は細長くなり、📎 は上下のボタンが切れた）。一覧には、今見ている PC の印が出る
     func testShortSheetsAreNotNarrow() async throws {
         let m = models!
