@@ -599,6 +599,17 @@ final class SettingsModelTests: XCTestCase {
 
     // MARK: QR の登録（PairingModel）
 
+    /// U5: 0台の面から押して、カメラが許可されない → 設定を開き、理由の番号が1つ進む（画面は、設定の一覧が描かれた後に、この番号を見て理由へ送る）
+    @MainActor func testFirstScreenButtonWithDeniedCameraOpensSettingsAndCountsReason() async throws {
+        let r = Rig()
+        r.app.closeSettings()
+        r.qr.readiness = .denied
+        r.pairing.beginFromFirstScreen()
+        XCTAssertTrue(r.app.ui.showSettings, "設定を開く")
+        try await waitUntil { r.pairing.reasonNumber == 1 }
+        XCTAssertEqual(r.pairing.step, .cameraDenied, "理由は、カメラの許可の案内")
+    }
+
     /// U5: 登録の命令は1つの値（設定の画面と0台の面が同じ文を使う）
     @MainActor func testPairingCommandIsOneValue() {
         XCTAssertEqual(PairingCopy.command, "ikesu bridge android pair --name 自宅Mac", "命令の文")
