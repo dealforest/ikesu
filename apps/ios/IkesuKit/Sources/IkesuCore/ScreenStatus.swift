@@ -95,6 +95,7 @@ public enum ScreenStatus {
         return nil
     }
     public static func inputPlaceholder(_ input: Input) -> String {   // 設計 6.7「入力欄の案内」。画面が無い間は、10 の行（manualReopenRequired）なら「「開き直す」を押すと、画面を開きます」、ほかは「画面を開いています…」
+        if input.machineName == nil { return "PC を登録すると使えます" }   // 0台は、resolve の行 1 と同じ判定（つなぐ相手が無いので「再接続中」と言わない）
         if input.canInput { return "ここに打って Enter で送る（空で Enter は改行を送る）" }
         if input.auth == .disconnected || input.auth == .connecting { return "再接続中（送信できません）" }
         if input.auth == .headingsOnly || input.auth == .awaitingOperateOK { return "閲覧のみ（顔・指紋で操作再開すると送れます）" }

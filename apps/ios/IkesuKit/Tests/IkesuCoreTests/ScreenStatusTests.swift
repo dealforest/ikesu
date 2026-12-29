@@ -200,6 +200,14 @@ final class ScreenStatusTests: XCTestCase {
         XCTAssertEqual(ScreenStatus.inputPlaceholder(input(auth: .connecting, lastScreen: true)), "再接続中（送信できません）")
     }
 
+    func testPlaceholderWithNoPCSaysToRegisterNotReconnecting() {
+        // 0台は、つなぐ相手が無い。切れた・つなぎ中の印が立っていても「再接続中」と言わない
+        XCTAssertEqual(ScreenStatus.inputPlaceholder(input(machine: nil, auth: .disconnected)), "PC を登録すると使えます")
+        XCTAssertEqual(ScreenStatus.inputPlaceholder(input(machine: nil, auth: .connecting, lastScreen: true)), "PC を登録すると使えます")
+        // PC が1台でもあれば、同じ切れた状態は「再接続中」のまま（0台の行だけが変わる）
+        XCTAssertEqual(ScreenStatus.inputPlaceholder(input(machine: "PC A", auth: .disconnected)), "再接続中（送信できません）")
+    }
+
     func testPlaceholderWhenLockedIsReadOnlyHint() {
         XCTAssertEqual(ScreenStatus.inputPlaceholder(input(auth: .headingsOnly)), "閲覧のみ（顔・指紋で操作再開すると送れます）")
         XCTAssertEqual(ScreenStatus.inputPlaceholder(input(auth: .awaitingOperateOK, lastScreen: true)), "閲覧のみ（顔・指紋で操作再開すると送れます）")
