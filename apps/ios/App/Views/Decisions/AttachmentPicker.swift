@@ -10,7 +10,9 @@ struct AttachmentSection: View {
     let detail: DecisionDetailModel
     @State private var picker = PickerSheetState<DecisionDetailModel>()
     /// 縮小画像（メモリの上だけ。ファイルに書かない）。id が消えたら、無い分は捨てる
-    @State private var thumbnails: [UUID: UIImage] = [:]
+    @State private var thumbnails: [UUID: CGImage] = [:]
+    /// 縮小を作れなかった写真（壊れた画像など）。その場所には汎用の記号を出す
+    @State private var failedThumbnails: Set<UUID> = []
     @Environment(\.thumbnailMaker) private var thumbnailMaker
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -48,6 +50,7 @@ struct AttachmentSection: View {
             .onChange(of: items.map(\.id)) { _, now in   // 並びの id だけを比べる（写真の中身は比べない。コメントを打つたびに比べ直さない）
                 let live = Set(now)
                 thumbnails = thumbnails.filter { live.contains($0.key) }
+                failedThumbnails = failedThumbnails.filter { live.contains($0) }
             }
             ViewThatFits(in: .horizontal) {
                 HStack { pickButtons }
@@ -124,7 +127,13 @@ struct AttachmentSection: View {
     private func thumbnail(_ item: AttachmentItem, _ index: Int) -> some View {
         Group {
             if let image = thumbnails[item.id] {
-                Image(uiImage: image).resizable().scaledToFill()
+                Image(decorative: image, scale: 1).resizable().scaledToFill()
+            } else if failedThumbnails.contains(item.id) {
+                Image(systemName: "photo")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 44, height: 44)
+                    .background(.quaternary)
             } else {
                 Rectangle().fill(.quaternary)
             }
@@ -132,24 +141,28 @@ struct AttachmentSection: View {
         .frame(width: 44, height: 44)
         .clipShape(RoundedRectangle(cornerRadius: 6))
         .accessibilityHidden(true)
-        .background(TestMark(id: "mark.attach.thumb.\(index)", text: thumbnails[item.id].map { "shown:\(item.id):\(ObjectIdentifier($0))" } ?? "empty"))
+        .background(TestMark(id: "mark.attach.thumb.\(index)", text: thumbnails[item.id].map { "shown:\(item.id):\(ObjectIdentifier($0))" } ?? (failedThumbnails.contains(item.id) ? "failed" : "empty")))
     }
 
     /// 縮小を作って入れる。作るのは外（非同期）。入れるのは、今の詳細で、取り消されず、鍵が掛かっておらず、今も同じ id の画像がある時だけ。
     /// 同じ id の画像は中身が替わらない（替えると id も替わる）ので、中身は比べない。詳細を閉じると画面ごと消えるので、閉じた後の結果は画面からは見えない（試験は足さない）
     @MainActor
     private func loadThumbnail(_ item: AttachmentItem) async {
-        guard thumbnails[item.id] == nil else { return }
-        guard let image = await thumbnailMaker.make(item.data) else { return }
-        guard Self.acceptsThumbnail(item.id, detail: detail, cancelled: Task.isCancelled) else { return }
-        // 同じ id の今の中身が、縮小に使ったデータと同じ時だけ（id は画像を替えると変わるので、普通は同じ。念のため中身も見る）
-        guard detail.attachments.first(where: { $0.id == item.id })?.data == item.data else { return }
-        thumbnails[item.id] = image
+        guard thumbnails[item.id] == nil, !failedThumbnails.contains(item.id) else { return }
+        let made = await thumbnailMaker.make(item.data)   // 作るのは外（main の外）。載せるかは、確かめてから main で決める
+        guard Self.acceptsThumbnail(item.id, data: item.data, detail: detail, cancelled: Task.isCancelled) else { return }
+        if let made {
+            thumbnails[item.id] = made
+        } else {
+            failedThumbnails.insert(item.id)
+        }
     }
 
-    /// 作り終えた縮小を載せてよいか（読み終えた時点で確かめる）。取り消されず、詳細が今のもので、鍵が掛かっておらず、その写真がまだある時だけ
-    static func acceptsThumbnail(_ id: UUID, detail: DecisionDetailModel, cancelled: Bool) -> Bool {
-        !cancelled && detail.isCurrent && !detail.locked && detail.attachments.contains(where: { $0.id == id })
+    /// 作り終えた縮小を載せてよいか（読み終えた時点で確かめる）。判定は IkesuFeatures の ThumbnailRule。ここは今の値を読んで渡すだけ
+    static func acceptsThumbnail(_ id: UUID, data: Data, detail: DecisionDetailModel, cancelled: Bool) -> Bool {
+        let photo = detail.attachments.first(where: { $0.id == id })
+        return ThumbnailRule.accepts(cancelled: cancelled, isCurrent: detail.isCurrent, locked: detail.locked,
+                                     photoStillThere: photo != nil, sameData: photo?.data == data)
     }
 
     /// 写真の行と「元に戻す」の行の並び（同じ部品）。子は2つ（縮小と名前の組・ボタン）。アクセシビリティの大きさの時だけ、ボタンを下に置き、ほかは横に並べる。
@@ -267,7 +280,7 @@ struct AttachmentSection: View {
 
 /// 縮小画像を作る道。環境の値で渡す（試験は、終わる時と作る中身を決める物に替える）
 protocol ThumbnailMaking: Sendable {
-    func make(_ data: Data) async -> UIImage?
+    func make(_ data: Data) async -> CGImage?
 }
 
 extension EnvironmentValues {
@@ -277,14 +290,13 @@ extension EnvironmentValues {
 /// 縮小画像の作り方（ImageIO。長い辺 88px。読めなければ nil）。ファイルには書かない。主の流れの外で作る
 struct ImageIOThumbnailMaker: ThumbnailMaking {
     @concurrent
-    func make(_ data: Data) async -> UIImage? {
+    func make(_ data: Data) async -> CGImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceThumbnailMaxPixelSize: 88,
             kCGImageSourceCreateThumbnailWithTransform: true,
         ]
-        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-        return UIImage(cgImage: cgImage)
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 }
