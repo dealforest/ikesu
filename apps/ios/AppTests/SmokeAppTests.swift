@@ -11,10 +11,8 @@ final class SmokeAppTests: XCTestCase {
         XCTAssertEqual(service, bundleID)
     }
 
-    /// 端末は黒地なので、ほかの画面も、端末の設定に関係なく暗い配色で出す（設計 6.6）
-    @MainActor func testAppIsAlwaysDark() throws {
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "UIUserInterfaceStyle") as? String, "Dark")
-        XCTAssertEqual(UIWindow(windowScene: scene).traitCollection.userInterfaceStyle, .dark)
+    /// 配色は OS に従う（明るい設定の時は明るく、暗い時は暗く）。PC の画面の列と端末の暗さは、ほかの所で決める（ScreenColumnSchemeTests）
+    @MainActor func testAppFollowsTheSystemAppearance() throws {
+        XCTAssertNil(Bundle.main.object(forInfoDictionaryKey: "UIUserInterfaceStyle"), "UIUserInterfaceStyle を置かない（OS に従う）")
     }
 }
