@@ -13,7 +13,9 @@ extension ScreenView {
             touch.terminalAttached()
         }
         .accessibilityIdentifier("screen.terminal")
+        .background(TestMark(id: "mark.screen.terminal"))
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { terminalHeight = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { terminalWidth = $0 }
         // 中央の状態のとき、端末の上に不透明な地と案内を1つの重ねで出す（端末への当たりを取る）
         .overlay {
             centerLayer
@@ -22,22 +24,32 @@ extension ScreenView {
             topBanners
         }
         .overlay(alignment: .bottom) {
-            // 途中の文字（上）と、送っている間の文（下）は、端末の下の端に重ねる同じ入れ物（入力欄の行に足すと、端末の広さが変わるため。行を足さないので、端末の大きさは変わらない）
-            // 下の端の重ねは、端末の半分まで。両方が入らない時は途中の文字を落とし、送っている間の文だけ残す（途中の文字は、録音を止めれば入力欄に入るので失われない）
-            // 上限は、外側の frame(maxHeight:) ではなく、ViewThatFits が受け取る高さとして固定で渡す（外側の上限は、中身の候補の選びに効かないため）
-            Group {
-                if files.progress == nil {
-                    // 送っている間の文が無い時は、途中の文字だけを出す（入らなくても、落とさない）
-                    VStack(spacing: 0) { partialLine }
-                } else {
-                    ViewThatFits(in: .vertical) {
-                        VStack(spacing: 0) { partialLine; progressLine(lines: 2) }
-                        VStack(spacing: 0) { partialLine; progressLine(lines: 1) }   // ファイル名を短くする方が、話している途中の文字を消すより害が小さい
-                        VStack(spacing: 0) { progressLine(lines: 1) }                // 途中の文字は、録音を止めれば入力欄に入る
-                    }
-                }
+            // 下の端の重ね（端末の枠の中。上の帯・下の段へは出ない）。上から: 途中の文字 → 送っている間の文 → 取得中・知らせ
+            // 知らせと取得中は、候補を選ぶ ViewThatFits の外に置く（候補が替わって「キャンセル」を作り直さない）。途中の文字と進みは、残りの高さで候補を選ぶ
+            NoticeStackLayout {
+                lowerLines
+                    .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .bottom)   // 残りが 0 でも、子の最小高さを残さない
+                    .clipped()   // 残りの高さが 0 の時は、途中の文字と進みを描かない（端末の上へはみ出さない）
+                    .background(TestMark(id: "mark.screen.lower"))
+                    .dynamicTypeSize(lowArea ? ...DynamicTypeSize.accessibility1 : ...DynamicTypeSize.accessibility5)
+                NoticeLayer(app: app, host: .root, lowArea: lowArea, wide: terminalWidth >= 600,
+                            height: max(0, terminalHeight - bannersHeight))   // 上の帯の分を引いた高さで、形を決める
             }
-            .frame(height: terminalHeight > 0 ? terminalHeight / 2 : nil, alignment: .bottom)
+        }
+    }
+
+    /// 途中の文字と送っている間の文（候補は残りの高さで選ぶ。入らない候補は下へ行くほど先に落とす。最後は何も出さない候補）
+    @ViewBuilder private var lowerLines: some View {
+        if files.progress == nil {
+            // 送っている間の文が無い時は、途中の文字だけを出す（入らなくても、落とさない）
+            VStack(spacing: 0) { partialLine }
+        } else {
+            ViewThatFits(in: .vertical) {
+                VStack(spacing: 0) { partialLine; progressLine(lines: 2) }
+                VStack(spacing: 0) { partialLine; progressLine(lines: 1) }   // ファイル名を短くする方が、話している途中の文字を消すより害が小さい
+                VStack(spacing: 0) { progressLine(lines: 1) }                // 途中の文字は、録音を止めれば入力欄に入る
+                Color.clear.frame(height: 0)                                 // 進みの1行も入らなければ、何も出さない（知らせが消えるまで）
+            }
         }
     }
 
