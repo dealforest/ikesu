@@ -38,7 +38,7 @@ import UIKit
     func testNotificationsUpdateTheValue() {
         let center = NotificationCenter()
         let watch = KeyboardWatch()
-        watch.start(center: center, screen: screen)
+        watch.start(center: center, screenBounds: { self.screen })
         defer { watch.stop() }
         XCTAssertFalse(watch.onScreen, "最初は出ていない")
         center.post(name: UIResponder.keyboardWillShowNotification, object: nil,
@@ -52,6 +52,47 @@ import UIKit
         XCTAssertTrue(watch.onScreen)
         center.post(name: UIResponder.keyboardWillHideNotification, object: nil)
         XCTAssertFalse(watch.onScreen, "隠れた")
+    }
+
+    /// 画面の大きさの箱（回転の試験で、画面を替える）
+    private final class Bounds { var rect: CGRect; init(_ rect: CGRect) { self.rect = rect } }
+
+    /// 横で始めて、縦に回した後の縦の枠は「出ている」（始めの1回の大きさで決めない）
+    func testRotationFromLandscapeToPortraitIsSeen() {
+        let center = NotificationCenter()
+        let bounds = Bounds(CGRect(x: 0, y: 0, width: 874, height: 402))
+        let watch = KeyboardWatch()
+        watch.start(center: center, screenBounds: { bounds.rect })
+        defer { watch.stop() }
+        bounds.rect = screen   // 縦に回した
+        center.post(name: UIResponder.keyboardWillShowNotification, object: nil,
+                    userInfo: [UIResponder.keyboardFrameEndUserInfoKey: CGRect(x: 0, y: 538, width: 402, height: 336)])
+        XCTAssertTrue(watch.onScreen, "縦の枠は、縦の画面に重なって出ている")
+    }
+
+    /// 縦で始めて、横に回した後の横の枠は「出ている」
+    func testRotationFromPortraitToLandscapeIsSeen() {
+        let center = NotificationCenter()
+        let bounds = Bounds(screen)
+        let watch = KeyboardWatch()
+        watch.start(center: center, screenBounds: { bounds.rect })
+        defer { watch.stop() }
+        bounds.rect = CGRect(x: 0, y: 0, width: 874, height: 402)   // 横に回した
+        center.post(name: UIResponder.keyboardWillShowNotification, object: nil,
+                    userInfo: [UIResponder.keyboardFrameEndUserInfoKey: CGRect(x: 0, y: 402 - 270, width: 874, height: 270)])
+        XCTAssertTrue(watch.onScreen, "横の枠は、横の画面に重なって出ている")
+    }
+
+    /// 止めた後は、値を残さない（消えた画面の「出ている」を、次に出た時に持ち越さない）
+    func testStopClearsTheValue() {
+        let center = NotificationCenter()
+        let watch = KeyboardWatch()
+        watch.start(center: center, screenBounds: { self.screen })
+        center.post(name: UIResponder.keyboardWillShowNotification, object: nil,
+                    userInfo: [UIResponder.keyboardFrameEndUserInfoKey: CGRect(x: 0, y: 538, width: 402, height: 336)])
+        XCTAssertTrue(watch.onScreen)
+        watch.stop()
+        XCTAssertFalse(watch.onScreen, "止めたら、値は出ていない")
     }
 
     /// 送る画面のスクロールの決まり: 出ている時は即座に閉じ、出ていない時は今まで（指に合わせる）

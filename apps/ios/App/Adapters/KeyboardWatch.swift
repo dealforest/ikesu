@@ -12,19 +12,29 @@ import UIKit
     @ObservationIgnored private var tokens: [NSObjectProtocol] = []
     @ObservationIgnored private var center: NotificationCenter?
 
-    /// 知らせを受け始める（画面が出た時に1度）。作っただけでは受けない（SwiftUI が作って捨てる分で、受け口を残さないため）
-    func start(center: NotificationCenter = .default, screen: CGRect = UIScreen.main.bounds) {
+    /// 知らせを受け始める（画面が出た時に1度）。作っただけでは受けない（SwiftUI が作って捨てる分で、受け口を残さないため）。
+    /// 画面の大きさは、知らせが来るたびに読む（回転の後も、今の向きで判定するため）。試験は `screenBounds` で大きさを決める
+    func start(center: NotificationCenter = .default, screenBounds: @escaping @MainActor () -> CGRect = KeyboardWatch.currentScreenBounds) {
         stop()
         self.center = center
         let handler: (Notification) -> Void = { [weak self] note in
-            let frame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect) ?? .zero
-            self?.onScreen = Self.isShown(frame: frame, in: screen)
+            MainActor.assumeIsolated {
+                let frame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect) ?? .zero
+                let bounds = (note.object as? UIScreen)?.bounds ?? screenBounds()
+                self?.onScreen = Self.isShown(frame: frame, in: bounds)
+            }
         }
         tokens.append(center.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main, using: handler))
         tokens.append(center.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main, using: handler))
         tokens.append(center.addObserver(forName: UIResponder.keyboardWillHideNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.onScreen = false
+            MainActor.assumeIsolated { self?.onScreen = false }
         })
+    }
+
+    /// 今の窓の画面の大きさ（前面の窓のある場面。無ければ主の画面）
+    static func currentScreenBounds() -> CGRect {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return (scenes.first { $0.activationState == .foregroundActive } ?? scenes.first)?.screen.bounds ?? UIScreen.main.bounds
     }
 
     /// 知らせを受けるのをやめる（画面が消えた時）
@@ -32,6 +42,7 @@ import UIKit
         if let center { tokens.forEach { center.removeObserver($0) } }
         tokens = []
         center = nil
+        onScreen = false   // 消えた画面の値を、次に出た時に残さない
     }
 
     /// 枠が画面（の中）と重なる高さで決める（純粋な関数。試験は、枠と画面の大きさを変えて見る）
