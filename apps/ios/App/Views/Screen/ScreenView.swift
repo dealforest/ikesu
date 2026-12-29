@@ -144,8 +144,8 @@ struct ScreenView: View {
             .onChange(of: columnWidth) { _, _ in app.closeMachinePopup() }
             .onChange(of: height) { _, _ in app.closeMachinePopup() }
             .onChange(of: app.ui.machinePopupShown) { _, now in
-                // 閉じた時は、読み上げの焦点を PC 名へ戻す（一覧へ行った時は、一覧の焦点に任せる）
-                if !now && !app.ui.showMachines { barFocus = true }
+                // 閉じた時は、読み上げの焦点を PC 名へ戻す。ほかに何も出ていない時だけ（一覧・設定・パネル・画像へ行った時は、その焦点に任せる）
+                if !now && !presenting { barFocus = true }
             }
     }
 
@@ -179,20 +179,25 @@ struct ScreenView: View {
         .overlay { machinePopupLayer }
     }
 
-    /// PC の帯の長押しで出す、小さな一覧の層（列の全面）。外側の透明な面は、押すと閉じる（端末へは抜けない）。出していない間は何も無い
+    /// PC の帯の長押しで出す、小さな一覧の層（列の全面）。外側の透明な面は、押すと閉じる（端末へは抜けない）。
+    /// 層そのものは常にある（動きを付ける場所にするため）。動きは、この層だけに付ける（列や端末には付けない。端末の配置まで動くため）。
+    /// 閉じ始めたら、触れは受けない（閉じる途中の面が、次の触れを取らない）。
     @ViewBuilder private var machinePopupLayer: some View {
-        if app.ui.machinePopupShown, app.machines.count >= 2 {
-            ZStack(alignment: .topLeading) {
+        ZStack(alignment: .topLeading) {
+            if app.ui.machinePopupShown, app.machines.count >= 2 {
                 Color.clear
                     .contentShape(.rect)
                     .onTapGesture { app.closeMachinePopup() }
                     .accessibilityHidden(true)
+                    .transition(.opacity)
+                    .background(TestMark(id: "mark.screen.popup.layer"))
                 MachinePopup(app: app, screen: screen, input: input, voice: voice, anchor: machineFrame,
                              columnWidth: columnWidth, columnHeight: columnHeight)
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.85, anchor: .topLeading).combined(with: .opacity))
             }
-            .transition(.opacity)
-            .background(TestMark(id: "mark.screen.popup.layer"))
         }
+        .allowsHitTesting(app.ui.machinePopupShown)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: app.ui.machinePopupShown)
     }
 
     // MARK: 操作（モデルへ渡すだけ）

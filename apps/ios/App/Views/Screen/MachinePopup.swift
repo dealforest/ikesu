@@ -16,7 +16,6 @@ struct MachinePopup: View {
     let anchor: CGRect
     let columnWidth: CGFloat
     let columnHeight: CGFloat
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 行の並びの高さ（測った値。小さな一覧の高さは、これを列の下端までの中で使う）
     @State private var rowsHeight: CGFloat = 0
     /// 開いた時の読み上げの焦点（今見ている PC の行）
@@ -50,27 +49,26 @@ struct MachinePopup: View {
         ScrollView { rows.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowsHeight = $0 } }
             .scrollBounceBehavior(.basedOnSize)
             .frame(width: frame.width, height: min(max(rowsHeight, Self.rowMinHeight), frame.maxHeight))
-        .glassEffect(.regular, in: .rect(cornerRadius: 18))
-        .background(TestMark(id: "mark.screen.popup"))
-        .padding(.leading, frame.x)
-        .padding(.top, frame.y)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .transition(reduceMotion ? .opacity : .scale(scale: 0.85, anchor: .topLeading).combined(with: .opacity))
-        .accessibilityElement(children: .contain)
-        .accessibilityAddTraits(.isModal)
-        .accessibilityAction(.escape) { app.closeMachinePopup() }
-        // Esc（外付けキー）。見えない押し口で、出している間だけ存在する
-        .background {
-            Button("閉じる") { app.closeMachinePopup() }
-                .keyboardShortcut(.cancelAction)
-                .frame(width: 0, height: 0)
-                .opacity(0)
-                .accessibilityHidden(true)
-        }
-        .onAppear {
-            // 開いた時は、今見ている PC の行へ読み上げの焦点を移す（行ができてから。onAppear の中で作られる行なので、次の回に移す）
-            focused = screen.machineChoices.first(where: \.isCurrent)?.id ?? screen.machineChoices.first?.id
-        }
+            .glassEffect(.regular, in: .rect(cornerRadius: 18))
+            .background(TestMark(id: "mark.screen.popup"))
+            .padding(.leading, frame.x)
+            .padding(.top, frame.y)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .accessibilityElement(children: .contain)
+            .accessibilityAddTraits(.isModal)
+            .accessibilityAction(.escape) { app.closeMachinePopup() }
+            // Esc（外付けキー）。見えない押し口で、出している間だけ存在する
+            .background {
+                Button("閉じる") { app.closeMachinePopup() }
+                    .keyboardShortcut(.cancelAction)
+                    .frame(width: 0, height: 0)
+                    .opacity(0)
+                    .accessibilityHidden(true)
+            }
+            .onAppear {
+                // 開いた時は、今見ている PC の行へ読み上げの焦点を移す。その場で入れる（行は、この画面が出る時に作られている）
+                focused = screen.machineChoices.first(where: \.isCurrent)?.id ?? screen.machineChoices.first?.id
+            }
     }
 
     /// 行の並び（上から順に。今見ている PC にチェック）
@@ -97,7 +95,7 @@ struct MachinePopup: View {
                 if let text = MachineListSheet.countText(machine.count) {
                     Text(text)
                         .font(.footnote)
-                        .foregroundStyle(Color.secondary)
+                        .foregroundStyle(Color.primary.opacity(0.75))   // 暗いガラスの上の小さな字。secondary だと 4.5:1 に届かなかった
                         .accessibilityHidden(true)   // 読み上げは、行の値で言う
                 }
                 if machine.isCurrent {

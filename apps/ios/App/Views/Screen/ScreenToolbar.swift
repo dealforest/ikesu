@@ -83,20 +83,20 @@ struct ScreenToolbar: View {
         if !label.isEmpty {
             let shown = statusShown ? (screen.machineChoices.first(where: \.isCurrent)?.name ?? screen.machineName) : label
             let face = ZStack {
-                    // 高さは、縮める前の1行で決める（名前の長さや件数の有無で帯の高さが変わると、端末の行の数まで変わるため）
-                    Text(verbatim: " ").accessibilityHidden(true)
-                    Text(shown)
-                        .lineLimit(1)
-                        .minimumScaleFactor(typeSize.isAccessibilitySize ? Self.nameScale : 1)
-                        // 特に大きい文字で狭い時に真ん中を省くと、始めも終わりも入らず「…」だけになる。ほかの時は、末尾の「▾」を残すために真ん中を省く
-                        .truncationMode(typeSize.isAccessibilitySize && narrow ? .tail : .middle)
-                }
-                    .padding(.horizontal, 10)
-                    .frame(minWidth: 36, minHeight: 36)   // 名前が1文字でも、指で押せる広さにする
-                // 帯に状態を出す間は、余白込みで 72pt まで（文とボタンの題の幅を残す）。ふだんは上限なし。
+                // 高さは、縮める前の1行で決める（名前の長さや件数の有無で帯の高さが変わると、端末の行の数まで変わるため）
+                Text(verbatim: " ").accessibilityHidden(true)
+                Text(shown)
+                    .lineLimit(1)
+                    .minimumScaleFactor(typeSize.isAccessibilitySize ? Self.nameScale : 1)
+                    // 特に大きい文字で狭い時に真ん中を省くと、始めも終わりも入らず「…」だけになる。ほかの時は、末尾の「▾」を残すために真ん中を省く
+                    .truncationMode(typeSize.isAccessibilitySize && narrow ? .tail : .middle)
+            }
+            .padding(.horizontal, 10)
+            .frame(minWidth: 36, minHeight: 36)   // 名前が1文字でも、指で押せる広さにする
+            // 帯に状態を出す間は、余白込みで 72pt まで（文とボタンの題の幅を残す）。ふだんは上限なし。
             // 出入りで丸ごと作り直されないように、いつも同じ Layout を通す
             CappedWidthLayout(cap: statusShown ? 72 : .infinity) { face }
-            .glassEffect(.regular.interactive(), in: .capsule)
+                .glassEffect(.regular.interactive(), in: .capsule)
                 .background(TestMark(id: "mark.screen.machine"))
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(.rect)
