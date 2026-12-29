@@ -56,6 +56,7 @@ controller.respond(["status": "rich_page", "source": source, "path": cached])
 content.layoutSubtreeIfNeeded()
 check(controller.pageViews.count == 1, "one page view")
 let web = controller.pageViews[0]
+check(web.acceptsFirstMouse(for: nil), "the first click on the page reaches it while the window is not selected")
 let limit = Date(timeIntervalSinceNow: 10)
 while web.isLoading && Date() < limit { pump(0.1) }
 pump(0.5)

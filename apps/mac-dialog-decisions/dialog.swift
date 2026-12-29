@@ -320,6 +320,13 @@ func label(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular,
   return field
 }
 
+// A page or player in the panel takes the first click, like the panel's own
+// buttons. WebKit's default uses that click only to select the window, so a
+// page's play button looked dead.
+final class FirstClickWebView: WKWebView {
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 // Accept the first click: the panel is usually not key when the user reaches
 // for it, and AppKit otherwise swallows that click to activate the window.
 final class FirstClickButton: NSButton {
@@ -3211,7 +3218,7 @@ extension DialogController {
         let timeHandler = WebVideoTimeHandler()
         timeHandler.receive = { [weak self] time, rate in self?.videoTimeChanged(source, time: time, rate: rate) }
         configuration.userContentController.add(timeHandler, name: WebVideoTimeHandler.name)
-        let web = WKWebView(frame: .zero, configuration: configuration)
+        let web = FirstClickWebView(frame: .zero, configuration: configuration)
         webVideoTimeHandlers.append((web, timeHandler))
         let document = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".player.html")
         let html = webVideoDocument(url)
@@ -3321,7 +3328,7 @@ extension DialogController {
       pageCommentHandlers.append(commentHandler)
       configuration.userContentController.add(commentHandler, name: "ikesuPageComment")
       configuration.userContentController.addUserScript(WKUserScript(source: pageCommentScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
-      let web = WKWebView(frame: .zero, configuration: configuration)
+      let web = FirstClickWebView(frame: .zero, configuration: configuration)
       pageGuard.open = { [weak self] in _ = self?.openLink($0) }
       web.navigationDelegate = pageGuard
       web.allowsMagnification = true
@@ -3359,7 +3366,7 @@ extension DialogController {
     configuration.mediaTypesRequiringUserActionForPlayback = []  // Space starts it from outside the page
     configuration.websiteDataStore = .nonPersistent()
     configuration.userContentController.add(WeakAudioMessageHandler(bridge), name: AudioEditorBridge.handlerName)
-    let web = WKWebView(frame: .zero, configuration: configuration)
+    let web = FirstClickWebView(frame: .zero, configuration: configuration)
     web.translatesAutoresizingMaskIntoConstraints = false
     bridge.webView = web
     // The page is written to a private temporary file; it may read the audio
