@@ -14,6 +14,7 @@ extension ScreenView {
         }
         .accessibilityIdentifier("screen.terminal")
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { terminalHeight = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { terminalWidth = $0 }
         // 中央の状態のとき、端末の上に不透明な地と案内を1つの重ねで出す（端末への当たりを取る）
         .overlay {
             centerLayer
@@ -27,7 +28,8 @@ extension ScreenView {
             NoticeStackLayout {
                 lowerLines
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                NoticeLayer(app: app, host: .root)
+                    .dynamicTypeSize(lowArea ? ...DynamicTypeSize.accessibility1 : ...DynamicTypeSize.accessibility5)
+                NoticeLayer(app: app, host: .root, lowArea: lowArea, wide: terminalWidth >= 600)
             }
         }
     }
