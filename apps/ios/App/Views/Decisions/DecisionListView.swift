@@ -98,12 +98,14 @@ struct DecisionListView: View {
         }
     }
 
-    /// 書きかけの印（色だけに頼らず、鉛筆の絵と文字で出す。絵は読み上げない）
+    /// 行の印（文字で出す。書きかけの印だけ、鉛筆の絵を添える。絵は読み上げない）
     @ViewBuilder private func noteText(_ row: DecisionsPanelModel.Row) -> some View {
         if let note = row.note {
             HStack(spacing: 4) {
-                Image(systemName: "pencil")
-                    .accessibilityHidden(true)
+                if note == DecisionsPanelModel.draftNote {   // 鉛筆の絵は、書きかけの印だけ（送信の状態の印には付けない）
+                    Image(systemName: "pencil")
+                        .accessibilityHidden(true)
+                }
                 Text(note)
             }
             .font(.footnote)
