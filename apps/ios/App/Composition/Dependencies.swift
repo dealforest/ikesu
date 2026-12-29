@@ -91,7 +91,7 @@ enum Live {
         let policy = RelayURLPolicy()
         #endif
 
-        let reminders: any ReminderScheduling = UnavailableReminders()   // 通知の本物（LocalNotifications）は番号 6 で入れる
+        let reminders: any ReminderScheduling = LocalNotifications.shared
         return Dependencies(
             secrets: secrets,
             operateKey: operate,
@@ -136,11 +136,3 @@ extension View {
     func testHookWidth() -> some View { self }
 }
 #endif
-
-/// 通知の本物が入るまでの仮。許可は「失敗」を返し、予約はしない（番号 6 で消す）
-@MainActor final class UnavailableReminders: ReminderScheduling {
-    func prepare() async -> ReminderPermission { .failed }
-    func add(after: Duration) async -> Bool { false }
-    func cancelPending() {}
-    func clearDelivered() {}
-}

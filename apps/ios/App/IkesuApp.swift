@@ -10,6 +10,7 @@ import IkesuFeatures
 
     init() {
         PlainTyping.shared.start()
+        LocalNotifications.shared.install()   // 通知の委譲先は、保存先の準備より前に入れる（通知の操作を、ここで受けられるように）
         let cover = PrivacyCoverWindow()
         self.cover = cover
         do {
@@ -18,6 +19,9 @@ import IkesuFeatures
             let models = ScreenModels(app: app)
             // 外から開く入口が、端末の前に何か出ているかを見る（起動の配線で1回だけ入れる。外さない）
             app.frontBusy = { [cover, models] in FrontSurface.presenting(besides: cover.window) || models.frontBusy }
+            OutsideEntry.openDecisions = { [weak app] in app?.requestDecisionsFromOutside() }
+            OutsideEntry.snooze = { [weak app] in await app?.reminders.snoozed() }
+            OutsideEntry.fired = { [weak app] in app?.reminders.fired() }
             _model = State(initialValue: app)
             _models = State(initialValue: models)
         } catch {
