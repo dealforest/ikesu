@@ -52,78 +52,82 @@ import IkesuProtocol
         var confirmed = 0
         let window = try mountForTest(PairingCheck(title: "この PC を登録しますか？", name: "自宅Mac", fingerprint: "ab:cd",
                                                    note: "確かめてください。", confirmTitle: "登録する",
-                                                   confirmID: "pairing.confirm", onConfirm: { confirmed += 1 }))
+                                                   confirmID: "pairing.confirm", onConfirm: { confirmed += 1 },
+                                                   clock: FakeClock()))
         defer { window.isHidden = true }
         let mark = await testMarkAppears("mark.pairing.check.confirm", in: window)
         XCTAssertNotNil(mark, "照合の面に肯定のボタンが出る")
         XCTAssertEqual(findMarks("mark.pairing.check.confirm", in: window).count, 1, "肯定のボタンは1つ")
     }
 
-    /// 照合の面は、出てから 600ms の間は肯定を受けない（連打の2打目が、出たばかりの肯定に当たらない）。その後の1打は受ける
-    func testConfirmIsRefusedRightAfterTheFaceAppears() {
-        let shown = ContinuousClock.now
-        XCTAssertFalse(PairingCheck.mayConfirm(shownAt: nil, now: shown), "面が出ていない時は受けない")
-        XCTAssertFalse(PairingCheck.mayConfirm(shownAt: shown, now: shown), "出た直後（0ms）は受けない")
-        XCTAssertFalse(PairingCheck.mayConfirm(shownAt: shown, now: shown + .milliseconds(599)), "599ms では受けない")
-        XCTAssertTrue(PairingCheck.mayConfirm(shownAt: shown, now: shown + .milliseconds(600)), "600ms の後は受ける")
-    }
-    /// 押す道は読み上げと同じ（testPress）。出た直後・599ms の1打は登録しない。600ms の1打は、ちょうど1回登録する（時計は箱に入れ、試験が進める）
-    func testConfirmUsesTheInjectedClockForTheWindow() async throws {
-        let clock = PairingTestClock()
+    /// 指紋を見せ終える（600ms）まで、肯定は押せない。押しても登録されない。時間が来たら、ちょうど1回押せる。
+    /// 時計は箱に入れ、試験が進める（本物の時間は待たない）
+    func testConfirmIsDisabledUntilTheSettleTimeHasPassed() async throws {
+        let clock = FakeClock()
         let taps = TapCount()
         let window = try mountForTest(PairingCheck(title: "この PC を登録しますか？", name: "自宅Mac", fingerprint: "ab:cd",
                                                    note: "確かめてください。", confirmTitle: "登録する",
                                                    confirmID: "pairing.confirm", onConfirm: { taps.count += 1 },
-                                                   now: { clock.instant }), category: .large)
+                                                   clock: clock), category: .large)
         defer { window.isHidden = true }
-        // 面が出た時刻（onAppear が時計を読む）は、時計が 0 の今。読まれるまで待ってから動かす
-        let shown = await waitUntilShown(clock)
-        XCTAssertTrue(shown, "前提: 面が出て、時刻を読んだ")
-        let early = await testPress("pairing.confirm", in: window)
-        XCTAssertTrue(early, "押す道で肯定の部品に届かない")
-        XCTAssertEqual(taps.count, 0, "面が出た直後の1打で登録された")
-        clock.offset = .milliseconds(599)
+        try await clock.untilWaiting(1)              // 見せ始めの待ちが始まった
+        let early = await confirmIsEnabled(in: window)
+        XCTAssertEqual(early, false, "見せ終える前に、肯定が押せる")
         _ = await testPress("pairing.confirm", in: window)
-        XCTAssertEqual(taps.count, 0, "599ms の1打で登録された")
-        clock.offset = .milliseconds(600)
-        let at600 = await testPress("pairing.confirm", in: window)
-        XCTAssertTrue(at600, "600ms の1打が届かない")
-        XCTAssertEqual(taps.count, 1, "600ms の1打は、ちょうど1回登録する")
+        XCTAssertEqual(taps.count, 0, "見せ終える前の1打で登録された")
+        clock.advance(by: .milliseconds(599))
+        let enabledNow1 = await confirmIsEnabled(in: window)
+        XCTAssertEqual(enabledNow1, false, "599ms で押せる")
+        clock.advance(by: .milliseconds(1))
+        let enabled = await waitUntilEnabled(in: window)
+        XCTAssertTrue(enabled, "600ms で押せるようにならない")
+        let pressed = await testPress("pairing.confirm", in: window)
+        XCTAssertTrue(pressed, "押せるようになった肯定が届かない")
+        XCTAssertEqual(taps.count, 1, "押せるようになった1打は、ちょうど1回登録する")
     }
 
-    /// 指紋が替わったら、面は計り直す。替わった時刻から 600ms の間は、替わった後の1打も登録しない
-    func testChangedFingerprintRestartsTheWindowOnTheInjectedClock() async throws {
-        let clock = PairingTestClock()
+    /// 指紋が替わったら、すぐ押せなくなる。替わった指紋の分（600ms）だけ見せてから押せる（前の指紋の分は数えない）
+    func testChangedFingerprintIsDisabledUntilItsOwnSettleTime() async throws {
+        let clock = FakeClock()
         let taps = TapCount()
         let source = FingerprintSource()
         let window = try mountForTest(FingerprintHost(source: source, taps: taps, clock: clock), category: .large)
         defer { window.isHidden = true }
-        // 最初の面が出た時刻は、時計が 0 の今。読まれるまで待ってから、1000ms 進めて最初の窓は過ぎさせる
-        let shown = await waitUntilShown(clock)
-        XCTAssertTrue(shown, "前提: 最初の面が出て、時刻を読んだ")
-        clock.offset = .milliseconds(1000)
+        try await clock.untilWaiting(1)
+        clock.advance(by: .milliseconds(600))
+        let firstEnabled = await waitUntilEnabled(in: window)
+        XCTAssertTrue(firstEnabled, "最初の指紋が押せるようにならない")
         source.fingerprint = "ef:01"
         let shownChange = await waitForFingerprintText("ef:01", in: window)
         XCTAssertTrue(shownChange, "替わった指紋が画面に出ない")
-        let early = await testPress("pairing.confirm", in: window)
-        XCTAssertTrue(early, "押す道で肯定の部品に届かない")
-        XCTAssertEqual(taps.count, 0, "指紋が替わった直後の1打で登録された（計り直していない）")
-        clock.offset = .milliseconds(1599)              // 替わった時刻（1000ms）から 599ms
+        let enabledNow2 = await confirmIsEnabled(in: window)
+        XCTAssertEqual(enabledNow2, false, "指紋が替わった直後に、押せる（古い指紋の分を数えている）")
         _ = await testPress("pairing.confirm", in: window)
-        XCTAssertEqual(taps.count, 0, "替わった後の599ms の1打で登録された")
-        clock.offset = .milliseconds(1600)              // 替わった時刻から 600ms
+        XCTAssertEqual(taps.count, 0, "指紋が替わった直後の1打で登録された")
+        try await clock.untilWaiting(1)              // 替わった指紋の待ちが始まった
+        clock.advance(by: .milliseconds(599))
+        let enabledNow3 = await confirmIsEnabled(in: window)
+        XCTAssertEqual(enabledNow3, false, "替わった指紋の599ms で押せる")
+        clock.advance(by: .milliseconds(1))
+        let secondEnabled = await waitUntilEnabled(in: window)
+        XCTAssertTrue(secondEnabled, "替わった指紋の600ms で押せるようにならない")
         _ = await testPress("pairing.confirm", in: window)
-        XCTAssertEqual(taps.count, 1, "計り直した後の600ms の1打は、ちょうど1回登録する")
+        XCTAssertEqual(taps.count, 1, "替わった指紋の分を見せた後の1打は、ちょうど1回登録する")
     }
 
-    /// 面が出て、照合の時刻を読むまで待つ（出る前に動かすと、出た時刻を取り違える）。状態を見て待つ
-    private func waitUntilShown(_ clock: PairingTestClock) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while clock.reads == 0 {
-            if ContinuousClock.now >= deadline { return false }
-            try? await Task.sleep(for: .milliseconds(10))
+    /// 肯定の部品が押せるか（押せない時は、読み上げの木に notEnabled が付く）。部品が無ければ nil
+    private func confirmIsEnabled(in window: UIWindow) async -> Bool? {
+        guard let element = await testElementAppears("pairing.confirm", in: window) else { return nil }
+        return !element.accessibilityTraits.contains(.notEnabled)
+    }
+
+    /// 押せるようになるまで、状態を見て待つ（固定の時間では待たない）
+    private func waitUntilEnabled(in window: UIWindow) async -> Bool {
+        for _ in 0..<2000 {
+            if await confirmIsEnabled(in: window) == true { return true }
+            await Task.yield()
         }
-        return true
+        return false
     }
 
     /// 画面の指紋の文字が替わるまで待つ（固定の時間では待たない）
@@ -143,31 +147,19 @@ import IkesuProtocol
     var count = 0
 }
 
-/// 箱に入れた時計（基準の時刻に、試験が進めた分を足す）
-@MainActor private final class PairingTestClock {
-    let base = ContinuousClock.now
-    var offset: Duration = .zero
-    /// 照合の面が時刻を読んだ回数（出た時刻の判定に使われたかを、試験が状態で見る）
-    var reads = 0
-    var instant: ContinuousClock.Instant {
-        reads += 1
-        return base + offset
-    }
-}
-
 @Observable @MainActor private final class FingerprintSource {
     var fingerprint = "ab:cd"
 }
 
-/// 指紋だけが替わる照合の面（指紋の変化で窓を計り直すかを見る）
+/// 指紋だけが替わる照合の面（指紋が替わった時に、押せない時間が計り直されるかを見る）
 @MainActor private struct FingerprintHost: View {
     let source: FingerprintSource
     let taps: TapCount
-    let clock: PairingTestClock
+    let clock: FakeClock
     var body: some View {
         PairingCheck(title: "この PC を登録しますか？", name: "自宅Mac", fingerprint: source.fingerprint,
                      note: "確かめてください。", confirmTitle: "登録する", confirmID: "pairing.confirm",
-                     onConfirm: { taps.count += 1 }, now: { clock.instant })
+                     onConfirm: { taps.count += 1 }, clock: clock)
     }
 }
 #endif

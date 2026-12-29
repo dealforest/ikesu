@@ -8,6 +8,7 @@ struct SettingsView: View {
     let settings: SettingsModel
     let pairing: PairingModel
     let qrPreview: (any QRPreviewProviding)?   // カメラの画面を持つ読み取り（本物だけ。差し込み口・「使えない」実装のときは nil）
+    let clock: any Clock<Duration>             // 照合の肯定を押せるようになるまでの時間を測る時計
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
@@ -54,7 +55,8 @@ struct SettingsView: View {
             case .confirmQR(let name, let fingerprint):
                 PairingCheck(title: "この PC を登録しますか？", name: name, fingerprint: fingerprint,
                              note: "PC の端末に出ている名前と指紋が同じか確かめてください。",
-                             confirmTitle: "登録する", confirmID: "pairing.confirm", onConfirm: { pairing.confirmPC() })
+                             confirmTitle: "登録する", confirmID: "pairing.confirm", onConfirm: { pairing.confirmPC() },
+                             clock: clock)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { cancelItem("やめる", id: "pairing.cancel") { pairing.cancel() } }
             case .progress:
@@ -65,7 +67,8 @@ struct SettingsView: View {
             case .confirmPaste(let name, let fingerprint):
                 PairingCheck(title: "\(name) を追加しますか？", name: name, fingerprint: fingerprint,
                              note: "PC 側に出た指紋と同じか確かめてください。",
-                             confirmTitle: "追加する", confirmID: "pairing.confirm", onConfirm: { settings.confirmPasted() })
+                             confirmTitle: "追加する", confirmID: "pairing.confirm", onConfirm: { settings.confirmPasted() },
+                             clock: clock)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { cancelItem("いいえ", id: "pairing.pasteCancel") { settings.cancelPasted() } }
             }

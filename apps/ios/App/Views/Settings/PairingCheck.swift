@@ -9,20 +9,17 @@ struct PairingCheck: View {
     let confirmTitle: String
     let confirmID: String
     let onConfirm: () -> Void
-    /// 今の時刻。既定は実際の時計（試験だけ、箱に入れた時計を渡して、窓の中・外を決まった時刻で確かめる）
-    var now: @MainActor () -> ContinuousClock.Instant = { ContinuousClock.now }
+    /// 押せるようになるまでの時間を測る時計（本物の時計・試験の時計）
+    let clock: any Clock<Duration>
     @AccessibilityFocusState private var titleFocused: Bool
-    /// この照合の面が出た時刻（別の照合に替わった時も計り直す）
-    @State private var shownAt: ContinuousClock.Instant?
+    /// 指紋を、押せるようになる時間の分だけ見せた後の指紋。指紋が替わると、新しい指紋の分が過ぎるまで押せない
+    @State private var readyFor: String?
 
     /// 面が出てから、この時間の間は肯定を受けない。「追加」の連打の2打目が、出たばかりの面の肯定に当たり、指紋を見ないまま登録されるのを防ぐ
     static let settleDelay: Duration = .milliseconds(600)
 
-    /// 肯定を受けてよいか。面が出ていない（時刻が無い）・出てから settleDelay に満たない時は受けない
-    static func mayConfirm(shownAt: ContinuousClock.Instant?, now: ContinuousClock.Instant) -> Bool {
-        guard let shownAt else { return false }
-        return shownAt.duration(to: now) >= settleDelay
-    }
+    /// 今の指紋を、押せるまで見せ終えたか。替わった直後は、古い指紋の印が残っていても false
+    private var ready: Bool { readyFor == fingerprint }
 
     var body: some View {
         ScrollView {
@@ -49,7 +46,7 @@ struct PairingCheck: View {
                 }
                 Text(note).font(.footnote).foregroundStyle(.secondary)
                 Button {
-                    if Self.mayConfirm(shownAt: shownAt, now: now()) { onConfirm() }
+                    if ready { onConfirm() }
                 } label: {
                     Text(confirmTitle)
                         .frame(maxWidth: .infinity)
@@ -57,15 +54,18 @@ struct PairingCheck: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)   // 画面の主役の大きさ（枠を含めて約 50）
+                .disabled(!ready)      // 指紋を見せ終えるまで、押せない（押しても何も起きない）
                 .accessibilityIdentifier(confirmID)
                 .background(TestMark(id: "mark.pairing.check.confirm"))
             }
             .padding()
         }
-        .onAppear {
-            titleFocused = true
-            shownAt = now()
+        .task(id: fingerprint) {
+            // 指紋が替わったら、いったん押せなくして、新しい指紋の分だけ待つ
+            readyFor = nil
+            guard (try? await clock.sleep(for: Self.settleDelay)) != nil else { return }
+            readyFor = fingerprint
         }
-        .onChange(of: fingerprint) { shownAt = now() }
+        .onAppear { titleFocused = true }
     }
 }

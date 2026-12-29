@@ -14,7 +14,7 @@ private struct RemovableSettings: View {
     let settings: SettingsModel
     let pairing: PairingModel
     var body: some View {
-        if shown.value { SettingsView(settings: settings, pairing: pairing, qrPreview: nil) }
+        if shown.value { SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()) }
     }
 }
 
@@ -81,7 +81,7 @@ private struct ManualLinkForm: View {
     func testShowsDeviceLineWhenKeyIsAvailable() async throws {
         let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
         let (_, settings, pairing) = makeScreen(key)
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil))
+        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
         defer { window.isHidden = true }
         let mark = await testMarkAppears("mark.settings.deviceLine", in: window)
         XCTAssertNotNil(mark, "鍵の1行の目印が出る")
@@ -98,7 +98,7 @@ private struct ManualLinkForm: View {
         let key = SwitchableKey(inner: HookOperateKey(secrets: MemorySecrets(), directory: folder))
         key.failing = true
         let (_, settings, pairing) = makeScreen(key)
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil))
+        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
         defer { window.isHidden = true }
         let hidden = await testMarkStaysAbsent("mark.settings.deviceLine", in: window)
         XCTAssertTrue(hidden, "鍵が作れないときは1行を出さない")
@@ -113,7 +113,7 @@ private struct ManualLinkForm: View {
         let key = SwitchableKey(inner: HookOperateKey(secrets: MemorySecrets(), directory: folder))
         key.failing = true
         let (_, settings, pairing) = makeScreen(key)
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil))
+        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
         defer { window.isHidden = true }
         let before = await testMarkStaysAbsent("mark.settings.deviceLine", in: window)
         XCTAssertTrue(before)
@@ -128,7 +128,7 @@ private struct ManualLinkForm: View {
         let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
         let (app, settings, pairing) = makeScreen(key)
         app.ui.keyError = "鍵を作り直せませんでした"
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil))
+        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
         defer { window.isHidden = true }
         let hidden = await testMarkStaysAbsent("mark.settings.deviceLine", in: window)
         XCTAssertTrue(hidden)
@@ -142,7 +142,7 @@ private struct ManualLinkForm: View {
     func testRegenerateKeepsTheLineOnScreen() async throws {
         let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
         let (_, settings, pairing) = makeScreen(key)
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil))
+        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
         defer { window.isHidden = true }
         let first = await testMarkAppears("mark.settings.deviceLine", in: window)
         XCTAssertNotNil(first)
@@ -161,7 +161,7 @@ private struct ManualLinkForm: View {
         try app.addMachine(Machine(id: "machine-one", name: "試験の PC", relay: "https://relay.example",
                                    room: "", bridge: "", device: "", tag: "", permissions: []))
         XCTAssertEqual(settings.rows.count, 1, "一覧に1台")
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil))
+        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
         defer { window.isHidden = true }
         let mark = await testMarkAppears("mark.settings.deviceLine", in: window)
         XCTAssertNotNil(mark, "PC が1台あっても、鍵の1行は出る")
@@ -171,7 +171,7 @@ private struct ManualLinkForm: View {
     func testPairingGuideNamesTheRealCommand() async throws {
         let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
         let (_, settings, pairing) = makeScreen(key)
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil))
+        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
         defer { window.isHidden = true }
         let found = await testMarkAppears("mark.settings.pairCommand", in: window)
         let mark = try XCTUnwrap(found, "前提: 案内のコマンドが出ている")
@@ -183,7 +183,7 @@ private struct ManualLinkForm: View {
         let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
         let (_, settings, pairing) = makeScreen(key)
         let adapter = DataScannerAdapter(scan: { _ in })
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: adapter))
+        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: adapter, clock: ContinuousClock()))
         defer { window.isHidden = true }
         let mark = await testMarkAppears("mark.settings.deviceLine", in: window)
         XCTAssertNotNil(mark)
@@ -227,7 +227,7 @@ private struct ManualLinkForm: View {
             ("iPhone 縦・最大", CGSize(width: 390, height: 800), .accessibilityExtraExtraExtraLarge, false),
         ]
         for (label, size, category, landscape) in sizes {
-            let view = SettingsView(settings: settings, pairing: pairing, qrPreview: nil)
+            let view = SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock())
             let window = try mountForTest(landscape ? AnyView(view.environment(\.verticalSizeClass, .compact)) : AnyView(view), category: category)
             defer { window.isHidden = true }
             window.frame = CGRect(origin: .zero, size: size)
@@ -270,7 +270,7 @@ private struct ManualLinkForm: View {
         key.failing = true
         pairing.begin()
         guard case .unavailable = pairing.step else { return XCTFail("前提: 鍵が読めず、理由が出ている") }
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil), category: .accessibilityExtraExtraExtraLarge)
+        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()), category: .accessibilityExtraExtraExtraLarge)
         defer { window.isHidden = true }
         window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
         window.layoutIfNeeded()
