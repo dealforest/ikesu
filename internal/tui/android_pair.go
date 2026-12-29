@@ -20,7 +20,7 @@ type androidPairSpec struct {
 	env  map[string]string
 }
 
-const androidPairShell = `node ./main.mjs pair --name "$1"
+const androidPairShell = `"$IKESU_BIN_PATH" bridge android pair --name "$1"
 status=$?
 if [ "$status" -ne 0 ] && [ "$status" -ne 130 ] && [ "$status" -ne 143 ]; then
   printf '\n終了コード %d で終了しました。内容を確認後、Enter または Esc で閉じてください。\n' "$status"
@@ -48,10 +48,9 @@ func (a *App) androidPairLaunch() (androidPairSpec, error) {
 	if len(entries) != 1 || !entries[0].Enabled || entries[0].Source.Kind != "local" || len(entries[0].Warnings) != 0 || entries[0].Manifest.ID != "kazuph.android" {
 		return androidPairSpec{}, fmt.Errorf("link and enable the Android bridge plugin first (apps/android/README.md)")
 	}
-	mainScript := filepath.Join(entries[0].Root, "main.mjs")
-	info, err := os.Stat(mainScript)
-	if err != nil || !info.Mode().IsRegular() {
-		return androidPairSpec{}, fmt.Errorf("Android bridge main.mjs is missing or is not a regular file; update the linked bridge")
+	ikesuBin := engine.CommandPath()
+	if ikesuBin == "" {
+		return androidPairSpec{}, fmt.Errorf("Android bridge is unavailable; the ikesu executable path is unknown")
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -70,6 +69,7 @@ func (a *App) androidPairLaunch() (androidPairSpec, error) {
 		argv: []string{"/bin/sh", "-c", androidPairShell, "android-pair", androidPairHostName()},
 		env: map[string]string{
 			"PATH":                    strings.Join(searchPath, string(os.PathListSeparator)),
+			"IKESU_BIN_PATH":          ikesuBin,
 			"IKESU_PLUGIN_CONFIG_DIR": filepath.Join(store.ConfigRoot, "plugins", "config", "kazuph.android"),
 			"IKESU_PLUGIN_STATE_DIR":  filepath.Join(store.StateRoot, "plugins", "kazuph.android"),
 		},

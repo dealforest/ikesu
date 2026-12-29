@@ -8574,13 +8574,6 @@
       {
         "kind": "discarded-result",
         "path": "internal/bridge/slack/client.go",
-        "decl": "Client.Message",
-        "ordinal": 1,
-        "text": "result 2 of json.Marshal(res[\"messages\"])"
-      },
-      {
-        "kind": "discarded-result",
-        "path": "internal/bridge/slack/client.go",
         "decl": "Client.runSocketOnce",
         "ordinal": 3,
         "text": "result 2 of json.Marshal(map[string]string{\"envelope_id\": env.EnvelopeID})"
@@ -15583,13 +15576,6 @@
       {
         "kind": "discarded-result",
         "path": "internal/bridge/slack/client.go",
-        "decl": "Client.Message",
-        "ordinal": 1,
-        "text": "result 2 of json.Marshal(res[\"messages\"])"
-      },
-      {
-        "kind": "discarded-result",
-        "path": "internal/bridge/slack/client.go",
         "decl": "Client.runSocketOnce",
         "ordinal": 3,
         "text": "result 2 of json.Marshal(map[string]string{\"envelope_id\": env.EnvelopeID})"
@@ -22140,7 +22126,7 @@
         "function": "Daemon",
         "fingerprint": "5c9aef095a261dcf",
         "message": "may require checklocks annotation for mu, used with lock held 92% of the time",
-        "count": 1
+        "count": 2
       },
       {
         "analyzer": "checklocks",
@@ -22148,7 +22134,7 @@
         "function": "Daemon",
         "fingerprint": "86375b3a6d62e567",
         "message": "may require checklocks annotation for mu, used with lock held 95% of the time",
-        "count": 2
+        "count": 3
       },
       {
         "analyzer": "checklocks",
@@ -22156,15 +22142,7 @@
         "function": "Daemon",
         "fingerprint": "b88616d350b8460f",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
-        "count": 9
-      },
-      {
-        "analyzer": "checklocks",
-        "package": "github.com/kazuph/ikesu/internal/bridge/slack",
-        "function": "Daemon",
-        "fingerprint": "ef273b7b4c5ebc18",
-        "message": "may require checklocks annotation for mu, used with lock held 90% of the time",
-        "count": 1
+        "count": 10
       },
       {
         "analyzer": "checklocks",
@@ -29462,7 +29440,7 @@
         "function": "Daemon",
         "fingerprint": "5c9aef095a261dcf",
         "message": "may require checklocks annotation for mu, used with lock held 92% of the time",
-        "count": 1
+        "count": 2
       },
       {
         "analyzer": "checklocks",
@@ -29470,7 +29448,7 @@
         "function": "Daemon",
         "fingerprint": "86375b3a6d62e567",
         "message": "may require checklocks annotation for mu, used with lock held 95% of the time",
-        "count": 2
+        "count": 3
       },
       {
         "analyzer": "checklocks",
@@ -29478,15 +29456,7 @@
         "function": "Daemon",
         "fingerprint": "b88616d350b8460f",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
-        "count": 9
-      },
-      {
-        "analyzer": "checklocks",
-        "package": "github.com/kazuph/ikesu/internal/bridge/slack",
-        "function": "Daemon",
-        "fingerprint": "ef273b7b4c5ebc18",
-        "message": "may require checklocks annotation for mu, used with lock held 90% of the time",
-        "count": 1
+        "count": 10
       },
       {
         "analyzer": "checklocks",
@@ -38555,6 +38525,7 @@
       ],
       "github.com/kazuph/ikesu/tests/e2e": [
         "tests/e2e/agent_attach_test.go",
+        "tests/e2e/android_pair_menu_test.go",
         "tests/e2e/brew_guard_test.go",
         "tests/e2e/bridge_upgrade_test.go",
         "tests/e2e/cleanup_test.go",
@@ -40679,6 +40650,7 @@
       ],
       "github.com/kazuph/ikesu/tests/e2e": [
         "tests/e2e/agent_attach_test.go",
+        "tests/e2e/android_pair_menu_test.go",
         "tests/e2e/brew_guard_test.go",
         "tests/e2e/bridge_upgrade_test.go",
         "tests/e2e/cleanup_test.go",
@@ -41194,7 +41166,7 @@
       ]
     },
     "github.com/kazuph/ikesu/internal/tui": {
-      "sha256": "f3469a71a0df5aa21f640c247d3dfe2e5c7aa6393cd58eaad816bd199a3c62b4",
+      "sha256": "69dc623bd18793f493f4097b0afd551837f0fae3ac171dca01788d7d4277dc49",
       "files": [
         "internal/tui/agent_ui_dialog_test.go",
         "internal/tui/agent_ui_load_test.go",

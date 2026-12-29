@@ -3,7 +3,6 @@ package tui
 import (
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,20 +18,23 @@ func TestAndroidPairViewerReplacesPopupAndKeepsErrorVisible(t *testing.T) {
 	a := specRuntimeApp(t)
 	t.Cleanup(a.sup.KillAll)
 	root := t.TempDir()
-	files := map[string]string{
-		"ikesu-plugin.toml": "id = \"kazuph.android\"\nname = \"Android\"\nversion = \"0.1.0\"\nmin_ikesu_version = \"0.2.7\"\nplatforms = [\"macos\", \"linux\"]\n",
-		"main.mjs":          "console.error('pairing fixture failed'); process.exitCode = 42;\n",
+	manifest := "id = \"kazuph.android\"\nname = \"Android\"\nversion = \"0.1.0\"\nmin_ikesu_version = \"0.2.7\"\nplatforms = [\"macos\", \"linux\"]\n"
+	if err := os.WriteFile(filepath.Join(root, "ikesu-plugin.toml"), []byte(manifest), 0600); err != nil {
+		t.Fatal(err)
 	}
-	for name, contents := range files {
-		if err := os.WriteFile(filepath.Join(root, name), []byte(contents), 0600); err != nil {
-			t.Fatal(err)
-		}
+	// A fake ikesu: records its arguments, then fails with a visible error and status 42.
+	binDir := t.TempDir()
+	bin := filepath.Join(binDir, "ikesu")
+	argsFile := filepath.Join(binDir, "args")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > '" + argsFile + "'\necho 'pairing fixture failed' >&2\nexit 42\n"
+	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+		t.Fatal(err)
 	}
 	store := &plugin.Store{ConfigRoot: t.TempDir(), StateRoot: t.TempDir(), Version: "0.4.184"}
 	if _, err := store.Link(root, true, nil); err != nil {
 		t.Fatal(err)
 	}
-	a.SetPluginHost(func() *plugin.Engine { return &plugin.Engine{Store: store} }, nil)
+	a.SetPluginHost(func() *plugin.Engine { return &plugin.Engine{Store: store, BinPath: bin} }, nil)
 
 	owner := a.st.ActiveWorkspace().ID
 	a.exec(model.CmdNewWorkspace{Cwd: t.TempDir()})
@@ -64,12 +66,15 @@ func TestAndroidPairViewerReplacesPopupAndKeepsErrorVisible(t *testing.T) {
 			output.WriteByte('\n')
 		}
 		screen := output.String()
-		fixtureFailed := strings.Contains(screen, "pairing fixture failed") && strings.Contains(screen, "42")
-		nodeUnavailable := strings.Contains(screen, "node") && strings.Contains(screen, "127")
-		// On Go-only hosts, the shell should retain the actual Node launch error.
-		_, nodeErr := exec.LookPath("node")
-		if !fixtureFailed && (nodeErr == nil || !nodeUnavailable) {
+		if !strings.Contains(screen, "pairing fixture failed") || !strings.Contains(screen, "42") {
 			t.Fatalf("pairing error and exit status were not displayed: %q", screen)
+		}
+		gotArgs, err := os.ReadFile(argsFile)
+		if err != nil {
+			t.Fatalf("the pairing command did not run: %v", err)
+		}
+		if want := "bridge\nandroid\npair\n--name\n" + androidPairHostName() + "\n"; string(gotArgs) != want {
+			t.Fatalf("pairing arguments = %q, want %q", gotArgs, want)
 		}
 		if pane.Snapshot().Dead {
 			t.Fatal("pairing shell exited before Enter")
@@ -115,8 +120,9 @@ func TestAndroidPairUsesEnabledLinkedBridge(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", "/existing/bin:/bin")
 	store := &plugin.Store{ConfigRoot: filepath.Join(home, "custom config"), StateRoot: filepath.Join(home, "custom state"), Version: "0.4.179"}
+	engine := &plugin.Engine{Store: store}
 	a := specRuntimeApp(t)
-	a.SetPluginHost(func() *plugin.Engine { return &plugin.Engine{Store: store} }, nil)
+	a.SetPluginHost(func() *plugin.Engine { return engine }, nil)
 	if _, err := a.androidPairLaunch(); err == nil || !strings.Contains(err.Error(), "link and enable") {
 		t.Fatalf("unlinked bridge: %v", err)
 	}
@@ -131,22 +137,11 @@ func TestAndroidPairUsesEnabledLinkedBridge(t *testing.T) {
 	if _, err := store.Link(root, true, nil); err != nil {
 		t.Fatal(err)
 	}
-	script := filepath.Join(root, "main.mjs")
-	if _, err := a.androidPairLaunch(); err == nil || !strings.Contains(err.Error(), "main.mjs") {
-		t.Fatalf("missing main.mjs: %v", err)
+	if _, err := a.androidPairLaunch(); err == nil || !strings.Contains(err.Error(), "executable path is unknown") {
+		t.Fatalf("unknown ikesu executable path: %v", err)
 	}
-	if err := os.Mkdir(script, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := a.androidPairLaunch(); err == nil || !strings.Contains(err.Error(), "regular file") {
-		t.Fatalf("directory main.mjs: %v", err)
-	}
-	if err := os.Remove(script); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(script, nil, 0600); err != nil {
-		t.Fatal(err)
-	}
+	bin := filepath.Join(home, "ikesu bin", "ikesu")
+	engine.BinPath = bin
 	spec, err := a.androidPairLaunch()
 	if err != nil {
 		t.Fatal(err)
@@ -158,10 +153,11 @@ func TestAndroidPairUsesEnabledLinkedBridge(t *testing.T) {
 	if !slices.Equal(spec.argv, wantArgv) || spec.argv[4] == "" {
 		t.Fatalf("argv = %q, want %q", spec.argv, wantArgv)
 	}
-	if !strings.HasPrefix(spec.argv[2], `node ./main.mjs pair --name "$1"`+"\n") {
-		t.Errorf("pairing shell must pass the hostname as a quoted argument: %q", spec.argv[2])
+	if !strings.HasPrefix(spec.argv[2], `"$IKESU_BIN_PATH" bridge android pair --name "$1"`+"\n") {
+		t.Errorf("pairing shell must run the ikesu executable with the hostname as a quoted argument: %q", spec.argv[2])
 	}
 	wantEnv := map[string]string{
+		"IKESU_BIN_PATH":          bin,
 		"PATH":                    home + "/.local/bin:" + home + "/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin:/existing/bin:/bin",
 		"IKESU_PLUGIN_CONFIG_DIR": filepath.Join(store.ConfigRoot, "plugins", "config", "kazuph.android"),
 		"IKESU_PLUGIN_STATE_DIR":  filepath.Join(store.StateRoot, "plugins", "kazuph.android"),
