@@ -39,7 +39,21 @@ import XCTest
     let close = element(app, "decisions.close")
     guard waitHittable(close, timeout: 10) else { return false }
     close.tap()
-    return waitPanelGone(app)
+    if waitPanelGone(app) { return true }
+    leavePanelEvidence(app)
+    return false
+}
+
+/// 押したのにパネルが残った時の手がかり（ごくまれに iPad で起き、原因が分かっていない）。その瞬間の画面と部品の一覧を、試験の結果に残す
+@MainActor private func leavePanelEvidence(_ app: XCUIApplication) {
+    XCTContext.runActivity(named: "閉じるを押した後もパネルが残っている") { activity in
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        let tree = XCTAttachment(string: app.debugDescription)
+        for a in [shot, tree] {
+            a.lifetime = .keepAlways
+            activity.add(a)
+        }
+    }
 }
 
 /// ベルを押す（押せる物が現れるまで待つ）。押したかどうかだけ返す。押した後に何が出るかは、呼ぶ側の助けが見る
