@@ -158,7 +158,7 @@ import IkesuLink
         machines = list
         connections.setMachines(list)   // (4)
         for id in removed { store.remove(source: id) }   // (5)
-        for id in removed { reminders.machineGone(source: id) }   // 知らせの予約も、登録が消えたら消す
+        // PC ごとの知らせは、上の connections.lock(.machineRemoved) が出す .locked を Coordinator が消す（ここでは呼ばない）
         if list.isEmpty { reminders.allMachinesGone() }   // 0台になったら、対象の無い予約も消す
         if let current = screen.source, !list.contains(where: { $0.id == current }) {   // (6) 今の PC が消えた
             let sameKeyAdded = adding.flatMap { a in base.first { $0.id == current && $0.pcKey == a.pcKey } != nil ? a.id : nil }
