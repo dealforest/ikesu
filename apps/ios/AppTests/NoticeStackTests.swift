@@ -203,6 +203,28 @@ import IkesuLink
         return frameIn(media).maxX <= frameIn(toast).minX
     }
 
+    /// 長い知らせ（全文では端末に入らない）でも、知らせの下端は端末の下端から 8 上にあり、上端は端末の中に残る（縁を 0 にして、下の段にくっつけない）
+    func testLongNoticeKeepsItsEdgeOffTheKeys() async throws {
+        _ = try mount(width: 390, height: 844, category: .accessibilityExtraExtraExtraLarge)
+        try await waitFor { self.findTextField(self.window) != nil }
+        app.showToast(String(repeating: "通知が許可されていません。設定アプリの「通知」→「ikesu」で許可してください。", count: 6))
+        let shown = await testMarkAppears("mark.screen.toast", in: window)
+        let toastView = try XCTUnwrap(shown, "前提: 長い知らせが出ている")
+        window.layoutIfNeeded()
+        let term = try terminalRect()
+        let toast = frameIn(toastView)
+        XCTAssertEqual(term.maxY - toast.maxY, 8, accuracy: 0.5, "知らせの下端と端末の下端の間が 8（0 なら、下の段にくっつく）")
+        XCTAssertGreaterThanOrEqual(toast.minY, term.minY, "知らせの上端が、端末の外へ出ている")
+    }
+
+    /// 提案の寸法の整え: 無い・無限・負は 0、普通の値はそのまま
+    func testFiniteProposalValues() {
+        XCTAssertEqual(NoticeStackLayout.finite(nil), 0)
+        XCTAssertEqual(NoticeStackLayout.finite(.infinity), 0)
+        XCTAssertEqual(NoticeStackLayout.finite(-5), 0)
+        XCTAssertEqual(NoticeStackLayout.finite(30), 30)
+    }
+
     /// 縦 → 横 → 縦に回しても、「キャンセル」は同じ部品のまま（作り直されない。押している途中の指が外れない）。横では、取得中と知らせが横に並ぶのを待ってから比べる
     func testCancelButtonIsKeptWhenTheWindowTurns() async throws {
         let box = Orientation()

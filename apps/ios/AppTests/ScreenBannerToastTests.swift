@@ -227,6 +227,36 @@ import IkesuLink
         }
     }
 
+    /// 本物の設定の経路（OverlayPresenter の .settings）で、知らせは触れを取らず、下の部品が押せる。passesTouches を false に変えると落ちる
+    func testToastOnTheRealSettingsPassesTouchesThrough() async throws {
+        final class Hits { var count = 0 }
+        let hits = Hits()
+        let m = models!
+        window = try mountForTest(ZStack(alignment: .bottom) {
+            Button("下の部品") { hits.count += 1 }
+                .accessibilityIdentifier("under.button")
+                .frame(width: 300, height: 400, alignment: .bottom)
+        }.modifier(OverlayPresenter(app: app, viewer: m.viewer, host: .settings)))
+        app.openSettings()
+        app.showToast("知らせの試験")
+        let toastFound = await testMarkAppears("mark.screen.toast", in: window)
+        let toastView = try XCTUnwrap(toastFound, "前提: 設定の中に知らせが出ている")
+        let toast = frameInWindow(toastView)
+        let center = CGPoint(x: toast.midX, y: toast.midY)
+        let underToast = window.hitTest(center, with: nil)
+        let pressed = await testPress("under.button", in: window)
+        XCTAssertTrue(pressed, "設定の中の知らせが出ている間も、下の部品を押せる")
+        XCTAssertEqual(hits.count, 1, "押した動きが、下の部品に1回届く")
+
+        // 触れの当たり（実際に指が取る部品）が、知らせが無い時と同じ。知らせが触れを取ると、ここが変わる
+        app.ui.toast = nil
+        let gone = await testMarkDisappears("mark.screen.toast", in: window)
+        XCTAssertTrue(gone, "知らせを消すと、目印も消える")
+        let withoutToast = window.hitTest(center, with: nil)
+        XCTAssertNotNil(underToast, "知らせの下に、押せる部品がある")
+        XCTAssertTrue(underToast === withoutToast, "設定の中の知らせが、触れの当たりを取っている（知らせが無い時と違う部品）")
+    }
+
     /// 設定・パネルの中の知らせ（passesTouches）は、下の部品へ触れを通す（今と同じ）。設定の末尾の「登録する」などが押せなくならない
     func testToastPassesTouchesThroughOnSettingsAndPanel() async throws {
         // 押す部品は、知らせと同じ下端の中央に置く（知らせの真下に、確かに部品がある）
