@@ -178,7 +178,7 @@ struct MachineListSheet: View {
             .contentShape(Rectangle())
         }
         .accessibilityLabel(machine.label)
-        .accessibilityValue([countText(machine), machine.fingerprint.map { "指紋 \($0)" }].compactMap { $0 }.joined(separator: "、"))
+        .accessibilityValue(Self.valueText(machine))
         .accessibilityAddTraits(machine.isCurrent ? .isSelected : [])
         .accessibilityIdentifier("screen.machine.\(machine.name)")
         .accessibilityFocused($focus, equals: .rowTarget(machine.id))
@@ -219,9 +219,14 @@ struct MachineListSheet: View {
                     .font(.footnote.monospaced())
                     .foregroundStyle(Color.primary)   // 指紋は見比べる物なので濃く（設定の行と同じ）
                     .accessibilityHidden(true)
-                    .background(TestMark(id: "mark.screen.machine.fingerprint"))
+                    .background(TestMark(id: "mark.screen.machine.fingerprint", text: fingerprint))
             }
         }
+    }
+
+    /// 行の読み上げの値: 件数と、同じ名前の PC がある時の指紋（小さな一覧と同じ）
+    static func valueText(_ machine: ScreenModel.MachineChoice) -> String {
+        [countText(machine.count), machine.fingerprint.map { "指紋 \($0)" }].compactMap { $0 }.joined(separator: "、")
     }
 
     /// 判断待ちの件数の文。0件・つながっていない PC（件数が nil）は出さない（小さな一覧と、同じ文）

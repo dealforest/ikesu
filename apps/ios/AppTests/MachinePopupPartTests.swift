@@ -103,6 +103,33 @@ import IkesuLink
         XCTAssertNotNil(name, "行の名前が出る")
     }
 
+    /// 同じ名前の PC が2台ある時: 小さな一覧と下の一覧の両方の行に、それぞれの指紋が出る（見分けられる）。名前が違う PC の行には出ない
+    func testSameNamePCsShowTheirOwnFingerprintsInBothLists() async throws {
+        let (app, w) = startedApp()
+        _ = try await addOperable(app, w, machineOf("a", name: "PC"))
+        _ = try await addOperable(app, w, machineOf("b", name: "PC"))
+        _ = try await addOperable(app, w, machineOf("c"))
+        let models = ScreenModels(app: app)
+        let expected = Set(models.screen.machineChoices.compactMap(\.fingerprint))
+        XCTAssertEqual(expected.count, 2, "前提: 同じ名前の2台に、違う指紋がある")
+        let popup = MachinePopup(app: app, screen: models.screen, input: models.input, voice: models.voice,
+                                 anchor: CGRect(x: 16, y: 60, width: 120, height: 48), columnWidth: 390, columnHeight: 700)
+            .frame(width: 390, height: 700, alignment: .topLeading)
+        let sheet = MachineListSheet(app: app, screen: models.screen, settings: models.settings, input: models.input, voice: models.voice)
+        for (label, id, view) in [("小さな一覧", "mark.screen.popup.fingerprint", AnyView(popup)),
+                                  ("下の一覧", "mark.screen.machine.fingerprint", AnyView(sheet))] {
+            let window = try mountForTest(view)
+            defer { window.isHidden = true }
+            let appears = await testMarkAppears(id, in: window)
+            XCTAssertNotNil(appears, "\(label): 指紋が出る")
+            let shown = findMarks(id, in: window).compactMap(\.accessibilityLabel)
+            XCTAssertEqual(shown.count, 2, "\(label): 指紋は、同じ名前の2台の行だけ")
+            XCTAssertEqual(Set(shown), expected, "\(label): それぞれの行の指紋")
+            let heights = findMarks(id, in: window).map(\.bounds.height)
+            XCTAssertLessThan(heights.max() ?? 99, 24, "\(label): 指紋は1行に入る（チェックの印のある行でも、最後の組だけ落ちない）")
+        }
+    }
+
     /// 目印の数を数える（同じ目印が2つあれば、ほかの試験の影響を疑う）
     private func findMarkFrameCount(_ id: String, in window: UIWindow) -> Int? {
         var count = 0
