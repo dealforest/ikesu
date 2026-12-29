@@ -1,0 +1,205 @@
+import XCTest
+import SwiftUI
+import UIKit
+@testable import Ikesu
+import IkesuCore
+import IkesuFeatures
+import IkesuLink
+
+/// 端末の下の端の置き場所（NoticeStackLayout）: 知らせ・取得中・送っている間の文・途中の文字の並びと、枠・重なりの試験
+@MainActor final class NoticeStackTests: XCTestCase {
+    private var app: AppModel!
+    private var world: World!
+    private var models: ScreenModels!
+    private var window: UIWindow!
+
+    override func setUp() async throws {
+        let (a, w) = startedApp()
+        app = a
+        world = w
+        _ = try await addOperableWithScreen(app, w, "a", terminal: FakeTerminal(w.rec))
+        models = ScreenModels(app: app)
+    }
+
+    override func tearDown() async throws {
+        window?.isHidden = true
+        window = nil
+        models = nil
+        world = nil
+        app = nil
+    }
+
+    /// 本物の ScreenView を、指定の大きさと文字の大きさで窓に載せる
+    private func mount(width: CGFloat, height: CGFloat, category: UIContentSizeCategory) throws -> UIWindow {
+        let m = models!
+        let screen = ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
+                                files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
+                                touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
+        let w = try mountForTest(screen, category: category)
+        w.frame = CGRect(x: 0, y: 0, width: width, height: height)
+        w.layoutIfNeeded()
+        window = w
+        return w
+    }
+
+    private func findTextField(_ view: UIView) -> UITextField? {
+        if let field = view as? UITextField { return field }
+        return view.subviews.lazy.compactMap { self.findTextField($0) }.first
+    }
+
+    private func findTerminalHostView(_ view: UIView) -> UIView? {
+        if view is TerminalHostView { return view }
+        for child in view.subviews {
+            if let found = findTerminalHostView(child) { return found }
+        }
+        return nil
+    }
+
+    private func frameIn(_ view: UIView) -> CGRect { view.convert(view.bounds, to: window) }
+
+    private func terminalRect() throws -> CGRect {
+        let term = try XCTUnwrap(findTerminalHostView(window), "端末がある")
+        return term.convert(term.bounds, to: window)
+    }
+
+    /// 録音を始め、途中の文字を出す（目印が出るまで）
+    private func startPartial(_ text: String) async throws -> CGRect {
+        models.voice.startForScreen(restoreToInputLine: { _ in })
+        let recording = await settle { self.models.voice.state == .recording }
+        XCTAssertTrue(recording, "前提: 録音が始まった")
+        world.speech.partial(text)
+        let mark = await testMarkAppears("mark.screen.voice.partial", in: window)
+        return frameIn(try XCTUnwrap(mark, "前提: 途中の文字が出ている"))
+    }
+
+    /// 送っている間の文を出す（取り込みを止めたまま。終わるまで待たない）
+    private func startFileProgress() throws -> Task<Void, Never> {
+        let target = try XCTUnwrap(models.files.begin())
+        return Task {
+            await self.models.files.picked(target: target, name: "a.jpg", fileExtension: "jpg", load: { () async -> Data? in
+                try? await Task.sleep(for: .seconds(600))
+                return nil
+            })
+        }
+    }
+
+    /// 取得中の表示（「キャンセル」の付いた物）を出す。取り終えない取得を始める
+    private func startMediaProgress() {
+        _ = app.media.open(source: "a", locator: .path("/x"), kind: .image, name: "s.png", decisionId: nil)
+    }
+
+    // MARK: 知らせも取得中も無い時、途中の文字は端末の下端に付く（直す前は、知らせ用の余白の 16pt と隙間 6pt が上に浮いていた）
+
+    func testPartialSitsOnTheTerminalBottomWithoutNotice() async throws {
+        _ = try mount(width: 390, height: 844, category: .large)
+        try await waitFor { self.findTextField(self.window) != nil }
+        let partial = try await startPartial("途中の文")
+        let term = try terminalRect()
+        XCTAssertEqual(partial.maxY, term.maxY, accuracy: 1, "知らせも取得中も無い時、途中の文字の下端が端末の下端に付いていない（途中の文字 \(partial.maxY)、端末 \(term.maxY)）")
+    }
+
+    // MARK: 設定を開いて閉じた後、上の行たちの位置は、開く前と同じに戻る（知らせが消えた後）
+
+    func testLowerLinesKeepTheirPlaceAfterSettingsCloses() async throws {
+        _ = try mount(width: 390, height: 844, category: .large)
+        try await waitFor { self.findTextField(self.window) != nil }
+        let before = try await startPartial("途中の文")
+        app.showToast("設定を開いて閉じる試験")
+        _ = await testMarkAppears("mark.screen.toast", in: window)
+        app.openSettings()
+        _ = await testMarkAppears("mark.screen.toast", in: window)
+        app.closeSettings()
+        world.clock.advance(by: .seconds(4))
+        let gone = await testMarkDisappears("mark.screen.toast", in: window)
+        XCTAssertTrue(gone, "前提: 知らせが消えた")
+        let afterMark = await testMarkAppears("mark.screen.voice.partial", in: window)
+        let after = frameIn(try XCTUnwrap(afterMark, "途中の文字が出ている"))
+        XCTAssertEqual(after.maxY, before.maxY, accuracy: 1, "設定を開いて閉じた後、途中の文字の下端が変わった（前 \(before.maxY)、後 \(after.maxY)）")
+        XCTAssertEqual(after.minY, before.minY, accuracy: 1, "設定を開いて閉じた後、途中の文字の上端（高さの上限）が変わった（前 \(before.minY)、後 \(after.minY)）")
+    }
+
+    // MARK: 短い知らせは、端末の中心に出る
+
+    func testShortNoticeIsCentredOnTheTerminal() async throws {
+        _ = try mount(width: 390, height: 844, category: .large)
+        try await waitFor { self.findTextField(self.window) != nil }
+        app.showToast("短い知らせ")
+        window.layoutIfNeeded()
+        let toastMark = await testMarkAppears("mark.screen.toast", in: window)
+        let toast = frameIn(try XCTUnwrap(toastMark, "知らせが出ている"))
+        let term = try terminalRect()
+        XCTAssertEqual(toast.midX, term.midX, accuracy: 1, "短い知らせの中心が端末の中心にない（知らせ \(toast.midX)、端末 \(term.midX)）")
+    }
+
+    // MARK: 知らせ・取得中・進み・途中の文字の4つを同時に。全部が端末の枠の中に入り、互いに重ならない。最大の文字で落ちてよいのは、進みの2行目 → 途中の文字 → 進みの順
+
+    func testFourItemsPortraitStandard() async throws { try await checkFourItems(width: 390, height: 844, category: .large) }
+    func testFourItemsPortraitMax() async throws { try await checkFourItems(width: 390, height: 844, category: .accessibilityExtraExtraExtraLarge) }
+    func testFourItemsLandscapeStandard() async throws { try await checkFourItems(width: 844, height: 390, category: .large) }
+    func testFourItemsLandscapeMax() async throws { try await checkFourItems(width: 844, height: 390, category: .accessibilityExtraExtraExtraLarge) }
+
+    private func checkFourItems(width: CGFloat, height: CGFloat, category: UIContentSizeCategory) async throws {
+        _ = try mount(width: width, height: height, category: category)
+        try await waitFor { self.findTextField(self.window) != nil }
+        _ = try await startPartial("途中の文字の例")
+        let progress = try startFileProgress()
+        defer { progress.cancel() }
+        startMediaProgress()
+        app.showToast("通知が許可されていません。設定アプリの「通知」→「ikesu」で許可してください")
+        let toastFound = await testMarkAppears("mark.screen.toast", in: window)
+        let mediaFound = await testMarkAppears("mark.media.progress", in: window)
+        _ = try XCTUnwrap(toastFound, "知らせが出ている")
+        _ = try XCTUnwrap(mediaFound, "取得中が出ている")
+        window.layoutIfNeeded()
+        let term = try terminalRect()
+        // 知らせと取得中は必ず出る（落ちない）
+        let toastView = try XCTUnwrap(findMarks("mark.screen.toast", in: window).first, "知らせの目印")
+        let mediaView = try XCTUnwrap(findMarks("mark.media.progress", in: window).first, "取得中の目印")
+        var items: [(String, CGRect)] = [("知らせ", frameIn(toastView)), ("取得中", frameIn(mediaView))]
+        for (name, id) in [("途中の文字", "mark.screen.voice.partial"), ("進み", "mark.screen.fileProgress")] {
+            let found = await testMarkAppears(id, in: window)
+            if let view = found { items.append((name, frameIn(view))) }
+        }
+        for (name, rect) in items {
+            XCTAssertTrue(term.contains(rect), "\(name) が端末の枠の外へ出ている（\(rect)、端末 \(term)）")
+        }
+        if let field = findTextField(window) {
+            let input = frameIn(field)
+            for (name, rect) in items {
+                XCTAssertFalse(rect.intersects(input), "\(name) が入力欄と重なる（\(rect)、入力欄 \(input)）")
+            }
+        }
+        // 上の帯（≡・PC 名・ベル）と交わらない。「キャンセル」の当たりは 44 以上
+        for id in ["mark.screen.menu", "mark.screen.bell"] {
+            if let bar = findMarks(id, in: window).first {
+                let barRect = frameIn(bar)
+                for (name, rect) in items {
+                    XCTAssertFalse(rect.intersects(barRect), "\(name) が上の帯（\(id)）と重なる（\(rect)、帯 \(barRect)）")
+                }
+            }
+        }
+        let cancelView = try XCTUnwrap(findMarks("mark.mediaProgress.cancel", in: window).first, "「キャンセル」の目印")
+        XCTAssertGreaterThanOrEqual(frameIn(cancelView).height, 43.5, "「キャンセル」の当たりが 44 より低い（小数の誤差 0.5 までは許す）（\(frameIn(cancelView))）")
+        for i in 0..<items.count {
+            for j in (i + 1)..<items.count {
+                XCTAssertFalse(items[i].1.intersects(items[j].1), "\(items[i].0) と \(items[j].0) が重なる（\(items[i].1)、\(items[j].1)）")
+            }
+        }
+    }
+
+    /// 縦 → 横 → 縦に回しても、「キャンセル」は同じ部品のまま（作り直されない。押している途中の指が外れない）
+    func testCancelButtonIsKeptWhenTheWindowTurns() async throws {
+        _ = try mount(width: 390, height: 844, category: .large)
+        try await waitFor { self.findTextField(self.window) != nil }
+        startMediaProgress()
+        let shown = await testMarkAppears("mark.media.progress", in: window)
+        XCTAssertNotNil(shown, "前提: 取得中が出ている")
+        let before = try XCTUnwrap(findMarks("mark.mediaProgress.cancel", in: window).first, "前提: 「キャンセル」の目印")
+        for (w, h) in [(844.0, 390.0), (390.0, 844.0)] {
+            window.frame = CGRect(x: 0, y: 0, width: w, height: h)
+            window.layoutIfNeeded()
+            let after = await testMarkAppears("mark.mediaProgress.cancel", in: window)
+            XCTAssertTrue(after === before, "\(w)×\(h): 「キャンセル」の部品が作り直された")
+        }
+    }
+}
