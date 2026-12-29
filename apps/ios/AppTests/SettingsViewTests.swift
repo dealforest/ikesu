@@ -281,5 +281,36 @@ private struct ManualLinkForm: View {
         let frame = mark.convert(mark.bounds, to: window)
         XCTAssertTrue(frame.midY > 0 && frame.midY < window.bounds.maxY, "理由が窓の外にある（\(frame)、窓 \(window.bounds)）")
     }
+    /// 貼り付けの照合から一覧へ戻った時は、前の QR の失敗の理由へ送らない（送るのは、一覧へ戻った時の理由だけ）
+    func testPasteReturnDoesNotRevealTheOldReason() async throws {
+        let key = SwitchableKey(inner: HookOperateKey(secrets: MemorySecrets(), directory: folder))
+        let (app, settings, pairing) = makeScreen(key)
+        for index in 1...6 {
+            try app.addMachine(Machine(id: "machine-\(index)", name: "試験の PC \(index)", relay: "https://relay.example",
+                                       room: "", bridge: "", device: "", tag: "", permissions: []))
+        }
+        key.failing = true
+        pairing.begin()
+        guard case .unavailable = pairing.step else { return XCTFail("前提: 鍵が読めず、理由が出ている") }
+        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()), category: .accessibilityExtraExtraExtraLarge)
+        defer { window.isHidden = true }
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+        window.layoutIfNeeded()
+        // 貼り付けの照合へ進み、いいえで一覧へ戻る（一覧は先頭から作り直される）
+        settings.pasted("{\"v\":1,\"kind\":\"ikesu-link\",\"relay\":\"wss://relay.example\",\"room\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE\",\"bridge\":\"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI\",\"device\":\"AwMDAwMDAwMDAwMDAwMDAw\",\"tag\":\"\(String(repeating: "a", count: 64))\",\"name\":\"PC A\"}")
+        guard case .confirm = settings.paste else { return XCTFail("前提: 貼り付けの照合の面が出ている") }
+        window.layoutIfNeeded()
+        settings.cancelPasted()
+        try await Task.sleep(for: .milliseconds(800))   // 一覧が出て、動きが済むまで
+        window.layoutIfNeeded()
+        // 一覧が出来ている（前提）。一覧は遅く作られるので、送り先の部品（QR で追加）が木に出るまで待つ
+        let list = await testElementAppears("settings.scanQR", in: window)
+        XCTAssertNotNil(list, "前提: 一覧が出た")
+        // 理由は、送られていなければ、窓の中に無い（一覧は遅く作るので、窓の外の部品は木に出ない）。出ていれば、窓の外でなければならない
+        if let mark = await testMarkAppears("mark.pairing.error", in: window) {
+            let frame = mark.convert(mark.bounds, to: window)
+            XCTAssertFalse(frame.midY > 0 && frame.midY < window.bounds.maxY, "貼り付けから戻った時に、前の QR の理由へ送られた（\(frame)）")
+        }
+    }
 }
 #endif

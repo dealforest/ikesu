@@ -14,6 +14,8 @@ struct SettingsView: View {
     @Environment(\.openURL) private var openURL
     @FocusState private var linkFocused: Bool   // 接続情報の欄
     @AccessibilityFocusState private var reasonFocused: Bool   // 失敗して一覧へ戻った時の理由（読み上げの焦点）
+    /// 貼り付けの照合から一覧へ戻った時の印（その時は、前の QR の理由へ送らない）
+    @State private var returnedFromPaste = false
 
     /// 登録の段階（計画 2.6）。PC の追加（QR）が優先し、貼り付けの照合は、その次
     enum Stage: Equatable {
@@ -72,6 +74,10 @@ struct SettingsView: View {
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { cancelItem("いいえ", id: "pairing.pasteCancel") { settings.cancelPasted() } }
             }
+        }
+        // 貼り付けの照合から一覧へ戻った印（一覧の出し直しより先に、段階の変わりを受ける）
+        .onChange(of: stage) { old, _ in
+            if case .confirmPaste = old { returnedFromPaste = true }
         }
         // 登録の途中（PC の確認・6桁・貼り付けの照合）は、払っても閉じない
         .interactiveDismissDisabled(pairing.inProgress || isConfirmingPaste)
@@ -136,7 +142,10 @@ struct SettingsView: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
-        .onAppear { revealReason(proxy) }   // 失敗して一覧へ戻ったら、理由まで送る（一覧は先頭から作り直されるため）
+        .onAppear {
+            // 失敗して一覧へ戻ったら、理由まで送る（一覧は先頭から作り直されるため）。貼り付けの照合から戻った時は、送らない（前の QR の理由を出さない）
+            if returnedFromPaste { returnedFromPaste = false } else { revealReason(proxy) }
+        }
         .navigationTitle("設定")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
