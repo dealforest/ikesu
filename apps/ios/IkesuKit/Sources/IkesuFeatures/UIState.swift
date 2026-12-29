@@ -8,6 +8,11 @@ public enum BannerKind: Equatable, Sendable {
     case answer        // 表の「回答」
     case other         // 表の「そのほか」
 }
+/// 回答の結果の触感の合図。受け入れた結果（回答しました・失敗）の時だけ、serial を進めて入れる（Coordinator.answerResult だけ）。画面は serial の変わりを見て1回鳴らす
+public struct AnswerFeedback: Equatable, Sendable {
+    public var serial: Int
+    public var success: Bool
+}
 public struct UIState: Equatable, Sendable {
     public struct Banner: Equatable, Sendable { public var text: String; public var source: String?; public var kind: BannerKind
         public init(text: String, source: String?, kind: BannerKind) { self.text = text; self.source = source; self.kind = kind } }
@@ -18,6 +23,7 @@ public struct UIState: Equatable, Sendable {
     public var screenSheet = false            // PC の画面が自分のシート（短いシート・📎 の選択）を出しているか。入れるのは ScreenModel.screenSheetChanged だけ
     public var pickerShown = false            // **写真・カメラ・書類を選ぶ画面が出ているか**（PC の画面へ送る物も、回答に添付する物も）。入れるのは AppModel.setPickerShown だけ = PickerSheetHost の中の1か所
     public var commentFocused = false         // 判断待ちの詳細のコメントの欄にフォーカスがあるか。入れるのは AppModel.setCommentFocused だけ（DecisionDetailView）。使うのは、端末をキーボードで縮めるかの判定だけ
+    public var answerFeedback: AnswerFeedback?   // 回答の結果の触感の合図。入れるのは Coordinator.answerResult だけ（送った時・確認待ち・ほかの結果では鳴らさない）
     public var toast: String?                 // 一時の知らせ。入れるのは AppModel.showToast だけ（決まりは 設計 6.7）
     public var banner: Banner?                // エラーの帯（1つだけ）。入れるのは AppModel.showBanner だけ（消える時は 設計 6.7「エラーの帯」）
     public var keyError: String?              // 鍵を作れなかった（E23 の (7)）。**書くのは E23 の (6)・(7) だけ**: (7) で入れ、(6)（作り直しの成功）で消す = 接続を始めない印が立っている間だけ、文がある。publicSPKI() の失敗は、どこからも入れない（鍵の1行は SettingsModel.deviceKey、登録は PairingModel.step の文）。鍵の状態ごとの扱いは、設計 7.4 の表が正

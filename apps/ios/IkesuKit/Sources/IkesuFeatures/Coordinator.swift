@@ -191,6 +191,11 @@ import IkesuLink
         guard let id = app.answers.decisionId(ofResult: json, source: source),
               let outcome = app.answers.handle(result: json, source: source) else { return }
         let removed = app.connections.hasSnapshot(source: source) && !app.store.ids.contains(id)
+        switch outcome {   // 触感の合図。成功と失敗だけ（確認待ち・取り消し・期限切れなどは鳴らさない）
+        case .answered: app.ui.answerFeedback = AnswerFeedback(serial: (app.ui.answerFeedback?.serial ?? 0) + 1, success: true)
+        case .failed: app.ui.answerFeedback = AnswerFeedback(serial: (app.ui.answerFeedback?.serial ?? 0) + 1, success: false)
+        default: break
+        }
         if case .unknown(let text) = outcome {
             app.showToast(removed && app.answers.endRemoved(id: id) ? AnswerOutcome.endedUnknown.toast ?? "" : text)
         } else {

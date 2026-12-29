@@ -952,6 +952,165 @@ final class AnswerFlowTests: XCTestCase {
         detail.toggle(option: composed)
         XCTAssertEqual(detail.answerSummary, "選択: 合成")
     }
+    // MARK: U3: 回答の状態を分ける（題・状態の1行・一覧の印・触感の合図）
+
+    /// 再接続待ちの題は「送信待ち」（結果待ちの「送信中」とは別）
+    @MainActor func testU3_answerLabelWhileAwaitingReconnectIsSendWait() async throws {
+        let (app, link, detail) = try await ansDetail([ansDetailItem(options: [("o1", "承認")])])
+        detail.toggle(option: "o1")
+        detail.answer(voiceBusy: false)
+        try await waitFor { ansSent(link, "answer").count == 1 }
+        XCTAssertEqual(detail.answerLabel, "送信中", "前提: 結果を待っている間は送信中")
+        try await ansDrop(link, app)
+        try await waitFor { app.answers.status(for: "A~d1") == .awaitingReconnect }
+        XCTAssertEqual(detail.answerLabel, "送信待ち")
+    }
+
+    /// 操作できる PC でも、送る列に積めなかった回答は「送信を待っています」（つながらないのではない）。送る列が通ると、送信中になる
+    @MainActor func testU3_refusedSendWhileOperableSaysWaitingToSend() async throws {
+        let (app, _, link) = try await ansApp()
+        link.setAccepts(false)
+        _ = try XCTUnwrap(ansSubmit(app, "A~d1"))
+        XCTAssertEqual(app.answers.status(for: "A~d1"), .awaitingReconnect, "前提: 操作できるのに、送る列に積めなかった")
+        app.setDecisionsShown(true)
+        let panel = DecisionsPanelModel(app: app)
+        panel.open(id: "A~d1")
+        let detail = try XCTUnwrap(panel.detail)
+        XCTAssertEqual(detail.answerStateNote, "送信を待っています")
+        XCTAssertEqual(detail.answerLabel, "送信待ち")
+        XCTAssertEqual(panel.rows.first?.note, "送信待ち")
+    }
+
+    /// 結果待ち・つながっていない間の文（つながると自動で送る、と書く）
+    @MainActor func testU3_stateNoteWhileSendingAndWhileOffline() async throws {
+        let (app, link, detail) = try await ansDetail([ansDetailItem(options: [("o1", "承認")])])
+        XCTAssertNil(detail.answerStateNote, "idle は出さない")
+        detail.toggle(option: "o1")
+        detail.answer(voiceBusy: false)
+        try await waitFor { ansSent(link, "answer").count == 1 }
+        XCTAssertEqual(detail.answerStateNote, "PC の返事を待っています")
+        try await ansDrop(link, app)
+        try await waitFor { app.answers.status(for: "A~d1") == .awaitingReconnect }
+        XCTAssertEqual(detail.answerStateNote, "つながると、同じ回答を自動で送ります")
+    }
+
+    /// 保存を確かめられない（確認待ち）の文と題
+    @MainActor func testU3_stateNoteWhenUnknown() async throws {
+        let (app, link, detail) = try await ansDetail([ansDetailItem(options: [("o1", "承認")])])
+        detail.toggle(option: "o1")
+        detail.answer(voiceBusy: false)
+        let seq = try XCTUnwrap(ansSent(link, "answer").first?["sequence"]?.stringValue)
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("unknown")])))
+        await w_settle()
+        XCTAssertEqual(app.answers.status(for: "A~d1"), .unknown(sequence: seq), "前提: 確認待ち")
+        XCTAssertEqual(detail.answerStateNote, "PC に保存されたか確認できません")
+        XCTAssertEqual(detail.answerLabel, "保存状態を確認")
+    }
+
+    /// 届いた（回答しました）の文と題
+    @MainActor func testU3_stateNoteWhenAnswered() async throws {
+        let (app, link, detail) = try await ansDetail([ansDetailItem(options: [("o1", "承認")])])
+        detail.toggle(option: "o1")
+        detail.answer(voiceBusy: false)
+        let seq = try XCTUnwrap(ansSent(link, "answer").first?["sequence"]?.stringValue)
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("answered")])))
+        await w_settle()
+        XCTAssertEqual(app.answers.status(for: "A~d1"), .answered, "前提: 受け取った")
+        XCTAssertEqual(detail.answerStateNote, "PC が受け取りました")
+        XCTAssertEqual(detail.answerLabel, "回答しました")
+    }
+
+    /// 最初の送りが失敗した時は、下書きが残るので「書いた内容は残っています」
+    @MainActor func testU3_failedFirstSendKeepsDraftNote() async throws {
+        let (app, link, detail) = try await ansDetail([ansDetailItem(options: [("o1", "承認")])])
+        detail.toggle(option: "o1")
+        detail.answer(voiceBusy: false)
+        let seq = try XCTUnwrap(ansSent(link, "answer").first?["sequence"]?.stringValue)
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("failed"), "message": .string("PC が拒否しました")])))
+        try await waitFor { detail.status == .failed("PC が拒否しました") }
+        XCTAssertFalse(detail.draft.isBlank, "前提: 下書きは残っている")
+        XCTAssertEqual(detail.answerStateNote, "書いた内容は残っています")
+    }
+
+    /// つながって送り直して失敗した時も、下書きは残る（届いた結果でだけ消す）ので、「書いた内容は残っています」が出る
+    @MainActor func testU3_failedResendAfterReconnectKeepsDraftNote() async throws {
+        let (app, w, link1) = try await ansApp()
+        app.setDecisionsShown(true)
+        let panel = DecisionsPanelModel(app: app)
+        panel.open(id: "A~d1")
+        let detail = try XCTUnwrap(panel.detail)
+        detail.toggle(option: "o1")
+        detail.answer(voiceBusy: false)
+        try await waitFor { ansSent(link1, "answer").count == 1 }
+        try await ansDrop(link1, app)
+        let link2 = try await ansReconnect(app, w)
+        try await ansOperateOK(app, link2)
+        try await waitFor { ansSent(link2, "answer").count == 1 }
+        let seq = try XCTUnwrap(ansSent(link2, "answer").first?["sequence"]?.stringValue)
+        link2.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("failed"), "message": .string("PC が拒否しました")])))
+        try await waitFor { detail.status == .failed("PC が拒否しました") }
+        XCTAssertFalse(detail.draft.isBlank, "失敗では下書きを消さない（消すのは answered だけ）")
+        XCTAssertEqual(detail.answerStateNote, "書いた内容は残っています")
+    }
+
+    /// 下書きが空の失敗（中身の無い回答を止めた時）は、残っている物が無いので「書いた内容は残っています」を出さない
+    @MainActor func testU3_failedWithBlankDraftHasNoDraftNote() async throws {
+        let (app, _, _) = try await ansApp()
+        app.setDecisionsShown(true)
+        let panel = DecisionsPanelModel(app: app)
+        panel.open(id: "A~d1")
+        let detail = try XCTUnwrap(panel.detail)
+        XCTAssertTrue(detail.draft.isBlank, "前提: 下書きが空")
+        detail.answer(voiceBusy: false)
+        XCTAssertNotEqual(detail.status, .idle, "前提: 止まって失敗になった")
+        if case .failed = detail.status {} else { XCTFail("前提: 失敗") }
+        XCTAssertNil(detail.answerStateNote, "下書きが空の失敗では、文を出さない")
+    }
+
+    /// 一覧の印: 鍵がかかった行には出さない（operate_expired で鍵がかかる）。鍵の無い送信中・送信待ちの行には、その印
+    @MainActor func testU3_rowNoteFollowsAnswerStateAndLock() async throws {
+        let (app, _, link1) = try await ansApp()
+        app.setDecisionsShown(true)
+        let panel = DecisionsPanelModel(app: app)
+        panel.open(id: "A~d1")
+        let detail = try XCTUnwrap(panel.detail)
+        detail.toggle(option: "o1")
+        detail.answer(voiceBusy: false)
+        try await waitFor { ansSent(link1, "answer").count == 1 }
+        XCTAssertEqual(panel.rows.first?.note, "送信中")
+        link1.emit(.message(jmsg("operate_expired")))
+        try await waitFor { app.connections.sources["A"]?.auth == .headingsOnly }
+        XCTAssertNil(panel.rows.first?.note, "鍵がかかった行には印を出さない")
+    }
+
+    /// 触感の合図: 受け入れた結果（回答しました・失敗）だけ、そのつど1つ進む。送った時・確認待ち・合わない番号では進まない
+    @MainActor func testU3_answerFeedbackOnlyForAcceptedAnsweredAndFailed() async throws {
+        let (app, _, link) = try await ansApp()
+        XCTAssertNil(app.ui.answerFeedback, "前提: 最初は無い")
+        link.emit(.message(ansSnapshot(["d1", "d2", "d3"])))
+        try await waitFor { app.store.items.count == 3 }
+        let seq1 = try XCTUnwrap(ansSubmit(app, "A~d1"))
+        try await waitFor { ansSent(link, "answer").count == 1 }
+        XCTAssertNil(app.ui.answerFeedback, "送った時は鳴らさない")
+        link.emit(.message(jmsg("answer_result", ["sequence": .string("no-such-seq"), "status": .string("answered")])))
+        await w_settle()
+        XCTAssertNil(app.ui.answerFeedback, "合わない番号の結果は進まない")
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(seq1), "status": .string("answered")])))
+        await w_settle()
+        XCTAssertEqual(app.ui.answerFeedback, AnswerFeedback(serial: 1, success: true))
+        let seq2 = try XCTUnwrap(ansSubmit(app, "A~d2"))
+        try await waitFor { ansSent(link, "answer").count == 2 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(seq2), "status": .string("unknown")])))
+        await w_settle()
+        XCTAssertEqual(app.answers.status(for: "A~d2"), .unknown(sequence: seq2), "前提: 確認待ち")
+        XCTAssertEqual(app.ui.answerFeedback, AnswerFeedback(serial: 1, success: true), "確認待ち（unknown）では鳴らさない")
+        let seq3 = try XCTUnwrap(ansSubmit(app, "A~d3"))
+        try await waitFor { ansSent(link, "answer").count == 3 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(seq3), "status": .string("failed"), "message": .string("拒否")])))
+        await w_settle()
+        XCTAssertEqual(app.ui.answerFeedback, AnswerFeedback(serial: 2, success: false), "失敗は鳴る（1つ進む）")
+    }
+
 }
 
 /// 他の Task に順を譲る（起きないことを見る時。待つ時間は決めない）
