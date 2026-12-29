@@ -206,4 +206,152 @@ final class LifecycleTests: XCTestCase {
         XCTAssertEqual(w.links.made.count, made, "起動した後は、接続を作らない")
         XCTAssertEqual(w.key.signing.calls, signs, "起動した後は、認証の印を立てず、署名しない")
     }
+
+    // MARK: 外から開く入口（PR-S1 番号 2。E1〜E11・E13）
+
+    /// 前面に出ている（覆いが外れている）、PC 1台の起動済み。収録の状態は inactive
+    @MainActor func frontApp(pc: Bool = true) async throws -> (AppModel, World) {
+        let (app, w) = startedApp()
+        if pc { _ = try await addHandshaken(app, w, machineOf("A")) }
+        app.sceneAttached(capture: .inactive)
+        await app.scenePhaseChanged(.active)
+        return (app, w)
+    }
+
+    /// E1: 自動の認証を止めた PC があっても、外から開いた時は認証を出さない。ベル（byUser）と同じ入口では出す
+    @MainActor func testE1_outsideOpenSignsNothingButTheBellSignsOnce() async throws {
+        let (app, w) = startedApp()
+        let link = try await addHandshaken(app, w, machineOf("A"))
+        try await waitFor { w.key.signing.calls == 1 }   // 起動の時の認証（1回）が済んでから、拒否を返す
+        link.emit(.message(jmsg("error", ["message": .string("operate rejected")])))
+        try await waitFor { app.connections.sources["A"]?.autoUnlockSuppressed == true }
+        app.sceneAttached(capture: .inactive)
+        await app.scenePhaseChanged(.active)
+        let base = w.key.signing.calls
+        app.requestDecisionsFromOutside()
+        XCTAssertTrue(app.ui.showDecisions, "外から開く")
+        for _ in 0..<200 { await Task.yield() }
+        XCTAssertEqual(w.key.signing.calls, base, "外から開いても、認証は出ない")
+        app.setDecisionsShown(false)
+        app.setDecisionsShown(true)   // 対照: ベル（byUser）は、いつもどおり認証を1回出す
+        try await waitFor { w.key.signing.calls == base + 1 }
+    }
+
+    /// E4: 裏にいる時に外から開く要求は、前面へ戻った（.active）の終わりで開く
+    @MainActor func testE4_requestWhileBackgroundOpensAtActive() async throws {
+        let (app, _) = try await frontApp()
+        await app.scenePhaseChanged(.background)
+        app.requestDecisionsFromOutside()
+        XCTAssertFalse(app.ui.showDecisions, "裏の間は、まだ出ない")
+        await app.scenePhaseChanged(.active)
+        XCTAssertTrue(app.ui.showDecisions)
+    }
+
+    /// E5: .inactive の間は、まだ出ない。.active で出る。送信は1通も増えない（E13）
+    @MainActor func testE5_inactiveWaitsThenActiveOpensWithoutSending() async throws {
+        let (app, w) = startedApp()
+        let link = try await addHandshaken(app, w, machineOf("A"))
+        app.sceneAttached(capture: .inactive)
+        await app.scenePhaseChanged(.inactive)
+        let sent = link.sent.count
+        app.requestDecisionsFromOutside()
+        XCTAssertFalse(app.ui.showDecisions, ".inactive では、まだ出ない")
+        await app.scenePhaseChanged(.active)
+        XCTAssertTrue(app.ui.showDecisions)
+        XCTAssertEqual(link.sent.count, sent, "E13: PC へ出た通は 0")
+    }
+
+    /// E6: 出た後に閉じて、.inactive と .active を通っても、もう出ない（要求は1回だけ）
+    @MainActor func testE6_closedPanelDoesNotReopenOnLaterActive() async throws {
+        let (app, _) = try await frontApp()
+        app.requestDecisionsFromOutside()
+        XCTAssertTrue(app.ui.showDecisions)
+        app.setDecisionsShown(false)
+        await app.scenePhaseChanged(.inactive)
+        await app.scenePhaseChanged(.active)
+        XCTAssertFalse(app.ui.showDecisions, "閉じた後は、開き直さない")
+    }
+
+    /// E7: だめだった要求は、後から開かない（PC 名の一覧が出ていて、だめ → 閉じて .inactive → .active でも出ない）
+    @MainActor func testE7_refusedRequestNeverOpensLater() async throws {
+        let (app, _) = try await frontApp()
+        app.setMachineListShown(true)
+        app.requestDecisionsFromOutside()
+        XCTAssertFalse(app.ui.showDecisions, "PC 名の一覧が出ている間は、出ない")
+        app.setMachineListShown(false)
+        await app.scenePhaseChanged(.inactive)
+        await app.scenePhaseChanged(.active)
+        XCTAssertFalse(app.ui.showDecisions, "だめだった要求は、後から開かない")
+    }
+
+    /// E8: 裏で受けて、31秒たってから戻ると、出ない。その後の .inactive → .active でも出ない
+    @MainActor func testE8_requestOlderThan30SecondsIsDropped() async throws {
+        let (app, w) = try await frontApp()
+        await app.scenePhaseChanged(.background)
+        app.requestDecisionsFromOutside()
+        w.clock.advance(by: .seconds(31))
+        await app.scenePhaseChanged(.active)
+        XCTAssertFalse(app.ui.showDecisions, "30秒を過ぎた要求は捨てる")
+        await app.scenePhaseChanged(.inactive)
+        await app.scenePhaseChanged(.active)
+        XCTAssertFalse(app.ui.showDecisions)
+    }
+
+    /// E9: 裏へ回っても、30秒以内に戻れば開く（捨てない）
+    @MainActor func testE9_requestSurvivesBackgroundWithinThirtySeconds() async throws {
+        let (app, w) = try await frontApp()
+        await app.scenePhaseChanged(.inactive)
+        app.requestDecisionsFromOutside()
+        XCTAssertFalse(app.ui.showDecisions)
+        await app.scenePhaseChanged(.background)
+        w.clock.advance(by: .seconds(10))
+        await app.scenePhaseChanged(.active)
+        XCTAssertTrue(app.ui.showDecisions, "10秒後に戻れば開く")
+    }
+
+    /// E10: 収録の状態が .unknown の間は出ない。決まった時に出る。収録中（.active）は、31秒後の .inactive でも出ない
+    @MainActor func testE10_unknownCaptureWaitsAndActiveCaptureDropsAfterThirtySeconds() async throws {
+        let (app, w) = try await frontApp()
+        // 収録の状態が .unknown のまま前面へ
+        let (unknownApp, _) = try await frontApp()
+        unknownApp.sceneAttached(capture: .unknown)
+        await unknownApp.scenePhaseChanged(.active)
+        unknownApp.requestDecisionsFromOutside()
+        XCTAssertFalse(unknownApp.ui.showDecisions, ".unknown の間は、まだ出ない")
+        unknownApp.captureStateChanged(.inactive)
+        XCTAssertTrue(unknownApp.ui.showDecisions, "収録の状態が決まった時に出る")
+        // 収録中（.active）。31秒たってから .inactive になっても、捨てている
+        app.captureStateChanged(.active)
+        app.requestDecisionsFromOutside()
+        XCTAssertFalse(app.ui.showDecisions, "収録中は、出ない")
+        w.clock.advance(by: .seconds(31))
+        app.captureStateChanged(.inactive)
+        XCTAssertFalse(app.ui.showDecisions, "30秒を過ぎたら捨てる")
+    }
+
+    /// E11: 出す所が塞がっている時は、出ない。塞がりが無くなっても、後から開かない。塞がり 0 の対照は出る
+    @MainActor func testE11_eachBlockerKeepsThePanelShut() async throws {
+        let blockers: [(String, (AppModel) -> Void)] = [
+            ("選ぶ画面", { $0.setPickerShown(true) }),
+            ("PC の画面の短いシート", { $0.ui.screenSheet = true }),
+            ("PC 名の一覧", { $0.setMachineListShown(true) }),
+        ]
+        for (name, block) in blockers {
+            let (app, _) = try await frontApp()
+            block(app)
+            app.requestDecisionsFromOutside()
+            XCTAssertFalse(app.ui.showDecisions, "\(name) が出ている間は、出ない")
+        }
+        let (none, _) = try await frontApp(pc: false)
+        none.requestDecisionsFromOutside()
+        XCTAssertFalse(none.ui.showDecisions, "PC が0台では、出ない")
+        let (busy, _) = try await frontApp()
+        busy.frontBusy = { true }
+        busy.requestDecisionsFromOutside()
+        XCTAssertFalse(busy.ui.showDecisions, "端末の前に何かが出ている間は、出ない")
+        let (free, _) = try await frontApp()
+        free.frontBusy = { false }
+        free.requestDecisionsFromOutside()
+        XCTAssertTrue(free.ui.showDecisions, "対照: 塞がりが無ければ出る")
+    }
 }
