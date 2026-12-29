@@ -2753,12 +2753,13 @@ import IkesuFeatures
     // MARK: 長い質問の目次（U11）
 
     /// 長い質問: 注意（危険な行 1・権限の警告 1 → 数は 2）・コマンド（2）・選択肢・コメントがそろい、部品は8つ以上。資料は0件。詳細は下へ長く続く
-    private func longItem(_ id: String) -> JSONValue {
+    private func longItem(_ id: String, media: Bool = false) -> JSONValue {
         .object([
             "id": .string(id), "title": .string("長い質問 \(id)"), "notify": .bool(true),
             "options": .array([.object(["id": .string("o1"), "label": .string("L1")]),
                                .object(["id": .string("o2"), "label": .string("L2")])]),
-            "allow_text": .bool(true), "multi_select": .bool(false), "media_items": .array([]),
+            "allow_text": .bool(true), "multi_select": .bool(false),
+            "media_items": .array(media ? [.object(["key": .string("m1"), "name": .string("図.png")])] : []),
             "location": .string("場所 \(id)"), "kind": .string("agent_prompt"),
             "locked": .bool(false), "offline_readonly": .bool(false),
             "approval_units_heading": .string("実行するコマンド"),
@@ -2870,6 +2871,88 @@ import IkesuFeatures
         XCTAssertGreaterThan(largest.command - largest.warning, 10, "最大の文字では、2つ目は下に折り返す")
     }
 
+
+    /// 3つ出る質問（注意・選択肢・コメント。資料は無い）。部品は8つ以上
+    private func threeItem(_ id: String) -> JSONValue {
+        .object([
+            "id": .string(id), "title": .string("3つの質問 \(id)"), "notify": .bool(true),
+            "options": .array([.object(["id": .string("o1"), "label": .string("L1")]),
+                               .object(["id": .string("o2"), "label": .string("L2")])]),
+            "allow_text": .bool(true), "multi_select": .bool(false), "media_items": .array([]),
+            "location": .string("場所 \(id)"), "kind": .string("agent_prompt"),
+            "locked": .bool(false), "offline_readonly": .bool(false),
+            "permission_warning": .string("この操作は元に戻せません"),
+            "details": .array((1...6).map { .object(["label": .string("項目 \($0)"), "value": .string("短い説明")]) }),
+        ])
+    }
+
+    /// 目次の目印の枠（窓の中の座標）。一定のあいだ動かなくなるまで待つ（描いている途中の位置で比べない）
+    private func outlineFrames(_ window: UIWindow, kinds: [String]) async -> [String: CGRect] {
+        var last: [String: CGRect] = [:]
+        var stable = 0
+        for _ in 0..<250 where stable < 5 {
+            var now: [String: CGRect] = [:]
+            for kind in kinds {
+                if let view = findMarks("mark.decisions.outline.\(kind)", in: window).first {
+                    now[kind] = view.convert(view.bounds, to: window)
+                }
+            }
+            stable = (now == last && !now.isEmpty) ? stable + 1 : 0
+            last = now
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return last
+    }
+
+    /// 目次の枠が、窓の幅の中にあり、押せる大きさ（高さ44以上）であること
+    private func assertOutlineFramesUsable(_ frames: [String: CGRect], _ window: UIWindow, _ label: String) {
+        for (kind, frame) in frames {
+            XCTAssertGreaterThanOrEqual(frame.minX, 0, "\(label) \(kind): 左の端から外へ出ない")
+            XCTAssertLessThanOrEqual(frame.maxX, window.bounds.maxX, "\(label) \(kind): 右の端から外へ出ない")
+            XCTAssertGreaterThanOrEqual(frame.height, 44, "\(label) \(kind): 押せる高さ（44以上）")
+        }
+    }
+
+    /// 5つ出る質問（注意・コマンド・資料・選択肢・コメント）: 標準の文字では2段以内に折り返し、どれも幅の中にある
+    func testFiveOutlineButtonsWrapIntoAtMostTwoRowsAtStandardSize() async throws {
+        let (app, _, _, panel, voice) = try await fixture([longItem("d0", media: true)])
+        panel.open(id: app.store.items[0].id)
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice).frame(width: 375, height: 812))
+        defer { window.isHidden = true }
+        let kinds = ["warning", "command", "media", "options", "comment"]
+        let frames = await outlineFrames(window, kinds: kinds)
+        XCTAssertEqual(frames.count, 5, "5つとも出る")
+        let rows = Set(frames.values.map { Int($0.minY.rounded()) }).count
+        XCTAssertLessThanOrEqual(rows, 2, "標準の文字では、2段以内に折り返す")
+        assertOutlineFramesUsable(frames, window, "標準")
+    }
+
+    /// 5つ出る質問を、最大の文字で: 幅からはみ出さず、押せる大きさのまま
+    func testFiveOutlineButtonsStayInsideAtLargestText() async throws {
+        let (app, _, _, panel, voice) = try await fixture([longItem("d0", media: true)])
+        panel.open(id: app.store.items[0].id)
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice).frame(width: 375, height: 812),
+                                      category: .accessibilityExtraExtraExtraLarge)
+        defer { window.isHidden = true }
+        let kinds = ["warning", "command", "media", "options", "comment"]
+        let frames = await outlineFrames(window, kinds: kinds)
+        XCTAssertEqual(frames.count, 5, "5つとも出る")
+        assertOutlineFramesUsable(frames, window, "最大")
+    }
+
+    /// 3つ出る質問（注意・選択肢・コメント）: 2段以内に入り、幅の中にある
+    func testThreeOutlineButtonsFitInsideAtStandardSize() async throws {
+        let (app, _, _, panel, voice) = try await fixture([threeItem("d0")])
+        panel.open(id: app.store.items[0].id)
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice).frame(width: 375, height: 812))
+        defer { window.isHidden = true }
+        let kinds = ["warning", "options", "comment"]
+        let frames = await outlineFrames(window, kinds: kinds)
+        XCTAssertEqual(frames.count, 3, "3つとも出る")
+        let rows = Set(frames.values.map { Int($0.minY.rounded()) }).count
+        XCTAssertLessThanOrEqual(rows, 2, "2段以内")
+        assertOutlineFramesUsable(frames, window, "3つ・標準")
+    }
 }
 
 /// 縮小の作り物: 試験が、終わる時を決める（hold で止め、release で進める）。作った画像の印を、データごとに覚える。作った画像は試験の間ずっと持つ（印の番号が、解放の後に再利用されないように）

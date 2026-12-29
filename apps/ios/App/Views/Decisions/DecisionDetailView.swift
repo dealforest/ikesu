@@ -184,16 +184,11 @@ struct DecisionDetailView: View {
         }
     }
 
-    /// 目次の行。並べて入らなければ、縦に折り返す（ViewThatFits）。押すと、その見出しへ飛んで、読み上げの焦点も移す
+    /// 目次の行。左から詰め、入らなければ次の行へ折り返す（OutlineFlowLayout）。押すと、その見出しへ飛んで、読み上げの焦点も移す
     @ViewBuilder
     private func outlineView(_ entries: [DecisionOutline.Entry], parts: [DecisionPart], proxy: ScrollViewProxy) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: 8) {
-                ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in outlineButton(entry, parts: parts, proxy: proxy) }
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in outlineButton(entry, parts: parts, proxy: proxy) }
-            }
+        OutlineFlowLayout {
+            ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in outlineButton(entry, parts: parts, proxy: proxy) }
         }
     }
 
