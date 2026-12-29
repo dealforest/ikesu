@@ -77,6 +77,7 @@ import IkesuLink
 
     /// 声から戻した文字を、今の文字の末尾に足す（送らない）。前に見た文字も、足した後の text にする
     public func restore(_ spoken: String) {
+        keys.cancelPendingSubmit()   // ⏎ を押している間に結果が入っても、離した時に確かめていない文字を送らない
         text += spoken
         previous = text
     }

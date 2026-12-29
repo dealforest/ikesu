@@ -293,6 +293,13 @@ import IkesuLink
     }
 
     /// 押し続け・吹き出し・くり返しを、すべて止める（何も打たない）。押していた指の続きも、ここで終わる
+    /// 送信（⏎）を押している間に、欄の文字が変わる時の片付け。押し続けを止め、指を離しても送らない（確かめていない文字を送らないため）
+    public func cancelPendingSubmit() {
+        if pressed?.main == .action(.submit) {
+            cancelHold()
+        }
+    }
+
     private func cancelHold() {
         stopClock()
         pressed = nil
