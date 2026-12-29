@@ -1346,21 +1346,42 @@ import IkesuProtocol
         ])
     }
 
-    /// 目次の「コメント」のボタン: 押しても、PC A・PC B のどちらへも入力の通は出ない（3つの状態のどれでも）。
-    /// 押せたことを確かめてから、通の数を比べる。ボタンの閉包の回数は、ここでは数えない（押した後の動きは DecisionDetailViewTests で見る）
+    /// 目次の「コメント」のボタン（3つの状態）。押すと、目次の移動が1回だけ起きる（飛んだ数の差が1）。
+    /// その後も、押しただけでは PC A・PC B のどちらへも入力の通は出ない。あわせて、その状態での「q」の行き先を見る
     private func checkOutlineButton(_ state: KeyState, _ label: String) async throws {
         pcA.emit(.message(jmsg("snapshot", ["decisions": .array([outlineDecision("k1")])])))
         try await waitFor { self.app.store.items.count == 1 }
-        _ = try await prepare(state)
+        let field = try await prepare(state)
         app.setDecisionsShown(true)
         models.panel.open(id: app.store.items[0].id)
         let shown = await testElementAppears("decisions.outline.comment", in: window)
         XCTAssertNotNil(shown, "\(label): （前提）目次の「コメント」が出ている")
+        let detail = try XCTUnwrap(models.panel.detail)
+        let jumps0 = detail.outlineJumps
         let a0 = inputCount(pcA), b0 = inputCount(pcB)
         let pressed = await testPress("decisions.outline.comment", in: window)
         XCTAssertTrue(pressed, "\(label): 目次の「コメント」を押せる")
+        let jumped = await settle { detail.outlineJumps == jumps0 + 1 }   // 移動が起きたのを、状態を見て待つ
+        XCTAssertTrue(jumped, "\(label): 押したら、目次の移動が1回だけ起きる（飛んだ数 \(detail.outlineJumps - jumps0)）")
         XCTAssertEqual(inputCount(pcA), a0, "\(label): 押した後も、PC A へ入力の通は増えない")
         XCTAssertEqual(inputCount(pcB), b0, "\(label): 押した後も、PC B へ入力の通は増えない")
+
+        // その状態で「q」を1打: 端末を選んでいる → A へ1・B へ0／欄を編集中 → 欄に1文字・PC へ0／編集を終えた直後 → 両方0
+        let qA = qCount(pcA), qB = qCount(pcB)
+        switch state {
+        case .terminalChosen:
+            pressQ()
+            XCTAssertEqual(qCount(pcA) - qA, 1, "\(label): 端末を選んだ後の q は、A へ1打")
+            XCTAssertEqual(qCount(pcB) - qB, 0, "\(label): 端末を選んだ後の q は、B へは届かない")
+        case .editing:
+            let before = try XCTUnwrap(field).text ?? ""
+            pressQ()
+            XCTAssertEqual(try XCTUnwrap(field).text ?? "", before + "q", "\(label): 編集中の q は、欄に1文字入る")
+            XCTAssertEqual(qCount(pcA) + qCount(pcB) - qA - qB, 0, "\(label): 編集中の q は、PC へ届かない")
+        case .editingEnded:
+            pressQ()
+            XCTAssertEqual(qCount(pcA) + qCount(pcB) - qA - qB, 0, "\(label): 編集を終えた直後の q は、両方とも届かない")
+        }
     }
 
     /// 目次のボタン: 端末を選んでいる
