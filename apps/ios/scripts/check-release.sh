@@ -530,6 +530,7 @@ else:
             "supportedModes": 2, "authenticationPolicy": 2, "isAuthPolExplicit": True, "allowedTargets": [{"type": 1}]}
     for k, val in want.items():
         if not same(x.get(k), val): probs.append("%s が %r（想定 %r）" % (k, x.get(k), val))
+    if "outputType" in x: probs.append("outputType がある（戻り値・ダイアログの形。近道には無い）")
     if not same((x.get("title") or {}).get("key"), "判断待ちを開く"): probs.append("題が違う")
     if not same(((x.get("descriptionMetadata") or {}).get("descriptionText") or {}).get("key"), "ikesu の判断待ちの一覧を開きます"):
         probs.append("説明が違う")
@@ -580,7 +581,7 @@ check_7_outside_entries() {
   fi
   out="$(grep -c 'AppShortcut(' "$f" || true)"
   if [ "$out" != 1 ]; then fail 7b "AppShortcut( が1つではない（今: ${out}）"; fi
-  out="$(scan 'Parameter|Entity|Query|AppEnum|Dialog|ReturnsValue|Snippet|donate|Dependency' __none__ "$f")"
+  out="$(scan 'Parameter|Entity|Query|AppEnum|Dialog|ReturnsValue|Snippet|donate|Dependency|extension|dialog' __none__ "$f")"
   if [ -n "$out" ]; then fail 7b "近道のファイルに、引数・戻り値・エンティティ・寄付・依存の語がある"; show_hits "$out"; fi
 
   # 7c: できたアプリの Metadata.appintents（計画 5.3）。近道の形が、実物のとおりか。フォルダが無い・読めない・知らない形は失敗
