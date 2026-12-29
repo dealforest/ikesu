@@ -44,7 +44,7 @@ import XCTest
     return false
 }
 
-/// 押したのにパネルが残った時の手がかり（ごくまれに iPad で起き、原因が分かっていない）。その瞬間の画面と部品の一覧を、試験の結果に残す
+/// 押したのにパネルが残った時の手がかり。その瞬間の画面と部品の一覧を、試験の結果に残す（iPad でまれに残った原因は、これで分かった。AppModel.ui の説明）
 @MainActor private func leavePanelEvidence(_ app: XCUIApplication) {
     XCTContext.runActivity(named: "閉じるを押した後もパネルが残っている") { activity in
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
