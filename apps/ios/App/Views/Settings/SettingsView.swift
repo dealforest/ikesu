@@ -178,6 +178,17 @@ struct SettingsView: View {
                 .foregroundStyle(.primary)
                 .accessibilityIdentifier("settings.keyGuideLink")
             }
+            Section {
+                Toggle("確かめてから送る", isOn: Binding(
+                    get: { settings.voiceConfirmFirst },
+                    set: { settings.setVoiceConfirmFirst($0) }))
+                    .accessibilityIdentifier("settings.voiceConfirm")
+                    .background(TestMark(id: "mark.settings.voiceConfirm"))
+            } header: {
+                Text("声の入力")
+            } footer: {
+                Text("入にすると、話した文字を端末へ打たずに、入力欄に入れます。")
+            }
             Section("鍵の管理") {
                 Button("鍵を作り直す", role: .destructive) { settings.askRegenerate() }
                     .disabled(pairing.inProgress)   // 登録の確認やカメラの画面と、重ねて出さない
