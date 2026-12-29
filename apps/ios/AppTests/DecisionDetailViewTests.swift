@@ -2959,6 +2959,72 @@ import IkesuFeatures
         XCTAssertLessThanOrEqual(rows, 2, "2段以内")
         assertOutlineFramesUsable(frames, window, "3つ・標準")
     }
+
+    // MARK: 写真（目視用。結果の添付に入れ、xcresult から取り出して見る）
+
+    /// 窓の今の姿を、添付に入れる（試験の結果を残すため。判定には使わない）
+    private func attachShot(_ name: String, _ window: UIWindow) {
+        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let attachment = XCTAttachment(image: image)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    /// 写真の1枚: 押す前の姿を入れ、「コマンド」を押した後の姿と、その見出しの位置（スクロールの見えている所の上からの距離）を見る
+    private func outlinePhoto(_ name: String, _ item: JSONValue, _ kinds: [String], category: UIContentSizeCategory, press: String?) async throws {
+        let (app, _, _, panel, voice) = try await fixture([item])
+        panel.open(id: app.store.items[0].id)
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice).frame(width: 380, height: 812), category: category)
+        defer { window.isHidden = true }
+        _ = await outlineFrames(window, kinds: kinds)
+        attachShot("\(name)-before", window)
+        guard let press else { return }
+        let pressed = await testPress("decisions.outline.\(press)", in: window)
+        XCTAssertTrue(pressed, "\(name): 目次の「\(press)」を押せる")
+        // 動きが終わって位置が落ち着くまで待つ（決まった時間の sleep ではなく、状態を見て待つ）
+        let unit = try XCTUnwrap(findMarks("mark.decisions.unit.line", in: window).first, "コマンドの行")
+        let scroll = try XCTUnwrap(enclosingScrollView(unit), "外側の UIScrollView")
+        var last: CGFloat = -1
+        var stable = 0
+        for _ in 0..<250 where stable < 5 {
+            let now = unit.convert(unit.bounds, to: scroll).minY - scroll.bounds.minY
+            stable = now == last ? stable + 1 : 0
+            last = now
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        attachShot("\(name)-after-\(press)", window)
+        // 判定はしない。押した後の見出しの位置（上からの距離）を結果に残す（目視と報告のため）
+        let note = XCTAttachment(string: "\(name) 押した後、コマンドの見出しの上からの距離 = \(Int(last)) pt")
+        note.name = "\(name)-offset"
+        note.lifetime = .keepAlways
+        add(note)
+    }
+
+    private func enclosingScrollView(_ view: UIView) -> UIScrollView? {
+        var ancestor = view.superview
+        while let current = ancestor, !(current is UIScrollView) { ancestor = current.superview }
+        return ancestor as? UIScrollView
+    }
+
+    func testPhotoFiveStandardBeforeAndAfterCommand() async throws {
+        try await outlinePhoto("five-std", longItem("d0", media: true), ["warning", "command", "media", "options", "comment"], category: .large, press: "command")
+    }
+
+    func testPhotoFiveLargestBeforeAndAfterCommand() async throws {
+        try await outlinePhoto("five-max", longItem("d0", media: true), ["warning", "command", "media", "options", "comment"], category: .accessibilityExtraExtraExtraLarge, press: "command")
+    }
+
+    func testPhotoThreeStandard() async throws {
+        try await outlinePhoto("three-std", threeItem("d0"), ["warning", "options", "comment"], category: .large, press: nil)
+    }
+
+    func testPhotoThreeLargest() async throws {
+        try await outlinePhoto("three-max", threeItem("d0"), ["warning", "options", "comment"], category: .accessibilityExtraExtraExtraLarge, press: nil)
+    }
+
 }
 
 /// 縮小の作り物: 試験が、終わる時を決める（hold で止め、release で進める）。作った画像の印を、データごとに覚える。作った画像は試験の間ずっと持つ（印の番号が、解放の後に再利用されないように）
