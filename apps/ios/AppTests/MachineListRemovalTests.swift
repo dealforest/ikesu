@@ -186,7 +186,7 @@ import IkesuProtocol
     }
 
     /// 0台になったら、行は残らず、設定の行だけが残る（一覧は開いたまま）
-    func testZeroPCsLeavesOnlyTheSettingsRow() async throws {
+    func testZeroPCsShowsTheEmptyLineAndTheGear() async throws {
         let settings = SettingsModel(app: app)
         let window = try mountSheet(settings)
         defer { window.isHidden = true }
@@ -203,10 +203,35 @@ import IkesuProtocol
         XCTAssertTrue(aGone, "PC a の行が消える")
         let bGone = await waitGone(rowMark("PC b"), in: window)
         XCTAssertTrue(bGone, "PC b の行が消える")
-        let settingsRow = await testElementAppears("screen.settings", in: window)
-        XCTAssertNotNil(settingsRow, "0台でも、設定の行は出る")
+        let emptyLine = await waitShown("mark.screen.machines.empty", in: window)
+        XCTAssertTrue(emptyLine, "0台では、まだ登録した PC はありませんの1行が出る")
+        let gear = await testElementAppears("screen.settings", in: window)
+        XCTAssertNotNil(gear, "0台でも、題の帯の設定（歯車）は出る")
         let open = await waitShown("mark.screen.machines", in: window)
         XCTAssertTrue(open, "一覧は開いたまま")
+    }
+
+    /// 題の帯の「設定」（歯車）: 押すと設定が開き、一覧は閉じる。開く時に出ていた外すの確認も消える（閉じた後に残らない）
+    func testGearOpensSettingsAndDropsThePrompt() async throws {
+        let settings = SettingsModel(app: app)
+        app.setMachineListShown(true)
+        let window = try mountForTest(ListHost(app: app, screen: ScreenModel(app: app), settings: settings,
+                                               input: InputLineModel(app: app, keys: ExtraKeysModel(app: app)),
+                                               voice: VoiceModel(app: app)))
+        defer { window.isHidden = true }
+        let shown = await waitShown(rowMark("PC a"), in: window)
+        XCTAssertTrue(shown, "前提: 一覧が出ている")
+
+        settings.askRemove(id: "a")
+        XCTAssertNotNil(settings.removal, "前提: 外すの確認が出ている")
+        // 歯車の押し方（accessibilityActivate）は、題の帯の項目では効かないため、押した時の動き（app.openSettings()）を直接呼ぶ。実際の押しは E2E で見る
+        app.openSettings()
+        let opened = await waitState(3) { app.ui.showSettings }
+        XCTAssertTrue(opened, "設定が開く")
+        let closed = await waitState(3) { !app.ui.showMachines }
+        XCTAssertTrue(closed, "一覧は閉じる")
+        let dropped = await waitState(3) { settings.removal == nil }
+        XCTAssertTrue(dropped, "開く時に、外すの確認を消す（閉じた後に残らない）")
     }
 
     /// 保存できなかった外す: この一覧を開いてからの失敗だけ、一覧の上に出る。開く前に出ていた文は見せない。次の「外す」で消える
