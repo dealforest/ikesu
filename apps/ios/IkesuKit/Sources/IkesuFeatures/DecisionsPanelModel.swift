@@ -68,7 +68,11 @@ import IkesuLink
         if unconnected == total { return "まだ判断待ちを確認できません" }
         return "接続済みの PC に\n判断待ちはありません"   // 途中で折れないよう、切れ目を決めて置く
     }
-    public private(set) var detail: DecisionDetailModel?
+    public private(set) var detail: DecisionDetailModel? {   // 書き換えてから知らせる（理由は AppModel.ui）
+        get { access(keyPath: \.detail); return detailNow }
+        set { detailNow = newValue; withMutation(keyPath: \.detail) {} }
+    }
+    @ObservationIgnored private var detailNow: DecisionDetailModel?
     /// 巡回（U2）。始めた時の候補を、その時の一覧の順で持つ。後から足さない。index は今の位置。running は、巡回中か（戻るで false になり、続きで true に戻る）
     public struct Tour: Equatable, Sendable { public var ids: [String]; public var index: Int; public var running: Bool }
     /// 一覧の上のボタン: 始める（候補が2件以上）・中断中の続き（残りの候補が1件以上）

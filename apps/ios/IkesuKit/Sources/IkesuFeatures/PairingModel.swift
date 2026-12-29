@@ -17,14 +17,19 @@ public enum PairingCopy {
 
     // 強い参照でよい: AppModel と、このモデルは、どちらもアプリの終わりまで生きる（register で互いに持ち合うので、試験の中でも解放されない）
     @ObservationIgnored let app: AppModel
-    public private(set) var step: Step = .idle {
-        didSet {   // 理由（失敗・許可の案内・使えない）に入るたびに数える。同じ理由で続けて失敗しても進む（画面は、この数が変わるたびに理由へ送る）
-            switch step {
+    public private(set) var step: Step {   // 書き換えてから知らせる（理由は AppModel.ui）
+        get { access(keyPath: \.step); return stepNow }
+        set {
+            stepNow = newValue
+            withMutation(keyPath: \.step) {}
+            // 理由（失敗・許可の案内・使えない）に入るたびに数える。同じ理由で続けて失敗しても進む（画面は、この数が変わるたびに理由へ送る）
+            switch newValue {
             case .failed, .unavailable, .cameraDenied: reasonNumber += 1
             default: break
             }
         }
     }
+    @ObservationIgnored private var stepNow: Step = .idle
     /// 理由が出た回数。読み取りの途中・成功・やめるでは進まない
     public private(set) var reasonNumber = 0
     /// 読み取りの準備（qr.prepare()）を待っている間の印。画面が見る（step はまだ変えない）

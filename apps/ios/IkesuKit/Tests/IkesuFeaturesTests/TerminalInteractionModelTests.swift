@@ -326,6 +326,17 @@ final class TerminalGesturesTests: XCTestCase {
         try await waitFor { r.w.key.signing.calls == signs + 1 }   // 対照: 頼めば認証が始まる状態だった
     }
 
+    /// メニューとペインの文字は、変わった知らせが届いた時には、もう新しい値（閉じたメニューが画面に残らない。valueWhenNotified の説明）
+    func testMenuAndPaneTextAreNewWhenNotified() async throws {
+        let r = try await rig()
+        let m = r.m
+        XCTAssertEqual(valueWhenNotified({ m.menu != nil }, change: { m.longPress(col: 2, row: 1) }), true, "メニューを出す")
+        XCTAssertEqual(valueWhenNotified({ m.menu != nil }, change: { m.dismissMenu() }), false, "メニューを閉じる")
+        m.longPress(col: 2, row: 1)
+        XCTAssertEqual(valueWhenNotified({ m.paneText != nil }, change: { m.choose(.paneText) }), true, "ペインの文字を出す")
+        XCTAssertEqual(valueWhenNotified({ m.paneText != nil }, change: { m.closePaneText() }), false, "ペインの文字を閉じる")
+    }
+
     func testRefusedPCItemsSendNothingShowNoToastAndCloseTheMenu() async throws {
         // 偽の接続は、送ろうとした通を sent に記録し、setAccepts(false) の間は false を返す（届いていない）。届いた通は、数えない
         let r = try await rig()

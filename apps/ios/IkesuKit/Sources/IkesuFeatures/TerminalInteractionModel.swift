@@ -21,9 +21,17 @@ import IkesuLink
         app.register(selection: self)
     }
 
-    public private(set) var menu: Menu?
+    public private(set) var menu: Menu? {   // 書き換えてから知らせる（理由は AppModel.ui）
+        get { access(keyPath: \.menu); return menuNow }
+        set { menuNow = newValue; withMutation(keyPath: \.menu) {} }
+    }
+    @ObservationIgnored private var menuNow: Menu?
     public struct PaneText: Equatable, Sendable { public let joined: String; public let raw: String }   // joined = 折り返しを戻した文字（選べる文字と「すべてコピー」）。raw = 元の行（「元のままコピー」）
-    public private(set) var paneText: PaneText?
+    public private(set) var paneText: PaneText? {   // 書き換えてから知らせる（理由は AppModel.ui）
+        get { access(keyPath: \.paneText); return paneTextNow }
+        set { paneTextNow = newValue; withMutation(keyPath: \.paneText) {} }
+    }
+    @ObservationIgnored private var paneTextNow: PaneText?
     /// pasteboard へ。閉じない
     public func copyPaneText(raw: Bool) {
         guard let p = paneText else { return }

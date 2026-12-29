@@ -8,8 +8,21 @@ import IkesuLink
 @MainActor @Observable public final class AppModel {
     @ObservationIgnored public let deps: Dependencies   // 後のモデルが、境界（pasteboard・urls・speech・qr・preferences・clock など）をここから取る
     public private(set) var machines: [Machine] = []   // sources と decisions の写しは持たない。画面は connections.sources と store.items を直接読む
-    public private(set) var covered: Bool = true   // 覆いを出すか。**初めは true**。外すのは「前面にいる・収録中でないと分かっている」ときだけ（判定は Lifecycle.shouldCover の1つ）
-    public var ui = UIState()   // 開いている判断待ち・ビューア・登録の途中は、ここに持たない（それぞれのモデル（詳細・ビューア・登録）が持ち、自分の sweep で片付ける）
+    /// 覆いを出すか。**初めは true**。外すのは「前面にいる・収録中でないと分かっている」ときだけ（判定は Lifecycle.shouldCover の1つ）
+    public private(set) var covered: Bool {   // 書き換えてから知らせる（理由は ui）
+        get { access(keyPath: \.covered); return coveredNow }
+        set { coveredNow = newValue; withMutation(keyPath: \.covered) {} }
+    }
+    @ObservationIgnored private var coveredNow: Bool = true
+    /// 開いている判断待ち・ビューア・登録の途中は、ここに持たない（それぞれのモデル（詳細・ビューア・登録）が持ち、自分の sweep で片付ける）。
+    /// **値を先に書き換えてから、変わった事を知らせる**（@Observable の素の形は、知らせが先）。SwiftUI は、知らせを受けたその場で、
+    /// たまっていた描き直しを片付ける事がある（iPadOS 27 で実測）。知らせが先だと、書き換える前の値で描いて知らせを使い切り、閉じたパネルが
+    /// 画面に残って「閉じる」も効かなくなる。画面を出し入れする値（詳細・ビューア・端末のメニュー・登録の段階・覆い）は、どれもこの形で持つ
+    public var ui: UIState {
+        get { access(keyPath: \.ui); return uiNow }
+        set { uiNow = newValue; withMutation(keyPath: \.ui) {} }
+    }
+    @ObservationIgnored private var uiNow = UIState()
     public let store: DecisionStore
     /// 「10分後に知らせる」の状態（作るのは、ここだけ）
     @ObservationIgnored public private(set) lazy var reminders = ReminderModel(app: self)
