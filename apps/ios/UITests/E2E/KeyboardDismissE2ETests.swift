@@ -148,4 +148,62 @@ final class KeyboardDismissE2ETests: E2ECase {
         XCTAssertTrue(waitGone(app.keyboards.firstMatch, timeout: 10), "設定の一覧をなぞっても、キーボードが閉じない")
         XCTAssertTrue(((link.value as? String) ?? "").contains("abc"), "閉じた後、欄の文字が残っていない")
     }
+
+    /// PC の命令をペインで打つ（pane-run。Enter で実行される）
+    private func paneRun(_ id: String, _ command: String, file: StaticString = #filePath, line: UInt = #line) throws {
+        let r = try bridge.run(["pane-run", "A", id, command])
+        XCTAssertEqual(r.rc, 0, "pane-run が失敗: \(r.err)", file: file, line: line)
+    }
+
+    /// ファイルに届いたホイールの数（ESC [ < の並び。無ければ 0）
+    private func wheelCount(_ file: String) -> Int {
+        (pcText("A", file) ?? "").components(separatedBy: "\u{1B}[<").count - 1
+    }
+
+    /// 下のペインの中をなぞる。途中で一度止まり（指は離さない）、長めに上へなぞる。二回に分けると、閉じた後の続きも見られる
+    private func dragLowerPane(_ app: XCUIApplication, fromY: CGFloat, distance: CGFloat) {
+        let terminal = element(app, "screen.terminal")
+        let start = terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: fromY))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -distance / 2)), withVelocity: .slow, thenHoldForDuration: 0.6)
+        let middle = terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: fromY - distance / 2 / max(terminal.frame.height, 1)))
+        middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: -distance / 2)), withVelocity: .slow, thenHoldForDuration: 0.3)
+    }
+
+    /// (e) 上下に分けたペイン: キーボードが出ている時に、下のペインをなぞると、ホイールは下のペインだけに届く。閉じて大きさが変わった後の、2回目のなぞりも同じ
+    func testSplitPaneWheelGoesToTheLowerPaneOnly() throws {
+        let app = try startRegistered()
+        let split = try bridge.run(["pane-split", "A"])
+        XCTAssertEqual(split.rc, 0, "pane-split が失敗: \(split.err)")
+        let parts = split.out.split(separator: "\n").reduce(into: [String: String]()) { dict, row in
+            let kv = row.split(separator: "=", maxSplits: 1).map(String.init)
+            if kv.count == 2 { dict[kv[0]] = kv[1] }
+        }
+        let upper = try XCTUnwrap(parts["upper"], "上のペインの番号が無い: \(split.out)")
+        let lower = try XCTUnwrap(parts["lower"], "下のペインの番号が無い: \(split.out)")
+        // ホイールを受けて、ファイルに書く（マウスの報告を開いて、cat が生の入力を受ける）
+        try paneRun(upper, "stty -icanon -echo; printf '\\033[?1000h\\033[?1006h'; cat > ~/kb-up.txt")
+        try paneRun(lower, "stty -icanon -echo; printf '\\033[?1000h\\033[?1006h'; cat > ~/kb-low.txt")
+        XCTAssertTrue(waitUntil(within: 20) { self.pcText("A", "kb-low.txt") != nil && self.pcText("A", "kb-up.txt") != nil },
+                      "下と上のペインで cat が始まらない")
+
+        let input = element(app, "screen.input")
+        input.tap()
+        input.typeText("keep")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "キーボードが出ない")
+        let terminal = element(app, "screen.terminal")
+        let shownHeight = terminal.frame.height
+
+        dragLowerPane(app, fromY: 0.8, distance: 200)
+        XCTAssertTrue(waitUntil(within: 20) { self.wheelCount("kb-low.txt") > 0 }, "下のペインに、ホイールが届かない")
+        XCTAssertEqual(wheelCount("kb-up.txt"), 0, "上のペインに、下をなぞった分のホイールが入った")
+        XCTAssertTrue(waitGone(app.keyboards.firstMatch, timeout: 10), "なぞっても、キーボードが閉じない")
+        XCTAssertTrue(waitUntil(within: 15) { terminal.frame.height > shownHeight }, "閉じた後も、端末が広がらない")
+        photo("kb-e-1-after-first-drag")
+
+        let lowAfterFirst = wheelCount("kb-low.txt")
+        dragLowerPane(app, fromY: 0.8, distance: 200)
+        XCTAssertTrue(waitUntil(within: 20) { self.wheelCount("kb-low.txt") > lowAfterFirst }, "大きさが変わった後の、2回目のなぞりが下のペインに届かない")
+        XCTAssertEqual(wheelCount("kb-up.txt"), 0, "2回目のなぞりが上のペインに入った")
+        photo("kb-e-2-after-second-drag")
+    }
 }
