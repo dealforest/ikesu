@@ -44,4 +44,10 @@ final class KeyGuideTests: XCTestCase {
         XCTAssertEqual(HardwareKeyMap.bytes(usage: 55, characters: "UIKeyInputEscape", charactersIgnoringModifiers: ".", mods: [], cursorApp: false),
                        KeyBytes.code(.escape, mods: [], cursorApp: false))
     }
+
+    /// 表の「入力欄を編集している間の Ctrl+Tab → PC へ届く」: 外付けの Ctrl+Tab は、Ctrl 付きの Tab として PC へ行く（入力欄の転送は、App/ の ForwardedTab が Ctrl だけの時に通す）。Return の行は InputLineModelTests の testSubmitEmptySendsExactlyOneEnter が見る
+    func testHardwareCtrlTabReachesThePcAsCtrlTab() {
+        XCTAssertEqual(HardwareKeyMap.bytes(usage: 43, characters: "\t", charactersIgnoringModifiers: "\t", mods: .ctrl, cursorApp: false),
+                       KeyBytes.code(.tab, mods: .ctrl, cursorApp: false))
+    }
 }
