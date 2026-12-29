@@ -59,15 +59,16 @@ import IkesuLink
 
     // MARK: 画面
 
-    private func mount(size: DynamicTypeSize = .large) async throws {
+    private func mount(size: DynamicTypeSize = .large, width: CGFloat = 390, height: CGFloat = 700, compact: Bool = false) async throws {
         let m = models!
         let screen = ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
                                 files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
                                 touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
         window = try mountForTest(VStack(spacing: 0) {
             screen
-                .frame(width: 390, height: 700)
+                .frame(width: width, height: height)
                 .environment(\.dynamicTypeSize, size)
+                .environment(\.verticalSizeClass, compact ? .compact : .regular)
         }.ignoresSafeArea())
         let found = await testMarkAppears("mark.screen.lower", in: window)
         _ = try XCTUnwrap(found, "前提: 下の重ねが出ている")
@@ -90,6 +91,37 @@ import IkesuLink
         try await mount()
         let absent = await testMarkDisappears("mark.screen.voice.spoken", in: window)
         XCTAssertTrue(absent, "欄に入る短い文は、重ねに出さない")
+    }
+
+    /// 欄の文字全部で測る: 書きかけが長い所へ短い声を足すと、足した文は欄の外に隠れるので、重ねに出す（足した文だけで決めると、どこにも見えない）
+    func testShortSpeechIsShownWhenTheTypedTextFillsTheField() async throws {
+        models.input.text = String(repeating: "書きかけ", count: 5)
+        models.input.restore("はい")
+        try await mount()
+        let shown = await testMarkAppears("mark.screen.voice.spoken", in: window)
+        XCTAssertEqual(shown?.accessibilityLabel, "はい", "欄の文字全部が入らないので、足した「はい」を出す")
+    }
+
+    /// 書きかけが短く、欄に全部見えているなら、短い声も出さない
+    func testShortSpeechIsNotShownWhenTheWholeLineFits() async throws {
+        models.input.text = "書き"
+        models.input.restore("はい")
+        try await mount()
+        let absent = await testMarkDisappears("mark.screen.voice.spoken", in: window)
+        XCTAssertTrue(absent, "欄の文字全部が入るなら、重ねに出さない")
+    }
+
+    /// 低い横向き（高さ 178）では、全文の重ねが2行を超えない（1行へ下がるのも可）。端末の下の行を大きく隠さない
+    func testSpokenOverlayStaysWithinTwoLinesOnLowLandscape() async throws {
+        models.input.restore(String(repeating: "長い声の文", count: 30))
+        let line = UIFont.preferredFont(forTextStyle: .footnote).lineHeight
+        for height in [178.0, 260, 340] {
+            window?.isHidden = true
+            try await mount(size: .large, width: 750, height: height, compact: true)
+            let shown = await testMarkAppears("mark.screen.voice.spoken", in: window)
+            let view = try XCTUnwrap(shown, "前提: 全文が出ている（高さ \(height)）")
+            XCTAssertLessThanOrEqual(view.bounds.height, line * 2.5 + 8, "高さ \(height): 重ねは2行まで（2行と3行の間に境目を置く。上下の余白 8 を含む）")
+        }
     }
 
     /// 録音を始めて途中の文字が出ると、全文の目印は替わる（途中の文字が先）

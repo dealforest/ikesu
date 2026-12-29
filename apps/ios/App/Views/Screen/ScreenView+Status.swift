@@ -41,8 +41,11 @@ extension ScreenView {
     /// 途中の文字と送っている間の文（候補は残りの高さで選ぶ。入らない候補は下へ行くほど先に落とす。最後は何も出さない候補）
     @ViewBuilder private var lowerLines: some View {
         if files.progress == nil {
-            // 送っている間の文が無い時は、途中の文字だけを出す（入らなくても、落とさない）
-            VStack(spacing: 0) { upperLine(lines: 3) }
+            // 送っている間の文が無い時: 低い場所は2行まで、ほかは3行まで。残りの高さが足りなければ1行へ下がる（途中の文字は、1行の候補で落とさない）
+            ViewThatFits(in: .vertical) {
+                VStack(spacing: 0) { upperLine(lines: lowArea ? 2 : 3) }
+                VStack(spacing: 0) { upperLine(lines: 1) }
+            }
         } else {
             ViewThatFits(in: .vertical) {
                 VStack(spacing: 0) { upperLine(lines: 1); progressLine(lines: 2) }
@@ -64,7 +67,7 @@ extension ScreenView {
 
     /// 声で足した全文。欄に全部見えている時は出さない（欄の幅が、まだ分からない時も出さない）
     @ViewBuilder private func spokenLine(lines: Int) -> some View {
-        if let spoken = input.lastSpoken, inputWidth > 0, !spokenFits(spoken) {
+        if let spoken = input.lastSpoken, inputWidth > 0, !spokenFits() {
             Text(verbatim: spoken)
                 .font(.footnote)
                 .lineLimit(lines)
@@ -80,10 +83,10 @@ extension ScreenView {
         }
     }
 
-    /// 欄と同じ大きさの段階で、声の全文が欄に1行で入るか（欄の clamp は bottomArea と同じ）
-    private func spokenFits(_ text: String) -> Bool {
+    /// 欄と同じ大きさの段階で、欄の文字全部（書きかけ＋声の文）が1行で入るか（欄の clamp は bottomArea と同じ）。足した文だけでは測らない（書きかけが長いと、足した文が欄の外に隠れるため）
+    private func spokenFits() -> Bool {
         let limit = lowArea ? DynamicTypeSize.accessibility1 : .accessibility5
-        return SpokenLineFit.fits(text, fieldWidth: inputWidth, category: SpokenLineFit.category(min(fieldTypeSize, limit)))
+        return SpokenLineFit.fits(input.text, fieldWidth: inputWidth, category: SpokenLineFit.category(min(fieldTypeSize, limit)))
     }
 
     /// 途中の文字（録音中の文）。下の端の重ねの一番上
