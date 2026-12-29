@@ -22,3 +22,15 @@ func TestParseMeminfo(t *testing.T) {
 		t.Fatalf("memory without MemAvailable = %d%%", *got)
 	}
 }
+
+func TestParseLoadavg(t *testing.T) {
+	got := parseLoadavg("9.60 8.40 7.12 2/512 12345\n")
+	if got == nil || *got != 9.6 {
+		t.Fatalf("load = %v, want 9.6", got)
+	}
+	for _, bad := range []string{"", "not-a-number 0.1 0.2", "-1.0 0.1 0.2", "NaN 0.1 0.2", "Inf 0.1 0.2"} {
+		if got := parseLoadavg(bad); got != nil {
+			t.Fatalf("parseLoadavg(%q) = %v, want nil", bad, *got)
+		}
+	}
+}
