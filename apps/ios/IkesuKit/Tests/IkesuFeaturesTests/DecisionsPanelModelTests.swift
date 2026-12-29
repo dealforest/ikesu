@@ -2629,19 +2629,19 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         XCTAssertEqual(w.reminders.calls.filter { $0 == "prepare" }.count, 0, "一覧から消えた質問には、予約しない")
     }
 
-    /// V4: 「ほかの窓口で回答されました」の直後（まだ一覧にある）は、押せば prepare を1回呼ぶ。次の一覧で、その予約は消える
-    @MainActor func testV4RemindAfterAnsweredElsewhereWhileStillListedPreparesOnce() async throws {
+    /// V4: 「ほかの窓口で回答されました」の結果で、開いていた詳細は閉じる（巡回の決まり）。閉じた詳細からは、一覧にまだあっても prepare を呼ばない
+    @MainActor func testV4RemindAfterAnsweredElsewhereClosesTheDetailAndPreparesNothing() async throws {
         let (app, w, link, panel) = try await panelFixture([decision("d1"), decision("d2")])
         let d = try openDetail(panel, "A~d1")
         answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered_elsewhere")])))
-        try await waitLine(#line) { d.status == .idle }
+        try await waitLine(#line) { panel.detail == nil }
         XCTAssertTrue(app.store.ids.contains("A~d1"), "（前提）まだ一覧にある")
+        XCTAssertFalse(d.isCurrent, "（前提）閉じた詳細は今の詳細ではない")
         d.remindTapped()
-        try await waitLine(#line) { w.reminders.calls.filter { $0 == "prepare" }.count == 1 }
-        XCTAssertEqual(w.reminders.calls.filter { $0 == "prepare" }.count, 1, "まだ一覧にあれば、押すと prepare を1回呼ぶ")
-        w.reminders.resolveAll()
+        await settleTasks()
+        XCTAssertEqual(w.reminders.calls.filter { $0 == "prepare" }.count, 0, "閉じた詳細からは prepare を呼ばない")
     }
 
     /// V4: 送信中（一覧にある）は、押せば prepare を1回呼ぶ
@@ -2777,6 +2777,65 @@ private extension JSONValue {
         let (app, w, link, panel) = try await panelFixture((1...n).map { decision("d\($0)") })
         app.setDecisionsShown(true)
         return (app, w, link, panel)
+    }
+
+    /// 巡回の試験の中で、PC へ出た通の数（pcSentCount と同じ数え方）
+    private func tourSentToPC(_ link: FakeLink) -> Int {
+        ["answer", "later", "screen_input", "screen_file", "operate", "shown"].reduce(0) { $0 + count(link, $1) }
+    }
+
+    /// 巡回 (a): 1件目で「10分後」を押しても、詳細と巡回の位置は変わらず、PC へは何も出ない
+    @MainActor func testTourRemindOnFirstItemKeepsDetailAndPosition() async throws {
+        let (app, w, link, panel) = try await fixture(3)
+        panel.startTour()
+        let d = try XCTUnwrap(panel.detail)
+        let before = tourSentToPC(link)
+        d.remindTapped()
+        try await waitLine(#line) { w.reminders.calls.contains("prepare") }
+        w.reminders.replyPrepare(0, .allowed(summaryOn: false))
+        try await waitLine(#line) { w.reminders.calls.contains("add") }
+        w.reminders.acceptAdd(0)
+        w.reminders.replyAdd(0, true)
+        try await waitLine(#line) { app.reminders.isSet(for: "A~d1") }
+        XCTAssertTrue(panel.detail === d, "詳細は同じまま")
+        XCTAssertEqual(panel.tour?.index, 0, "巡回の位置は1件目のまま")
+        XCTAssertEqual(panel.tour?.running, true, "巡回は走ったまま")
+        XCTAssertEqual(tourSentToPC(link), before, "PC へは何も出ない")
+    }
+
+    /// 巡回 (b): 1件目に予約してから答えると、その予約は消え、巡回は2件目へ進む
+    @MainActor func testTourRemindThenAnswerFirstEndsTheReminderAndOpensNext() async throws {
+        let (app, w, link, panel) = try await fixture(3)
+        panel.startTour()
+        let d = try XCTUnwrap(panel.detail)
+        d.remindTapped()
+        try await waitLine(#line) { w.reminders.calls.contains("prepare") }
+        w.reminders.replyPrepare(0, .allowed(summaryOn: false))
+        try await waitLine(#line) { w.reminders.calls.contains("add") }
+        w.reminders.acceptAdd(0)
+        w.reminders.replyAdd(0, true)
+        try await waitLine(#line) { app.reminders.isSet(for: "A~d1") }
+        answerWithDefault(d)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered")])))
+        try await waitLine(#line) { panel.detail?.decisionId == "A~d2" }
+        XCTAssertFalse(app.reminders.isSet(for: "A~d1"), "答えた質問の予約は消える")
+        XCTAssertEqual(panel.tour?.index, 1, "巡回は2件目へ")
+        XCTAssertEqual(panel.tour?.running, true)
+    }
+
+    /// 巡回 (c): 巡回の途中で通知の「開く」が来ても、パネルが出ているので何も起きず、巡回も止まらない
+    @MainActor func testTourOutsideOpenWhileShownChangesNothing() async throws {
+        let (app, _, link, panel) = try await fixture(3)
+        panel.startTour()
+        let d = try XCTUnwrap(panel.detail)
+        let tourBefore = panel.tour
+        let before = tourSentToPC(link)
+        app.requestDecisionsFromOutside()
+        XCTAssertTrue(panel.detail === d, "詳細は同じまま")
+        XCTAssertEqual(panel.tour, tourBefore, "巡回の位置と running は変わらない")
+        XCTAssertTrue(app.ui.showDecisions, "パネルは出たまま")
+        XCTAssertEqual(tourSentToPC(link), before, "PC へは何も出ない")
     }
 
     // 各順の試験（表の行の順）
