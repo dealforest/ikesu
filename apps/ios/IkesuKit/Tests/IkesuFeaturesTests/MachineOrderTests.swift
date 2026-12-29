@@ -88,6 +88,18 @@ final class MachineOrderTests: XCTestCase {
         XCTAssertEqual(app.machines.map(\.id), ["B", "C", "A"])
     }
 
+    /// 並べ替えの後に起動し直すと、一覧の一番上の PC が最初に選ばれる（つながりが無い時は、一覧の最初）
+    @MainActor func testAfterMoveRelaunchSelectsTheTopPC() async throws {
+        let (app, w) = try await threeMachines()
+        try app.moveMachines(fromOffsets: IndexSet(integer: 2), toOffset: 0)   // C を一番上へ
+        XCTAssertEqual(app.machines.map(\.id), ["C", "A", "B"], "前提: C が一番上")
+        try? w.key.reset()
+        let again = AppModel(w.deps())
+        again.start()
+        XCTAssertEqual(again.machines.map(\.id), ["C", "A", "B"], "起動し直しても、並びは同じ")
+        XCTAssertEqual(again.screen.source, "C", "起動し直すと、一番上の PC が選ばれる")
+    }
+
     /// 1台だけの時は、動かしても順番は変わらず、保存もしない
     @MainActor func testOneMachineCannotMove() async throws {
         let (app, w) = startedApp()

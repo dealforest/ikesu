@@ -347,10 +347,15 @@ final class S15SettingsTests: E2ECase {
         let moved = waitUntil(within: 10) { rowB.frame.minY < rowA.frame.minY }
         XCTAssertTrue(moved, "長押しして動かすと、B が A より上に替わらない")
         XCTAssertTrue(first.descendants(matching: .any)["screen.machines.close"].isHittable, "動かした後に、一覧が閉じた")
+        // 上の行（B）を下へ動かす（A の位置へ）。短いシートのまま、一覧は閉じない
+        let rowTop = first.descendants(matching: .any)["screen.machine.B"]
+        rowTop.press(forDuration: 1.0, thenDragTo: rowA)
+        XCTAssertTrue(waitUntil(within: 10) { rowA.frame.minY < rowB.frame.minY }, "上の行を下へ動かすと、A が上へ戻らない")
+        XCTAssertTrue(first.descendants(matching: .any)["screen.machines.close"].isHittable, "下へ動かした後に、一覧が閉じた")
         first.buttons["screen.machines.close"].tap()
         XCTAssertTrue(waitHittable(machine, timeout: 10), "一覧を閉じた後に、PC 名が出ない")
         XCTAssertEqual(machine.label.filter { $0 != " " }, "A▾", "並べ替えで、今見ている PC が替わった: \(machine.label)")
-        // 開き直しても、順番は同じ（保存されている）
+        // 開き直しても、順番は同じ（保存されている）。一番上の A が、起動の時に選ばれる
         first.terminate()
         let app = XCUIApplication()
         app.launchEnvironment["IKESU_HOOK_DIR"] = f.hooksDirectory.path
@@ -358,11 +363,18 @@ final class S15SettingsTests: E2ECase {
         waitForScreenReady(app)
         let machine2 = app.descendants(matching: .any)["screen.machine"]
         XCTAssertTrue(waitHittable(machine2, timeout: 10), "開き直した後に、PC 名が押せない")
+        XCTAssertEqual(machine2.label.filter { $0 != " " }, "A▾", "起動し直すと、一番上の A が選ばれる: \(machine2.label)")
         machine2.tap()
         let rowA2 = app.descendants(matching: .any)["screen.machine.A"]
         let rowB2 = app.descendants(matching: .any)["screen.machine.B"]
         XCTAssertTrue(waitHittable(rowB2, timeout: 10), "開き直した後の一覧に B が出ない")
-        XCTAssertLessThan(rowB2.frame.minY, rowA2.frame.minY, "開き直すと、順番が元に戻った")
+        XCTAssertLessThan(rowA2.frame.minY, rowB2.frame.minY, "開き直すと、順番が保存のとおり（A が上）")
+        // 歯車は、丸の端の方（中心から 18pt 外）を押しても開く
+        let gear = app.descendants(matching: .any)["screen.settings"]
+        XCTAssertTrue(waitHittable(gear, timeout: 10), "歯車が押せない")
+        let w = gear.frame.width
+        gear.coordinate(withNormalizedOffset: CGVector(dx: (w / 2 + 18) / w, dy: 0.5)).tap()
+        XCTAssertTrue(waitHittable(app.descendants(matching: .any)["settings.close"], timeout: 10), "中心から18pt外を押しても、設定が開かない")
     }
 
     /// 一覧の中の物を見えるまで送る（UITests/Shared の関数だけを使う）
