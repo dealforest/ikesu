@@ -184,6 +184,24 @@ final class AppSourceRulesTests: XCTestCase {
         XCTAssertTrue(forbiddenNotificationWords.contains { "content.title = \"x\"".contains($0) }, "見逃している: .title")
     }
 
+    /// I1（近道）: AppIntents を使うのは App/Intents/OpenDecisionsIntent.swift だけ。そのファイルの宣言は、ちょうど2つ（近道の本体と、割り当て）。
+    /// 引数・戻り値・問い合わせ・エンティティ・ダイアログ・寄付・依存を持たない。AppShortcut は1つ
+    func testI1OpenDecisionsIntentIsTheOnlyAppIntentsFile() throws {
+        let intentFile = "App/Intents/OpenDecisionsIntent.swift"
+        let sources = try fullSources()
+        for source in sources where source.path != intentFile {
+            for word in ["AppIntents", "AppIntent", "AppShortcutsProvider", "AppShortcut"] where containsWord(word, in: source.text) {
+                XCTFail("\(source.path): 近道の語 \(word) がある（計画 5.2: AppIntents を使うのは OpenDecisionsIntent.swift だけ）")
+            }
+        }
+        let text = try XCTUnwrap(sources.first { $0.path == intentFile }?.text, "（前提）近道のファイルがある")
+        XCTAssertEqual(declaredTypeNames(text), ["IkesuShortcuts", "OpenDecisionsIntent"], "宣言はちょうど2つ")
+        XCTAssertEqual(occurrences(of: "AppShortcut(", in: text), 1, "AppShortcut は1つ")
+        for word in ["Parameter", "Entity", "Query", "AppEnum", "Dialog", "ReturnsValue", "Snippet", "donate", "Dependency"] where containsWord(word, in: text) {
+            XCTFail("\(intentFile): \(word) がある（計画 5.2・5.3 7b: 引数・戻り値・エンティティ・寄付を持たない）")
+        }
+    }
+
     /// 宣言（struct・class・enum・actor・extension・protocol・typealias）の名前の並び（重複を除き、並べ替える）
     private func declaredTypeNames(_ text: String) -> [String] {
         let pattern = #"\b(struct|class|enum|actor|extension|protocol|typealias)\s+([A-Za-z_][A-Za-z0-9_]*)"#
