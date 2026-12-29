@@ -1187,4 +1187,82 @@ final class TerminalGesturesTests: XCTestCase {
         XCTAssertEqual(last?["rows"]?.intValue, 30)
         XCTAssertEqual(resizeCount(), resizesBefore + 1, "その大きさは1通だけ")
     }
+
+    /// 大きさの送り（PC へ送った screen_resize の数）
+    private func resizeCount(_ r: Rig) -> Int { r.link.sent.filter { $0["type"]?.stringValue == "screen_resize" }.count }
+
+    /// (重大1) 慣性の途中に、もう一度なぞる（キーボードは出ていない）: 2回目の間は、大きさを送らない。2回目が終わったら、最新の大きさを1通送る
+    func testSecondDragDuringInertiaHoldsTheSizeUntilItEnds() async throws {
+        let (r, _) = try await holdRig()
+        let base = r.w.clock.waiting
+        r.m.dragBegan()
+        r.m.gestureScrollBegan()
+        r.m.dragged(rows: 0.5, col: 2, row: 2)
+        r.m.dragEnded(velocityRows: 300, col: 2, row: 2)
+        try await stepInertia(r.w, 1, base: base)
+        r.m.keyboardShown = { false }   // 2回目は、キーボードの無い普通のなぞり
+        r.m.dragBegan()
+        r.m.gestureScrollBegan()
+        r.app.screen.viewSize(cols: 100, rows: 30)   // 2回目の途中で、PC の並びに合わせて手元の大きさが変わった
+        r.w.clock.advance(by: .milliseconds(300))
+        await settle()
+        XCTAssertEqual(resizeCount(r), 0, "2回目のなぞりの間は、大きさを送らない")
+        r.m.dragEnded(velocityRows: 0, col: 2, row: 2)   // 2回目が終わる
+        r.w.clock.advance(by: .milliseconds(200))
+        await settle()
+        try await waitFor { self.resizeCount(r) == 1 }
+        let last = r.link.sent.last { $0["type"]?.stringValue == "screen_resize" }
+        XCTAssertEqual(last?["cols"]?.intValue, 100)
+        XCTAssertEqual(last?["rows"]?.intValue, 30)
+        XCTAssertEqual(resizeCount(r), 1, "最新の大きさは1通だけ")
+    }
+
+    /// (重大1) どの終わり方でも、大きさの送りは解ける（残ると、端末の大きさが二度と送られない）。キーボードの有無で、両方を見る
+    func testEveryGestureEndReleasesTheSizeHold() async throws {
+        enum End: CaseIterable { case dragEndedSlow, dragCancelled, inertiaFinished, pinchEnded, detached, reset }
+        for keyboard in [true, false] {
+            for end in End.allCases {
+                let (r, _) = try await holdRig(keyboardShown: keyboard)
+                let label = "\(end) keyboard=\(keyboard)"
+                r.m.dragBegan()
+                r.m.gestureScrollBegan()
+                if end != .pinchEnded { r.m.dragged(rows: 0.5, col: 2, row: 2) }
+                if end == .inertiaFinished { r.m.dragEnded(velocityRows: 300, col: 2, row: 2) }
+                r.app.screen.viewSize(cols: 100, rows: 30)
+                r.w.clock.advance(by: .milliseconds(300))
+                await settle()
+                XCTAssertEqual(resizeCount(r), 0, "\(label): 操作の途中は送らない")
+                switch end {
+                case .dragEndedSlow: r.m.dragEnded(velocityRows: 0, col: 2, row: 2)
+                case .dragCancelled: r.m.dragCancelled()
+                case .inertiaFinished: break   // 下の、時計を進める所で慣性が減り切る
+                case .pinchEnded: r.m.pinchEnded()
+                case .detached: r.m.terminalDetached()
+                case .reset: r.m.terminalReset()
+                }
+                await settle()   // 終わりの処理（慣性を始める・止めを解く）が、時計に乗るまで待つ
+                for _ in 0..<120 {   // 慣性の1こまずつ進める（慣性が無ければ何もしない）
+                    r.w.clock.advance(by: .milliseconds(16))
+                    await settle()
+                }
+                r.w.clock.advance(by: .milliseconds(200))
+                await settle()
+                XCTAssertEqual(resizeCount(r), 1, "\(label): 終わった後に、最新の大きさが1通送られる（止めが解けている）")
+            }
+        }
+    }
+
+    /// (中1) なぞりの途中で端末を作り直した（画面を開き直した）: 作り直した後は、前のなぞりを続けない（前の画面のマスへ、ホイールを送らない）。作り直す前は、なぞりが続いていた事も見る
+    func testDragInProgressDoesNotContinueAfterReset() async throws {
+        let (r, _) = try await holdRig(keyboardShown: false)
+        r.m.dragBegan()
+        r.m.dragged(rows: 2, col: 2, row: 2)   // 3行未満。まだ送らず、送り先とマスを固める
+        r.m.dragged(rows: 4, col: 2, row: 2)   // 続く（ここで送る）
+        let beforeReset = inputs(r.link).count
+        XCTAssertGreaterThan(beforeReset, 0, "作り直す前は、なぞりが送り先へ続いている")
+        r.m.terminalReset()                    // 画面を開き直して、端末を作り直した
+        r.m.dragged(rows: 6, col: 2, row: 2)
+        XCTAssertEqual(inputs(r.link).count, beforeReset, "作り直した後は、前のなぞりを続けない（ホイールを送らない）")
+    }
+
 }
