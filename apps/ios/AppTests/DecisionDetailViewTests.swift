@@ -2007,11 +2007,15 @@ import IkesuFeatures
     }
 
     /// 本物の ScreenView を、幅の箱（WidthHost）の中に載せる
-    private func mountScreenWidth(_ rig: ViewerRig, _ m: ScreenModels, _ box: WidthBox, category: UIContentSizeCategory) throws -> UIWindow {
+    /// `withRoot`: 本物の `.root` の OverlayPresenter を載せる（RootView と同じ組み合わせ。知らせと取得中は、ここで出る）
+    private func mountScreenWidth(_ rig: ViewerRig, _ m: ScreenModels, _ box: WidthBox, category: UIContentSizeCategory, withRoot: Bool = false) throws -> UIWindow {
         let screen = ScreenView(app: rig.app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
                                 files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
                                 touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
-        return try mountForTest(WidthHost(box: box, content: screen), category: category)
+        let content: AnyView = withRoot
+            ? AnyView(screen.modifier(OverlayPresenter(app: rig.app, viewer: m.viewer, host: .root)))
+            : AnyView(screen)
+        return try mountForTest(WidthHost(box: box, content: content), category: category)
     }
 
     /// 窓の中の端末（TerminalHostView）
@@ -2112,15 +2116,22 @@ import IkesuFeatures
         XCTAssertEqual(backY, endY ?? .nan, accuracy: 1, "狭い → 広い → 狭いの後、末尾のボタンの位置が替える前と同じ")
     }
 
-    /// 広い幅で知らせを出しても、詳細の余白（reservedMargin）は付かない（知らせは端末の下の端に出る）
+    /// 広い幅で知らせを出しても、詳細の余白（reservedMargin）は付かない（知らせは端末の下の端に出る）。文字が最大で、本物の .root の OverlayPresenter を載せて見る
     func testWideToastDoesNotReserveMargin() async throws {
         let rig = try await makeRig()
         let m = try await screenFixture(rig)
         let detail = try XCTUnwrap(m.panel.detail)
         let box = WidthBox()
         box.width = .regular
-        let window = try mountScreenWidth(rig, m, box, category: .large)
+        let window = try mountScreenWidth(rig, m, box, category: .accessibilityExtraExtraExtraLarge, withRoot: true)
         defer { window.isHidden = true }
+        // 前提: 回答のバーは固定されていない（末尾まで動かすと位置が変わる）。固定なら、余白の経路を通らないので、ここで落とす
+        let answerShown = await testMarkAppears("mark.decisions.answer", in: window)
+        XCTAssertNotNil(answerShown, "前提: 回答のバーが出ている")
+        let topY = framesOf("mark.decisions.answer", in: window).first?.minY ?? .nan
+        await scrollDetailToEnd("mark.decisions.answer", in: window)
+        let endY = framesOf("mark.decisions.answer", in: window).first?.minY ?? .nan
+        XCTAssertGreaterThan(abs(topY - endY), 1, "前提: 回答のバーが、末尾まで動く（固定されていない）")
         try showToastAndFetch(rig)
         let shown = await testMarkAppears("mark.screen.toast", in: window)
         XCTAssertNotNil(shown, "前提: 広い幅で知らせが出ている")
