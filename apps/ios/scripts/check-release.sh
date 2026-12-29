@@ -626,8 +626,16 @@ check_7_outside_entries() {
       fail 7d "Info.plist に近道と関係ない鍵がある:${found}（${pl}）"
     fi
   done
-  if ! ent="$(setting_line CODE_SIGN_ENTITLEMENTS "$SETTINGS")"; then
-    fail 7d "設定の権利の行が読めない（CODE_SIGN_ENTITLEMENTS）: $SETTINGS"; ent=""
+  # 設定のファイルが本物かを先に見る（空でなく、必ずある行 PRODUCT_BUNDLE_IDENTIFIER が読める）。
+  # 権利の行は、無い時と有る時がある: 無い = 権利を設定していない（まとめ枝の Release。push の権利は無い）、有る = そのファイルを見る。
+  ent=""
+  if [ ! -s "$SETTINGS" ]; then
+    fail 7d "設定のファイルが読めない・空: $SETTINGS"
+  elif ! setting_line PRODUCT_BUNDLE_IDENTIFIER "$SETTINGS" >/dev/null; then
+    fail 7d "設定のファイルに PRODUCT_BUNDLE_IDENTIFIER の行が無い（本物の設定ではない）: $SETTINGS"
+  elif setting_line CODE_SIGN_ENTITLEMENTS "$SETTINGS" >/dev/null; then
+    ent="$(setting_line CODE_SIGN_ENTITLEMENTS "$SETTINGS")"
+    if [ -z "$ent" ]; then fail 7d "権利の行の値が空（CODE_SIGN_ENTITLEMENTS）: $SETTINGS"; fi
   fi
   if [ -n "$ent" ]; then
     if [ ! -f "$ent" ]; then fail 7d "権利のファイルが読めない: $ent"

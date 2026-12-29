@@ -106,7 +106,6 @@ printf '/x/App/TestHooks/TestHooks.swift:1:2: error: IKESU_TEST_HOOKS_DEVICE_BUI
 printf '/x/App/TestHooks/TestHooks.swift:1:2: warning: IKESU_TEST_HOOKS_DEVICE_BUILD: 試験用の差し込み口は実機向けにビルドできません\n' > "$FIX/devlog-warn.txt"
 printf 'note: IKESU_TEST_HOOKS_DEVICE_BUILD は警告ではない\n' > "$FIX/devlog-note.txt"
 cat > "$FIX/settings-ok.txt" <<'SET'
-    CODE_SIGN_ENTITLEMENTS = 
     PRODUCT_BUNDLE_IDENTIFIER = com.kazuph.ikesu.mobile
     SWIFT_ACTIVE_COMPILATION_CONDITIONS = 
 SET
@@ -115,7 +114,7 @@ sed 's/SWIFT_ACTIVE_COMPILATION_CONDITIONS = $/SWIFT_ACTIVE_COMPILATION_CONDITIO
 sed 's/com.kazuph.ikesu.mobile$/com.kazuph.ikesu.mobile.uitest/' "$FIX/settings-ok.txt" > "$FIX/settings-uitest-id.txt"
 grep -v 'PRODUCT_BUNDLE_IDENTIFIER' "$FIX/settings-ok.txt" > "$FIX/settings-no-bid.txt"
 grep -v 'SWIFT_ACTIVE_COMPILATION_CONDITIONS' "$FIX/settings-ok.txt" > "$FIX/settings-no-swift.txt"
-sed "s|CODE_SIGN_ENTITLEMENTS = $|CODE_SIGN_ENTITLEMENTS = $FIX/ent-bad.entitlements|" "$FIX/settings-ok.txt" > "$FIX/settings-ent.txt"
+{ cat "$FIX/settings-ok.txt"; printf '    CODE_SIGN_ENTITLEMENTS = %s\n' "$FIX/ent-bad.entitlements"; } > "$FIX/settings-ent.txt"
 cat > "$FIX/ent-bad.entitlements" <<'ENT'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict><key>com.apple.developer.associated-domains</key><array><string>applinks:example.com</string></array></dict></plist>
@@ -477,7 +476,7 @@ json.dump(d, open(p, "w", encoding="utf-8"), ensure_ascii=False)
 PY
 }
 m_7d_background() { printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>UIBackgroundModes</key><array><string>fetch</string></array></dict></plist>\n' > App/Info.plist; }
-m_7d_push() { sed "s|CODE_SIGN_ENTITLEMENTS = $|CODE_SIGN_ENTITLEMENTS = $FIX/ent-push.entitlements|" "$FIX/settings-ok.orig" > "$FIX/settings-ok.txt"; }
+m_7d_push() { { cat "$FIX/settings-ok.orig"; printf '    CODE_SIGN_ENTITLEMENTS = %s\n' "$FIX/ent-push.entitlements"; } > "$FIX/settings-ok.txt"; }
 m_7e_usernotif() { mkdir -p App/Views; printf 'import UserNotifications\n' > App/Views/Mut.swift; }
 m_7e_extra_decl() { printf '\nstruct Extra {}\n' >> App/Adapters/LocalNotifications.swift; }
 m_7e_content() { printf '\nlet _x = { (c: UNMutableNotificationContent) in c.title = "x" }\n' >> App/Adapters/LocalNotifications.swift; }
@@ -577,7 +576,8 @@ expect7_clean() { # 名前 変形（7 の全部が通る）
 mj() { python3 -c "import json; p='built/Metadata.appintents/extract.actionsdata'; d=json.load(open(p, encoding='utf-8')); $1; json.dump(d, open(p, 'w', encoding='utf-8'), ensure_ascii=False)"; }
 plistd() { python3 -c "import plistlib,sys; plistlib.dump(eval(sys.argv[2]), open(sys.argv[1], 'wb'))" "$1" "$2"; }
 plistbin() { python3 -c "import plistlib,sys; plistlib.dump(eval(sys.argv[2]), open(sys.argv[1], 'wb'), fmt=plistlib.FMT_BINARY)" "$1" "$2"; }
-set_ent() { python3 -c "import sys; p='settings.txt'; L=open(p, encoding='utf-8').read().split('\n'); L=[('    CODE_SIGN_ENTITLEMENTS = ' + sys.argv[1]) if l.lstrip().startswith('CODE_SIGN_ENTITLEMENTS = ') else l for l in L]; open(p, 'w', encoding='utf-8').write('\n'.join(L))" "$1"; }
+set_ent() { python3 -c "import sys; p='settings.txt'; L=open(p, encoding='utf-8').read().split('\n'); H=[l for l in L if l.lstrip().startswith('CODE_SIGN_ENTITLEMENTS = ')]; L=[('    CODE_SIGN_ENTITLEMENTS = ' + sys.argv[1]) if l.lstrip().startswith('CODE_SIGN_ENTITLEMENTS = ') else l for l in L]; L=L if H else L[:-1]+['    CODE_SIGN_ENTITLEMENTS = ' + sys.argv[1]]+L[-1:]; open(p, 'w', encoding='utf-8').write('\n'.join(L))" "$1"; }
+del_key() { python3 -c "import sys; p='settings.txt'; L=open(p, encoding='utf-8').read().split('\n'); L=[l for l in L if not l.lstrip().startswith(sys.argv[1] + ' = ')]; open(p, 'w', encoding='utf-8').write('\n'.join(L))" "$1"; }
 del_ent() { python3 -c "import sys; p='settings.txt'; L=open(p, encoding='utf-8').read().split('\n'); L=[l for l in L if not l.lstrip().startswith('CODE_SIGN_ENTITLEMENTS = ')]; open(p, 'w', encoding='utf-8').write('\n'.join(L))"; }
 addlog() { printf '\nfunc _p() { %s }\n' "$1" >> IkesuKit/Sources/IkesuFeatures/ReminderModel.swift; }
 
@@ -651,7 +651,13 @@ expect7 7d v_7d_ent_push m7d_ent_push "aps-environment"
 expect7 7d v_7d_ent_push_binary m7d_ent_push_binary "aps-environment"
 expect7 7d v_7d_ent_broken m7d_ent_broken "権利のファイルを plist として読めない"
 expect7 7d v_7d_ent_missing m7d_ent_missing "権利のファイルが読めない"
-expect7 7d v_7d_setting_missing m7d_setting_missing "設定の権利の行が読めない"
+expect7_clean p_7d_no_ent_line m7d_setting_missing
+m7d_ent_value_empty() { set_ent ""; }
+m7d_settings_empty() { : > settings.txt; }
+m7d_no_bid() { del_key PRODUCT_BUNDLE_IDENTIFIER; }
+expect7 7d v_7d_ent_value_empty m7d_ent_value_empty "権利の行の値が空"
+expect7 7d v_7d_settings_empty m7d_settings_empty "設定のファイルが読めない・空"
+expect7 7d v_7d_no_bundle_line m7d_no_bid "PRODUCT_BUNDLE_IDENTIFIER の行が無い"
 expect7 7d v_7d_info_missing m7d_info_missing "Info.plist が読めない"
 m7d_ent_empty_ok() { m7d_ent_empty; }
 expect7_clean p_7d_ent_empty_ok m7d_ent_empty_ok
