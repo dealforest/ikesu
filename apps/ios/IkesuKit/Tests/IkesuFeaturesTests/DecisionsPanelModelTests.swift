@@ -2953,8 +2953,8 @@ private extension JSONValue {
         XCTAssertTrue(panel.ended.isEmpty)
     }
 
-    /// ended を空にする道（② ③・設定・パネルを閉じる）: 先に A~d1 を ended に入れてから片付けると、次の巡回の候補に A~d1 が戻る（片付けで空になった証拠）
-    @MainActor private func endedClearedBy(_ cleanup: (DecisionsPanelModel) -> Void) async throws {
+    /// ended を空にする道（② ③・設定・パネルを閉じる）: 先に A~d1 を ended に入れてから片付け、次の巡回を始めて、最初に開いた質問の id を返す（A~d1 に戻れば、片付けで空になった証拠）
+    @MainActor private func firstTourQuestionAfter(_ cleanup: (DecisionsPanelModel) -> Void) async throws -> String? {
         let (app, _, link, panel) = try await fixture(3)
         panel.startTour()
         answerWithDefault(try XCTUnwrap(panel.detail))
@@ -2968,19 +2968,23 @@ private extension JSONValue {
         try await waitLine(#line) { app.store.items.count == 3 }
         XCTAssertTrue(panel.ended.isEmpty, "一覧を受け直した後も、ended は空のまま")
         panel.startTour()
-        XCTAssertEqual(panel.detail?.decisionId, "A~d1", "空になったので、A~d1 は次の巡回の最初の候補に戻る")
+        return panel.detail?.decisionId
     }
     @MainActor func testEndedClearedByMachineSweep() async throws {
-        try await endedClearedBy { $0.sweep(.machine(source: "A", reason: .operateExpired)) }
+        let first = try await firstTourQuestionAfter { $0.sweep(.machine(source: "A", reason: .operateExpired)) }
+        XCTAssertEqual(first, "A~d1", "空になったので、A~d1 は次の巡回の最初の候補に戻る")
     }
     @MainActor func testEndedClearedByAllSweep() async throws {
-        try await endedClearedBy { $0.sweep(.all) }
+        let first = try await firstTourQuestionAfter { $0.sweep(.all) }
+        XCTAssertEqual(first, "A~d1", "空になったので、A~d1 は次の巡回の最初の候補に戻る")
     }
     @MainActor func testEndedClearedByOpeningSettings() async throws {
-        try await endedClearedBy { $0.openSettings() }
+        let first = try await firstTourQuestionAfter { $0.openSettings() }
+        XCTAssertEqual(first, "A~d1", "空になったので、A~d1 は次の巡回の最初の候補に戻る")
     }
     @MainActor func testEndedClearedByClosingPanel() async throws {
-        try await endedClearedBy { $0.panelShownChanged(false) }
+        let first = try await firstTourQuestionAfter { $0.panelShownChanged(false) }
+        XCTAssertEqual(first, "A~d1", "空になったので、A~d1 は次の巡回の最初の候補に戻る")
     }
 
     /// 送信中に一覧から消えて、結果が unknown のまま消えた（endedUnknown）: 閉じて、一覧に留まる
