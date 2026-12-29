@@ -55,7 +55,7 @@ extension ScreenView {
 
     /// 🎤。押せるかは VoiceModel.buttonEnabled の1つだけで決める。理由の文は、下の行の上に出す（ここには出さない）
     private var voiceButton: some View {
-        VoiceButton(voice: voice, owner: voiceOwner, canStart: true, start: { models.startVoice() }, showsMessage: false)
+        VoiceButton(voice: voice, owner: voiceOwner, canStart: screen.inputFieldEnabled, start: { models.startVoice() }, showsMessage: false)   // 入力欄と同じ条件（0台・登録を外された間は、録音できても入れる先が無いので始めない）
             .accessibilityIdentifier("screen.voice")
     }
 

@@ -533,6 +533,45 @@ private struct ManualLinkForm: View {
         XCTAssertTrue(visible, "理由の行が、窓の中へ送られた")
     }
 
+    /// U5: 0台の面の「QR を読み取る」→ カメラが許されない → 本当に開いた設定シート（同じ窓）の中で理由の行が見える。
+    /// 同じ窓で、設定の「QR で PC を追加」をもう一度押し、「やめる」で戻り、もう一度読み取れる（読み取りの画面が出る）
+    func testFirstScreenQRWithDeniedCameraRevealsReasonInTheOpenedSheet() async throws {
+        let (app, _, _) = makeScreen(HookOperateKey(secrets: MemorySecrets(), directory: folder), qr: DeniedThenReadyQR())
+        let models = ScreenModels(app: app)
+        let m = models
+        let view = ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
+                              files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
+                              touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
+        let window = UIWindow(windowScene: try testWindowScene())
+        window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        window.rootViewController = UIHostingController(rootView: view.environment(\.scenePhase, .active)
+                                                                    .environment(\.dynamicTypeSize, .accessibility5))
+        window.isHidden = false
+        window.layoutIfNeeded()
+        defer { window.isHidden = true }
+        let pressed = await testPress("screen.scanQR", in: window)
+        XCTAssertTrue(pressed, "0台の面の「QR を読み取る」を押せる")
+        let denied = await settle { models.pairing.step == .cameraDenied }
+        XCTAssertTrue(denied, "前提: カメラが許されず、理由が出ている")
+        let sheetOpen = await settle { app.ui.showSettings }
+        XCTAssertTrue(sheetOpen, "前提: 設定のシートが開いている")
+        let visible = await reasonVisible(window)
+        XCTAssertTrue(visible, "開いた設定シートの中で、拒否の理由の行が見える")
+        // 同じ窓で、もう一度読み取る → やめる → もう一度読み取る（今度は読み取りの画面が出る）
+        let again = await testPress("settings.scanQR", in: window)
+        XCTAssertTrue(again, "同じ窓で、設定の「QR で PC を追加」を押せる")
+        let scanning = await testElementAppears("pairing.cancel", in: window)
+        XCTAssertNotNil(scanning, "もう一度の読み取りで、読み取りの画面（やめる）が出る")
+        let cancelled = await testPress("pairing.cancel", in: window)
+        XCTAssertTrue(cancelled, "「やめる」を押せる")
+        let back = await testElementAppears("settings.scanQR", in: window)
+        XCTAssertNotNil(back, "やめた後、設定の一覧に戻る")
+        let third = await testPress("settings.scanQR", in: window)
+        XCTAssertTrue(third, "やめた後、もう一度読み取れる")
+        let scanningAgain = await testElementAppears("pairing.cancel", in: window)
+        XCTAssertNotNil(scanningAgain, "やめた後の読み取りでも、読み取りの画面が出る")
+    }
+
     /// 同じ理由で、もう1回失敗したら、また理由へ送る（1回目の後に一覧を先頭へ戻しておく）
     func testRepeatedCameraDenialRevealsReasonAgain() async throws {
         let (app, settings, pairing) = makeScreen(HookOperateKey(secrets: MemorySecrets(), directory: folder), qr: DeniedQR())
@@ -776,6 +815,16 @@ private struct ManualLinkForm: View {
         released = true
         waiter?.resume(returning: .ready)
         waiter = nil
+    }
+    func start(onText: @escaping @MainActor (String) -> Void, onFailure: @escaping @MainActor () -> Void) {}
+    func stop() {}
+}
+/// 1回目はカメラが許されず、2回目からは読み取れる（拒否の後に、同じ窓でもう一度読み取る試験）
+@MainActor fileprivate final class DeniedThenReadyQR: QRScanning {
+    private var prepares = 0
+    func prepare() async -> QRReadiness {
+        prepares += 1
+        return prepares == 1 ? .denied : .ready
     }
     func start(onText: @escaping @MainActor (String) -> Void, onFailure: @escaping @MainActor () -> Void) {}
     func stop() {}

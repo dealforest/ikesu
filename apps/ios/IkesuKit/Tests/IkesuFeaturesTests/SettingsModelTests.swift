@@ -600,6 +600,46 @@ final class SettingsModelTests: XCTestCase {
 
     // MARK: QR の登録（PairingModel）
 
+    /// U5: 0台の面から押して、カメラが許可されない → 設定を開き、理由の番号が1つ進む（画面は、設定の一覧が描かれた後に、この番号を見て理由へ送る）
+    @MainActor func testFirstScreenButtonWithDeniedCameraOpensSettingsAndCountsReason() async throws {
+        let r = Rig()
+        r.app.closeSettings()
+        r.qr.readiness = .denied
+        r.pairing.beginFromFirstScreen()
+        XCTAssertTrue(r.app.ui.showSettings, "設定を開く")
+        try await waitUntil { r.pairing.reasonNumber == 1 }
+        XCTAssertEqual(r.pairing.step, .cameraDenied, "理由は、カメラの許可の案内")
+    }
+
+    /// U5: 登録の命令は1つの値（設定の画面と0台の面が同じ文を使う）
+    @MainActor func testPairingCommandIsOneValue() {
+        XCTAssertEqual(PairingCopy.command, "ikesu bridge android pair --name 自宅Mac", "命令の文")
+    }
+
+    /// U5: 0台の面の「QR を読み取る」: 設定を開き、読み取りの準備を1回始める（準備の間は step が変わらないので、準備の呼び出しを待つ）
+    /// 壊し方: beginFromFirstScreen の begin() を外すと、準備が始まらず落ちる
+    @MainActor func testFirstScreenButtonOpensSettingsAndStartsPreparationOnce() async throws {
+        let r = Rig()
+        r.app.closeSettings()
+        r.pairing.beginFromFirstScreen()
+        XCTAssertTrue(r.app.ui.showSettings, "設定を開く")
+        XCTAssertTrue(r.pairing.inProgress, "読み取りの途中に入る")
+        try await waitUntil { r.qr.prepareCalls == 1 }
+        XCTAssertEqual(r.qr.prepareCalls, 1, "準備は1回だけ")
+    }
+
+    /// U5: 作り直しに失敗している間は、設定を開くだけ。読み取りは始めない（理由は、設定の鍵の所に出ている）
+    @MainActor func testFirstScreenButtonOnlyOpensSettingsWhenKeyFailed() throws {
+        let r = Rig()
+        r.key.setResetFailure(.failed)
+        r.settings.regenerateKey()
+        r.app.closeSettings()
+        r.pairing.beginFromFirstScreen()
+        XCTAssertTrue(r.app.ui.showSettings, "設定を開く")
+        XCTAssertEqual(r.pairing.step, .idle, "読み取りは始めない")
+        XCTAssertEqual(r.qr.prepareCalls, 0)
+    }
+
     /// 読み取りの準備 → 読めた → 名前と指紋の確認。確認の前には、接続を作らない。読み取りは、読めた時に止まる
     @MainActor func testScanThenConfirmShowsNameAndFingerprintWithoutConnection() async throws {
         let r = Rig()

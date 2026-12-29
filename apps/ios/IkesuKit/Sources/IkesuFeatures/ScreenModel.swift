@@ -8,7 +8,7 @@ import IkesuLink
     public init(app: AppModel) { self.app = app }
     public var status: ScreenStatus.Result? { ScreenStatus.resolve(statusInput) }
     public var inputPlaceholder: String { ScreenStatus.inputPlaceholder(statusInput) }
-    /// 入力欄と送信を使えるか。**status?.inputEnabled ?? true を返すだけ**（条件を、ここで組み立て直さない）。false は、status が設計 6.7 の表の 3 の行（登録を外された）の間だけ（ほかの全部の行と、何も出していない時は true: 5 の行 = 小さすぎる、でも true: 無効にするとキーボードが閉じ、広さが戻ってまた開く、をくり返す）（出したまま無効にする。隠さない）。ふつうの切断・鍵・開く応答待ち・小さすぎる、では true（打った文字は残る。Enter で送れなかった時の知らせは、設計 6.7 の「送れなかった時の知らせと認証」の表）
+    /// 入力欄と送信を使えるか。**status?.inputEnabled ?? true を返すだけ**（条件を、ここで組み立て直さない）。false は、status が設計 6.7 の表の 1 の行（PC が1台も無い）と 3 の行（登録を外された）の間だけ（ほかの全部の行と、何も出していない時は true: 5 の行 = 小さすぎる、でも true: 無効にするとキーボードが閉じ、広さが戻ってまた開く、をくり返す）（出したまま無効にする。隠さない）。ふつうの切断・鍵・開く応答待ち・小さすぎる、では true（打った文字は残る。Enter で送れなかった時の知らせは、設計 6.7 の「送れなかった時の知らせと認証」の表）
     public var inputFieldEnabled: Bool { status?.inputEnabled ?? true }
     public var machineName: String { // 最後の画面を残して帯を出している間（設計 6.7 の表の 6・8 の行）は「<PC の名前>（閲覧のみ）」。中央に文を出している間は、読む画面が無いので名前だけ（K/ScreenActivity.kt:285-300）
         guard let app, let src = app.screen.source, let source = app.connections.sources[src] else { return "" }
