@@ -48,4 +48,39 @@ import IkesuFeatures
         await settle()
         XCTAssertEqual(seen.values, [1, 5], "高さが替わって、中身の値が作り直された（作り直されると、もう一度 1 が入る）")
     }
+
+    /// 半分の高さの明るい設定では、中身の後ろに不透明な地が敷かれる（OS の半透明の地を透かさない）。暗い設定・全部の高さでは敷かない
+    private struct BackdropHost: View {
+        let scheme: ColorScheme
+        let short: Bool
+        var body: some View {
+            Color.red.ignoresSafeArea()
+                .sheet(isPresented: .constant(true)) {
+                    Text("probe")
+                        .modifier(ShortSheetHeight(compactWidth: true, shortHeight: short))
+                        .environment(\.colorScheme, scheme)
+                }
+        }
+    }
+
+    func testHalfLightSheetGetsAnOpaqueBackdrop() async throws {
+        let mark = "mark.shortSheet.opaqueBackground"
+        let halfLight = try mountForTest(BackdropHost(scheme: .light, short: false))
+        defer { halfLight.isHidden = true }
+        let shown = await testMarkAppears(mark, in: halfLight)
+        XCTAssertNotNil(shown, "半分の高さ・明るい設定では、不透明な地を敷く（敷くのをやめると落ちる）")
+    }
+
+    func testDarkOrFullHeightSheetDoesNotGetTheBackdrop() async throws {
+        let mark = "mark.shortSheet.opaqueBackground"
+        let dark = try mountForTest(BackdropHost(scheme: .dark, short: false))
+        defer { dark.isHidden = true }
+        // 敷かないことは、出るのを待ってから1度だけ見る（出ない物は待っても出ない）
+        try await Task.sleep(for: .milliseconds(1500))
+        XCTAssertNil(findMarks(mark, in: dark).first, "暗い設定では、今のままの見た目（敷かない）")
+        let full = try mountForTest(BackdropHost(scheme: .light, short: true))
+        defer { full.isHidden = true }
+        try await Task.sleep(for: .milliseconds(1500))
+        XCTAssertNil(findMarks(mark, in: full).first, "全部の高さのシートでは、敷かない")
+    }
 }
