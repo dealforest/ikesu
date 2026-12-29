@@ -27,11 +27,26 @@ public enum ScreenStatus {
             self.manualReopenRequired = manualReopenRequired
         }
     }
-    public struct Result: Equatable, Sendable { public let place: Place; public let text: String; public let button: Button; public let inputEnabled: Bool }   // inputEnabled = 入力欄と送信を使えるか（**表の行ごとに、文・ボタンと一緒に決まる**。false は 3 の行 = 登録を外された、だけ）
+    /// 文・ボタンの下に足す中身。0台の行（1）だけが `.pairingSteps`（登録の手順4つと「QR を読み取る」）を入れる。ボタンの列挙（Button）は変えない
+    public enum Extra: Equatable, Sendable { case pairingSteps }
+    public struct Result: Equatable, Sendable {
+        public let place: Place
+        public let text: String
+        public let button: Button
+        public let inputEnabled: Bool   // 入力欄と送信を使えるか（**表の行ごとに、文・ボタンと一緒に決まる**。false は 3 の行 = 登録を外された、だけ）
+        public let extra: Extra?
+        public init(place: Place, text: String, button: Button, inputEnabled: Bool, extra: Extra? = nil) {
+            self.place = place
+            self.text = text
+            self.button = button
+            self.inputEnabled = inputEnabled
+            self.extra = extra
+        }
+    }
     public static func resolve(_ input: Input) -> Result? {
         // 1: PC が1台も無い
         if input.machineName == nil {
-            return Result(place: .center, text: "PC が登録されていません。設定で、PC を登録してください。", button: .openSettings, inputEnabled: true)
+            return Result(place: .center, text: "PC が登録されていません。設定で、PC を登録してください。", button: .openSettings, inputEnabled: true, extra: .pairingSteps)
         }
         // 2: 鍵の作り直しに失敗したまま
         if input.keyError {

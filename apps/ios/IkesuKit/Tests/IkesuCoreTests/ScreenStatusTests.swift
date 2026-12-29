@@ -15,7 +15,44 @@ final class ScreenStatusTests: XCTestCase {
 
     func testRow01_noMachineShowsCenterWithSettingsButton() {
         let r = ScreenStatus.resolve(input(machine: nil, auth: .disconnected))
-        XCTAssertEqual(r, ScreenStatus.Result(place: .center, text: "PC が登録されていません。設定で、PC を登録してください。", button: .openSettings, inputEnabled: true))
+        XCTAssertEqual(r, ScreenStatus.Result(place: .center, text: "PC が登録されていません。設定で、PC を登録してください。", button: .openSettings, inputEnabled: true, extra: .pairingSteps))
+    }
+
+    /// U5: 0台の行だけが手順を足す。文とボタンは今のまま
+    func testRow01_noMachineAddsPairingStepsOnly() {
+        let r = ScreenStatus.resolve(input(machine: nil, auth: .disconnected))
+        XCTAssertEqual(r?.extra, .pairingSteps)
+        XCTAssertEqual(r?.text, "PC が登録されていません。設定で、PC を登録してください。")
+        XCTAssertEqual(r?.button, .openSettings)
+    }
+
+    /// U5: 0台でない11の分かれ道の全部で、手順は入らない（鍵の失敗の行も入らない）
+    func testExtraIsNilInEveryRowButNoMachine() {
+        let cases: [ScreenStatus.Input] = [
+            input(keyError: true),                                       // 2
+            input(auth: .disconnected, lost: .revoked),                  // 3
+            input(lost: .unauthorized),                                  // 4
+            input(lost: .setupFailed),                                   // 4a
+            input(displayable: false),                                   // 5
+            input(auth: .disconnected, lastScreen: true),                // 6
+            input(auth: .disconnected),                                  // 7
+            input(auth: .headingsOnly, lastScreen: true),                // 8
+            input(auth: .headingsOnly),                                  // 9
+            input(manual: true),                                         // 10
+            input(opening: true),                                        // 11
+        ]
+        for c in cases {
+            let r = ScreenStatus.resolve(c)
+            XCTAssertNotNil(r, "（前提）どれかの行に当たる")
+            XCTAssertNil(r?.extra, "0台でない行には手順を入れない: \(r?.text ?? "")")
+        }
+    }
+
+    /// U5: 0台の行でも、鍵の失敗の文は手順を足さない（鍵の行は 0台 の行の後ろ。0台 が先に当たる）
+    func testNoMachineWinsOverKeyErrorAndStillAddsSteps() {
+        let r = ScreenStatus.resolve(input(machine: nil, keyError: true))
+        XCTAssertEqual(r?.extra, .pairingSteps)
+        XCTAssertEqual(r?.text, "PC が登録されていません。設定で、PC を登録してください。")
     }
 
     func testRow02_keyErrorShowsCenterWithSettingsButton() {
