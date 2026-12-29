@@ -192,12 +192,15 @@ final class FakeOperateKey: OperateKeyProviding {
         var exists = false; var serial: UInt8 = 0; var resets = 0
         var spkiFailure: OperateKeyFailure?; var resetFailure: OperateKeyFailure?
         var rec: Recorder?
+        var signerAsks = 0   // signer() が呼ばれた回数（署名役を頼んだ数。署名の開始より前に数える）
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
     /// この鍵の署名役（signer() が返す物と同じ。試験は、呼ばれた回数や結果をここで見て・選ぶ）
     let signing = FakeSigner()
     var exists: Bool { state.withLock { $0.exists } }
     var resets: Int { state.withLock { $0.resets } }
+    /// signer() が呼ばれた回数（認証の開始を頼んだ数。署名の Task より前に増える）
+    var signerAskCount: Int { state.withLock { $0.signerAsks } }
     func attach(_ rec: Recorder) { state.withLock { $0.rec = rec }; signing.attach(rec) }
     /// 次からの publicSPKI・reset を失敗させる（nil で元に戻す）
     func setFailures(publicSPKI: OperateKeyFailure?, reset: OperateKeyFailure?) {
@@ -210,7 +213,7 @@ final class FakeOperateKey: OperateKeyProviding {
             return Data([s.serial])
         }
     }
-    func signer() -> any OperateSigning { signing }
+    func signer() -> any OperateSigning { state.withLock { $0.signerAsks += 1 }; return signing }
     func existingSPKI() -> Data? { state.withLock { $0.exists ? Data([$0.serial]) : nil } }
     func reset() throws {
         try state.withLock { s in

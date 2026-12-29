@@ -3,6 +3,7 @@
 name: Ikesu
 options:
   bundleIdPrefix: com.kazuph
+  developmentLanguage: ja   # 近道の題と言い方（ソースの日本語）を、開発の言語の文として取り出す（DESIGN.md 13章・計画 5.1）
   deploymentTarget:
     iOS: "27.0"
 settings:
