@@ -3177,4 +3177,43 @@ private func withCreated(_ item: JSONValue, _ createdMs: Int64) -> JSONValue {
         stack.append(contentsOf: v.subviews)
     }
     return nil
+    /// 目次の「コマンド」を押すと、「実行するコマンド」の見出しが見えている範囲の上端へ来る（最後まで送れる長い質問で）
+    private func assertCommandJumpPutsHeadingAtTop(_ category: UIContentSizeCategory, _ name: String) async throws {
+        let (app, _, _, panel, voice) = try await fixture([longItem("d0", media: true)])
+        panel.open(id: app.store.items[0].id)
+        let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice).frame(width: 380, height: 812), category: category)
+        defer { window.isHidden = true }
+        _ = await outlineFrames(window, kinds: ["warning", "command", "media", "options", "comment"])
+        let pressed = await testPress("decisions.outline.command", in: window)
+        XCTAssertTrue(pressed, "\(name): 目次の「コマンド」を押せる")
+        let headingFound = await testMarkAppears("mark.decisions.units.heading", in: window)
+        let heading = try XCTUnwrap(headingFound, "\(name): 「実行するコマンド」の見出し")
+        let scroll = try XCTUnwrap(enclosingScrollView(heading), "\(name): 外側の UIScrollView")
+        // 動きが終わり位置が落ち着くまで待つ（決まった時間の sleep ではなく、状態を見て待つ）
+        var last: CGFloat = -1
+        var stable = 0
+        for _ in 0..<250 where stable < 5 {
+            let now = heading.convert(heading.bounds, to: scroll).minY - scroll.bounds.minY - scroll.adjustedContentInset.top
+            stable = now == last ? stable + 1 : 0
+            last = now
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertGreaterThanOrEqual(last, -0.5, "\(name): 見出しは見えている範囲の上端より上へ行っていない（小数の誤差の 0.5pt は許す）")
+        XCTAssertLessThanOrEqual(last, 40, "\(name): 押した後、見出しは見えている範囲の上端に来ている（上からの距離 \(Int(last))）")
+    }
+
+    private func enclosingScrollView(_ view: UIView) -> UIScrollView? {
+        var ancestor = view.superview
+        while let current = ancestor, !(current is UIScrollView) { ancestor = current.superview }
+        return ancestor as? UIScrollView
+    }
+
+    func testCommandJumpPutsHeadingAtTopAtStandardSize() async throws {
+        try await assertCommandJumpPutsHeadingAtTop(.large, "標準")
+    }
+
+    func testCommandJumpPutsHeadingAtTopAtLargestSize() async throws {
+        try await assertCommandJumpPutsHeadingAtTop(.accessibilityExtraExtraExtraLarge, "最大")
+    }
+
 }
