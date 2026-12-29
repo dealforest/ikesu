@@ -3010,6 +3010,24 @@ import IkesuFeatures
     func testCommandJumpPutsHeadingAtTopAtLargestSize() async throws {
         try await assertCommandJumpPutsHeadingAtTop(.accessibilityExtraExtraExtraLarge, "最大")
     }
+
+    /// 折り返しの幅（OutlineFlowLayout を直に測る）。部品は 100・60・80 pt、間は 8 pt（横に全部並べた幅は 256 pt）
+    func testOutlineFlowLayoutReportsFiniteFullWidthWhenUnboundedAndNeverNarrowerThanWidestPart() {
+        func measured(_ width: CGFloat) -> CGSize {
+            let host = UIHostingController(rootView: OutlineFlowLayout {
+                Color.clear.frame(width: 100, height: 40)
+                Color.clear.frame(width: 60, height: 40)
+                Color.clear.frame(width: 80, height: 40)
+            })
+            return host.sizeThatFits(in: CGSize(width: width, height: .infinity))
+        }
+        let unbounded = measured(.infinity)
+        XCTAssertTrue(unbounded.width.isFinite, "幅が無限の提案には、無限の幅を返さない（返った幅 \(unbounded.width)）")
+        XCTAssertEqual(unbounded.width, 256, accuracy: 0.5, "幅が決まらない時は、横に全部並べた幅（100+60+80+8+8）")
+        let narrow = measured(50)
+        XCTAssertGreaterThanOrEqual(narrow.width, 100, "一番広い部品（100）より狭い幅を、親へ報告しない（返った幅 \(narrow.width)）")
+    }
+
 }
 
 /// 縮小の作り物: 試験が、終わる時を決める（hold で止め、release で進める）。作った画像の印を、データごとに覚える。作った画像は試験の間ずっと持つ（印の番号が、解放の後に再利用されないように）
