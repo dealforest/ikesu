@@ -28,7 +28,6 @@ extension ScreenView {
                 lowerLines
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 NoticeLayer(app: app, host: .root)
-                    .padding(8)   // 端末の縁から 8pt
             }
         }
     }
