@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -269,8 +270,34 @@ func (m *mockSlack) Message(_ context.Context, ts string) (*SlackMessage, error)
 	return &SlackMessage{
 		TS:        p.TS,
 		Text:      p.Text,
+		User:      "U_BOT",
+		BotID:     "B_BOT",
+		Blocks:    p.Blocks,
 		Reactions: reactions,
 	}, nil
+}
+
+func (m *mockSlack) RecentMessages(_ context.Context, limit int) ([]SlackMessage, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if limit <= 0 {
+		limit = RecentMessagesLimit
+	}
+	var out []SlackMessage
+	for i := len(m.order) - 1; i >= 0 && len(out) < limit; i-- {
+		p := m.posts[m.order[i]]
+		if p == nil || p.Deleted {
+			continue
+		}
+		out = append(out, SlackMessage{
+			TS:     p.TS,
+			Text:   p.Text,
+			User:   "U_BOT",
+			BotID:  "B_BOT",
+			Blocks: p.Blocks,
+		})
+	}
+	return out, nil
 }
 
 func (m *mockSlack) Replies(_ context.Context, threadTS string) ([]SlackMessage, error) {
@@ -911,6 +938,1789 @@ func TestDeletePostRecognizesWrappedSlackError(t *testing.T) {
 			}
 			if got := d.deletePostByTS(postRef{Channel: "C1", TS: "1.2"}, func() bool { return true }, nil); got != tc.deleted {
 				t.Fatalf("delete result = %t, want %t", got, tc.deleted)
+			}
+		})
+	}
+}
+
+func TestCrossDaemonDeduplicationWithRemoteStagger(t *testing.T) {
+	t.Parallel()
+	start := time.Unix(1_700_000_000, 0)
+	fc := newFakeClock(start)
+	ms := newMockSlack("C1")
+	notifyCfg := &config.NotifyJSON{
+		Enabled:        true,
+		ReachTimeoutMS: 60_000,
+		Channels: []config.NotifyChannelJSON{
+			{ID: "slack", Send: "unanswered", AfterMS: 60_000, FallbackFor: []string{"mac-panel"}},
+		},
+	}
+
+	origin := NewDaemon(DaemonOptions{
+		Config: Config{
+			StateDir:        t.TempDir(),
+			PollInterval:    time.Hour,
+			RemotePostDelay: 3 * time.Second,
+		},
+		Slack:        ms,
+		BotUserID:    "U_BOT",
+		Clock:        fc,
+		Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+		GlassesState: func(context.Context) string { return "" },
+		NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return notifyCfg, nil },
+	})
+	watcher := NewDaemon(DaemonOptions{
+		Config: Config{
+			StateDir:        t.TempDir(),
+			PollInterval:    time.Hour,
+			RemotePostDelay: 3 * time.Second,
+		},
+		Slack:        ms,
+		BotUserID:    "U_BOT",
+		Clock:        fc,
+		Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+		GlassesState: func(context.Context) string { return "" },
+		NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return notifyCfg, nil },
+	})
+	if err := origin.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer origin.Stop()
+	if err := watcher.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer watcher.Stop()
+
+	// Both origin (local) and watcher (remote m4-local) receive the same decision.
+	dec := makeDecision("dec-shared-1", api.DecisionOption{ID: "1", Label: "Yes"})
+	dec.CreatedUnixMS = start.UnixMilli()
+	origin.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "local", Label: "m4"}, Decision: &dec})
+	watcher.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "m4-local", Label: "m4"}, Decision: &dec})
+
+	// At +60s, origin posts; watcher is still staggered by RemotePostDelay.
+	fc.Advance(60 * time.Second)
+	ms.mu.Lock()
+	if len(ms.order) != 1 {
+		ms.mu.Unlock()
+		t.Fatalf("expected 1 post at +60s from origin, got %d", len(ms.order))
+	}
+	originTS := ms.order[0]
+	ms.mu.Unlock()
+
+	// At +65s, watcher wakes up, sees origin's post in channel history, and skips posting.
+	fc.Advance(5 * time.Second)
+	ms.mu.Lock()
+	if len(ms.order) != 1 {
+		ms.mu.Unlock()
+		t.Fatalf("expected watcher to skip duplicate post, got %d posts", len(ms.order))
+	}
+	ms.mu.Unlock()
+
+	// Resolving removes origin's post cleanly.
+	resolved := dec
+	resolved.Status = "answered"
+	origin.HandleWatchEvent(core.WatchEvent{Event: "resolved", Machine: core.Machine{ID: "local", Label: "m4"}, Decision: &resolved})
+	watcher.HandleWatchEvent(core.WatchEvent{Event: "resolved", Machine: core.Machine{ID: "m4-local", Label: "m4"}, Decision: &resolved})
+	ms.mu.Lock()
+	originPost := ms.posts[originTS]
+	deleted := originPost != nil && originPost.Deleted
+	ms.mu.Unlock()
+	if !deleted {
+		t.Fatal("expected origin post to be deleted on resolve")
+	}
+
+	// Headless remote host (only watcher runs): watcher still posts after RemotePostDelay.
+	headless := makeDecision("dec-headless-1", api.DecisionOption{ID: "1", Label: "Yes"})
+	headless.CreatedUnixMS = fc.Now().UnixMilli()
+	watcher.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "linux-bench", Label: "linux"}, Decision: &headless})
+
+	fc.Advance(60 * time.Second)
+	ms.mu.Lock()
+	if len(ms.order) != 1 {
+		ms.mu.Unlock()
+		t.Fatalf("expected remote post staggered past +60s, got %d posts", len(ms.order))
+	}
+	ms.mu.Unlock()
+
+	fc.Advance(3 * time.Second)
+	ms.mu.Lock()
+	if len(ms.order) != 2 {
+		ms.mu.Unlock()
+		t.Fatalf("expected watcher to post headless remote decision after stagger, got %d posts", len(ms.order))
+	}
+	ms.mu.Unlock()
+}
+
+func TestMessageMatchesDecisionLegacyPagedAndHumanFilter(t *testing.T) {
+	t.Parallel()
+	// Human message mentioning decision ID must not match.
+	human := SlackMessage{
+		TS:   "1700000001.000001",
+		User: "U_HUMAN",
+		Text: "dec-abc",
+		Blocks: []map[string]any{
+			{"type": "context", "elements": []any{map[string]any{"type": "mrkdwn", "text": "hint  |  ⏱️ 期限: 期限なし  |  dec-abc"}}},
+		},
+	}
+	if messageMatchesDecision(human, "dec-abc", "U_BOT") {
+		t.Fatal("human message must not match as bot decision post")
+	}
+
+	// Older daemon post without block_id (JSON-unmarshaled []any elements) must match.
+	legacy := SlackMessage{
+		TS:    "1700000002.000001",
+		User:  "U_BOT",
+		BotID: "B_BOT",
+		Blocks: []map[string]any{
+			{"type": "context", "elements": []any{map[string]any{"type": "mrkdwn", "text": "数字リアクションで選択  |  ⏱️ 期限: 期限なし  |  dec-legacy"}}},
+		},
+	}
+	if !messageMatchesDecision(legacy, "dec-legacy", "U_BOT") {
+		t.Fatal("legacy bot decision message without block_id must match")
+	}
+
+	// Paginated post (>50 blocks): footer is in thread reply, only page-0 header carries block_id.
+	paged := SlackMessage{
+		TS:    "1700000003.000001",
+		User:  "U_BOT",
+		BotID: "B_BOT",
+		Blocks: []map[string]any{
+			{"type": "context", "block_id": "ikesu:dec-paged", "elements": []any{map[string]any{"type": "mrkdwn", "text": "Mac | 【回答待ち】判断待ち"}}},
+		},
+	}
+	if !messageMatchesDecision(paged, "dec-paged", "U_BOT") {
+		t.Fatal("paginated bot decision message with block_id must match")
+	}
+
+	// Different decision ID must not match as a prefix/substring.
+	if messageMatchesDecision(legacy, "dec-leg", "U_BOT") {
+		t.Fatal("partial decision ID must not match")
+	}
+}
+
+func TestSameDaemonDuplicateMachineProfilesDeduplicated(t *testing.T) {
+	t.Parallel()
+	fc := newFakeClock(time.Unix(1_700_000_000, 0))
+	ms := newMockSlack("C1")
+	d := NewDaemon(DaemonOptions{
+		Config:       Config{StateDir: t.TempDir(), PollInterval: time.Hour},
+		Slack:        ms,
+		BotUserID:    "U_BOT",
+		Clock:        fc,
+		Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+		GlassesState: func(context.Context) string { return "" },
+		NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return &config.NotifyJSON{}, nil },
+	})
+	if err := d.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer d.Stop()
+
+	dec := makeDecision("dec-dual-route", api.DecisionOption{ID: "1", Label: "Yes"})
+	d.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "m4-local", Label: "m4-local"}, Decision: &dec})
+	d.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "m4-remote", Label: "m4-remote"}, Decision: &dec})
+
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	if len(ms.order) != 1 {
+		t.Fatalf("expected 1 post when same decision arrives via two machine profiles, got %d", len(ms.order))
+	}
+}
+
+func TestMachineDownStopsRouteTimerAndReconcileRespectsRouteTimer(t *testing.T) {
+	t.Parallel()
+	start := time.Unix(1_700_000_000, 0)
+	fc := newFakeClock(start)
+	ms := newMockSlack("C1")
+	notifyCfg := &config.NotifyJSON{
+		Enabled:        true,
+		ReachTimeoutMS: 60_000,
+		Channels: []config.NotifyChannelJSON{
+			{ID: "slack", Send: "unanswered", AfterMS: 60_000, FallbackFor: []string{"mac-panel"}},
+		},
+	}
+
+	dec := makeDecision("dec-flap", api.DecisionOption{ID: "1", Label: "Yes"})
+	dec.CreatedUnixMS = start.UnixMilli()
+
+	d := NewDaemon(DaemonOptions{
+		Config: Config{
+			StateDir:        t.TempDir(),
+			PollInterval:    time.Hour,
+			ReconcileDelay:  3 * time.Second,
+			RemotePostDelay: 2 * time.Second,
+		},
+		Slack:        ms,
+		BotUserID:    "U_BOT",
+		Clock:        fc,
+		Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+		GlassesState: func(context.Context) string { return "" },
+		NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return notifyCfg, nil },
+		GetDecision: func(_ context.Context, _, _ string) (api.Decision, error) {
+			return dec, nil
+		},
+	})
+	if err := d.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer d.Stop()
+
+	d.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "m4", Label: "m4"}, Decision: &dec})
+	fc.Advance(10 * time.Second)
+	d.HandleWatchEvent(core.WatchEvent{Event: "machine_down", Machine: core.Machine{ID: "m4", Label: "m4"}, Reason: "broken pipe"})
+	fc.Advance(2 * time.Second)
+	d.HandleWatchEvent(core.WatchEvent{Event: "machine_up", Machine: core.Machine{ID: "m4", Label: "m4"}})
+	d.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "m4", Label: "m4"}, Decision: &dec})
+
+	// ReconcileDelay (3s) elapses while RouteTimer is still waiting for 60s+2s.
+	fc.Advance(5 * time.Second)
+	ms.mu.Lock()
+	if len(ms.order) != 0 {
+		ms.mu.Unlock()
+		t.Fatalf("reconcileMachine must not bypass RouteTimer, got %d posts", len(ms.order))
+	}
+	ms.mu.Unlock()
+
+	// RouteTimer fires at +62s; old timer from before machine_down must not fire a second post.
+	fc.Advance(50 * time.Second)
+	ms.mu.Lock()
+	if len(ms.order) != 1 {
+		ms.mu.Unlock()
+		t.Fatalf("expected exactly 1 post after reconnect and timeout, got %d", len(ms.order))
+	}
+	ms.mu.Unlock()
+}
+
+func TestNoClientRemoteStaggerPostsOnceWithoutLoop(t *testing.T) {
+	t.Parallel()
+	start := time.Unix(1_700_000_000, 0)
+	fc := newFakeClock(start)
+	ms := newMockSlack("C1")
+	notifyCfg := &config.NotifyJSON{
+		Enabled:        true,
+		ReachTimeoutMS: 60_000,
+		Channels: []config.NotifyChannelJSON{
+			{ID: "slack", Send: "unanswered", AfterMS: 60_000, FallbackFor: []string{"mac-panel"}},
+		},
+	}
+
+	d := NewDaemon(DaemonOptions{
+		Config: Config{
+			StateDir:        t.TempDir(),
+			PollInterval:    time.Hour,
+			RemotePostDelay: 3 * time.Second,
+		},
+		Slack:        ms,
+		BotUserID:    "U_BOT",
+		Clock:        fc,
+		Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+		GlassesState: func(context.Context) string { return "" },
+		NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return notifyCfg, nil },
+	})
+	if err := d.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer d.Stop()
+
+	dec := makeDecision("dec-noclient", api.DecisionOption{ID: "1", Label: "Yes"})
+	dec.CreatedUnixMS = start.UnixMilli()
+	dec.Reach = map[string]api.DecisionReach{
+		"mac-panel": {State: api.ReachNoClient, AtUnixMS: start.UnixMilli()},
+	}
+	d.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "m4", Label: "m4"}, Decision: &dec})
+
+	ms.mu.Lock()
+	if len(ms.order) != 0 {
+		ms.mu.Unlock()
+		t.Fatalf("expected remote no_client to stagger, got %d posts", len(ms.order))
+	}
+	ms.mu.Unlock()
+
+	fc.Advance(3 * time.Second)
+	ms.mu.Lock()
+	if len(ms.order) != 1 {
+		ms.mu.Unlock()
+		t.Fatalf("expected 1 post after remote stagger, got %d", len(ms.order))
+	}
+	ms.mu.Unlock()
+}
+
+func TestClientRecentMessagesDecodesBlocks(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/conversations.history" || r.Method != http.MethodGet {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if r.URL.Query().Get("channel") != "C1" || r.URL.Query().Get("limit") != "30" {
+			t.Errorf("unexpected query: %s", r.URL.RawQuery)
+		}
+		if err := json.NewEncoder(w).Encode(map[string]any{
+			"ok": true,
+			"messages": []map[string]any{
+				{
+					"ts":     "1700000100.000001",
+					"user":   "U_BOT",
+					"bot_id": "B1",
+					"blocks": []map[string]any{
+						{"type": "context", "block_id": "ikesu:dec-http-1", "elements": []map[string]any{{"type": "mrkdwn", "text": "Mac"}}},
+					},
+				},
+			},
+		}); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClient("xoxb-test", "", "C1", srv.URL)
+	msgs, err := c.RecentMessages(context.Background(), RecentMessagesLimit)
+	if err != nil {
+		t.Fatalf("RecentMessages failed: %v", err)
+	}
+	if len(msgs) != 1 || !messageMatchesDecision(msgs[0], "dec-http-1", "U_BOT") {
+		t.Fatalf("expected RecentMessages result to match dec-http-1, got %+v", msgs)
+	}
+}
+
+type hookSlack struct {
+	*mockSlack
+	recentErr error
+	onPost    func(text string, blocks []map[string]any)
+	onReplies func(threadTS string)
+	onMessage func(ts string) (*SlackMessage, error, bool)
+}
+
+func (h *hookSlack) Message(ctx context.Context, ts string) (*SlackMessage, error) {
+	if h.onMessage != nil {
+		if msg, err, handled := h.onMessage(ts); handled {
+			return msg, err
+		}
+	}
+	return h.mockSlack.Message(ctx, ts)
+}
+
+func (h *hookSlack) RecentMessages(ctx context.Context, limit int) ([]SlackMessage, error) {
+	if h.recentErr != nil {
+		return nil, h.recentErr
+	}
+	return h.mockSlack.RecentMessages(ctx, limit)
+}
+
+func (h *hookSlack) PostMessage(ctx context.Context, text string, blocks []map[string]any) (string, error) {
+	if h.onPost != nil {
+		h.onPost(text, blocks)
+	}
+	return h.mockSlack.PostMessage(ctx, text, blocks)
+}
+
+func (h *hookSlack) Replies(ctx context.Context, threadTS string) ([]SlackMessage, error) {
+	if h.onReplies != nil {
+		h.onReplies(threadTS)
+	}
+	return h.mockSlack.Replies(ctx, threadTS)
+}
+
+func TestSameDaemonDuplicateMachineProfilesNoLogSpamAndFailover(t *testing.T) {
+	t.Parallel()
+	fc := newFakeClock(time.Unix(1_700_000_000, 0))
+	ms := newMockSlack("C1")
+	var logMu sync.Mutex
+	var logs []string
+	d := NewDaemon(DaemonOptions{
+		Config:       Config{StateDir: t.TempDir(), PollInterval: time.Hour},
+		Slack:        ms,
+		BotUserID:    "U_BOT",
+		Clock:        fc,
+		Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+		GlassesState: func(context.Context) string { return "" },
+		NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return &config.NotifyJSON{}, nil },
+		Log: func(msg string) {
+			logMu.Lock()
+			logs = append(logs, msg)
+			logMu.Unlock()
+		},
+	})
+	if err := d.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer d.Stop()
+
+	countSkipLogs := func(did string) int {
+		logMu.Lock()
+		defer logMu.Unlock()
+		n := 0
+		for _, line := range logs {
+			if strings.Contains(line, "別マシン経路で Slack へ投稿済みのためスキップ: "+did) {
+				n++
+			}
+		}
+		return n
+	}
+
+	// Case 1: Repeated onUpdated and primary resolve must not spam logs or repost.
+	dec1 := makeDecision("dec-dup-resolve", api.DecisionOption{ID: "1", Label: "Yes"})
+	d.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "m4-local", Label: "m4-local"}, Decision: &dec1})
+	d.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "m4-remote", Label: "m4-remote"}, Decision: &dec1})
+	for i := 0; i < 5; i++ {
+		updated := dec1
+		updated.Title = fmt.Sprintf("updated %d", i)
+		d.HandleWatchEvent(core.WatchEvent{Event: "updated", Machine: core.Machine{ID: "m4-remote", Label: "m4-remote"}, Decision: &updated})
+	}
+	if got := countSkipLogs("dec-dup-resolve"); got != 1 {
+		t.Fatalf("expected exactly 1 skip log, got %d", got)
+	}
+	resolved := dec1
+	resolved.Status = "answered"
+	d.HandleWatchEvent(core.WatchEvent{Event: "resolved", Machine: core.Machine{ID: "m4-local", Label: "m4-local"}, Decision: &resolved})
+	d.HandleWatchEvent(core.WatchEvent{Event: "updated", Machine: core.Machine{ID: "m4-remote", Label: "m4-remote"}, Decision: &dec1})
+	ms.mu.Lock()
+	postsAfterResolve := len(ms.order)
+	ms.mu.Unlock()
+	if postsAfterResolve != 1 {
+		t.Fatalf("expected secondary profile not to repost after primary resolved, got %d posts", postsAfterResolve)
+	}
+	d.HandleWatchEvent(core.WatchEvent{Event: "resolved", Machine: core.Machine{ID: "m4-remote", Label: "m4-remote"}, Decision: &resolved})
+
+	// Case 2: Primary machine_down deletes its post and fails over to secondary profile.
+	dec2 := makeDecision("dec-dup-failover", api.DecisionOption{ID: "1", Label: "Yes"})
+	d.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "m4-local", Label: "m4-local"}, Decision: &dec2})
+	d.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "m4-remote", Label: "m4-remote"}, Decision: &dec2})
+	ms.mu.Lock()
+	if len(ms.order) != 2 {
+		ms.mu.Unlock()
+		t.Fatalf("expected 2 total posts before failover, got %d", len(ms.order))
+	}
+	primaryTS := ms.order[1]
+	ms.mu.Unlock()
+
+	d.HandleWatchEvent(core.WatchEvent{Event: "machine_down", Machine: core.Machine{ID: "m4-local", Label: "m4-local"}, Reason: "lost"})
+	ms.mu.Lock()
+	primaryPost := ms.posts[primaryTS]
+	primaryDeleted := primaryPost != nil && primaryPost.Deleted
+	postCountAfterFailover := len(ms.order)
+	var failoverTS string
+	if postCountAfterFailover == 3 {
+		failoverTS = ms.order[2]
+	}
+	ms.mu.Unlock()
+	if !primaryDeleted {
+		t.Fatal("expected primary post to be deleted on machine_down")
+	}
+	if postCountAfterFailover != 3 {
+		t.Fatalf("expected secondary profile to fail over and post once (3 total), got %d", postCountAfterFailover)
+	}
+	ms.mu.Lock()
+	failoverPost := ms.posts[failoverTS]
+	failoverDeleted := failoverPost == nil || failoverPost.Deleted
+	ms.mu.Unlock()
+	if failoverDeleted {
+		t.Fatal("expected failover post to remain active")
+	}
+}
+
+func TestInFlightPostMessageRaceWithMachineDownAndReconnect(t *testing.T) {
+	t.Parallel()
+	fc := newFakeClock(time.Unix(1_700_000_000, 0))
+	ms := newMockSlack("C1")
+	firstStarted := make(chan struct{}, 1)
+	releaseFirst := make(chan struct{})
+	var postCallMu sync.Mutex
+	postCalls := 0
+	hs := &hookSlack{
+		mockSlack: ms,
+		onPost: func(string, []map[string]any) {
+			postCallMu.Lock()
+			postCalls++
+			call := postCalls
+			postCallMu.Unlock()
+			if call == 1 {
+				firstStarted <- struct{}{}
+				<-releaseFirst
+			}
+		},
+	}
+
+	d := NewDaemon(DaemonOptions{
+		Config:       Config{StateDir: t.TempDir(), PollInterval: time.Hour},
+		Slack:        hs,
+		BotUserID:    "U_BOT",
+		Clock:        fc,
+		Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+		GlassesState: func(context.Context) string { return "" },
+		NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return &config.NotifyJSON{}, nil },
+	})
+	if err := d.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer d.Stop()
+	// Flush pending onMachineUp reconcile timer on fakeClock before Stop waits on d.wg.
+	defer fc.Advance(5 * time.Second)
+
+	dec := makeDecision("dec-inflight-down", api.DecisionOption{ID: "1", Label: "Yes"})
+	doneFirst := make(chan struct{})
+	go func() {
+		defer close(doneFirst)
+		d.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "m4", Label: "m4"}, Decision: &dec})
+	}()
+
+	<-firstStarted
+	d.HandleWatchEvent(core.WatchEvent{Event: "machine_down", Machine: core.Machine{ID: "m4", Label: "m4"}, Reason: "dropped"})
+	d.HandleWatchEvent(core.WatchEvent{Event: "machine_up", Machine: core.Machine{ID: "m4", Label: "m4"}})
+
+	doneSecond := make(chan struct{})
+	go func() {
+		defer close(doneSecond)
+		d.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "m4", Label: "m4"}, Decision: &dec})
+	}()
+	// Wait until eNew has replaced the evicted entry before releasing the in-flight PostMessage.
+	key := core.DecisionKey("m4", dec.DecisionID)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		d.mu.Lock()
+		replaced := d.entries[key] != nil
+		d.mu.Unlock()
+		if replaced {
+			break
+		}
+		if time.Now().After(deadline) {
+			close(releaseFirst)
+			<-doneFirst
+			<-doneSecond
+			t.Fatal("timed out waiting for replacement entry to be registered")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(releaseFirst)
+	<-doneFirst
+	<-doneSecond
+
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	if len(ms.order) != 2 {
+		t.Fatalf("expected stale post + replacement post (2 total), got %d", len(ms.order))
+	}
+	staleTS, newTS := ms.order[0], ms.order[1]
+	d.mu.Lock()
+	stored := d.posts[core.DecisionKey("m4", dec.DecisionID)]
+	d.mu.Unlock()
+	if stored == nil || stored.TS != newTS {
+		t.Fatalf("expected stored post to be replacement %s, got %+v", newTS, stored)
+	}
+	stalePost := ms.posts[staleTS]
+	if stalePost == nil || !stalePost.Deleted {
+		t.Fatalf("expected stale post %s to be deleted", staleTS)
+	}
+	newPost := ms.posts[newTS]
+	if newPost == nil || newPost.Deleted {
+		t.Fatalf("expected replacement post %s to stay active", newTS)
+	}
+}
+
+func TestInFlightPostMessageRaceWithResolved(t *testing.T) {
+	t.Parallel()
+	for _, status := range []string{"answered", "cancelled"} {
+		t.Run(status, func(t *testing.T) {
+			t.Parallel()
+			fc := newFakeClock(time.Unix(1_700_000_000, 0))
+			ms := newMockSlack("C1")
+			started := make(chan struct{}, 1)
+			release := make(chan struct{})
+			hs := &hookSlack{
+				mockSlack: ms,
+				onPost: func(string, []map[string]any) {
+					started <- struct{}{}
+					<-release
+				},
+			}
+			d := NewDaemon(DaemonOptions{
+				Config:       Config{StateDir: t.TempDir(), PollInterval: time.Hour},
+				Slack:        hs,
+				BotUserID:    "U_BOT",
+				Clock:        fc,
+				Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+				GlassesState: func(context.Context) string { return "" },
+				NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return &config.NotifyJSON{}, nil },
+			})
+			if err := d.Start(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			defer d.Stop()
+
+			dec := makeDecision("dec-inflight-"+status, api.DecisionOption{ID: "1", Label: "Yes"})
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				d.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "m4", Label: "m4"}, Decision: &dec})
+			}()
+
+			<-started
+			resolved := dec
+			resolved.Status = status
+			d.HandleWatchEvent(core.WatchEvent{Event: "resolved", Machine: core.Machine{ID: "m4", Label: "m4"}, Decision: &resolved})
+			close(release)
+			<-done
+
+			ms.mu.Lock()
+			if len(ms.order) != 1 || !ms.posts[ms.order[0]].Deleted {
+				ms.mu.Unlock()
+				t.Fatalf("expected in-flight post to be deleted on %s, order=%v", status, ms.order)
+			}
+			ms.mu.Unlock()
+
+			d.mu.Lock()
+			stored := d.posts[core.DecisionKey("m4", dec.DecisionID)]
+			reusable := len(d.reusablePosts)
+			d.mu.Unlock()
+			if stored != nil {
+				t.Fatalf("expected no stored post after %s race, got %+v", status, stored)
+			}
+			if reusable != 0 {
+				t.Fatalf("expected no reusable post after %s race, got %d", status, reusable)
+			}
+		})
+	}
+}
+
+func TestReusedAndCoalescedPostsDeduplicatedAcrossDaemons(t *testing.T) {
+	t.Parallel()
+	start := time.Unix(1_700_000_000, 0)
+	fc := newFakeClock(start)
+	ms := newMockSlack("C1")
+	cancelDeleteEntered := make(chan struct{}, 1)
+	releaseCancelDelete := make(chan struct{})
+	var blockRepliesOnce sync.Once
+	hs := &hookSlack{
+		mockSlack: ms,
+		onReplies: func(string) {
+			blockRepliesOnce.Do(func() {
+				cancelDeleteEntered <- struct{}{}
+				<-releaseCancelDelete
+			})
+		},
+	}
+	notifyCfg := &config.NotifyJSON{
+		Enabled:        true,
+		ReachTimeoutMS: 60_000,
+		Channels: []config.NotifyChannelJSON{
+			{ID: "slack", Send: "unanswered", AfterMS: 60_000, FallbackFor: []string{"mac-panel"}},
+		},
+	}
+
+	newTestDaemon := func() *Daemon {
+		return NewDaemon(DaemonOptions{
+			Config: Config{
+				StateDir:              t.TempDir(),
+				PollInterval:          time.Hour,
+				RemotePostDelay:       3 * time.Second,
+				RecreateReuseDuration: 120 * time.Second,
+			},
+			Slack:        hs,
+			BotUserID:    "U_BOT",
+			Clock:        fc,
+			Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+			GlassesState: func(context.Context) string { return "" },
+			NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return notifyCfg, nil },
+		})
+	}
+	origin := newTestDaemon()
+	watcher := newTestDaemon()
+	if err := origin.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer origin.Stop()
+	if err := watcher.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer watcher.Stop()
+
+	noClientReach := func(atMS int64) map[string]api.DecisionReach {
+		return map[string]api.DecisionReach{
+			"mac-panel": {State: api.ReachNoClient, AtUnixMS: atMS},
+		}
+	}
+
+	// Scenario 1: Cancelled post reused for a new decision updates block_id so watcher skips.
+	oldDec := makeDecision("dec-reuse-old", api.DecisionOption{ID: "1", Label: "Yes"})
+	oldDec.CreatedUnixMS = fc.Now().UnixMilli()
+	oldDec.Origin = &api.DecisionOrigin{PaneID: "pane-1"}
+	oldDec.Reach = noClientReach(fc.Now().UnixMilli())
+	origin.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "local", Label: "m4"}, Decision: &oldDec})
+
+	cancelled := oldDec
+	cancelled.Status = "cancelled"
+	origin.HandleWatchEvent(core.WatchEvent{Event: "resolved", Machine: core.Machine{ID: "local", Label: "m4"}, Decision: &cancelled})
+	<-cancelDeleteEntered
+
+	// Create newDec on origin in a goroutine because takeReusablePost waits for CleanupDone.
+	newDec := makeDecision("dec-reuse-new", api.DecisionOption{ID: "1", Label: "Yes"})
+	newDec.CreatedUnixMS = fc.Now().UnixMilli()
+	newDec.Origin = &api.DecisionOrigin{PaneID: "pane-1"}
+	newDec.Reach = noClientReach(fc.Now().UnixMilli())
+	reusedDone := make(chan struct{})
+	go func() {
+		defer close(reusedDone)
+		origin.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "local", Label: "m4"}, Decision: &newDec})
+	}()
+
+	// Wait until takeReusablePost claims the reusable post before letting the cancel delete proceed.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		origin.mu.Lock()
+		claimed := len(origin.reusablePosts) == 0
+		origin.mu.Unlock()
+		if claimed {
+			break
+		}
+		if time.Now().After(deadline) {
+			close(releaseCancelDelete)
+			<-reusedDone
+			t.Fatal("timed out waiting for reusable post to be claimed")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(releaseCancelDelete)
+	<-reusedDone
+
+	watcher.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "m4-local", Label: "m4"}, Decision: &newDec})
+	fc.Advance(5 * time.Second)
+	ms.mu.Lock()
+	if len(ms.order) != 1 {
+		ms.mu.Unlock()
+		t.Fatalf("expected reused post with updated block_id to prevent watcher duplicate, got %d posts", len(ms.order))
+	}
+	reusedPost := ms.posts[ms.order[0]]
+	if reusedPost == nil || !messageMatchesDecision(SlackMessage{TS: ms.order[0], User: "U_BOT", BotID: "B_BOT", Blocks: reusedPost.Blocks}, "dec-reuse-new", "U_BOT") {
+		ms.mu.Unlock()
+		t.Fatal("expected reused post block_id to match dec-reuse-new")
+	}
+	ms.mu.Unlock()
+
+	// Scenario 2: Coalesced command_guard updates block_id so watcher skips.
+	makeGuard := func(id string, createdMS int64) api.Decision {
+		d := makeDecision(id, api.DecisionOption{ID: "allow", Label: "Allow"})
+		d.Kind = "command_guard"
+		d.CreatedUnixMS = createdMS
+		d.Reach = noClientReach(createdMS)
+		d.Origin = &api.DecisionOrigin{
+			PaneID:        "pane-guard",
+			Cwd:           "/tmp",
+			Command:       "rm -rf build",
+			TargetCommand: "rm -rf build",
+			Reason:        "dangerous",
+		}
+		return d
+	}
+	g1 := makeGuard("dec-guard-1", fc.Now().UnixMilli())
+	origin.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "local", Label: "m4"}, Decision: &g1})
+
+	g2 := makeGuard("dec-guard-2", fc.Now().UnixMilli())
+	origin.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "local", Label: "m4"}, Decision: &g2})
+	watcher.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "m4-local", Label: "m4"}, Decision: &g2})
+
+	fc.Advance(5 * time.Second)
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	if len(ms.order) != 2 {
+		t.Fatalf("expected coalesced guard post to prevent watcher duplicate (2 total), got %d posts", len(ms.order))
+	}
+	guardPost := ms.posts[ms.order[1]]
+	if guardPost == nil || !messageMatchesDecision(SlackMessage{TS: ms.order[1], User: "U_BOT", BotID: "B_BOT", Blocks: guardPost.Blocks}, "dec-guard-2", "U_BOT") {
+		t.Fatalf("expected coalesced guard post block_id to match dec-guard-2")
+	}
+}
+
+func TestRecentMessagesFailOpenAndMessageMatchingEdgeCases(t *testing.T) {
+	t.Parallel()
+	// Fail-open when RecentMessages returns an error.
+	ms := newMockSlack("C1")
+	hs := &hookSlack{mockSlack: ms, recentErr: fmt.Errorf("slack temporarily unavailable")}
+	d := NewDaemon(DaemonOptions{
+		Config:       Config{StateDir: t.TempDir(), PollInterval: time.Hour},
+		Slack:        hs,
+		BotUserID:    "U_BOT",
+		Clock:        newFakeClock(time.Unix(1_700_000_000, 0)),
+		Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+		GlassesState: func(context.Context) string { return "" },
+		NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return &config.NotifyJSON{}, nil },
+	})
+	if err := d.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer d.Stop()
+
+	dec := makeDecision("dec-failopen", api.DecisionOption{ID: "1", Label: "Yes"})
+	d.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "local", Label: "m4"}, Decision: &dec})
+	ms.mu.Lock()
+	count := len(ms.order)
+	ms.mu.Unlock()
+	if count != 1 {
+		t.Fatalf("expected fail-open post when RecentMessages fails, got %d posts", count)
+	}
+
+	// messageMatchesDecision edge cases: tombstones, deleted, thread replies, and thread parent.
+	baseBlocks := []map[string]any{
+		{"type": "context", "block_id": "ikesu:dec-edge", "elements": []any{map[string]any{"type": "mrkdwn", "text": "Mac"}}},
+	}
+	cases := []struct {
+		name string
+		msg  SlackMessage
+		want bool
+	}{
+		{"tombstone", SlackMessage{TS: "1.1", User: "U_BOT", BotID: "B1", Subtype: "tombstone", Blocks: baseBlocks}, false},
+		{"message_deleted", SlackMessage{TS: "1.2", User: "U_BOT", BotID: "B1", Subtype: "message_deleted", Blocks: baseBlocks}, false},
+		{"thread_reply", SlackMessage{TS: "1.3", ThreadTS: "1.0", User: "U_BOT", BotID: "B1", Blocks: baseBlocks}, false},
+		{"thread_parent", SlackMessage{TS: "1.4", ThreadTS: "1.4", User: "U_BOT", BotID: "B1", Blocks: baseBlocks}, true},
+	}
+	for _, tc := range cases {
+		if got := messageMatchesDecision(tc.msg, "dec-edge", "U_BOT"); got != tc.want {
+			t.Errorf("%s: got %t, want %t", tc.name, got, tc.want)
+		}
+	}
+
+	// Client.RecentMessages handling of empty messages array vs missing messages key.
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if _, err := io.WriteString(w, body); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer srv.Close()
+	c := NewClient("xoxb-test", "", "C1", srv.URL)
+
+	body = `{"ok":true,"messages":[]}`
+	msgs, err := c.RecentMessages(context.Background(), 10)
+	if err != nil || len(msgs) != 0 {
+		t.Fatalf("empty messages: got msgs=%+v err=%v, want empty nil", msgs, err)
+	}
+
+	body = `{"ok":true}`
+	if _, err := c.RecentMessages(context.Background(), 10); err == nil {
+		t.Fatal("missing messages key: expected error, got nil")
+	}
+
+	body = `{"ok":true,"messages":null}`
+	if _, err := c.RecentMessages(context.Background(), 10); err == nil {
+		t.Fatal("null messages key: expected error, got nil")
+	}
+
+	// Client.Message treats a mismatched older ts from conversations.history as ErrMessageNotFound,
+	// and rejects missing/null messages as a generic error (not ErrMessageNotFound).
+	body = `{"ok":true,"messages":[{"ts":"1700000099.000001","text":"older"}]}`
+	if _, err := c.Message(context.Background(), "1700000100.000001"); !errors.Is(err, ErrMessageNotFound) {
+		t.Fatalf("mismatched ts: got err=%v, want ErrMessageNotFound", err)
+	}
+	body = `{"ok":true}`
+	if _, err := c.Message(context.Background(), "1700000100.000001"); err == nil || errors.Is(err, ErrMessageNotFound) {
+		t.Fatalf("missing messages key: got err=%v, want non-not-found error", err)
+	}
+	body = `{"ok":true,"messages":null}`
+	if _, err := c.Message(context.Background(), "1700000100.000001"); err == nil || errors.Is(err, ErrMessageNotFound) {
+		t.Fatalf("null messages key: got err=%v, want non-not-found error", err)
+	}
+}
+
+func TestExternalPostCheckFailoverOnMachineDown(t *testing.T) {
+	t.Parallel()
+	t.Run("deleted_post_failover", func(t *testing.T) {
+		t.Parallel()
+		start := time.Unix(1_700_000_000, 0)
+		fc := newFakeClock(start)
+		ms := newMockSlack("C1")
+		notifyCfg := &config.NotifyJSON{
+			Enabled:        true,
+			ReachTimeoutMS: 60_000,
+			Channels: []config.NotifyChannelJSON{
+				{ID: "slack", Send: "unanswered", AfterMS: 60_000, FallbackFor: []string{"mac-panel"}},
+			},
+		}
+		dec := makeDecision("dec-ext-failover", api.DecisionOption{ID: "1", Label: "Yes"})
+		dec.CreatedUnixMS = start.UnixMilli()
+		newWatcher := func(remoteDelay time.Duration) *Daemon {
+			return NewDaemon(DaemonOptions{
+				Config: Config{
+					StateDir:        t.TempDir(),
+					PollInterval:    time.Hour,
+					RemotePostDelay: remoteDelay,
+				},
+				Slack:        ms,
+				BotUserID:    "U_BOT",
+				Clock:        fc,
+				Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+				GetDecision:  func(context.Context, string, string) (api.Decision, error) { return dec, nil },
+				GlassesState: func(context.Context) string { return "" },
+				NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return notifyCfg, nil },
+			})
+		}
+		watcherA := newWatcher(2 * time.Second)
+		watcherB := newWatcher(4 * time.Second)
+		if err := watcherA.Start(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		defer watcherA.Stop()
+		if err := watcherB.Start(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		defer watcherB.Stop()
+
+		watcherA.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Decision: &dec})
+		watcherB.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Decision: &dec})
+
+		// At +62s, watcherA posts. At +64s, watcherB sees watcherA's post and marks ExternallyPosted.
+		fc.Advance(62 * time.Second)
+		ms.mu.Lock()
+		if len(ms.order) != 1 {
+			ms.mu.Unlock()
+			t.Fatalf("expected 1 post from watcherA at +62s, got %d", len(ms.order))
+		}
+		firstTS := ms.order[0]
+		ms.mu.Unlock()
+
+		fc.Advance(2 * time.Second)
+		ms.mu.Lock()
+		if len(ms.order) != 1 {
+			ms.mu.Unlock()
+			t.Fatalf("expected watcherB to skip duplicate at +64s, got %d", len(ms.order))
+		}
+		ms.mu.Unlock()
+
+		// A second profile on watcherB inherits ExternallyPosted and its TS.
+		watcherB.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "linux-1-alt", Label: "linux-alt"}, Decision: &dec})
+
+		// Only watcherA loses connection and deletes its post.
+		watcherA.HandleWatchEvent(core.WatchEvent{Event: "machine_down", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Reason: "lost"})
+		ms.mu.Lock()
+		firstDeleted := ms.posts[firstTS] != nil && ms.posts[firstTS].Deleted
+		ms.mu.Unlock()
+		if !firstDeleted {
+			t.Fatal("expected watcherA post to be deleted on machine_down")
+		}
+
+		// After ExternalPostCheckInterval, watcherB detects deletion and reposts exactly once.
+		fc.Advance(ExternalPostCheckInterval)
+		ms.mu.Lock()
+		defer ms.mu.Unlock()
+		active := 0
+		for _, ts := range ms.order {
+			if p := ms.posts[ts]; p != nil && !p.Deleted {
+				active++
+			}
+		}
+		if len(ms.order) != 2 || active != 1 {
+			t.Fatalf("expected 2 total posts and 1 active post after failover, got total=%d active=%d", len(ms.order), active)
+		}
+	})
+
+	t.Run("inherited_profile_alone_recovers", func(t *testing.T) {
+		t.Parallel()
+		start := time.Unix(1_700_000_000, 0)
+		fc := newFakeClock(start)
+		ms := newMockSlack("C1")
+		notifyCfg := &config.NotifyJSON{
+			Enabled:        true,
+			ReachTimeoutMS: 60_000,
+			Channels: []config.NotifyChannelJSON{
+				{ID: "slack", Send: "unanswered", AfterMS: 60_000, FallbackFor: []string{"mac-panel"}},
+			},
+		}
+		dec := makeDecision("dec-ext-inherit-solo", api.DecisionOption{ID: "1", Label: "Yes"})
+		dec.CreatedUnixMS = start.UnixMilli()
+		newWatcher := func(remoteDelay time.Duration) *Daemon {
+			return NewDaemon(DaemonOptions{
+				Config: Config{
+					StateDir:        t.TempDir(),
+					PollInterval:    time.Hour,
+					RemotePostDelay: remoteDelay,
+				},
+				Slack:        ms,
+				BotUserID:    "U_BOT",
+				Clock:        fc,
+				Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+				GetDecision:  func(context.Context, string, string) (api.Decision, error) { return dec, nil },
+				GlassesState: func(context.Context) string { return "" },
+				NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return notifyCfg, nil },
+			})
+		}
+		watcherA := newWatcher(2 * time.Second)
+		watcherB := newWatcher(4 * time.Second)
+		if err := watcherA.Start(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		defer watcherA.Stop()
+		if err := watcherB.Start(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		defer watcherB.Stop()
+
+		watcherA.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Decision: &dec})
+		watcherB.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Decision: &dec})
+		fc.Advance(64 * time.Second)
+
+		// Alternate profile inherits external ts; then watcherB's original profile goes down.
+		watcherB.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "linux-1-alt", Label: "linux-alt"}, Decision: &dec})
+		watcherB.HandleWatchEvent(core.WatchEvent{Event: "machine_down", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Reason: "lost"})
+		watcherA.HandleWatchEvent(core.WatchEvent{Event: "machine_down", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Reason: "lost"})
+
+		fc.Advance(ExternalPostCheckInterval)
+		ms.mu.Lock()
+		defer ms.mu.Unlock()
+		active := 0
+		for _, ts := range ms.order {
+			if p := ms.posts[ts]; p != nil && !p.Deleted {
+				active++
+			}
+		}
+		if len(ms.order) != 2 || active != 1 {
+			t.Fatalf("expected inherited profile alone to recover with 1 active post, got total=%d active=%d", len(ms.order), active)
+		}
+	})
+
+	t.Run("tombstone_triggers_repost", func(t *testing.T) {
+		t.Parallel()
+		start := time.Unix(1_700_000_000, 0)
+		fc := newFakeClock(start)
+		ms := newMockSlack("C1")
+		var mu sync.Mutex
+		tombstoneTS := ""
+		hs := &hookSlack{
+			mockSlack: ms,
+			onMessage: func(ts string) (*SlackMessage, error, bool) {
+				mu.Lock()
+				match := tombstoneTS != "" && ts == tombstoneTS
+				mu.Unlock()
+				if match {
+					return &SlackMessage{TS: ts, Subtype: "tombstone"}, nil, true
+				}
+				return nil, nil, false
+			},
+		}
+		notifyCfg := &config.NotifyJSON{
+			Enabled:        true,
+			ReachTimeoutMS: 60_000,
+			Channels: []config.NotifyChannelJSON{
+				{ID: "slack", Send: "unanswered", AfterMS: 60_000, FallbackFor: []string{"mac-panel"}},
+			},
+		}
+		dec := makeDecision("dec-ext-tombstone", api.DecisionOption{ID: "1", Label: "Yes"})
+		dec.CreatedUnixMS = start.UnixMilli()
+		watcherA := NewDaemon(DaemonOptions{
+			Config:       Config{StateDir: t.TempDir(), PollInterval: time.Hour, RemotePostDelay: 2 * time.Second},
+			Slack:        ms,
+			BotUserID:    "U_BOT",
+			Clock:        fc,
+			Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+			GetDecision:  func(context.Context, string, string) (api.Decision, error) { return dec, nil },
+			GlassesState: func(context.Context) string { return "" },
+			NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return notifyCfg, nil },
+		})
+		watcherB := NewDaemon(DaemonOptions{
+			Config:       Config{StateDir: t.TempDir(), PollInterval: time.Hour, RemotePostDelay: 4 * time.Second},
+			Slack:        hs,
+			BotUserID:    "U_BOT",
+			Clock:        fc,
+			Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+			GetDecision:  func(context.Context, string, string) (api.Decision, error) { return dec, nil },
+			GlassesState: func(context.Context) string { return "" },
+			NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return notifyCfg, nil },
+		})
+		if err := watcherA.Start(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		defer watcherA.Stop()
+		if err := watcherB.Start(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		defer watcherB.Stop()
+
+		watcherA.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Decision: &dec})
+		watcherB.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Decision: &dec})
+		fc.Advance(64 * time.Second)
+
+		ms.mu.Lock()
+		firstTS := ms.order[0]
+		ms.posts[firstTS].Deleted = true
+		ms.mu.Unlock()
+		mu.Lock()
+		tombstoneTS = firstTS
+		mu.Unlock()
+
+		fc.Advance(ExternalPostCheckInterval)
+		ms.mu.Lock()
+		defer ms.mu.Unlock()
+		if len(ms.order) != 2 {
+			t.Fatalf("expected repost after tombstone, got %d total posts", len(ms.order))
+		}
+	})
+}
+
+func TestExternalPostCheckAPIErrorDoesNotDuplicate(t *testing.T) {
+	t.Parallel()
+	start := time.Unix(1_700_000_000, 0)
+	fc := newFakeClock(start)
+	ms := newMockSlack("C1")
+	var mu sync.Mutex
+	var msgErr error = &APIError{Code: "ratelimited"}
+	msgCalls := 0
+	hs := &hookSlack{
+		mockSlack: ms,
+		onMessage: func(ts string) (*SlackMessage, error, bool) {
+			mu.Lock()
+			msgCalls++
+			err := msgErr
+			mu.Unlock()
+			if err != nil {
+				return nil, err, true
+			}
+			return nil, nil, false
+		},
+	}
+	notifyCfg := &config.NotifyJSON{
+		Enabled:        true,
+		ReachTimeoutMS: 60_000,
+		Channels: []config.NotifyChannelJSON{
+			{ID: "slack", Send: "unanswered", AfterMS: 60_000, FallbackFor: []string{"mac-panel"}},
+		},
+	}
+	dec := makeDecision("dec-ext-apierr", api.DecisionOption{ID: "1", Label: "Yes"})
+	dec.CreatedUnixMS = start.UnixMilli()
+	watcherA := NewDaemon(DaemonOptions{
+		Config:       Config{StateDir: t.TempDir(), PollInterval: time.Hour, RemotePostDelay: 2 * time.Second},
+		Slack:        ms,
+		BotUserID:    "U_BOT",
+		Clock:        fc,
+		Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+		GetDecision:  func(context.Context, string, string) (api.Decision, error) { return dec, nil },
+		GlassesState: func(context.Context) string { return "" },
+		NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return notifyCfg, nil },
+	})
+	watcherB := NewDaemon(DaemonOptions{
+		Config:       Config{StateDir: t.TempDir(), PollInterval: time.Hour, RemotePostDelay: 4 * time.Second},
+		Slack:        hs,
+		BotUserID:    "U_BOT",
+		Clock:        fc,
+		Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+		GetDecision:  func(context.Context, string, string) (api.Decision, error) { return dec, nil },
+		GlassesState: func(context.Context) string { return "" },
+		NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return notifyCfg, nil },
+	})
+	if err := watcherA.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer watcherA.Stop()
+	if err := watcherB.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer watcherB.Stop()
+
+	watcherA.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Decision: &dec})
+	watcherB.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Decision: &dec})
+
+	fc.Advance(64 * time.Second)
+	// Two check intervals fail with API errors: watcherB must NOT post a duplicate.
+	fc.Advance(ExternalPostCheckInterval)
+	fc.Advance(ExternalPostCheckInterval)
+
+	mu.Lock()
+	calls := msgCalls
+	mu.Unlock()
+	if calls != 2 {
+		t.Fatalf("expected 2 Message checks during API errors, got %d", calls)
+	}
+	ms.mu.Lock()
+	if len(ms.order) != 1 {
+		ms.mu.Unlock()
+		t.Fatalf("expected no duplicate post on API error, got %d posts", len(ms.order))
+	}
+	ms.mu.Unlock()
+
+	// Once API recovers and original post is actually deleted, the next 60s check reposts once.
+	mu.Lock()
+	msgErr = nil
+	mu.Unlock()
+	watcherA.HandleWatchEvent(core.WatchEvent{Event: "machine_down", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Reason: "lost"})
+	fc.Advance(ExternalPostCheckInterval)
+
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	active := 0
+	for _, ts := range ms.order {
+		if p := ms.posts[ts]; p != nil && !p.Deleted {
+			active++
+		}
+	}
+	if len(ms.order) != 2 || active != 1 {
+		t.Fatalf("expected failover post after API recovery, got total=%d active=%d", len(ms.order), active)
+	}
+}
+
+func TestExternalPostCheckRecentErrorHoldsAndAdoptsReplacement(t *testing.T) {
+	t.Parallel()
+	start := time.Unix(1_700_000_000, 0)
+	fc := newFakeClock(start)
+	ms := newMockSlack("C1")
+	var mu sync.Mutex
+	var recentErr error
+	hs := &hookSlack{mockSlack: ms}
+	// Wrap RecentMessages error dynamically via custom wrapper.
+	recentWrapper := &dynamicRecentSlack{
+		hookSlack: hs,
+		getErr: func() error {
+			mu.Lock()
+			defer mu.Unlock()
+			return recentErr
+		},
+	}
+	notifyCfg := &config.NotifyJSON{
+		Enabled:        true,
+		ReachTimeoutMS: 60_000,
+		Channels: []config.NotifyChannelJSON{
+			{ID: "slack", Send: "unanswered", AfterMS: 60_000, FallbackFor: []string{"mac-panel"}},
+		},
+	}
+	dec := makeDecision("dec-ext-recent-err", api.DecisionOption{ID: "1", Label: "Yes"})
+	dec.CreatedUnixMS = start.UnixMilli()
+	watcherA := NewDaemon(DaemonOptions{
+		Config:       Config{StateDir: t.TempDir(), PollInterval: time.Hour, RemotePostDelay: 2 * time.Second},
+		Slack:        ms,
+		BotUserID:    "U_BOT",
+		Clock:        fc,
+		Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+		GetDecision:  func(context.Context, string, string) (api.Decision, error) { return dec, nil },
+		GlassesState: func(context.Context) string { return "" },
+		NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return notifyCfg, nil },
+	})
+	watcherB := NewDaemon(DaemonOptions{
+		Config:       Config{StateDir: t.TempDir(), PollInterval: time.Hour, RemotePostDelay: 4 * time.Second},
+		Slack:        recentWrapper,
+		BotUserID:    "U_BOT",
+		Clock:        fc,
+		Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+		GetDecision:  func(context.Context, string, string) (api.Decision, error) { return dec, nil },
+		GlassesState: func(context.Context) string { return "" },
+		NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return notifyCfg, nil },
+	})
+	if err := watcherA.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer watcherA.Stop()
+	if err := watcherB.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer watcherB.Stop()
+
+	watcherA.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Decision: &dec})
+	watcherB.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Decision: &dec})
+	fc.Advance(64 * time.Second)
+
+	// A goes down (deletes T1), comes back up, and posts replacement T2.
+	watcherA.HandleWatchEvent(core.WatchEvent{Event: "machine_down", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Reason: "lost"})
+	watcherA.HandleWatchEvent(core.WatchEvent{Event: "machine_up", Machine: core.Machine{ID: "linux-1", Label: "linux"}})
+	watcherA.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Decision: &dec})
+	fc.Advance(5 * time.Second)
+
+	ms.mu.Lock()
+	if len(ms.order) != 2 {
+		ms.mu.Unlock()
+		t.Fatalf("expected T1 and replacement T2 before B checks, got %d", len(ms.order))
+	}
+	replacementTS := ms.order[1]
+	ms.mu.Unlock()
+
+	// RecentMessages fails with 429 during B's failover check: B must hold (no T3).
+	mu.Lock()
+	recentErr = &APIError{Code: "ratelimited"}
+	mu.Unlock()
+	fc.Advance(ExternalPostCheckInterval)
+	ms.mu.Lock()
+	if len(ms.order) != 2 {
+		ms.mu.Unlock()
+		t.Fatalf("expected B to hold during RecentMessages 429, got %d posts", len(ms.order))
+	}
+	ms.mu.Unlock()
+
+	// Once RecentMessages recovers, B adopts T2 without posting T3.
+	mu.Lock()
+	recentErr = nil
+	mu.Unlock()
+	fc.Advance(ExternalPostCheckInterval)
+	ms.mu.Lock()
+	if len(ms.order) != 2 {
+		ms.mu.Unlock()
+		t.Fatalf("expected B to adopt replacement T2 without posting T3, got %d posts", len(ms.order))
+	}
+	ms.mu.Unlock()
+
+	watcherB.mu.Lock()
+	eB := watcherB.entries[core.DecisionKey("linux-1", dec.DecisionID)]
+	gotTS := ""
+	if eB != nil {
+		gotTS = eB.ExternallyPostedTS
+	}
+	watcherB.mu.Unlock()
+	if gotTS != replacementTS {
+		t.Fatalf("expected watcherB to track replacement %s, got %q", replacementTS, gotTS)
+	}
+}
+
+func TestExternalPostCheckRecentErrorDuringRepostHoldsAndAdoptsReplacement(t *testing.T) {
+	t.Parallel()
+	start := time.Unix(1_700_000_000, 0)
+	fc := newFakeClock(start)
+	ms := newMockSlack("C1")
+	var mu sync.Mutex
+	var recentErr error
+	recentWrapper := &dynamicRecentSlack{
+		hookSlack: &hookSlack{mockSlack: ms},
+		getErr: func() error {
+			mu.Lock()
+			defer mu.Unlock()
+			return recentErr
+		},
+	}
+	dec := makeDecision("dec-ext-repost-recent-err", api.DecisionOption{ID: "1", Label: "Yes"})
+	dec.CreatedUnixMS = start.UnixMilli()
+	watcherA := NewDaemon(DaemonOptions{
+		Config:       Config{StateDir: t.TempDir(), PollInterval: time.Hour, RemotePostDelay: 2 * time.Second},
+		Slack:        ms,
+		BotUserID:    "U_BOT",
+		Clock:        fc,
+		Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+		GetDecision:  func(context.Context, string, string) (api.Decision, error) { return dec, nil },
+		GlassesState: func(context.Context) string { return "" },
+		NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return &config.NotifyJSON{}, nil },
+	})
+	watcherB := NewDaemon(DaemonOptions{
+		Config:       Config{StateDir: t.TempDir(), PollInterval: time.Hour, RemotePostDelay: 4 * time.Second},
+		Slack:        recentWrapper,
+		BotUserID:    "U_BOT",
+		Clock:        fc,
+		Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+		GetDecision:  func(context.Context, string, string) (api.Decision, error) { return dec, nil },
+		GlassesState: func(context.Context) string { return "" },
+		NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return &config.NotifyJSON{}, nil },
+	})
+	if err := watcherA.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer watcherA.Stop()
+	if err := watcherB.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer watcherB.Stop()
+
+	// Step 1: A posts T1 at +2s; B observes T1 at +4s and marks ExternallyPosted. A goes down and deletes T1.
+	watcherA.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Decision: &dec})
+	watcherB.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Decision: &dec})
+	fc.Advance(4 * time.Second)
+	watcherA.HandleWatchEvent(core.WatchEvent{Event: "machine_down", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Reason: "lost"})
+
+	// Step 2: At +64s, B's external check sees T1 gone, decision pending, history empty, and arms 4s remote delay.
+	fc.Advance(ExternalPostCheckInterval)
+
+	// Step 3: 1s into B's 4s wait, A reconnects and posts replacement T2 (at +67s).
+	fc.Advance(1 * time.Second)
+	watcherA.HandleWatchEvent(core.WatchEvent{Event: "machine_up", Machine: core.Machine{ID: "linux-1", Label: "linux"}})
+	watcherA.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Decision: &dec})
+	fc.Advance(2 * time.Second)
+	ms.mu.Lock()
+	if len(ms.order) != 2 {
+		ms.mu.Unlock()
+		t.Fatalf("expected T1 and replacement T2 before B's repost timer fires, got %d", len(ms.order))
+	}
+	replacementTS := ms.order[1]
+	ms.mu.Unlock()
+
+	// Step 4: Right when B's 4s repost delay expires, RecentMessages returns 429. B must NOT post T3.
+	mu.Lock()
+	recentErr = &APIError{Code: "ratelimited"}
+	mu.Unlock()
+	fc.Advance(1 * time.Second)
+	ms.mu.Lock()
+	if len(ms.order) != 2 {
+		ms.mu.Unlock()
+		t.Fatalf("expected failover repost to hold on pre-post RecentMessages 429, got %d posts", len(ms.order))
+	}
+	ms.mu.Unlock()
+
+	// Step 5: Once RecentMessages recovers, after 60s retry B adopts T2 with no duplicate T3.
+	mu.Lock()
+	recentErr = nil
+	mu.Unlock()
+	fc.Advance(ExternalPostCheckInterval)
+	ms.mu.Lock()
+	if len(ms.order) != 2 {
+		ms.mu.Unlock()
+		t.Fatalf("expected B to adopt replacement T2 after retry without posting T3, got %d posts", len(ms.order))
+	}
+	ms.mu.Unlock()
+
+	watcherB.mu.Lock()
+	eB := watcherB.entries[core.DecisionKey("linux-1", dec.DecisionID)]
+	gotTS := ""
+	gotFailover := false
+	if eB != nil {
+		gotTS = eB.ExternallyPostedTS
+		gotFailover = eB.ExternalFailover
+	}
+	watcherB.mu.Unlock()
+	if gotTS != replacementTS || gotFailover {
+		t.Fatalf("expected watcherB to track replacement %s with ExternalFailover=false, got ts=%q failover=%t", replacementTS, gotTS, gotFailover)
+	}
+}
+
+type dynamicRecentSlack struct {
+	*hookSlack
+	getErr func() error
+}
+
+func (d *dynamicRecentSlack) RecentMessages(ctx context.Context, limit int) ([]SlackMessage, error) {
+	if err := d.getErr(); err != nil {
+		return nil, err
+	}
+	return d.hookSlack.RecentMessages(ctx, limit)
+}
+
+func TestExternalPostCheckSkipsRepostWhenDecisionResolved(t *testing.T) {
+	t.Parallel()
+	start := time.Unix(1_700_000_000, 0)
+	fc := newFakeClock(start)
+	ms := newMockSlack("C1")
+	var mu sync.Mutex
+	msgCalls := 0
+	hs := &hookSlack{
+		mockSlack: ms,
+		onMessage: func(string) (*SlackMessage, error, bool) {
+			mu.Lock()
+			msgCalls++
+			mu.Unlock()
+			return nil, nil, false
+		},
+	}
+	notifyCfg := &config.NotifyJSON{
+		Enabled:        true,
+		ReachTimeoutMS: 60_000,
+		Channels: []config.NotifyChannelJSON{
+			{ID: "slack", Send: "unanswered", AfterMS: 60_000, FallbackFor: []string{"mac-panel"}},
+		},
+	}
+	dec := makeDecision("dec-ext-missed-resolve", api.DecisionOption{ID: "1", Label: "Yes"})
+	dec.CreatedUnixMS = start.UnixMilli()
+	answered := dec
+	answered.Status = "answered"
+	var stateMu sync.Mutex
+	currentDec := dec
+
+	watcherA := NewDaemon(DaemonOptions{
+		Config:    Config{StateDir: t.TempDir(), PollInterval: time.Hour, RemotePostDelay: 2 * time.Second},
+		Slack:     ms,
+		BotUserID: "U_BOT",
+		Clock:     fc,
+		Watch:     func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+		GetDecision: func(context.Context, string, string) (api.Decision, error) {
+			stateMu.Lock()
+			defer stateMu.Unlock()
+			return currentDec, nil
+		},
+		GlassesState: func(context.Context) string { return "" },
+		NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return notifyCfg, nil },
+	})
+	watcherB := NewDaemon(DaemonOptions{
+		Config:    Config{StateDir: t.TempDir(), PollInterval: time.Hour, RemotePostDelay: 4 * time.Second},
+		Slack:     hs,
+		BotUserID: "U_BOT",
+		Clock:     fc,
+		Watch:     func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+		GetDecision: func(context.Context, string, string) (api.Decision, error) {
+			stateMu.Lock()
+			defer stateMu.Unlock()
+			return currentDec, nil
+		},
+		GlassesState: func(context.Context) string { return "" },
+		NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return notifyCfg, nil },
+	})
+	if err := watcherA.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer watcherA.Stop()
+	if err := watcherB.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer watcherB.Stop()
+
+	watcherA.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Decision: &dec})
+	watcherB.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Decision: &dec})
+	fc.Advance(64 * time.Second)
+
+	// Decision is answered on A (deleting its post), but B misses resolved and only gets machine_up.
+	stateMu.Lock()
+	currentDec = answered
+	stateMu.Unlock()
+	watcherA.HandleWatchEvent(core.WatchEvent{Event: "resolved", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Decision: &answered})
+	watcherB.HandleWatchEvent(core.WatchEvent{Event: "machine_up", Machine: core.Machine{ID: "linux-1", Label: "linux"}})
+
+	fc.Advance(ExternalPostCheckInterval)
+	ms.mu.Lock()
+	if len(ms.order) != 1 {
+		ms.mu.Unlock()
+		t.Fatalf("expected no repost for already-answered decision, got %d posts", len(ms.order))
+	}
+	ms.mu.Unlock()
+
+	mu.Lock()
+	callsAfterCheck := msgCalls
+	mu.Unlock()
+	fc.Advance(ExternalPostCheckInterval * 2)
+	mu.Lock()
+	callsLater := msgCalls
+	mu.Unlock()
+	if callsLater != callsAfterCheck {
+		t.Fatalf("expected external check timer to stop after answered getDecision, calls grew %d -> %d", callsAfterCheck, callsLater)
+	}
+}
+
+func TestExternalPostCheckCoalescedGuardDoesNotResurrect(t *testing.T) {
+	t.Parallel()
+	start := time.Unix(1_700_000_000, 0)
+	fc := newFakeClock(start)
+	ms := newMockSlack("C1")
+	notifyCfg := &config.NotifyJSON{
+		Enabled:        true,
+		ReachTimeoutMS: 60_000,
+		Channels: []config.NotifyChannelJSON{
+			{ID: "slack", Send: "unanswered", AfterMS: 60_000, FallbackFor: []string{"mac-panel"}},
+		},
+	}
+	makeGuard := func(id string, createdMS int64) api.Decision {
+		d := makeDecision(id, api.DecisionOption{ID: "allow", Label: "Allow"})
+		d.Kind = "command_guard"
+		d.CreatedUnixMS = createdMS
+		d.Reach = map[string]api.DecisionReach{
+			"mac-panel": {State: api.ReachNoClient, AtUnixMS: createdMS},
+		}
+		d.Origin = &api.DecisionOrigin{
+			PaneID:        "pane-guard-ext",
+			Cwd:           "/tmp",
+			Command:       "rm -rf dist",
+			TargetCommand: "rm -rf dist",
+			Reason:        "dangerous",
+		}
+		return d
+	}
+	g1 := makeGuard("dec-guard-ext-1", start.UnixMilli())
+	g2 := makeGuard("dec-guard-ext-2", start.Add(10*time.Second).UnixMilli())
+	byID := map[string]api.Decision{g1.DecisionID: g1, g2.DecisionID: g2}
+
+	newWatcher := func(remoteDelay time.Duration) *Daemon {
+		return NewDaemon(DaemonOptions{
+			Config:       Config{StateDir: t.TempDir(), PollInterval: time.Hour, RemotePostDelay: remoteDelay},
+			Slack:        ms,
+			BotUserID:    "U_BOT",
+			Clock:        fc,
+			Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+			GetDecision:  func(_ context.Context, _, did string) (api.Decision, error) { return byID[did], nil },
+			GlassesState: func(context.Context) string { return "" },
+			NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return notifyCfg, nil },
+		})
+	}
+	watcherA := newWatcher(2 * time.Second)
+	watcherB := newWatcher(4 * time.Second)
+	if err := watcherA.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer watcherA.Stop()
+	if err := watcherB.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer watcherB.Stop()
+
+	// G1 posted by A, externally recorded by B.
+	watcherA.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Decision: &g1})
+	watcherB.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Decision: &g1})
+	fc.Advance(5 * time.Second)
+
+	// G2 arrives at +10s, coalesces onto A's post T, and B also records G2 on T (superseding G1).
+	fc.Advance(5 * time.Second)
+	watcherA.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Decision: &g2})
+	watcherB.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Decision: &g2})
+	fc.Advance(5 * time.Second)
+
+	watcherB.mu.Lock()
+	g1Entry := watcherB.entries[core.DecisionKey("linux-1", g1.DecisionID)]
+	g1Superseded := g1Entry != nil && g1Entry.Superseded
+	g1TimerCleared := g1Entry != nil && g1Entry.ExternalCheckTimer == nil
+	watcherB.mu.Unlock()
+	if !g1Superseded || !g1TimerCleared {
+		t.Fatalf("expected G1 on watcherB to be superseded with timer cleared immediately, superseded=%t timerCleared=%t", g1Superseded, g1TimerCleared)
+	}
+
+	// A goes down and deletes T.
+	watcherA.HandleWatchEvent(core.WatchEvent{Event: "machine_down", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Reason: "lost"})
+
+	// Advance past both G1 and G2 check intervals: only G2 must be reposted.
+	fc.Advance(ExternalPostCheckInterval * 2)
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	var active []*mockPost
+	for _, ts := range ms.order {
+		if p := ms.posts[ts]; p != nil && !p.Deleted {
+			active = append(active, p)
+		}
+	}
+	if len(active) != 1 {
+		t.Fatalf("expected exactly 1 active repost (G2 only), got %d active (total %d)", len(active), len(ms.order))
+	}
+	if !messageMatchesDecision(SlackMessage{TS: active[0].TS, User: "U_BOT", BotID: "B_BOT", Blocks: active[0].Blocks}, g2.DecisionID, "U_BOT") {
+		t.Fatalf("expected active repost to be G2 (%s), got blocks=%v", g2.DecisionID, active[0].Blocks)
+	}
+}
+
+func TestExternalPostCheckConcurrentUpdateRace(t *testing.T) {
+	t.Parallel()
+	start := time.Unix(1_700_000_000, 0)
+	fc := newFakeClock(start)
+	ms := newMockSlack("C1")
+	notifyCfg := &config.NotifyJSON{
+		Enabled:        true,
+		ReachTimeoutMS: 60_000,
+		Channels: []config.NotifyChannelJSON{
+			{ID: "slack", Send: "unanswered", AfterMS: 60_000, FallbackFor: []string{"mac-panel"}},
+		},
+	}
+	dec := makeDecision("dec-ext-race", api.DecisionOption{ID: "1", Label: "Yes"})
+	dec.CreatedUnixMS = start.UnixMilli()
+	watcherA := NewDaemon(DaemonOptions{
+		Config:       Config{StateDir: t.TempDir(), PollInterval: time.Hour, RemotePostDelay: 2 * time.Second},
+		Slack:        ms,
+		BotUserID:    "U_BOT",
+		Clock:        fc,
+		Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+		GetDecision:  func(context.Context, string, string) (api.Decision, error) { return dec, nil },
+		GlassesState: func(context.Context) string { return "" },
+		NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return notifyCfg, nil },
+	})
+	watcherB := NewDaemon(DaemonOptions{
+		Config:       Config{StateDir: t.TempDir(), PollInterval: time.Hour, RemotePostDelay: 4 * time.Second},
+		Slack:        ms,
+		BotUserID:    "U_BOT",
+		Clock:        fc,
+		Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+		GetDecision:  func(context.Context, string, string) (api.Decision, error) { return dec, nil },
+		GlassesState: func(context.Context) string { return "" },
+		NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return notifyCfg, nil },
+	})
+	if err := watcherA.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer watcherA.Stop()
+	if err := watcherB.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer watcherB.Stop()
+
+	watcherA.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Decision: &dec})
+	watcherB.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Decision: &dec})
+	fc.Advance(64 * time.Second)
+	watcherA.HandleWatchEvent(core.WatchEvent{Event: "machine_down", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Reason: "lost"})
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 50; i++ {
+			upd := dec
+			upd.Title = fmt.Sprintf("updated-%d", i)
+			watcherB.HandleWatchEvent(core.WatchEvent{Event: "updated", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Decision: &upd})
+		}
+	}()
+	fc.Advance(ExternalPostCheckInterval)
+	wg.Wait()
+
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	active := 0
+	for _, ts := range ms.order {
+		if p := ms.posts[ts]; p != nil && !p.Deleted {
+			active++
+		}
+	}
+	if active != 1 {
+		t.Fatalf("expected 1 active post after concurrent updates, got %d", active)
+	}
+}
+
+func TestExternalPostCheckStopsOnResolved(t *testing.T) {
+	t.Parallel()
+	for _, status := range []string{"answered", "cancelled"} {
+		t.Run(status, func(t *testing.T) {
+			t.Parallel()
+			start := time.Unix(1_700_000_000, 0)
+			fc := newFakeClock(start)
+			ms := newMockSlack("C1")
+			var mu sync.Mutex
+			msgCalls := 0
+			hs := &hookSlack{
+				mockSlack: ms,
+				onMessage: func(string) (*SlackMessage, error, bool) {
+					mu.Lock()
+					msgCalls++
+					mu.Unlock()
+					return nil, nil, false
+				},
+			}
+			notifyCfg := &config.NotifyJSON{
+				Enabled:        true,
+				ReachTimeoutMS: 60_000,
+				Channels: []config.NotifyChannelJSON{
+					{ID: "slack", Send: "unanswered", AfterMS: 60_000, FallbackFor: []string{"mac-panel"}},
+				},
+			}
+			dec := makeDecision("dec-ext-stop-"+status, api.DecisionOption{ID: "1", Label: "Yes"})
+			dec.CreatedUnixMS = start.UnixMilli()
+			watcherA := NewDaemon(DaemonOptions{
+				Config:       Config{StateDir: t.TempDir(), PollInterval: time.Hour, RemotePostDelay: 2 * time.Second},
+				Slack:        ms,
+				BotUserID:    "U_BOT",
+				Clock:        fc,
+				Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+				GetDecision:  func(context.Context, string, string) (api.Decision, error) { return dec, nil },
+				GlassesState: func(context.Context) string { return "" },
+				NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return notifyCfg, nil },
+			})
+			watcherB := NewDaemon(DaemonOptions{
+				Config:       Config{StateDir: t.TempDir(), PollInterval: time.Hour, RemotePostDelay: 4 * time.Second},
+				Slack:        hs,
+				BotUserID:    "U_BOT",
+				Clock:        fc,
+				Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+				GetDecision:  func(context.Context, string, string) (api.Decision, error) { return dec, nil },
+				GlassesState: func(context.Context) string { return "" },
+				NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return notifyCfg, nil },
+			})
+			if err := watcherA.Start(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			defer watcherA.Stop()
+			if err := watcherB.Start(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			defer watcherB.Stop()
+
+			watcherA.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Decision: &dec})
+			watcherB.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Decision: &dec})
+			fc.Advance(64 * time.Second)
+
+			resolved := dec
+			resolved.Status = status
+			watcherA.HandleWatchEvent(core.WatchEvent{Event: "resolved", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Decision: &resolved})
+			watcherB.HandleWatchEvent(core.WatchEvent{Event: "resolved", Machine: core.Machine{ID: "linux-1", Label: "linux"}, Decision: &resolved})
+
+			fc.Advance(ExternalPostCheckInterval * 3)
+			mu.Lock()
+			calls := msgCalls
+			mu.Unlock()
+			if calls != 0 {
+				t.Fatalf("expected external post check timer to stop on %s, got %d Message calls", status, calls)
 			}
 		})
 	}

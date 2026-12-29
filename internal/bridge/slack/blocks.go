@@ -26,7 +26,76 @@ const (
 	SlackSectionTextLimit  = 2800
 	SlackMessageBlockLimit = 50
 	SlackMessageTextLimit  = 40000
+	decisionBlockIDPrefix  = "ikesu:"
 )
+
+func decisionBlockID(decisionID string) string {
+	if decisionID == "" {
+		return ""
+	}
+	id := decisionBlockIDPrefix + decisionID
+	if len(id) > 255 {
+		return ""
+	}
+	return id
+}
+
+func contextElementTexts(block map[string]any) []string {
+	if block["type"] != "context" {
+		return nil
+	}
+	var out []string
+	switch elems := block["elements"].(type) {
+	case []map[string]any:
+		for _, el := range elems {
+			if s, ok := el["text"].(string); ok && s != "" {
+				out = append(out, s)
+			}
+		}
+	case []any:
+		for _, raw := range elems {
+			if el, ok := raw.(map[string]any); ok {
+				if s, ok := el["text"].(string); ok && s != "" {
+					out = append(out, s)
+				}
+			}
+		}
+	}
+	return out
+}
+
+func messageMatchesDecision(msg SlackMessage, decisionID, botUserID string) bool {
+	if decisionID == "" || msg.TS == "" {
+		return false
+	}
+	if msg.Subtype == "tombstone" || msg.Subtype == "message_deleted" {
+		return false
+	}
+	if msg.ThreadTS != "" && msg.ThreadTS != msg.TS {
+		return false
+	}
+	if msg.BotID == "" && (botUserID == "" || msg.User != botUserID) {
+		return false
+	}
+	wantBlockID := decisionBlockID(decisionID)
+	for _, block := range msg.Blocks {
+		if wantBlockID != "" {
+			if bid, ok := block["block_id"].(string); ok && bid == wantBlockID {
+				return true
+			}
+		}
+		for _, text := range contextElementTexts(block) {
+			trimmed := strings.TrimSpace(text)
+			if trimmed == decisionID ||
+				strings.HasSuffix(trimmed, "|  "+decisionID) ||
+				strings.HasSuffix(trimmed, "| "+decisionID) ||
+				strings.HasSuffix(trimmed, "|"+decisionID) {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 var statusTextMap = map[string]string{
 	"pending":      ":hourglass_flowing_sand: 回答待ち",
@@ -274,8 +343,12 @@ func BuildDecisionBlocks(opts BlockOptions) []map[string]any {
 	if opts.Mention != "" {
 		headParts = append(headParts, opts.Mention)
 	}
+	header := contextBlock(strings.Join(headParts, " | "))
+	if bid := decisionBlockID(decision.DecisionID); bid != "" {
+		header["block_id"] = bid
+	}
 	blocks := []map[string]any{
-		contextBlock(strings.Join(headParts, " | ")),
+		header,
 	}
 	if repeatCount > 1 {
 		blocks = append(blocks, contextBlock(fmt.Sprintf("同じ申請 %d回目", repeatCount)))
