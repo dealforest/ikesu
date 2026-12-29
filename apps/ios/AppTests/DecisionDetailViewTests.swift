@@ -1693,19 +1693,24 @@ import IkesuFeatures
         await assertBarClearOfOverlay(window, "狭い幅（.panel）")
     }
 
-    /// 広い幅（パネルは右の列。外側の .root の重ね）: 同じ確かめを、本物の AdaptiveLayout の上で
+    /// 広い幅（パネルは右の列。知らせと取得の表示は端末の下の端）: 同じ確かめを、本物の ScreenView の上で
     func testBarIsNotCoveredByToastOrMediaProgressWide() async throws {
-        let (rig, panel, voice) = try await overlapFixture()
+        let rig = try await makeRig()
+        rig.link.emit(.message(jmsg("snapshot", ["decisions": .array([longDecisionItem()])])))
+        try await waitFor { rig.app.store.items.count == 1 }
         rig.app.setDecisionsShown(true)
+        let models = ScreenModels(app: rig.app)
+        models.panel.open(id: rig.app.store.items[0].id)
+        try XCTUnwrap(models.panel.detail).toggle(option: "o1")
         try showToastAndFetch(rig)
-        let box = WidthBox()
-        let window = try mountForTest(WidthHost(box: box, content: Color.clear
-            .modifier(AdaptiveLayout(app: rig.app, screen: ScreenModel(app: rig.app),
-                                     panel: DecisionsPanel(app: rig.app, panel: panel, voice: voice)
-                                        .modifier(OverlayPresenter(app: rig.app, viewer: rig.viewer, host: .panel))))
-            .modifier(OverlayPresenter(app: rig.app, viewer: rig.viewer, host: .root))))
+        let window = try mountForTest(ScreenView(app: rig.app, screen: models.screen, keys: models.keys, input: models.input,
+                                                 native: models.native, files: models.files, panel: models.panel,
+                                                 viewer: models.viewer, voice: models.voice, touch: models.touch,
+                                                 settings: models.settings, pairing: models.pairing, models: models))
+        window.frame = CGRect(x: 0, y: 0, width: 1180, height: 820)   // 広い幅（右の列に詳細）
+        window.layoutIfNeeded()
         defer { window.isHidden = true }
-        await assertBarClearOfOverlay(window, "広い幅（.root・右の列）")
+        await assertBarClearOfOverlay(window, "広い幅（ScreenView・右の列）")
     }
 
     /// 固定しない（高さ 300・文字が最大の 800）で、取得の表示と知らせを出したまま本文の末尾まで動かすと、2つのボタンは知らせ・取得の表示と重ならず、枠の中に見える。

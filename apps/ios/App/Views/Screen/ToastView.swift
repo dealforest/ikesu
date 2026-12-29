@@ -7,10 +7,12 @@ struct ToastView: View {
         if let text = app.ui.toast {
             Text(text)
                 .font(.callout)
+                .lineLimit(3)                 // 長くても3行まで（超えたら「…」。読み上げは全文のまま）
+                .minimumScaleFactor(0.7)      // 入らない時は、先に文字を縮める
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
                 .noteSurface()
-                .allowsHitTesting(false)   // 下の1行（🎤・⏎）を、知らせの下でも押せるように
+                .allowsHitTesting(false)      // 下の1行（🎤・⏎）を、知らせの下でも押せるように
                 .accessibilityIdentifier("screen.toast")
                 .background(TestMark(id: "mark.screen.toast"))
         }

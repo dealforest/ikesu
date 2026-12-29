@@ -22,22 +22,35 @@ extension ScreenView {
             topBanners
         }
         .overlay(alignment: .bottom) {
-            // 途中の文字（上）と、送っている間の文（下）は、端末の下の端に重ねる同じ入れ物（入力欄の行に足すと、端末の広さが変わるため。行を足さないので、端末の大きさは変わらない）
-            // 下の端の重ねは、端末の半分まで。両方が入らない時は途中の文字を落とし、送っている間の文だけ残す（途中の文字は、録音を止めれば入力欄に入るので失われない）
-            // 上限は、外側の frame(maxHeight:) ではなく、ViewThatFits が受け取る高さとして固定で渡す（外側の上限は、中身の候補の選びに効かないため）
-            Group {
-                if files.progress == nil {
-                    // 送っている間の文が無い時は、途中の文字だけを出す（入らなくても、落とさない）
-                    VStack(spacing: 0) { partialLine }
-                } else {
-                    ViewThatFits(in: .vertical) {
-                        VStack(spacing: 0) { partialLine; progressLine(lines: 2) }
-                        VStack(spacing: 0) { partialLine; progressLine(lines: 1) }   // ファイル名を短くする方が、話している途中の文字を消すより害が小さい
-                        VStack(spacing: 0) { progressLine(lines: 1) }                // 途中の文字は、録音を止めれば入力欄に入る
-                    }
-                }
+            // 下の端の重ね（端末の枠の中。上の帯・下の段へは出ない）。上から: 途中の文字 → 送っている間の文 → 取得中・知らせ
+            // 知らせと取得中は、候補を選ぶ ViewThatFits の外に置く（候補が替わって「キャンセル」を作り直さない）。途中の文字と進みは、残りの高さで候補を選ぶ
+            // 上限は普段は端末の半分。知らせと取得中だけで半分を超える時は、端末の上端まで使う
+            let half = terminalHeight / 2
+            let cap = noticeHeight > half ? terminalHeight : half
+            let gap: CGFloat = noticeHeight > 0 ? 6 : 0
+            VStack(spacing: 0) {
+                lowerLines
+                    .frame(height: terminalHeight > 0 ? max(0, cap - noticeHeight - gap) : nil, alignment: .bottom)
+                NoticeLayer(app: app, host: .root)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { noticeHeight = $0 }
+                    .padding(.top, gap)
             }
-            .frame(height: terminalHeight > 0 ? terminalHeight / 2 : nil, alignment: .bottom)
+            .frame(height: terminalHeight > 0 ? cap : nil, alignment: .bottom)
+        }
+    }
+
+    /// 途中の文字と送っている間の文（候補は残りの高さで選ぶ。入らない候補は下へ行くほど先に落とす。最後は何も出さない候補）
+    @ViewBuilder private var lowerLines: some View {
+        if files.progress == nil {
+            // 送っている間の文が無い時は、途中の文字だけを出す（入らなくても、落とさない）
+            VStack(spacing: 0) { partialLine }
+        } else {
+            ViewThatFits(in: .vertical) {
+                VStack(spacing: 0) { partialLine; progressLine(lines: 2) }
+                VStack(spacing: 0) { partialLine; progressLine(lines: 1) }   // ファイル名を短くする方が、話している途中の文字を消すより害が小さい
+                VStack(spacing: 0) { progressLine(lines: 1) }                // 途中の文字は、録音を止めれば入力欄に入る
+                Color.clear.frame(height: 0)                                 // 進みの1行も入らなければ、何も出さない（知らせが消えるまで）
+            }
         }
     }
 

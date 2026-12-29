@@ -36,7 +36,7 @@ import IkesuLink
                                 files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
                                 touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
         if withToast {
-            // 知らせは RootView の OverlayPresenter（置き場所 root）で出る。RootView と同じ組み合わせで載せる
+            // 端末の下の端の知らせは、ScreenView の中に出る。RootView と同じ、ビューア（.root の fullScreenCover）の組み合わせで載せる
             window = try mountForTest(screen.modifier(OverlayPresenter(app: app, viewer: m.viewer, host: .root)))
         } else {
             window = try mountForTest(screen)
