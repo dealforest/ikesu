@@ -105,10 +105,13 @@ struct MachineListSheet: View {
                                         .tint(.red)
                                         .accessibilityIdentifier("screen.machine.swipeDelete.\(machine.name)")
                                 }
+                                .moveDisabled(moveLocked)
                             if let p = pending, p.to == machine.id, confirmIsLive {
                                 confirmRows(p, proxy: proxy)
+                                    .moveDisabled(moveLocked)
                             }
                         }
+                        .onMove { from, to in settings.moveMachines(fromOffsets: from, toOffset: to) }
                     }
                 }
             }
@@ -119,6 +122,18 @@ struct MachineListSheet: View {
     }
 
     static let cancelID = "machines.cancel"
+
+    /// 並べ替えを止める時: PC が1台だけ、または切り替えの確かめが出ている間（確かめの3行も含めて、動かさない）
+    private var moveLocked: Bool {
+        screen.machineChoices.count < 2 || confirmIsLive
+    }
+
+    /// 支援機能の「上へ移動」「下へ移動」。端の行には出さない。動かした後は、読み上げの焦点をその行に残す
+    private func moveByAccessibility(_ machine: ScreenModel.MachineChoice, to offset: Int) {
+        guard let from = screen.machineChoices.firstIndex(where: { $0.id == machine.id }) else { return }
+        settings.moveMachines(fromOffsets: IndexSet(integer: from), toOffset: offset)
+        focus = .rowTarget(machine.id)
+    }
 
     /// 確かめが今も成り立つか: 見ている PC が押した時のまま・行き先が一覧にある・消える物がまだある
     private var confirmIsLive: Bool {
@@ -153,6 +168,16 @@ struct MachineListSheet: View {
         .accessibilityAddTraits(machine.isCurrent ? .isSelected : [])
         .accessibilityIdentifier("screen.machine.\(machine.name)")
         .accessibilityFocused($focus, equals: .rowTarget(machine.id))
+        .accessibilityActions {
+            if !moveLocked, let index = screen.machineChoices.firstIndex(where: { $0.id == machine.id }) {
+                if index > 0 {
+                    Button("上へ移動") { moveByAccessibility(machine, to: index - 1) }
+                }
+                if index < screen.machineChoices.count - 1 {
+                    Button("下へ移動") { moveByAccessibility(machine, to: index + 2) }
+                }
+            }
+        }
         .background(TestMark(id: "mark.screen.machines.row.\(machine.name)"))
     }
 
