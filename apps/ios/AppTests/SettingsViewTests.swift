@@ -311,7 +311,7 @@ private struct ManualLinkForm: View {
         XCTAssertNotNil(mark, "PC が1台あっても、鍵の1行は出る")
     }
 
-    /// 案内の文は、PC のターミナルで打つ本物のコマンドを示す（今の「Android pairing QR」の案内は無い）
+    /// 案内の文は、PC のターミナルで打つ本物のコマンドを示す（「Android pairing QR」のメニューは、標準メニューの設定では出ないので書かない）
     func testPairingGuideNamesTheRealCommand() async throws {
         let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
         let (_, settings, pairing) = makeScreen(key)

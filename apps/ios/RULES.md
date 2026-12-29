@@ -2,6 +2,18 @@
 
 `DESIGN.md` から名指しされる決まりのうち、長くてソースのコメントに全文を置いていないもの。ソースには要点だけを書いてある。短いものは、ソースのその宣言のコメントが正。
 
+## App/ の決まり（試験が見る）
+
+`IkesuKit/Tests/IkesuFeaturesTests/AppSourceRulesTests.swift` が、`App/` の全ファイルを行ごとに見る。違反すると、試験が落ちる。
+
+- `.toolbar { }`・`.toolbar(content:)` は、`Views/Settings/` と `Views/Viewers/ViewerHost.swift` だけ。隠す指定（`.toolbar(.hidden, …)`）は項目ではないので対象外。
+- `isPresented:` に渡す値は `.presented(` で始める。閉じたことを、モデルが必ず知るため（`App/Adapters/Presented.swift`。設計 6.1）。
+- 開いているかを読めない部品は使わない: `Menu`・`.contextMenu`・`Picker`・`.pickerStyle(.menu)`（設計 6.1）。`UIAlertController` も使わない（設計 6.1。試験の対象ではない）。
+- `safeAreaBar`・`scrollEdgeEffect*` は使わない（`DecisionDetailView` の注釈。キーボードの動きと重なると、終わりの合図を1つ落とす）。
+- 知らせの地に材質（`.regularMaterial`・`.thinMaterial` など）を使わない。
+- 登録の案内は、どの Mac でも動くコマンド（`ikesu bridge android pair --name …`）で書く。`Android pairing QR` のメニューは、Mac の標準メニュー（`NativeMenus`）を使う設定では出ないので、メニュー名を案内に書かない。
+- （試験の対象ではない。README の「構成」の決まり）`App/` は画面と、OS の機能を包んだ部品だけ。判断は `IkesuKit/` に置く。
+
 `ScreenActivity.kt` などの Kotlin のファイルは `apps/android/app/src/main/java/kazuph/ikesu/decisions/` にある。①②③ は、`DESIGN.md` 7.6節の片付け（① 通信断、② 1台の鍵、③ 全体の鍵）、`E` で始まる番号は、同じ節の出来事の番号。
 
 ## ScreenSession.progressing — PC のメニュー・ダイアログを進めている間の印
