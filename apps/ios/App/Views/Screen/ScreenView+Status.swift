@@ -161,17 +161,59 @@ extension ScreenView {
                 .multilineTextAlignment(.center)
                 .accessibilityIdentifier("screen.status")
                 .background(TestMark(id: "mark.screen.centerText"))
+            if result.extra == .pairingSteps {
+                pairingSteps
+                // 主のボタンは「QR を読み取る」の1つ。「設定を開く」は次の手（設定で登録する）として一段弱く置く
+                Button("QR を読み取る") { pairing.beginFromFirstScreen() }
+                    .buttonStyle(.borderedProminent)
+                    .foregroundStyle(Color.onAccent)
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("screen.scanQR")
+                    .background(TestMark(id: "mark.screen.scanQR"))
+            }
             if let title = ScreenStatusView.title(for: result.button) {
-                Button(title) {
-                    screen.statusTapped(result.button)
-                }
-                .buttonStyle(.borderedProminent)
-                .foregroundStyle(Color.onAccent)
-                .accessibilityIdentifier("screen.statusAction")
-                .background(TestMark(id: "mark.screen.centerButton"))
+                statusButton(title, result)
             }
         }
         .frame(maxWidth: 420)   // 広い幅で、案内が横いっぱいに伸びないように
         .padding(16)
+    }
+
+    /// 状態の文の下のボタン（識別子は「設定を開く」「開き直す」などで同じ）。0台の面では、主の「QR を読み取る」の次に、一段弱く置く
+    @ViewBuilder private func statusButton(_ title: String, _ result: ScreenStatus.Result) -> some View {
+        let action = { screen.statusTapped(result.button) }
+        if result.extra == .pairingSteps {
+            Button(title, action: action)
+                .buttonStyle(.bordered)
+                .foregroundStyle(Color.primary)
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("screen.statusAction")
+                .background(TestMark(id: "mark.screen.centerButton"))
+        } else {
+            Button(title, action: action)
+                .buttonStyle(.borderedProminent)
+                .foregroundStyle(Color.onAccent)
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("screen.statusAction")
+                .background(TestMark(id: "mark.screen.centerButton"))
+        }
+    }
+
+    /// 0台の手順（番号つきの4つの文）。1つの文が1つの読み上げ。命令は等幅で、長押しで写せる（写すボタンは置かない）
+    private var pairingSteps: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("1. 中継の設定が済んだ PC で、次を実行します")
+            Text(PairingCopy.command)
+                .font(.callout.monospaced())
+                .textSelection(.enabled)
+                .background(TestMark(id: "mark.screen.pairCommand", text: PairingCopy.command))
+            Text("2. この端末で QR を読み取る")
+            Text("3. PC の名前と鍵の指紋を確かめる")
+            Text("4. この端末に出た6桁を PC に打つ")
+        }
+        .font(.subheadline)
+        .multilineTextAlignment(.leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(TestMark(id: "mark.screen.pairSteps"))
     }
 }
