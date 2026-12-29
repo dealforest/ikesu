@@ -227,7 +227,8 @@ import IkesuLink
         }
     }
 
-    /// 本物の設定の経路（OverlayPresenter の .settings）で、知らせは触れを取らず、下の部品が押せる。passesTouches を false に変えると落ちる
+    /// 本物の設定の経路（OverlayPresenter の .settings）で、知らせが出ている間も、下の部品が押せて当たりが変わらない。
+    /// 注: 触れの横取りは、この試験では見つけられない（UIKit の hitTest は SwiftUI の触れの受け手を見ない）。横取りは、下の値の試験で見る
     func testToastOnTheRealSettingsPassesTouchesThrough() async throws {
         final class Hits { var count = 0 }
         let hits = Hits()
@@ -286,6 +287,19 @@ import IkesuLink
         XCTAssertTrue(gone, "知らせを消すと、目印も消える")
         let withoutToast = window.hitTest(center, with: nil)
         XCTAssertTrue(underToast === withoutToast, "知らせが出ていても、知らせが無い時と同じ部品が押せる（知らせは当たりを取らない）")
+    }
+
+    /// 知らせの面が触れを通すかの値を、置き場所の全部で見る。新しい置き場所を足すと、switch が書き足しを求めて止まる
+    func testPassesTouchesValuePerHost() {
+        func expected(_ host: OverlayHost) -> Bool {
+            switch host {
+            case .root: return false
+            case .panel, .settings, .waiting: return true
+            }
+        }
+        for host in [OverlayHost.root, .panel, .settings, .waiting] {
+            XCTAssertEqual(NoticeLayer.passesTouches(host: host), expected(host), "\(host) の触れの値")
+        }
     }
 
     /// 窓の中の、端末の UIKit の面（PC へ触れを届ける所）
