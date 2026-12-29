@@ -1023,7 +1023,7 @@ final class TerminalGesturesTests: XCTestCase {
     }
 }
 
-/// 入力欄のキーボードが出ている時の、なぞり・ピンチの始まりで閉じる操作と、端末の大きさの止め（指の操作が終わるまで）の試験
+/// キーボードが画面に出ている時の、なぞり・ピンチの始まりで閉じる操作と、端末の大きさの止め（指の操作が終わるまで）の試験
 @MainActor final class TerminalKeyboardHoldTests: XCTestCase {
     /// 閉じた回数と、止めを解いた回数（画面の側と同じ入口を、試験の中で入れる）
     private final class Counts { var closes = 0; var released = 0 }
@@ -1031,7 +1031,7 @@ final class TerminalGesturesTests: XCTestCase {
     private func holdRig(keyboardShown: Bool = true) async throws -> (Rig, Counts) {
         let r = try await rig()
         let counts = Counts()
-        r.m.inputKeyboardShown = { keyboardShown }
+        r.m.keyboardShown = { keyboardShown }
         r.m.onCloseKeyboard = { counts.closes += 1 }
         r.m.onLayoutHoldEnded = { counts.released += 1 }
         return (r, counts)
@@ -1040,7 +1040,7 @@ final class TerminalGesturesTests: XCTestCase {
     func testScrollBeganClosesTheKeyboardAndHoldsTheLayout() async throws {
         let (r, c) = try await holdRig()
         r.m.gestureScrollBegan()
-        XCTAssertEqual(c.closes, 1, "入力欄のキーボードが出ていれば、閉じる")
+        XCTAssertEqual(c.closes, 1, "キーボードが出ていれば、閉じる")
         XCTAssertTrue(r.m.layoutHeld, "閉じた後、指の操作が終わるまで大きさを止める")
         XCTAssertEqual(c.released, 0)
     }

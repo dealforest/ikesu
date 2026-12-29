@@ -97,11 +97,11 @@ private final class FakePress: UILongPressGestureRecognizer {
         return (w, link, view, m)
     }
 
-    /// 入力欄のキーボードが出ている時の配線。閉じた回数を数え、大きさの止めを解いたら包みを配り直す（画面と同じ）
+    /// キーボードが画面に出ている時の配線。閉じた回数を数え、大きさの止めを解いたら包みを配り直す（画面と同じ）
     private func keyboardWired() async throws -> (TerminalHostView, TerminalInteractionModel, CloseCount) {
         let (_, _, view, m) = try await wired()
         let count = CloseCount()
-        m.inputKeyboardShown = { true }
+        m.keyboardShown = { true }
         m.onCloseKeyboard = { count.closes += 1 }
         m.onLayoutHoldEnded = { [weak view] in view?.setNeedsLayout() }
         return (view, m, count)
@@ -122,6 +122,21 @@ private final class FakePress: UILongPressGestureRecognizer {
         pan.faked = .cancelled
         view.touch.panned(pan)
         XCTAssertFalse(m.layoutHeld, "取り消されたら解く（.cancelled を忘れない）")
+    }
+
+    /// パンの途中で2本目の指が付いても、操作は始め直さない（止めも送り先も残る）。古いマスへ続きを送らないため
+    func testSecondFingerDuringAPanDoesNotRestartTheDrag() async throws {
+        let (view, m, count) = try await keyboardWired()
+        let pan = FakePan()
+        pan.at = point(col: 2, row: 2, in: view)
+        pan.faked = .began
+        view.touch.panned(pan)
+        XCTAssertTrue(m.layoutHeld)
+        view.touch.beganFingers(newCount: 1, allCount: 2)   // 2本目の指（いま1本増えた）
+        XCTAssertTrue(m.layoutHeld, "2本目では止めを解かない")
+        XCTAssertEqual(count.closes, 1, "閉じ直さない")
+        view.touch.beganFingers(newCount: 1, allCount: 1)   // 指が全部離れてから置いた、最初の指
+        XCTAssertFalse(m.layoutHeld, "最初の指の操作の始まりでは、解く（新しい操作）")
     }
 
     /// 押した所が無い（余白の外）でパンが終わっても、止めを解く
@@ -170,7 +185,7 @@ private final class FakePress: UILongPressGestureRecognizer {
     /// キーボードが出ていなければ、なぞりでも閉じず、止めもしない
     func testPanWithoutTheKeyboardNeitherClosesNorHolds() async throws {
         let (view, m, count) = try await keyboardWired()
-        m.inputKeyboardShown = { false }
+        m.keyboardShown = { false }
         let pan = FakePan()
         pan.at = point(col: 2, row: 2, in: view)
         pan.faked = .began

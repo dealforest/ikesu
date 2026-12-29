@@ -56,9 +56,9 @@ import IkesuLink
     private var textSize: Double { appliedTextSize ?? 13 }
     @ObservationIgnored private var pinchScale: Double = 1
 
-    /// 画面の入力欄のキーボードが出ているか（画面の側が入れる。出ていれば、端末のなぞり・ピンチの始まりで閉じる）
-    @ObservationIgnored public var inputKeyboardShown: (() -> Bool)?
-    /// キーボードを閉じる（画面の側が入れる。入力欄の文字は残す。キーボードの閉じ方は「キーボードを閉じる」ボタンと同じ）
+    /// キーボードが画面に出ているか（画面の側が入れる。出ていれば、端末のなぞり・ピンチの始まりで閉じる）。入力欄・コメントの欄の別はない
+    @ObservationIgnored public var keyboardShown: (() -> Bool)?
+    /// キーボードを閉じる（画面の側が入れる。欄の文字は残す。閉じ方は「キーボードを閉じる」ボタンと同じ。端末を選ぶ道を通るので、どの欄が編集中でも編集をやめる）
     @ObservationIgnored public var onCloseKeyboard: (() -> Void)?
     /// 端末の大きさを変えるのを止めている（閉じた後に端末が広がるのを、指の操作が終わるまで待つ）。ホストが読み、解けた時に再配置する
     @ObservationIgnored public private(set) var layoutHeld = false
@@ -101,9 +101,9 @@ import IkesuLink
         releaseLayoutHold()
     }
 
-    /// なぞり・ピンチが始まった（パンの .began と、ピンチの .began）。入力欄のキーボードが出ている時だけ、閉じて、操作が終わるまで端末の大きさを止める。出ていなければ何もしない
+    /// なぞり・ピンチが始まった（パンの .began と、ピンチの .began）。キーボードが画面に出ている時だけ、閉じて、操作が終わるまで端末の大きさを止める。出ていなければ何もしない
     public func gestureScrollBegan() {
-        guard inputKeyboardShown?() == true else { return }
+        guard keyboardShown?() == true else { return }
         layoutHeld = true
         onCloseKeyboard?()
     }
