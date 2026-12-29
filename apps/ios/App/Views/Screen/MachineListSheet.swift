@@ -151,7 +151,8 @@ struct MachineListSheet: View {
 
     /// 行を押した時。今見ている PC、または確かめる物が無ければ、そのまま替える（今と同じ）。残っていれば、替えずに確かめを出す
     private func press(_ machine: ScreenModel.MachineChoice) {
-        if !machine.isCurrent, let text = liveMessage {
+        // 見ている PC は、描いた後に替わる事がある（描いた時の印に頼らず、今見ている PC と比べる）
+        if machine.id != app.screen.source, let text = liveMessage {
             pending = Pending(from: app.screen.source, to: machine.id, text: text)
         } else {
             app.selectMachine(id: machine.id)
