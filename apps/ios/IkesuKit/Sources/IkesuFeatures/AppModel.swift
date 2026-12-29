@@ -11,6 +11,8 @@ import IkesuLink
     public private(set) var covered: Bool = true   // 覆いを出すか。**初めは true**。外すのは「前面にいる・収録中でないと分かっている」ときだけ（判定は Lifecycle.shouldCover の1つ）
     public var ui = UIState()   // 開いている判断待ち・ビューア・登録の途中は、ここに持たない（それぞれのモデル（詳細・ビューア・登録）が持ち、自分の sweep で片付ける）
     public let store: DecisionStore
+    /// 「10分後に知らせる」の状態（作るのは、ここだけ）
+    @ObservationIgnored public private(set) lazy var reminders = ReminderModel(app: self)
     public let connections: ConnectionManager
     public let answers: AnswerTracker
     public let media: MediaFetcher
@@ -156,6 +158,8 @@ import IkesuLink
         machines = list
         connections.setMachines(list)   // (4)
         for id in removed { store.remove(source: id) }   // (5)
+        for id in removed { reminders.machineGone(source: id) }   // 知らせの予約も、登録が消えたら消す
+        if list.isEmpty { reminders.allMachinesGone() }   // 0台になったら、対象の無い予約も消す
         if let current = screen.source, !list.contains(where: { $0.id == current }) {   // (6) 今の PC が消えた
             let sameKeyAdded = adding.flatMap { a in base.first { $0.id == current && $0.pcKey == a.pcKey } != nil ? a.id : nil }
             selectPC(sameKeyAdded ?? chooseSelection(in: list))

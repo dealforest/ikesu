@@ -32,12 +32,14 @@ import IkesuLink
             if lastCount > 0 { app.showToast("接続が切れました。つながったら、回答を送り直します") }
         case .locked(let source, let reason):
             sweep(.machine(source: source, reason: reason))
+            if reason == .revoked || reason == .machineRemoved { app.reminders.machineGone(source: source) }
             if lastCount > 0, [.revoked, .machineRemoved, .prepareFailed].contains(reason) {
                 app.showBanner("送信中だった回答が PC に届いたか分かりません。PC で確かめてください", source: nil, kind: .answer)
             }
         case .decisionsChanged(let source):
             if reconcileEnded(source) > 0 { app.showToast(AnswerOutcome.endedUnknown.toast ?? "") }
             for o in app.decisionsObservers { o.decisionsOrAnswersChanged(result: nil) }
+            app.reminders.listChanged(source: source)
         }
     }
 
@@ -197,6 +199,7 @@ import IkesuLink
             if let t = outcome.toast { app.showToast(t) }
             if removed { app.answers.endRemoved(id: id) }
         }
+        if [AnswerOutcome.answered, .answeredElsewhere, .cancelled, .expired].contains(outcome) { app.reminders.ended(id: id) }
         for o in app.decisionsObservers { o.decisionsOrAnswersChanged(result: AnswerEvent(decisionId: id, outcome: outcome)) }
     }
 

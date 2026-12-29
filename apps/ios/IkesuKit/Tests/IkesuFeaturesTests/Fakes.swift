@@ -532,6 +532,8 @@ final class FakeClock: Clock {
     let pasteboard: FakePasteboard
     let urls: FakeURLs
     let clock: FakeClock
+    /// 壁の時計（Date）。試験が進める（deps.now が読む）
+    let wallNow = OSAllocatedUnfairLock(initialState: Date())
     /// この World だけの置き場（temporaryDirectory の下。作るたびに違う名前。試験が後片付けする）
     let mediaRoot: URL
     private let ids = OSAllocatedUnfairLock(initialState: 0)
@@ -554,11 +556,12 @@ final class FakeClock: Clock {
     }
     func deps() -> Dependencies {
         let ids = self.ids
+        let wall = self.wallNow
         return Dependencies(secrets: FakeSecrets(), operateKey: key, machines: machines, preferences: FakePrefs(), path: path,
                             background: background, pasteboard: pasteboard, urls: urls, cover: cover, qr: qr,
                             speech: speech, reminders: reminders, links: links, clock: clock, mediaRoot: mediaRoot,
                             urlPolicy: RelayURLPolicy(), deviceName: "test",
-                            newId: { ids.withLock { n in n += 1; return "id\(n)" } }, now: Date.init)
+                            newId: { ids.withLock { n in n += 1; return "id\(n)" } }, now: { wall.withLock { $0 } })
     }
 }
 
