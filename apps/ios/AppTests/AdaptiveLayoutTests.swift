@@ -528,4 +528,77 @@ private func pickerItem(_ id: String) -> JSONValue {
     func testRapidFlipAfter5RendersKeepsDetail() async throws { try await runRapidFlip(delayMs: nil, renders: 5) }
     func testRapidFlipAfter10RendersKeepsDetail() async throws { try await runRapidFlip(delayMs: nil, renders: 10) }
     func testRapidFlipAfter20RendersKeepsDetail() async throws { try await runRapidFlip(delayMs: nil, renders: 20) }
+
+    /// 巡回中: A から B に直に替わった後で、A の「閉じた」（狭い幅の描いた時の A）が遅れて届いても、B は閉じず、巡回も中断しない
+    func testTourOldNarrowCloseAfterDirectSwitchKeepsTourRunning() async throws {
+        let (app, w) = startedApp()
+        let link = try await addOperable(app, w, machineOf("A"))
+        held.append(app)
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([pickerItem("d0"), pickerItem("d1")])])))
+        try await waitFor { app.store.items.count == 2 }
+        let panel = DecisionsPanelModel(app: app)
+        held.append(panel)
+        let screen = ScreenModel(app: app)
+        held.append(screen)
+        app.setDecisionsShown(true)
+        screen.panelLayoutChanged(shown: true, compactWidth: true)
+        panel.startTour()
+        let a = try XCTUnwrap(panel.detail)
+        let bindingA = Binding<Bool>.presented({ narrowDetailShown(app: app, panel: panel) },
+                                               closed: { narrowDetailClosed(panel: panel, shown: a) })
+        panel.open(id: app.store.items[1].id)   // 巡回の外から、B に直に替える
+        let b = try XCTUnwrap(panel.detail)
+        bindingA.wrappedValue = false   // A の「閉じた」が遅れて届いた
+        XCTAssertTrue(panel.detail === b, "A の「閉じた」で、B が閉じない")
+        XCTAssertEqual(panel.tour?.running, true, "巡回は中断しない")
+        XCTAssertEqual(panel.tour?.index, 0, "今の位置は動かない（A のまま）")
+    }
+
+    /// 巡回中の詳細の「1 / 2」（目印は、広い幅と狭い幅で同じ値）。次へ進むと「2 / 2」。一覧に戻ると出ない
+    func testTourPositionLabelInBothWidths() async throws {
+        let (app, w) = startedApp()
+        let link = try await addOperable(app, w, machineOf("A"))
+        held.append(app)
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([pickerItem("d0"), pickerItem("d1")])])))
+        try await waitFor { app.store.items.count == 2 }
+        let panel = DecisionsPanelModel(app: app)
+        let voice = VoiceModel(app: app)
+        let screen = ScreenModel(app: app)
+        held.append(panel); held.append(voice); held.append(screen)
+        let box = WidthBox()
+        box.width = .regular
+        let window = try mountLayoutWithRealPanel(box, app: app, screen: screen, panel: panel, voice: voice)
+        app.setDecisionsShown(true)
+        panel.startTour()
+        await assertUntil("前提: 巡回の詳細が開いている") { panel.detail != nil }
+        await assertUntil("広い幅で、1 / 2 が出る") { findMarks("mark.decisions.tour.position", in: window).first?.accessibilityLabel == "1 / 2" }
+        box.width = .compact
+        await assertUntil("狭い幅で、1 / 2 が出る") { app.ui.compactWidth && findMarks("mark.decisions.tour.position", in: window).first?.accessibilityLabel == "1 / 2" }
+        try XCTUnwrap(panel.detail).later()
+        await assertUntil("次へ進んで、2 / 2 が出る") { findMarks("mark.decisions.tour.position", in: window).first?.accessibilityLabel == "2 / 2" }
+        panel.backTapped(try XCTUnwrap(panel.detail))
+        await assertUntil("一覧に戻ると、位置は出ない") { findMarks("mark.decisions.tour.position", in: window).isEmpty }
+    }
+
+    /// 一覧の上のボタン: 「2件を順に見る」→ 押して巡回中は出ない → 戻ると「続きを見る（残り 2件）」
+    func testTourListButtonLabelsFollowTheTour() async throws {
+        let (app, w) = startedApp()
+        let link = try await addOperable(app, w, machineOf("A"))
+        held.append(app)
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([pickerItem("d0"), pickerItem("d1")])])))
+        try await waitFor { app.store.items.count == 2 }
+        let panel = DecisionsPanelModel(app: app)
+        let voice = VoiceModel(app: app)
+        let screen = ScreenModel(app: app)
+        held.append(panel); held.append(voice); held.append(screen)
+        let box = WidthBox()
+        box.width = .regular
+        let window = try mountLayoutWithRealPanel(box, app: app, screen: screen, panel: panel, voice: voice)
+        app.setDecisionsShown(true)
+        await assertUntil("前提: 一覧に、始めるボタンが出ている") { findMarks("mark.decisions.tour.start", in: window).first?.accessibilityLabel == "2件を順に見る" }
+        panel.startTour()
+        await assertUntil("巡回中は、ボタンが出ない") { findMarks("mark.decisions.tour.start", in: window).isEmpty }
+        panel.backTapped(try XCTUnwrap(panel.detail))
+        await assertUntil("戻ると、続きのボタンが出る") { findMarks("mark.decisions.tour.start", in: window).first?.accessibilityLabel == "続きを見る（残り 2件）" }
+    }
 }
