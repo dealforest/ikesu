@@ -251,6 +251,92 @@ final class S03DecisionsTests: E2ECase {
         XCTAssertEqual(fourth.optionID, "space_1h", "4件目の既定の選択肢が違う: \(fourth)")
     }
 
+    /// 順に見る: 3件を「3件を順に見る」で続けて答える。1件答えるたびに次の質問へ進み（位置「3件中 N件目」）、3件目の後はパネルが閉じる。
+    /// 答えは質問ごとに違う（s5-1: 複数選択 a とコメント、s5-2: 時間の組 3時間、s5-4: 既定の選択肢）。コメントの欄があるのは s5-1 だけ（allow_text）。
+    /// 質問は、出た本文の目印で見分ける（表示の順には頼らない）。PC 側は、質問の名ごとに、選んだ物を確かめる
+    func testS6TourAnswersThreeQuestionsInOrder() throws {
+        try fixtures.resetHost()
+        try fixtures.setBiometry(.approve)
+        let app = fixtures.launchFresh()
+        try fixtures.registerA(app: app)
+        let names = ["s5-1", "s5-2", "s5-4"]
+        for name in names {
+            try fixtures.ask(name)
+        }
+        for name in names {
+            let ask = Fixtures.asks[name]!
+            XCTAssertTrue(try fixtures.waitForPending(title: ask.title, pc: "A", within: 30), "判断待ち（\(name)）が list A に出ない")
+        }
+
+        XCTAssertTrue(tapBell(app), "ベル（screen.bell）が押せない")
+        let start = element(app, "decisions.tour.start")
+        XCTAssertTrue(waitHittable(start, timeout: 30), "一覧の「3件を順に見る」（decisions.tour.start）が押せない")
+        XCTAssertTrue(waitLabel(start, equals: "3件を順に見る"), "一覧のボタンの文が「3件を順に見る」でない")
+        start.tap()
+
+        var answered: [String] = []
+        for step in 1...names.count {
+            XCTAssertTrue(waitLabel(element(app, "decisions.tour.position"), equals: "\(names.count)件中 \(step)件目"), "\(step)件目の位置が出ない")
+            let name = try waitForShownAsk(app, among: names, excluding: answered)
+            switch name {
+            case "s5-1":   // 複数選択の1つ（a）とコメント
+                XCTAssertTrue(waitHittable(element(app, "decisions.option.a")), "選択肢 a が押せない（\(name)）")
+                element(app, "decisions.option.a").tap()
+                typeComment(app, "tour-A")
+            case "s5-2":   // 時間の組: 開いて 3時間 を選び、コメント
+                let group = element(app, "decisions.group.time")
+                XCTAssertTrue(waitHittable(group), "選択肢を開く（decisions.group.time）が押せない（\(name)）")
+                group.tap()
+                let choice = element(app, "decisions.groupChoice.space_3h")
+                XCTAssertTrue(waitHittable(choice), "開いた選択肢（space_3h）が出ない（\(name)）")
+                choice.tap()
+                XCTAssertTrue(waitGone(choice), "選んだ後も選択肢（space_3h）が開いたまま")
+            default:   // s5-4: 既定の選択肢（space_1h）をそのまま選び、コメント
+                let defaultChoice = element(app, "decisions.option.space_1h")
+                XCTAssertTrue(waitHittable(defaultChoice), "同じ組の行（decisions.option.space_1h）が押せない（\(name)）")
+                defaultChoice.tap()
+            }
+            let answer = element(app, "decisions.answer")
+            XCTAssertTrue(scrollIntoView(answer, in: app), "回答する（decisions.answer）が押せない（\(name)）")
+            answer.tap()
+            answered.append(name)
+        }
+        XCTAssertTrue(waitGone(element(app, "mark.decisions.panel"), timeout: 30), "3件目の後、パネルが閉じない")
+
+        // PC 側の確かめ（質問の名で見分ける）
+        let a = try waitAnswer(name: "s5-1")
+        XCTAssertEqual(a.status, "answered", "s5-1 の回答が返らない: \(a)")
+        XCTAssertEqual(a.optionIDs.isEmpty ? [a.optionID].compactMap { $0 } : a.optionIDs, ["a"], "s5-1 の選んだ選択肢が違う: \(a)")   // 1つ選んだ時は option_id で返る
+        XCTAssertEqual(a.text, "tour-A", "s5-1 のコメントが届いていない: \(a)")
+        let b = try waitAnswer(name: "s5-2")
+        XCTAssertEqual(b.status, "answered", "s5-2 の回答が返らない: \(b)")
+        XCTAssertEqual(b.optionID, "space_3h", "s5-2 で選んだ選択肢が違う: \(b)")
+        let c = try waitAnswer(name: "s5-4")
+        XCTAssertEqual(c.status, "answered", "s5-4 の回答が返らない: \(c)")
+        XCTAssertEqual(c.optionID, "space_1h", "s5-4 の既定の選択肢が違う: \(c)")
+    }
+
+    /// 出ている詳細が、どの質問か（本文の目印で見分ける）。答えた物は除く。見つかるまで待つ
+    private func waitForShownAsk(_ app: XCUIApplication, among names: [String], excluding answered: [String], timeout: TimeInterval = 30) throws -> String {
+        let limit = Date().addingTimeInterval(timeout)
+        while Date() < limit {
+            for name in names where !answered.contains(name) {
+                if bodyMarker(Fixtures.asks[name]!.marker, in: app).exists { return name }
+            }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        XCTFail("出ている質問が、まだ答えていない物の中に無い")
+        throw NSError(domain: "S6", code: 1)
+    }
+
+    /// コメントの欄に字を入れる（欄を押してから書く）
+    private func typeComment(_ app: XCUIApplication, _ text: String) {
+        let comment = element(app, "decisions.comment")
+        XCTAssertTrue(scrollIntoView(comment, in: app), "コメントの欄（decisions.comment）が出ない")
+        comment.tap()
+        comment.typeText(text)
+    }
+
     /// PC A の判断待ちの見出しから、その ID（decision_id）を取る（list の1行 = 見出し TAB ID）
     private func pendingID(title: String, pc: String) throws -> String {
         let r = try bridge.run(["list", pc])
