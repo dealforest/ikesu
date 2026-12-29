@@ -15,7 +15,45 @@ final class ScreenStatusTests: XCTestCase {
 
     func testRow01_noMachineShowsCenterWithSettingsButton() {
         let r = ScreenStatus.resolve(input(machine: nil, auth: .disconnected))
-        XCTAssertEqual(r, ScreenStatus.Result(place: .center, text: "PC が登録されていません。設定で、PC を登録してください。", button: .openSettings, inputEnabled: true))
+        // 入力欄は無効（手順が隠れないように。行 3 と同じ扱い）
+        XCTAssertEqual(r, ScreenStatus.Result(place: .center, text: "PC が登録されていません。設定で、PC を登録してください。", button: .openSettings, inputEnabled: false, extra: .pairingSteps))
+    }
+
+    /// U5: 0台の行だけが手順を足す。文とボタンは今のまま
+    func testRow01_noMachineAddsPairingStepsOnly() {
+        let r = ScreenStatus.resolve(input(machine: nil, auth: .disconnected))
+        XCTAssertEqual(r?.extra, .pairingSteps)
+        XCTAssertEqual(r?.text, "PC が登録されていません。設定で、PC を登録してください。")
+        XCTAssertEqual(r?.button, .openSettings)
+    }
+
+    /// U5: 0台でない11の分かれ道の全部で、手順は入らない（鍵の失敗の行も入らない）
+    func testExtraIsNilInEveryRowButNoMachine() {
+        let cases: [ScreenStatus.Input] = [
+            input(keyError: true),                                       // 2
+            input(auth: .disconnected, lost: .revoked),                  // 3
+            input(lost: .unauthorized),                                  // 4
+            input(lost: .setupFailed),                                   // 4a
+            input(displayable: false),                                   // 5
+            input(auth: .disconnected, lastScreen: true),                // 6
+            input(auth: .disconnected),                                  // 7
+            input(auth: .headingsOnly, lastScreen: true),                // 8
+            input(auth: .headingsOnly),                                  // 9
+            input(manual: true),                                         // 10
+            input(opening: true),                                        // 11
+        ]
+        for c in cases {
+            let r = ScreenStatus.resolve(c)
+            XCTAssertNotNil(r, "（前提）どれかの行に当たる")
+            XCTAssertNil(r?.extra, "0台でない行には手順を入れない: \(r?.text ?? "")")
+        }
+    }
+
+    /// U5: 0台の行でも、鍵の失敗の文は手順を足さない（鍵の行は 0台 の行の後ろ。0台 が先に当たる）
+    func testNoMachineWinsOverKeyErrorAndStillAddsSteps() {
+        let r = ScreenStatus.resolve(input(machine: nil, keyError: true))
+        XCTAssertEqual(r?.extra, .pairingSteps)
+        XCTAssertEqual(r?.text, "PC が登録されていません。設定で、PC を登録してください。")
     }
 
     func testRow02_keyErrorShowsCenterWithSettingsButton() {
@@ -136,13 +174,15 @@ final class ScreenStatusTests: XCTestCase {
     /// 入力欄の無効は、3 の行だけ（ほかの全部の行と、何も出していない時は true）
     func testInputEnabledIsFalseOnlyForRow03() {
         let cases: [ScreenStatus.Input] = [
-            input(machine: nil), input(keyError: true), input(lost: .unauthorized), input(lost: .setupFailed),
+            input(keyError: true), input(lost: .unauthorized), input(lost: .setupFailed),
             input(displayable: false), input(auth: .disconnected, lastScreen: true), input(auth: .disconnected),
             input(auth: .headingsOnly, lastScreen: true), input(auth: .headingsOnly), input(manual: true), input(opening: true),
         ]
         for c in cases {
             XCTAssertEqual(ScreenStatus.resolve(c)?.inputEnabled, true, "\(c)")
         }
+        // 1 の行（PC が1台も無い）は、入力欄を無効にする（手順が隠れないように）
+        XCTAssertEqual(ScreenStatus.resolve(input(machine: nil, auth: .disconnected))?.inputEnabled, false)
         XCTAssertNil(ScreenStatus.resolve(input(canInput: true)))
     }
 
@@ -161,6 +201,14 @@ final class ScreenStatusTests: XCTestCase {
     func testPlaceholderWhenDisconnected() {
         XCTAssertEqual(ScreenStatus.inputPlaceholder(input(auth: .disconnected)), "再接続中（送信できません）")
         XCTAssertEqual(ScreenStatus.inputPlaceholder(input(auth: .connecting, lastScreen: true)), "再接続中（送信できません）")
+    }
+
+    func testPlaceholderWithNoPCSaysToRegisterNotReconnecting() {
+        // 0台は、つなぐ相手が無い。切れた・つなぎ中の印が立っていても「再接続中」と言わない
+        XCTAssertEqual(ScreenStatus.inputPlaceholder(input(machine: nil, auth: .disconnected)), "PC を登録すると使えます")
+        XCTAssertEqual(ScreenStatus.inputPlaceholder(input(machine: nil, auth: .connecting, lastScreen: true)), "PC を登録すると使えます")
+        // PC が1台でもあれば、同じ切れた状態は「再接続中」のまま（0台の行だけが変わる）
+        XCTAssertEqual(ScreenStatus.inputPlaceholder(input(machine: "PC A", auth: .disconnected)), "再接続中（送信できません）")
     }
 
     func testPlaceholderWhenLockedIsReadOnlyHint() {
