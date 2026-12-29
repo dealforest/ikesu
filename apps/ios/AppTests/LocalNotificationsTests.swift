@@ -5,6 +5,12 @@ import IkesuFeatures
 
 /// 通知の中身・ボタン・分け方・委譲先の試験（PR-S1 番号 6: N1〜N4・L1）
 @MainActor final class LocalNotificationsTests: XCTestCase {
+    private var folder: URL!
+
+    override func setUp() async throws {
+        folder = try makeTempFolder()
+    }
+
     /// N1: 依頼の中身は、決めた物だけ（本文・音・カテゴリ・固定の識別子・10分の引き金）。ほかの項目は空・無し
     func testN1_requestHasOnlyTheFixedContent() throws {
         let r = ReminderNotice.request(after: .seconds(600))
@@ -70,4 +76,113 @@ import IkesuFeatures
         let deps = try Live.dependencies(cover: PrivacyCoverWindow())
         XCTAssertTrue((deps.reminders as AnyObject) === LocalNotifications.shared, "組み立ての予約も、同じ実体")
     }
+
+    // MARK: 押された後の振る舞い（N5）。配線（wire）と、押された通知の振る舞い（perform）
+
+    override func tearDown() async throws {
+        OutsideEntry.openDecisions = nil   // 試験の終わりに、3つの口を外す
+        OutsideEntry.snooze = nil
+        OutsideEntry.fired = nil
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    /// 予約を、偽物の足すで止められる、アプリ（PC 1台・前面）
+    private func frontApp(_ reminders: HeldReminders) async throws -> AppModel {
+        let cover = PrivacyCoverWindow()
+        let app = AppModel(makeTestDependencies(cover: cover, secrets: MemorySecrets(),
+                                                operateKey: SecureEnclaveOperateKey(secrets: MemorySecrets()),
+                                                machinesFile: folder.appendingPathComponent("machines.json"),
+                                                mediaRoot: folder, reminders: reminders))
+        app.start()
+        try app.addMachine(machineOf("A"))
+        app.captureStateChanged(.inactive)
+        await app.scenePhaseChanged(.active)
+        return app
+    }
+
+    /// N5a: 配線の後の「開く」は、一覧を開く。覚えた知らせは、まだ鳴らない時は鳴ったにしない（10分の経過は kit の R20 で確かめる）
+    func testN5a_openAfterWireOpensTheListAndKeepsAReminderNotYetDue() async throws {
+        let reminders = HeldReminders()
+        let app = try await frontApp(reminders)
+        OutsideEntry.wire(app)
+        app.reminders.toggle(ReminderModel.Target(id: "A~d1", source: "A"))
+        try await waitFor { reminders.adds == 1 }
+        reminders.releaseAdd(true)
+        try await waitFor { app.reminders.isSet(for: "A~d1") }
+        await LocalNotifications.perform(.open)
+        XCTAssertTrue(app.ui.showDecisions, "「開く」は一覧を開く")
+        XCTAssertTrue(app.reminders.isSet(for: "A~d1"), "まだ10分たっていないので、鳴ったにはしない")
+    }
+
+    /// N5b: 「もう10分後」は、予約が済むまで戻らない。足すを止めておき、終わっていない事を見てから進める
+    func testN5b_snoozeReturnsOnlyAfterTheReminderIsAdded() async throws {
+        let reminders = HeldReminders()
+        let app = try await frontApp(reminders)
+        OutsideEntry.wire(app)
+        let done = Flag()
+        let task = Task { @MainActor in
+            await LocalNotifications.perform(.snooze)
+            done.on = true
+        }
+        try await waitFor { reminders.adds == 1 }
+        for _ in 0..<200 { await Task.yield() }
+        XCTAssertFalse(done.on, "予約が済むまで戻らない")
+        XCTAssertTrue(app.reminders.asking, "予約を聞いている間")
+        reminders.releaseAdd(true)
+        await task.value
+        XCTAssertTrue(done.on, "予約が済んだら戻る")
+        guard case .set(nil, _, false) = app.reminders.state else {
+            return XCTFail("対象の無い予約になっていない: \(app.reminders.state)")
+        }
+    }
+
+    /// N5c: 「無視」（ボタン以外・別の通知）は、何も起こさない。一覧も開かず、予約も変わらない
+    func testN5c_ignoreDoesNothing() async throws {
+        let reminders = HeldReminders()
+        let app = try await frontApp(reminders)
+        OutsideEntry.wire(app)
+        await LocalNotifications.perform(.ignore)
+        for _ in 0..<200 { await Task.yield() }
+        XCTAssertFalse(app.ui.showDecisions)
+        XCTAssertEqual(reminders.adds, 0)
+        XCTAssertEqual(app.reminders.state, .none)
+    }
+
+    /// N5d: 配線していない時（入口が nil）は、「開く」も「もう10分後」も何も起こさない
+    func testN5d_nothingHappensBeforeWire() async throws {
+        let reminders = HeldReminders()
+        let app = try await frontApp(reminders)
+        OutsideEntry.openDecisions = nil
+        OutsideEntry.snooze = nil
+        OutsideEntry.fired = nil
+        await LocalNotifications.perform(.open)
+        await LocalNotifications.perform(.snooze)
+        for _ in 0..<200 { await Task.yield() }
+        XCTAssertFalse(app.ui.showDecisions)
+        XCTAssertEqual(reminders.adds, 0)
+        XCTAssertEqual(app.reminders.state, .none)
+    }
+}
+
+/// 試験の印（@MainActor の Task から、終わったかを見る）
+@MainActor final class Flag {
+    var on = false
+}
+
+/// 予約の偽物。足すは、試験が返事を決めるまで止まる（押した後、予約が済むまで戻らないことを見るため）
+@MainActor final class HeldReminders: ReminderScheduling {
+    private(set) var adds = 0
+    private var held: CheckedContinuation<Bool, Never>?
+    func prepare() async -> ReminderPermission { .allowed(summaryOn: false) }
+    func add(after: Duration) async -> Bool {
+        adds += 1
+        return await withCheckedContinuation { held = $0 }
+    }
+    /// 止めている足すに、返事をする
+    func releaseAdd(_ ok: Bool) {
+        held?.resume(returning: ok)
+        held = nil
+    }
+    func cancelPending() {}
+    func clearDelivered() {}
 }

@@ -39,7 +39,8 @@ final class MemoryPreferences: PreferencesStoring {
                                      secrets: any SecretStoring,
                                      operateKey: any OperateKeyProviding,
                                      machinesFile: URL,
-                                     mediaRoot: URL) -> Dependencies {
+                                     mediaRoot: URL,
+                                     reminders: any ReminderScheduling = NoReminders()) -> Dependencies {
     Dependencies(
         secrets: secrets,
         operateKey: operateKey,
@@ -52,7 +53,7 @@ final class MemoryPreferences: PreferencesStoring {
         cover: cover,
         qr: FakeQR(),
         speech: FakeSpeech(),
-        reminders: NoReminders(),
+        reminders: reminders,
         links: LiveLinks(identity: DeviceIdentity(secrets: secrets), policy: RelayURLPolicy()),
         clock: ContinuousClock(),
         mediaRoot: mediaRoot,
