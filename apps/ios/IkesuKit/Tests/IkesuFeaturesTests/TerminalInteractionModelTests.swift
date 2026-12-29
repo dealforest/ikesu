@@ -1151,4 +1151,40 @@ final class TerminalGesturesTests: XCTestCase {
         try await waitFor { resizes() == 1 }
         XCTAssertEqual(resizes(), 1, "解けた時に、その時の大きさを1通")
     }
+
+    /// (重大2) 慣性の途中（止めあり）で、表示できない大きさになる: ホイールはそれ以上増えず、止めは解け（解けた知らせは1回）、表示できる大きさに戻して知らせると、その大きさが1通だけ送られる
+    func testTooSmallDuringInertiaStopsWheelsReleasesHoldAndResizesOnceWhenShownAgain() async throws {
+        let (r, c) = try await holdRig()
+        func resizeCount() -> Int { r.link.sent.filter { $0["type"]?.stringValue == "screen_resize" }.count }
+        let base = r.w.clock.waiting
+        r.m.dragBegan()
+        r.m.gestureScrollBegan()
+        r.m.dragged(rows: 0.5, col: 2, row: 2)
+        r.m.dragEnded(velocityRows: 300, col: 2, row: 2)
+        try await stepInertia(r.w, 2, base: base)
+        XCTAssertTrue(r.m.layoutHeld, "慣性の途中は、まだ止めている")
+        let wheelsBefore = inputs(r.link).count
+        XCTAssertGreaterThan(wheelsBefore, 0, "慣性で、ホイールが送られている")
+
+        r.app.screen.setDisplayable(false)   // 20列に足りない（端末の側の知らせ）
+        for _ in 0..<5 {
+            r.w.clock.advance(by: .milliseconds(16))
+            await settle()
+        }
+        XCTAssertEqual(inputs(r.link).count, wheelsBefore, "表示できなくなった後は、慣性がホイールを増やさない")
+        XCTAssertFalse(r.m.layoutHeld, "止めは解ける")
+        XCTAssertEqual(c.released, 1, "解けた知らせは1回")
+
+        let resizesBefore = resizeCount()
+        let waitsBefore = r.w.clock.waiting
+        r.app.screen.setDisplayable(true)
+        r.app.screen.viewSize(cols: 100, rows: 30)
+        try await r.w.clock.untilWaiting(waitsBefore + 1)
+        r.w.clock.advance(by: .milliseconds(200))
+        try await waitFor { resizeCount() == resizesBefore + 1 }
+        let last = r.link.sent.last { $0["type"]?.stringValue == "screen_resize" }
+        XCTAssertEqual(last?["cols"]?.intValue, 100)
+        XCTAssertEqual(last?["rows"]?.intValue, 30)
+        XCTAssertEqual(resizeCount(), resizesBefore + 1, "その大きさは1通だけ")
+    }
 }
