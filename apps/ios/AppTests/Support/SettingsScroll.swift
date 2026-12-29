@@ -29,12 +29,13 @@ import UIKit
         let top = -f.adjustedContentInset.top
         let bottom = max(top, f.contentSize.height - f.bounds.height + f.adjustedContentInset.bottom)
         let current = f.contentOffset.y
-        if current < bottom - 0.5 {
-            f.setContentOffset(CGPoint(x: f.contentOffset.x, y: min(bottom, current + f.bounds.height * 0.5)), animated: false)
-            f.layoutIfNeeded()
+        if current >= bottom - 0.5 {   // 一番下まで来た: 最後だけ、出るのを状態で待つ
+            return await waitForMark(id, in: window)
         }
-        if let mark = await waitForMark(id, in: window) { return mark }   // 動かした後、行が出たかを見る（List は次の周回で行を作る）
-        if current >= bottom - 0.5 { return nil }   // 一番下まで動かして、出なかった
+        f.setContentOffset(CGPoint(x: f.contentOffset.x, y: min(bottom, current + f.bounds.height * 0.5)), animated: false)
+        f.layoutIfNeeded()
+        await Task.yield()   // 途中は、次の描画へ譲るだけ（List は行を作り直す）
+        if let mark = findMarks(id, in: window).first { return mark }
     }
     return findMarks(id, in: window).first
 }

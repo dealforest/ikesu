@@ -1242,6 +1242,27 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(r.pairing.step, .idle, "鍵の文は、登録の側の文に写さない")
     }
 
+    /// 理由の数（画面が理由へ送る合図）: 理由（許可されない・失敗）に入るたびに進む。同じ理由で続けて失敗しても進む。読み取りの途中・成功・やめるでは進まない
+    @MainActor func testReasonNumberCountsReasonsOnly() async throws {
+        let r = Rig()
+        XCTAssertEqual(r.pairing.reasonNumber, 0)
+        r.qr.readiness = .denied
+        r.pairing.begin()
+        try await waitUntil { r.pairing.step == .cameraDenied }
+        XCTAssertEqual(r.pairing.reasonNumber, 1, "許可されない → 1")
+        r.pairing.begin()
+        try await waitUntil { r.pairing.reasonNumber == 2 }
+        XCTAssertEqual(r.pairing.reasonNumber, 2, "同じ理由で、もう1回失敗しても進む")
+        r.qr.readiness = .ready
+        r.pairing.begin()
+        try await waitUntil { r.pairing.step.isScanning }
+        XCTAssertEqual(r.pairing.reasonNumber, 2, "読み取りの途中では進まない")
+        r.qr.deliver(qrJSON())
+        XCTAssertEqual(r.pairing.reasonNumber, 2, "読み取りの成功では進まない")
+        r.pairing.cancel()
+        XCTAssertEqual(r.pairing.reasonNumber, 2, "やめるでは進まない")
+    }
+
     /// 1度ずつのシナリオ: 同じ PC を2回登録しても、2回目のものだけが残る（一覧の置き換え）
     @MainActor func testSecondPairingReplacesSamePC() async throws {
         let r = Rig()

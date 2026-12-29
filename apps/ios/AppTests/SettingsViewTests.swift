@@ -169,7 +169,9 @@ private struct ManualLinkForm: View {
         XCTAssertTrue(shownSmall, "行の見えている値も 12 pt")
         // 「＋」を実際に押す: 見本の枠が高くなる。3つのボタンの当たりは 44 以上
         _ = await testTextAppears("mark.settings.fontSample", equal: "12", in: window)
-        let smallHeight = (await scrollToMark("mark.settings.fontSample", in: window))?.bounds.height ?? 0
+        let smallFound = await scrollToMark("mark.settings.fontSample", in: window)
+        let smallHeight = try XCTUnwrap(smallFound, "12 pt の見本が出ている").bounds.height
+        XCTAssertGreaterThan(smallHeight, 0, "12 pt の見本に高さがある")
         _ = await scrollToMark("mark.settings.fontValue", in: window)
         let larger = await testPress("settings.fontLarger", in: window)
         XCTAssertTrue(larger, "「＋」を押せる")
@@ -177,19 +179,24 @@ private struct ManualLinkForm: View {
         XCTAssertTrue(up, "「＋」で 13 pt")
         let grownSample = await testTextAppears("mark.settings.fontSample", equal: "13", in: window)
         XCTAssertTrue(grownSample, "見本の表す大きさも 13 に替わる")
-        let biggerHeight = (await scrollToMark("mark.settings.fontSample", in: window))?.bounds.height ?? 0
+        let biggerFound = await scrollToMark("mark.settings.fontSample", in: window)
+        let biggerHeight = try XCTUnwrap(biggerFound, "13 pt の見本が出ている").bounds.height
+        XCTAssertGreaterThan(biggerHeight, 0, "13 pt の見本に高さがある")
         XCTAssertGreaterThan(biggerHeight, smallHeight, "大きくすると、見本の枠も高くなる")
         _ = await scrollToMark("mark.settings.fontValue", in: window)
         for id in ["settings.fontSmaller", "settings.fontLarger"] {
             let element = await testElementAppears(id, in: window)
-            XCTAssertGreaterThanOrEqual(element?.accessibilityFrame.height ?? 0, 44, "\(id) の当たりは 44 以上")
+            let frame = element?.accessibilityFrame ?? .zero
+            XCTAssertGreaterThanOrEqual(frame.height, 44, "\(id) の当たりの高さは 44 以上")
+            XCTAssertGreaterThanOrEqual(frame.width, 44, "\(id) の当たりの幅は 44 以上")
         }
         // 13 pt のときの「標準に戻す」は押せない。大きくして 14 にしてから、標準に戻す
         _ = await scrollToMark("mark.settings.fontSample", in: window)   // 「標準に戻す」は見本の上。見本まで動かして、出す
         let resetDisabledAtDefault = await settlesDisabled("settings.fontReset", true, in: window)
         XCTAssertTrue(resetDisabledAtDefault, "13 pt のときは「標準に戻す」は押せない")
-        let resetHeight = await testElementAppears("settings.fontReset", in: window)?.accessibilityFrame.height ?? 0
-        XCTAssertGreaterThanOrEqual(resetHeight, 44, "「標準に戻す」の当たりは 44 以上")
+        let resetFrame = await testElementAppears("settings.fontReset", in: window)?.accessibilityFrame ?? .zero
+        XCTAssertGreaterThanOrEqual(resetFrame.height, 44, "「標準に戻す」の当たりの高さは 44 以上")
+        XCTAssertGreaterThanOrEqual(resetFrame.width, 44, "「標準に戻す」の当たりの幅は 44 以上")
         _ = await scrollToMark("mark.settings.fontValue", in: window)
         let larger2 = await testPress("settings.fontLarger", in: window)
         XCTAssertTrue(larger2, "もう一度「＋」を押せる")
@@ -214,7 +221,9 @@ private struct ManualLinkForm: View {
         let pressed = await testPress("settings.keyGuideLink", in: window)
         XCTAssertTrue(pressed, "「キーの使い方」の行を押して、次の段へ進める")
         for (index, row) in KeyGuide.rows.enumerated() {
-            // 読み上げの要素（1行＝1つの要素）のラベルが、表の押す所と起きる事を、この順に含む
+            // 読み上げの要素（1行＝1つの要素）のラベルが、表の押す所と起きる事を、この順に含む（その行まで動かしてから見る）
+            let mark = await scrollToMark("mark.settings.keyGuide.\(index)", in: window)
+            XCTAssertNotNil(mark, "\(index) 行目が出ている")
             let element = await testElementAppears("settings.keyGuide.\(index)", in: window)
             let label = element?.accessibilityLabel ?? ""
             let keys = label.range(of: row.keys)
@@ -459,10 +468,106 @@ private struct ManualLinkForm: View {
         XCTAssertNotNil(page, "次の段が出ている")
         let before = form.contentOffset.y
         guard let nav = navigationController(in: window.rootViewController) else { return XCTFail("ナビゲーションが見つからない") }
-        nav.popViewController(animated: false)   // 表から戻る
-        // 戻った後の一覧の出し直しが、理由へ送るなら、その動きが済むまで待つ（送らないなら、何も動かない）
-        try await Task.sleep(for: .milliseconds(400))
-        XCTAssertEqual(form.contentOffset.y, before, accuracy: 1, "表から戻っても、一覧の位置は動かない")
+        XCTAssertNotNil(nav.popViewController(animated: false), "表から戻せる")
+        let gone = await testMarkDisappears("mark.settings.keyGuide.0", in: window)
+        XCTAssertTrue(gone, "表が消えた（戻れた）")
+        let link = await testMarkAppears("mark.settings.keyGuideLink", in: window)
+        XCTAssertNotNil(link, "一覧へ戻った")
+        let current = try XCTUnwrap(formScrollView(window), "戻った一覧の箱が見つからない")
+        XCTAssertEqual(current.contentOffset.y, before, accuracy: 1, "表から戻っても、一覧の位置は動かない")
+    }
+
+    /// 試験の PC（部屋と橋を1台ごとに変える。同じ部屋の PC は、登録のたびに1台へ置き換わる）
+    private func testMachine(_ index: Int) -> Machine {
+        Machine(id: "machine-\(index)", name: "試験の PC \(index)", relay: "https://relay.example",
+                room: "room-\(index)", bridge: "bridge-\(index)", device: "dev-\(index)", tag: "tag", permissions: [])
+    }
+
+    /// 理由の目印が、窓の中（上下の内）に出るまで待つ。出れば true。送られない・出ない時は、短い上限の後に false
+    private func reasonVisible(_ window: UIWindow) async -> Bool {
+        for _ in 0..<25 {
+            window.layoutIfNeeded()
+            if let mark = findMarks("mark.pairing.error", in: window).first {
+                let frame = mark.convert(mark.bounds, to: window)
+                if frame.midY > 0 && frame.midY < window.bounds.maxY { return true }
+            }
+            try? await Task.sleep(for: .milliseconds(40))
+        }
+        return false
+    }
+
+    /// 目印の無い部品（QR のボタン）が窓の中に出るまで、一覧を半画面ずつ下へ動かす。出れば、その部品を返す
+    private func scrollToElement(_ id: String, in window: UIWindow) async -> NSObject? {
+        for _ in 0..<20 {
+            if let element = await testElementAppears(id, in: window, seconds: 0.3) { return element }
+            guard let form = formScrollView(window) else { return nil }
+            let maxY = form.contentSize.height - form.bounds.height + form.adjustedContentInset.bottom
+            if form.contentOffset.y >= maxY - 0.5 { return nil }
+            form.setContentOffset(CGPoint(x: 0, y: min(maxY, form.contentOffset.y + form.bounds.height * 0.5)), animated: false)
+            window.layoutIfNeeded()
+        }
+        return nil
+    }
+
+    /// PC が6台の、最大の文字の設定（窓の大きさは決めてある）
+    private func mountLongList(_ settings: SettingsModel, _ pairing: PairingModel) throws -> UIWindow {
+        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()), category: .accessibilityExtraExtraExtraLarge)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+        window.layoutIfNeeded()
+        return window
+    }
+
+    /// 一覧のまま QR を押して、カメラが許されない → 理由の行が窓の中へ送られる（理由は、最初は窓の外）
+    func testCameraDeniedFromListRevealsReasonInView() async throws {
+        let (app, settings, pairing) = makeScreen(HookOperateKey(secrets: MemorySecrets(), directory: folder), qr: DeniedQR())
+        for index in 1...6 { try app.addMachine(testMachine(index)) }
+        let window = try mountLongList(settings, pairing)
+        defer { window.isHidden = true }
+        XCTAssertEqual(settings.rows.count, 6, "前提: PC は6台")
+        _ = await scrollToElement("settings.scanQR", in: window)   // QR のボタンは PC の一覧の下。窓に出るまで動かす
+        let pressed = await testPress("settings.scanQR", in: window)
+        XCTAssertTrue(pressed, "「QR で PC を追加」を押せる")
+        let denied = await settle { pairing.step == .cameraDenied }
+        XCTAssertTrue(denied, "前提: カメラが許されず、理由が出ている")
+        let visible = await reasonVisible(window)
+        XCTAssertTrue(visible, "理由の行が、窓の中へ送られた")
+    }
+
+    /// 同じ理由で、もう1回失敗したら、また理由へ送る（1回目の後に一覧を先頭へ戻しておく）
+    func testRepeatedCameraDenialRevealsReasonAgain() async throws {
+        let (app, settings, pairing) = makeScreen(HookOperateKey(secrets: MemorySecrets(), directory: folder), qr: DeniedQR())
+        for index in 1...6 { try app.addMachine(testMachine(index)) }
+        let window = try mountLongList(settings, pairing)
+        defer { window.isHidden = true }
+        _ = await scrollToElement("settings.scanQR", in: window)
+        _ = await testPress("settings.scanQR", in: window)
+        let first = await reasonVisible(window)
+        XCTAssertTrue(first, "前提: 1回目の理由へ送られた")
+        let form = try XCTUnwrap(formScrollView(window), "一覧の箱が見つからない")
+        form.setContentOffset(CGPoint(x: 0, y: -form.adjustedContentInset.top), animated: false)
+        window.layoutIfNeeded()
+        let away = await reasonVisible(window)
+        XCTAssertFalse(away, "前提: 先頭へ戻すと、理由は窓の外")
+        _ = await scrollToElement("settings.scanQR", in: window)
+        let again = await testPress("settings.scanQR", in: window)
+        XCTAssertTrue(again, "もう一度「QR で PC を追加」を押せる")
+        let second = await reasonVisible(window)
+        XCTAssertTrue(second, "もう1回失敗したら、理由へ送られた")
+    }
+
+    /// 設定を閉じて開き直す（新しい一覧）: モデルに残っている理由へ送る
+    func testReopenedSettingsRevealsTheKeptReason() async throws {
+        let (app, settings, pairing) = makeScreen(HookOperateKey(secrets: MemorySecrets(), directory: folder), qr: DeniedQR())
+        for index in 1...6 { try app.addMachine(testMachine(index)) }
+        pairing.begin()
+        let denied = await settle { pairing.step == .cameraDenied }
+        XCTAssertTrue(denied, "前提: 理由がモデルに残っている")
+        let first = try mountLongList(settings, pairing)
+        first.isHidden = true
+        let window = try mountLongList(settings, pairing)
+        defer { window.isHidden = true }
+        let visible = await reasonVisible(window)
+        XCTAssertTrue(visible, "開き直した一覧は、残っている理由へ送る")
     }
 
     /// 一番奥に出ている画面の中で、一番内容の高い UIScrollView（設定の一覧）
@@ -489,9 +594,9 @@ private struct ManualLinkForm: View {
         let key = SwitchableKey(inner: HookOperateKey(secrets: MemorySecrets(), directory: folder))
         let (app, settings, pairing) = makeScreen(key)
         for index in 1...6 {
-            try app.addMachine(Machine(id: "machine-\(index)", name: "試験の PC \(index)", relay: "https://relay.example",
-                                       room: "", bridge: "", device: "", tag: "", permissions: []))
+            try app.addMachine(testMachine(index))
         }
+        XCTAssertEqual(settings.rows.count, 6, "前提: PC は6台")
         key.failing = true
         pairing.begin()
         guard case .unavailable = pairing.step else { return XCTFail("前提: 鍵が読めず、理由が出ている") }
@@ -511,9 +616,9 @@ private struct ManualLinkForm: View {
         let key = SwitchableKey(inner: HookOperateKey(secrets: MemorySecrets(), directory: folder))
         let (app, settings, pairing) = makeScreen(key)
         for index in 1...6 {
-            try app.addMachine(Machine(id: "machine-\(index)", name: "試験の PC \(index)", relay: "https://relay.example",
-                                       room: "", bridge: "", device: "", tag: "", permissions: []))
+            try app.addMachine(testMachine(index))
         }
+        XCTAssertEqual(settings.rows.count, 6, "前提: PC は6台")
         key.failing = true
         pairing.begin()
         guard case .unavailable = pairing.step else { return XCTFail("前提: 鍵が読めず、理由が出ている") }
@@ -529,8 +634,8 @@ private struct ManualLinkForm: View {
         try await Task.sleep(for: .milliseconds(800))   // 一覧が出て、動きが済むまで
         window.layoutIfNeeded()
         // 一覧が出来ている（前提）。一覧は遅く作られるので、送り先の部品（QR で追加）が木に出るまで待つ
-        let list = await testElementAppears("settings.scanQR", in: window)
-        XCTAssertNotNil(list, "前提: 一覧が出た")
+        let list = await settle { (formScrollView(window)?.contentSize.height ?? 0) > window.bounds.height }
+        XCTAssertTrue(list, "前提: 一覧が出た（作り直された一覧の高さが窓より高い）")
         // 理由は、送られていなければ、窓の中に無い（一覧は遅く作るので、窓の外の部品は木に出ない）。出ていれば、窓の外でなければならない
         if let mark = await testMarkAppears("mark.pairing.error", in: window) {
             let frame = mark.convert(mark.bounds, to: window)
@@ -672,6 +777,11 @@ private struct ManualLinkForm: View {
         waiter?.resume(returning: .ready)
         waiter = nil
     }
+    func start(onText: @escaping @MainActor (String) -> Void, onFailure: @escaping @MainActor () -> Void) {}
+    func stop() {}
+}
+@MainActor fileprivate final class DeniedQR: QRScanning {
+    func prepare() async -> QRReadiness { .denied }
     func start(onText: @escaping @MainActor (String) -> Void, onFailure: @escaping @MainActor () -> Void) {}
     func stop() {}
 }

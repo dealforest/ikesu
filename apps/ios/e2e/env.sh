@@ -34,6 +34,9 @@ e2e_ask_spec() {
     s5-2)  E2E_TITLE="S5 時間を選ぶ"; E2E_BODY="S5 本文 時間 ikesu-s5-time"; E2E_GROUP=time ;;
     s5-3)  E2E_TITLE="S5 あとで"; E2E_BODY="S5 本文 あとで ikesu-s5-later"; E2E_OPTS="$std" ;;
     s5-4)  E2E_TITLE="S5 同じ組"; E2E_BODY="S5 本文 同じ組 ikesu-s5-group"; E2E_GROUP=time2 ;;
+    s6-1)  E2E_TITLE="S6 質問 1"; E2E_BODY="S6 本文 1 ikesu-s6-1"; E2E_OPTS="a:項目A:other,b:項目B:other,c:項目C:other"; E2E_FLAGS="--allow-text" ;;
+    s6-2)  E2E_TITLE="S6 質問 2"; E2E_BODY="S6 本文 2 ikesu-s6-2"; E2E_OPTS="a:項目A:other,b:項目B:other,c:項目C:other"; E2E_FLAGS="--allow-text" ;;
+    s6-3)  E2E_TITLE="S6 質問 3"; E2E_BODY="S6 本文 3 ikesu-s6-3"; E2E_OPTS="a:項目A:other,b:項目B:other,c:項目C:other"; E2E_FLAGS="--allow-text" ;;
     s8)    E2E_TITLE="S8 判断"; E2E_BODY="S8 本文 ikesu-s8"; E2E_OPTS="$std" ;;
     s9)    E2E_TITLE="S9 判断"; E2E_BODY="S9 本文 ikesu-s9"; E2E_OPTS="$std" ;;
     s10)   E2E_TITLE="S10 判断"; E2E_BODY="S10 本文 ikesu-s10"; E2E_OPTS="$std"; E2E_FLAGS="--allow-text" ;;

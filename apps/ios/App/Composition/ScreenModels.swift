@@ -33,6 +33,8 @@ import IkesuFeatures
         pairing = PairingModel(app: app)
         // 追加のキーの送る・🎤・📎 は、ここでつなぐ（1回だけ）。.paste はモデルが自分で行うので、ここには来ない
         keys.onAction = { [weak self] action in self?.keyAction(action) }
+        // 巡回が、文字にしている最中の質問を自動で開かないように、声の持ち主を読む入口を入れる（panel は voice より先に作るので、ここで入れる）
+        panel.voiceOwner = { [weak self] in self?.voice.owner }
     }
 
     /// 追加のキーの1回の動作を、送る先へ渡す（⏎ は入力欄の送信、🎤 は声の入力、📎 は画面の選ぶ入口）

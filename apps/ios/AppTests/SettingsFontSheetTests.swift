@@ -262,7 +262,6 @@ import IkesuProtocol
         XCTAssertNotNil(back, "やめると、設定の一覧へ戻る")
     }
 }
-#endif
 
 /// 設定の「×」（閉じる）を、識別子で探して押す。読み上げと同じ道（accessibilityActivate）で押せなければ、その部品の主な操作を送る
 @MainActor private func pressClose(in window: UIWindow) -> Bool {
@@ -278,3 +277,4 @@ import IkesuProtocol
     control.sendActions(for: .primaryActionTriggered)
     return true
 }
+#endif

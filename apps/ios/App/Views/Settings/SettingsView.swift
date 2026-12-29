@@ -15,8 +15,11 @@ struct SettingsView: View {
     @Environment(\.openURL) private var openURL
     @FocusState private var linkFocused: Bool   // 接続情報の欄
     @AccessibilityFocusState private var reasonFocused: Bool   // 失敗して一覧へ戻った時の理由（読み上げの焦点）
-    /// 一覧の出し直し（表示）で、失敗の理由へ送るか。貼り付けの照合へ入った後は送らず、登録の他の段から戻った時だけ送り直す（表から戻っても、動かさない）
-    @State private var revealOnAppear = true
+    /// 最後に理由へ送った理由の番号。同じ番号は、一覧の出し直し（表から戻る・貼り付けから戻る）では送らない
+    @State private var revealedNumber: Int?
+    /// 一覧が描かれているか。描かれる前に来た理由は、描かれてから送る（描かれる前の送りは、一覧の行がまだ無く効かない）
+    @State private var formShown = false
+    @State private var revealDeferred = false
     /// 次の段（キーの使い方）を出しているか。登録が始まると閉じる（根の登録の画面を隠さないため）
     @State private var keyGuideShown = false
 
@@ -82,14 +85,6 @@ struct SettingsView: View {
             }
             .navigationDestination(isPresented: .presented({ keyGuideShown }, closed: { keyGuideShown = false })) {
                 KeyGuideView()
-            }
-        }
-        // 貼り付けの照合へ入ったら、次の一覧の出し直しで理由へ送らない。登録の他の段へ入ったら、戻った時は送り直す
-        .onChange(of: stage) { _, next in
-            switch next {
-            case .form: break
-            case .confirmPaste: revealOnAppear = false
-            default: revealOnAppear = true
             }
         }
         .onChange(of: pairing.inProgress) { _, on in if on { keyGuideShown = false } }   // 登録が始まったら、次の段は閉じる（根の登録の画面を隠さない）
@@ -214,12 +209,19 @@ struct SettingsView: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
+        // 理由が出た回（番号が変わった時）だけ、理由まで送る。一覧で失敗した時も、戻って失敗した時も同じ。表から戻った時や貼り付けから戻った時は、番号が同じなので送らない
+        .onChange(of: pairing.reasonNumber, initial: true) { _, number in
+            guard revealedNumber != number else { return }
+            revealedNumber = number
+            if formShown { revealReason(proxy) } else { revealDeferred = true }
+        }
         .onAppear {
-            // 失敗して一覧へ戻ったら、理由まで送る（一覧は先頭から作り直されるため）。表から戻った時や、貼り付けの照合から戻った時は、送らない（前の理由・今の一覧の位置を動かさない）
-            guard revealOnAppear else { return }
-            revealOnAppear = false
+            formShown = true
+            guard revealDeferred else { return }
+            revealDeferred = false
             revealReason(proxy)
         }
+        .onDisappear { formShown = false }
         .navigationTitle("設定")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -269,6 +271,7 @@ struct SettingsView: View {
         case .cameraDenied:
             Text("カメラが許可されていません。設定アプリで、ikesu のカメラを許可してください。")
                 .foregroundStyle(.red)
+                .background(TestMark(id: "mark.pairing.error", text: "カメラが許可されていません。設定アプリで、ikesu のカメラを許可してください。"))
                 .accessibilityFocused($reasonFocused)
             Button("設定アプリを開く") {
                 if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
