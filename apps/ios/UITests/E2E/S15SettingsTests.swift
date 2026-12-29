@@ -380,6 +380,94 @@ final class S15SettingsTests: E2ECase {
         XCTAssertTrue(waitHittable(app.descendants(matching: .any)["settings.close"], timeout: 10), "中心から18pt外を押しても、設定が開かない")
     }
 
+    /// 並べ替えの保存に失敗したら、行は元の上下に戻り、失敗の文が出る。起動し直しても、保存された順番（A が上）のまま
+    func testS15ListReorderSaveFailureRestoresTheRows() throws {
+        let f = fixtures
+        try f.resetHost()
+        try f.setBiometry(.approve)
+        let first = f.launchFresh()
+        try f.registerAandB(app: first)
+        waitForScreenReady(first)
+        let machine = first.descendants(matching: .any)["screen.machine"]
+        XCTAssertTrue(waitHittable(machine, timeout: 10), "PC 名（screen.machine）が押せない")
+        machine.tap()
+        let rowA = first.descendants(matching: .any)["screen.machine.A"]
+        let rowB = first.descendants(matching: .any)["screen.machine.B"]
+        XCTAssertTrue(waitHittable(rowB, timeout: 10), "切り替えの一覧に B が出ない")
+        XCTAssertLessThan(rowA.frame.minY, rowB.frame.minY, "前提: 最初は A が上")
+
+        // 保存を失敗させる（受け渡しのフォルダに印を置く。試験用ビルドだけの入口）
+        let flag = f.hooksDirectory.appendingPathComponent("machines.save.fail")
+        try "1".write(to: flag, atomically: true, encoding: .utf8)
+        rowB.press(forDuration: 1.0, thenDragTo: rowA)
+        let failure = first.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "一覧を保存できませんでした")).firstMatch
+        XCTAssertTrue(waitUntil(within: 15) { failure.exists }, "保存に失敗しても、失敗の文が出ない")
+        Thread.sleep(forTimeInterval: 1.5)   // 並べ替えの動きが落ち着くのを待つ（見た目が元に戻るまで）
+        XCTAssertLessThan(rowA.frame.minY, rowB.frame.minY, "保存に失敗したのに、行の上下が動いたまま（元に戻らない）")
+        XCTAssertTrue(first.descendants(matching: .any)["screen.machines.close"].isHittable, "失敗の後も、一覧が開いたまま")
+
+        // 印を外して閉じ、起動し直す。保存された順番（A が上）のまま
+        try FileManager.default.removeItem(at: flag)
+        first.buttons["screen.machines.close"].tap()
+        XCTAssertTrue(waitHittable(machine, timeout: 10), "一覧を閉じた後に、PC 名が出ない")
+        first.terminate()
+        let app = XCUIApplication()
+        app.launchEnvironment["IKESU_HOOK_DIR"] = f.hooksDirectory.path
+        app.launch()
+        waitForScreenReady(app)
+        let machine2 = app.descendants(matching: .any)["screen.machine"]
+        XCTAssertTrue(waitHittable(machine2, timeout: 10), "開き直した後に、PC 名が押せない")
+        XCTAssertEqual(machine2.label.filter { $0 != " " }, "A▾", "保存は変わっていない（一番上の A が選ばれる）: \(machine2.label)")
+    }
+
+    /// 切り替えの確かめが出ている間: A をはじくと、外すの確認の題は「A を外しますか？」（やめる で残る）。行を長押しして動かしても、順番は変わらない
+    /// 順番: 並べ替えで B・A（見ているのは A）→ 閉じて下書きを打つ → B を押して確かめを出す → その下の A をはじく → やめる → 長押しで A を B の上へ動かしても、B・A のまま
+    func testS15SwitchConfirmKeepsSwipeAskingAndBlocksReorder() throws {
+        let f = fixtures
+        try f.resetHost()
+        try f.setBiometry(.approve)
+        let app = f.launchFresh()
+        try f.registerAandB(app: app)
+        waitForScreenReady(app)
+        let machine = app.descendants(matching: .any)["screen.machine"]
+        XCTAssertTrue(waitHittable(machine, timeout: 10), "PC 名（screen.machine）が押せない")
+        machine.tap()
+        XCTAssertTrue(waitHittable(app.descendants(matching: .any)["screen.machine.B"], timeout: 10), "一覧に B が出ない")
+        // 並べ替えで B を A の上へ（見ているのは A のまま）
+        app.descendants(matching: .any)["screen.machine.B"].press(forDuration: 1.0, thenDragTo: app.descendants(matching: .any)["screen.machine.A"])
+        XCTAssertTrue(waitUntil(within: 10) { app.descendants(matching: .any)["screen.machine.B"].frame.minY < app.descendants(matching: .any)["screen.machine.A"].frame.minY }, "前提: B を A の上へ動かせない")
+        app.descendants(matching: .any)["screen.machines.close"].tap()
+        XCTAssertTrue(waitHittable(machine, timeout: 10), "一覧を閉じた後に、PC 名が出ない")
+        // 下書きを打つ（送っていない文字がある時に、別の PC へ替えようとすると確かめが出る）
+        let input = app.descendants(matching: .any)["screen.input"]
+        XCTAssertTrue(waitHittable(input, timeout: 10), "入力欄が押せない")
+        input.tap()
+        input.typeText("x")
+        machine.tap()
+        let rowB = app.descendants(matching: .any)["screen.machine.B"]
+        let rowA = app.descendants(matching: .any)["screen.machine.A"]
+        XCTAssertTrue(waitHittable(rowB, timeout: 10), "一覧に B が出ない（2回目）")
+        // B を押す → 確かめが出る（B の下に、文・切り替える・やめる）
+        rowB.tap()
+        let confirm = app.descendants(matching: .any)["screen.machines.confirm"]
+        XCTAssertTrue(waitHittable(confirm, timeout: 10), "下書きがあるのに、確かめが出ない")
+        // その下の A をはじく → 外すの確認の題は「A を外しますか？」
+        let swipeA = revealSwipeDelete(app, row: rowA, swipeID: "screen.machine.swipeDelete.A")
+        XCTAssertTrue(waitHittable(swipeA, timeout: 10), "確かめの下の A を、はじいても「外す」が出ない")
+        swipeA.tap()
+        XCTAssertTrue(app.alerts.staticTexts["A を外しますか？"].firstMatch.waitForExistence(timeout: 10), "確かめの間にはじくと、「A を外しますか？」が出ない")
+        app.alerts.buttons["やめる"].firstMatch.tap()
+        XCTAssertTrue(waitUntil(within: 10) { !app.alerts.firstMatch.exists }, "「やめる」で確認が閉じない")
+        XCTAssertTrue(app.descendants(matching: .any)["screen.machine.A"].exists, "「やめる」で A が消えた")
+        XCTAssertTrue(confirm.exists, "はじいた後も、確かめが残っていない")
+        // 確かめの間は、行を長押しして動かしても順番は変わらない（A を B の上へ）
+        let a = app.descendants(matching: .any)["screen.machine.A"]
+        let b = app.descendants(matching: .any)["screen.machine.B"]
+        a.press(forDuration: 1.0, thenDragTo: b)
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertLessThan(b.frame.minY, a.frame.minY, "確かめの間に動いて、順番が変わった（B・A のまま）")
+    }
+
     /// 一覧の中の物を見えるまで送る（UITests/Shared の関数だけを使う）
     private func scrollInto(_ element: XCUIElement, _ app: XCUIApplication) {
         let limit = Date().addingTimeInterval(60)
