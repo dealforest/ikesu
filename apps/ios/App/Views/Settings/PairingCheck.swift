@@ -48,7 +48,7 @@ struct PairingCheck: View {
                 } label: {
                     Text(confirmTitle)
                         .frame(maxWidth: .infinity)
-                        .foregroundStyle(Color.onAccent)
+                        .foregroundStyle(ready ? Color.onAccent : Color.secondary)   // 押せない間は、文字を地の上で読める色にする
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)   // 画面の主役の大きさ（枠を含めて約 50）
