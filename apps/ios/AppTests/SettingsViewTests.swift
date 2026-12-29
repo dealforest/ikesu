@@ -138,7 +138,9 @@ private struct ManualLinkForm: View {
         defer { window.isHidden = true }
         _ = await scrollToMark("mark.settings.voiceConfirm", in: window)
         XCTAssertFalse(settings.voiceConfirmFirst, "前提: 既定は切")
-        guard let sw = switchIn(window) else { return XCTFail("「確かめてから送る」のスイッチが出ていない") }
+        let found = await testMarkAppears("mark.settings.voiceConfirm", in: window)
+        let mark = try XCTUnwrap(found, "前提: 「確かめてから送る」の目印が木にある")
+        guard let sw = switchNear(mark) else { return XCTFail("目印の行に「確かめてから送る」のスイッチが無い") }
         XCTAssertFalse(sw.isOn)
         sw.setOn(true, animated: false)
         sw.sendActions(for: .valueChanged)
@@ -615,7 +617,16 @@ private struct ManualLinkForm: View {
         return found
     }
 }
-#endif
+
+/// 目印の行（目印から上へたどって、最初にスイッチを含む所）のスイッチ。窓の先頭のスイッチは拾わない
+@MainActor fileprivate func switchNear(_ mark: UIView) -> UISwitch? {
+    var view: UIView? = mark
+    while let current = view {
+        if let sw = switchIn(current) { return sw }
+        view = current.superview
+    }
+    return nil
+}
 
 /// 画面の中で最初に見つかった UISwitch（「確かめてから送る」の行の中身）
 @MainActor fileprivate func switchIn(_ view: UIView) -> UISwitch? {
@@ -664,3 +675,4 @@ private struct ManualLinkForm: View {
     func start(onText: @escaping @MainActor (String) -> Void, onFailure: @escaping @MainActor () -> Void) {}
     func stop() {}
 }
+#endif
