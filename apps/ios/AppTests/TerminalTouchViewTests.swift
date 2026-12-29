@@ -103,7 +103,7 @@ private final class FakePress: UILongPressGestureRecognizer {
         let count = CloseCount()
         m.keyboardShown = { true }
         m.onCloseKeyboard = { count.closes += 1 }
-        m.onLayoutHoldEnded = { [weak view] in view?.setNeedsLayout() }
+        m.onLayoutHoldEnded = { [weak view] in view?.holdEnded() }   // 画面と同じ入口（配り直し・文字の大きさの当て直し）
         return (view, m, count)
     }
 
@@ -208,6 +208,78 @@ private final class FakePress: UILongPressGestureRecognizer {
         m.dragCancelled()
         view.layoutIfNeeded()
         XCTAssertNotEqual(view.gridSize.cols, before.cols, "解けた後に、広がった分で合わせる")
+    }
+
+    /// (キ) 高さだけ変えて止め、解く: 止めの間は行数が前のまま・onSize が0回。解いた後に、行数が新しい値になり、onSize が1回
+    func testHoldHeightOnlyKeepsRowsUntilRelease() async throws {
+        let (view, m, _) = try await keyboardWired()
+        var sizes: [(Int, Int)] = []
+        view.onSize = { sizes.append(($0, $1)) }
+        let before = view.gridSize
+        sizes.removeAll()
+        m.dragBegan()
+        m.gestureScrollBegan()
+        view.frame = CGRect(x: 0, y: 0, width: 400, height: 600)   // 幅は同じ。高さだけ広がる
+        view.layoutIfNeeded()
+        XCTAssertEqual(view.gridSize.rows, before.rows, "止めている間は行数を変えない")
+        XCTAssertEqual(sizes.count, 0, "止めている間は、大きさを知らせない")
+        m.dragCancelled()
+        view.layoutIfNeeded()
+        XCTAssertGreaterThan(view.gridSize.rows, before.rows, "解けた後に、広がった高さで行数を決める")
+        XCTAssertEqual(sizes.count, 1, "解けた後に、1度だけ知らせる")
+        XCTAssertEqual(sizes.first?.1, view.gridSize.rows)
+    }
+
+    /// (キ) 止めている間に、20列に足りない幅になる: 表示できない知らせが1回来て、止めている間の列・行は前のまま（送り先を無くす知らせを、止めで飲まない）
+    func testHoldTooSmallReportsNotDisplayableOnce() async throws {
+        let (view, m, _) = try await keyboardWired()
+        var displayable: [Bool] = []
+        view.onDisplayable = { displayable.append($0) }
+        m.dragBegan()
+        m.gestureScrollBegan()
+        view.frame = CGRect(x: 0, y: 0, width: 100, height: 300)   // 20列に足りない
+        view.layoutIfNeeded()
+        XCTAssertEqual(displayable, [false], "止めている間でも、表示できなくなった知らせは通す")
+        XCTAssertEqual(view.lastLayout?.tooSmall, true)
+        view.layoutIfNeeded()
+        XCTAssertEqual(displayable, [false], "同じ状態のままでは、もう知らせない")
+    }
+
+    /// (キ) 止めている間に文字の大きさを替えると、解けた時に文字と列・行が一緒に替わる（前の列・行と、新しい文字の大きさが食い違わない）
+    func testHoldReleaseAppliesFontAndGridTogether() async throws {
+        let (view, m, _) = try await keyboardWired()
+        let before = view.cellPixels
+        let cols = view.gridSize.cols
+        m.dragBegan()
+        m.gestureScrollBegan()
+        view.fontSize = 20
+        view.layoutIfNeeded()
+        XCTAssertEqual(view.cellPixels.height, before.height)
+        m.dragCancelled()
+        view.layoutIfNeeded()
+        XCTAssertGreaterThan(view.cellPixels.height, before.height, "解けた時に、文字の大きさを当てる")
+        XCTAssertLessThan(view.gridSize.cols, cols, "同じ時に、列の数も新しい文字の大きさで決める")
+        XCTAssertEqual(view.lastLayout?.cols, view.gridSize.cols)
+    }
+
+    /// (キ) 止めている間に文字の大きさを替えても、解けるまで替えない。解けたら、文字と列・行が一緒に替わる。止めの間の作り直しは、止めを無視して新しい文字の大きさで配置する
+    func testHoldDefersFontAndResetUsesTheNewFont() async throws {
+        let (view, m, _) = try await keyboardWired()
+        let before = view.cellPixels
+        let cols = view.gridSize.cols
+        m.dragBegan()
+        m.gestureScrollBegan()
+        view.fontSize = 20
+        XCTAssertEqual(view.cellPixels.height, before.height, "止めている間は、文字の大きさを替えない")
+        view.layoutIfNeeded()
+        XCTAssertEqual(view.gridSize.cols, cols, "止めている間は列を変えない")
+        view.reset()   // 止めの間の作り直し: 新しい端末は新しい文字の大きさで、列・行もそれで決まる
+        XCTAssertGreaterThan(view.cellPixels.height, before.height, "作り直した端末は、新しい文字の大きさ")
+        XCTAssertLessThan(view.gridSize.cols, cols, "作り直しの配置は、止めを無視して、新しい文字の大きさで数える")
+        let afterReset = view.gridSize.cols
+        m.dragCancelled()
+        view.layoutIfNeeded()
+        XCTAssertEqual(view.gridSize.cols, afterReset, "解けても、列は作り直しの時のまま（文字の大きさは同じ）")
     }
 
     /// 閉じた回数（キーボードを閉じる入口の呼び出し）

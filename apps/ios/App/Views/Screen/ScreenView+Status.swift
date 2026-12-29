@@ -10,7 +10,7 @@ extension ScreenView {
             host.touch.model = touch
             host.touch.host = host
             host.touch.installRecognizers()
-            touch.onLayoutHoldEnded = { [weak host] in host?.setNeedsLayout() }
+            touch.onLayoutHoldEnded = { [weak host] in host?.holdEnded() }
             touch.terminalAttached()
         }
         .accessibilityIdentifier("screen.terminal")
