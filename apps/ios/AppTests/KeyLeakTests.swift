@@ -56,6 +56,10 @@ import IkesuProtocol
 
     override func tearDown() async throws {
         window?.isHidden = true
+        // 隠した窓に出しっぱなしで残った画面（前の試験の選ぶ画面・ビューア）は、次の試験の「窓に出ているか」に入らないように外す
+        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+            for hidden in scene.windows where hidden.isHidden { hidden.rootViewController?.dismiss(animated: false) }
+        }
         window = nil
         models = nil
         terminal = nil
