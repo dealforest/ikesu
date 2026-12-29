@@ -252,14 +252,17 @@ final class S03DecisionsTests: E2ECase {
     }
 
     /// 順に見る: 3件を「3件を順に見る」で続けて答える。1件答えるたびに次の質問へ進み（位置「3件中 N件目」）、3件目の後はパネルが閉じる。
-    /// 答えは質問ごとに違う（s5-1: 複数選択 a とコメント、s5-2: 時間の組 3時間、s5-4: 既定の選択肢）。コメントの欄があるのは s5-1 だけ（allow_text）。
-    /// 質問は、出た本文の目印で見分ける（表示の順には頼らない）。PC 側は、質問の名ごとに、選んだ物を確かめる
+    /// 3件とも同じ選択肢（a・b・c）で、コメントを許す質問（S6）。答えは質問ごとに違う（a と「文1」、b と「文2」、c と「文3」）。
+    /// 取り違えると、PC が選択肢かコメントで比べて合わないので、試験は違う理由で落ちない。質問は、出た本文の目印で見分ける（表示の順には頼らない）。
+    /// PC 側は、質問の名ごとに、選んだ選択肢とコメントを確かめる
     func testS6TourAnswersThreeQuestionsInOrder() throws {
         try fixtures.resetHost()
         try fixtures.setBiometry(.approve)
         let app = fixtures.launchFresh()
         try fixtures.registerA(app: app)
-        let names = ["s5-1", "s5-2", "s5-4"]
+        let names = ["s6-1", "s6-2", "s6-3"]
+        let choices = ["a", "b", "c"]
+        let comments = ["文1", "文2", "文3"]
         for name in names {
             try fixtures.ask(name)
         }
@@ -278,24 +281,11 @@ final class S03DecisionsTests: E2ECase {
         for step in 1...names.count {
             XCTAssertTrue(waitLabel(element(app, "decisions.tour.position"), equals: "\(names.count)件中 \(step)件目"), "\(step)件目の位置が出ない")
             let name = try waitForShownAsk(app, among: names, excluding: answered)
-            switch name {
-            case "s5-1":   // 複数選択の1つ（a）とコメント
-                XCTAssertTrue(waitHittable(element(app, "decisions.option.a")), "選択肢 a が押せない（\(name)）")
-                element(app, "decisions.option.a").tap()
-                typeComment(app, "tour-A")
-            case "s5-2":   // 時間の組: 開いて 3時間 を選び、コメント
-                let group = element(app, "decisions.group.time")
-                XCTAssertTrue(waitHittable(group), "選択肢を開く（decisions.group.time）が押せない（\(name)）")
-                group.tap()
-                let choice = element(app, "decisions.groupChoice.space_3h")
-                XCTAssertTrue(waitHittable(choice), "開いた選択肢（space_3h）が出ない（\(name)）")
-                choice.tap()
-                XCTAssertTrue(waitGone(choice), "選んだ後も選択肢（space_3h）が開いたまま")
-            default:   // s5-4: 既定の選択肢（space_1h）をそのまま選び、コメント
-                let defaultChoice = element(app, "decisions.option.space_1h")
-                XCTAssertTrue(waitHittable(defaultChoice), "同じ組の行（decisions.option.space_1h）が押せない（\(name)）")
-                defaultChoice.tap()
-            }
+            let i = names.firstIndex(of: name)!
+            let option = element(app, "decisions.option.\(choices[i])")
+            XCTAssertTrue(waitHittable(option), "選択肢 \(choices[i]) が押せない（\(name)）")
+            option.tap()
+            typeComment(app, comments[i])
             let answer = element(app, "decisions.answer")
             XCTAssertTrue(scrollIntoView(answer, in: app), "回答する（decisions.answer）が押せない（\(name)）")
             answer.tap()
@@ -303,17 +293,13 @@ final class S03DecisionsTests: E2ECase {
         }
         XCTAssertTrue(waitGone(element(app, "mark.decisions.panel"), timeout: 30), "3件目の後、パネルが閉じない")
 
-        // PC 側の確かめ（質問の名で見分ける）
-        let a = try waitAnswer(name: "s5-1")
-        XCTAssertEqual(a.status, "answered", "s5-1 の回答が返らない: \(a)")
-        XCTAssertEqual(a.optionIDs.isEmpty ? [a.optionID].compactMap { $0 } : a.optionIDs, ["a"], "s5-1 の選んだ選択肢が違う: \(a)")   // 1つ選んだ時は option_id で返る
-        XCTAssertEqual(a.text, "tour-A", "s5-1 のコメントが届いていない: \(a)")
-        let b = try waitAnswer(name: "s5-2")
-        XCTAssertEqual(b.status, "answered", "s5-2 の回答が返らない: \(b)")
-        XCTAssertEqual(b.optionID, "space_3h", "s5-2 で選んだ選択肢が違う: \(b)")
-        let c = try waitAnswer(name: "s5-4")
-        XCTAssertEqual(c.status, "answered", "s5-4 の回答が返らない: \(c)")
-        XCTAssertEqual(c.optionID, "space_1h", "s5-4 の既定の選択肢が違う: \(c)")
+        // PC 側の確かめ（質問の名で見分ける。選んだ選択肢とコメントが、その質問の物と合う）
+        for (i, name) in names.enumerated() {
+            let got = try waitAnswer(name: name)
+            XCTAssertEqual(got.status, "answered", "\(name) の回答が返らない: \(got)")
+            XCTAssertEqual(got.optionID, choices[i], "\(name) で選んだ選択肢が違う: \(got)")
+            XCTAssertEqual(got.text, comments[i], "\(name) のコメントが違う（取り違えの疑い）: \(got)")
+        }
     }
 
     /// 出ている詳細が、どの質問か（本文の目印で見分ける）。答えた物は除く。見つかるまで待つ
