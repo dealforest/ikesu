@@ -197,7 +197,8 @@ final class AppSourceRulesTests: XCTestCase {
         let text = try XCTUnwrap(sources.first { $0.path == intentFile }?.text, "（前提）近道のファイルがある")
         XCTAssertEqual(declaredTypeNames(text), ["IkesuShortcuts", "OpenDecisionsIntent"], "宣言はちょうど2つ")
         XCTAssertEqual(occurrences(of: "AppShortcut(", in: text), 1, "AppShortcut は1つ")
-        for word in ["Parameter", "Entity", "Query", "AppEnum", "Dialog", "ReturnsValue", "Snippet", "donate", "Dependency"] where containsWord(word, in: text) {
+        for word in ["Parameter", "Entity", "Query", "AppEnum", "Dialog", "ReturnsValue", "Snippet", "donate", "Dependency",
+                     "extension", "IntentParameter", "IntentDialog", "ProvidesDialog", "AppDependency", "dialog"] where containsWord(word, in: text) {
             XCTFail("\(intentFile): \(word) がある（計画 5.2・5.3 7b: 引数・戻り値・エンティティ・寄付を持たない）")
         }
     }
@@ -211,7 +212,7 @@ final class AppSourceRulesTests: XCTestCase {
             guard let r = Range(match.range(at: 2), in: text) else { return nil }
             return String(text[r])
         }
-        return Array(Set(names)).sorted()
+        return names.sorted()   // 重複も残す（同じ名前の extension を見逃さない）
     }
 
     /// 語が出てくる数（そのまま数える）
