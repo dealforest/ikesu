@@ -23,3 +23,9 @@ func stableBinPath(path string) string {
 	}
 	return path
 }
+
+// CommandPath is the ikesu executable path that plugin commands should run:
+// a Homebrew Cellar path is replaced by its stable opt or prefix link.
+func (e *Engine) CommandPath() string {
+	return stableBinPath(e.BinPath)
+}

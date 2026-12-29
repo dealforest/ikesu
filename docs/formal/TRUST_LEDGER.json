@@ -38555,6 +38555,7 @@
       ],
       "github.com/kazuph/ikesu/tests/e2e": [
         "tests/e2e/agent_attach_test.go",
+        "tests/e2e/android_pair_menu_test.go",
         "tests/e2e/brew_guard_test.go",
         "tests/e2e/bridge_upgrade_test.go",
         "tests/e2e/cleanup_test.go",
@@ -40679,6 +40680,7 @@
       ],
       "github.com/kazuph/ikesu/tests/e2e": [
         "tests/e2e/agent_attach_test.go",
+        "tests/e2e/android_pair_menu_test.go",
         "tests/e2e/brew_guard_test.go",
         "tests/e2e/bridge_upgrade_test.go",
         "tests/e2e/cleanup_test.go",
@@ -41194,7 +41196,7 @@
       ]
     },
     "github.com/kazuph/ikesu/internal/tui": {
-      "sha256": "f3469a71a0df5aa21f640c247d3dfe2e5c7aa6393cd58eaad816bd199a3c62b4",
+      "sha256": "69dc623bd18793f493f4097b0afd551837f0fae3ac171dca01788d7d4277dc49",
       "files": [
         "internal/tui/agent_ui_dialog_test.go",
         "internal/tui/agent_ui_load_test.go",
