@@ -84,6 +84,31 @@ import IkesuProtocol
         await assertReachesAboveTray("mark.screen.centerButton", in: window)
     }
 
+    /// 低い横向き・標準の文字では、動かさなくても、2つのボタンが盆の上に全部見える（左に文と手順、右にボタン）
+    func testLowLandscapeStandardShowsBothButtonsWithoutScrolling() async throws {
+        let (app, _) = startedApp()
+        let models = ScreenModels(app: app)
+        let window = try mount(models, app: app, width: 844, height: 390, size: .large)
+        defer { window.isHidden = true }
+        guard let handle = await frame("mark.screen.keys.handle", in: window) else { return XCTFail("キーの盆の取っ手の目印が無い") }
+        for id in ["mark.screen.scanQR", "mark.screen.centerButton"] {
+            guard let shown = await frame(id, in: window) else { return XCTFail("\(id) の目印が出ていない") }
+            XCTAssertTrue(window.bounds.contains(shown), "\(id) が、動かさずに窓の中に出ている: \(shown)")
+            XCTAssertLessThanOrEqual(shown.maxY, handle.minY + 1, "\(id) が、動かさずに盆の上に出ている（盆 \(handle.minY)、ボタン \(shown)）")
+            XCTAssertGreaterThanOrEqual(shown.height, 44, "\(id) は 44pt 以上")
+        }
+    }
+
+    /// 命令は、標準の文字・幅390で1行に入る（折れない）
+    func testCommandFitsOneLineAtStandardText() async throws {
+        let (app, _) = startedApp()
+        let models = ScreenModels(app: app)
+        let window = try mount(models, app: app, width: 390, height: 844, size: .large)
+        defer { window.isHidden = true }
+        guard let command = await frame("mark.screen.pairCommand", in: window) else { return XCTFail("命令の目印が出ていない") }
+        XCTAssertLessThan(command.height, 30, "命令が2行に折れている（高さ \(command.height)）")
+    }
+
     /// 縦向き・最大の文字（手順が画面の下へはみ出す）でも、2つのボタンは動かせば盆の上に届く
     func testPortraitAccessibility5ReachesBothButtons() async throws {
         let (app, _) = startedApp()

@@ -155,28 +155,68 @@ extension ScreenView {
         }
     }
 
-    private func centerBody(_ result: ScreenStatus.Result) -> some View {
+    /// 中央の案内。0台の手順は、低い画面（横向き）では左に文と手順、右に2つのボタンを置く（下の段まで届かせない）。
+    /// 横に入らない（大きい文字など）時は縦に並べ、動かして届かせる
+    @ViewBuilder private func centerBody(_ result: ScreenStatus.Result) -> some View {
+        if result.extra == .pairingSteps && lowArea {
+            ViewThatFits(in: .horizontal) {
+                pairingWide(result)
+                pairingTall(result)
+            }
+            .padding(16)
+        } else {
+            pairingTall(result).padding(16)
+        }
+    }
+
+    /// 縦の並び（文 → 手順 → QR → 設定）。読み上げの順も、この並び
+    private func pairingTall(_ result: ScreenStatus.Result) -> some View {
         VStack(spacing: 12) {
-            Text(result.text)
-                .multilineTextAlignment(.center)
-                .accessibilityIdentifier("screen.status")
-                .background(TestMark(id: "mark.screen.centerText"))
+            statusText(result, align: .center)
             if result.extra == .pairingSteps {
                 pairingSteps
-                // 主のボタンは「QR を読み取る」の1つ。「設定を開く」は次の手（設定で登録する）として一段弱く置く
-                Button("QR を読み取る") { pairing.beginFromFirstScreen() }
-                    .buttonStyle(.borderedProminent)
-                    .foregroundStyle(Color.onAccent)
-                    .frame(minHeight: 44)
-                    .accessibilityIdentifier("screen.scanQR")
-                    .background(TestMark(id: "mark.screen.scanQR"))
+                scanButton
             }
             if let title = ScreenStatusView.title(for: result.button) {
                 statusButton(title, result)
             }
         }
         .frame(maxWidth: 420)   // 広い幅で、案内が横いっぱいに伸びないように
-        .padding(16)
+    }
+
+    /// 横の並び（低い横向き）。左は文と手順、右は「QR を読み取る」と「設定を開く」を縦に。読み上げの順は同じ
+    private func pairingWide(_ result: ScreenStatus.Result) -> some View {
+        HStack(alignment: .bottom, spacing: 24) {   // ボタンは下に揃える（文が長い時も、下まで動かせば必ず見える）
+            VStack(alignment: .leading, spacing: 12) {
+                statusText(result, align: .leading)
+                pairingSteps
+            }
+            VStack(spacing: 12) {
+                scanButton
+                if let title = ScreenStatusView.title(for: result.button) {
+                    statusButton(title, result)
+                }
+            }
+            .fixedSize()
+        }
+        .frame(maxWidth: 640)
+    }
+
+    private func statusText(_ result: ScreenStatus.Result, align: TextAlignment) -> some View {
+        Text(result.text)
+            .multilineTextAlignment(align)
+            .accessibilityIdentifier("screen.status")
+            .background(TestMark(id: "mark.screen.centerText"))
+    }
+
+    /// 主のボタン「QR を読み取る」。「設定を開く」は次の手（設定で登録する）として一段弱く置く
+    private var scanButton: some View {
+        Button("QR を読み取る") { pairing.beginFromFirstScreen() }
+            .buttonStyle(.borderedProminent)
+            .foregroundStyle(Color.onAccent)
+            .frame(minHeight: 44)
+            .accessibilityIdentifier("screen.scanQR")
+            .background(TestMark(id: "mark.screen.scanQR"))
     }
 
     /// 状態の文の下のボタン（識別子は「設定を開く」「開き直す」などで同じ）。0台の面では、主の「QR を読み取る」の次に、一段弱く置く
@@ -204,7 +244,7 @@ extension ScreenView {
         VStack(alignment: .leading, spacing: 6) {
             Text("1. 中継の設定が済んだ PC で、次を実行します")
             Text(PairingCopy.command)
-                .font(.callout.monospaced())
+                .font(.footnote.monospaced())
                 .textSelection(.enabled)
                 .background(TestMark(id: "mark.screen.pairCommand", text: PairingCopy.command))
             Text("2. この端末で QR を読み取る")
