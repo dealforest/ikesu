@@ -70,7 +70,7 @@ struct ScreenView: View {
     private var frontTaken: Bool { app.ui.showSettings || (app.ui.showDecisions && app.ui.compactWidth) || viewer.hasContent }
     /// 上に何かが出ている（設定・狭い幅のパネル・PC の画面の短いシートと選ぶ画面・ビューア）
     var presenting: Bool {
-        KeyGate.stops(overlayHost: app.overlayHost, viewerHasContent: viewer.hasContent, pickPending: pickPending)
+        KeyGate.stops(overlayHost: app.overlayHost, viewerHasContent: viewer.hasContent, pickPending: pickPending, popupShown: app.ui.machinePopupShown)
     }
     /// 端末をキーボードで縮めるか（1つの値）
     private var shrinks: Bool {
@@ -82,6 +82,13 @@ struct ScreenView: View {
     var shortHeight: Bool { height == .compact }
     /// 列の高さ（キーボードで縮んだ後の値。`column` の高さを測る）
     @State var columnHeight: CGFloat = 0
+    /// 列の幅（小さな一覧の横の位置。回転を見る）
+    @State var columnWidth: CGFloat = 0
+    /// PC 名のボタンの枠（列の座標。小さな一覧は、この下に出す）
+    @State var machineFrame: CGRect = .zero
+    /// 小さな一覧を閉じた後に、読み上げの焦点を PC 名へ戻す
+    @AccessibilityFocusState var barFocus: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 低い場所: 横向きの iPhone。または、低い iPad の窓（列が 400 より低い）。キーは 40、盆のガラスは無し、段は1つに詰める
     var lowArea: Bool { Self.isLowArea(shortHeight: shortHeight, pad: UIDevice.current.userInterfaceIdiom == .pad, columnHeight: columnHeight) }
     /// 低い場所の決まり（純粋な関数。試験は、iPhone でも iPad でも同じ値で見る）
@@ -129,6 +136,17 @@ struct ScreenView: View {
             .onChange(of: phase) { _, now in
                 waits.phaseChanged(to: now)
             }
+            // 小さな一覧の閉じる条件（入口は AppModel.closeMachinePopup の1つ）: 端末の画像・動画が出た・PC の画面のシートが出た・PC が2台を切った・幅や高さが変わった（回転）
+            .onChange(of: viewer.hasContent) { _, now in if now { app.closeMachinePopup() } }
+            .onChange(of: screenSheetShown) { _, shown in if shown { app.closeMachinePopup() } }
+            .onChange(of: app.machines.count) { _, count in if count < 2 { app.closeMachinePopup() } }
+            .onChange(of: app.ui.compactWidth) { _, _ in app.closeMachinePopup() }
+            .onChange(of: columnWidth) { _, _ in app.closeMachinePopup() }
+            .onChange(of: height) { _, _ in app.closeMachinePopup() }
+            .onChange(of: app.ui.machinePopupShown) { _, now in
+                // 閉じた時は、読み上げの焦点を PC 名へ戻す（一覧へ行った時は、一覧の焦点に任せる）
+                if !now && !app.ui.showMachines { barFocus = true }
+            }
     }
 
     // MARK: 組み立て（body を短く分ける）
@@ -136,7 +154,8 @@ struct ScreenView: View {
     /// 上の帯・端末・追加のキー・入力欄の縦の列。端末の広さは、キーボードで縮めるかの1つの値で決まる
     private var column: some View {
         VStack(spacing: 0) {
-            ScreenToolbar(app: app, screen: screen, statusInBar: statusInBar, narrow: toolbarWidth > 0 && toolbarWidth < 375, onBell: { panel.bellTapped() })
+            ScreenToolbar(app: app, screen: screen, statusInBar: statusInBar, narrow: toolbarWidth > 0 && toolbarWidth < 375, onBell: { panel.bellTapped() },
+                          onMachineFrame: { machineFrame = $0 }, barFocus: $barFocus)
                 .dynamicTypeSize(barTypeLimit)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { toolbarWidth = $0 }
             terminalArea
@@ -147,6 +166,8 @@ struct ScreenView: View {
         .frame(minHeight: 0, maxHeight: .infinity, alignment: .bottom)
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { safeBottom = $0 }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { columnHeight = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { columnWidth = $0 }
+        .coordinateSpace(name: "screenColumn")   // 上の帯の PC 名の枠を、この列の座標で測る（小さな一覧の位置）
         .ignoresSafeArea(shrinks ? [] : .keyboard, edges: .bottom)
         .background(HardwareKeyHost(box: box, input: input, screenOperable: screen.screenOperable, presenting: presenting))
         .background {
@@ -155,6 +176,23 @@ struct ScreenView: View {
             }
         }
         .background(SchemeMark(id: "mark.screen.column.scheme"))
+        .overlay { machinePopupLayer }
+    }
+
+    /// PC の帯の長押しで出す、小さな一覧の層（列の全面）。外側の透明な面は、押すと閉じる（端末へは抜けない）。出していない間は何も無い
+    @ViewBuilder private var machinePopupLayer: some View {
+        if app.ui.machinePopupShown, app.machines.count >= 2 {
+            ZStack(alignment: .topLeading) {
+                Color.clear
+                    .contentShape(.rect)
+                    .onTapGesture { app.closeMachinePopup() }
+                    .accessibilityHidden(true)
+                MachinePopup(app: app, screen: screen, input: input, voice: voice, anchor: machineFrame,
+                             columnWidth: columnWidth, columnHeight: columnHeight)
+            }
+            .transition(.opacity)
+            .background(TestMark(id: "mark.screen.popup.layer"))
+        }
     }
 
     // MARK: 操作（モデルへ渡すだけ）

@@ -46,6 +46,7 @@ struct MachineListSheet: View {
                 }
         }
         .background(TestMark(id: "mark.screen.machines"))
+        .onAppear { startConfirmIfRequested() }
         // 確かめの材料が替わった時は、確かめを今の材料に合わせる（成り立たなければ消す。文だけ替わったら、見せている文を新しい物にする）
         .onChange(of: input.text) { _, _ in refreshConfirm() }
         .onChange(of: voiceOnScreen) { _, _ in refreshConfirm() }
@@ -148,11 +149,12 @@ struct MachineListSheet: View {
         }
     }
 
-    /// 判断待ちの件数の文。0件・つながっていない PC（件数が nil）は出さない
-    private func countText(_ machine: ScreenModel.MachineChoice) -> String? {
-        guard let count = machine.count, count > 0 else { return nil }
+    /// 判断待ちの件数の文。0件・つながっていない PC（件数が nil）は出さない（小さな一覧と、同じ文）
+    static func countText(_ count: Int?) -> String? {
+        guard let count, count > 0 else { return nil }
         return "判断待ち \(count)件"
     }
+    private func countText(_ machine: ScreenModel.MachineChoice) -> String? { Self.countText(machine.count) }
 
     /// 行を押した時。今見ている PC、または確かめる物が無ければ、そのまま替える（今と同じ）。残っていれば、替えずに確かめを出す
     private func press(_ machine: ScreenModel.MachineChoice) {
@@ -210,9 +212,18 @@ struct MachineListSheet: View {
         app.selectMachine(id: p.to)
     }
 
-    /// 端末への声が、このPCのために動いている（準備中・録音中・文字にしている間）。コメントの声は数えない
-    private var voiceOnScreen: Bool {
+    /// 端末への声が、このPCのために動いている（準備中・録音中・文字にしている間）。コメントの声は数えない（小さな一覧と同じ）
+    static func voiceIsOnScreen(_ voice: VoiceModel) -> Bool {
         if case .screen(_)? = voice.owner { return true }
         return false
+    }
+    private var voiceOnScreen: Bool { Self.voiceIsOnScreen(voice) }
+
+    /// 小さな一覧で、打ちかけの文字・声が残っている PC を選んだ時は、一覧をその PC の確かめから始める（確かめは1つだけ。ここで作る）
+    private func startConfirmIfRequested() {
+        guard pending == nil, let id = app.takeMachineConfirm(), id != app.screen.source,
+              screen.machineChoices.contains(where: { $0.id == id }), let text = liveMessage else { return }
+        pending = Pending(from: app.screen.source, to: id, text: text)
+        focus = .message
     }
 }
