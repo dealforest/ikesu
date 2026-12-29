@@ -41,6 +41,7 @@ extension ScreenView {
             SettingsView(settings: settings, pairing: pairing,
                          qrPreview: app.deps.qr as? (any QRPreviewProviding),
                          clock: app.deps.clock)
+                .onAppear { settings.reloadTerminalFontSize() }   // 設定を出すたびに、保存値（ピンチで変わったもの）を読み直す（モデルは使い回すため）
                 .modifier(OverlayPresenter(app: app, viewer: viewer, host: .settings))
         }
     }
