@@ -7,11 +7,14 @@ import (
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/filewatch"
 	"github.com/kazuph/ikesu/internal/plugin"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 )
+
+var pluginEventLog io.Writer = os.Stderr
 
 func (s *Server) ensurePlugins() *plugin.Engine {
 	if s.plugins == nil {
@@ -104,6 +107,7 @@ func (s *Server) reloadPluginHooksLocked(engine *plugin.Engine) error {
 		}
 		var hooks []plugin.Installed
 		changed := false
+		manifestErrs := map[string]string{}
 		for _, item := range items {
 			if !item.Enabled {
 				continue
@@ -116,7 +120,7 @@ func (s *Server) reloadPluginHooksLocked(engine *plugin.Engine) error {
 				break
 			}
 			if err != nil {
-				fmt.Fprintln(os.Stderr, "ikesu plugin event:", err)
+				manifestErrs[item.ManifestPath] = err.Error()
 				continue
 			}
 			item.Manifest = manifest
@@ -128,6 +132,12 @@ func (s *Server) reloadPluginHooksLocked(engine *plugin.Engine) error {
 		if changed || !samePluginFile(registryBefore, registryAfter) || s.pluginWatcher.Revision() != rev {
 			continue
 		}
+		for path, msg := range manifestErrs {
+			if s.pluginManifestErrs[path] != msg {
+				fmt.Fprintln(pluginEventLog, "ikesu plugin event:", msg)
+			}
+		}
+		s.pluginManifestErrs = manifestErrs
 		index := make(map[string][]plugin.Installed)
 		for _, item := range hooks {
 			for _, hook := range item.Events {
