@@ -211,8 +211,11 @@ final class S01PairingTests: E2ECase {
         let before = try observeCount("relay-requests")
         let input = element(app, "settings.linkInput")
         for (name, text, expected) in linkCases {
-            XCTAssertTrue(scrollIntoView(input, in: app), "\(name): 接続情報の欄（settings.linkInput）が前に出ない")
+            // 前の文の「追加」で、欄は上へ送られて隠れている。先に上へ送ると、無駄な往復が減る
+            XCTAssertTrue(scrollIntoView(input, in: app, upFirst: true), "\(name): 接続情報の欄（settings.linkInput）が前に出ない")
             replaceText(in: input, with: text)
+            // 貼ると欄が伸び、「追加」がシートの下へ出る事がある（iPad）。押す前に、押せる所まで送る
+            XCTAssertTrue(scrollIntoView(addLink, in: app), "\(name): 接続情報で追加（settings.addLink）が押せる所に出ない")
             addLink.tap()
             let error = element(app, "settings.linkError")
             XCTAssertTrue(error.waitForExistence(timeout: 10), "\(name): 理由の文（settings.linkError）が出ない")

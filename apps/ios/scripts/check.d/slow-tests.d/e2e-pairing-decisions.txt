@@ -1,7 +1,7 @@
 # 本物の PC・中継を通す UI の試験は、1つの手順に状態の待ち（各30秒まで）が何回も入るため、標準の30秒を超える。上限は実測の1.5倍前後。
 IkesuE2ETests.S01PairingTests/testS1QRPairing	90	本物の PC と QR 登録を通す（PC の応答・画面の描き直しを状態で待つ）。実測 56 秒。
 IkesuE2ETests.S01PairingTests/testS2PasteRegistration	90	本物の PC に2台目を登録し、貼り付けの文字を打つ。実測 57 秒。
-IkesuE2ETests.S01PairingTests/testS18BadLinks	150	不正な接続情報を6つ・QR を3つ、1つずつ打って理由の文を確かめる（各々に画面の待ち）。実測 112 秒。
+IkesuE2ETests.S01PairingTests/testS18BadLinks	150	不正な接続情報を6つ・QR を3つ、1つずつ打って理由の文を確かめる（各々に画面の待ち）。実測 164 秒（iPhone・ikesu-app-m0。送る向きを直した後。直す前は 147〜168 秒）。
 IkesuE2ETests.S03DecisionsTests/testS3LockedListAndUnlock	60	鍵の解除（認証の待ち）と本物の判断待ちの一覧を通す。実測 34 秒。
 IkesuE2ETests.S03DecisionsTests/testS4OpenChooseAnswer	70	本物の判断を開いて回答し、PC 側の回答まで待つ。実測 41 秒。
 IkesuE2ETests.S03DecisionsTests/testLongDecisionButtonsStayReachable	110	本物の PC の長い判断（本文200行）を2回開き、選択肢まで送って、あとでと回答を1回ずつ通す。実測 69 秒。
