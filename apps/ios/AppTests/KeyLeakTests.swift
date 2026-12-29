@@ -356,20 +356,27 @@ import IkesuProtocol
     /// 壊れた画像をビューアで開く（PC A から取った物。読めないので、ビューアは文だけを出す）。出ている事は、文の目印で確かめる
     /// markToo: false は、メニューの下でビューアの文が隠れる時に、内容（hasContent）だけを待つ
     private func openBrokenViewer(markToo: Bool = true) async throws {
-        let broken = Data("this is not a png".utf8)
-        guard app.media.open(source: "a", locator: .path("/i"), kind: .image, name: "bad.png", decisionId: nil) else {
+        try await openViewerImage(Data("this is not a png".utf8), name: "bad.png", markToo: markToo)
+    }
+
+    /// PC A から画像を取って開く（本物の取得の道）。bytes が画像なら、ビューアは画像を全画面で出す。読めない物なら、文だけを出す
+    private func openViewerImage(_ bytes: Data, name: String, markToo: Bool = true) async throws {
+        guard app.media.open(source: "a", locator: .path("/i"), kind: .image, name: name, decisionId: nil) else {
             throw FakeFailure()
         }
         guard let sent = pcA.sent.last(where: { $0["type"]?.stringValue == "media_fetch" }),
               let rid = sent["request_id"]?.stringValue else { throw FakeFailure() }
-        pcA.emit(.message(jmsg("media_meta", ["request_id": .string(rid), "kind": .string("image"), "size": .int(Int64(broken.count)),
-                                              "mime": .string("image/png"), "name": .string("bad.png")])))
-        pcA.emit(.message(jmsg("media_chunk", ["request_id": .string(rid), "index": .int(0), "data": .string(broken.base64EncodedString())])))
-        let sha = SHA256.hash(data: broken).map { String(format: "%02x", $0) }.joined()
+        pcA.emit(.message(jmsg("media_meta", ["request_id": .string(rid), "kind": .string("image"), "size": .int(Int64(bytes.count)),
+                                              "mime": .string("image/png"), "name": .string(name)])))
+        pcA.emit(.message(jmsg("media_chunk", ["request_id": .string(rid), "index": .int(0), "data": .string(bytes.base64EncodedString())])))
+        let sha = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
         pcA.emit(.message(jmsg("media_end", ["request_id": .string(rid), "sha256": .string(sha)])))
         try await waitFor { self.models.viewer.hasContent }
-        if markToo { try await waitFor { self.hasMark("mark.viewer.message") } }
+        if markToo { try await waitFor { self.hasMark("mark.viewer.message") } }   // 文だけの時の目印
     }
+
+    /// 1x1 の PNG（AdaptiveLayoutTests の pngBytes と同じ物）。全画面のビューアで、画像として出る
+    private let validPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")!
 
     /// ビューアが出ている（取得が終わった）時に、写真を選ぶ依頼が取り出されない。順: メニューの中身が出る → 取得を終える（ビューアの内容が入る）→ 写真を選ぶ → メニューが閉じる。
     /// 選ぶ画面は出ず、ビューアを閉じた後も出ず、閉じた後の1打が A に1通届く（直す前（3a）は、閉じた後に選ぶ画面がビューアの上へ出た）
@@ -1211,18 +1218,30 @@ import IkesuProtocol
         XCTAssertTrue(surfaceGone, "閉じ終わったら、窓にも出ていない")
     }
 
-    /// E15（全画面のビューア）: 本物の取得の道で壊れた画像を開くと、ビューアが全画面で出る（前に出ている物）。閉じ終わったら、出ていない
+    /// E14（ビューアの知らせ・文だけ）: 開けなかった理由の文だけが出ている時も、前に出ている物。閉じると数えない
+    func testE14_viewerNoticeTextCountsUntilClosed() async throws {
+        try await openBrokenViewer()
+        XCTAssertTrue(models.frontBusy, "開けなかった文が出ている間は、前に出ている物")
+        models.viewer.close()
+        let gone = await untilTrue { !self.models.frontBusy }
+        XCTAssertTrue(gone, "閉じたら、数えない")
+    }
+
+    /// E15（全画面のビューア）: 本物の取得の道で画像を開くと、全画面のビューアが出る（前に出ている物）。
+    /// 出した時・閉じる操作の直後（状態は閉じている）・閉じ終わった後（窓にも出ていない）の3点を見る
     func testE15_fullScreenViewerCountsUntilItIsClosed() async throws {
         let cover = try mountForTest(Color.clear)
         defer { cover.isHidden = true }
-        try await openBrokenViewer()
+        try await openViewerImage(validPNG, name: "a.png", markToo: false)
+        let opened = await untilTrue { if case .image? = self.models.viewer.presented { return true }; return false }
+        XCTAssertTrue(opened, "（前提）画像が、ビューアとして開いた")
         XCTAssertTrue(models.frontBusy, "全画面のビューアが出ている間は、前に出ている物")
         let shown = await untilTrue { FrontSurface.presenting(besides: cover) }
         XCTAssertTrue(shown, "窓に全画面のビューアが出ている（FrontSurface が見つける）")
         models.viewer.close()   // 閉じる（ビューアの閉じるボタンと同じ入口）
-        XCTAssertFalse(models.viewer.hasContent, "閉じたら、ビューアの内容は無い")
+        XCTAssertFalse(models.viewer.hasContent, "閉じる操作の直後は、ビューアの内容が無い")
         let gone = await untilTrue { !FrontSurface.presenting(besides: cover) && !self.models.frontBusy }
-        XCTAssertTrue(gone, "閉じ終わったら、出ている物も前に出ている物も無い")
+        XCTAssertTrue(gone, "閉じ終わったら、窓にも前に出ている物も無い")
     }
 
     /// E14（ペインの文字）: 長押し → 「ペインの文字をコピー」で、ペインの文字の画面が出ている間は前に出ている物。閉じると数えない
