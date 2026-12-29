@@ -27,6 +27,7 @@ struct ArrivalRow: View {
         .contentShape(.rect)
         .onTapGesture { }   // 行の中の触れは受けて捨てる（「開く」以外は、何も送らない）
         .background(TestMark(id: "mark.screen.arrival", text: text))
+        .background(SchemeMark(id: "mark.screen.arrival.scheme"))   // 行の配色（暗い窓の根の中で dark のまま、を試験で見る）
     }
 
     /// 「開く」ボタンの読み上げの名前（試験は、目印の文字でこれを見る）
