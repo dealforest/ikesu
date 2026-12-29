@@ -576,7 +576,10 @@ private func pickerItem(_ id: String) -> JSONValue {
         await assertUntil("狭い幅で、1 / 2 が出る") { app.ui.compactWidth && findMarks("mark.decisions.tour.position", in: window).first?.accessibilityLabel == "1 / 2" }
         try XCTUnwrap(panel.detail).later()
         await assertUntil("次へ進んで、2 / 2 が出る") { findMarks("mark.decisions.tour.position", in: window).first?.accessibilityLabel == "2 / 2" }
-        panel.backTapped(try XCTUnwrap(panel.detail))
+        box.width = .regular   // 広い幅に戻して、画面の「戻る」（decisions.back）を押す
+        await assertUntil("広い幅に戻る") { !app.ui.compactWidth }
+        let backPressed = await testPress("decisions.back", in: window)
+        XCTAssertTrue(backPressed, "（前提）画面の「戻る」が押せる")
         await assertUntil("一覧に戻ると、位置は出ない") { findMarks("mark.decisions.tour.position", in: window).isEmpty }
     }
 
@@ -598,7 +601,8 @@ private func pickerItem(_ id: String) -> JSONValue {
         await assertUntil("前提: 一覧に、始めるボタンが出ている") { findMarks("mark.decisions.tour.start", in: window).first?.accessibilityLabel == "2件を順に見る" }
         panel.startTour()
         await assertUntil("巡回中は、ボタンが出ない") { findMarks("mark.decisions.tour.start", in: window).isEmpty }
-        panel.backTapped(try XCTUnwrap(panel.detail))
+        let backPressed = await testPress("decisions.back", in: window)   // 画面の「戻る」（decisions.back）
+        XCTAssertTrue(backPressed, "（前提）画面の「戻る」が押せる")
         await assertUntil("戻ると、続きのボタンが出る") { findMarks("mark.decisions.tour.start", in: window).first?.accessibilityLabel == "続きを見る（残り 2件）" }
     }
 }

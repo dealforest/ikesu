@@ -2581,6 +2581,41 @@ private extension JSONValue {
 // MARK: U2: N件を順に見る（巡回）。計画 2.7 の「変えた後の、表の全部の順」を、1行1つの試験にする
 
 @MainActor final class DecisionsTourTests: XCTestCase {
+    /// A: 中断した巡回で、今の位置より後ろの候補が無くなったら（最後の B に下書きを入れて戻る）巡回は消える。下書きを消しても「続きを見る」は出ず、新しく「2件を順に見る」と数え直す
+    @MainActor func testInterruptedTourWithNothingLeftIsDiscarded() async throws {
+        let (app, _, _, panel) = try await fixture(2)
+        panel.startTour()
+        panel.detail?.later()
+        try await waitLine(#line) { panel.detail?.decisionId == "A~d2" }
+        app.answers.setDraft(Draft(text: "書き"), for: "A~d2")
+        panel.backTapped(try XCTUnwrap(panel.detail))
+        XCTAssertNil(panel.tour, "残りの候補が無いので、中断中の巡回は消える")
+        app.answers.setDraft(Draft(text: ""), for: "A~d2")
+        XCTAssertEqual(panel.tourButton, .start(count: 2), "続きは出ず、新しく2件で数え直す")
+    }
+
+    /// B: 自分が答えた行（最後の B）を、一覧から開き直して、その行が消えたら、パネルも閉じる（U2 の前と同じ。閉じなくなるのを防ぐ）
+    @MainActor func testReopenedOwnAnsweredRowClosesPanelWhenGone() async throws {
+        let (app, _, link, panel) = try await fixture(2)
+        panel.startTour()
+        answerWithDefault(try XCTUnwrap(panel.detail))
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered")])))
+        try await waitLine(#line) { panel.detail?.decisionId == "A~d2" }
+        answerWithDefault(try XCTUnwrap(panel.detail))
+        try await waitLine(#line) { count(link, "answer") == 2 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered")])))
+        try await waitLine(#line) { panel.detail == nil }
+        link.emit(.message(snapshot([decision("d2")])))   // A~d1 だけ消える。A~d2 は一覧に残る
+        try await waitLine(#line) { panel.rows.count == 1 }
+        panel.open(id: "A~d2")   // 一覧に残った、自分が答えた行を開き直す
+        XCTAssertEqual(panel.detail?.decisionId, "A~d2")
+        XCTAssertTrue(app.ui.showDecisions)
+        link.emit(.message(snapshot([])))
+        try await waitLine(#line) { panel.detail == nil }
+        try await waitLine(#line) { !app.ui.showDecisions }
+    }
+
     /// 位置は、開いている詳細が巡回の今の質問（ids[index]）の時だけ出す。巡回の外の質問が開いたら、違う数は出さない（読み上げの文も同じ）
     /// 壊し方: tourPosition の id の条件を外すと、「1 / 3」が出たまま落ちる
     @MainActor func testTourPositionOnlyWhenOpenIsCurrentTourItem() async throws {
@@ -2781,14 +2816,15 @@ private extension JSONValue {
 
     /// A → 戻る → 行から別の質問に答える: 巡回は進まない
     @MainActor func testTourOrderBackThenRowAnswerDoesNotAdvance() async throws {
-        let (_, _, link, panel) = try await fixture(3)
+        let (app, _, link, panel) = try await fixture(3)
         panel.startTour()
         panel.backTapped(try XCTUnwrap(panel.detail))
         panel.open(id: "A~d3")
         answerWithDefault(try XCTUnwrap(panel.detail))
         try await waitLine(#line) { count(link, "answer") == 1 }
         link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered")])))
-        try await waitLine(#line) { panel.detail?.decisionId == "A~d3" }
+        try await waitLine(#line) { app.answers.status(for: "A~d3") == .answered }   // 結果が処理された後に見る（前から成り立つ条件では、何も起きていなくても通る）
+        XCTAssertEqual(panel.detail?.decisionId, "A~d3", "行から開いた A~d3 の成功で、次へ進まない")
         XCTAssertEqual(panel.tour?.index, 0)
         XCTAssertEqual(panel.tour?.running, false)
     }
@@ -2887,6 +2923,33 @@ private extension JSONValue {
         link.emit(.message(snapshot([decision("d2"), decision("d3")])))
         try await waitLine(#line) { panel.rows.count == 2 }
         XCTAssertTrue(panel.ended.isEmpty)
+    }
+
+    /// ended を空にする道（② ③・設定・パネルを閉じる）: 先に A~d1 を ended に入れてから片付けると、次の巡回の候補に A~d1 が戻る（片付けで空になった証拠）
+    @MainActor private func endedClearedBy(_ cleanup: (DecisionsPanelModel) -> Void) async throws {
+        let (_, _, link, panel) = try await fixture(3)
+        panel.startTour()
+        answerWithDefault(try XCTUnwrap(panel.detail))
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered_elsewhere")])))
+        try await waitLine(#line) { panel.detail == nil }
+        XCTAssertTrue(panel.ended.contains("A~d1"), "（前提）A~d1 が ended に入っている")
+        cleanup(panel)
+        XCTAssertTrue(panel.ended.isEmpty, "片付けで ended が空になる")
+        panel.startTour()
+        XCTAssertEqual(panel.detail?.decisionId, "A~d1", "空になったので、A~d1 は次の巡回の最初の候補に戻る")
+    }
+    @MainActor func testEndedClearedByMachineSweep() async throws {
+        try await endedClearedBy { $0.sweep(.machine(source: "A", reason: .operateExpired)) }
+    }
+    @MainActor func testEndedClearedByAllSweep() async throws {
+        try await endedClearedBy { $0.sweep(.all) }
+    }
+    @MainActor func testEndedClearedByOpeningSettings() async throws {
+        try await endedClearedBy { $0.openSettings() }
+    }
+    @MainActor func testEndedClearedByClosingPanel() async throws {
+        try await endedClearedBy { $0.panelShownChanged(false) }
     }
 
     /// 送信中に一覧から消えて、結果が unknown のまま消えた（endedUnknown）: 閉じて、一覧に留まる
@@ -3238,6 +3301,43 @@ private extension JSONValue {
             XCTAssertEqual(m.string("text"), "文\(n)", "質問 \(n) のコメント")
             let images = m["images"]?.arrayValue?.compactMap(\.stringValue) ?? []
             XCTAssertEqual(images, [pngData(n).base64EncodedString()], "質問 \(n) の画像のバイト列")
+        }
+    }
+
+    /// 2台の PC（同じ番号の質問 A~d1 と B~d1 を含む）を順に答える。送られた中身は、その質問が出した物と1つずつ合う（画像は質問ごとに違う2枚）
+    @MainActor func testTourEachAnswerMatchesItsQuestionAcrossTwoPCs() async throws {
+        let (app, w, linkA, panel) = try await fixture(2)   // A~d1・A~d2
+        let linkB = try await addOperable(app, w, machineOf("B"))
+        linkB.emit(.message(snapshot([decision("d1"), decision("d2")])))
+        try await waitLine(#line) { app.store.items.count == 4 }
+        panel.startTour()
+        var expected: [String: (opt: String, text: String, seed: Int)] = [:]
+        var n = 0
+        while let d = panel.detail, n < 8 {
+            n += 1
+            let key = d.decisionId
+            let link = key.hasPrefix("A~") ? linkA : linkB
+            expected[key] = (opt: "o\(n)", text: "文\(n)", seed: n)
+            d.draft = Draft(options: ["o\(n)"], text: "文\(n)", images: [pngData(n), pngData(n + 100)])
+            let sentBefore = count(link, "answer")
+            d.answer(voiceBusy: false)
+            try await waitLine(#line) { count(link, "answer") == sentBefore + 1 }
+            link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered")])))
+            try await waitLine(#line) { app.answers.status(for: key) == .answered }
+            try await waitLine(#line) { panel.detail?.decisionId != key }
+        }
+        XCTAssertEqual(n, 4, "4件とも、順に答えられた")
+        for (link, prefix) in [(linkA, "A~"), (linkB, "B~")] {
+            let sent = answers(link)
+            XCTAssertEqual(sent.count, 2, "\(prefix) の PC へ、2件送られた")
+            for m in sent {
+                let key = prefix + (m.string("id") ?? "")
+                let e = try XCTUnwrap(expected[key], "\(key) の質問が、出た物に無い")
+                XCTAssertEqual(m["options"]?.arrayValue?.compactMap(\.stringValue), [e.opt], "\(key) の選択")
+                XCTAssertEqual(m.string("text"), e.text, "\(key) のコメント")
+                let images = m["images"]?.arrayValue?.compactMap(\.stringValue) ?? []
+                XCTAssertEqual(images, [pngData(e.seed).base64EncodedString(), pngData(e.seed + 100).base64EncodedString()], "\(key) の画像のバイト列（2枚とも、その質問の物）")
+            }
         }
     }
 

@@ -2344,3 +2344,114 @@ final class VoiceModelTests: XCTestCase {
         XCTAssertTrue(rig.app.ui.toast?.hasSuffix("電話などで音声が止められたので、録音を止めました") == true)
     }
 }
+
+// MARK: 順に見る（巡回）と文字起こし: 本物の VoiceModel で、文字にしている質問を巡回が自動で開かない
+
+@MainActor private func voiceTourItem(_ id: String) -> JSONValue {
+    .object(["id": .string(id), "title": .string("題 \(id)"), "notify": .bool(true), "allow_text": .bool(true),
+             "options": .array([.object(["id": .string("o1"), "label": .string("L1")])])])
+}
+
+/// 判断待ちを3件（d1・d2・d3）入れた PC A。巡回の試験が使う
+@MainActor private func voiceTourApp() async throws -> (AppModel, World, VoiceSpeech, FakeLink) {
+    let (app, w, sp) = voiceApp()
+    let a = try await addOperable(app, w, machineOf("A"))
+    a.emit(.message(jmsg("snapshot", ["decisions": .array(["d1", "d2", "d3"].map { voiceTourItem($0) })])))
+    try await waitFor { app.store.items.count == 3 }
+    return (app, w, sp, a)
+}
+
+/// 既定の選択（o1）で答える（DecisionsPanelModelTests の answerWithDefault と同じ）
+@MainActor private func voiceTourAnswer(_ d: DecisionDetailModel) {
+    if d.draft.isBlank { d.draft = Draft(options: ["o1"]) }
+    d.answer(voiceBusy: false)
+}
+
+/// 送られた回答のうち、その id の物の数
+@MainActor private func voiceTourAnswerCount(_ link: FakeLink, _ remoteId: String) -> Int {
+    voiceSent(link, "answer").filter { $0["id"]?.stringValue == remoteId }.count
+}
+
+final class VoiceTourTests: XCTestCase {
+    /// 成功より前に、まだ開いていない B の文字起こしを始める。A の成功を受けても、巡回は B を開かず C へ進む。B の文字は B の下書きへ入り、B へは何も送られない
+    @MainActor func testTourVoiceBusyBeforeSuccessIsSkippedAndDraftLands() async throws {
+        let (app, _, sp, a) = try await voiceTourApp()
+        let voice = VoiceModel(app: app)
+        let panel = DecisionsPanelModel(app: app)
+        panel.voiceOwner = { voice.owner }
+        panel.startTour()
+        let first = try XCTUnwrap(panel.detail)
+        let other = DecisionsPanelModel(app: app)
+        other.open(id: "A~d2")
+        let busyB = try XCTUnwrap(other.detail)
+        try await voice.startForComment(busyB)?.value
+        sp.holdStop = true
+        let stopping = voice.stopTapped()
+        try await waitFor { sp.pendingStop == 1 }
+        voiceTourAnswer(first)
+        try await waitFor { voiceSent(a, "answer").count == 1 }
+        a.emit(.message(jmsg("answer_result", ["sequence": .string(voiceSent(a, "answer").last?.string("sequence") ?? ""), "status": .string("answered")])))
+        try await waitFor { panel.detail?.decisionId == "A~d3" }
+        XCTAssertEqual(voiceTourAnswerCount(a, "d2"), 0, "（前提）B へは、まだ何も送られていない")
+        sp.releaseStop("文字")
+        await stopping?.value
+        XCTAssertEqual(app.answers.draft(for: "A~d2").text, "文字", "文字起こしの結果は、B の下書きに入る")
+        XCTAssertEqual(voiceTourAnswerCount(a, "d2"), 0, "B へは、文字にし終わっても送られない")
+        XCTAssertEqual(panel.detail?.decisionId, "A~d3", "B が空いても、今の位置は動かない")
+    }
+
+    /// A の成功 → B を開く → B の成功の前に、C の文字起こしを始める。B の成功を受けると、C は開かず、巡回は終わる（詳細は閉じる）。C の文字は C の下書きへ入る
+    @MainActor func testTourVoiceBusyAfterSuccessIsSkippedAndTourEnds() async throws {
+        let (app, _, sp, a) = try await voiceTourApp()
+        let voice = VoiceModel(app: app)
+        let panel = DecisionsPanelModel(app: app)
+        panel.voiceOwner = { voice.owner }
+        panel.startTour()
+        voiceTourAnswer(try XCTUnwrap(panel.detail))
+        try await waitFor { voiceSent(a, "answer").count == 1 }
+        a.emit(.message(jmsg("answer_result", ["sequence": .string(voiceSent(a, "answer").last?.string("sequence") ?? ""), "status": .string("answered")])))
+        try await waitFor { panel.detail?.decisionId == "A~d2" }
+        let other = DecisionsPanelModel(app: app)
+        other.open(id: "A~d3")
+        let busyC = try XCTUnwrap(other.detail)
+        try await voice.startForComment(busyC)?.value
+        sp.holdStop = true
+        let stopping = voice.stopTapped()
+        try await waitFor { sp.pendingStop == 1 }
+        voiceTourAnswer(try XCTUnwrap(panel.detail))
+        try await waitFor { voiceSent(a, "answer").count == 2 }
+        a.emit(.message(jmsg("answer_result", ["sequence": .string(voiceSent(a, "answer").last?.string("sequence") ?? ""), "status": .string("answered")])))
+        try await waitFor { panel.detail == nil }
+        XCTAssertEqual(voiceTourAnswerCount(a, "d3"), 0, "C へは、何も送られていない")
+        sp.releaseStop("文字")
+        await stopping?.value
+        XCTAssertEqual(app.answers.draft(for: "A~d3").text, "文字", "C の文字起こしの結果は、C の下書きに入る")
+        XCTAssertNil(panel.tourPositionText, "巡回は終わっていて、位置は出ない")
+    }
+
+    /// A の「あとで」→ B を開く → C の文字起こしを始めてから、B の「あとで」。C は開かず、C は最後の候補なので巡回は終わる（詳細は閉じる）。B の文字は B の下書きへ入る
+    @MainActor func testTourVoiceBusyBeforeLaterIsSkippedAndDraftLands() async throws {
+        let (app, _, sp, a) = try await voiceTourApp()
+        let voice = VoiceModel(app: app)
+        let panel = DecisionsPanelModel(app: app)
+        panel.voiceOwner = { voice.owner }
+        panel.startTour()
+        let first = try XCTUnwrap(panel.detail)
+        first.later()
+        try await waitFor { panel.detail?.decisionId == "A~d2" }
+        let second = try XCTUnwrap(panel.detail)
+        let other = DecisionsPanelModel(app: app)
+        other.open(id: "A~d3")
+        let busyC = try XCTUnwrap(other.detail)
+        try await voice.startForComment(busyC)?.value
+        sp.holdStop = true
+        let stopping = voice.stopTapped()
+        try await waitFor { sp.pendingStop == 1 }
+        second.later()
+        try await waitFor { panel.detail == nil }
+        XCTAssertEqual(voiceTourAnswerCount(a, "d3"), 0, "C へは、何も送られていない")
+        sp.releaseStop("文字")
+        await stopping?.value
+        XCTAssertEqual(app.answers.draft(for: "A~d3").text, "文字", "C の文字起こしの結果は、C の下書きに入る")
+    }
+}
