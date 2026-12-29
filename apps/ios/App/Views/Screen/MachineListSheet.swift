@@ -5,9 +5,9 @@ import IkesuFeatures
 /// screen.machineChoices を、上から順に並べる。行の文字（「（未接続）」を付けるか）と、今見ている PC かは、モデルが決める。押すと app.selectMachine(id:)。
 /// 判断待ちの件数は、行の右に小さく出す（読み上げには値として入れる。0件・未接続は出さない）。
 /// 打ちかけの文字か、端末への声が残っている時に別の PC を押すと、替えずに、その行の下に確かめを出す（U10）。
-/// 確かめの状態は、このシートの中だけ（閉じれば消える）。その下に、別の組で「設定」（台数に関係なく。0台でも。app.openSettings()）。閉じるは題の帯の閉じるボタン（app.setMachineListShown(false)）。
+/// 確かめの状態は、このシートの中だけ（閉じれば消える）。題の帯の右上に「設定」（歯車。台数に関係なく。0台でも。app.openSettings()）、左上に閉じる（app.setMachineListShown(false)）。
 /// PC の行は、左へはじくと「外す」が出る（確認は removalAlert。設定と同じモデルの removal）。開いている間の保存の失敗だけ、一覧の上に出す。
-/// 識別子: screen.machine.<name>・screen.machine.swipeDelete.<name>・screen.settings・screen.machines.close（題の帯）・screen.machines.confirm・screen.machines.cancel
+/// 識別子: screen.machine.<name>・screen.machine.swipeDelete.<name>・screen.settings（題の帯の歯車）・screen.machines.close（題の帯）・screen.machines.confirm・screen.machines.cancel
 struct MachineListSheet: View {
     let app: AppModel
     let screen: ScreenModel
@@ -45,6 +45,15 @@ struct MachineListSheet: View {
                         Button(role: .close) { app.setMachineListShown(false) }
                             .accessibilityIdentifier("screen.machines.close")
                     }
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            app.openSettings()
+                        } label: {
+                            Label("設定", systemImage: "gearshape")
+                        }
+                        .accessibilityIdentifier("screen.settings")
+                        .background(TestMark(id: "mark.screen.machines.settings"))
+                    }
                 }
         }
         .background(TestMark(id: "mark.screen.machines"))
@@ -81,7 +90,13 @@ struct MachineListSheet: View {
                             .background(TestMark(id: "mark.screen.machines.error", text: error))
                     }
                 }
-                if !screen.machineChoices.isEmpty {
+                if screen.machineChoices.isEmpty {
+                    Section {
+                        Text("まだ登録した PC はありません。")
+                            .foregroundStyle(.secondary)
+                            .background(TestMark(id: "mark.screen.machines.empty"))
+                    }
+                } else {
                     Section {
                         ForEach(screen.machineChoices) { machine in
                             row(machine)
@@ -96,17 +111,10 @@ struct MachineListSheet: View {
                         }
                     }
                 }
-                Section {
-                    Button {
-                        app.openSettings()
-                    } label: {
-                        Label("設定", systemImage: "gearshape")
-                    }
-                    .accessibilityIdentifier("screen.settings")
-                    .background(TestMark(id: "mark.screen.machines.row.settings"))
-                }
             }
             .contentMargins(.top, 8, for: .scrollContent)
+            // 最後の行の下にも余白を置く。設定の行が無くなったので、最後の PC の確かめの3行を窓の中へ送れるように（送る分が要る）
+            .contentMargins(.bottom, 72, for: .scrollContent)
         }
     }
 

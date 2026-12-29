@@ -15,7 +15,7 @@ import IkesuLink
         return source.machine.name + (source.auth != .operable && status?.place == .banner ? "（閲覧のみ）" : "")
     }
     public struct MachineChoice: Equatable, Identifiable, Sendable { public let id: String; public let name: String; public let label: String; public let isCurrent: Bool; public let count: Int? }   // isCurrent = 今見ている PC（一覧で印を付ける）。count = その PC の判断待ちの数（つながっていない PC は nil）
-    public var machineChoices: [MachineChoice] { // 上の帯の一覧。つながっていない PC は「<名前>（未接続）」。**一番下の「設定」は、台数に関係なく画面が足す**（0台・1台でも名前を押すと一覧が出る。K/ScreenActivity.kt:346-360）
+    public var machineChoices: [MachineChoice] { // 上の帯の一覧。つながっていない PC は「<名前>（未接続）」。「設定」は一覧（PC の一覧のシート）の題の帯の右上に出し、台数に関係なく出る（この配列には入れない。0台・1台でも名前を押すと一覧が出る。K/ScreenActivity.kt:346-360）
         guard let app else { return [] }
         return app.machines.map { m in
             let connected: Bool
