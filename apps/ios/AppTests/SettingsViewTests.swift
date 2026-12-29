@@ -94,6 +94,39 @@ private struct ManualLinkForm: View {
         XCTAssertEqual(object?["kind"] as? String, "ikesu-device")
     }
 
+    /// 次の段の行は、どの文字の大きさでも縦に積まれ（起きる事は押す所の下）、窓の幅の中に収まる
+    func testKeyGuideRowsStackAtLargestTextAndFitTheWindow() async throws {
+        /// 行ごとの（押す所・起きる事）の位置。窓の座標
+        func rowFrames(_ category: UIContentSizeCategory) async throws -> [(keys: CGRect, action: CGRect)] {
+            let window = try mountForTest(NavigationStack { KeyGuideView() }, category: category)
+            defer { window.isHidden = true }
+            var rows: [(keys: CGRect, action: CGRect)] = []
+            for index in KeyGuide.rows.indices {
+                let row = await scrollToMark("mark.settings.keyGuide.\(index)", in: window)   // List は見える所の行しか作らない
+                XCTAssertNotNil(row, "\(index) 行目が出ている（\(category.rawValue)）")
+                let keys = findMarks("mark.settings.keyGuide.\(index).keys", in: window).first
+                let action = findMarks("mark.settings.keyGuide.\(index).action", in: window).first
+                guard let keys, let action else { XCTFail("\(index) 行目の押す所・起きる事が出ている（\(category.rawValue)）"); continue }
+                let k = keys.convert(keys.bounds, to: window)
+                let a = action.convert(action.bounds, to: window)
+                rows.append((k, a))
+                XCTAssertGreaterThanOrEqual(min(k.minX, a.minX), 0, "\(index) 行目は窓の左の中（\(category.rawValue)）")
+                XCTAssertLessThanOrEqual(max(k.maxX, a.maxX), window.bounds.maxX, "\(index) 行目は窓の右の中（\(category.rawValue)）")
+            }
+            return rows
+        }
+        let standard = try await rowFrames(.large)
+        let largest = try await rowFrames(.accessibilityExtraExtraExtraLarge)
+        XCTAssertEqual(standard.count, KeyGuide.rows.count)
+        XCTAssertEqual(largest.count, KeyGuide.rows.count)
+        for (index, row) in largest.enumerated() {
+            XCTAssertGreaterThanOrEqual(row.action.minY, row.keys.maxY - 1, "\(index) 行目は最大の文字で、起きる事が押す所の下に積まれる")
+        }
+        for (index, row) in standard.enumerated() {
+            XCTAssertGreaterThanOrEqual(row.action.minY, row.keys.maxY - 1, "\(index) 行目は標準でも、起きる事が押す所の下にそろう")
+        }
+    }
+
     /// 文字の大きさの行: 「−」で1つ小さく、「標準に戻す」で13 pt に戻る（読み上げと同じ道で押す）。見本も同じ大きさ
     func testFontRowStepsAndResets() async throws {
         let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
@@ -128,8 +161,9 @@ private struct ManualLinkForm: View {
             let mark = await testMarkAppears("mark.settings.keyGuide.\(index)", in: window)
             XCTAssertEqual(mark?.accessibilityLabel, "\(row.keys)｜\(row.action)", "\(index) 行目は、表の \(index) 行目と同じ")
         }
-        let extra = await testMarkAppears("mark.settings.keyGuide.\(KeyGuide.rows.count)", in: window)
-        XCTAssertNil(extra, "表より多い行は出ない")
+        _ = await scrollToMark("mark.settings.keyGuide.\(KeyGuide.rows.count - 1)", in: window)
+        let extra = await testMarkStaysAbsent("mark.settings.keyGuide.\(KeyGuide.rows.count)", for: .milliseconds(300), in: window)
+        XCTAssertTrue(extra, "表より多い行は出ない（最後の行まで動かしても、その先の行は出ない）")
     }
 
     /// 鍵が作れないときは、1行の目印は出ない（文と「もう一度」を出す。画面は鍵の1行を出さない）

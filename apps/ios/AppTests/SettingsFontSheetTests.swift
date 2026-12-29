@@ -9,7 +9,7 @@ import IkesuLink
 import IkesuProtocol
 
 /// 設定の文字の大きさ。端末へ当たるのは、設定を閉じた時だけ（閉じ方は2つ: アプリが閉じる・利用者が引き下げて閉じる）。
-/// 注: PC へ出る screen_resize の数は、この試験の道具では確かめられていない（画面を開いた後も、大きさの変化で1通も出ない。原因は未確認）。
+/// PC へ出る screen_resize は、送りの待ち（200ms・時計の上）を進めて数える。0 の試験が空振りでない事は、直に当てて1通出る試験で見る。
 @MainActor final class SettingsFontSheetTests: XCTestCase {
     private var app: AppModel!
     private var world: World!
@@ -51,10 +51,38 @@ import IkesuProtocol
         link.emit(.message(jmsg("screen_opened", ["screen": .int(2)])))
         try await waitFor { self.app.screen.screenId == 2 }
         try await waitFor { self.shownSize == 13 }   // 保存が無ければ 13 pt が付いている
+        await flushSends()
     }
 
     /// 画面に付いている端末の、今の文字の大きさ（app.terminal）
     private var shownSize: Double? { app.terminal?.fontSize }
+
+    /// 画面に付いている端末の、今の行・列
+    private var shownGrid: (cols: Int64, rows: Int64)? {
+        guard let g = app.terminal?.gridSize else { return nil }
+        return (Int64(g.cols), Int64(g.rows))
+    }
+
+    /// PC へ出た screen_resize の（列・行）を、出た順に
+    private var resizes: [(cols: Int64, rows: Int64)] {
+        world.links.made.flatMap { $0.sent }.compactMap { m -> (cols: Int64, rows: Int64)? in
+            guard m["type"]?.stringValue == "screen_resize", let c = m["cols"]?.intValue, let r = m["rows"]?.intValue else { return nil }
+            return (c, r)
+        }
+    }
+
+    /// 大きさの変化を、画面に反映させ、送りの待ち（200ms）を時計で越えて、落ち着かせる
+    private func flushSends() async {
+        window?.layoutIfNeeded()
+        world.clock.advance(by: .milliseconds(250))
+        await world.clock.settle()
+    }
+
+    /// 送りの待ちが時計に登録された後に、それを進めて、送りを出す
+    private func flushScheduledSend(after started: Int) async throws {
+        try await waitFor { self.world.clock.started > started }
+        await flushSends()
+    }
 
     /// 設定を開き、文字を1つ大きくする。設定の中身が出ている事まで見る（シートが出ている）
     private func openSettingsAndGrow() async throws {
@@ -64,6 +92,18 @@ import IkesuProtocol
         XCTAssertNotNil(content, "設定の中身が出ている")
         models.settings.stepFont(by: 1)
         XCTAssertEqual(shownSize, 13, "閉じるまでは、端末は前のまま")
+    }
+
+    /// 送りの仕組みが動く証拠: 直に大きさを当てると、PC へ1通出て、その行・列は端末の今の値と同じ
+    func testControlDirectFontChangeSendsOneResize() async throws {
+        try await prepare()
+        let before = resizes.count
+        let started = world.clock.started
+        app.terminal?.fontSize = 16
+        try await flushScheduledSend(after: started)
+        XCTAssertEqual(resizes.count, before + 1, "直に当てると、PC へ screen_resize が1通出る")
+        XCTAssertEqual(resizes.last?.cols, shownGrid?.cols, "送った列は、端末の今の列")
+        XCTAssertEqual(resizes.last?.rows, shownGrid?.rows, "送った行は、端末の今の行")
     }
 
     /// 7 と 28 で止まり、保存される（端末へは、まだ当てない）
@@ -77,52 +117,68 @@ import IkesuProtocol
         XCTAssertEqual(app.deps.preferences.double(TerminalInteractionModel.fontKey), 7, "7 が保存される")
     }
 
-    /// 設定を出したまま、3回大きくしても、端末は前の 13 pt のまま（閉じるまで当てない）
-    func testGrowingWhileSettingsShownDoesNotApply() async throws {
+    /// 設定を出したまま、3回大きくしても、端末は 13 pt のままで、PC へ screen_resize は出ない
+    func testGrowingWhileSettingsShownSendsNoResize() async throws {
         try await prepare()
+        let before = resizes.count
         app.openSettings()
         let content = await testMarkAppears("mark.settings.deviceLine", in: window!)
         XCTAssertNotNil(content, "設定の中身が出ている")
         models.settings.stepFont(by: 1)
         models.settings.stepFont(by: 1)
         models.settings.stepFont(by: 1)
-        try await Task.sleep(for: .milliseconds(300))
+        await flushSends()
         XCTAssertEqual(shownSize, 13, "設定を出している間は、端末は前の 13 pt のまま")
+        XCTAssertEqual(resizes.count, before, "設定を出したまま大きくしても、PC へ screen_resize が出ない")
     }
 
-    /// 設定を出したまま端末を付け直しても、保存の大きさは当てない（当て済みの 13 pt を使う）
-    func testReattachWhileSettingsShownKeepsAppliedSize() async throws {
+    /// 設定を出したまま端末を付け直しても、保存の大きさは当てず、PC へ screen_resize も出ない
+    func testReattachWhileSettingsShownSendsNoResize() async throws {
         try await prepare()
+        let before = resizes.count
         app.openSettings()
         let content = await testMarkAppears("mark.settings.deviceLine", in: window!)
         XCTAssertNotNil(content, "設定の中身が出ている")
         models.settings.stepFont(by: 1)
         models.touch.terminalAttached()   // 端末が付け直された（TerminalContainer が呼ぶ道と同じ）
-        try await Task.sleep(for: .milliseconds(300))
+        await flushSends()
         XCTAssertEqual(shownSize, 13, "設定の間は、当てた 13 pt を使う")
+        XCTAssertEqual(resizes.count, before, "付け直しても、PC へ screen_resize が出ない")
     }
 
-    /// 設定で「＋」して 14 pt にし、アプリが閉じると、端末が 14 pt になる
-    func testClosingFromAppAppliesSavedSize() async throws {
+    /// 設定で「＋」して 14 pt にし、アプリが閉じると、端末が 14 pt になり、PC へ screen_resize が1回出て、端末の行・列と同じ
+    func testClosingFromAppSendsOneResizeMatchingTheGrid() async throws {
         try await prepare()
+        let before = resizes.count
         try await openSettingsAndGrow()
+        let started = world.clock.started
         app.closeSettings()
         try await waitFor { self.shownSize == 14 }
         XCTAssertEqual(shownSize, 14, "閉じた時に、保存された 14 pt を端末へ当てる")
+        try await flushScheduledSend(after: started)
+        XCTAssertEqual(resizes.count, before + 1, "閉じた時に、PC へ screen_resize が1回出る")
+        XCTAssertEqual(resizes.last?.cols, shownGrid?.cols, "送った列は、端末の今の列")
+        XCTAssertEqual(resizes.last?.rows, shownGrid?.rows, "送った行は、端末の今の行")
     }
 
-    /// 利用者が設定を引き下げて閉じた時も、同じく保存値が当たる（シートを UIKit から閉じる）
-    func testDismissingByUserAppliesSavedSize() async throws {
+    /// 利用者が設定を引き下げて閉じた時も、同じく保存値が当たり、PC へ screen_resize が1回出る（シートを UIKit から閉じる）
+    func testDismissingByUserSendsOneResizeMatchingTheGrid() async throws {
         try await prepare()
+        let before = resizes.count
         try await openSettingsAndGrow()
         // SwiftUI は、窓の根より奥の画面から出す。一番奥に出ている画面（設定のシート）を、利用者の引き下げと同じく閉じる
         var top = window?.rootViewController
         while let next = top?.presentedViewController { top = next }
         let sheet = try XCTUnwrap(top, "設定のシートが出ていない")
+        let started = world.clock.started
         sheet.dismiss(animated: false)
         try await waitFor { self.shownSize == 14 }
         XCTAssertEqual(shownSize, 14, "利用者が閉じた時も、保存された 14 pt を端末へ当てる")
         XCTAssertFalse(app.ui.showSettings, "閉じた後は、設定は出ていない状態になる")
+        try await flushScheduledSend(after: started)
+        XCTAssertEqual(resizes.count, before + 1, "利用者が閉じた時も、PC へ screen_resize が1回出る")
+        XCTAssertEqual(resizes.last?.cols, shownGrid?.cols, "送った列は、端末の今の列")
+        XCTAssertEqual(resizes.last?.rows, shownGrid?.rows, "送った行は、端末の今の行")
     }
 
     /// 次の段（キーの使い方）を出したまま設定を閉じたら、もう一度開いた時は一覧（根）から始まる
@@ -144,6 +200,27 @@ import IkesuProtocol
         XCTAssertNotNil(again, "もう一度開いた設定の一覧が出ている")
         let staysAtRoot = await testMarkStaysAbsent("mark.settings.keyGuide.0", for: .milliseconds(300), in: window!)
         XCTAssertTrue(staysAtRoot, "もう一度開いた時は、次の段から始まらない（根から始まる）")
+    }
+
+    /// 次の段（キーの使い方）を出している間に、登録が始まったら、次の段は消え、登録の画面（やめるの行）が根に見える。やめると、一覧へ戻る
+    func testRegistrationStartedWhileOnKeyGuideShowsItAtRoot() async throws {
+        try await prepare()
+        app.openSettings()
+        let root = await testMarkAppears("mark.settings.deviceLine", in: window!)
+        XCTAssertNotNil(root, "設定の一覧が出ている")
+        _ = await scrollToMark("mark.settings.keyGuideLink", in: window!)
+        let pressed = await testPress("settings.keyGuideLink", in: window!)
+        XCTAssertTrue(pressed, "「キーの使い方」の行を押して、次の段へ進める")
+        let page = await testMarkAppears("mark.settings.keyGuide.0", in: window!)
+        XCTAssertNotNil(page, "次の段が出ている")
+        models.pairing.begin()
+        let cancel = await testElementAppears("pairing.cancel", in: window!)
+        XCTAssertNotNil(cancel, "登録の画面（やめるの行）が出ている")
+        let gone = await testMarkDisappears("mark.settings.keyGuide.0", in: window!)
+        XCTAssertTrue(gone, "登録が始まったら、次の段は消えて根が見える")
+        models.pairing.cancel()
+        let back = await testMarkAppears("mark.settings.deviceLine", in: window!)
+        XCTAssertNotNil(back, "やめると、設定の一覧へ戻る")
     }
 }
 #endif
