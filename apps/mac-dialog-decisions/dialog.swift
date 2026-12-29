@@ -78,7 +78,6 @@ struct DialogSpec: Decodable {
   let question_label: String?
   let title: String
   let body: String?
-  let display_body: String?  // body without the lines naming a listed local file
   let details: [DialogDetail]?
   let options: [DialogOption]
   let multi_select: Bool
@@ -319,6 +318,13 @@ func label(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular,
   field.translatesAutoresizingMaskIntoConstraints = false
   field.setContentCompressionResistancePriority(.required, for: .vertical)
   return field
+}
+
+// A page or player in the panel takes the first click, like the panel's own
+// buttons. WebKit's default uses that click only to select the window, so a
+// page's play button looked dead.
+final class FirstClickWebView: WKWebView {
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 // Accept the first click: the panel is usually not key when the user reaches
@@ -1516,7 +1522,7 @@ final class DialogController: NSObject, NSWindowDelegate {
       }
     } else if let reason = requestReason, !shortReason {
       full(richLabel("申請文：" + reason, size: Look.base, weight: .semibold, color: .systemBlue))
-    } else if let body = spec.display_body ?? spec.body, !body.isEmpty, requestReason == nil {
+    } else if let body = spec.body, !body.isEmpty, requestReason == nil {
       let commands = (spec.details ?? []).filter { ["コマンド", "対象コマンド"].contains($0.label) }.map { $0.value }
       let ranges = spec.kind == "command_guard" ? commandBodyRanges(body, commands: commands) : []
       func bodyLabel(_ text: String, offset: Int, weight: NSFont.Weight = .regular, color: NSColor = .labelColor) -> RichTextLabel {
@@ -3230,7 +3236,7 @@ extension DialogController {
         let timeHandler = WebVideoTimeHandler()
         timeHandler.receive = { [weak self] time, rate in self?.videoTimeChanged(source, time: time, rate: rate) }
         configuration.userContentController.add(timeHandler, name: WebVideoTimeHandler.name)
-        let web = WKWebView(frame: .zero, configuration: configuration)
+        let web = FirstClickWebView(frame: .zero, configuration: configuration)
         webVideoTimeHandlers.append((web, timeHandler))
         let document = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".player.html")
         let html = webVideoDocument(url)
@@ -3340,7 +3346,7 @@ extension DialogController {
       pageCommentHandlers.append(commentHandler)
       configuration.userContentController.add(commentHandler, name: "ikesuPageComment")
       configuration.userContentController.addUserScript(WKUserScript(source: pageCommentScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
-      let web = WKWebView(frame: .zero, configuration: configuration)
+      let web = FirstClickWebView(frame: .zero, configuration: configuration)
       pageGuard.open = { [weak self] in _ = self?.openLink($0) }
       web.navigationDelegate = pageGuard
       web.allowsMagnification = true
@@ -3378,7 +3384,7 @@ extension DialogController {
     configuration.mediaTypesRequiringUserActionForPlayback = []  // Space starts it from outside the page
     configuration.websiteDataStore = .nonPersistent()
     configuration.userContentController.add(WeakAudioMessageHandler(bridge), name: AudioEditorBridge.handlerName)
-    let web = WKWebView(frame: .zero, configuration: configuration)
+    let web = FirstClickWebView(frame: .zero, configuration: configuration)
     web.translatesAutoresizingMaskIntoConstraints = false
     bridge.webView = web
     // The page is written to a private temporary file; it may read the audio

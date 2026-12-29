@@ -37,7 +37,7 @@ func add(_ name: String, _ fields: [String: Any]) -> DialogController {
   controller.show()
   return controller
 }
-let first = add("video.json", ["body": "動画: " + video, "display_body": "", "media_sources": [video]])
+let first = add("video.json", ["body": "動画: " + video, "media_sources": [video]])
 first.respond(["status": "rich_video", "source": video, "path": video])
 let second = add("text.json", ["title": "文章だけ", "body": "本文"])
 inbox.select(key: "video.json")
