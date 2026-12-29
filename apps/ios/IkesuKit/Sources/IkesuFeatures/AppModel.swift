@@ -37,6 +37,8 @@ import IkesuLink
     @ObservationIgnored private var toastLines: [String] = []   // 今出している知らせの行（同じ文かは、この配列で比べる）
     @ObservationIgnored private var pendingToasts: [String] = []   // 裏にいる間に出そうとした知らせ（前面へ戻った時に、1つにまとめて出す）
     @ObservationIgnored private var toastTask: Task<Void, Never>?
+    @ObservationIgnored private var arrivalTask: Task<Void, Never>?   // 新しい質問の知らせの5秒
+    @ObservationIgnored private var arrivalCount = 0                  // 出した数（消した後も戻さない）
     @ObservationIgnored private var sinceToast: (@Sendable () -> Duration)?   // 前の知らせからの経過（1秒以内なら、次の知らせは改行で足す。消した後は、足す相手の行が無いので、置き換えと同じになる）
     @ObservationIgnored private var hourlyPrune: Task<Void, Never>?
 
@@ -205,11 +207,13 @@ import IkesuLink
         toastTask?.cancel()
         sinceToast = elapsedTime(deps.clock)
         let end = deadlineSleep(deps.clock, after: .seconds(3))   // 期限は、Task を作る前に決める（Task が走り出すまでの遅れを足さない）
+        pauseArrivalClock()   // 一時の知らせが出ている間は、押せる知らせの5秒を数えない（知らせが消えてから5秒）
         toastTask = Task { [weak self] in
             do { try await end() } catch { return }   // 取り消された（次の知らせ・裏へ回った）
             guard !Task.isCancelled else { return }   // 待ちが明けた後、走る前に取り消された（後の知らせを消さない）
             self?.ui.toast = nil
             self?.toastLines = []
+            self?.armArrivalClock()
         }
     }
 
@@ -219,12 +223,14 @@ import IkesuLink
         toastTask = nil
         toastLines = []
         ui.toast = nil
+        armArrivalClock()
     }
 
     /// 裏へ回った（Lifecycle が、いちばん始めに呼ぶ）: 知らせを消し、これからの知らせは覚える
     func enterBackground() {
         inBackground = true
         dropToast()
+        dropArrival()   // 新しい質問の知らせは覚えない（戻っても出さない）
     }
 
     /// 前面へ戻った（認証の印・つなぐ の後に、Lifecycle が呼ぶ）: 覚えた知らせを1件ずつ並べて、まとめて出す。並べた後の1秒以内に同じ文が来ても、足さない
@@ -255,6 +261,7 @@ import IkesuLink
         next.showMachines = false
         next.showSettings = true
         ui = next
+        dropArrival()   // 設定を開いた時は、新しい質問の知らせも消す
         if wasShown { for o in decisionsObservers { o.panelShownChanged(false) } }
     }
     /// 設定を閉じる、ただ1つの入口（設定のシートが閉じた知らせ・登録が終わった時 = PairingModel から呼ぶ）
@@ -264,8 +271,69 @@ import IkesuLink
         guard ui.showDecisions != on else { return }
         ui.showDecisions = on
         for o in decisionsObservers { o.panelShownChanged(on) }
-        if on && byUser { unlock.userTapped() }
+        if on { dropArrival() }   // パネルを開いた時は、新しい質問の知らせも消す
+        if on && byUser { unlock.userTapped() }   // 外からは認証のきっかけを作らない（byUser）
     }
+
+    // MARK: 新しい質問の知らせ（設計 6.7。出す・押す条件は arrivalAllowed と DecisionsPanelModel.openFromArrival）
+
+    /// 新しい質問の知らせを出す（5秒。showToast と同じ時計の作り）。出してよいかは、呼ぶ前に arrivalAllowed で見る
+    public func showArrival(source: String, id: String?, count: Int, heading: String) {
+        arrivalCount += 1   // 消した後も戻さない（古い番号を使い回さない）
+        ui.arrival = Arrival(serial: arrivalCount, source: source, id: id, count: count, heading: heading)
+        armArrivalClock()
+    }
+
+    /// 押せる知らせの5秒を、今の状態で作り直す（前の時計は取り消す）。一時の知らせが出ている間は、作らない（知らせが消えてから5秒）
+    private func armArrivalClock() {
+        arrivalTask?.cancel()
+        arrivalTask = nil
+        guard ui.arrival != nil, ui.toast == nil, !covered else { return }   // 覆いの間は数えない（外れたら、applyCovered が始め直す）
+        let end = deadlineSleep(deps.clock, after: .seconds(5))
+        arrivalTask = Task { [weak self] in
+            do { try await end() } catch { return }   // 取り消された（次の知らせ・消した・一時の知らせが出た）
+            guard !Task.isCancelled else { return }
+            self?.dropArrival()
+        }
+    }
+
+    /// 一時の知らせが出ている間の、押せる知らせの時計を止める（知らせが消えた時に armArrivalClock で作り直す）
+    private func pauseArrivalClock() {
+        arrivalTask?.cancel()
+        arrivalTask = nil
+    }
+
+    /// 新しい質問の知らせを消す（時計も取り消す）。裏へ回った時・片付け ②（その PC の分）・③・パネル・設定を開いた時・押した時に使う
+    func dropArrival() {
+        arrivalTask?.cancel()
+        arrivalTask = nil
+        ui.arrival = nil
+    }
+
+    /// 新しい質問の知らせを出してよい状況か。出す時と、押した時の両方で見る（「だめ」は canOpenDecisionsFromOutside と同じ1つの条件。裏へ回った時だけ足す。覚えない）
+    var arrivalAllowed: Bool { canOpenDecisionsFromOutside && !inBackground && !covered }
+
+    /// 押せる知らせを、今、描く・読む・押せるか。描く・読む・押すは、この1つの値で決める（View は blocked だけを持つ）。覆い・選ぶ画面の間は blocked
+    public func visibleArrival(blocked: Bool) -> Arrival? {
+        guard arrivalAllowed, !blocked, ui.toast == nil else { return nil }
+        if case .fetching = media.state { return nil }
+        return ui.arrival
+    }
+
+    /// 読み上げる押せる知らせの番号。同じ番号は一度だけ（画面を作り直しても、読み直さない）
+    @ObservationIgnored private var announcedSerial: Int?
+    public func takeAnnouncement(_ serial: Int) -> Bool {
+        guard ui.arrival?.serial == serial, announcedSerial != serial else { return false }
+        announcedSerial = serial
+        return true
+    }
+
+    /// 待っている押せる知らせの質問に、後から鍵がかかった: 保存していた見出しを消す（番号と時計はそのまま）
+    func hideArrivalHeading() {
+        guard let a = ui.arrival else { return }
+        ui.arrival = Arrival(serial: a.serial, source: a.source, id: a.id, count: a.count, heading: "")
+    }
+
 
     /// 外から開く要求が受けられてからの経過（時計の値を閉じ込めたもの）。**持つのは1つだけ**（新しい要求が、前の要求を置き換える）
     @ObservationIgnored private var outsideRequestAge: (@Sendable () -> Duration)?
@@ -325,7 +393,12 @@ import IkesuLink
 
     // MARK: internal（この中の部品だけが使う）
 
-    func applyCovered(_ on: Bool) { covered = on }
+    /// 覆いの変わり目。覆いの間は押せる知らせの5秒を止め、外れたら始め直す（覆いの裏で時計が進まない）
+    func applyCovered(_ on: Bool) {
+        guard covered != on else { return }
+        covered = on
+        if on { pauseArrivalClock() } else { armArrivalClock() }
+    }
 
     /// 一覧を、まだ読めていなければ読み直す。読めたら一覧を採用し帯を消す。読めなければ帯を出す（false）
     @discardableResult func reloadMachinesIfUnread() -> Bool {

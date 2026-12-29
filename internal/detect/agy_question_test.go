@@ -328,3 +328,35 @@ func TestAgyClippedLiveP5QuestionDetection(t *testing.T) {
 		t.Fatalf("clipped p5 visible-only: %+v", d)
 	}
 }
+
+func TestAgyQueuedStatusAndTopClippedOptionsDetection(t *testing.T) {
+	// Narrow 14-row pane with queued-messages status row and options 1..2 clipped off the top.
+	narrowQueued := strings.Join([]string{
+		"  3. オプション3を実行する",
+		"  4. オプション4を実行する",
+		"  5. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		"Press ↑ to edit queued messages            auto · Gemini Neon · high",
+		"Gemini 5h 12% (1h) · wk 40% (6d) │ Claude/GPT 5h 0% · wk 0%",
+	}, "\n") + "\n"
+	if d := Detect("agy", Input{Screen: narrowQueued}); d.State != Blocked || d.RuleID != "question_prompt" {
+		t.Fatalf("narrow queued top-clipped options: got %+v", d)
+	}
+
+	// Complete question with queued-messages status row (14-row narrow pane).
+	b, err := os.ReadFile("../screenprompt/testdata/agy-question-single.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	queuedFull := strings.Replace(string(b), "esc to cancel", "Press ↑ to edit queued messages", 1)
+	if d := Detect("agy", Input{Screen: queuedFull}); d.State != Blocked || d.RuleID != "question_prompt" {
+		t.Fatalf("question with queued status row: got %+v", d)
+	}
+
+	// HasCancelTail (active_prompt_working) MUST NOT treat queued-messages status row as working.
+	queuedInputBox := "──────────\n>\n──────────\nPress ↑ to edit queued messages            auto · Gemini Neon · high\n"
+	if d := Detect("agy", Input{Screen: queuedInputBox}); d.RuleID == "active_prompt_working" {
+		t.Fatalf("queued status must not trigger active_prompt_working: got %+v", d)
+	}
+}

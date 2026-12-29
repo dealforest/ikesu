@@ -62,7 +62,7 @@ struct InputLineView<Voice: View>: View {
     static func submitTitle(empty: Bool) -> String { empty ? "改行" : "送信" }
 
     private var field: some View {
-        TextField(placeholder, text: $input.text)
+        TextField(placeholder, text: $input.text, prompt: Text(placeholder).foregroundStyle(Color(uiColor: .secondaryLabel)))
             .textFieldStyle(.roundedBorder)
             .focused(focus)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width?.wrappedValue = $0 }

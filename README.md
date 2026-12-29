@@ -109,7 +109,7 @@ chmod +x ~/.config/ikesu/plugins/sidebar/*
 
 ## Machine load
 
-With more than one machine in the sidebar, each connected machine shows its CPU and memory use and its free disk space (`空` means free) under its heading. Machines with NVIDIA GPUs also show GPU and VRAM use, one value per GPU. Nothing needs to be installed or configured. A value that cannot be read is shown as `--`.
+With more than one machine in the sidebar, each connected machine shows its 1-minute load average, CPU and memory use, and free disk space (`残` means remaining) under its heading, switching to a compact form (`L10 C80% M100% D 残28G`) in narrower sidebars. Machines with NVIDIA GPUs also show GPU and VRAM use, one value per GPU. Nothing needs to be installed or configured. A value that cannot be read is shown as `--`.
 
 - To show something else for a machine, put an executable script on it at `~/.config/ikesu/plugins/machine/<name>.<number><unit>[.<ext>]`. Up to four lines of its output replace the numbers.
 - To turn the rows off:
@@ -151,8 +151,8 @@ Each user deploys their own relay to their own Cloudflare account:
 
 1. Make a relay key: `node -e 'console.log(require("crypto").randomBytes(32).toString("base64url"))'`
 2. Press the button, paste the key into `RELAY_KEY`, and deploy.
-3. On the PC: `node apps/android/bridge/main.mjs relay-setup --url wss://ikesu-relay.<your-subdomain>.workers.dev --key <the key>`
-4. Pair the phone: `node apps/android/bridge/main.mjs pair --name <PC name>` and scan the QR code with the app.
+3. On the PC: `ikesu bridge android relay-setup --url wss://ikesu-relay.<your-subdomain>.workers.dev --key <the key>`
+4. Pair the phone: `ikesu bridge android pair --name <PC name>` and scan the QR code with the app.
 
 Details (Japanese): [apps/relay](apps/relay/README.md), [apps/android](apps/android/README.md).
 
@@ -315,7 +315,7 @@ A plugin is a directory with `ikesu-plugin.toml` (id, version, events such as `d
 
 - The relay (`apps/relay`) checks an HMAC tag made with `RELAY_KEY`, joins one bridge and up to 4 phones per room, and enforces size and rate limits. It holds no Noise keys.
 - The bridge (`apps/android/bridge`) runs as an `ikesu run` job, started by the `kazuph.android` plugin. It watches decisions and sends the phone only the titles until the phone proves a person is there.
-- Pairing: `bridge/main.mjs pair` shows a QR code (valid 5 minutes); the phone and the PC show the same 6 digits derived from the handshake. The phone's keys go into `devices.json` with permissions (notify, answer, screen, input).
+- Pairing: `ikesu bridge android pair` shows a QR code (valid 5 minutes); the phone and the PC show the same 6 digits derived from the handshake. The phone's keys go into `devices.json` with permissions (notify, answer, screen, input).
 - To answer or to use the PC's screen, the phone signs the handshake with a key in the Android Keystore that needs a face or fingerprint. That opens a 10-minute window that each action extends. A heartbeat every 5 seconds lets the bridge drop old key input.
 - The PC's screen: the bridge starts a nested `ikesu` client in a PTY at the phone's size, with a copy of your config that hides the sidebar (F12 shows it) and turns on `native_menus`. With `native_menus`, ikesu announces its menus and dialogs as `OSC 7767` escape sequences, and the app shows them as native Android lists and dialogs. Key input, taps (SGR mouse) and files go back the same way.
 - Details: `apps/android/PROTOCOL.md`.

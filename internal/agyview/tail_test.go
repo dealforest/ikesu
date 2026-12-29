@@ -161,3 +161,195 @@ func TestHasCurrentFooterAndWriteInOptionBlockForClippedPrompt(t *testing.T) {
 		t.Fatal("HasCurrentFooter accepted clipped prompt without Write-in...")
 	}
 }
+
+func TestTailQueuedStatusAndTopClippedOptions(t *testing.T) {
+	queued := "Press ↑ to edit queued messages            auto · Gemini Neon · high"
+	quota := "Gemini 5h 12% (1h) · wk 40% (6d) │ Claude/GPT 5h 0% · wk 0%"
+	if !Tail([]string{queued, quota}) {
+		t.Fatal("Tail rejected queued-messages status row")
+	}
+	if HasCancelTail([]string{"──────────", ">", "──────────", queued, quota}) {
+		t.Fatal("HasCancelTail must not accept queued-messages status row")
+	}
+
+	topClipped := []string{
+		"  3. Option C",
+		"  4. Option D",
+		"  5. Write-in...",
+		"",
+		"  ↑/↓ Navigate · enter Select · esc Skip",
+		queued,
+		quota,
+	}
+	optStart, firstID, total, ok := HasClippedWriteInOptionBlock(topClipped[:3])
+	if !ok || optStart != 0 || firstID != 3 || total != 5 {
+		t.Fatalf("HasClippedWriteInOptionBlock = (%d, %d, %d, %v), want (0, 3, 5, true)", optStart, firstID, total, ok)
+	}
+	if !HasCurrentFooter(topClipped) {
+		t.Fatal("HasCurrentFooter rejected top-clipped options with queued-messages status row")
+	}
+	withProseAbove := append([]string{"unrelated line"}, topClipped...)
+	if _, _, _, ok := HasClippedWriteInOptionBlock(withProseAbove[:4]); ok {
+		t.Fatal("HasClippedWriteInOptionBlock accepted partial block with prose above row 0")
+	}
+}
+
+func TestHasInputBox(t *testing.T) {
+	const (
+		rule        = "────────────────────────────────────────────────────────────"
+		idleStatus  = "? for shortcuts                    auto · Gemini Neon · high"
+		workStatus  = "esc to cancel                      auto · Gemini Neon · high"
+		queueStatus = "Press ↑ to edit queued messages    auto · Gemini Neon · high"
+		quota       = "Gemini 5h 6% (45m) · wk 76% (6d3h) │ Claude/GPT 5h 0% · wk 0%"
+	)
+
+	// True cases: idle, working, queued, with task panel, multiline draft, ultra-narrow 4-row pane.
+	for name, lines := range map[string][]string{
+		"idle": {
+			"● Finished task.",
+			rule,
+			">",
+			rule,
+			idleStatus,
+			quota,
+		},
+		"working": {
+			"⠋ Working... 5s",
+			rule,
+			">",
+			rule,
+			workStatus,
+			quota,
+		},
+		"queued": {
+			rule,
+			">",
+			rule,
+			queueStatus,
+			quota,
+		},
+		"idle_with_tasks": {
+			rule,
+			">",
+			rule,
+			"  ● [16:18:52] npm run storybook running",
+			"  ● [16:19:00] go test ./... running",
+			rule,
+			"? for shortcuts    auto · Gemini Neon · high · 2 task(s) · /tasks",
+			quota,
+		},
+		"multiline_draft": {
+			rule,
+			"> 1行目の下書き",
+			"  2行目の続き",
+			"  3行目の続き",
+			rule,
+			idleStatus,
+			quota,
+		},
+		"ultra_narrow_4rows_top_rule_clipped": {
+			">",
+			rule,
+			idleStatus,
+			quota,
+		},
+	} {
+		if !HasInputBox(lines) {
+			t.Errorf("%s: HasInputBox = false, want true", name)
+		}
+	}
+
+	// False cases: ask questions, narrow queued question, clipped options, multi-select,
+	// write-in editor, permission prompt, unreadable/empty, previous "> message" above question.
+	for name, lines := range map[string][]string{
+		"question_single": {
+			"Question",
+			rule,
+			"Question 1/1: 今日の夕飯はどれにする？",
+			"",
+			"> 1. カレー",
+			"  2. Write-in...",
+			"  ↑/↓ Navigate · enter Select · esc Skip",
+			workStatus,
+		},
+		"narrow_14rows_queued_question": {
+			"Question 1/1: 進めてよいですか？",
+			"",
+			"> 1. はい",
+			"  2. いいえ",
+			"  3. Write-in...",
+			"  ↑/↓ Navigate · enter Select · esc Skip",
+			queueStatus,
+			quota,
+		},
+		"top_clipped_options": {
+			"  3. Option C",
+			"  4. Write-in...",
+			"  ↑/↓ Navigate · enter Select · esc Skip",
+			workStatus,
+		},
+		"multi_select": {
+			"Question",
+			rule,
+			"Question 1/1: 対象を選択",
+			"> [ ] 1. Web",
+			"  [ ] 2. API",
+			"  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip",
+			workStatus,
+		},
+		"write_in_editor": {
+			"Question",
+			rule,
+			"Question 1/1: 方針",
+			"  1. A案",
+			"> 2. Write-in...",
+			"Your answer:",
+			"  入力中",
+			"enter Submit · esc Back",
+			workStatus,
+		},
+		"permission_prompt": {
+			"Requesting permission for: bash",
+			rule,
+			"Do you want to proceed?",
+			"> 1. Allow once",
+			"  2. Deny",
+			workStatus,
+		},
+		"previous_prompt_above_question": {
+			rule,
+			"> 前の発言",
+			rule,
+			"Question",
+			rule,
+			"Question 1/1: 続行しますか？",
+			"> 1. はい",
+			"  2. Write-in...",
+			"  ↑/↓ Navigate · enter Select · esc Skip",
+			workStatus,
+		},
+		"previous_prompt_above_clipped_question": {
+			rule,
+			"> 前の発言",
+			rule,
+			"> 1. はい",
+			"  2. Write-in...",
+			"  ↑/↓ Navigate · enter Select · esc Skip",
+			workStatus,
+		},
+		"plain_text_above_prompt_without_top_rule": {
+			"some ordinary output",
+			">",
+			rule,
+			idleStatus,
+		},
+		"unreadable_empty": {
+			"",
+			"",
+		},
+	} {
+		if HasInputBox(lines) {
+			t.Errorf("%s: HasInputBox = true, want false", name)
+		}
+	}
+}

@@ -170,7 +170,7 @@ func (e *Engine) Environment(p Installed, context Context, extra map[string]stri
 		values[k] = v
 	}
 	values["IKESU_CONFIG_PATH"] = e.ConfigPath
-	for k, v := range map[string]string{"IKESU_SOCKET_PATH": e.SocketPath, "IKESU_BIN_PATH": stableBinPath(e.BinPath), "IKESU_ENV": "1", "IKESU_PLUGIN_ID": p.ID, "IKESU_PLUGIN_ROOT": p.Root, "IKESU_PLUGIN_CONFIG_DIR": config, "IKESU_PLUGIN_STATE_DIR": state, "IKESU_PLUGIN_CONTEXT_JSON": string(raw)} {
+	for k, v := range map[string]string{"IKESU_SOCKET_PATH": e.SocketPath, "IKESU_BIN_PATH": e.CommandPath(), "IKESU_ENV": "1", "IKESU_PLUGIN_ID": p.ID, "IKESU_PLUGIN_ROOT": p.Root, "IKESU_PLUGIN_CONFIG_DIR": config, "IKESU_PLUGIN_STATE_DIR": state, "IKESU_PLUGIN_CONTEXT_JSON": string(raw)} {
 		values[k] = v
 	}
 	for field, key := range map[string]string{"workspace_id": "IKESU_WORKSPACE_ID", "tab_id": "IKESU_TAB_ID", "focused_pane_id": "IKESU_PANE_ID", "clicked_url": "IKESU_PLUGIN_CLICKED_URL", "link_handler_id": "IKESU_PLUGIN_LINK_HANDLER_ID"} {

@@ -158,6 +158,53 @@ import IkesuProtocol
         XCTAssertEqual(qCount(pcB), 0, "\(label): PC B に 0x71 が届いた")
     }
 
+    /// 押せる知らせの行が出ている間も、端末を選んだまま打った q は、今と同じく PC A へ1つ届く（行はフォーカスを取らない）
+    func testArrivalRowShownStillSendsOneQToPcAOnly() async throws {
+        app.sceneAttached(capture: .inactive)
+        await app.scenePhaseChanged(.active)   // 覆いを外す（押せる知らせの行は、覆いの外でだけ出る）
+        app.showArrival(source: "a", id: "a~x1", count: 1, heading: "題A")
+        let row = await testMarkAppears("mark.screen.arrival", in: window)
+        XCTAssertNotNil(row, "（前提）押せる知らせの行が出ている")
+        let target = pressQ()   // 行が出た直後に、そのまま打つ（待たない）
+        XCTAssertTrue(target is HardwareKeyController, "行が出ている間も、キーは外付けキーの部品へ渡る")
+        await settle()
+        XCTAssertEqual(qCount(pcA), 1, "A に 0x71 が1つ届く")
+        XCTAssertEqual(qCount(pcB), 0, "B には届かない")
+    }
+
+    /// 押せる知らせの行が引っ込んだ直後（一時の知らせが出て、行が消えた）も、q は PC A へ1つ届く（フォーカスを取らない）
+    func testArrivalRowGoneStillSendsOneQToPcAOnly() async throws {
+        app.sceneAttached(capture: .inactive)
+        await app.scenePhaseChanged(.active)   // 覆いを外す（押せる知らせの行は、覆いの外でだけ出る）
+        app.showArrival(source: "a", id: "a~x1", count: 1, heading: "題A")
+        let row = await testMarkAppears("mark.screen.arrival", in: window)
+        XCTAssertNotNil(row, "（前提）押せる知らせの行が出ている")
+        app.showToast("知らせの試験")   // 一時の知らせが出て、行は引っ込む
+        let gone = await testMarkDisappears("mark.screen.arrival", in: window)
+        XCTAssertTrue(gone, "（前提）行が引っ込んだ")
+        let target = pressQ()   // 行が消えた直後に、そのまま打つ（待たない）
+        XCTAssertTrue(target is HardwareKeyController, "行が消えた直後も、キーは外付けキーの部品へ渡る")
+        await settle()
+        XCTAssertEqual(qCount(pcA), 1, "A に 0x71 が1つ届く")
+        XCTAssertEqual(qCount(pcB), 0, "B には届かない")
+    }
+
+    /// 入力欄を編集中の q は欄に入る。PC へは行かず、押せる知らせの行も消えない
+    func testQWhileEditingTheInputFieldKeepsTheArrivalAndSendsNothing() async throws {
+        app.sceneAttached(capture: .inactive)
+        await app.scenePhaseChanged(.active)
+        app.showArrival(source: "a", id: "a~x1", count: 1, heading: "題A")
+        let row = await testMarkAppears("mark.screen.arrival", in: window)
+        XCTAssertNotNil(row, "（前提）押せる知らせの行が出ている")
+        let field = try await beginEditingInputField()
+        let before = qCount(pcA)
+        let target = pressQ()
+        XCTAssertTrue(target === field, "編集中の q は入力欄へ渡る")
+        await settle()
+        XCTAssertEqual(qCount(pcA), before, "PC へ q は行かない")
+        XCTAssertNotNil(app.ui.arrival, "押せる知らせは消えない")
+    }
+
     // MARK: L1 何も出ていない（道の確かめ。最初に通す）
 
     /// L1: 何も出ていない・端末を選んでいる → 1打で、A に 0x71 が1つ届き、B には無い（キーが届く道）

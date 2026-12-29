@@ -9,6 +9,14 @@ public struct Decision: Identifiable, Equatable, Sendable {
     public var remoteId: String   // PC 側の id（送るときに使う）
     public var headingOnly: Bool
     public var readOnly: Bool   // 切れた後に残した表示
+    /// PC が「知らせる」と付けた物か（一覧の1件の値。無ければ true。真偽値・"true"/"false" を読む）
+    public var notify: Bool {
+        switch raw["notify"] {
+        case .bool(let value)?: return value
+        case .string(let text)?: return text.caseInsensitiveCompare("false") != .orderedSame
+        default: return true
+        }
+    }
     public init(source: String, raw: JSONValue, id: String, remoteId: String, headingOnly: Bool, readOnly: Bool) {
         self.source = source
         self.raw = raw

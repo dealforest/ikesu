@@ -183,6 +183,9 @@ func (s *Server) reopenClosedSpace(id string) (int, error) {
 	state := s.app.State()
 	target := state.Snapshot()
 	target.NextPaneID = max(target.NextPaneID, state.HandoffCounters().RuntimePane)
+	if dbErr != nil {
+		target.NextPaneID = max(target.NextPaneID, state.EnsureFallbackPaneBase(reserved))
+	}
 	// Append adopts the added file's sidebar settings; keep the current ones.
 	file := &session.File{Version: session.CurrentVersion, Workspaces: []session.Workspace{ws},
 		SidebarWidth: target.SidebarWidth, SidebarManual: target.SidebarManual, SidebarVisible: target.SidebarVisible}

@@ -1,5 +1,5 @@
-// Package machinestat measures how busy the machine it runs on is: CPU and
-// memory use, free disk space, and the use of its NVIDIA GPUs.
+// Package machinestat measures how busy the machine it runs on is: load
+// average, CPU and memory use, free disk space, and the use of its NVIDIA GPUs.
 package machinestat
 
 import (
@@ -26,10 +26,11 @@ type Report struct {
 	// Age is how old the measurement was when it was sent.
 	Age time.Duration `json:"age,omitempty"`
 
-	CPU    *int  `json:"cpu,omitempty"`    // percent in use
-	Memory *int  `json:"memory,omitempty"` // percent in use
-	Disk   *Disk `json:"disk,omitempty"`
-	GPUs   []GPU `json:"gpus,omitempty"`
+	Load   *float64 `json:"load,omitempty"`   // 1-minute load average
+	CPU    *int     `json:"cpu,omitempty"`    // percent in use
+	Memory *int     `json:"memory,omitempty"` // percent in use
+	Disk   *Disk    `json:"disk,omitempty"`
+	GPUs   []GPU    `json:"gpus,omitempty"`
 }
 
 // Disk is the file system that holds the home directory.
@@ -77,7 +78,7 @@ type Sampler struct {
 // Sample measures once. It returns within the timeouts above even when a file
 // system or the GPU driver does not answer.
 func (s *Sampler) Sample(ctx context.Context) Report {
-	r := Report{CPU: s.cpu(ctx), Memory: memoryPercent()}
+	r := Report{Load: loadAverage(), CPU: s.cpu(ctx), Memory: memoryPercent()}
 	r.Disk, _ = s.disk.Get(ctx, diskTimeout, homeDisk)
 	gpus, ok := s.gpu.Get(ctx, gpuTimeout, func() []GPU { return queryGPUs(ctx) })
 	if ok && gpus == nil {

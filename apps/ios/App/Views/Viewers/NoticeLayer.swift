@@ -45,7 +45,17 @@ struct NoticeLayer: View {
     var lowArea = false
     var wide = false
     var height: CGFloat = 0
+    /// 押せる知らせ（開いている間に来た質問）の持ち主。端末の上（.root）だけ出す
+    var panel: DecisionsPanelModel? = nil
+    /// 覆い・選ぶ画面の間は、押せる知らせを描かない（今の値。描く時と押す時の両方で見る）
+    var blocked = false
+    var blockedNow: () -> Bool = { false }
     @Environment(\.dynamicTypeSize) private var environmentSize
+    /// 今、描く押せる知らせ（描く・読む・押すは AppModel.visibleArrival の1つの値で決める。置き場所が .root で、持ち主がいる時だけ）
+    private var visibleArrival: Arrival? {
+        guard host == .root, panel != nil else { return nil }
+        return app.visibleArrival(blocked: blocked)
+    }
     /// 知らせの面が、下の部品へ触れを通すか。端末の上（.root）だけは通さない（触れを PC へ届けない）
     static func passesTouches(host: OverlayHost) -> Bool { host != .root }
     var body: some View {
@@ -59,16 +69,27 @@ struct NoticeLayer: View {
                     height: height, wide: wide, lowArea: lowArea, fetching: fetching, toast: app.ui.toast != nil,
                     titleLine: Self.line(.body, size), noteLine: Self.line(.footnote, size),
                     button: max(44, Self.line(.body, buttonSize) + 16))
-                AnyLayout(form.sideBySide ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 8))) {
-                    MediaProgressView(app: app, row: form.row, flat: form.flat)
-                    if form.showsToast { ToastView(app: app, passesTouches: Self.passesTouches(host: host)) }
+                // 押せる知らせは、一時の知らせ・取得中と重ねない（どれも出ていない時だけ、1行で出す）
+                if let arrival = visibleArrival, let panel {
+                    ArrivalRow(app: app, arrival: arrival, panel: panel, blockedNow: blockedNow)
+                        .dynamicTypeSize(lowArea ? ...DynamicTypeSize.accessibility1 : ...DynamicTypeSize.accessibility5)
+                } else {
+                    AnyLayout(form.sideBySide ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 8))) {
+                        MediaProgressView(app: app, row: form.row, flat: form.flat)
+                        if form.showsToast { ToastView(app: app, passesTouches: Self.passesTouches(host: host)) }
+                    }
+                    .dynamicTypeSize(lowArea ? ...DynamicTypeSize.accessibility1 : ...DynamicTypeSize.accessibility5)
                 }
-                .dynamicTypeSize(lowArea ? ...DynamicTypeSize.accessibility1 : ...DynamicTypeSize.accessibility5)
             }
         }
         // 知らせが出た時だけ読む。置き場所が替わっただけでは読まない（文が変わらないため）
         .onChange(of: app.ui.toast) { _, text in
             if app.overlayHost == host, let text { NoticeAnnounce.send(text) }
+        }
+        // 押せる知らせは、描かれた時に番号ごとに1回だけ読む。覆い・一時の知らせの間は読まず、出た時に読む
+        .onChange(of: visibleArrival?.serial, initial: true) { _, _ in
+            guard let arrival = visibleArrival, app.takeAnnouncement(arrival.serial) else { return }
+            NoticeAnnounce.send(arrival.line(readable: app.connections.canReadBody(source: arrival.source)))
         }
     }
 

@@ -14,7 +14,7 @@ for row in rows {
  let body=decision["body"] as! String
  let spec=try JSONDecoder().decode(DialogSpec.self,from:JSONSerialization.data(withJSONObject:row["spec"]!))
  let command=origin["command"] as! String
- let expected: NSRange? = name == "requested-example" ? NSRange(location:0,length:143) : name == "same" ? NSRange(location:0,length:23) : name == "claude-permission" ? NSRange(location:0,length:(command as NSString).length) : nil
+ let expected: NSRange? = name == "requested-example" ? NSRange(location:0,length:143) : name == "same" ? NSRange(location:0,length:23) : name == "same-unicode" ? NSRange(location:0,length:(command as NSString).length) : name == "prefix-unicode" ? NSRange(location:0,length:("rm /outside/日本語🎉.md" as NSString).length) : name == "claude-permission" ? NSRange(location:0,length:(command as NSString).length) : nil
  let actual = spec.approval_target_range.map { NSRange(location:$0.start,length:$0.length) }
  precondition(actual == expected,"independent expected range mismatch for \(name)")
  for theme in [NSAppearance.Name.aqua,.darkAqua] {

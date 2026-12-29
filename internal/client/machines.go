@@ -106,6 +106,8 @@ type machineClient struct {
 	pasteAt            [4]any // the machine, its connection and its hold when the paste began
 	pastePane, pasteTo int    // the pane then, -1 for none; the pane it must go to, 0 as usual
 	playing            map[int]bool
+	browserSpaces      map[int]bool
+	browserTabs        map[string]bool
 	runawayOpen        runawaySelection
 	runawayInspect     runawaySelection
 	runawayFocus       *runawayFocusRequest
@@ -440,8 +442,9 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 			}
 		case <-playback:
 			nextPlaying := browserPlayback(filepath.Join(os.TempDir(), "ikesu-playing-"+desktopAppInstance))
-			if !maps.Equal(m.playing, nextPlaying) {
-				m.playing = nextPlaying
+			spaces, tabs := browserOpen(filepath.Join(os.TempDir(), "ikesu-browser-open-"+desktopAppInstance))
+			if !maps.Equal(m.playing, nextPlaying) || !maps.Equal(m.browserSpaces, spaces) || !maps.Equal(m.browserTabs, tabs) {
+				m.playing, m.browserSpaces, m.browserTabs = nextPlaying, spaces, tabs
 				if err := m.paint(); err != nil {
 					return pumpDone
 				}
@@ -467,6 +470,41 @@ func pumpMachines(session string, local net.Conn, in, out *os.File, settings *lo
 			default:
 			}
 		}
+	}
+}
+
+// Derive the workspace indicators from the same tab set in tab mode.
+func browserOpen(path string) (map[int]bool, map[string]bool) {
+	var snapshot struct {
+		Scope      string
+		Workspaces []string
+		Tabs       []string
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(data, &snapshot) != nil {
+		return nil, nil
+	}
+	spaces := make(map[int]bool)
+	switch snapshot.Scope {
+	case "space":
+		for _, key := range snapshot.Workspaces {
+			if ref, ok := api.ParseWorkspaceRef(key); ok && ref.Number > 0 && key == api.FormatWorkspaceID(ref.Number) {
+				spaces[ref.Number] = true
+			}
+		}
+		return spaces, nil
+	case "tab":
+		tabs := make(map[string]bool)
+		for _, key := range snapshot.Tabs {
+			ref, ok := api.ParseTabRef(key)
+			if ok && ref.Workspace.Number > 0 && ref.Number > 0 && key == api.FormatTabID(ref.Workspace.Number, ref.Number) {
+				spaces[ref.Workspace.Number] = true
+				tabs[key] = true
+			}
+		}
+		return spaces, tabs
+	default:
+		return nil, nil
 	}
 }
 

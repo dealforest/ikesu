@@ -1,3 +1,4 @@
+import AppKit
 import AVKit
 import Foundation
 import XCTest
@@ -671,5 +672,487 @@ final class MacDialogUnificationTests: XCTestCase {
         XCTAssertEqual(restored.checkedIds(), ["space_6h"])
         XCTAssertEqual(restored.cards[1].choicePopup?.titleOfSelectedItem, "6時間")
         restored.close()
+    }
+
+    @MainActor
+    func testDialogKeepsMediaPathsAsWrappedCopyableLinksAndIgnoresLegacyDisplayBody() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("ikesu-media-path-links-\(UUID().uuidString)")
+        let deepDir = root.appendingPathComponent("src/github.com/example/video-projects/2026-12-29_chibi_talk/out")
+        try fm.createDirectory(at: deepDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let videoPath = deepDir.appendingPathComponent("x_post.mp4").path
+        let imagePath = deepDir.appendingPathComponent("frame.png").path
+        let audioPath = deepDir.appendingPathComponent("voice.m4a").path
+        let htmlPath = deepDir.appendingPathComponent("report.html").path
+        let quotedVideoPath = deepDir.appendingPathComponent("clip_quoted.mp4").path
+        for path in [videoPath, imagePath, audioPath, htmlPath, quotedVideoPath] {
+            XCTAssertTrue(fm.createFile(atPath: path, contents: Data("x".utf8)))
+        }
+
+        let body = [
+            "動画ファイル（15.0秒・1080x1920）",
+            videoPath,
+            "動画: \(quotedVideoPath)",
+            "画像: `\(imagePath)`",
+            "音声: \"\(audioPath)\"",
+            "資料: [確認資料](\(htmlPath))",
+        ].joined(separator: "\n")
+
+        // Even if a legacy bridge still sends display_body with paths stripped,
+        // the updated panel ignores display_body and renders spec.body verbatim.
+        let payload: [String: Any] = [
+            "kind": "agent_prompt",
+            "window_title": "動画確認",
+            "title": "この動画で進めてよいですか",
+            "body": body,
+            "display_body": "動画ファイル（15.0秒・1080x1920）",
+            "media_sources": [videoPath, quotedVideoPath, imagePath, audioPath, htmlPath],
+            "options": [["id": "ok", "label": "よい"], ["id": "fix", "label": "直す"]],
+            "multi_select": false,
+            "allow_text": true,
+        ]
+        let data = try JSONSerialization.data(withJSONObject: payload)
+        let spec = try JSONDecoder().decode(DialogSpec.self, from: data)
+        let controller = DialogController(spec: spec, specPath: root.appendingPathComponent("spec.json").path)
+        var opened: [URL] = []
+        controller.onEmit = { _ in }
+        controller.openLink = { url in
+            opened.append(url)
+            return true
+        }
+        controller.build()
+        defer { controller.close() }
+
+        // Force layout in the left body column so the long deep path wraps across visual lines.
+        controller.panel.contentView?.layoutSubtreeIfNeeded()
+
+        // Wait for connectFileLinks background check to finish applying .link attributes.
+        let deadline = Date().addingTimeInterval(5)
+        while controller.pendingFileLinks > 0 && Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertEqual(controller.pendingFileLinks, 0)
+
+        func richLabels(in view: NSView) -> [RichTextLabel] {
+            view.subviews.flatMap { ($0 as? RichTextLabel).map { [$0] } ?? richLabels(in: $0) }
+        }
+        let bodyLabel = try XCTUnwrap(richLabels(in: controller.panel.contentView!).first { $0.string == body })
+        XCTAssertTrue(bodyLabel.isSelectable)
+
+        // Every path form (bare, labeled, backtick, quoted, markdown) remains verbatim in the body.
+        let nsBody = bodyLabel.string as NSString
+        for path in [videoPath, quotedVideoPath, imagePath, audioPath, htmlPath] {
+            let range = nsBody.range(of: path)
+            XCTAssertNotEqual(range.location, NSNotFound, "missing path in body: \(path)")
+            XCTAssertEqual(nsBody.substring(with: range), path)
+            XCTAssertFalse(nsBody.substring(with: range).contains("\n"))
+
+            var eff = NSRange(location: 0, length: 0)
+            let link = bodyLabel.textStorage?.attribute(.link, at: range.location, effectiveRange: &eff) as? String
+            XCTAssertEqual(link, path, "expected link attribute for \(path)")
+            XCTAssertEqual(eff, range, "entire path must be a single contiguous link range for \(path)")
+        }
+
+        // Verify the long deep video path actually soft-wraps across multiple visual lines in the narrow column,
+        // while staying one contiguous link and copying without inserted newlines.
+        let videoRange = nsBody.range(of: videoPath)
+        bodyLabel.setFrameSize(NSSize(width: 240, height: 600))
+        let lm = try XCTUnwrap(bodyLabel.layoutManager)
+        let tc = try XCTUnwrap(bodyLabel.textContainer)
+        tc.containerSize = NSSize(width: 240, height: CGFloat.greatestFiniteMagnitude)
+        lm.ensureLayout(for: tc)
+        let glyphRange = lm.glyphRange(forCharacterRange: videoRange, actualCharacterRange: nil)
+        var lineCount = 0
+        lm.enumerateLineFragments(forGlyphRange: glyphRange) { _, _, _, _, _ in lineCount += 1 }
+        XCTAssertGreaterThanOrEqual(lineCount, 2, "expected long path to soft-wrap across multiple lines")
+
+        // Copy simulation: selecting the path range yields the exact unbroken path with no newline.
+        bodyLabel.setSelectedRange(videoRange)
+        XCTAssertEqual(nsBody.substring(with: bodyLabel.selectedRange()), videoPath)
+
+        // Clicking the link opens the path exactly once via openLink (no real app launched).
+        let midLink = try XCTUnwrap(bodyLabel.textStorage?.attribute(.link, at: videoRange.location + videoRange.length - 2, effectiveRange: nil))
+        XCTAssertTrue(controller.textView(bodyLabel, clickedOnLink: midLink, at: videoRange.location + videoRange.length - 2))
+        XCTAssertEqual(opened, [URL(fileURLWithPath: videoPath)])
+    }
+
+    @MainActor
+    func testApprovalTargetRangeWithJapaneseEmojiAndOutOfBoundsDefenses() throws {
+        func richLabels(in view: NSView) -> [RichTextLabel] {
+            view.subviews.flatMap { ($0 as? RichTextLabel).map { [$0] } ?? richLabels(in: $0) }
+        }
+        func redUTF16Indices(in label: RichTextLabel) -> [Int] {
+            let attr = label.attributedString()
+            return (0..<(label.string as NSString).length).filter { index in
+                (attr.attribute(.foregroundColor, at: index, effectiveRange: nil) as? NSColor) == .systemRed
+            }
+        }
+        func buildController(kind: String, command: String, start: Int, length: Int) throws -> DialogController {
+            let payload: [String: Any] = [
+                "kind": kind,
+                "window_title": "判断待ち",
+                "title": "実行確認",
+                "approval_command": command,
+                "approval_target_range": ["start": start, "length": length],
+                "options": [["id": "approve", "label": "承認"], ["id": "reject", "label": "却下"]],
+                "multi_select": false,
+                "allow_text": true,
+            ]
+            let data = try JSONSerialization.data(withJSONObject: payload)
+            let spec = try JSONDecoder().decode(DialogSpec.self, from: data)
+            let controller = DialogController(spec: spec, specPath: "/tmp/ikesu-unicode-range-test.json")
+            controller.onEmit = { _ in }
+            controller.build()
+            return controller
+        }
+
+        // 1. Japanese whole command (UTF-8 = 20 bytes, UTF-16 = 10 code units).
+        do {
+            let cmd = "echo こんにちは"
+            let c = try buildController(kind: "command_guard", command: cmd, start: 0, length: (cmd as NSString).length)
+            defer { c.close() }
+            let label = try XCTUnwrap(richLabels(in: c.panel.contentView!).first { $0.string == cmd })
+            XCTAssertEqual(redUTF16Indices(in: label), Array(0..<10))
+        }
+
+        // 2. Japanese + emoji prefix (surrogate pair U+1F389 takes 2 UTF-16 code units).
+        do {
+            let target = "rm /outside/日本語🎉.md"
+            let cmd = target + " && echo 確認"
+            let targetUTF16 = (target as NSString).length
+            XCTAssertEqual(targetUTF16, 20)
+            let c = try buildController(kind: "command_guard", command: cmd, start: 0, length: targetUTF16)
+            defer { c.close() }
+            let label = try XCTUnwrap(richLabels(in: c.panel.contentView!).first { $0.string == cmd })
+            XCTAssertEqual(redUTF16Indices(in: label), Array(0..<targetUTF16))
+        }
+
+        // 3. Claude tool_permission with Japanese and emoji.
+        do {
+            let cmd = "echo こんにちは 🎉"
+            let c = try buildController(kind: "tool_permission", command: cmd, start: 0, length: (cmd as NSString).length)
+            defer { c.close() }
+            let label = try XCTUnwrap(richLabels(in: c.panel.contentView!).first { $0.string == cmd })
+            XCTAssertEqual(redUTF16Indices(in: label), Array(0..<13))
+        }
+
+        // 4. Legacy daemon sending UTF-8 byte length (20 for 10-unit UTF-16 string) must not crash.
+        do {
+            let cmd = "echo こんにちは"
+            let c = try buildController(kind: "command_guard", command: cmd, start: 0, length: cmd.utf8.count)
+            defer { c.close() }
+            let label = try XCTUnwrap(richLabels(in: c.panel.contentView!).first { $0.string == cmd })
+            XCTAssertEqual(redUTF16Indices(in: label), Array(0..<10))
+        }
+
+        // 5. Out-of-bounds, negative, zero, huge lengths, and mid-surrogate boundaries must never crash.
+        XCTAssertNil(clampedUTF16Range(location: -1, length: 5, in: "echo こんにちは"))
+        XCTAssertNil(clampedUTF16Range(location: 0, length: 0, in: "echo こんにちは"))
+        XCTAssertNil(clampedUTF16Range(location: 0, length: -3, in: "echo こんにちは"))
+        XCTAssertNil(clampedUTF16Range(location: 100, length: 5, in: "echo こんにちは"))
+        XCTAssertEqual(clampedUTF16Range(location: 0, length: Int.max, in: "echo こんにちは"), NSRange(location: 0, length: 10))
+        // "a🎉b" has UTF-16 layout: [0]='a', [1]=lead, [2]=trail, [3]='b'.
+        XCTAssertEqual(clampedUTF16Range(location: 0, length: 2, in: "a🎉b"), NSRange(location: 0, length: 3))
+        XCTAssertEqual(clampedUTF16Range(location: 2, length: 2, in: "a🎉b"), NSRange(location: 1, length: 3))
+
+        // Direct richLabel call with invalid ranges must not throw NSRangeException.
+        let safeLabel = richLabel("echo 🎉", size: 13, mono: true, commandRanges: [
+            NSRange(location: 0, length: 99),
+            NSRange(location: -5, length: 10),
+            NSRange(location: 50, length: 5),
+        ])
+        XCTAssertEqual(redUTF16Indices(in: safeLabel), Array(0..<7))
+
+        // commandBodyRanges with Japanese & emoji must return exact UTF-16 ranges.
+        let jpCmd = "echo こんにちは 🎉"
+        let body = "ブロック理由：確認\nコマンド: \(jpCmd)\n\n理由文"
+        let bodyRanges = commandBodyRanges(body, commands: [jpCmd])
+        XCTAssertEqual(bodyRanges.count, 1)
+        XCTAssertEqual((body as NSString).substring(with: bodyRanges[0]), jpCmd)
+    }
+
+    @MainActor
+    func testKeyPanelFocusOrderingAndCoveredInboxPlacement() throws {
+        final class SpyKeyPanel: KeyPanel {
+            var events: [String] = []
+            var fakeVisible = false
+            var simulateDelegateOnKey = false
+            var simulateDelegateOnMain = false
+
+            override var isVisible: Bool { fakeVisible }
+
+            override func makeKeyAndOrderFront(_ sender: Any?) {
+                events.append("makeKeyAndOrderFront")
+                if simulateDelegateOnKey {
+                    let note = Notification(name: NSWindow.didBecomeKeyNotification, object: self)
+                    (delegate as? DecisionInboxWindow)?.windowDidBecomeKey(note)
+                    (delegate as? DialogController)?.windowDidBecomeKey(note)
+                }
+            }
+
+            override func orderFrontRegardless() {
+                events.append("orderFrontRegardless")
+            }
+
+            override func makeMain() {
+                events.append("makeMain")
+                if simulateDelegateOnMain {
+                    let note = Notification(name: NSWindow.didBecomeMainNotification, object: self)
+                    (delegate as? DecisionInboxWindow)?.windowDidBecomeMain(note)
+                    (delegate as? DialogController)?.windowDidBecomeMain(note)
+                }
+            }
+
+            override func makeKey() {
+                events.append("makeKey")
+            }
+
+            override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
+                events.append("orderBelow:\(otherWin)")
+            }
+
+            override func orderOut(_ sender: Any?) {
+                fakeVisible = false
+                events.append("orderOut")
+            }
+        }
+
+        func makeController(id: String) throws -> DialogController {
+            let specJSON = """
+            {
+              "kind": "ask",
+              "window_title": "Focus Test \(id)",
+              "title": "フォーカス試験 \(id)",
+              "options": [{"id": "ok", "label": "OK"}],
+              "multi_select": false,
+              "allow_text": false
+            }
+            """
+            let spec = try JSONDecoder().decode(DialogSpec.self, from: Data(specJSON.utf8))
+            let c = DialogController(spec: spec, specPath: "/tmp/ikesu-focus-\(id).json")
+            c.onEmit = { _ in }
+            c.build()
+            return c
+        }
+
+        func clickEvent(window: NSWindow) -> NSEvent {
+            NSEvent.mouseEvent(
+                with: .leftMouseDown,
+                location: NSPoint(x: 20, y: 20),
+                modifierFlags: [],
+                timestamp: 0,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: 1,
+                clickCount: 1,
+                pressure: 1
+            )!
+        }
+
+        // Default DecisionInboxWindow starts WITHOUT .nonactivatingPanel and WITH .managed.
+        let defaultInbox = DecisionInboxWindow()
+        XCTAssertFalse(defaultInbox.panel.styleMask.contains(.nonactivatingPanel))
+        XCTAssertTrue(defaultInbox.panel.collectionBehavior.contains(.managed))
+        XCTAssertTrue(defaultInbox.panel.collectionBehavior.contains(.moveToActiveSpace))
+        XCTAssertEqual(defaultInbox.panel.level, .normal)
+
+        let spy = SpyKeyPanel(
+            contentRect: NSRect(x: 0, y: 0, width: Look.width + DecisionInboxWindow.sidebarWidth, height: 600),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let inbox = DecisionInboxWindow(panel: spy)
+
+        XCTAssertFalse(spy.styleMask.contains(.nonactivatingPanel))
+        XCTAssertTrue(spy.collectionBehavior.contains(.managed))
+        XCTAssertEqual(spy.level, .normal)
+
+        var active = false
+        var selfFrontmost = false
+        var activateCalls = 0
+        spy.isAppActive = { active }
+        spy.isSelfFrontmost = { selfFrontmost }
+        spy.activateApp = { activateCalls += 1 }
+        spy.simulateDelegateOnKey = true
+        spy.simulateDelegateOnMain = true
+
+        // 1. Clicking while app is inactive removes .nonactivatingPanel, activates AND raises/focuses (without recursive orderFront).
+        spy.styleMask.insert(.nonactivatingPanel)
+        spy.events.removeAll()
+        spy.sendEvent(clickEvent(window: spy))
+        XCTAssertFalse(spy.styleMask.contains(.nonactivatingPanel))
+        XCTAssertEqual(activateCalls, 1)
+        XCTAssertEqual(spy.events, ["makeKeyAndOrderFront", "orderFrontRegardless", "makeMain"])
+
+        // 2. Clicking while app is ALREADY active (e.g. behind Ikesu main window) still raises/focuses without re-activating.
+        active = true
+        selfFrontmost = true
+        activateCalls = 0
+        spy.events.removeAll()
+        spy.sendEvent(clickEvent(window: spy))
+        XCTAssertFalse(spy.styleMask.contains(.nonactivatingPanel))
+        XCTAssertEqual(activateCalls, 0)
+        XCTAssertEqual(spy.events, ["makeKeyAndOrderFront", "orderFrontRegardless", "makeMain"])
+
+        // 3. windowDidBecomeKey / windowDidBecomeMain raise only when app is active and object matches panel.
+        let otherWindow = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+        active = false
+        spy.events.removeAll()
+        inbox.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: spy))
+        inbox.windowDidBecomeMain(Notification(name: NSWindow.didBecomeMainNotification, object: spy))
+        XCTAssertTrue(spy.events.isEmpty)
+
+        active = true
+        inbox.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: otherWindow))
+        inbox.windowDidBecomeMain(Notification(name: NSWindow.didBecomeMainNotification, object: otherWindow))
+        XCTAssertTrue(spy.events.isEmpty)
+
+        inbox.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: spy))
+        inbox.windowDidBecomeMain(Notification(name: NSWindow.didBecomeMainNotification, object: spy))
+        XCTAssertEqual(spy.events, ["orderFrontRegardless", "orderFrontRegardless"])
+
+        // windowDidResignKey immediately removes .nonactivatingPanel (ignores unrelated windows).
+        spy.styleMask.insert(.nonactivatingPanel)
+        inbox.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: otherWindow))
+        XCTAssertTrue(spy.styleMask.contains(.nonactivatingPanel))
+        inbox.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: spy))
+        XCTAssertFalse(spy.styleMask.contains(.nonactivatingPanel))
+
+        // 4. DialogController starts WITHOUT .nonactivatingPanel and WITH .managed, and obeys active-only ordering + resign key cleanup.
+        let standalone = try makeController(id: "standalone")
+        XCTAssertFalse(standalone.panel.styleMask.contains(.nonactivatingPanel))
+        XCTAssertTrue(standalone.panel.collectionBehavior.contains(.managed))
+        XCTAssertEqual(standalone.panel.level, .normal)
+        let standaloneSpy = SpyKeyPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        var standaloneActive = false
+        standaloneSpy.isAppActive = { standaloneActive }
+        standalone.panel = standaloneSpy
+        standaloneSpy.delegate = standalone
+        standalone.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: standaloneSpy))
+        standalone.windowDidBecomeMain(Notification(name: NSWindow.didBecomeMainNotification, object: standaloneSpy))
+        XCTAssertTrue(standaloneSpy.events.isEmpty)
+
+        // takeInput() while inactive temporarily inserts .nonactivatingPanel, orders front, and makes key.
+        standalone.takeInput()
+        XCTAssertTrue(standaloneSpy.styleMask.contains(.nonactivatingPanel))
+        XCTAssertEqual(standaloneSpy.events, ["orderFrontRegardless", "makeKey"])
+
+        // Resigning key clears .nonactivatingPanel immediately.
+        standalone.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: standaloneSpy))
+        XCTAssertFalse(standaloneSpy.styleMask.contains(.nonactivatingPanel))
+
+        standaloneSpy.events.removeAll()
+        standaloneActive = true
+        standalone.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: standaloneSpy))
+        standalone.windowDidBecomeMain(Notification(name: NSWindow.didBecomeMainNotification, object: standaloneSpy))
+        XCTAssertEqual(standaloneSpy.events, ["orderFrontRegardless", "orderFrontRegardless"])
+        standalone.close()
+
+        // 5. Already-open visible inbox placement rules.
+        active = false
+        selfFrontmost = false
+        activateCalls = 0
+        let c1 = try makeController(id: "1")
+        let c2 = try makeController(id: "2")
+        let c3 = try makeController(id: "3")
+        let c4 = try makeController(id: "4")
+
+        // Auto-open in front while inactive temporarily inserts .nonactivatingPanel, orders front, and makes key without activating NSApp.
+        spy.events.removeAll()
+        inbox.add(key: "1", controller: c1, selectIfEmpty: true, bringToFront: false, placement: nil)
+        spy.fakeVisible = true
+        XCTAssertEqual(activateCalls, 0)
+        XCTAssertTrue(spy.styleMask.contains(.nonactivatingPanel))
+        XCTAssertEqual(spy.events, ["orderFrontRegardless", "makeKey"])
+
+        // Resign key clears .nonactivatingPanel so Mission Control / All Applications treats the window as activating.
+        inbox.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: spy))
+        XCTAssertFalse(spy.styleMask.contains(.nonactivatingPanel))
+
+        // Covered inbox (`placement.behind == nil`) while already visible does NOT raise, steal key focus, or activate NSApp.
+        spy.events.removeAll()
+        inbox.add(
+            key: "2",
+            controller: c2,
+            selectIfEmpty: true,
+            bringToFront: false,
+            placement: PanelPlacement(behind: nil, reason: "all_panels_covered", openPanels: 1, coveredPanels: 1)
+        )
+        XCTAssertEqual(activateCalls, 0)
+        XCTAssertFalse(spy.styleMask.contains(.nonactivatingPanel))
+        XCTAssertTrue(spy.events.isEmpty)
+
+        // Background placement (`placement.behind != nil`) on already-visible inbox does NOT raise or steal key focus.
+        spy.events.removeAll()
+        inbox.add(
+            key: "3",
+            controller: c3,
+            selectIfEmpty: true,
+            bringToFront: false,
+            placement: PanelPlacement(behind: 99, reason: "panel_in_front", openPanels: 1, coveredPanels: 0)
+        )
+        XCTAssertFalse(spy.styleMask.contains(.nonactivatingPanel))
+        XCTAssertTrue(spy.events.isEmpty)
+
+        // Active presentInFrontWithoutActivating() clears .nonactivatingPanel and only orders front + makes key (never makeMain).
+        active = true
+        spy.styleMask.insert(.nonactivatingPanel)
+        spy.events.removeAll()
+        spy.presentInFrontWithoutActivating()
+        XCTAssertFalse(spy.styleMask.contains(.nonactivatingPanel))
+        XCTAssertEqual(spy.events, ["orderFrontRegardless", "makeKey"])
+        active = false
+
+        // Initial background placement (`placement.behind != nil`) does NOT leave .nonactivatingPanel set.
+        let bgSpy = SpyKeyPanel(
+            contentRect: NSRect(x: 0, y: 0, width: Look.width + DecisionInboxWindow.sidebarWidth, height: 600),
+            styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        bgSpy.isAppActive = { false }
+        let bgInbox = DecisionInboxWindow(panel: bgSpy)
+        let bgC = try makeController(id: "bg")
+        bgInbox.add(
+            key: "bg",
+            controller: bgC,
+            selectIfEmpty: true,
+            bringToFront: false,
+            placement: PanelPlacement(behind: 77, reason: "panel_in_front", openPanels: 1, coveredPanels: 0)
+        )
+        XCTAssertFalse(bgSpy.styleMask.contains(.nonactivatingPanel))
+        XCTAssertEqual(bgSpy.events, ["orderBelow:77"])
+        bgInbox.remove(key: "bg")
+        bgC.close()
+
+        // No placement passed on already-visible inbox does NOT raise or steal key focus.
+        spy.events.removeAll()
+        inbox.add(key: "4", controller: c4, selectIfEmpty: true, bringToFront: false, placement: nil)
+        XCTAssertTrue(spy.events.isEmpty)
+
+        // bringToFront removes .nonactivatingPanel and uses raiseAndFocus() (makeKeyAndOrderFront + orderFrontRegardless + makeMain).
+        spy.styleMask.insert(.nonactivatingPanel)
+        active = true
+        spy.events.removeAll()
+        inbox.bringToFront(selecting: "2")
+        XCTAssertFalse(spy.styleMask.contains(.nonactivatingPanel))
+        XCTAssertEqual(inbox.selectedKey, "2")
+        XCTAssertEqual(spy.events, ["makeKeyAndOrderFront", "orderFrontRegardless", "makeMain"])
+
+        for key in inbox.orderedKeys {
+            inbox.remove(key: key)
+        }
+        c1.close()
+        c2.close()
+        c3.close()
+        c4.close()
     }
 }

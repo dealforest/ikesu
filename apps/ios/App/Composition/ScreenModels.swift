@@ -25,14 +25,15 @@ import IkesuFeatures
         viewer.hasContent || native.shownID != nil || touch.menu != nil || touch.paneText != nil || (pickBusy?() ?? false)
     }
 
-    init(app: AppModel) {
+    /// probe: 動画の確かめ（試験では作り物を入れる。既定は本物）
+    init(app: AppModel, probe: any VideoProbing = AVVideoProbe()) {
         screen = ScreenModel(app: app)
         keys = ExtraKeysModel(app: app)
         input = InputLineModel(app: app, keys: keys)
         native = NativeUiModel(app: app)
         files = FileSendModel(app: app)
         panel = DecisionsPanelModel(app: app)
-        viewer = ViewerModel(app: app, probe: AVVideoProbe())
+        viewer = ViewerModel(app: app, probe: probe)
         voice = VoiceModel(app: app)
         touch = TerminalInteractionModel(app: app)
         settings = SettingsModel(app: app)

@@ -111,7 +111,7 @@ chmod +x ~/.config/ikesu/plugins/sidebar/*
 
 ## マシンの空き具合
 
-サイドバーに2台以上のマシンがあると、接続済みの各マシンの見出しの下に、CPU とメモリの使用率、ディスクの空き容量を表示します。NVIDIA の GPU があるマシンでは、GPU と VRAM の使用率も1枚ずつ表示します。インストールや設定は不要です。取れない値は `--` と表示します。
+サイドバーに2台以上のマシンがあると、接続済みの各マシンの見出しの下に、1分間のロードアベレージ、CPU とメモリの使用率、ディスクの空き容量（`残28G` の形）を表示します。サイドバーが狭いときは `L10 C80% M100% D 残28G` の短い表記に切り替わります。NVIDIA の GPU があるマシンでは、GPU と VRAM の使用率も1枚ずつ表示します。インストールや設定は不要です。取れない値は `--` と表示します。
 
 - 別の内容を出したいマシンには、`~/.config/ikesu/plugins/machine/<名前>.<数字><単位>[.<拡張子>]` に実行可能なスクリプトを置きます。出力の先頭4行までが、数字の代わりに表示されます。
 - 表示を消すには、次のように設定します。
@@ -153,8 +153,8 @@ Android のアプリで、ikesu の判断待ちを通知で受けて答え、PC 
 
 1. 中継の鍵を作る: `node -e 'console.log(require("crypto").randomBytes(32).toString("base64url"))'`
 2. ボタンを押し、`RELAY_KEY` の欄に鍵を貼って、デプロイする。
-3. PC で: `node apps/android/bridge/main.mjs relay-setup --url wss://ikesu-relay.<サブドメイン>.workers.dev --key <鍵>`
-4. スマホを登録する: `node apps/android/bridge/main.mjs pair --name <PC の名前>` の QR をアプリで読む。
+3. PC で: `ikesu bridge android relay-setup --url wss://ikesu-relay.<サブドメイン>.workers.dev --key <鍵>`
+4. スマホを登録する: `ikesu bridge android pair --name <PC の名前>` の QR をアプリで読む。
 
 詳しくは [apps/relay](apps/relay/README.md) と [apps/android](apps/android/README.md)。
 
@@ -318,7 +318,7 @@ ikesu は Go の実行ファイル1つ（`cmd/ikesu`）です。同じファイ�
 
 - 中継（`apps/relay`）は、`RELAY_KEY` で作った HMAC の証明を照合し、部屋ごとに bridge 1本とスマホ4台までをつなぎ、大きさと回数の上限を守らせます。Noise の鍵は持ちません。
 - bridge（`apps/android/bridge`）は `kazuph.android` プラグインが `ikesu run` のジョブとして起動します。判断待ちを見張り、スマホには、人がいると確かめるまで題名だけを送ります。
-- 登録: `bridge/main.mjs pair` が QR を出し（5分有効）、握手から作った同じ6桁がスマホと PC に出ます。スマホの鍵は権限（notify・answer・screen・input）と一緒に `devices.json` に入ります。
+- 登録: `ikesu bridge android pair` が QR を出し（5分有効）、握手から作った同じ6桁がスマホと PC に出ます。スマホの鍵は権限（notify・answer・screen・input）と一緒に `devices.json` に入ります。
 - 答えるときや PC の画面を使うときは、スマホが Android Keystore の鍵（顔・指紋が要る）で握手に署名します。これで10分の操作の時間が開き、操作のたびに延びます。5秒ごとの心拍で、古いキー入力を bridge が捨てます。
 - PC の画面: bridge は、スマホの大きさの PTY の中で入れ子の `ikesu` クライアントを動かします。設定の写しでサイドバーを隠し（F12 で出す）、`native_menus` を有効にします。`native_menus` の ikesu はメニューとダイアログを `OSC 7767` のエスケープシーケンスで知らせ、アプリはそれを Android の一覧とダイアログで出します。キー入力・タップ（SGR のマウス）・ファイルも同じ道で戻ります。
 - 詳しくは `apps/android/PROTOCOL.md`。
