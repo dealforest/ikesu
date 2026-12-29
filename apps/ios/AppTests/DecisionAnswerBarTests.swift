@@ -196,6 +196,84 @@ import IkesuFeatures
         }
     }
 
+    // MARK: U3: 回答の状態の1行（固定のバーと末尾の両方に、同じ部品）
+
+    /// 送信中: 状態の1行（「PC の返事を待っています」）が、固定と末尾の両方に1つずつ出る。ボタンの題は「送信中」
+    func testStatusLineWhileSendingInBothShapes() async throws {
+        for shape in shapes {
+            let (app, _, link, detail, voice) = try await openedDetail()
+            let window = try mountBody(app, detail, voice, height: shape.height)
+            defer { window.isHidden = true }
+            _ = await testMarkAppears("mark.decisions.answer.strong", in: window)
+            XCTAssertEqual(isPinned(window), shape.pinned, "\(shape.name): 形（前提。送る前に見る。選んだ内容の1行は送信中には出ない）")
+            detail.toggle(option: "o1")
+            detail.answer(voiceBusy: false)
+            try await waitFor { link.sent.contains { $0.string("type") == "answer" } }
+            let line = await testMarkAppears("mark.decisions.answerState", in: window)
+            XCTAssertEqual(line?.accessibilityLabel, "PC の返事を待っています", "\(shape.name): 送信中の文")
+            XCTAssertEqual(countOf("mark.decisions.answerState", in: window), 1, "\(shape.name): 状態の1行は1つ")
+            XCTAssertEqual(detail.answerLabel, "送信中", "\(shape.name): ボタンの題は送信中")
+        }
+    }
+
+    /// 失敗（下書きが残る）: 失敗の文・選んだ内容の1行・状態の1行（「書いた内容は残っています」）を、固定と末尾で見る（4通り）
+    func testStatusLineAfterFailureWithDraftInBothShapes() async throws {
+        for shape in shapes {
+            let (app, _, link, detail, voice) = try await openedDetail()
+            let window = try mountBody(app, detail, voice, height: shape.height)
+            defer { window.isHidden = true }
+            _ = await testMarkAppears("mark.decisions.answer.strong", in: window)
+            detail.toggle(option: "o1")
+            detail.answer(voiceBusy: false)
+            try await waitFor { link.sent.contains { $0.string("type") == "answer" } }
+            let sequence = try XCTUnwrap(link.sent.last { $0.string("type") == "answer" }?.string("sequence"))
+            link.emit(.message(jmsg("answer_result", ["sequence": .string(sequence), "status": .string("failed"), "message": .string("PC が拒否しました")])))
+            _ = await testMarkAppears("mark.decisions.failure", in: window)
+            let line = await testMarkAppears("mark.decisions.answerState", in: window)
+            XCTAssertEqual(line?.accessibilityLabel, "書いた内容は残っています", "\(shape.name): 下書きが残る時の文")
+            let summary = await testMarkAppears("mark.decisions.summary", in: window)
+            XCTAssertEqual(summary != nil, shape.pinned, "\(shape.name): 選んだ内容の1行は、固定の時だけ（前提の形）")
+        }
+    }
+
+    /// 状態の1行は、選んだ内容の1行と同じ高さ以下（送った後のバーが、選んだ時より高くならない）。固定の時だけ比べる
+    func testStatusLineNoTallerThanSummaryWhenPinned() async throws {
+        let (app, _, link, detail, voice) = try await openedDetail()
+        let window = try mountBody(app, detail, voice, height: CGFloat(AnswerBar.pinHeight))
+        defer { window.isHidden = true }
+        detail.toggle(option: "o1")
+        let summary = await testMarkAppears("mark.decisions.summary", in: window)
+        let before = try XCTUnwrap(frameNow("mark.decisions.summary", in: window))
+        detail.answer(voiceBusy: false)
+        try await waitFor { link.sent.contains { $0.string("type") == "answer" } }
+        _ = try XCTUnwrap(summary)
+        let line = await testMarkAppears("mark.decisions.answerState", in: window)
+        let after = try XCTUnwrap(frameNow("mark.decisions.answerState", in: window))
+        XCTAssertNotNil(line)
+        XCTAssertLessThanOrEqual(after.height, before.height + 1, "状態の1行が、選んだ内容の1行より高くならない（送った後のバー）")
+    }
+
+    /// 最大の文字: 状態の1行が折れても、2つのボタンは枠の中に入り、重ならない（末尾の形）
+    func testStatusLineAtLargestTextKeepsButtonsInFrame() async throws {
+        let (app, _, link, detail, voice) = try await openedDetail()
+        let window = try mountBody(app, detail, voice, height: 900, size: .accessibility5)
+        defer { window.isHidden = true }
+        _ = await testMarkAppears("mark.decisions.answer.strong", in: window)
+        detail.toggle(option: "o1")
+        detail.answer(voiceBusy: false)
+        try await waitFor { link.sent.contains { $0.string("type") == "answer" } }
+        _ = await testMarkAppears("mark.decisions.answerState", in: window)
+        let area = try XCTUnwrap(frameNow("test.area", in: window))
+        let answer = try XCTUnwrap(frameNow("mark.decisions.answer", in: window))
+        let later = try XCTUnwrap(frameNow("mark.decisions.later", in: window))
+        // 末尾は本文の中（スクロールの中）にあるので、縦は比べない。横に切れず、重ならない事を見る
+        XCTAssertGreaterThanOrEqual(answer.minX, area.minX - 0.5, "回答するが左で切れない")
+        XCTAssertLessThanOrEqual(answer.maxX, area.maxX + 0.5, "回答するが右で切れない")
+        XCTAssertGreaterThanOrEqual(later.minX, area.minX - 0.5, "あとでが左で切れない")
+        XCTAssertLessThanOrEqual(later.maxX, area.maxX + 0.5, "あとでが右で切れない")
+        XCTAssertFalse(answer.intersects(later), "2つのボタンは重ならない")
+    }
+
     // MARK: 大きさ: 44pt 以上（標準と最大の文字）
 
     /// 押せる大きさ: 「回答する」と「あとで」の枠を含めた高さが、下限（leastTouch）以上・46 以下。上の端と下の端は、そろう（1pt 以内）。
