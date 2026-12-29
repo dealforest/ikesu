@@ -175,6 +175,17 @@ final class KeyboardDismissE2ETests: E2ECase {
         return text.split(whereSeparator: { $0.isWhitespace }).first.flatMap { Int($0) }
     }
 
+    /// 行数が条件を満たす値を、読めた時点で返す（最大20秒。読んだ値をそのまま使い、もう一度読まない）
+    private func waitLowRows(where ok: (Int) -> Bool) -> Int? {
+        var found: Int?
+        _ = waitUntil(within: 20) {
+            guard let rows = self.lowRows(), ok(rows) else { return false }
+            found = rows
+            return true
+        }
+        return found
+    }
+
     /// (e) 上下に分けたペイン: キーボードが出ている時に、下のペインをなぞると、ホイールは下のペインだけに届く。閉じて大きさが変わった後の、2回目のなぞりも同じ
     func testSplitPaneWheelGoesToTheLowerPaneOnly() throws {
         let app = try startRegistered()
@@ -188,21 +199,21 @@ final class KeyboardDismissE2ETests: E2ECase {
         let lower = try XCTUnwrap(parts["lower"], "下のペインの番号が無い: \(split.out)")
         // ホイールを受けて、ファイルに書く（マウスの報告を開いて、cat が生の入力を受ける）
         try paneRun(upper, "stty -icanon -echo; printf '\\033[?1000h\\033[?1006h'; cat > ~/kb-up.txt")
-        // 下のペインは、PC の行数（stty size）を0.2秒ごとに ~/size-low.txt へ書く（cat の前に背景で動かす。cat の後では打てない）
-        try paneRun(lower, "stty -icanon -echo; printf '\\033[?1000h\\033[?1006h'; (while true; do stty size </dev/tty > ~/size-low.txt; sleep 0.2; done) & cat > ~/kb-low.txt")
+        // 下のペインは、PC の行数（stty size）を0.2秒ごとに ~/size-low.txt へ書く（600回で止まる。cat の前に背景で動かす。cat の後では打てない）
+        try paneRun(lower, "stty -icanon -echo; printf '\\033[?1000h\\033[?1006h'; (i=0; while [ $i -lt 600 ]; do stty size </dev/tty > ~/size-low.tmp && mv ~/size-low.tmp ~/size-low.txt; sleep 0.2; i=$((i+1)); done) & cat > ~/kb-low.txt")
         XCTAssertTrue(waitUntil(within: 20) { self.pcText("A", "kb-low.txt") != nil && self.pcText("A", "kb-up.txt") != nil },
                       "下と上のペインで cat が始まらない")
 
+        // キーボードを出す前の、PC の下のペインの行数
+        let rowsBeforeKeyboard = try XCTUnwrap(waitLowRows { _ in true }, "PC の下のペインの行数が読めない")
         let input = element(app, "screen.input")
         input.tap()
         input.typeText("keep")
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "キーボードが出ない")
         let terminal = element(app, "screen.terminal")
         let shownHeight = terminal.frame.height
-        // キーボードが出た後の、PC の下のペインの行数（大きさの送りが済むまで待ってから読む）
-        XCTAssertTrue(waitUntil(within: 20) { self.lowRows() != nil }, "PC の下のペインの行数が読めない")
-        Thread.sleep(forTimeInterval: 1.5)
-        let rowsShown = lowRows() ?? -1
+        // キーボードが出て、端末が縮んだ後の行数（縮んだ値が PC に届くまで待ってから読む。決まった時間では待たない）
+        let rowsShown = try XCTUnwrap(waitLowRows { $0 < rowsBeforeKeyboard }, "キーボードが出た後も、PC の下のペインの行数が減らない")
         photo("kb-e-0-before-drag")
 
         dragLowerPane(app, fromY: 0.8, distance: 200)
