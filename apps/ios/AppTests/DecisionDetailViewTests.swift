@@ -2851,12 +2851,12 @@ import IkesuFeatures
 
         linkA.emit(.message(jmsg("operate_expired")))
         try await waitFor { app.connections.sources["A"]?.auth == .headingsOnly }
+        XCTAssertNil(panel.detail, "鍵で詳細が閉じた（operate_expired の直後にモデルが閉じている）")
         XCTAssertEqual(panel.rows.first { $0.id == "A~d0" }?.locked, true, "鍵の後、A の行は鍵")
-        XCTAssertTrue(panel.detail?.locked ?? true, "鍵の後、詳細は鍵（閉じていれば、開き直した時に鍵）")
-        let started = ContinuousClock.now
         let gone = await testMarkDisappears("mark.decisions.outline.comment", in: window)
-        XCTAssertTrue(gone, "鍵の後、目次は消える（消えるまでの時間 \(ContinuousClock.now - started)）")
-        XCTAssertNil(panel.detail, "鍵で詳細が閉じた")
+        XCTAssertTrue(gone, "鍵の後、目次は消える")
+        let goneAndStays = await testMarkStaysAbsent("mark.decisions.outline.comment", for: .milliseconds(300), in: window)
+        XCTAssertTrue(goneAndStays, "消えた後も、目次は出ない（300ms の間）")
         XCTAssertEqual(app.answers.draft(for: "B~d1").imageIds, bIds, "対照: A の鍵で、B の下書きの写真は変わらない")
 
         app.unlockTapped()
