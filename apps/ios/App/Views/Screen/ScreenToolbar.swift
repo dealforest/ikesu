@@ -2,7 +2,7 @@ import SwiftUI
 import IkesuCore
 import IkesuFeatures
 
-/// PC の画面の上の帯（1行。高さ 48 固定）: ≡（F12）・PC 名（押すと PC 名の一覧）・スペース名（または、帯に出す状態）・ベル（判断待ちのパネル）。
+/// PC の画面の上の帯（1行。高さは 48。特に大きい文字では、中身に合わせて伸びる）: ≡（F12）・PC 名（押すと PC 名の一覧）・スペース名（または、帯に出す状態）・ベル（判断待ちのパネル）。
 /// 3つのボタンは、ガラスの丸の上に文字を置く。当たりは 44 の枠まで広げる（目印 mark.screen.hit.* で見る）。
 /// 識別子が先、目印が後（TestMark の決まり）。
 struct ScreenToolbar: View {
@@ -10,12 +10,26 @@ struct ScreenToolbar: View {
     let screen: ScreenModel
     /// 状態を帯に出すか（ScreenView が、帯の幅と文字の大きさで決める）
     let statusInBar: Bool
+    /// 帯の幅が 375 より狭いか（iPad の細い窓など）
+    let narrow: Bool
+    /// ベルを押した時（判断待ちのパネルの入口は DecisionsPanelModel.bellTapped() の1つ）
+    let onBell: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// 特に大きい文字の時だけ足す、絵だけのボタンの左右の余白（絵が、丸い地の縁に触れないように）
+    private var iconMargin: CGFloat { typeSize.isAccessibilitySize ? 8 : 0 }
+
+    /// 絵だけのボタン（≡・ベル）の大きさの上限。最大まで大きくすると、狭い幅で PC 名の幅が無くなる
+    static let iconLimit = DynamicTypeSize.accessibility2
+    /// 特に大きい文字の PC 名は、「…」で切る前に、ここまで縮める（最大の文字でも accessibility3 ほどの大きさが残る）
+    static let nameScale: CGFloat = 0.7
 
     var body: some View {
         GlassEffectContainer(spacing: 4) {
             HStack(spacing: 8) {
                 menuButton
                 machineButton
+                    .layoutPriority(typeSize.isAccessibilitySize ? 1 : 0)   // 特に大きい文字では、PC 名を先に広げる（スペース名と半分ずつだと「…」だけになる）
                 middle
                 bellButton
             }
@@ -23,7 +37,7 @@ struct ScreenToolbar: View {
         .font(.callout)
         .padding(.horizontal, 8)
         .padding(.vertical, 2)
-        .frame(height: 48)
+        .frame(minHeight: 48)   // 特に大きい文字では、中身に合わせて伸びる（固定すると、丸い地の上下が切れる）
     }
 
     /// 帯に状態を出している時だけ true（文は banner の時。placeholder は入力欄の案内なので、ここには出さない）
@@ -38,6 +52,7 @@ struct ScreenToolbar: View {
         } label: {
             Image(systemName: "line.3.horizontal")
                 .font(.title3)
+                .padding(.horizontal, iconMargin)
                 .frame(minWidth: 36, minHeight: 36)
                 .glassEffect(.regular.interactive(), in: .capsule)
                 .background(TestMark(id: "mark.screen.menu"))
@@ -45,7 +60,11 @@ struct ScreenToolbar: View {
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .fixedSize()   // PC 名が広がっても縮まない（縮むと、絵が丸い地からはみ出す）
+        .dynamicTypeSize(...Self.iconLimit)
         .accessibilityLabel("スペース一覧")
+        // 特に大きい文字の狭い幅では、スペース名が見えなくなる事がある。読み上げでは、ここで言う
+        .accessibilityValue(typeSize.isAccessibilitySize && !screen.spaceName.isEmpty ? "スペース \(screen.spaceName)" : "")
         .accessibilityIdentifier("screen.menu")
         .background(TestMark(id: "mark.screen.hit.menu"))
     }
@@ -60,9 +79,15 @@ struct ScreenToolbar: View {
             Button {
                 app.setMachineListShown(true)
             } label: {
-                let face = Text(shown)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                let face = ZStack {
+                    // 高さは、縮める前の1行で決める（名前の長さや件数の有無で帯の高さが変わると、端末の行の数まで変わるため）
+                    Text(verbatim: " ").accessibilityHidden(true)
+                    Text(shown)
+                        .lineLimit(1)
+                        .minimumScaleFactor(typeSize.isAccessibilitySize ? Self.nameScale : 1)
+                        // 特に大きい文字で狭い時に真ん中を省くと、始めも終わりも入らず「…」だけになる。ほかの時は、末尾の「▾」を残すために真ん中を省く
+                        .truncationMode(typeSize.isAccessibilitySize && narrow ? .tail : .middle)
+                }
                     .padding(.horizontal, 10)
                     .frame(minWidth: 36, minHeight: 36)   // 名前が1文字でも、指で押せる広さにする
                 // 帯に状態を出す間は、余白込みで 72pt まで（文とボタンの題の幅を残す）。ふだんは上限なし。
@@ -121,17 +146,17 @@ struct ScreenToolbar: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityLabel(screen.spaceName.isEmpty ? "" : "スペース \(screen.spaceName)")
             .accessibilityIdentifier("screen.space")
-            .background(TestMark(id: "mark.screen.space"))
+            .background(TestMark(id: "mark.screen.space", text: screen.spaceName))
     }
 
     /// ベル。件数は全部の PC の判断待ちの合計（0 のときは数字を出さない）
     private var bellButton: some View {
         Button {
-            app.setDecisionsShown(!app.ui.showDecisions)
+            onBell()
         } label: {
             HStack(spacing: 2) {
                 Image(systemName: "bell")
-                    .imageScale(.large)
+                    .imageScale(typeSize.isAccessibilitySize ? .medium : .large)   // 特に大きい文字では、文字の高さにそろえる
                 let count = screen.decisionCount
                 if count > 0 {
                     Text("\(count)")
@@ -141,7 +166,7 @@ struct ScreenToolbar: View {
                 }
             }
             .frame(minWidth: 36, minHeight: 36)
-            .padding(.horizontal, screen.decisionCount > 0 ? 10 : 0)   // 件数が無い時は、≡ と同じ丸
+            .padding(.horizontal, screen.decisionCount > 0 ? 10 : iconMargin)   // 件数が無い時は、≡ と同じ丸
             .glassEffect(.regular.interactive(), in: .capsule)
             .background(TestMark(id: "mark.screen.bell"))
             .frame(minWidth: 44, minHeight: 44)
@@ -149,7 +174,9 @@ struct ScreenToolbar: View {
         }
         .buttonStyle(.plain)
         .fixedSize()
+        .dynamicTypeSize(...Self.iconLimit)
         .accessibilityLabel("判断待ち")
+        .accessibilityValue(screen.decisionCount > 0 ? "\(screen.decisionCount)件" : "")   // 件数を読み上げる（数字の文字は、ラベルの中では読まれない）
         .accessibilityIdentifier("screen.bell")
         .background(TestMark(id: "mark.screen.hit.bell"))
     }

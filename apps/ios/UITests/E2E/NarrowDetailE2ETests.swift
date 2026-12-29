@@ -21,10 +21,8 @@ final class NarrowDetailE2ETests: E2ECase {
         try f.ask("s3-2")
         XCTAssertTrue(try f.waitForPending(title: first.title, pc: "A", within: 30), "判断待ち 1件目が list A に出ない")
         XCTAssertTrue(try f.waitForPending(title: second.title, pc: "A", within: 30), "判断待ち 2件目が list A に出ない")
-        let bell = element(app, "screen.bell")
         XCTAssertTrue(element(app, "mark.screen.accepts").waitForExistence(timeout: 30), "画面が次の入力を受けられない")
-        bell.tap()
-        XCTAssertTrue(element(app, "decisions.count").waitForExistence(timeout: 20), "判断待ちの一覧が開かない")
+        XCTAssertTrue(openDecisionList(app), "判断待ちの一覧が開かない")
 
         func openRow(_ title: String, _ marker: String) {
             let row = decisionRow(app, title: title)

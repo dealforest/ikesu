@@ -123,11 +123,14 @@ final class S15SettingsTests: E2ECase {
 
         // 11: approve に進め、断られるのを待つ → 帯が「この PC に登録された鍵と合いません」、詳細は閉じて一覧に戻る
         try f.setBiometry(.approve)
-        let banner = app.descendants(matching: .any)["decisions.banner"]
+        // 帯は、詳細と一覧の両方に付く（移る途中は2つ同時にある）。探すのは最初の1つ。二重に残る事は、下で一覧に戻った後にちょうど1つを見る
+        let banner = app.descendants(matching: .any).matching(identifier: "decisions.banner").firstMatch
         XCTAssertTrue(waitUntil(within: 60) { banner.exists && banner.isHittable && banner.label.contains("この PC に登録された鍵と合いません") },
                       "断られた帯が出ない: \(banner.exists ? banner.label : "（無い）")")
         XCTAssertTrue(waitUntil(within: 10) { count.exists && count.label.hasSuffix(" 1 件") && rowA2.exists },
                       "断られた後、一覧に戻らない（件数・A の見出し）")
+        let bannerAll = app.descendants(matching: .any).matching(identifier: "decisions.banner")
+        XCTAssertTrue(waitUntil(within: 10) { bannerAll.count == 1 }, "一覧に戻った後、帯（decisions.banner）がちょうど1つでない（今: \(bannerAll.count)）")
 
         // 12: A を開き直し、鍵の表示のまま（本文は無い）
         decisionRow(app, title: "S15 A の見出し").tap()
@@ -165,10 +168,7 @@ final class S15SettingsTests: E2ECase {
     private func openDecisionsListOnly(_ app: XCUIApplication) {
         let count = app.descendants(matching: .any)["decisions.count"]
         if count.exists { return }
-        let bell = app.descendants(matching: .any)["screen.bell"]
-        XCTAssertTrue(bell.waitForExistence(timeout: 15), "ベル（screen.bell）が無い")
-        bell.tap()
-        XCTAssertTrue(waitHittable(app.descendants(matching: .any)["decisions.count"], timeout: 30), "判断待ちの一覧が開かない")
+        XCTAssertTrue(openDecisionList(app), "判断待ちの一覧が開かない")
     }
 
     /// 詳細 →「戻る」→ 一覧（一覧に戻る）
