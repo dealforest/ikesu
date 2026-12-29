@@ -31,8 +31,10 @@ struct NoticeStackLayout: Layout {
         let notice: LayoutSubview? = subviews.count == 2 ? subviews[1] : nil
         if let notice {
             let ideal = notice.sizeThatFits(ProposedViewSize(width: contentWidth, height: nil)).height
+            // いちばん小さい形（知らせは1行）が入るかで縁を決める。全文で決めると、長い知らせの時に縁が 0 になり、下の段にくっつく
+            let least = notice.sizeThatFits(ProposedViewSize(width: contentWidth, height: 0)).height
             if ideal > 0 {
-                vInset = max(0, min(Self.inset, (height - ideal) / 2))
+                vInset = max(0, min(Self.inset, (height - least) / 2))
                 noticeTotal = min(ideal + 2 * vInset, height)
             }
         }
