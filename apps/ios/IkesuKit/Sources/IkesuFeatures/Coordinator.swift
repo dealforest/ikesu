@@ -7,6 +7,8 @@ import IkesuLink
     unowned let app: AppModel
     /// 直前の片付け（sweep）で、回答の送信待ちを捨てた数・再接続待ちに変わった数（E12 の文・E19 の知らせが読む）
     private(set) var lastCount = 0
+    /// PC ごとに、その接続で前に見た判断の id（新しい質問の知らせに使う）。切れた・つないだ直後は消し、最初の一覧は基準を入れるだけで知らせない
+    private var seen: [String: Set<String>] = [:]
 
     init(app: AppModel) { self.app = app }
 
@@ -14,6 +16,7 @@ import IkesuLink
     func handle(_ event: ConnectionEvent) {
         switch event {
         case .handshakeDone(let source):
+            seen[source] = nil   // つないだ直後の最初の一覧は、基準を入れるだけ（知らせない）
             let viewed = source == app.screen.source
             let suppressed = app.connections.sources[source]?.autoUnlockSuppressed ?? false
             if viewed && !suppressed {
@@ -38,6 +41,24 @@ import IkesuLink
         case .decisionsChanged(let source):
             if reconcileEnded(source) > 0 { app.showToast(AnswerOutcome.endedUnknown.toast ?? "") }
             for o in app.decisionsObservers { o.decisionsOrAnswersChanged(result: nil) }
+            noteArrivals(source: source)
+        }
+    }
+
+    /// 一覧が変わった時、その PC で新しく来た質問を数えて、知らせを出す。`seen` は、出す・出さないに関わらず入れ替える
+    private func noteArrivals(source: String) {
+        let items = app.store.items.filter { $0.source == source }
+        let now = Set(items.map(\.id))
+        let before = seen[source]
+        seen[source] = now
+        guard let before else { return }   // 基準が無い（つないだ直後・切れた後）: 基準を入れるだけ
+        let fresh = items.filter { !before.contains($0.id) && $0.notify && app.answers.submittedDecision(for: $0.id) == nil }
+        guard !fresh.isEmpty, app.arrivalAllowed else { return }   // 出せない時は、覚えずに捨てる
+        if fresh.count == 1, let one = fresh.first {
+            let heading = DecisionPresentation.decisionHeading(title: one.raw.string("raw_title"), body: one.raw.string("raw_body"), kind: one.raw.string("kind"))
+            app.showArrival(source: source, id: one.id, count: 1, heading: heading)
+        } else {
+            app.showArrival(source: source, id: nil, count: fresh.count, heading: "")
         }
     }
 
@@ -45,11 +66,14 @@ import IkesuLink
     func sweep(_ scope: SweepScope) {
         switch scope {
         case .transportLost(let source):   // ①
+            seen[source] = nil   // 切れた後のつなぎ直しは、始めから基準を入れる（切れている間に増えた分を知らせない）
             lastCount = app.answers.awaitReconnect(source: source)
             app.media.transportLost(source: source)
             app.screen.sweep(scope)
             for s in app.sweepers { s.sweep(scope) }
         case .machine(let source, let reason):   // ②（②4 の順: 回答 → 取得 → 画面 → 登録された片付け）
+            seen[source] = nil   // 鍵がかかった・登録を外した PC は、つなぎ直した後の最初の一覧を基準にする
+            if app.ui.arrival?.source == source { app.dropArrival() }   // その PC の知らせは消す（ほかの PC の分は残す）
             switch reason {
             case .revoked, .machineRemoved, .operateRejected, .prepareFailed:
                 lastCount = app.answers.discardAll(source: source)
@@ -69,6 +93,8 @@ import IkesuLink
             for s in app.sweepers { s.sweep(.all) }
             app.setMachineListShown(false)
             app.dropToast()
+            app.dropArrival()
+            seen = [:]   // 全部の PC の基準を消す（消した後の最初の一覧は、基準を入れるだけ）
             lastCount = 0
         }
     }

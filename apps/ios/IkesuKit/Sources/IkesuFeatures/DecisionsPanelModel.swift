@@ -91,6 +91,15 @@ import IkesuLink
         closeDetail()
     }
     /// パネルから設定を開く: closeDetail() → app.openSettings()
+    /// 新しい質問の知らせの行を押した。押した時の知らせが今のものと同じで、今も出してよく、画面が塞がっていない時だけ開く（ベルの道は通らない）
+    public func openFromArrival(serial: Int, blocked: Bool) {
+        guard let arrival = app.ui.arrival, arrival.serial == serial else { return }   // 押しかけた間に別の知らせに替わった
+        guard app.arrivalAllowed, !blocked else { return }
+        app.dropArrival()
+        app.setDecisionsShown(true)   // 1回だけ
+        if let id = arrival.id { open(id: id) }   // 消えていれば、一覧のまま（open(id:) が何もしない）
+    }
+
     public func openSettings() {
         closeDetail()
         app.openSettings()

@@ -35,6 +35,8 @@ import IkesuLink
     @ObservationIgnored private var toastLines: [String] = []   // 今出している知らせの行（同じ文かは、この配列で比べる）
     @ObservationIgnored private var pendingToasts: [String] = []   // 裏にいる間に出そうとした知らせ（前面へ戻った時に、1つにまとめて出す）
     @ObservationIgnored private var toastTask: Task<Void, Never>?
+    @ObservationIgnored private var arrivalTask: Task<Void, Never>?   // 新しい質問の知らせの5秒
+    @ObservationIgnored private var arrivalCount = 0                  // 出した数（消した後も戻さない）
     @ObservationIgnored private var sinceToast: (@Sendable () -> Duration)?   // 前の知らせからの経過（1秒以内なら、次の知らせは改行で足す。消した後は、足す相手の行が無いので、置き換えと同じになる）
     @ObservationIgnored private var hourlyPrune: Task<Void, Never>?
 
@@ -214,6 +216,7 @@ import IkesuLink
     func enterBackground() {
         inBackground = true
         dropToast()
+        dropArrival()   // 新しい質問の知らせは覚えない（戻っても出さない）
     }
 
     /// 前面へ戻った（認証の印・つなぐ の後に、Lifecycle が呼ぶ）: 覚えた知らせを1件ずつ並べて、まとめて出す。並べた後の1秒以内に同じ文が来ても、足さない
@@ -244,6 +247,7 @@ import IkesuLink
         next.showMachines = false
         next.showSettings = true
         ui = next
+        dropArrival()   // 設定を開いた時は、新しい質問の知らせも消す
         if wasShown { for o in decisionsObservers { o.panelShownChanged(false) } }
     }
     /// 設定を閉じる、ただ1つの入口（設定のシートが閉じた知らせ・登録が終わった時 = PairingModel から呼ぶ）
@@ -253,7 +257,34 @@ import IkesuLink
         guard ui.showDecisions != on else { return }
         ui.showDecisions = on
         for o in decisionsObservers { o.panelShownChanged(on) }
-        if on { unlock.userTapped() }
+        if on { dropArrival(); unlock.userTapped() }   // パネルを開いた時は、新しい質問の知らせも消す
+    }
+
+    // MARK: 新しい質問の知らせ（設計 6.7。出す・押す条件は arrivalAllowed と DecisionsPanelModel.openFromArrival）
+
+    /// 新しい質問の知らせを出す（5秒。showToast と同じ時計の作り）。出してよいかは、呼ぶ前に arrivalAllowed で見る
+    func showArrival(source: String, id: String?, count: Int, heading: String) {
+        arrivalCount += 1   // 消した後も戻さない（古い番号を使い回さない）
+        ui.arrival = Arrival(serial: arrivalCount, source: source, id: id, count: count, heading: heading)
+        arrivalTask?.cancel()
+        let end = deadlineSleep(deps.clock, after: .seconds(5))
+        arrivalTask = Task { [weak self] in
+            do { try await end() } catch { return }   // 取り消された（次の知らせ・消した）
+            guard !Task.isCancelled else { return }
+            self?.dropArrival()
+        }
+    }
+
+    /// 新しい質問の知らせを消す（時計も取り消す）。裏へ回った時・片付け ②（その PC の分）・③・パネル・設定を開いた時・押した時に使う
+    func dropArrival() {
+        arrivalTask?.cancel()
+        arrivalTask = nil
+        ui.arrival = nil
+    }
+
+    /// 新しい質問の知らせを出してよい状況か。出す時と、押した時の両方で見る（裏・広いパネル・覆いの間は出さない。覚えない）
+    var arrivalAllowed: Bool {
+        !inBackground && !ui.showDecisions && overlayHost == .root
     }
     public var overlayHost: OverlayHost {
         OverlayHost.resolve(showSettings: ui.showSettings, pickerShown: ui.pickerShown, showDecisions: ui.showDecisions,
