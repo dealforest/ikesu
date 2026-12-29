@@ -131,4 +131,64 @@ final class ArrivalTests: XCTestCase {
         app.coordinator.sweep(.machine(source: "A", reason: .revoked))
         XCTAssertNil(app.ui.arrival, "② で、その PC の知らせは消える")
     }
+
+    // MARK: 基準のやり直し（つなぎ直し・② の後の最初の一覧は、知らせない）
+
+    @MainActor func testReconnectFirstListOnlySetsTheBaseline() async throws {
+        let (app, _, a) = try await baselineA()
+        app.coordinator.handle(.transportLost(source: "A"))   // 切れた
+        try await deliver(a, app, [(id: "x1", notify: nil), (id: "x2", notify: nil)])
+        XCTAssertNil(app.ui.arrival, "切れている間に増えた分は、つなぎ直した後の最初の一覧で知らせない")
+    }
+
+    @MainActor func testHandshakeDoneFirstListOnlySetsTheBaseline() async throws {
+        let (app, _, a) = try await baselineA()
+        app.coordinator.handle(.handshakeDone(source: "A"))
+        try await deliver(a, app, [(id: "x1", notify: nil), (id: "x2", notify: nil)])
+        XCTAssertNil(app.ui.arrival, "つないだ直後の最初の一覧は、基準を入れるだけ")
+    }
+
+    @MainActor func testLockedMachineFirstListOnlySetsTheBaseline() async throws {
+        let (app, _, a) = try await baselineA()
+        app.coordinator.sweep(.machine(source: "A", reason: .revoked))   // ②: つながったまま鍵がかかった
+        try await deliver(a, app, [(id: "x1", notify: nil), (id: "x2", notify: nil)])
+        XCTAssertNil(app.ui.arrival, "② の後の最初の一覧（鍵の間に増えた分）は、知らせない")
+    }
+
+    // MARK: 押す（つづき）
+
+    @MainActor func testPressWithThePanelAlreadyOpenDoesNothing() async throws {
+        let (app, _, a) = try await baselineA()
+        try await deliver(a, app, [(id: "x1", notify: nil), (id: "x2", notify: nil)])
+        let serial = try XCTUnwrap(app.ui.arrival?.serial)
+        app.ui.showDecisions = true   // パネルはもう出ている（知らせは出し直さない）
+        let panel = DecisionsPanelModel(app: app)
+        panel.openFromArrival(serial: serial, blocked: false)
+        XCTAssertNil(panel.detail, "パネルがもう出ている時は、押しても詳細へ移らない")
+    }
+
+    @MainActor func testPressAfterTheArrivedQuestionIsGoneOpensTheListNotAnotherQuestion() async throws {
+        let (app, _, a) = try await baselineA()
+        try await deliver(a, app, [(id: "x1", notify: nil), (id: "x2", notify: nil)])   // 知らせ: x2
+        let serial = try XCTUnwrap(app.ui.arrival?.serial)
+        // 新しい知らせを出さずに、一覧を「x3 だけ（知らせない）」にする。x2 は消える
+        try await deliver(a, app, [(id: "x1", notify: nil), (id: "x3", notify: false)])
+        XCTAssertEqual(app.ui.arrival?.serial, serial, "前提: 知らせは替わっていない")
+        let panel = DecisionsPanelModel(app: app)
+        panel.openFromArrival(serial: serial, blocked: false)
+        XCTAssertTrue(app.ui.showDecisions, "パネルは開く")
+        XCTAssertNil(panel.detail, "知らせの質問は消えたので、一覧を開く（ほかの質問 x3 は開かない）")
+    }
+
+    // MARK: 番号
+
+    @MainActor func testSerialGrowsAfterTheArrivalIsDropped() async throws {
+        let (app, _, a) = try await baselineA()
+        try await deliver(a, app, [(id: "x1", notify: nil), (id: "x2", notify: nil)])
+        let first = try XCTUnwrap(app.ui.arrival?.serial)
+        app.coordinator.sweep(.all)   // ③: 基準からやり直す（この次の一覧は基準だけ）
+        try await deliver(a, app, [(id: "x1", notify: nil), (id: "x2", notify: nil)])
+        try await deliver(a, app, [(id: "x1", notify: nil), (id: "x2", notify: nil), (id: "x3", notify: nil)])
+        XCTAssertGreaterThan(try XCTUnwrap(app.ui.arrival?.serial), first, "消した後も番号は戻さない")
+    }
 }
