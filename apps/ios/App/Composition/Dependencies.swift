@@ -92,10 +92,16 @@ enum Live {
         #endif
 
         let reminders: any ReminderScheduling = LocalNotifications.shared
+        var machinesStore: any MachinePersisting = MachineFileStore(url: files.machinesFile)
+        #if IKESU_TEST_HOOKS && targetEnvironment(simulator)
+        if let dir = TestHooks.directory {
+            machinesStore = HookMachineStore(inner: machinesStore, flag: dir.appendingPathComponent("machines.save.fail"))
+        }
+        #endif
         return Dependencies(
             secrets: secrets,
             operateKey: operate,
-            machines: MachineFileStore(url: files.machinesFile),
+            machines: machinesStore,
             preferences: UserDefaultsAdapter(),
             path: NWPathMonitorAdapter(),
             background: UIApplicationBackgroundTask(),
