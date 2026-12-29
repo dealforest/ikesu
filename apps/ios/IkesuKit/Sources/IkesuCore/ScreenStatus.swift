@@ -33,7 +33,7 @@ public enum ScreenStatus {
         public let place: Place
         public let text: String
         public let button: Button
-        public let inputEnabled: Bool   // 入力欄と送信を使えるか（**表の行ごとに、文・ボタンと一緒に決まる**。false は 3 の行 = 登録を外された、だけ）
+        public let inputEnabled: Bool   // 入力欄と送信を使えるか（**表の行ごとに、文・ボタンと一緒に決まる**。false は 1 の行 = PC が1台も無い（手順が隠れないように）と、3 の行 = 登録を外された、だけ）
         public let extra: Extra?
         public init(place: Place, text: String, button: Button, inputEnabled: Bool, extra: Extra? = nil) {
             self.place = place
@@ -46,7 +46,8 @@ public enum ScreenStatus {
     public static func resolve(_ input: Input) -> Result? {
         // 1: PC が1台も無い
         if input.machineName == nil {
-            return Result(place: .center, text: "PC が登録されていません。設定で、PC を登録してください。", button: .openSettings, inputEnabled: true, extra: .pairingSteps)
+            // 入力欄は無効（押すとキーボードが出て、手順が隠れる。PC を登録すると、有効に戻る）
+            return Result(place: .center, text: "PC が登録されていません。設定で、PC を登録してください。", button: .openSettings, inputEnabled: false, extra: .pairingSteps)
         }
         // 2: 鍵の作り直しに失敗したまま
         if input.keyError {

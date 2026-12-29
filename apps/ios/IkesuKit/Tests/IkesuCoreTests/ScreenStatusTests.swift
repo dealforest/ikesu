@@ -15,7 +15,8 @@ final class ScreenStatusTests: XCTestCase {
 
     func testRow01_noMachineShowsCenterWithSettingsButton() {
         let r = ScreenStatus.resolve(input(machine: nil, auth: .disconnected))
-        XCTAssertEqual(r, ScreenStatus.Result(place: .center, text: "PC が登録されていません。設定で、PC を登録してください。", button: .openSettings, inputEnabled: true, extra: .pairingSteps))
+        // 入力欄は無効（手順が隠れないように。行 3 と同じ扱い）
+        XCTAssertEqual(r, ScreenStatus.Result(place: .center, text: "PC が登録されていません。設定で、PC を登録してください。", button: .openSettings, inputEnabled: false, extra: .pairingSteps))
     }
 
     /// U5: 0台の行だけが手順を足す。文とボタンは今のまま
@@ -173,13 +174,15 @@ final class ScreenStatusTests: XCTestCase {
     /// 入力欄の無効は、3 の行だけ（ほかの全部の行と、何も出していない時は true）
     func testInputEnabledIsFalseOnlyForRow03() {
         let cases: [ScreenStatus.Input] = [
-            input(machine: nil), input(keyError: true), input(lost: .unauthorized), input(lost: .setupFailed),
+            input(keyError: true), input(lost: .unauthorized), input(lost: .setupFailed),
             input(displayable: false), input(auth: .disconnected, lastScreen: true), input(auth: .disconnected),
             input(auth: .headingsOnly, lastScreen: true), input(auth: .headingsOnly), input(manual: true), input(opening: true),
         ]
         for c in cases {
             XCTAssertEqual(ScreenStatus.resolve(c)?.inputEnabled, true, "\(c)")
         }
+        // 1 の行（PC が1台も無い）は、入力欄を無効にする（手順が隠れないように）
+        XCTAssertEqual(ScreenStatus.resolve(input(machine: nil, auth: .disconnected))?.inputEnabled, false)
         XCTAssertNil(ScreenStatus.resolve(input(canInput: true)))
     }
 
