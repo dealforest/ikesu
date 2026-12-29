@@ -2811,7 +2811,7 @@ import IkesuFeatures
         XCTAssertTrue(none, "2種類・部品8つ未満は、目次を出さない")
     }
 
-    /// 押すと、そこへ飛ぶ: コメントの見出しは最初は下にあって見えず、「コメント」を押すと、回答のバーと覆いを除いた見えている範囲に丸ごと入る
+    /// 押すと、そこへ飛ぶ: コメントの見出しは最初は下にあって見えず、「コメント」を押すと、上下の余白（調整されたインセット。下の回答のバーの高さを含む）を除いた見えている範囲に丸ごと入る
     func testOutlineCommentButtonScrollsTheCommentHeadingFullyIntoView() async throws {
         let (app, _, _, panel, voice) = try await fixture([longItem("d0")])
         panel.open(id: app.store.items[0].id)
@@ -2834,25 +2834,42 @@ import IkesuFeatures
         XCTAssertTrue(inside, "押した後は、コメントの見出しが丸ごと見えている範囲に入る")
     }
 
-    /// 鍵がかかると目次は消え、その直後は出ない。認証し直して新しい一覧（鍵が無い）を受けると、また出る（計画 0.4 の 5）
-    func testOutlineGoesAwayWhenLockedAndComesBackAfterNewList() async throws {
-        let open = longItem("d0")
-        guard case .object(var lockedFields) = open else { return XCTFail("前提: 項目は object") }
-        lockedFields["locked"] = .bool(true)
-        let (app, _, link, panel, voice) = try await fixture([open])
-        panel.open(id: app.store.items[0].id)
+    /// 本物の鍵（operate_expired → 認証し直す → operate_ok → 新しい一覧）で、目次は消えて戻る。PC B の下書きは残る（計画 0.4 の 5）
+    func testOutlineFollowsRealLockAndReauthAndKeepsPCBDraft() async throws {
+        let (app, w, linkA, panel, voice) = try await fixture([longItem("d0", media: true)])
+        let linkB = try await addOperable(app, w, machineOf("B"))
+        linkB.emit(.message(jmsg("snapshot", ["decisions": .array([longItem("d1")])])))
+        try await waitFor { app.store.items.count == 2 }
+        app.answers.setDraft(Draft(options: ["o1"], images: [Data([1, 2, 3])]), for: "B~d1")
+        XCTAssertTrue(app.answers.hasUnsentDraft(for: "B~d1"), "前提: B に下書きがある")
+        let bIds = app.answers.draft(for: "B~d1").imageIds
+        panel.open(id: "A~d0")
         let window = try mountForTest(DecisionsPanel(app: app, panel: panel, voice: voice).frame(width: 380, height: 800))
         defer { window.isHidden = true }
-        let before = await testMarkAppears("mark.decisions.outline.comment", in: window)
-        XCTAssertNotNil(before, "前提: 目次が出ている")
-        link.emit(.message(jmsg("snapshot", ["decisions": .array([.object(lockedFields)])])))
-        let locked = await testMarkAppears("mark.decisions.locked", in: window)
-        XCTAssertNotNil(locked, "前提: 鍵の知らせが出ている")
-        let goneAtOnce = await testMarkStaysAbsent("mark.decisions.outline.comment", for: .milliseconds(300), in: window)
-        XCTAssertTrue(goneAtOnce, "鍵がかかった直後から、目次は出ない")
-        link.emit(.message(jmsg("snapshot", ["decisions": .array([open])])))
+        let shownFirst = await testMarkAppears("mark.decisions.outline.comment", in: window)
+        XCTAssertNotNil(shownFirst, "前提: 目次が出ている")
+
+        linkA.emit(.message(jmsg("operate_expired")))
+        try await waitFor { app.connections.sources["A"]?.auth == .headingsOnly }
+        XCTAssertEqual(panel.rows.first { $0.id == "A~d0" }?.locked, true, "鍵の後、A の行は鍵")
+        XCTAssertTrue(panel.detail?.locked ?? true, "鍵の後、詳細は鍵（閉じていれば、開き直した時に鍵）")
+        let started = ContinuousClock.now
+        let gone = await testMarkDisappears("mark.decisions.outline.comment", in: window)
+        XCTAssertTrue(gone, "鍵の後、目次は消える（消えるまでの時間 \(ContinuousClock.now - started)）")
+        XCTAssertNil(panel.detail, "鍵で詳細が閉じた")
+        XCTAssertEqual(app.answers.draft(for: "B~d1").imageIds, bIds, "対照: A の鍵で、B の下書きの写真は変わらない")
+
+        app.unlockTapped()
+        try await waitFor { app.connections.sources["A"]?.auth == .awaitingOperateOK }
+        linkA.emit(.message(jmsg("operate_ok")))
+        try await waitFor { app.connections.sources["A"]?.auth == .operable }
+        linkA.emit(.message(jmsg("snapshot", ["decisions": .array([longItem("d0", media: true)])])))
+        try await waitFor { panel.rows.first { $0.id == "A~d0" }?.locked == false }
+        if panel.detail == nil { panel.open(id: "A~d0") }   // 鍵で詳細が閉じていたら、開き直す
         let back = await testMarkAppears("mark.decisions.outline.comment", in: window)
-        XCTAssertNotNil(back, "新しい一覧（鍵が無い）を受けたら、目次がまた出る")
+        XCTAssertNotNil(back, "認証し直して新しい一覧（鍵なし）を受けたら、目次がまた出る")
+        XCTAssertTrue(app.answers.hasUnsentDraft(for: "B~d1"), "対照: B の下書きは残る")
+        XCTAssertEqual(app.answers.draft(for: "B~d1").imageIds, bIds)
     }
 
     /// 並べて入る時は横に並び、最大の文字では1つずつ縦に並ぶ（OutlineFlowLayout。入らなければ次の行へ折り返す）。目印の上端で比べる
