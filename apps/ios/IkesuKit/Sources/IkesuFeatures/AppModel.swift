@@ -260,6 +260,7 @@ import IkesuLink
         next.showDecisions = false
         next.showMachines = false
         next.machinePopupShown = false
+        next.machineConfirmFor = nil
         next.showSettings = true
         ui = next
         dropArrival()   // 設定を開いた時は、新しい質問の知らせも消す
@@ -379,18 +380,20 @@ import IkesuLink
     }
     public func setMachineListShown(_ on: Bool) {
         if on { ui.machinePopupShown = false }   // 一覧を開いたら、小さな一覧は閉じる（同時に2つは出さない）
+        if !on { ui.machineConfirmFor = nil }    // 一覧を閉じたら、残っている確かめの受け渡しも消す（次に開いた一覧へ持ち越さない）
         ui.showMachines = on
     }
 
     /// 帯の PC 名の長押し（と、支援機能の「PC を切り替える」）。PC が2台以上で、ほかに何も出ていない時だけ小さな一覧を出す。1台・0台の時は、短く押した時と同じ（一覧を開く）
     public func openMachinePopup() {
         guard machines.count >= 2 else { return setMachineListShown(true) }
-        guard overlayHost == .root, !ui.showDecisions, !ui.showMachines, !(frontBusy?() ?? false) else { return }
+        // 横に並ぶパネルは PC の画面を隠さないので、出している時も開く。狭い幅のシートは overlayHost が .root でないので開かない
+        guard overlayHost == .root, !ui.showMachines, !(frontBusy?() ?? false) else { return }
         ui.machinePopupShown = true
         dropArrival()   // 小さな一覧を出した時は、新しい質問の知らせも消す（出している間は、知らせを出さない）
     }
     /// 小さな一覧を閉じる。閉じる条件の入口（外を押した・Esc・選んだ・一覧や設定やパネルや画像などが開いた・PC が2台を切った・回転・裏へ回った）
-    public func closeMachinePopup() { ui.machinePopupShown = false }
+    public func closeMachinePopup() { if ui.machinePopupShown { ui.machinePopupShown = false } }
     /// 小さな一覧で行を押した。今見ている PC なら閉じるだけ。打ちかけの文字か声が残っていれば（needsConfirm）替えずに、一覧を、その PC の確かめから開く。残っていなければそのまま替える
     public func choosePopupMachine(id: String, needsConfirm: Bool) {
         ui.machinePopupShown = false
