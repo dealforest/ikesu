@@ -28,8 +28,10 @@ extension ScreenView {
             NoticeStackLayout {
                 lowerLines
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .clipped()   // 残りの高さが 0 の時は、途中の文字と進みを描かない（端末の上へはみ出さない）
                     .dynamicTypeSize(lowArea ? ...DynamicTypeSize.accessibility1 : ...DynamicTypeSize.accessibility5)
-                NoticeLayer(app: app, host: .root, lowArea: lowArea, wide: terminalWidth >= 600)
+                NoticeLayer(app: app, host: .root, lowArea: lowArea, wide: terminalWidth >= 600,
+                            tight: terminalHeight > 0 && terminalHeight < 100)
             }
         }
     }

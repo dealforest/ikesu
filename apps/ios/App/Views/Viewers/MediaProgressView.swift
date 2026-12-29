@@ -7,6 +7,8 @@ import IkesuFeatures
 struct MediaProgressView: View {
     let app: AppModel
     var row = false
+    /// 端末がとても低い時（100pt 未満）。上下の余白を 0 にし、ボタンの 44pt だけにする
+    var tight = false
     var body: some View {
         if case .fetching(let origin, let received, let total) = app.media.state {
             AnyLayout(row ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 4))) {
@@ -35,7 +37,7 @@ struct MediaProgressView: View {
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, row ? 6 : 12)
+            .padding(.vertical, tight ? 0 : (row ? 6 : 12))
             .noticeSurface()
             .contentShape(.rect)
             .onTapGesture { }   // 面を押しても、下の端末（PC）へ届けない（端末の上に出る時）

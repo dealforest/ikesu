@@ -10,12 +10,16 @@ struct NoticeLayer: View {
     let host: OverlayHost
     var lowArea = false
     var wide = false
+    /// 端末がとても低い（100pt 未満）。取得中を1行にして上下の余白を 0 にし、幅が 600 未満で取得中が出ている時は、知らせを描かない（取得中を優先する）
+    var tight = false
     var body: some View {
         if app.overlayHost == host {
-            let row = lowArea && wide
+            let row = lowArea && (wide || tight)
+            let fetching: Bool = { if case .fetching = app.media.state { return true } else { return false } }()
+            let showToast = !(tight && !wide && fetching)
             AnyLayout(row ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 8))) {
-                MediaProgressView(app: app, row: row)
-                ToastView(app: app, passesTouches: host != .root)
+                MediaProgressView(app: app, row: row, tight: tight)
+                if showToast { ToastView(app: app, passesTouches: host != .root) }
             }
             .dynamicTypeSize(lowArea ? ...DynamicTypeSize.accessibility1 : ...DynamicTypeSize.accessibility5)
         }
