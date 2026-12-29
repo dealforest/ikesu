@@ -53,8 +53,6 @@ targets:
     platform: iOS
     sources:
       - path: AppTests
-      # 試験用の差し込みの判断（UIKit に触れない。配布の検査は App/TestHooks を外す）
-      - path: App/TestHooks/AnimStartDedupe.swift
       # 偽物と始まりの状態は、IkesuKit の試験と同じ物を使う（2か所に書かない）
       - path: IkesuKit/Tests/IkesuFeaturesTests
         includes:

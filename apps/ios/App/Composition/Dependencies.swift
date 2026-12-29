@@ -72,7 +72,6 @@ enum Live {
         #if IKESU_TEST_HOOKS && targetEnvironment(simulator)
         if TestHooks.enabled {
             try TestHooks.resetIfRequested(service: service, base: base)
-            AnimStartGuard.install()   // 試験用: UIKit の二重の始まりを捨てる（製品の動きは変えない）
         }
         #endif
         let files = try storage(base: base)
