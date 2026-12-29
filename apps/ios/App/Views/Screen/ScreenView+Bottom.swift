@@ -9,6 +9,7 @@ extension ScreenView {
         VStack(spacing: 0) {   // 段の間は、各段が持つ（取っ手の下・キーの段の下・🎤 の文の下）
             ExtraKeysView(keys: keys, layout: keyLayout, hideKeyboard: inputFocused ? { hideKeyboard() } : nil, low: lowArea,
                           onHandleLeft: { handleLeft = $0 })
+                .coordinateSpace(name: "extraKeys")
                 .overlay(alignment: .topLeading) { if showsKeyTarget { keyTarget } }   // 取っ手の行の左の空き（高さは増やさない）
             voiceMessage
             InputLineView(input: input, keys: keys, placeholder: screen.inputPlaceholder,

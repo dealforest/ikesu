@@ -34,7 +34,6 @@ struct ExtraKeysView: View {
     private var isStrip: Bool { layout == .strip || layout == .narrowStrip }
 
     var body: some View {
-        Group {
         if isStrip && keys.open {
             HStack(spacing: KeyLayout.spacing) {
                 handle.frame(width: max(44, stripHandleWidth))
@@ -61,8 +60,6 @@ struct ExtraKeysView: View {
             // 取っ手と次の段の間は、取っ手の下の余白に入れる（帯は、閉じている時も下に 4 要る）。キーの段の下は、入力の段との間 2（塗りが下に 2 空くので、見た目は 4）
             .padding(.bottom, isStrip ? 4 : (keys.open ? 2 : 0))
         }
-        }
-        .coordinateSpace(name: "extraKeys")
     }
 
     private var handle: some View {
