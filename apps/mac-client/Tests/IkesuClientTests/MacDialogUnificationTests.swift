@@ -678,7 +678,7 @@ final class MacDialogUnificationTests: XCTestCase {
     func testDialogKeepsMediaPathsAsWrappedCopyableLinksAndIgnoresLegacyDisplayBody() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("ikesu-media-path-links-\(UUID().uuidString)")
-        let deepDir = root.appendingPathComponent("src/github.com/kazuph/video-projects/2026-12-29_chibi_talk/out")
+        let deepDir = root.appendingPathComponent("src/github.com/example/video-projects/2026-12-29_chibi_talk/out")
         try fm.createDirectory(at: deepDir, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: root) }
 

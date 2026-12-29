@@ -18,7 +18,7 @@ func TestBuildDialogSpecKeepsMediaPathsAndOmitsDisplayBody(t *testing.T) {
 		"確認をお願いします。",
 		"",
 		"動画ファイル（15.0秒）",
-		"/Users/kazuph/src/github.com/kazuph/example/2026-12-29_chibi_talk/out/x_post.mp4",
+		"/Users/example/src/github.com/example/media-studio/2026-12-29_chibi_talk/out/x_post.mp4",
 		"動画: /tmp/demo/demo.mp4",
 		"画像: `/tmp/demo/shot.png`",
 		`音声: "/tmp/demo/voice.m4a"`,
@@ -29,7 +29,7 @@ func TestBuildDialogSpecKeepsMediaPathsAndOmitsDisplayBody(t *testing.T) {
 	if len(rc.Pages) != 1 || rc.Pages[0] != "/tmp/demo/確認 資料.html" {
 		t.Fatalf("pages = %v", rc.Pages)
 	}
-	if len(rc.Videos) != 3 || rc.Videos[0] != "/Users/kazuph/src/github.com/kazuph/example/2026-12-29_chibi_talk/out/x_post.mp4" || rc.Videos[1] != "/tmp/demo/demo.mp4" || rc.Videos[2] != "https://example.com/a.mp4" {
+	if len(rc.Videos) != 3 || rc.Videos[0] != "/Users/example/src/github.com/example/media-studio/2026-12-29_chibi_talk/out/x_post.mp4" || rc.Videos[1] != "/tmp/demo/demo.mp4" || rc.Videos[2] != "https://example.com/a.mp4" {
 		t.Fatalf("videos = %v", rc.Videos)
 	}
 	if len(rc.Images) != 2 || rc.Images[0] != "/tmp/demo/shot.png" || rc.Images[1] != "/tmp/demo/inline.png" {
