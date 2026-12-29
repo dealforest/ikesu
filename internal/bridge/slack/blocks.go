@@ -408,7 +408,7 @@ func BuildDecisionBlocks(opts BlockOptions) []map[string]any {
 		for _, chunk := range SplitExactText(cmd, SlackSectionTextLimit) {
 			blocks = append(blocks, preformattedBlock(chunk))
 		}
-		if r := core.ApprovalTargetRange(decision); r != nil && r.Length != len(cmd) {
+		if r := core.ApprovalTargetRuneRange(decision); r != nil && r.Length != utf8.RuneCountInString(cmd) {
 			blocks = append(blocks, contextBlock(fmt.Sprintf("止めた部分：%d文字目から%d文字", r.Start+1, r.Length)))
 		}
 	}

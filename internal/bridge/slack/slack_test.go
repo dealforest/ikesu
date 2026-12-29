@@ -367,10 +367,36 @@ func TestBuildDecisionBlocks(t *testing.T) {
 	if text := FallbackText(dec, core.Machine{ID: "local"}) + PageFallback(pageBlocks); strings.Contains(text, "/outside/") {
 		t.Fatalf("variables in the notification: %q", text)
 	}
+	// Whole command variables.
 	whole := dec
 	whole.Origin = &api.DecisionOrigin{Command: `rm "$x"`, CommandVariables: []string{"$x は空です"}}
 	if page := blocksText(BuildDecisionBlocks(BlockOptions{Decision: whole, Machine: core.Machine{ID: "local"}, Status: "pending", Now: now})); !strings.Contains(page, "$x は空です") {
 		t.Fatalf("whole command variables: %q", page)
+	}
+
+	// Unicode whole command must not show a spurious partial target range.
+	wholeJapanese := api.Decision{
+		DecisionID: "d-jp-whole",
+		Kind:       "command_guard",
+		Title:      "Run?",
+		Origin:     &api.DecisionOrigin{Command: "echo こんにちは 🎉"},
+	}
+	if page := blocksText(BuildDecisionBlocks(BlockOptions{Decision: wholeJapanese, Machine: core.Machine{ID: "local"}, Status: "pending", Now: now})); strings.Contains(page, "止めた部分：") {
+		t.Fatalf("whole unicode command unexpectedly showed partial target range: %q", page)
+	}
+
+	// Unicode prefix target range must count characters (runes), not UTF-8 bytes or UTF-16 units.
+	prefixUnicode := api.Decision{
+		DecisionID: "d-jp-prefix",
+		Kind:       "command_guard",
+		Title:      "Run?",
+		Origin: &api.DecisionOrigin{
+			Command:       "rm /outside/日本語🔥.txt && echo 完了",
+			TargetCommand: "rm /outside/日本語🔥.txt",
+		},
+	}
+	if page := blocksText(BuildDecisionBlocks(BlockOptions{Decision: prefixUnicode, Machine: core.Machine{ID: "local"}, Status: "pending", Now: now})); !strings.Contains(page, "止めた部分：1文字目から20文字") {
+		t.Fatalf("unicode prefix range mismatch: %q", page)
 	}
 
 	// Pagination above 50 blocks must split cleanly without losing blocks.
