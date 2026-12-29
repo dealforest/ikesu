@@ -120,6 +120,40 @@ import IkesuProtocol
         XCTAssertEqual(models.input.text, "", "書きかけは、今見ていた PC が消えた時に捨てる")
     }
 
+    /// 0台の間は 🎤 も無効で、押しても録音が始まらない（音声の部品を呼ばない）。1台登録すると、また始められる
+    func testZeroPCVoiceIsDisabledAndDoesNotStartThenWorksAfterAPC() async throws {
+        let (app, _) = startedApp()
+        let speech = try XCTUnwrap(app.deps.speech as? FakeSpeech)
+        let models = ScreenModels(app: app)
+        let window = try mount(models, app: app, width: 402, height: 874, size: .large)
+        defer { window.isHidden = true }
+        _ = await testElementAppears("screen.voice", in: window)
+        _ = await testPress("screen.voice", in: window)
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(speech.prepareCalls, 0, "0台の🎤は押しても、音声の部品を呼ばない")
+        XCTAssertEqual(models.voice.state, .idle, "0台の🎤は録音に入らない")
+        try app.addMachine(testMachine(1))
+        let back = await waitFor { models.voice.buttonEnabled(for: .screen(source: app.screen.source ?? ""), canStart: app.machines.isEmpty == false) }
+        XCTAssertTrue(back, "PC を登録すると、🎤は始められる")
+    }
+
+    /// 録音の途中で PC を消して 0台になっても、止める・取り消すことはできる（始めるだけが止まる）
+    func testRecordingCanStillBeStoppedAfterTheLastPCIsRemoved() async throws {
+        let (app, _) = startedApp()
+        try app.addMachine(testMachine(1))
+        let models = ScreenModels(app: app)
+        let window = try mount(models, app: app, width: 402, height: 874, size: .large)
+        defer { window.isHidden = true }
+        models.voice.startForScreen(restoreToInputLine: { _ in })
+        let started = await waitFor { models.voice.state != .idle }
+        XCTAssertTrue(started, "前提: 録音を始めた")
+        try app.removeMachine(id: "machine-1")
+        _ = await waitFor { self.inputField(in: window)?.isEnabled == false }
+        models.voice.stopTapped()
+        let stopped = await waitFor { models.voice.state == .idle }
+        XCTAssertTrue(stopped, "0台になっても、録音は止められる（取り消せる）")
+    }
+
     /// 目印を含む一番内側の UIScrollView（中央の地の ScrollView）
     private func scrollAncestor(of id: String, in window: UIWindow) -> UIScrollView? {
         guard let mark = findMarks(id, in: window).first else { return nil }
