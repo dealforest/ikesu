@@ -3,6 +3,7 @@ import XCTest
 import SwiftUI
 import UIKit
 @testable import Ikesu
+import IkesuCore
 import IkesuProtocol
 import IkesuLink
 import IkesuFeatures
@@ -91,6 +92,20 @@ private struct ManualLinkForm: View {
         let object = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
         XCTAssertEqual(object?["v"] as? Int, 1)
         XCTAssertEqual(object?["kind"] as? String, "ikesu-device")
+    }
+
+    /// 「キーの使い方」の節は、KeyGuide の表の行を、その順に出す。表より多い行は出ない
+    func testShowsKeyGuideRowsFromTheTable() async throws {
+        let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
+        let (_, settings, pairing) = makeScreen(key)
+        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
+        defer { window.isHidden = true }
+        for (index, row) in KeyGuide.rows.enumerated() {
+            let mark = await testMarkAppears("mark.settings.keyGuide.\(index)", in: window)
+            XCTAssertEqual(mark?.accessibilityLabel, "\(row.keys)｜\(row.action)", "\(index) 行目は、表の \(index) 行目と同じ")
+        }
+        let extra = await testMarkStaysAbsent("mark.settings.keyGuide.\(KeyGuide.rows.count)", for: .milliseconds(300), in: window)
+        XCTAssertTrue(extra, "表より多い行は出ない")
     }
 
     /// 鍵が作れないときは、1行の目印は出ない（文と「もう一度」を出す。画面は鍵の1行を出さない）
