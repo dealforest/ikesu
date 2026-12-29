@@ -1067,6 +1067,31 @@ final class AnswerFlowTests: XCTestCase {
         XCTAssertNil(detail.answerStateNote, "下書きが空の失敗では、文を出さない")
     }
 
+    /// 送信中に鍵がかかり（②の片付けで下書きが消える）、つながって送り直したら失敗した時: 下書きは空なので「書いた内容は残っています」は出ない
+    @MainActor func testU3_lockWhileSendingThenFailedResendShowsNoDraftNote() async throws {
+        let (app, w, link1) = try await ansApp()
+        app.setDecisionsShown(true)
+        let panel = DecisionsPanelModel(app: app)
+        panel.open(id: "A~d1")
+        let detail = try XCTUnwrap(panel.detail)
+        detail.toggle(option: "o1")
+        detail.draft.text = "理由"
+        detail.answer(voiceBusy: false)
+        try await waitFor { ansSent(link1, "answer").count == 1 }
+        link1.emit(.message(jmsg("operate_expired")))
+        try await waitFor { app.connections.sources["A"]?.auth == .headingsOnly }
+        XCTAssertTrue(app.answers.draft(for: "A~d1").isBlank, "前提: 鍵の片付けで下書きが消えている")
+        try await ansDrop(link1, app)
+        let link2 = try await ansReconnect(app, w)
+        try await ansOperateOK(app, link2)
+        try await waitFor { ansSent(link2, "answer").count == 1 }
+        let seq = try XCTUnwrap(ansSent(link2, "answer").first?["sequence"]?.stringValue)
+        link2.emit(.message(jmsg("answer_result", ["sequence": .string(seq), "status": .string("failed"), "message": .string("PC が拒否しました")])))
+        try await waitFor { detail.status == .failed("PC が拒否しました") }
+        XCTAssertTrue(detail.draft.isBlank, "下書きは空のまま")
+        XCTAssertNil(detail.answerStateNote, "下書きが無いので、「書いた内容は残っています」は出さない")
+    }
+
     /// 一覧の印: 鍵がかかった行には出さない（operate_expired で鍵がかかる）。鍵の無い送信中・送信待ちの行には、その印
     @MainActor func testU3_rowNoteFollowsAnswerStateAndLock() async throws {
         let (app, _, link1) = try await ansApp()
