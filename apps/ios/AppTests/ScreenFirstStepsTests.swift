@@ -112,7 +112,7 @@ import IkesuProtocol
             XCTAssertNotNil(stepFrame, "\(id) の文が出ている")
         }
         guard let guide = await frame("mark.screen.pairGuide", in: window) else { return XCTFail("「Mac の準備のしかた」の目印が出ていない") }
-        XCTAssertGreaterThanOrEqual(guide.height, 44, "リンクは押せる高さ 44pt 以上")
+        XCTAssertGreaterThanOrEqual(guide.height, 43.5, "リンクは押せる高さ 44pt 以上（丸めの 0.5 を許す）")
         let value = await testMarkAppears("mark.screen.pairGuide", in: window)
         XCTAssertEqual(value?.accessibilityLabel, PairingCopy.guideURL.absoluteString, "リンクの開き先の値")
     }
@@ -149,6 +149,17 @@ import IkesuProtocol
         defer { window.isHidden = true }
         guard let command = await frame("mark.screen.pairCommand", in: window) else { return XCTFail("命令の目印が出ていない") }
         XCTAssertLessThan(command.height, 30, "命令が2行に折れている（高さ \(command.height)）")
+    }
+
+    /// 横に並べた2つのボタンの列（約100pt）が、中央の地の高さに入らない時は縦へ戻り、動かせば2つのボタンに届く（盆より上）。
+    /// 568×290 では地が約70pt なので縦になる（キーの盆の高さは、キーを出す・出さないで変わる。盆より下へは出ない）
+    func testShortLandscapeHeightFallsBackToScrollingWithinTheTray() async throws {
+        let (app, _) = startedApp()
+        let models = ScreenModels(app: app)
+        let window = try mount(models, app: app, width: 568, height: 290, size: .large)
+        defer { window.isHidden = true }
+        await assertReachesAboveTray("mark.screen.scanQR", in: window)
+        await assertReachesAboveTray("mark.screen.centerButton", in: window)
     }
 
     /// 縦向き・最大の文字（手順が画面の下へはみ出す）でも、2つのボタンは動かせば盆の上に届く

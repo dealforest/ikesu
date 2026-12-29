@@ -192,7 +192,8 @@ extension ScreenView {
     /// 横に入らない時（大きい文字など）は、全部を1つの縦の地に並べ、動かして届かせる
     @ViewBuilder private func centreContent(_ result: ScreenStatus.Result) -> some View {
         if result.extra == .pairingSteps && lowArea && !typeSize.isAccessibilitySize {
-            ViewThatFits(in: .horizontal) {
+            // 高さも見る（キーが出て地が低い時は、横に並べたボタンが入らないので縦へ戻す）
+            ViewThatFits(in: [.horizontal, .vertical]) {
                 pairingWide(result)
                 centreScroll(result)
             }
@@ -224,7 +225,9 @@ extension ScreenView {
                 .padding(.vertical, 8)
             }
             .scrollBounceBehavior(.basedOnSize)
+            .scrollIndicatorsFlash(onAppear: true)   // 続きがある事が分かるように、出た時に印を一度見せる
             .frame(width: 360)
+            .frame(idealHeight: 0)   // 高さの理想は0（高さは右の2つのボタンの列で決まる）
             VStack(spacing: 12) {
                 scanButton
                 if let title = ScreenStatusView.title(for: result.button) {
