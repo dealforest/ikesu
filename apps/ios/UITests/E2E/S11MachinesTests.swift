@@ -233,6 +233,8 @@ final class S11MachinesTests: E2ECase {
         try f.ask("s11-a")
         try f.ask("s11-b1")
 
+        // 判断待ちが2件（A と B の質問）になるまで待ってから押す（1件だと、押すと詳細が直接開く）
+        XCTAssertTrue(waitLabel(element(app, "screen.bell.count"), equals: "2", timeout: 20), "ベルの件数が2になっていない")
         let bell = element(app, "screen.bell")
         XCTAssertTrue(waitHittable(bell, timeout: 15), "ベル（判断待ち）が押せない")
         bell.tap()
@@ -253,5 +255,10 @@ final class S11MachinesTests: E2ECase {
         XCTAssertTrue(waitUntil(within: 10) { !rowB.exists }, "パネルの中を押しても、小さな一覧が閉じない")
         XCTAssertTrue(row.exists, "パネルの一覧が変わった（押しが抜けて、行が替わった）")
         XCTAssertFalse(element(app, "decisions.body").exists, "押しが抜けて、押した行の詳細が開いた")
+
+        // 3: 小さな一覧が閉じた後に、同じ行をもう一度押すと、詳細が開く（受ける面が残っていない）
+        XCTAssertTrue(waitUntil(within: 10) { row.exists && row.isHittable }, "パネルの行が押せない")
+        row.tap()
+        XCTAssertTrue(waitUntil(within: 10) { element(app, "decisions.body").exists }, "閉じた後の行の押しが、詳細を開かない")
     }
 }

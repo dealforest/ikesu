@@ -250,20 +250,42 @@ import IkesuProtocol
         }
     }
 
-    /// PC が12台あって、いちばん下の PC に確かめが出る時も、確かめの「やめる」は窓の中に見える（行の下へ送る）
-    func testConfirmOnTheLastOfTwelvePCsStaysInTheWindow() async throws {
+    /// 小さな一覧から確かめが要る PC を押して開いた時（受け渡し）も、確かめの3行（文・切り替える・やめる）が窓の中に一度にそろう。
+    /// 一番下の PC（行は最初、窓の外で作られていない）と、最初から見えている PC の2通り。縦・横・低い窓（320pt）
+    func testHandoffConfirmRowsStayInsideTheWindow() async throws {
         for i in 1...11 {   // a と合わせて12台（setUp が a を入れている）
             _ = try await addOperable(app, world, machineOf("m\(i)"))
         }
         let (input, voice) = makeInputAndVoice()
         input.text = "打ちかけ"
-        app.choosePopupMachine(id: "m11", needsConfirm: true)   // いちばん下の PC
-        let window = try openMachines(input: input, voice: voice)
-        defer { window.isHidden = true }
-        let cancel = await waitUntil { !findMarks("mark.screen.machines.cancel", in: window).isEmpty }
-        XCTAssertTrue(cancel, "確かめの「やめる」が出る")
-        guard let button = findMarks("mark.screen.machines.cancel", in: window).first else { return XCTFail("やめるが測れない") }
-        XCTAssertTrue(window.bounds.contains(frameIn(button, window)), "確かめの「やめる」が、窓の外に出ている: \(frameIn(button, window))")
+        let choices = ScreenModel(app: app).machineChoices.filter { !$0.isCurrent }
+        guard let last = choices.last, let first = choices.first, last.id != first.id else { return XCTFail("前提: 行き先が2台以上ある（全部 \(ScreenModel(app: app).machineChoices.map { "\($0.name)/\($0.isCurrent)" }))") }
+        let sizes: [(String, CGFloat?, CGFloat?)] = [("縦", nil, nil), ("横", 844, 390), ("低い窓", 700, 320)]
+        for (label, width, height) in sizes {
+            for (place, target) in [("一番下", last), ("最初", first)] {
+                app.choosePopupMachine(id: target.id, needsConfirm: true)
+                let window = try mountForTest(MachineListSheet(app: app, screen: ScreenModel(app: app), input: input, voice: voice)
+                    .frame(width: width, height: height, alignment: .top))
+                defer { window.isHidden = true }
+                let shown = await waitUntil { !findMarks("mark.screen.machines.cancel", in: window).isEmpty }
+                XCTAssertTrue(shown, "\(label)・\(place): 確かめの「やめる」が出る")
+                let ids = ["mark.screen.machines.confirm.message", "mark.screen.machines.confirm", "mark.screen.machines.cancel"]
+                func boxOf() -> CGRect? { findMarks("mark.screen.machines", in: window).first.map { frameIn($0, window) } }
+                // 3行を一度に判定する（別々の時点で測らない）。送る動きが済んだ後で、3つとも窓の中であること
+                let allInside = await waitUntil {
+                    guard let box = boxOf() else { return false }
+                    return ids.allSatisfy { id in
+                        guard let mark = findMarks(id, in: window).first else { return false }
+                        return box.contains(frameIn(mark, window))
+                    }
+                }
+                for id in ids {
+                    guard let mark = findMarks(id, in: window).first else { XCTFail("\(label)・\(place): \(id) が出ない"); continue }
+                    XCTAssertTrue(boxOf()?.contains(frameIn(mark, window)) ?? false, "\(label)・\(place): \(id) が窓の外に出ている: \(frameIn(mark, window)) 窓: \(String(describing: boxOf()))")
+                }
+                XCTAssertTrue(allInside, "\(label)・\(place): 確かめの3行が、一度にそろって窓に入っていない")
+            }
+        }
     }
 
     /// 小さな一覧から確かめが要る PC を押すと、一覧を開いた時にその PC の確かめが1つ出る。受け取ったら消す（次の一覧へ持ち越さない）

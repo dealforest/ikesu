@@ -13,6 +13,8 @@ struct MachineListSheet: View {
     let input: InputLineModel
     let voice: VoiceModel
     @State private var pending: Pending?
+    /// 小さな一覧から開いて確かめが始まった時の、その PC の行（行を上へ送るため。普通に押した時は使わない）
+    @State private var handoffTo: String?
     /// 読み上げの焦点の先: 確かめの文、または押した PC の行（「やめる」の後に戻る先）
     @AccessibilityFocusState private var focus: FocusTarget?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -90,10 +92,12 @@ struct MachineListSheet: View {
                 }
             }
             .contentMargins(.top, 8, for: .scrollContent)
-            // 確かめが始まったら、その PC の行へ送る（PC が多くても、確かめの3行が窓の外に出ないように）
-            .onChange(of: pending?.to) { _, to in
+            // 小さな一覧からの受け渡しの時だけ、その PC の行を上へ送る（行が窓の外で作られていなくても、送ると確かめの行が作られ、
+            // 「やめる」の onAppear が最後に効く）。普通に押した時は送らない（「やめる」の行の onAppear の送りを、打ち消さないため）
+            .onChange(of: handoffTo) { _, to in
                 guard let to else { return }
-                proxy.scrollTo(to, anchor: .center)
+                handoffTo = nil
+                proxy.scrollTo(to, anchor: .top)
             }
         }
     }
@@ -230,6 +234,7 @@ struct MachineListSheet: View {
         guard pending == nil, let id = app.takeMachineConfirm(), id != app.screen.source,
               screen.machineChoices.contains(where: { $0.id == id }), let text = liveMessage else { return }
         pending = Pending(from: app.screen.source, to: id, text: text)
+        handoffTo = id
         focus = .message
     }
 }
