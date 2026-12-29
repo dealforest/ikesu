@@ -36,6 +36,90 @@ import IkesuProtocol
         return await testElementAppears(identifier, in: window)?.accessibilityFrame.size
     }
 
+    /// 入力欄の UITextField（SwiftUI の TextField の中の実体。見つけるのは、いま出ている案内の文）
+    private func inputField(in window: UIWindow) -> UITextField? {
+        var found: UITextField?
+        func walk(_ v: UIView) {
+            if found == nil, let f = v as? UITextField, f.placeholder != nil { found = f }
+            v.subviews.forEach(walk)
+        }
+        walk(window)
+        return found
+    }
+
+    /// 条件が成り立つまで待つ（上限つき）。成り立てば true
+    private func waitFor(_ condition: () -> Bool) async -> Bool {
+        for _ in 0..<50 {
+            if condition() { return true }
+            try? await Task.sleep(nanoseconds: 40_000_000)
+        }
+        return condition()
+    }
+
+    private func testMachine(_ index: Int) -> Machine {
+        Machine(id: "machine-\(index)", name: "試験の PC \(index)", relay: "https://relay.example",
+                room: "room-\(index)", bridge: "bridge-\(index)", device: "dev-\(index)", tag: "tag", permissions: [])
+    }
+
+    /// 0台の面では、入力欄と ⏎ を無効にする（押すとキーボードが出て、手順が隠れるため）
+    func testZeroPCDisablesInputAndEnter() async throws {
+        let (app, _) = startedApp()
+        let models = ScreenModels(app: app)
+        let window = try mount(models, app: app, width: 402, height: 874, size: .large)
+        defer { window.isHidden = true }
+        let disabled = await waitFor { self.inputField(in: window)?.isEnabled == false }
+        XCTAssertTrue(disabled, "0台の入力欄は無効（isEnabled == false）")
+        let enter = await testElementAppears("screen.enter", in: window)
+        XCTAssertTrue(enter?.accessibilityTraits.contains(.notEnabled) ?? false, "0台の ⏎ は無効")
+    }
+
+    /// 端末の面を押す道（onShowKeyboard）でも、0台の入力欄にカーソルが入らない
+    func testZeroPCTerminalTapDoesNotFocusInput() async throws {
+        let (app, _) = startedApp()
+        let models = ScreenModels(app: app)
+        let window = try mount(models, app: app, width: 402, height: 874, size: .large)
+        defer { window.isHidden = true }
+        let field = await waitFor { self.inputField(in: window) != nil }
+        XCTAssertTrue(field, "前提: 入力欄が出ている")
+        let show = try XCTUnwrap(models.touch.onShowKeyboard, "前提: 端末の面がキーボードを出す道をつないでいる")
+        show()
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertFalse(inputField(in: window)?.isFirstResponder ?? true, "0台の入力欄に、端末を押してもカーソルが入らない")
+    }
+
+    /// PC を1台登録すると、入力欄と ⏎ は有効に戻り、カーソルも入る
+    func testAddingAPCEnablesInputAgain() async throws {
+        let (app, _) = startedApp()
+        let models = ScreenModels(app: app)
+        let window = try mount(models, app: app, width: 402, height: 874, size: .large)
+        defer { window.isHidden = true }
+        _ = await waitFor { self.inputField(in: window)?.isEnabled == false }
+        try app.addMachine(testMachine(1))
+        let enabled = await waitFor { self.inputField(in: window)?.isEnabled == true }
+        XCTAssertTrue(enabled, "PC を登録すると、入力欄が有効に戻る")
+        let enter = await testElementAppears("screen.enter", in: window)
+        XCTAssertFalse(enter?.accessibilityTraits.contains(.notEnabled) ?? true, "⏎ も有効に戻る")
+    }
+
+    /// 0台に戻った時（PC を消した）、出ていたキーボードは閉じ、書きかけは捨てる（行 3 の登録を外された時と同じ、今見ている PC が消えた扱い）
+    func testRemovingTheLastPCClosesKeyboardAndDropsDraft() async throws {
+        let (app, _) = startedApp()
+        let models = ScreenModels(app: app)
+        try app.addMachine(testMachine(1))
+        let window = try mount(models, app: app, width: 402, height: 874, size: .large)
+        defer { window.isHidden = true }
+        let enabled = await waitFor { self.inputField(in: window)?.isEnabled == true }
+        XCTAssertTrue(enabled, "前提: PC が1台あり、入力欄が有効")
+        let field = try XCTUnwrap(inputField(in: window))
+        XCTAssertTrue(field.becomeFirstResponder(), "前提: 入力欄にカーソルが入る")
+        models.input.text = "書きかけ"
+        try app.removeMachine(id: "machine-1")
+        let gone = await waitFor { !field.isEnabled }
+        XCTAssertTrue(gone, "0台に戻ると、入力欄が無効になる")
+        XCTAssertFalse(field.isFirstResponder, "0台に戻ると、出ていたキーボードが閉じる")
+        XCTAssertEqual(models.input.text, "", "書きかけは、今見ていた PC が消えた時に捨てる")
+    }
+
     /// 目印を含む一番内側の UIScrollView（中央の地の ScrollView）
     private func scrollAncestor(of id: String, in window: UIWindow) -> UIScrollView? {
         guard let mark = findMarks(id, in: window).first else { return nil }
