@@ -4,7 +4,7 @@ import IkesuLink
     enum Trigger: Equatable { case userTapped, foreground, viewedMachineConnected }   // 設計 7.6「自動の認証」の (a)(b)(c)
     unowned let app: AppModel
     private var marks: Set<Trigger> = []
-    private var signing = false   // 認証を出している最中（判定は保留する）
+    private(set) var signing = false   // 認証を出している最中（判定は保留する）。試験は、取り消しの処理が終わったかを見る
 
     init(app: AppModel) { self.app = app }
 

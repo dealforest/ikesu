@@ -151,6 +151,16 @@ public enum AttachmentSlot: Equatable, Sendable {
         case .failed: return draft.isBlank ? nil : "書いた内容は残っています"
         }
     }
+    /// 閲覧のみの詳細（①の後）で、送らずに残した下書きがある時の1行（閲覧のみの文の下）。回答の状態の文（answerStateNote）が出ている時は出さない（同時に1つ）
+    public var draftKeptNote: String? {
+        // 認証済み（操作できている）なら、何も出さない。snapshot の前の一瞬に、別の文がちらつくのを避ける
+        guard readOnly, !operable, answerStateNote == nil, app.answers.hasUnsentDraft(for: decisionId) else { return nil }
+        // 上の「再接続しました」（つながっている）と「回線が切れています」（つながっていない）と、同じ分け方
+        if connected { return "書きかけの回答は残っています。顔・指紋で操作を再開すると、続きから答えられます" }
+        return "書きかけの回答は残っています。つながって認証すると、続きから答えられます"
+    }
+    /// 閲覧のみの文の下の「顔・指紋で操作再開」を出すか。つながっていて、まだ認証が通っていない時だけ（認証が通った後は、押しても認証は始まらないので出さない）
+    public var showsResumeButton: Bool { connected && !operable }
     /// 回答のバーに出す、選んだ内容の1行。鍵がかかっている間と、下書きから送る時でない間（送信中・再接続待ち・確認待ち・回答済み）は nil
     public var answerSummary: String? {
         guard !locked, let d = currentDecision else { return nil }
@@ -376,6 +386,22 @@ public enum AttachmentSlot: Equatable, Sendable {
     public func later() {
         guard canLater, let d = currentDecision else { return }
         if app.answers.later(decision: d) { panel?.laterAccepted(self) }
+    }
+    /// 「10分後」を押せるか。押した時と画面の `.disabled` が、この1つを見る。今の詳細で、鍵がかかっていず、回答済みでない。
+    /// 新しく予約するのは、今も一覧にある質問だけ（送信の後で一覧から消えた質問は、通信が切れていても予約しない）。予約済みの取り消しは、いつでもできる
+    /// 「あとで」の読み上げの補足。順に見ている間（この詳細が巡回の今の質問）は「次へ進みます」、それ以外は「一覧に戻ります」
+    public var laterHint: String {
+        if let t = panel?.tour, t.running, t.index < t.ids.count, t.ids[t.index] == decisionId { return "PC に伝えて次へ進みます" }
+        return "PC に伝えて一覧に戻ります"
+    }
+    public var canRemind: Bool {
+        isCurrent && !locked && status != .answered
+            && (app.store.ids.contains(decisionId) || app.reminders.isSet(for: decisionId))
+    }
+    /// 「10分後」。canRemind の時だけ。PC には何も送らない。詳細も閉じない
+    public func remindTapped() {
+        guard canRemind else { return }
+        app.reminders.toggle(.init(id: decisionId, source: source))
     }
     /// メディアを開く（app.media.open に、この詳細の source・decisionId と、行の locator・kind・name を渡す）。false なら、知らせを出すだけ（開けるかの条件は MediaFetcher.open の1か所）。結果は app.media.state に出る
     public func fetch(row: MediaRow) {

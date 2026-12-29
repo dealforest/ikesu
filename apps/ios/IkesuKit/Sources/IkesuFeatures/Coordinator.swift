@@ -7,6 +7,17 @@ import IkesuLink
     unowned let app: AppModel
     /// 直前の片付け（sweep）で、回答の送信待ちを捨てた数・再接続待ちに変わった数（E12 の文・E19 の知らせが読む）
     private(set) var lastCount = 0
+    /// 書きかけを鍵の片付けで捨てた PC（登録の id の集まり。中身・質問の id・数は持たない）。その PC が操作できるようになった時に、知らせて外す
+    private(set) var draftsDropped = Set<String>()
+    /// 書きかけを捨てた事の知らせを出す、ただ1つの所。覆いが無い時（見えている時）だけ出し、出した PC の印を外す。
+    /// 呼ぶのは2か所: `.becameOperable`、覆いが外れた時（Lifecycle.applyCover）。2台が同時でも、知らせは1回
+    func announceDroppedDrafts() {
+        guard !app.covered else { return }
+        let ready = draftsDropped.filter { app.connections.sources[$0]?.auth == .operable }
+        guard !ready.isEmpty else { return }
+        draftsDropped.subtract(ready)
+        app.showToast("安全のため、書きかけの回答と添付を消しました")
+    }
 
     init(app: AppModel) { self.app = app }
 
@@ -25,6 +36,8 @@ import IkesuLink
             app.clearBanner(source: source, kind: .auth)
             app.answers.operable(source: source)
             if source == app.screen.source { app.screen.reopen() }
+            announceDroppedDrafts()   // 書きかけを捨てた PC が、また操作できた: 見えている時に1回だけ知らせる
+
         case .message(let source, let generation, let json):
             handleMessage(json, source: source, generation: generation)
         case .transportLost(let source):
@@ -32,12 +45,14 @@ import IkesuLink
             if lastCount > 0 { app.showToast("接続が切れました。つながって認証すると、回答を送り直します") }
         case .locked(let source, let reason):
             sweep(.machine(source: source, reason: reason))
+            if reason == .revoked || reason == .machineRemoved { app.reminders.machineGone(source: source) }
             if lastCount > 0, [.revoked, .machineRemoved, .prepareFailed].contains(reason) {
                 app.showBanner("送信中だった回答が PC に届いたか分かりません。PC で確かめてください", source: nil, kind: .answer)
             }
         case .decisionsChanged(let source):
             if reconcileEnded(source) > 0 { app.showToast(AnswerOutcome.endedUnknown.toast ?? "") }
             for o in app.decisionsObservers { o.decisionsOrAnswersChanged(result: nil) }
+            app.reminders.listChanged(source: source)
         }
     }
 
@@ -51,10 +66,15 @@ import IkesuLink
             for s in app.sweepers { s.sweep(scope) }
         case .machine(let source, let reason):   // ②（②4 の順: 回答 → 取得 → 画面 → 登録された片付け）
             switch reason {
-            case .revoked, .machineRemoved, .operateRejected, .prepareFailed:
+            case .revoked, .machineRemoved:
+                lastCount = app.answers.discardAll(source: source)
+                draftsDropped.remove(source)   // 登録を外された PC の印は捨てる（知らせない）
+            case .operateRejected, .prepareFailed:
+                // 登録は残る（E27 の作り直し・断られた認証）。前からの印も、今捨てた分も持つ（復旧して操作できた時に知らせる）
+                draftsDropped.formUnion(app.answers.discardDrafts(source: source))
                 lastCount = app.answers.discardAll(source: source)
             default:
-                app.answers.discardDrafts(source: source)
+                draftsDropped.formUnion(app.answers.discardDrafts(source: source))
                 app.answers.awaitReconnect(source: source)
                 lastCount = 0
             }
@@ -62,7 +82,7 @@ import IkesuLink
             app.screen.sweep(scope)
             for s in app.sweepers { s.sweep(scope) }
         case .all:   // ③（Lifecycle の手順 6 と 7 の片付け）
-            app.answers.discardDrafts(source: nil)
+            draftsDropped.formUnion(app.answers.discardDrafts(source: nil))
             app.answers.awaitReconnect(source: nil)
             app.media.cancel(source: nil)
             app.screen.sweep(.all)
@@ -202,6 +222,7 @@ import IkesuLink
             if let t = outcome.toast { app.showToast(t) }
             if removed { app.answers.endRemoved(id: id) }
         }
+        if [AnswerOutcome.answered, .answeredElsewhere, .cancelled, .expired].contains(outcome) { app.reminders.ended(id: id) }
         for o in app.decisionsObservers { o.decisionsOrAnswersChanged(result: AnswerEvent(decisionId: id, outcome: outcome)) }
     }
 

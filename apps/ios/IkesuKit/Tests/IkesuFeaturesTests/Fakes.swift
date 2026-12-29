@@ -269,6 +269,13 @@ final class FakeMachines: MachinePersisting {
 }
 
 struct FakePrefs: PreferencesStoring { func double(_ key: String) -> Double? { nil }; func set(_ value: Double, _ key: String) {} }
+/// 値を覚える保存の偽物（試験が読み戻す。確かめてから送る・文字の大きさ などの設定の試験が使う）
+final class MemoryPrefs: PreferencesStoring, Sendable {
+    private let values = OSAllocatedUnfairLock<[String: Double]>(initialState: [:])
+    init(_ initial: [String: Double] = [:]) { values.withLock { $0 = initial } }
+    func double(_ key: String) -> Double? { values.withLock { $0[key] } }
+    func set(_ value: Double, _ key: String) { values.withLock { $0[key] = value } }
+}
 /// 偽の回線。emit(true/false) で、onChange に知らせを渡す（前に受けた値と比べるのは AppModel）
 @MainActor final class FakePath: PathMonitoring {
     var onChange: ((Bool) -> Void)?
@@ -399,7 +406,8 @@ struct FakePrefs: PreferencesStoring { func double(_ key: String) -> Double? { n
     var outputOverflowed = false
     var gridSize = (cols: 80, rows: 24)
     func reset() { rec.add("reset") }
-    func snapshot() -> TerminalScreenData { TerminalScreenData.fromText("", cols: 80, rows: 24) }
+    var text = ""   // 画面の文字（既定は空。ペインの文字の試験が入れる）
+    func snapshot() -> TerminalScreenData { TerminalScreenData.fromText(text, cols: 80, rows: 24) }
     var fontSize: Double = 12
     var cellSize: (width: Double, height: Double) { (8, 16) }
     var cursorKeysApplicationMode = false
@@ -528,9 +536,12 @@ final class FakeClock: Clock {
     let cover: FakeCover
     let qr: FakeQR
     let speech: FakeSpeech
+    let reminders: FakeReminders
     let pasteboard: FakePasteboard
     let urls: FakeURLs
     let clock: FakeClock
+    /// 壁の時計（Date）。試験が進める（deps.now が読む）
+    let wallNow = OSAllocatedUnfairLock(initialState: Date())
     /// この World だけの置き場（temporaryDirectory の下。作るたびに違う名前。試験が後片付けする）
     let mediaRoot: URL
     private let ids = OSAllocatedUnfairLock(initialState: 0)
@@ -546,16 +557,65 @@ final class FakeClock: Clock {
         cover = FakeCover(r)
         qr = FakeQR(); qr.rec = r
         speech = FakeSpeech(); speech.rec = r
+        reminders = FakeReminders()
         pasteboard = FakePasteboard()
         urls = FakeURLs()
         clock = FakeClock()
     }
     func deps() -> Dependencies {
         let ids = self.ids
+        let wall = self.wallNow
         return Dependencies(secrets: FakeSecrets(), operateKey: key, machines: machines, preferences: FakePrefs(), path: path,
                             background: background, pasteboard: pasteboard, urls: urls, cover: cover, qr: qr,
-                            speech: speech, links: links, clock: clock, mediaRoot: mediaRoot,
+                            speech: speech, reminders: reminders, links: links, clock: clock, mediaRoot: mediaRoot,
                             urlPolicy: RelayURLPolicy(), deviceName: "test",
-                            newId: { ids.withLock { n in n += 1; return "id\(n)" } }, now: Date.init)
+                            newId: { ids.withLock { n in n += 1; return "id\(n)" } }, now: { wall.withLock { $0 } })
+    }
+}
+
+/// 通知の偽物。呼び出しごとに番号を付け、答えは試験が返す（時点を別々に進める）。試験の終わりに resolveAll() で、残った待ちを全部返す
+@MainActor final class FakeReminders: ReminderScheduling {
+    private(set) var calls: [String] = []
+    /// OS に予約が残っている（add が受けられ、まだ鳴っていない）
+    private(set) var pending = false
+    /// 鳴って、届いた通知が残っている
+    private(set) var delivered = false
+    private var prepareCount = 0
+    private var addCount = 0
+    private var prepareWaiters: [Int: CheckedContinuation<ReminderPermission, Never>] = [:]
+    private var addWaiters: [Int: CheckedContinuation<Bool, Never>] = [:]
+
+    func prepare() async -> ReminderPermission {
+        calls.append("prepare")
+        let n = prepareCount
+        prepareCount += 1
+        return await withCheckedContinuation { prepareWaiters[n] = $0 }
+    }
+    /// 答えが来る前に OS が受けた（予約が残る）。replyAdd の前に呼んでよい
+    func acceptAdd(_ n: Int) { pending = true }
+    func add(after: Duration) async -> Bool {
+        calls.append("add")
+        let n = addCount
+        addCount += 1
+        return await withCheckedContinuation { addWaiters[n] = $0 }
+    }
+    /// 残っている物だけを消す（OS は、無い予約を消しても何も起きない。何も無い時は記録しない）
+    func cancelPending() { if pending { calls.append("cancel"); pending = false } }
+    func clearDelivered() { if delivered { calls.append("clear"); delivered = false } }
+
+    /// 鳴った（届いた）。予約は無くなり、届いた分が残る
+    func deliver() { pending = false; delivered = true }
+
+    /// n 番目の prepare に答える
+    func replyPrepare(_ n: Int, _ permission: ReminderPermission) { prepareWaiters.removeValue(forKey: n)?.resume(returning: permission) }
+    /// n 番目の add に答える（ok が false なら、予約は残らない）
+    func replyAdd(_ n: Int, _ ok: Bool) { if !ok { pending = false }; addWaiters.removeValue(forKey: n)?.resume(returning: ok) }
+
+    /// 試験の終わりに、返していない答えを全部返す（呼んだ側の Task が終わるまで待つのは、試験の役目）
+    func resolveAll() {
+        for c in prepareWaiters.values { c.resume(returning: .failed) }
+        prepareWaiters = [:]
+        for c in addWaiters.values { c.resume(returning: false) }
+        addWaiters = [:]
     }
 }

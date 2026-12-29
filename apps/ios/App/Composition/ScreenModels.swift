@@ -1,3 +1,4 @@
+import SwiftUI
 import IkesuCore
 import IkesuLink
 import IkesuFeatures
@@ -17,6 +18,12 @@ import IkesuFeatures
     let pairing: PairingModel
     /// 📎 の選択（追加のキーの .pickFile）を出す入口。選ぶ画面の状態は ScreenView の @State にあるので、画面が入れる
     var onAttachment: (() -> Void)?
+    /// 📎・選ぶ画面の状態は ScreenView の @State にあるので、画面が入れる（onAttachment と同じ入れ方。新しい画面が入れ直す。外さない）
+    var pickBusy: (() -> Bool)?
+    /// モデルが「出す」と決めたが、iOS がまだ出していない物（画面の出し方の隙間を埋める）
+    var frontBusy: Bool {
+        viewer.hasContent || native.shownID != nil || touch.menu != nil || touch.paneText != nil || (pickBusy?() ?? false)
+    }
 
     init(app: AppModel) {
         screen = ScreenModel(app: app)
@@ -48,6 +55,9 @@ import IkesuFeatures
 
     /// 🎤 を押した時の入口（入力欄の横のボタンと、追加のキーの 🎤 が使う）。戻る文字は入力欄へ入れる
     func startVoice() {
-        voice.startForScreen(restoreToInputLine: { [input] text in input.restore(text) })
+        voice.startForScreen(restoreToInputLine: { [input] text in
+            input.restore(text)
+            AccessibilityNotification.Announcement("音声を入力欄の末尾に追加しました").post()   // 話した中身は読まない（追記された事だけ知らせる）
+        })
     }
 }
