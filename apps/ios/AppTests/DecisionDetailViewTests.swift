@@ -1649,7 +1649,8 @@ import IkesuFeatures
     }
 
     /// 知らせ・取得の表示の目印が出ている事を先に見て、2つのボタンの枠が、それらと重ならない事を見る（枠の値は失敗の文に添える）
-    private func assertBarClearOfOverlay(_ window: UIWindow, _ label: String, file: StaticString = #filePath, line: UInt = #line) async {
+    /// `pinnedToBar`: 狭い幅（シート）は、知らせの下端がバーの上端の 16pt 上に固定する。広い幅は固定しない（知らせは端末の下の端）
+    private func assertBarClearOfOverlay(_ window: UIWindow, _ label: String, pinnedToBar: Bool = true, file: StaticString = #filePath, line: UInt = #line) async {
         _ = await testMarkAppears("mark.decisions.answer", in: window)
         let toast = await testMarkAppears("mark.screen.toast", in: window)
         let media = await testMarkAppears("mark.media.progress", in: window)
@@ -1668,15 +1669,20 @@ import IkesuFeatures
             XCTAssertFalse(button.intersects(toastRect), "\(label): ボタン \(button) は知らせ \(toastRect) と重ならない [\(debugFrames(window))]", file: file, line: line)
             XCTAssertFalse(button.intersects(mediaRect), "\(label): ボタン \(button) は取得の表示 \(mediaRect) と重ならない [\(debugFrames(window))]", file: file, line: line)
         }
-        // 固定している（要約の目印が1つ）。両方のボタンは見える枠の中にあり、知らせの下端は、バーの上端（要約の上端 − 8）の 16pt 上（前後1pt）
-        let summary = framesOf("mark.decisions.summary", in: window)
-        XCTAssertEqual(summary.count, 1, "\(label): 固定している（要約の目印が1つ） [\(debugFrames(window))]", file: file, line: line)
+        // 両方のボタンは見える枠の中にある
         let visible = window.bounds.inset(by: window.safeAreaInsets)
         for button in [answer, later] {
             XCTAssertTrue(visible.contains(button), "\(label): ボタン \(button) は見える枠 \(visible) の中にある", file: file, line: line)
         }
-        if let top = summary.first {
-            XCTAssertEqual(toastRect.maxY, top.minY - 8 - 16, accuracy: 1, "\(label): 知らせの下端がバーの上端の 16pt 上（今 \(toastRect.maxY)、要約の上端 \(top.minY)）", file: file, line: line)
+        if pinnedToBar {
+            // 固定している（要約の目印が1つ）。知らせの下端は、バーの上端（要約の上端 − 8）の 16pt 上（前後1pt）
+            let summary = framesOf("mark.decisions.summary", in: window)
+            XCTAssertEqual(summary.count, 1, "\(label): 固定している（要約の目印が1つ） [\(debugFrames(window))]", file: file, line: line)
+            if let top = summary.first {
+                XCTAssertEqual(toastRect.maxY, top.minY - 8 - 16, accuracy: 1, "\(label): 知らせの下端がバーの上端の 16pt 上（今 \(toastRect.maxY)、要約の上端 \(top.minY)）", file: file, line: line)
+            }
+        } else {
+            XCTAssertTrue(noticeStaysInTerminalClearOfAnswer(window), "\(label): 知らせと取得の表示が、端末の枠の中で、右の列の回答と交わらない [\(debugFrames(window))]", file: file, line: line)
         }
     }
 
@@ -1710,7 +1716,7 @@ import IkesuFeatures
         window.frame = CGRect(x: 0, y: 0, width: 1180, height: 820)   // 広い幅（右の列に詳細）
         window.layoutIfNeeded()
         defer { window.isHidden = true }
-        await assertBarClearOfOverlay(window, "広い幅（ScreenView・右の列）")
+        await assertBarClearOfOverlay(window, "広い幅（ScreenView・右の列）", pinnedToBar: false)
     }
 
     /// 固定しない（高さ 300・文字が最大の 800）で、取得の表示と知らせを出したまま本文の末尾まで動かすと、2つのボタンは知らせ・取得の表示と重ならず、枠の中に見える。
