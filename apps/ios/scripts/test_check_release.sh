@@ -51,7 +51,8 @@ printf '/x/App/TestHooks/TestHooks.swift:1:2: error: IKESU_TEST_HOOKS_DEVICE_BUI
 printf '/x/App/TestHooks/TestHooks.swift:1:2: warning: IKESU_TEST_HOOKS_DEVICE_BUILD: 試験用の差し込み口は実機向けにビルドできません\n' > "$FIX/devlog-warn.txt"
 printf 'note: IKESU_TEST_HOOKS_DEVICE_BUILD は警告ではない\n' > "$FIX/devlog-note.txt"
 cat > "$FIX/settings-ok.txt" <<'SET'
-    CODE_SIGN_ENTITLEMENTS = 
+    CODE_SIGN_ENTITLEMENTS = App/Ikesu.entitlements
+    ENABLE_ENHANCED_SECURITY = YES
     PRODUCT_BUNDLE_IDENTIFIER = com.kazuph.ikesu.mobile
     SWIFT_ACTIVE_COMPILATION_CONDITIONS = 
 SET
@@ -59,11 +60,18 @@ sed 's/SWIFT_ACTIVE_COMPILATION_CONDITIONS = $/SWIFT_ACTIVE_COMPILATION_CONDITIO
 sed 's/com.kazuph.ikesu.mobile$/com.kazuph.ikesu.mobile.uitest/' "$FIX/settings-ok.txt" > "$FIX/settings-uitest-id.txt"
 grep -v 'PRODUCT_BUNDLE_IDENTIFIER' "$FIX/settings-ok.txt" > "$FIX/settings-no-bid.txt"
 grep -v 'SWIFT_ACTIVE_COMPILATION_CONDITIONS' "$FIX/settings-ok.txt" > "$FIX/settings-no-swift.txt"
-sed "s|CODE_SIGN_ENTITLEMENTS = $|CODE_SIGN_ENTITLEMENTS = $FIX/ent-bad.entitlements|" "$FIX/settings-ok.txt" > "$FIX/settings-ent.txt"
-cat > "$FIX/ent-bad.entitlements" <<'ENT'
-<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict><key>com.apple.developer.associated-domains</key><array><string>applinks:example.com</string></array></dict></plist>
-ENT
+sed "s|CODE_SIGN_ENTITLEMENTS = .*$|CODE_SIGN_ENTITLEMENTS = $FIX/ent-bad.entitlements|" "$FIX/settings-ok.txt" > "$FIX/settings-ent.txt"
+sed 's/ENABLE_ENHANCED_SECURITY = YES/ENABLE_ENHANCED_SECURITY = NO/' "$FIX/settings-ok.txt" > "$FIX/settings-no-es.txt"
+grep -v 'CODE_SIGN_ENTITLEMENTS' "$FIX/settings-ok.txt" > "$FIX/settings-no-ent.txt"
+# Debug・UITest の構成（守りの設定が NO で、権限のファイルが付いていない形が正しい）
+for conf in Debug UITest; do
+  printf '    CONFIGURATION = %s\n    ENABLE_ENHANCED_SECURITY = NO\n' "$conf" > "$FIX/$conf-ok.txt"
+  printf '    CONFIGURATION = %s\n    ENABLE_ENHANCED_SECURITY = NO\n    CODE_SIGN_ENTITLEMENTS = App/Ikesu.entitlements\n' "$conf" > "$FIX/$conf-ent.txt"
+  printf '    CONFIGURATION = %s\n    ENABLE_ENHANCED_SECURITY = YES\n' "$conf" > "$FIX/$conf-es.txt"
+done
+# 正しい権限のファイルに、Associated Domains だけを足した物
+cp App/Ikesu.entitlements "$FIX/ent-bad.entitlements"
+plutil -insert 'com\.apple\.developer\.associated-domains' -json '["applinks:example.com"]' "$FIX/ent-bad.entitlements"
 
 # ---------------------------------------------------------------- 写しを作る・流す
 
@@ -89,6 +97,8 @@ run_case() {
   EXTRA=()
   # 3つのビルドの終了値（既定は、配布と対照は成功、実機向けの試験は失敗＝設計 9.4 の3どおり）
   RCARGS=(--release-rc 0 --sim-rc 0 --device-uitest-rc 1)
+  # 実行ファイルの形（材料は本物の実行ファイルではないので、渡す）
+  ARCHARGS=(--archs "arm64 arm64e")
   cd "$dir"
   "$mut"
   cd "$ROOT"
@@ -96,6 +106,7 @@ run_case() {
   OUTTXT="$(bash "$ROOT/$dir/scripts/check-release.sh" \
     --binary "$FIX/app/Ikesu" --sim-binary "$FIX/sim-app/Ikesu" \
     --device-build-log "$FIX/devlog-ok.txt" --settings-file "$FIX/settings-ok.txt" \
+    --debug-settings-file "$FIX/Debug-ok.txt" --uitest-settings-file "$FIX/UITest-ok.txt" ${ARCHARGS[@]+"${ARCHARGS[@]}"} \
     --plist "$FIX/app/Info.plist" "$@" ${EXTRA[@]+"${EXTRA[@]}"} ${RCARGS[@]+"${RCARGS[@]}"} 2>&1)" || RC=$?
 }
 
@@ -132,7 +143,7 @@ expect_not_mentioned() { # 名前 変形 場所
 expect_error() { # 名前 変形
   local name="$1" mut="$2"
   run_case "$name" "$mut"
-  if [ "$RC" -ne 0 ] && ! has_text "1〜6 が通った"; then record ok "$name → 非 0 で終わる"
+  if [ "$RC" -ne 0 ] && ! has_text "1〜7 が通った"; then record ok "$name → 非 0 で終わる"
   else record ng "$name" "非 0 で終わらない、または通ったと言っている（終了 ${RC}）"; fi
 }
 
@@ -218,6 +229,22 @@ m_5c_associated_domains() { EXTRA=(--settings-file "$FIX/settings-ent.txt"); }
 m_5d_plugins_folder() { EXTRA=(--binary "$FIX/app-plugins/Ikesu" --plist "$FIX/app/Info.plist"); }
 m_6_no_device_marker() { EXTRA=(--device-build-log "$FIX/devlog-bad.txt"); }
 m_missing_app_source() { rm -rf App; }
+m_7a_not_enabled() { EXTRA=(--settings-file "$FIX/settings-no-es.txt"); }
+m_7b_no_entitlements() { EXTRA=(--settings-file "$FIX/settings-no-ent.txt"); }
+m_7b_key_removed() { plutil -remove 'com\.apple\.security\.hardened-process\.hardened-heap' App/Ikesu.entitlements; }
+m_7b_old_version() { plutil -replace 'com\.apple\.security\.hardened-process\.enhanced-security-version-string' -string 1 App/Ikesu.entitlements; }
+m_7b_bool_as_string() { plutil -replace 'com\.apple\.security\.hardened-process' -string true App/Ikesu.entitlements; }
+m_7b_string_as_integer() { plutil -replace 'com\.apple\.security\.hardened-process\.platform-restrictions-string' -integer 2 App/Ikesu.entitlements; }
+m_7b_only_in_comment() { sed -i '' 's|<dict>|<dict><!-- com.apple.security.hardened-process.checked-allocations は、まだ入れない -->|' App/Ikesu.entitlements; }
+m_7b_memory_tagging() { plutil -insert 'com\.apple\.security\.hardened-process\.checked-allocations' -bool YES App/Ikesu.entitlements; }
+m_7c_no_arm64e() { ARCHARGS=(--archs "arm64"); }
+m_7c_no_arm64() { ARCHARGS=(--archs "arm64e"); }
+m_7c_unreadable() { ARCHARGS=(); }   # 渡さない = lipo で読む。材料は本物の実行ファイルではないので、読めない
+m_7d_debug_has_entitlements() { EXTRA=(--debug-settings-file "$FIX/Debug-ent.txt"); }
+m_7d_debug_enabled() { EXTRA=(--debug-settings-file "$FIX/Debug-es.txt"); }
+m_7d_uitest_has_entitlements() { EXTRA=(--uitest-settings-file "$FIX/UITest-ent.txt"); }
+m_7e_debug_settings_empty() { EXTRA=(--debug-settings-file "$FIX/bin-plain"); }
+m_7e_other_configuration() { EXTRA=(--debug-settings-file "$FIX/UITest-ok.txt"); }
 m_no_swift_line() { EXTRA=(--settings-file "$FIX/settings-no-swift.txt"); }
 m_unreadable_swift() { mkdir -p App/Views; printf 'let x = 1\n' > App/Views/Mut.swift; chmod 000 App/Views/Mut.swift; }
 m_missing_settings_file() { EXTRA=(--settings-file "$FIX/none.txt"); }
@@ -323,8 +350,24 @@ expect_violation 4c v_4c_no_mark_in_sim m_4c_no_mark_in_sim "対照のアプリ�
 expect_violation 4a v_4_missing_binary m_4_missing_binary "配布ビルドの実行ファイルが無い"
 expect_violation 5a v_5a_url_types_in_source m_5a_url_types_in_source "App/Info.plist に禁じた鍵"
 expect_violation 5b v_5b_local_networking_in_built m_5b_local_networking_in_built "できた Info.plist に禁じた鍵"
-expect_violation 5c v_5c_associated_domains m_5c_associated_domains "権利のファイル"
+expect_violation 5c v_5c_associated_domains m_5c_associated_domains "Associated Domains か App Groups がある"
 expect_violation 5d v_5d_plugins_folder m_5d_plugins_folder "PlugIns・Extensions"
+expect_violation 7a v_7a_not_enabled m_7a_not_enabled "Enhanced Security が有効になっていない"
+expect_violation 7b v_7b_no_entitlements m_7b_no_entitlements "権限のファイルが付いていない"
+expect_violation 7b v_7b_key_removed m_7b_key_removed "hardened-heap（要る値: true、型: bool）"
+expect_violation 7b v_7b_old_version m_7b_old_version "enhanced-security-version-string（要る値: 2、型: string）"
+expect_violation 7b v_7b_bool_as_string m_7b_bool_as_string "hardened-process（要る値: true、型: bool）"
+expect_violation 7b v_7b_string_as_integer m_7b_string_as_integer "platform-restrictions-string（要る値: 2、型: string）"
+expect_violation 7b v_7b_memory_tagging m_7b_memory_tagging "checked-allocations がある"
+expect_clean p_7b_only_in_comment m_7b_only_in_comment
+expect_violation 7c v_7c_no_arm64e m_7c_no_arm64e "arm64e が無い"
+expect_violation 7c v_7c_no_arm64 m_7c_no_arm64 "arm64 が無い"
+expect_violation 7c v_7c_unreadable m_7c_unreadable "形: 読めない"
+expect_violation 7d v_7d_debug_has_entitlements m_7d_debug_has_entitlements "Debug に権限のファイルが付いている"
+expect_violation 7d v_7d_debug_enabled m_7d_debug_enabled "Debug で Enhanced Security が NO になっていない"
+expect_violation 7d v_7d_uitest_has_entitlements m_7d_uitest_has_entitlements "UITest に権限のファイルが付いている"
+expect_violation 7e v_7e_debug_settings_empty m_7e_debug_settings_empty "Debug の設定が読めない"
+expect_violation 7e v_7e_other_configuration m_7e_other_configuration "違う構成"
 expect_violation 6 v_6_no_device_marker m_6_no_device_marker "差し込み口の理由で失敗していない"
 expect_not_mentioned p_uitests_hook_name m_uitests_hook_name "UITests/Mut.swift"
 expect_not_mentioned p_t04_relay_policy m_t04_relay_policy "RelayURLPolicy.swift"
@@ -383,6 +426,31 @@ expect_clean p_device_path_error_ok m_device_path_error_ok
 expect_error e_missing_app_source m_missing_app_source
 expect_error e_unreadable_swift m_unreadable_swift
 expect_error e_missing_settings_file m_missing_settings_file
+
+# ---------------------------------------------------------------- Archive の時の検査（check-archive.sh）。ビルドが渡す値を変えて、直接呼ぶ
+
+# 引数: 名前 期待（pass か、失敗の文に出る文字）[値の上書き NAME=値…]
+archive_case() {
+  local name="$1" want="$2" out rc=0
+  shift 2
+  out="$(env ACTION=install CONFIGURATION=Release SRCROOT="$ROOT" ENABLE_ENHANCED_SECURITY=YES \
+    ENABLE_POINTER_AUTHENTICATION=YES CODE_SIGN_ENTITLEMENTS=App/Ikesu.entitlements ARCHS="arm64 arm64e" \
+    "$@" bash "$ROOT/scripts/check-archive.sh" 2>&1)" || rc=$?
+  if [ "$want" = pass ]; then
+    if [ "$rc" -eq 0 ] && [ -z "$out" ]; then record ok "$name → 通る"; else record ng "$name" "落ちた（終了 ${rc}）: $out"; fi
+  elif [ "$rc" -ne 0 ] && [[ "$out" == "error: "*"$want"* ]] && [ "$(wc -l <<< "$out" | tr -d ' ')" = 1 ]; then record ok "$name → 止まる"
+  else record ng "$name" "「${want}」の1行だけで止まらない（終了 ${rc}）: $out"; fi
+}
+cp App/Ikesu.entitlements "$FIX/ent-no-heap.entitlements"
+plutil -remove 'com\.apple\.security\.hardened-process\.hardened-heap' "$FIX/ent-no-heap.entitlements"
+archive_case a_release pass
+archive_case a_not_archive_is_silent pass ACTION=build CONFIGURATION=Debug ENABLE_ENHANCED_SECURITY=NO CODE_SIGN_ENTITLEMENTS= ARCHS=arm64
+archive_case a_turned_off "Enhanced Security が外れている" ENABLE_ENHANCED_SECURITY=NO
+archive_case a_no_entitlements "Enhanced Security が外れている" CODE_SIGN_ENTITLEMENTS=
+archive_case a_heap_removed "hardened-heap" CODE_SIGN_ENTITLEMENTS="$FIX/ent-no-heap.entitlements"
+archive_case a_entitlements_missing "読めない" CODE_SIGN_ENTITLEMENTS=App/none.entitlements
+archive_case a_no_pointer_authentication "ポインタの署名" ENABLE_POINTER_AUTHENTICATION=NO
+archive_case a_no_arm64e "arm64e が無い" ARCHS=arm64
 
 echo "試験: ok $PASSED 件・ng $FAILED 件"
 if [ "$FAILED" -gt 0 ]; then exit 1; fi

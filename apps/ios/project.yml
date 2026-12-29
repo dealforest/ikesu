@@ -5,6 +5,8 @@ options:
   bundleIdPrefix: com.kazuph
   deploymentTarget:
     iOS: "27.0"
+  # Swift パッケージも arm64e で作る指定を、作ったプロジェクトに書き足す（無いと、実機向けの組み立てが落ちる）
+  postGenCommand: scripts/write-workspace-settings.sh
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -35,6 +37,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         PRODUCT_BUNDLE_IDENTIFIER: "$(IKESU_BUNDLE_ID)"
         INFOPLIST_FILE: App/Info.plist
+        CODE_SIGN_ENTITLEMENTS: "$(IKESU_ENTITLEMENTS)"
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: NO
       configs:
@@ -42,6 +45,16 @@ targets:
         UITest:
           PRODUCT_BUNDLE_IDENTIFIER: "$(IKESU_BUNDLE_ID).uitest"
           INFOPLIST_FILE: App/Info-UITest.plist
+    postBuildScripts:
+      # Xcode から直接 Archive した時も、守りの外れた配布物を作らせない（Archive でない時は、すぐ終わる）。
+      # 「Install の時だけ流す」の設定は使わない（DEPLOYMENT_POSTPROCESSING = NO で、検査ごと飛ばされる）。
+      - name: 配布の守りを確かめる
+        basedOnDependencyAnalysis: false
+        inputFiles:
+          - $(SRCROOT)/scripts/check-archive.sh
+          - $(SRCROOT)/scripts/check-entitlements.sh
+          - $(SRCROOT)/App/Ikesu.entitlements
+        script: '"$SRCROOT/scripts/check-archive.sh"'
     dependencies:
       - package: IkesuKit
         product: IkesuKit
