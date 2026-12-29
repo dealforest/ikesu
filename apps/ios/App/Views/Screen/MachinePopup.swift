@@ -133,7 +133,7 @@ struct MachinePopup: View {
     private func countLabel(_ text: String) -> some View {
         Text(text)
             .font(.footnote)
-            .foregroundStyle(Color.primary.opacity(0.75))   // 暗いガラスの上の小さな字。secondary だと 4.5:1 に届かなかった
+            .foregroundStyle(MachineListSheet.quiet)   // 暗いガラスの上の小さな字。secondary だと 4.5:1 に届かなかった
             .accessibilityHidden(true)
     }
 

@@ -134,6 +134,8 @@ struct MachineListSheet: View {
     }
 
     static let cancelID = "machines.cancel"
+    /// 件数・確かめの文の色。OS の .secondary は、明るい設定の半分の高さのシートの行（灰色）の上で約 3:1 しか無く、読みにくいため（小さな一覧の件数と同じ濃さ）
+    static let quiet = Color.primary.opacity(0.75)
 
     /// 並べ替えを止める時: PC が1台だけ、または切り替えの確かめが出ている間（確かめの3行も含めて、動かさない）
     private var moveLocked: Bool {
@@ -206,7 +208,7 @@ struct MachineListSheet: View {
                 if let text = countText(machine) {
                     Text(text)
                         .font(.footnote)
-                        .foregroundStyle(Color.secondary)   // ボタンの中では、.secondary は強調色を薄めた色になり、読めなくなるため（確かめの文と同じ灰色）
+                        .foregroundStyle(Self.quiet)   // 確かめの文と同じ色
                         .accessibilityHidden(true)   // 読み上げは、行の値（accessibilityValue）で言う
                         .background(TestMark(id: "mark.screen.machine.count"))
                 }
@@ -215,7 +217,7 @@ struct MachineListSheet: View {
             if let fingerprint = machine.fingerprint {
                 Text(fingerprint)
                     .font(.footnote.monospaced())
-                    .foregroundStyle(Color.secondary)
+                    .foregroundStyle(Color.primary)   // 指紋は見比べる物なので濃く（設定の行と同じ）
                     .accessibilityHidden(true)
                     .background(TestMark(id: "mark.screen.machine.fingerprint"))
             }
@@ -244,7 +246,7 @@ struct MachineListSheet: View {
     @ViewBuilder private func confirmRows(_ p: Pending, proxy: ScrollViewProxy) -> some View {
         if let message = liveMessage {
             Text(message)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Self.quiet)
                 .accessibilityFocused($focus, equals: .message)
                 .onAppear { focus = .message }   // 文の行ができてから焦点を移す（できる前に指定しない）
                 .background(TestMark(id: "mark.screen.machines.confirm.message", text: message))
