@@ -374,4 +374,33 @@ import IkesuFeatures
         f.line.hardwareKeyOnce(usage: 43, characters: "\t", charactersIgnoringModifiers: "\t", mods: .ctrl)
         XCTAssertEqual(sent(f.link), [Data("\u{1b}[9;5u".utf8)], "PC へは Ctrl+Tab の1通だけ")
     }
+
+    // MARK: 声の結果が、押している最中に入る（確かめていない文字を送らない）
+
+    /// ⏎ を押している間に声の結果が欄へ入っても、離した時は送らない。欄は「前後」のまま。押し直すと1通で「前後」
+    func testSubmitHeldWhileVoiceResultLandsSendsNothingOnRelease() async throws {
+        let f = try await operable()
+        f.keys.onAction = { [line = f.line] action in if action == .submit { line.submit() } }
+        f.line.text = "前"
+        f.keys.touchDown(ExtraKey(label: "⏎", main: .action(.submit)), y: 0)
+        f.line.restore("後")
+        f.keys.touchUp()
+        XCTAssertEqual(sent(f.link), [], "押している間に入った文字は、離しても送らない")
+        XCTAssertEqual(f.line.text, "前後", "欄には結果が残る")
+        f.keys.touchDown(ExtraKey(label: "⏎", main: .action(.submit)), y: 0)
+        f.keys.touchUp()
+        XCTAssertEqual(sent(f.link), [Data("前後".utf8)], "押し直すと1通で「前後」")
+        assertInputsGoToOpenedScreen(f.link)
+    }
+
+    /// ⏎ 以外（矢印）を押している間に声の結果が入っても、矢印は止まらず、離した時に1通送られる
+    func testArrowHeldWhileVoiceResultLandsStillSendsOnce() async throws {
+        let f = try await operable()
+        f.keys.onAction = { [line = f.line] action in if action == .submit { line.submit() } }
+        let up = Data([0x1b, 0x5b, 0x41])
+        f.keys.touchDown(ExtraKey(label: "↑", main: .bytes(up)), y: 0)
+        f.line.restore("後")
+        f.keys.touchUp()
+        XCTAssertEqual(sent(f.link), [up], "矢印は止まらず、離した時に1通")
+    }
 }
