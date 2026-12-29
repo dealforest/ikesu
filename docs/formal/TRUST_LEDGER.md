@@ -695,7 +695,7 @@ Go 1.27.5、スキーマ 2
 
 - linux/amd64 の解析対象は 61 パッケージ（テスト構成を含む）、2001 ファイル。
 
-- darwin/arm64 の解析対象は 61 パッケージ（テスト構成を含む）、2010 ファイル。
+- darwin/arm64 の解析対象は 61 パッケージ（テスト構成を含む）、2011 ファイル。
 
 全タグの列は構文走査で見つかった単独代入と変数宣言で呼び出し結果を `_` に捨てた件数です。対象別の破棄は型検査で見つかった複数代入・複数変数宣言の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 
@@ -762,7 +762,7 @@ Go 1.27.5、スキーマ 2
 
 - github.com/kazuph/ikesu/internal/layout（テスト 11 ファイル） `89c57e143b30aa24b24aa5a2bb9e9b7c870030c8a2fb521d8ff6e9cde83bd69b`
 
-- github.com/kazuph/ikesu/internal/render（テスト 155 ファイル） `2725fc2a494843c2439326c6bbd85ecee968be4cdc9ed3d05c2b82cb5bd631a7`
+- github.com/kazuph/ikesu/internal/render（テスト 155 ファイル） `d642927ae5f47322bf25abee5755105476e18c1f9064f95ceffbd5cd55428124`
 
 - github.com/kazuph/ikesu/internal/tui（テスト 198 ファイル） `69dc623bd18793f493f4097b0afd551837f0fae3ac171dca01788d7d4277dc49`
 

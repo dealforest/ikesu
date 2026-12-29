@@ -37396,7 +37396,8 @@
         "internal/machinestat/disk.go",
         "internal/machinestat/machinestat.go",
         "internal/machinestat/machinestat_test.go",
-        "internal/machinestat/stat_darwin.go"
+        "internal/machinestat/stat_darwin.go",
+        "internal/machinestat/stat_darwin_test.go"
       ],
       "github.com/kazuph/ikesu/internal/model": [
         "internal/model/apply.go",
@@ -41035,7 +41036,7 @@
       ]
     },
     "github.com/kazuph/ikesu/internal/render": {
-      "sha256": "2725fc2a494843c2439326c6bbd85ecee968be4cdc9ed3d05c2b82cb5bd631a7",
+      "sha256": "d642927ae5f47322bf25abee5755105476e18c1f9064f95ceffbd5cd55428124",
       "files": [
         "internal/render/agent_priority_test.go",
         "internal/render/agent_ui_contract_test.go",
