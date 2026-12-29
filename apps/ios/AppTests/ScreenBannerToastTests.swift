@@ -479,6 +479,22 @@ import IkesuLink
         XCTAssertFalse(hit?.isDescendant(of: terminal) ?? false, "行の上の触れは、端末へ届かない")
     }
 
+    /// 覆い・選ぶ画面の間（blocked）は、押せる知らせの行を描かない。出ていない間（blocked: false）は描く
+    /// （NoticeLayer の !blocked を外すと、この試験が落ちる）
+    func testArrivalRowIsNotDrawnWhileBlocked() async throws {
+        let m = models!
+        let shown = try mountForTest(NoticeLayer(app: app, host: .root, panel: m.panel, blocked: false, blockedNow: { false }))
+        defer { shown.isHidden = true }
+        app.showArrival(source: "a", id: "a~x1", count: 1, heading: "題A")
+        let open = await testMarkAppears("mark.screen.arrival", in: shown)
+        XCTAssertNotNil(open, "（前提）blocked が false の時は、行が出る")
+        let hidden = try mountForTest(NoticeLayer(app: app, host: .root, panel: m.panel, blocked: true, blockedNow: { true }))
+        defer { hidden.isHidden = true }
+        for _ in 0..<20 { await Task.yield() }
+        hidden.layoutIfNeeded()
+        XCTAssertTrue(findMarks("mark.screen.arrival", in: hidden).isEmpty, "覆い・選ぶ画面の間（blocked）は、行を描かない")
+    }
+
 }
 
 /// 読み込みを、試験が解くまで止める（送っている間の文を、途中で見るため）

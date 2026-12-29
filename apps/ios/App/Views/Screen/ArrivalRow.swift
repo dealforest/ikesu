@@ -29,11 +29,16 @@ struct ArrivalRow: View {
         .background(TestMark(id: "mark.screen.arrival", text: text))
     }
 
+    /// 「開く」ボタンの読み上げの名前（試験は、目印の文字でこれを見る）
+    static let openLabel = "判断待ちを開く"
+
     private var text: String { arrival.line(readable: app.connections.canReadBody(source: arrival.source)) }
 
+    /// 文は2行まで（長い見出しで、端末の広い範囲を覆わない。とても大きい文字でも2行。末尾は省く）
     private var line: some View {
         Text(text)
             .font(.callout)
+            .lineLimit(2)
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -44,7 +49,9 @@ struct ArrivalRow: View {
             Text("開く").borderedTouchLabel()
         }
         .buttonStyle(.bordered)
+        .accessibilityLabel(Self.openLabel)
+        .accessibilityInputLabels(["開く", Self.openLabel])   // 声の操作は、見えている「開く」でも、読み上げの名前でも動く
         .accessibilityIdentifier("screen.arrivalOpen")
-        .background(TestMark(id: "mark.screen.arrivalOpen", text: "開く"))
+        .background(TestMark(id: "mark.screen.arrivalOpen", text: Self.openLabel))
     }
 }
