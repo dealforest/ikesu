@@ -288,7 +288,7 @@ import IkesuLink
     private func armArrivalClock() {
         arrivalTask?.cancel()
         arrivalTask = nil
-        guard ui.arrival != nil, ui.toast == nil else { return }
+        guard ui.arrival != nil, ui.toast == nil, !covered else { return }   // 覆いの間は数えない（外れたら、applyCovered が始め直す）
         let end = deadlineSleep(deps.clock, after: .seconds(5))
         arrivalTask = Task { [weak self] in
             do { try await end() } catch { return }   // 取り消された（次の知らせ・消した・一時の知らせが出た）
@@ -312,6 +312,27 @@ import IkesuLink
 
     /// 新しい質問の知らせを出してよい状況か。出す時と、押した時の両方で見る（「だめ」は canOpenDecisionsFromOutside と同じ1つの条件。裏へ回った時だけ足す。覚えない）
     var arrivalAllowed: Bool { canOpenDecisionsFromOutside && !inBackground && !covered }
+
+    /// 押せる知らせを、今、描く・読む・押せるか。描く・読む・押すは、この1つの値で決める（View は blocked だけを持つ）。覆い・選ぶ画面の間は blocked
+    public func visibleArrival(blocked: Bool) -> Arrival? {
+        guard arrivalAllowed, !blocked, ui.toast == nil else { return nil }
+        if case .fetching = media.state { return nil }
+        return ui.arrival
+    }
+
+    /// 読み上げる押せる知らせの番号。同じ番号は一度だけ（画面を作り直しても、読み直さない）
+    @ObservationIgnored private var announcedSerial: Int?
+    public func takeAnnouncement(_ serial: Int) -> Bool {
+        guard ui.arrival?.serial == serial, announcedSerial != serial else { return false }
+        announcedSerial = serial
+        return true
+    }
+
+    /// 待っている押せる知らせの質問に、後から鍵がかかった: 保存していた見出しを消す（番号と時計はそのまま）
+    func hideArrivalHeading() {
+        guard let a = ui.arrival else { return }
+        ui.arrival = Arrival(serial: a.serial, source: a.source, id: a.id, count: a.count, heading: "")
+    }
 
 
     /// 外から開く要求が受けられてからの経過（時計の値を閉じ込めたもの）。**持つのは1つだけ**（新しい要求が、前の要求を置き換える）
@@ -372,7 +393,12 @@ import IkesuLink
 
     // MARK: internal（この中の部品だけが使う）
 
-    func applyCovered(_ on: Bool) { covered = on }
+    /// 覆いの変わり目。覆いの間は押せる知らせの5秒を止め、外れたら始め直す（覆いの裏で時計が進まない）
+    func applyCovered(_ on: Bool) {
+        guard covered != on else { return }
+        covered = on
+        if on { pauseArrivalClock() } else { armArrivalClock() }
+    }
 
     /// 一覧を、まだ読めていなければ読み直す。読めたら一覧を採用し帯を消す。読めなければ帯を出す（false）
     @discardableResult func reloadMachinesIfUnread() -> Bool {

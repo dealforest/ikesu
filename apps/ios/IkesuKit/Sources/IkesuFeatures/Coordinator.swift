@@ -64,6 +64,11 @@ import IkesuLink
     /// 一覧が変わった時、その PC で新しく来た質問を数えて、知らせを出す。`seen` は、出す・出さないに関わらず入れ替える
     private func noteArrivals(source: String) {
         let items = app.store.items.filter { $0.source == source }
+        // 待っている押せる知らせの質問に、後から鍵がかかったら、保存していた見出しを消す（基準の判定より前）
+        if let a = app.ui.arrival, a.source == source, let id = a.id, !a.heading.isEmpty,
+           let item = items.first(where: { $0.id == id }), app.connections.isLocked(item) {
+            app.hideArrivalHeading()
+        }
         let now = Set(items.map(\.id))
         let before = seen[source]
         seen[source] = now

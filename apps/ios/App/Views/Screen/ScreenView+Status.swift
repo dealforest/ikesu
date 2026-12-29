@@ -34,8 +34,9 @@ extension ScreenView {
                     .dynamicTypeSize(lowArea ? ...DynamicTypeSize.accessibility1 : ...DynamicTypeSize.accessibility5)
                 NoticeLayer(app: app, host: .root, lowArea: lowArea, wide: terminalWidth >= 600,
                             height: max(0, terminalHeight - bannersHeight),   // 上の帯の分を引いた高さで、形を決める
-                            panel: panel, blocked: viewer.openingOrShown || pickPending,
-                            blockedNow: { viewer.openingOrShown || pickPending })
+                            // 短いシートが画面に残る間も塞ぐ。閉じ終わった時（onDismiss で sheetOnScreen が下りる）に、この値が替わって描き直す（UIKit の「出ている」は見張れないため）
+                            panel: panel, blocked: viewer.openingOrShown || pickPending || waits.sheetOnScreen,
+                            blockedNow: { viewer.openingOrShown || pickPending || waits.sheetOnScreen })
             }
         }
     }

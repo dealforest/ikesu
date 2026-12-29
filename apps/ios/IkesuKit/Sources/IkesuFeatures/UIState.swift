@@ -45,7 +45,7 @@ public struct UIState: Equatable, Sendable {
     public var commentFocused = false         // 判断待ちの詳細のコメントの欄にフォーカスがあるか。入れるのは AppModel.setCommentFocused だけ（DecisionDetailView）。使うのは、端末をキーボードで縮めるかの判定だけ
     public var answerFeedback: AnswerFeedback?   // 回答の結果の触感の合図。入れるのは Coordinator.answerResult だけ（送った時・確認待ち・ほかの結果では鳴らさない）
     public var toast: String?                 // 一時の知らせ。入れるのは AppModel.showToast だけ（決まりは 設計 6.7）
-    public var arrival: Arrival?              // 開いている間に来た新しい質問の、押せる知らせ（5秒）。入れるのは AppModel.showArrival、消すのは AppModel.dropArrival だけ
+    public var arrival: Arrival?              // 開いている間に来た新しい質問の、押せる知らせ（5秒）。入れるのは AppModel.showArrival、消すのは AppModel.dropArrival だけ（見出しを鍵で消すのは hideArrivalHeading）
     public var banner: Banner?                // エラーの帯（1つだけ）。入れるのは AppModel.showBanner だけ（消える時は 設計 6.7「エラーの帯」）
     public var keyError: String?              // 鍵を作れなかった（E23 の (7)）。**書くのは E23 の (6)・(7) だけ**: (7) で入れ、(6)（作り直しの成功）で消す = 接続を始めない印が立っている間だけ、文がある。publicSPKI() の失敗は、どこからも入れない（鍵の1行は SettingsModel.deviceKey、登録は PairingModel.step の文）。鍵の状態ごとの扱いは、設計 7.4 の表が正
     public init() {}   // 初めは、何も出していない（覆いは AppModel.covered が true で別に持つ）

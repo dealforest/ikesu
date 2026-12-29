@@ -51,13 +51,10 @@ struct NoticeLayer: View {
     var blocked = false
     var blockedNow: () -> Bool = { false }
     @Environment(\.dynamicTypeSize) private var environmentSize
-    /// 読み上げ済みの押せる知らせの番号（同じ番号は、描き直しや覆いの後でも読み直さない）
-    @State private var announcedSerial: Int?
-    /// 今、描いている押せる知らせ（描く・読む・押すの全部がこの1つの値で決まる）。覆いの裏・ビューア・取得中・一時の知らせ・覆いの間は出さない
+    /// 今、描く押せる知らせ（描く・読む・押すは AppModel.visibleArrival の1つの値で決める。置き場所が .root で、持ち主がいる時だけ）
     private var visibleArrival: Arrival? {
-        guard host == .root, !app.covered, app.ui.toast == nil, !blocked, panel != nil else { return nil }
-        if case .fetching = app.media.state { return nil }
-        return app.ui.arrival
+        guard host == .root, panel != nil else { return nil }
+        return app.visibleArrival(blocked: blocked)
     }
     /// 知らせの面が、下の部品へ触れを通すか。端末の上（.root）だけは通さない（触れを PC へ届けない）
     static func passesTouches(host: OverlayHost) -> Bool { host != .root }
@@ -90,9 +87,8 @@ struct NoticeLayer: View {
             if app.overlayHost == host, let text { NoticeAnnounce.send(text) }
         }
         // 押せる知らせは、描かれた時に番号ごとに1回だけ読む。覆い・一時の知らせの間は読まず、出た時に読む
-        .onChange(of: visibleArrival?.serial, initial: true) { _, serial in
-            guard let arrival = visibleArrival, serial != announcedSerial else { return }
-            announcedSerial = arrival.serial
+        .onChange(of: visibleArrival?.serial, initial: true) { _, _ in
+            guard let arrival = visibleArrival, app.takeAnnouncement(arrival.serial) else { return }
             NoticeAnnounce.send(arrival.line(readable: app.connections.canReadBody(source: arrival.source)))
         }
     }
