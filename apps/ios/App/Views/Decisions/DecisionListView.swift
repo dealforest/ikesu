@@ -37,6 +37,8 @@ struct DecisionListView: View {
                         Text(label).frame(maxWidth: .infinity).borderedTouchLabel()
                     }
                     .buttonStyle(.bordered)
+                    .listRowBackground(Color.clear)   // 外の角丸の箱を消す（ボタンが、それ自身の枠を持つ）
+                    .listRowInsets(EdgeInsets())
                     .accessibilityIdentifier("decisions.tour.start")
                     .background(TestMark(id: "mark.decisions.tour.start", text: label))
                 }
