@@ -78,6 +78,8 @@ public enum DeviceKey: Equatable, Sendable { case line(String), failed(String) }
     }
     /// 保存できなかったときの文（削除・貼り付けでの追加）。次の操作で消す
     public private(set) var error: String?
+    /// PC の一覧（PC の画面の一覧）を開いた時に、前に出ていた保存の文を消す（開いてからの失敗だけを、その一覧に出す）
+    public func clearError() { error = nil }
 
     /// 鍵の1行（設計 7.4「操作用の鍵の状態と出来事」の表の「設定で鍵の1行を出す」の行が正）。**1回の取得で、行か、失敗の文かの、どちらかになる**。**覚えずに、読まれた時に決める**（画面の描画の中で、状態を書かない。画面は ui を直接読まない）。
     /// app.ui.keyError があれば、取りに行かずに .failed(その文)。無ければ、1回だけ取りに行き（操作用の公開鍵と Noise の鍵）、どちらが投げても .failed（OperateKeyFailure.notEnrolled は「設定アプリで Face ID / Touch ID を登録してください」、ほかは「鍵を作れませんでした。もう一度」）

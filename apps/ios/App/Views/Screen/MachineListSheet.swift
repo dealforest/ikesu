@@ -6,10 +6,12 @@ import IkesuFeatures
 /// 判断待ちの件数は、行の右に小さく出す（読み上げには値として入れる。0件・未接続は出さない）。
 /// 打ちかけの文字か、端末への声が残っている時に別の PC を押すと、替えずに、その行の下に確かめを出す（U10）。
 /// 確かめの状態は、このシートの中だけ（閉じれば消える）。その下に、別の組で「設定」（台数に関係なく。0台でも。app.openSettings()）。閉じるは題の帯の閉じるボタン（app.setMachineListShown(false)）。
-/// 識別子: screen.machine.<name>・screen.settings・screen.machines.close（題の帯）・screen.machines.confirm・screen.machines.cancel
+/// PC の行は、左へはじくと「外す」が出る（確認は removalAlert。設定と同じモデルの removal）。開いている間の保存の失敗だけ、一覧の上に出す。
+/// 識別子: screen.machine.<name>・screen.machine.swipeDelete.<name>・screen.settings・screen.machines.close（題の帯）・screen.machines.confirm・screen.machines.cancel
 struct MachineListSheet: View {
     let app: AppModel
     let screen: ScreenModel
+    let settings: SettingsModel
     let input: InputLineModel
     let voice: VoiceModel
     @State private var pending: Pending?
@@ -46,6 +48,10 @@ struct MachineListSheet: View {
                 }
         }
         .background(TestMark(id: "mark.screen.machines"))
+        .removalAlert(settings)
+        // この一覧を開いてからの保存の失敗だけを出す（開く前に設定で出た文は、見せない）。閉じた時は、確認の印も残さない
+        .onAppear { settings.clearError() }
+        .onDisappear { settings.cancelRemove() }
         // 確かめの材料が替わった時は、確かめを今の材料に合わせる（成り立たなければ消す。文だけ替わったら、見せている文を新しい物にする）
         .onChange(of: input.text) { _, _ in refreshConfirm() }
         .onChange(of: voiceOnScreen) { _, _ in refreshConfirm() }
@@ -68,10 +74,22 @@ struct MachineListSheet: View {
     private var content: some View {
         ScrollViewReader { proxy in
             List {
+                if let error = settings.error {
+                    Section {
+                        Text(error)
+                            .foregroundStyle(Color.danger)
+                            .background(TestMark(id: "mark.screen.machines.error", text: error))
+                    }
+                }
                 if !screen.machineChoices.isEmpty {
                     Section {
                         ForEach(screen.machineChoices) { machine in
                             row(machine)
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                    Button("外す") { settings.askRemove(id: machine.id) }
+                                        .tint(.red)
+                                        .accessibilityIdentifier("screen.machine.swipeDelete.\(machine.name)")
+                                }
                             if let p = pending, p.to == machine.id, confirmIsLive {
                                 confirmRows(p, proxy: proxy)
                             }
