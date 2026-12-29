@@ -50,11 +50,13 @@ import IkesuLink
         XCTAssertLessThanOrEqual(f.x + f.width, 1000 - 8)
     }
 
-    /// 低い窓（列の高さが小さい）: 高さは下限 120 まで。端末の枠より大きくはしない方針は、列の高さが足りる時に守られる
-    func testShortColumnKeepsAMinimumHeight() {
+    /// 低い窓（列の高さが小さい）: 残りが1行半（66）に足りない時は、上へずらして66を取る。下の端は、列の中に収まる（はみ出さない）
+    func testShortColumnKeepsAMinimumHeightInsideTheColumn() {
         let anchor = CGRect(x: 16, y: 60, width: 120, height: 48)
         let f = MachinePopup.layout(anchor: anchor, columnWidth: 390, columnHeight: 150)
-        XCTAssertEqual(f.maxHeight, 120, "下限 120（150 - 114 - 8 = 28 では足りない）")
+        XCTAssertEqual(f.maxHeight, MachinePopup.minListHeight, "残りが足りないので、上へずらして 66 を取る（150 - 76 - 8）")
+        XCTAssertLessThanOrEqual(f.y + f.maxHeight, 150 - 8, "下の端が列の中に収まる（はみ出さない）")
+        XCTAssertGreaterThanOrEqual(f.y, 8, "上の端は 8pt まで")
     }
 
     // MARK: 行の高さ・名前を切らない（部品として窓に載せて見る）

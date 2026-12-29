@@ -250,6 +250,22 @@ import IkesuProtocol
         }
     }
 
+    /// PC が12台あって、いちばん下の PC に確かめが出る時も、確かめの「やめる」は窓の中に見える（行の下へ送る）
+    func testConfirmOnTheLastOfTwelvePCsStaysInTheWindow() async throws {
+        for i in 1...11 {   // a と合わせて12台（setUp が a を入れている）
+            _ = try await addOperable(app, world, machineOf("m\(i)"))
+        }
+        let (input, voice) = makeInputAndVoice()
+        input.text = "打ちかけ"
+        app.choosePopupMachine(id: "m11", needsConfirm: true)   // いちばん下の PC
+        let window = try openMachines(input: input, voice: voice)
+        defer { window.isHidden = true }
+        let cancel = await waitUntil { !findMarks("mark.screen.machines.cancel", in: window).isEmpty }
+        XCTAssertTrue(cancel, "確かめの「やめる」が出る")
+        guard let button = findMarks("mark.screen.machines.cancel", in: window).first else { return XCTFail("やめるが測れない") }
+        XCTAssertTrue(window.bounds.contains(frameIn(button, window)), "確かめの「やめる」が、窓の外に出ている: \(frameIn(button, window))")
+    }
+
     /// 小さな一覧から確かめが要る PC を押すと、一覧を開いた時にその PC の確かめが1つ出る。受け取ったら消す（次の一覧へ持ち越さない）
     func testPopupHandsTheConfirmToTheListOnce() async throws {
         try await connectB()
