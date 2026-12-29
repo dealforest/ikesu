@@ -29,6 +29,11 @@ struct NoticeForm: Equatable {
     }
 }
 
+/// 知らせの読み上げ。送る所は、ここ1つ。試験は差し替えて、何を何回読んだかを見る
+@MainActor enum NoticeAnnounce {
+    static var send: (String) -> Void = { text in AccessibilityNotification.Announcement(text).post() }
+}
+
 /// 取得中の表示と、一時の知らせを、置き場所（app.overlayHost == host）の時だけ出す。置き場所ごとに持ち主は1つ。
 /// `.root` は端末の下の端（ScreenView+Status の重ね）に置き、`.panel`・`.settings` は OverlayPresenter が重ねる。
 /// `.root` の知らせは端末の上に重なるので、下の部品へ触れを通さない（ToastView・MediaProgressView の注釈）
@@ -60,6 +65,10 @@ struct NoticeLayer: View {
                 }
                 .dynamicTypeSize(lowArea ? ...DynamicTypeSize.accessibility1 : ...DynamicTypeSize.accessibility5)
             }
+        }
+        // 知らせが出た時だけ読む。置き場所が替わっただけでは読まない（文が変わらないため）
+        .onChange(of: app.ui.toast) { _, text in
+            if app.overlayHost == host, let text { NoticeAnnounce.send(text) }
         }
     }
 
