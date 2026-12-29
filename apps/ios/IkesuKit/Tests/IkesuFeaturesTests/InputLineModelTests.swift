@@ -379,13 +379,12 @@ import IkesuFeatures
     func testVoiceResultHeldWhileComposingIsAddedOnceAfterwards() async throws {
         let f = try await operable()
         f.line.text = "か"
-        f.line.composing = true
+        f.line.compositionChanged(true)
         f.line.restore("後")
         XCTAssertEqual(f.line.text, "か", "変換の途中は、欄へ入らない")
-        f.line.composing = false
-        f.line.compositionEnded()
+        f.line.compositionChanged(false)
         XCTAssertEqual(f.line.text, "か後")
-        f.line.compositionEnded()
+        f.line.compositionChanged(false)
         XCTAssertEqual(f.line.text, "か後", "1回だけ足す")
         XCTAssertEqual(sent(f.link), [])
     }
@@ -393,12 +392,23 @@ import IkesuFeatures
     /// 待っていた声の結果は、PC を替えたら捨てる（変換が終わっても、足さない）
     func testHeldVoiceResultIsDroppedWhenMachineChanges() async throws {
         let f = try await operable()
-        f.line.composing = true
+        f.line.compositionChanged(true)
         f.line.restore("後")
         f.line.selectedMachineChanged(to: nil)
-        f.line.composing = false
-        f.line.compositionEnded()
+        f.line.compositionChanged(false)
         XCTAssertEqual(f.line.text, "")
+    }
+
+    /// 変換の途中で送った（⏎ の道）: PC へ出るのは変換中の文字だけ。話した文字は、空の欄に残る
+    func testSendWhileComposingSendsOnlyTheComposedTextAndKeepsSpokenText() async throws {
+        let f = try await operable()
+        f.line.text = "か"
+        f.line.compositionChanged(true)
+        f.line.restore("後")
+        f.line.submit()
+        XCTAssertEqual(sent(f.link), [Data("か".utf8)], "PC へは変換中の文字だけ")
+        XCTAssertEqual(f.line.text, "後", "話した文字は、空の欄に残る")
+        XCTAssertFalse(f.line.composing)
     }
 
     /// 声の結果が入った後の改行は、「前後」を1通送る（結果は、改行を押す前に欄へ入っている）

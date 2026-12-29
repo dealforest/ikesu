@@ -266,6 +266,28 @@ import IkesuFeatures
         field.resignFirstResponder()
     }
 
+    /// 変換の途中にフォーカスが外れると（キーボードを閉じた）、変換は確定され、待っていた声の結果は末尾へ1回だけ足す。PC へは打たない
+    func testLeavingTheFieldWhileComposingKeepsSpokenTextAndCommitsComposition() async throws {
+        let input = InputLineModel(app: app, keys: keys)
+        let stacked = ShownFlag()
+        stacked.value = false
+        let window = try mountForTest(InputLineHost(input: input, keys: keys, enabled: true, stacked: stacked).frame(width: 390))
+        _ = await testMarkAppears("mark.test.voice", in: window)
+        let field = try XCTUnwrap(findTextField(placeholder: "打つ", in: window))
+        window.makeKey()
+        XCTAssertTrue(field.becomeFirstResponder(), "前提: 入力欄にカーソルが入る")
+        field.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0))
+        XCTAssertNotNil(field.markedTextRange, "前提: 変換中")
+        input.restore("後")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(input.text, "か", "前提: 変換の途中は、欄へ入らない")
+        field.resignFirstResponder()
+        let joined = await settle { input.text == "か後" }
+        XCTAssertTrue(joined, "フォーカスが外れたら、話した文字は末尾へ足す")
+        XCTAssertFalse(input.composing, "変換は終わっている")
+        XCTAssertEqual(sentInputs(), 0, "PC へは打たない")
+    }
+
     /// 押している色は、押している最中だけ。中断した押しは、指が残っていても濃くならない（押しの状態を見る）
     func testPressStateEndsWhenPressIsCancelled() {
         let bksp = key("BKSP")
