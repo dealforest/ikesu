@@ -504,6 +504,26 @@ check_0_builds() {
 
 # 実機向けの UITest のビルドは、必ず失敗する（差し込み口は実機向けに作れない）。失敗して、
 # 決まった目印の付いた error: の行が出ていることが必須。警告だけでは不合格。
+# 7: 「判断待ちを開く」の近道（計画 5.3・7a・7b）。AppIntents を使うのは、近道のファイルだけ。
+# 宣言はちょうど2つ、引数・戻り値・問い合わせ・エンティティ・寄付・依存を持たない、割り当ては1つ。
+# （7c の生成物の形は、配布のビルドの中身が分かってから足す。読めない形は、そこで失敗にする）
+check_7_outside_entries() {
+  local out f="App/Intents/OpenDecisionsIntent.swift" decls
+  out="$(scan 'AppIntents|\bAppIntent\b|AppShortcut' "$f" '*')"
+  if [ -n "$out" ]; then fail 7a "AppIntents の語が、近道のファイル（${f}）の外にある"; show_hits "$out"; fi
+
+  if [ ! -f "$f" ]; then fail 7b "近道のファイル（${f}）が無い"; return 0; fi
+  # 宣言の名前（struct・class・enum・actor・extension・protocol・typealias）の並びが、ちょうど2つ
+  decls="$(grep -oE '(struct|class|enum|actor|extension|protocol|typealias)[[:space:]]+[A-Za-z_][A-Za-z0-9_]*' "$f" | awk '{print $2}' | LC_ALL=C sort || true)"
+  if [ "$decls" != "$(printf 'IkesuShortcuts\nOpenDecisionsIntent')" ]; then
+    fail 7b "近道のファイルの宣言が、ちょうど IkesuShortcuts と OpenDecisionsIntent の2つではない"; show_hits "$decls"
+  fi
+  out="$(grep -c 'AppShortcut(' "$f" || true)"
+  if [ "$out" != 1 ]; then fail 7b "AppShortcut( が1つではない（今: $out）"; fi
+  out="$(scan 'Parameter|Entity|Query|AppEnum|Dialog|ReturnsValue|Snippet|donate|Dependency' __none__ "$f")"
+  if [ -n "$out" ]; then fail 7b "近道のファイルに、引数・戻り値・エンティティ・寄付・依存の語がある"; show_hits "$out"; fi
+}
+
 check_6_device_uitest() {
   local re='^(.*:[0-9]+:[0-9]+: )?error: .*IKESU_TEST_HOOKS_DEVICE_BUILD'
   if [ ! -f "$DEVLOG" ]; then
@@ -530,6 +550,7 @@ check_3_settings
 check_4_binaries
 check_5_plist_and_bundle
 check_6_device_uitest
+check_7_outside_entries
 
 if [ "$FAILS" -gt 0 ]; then
   echo "配布ビルドの検査: 失敗 $FAILS 件" >&2
