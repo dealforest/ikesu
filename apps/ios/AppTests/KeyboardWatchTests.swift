@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 import UIKit
 @testable import Ikesu
 
@@ -57,5 +58,29 @@ import UIKit
     func testScrollModeFollowsTheKeyboard() {
         XCTAssertEqual(ScrollKeyboardDismissal.mode(shown: true), .immediately)
         XCTAssertEqual(ScrollKeyboardDismissal.mode(shown: false), .interactively)
+    }
+
+    /// 実際の UIScrollView の閉じ方: 出ている時は送った時に閉じる（onDrag）、出ていない時は指に合わせる（interactive）
+    func testRealScrollViewFollowsTheEnvironmentValue() async throws {
+        // SwiftUI は .immediately を onDragWithAccessory、.interactively を interactiveWithAccessory に写す（確かめた値）
+        for (shown, expected) in [(true, UIScrollView.KeyboardDismissMode.onDragWithAccessory), (false, .interactiveWithAccessory)] {
+            let window = try mountForTest(ScrollView { Color.clear.frame(height: 2000) }
+                .dismissesKeyboardOnScroll()
+                .environment(\.keyboardOnScreen, shown)
+                .frame(width: 300, height: 300))
+            defer { window.isHidden = true }
+            let found = await settle { self.scrollView(in: window) != nil }
+            XCTAssertTrue(found, "スクロールの部品が出る")
+            XCTAssertEqual(scrollView(in: window)?.keyboardDismissMode, expected, "出ている=\(shown)")
+        }
+    }
+
+    private func scrollView(in window: UIWindow) -> UIScrollView? {
+        var stack: [UIView] = [window]
+        while let v = stack.popLast() {
+            if let s = v as? UIScrollView { return s }
+            stack.append(contentsOf: v.subviews)
+        }
+        return nil
     }
 }
