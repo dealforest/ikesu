@@ -1435,6 +1435,9 @@ import IkesuProtocol
         XCTAssertTrue(shown, "窓に全画面のビューアが出ている（FrontSurface が見つける）")
         models.viewer.close()   // 閉じる（ビューアの閉じるボタンと同じ入口）
         XCTAssertFalse(models.viewer.hasContent, "閉じる操作の直後は、ビューアの内容が無い")
+        XCTAssertTrue(FrontSurface.presenting(besides: cover), "閉じかけの間も、窓に出ている（閉じ終わるまで前に出ている物）")
+        app.requestDecisionsFromOutside()   // 閉じかけに来た外から開く要求は、一覧を出さない
+        XCTAssertFalse(app.ui.showDecisions, "閉じかけの間の外から開く要求で、一覧は出ない")
         let gone = await untilTrue { !FrontSurface.presenting(besides: cover) && !self.models.frontBusy }
         XCTAssertTrue(gone, "閉じ終わったら、窓にも前に出ている物も無い")
     }
@@ -1529,8 +1532,8 @@ import IkesuProtocol
 
     // MARK: 10分後（番号 7）の V6: 外付けのキーで、「10分後」は動かない
 
-    /// V6: 端末を選んでいる・欄を編集している・欄を閉じた直後、の3つで、外付けの Space・Return・a を1打ずつ渡す。
-    /// 「10分後」のボタンの動き（予約の準備 prepare）は、1回も呼ばれない。端末を選んでいる時は、同じ打鍵が PC へ届く（キーが今の持ち主へ行く確かめ）
+    /// V6: 端末を選んでいる・欄を編集している・欄を閉じた直後、の3つで、外付けの Space・Return・a を渡す（押したままは偽の時計で進める）。
+    /// 前提として「10分後」が押せる（canRemind）ことを先に確かめる。押せる時は、押せば必ず予約の準備（prepare）が呼ばれるので、prepare が0回なら、ボタンは1回も押されていない
     func testV6RemindButtonGetsNoSpaceReturnOrAWhileTerminalOrEditing() async throws {
         widthBox.width = .regular   // 広い幅: 詳細は端末と並ぶ（欄の編集が、詳細の外で行える）
         pcA.emit(.message(jmsg("snapshot", ["decisions": .array([decisionJSON("d0")])])))
@@ -1538,32 +1541,42 @@ import IkesuProtocol
         models.panel.bellTapped()   // 1件で詳細が直に開く
         let shown = await testMarkAppears("mark.decisions.remind", in: window)
         XCTAssertNotNil(shown, "（前提）詳細の「10分後」が窓に出ている")
+        XCTAssertEqual(models.panel.detail?.canRemind, true, "（前提）「10分後」は押せる。押せば必ず prepare が呼ばれる状態")
 
-        /// 外付けのキーを1打ずつ、今の持ち主へ渡す。押したままの間（くり返しの間）も待つ。欄にカーソルがあれば、空白と a は欄の文字として入れ、Return は欄へ送るだけ
-        func pressOneByOne(_ keys: [(String, UIKeyboardHIDUsage)] = [(" ", .keyboardSpacebar), ("\r", .keyboardReturnOrEnter), ("a", .keyboardA)]) async {
+        /// 外付けのキーを1打ずつ、今の持ち主へ渡す。欄にカーソルがあれば、文字は欄へ入れ、Return は欄の確定の道へ送る（UIKit の押下の道を欄へ渡すと、試験の中で転送が回り続けて落ちる）。
+        /// 欄の外では、押したまま偽の時計を繰り返しの間隔ぶん進め、くり返しで届いた数を返す
+        func pressOneByOne(_ keys: [(String, UIKeyboardHIDUsage)] = [(" ", .keyboardSpacebar), ("a", .keyboardA)]) async -> Int {
+            var heldSent = 0
             for (chars, usage) in keys {
                 if let field = firstResponder() as? UITextField {
-                    // 欄: 文字は欄へ入れ、Return は欄の「確定」の道へ送る（UIKit の押下の道を欄へ渡すと、試験の中で転送が回り続けて落ちる）
                     if chars == "\r" { field.sendActions(for: .editingDidEndOnExit) } else { field.insertText(chars) }
+                    await settle()
                 } else {
+                    let before = inputCount(pcA)
                     let target = firstResponder() ?? frontmost()
                     let press: Set<UIPress> = [FakeKeyPress(key: fakeKey(chars, usage: usage))]
                     target?.pressesBegan(press, with: nil)
-                    try? await Task.sleep(for: .milliseconds(400))   // 押し続けている間（くり返しの間隔より長い）
+                    await settle()
+                    for _ in 0..<4 {   // 押したまま、くり返しの間隔（0.35秒の後の0.05秒ごと）を越えて進める
+                        world.clock.advance(by: .seconds(KeyRepeat.delay))
+                        await settle()
+                    }
                     target?.pressesEnded(press, with: nil)
+                    await settle()
+                    heldSent += inputCount(pcA) - before
                 }
-                await settle()
             }
+            return heldSent
         }
-        /// 「10分後」に届いた、準備・追加・取り消しの全部の数（押されていれば1回以上になる）
-        func remindMoves() -> Int { world.reminders.calls.count }
+        /// 「10分後」が押された数（押せる時は、押すたびに予約の準備が呼ばれる）
+        func remindPresses() -> Int { world.reminders.calls.filter { $0 == "prepare" }.count }
 
-        // 1. 端末を選んでいる（setUp で選んだまま）
+        // 1. 端末を選んでいる（setUp で選んだまま）。対照: 押したままのくり返しは PC へ届く（時計の進め方が効いている）
         let sent0 = inputCount(pcA)
-        await pressOneByOne()
-        await settle()
-        XCTAssertEqual(remindMoves(), 0, "端末を選んでいる: 外付けのキーで「10分後」が動かない")
+        let held = await pressOneByOne()
+        XCTAssertGreaterThanOrEqual(held, 2, "（対照）押したままのくり返しが PC へ2通以上届く（届いた数 \(held)）")
         XCTAssertGreaterThan(inputCount(pcA), sent0, "端末を選んでいる: 同じ打鍵は PC へ届く（キーの持ち主は画面）")
+        XCTAssertEqual(remindPresses(), 0, "端末を選んでいる: 外付けのキーで「10分後」が押されない")
 
         // 2. 欄を編集している（カーソルが欄にある）
         let field = try XCTUnwrap(findTextField(window), "欄がある")
@@ -1571,19 +1584,18 @@ import IkesuProtocol
         XCTAssertTrue(field.becomeFirstResponder(), "（前提）欄にカーソルが入る")
         try await waitFor { field.isFirstResponder }
         let sentEditing = inputCount(pcA)
-        await pressOneByOne([(" ", .keyboardSpacebar), ("a", .keyboardA)])   // 欄の文字
-        await settle()
-        XCTAssertEqual(remindMoves(), 0, "欄を編集している: 外付けのキーで「10分後」が動かない")
+        _ = await pressOneByOne([(" ", .keyboardSpacebar), ("a", .keyboardA)])   // 欄の文字
+        XCTAssertTrue(field.text?.hasSuffix(" a") == true, "欄を編集している: 空白と a は欄の文字として入る（欄の文字 \(field.text ?? "nil")）")
         XCTAssertEqual(inputCount(pcA), sentEditing, "欄を編集している: 欄の打鍵は PC へ届かない")
-        await pressOneByOne([("\r", .keyboardReturnOrEnter)])   // 欄の Return。端末の入力欄の Return は、欄の送信（PC へ行く）。「10分後」へは行かない
-        await settle()
-        XCTAssertEqual(remindMoves(), 0, "欄を編集している: Return でも「10分後」が動かない")
+        XCTAssertEqual(remindPresses(), 0, "欄を編集している: 外付けのキーで「10分後」が押されない")
+        _ = await pressOneByOne([("\r", .keyboardReturnOrEnter)])   // 欄の Return は欄の確定の道。端末の入力欄の送信（PC へ行く）は、「10分後」へは行かない
+        XCTAssertGreaterThan(inputCount(pcA), sentEditing, "欄を編集している: Return は端末の入力欄の送信として PC へ届く")
+        XCTAssertEqual(remindPresses(), 0, "欄を編集している: Return でも「10分後」が押されない")
 
         // 3. 欄を閉じた直後（カーソルは無く、端末も選んでいない）
         XCTAssertTrue(field.resignFirstResponder(), "（前提）編集を終える")
-        await pressOneByOne()
-        await settle()
-        XCTAssertEqual(remindMoves(), 0, "欄を閉じた直後: 外付けのキーで「10分後」が動かない")
+        _ = await pressOneByOne()
+        XCTAssertEqual(remindPresses(), 0, "欄を閉じた直後: 外付けのキーで「10分後」が押されない")
         XCTAssertFalse(app.reminders.asking, "（対照）どの時も、聞いている状態にならない")
     }
 }

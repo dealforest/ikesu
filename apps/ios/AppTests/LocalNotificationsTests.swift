@@ -109,6 +109,7 @@ import IkesuFeatures
     /// N5a: 配線の後の「開く」は、一覧を開く。覚えた知らせは、まだ鳴らない時は鳴ったにしない（10分の経過は kit の R20 で確かめる）
     func testN5a_openAfterWireOpensTheListAndKeepsAReminderNotYetDue() async throws {
         let reminders = HeldReminders()
+        defer { reminders.releaseAdd(false) }   // 途中で落ちても、足すの答えを返して、待ちを残さない
         let app = try await frontApp(reminders)
         OutsideEntry.wire(app)
         app.reminders.toggle(ReminderModel.Target(id: "A~d1", source: "A"))
@@ -123,6 +124,7 @@ import IkesuFeatures
     /// N5b: 「もう10分後」は、予約が済むまで戻らない。足すを止めておき、終わっていない事を見てから進める
     func testN5b_snoozeReturnsOnlyAfterTheReminderIsAdded() async throws {
         let reminders = HeldReminders()
+        defer { reminders.releaseAdd(false) }   // 途中で落ちても、足すの答えを返して、待ちを残さない
         let app = try await frontApp(reminders)
         OutsideEntry.wire(app)
         let done = Flag()
@@ -145,6 +147,7 @@ import IkesuFeatures
     /// N5c: 「無視」（ボタン以外・別の通知）は、何も起こさない。一覧も開かず、予約も変わらない
     func testN5c_ignoreDoesNothing() async throws {
         let reminders = HeldReminders()
+        defer { reminders.releaseAdd(false) }   // 途中で落ちても、足すの答えを返して、待ちを残さない
         let app = try await frontApp(reminders)
         OutsideEntry.wire(app)
         await LocalNotifications.perform(.ignore)
@@ -157,6 +160,7 @@ import IkesuFeatures
     /// N5d: 配線していない時（入口が nil）は、「開く」も「もう10分後」も何も起こさない
     func testN5d_nothingHappensBeforeWire() async throws {
         let reminders = HeldReminders()
+        defer { reminders.releaseAdd(false) }   // 途中で落ちても、足すの答えを返して、待ちを残さない
         let app = try await frontApp(reminders)
         OutsideEntry.openDecisions = nil
         OutsideEntry.snooze = nil
