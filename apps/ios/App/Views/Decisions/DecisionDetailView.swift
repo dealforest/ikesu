@@ -59,11 +59,11 @@ struct DecisionDetailView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     ForEach(Self.indexedParts(parts)) { keyed in
                         if keyed.spokenStart {
-                            partView(keyed.part)
+                            partView(keyed.part, firstVariable: keyed.firstVariable)
                                 .accessibilityAddTraits(.isHeader)
                                 .accessibilityFocused($spokenHeading)
                         } else {
-                            partView(keyed.part)
+                            partView(keyed.part, firstVariable: keyed.firstVariable)
                         }
                     }
                     OptionRows(detail: detail, rows: detail.optionRows)
@@ -85,7 +85,7 @@ struct DecisionDetailView: View {
                                 .background(TestMark(id: "mark.decisions.failure"))
                                 .id("decisions.failure")
                         }
-                        if !barPinned { answerButtons }   // 固定しない時だけ、本文の末尾に出す
+                        if !barPinned { answerButtons(glass: false) }   // 固定しない時だけ、本文の末尾に出す
                     }
                     // 固定しない時は、取得の表示・知らせの高さの分だけ、末尾を上へ上げる（末尾まで動かしても、ボタンが重ねる物の下に隠れないように）
                     if !barPinned && detail.reservedMargin > 0 {
@@ -130,11 +130,14 @@ struct DecisionDetailView: View {
     static func indexedParts(_ parts: [DecisionPart]) -> [IndexedPart] {
         let keys = DecisionPresentation.partKeys(parts)
         let start = DecisionPresentation.spokenStart(parts)
-        return parts.enumerated().map { IndexedPart(key: keys[$0.offset], part: $0.element, spokenStart: $0.offset == start) }
+        let firstVariable = parts.firstIndex { if case .variable = $0 { return true } else { return false } }
+        return parts.enumerated().map {
+            IndexedPart(key: keys[$0.offset], part: $0.element, spokenStart: $0.offset == start, firstVariable: $0.offset == firstVariable)
+        }
     }
 
     @ViewBuilder
-    private func partView(_ part: DecisionPart) -> some View {
+    private func partView(_ part: DecisionPart, firstVariable: Bool = false) -> some View {
         switch part {
         case .location(let text):
             Text(text).font(.footnote).foregroundStyle(.secondary)
@@ -155,24 +158,39 @@ struct DecisionDetailView: View {
             unitView(unit)
         case .permission(let label, let text):
             if label == "コマンド" {
-                Text(text)
-                    .font(.system(.body, design: .monospaced))
-                    .foregroundStyle(.red)
-                    .textSelection(.enabled)
-                    .speechAlwaysIncludesPunctuation()
+                VStack(alignment: .leading, spacing: 4) {
+                    commandHeading("確認するコマンド", id: "mark.decisions.heading.command")
+                    Text(Self.languageTagged(text))
+                        .font(.system(.body, design: .monospaced))
+                        .foregroundStyle(.red)
+                        .textSelection(.enabled)
+                        .speechAlwaysIncludesPunctuation()
+                        .background(TestMark(id: "mark.decisions.command.text"))
+                }
+            } else if label == "警告" {
+                VStack(alignment: .leading, spacing: 4) {
+                    warningHeading(id: "mark.decisions.heading.caution")
+                    Text(Self.linkified(text)).textSelection(.enabled)
+                }
             } else {
                 Text(Self.linkified(text)).textSelection(.enabled)
             }
         case .variable(let text):
-            Text(text)
-                .font(.system(.body, design: .monospaced))
-                .foregroundStyle(.green)
-                .textSelection(.enabled)
-                .speechAlwaysIncludesPunctuation()
+            VStack(alignment: .leading, spacing: 4) {
+                if firstVariable { commandHeading("変数", id: "mark.decisions.heading.variable") }
+                Text(Self.languageTagged(text))
+                    .font(.system(.body, design: .monospaced))
+                    .foregroundStyle(Color.accentColor)
+                    .textSelection(.enabled)
+                    .speechAlwaysIncludesPunctuation()
+            }
         case .detail(let text):
             Text(Self.linkified(text)).textSelection(.enabled)
         case .warning(let text):
-            Text(Self.linkified(text)).foregroundStyle(.red).textSelection(.enabled)
+            VStack(alignment: .leading, spacing: 4) {
+                warningHeading(id: "mark.decisions.heading.caution")
+                Text(Self.linkified(text)).foregroundStyle(.red).textSelection(.enabled)
+            }
         case .body(let text):
             Text(Self.linkified(text)).textSelection(.enabled).accessibilityIdentifier("decisions.body")
         case .media:
@@ -182,19 +200,41 @@ struct DecisionDetailView: View {
         }
     }
 
+    /// コマンドの見出し（「変数」「確認するコマンド」）。`.isHeader` は付けない（開いた時の読み上げの始まりは、題だけ）
+    /// 見出しの文字と、試験の目印の文字は、同じ値（title）から作る。見えている文字を変えると、目印も変わる
+    private func commandHeading(_ title: String, id: String) -> some View {
+        Text(title).font(.footnote.bold()).background(TestMark(id: id, text: title))
+    }
+
+    /// 危険なコマンドの見出し（赤い三角と「注意」）
+    private func warningHeading(id: String) -> some View {
+        let title = "注意"
+        return Label(title, systemImage: "exclamationmark.triangle").font(.footnote.bold()).foregroundStyle(.red)
+            .background(TestMark(id: id, text: title))
+    }
+
+    /// 折り返しの言語を、コマンドの原文に付ける。日本語の言語にすると、単語の途中で折っても原文に無い「-」を足さない（写真で確かめた）。承認する中身だけに付ける。題・本文には付けない（ほかの言語の字の形が変わるため）
+    static func languageTagged(_ text: String) -> AttributedString {
+        var attributed = AttributedString(text)
+        attributed.languageIdentifier = "ja"
+        return attributed
+    }
+
     @ViewBuilder
     private func unitView(_ unit: CommandUnit) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(unit.line)
+            if unit.flagged { warningHeading(id: "mark.decisions.heading.caution") }
+            Text(Self.languageTagged(unit.line))
                 .font(.body)
                 .foregroundStyle(unit.flagged ? Color.red : Color.primary)
-                .lineLimit(unit.flagged ? nil : 2)
                 .textSelection(.enabled)
                 .speechAlwaysIncludesPunctuation()
+                .background(TestMark(id: "mark.decisions.unit.line"))
+            if !unit.variables.isEmpty { commandHeading("変数", id: "mark.decisions.heading.variable") }
             ForEach(Array(unit.variables.enumerated()), id: \.offset) { _, variable in
-                Text(variable)
+                Text(Self.languageTagged(variable))
                     .font(.system(.body, design: .monospaced))
-                    .foregroundStyle(.green)
+                    .foregroundStyle(Color.accentColor)
                     .textSelection(.enabled)
                     .speechAlwaysIncludesPunctuation()
             }
@@ -290,41 +330,59 @@ struct DecisionDetailView: View {
                     .accessibilityIdentifier("decisions.summary")
                     .background(TestMark(id: "mark.decisions.summary"))
             }
-            answerButtons
+            answerButtons(glass: true)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
     }
 
-    /// 2つのボタン。入る幅なら横に並べ、入らなければ縦に並べる（バーと本文の末尾が、同じこの部品を使う）
-    private var answerButtons: some View {
+    /// 2つのボタン。入る幅なら横に並べ、入らなければ縦に並べる（バーと本文の末尾が、同じこの部品を使う）。glass は固定している時
+    private func answerButtons(glass: Bool) -> some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) { answerButton; laterButton }
-            VStack(alignment: .leading, spacing: 10) { answerButton; laterButton }
+            HStack(spacing: 10) { answerButton(glass: glass); laterButton(glass: glass) }
+            VStack(alignment: .leading, spacing: 10) { answerButton(glass: glass); laterButton(glass: glass) }
         }
     }
 
-    private var answerButton: some View {
-        Button {
+    /// 「回答する」。形は固定（glass）か末尾（bordered）で決まり、目立つかは地の色（tint）と文字の色で替える。形は替えない（作り直すと、押した分や読み上げの焦点が消える）。
+    /// 目立たせるのは、押せて録音・画像の読み込みが終わっている時だけ。処理中は目立たせず、押すと今の理由の知らせが出る（押せなくはしない）
+    @ViewBuilder
+    private func answerButton(glass: Bool) -> some View {
+        let busy = voice.owner == .comment(decisionId: detail.decisionId) || detail.attachmentLoading
+        let strong = Self.answerIsEmphasized(canAnswer: detail.canAnswer, busy: busy)
+        let base = Button {
             detail.answer(voiceBusy: voice.owner == .comment(decisionId: detail.decisionId))
         } label: {
-            Text(detail.answerLabel)
-                .font(.headline)
-                .foregroundStyle(detail.canAnswer ? Color.onAccent : Color.secondary)   // 緑の地の上の文字（黒）
-                .frame(maxWidth: .infinity)
+            answerLabel(strong: strong, busy: busy)
         }
-        .buttonStyle(.borderedProminent)
+        .tint(strong ? Color.accentColor : Color(.secondarySystemFill))
         .disabled(!detail.canAnswer)
         .accessibilityIdentifier("decisions.answer")
         .background(TestMark(id: "mark.decisions.answer"))
+        if glass { base.buttonStyle(.glassProminent) } else { base.buttonStyle(.borderedProminent) }
     }
 
-    private var laterButton: some View {
-        Button("あとで") { detail.later() }
-            .buttonStyle(.bordered)
+    /// 「回答する」を目立たせるか。押せて、録音・画像の読み込みが終わっている時だけ。試験から見えるように static
+    static func answerIsEmphasized(canAnswer: Bool, busy: Bool) -> Bool { canAnswer && !busy }
+
+    /// 「回答する」の文字。目立つ時は緑の地の上の黒、処理中は地の上の文字の色、押せない（送信中など）時は OS の副次の色。1つの部品のまま色だけ替える
+    private func answerLabel(strong: Bool, busy: Bool) -> some View {
+        let color: Color = strong ? Color.onAccent : (busy ? Color.primary : Color.secondary)
+        return Text(detail.answerLabel).font(.headline).foregroundStyle(color)
+            .frame(maxWidth: .infinity).borderedTouchLabel()
+            .background(TestMark(id: "mark.decisions.answer.label"))
+            .background(TestMark(id: "mark.decisions.answer.strong", text: strong ? "1" : "0"))
+    }
+
+    @ViewBuilder
+    private func laterButton(glass: Bool) -> some View {
+        let base = Button { detail.later() } label: {
+            Text("あとで").borderedTouchLabel().background(TestMark(id: "mark.decisions.later.label"))
+        }
             .disabled(!detail.canLater)
             .accessibilityIdentifier("decisions.later")
             .background(TestMark(id: "mark.decisions.later"))
+        if glass { base.buttonStyle(.glass) } else { base.buttonStyle(.bordered) }
     }
 }
 
@@ -333,6 +391,7 @@ struct IndexedPart: Identifiable {
     let key: String                 // 並びが変わっても変わらない名前（DecisionPresentation.partKeys）
     let part: DecisionPart
     let spokenStart: Bool           // 読み上げを始める部品か
+    var firstVariable = false       // 変数の最初の部品か（「変数」の見出しは、ここだけに付ける）
     var id: String { key }
 }
 
