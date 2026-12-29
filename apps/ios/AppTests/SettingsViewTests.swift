@@ -509,6 +509,34 @@ private struct ManualLinkForm: View {
         XCTAssertTrue(visible, "理由の行が、窓の中へ送られた")
     }
 
+    /// U5: 0台の面から「QR を読み取る」を押す → 設定が開き、カメラが許されない理由の行が窓の中へ見える（0台の入口から理由まで）
+    func testFirstScreenQRWithDeniedCameraOpensSettingsAndRevealsReason() async throws {
+        let (app, _, _) = makeScreen(HookOperateKey(secrets: MemorySecrets(), directory: folder), qr: DeniedQR())
+        let models = ScreenModels(app: app)
+        let screenWindow = UIWindow(windowScene: try testWindowScene())
+        screenWindow.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        let m = models
+        let view = ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
+                              files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
+                              touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
+        screenWindow.rootViewController = UIHostingController(rootView: view.environment(\.scenePhase, .active))
+        screenWindow.isHidden = false
+        screenWindow.layoutIfNeeded()
+        defer { screenWindow.isHidden = true }
+        let pressed = await testPress("screen.scanQR", in: screenWindow)
+        XCTAssertTrue(pressed, "0台の面の「QR を読み取る」を押せる")
+        let denied = await settle { models.pairing.step == .cameraDenied }
+        XCTAssertTrue(denied, "前提: カメラが許されず、理由が出ている")
+        XCTAssertTrue(app.ui.showSettings, "設定が開いている")
+        let window = try mountForTest(SettingsView(settings: models.settings, pairing: models.pairing, qrPreview: nil, clock: ContinuousClock()),
+                                      category: .accessibilityExtraExtraExtraLarge)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+        window.layoutIfNeeded()
+        defer { window.isHidden = true }
+        let visible = await reasonVisible(window)
+        XCTAssertTrue(visible, "理由の行が、窓の中へ見える")
+    }
+
     /// 同じ理由で、もう1回失敗したら、また理由へ送る（1回目の後に一覧を先頭へ戻しておく）
     func testRepeatedCameraDenialRevealsReasonAgain() async throws {
         let (app, settings, pairing) = makeScreen(HookOperateKey(secrets: MemorySecrets(), directory: folder), qr: DeniedQR())

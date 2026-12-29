@@ -1,0 +1,105 @@
+import XCTest
+import SwiftUI
+import UIKit
+@testable import Ikesu
+import IkesuCore
+import IkesuFeatures
+import IkesuLink
+import IkesuProtocol
+
+/// U5: PC が0台の面の手順4つと「QR を読み取る」。低い窓と大きな文字でも、ボタンが動かせば届く
+@MainActor final class ScreenFirstStepsTests: XCTestCase {
+    /// 0台の面を窓に載せる（大きさと文字の大きさを先に決める）
+    private func mount(_ models: ScreenModels, app: AppModel, width: CGFloat, height: CGFloat, size: DynamicTypeSize) throws -> UIWindow {
+        let m = models
+        let view = ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
+                              files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
+                              touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
+        let window = UIWindow(windowScene: try testWindowScene())
+        window.frame = CGRect(x: 0, y: 0, width: width, height: height)
+        window.rootViewController = UIHostingController(rootView: view.environment(\.scenePhase, .active).environment(\.dynamicTypeSize, size))
+        window.isHidden = false
+        window.layoutIfNeeded()
+        return window
+    }
+
+    /// 目印の枠（窓の座標）。出ていなければ nil
+    private func frame(_ id: String, in window: UIWindow) async -> CGRect? {
+        guard let view = await testMarkAppears(id, in: window) else { return nil }
+        return view.convert(view.bounds, to: window)
+    }
+
+    /// 目印を含む一番内側の UIScrollView（中央の地の ScrollView）
+    private func scrollAncestor(of id: String, in window: UIWindow) -> UIScrollView? {
+        guard let mark = findMarks(id, in: window).first else { return nil }
+        var v: UIView? = mark.superview
+        while let cur = v {
+            if let s = cur as? UIScrollView { return s }
+            v = cur.superview
+        }
+        return nil
+    }
+
+    /// 0台の面に、手順4つ・命令・「QR を読み取る」・「設定を開く」が出る
+    func testNoPCShowsStepsCommandAndBothButtons() async throws {
+        let (app, _) = startedApp()
+        let models = ScreenModels(app: app)
+        let window = try mount(models, app: app, width: 402, height: 874, size: .large)
+        defer { window.isHidden = true }
+        let steps = await frame("mark.screen.pairSteps", in: window)
+        XCTAssertNotNil(steps, "手順が出ている")
+        let command = await testMarkAppears("mark.screen.pairCommand", in: window)
+        XCTAssertEqual(command?.accessibilityLabel, PairingCopy.command, "命令の文は、1つの値")
+        let qr = await frame("mark.screen.scanQR", in: window)
+        XCTAssertNotNil(qr, "「QR を読み取る」が出ている")
+        let settingsButton = await frame("mark.screen.centerButton", in: window)
+        XCTAssertNotNil(settingsButton, "「設定を開く」も出ている（次の手）")
+    }
+
+    /// 中央の地（動かせる所）は、キーの盆（取っ手の目印より下）に入らず、動かせば、ボタンが盆の上に全部出る
+    private func assertReachesAboveTray(_ id: String, in window: UIWindow, file: StaticString = #filePath, line: UInt = #line) async {
+        guard let scroll = scrollAncestor(of: id, in: window), let target = findMarks(id, in: window).first else {
+            return XCTFail("\(id) の目印か、動かせる所が無い", file: file, line: line)
+        }
+        guard let handle = await frame("mark.screen.keys.handle", in: window) else {
+            return XCTFail("キーの盆の取っ手の目印が無い", file: file, line: line)
+        }
+        let scrollFrame = scroll.convert(scroll.bounds, to: window)
+        XCTAssertLessThanOrEqual(scrollFrame.maxY, handle.minY + 1, "動かせる所は、キーの盆の上で止まる", file: file, line: line)
+        scroll.scrollRectToVisible(target.convert(target.bounds, to: scroll), animated: false)
+        window.layoutIfNeeded()
+        let shown = target.convert(target.bounds, to: window)
+        XCTAssertGreaterThanOrEqual(shown.minY, scrollFrame.minY - 1, "\(id): 動かすと、上の端が見える", file: file, line: line)
+        XCTAssertLessThanOrEqual(shown.maxY, min(scrollFrame.maxY, handle.minY) + 1, "\(id): 動かすと、盆の上に全部出る", file: file, line: line)
+        XCTAssertGreaterThanOrEqual(shown.height, 44, "\(id) は 44pt 以上", file: file, line: line)
+    }
+
+    /// 低い横向き・最大の文字・小さい窓では、手順が入りきらない。動かせば、「QR を読み取る」と「設定を開く」の両方が盆の上に届く
+    func testShortLandscapeAccessibility5ReachesBothButtons() async throws {
+        let (app, _) = startedApp()
+        let models = ScreenModels(app: app)
+        let window = try mount(models, app: app, width: 844, height: 390, size: .accessibility5)
+        defer { window.isHidden = true }
+        await assertReachesAboveTray("mark.screen.scanQR", in: window)
+        await assertReachesAboveTray("mark.screen.centerButton", in: window)
+    }
+
+    /// 縦向き・最大の文字（手順が画面の下へはみ出す）でも、2つのボタンは動かせば盆の上に届く
+    func testPortraitAccessibility5ReachesBothButtons() async throws {
+        let (app, _) = startedApp()
+        let models = ScreenModels(app: app)
+        let window = try mount(models, app: app, width: 402, height: 874, size: .accessibility5)
+        defer { window.isHidden = true }
+        await assertReachesAboveTray("mark.screen.scanQR", in: window)
+        await assertReachesAboveTray("mark.screen.centerButton", in: window)
+    }
+
+    /// 手順の全部が確実に入らない大きさ（ごく小さい窓と最大の文字）でも、「QR を読み取る」は動かせば盆の上に届く
+    func testTinyWindowAccessibility5StillReachesQR() async throws {
+        let (app, _) = startedApp()
+        let models = ScreenModels(app: app)
+        let window = try mount(models, app: app, width: 640, height: 300, size: .accessibility5)
+        defer { window.isHidden = true }
+        await assertReachesAboveTray("mark.screen.scanQR", in: window)
+    }
+}

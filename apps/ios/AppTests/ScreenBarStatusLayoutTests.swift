@@ -474,8 +474,18 @@ import IkesuProtocol
         let bounds = window.bounds
         XCTAssertTrue(bounds.contains(text), "中央の文が窓の外に出た: \(text) / \(bounds)")
         if expectButton {
-            let button = try XCTUnwrap(buttonFrame, "中央の案内のボタンが出ていない")
-            XCTAssertTrue(bounds.contains(button), "中央のボタンが窓の外に出た: \(button) / \(bounds)")
+            // 0台の手順は文が長く、ボタンは地を下へ動かして届く（U5 の要件）。届かなければ、動かしてから確かめる
+            var button = try XCTUnwrap(buttonFrame, "中央の案内のボタンが出ていない")
+            if !bounds.contains(button), let target = findMarks("mark.screen.centerButton", in: window).first {
+                var v: UIView? = target.superview
+                while let cur = v, !(cur is UIScrollView) { v = cur.superview }
+                if let scroll = v as? UIScrollView {
+                    scroll.scrollRectToVisible(target.convert(target.bounds, to: scroll), animated: false)
+                    window.layoutIfNeeded()
+                    button = target.convert(target.bounds, to: window)
+                }
+            }
+            XCTAssertTrue(bounds.contains(button), "中央のボタンが、動かしても窓の外に出たまま: \(button) / \(bounds)")
         }
         let backdrop = try XCTUnwrap(backdropFrame, "中央の地が出ていない")
         XCTAssertTrue(backdrop.contains(top), "中央の地が、端末の上端の当たりを覆っていない")
