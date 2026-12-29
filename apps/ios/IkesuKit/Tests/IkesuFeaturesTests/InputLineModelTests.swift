@@ -375,6 +375,42 @@ import IkesuFeatures
         XCTAssertEqual(sent(f.link), [Data("\u{1b}[9;5u".utf8)], "PC へは Ctrl+Tab の1通だけ")
     }
 
+    /// 変換の途中に届いた声の結果は、変換が終わるまで欄へ入らず、終わった後に末尾へ1回だけ足す
+    func testVoiceResultHeldWhileComposingIsAddedOnceAfterwards() async throws {
+        let f = try await operable()
+        f.line.text = "か"
+        f.line.composing = true
+        f.line.restore("後")
+        XCTAssertEqual(f.line.text, "か", "変換の途中は、欄へ入らない")
+        f.line.composing = false
+        f.line.compositionEnded()
+        XCTAssertEqual(f.line.text, "か後")
+        f.line.compositionEnded()
+        XCTAssertEqual(f.line.text, "か後", "1回だけ足す")
+        XCTAssertEqual(sent(f.link), [])
+    }
+
+    /// 待っていた声の結果は、PC を替えたら捨てる（変換が終わっても、足さない）
+    func testHeldVoiceResultIsDroppedWhenMachineChanges() async throws {
+        let f = try await operable()
+        f.line.composing = true
+        f.line.restore("後")
+        f.line.selectedMachineChanged(to: nil)
+        f.line.composing = false
+        f.line.compositionEnded()
+        XCTAssertEqual(f.line.text, "")
+    }
+
+    /// 声の結果が入った後の改行は、「前後」を1通送る（結果は、改行を押す前に欄へ入っている）
+    func testSubmitAfterResultSendsTheWholeLineOnce() async throws {
+        let f = try await operable()
+        f.line.text = "前"
+        f.line.restore("後")
+        f.line.submit()
+        XCTAssertEqual(sent(f.link), [Data("前後".utf8)])
+        assertInputsGoToOpenedScreen(f.link)
+    }
+
     // MARK: 声の結果が、押している最中に入る（確かめていない文字を送らない）
 
     /// ⏎ を押している間に声の結果が欄へ入っても、離した時は送らない。欄は「前後」のまま。押し直すと1通で「前後」

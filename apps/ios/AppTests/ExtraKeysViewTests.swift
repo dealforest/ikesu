@@ -243,6 +243,38 @@ import IkesuFeatures
         }
     }
 
+    /// 変換の途中（「か」が未確定）に声の結果が入っても、変換は確定されず、欄は「か」のまま。変換が終わったら末尾へ1回だけ足す。PC へは打たない
+    func testVoiceResultWaitsUntilComposingEnds() async throws {
+        let input = InputLineModel(app: app, keys: keys)
+        let stacked = ShownFlag()
+        stacked.value = false
+        let window = try mountForTest(InputLineHost(input: input, keys: keys, enabled: true, stacked: stacked).frame(width: 390))
+        _ = await testMarkAppears("mark.test.voice", in: window)
+        let field = try XCTUnwrap(findTextField(placeholder: "打つ", in: window))
+        window.makeKey()
+        XCTAssertTrue(field.becomeFirstResponder(), "前提: 入力欄にカーソルが入る")
+        field.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0))
+        XCTAssertNotNil(field.markedTextRange, "前提: 変換中")
+        input.restore("後")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNotNil(field.markedTextRange, "変換は続いている（確定させられていない）")
+        XCTAssertEqual(input.text, "か", "変換の途中は、欄へ入らない")
+        field.unmarkText()
+        let joined = await settle { input.text == "か後" }
+        XCTAssertTrue(joined, "変換が終わったら、末尾へ足す")
+        XCTAssertEqual(sentInputs(), 0, "PC へは打たない")
+        field.resignFirstResponder()
+    }
+
+    /// 押している色は、押している最中だけ。中断した押しは、指が残っていても濃くならない（押しの状態を見る）
+    func testPressStateEndsWhenPressIsCancelled() {
+        let bksp = key("BKSP")
+        let number = keys.touchDown(bksp, y: 0)
+        XCTAssertTrue(keys.isPressed(bksp))
+        keys.touchCancelled(press: number)
+        XCTAssertFalse(keys.isPressed(bksp))
+    }
+
     private func findTextField(placeholder: String, in window: UIWindow) -> UITextField? {
         var stack: [UIView] = window.subviews
         while let view = stack.popLast() {
