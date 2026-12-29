@@ -58,6 +58,7 @@ struct PairingCheck: View {
             }
             .padding()
         }
+        .clipped()   // 帯の下へ潜った中身は描かない。帯の取り消しのボタンが透けて、題と重なるため
         .task(id: fingerprint) {
             // 指紋が替わったら、いったん押せなくして、新しい指紋の分だけ待つ
             readyFor = nil

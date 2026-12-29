@@ -312,5 +312,84 @@ private struct ManualLinkForm: View {
             XCTAssertFalse(frame.midY > 0 && frame.midY < window.bounds.maxY, "貼り付けから戻った時に、前の QR の理由へ送られた（\(frame)）")
         }
     }
+    /// 貼り付けの照合を最大の文字で下まで送ると、帯の下へ潜った中身は描かれない（帯の取り消しのボタンの右側に、文字の明るい画素が無い）
+    func testPasteConfirmScrolledToBottomDoesNotPaintUnderTheBar() async throws {
+        let key = SwitchableKey(inner: HookOperateKey(secrets: MemorySecrets(), directory: folder))
+        let (_, settings, pairing) = makeScreen(key)
+        settings.pasted("{\"v\":1,\"kind\":\"ikesu-link\",\"relay\":\"wss://relay.example\",\"room\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE\",\"bridge\":\"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI\",\"device\":\"AwMDAwMDAwMDAwMDAwMDAw\",\"tag\":\"\(String(repeating: "a", count: 64))\",\"name\":\"PC A\"}")
+        guard case .confirm = settings.paste else { return XCTFail("前提: 貼り付けの照合の面が出ている") }
+        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()), category: .accessibilityExtraExtraExtraLarge)
+        defer { window.isHidden = true }
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 600)   // シートの高さ（文字が見せきれず、下まで送れる高さ）
+        window.layoutIfNeeded()
+        let markFound = await testMarkAppears("mark.pairing.check.confirm", in: window)
+        let mark = try XCTUnwrap(markFound, "前提: 肯定のボタンの目印が木にある")
+        var scroll: UIView? = mark.superview
+        while let view = scroll, !(view is UIScrollView) { scroll = view.superview }
+        let list = try XCTUnwrap(scroll as? UIScrollView, "前提: 送りの面が見つかる")
+        let bar = try XCTUnwrap(findViews(of: UINavigationBar.self, in: window).first, "前提: 帯が見つかる")
+        let cancelFound = await testElementAppears("pairing.pasteCancel", in: window)
+        let cancel = try XCTUnwrap(cancelFound, "前提: 取り消しのボタンが木にある")
+        list.contentOffset.y = list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height
+        list.layoutIfNeeded()
+        window.layoutIfNeeded()
+        XCTAssertGreaterThan(list.contentOffset.y, 0, "前提: 下まで送れている（content \(list.contentSize) bounds \(list.bounds) inset \(list.adjustedContentInset) 窓 \(window.bounds)）")
+        // 窓を絵にする（一画素は1点）
+        // 8 ビットの標準の色で描く（既定は広い色域の 16 ビットで、下の読み方と合わない）
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.preferredRange = .standard
+        format.prefersExtendedRange = false
+        let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let pixels = try XCTUnwrap(RasterPixels(image), "前提: 絵の画素が読める")
+        let cancelRect = cancel.accessibilityFrame.isEmpty ? CGRect.zero : window.convert(cancel.accessibilityFrame, from: nil)
+        // 帯の枠は、文字が大きいと見えている所より下まで伸びる。見る所は、取り消しのボタンと同じ行（題が重なるのはこの行）
+        let left = cancelRect.maxX + 8
+        let background = pixels.luma(x: Int(window.bounds.maxX) - 4, y: Int(cancelRect.midY))
+        var bright = 0
+        var y = Int(cancelRect.minY)
+        while CGFloat(y) < cancelRect.maxY {
+            var x = Int(left)
+            while CGFloat(x) < window.bounds.maxX {
+                if pixels.luma(x: x, y: y) > background + 60 { bright += 1 }
+                x += 1
+            }
+            y += 1
+        }
+        XCTAssertEqual(bright, 0, "帯の下へ潜った中身が、取り消しのボタンの右側に描かれている（明るい画素 \(bright)、取り消し \(cancelRect)、地 \(background)）")
+    }
+
+    /// 画素を読むための絵（RGBA の8ビット）
+    private struct RasterPixels {
+        let bytes: [UInt8]
+        let width: Int
+        let height: Int
+        let bytesPerRow: Int
+
+        init?(_ image: UIImage) {
+            guard let cg = image.cgImage, let data = cg.dataProvider?.data as Data? else { return nil }
+            bytes = [UInt8](data)
+            width = cg.width
+            height = cg.height
+            bytesPerRow = cg.bytesPerRow
+        }
+
+        func luma(x: Int, y: Int) -> Int {
+            guard x >= 0, y >= 0, x < width, y < height else { return 0 }
+            let o = y * bytesPerRow + x * 4
+            return (Int(bytes[o]) * 3 + Int(bytes[o + 1]) * 6 + Int(bytes[o + 2])) / 10
+        }
+    }
+
+    private func findViews<T: UIView>(of type: T.Type, in root: UIView) -> [T] {
+        var found: [T] = []
+        for child in root.subviews {
+            if let view = child as? T { found.append(view) }
+            found += findViews(of: type, in: child)
+        }
+        return found
+    }
 }
 #endif
