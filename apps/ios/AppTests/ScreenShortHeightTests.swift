@@ -158,7 +158,7 @@ import IkesuLink
     }
 
     /// 短い高さの画面を、1つの組（幅・文字の大きさ）で高さ 178 の場所に載せ、置いた場所の目印を返す（送り先を取る前の準備にも使う）
-    private func mountShortArea(width: CGFloat, size: DynamicTypeSize) async throws -> UIView {
+    private func mountShortArea(width: CGFloat, size: DynamicTypeSize, height: CGFloat = 178) async throws -> UIView {
         let m = models!
         m.keys.open = true
         let screen = ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
@@ -168,7 +168,7 @@ import IkesuLink
         window = try mountForTest(VStack(spacing: 0) {
             screen
                 .background(TestMark(id: "test.area"))
-                .frame(width: width, height: 178)   // 750 = 横向きの iPhone 18 Pro、451・395 = 大きい iPhone と iPhone Air でパネルを並べた時に、キーボードの上に残る広さ
+                .frame(width: width, height: height)   // 750 = 横向きの iPhone 18 Pro、451・395 = 大きい iPhone と iPhone Air でパネルを並べた時に、キーボードの上に残る広さ
                 .environment(\.verticalSizeClass, .compact)
                 .environment(\.dynamicTypeSize, size)
             Color.clear
@@ -220,6 +220,13 @@ import IkesuLink
             let cancelFound = await testMarkAppears("mark.mediaProgress.cancel", in: window)
             let cancelView = try XCTUnwrap(cancelFound, "\(width)・\(size): 「キャンセル」が出る")
             let cancel = cancelView.convert(cancelView.bounds, to: window)
+            let terminalFound = await testMarkAppears("mark.screen.terminal", in: window)
+            let terminal = try XCTUnwrap(terminalFound, "\(width)・\(size): 端末の目印が出る")
+            let term = terminal.convert(terminal.bounds, to: window)
+            // 端末が 44 未満の時は、「キャンセル」（44）が端末より高く、枠の中には入らない（上の帯と交わらない事は、下で見る）
+            if term.height >= 44 {
+                XCTAssertTrue(term.contains(cancel), "\(width)・\(size): 「キャンセル」が端末の枠の外へ出ている（端末 \(term)、キャンセル \(cancel)）")
+            }
             XCTAssertGreaterThanOrEqual(cancel.minY, area.minY, "\(width)・\(size): 「キャンセル」が端末の上へはみ出している")
             XCTAssertLessThanOrEqual(cancel.maxY, area.maxY, "\(width)・\(size): 「キャンセル」が端末の下へはみ出している")
             XCTAssertGreaterThanOrEqual(cancel.height, 43.5, "\(width)・\(size): 「キャンセル」の当たりが 44 より低い（43.5 は小数の誤差の許し）")
@@ -237,6 +244,65 @@ import IkesuLink
                 let noticeView = try XCTUnwrap(toast, "\(width)・\(size): 知らせが出る（取得中と並べて見る）")
                 let notice = noticeView.convert(noticeView.bounds, to: window)
                 XCTAssertFalse(notice.intersects(cancel), "\(width)・\(size): 知らせが「キャンセル」と交わる")
+            }
+        }
+    }
+
+    /// 端末の高さを狙いどおりに置く。画面の高さから、上の帯・キー・入力欄の分（overhead）を引いた残りが端末。overhead は、大きな画面で測る
+    private func mountWithTerminal(width: CGFloat, size: DynamicTypeSize, terminal target: CGFloat) async throws -> UIView {
+        _ = try await mountShortArea(width: width, size: size, height: 400)
+        let probeFound = await testMarkAppears("mark.screen.terminal", in: window)
+        let probe = try XCTUnwrap(probeFound, "前提: 端末の目印がある（大きな画面）")
+        let overhead = 400 - probe.convert(probe.bounds, to: window).height
+        let area = try await mountShortArea(width: width, size: size, height: target + overhead)
+        let terminalFound = await testMarkAppears("mark.screen.terminal", in: window)
+        let terminal = try XCTUnwrap(terminalFound, "前提: 端末の目印がある")
+        XCTAssertEqual(terminal.convert(terminal.bounds, to: window).height, target, accuracy: 1, "前提: 端末の高さが狙いどおり")
+        return area
+    }
+
+    /// 知らせと取得中が端末の高さを使い切っても、途中の文字は端末の枠の外へ出ない（残りの高さが 0 の時は、描かない）
+    func testPartialLineStaysInsideTheTerminalWhenNoticeFillsIt() async throws {
+        _ = app.media.open(source: "a", locator: .path("/x"), kind: .image, name: "s.png", decisionId: nil)
+        app.showToast("通知が許可されていません。設定アプリの「通知」→「ikesu」で許可してください")
+        _ = try await mountWithTerminal(width: 451, size: .accessibility1, terminal: 99)
+        let terminalFound = await testMarkAppears("mark.screen.terminal", in: window)
+        let terminal = try XCTUnwrap(terminalFound, "端末がある")
+        models.voice.startForScreen(restoreToInputLine: { _ in })
+        let recording = await settle { models.voice.state == .recording }
+        XCTAssertTrue(recording, "前提: 録音が始まった")
+        world.speech.partial("途中の文")
+        let partialFound = await testMarkAppears("mark.screen.voice.partial", in: window)
+        let partialView = try XCTUnwrap(partialFound, "前提: 途中の文字が出ている")
+        let partial = partialView.convert(partialView.bounds, to: window)
+        let lowerFound = await testMarkAppears("mark.screen.lower", in: window)
+        let lower = try XCTUnwrap(lowerFound, "前提: 途中の文字の枠がある")
+        let lowerFrame = lower.convert(lower.bounds, to: window)
+        XCTAssertTrue(terminal.convert(terminal.bounds, to: window).contains(lowerFrame), "途中の文字の枠が端末の枠の外へ出ている（端末 \(terminal.convert(terminal.bounds, to: window))、枠 \(lowerFrame))")
+        models.voice.cancel()
+    }
+
+    /// 端末の高さ（99・100・101・130）で、取得中の「キャンセル」・取得中の面・知らせが、端末の枠の中にある。
+    /// 形を決める境目で、端末の外へ出ないことを見る（100 の決め打ちに戻すと、この境目で外へ出る）
+    func testNoticeStaysInsideTerminalAtTheHeightEdges() async throws {
+        _ = app.media.open(source: "a", locator: .path("/x"), kind: .image, name: "s.png", decisionId: nil)
+        app.showToast("通知が許可されていません。設定アプリの「通知」→「ikesu」で許可してください")
+        for terminalHeight in [99, 100, 101, 130] as [CGFloat] {
+            for (width, size) in [(451.0, DynamicTypeSize.large), (451, .accessibility1), (750, .large)] {
+                _ = try await mountWithTerminal(width: width, size: size, terminal: terminalHeight)
+                let terminalFound = await testMarkAppears("mark.screen.terminal", in: window)
+                let terminal = try XCTUnwrap(terminalFound)
+                let term = terminal.convert(terminal.bounds, to: window)
+                let label = "端末 \(terminalHeight)・\(width)・\(size)"
+                let cancelFound = await testMarkAppears("mark.mediaProgress.cancel", in: window)
+                let cancelView = try XCTUnwrap(cancelFound, "\(label): 「キャンセル」が出る")
+                XCTAssertTrue(term.contains(cancelView.convert(cancelView.bounds, to: window)), "\(label): 「キャンセル」が端末の枠の外へ出ている")
+                let mediaFound = await testMarkAppears("mark.media.progress", in: window)
+                let mediaView = try XCTUnwrap(mediaFound, "\(label): 取得中の面が出る")
+                XCTAssertTrue(term.contains(mediaView.convert(mediaView.bounds, to: window)), "\(label): 取得中の面が端末の枠の外へ出ている")
+                if let toastView = await testMarkAppears("mark.screen.toast", in: window) {
+                    XCTAssertTrue(term.contains(toastView.convert(toastView.bounds, to: window)), "\(label): 知らせが端末の枠の外へ出ている")
+                }
             }
         }
     }

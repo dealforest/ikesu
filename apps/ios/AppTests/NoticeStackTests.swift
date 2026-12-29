@@ -217,6 +217,36 @@ import IkesuLink
         XCTAssertGreaterThanOrEqual(toast.minY, term.minY, "知らせの上端が、端末の外へ出ている")
     }
 
+    /// 形の値の表: 高さ・幅・文字・取得中・知らせの全部の組で、選んだ形が高さに入る（入らない時は、知らせを隠す）。
+    /// 44 未満と、ボタンが入らない高さは入らなくてよい（取得中が上の帯へ重なる事を許す。DESIGN.md）
+    func testNoticeFormFitsTheHeight() {
+        let sizes: [(name: String, title: CGFloat, note: CGFloat, button: CGFloat)] = [
+            ("標準", 22, 20, 44),
+            ("accessibility1", 30, 26, 60),
+        ]
+        for size in sizes {
+            for height in [43, 44, 99, 100, 101, 130, 140] as [CGFloat] {
+                for wide in [false, true] {
+                    for lowArea in [false, true] {
+                        for fetching in [false, true] {
+                            for toast in [false, true] {
+                                let form = NoticeForm.resolve(height: height, wide: wide, lowArea: lowArea, fetching: fetching, toast: toast,
+                                                              titleLine: size.title, noteLine: size.note, button: size.button)
+                                let label = "\(size.name)・高さ \(height)・幅 \(wide ? 600 : 599)・低い場所 \(lowArea)・取得中 \(fetching)・知らせ \(toast)"
+                                if !wide { XCTAssertFalse(form.sideBySide, "\(label): 幅が 600 未満で横に並べた") }
+                                guard height >= max(44, size.button) else { continue }
+                                let card: CGFloat = fetching ? (form.row ? (form.flat ? size.button : size.button + 12) : 24 + size.title + 4 + size.button) : 0
+                                let notice: CGFloat = toast && form.showsToast ? size.note + 16 : 0
+                                let needed = form.sideBySide ? max(card, notice) : card + (notice > 0 && card > 0 ? 8 + notice : notice)
+                                XCTAssertLessThanOrEqual(needed, height, "\(label): 選んだ形が高さに入らない（要る \(needed)）")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// 提案の寸法の整え: 無い・無限・負は 0、普通の値はそのまま
     func testFiniteProposalValues() {
         XCTAssertEqual(NoticeStackLayout.finite(nil), 0)
