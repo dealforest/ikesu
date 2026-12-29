@@ -42,7 +42,7 @@ func spec(_ fields: [String: Any]) -> DialogSpec {
 }
 
 let shown = "【変更した内容】\n・図を1枚にまとめました。\n\n【確認する項目】\n1. 流れは合っていますか。"
-let controller = DialogController(spec: spec(["body": shown + "\nHTML: " + source, "display_body": shown, "media_sources": [source]]), specPath: root + "/page.json")
+let controller = DialogController(spec: spec(["body": shown + "\nHTML: " + source, "media_sources": [source]]), specPath: root + "/page.json")
 var opened: [URL] = []
 controller.openLink = { opened.append($0); return true }
 controller.build()
@@ -69,7 +69,7 @@ check(script(web, "document.getElementById('mark').textContent") as? String == "
 let layout = (script(web, "window.innerWidth") as? NSNumber)?.doubleValue ?? 0
 check(abs(layout - Double(web.frame.width / web.pageZoom)) < 2 && layout >= 1000 || screen.width < 1200, "laid out \(layout) wide for a \(web.frame.width)pt view")
 let all = texts(content)
-check(!all.contains { $0.contains(source) }, "local path is not shown")
+check(all.contains { $0.contains(source) }, "local path stays in body")
 check(all.contains((source as NSString).lastPathComponent), "media list names the original file")
 check(all.contains("ブラウザで開く"), "open-in-browser button")
 // One page: a single tab names it. The page takes the column down to its
@@ -169,7 +169,7 @@ let sheet = DialogController.unansweredAlert(["2 案2.html（まだ開いてい�
 check(sheet.buttons.count == 2 && sheet.buttons[0].title.contains("このまま回答する") && sheet.buttons[0].keyEquivalent == "\r", "Return sends as it is: \(sheet.buttons.map(\.title))")
 check(sheet.buttons[1].title.contains("戻って確認する") && sheet.buttons[1].keyEquivalent == "\u{1b}", "Esc goes back")
 check(sheet.informativeText.contains("・2 案2.html"), "the sheet lists what is left")
-let pair = DialogController(spec: spec(["body": shown, "display_body": shown, "media_sources": [source, other]]), specPath: root + "/pair.json")
+let pair = DialogController(spec: spec(["body": shown, "media_sources": [source, other]]), specPath: root + "/pair.json")
 var asked: [[String]] = [], reply = false
 pair.confirmUnanswered = { left, answer in asked.append(left); answer(reply) }
 pair.build()
@@ -218,7 +218,7 @@ check(pair.answerPending, "answering anyway sends")
 pair.close()
 // A comment pinned on a page answers it as well; with nothing left, the
 // answer goes out without asking.
-let done = DialogController(spec: spec(["body": shown, "display_body": shown, "media_sources": [source, other]]), specPath: root + "/done.json")
+let done = DialogController(spec: spec(["body": shown, "media_sources": [source, other]]), specPath: root + "/done.json")
 var extra = 0
 done.confirmUnanswered = { _, answer in extra += 1; answer(false) }
 done.build()

@@ -43,22 +43,25 @@ func TestDiscoverRichContentFindsAudio(t *testing.T) {
 	}
 }
 
-// The audio path stays in the body shown by the panel (an older panel lists
-// it only there), and the spec lists it as a media source for the new tab.
+// All media paths stay in the body shown by the panel, and the spec lists
+// them as media sources for the right-hand tabs.
 func TestBuildDialogSpecKeepsAudioLineInBody(t *testing.T) {
 	body := "聞いてください。\n音声: /tmp/demo/voice.m4a\n動画: /tmp/demo/clip.mp4"
 	dec := api.Decision{DecisionID: "d1", Kind: "agent_prompt", Title: "確認", Body: &body}
 	spec := BuildDialogSpec(dec, Machine{ID: "local"}, 0, DefaultLaterDuration, time.Now())
-	if !strings.Contains(spec.DisplayBody, "音声: /tmp/demo/voice.m4a") || strings.Contains(spec.DisplayBody, "clip.mp4") {
-		t.Fatalf("DisplayBody = %q", spec.DisplayBody)
+	if spec.Body != body {
+		t.Fatalf("Body = %q, want %q", spec.Body, body)
 	}
-	found := false
+	foundAudio, foundVideo := false, false
 	for _, s := range spec.MediaSources {
 		if s == "/tmp/demo/voice.m4a" {
-			found = true
+			foundAudio = true
+		}
+		if s == "/tmp/demo/clip.mp4" {
+			foundVideo = true
 		}
 	}
-	if !found {
+	if !foundAudio || !foundVideo {
 		t.Fatalf("MediaSources = %v", spec.MediaSources)
 	}
 }

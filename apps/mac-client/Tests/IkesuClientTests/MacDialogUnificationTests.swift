@@ -1,3 +1,4 @@
+import AppKit
 import AVKit
 import Foundation
 import XCTest
@@ -671,5 +672,109 @@ final class MacDialogUnificationTests: XCTestCase {
         XCTAssertEqual(restored.checkedIds(), ["space_6h"])
         XCTAssertEqual(restored.cards[1].choicePopup?.titleOfSelectedItem, "6時間")
         restored.close()
+    }
+
+    @MainActor
+    func testDialogKeepsMediaPathsAsWrappedCopyableLinksAndIgnoresLegacyDisplayBody() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("ikesu-media-path-links-\(UUID().uuidString)")
+        let deepDir = root.appendingPathComponent("src/github.com/example/video-projects/2026-12-29_chibi_talk/out")
+        try fm.createDirectory(at: deepDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let videoPath = deepDir.appendingPathComponent("x_post.mp4").path
+        let imagePath = deepDir.appendingPathComponent("frame.png").path
+        let audioPath = deepDir.appendingPathComponent("voice.m4a").path
+        let htmlPath = deepDir.appendingPathComponent("report.html").path
+        let quotedVideoPath = deepDir.appendingPathComponent("clip_quoted.mp4").path
+        for path in [videoPath, imagePath, audioPath, htmlPath, quotedVideoPath] {
+            XCTAssertTrue(fm.createFile(atPath: path, contents: Data("x".utf8)))
+        }
+
+        let body = [
+            "動画ファイル（15.0秒・1080x1920）",
+            videoPath,
+            "動画: \(quotedVideoPath)",
+            "画像: `\(imagePath)`",
+            "音声: \"\(audioPath)\"",
+            "資料: [確認資料](\(htmlPath))",
+        ].joined(separator: "\n")
+
+        // Even if a legacy bridge still sends display_body with paths stripped,
+        // the updated panel ignores display_body and renders spec.body verbatim.
+        let payload: [String: Any] = [
+            "kind": "agent_prompt",
+            "window_title": "動画確認",
+            "title": "この動画で進めてよいですか",
+            "body": body,
+            "display_body": "動画ファイル（15.0秒・1080x1920）",
+            "media_sources": [videoPath, quotedVideoPath, imagePath, audioPath, htmlPath],
+            "options": [["id": "ok", "label": "よい"], ["id": "fix", "label": "直す"]],
+            "multi_select": false,
+            "allow_text": true,
+        ]
+        let data = try JSONSerialization.data(withJSONObject: payload)
+        let spec = try JSONDecoder().decode(DialogSpec.self, from: data)
+        let controller = DialogController(spec: spec, specPath: root.appendingPathComponent("spec.json").path)
+        var opened: [URL] = []
+        controller.onEmit = { _ in }
+        controller.openLink = { url in
+            opened.append(url)
+            return true
+        }
+        controller.build()
+        defer { controller.close() }
+
+        // Force layout in the left body column so the long deep path wraps across visual lines.
+        controller.panel.contentView?.layoutSubtreeIfNeeded()
+
+        // Wait for connectFileLinks background check to finish applying .link attributes.
+        let deadline = Date().addingTimeInterval(5)
+        while controller.pendingFileLinks > 0 && Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertEqual(controller.pendingFileLinks, 0)
+
+        func richLabels(in view: NSView) -> [RichTextLabel] {
+            view.subviews.flatMap { ($0 as? RichTextLabel).map { [$0] } ?? richLabels(in: $0) }
+        }
+        let bodyLabel = try XCTUnwrap(richLabels(in: controller.panel.contentView!).first { $0.string == body })
+        XCTAssertTrue(bodyLabel.isSelectable)
+
+        // Every path form (bare, labeled, backtick, quoted, markdown) remains verbatim in the body.
+        let nsBody = bodyLabel.string as NSString
+        for path in [videoPath, quotedVideoPath, imagePath, audioPath, htmlPath] {
+            let range = nsBody.range(of: path)
+            XCTAssertNotEqual(range.location, NSNotFound, "missing path in body: \(path)")
+            XCTAssertEqual(nsBody.substring(with: range), path)
+            XCTAssertFalse(nsBody.substring(with: range).contains("\n"))
+
+            var eff = NSRange(location: 0, length: 0)
+            let link = bodyLabel.textStorage?.attribute(.link, at: range.location, effectiveRange: &eff) as? String
+            XCTAssertEqual(link, path, "expected link attribute for \(path)")
+            XCTAssertEqual(eff, range, "entire path must be a single contiguous link range for \(path)")
+        }
+
+        // Verify the long deep video path actually soft-wraps across multiple visual lines in the narrow column,
+        // while staying one contiguous link and copying without inserted newlines.
+        let videoRange = nsBody.range(of: videoPath)
+        bodyLabel.setFrameSize(NSSize(width: 240, height: 600))
+        let lm = try XCTUnwrap(bodyLabel.layoutManager)
+        let tc = try XCTUnwrap(bodyLabel.textContainer)
+        tc.containerSize = NSSize(width: 240, height: CGFloat.greatestFiniteMagnitude)
+        lm.ensureLayout(for: tc)
+        let glyphRange = lm.glyphRange(forCharacterRange: videoRange, actualCharacterRange: nil)
+        var lineCount = 0
+        lm.enumerateLineFragments(forGlyphRange: glyphRange) { _, _, _, _, _ in lineCount += 1 }
+        XCTAssertGreaterThanOrEqual(lineCount, 2, "expected long path to soft-wrap across multiple lines")
+
+        // Copy simulation: selecting the path range yields the exact unbroken path with no newline.
+        bodyLabel.setSelectedRange(videoRange)
+        XCTAssertEqual(nsBody.substring(with: bodyLabel.selectedRange()), videoPath)
+
+        // Clicking the link opens the path exactly once via openLink (no real app launched).
+        let midLink = try XCTUnwrap(bodyLabel.textStorage?.attribute(.link, at: videoRange.location + videoRange.length - 2, effectiveRange: nil))
+        XCTAssertTrue(controller.textView(bodyLabel, clickedOnLink: midLink, at: videoRange.location + videoRange.length - 2))
+        XCTAssertEqual(opened, [URL(fileURLWithPath: videoPath)])
     }
 }
