@@ -25,6 +25,14 @@ public struct Arrival: Equatable, Sendable {
     }
 }
 
+extension Arrival {
+    /// 押せる行の文。読める一覧（本文が読める PC）だけ見出しを出す。鍵のかかった一覧は件数だけ（見出しを出さない）
+    public func line(readable: Bool) -> String {
+        if count == 1, readable, id != nil, !heading.isEmpty { return "判断待ち: \(heading)" }
+        return "判断待ち \(count)件"
+    }
+}
+
 public struct UIState: Equatable, Sendable {
     public struct Banner: Equatable, Sendable { public var text: String; public var source: String?; public var kind: BannerKind
         public init(text: String, source: String?, kind: BannerKind) { self.text = text; self.source = source; self.kind = kind } }

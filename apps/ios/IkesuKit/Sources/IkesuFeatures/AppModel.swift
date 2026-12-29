@@ -275,7 +275,7 @@ import IkesuLink
     // MARK: 新しい質問の知らせ（設計 6.7。出す・押す条件は arrivalAllowed と DecisionsPanelModel.openFromArrival）
 
     /// 新しい質問の知らせを出す（5秒。showToast と同じ時計の作り）。出してよいかは、呼ぶ前に arrivalAllowed で見る
-    func showArrival(source: String, id: String?, count: Int, heading: String) {
+    public func showArrival(source: String, id: String?, count: Int, heading: String) {
         arrivalCount += 1   // 消した後も戻さない（古い番号を使い回さない）
         ui.arrival = Arrival(serial: arrivalCount, source: source, id: id, count: count, heading: heading)
         arrivalTask?.cancel()

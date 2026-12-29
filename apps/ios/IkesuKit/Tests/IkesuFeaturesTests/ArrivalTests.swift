@@ -191,4 +191,24 @@ final class ArrivalTests: XCTestCase {
         try await deliver(a, app, [(id: "x1", notify: nil), (id: "x2", notify: nil), (id: "x3", notify: nil)])
         XCTAssertGreaterThan(try XCTUnwrap(app.ui.arrival?.serial), first, "消した後も番号は戻さない")
     }
+
+    // MARK: 押せる行の文
+
+    func testLineShowsTheHeadingOnlyForOneReadableQuestion() {
+        let one = Arrival(serial: 1, source: "A", id: "A~x2", count: 1, heading: "許可を求めています")
+        XCTAssertEqual(one.line(readable: true), "判断待ち: 許可を求めています")
+        XCTAssertEqual(one.line(readable: false), "判断待ち 1件", "鍵のかかった一覧は、見出しを出さない（件数だけ）")
+        let two = Arrival(serial: 2, source: "A", id: nil, count: 2, heading: "")
+        XCTAssertEqual(two.line(readable: true), "判断待ち 2件")
+    }
+
+    // MARK: 外から一覧を開いた時（近道・通知）は、知らせを消す
+
+    @MainActor func testOpeningThePanelFromOutsideDropsTheArrival() async throws {
+        let (app, _, a) = try await baselineA()
+        try await deliver(a, app, [(id: "x1", notify: nil), (id: "x2", notify: nil)])
+        XCTAssertNotNil(app.ui.arrival, "前提: 知らせが出ている")
+        app.setDecisionsShown(true, byUser: false)   // 近道・通知から開く
+        XCTAssertNil(app.ui.arrival, "外から一覧を開いた時は、知らせを消す（行も消える）")
+    }
 }
