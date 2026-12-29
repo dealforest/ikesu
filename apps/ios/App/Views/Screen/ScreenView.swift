@@ -189,5 +189,6 @@ struct ScreenView: View {
             if !flag.editing { box.controller?.takeKeys() }
         }
         models.onAttachment = { waits.attachShown = true }
+        models.pickBusy = { [waits, picks] in waits.attachShown || waits.pending != nil || picks.current != nil }
     }
 }

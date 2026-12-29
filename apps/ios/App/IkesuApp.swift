@@ -15,8 +15,11 @@ import IkesuFeatures
         do {
             let deps = try Live.dependencies(cover: cover)
             let app = AppModel(deps)
+            let models = ScreenModels(app: app)
+            // 外から開く入口が、端末の前に何か出ているかを見る（起動の配線で1回だけ入れる。外さない）
+            app.frontBusy = { [cover, models] in FrontSurface.presenting(besides: cover.window) || models.frontBusy }
             _model = State(initialValue: app)
-            _models = State(initialValue: ScreenModels(app: app))
+            _models = State(initialValue: models)
         } catch {
             // 設計 6.7 の文を先頭に置き、その後に短いエラーの文を続ける（設計は「エラーの短い文を出す」と書く）
             _startupError = State(initialValue: "\(Self.startupFailureSentence)\n\(String(describing: error))")
