@@ -3056,7 +3056,7 @@ import IkesuFeatures
 
     /// V5: 予約できた・断られた、の長い知らせを、狭い幅と広い幅で出しても、3つのボタンと重ならない（固定している時も、末尾まで送った時も）
     func testV5LongReminderToastDoesNotCoverTheThreeButtons() async throws {
-        let texts = ["10分後（14:32）に、この iPhone で知らせます\n通知の要約がオンなので、遅れる事があります",
+        let texts = ["10分後（14:32）に、この端末で知らせます\n通知の要約がオンなので、遅れる事があります",
                      "通知が許可されていません。設定アプリの「通知」→「ikesu」で許可してください"]
         for (width, compact) in [(CGFloat(375), true), (CGFloat(700), false)] {
             // 広い幅は、画面がその幅のある端末（iPad）でだけ作れる。iPhone では狭い幅だけを見る（E16 と同じ決まり）

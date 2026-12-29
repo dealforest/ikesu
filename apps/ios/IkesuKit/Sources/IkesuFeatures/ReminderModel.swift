@@ -33,7 +33,7 @@ import IkesuCore
     }
     public func spoken(for id: String) -> String {
         if case .set(let t, let due, false) = state, t?.id == id { return "\(due.formatted(date: .omitted, time: .shortened)) の知らせを取り消す" }
-        return "10分後に、この iPhone で知らせる"
+        return "10分後に、この端末で知らせる"
     }
 
     /// ボタン。呼ぶのは（番号 7 で入る）DecisionDetailModel.remindTapped だけ
@@ -111,7 +111,7 @@ import IkesuCore
                 leave(to: .set(target, due: due, rung: since() >= Self.delay))
                 if !quiet {
                     let time = due.formatted(date: .omitted, time: .shortened)
-                    app.showToast("10分後（\(time)）に、この iPhone で知らせます" + (summaryOn ? "\n通知の要約がオンなので、遅れる事があります" : ""))
+                    app.showToast("10分後（\(time)）に、この端末で知らせます" + (summaryOn ? "\n通知の要約がオンなので、遅れる事があります" : ""))
                 }
             }
         }
