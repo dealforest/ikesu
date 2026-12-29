@@ -34,7 +34,7 @@ struct MachinePopup: View {
     static let rowMinHeight: CGFloat = 44
 
     /// 位置と大きさ（純粋な関数）。幅は PC 名のボタン以上（最低 240）で、列の幅の中に収める。左は PC 名に合わせ、右の端からはみ出さない。
-    /// 高さは PC 名の下から列の下端まで（端末の枠の中に収める）。残りが1行半（minListHeight）に足りない時は、上へずらして、その分を取る（上の端は margin まで）。
+    /// 高さは PC 名の下から列の下端まで（端末の枠の中に収める）。残りが minListHeight に足りない時は、上へずらして、その分を取る（上の端は margin まで）。
     static func layout(anchor: CGRect, columnWidth: CGFloat, columnHeight: CGFloat) -> Frame {
         let margin: CGFloat = 8
         let width = min(max(anchor.width, 240), max(columnWidth - margin * 2, 0))
@@ -47,8 +47,8 @@ struct MachinePopup: View {
         return Frame(x: x, y: y, width: width, maxHeight: maxHeight)
     }
 
-    /// 一覧に見せる高さの下限の目安（行の1つと半分。下の行が半分見えて、続くと分かる高さ）
-    static let minListHeight: CGFloat = 66
+    /// 一覧に見せる高さの下限の目安（上の余白 6 + 1行目 44 + 2行目の文字の下まで。2行目が続いて見える高さ）
+    static let minListHeight: CGFloat = 80
 
     var body: some View {
         let frame = Self.layout(anchor: anchor, columnWidth: columnWidth, columnHeight: columnHeight)
