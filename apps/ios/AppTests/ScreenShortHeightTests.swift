@@ -97,6 +97,67 @@ import IkesuLink
         models.voice.cancel()
     }
 
+    /// 途中の文字（録音中の文）を出し、録音を始めてから文字を1つ送る。組ごとに載せ直しても、録音と文字は残る
+    private func startPartialForShortArea() async throws {
+        models.voice.startForScreen(restoreToInputLine: { _ in })
+        let recording = await settle { models.voice.state == .recording }
+        XCTAssertTrue(recording, "前提: 録音が始まった")
+        world.speech.partial("途中の文")
+    }
+
+    /// 上の段の文（途中の文字、または欄に入り切らない声の全文）の枠が、キーの取っ手・「キーボードを閉じる」・キーの行・⏎・入力欄と交わらない。
+    /// fetching の時は「キャンセル」とも交わらない。5つの組・高さ 178。比べる時は、入力欄にカーソルを入れた後（キーボードが出た後の位置）で測る
+    private func checkOverlayApart(_ id: String, fetching: Bool) async throws {
+        for (width, size) in [(750.0, DynamicTypeSize.large), (750, .accessibility5), (451, .large), (451, .accessibility5), (395, .accessibility5)] {
+            let note = "\(width)・\(size)"
+            _ = try await mountShortArea(width: width, size: size)
+            try await waitFor { self.findTextField(self.window) != nil }
+            let field = try XCTUnwrap(findTextField(window))
+            window.makeKey()
+            XCTAssertTrue(field.becomeFirstResponder(), "前提: 入力欄にカーソルが入る（「キーボードを閉じる」が出る）")
+            let overlayFound = await testMarkAppears(id, in: window)
+            let overlayView = try XCTUnwrap(overlayFound, "\(note): \(id) が出ている（比べる前に確かめる）")
+            let overlay = overlayView.convert(overlayView.bounds, to: window)
+            var others: [(String, CGRect)] = [("入力欄", field.convert(field.bounds, to: window))]
+            for other in ["mark.screen.keys.handle", "mark.screen.keyboard.hide", "mark.screen.key.ESC", "mark.screen.key.⏎", "mark.screen.enter"] {
+                let found = await testMarkAppears(other, in: window)
+                let view = try XCTUnwrap(found, "\(note): \(other) が出る")
+                others.append((other, view.convert(view.bounds, to: window)))
+            }
+            if fetching {
+                let cancelFound = await testMarkAppears("mark.mediaProgress.cancel", in: window)
+                let cancelView = try XCTUnwrap(cancelFound, "\(note): 「キャンセル」が出る")
+                others.append(("キャンセル", cancelView.convert(cancelView.bounds, to: window)))
+            }
+            for (name, rect) in others {
+                XCTAssertFalse(overlay.intersects(rect), "\(note): \(id) が \(name) と交わる（上の段 \(overlay)、\(name) \(rect)）")
+            }
+            field.resignFirstResponder()
+        }
+    }
+
+    /// 途中の文字が、キーの取っ手・「キーボードを閉じる」・キーの行・⏎・入力欄と交わらない（5つの組・高さ 178）
+    func testPartialStaysApartFromKeysAndSend() async throws {
+        try await startPartialForShortArea()
+        try await checkOverlayApart("mark.screen.voice.partial", fetching: false)
+        models.voice.cancel()
+    }
+
+    /// 途中の文字が、取得中の「キャンセル」とも交わらない（取得中と、途中の文字を同時に出す。5つの組・高さ 178）
+    func testPartialStaysApartFromCancelWhileFetching() async throws {
+        _ = app.media.open(source: "a", locator: .path("/x"), kind: .image, name: "s.png", decisionId: nil)
+        try await startPartialForShortArea()
+        try await checkOverlayApart("mark.screen.voice.partial", fetching: true)
+        models.voice.cancel()
+    }
+
+    /// 欄に入り切らない声の全文（途中の文字が無い時の重ね・V6）も、同じ5つの組で、キー・⏎・入力欄と交わらない
+    func testSpokenFullTextStaysApartWhenTheFieldOverflows() async throws {
+        models.input.text = String(repeating: "書きかけ", count: 10)
+        models.input.restore(String(repeating: "長い声の文", count: 12))
+        try await checkOverlayApart("mark.screen.voice.spoken", fetching: false)
+    }
+
     /// 知らせは、🎤 を押した本物の道で出す（取得の最初で門を閉じ、「取得中」を見てから進める）。5つの組・高さ 178 で、取得中・取得できた・取得できなかったの3つの文と、端末・入力欄の枠が替わらない事を見る
     func testModelToastsDoNotShrinkTheTerminal() async throws {
         let m = models!
