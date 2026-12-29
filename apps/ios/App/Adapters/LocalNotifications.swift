@@ -69,10 +69,17 @@ enum ReminderNotice {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             didReceive response: UNNotificationResponse) async {
         let route = ReminderNotice.route(identifier: response.notification.request.identifier, action: response.actionIdentifier)
+        await Self.perform(route)
+    }
+
+    /// 押された通知の振る舞い（試験から呼べる）。.ignore は何もしない。.open は「鳴った」にしてから一覧を開く。.snooze は予約が済むまで戻らない
+    static func perform(_ route: ReminderNotice.Route) async {
         switch route {
         case .ignore: return
         case .snooze: await OutsideEntry.snooze?()
-        case .open: await MainActor.run { OutsideEntry.fired?(); OutsideEntry.openDecisions?() }
+        case .open:
+            OutsideEntry.fired?()
+            OutsideEntry.openDecisions?()
         }
     }
 }

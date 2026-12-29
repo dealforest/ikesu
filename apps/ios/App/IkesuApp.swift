@@ -29,9 +29,7 @@ import IkesuFeatures
     /// 外から開く入口（通知・近道）と、端末の前に何か出ているかの見方を、起動の配線で1回だけつなぐ（外さない）。試験も同じ関数を呼ぶ
     @MainActor static func wireFront(_ app: AppModel, models: ScreenModels, cover: PrivacyCoverWindow) {
         app.frontBusy = { [cover, models] in FrontSurface.presenting(besides: cover.window) || models.frontBusy }
-        OutsideEntry.openDecisions = { [weak app] in app?.requestDecisionsFromOutside() }
-        OutsideEntry.snooze = { [weak app] in await app?.reminders.snoozed() }
-        OutsideEntry.fired = { [weak app] in app?.reminders.fired() }
+        OutsideEntry.wire(app)
     }
 
     private static let startupFailureSentence = "保存先を用意できませんでした。端末の空き容量を確かめて、アプリを起動し直してください"
