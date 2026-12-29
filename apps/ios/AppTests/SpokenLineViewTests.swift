@@ -116,6 +116,25 @@ import IkesuLink
         XCTAssertTrue(absent, "欄の文字全部が入るなら、重ねに出さない")
     }
 
+    /// 余白 16 は、実際の欄（UITextField）の文字の位置と合う（標準と accessibility1）。違えば、数を直さず報告する
+    func testFieldInsetMatchesTheRealTextField() async throws {
+        for size in [DynamicTypeSize.large, .accessibility1] {
+            window?.isHidden = true
+            try await mount(size: size)
+            let field = try XCTUnwrap(findField(window), "前提: 実際の入力欄がある")
+            let inset = field.bounds.width - field.textRect(forBounds: field.bounds).width
+            // 余白は「実測以上・実測+4以下」で縛る（小さすぎると文が切れて重ねが出ない。大きすぎるのは要らない重ねだけ）
+            XCTAssertGreaterThanOrEqual(SpokenLineFit.fieldInset, inset, "\(size): 実測より小さい余白は、切れた文に重ねを出さない")
+            XCTAssertLessThanOrEqual(SpokenLineFit.fieldInset, inset + 4, "\(size): 余白が大きすぎる（実測+4を超える）")
+        }
+    }
+
+    private func findField(_ view: UIView?) -> UITextField? {
+        guard let view else { return nil }
+        if let field = view as? UITextField { return field }
+        return view.subviews.lazy.compactMap { self.findField($0) }.first
+    }
+
     /// 低い横向き（高さ 178）では、全文の重ねが2行を超えない（1行へ下がるのも可）。端末の下の行を大きく隠さない
     func testSpokenOverlayStaysWithinTwoLinesOnLowLandscape() async throws {
         models.input.restore(String(repeating: "長い声の文", count: 30))
