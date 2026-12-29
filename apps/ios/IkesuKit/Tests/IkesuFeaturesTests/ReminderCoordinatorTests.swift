@@ -183,6 +183,26 @@ import IkesuLink
         _ = app
     }
 
+    /// 再起動の後に新しく予約を始めると、知らない予約を OS から先に消す。B の prepare を止めた時点で、OS の予約は残っていない（呼ぶ順も見る）
+    func testRestartThenStartingANewReminderClearsTheUnknownOneBeforePrepare() async throws {
+        let (app, w) = startedApp()
+        _ = try await addHandshaken(app, w, machineOf("A"))
+        _ = try await addHandshaken(app, w, machineOf("B"))
+        try await makeTargetlessReminder(app, w)
+        XCTAssertTrue(w.reminders.pending, "（前提）OS に予約が残っている")
+        let restarted = AppModel(w.deps())
+        restarted.start()
+        XCTAssertEqual(restarted.reminders.state, .none, "（前提）作り直したモデルは予約を知らない")
+        let before = w.reminders.calls.count
+        restarted.reminders.toggle(.init(id: "B-d1", source: "B"))
+        try await waitFor { w.reminders.calls.count > before && w.reminders.calls.last == "prepare" }   // prepare で止めたまま
+        XCTAssertFalse(w.reminders.pending, "prepare が止まっている間に、知らない予約は OS から消えている")
+        XCTAssertEqual(Array(w.reminders.calls.suffix(2)), ["cancel", "prepare"], "呼ぶ順は、消す → prepare")
+        w.reminders.replyPrepare(1, .denied)
+        try await waitFor { restarted.reminders.state == .none }
+        _ = app
+    }
+
     /// 対象の無い予約（「もう10分後」の形）を、OS に足して成立させる
     private func makeTargetlessReminder(_ app: AppModel, _ w: World) async throws {
         let snooze = Task { @MainActor in await app.reminders.snoozed() }

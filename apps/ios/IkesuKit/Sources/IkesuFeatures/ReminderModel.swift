@@ -85,7 +85,10 @@ import IkesuCore
         switch state {
         case .set(_, _, false): app.deps.reminders.cancelPending()
         case .set(_, _, true): app.deps.reminders.clearDelivered()
-        case .none, .asking: break
+        case .none:                                              // 再起動の後は、モデルが知らない予約が OS に残っていることがある。新しく聞く前に消す
+            app.deps.reminders.cancelPending()
+            app.deps.reminders.clearDelivered()
+        case .asking: break
         }
         state = .asking(target, drop: false)
     }

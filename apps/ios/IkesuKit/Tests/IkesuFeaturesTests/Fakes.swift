@@ -592,8 +592,9 @@ final class FakeClock: Clock {
         addCount += 1
         return await withCheckedContinuation { addWaiters[n] = $0 }
     }
-    func cancelPending() { calls.append("cancel"); pending = false }
-    func clearDelivered() { calls.append("clear"); delivered = false }
+    /// 残っている物だけを消す（OS は、無い予約を消しても何も起きない。何も無い時は記録しない）
+    func cancelPending() { if pending { calls.append("cancel"); pending = false } }
+    func clearDelivered() { if delivered { calls.append("clear"); delivered = false } }
 
     /// 鳴った（届いた）。予約は無くなり、届いた分が残る
     func deliver() { pending = false; delivered = true }
