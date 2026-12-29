@@ -153,6 +153,7 @@ struct ScreenView: View {
         .background(ColumnSchemeMark())
         // PC の画面の列は、明るい設定でも暗い配色（端末の黒とつながる。覆いと端末は、ここの外）
         .environment(\.colorScheme, .dark)
+        .preferredColorScheme(.dark)
     }
 
     // MARK: 操作（モデルへ渡すだけ）
