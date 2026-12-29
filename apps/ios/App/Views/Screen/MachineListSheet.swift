@@ -46,17 +46,22 @@ struct MachineListSheet: View {
                 }
         }
         .background(TestMark(id: "mark.screen.machines"))
-        // 確かめの材料が替わった時は、確かめが今も成り立つかを見て、成り立たなければ消す（後で文が入っても復活させない）
-        .onChange(of: input.text) { _, _ in dropStaleConfirm() }
-        .onChange(of: voiceOnScreen) { _, _ in dropStaleConfirm() }
-        .onChange(of: app.screen.source) { _, _ in dropStaleConfirm() }
+        // 確かめの材料が替わった時は、確かめを今の材料に合わせる（成り立たなければ消す。文だけ替わったら、見せている文を新しい物にする）
+        .onChange(of: input.text) { _, _ in refreshConfirm() }
+        .onChange(of: voiceOnScreen) { _, _ in refreshConfirm() }
+        .onChange(of: app.screen.source) { _, _ in refreshConfirm() }
         // 行き先の PC が一覧から消えた時も、確かめを消す（同じ id の PC が戻っても、確かめは復活させない）
-        .onChange(of: screen.machineChoices.map(\.id)) { _, _ in dropStaleConfirm() }
+        .onChange(of: screen.machineChoices.map(\.id)) { _, _ in refreshConfirm() }
     }
 
-    /// 確かめが成り立たなくなった（見ている PC が替わった・行き先が消えた・文が無くなった）時は、確かめを消す
-    private func dropStaleConfirm() {
-        if pending != nil, !confirmIsLive { pending = nil }
+    /// 確かめの材料が替わった時: 成り立たなければ消す。文だけが替わったら、見せている文に合わせる（読み上げの焦点も新しい文へ）
+    private func refreshConfirm() {
+        guard let p = pending else { return }
+        guard confirmIsLive, let now = liveMessage else { pending = nil; return }
+        if now != p.text {
+            pending = Pending(from: p.from, to: p.to, text: now)
+            focus = .message   // 行は作り直されないので、onAppear では移らない
+        }
     }
 
     /// 中身（目印は、この外側に付ける）
@@ -194,19 +199,14 @@ struct MachineListSheet: View {
         }
     }
 
-    /// 「切り替える」: 押した時に見せていた文と今の文が同じで、今も同じ PC を見ていて、行き先がまだ一覧にある時だけ替える。
+    /// 「切り替える」: 押した時に見せていた文と今の文が同じで、今も確かめが成り立つ時だけ替える（見ている PC・行き先・消える物）。
     /// 文が替わっていれば（録音が入った直後など）替えず、新しい文の確かめを出したままにする。別の行の確かめに替わっていれば、何もしない。
-    /// 注: 試験では、onChange が先に確かめを消すので、この `from` の比べだけを外しても落ちない（二重の守り）
+    /// 古い画面の押し（材料が替わった後に描かれた行）は、pending == p で止まる。
+    /// 注: 試験では、onChange が先に確かめを消す・合わせるので、この比べのどれを外しても、対応する試験が落ちる
     private func confirm(_ p: Pending) {
         guard pending == p else { return }
-        guard let now = liveMessage else { pending = nil; return }
-        guard now == p.text else {
-            pending = Pending(from: p.from, to: p.to, text: now)
-            focus = .message   // 替わった新しい文を、読み上げの焦点の先にする（行は作り直されないので、onAppear では移らない）
-            return
-        }
+        guard confirmIsLive, liveMessage == p.text else { refreshConfirm(); return }
         pending = nil
-        guard app.screen.source == p.from, screen.machineChoices.contains(where: { $0.id == p.to }) else { return }
         app.selectMachine(id: p.to)
     }
 
