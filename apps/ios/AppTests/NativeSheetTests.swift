@@ -250,20 +250,39 @@ import IkesuProtocol
         }
     }
 
-    /// PC が12台あって、いちばん下の PC に確かめが出る時も、確かめの「やめる」は窓の中に見える（行の下へ送る）
+    /// PC が12台あって、いちばん下の PC に確かめが出る時も、確かめの3行（文・切り替える・やめる）は全部、一覧の窓（320pt）の中に見える。
+    /// 窓の高さは固定する（大きな窓では、送らなくても見えてしまうため）。前提として、送る前の最初の表示では、末尾（設定の行）は窓の中に全部は見えない
     func testConfirmOnTheLastOfTwelvePCsStaysInTheWindow() async throws {
         for i in 1...11 {   // a と合わせて12台（setUp が a を入れている）
             _ = try await addOperable(app, world, machineOf("m\(i)"))
         }
         let (input, voice) = makeInputAndVoice()
         input.text = "打ちかけ"
-        app.choosePopupMachine(id: "m11", needsConfirm: true)   // いちばん下の PC
-        let window = try openMachines(input: input, voice: voice)
-        defer { window.isHidden = true }
-        let cancel = await waitUntil { !findMarks("mark.screen.machines.cancel", in: window).isEmpty }
+        func boxOf(_ w: UIWindow) -> CGRect? { findMarks("mark.screen.machines", in: w).first.map { frameIn($0, w) } }
+        func listWindow() throws -> UIWindow {
+            try mountForTest(MachineListSheet(app: app, screen: ScreenModel(app: app), input: input, voice: voice).frame(height: 320, alignment: .top))
+        }
+
+        // 前提: 確かめを頼む前の最初の表示では、末尾（設定の行）は窓の中に全部は見えない
+        let plain = try listWindow()
+        let shownPlain = await waitUntil { boxOf(plain) != nil && !findMarks("mark.screen.machines.row.PC m1", in: plain).isEmpty }
+        XCTAssertTrue(shownPlain, "前提: 一覧が出る")
+        if let box = boxOf(plain), let settings = findMarks("mark.screen.machines.row.settings", in: plain).first {
+            XCTAssertFalse(box.contains(frameIn(settings, plain)), "前提: 最初の表示で、末尾（設定の行）が窓に全部見えてしまう（この試験は意味が無い）")
+        }
+        plain.isHidden = true
+
+        // 確かめ: いちばん下の PC（m11）を頼む。確かめの3行は、全部が窓の中に見える
+        app.choosePopupMachine(id: "m11", needsConfirm: true)
+        let shown = try listWindow()
+        defer { shown.isHidden = true }
+        let cancel = await waitUntil { !findMarks("mark.screen.machines.cancel", in: shown).isEmpty }
         XCTAssertTrue(cancel, "確かめの「やめる」が出る")
-        guard let button = findMarks("mark.screen.machines.cancel", in: window).first else { return XCTFail("やめるが測れない") }
-        XCTAssertTrue(window.bounds.contains(frameIn(button, window)), "確かめの「やめる」が、窓の外に出ている: \(frameIn(button, window))")
+        guard let box = boxOf(shown) else { return XCTFail("一覧の窓が測れない") }
+        for id in ["mark.screen.machines.confirm.message", "mark.screen.machines.confirm", "mark.screen.machines.cancel"] {
+            guard let v = findMarks(id, in: shown).first else { XCTFail("\(id) が出ない"); continue }
+            XCTAssertTrue(box.contains(frameIn(v, shown)), "\(id) が窓の外に出ている: \(frameIn(v, shown)) 窓: \(box)")
+        }
     }
 
     /// 小さな一覧から確かめが要る PC を押すと、一覧を開いた時にその PC の確かめが1つ出る。受け取ったら消す（次の一覧へ持ち越さない）
