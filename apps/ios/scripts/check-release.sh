@@ -504,6 +504,66 @@ check_0_builds() {
 
 # 実機向けの UITest のビルドは、必ず失敗する（差し込み口は実機向けに作れない）。失敗して、
 # 決まった目印の付いた error: の行が出ていることが必須。警告だけでは不合格。
+# 7c 用: Metadata.appintents（配布のビルドの実物で確かめた形）。問題を1行ずつ出し、無ければ何も出さない
+SHORTCUT_METADATA_CHECK='
+import json, os, sys
+d = sys.argv[1]
+probs = []
+def load(name):
+    with open(os.path.join(d, name), encoding="utf-8") as f:
+        return json.load(f)
+try:
+    a = load("extract.actionsdata")
+    v = load("version.json")
+except Exception as e:
+    print("読めない: %s" % e)
+    sys.exit(1)
+def same(got, want):
+    return type(got) is type(want) and got == want
+if not same(a.get("version"), 1): probs.append("version が 1 ではない: %r" % a.get("version"))
+acts = a.get("actions")
+if not isinstance(acts, dict) or list(acts.keys()) != ["OpenDecisionsIntent"]:
+    probs.append("actions の鍵が OpenDecisionsIntent の1つだけではない: %r" % (list(acts.keys()) if isinstance(acts, dict) else acts))
+else:
+    x = acts["OpenDecisionsIntent"]
+    want = {"identifier": "OpenDecisionsIntent", "parameters": [], "outputFlags": 0, "openAppWhenRun": True,
+            "supportedModes": 2, "authenticationPolicy": 2, "isAuthPolExplicit": True, "allowedTargets": [{"type": 1}]}
+    for k, val in want.items():
+        if not same(x.get(k), val): probs.append("%s が %r（想定 %r）" % (k, x.get(k), val))
+    if not same((x.get("title") or {}).get("key"), "判断待ちを開く"): probs.append("題が違う")
+    if not same(((x.get("descriptionMetadata") or {}).get("descriptionText") or {}).get("key"), "ikesu の判断待ちの一覧を開きます"):
+        probs.append("説明が違う")
+ac = a.get("autoShortcuts")
+if not isinstance(ac, list) or len(ac) != 1:
+    probs.append("autoShortcuts が1つではない")
+else:
+    s = ac[0]
+    if not same(s.get("actionIdentifier"), "OpenDecisionsIntent"): probs.append("近道が OpenDecisionsIntent を指していない")
+    phrases = [p.get("key") for p in (s.get("phraseTemplates") or [])]
+    if phrases != ["${applicationName} の判断待ちを開く", "${applicationName} で判断待ちを開いて"]:
+        probs.append("言い方が想定と違う: %r" % phrases)
+    if not same((s.get("shortTitle") or {}).get("key"), "判断待ちを開く"): probs.append("短い題が違う")
+    if not same(s.get("systemImageName"), "bell"): probs.append("絵が違う: %r" % s.get("systemImageName"))
+for k in ["entities", "queries"]:
+    if not same(a.get(k), {}): probs.append("%s が空ではない（鍵が無い時も失敗）: %r" % (k, a.get(k)))
+for k in ["enums", "assistantEntities", "assistantIntents", "negativePhrases"]:
+    if not same(a.get(k), []): probs.append("%s が空の配列ではない（鍵が無い時も失敗）: %r" % (k, a.get(k)))
+if not same(v.get("version"), "3.0"): probs.append("version.json の version が 3.0 ではない: %r" % v.get("version"))
+for p in probs: print(p)
+sys.exit(0)
+'
+
+# 7d 用: plist（xml・バイナリ）に、指定の鍵があるかを空白で出す。読めなければ rc 1
+plist_keys_present() {
+  local file="$1" tmp="$OUT/plist7-check.xml" k found=""
+  shift
+  if ! plutil -convert xml1 -o "$tmp" "$file" >/dev/null 2>&1; then return 1; fi
+  for k in "$@"; do
+    if grep -qF "<key>$k</key>" "$tmp"; then found="$found $k"; fi
+  done
+  printf '%s' "$found"
+}
+
 # 7: 「判断待ちを開く」の近道（計画 5.3・7a・7b）。AppIntents を使うのは、近道のファイルだけ。
 # 宣言はちょうど2つ、引数・戻り値・問い合わせ・エンティティ・寄付・依存を持たない、割り当ては1つ。
 # （7c の生成物の形は、配布のビルドの中身が分かってから足す。読めない形は、そこで失敗にする）
@@ -519,9 +579,60 @@ check_7_outside_entries() {
     fail 7b "近道のファイルの宣言が、ちょうど IkesuShortcuts と OpenDecisionsIntent の2つではない"; show_hits "$decls"
   fi
   out="$(grep -c 'AppShortcut(' "$f" || true)"
-  if [ "$out" != 1 ]; then fail 7b "AppShortcut( が1つではない（今: $out）"; fi
+  if [ "$out" != 1 ]; then fail 7b "AppShortcut( が1つではない（今: ${out}）"; fi
   out="$(scan 'Parameter|Entity|Query|AppEnum|Dialog|ReturnsValue|Snippet|donate|Dependency' __none__ "$f")"
   if [ -n "$out" ]; then fail 7b "近道のファイルに、引数・戻り値・エンティティ・寄付・依存の語がある"; show_hits "$out"; fi
+
+  # 7c: できたアプリの Metadata.appintents（計画 5.3）。近道の形が、実物のとおりか。フォルダが無い・読めない・知らない形は失敗
+  local meta="$APPDIR/Metadata.appintents" pyout pyrc=0
+  if [ ! -d "$meta" ]; then
+    fail 7c "できたアプリに Metadata.appintents のフォルダが無い: $meta"
+  else
+    pyout="$(python3 -c "$SHORTCUT_METADATA_CHECK" "$meta" 2>&1)" || pyrc=$?
+    if [ "$pyrc" -ne 0 ]; then fail 7c "Metadata.appintents が読めない・知らない形: $pyout"
+    elif [ -n "$pyout" ]; then fail 7c "Metadata.appintents が近道の形と違う:"; show_hits "$pyout"
+    fi
+  fi
+
+  # 7d: 近道を足して、バックグラウンド・ユーザーの活動・拡張・プッシュの権利を増やしていない
+  local pl found ent
+  for pl in App/Info.plist "$PLIST"; do
+    if [ ! -f "$pl" ]; then fail 7d "Info.plist が読めない: $pl"; continue; fi
+    if ! found="$(plist_keys_present "$pl" UIBackgroundModes NSUserActivityTypes NSExtension)"; then
+      fail 7d "Info.plist が読めない（plutil）: $pl"
+    elif [ -n "$found" ]; then
+      fail 7d "Info.plist に近道と関係ない鍵がある:${found}（${pl}）"
+    fi
+  done
+  ent="$(cat "$OUT/release-entitlements-path.txt" 2>/dev/null || true)"
+  if [ -n "$ent" ]; then
+    if [ ! -f "$ent" ]; then fail 7d "権利のファイルが読めない: $ent"
+    elif ! found="$(plist_keys_present "$ent" aps-environment)"; then fail 7d "権利のファイルを plist として読めない: $ent"
+    elif [ -n "$found" ]; then fail 7d "権利のファイルに aps-environment がある（プッシュは作らない）: $ent"
+    fi
+  fi
+
+  # 7e: 4.9 の S1・S2・S3 と同じ事を、配布するソースで（試験の AppSourceRulesTests と同じ語・同じ数え方）
+  out="$(scan 'UserNotifications|UNUserNotificationCenter' 'App/Adapters/LocalNotifications.swift' '*')"
+  if [ -n "$out" ]; then fail 7e "S1: UserNotifications の語が、LocalNotifications.swift の外にある"; show_hits "$out"; fi
+  local ln="App/Adapters/LocalNotifications.swift" n
+  if [ ! -f "$ln" ]; then
+    fail 7e "S2: LocalNotifications.swift が読めない"
+  else
+    decls="$(grep -oE '(struct|class|enum|actor|extension|protocol|typealias)[[:space:]]+[A-Za-z_][A-Za-z0-9_]*' "$ln" | awk '{print $2}' | LC_ALL=C sort || true)"
+    if [ "$decls" != "$(printf 'LocalNotifications\nReminderNotice\nRoute')" ]; then fail 7e "S2: LocalNotifications.swift の宣言が、ちょうど3つ（LocalNotifications・ReminderNotice・Route）ではない"; show_hits "$decls"; fi
+    for call in 'UNUserNotificationCenter.current()' 'UNNotificationRequest(' '.add('; do
+      n="$(grep -oF "$call" "$ln" | wc -l | tr -d ' ')"
+      if [ "$n" != 1 ]; then fail 7e "S2: $call が1つではない（今: ${n}）"; fi
+    done
+    out="$(scan 'userInfo|targetContentIdentifier|filterCriteria|threadIdentifier|attachments|\.title|\.subtitle|\.badge|UNTextInputNotificationAction|timeSensitive|critical|registerForRemoteNotifications' __none__ "$ln")"
+    if [ -n "$out" ]; then fail 7e "S2: 通知の中身に入れない語がある（計画 4.6）"; show_hits "$out"; fi
+  fi
+  out="$(scan '\bLogger\b|os_log|print\(|NSLog' __none__ 'App/Adapters/LocalNotifications.swift')"
+  for f in App/Composition/OutsideEntry.swift App/Adapters/FrontSurface.swift IkesuKit/Sources/IkesuFeatures/ReminderModel.swift "$f"; do
+    out="$out$(scan '\bLogger\b|os_log|print\(|NSLog' __none__ "$f")"
+  done
+  if [ -n "$out" ]; then fail 7e "S3: 通知・入口・前に出ている物・予約・近道の決まりのファイルに、ログを書く道具がある（計画 0.4）"; show_hits "$out"; fi
 }
 
 check_6_device_uitest() {
