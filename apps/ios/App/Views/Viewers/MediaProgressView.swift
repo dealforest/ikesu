@@ -17,13 +17,14 @@ struct MediaProgressView: View {
                     Text(Self.progressText(received: received, total: total))
                         .accessibilityIdentifier("mediaProgress.text")
                         .font(.footnote)
-                        .lineLimit(1)
+                        .lineLimit(row ? 1 : nil)   // 1行の時だけ切る。縦の時は、キャンセルに幅を譲って折り返す
                         .layoutPriority(0)
                     Spacer(minLength: 0)
                     Button { app.media.cancelCurrent() } label: {
                         Text("キャンセル")
-                            .lineLimit(row ? 1 : nil)                  // 1行の時だけ、途中で割らない（縦の時は折り返して、「…」で切らない）
-                            .fixedSize(horizontal: row, vertical: !row)
+                            .lineLimit(1)                              // 取り消しの言葉は、切らず・折らずに出す
+                            .fixedSize()
+                            .dynamicTypeSize(...DynamicTypeSize.accessibility1)   // 文字の上限は、ボタンの中だけ accessibility1（これより大きくても、ここは上がらない）
                             .borderedTouchLabel()
                     }
                     .buttonStyle(.bordered)
@@ -35,7 +36,7 @@ struct MediaProgressView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, row ? 6 : 12)
-            .noteSurface()
+            .noticeSurface()
             .contentShape(.rect)
             .onTapGesture { }   // 面を押しても、下の端末（PC）へ届けない（端末の上に出る時）
             .background(TestMark(id: "mark.media.progress"))
