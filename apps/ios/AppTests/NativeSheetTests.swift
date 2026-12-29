@@ -195,7 +195,7 @@ import IkesuProtocol
         ])])))
         let counted = await waitUntil { app.store.items.count == 2 }
         XCTAssertTrue(counted, "前提: a に判断待ちが2件")
-        let window = try mountForTest(MachineListSheet(app: app, screen: ScreenModel(app: app), input: InputLineModel(app: app, keys: ExtraKeysModel(app: app)), voice: VoiceModel(app: app)))
+        let window = try mountForTest(MachineListSheet(app: app, screen: ScreenModel(app: app), settings: SettingsModel(app: app), input: InputLineModel(app: app, keys: ExtraKeysModel(app: app)), voice: VoiceModel(app: app)))
         defer { window.isHidden = true }
         let counts = await waitUntil { findMarks("mark.screen.machine.count", in: window).count == 1 }
         XCTAssertTrue(counts, "件数は、判断待ちのある PC（a）にだけ1つ出る")
@@ -212,7 +212,7 @@ import IkesuProtocol
         let counted = await waitUntil { app.store.items.count == 1 }
         XCTAssertTrue(counted, "前提: a に判断待ちが1件")
         for (category, below) in [(UIContentSizeCategory.large, false), (UIContentSizeCategory.accessibilityExtraExtraExtraLarge, true)] {
-            let window = try mountForTest(MachineListSheet(app: app, screen: ScreenModel(app: app), input: InputLineModel(app: app, keys: ExtraKeysModel(app: app)), voice: VoiceModel(app: app)), category: category)
+            let window = try mountForTest(MachineListSheet(app: app, screen: ScreenModel(app: app), settings: SettingsModel(app: app), input: InputLineModel(app: app, keys: ExtraKeysModel(app: app)), voice: VoiceModel(app: app)), category: category)
             defer { window.isHidden = true }
             let appeared = await waitUntil { findMarks("mark.screen.machine.count", in: window).count == 1 }
             XCTAssertTrue(appeared, "\(category): 件数が出る")
@@ -257,7 +257,7 @@ import IkesuProtocol
 
     /// 一覧（ScreenView と同じ材料。入力欄と声は、試験が動かす）
     private func openMachines(input: InputLineModel, voice: VoiceModel) throws -> UIWindow {
-        try mountForTest(MachineListSheet(app: app, screen: ScreenModel(app: app), input: input, voice: voice))
+        try mountForTest(MachineListSheet(app: app, screen: ScreenModel(app: app), settings: SettingsModel(app: app), input: input, voice: voice))
     }
 
     private func makeInputAndVoice() -> (InputLineModel, VoiceModel) {
@@ -523,7 +523,7 @@ import IkesuProtocol
         try await connectB()
         let (input, voice) = makeInputAndVoice()
         input.text = "打ちかけ"
-        let window = try mountForTest(ListHost(app: app, screen: ScreenModel(app: app), input: input, voice: voice))
+        let window = try mountForTest(ListHost(app: app, screen: ScreenModel(app: app), settings: SettingsModel(app: app), input: input, voice: voice))
         defer { window.isHidden = true }
         app.setMachineListShown(true)
         let rowFirst = await testElementAppears("screen.machine.PC b", in: window)
@@ -725,12 +725,13 @@ import IkesuProtocol
     private struct ListHost: View {
         let app: AppModel
         let screen: ScreenModel
+        let settings: SettingsModel
         let input: InputLineModel
         let voice: VoiceModel
         var body: some View {
             ZStack {
                 if app.ui.showMachines {
-                    MachineListSheet(app: app, screen: screen, input: input, voice: voice)
+                    MachineListSheet(app: app, screen: screen, settings: settings, input: input, voice: voice)
                 }
             }
         }

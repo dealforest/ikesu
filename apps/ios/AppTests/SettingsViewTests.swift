@@ -311,6 +311,20 @@ private struct ManualLinkForm: View {
         XCTAssertNotNil(mark, "PC が1台あっても、鍵の1行は出る")
     }
 
+    /// PC の節の下の説明（行を左へはじくと外せる）は、PC が1台以上ある時だけ出る
+    func testRemovalHintShowsOnlyWhenAMachineIsListed() async throws {
+        let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
+        let (app, settings, pairing) = makeScreen(key)
+        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
+        defer { window.isHidden = true }
+        let none = await testMarkStaysAbsent("mark.settings.machines.hint", in: window)
+        XCTAssertTrue(none, "PC が0台の時は、はじいて外せる説明を出さない")
+        try app.addMachine(Machine(id: "machine-one", name: "試験の PC", relay: "https://relay.example",
+                                   room: "", bridge: "", device: "", tag: "", permissions: []))
+        let shown = await testMarkAppears("mark.settings.machines.hint", in: window)
+        XCTAssertNotNil(shown, "PC が1台あると、はじいて外せる説明が出る")
+    }
+
     /// 案内の文は、PC のターミナルで打つ本物のコマンドを示す（「Android pairing QR」のメニューは、標準メニューの設定では出ないので書かない）
     func testPairingGuideNamesTheRealCommand() async throws {
         let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
