@@ -222,6 +222,45 @@ import IkesuLink
         return nil
     }
 
+    /// 2行になる長い知らせは、標準の文字で全部見える（1行の知らせより高く、端末の枠の中に入る）
+    func testLongNoticeShowsWholeAtStandardText() async throws {
+        try mountScreen(withToast: true)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)   // 縦の iPhone
+        window.layoutIfNeeded()
+        app.showToast("短い知らせ")
+        window.layoutIfNeeded()
+        let shortMark = await testMarkAppears("mark.screen.toast", in: window)
+        let short = frameInWindow(try XCTUnwrap(shortMark, "1行の知らせが出る")).height
+        app.showToast("通知が許可されていません。設定アプリの「通知」→「ikesu」で許可してください")
+        window.layoutIfNeeded()
+        let longFound = await testMarkAppears("mark.screen.toast", in: window)
+        let longMark = try XCTUnwrap(longFound, "長い知らせが出る")
+        let long = frameInWindow(longMark)
+        let term = try XCTUnwrap(findTerminalHostView(window), "端末がある")
+        XCTAssertGreaterThanOrEqual(long.height, short + 14, "長い知らせが2行に入っていない（1行 \(short)、長い \(long.height)、端末 \(term.convert(term.bounds, to: window))）")
+        XCTAssertTrue(term.convert(term.bounds, to: window).contains(long), "長い知らせが端末の枠の外へ出ている")
+    }
+
+    /// 最大の文字でも、長い知らせは端末の枠の中に収まり、入力欄と重ならない
+    func testNoticeStaysInTerminalAtMaxText() async throws {
+        let m = models!
+        let screen = ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
+                                files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
+                                touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
+        window = try mountForTest(screen, category: .accessibilityExtraExtraExtraLarge)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        window.layoutIfNeeded()
+        app.showToast("通知が許可されていません。設定アプリの「通知」→「ikesu」で許可してください。許可すると、PC からの知らせがここに出ます")
+        let found = await testMarkAppears("mark.screen.toast", in: window)
+        let mark = try XCTUnwrap(found, "知らせが出ている")
+        let term = try XCTUnwrap(findTerminalHostView(window), "端末がある")
+        let rect = frameInWindow(mark)
+        XCTAssertTrue(term.convert(term.bounds, to: window).contains(rect), "最大の文字: 知らせが端末の枠の外へ出ている（\(rect)）")
+        if let field = findTextField(window) {
+            XCTAssertFalse(frameInWindow(field).intersects(rect), "最大の文字: 知らせが入力欄に重なる")
+        }
+    }
+
     // MARK: 🎤 の理由の文は、入力欄の幅を変えない
 
     /// 🎤 の理由の文が出る前と後で、入力欄の幅は同じ。文は入力欄の行の上に出て、ほかの持ち主の文は出ない

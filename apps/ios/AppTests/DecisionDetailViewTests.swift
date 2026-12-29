@@ -1989,21 +1989,54 @@ import IkesuFeatures
         }
     }
 
-    /// 幅の区分を、広い → 狭い → 広いと、本物の AdaptiveLayout（広い = 右の列、狭い = シート）と、両方の OverlayPresenter（.panel・.root）で実際に切り替える。
-    /// 各幅へ移り終わった事を先に待つ（狭い = シートが出ている、広い = 出ていない。5回続けて同じ）。窓の全体で、両方のボタンが各1つ・詳細・下書き・選択が同じ・知らせがバーの上にある
+    /// 本物の ScreenView の詳細（広い = 右の列、狭い = シート）。詳細は ScreenModels の詳細パネルで開き、選ぶ 1 つを o1 にする
+    private func screenFixture(_ rig: ViewerRig) async throws -> ScreenModels {
+        rig.link.emit(.message(jmsg("snapshot", ["decisions": .array([longDecisionItem()])])))
+        try await waitFor { rig.app.store.items.count == 1 }
+        rig.app.setDecisionsShown(true)
+        let models = ScreenModels(app: rig.app)
+        models.panel.open(id: rig.app.store.items[0].id)
+        try XCTUnwrap(models.panel.detail).toggle(option: "o1")
+        return models
+    }
+
+    /// 本物の ScreenView を、幅の箱（WidthHost）の中に載せる
+    private func mountScreenWidth(_ rig: ViewerRig, _ m: ScreenModels, _ box: WidthBox, category: UIContentSizeCategory) throws -> UIWindow {
+        let screen = ScreenView(app: rig.app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
+                                files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
+                                touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
+        return try mountForTest(WidthHost(box: box, content: screen), category: category)
+    }
+
+    /// 窓の中の端末（TerminalHostView）
+    @MainActor private func terminalHostView(_ view: UIView) -> UIView? {
+        if view is TerminalHostView { return view }
+        for child in view.subviews {
+            if let found = terminalHostView(child) { return found }
+        }
+        return nil
+    }
+
+    /// 広い幅: 知らせと取得の表示が端末の枠の中にあり、右の列の回答のボタンと交わらない
+    @MainActor private func noticeStaysInTerminalClearOfAnswer(_ window: UIWindow) -> Bool {
+        guard let term = terminalHostView(window), let answer = framesOf("mark.decisions.answer", in: window).first else { return false }
+        let area = term.convert(term.bounds, to: window)
+        let notices = framesOf("mark.screen.toast", in: window) + framesOf("mark.media.progress", in: window)
+        guard notices.count == 2 else { return false }
+        return notices.allSatisfy { area.contains($0) && !$0.intersects(answer) }
+    }
+
+    /// 幅の区分を、広い → 狭い → 広いと、本物の ScreenView（広い = 右の列、狭い = シート）で実際に切り替える。
+    /// 各幅へ移り終わった事を先に待つ（狭い = シートが出ている、広い = 出ていない。5回続けて同じ）。窓の全体で、両方のボタンが各1つ・詳細・下書き・選択が同じ・知らせと取得の表示が各1つ
+    /// 狭い幅は、知らせの下端がバーの 16pt 上。広い幅は、知らせと取得の表示が端末の枠の中で、右の列の回答のボタンと交わらない
     func testWidthClassSwitchKeepsDetailDraftAndSingleButtons() async throws {
-        let (rig, panel, voice) = try await overlapFixture()
-        let app = rig.app
-        let detail = try XCTUnwrap(panel.detail)
+        let rig = try await makeRig()
+        let m = try await screenFixture(rig)
+        let detail = try XCTUnwrap(m.panel.detail)
         detail.draft.text = "下書き"
-        app.setDecisionsShown(true)
         try showToastAndFetch(rig)
         let box = WidthBox()
-        let window = try mountForTest(WidthHost(box: box, content: Color.clear
-            .modifier(AdaptiveLayout(app: app, screen: ScreenModel(app: app),
-                                     panel: DecisionsPanel(app: app, panel: panel, voice: voice)
-                                        .modifier(OverlayPresenter(app: app, viewer: rig.viewer, host: .panel))))
-            .modifier(OverlayPresenter(app: app, viewer: rig.viewer, host: .root))))
+        let window = try mountScreenWidth(rig, m, box, category: .large)
         defer { window.isHidden = true }
         for width in [UserInterfaceSizeClass.regular, .compact, .regular] {
             box.width = width
@@ -2014,14 +2047,19 @@ import IkesuFeatures
                 framesOf("mark.decisions.answer", in: window).count == 1 && framesOf("mark.decisions.later", in: window).count == 1
             }
             XCTAssertTrue(steady, "\(width): 両方のボタンが窓の全体で各1つ [\(debugFrames(window))]")
-            XCTAssertTrue(panel.detail === detail, "\(width): 詳細は開いたまま")
+            XCTAssertTrue(m.panel.detail === detail, "\(width): 詳細は開いたまま")
             XCTAssertEqual(detail.draft.text, "下書き", "\(width): 下書きの文字は同じ")
             XCTAssertEqual(detail.draft.options, ["o1"], "\(width): 選択は同じ")
             XCTAssertEqual(framesOf("mark.screen.toast", in: window).count, 1, "\(width): 知らせは1つだけ出る [\(debugFrames(window))]")
             XCTAssertEqual(framesOf("mark.media.progress", in: window).count, 1, "\(width): 取得の表示は1つだけ出る [\(debugFrames(window))]")
-            // 固定している: 知らせの下端 = バーの上端（要約の上端 − 8）− 16 の、前後1pt。上がり過ぎていないことも見る（5回続けて）
-            let placed = await stableFor5Frames { pinnedToastIsPlaced(window) }
-            XCTAssertTrue(placed, "\(width): 固定した時、知らせの下端がバーの上端の 16pt 上 [\(debugFrames(window))]")
+            if compact {
+                // 固定している: 知らせの下端 = バーの上端（要約の上端 − 8）− 16 の、前後1pt。上がり過ぎていないことも見る（5回続けて）
+                let placed = await stableFor5Frames { pinnedToastIsPlaced(window) }
+                XCTAssertTrue(placed, "\(width): 固定した時、知らせの下端がバーの上端の 16pt 上 [\(debugFrames(window))]")
+            } else {
+                let inTerminal = await stableFor5Frames { noticeStaysInTerminalClearOfAnswer(window) }
+                XCTAssertTrue(inTerminal, "\(width): 知らせと取得の表示が、端末の枠の中で、右の列の回答と交わらない [\(debugFrames(window))]")
+            }
         }
     }
 
@@ -2032,23 +2070,18 @@ import IkesuFeatures
         return abs(toast.maxY - (summary.minY - 8 - 16)) < 1
     }
 
-    /// 文字が最大（固定しない）で、知らせを出して余白を付け、知らせを消してから、幅を 広い → 狭い → 広い と替えても、余白の値は減らない（詳細を閉じるまで）
+    /// 文字が最大（固定しない）で、狭い幅で知らせを出して余白を付け、知らせを消してから、幅を 狭い → 広い → 狭い と替えても、余白の値は減らない（詳細を閉じるまで）。末尾のボタンの位置も同じ
     func testMarginKeepsLargestNoticeAcrossWidthRoundTrip() async throws {
-        let (rig, panel, voice) = try await overlapFixture()
-        let app = rig.app
-        app.setDecisionsShown(true)
+        let rig = try await makeRig()
+        let m = try await screenFixture(rig)
+        let detail = try XCTUnwrap(m.panel.detail)
         try showToastAndFetch(rig)
-        let detail = try XCTUnwrap(panel.detail)
         let box = WidthBox()
-        let window = try mountForTest(WidthHost(box: box, content: Color.clear
-            .modifier(AdaptiveLayout(app: app, screen: ScreenModel(app: app),
-                                     panel: DecisionsPanel(app: app, panel: panel, voice: voice)
-                                        .modifier(OverlayPresenter(app: app, viewer: rig.viewer, host: .panel))))
-            .modifier(OverlayPresenter(app: app, viewer: rig.viewer, host: .root))), category: .accessibilityExtraExtraExtraLarge)
+        box.width = .compact
+        let window = try mountScreenWidth(rig, m, box, category: .accessibilityExtraExtraExtraLarge)
         defer { window.isHidden = true }
-        box.width = .regular
         let grew = await settle { detail.reservedMargin > 0 }
-        XCTAssertTrue(grew, "前提: 知らせを出している間に、余白が付いた")
+        XCTAssertTrue(grew, "前提: 狭い幅で知らせを出している間に、余白が付いた")
         let largest = detail.reservedMargin
         rig.app.media.cancelCurrent()
         rig.w.clock.advance(by: .seconds(4))
@@ -2058,20 +2091,35 @@ import IkesuFeatures
         await scrollDetailToEnd("mark.decisions.answer", in: window)
         let endY = framesOf("mark.decisions.answer", in: window).first?.minY
         XCTAssertNotNil(endY, "前提: 末尾の回答のボタンが見える")
-        for width in [UserInterfaceSizeClass.compact, .regular] {
+        for width in [UserInterfaceSizeClass.regular, .compact] {
             box.width = width
             let compact = width == .compact
             let switched = await stableFor5Frames { (window.rootViewController?.presentedViewController != nil) == compact }
             XCTAssertTrue(switched, "\(width): 幅の切り替えが移り終わる")
             XCTAssertNotNil(visibleBodyRect("mark.decisions.answer", in: window), "\(width): 前提: 固定していない（回答のボタンの上に UIScrollView がある）")
             XCTAssertEqual(detail.reservedMargin, largest, "\(width): 余白は減らない（前の最大 \(largest)）")
-            XCTAssertTrue(panel.detail === detail, "\(width): 詳細は開いたまま")
+            XCTAssertTrue(m.panel.detail === detail, "\(width): 詳細は開いたまま")
         }
-        // 広い → 狭い → 広いで戻った後、同じ広い幅で末尾まで動かした時のボタンの位置は、替える前と同じ（画面に出る余白も減らない）。
-        // 狭い（シート）と広い（横の列）は別の場所に出るので、同じ幅どうしだけを比べる
+        // 狭い → 広い → 狭いで戻った後、同じ狭い幅で末尾まで動かした時のボタンの位置は、替える前と同じ（画面に出る余白も減らない）
         await scrollDetailToEnd("mark.decisions.answer", in: window)
         let backY = framesOf("mark.decisions.answer", in: window).first?.minY ?? .nan
-        XCTAssertEqual(backY, endY ?? .nan, accuracy: 1, "広い → 狭い → 広いの後、末尾のボタンの位置が替える前と同じ")
+        XCTAssertEqual(backY, endY ?? .nan, accuracy: 1, "狭い → 広い → 狭いの後、末尾のボタンの位置が替える前と同じ")
+    }
+
+    /// 広い幅で知らせを出しても、詳細の余白（reservedMargin）は付かない（知らせは端末の下の端に出る）
+    func testWideToastDoesNotReserveMargin() async throws {
+        let rig = try await makeRig()
+        let m = try await screenFixture(rig)
+        let detail = try XCTUnwrap(m.panel.detail)
+        let box = WidthBox()
+        box.width = .regular
+        let window = try mountScreenWidth(rig, m, box, category: .large)
+        defer { window.isHidden = true }
+        try showToastAndFetch(rig)
+        let shown = await testMarkAppears("mark.screen.toast", in: window)
+        XCTAssertNotNil(shown, "前提: 広い幅で知らせが出ている")
+        let zero = await stableFor5Frames { detail.reservedMargin == 0 }
+        XCTAssertTrue(zero, "広い幅で知らせを出しても、余白は付かない（\(detail.reservedMargin)）")
     }
 
     /// 長い質問で、空のまま押すと失敗の文の所まで動く。上へ戻してから同じ文のまま押し直すと、もう一度その所まで動く（文が変わらなくても、押したことで動く）
@@ -2213,16 +2261,11 @@ import IkesuFeatures
 
     /// 幅の区分を、広い → 狭い → 広いと切り替える（固定しない = 文字が最大）。各幅で、末尾まで動かすと両方のボタンが、知らせ・取得の表示と重ならず、窓の中に見える
     func testWidthRoundTripUnpinnedKeepsButtonsClear() async throws {
-        let (rig, panel, voice) = try await overlapFixture()
-        let app = rig.app
-        app.setDecisionsShown(true)
+        let rig = try await makeRig()
+        let m = try await screenFixture(rig)
         try showToastAndFetch(rig)
         let box = WidthBox()
-        let window = try mountForTest(WidthHost(box: box, content: Color.clear
-            .modifier(AdaptiveLayout(app: app, screen: ScreenModel(app: app),
-                                     panel: DecisionsPanel(app: app, panel: panel, voice: voice)
-                                        .modifier(OverlayPresenter(app: app, viewer: rig.viewer, host: .panel))))
-            .modifier(OverlayPresenter(app: app, viewer: rig.viewer, host: .root))), category: .accessibilityExtraExtraExtraLarge)
+        let window = try mountScreenWidth(rig, m, box, category: .accessibilityExtraExtraExtraLarge)
         defer { window.isHidden = true }
         for width in [UserInterfaceSizeClass.regular, .compact, .regular] {
             box.width = width
