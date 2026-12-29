@@ -256,14 +256,24 @@ final class S01PairingTests: E2ECase {
             .containing(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.exists
     }
 
-    /// 欄の中身を全部消してから、新しい文を入れる
+    /// 欄の中身を全部消してから、新しい文を入れる。右の端を押して、カーソルを末尾に置く（真ん中を押すと、折れた行の途中に
+    /// カーソルが入り、後ろの文字が消えずに残る）。消えた事と、入れた後の値が text と同じ事を確かめる。中身は出さず、長さだけ
     private func replaceText(in field: XCUIElement, with text: String) {
-        field.tap()
-        let current = (field.value as? String) ?? ""
-        if !current.isEmpty {
-            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
+        // 右の下の端を押す（折れた行の右の端を押すと、1行目の行末にカーソルが入り、後ろが残る）
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.85)).tap()
+        let before = ((field.value as? String) ?? "").count
+        // 消す文字の数は、入力の仕方で1回に1字ずつ消えない事がある。残りがあれば、残りの数だけ、少ない回数まで消し直す
+        for _ in 0..<4 {
+            let left = (field.value as? String) ?? ""
+            if left.isEmpty || left == (field.placeholderValue ?? "") { break }
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: left.count))
         }
+        let cleared = (field.value as? String) ?? ""
+        XCTAssertTrue(cleared.isEmpty || cleared == (field.placeholderValue ?? ""),
+                      "欄が消えていない（残り \(cleared.count) 字。消す前は \(before) 字）")
         field.typeText(text)
+        let typed = (field.value as? String) ?? ""
+        XCTAssertTrue(typed == text, "入れた後の欄の値が、入れた文と違う（長さ \(typed.count) / \(text.count)）")
     }
 
     /// pairhelper の標準出力の1行目（{"qr":…,"fingerprint":…}）から、QR と指紋を取る
