@@ -12,6 +12,8 @@ struct NoticeLayer: View {
     var wide = false
     /// 端末がとても低い（100pt 未満）。取得中を1行にして上下の余白を 0 にし、幅が 600 未満で取得中が出ている時は、知らせを描かない（取得中を優先する）
     var tight = false
+    /// 知らせの面が、下の部品へ触れを通すか。端末の上（.root）だけは通さない（触れを PC へ届けない）
+    static func passesTouches(host: OverlayHost) -> Bool { host != .root }
     var body: some View {
         if app.overlayHost == host {
             let row = lowArea && (wide || tight)
@@ -19,7 +21,7 @@ struct NoticeLayer: View {
             let showToast = !(tight && !wide && fetching)
             AnyLayout(row ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 8))) {
                 MediaProgressView(app: app, row: row, tight: tight)
-                if showToast { ToastView(app: app, passesTouches: host != .root) }
+                if showToast { ToastView(app: app, passesTouches: Self.passesTouches(host: host)) }
             }
             .dynamicTypeSize(lowArea ? ...DynamicTypeSize.accessibility1 : ...DynamicTypeSize.accessibility5)
         }
