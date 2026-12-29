@@ -39,6 +39,18 @@ cat > "$FIX/plist-ok.xml" <<'PLIST'
 <plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.kazuph.ikesu.mobile</string></dict></plist>
 PLIST
 cp "$FIX/plist-ok.xml" "$FIX/app/Info.plist"
+# 7c の材料（配布のビルドの Metadata.appintents の形。試験が持つ固定の物。並んで走る本物の出力は見ない）
+mkdir -p "$FIX/meta-ok" "$FIX/app/Metadata.appintents"
+cat > "$FIX/meta-ok/extract.actionsdata" <<'META'
+{"actions":{"OpenDecisionsIntent":{"allowedTargets":[{"type":1}],"assistantDefinedSchemaTraits":[],"assistantDefinedSchemas":[],"authenticationPolicy":2,"availabilityAnnotations":{"LNPlatformNameWildcard":{"introducedVersion":"*"}},"descriptionMetadata":{"descriptionText":{"alternatives":[],"key":"ikesu の判断待ちの一覧を開きます"},"searchKeywords":[]},"effectiveBundleIdentifiers":[],"fullyQualifiedTypeName":"Ikesu.OpenDecisionsIntent","identifier":"OpenDecisionsIntent","isAuthPolExplicit":true,"isDiscoverable":true,"mangledTypeName":"5Ikesu19OpenDecisionsIntentV","mangledTypeNameByBundleIdentifier":{},"mangledTypeNameByBundleIdentifierV2":{},"mangledTypeNameV2":"5Ikesu19OpenDecisionsIntentV","openAppWhenRun":true,"outputFlags":0,"parameters":[],"presentationStyle":0,"requiredCapabilities":[],"supportedModes":2,"systemProtocolMetadata":[],"systemProtocolMetadataV2":[],"systemProtocols":[],"title":{"alternatives":[],"key":"判断待ちを開く"},"typeSpecificMetadata":[],"visibilityMetadata":{"assistantOnly":false,"isDiscoverable":true}}},"assistantEntities":[],"assistantIntentNegativePhrases":[],"assistantIntents":[],"autoShortcutProviderMangledName":"5Ikesu0A9ShortcutsV","autoShortcuts":[{"actionIdentifier":"OpenDecisionsIntent","availabilityAnnotations":{"LNPlatformNameWildcard":{"introducedVersion":"*"}},"phraseTemplates":[{"alternatives":[],"key":"${applicationName} の判断待ちを開く"},{"alternatives":[],"key":"${applicationName} で判断待ちを開いて"}],"shortTitle":{"alternatives":[],"key":"判断待ちを開く"},"systemImageName":"bell"}],"entities":{},"enums":[],"generator":{"name":"xcode-tools","version":"27A266a"},"negativePhrases":[],"queries":{},"shortcutTileColor":14,"version":1}
+META
+printf '{\n  "toolsVersion" : "27A266a",\n  "version" : "3.0"\n}\n' > "$FIX/meta-ok/version.json"
+cp "$FIX/meta-ok/"* "$FIX/app/Metadata.appintents/"
+# 7d の材料: 配布の権利に aps-environment を足した物・設定の元の写し（7d の試験で書き換えて戻す）
+cat > "$FIX/ent-push.entitlements" <<'ENT'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>aps-environment</key><string>development</string></dict></plist>
+ENT
 cat > "$FIX/plist-bad.xml" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -55,6 +67,7 @@ cat > "$FIX/settings-ok.txt" <<'SET'
     PRODUCT_BUNDLE_IDENTIFIER = com.kazuph.ikesu.mobile
     SWIFT_ACTIVE_COMPILATION_CONDITIONS = 
 SET
+cp "$FIX/settings-ok.txt" "$FIX/settings-ok.orig"
 sed 's/SWIFT_ACTIVE_COMPILATION_CONDITIONS = $/SWIFT_ACTIVE_COMPILATION_CONDITIONS = IKESU_TEST_HOOKS/' "$FIX/settings-ok.txt" > "$FIX/settings-hooks.txt"
 sed 's/com.kazuph.ikesu.mobile$/com.kazuph.ikesu.mobile.uitest/' "$FIX/settings-ok.txt" > "$FIX/settings-uitest-id.txt"
 grep -v 'PRODUCT_BUNDLE_IDENTIFIER' "$FIX/settings-ok.txt" > "$FIX/settings-no-bid.txt"
@@ -380,6 +393,60 @@ expect_violation 6 v_6_device_warning_failed m_6_device_warning_failed "error: �
 expect_violation 6 v_6_device_note_failed m_6_device_note_failed "error: の行が無い"
 expect_violation 6 v_6_device_no_rc m_6_device_no_rc "実機向けの試験の構成の終了値が無い"
 expect_clean p_device_path_error_ok m_device_path_error_ok
+# ---------------------------------------------------------------- 7（近道の形・配布の物の形・通知の決まり）
+# 7c の変形は共有の材料を書き換えるので、1つごとに戻す（restore_meta）。7d の設定の変形も同じく戻す。
+restore_meta() {
+  rm -rf "$FIX/app/Metadata.appintents"; mkdir -p "$FIX/app/Metadata.appintents"
+  cp "$FIX/meta-ok/"* "$FIX/app/Metadata.appintents/"
+  cp "$FIX/settings-ok.orig" "$FIX/settings-ok.txt"
+}
+m_7a_intents_outside() { mkdir -p App/Views; printf 'import AppIntents\n' > App/Views/Mut.swift; }
+m_7b_extra_decl() { printf '\nstruct Extra {}\n' >> App/Intents/OpenDecisionsIntent.swift; }
+m_7b_param() { printf '\n@Parameter var m: String\n' >> App/Intents/OpenDecisionsIntent.swift; }
+m_7c_missing() { rm -rf "$FIX/app/Metadata.appintents"; }
+m_7c_unreadable() { printf 'not json\n' > "$FIX/app/Metadata.appintents/extract.actionsdata"; }
+m_7c_extra_action() { python3 - "$FIX/app/Metadata.appintents/extract.actionsdata" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p, encoding="utf-8"))
+d["actions"]["Other"] = dict(d["actions"]["OpenDecisionsIntent"])
+json.dump(d, open(p, "w", encoding="utf-8"), ensure_ascii=False)
+PY
+}
+m_7c_entities() { python3 - "$FIX/app/Metadata.appintents/extract.actionsdata" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p, encoding="utf-8"))
+d["entities"] = {"X": {}}
+json.dump(d, open(p, "w", encoding="utf-8"), ensure_ascii=False)
+PY
+}
+m_7d_background() { printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>UIBackgroundModes</key><array><string>fetch</string></array></dict></plist>\n' > App/Info.plist; }
+m_7d_push() { sed "s|CODE_SIGN_ENTITLEMENTS = $|CODE_SIGN_ENTITLEMENTS = $FIX/ent-push.entitlements|" "$FIX/settings-ok.orig" > "$FIX/settings-ok.txt"; }
+m_7e_usernotif() { mkdir -p App/Views; printf 'import UserNotifications\n' > App/Views/Mut.swift; }
+m_7e_extra_decl() { printf '\nstruct Extra {}\n' >> App/Adapters/LocalNotifications.swift; }
+m_7e_content() { printf '\nlet _x = { (c: UNMutableNotificationContent) in c.title = "x" }\n' >> App/Adapters/LocalNotifications.swift; }
+m_7e_print() { printf '\nfunc _p() { print("x") }\n' >> IkesuKit/Sources/IkesuFeatures/ReminderModel.swift; }
+
+expect_clean p_7_ok m_none
+expect_violation 7a v_7a_intents_outside m_7a_intents_outside "App/Views/Mut.swift"
+expect_violation 7b v_7b_extra_decl m_7b_extra_decl "宣言が、ちょうど"
+expect_violation 7b v_7b_param m_7b_param "引数・戻り値"
+expect_violation 7c v_7c_missing m_7c_missing "Metadata.appintents のフォルダが無い"
+restore_meta
+expect_violation 7c v_7c_unreadable m_7c_unreadable "読めない・知らない形"
+restore_meta
+expect_violation 7c v_7c_extra_action m_7c_extra_action "actions の鍵が"
+restore_meta
+expect_violation 7c v_7c_entities m_7c_entities "entities が空ではない"
+restore_meta
+expect_violation 7d v_7d_background m_7d_background "近道と関係ない鍵"
+expect_violation 7d v_7d_push m_7d_push "aps-environment"
+restore_meta
+expect_violation 7e v_7e_usernotif m_7e_usernotif "UserNotifications の語が"
+expect_violation 7e v_7e_extra_decl m_7e_extra_decl "宣言が、ちょうど3つ"
+expect_violation 7e v_7e_content m_7e_content "通知の中身に入れない語"
+expect_violation 7e v_7e_print m_7e_print "ログを書く道具"
 expect_error e_missing_app_source m_missing_app_source
 expect_error e_unreadable_swift m_unreadable_swift
 expect_error e_missing_settings_file m_missing_settings_file
