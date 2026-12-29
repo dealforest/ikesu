@@ -66,6 +66,13 @@ final class AppSourceRulesTests: XCTestCase {
         XCTAssertEqual(counts, ["Adapters/DarkChrome.swift": 1], "暗い配色を固定している所（ファイルごとの数）")
     }
 
+    /// スクロールでキーボードを閉じる決まりは、共通の修飾（KeyboardWatch.swift）が1か所で決める。直書きは、コメントの欄（TextEditor）だけ（送った時に閉じない）
+    func testScrollDismissalIsDecidedOnlyBySharedModifierAndTheCommentEditor() throws {
+        let counts = try countsPerFile(["scrollDismissesKeyboard("])
+        XCTAssertEqual(counts, ["Adapters/KeyboardWatch.swift": 1, "Views/Decisions/DecisionDetailView.swift": 1],
+                       "直書きの場所（ファイルごとの数）")
+    }
+
     /// 配色を環境で上書きするのは、画像の後ろを黒にする1か所だけ（理由は ViewerHost に書く）。ほかで上書きすると、シートの見え方が固定される
     func testColorSchemeIsOverriddenOnlyForTheImageViewer() throws {
         let counts = try countsPerFile([".environment(\\.colorScheme"])

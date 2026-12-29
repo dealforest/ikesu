@@ -208,7 +208,7 @@ struct SettingsView: View {
                     .accessibilityIdentifier("settings.regenerateKey")
             }
         }
-        .scrollDismissesKeyboard(.interactively)
+        .dismissesKeyboardOnScroll()
         // 理由が出た回（番号が変わった時）だけ、理由まで送る。一覧で失敗した時も、戻って失敗した時も同じ。表から戻った時や貼り付けから戻った時は、番号が同じなので送らない
         .onChange(of: pairing.reasonNumber, initial: true) { _, number in
             guard revealedNumber != number else { return }

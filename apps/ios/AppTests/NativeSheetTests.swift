@@ -735,6 +735,77 @@ import IkesuProtocol
             }
         }
     }
+    // MARK: (k) 中身を送る画面のスクロールの決まり（絞り込みの一覧・ダイアログ）
+
+    /// キーボードが出ているか（ScreenView が keyboard.onScreen を入れるのと同じ値を、ここで入れる）を、ふつうの窓に載せる
+    private struct KeyboardSheetHost: View {
+        let native: NativeUiModel
+        let shown: Bool
+        var body: some View {
+            NativeSheet(native: native).id(native.shownID).environment(\.keyboardOnScreen, shown)
+        }
+    }
+
+    /// 窓の中の UIScrollView の閉じ方を、深さ優先で全部集める
+    private func scrollModes(in window: UIWindow) -> [UIScrollView.KeyboardDismissMode] {
+        var out: [UIScrollView.KeyboardDismissMode] = []
+        var stack: [UIView] = window.subviews
+        while let view = stack.popLast() {
+            if let scroll = view as? UIScrollView { out.append(scroll.keyboardDismissMode) }
+            stack.append(contentsOf: view.subviews)
+        }
+        return out
+    }
+
+    /// 閉じ方が expected になるまで（最大1秒）待つ。SwiftUI は、修飾を窓の更新の中で UIKit へ写すので、すぐには替わらない
+    private func waitForMode(_ expected: UIScrollView.KeyboardDismissMode, in window: UIWindow) async -> [UIScrollView.KeyboardDismissMode] {
+        let deadline = ContinuousClock.now + .seconds(1)
+        while true {
+            let modes = scrollModes(in: window)
+            if modes.contains(expected) || ContinuousClock.now >= deadline { return modes }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    /// 絞り込みの一覧が出ている窓で、キーボードの出ている・出ていないに応じた閉じ方が、一覧の UIScrollView に付く
+    private func assertFilterMenuMode(shown: Bool, expected: UIScrollView.KeyboardDismissMode) async throws {
+        let window = try mountForTest(KeyboardSheetHost(native: native, shown: shown))
+        emitSignal(menuJSON(title: "絞り込み試験", items: ["alpha", "beta", "gamma"]))
+        try await waitFor { self.native.menu?.filterable == true }
+        let showsMenu = await testMarkAppears("mark.native.kind.menu", in: window)
+        XCTAssertNotNil(showsMenu, "絞り込みの一覧が出る")
+        let modes = await waitForMode(expected, in: window)
+        XCTAssertTrue(modes.contains(expected), "一覧の閉じ方が \(expected) でない: \(modes)")
+    }
+
+    /// ダイアログ（本文を入れた ScrollView）も、同じ決まりで閉じ方が付く
+    private func assertDialogMode(shown: Bool, expected: UIScrollView.KeyboardDismissMode) async throws {
+        let window = try mountForTest(KeyboardSheetHost(native: native, shown: shown))
+        emitSignal(dialogJSON(title: "閉じ方の試験"))
+        try await waitFor { self.native.dialog != nil }
+        let modes = await waitForMode(expected, in: window)
+        XCTAssertTrue(modes.contains(expected), "ダイアログの閉じ方が \(expected) でない: \(modes)")
+    }
+
+    /// (k1) 絞り込みの一覧・キーボードが出ている: 送った時に閉じる（onDragWithAccessory = .immediately）
+    func testFilterMenuListClosesOnSendWhenKeyboardShown() async throws {
+        try await assertFilterMenuMode(shown: true, expected: .onDragWithAccessory)
+    }
+
+    /// (k2) 絞り込みの一覧・キーボードが出ていない: 指に合わせて閉じる（interactiveWithAccessory = .interactively）
+    func testFilterMenuListFollowsFingerWhenKeyboardHidden() async throws {
+        try await assertFilterMenuMode(shown: false, expected: .interactiveWithAccessory)
+    }
+
+    /// (k3) ダイアログ・キーボードが出ている: 送った時に閉じる
+    func testDialogClosesOnSendWhenKeyboardShown() async throws {
+        try await assertDialogMode(shown: true, expected: .onDragWithAccessory)
+    }
+
+    /// (k4) ダイアログ・キーボードが出ていない: 指に合わせて閉じる
+    func testDialogFollowsFingerWhenKeyboardHidden() async throws {
+        try await assertDialogMode(shown: false, expected: .interactiveWithAccessory)
+    }
 }
 
 /// 試験が開けるまで止める門（偽の音声の prepareGate・stopGate に入れる）

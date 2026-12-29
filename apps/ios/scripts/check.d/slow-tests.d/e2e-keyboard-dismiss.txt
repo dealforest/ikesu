@@ -1,0 +1,6 @@
+# キーボードを閉じる決まり（設計 6.3）の通し試験。標準の30秒を超える物。上限は実測の最長の2倍前後。
+IkesuE2ETests.KeyboardDismissE2ETests/testTerminalDragClosesKeyboardKeepsTextAndSendsIt	90	なぞりで閉じ、文字が残り、端末が広がり、Enter で PC に届くまで待つ。写真を4枚撮る。実測 iPhone 40〜56 秒・iPad 38 秒
+IkesuE2ETests.KeyboardDismissE2ETests/testShortPressKeepsKeyboard	90	短い押しの後、キーボードが閉じないことを3秒見る。実測 iPhone 35 秒・iPad 35 秒
+IkesuE2ETests.KeyboardDismissE2ETests/testDecisionCommentScrollClosesKeyboardKeepsComment	90	判断の詳細を開き、コメントを書いて本文をなぞる。判断の詳細は、認証の後に本文が出るまで待つ。実測 iPhone 46 秒・iPad 41 秒
+IkesuE2ETests.KeyboardDismissE2ETests/testSettingsLinkFieldScrollClosesKeyboardKeepsText	90	設定を開き、接続情報の欄に打ってから一覧をなぞる。実測 iPhone 42 秒・iPad 43 秒
+IkesuE2ETests.KeyboardDismissE2ETests/testSplitPaneWheelGoesToTheLowerPaneOnly	90	上下に分けたペインで、下をなぞるとホイールは下だけに届く。閉じた後の2回目も同じ。実測 iPhone 約70 秒・iPad 78 秒

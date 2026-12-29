@@ -128,6 +128,7 @@ final class TerminalHostView: UIView, TerminalRendering {
 
     /// 端末を作り直す。同期に行い、戻った時点で次の feed を受けられる。まだ食べさせていない物は捨てる（前の画面の中身なので、新しい端末に出さない）
     func reset() {
+        touch.model?.terminalReset()   // 前の画面へのなぞりは、ここで終わらせる（画面を開き直した後に、続きを送らない）
         dropWaitingOutput()
         outputOverflowed = false
         let fresh = makeTerminal()
@@ -136,7 +137,13 @@ final class TerminalHostView: UIView, TerminalRendering {
         installTerminal(fresh)
         old?.removeFromSuperview()
         fresh.layoutIfNeeded()
-        layoutTerminal()   // 待たせていた文字の大きさは、新しい端末に入っている。次に受ける物を、古い列・行で数えない
+        layoutTerminal(ignoringHold: true)   // 待たせていた文字の大きさは、新しい端末に入っている。次に受ける物を、古い列・行で数えない。作り直しは止めを無視する（前の操作の送り先は無効）
+    }
+
+    /// 指の操作が終わって、大きさの止めが解けた。止めている間に待たせた文字の大きさを当て、列・行を配り直す
+    func holdEnded() {
+        applyFont()
+        setNeedsLayout()
     }
 
     func snapshot() -> TerminalScreenData {
@@ -183,9 +190,9 @@ final class TerminalHostView: UIView, TerminalRendering {
         }
     }
 
-    /// 出していない物が残っている間は替えず、出し終えてから替える: 守りは、元の大きさのまま置く画像が何マスになるかを、受けた時の文字の大きさで数えている
+    /// 出していない物が残っている間は替えず、出し終えてから替える: 守りは、元の大きさのまま置く画像が何マスになるかを、受けた時の文字の大きさで数えている。指の操作で大きさを止めている間も、替えない（解けた時に holdEnded が当てる）
     private func applyFont() {
-        guard !hasWaitingOutput, let t = term, t.font.pointSize != CGFloat(fontValue) else { return }
+        guard !hasWaitingOutput, !holdingLayout, let t = term, t.font.pointSize != CGFloat(fontValue) else { return }
         t.font = UIFont.monospacedSystemFont(ofSize: CGFloat(fontValue), weight: .regular)
         layoutTerminal()
     }
@@ -218,13 +225,18 @@ final class TerminalHostView: UIView, TerminalRendering {
         layoutTerminal()
     }
 
-    /// 今の文字の大きさと枠から、列・行を決めて知らせる。最初の配置の前は、まだ枠が決まっていないので何もしない
-    private func layoutTerminal() {
+    /// 指の操作で、端末の大きさを止めている（キーボードを閉じて広がった分は、解けた後に1度だけ配置する）
+    private var holdingLayout: Bool { touch.model?.layoutHeld == true }
+
+    /// 今の文字の大きさと枠から、列・行を決めて知らせる。最初の配置の前は、まだ枠が決まっていないので何もしない。
+    /// 止めている間は、表示できる・できないが前の知らせと同じなら、何もしない。変わった時は止めを無視し、表示できない知らせ（送り先を無くす）を通す
+    private func layoutTerminal(ignoringHold: Bool = false) {
         guard placed, let t = term else { return }
         let cell = cellSize
         let layout = TerminalGeometry.layout(
             bounds: TerminalGeometry.Size(width: Double(bounds.width), height: Double(bounds.height)),
             cell: TerminalGeometry.Size(width: cell.width, height: cell.height))
+        if !ignoringHold, holdingLayout, reportedDisplayable == !layout.tooSmall { return }
         let px = cellPixels
         terminalFrameSize = layout.terminalSize
         lastLayout = LayoutSnapshot(cols: layout.cols, rows: layout.rows, tooSmall: layout.tooSmall,

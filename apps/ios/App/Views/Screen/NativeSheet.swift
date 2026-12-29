@@ -46,6 +46,7 @@ private struct NativeMenuBody: View {
                 }
             }
         }
+        .dismissesKeyboardOnScroll()
         Button {
             if let shown { native.cancel(shown: shown) }
         } label: {
@@ -119,6 +120,7 @@ private struct NativeDialogBody: View {
                 }
             }
         }
+        .dismissesKeyboardOnScroll()
         if !dialog.noButtons {
             HStack {
                 if !dialog.continueOnly {

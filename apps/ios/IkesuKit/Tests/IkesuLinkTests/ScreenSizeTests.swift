@@ -531,4 +531,48 @@ final class ScreenSizeTests: ScreenSessionTestCase {
         try await rig.until { self.resizes(link).count == 1 }
         XCTAssertEqual(resizes(link).count, 1)
     }
+
+    // MARK: (キ) 指の操作で大きさを止めている間
+
+    /// (キ) 予約してから（200ms の前に）止め、止めている間に大きさが変わり、解く: 止めの間は送らず、解いた時に、その時の大きさが1通だけ送られる
+    func testHoldCancelsTheReservedResizeAndReleaseSendsLatestOnce() async throws {
+        let (rig, s) = try await fixture()
+        let link = rig.links.made[0]
+        try await openScreen(rig, s, link)
+        s.viewSize(cols: 100, rows: 30)
+        try await rig.clock.untilWaiting(1)
+        rig.clock.advance(by: .milliseconds(100))
+        s.setSizeHeld(true)
+        s.viewSize(cols: 90, rows: 28)   // 止めている間に、大きさが変わった
+        await rig.clock.settle()
+        XCTAssertEqual(rig.clock.waiting, 0, "止めると、予約していた待ちを取り消す")
+        rig.clock.advance(by: .milliseconds(300))
+        await rig.clock.settle()
+        XCTAssertEqual(resizes(link).count, 0, "止めている間は、予約していた分も送らない")
+        s.setSizeHeld(false)
+        try await advance200(rig)
+        try await rig.until { self.resizes(link).count == 1 }
+        XCTAssertEqual(resizes(link).first?.int("cols"), 90, "解いた時の大きさ（止めの前の 100 ではない）")
+        XCTAssertEqual(resizes(link).first?.int("rows"), 28)
+        rig.clock.advance(by: .milliseconds(1000))
+        await rig.clock.settle()
+        XCTAssertEqual(resizes(link).count, 1, "1通だけ")
+    }
+
+    /// (キ) 止めの前と後で大きさが同じ: 止めても解いても、送らない（待ちも始まらない）
+    func testHoldWithUnchangedSizeSendsNothing() async throws {
+        let (rig, s) = try await fixture()
+        let link = rig.links.made[0]
+        try await openScreen(rig, s, link)
+        s.viewSize(cols: 100, rows: 30)
+        try await advance200(rig)
+        try await rig.until { self.resizes(link).count == 1 }
+        s.setSizeHeld(true)
+        s.setSizeHeld(false)
+        await rig.clock.settle()
+        XCTAssertEqual(rig.clock.waiting, 0, "大きさが同じなら、解いても待ちは始まらない")
+        rig.clock.advance(by: .milliseconds(500))
+        await rig.clock.settle()
+        XCTAssertEqual(resizes(link).count, 1, "同じ大きさは送らない")
+    }
 }

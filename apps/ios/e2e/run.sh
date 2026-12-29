@@ -304,6 +304,29 @@ for d in json.load(sys.stdin)["result"]["decisions"]:
 
 cmd_pane_list() { ik_as "$(check_pc "$1")" pane list; }
 
+# ペインの番号（1行に1つ）。pane list の JSON の pane_id
+pane_ids() { ik_as "$1" pane list | python3 -c 'import json,sys; d=json.load(sys.stdin); d=d.get("result", d); [print(p["pane_id"]) for p in d["panes"]]'; }
+cmd_pane_ids() { pane_ids "$(check_pc "$1")"; }
+
+# 試験用: いま1つのペインを、下へ分ける（今のペインは上に残り、新しいペインが下に出る。フォーカスは動かさない）。
+# 出すのは「upper=<今のペイン>」と「lower=<新しいペイン>」。分けた後に、ペインの数が増えたことを見る
+cmd_pane_split() {
+  local pc old first now new
+  pc="$(check_pc "$1")"
+  old="$(pane_ids "$pc")" || die "pane list が失敗"
+  first="$(printf '%s\n' "$old" | head -1)"
+  [ -n "$first" ] || die "分けるペインが無い"
+  ik_as "$pc" pane split "$first" --direction down --no-focus >/dev/null || die "pane split が失敗"
+  now="$(pane_ids "$pc")" || die "pane list が失敗（分けた後）"
+  new="$(comm -13 <(printf '%s\n' "$old" | sort) <(printf '%s\n' "$now" | sort))"
+  [ -n "$new" ] || die "分けた後に、新しいペインが無い"
+  echo "upper=$first"
+  echo "lower=$new"
+}
+
+# 試験用: 指定のペインで命令を打つ（pane run。命令は文字として入り、Enter で実行される）
+cmd_pane_run() { ik_as "$(check_pc "$1")" pane run "$2" "$3"; }
+
 # 記録の中の、文に当たる行の数。1行も無ければ 0。記録そのものが無ければ失敗（0 と見分ける）
 count_lines() {
   [ -f "$2" ] || die "記録が無い: $2"
@@ -414,6 +437,9 @@ watch_loop() {
         answer) cmd_answer "${args[0]}" "${args[1]}" ;;
         list) cmd_list "${args[0]}" ;;
         pane-list) cmd_pane_list "${args[0]}" ;;
+        pane-ids) cmd_pane_ids "${args[0]}" ;;
+        pane-split) cmd_pane_split "${args[0]}" ;;
+        pane-run) cmd_pane_run "${args[0]}" "${args[1]}" "${args[2]}" ;;
         screen-opens) cmd_screen_opens "${args[0]}" ;;
         pair-start) cmd_pair_start "${args[0]}" ;;
         pair-confirm) cmd_pair_confirm "${args[0]}" "${args[1]}" ;;
