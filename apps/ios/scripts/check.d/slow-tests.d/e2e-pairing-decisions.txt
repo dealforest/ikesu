@@ -6,4 +6,5 @@ IkesuE2ETests.S03DecisionsTests/testS3LockedListAndUnlock	60	鍵の解除（認�
 IkesuE2ETests.S03DecisionsTests/testS4OpenChooseAnswer	70	本物の判断を開いて回答し、PC 側の回答まで待つ。実測 41 秒。
 IkesuE2ETests.S03DecisionsTests/testLongDecisionButtonsStayReachable	110	本物の PC の長い判断（本文200行）を2回開き、選択肢まで送って、あとでと回答を1回ずつ通す。実測 69 秒。
 IkesuE2ETests.S03DecisionsTests/testS5MultiCommentGroupLater	100	複数選択・コメント・組の選択肢・あとでを4件分、本物の PC を通して流す。実測 62 秒。
+IkesuE2ETests.S03DecisionsTests/testS6TourAnswersThreeQuestionsInOrder	105	本物の PC 役を通して3件を答える（1件目の後に戻る・左端から払って戻る・続ける）ため長い。実測 76〜80 秒（iPhone）・68 秒（iPad）。上限は実測の最大の1.3倍。
 IkesuE2ETests.S19RevokedTests/testS19RevokedDeviceLosesTheBody	70	本物の PC で端末を取り消し、画面が変わるのを待つ。実測 42 秒。
