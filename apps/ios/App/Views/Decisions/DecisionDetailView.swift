@@ -73,7 +73,7 @@ struct DecisionDetailView: View {
                                 partView(keyed.part, firstVariable: keyed.firstVariable)
                             }
                         }
-                        .id(keyed.key)
+                        .id(OutlineFocus.part(keyed.key).anchor)
                         .accessibilityFocused($outlineFocus, equals: .part(keyed.key))
                     }
                     if slot >= parts.count, !outline.isEmpty { outlineView(outline, parts: parts, proxy: proxy) }
@@ -235,6 +235,7 @@ struct DecisionDetailView: View {
                 .background(TestMark(id: "mark.decisions.heading"))
         case .unitsHeading(let text):
             Text(text).font(.subheadline.bold())
+                .background(TestMark(id: "mark.decisions.units.heading", text: text))
         case .unit(let unit):
             unitView(unit)
         case .permission(let label, let text):
@@ -503,7 +504,8 @@ enum OutlineFocus: Hashable {
 
     var anchor: String {
         switch self {
-        case .part(let key): return key
+        // 見出しの key（ForEach の項目の id と同じ値）と重ならない名前にする。同じだと、項目の先頭（目次）へ飛んでしまう
+        case .part(let key): return "decisions.outline.part." + key
         case .options: return "decisions.outline.options"
         case .comment: return "decisions.outline.comment"
         }
