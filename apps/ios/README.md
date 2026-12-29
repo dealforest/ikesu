@@ -26,20 +26,19 @@ iPhone や iPad から Mac の ikesu を見るには、先に Mac 側を準備�
    ikesu bridge android relay-setup --url wss://<中継のアドレス> --key <中継の鍵>
    ```
 
-3. 端末を登録します。Mac で次を実行し、表示された QR を端末で読み取ります（QR は5分以内に読み取ります）。`<PC の名前>` は、端末の設定に出る名前になります。
+3. 端末を登録します。Mac で次を実行し、表示された QR を端末で読み取ります。`<PC の名前>` は、端末の設定に出る名前になります。
 
    ```bash
    ikesu bridge android pair --name <PC の名前>
    ```
 
-   端末に出た6桁を Mac に打ち、Enter を押すと登録が終わります。
+   端末に出た6桁を Mac に打ち、Enter を押すと登録が終わります。QR の期限は、QR が出てから5分です。6桁を打ち終わるまでに済ませます。
 
-4. 登録の後に、Mac で次を実行して bridge を常駐させます。連携 `kazuph.android` を入れてあれば、これで自動で始まります。
+4. Mac の別のターミナルで `ikesu` を起動し、開いたままにします。元のターミナルで次を実行すると、bridge が常駐します。連携 `kazuph.android` を入れておくと、判断待ちが作られた時にも自動で始まります。
 
    ```bash
    ikesu bridge android ensure
    ```
-
 
 ## 作り方
 
