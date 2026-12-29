@@ -158,6 +158,19 @@ import IkesuProtocol
         XCTAssertEqual(qCount(pcB), 0, "\(label): PC B に 0x71 が届いた")
     }
 
+    /// 押せる知らせの行が出ている間も、端末を選んだまま打った q は、今と同じく PC A へ1つ届く（行はフォーカスを取らない）
+    func testArrivalRowShownStillSendsOneQToPcAOnly() async throws {
+        app.showArrival(source: "a", id: "a~x1", count: 1, heading: "題A")
+        let row = await testMarkAppears("mark.screen.arrival", in: window)
+        XCTAssertNotNil(row, "（前提）押せる知らせの行が出ている")
+        try await waitFor { self.firstResponder() is HardwareKeyController }
+        let target = pressQ()
+        XCTAssertTrue(target is HardwareKeyController, "行が出ている間も、キーは外付けキーの部品へ渡る")
+        await settle()
+        XCTAssertEqual(qCount(pcA), 1, "A に 0x71 が1つ届く")
+        XCTAssertEqual(qCount(pcB), 0, "B には届かない")
+    }
+
     // MARK: L1 何も出ていない（道の確かめ。最初に通す）
 
     /// L1: 何も出ていない・端末を選んでいる → 1打で、A に 0x71 が1つ届き、B には無い（キーが届く道）

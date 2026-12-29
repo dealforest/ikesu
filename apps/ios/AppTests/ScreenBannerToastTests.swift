@@ -438,6 +438,47 @@ import IkesuLink
         XCTAssertGreaterThanOrEqual(frame.height, 44, "× の当たりの高さが 44 より狭い")
     }
 
+    // MARK: 押せる知らせ（開いている間に来た質問）
+
+    /// 押せる知らせの行は、端末の下の端に出る。知らせが出ている間は出さない（1つずつ）
+    func testArrivalRowShowsAtTheRootAndYieldsToAToast() async throws {
+        try mountScreen(withToast: true)
+        app.showArrival(source: "a", id: "a~x1", count: 1, heading: "題A")
+        let arrival = try XCTUnwrap(app.ui.arrival)
+        let expected = arrival.line(readable: app.connections.canReadBody(source: "a"))
+        let row = await testMarkAppears("mark.screen.arrival", in: window)
+        XCTAssertEqual(row?.accessibilityLabel, expected, "行の文は、Arrival.line と同じ")
+        app.showToast("知らせの試験")
+        let hidden = await until { findMarks("mark.screen.arrival", in: window).isEmpty }
+        XCTAssertTrue(hidden, "一時の知らせが出ている間は、押せる知らせを出さない")
+    }
+
+    /// 「開く」は、押すとパネルを開き、PC へ何も送らない
+    func testArrivalOpenButtonOpensThePanelAndSendsNothingToThePC() async throws {
+        try mountScreen(withToast: true)
+        func sentCount() -> Int { link.sent.filter { $0["type"]?.stringValue == "screen_input" }.count }
+        app.showArrival(source: "a", id: "a~x1", count: 1, heading: "題A")
+        _ = await testMarkAppears("mark.screen.arrival", in: window)
+        let before = sentCount()
+        let pressed = await testPress("screen.arrivalOpen", in: window)
+        XCTAssertTrue(pressed, "「開く」が押せる")
+        XCTAssertTrue(app.ui.showDecisions, "「開く」で判断待ちのパネルが出る")
+        XCTAssertNil(app.ui.arrival, "押したら、知らせは消える")
+        XCTAssertEqual(sentCount() - before, 0, "「開く」は PC へ入力を送らない")
+    }
+
+    /// 行の上を触っても、端末（PC の画面）へ触れが届かない（「開く」の外も、行の中も）
+    func testTouchOnTheArrivalRowDoesNotReachTheTerminal() async throws {
+        try mountScreen(withToast: true)
+        app.showArrival(source: "a", id: "a~x1", count: 1, heading: "題A")
+        let found = await testMarkAppears("mark.screen.arrival", in: window)
+        let row = try XCTUnwrap(found)
+        let terminal = try XCTUnwrap(findTerminalHostView(window), "前提: 端末がある")
+        let point = row.convert(CGPoint(x: row.bounds.midX, y: row.bounds.midY), to: window)
+        let hit = window.hitTest(point, with: nil)
+        XCTAssertFalse(hit?.isDescendant(of: terminal) ?? false, "行の上の触れは、端末へ届かない")
+    }
+
 }
 
 /// 読み込みを、試験が解くまで止める（送っている間の文を、途中で見るため）
@@ -457,4 +498,5 @@ import IkesuLink
         continuation?.resume(returning: nil)
         continuation = nil
     }
+
 }
