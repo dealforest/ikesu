@@ -10,6 +10,7 @@
 - `isPresented:` に渡す値は `.presented(` で始める。閉じたことを、モデルが必ず知るため（`App/Adapters/Presented.swift`。設計 6.1）。
 - 開いているかを読めない部品は使わない: `Menu`・`.contextMenu`・`Picker`・`.pickerStyle(.menu)`（設計 6.1）。`UIAlertController` も使わない（設計 6.1。試験の対象ではない）。
 - `safeAreaBar`・`scrollEdgeEffect*` は使わない（`DecisionDetailView` の注釈。キーボードの動きと重なると、終わりの合図を1つ落とす）。
+- スクロールでキーボードを閉じる決まりは、`dismissesKeyboardOnScroll()`（`App/Adapters/KeyboardWatch.swift`）の1か所で決める。直書きの `.scrollDismissesKeyboard(` は、その修飾と、コメントの欄（`DecisionDetailView` の `TextEditor`。送っても閉じない）の2か所だけ（ファイルごとの数で見る）。
 - 知らせの地に材質（`.regularMaterial`・`.thinMaterial` など）を使わない。
 - 登録の案内は、どの Mac でも動くコマンド（`ikesu bridge android pair --name …`）で書く。`Android pairing QR` のメニューは、Mac の標準メニュー（`NativeMenus`）を使う設定では出ないので、メニュー名を案内に書かない。
 - （試験の対象ではない。README の「構成」の決まり）`App/` は画面と、OS の機能を包んだ部品だけ。判断は `IkesuKit/` に置く。
@@ -115,6 +116,12 @@ screen_file を送る列に積めて、まだ保存の返事が来ていない�
 減らす（1）= 今の画面の screen_file_saved、fileSaveFailed（E14b）。**どちらも、数が 1 以上で、fileRepliesUnclear が立っていない時だけ**（0 より下げない）。
 
 0 にする = fileReplyUnclear が true を返した時（知らせは Coordinator）、画面の番号が消えた時（0 でなければ onFilesUnconfirmed を1回）。
+
+## TerminalInteractionModel.gestureScrollBegan — なぞり・ピンチで入力欄のキーボードを閉じる・大きさを止める
+
+`IkesuKit/Sources/IkesuFeatures/TerminalInteractionModel.swift`
+
+入口は、パンの `.began` とピンチの `.began` だけ（`TerminalTouchView`）。入力欄のキーボードが画面に出ている時だけ、`onCloseKeyboard`（`hideKeyboard()` と同じ道）で閉じて、`layoutHeld` で端末の大きさを止める。止めは、指の操作の終わり（指を離して慣性が無い・慣性が減り切った・`.cancelled`・`.failed`・押した所が無い・次の操作の始まり・PC の切り替え・片付け・端末の付け直し）のどれかで解け、解けた時に1度だけ再配置する。短い押し・2回押し・長押しは閉じない・止めない。コメントの欄は対象外（入力欄だけ）。
 
 ## ExtraKeysModel.touchDown — 追加のキーの押し続け
 
