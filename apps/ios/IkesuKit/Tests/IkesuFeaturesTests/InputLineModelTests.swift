@@ -475,4 +475,71 @@ import IkesuFeatures
         f.keys.touchUp()
         XCTAssertEqual(sent(f.link), [up], "矢印は止まらず、離した時に1通")
     }
+
+    // MARK: 声で足した全文（lastSpoken）
+
+    /// 足した時に、全文を覚える
+    func testSpokenTextIsRememberedWhenAdded() async throws {
+        let f = try await operable()
+        XCTAssertNil(f.line.lastSpoken, "前提: 最初は無い")
+        f.line.restore("後")
+        XCTAssertEqual(f.line.lastSpoken, "後")
+        XCTAssertEqual(f.line.text, "後")
+    }
+
+    /// 2回続けて足したら、つなげる（欄の文字も、両方）
+    func testSpokenTextJoinsWhenAddedTwice() async throws {
+        let f = try await operable()
+        f.line.restore("後")
+        f.line.restore("前")
+        XCTAssertEqual(f.line.lastSpoken, "後前")
+        XCTAssertEqual(f.line.text, "後前")
+    }
+
+    /// 利用者が文字を打つと、全文は消える（欄の続きではなくなる）
+    func testSpokenTextIsClearedWhenTheFieldIsTyped() async throws {
+        let f = try await operable()
+        f.line.restore("後")
+        f.line.changed("後x")
+        XCTAssertNil(f.line.lastSpoken)
+    }
+
+    /// 送れた時は、全文も消える（欄は空）
+    func testSpokenTextIsClearedWhenSent() async throws {
+        let f = try await operable()
+        f.line.restore("後")
+        f.line.submit()
+        XCTAssertEqual(sent(f.link).count, 1, "前提: 送れた")
+        XCTAssertEqual(f.line.text, "")
+        XCTAssertNil(f.line.lastSpoken)
+    }
+
+    /// 送れなかった時は、文字も全文も残る
+    func testSpokenTextStaysWhenSendFails() async throws {
+        let f = try await operable()
+        f.line.restore("後")
+        f.app.connections.lock(source: "a", reason: .operateRequired)
+        f.line.submit()
+        await settle()
+        XCTAssertEqual(f.line.text, "後", "前提: 送れなかった")
+        XCTAssertEqual(f.line.lastSpoken, "後")
+    }
+
+    /// PC を替えたら、全文も消える（前の PC で足した文字は、新しい PC の欄へ続かない）
+    func testSpokenTextIsClearedWhenMachineChanges() async throws {
+        let f = try await operable()
+        f.line.restore("後")
+        f.line.selectedMachineChanged(to: nil)
+        XCTAssertNil(f.line.lastSpoken)
+    }
+
+    /// 変換が終わった後に、待っていた声の結果を足すと、全文に入る
+    func testSpokenTextIsRememberedWhenHeldResultIsAddedAfterComposition() async throws {
+        let f = try await operable()
+        f.line.compositionChanged(true)
+        f.line.restore("後")
+        XCTAssertNil(f.line.lastSpoken, "前提: 変換の途中は、まだ足していない")
+        f.line.compositionChanged(false)
+        XCTAssertEqual(f.line.lastSpoken, "後")
+    }
 }
