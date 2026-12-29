@@ -56,12 +56,13 @@ import IkesuLink
         XCTAssertEqual(link.sent.count, sent, "PC へ出た通の数は増えない")
     }
 
-    /// I2a の対照（別の試験）: 同じ状態で、アプリの中から一覧を開くと、署名役を頼む。近道の試験が何も見ていないのではない事を見る
+    /// I2a の対照（別の試験）: 同じ状態で、アプリの中から一覧を開くと、署名役を頼み、署名も1回する。近道の試験が何も見ていないのではない事を見る
     func testI2aControlOpeningTheListInsideTheAppAsksForTheSigner() async throws {
         let (app, w, _, _) = try await readyApp()
-        let asks = w.key.signerAskCount
+        let asks = w.key.signerAskCount, signs = w.key.signing.calls
         app.setDecisionsShown(true)
-        try await waitFor { w.key.signerAskCount > asks }
+        XCTAssertEqual(w.key.signerAskCount, asks + 1, "同期に、署名役を1回頼む")
+        try await waitFor { w.key.signing.calls == signs + 1 }   // 本当の署名も1回（頼んだだけで止まっていない）
     }
 
     /// I2b: 設定や全画面の画面が前に出ている時は、近道で一覧を出さない。閉じた後も、保留した要求で開かない
