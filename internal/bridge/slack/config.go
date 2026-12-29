@@ -17,24 +17,25 @@ import (
 )
 
 const (
-	PluginID               = "kazuph.slack-decisions"
-	RunLabel               = "slack-decisions"
-	Responder              = "slack"
-	ReactionGrace          = 15 * time.Second
-	DefaultPostDelay       = 180 * time.Second
-	DefaultPollInterval    = 5 * time.Second
-	NotifyReloadInterval   = 60 * time.Second
-	SaberaTimeout          = 3 * time.Second
-	AnswerRetryInterval    = 15 * time.Second
-	AnswerRetryLimit       = 120
-	PostRetryInterval      = 60 * time.Second
-	PostMutationAttempts   = 3
-	StalePostMaxAge        = 7 * 24 * time.Hour
-	RecreateReuseMin       = 60 * time.Second
-	RecreateReuseMargin    = 30 * time.Second
-	DefaultRemotePostDelay = 3 * time.Second
-	RemotePostJitterMax    = 2 * time.Second
-	RecentMessagesLimit    = 30
+	PluginID                  = "kazuph.slack-decisions"
+	RunLabel                  = "slack-decisions"
+	Responder                 = "slack"
+	ReactionGrace             = 15 * time.Second
+	DefaultPostDelay          = 180 * time.Second
+	DefaultPollInterval       = 5 * time.Second
+	NotifyReloadInterval      = 60 * time.Second
+	SaberaTimeout             = 3 * time.Second
+	AnswerRetryInterval       = 15 * time.Second
+	AnswerRetryLimit          = 120
+	PostRetryInterval         = 60 * time.Second
+	PostMutationAttempts      = 3
+	StalePostMaxAge           = 7 * 24 * time.Hour
+	RecreateReuseMin          = 60 * time.Second
+	RecreateReuseMargin       = 30 * time.Second
+	DefaultRemotePostDelay    = 3 * time.Second
+	RemotePostJitterMax       = 2 * time.Second
+	RecentMessagesLimit       = 30
+	ExternalPostCheckInterval = 60 * time.Second
 )
 
 // Config holds resolved settings and paths for the Slack bridge.

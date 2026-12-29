@@ -335,12 +335,19 @@ func (c *Client) Message(ctx context.Context, ts string) (*SlackMessage, error) 
 	if err != nil {
 		return nil, err
 	}
-	rawMsgs, _ := json.Marshal(res["messages"])
-	var msgs []SlackMessage
-	if err := json.Unmarshal(rawMsgs, &msgs); err != nil {
+	raw, exists := res["messages"]
+	if !exists || raw == nil {
+		return nil, errors.New("Slack のメッセージ取得結果が不正です")
+	}
+	rawMsgs, err := json.Marshal(raw)
+	if err != nil {
 		return nil, err
 	}
-	if len(msgs) == 0 {
+	var msgs []SlackMessage
+	if err := json.Unmarshal(rawMsgs, &msgs); err != nil {
+		return nil, errors.New("Slack のメッセージ取得結果が不正です")
+	}
+	if len(msgs) == 0 || (msgs[0].TS != "" && msgs[0].TS != ts) {
 		return nil, ErrMessageNotFound
 	}
 	return &msgs[0], nil
