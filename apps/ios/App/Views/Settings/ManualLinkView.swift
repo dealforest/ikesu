@@ -21,7 +21,7 @@ struct ManualLinkView: View {
             .accessibilityIdentifier("settings.addLink")
         if case .invalid(let text) = settings.paste {
             Text(text)
-                .foregroundStyle(.red)
+                .foregroundStyle(Color.danger)
                 .accessibilityIdentifier("settings.linkError")
         }
     }

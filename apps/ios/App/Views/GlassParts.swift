@@ -23,4 +23,6 @@ extension View {
 extension Color {
     /// 緑（AccentColor）の地の上の文字。明るい表示は白、暗い表示は黒（OnAccent の色。明るい表示の緑 #006B36 には白が約6.6:1、暗い表示の緑 #33FF66 には黒が約15.6:1）
     static let onAccent = Color("OnAccent")
+    /// エラー・危険の文字と、文字に並ぶ印の赤。明るい表示は #C4001A（白の上で約 6.2:1）、暗い表示は赤の #FF4245（黒の上で約 6.1:1）。OS の赤（明るい表示で約 3.6:1）は文字に届かないので使わない
+    static let danger = Color("Danger")
 }

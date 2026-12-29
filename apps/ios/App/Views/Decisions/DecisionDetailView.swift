@@ -97,7 +97,7 @@ struct DecisionDetailView: View {
                         if case .failed(let message) = detail.status {
                             Text(message)
                                 .font(.body)
-                                .foregroundStyle(.red)
+                                .foregroundStyle(Color.danger)
                                 .textSelection(.enabled)
                                 .background(TestMark(id: "mark.decisions.failure"))
                                 .id("decisions.failure")
@@ -248,7 +248,7 @@ struct DecisionDetailView: View {
                     commandHeading("確認するコマンド", id: "mark.decisions.heading.command")
                     Text(Self.languageTagged(text))
                         .font(.system(.body, design: .monospaced))
-                        .foregroundStyle(.red)
+                        .foregroundStyle(Color.danger)
                         .textSelection(.enabled)
                         .speechAlwaysIncludesPunctuation()
                         .background(TestMark(id: "mark.decisions.command.text"))
@@ -275,7 +275,7 @@ struct DecisionDetailView: View {
         case .warning(let text):
             VStack(alignment: .leading, spacing: 4) {
                 warningHeading(id: "mark.decisions.heading.caution")
-                Text(Self.linkified(text)).foregroundStyle(.red).textSelection(.enabled)
+                Text(Self.linkified(text)).foregroundStyle(Color.danger).textSelection(.enabled)
             }
         case .body(let text):
             Text(Self.linkified(text)).textSelection(.enabled).accessibilityIdentifier("decisions.body")
@@ -295,7 +295,7 @@ struct DecisionDetailView: View {
     /// 危険なコマンドの見出し（赤い三角と「注意」）
     private func warningHeading(id: String) -> some View {
         let title = "注意"
-        return Label(title, systemImage: "exclamationmark.triangle").font(.footnote.bold()).foregroundStyle(.red)
+        return Label(title, systemImage: "exclamationmark.triangle").font(.footnote.bold()).foregroundStyle(Color.danger)
             .background(TestMark(id: id, text: title))
     }
 
@@ -312,7 +312,7 @@ struct DecisionDetailView: View {
             if unit.flagged { warningHeading(id: "mark.decisions.heading.caution") }
             Text(Self.languageTagged(unit.line))
                 .font(.body)
-                .foregroundStyle(unit.flagged ? Color.red : Color.primary)
+                .foregroundStyle(unit.flagged ? Color.danger : Color.primary)
                 .textSelection(.enabled)
                 .speechAlwaysIncludesPunctuation()
                 .background(TestMark(id: "mark.decisions.unit.line"))

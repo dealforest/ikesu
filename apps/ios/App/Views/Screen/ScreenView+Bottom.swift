@@ -64,7 +64,7 @@ extension ScreenView {
         if let message = VoiceButton.shownMessage(voice, owner: voiceOwner) {
             Text(message)
                 .font(.footnote)
-                .foregroundStyle(.red)
+                .foregroundStyle(Color.danger)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, 4)   // 入力の段との間
