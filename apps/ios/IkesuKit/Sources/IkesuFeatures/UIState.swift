@@ -39,6 +39,8 @@ public struct UIState: Equatable, Sendable {
     public var showDecisions = false          // 片付け ①②③ では変えない。**入れるのは AppModel.setDecisionsShown（と、その中を通る openSettings）だけ**。画面は、ベルで setDecisionsShown(!showDecisions)、シートが閉じた時に Binding.presented の closed から setDecisionsShown(false) を呼ぶ
     public var showSettings = false           // 片付け ①②③ では変えない
     public var showMachines = false           // PC 名の一覧（PC の画面の短いシートの1つ）を出しているか。**入れるのは AppModel.setMachineListShown だけ**。false に戻るのは: PC を選んだ（selectMachine）・設定を選んだ（openSettings）・払った・「閉じる」・**③（裏へ回った）**。①② では変えない
+    public var machinePopupShown = false      // PC の帯の長押しで出す、PC の小さな一覧（PC の画面の上に重ねる）。**入れるのは AppModel.openMachinePopup・closeMachinePopup・setMachineListShown(true)・openSettings・setDecisionsShown(true)・setPickerShown(true)・片付け（sweep(.all)）だけ**。出している間は外付けキーを PC へ送らない（KeyGate）
+    public var machineConfirmFor: String?     // 一覧を、この PC の確かめから始める（小さな一覧で、打ちかけの文字がある時に選んだ PC）。入れるのは AppModel.choosePopupMachine、消すのは AppModel.takeMachineConfirm だけ
     public var compactWidth = false           // 幅が狭いか。入れるのは ScreenModel.panelLayoutChanged だけ
     public var screenSheet = false            // PC の画面が自分のシート（短いシート・📎 の選択）を出しているか。入れるのは ScreenModel.screenSheetChanged だけ
     public var pickerShown = false            // **写真・カメラ・書類を選ぶ画面が出ているか**（PC の画面へ送る物も、回答に添付する物も）。入れるのは AppModel.setPickerShown だけ = PickerSheetHost の中の1か所

@@ -259,6 +259,8 @@ import IkesuLink
         var next = ui
         next.showDecisions = false
         next.showMachines = false
+        next.machinePopupShown = false
+        next.machineConfirmFor = nil
         next.showSettings = true
         ui = next
         dropArrival()   // 設定を開いた時は、新しい質問の知らせも消す
@@ -270,6 +272,7 @@ import IkesuLink
     public func setDecisionsShown(_ on: Bool, byUser: Bool = true) {
         guard ui.showDecisions != on else { return }
         ui.showDecisions = on
+        if on { ui.machinePopupShown = false }
         for o in decisionsObservers { o.panelShownChanged(on) }
         if on { dropArrival() }   // パネルを開いた時は、新しい質問の知らせも消す
         if on && byUser { unlock.userTapped() }   // 外からは認証のきっかけを作らない（byUser）
@@ -358,21 +361,55 @@ import IkesuLink
 
     /// 「だめ」でない。外からの入口と、知らせが、同じこれを使う
     public var canOpenDecisionsFromOutside: Bool {
-        !ui.showDecisions && overlayHost == .root && !ui.showMachines
+        !ui.showDecisions && overlayHost == .root && !ui.showMachines && !ui.machinePopupShown
             && !machines.isEmpty && !(frontBusy?() ?? false)
     }
     public var overlayHost: OverlayHost {
         OverlayHost.resolve(showSettings: ui.showSettings, pickerShown: ui.pickerShown, showDecisions: ui.showDecisions,
                             compactWidth: ui.compactWidth, screenSheet: ui.screenSheet)
     }
-    public func setPickerShown(_ on: Bool) { ui.pickerShown = on }
+    public func setPickerShown(_ on: Bool) {
+        ui.pickerShown = on
+        if on { ui.machinePopupShown = false }
+    }
     public func setCommentFocused(_ on: Bool) { ui.commentFocused = on }
     /// PC 名の一覧で PC を選んだ。最初に一覧を閉じる（今と同じ PC を選んでも閉じる）
     public func selectMachine(id: String) {
         setMachineListShown(false)
         selectPC(id)
     }
-    public func setMachineListShown(_ on: Bool) { ui.showMachines = on }
+    public func setMachineListShown(_ on: Bool) {
+        if on { ui.machinePopupShown = false }   // 一覧を開いたら、小さな一覧は閉じる（同時に2つは出さない）
+        if !on { ui.machineConfirmFor = nil }    // 一覧を閉じたら、残っている確かめの受け渡しも消す（次に開いた一覧へ持ち越さない）
+        ui.showMachines = on
+    }
+
+    /// 帯の PC 名の長押し（と、支援機能の「PC を切り替える」）。PC が2台以上で、ほかに何も出ていない時だけ小さな一覧を出す。1台・0台の時は、短く押した時と同じ（一覧を開く）
+    public func openMachinePopup() {
+        guard machines.count >= 2 else { return setMachineListShown(true) }
+        // 横に並ぶパネルは PC の画面を隠さないので、出している時も開く。狭い幅のシートは overlayHost が .root でないので開かない
+        guard overlayHost == .root, !ui.showMachines, !(frontBusy?() ?? false) else { return }
+        ui.machinePopupShown = true
+        dropArrival()   // 小さな一覧を出した時は、新しい質問の知らせも消す（出している間は、知らせを出さない）
+    }
+    /// 小さな一覧を閉じる。閉じる条件の入口（外を押した・Esc・選んだ・一覧や設定やパネルや画像などが開いた・PC が2台を切った・回転・裏へ回った）
+    public func closeMachinePopup() { if ui.machinePopupShown { ui.machinePopupShown = false } }
+    /// 小さな一覧で行を押した。今見ている PC なら閉じるだけ。打ちかけの文字か声が残っていれば（needsConfirm）替えずに、一覧を、その PC の確かめから開く。残っていなければそのまま替える
+    public func choosePopupMachine(id: String, needsConfirm: Bool) {
+        ui.machinePopupShown = false
+        if id == self.screen.source { return }
+        if needsConfirm {
+            ui.machineConfirmFor = id
+            setMachineListShown(true)
+        } else {
+            selectPC(id)
+        }
+    }
+    /// 一覧が、確かめから始める PC を1度だけ受け取る（読んだら消す）
+    public func takeMachineConfirm() -> String? {
+        defer { ui.machineConfirmFor = nil }
+        return ui.machineConfirmFor
+    }
 
     /// 鍵を作り直す（設計 7.6 E23）。失敗は ui.keyError に入れる（投げない）。いちばん始めに、種類が .key の帯を消す。次に、一覧をまだ読めていなければ読み直す（読めなければ、鍵を変えずに終わり、帯を出す）
     public func regenerateOperateKey() {

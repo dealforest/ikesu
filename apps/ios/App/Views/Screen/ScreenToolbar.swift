@@ -14,6 +14,10 @@ struct ScreenToolbar: View {
     let narrow: Bool
     /// ベルを押した時（判断待ちのパネルの入口は DecisionsPanelModel.bellTapped() の1つ）
     let onBell: () -> Void
+    /// PC 名のボタンの枠（PC の画面の列の座標）。小さな一覧は、この下に出す
+    let onMachineFrame: (CGRect) -> Void
+    /// 読み上げの焦点（小さな一覧を閉じた後に、PC 名へ戻す）
+    var barFocus: AccessibilityFocusState<Bool>.Binding
     @Environment(\.dynamicTypeSize) private var typeSize
 
     /// 特に大きい文字の時だけ足す、絵だけのボタンの左右の余白（絵が、丸い地の縁に触れないように）
@@ -76,34 +80,46 @@ struct ScreenToolbar: View {
         // PC が無い間は出さない（中央の文の「設定を開く」だけにする）
         if !label.isEmpty {
             let shown = statusShown ? (screen.machineChoices.first(where: \.isCurrent)?.name ?? screen.machineName) : label
-            Button {
-                app.setMachineListShown(true)
-            } label: {
-                let face = ZStack {
-                    // 高さは、縮める前の1行で決める（名前の長さや件数の有無で帯の高さが変わると、端末の行の数まで変わるため）
-                    Text(verbatim: " ").accessibilityHidden(true)
-                    Text(shown)
-                        .lineLimit(1)
-                        .minimumScaleFactor(typeSize.isAccessibilitySize ? Self.nameScale : 1)
-                        // 特に大きい文字で狭い時に真ん中を省くと、始めも終わりも入らず「…」だけになる。ほかの時は、末尾の「▾」を残すために真ん中を省く
-                        .truncationMode(typeSize.isAccessibilitySize && narrow ? .tail : .middle)
-                }
-                    .padding(.horizontal, 10)
-                    .frame(minWidth: 36, minHeight: 36)   // 名前が1文字でも、指で押せる広さにする
-                // 帯に状態を出す間は、余白込みで 72pt まで（文とボタンの題の幅を残す）。ふだんは上限なし。
-                // 出入りで丸ごと作り直されないように、いつも同じ Layout を通す
-                CappedWidthLayout(cap: statusShown ? 72 : .infinity) { face }
-                .glassEffect(.regular.interactive(), in: .capsule)
-                    .background(TestMark(id: "mark.screen.machine"))
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(.rect)
+            let face = ZStack {
+                // 高さは、縮める前の1行で決める（名前の長さや件数の有無で帯の高さが変わると、端末の行の数まで変わるため）
+                Text(verbatim: " ").accessibilityHidden(true)
+                Text(shown)
+                    .lineLimit(1)
+                    .minimumScaleFactor(typeSize.isAccessibilitySize ? Self.nameScale : 1)
+                    // 特に大きい文字で狭い時に真ん中を省くと、始めも終わりも入らず「…」だけになる。ほかの時は、末尾の「▾」を残すために真ん中を省く
+                    .truncationMode(typeSize.isAccessibilitySize && narrow ? .tail : .middle)
             }
-            .buttonStyle(.plain)
-            // 状態を帯に出す間は、読み上げを「PC 名（閲覧のみ）」にする。ふだんは見える文字（▾ を含む）のまま
-            .accessibilityLabel(label)   // 状態が帯に出ていても、読み上げは PC 名のまま（状態が変わった知らせは、ここでは足さない）
-            .accessibilityIdentifier("screen.machine")
-            .background(TestMark(id: "mark.screen.hit.machine"))
+            .padding(.horizontal, 10)
+            .frame(minWidth: 36, minHeight: 36)   // 名前が1文字でも、指で押せる広さにする
+            // 帯に状態を出す間は、余白込みで 72pt まで（文とボタンの題の幅を残す）。ふだんは上限なし。
+            // 出入りで丸ごと作り直されないように、いつも同じ Layout を通す
+            CappedWidthLayout(cap: statusShown ? 72 : .infinity) { face }
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .background(TestMark(id: "mark.screen.machine"))
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(.rect)
+                // 押す: 短く押せば、下から出る一覧（今まで通り）。長押しすれば、その場に小さな一覧（PC の画面の上に重ねる）。
+                // 1つの gesture の中で、長押しが先（成れば、離しても短押しは起きない）
+                .gesture(machineGesture)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("screenColumn")) } action: { onMachineFrame($0) }
+                .sensoryFeedback(trigger: app.ui.machinePopupShown) { _, now in now ? .impact(weight: .medium) : nil }   // 小さな一覧が実際に開いた時だけ鳴る
+                // 状態を帯に出す間は、読み上げを「PC 名（閲覧のみ）」にする。ふだんは見える文字（▾ を含む）のまま
+                .accessibilityElement()
+                .accessibilityLabel(label)   // 状態が帯に出ていても、読み上げは PC 名のまま（状態が変わった知らせは、ここでは足さない）
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction(.default) { app.setMachineListShown(true) }
+                .accessibilityAction(named: "PC を切り替える") { app.openMachinePopup() }
+                .accessibilityIdentifier("screen.machine")
+                .accessibilityFocused(barFocus)
+                .background(TestMark(id: "mark.screen.hit.machine"))
         }
+    }
+
+    /// 長押し（既定の長さ）は、小さな一覧。指を離すまでに長押しが成らなかったら、短押しの一覧（下から出る）
+    private var machineGesture: some Gesture {
+        let press = LongPressGesture().onEnded { _ in app.openMachinePopup() }
+        let tap = TapGesture().onEnded { app.setMachineListShown(true) }
+        return press.exclusively(before: tap)
     }
 
     /// 真ん中の区画。状態を帯に出す時は状態の文（とボタン）、ふつうはスペース名

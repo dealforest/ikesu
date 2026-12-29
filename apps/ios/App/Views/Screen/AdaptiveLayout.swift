@@ -24,6 +24,16 @@ struct AdaptiveLayout<Panel: View>: ViewModifier {
                     .frame(width: 380)
                     .background(Color(uiColor: .secondarySystemBackground))
                     .backgroundStyle(Color(uiColor: .secondarySystemBackground))   // 中の部品の「地の色」（回答のバー）を、列の地とそろえる
+                    // 小さな一覧が出ている間は、パネルの上に受ける面を重ねる。外を押すと小さな一覧だけが閉じ、押した所はパネルへ抜けない（読み上げには出さない）
+                    .overlay {
+                        if app.ui.machinePopupShown {
+                            Color.clear
+                                .contentShape(.rect)
+                                .onTapGesture { app.closeMachinePopup() }
+                                .accessibilityHidden(true)
+                                .background(TestMark(id: "mark.screen.popup.panelscrim"))
+                        }
+                    }
             }
         }
         .onChange(of: app.ui.showDecisions, initial: true) { _, shown in

@@ -3,8 +3,8 @@
 public enum KeyGate {
     /// キーを止める間（上に何かが出ている・写真などを選ぶ依頼を預かっていて、選ぶ画面をまだ出していない）。ScreenView の presenting はこれを呼ぶだけにする。
     /// pickPending は、ここだけに入れる（選ぶ画面を出すかの判断や、待ちを解く判断には入れない = 入れると、選ぶ画面が出なくなる）
-    public static func stops(overlayHost: OverlayHost, viewerHasContent: Bool, pickPending: Bool) -> Bool {
-        overlayHost != .root || viewerHasContent || pickPending
+    public static func stops(overlayHost: OverlayHost, viewerHasContent: Bool, pickPending: Bool, popupShown: Bool) -> Bool {
+        overlayHost != .root || viewerHasContent || pickPending || popupShown   // popupShown: PC の帯の長押しで出す小さな一覧（出している間は、外付けキーを PC へ送らない）
     }
 
     /// PC へ送るか（操作できる・止める間でない・利用者が端末を選んでいる、の3つ）。HardwareKeyController の sendsToTerminal はこれを呼ぶだけにする

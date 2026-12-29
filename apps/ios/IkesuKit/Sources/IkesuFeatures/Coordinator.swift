@@ -126,6 +126,7 @@ import IkesuLink
             app.screen.sweep(.all)
             for s in app.sweepers { s.sweep(.all) }
             app.setMachineListShown(false)
+            app.closeMachinePopup()
             app.dropToast()
             app.dropArrival()
             seen = [:]   // 全部の PC の基準を消す（消した後の最初の一覧は、基準を入れるだけ）
