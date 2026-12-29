@@ -22,6 +22,7 @@ struct LockedNoteView: View {
 struct ReadOnlyBannerView: View {
     let app: AppModel
     let connected: Bool
+    let showsResumeButton: Bool
     /// 送らずに残した下書きの1行（閲覧のみの文の下）。無ければ出さない
     var draftKeptNote: String? = nil
 
@@ -37,7 +38,7 @@ struct ReadOnlyBannerView: View {
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("decisions.draftKept")
             }
-            if connected {
+            if showsResumeButton {
                 Button("顔・指紋で操作再開") { app.unlockTapped() }
                     .buttonStyle(.bordered)
             }

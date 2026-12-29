@@ -159,6 +159,8 @@ public enum AttachmentSlot: Equatable, Sendable {
         if connected { return "書きかけの回答は残っています。顔・指紋で操作を再開すると、続きから答えられます" }
         return "書きかけの回答は残っています。つながって認証すると、続きから答えられます"
     }
+    /// 閲覧のみの文の下の「顔・指紋で操作再開」を出すか。つながっていて、まだ認証が通っていない時だけ（認証が通った後は、押しても認証は始まらないので出さない）
+    public var showsResumeButton: Bool { connected && !operable }
     /// 回答のバーに出す、選んだ内容の1行。鍵がかかっている間と、下書きから送る時でない間（送信中・再接続待ち・確認待ち・回答済み）は nil
     public var answerSummary: String? {
         guard !locked, let d = currentDecision else { return nil }

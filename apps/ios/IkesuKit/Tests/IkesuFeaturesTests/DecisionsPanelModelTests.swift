@@ -1917,11 +1917,13 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
     /// U4: 送信中の回答が鍵で止まり、認証すると、同じ回答が1回だけ送り直される。書きかけを捨てた質問が無いので、知らせは出ない
     @MainActor func testLockedSendingAnswerResentOnceAfterAuthWithoutNotice() async throws {
         let (app, _, link, panel) = try await panelFixture([decision("d1")])
+        await uncovered(app)   // 知らせが見える状態で試す（覆いの中では、誤った知らせも抑えられて通ってしまう）
         let d = try openDetail(panel, "A~d1")
         answerWithDefault(d)
         try await waitLine(#line) { count(link, "answer") == 1 }
         link.emit(.message(jmsg("operate_expired")))   // 鍵がかかる（本物の道）
         try await waitLine(#line) { app.answers.status(for: "A~d1") == .awaitingReconnect }
+        XCTAssertTrue(app.coordinator.draftsDropped.isEmpty, "書きかけを捨てた質問が無いので、印は付かない")
         let operatesBefore = link.sent.filter { $0.string("type") == "operate" }.count
         app.unlockTapped()
         try await waitLine(#line) { link.sent.filter { $0.string("type") == "operate" }.count > operatesBefore }
@@ -1991,7 +1993,9 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         try await waitLine(#line) { w.links.made.count == 2 }
         let signed = w.key.signing.calls
         w.links.made[1].emit(.ready(handshakeHash: Data(repeating: 1, count: 64)))
-        try await waitLine(#line) { w.key.signing.calls == signed + 1 }   // 認証の署名が呼ばれ、取り消された
+        try await waitLine(#line) {   // 認証の署名が呼ばれ、取り消しの処理まで終わった
+            w.key.signing.calls == signed + 1 && !app.unlock.signing
+        }
         XCTAssertNotEqual(app.connections.sources["A"]?.auth, .operable, "認証をやめたので、操作できない")
         XCTAssertNil(app.ui.toast, "認証しなかったので、知らせは出ない")
         XCTAssertEqual(app.coordinator.draftsDropped, ["A"], "印は残る")
@@ -2008,16 +2012,19 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         link.finish(LinkClose(kind: .timeout))
         try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
         XCTAssertNotNil(d.draftKeptNote, "（前提）切れている間は文が出る")
+        XCTAssertFalse(d.showsResumeButton, "切れている間は、再開のボタンを出さない（今までどおり）")
         app.connections.connectDisconnected()
         try await waitLine(#line) { w.links.made.count == 2 }
         let link2 = w.links.made[1]
         link2.emit(.ready(handshakeHash: Data(repeating: 1, count: 64)))
         try await waitLine(#line) { [.headingsOnly, .awaitingOperateOK].contains(app.connections.sources["A"]?.auth) }
+        XCTAssertTrue(d.showsResumeButton, "つながって認証が要る時は、再開のボタン")
         app.unlockTapped()
         try await waitLine(#line) { link2.sent.contains { $0.string("type") == "operate" } }
         link2.emit(.message(jmsg("operate_ok")))   // 認証が通った。snapshot はまだ
         try await waitLine(#line) { app.connections.sources["A"]?.auth == .operable }
         XCTAssertNil(d.draftKeptNote, "認証済みなら、何も出さない（もう一度認証する文を出さない）")
+        XCTAssertFalse(d.showsResumeButton, "認証が通った後は、押しても認証は始まらないので、再開のボタンを出さない")
     }
 
     /// U4（Astra 1回目 2）: 覆いの裏で操作できた時は知らせを出さず印を残し、覆いが外れた時に1回出して印を外す
