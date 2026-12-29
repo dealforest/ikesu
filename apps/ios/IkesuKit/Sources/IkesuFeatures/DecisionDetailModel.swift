@@ -148,6 +148,11 @@ public enum AttachmentSlot: Equatable, Sendable {
         case .failed: return draft.isBlank ? nil : "書いた内容は残っています"
         }
     }
+    /// 閲覧のみの詳細（①の後）で、送らずに残した下書きがある時の1行（閲覧のみの文の下）。回答の状態の文（answerStateNote）が出ている時は出さない（同時に1つ）
+    public var draftKeptNote: String? {
+        guard readOnly, answerStateNote == nil, app.answers.hasUnsentDraft(for: decisionId) else { return nil }
+        return "書きかけの回答は残っています。つながると続きから答えられます"
+    }
     /// 回答のバーに出す、選んだ内容の1行。鍵がかかっている間と、下書きから送る時でない間（送信中・再接続待ち・確認待ち・回答済み）は nil
     public var answerSummary: String? {
         guard !locked, let d = currentDecision else { return nil }

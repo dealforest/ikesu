@@ -1877,6 +1877,44 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         XCTAssertFalse(d.parts.contains(.readOnlyBanner(connected: true)))
     }
 
+    /// U4: 閲覧のみ（①の後）で、送らずに残した下書きがあれば、閲覧のみの文の下に1行を出す（同じ文を、1回の表示で1つだけ）
+    /// 壊し方: draftKeptNote の readOnly の条件を外すと、つながっている間の詳細にも出て落ちる
+    @MainActor func testReadOnlyWithUnsentDraftShowsKeptNote() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        var written = Draft()
+        written.text = "書きかけ"
+        d.draft = written
+        link.finish(LinkClose(kind: .timeout))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
+        XCTAssertEqual(d.draftKeptNote, "書きかけの回答は残っています。つながると続きから答えられます", "閲覧のみで、下書きが残っている")
+        XCTAssertNil(d.answerStateNote, "回答の状態の文は出ていない（同時に1つ）")
+    }
+
+    /// U4: 失敗の後の下書き（回答の状態の文「書いた内容は残っています」が出ている）は、閲覧のみでも新しい文を出さない
+    @MainActor func testFailedWithDraftReadOnlyKeepsOnlyTheStateNote() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        answerWithDefault(d)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("failed"), "message": .string("回答が空です")])))
+        try await waitLine(#line) { app.ui.toast == "回答が空です" }
+        link.finish(LinkClose(kind: .timeout))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
+        XCTAssertNil(d.draftKeptNote, "失敗の文が出ている時は、新しい文は出さない")
+        XCTAssertEqual(d.answerStateNote, "書いた内容は残っています", "今の文はある")
+    }
+
+    /// U4: 閲覧のみでない（つながっていて、操作できる）詳細には、残した下書きの文を出さない
+    @MainActor func testOperableDetailWithDraftShowsNoKeptNote() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        var written = Draft()
+        written.text = "書きかけ"
+        d.draft = written
+        XCTAssertNil(d.draftKeptNote, "閲覧のみでなければ出さない")
+    }
+
     @MainActor func testReadOnlyItemIsNotEditableEvenWhenOperableBeforeSnapshot() async throws {
         let (app, w, link, panel) = try await panelFixture([decision("d1")])
         link.finish(LinkClose(kind: .timeout))
