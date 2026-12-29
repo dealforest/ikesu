@@ -102,11 +102,16 @@ import IkesuLink
         XCTAssertEqual(shown?.accessibilityLabel, "はい", "欄の文字全部が入らないので、足した「はい」を出す")
     }
 
-    /// 書きかけが短く、欄に全部見えているなら、短い声も出さない
+    /// 書きかけが短く、欄に全部見えているなら、短い声も出さない。同じ画面で、長い全文が出ている事を見てから、短い声へ変えて消えるのを見る（固定の待ちはしない）
     func testShortSpeechIsNotShownWhenTheWholeLineFits() async throws {
-        models.input.text = "書き"
-        models.input.restore("はい")
+        models.input.text = String(repeating: "書きかけ", count: 5)
+        models.input.restore(String(repeating: "長い声の文", count: 12))
         try await mount()
+        let long = await testMarkAppears("mark.screen.voice.spoken", in: window)
+        XCTAssertNotNil(long, "前提: 長い全文が出ている（見えてから変える）")
+        models.input.text = ""
+        models.input.restore("はい")
+        XCTAssertEqual(models.input.lastSpoken, "はい", "前提: 短い声に変わった")
         let absent = await testMarkDisappears("mark.screen.voice.spoken", in: window)
         XCTAssertTrue(absent, "欄の文字全部が入るなら、重ねに出さない")
     }
@@ -121,6 +126,7 @@ import IkesuLink
             let shown = await testMarkAppears("mark.screen.voice.spoken", in: window)
             let view = try XCTUnwrap(shown, "前提: 全文が出ている（高さ \(height)）")
             XCTAssertLessThanOrEqual(view.bounds.height, line * 2.5 + 8, "高さ \(height): 重ねは2行まで（2行と3行の間に境目を置く。上下の余白 8 を含む）")
+            XCTAssertGreaterThanOrEqual(view.bounds.height, line, "高さ \(height): 重ねが実際に描かれている（高さ0で通さない）")
         }
     }
 
