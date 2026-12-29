@@ -224,15 +224,70 @@ final class ClientPreferencesTests: XCTestCase {
         )
     }
 
+    func testLegacyBrowsersPreferOpenPageAndNeverReplaceSavedSpace() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent("ui-preferences.json")
+        try Data("""
+        {"tabBrowsers":{
+          "s1::s1:t1":{"open":false,"url":"closed"},
+          "s1::s1:t2":{"open":true},
+          "s1::s1:t3":{"open":true,"url":"page","dividerRatio":0.32,"pageZoom":1.5,"browserOnLeft":true},
+          "s10":{"open":false},"s10::s10:t1":{"open":true,"url":"other"}
+        }}
+        """.utf8).write(to: file)
+        let store = ClientPreferencesStore(fileURL: file)
+        XCTAssertEqual(store.snapshot().browserScope, .space)
+        let page = store.tabBrowserState(for: "s1::s1:t3")
+        XCTAssertEqual(page.url, "page")
+        XCTAssertEqual(store.tabBrowserState(for: "s1"), page)
+        XCTAssertFalse(store.tabBrowserState(for: "s10").open)
+        store.updateTabBrowserState(for: "s1") { $0.open = false }
+        store.setBrowserScope(.tab)
+        let restored = ClientPreferencesStore(fileURL: file)
+        XCTAssertEqual(restored.snapshot().browserScope, .tab)
+        XCTAssertEqual(restored.tabBrowserState(for: "s1::s1:t3"), page)
+        restored.setBrowserScope(.space)
+        XCTAssertFalse(restored.tabBrowserState(for: "s1").open)
+    }
+
+    func testBrowserOpenPublicationUsesLiveTabsAndReplacesFileAtomically() throws {
+        var publisher: BrowserOpenPublisher? = BrowserOpenPublisher(instance: UUID().uuidString)
+        let file = try XCTUnwrap(publisher?.file)
+        var prefs = ClientPreferences(tabBrowsers: [
+            "s1": TabBrowserState(open: true), "s1::s1:t2": TabBrowserState(open: true),
+            "s1::s1:t3": TabBrowserState(open: true), "s2": TabBrowserState(open: true)
+        ])
+        let live: [String: Set<String>] = ["s1": ["s1:t1", "s1:t2"]]
+        publisher?.publish(prefs, liveTabs: live, pending: [:])
+        let original = try FileHandle(forReadingFrom: file)
+        defer { try? original.close() }
+        prefs.browserScope = .tab
+        publisher?.publish(prefs, liveTabs: live, pending: [:])
+        let decoder = JSONDecoder()
+        typealias Snapshot = BrowserOpenPublisher.Snapshot
+        XCTAssertEqual(try decoder.decode(Snapshot.self, from: original.readDataToEndOfFile()),
+                       Snapshot(scope: .space, workspaces: ["s1"], tabs: []))
+        XCTAssertEqual(try decoder.decode(Snapshot.self, from: Data(contentsOf: file)),
+                       Snapshot(scope: .tab, workspaces: ["s1"], tabs: ["s1:t2"]))
+        publisher?.publish(prefs, liveTabs: ["s1": ["s1:t1"]], pending: [:])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        publisher?.publish(prefs, liveTabs: live, pending: [:])
+        publisher = nil
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
     func testTabBrowserStatePersistenceIsolatesSpacesAndTabs() {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
         let fileURL = tempDir.appendingPathComponent("ui-preferences.json")
 
         let store = ClientPreferencesStore(fileURL: fileURL)
-        let ctx1Key = BrowserTabContext(workspaceID: "s102", workspaceLabel: "ikesu", tabID: "s102:t530").key
-        let ctx2Key = BrowserTabContext(workspaceID: "s102", workspaceLabel: "ikesu", tabID: "s102:t531").key
-        let otherSpaceKey = BrowserTabContext(workspaceID: "s133", workspaceLabel: "sampleapp", tabID: "s133:t690").key
+        store.setBrowserScope(.tab)
+        let ctx1Key = BrowserTabContext(workspaceID: "s102", workspaceLabel: "ikesu", tabID: "s102:t530", scope: .tab).key
+        let ctx2Key = BrowserTabContext(workspaceID: "s102", workspaceLabel: "ikesu", tabID: "s102:t531", scope: .tab).key
+        let otherSpaceKey = BrowserTabContext(workspaceID: "s133", workspaceLabel: "sampleapp", tabID: "s133:t690", scope: .tab).key
 
         store.updateTabBrowserState(for: ctx1Key) { state in
             state.open = true
@@ -258,7 +313,7 @@ final class ClientPreferencesTests: XCTestCase {
     }
 
     @MainActor
-    func testSwitchBrowserContextIsolatesOpenStateAndURLPerSpaceAndTab() {
+    func testSharedBrowserFollowsTerminalTargetsAndScopeChanges() {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
         let urlStore = WorkspaceURLStore(fileURL: tempDir.appendingPathComponent("urls.json"))
@@ -288,7 +343,22 @@ final class ClientPreferencesTests: XCTestCase {
         let ctx2 = BrowserTabContext(workspaceID: "s102", workspaceLabel: "ikesu", tabID: "t2")
         let ctxOther = BrowserTabContext(workspaceID: "s133", workspaceLabel: "sampleapp", tabID: "t9")
 
-        splitVC.switchBrowserContext(ctx1)
+        let publisher = BrowserOpenPublisher(instance: UUID().uuidString)
+        splitVC.browserOpenPublisher = publisher
+        splitVC.liveTabs = ["s102": ["t1", "t2"], "s133": ["t9"]]
+        let bridge = IkesuBridge(explicitBin: nil, sessionName: "test")
+        var switches = 0
+        bridge.onActiveContextChanged = { context in
+            switches += 1
+            splitVC.switchBrowserContext(context)
+        }
+        bridge.onActiveTabPanesChanged = { browser.updateActiveTabPanes($0) }
+        func select(_ context: BrowserTabContext, pane: String) {
+            let workspace = WorkspaceItem(workspaceID: context.workspaceID, label: context.workspaceLabel, focused: true)
+            let target = TabPaneTarget(paneID: pane, workspaceID: context.workspaceID, tabID: context.tabID, focused: true)
+            bridge.updateBrowserSelection(workspace: workspace, tabID: context.tabID, targets: [target])
+        }
+        select(ctx1, pane: "p1")
         XCTAssertTrue(splitVC.isBrowserCollapsed)
 
         splitVC.toggleBrowserPane()
@@ -297,11 +367,51 @@ final class ClientPreferencesTests: XCTestCase {
         XCTAssertFalse(splitVC.isBrowserCollapsed)
         XCTAssertEqual(browser.urlField.stringValue, "https://tab1.example.test")
 
-        // Same space, different tab -> stays closed.
-        splitVC.switchBrowserContext(ctx2)
-        pumpRunLoop()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: publisher.file.path))
+        let shared = browser.webView
+        let count = browser.browserTabCount
+        select(ctx2, pane: "p2")
+        XCTAssertEqual(switches, 1)
+        XCTAssertEqual(ctx1.key, ctx2.key)
+        XCTAssertEqual(browser.activeTabPanes.map(\.paneID), ["p2"])
+        XCTAssertFalse(splitVC.isBrowserCollapsed)
+        XCTAssertTrue(browser.webView === shared)
+        XCTAssertEqual(browser.browserTabCount, count)
+        XCTAssertEqual(browser.urlField.stringValue, "https://tab1.example.test")
+
+        var layoutChanges = 0
+        splitVC.onLayoutStateChanged = { _, _ in layoutChanges += 1 }
+        splitVC.switchBrowserContext(BrowserTabContext(workspaceID: "s102", workspaceLabel: "renamed", tabID: "t2"))
+        XCTAssertEqual(splitVC.currentBrowserContext?.workspaceLabel, "renamed")
+        XCTAssertEqual(layoutChanges, 0)
+        splitVC.toggleBrowserPane()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: publisher.file.path))
+        select(ctx1, pane: "p1")
+        XCTAssertTrue(splitVC.isBrowserCollapsed)
+        select(ctx2, pane: "p2")
+        splitVC.toggleBrowserPane()
+        XCTAssertTrue(browser.webView === shared)
+
+        prefStore.setBrowserScope(.tab)
+        bridge.browserScope = .tab
+        XCTAssertEqual(splitVC.currentBrowserContext?.key, "s102::t2")
+        XCTAssertEqual(browser.activeTabPanes.map(\.paneID), ["p2"])
+        XCTAssertTrue(splitVC.isBrowserCollapsed)
+        splitVC.openURLInBrowser("https://tab2.example.test")
+        let separate = browser.webView
+        XCTAssertFalse(separate === shared)
+        select(ctx1, pane: "p1")
         XCTAssertTrue(splitVC.isBrowserCollapsed)
         XCTAssertEqual(splitVC.splitView.subviews, [splitVC.terminalContainerVC.view])
+        select(ctx2, pane: "p2")
+        XCTAssertFalse(splitVC.isBrowserCollapsed)
+        XCTAssertTrue(browser.webView === separate)
+        XCTAssertEqual(browser.urlField.stringValue, "https://tab2.example.test")
+        prefStore.setBrowserScope(.space)
+        bridge.browserScope = .space
+        XCTAssertTrue(browser.webView === shared)
+        XCTAssertEqual(browser.activeTabPanes.map(\.paneID), ["p2"])
+        XCTAssertEqual(browser.urlField.stringValue, "https://tab1.example.test")
 
         // Different space -> stays closed.
         splitVC.switchBrowserContext(ctxOther)

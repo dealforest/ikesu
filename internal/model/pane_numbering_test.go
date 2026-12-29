@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/gob"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/dispatch"
@@ -27,9 +29,42 @@ func TestPaneAllocationUsesLedgerAndFailsClosed(t *testing.T) {
 		t.Fatalf("got %d, want 3", id)
 	}
 	db.Close()
+	before := PaneID(time.Now().Unix())
 	s.Apply(CmdSplitFocused{Dir: layout.Vertical})
-	if id := s.FocusedPane(); id != 4 {
-		t.Fatalf("unreadable database: got %d, want high water + 1", id)
+	after := PaneID(time.Now().Unix())
+	first := s.FocusedPane()
+	if first < before+1 || first > after+1 {
+		t.Fatalf("unreadable database: got %d, want in [%d, %d]", first, before+1, after+1)
+	}
+	s.Apply(CmdSplitFocused{Dir: layout.Vertical})
+	if id := s.FocusedPane(); id != first+1 {
+		t.Fatalf("second pane while unreadable: got %d, want %d", id, first+1)
+	}
+}
+
+func TestFallbackPaneBaseAdvancesAcrossRestarts(t *testing.T) {
+	failReserve := func() (map[int]bool, error) { return nil, errors.New("db closed") }
+	s1 := New("/tmp", 80, 24)
+	s1.SetPaneReservations(failReserve)
+	s1.Apply(CmdSplitFocused{Dir: layout.Vertical})
+	first := s1.FocusedPane()
+
+	// Wait for Unix seconds to advance (bounded well under 2s).
+	sec := time.Now().Unix()
+	deadline := time.Now().Add(1500 * time.Millisecond)
+	for time.Now().Unix() <= sec {
+		if time.Now().After(deadline) {
+			t.Fatal("wall clock did not advance within 1.5s")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	s2 := New("/tmp", 80, 24)
+	s2.SetPaneReservations(failReserve)
+	s2.Apply(CmdSplitFocused{Dir: layout.Vertical})
+	second := s2.FocusedPane()
+	if second <= first {
+		t.Fatalf("fallback pane across restarts collided: first=%d second=%d", first, second)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/vt"
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/endpoint"
+	"github.com/kazuph/ikesu/internal/tui"
 )
 
 func TestMachineStallSidebarClicksMatchVisibleWorkspaces(t *testing.T) {
@@ -25,8 +26,11 @@ func TestMachineStallSidebarClicksMatchVisibleWorkspaces(t *testing.T) {
 		return len(remote.snapshot.State.Workspaces) >= len(names)+1
 	})
 	// Allow an open sidebar at 10 columns. The server still sends its normal
-	// snapshots and processes the clicks through the real endpoint.
+	// snapshots and processes the clicks through the real endpoint. Give the
+	// list enough height for both machines' 4-row compact resource lines and
+	// all three named workspaces below the stall warning.
 	m.settings.config.UI.SidebarMinWidth = new(2)
+	h.resizeAll(tui.Winsize{Cols: 160, Rows: 44}, false)
 	for _, width := range []int{10, 18} {
 		for _, e := range m.endpoints {
 			prefs := endpoint.ViewPreferences{SidebarWidth: width, SidebarManual: true}

@@ -78,7 +78,6 @@ struct DialogSpec: Decodable {
   let question_label: String?
   let title: String
   let body: String?
-  let display_body: String?  // body without the lines naming a listed local file
   let details: [DialogDetail]?
   let options: [DialogOption]
   let multi_select: Bool
@@ -321,6 +320,13 @@ func label(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular,
   return field
 }
 
+// A page or player in the panel takes the first click, like the panel's own
+// buttons. WebKit's default uses that click only to select the window, so a
+// page's play button looked dead.
+final class FirstClickWebView: WKWebView {
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 // Accept the first click: the panel is usually not key when the user reaches
 // for it, and AppKit otherwise swallows that click to activate the window.
 final class FirstClickButton: NSButton {
@@ -358,15 +364,59 @@ final class FirstClickTextView: NSTextView {
   }
 }
 
-// A non-activating panel becomes key (without activating the process) when
-// the clicked view asks for it, so every view in the panel does: after any
-// click inside, Esc / ⌘↩ / ⌘1… reach the panel.
-//
-// Showing a panel does not activate the process. Explicit window selection
-// (click, Dock, app switcher or Mission Control) may activate it for input.
-final class KeyPanel: NSPanel {
+// Showing a panel in front while the app is inactive temporarily enables
+// `.nonactivatingPanel` so it can accept keyboard shortcuts (Esc / ⌘↩ / ⌘1…)
+// without activating the process. Once the panel resigns key, another app
+// activates, or the user selects/clicks it, `.nonactivatingPanel` is removed
+// so Mission Control / Exposé / All Applications treat it as a normal window
+// that activates the app and rises above other apps.
+class KeyPanel: NSPanel {
   override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { true }
+  private var isOrderingFront = false
+  var isAppActive: () -> Bool = { NSApp.isActive }
+  var isSelfFrontmost: () -> Bool = {
+    NSWorkspace.shared.frontmostApplication?.processIdentifier
+      == ProcessInfo.processInfo.processIdentifier
+  }
+  var activateApp: () -> Void = { NSApp.activate(ignoringOtherApps: true) }
+
+  func disableNonActivating() {
+    if styleMask.contains(.nonactivatingPanel) {
+      styleMask.remove(.nonactivatingPanel)
+    }
+  }
+
+  func presentInFrontWithoutActivating() {
+    guard !isOrderingFront else { return }
+    isOrderingFront = true
+    defer { isOrderingFront = false }
+    if isAppActive() {
+      disableNonActivating()
+    } else if !styleMask.contains(.nonactivatingPanel) {
+      styleMask.insert(.nonactivatingPanel)
+    }
+    orderFrontRegardless()
+    makeKey()
+  }
+
+  func raiseAndFocus() {
+    guard !isOrderingFront else { return }
+    isOrderingFront = true
+    defer { isOrderingFront = false }
+    disableNonActivating()
+    makeKeyAndOrderFront(nil)
+    orderFrontRegardless()
+    if canBecomeMain { makeMain() }
+  }
+
+  func orderFrontIfActive() {
+    guard !isOrderingFront, isAppActive() else { return }
+    isOrderingFront = true
+    defer { isOrderingFront = false }
+    orderFrontRegardless()
+  }
+
   private static func enclosingPlayerView(for view: NSView?) -> AVPlayerView? {
     var cur = view
     while let v = cur {
@@ -395,13 +445,11 @@ final class KeyPanel: NSPanel {
     if event.type == .leftMouseDown {
       (delegate as? DialogController)?.noteVideo(at: event.locationInWindow)
       (delegate as? DecisionInboxWindow)?.selectedController?.noteVideo(at: event.locationInWindow)
-    }
-    if event.type == .leftMouseDown,
-      NSWorkspace.shared.frontmostApplication?.processIdentifier
-        != ProcessInfo.processInfo.processIdentifier
-    {
-      NSApp.activate(ignoringOtherApps: true)
-      makeKey()
+      disableNonActivating()
+      if !isAppActive() || !isSelfFrontmost() {
+        activateApp()
+      }
+      raiseAndFocus()
     }
     super.sendEvent(event)
   }
@@ -1075,6 +1123,21 @@ final class DialogController: NSObject, NSWindowDelegate {
     return false
   }
 
+  func windowDidBecomeKey(_ notification: Notification) {
+    guard (notification.object as? NSWindow) === panel else { return }
+    panel.orderFrontIfActive()
+  }
+
+  func windowDidBecomeMain(_ notification: Notification) {
+    guard (notification.object as? NSWindow) === panel else { return }
+    panel.orderFrontIfActive()
+  }
+
+  func windowDidResignKey(_ notification: Notification) {
+    guard (notification.object as? NSWindow) === panel else { return }
+    panel.disableNonActivating()
+  }
+
   // At least one row of cards stays visible, but never more than a third of the window.
   func choiceFloor(_ budget: CGFloat) -> CGFloat {
     min(cards.first.map { $0.frame.height } ?? 0, budget / 3)
@@ -1494,7 +1557,7 @@ final class DialogController: NSObject, NSWindowDelegate {
       for (index, unit) in units.enumerated() { full(unitRow(unit, number: index + 1)) }
     } else if let command = spec.approval_command, !command.isEmpty {
       if let note = spec.permission_command_note, !note.isEmpty { full(label(note, size: Look.small, color: .secondaryLabelColor)) }
-      let range = spec.approval_target_range.map { NSRange(location: $0.start, length: $0.length) }
+      let range = spec.approval_target_range.flatMap { clampedUTF16Range(location: $0.start, length: $0.length, in: command) }
       full(richLabel(command, size: Look.base, mono: true, commandRanges: range.map { [$0] } ?? []))
     }
     for variable in spec.approval_variables ?? [] { full(variableLabel(variable)) }
@@ -1516,7 +1579,7 @@ final class DialogController: NSObject, NSWindowDelegate {
       }
     } else if let reason = requestReason, !shortReason {
       full(richLabel("申請文：" + reason, size: Look.base, weight: .semibold, color: .systemBlue))
-    } else if let body = spec.display_body ?? spec.body, !body.isEmpty, requestReason == nil {
+    } else if let body = spec.body, !body.isEmpty, requestReason == nil {
       let commands = (spec.details ?? []).filter { ["コマンド", "対象コマンド"].contains($0.label) }.map { $0.value }
       let ranges = spec.kind == "command_guard" ? commandBodyRanges(body, commands: commands) : []
       func bodyLabel(_ text: String, offset: Int, weight: NSFont.Weight = .regular, color: NSColor = .labelColor) -> RichTextLabel {
@@ -1811,7 +1874,7 @@ final class DialogController: NSObject, NSWindowDelegate {
     mediaColumn(wide ? (video + VideoLook.gutter) / width : 0.32)
     panel = KeyPanel(
       contentRect: NSRect(x: 0, y: 0, width: width, height: 400),
-      styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
+      styleMask: [.titled, .closable, .resizable],
       backing: .buffered, defer: false)
     panel.title = spec.window_title
     panel.contentView = root
@@ -1820,7 +1883,7 @@ final class DialogController: NSObject, NSWindowDelegate {
     panel.hidesOnDeactivate = false
     panel.isFloatingPanel = false
     panel.becomesKeyOnlyIfNeeded = false
-    panel.collectionBehavior = [.moveToActiveSpace]
+    panel.collectionBehavior = [.moveToActiveSpace, .managed]
     panel.minSize = NSSize(width: 720, height: 260)
     // Size: as tall as the content needs at the real width, capped to 85% of
     // the screen (the premise scrolls; the buttons never leave the window).
@@ -1901,16 +1964,15 @@ final class DialogController: NSObject, NSWindowDelegate {
 
   // A panel that is frontmost takes keyboard input at once, so ⌘1… and ⌘↩
   // work without a click (2026-11-09). A panel placed behind others does not.
-  // The panel is non-activating, so it becomes the keyboard target without
-  // activating the process; macOS no longer lets a background app activate
-  // itself, and this keeps the user's app from being pushed back.
+  // When the app is inactive, `.nonactivatingPanel` is inserted temporarily so
+  // it can take key focus without activating the process, and cleared on resign
+  // key / deactivation / explicit selection so Mission Control treats it normally.
   func takeInput() {
     if embeddedInHost {
       onFrontRequest?(self)
       return
     }
-    panel.orderFrontRegardless()
-    panel.makeKey()
+    panel.presentInFrontWithoutActivating()
   }
 
   func show(placement: PanelPlacement? = nil) {
@@ -2551,10 +2613,10 @@ func commandBodyRanges(_ text: String, commands: [String]) -> [NSRange] {
   }
   func exact(_ label: Range<String.Index>) -> Range<String.Index>? {
     for command in commands where !command.isEmpty {
-      guard text[label.upperBound...].hasPrefix(command) else { continue }
-      let end = text.index(label.upperBound, offsetBy: command.count)
+      guard let matched = text.range(of: command, options: [.anchored, .literal], range: label.upperBound..<text.endIndex) else { continue }
+      let end = matched.upperBound
       guard end == text.endIndex || text[end...].hasPrefix("\n\n") else { continue }
-      return label.upperBound..<end
+      return matched
     }
     return nil
   }
@@ -2566,9 +2628,9 @@ func commandBodyRanges(_ text: String, commands: [String]) -> [NSRange] {
     // The generated outer field immediately follows the complete target,
     // including any blank lines inside the command. Never scan the reason.
     let separator = "\n\nコマンド: "
-    guard text[value.upperBound...].hasPrefix(separator) else { return [] }
-    let start = text.index(value.upperBound, offsetBy: 2)
-    outer = start..<text.index(value.upperBound, offsetBy: separator.count)
+    guard let matched = text.range(of: separator, options: [.anchored, .literal], range: value.upperBound..<text.endIndex) else { return [] }
+    let start = text.index(matched.lowerBound, offsetBy: 2)
+    outer = start..<matched.upperBound
   }
   guard let outer, let value = exact(outer) else { return [] }
   ranges.append(NSRange(value, in: text))
@@ -2602,6 +2664,23 @@ final class RichTextLabel: NSTextView {
     return NSSize(width:NSView.noIntrinsicMetric,height:ceil(manager.usedRect(for:container).height))
   }
 }
+// Clamps a UTF-16 range into text without exceeding bounds or splitting a surrogate pair.
+func clampedUTF16Range(location: Int, length: Int, in text: String) -> NSRange? {
+  let ns = text as NSString
+  let total = ns.length
+  guard length > 0, location >= 0, location < total else { return nil }
+  var start = location
+  var end = start + min(length, total - start)
+  if start > 0, UTF16.isTrailSurrogate(ns.character(at: start)), UTF16.isLeadSurrogate(ns.character(at: start - 1)) {
+    start -= 1
+  }
+  if end < total, UTF16.isTrailSurrogate(ns.character(at: end)), UTF16.isLeadSurrogate(ns.character(at: end - 1)) {
+    end += 1
+  }
+  guard end > start else { return nil }
+  return NSRange(location: start, length: end - start)
+}
+
 func richLabel(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .labelColor, selectable: Bool = true, mono: Bool = false, commandRanges: [NSRange] = []) -> RichTextLabel {
   let field=RichTextLabel(frame:.zero)
   field.isEditable=false
@@ -2624,7 +2703,8 @@ func richLabel(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular, 
     field.isSelectable=true
   }
   for range in commandRanges {
-    attributed.addAttributes([.font:NSFont.monospacedSystemFont(ofSize:size,weight:.regular),.foregroundColor:NSColor.systemRed,.underlineColor:NSColor.systemRed],range:range)
+    guard let safeRange = clampedUTF16Range(location: range.location, length: range.length, in: text) else { continue }
+    attributed.addAttributes([.font:NSFont.monospacedSystemFont(ofSize:size,weight:.regular),.foregroundColor:NSColor.systemRed,.underlineColor:NSColor.systemRed],range:safeRange)
   }
   field.textStorage!.setAttributedString(attributed)
   return field
@@ -3212,7 +3292,7 @@ extension DialogController {
         let timeHandler = WebVideoTimeHandler()
         timeHandler.receive = { [weak self] time, rate in self?.videoTimeChanged(source, time: time, rate: rate) }
         configuration.userContentController.add(timeHandler, name: WebVideoTimeHandler.name)
-        let web = WKWebView(frame: .zero, configuration: configuration)
+        let web = FirstClickWebView(frame: .zero, configuration: configuration)
         webVideoTimeHandlers.append((web, timeHandler))
         let document = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".player.html")
         let html = webVideoDocument(url)
@@ -3322,7 +3402,7 @@ extension DialogController {
       pageCommentHandlers.append(commentHandler)
       configuration.userContentController.add(commentHandler, name: "ikesuPageComment")
       configuration.userContentController.addUserScript(WKUserScript(source: pageCommentScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
-      let web = WKWebView(frame: .zero, configuration: configuration)
+      let web = FirstClickWebView(frame: .zero, configuration: configuration)
       pageGuard.open = { [weak self] in _ = self?.openLink($0) }
       web.navigationDelegate = pageGuard
       web.allowsMagnification = true
@@ -3360,7 +3440,7 @@ extension DialogController {
     configuration.mediaTypesRequiringUserActionForPlayback = []  // Space starts it from outside the page
     configuration.websiteDataStore = .nonPersistent()
     configuration.userContentController.add(WeakAudioMessageHandler(bridge), name: AudioEditorBridge.handlerName)
-    let web = WKWebView(frame: .zero, configuration: configuration)
+    let web = FirstClickWebView(frame: .zero, configuration: configuration)
     web.translatesAutoresizingMaskIntoConstraints = false
     bridge.webView = web
     // The page is written to a private temporary file; it may read the audio
