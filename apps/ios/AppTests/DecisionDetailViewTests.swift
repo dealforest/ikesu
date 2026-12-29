@@ -3144,7 +3144,7 @@ import IkesuFeatures
     func testV5LongReminderToastDoesNotCoverTheThreeButtons() async throws {
         let texts = ["10分後（14:32）に、この端末で知らせます。時刻を押すと取り消せます\n通知の要約がオンなので、遅れる事があります",
                      "通知が許可されていません。設定アプリの「通知」→「ikesu」で許可してください"]
-        for (width, compact) in [(CGFloat(375), true), (CGFloat(700), false)] {
+        for (width, compact) in [(CGFloat(375), true)] {   // 狭い幅（広い幅は、本物の画面で見る: testV5WideLayoutKeepsTheLongToastInTheTerminalColumn）
             // 広い幅は、画面がその幅のある端末（iPad）でだけ作れる。iPhone では狭い幅だけを見る（E16 と同じ決まり）
             try XCTSkipUnless(width <= UIScreen.main.bounds.width, "この端末は、広い幅（\(Int(width))）を作れない")
             for text in texts {
@@ -3182,6 +3182,63 @@ import IkesuFeatures
                 let clear = await settle { !overlaps() }
                 XCTAssertTrue(clear, "\(label): 固定しない・末尾: 知らせがボタンと重ならない（知らせ \(String(describing: toast()))・ボタン \(buttons())）")
             }
+        }
+    }
+
+    /// V5（広い幅）: 本物の画面（ScreenView）を広い幅で載せ、詳細を開いて、長い知らせを出す。パネルは横に出て、知らせは端末の列の中に出る。3つのボタンとは重ならない（固定している時も、末尾まで送った時も）
+    func testV5WideLayoutKeepsTheLongToastInTheTerminalColumn() async throws {
+        let texts = ["10分後（14:32）に、この端末で知らせます。時刻を押すと取り消せます\n通知の要約がオンなので、遅れる事があります",
+                     "通知が許可されていません。設定アプリの「通知」→「ikesu」で許可してください"]
+        let width = UIScreen.main.bounds.width
+        // 広い幅を作れない端末（iPhone の縦など）は飛ばす。iPad では必ず流れる
+        try XCTSkipUnless(width >= 700, "この端末は、広い幅（700）を作れない")
+        for text in texts {
+            let rig = try await makeRig()
+            rig.link.emit(.message(jmsg("snapshot", ["decisions": .array([longDecisionItem()])])))
+            try await waitFor { rig.app.store.items.count == 1 }
+            let app = rig.app
+            let m = ScreenModels(app: app)
+            app.setDecisionsShown(true)
+            ScreenModel(app: app).panelLayoutChanged(shown: true, compactWidth: false)
+            m.panel.open(id: app.store.items[0].id)
+            try XCTUnwrap(m.panel.detail).toggle(option: "o1")
+            app.showToast(text)
+            let box = HeightBox(height: 800)
+            let screen = ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
+                                    files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
+                                    touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
+            let window = try mountForTest(HeightHost(box: box, width: width, content: screen))
+            defer { window.isHidden = true }
+            _ = await testMarkAppears("mark.screen.terminal", in: window)
+            _ = await testMarkAppears("mark.decisions.panel", in: window)
+            /// 3つのボタンの枠・知らせの枠・端末の枠・パネルの枠（窓の座標）
+            func buttons() -> [CGRect] {
+                ["mark.decisions.answer", "mark.decisions.later", "mark.decisions.remind"].compactMap { id in
+                    findMarks(id, in: window).first.map { $0.convert($0.bounds, to: window) }
+                }
+            }
+            func rectOf(_ id: String) -> CGRect? { findMarks(id, in: window).first.map { $0.convert($0.bounds, to: window) } }
+            func toast() -> CGRect? { rectOf("mark.screen.toast") }
+            func overlaps() -> Bool {
+                guard let t = toast() else { return true }
+                return buttons().contains { t.intersects($0) }
+            }
+            let label = "広い幅・\(text.prefix(6))"
+            let pinnedReady = await settle { buttons().count == 3 && toast() != nil && rectOf("mark.screen.terminal") != nil && rectOf("mark.decisions.panel") != nil }
+            XCTAssertTrue(pinnedReady, "\(label): 前提: 3つのボタン・知らせ・端末・パネルが全部出ている")
+            if let t = toast(), let term = rectOf("mark.screen.terminal"), let panel = rectOf("mark.decisions.panel") {
+                XCTAssertGreaterThanOrEqual(t.minX, term.minX - 1, "\(label): 知らせは端末の列の中（左）")
+                XCTAssertLessThanOrEqual(t.maxX, term.maxX + 1, "\(label): 知らせは端末の列の中（右）")
+                XCTAssertLessThanOrEqual(t.maxX, panel.minX + 1, "\(label): 知らせの右の端が、パネルの左の端より左（端末の列の中）")
+            }
+            XCTAssertFalse(overlaps(), "\(label): 固定: 知らせがボタンと重ならない（知らせ \(String(describing: toast()))・ボタン \(buttons())）")
+            // 高さを下げ、末尾まで送る: ボタンは本文の中にあり、知らせと重ならない
+            box.height = 300
+            let unpinnedReady = await settle { buttons().count == 3 && toast() != nil }
+            XCTAssertTrue(unpinnedReady, "\(label): 高さを下げた時: ボタン3つと知らせが出ている")
+            await scrollDetailToEnd("mark.decisions.remind", in: window)
+            let clear = await settle { !overlaps() }
+            XCTAssertTrue(clear, "\(label): 末尾: 知らせがボタンと重ならない（知らせ \(String(describing: toast()))・ボタン \(buttons())）")
         }
     }
 }
