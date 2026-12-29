@@ -17,6 +17,7 @@ final class ArrivalTests: XCTestCase {
     /// つないで、最初の一覧（基準）を入れた PC A を返す
     @MainActor private func baselineA() async throws -> (AppModel, World, FakeLink) {
         let (app, w) = startedApp()
+        await uncovered(app)   // 押せる知らせは、覆いの外（前面にいる）でだけ出す（arrivalAllowed）
         let a = try await addOperable(app, w, machineOf("A"))
         a.emit(.message(list([(id: "x1", notify: nil)])))
         try await waitFor { app.store.ids.contains("A~x1") }
@@ -27,6 +28,16 @@ final class ArrivalTests: XCTestCase {
     @MainActor private func deliver(_ a: FakeLink, _ app: AppModel, _ items: [(id: String, notify: Bool?)]) async throws {
         a.emit(.message(list(items)))
         let last = items.last!.id
+        try await waitFor { app.store.ids.contains("A~\(last)") }
+    }
+
+    /// 一覧を送る。第2の値が真の質問は、PC が鍵をかけている（headingOnly）
+    @MainActor private func deliverLocked(_ a: FakeLink, _ app: AppModel, _ items: [(String, Bool)]) async throws {
+        let decisions: [JSONValue] = items.map { id, locked in
+            .object(["id": .string(id), "raw_title": .string("題 \(id)"), "kind": .string("agent_prompt"), "locked": .bool(locked)])
+        }
+        a.emit(.message(jmsg("snapshot", ["decisions": .array(decisions)])))
+        let last = items.last!.0
         try await waitFor { app.store.ids.contains("A~\(last)") }
     }
 
@@ -116,6 +127,16 @@ final class ArrivalTests: XCTestCase {
         try await waitFor { app.ui.arrival == nil }
     }
 
+    @MainActor func testArrivalStaysAt4999msAndGoesAt5000ms() async throws {
+        let (app, w, a) = try await baselineA()
+        try await deliver(a, app, [(id: "x1", notify: nil), (id: "x2", notify: nil)])
+        w.clock.advance(by: .milliseconds(4999))
+        await w.clock.settle()
+        XCTAssertNotNil(app.ui.arrival, "4,999ms では、まだ残る（5秒を1秒に縮めると落ちる）")
+        w.clock.advance(by: .milliseconds(1))
+        try await waitFor { app.ui.arrival == nil }
+    }
+
     @MainActor func testSweepAllDropsTheArrival() async throws {
         let (app, _, a) = try await baselineA()
         try await deliver(a, app, [(id: "x1", notify: nil), (id: "x2", notify: nil)])
@@ -173,6 +194,7 @@ final class ArrivalTests: XCTestCase {
         let serial = try XCTUnwrap(app.ui.arrival?.serial)
         // 新しい知らせを出さずに、一覧を「x3 だけ（知らせない）」にする。x2 は消える（ベルの件数は1になる）
         try await deliver(a, app, [(id: "x3", notify: false)])
+        XCTAssertEqual(app.store.ids, ["A~x3"], "前提: 一覧は x3 だけ（x2 は消えた）")
         XCTAssertEqual(app.ui.arrival?.serial, serial, "前提: 知らせは替わっていない")
         let panel = DecisionsPanelModel(app: app)
         panel.openFromArrival(serial: serial, blocked: false)
@@ -181,6 +203,30 @@ final class ArrivalTests: XCTestCase {
     }
 
     // MARK: 番号
+
+    /// 回答を送った質問は、鍵の片付けの後に同じ id が戻っても、新着にしない（送信待ちの有無で数えない）
+    @MainActor func testSentAnswerComingBackAfterTheLockIsNotNew() async throws {
+        let (app, _, a) = try await baselineA()
+        try await deliver(a, app, [(id: "x1", notify: nil), (id: "x2", notify: nil)])
+        app.answers.setDraft(Draft(options: ["o1"]), for: "A~x2")
+        _ = app.answers.submit(decision: try XCTUnwrap(app.store.items.first { $0.id == "A~x2" }))
+        app.coordinator.sweep(.machine(source: "A", reason: .operateExpired))   // ②: 送信待ちは残る
+        try await deliver(a, app, [(id: "x1", notify: nil)])   // 鍵の間の一覧（基準）
+        try await deliver(a, app, [(id: "x1", notify: nil), (id: "x2", notify: nil)])   // x2 が戻る
+        XCTAssertNil(app.ui.arrival, "送った質問は、戻っても新着にしない")
+    }
+
+    /// 読めた PC が切れて、つなぎ直した後に、鍵のかかった新しい質問が来ても、見出しは出さず件数の文にする
+    @MainActor func testLockedNewQuestionAfterReconnectShowsNoHeading() async throws {
+        let (app, _, a) = try await baselineA()
+        app.coordinator.handle(.transportLost(source: "A"))
+        app.coordinator.handle(.handshakeDone(source: "A"))
+        try await deliverLocked(a, app, [("x1", false)])   // つなぎ直した後の最初の一覧は基準
+        try await deliverLocked(a, app, [("x1", false), ("x2", true)])   // 鍵のかかった新しい質問
+        let arrival = try XCTUnwrap(app.ui.arrival)
+        XCTAssertEqual(arrival.heading, "", "鍵のかかった質問の見出しは、保持も表示もしない")
+        XCTAssertEqual(arrival.line(readable: true), "判断待ち 1件", "見出しが無いので件数の文")
+    }
 
     @MainActor func testSerialGrowsAfterTheArrivalIsDropped() async throws {
         let (app, _, a) = try await baselineA()

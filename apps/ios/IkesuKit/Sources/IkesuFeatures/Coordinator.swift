@@ -68,10 +68,18 @@ import IkesuLink
         let before = seen[source]
         seen[source] = now
         guard let before else { return }   // 基準が無い（つないだ直後・切れた後）: 基準を入れるだけ
-        let fresh = items.filter { !before.contains($0.id) && $0.notify && app.answers.submittedDecision(for: $0.id) == nil }
+        // 新着は、送信待ちが無い（idle・failed）質問だけ。鍵の片付けの後に同じ id が戻っても、送った質問を新着にしない
+        let fresh = items.filter { item in
+            guard !before.contains(item.id), item.notify else { return false }
+            switch app.answers.status(for: item.id) {
+            case .idle, .failed: return true
+            default: return false
+            }
+        }
         guard !fresh.isEmpty, app.arrivalAllowed else { return }   // 出せない時は、覚えずに捨てる
         if fresh.count == 1, let one = fresh.first {
-            let heading = DecisionPresentation.decisionHeading(title: one.raw.string("raw_title"), body: one.raw.string("raw_body"), kind: one.raw.string("kind"))
+            // 鍵のかかった質問（見出しだけ・本文が読めない）は、見出しを出さない（空なら件数の文になる）
+            let heading = app.connections.isLocked(one) ? "" : DecisionPresentation.decisionHeading(title: one.raw.string("raw_title"), body: one.raw.string("raw_body"), kind: one.raw.string("kind"))
             app.showArrival(source: source, id: one.id, count: 1, heading: heading)
         } else {
             app.showArrival(source: source, id: nil, count: fresh.count, heading: "")

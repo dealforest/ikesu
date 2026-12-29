@@ -311,7 +311,7 @@ import IkesuLink
     }
 
     /// 新しい質問の知らせを出してよい状況か。出す時と、押した時の両方で見る（「だめ」は canOpenDecisionsFromOutside と同じ1つの条件。裏へ回った時だけ足す。覚えない）
-    var arrivalAllowed: Bool { canOpenDecisionsFromOutside && !inBackground }
+    var arrivalAllowed: Bool { canOpenDecisionsFromOutside && !inBackground && !covered }
 
 
     /// 外から開く要求が受けられてからの経過（時計の値を閉じ込めたもの）。**持つのは1つだけ**（新しい要求が、前の要求を置き換える）
