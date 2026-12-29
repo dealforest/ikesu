@@ -19,6 +19,9 @@ func value(p *int) int {
 func TestSampleMeasuresThisMachine(t *testing.T) {
 	var s Sampler
 	r := s.Sample(t.Context())
+	if r.Load == nil || *r.Load < 0 {
+		t.Errorf("load = %v", r.Load)
+	}
 	if v := value(r.CPU); v < 0 || v > 100 {
 		t.Errorf("CPU = %d", v)
 	}
@@ -28,7 +31,11 @@ func TestSampleMeasuresThisMachine(t *testing.T) {
 	if r.Disk == nil || r.Disk.Total == 0 || r.Disk.Free > r.Disk.Total {
 		t.Errorf("disk = %+v", r.Disk)
 	}
-	t.Logf("CPU %d%% memory %d%% disk %+v GPUs %d", value(r.CPU), value(r.Memory), r.Disk, len(r.GPUs))
+	load := -1.0
+	if r.Load != nil {
+		load = *r.Load
+	}
+	t.Logf("load %.2f CPU %d%% memory %d%% disk %+v GPUs %d", load, value(r.CPU), value(r.Memory), r.Disk, len(r.GPUs))
 }
 
 func TestCPUPercent(t *testing.T) {

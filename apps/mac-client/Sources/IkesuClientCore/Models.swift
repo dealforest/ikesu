@@ -461,16 +461,23 @@ public struct ActiveClientViewResolver {
     }
 }
 
+public enum BrowserScope: String, Codable {
+    case space, tab
+}
+
 public struct BrowserTabContext: Equatable, Hashable {
     public let workspaceID: String
     public let workspaceLabel: String
     public let tabID: String
 
+    public let scope: BrowserScope
+
     public var key: String {
-        tabID.isEmpty ? workspaceID : "\(workspaceID)::\(tabID)"
+        scope == .space || tabID.isEmpty ? workspaceID : "\(workspaceID)::\(tabID)"
     }
 
-    public init(workspaceID: String, workspaceLabel: String, tabID: String) {
+    public init(workspaceID: String, workspaceLabel: String, tabID: String, scope: BrowserScope = .space) {
+        self.scope = scope
         self.workspaceID = workspaceID
         self.workspaceLabel = workspaceLabel
         self.tabID = tabID

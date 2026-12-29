@@ -44,7 +44,7 @@ struct VoiceButton: View {
             if showsMessage, let message = shownMessage {
                 Text(message)
                     .font(.footnote)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Color.danger)
                     .textSelection(.enabled)
             }
         }

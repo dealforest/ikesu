@@ -23,7 +23,8 @@ type ApprovalField struct {
 	Value string `json:"value"`
 }
 
-// ApprovalRange marks the target_command prefix inside approval_command.
+// ApprovalRange marks the target_command prefix inside approval_command
+// in UTF-16 code units (matching NSString/NSRange in the Mac dialog).
 type ApprovalRange struct {
 	Start  int `json:"start"`
 	Length int `json:"length"`
@@ -77,7 +78,6 @@ type DialogSpec struct {
 	Machine               string            `json:"machine"`
 	Title                 string            `json:"title"`
 	Body                  string            `json:"body"`
-	DisplayBody           string            `json:"display_body,omitempty"`
 	QuestionLabel         string            `json:"question_label"`
 	Details               []DetailField     `json:"details"`
 	Options               []SpecOption      `json:"options"`

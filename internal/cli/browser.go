@@ -20,6 +20,7 @@ import (
 const browserHelp = `ikesu browser commands:
   ikesu browser open [<url-or-path>] [--side left|right|swap] [--workspace <id>]
   ikesu browser close [--workspace <id>]
+  ikesu browser sync open|close --workspace <id>  (report layout without controlling other windows)
   ikesu browser side <left|right|swap> [--workspace <id>]
   ikesu browser url <url-or-path> [--workspace <id>]
   ikesu browser reload [--workspace <id>]
@@ -101,6 +102,13 @@ func (r *runner) browserCLI(args []string) int {
 		}
 		method := "browser." + args[0]
 		return r.printResult("cli:browser:"+args[0], method, p)
+
+	case "sync":
+		if len(args) != 4 || (args[1] != "open" && args[1] != "close") || args[2] != "--workspace" || strings.TrimSpace(args[3]) == "" {
+			return usageErr(r, browserHelp)
+		}
+		open := args[1] == "open"
+		return r.printResult("cli:browser:sync", api.MethodBrowserSync, api.BrowserCommandParams{WorkspaceID: args[3], Open: &open})
 
 	case "side":
 		p := api.BrowserCommandParams{}

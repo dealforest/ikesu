@@ -11,8 +11,6 @@ import (
 	sqlite3 "github.com/ncruces/go-sqlite3"
 )
 
-func accept(*Store) error { return nil }
-
 // quickReopen makes the waits of EnsureOpen short enough to test.
 func quickReopen(t *testing.T, pause time.Duration) {
 	t.Helper()
@@ -33,7 +31,7 @@ func TestStoreOpensOnTheNextUseAfterALock(t *testing.T) {
 	if err := other.Exec("CREATE TABLE other(x); BEGIN EXCLUSIVE"); err != nil {
 		t.Fatal(err)
 	}
-	s := Later(path, accept)
+	s := Later(path)
 	defer s.Close()
 	for range 2 {
 		if err := s.EnsureOpen(); !errors.Is(err, sqlite3.BUSY) || s.Opened() {
@@ -61,7 +59,7 @@ func TestStoreIsOpenedByOneOfManyCallers(t *testing.T) {
 	if err := os.Mkdir(path, 0o755); err != nil { // cannot be opened as a file
 		t.Fatal(err)
 	}
-	s := Later(path, accept)
+	s := Later(path)
 	defer s.Close()
 	if err := s.EnsureOpen(); err == nil {
 		t.Fatal("opened a folder")
@@ -96,7 +94,7 @@ func TestStoreDoesNotRetryAtOnceNorAfterClose(t *testing.T) {
 	if err := os.Mkdir(path, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	s := Later(path, accept)
+	s := Later(path)
 	first := s.EnsureOpen()
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
@@ -115,25 +113,6 @@ func TestStoreDoesNotRetryAtOnceNorAfterClose(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("the database is created after the server closed it")
-	}
-}
-
-// A check that refuses only for a moment is asked again by the very next use.
-func TestStoreAsksAgainAtOnceAfterNotYet(t *testing.T) {
-	quickReopen(t, time.Hour)
-	asked := 0
-	s := Later(filepath.Join(t.TempDir(), "ikesu.db"), func(*Store) error {
-		if asked++; asked == 1 {
-			return ErrNotYet
-		}
-		return nil
-	})
-	defer s.Close()
-	if err := s.EnsureOpen(); !errors.Is(err, ErrNotYet) || s.Opened() {
-		t.Fatalf("opened too early: %v", err)
-	}
-	if err := s.EnsureOpen(); err != nil || asked != 2 {
-		t.Fatalf("asked %d times: %v", asked, err)
 	}
 }
 

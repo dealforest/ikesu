@@ -259,13 +259,17 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
     return entries.first(where: { $0.key == selectedKey })?.controller
   }
 
-  override init() {
-    panel = KeyPanel(
+  convenience override init() {
+    self.init(panel: KeyPanel(
       contentRect: NSRect(x: 0, y: 0, width: Look.width + DecisionInboxWindow.sidebarWidth, height: Look.width * 0.65),
-      styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
+      styleMask: [.titled, .closable, .resizable],
       backing: .buffered,
       defer: false
-    )
+    ))
+  }
+
+  init(panel: KeyPanel) {
+    self.panel = panel
     super.init()
     panel.delegate = self
     panel.isReleasedWhenClosed = false
@@ -273,7 +277,7 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
     panel.hidesOnDeactivate = false
     panel.isFloatingPanel = false
     panel.becomesKeyOnlyIfNeeded = false
-    panel.collectionBehavior = [.moveToActiveSpace]
+    panel.collectionBehavior = [.moveToActiveSpace, .managed]
     panel.minSize = NSSize(width: 720 + DecisionInboxWindow.sidebarWidth, height: 340)
     buildLayout()
     buildListToggle()
@@ -479,22 +483,23 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
 
     if wasEmpty || !panel.isVisible {
       sizeAndPositionIfNeeded(for: selectedController ?? controller)
-      if let placement {
+      if bringToFront {
+        panel.raiseAndFocus()
+      } else if let placement {
         if let behind = placement.behind {
+          panel.disableNonActivating()
           panel.order(.below, relativeTo: behind)
         } else {
-          panel.orderFrontRegardless()
-          panel.makeKey()
+          panel.presentInFrontWithoutActivating()
         }
-      } else if controller.spec.present_in_background == true && !bringToFront {
+      } else if controller.spec.present_in_background == true {
+        panel.disableNonActivating()
         panel.orderBack(nil)
       } else {
-        panel.orderFrontRegardless()
-        panel.makeKey()
+        panel.presentInFrontWithoutActivating()
       }
     } else if bringToFront {
-      panel.orderFrontRegardless()
-      panel.makeKey()
+      panel.raiseAndFocus()
     }
   }
 
@@ -558,8 +563,7 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
     if !panel.isVisible, let current = selectedController {
       sizeAndPositionIfNeeded(for: current)
     }
-    panel.orderFrontRegardless()
-    panel.makeKey()
+    panel.raiseAndFocus()
   }
 
   func handleKey(_ event: NSEvent) -> NSEvent? {
@@ -603,6 +607,21 @@ final class DecisionInboxWindow: NSObject, NSWindowDelegate {
       panel.orderOut(nil)
     }
     return false
+  }
+
+  func windowDidBecomeKey(_ notification: Notification) {
+    guard (notification.object as? NSWindow) === panel else { return }
+    panel.orderFrontIfActive()
+  }
+
+  func windowDidBecomeMain(_ notification: Notification) {
+    guard (notification.object as? NSWindow) === panel else { return }
+    panel.orderFrontIfActive()
+  }
+
+  func windowDidResignKey(_ notification: Notification) {
+    guard (notification.object as? NSWindow) === panel else { return }
+    panel.disableNonActivating()
   }
 
   private func mountDetail(_ controller: DialogController) {

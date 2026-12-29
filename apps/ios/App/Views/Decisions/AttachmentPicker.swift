@@ -64,7 +64,7 @@ struct AttachmentSection: View {
             if let error = detail.attachmentError {
                 Text(error)
                     .font(.footnote)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Color.danger)
             }
         }
         .onAppear {

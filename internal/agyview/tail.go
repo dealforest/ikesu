@@ -11,6 +11,9 @@ import (
 // effort, sometimes after the mode ("auto · "), and may add parts such as "1 task(s) · /tasks".
 // Narrow panes may leave only a single space or a " · " separator after "esc to cancel".
 var status = regexp.MustCompile(`^esc to cancel(?:\s+\S.*)?$`)
+var queuedStatus = regexp.MustCompile(`^Press \S+ to edit queued messages(?:\s+\S.*)?$`)
+var idleStatus = regexp.MustCompile(`^\? for shortcuts(?:\s+\S.*)?$`)
+var taskRow = regexp.MustCompile(`^● \[[0-9]{2}:[0-9]{2}:[0-9]{2}\] \S`)
 
 // Quota rows under the status row. Observed forms (agy 1.5.x):
 //   - one row "Gemini 5h 3% (2h39m) · wk 6% (6d16h) │ Claude/GPT 5h 0% (<1m) · wk 50% (1d22h)",
@@ -142,15 +145,28 @@ func quotaPartCut(part string) bool {
 	return false
 }
 
-// Tail accepts only the observed cancel/status line and the optional quota rows.
+// Tail accepts only the observed status row ("esc to cancel" or agy's
+// queued-messages hint) and the optional quota rows below an agy Ask footer.
 func Tail(lines []string) bool {
+	return tailWithStatus(lines, true, false)
+}
+
+func cancelTail(lines []string) bool {
+	return tailWithStatus(lines, false, false)
+}
+
+func inputBoxTail(lines []string) bool {
+	return tailWithStatus(lines, true, true)
+}
+
+func tailWithStatus(lines []string, allowQueued, allowIdle bool) bool {
 	seenStatus, quotaRows := false, 0
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
-		if !seenStatus && status.MatchString(line) {
+		if !seenStatus && (status.MatchString(line) || allowQueued && queuedStatus.MatchString(line) || allowIdle && idleStatus.MatchString(line)) {
 			seenStatus = true
 			continue
 		}
@@ -198,43 +214,64 @@ func hasBrokenQuestionHeader(lines []string) bool {
 // HasWriteInOptionBlock checks whether lines end (ignoring trailing blanks) with a valid
 // consecutive agy 1..N option block ending in "N. Write-in...", returning the start row index.
 func HasWriteInOptionBlock(lines []string) (int, bool) {
+	optStart, firstID, _, ok := HasClippedWriteInOptionBlock(lines)
+	if !ok || firstID != 1 {
+		return 0, false
+	}
+	return optStart, true
+}
+
+// HasClippedWriteInOptionBlock checks whether lines end (ignoring trailing blanks) with
+// a valid agy option block ending in "N. Write-in..." (N >= 2). When 1..N are all present,
+// firstID is 1 and exactly one row must carry the cursor. When a narrow viewport clipped
+// option 1..k-1 off the top edge, it accepts k..N (firstID >= 2) only if the block starts
+// at row 0 with no preceding prose, blank lines, or prompt boundaries, and at most one
+// cursor is visible.
+func HasClippedWriteInOptionBlock(lines []string) (optStart, firstID, total int, ok bool) {
 	lastIdx := len(lines) - 1
 	for lastIdx >= 0 && strings.TrimSpace(lines[lastIdx]) == "" {
 		lastIdx--
 	}
-	if lastIdx < 1 {
-		return 0, false
+	if lastIdx < 0 {
+		return 0, 0, 0, false
 	}
 	lastMatch := OptionRow.FindStringSubmatch(lines[lastIdx])
 	if lastMatch == nil || strings.TrimSpace(lastMatch[3]) != "Write-in..." {
-		return 0, false
+		return 0, 0, 0, false
 	}
 	total, err := strconv.Atoi(lastMatch[2])
 	if err != nil || total < 2 {
-		return 0, false
+		return 0, 0, 0, false
 	}
 	expected := total - 1
-	optStart := -1
+	optStart = lastIdx
 	for i := lastIdx - 1; i >= 0; i-- {
 		line := lines[i]
 		trim := strings.TrimSpace(line)
 		if trim == "" || isPromptBoundary(trim) {
-			return 0, false
+			return 0, 0, 0, false
 		}
 		if m := OptionRow.FindStringSubmatch(line); m != nil {
 			n, err := strconv.Atoi(m[2])
 			if err != nil || n != expected {
-				return 0, false
+				return 0, 0, 0, false
 			}
+			optStart = i
 			expected--
 			if expected == 0 {
-				optStart = i
 				break
 			}
 		}
 	}
-	if optStart < 0 {
-		return 0, false
+	if expected == 0 {
+		firstID = 1
+	} else {
+		// Partial k..N block is valid only when option k sits at the very top of
+		// the slice (no unrelated prose above it).
+		if optStart != 0 {
+			return 0, 0, 0, false
+		}
+		firstID = expected + 1
 	}
 	selected := 0
 	seenWriteIn := false
@@ -248,21 +285,27 @@ func HasWriteInOptionBlock(lines []string) (int, bool) {
 		}
 		val := strings.TrimSpace(m[3])
 		if val == "" || optionCheckbox.MatchString(val) {
-			return 0, false
+			return 0, 0, 0, false
 		}
 		if val == "Write-in..." {
 			if seenWriteIn {
-				return 0, false
+				return 0, 0, 0, false
 			}
 			seenWriteIn = true
 		} else if seenWriteIn {
-			return 0, false
+			return 0, 0, 0, false
 		}
 	}
-	if selected != 1 || !seenWriteIn {
-		return 0, false
+	if !seenWriteIn {
+		return 0, 0, 0, false
 	}
-	return optStart, true
+	if firstID == 1 && selected != 1 {
+		return 0, 0, 0, false
+	}
+	if firstID > 1 && selected > 1 {
+		return 0, 0, 0, false
+	}
+	return optStart, firstID, total, true
 }
 
 // ShortFooter is the footer of a lone question on a choice: "enter Select" with
@@ -293,7 +336,7 @@ func HasCurrentFooter(lines []string) bool {
 			if hasBrokenQuestionHeader(above) {
 				return false
 			}
-			_, ok := HasWriteInOptionBlock(above)
+			_, _, _, ok := HasClippedWriteInOptionBlock(above)
 			return ok
 		}
 	}
@@ -335,9 +378,101 @@ func HasCancelTail(lines []string) bool {
 		if t == "" {
 			continue
 		}
-		if strings.HasPrefix(t, "───") && strings.Trim(t, "─") == "" {
-			return Tail(lines[i+1:])
+		if isLongRule(t) {
+			return cancelTail(lines[i+1:])
 		}
 	}
 	return false
+}
+
+func isLongRule(trim string) bool {
+	return strings.HasPrefix(trim, "───") && strings.Trim(trim, "─") == ""
+}
+
+func isPromptLead(trim string) bool {
+	return trim == ">" || strings.HasPrefix(trim, "> ")
+}
+
+func isTaskPanelBlock(lines []string) bool {
+	seenTask := false
+	for _, line := range lines {
+		trim := strings.TrimSpace(line)
+		if trim == "" {
+			continue
+		}
+		if isPromptBoundary(trim) || isPromptLead(trim) {
+			return false
+		}
+		if taskRow.MatchString(trim) {
+			seenTask = true
+			continue
+		}
+		if !seenTask {
+			return false
+		}
+	}
+	return seenTask
+}
+
+// HasInputBox reports whether lines show agy's active text input box (with an
+// optional task panel between the input box and the bottom status row). Any
+// ask/multi-select/write-in/permission/unreadable screen returns false so mail
+// delivery waits until the input box returns.
+func HasInputBox(lines []string) bool {
+	lastRule := -1
+	for i := len(lines) - 1; i >= 0; i-- {
+		if isLongRule(strings.TrimSpace(lines[i])) {
+			lastRule = i
+			break
+		}
+	}
+	if lastRule < 1 || !inputBoxTail(lines[lastRule+1:]) {
+		return false
+	}
+	inputBottom := lastRule
+	prevRule := -1
+	for i := inputBottom - 1; i >= 0; i-- {
+		if isLongRule(strings.TrimSpace(lines[i])) {
+			prevRule = i
+			break
+		}
+	}
+	if prevRule >= 0 && isTaskPanelBlock(lines[prevRule+1:inputBottom]) {
+		inputBottom = prevRule
+		prevRule = -1
+		for i := inputBottom - 1; i >= 0; i-- {
+			if isLongRule(strings.TrimSpace(lines[i])) {
+				prevRule = i
+				break
+			}
+		}
+	}
+	var body []string
+	if prevRule >= 0 {
+		body = lines[prevRule+1 : inputBottom]
+	} else {
+		// Ultra-narrow pane (e.g. 4 rows) where only the top rule scrolled off
+		// the viewport: require row 0 itself to start the ">" prompt line.
+		if !isPromptLead(strings.TrimSpace(lines[0])) {
+			return false
+		}
+		body = lines[:inputBottom]
+	}
+	seenPrompt := false
+	for _, line := range body {
+		trim := strings.TrimSpace(line)
+		if trim == "" {
+			continue
+		}
+		if strings.Contains(trim, "↑/↓ Navigate") || strings.Contains(trim, "esc Back") {
+			return false
+		}
+		if !seenPrompt {
+			if !isPromptLead(trim) {
+				return false
+			}
+			seenPrompt = true
+		}
+	}
+	return seenPrompt
 }
