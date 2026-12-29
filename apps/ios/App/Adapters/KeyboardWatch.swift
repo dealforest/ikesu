@@ -21,7 +21,9 @@ import UIKit
             MainActor.assumeIsolated {
                 let frame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect) ?? .zero
                 let bounds = (note.object as? UIScreen)?.bounds ?? screenBounds()
-                self?.onScreen = Self.isShown(frame: frame, in: bounds)
+                // 別のアプリ（iPad の分割表示など）のキーボードは、この窓の入力ではない。値が無い時は、今までどおり自分の物とみなす
+                let local = (note.userInfo?[UIResponder.keyboardIsLocalUserInfoKey] as? Bool) ?? true
+                self?.onScreen = local && Self.isShown(frame: frame, in: bounds)
             }
         }
         tokens.append(center.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main, using: handler))

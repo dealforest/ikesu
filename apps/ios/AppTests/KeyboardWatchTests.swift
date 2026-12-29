@@ -83,6 +83,36 @@ import UIKit
         XCTAssertTrue(watch.onScreen, "横の枠は、横の画面に重なって出ている")
     }
 
+    /// 別のアプリ（分割表示の隣など）のキーボードは、この窓の入力ではない: 画面に重なって出ていても、出ていない
+    func testOtherAppsKeyboardIsNotThisWindowsInput() {
+        let center = NotificationCenter()
+        let watch = KeyboardWatch()
+        let fullScreen = screen
+        watch.start(center: center, screenBounds: { fullScreen })
+        defer { watch.stop() }
+        center.post(name: UIResponder.keyboardWillShowNotification, object: nil,
+                    userInfo: [UIResponder.keyboardFrameEndUserInfoKey: CGRect(x: 0, y: 538, width: 402, height: 336),
+                               UIResponder.keyboardIsLocalUserInfoKey: false])
+        XCTAssertFalse(watch.onScreen, "別のアプリのキーボードは、この窓の「出ている」にしない")
+    }
+
+    /// この窓のキーボードは、今までどおり「出ている」（local が true・値が無い時の両方）
+    func testLocalKeyboardIsShownWithOrWithoutTheFlag() {
+        let center = NotificationCenter()
+        let watch = KeyboardWatch()
+        let fullScreen = screen
+        watch.start(center: center, screenBounds: { fullScreen })
+        defer { watch.stop() }
+        center.post(name: UIResponder.keyboardWillShowNotification, object: nil,
+                    userInfo: [UIResponder.keyboardFrameEndUserInfoKey: CGRect(x: 0, y: 538, width: 402, height: 336),
+                               UIResponder.keyboardIsLocalUserInfoKey: true])
+        XCTAssertTrue(watch.onScreen)
+        center.post(name: UIResponder.keyboardWillHideNotification, object: nil)
+        center.post(name: UIResponder.keyboardWillShowNotification, object: nil,
+                    userInfo: [UIResponder.keyboardFrameEndUserInfoKey: CGRect(x: 0, y: 538, width: 402, height: 336)])
+        XCTAssertTrue(watch.onScreen, "値が無い知らせは、今までどおりこの窓の物とみなす")
+    }
+
     /// 止めた後は、値を残さない（消えた画面の「出ている」を、次に出た時に持ち越さない）
     func testStopClearsTheValue() {
         let center = NotificationCenter()
