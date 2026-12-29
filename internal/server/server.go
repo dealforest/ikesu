@@ -153,6 +153,7 @@ type Server struct {
 	pluginOperationsMu  sync.Mutex
 	pluginWatcher       *filewatch.Watcher
 	pluginWatchPaths    []string
+	pluginManifestErrs  map[string]string
 	pluginRefresh       chan struct{}
 	pluginRefreshDone   chan struct{}
 	pluginStop          chan struct{}
