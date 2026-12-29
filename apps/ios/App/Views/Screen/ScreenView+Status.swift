@@ -60,7 +60,7 @@ extension ScreenView {
     @ViewBuilder private func upperLine(lines: Int) -> some View {
         if VoiceButton.shownPartial(voice, owner: voiceOwner) != nil {
             partialLine
-        } else {
+        } else if voice.owner != voiceOwner || voice.state == .idle {   // 録音中（この PC の持ち主）は、前に足した文を出さない（途中の文字が来るまで・空に戻った時も）
             spokenLine(lines: lines)
         }
     }

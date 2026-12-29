@@ -124,6 +124,37 @@ import IkesuLink
         }
     }
 
+    /// 次の録音を始めたら、途中の文字がまだ来ない間は、前に足した全文を出さない
+    func testPreviousSpokenTextIsHiddenAsSoonAsRecordingStarts() async throws {
+        models.input.restore(String(repeating: "長い声の文", count: 12))
+        try await mount()
+        _ = await testMarkAppears("mark.screen.voice.spoken", in: window)
+        models.voice.startForScreen(restoreToInputLine: { _ in })
+        let recording = await settle { models.voice.state == .recording }
+        XCTAssertTrue(recording, "前提: 録音が始まった")
+        let gone = await testMarkDisappears("mark.screen.voice.spoken", in: window)
+        XCTAssertTrue(gone, "途中の文字が来る前に、前の全文を出さない")
+        models.voice.cancel()
+    }
+
+    /// 途中の文字が空に戻った時も、前の全文は出さない（録音の中）
+    func testPreviousSpokenTextStaysHiddenWhenPartialGoesBackToEmpty() async throws {
+        models.input.restore(String(repeating: "長い声の文", count: 12))
+        try await mount()
+        _ = await testMarkAppears("mark.screen.voice.spoken", in: window)
+        models.voice.startForScreen(restoreToInputLine: { _ in })
+        let recording = await settle { models.voice.state == .recording }
+        XCTAssertTrue(recording, "前提: 録音が始まった")
+        world.speech.partial("途中")
+        _ = await testMarkAppears("mark.screen.voice.partial", in: window)
+        world.speech.partial("")
+        let partialGone = await testMarkDisappears("mark.screen.voice.partial", in: window)
+        XCTAssertTrue(partialGone, "前提: 途中の文字が空に戻った")
+        let gone = await testMarkDisappears("mark.screen.voice.spoken", in: window)
+        XCTAssertTrue(gone, "録音の中は、空に戻っても前の全文を出さない")
+        models.voice.cancel()
+    }
+
     /// 録音を始めて途中の文字が出ると、全文の目印は替わる（途中の文字が先）
     func testRecordingShowsThePartialTextInPlaceOfTheSpokenText() async throws {
         models.input.restore(String(repeating: "長い声の文", count: 12))
