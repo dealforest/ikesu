@@ -33,6 +33,8 @@ struct ScreenView: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.verticalSizeClass) private var height
     @FocusState var inputFocused: Bool
+    /// 画面のキーボードが出ているか（ただ1つの判定。中身を送る画面と、端末のスクロールが読む）
+    @State private var keyboard = KeyboardWatch()
     /// 入力欄の実際の幅（声で足した全文が入り切るか）。InputLineView が知らせる
     @State var inputWidth: CGFloat = 0
     /// 文字の大きさ（状態の重ねが、欄と同じ段階で声の全文を測るため。欄の clamp は ScreenView+Status の中で掛ける）
@@ -129,6 +131,9 @@ struct ScreenView: View {
             .onChange(of: phase) { _, now in
                 waits.phaseChanged(to: now)
             }
+            .onAppear { keyboard.start() }
+            .onDisappear { keyboard.stop() }
+            .environment(\.keyboardOnScreen, keyboard.onScreen)
     }
 
     // MARK: 組み立て（body を短く分ける）

@@ -111,7 +111,7 @@ struct DecisionDetailView: View {
                 }
                 .padding()
             }
-            .scrollDismissesKeyboard(.interactively)
+            .dismissesKeyboardOnScroll()
             .onChange(of: failureTarget) { _, new in     // 失敗の文が出た時と、押し直して止めた時（文が同じでも回数が変わる）に、そこまで動かす。文が消えた・鍵がかかった時（nil）は動かさない
                 guard new != nil else { return }
                 scroll(proxy, to: "decisions.failure", anchor: .bottom)
@@ -380,6 +380,7 @@ struct DecisionDetailView: View {
             Text("コメントを入力").font(.footnote).foregroundStyle(.secondary)
             TextEditor(text: commentBinding)
                 .scrollContentBackground(.hidden)   // 既定の背景は、iPhone のシートの中では地と同じ色になり、欄が見えない
+                .scrollDismissesKeyboard(.interactively)   // 欄の中を送っても閉じない（長いコメントを書いている途中で閉じない）
                 .frame(minHeight: 96)
                 .padding(4)
                 .background(Color(.tertiarySystemFill), in: .rect(cornerRadius: 8))
