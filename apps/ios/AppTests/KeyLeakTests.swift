@@ -56,6 +56,10 @@ import IkesuProtocol
 
     override func tearDown() async throws {
         window?.isHidden = true
+        // 隠した窓に出しっぱなしで残った画面（前の試験の選ぶ画面・ビューア）は、次の試験の「窓に出ているか」に入らないように外す
+        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+            for hidden in scene.windows where hidden.isHidden { hidden.rootViewController?.dismiss(animated: false) }
+        }
         window = nil
         models = nil
         terminal = nil
@@ -365,20 +369,27 @@ import IkesuProtocol
     /// 壊れた画像をビューアで開く（PC A から取った物。読めないので、ビューアは文だけを出す）。出ている事は、文の目印で確かめる
     /// markToo: false は、メニューの下でビューアの文が隠れる時に、内容（hasContent）だけを待つ
     private func openBrokenViewer(markToo: Bool = true) async throws {
-        let broken = Data("this is not a png".utf8)
-        guard app.media.open(source: "a", locator: .path("/i"), kind: .image, name: "bad.png", decisionId: nil) else {
+        try await openViewerImage(Data("this is not a png".utf8), name: "bad.png", markToo: markToo)
+    }
+
+    /// PC A から画像を取って開く（本物の取得の道）。bytes が画像なら、ビューアは画像を全画面で出す。読めない物なら、文だけを出す
+    private func openViewerImage(_ bytes: Data, name: String, markToo: Bool = true) async throws {
+        guard app.media.open(source: "a", locator: .path("/i"), kind: .image, name: name, decisionId: nil) else {
             throw FakeFailure()
         }
         guard let sent = pcA.sent.last(where: { $0["type"]?.stringValue == "media_fetch" }),
               let rid = sent["request_id"]?.stringValue else { throw FakeFailure() }
-        pcA.emit(.message(jmsg("media_meta", ["request_id": .string(rid), "kind": .string("image"), "size": .int(Int64(broken.count)),
-                                              "mime": .string("image/png"), "name": .string("bad.png")])))
-        pcA.emit(.message(jmsg("media_chunk", ["request_id": .string(rid), "index": .int(0), "data": .string(broken.base64EncodedString())])))
-        let sha = SHA256.hash(data: broken).map { String(format: "%02x", $0) }.joined()
+        pcA.emit(.message(jmsg("media_meta", ["request_id": .string(rid), "kind": .string("image"), "size": .int(Int64(bytes.count)),
+                                              "mime": .string("image/png"), "name": .string(name)])))
+        pcA.emit(.message(jmsg("media_chunk", ["request_id": .string(rid), "index": .int(0), "data": .string(bytes.base64EncodedString())])))
+        let sha = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
         pcA.emit(.message(jmsg("media_end", ["request_id": .string(rid), "sha256": .string(sha)])))
         try await waitFor { self.models.viewer.hasContent }
-        if markToo { try await waitFor { self.hasMark("mark.viewer.message") } }
+        if markToo { try await waitFor { self.hasMark("mark.viewer.message") } }   // 文だけの時の目印
     }
+
+    /// 1x1 の PNG（AdaptiveLayoutTests の pngBytes と同じ物）。全画面のビューアで、画像として出る
+    private let validPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")!
 
     /// ビューアが出ている（取得が終わった）時に、写真を選ぶ依頼が取り出されない。順: メニューの中身が出る → 取得を終える（ビューアの内容が入る）→ 写真を選ぶ → メニューが閉じる。
     /// 選ぶ画面は出ず、ビューアを閉じた後も出ず、閉じた後の1打が A に1通届く（直す前（3a）は、閉じた後に選ぶ画面がビューアの上へ出た）
@@ -1365,6 +1376,84 @@ import IkesuProtocol
         return nil
     }
 
+    // MARK: 前に出ている物（外から開く入口の「前に出ている物」・番号 3 の残り）。本物の道で出す
+
+    /// 条件が成り立つまで、最大3秒、20ms ごとに状態を見る（画面の出し入れは時間がかかる。決まった時間の sleep は使わない）
+    private func untilTrue(_ cond: () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !cond() {
+            if ContinuousClock.now >= deadline { return false }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return true
+    }
+
+    /// 窓に出ている写真の選ぶ画面（どの窓の鎖にあっても）
+    private func presentedPickerViewController() -> PHPickerViewController? {
+        everyResponder().first { $0 is PHPickerViewController } as? PHPickerViewController
+    }
+
+    /// E14（選ぶ画面）: 長押しから「写真を送る」を選んだ直後（メニューが閉じ切るまでの待ち）も、選ぶ画面が出ている間も、前に出ている物。
+    /// 取り消す（写真の画面のキャンセル = 空の選び・デリゲートに返る）と、数えない
+    func testE14_pickWaitAndPickerCountAsFrontBusyUntilCancelled() async throws {
+        let cover = try mountForTest(Color.clear)
+        defer { cover.isHidden = true }
+        XCTAssertFalse(models.frontBusy, "（前提）何も出ていない時は、false")
+        await startLongPressPhoto()
+        XCTAssertTrue(models.frontBusy, "写真を送るを選んだ直後（待ち・メニューが閉じ切る前）は、前に出ている物")
+        let shown = await untilTrue { self.pickerIsPresented() }
+        XCTAssertTrue(shown, "（前提）写真の選ぶ画面が出た")
+        XCTAssertTrue(models.frontBusy, "選ぶ画面が出ている間は、前に出ている物")
+        XCTAssertTrue(FrontSurface.presenting(besides: cover), "窓にも出ている（FrontSurface が見つける）")
+        let picker = try XCTUnwrap(presentedPickerViewController())
+        picker.delegate?.picker(picker, didFinishPicking: [])   // 取り消す
+        let gone = await untilTrue { !self.models.frontBusy }
+        XCTAssertTrue(gone, "取り消したら、数えない")
+        let surfaceGone = await untilTrue { !FrontSurface.presenting(besides: cover) }
+        XCTAssertTrue(surfaceGone, "閉じ終わったら、窓にも出ていない")
+    }
+
+    /// E14（ビューアの知らせ・文だけ）: 開けなかった理由の文だけが出ている時も、前に出ている物。閉じると数えない
+    func testE14_viewerNoticeTextCountsUntilClosed() async throws {
+        try await openBrokenViewer()
+        XCTAssertTrue(models.frontBusy, "開けなかった文が出ている間は、前に出ている物")
+        models.viewer.close()
+        let gone = await untilTrue { !self.models.frontBusy }
+        XCTAssertTrue(gone, "閉じたら、数えない")
+    }
+
+    /// E15（全画面のビューア）: 本物の取得の道で画像を開くと、全画面のビューアが出る（前に出ている物）。
+    /// 出した時・閉じる操作の直後（状態は閉じている）・閉じ終わった後（窓にも出ていない）の3点を見る
+    func testE15_fullScreenViewerCountsUntilItIsClosed() async throws {
+        let cover = try mountForTest(Color.clear)
+        defer { cover.isHidden = true }
+        try await openViewerImage(validPNG, name: "a.png", markToo: false)
+        let opened = await untilTrue { if case .image? = self.models.viewer.presented { return true }; return false }
+        XCTAssertTrue(opened, "（前提）画像が、ビューアとして開いた")
+        XCTAssertTrue(models.frontBusy, "全画面のビューアが出ている間は、前に出ている物")
+        let shown = await untilTrue { FrontSurface.presenting(besides: cover) }
+        XCTAssertTrue(shown, "窓に全画面のビューアが出ている（FrontSurface が見つける）")
+        models.viewer.close()   // 閉じる（ビューアの閉じるボタンと同じ入口）
+        XCTAssertFalse(models.viewer.hasContent, "閉じる操作の直後は、ビューアの内容が無い")
+        XCTAssertTrue(FrontSurface.presenting(besides: cover), "閉じかけの間も、窓に出ている（閉じ終わるまで前に出ている物）")
+        app.requestDecisionsFromOutside()   // 閉じかけに来た外から開く要求は、一覧を出さない
+        XCTAssertFalse(app.ui.showDecisions, "閉じかけの間の外から開く要求で、一覧は出ない")
+        let gone = await untilTrue { !FrontSurface.presenting(besides: cover) && !self.models.frontBusy }
+        XCTAssertTrue(gone, "閉じ終わったら、窓にも前に出ている物も無い")
+    }
+
+    /// E14（ペインの文字）: 長押し → 「ペインの文字をコピー」で、ペインの文字の画面が出ている間は前に出ている物。閉じると数えない
+    func testE14_paneTextCountsUntilClosed() async throws {
+        models.touch.longPress(col: 1, row: 1)
+        _ = await testMarkAppears("mark.screen.shortSheet", in: window)
+        models.touch.choose(.paneText)
+        let paneUp = await testMarkAppears("mark.screen.paneText", in: window)
+        XCTAssertNotNil(paneUp, "（前提）ペインの文字の中身が出ている")
+        XCTAssertTrue(models.frontBusy, "ペインの文字が出ている間は、前に出ている物")
+        models.touch.closePaneText()   // 閉じる（シートの閉じるボタンと同じ入口）
+        let gone = await untilTrue { !self.models.frontBusy }
+        XCTAssertTrue(gone, "閉じたら、数えない")
+    }
 
     /// 目次が出る判断待ち（注意・選択肢・コメント。部品は8つ以上）。PC A から届く
     private func outlineDecision(_ id: String) -> JSONValue {
@@ -1441,4 +1530,72 @@ import IkesuProtocol
         try await checkOutlineButton(.editingEnded, "編集を終えた直後")
     }
 
+    // MARK: 10分後（番号 7）の V6: 外付けのキーで、「10分後」は動かない
+
+    /// V6: 端末を選んでいる・欄を編集している・欄を閉じた直後、の3つで、外付けの Space・Return・a を渡す（押したままは偽の時計で進める）。
+    /// 前提として「10分後」が押せる（canRemind）ことを先に確かめる。押せる時は、押せば必ず予約の準備（prepare）が呼ばれるので、prepare が0回なら、ボタンは1回も押されていない
+    func testV6RemindButtonGetsNoSpaceReturnOrAWhileTerminalOrEditing() async throws {
+        widthBox.width = .regular   // 広い幅: 詳細は端末と並ぶ（欄の編集が、詳細の外で行える）
+        pcA.emit(.message(jmsg("snapshot", ["decisions": .array([decisionJSON("d0")])])))
+        try await waitFor { self.app.store.items.count == 1 }
+        models.panel.bellTapped()   // 1件で詳細が直に開く
+        let shown = await testMarkAppears("mark.decisions.remind", in: window)
+        XCTAssertNotNil(shown, "（前提）詳細の「10分後」が窓に出ている")
+        XCTAssertEqual(models.panel.detail?.canRemind, true, "（前提）「10分後」は押せる。押せば必ず prepare が呼ばれる状態")
+
+        /// 外付けのキーを1打ずつ、今の持ち主へ渡す。欄にカーソルがあれば、文字は欄へ入れ、Return は欄の確定の道へ送る（UIKit の押下の道を欄へ渡すと、試験の中で転送が回り続けて落ちる）。
+        /// 欄の外では、押したまま偽の時計を繰り返しの間隔ぶん進め、くり返しで届いた数を返す
+        func pressOneByOne(_ keys: [(String, UIKeyboardHIDUsage)] = [(" ", .keyboardSpacebar), ("a", .keyboardA)]) async -> Int {
+            var heldSent = 0
+            for (chars, usage) in keys {
+                if let field = firstResponder() as? UITextField {
+                    if chars == "\r" { field.sendActions(for: .editingDidEndOnExit) } else { field.insertText(chars) }
+                    await settle()
+                } else {
+                    let before = inputCount(pcA)
+                    let target = firstResponder() ?? frontmost()
+                    let press: Set<UIPress> = [FakeKeyPress(key: fakeKey(chars, usage: usage))]
+                    target?.pressesBegan(press, with: nil)
+                    await settle()
+                    for _ in 0..<4 {   // 押したまま、くり返しの間隔（0.35秒の後の0.05秒ごと）を越えて進める
+                        world.clock.advance(by: .seconds(KeyRepeat.delay))
+                        await settle()
+                    }
+                    target?.pressesEnded(press, with: nil)
+                    await settle()
+                    heldSent += inputCount(pcA) - before
+                }
+            }
+            return heldSent
+        }
+        /// 「10分後」が押された数（押せる時は、押すたびに予約の準備が呼ばれる）
+        func remindPresses() -> Int { world.reminders.calls.filter { $0 == "prepare" }.count }
+
+        // 1. 端末を選んでいる（setUp で選んだまま）。対照: 押したままのくり返しは PC へ届く（時計の進め方が効いている）
+        let sent0 = inputCount(pcA)
+        let held = await pressOneByOne()
+        XCTAssertGreaterThanOrEqual(held, 2, "（対照）押したままのくり返しが PC へ2通以上届く（届いた数 \(held)）")
+        XCTAssertGreaterThan(inputCount(pcA), sent0, "端末を選んでいる: 同じ打鍵は PC へ届く（キーの持ち主は画面）")
+        XCTAssertEqual(remindPresses(), 0, "端末を選んでいる: 外付けのキーで「10分後」が押されない")
+
+        // 2. 欄を編集している（カーソルが欄にある）
+        let field = try XCTUnwrap(findTextField(window), "欄がある")
+        window.makeKey()
+        XCTAssertTrue(field.becomeFirstResponder(), "（前提）欄にカーソルが入る")
+        try await waitFor { field.isFirstResponder }
+        let sentEditing = inputCount(pcA)
+        _ = await pressOneByOne([(" ", .keyboardSpacebar), ("a", .keyboardA)])   // 欄の文字
+        XCTAssertTrue(field.text?.hasSuffix(" a") == true, "欄を編集している: 空白と a は欄の文字として入る（欄の文字 \(field.text ?? "nil")）")
+        XCTAssertEqual(inputCount(pcA), sentEditing, "欄を編集している: 欄の打鍵は PC へ届かない")
+        XCTAssertEqual(remindPresses(), 0, "欄を編集している: 外付けのキーで「10分後」が押されない")
+        _ = await pressOneByOne([("\r", .keyboardReturnOrEnter)])   // 欄の Return は欄の確定の道。端末の入力欄の送信（PC へ行く）は、「10分後」へは行かない
+        XCTAssertGreaterThan(inputCount(pcA), sentEditing, "欄を編集している: Return は端末の入力欄の送信として PC へ届く")
+        XCTAssertEqual(remindPresses(), 0, "欄を編集している: Return でも「10分後」が押されない")
+
+        // 3. 欄を閉じた直後（カーソルは無く、端末も選んでいない）
+        XCTAssertTrue(field.resignFirstResponder(), "（前提）編集を終える")
+        _ = await pressOneByOne()
+        XCTAssertEqual(remindPresses(), 0, "欄を閉じた直後: 外付けのキーで「10分後」が押されない")
+        XCTAssertFalse(app.reminders.asking, "（対照）どの時も、聞いている状態にならない")
+    }
 }

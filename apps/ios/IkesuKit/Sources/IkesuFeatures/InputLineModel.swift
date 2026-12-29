@@ -20,6 +20,7 @@ import IkesuLink
     /// （自分で入れた文字を、利用者の打った文字として扱わない = 声から戻した c と、待っている CTRL で、Ctrl+C を送らない。入力欄が画面に無い間に戻した時も、同じ。両方の形を測った）
     /// stopped（上に物が出ている）の間は送らず、文字と修飾キーを残す（前に見た文字は newText にそろえる）
     public func changed(_ newText: String) {
+        if newText != previous { lastSpoken = nil }   // 利用者（や欄）が文字を変えた: 声で足した文字の全文は、もう今の欄の続きではない
         guard let app else { text = newText; previous = newText; return }
         guard !stopped, let inserted = Self.singleInsertion(of: previous, in: newText), inserted.value >= 0x20,
               !keys.pendingMods.isEmpty else {
@@ -70,6 +71,7 @@ import IkesuLink
         case .sent:
             text = ""
             previous = ""
+            lastSpoken = nil   // 送った: 欄は空になった
             compositionChanged(false)   // 送った後は、変換の文字も空の欄へ消えている。待っていた話した文字を、空の欄へ入れる
             if usesMods { _ = keys.takeMods() }
         case .held:
@@ -86,9 +88,11 @@ import IkesuLink
             held = (held ?? "") + spoken
             return
         }
-        text += spoken
-        previous = text
+        addSpoken(spoken)
     }
+
+    /// 声で足した文字の全文（欄に入り切らない時に、見せる物）。足した時に入れて、2回続けて足したらつなげる。文字を変えた・送った・PC を替えた時に消える
+    public private(set) var lastSpoken: String?
 
     /// 欄で変換中か（未確定の文字がある）。替える口は、compositionChanged の1つだけ
     public private(set) var composing = false
@@ -101,8 +105,16 @@ import IkesuLink
         composing = now
         guard !now, let spoken = held else { return }
         held = nil
+        addSpoken(spoken)
+    }
+
+    /// 声の文字を欄の末尾に足す（欄の文字と、前に見た文字と、声で足した全文をそろえる）
+    private func addSpoken(_ spoken: String) {
+        keys.cancelPendingSubmit()   // ⏎ を押している最中に、変換が決まって文が足されても、離した時に確かめていない文字を送らない
+        if text != previous { lastSpoken = nil }   // 欄が直接書き換えられていた（changed が来る前）: 前の声の全文は、もう欄の続きではない
         text += spoken
         previous = text
+        lastSpoken = (lastSpoken ?? "") + spoken
     }
 
     /// 外付けキーを押した知らせ。HardwareKeyMap.bytes が nil なら、**keys.hardwareStopped() を呼んで**（修飾キーだけを押した時も、前のくり返しは止まる）false（部品は super へ渡す）。通になれば keys.hardwareDown(usage:bytes:) を呼んで true（repeats は HardwareKeyMap.repeats(usage:mods:) の値）。**追加のキーで待っている修飾キー（keys.pendingMods）は付けず、外さない**（ExtraKeysModel.takeMods の上の表）
@@ -132,6 +144,7 @@ import IkesuLink
         text = ""
         previous = ""
         held = nil
+        lastSpoken = nil   // 前の PC で足した文字は、新しい PC の欄には続かない
         compositionChanged(false)   // 前の PC の文字は足さない（held を先に消してから）
     }
 

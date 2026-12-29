@@ -387,6 +387,22 @@ public enum AttachmentSlot: Equatable, Sendable {
         guard canLater, let d = currentDecision else { return }
         if app.answers.later(decision: d) { panel?.laterAccepted(self) }
     }
+    /// 「10分後」を押せるか。押した時と画面の `.disabled` が、この1つを見る。今の詳細で、鍵がかかっていず、回答済みでない。
+    /// 新しく予約するのは、今も一覧にある質問だけ（送信の後で一覧から消えた質問は、通信が切れていても予約しない）。予約済みの取り消しは、いつでもできる
+    /// 「あとで」の読み上げの補足。順に見ている間（この詳細が巡回の今の質問）は「次へ進みます」、それ以外は「一覧に戻ります」
+    public var laterHint: String {
+        if let t = panel?.tour, t.running, t.index < t.ids.count, t.ids[t.index] == decisionId { return "PC に伝えて次へ進みます" }
+        return "PC に伝えて一覧に戻ります"
+    }
+    public var canRemind: Bool {
+        isCurrent && !locked && status != .answered
+            && (app.store.ids.contains(decisionId) || app.reminders.isSet(for: decisionId))
+    }
+    /// 「10分後」。canRemind の時だけ。PC には何も送らない。詳細も閉じない
+    public func remindTapped() {
+        guard canRemind else { return }
+        app.reminders.toggle(.init(id: decisionId, source: source))
+    }
     /// メディアを開く（app.media.open に、この詳細の source・decisionId と、行の locator・kind・name を渡す）。false なら、知らせを出すだけ（開けるかの条件は MediaFetcher.open の1か所）。結果は app.media.state に出る
     public func fetch(row: MediaRow) {
         guard isCurrent else { return }   // 閉じた詳細から始めると、止める人がいない

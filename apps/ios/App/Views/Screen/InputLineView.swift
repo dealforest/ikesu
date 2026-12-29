@@ -20,6 +20,8 @@ struct InputLineView<Voice: View>: View {
     /// 上に物が出ている間（ScreenView の presenting）。Ctrl+Tab は、欄の onKeyPress の道でも送らない（欄にも入れない）
     var stopped = false
     var focus: FocusState<Bool>.Binding
+    /// 欄の実際の幅（声で足した全文が入り切るかを、ScreenView が決めるため）
+    var width: Binding<CGFloat>? = nil
     @ViewBuilder let voice: () -> Voice
 
     var body: some View {
@@ -63,6 +65,7 @@ struct InputLineView<Voice: View>: View {
         TextField(placeholder, text: $input.text)
             .textFieldStyle(.roundedBorder)
             .focused(focus)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width?.wrappedValue = $0 }
             .onChange(of: input.text) { _, newText in
                 input.changed(newText)
             }

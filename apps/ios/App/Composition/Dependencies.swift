@@ -91,6 +91,7 @@ enum Live {
         let policy = RelayURLPolicy()
         #endif
 
+        let reminders: any ReminderScheduling = LocalNotifications.shared
         return Dependencies(
             secrets: secrets,
             operateKey: operate,
@@ -103,6 +104,7 @@ enum Live {
             cover: cover,
             qr: qr,
             speech: speech,
+            reminders: reminders,
             links: LiveLinks(identity: identity, policy: policy),
             clock: ContinuousClock(),
             mediaRoot: files.mediaRoot,

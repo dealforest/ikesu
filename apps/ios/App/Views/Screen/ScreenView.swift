@@ -33,6 +33,10 @@ struct ScreenView: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.verticalSizeClass) private var height
     @FocusState var inputFocused: Bool
+    /// 入力欄の実際の幅（声で足した全文が入り切るか）。InputLineView が知らせる
+    @State var inputWidth: CGFloat = 0
+    /// 文字の大きさ（状態の重ねが、欄と同じ段階で声の全文を測るため。欄の clamp は ScreenView+Status の中で掛ける）
+    @Environment(\.dynamicTypeSize) var fieldTypeSize
     @State var barWidth: CGFloat = 0
     @State var handleLeft: CGFloat = 0   // 取っ手の文字の左の端（送り先の1行は、ここより手前で止まる）
     /// 上の帯の幅（追加のキーの幅 barWidth とは別の値）
@@ -192,5 +196,6 @@ struct ScreenView: View {
             if !flag.editing { box.controller?.takeKeys() }
         }
         models.onAttachment = { waits.attachShown = true }
+        models.pickBusy = { [waits, picks] in waits.attachShown || waits.pending != nil || picks.current != nil }
     }
 }

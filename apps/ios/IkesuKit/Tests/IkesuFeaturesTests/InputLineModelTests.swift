@@ -465,6 +465,24 @@ import IkesuFeatures
         assertInputsGoToOpenedScreen(f.link)
     }
 
+    /// ⏎ を押している間に、変換が決まって声の文が足されても（変換中の結果の後の確定）、離した時は送らない。押し直すと1通で「前後」
+    func testSubmitHeldWhileComposingEndsSendsNothingOnRelease() async throws {
+        let f = try await operable()
+        f.keys.onAction = { [line = f.line] action in if action == .submit { line.submit() } }
+        f.line.text = "前"
+        f.line.compositionChanged(true)
+        f.line.restore("後")
+        f.keys.touchDown(ExtraKey(label: "⏎", main: .action(.submit)), y: 0)
+        f.line.compositionChanged(false)
+        f.keys.touchUp()
+        XCTAssertEqual(sent(f.link), [], "押している間に変換が決まって足された文は、離しても送らない")
+        XCTAssertEqual(f.line.text, "前後", "欄には全文が残る")
+        f.keys.touchDown(ExtraKey(label: "⏎", main: .action(.submit)), y: 0)
+        f.keys.touchUp()
+        XCTAssertEqual(sent(f.link), [Data("前後".utf8)], "押し直すと1通で「前後」")
+        assertInputsGoToOpenedScreen(f.link)
+    }
+
     /// ⏎ 以外（矢印）を押している間に声の結果が入っても、矢印は止まらず、離した時に1通送られる
     func testArrowHeldWhileVoiceResultLandsStillSendsOnce() async throws {
         let f = try await operable()
@@ -474,5 +492,82 @@ import IkesuFeatures
         f.line.restore("後")
         f.keys.touchUp()
         XCTAssertEqual(sent(f.link), [up], "矢印は止まらず、離した時に1通")
+    }
+
+    // MARK: 声で足した全文（lastSpoken）
+
+    /// 足した時に、全文を覚える
+    func testSpokenTextIsRememberedWhenAdded() async throws {
+        let f = try await operable()
+        XCTAssertNil(f.line.lastSpoken, "前提: 最初は無い")
+        f.line.restore("後")
+        XCTAssertEqual(f.line.lastSpoken, "後")
+        XCTAssertEqual(f.line.text, "後")
+    }
+
+    /// 2回続けて足したら、つなげる（欄の文字も、両方）
+    func testSpokenTextJoinsWhenAddedTwice() async throws {
+        let f = try await operable()
+        f.line.restore("後")
+        f.line.restore("前")
+        XCTAssertEqual(f.line.lastSpoken, "後前")
+        XCTAssertEqual(f.line.text, "後前")
+    }
+
+    /// 利用者が文字を打つと、全文は消える（欄の続きではなくなる）
+    func testSpokenTextIsClearedWhenTheFieldIsTyped() async throws {
+        let f = try await operable()
+        f.line.restore("後")
+        f.line.changed("後x")
+        XCTAssertNil(f.line.lastSpoken)
+    }
+
+    /// 欄が、知らせ（changed）の前に書き換えられていても、次の声の文は前の全文に続けない（全文は「後」だけ）
+    func testSpokenTextIsNotContinuedWhenFieldWasRewrittenBeforeNextSpeech() async throws {
+        let f = try await operable()
+        f.line.restore("前")
+        f.line.text = "修正"
+        f.line.restore("後")
+        XCTAssertEqual(f.line.text, "修正後", "欄は書き換えた後に足す")
+        XCTAssertEqual(f.line.lastSpoken, "後", "前の声の文は、もう重ねに出さない")
+    }
+
+    /// 送れた時は、全文も消える（欄は空）
+    func testSpokenTextIsClearedWhenSent() async throws {
+        let f = try await operable()
+        f.line.restore("後")
+        f.line.submit()
+        XCTAssertEqual(sent(f.link).count, 1, "前提: 送れた")
+        XCTAssertEqual(f.line.text, "")
+        XCTAssertNil(f.line.lastSpoken)
+    }
+
+    /// 送れなかった時は、文字も全文も残る
+    func testSpokenTextStaysWhenSendFails() async throws {
+        let f = try await operable()
+        f.line.restore("後")
+        f.app.connections.lock(source: "a", reason: .operateRequired)
+        f.line.submit()
+        await settle()
+        XCTAssertEqual(f.line.text, "後", "前提: 送れなかった")
+        XCTAssertEqual(f.line.lastSpoken, "後")
+    }
+
+    /// PC を替えたら、全文も消える（前の PC で足した文字は、新しい PC の欄へ続かない）
+    func testSpokenTextIsClearedWhenMachineChanges() async throws {
+        let f = try await operable()
+        f.line.restore("後")
+        f.line.selectedMachineChanged(to: nil)
+        XCTAssertNil(f.line.lastSpoken)
+    }
+
+    /// 変換が終わった後に、待っていた声の結果を足すと、全文に入る
+    func testSpokenTextIsRememberedWhenHeldResultIsAddedAfterComposition() async throws {
+        let f = try await operable()
+        f.line.compositionChanged(true)
+        f.line.restore("後")
+        XCTAssertNil(f.line.lastSpoken, "前提: 変換の途中は、まだ足していない")
+        f.line.compositionChanged(false)
+        XCTAssertEqual(f.line.lastSpoken, "後")
     }
 }
