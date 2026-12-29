@@ -11,7 +11,7 @@
 - 開いているかを読めない部品は使わない: `Menu`・`.contextMenu`・`Picker`・`.pickerStyle(.menu)`（設計 6.1）。`UIAlertController` も使わない（設計 6.1。試験の対象ではない）。
 - `safeAreaBar`・`scrollEdgeEffect*` は使わない（`DecisionDetailView` の注釈。キーボードの動きと重なると、終わりの合図を1つ落とす）。
 - 知らせの地に材質（`.regularMaterial`・`.thinMaterial` など）を使わない。
-- 登録の案内に、今の PC で無いメニューの名前（`Android pairing QR`）を書かない。
+- 登録の案内は、どの Mac でも動くコマンド（`ikesu bridge android pair --name …`）で書く。`Android pairing QR` のメニューは、Mac の標準メニュー（`NativeMenus`）を使う設定では出ないので、メニュー名を案内に書かない。
 - （試験の対象ではない。README の「構成」の決まり）`App/` は画面と、OS の機能を包んだ部品だけ。判断は `IkesuKit/` に置く。
 
 `ScreenActivity.kt` などの Kotlin のファイルは `apps/android/app/src/main/java/kazuph/ikesu/decisions/` にある。①②③ は、`DESIGN.md` 7.6節の片付け（① 通信断、② 1台の鍵、③ 全体の鍵）、`E` で始まる番号は、同じ節の出来事の番号。

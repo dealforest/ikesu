@@ -130,11 +130,11 @@ final class AppSourceRulesTests: XCTestCase {
         XCTAssertFalse(usesMaterialSurface(".noteSurface()"), "使ってよい書き方を止めている")
     }
 
-    /// 登録の案内は、PC で実際に動くコマンドを書く（今の [menu] → Android pairing QR は、そのメニューが無いので使わない）
+    /// 登録の案内は、どの Mac でも動くコマンドを書く（「Android pairing QR」のメニューは、Mac の標準メニュー（NativeMenus）の設定では出ないので使わない）
     func testAppDoesNotGuideWithTheOldMenuPath() throws {
         for source in try appSources() {
             for (index, line) in source.lines.enumerated() where line.contains("Android pairing QR") {
-                XCTFail("App/\(source.path):\(index + 1) 存在しないメニューの案内が残っている: \(line.trimmingCharacters(in: .whitespaces))")
+                XCTFail("App/\(source.path):\(index + 1) メニューの名前の案内が残っている（コマンドで書く）: \(line.trimmingCharacters(in: .whitespaces))")
             }
         }
     }
