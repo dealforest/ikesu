@@ -24,7 +24,7 @@ extension ScreenView {
             PaneTextSheet(model: touch)
                 .presentationDetents([.large])   // 読む物なので、いつも全部の高さ
         case .machines?:
-            MachineListSheet(app: app, screen: screen)
+            MachineListSheet(app: app, screen: screen, input: input, voice: voice)
                 .modifier(ShortSheetHeight(compactWidth: app.ui.compactWidth, shortHeight: shortHeight))
         case nil:
             EmptyView()

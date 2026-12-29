@@ -117,6 +117,18 @@ final class S12SizeTests: E2ECase {
         try fixtures.registerA(app: app)
         waitForScreenReady(app)
 
+        // 送り先の1行の上を押すと、取っ手（キー）が開く（当たりは取っ手のまま）。確かめたら閉じて、続きは閉じたまま行う
+        // 注: 1行の `.allowsHitTesting(false)` を外しても、この確認は落ちなかった（文字は押しを取らず、下の取っ手に届く）。その modifier は念のため残す
+        let target = element(app, "screen.keyTarget")
+        XCTAssertTrue(waitHittable(target, timeout: 10), "送り先の1行が出ない（iPad の広い幅で出る）")
+        let handle = element(app, "screen.keys.handle")
+        XCTAssertTrue(waitHittable(handle), "追加のキーの取っ手（screen.keys.handle）が押せない")
+        XCTAssertEqual(handle.label, "キーを開く", "（前提）段は閉じている")
+        target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()   // 送り先の文字の真ん中
+        XCTAssertTrue(waitLabel(handle, equals: "キーを閉じる"), "文字の上を押しても、段が開かない: \(handle.label)")
+        handle.tap()
+        XCTAssertTrue(waitLabel(handle, equals: "キーを開く"), "（後始末）段を閉じられない")
+
         // (1) 縦で a を控え、キーボードを閉じる。横にして b
         let (a, b) = startSizeLoopAndRotate(app)
         XCTAssertNotEqual(a, b, "向きを変えても、大きさを送らない")
