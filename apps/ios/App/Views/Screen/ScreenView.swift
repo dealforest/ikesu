@@ -65,7 +65,7 @@ struct ScreenView: View {
     /// PC の画面が自分のシート（短いシート・📎 の選択）を出しているか。写真・書類を選ぶ画面は、ここでは数えない
     private var screenSheetShown: Bool { shortSheet != nil || waits.attachShown }
     /// 写真・書類を選ぶ依頼を預かった時から、選ぶ画面を出すまで（出た後は app.ui.pickerShown）
-    private var pickPending: Bool { waits.pending != nil || picks.current != nil }
+    var pickPending: Bool { waits.pending != nil || picks.current != nil }
     /// 設定か、狭い幅のパネル（シート）か、ビューアが前にある（待たせている選ぶ依頼を捨てる判断。ほかでは使わない）
     private var frontTaken: Bool { app.ui.showSettings || (app.ui.showDecisions && app.ui.compactWidth) || viewer.hasContent }
     /// 上に何かが出ている（設定・狭い幅のパネル・PC の画面の短いシートと選ぶ画面・ビューア）
