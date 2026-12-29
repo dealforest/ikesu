@@ -1498,4 +1498,55 @@ import IkesuProtocol
         try await checkOutlineButton(.editingEnded, "編集を終えた直後")
     }
 
+    // MARK: 10分後（番号 7）の V6: 外付けのキーで、「10分後」は動かない
+
+    /// V6: 端末を選んでいる・欄を編集している・欄を閉じた直後、の3つで、外付けの Space・Return・a を1打ずつ渡す。
+    /// 「10分後」のボタンの動き（予約の準備 prepare）は、1回も呼ばれない。端末を選んでいる時は、同じ打鍵が PC へ届く（キーが今の持ち主へ行く確かめ）
+    func testV6RemindButtonGetsNoSpaceReturnOrAWhileTerminalOrEditing() async throws {
+        widthBox.width = .regular   // 広い幅: 詳細は端末と並ぶ（欄の編集が、詳細の外で行える）
+        pcA.emit(.message(jmsg("snapshot", ["decisions": .array([decisionJSON("d0")])])))
+        try await waitFor { self.app.store.items.count == 1 }
+        models.panel.bellTapped()   // 1件で詳細が直に開く
+        let shown = await testMarkAppears("mark.decisions.remind", in: window)
+        XCTAssertNotNil(shown, "（前提）詳細の「10分後」が窓に出ている")
+
+        /// 外付けのキーを1打ずつ、今の持ち主へ渡す（欄にカーソルがあれば文字として入れる）
+        func pressOneByOne(_ label: String) {
+            for (chars, usage) in [(" ", UIKeyboardHIDUsage.keyboardSpacebar), ("\r", .keyboardReturnOrEnter), ("a", .keyboardA)] {
+                if let field = firstResponder() as? UITextField {
+                    if chars != "\r" { field.insertText(chars) }
+                    continue
+                }
+                let target = firstResponder() ?? frontmost()
+                let press: Set<UIPress> = [FakeKeyPress(key: fakeKey(chars, usage: usage))]
+                target?.pressesBegan(press, with: nil)
+                target?.pressesEnded(press, with: nil)
+            }
+        }
+        /// 「10分後」の動き（準備を呼んだ回数）。押されていれば、1回以上になる
+        func remindMoves() -> Int { world.reminders.calls.filter { $0 == "prepare" }.count }
+
+        // 1. 端末を選んでいる（setUp で選んだまま）
+        let sent0 = inputCount(pcA)
+        pressOneByOne("端末を選んでいる")
+        await settle()
+        XCTAssertEqual(remindMoves(), 0, "端末を選んでいる: 外付けのキーで「10分後」が動かない")
+        XCTAssertGreaterThan(inputCount(pcA), sent0, "端末を選んでいる: 同じ打鍵は PC へ届く（キーの持ち主は画面）")
+
+        // 2. 欄を編集している（カーソルが欄にある）
+        let field = try XCTUnwrap(findTextField(window), "欄がある")
+        window.makeKey()
+        XCTAssertTrue(field.becomeFirstResponder(), "（前提）欄にカーソルが入る")
+        try await waitFor { field.isFirstResponder }
+        pressOneByOne("欄を編集している")
+        await settle()
+        XCTAssertEqual(remindMoves(), 0, "欄を編集している: 外付けのキーで「10分後」が動かない")
+
+        // 3. 欄を閉じた直後（カーソルは無く、端末も選んでいない）
+        XCTAssertTrue(field.resignFirstResponder(), "（前提）編集を終える")
+        pressOneByOne("欄を閉じた直後")
+        await settle()
+        XCTAssertEqual(remindMoves(), 0, "欄を閉じた直後: 外付けのキーで「10分後」が動かない")
+        XCTAssertFalse(app.reminders.asking, "（対照）どの時も、聞いている状態にならない")
+    }
 }

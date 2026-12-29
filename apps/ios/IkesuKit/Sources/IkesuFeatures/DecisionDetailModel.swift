@@ -375,6 +375,12 @@ public enum AttachmentSlot: Equatable, Sendable {
         guard canLater, let d = currentDecision else { return }
         if app.answers.later(decision: d) { panel?.closeDetail() }
     }
+    /// 「10分後」。今の詳細で、鍵がかかっていず、回答済みでなく、もう一覧から消えた質問でない時だけ。PC には何も送らない。詳細も閉じない
+    public func remindTapped() {
+        guard isCurrent, !locked, status != .answered, let d = currentDecision,
+              !(app.connections.hasSnapshot(source: d.source) && !app.store.ids.contains(d.id)) else { return }
+        app.reminders.toggle(.init(id: d.id, source: d.source))
+    }
     /// メディアを開く（app.media.open に、この詳細の source・decisionId と、行の locator・kind・name を渡す）。false なら、知らせを出すだけ（開けるかの条件は MediaFetcher.open の1か所）。結果は app.media.state に出る
     public func fetch(row: MediaRow) {
         guard isCurrent else { return }   // 閉じた詳細から始めると、止める人がいない

@@ -2557,6 +2557,123 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         let d = try openDetail(panel, "A~d1")
         XCTAssertNil(d.multiSelectGuide, "単一選択は案内を出さない")
     }
+
+    // MARK: 10分後（番号 7）。ボタンが呼ぶ remindTapped（V2・V4）
+
+    /// PC へ出た通の種類（送信の数える種類。どれも0通であるべき時に使う）
+    @MainActor private func pcSentCount(_ link: FakeLink) -> Int {
+        ["answer", "later", "screen_input", "screen_file", "operate", "shown"].reduce(0) { $0 + count(link, $1) }
+    }
+
+    /// V2: 押す → prepare が1回・詳細が閉じない・PC へ出た通が0。送った後の答えは、待つ物として残す
+    @MainActor func testV2RemindTappedPreparesOnceKeepsTheDetailAndSendsNothing() async throws {
+        let (app, w, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        let before = pcSentCount(link)
+        d.remindTapped()
+        try await waitLine(#line) { w.reminders.calls.contains("prepare") }
+        XCTAssertEqual(w.reminders.calls.filter { $0 == "prepare" }.count, 1, "押す → prepare は1回")
+        XCTAssertTrue(panel.detail === d, "詳細は閉じない")
+        XCTAssertTrue(app.reminders.asking, "聞いている間（まだ答えの無い prepare）")
+        XCTAssertEqual(pcSentCount(link), before, "PC へ出た通は0")
+        w.reminders.resolveAll()
+    }
+
+    /// V4: 替えた後の古い詳細（A の詳細を開いたまま B を開いた）からは、押しても prepare を呼ばない
+    @MainActor func testV4RemindFromAnOldDetailAfterSwapPreparesNothing() async throws {
+        let (_, w, _, panel) = try await panelFixture([decision("d1"), decision("d2")])
+        let old = try openDetail(panel, "A~d1")
+        _ = try openDetail(panel, "A~d2")
+        XCTAssertFalse(old.isCurrent, "（前提）古い詳細は今の詳細ではない")
+        old.remindTapped()
+        await settleTasks()
+        XCTAssertEqual(w.reminders.calls.filter { $0 == "prepare" }.count, 0, "古い詳細からは prepare を呼ばない")
+    }
+
+    /// V4: 鍵がかかった後は、押しても prepare を呼ばない
+    @MainActor func testV4RemindWhileLockedPreparesNothing() async throws {
+        let (app, w, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        link.emit(.message(jmsg("operate_expired")))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .headingsOnly }
+        XCTAssertTrue(d.locked, "（前提）鍵がかかっている")
+        d.remindTapped()
+        await settleTasks()
+        XCTAssertEqual(w.reminders.calls.filter { $0 == "prepare" }.count, 0, "鍵がかかった後は prepare を呼ばない")
+    }
+
+    /// V4: 回答済み（.answered）は、押しても prepare を呼ばない
+    @MainActor func testV4RemindAfterAnsweredPreparesNothing() async throws {
+        let (app, w, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        answerWithDefault(d)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered")])))
+        try await waitLine(#line) { d.status == .answered }
+        d.remindTapped()
+        await settleTasks()
+        XCTAssertEqual(w.reminders.calls.filter { $0 == "prepare" }.count, 0, "回答済みは prepare を呼ばない")
+    }
+
+    /// V4: 回答の送信中に、その質問の無い snapshot が届いた後は、押しても prepare を呼ばない（一覧から消えた質問）
+    @MainActor func testV4RemindWhileSendingAfterSnapshotWithoutItPreparesNothing() async throws {
+        let (app, w, link, panel) = try await panelFixture([decision("d1"), decision("d2")])
+        let d = try openDetail(panel, "A~d1")
+        answerWithDefault(d)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        XCTAssertEqual(d.status, .sending)
+        link.emit(.message(snapshot([decision("d2")])))   // d1 の無い一覧（送信の結果はまだ）
+        try await waitLine(#line) { !app.store.ids.contains("A~d1") }
+        d.remindTapped()
+        await settleTasks()
+        XCTAssertEqual(w.reminders.calls.filter { $0 == "prepare" }.count, 0, "一覧から消えた質問には、予約しない")
+    }
+
+    /// V4: 「ほかの窓口で回答されました」の直後（まだ一覧にある）は、押せば prepare を1回呼ぶ。次の一覧で、その予約は消える
+    @MainActor func testV4RemindAfterAnsweredElsewhereWhileStillListedPreparesOnce() async throws {
+        let (app, w, link, panel) = try await panelFixture([decision("d1"), decision("d2")])
+        let d = try openDetail(panel, "A~d1")
+        answerWithDefault(d)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("answered_elsewhere")])))
+        try await waitLine(#line) { d.status == .idle }
+        XCTAssertTrue(app.store.ids.contains("A~d1"), "（前提）まだ一覧にある")
+        d.remindTapped()
+        try await waitLine(#line) { w.reminders.calls.filter { $0 == "prepare" }.count == 1 }
+        XCTAssertEqual(w.reminders.calls.filter { $0 == "prepare" }.count, 1, "まだ一覧にあれば、押すと prepare を1回呼ぶ")
+        w.reminders.resolveAll()
+    }
+
+    /// V4: 送信中（一覧にある）は、押せば prepare を1回呼ぶ
+    @MainActor func testV4RemindWhileSendingPreparesOnce() async throws {
+        let (_, w, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        answerWithDefault(d)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        XCTAssertEqual(d.status, .sending)
+        d.remindTapped()
+        try await waitLine(#line) { w.reminders.calls.filter { $0 == "prepare" }.count == 1 }
+        XCTAssertEqual(w.reminders.calls.filter { $0 == "prepare" }.count, 1, "送信中（一覧にある）は押せる")
+        w.reminders.resolveAll()
+    }
+
+    /// V4: 閲覧のみ（通信が切れた。一覧にはある）は、押せば prepare を1回呼ぶ
+    @MainActor func testV4RemindWhileReadOnlyPreparesOnce() async throws {
+        let (app, w, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        link.finish(LinkClose(kind: .timeout))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
+        XCTAssertFalse(d.canEdit, "（前提）閲覧のみ")
+        d.remindTapped()
+        try await waitLine(#line) { w.reminders.calls.filter { $0 == "prepare" }.count == 1 }
+        XCTAssertEqual(w.reminders.calls.filter { $0 == "prepare" }.count, 1, "閲覧のみでも、押せば prepare を1回呼ぶ")
+        w.reminders.resolveAll()
+    }
+
+    /// 押した後の Task（prepare を呼ぶ所）が走るまで待つ。「呼ばれない」の確かめの前に置く
+    @MainActor private func settleTasks() async {
+        for _ in 0..<100 { await Task.yield() }
+    }
 }
 
 private extension MediaState {

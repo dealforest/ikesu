@@ -425,13 +425,18 @@ struct DecisionDetailView: View {
         .background(TestMark(id: "mark.decisions.answerBar"))
     }
 
-    /// 2つのボタン。入る幅なら横に並べ、入らなければ縦に並べる（バーと本文の末尾が、同じこの部品を使う）。glass は固定している時
+    /// 3つのボタン（回答する・あとで・10分後）。入る幅なら横に並べ、入らなければ「回答する」の下に「あとで・10分後」を並べ、
+    /// 最大の文字でその2段目も入らない時だけ、縦に3つ積む（バーと本文の末尾が、同じこの部品を使う）。glass は固定している時
     private func answerButtons(glass: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             answerStatusLine   // 回答の状態の1行（ボタンのすぐ上。固定のバーと末尾が、同じこの部品を使う）
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) { answerButton(glass: glass); laterButton(glass: glass) }
-                VStack(alignment: .leading, spacing: 10) { answerButton(glass: glass); laterButton(glass: glass) }
+                HStack(spacing: 10) { answerButton(glass: glass); laterButton(glass: glass); remindButton(glass: glass) }
+                VStack(alignment: .leading, spacing: 10) {
+                    answerButton(glass: glass)
+                    HStack(spacing: 10) { laterButton(glass: glass); remindButton(glass: glass) }
+                }
+                VStack(alignment: .leading, spacing: 10) { answerButton(glass: glass); laterButton(glass: glass); remindButton(glass: glass) }
             }
         }
     }
@@ -477,6 +482,23 @@ struct DecisionDetailView: View {
             .frame(maxWidth: .infinity).borderedTouchLabel()
             .background(TestMark(id: "mark.decisions.answer.label"))
             .background(TestMark(id: "mark.decisions.answer.strong", text: strong ? "1" : "0"))
+    }
+
+    /// 「10分後」（番号 7）。予約が無ければ「10分後」、予約があれば時刻（鳴っていない間）。押すと予約する・取り消す（DecisionDetailModel.remindTapped）。
+    /// 読み上げは全文（app.reminders.spoken）。聞いている間と回答済みは押せない
+    @ViewBuilder
+    private func remindButton(glass: Bool) -> some View {
+        let on = app.reminders.isSet(for: detail.decisionId)
+        let base = Button { detail.remindTapped() } label: {
+            Label(app.reminders.title(for: detail.decisionId), systemImage: on ? "bell.fill" : "bell")
+                .borderedTouchLabel()
+                .background(TestMark(id: "mark.decisions.remind.label"))
+        }
+        .disabled(app.reminders.asking || detail.status == .answered)
+        .accessibilityLabel(app.reminders.spoken(for: detail.decisionId))
+        .accessibilityIdentifier("decisions.remind")
+        .background(TestMark(id: "mark.decisions.remind"))
+        if glass { base.buttonStyle(.glass) } else { base.buttonStyle(.bordered) }
     }
 
     @ViewBuilder
