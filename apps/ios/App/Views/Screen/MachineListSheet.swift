@@ -202,7 +202,7 @@ struct MachineListSheet: View {
     /// 「切り替える」: 押した時に見せていた文と今の文が同じで、今も確かめが成り立つ時だけ替える（見ている PC・行き先・消える物）。
     /// 文が替わっていれば（録音が入った直後など）替えず、新しい文の確かめを出したままにする。別の行の確かめに替わっていれば、何もしない。
     /// 古い画面の押し（材料が替わった後に描かれた行）は、pending == p で止まる。
-    /// 注: 試験では、onChange が先に確かめを消す・合わせるので、この比べのどれを外しても、対応する試験が落ちる
+    /// ふだんは onChange が先に確かめを消すか合わせる。ここで比べるのは、それより前に届いた押しのため
     private func confirm(_ p: Pending) {
         guard pending == p else { return }
         guard confirmIsLive, liveMessage == p.text else { refreshConfirm(); return }
