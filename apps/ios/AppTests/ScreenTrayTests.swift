@@ -377,6 +377,8 @@ import IkesuProtocol
         let name = String(repeating: "あ", count: 40)
         let said = await keyTargetText { $0 == "外付けキーの送り先は " + name }
         XCTAssertNotNil(said, "（前提）送り先の文が、40 字の PC 名の全部で出る（「オフ」のままでは測らない）")
+        let seenVisible = await testTextAppears("mark.screen.keyTarget", equal: "外付けキー → " + name, in: window)
+        XCTAssertTrue(seenVisible, "見えている文（目印）が「外付けキー → 40 字の PC 名」")
         let targetFound = await testMarkAppears("mark.screen.keyTarget", in: window)
         let target = try XCTUnwrap(targetFound, "送り先の1行が出る")
         let frame = target.convert(target.bounds, to: window)
@@ -461,6 +463,12 @@ import IkesuProtocol
                 }
                 let targetFrame = previous[0]
                 let labelFrame = previous[1]
+                XCTAssertGreaterThanOrEqual(stableCount, 2, "枠が落ち着かない（2回続けて同じにならない）" + where_)
+                XCTAssertGreaterThan(labelFrame.width, 0, "取っ手の文字の枠が空" + where_)
+                XCTAssertEqual(m.keys.pendingMods, [.ctrl, .alt, .meta, .shift], "4つの修飾キーが待っている" + where_)
+                let visible = showHide ? "端末への直接入力はオフ" : "外付けキー → " + String(repeating: "あ", count: 40)
+                let seenVisible = await testTextAppears("mark.screen.keyTarget", equal: visible, in: window)
+                XCTAssertTrue(seenVisible, "見えている文（目印）が「\(visible)」" + where_)
                 XCTAssertGreaterThan(targetFrame.width, 0, "送り先の1行の幅が 0（出ていない）" + where_)
                 XCTAssertFalse(targetFrame.intersects(labelFrame), "送り先の1行が、取っ手の文字と重なった" + where_ + "：送り先 \(targetFrame)・文字 \(labelFrame)")
             }

@@ -41,12 +41,13 @@ extension ScreenView {
     /// キーの送り先。取っ手の行の左の空きに重ねる（高さは増やさない）。文は KeyGate が作る（画面は3つの値を渡すだけ）。どの文でも1行
     private var keyTarget: some View {
         let sends = KeyGate.sends(screenOperable: screen.screenOperable, stops: presenting, terminalChosen: input.terminalChosen)
-        return KeyTargetLine(text: KeyGate.label(sends: sends, machineName: screen.machineName))
+        let text = KeyGate.label(sends: sends, machineName: screen.machineName)   // 見えている文（試験は、目印の文字でこれを読む）
+        return KeyTargetLine(text: text)
             .frame(maxWidth: max(0, min(barWidth * 0.4, handleLeft - 6)), alignment: .leading)   // 取っ手の文字の手前で止まる（40% を上限に）
             .allowsHitTesting(false)     // 取っ手の行の上の押す所は、そのまま取っ手
             .accessibilityLabel(KeyGate.spokenLabel(sends: sends, machineName: screen.machineName))
             .accessibilityIdentifier("screen.keyTarget")
-            .background(TestMark(id: "mark.screen.keyTarget"))
+            .background(TestMark(id: "mark.screen.keyTarget", text: text))
     }
 
     /// 🎤の持ち主は、この PC の画面（source）
