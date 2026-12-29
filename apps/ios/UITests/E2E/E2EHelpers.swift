@@ -158,3 +158,9 @@ func answeredOptionID(_ out: String) -> String? {
     if !app.staticTexts["PC の名前"].exists { problems.append("項目名「PC の名前」が無い") }
     return problems
 }
+
+/// 一覧の行を長押しして、別の行の所まで動かす（並べ替え）。人の指のように、ゆっくり動かして、少し止めてから離す。
+/// 標準の速さで動かしてすぐ離すと（52pt を約 0.05 秒）、一覧が行き先を決める前に離れ、まれに元の位置へ戻る（179 回に 2 回）
+@MainActor func dragRow(_ row: XCUIElement, to target: XCUIElement) {
+    row.press(forDuration: 1.0, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.3)
+}

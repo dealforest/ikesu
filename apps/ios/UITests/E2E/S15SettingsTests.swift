@@ -345,7 +345,7 @@ final class S15SettingsTests: E2ECase {
         XCTAssertLessThan(rowA.frame.minY, rowB.frame.minY, "前提: 最初は A が上")
 
         // (1) B を長押しして A の上へ。一覧は開いたまま、今見ている PC は A のまま
-        rowB.press(forDuration: 1.0, thenDragTo: rowA)
+        dragRow(rowB, to: rowA)
         XCTAssertTrue(waitUntil(within: 10) { rowB.frame.minY < rowA.frame.minY }, "長押しして動かすと、B が A より上に替わらない")
         XCTAssertTrue(first.descendants(matching: .any)["screen.machines.close"].isHittable, "動かした後に、一覧が閉じた")
         XCTAssertEqual(machine.label.filter { $0 != " " }, "A▾", "並べ替えで、今見ている PC が替わった: \(machine.label)")
@@ -368,7 +368,7 @@ final class S15SettingsTests: E2ECase {
         XCTAssertLessThan(rowB2.frame.minY, rowA2.frame.minY, "開き直すと、保存のとおり B が上")
 
         // (3) 上の行 B を A の下へ。一覧は開いたまま、A・B
-        rowB2.press(forDuration: 1.0, thenDragTo: rowA2)
+        dragRow(rowB2, to: rowA2)
         XCTAssertTrue(waitUntil(within: 10) { rowA2.frame.minY < rowB2.frame.minY }, "上の行を下へ動かすと、A が上へ戻らない")
         XCTAssertTrue(app.descendants(matching: .any)["screen.machines.close"].isHittable, "下へ動かした後に、一覧が閉じた")
 
@@ -399,7 +399,7 @@ final class S15SettingsTests: E2ECase {
         // 保存を失敗させる（受け渡しのフォルダに印を置く。試験用ビルドだけの入口）
         let flag = f.hooksDirectory.appendingPathComponent("machines.save.fail")
         try "1".write(to: flag, atomically: true, encoding: .utf8)
-        rowB.press(forDuration: 1.0, thenDragTo: rowA)
+        dragRow(rowB, to: rowA)
         let failure = first.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "一覧を保存できませんでした")).firstMatch
         XCTAssertTrue(waitUntil(within: 15) { failure.exists }, "保存に失敗しても、失敗の文が出ない")
         Thread.sleep(forTimeInterval: 1.5)   // 並べ替えの動きが落ち着くのを待つ（見た目が元に戻るまで）
@@ -434,7 +434,7 @@ final class S15SettingsTests: E2ECase {
         machine.tap()
         XCTAssertTrue(waitHittable(app.descendants(matching: .any)["screen.machine.B"], timeout: 10), "一覧に B が出ない")
         // 並べ替えで B を A の上へ（見ているのは A のまま）
-        app.descendants(matching: .any)["screen.machine.B"].press(forDuration: 1.0, thenDragTo: app.descendants(matching: .any)["screen.machine.A"])
+        dragRow(app.descendants(matching: .any)["screen.machine.B"], to: app.descendants(matching: .any)["screen.machine.A"])
         XCTAssertTrue(waitUntil(within: 10) { app.descendants(matching: .any)["screen.machine.B"].frame.minY < app.descendants(matching: .any)["screen.machine.A"].frame.minY }, "前提: B を A の上へ動かせない")
         app.descendants(matching: .any)["screen.machines.close"].tap()
         XCTAssertTrue(waitHittable(machine, timeout: 10), "一覧を閉じた後に、PC 名が出ない")
@@ -463,7 +463,7 @@ final class S15SettingsTests: E2ECase {
         // 確かめの間は、行を長押しして動かしても順番は変わらない（A を B の上へ）
         let a = app.descendants(matching: .any)["screen.machine.A"]
         let b = app.descendants(matching: .any)["screen.machine.B"]
-        a.press(forDuration: 1.0, thenDragTo: b)
+        dragRow(a, to: b)
         Thread.sleep(forTimeInterval: 1.5)
         XCTAssertLessThan(b.frame.minY, a.frame.minY, "確かめの間に動いて、順番が変わった（B・A のまま）")
     }
