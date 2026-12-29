@@ -1,0 +1,111 @@
+import XCTest
+import SwiftUI
+import UIKit
+@testable import Ikesu
+import IkesuCore
+import IkesuFeatures
+import IkesuLink
+
+/// 声で足した全文の見せ方。欄に入り切るかの値（表）と、画面の重ね（長い・短い・録音に替わる）
+@MainActor final class SpokenLineViewTests: XCTestCase {
+    private var app: AppModel!
+    private var world: World!
+    private var models: ScreenModels!
+    private var window: UIWindow!
+
+    override func setUp() async throws {
+        let (a, w) = startedApp()
+        app = a
+        world = w
+        _ = try await addOperableWithScreen(app, w, "a", terminal: FakeTerminal(w.rec))
+        models = ScreenModels(app: app)
+    }
+
+    override func tearDown() async throws {
+        window?.isHidden = true
+        window = nil
+        models = nil
+        world = nil
+        app = nil
+    }
+
+    // MARK: 値（表）
+
+    /// 欄の文字の幅（SpokenLineFit と同じ段階で測る）
+    private func width(_ text: String, _ category: UIContentSizeCategory) -> CGFloat {
+        let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: UITraitCollection(preferredContentSizeCategory: category))
+        return (text as NSString).size(withAttributes: [.font: font]).width
+    }
+
+    /// 短い・ちょうど入る・1文字だけ多い、を、標準と accessibility1 の両方で
+    func testFitTableAtStandardAndAccessibility1() {
+        let short = "短い"
+        let exact = "ちょうど入る文字"
+        for category in [UIContentSizeCategory.large, .accessibilityMedium] {
+            let note = "\(category)"
+            XCTAssertTrue(SpokenLineFit.fits(short, fieldWidth: 300, category: category), "\(note): 短い文は入る")
+            let exactField = width(exact, category) + SpokenLineFit.fieldInset
+            XCTAssertTrue(SpokenLineFit.fits(exact, fieldWidth: exactField, category: category), "\(note): ちょうど入る")
+            XCTAssertFalse(SpokenLineFit.fits(exact + "あ", fieldWidth: exactField, category: category), "\(note): 1文字多いと入らない")
+        }
+    }
+
+    /// 文字の大きさの段階は、SwiftUI の段階と1対1で対応する（accessibility5 まで）
+    func testCategoryMapsEveryDynamicTypeSize() {
+        XCTAssertEqual(SpokenLineFit.category(.large), .large)
+        XCTAssertEqual(SpokenLineFit.category(.accessibility1), .accessibilityMedium)
+        XCTAssertEqual(SpokenLineFit.category(.accessibility5), .accessibilityExtraExtraExtraLarge)
+    }
+
+    // MARK: 画面
+
+    private func mount(size: DynamicTypeSize = .large) async throws {
+        let m = models!
+        let screen = ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
+                                files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
+                                touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
+        window = try mountForTest(VStack(spacing: 0) {
+            screen
+                .frame(width: 390, height: 700)
+                .environment(\.dynamicTypeSize, size)
+        }.ignoresSafeArea())
+        let found = await testMarkAppears("mark.screen.lower", in: window)
+        _ = try XCTUnwrap(found, "前提: 下の重ねが出ている")
+        try await Task.sleep(for: .milliseconds(300))   // 欄の幅を、一度は測り終える
+    }
+
+    /// 長い書きかけに、長い声の文を足す → 全文の目印が出る。目印の文字は、足した全文そのもの
+    func testLongSpokenTextShowsWhenTheFieldCannotHoldIt() async throws {
+        let long = String(repeating: "長い声の文", count: 12)
+        models.input.text = String(repeating: "書きかけ", count: 10)
+        models.input.restore(long)
+        try await mount()
+        let shown = await testMarkAppears("mark.screen.voice.spoken", in: window)
+        XCTAssertEqual(shown?.accessibilityLabel, long, "前提: 足した全文が、目印の文字として出ている")
+    }
+
+    /// 短い声の文は、欄に全部見えているので、出さない（欄の幅が分かった後で、出ない事を確かめる）
+    func testShortSpokenTextIsNotShownWhileTheFieldHoldsIt() async throws {
+        models.input.restore("短い")
+        try await mount()
+        let absent = await testMarkDisappears("mark.screen.voice.spoken", in: window)
+        XCTAssertTrue(absent, "欄に入る短い文は、重ねに出さない")
+    }
+
+    /// 録音を始めて途中の文字が出ると、全文の目印は替わる（途中の文字が先）
+    func testRecordingShowsThePartialTextInPlaceOfTheSpokenText() async throws {
+        models.input.restore(String(repeating: "長い声の文", count: 12))
+        try await mount()
+        let found = await testMarkAppears("mark.screen.voice.spoken", in: window)
+        _ = try XCTUnwrap(found, "前提: 全文が出ている")
+        models.voice.startForScreen(restoreToInputLine: { _ in })
+        let recording = await settle { models.voice.state == .recording }
+        XCTAssertTrue(recording, "前提: 録音が始まった")
+        world.speech.partial("途中の文")
+        let partial = await testMarkAppears("mark.screen.voice.partial", in: window)
+        _ = try XCTUnwrap(partial, "途中の文字が出る")
+        let gone = await testMarkDisappears("mark.screen.voice.spoken", in: window)
+        XCTAssertTrue(gone, "途中の文字がある間は、全文は出さない")
+        models.voice.cancel()
+    }
+}
