@@ -83,4 +83,38 @@ import IkesuFeatures
         try await Task.sleep(for: .milliseconds(1500))
         XCTAssertNil(findMarks(mark, in: full).first, "全部の高さのシートでは、敷かない")
     }
+
+    /// 同じシートのまま、明るい → 暗い → 明るいと替える。地は付く → 消える → 付く。中身の @State は作り直されない（値は 1 に戻らない）
+    @Observable final class Tone { var dark = false }
+    private struct ToneHost: View {
+        let tone: Tone
+        let seen: Seen
+        var body: some View {
+            Color.red.ignoresSafeArea()
+                .sheet(isPresented: .constant(true)) {
+                    Probe(seen: seen)
+                        .modifier(ShortSheetHeight(compactWidth: true, shortHeight: false))
+                        .environment(\.colorScheme, tone.dark ? .dark : .light)
+                }
+        }
+    }
+
+    func testSameSheetSwitchingLightDarkLightKeepsStateAndBackdrop() async throws {
+        let tone = Tone()
+        let seen = Seen()
+        let window = try mountForTest(ToneHost(tone: tone, seen: seen))
+        defer { window.isHidden = true }
+        try await waitFor { seen.values.contains(5) }
+        let mark = "mark.shortSheet.opaqueBackground"
+        let firstLight = await testMarkAppears(mark, in: window)
+        XCTAssertNotNil(firstLight, "明るい: 地が付く")
+        tone.dark = true
+        try await Task.sleep(for: .milliseconds(1500))   // 出ない物は待っても出ない（消えるのを1度だけ見る）
+        XCTAssertNil(findMarks(mark, in: window).first, "暗い: 地が消える")
+        tone.dark = false
+        let backAgain = await testMarkAppears(mark, in: window)
+        XCTAssertNotNil(backAgain, "また明るい: 地が付く")
+        await settle()
+        XCTAssertEqual(seen.values, [1, 5], "明暗が替わっても、中身の値は作り直されない")
+    }
 }
