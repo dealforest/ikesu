@@ -43,6 +43,7 @@ import IkesuLink
         let signs = w.key.signing.calls, sent = link.sent.count
         _ = try await OpenDecisionsIntent().perform()
         try await waitFor { app.ui.showDecisions }
+        try await Task.sleep(for: .milliseconds(300))   // 署名は一覧が出た後に遅れて始まり得るので、少し待ってから数える
         XCTAssertEqual(w.key.signing.calls, signs, "認証を始めない（署名の数は増えない）")
         XCTAssertEqual(link.sent.count, sent, "PC へ出た通の数は増えない")
     }
