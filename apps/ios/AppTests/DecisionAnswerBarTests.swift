@@ -228,7 +228,8 @@ import IkesuFeatures
             try await waitFor { link.sent.contains { $0.string("type") == "answer" } }
             let sequence = try XCTUnwrap(link.sent.last { $0.string("type") == "answer" }?.string("sequence"))
             link.emit(.message(jmsg("answer_result", ["sequence": .string(sequence), "status": .string("failed"), "message": .string("PC が拒否しました")])))
-            _ = await testMarkAppears("mark.decisions.failure", in: window)
+            let failureMark = await testMarkAppears("mark.decisions.failure", in: window)
+            XCTAssertNotNil(failureMark, "失敗の知らせが出ている")
             let line = await testMarkAppears("mark.decisions.answerState", in: window)
             XCTAssertEqual(line?.accessibilityLabel, "書いた内容は残っています", "\(shape.name): 下書きが残る時の文")
             let summary = await testMarkAppears("mark.decisions.summary", in: window)
@@ -268,7 +269,7 @@ import IkesuFeatures
         let area = try XCTUnwrap(frameNow("test.area", in: window))
         let answer = try XCTUnwrap(frameNow("mark.decisions.answer", in: window))
         let later = try XCTUnwrap(frameNow("mark.decisions.later", in: window))
-        XCTAssertLessThanOrEqual(line.maxY, answer.minY + 0.5, "状態の1行は、2つのボタンの上の端より上にある")
+        XCTAssertLessThanOrEqual(line.maxY, min(answer.minY, later.minY) + 0.5, "状態の1行は、2つのボタンの上の端より上にある")
         // 末尾は本文の中（スクロールの中）にあるので、縦は比べない。横に切れず、重ならない事を見る
         XCTAssertGreaterThanOrEqual(answer.minX, area.minX - 0.5, "回答するが左で切れない")
         XCTAssertLessThanOrEqual(answer.maxX, area.maxX + 0.5, "回答するが右で切れない")
