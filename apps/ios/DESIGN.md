@@ -1399,7 +1399,7 @@ bridge の変更は要らない。文書と実装が違うところは次のと�
 | 4 | `notice` の `origin` | 文字列（`location` の値。`hub.go:1050-1053`） | 文字列として読む。オブジェクトでも落ちない |
 | 5 | メディアの同時取得の数は書いていない | 接続ごとに2つまで（`hub.go:25`） | 同時に1つだけ取りに行く（Android と同じ） |
 | 6 | `later` の失敗 | 中身の誤りは `sequence` のキーが無い `error`（`hub.go:1594-1596`）、時間切れ・権限・古い `beat` は **`sequence: null`** の `error`（`hub.go:1536-1553`）で返る | キーが無いもの（対象がもう無い）は一時の知らせ（E14a）、`null` は、`operate required` なら E11（②の手順）、ほかは帯（E15a）。`null` は、キーが無いものとも、文字列とも別に扱う。キーが無いものは、文で分ける（7.6節「キーが無い `error` の分け方」） |
-| 7 | 3.2節の `node apps/android/bridge/main.mjs` | 今は `ikesu bridge android …`（`apps/android/README.md`） | 案内の文言は README に合わせる |
+| 7 | 3.2節の `node apps/android/bridge/main.mjs` | main で直った（#83）。この枝にはまだ入っていない | 案内の文言は README に合わせる |
 | 8 | `answer` に `beat` を足してよい | 足すと鮮度を確かめ、検査の前に外す（`hub.go:1551-1562`） | 足さない（Android と同じ） |
 
 Android のアプリにだけある食い違い: `video_chunk`・`video_end` を受ける処理があるが、Go の bridge は送らない（3.2節 B17）。
