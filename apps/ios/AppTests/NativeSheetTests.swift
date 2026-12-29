@@ -262,7 +262,7 @@ import IkesuProtocol
         guard let last = choices.last, let first = choices.first, last.id != first.id else { return XCTFail("前提: 行き先が2台以上ある（全部 \(ScreenModel(app: app).machineChoices.map { "\($0.name)/\($0.isCurrent)" }))") }
         // 前提: 一番下の PC の行は、低い窓（320pt）では全部は見えない（見えるなら、受け渡しの送りを試せていない）。
         // 行が作られていない時は、見えていないことにする
-        let probe = try mountForTest(MachineListSheet(app: app, screen: ScreenModel(app: app), input: input, voice: voice)
+        let probe = try mountForTest(MachineListSheet(app: app, screen: ScreenModel(app: app), settings: SettingsModel(app: app), input: input, voice: voice)
             .frame(height: 320, alignment: .top))
         let probeShown = await waitUntil { !findMarks("mark.screen.machines", in: probe).isEmpty }
         XCTAssertTrue(probeShown, "前提: 一覧が出る")
@@ -275,7 +275,7 @@ import IkesuProtocol
         for (label, width, height) in sizes {
             for (place, target) in [("一番下", last), ("最初", first)] {
                 app.choosePopupMachine(id: target.id, needsConfirm: true)
-                let window = try mountForTest(MachineListSheet(app: app, screen: ScreenModel(app: app), input: input, voice: voice)
+                let window = try mountForTest(MachineListSheet(app: app, screen: ScreenModel(app: app), settings: SettingsModel(app: app), input: input, voice: voice)
                     .frame(width: width, height: height, alignment: .top))
                 defer { window.isHidden = true }
                 let shown = await waitUntil { !findMarks("mark.screen.machines.cancel", in: window).isEmpty }
@@ -308,7 +308,7 @@ import IkesuProtocol
         input.text = "打ちかけ"
         // 押す行は、先頭に近い PC（その下の確かめの3行も、縦の窓に全部入る）
         guard let target = ScreenModel(app: app).machineChoices.first(where: { !$0.isCurrent }) else { return XCTFail("前提: 行き先の PC が有る") }
-        let window = try mountForTest(MachineListSheet(app: app, screen: ScreenModel(app: app), input: input, voice: voice))
+        let window = try mountForTest(MachineListSheet(app: app, screen: ScreenModel(app: app), settings: SettingsModel(app: app), input: input, voice: voice))
         defer { window.isHidden = true }
         let rowMark = "mark.screen.machines.row.\(target.name)"
         let rowShown = await waitUntil { !findMarks(rowMark, in: window).isEmpty }
