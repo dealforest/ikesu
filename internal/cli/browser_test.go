@@ -85,6 +85,16 @@ func TestBrowserCLICommands(t *testing.T) {
 		t.Fatalf("status exit = %d, stderr=%s", code, errOut)
 	}
 
+	for _, state := range []string{"open", "close"} {
+		code, _, errOut = runCLI(t, Options{Getenv: sockEnv(fs.sock)}, "browser", "sync", state, "--workspace", "s2")
+		if code != 0 {
+			t.Fatalf("sync %s: %s", state, errOut)
+		}
+		var p api.BrowserCommandParams
+		if err := json.Unmarshal(fs.reqs[len(fs.reqs)-1].Params, &p); err != nil || p.WorkspaceID != "s2" || p.Open == nil || *p.Open != (state == "open") {
+			t.Fatalf("sync %s: %+v, %v", state, p, err)
+		}
+	}
 	wantMethods := []string{
 		api.MethodBrowserOpen,
 		api.MethodBrowserSide,
@@ -92,6 +102,7 @@ func TestBrowserCLICommands(t *testing.T) {
 		api.MethodBrowserReload,
 		api.MethodBrowserClose,
 		api.MethodBrowserStatus,
+		api.MethodBrowserSync, api.MethodBrowserSync,
 	}
 	if len(fs.reqs) != len(wantMethods) {
 		t.Fatalf("reqs len = %d, want %d", len(fs.reqs), len(wantMethods))

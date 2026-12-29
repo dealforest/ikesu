@@ -44,7 +44,7 @@ public enum TerminalFontZoomPolicy {
     }
 }
 
-/// Per-(space × tab) browser state persisted across tab switches and restarts.
+/// Browser state for one space or terminal tab.
 public struct TabBrowserState: Codable, Equatable {
     public var open: Bool
     public var browserOnLeft: Bool
@@ -91,6 +91,7 @@ public struct ClientPreferences: Codable, Equatable {
     public var browserOpen: Bool
     public var browserOnLeft: Bool
     public var dividerRatio: Double?
+    public var browserScope: BrowserScope
     public var tabBrowsers: [String: TabBrowserState]
     public var openMarkdownWithYunomi: Bool
     public var openFileLinksExternally: Bool
@@ -101,6 +102,7 @@ public struct ClientPreferences: Codable, Equatable {
         browserOpen: Bool = false,
         browserOnLeft: Bool = false,
         dividerRatio: Double? = nil,
+        browserScope: BrowserScope = .space,
         tabBrowsers: [String: TabBrowserState] = [:],
         openMarkdownWithYunomi: Bool = true,
         openFileLinksExternally: Bool = false
@@ -110,6 +112,7 @@ public struct ClientPreferences: Codable, Equatable {
         self.browserOpen = browserOpen
         self.browserOnLeft = browserOnLeft
         self.dividerRatio = Self.clampedDividerRatio(dividerRatio)
+        self.browserScope = browserScope
         self.tabBrowsers = tabBrowsers
         self.openMarkdownWithYunomi = openMarkdownWithYunomi
         self.openFileLinksExternally = openFileLinksExternally
@@ -131,10 +134,27 @@ public struct ClientPreferences: Codable, Equatable {
             browserOpen: open,
             browserOnLeft: onLeft,
             dividerRatio: ratio,
+            browserScope: (try? container.decode(BrowserScope.self, forKey: .browserScope)) ?? .space,
             tabBrowsers: tabBrowsers,
             openMarkdownWithYunomi: openMarkdownWithYunomi,
             openFileLinksExternally: openFileLinksExternally
         )
+    }
+
+    // Retain the tab keys so switching back restores all of the user's tabs.
+    // A saved space (even a closed one) always wins over its legacy entries.
+    fileprivate mutating func inheritTabBrowsers() {
+        guard browserScope == .space else { return }
+        var best: [String: (key: String, rank: Int)] = [:]
+        for (key, state) in tabBrowsers {
+            guard let delimiter = key.range(of: "::") else { continue }
+            let space = String(key[..<delimiter.lowerBound])
+            guard !space.isEmpty, tabBrowsers[space] == nil else { continue }
+            let rank = (state.open ? 2 : 0) + (state.url != nil ? 1 : 0)
+            if let old = best[space], old.rank > rank || (old.rank == rank && old.key < key) { continue }
+            best[space] = (key, rank)
+        }
+        for (space, winner) in best { tabBrowsers[space] = tabBrowsers[winner.key] }
     }
 
     public static func clampedDividerRatio(_ ratio: Double?) -> Double? {
@@ -170,6 +190,13 @@ public final class ClientPreferencesStore {
     public func setTerminalFontZoomSteps(_ steps: Int) {
         update { prefs in
             prefs.terminalFontZoomSteps = TerminalFontZoomPolicy.clamped(steps)
+        }
+    }
+
+    public func setBrowserScope(_ scope: BrowserScope) {
+        update { prefs in
+            prefs.browserScope = scope
+            prefs.inheritTabBrowsers()
         }
     }
 
@@ -260,6 +287,7 @@ public final class ClientPreferencesStore {
             return
         }
         preferences = decoded
+        preferences.inheritTabBrowsers()
     }
 
     private func persist(_ snapshot: ClientPreferences) {

@@ -51,14 +51,15 @@ type SlackFile struct {
 
 // SlackMessage represents the subset of Slack message fields inspected by the daemon.
 type SlackMessage struct {
-	TS        string          `json:"ts"`
-	ThreadTS  string          `json:"thread_ts,omitempty"`
-	Text      string          `json:"text,omitempty"`
-	User      string          `json:"user,omitempty"`
-	BotID     string          `json:"bot_id,omitempty"`
-	Subtype   string          `json:"subtype,omitempty"`
-	Reactions []SlackReaction `json:"reactions,omitempty"`
-	Files     []SlackFile     `json:"files,omitempty"`
+	TS        string           `json:"ts"`
+	ThreadTS  string           `json:"thread_ts,omitempty"`
+	Text      string           `json:"text,omitempty"`
+	User      string           `json:"user,omitempty"`
+	BotID     string           `json:"bot_id,omitempty"`
+	Subtype   string           `json:"subtype,omitempty"`
+	Blocks    []map[string]any `json:"blocks,omitempty"`
+	Reactions []SlackReaction  `json:"reactions,omitempty"`
+	Files     []SlackFile      `json:"files,omitempty"`
 }
 
 // SlackReaction describes emoji reactions attached to a Slack message.
@@ -334,15 +335,49 @@ func (c *Client) Message(ctx context.Context, ts string) (*SlackMessage, error) 
 	if err != nil {
 		return nil, err
 	}
-	rawMsgs, _ := json.Marshal(res["messages"])
-	var msgs []SlackMessage
-	if err := json.Unmarshal(rawMsgs, &msgs); err != nil {
+	raw, exists := res["messages"]
+	if !exists || raw == nil {
+		return nil, errors.New("Slack のメッセージ取得結果が不正です")
+	}
+	rawMsgs, err := json.Marshal(raw)
+	if err != nil {
 		return nil, err
 	}
-	if len(msgs) == 0 {
+	var msgs []SlackMessage
+	if err := json.Unmarshal(rawMsgs, &msgs); err != nil {
+		return nil, errors.New("Slack のメッセージ取得結果が不正です")
+	}
+	if len(msgs) == 0 || (msgs[0].TS != "" && msgs[0].TS != ts) {
 		return nil, ErrMessageNotFound
 	}
 	return &msgs[0], nil
+}
+
+// RecentMessages fetches up to limit recent top-level messages in the configured channel.
+func (c *Client) RecentMessages(ctx context.Context, limit int) ([]SlackMessage, error) {
+	if limit <= 0 {
+		limit = RecentMessagesLimit
+	}
+	res, err := c.API(ctx, "conversations.history", map[string]any{
+		"channel": c.Channel,
+		"limit":   limit,
+	}, false)
+	if err != nil {
+		return nil, err
+	}
+	raw, exists := res["messages"]
+	if !exists || raw == nil {
+		return nil, errors.New("Slack のチャンネル履歴が不正です")
+	}
+	rawMsgs, err := json.Marshal(raw)
+	if err != nil {
+		return nil, err
+	}
+	var msgs []SlackMessage
+	if err := json.Unmarshal(rawMsgs, &msgs); err != nil {
+		return nil, errors.New("Slack のチャンネル履歴が不正です")
+	}
+	return msgs, nil
 }
 
 // Replies fetches all messages in the thread rooted at threadTS.

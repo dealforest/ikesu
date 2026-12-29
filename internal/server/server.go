@@ -153,6 +153,7 @@ type Server struct {
 	pluginOperationsMu  sync.Mutex
 	pluginWatcher       *filewatch.Watcher
 	pluginWatchPaths    []string
+	pluginManifestErrs  map[string]string
 	pluginRefresh       chan struct{}
 	pluginRefreshDone   chan struct{}
 	pluginStop          chan struct{}
@@ -212,12 +213,6 @@ type Server struct {
 	// durable mailbox / jobs
 	dbOnce             sync.Once
 	store              *dispatch.Store
-	uncheckedFrom      atomic.Int64 // see markUncheckedPanes; 0 for none
-	highestPane        atomic.Int64 // of the numbers that the database had, see usedPaneNumbers
-	startingMu         sync.Mutex   // held while a database is checked
-	startingPanes      int          // by startingMu; see keepDatabaseClosed
-	savedPanes         map[int]bool // by startingMu; see expectSavedPanes
-	olderPanes         map[int]bool // by ledgerMu: numbers from there on that the database had
 	mailCh             chan mailWrite
 	mailWG             sync.WaitGroup
 	mailQueryMu        sync.Mutex
@@ -697,7 +692,12 @@ func runEndpointWithClock(session, version string, peer endpoint.Peer, clock gra
 	s.sup = sup
 	sup.IdleActivityChanged = s.markSessionDirty
 
-	st := model.NewWithPaneReservations(cwd, 120, 40, s.usedPaneNumbers)
+	var st *model.AppState
+	if imported == nil && saved == nil {
+		st = model.NewWithPaneReservations(cwd, 120, 40, s.usedPaneNumbers)
+	} else {
+		st = model.New(cwd, 120, 40)
+	}
 	s.app = tui.NewApp(st, sup, &clientSink{s: s}, cwd)
 	s.app.SetServerUI()
 	s.app.SetMachineCatalog(filepath.Join(api.SessionDir(s.session), "machines.json"))
@@ -815,18 +815,11 @@ func runEndpointWithClock(session, version string, peer endpoint.Peer, clock gra
 		s.restorePaneHistory(saved)
 		s.scheduleAutoResume()
 	} else {
-		started := s.keepDatabaseClosed()
-		if _, err := s.openDB(); err != nil { // nor could the number of the first pane be checked
-			s.uncheckedFrom.Store(1)
-		}
-		err := s.app.StartInitialPane()
-		started()
-		if err != nil {
+		if err := s.app.StartInitialPane(); err != nil {
 			s.cleanup()
 			return 1, fmt.Errorf("spawn pane: %w", err)
 		}
 	}
-	s.forgetSavedPanes()
 	s.app.State().SetPaneReservations(s.usedPaneNumbers)
 	s.app.State().EnsurePaneGenerations()
 	s.migrateLegacyPaneGenerations()

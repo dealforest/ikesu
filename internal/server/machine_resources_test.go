@@ -78,7 +78,7 @@ func TestMachineResourcesReachDisplays(t *testing.T) {
 	dir, cfg := startResourcesServer(t, "")
 	modern := attachResources(t, dir, true)
 	nextResources(t, modern, "the numbers", func(r machinestat.Report) bool {
-		return r.CPU != nil && r.Memory != nil && r.Disk != nil && !r.Off && len(r.Script) == 0
+		return r.Load != nil && r.CPU != nil && r.Memory != nil && r.Disk != nil && !r.Off && len(r.Script) == 0
 	})
 
 	// A display that asked would now be sent the last measurement at once.

@@ -18,7 +18,7 @@ Go 1.27.5、スキーマ 2
 | existing lint, pure-package race, fuzz, TLC, vulnerability scan | CI |
 | full tests and full race | mini only |
 
-基盤全体の SHA-256 は `a572de4ce7f36b8af9ceb685c54791e5b412bddc143cbbf1d9698c30483452f8`。仮定の SHA-256 は `e8c1730a15acbd3ab179ad9d90bad858d2d87563bfb03f52e3593f45878bc140`。
+基盤全体の SHA-256 は `1d840157b10976c8fea07b40b7e973e3457174c94e2e223d3efe5077feb4c200`。仮定の SHA-256 は `e8c1730a15acbd3ab179ad9d90bad858d2d87563bfb03f52e3593f45878bc140`。
 
 - .github/workflows/ci.yml `e9d4d8ef36e2002bba066c37c86a6c97361041bd53d2252386c03b1a8c37123e`
 - .golangci.yml `8b9fce3436cd6b4f3bb07f035e184c998430722819f4102854b8829fa8de97c0`
@@ -500,7 +500,7 @@ Go 1.27.5、スキーマ 2
 
 </details>
 
-## 例外と監査対象 (182 件)
+## 例外と監査対象 (181 件)
 
 | 種類 | ファイル | 宣言 | 通番 | 内容 |
 | --- | --- | --- | ---: | --- |
@@ -664,7 +664,6 @@ Go 1.27.5、スキーマ 2
 | unsafe-use | internal/machinestat/stat_darwin.go | hostStatistics | 1 | unsafe.Pointer SAFETY: a non-empty array whose length in 32-bit words is passed as count.<br>status, _, _ := syscall_syscall6(hostStatistics64Addr, hostPort(), flavor, uintptr(unsafe.Pointer(&amp;words[0])), uintptr(unsafe.Pointer(&amp;count)), 0, 0) |
 | unsafe-use | internal/machinestat/stat_darwin.go | hostStatistics | 2 | unsafe.Pointer SAFETY: a live uint32 the synchronous call reads and updates.<br>status, _, _ := syscall_syscall6(hostStatistics64Addr, hostPort(), flavor, uintptr(unsafe.Pointer(&amp;words[0])), uintptr(unsafe.Pointer(&amp;count)), 0, 0) |
 | unsafe-use | internal/monitor/process_darwin.go | executablePath | 1 | unsafe.Pointer SAFETY: proc_pidpath の同期呼び出しに固定長の出力領域を渡し、カーネルにそのバイト数を渡す。<br>_, _, err := unix.Syscall6(unix.SYS_PROC_INFO, procInfoCallPIDInfo, uintptr(pid), procPIDPathInfo, 0, uintptr(unsafe.Pointer(&amp;path[0])), uintptr(len(path))) |
-| unsafe-use | internal/platform/open_files_darwin.go | mappedFiles | 1 | unsafe.Pointer SAFETY: proc_info の同期呼び出しに固定長配列の先頭と、その長さを渡す。<br>n, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, procCallPIDInfo, uintptr(pid), regionPathInfo, uintptr(address), uintptr(unsafe.Pointer(&amp;info[0])), infoSize) |
 | unsafe-use | internal/platform/open_files_darwin.go | vnodeFDPath | 1 | unsafe.Pointer SAFETY: proc_info の同期呼び出しに固定長配列の先頭と、その長さを渡す。<br>n, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, procCallPIDFDInfo, uintptr(pid), vnodePathInfo, uintptr(fd), uintptr(unsafe.Pointer(&amp;info[0])), infoSize) |
 | unsafe-use | internal/platform/open_files_darwin.go | vnodeFDs | 1 | unsafe.Pointer SAFETY: proc_info の同期呼び出しに空でない fdInfo 配列の先頭と、その全体のバイト数を渡す。<br>n, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, procCallPIDInfo, uintptr(pid), listFDs, 0, uintptr(unsafe.Pointer(&amp;buf[0])), uintptr(len(buf)*fdInfoSize)) |
 | unsafe-use | internal/platform/platform_darwin.go | groupPids | 1 | unsafe.Pointer SAFETY: proc_info の同期呼び出しに空でない int32 配列と、要素数を 4 倍したバイト長を渡す。<br>n, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, callListPids, typePgrpOnly, uintptr(pgid), 0, uintptr(unsafe.Pointer(&amp;buf[0])), uintptr(len(buf)*4)) |
@@ -694,9 +693,9 @@ Go 1.27.5、スキーマ 2
 
 ## パッケージ別の捨てた戻り値と解析診断
 
-- linux/amd64 の解析対象は 61 パッケージ（テスト構成を含む）、1998 ファイル。
+- linux/amd64 の解析対象は 61 パッケージ（テスト構成を含む）、2001 ファイル。
 
-- darwin/arm64 の解析対象は 61 パッケージ（テスト構成を含む）、2007 ファイル。
+- darwin/arm64 の解析対象は 61 パッケージ（テスト構成を含む）、2011 ファイル。
 
 全タグの列は構文走査で見つかった単独代入と変数宣言で呼び出し結果を `_` に捨てた件数です。対象別の破棄は型検査で見つかった複数代入・複数変数宣言の error 結果です。指紋は診断の種類数、診断は重複も含む総件数です。
 
@@ -710,7 +709,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/bridge/android | 45 | 60 | 22 | 83 | 60 | 22 | 83 |
 | github.com/kazuph/ikesu/internal/bridge/core | 34 | 11 | 2 | 9 | 11 | 2 | 9 |
 | github.com/kazuph/ikesu/internal/bridge/macdialog | 15 | 5 | 17 | 28 | 5 | 17 | 28 |
-| github.com/kazuph/ikesu/internal/bridge/slack | 36 | 16 | 14 | 26 | 16 | 14 | 26 |
+| github.com/kazuph/ikesu/internal/bridge/slack | 36 | 15 | 13 | 28 | 15 | 13 | 28 |
 | github.com/kazuph/ikesu/internal/childenv | 2 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/claudeteam | 0 | 2 | 1 | 3 | 2 | 1 | 3 |
 | github.com/kazuph/ikesu/internal/cli | 38 | 56 | 8 | 8 | 56 | 8 | 8 |
@@ -718,7 +717,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/config | 0 | 5 | 4 | 5 | 5 | 4 | 5 |
 | github.com/kazuph/ikesu/internal/copybuf | 0 | 0 | 1 | 1 | 0 | 1 | 1 |
 | github.com/kazuph/ikesu/internal/detect | 1 | 3 | 3 | 3 | 3 | 3 | 3 |
-| github.com/kazuph/ikesu/internal/dispatch | 7 | 27 | 7 | 10 | 27 | 7 | 10 |
+| github.com/kazuph/ikesu/internal/dispatch | 8 | 27 | 7 | 9 | 27 | 7 | 9 |
 | github.com/kazuph/ikesu/internal/distribution | 0 | 16 | 2 | 2 | 16 | 2 | 2 |
 | github.com/kazuph/ikesu/internal/endpoint | 0 | 0 | 29 | 30 | 0 | 29 | 30 |
 | github.com/kazuph/ikesu/internal/filewatch | 0 | 0 | 3 | 4 | 0 | 3 | 4 |
@@ -732,14 +731,14 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/machinestat | 0 | 0 | 0 | 0 | 2 | 2 | 3 |
 | github.com/kazuph/ikesu/internal/model | 1 | 9 | 13 | 17 | 9 | 13 | 17 |
 | github.com/kazuph/ikesu/internal/notify | 0 | 2 | 1 | 1 | 2 | 1 | 1 |
-| github.com/kazuph/ikesu/internal/platform | 12 | 2 | 0 | 0 | 2 | 0 | 0 |
+| github.com/kazuph/ikesu/internal/platform | 11 | 2 | 0 | 0 | 2 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/plugin | 5 | 5 | 2 | 3 | 5 | 2 | 3 |
-| github.com/kazuph/ikesu/internal/render | 4 | 32 | 85 | 116 | 32 | 85 | 116 |
+| github.com/kazuph/ikesu/internal/render | 4 | 32 | 85 | 119 | 32 | 85 | 119 |
 | github.com/kazuph/ikesu/internal/runtime | 38 | 41 | 48 | 80 | 42 | 48 | 80 |
 | github.com/kazuph/ikesu/internal/sandbox | 3 | 6 | 0 | 0 | 2 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/screenprompt | 0 | 3 | 13 | 25 | 3 | 13 | 25 |
-| github.com/kazuph/ikesu/internal/server | 231 | 254 | 97 | 168 | 258 | 97 | 168 |
-| github.com/kazuph/ikesu/internal/session | 6 | 14 | 6 | 6 | 14 | 6 | 6 |
+| github.com/kazuph/ikesu/internal/server | 232 | 259 | 96 | 166 | 263 | 96 | 166 |
+| github.com/kazuph/ikesu/internal/session | 6 | 14 | 5 | 5 | 14 | 5 | 5 |
 | github.com/kazuph/ikesu/internal/sidebarplugin | 1 | 1 | 10 | 14 | 1 | 10 | 14 |
 | github.com/kazuph/ikesu/internal/snapshot | 2 | 2 | 2 | 2 | 2 | 2 | 2 |
 | github.com/kazuph/ikesu/internal/teststate | 8 | 0 | 2 | 2 | 0 | 2 | 2 |
@@ -753,19 +752,19 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 879 | 981 | 916 | 1283 | 1000 | 918 | 1288 |
+| 合計 | 880 | 985 | 913 | 1284 | 1004 | 915 | 1289 |
 
 ## 有界全数検査 (1 件)
 
 - lean-layout-operations (internal/layout/lean_diff_spec_test.go) Go and Lean agree after each reachable bounded transition。深さ 4、遷移 2846、除外 0、定義域 map[initial:New(1) operations:one concrete input per admissible operation per state]、有効遷移 map[0:178 1:178 10:178 11:178 12:176 13:178 14:178 15:178 2:178 3:178 4:178 5:178 6:178 7:178 8:178 9:178]。
 
-- github.com/kazuph/ikesu/internal/cli（テスト 43 ファイル） `fa41e3e692eace0dad4b9583c4be568406ce115de9b401398830fccb8a8c0685`
+- github.com/kazuph/ikesu/internal/cli（テスト 43 ファイル） `3dc3ef5899804811a30f3d5c20cc53b9447761060163128c66621aca668dbcfc`
 
 - github.com/kazuph/ikesu/internal/layout（テスト 11 ファイル） `89c57e143b30aa24b24aa5a2bb9e9b7c870030c8a2fb521d8ff6e9cde83bd69b`
 
-- github.com/kazuph/ikesu/internal/render（テスト 154 ファイル） `b11045ea988bfcfbbd18a6b66ce0efa2a8f8b61b205c4dabea33a96eb4018d68`
+- github.com/kazuph/ikesu/internal/render（テスト 155 ファイル） `d642927ae5f47322bf25abee5755105476e18c1f9064f95ceffbd5cd55428124`
 
-- github.com/kazuph/ikesu/internal/tui（テスト 198 ファイル） `f3469a71a0df5aa21f640c247d3dfe2e5c7aa6393cd58eaad816bd199a3c62b4`
+- github.com/kazuph/ikesu/internal/tui（テスト 198 ファイル） `69dc623bd18793f493f4097b0afd551837f0fae3ac171dca01788d7d4277dc49`
 
 ## Lean 4 の定理 (15 件)
 

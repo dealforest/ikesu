@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/endpoint"
+	"github.com/kazuph/ikesu/internal/filewatch"
 	"github.com/kazuph/ikesu/internal/model"
 	"github.com/kazuph/ikesu/internal/plugin"
 	"github.com/kazuph/ikesu/internal/render"
@@ -17,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -256,5 +258,88 @@ command=["/usr/bin/true"]
 				t.Fatalf("action start reached=%t, response=%+v, want %s: %v", started, response.Err, tc.want, tc.err)
 			}
 		})
+	}
+}
+
+func TestReloadPluginHooksDeduplicatesManifestErrors(t *testing.T) {
+	teststate.Lock(t)
+	var log bytes.Buffer
+	defer func(w io.Writer) { pluginEventLog = w }(pluginEventLog)
+	pluginEventLog = &log
+
+	configRoot := t.TempDir()
+	pluginRoot := t.TempDir()
+	manifestPath := filepath.Join(pluginRoot, "ikesu-plugin.toml")
+	validManifest := `id="dedup.test"
+name="Dedup Test"
+version="0.1.0"
+min_ikesu_version="0.1.0"
+platforms=["macos","linux"]
+`
+	if err := os.WriteFile(manifestPath, []byte(validManifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := &plugin.Store{ConfigRoot: configRoot, Version: "0.1.0"}
+	if _, err := store.Link(pluginRoot, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	watcher := filewatch.New(func() {})
+	defer watcher.Close()
+	s := &Server{pluginWatcher: watcher, pluginStop: make(chan struct{})}
+	engine := &plugin.Engine{Store: store}
+	lines := func() []string {
+		text := strings.TrimSpace(log.String())
+		if text == "" {
+			return nil
+		}
+		return strings.Split(text, "\n")
+	}
+
+	// Same failure repeated logs only once.
+	if err := os.Remove(manifestPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.reloadPluginHooks(engine); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.reloadPluginHooks(engine); err != nil {
+		t.Fatal(err)
+	}
+	if got := lines(); len(got) != 1 {
+		t.Fatalf("repeated missing manifest logged %d lines, want 1: %q", len(got), log.String())
+	}
+
+	// A different error message logs once.
+	if err := os.WriteFile(manifestPath, []byte("not valid toml = ["), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.reloadPluginHooks(engine); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.reloadPluginHooks(engine); err != nil {
+		t.Fatal(err)
+	}
+	if got := lines(); len(got) != 2 {
+		t.Fatalf("changed manifest error logged %d lines, want 2: %q", len(got), log.String())
+	}
+
+	// Recovery clears the remembered error, so a later failure logs again.
+	if err := os.WriteFile(manifestPath, []byte(validManifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.reloadPluginHooks(engine); err != nil {
+		t.Fatal(err)
+	}
+	if got := lines(); len(got) != 2 {
+		t.Fatalf("valid manifest added unexpected log: %q", log.String())
+	}
+	if err := os.Remove(manifestPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.reloadPluginHooks(engine); err != nil {
+		t.Fatal(err)
+	}
+	if got := lines(); len(got) != 3 {
+		t.Fatalf("failure after recovery logged %d lines, want 3: %q", len(got), log.String())
 	}
 }

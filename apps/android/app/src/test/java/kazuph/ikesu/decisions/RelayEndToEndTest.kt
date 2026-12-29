@@ -13,7 +13,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 /** End to end through the real relay: the app's classes talk to a bridge registered with
- *  `main.mjs devices add`. Runs only when IKESU_E2E_ADD names a command that registers the
+ *  `ikesu bridge android devices add`. Runs only when IKESU_E2E_ADD names a command that registers the
  *  keys and prints the connection line (for example an ssh to the PC running the fixture).
  *  The operate key is a software P-256 key here; on the phone it lives in the Keystore. */
 private val B64Std = java.util.Base64.getEncoder().let { encoder -> object { fun encodeToString(b: ByteArray): String = encoder.encodeToString(b); fun decode(s: String): ByteArray = java.util.Base64.getDecoder().decode(s) } }

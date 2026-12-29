@@ -30,7 +30,8 @@ func (s *AppState) AppendSession(merged, added *session.File) {
 		s.PaneGenerations[id] = generation
 		delete(s.LegacyPaneGenerations, id)
 	}
-	s.nextPaneID = merged.NextPaneID
+	s.nextPaneID = max(s.nextPaneID, merged.NextPaneID)
+	s.nextRuntimePaneID = max(s.nextRuntimePaneID, merged.NextPaneID)
 	s.nextTabID = merged.NextTabID
 	s.nextWorkspaceID = merged.NextWorkspaceID
 }
