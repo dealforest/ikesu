@@ -306,12 +306,17 @@ extension ScreenView {
             Text("「自宅Mac」は好きな名前に変えられます。長押しでコピーできます。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-            Text("2. 出た QR を、5分以内にこの端末で読み取ります")
+            Text("2. 出た QR を、この端末で読み取ります")
                 .background(TestMark(id: "mark.screen.pairStep2"))
             Text("3. 鍵の指紋を照合して、「登録する」を押します")
                 .background(TestMark(id: "mark.screen.pairStep3"))
             Text("4. この端末に出た6桁を Mac に打ち、Enter を押します")
                 .background(TestMark(id: "mark.screen.pairStep4"))
+            // 期限は、QR が出てから6桁を打ち終わるまで（読み取るまでではない）
+            Text("QR が出てから5分以内に、ここまで済ませます。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .background(TestMark(id: "mark.screen.pairNote"))
             // 押せる高さは 44pt。開くのは押した時だけ（自動では開かない）
             Link(destination: PairingCopy.guideURL) {
                 // 2行になっても、2行目が中央へ寄らない（揃えは文の側に置く）

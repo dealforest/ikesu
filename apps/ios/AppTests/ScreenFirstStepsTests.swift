@@ -107,7 +107,7 @@ import IkesuProtocol
         let models = ScreenModels(app: app)
         let window = try mount(models, app: app, width: 402, height: 874, size: .large)
         defer { window.isHidden = true }
-        for id in ["mark.screen.pairStep1", "mark.screen.pairStep2", "mark.screen.pairStep3", "mark.screen.pairStep4"] {
+        for id in ["mark.screen.pairStep1", "mark.screen.pairStep2", "mark.screen.pairStep3", "mark.screen.pairStep4", "mark.screen.pairNote"] {
             let stepFrame = await frame(id, in: window)
             XCTAssertNotNil(stepFrame, "\(id) の文が出ている")
         }
