@@ -42,9 +42,10 @@ import IkesuCore
     /// 別の物（一覧・パネル・設定・選ぶ画面）が出ている時は、小さな一覧を出さない
     func testPopupDoesNotOpenOverAnotherFront() async throws {
         let (app, _, _, _) = try await twoPCs()
+        app.ui.compactWidth = true   // 狭い幅のパネルはシート（横に並ばない）。横に並ぶ時は、下の別の試験で出す
         app.setDecisionsShown(true, byUser: false)
         app.openMachinePopup()
-        XCTAssertFalse(app.ui.machinePopupShown, "パネルが出ている間は出さない")
+        XCTAssertFalse(app.ui.machinePopupShown, "狭い幅のパネル（シート）が出ている間は出さない")
         app.setDecisionsShown(false)
         app.setMachineListShown(true)
         app.openMachinePopup()
@@ -136,5 +137,29 @@ import IkesuCore
         let after = KeyGate.stops(overlayHost: app.overlayHost, viewerHasContent: false, pickPending: false,
                                   popupShown: app.ui.machinePopupShown)
         XCTAssertTrue(KeyGate.sends(screenOperable: true, stops: after, terminalChosen: true), "閉じたら送る")
+    }
+
+    /// 判断のパネルが横に並んでいる（広い幅）時は、小さな一覧を出す（パネルは PC の画面を隠さない）。狭い幅のシートの時は出さない
+    func testPopupOpensBesideAWidePanelButNotOverANarrowSheet() async throws {
+        let (app, _, _, _) = try await twoPCs()
+        app.ui.compactWidth = false
+        app.setDecisionsShown(true, byUser: false)
+        app.openMachinePopup()
+        XCTAssertTrue(app.ui.machinePopupShown, "横に並ぶパネルの時は出る")
+        app.closeMachinePopup()
+        app.ui.compactWidth = true
+        app.openMachinePopup()
+        XCTAssertFalse(app.ui.machinePopupShown, "狭い幅のシートの時は出ない")
+    }
+
+    /// 確かめの受け渡しは、一覧を閉じた時に消える（残ったまま次に一覧を開くと、頼んでいない確かめが出る）。設定を開いた時も同じ
+    func testConfirmHandOffIsClearedWhenTheListCloses() async throws {
+        let (app, _, _, _) = try await twoPCs()
+        app.choosePopupMachine(id: "b", needsConfirm: true)   // 一覧が開き、確かめを頼む
+        XCTAssertEqual(app.ui.machineConfirmFor, "b")
+        app.setMachineListShown(false)   // 一覧が、確かめを読まずに閉じた
+        XCTAssertNil(app.ui.machineConfirmFor, "閉じたら消す")
+        app.setMachineListShown(true)
+        XCTAssertNil(app.takeMachineConfirm(), "次に開いた一覧へ持ち越さない")
     }
 }
