@@ -64,9 +64,13 @@ import IkesuLink
             for s in app.sweepers { s.sweep(scope) }
         case .machine(let source, let reason):   // ②（②4 の順: 回答 → 取得 → 画面 → 登録された片付け）
             switch reason {
-            case .revoked, .machineRemoved, .operateRejected, .prepareFailed:
+            case .revoked, .machineRemoved:
                 lastCount = app.answers.discardAll(source: source)
-                draftsDropped.remove(source)   // 登録を外した・取り消された PC の印は捨てる（知らせない）
+                draftsDropped.remove(source)   // 登録を外された PC の印は捨てる（知らせない）
+            case .operateRejected, .prepareFailed:
+                // 登録は残る（E27 の作り直し・断られた認証）。前からの印も、今捨てた分も持つ（復旧して操作できた時に知らせる）
+                draftsDropped.formUnion(app.answers.discardDrafts(source: source))
+                lastCount = app.answers.discardAll(source: source)
             default:
                 draftsDropped.formUnion(app.answers.discardDrafts(source: source))
                 app.answers.awaitReconnect(source: source)

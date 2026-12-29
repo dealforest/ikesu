@@ -258,6 +258,59 @@ final class CoordinatorTests: XCTestCase {
         XCTAssertTrue(app.coordinator.draftsDropped.isEmpty)
     }
 
+    /// U4（Astra 2回目 1）: 登録が残る理由（作り直しの失敗）の後も、印は残り、復旧して操作できた時に1回知らせる
+    /// 壊し方: .prepareFailed を登録を外す側へ戻すと、印が消えて落ちる
+    @MainActor func testPrepareFailedKeepsTheMarkAndNotifiesAfterRecovery() async throws {
+        let (app, w) = startedApp()
+        await uncovered(app)
+        _ = try await addOperable(app, w, machineOf("A"))
+        var written = Draft()
+        written.text = "書きかけ"
+        app.answers.setDraft(written, for: "A~d1")
+        app.coordinator.sweep(.machine(source: "A", reason: .operateExpired))
+        XCTAssertEqual(app.coordinator.draftsDropped, ["A"], "（前提）印が付いている")
+        app.coordinator.sweep(.machine(source: "A", reason: .prepareFailed))   // 登録は残る（接続を作れなかった）
+        XCTAssertEqual(app.coordinator.draftsDropped, ["A"], "登録が残るので、印は残る")
+        app.coordinator.handle(.becameOperable(source: "A"))   // 復旧して、操作できた
+        XCTAssertEqual(app.ui.toast?.components(separatedBy: "安全のため、書きかけの回答と添付を消しました").count, 2, "知らせは1回")
+        XCTAssertTrue(app.coordinator.draftsDropped.isEmpty, "知らせたら印は外れる")
+    }
+
+    /// U4（Astra 2回目 1）: 断られた認証（.operateRejected）で捨てた書きかけも、次に操作できた時に1回知らせる。lastCount は今までどおり（送信待ちの数）
+    /// 壊し方: .operateRejected を登録を外す側へ戻すと、印が付かず落ちる
+    @MainActor func testOperateRejectedNotifiesOnNextOperable() async throws {
+        let (app, w) = startedApp()
+        await uncovered(app)
+        _ = try await addOperable(app, w, machineOf("A"))
+        var written = Draft()
+        written.text = "書きかけ"
+        app.answers.setDraft(written, for: "A~d1")
+        app.coordinator.sweep(.machine(source: "A", reason: .operateRejected))
+        XCTAssertEqual(app.coordinator.draftsDropped, ["A"], "断られたら、印を付ける")
+        XCTAssertEqual(app.coordinator.lastCount, 0, "送信待ちの回答の数は今までどおり（書きかけの下書きだけでは増えない）")
+        XCTAssertNil(app.ui.toast, "（前提）まだ知らせない")
+        app.coordinator.handle(.becameOperable(source: "A"))
+        XCTAssertEqual(app.ui.toast?.components(separatedBy: "安全のため、書きかけの回答と添付を消しました").count, 2, "次に操作できた時に1回")
+        XCTAssertTrue(app.coordinator.draftsDropped.isEmpty)
+    }
+
+    /// U4（Astra 2回目 1）: 登録を外された（.revoked・.machineRemoved）時は、印を消し、後で操作できても知らせない
+    @MainActor func testRevokedAndMachineRemovedClearWithoutNotice() async throws {
+        for reason in [LockReason.revoked, .machineRemoved] {
+            let (app, w) = startedApp()
+            await uncovered(app)
+            _ = try await addOperable(app, w, machineOf("A"))
+            var written = Draft()
+            written.text = "書きかけ"
+            app.answers.setDraft(written, for: "A~d1")
+            app.coordinator.sweep(.machine(source: "A", reason: .operateExpired))
+            app.coordinator.sweep(.machine(source: "A", reason: reason))
+            XCTAssertTrue(app.coordinator.draftsDropped.isEmpty, "\(reason): 印は消える")
+            app.coordinator.handle(.becameOperable(source: "A"))
+            XCTAssertFalse(app.ui.toast?.contains("安全のため、書きかけの回答と添付を消しました") ?? false, "\(reason): 知らせない")
+        }
+    }
+
     /// U4: 空の下書きだけを捨てた PC には、印を付けない（書きかけではないので知らせない）
     @MainActor func testBlankDraftLeavesNoMark() async throws {
         let (app, w) = startedApp()
