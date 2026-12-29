@@ -221,6 +221,8 @@ final class TerminalHostView: UIView, TerminalRendering {
     /// 今の文字の大きさと枠から、列・行を決めて知らせる。最初の配置の前は、まだ枠が決まっていないので何もしない
     private func layoutTerminal() {
         guard placed, let t = term else { return }
+        // 指の操作が終わるまで、大きさを変えない（キーボードを閉じて広がった分は、解けた後に1度だけ配置する）
+        if touch.model?.layoutHeld == true { return }
         let cell = cellSize
         let layout = TerminalGeometry.layout(
             bounds: TerminalGeometry.Size(width: Double(bounds.width), height: Double(bounds.height)),

@@ -97,6 +97,107 @@ private final class FakePress: UILongPressGestureRecognizer {
         return (w, link, view, m)
     }
 
+    /// 入力欄のキーボードが出ている時の配線。閉じた回数を数え、大きさの止めを解いたら包みを配り直す（画面と同じ）
+    private func keyboardWired() async throws -> (TerminalHostView, TerminalInteractionModel, CloseCount) {
+        let (_, _, view, m) = try await wired()
+        let count = CloseCount()
+        m.inputKeyboardShown = { true }
+        m.onCloseKeyboard = { count.closes += 1 }
+        m.onLayoutHoldEnded = { [weak view] in view?.setNeedsLayout() }
+        return (view, m, count)
+    }
+
+    /// パンが始まった時だけ閉じる（短い押し・ダブルタップ・長押しでは閉じない）。取り消されたら止めを解く
+    func testPanBeganClosesTheKeyboardAndCancelReleases() async throws {
+        let (view, m, count) = try await keyboardWired()
+        let pan = FakePan()
+        pan.at = point(col: 2, row: 2, in: view)
+        pan.faked = .began
+        view.touch.panned(pan)
+        XCTAssertEqual(count.closes, 1, "なぞりの始まりで閉じる")
+        XCTAssertTrue(m.layoutHeld, "閉じた後は、操作が終わるまで大きさを止める")
+        pan.faked = .changed
+        view.touch.panned(pan)
+        XCTAssertEqual(count.closes, 1, "動いている間は、もう閉じない")
+        pan.faked = .cancelled
+        view.touch.panned(pan)
+        XCTAssertFalse(m.layoutHeld, "取り消されたら解く（.cancelled を忘れない）")
+    }
+
+    /// 押した所が無い（余白の外）でパンが終わっても、止めを解く
+    func testPanEndedOutsideTheGridReleases() async throws {
+        let (view, m, _) = try await keyboardWired()
+        let pan = FakePan()
+        pan.at = CGPoint(x: -50, y: -50)   // 端末の外
+        pan.faked = .began
+        view.touch.panned(pan)
+        XCTAssertTrue(m.layoutHeld)
+        pan.faked = .ended
+        view.touch.panned(pan)
+        XCTAssertFalse(m.layoutHeld)
+    }
+
+    /// 押しただけ・2回押し・長押しでは、キーボードを閉じない（パンとピンチの始まりだけ）
+    func testShortPressesDoNotCloseTheKeyboard() async throws {
+        let (view, m, count) = try await keyboardWired()
+        let tap = FakeTap()
+        tap.at = point(col: 3, row: 3, in: view)
+        tap.faked = .ended
+        view.touch.tapped(tap)
+        view.touch.doubleTapped(tap)
+        let press = FakePress()
+        press.at = point(col: 3, row: 3, in: view)
+        press.faked = .began
+        view.touch.longPressed(press)
+        XCTAssertEqual(count.closes, 0)
+        XCTAssertFalse(m.layoutHeld)
+    }
+
+    /// ピンチの始まりで閉じ、離したら止めを解く
+    func testPinchBeganClosesAndEndReleases() async throws {
+        let (view, m, count) = try await keyboardWired()
+        let pinch = FakePinch()
+        pinch.zoom = 1.2
+        pinch.faked = .began
+        view.touch.pinched(pinch)
+        XCTAssertEqual(count.closes, 1)
+        XCTAssertTrue(m.layoutHeld)
+        pinch.faked = .ended
+        view.touch.pinched(pinch)
+        XCTAssertFalse(m.layoutHeld)
+    }
+
+    /// キーボードが出ていなければ、なぞりでも閉じず、止めもしない
+    func testPanWithoutTheKeyboardNeitherClosesNorHolds() async throws {
+        let (view, m, count) = try await keyboardWired()
+        m.inputKeyboardShown = { false }
+        let pan = FakePan()
+        pan.at = point(col: 2, row: 2, in: view)
+        pan.faked = .began
+        view.touch.panned(pan)
+        XCTAssertEqual(count.closes, 0)
+        XCTAssertFalse(m.layoutHeld)
+    }
+
+    /// 止めている間は、キーボードを閉じて端末が広がっても、列と行を変えない。終わったら、広がった分で1度だけ合わせる
+    func testHoldKeepsTheGridUntilTheGestureEnds() async throws {
+        let (view, m, _) = try await keyboardWired()
+        let before = view.gridSize
+        XCTAssertGreaterThan(before.cols, 0)
+        m.dragBegan()
+        m.gestureScrollBegan()
+        view.frame = CGRect(x: 0, y: 0, width: 800, height: 600)   // キーボードが閉じて、端末が広がった
+        view.layoutIfNeeded()
+        XCTAssertEqual(view.gridSize.cols, before.cols, "止めている間は列を変えない")
+        XCTAssertEqual(view.gridSize.rows, before.rows, "止めている間は行を変えない")
+        m.dragCancelled()
+        view.layoutIfNeeded()
+        XCTAssertNotEqual(view.gridSize.cols, before.cols, "解けた後に、広がった分で合わせる")
+    }
+
+    /// 閉じた回数（キーボードを閉じる入口の呼び出し）
+    private final class CloseCount { var closes = 0 }
+
     /// 窓に載せず、読み込みもしない包み（解放の試験用）。端末の大きさは決まらないが、解放は見られる
     private func wiredWithoutWindow() async throws -> TerminalHostView {
         let (app, w) = startedApp()

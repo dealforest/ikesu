@@ -74,7 +74,7 @@ extension ScreenView {
     }
 
     /// キーボードを閉じる（ボタンは ExtraKeysView が、入力欄にフォーカスがある間だけ出す）
-    private func hideKeyboard() {
+    func hideKeyboard() {
         inputFocused = false
         box.controller?.takeKeys()
     }

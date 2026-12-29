@@ -198,6 +198,9 @@ struct ScreenView: View {
         touch.onPickPhoto = { pick(.sendPhoto) }
         touch.onPickFile = { pick(.sendDocument) }
         touch.onShowKeyboard = { inputFocused = true }
+        // 入力欄のキーボードが画面に出ている時だけ、端末のなぞり・ピンチの始まりで閉じる（コメントの欄は対象外）
+        touch.inputKeyboardShown = { [keyboard] in inputFocused && keyboard.onScreen }
+        touch.onCloseKeyboard = { hideKeyboard() }
         touch.onTerminalTapped = { [box, flag] in
             if !flag.editing { box.controller?.takeKeys() }
         }

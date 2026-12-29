@@ -1022,3 +1022,115 @@ final class TerminalGesturesTests: XCTestCase {
         XCTAssertEqual(r.term.fontSize, 18, "閉じた後に付いたら、保存値を使う")
     }
 }
+
+/// 入力欄のキーボードが出ている時の、なぞり・ピンチの始まりで閉じる操作と、端末の大きさの止め（指の操作が終わるまで）の試験
+@MainActor final class TerminalKeyboardHoldTests: XCTestCase {
+    /// 閉じた回数と、止めを解いた回数（画面の側と同じ入口を、試験の中で入れる）
+    private final class Counts { var closes = 0; var released = 0 }
+
+    private func holdRig(keyboardShown: Bool = true) async throws -> (Rig, Counts) {
+        let r = try await rig()
+        let counts = Counts()
+        r.m.inputKeyboardShown = { keyboardShown }
+        r.m.onCloseKeyboard = { counts.closes += 1 }
+        r.m.onLayoutHoldEnded = { counts.released += 1 }
+        return (r, counts)
+    }
+
+    func testScrollBeganClosesTheKeyboardAndHoldsTheLayout() async throws {
+        let (r, c) = try await holdRig()
+        r.m.gestureScrollBegan()
+        XCTAssertEqual(c.closes, 1, "入力欄のキーボードが出ていれば、閉じる")
+        XCTAssertTrue(r.m.layoutHeld, "閉じた後、指の操作が終わるまで大きさを止める")
+        XCTAssertEqual(c.released, 0)
+    }
+
+    func testScrollBeganWithoutTheKeyboardDoesNothing() async throws {
+        let (r, c) = try await holdRig(keyboardShown: false)
+        r.m.gestureScrollBegan()
+        XCTAssertEqual(c.closes, 0, "キーボードが出ていなければ、閉じる操作（takeKeys の入口）を呼ばない")
+        XCTAssertFalse(r.m.layoutHeld, "止めない")
+    }
+
+    func testDragEndedWithoutALiveDragReleases() async throws {
+        let (r, c) = try await holdRig()
+        r.m.gestureScrollBegan()
+        r.m.dragEnded(velocityRows: 0, col: 1, row: 1)   // 送っていない操作（送り先の無い・動かなかった）
+        XCTAssertFalse(r.m.layoutHeld)
+        XCTAssertEqual(c.released, 1)
+    }
+
+    func testInertiaFinishingReleasesOnce() async throws {
+        let (r, c) = try await holdRig()
+        r.m.dragBegan()   // パンの .began と同じ順（始まり → 閉じて止める）
+        r.m.gestureScrollBegan()
+        r.m.dragged(rows: 1, col: 2, row: 2)
+        r.m.dragEnded(velocityRows: 0, col: 2, row: 2)   // 速さが無い → 慣性は1こまで（0）で減り切る
+        XCTAssertTrue(r.m.layoutHeld, "慣性が終わるまでは止めたまま")
+        await settle()   // 慣性の仕事が、1こまの待ちに入るまで進める
+        r.w.clock.advance(by: .milliseconds(16))
+        await settle()
+        XCTAssertFalse(r.m.layoutHeld, "減り切ったら解く")
+        XCTAssertEqual(c.released, 1, "解くのは1回")
+    }
+
+    func testCancelledDragReleases() async throws {
+        let (r, c) = try await holdRig()
+        r.m.gestureScrollBegan()
+        r.m.dragCancelled()
+        XCTAssertFalse(r.m.layoutHeld)
+        XCTAssertEqual(c.released, 1)
+    }
+
+    func testNextDragBeginReleases() async throws {
+        let (r, c) = try await holdRig()
+        r.m.gestureScrollBegan()
+        r.m.dragBegan()
+        XCTAssertFalse(r.m.layoutHeld, "次の操作の始まりで解く")
+        XCTAssertEqual(c.released, 1)
+    }
+
+    func testPinchBeganHoldsAndPinchEndedReleases() async throws {
+        let (r, c) = try await holdRig()
+        r.m.gestureScrollBegan()   // ピンチの .began と同じ入口
+        XCTAssertEqual(c.closes, 1)
+        r.m.pinchChanged(scale: 1.5)
+        r.m.pinchEnded()
+        XCTAssertFalse(r.m.layoutHeld)
+        XCTAssertEqual(c.released, 1)
+    }
+
+    func testSelectedMachineChangeReleases() async throws {
+        let (r, c) = try await holdRig()
+        r.m.gestureScrollBegan()
+        r.m.selectedMachineChanged(to: "B")
+        XCTAssertFalse(r.m.layoutHeld)
+        XCTAssertEqual(c.released, 1)
+    }
+
+    func testSweepAllReleases() async throws {
+        let (r, c) = try await holdRig()
+        r.m.gestureScrollBegan()
+        r.m.sweep(.all)
+        XCTAssertFalse(r.m.layoutHeld)
+        XCTAssertEqual(c.released, 1)
+    }
+
+    func testTerminalAttachAndDetachRelease() async throws {
+        let (r, c) = try await holdRig()
+        r.m.gestureScrollBegan()
+        r.m.terminalAttached()
+        XCTAssertFalse(r.m.layoutHeld, "端末が付いた時")
+        r.m.gestureScrollBegan()
+        r.m.terminalDetached()
+        XCTAssertFalse(r.m.layoutHeld, "外された時（片付け）")
+        XCTAssertEqual(c.released, 2)
+    }
+
+    func testReleaseWithoutAHoldDoesNotNotify() async throws {
+        let (r, c) = try await holdRig()
+        r.m.dragCancelled()
+        r.m.terminalDetached()
+        XCTAssertEqual(c.released, 0, "止めていない時は、ホストに知らせない（余分な再配置をしない）")
+    }
+}
