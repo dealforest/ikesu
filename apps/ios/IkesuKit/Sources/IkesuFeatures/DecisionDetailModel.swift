@@ -52,6 +52,8 @@ public enum AttachmentSlot: Equatable, Sendable {
             ?? String(decisionId.prefix(while: { $0 != "~" }))
     }
     public let decisionId: String   // 表示用の id
+    /// この詳細の実体が開いている間に、この質問の自分の成功を受けた（巡回で閉じるのを止める判定に使う。詳細の実体と一緒に消える）
+    public internal(set) var ownAnswered = false
     public let source: String   // PC の登録の UUID
 
     /// 今の判断待ちの中身。一覧にあればそれ、無くて送った時の中身があればそれ（送信中に一覧から消えた分）
@@ -373,7 +375,7 @@ public enum AttachmentSlot: Equatable, Sendable {
     /// 「あとで」。answers.later が true を返したときだけ、一覧へ戻る（判断待ちは一覧に残る）。false なら詳細のまま
     public func later() {
         guard canLater, let d = currentDecision else { return }
-        if app.answers.later(decision: d) { panel?.closeDetail() }
+        if app.answers.later(decision: d) { panel?.laterAccepted(self) }
     }
     /// 「10分後」。今の詳細で、鍵がかかっていず、回答済みでなく、もう一覧から消えた質問でない時だけ。PC には何も送らない。詳細も閉じない
     public func remindTapped() {

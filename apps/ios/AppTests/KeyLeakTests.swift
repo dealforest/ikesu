@@ -503,6 +503,31 @@ import IkesuProtocol
         }
     }
 
+    /// 巡回（順に見る）: 「3件を順に見る」が出ている一覧 → 0 通（外付けキーが、ボタンの出ている間に PC へ漏れない）。
+    /// ボタンに焦点を置いて確定で始める道は、この試験では起こせない（SwiftUI の部品に焦点を置く手段が無い）。ここで見たのは漏れない事だけ。
+    func testTourListButtonGetsNoQ() async throws {
+        widthBox.width = .compact
+        pcA.emit(.message(jmsg("snapshot", ["decisions": .array([decisionJSON("d0"), decisionJSON("d1"), decisionJSON("d2")])])))
+        try await waitFor { self.app.store.items.count == 3 }
+        app.setDecisionsShown(true)
+        try await assertNoQWhileShown("順に見る（ボタンが出ている一覧）") {
+            self.hasMark("mark.decisions.tour.start") && self.hasMark("mark.decisions.panel")
+        }
+    }
+
+    /// 巡回中の詳細（「2 / 3」が出ている）→ 0 通。ボタンを押して巡回を始めてから、詳細が出た時の確かめ
+    func testTourDetailGetsNoQ() async throws {
+        widthBox.width = .compact
+        pcA.emit(.message(jmsg("snapshot", ["decisions": .array([decisionJSON("d0"), decisionJSON("d1"), decisionJSON("d2")])])))
+        try await waitFor { self.app.store.items.count == 3 }
+        app.setDecisionsShown(true)
+        let pressed = await testPress("decisions.tour.start", in: window)
+        XCTAssertTrue(pressed, "（前提）一覧の「3件を順に見る」が押せる")
+        try await assertNoQWhileShown("順に見る（巡回の詳細）") {
+            self.models.panel.tourPositionText != nil && self.hasMark("mark.decisions.panel")
+        }
+    }
+
     /// ベルの2つの状態（閉じている → 1件で直に詳細が開く／出ている → ベルで閉じる）。出ている間は PC へキー（0x71）が届かない（L3 と同じ確かめ）。ベルで閉じたら、出し入れは1回ずつ
     /// 注: ベルとキーの経路は直接つながっていない（ベルは出し入れだけ。キーは第一応答者の持ち主が決める）。だから、ベルを壊してキーが届く形は作れない。守るのは、パネルが出ている間の経路（L3）。
     func testBellOpenAndCloseSendNoKeysToPc() async throws {
