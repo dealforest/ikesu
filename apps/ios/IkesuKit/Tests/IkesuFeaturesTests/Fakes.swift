@@ -335,8 +335,13 @@ struct FakePrefs: PreferencesStoring { func double(_ key: String) -> Double? { n
     var eventSink: (@MainActor (SpeechEvent) -> Void)?
     /// 途中の文字を、今の録音に送る（録音していない時は何もしない）
     func partial(_ text: String) { eventSink?(.partial(text)) }
+    /// 準備の途中で止める門（試験が「準備中」を見てから、進める）。無ければ、すぐ終わる
+    var prepareGate: (@MainActor () async -> Void)?
+    /// 結果を返す前で止める門（試験が「文字にしている最中」を見てから、返す）。無ければ、すぐ返す
+    var stopGate: (@MainActor () async -> Void)?
     func prepare() async -> SpeechReadiness {
         prepareCalls += 1
+        await prepareGate?()
         if let readiness { return readiness }
         return accessGranted ? .ready(FakeTicket(speech: self)) : .denied
     }
@@ -378,6 +383,7 @@ struct FakePrefs: PreferencesStoring { func double(_ key: String) -> Double? { n
     func stopAudio() { speech?.stopped() }
     func result() async throws -> String {
         if let f = speech?.stopFailure { throw f }
+        await speech?.stopGate?()
         return speech?.text ?? ""
     }
     func cancel() {
