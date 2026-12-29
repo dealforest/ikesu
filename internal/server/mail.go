@@ -608,16 +608,11 @@ func (s *Server) mailInFlightSet() map[int64]bool {
 }
 
 // db lazily opens the shared dispatch store. After a failure the next use tries again.
-func (s *Server) db() (*dispatch.Store, error) {
-	if s.isPaneStarting() && !s.store.Opened() {
-		return nil, dispatch.ErrNotYet // openDB would find out only after opening it
-	}
-	return s.openDB()
-}
+func (s *Server) db() (*dispatch.Store, error) { return s.openDB() }
 
 func (s *Server) openDB() (*dispatch.Store, error) {
 	s.dbOnce.Do(func() {
-		s.store = dispatch.Later(dispatch.DBPath(s.session), s.checkUncheckedPanes)
+		s.store = dispatch.Later(dispatch.DBPath(s.session))
 	})
 	if err := s.store.EnsureOpen(); err != nil {
 		return nil, err
