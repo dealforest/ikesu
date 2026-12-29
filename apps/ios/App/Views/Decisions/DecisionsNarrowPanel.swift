@@ -50,5 +50,5 @@ struct DecisionsNarrowPanel: View {
 /// 狭い幅で詳細を重ねている画面の「閉じた」。描いた時の詳細（shown）だけを閉じる。
 /// 替わった後の詳細は残す（幅を往復した後に届いた、前の詳細の「閉じた」で、今の詳細を閉じないため）。
 @MainActor func narrowDetailClosed(panel: DecisionsPanelModel, shown: DecisionDetailModel?) {
-    if let shown { panel.closeDetail(shown) }
+    if let shown { panel.backTapped(shown) }
 }

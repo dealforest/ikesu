@@ -46,7 +46,7 @@ struct DecisionsPanel: View {
             Button {
                 guard panel.detail === shown else { return }
                 switch panel.back() {
-                case .toList: if let shown { panel.closeDetail(shown) }   // 詳細を閉じる入口は closeDetail(_:) の1つ
+                case .toList: if let shown { panel.backTapped(shown) }   // 利用者の「戻る」は backTapped（巡回の中断を含む）
                 case .nothing: app.setDecisionsShown(false)
                 case .closeSettings: app.closeSettings()
                 }
