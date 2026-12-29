@@ -33,8 +33,9 @@ import IkesuLink
     }
     public var decisionCount: Int { app?.store.items.count ?? 0 }   // 全部の PC の合計（鍵がかかっていて見出しだけのものも数える）
     public var screenOperable: Bool { // 操作できて、表示できる大きさで、画面の番号がある（KeyFocusPolicy の screenOperable に渡す）。画面が開いていない間は false
+        // 入力を受けられる（メニュー・ダイアログ・応答待ちの間は受けない）。受けない間は、送り先の文も「オフ」になる
         guard let app, app.screen.source != nil, app.screen.screenId != nil else { return false }
-        return app.screen.displayable && app.screen.currentTarget() != nil
+        return app.screen.displayable && app.screen.currentTarget() != nil && app.screen.acceptsUserInput
     }
     /// 状態の文のボタン（設計 6.7 の表の「ボタン」の列）を押した。「顔・指紋で開く」と「顔・指紋で操作再開」は、文が違うだけで同じ動き
     public func statusTapped(_ button: ScreenStatus.Button) {

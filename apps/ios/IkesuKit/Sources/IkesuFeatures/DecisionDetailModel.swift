@@ -38,6 +38,9 @@ public enum AttachmentSlot: Equatable, Sendable {
         return before != locked && compactWidth
     }
     public func noteHeadingFocusEntered() { headingFocusEntries += 1 }
+    /// 目次のボタンで飛んだ回数（試験から見える。飛んだ時に1回だけ増える）
+    @ObservationIgnored public private(set) var outlineJumps = 0
+    public func noteOutlineJump() { outlineJumps += 1 }
     public func reserveMargin(_ height: Double) { if height > reservedMargin { reservedMargin = height } }
 
     init(app: AppModel, panel: DecisionsPanelModel, decisionId: String) {   // 作るのは DecisionsPanelModel だけ
@@ -121,14 +124,29 @@ public enum AttachmentSlot: Equatable, Sendable {
         return DecisionPresentation.multiSelectGuide(selected: draft.options.count)
     }
     public var allowText: Bool { currentDecision?.raw.bool("allow_text") ?? false }   // allow_text。**false なら、コメント・🎤・添付の全部を出さない**（K/MainActivity.kt:496-523。付けて送ると PC が断る）
-    public var answerLabel: String {   // .unknown は「保存状態を確認」、.sending・.awaitingReconnect は「送信中」、.answered は「回答しました」、ほかは DecisionPresentation.answerLabel（K/MainActivity.kt:529）
+    public var answerLabel: String {   // .unknown は「保存状態を確認」、.sending は「送信中」、.awaitingReconnect は「送信待ち」、.answered は「回答しました」、ほかは DecisionPresentation.answerLabel（K/MainActivity.kt:529）
         switch status {
-        case .sending, .awaitingReconnect: return "送信中"
+        case .sending: return "送信中"
+        case .awaitingReconnect: return "送信待ち"
         case .unknown: return "保存状態を確認"
         case .answered: return "回答しました"
         case .idle, .failed:
             let multi = currentDecision?.raw.bool("multi_select") ?? false
             return DecisionPresentation.answerLabel(multiSelect: multi, selected: draft.options.count)
+        }
+    }
+    /// ボタンの上に出す、回答の状態の1行（固定のバーと末尾で、同じ文）。idle は出さない。
+    /// 送信待ちは、PC が操作できるかで文が替わる（操作できる時は、先の回答の後ろで待っているだけ）。失敗は、下書きが残っている時だけ
+    public var answerStateNote: String? {
+        switch status {
+        case .idle: return nil
+        case .sending: return "PC の返事を待っています"
+        case .awaitingReconnect:   // 送るのは、認証（操作できる）の後。つながっていても、認証をやめていれば送らない
+            if operable { return "送信を待っています" }
+            return connected ? "顔・指紋で操作を再開すると、同じ回答を自動で送ります" : "つながって認証すると、同じ回答を自動で送ります"
+        case .unknown: return "PC に保存されたか確認できません"
+        case .answered: return "PC が受け取りました"
+        case .failed: return draft.isBlank ? nil : "書いた内容は残っています"
         }
     }
     /// 回答のバーに出す、選んだ内容の1行。鍵がかかっている間と、下書きから送る時でない間（送信中・再接続待ち・確認待ち・回答済み）は nil

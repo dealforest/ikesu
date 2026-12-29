@@ -15,12 +15,17 @@ struct MediaProgressView: View {
                         .accessibilityIdentifier("mediaProgress.text")
                         .font(.footnote)
                     Spacer()
-                    Button("キャンセル") { app.media.cancelCurrent() }
-                        .accessibilityIdentifier("mediaProgress.cancel")
+                    Button { app.media.cancelCurrent() } label: {
+                        Text("キャンセル").borderedTouchLabel()
+                    }
+                    .buttonStyle(.bordered)
+                    .contentShape(.rect)   // 当たりを、枠の四辺まで広げる（標準の当たりは文字の周りだけ）
+                    .background(TestMark(id: "mark.mediaProgress.cancel"))
+                    .accessibilityIdentifier("mediaProgress.cancel")
                 }
             }
             .padding(12)
-            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .noteSurface()
             .background(TestMark(id: "mark.media.progress"))
         }
     }

@@ -325,6 +325,264 @@ import IkesuProtocol
         }
     }
 
+    /// 上の試験（393 の幅）は狭い幅なので、送り先の1行は出ない。広い幅の iPad の本当の大きさで、1行を出した時の下の段の高さと端末の行の数を見る。
+    /// 値は、同じ窓で1行を出さない版を一時に測った数（閉 126.5・開 260.5。行は 縦 62・54、横 40・31）。1行は重ねるだけなので、同じになる。
+    /// 壊し方: 1行を足す形に戻すと、下の段が高くなり、この試験が落ちる
+    func testKeyTargetLineKeepsTheBottomAreaAndRowsOnIPadSizes() async throws {
+        // iPhone で、同じ窓の大きさを試すと、下の段の高さは 74（iPad の値は 126.5）。下の段の作りが機種で違うため、iPad の値だけを見る
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "値は iPad の画面で測ったもの（iPhone は値が違う）")
+        let cases: [(w: CGFloat, h: CGFloat, open: Bool, gap: CGFloat, rows: Int)] = [
+            (820, 1180, false, 126.5, 62), (820, 1180, true, 260.5, 54),
+            (1180, 820, false, 126.5, 40), (1180, 820, true, 260.5, 31)]
+        for c in cases {
+            window?.isHidden = true
+            let m = ScreenModels(app: app)
+            m.keys.open = c.open
+            let box = WidthBox()
+            box.width = .regular
+            window = try mountForTest(WidthHost(box: box, content: screen(m).frame(width: c.w, height: c.h).ignoresSafeArea()
+                .background(TestMark(id: "mark.zz.screen"))))
+            let screenFound = await testMarkAppears("mark.zz.screen", in: window)
+            let screenView = try XCTUnwrap(screenFound, "画面が出る")
+            try await waitFor { (self.findTerminal(self.window)?.gridSize.rows ?? 0) > 0 }
+            let term = try XCTUnwrap(findTerminal(window))
+            let targetFound = await testMarkAppears("mark.screen.keyTarget", in: window)
+            _ = try XCTUnwrap(targetFound, "送り先の1行が出る（この試験は1行を出した形を見る）")
+            let gap = screenView.convert(screenView.bounds, to: window).maxY - term.convert(term.bounds, to: window).maxY
+            XCTAssertEqual(gap, c.gap, accuracy: 0.5, "下の段の高さ（\(c.w)×\(c.h)・開=\(c.open)）")
+            XCTAssertEqual(term.gridSize.rows, c.rows, "端末の行の数（\(c.w)×\(c.h)・開=\(c.open)）")
+        }
+    }
+
+    // MARK: 送り先の1行（U13 の b）
+
+    /// 最大の文字（accessibility5）で、PC 名が 40 字でも、送り先の1行は窓の中に収まり、1行に収まる（高さが 70 より低い）
+    func testKeyTargetStaysInsideTheWindowAtTheLargestTypeWithALongName() async throws {
+        let (a, w) = startedApp()
+        app = a
+        world = w
+        link = try await addOperableWithScreen(app, w, "a", terminal: FakeTerminal(w.rec), name: String(repeating: "あ", count: 40))
+        let m = ScreenModels(app: app)
+        models = m
+        let box = WidthBox()
+        box.width = .regular
+        window?.isHidden = true
+        window = try mountForTest(WidthHost(box: box, content: screen(m).frame(width: 393, height: 852).ignoresSafeArea()
+            .background(TestMark(id: "mark.zz.screen"))), category: .accessibilityExtraExtraExtraLarge)
+        let screenMark = await testMarkAppears("mark.zz.screen", in: window)
+        _ = try XCTUnwrap(screenMark, "画面が出る")
+        // 画面が出ると、端末は開き直す（PC の応答待ち）。応答（screen_opened・画面 2）を返して、送り先が決まってから測る
+        try await waitFor { self.app.screen.isOpening(source: "a") }
+        link.emit(.message(jmsg("screen_opened", ["screen": .int(2)])))
+        let name = String(repeating: "あ", count: 40)
+        let said = await keyTargetText { $0 == "外付けキーの送り先は " + name }
+        XCTAssertNotNil(said, "（前提）送り先の文が、40 字の PC 名の全部で出る（「オフ」のままでは測らない）")
+        let seenVisible = await testTextAppears("mark.screen.keyTarget", equal: "外付けキー → " + name, in: window)
+        XCTAssertTrue(seenVisible, "見えている文（目印）が「外付けキー → 40 字の PC 名」")
+        let targetFound = await testMarkAppears("mark.screen.keyTarget", in: window)
+        let target = try XCTUnwrap(targetFound, "送り先の1行が出る")
+        let frame = target.convert(target.bounds, to: window)
+        XCTAssertGreaterThanOrEqual(frame.minX, 0, "左の端から出ない")
+        XCTAssertLessThanOrEqual(frame.maxX, window.bounds.width, "右の端から出ない")
+        XCTAssertLessThanOrEqual(frame.maxY, window.bounds.height, "下の端から出ない")
+        XCTAssertLessThan(frame.height, 70, "1行に収まる（折れると高さが2行ぶんになる）: \(frame.height)")
+        // 取っ手の行の中に収まり、中央の「キー」の文字（幅 40 ほど）に重ならない
+        let handleFound = await testMarkAppears("mark.screen.keys.handle", in: window)
+        let handle = try XCTUnwrap(handleFound, "取っ手（キー）が出る")
+        let handleFrame = handle.convert(handle.bounds, to: window)
+        XCTAssertLessThan(frame.maxX, handleFrame.midX - 20, "中央の「キー」の文字に重ならない")
+        XCTAssertLessThanOrEqual(frame.maxY, handleFrame.maxY, "取っ手の行の中に収まる")
+    }
+
+    /// 段を閉じて、修飾キーを4つ待たせた時も、送り先の1行（送る文・PC 名は 40 字）は取っ手の文字（「CTRL ALT ⌘ ⇧」）と重ならない。
+    /// 標準・最大の文字 × 「キーボードを閉じる」あり・なし。文が送る文になってから、枠が落ち着いてから測る（Astra 2）
+    /// 壊し方: 1行の幅の上限（取っ手の文字の手前）を外す、または 40% だけに戻すと、長い文字の時に重なり、この試験が落ちる
+    func testKeyTargetStaysBeforeTheHandleLabelWhenFourModifiersWait() async throws {
+        let (a, w) = startedApp()
+        app = a
+        world = w
+        link = try await addOperableWithScreen(app, w, "a", terminal: FakeTerminal(w.rec), name: String(repeating: "あ", count: 40))
+        let m = ScreenModels(app: app)
+        models = m
+        m.keys.open = false
+        for key in [ExtraKey(label: "CTRL", main: .modifier(.ctrl)), ExtraKey(label: "ALT", main: .modifier(.alt)),
+                    ExtraKey(label: "⌘", main: .modifier(.meta)), ExtraKey(label: "⇧", main: .modifier(.shift))] {
+            m.keys.touchDown(key, y: 0)
+            m.keys.touchUp()
+        }
+        let sending = "外付けキーの送り先は " + String(repeating: "あ", count: 40)
+        for large in [false, true] {
+            for showHide in [false, true] {
+                let box = WidthBox()
+                box.width = .regular
+                window?.isHidden = true
+                window = try mountForTest(WidthHost(box: box, content: screen(m).frame(width: 820, height: 1180).ignoresSafeArea()
+                    .background(TestMark(id: "mark.zz.screen"))), category: large ? .accessibilityExtraExtraExtraLarge : nil)
+                window.makeKey()
+                let screenMark = await testMarkAppears("mark.zz.screen", in: window)
+                _ = try XCTUnwrap(screenMark, "画面が出る")
+                // 出し直す（最初・文字の大きさを変えた時）は、端末が開き直すので、応答（screen_opened・画面 2）を返す。出し直さない時は何もしない
+                for _ in 0..<20 where !app.screen.isOpening(source: "a") { await settle() }
+                if app.screen.isOpening(source: "a") {
+                    link.emit(.message(jmsg("screen_opened", ["screen": .int(2)])))
+                }
+                // 「キーボードを閉じる」が出るのは、入力欄にカーソルがある時だけ。その時は、端末を選んでいない（文は「オフ」）。
+                // 閉じるボタンが無い時は、端末を選んで送る文にする。2つの場合を、それぞれの文で測る
+                if showHide {
+                    try await waitFor { self.findTextField(self.window) != nil }
+                    let field = try XCTUnwrap(findTextField(window), "入力欄がある")
+                    XCTAssertTrue(field.becomeFirstResponder(), "（前提）入力欄にカーソルが入る")
+                    try await waitFor { field.isFirstResponder }
+                    let hideShown = await testMarkAppears("mark.screen.keyboard.hide", in: window)
+                    XCTAssertNotNil(hideShown, "（前提）「キーボードを閉じる」が出ている")
+                } else {
+                    try await waitFor { self.hardwareController() != nil }
+                    hardwareController()?.takeKeys()
+                }
+                let where_ = "（大きな文字 \(large)・閉じるボタン \(showHide)）"
+                let expected = showHide ? "端末への直接入力はオフ" : sending
+                let said = await keyTargetText { $0 == expected }
+                let shownElement = await testElementAppears("screen.keyTarget", in: window, seconds: 1)
+                let shownText = shownElement?.accessibilityLabel ?? "（出ていない）"
+                let gate = "操作=\(m.screen.screenOperable) 表示=\(app.screen.displayable) 対象=\(app.screen.currentTarget() != nil) 受付=\(app.screen.acceptsUserInput) 端末を選んだ=\(m.input.terminalChosen) 重ね=\(app.overlayHost) 欄=\(hardwareController()?.isFirstResponder == true)"
+                let state = "今の文は「" + shownText + "」・窓の幅 \(Int(window.bounds.width))・高さ \(Int(window.bounds.height))・" + gate
+                XCTAssertNotNil(said, "送り先の文が「\(expected)」" + where_ + "：" + state)
+                let targetFound = await testMarkAppears("mark.screen.keyTarget", in: window)
+                let target = try XCTUnwrap(targetFound, "送り先の1行が出る" + where_)
+                let labelFound = await testMarkAppears("mark.screen.keys.handleLabel", in: window)
+                let label = try XCTUnwrap(labelFound, "取っ手の文字が出る" + where_)
+                // 枠が落ち着くまで（同じ枠が2回続くまで。上限 50 回）
+                var previous: [CGRect] = []
+                var stableCount = 0
+                for _ in 0..<50 {
+                    let now = [target.convert(target.bounds, to: window), label.convert(label.bounds, to: window)]
+                    stableCount = now == previous ? stableCount + 1 : 0
+                    previous = now
+                    if stableCount >= 2 { break }
+                    await settle()
+                }
+                let targetFrame = previous[0]
+                let labelFrame = previous[1]
+                XCTAssertGreaterThanOrEqual(stableCount, 2, "枠が落ち着かない（2回続けて同じにならない）" + where_)
+                XCTAssertGreaterThan(labelFrame.width, 0, "取っ手の文字の枠が空" + where_)
+                XCTAssertEqual(m.keys.pendingMods, [.ctrl, .alt, .meta, .shift], "4つの修飾キーが待っている" + where_)
+                let visible = showHide ? "端末への直接入力はオフ" : "外付けキー → " + String(repeating: "あ", count: 40)
+                let seenVisible = await testTextAppears("mark.screen.keyTarget", equal: visible, in: window)
+                XCTAssertTrue(seenVisible, "見えている文（目印）が「\(visible)」" + where_)
+                XCTAssertGreaterThan(targetFrame.width, 0, "送り先の1行の幅が 0（出ていない）" + where_)
+                XCTAssertFalse(targetFrame.intersects(labelFrame), "送り先の1行が、取っ手の文字と重なった" + where_ + "：送り先 \(targetFrame)・文字 \(labelFrame)")
+            }
+        }
+    }
+
+    /// 送り先の1行は、低い場所（横向きの iPhone。低い iPad の窓＝列が 400 より低い）では出ない（出すと、低い場所の段の高さが増える）
+    func testKeyTargetIsNotShownInALowArea() async throws {
+        let m = models!
+        // iPhone は横向き（縦が compact）。iPad は、列が 400 より低くなる窓（縦が 360 の列）
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        window?.isHidden = true
+        window = try mountForTest(screen(m).frame(width: pad ? 1000 : 874, height: pad ? 360 : 402).ignoresSafeArea().background(TestMark(id: "mark.zz.screen")))
+        let shown = await testMarkAppears("mark.zz.screen", in: window)
+        _ = try XCTUnwrap(shown, "画面が出る")
+        let found = await testElementAppears("screen.keyTarget", in: window, seconds: 2)
+        XCTAssertNil(found, "低い場所では出ない")
+    }
+
+    /// 送り先の1行の文が替わっても（送る → 設定を出す → 戻す）、本物の端末の行と列は同じで、PC へ大きさの知らせも増えない。
+    /// 壊し方: 1行を足す形に戻すと、行の数が変わって、この試験が落ちる
+    func testKeyTargetTextChangesKeepTheTerminalSize() async throws {
+        let m = models!
+        m.input.terminalChosenByUser()
+        let box = WidthBox()
+        box.width = .regular
+        window = try mountForTest(WidthHost(box: box, content: screen(m).frame(width: 820, height: 1180).ignoresSafeArea()))
+        guard let term = await waitForTerminal() else { return XCTFail("端末が出る") }
+        try await waitFor { self.link.sent.contains { $0["type"]?.stringValue == "screen_open" } }
+        link.emit(.message(jmsg("screen_opened", ["screen": .int(2)])))
+        try await waitFor { self.app.screen.screenId == 2 }
+        world.clock.advance(by: .seconds(1))
+        await world.clock.settle()
+        let size = term.gridSize
+        let resizes = resizeCount()
+        let sending = await keyTargetText { $0.hasPrefix("外付けキーの送り先は ") }
+        XCTAssertNotNil(sending, "（前提）送る文が出ている")
+
+        app.openSettings()
+        let stopped = await keyTargetText { $0 == "端末への直接入力はオフ" }
+        XCTAssertNotNil(stopped, "（前提）設定を出している間は、送らない文")
+        world.clock.advance(by: .seconds(1))
+        await world.clock.settle()
+        XCTAssertEqual(term.gridSize.rows, size.rows, "送らない文に替わって、端末の行の数が変わった")
+        XCTAssertEqual(term.gridSize.cols, size.cols, "送らない文に替わって、端末の列の数が変わった")
+        XCTAssertEqual(resizeCount(), resizes, "送らない文に替わって、PC へ screen_resize が増えた")
+
+        app.closeSettings()
+        let back = await keyTargetText { $0.hasPrefix("外付けキーの送り先は ") }
+        XCTAssertNotNil(back, "（前提）設定を閉じたら、送る文に戻る")
+        world.clock.advance(by: .seconds(1))
+        await world.clock.settle()
+        XCTAssertEqual(term.gridSize.rows, size.rows, "送る文に戻って、端末の行の数が変わった")
+        XCTAssertEqual(term.gridSize.cols, size.cols, "送る文に戻って、端末の列の数が変わった")
+        XCTAssertEqual(resizeCount(), resizes, "送る文に戻って、PC へ screen_resize が増えた")
+    }
+
+    /// 送り先の1行の読み上げの文（条件が成り立つまで、5秒まで待つ）
+    /// 端末へのキーの入り口（HardwareKeyController）。窓の中から探す
+    private func hardwareController() -> HardwareKeyController? {
+        func find(_ vc: UIViewController?) -> HardwareKeyController? {
+            guard let vc else { return nil }
+            if let found = vc as? HardwareKeyController { return found }
+            for child in vc.children {
+                if let found = find(child) { return found }
+            }
+            return find(vc.presentedViewController)
+        }
+        return find(window.rootViewController)
+    }
+
+    private func findTextField(_ view: UIView) -> UITextField? {
+        if let field = view as? UITextField { return field }
+        for sub in view.subviews {
+            if let found = findTextField(sub) { return found }
+        }
+        return nil
+    }
+
+    private func keyTargetText(_ ok: (String) -> Bool) async -> String? {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < deadline {
+            if let text = await testElementAppears("screen.keyTarget", in: window, seconds: 1)?.accessibilityLabel, ok(text) { return text }
+            await settle()
+        }
+        return nil
+    }
+
+    /// PC へ送られた screen_resize の数
+    private func resizeCount() -> Int {
+        link.sent.filter { $0["type"]?.stringValue == "screen_resize" }.count
+    }
+
+    /// 修飾キー（CTRL・ALT）を待っている時も、送り先の1行は中央の「キー」に重ならない（待つ印の幅が変わっても）
+    func testKeyTargetStaysClearWhileCtrlAndAltArePending() async throws {
+        let m = models!
+        m.keys.open = true
+        let box = WidthBox()
+        box.width = .regular
+        window = try mountForTest(WidthHost(box: box, content: screen(m).frame(width: 820, height: 1180).ignoresSafeArea()))
+        m.keys.touchDown(ExtraKey(label: "CTRL", main: .modifier(.ctrl)), y: 0)
+        m.keys.touchUp()
+        m.keys.touchDown(ExtraKey(label: "ALT", main: .modifier(.alt)), y: 0)
+        m.keys.touchUp()
+        let targetFound = await testMarkAppears("mark.screen.keyTarget", in: window)
+        let target = try XCTUnwrap(targetFound, "送り先の1行が出る")
+        let handleFound = await testMarkAppears("mark.screen.keys.handle", in: window)
+        let handle = try XCTUnwrap(handleFound, "取っ手が出る")
+        let frame = target.convert(target.bounds, to: window)
+        let handleFrame = handle.convert(handle.bounds, to: window)
+        XCTAssertLessThan(frame.maxX, handleFrame.midX - 20, "待っている時に、中央の「キー」に重なった（送り先 \(frame.maxX)・取っ手の中央 \(handleFrame.midX)）")
+        XCTAssertLessThanOrEqual(frame.maxY, handleFrame.maxY, "取っ手の行から出ている")
+    }
+
     /// 縦に並んだ2つのキーは、当たりが 44 ずつ、すき間も重なりも無く切れ目なくつながる（見た目の間は塗りの 2 ずつ）
     func testNeighbouringKeyTargetsAreFortyFourAndTouch() async throws {
         let m = models!
@@ -391,11 +649,20 @@ import IkesuProtocol
             let mark = link.sent.count
             let previous = findTerminal(window)?.bounds.height ?? 0
             let gridBefore = term.gridSize
+            let startedBefore = world.clock.started
             box.height = height
             try await waitFor { (self.findTerminal(self.window)?.bounds.height ?? previous) != previous }   // 測り直しが済んでから、送りの時計を進める
-            world.clock.advance(by: .milliseconds(250))
-            await world.clock.settle()
             let changed = term.gridSize.cols != gridBefore.cols || term.gridSize.rows != gridBefore.rows
+            if changed {
+                // 送りの待ち（200ms）が時計に登録されるのを見てから進める。混んでいると、登録の前に進んで、送りが次の回へずれるため
+                try await waitFor { self.world.clock.started > startedBefore }
+                world.clock.advance(by: .milliseconds(250))
+                // 送りが出るまで待ってから数える（出ない時は、ここで時間切れ）
+                try await waitFor { self.link.sent.dropFirst(mark).contains { $0["type"]?.stringValue == "screen_resize" } }
+            } else {
+                world.clock.advance(by: .milliseconds(250))
+            }
+            await world.clock.settle()
             let sizes = link.sent.dropFirst(mark).compactMap { m -> (Int64, Int64)? in
                 guard let type = m["type"]?.stringValue, type == "screen_resize",
                       let cols = m["cols"]?.intValue, let rows = m["rows"]?.intValue else { return nil }

@@ -39,7 +39,8 @@ extension ScreenView {
                     .padding(8)
             }
             SettingsView(settings: settings, pairing: pairing,
-                         qrPreview: app.deps.qr as? (any QRPreviewProviding))
+                         qrPreview: app.deps.qr as? (any QRPreviewProviding),
+                         clock: app.deps.clock)
                 .modifier(OverlayPresenter(app: app, viewer: viewer, host: .settings))
         }
     }

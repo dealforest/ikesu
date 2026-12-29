@@ -181,6 +181,15 @@ import IkesuProtocol
         }
     }
 
+    /// L2b（貼り付けの照合）: 照合の面が出ている → 0 通。6桁の面は、同じ根の中身が替わるだけなので、足さない
+    func testL2bPasteConfirmGetsNoQ() async throws {
+        app.openSettings()
+        models.settings.pasted("{\"v\":1,\"kind\":\"ikesu-link\",\"relay\":\"wss://relay.example\",\"room\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE\",\"bridge\":\"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI\",\"device\":\"AwMDAwMDAwMDAwMDAwMDAw\",\"tag\":\"\(String(repeating: "a", count: 64))\",\"name\":\"PC A\"}")
+        try await assertNoQWhileShown("L2b 貼り付けの照合") {
+            self.hasMark("mark.pairing.check.confirm")
+        }
+    }
+
     /// L4（長押しのメニュー）: 短いシートの中身が出ている → 0 通
     func testL4LongPressMenuGetsNoQ() async throws {
         models.touch.longPress(col: 1, row: 1)
@@ -780,6 +789,163 @@ import IkesuProtocol
         XCTAssertEqual(qCount(pcB), 0, "B には届かない")
     }
 
+    /// 送り先の1行の読み上げの文を、画面の目印の部品から読む（条件が成り立つまで、5秒まで待つ）
+    private func keyTargetLabel(_ ok: (String) -> Bool) async -> String? {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < deadline {
+            if let text = await testElementAppears("screen.keyTarget", in: window, seconds: 1)?.accessibilityLabel, ok(text) { return text }
+            await settle()
+        }
+        return nil
+    }
+
+    /// 送り先の1行の文と、q が届いた先が合う（U13 の b）。送る先（sendingTo）が無い時は「オフ」の文で、両 PC に届かない。
+    /// 送る先がある時は、文は「外付けキーの送り先は PC 名」の全部で比べ、その PC に1つ届き、もう一方には届かない。
+    private func assertKeyTargetMatchesQ(_ scene: String, sendingTo target: (name: String, link: FakeLink)?) async {
+        let expected = target.map { "外付けキーの送り先は " + $0.name } ?? "端末への直接入力はオフ"
+        let said = await keyTargetLabel { $0 == expected }
+        let visible = target.map { "外付けキー → " + $0.name } ?? "端末への直接入力はオフ"
+        let seen = await testTextAppears("mark.screen.keyTarget", equal: visible, in: window)
+        XCTAssertTrue(seen, "\(scene)：見えている文（目印）が「\(visible)」")
+        let shownFrame = await testMarkAppears("mark.screen.keyTarget", in: window).map { $0.convert($0.bounds, to: window) }
+        let shownText = await testElementAppears("screen.keyTarget", in: window, seconds: 1)?.accessibilityLabel ?? "（出ていない）"
+        let state = "今は「\(shownText)」・行の枠 \(String(describing: shownFrame))・窓 \(window.bounds)・幅が狭い=\(app.ui.compactWidth)"
+        XCTAssertNotNil(said, "\(scene)：送り先の文が「\(expected)」（" + state + "）")
+        let beforeA = qCount(pcA)
+        let beforeB = qCount(pcB)
+        pressQ()
+        await settle()
+        let toA = target.map { $0.link === pcA ? 1 : 0 } ?? 0
+        let toB = target.map { $0.link === pcB ? 1 : 0 } ?? 0
+        XCTAssertEqual(qCount(pcA), beforeA + toA, "\(scene)：PC A に届いた数")
+        XCTAssertEqual(qCount(pcB), beforeB + toB, "\(scene)：PC B に届いた数")
+    }
+
+    /// 送り先の1行は、文が替わっても高さが同じ。狭い幅では出ない（ほかの決まりは ScreenTrayTests）
+    func testKeyTargetTextMatchesWhetherQReachesPc() async throws {
+        widthBox.width = .regular
+        try await waitFor { !self.app.ui.compactWidth }
+        try await waitFor { self.hardwareController()?.isFirstResponder == true }
+        await assertKeyTargetMatchesQ("最初", sendingTo: ("PC a", pcA))
+        let sendingHeight = await testElementAppears("screen.keyTarget", in: window)?.accessibilityFrame.height ?? -1
+        XCTAssertLessThan(sendingHeight, 30, "送る文は1行に収まる")
+
+        app.openSettings()
+        await assertKeyTargetMatchesQ("設定を出している間", sendingTo: nil)
+        let stoppedHeight = await testElementAppears("screen.keyTarget", in: window)?.accessibilityFrame.height ?? -1
+        XCTAssertEqual(stoppedHeight, sendingHeight, accuracy: 0.5, "文が替わって、1行の高さが変わった")
+
+        app.closeSettings()
+        await assertKeyTargetMatchesQ("設定を閉じた後", sendingTo: ("PC a", pcA))
+
+        // 欄で編集を終えた直後（本文の編集が終わった時）。端末を選んでいないので「オフ」
+        // 欄にカーソルを入れて、編集を終える（beginEditingInputField は幅を狭くするので使わない。ここは広い幅のまま）
+        let field = try XCTUnwrap(findTextField(window), "入力欄がある")
+        XCTAssertTrue(field.becomeFirstResponder(), "（前提）入力欄にカーソルが入る")
+        try await waitFor { field.isFirstResponder }
+        field.resignFirstResponder()
+        try await waitFor { !field.isFirstResponder }
+        await assertKeyTargetMatchesQ("編集を終えた直後", sendingTo: nil)
+
+        // 端末を選び直した後（端末をタップする操作と同じ入口）
+        hardwareController()?.takeKeys()
+        await assertKeyTargetMatchesQ("端末を選び直した後", sendingTo: ("PC a", pcA))
+
+        // PC B に替える。開き直しの間は「オフ」、B が画面を開いたら文は PC b になり、q は B に1つ届き、A には届かない
+        app.selectMachine(id: "b")
+        await assertKeyTargetMatchesQ("PC b に替えた直後（開き直し）", sendingTo: nil)
+        try await waitFor { self.pcB.sent.contains { $0["type"]?.stringValue == "screen_open" } }
+        pcB.emit(.message(jmsg("screen_opened", ["screen": .int(1), "terminal_reply": .bool(false)])))
+        await assertKeyTargetMatchesQ("PC b の画面が開いた後", sendingTo: ("PC b", pcB))
+
+
+        widthBox.width = .compact
+        try await waitFor { self.app.ui.compactWidth }
+        let found = await testElementAppears("screen.keyTarget", in: window, seconds: 2)
+        XCTAssertNil(found, "狭い幅では、送り先の1行は出ない")
+    }
+
+    /// PC のメニューの項目を選んで、応答を待っている間（シートは閉じ終わっている）は、送り先の文は「オフ」で、q は両 PC に届かない。
+    /// 応答（none の合図）の後は、文と届く先が戻る（Astra 1回目・重大1、Astra 2回目の補強）
+    /// 壊し方: `ScreenModel.screenOperable` の `acceptsUserInput` を外すと、応答を待つ間に端末への入り口が第一応答者になれてしまい、入り口の確認が落ちる（文の確認も、送る文のまま落ちる）
+    func testWaitingForAMenuResponseSendsNothingAndSaysOff() async throws {
+        widthBox.width = .regular
+        try await waitFor { !self.app.ui.compactWidth }
+        try await waitFor { self.hardwareController()?.isFirstResponder == true }
+        let sending = await keyTargetLabel { $0.hasPrefix("外付けキーの送り先は ") }
+        XCTAssertNotNil(sending, "（前提）送る文が出ている")
+        emitSignal(menuJSON(["a", "b"]))
+        try await waitFor { self.nativeKind() == "menu" }
+        let item = try XCTUnwrap(app.screen.menu?.items.last, "（前提）PC の一覧に項目がある")
+        app.screen.chooseMenu(item: item)   // シートが消えて、PC の応答を待つ
+        try await waitFor { self.app.screen.progressing && self.app.screen.menu == nil }
+        // シートが閉じ終わるまで待つ（閉じる途中の「オフ」を拾わないため）
+        try await waitFor { self.window.rootViewController?.presentedViewController == nil }
+        try await waitFor { self.app.overlayHost == .root }
+
+        // 応答を待つ間の状態: 応答を待っている・端末を選んだ・入力の入り口は外れている
+        XCTAssertTrue(app.screen.progressing, "（前提）応答を待っている")
+        XCTAssertTrue(models.input.terminalChosen, "（前提）端末を選んだまま")
+        let controller = try XCTUnwrap(hardwareController(), "（前提）端末へのキーの入り口がある")
+        XCTAssertFalse(controller.canBecomeFirstResponder, "応答を待つ間は、入り口が第一応答者になれない")
+        XCTAssertFalse(controller.isFirstResponder, "応答を待つ間は、入り口が第一応答者でない")
+        let waiting = await keyTargetLabel { $0 == "端末への直接入力はオフ" }
+        XCTAssertNotNil(waiting, "応答を待っている間は、送り先の文が「オフ」")
+        let beforeA = qCount(pcA)
+        let beforeB = qCount(pcB)
+        pressQ()
+        await settle()
+        XCTAssertEqual(qCount(pcA), beforeA, "応答を待っている間に、q が PC A に届いた")
+        XCTAssertEqual(qCount(pcB), beforeB, "応答を待っている間に、q が PC B に届いた")
+
+        emitSignal(jsonText(["kind": "none"]))   // 応答（none）で、待ちが終わる
+        try await waitFor { self.hardwareController()?.isFirstResponder == true }
+        await assertKeyTargetMatchesQ("応答の後", sendingTo: ("PC a", pcA))
+    }
+
+    /// 本物の画面（ScreenView）で、絞り込みの文字は次のメニューへ持ち越さない（Astra 2回目・4。本番の .id を守る試験）。
+    /// メニュー A で「alp」に絞り、メニュー B を出すと、B の欄は空で、B の3行が全部出る
+    /// 壊し方: 本番の ScreenView+Sheets.swift の `.id(native.shownID)` を外すと、欄の文字が残って、この試験が落ちる
+    func testFilterTextDoesNotCarryIntoRealNextMenu() async throws {
+        widthBox.width = .regular
+        try await waitFor { !self.app.ui.compactWidth }
+        emitSignal(filterableMenuJSON(title: "メニューA", labels: ["alpha", "beta"]))
+        try await waitFor { self.nativeKind() == "menu" }
+        let idA = try XCTUnwrap(models.native.shownID, "（前提）メニュー A が出ている")
+        let fieldA = try XCTUnwrap(fieldWithPlaceholder("絞り込み"), "（前提）メニュー A の絞り込みの欄がある")
+        fieldA.text = "alp"
+        fieldA.sendActions(for: .editingChanged)
+        XCTAssertEqual(models.native.menu?.filtered("alp").count, 1, "（前提）「alp」で1行に絞れる")
+
+        emitSignal(filterableMenuJSON(title: "メニューB", labels: ["gamma", "delta", "epsilon"]))
+        try await waitFor { self.models.native.shownID != idA }
+        // 欄は、替わる途中で古い欄が残ることがあるので、待つ度に探し直す
+        try await waitFor { self.fieldWithPlaceholder("絞り込み")?.text == "" }
+        XCTAssertEqual(models.native.menu?.filtered("").count, 3, "メニュー B は、欄が空で3行とも出る")
+    }
+
+    /// 絞り込みの欄（UITextField・placeholder が絞り込み）を、今出ている画面（窓と、出ているシート）の中から探す
+    private func fieldWithPlaceholder(_ placeholder: String) -> UITextField? {
+        var roots: [UIView] = [window]
+        for responder in everyResponder() {
+            if let vc = responder as? UIViewController, vc.isViewLoaded { roots.append(vc.view) }
+        }
+        for root in roots {
+            var stack: [UIView] = [root]
+            while let view = stack.popLast() {
+                if let field = view as? UITextField, field.placeholder == placeholder { return field }
+                stack.append(contentsOf: view.subviews)
+            }
+        }
+        return nil
+    }
+
+    /// 絞り込みのできるメニュー（filterable: true）
+    private func filterableMenuJSON(title: String, labels: [String]) -> String {
+        jsonText(["kind": "menu", "title": title, "sel": 0, "filterable": true,
+                  "items": labels.map { ["label": $0, "detail": "", "separator": false, "disabled": false, "status": ""] as [String: Any] }])
+    }
+
     /// L14: 狭い幅のパネル（シート）→ 広い幅へ戻す。狭い間は届かず、戻った後に端末を選ぶと届く
     func testL14NarrowToWideSendsAfterChoosing() async throws {
         widthBox.width = .compact
@@ -1256,4 +1422,80 @@ import IkesuProtocol
         let gone = await untilTrue { !self.models.frontBusy }
         XCTAssertTrue(gone, "閉じたら、数えない")
     }
+
+    /// 目次が出る判断待ち（注意・選択肢・コメント。部品は8つ以上）。PC A から届く
+    private func outlineDecision(_ id: String) -> JSONValue {
+        .object([
+            "id": .string(id), "title": .string("目次の質問 \(id)"), "notify": .bool(true),
+            "options": .array([.object(["id": .string("o1"), "label": .string("L1")]),
+                               .object(["id": .string("o2"), "label": .string("L2")])]),
+            "allow_text": .bool(true), "multi_select": .bool(false), "media_items": .array([]),
+            "location": .string("場所 \(id)"), "kind": .string("agent_prompt"),
+            "locked": .bool(false), "offline_readonly": .bool(false),
+            "permission_warning": .string("この操作は元に戻せません"),
+            "details": .array((1...6).map { .object(["label": .string("項目 \($0)"), "value": .string("短い説明")]) }),
+        ])
+    }
+
+    /// 目次の「コメント」のボタン（3つの状態）。押すと、目次の移動が1回だけ起きる（飛んだ数の差が1）。
+    /// その後も、押しただけでは PC A・PC B のどちらへも入力の通は出ない。あわせて、その状態での「q」の行き先を見る
+    private func checkOutlineButton(_ state: KeyState, _ label: String) async throws {
+        pcA.emit(.message(jmsg("snapshot", ["decisions": .array([outlineDecision("k1")])])))
+        try await waitFor { self.app.store.items.count == 1 }
+        let field = try await prepare(state)
+        app.setDecisionsShown(true)
+        models.panel.open(id: app.store.items[0].id)
+        let shown = await testElementAppears("decisions.outline.comment", in: window)
+        XCTAssertNotNil(shown, "\(label): （前提）目次の「コメント」が出ている")
+        let detail = try XCTUnwrap(models.panel.detail)
+        let jumps0 = detail.outlineJumps
+        let a0 = inputCount(pcA), b0 = inputCount(pcB)
+        let pressed = await testPress("decisions.outline.comment", in: window)
+        XCTAssertTrue(pressed, "\(label): 目次の「コメント」を押せる")
+        let reached = await settle { detail.outlineJumps == jumps0 + 1 }   // 1回になったのを見て待つ
+        XCTAssertTrue(reached, "\(label): 押したら、目次の移動が起きる")
+        await settle()   // 遅れて起きる2回目の移動や、遅れて出る入力を見逃さないため、もう一度落ち着くまで待つ
+        XCTAssertEqual(detail.outlineJumps - jumps0, 1, "\(label): 押した1回だけ、目次の移動が起きる")
+        XCTAssertEqual(inputCount(pcA), a0, "\(label): 押した後も、PC A へ入力の通は増えない")
+        XCTAssertEqual(inputCount(pcB), b0, "\(label): 押した後も、PC B へ入力の通は増えない")
+
+        // その状態で「q」を1打: 端末を選んでいる → A へ1・B へ0／欄を編集中 → 欄に1文字・PC へ0／編集を終えた直後 → 両方0
+        let qA = qCount(pcA), qB = qCount(pcB)
+        switch state {
+        case .terminalChosen:
+            let target = pressQ()
+            XCTAssertNotNil(target, "\(label): q を打つ相手がいる")
+            await settle()
+            XCTAssertEqual(qCount(pcA) - qA, 1, "\(label): 端末を選んだ後の q は、A へ1打")
+            XCTAssertEqual(qCount(pcB) - qB, 0, "\(label): 端末を選んだ後の q は、B へは届かない")
+        case .editing:
+            let before = try XCTUnwrap(field).text ?? ""
+            let target = pressQ()
+            XCTAssertNotNil(target, "\(label): q を打つ相手がいる")
+            await settle()
+            XCTAssertEqual(try XCTUnwrap(field).text ?? "", before + "q", "\(label): 編集中の q は、欄に1文字入る")
+            XCTAssertEqual(qCount(pcA) + qCount(pcB) - qA - qB, 0, "\(label): 編集中の q は、PC へ届かない")
+        case .editingEnded:
+            let target = pressQ()
+            XCTAssertNotNil(target, "\(label): q を打つ相手がいる")
+            await settle()
+            XCTAssertEqual(qCount(pcA) + qCount(pcB) - qA - qB, 0, "\(label): 編集を終えた直後の q は、両方とも届かない")
+        }
+    }
+
+    /// 目次のボタン: 端末を選んでいる
+    func testOutlineButtonSendsNoInputWhileTerminalIsChosen() async throws {
+        try await checkOutlineButton(.terminalChosen, "端末を選んだ")
+    }
+
+    /// 目次のボタン: 欄を編集中
+    func testOutlineButtonSendsNoInputWhileEditing() async throws {
+        try await checkOutlineButton(.editing, "欄を編集中")
+    }
+
+    /// 目次のボタン: 欄の編集を終えた直後
+    func testOutlineButtonSendsNoInputRightAfterEditingEnded() async throws {
+        try await checkOutlineButton(.editingEnded, "編集を終えた直後")
+    }
+
 }

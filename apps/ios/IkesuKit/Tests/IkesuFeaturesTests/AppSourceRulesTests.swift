@@ -90,4 +90,29 @@ final class AppSourceRulesTests: XCTestCase {
         XCTAssertTrue(breaksPresentedRule(".alert(\"題\", isPresented: Binding(get: { a }, set: { _ in })) {"))
         XCTAssertFalse(breaksPresentedRule(".sheet(isPresented: .presented({ a }, closed: { b() })) {"))
     }
+
+    /// 知らせの地は、材質（Material）ではなく不透明な地（noteSurface）を使う（計画 K3。ガラスも材質も、内容の層には使わない）
+    private func usesMaterialSurface(_ line: String) -> Bool {
+        line.range(of: #"\.(regularMaterial|thinMaterial)\b"#, options: .regularExpression) != nil
+    }
+
+    func testNoticeSurfacesDoNotUseMaterials() throws {
+        for source in try appSources() {
+            for (index, line) in source.lines.enumerated() where usesMaterialSurface(line) {
+                XCTFail("App/\(source.path):\(index + 1) 知らせの地に材質が使われている（計画 K3）: \(line.trimmingCharacters(in: .whitespaces))")
+            }
+        }
+        XCTAssertTrue(usesMaterialSurface(".background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))"), "見逃している: regularMaterial")
+        XCTAssertTrue(usesMaterialSurface(".background(.thinMaterial, in: Capsule())"), "見逃している: thinMaterial")
+        XCTAssertFalse(usesMaterialSurface(".noteSurface()"), "使ってよい書き方を止めている")
+    }
+
+    /// 登録の案内は、PC で実際に動くコマンドを書く（今の [menu] → Android pairing QR は、そのメニューが無いので使わない）
+    func testAppDoesNotGuideWithTheOldMenuPath() throws {
+        for source in try appSources() {
+            for (index, line) in source.lines.enumerated() where line.contains("Android pairing QR") {
+                XCTFail("App/\(source.path):\(index + 1) 存在しないメニューの案内が残っている: \(line.trimmingCharacters(in: .whitespaces))")
+            }
+        }
+    }
 }

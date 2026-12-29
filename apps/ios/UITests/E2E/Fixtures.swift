@@ -156,8 +156,9 @@ struct Fixtures {
         XCTAssertTrue(scrollIntoView(addLink, in: app), "貼り付けの「追加」（settings.addLink）が見えない")
         addLink.tap()
 
-        let confirm = app.alerts.buttons["pairing.confirm"].firstMatch  // 確認のボタンは、同じ名前の部品が入れ子で2つある
-        XCTAssertTrue(confirm.waitForExistence(timeout: 10), "登録の確認（指紋）が出ない")
+        let confirm = app.buttons["pairing.confirm"].firstMatch  // 照合の面の肯定（同じ名前の部品は、この面に1つだけ）
+        XCTAssertTrue(waitConfirmReady(app), "登録の確認（指紋）が押せるようにならない（指紋を見せ終える前）")
+        XCTAssertEqual(app.buttons.matching(identifier: "pairing.confirm").count, 1, "登録の確認の肯定が1つでない")
         confirm.tap()
         // 登録した PC が一覧に出るまで待つ（確認を押しただけでは、登録できたことにならない）
         let row = app.descendants(matching: .any)["settings.machine.\(pc)"]

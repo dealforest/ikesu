@@ -14,15 +14,16 @@ private struct RemovableSettings: View {
     let settings: SettingsModel
     let pairing: PairingModel
     var body: some View {
-        if shown.value { SettingsView(settings: settings, pairing: pairing, qrPreview: nil) }
+        if shown.value { SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()) }
     }
 }
 
 /// 接続情報の欄を窓に載せる形。欄の @FocusState は、ここが持つ（SettingsView と同じ置き方）
 private struct ManualLinkForm: View {
     let settings: SettingsModel
+    let pairing: PairingModel
     @FocusState private var focused: Bool
-    var body: some View { Form { ManualLinkView(settings: settings, focus: $focused) } }
+    var body: some View { Form { ManualLinkView(settings: settings, pairing: pairing, focus: $focused) } }
 }
 
 /// 設定の画面（SettingsView と、その部品）を窓に載せて見る試験。画面の文字は AppTests からは読めないので、
@@ -80,7 +81,7 @@ private struct ManualLinkForm: View {
     func testShowsDeviceLineWhenKeyIsAvailable() async throws {
         let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
         let (_, settings, pairing) = makeScreen(key)
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil))
+        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
         defer { window.isHidden = true }
         let mark = await testMarkAppears("mark.settings.deviceLine", in: window)
         XCTAssertNotNil(mark, "鍵の1行の目印が出る")
@@ -97,7 +98,7 @@ private struct ManualLinkForm: View {
         let key = SwitchableKey(inner: HookOperateKey(secrets: MemorySecrets(), directory: folder))
         key.failing = true
         let (_, settings, pairing) = makeScreen(key)
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil))
+        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
         defer { window.isHidden = true }
         let hidden = await testMarkStaysAbsent("mark.settings.deviceLine", in: window)
         XCTAssertTrue(hidden, "鍵が作れないときは1行を出さない")
@@ -112,7 +113,7 @@ private struct ManualLinkForm: View {
         let key = SwitchableKey(inner: HookOperateKey(secrets: MemorySecrets(), directory: folder))
         key.failing = true
         let (_, settings, pairing) = makeScreen(key)
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil))
+        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
         defer { window.isHidden = true }
         let before = await testMarkStaysAbsent("mark.settings.deviceLine", in: window)
         XCTAssertTrue(before)
@@ -127,7 +128,7 @@ private struct ManualLinkForm: View {
         let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
         let (app, settings, pairing) = makeScreen(key)
         app.ui.keyError = "鍵を作り直せませんでした"
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil))
+        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
         defer { window.isHidden = true }
         let hidden = await testMarkStaysAbsent("mark.settings.deviceLine", in: window)
         XCTAssertTrue(hidden)
@@ -141,7 +142,7 @@ private struct ManualLinkForm: View {
     func testRegenerateKeepsTheLineOnScreen() async throws {
         let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
         let (_, settings, pairing) = makeScreen(key)
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil))
+        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
         defer { window.isHidden = true }
         let first = await testMarkAppears("mark.settings.deviceLine", in: window)
         XCTAssertNotNil(first)
@@ -160,10 +161,21 @@ private struct ManualLinkForm: View {
         try app.addMachine(Machine(id: "machine-one", name: "試験の PC", relay: "https://relay.example",
                                    room: "", bridge: "", device: "", tag: "", permissions: []))
         XCTAssertEqual(settings.rows.count, 1, "一覧に1台")
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil))
+        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
         defer { window.isHidden = true }
         let mark = await testMarkAppears("mark.settings.deviceLine", in: window)
         XCTAssertNotNil(mark, "PC が1台あっても、鍵の1行は出る")
+    }
+
+    /// 案内の文は、PC のターミナルで打つ本物のコマンドを示す（今の「Android pairing QR」の案内は無い）
+    func testPairingGuideNamesTheRealCommand() async throws {
+        let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
+        let (_, settings, pairing) = makeScreen(key)
+        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
+        defer { window.isHidden = true }
+        let found = await testMarkAppears("mark.settings.pairCommand", in: window)
+        let mark = try XCTUnwrap(found, "前提: 案内のコマンドが出ている")
+        XCTAssertEqual(mark.accessibilityLabel, "ikesu bridge android pair --name 自宅Mac", "案内のコマンドが、本物のコマンドと違う")
     }
 
     /// 差し込み口の画面（カメラの画面を持つ読み取り）を渡しても、載る。画面の無い時は nil を渡す
@@ -171,7 +183,7 @@ private struct ManualLinkForm: View {
         let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
         let (_, settings, pairing) = makeScreen(key)
         let adapter = DataScannerAdapter(scan: { _ in })
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: adapter))
+        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: adapter, clock: ContinuousClock()))
         defer { window.isHidden = true }
         let mark = await testMarkAppears("mark.settings.deviceLine", in: window)
         XCTAssertNotNil(mark)
@@ -190,15 +202,194 @@ private struct ManualLinkForm: View {
     /// 一覧の部品（PC の行・外す）と、貼り付けの欄は、空の状態でも、断られた後でも載る
     func testMachineAndManualViewsMount() throws {
         let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
-        let (_, settings, _) = makeScreen(key)
+        let (_, settings, pairing) = makeScreen(key)
         settings.pasted("断られる文字")
         let list = try mountForTest(Form { MachineListView(settings: settings) })
         defer { list.isHidden = true }
-        let manual = try mountForTest(ManualLinkForm(settings: settings))
+        let manual = try mountForTest(ManualLinkForm(settings: settings, pairing: pairing))
         defer { manual.isHidden = true }
         XCTAssertNotNil(list.rootViewController)
         XCTAssertNotNil(manual.rootViewController)
         guard case .invalid = settings.paste else { return XCTFail("断られた状態") }
+    }
+
+    /// 貼り付けの照合の面で、肯定のボタンは、一番下まで送れば窓の中に入り、高さ・幅とも 44 以上（横向き・iPad・最大の文字でも）
+    func testPasteConfirmButtonIsReachableAtEverySize() async throws {
+        let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
+        let (_, settings, pairing) = makeScreen(key)
+        // 正しい接続情報（作り物。鍵は 0x01・0x02・0x03 のバイトを base64url にした値）
+        settings.pasted("{\"v\":1,\"kind\":\"ikesu-link\",\"relay\":\"wss://relay.example\",\"room\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE\",\"bridge\":\"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI\",\"device\":\"AwMDAwMDAwMDAwMDAwMDAw\",\"tag\":\"\(String(repeating: "a", count: 64))\",\"name\":\"PC A\"}")
+        guard case .confirm = settings.paste else { return XCTFail("前提: 貼り付けの照合の面が出ている") }
+        let sizes: [(String, CGSize, UIContentSizeCategory, Bool)] = [
+            ("iPhone 縦・既定", CGSize(width: 390, height: 800), .large, false),
+            ("iPhone 横・既定", CGSize(width: 667, height: 375), .large, true),
+            ("iPad・既定", CGSize(width: 768, height: 1024), .large, false),
+            ("iPhone 縦・最大", CGSize(width: 390, height: 800), .accessibilityExtraExtraExtraLarge, false),
+        ]
+        for (label, size, category, landscape) in sizes {
+            let view = SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock())
+            let window = try mountForTest(landscape ? AnyView(view.environment(\.verticalSizeClass, .compact)) : AnyView(view), category: category)
+            defer { window.isHidden = true }
+            window.frame = CGRect(origin: .zero, size: size)
+            window.layoutIfNeeded()
+            let found = await testMarkAppears("mark.pairing.check.confirm", in: window)
+            let button = try XCTUnwrap(found, "\(label): 肯定が出ている")
+            // 一番下まで送る（照合の面の中の ScrollView）
+            if let scroll = findScrollView(window) {
+                scroll.setContentOffset(CGPoint(x: 0, y: max(0, scroll.contentSize.height - scroll.bounds.height)), animated: false)
+            }
+            window.layoutIfNeeded()
+            let frame = button.convert(button.bounds, to: window)
+            XCTAssertGreaterThanOrEqual(frame.height, 44, "\(label): 肯定の高さが 44 より低い（\(Int(frame.height))）")
+            XCTAssertGreaterThanOrEqual(frame.width, 44, "\(label): 肯定の幅が 44 より狭い")
+            XCTAssertTrue(window.bounds.contains(frame), "\(label): 一番下まで送っても、肯定が窓の外（\(frame)）")
+            // 取り消し（帯の左）も、枠の高さ・幅が 44 以上で、窓の中にある
+            let cancelFound = await testMarkAppears("mark.pairing.pasteCancel", in: window)
+            let cancelMark = try XCTUnwrap(cancelFound, "\(label): 取り消しが出ている")
+            let cancel = cancelMark.convert(cancelMark.bounds, to: window)
+            XCTAssertGreaterThanOrEqual(cancel.height, 44, "\(label): 取り消しの高さが 44 より低い（\(Int(cancel.height))）")
+            XCTAssertGreaterThanOrEqual(cancel.width, 44, "\(label): 取り消しの幅が 44 より狭い")
+            XCTAssertTrue(window.bounds.contains(cancel), "\(label): 取り消しが窓の外（\(cancel)）")
+        }
+    }
+
+    private func findScrollView(_ view: UIView) -> UIScrollView? {
+        if let s = view as? UIScrollView { return s }
+        for sub in view.subviews { if let s = findScrollView(sub) { return s } }
+        return nil
+    }
+
+    /// PC が6台あり、文字が最大で、鍵が読めずに失敗して一覧へ戻った時、理由は窓の中に見えている（一覧の先頭から作り直されても、理由まで送られる）
+    func testFailureReasonIsInViewWithManyMachines() async throws {
+        let key = SwitchableKey(inner: HookOperateKey(secrets: MemorySecrets(), directory: folder))
+        let (app, settings, pairing) = makeScreen(key)
+        for index in 1...6 {
+            try app.addMachine(Machine(id: "machine-\(index)", name: "試験の PC \(index)", relay: "https://relay.example",
+                                       room: "", bridge: "", device: "", tag: "", permissions: []))
+        }
+        key.failing = true
+        pairing.begin()
+        guard case .unavailable = pairing.step else { return XCTFail("前提: 鍵が読めず、理由が出ている") }
+        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()), category: .accessibilityExtraExtraExtraLarge)
+        defer { window.isHidden = true }
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+        window.layoutIfNeeded()
+        let found = await testMarkAppears("mark.pairing.error", in: window)
+        let mark = try XCTUnwrap(found, "前提: 理由の目印が木にある")
+        try await Task.sleep(for: .milliseconds(800))   // 理由へ送る動き（見える所まで）を待つ
+        window.layoutIfNeeded()
+        let frame = mark.convert(mark.bounds, to: window)
+        XCTAssertTrue(frame.midY > 0 && frame.midY < window.bounds.maxY, "理由が窓の外にある（\(frame)、窓 \(window.bounds)）")
+    }
+    /// 貼り付けの照合から一覧へ戻った時は、前の QR の失敗の理由へ送らない（送るのは、一覧へ戻った時の理由だけ）
+    func testPasteReturnDoesNotRevealTheOldReason() async throws {
+        let key = SwitchableKey(inner: HookOperateKey(secrets: MemorySecrets(), directory: folder))
+        let (app, settings, pairing) = makeScreen(key)
+        for index in 1...6 {
+            try app.addMachine(Machine(id: "machine-\(index)", name: "試験の PC \(index)", relay: "https://relay.example",
+                                       room: "", bridge: "", device: "", tag: "", permissions: []))
+        }
+        key.failing = true
+        pairing.begin()
+        guard case .unavailable = pairing.step else { return XCTFail("前提: 鍵が読めず、理由が出ている") }
+        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()), category: .accessibilityExtraExtraExtraLarge)
+        defer { window.isHidden = true }
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+        window.layoutIfNeeded()
+        // 貼り付けの照合へ進み、いいえで一覧へ戻る（一覧は先頭から作り直される）
+        settings.pasted("{\"v\":1,\"kind\":\"ikesu-link\",\"relay\":\"wss://relay.example\",\"room\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE\",\"bridge\":\"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI\",\"device\":\"AwMDAwMDAwMDAwMDAwMDAw\",\"tag\":\"\(String(repeating: "a", count: 64))\",\"name\":\"PC A\"}")
+        guard case .confirm = settings.paste else { return XCTFail("前提: 貼り付けの照合の面が出ている") }
+        window.layoutIfNeeded()
+        settings.cancelPasted()
+        try await Task.sleep(for: .milliseconds(800))   // 一覧が出て、動きが済むまで
+        window.layoutIfNeeded()
+        // 一覧が出来ている（前提）。一覧は遅く作られるので、送り先の部品（QR で追加）が木に出るまで待つ
+        let list = await testElementAppears("settings.scanQR", in: window)
+        XCTAssertNotNil(list, "前提: 一覧が出た")
+        // 理由は、送られていなければ、窓の中に無い（一覧は遅く作るので、窓の外の部品は木に出ない）。出ていれば、窓の外でなければならない
+        if let mark = await testMarkAppears("mark.pairing.error", in: window) {
+            let frame = mark.convert(mark.bounds, to: window)
+            XCTAssertFalse(frame.midY > 0 && frame.midY < window.bounds.maxY, "貼り付けから戻った時に、前の QR の理由へ送られた（\(frame)）")
+        }
+    }
+    /// 貼り付けの照合を最大の文字で下まで送ると、帯の下へ潜った中身は描かれない（帯の取り消しのボタンの右側に、文字の明るい画素が無い）
+    func testPasteConfirmScrolledToBottomDoesNotPaintUnderTheBar() async throws {
+        let key = SwitchableKey(inner: HookOperateKey(secrets: MemorySecrets(), directory: folder))
+        let (_, settings, pairing) = makeScreen(key)
+        settings.pasted("{\"v\":1,\"kind\":\"ikesu-link\",\"relay\":\"wss://relay.example\",\"room\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE\",\"bridge\":\"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI\",\"device\":\"AwMDAwMDAwMDAwMDAwMDAw\",\"tag\":\"\(String(repeating: "a", count: 64))\",\"name\":\"PC A\"}")
+        guard case .confirm = settings.paste else { return XCTFail("前提: 貼り付けの照合の面が出ている") }
+        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()), category: .accessibilityExtraExtraExtraLarge)
+        defer { window.isHidden = true }
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 600)   // シートの高さ（文字が見せきれず、下まで送れる高さ）
+        window.layoutIfNeeded()
+        let markFound = await testMarkAppears("mark.pairing.check.confirm", in: window)
+        let mark = try XCTUnwrap(markFound, "前提: 肯定のボタンの目印が木にある")
+        var scroll: UIView? = mark.superview
+        while let view = scroll, !(view is UIScrollView) { scroll = view.superview }
+        let list = try XCTUnwrap(scroll as? UIScrollView, "前提: 送りの面が見つかる")
+        let bar = try XCTUnwrap(findViews(of: UINavigationBar.self, in: window).first, "前提: 帯が見つかる")
+        let cancelFound = await testElementAppears("pairing.pasteCancel", in: window)
+        let cancel = try XCTUnwrap(cancelFound, "前提: 取り消しのボタンが木にある")
+        list.contentOffset.y = list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height
+        list.layoutIfNeeded()
+        window.layoutIfNeeded()
+        XCTAssertGreaterThan(list.contentOffset.y, 0, "前提: 下まで送れている（content \(list.contentSize) bounds \(list.bounds) inset \(list.adjustedContentInset) 窓 \(window.bounds)）")
+        // 窓を絵にする（一画素は1点）
+        // 8 ビットの標準の色で描く（既定は広い色域の 16 ビットで、下の読み方と合わない）
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.preferredRange = .standard
+        format.prefersExtendedRange = false
+        let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let pixels = try XCTUnwrap(RasterPixels(image), "前提: 絵の画素が読める")
+        let cancelRect = cancel.accessibilityFrame.isEmpty ? CGRect.zero : window.convert(cancel.accessibilityFrame, from: nil)
+        // 帯の枠は、文字が大きいと見えている所より下まで伸びる。見る所は、取り消しのボタンと同じ行（題が重なるのはこの行）
+        let left = cancelRect.maxX + 8
+        let background = pixels.luma(x: Int(window.bounds.maxX) - 4, y: Int(cancelRect.midY))
+        var bright = 0
+        var y = Int(cancelRect.minY)
+        while CGFloat(y) < cancelRect.maxY {
+            var x = Int(left)
+            while CGFloat(x) < window.bounds.maxX {
+                if pixels.luma(x: x, y: y) > background + 60 { bright += 1 }
+                x += 1
+            }
+            y += 1
+        }
+        XCTAssertEqual(bright, 0, "帯の下へ潜った中身が、取り消しのボタンの右側に描かれている（明るい画素 \(bright)、取り消し \(cancelRect)、地 \(background)）")
+    }
+
+    /// 画素を読むための絵（RGBA の8ビット）
+    private struct RasterPixels {
+        let bytes: [UInt8]
+        let width: Int
+        let height: Int
+        let bytesPerRow: Int
+
+        init?(_ image: UIImage) {
+            guard let cg = image.cgImage, let data = cg.dataProvider?.data as Data? else { return nil }
+            bytes = [UInt8](data)
+            width = cg.width
+            height = cg.height
+            bytesPerRow = cg.bytesPerRow
+        }
+
+        func luma(x: Int, y: Int) -> Int {
+            guard x >= 0, y >= 0, x < width, y < height else { return 0 }
+            let o = y * bytesPerRow + x * 4
+            return (Int(bytes[o]) * 3 + Int(bytes[o + 1]) * 6 + Int(bytes[o + 2])) / 10
+        }
+    }
+
+    private func findViews<T: UIView>(of type: T.Type, in root: UIView) -> [T] {
+        var found: [T] = []
+        for child in root.subviews {
+            if let view = child as? T { found.append(view) }
+            found += findViews(of: type, in: child)
+        }
+        return found
     }
 }
 #endif

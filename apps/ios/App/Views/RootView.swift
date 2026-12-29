@@ -32,6 +32,8 @@ struct RootView: View {
                 Color.black.ignoresSafeArea()
             }
         }
+        // 回答の結果の触感。受け入れた結果の後の1回だけ（送った時・確認待ちでは鳴らさない。Coordinator.answerResult が serial を進める）
+        .sensoryFeedback(trigger: app.ui.answerFeedback) { _, new in new.map { $0.success ? SensoryFeedback.success : SensoryFeedback.error } }
         .background(
             SceneProbe(
                 onScene: { scene, capture in

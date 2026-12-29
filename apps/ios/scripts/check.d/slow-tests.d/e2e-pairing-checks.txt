@@ -1,0 +1,4 @@
+IkesuE2ETests.S20PairingCheckTests/testS20QRCheckFlow	60	登録の照合の面を、QR の道で、使えない QR・払う・やめる・裏へ回る、の順に通す。実測 28〜38 秒（iPhone・iPad）。
+IkesuE2ETests.S20PairingCheckTests/testS20PasteCheckFlow	60	貼り付けの照合の面を、払う・いいえ・もう一度・追加する、の順に通す。実測 33〜40 秒（iPhone・iPad）。
+IkesuE2ETests.S20PairingCheckTests/testS20PreparingKeepsTheThreeButtonsOff	60	準備の途中に、3つの押すボタン（読み取り・貼り付けの追加・鍵の作り直し）と閉じるが押せない事を見る。実測 13〜26 秒（iPhone・iPad）。
+IkesuE2ETests.S20PairingCheckTests/testS20PasteBackgroundReturnKeepsTheListAndNoPC	60	貼り付けの照合の途中で裏へ回り、戻った後に一覧・欄が空・PC が増えていない事を見る。実測 28〜45 秒（iPhone・iPad）。
