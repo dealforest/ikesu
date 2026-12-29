@@ -152,8 +152,9 @@ import IkesuFeatures
         XCTAssertLessThan(try XCTUnwrap(headings.first).maxY, command.minY + 1, "見出しは、コマンドの上にある")
     }
 
-    /// 選んでコピーできる文字は、見出しを混ぜない元の行のまま
-    func testCopiedLineIsTheOriginalText() async throws {
+    /// 選んでコピーできる文字（読み上げの木に出る文字）は、見出しを混ぜない元の行の文字と同じ。
+    /// 注意: 実際に選んで写す事は見ていない（シミュレータのコピーは、Mac のクリップボードを書き換えるため、試験では使わない）
+    func testLineTextMatchesTheOriginalBytes() async throws {
         let (app, detail, voice) = try await openedDetail(["approval_units": .array([
             unit("rm -rf /tmp/x", verdict: "ask", extra: ["variables": .array([.string("A")])]),
         ])])
@@ -162,6 +163,6 @@ import IkesuFeatures
         _ = await testMarkAppears("mark.decisions.unit.line", in: window)
         XCTAssertTrue(AccessibilityTree.enable(), "部品の木を出せる（読み上げの設定の入口）")
         let copied = await settle { selectableTexts(in: window).contains("rm -rf /tmp/x") }   // 木が出るまで待つ（状態を見る）
-        XCTAssertTrue(copied, "行の文字は元のまま（見出しを混ぜない）: \(selectableTexts(in: window))")
+        XCTAssertTrue(copied, "行の文字が、原文と同じ（見出しを混ぜない）: \(selectableTexts(in: window))")
     }
 }

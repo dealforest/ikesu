@@ -65,13 +65,15 @@ import IkesuFeatures
     }
 
     /// 処理中（読み込み・録音）の共通の確かめ: 目立たない・押せる・押すと理由の知らせが出る・送っていない
-    private func assertBusyIsPlainPressableAndExplained(_ window: UIWindow, _ shape: String, app: AppModel, link: FakeLink, reason: String) async {
-        XCTAssertEqual(strongValue(window), "0", "\(shape): 処理中は目立たせない")
+    private func assertBusyIsPlainPressableAndExplained(_ window: UIWindow, _ shape: String, app: AppModel, link: FakeLink, detail: DecisionDetailModel, reason: String) async {
+        let plain = await settle { strongValue(window) == "0" }   // 画面が描き直されるまで、目印の値を待つ
+        XCTAssertTrue(plain, "\(shape): 処理中は目立たせない")
         let pressed = await testPress("decisions.answer", in: window)
         XCTAssertTrue(pressed, "\(shape): 処理中でも押せる（押せなくはしない）")
         let explained = await settle { app.ui.toast == reason }
         XCTAssertTrue(explained, "\(shape): 押すと理由が出る（今の文: \(reason)）")
         XCTAssertEqual(link.sent.filter { $0.string("type") == "answer" }.count, 0, "\(shape): 処理中は送らない")
+        XCTAssertEqual(detail.status, .idle, "\(shape): 詳細の状態も、送った後にはならない（守りの確かめ）")
     }
 
     // MARK: 固定と末尾: 「回答する」「あとで」は1つずつ
@@ -88,7 +90,8 @@ import IkesuFeatures
             XCTAssertEqual(isPinned(window), shape.pinned, "\(shape.name): 固定かどうかは、枠の高さ（AnswerBar.pinHeight）で決まる")
             if shape.pinned {
                 let answer = try XCTUnwrap(frameNow("mark.decisions.answer", in: window))
-                XCTAssertGreaterThan(answer.maxY, shape.height - 120, "固定の回答するは、枠の下端に載る（maxY \(answer.maxY)、枠 \(shape.height)）")
+                let area = try XCTUnwrap(frameNow("test.area", in: window))   // 枠（窓の座標）
+                XCTAssertGreaterThan(answer.maxY, area.maxY - 120, "固定の回答するは、枠の下端に載る（回答するの下端 \(answer.maxY)、枠の下端 \(area.maxY)）")
             }
         }
     }
@@ -119,10 +122,11 @@ import IkesuFeatures
                 await detail.addAttachment(load: { await withCheckedContinuation { (c: CheckedContinuation<Data?, Never>) in finish = { c.resume(returning: nil) } } })
             }
             defer { finish?(); loading.cancel() }
+            detail.toggle(option: "o1")   // 選んである（守りが無ければ、押した時に送れる状態）
             _ = await settle { detail.attachmentLoading }
             XCTAssertTrue(detail.attachmentLoading, "前提: 読み込み中")
             XCTAssertTrue(detail.canAnswer, "前提: 読み込み中も押せる")
-            await assertBusyIsPlainPressableAndExplained(window, shape.name, app: app, link: link, reason: "写真を読み込み終わってから送ってください")
+            await assertBusyIsPlainPressableAndExplained(window, shape.name, app: app, link: link, detail: detail, reason: "写真を読み込み終わってから送ってください")
         }
     }
 
@@ -137,7 +141,9 @@ import IkesuFeatures
             defer { voice.cancel() }
             let recording = await settle { voice.state == .recording }
             XCTAssertTrue(recording, "前提: 録音が始まった")
-            await assertBusyIsPlainPressableAndExplained(window, shape.name, app: app, link: link, reason: "話した内容を文字にし終わってから送ってください")
+            detail.toggle(option: "o1")   // 選んである（守りが無ければ、押した時に送れる状態）
+            XCTAssertTrue(detail.canAnswer, "前提: 録音中も、選んであれば送れる状態")
+            await assertBusyIsPlainPressableAndExplained(window, shape.name, app: app, link: link, detail: detail, reason: "話した内容を文字にし終わってから送ってください")
         }
     }
 
@@ -176,16 +182,17 @@ import IkesuFeatures
             defer { finish?(); loading.cancel() }
             _ = await settle { detail.attachmentLoading }
             XCTAssertTrue(detail.attachmentLoading, "前提: 読み込み中")
+            let plain = await settle { strongValue(window) == "0" }   // 目印の値が替わるまで待つ（比べるのは、その後）
+            XCTAssertTrue(plain, "\(shape.name): 読み込み中は目立たせない")
             let during = try XCTUnwrap(findMarks("mark.decisions.answer.label", in: window).first)
             XCTAssertTrue(during === before, "\(shape.name): 読み込み中も、同じ文字の部品のまま")
-            XCTAssertEqual(strongValue(window), "0", "\(shape.name): 読み込み中は目立たせない")
             finish?()
             finish = nil   // 二度目の再開を防ぐ（defer の片付けと重ねない）
             _ = await settle { !detail.attachmentLoading }
+            let emphasized = await settle { strongValue(window) == "1" }   // 目立つ値を待ってから比べる
+            XCTAssertTrue(emphasized, "\(shape.name): 終わったら目立つ")
             let after = try XCTUnwrap(findMarks("mark.decisions.answer.label", in: window).first)
             XCTAssertTrue(after === before, "\(shape.name): 読み込みが終わっても、同じ文字の部品のまま")
-            let emphasized = await settle { strongValue(window) == "1" }
-            XCTAssertTrue(emphasized, "\(shape.name): 終わったら目立つ")
         }
     }
 
