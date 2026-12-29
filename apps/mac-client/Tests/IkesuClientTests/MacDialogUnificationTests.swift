@@ -777,4 +777,99 @@ final class MacDialogUnificationTests: XCTestCase {
         XCTAssertTrue(controller.textView(bodyLabel, clickedOnLink: midLink, at: videoRange.location + videoRange.length - 2))
         XCTAssertEqual(opened, [URL(fileURLWithPath: videoPath)])
     }
+
+    @MainActor
+    func testApprovalTargetRangeWithJapaneseEmojiAndOutOfBoundsDefenses() throws {
+        func richLabels(in view: NSView) -> [RichTextLabel] {
+            view.subviews.flatMap { ($0 as? RichTextLabel).map { [$0] } ?? richLabels(in: $0) }
+        }
+        func redUTF16Indices(in label: RichTextLabel) -> [Int] {
+            let attr = label.attributedString()
+            return (0..<(label.string as NSString).length).filter { index in
+                (attr.attribute(.foregroundColor, at: index, effectiveRange: nil) as? NSColor) == .systemRed
+            }
+        }
+        func buildController(kind: String, command: String, start: Int, length: Int) throws -> DialogController {
+            let payload: [String: Any] = [
+                "kind": kind,
+                "window_title": "判断待ち",
+                "title": "実行確認",
+                "approval_command": command,
+                "approval_target_range": ["start": start, "length": length],
+                "options": [["id": "approve", "label": "承認"], ["id": "reject", "label": "却下"]],
+                "multi_select": false,
+                "allow_text": true,
+            ]
+            let data = try JSONSerialization.data(withJSONObject: payload)
+            let spec = try JSONDecoder().decode(DialogSpec.self, from: data)
+            let controller = DialogController(spec: spec, specPath: "/tmp/ikesu-unicode-range-test.json")
+            controller.onEmit = { _ in }
+            controller.build()
+            return controller
+        }
+
+        // 1. Japanese whole command (UTF-8 = 20 bytes, UTF-16 = 10 code units).
+        do {
+            let cmd = "echo こんにちは"
+            let c = try buildController(kind: "command_guard", command: cmd, start: 0, length: (cmd as NSString).length)
+            defer { c.close() }
+            let label = try XCTUnwrap(richLabels(in: c.panel.contentView!).first { $0.string == cmd })
+            XCTAssertEqual(redUTF16Indices(in: label), Array(0..<10))
+        }
+
+        // 2. Japanese + emoji prefix (surrogate pair U+1F389 takes 2 UTF-16 code units).
+        do {
+            let target = "rm /outside/日本語🎉.md"
+            let cmd = target + " && echo 確認"
+            let targetUTF16 = (target as NSString).length
+            XCTAssertEqual(targetUTF16, 20)
+            let c = try buildController(kind: "command_guard", command: cmd, start: 0, length: targetUTF16)
+            defer { c.close() }
+            let label = try XCTUnwrap(richLabels(in: c.panel.contentView!).first { $0.string == cmd })
+            XCTAssertEqual(redUTF16Indices(in: label), Array(0..<targetUTF16))
+        }
+
+        // 3. Claude tool_permission with Japanese and emoji.
+        do {
+            let cmd = "echo こんにちは 🎉"
+            let c = try buildController(kind: "tool_permission", command: cmd, start: 0, length: (cmd as NSString).length)
+            defer { c.close() }
+            let label = try XCTUnwrap(richLabels(in: c.panel.contentView!).first { $0.string == cmd })
+            XCTAssertEqual(redUTF16Indices(in: label), Array(0..<13))
+        }
+
+        // 4. Legacy daemon sending UTF-8 byte length (20 for 10-unit UTF-16 string) must not crash.
+        do {
+            let cmd = "echo こんにちは"
+            let c = try buildController(kind: "command_guard", command: cmd, start: 0, length: cmd.utf8.count)
+            defer { c.close() }
+            let label = try XCTUnwrap(richLabels(in: c.panel.contentView!).first { $0.string == cmd })
+            XCTAssertEqual(redUTF16Indices(in: label), Array(0..<10))
+        }
+
+        // 5. Out-of-bounds, negative, zero, huge lengths, and mid-surrogate boundaries must never crash.
+        XCTAssertNil(clampedUTF16Range(location: -1, length: 5, in: "echo こんにちは"))
+        XCTAssertNil(clampedUTF16Range(location: 0, length: 0, in: "echo こんにちは"))
+        XCTAssertNil(clampedUTF16Range(location: 0, length: -3, in: "echo こんにちは"))
+        XCTAssertNil(clampedUTF16Range(location: 100, length: 5, in: "echo こんにちは"))
+        XCTAssertEqual(clampedUTF16Range(location: 0, length: Int.max, in: "echo こんにちは"), NSRange(location: 0, length: 10))
+        // "a🎉b" has UTF-16 layout: [0]='a', [1]=lead, [2]=trail, [3]='b'.
+        XCTAssertEqual(clampedUTF16Range(location: 0, length: 2, in: "a🎉b"), NSRange(location: 0, length: 3))
+        XCTAssertEqual(clampedUTF16Range(location: 2, length: 2, in: "a🎉b"), NSRange(location: 1, length: 3))
+
+        // Direct richLabel call with invalid ranges must not throw NSRangeException.
+        let safeLabel = richLabel("echo 🎉", size: 13, mono: true, commandRanges: [
+            NSRange(location: 0, length: 99),
+            NSRange(location: -5, length: 10),
+            NSRange(location: 50, length: 5),
+        ])
+        XCTAssertEqual(redUTF16Indices(in: safeLabel), Array(0..<7))
+
+        // commandBodyRanges with Japanese & emoji must return exact UTF-16 ranges.
+        let jpCmd = "echo こんにちは 🎉"
+        let body = "ブロック理由：確認\nコマンド: \(jpCmd)\n\n理由文"
+        let bodyRanges = commandBodyRanges(body, commands: [jpCmd])
+        XCTAssertEqual(bodyRanges.count, 1)
+        XCTAssertEqual((body as NSString).substring(with: bodyRanges[0]), jpCmd)
+    }
 }

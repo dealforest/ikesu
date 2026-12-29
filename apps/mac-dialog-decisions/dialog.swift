@@ -1500,7 +1500,7 @@ final class DialogController: NSObject, NSWindowDelegate {
       for (index, unit) in units.enumerated() { full(unitRow(unit, number: index + 1)) }
     } else if let command = spec.approval_command, !command.isEmpty {
       if let note = spec.permission_command_note, !note.isEmpty { full(label(note, size: Look.small, color: .secondaryLabelColor)) }
-      let range = spec.approval_target_range.map { NSRange(location: $0.start, length: $0.length) }
+      let range = spec.approval_target_range.flatMap { clampedUTF16Range(location: $0.start, length: $0.length, in: command) }
       full(richLabel(command, size: Look.base, mono: true, commandRanges: range.map { [$0] } ?? []))
     }
     for variable in spec.approval_variables ?? [] { full(variableLabel(variable)) }
@@ -2557,10 +2557,10 @@ func commandBodyRanges(_ text: String, commands: [String]) -> [NSRange] {
   }
   func exact(_ label: Range<String.Index>) -> Range<String.Index>? {
     for command in commands where !command.isEmpty {
-      guard text[label.upperBound...].hasPrefix(command) else { continue }
-      let end = text.index(label.upperBound, offsetBy: command.count)
+      guard let matched = text.range(of: command, options: [.anchored, .literal], range: label.upperBound..<text.endIndex) else { continue }
+      let end = matched.upperBound
       guard end == text.endIndex || text[end...].hasPrefix("\n\n") else { continue }
-      return label.upperBound..<end
+      return matched
     }
     return nil
   }
@@ -2572,9 +2572,9 @@ func commandBodyRanges(_ text: String, commands: [String]) -> [NSRange] {
     // The generated outer field immediately follows the complete target,
     // including any blank lines inside the command. Never scan the reason.
     let separator = "\n\nコマンド: "
-    guard text[value.upperBound...].hasPrefix(separator) else { return [] }
-    let start = text.index(value.upperBound, offsetBy: 2)
-    outer = start..<text.index(value.upperBound, offsetBy: separator.count)
+    guard let matched = text.range(of: separator, options: [.anchored, .literal], range: value.upperBound..<text.endIndex) else { return [] }
+    let start = text.index(matched.lowerBound, offsetBy: 2)
+    outer = start..<matched.upperBound
   }
   guard let outer, let value = exact(outer) else { return [] }
   ranges.append(NSRange(value, in: text))
@@ -2608,6 +2608,23 @@ final class RichTextLabel: NSTextView {
     return NSSize(width:NSView.noIntrinsicMetric,height:ceil(manager.usedRect(for:container).height))
   }
 }
+// Clamps a UTF-16 range into text without exceeding bounds or splitting a surrogate pair.
+func clampedUTF16Range(location: Int, length: Int, in text: String) -> NSRange? {
+  let ns = text as NSString
+  let total = ns.length
+  guard length > 0, location >= 0, location < total else { return nil }
+  var start = location
+  var end = start + min(length, total - start)
+  if start > 0, UTF16.isTrailSurrogate(ns.character(at: start)), UTF16.isLeadSurrogate(ns.character(at: start - 1)) {
+    start -= 1
+  }
+  if end < total, UTF16.isTrailSurrogate(ns.character(at: end)), UTF16.isLeadSurrogate(ns.character(at: end - 1)) {
+    end += 1
+  }
+  guard end > start else { return nil }
+  return NSRange(location: start, length: end - start)
+}
+
 func richLabel(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .labelColor, selectable: Bool = true, mono: Bool = false, commandRanges: [NSRange] = []) -> RichTextLabel {
   let field=RichTextLabel(frame:.zero)
   field.isEditable=false
@@ -2630,7 +2647,8 @@ func richLabel(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular, 
     field.isSelectable=true
   }
   for range in commandRanges {
-    attributed.addAttributes([.font:NSFont.monospacedSystemFont(ofSize:size,weight:.regular),.foregroundColor:NSColor.systemRed,.underlineColor:NSColor.systemRed],range:range)
+    guard let safeRange = clampedUTF16Range(location: range.location, length: range.length, in: text) else { continue }
+    attributed.addAttributes([.font:NSFont.monospacedSystemFont(ofSize:size,weight:.regular),.foregroundColor:NSColor.systemRed,.underlineColor:NSColor.systemRed],range:safeRange)
   }
   field.textStorage!.setAttributedString(attributed)
   return field

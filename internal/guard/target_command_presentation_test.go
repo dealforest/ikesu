@@ -21,6 +21,8 @@ func TestTargetCommandDecisionFixtures(t *testing.T) {
 		{"requested-example", `rm /outside/sample-note-number1.md /outside/sample-note-number2-scripts.md /outside/sample-note-number3.md /outside/sample-notes-four-traits.md && grep -rl -E 'example' /outside/memory/`, "対象プロジェクト: SampleStudio のメモリー。必要な理由: 統合したため。実施内容: 古い4ファイルを削除。確認済み: 内容を移した。戻し方: 会話の記録から戻す。"},
 		{"different", `printf ok; /bin/rm /outside/victim`, "対象プロジェクト: ikesu。必要な理由: 表示確認。実施内容: 実行せず却下。"},
 		{"same", `/bin/rm /outside/victim`, "対象プロジェクト: ikesu。必要な理由: 表示確認。実施内容: 実行せず却下。"},
+		{"same-unicode", `/bin/rm /outside/日本語🎉.txt`, "対象プロジェクト: ikesu。必要な理由: 日本語と絵文字の表示確認。実施内容: 実行せず却下。"},
+		{"prefix-unicode", `rm /outside/日本語🎉.md && echo 確認`, "対象プロジェクト: ikesu。必要な理由: 日本語と絵文字の先頭対象確認。実施内容: 実行せず却下。"},
 		{"free-prose", `printf ok; /bin/rm /outside/victim`, "検証用の申請です。外側と対象の表示を確かめます。"},
 		{"reason-url", `printf ok; /bin/rm /outside/victim`, "検証用の申請です https://example.test/help"},
 		{"quoted-command", `printf ok; /bin/rm /outside/victim`, "検証用の申請です。表示内容を引用します。\n対象コマンド：/bin/rm /outside/victim\n\nこの引用は説明文です。"},
@@ -80,7 +82,7 @@ func TestTargetCommandDecisionFixtures(t *testing.T) {
 			if strings.HasPrefix(tc.name, "secret-") && !strings.Contains(string(payload), "***") && !strings.Contains(string(payload), "$PANEL_PRIVATE_TOKEN") {
 				t.Fatal("missing secret placeholder")
 			}
-			if tc.name == "same" {
+			if tc.name == "same" || tc.name == "same-unicode" {
 				if decision.Origin.TargetCommand != "" || strings.Contains(*decision.Body, "対象コマンド：") {
 					t.Fatal("same command duplicated")
 				}
