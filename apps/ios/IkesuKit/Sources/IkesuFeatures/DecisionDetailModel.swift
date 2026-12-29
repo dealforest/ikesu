@@ -151,7 +151,9 @@ public enum AttachmentSlot: Equatable, Sendable {
     /// 閲覧のみの詳細（①の後）で、送らずに残した下書きがある時の1行（閲覧のみの文の下）。回答の状態の文（answerStateNote）が出ている時は出さない（同時に1つ）
     public var draftKeptNote: String? {
         guard readOnly, answerStateNote == nil, app.answers.hasUnsentDraft(for: decisionId) else { return nil }
-        return "書きかけの回答は残っています。つながると続きから答えられます"
+        // 上の「再接続しました」（つながっている）と「回線が切れています」（つながっていない）と、同じ分け方
+        if connected { return "書きかけの回答は残っています。顔・指紋で操作を再開すると、続きから答えられます" }
+        return "書きかけの回答は残っています。つながって認証すると、続きから答えられます"
     }
     /// 回答のバーに出す、選んだ内容の1行。鍵がかかっている間と、下書きから送る時でない間（送信中・再接続待ち・確認待ち・回答済み）は nil
     public var answerSummary: String? {

@@ -1887,8 +1887,102 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         d.draft = written
         link.finish(LinkClose(kind: .timeout))
         try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
-        XCTAssertEqual(d.draftKeptNote, "書きかけの回答は残っています。つながると続きから答えられます", "閲覧のみで、下書きが残っている")
+        XCTAssertEqual(d.draftKeptNote, "書きかけの回答は残っています。つながって認証すると、続きから答えられます", "切れていて、下書きが残っている")
         XCTAssertNil(d.answerStateNote, "回答の状態の文は出ていない（同時に1つ）")
+    }
+
+    /// U4: 切れている → つながった（認証待ち）で、文が替わる（上の「再接続しました」「回線が切れています」と同じ分け方）
+    @MainActor func testKeptNoteChangesWhenTheMachineIsConnectedAgain() async throws {
+        let (app, w, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        var written = Draft()
+        written.text = "書きかけ"
+        d.draft = written
+        link.finish(LinkClose(kind: .timeout))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
+        XCTAssertEqual(d.draftKeptNote, "書きかけの回答は残っています。つながって認証すると、続きから答えられます", "切れている")
+        app.connections.connectDisconnected()
+        try await waitLine(#line) { w.links.made.count == 2 }
+        w.links.made[1].emit(.ready(handshakeHash: Data(repeating: 1, count: 64)))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .headingsOnly }
+        XCTAssertEqual(d.draftKeptNote, "書きかけの回答は残っています。顔・指紋で操作を再開すると、続きから答えられます", "つながった（認証待ち）")
+        XCTAssertTrue(d.parts.contains(.readOnlyBanner(connected: true)), "（前提）上の帯は「再接続しました」")
+    }
+
+    /// U4: 送信中の回答が鍵で止まり、認証すると、同じ回答が1回だけ送り直される。書きかけを捨てた質問が無いので、知らせは出ない
+    @MainActor func testLockedSendingAnswerResentOnceAfterAuthWithoutNotice() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        answerWithDefault(d)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("operate_expired")))   // 鍵がかかる（本物の道）
+        try await waitLine(#line) { app.answers.status(for: "A~d1") == .awaitingReconnect }
+        let operatesBefore = link.sent.filter { $0.string("type") == "operate" }.count
+        app.unlockTapped()
+        try await waitLine(#line) { link.sent.filter { $0.string("type") == "operate" }.count > operatesBefore }
+        link.emit(.message(jmsg("operate_ok")))   // 認証の後
+        try await waitLine(#line) { count(link, "answer") == 2 }
+        XCTAssertNotEqual(app.ui.toast, "安全のため、書きかけの回答と添付を消しました", "書きかけを捨てた質問が無いので、知らせは出ない")
+        XCTAssertEqual(count(link, "answer"), 2, "送り直しは1回（元の1通と合わせて2通）")
+    }
+
+    /// U4: 送信中の回答が鍵で止まり、同じ PC に書きかけの別の質問もある → 認証で、知らせは1回出て、送り直しも1回
+    @MainActor func testLockedSendingAnswerWithAnotherDraftResendsOnceAndNotifies() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1"), decision("d2")])
+        let d = try openDetail(panel, "A~d1")
+        answerWithDefault(d)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        var written = Draft()
+        written.text = "別の書きかけ"
+        app.answers.setDraft(written, for: "A~d2")
+        link.emit(.message(jmsg("operate_expired")))
+        try await waitLine(#line) { app.answers.status(for: "A~d1") == .awaitingReconnect }
+        let operatesBefore = link.sent.filter { $0.string("type") == "operate" }.count
+        app.unlockTapped()
+        try await waitLine(#line) { link.sent.filter { $0.string("type") == "operate" }.count > operatesBefore }
+        link.emit(.message(jmsg("operate_ok")))
+        try await waitLine(#line) { app.ui.toast?.contains("安全のため、書きかけの回答と添付を消しました") == true }   // 直前の知らせと並ぶことがある
+        try await waitLine(#line) { count(link, "answer") == 2 }
+        XCTAssertEqual(count(link, "answer"), 2, "送り直しは1回")
+    }
+
+    /// U4: ③（裏へ回る）で書きかけを捨てた PC は、前面へ戻った時点では知らせず、認証の後に1回出る
+    @MainActor func testBackgroundSweepNotifiesOnlyAfterAuthOnForeground() async throws {
+        let (app, w, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        var written = Draft()
+        written.text = "書きかけ"
+        d.draft = written
+        await app.lifecycle.phaseChanged(.background)   // ③（全部の片付け）
+        XCTAssertEqual(app.coordinator.draftsDropped, ["A"], "裏へ回って、書きかけを捨てた PC に印が付く")
+        await app.lifecycle.phaseChanged(.active)   // 前面へ戻る（まだ認証していない）
+        XCTAssertNil(app.ui.toast, "認証の前は出ない")
+        try await waitLine(#line) { w.links.made.count == 2 }
+        let link2 = w.links.made[1]
+        link2.emit(.ready(handshakeHash: Data(repeating: 1, count: 64)))
+        try await waitLine(#line) { [.headingsOnly, .awaitingOperateOK].contains(app.connections.sources["A"]?.auth) }
+        app.unlockTapped()
+        try await waitLine(#line) { link2.sent.contains { $0.string("type") == "operate" } }
+        link2.emit(.message(jmsg("operate_ok")))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .operable }
+        XCTAssertEqual(app.ui.toast, "安全のため、書きかけの回答と添付を消しました", "認証の後に1回")
+        XCTAssertTrue(app.coordinator.draftsDropped.isEmpty)
+    }
+
+    /// U4: 前面へ戻ったが、認証をやめた（操作できない）時は、知らせは出ないまま印が残る
+    @MainActor func testBackgroundSweepKeepsMarkWhenNotAuthenticated() async throws {
+        let (app, w, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        var written = Draft()
+        written.text = "書きかけ"
+        d.draft = written
+        await app.lifecycle.phaseChanged(.background)
+        await app.lifecycle.phaseChanged(.active)
+        try await waitLine(#line) { w.links.made.count == 2 }
+        w.links.made[1].emit(.ready(handshakeHash: Data(repeating: 1, count: 64)))
+        try await waitLine(#line) { [.headingsOnly, .awaitingOperateOK].contains(app.connections.sources["A"]?.auth) }
+        XCTAssertNil(app.ui.toast, "認証しなかったので、知らせは出ない")
+        XCTAssertEqual(app.coordinator.draftsDropped, ["A"], "印は残る")
     }
 
     /// U4: 失敗の後の下書き（回答の状態の文「書いた内容は残っています」が出ている）は、閲覧のみでも新しい文を出さない
