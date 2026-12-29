@@ -72,5 +72,10 @@ import IkesuLink
         window.overrideUserInterfaceStyle = .light
         let sheetLightAgain = await value(of: "mark.sheet.scheme", expecting: "light")
         XCTAssertEqual(sheetLightAgain, "light", "明るい方へ戻しても、シートが追従する")
+        XCTAssertEqual(mark("mark.screen.column.scheme", in: window), "dark", "明へ戻した後も、列は暗い")
+
+        app.closeSettings()
+        let columnAfterClose = await value(of: "mark.screen.column.scheme", expecting: "dark")
+        XCTAssertEqual(columnAfterClose, "dark", "設定を閉じた後も、列は暗い")
     }
 }
