@@ -46,3 +46,24 @@ func TestPluginBinPathHomebrewStablePrecedence(t *testing.T) {
 		t.Fatal(env)
 	}
 }
+
+func TestEngineCommandPathUsesStableLink(t *testing.T) {
+	root := t.TempDir()
+	original := filepath.Join(root, "Cellar", "ikesu", "1.2.3", "bin", "ikesu")
+	opt := filepath.Join(root, "opt", "ikesu", "bin", "ikesu")
+	if got := (&Engine{BinPath: original}).CommandPath(); got != original {
+		t.Fatalf("without a stable link: %q, want %q", got, original)
+	}
+	if err := os.MkdirAll(filepath.Dir(opt), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(opt, []byte("binary"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got := (&Engine{BinPath: original}).CommandPath(); got != opt {
+		t.Fatalf("with a stable link: %q, want %q", got, opt)
+	}
+	if got := (&Engine{}).CommandPath(); got != "" {
+		t.Fatalf("empty BinPath: %q", got)
+	}
+}
