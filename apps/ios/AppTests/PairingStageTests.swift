@@ -67,44 +67,92 @@ import IkesuProtocol
         XCTAssertFalse(PairingCheck.mayConfirm(shownAt: shown, now: shown + .milliseconds(599)), "599ms では受けない")
         XCTAssertTrue(PairingCheck.mayConfirm(shownAt: shown, now: shown + .milliseconds(600)), "600ms の後は受ける")
     }
-    /// 押す道は読み上げと同じ（testPress）。面が出た直後の1打は登録にしない。窓（1秒）の後の1打は登録する
-    func testImmediatePressIsRefusedInsideTheWindowThenAcceptedAfterIt() async throws {
+    /// 押す道は読み上げと同じ（testPress）。出た直後・599ms の1打は登録しない。600ms の1打は、ちょうど1回登録する（時計は箱に入れ、試験が進める）
+    func testConfirmUsesTheInjectedClockForTheWindow() async throws {
+        let clock = PairingTestClock()
         let taps = TapCount()
         let window = try mountForTest(PairingCheck(title: "この PC を登録しますか？", name: "自宅Mac", fingerprint: "ab:cd",
                                                    note: "確かめてください。", confirmTitle: "登録する",
-                                                   confirmID: "pairing.confirm",
-                                                   onConfirm: { taps.count += 1 }, settle: .seconds(1)), category: .large)
+                                                   confirmID: "pairing.confirm", onConfirm: { taps.count += 1 },
+                                                   now: { clock.instant }), category: .large)
         defer { window.isHidden = true }
+        // 面が出た時刻（onAppear が時計を読む）は、時計が 0 の今。読まれるまで待ってから動かす
+        let shown = await waitUntilShown(clock)
+        XCTAssertTrue(shown, "前提: 面が出て、時刻を読んだ")
         let early = await testPress("pairing.confirm", in: window)
         XCTAssertTrue(early, "押す道で肯定の部品に届かない")
         XCTAssertEqual(taps.count, 0, "面が出た直後の1打で登録された")
-        try await Task.sleep(for: .milliseconds(1200))
-        let later = await testPress("pairing.confirm", in: window)
-        XCTAssertTrue(later, "窓の後の1打が届かない")
-        XCTAssertEqual(taps.count, 1, "窓の後の1打は、ちょうど1回登録する")
+        clock.offset = .milliseconds(599)
+        _ = await testPress("pairing.confirm", in: window)
+        XCTAssertEqual(taps.count, 0, "599ms の1打で登録された")
+        clock.offset = .milliseconds(600)
+        let at600 = await testPress("pairing.confirm", in: window)
+        XCTAssertTrue(at600, "600ms の1打が届かない")
+        XCTAssertEqual(taps.count, 1, "600ms の1打は、ちょうど1回登録する")
     }
 
-    /// 指紋が替わったら、面は計り直す。替わった直後の1打は登録にしない
-    func testChangedFingerprintRestartsTheWindow() async throws {
+    /// 指紋が替わったら、面は計り直す。替わった時刻から 600ms の間は、替わった後の1打も登録しない
+    func testChangedFingerprintRestartsTheWindowOnTheInjectedClock() async throws {
+        let clock = PairingTestClock()
         let taps = TapCount()
         let source = FingerprintSource()
-        let window = try mountForTest(FingerprintHost(source: source, taps: taps), category: .large)
+        let window = try mountForTest(FingerprintHost(source: source, taps: taps, clock: clock), category: .large)
         defer { window.isHidden = true }
-        try await Task.sleep(for: .milliseconds(1200))   // 最初の面の窓は過ぎている
+        // 最初の面が出た時刻は、時計が 0 の今。読まれるまで待ってから、1000ms 進めて最初の窓は過ぎさせる
+        let shown = await waitUntilShown(clock)
+        XCTAssertTrue(shown, "前提: 最初の面が出て、時刻を読んだ")
+        clock.offset = .milliseconds(1000)
         source.fingerprint = "ef:01"
-        try await Task.sleep(for: .milliseconds(100))    // 替わった知らせが届く時間
+        let shownChange = await waitForFingerprintText("ef:01", in: window)
+        XCTAssertTrue(shownChange, "替わった指紋が画面に出ない")
         let early = await testPress("pairing.confirm", in: window)
         XCTAssertTrue(early, "押す道で肯定の部品に届かない")
         XCTAssertEqual(taps.count, 0, "指紋が替わった直後の1打で登録された（計り直していない）")
-        try await Task.sleep(for: .milliseconds(1200))
+        clock.offset = .milliseconds(1599)              // 替わった時刻（1000ms）から 599ms
         _ = await testPress("pairing.confirm", in: window)
-        XCTAssertEqual(taps.count, 1, "計り直した後の1打は登録する")
+        XCTAssertEqual(taps.count, 0, "替わった後の599ms の1打で登録された")
+        clock.offset = .milliseconds(1600)              // 替わった時刻から 600ms
+        _ = await testPress("pairing.confirm", in: window)
+        XCTAssertEqual(taps.count, 1, "計り直した後の600ms の1打は、ちょうど1回登録する")
+    }
+
+    /// 面が出て、照合の時刻を読むまで待つ（出る前に動かすと、出た時刻を取り違える）。状態を見て待つ
+    private func waitUntilShown(_ clock: PairingTestClock) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while clock.reads == 0 {
+            if ContinuousClock.now >= deadline { return false }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return true
+    }
+
+    /// 画面の指紋の文字が替わるまで待つ（固定の時間では待たない）
+    private func waitForFingerprintText(_ text: String, in window: UIWindow) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < deadline {
+            if let element = await testElementAppears("pairing.check.fingerprint", in: window),
+               element.accessibilityLabel == text { return true }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return false
     }
 }
 
 /// 肯定の回数（試験の中で、閉じ込めずに数える箱）
 @MainActor private final class TapCount {
     var count = 0
+}
+
+/// 箱に入れた時計（基準の時刻に、試験が進めた分を足す）
+@MainActor private final class PairingTestClock {
+    let base = ContinuousClock.now
+    var offset: Duration = .zero
+    /// 照合の面が時刻を読んだ回数（出た時刻の判定に使われたかを、試験が状態で見る）
+    var reads = 0
+    var instant: ContinuousClock.Instant {
+        reads += 1
+        return base + offset
+    }
 }
 
 @Observable @MainActor private final class FingerprintSource {
@@ -115,10 +163,11 @@ import IkesuProtocol
 @MainActor private struct FingerprintHost: View {
     let source: FingerprintSource
     let taps: TapCount
+    let clock: PairingTestClock
     var body: some View {
         PairingCheck(title: "この PC を登録しますか？", name: "自宅Mac", fingerprint: source.fingerprint,
                      note: "確かめてください。", confirmTitle: "登録する", confirmID: "pairing.confirm",
-                     onConfirm: { taps.count += 1 }, settle: .seconds(1))
+                     onConfirm: { taps.count += 1 }, now: { clock.instant })
     }
 }
 #endif
