@@ -723,11 +723,11 @@ private struct ManualLinkForm: View {
     }
 }
 
-/// 目印の行（目印から上へたどって、最初にスイッチを含む所）のスイッチ。窓の先頭のスイッチは拾わない
+/// 目印の行（目印を囲むセル）のスイッチ。窓の先頭や別の行のスイッチは拾わない
 @MainActor fileprivate func switchNear(_ mark: UIView) -> UISwitch? {
     var view: UIView? = mark
     while let current = view {
-        if let sw = switchIn(current) { return sw }
+        if current is UICollectionViewCell { return switchIn(current) }   // 行（セル）で止める。窓の先頭や別の行へは広げない
         view = current.superview
     }
     return nil
