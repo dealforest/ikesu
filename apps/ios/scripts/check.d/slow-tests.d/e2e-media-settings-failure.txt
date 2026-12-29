@@ -5,6 +5,7 @@ IkesuE2ETests.S15SettingsTests/testS15bKeyRegenerationAndRefusal	180	1台の登�
 IkesuE2ETests.S15SettingsTests/testS15SwipeRemoveAsksFirst	80	PC を1台登録し、全幅のはじき・はじきの「外す」・確認の「やめる」・もう一度の「外す」で消す。実測 53〜56 秒。
 IkesuE2ETests.S15SettingsTests/testS15RowLayoutAtLargeText	60	文字を大きくした時の行（指紋を全部出し、はじいて出る「外す」から確認まで行ける）。実測 39 秒。
 IkesuE2ETests.S15SettingsTests/testS15ListSwipeRemoveKeepsTheListOpen	120	PC を2台登録し、PC 名の一覧で B を左へはじいて外す（「やめる」→もう一度はじいて「外す」）。登録が2台分かかるため。実測 iPhone 75 秒、iPad 64 秒。
+IkesuE2ETests.S15SettingsTests/testS15ListReorderKeepsTheCurrentPC	150	PC を2台登録し、一覧で B を長押しして A の上へ動かし、閉じて、開き直して順番を見る（登録が2台分かかるため）。実測は実機で測って書く。
 IkesuE2ETests.S16FailureTests/testS16AnswerThenCut	95	登録と、回答の後の中継を止める・つなぎ直す（状態の知らせを待つ）。実測 39〜63 秒。
 IkesuE2ETests.S16FailureTests/testS17aAnsweredElsewhereBeforeSend	70	登録と、ほかの窓口での回答・一覧に戻る件数を待つ。実測 34〜45 秒。
 IkesuE2ETests.S16FailureTests/testS17bAnsweredElsewhereRacingSend	60	登録と、送信中の回答・ほかの窓口の回答・件数が 0 になるのを待つ。実測 35〜39 秒。

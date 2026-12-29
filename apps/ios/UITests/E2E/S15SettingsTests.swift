@@ -326,6 +326,45 @@ final class S15SettingsTests: E2ECase {
         XCTAssertFalse(app.staticTexts["PC の一覧を保存できませんでした。もう一度試してください"].exists, "保存の失敗の文が出た")
     }
 
+    /// PC の一覧で、行を長押しして入れ替える。今見ている PC はそのまま。開き直しても、順番は同じ（端末に残る）
+    func testS15ListReorderKeepsTheCurrentPC() throws {
+        let f = fixtures
+        try f.resetHost()
+        try f.setBiometry(.approve)
+        let first = f.launchFresh()
+        try f.registerAandB(app: first)
+        waitForScreenReady(first)
+        // 今見ている PC は A（最初に登録した PC）。入れ替えの後も、A のままであること
+        let machine = first.descendants(matching: .any)["screen.machine"]
+        XCTAssertTrue(waitHittable(machine, timeout: 10), "PC 名（screen.machine）が押せない")
+        machine.tap()
+        let rowA = first.descendants(matching: .any)["screen.machine.A"]
+        let rowB = first.descendants(matching: .any)["screen.machine.B"]
+        XCTAssertTrue(waitHittable(rowB, timeout: 10), "切り替えの一覧に B が出ない")
+        XCTAssertLessThan(rowA.frame.minY, rowB.frame.minY, "前提: 最初は A が上")
+        // B を長押しして、A の上まで動かす（長押しして、そのまま動かす）
+        rowB.press(forDuration: 1.0, thenDragTo: rowA)
+        let moved = waitUntil(within: 10) { rowB.frame.minY < rowA.frame.minY }
+        XCTAssertTrue(moved, "長押しして動かすと、B が A より上に替わらない")
+        XCTAssertTrue(first.descendants(matching: .any)["screen.machines.close"].isHittable, "動かした後に、一覧が閉じた")
+        first.buttons["screen.machines.close"].tap()
+        XCTAssertTrue(waitHittable(machine, timeout: 10), "一覧を閉じた後に、PC 名が出ない")
+        XCTAssertEqual(machine.label.filter { $0 != " " }, "A▾", "並べ替えで、今見ている PC が替わった: \(machine.label)")
+        // 開き直しても、順番は同じ（保存されている）
+        first.terminate()
+        let app = XCUIApplication()
+        app.launchEnvironment["IKESU_HOOK_DIR"] = f.hooksDirectory.path
+        app.launch()
+        waitForScreenReady(app)
+        let machine2 = app.descendants(matching: .any)["screen.machine"]
+        XCTAssertTrue(waitHittable(machine2, timeout: 10), "開き直した後に、PC 名が押せない")
+        machine2.tap()
+        let rowA2 = app.descendants(matching: .any)["screen.machine.A"]
+        let rowB2 = app.descendants(matching: .any)["screen.machine.B"]
+        XCTAssertTrue(waitHittable(rowB2, timeout: 10), "開き直した後の一覧に B が出ない")
+        XCTAssertLessThan(rowB2.frame.minY, rowA2.frame.minY, "開き直すと、順番が元に戻った")
+    }
+
     /// 一覧の中の物を見えるまで送る（UITests/Shared の関数だけを使う）
     private func scrollInto(_ element: XCUIElement, _ app: XCUIApplication) {
         let limit = Date().addingTimeInterval(60)
