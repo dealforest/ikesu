@@ -113,7 +113,8 @@ final class S20PairingCheckTests: E2ECase {
         XCTAssertTrue(app.buttons["pairing.confirm"].waitForExistence(timeout: 5), "下へ払ったら照合の面が閉じた")
         app.buttons["pairing.pasteCancel"].firstMatch.tap()
         XCTAssertTrue(waitGone(app.buttons["pairing.confirm"]), "いいえの後も照合の面が残っている")
-        XCTAssertTrue(scrollIntoView(input, in: app), "いいえの後に欄（settings.linkInput）が見えない")
+        // 「いいえ」で戻った欄は、前の「追加」の後と同じく上に隠れている事が多い。先に上へ送る
+        XCTAssertTrue(scrollIntoView(input, in: app, upFirst: true), "いいえの後に欄（settings.linkInput）が見えない")
         XCTAssertFalse((input.value as? String ?? "").isEmpty, "いいえの後に欄の文字が消えた")
 
         // 4. もう一度「追加」→ 照合 → 追加する → 一覧に B だけ、設定は開いたまま
