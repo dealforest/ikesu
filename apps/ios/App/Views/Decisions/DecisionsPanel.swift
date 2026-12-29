@@ -30,7 +30,7 @@ struct DecisionsPanel: View {
             topBar
             PanelBanner(app: app, place: panel.detail == nil ? "list" : "detail", limit: panelHeight / 3)
             if let detail = panel.detail {
-                DecisionDetailView(app: app, detail: detail, voice: voice)
+                DecisionDetailView(app: app, detail: detail, voice: voice, tourPosition: panel.tourPositionText)
                     .id(ObjectIdentifier(detail))
             } else {
                 DecisionListView(panel: panel, wide: true)

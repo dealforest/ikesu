@@ -50,7 +50,7 @@ public enum AttachmentSlot: Equatable, Sendable {
     }
     public let decisionId: String   // 表示用の id
     /// この詳細の実体が開いている間に、この質問の自分の成功を受けた（巡回で閉じるのを止める判定に使う。詳細の実体と一緒に消える）
-    public var ownAnswered = false
+    public internal(set) var ownAnswered = false
     public let source: String   // PC の登録の UUID
 
     /// 今の判断待ちの中身。一覧にあればそれ、無くて送った時の中身があればそれ（送信中に一覧から消えた分）

@@ -33,7 +33,7 @@ struct DecisionsNarrowPanel: View {
                 .navigationDestination(isPresented: .presented({ narrowDetailShown(app: app, panel: panel) },
                                                                closed: { narrowDetailClosed(panel: panel, shown: shown) })) {
                     if let detail = panel.detail {
-                        DecisionDetailView(app: app, detail: detail, voice: voice)
+                        DecisionDetailView(app: app, detail: detail, voice: voice, tourPosition: panel.tourPositionText)
                             .id(ObjectIdentifier(detail))
                             .safeAreaInset(edge: .top, spacing: 0) { PanelBanner(app: app, place: "detail", limit: bannerLimit) }
                     }

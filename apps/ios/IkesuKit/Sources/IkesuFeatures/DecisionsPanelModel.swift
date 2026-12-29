@@ -179,6 +179,11 @@ import IkesuLink
         return voiceOwner() != .comment(decisionId: id)   // 文字にしている最中の質問は、自動では開かない
     }
 
+    /// 巡回中の詳細の帯に出す「今の位置 / 始めた時の数」（例: 2 / 5）。巡回中で詳細が出ている時だけ
+    public var tourPositionText: String? {
+        guard let t = tour, t.running, detail != nil else { return nil }
+        return "\(t.index + 1) / \(t.ids.count)"
+    }
     /// 一覧の上のボタン。巡回中は出さない。中断中は残りの候補の数（今の位置を含む）。残りが0なら、新しく始める判定へ戻る
     public var tourButton: TourButton? {
         if let t = tour {
