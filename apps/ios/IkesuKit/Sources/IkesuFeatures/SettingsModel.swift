@@ -67,7 +67,12 @@ public enum DeviceKey: Equatable, Sendable { case line(String), failed(String) }
         guard let m = app.machines.first(where: { $0.id == id }) else { return }
         error = nil
         removal = RemovalPrompt(id: id, title: "\(m.name) を外しますか？",
-                                message: "この端末から \(m.name) の登録を消します。PC 側の登録も外すには、PC で devices と revoke を実行してください。")
+                                message: "この端末から \(m.name) の登録を消します。PC 側の登録も外すには、PC で devices と revoke を実行してください。" + sameNameLine(m))
+    }
+    /// 同じ名前の PC がほかにある時だけ、外す PC の指紋を1行足す（見分けて、正しい方を外すため）
+    private func sameNameLine(_ m: Machine) -> String {
+        guard app.machines.filter({ $0.name == m.name }).count > 1 else { return "" }
+        return "\n鍵の指紋: \(pcFingerprint(bridge: m.bridge) ?? "指紋を読めません")"
     }
     public func cancelRemove() { removal = nil }                     // 「やめる」。何も変わらない
     public func confirmRemove() {                                    // 「外す」。app.removeMachine。投げたら error に「PC の一覧を保存できませんでした。もう一度試してください」

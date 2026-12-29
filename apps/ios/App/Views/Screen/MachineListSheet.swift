@@ -164,7 +164,7 @@ struct MachineListSheet: View {
             .contentShape(Rectangle())
         }
         .accessibilityLabel(machine.label)
-        .accessibilityValue(countText(machine) ?? "")
+        .accessibilityValue([countText(machine), machine.fingerprint.map { "指紋 \($0)" }].compactMap { $0 }.joined(separator: "、"))
         .accessibilityAddTraits(machine.isCurrent ? .isSelected : [])
         .accessibilityIdentifier("screen.machine.\(machine.name)")
         .accessibilityFocused($focus, equals: .rowTarget(machine.id))
@@ -186,15 +186,25 @@ struct MachineListSheet: View {
         let layout = dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
-        layout {
-            Text(machine.label).foregroundStyle(Color.primary)
-                .background(TestMark(id: "mark.screen.machine.name", text: machine.name))
-            if let text = countText(machine) {
-                Text(text)
-                    .font(.footnote)
-                    .foregroundStyle(Color.secondary)   // ボタンの中では、.secondary は強調色を薄めた色になり、読めなくなるため（確かめの文と同じ灰色）
-                    .accessibilityHidden(true)   // 読み上げは、行の値（accessibilityValue）で言う
-                    .background(TestMark(id: "mark.screen.machine.count"))
+        VStack(alignment: .leading, spacing: 2) {
+            layout {
+                Text(machine.label).foregroundStyle(Color.primary)
+                    .background(TestMark(id: "mark.screen.machine.name", text: machine.name))
+                if let text = countText(machine) {
+                    Text(text)
+                        .font(.footnote)
+                        .foregroundStyle(Color.secondary)   // ボタンの中では、.secondary は強調色を薄めた色になり、読めなくなるため（確かめの文と同じ灰色）
+                        .accessibilityHidden(true)   // 読み上げは、行の値（accessibilityValue）で言う
+                        .background(TestMark(id: "mark.screen.machine.count"))
+                }
+            }
+            // 同じ名前の PC がほかにある時だけ、指紋を名前の下に出す（見分けるため）。読み上げは行の値で言う
+            if let fingerprint = machine.fingerprint {
+                Text(fingerprint)
+                    .font(.footnote.monospaced())
+                    .foregroundStyle(Color.secondary)
+                    .accessibilityHidden(true)
+                    .background(TestMark(id: "mark.screen.machine.fingerprint"))
             }
         }
     }
