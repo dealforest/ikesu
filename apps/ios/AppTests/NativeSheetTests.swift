@@ -260,6 +260,17 @@ import IkesuProtocol
         input.text = "打ちかけ"
         let choices = ScreenModel(app: app).machineChoices.filter { !$0.isCurrent }
         guard let last = choices.last, let first = choices.first, last.id != first.id else { return XCTFail("前提: 行き先が2台以上ある（全部 \(ScreenModel(app: app).machineChoices.map { "\($0.name)/\($0.isCurrent)" }))") }
+        // 前提: 一番下の PC の行は、低い窓（320pt）では全部は見えない（見えるなら、受け渡しの送りを試せていない）。
+        // 行が作られていない時は、見えていないことにする
+        let probe = try mountForTest(MachineListSheet(app: app, screen: ScreenModel(app: app), input: input, voice: voice)
+            .frame(height: 320, alignment: .top))
+        let probeShown = await waitUntil { !findMarks("mark.screen.machines", in: probe).isEmpty }
+        XCTAssertTrue(probeShown, "前提: 一覧が出る")
+        let probeBox = findMarks("mark.screen.machines", in: probe).first.map { frameIn($0, probe) } ?? .zero
+        let lastRow = findMarks("mark.screen.machines.row.\(last.name)", in: probe).first.map { frameIn($0, probe) }
+        XCTAssertFalse(lastRow.map { probeBox.contains($0) } ?? false, "前提: 低い窓で、一番下の PC の行が全部見えている")
+        probe.isHidden = true
+
         let sizes: [(String, CGFloat?, CGFloat?)] = [("縦", nil, nil), ("横", 844, 390), ("低い窓", 700, 320)]
         for (label, width, height) in sizes {
             for (place, target) in [("一番下", last), ("最初", first)] {
@@ -285,6 +296,35 @@ import IkesuProtocol
                 }
                 XCTAssertTrue(allInside, "\(label)・\(place): 確かめの3行が、一度にそろって窓に入っていない")
             }
+        }
+    }
+
+    /// 一覧で普通に PC を押した時、確かめの3行が全部見えているなら、押した行の位置は動かない（送りは、小さな一覧からの受け渡しの時だけ）
+    func testOrdinaryPressKeepsThePressedRowWhenItsConfirmIsVisible() async throws {
+        for i in 1...11 {   // a と合わせて12台（setUp が a を入れている）
+            _ = try await addOperable(app, world, machineOf("m\(i)"))
+        }
+        let (input, voice) = makeInputAndVoice()
+        input.text = "打ちかけ"
+        // 押す行は、先頭に近い PC（その下の確かめの3行も、縦の窓に全部入る）
+        guard let target = ScreenModel(app: app).machineChoices.first(where: { !$0.isCurrent }) else { return XCTFail("前提: 行き先の PC が有る") }
+        let window = try mountForTest(MachineListSheet(app: app, screen: ScreenModel(app: app), input: input, voice: voice))
+        defer { window.isHidden = true }
+        let rowMark = "mark.screen.machines.row.\(target.name)"
+        let rowShown = await waitUntil { !findMarks(rowMark, in: window).isEmpty }
+        XCTAssertTrue(rowShown, "前提: 押す行が出る")
+        let before = findMarks(rowMark, in: window).first.map { frameIn($0, window) }
+        let pressed = await testPress("screen.machine.\(target.name)", in: window)
+        XCTAssertTrue(pressed, "押せる")
+        let cancel = await waitUntil { !findMarks("mark.screen.machines.cancel", in: window).isEmpty }
+        XCTAssertTrue(cancel, "確かめの「やめる」が出る")
+        // 確かめの3行は全部見えている（縦の窓）。押した行は、そのまま（上へ動かない）
+        let after = findMarks(rowMark, in: window).first.map { frameIn($0, window) }
+        XCTAssertNotNil(before, "前提: 押す前の行の位置が測れる")
+        if let before, let after {
+            XCTAssertEqual(after.minY, before.minY, accuracy: 0.5, "普通に押した行が動いた（見えていれば動かない）: \(before.minY) → \(after.minY)")
+        } else {
+            XCTFail("押した行の位置が測れない")
         }
     }
 
