@@ -8,7 +8,7 @@
 
 - `.toolbar { }`・`.toolbar(content:)` は、`Views/Settings/` と `Views/Viewers/ViewerHost.swift` だけ。隠す指定（`.toolbar(.hidden, …)`）は項目ではないので対象外。
 - `isPresented:` に渡す値は `.presented(` で始める。閉じたことを、モデルが必ず知るため（`App/Adapters/Presented.swift`。設計 6.1）。
-- 開いているかを読めない部品は使わない: `Menu`・`.contextMenu`・`Picker`・`.pickerStyle(.menu)`（設計 6.1）。`UIAlertController` も使わない（設計 6.1。試験の対象ではない）。
+- 開いているかを読めない部品は使わない: `Menu`・`.contextMenu`・`Picker`・`.pickerStyle(.menu)`（設計 6.1）。PC 名の長押しの一覧（小さな一覧）も、`.popover`・新しいシートを使わず、ScreenView の中に重ねる（設計 6.1）。`UIAlertController` も使わない（設計 6.1。試験の対象ではない）。
 - `safeAreaBar`・`scrollEdgeEffect*` は使わない（`DecisionDetailView` の注釈。キーボードの動きと重なると、終わりの合図を1つ落とす）。
 - 知らせの地に材質（`.regularMaterial`・`.thinMaterial` など）を使わない。
 - 登録の案内は、どの Mac でも動くコマンド（`ikesu bridge android pair --name …`）で書く。`Android pairing QR` のメニューは、Mac の標準メニュー（`NativeMenus`）を使う設定では出ないので、メニュー名を案内に書かない。
