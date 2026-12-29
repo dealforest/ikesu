@@ -25,7 +25,7 @@ final class S20PairingCheckTests: E2ECase {
         // 2. 使えない QR（期限が切れた物）。理由の文が Form に出る
         // pair-start は1回だけ（処理中の回が残るあいだ、次の回は出ない）。使えない QR は、同じ回の期限だけを過去にした物
         let started = try fixtures.bridge.run(["pair-start", "A"])
-        XCTAssertEqual(started.rc, 0, "pair-start A が失敗: \(started.err)")
+        XCTAssertEqual(started.rc, 0, "pair-start A が失敗（中身は出さない）")
         let pairing = try pairingFromPairHelper(started.out)
         try fixtures.setHookFile("qr", try expiredQRText(pairing.qr))
         let scan = element(app, "settings.scanQR")
@@ -90,7 +90,7 @@ final class S20PairingCheckTests: E2ECase {
         let deviceLine = element(app, "settings.deviceLine")
         XCTAssertTrue(scrollIntoView(deviceLine, in: app), "この端末の鍵の1行（settings.deviceLine）が前に出ない")
         let added = try fixtures.bridge.run(["devices-add", "B", deviceLine.label])
-        XCTAssertEqual(added.rc, 0, "devices-add B が失敗: \(added.err)")
+        XCTAssertEqual(added.rc, 0, "devices-add B が失敗（中身は出さない）")
         let link = try Fixtures.linkText(fromCLIOutput: added.out)
 
         // 2. 貼る → 照合の面（題に B、肯定1つ、取り消しは「いいえ」1つ、設定の「閉じる」は無い）
@@ -166,7 +166,7 @@ final class S20PairingCheckTests: E2ECase {
         let deviceLine = element(app, "settings.deviceLine")
         XCTAssertTrue(scrollIntoView(deviceLine, in: app), "この端末の鍵の1行が前に出ない")
         let added = try fixtures.bridge.run(["devices-add", "B", deviceLine.label])
-        XCTAssertEqual(added.rc, 0, "devices-add B が失敗: \(added.err)")
+        XCTAssertEqual(added.rc, 0, "devices-add B が失敗（中身は出さない）")
         let link = try Fixtures.linkText(fromCLIOutput: added.out)
         let input = element(app, "settings.linkInput")
         XCTAssertTrue(scrollIntoView(input, in: app), "接続情報の欄（settings.linkInput）が見えない")
@@ -185,7 +185,7 @@ final class S20PairingCheckTests: E2ECase {
         XCTAssertTrue(scrollIntoView(input, in: app), "戻った後に、欄（settings.linkInput）が見えない")
         // 空の欄の値は、XCUI では案内の文（プレースホルダ）として読める。空か、案内の文だけなら、欄は空
         let shown = (input.value as? String) ?? "（値なし）"
-        XCTAssertTrue(shown.isEmpty || shown == "接続情報（{\"v\":1,\"kind\":\"ikesu-link\",…}）を貼る", "戻った後に、欄の文字が残っている: \(shown.prefix(40))")
+        XCTAssertTrue(shown.isEmpty || shown == "接続情報（{\"v\":1,\"kind\":\"ikesu-link\",…}）を貼る", "戻った後に、欄の文字が残っている（中身は出さない）")
         element(app, "settings.close").tap()
         XCTAssertTrue(waitHittable(action), "設定を閉じた後に、未登録の入口が押せない（PC が増えたのかもしれない）")
         XCTAssertFalse(element(app, "screen.machine.B").exists, "裏へ回った後に PC B が増えている")
