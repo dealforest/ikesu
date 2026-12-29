@@ -77,7 +77,7 @@ extension ScreenView {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .noteSurface()
                 .allowsHitTesting(false)   // 触れは端末へ通す
-                .accessibilityLabel("声で足した文字: \(spoken)")
+                .accessibilityHidden(true)   // 欄が同じ文を読む（足した時の知らせもある）。ここでは、もう一度読まない
                 .accessibilityIdentifier("screen.voice.spoken")
                 .background(TestMark(id: "mark.screen.voice.spoken", text: spoken))
         }
