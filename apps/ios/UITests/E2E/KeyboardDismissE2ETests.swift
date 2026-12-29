@@ -203,6 +203,7 @@ final class KeyboardDismissE2ETests: E2ECase {
         XCTAssertTrue(waitUntil(within: 20) { self.lowRows() != nil }, "PC の下のペインの行数が読めない")
         Thread.sleep(forTimeInterval: 1.5)
         let rowsShown = lowRows() ?? -1
+        photo("kb-e-0-before-drag")
 
         dragLowerPane(app, fromY: 0.8, distance: 200)
         XCTAssertTrue(waitUntil(within: 20) { self.wheelCount("kb-low.txt") > 0 }, "下のペインに、ホイールが届かない")
