@@ -269,8 +269,34 @@ func (m *mockSlack) Message(_ context.Context, ts string) (*SlackMessage, error)
 	return &SlackMessage{
 		TS:        p.TS,
 		Text:      p.Text,
+		User:      "U_BOT",
+		BotID:     "B_BOT",
+		Blocks:    p.Blocks,
 		Reactions: reactions,
 	}, nil
+}
+
+func (m *mockSlack) RecentMessages(_ context.Context, limit int) ([]SlackMessage, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if limit <= 0 {
+		limit = RecentMessagesLimit
+	}
+	var out []SlackMessage
+	for i := len(m.order) - 1; i >= 0 && len(out) < limit; i-- {
+		p := m.posts[m.order[i]]
+		if p == nil || p.Deleted {
+			continue
+		}
+		out = append(out, SlackMessage{
+			TS:     p.TS,
+			Text:   p.Text,
+			User:   "U_BOT",
+			BotID:  "B_BOT",
+			Blocks: p.Blocks,
+		})
+	}
+	return out, nil
 }
 
 func (m *mockSlack) Replies(_ context.Context, threadTS string) ([]SlackMessage, error) {
@@ -887,5 +913,859 @@ func TestDeletePostRecognizesWrappedSlackError(t *testing.T) {
 				t.Fatalf("delete result = %t, want %t", got, tc.deleted)
 			}
 		})
+	}
+}
+
+func TestCrossDaemonDeduplicationWithRemoteStagger(t *testing.T) {
+	t.Parallel()
+	start := time.Unix(1_700_000_000, 0)
+	fc := newFakeClock(start)
+	ms := newMockSlack("C1")
+	notifyCfg := &config.NotifyJSON{
+		Enabled:        true,
+		ReachTimeoutMS: 60_000,
+		Channels: []config.NotifyChannelJSON{
+			{ID: "slack", Send: "unanswered", AfterMS: 60_000, FallbackFor: []string{"mac-panel"}},
+		},
+	}
+
+	origin := NewDaemon(DaemonOptions{
+		Config: Config{
+			StateDir:        t.TempDir(),
+			PollInterval:    time.Hour,
+			RemotePostDelay: 3 * time.Second,
+		},
+		Slack:        ms,
+		BotUserID:    "U_BOT",
+		Clock:        fc,
+		Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+		GlassesState: func(context.Context) string { return "" },
+		NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return notifyCfg, nil },
+	})
+	watcher := NewDaemon(DaemonOptions{
+		Config: Config{
+			StateDir:        t.TempDir(),
+			PollInterval:    time.Hour,
+			RemotePostDelay: 3 * time.Second,
+		},
+		Slack:        ms,
+		BotUserID:    "U_BOT",
+		Clock:        fc,
+		Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+		GlassesState: func(context.Context) string { return "" },
+		NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return notifyCfg, nil },
+	})
+	if err := origin.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer origin.Stop()
+	if err := watcher.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer watcher.Stop()
+
+	// Both origin (local) and watcher (remote m4-local) receive the same decision.
+	dec := makeDecision("dec-shared-1", api.DecisionOption{ID: "1", Label: "Yes"})
+	dec.CreatedUnixMS = start.UnixMilli()
+	origin.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "local", Label: "m4"}, Decision: &dec})
+	watcher.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "m4-local", Label: "m4"}, Decision: &dec})
+
+	// At +60s, origin posts; watcher is still staggered by RemotePostDelay.
+	fc.Advance(60 * time.Second)
+	ms.mu.Lock()
+	if len(ms.order) != 1 {
+		ms.mu.Unlock()
+		t.Fatalf("expected 1 post at +60s from origin, got %d", len(ms.order))
+	}
+	originTS := ms.order[0]
+	ms.mu.Unlock()
+
+	// At +65s, watcher wakes up, sees origin's post in channel history, and skips posting.
+	fc.Advance(5 * time.Second)
+	ms.mu.Lock()
+	if len(ms.order) != 1 {
+		ms.mu.Unlock()
+		t.Fatalf("expected watcher to skip duplicate post, got %d posts", len(ms.order))
+	}
+	ms.mu.Unlock()
+
+	// Resolving removes origin's post cleanly.
+	resolved := dec
+	resolved.Status = "answered"
+	origin.HandleWatchEvent(core.WatchEvent{Event: "resolved", Machine: core.Machine{ID: "local", Label: "m4"}, Decision: &resolved})
+	watcher.HandleWatchEvent(core.WatchEvent{Event: "resolved", Machine: core.Machine{ID: "m4-local", Label: "m4"}, Decision: &resolved})
+	ms.mu.Lock()
+	originPost := ms.posts[originTS]
+	deleted := originPost != nil && originPost.Deleted
+	ms.mu.Unlock()
+	if !deleted {
+		t.Fatal("expected origin post to be deleted on resolve")
+	}
+
+	// Headless remote host (only watcher runs): watcher still posts after RemotePostDelay.
+	headless := makeDecision("dec-headless-1", api.DecisionOption{ID: "1", Label: "Yes"})
+	headless.CreatedUnixMS = fc.Now().UnixMilli()
+	watcher.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "linux-bench", Label: "linux"}, Decision: &headless})
+
+	fc.Advance(60 * time.Second)
+	ms.mu.Lock()
+	if len(ms.order) != 1 {
+		ms.mu.Unlock()
+		t.Fatalf("expected remote post staggered past +60s, got %d posts", len(ms.order))
+	}
+	ms.mu.Unlock()
+
+	fc.Advance(3 * time.Second)
+	ms.mu.Lock()
+	if len(ms.order) != 2 {
+		ms.mu.Unlock()
+		t.Fatalf("expected watcher to post headless remote decision after stagger, got %d posts", len(ms.order))
+	}
+	ms.mu.Unlock()
+}
+
+func TestMessageMatchesDecisionLegacyPagedAndHumanFilter(t *testing.T) {
+	t.Parallel()
+	// Human message mentioning decision ID must not match.
+	human := SlackMessage{
+		TS:   "1700000001.000001",
+		User: "U_HUMAN",
+		Text: "dec-abc",
+		Blocks: []map[string]any{
+			{"type": "context", "elements": []any{map[string]any{"type": "mrkdwn", "text": "hint  |  ⏱️ 期限: 期限なし  |  dec-abc"}}},
+		},
+	}
+	if messageMatchesDecision(human, "dec-abc", "U_BOT") {
+		t.Fatal("human message must not match as bot decision post")
+	}
+
+	// Older daemon post without block_id (JSON-unmarshaled []any elements) must match.
+	legacy := SlackMessage{
+		TS:    "1700000002.000001",
+		User:  "U_BOT",
+		BotID: "B_BOT",
+		Blocks: []map[string]any{
+			{"type": "context", "elements": []any{map[string]any{"type": "mrkdwn", "text": "数字リアクションで選択  |  ⏱️ 期限: 期限なし  |  dec-legacy"}}},
+		},
+	}
+	if !messageMatchesDecision(legacy, "dec-legacy", "U_BOT") {
+		t.Fatal("legacy bot decision message without block_id must match")
+	}
+
+	// Paginated post (>50 blocks): footer is in thread reply, only page-0 header carries block_id.
+	paged := SlackMessage{
+		TS:    "1700000003.000001",
+		User:  "U_BOT",
+		BotID: "B_BOT",
+		Blocks: []map[string]any{
+			{"type": "context", "block_id": "ikesu:dec-paged", "elements": []any{map[string]any{"type": "mrkdwn", "text": "Mac | 【回答待ち】判断待ち"}}},
+		},
+	}
+	if !messageMatchesDecision(paged, "dec-paged", "U_BOT") {
+		t.Fatal("paginated bot decision message with block_id must match")
+	}
+
+	// Different decision ID must not match as a prefix/substring.
+	if messageMatchesDecision(legacy, "dec-leg", "U_BOT") {
+		t.Fatal("partial decision ID must not match")
+	}
+}
+
+func TestSameDaemonDuplicateMachineProfilesDeduplicated(t *testing.T) {
+	t.Parallel()
+	fc := newFakeClock(time.Unix(1_700_000_000, 0))
+	ms := newMockSlack("C1")
+	d := NewDaemon(DaemonOptions{
+		Config:       Config{StateDir: t.TempDir(), PollInterval: time.Hour},
+		Slack:        ms,
+		BotUserID:    "U_BOT",
+		Clock:        fc,
+		Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+		GlassesState: func(context.Context) string { return "" },
+		NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return &config.NotifyJSON{}, nil },
+	})
+	if err := d.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer d.Stop()
+
+	dec := makeDecision("dec-dual-route", api.DecisionOption{ID: "1", Label: "Yes"})
+	d.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "m4-local", Label: "m4-local"}, Decision: &dec})
+	d.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "m4-remote", Label: "m4-remote"}, Decision: &dec})
+
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	if len(ms.order) != 1 {
+		t.Fatalf("expected 1 post when same decision arrives via two machine profiles, got %d", len(ms.order))
+	}
+}
+
+func TestMachineDownStopsRouteTimerAndReconcileRespectsRouteTimer(t *testing.T) {
+	t.Parallel()
+	start := time.Unix(1_700_000_000, 0)
+	fc := newFakeClock(start)
+	ms := newMockSlack("C1")
+	notifyCfg := &config.NotifyJSON{
+		Enabled:        true,
+		ReachTimeoutMS: 60_000,
+		Channels: []config.NotifyChannelJSON{
+			{ID: "slack", Send: "unanswered", AfterMS: 60_000, FallbackFor: []string{"mac-panel"}},
+		},
+	}
+
+	dec := makeDecision("dec-flap", api.DecisionOption{ID: "1", Label: "Yes"})
+	dec.CreatedUnixMS = start.UnixMilli()
+
+	d := NewDaemon(DaemonOptions{
+		Config: Config{
+			StateDir:        t.TempDir(),
+			PollInterval:    time.Hour,
+			ReconcileDelay:  3 * time.Second,
+			RemotePostDelay: 2 * time.Second,
+		},
+		Slack:        ms,
+		BotUserID:    "U_BOT",
+		Clock:        fc,
+		Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+		GlassesState: func(context.Context) string { return "" },
+		NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return notifyCfg, nil },
+		GetDecision: func(_ context.Context, _, _ string) (api.Decision, error) {
+			return dec, nil
+		},
+	})
+	if err := d.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer d.Stop()
+
+	d.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "m4", Label: "m4"}, Decision: &dec})
+	fc.Advance(10 * time.Second)
+	d.HandleWatchEvent(core.WatchEvent{Event: "machine_down", Machine: core.Machine{ID: "m4", Label: "m4"}, Reason: "broken pipe"})
+	fc.Advance(2 * time.Second)
+	d.HandleWatchEvent(core.WatchEvent{Event: "machine_up", Machine: core.Machine{ID: "m4", Label: "m4"}})
+	d.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "m4", Label: "m4"}, Decision: &dec})
+
+	// ReconcileDelay (3s) elapses while RouteTimer is still waiting for 60s+2s.
+	fc.Advance(5 * time.Second)
+	ms.mu.Lock()
+	if len(ms.order) != 0 {
+		ms.mu.Unlock()
+		t.Fatalf("reconcileMachine must not bypass RouteTimer, got %d posts", len(ms.order))
+	}
+	ms.mu.Unlock()
+
+	// RouteTimer fires at +62s; old timer from before machine_down must not fire a second post.
+	fc.Advance(50 * time.Second)
+	ms.mu.Lock()
+	if len(ms.order) != 1 {
+		ms.mu.Unlock()
+		t.Fatalf("expected exactly 1 post after reconnect and timeout, got %d", len(ms.order))
+	}
+	ms.mu.Unlock()
+}
+
+func TestNoClientRemoteStaggerPostsOnceWithoutLoop(t *testing.T) {
+	t.Parallel()
+	start := time.Unix(1_700_000_000, 0)
+	fc := newFakeClock(start)
+	ms := newMockSlack("C1")
+	notifyCfg := &config.NotifyJSON{
+		Enabled:        true,
+		ReachTimeoutMS: 60_000,
+		Channels: []config.NotifyChannelJSON{
+			{ID: "slack", Send: "unanswered", AfterMS: 60_000, FallbackFor: []string{"mac-panel"}},
+		},
+	}
+
+	d := NewDaemon(DaemonOptions{
+		Config: Config{
+			StateDir:        t.TempDir(),
+			PollInterval:    time.Hour,
+			RemotePostDelay: 3 * time.Second,
+		},
+		Slack:        ms,
+		BotUserID:    "U_BOT",
+		Clock:        fc,
+		Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+		GlassesState: func(context.Context) string { return "" },
+		NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return notifyCfg, nil },
+	})
+	if err := d.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer d.Stop()
+
+	dec := makeDecision("dec-noclient", api.DecisionOption{ID: "1", Label: "Yes"})
+	dec.CreatedUnixMS = start.UnixMilli()
+	dec.Reach = map[string]api.DecisionReach{
+		"mac-panel": {State: api.ReachNoClient, AtUnixMS: start.UnixMilli()},
+	}
+	d.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "m4", Label: "m4"}, Decision: &dec})
+
+	ms.mu.Lock()
+	if len(ms.order) != 0 {
+		ms.mu.Unlock()
+		t.Fatalf("expected remote no_client to stagger, got %d posts", len(ms.order))
+	}
+	ms.mu.Unlock()
+
+	fc.Advance(3 * time.Second)
+	ms.mu.Lock()
+	if len(ms.order) != 1 {
+		ms.mu.Unlock()
+		t.Fatalf("expected 1 post after remote stagger, got %d", len(ms.order))
+	}
+	ms.mu.Unlock()
+}
+
+func TestClientRecentMessagesDecodesBlocks(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/conversations.history" || r.Method != http.MethodGet {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if r.URL.Query().Get("channel") != "C1" || r.URL.Query().Get("limit") != "30" {
+			t.Errorf("unexpected query: %s", r.URL.RawQuery)
+		}
+		if err := json.NewEncoder(w).Encode(map[string]any{
+			"ok": true,
+			"messages": []map[string]any{
+				{
+					"ts":     "1700000100.000001",
+					"user":   "U_BOT",
+					"bot_id": "B1",
+					"blocks": []map[string]any{
+						{"type": "context", "block_id": "ikesu:dec-http-1", "elements": []map[string]any{{"type": "mrkdwn", "text": "Mac"}}},
+					},
+				},
+			},
+		}); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClient("xoxb-test", "", "C1", srv.URL)
+	msgs, err := c.RecentMessages(context.Background(), RecentMessagesLimit)
+	if err != nil {
+		t.Fatalf("RecentMessages failed: %v", err)
+	}
+	if len(msgs) != 1 || !messageMatchesDecision(msgs[0], "dec-http-1", "U_BOT") {
+		t.Fatalf("expected RecentMessages result to match dec-http-1, got %+v", msgs)
+	}
+}
+
+type hookSlack struct {
+	*mockSlack
+	recentErr error
+	onPost    func(text string, blocks []map[string]any)
+	onReplies func(threadTS string)
+}
+
+func (h *hookSlack) RecentMessages(ctx context.Context, limit int) ([]SlackMessage, error) {
+	if h.recentErr != nil {
+		return nil, h.recentErr
+	}
+	return h.mockSlack.RecentMessages(ctx, limit)
+}
+
+func (h *hookSlack) PostMessage(ctx context.Context, text string, blocks []map[string]any) (string, error) {
+	if h.onPost != nil {
+		h.onPost(text, blocks)
+	}
+	return h.mockSlack.PostMessage(ctx, text, blocks)
+}
+
+func (h *hookSlack) Replies(ctx context.Context, threadTS string) ([]SlackMessage, error) {
+	if h.onReplies != nil {
+		h.onReplies(threadTS)
+	}
+	return h.mockSlack.Replies(ctx, threadTS)
+}
+
+func TestSameDaemonDuplicateMachineProfilesNoLogSpamAndFailover(t *testing.T) {
+	t.Parallel()
+	fc := newFakeClock(time.Unix(1_700_000_000, 0))
+	ms := newMockSlack("C1")
+	var logMu sync.Mutex
+	var logs []string
+	d := NewDaemon(DaemonOptions{
+		Config:       Config{StateDir: t.TempDir(), PollInterval: time.Hour},
+		Slack:        ms,
+		BotUserID:    "U_BOT",
+		Clock:        fc,
+		Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+		GlassesState: func(context.Context) string { return "" },
+		NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return &config.NotifyJSON{}, nil },
+		Log: func(msg string) {
+			logMu.Lock()
+			logs = append(logs, msg)
+			logMu.Unlock()
+		},
+	})
+	if err := d.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer d.Stop()
+
+	countSkipLogs := func(did string) int {
+		logMu.Lock()
+		defer logMu.Unlock()
+		n := 0
+		for _, line := range logs {
+			if strings.Contains(line, "別マシン経路で Slack へ投稿済みのためスキップ: "+did) {
+				n++
+			}
+		}
+		return n
+	}
+
+	// Case 1: Repeated onUpdated and primary resolve must not spam logs or repost.
+	dec1 := makeDecision("dec-dup-resolve", api.DecisionOption{ID: "1", Label: "Yes"})
+	d.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "m4-local", Label: "m4-local"}, Decision: &dec1})
+	d.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "m4-remote", Label: "m4-remote"}, Decision: &dec1})
+	for i := 0; i < 5; i++ {
+		updated := dec1
+		updated.Title = fmt.Sprintf("updated %d", i)
+		d.HandleWatchEvent(core.WatchEvent{Event: "updated", Machine: core.Machine{ID: "m4-remote", Label: "m4-remote"}, Decision: &updated})
+	}
+	if got := countSkipLogs("dec-dup-resolve"); got != 1 {
+		t.Fatalf("expected exactly 1 skip log, got %d", got)
+	}
+	resolved := dec1
+	resolved.Status = "answered"
+	d.HandleWatchEvent(core.WatchEvent{Event: "resolved", Machine: core.Machine{ID: "m4-local", Label: "m4-local"}, Decision: &resolved})
+	d.HandleWatchEvent(core.WatchEvent{Event: "updated", Machine: core.Machine{ID: "m4-remote", Label: "m4-remote"}, Decision: &dec1})
+	ms.mu.Lock()
+	postsAfterResolve := len(ms.order)
+	ms.mu.Unlock()
+	if postsAfterResolve != 1 {
+		t.Fatalf("expected secondary profile not to repost after primary resolved, got %d posts", postsAfterResolve)
+	}
+	d.HandleWatchEvent(core.WatchEvent{Event: "resolved", Machine: core.Machine{ID: "m4-remote", Label: "m4-remote"}, Decision: &resolved})
+
+	// Case 2: Primary machine_down deletes its post and fails over to secondary profile.
+	dec2 := makeDecision("dec-dup-failover", api.DecisionOption{ID: "1", Label: "Yes"})
+	d.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "m4-local", Label: "m4-local"}, Decision: &dec2})
+	d.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "m4-remote", Label: "m4-remote"}, Decision: &dec2})
+	ms.mu.Lock()
+	if len(ms.order) != 2 {
+		ms.mu.Unlock()
+		t.Fatalf("expected 2 total posts before failover, got %d", len(ms.order))
+	}
+	primaryTS := ms.order[1]
+	ms.mu.Unlock()
+
+	d.HandleWatchEvent(core.WatchEvent{Event: "machine_down", Machine: core.Machine{ID: "m4-local", Label: "m4-local"}, Reason: "lost"})
+	ms.mu.Lock()
+	primaryPost := ms.posts[primaryTS]
+	primaryDeleted := primaryPost != nil && primaryPost.Deleted
+	postCountAfterFailover := len(ms.order)
+	var failoverTS string
+	if postCountAfterFailover == 3 {
+		failoverTS = ms.order[2]
+	}
+	ms.mu.Unlock()
+	if !primaryDeleted {
+		t.Fatal("expected primary post to be deleted on machine_down")
+	}
+	if postCountAfterFailover != 3 {
+		t.Fatalf("expected secondary profile to fail over and post once (3 total), got %d", postCountAfterFailover)
+	}
+	ms.mu.Lock()
+	failoverPost := ms.posts[failoverTS]
+	failoverDeleted := failoverPost == nil || failoverPost.Deleted
+	ms.mu.Unlock()
+	if failoverDeleted {
+		t.Fatal("expected failover post to remain active")
+	}
+}
+
+func TestInFlightPostMessageRaceWithMachineDownAndReconnect(t *testing.T) {
+	t.Parallel()
+	fc := newFakeClock(time.Unix(1_700_000_000, 0))
+	ms := newMockSlack("C1")
+	firstStarted := make(chan struct{}, 1)
+	releaseFirst := make(chan struct{})
+	var postCallMu sync.Mutex
+	postCalls := 0
+	hs := &hookSlack{
+		mockSlack: ms,
+		onPost: func(string, []map[string]any) {
+			postCallMu.Lock()
+			postCalls++
+			call := postCalls
+			postCallMu.Unlock()
+			if call == 1 {
+				firstStarted <- struct{}{}
+				<-releaseFirst
+			}
+		},
+	}
+
+	d := NewDaemon(DaemonOptions{
+		Config:       Config{StateDir: t.TempDir(), PollInterval: time.Hour},
+		Slack:        hs,
+		BotUserID:    "U_BOT",
+		Clock:        fc,
+		Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+		GlassesState: func(context.Context) string { return "" },
+		NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return &config.NotifyJSON{}, nil },
+	})
+	if err := d.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer d.Stop()
+	// Flush pending onMachineUp reconcile timer on fakeClock before Stop waits on d.wg.
+	defer fc.Advance(5 * time.Second)
+
+	dec := makeDecision("dec-inflight-down", api.DecisionOption{ID: "1", Label: "Yes"})
+	doneFirst := make(chan struct{})
+	go func() {
+		defer close(doneFirst)
+		d.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "m4", Label: "m4"}, Decision: &dec})
+	}()
+
+	<-firstStarted
+	d.HandleWatchEvent(core.WatchEvent{Event: "machine_down", Machine: core.Machine{ID: "m4", Label: "m4"}, Reason: "dropped"})
+	d.HandleWatchEvent(core.WatchEvent{Event: "machine_up", Machine: core.Machine{ID: "m4", Label: "m4"}})
+
+	doneSecond := make(chan struct{})
+	go func() {
+		defer close(doneSecond)
+		d.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "m4", Label: "m4"}, Decision: &dec})
+	}()
+	// Wait until eNew has replaced the evicted entry before releasing the in-flight PostMessage.
+	key := core.DecisionKey("m4", dec.DecisionID)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		d.mu.Lock()
+		replaced := d.entries[key] != nil
+		d.mu.Unlock()
+		if replaced {
+			break
+		}
+		if time.Now().After(deadline) {
+			close(releaseFirst)
+			<-doneFirst
+			<-doneSecond
+			t.Fatal("timed out waiting for replacement entry to be registered")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(releaseFirst)
+	<-doneFirst
+	<-doneSecond
+
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	if len(ms.order) != 2 {
+		t.Fatalf("expected stale post + replacement post (2 total), got %d", len(ms.order))
+	}
+	staleTS, newTS := ms.order[0], ms.order[1]
+	d.mu.Lock()
+	stored := d.posts[core.DecisionKey("m4", dec.DecisionID)]
+	d.mu.Unlock()
+	if stored == nil || stored.TS != newTS {
+		t.Fatalf("expected stored post to be replacement %s, got %+v", newTS, stored)
+	}
+	stalePost := ms.posts[staleTS]
+	if stalePost == nil || !stalePost.Deleted {
+		t.Fatalf("expected stale post %s to be deleted", staleTS)
+	}
+	newPost := ms.posts[newTS]
+	if newPost == nil || newPost.Deleted {
+		t.Fatalf("expected replacement post %s to stay active", newTS)
+	}
+}
+
+func TestInFlightPostMessageRaceWithResolved(t *testing.T) {
+	t.Parallel()
+	for _, status := range []string{"answered", "cancelled"} {
+		status := status
+		t.Run(status, func(t *testing.T) {
+			t.Parallel()
+			fc := newFakeClock(time.Unix(1_700_000_000, 0))
+			ms := newMockSlack("C1")
+			started := make(chan struct{}, 1)
+			release := make(chan struct{})
+			hs := &hookSlack{
+				mockSlack: ms,
+				onPost: func(string, []map[string]any) {
+					started <- struct{}{}
+					<-release
+				},
+			}
+			d := NewDaemon(DaemonOptions{
+				Config:       Config{StateDir: t.TempDir(), PollInterval: time.Hour},
+				Slack:        hs,
+				BotUserID:    "U_BOT",
+				Clock:        fc,
+				Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+				GlassesState: func(context.Context) string { return "" },
+				NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return &config.NotifyJSON{}, nil },
+			})
+			if err := d.Start(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			defer d.Stop()
+
+			dec := makeDecision("dec-inflight-"+status, api.DecisionOption{ID: "1", Label: "Yes"})
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				d.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "m4", Label: "m4"}, Decision: &dec})
+			}()
+
+			<-started
+			resolved := dec
+			resolved.Status = status
+			d.HandleWatchEvent(core.WatchEvent{Event: "resolved", Machine: core.Machine{ID: "m4", Label: "m4"}, Decision: &resolved})
+			close(release)
+			<-done
+
+			ms.mu.Lock()
+			if len(ms.order) != 1 || !ms.posts[ms.order[0]].Deleted {
+				ms.mu.Unlock()
+				t.Fatalf("expected in-flight post to be deleted on %s, order=%v", status, ms.order)
+			}
+			ms.mu.Unlock()
+
+			d.mu.Lock()
+			stored := d.posts[core.DecisionKey("m4", dec.DecisionID)]
+			reusable := len(d.reusablePosts)
+			d.mu.Unlock()
+			if stored != nil {
+				t.Fatalf("expected no stored post after %s race, got %+v", status, stored)
+			}
+			if reusable != 0 {
+				t.Fatalf("expected no reusable post after %s race, got %d", status, reusable)
+			}
+		})
+	}
+}
+
+func TestReusedAndCoalescedPostsDeduplicatedAcrossDaemons(t *testing.T) {
+	t.Parallel()
+	start := time.Unix(1_700_000_000, 0)
+	fc := newFakeClock(start)
+	ms := newMockSlack("C1")
+	cancelDeleteEntered := make(chan struct{}, 1)
+	releaseCancelDelete := make(chan struct{})
+	var blockRepliesOnce sync.Once
+	hs := &hookSlack{
+		mockSlack: ms,
+		onReplies: func(string) {
+			blockRepliesOnce.Do(func() {
+				cancelDeleteEntered <- struct{}{}
+				<-releaseCancelDelete
+			})
+		},
+	}
+	notifyCfg := &config.NotifyJSON{
+		Enabled:        true,
+		ReachTimeoutMS: 60_000,
+		Channels: []config.NotifyChannelJSON{
+			{ID: "slack", Send: "unanswered", AfterMS: 60_000, FallbackFor: []string{"mac-panel"}},
+		},
+	}
+
+	newTestDaemon := func() *Daemon {
+		return NewDaemon(DaemonOptions{
+			Config: Config{
+				StateDir:              t.TempDir(),
+				PollInterval:          time.Hour,
+				RemotePostDelay:       3 * time.Second,
+				RecreateReuseDuration: 120 * time.Second,
+			},
+			Slack:        hs,
+			BotUserID:    "U_BOT",
+			Clock:        fc,
+			Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+			GlassesState: func(context.Context) string { return "" },
+			NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return notifyCfg, nil },
+		})
+	}
+	origin := newTestDaemon()
+	watcher := newTestDaemon()
+	if err := origin.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer origin.Stop()
+	if err := watcher.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer watcher.Stop()
+
+	noClientReach := func(atMS int64) map[string]api.DecisionReach {
+		return map[string]api.DecisionReach{
+			"mac-panel": {State: api.ReachNoClient, AtUnixMS: atMS},
+		}
+	}
+
+	// Scenario 1: Cancelled post reused for a new decision updates block_id so watcher skips.
+	oldDec := makeDecision("dec-reuse-old", api.DecisionOption{ID: "1", Label: "Yes"})
+	oldDec.CreatedUnixMS = fc.Now().UnixMilli()
+	oldDec.Origin = &api.DecisionOrigin{PaneID: "pane-1"}
+	oldDec.Reach = noClientReach(fc.Now().UnixMilli())
+	origin.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "local", Label: "m4"}, Decision: &oldDec})
+
+	cancelled := oldDec
+	cancelled.Status = "cancelled"
+	origin.HandleWatchEvent(core.WatchEvent{Event: "resolved", Machine: core.Machine{ID: "local", Label: "m4"}, Decision: &cancelled})
+	<-cancelDeleteEntered
+
+	// Create newDec on origin in a goroutine because takeReusablePost waits for CleanupDone.
+	newDec := makeDecision("dec-reuse-new", api.DecisionOption{ID: "1", Label: "Yes"})
+	newDec.CreatedUnixMS = fc.Now().UnixMilli()
+	newDec.Origin = &api.DecisionOrigin{PaneID: "pane-1"}
+	newDec.Reach = noClientReach(fc.Now().UnixMilli())
+	reusedDone := make(chan struct{})
+	go func() {
+		defer close(reusedDone)
+		origin.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "local", Label: "m4"}, Decision: &newDec})
+	}()
+
+	// Wait until takeReusablePost claims the reusable post before letting the cancel delete proceed.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		origin.mu.Lock()
+		claimed := len(origin.reusablePosts) == 0
+		origin.mu.Unlock()
+		if claimed {
+			break
+		}
+		if time.Now().After(deadline) {
+			close(releaseCancelDelete)
+			<-reusedDone
+			t.Fatal("timed out waiting for reusable post to be claimed")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(releaseCancelDelete)
+	<-reusedDone
+
+	watcher.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "m4-local", Label: "m4"}, Decision: &newDec})
+	fc.Advance(5 * time.Second)
+	ms.mu.Lock()
+	if len(ms.order) != 1 {
+		ms.mu.Unlock()
+		t.Fatalf("expected reused post with updated block_id to prevent watcher duplicate, got %d posts", len(ms.order))
+	}
+	reusedPost := ms.posts[ms.order[0]]
+	if reusedPost == nil || !messageMatchesDecision(SlackMessage{TS: ms.order[0], User: "U_BOT", BotID: "B_BOT", Blocks: reusedPost.Blocks}, "dec-reuse-new", "U_BOT") {
+		ms.mu.Unlock()
+		t.Fatal("expected reused post block_id to match dec-reuse-new")
+	}
+	ms.mu.Unlock()
+
+	// Scenario 2: Coalesced command_guard updates block_id so watcher skips.
+	makeGuard := func(id string, createdMS int64) api.Decision {
+		d := makeDecision(id, api.DecisionOption{ID: "allow", Label: "Allow"})
+		d.Kind = "command_guard"
+		d.CreatedUnixMS = createdMS
+		d.Reach = noClientReach(createdMS)
+		d.Origin = &api.DecisionOrigin{
+			PaneID:        "pane-guard",
+			Cwd:           "/tmp",
+			Command:       "rm -rf build",
+			TargetCommand: "rm -rf build",
+			Reason:        "dangerous",
+		}
+		return d
+	}
+	g1 := makeGuard("dec-guard-1", fc.Now().UnixMilli())
+	origin.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "local", Label: "m4"}, Decision: &g1})
+
+	g2 := makeGuard("dec-guard-2", fc.Now().UnixMilli())
+	origin.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "local", Label: "m4"}, Decision: &g2})
+	watcher.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "m4-local", Label: "m4"}, Decision: &g2})
+
+	fc.Advance(5 * time.Second)
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	if len(ms.order) != 2 {
+		t.Fatalf("expected coalesced guard post to prevent watcher duplicate (2 total), got %d posts", len(ms.order))
+	}
+	guardPost := ms.posts[ms.order[1]]
+	if guardPost == nil || !messageMatchesDecision(SlackMessage{TS: ms.order[1], User: "U_BOT", BotID: "B_BOT", Blocks: guardPost.Blocks}, "dec-guard-2", "U_BOT") {
+		t.Fatalf("expected coalesced guard post block_id to match dec-guard-2")
+	}
+}
+
+func TestRecentMessagesFailOpenAndMessageMatchingEdgeCases(t *testing.T) {
+	t.Parallel()
+	// Fail-open when RecentMessages returns an error.
+	ms := newMockSlack("C1")
+	hs := &hookSlack{mockSlack: ms, recentErr: fmt.Errorf("slack temporarily unavailable")}
+	d := NewDaemon(DaemonOptions{
+		Config:       Config{StateDir: t.TempDir(), PollInterval: time.Hour},
+		Slack:        hs,
+		BotUserID:    "U_BOT",
+		Clock:        newFakeClock(time.Unix(1_700_000_000, 0)),
+		Watch:        func(ctx context.Context, _ func(core.WatchEvent)) { <-ctx.Done() },
+		GlassesState: func(context.Context) string { return "" },
+		NotifyConfig: func(context.Context) (*config.NotifyJSON, error) { return &config.NotifyJSON{}, nil },
+	})
+	if err := d.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer d.Stop()
+
+	dec := makeDecision("dec-failopen", api.DecisionOption{ID: "1", Label: "Yes"})
+	d.HandleWatchEvent(core.WatchEvent{Event: "created", Machine: core.Machine{ID: "local", Label: "m4"}, Decision: &dec})
+	ms.mu.Lock()
+	count := len(ms.order)
+	ms.mu.Unlock()
+	if count != 1 {
+		t.Fatalf("expected fail-open post when RecentMessages fails, got %d posts", count)
+	}
+
+	// messageMatchesDecision edge cases: tombstones, deleted, thread replies, and thread parent.
+	baseBlocks := []map[string]any{
+		{"type": "context", "block_id": "ikesu:dec-edge", "elements": []any{map[string]any{"type": "mrkdwn", "text": "Mac"}}},
+	}
+	cases := []struct {
+		name string
+		msg  SlackMessage
+		want bool
+	}{
+		{"tombstone", SlackMessage{TS: "1.1", User: "U_BOT", BotID: "B1", Subtype: "tombstone", Blocks: baseBlocks}, false},
+		{"message_deleted", SlackMessage{TS: "1.2", User: "U_BOT", BotID: "B1", Subtype: "message_deleted", Blocks: baseBlocks}, false},
+		{"thread_reply", SlackMessage{TS: "1.3", ThreadTS: "1.0", User: "U_BOT", BotID: "B1", Blocks: baseBlocks}, false},
+		{"thread_parent", SlackMessage{TS: "1.4", ThreadTS: "1.4", User: "U_BOT", BotID: "B1", Blocks: baseBlocks}, true},
+	}
+	for _, tc := range cases {
+		if got := messageMatchesDecision(tc.msg, "dec-edge", "U_BOT"); got != tc.want {
+			t.Errorf("%s: got %t, want %t", tc.name, got, tc.want)
+		}
+	}
+
+	// Client.RecentMessages handling of empty messages array vs missing messages key.
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if _, err := io.WriteString(w, body); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer srv.Close()
+	c := NewClient("xoxb-test", "", "C1", srv.URL)
+
+	body = `{"ok":true,"messages":[]}`
+	msgs, err := c.RecentMessages(context.Background(), 10)
+	if err != nil || len(msgs) != 0 {
+		t.Fatalf("empty messages: got msgs=%+v err=%v, want empty nil", msgs, err)
+	}
+
+	body = `{"ok":true}`
+	if _, err := c.RecentMessages(context.Background(), 10); err == nil {
+		t.Fatal("missing messages key: expected error, got nil")
+	}
+
+	body = `{"ok":true,"messages":null}`
+	if _, err := c.RecentMessages(context.Background(), 10); err == nil {
+		t.Fatal("null messages key: expected error, got nil")
 	}
 }

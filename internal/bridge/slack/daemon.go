@@ -49,6 +49,7 @@ type SlackAPI interface {
 	RemoveReaction(ctx context.Context, ts, name string) error
 	MessageReactions(ctx context.Context, ts string) ([]SlackReaction, error)
 	Message(ctx context.Context, ts string) (*SlackMessage, error)
+	RecentMessages(ctx context.Context, limit int) ([]SlackMessage, error)
 	Replies(ctx context.Context, threadTS string) ([]SlackMessage, error)
 	UploadFileToThread(ctx context.Context, filePath, title, comment, threadTS string) (UploadResult, error)
 	DeleteFile(ctx context.Context, fileID string) error
@@ -87,6 +88,9 @@ func (a clientAPIAdapter) MessageReactions(ctx context.Context, ts string) ([]Sl
 func (a clientAPIAdapter) Message(ctx context.Context, ts string) (*SlackMessage, error) {
 	return a.c.Message(ctx, ts)
 }
+func (a clientAPIAdapter) RecentMessages(ctx context.Context, limit int) ([]SlackMessage, error) {
+	return a.c.RecentMessages(ctx, limit)
+}
 func (a clientAPIAdapter) Replies(ctx context.Context, threadTS string) ([]SlackMessage, error) {
 	return a.c.Replies(ctx, threadTS)
 }
@@ -121,8 +125,9 @@ func (a coreClientViewSource) Displayed(ctx context.Context, decision api.Decisi
 
 // NotifyPlanResult describes when a pending decision should be mirrored to Slack per [notify].
 type NotifyPlanResult struct {
-	At     time.Time
-	Reason string
+	At        time.Time
+	Reason    string
+	Immediate bool
 }
 
 // ComputeNotifyPlan computes Slack fallback timing from `ikesu config notify --json` and decision reach state.
@@ -143,7 +148,7 @@ func ComputeNotifyPlan(cfg *config.NotifyJSON, decision api.Decision, now time.T
 	reach := decision.Reach
 	for _, id := range slackCh.FallbackFor {
 		if r, ok := reach[id]; ok && r.State == api.ReachNoClient {
-			return &NotifyPlanResult{At: now, Reason: "no_client（アプリに届かない）"}
+			return &NotifyPlanResult{At: now, Reason: "no_client（アプリに届かない）", Immediate: true}
 		}
 	}
 	var minShown int64
@@ -230,8 +235,11 @@ type slackEntry struct {
 	AnswerPending       bool
 	Resolved            bool
 	Superseded          bool
+	ExternallyPosted    bool
+	DuplicateOfKey      string
 	Posting             bool
 	WaitingForView      bool
+	NoClientSince       time.Time
 	AnswerReady         bool
 	AnswerAfter         float64
 	RepeatCount         int
@@ -244,6 +252,7 @@ type slackEntry struct {
 
 	PostTimer        Timer
 	RouteTimer       Timer
+	RouteGen         uint64
 	ReactionTimer    Timer
 	AnswerRetryTimer Timer
 
@@ -306,6 +315,7 @@ type Daemon struct {
 	posts              map[string]*storedPost
 	lastGuardByPane    map[string]storedGuardLast
 	reusablePosts      map[string]*reusablePost
+	postingDecisions   map[string]chan struct{}
 	guardChains        map[string]chan struct{}
 	reactionJobs       map[postRef]*postReactionJob
 	stopped            bool
@@ -389,6 +399,7 @@ func NewDaemon(opts DaemonOptions) *Daemon {
 		posts:              make(map[string]*storedPost),
 		lastGuardByPane:    make(map[string]storedGuardLast),
 		reusablePosts:      make(map[string]*reusablePost),
+		postingDecisions:   make(map[string]chan struct{}),
 		guardChains:        make(map[string]chan struct{}),
 		reactionJobs:       make(map[postRef]*postReactionJob),
 	}
@@ -628,9 +639,30 @@ func (d *Daemon) rerouteAll() {
 }
 
 func (d *Daemon) canRouteLocked(e *slackEntry) bool {
-	return !e.Resolved && !e.Superseded && e.Post == nil && !e.Posting &&
+	return !e.Resolved && !e.Superseded && !e.ExternallyPosted && e.DuplicateOfKey == "" &&
+		e.Post == nil && !e.Posting &&
 		!d.stopped && !e.MachineDown && !d.machinesDown[e.MachineID] &&
+		d.entries[e.Key] == e &&
 		(e.Decision.Status == "" || e.Decision.Status == "pending")
+}
+
+func (d *Daemon) stopEntryTimersLocked(e *slackEntry) {
+	if e.PostTimer != nil {
+		e.PostTimer.Stop()
+		e.PostTimer = nil
+	}
+	if e.RouteTimer != nil {
+		e.RouteTimer.Stop()
+		e.RouteTimer = nil
+	}
+	e.RouteGen++
+}
+
+func (d *Daemon) remotePostDelayFor(e *slackEntry) time.Duration {
+	if e.MachineID == "" || e.MachineID == "local" || d.cfg.RemotePostDelay <= 0 {
+		return 0
+	}
+	return d.cfg.RemotePostDelay
 }
 
 func (d *Daemon) routeOrLegacy(e *slackEntry) {
@@ -650,11 +682,17 @@ func (d *Daemon) routeOrLegacy(e *slackEntry) {
 
 func (d *Daemon) routeEntry(e *slackEntry) bool {
 	d.mu.Lock()
-	plan := ComputeNotifyPlan(d.notify, e.Decision, d.clock.Now())
+	if d.canRouteLocked(e) && d.markDuplicateIfActiveLocked(e) {
+		d.mu.Unlock()
+		return true
+	}
+	now := d.clock.Now()
+	plan := ComputeNotifyPlan(d.notify, e.Decision, now)
 	if plan == nil {
 		if e.RouteTimer != nil {
 			e.RouteTimer.Stop()
 			e.RouteTimer = nil
+			e.RouteGen++
 		}
 		d.mu.Unlock()
 		return false
@@ -663,15 +701,19 @@ func (d *Daemon) routeEntry(e *slackEntry) bool {
 		d.mu.Unlock()
 		return true
 	}
-	if e.RouteTimer != nil {
-		e.RouteTimer.Stop()
-		e.RouteTimer = nil
+	d.stopEntryTimersLocked(e)
+	target := plan.At
+	if rd := d.remotePostDelayFor(e); rd > 0 {
+		if plan.Immediate {
+			if e.NoClientSince.IsZero() {
+				e.NoClientSince = now
+			}
+			target = e.NoClientSince.Add(rd)
+		} else {
+			target = plan.At.Add(rd)
+		}
 	}
-	if e.PostTimer != nil {
-		e.PostTimer.Stop()
-		e.PostTimer = nil
-	}
-	wait := plan.At.Sub(d.clock.Now())
+	wait := target.Sub(now)
 	if wait <= 0 {
 		did := e.Decision.DecisionID
 		d.mu.Unlock()
@@ -679,8 +721,13 @@ func (d *Daemon) routeEntry(e *slackEntry) bool {
 		d.postDecision(e)
 		return true
 	}
+	gen := e.RouteGen
 	e.RouteTimer = d.clock.AfterFunc(wait, func() {
 		d.mu.Lock()
+		if e.RouteGen != gen {
+			d.mu.Unlock()
+			return
+		}
 		e.RouteTimer = nil
 		d.mu.Unlock()
 		d.routeEntry(e)
@@ -695,6 +742,10 @@ func (d *Daemon) armLegacy(e *slackEntry) {
 		d.mu.Unlock()
 		return
 	}
+	if d.canRouteLocked(e) && d.markDuplicateIfActiveLocked(e) {
+		d.mu.Unlock()
+		return
+	}
 	ctx := d.runCtx
 	if ctx == nil {
 		ctx = context.Background()
@@ -704,18 +755,30 @@ func (d *Daemon) armLegacy(e *slackEntry) {
 	glasses := d.glassesState(ctx)
 
 	d.mu.Lock()
-	if !d.canRouteLocked(e) || e.PostTimer != nil {
+	if !d.canRouteLocked(e) || e.PostTimer != nil || d.markDuplicateIfActiveLocked(e) {
 		d.mu.Unlock()
 		return
 	}
 	did := e.Decision.DecisionID
+	remoteDelay := d.remotePostDelayFor(e)
 	if glasses == "connected" {
 		delay := d.cfg.PostDelay
 		if delay < 0 {
 			delay = DefaultPostDelay
 		}
+		delay += remoteDelay
 		d.log(fmt.Sprintf("グラス接続中: %s は %d秒たっても未回答なら投稿", did, int(delay.Seconds())))
 		e.PostTimer = d.clock.AfterFunc(delay, func() {
+			d.mu.Lock()
+			e.PostTimer = nil
+			d.mu.Unlock()
+			d.postDecision(e)
+		})
+		d.mu.Unlock()
+		return
+	}
+	if remoteDelay > 0 {
+		e.PostTimer = d.clock.AfterFunc(remoteDelay, func() {
 			d.mu.Lock()
 			e.PostTimer = nil
 			d.mu.Unlock()
@@ -775,7 +838,7 @@ func (d *Daemon) onCreated(mid string, machine core.Machine, decision api.Decisi
 			if hasPost {
 				d.renderPending(existing)
 			} else if !d.routeEntry(existing) {
-				d.postDecision(existing)
+				d.armLegacy(existing)
 			}
 			if hasDraft {
 				d.mu.Lock()
@@ -968,7 +1031,7 @@ func (d *Daemon) RefreshVisibleDecisions() {
 
 func (d *Daemon) postDecision(e *slackEntry) {
 	d.mu.Lock()
-	if e.Resolved || e.Superseded || e.Post != nil || e.Posting || d.stopped {
+	if !d.canRouteLocked(e) {
 		d.mu.Unlock()
 		return
 	}
@@ -1000,8 +1063,33 @@ func (d *Daemon) postDecision(e *slackEntry) {
 		}
 	}
 
+	did := dec.DecisionID
+	if did != "" {
+		d.mu.Lock()
+		if e.Resolved || e.Superseded || e.ExternallyPosted || e.DuplicateOfKey != "" || e.MachineDown || d.stopped || d.machinesDown[e.MachineID] || d.entries[e.Key] != e {
+			d.mu.Unlock()
+			return
+		}
+		prevDec := d.postingDecisions[did]
+		decDone := make(chan struct{})
+		d.postingDecisions[did] = decDone
+		d.mu.Unlock()
+
+		defer func() {
+			d.mu.Lock()
+			if d.postingDecisions[did] == decDone {
+				delete(d.postingDecisions, did)
+			}
+			d.mu.Unlock()
+			close(decDone)
+		}()
+		if prevDec != nil {
+			<-prevDec
+		}
+	}
+
 	d.mu.Lock()
-	if e.Resolved || d.stopped || d.machinesDown[e.MachineID] {
+	if e.Resolved || e.Superseded || e.ExternallyPosted || e.DuplicateOfKey != "" || e.MachineDown || d.stopped || d.machinesDown[e.MachineID] || d.entries[e.Key] != e {
 		d.mu.Unlock()
 		return
 	}
@@ -1029,10 +1117,88 @@ func (d *Daemon) postDecision(e *slackEntry) {
 	d.mu.Unlock()
 }
 
+func (d *Daemon) hasActiveDecisionPostLocked(e *slackEntry) (*slackEntry, string, bool, bool) {
+	did := e.Decision.DecisionID
+	if did == "" {
+		return nil, "", false, false
+	}
+	var externalMatch *slackEntry
+	for _, other := range d.entries {
+		if other == e || other.Decision.DecisionID != did {
+			continue
+		}
+		if other.Resolved || other.Superseded || other.MachineDown || d.machinesDown[other.MachineID] {
+			continue
+		}
+		if other.Post != nil {
+			return other, other.Post.TS, false, true
+		}
+		if other.ExternallyPosted && externalMatch == nil {
+			externalMatch = other
+		}
+	}
+	if externalMatch != nil {
+		return externalMatch, "", true, true
+	}
+	return nil, "", false, false
+}
+
+func (d *Daemon) markDuplicateIfActiveLocked(e *slackEntry) bool {
+	if e.Resolved || e.Superseded || e.ExternallyPosted || e.Post != nil {
+		return false
+	}
+	other, existingTS, external, dup := d.hasActiveDecisionPostLocked(e)
+	if !dup || other == nil {
+		return false
+	}
+	changed := false
+	if external {
+		if !e.ExternallyPosted {
+			e.ExternallyPosted = true
+			changed = true
+		}
+	} else if e.DuplicateOfKey != other.Key {
+		e.DuplicateOfKey = other.Key
+		changed = true
+	}
+	d.stopEntryTimersLocked(e)
+	if changed {
+		did := e.Decision.DecisionID
+		if external {
+			d.log(fmt.Sprintf("別マシン経路で外部投稿済みと確認済みのためスキップ: %s", did))
+		} else {
+			d.log(fmt.Sprintf("別マシン経路で Slack へ投稿済みのためスキップ: %s (%s)", did, existingTS))
+		}
+	}
+	return true
+}
+
+func (d *Daemon) findExistingSlackPost(ctx context.Context, decisionID string) (string, bool) {
+	if decisionID == "" {
+		return "", false
+	}
+	msgs, err := d.slack.RecentMessages(ctx, RecentMessagesLimit)
+	if err != nil {
+		d.log(fmt.Sprintf("Slack 履歴の重複確認に失敗 (%s): %v", decisionID, err))
+		return "", false
+	}
+	for _, msg := range msgs {
+		if messageMatchesDecision(msg, decisionID, d.botUserID) {
+			return msg.TS, true
+		}
+	}
+	return "", false
+}
+
 func (d *Daemon) postUnseenDecision(e *slackEntry) {
 	d.mu.Lock()
-	if e.Resolved || e.Superseded || d.stopped || d.machinesDown[e.MachineID] ||
+	if e.Resolved || e.Superseded || e.ExternallyPosted || e.DuplicateOfKey != "" || e.MachineDown ||
+		d.stopped || d.machinesDown[e.MachineID] || d.entries[e.Key] != e ||
 		(e.Decision.Status != "" && e.Decision.Status != "pending") {
+		d.mu.Unlock()
+		return
+	}
+	if d.markDuplicateIfActiveLocked(e) {
 		d.mu.Unlock()
 		return
 	}
@@ -1152,6 +1318,27 @@ func (d *Daemon) postUnseenDecision(e *slackEntry) {
 		return
 	}
 
+	if existingTS, exists := d.findExistingSlackPost(d.ctxOrBg(), dec.DecisionID); exists {
+		d.mu.Lock()
+		if d.entries[e.Key] == e && !e.Resolved && !e.MachineDown && !d.machinesDown[e.MachineID] {
+			e.ExternallyPosted = true
+			d.stopEntryTimersLocked(e)
+		}
+		d.mu.Unlock()
+		d.log(fmt.Sprintf("ほかのデーモンが Slack へ投稿済みのためスキップ: %s (%s)", dec.DecisionID, existingTS))
+		return
+	}
+
+	d.mu.Lock()
+	if e.Resolved || e.Superseded || e.ExternallyPosted || e.DuplicateOfKey != "" || e.MachineDown ||
+		d.stopped || d.machinesDown[e.MachineID] || d.entries[e.Key] != e ||
+		(e.Decision.Status != "" && e.Decision.Status != "pending") ||
+		d.markDuplicateIfActiveLocked(e) {
+		d.mu.Unlock()
+		return
+	}
+	d.mu.Unlock()
+
 	blocks := BuildDecisionBlocks(BlockOptions{
 		Decision: dec,
 		Machine:  machine,
@@ -1173,7 +1360,7 @@ func (d *Daemon) postUnseenDecision(e *slackEntry) {
 	if err != nil {
 		d.log(fmt.Sprintf("Slack 投稿に失敗 (%s): %v", dec.DecisionID, err))
 		d.mu.Lock()
-		if !e.Resolved && !d.stopped {
+		if !e.Resolved && !e.Superseded && !e.ExternallyPosted && e.DuplicateOfKey == "" && !e.MachineDown && !d.machinesDown[e.MachineID] && !d.stopped && d.entries[e.Key] == e {
 			retryInterval := d.cfg.PostRetryInterval
 			if retryInterval <= 0 {
 				retryInterval = PostRetryInterval
@@ -1190,6 +1377,19 @@ func (d *Daemon) postUnseenDecision(e *slackEntry) {
 	}
 
 	d.mu.Lock()
+	evictedOrInvalid := e.Superseded || e.ExternallyPosted || e.MachineDown || d.machinesDown[e.MachineID] || d.entries[e.Key] != e || d.stopped
+	if e.Resolved {
+		hasPendingDelivery := e.Decision.Delivery != nil && (e.Decision.Delivery.Status == "pending" || e.Decision.Delivery.Status == "failed")
+		if !hasPendingDelivery || evictedOrInvalid {
+			d.mu.Unlock()
+			d.deletePostByTS(postRef{Channel: d.slack.ChannelID(), TS: ts}, func() bool { return true }, nil)
+			return
+		}
+	} else if evictedOrInvalid {
+		d.mu.Unlock()
+		d.deletePostByTS(postRef{Channel: d.slack.ChannelID(), TS: ts}, func() bool { return true }, nil)
+		return
+	}
 	e.Post = &postRef{Channel: d.slack.ChannelID(), TS: ts}
 	e.Continuations = nil
 	d.posts[e.Key] = &storedPost{
@@ -1893,19 +2093,24 @@ func (d *Daemon) onMachineDown(mid, reason string) {
 	d.machinesDown[mid] = true
 	d.machineDownReasons[mid] = reason
 	handled := make(map[string]bool)
+	downedKeys := make(map[string]bool)
 	var toDelete []*slackEntry
 	for _, e := range d.entries {
 		if e.MachineID != mid {
 			continue
 		}
+		downedKeys[e.Key] = true
+		d.stopEntryTimersLocked(e)
+		if e.AnswerRetryTimer != nil {
+			e.AnswerRetryTimer.Stop()
+			e.AnswerRetryTimer = nil
+		}
+		e.MachineDown = true
 		if e.Post == nil {
-			if e.PostTimer != nil {
-				e.PostTimer.Stop()
-			}
+			d.clearReactionLocked(e)
 			delete(d.entries, e.Key)
 			continue
 		}
-		e.MachineDown = true
 		d.cancelPostReactionsLocked(e)
 		if e.ReactionTimer != nil {
 			e.ReactionTimer.Stop()
@@ -1915,6 +2120,18 @@ func (d *Daemon) onMachineDown(mid, reason string) {
 			continue
 		}
 		toDelete = append(toDelete, e)
+	}
+	var failover []*slackEntry
+	if len(downedKeys) > 0 {
+		for _, other := range d.entries {
+			if other.DuplicateOfKey == "" || !downedKeys[other.DuplicateOfKey] {
+				continue
+			}
+			other.DuplicateOfKey = ""
+			if other.Post == nil && !other.Resolved && !other.Superseded && !other.ExternallyPosted && !other.MachineDown && !d.machinesDown[other.MachineID] {
+				failover = append(failover, other)
+			}
+		}
 	}
 	type orphanItem struct {
 		key  string
@@ -1951,6 +2168,11 @@ func (d *Daemon) onMachineDown(mid, reason string) {
 		d.savePostsFileLocked()
 		d.mu.Unlock()
 	}
+	for _, other := range failover {
+		if !d.routeEntry(other) {
+			d.armLegacy(other)
+		}
+	}
 	if logDown {
 		d.log(fmt.Sprintf("マシン切断: %s (%s)", mid, reason))
 	}
@@ -1980,7 +2202,10 @@ func (d *Daemon) reconcileMachine(mid string) {
 	d.mu.Lock()
 	var stale []*slackEntry
 	for _, e := range d.entries {
-		if e.MachineID == mid && (e.MachineDown || (e.Post == nil && e.PostTimer == nil && !e.Resolved)) {
+		if e.MachineID != mid || e.Resolved || e.Superseded || e.ExternallyPosted || e.DuplicateOfKey != "" {
+			continue
+		}
+		if e.MachineDown || (e.Post == nil && !e.Posting && e.PostTimer == nil && e.RouteTimer == nil && !e.WaitingForView) {
 			stale = append(stale, e)
 		}
 	}
@@ -2031,6 +2256,14 @@ func (d *Daemon) reconcileMachine(mid string) {
 			continue
 		}
 		d.mu.Lock()
+		if d.stopped || d.machinesDown[mid] || e.Resolved || e.Superseded || e.ExternallyPosted || e.DuplicateOfKey != "" {
+			d.mu.Unlock()
+			continue
+		}
+		if existing := d.entries[e.Key]; existing != nil && existing != e {
+			d.mu.Unlock()
+			continue
+		}
 		e.MachineDown = false
 		e.Decision = cur
 		if d.entries[e.Key] == nil {
@@ -2041,8 +2274,8 @@ func (d *Daemon) reconcileMachine(mid string) {
 
 		if hasPost {
 			d.renderPending(e)
-		} else {
-			d.postDecision(e)
+		} else if !d.routeEntry(e) {
+			d.armLegacy(e)
 		}
 		d.mu.Lock()
 		if e.ReactionDraft != nil {

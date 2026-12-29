@@ -4,6 +4,7 @@ package slack
 import (
 	"encoding/json"
 	"errors"
+	"hash/fnv"
 	"os"
 	"os/exec"
 	"os/user"
@@ -16,21 +17,24 @@ import (
 )
 
 const (
-	PluginID             = "kazuph.slack-decisions"
-	RunLabel             = "slack-decisions"
-	Responder            = "slack"
-	ReactionGrace        = 15 * time.Second
-	DefaultPostDelay     = 180 * time.Second
-	DefaultPollInterval  = 5 * time.Second
-	NotifyReloadInterval = 60 * time.Second
-	SaberaTimeout        = 3 * time.Second
-	AnswerRetryInterval  = 15 * time.Second
-	AnswerRetryLimit     = 120
-	PostRetryInterval    = 60 * time.Second
-	PostMutationAttempts = 3
-	StalePostMaxAge      = 7 * 24 * time.Hour
-	RecreateReuseMin     = 60 * time.Second
-	RecreateReuseMargin  = 30 * time.Second
+	PluginID               = "kazuph.slack-decisions"
+	RunLabel               = "slack-decisions"
+	Responder              = "slack"
+	ReactionGrace          = 15 * time.Second
+	DefaultPostDelay       = 180 * time.Second
+	DefaultPollInterval    = 5 * time.Second
+	NotifyReloadInterval   = 60 * time.Second
+	SaberaTimeout          = 3 * time.Second
+	AnswerRetryInterval    = 15 * time.Second
+	AnswerRetryLimit       = 120
+	PostRetryInterval      = 60 * time.Second
+	PostMutationAttempts   = 3
+	StalePostMaxAge        = 7 * 24 * time.Hour
+	RecreateReuseMin       = 60 * time.Second
+	RecreateReuseMargin    = 30 * time.Second
+	DefaultRemotePostDelay = 3 * time.Second
+	RemotePostJitterMax    = 2 * time.Second
+	RecentMessagesLimit    = 30
 )
 
 // Config holds resolved settings and paths for the Slack bridge.
@@ -62,6 +66,7 @@ type Config struct {
 	PostMutationAttempts  int
 	PostMutationRetry     time.Duration
 	ReconcileDelay        time.Duration
+	RemotePostDelay       time.Duration
 }
 
 // Credentials holds resolved Slack tokens and destination channel.
@@ -240,7 +245,24 @@ func LoadConfig(version string, getenv func(string) string) (Config, error) {
 		NoPass:             noPass,
 		IkesuBin:           ikesuBin,
 		Version:            version,
+		RemotePostDelay:    defaultRemotePostDelay(),
 	}, nil
+}
+
+// defaultRemotePostDelay staggers remote-machine Slack posts behind the origin host
+// (and across multiple remote watchers via a deterministic host hash) so only one
+// daemon posts when several machines share the same Slack channel.
+func defaultRemotePostDelay() time.Duration {
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		return DefaultRemotePostDelay
+	}
+	h := fnv.New32a()
+	if _, err := h.Write([]byte(host)); err != nil {
+		return DefaultRemotePostDelay
+	}
+	jitterMS := int64(h.Sum32()) % RemotePostJitterMax.Milliseconds()
+	return DefaultRemotePostDelay + time.Duration(jitterMS)*time.Millisecond
 }
 
 func resolveIkesuBin(configured, home string, getenv func(string) string) string {
