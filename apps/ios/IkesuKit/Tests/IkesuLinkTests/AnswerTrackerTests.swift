@@ -813,6 +813,21 @@ final class AnswerTrackerTests: XCTestCase {
         XCTAssertEqual(f.answers.status(for: "B~d2"), .idle, "nil（全部の PC）の片付けでは、全部捨てる")
     }
 
+    /// 片付けの戻り値は、送らずに残っていた下書きを捨てた PC だけ。空の下書きの PC・送信待ちだけの PC は入らない
+    func testDiscardDraftsReportsOnlyPCsWithUnsentDraft() async throws {
+        let f = AnswerFixture()
+        try await f.addOperablePC("A", decisions: ["d1"])
+        try await f.addOperablePC("B", decisions: ["d2"])
+        try await f.addOperablePC("C", decisions: ["d3"])
+        var written = Draft()
+        written.text = "書きかけ"
+        f.answers.setDraft(written, for: "A~d1")
+        f.answers.setDraft(Draft(), for: "C~d3")   // 空の下書き
+        _ = f.submit("B~d2")                       // 送った（送信待ち）。下書きは無い
+        let dropped = f.answers.discardDrafts(source: nil)
+        XCTAssertEqual(dropped, ["A"], "書きかけを捨てた PC だけが入る")
+    }
+
     /// 失敗の文を捨てた後も、.answered は残る（開き直した後にもう一度押せない）
     func testLockKeepsAnsweredWhileDroppingFailedText() async throws {
         let f = AnswerFixture()

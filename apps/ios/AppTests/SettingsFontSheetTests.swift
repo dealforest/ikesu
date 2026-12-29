@@ -78,9 +78,14 @@ import IkesuProtocol
         await world.clock.settle()
     }
 
-    /// 送りの待ちが時計に登録された後に、それを進めて、送りを出す
-    private func flushScheduledSend(after started: Int) async throws {
-        try await waitFor { self.world.clock.started > started }
+    /// 送りの待ちが、いつ時計に登録されても出るように、少しずつ時計を進めて、1通増えるのを待つ。その後さらに進めて、2通目が出ない事も見られるようにする
+    private func flushScheduledSend(from before: Int) async throws {
+        try await waitFor {
+            self.window?.layoutIfNeeded()
+            self.world.clock.advance(by: .milliseconds(50))
+            return self.resizes.count > before
+        }
+        await flushSends()
         await flushSends()
     }
 
@@ -98,9 +103,8 @@ import IkesuProtocol
     func testControlDirectFontChangeSendsOneResize() async throws {
         try await prepare()
         let before = resizes.count
-        let started = world.clock.started
         app.terminal?.fontSize = 16
-        try await flushScheduledSend(after: started)
+        try await flushScheduledSend(from: before)
         XCTAssertEqual(resizes.count, before + 1, "直に当てると、PC へ screen_resize が1通出る")
         XCTAssertEqual(resizes.last?.cols, shownGrid?.cols, "送った列は、端末の今の列")
         XCTAssertEqual(resizes.last?.rows, shownGrid?.rows, "送った行は、端末の今の行")
@@ -173,13 +177,12 @@ import IkesuProtocol
         try await prepare()
         let before = resizes.count
         try await openSettingsAndGrow()
-        let started = world.clock.started
         let pressed = pressClose(in: window!)   // 読み上げの名前「閉じる」で、一番奥の画面（設定のシート）の中から押す
         XCTAssertTrue(pressed, "「×」を押せる")
         try await waitFor { self.shownSize == 14 }
         XCTAssertEqual(shownSize, 14, "「×」で閉じた時も、保存された 14 pt を端末へ当てる")
         XCTAssertFalse(app.ui.showSettings, "閉じた後は、設定は出ていない")
-        try await flushScheduledSend(after: started)
+        try await flushScheduledSend(from: before)
         XCTAssertEqual(resizes.count, before + 1, "「×」で閉じた時も、PC へ screen_resize が1回出る")
         XCTAssertEqual(resizes.last?.cols, shownGrid?.cols, "送った列は、端末の今の列")
         XCTAssertEqual(resizes.last?.rows, shownGrid?.rows, "送った行は、端末の今の行")
@@ -190,11 +193,10 @@ import IkesuProtocol
         try await prepare()
         let before = resizes.count
         try await openSettingsAndGrow()
-        let started = world.clock.started
         app.closeSettings()
         try await waitFor { self.shownSize == 14 }
         XCTAssertEqual(shownSize, 14, "閉じた時に、保存された 14 pt を端末へ当てる")
-        try await flushScheduledSend(after: started)
+        try await flushScheduledSend(from: before)
         XCTAssertEqual(resizes.count, before + 1, "閉じた時に、PC へ screen_resize が1回出る")
         XCTAssertEqual(resizes.last?.cols, shownGrid?.cols, "送った列は、端末の今の列")
         XCTAssertEqual(resizes.last?.rows, shownGrid?.rows, "送った行は、端末の今の行")
@@ -209,12 +211,11 @@ import IkesuProtocol
         var top = window?.rootViewController
         while let next = top?.presentedViewController { top = next }
         let sheet = try XCTUnwrap(top, "設定のシートが出ていない")
-        let started = world.clock.started
         sheet.dismiss(animated: false)
         try await waitFor { self.shownSize == 14 }
         XCTAssertEqual(shownSize, 14, "利用者が閉じた時も、保存された 14 pt を端末へ当てる")
         XCTAssertFalse(app.ui.showSettings, "閉じた後は、設定は出ていない状態になる")
-        try await flushScheduledSend(after: started)
+        try await flushScheduledSend(from: before)
         XCTAssertEqual(resizes.count, before + 1, "利用者が閉じた時も、PC へ screen_resize が1回出る")
         XCTAssertEqual(resizes.last?.cols, shownGrid?.cols, "送った列は、端末の今の列")
         XCTAssertEqual(resizes.last?.rows, shownGrid?.rows, "送った行は、端末の今の行")

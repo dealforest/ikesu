@@ -231,7 +231,7 @@ struct DecisionDetailView: View {
         case .lockedNote:
             LockedNoteView(app: app).background(TestMark(id: "mark.decisions.locked"))
         case .readOnlyBanner(let connected):
-            ReadOnlyBannerView(app: app, connected: connected).background(TestMark(id: "mark.decisions.readonly"))
+            ReadOnlyBannerView(app: app, connected: connected, showsResumeButton: detail.showsResumeButton, draftKeptNote: detail.draftKeptNote).background(TestMark(id: "mark.decisions.readonly"))
         case .questionLabel(let text):
             Text(text).font(.subheadline).foregroundStyle(.secondary).background(TestMark(id: "mark.decisions.question"))
         case .heading(let text):

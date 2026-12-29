@@ -16,7 +16,7 @@ import IkesuLink
         case hardware(usage: Int, bytes: Data)   // 外付けキーの押し続け（repeats が true の物だけ）
     }
     @ObservationIgnored private weak var app: AppModel?
-    @ObservationIgnored private var pressed: ExtraKey?          // いま押している追加のキー（離す・上へはじく・取り消すまで）
+    private var pressed: ExtraKey?          // いま押している追加のキー（離す・上へはじく・取り消すまで）。見た目（押している色）も、これを見る
     @ObservationIgnored private var pressTarget: SendTarget?    // 押した時に覚えた送り先
     @ObservationIgnored private var pressNumber = 0             // 押しの番号（押すたびに進む）
     @ObservationIgnored private var swipe: KeySwipe?
@@ -293,6 +293,15 @@ import IkesuLink
     }
 
     /// 押し続け・吹き出し・くり返しを、すべて止める（何も打たない）。押していた指の続きも、ここで終わる
+    /// そのキーを、今押し続けているか（取り消された後は false。見た目を、指が画面にあるかではなく、押している最中かで決める）
+    public func isPressed(_ key: ExtraKey) -> Bool { pressed == key }
+    /// 送信（⏎）を押している間に、欄の文字が変わる時の片付け。押し続けを止め、指を離しても送らない（確かめていない文字を送らないため）
+    public func cancelPendingSubmit() {
+        if pressed?.main == .action(.submit) {
+            cancelHold()
+        }
+    }
+
     private func cancelHold() {
         stopClock()
         pressed = nil

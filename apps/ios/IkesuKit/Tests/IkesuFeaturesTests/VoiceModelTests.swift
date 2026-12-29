@@ -145,11 +145,12 @@ import IkesuLink
 }
 
 /// 偽の音声を入れた AppModel（鍵あり・起動済み・PC は無い）
-@MainActor private func voiceApp() -> (AppModel, World, VoiceSpeech) {
+@MainActor private func voiceApp(prefs: any PreferencesStoring = FakePrefs()) -> (AppModel, World, VoiceSpeech) {
     let w = World()
     var deps = w.deps()
     let speech = VoiceSpeech()
     deps.speech = speech
+    deps.preferences = prefs
     let app = AppModel(deps)
     try? w.key.reset()
     w.key.signing.setOutcome(.signed(Data([1])))
@@ -240,8 +241,8 @@ private func voiceMenu() -> JSONValue {
     let terminal: FakeTerminal?   // 弱く持たれる端末を、試験の中で生かしておく
 }
 
-@MainActor private func voiceRig(screen: Bool, decisions: Bool = false, opened: Bool = true) async throws -> VoiceRig {
-    let (app, w, sp) = voiceApp()
+@MainActor private func voiceRig(screen: Bool, decisions: Bool = false, opened: Bool = true, prefs: any PreferencesStoring = FakePrefs()) async throws -> VoiceRig {
+    let (app, w, sp) = voiceApp(prefs: prefs)
     var terminal: FakeTerminal?
     if screen {
         let t = FakeTerminal(w.rec)
@@ -628,6 +629,177 @@ final class VoiceModelTests: XCTestCase {
     }
 
     // MARK: PC の画面へ打つ
+
+    // MARK: 確かめてから送る（設定の入）
+
+    /// 入: 認識した文字は PC へ打たず、入力欄の末尾へ足す（知らせは出さない）
+    @MainActor func testConfirmFirstAddsTextToInputLineAndTypesNothing() async throws {
+        let rig = try await voiceRig(screen: true, prefs: MemoryPrefs([SettingsModel.voiceConfirmFirstKey: 1]))
+        rig.sp.stopText = "こんにちは"
+        await rig.voice.startForScreen(restoreToInputLine: rig.restores.closure())?.value
+        await rig.voice.stop()
+        XCTAssertEqual(voiceTyped(rig.a), [])
+        XCTAssertEqual(rig.restores.texts, ["こんにちは"])
+        XCTAssertNil(rig.app.ui.toast)
+        XCTAssertEqual(rig.voice.state, .idle)
+    }
+
+    /// 止めた時の設定が入（結果を待つ間に、切に変えても効かない）: 欄へ足す。PC へは打たない
+    @MainActor func testConfirmSettingIsReadWhenStopIsAccepted() async throws {
+        let prefs = MemoryPrefs([SettingsModel.voiceConfirmFirstKey: 1])
+        let rig = try await voiceRig(screen: true, prefs: prefs)
+        rig.sp.holdStop = true
+        await rig.voice.startForScreen(restoreToInputLine: rig.restores.closure())?.value
+        let stopping = Task { await rig.voice.stop() }
+        try await waitFor { rig.sp.pendingStop == 1 }
+        prefs.set(0, SettingsModel.voiceConfirmFirstKey)
+        rig.sp.releaseStop("こんにちは")
+        await stopping.value
+        XCTAssertEqual(voiceTyped(rig.a), [])
+        XCTAssertEqual(rig.restores.texts, ["こんにちは"])
+        XCTAssertNil(rig.app.ui.toast)
+    }
+
+    /// 止めた時の設定が切（結果を待つ間に、入に変えても効かない）: 今と同じく PC へ打つ。欄へは入れない
+    @MainActor func testSettingChangedAfterStopDoesNotChangeThatRecording() async throws {
+        let prefs = MemoryPrefs()
+        let rig = try await voiceRig(screen: true, prefs: prefs)
+        rig.sp.holdStop = true
+        await rig.voice.startForScreen(restoreToInputLine: rig.restores.closure())?.value
+        let stopping = Task { await rig.voice.stop() }
+        try await waitFor { rig.sp.pendingStop == 1 }
+        prefs.set(1, SettingsModel.voiceConfirmFirstKey)
+        rig.sp.releaseStop("こんにちは")
+        await stopping.value
+        XCTAssertEqual(voiceTyped(rig.a), ["こんにちは"])
+        XCTAssertEqual(rig.restores.texts, [])
+        XCTAssertNil(rig.app.ui.toast)
+    }
+
+    /// 本物の入力欄へ入れる: 切で始め → 録音中に入にする → 入で止める → 切に戻す → 結果は欄へ入る（「前」+「後」=「前後」）。PC へは両方とも0通
+    @MainActor func testSettingChangedWhileRecordingIsReadAtStopIntoRealInputLine() async throws {
+        let prefs = MemoryPrefs()
+        let rig = try await voiceRig(screen: true, prefs: prefs)
+        let keys = ExtraKeysModel(app: rig.app)
+        let line = InputLineModel(app: rig.app, keys: keys)
+        line.text = "前"
+        rig.sp.holdStop = true
+        await rig.voice.startForScreen(restoreToInputLine: { line.restore($0) })?.value
+        prefs.set(1, SettingsModel.voiceConfirmFirstKey)
+        let stopping = Task { await rig.voice.stop() }
+        try await waitFor { rig.sp.pendingStop == 1 }
+        prefs.set(0, SettingsModel.voiceConfirmFirstKey)
+        rig.sp.releaseStop("後")
+        await stopping.value
+        XCTAssertEqual(line.text, "前後", "結果は欄の末尾へ入る")
+        XCTAssertEqual(voiceTyped(rig.a), [], "PC の A へ0通")
+        XCTAssertEqual(voiceTyped(rig.b), [], "PC の B へ0通")
+    }
+
+    /// 本物の入力欄へ入れる（逆）: 入で始め → 録音中に切にする → 切で止める → 入に戻す → 結果は PC へ打つ。欄は変わらない
+    @MainActor func testSettingChangedWhileRecordingTypesIntoPCWhenStoppedOff() async throws {
+        let prefs = MemoryPrefs([SettingsModel.voiceConfirmFirstKey: 1])
+        let rig = try await voiceRig(screen: true, prefs: prefs)
+        let keys = ExtraKeysModel(app: rig.app)
+        let line = InputLineModel(app: rig.app, keys: keys)
+        line.text = "前"
+        rig.sp.holdStop = true
+        await rig.voice.startForScreen(restoreToInputLine: { line.restore($0) })?.value
+        prefs.set(0, SettingsModel.voiceConfirmFirstKey)
+        let stopping = Task { await rig.voice.stop() }
+        try await waitFor { rig.sp.pendingStop == 1 }
+        prefs.set(1, SettingsModel.voiceConfirmFirstKey)
+        rig.sp.releaseStop("後")
+        await stopping.value
+        XCTAssertEqual(voiceTyped(rig.a), ["後"], "止めた時の設定（切）どおり、PC へ打つ")
+        XCTAssertEqual(line.text, "前", "欄は変わらない")
+    }
+
+    /// 止めた時の設定は、止める受け付けの直後に変えても効く（入で止めた → 欄へ入る）
+    @MainActor func testSettingChangedRightAfterStopTappedDoesNotChangeIt() async throws {
+        let prefs = MemoryPrefs([SettingsModel.voiceConfirmFirstKey: 1])
+        let rig = try await voiceRig(screen: true, prefs: prefs)
+        rig.sp.holdStop = true
+        await rig.voice.startForScreen(restoreToInputLine: rig.restores.closure())?.value
+        let stopping = try XCTUnwrap(rig.voice.stopTapped())
+        prefs.set(0, SettingsModel.voiceConfirmFirstKey)
+        try await waitFor { rig.sp.pendingStop == 1 }
+        rig.sp.releaseStop("こんにちは")
+        await stopping.value
+        XCTAssertEqual(rig.restores.texts, ["こんにちは"], "止めた時の設定（入）どおり、欄へ入る")
+        XCTAssertEqual(voiceTyped(rig.a), [], "PC へは打たない")
+    }
+
+    /// 逆向き: 切で止めた → 直後に入へ変えても、PC へ打つ（欄へは入らない）
+    @MainActor func testOffSettingRightAfterStopTappedStillTypesIntoPC() async throws {
+        let prefs = MemoryPrefs()
+        let rig = try await voiceRig(screen: true, prefs: prefs)
+        rig.sp.holdStop = true
+        await rig.voice.startForScreen(restoreToInputLine: rig.restores.closure())?.value
+        let stopping = try XCTUnwrap(rig.voice.stopTapped())
+        prefs.set(1, SettingsModel.voiceConfirmFirstKey)
+        try await waitFor { rig.sp.pendingStop == 1 }
+        rig.sp.releaseStop("こんにちは")
+        await stopping.value
+        XCTAssertEqual(voiceTyped(rig.a), ["こんにちは"], "止めた時の設定（切）どおり、PC へ打つ")
+        XCTAssertEqual(rig.restores.texts, [])
+    }
+
+    /// 入でも、コメントへの声は今までどおりコメントへ足す（欄へは入らず、PC へも打たない）
+    @MainActor func testCommentVoiceStaysInCommentWhenConfirmFirstIsOn() async throws {
+        let rig = try await voiceRig(screen: false, decisions: true, prefs: MemoryPrefs([SettingsModel.voiceConfirmFirstKey: 1]))
+        let v = rig.voice
+        try await v.startForComment(detailOf(rig.app, "A~d1"))?.value
+        rig.sp.stopText = "こんにちは"
+        await v.stop()
+        XCTAssertEqual(rig.app.answers.draft(for: "A~d1").text, "こんにちは", "コメントへ足す")
+        XCTAssertEqual(rig.restores.texts, [], "入力欄へは入らない")
+    }
+
+    /// 入 + 見ている PC を替えた: 欄にも入らず、PC へも打たない（知らせもない）
+    @MainActor func testConfirmFirstWithPCSwitchedDropsResult() async throws {
+        let rig = try await voiceRig(screen: true, prefs: MemoryPrefs([SettingsModel.voiceConfirmFirstKey: 1]))
+        rig.sp.holdStop = true
+        await rig.voice.startForScreen(restoreToInputLine: rig.restores.closure())?.value
+        let stopping = Task { await rig.voice.stop() }
+        try await waitFor { rig.sp.pendingStop == 1 }
+        rig.app.selectMachine(id: "B")
+        rig.sp.releaseStop("こんにちは")
+        await stopping.value
+        XCTAssertEqual(voiceTyped(rig.a), [])
+        XCTAssertEqual(voiceTyped(rig.b), [])
+        XCTAssertEqual(rig.restores.texts, [])
+        XCTAssertNil(rig.app.ui.toast)
+    }
+
+    /// 入 + 聞き取れなかった: 今と同じ知らせ。欄へは入れない
+    @MainActor func testConfirmFirstBlankResultShowsSameToastAndAddsNothing() async throws {
+        let rig = try await voiceRig(screen: true, prefs: MemoryPrefs([SettingsModel.voiceConfirmFirstKey: 1]))
+        rig.sp.stopText = "  "
+        await rig.voice.startForScreen(restoreToInputLine: rig.restores.closure())?.value
+        await rig.voice.stop()
+        XCTAssertEqual(rig.app.ui.toast, "声を聞き取れませんでした")
+        XCTAssertEqual(rig.restores.texts, [])
+        XCTAssertEqual(voiceTyped(rig.a), [])
+    }
+
+    /// 入 + 5秒を超えた: 今と同じ失敗の知らせ。欄へも入れず、後から返った結果も採らない
+    @MainActor func testConfirmFirstTimeoutShowsSameFailureAndAddsNothing() async throws {
+        let rig = try await voiceRig(screen: true, prefs: MemoryPrefs([SettingsModel.voiceConfirmFirstKey: 1]))
+        rig.sp.holdStop = true
+        await rig.voice.startForScreen(restoreToInputLine: rig.restores.closure())?.value
+        let base = rig.w.clock.waiting
+        let stopping = Task { await rig.voice.stop() }
+        try await waitFor { rig.sp.pendingStop == 1 }
+        try await rig.w.clock.untilWaiting(base + 1)
+        rig.w.clock.advance(by: .seconds(5))
+        try await waitFor { rig.voice.state == .idle }
+        XCTAssertEqual(rig.app.ui.toast, voiceFailedText)
+        rig.sp.releaseStop("こんにちは")
+        await stopping.value
+        XCTAssertEqual(rig.restores.texts, [])
+        XCTAssertEqual(voiceTyped(rig.a), [])
+    }
 
     /// 打てた: 文字は PC の画面へ1通で打たれ、入力欄は変わらず、知らせも出ない（Enter は押さない）
     @MainActor func testScreenResultIsTypedWithoutRestoreOrToast() async throws {
