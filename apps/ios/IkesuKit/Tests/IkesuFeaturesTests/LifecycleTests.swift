@@ -1,5 +1,6 @@
 import XCTest
 import IkesuLink
+import IkesuProtocol
 @testable import IkesuFeatures
 
 final class LifecycleTests: XCTestCase {
@@ -353,5 +354,110 @@ final class LifecycleTests: XCTestCase {
         free.frontBusy = { false }
         free.requestDecisionsFromOutside()
         XCTAssertTrue(free.ui.showDecisions, "対照: 塞がりが無ければ出る")
+    }
+
+    /// E2: 認証を取り消した直後 → 一覧を閉じる → 外から開く。一覧が出て、署名は増えず、PC へ出た通も増えない（E13）
+    @MainActor func testE2_outsideOpenAfterACancelledSignStaysQuiet() async throws {
+        let (app, w) = startedApp()
+        w.key.signing.setOutcome(.cancelled)   // 起動の時の認証は取り消す（A は、止めていない 1台のまま）
+        let link = try await addHandshaken(app, w, machineOf("A"))
+        app.sceneAttached(capture: .inactive)
+        await app.scenePhaseChanged(.active)
+        try await waitFor { w.key.signing.calls == 1 }
+        for _ in 0..<200 { await Task.yield() }
+        w.key.signing.setHold(true)
+        app.setDecisionsShown(true)   // 「顔・指紋で開く」（ベル）: 認証を始める
+        try await waitFor { w.key.signing.pendingCount == 1 }
+        w.key.signing.resolveNext(.cancelled)   // 利用者が取り消す
+        for _ in 0..<200 { await Task.yield() }
+        app.setDecisionsShown(false)   // 一覧を閉じる
+        let base = w.key.signing.calls
+        let sent = link.sent.count
+        app.requestDecisionsFromOutside()
+        XCTAssertTrue(app.ui.showDecisions, "取り消した後でも、外から開けば一覧が出る")
+        for _ in 0..<200 { await Task.yield() }
+        XCTAssertEqual(w.key.signing.calls, base, "取り消した認証を、外から開いて出し直さない")
+        XCTAssertEqual(link.sent.count, sent, "E13: PC へ出た通は 0")
+    }
+
+    /// E3: PC が2台。A は認証の最中、B は自動の認証を止めている → 外から開く。B の認証は出ず、署名は A の1回だけ
+    @MainActor func testE3_outsideOpenDoesNotSignTheSuppressedSecondMachine() async throws {
+        let (app, w) = startedApp()
+        w.key.signing.setHold(true)
+        let linkA = try await addHandshaken(app, w, machineOf("A"))
+        try await waitFor { w.key.signing.pendingCount == 1 }   // A の認証が最中
+        let linkB = try await addHandshaken(app, w, machineOf("B"))
+        app.connections.suppressAutoUnlock(source: "B")   // B は自動の認証を止めている
+        app.sceneAttached(capture: .inactive)
+        await app.scenePhaseChanged(.active)
+        let base = w.key.signing.calls
+        let sentB = linkB.sent.count
+        app.requestDecisionsFromOutside()
+        XCTAssertTrue(app.ui.showDecisions)
+        for _ in 0..<200 { await Task.yield() }
+        XCTAssertEqual(w.key.signing.calls, base, "認証の最中に外から開いても、署名は増えない")
+        w.key.signing.resolveNext(.signed(Data([1])))   // A の認証が済む
+        try await waitFor { linkA.sent.contains { $0["type"]?.stringValue == "operate" } }
+        for _ in 0..<200 { await Task.yield() }
+        XCTAssertEqual(w.key.signing.calls, base, "B の認証は出ない（署名は A の1回だけ）")
+        XCTAssertFalse(linkB.sent.contains { $0["type"]?.stringValue == "operate" }, "B へは operate を送らない")
+        XCTAssertEqual(linkB.sent.count, sentB, "E13: B へ出た通は 0")
+    }
+
+    /// E4 対照: 覚えた知らせが1件ある時も、裏から戻ると外から開いた一覧が出る
+    @MainActor func testE4Contrast_aRememberedReminderDoesNotBlockTheOutsideOpen() async throws {
+        let (app, w) = try await frontApp()
+        app.reminders.toggle(ReminderModel.Target(id: "d1", source: "A"))
+        try await waitFor { w.reminders.calls.last == "prepare" }
+        w.reminders.replyPrepare(0, .allowed(summaryOn: false))
+        try await waitFor { w.reminders.calls.contains("add") }
+        w.reminders.replyAdd(0, true)
+        try await waitFor { app.reminders.isSet(for: "d1") }
+        await app.scenePhaseChanged(.background)
+        app.requestDecisionsFromOutside()
+        XCTAssertFalse(app.ui.showDecisions, "裏の間は、まだ出ない")
+        await app.scenePhaseChanged(.active)
+        XCTAssertTrue(app.ui.showDecisions, "覚えた知らせが1件あっても出る")
+        XCTAssertTrue(app.reminders.isSet(for: "d1"), "予約は残ったまま")
+    }
+
+    /// E12: 詳細を開いて下書きを入れた後、外から開いても、詳細は同じ実体・下書きは同じまま。1件だけの時は、詳細は開かずに一覧が出る
+    @MainActor func testE12_outsideOpenKeepsTheDetailAndTheDraft() async throws {
+        func item(_ id: String) -> JSONValue {
+            let option: [String: JSONValue] = ["id": .string("o1"), "label": .string("承認")]
+            let fields: [String: JSONValue] = [
+                "id": .string(id), "title": .string("題"), "notify": .bool(true), "allow_text": .bool(true),
+                "options": .array([.object(option)]), "multi_select": .bool(false), "media_items": .array([]),
+                "location": .string("場所"), "kind": .string("agent_prompt"), "locked": .bool(false),
+            ]
+            return .object(fields)
+        }
+        let (app, w) = startedApp()
+        let link = try await addOperable(app, w, machineOf("A"))
+        app.sceneAttached(capture: .inactive)
+        await app.scenePhaseChanged(.active)
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([item("d1"), item("d2")])])))
+        try await waitFor { app.store.items.count == 2 }
+        let panel = DecisionsPanelModel(app: app)
+        app.setDecisionsShown(true)
+        panel.open(id: "A~d1")
+        let detail = try XCTUnwrap(panel.detail)
+        var draft = detail.draft
+        draft.text = "理由"
+        detail.draft = draft
+        app.requestDecisionsFromOutside()
+        for _ in 0..<200 { await Task.yield() }
+        XCTAssertTrue(panel.detail === detail, "外から開いても、詳細は同じ実体")
+        XCTAssertEqual(panel.detail?.draft.text, "理由", "下書きは同じ")
+
+        // 1件だけの時: 詳細は開かず、一覧が出る（panel.detail は nil のまま）
+        let (one, w1) = startedApp()
+        _ = try await addOperable(one, w1, machineOf("B"))
+        one.sceneAttached(capture: .inactive)
+        await one.scenePhaseChanged(.active)
+        let onePanel = DecisionsPanelModel(app: one)
+        one.requestDecisionsFromOutside()
+        XCTAssertTrue(one.ui.showDecisions, "一覧が出る")
+        XCTAssertNil(onePanel.detail, "1件だけでも、詳細は勝手に開かない")
     }
 }
