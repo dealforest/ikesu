@@ -421,6 +421,17 @@ final class LifecycleTests: XCTestCase {
         XCTAssertTrue(app.reminders.isSet(for: "d1"), "予約は残ったまま")
     }
 
+    /// E4 対照（保留中のトースト）: 短い知らせが出ている間も、裏から戻れば外から開いた一覧が出る
+    @MainActor func testE4Contrast_aPendingToastDoesNotBlockTheOutsideOpen() async throws {
+        let (app, _) = try await frontApp()
+        app.showToast("接続が切れました")
+        await app.scenePhaseChanged(.background)
+        app.requestDecisionsFromOutside()
+        XCTAssertFalse(app.ui.showDecisions, "裏の間は、まだ出ない")
+        await app.scenePhaseChanged(.active)
+        XCTAssertTrue(app.ui.showDecisions, "保留中の知らせがあっても出る")
+    }
+
     /// E12: 詳細を開いて下書きを入れた後、外から開いても、詳細は同じ実体・下書きは同じまま。1件だけの時は、詳細は開かずに一覧が出る
     @MainActor func testE12_outsideOpenKeepsTheDetailAndTheDraft() async throws {
         func item(_ id: String) -> JSONValue {
