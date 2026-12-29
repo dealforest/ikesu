@@ -10494,6 +10494,7 @@
         "browser.reload",
         "browser.side",
         "browser.status",
+        "browser.sync",
         "browser.url"
       ],
       "state_change": "スペースごとの内蔵ブラウザの状態（URL・開閉・左右）を変え、イベントを出す",

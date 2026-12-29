@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/kazuph/ikesu/internal/api"
 )
@@ -135,30 +137,61 @@ func ApprovalCommand(decision api.Decision) string {
 
 var unsafeTargetRe = regexp.MustCompile("['\"`$\\\\\n]")
 
-// ApprovalTargetRange locates target_command when it is a clean top-level prefix of approval_command.
-func ApprovalTargetRange(decision api.Decision) *ApprovalRange {
-	cmd := ApprovalCommand(decision)
-	if cmd == "" {
-		return nil
+func utf16Len(s string) int {
+	n := 0
+	for _, r := range s {
+		if l := utf16.RuneLen(r); l > 0 {
+			n += l
+		} else {
+			n++
+		}
 	}
-	var target string
+	return n
+}
+
+func approvalTargetPrefix(decision api.Decision) (cmd, target string, ok bool) {
+	cmd = ApprovalCommand(decision)
+	if cmd == "" {
+		return "", "", false
+	}
 	if decision.Origin != nil {
 		target = decision.Origin.TargetCommand
 	}
 	if target == "" || target == cmd {
-		return &ApprovalRange{Start: 0, Length: len(cmd)}
+		return cmd, cmd, true
 	}
 	if strings.Contains(cmd, "***") || unsafeTargetRe.MatchString(target) {
-		return nil
+		return "", "", false
 	}
-	if !strings.HasPrefix(cmd, target) || strings.Contains(cmd[1:], target) {
-		return nil
+	_, firstSize := utf8.DecodeRuneInString(cmd)
+	if !strings.HasPrefix(cmd, target) || strings.Contains(cmd[firstSize:], target) {
+		return "", "", false
 	}
 	rest := cmd[len(target):]
 	if strings.HasPrefix(rest, "\n") || hasLeadingCommandOp(rest) {
-		return &ApprovalRange{Start: 0, Length: len(target)}
+		return cmd, target, true
 	}
-	return nil
+	return "", "", false
+}
+
+// ApprovalTargetRange locates target_command when it is a clean top-level prefix of approval_command.
+// Start and Length are UTF-16 code units, matching NSString/NSRange in the Mac dialog.
+func ApprovalTargetRange(decision api.Decision) *ApprovalRange {
+	_, target, ok := approvalTargetPrefix(decision)
+	if !ok {
+		return nil
+	}
+	return &ApprovalRange{Start: 0, Length: utf16Len(target)}
+}
+
+// ApprovalTargetRuneRange locates target_command in Unicode code points (runes)
+// for human-facing character counts such as Slack summaries.
+func ApprovalTargetRuneRange(decision api.Decision) *ApprovalRange {
+	_, target, ok := approvalTargetPrefix(decision)
+	if !ok {
+		return nil
+	}
+	return &ApprovalRange{Start: 0, Length: utf8.RuneCountInString(target)}
 }
 
 func hasLeadingCommandOp(rest string) bool {
@@ -500,19 +533,6 @@ func BuildDialogSpec(decision api.Decision, machine Machine, queueRemaining int,
 		approvalFields = ApprovalFields(*decision.Body)
 	}
 
-	displayBody := ""
-	if decision.Kind != "command_guard" {
-		// Audio paths stay in the body: a panel from before audio tabs lists
-		// them only there.
-		localMedia := make([]string, 0, len(media.Images)+len(media.Videos)+len(media.Pages))
-		localMedia = append(localMedia, media.Images...)
-		localMedia = append(localMedia, media.Videos...)
-		localMedia = append(localMedia, media.Pages...)
-		if shown := DisplayBody(body, localMedia); shown != body {
-			displayBody = shown
-		}
-	}
-
 	return DialogSpec{
 		MediaSources:          mediaSources,
 		Kind:                  decision.Kind,
@@ -532,7 +552,6 @@ func BuildDialogSpec(decision api.Decision, machine Machine, queueRemaining int,
 		Machine:               machineName,
 		Title:                 title,
 		Body:                  body,
-		DisplayBody:           displayBody,
 		QuestionLabel:         qLabel,
 		Details:               details,
 		Options:               opts,

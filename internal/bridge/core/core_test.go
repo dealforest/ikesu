@@ -75,6 +75,115 @@ func TestBuildDialogSpecAndApprovalParsing(t *testing.T) {
 	}
 }
 
+func TestApprovalTargetRangeUTF16AndRunes(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name           string
+		decision       api.Decision
+		wantUTF16      *ApprovalRange
+		wantRuneLength int
+	}{
+		{
+			name: "japanese-whole-command",
+			decision: api.Decision{
+				Kind:   "command_guard",
+				Origin: &api.DecisionOrigin{Command: "echo こんにちは"},
+			},
+			wantUTF16:      &ApprovalRange{Start: 0, Length: 10}, // UTF-8 is 20 bytes, UTF-16 is 10 units
+			wantRuneLength: 10,
+		},
+		{
+			name: "japanese-prefix",
+			decision: api.Decision{
+				Kind: "command_guard",
+				Origin: &api.DecisionOrigin{
+					Command:       "rm /outside/日本語.md && echo 完了",
+					TargetCommand: "rm /outside/日本語.md",
+				},
+			},
+			wantUTF16:      &ApprovalRange{Start: 0, Length: 18},
+			wantRuneLength: 18,
+		},
+		{
+			name: "emoji-surrogate-pair-whole",
+			decision: api.Decision{
+				Kind:   "command_guard",
+				Origin: &api.DecisionOrigin{Command: "echo 🎉"},
+			},
+			wantUTF16:      &ApprovalRange{Start: 0, Length: 7}, // "echo " (5) + U+1F389 (2 UTF-16 units)
+			wantRuneLength: 6,
+		},
+		{
+			name: "emoji-surrogate-pair-prefix",
+			decision: api.Decision{
+				Kind: "command_guard",
+				Origin: &api.DecisionOrigin{
+					Command:       "rm /outside/🔥.txt && echo ok",
+					TargetCommand: "rm /outside/🔥.txt",
+				},
+			},
+			wantUTF16:      &ApprovalRange{Start: 0, Length: 18}, // 12 + 2 + 4
+			wantRuneLength: 17,
+		},
+		{
+			name: "claude-tool-permission-unicode",
+			decision: api.Decision{
+				Kind: "tool_permission",
+				Origin: &api.DecisionOrigin{
+					Agent:   "claude",
+					Tool:    "Bash",
+					Command: "echo こんにちは 🎉",
+				},
+			},
+			wantUTF16:      &ApprovalRange{Start: 0, Length: 13}, // 5 + 5 + 1 + 2
+			wantRuneLength: 12,
+		},
+		{
+			name: "multibyte-leading-command-prefix",
+			decision: api.Decision{
+				Kind: "command_guard",
+				Origin: &api.DecisionOrigin{
+					Command:       "日本語コマンド && echo ok",
+					TargetCommand: "日本語コマンド",
+				},
+			},
+			wantUTF16:      &ApprovalRange{Start: 0, Length: 7},
+			wantRuneLength: 7,
+		},
+		{
+			name: "multibyte-duplicate-target-rejected",
+			decision: api.Decision{
+				Kind: "command_guard",
+				Origin: &api.DecisionOrigin{
+					Command:       "日本語 && 日本語",
+					TargetCommand: "日本語",
+				},
+			},
+			wantUTF16: nil,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := ApprovalTargetRange(tc.decision)
+			gotRune := ApprovalTargetRuneRange(tc.decision)
+			if tc.wantUTF16 == nil {
+				if got != nil || gotRune != nil {
+					t.Fatalf("got UTF16=%+v rune=%+v, want nil", got, gotRune)
+				}
+				return
+			}
+			if got == nil || *got != *tc.wantUTF16 {
+				t.Fatalf("ApprovalTargetRange = %+v, want %+v", got, tc.wantUTF16)
+			}
+			if gotRune == nil || gotRune.Start != 0 || gotRune.Length != tc.wantRuneLength {
+				t.Fatalf("ApprovalTargetRuneRange = %+v, want {Start:0 Length:%d}", gotRune, tc.wantRuneLength)
+			}
+		})
+	}
+}
+
 func TestDiscoverRichContent(t *testing.T) {
 	body := "画像: `/tmp/a.png`\n動画: /var/tmp/b.mp4\nHTML: [doc](/tmp/dir%201/c.html)\nMask /tmp/***/secret.png\nSite: https://example.org/docs"
 	rc := DiscoverRichContent("Title", body, nil)

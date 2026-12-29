@@ -109,6 +109,7 @@ import IkesuFeatures
         let presented = await settle { self.findPicker(window) != nil }
         XCTAssertTrue(presented)
         XCTAssertEqual(findPicker(window)?.configuration.selectionLimit, 2)
+        XCTAssertEqual(findPicker(window)?.configuration.metadataOptions, [.removeLocation, .removeCaptions], "出ている画面が、撮影場所と説明文を除く設定になっている")
         window.rootViewController?.presentedViewController?.dismiss(animated: false)
     }
 

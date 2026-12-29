@@ -2,8 +2,10 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -11,32 +13,50 @@ import (
 	"github.com/kazuph/ikesu/internal/api"
 )
 
-func TestDisplayBodyAndHTMLPageDiscovery(t *testing.T) {
-	body := "確認をお願いします。\n\nHTML: /tmp/demo/確認 資料.html\n動画: /tmp/demo/demo.mp4\n文中の /tmp/demo/inline.png と https://example.com/a.mp4 は残る。"
+func TestBuildDialogSpecKeepsMediaPathsAndOmitsDisplayBody(t *testing.T) {
+	body := strings.Join([]string{
+		"確認をお願いします。",
+		"",
+		"動画ファイル（15.0秒）",
+		"/Users/example/src/github.com/example/media-studio/2026-12-29_chibi_talk/out/x_post.mp4",
+		"動画: /tmp/demo/demo.mp4",
+		"画像: `/tmp/demo/shot.png`",
+		`音声: "/tmp/demo/voice.m4a"`,
+		"資料: [確認 資料](/tmp/demo/確認%20資料.html)",
+		"文中の /tmp/demo/inline.png と https://example.com/a.mp4 も残る。",
+	}, "\n")
 	rc := DiscoverRichContent("確認", body, nil)
 	if len(rc.Pages) != 1 || rc.Pages[0] != "/tmp/demo/確認 資料.html" {
 		t.Fatalf("pages = %v", rc.Pages)
 	}
-	if len(rc.Videos) != 2 || rc.Videos[0] != "/tmp/demo/demo.mp4" || rc.Videos[1] != "https://example.com/a.mp4" {
+	if len(rc.Videos) != 3 || rc.Videos[0] != "/Users/example/src/github.com/example/media-studio/2026-12-29_chibi_talk/out/x_post.mp4" || rc.Videos[1] != "/tmp/demo/demo.mp4" || rc.Videos[2] != "https://example.com/a.mp4" {
 		t.Fatalf("videos = %v", rc.Videos)
 	}
-
-	shown := DisplayBody(body, append(append([]string(nil), rc.Images...), append(rc.Videos, rc.Pages...)...))
-	want := "確認をお願いします。\n\n文中の /tmp/demo/inline.png と https://example.com/a.mp4 は残る。"
-	if shown != want {
-		t.Fatalf("DisplayBody:\ngot:  %q\nwant: %q", shown, want)
+	if len(rc.Images) != 2 || rc.Images[0] != "/tmp/demo/shot.png" || rc.Images[1] != "/tmp/demo/inline.png" {
+		t.Fatalf("images = %v", rc.Images)
+	}
+	if len(rc.Audios) != 1 || rc.Audios[0] != "/tmp/demo/voice.m4a" {
+		t.Fatalf("audios = %v", rc.Audios)
 	}
 
-	// BuildDialogSpec populates display_body for normal prompts, but leaves command_guard untouched.
+	// BuildDialogSpec keeps the full body and never emits display_body, so
+	// both updated panels and older Ikesu.app (display_body ?? body) show paths.
 	dec := api.Decision{DecisionID: "d1", Kind: "agent_prompt", Title: "確認", Body: &body}
 	spec := BuildDialogSpec(dec, Machine{ID: "local"}, 0, DefaultLaterDuration, time.Now())
-	if spec.DisplayBody != want {
-		t.Fatalf("spec.DisplayBody = %q, want %q", spec.DisplayBody, want)
+	if spec.Body != body {
+		t.Fatalf("spec.Body changed:\ngot:  %q\nwant: %q", spec.Body, body)
+	}
+	raw, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"display_body"`) {
+		t.Fatalf("DialogSpec JSON unexpectedly includes display_body: %s", raw)
 	}
 	guardDec := api.Decision{DecisionID: "d2", Kind: "command_guard", Title: "承認", Body: &body}
 	guardSpec := BuildDialogSpec(guardDec, Machine{ID: "local"}, 0, DefaultLaterDuration, time.Now())
-	if guardSpec.DisplayBody != "" {
-		t.Fatalf("command_guard should not omit body lines, got %q", guardSpec.DisplayBody)
+	if guardSpec.Body != body {
+		t.Fatalf("command_guard body changed: %q", guardSpec.Body)
 	}
 }
 

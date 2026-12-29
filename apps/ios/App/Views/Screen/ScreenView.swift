@@ -109,7 +109,7 @@ struct ScreenView: View {
             }
             .sheet(isPresented: .presented({ app.ui.showSettings }, closed: { app.closeSettings() }),
                    onDismiss: { touch.applySavedTextSize() }) {   // 閉じた時に、保存値を端末へ当てる（利用者が閉じても、プログラムが閉じても）
-                settingsSheet
+                settingsSheet.background(SchemeMark(id: "mark.sheet.scheme"))
             }
             .sheet(isPresented: .presented({ waits.attachShown }, closed: { waits.attachShown = false }),
                    onDismiss: { sheetDismissed() }) {
@@ -154,6 +154,7 @@ struct ScreenView: View {
                 TestMark(id: "mark.screen.accepts")
             }
         }
+        .background(SchemeMark(id: "mark.screen.column.scheme"))
     }
 
     // MARK: 操作（モデルへ渡すだけ）

@@ -111,7 +111,7 @@ struct SettingsView: View {
         return ScrollViewReader { proxy in
         Form {
             if let error = settings.error {
-                Section { Text(error).foregroundStyle(.red) }
+                Section { Text(error).foregroundStyle(Color.danger) }
             }
             Section("PC") {
                 MachineListView(settings: settings)
@@ -265,12 +265,12 @@ struct SettingsView: View {
     @ViewBuilder private var pairingStatus: some View {
         switch pairing.step {
         case .failed(let text), .unavailable(let text):
-            Text(text).foregroundStyle(.red).accessibilityIdentifier("pairing.error")
+            Text(text).foregroundStyle(Color.danger).accessibilityIdentifier("pairing.error")
                 .background(TestMark(id: "mark.pairing.error", text: text))
                 .accessibilityFocused($reasonFocused)
         case .cameraDenied:
             Text("カメラが許可されていません。設定アプリで、ikesu のカメラを許可してください。")
-                .foregroundStyle(.red)
+                .foregroundStyle(Color.danger)
                 .background(TestMark(id: "mark.pairing.error", text: "カメラが許可されていません。設定アプリで、ikesu のカメラを許可してください。"))
                 .accessibilityFocused($reasonFocused)
             Button("設定アプリを開く") {
@@ -310,7 +310,7 @@ struct DeviceKeyView: View {
             Button("コピー") { UIPasteboard.general.string = line }
         case .failed(let text):
             Text(text)
-                .foregroundStyle(.red)
+                .foregroundStyle(Color.danger)
                 .accessibilityIdentifier("settings.keyError")
             Button("もう一度") { settings.retryKey() }
         }

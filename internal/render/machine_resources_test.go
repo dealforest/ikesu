@@ -10,14 +10,15 @@ import (
 	"github.com/kazuph/ikesu/internal/machinestat"
 )
 
-func pct(n int) *int { return &n }
+func pct(n int) *int             { return &n }
+func loadVal(v float64) *float64 { return &v }
 
 func diskFree(gib uint64) *machinestat.Disk {
 	return &machinestat.Disk{Free: gib << 30, Total: 1000 << 30}
 }
 
 func resourcesFixture() *MachineResources {
-	return &MachineResources{Report: machinestat.Report{CPU: pct(9), Memory: pct(37), Disk: diskFree(136)}}
+	return &MachineResources{Report: machinestat.Report{Load: loadVal(10), CPU: pct(9), Memory: pct(37), Disk: diskFree(136)}}
 }
 
 func resourceTexts(rows []resourceRow) []string {
@@ -29,7 +30,7 @@ func resourceTexts(rows []resourceRow) []string {
 			for _, value := range item.values {
 				values = append(values, value.text)
 			}
-			items = append(items, item.label+" "+strings.Join(values, "/"))
+			items = append(items, item.label+strings.Join(values, "/"))
 		}
 		out = append(out, strings.Join(items, " ")+row.script)
 	}
@@ -47,40 +48,82 @@ func TestMachineResourceRowsByWidth(t *testing.T) {
 		width int
 		want  []string
 	}{
-		{"wide", resourcesFixture(), 29, []string{"CPU 9% MEM 37% DISK 136G空"}},
-		{"default width", resourcesFixture(), 25, []string{"CPU 9% MEM 37%", "DISK 136G空"}},
-		{"narrowest list", resourcesFixture(), 17, []string{"CPU 9% MEM 37%", "DISK 136G空"}},
-		{"cropped", resourcesFixture(), 11, []string{"CPU 9%", "MEM 37%", "DISK 136G空"}},
-		{"too narrow for DISK", resourcesFixture(), 9, []string{"CPU 9%", "MEM 37%"}},
-		{"too narrow", resourcesFixture(), 7, nil},
-		{"one GPU, widest", oneGPU, 48, []string{"CPU 9% MEM 37% DISK 136G空 GPU 21% VRAM 90%"}},
-		{"one GPU", oneGPU, 47, []string{"CPU 9% MEM 37% DISK 136G空", "GPU 21% VRAM 90%"}},
-		{"one GPU, default width", oneGPU, 25, []string{"CPU 9% MEM 37%", "DISK 136G空", "GPU 21% VRAM 90%"}},
-		{"two GPUs", twoGPUs, 29, []string{"CPU 9% MEM 37% DISK 136G空", "GPU 98%/0% VRAM 82%/96%"}},
-		{"two GPUs, default width", twoGPUs, 25, []string{"CPU 9% MEM 37%", "DISK 136G空", "GPU 98%/0%", "VRAM 82%/96%"}},
-		{"four GPUs", fourGPUs, 17, []string{"CPU 9% MEM 37%", "DISK 136G空", "GPU avg 49%", "VRAM avg 89%"}},
+		{"full threshold (38)", resourcesFixture(), 38, []string{"LOAD 10 CPU 9% MEM 37% DISK 残136G"}},
+		{"compact threshold (37)", resourcesFixture(), 37, []string{"L10 C9% M37% D 残136G"}},
+		{"default width (25)", resourcesFixture(), 25, []string{"L10 C9% M37% D 残136G"}},
+		{"compact wrap (24)", resourcesFixture(), 24, []string{"L10 C9% M37%", "D 残136G"}},
+		{"narrowest list (17)", resourcesFixture(), 17, []string{"L10 C9% M37%", "D 残136G"}},
+		{"two and two (15)", resourcesFixture(), 15, []string{"L10 C9%", "M37% D 残136G"}},
+		{"cropped (11)", resourcesFixture(), 11, []string{"L10 C9%", "M37%", "D 残136G"}},
+		{"one per row (8)", resourcesFixture(), 8, []string{"L10", "C9%", "M37%", "D 残136G"}},
+		{"too narrow for D (7)", resourcesFixture(), 7, []string{"L10", "C9%", "M37%"}},
+		{"only L fits (4)", resourcesFixture(), 4, []string{"L10"}},
+		{"too narrow (3)", resourcesFixture(), 3, nil},
+		{"one GPU, widest (57)", oneGPU, 57, []string{"LOAD 10 CPU 9% MEM 37% DISK 残136G GPU 21% VRAM 90%"}},
+		{"one GPU, split (56)", oneGPU, 56, []string{"LOAD 10 CPU 9% MEM 37% DISK 残136G", "GPU 21% VRAM 90%"}},
+		{"one GPU, full (38)", oneGPU, 38, []string{"LOAD 10 CPU 9% MEM 37% DISK 残136G", "GPU 21% VRAM 90%"}},
+		{"one GPU, compact (37)", oneGPU, 37, []string{"L10 C9% M37% D 残136G", "GPU 21% VRAM 90%"}},
+		{"one GPU, default width (25)", oneGPU, 25, []string{"L10 C9% M37% D 残136G", "GPU 21% VRAM 90%"}},
+		{"two GPUs, full (38)", twoGPUs, 38, []string{"LOAD 10 CPU 9% MEM 37% DISK 残136G", "GPU 98%/0% VRAM 82%/96%"}},
+		{"two GPUs, compact one GPU row (28)", twoGPUs, 28, []string{"L10 C9% M37% D 残136G", "GPU 98%/0% VRAM 82%/96%"}},
+		{"two GPUs, default width (25)", twoGPUs, 25, []string{"L10 C9% M37% D 残136G", "GPU 98%/0%", "VRAM 82%/96%"}},
+		{"four GPUs (17)", fourGPUs, 17, []string{"L10 C9% M37%", "D 残136G", "GPU avg 49%", "VRAM avg 89%"}},
 	} {
 		if got := resourceTexts(tc.r.rows(tc.width, maxResourceRows)); !slices.Equal(got, tc.want) {
 			t.Errorf("%s (%d columns):\n got %q\nwant %q", tc.name, tc.width, got, tc.want)
 		}
 	}
-	if got := resourceTexts(twoGPUs.rows(25, 1)); !slices.Equal(got, []string{"CPU 9% MEM 37%"}) {
+	if got := resourceTexts(twoGPUs.rows(25, 1)); !slices.Equal(got, []string{"L10 C9% M37% D 残136G"}) {
 		t.Errorf("one row kept %q, want the first numbers", got)
 	}
 }
 
-// A number that grows from one digit to three moves nothing.
+func TestLoadResourceValues(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		load        *float64
+		stale       bool
+		wantFull    string
+		wantCompact string
+	}{
+		{"nil", nil, false, "LOAD --", "L--"},
+		{"zero", loadVal(0), false, "LOAD 0", "L0"},
+		{"round up", loadVal(9.6), false, "LOAD 10", "L10"},
+		{"three digits", loadVal(169), false, "LOAD 169", "L169"},
+		{"clamped at 999", loadVal(1200), false, "LOAD 999", "L999"},
+		{"stale", loadVal(169), true, "LOAD --", "L--"},
+	} {
+		r := &MachineResources{Report: machinestat.Report{Load: tc.load, CPU: pct(80), Memory: pct(100), Disk: diskFree(28)}, Stale: tc.stale}
+		fullItem := r.baseItems(38)[0]
+		compactItem := r.baseItems(25)[0]
+		if fullItem.values[0].warn || compactItem.values[0].warn {
+			t.Errorf("%s: load should never be warned", tc.name)
+		}
+		if got := fullItem.label + fullItem.values[0].text; got != tc.wantFull {
+			t.Errorf("%s full = %q, want %q", tc.name, got, tc.wantFull)
+		}
+		if got := compactItem.label + compactItem.values[0].text; got != tc.wantCompact {
+			t.Errorf("%s compact = %q, want %q", tc.name, got, tc.wantCompact)
+		}
+	}
+}
+
+// A number that grows from one digit to three moves nothing and never flips labels.
 func TestMachineResourceRowsKeepTheirPlaces(t *testing.T) {
-	report := func(n int, free uint64) *MachineResources {
-		return &MachineResources{Report: machinestat.Report{CPU: pct(n), Memory: pct(n), Disk: diskFree(free),
+	report := func(load float64, n int, free uint64) *MachineResources {
+		return &MachineResources{Report: machinestat.Report{Load: loadVal(load), CPU: pct(n), Memory: pct(n), Disk: diskFree(free),
 			GPUs: []machinestat.GPU{{Use: pct(n), Memory: pct(n)}, {Use: pct(n), Memory: pct(n)}}}}
 	}
-	places := func(r *MachineResources, width int) (out [][]int) {
+	type slotPlace struct {
+		x     int
+		label string
+	}
+	places := func(r *MachineResources, width int) (out [][]slotPlace) {
 		for _, row := range r.rows(width, maxResourceRows) {
-			var at []int
+			var at []slotPlace
 			x := 0
 			for _, item := range row.items {
-				at = append(at, x)
+				at = append(at, slotPlace{x, item.label})
 				x += item.slot + 1
 			}
 			if x-1 > width {
@@ -91,7 +134,7 @@ func TestMachineResourceRowsKeepTheirPlaces(t *testing.T) {
 		return out
 	}
 	for width := 1; width <= 70; width++ {
-		low, high, unknown := places(report(0, 0), width), places(report(100, 999), width), report(100, 999)
+		low, high, unknown := places(report(0, 0, 0), width), places(report(1200, 100, 999), width), report(1200, 100, 999)
 		unknown.Stale = true
 		if !slices.EqualFunc(low, high, slices.Equal) || !slices.EqualFunc(low, places(unknown, width), slices.Equal) {
 			t.Fatalf("width %d: the numbers moved between %v and %v", width, low, high)
@@ -103,21 +146,25 @@ func TestUnknownMachineResourcesShowNoNumbers(t *testing.T) {
 	r := resourcesFixture()
 	r.GPUs = []machinestat.GPU{{Use: pct(21), Memory: pct(90)}}
 	r.Stale = true
-	want := []string{"CPU -- MEM -- DISK --", "GPU -- VRAM --"}
-	if got := resourceTexts(r.rows(30, maxResourceRows)); !slices.Equal(got, want) {
-		t.Errorf("stale report = %q, want %q", got, want)
+	if got, want := resourceTexts(r.rows(38, maxResourceRows)), []string{"LOAD -- CPU -- MEM -- DISK --", "GPU -- VRAM --"}; !slices.Equal(got, want) {
+		t.Errorf("stale report (full) = %q, want %q", got, want)
 	}
-	r.Stale, r.CPU, r.GPUs[0].Use = false, nil, nil
-	want = []string{"CPU -- MEM 37% DISK 136G空", "GPU -- VRAM 90%"}
-	if got := resourceTexts(r.rows(30, maxResourceRows)); !slices.Equal(got, want) {
-		t.Errorf("partly measured report = %q, want %q", got, want)
+	if got, want := resourceTexts(r.rows(25, maxResourceRows)), []string{"L-- C-- M-- D --", "GPU -- VRAM --"}; !slices.Equal(got, want) {
+		t.Errorf("stale report (compact) = %q, want %q", got, want)
+	}
+	r.Stale, r.Load, r.CPU, r.GPUs[0].Use = false, nil, nil, nil
+	if got, want := resourceTexts(r.rows(38, maxResourceRows)), []string{"LOAD -- CPU -- MEM 37% DISK 残136G", "GPU -- VRAM 90%"}; !slices.Equal(got, want) {
+		t.Errorf("partly measured report (full) = %q, want %q", got, want)
+	}
+	if got, want := resourceTexts(r.rows(25, maxResourceRows)), []string{"L-- C-- M37% D 残136G", "GPU -- VRAM 90%"}; !slices.Equal(got, want) {
+		t.Errorf("partly measured report (compact) = %q, want %q", got, want)
 	}
 	script := &MachineResources{Report: machinestat.Report{Script: []string{"queue 3"}}, Stale: true}
-	if got := resourceTexts(script.rows(30, maxResourceRows)); strings.Contains(strings.Join(got, ""), "queue") {
+	if got := resourceTexts(script.rows(38, maxResourceRows)); strings.Contains(strings.Join(got, ""), "queue") {
 		t.Errorf("an old script line is still shown: %q", got)
 	}
 	r.Off = true
-	if got := r.rows(30, maxResourceRows); got != nil {
+	if got := r.rows(38, maxResourceRows); got != nil {
 		t.Errorf("a machine that turned them off shows %q", resourceTexts(got))
 	}
 }
@@ -134,8 +181,8 @@ func TestBusyGPUIsMarkedAlone(t *testing.T) {
 func TestFormatFree(t *testing.T) {
 	const gib = uint64(1) << 30
 	for free, want := range map[uint64]string{
-		0: "0.0G空", 9 * gib: "9.0G空", 10 * gib: "10G空", 136 * gib: "136G空", 999 * gib: "999G空",
-		1000 * gib: "1.0T空", 1800 * gib: "1.8T空", 20480 * gib: "20T空",
+		0: "残0.0G", 9 * gib: "残9.0G", 10 * gib: "残10G", 136 * gib: "残136G", 999 * gib: "残999G",
+		1000 * gib: "残1.0T", 1800 * gib: "残1.8T", 20480 * gib: "残20T",
 	} {
 		if got := formatFree(free); got != want {
 			t.Errorf("formatFree(%d) = %q, want %q", free, got, want)
@@ -146,9 +193,9 @@ func TestFormatFree(t *testing.T) {
 // The rows sit under each machine's heading in both styles and at every
 // width, act as the heading when clicked, and are not keyboard stops.
 func TestMachineResourcesUnderHeadings(t *testing.T) {
-	number := regexp.MustCompile(`(CPU|MEM|DISK|GPU|VRAM) [0-9]`)
+	number := regexp.MustCompile(`(LOAD|CPU|MEM|DISK|GPU|VRAM) (残)?[0-9]|(L|C|M)[0-9]|D 残[0-9]`)
 	for _, style := range []string{config.MachineSidebarRules, config.MachineSidebarBands} {
-		for _, width := range []int{12, 18, 26, 32, 60} {
+		for _, width := range []int{12, 18, 25, 26, 38, 39, 60} {
 			in, m := machineSidebarBalanceInput(t, width)
 			in.SidebarConfig.UI.MachineSidebarStyle = style
 			in.State.SidebarMin = 1
@@ -156,8 +203,10 @@ func TestMachineResourcesUnderHeadings(t *testing.T) {
 			bare.Groups = slices.Clone(m.Groups)
 			stops := bare.KeyboardStops(in)
 			m.Groups[0].Resources = resourcesFixture()
-			m.Groups[1].Resources = resourcesFixture()
-			m.Groups[1].Resources.GPUs = []machinestat.GPU{{Use: pct(98), Memory: pct(82)}, {Use: pct(0), Memory: pct(96)}}
+			m.Groups[1].Resources = &MachineResources{Report: machinestat.Report{
+				Load: loadVal(169), CPU: pct(80), Memory: pct(100), Disk: diskFree(28),
+				GPUs: []machinestat.GPU{{Use: pct(98), Memory: pct(82)}, {Use: pct(0), Memory: pct(96)}},
+			}}
 			if got := m.KeyboardStops(in); !slices.Equal(got, stops) {
 				t.Errorf("%s %d: keyboard stops changed", style, width)
 			}
@@ -186,7 +235,21 @@ func TestMachineResourcesUnderHeadings(t *testing.T) {
 					headings[hit.Machine] = hit.Rect.Y
 				}
 			}
-			for id, labels := range map[string][]string{"local": {"CPU 9%", "MEM 37%", "DISK 136G空"}, "online": {"CPU 9%", "MEM 37%", "DISK 136G空", "GPU 98%/0%"}} {
+			// area.W = width - 1: >= 38 uses full labels, < 38 uses compact labels for all machines.
+			full := width-1 >= 38
+			var want map[string][]string
+			if full {
+				want = map[string][]string{
+					"local":  {"LOAD 10", "CPU 9%", "MEM 37%", "DISK 残136G"},
+					"online": {"LOAD 169", "CPU 80%", "MEM 100%", "DISK 残28G", "GPU 98%/0%"},
+				}
+			} else {
+				want = map[string][]string{
+					"local":  {"L10", "C9%", "M37%", "D 残136G"},
+					"online": {"L169", "C80%", "M100%", "D 残28G", "GPU 98%/0%"},
+				}
+			}
+			for id, labels := range want {
 				all := strings.Join(rows[id], "\n")
 				for _, label := range labels {
 					if width == 12 && strings.HasPrefix(label, "GPU") {
@@ -196,6 +259,12 @@ func TestMachineResourcesUnderHeadings(t *testing.T) {
 						t.Errorf("%s %d: %s has no %q in\n%s", style, width, id, label, all)
 					}
 				}
+			}
+			if width == 26 && len(rows["local"]) != 1 {
+				t.Errorf("%s default width 26: local took %d rows (%q), want 1 compact row", style, len(rows["local"]), rows["local"])
+			}
+			if width == 25 && len(rows["local"]) != 2 {
+				t.Errorf("%s width 25 (area 24): local took %d rows (%q), want 2 compact rows", style, len(rows["local"]), rows["local"])
 			}
 			if len(rows["offline"])+len(rows["connecting"]) != 0 {
 				t.Errorf("%s %d: a machine without a connection shows numbers", style, width)
@@ -229,7 +298,7 @@ func TestMachineResourcesLeaveRoomForSpaces(t *testing.T) {
 // The machines are asked to measure exactly when their rows are drawn.
 func TestRoomForResourcesMatchesTheLayout(t *testing.T) {
 	seen := map[bool]int{}
-	for _, width := range []int{2, 5, 8, 9, 12, 18, 26, 60} {
+	for _, width := range []int{2, 3, 4, 5, 7, 8, 9, 12, 18, 25, 26, 38, 39, 40, 60} {
 		in, m := machineSidebarBalanceInput(t, width)
 		in.State.SidebarMin = 1
 		for i := range m.Groups[:3] {
@@ -253,6 +322,7 @@ func TestRoomForResourcesMatchesTheLayout(t *testing.T) {
 // With rules, a machine's numbers belong to its heading: they sit between the
 // name and the line below it (owner, 2026-12-26: they were below the line).
 func TestMachineResourcesAreAboveTheRule(t *testing.T) {
+	numbersLine := regexp.MustCompile(`^ *(LOAD |CPU |MEM |DISK |L([0-9]|--)|C([0-9]|--)|M([0-9]|--)|D )`)
 	for _, hq := range []bool{false, true} {
 		for _, width := range []int{12, 26, 40} {
 			in, m := machineSidebarBalanceInput(t, width)
@@ -271,7 +341,7 @@ func TestMachineResourcesAreAboveTheRule(t *testing.T) {
 				if strings.Trim(line, "─") == "" {
 					return "rule"
 				}
-				if regexp.MustCompile(`^ *(CPU|MEM|DISK) `).MatchString(line) {
+				if numbersLine.MatchString(line) {
 					return "numbers"
 				}
 				return "other"

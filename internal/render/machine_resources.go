@@ -2,6 +2,7 @@ package render
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 
 	uv "github.com/charmbracelet/ultraviolet"
@@ -81,15 +82,23 @@ func (m *MachineSidebar) HasRoomForResources(s *model.AppState) bool {
 		}
 	}
 	// layoutResources gives each machine one row before it gives up.
-	return max(1, machines) <= area.H/3 && len(flowResources((&MachineResources{}).baseItems(), area.W)) > 0
+	return max(1, machines) <= area.H/3 && len(flowResources((&MachineResources{}).baseItems(area.W), area.W)) > 0
 }
 
 // resourceIndent sets the numbers off from the heading unless that costs a
-// row. It is the same for every machine, so the columns line up.
+// row or forces the short labels. It is the same for every machine, so the
+// columns line up.
 func resourceIndent(width int) int {
 	const indent = 2
-	base := (&MachineResources{}).baseItems()
-	wide, narrow := flowResources(base, width), flowResources(base, width-indent)
+	if width <= indent {
+		return 0
+	}
+	var zero MachineResources
+	wideBase, narrowBase := zero.baseItems(width), zero.baseItems(width-indent)
+	if wideBase[0].label != narrowBase[0].label {
+		return 0
+	}
+	wide, narrow := flowResources(wideBase, width), flowResources(narrowBase, width-indent)
 	if len(wide) != len(narrow) || countResources(wide) != countResources(narrow) {
 		return 0
 	}
@@ -104,8 +113,8 @@ func countResources(rows []resourceRow) int {
 	return n
 }
 
-// rows lists the machine's rows, the most useful numbers first: CPU, MEM and
-// DISK, then GPU and VRAM. What does not fit in limit rows is left out.
+// rows lists the machine's rows, the most useful numbers first: LOAD, CPU,
+// MEM and DISK, then GPU and VRAM. What does not fit in limit rows is left out.
 func (r *MachineResources) rows(width, limit int) []resourceRow {
 	if r == nil || r.Off || width <= 0 {
 		return nil
@@ -116,7 +125,7 @@ func (r *MachineResources) rows(width, limit int) []resourceRow {
 			rows = append(rows, resourceRow{script: line})
 		}
 	} else {
-		base, gpus := r.baseItems(), r.gpuItems(width)
+		base, gpus := r.baseItems(width), r.gpuItems(width)
 		rows = flowResources(append(base[:len(base):len(base)], gpus...), width)
 		if len(rows) > 1 {
 			// The GPUs start their own row unless everything fits in one.
@@ -126,17 +135,47 @@ func (r *MachineResources) rows(width, limit int) []resourceRow {
 	return rows[:min(len(rows), limit)]
 }
 
-func (r *MachineResources) baseItems() []resourceItem {
+func (r *MachineResources) baseItems(width int) []resourceItem {
+	full := []resourceItem{r.loadItem("LOAD "), r.percentItem("CPU ", r.CPU), r.percentItem("MEM ", r.Memory), r.diskItem("DISK ")}
+	if slotsWidth(full) <= width {
+		return full
+	}
+	return []resourceItem{r.loadItem("L"), r.percentItem("C", r.CPU), r.percentItem("M", r.Memory), r.diskItem("D ")}
+}
+
+func slotsWidth(items []resourceItem) int {
+	if len(items) == 0 {
+		return 0
+	}
+	w := len(items) - 1
+	for _, item := range items {
+		w += item.slot
+	}
+	return w
+}
+
+func (r *MachineResources) loadItem(label string) resourceItem {
+	value := unknownResource
+	if r.Load != nil && !r.Stale && !math.IsNaN(*r.Load) && !math.IsInf(*r.Load, 0) && *r.Load >= 0 {
+		n := 999
+		if *r.Load < 999 {
+			n = int(math.Round(*r.Load))
+		}
+		value = resourceValue{text: strconv.Itoa(n)}
+	}
+	return resourceItem{label, []resourceValue{value}, len(label) + len("999")}
+}
+
+func (r *MachineResources) diskItem(label string) resourceItem {
 	free := unknownResource
 	if d := r.Disk; d != nil && !r.Stale {
 		free = resourceValue{formatFree(d.Free), d.Free < d.Total/20}
 	}
-	disk := resourceItem{"DISK", []resourceValue{free}, len("DISK ") + len("999G") + ansi.StringWidth(freeSuffix)}
-	return []resourceItem{r.percentItem("CPU", r.CPU), r.percentItem("MEM", r.Memory), disk}
+	return resourceItem{label, []resourceValue{free}, len(label) + ansi.StringWidth(freePrefix) + len("999G")}
 }
 
 func (r *MachineResources) percentItem(label string, values ...*int) resourceItem {
-	item := resourceItem{label: label, slot: len(label) + len(values)*len(" 100%")}
+	item := resourceItem{label: label, slot: len(label) + len(values)*len("100%") + max(0, len(values)-1)}
 	for _, v := range values {
 		value := unknownResource
 		if v != nil && !r.Stale {
@@ -157,9 +196,9 @@ func (r *MachineResources) gpuItems(width int) []resourceItem {
 	for _, g := range r.GPUs {
 		use, memory = append(use, g.Use), append(memory, g.Memory)
 	}
-	items := []resourceItem{r.percentItem("GPU", use...), r.percentItem("VRAM", memory...)}
+	items := []resourceItem{r.percentItem("GPU ", use...), r.percentItem("VRAM ", memory...)}
 	if len(r.GPUs) > 1 && items[1].slot > width {
-		items = []resourceItem{r.percentItem("GPU avg", average(use)), r.percentItem("VRAM avg", average(memory))}
+		items = []resourceItem{r.percentItem("GPU avg ", average(use)), r.percentItem("VRAM avg ", average(memory))}
 	}
 	return items
 }
@@ -176,19 +215,19 @@ func average(values []*int) *int {
 	return &mean
 }
 
-const freeSuffix = "空"
+const freePrefix = "残"
 
 func formatFree(bytes uint64) string {
 	const gib = 1 << 30
 	switch free := float64(bytes) / gib; {
 	case free < 9.95:
-		return fmt.Sprintf("%.1fG", free) + freeSuffix
+		return fmt.Sprintf("%s%.1fG", freePrefix, free)
 	case free < 999.5:
-		return fmt.Sprintf("%.0fG", free) + freeSuffix
+		return fmt.Sprintf("%s%.0fG", freePrefix, free)
 	case free < 9.95*1024:
-		return fmt.Sprintf("%.1fT", free/1024) + freeSuffix
+		return fmt.Sprintf("%s%.1fT", freePrefix, free/1024)
 	default:
-		return fmt.Sprintf("%.0fT", free/1024) + freeSuffix
+		return fmt.Sprintf("%s%.0fT", freePrefix, free/1024)
 	}
 }
 
@@ -221,7 +260,7 @@ func (r *resourceRow) draw(f *Frame, x, y, width int) {
 	}
 	for _, item := range r.items {
 		dim := uv.Style{Fg: f.Palette.Dim}
-		at := f.Text(x, y, item.label+" ", dim, end)
+		at := f.Text(x, y, item.label, dim, end)
 		for i, value := range item.values {
 			if i > 0 {
 				at = f.Text(at, y, "/", dim, end)

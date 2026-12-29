@@ -142,19 +142,25 @@ struct PhotoPickerSheet: UIViewControllerRepresentable {
         PhotoPickerCoordinator(onFinish: onFinish)
     }
 
-    func makeUIViewController(context: Context) -> PHPickerViewController {
+    /// 選ぶ画面の設定。判断待ちの添付だけ、撮影場所と説明文を除いて受け取る（PC の画面へ送る物は、元のまま送る用途なので除かない）
+    static func configuration(for kind: PickKind) -> PHPickerConfiguration {
         var config = PHPickerConfiguration()
         switch kind {
         case .attachmentPhotos(let limit):
             config.filter = .images
             config.selectionLimit = limit
             config.preferredAssetRepresentationMode = .compatible
+            config.metadataOptions = [.removeLocation, .removeCaptions]
         default:
             config.filter = .any(of: [.images, .videos])
             config.selectionLimit = 1
             config.preferredAssetRepresentationMode = .current
         }
-        let picker = PHPickerViewController(configuration: config)
+        return config
+    }
+
+    func makeUIViewController(context: Context) -> PHPickerViewController {
+        let picker = PHPickerViewController(configuration: Self.configuration(for: kind))
         picker.delegate = context.coordinator
         return picker
     }

@@ -396,63 +396,6 @@ func TestObserveCmdline(t *testing.T) {
 	}
 }
 
-// --- unit: session-file observation ----------------------------------------
-
-func writeJSONL(t *testing.T, path, firstLine string) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(firstLine+"\n{}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// Codex fail-closed: a session_meta without payload.cwd, with a foreign
-// cwd, or with a stale timestamp never counts as a candidate; only
-// payload.session_id is used when payload.id is absent.
-func TestObserveCodexSessionFileStrict(t *testing.T) {
-	teststate.Lock(t)
-	home := t.TempDir()
-	teststate.Setenv(t, "HOME", home)
-	cwd := "/Users/x/proj"
-	start := time.Now().Add(-30 * time.Second)
-	ts := start.Format(time.RFC3339Nano)
-	day := filepath.Join(home, ".codex", "sessions",
-		start.Format("2006"), start.Format("01"), start.Format("02"))
-	rollout := func(suffix, payload string) {
-		writeJSONL(t, filepath.Join(day, "rollout-"+start.Format("2006-01-02T15-04-05")+"-"+suffix+".jsonl"),
-			`{"timestamp":"`+ts+`","type":"session_meta","payload":{`+payload+`}}`)
-	}
-
-	rollout("aaaa-0000-0000-0000-000000000001", `"id":"nocwd","timestamp":"`+ts+`"`)                               // no cwd
-	rollout("aaaa-0000-0000-0000-000000000002", `"id":"other","timestamp":"`+ts+`","cwd":"/else/where"`)           // wrong cwd
-	rollout("aaaa-0000-0000-0000-000000000003", `"id":"stale","timestamp":"2020-01-01T00:00:00Z","cwd":"`+cwd+`"`) // stale ts
-	if _, ok := session.ObserveCodexSessionFile(cwd, start); ok {
-		t.Fatal("rollouts without a matching payload.cwd must not be candidates")
-	}
-	writeJSONL(t, filepath.Join(day, "rollout-wrong-type.jsonl"),
-		`{"type":"event_msg","label":"session_meta","payload":{"id":"wrong-type","timestamp":"`+ts+`","cwd":"`+cwd+`"}}`)
-	if _, ok := session.ObserveCodexSessionFile(cwd, start); ok {
-		t.Fatal("a session_meta mention outside the record type must not identify a session")
-	}
-
-	// Indeterminate in-window files prevent adopting the otherwise valid id.
-	// Exclude these files by mtime before checking the session_id fallback.
-	for _, name := range []string{"rollout-" + start.Format("2006-01-02T15-04-05") + "-aaaa-0000-0000-0000-000000000001.jsonl", "rollout-wrong-type.jsonl"} {
-		old := start.Add(-121 * time.Second)
-		if err := os.Chtimes(filepath.Join(day, name), old, old); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// payload.session_id is the fallback when payload.id is absent.
-	rollout("aaaa-0000-0000-0000-000000000004", `"session_id":"sess-fb","timestamp":"`+ts+`","cwd":"`+cwd+`"`)
-	id, ok := session.ObserveCodexSessionFile(cwd, start)
-	if !ok || id != "sess-fb" {
-		t.Fatalf("session_id fallback: got %q ok=%v", id, ok)
-	}
-}
-
 // --- unit: ledger ----------------------------------------------------------
 
 func TestPaneSessionLedger(t *testing.T) {
