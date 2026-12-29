@@ -21,6 +21,6 @@ extension View {
 }
 
 extension Color {
-    /// 緑（AccentColor）の地の上の文字。緑は明るさが明暗で変わらないので、黒（対比約15.6:1）を両方で使う（白は明るい表示で約1.3:1で読めない）
-    static let onAccent = Color.black
+    /// 緑（AccentColor）の地の上の文字。明るい表示は白、暗い表示は黒（OnAccent の色。明るい表示の緑 #006B36 には白が約6.6:1、暗い表示の緑 #33FF66 には黒が約15.6:1）
+    static let onAccent = Color("OnAccent")
 }
