@@ -15,8 +15,8 @@ struct SettingsView: View {
     @Environment(\.openURL) private var openURL
     @FocusState private var linkFocused: Bool   // 接続情報の欄
     @AccessibilityFocusState private var reasonFocused: Bool   // 失敗して一覧へ戻った時の理由（読み上げの焦点）
-    /// 貼り付けの照合から一覧へ戻った時の印（その時は、前の QR の理由へ送らない）
-    @State private var returnedFromPaste = false
+    /// 一覧の出し直し（表示）で、失敗の理由へ送るか。貼り付けの照合へ入った後は送らず、登録の他の段から戻った時だけ送り直す（表から戻っても、動かさない）
+    @State private var revealOnAppear = true
     /// 次の段（キーの使い方）を出しているか。登録が始まると閉じる（根の登録の画面を隠さないため）
     @State private var keyGuideShown = false
 
@@ -49,39 +49,50 @@ struct SettingsView: View {
         // 前面へ戻ると描き直し、鍵の1行を読み直す（設定アプリで Face ID を登録して戻った時のため）
         let _ = scenePhase
         NavigationStack {
-            switch stage {
-            case .form:
-                formContent
-            case .scanning:
-                QRScannerSheet(controller: qrPreview?.previewController)
-                    .navigationTitle("QR を読み取る")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { cancelItem("やめる", id: "pairing.cancel") { pairing.cancel() } }
-            case .confirmQR(let name, let fingerprint):
-                PairingCheck(title: "この PC を登録しますか？", name: name, fingerprint: fingerprint,
-                             note: "PC の端末に出ている名前と指紋が同じか確かめてください。",
-                             confirmTitle: "登録する", confirmID: "pairing.confirm", onConfirm: { pairing.confirmPC() },
-                             clock: clock)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { cancelItem("やめる", id: "pairing.cancel") { pairing.cancel() } }
-            case .progress:
-                PairingView(pairing: pairing)
-                    .navigationTitle("PC と登録")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { cancelItem("やめる", id: "pairing.cancel") { pairing.cancel() } }
-            case .confirmPaste(let name, let fingerprint):
-                PairingCheck(title: "\(name) を追加しますか？", name: name, fingerprint: fingerprint,
-                             note: "PC 側に出た指紋と同じか確かめてください。",
-                             confirmTitle: "追加する", confirmID: "pairing.confirm", onConfirm: { settings.confirmPasted() },
-                             clock: clock)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { cancelItem("いいえ", id: "pairing.pasteCancel") { settings.cancelPasted() } }
+            // 次の段（キーの使い方）は、根の中身（段階で替わる）の外に付ける。登録が始まって根が替わっても、次の段の印は残り、登録が始まると閉じる
+            Group {
+                switch stage {
+                case .form:
+                    formContent
+                case .scanning:
+                    QRScannerSheet(controller: qrPreview?.previewController)
+                        .navigationTitle("QR を読み取る")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar { cancelItem("やめる", id: "pairing.cancel") { pairing.cancel() } }
+                case .confirmQR(let name, let fingerprint):
+                    PairingCheck(title: "この PC を登録しますか？", name: name, fingerprint: fingerprint,
+                                 note: "PC の端末に出ている名前と指紋が同じか確かめてください。",
+                                 confirmTitle: "登録する", confirmID: "pairing.confirm", onConfirm: { pairing.confirmPC() },
+                                 clock: clock)
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar { cancelItem("やめる", id: "pairing.cancel") { pairing.cancel() } }
+                case .progress:
+                    PairingView(pairing: pairing)
+                        .navigationTitle("PC と登録")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar { cancelItem("やめる", id: "pairing.cancel") { pairing.cancel() } }
+                case .confirmPaste(let name, let fingerprint):
+                    PairingCheck(title: "\(name) を追加しますか？", name: name, fingerprint: fingerprint,
+                                 note: "PC 側に出た指紋と同じか確かめてください。",
+                                 confirmTitle: "追加する", confirmID: "pairing.confirm", onConfirm: { settings.confirmPasted() },
+                                 clock: clock)
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar { cancelItem("いいえ", id: "pairing.pasteCancel") { settings.cancelPasted() } }
+                }
+            }
+            .navigationDestination(isPresented: .presented({ keyGuideShown }, closed: { keyGuideShown = false })) {
+                KeyGuideView()
             }
         }
-        // 貼り付けの照合から一覧へ戻った印（一覧の出し直しより先に、段階の変わりを受ける）
-        .onChange(of: stage) { old, _ in
-            if case .confirmPaste = old { returnedFromPaste = true }
+        // 貼り付けの照合へ入ったら、次の一覧の出し直しで理由へ送らない。登録の他の段へ入ったら、戻った時は送り直す
+        .onChange(of: stage) { _, next in
+            switch next {
+            case .form: break
+            case .confirmPaste: revealOnAppear = false
+            default: revealOnAppear = true
+            }
         }
+        .onChange(of: pairing.inProgress) { _, on in if on { keyGuideShown = false } }   // 登録が始まったら、次の段は閉じる（根の登録の画面を隠さない）
         // 登録の途中（PC の確認・6桁・貼り付けの照合）は、払っても閉じない
         .interactiveDismissDisabled(pairing.inProgress || isConfirmingPaste)
         .onDisappear { settings.cancelRegenerate() }   // 閉じた後に、確認の印を残さない（次に開いた時に出てしまう）
@@ -143,6 +154,7 @@ struct SettingsView: View {
                 HStack {
                     Button { settings.stepFont(by: -1) } label: { Text("−").borderedTouchLabel() }
                         .buttonStyle(.bordered)
+                        .disabled(settings.terminalFontSize <= TerminalGeometry.minFont)   // 7 のときは押せない（読み上げでも無効と分かる）
                         .accessibilityLabel("文字を小さく")
                         .accessibilityIdentifier("settings.fontSmaller")
                     Text(String(format: "%g pt", settings.terminalFontSize))
@@ -151,11 +163,15 @@ struct SettingsView: View {
                         .background(TestMark(id: "mark.settings.fontValue", text: String(format: "%g pt", settings.terminalFontSize)))
                     Button { settings.stepFont(by: 1) } label: { Text("＋").borderedTouchLabel() }
                         .buttonStyle(.bordered)
+                        .disabled(settings.terminalFontSize >= TerminalGeometry.maxFont)   // 28 のときは押せない
                         .accessibilityLabel("文字を大きく")
                         .accessibilityIdentifier("settings.fontLarger")
                 }
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }   // 区切り線の頭を、行の左にそろえる
                 Button { settings.resetFont() } label: { Text("標準に戻す").borderedTouchLabel() }
                     .buttonStyle(.bordered)
+                    .disabled(settings.terminalFontSize == 13)   // 既定のときは、押しても変わらない
+                    .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                     .accessibilityIdentifier("settings.fontReset")
                 Text("$ ls -la  見本")
                     .accessibilityHidden(true)
@@ -176,6 +192,8 @@ struct SettingsView: View {
                     .background(TestMark(id: "mark.settings.keyGuideLink"))
                 }
                 .foregroundStyle(.primary)
+                .disabled(pairing.inProgress)   // 登録の準備中は開かない（準備が終わった時に閉じる通知が出ないため）
+                .accessibilityHint("キーの操作一覧を開きます")
                 .accessibilityIdentifier("settings.keyGuideLink")
             }
             Section("鍵の管理") {
@@ -185,11 +203,11 @@ struct SettingsView: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
-        .navigationDestination(isPresented: $keyGuideShown) { KeyGuideView() }
-        .onChange(of: pairing.inProgress) { _, on in if on { keyGuideShown = false } }
         .onAppear {
-            // 失敗して一覧へ戻ったら、理由まで送る（一覧は先頭から作り直されるため）。貼り付けの照合から戻った時は、送らない（前の QR の理由を出さない）
-            if returnedFromPaste { returnedFromPaste = false } else { revealReason(proxy) }
+            // 失敗して一覧へ戻ったら、理由まで送る（一覧は先頭から作り直されるため）。表から戻った時や、貼り付けの照合から戻った時は、送らない（前の理由・今の一覧の位置を動かさない）
+            guard revealOnAppear else { return }
+            revealOnAppear = false
+            revealReason(proxy)
         }
         .navigationTitle("設定")
         .navigationBarTitleDisplayMode(.inline)

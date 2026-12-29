@@ -19,6 +19,7 @@ struct KeyGuideView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("settings.keyGuide.\(index)")   // 試験が、読み上げの要素のラベルを表と照らす
                 .background(TestMark(id: "mark.settings.keyGuide.\(index)", text: "\(row.keys)｜\(row.action)"))
             }
         }
