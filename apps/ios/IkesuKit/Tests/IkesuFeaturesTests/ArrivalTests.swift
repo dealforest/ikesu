@@ -171,8 +171,8 @@ final class ArrivalTests: XCTestCase {
         let (app, _, a) = try await baselineA()
         try await deliver(a, app, [(id: "x1", notify: nil), (id: "x2", notify: nil)])   // 知らせ: x2
         let serial = try XCTUnwrap(app.ui.arrival?.serial)
-        // 新しい知らせを出さずに、一覧を「x3 だけ（知らせない）」にする。x2 は消える
-        try await deliver(a, app, [(id: "x1", notify: nil), (id: "x3", notify: false)])
+        // 新しい知らせを出さずに、一覧を「x3 だけ（知らせない）」にする。x2 は消える（ベルの件数は1になる）
+        try await deliver(a, app, [(id: "x3", notify: false)])
         XCTAssertEqual(app.ui.arrival?.serial, serial, "前提: 知らせは替わっていない")
         let panel = DecisionsPanelModel(app: app)
         panel.openFromArrival(serial: serial, blocked: false)
@@ -210,5 +210,36 @@ final class ArrivalTests: XCTestCase {
         XCTAssertNotNil(app.ui.arrival, "前提: 知らせが出ている")
         app.setDecisionsShown(true, byUser: false)   // 近道・通知から開く
         XCTAssertNil(app.ui.arrival, "外から一覧を開いた時は、知らせを消す（行も消える）")
+    }
+
+    // MARK: 一時の知らせと同時に来た時（知らせが消えてから5秒）
+
+    /// 知らせが出ている間、押せる知らせの5秒は数えない（最初の5秒が知らせの中で終わっても、消えない）。知らせが消えてから5秒で消える
+    @MainActor func testArrivalClockPausesWhileAToastIsUp() async throws {
+        let (app, w, a) = try await baselineA()
+        try await deliver(a, app, [(id: "x1", notify: nil), (id: "x2", notify: nil)])   // 押せる知らせは、時計 0 から5秒
+        w.clock.advance(by: .seconds(2))
+        app.showToast("一時の知らせ")   // 時計 2 から3秒（時計 5 に消える）
+        w.clock.advance(by: .seconds(3))   // 時計 5: 押せる知らせの元の5秒と、知らせが消える時が同じ
+        try await waitFor { app.ui.toast == nil }
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertNotNil(app.ui.arrival, "一時の知らせの間は数えない。知らせが消えてから5秒は残る")
+        w.clock.advance(by: .seconds(5))
+        try await waitFor { app.ui.arrival == nil }
+    }
+
+    /// 一時の知らせが出ている間に来た押せる知らせも、知らせが消えてから5秒を数える（出た時からは数えない）
+    @MainActor func testArrivalShownDuringAToastCountsFiveSecondsAfterTheToast() async throws {
+        let (app, w, a) = try await baselineA()
+        app.showToast("一時の知らせ")
+        try await deliver(a, app, [(id: "x1", notify: nil), (id: "x2", notify: nil)])
+        XCTAssertNotNil(app.ui.arrival, "前提: 知らせが出ている間に、押せる知らせが来た")
+        w.clock.advance(by: .seconds(3))   // 一時の知らせが消える
+        try await waitFor { app.ui.toast == nil }
+        w.clock.advance(by: .seconds(4))   // 消えてから4秒（出た時から数えていれば、もう消えている）
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertNotNil(app.ui.arrival, "押せる知らせは、一時の知らせが消えてから5秒残る")
+        w.clock.advance(by: .seconds(1))
+        try await waitFor { app.ui.arrival == nil }
     }
 }

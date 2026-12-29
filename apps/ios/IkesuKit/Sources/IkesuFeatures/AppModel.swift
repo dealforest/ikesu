@@ -207,11 +207,13 @@ import IkesuLink
         toastTask?.cancel()
         sinceToast = elapsedTime(deps.clock)
         let end = deadlineSleep(deps.clock, after: .seconds(3))   // 期限は、Task を作る前に決める（Task が走り出すまでの遅れを足さない）
+        pauseArrivalClock()   // 一時の知らせが出ている間は、押せる知らせの5秒を数えない（知らせが消えてから5秒）
         toastTask = Task { [weak self] in
             do { try await end() } catch { return }   // 取り消された（次の知らせ・裏へ回った）
             guard !Task.isCancelled else { return }   // 待ちが明けた後、走る前に取り消された（後の知らせを消さない）
             self?.ui.toast = nil
             self?.toastLines = []
+            self?.armArrivalClock()
         }
     }
 
@@ -221,6 +223,7 @@ import IkesuLink
         toastTask = nil
         toastLines = []
         ui.toast = nil
+        armArrivalClock()
     }
 
     /// 裏へ回った（Lifecycle が、いちばん始めに呼ぶ）: 知らせを消し、これからの知らせは覚える
@@ -278,13 +281,26 @@ import IkesuLink
     public func showArrival(source: String, id: String?, count: Int, heading: String) {
         arrivalCount += 1   // 消した後も戻さない（古い番号を使い回さない）
         ui.arrival = Arrival(serial: arrivalCount, source: source, id: id, count: count, heading: heading)
+        armArrivalClock()
+    }
+
+    /// 押せる知らせの5秒を、今の状態で作り直す（前の時計は取り消す）。一時の知らせが出ている間は、作らない（知らせが消えてから5秒）
+    private func armArrivalClock() {
         arrivalTask?.cancel()
+        arrivalTask = nil
+        guard ui.arrival != nil, ui.toast == nil else { return }
         let end = deadlineSleep(deps.clock, after: .seconds(5))
         arrivalTask = Task { [weak self] in
-            do { try await end() } catch { return }   // 取り消された（次の知らせ・消した）
+            do { try await end() } catch { return }   // 取り消された（次の知らせ・消した・一時の知らせが出た）
             guard !Task.isCancelled else { return }
             self?.dropArrival()
         }
+    }
+
+    /// 一時の知らせが出ている間の、押せる知らせの時計を止める（知らせが消えた時に armArrivalClock で作り直す）
+    private func pauseArrivalClock() {
+        arrivalTask?.cancel()
+        arrivalTask = nil
     }
 
     /// 新しい質問の知らせを消す（時計も取り消す）。裏へ回った時・片付け ②（その PC の分）・③・パネル・設定を開いた時・押した時に使う
