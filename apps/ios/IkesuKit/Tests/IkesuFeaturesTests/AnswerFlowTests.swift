@@ -1090,6 +1090,13 @@ final class AnswerFlowTests: XCTestCase {
         try await waitFor { detail.status == .failed("PC が拒否しました") }
         XCTAssertTrue(detail.draft.isBlank, "下書きは空のまま")
         XCTAssertNil(detail.answerStateNote, "下書きが無いので、「書いた内容は残っています」は出さない")
+        // 鍵が外れるのを待ち、新しい一覧で開き直した詳細で、失敗と（下書きが無い）文を見る
+        link2.emit(.message(ansSnapshot(["d1"])))
+        try await waitFor { !(panel.rows.first { $0.id == "A~d1" }?.locked ?? true) }
+        panel.open(id: "A~d1")
+        let reopened = try XCTUnwrap(panel.detail)
+        XCTAssertEqual(reopened.status, .failed("PC が拒否しました"))
+        XCTAssertNil(reopened.answerStateNote, "開き直した詳細: 下書きが無いので文は出さない")
     }
 
     /// 送信待ちの文は3つで替わる: 操作できる（送る列に積めなかっただけ）・つながっていて認証をやめた・切れている
@@ -1105,8 +1112,9 @@ final class AnswerFlowTests: XCTestCase {
         XCTAssertEqual(detail.answerStateNote, "送信を待っています", "操作できる時")
         try await ansDrop(link, app)
         XCTAssertEqual(detail.answerStateNote, "つながって認証すると、同じ回答を自動で送ります", "切れている時")
+        w.key.signing.setOutcome(.cancelled)   // 認証をやめた（断られた）まま、つなぎ直す
         let link2 = try await ansReconnect(app, w)
-        XCTAssertNotEqual(app.connections.sources["A"]?.auth, .operable, "前提: つながったが、まだ認証していない")
+        XCTAssertNotEqual(app.connections.sources["A"]?.auth, .operable, "前提: つながったが、認証はしていない")
         XCTAssertEqual(detail.answerStateNote, "顔・指紋で操作を再開すると、同じ回答を自動で送ります", "つながっているが操作できない時")
         _ = link2
     }

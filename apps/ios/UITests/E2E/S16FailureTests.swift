@@ -34,7 +34,7 @@ final class S16FailureTests: E2ECase {
         // 2: 中継を止める → 切れた知らせ（パネルの中）と、本文は残る
         let relayStopped = try f.bridge.run(["stop-relay"])
         XCTAssertEqual(relayStopped.rc, 0, "中継を止められない: \(relayStopped.err)")
-        XCTAssertTrue(waitToast(app, contains: "接続が切れました。つながったら、回答を送り直します", timeout: 20), "切れた知らせが出ない、または文が違う")
+        XCTAssertTrue(waitToast(app, contains: "接続が切れました。つながって認証すると、回答を送り直します", timeout: 20), "切れた知らせが出ない、または文が違う")
         XCTAssertTrue(bodyMarker("ikesu-s16", in: app).exists, "切れた時に本文が消えた")
 
         // 3: bridge を再開し、中継を起こす → つなぎ直した後に送り直され、「回答しました」になる。パネルは閉じる
