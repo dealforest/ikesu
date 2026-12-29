@@ -136,12 +136,8 @@ struct SettingsView: View {
             } header: {
                 Text("QR を読めない時")
             }
-            Section("鍵の管理") {
-                Button("鍵を作り直す", role: .destructive) { settings.askRegenerate() }
-                    .disabled(pairing.inProgress)   // 登録の確認やカメラの画面と、重ねて出さない
-                    .accessibilityIdentifier("settings.regenerateKey")
-            }
-            Section("文字の大きさ") {   // 見本だけに当てる。端末へは、設定を閉じた時に当てる（ScreenView の onDismiss）
+            Section("操作") {   // 端末の文字の大きさ → キーの使い方（次の段）。大きさは設定の中で変え、端末へは閉じた時に当てる
+                Text("端末の文字の大きさ")
                 HStack {
                     Button { settings.stepFont(by: -1) } label: { Text("−").borderedTouchLabel() }
                         .buttonStyle(.bordered)
@@ -149,6 +145,7 @@ struct SettingsView: View {
                         .accessibilityIdentifier("settings.fontSmaller")
                     Text(String(format: "%g pt", settings.terminalFontSize))
                         .frame(maxWidth: .infinity)
+                        .accessibilityLabel("\(Int(settings.terminalFontSize))ポイント")
                         .background(TestMark(id: "mark.settings.fontValue", text: String(format: "%g pt", settings.terminalFontSize)))
                     Button { settings.stepFont(by: 1) } label: { Text("＋").borderedTouchLabel() }
                         .buttonStyle(.bordered)
@@ -159,18 +156,22 @@ struct SettingsView: View {
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier("settings.fontReset")
                 Text("$ ls -la  見本")
+                    .accessibilityHidden(true)
                     .font(.system(size: settings.terminalFontSize, design: .monospaced))
                     .background(TestMark(id: "mark.settings.fontSample", text: String(format: "%g", settings.terminalFontSize)))
-            }
-            Section("キーの使い方") {   // 表は KeyGuide（値）。試験で、ExtraKeys と HardwareKeyMap の今の決まりと合うかを見る
-                ForEach(Array(KeyGuide.rows.enumerated()), id: \.offset) { index, row in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(row.keys).font(.body)
-                        Text(row.action).font(.footnote).foregroundStyle(.secondary)
-                    }
-                    .accessibilityElement(children: .combine)
-                    .background(TestMark(id: "mark.settings.keyGuide.\(index)", text: "\(row.keys)｜\(row.action)"))
+                NavigationLink {
+                    KeyGuideView()
+                } label: {
+                    Text("キーの使い方")
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .background(TestMark(id: "mark.settings.keyGuideLink"))
                 }
+                .accessibilityIdentifier("settings.keyGuideLink")
+            }
+            Section("鍵の管理") {
+                Button("鍵を作り直す", role: .destructive) { settings.askRegenerate() }
+                    .disabled(pairing.inProgress)   // 登録の確認やカメラの画面と、重ねて出さない
+                    .accessibilityIdentifier("settings.regenerateKey")
             }
         }
         .scrollDismissesKeyboard(.interactively)
