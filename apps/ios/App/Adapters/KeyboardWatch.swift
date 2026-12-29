@@ -17,13 +17,14 @@ import UIKit
     func start(center: NotificationCenter = .default, screenBounds: @escaping @MainActor () -> CGRect = KeyboardWatch.currentScreenBounds) {
         stop()
         self.center = center
-        let handler: (Notification) -> Void = { [weak self] note in
-            MainActor.assumeIsolated {
-                let frame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect) ?? .zero
-                let bounds = (note.object as? UIScreen)?.bounds ?? screenBounds()
-                // 別のアプリ（iPad の分割表示など）のキーボードは、この窓の入力ではない。値が無い時は、今までどおり自分の物とみなす
-                let local = (note.userInfo?[UIResponder.keyboardIsLocalUserInfoKey] as? Bool) ?? true
-                self?.onScreen = local && Self.isShown(frame: frame, in: bounds)
+        let handler: @Sendable (Notification) -> Void = { [weak self] note in
+            // 知らせの中身は、ここで値にして取り出す（知らせそのものは、画面の側へ渡さない）
+            let frame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect) ?? .zero
+            let screen = note.object as? UIScreen
+            // 別のアプリ（iPad の分割表示など）のキーボードは、この窓の入力ではない。値が無い時は、今までどおり自分の物とみなす
+            let local = (note.userInfo?[UIResponder.keyboardIsLocalUserInfoKey] as? Bool) ?? true
+            MainActor.assumeIsolated {   // 受け口は .main の列なので、いつも画面の側で動く
+                self?.onScreen = local && Self.isShown(frame: frame, in: screen?.bounds ?? screenBounds())
             }
         }
         tokens.append(center.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main, using: handler))
@@ -33,10 +34,10 @@ import UIKit
         })
     }
 
-    /// 今の窓の画面の大きさ（前面の窓のある場面。無ければ主の画面）
+    /// 今の窓の画面の大きさ（前面の窓のある場面。場面がまだ無ければ .zero = 「出ていない」になる）
     static func currentScreenBounds() -> CGRect {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        return (scenes.first { $0.activationState == .foregroundActive } ?? scenes.first)?.screen.bounds ?? UIScreen.main.bounds
+        return (scenes.first { $0.activationState == .foregroundActive } ?? scenes.first)?.screen.bounds ?? .zero
     }
 
     /// 知らせを受けるのをやめる（画面が消えた時）
