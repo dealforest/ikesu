@@ -554,6 +554,85 @@ private func pickerItem(_ id: String) -> JSONValue {
         XCTAssertEqual(panel.tour?.index, 0, "今の位置は動かない（A のまま）")
     }
 
+    /// 狭い幅で、1件目の詳細を出した時の Binding を持っておき、「あとで」で2件目へ替わった後に、その最初の Binding に false を書く → 今の詳細（2件目）が閉じ、巡回は中断になり「続きを見る（残り 2件）」が出る
+    /// 壊し方: 閉じる処理の詳細を、Binding を作った時の値（panel.detail を値で捕まえる）に戻すと、2件目が残って落ちる
+    func testTourOldNarrowBindingClosesTheCurrentDetailAfterAdvance() async throws {
+        let (app, w) = startedApp()
+        let link = try await addOperable(app, w, machineOf("A"))
+        held.append(app)
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([pickerItem("d0"), pickerItem("d1"), pickerItem("d2")])])))
+        try await waitFor { app.store.items.count == 3 }
+        let panel = DecisionsPanelModel(app: app)
+        let screen = ScreenModel(app: app)
+        held.append(panel); held.append(screen)
+        app.setDecisionsShown(true)
+        screen.panelLayoutChanged(shown: true, compactWidth: true)
+        panel.startTour()
+        let tracker = NarrowDetailTracker()
+        let entry = tracker.entry(for: panel.detail)
+        let firstBinding = Binding<Bool>.presented({ narrowDetailShown(app: app, panel: panel) },
+                                                   closed: { narrowDetailClosed(panel: panel, shown: entry?.detail) })
+        panel.detail?.later()   // 「あとで」で次の質問へ替わる（詳細の中身が替わる）
+        let second = app.store.items[1].id
+        await assertUntil("前提: 2件目の詳細が出ている") { panel.detail?.decisionId == second }
+        _ = tracker.entry(for: panel.detail)   // body が描き直す時と同じ
+        firstBinding.wrappedValue = false   // 最初の Binding で閉じる
+        XCTAssertNil(panel.detail, "最初の Binding で閉じると、今の詳細（2件目）が閉じる")
+        XCTAssertEqual(panel.tour?.running, false, "巡回は中断になる")
+        guard case .resume(let remaining)? = panel.tourButton else { return XCTFail("続きのボタンが出ない") }
+        XCTAssertEqual(remaining, 2, "残りは2件")
+    }
+
+    /// 狭い幅で詳細を出している間は、同じ箱の中身が替わる。出した箱を捨てた（出していない）後に、もう一度出すと、新しい箱になり、前の箱は前の詳細のまま
+    func testNarrowDetailTrackerKeepsOneBoxWhileShown() async throws {
+        let (app, w) = startedApp()
+        let link = try await addOperable(app, w, machineOf("A"))
+        held.append(app)
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([pickerItem("d0"), pickerItem("d1")])])))
+        try await waitFor { app.store.items.count == 2 }
+        let panel = DecisionsPanelModel(app: app)
+        held.append(panel)
+        panel.open(id: app.store.items[0].id)
+        let a = try XCTUnwrap(panel.detail)
+        panel.open(id: app.store.items[1].id)
+        let b = try XCTUnwrap(panel.detail)
+        let tracker = NarrowDetailTracker()
+        let first = try XCTUnwrap(tracker.entry(for: a))
+        let same = try XCTUnwrap(tracker.entry(for: b))
+        XCTAssertTrue(first === same, "出したまま替わった時は、同じ箱")
+        XCTAssertTrue(first.detail === b, "同じ箱の中身は、今の詳細（b）")
+        XCTAssertNil(tracker.entry(for: nil), "出していない（詳細が無い）と、箱は無い")
+        let again = try XCTUnwrap(tracker.entry(for: a))
+        XCTAssertFalse(again === first, "出し直すと、新しい箱")
+        XCTAssertTrue(first.detail === b, "前の箱の中身は、前の詳細のまま")
+    }
+
+    /// 狭い → 広い → 狭いで別の詳細になった後に、最初の Binding に false を書く → 今の詳細は残る（古い「閉じた」が、今の詳細を閉じない）
+    func testOldNarrowBindingAfterWideAndBackKeepsTheNewDetail() async throws {
+        let (app, w) = startedApp()
+        let link = try await addOperable(app, w, machineOf("A"))
+        held.append(app)
+        link.emit(.message(jmsg("snapshot", ["decisions": .array([pickerItem("d0"), pickerItem("d1")])])))
+        try await waitFor { app.store.items.count == 2 }
+        let panel = DecisionsPanelModel(app: app)
+        let screen = ScreenModel(app: app)
+        held.append(panel); held.append(screen)
+        app.setDecisionsShown(true)
+        screen.panelLayoutChanged(shown: true, compactWidth: true)
+        panel.open(id: app.store.items[0].id)
+        let oldTracker = NarrowDetailTracker()
+        let oldEntry = oldTracker.entry(for: panel.detail)
+        let oldBinding = Binding<Bool>.presented({ narrowDetailShown(app: app, panel: panel) },
+                                                 closed: { narrowDetailClosed(panel: panel, shown: oldEntry?.detail) })
+        _ = oldTracker.entry(for: nil)   // 広い幅へ替わって、描き直しで箱を捨てる
+        panel.open(id: app.store.items[1].id)   // 狭い幅へ戻った後、別の詳細を出す（新しい箱）
+        let now = try XCTUnwrap(panel.detail)
+        let newTracker = NarrowDetailTracker()
+        _ = newTracker.entry(for: now)
+        oldBinding.wrappedValue = false   // 古い Binding の「閉じた」
+        XCTAssertTrue(panel.detail === now, "古い「閉じた」で、今の詳細は残る")
+    }
+
     /// 巡回中の詳細の「1 / 2」（目印は、広い幅と狭い幅で同じ値）。次へ進むと「2 / 2」。一覧に戻ると出ない
     func testTourPositionLabelInBothWidths() async throws {
         let (app, w) = startedApp()
