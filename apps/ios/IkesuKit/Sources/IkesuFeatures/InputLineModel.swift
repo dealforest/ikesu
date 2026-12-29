@@ -67,6 +67,7 @@ import IkesuLink
         case .sent:
             text = ""
             previous = ""
+            compositionChanged(false)   // 送った後は、変換の文字も空の欄へ消えている。待っていた話した文字を、空の欄へ入れる
             if usesMods { _ = keys.takeMods() }
         case .held:
             break
@@ -86,14 +87,16 @@ import IkesuLink
         previous = text
     }
 
-    /// 欄で変換中か（未確定の文字がある）。欄の側が、変換の始まり・終わりで知らせる
-    public var composing = false
+    /// 欄で変換中か（未確定の文字がある）。替える口は、compositionChanged の1つだけ
+    public private(set) var composing = false
     /// 変換の途中に届いた声の結果（変換が終わったら、末尾に1回だけ足す）
     private var held: String?
 
-    /// 欄の変換が終わった（確定・取り消し）。待っていた声の結果を、末尾に1回だけ足す
-    public func compositionEnded() {
-        guard !composing, let spoken = held else { return }
+    /// 欄の変換の始まり・終わり（欄の側が知らせる、ただ1つの口）。終わったら、待っていた声の結果を末尾に1回だけ足す
+    public func compositionChanged(_ now: Bool) {
+        guard now != composing else { return }
+        composing = now
+        guard !now, let spoken = held else { return }
         held = nil
         text += spoken
         previous = text
