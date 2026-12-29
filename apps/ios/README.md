@@ -12,7 +12,7 @@ iPhone と iPad から ikesu の判断待ちに答え、PC の画面を見て打
 
 ## Mac の準備
 
-iPhone や iPad から Mac の ikesu を見るには、先に Mac 側を準備します。アプリの「Mac の準備のしかた」からも、この節に来られます。Mac 以外の PC は、このアプリの対象ではありません。
+iPhone や iPad から Mac の ikesu を見るには、先に Mac 側を準備します。アプリの「Mac の準備のしかた」からも、この節に来られます。ここでは Mac を例に書きます。
 
 1. ikesu を入れます。
 
@@ -34,13 +34,12 @@ iPhone や iPad から Mac の ikesu を見るには、先に Mac 側を準備�
 
    端末に出た6桁を Mac に打ち、Enter を押すと登録が終わります。
 
-4. 登録の後に、Mac で次を実行します。連携 `kazuph.android` を入れてあれば、これで bridge が常駐して、自動で始まります。
+4. 登録の後に、Mac で次を実行して bridge を常駐させます。連携 `kazuph.android` を入れてあれば、これで自動で始まります。
 
    ```bash
    ikesu bridge android ensure
    ```
 
-   登録が済んだら、`ensure` で bridge を常駐させてから端末で操作します。
 
 ## 作り方
 
