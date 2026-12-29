@@ -320,6 +320,9 @@ import IkesuLink
         window.layoutIfNeeded()
         let shortMark = await testMarkAppears("mark.screen.toast", in: window)
         let short = frameInWindow(try XCTUnwrap(shortMark, "1行の知らせが出る")).height
+        // 短い文が消えてから、長い文を出す（残っていると、2つの文が連結されて、長さの試験が別の理由で通る）
+        world.clock.advance(by: .seconds(4))
+        _ = await testMarkDisappears("mark.screen.toast", in: window)
         app.showToast("通知が許可されていません。設定アプリの「通知」→「ikesu」で許可してください")
         window.layoutIfNeeded()
         let longFound = await testMarkAppears("mark.screen.toast", in: window)
@@ -328,6 +331,25 @@ import IkesuLink
         let term = try XCTUnwrap(findTerminalHostView(window), "端末がある")
         XCTAssertGreaterThanOrEqual(long.height, short + 14, "長い知らせが2行に入っていない（1行 \(short)、長い \(long.height)、端末 \(term.convert(term.bounds, to: window))）")
         XCTAssertTrue(term.convert(term.bounds, to: window).contains(long), "長い知らせが端末の枠の外へ出ている")
+    }
+
+    /// 知らせは、出た時に全文を1回だけ読み上げる。置き場所が替わって同じ文が残っていても、読み直さない
+    func testNoticeIsAnnouncedOnceInFull() async throws {
+        var spoken: [String] = []
+        let saved = NoticeAnnounce.send
+        NoticeAnnounce.send = { spoken.append($0) }
+        defer { NoticeAnnounce.send = saved }
+        try mountScreen(withToast: false)
+        // 画面が一度描かれてから出す（描く前に出すと、最初の値が基準になって、変わった事にならない）
+        _ = await testMarkAppears("mark.screen.menu", in: window)
+        let text = "通知が許可されていません。設定アプリの「通知」→「ikesu」で許可してください"
+        app.showToast(text)
+        let shown = await testMarkAppears("mark.screen.toast", in: window)
+        XCTAssertNotNil(shown, "前提: 知らせが出ている（置き場所 \(app.overlayHost)、知らせ \(app.ui.toast ?? "なし")）")
+        XCTAssertEqual(spoken, [text], "出た知らせを、全文で1回読む")
+        app.openSettings()
+        window.layoutIfNeeded()
+        XCTAssertEqual(spoken, [text], "置き場所が替わっただけでは、読み直さない")
     }
 
     /// 最大の文字でも、長い知らせは端末の枠の中に収まり、入力欄と重ならない
