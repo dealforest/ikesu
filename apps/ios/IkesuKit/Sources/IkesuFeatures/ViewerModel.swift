@@ -20,6 +20,12 @@ public protocol VideoProbing: Sendable { func probe(url: URL) async -> (playable
         }
     }
     public private(set) var presented: Presentation?
+    /// 出す物がある・出す準備の最中（動画の確かめの間も含む）。押せる知らせの覆いと、描く時の判定に使う。閉じると、取得元が無効になって false に戻る
+    public var openingOrShown: Bool {
+        if hasContent { return true }
+        if case .done(let origin, _, _, _, _) = app.media.state { return app.media.isCurrent(origin) }
+        return false
+    }
     public var hasContent: Bool { presented != nil || message != nil }   // presented != nil || message != nil。OverlayPresenter は、これで出す・出さないを決める（開けなかった理由だけがあるときも、ViewerHost が文と閉じるボタンを出す）
     public private(set) var message: String?   // 開けなかった理由（「ファイルの期限が切れました。もう一度開いてください」・「画像を開けませんでした」・「表示できません」。再生できない動画は、ここではなく .exportOnly）。ViewerHost が、閉じるボタンつきで出す。次に開く・close() で消す
     public private(set) var notice: String?    // ビューアの中に出す一時の知らせ（ViewerHost が描く。3秒で消す。次の linkBlocked() で数え直し、close()・片付けで文も時計も消す。設計 7.6「番号と実体の表」 の「短い時計」）。リンクを断った時と、共有の写しを作れなかった時に出す

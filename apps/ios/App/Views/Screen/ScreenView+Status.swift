@@ -34,8 +34,8 @@ extension ScreenView {
                     .dynamicTypeSize(lowArea ? ...DynamicTypeSize.accessibility1 : ...DynamicTypeSize.accessibility5)
                 NoticeLayer(app: app, host: .root, lowArea: lowArea, wide: terminalWidth >= 600,
                             height: max(0, terminalHeight - bannersHeight),   // 上の帯の分を引いた高さで、形を決める
-                            panel: panel, blocked: viewer.hasContent || pickPending,
-                            blockedNow: { viewer.hasContent || pickPending })
+                            panel: panel, blocked: viewer.openingOrShown || pickPending,
+                            blockedNow: { viewer.openingOrShown || pickPending })
             }
         }
     }

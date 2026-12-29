@@ -51,6 +51,14 @@ struct NoticeLayer: View {
     var blocked = false
     var blockedNow: () -> Bool = { false }
     @Environment(\.dynamicTypeSize) private var environmentSize
+    /// 読み上げ済みの押せる知らせの番号（同じ番号は、描き直しや覆いの後でも読み直さない）
+    @State private var announcedSerial: Int?
+    /// 今、描いている押せる知らせ（描く・読む・押すの全部がこの1つの値で決まる）。覆いの裏・ビューア・取得中・一時の知らせ・覆いの間は出さない
+    private var visibleArrival: Arrival? {
+        guard host == .root, !app.covered, app.ui.toast == nil, !blocked, panel != nil else { return nil }
+        if case .fetching = app.media.state { return nil }
+        return app.ui.arrival
+    }
     /// 知らせの面が、下の部品へ触れを通すか。端末の上（.root）だけは通さない（触れを PC へ届けない）
     static func passesTouches(host: OverlayHost) -> Bool { host != .root }
     var body: some View {
@@ -65,7 +73,7 @@ struct NoticeLayer: View {
                     titleLine: Self.line(.body, size), noteLine: Self.line(.footnote, size),
                     button: max(44, Self.line(.body, buttonSize) + 16))
                 // 押せる知らせは、一時の知らせ・取得中と重ねない（どれも出ていない時だけ、1行で出す）
-                if let arrival = app.ui.arrival, host == .root, app.ui.toast == nil, !fetching, !blocked, let panel {
+                if let arrival = visibleArrival, let panel {
                     ArrivalRow(app: app, arrival: arrival, panel: panel, blockedNow: blockedNow)
                         .dynamicTypeSize(lowArea ? ...DynamicTypeSize.accessibility1 : ...DynamicTypeSize.accessibility5)
                 } else {
@@ -81,9 +89,10 @@ struct NoticeLayer: View {
         .onChange(of: app.ui.toast) { _, text in
             if app.overlayHost == host, let text { NoticeAnnounce.send(text) }
         }
-        // 押せる知らせは、出た時に1回だけ読む（同じ知らせの中で読み直さない）
-        .onChange(of: app.ui.arrival?.serial) { _, serial in
-            guard host == .root, serial != nil, let arrival = app.ui.arrival else { return }
+        // 押せる知らせは、描かれた時に番号ごとに1回だけ読む。覆い・一時の知らせの間は読まず、出た時に読む
+        .onChange(of: visibleArrival?.serial, initial: true) { _, serial in
+            guard let arrival = visibleArrival, serial != announcedSerial else { return }
+            announcedSerial = arrival.serial
             NoticeAnnounce.send(arrival.line(readable: app.connections.canReadBody(source: arrival.source)))
         }
     }
