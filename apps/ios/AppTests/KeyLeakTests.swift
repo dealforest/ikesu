@@ -1331,4 +1331,51 @@ import IkesuProtocol
         return nil
     }
 
+
+    /// 目次が出る判断待ち（注意・選択肢・コメント。部品は8つ以上）。PC A から届く
+    private func outlineDecision(_ id: String) -> JSONValue {
+        .object([
+            "id": .string(id), "title": .string("目次の質問 \(id)"), "notify": .bool(true),
+            "options": .array([.object(["id": .string("o1"), "label": .string("L1")]),
+                               .object(["id": .string("o2"), "label": .string("L2")])]),
+            "allow_text": .bool(true), "multi_select": .bool(false), "media_items": .array([]),
+            "location": .string("場所 \(id)"), "kind": .string("agent_prompt"),
+            "locked": .bool(false), "offline_readonly": .bool(false),
+            "permission_warning": .string("この操作は元に戻せません"),
+            "details": .array((1...6).map { .object(["label": .string("項目 \($0)"), "value": .string("短い説明")]) }),
+        ])
+    }
+
+    /// 目次の「コメント」のボタン: 押しても、PC A・PC B のどちらへも入力の通は出ない（3つの状態のどれでも）。
+    /// 押せたことを確かめてから、通の数を比べる。ボタンの閉包の回数は、ここでは数えない（押した後の動きは DecisionDetailViewTests で見る）
+    private func checkOutlineButton(_ state: KeyState, _ label: String) async throws {
+        pcA.emit(.message(jmsg("snapshot", ["decisions": .array([outlineDecision("k1")])])))
+        try await waitFor { self.app.store.items.count == 1 }
+        _ = try await prepare(state)
+        app.setDecisionsShown(true)
+        models.panel.open(id: app.store.items[0].id)
+        let shown = await testElementAppears("decisions.outline.comment", in: window)
+        XCTAssertNotNil(shown, "\(label): （前提）目次の「コメント」が出ている")
+        let a0 = inputCount(pcA), b0 = inputCount(pcB)
+        let pressed = await testPress("decisions.outline.comment", in: window)
+        XCTAssertTrue(pressed, "\(label): 目次の「コメント」を押せる")
+        XCTAssertEqual(inputCount(pcA), a0, "\(label): 押した後も、PC A へ入力の通は増えない")
+        XCTAssertEqual(inputCount(pcB), b0, "\(label): 押した後も、PC B へ入力の通は増えない")
+    }
+
+    /// 目次のボタン: 端末を選んでいる
+    func testOutlineButtonSendsNoInputWhileTerminalIsChosen() async throws {
+        try await checkOutlineButton(.terminalChosen, "端末を選んだ")
+    }
+
+    /// 目次のボタン: 欄を編集中
+    func testOutlineButtonSendsNoInputWhileEditing() async throws {
+        try await checkOutlineButton(.editing, "欄を編集中")
+    }
+
+    /// 目次のボタン: 欄の編集を終えた直後
+    func testOutlineButtonSendsNoInputRightAfterEditingEnded() async throws {
+        try await checkOutlineButton(.editingEnded, "編集を終えた直後")
+    }
+
 }
