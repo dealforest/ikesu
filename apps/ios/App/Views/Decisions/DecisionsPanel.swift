@@ -52,6 +52,7 @@ struct DecisionsPanel: View {
                 }
             } label: {
                 Image(systemName: shownDetail ? "chevron.backward" : "xmark")
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)   // 丸（44pt）からはみ出さないよう、字の大きさを下の段と同じ上限に抑える（題には付けない）
                     .frame(width: 44, height: 44)
                     .background(TestMark(id: "mark.decisions.topbutton"))
                     .glassEffect(.regular.interactive(), in: .circle)
