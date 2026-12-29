@@ -1,32 +1,38 @@
 package server
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	vt "github.com/charmbracelet/x/vt"
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/teststate"
 )
 
-func TestLiveHandoffCompactHistoryMatchingUsesCompact(t *testing.T) {
-	runCompactHistoryNegotiationTest(t, "", true)
-}
-
-func TestLiveHandoffCompactHistoryLegacyVersionFallsBackToGob(t *testing.T) {
-	runCompactHistoryNegotiationTest(t, "compact-version:0", false)
-}
-
-func TestLiveHandoffCompactHistoryFutureVersionFallsBackToGob(t *testing.T) {
-	runCompactHistoryNegotiationTest(t, "compact-version:99", false)
-}
-
-func runCompactHistoryNegotiationTest(t *testing.T, faultEnv string, wantCompact bool) {
+func TestLiveHandoffCompactHistoryNegotiation(t *testing.T) {
 	if runIsolatedParallel(t) {
 		return
 	}
+	cases := []struct {
+		name        string
+		faultEnv    string
+		wantCompact bool
+	}{
+		{"matching", "", true},
+		{"legacy_v0", "compact-version:0", false},
+		{"legacy_v1", "compact-version:1", false},
+		{"future_v99", "compact-version:99", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			runCompactHistoryNegotiationTest(t, tc.faultEnv, tc.wantCompact)
+		})
+	}
+}
+
+func runCompactHistoryNegotiationTest(t *testing.T, faultEnv string, wantCompact bool) {
 	teststate.Lock(t)
 	useTestShellPrompt(t)
 	if faultEnv != "" {
@@ -45,7 +51,6 @@ func runCompactHistoryNegotiationTest(t *testing.T, faultEnv string, wantCompact
 	pane := firstPaneID(t, dir)
 	waitRead(t, dir, pane, "ikesu-test-ready")
 
-	// Generate styled scrollback rows so compact vs legacy payload is observable.
 	apiOK(t, dir, api.MethodPaneSendText, api.PaneSendTextParams{
 		PaneID: pane,
 		Text:   "i=0; while [ $i -lt 120 ]; do printf '\\033[32mhist-%03d\\033[0m 日本語 row\\n' $i; i=$((i+1)); done; echo HIST_READY\n",
@@ -54,7 +59,7 @@ func runCompactHistoryNegotiationTest(t *testing.T, faultEnv string, wantCompact
 
 	var sawCompact bool
 	handoffTestBeforeSendState = func(st *handoffState) {
-		if len(st.Panes) > 0 && bytes.Contains(st.Panes[0].Terminal, []byte("IKSB")) {
+		if len(st.Panes) > 0 && vt.HasCompactHandoff(st.Panes[0].Terminal) {
 			sawCompact = true
 		}
 	}
@@ -110,15 +115,12 @@ func TestLiveHandoffCorruptCompactHistoryKeepsOldServerRunning(t *testing.T) {
 	apiOK(t, dir, api.MethodPing, api.EmptyParams{}, &original)
 
 	handoffTestBeforeSendState = func(st *handoffState) {
-		if len(st.Panes) == 0 {
+		if len(st.Panes) == 0 || len(st.Panes[0].Terminal) < 32 {
 			return
 		}
-		// Corrupt the compact history magic/payload in flight so UnmarshalHandoff
-		// fails inside the real importer process.
-		idx := bytes.Index(st.Panes[0].Terminal, []byte("IKSB"))
-		if idx >= 0 && idx+6 < len(st.Panes[0].Terminal) {
-			st.Panes[0].Terminal[idx+4] = 99 // invalid version byte
-		}
+		// Truncate the compact gob payload in flight so UnmarshalHandoff fails
+		// inside the real importer process.
+		st.Panes[0].Terminal = st.Panes[0].Terminal[:len(st.Panes[0].Terminal)/2]
 	}
 	defer func() { handoffTestBeforeSendState = nil }()
 
@@ -131,7 +133,6 @@ func TestLiveHandoffCorruptCompactHistoryKeepsOldServerRunning(t *testing.T) {
 		t.Fatal("live handoff succeeded despite corrupted compact history")
 	}
 
-	// Old server must still own the API with the same generation, and importer must not serve.
 	var after api.PongResult
 	apiOK(t, dir, api.MethodPing, api.EmptyParams{}, &after)
 	if after.Generation != original.Generation {
@@ -143,7 +144,6 @@ func TestLiveHandoffCorruptCompactHistoryKeepsOldServerRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Pane remains live and usable on the old server with its history intact.
 	apiOK(t, dir, api.MethodPaneSendText, api.PaneSendTextParams{
 		PaneID: pane,
 		Text:   "echo STILL_ALIVE_ON_OLD\n",

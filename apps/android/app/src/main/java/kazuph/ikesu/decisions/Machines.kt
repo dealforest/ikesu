@@ -50,7 +50,7 @@ data class PairingCode(val relay: String, val room: String, val bridge: String, 
     }
 }
 
-/** Connection details printed by `main.mjs devices add` on the PC, pasted into the app. */
+/** Connection details printed by `ikesu bridge android devices add` on the PC, pasted into the app. */
 object ManualLink {
     fun parse(text: String): Machine {
         val json = JSONObject(text.trim())

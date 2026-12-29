@@ -10,6 +10,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/kazuph/ikesu/internal/agyview"
 	"github.com/kazuph/ikesu/internal/api"
 	"github.com/kazuph/ikesu/internal/dispatch"
 	"github.com/kazuph/ikesu/internal/runtime"
@@ -202,9 +203,19 @@ func (s *Server) deliverMailWrite(w mailWrite) (bool, error) {
 		}
 	}
 	// Codex-session mail is bound to its session above; everything else needs
-	// a live agent foreground at the moment of the write.
-	if w.codexSession == "" && !mailForegroundReady(p) {
-		return false, errMailTargetNotAgent
+	// a live agent foreground at the moment of the write. Read foregroundAgent
+	// once so agy never bypasses HasInputBox on a transient second lookup.
+	if w.codexSession == "" {
+		agent := foregroundAgent(p)
+		if agent == "" {
+			return false, errMailTargetNotAgent
+		}
+		if agent == "agy" {
+			visible, _ := p.ReadLines("visible", true)
+			if !agyview.HasInputBox(visible) {
+				return false, runtime.ErrMailInputActive
+			}
+		}
 	}
 	done, err := p.WriteMail(w.payload)
 	if err != nil {
@@ -597,16 +608,11 @@ func (s *Server) mailInFlightSet() map[int64]bool {
 }
 
 // db lazily opens the shared dispatch store. After a failure the next use tries again.
-func (s *Server) db() (*dispatch.Store, error) {
-	if s.isPaneStarting() && !s.store.Opened() {
-		return nil, dispatch.ErrNotYet // openDB would find out only after opening it
-	}
-	return s.openDB()
-}
+func (s *Server) db() (*dispatch.Store, error) { return s.openDB() }
 
 func (s *Server) openDB() (*dispatch.Store, error) {
 	s.dbOnce.Do(func() {
-		s.store = dispatch.Later(dispatch.DBPath(s.session), s.checkUncheckedPanes)
+		s.store = dispatch.Later(dispatch.DBPath(s.session))
 	})
 	if err := s.store.EnsureOpen(); err != nil {
 		return nil, err

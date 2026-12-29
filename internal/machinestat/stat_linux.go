@@ -3,6 +3,7 @@
 package machinestat
 
 import (
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -69,4 +70,24 @@ func parseMeminfo(data string) *int {
 		return nil
 	}
 	return percent(total-available, total)
+}
+
+func loadAverage() *float64 {
+	data, err := os.ReadFile("/proc/loadavg")
+	if err != nil {
+		return nil
+	}
+	return parseLoadavg(string(data))
+}
+
+func parseLoadavg(data string) *float64 {
+	fields := strings.Fields(data)
+	if len(fields) == 0 {
+		return nil
+	}
+	v, err := strconv.ParseFloat(fields[0], 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+		return nil
+	}
+	return &v
 }

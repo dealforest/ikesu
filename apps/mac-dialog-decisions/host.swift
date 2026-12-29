@@ -51,6 +51,7 @@ final class DialogHost: NSObject, NSApplicationDelegate {
   // Rapid activation-policy changes can leave stale Dock tiles; allow the Dock to settle.
   private let dockRemovalDelay: TimeInterval = 1
   private var dockGeneration = 0
+  private var appActivationObserver: NSObjectProtocol?
   var windows: [String: DialogController] = [:]
   let inbox = DecisionInboxWindow()
   let directory: String?
@@ -59,6 +60,26 @@ final class DialogHost: NSObject, NSApplicationDelegate {
     super.init()
     inbox.onWindowShouldClose = { [weak self] in
       self?.laterAll()
+    }
+    appActivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.didActivateApplicationNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] note in
+      guard let self else { return }
+      let activatedApp = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+      guard let pid = activatedApp?.processIdentifier,
+            pid != ProcessInfo.processInfo.processIdentifier else { return }
+      self.inbox.panel.disableNonActivating()
+      for controller in self.windows.values {
+        controller.panel?.disableNonActivating()
+      }
+    }
+  }
+
+  deinit {
+    if let appActivationObserver {
+      NSWorkspace.shared.notificationCenter.removeObserver(appActivationObserver)
     }
   }
 
@@ -97,10 +118,18 @@ final class DialogHost: NSObject, NSApplicationDelegate {
     let screen = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
     let placement = panelPlacement(screen: screen, panels: panels, peers: peers, own: own)
     windows[key] = controller
+    promoteToRegularPolicy()
     inbox.add(key: key, controller: controller, selectIfEmpty: true, bringToFront: false, placement: placement)
     refresh()
     controller.show(placement: placement)
     controller.startWatchdog()
+  }
+
+  private func promoteToRegularPolicy() {
+    dockGeneration += 1
+    if NSApp.activationPolicy() != .regular {
+      NSApp.setActivationPolicy(.regular)
+    }
   }
 
   func refresh() {
@@ -111,7 +140,7 @@ final class DialogHost: NSObject, NSApplicationDelegate {
         guard let self, self.dockGeneration == generation, self.windows.isEmpty else { return }
         NSApp.setActivationPolicy(.accessory)
       }
-    } else {
+    } else if NSApp.activationPolicy() != .regular {
       NSApp.setActivationPolicy(.regular)
     }
     NSApp.dockTile.badgeLabel = windows.isEmpty ? nil : String(windows.count)
@@ -133,18 +162,28 @@ final class DialogHost: NSObject, NSApplicationDelegate {
     }
   }
 
-  private func bringSelectedPanelForward() {
+  private func bringSelectedPanelForward(scheduleRetry: Bool = false) {
     guard !inbox.isEmpty else { return }
     inbox.bringToFront()
+    if scheduleRetry {
+      DispatchQueue.main.async { [weak self] in
+        guard let self, NSApp.isActive, !self.inbox.isEmpty else { return }
+        self.inbox.bringToFront()
+      }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+        guard let self, NSApp.isActive, !self.inbox.isEmpty else { return }
+        self.inbox.bringToFront()
+      }
+    }
   }
 
   func applicationDidBecomeActive(_ notification: Notification) {
-    bringSelectedPanelForward()
+    bringSelectedPanelForward(scheduleRetry: true)
   }
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
     sender.activate(ignoringOtherApps: true)
-    bringSelectedPanelForward()
+    bringSelectedPanelForward(scheduleRetry: true)
     return true
   }
 

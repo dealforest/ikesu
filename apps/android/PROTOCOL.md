@@ -70,7 +70,7 @@ bridge は接続のたびに、その時点の許可一覧を全件送る。一�
 
 ### 3.2 ペアリング
 
-1. PC でユーザーが `node apps/android/bridge/main.mjs pair --name <PC の名前>` を実行する。bridge は pairing ID（16バイト）・ペアリングの秘密（32バイト）・期限（5分後）を作り、端末に QR を出す。
+1. PC でユーザーが `ikesu bridge android pair --name <PC の名前>` を実行する。bridge は pairing ID（16バイト）・ペアリングの秘密（32バイト）・期限（5分後）を作り、端末に QR を出す。
 2. QR の中身は JSON 1行。`{"v":1,"relay":"wss://…","room":"…","bridge":"<公開鍵の base64url>","pairing":"…","secret":"…","exp":<Unix 秒>,"tag":"<pair のエンドポイントのタグ>","name":"<PC の名前>"}`
 3. アプリはアプリ内のカメラだけで QR を読む。PC の名前と bridge の鍵の指紋（公開鍵の SHA-256 の先頭8バイトを16進で）を見せ、ユーザーが確かめてから進む。
 4. アプリは pair のエンドポイントへつなぎ、握手する。握手の後の最初のメッセージは次の JSON。
@@ -131,7 +131,7 @@ bridge は開いたら `{"type":"screen_opened","screen","cols","rows"}`、閉�
 
 ## 5. 取り消しと入れ替え
 
-`node apps/android/bridge/main.mjs devices` で登録済みの端末を出し、`… revoke <device>` で外す。PC 側の bridge は手動登録と revoke をファイル監視または定期確認（間隔は `pollMs`、既定1秒）で読み込み、再起動なしに外した端末の接続を切る。
+`ikesu bridge android devices` で登録済みの端末を出し、`… revoke <device>` で外す。PC 側の bridge は手動登録と revoke をファイル監視または定期確認（間隔は `pollMs`、既定1秒）で読み込み、再起動なしに外した端末の接続を切る。
 
 中継は更新した一覧を受け取って保存した時点から、外した端末の新しい app 接続を断る。bridge が中継につながっていない間は保存済みの一覧が残り、次に接続したときに bridge が全件を送り直す。許可一覧に対応する前の bridge に戻した部屋でも、中継には保存済みの一覧が残るため、新しく登録した端末が 403 で断られることがある。一覧に対応した bridge を再接続すると、現在の一覧が反映される。
 
