@@ -32,6 +32,15 @@ private final class SeenBox<T>: @unchecked Sendable { var value: T? }
         XCTAssertEqual(valueWhenNotified({ app.covered }, change: { app.applyCovered(!before) }), !before)
     }
 
+    func testMachinesAreNewWhenNotified() async throws {
+        let (app, w) = startedApp()
+        _ = try await addOperable(app, w, machineOf("A"))
+        _ = try await addOperable(app, w, machineOf("B"))
+        let moved = valueWhenNotified({ app.machines.map(\.id) }, change: { try? app.moveMachines(fromOffsets: IndexSet(integer: 1), toOffset: 0) })
+        XCTAssertEqual(moved, ["B", "A"], "並べ替え")
+        XCTAssertEqual(valueWhenNotified({ app.machines.map(\.id) }, change: { try? app.removeMachine(id: "B") }), ["A"], "外す")
+    }
+
     func testDetailIsNewWhenNotified() async throws {
         let (app, w) = startedApp()
         let link = try await addOperable(app, w, machineOf("A"))

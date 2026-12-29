@@ -7,7 +7,12 @@ import IkesuLink
 /// 画面の全部の状態の持ち主（設計 7.6 の「状態の持ち主」）。出来事は Coordinator、場面の移り変わりは Lifecycle、認証の印は UnlockCoordinator が配る
 @MainActor @Observable public final class AppModel {
     @ObservationIgnored public let deps: Dependencies   // 後のモデルが、境界（pasteboard・urls・speech・qr・preferences・clock など）をここから取る
-    public private(set) var machines: [Machine] = []   // sources と decisions の写しは持たない。画面は connections.sources と store.items を直接読む
+    /// sources と decisions の写しは持たない。画面は connections.sources と store.items を直接読む
+    public private(set) var machines: [Machine] {   // 書き換えてから知らせる（理由は ui。0台かどうかで、出す画面が替わる）
+        get { access(keyPath: \.machines); return machinesNow }
+        set { machinesNow = newValue; withMutation(keyPath: \.machines) {} }
+    }
+    @ObservationIgnored private var machinesNow: [Machine] = []
     /// 覆いを出すか。**初めは true**。外すのは「前面にいる・収録中でないと分かっている」ときだけ（判定は Lifecycle.shouldCover の1つ）
     public private(set) var covered: Bool {   // 書き換えてから知らせる（理由は ui）
         get { access(keyPath: \.covered); return coveredNow }
