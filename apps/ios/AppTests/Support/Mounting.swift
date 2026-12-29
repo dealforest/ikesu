@@ -17,10 +17,12 @@ enum MountError: Error {
 }
 
 /// `.environment(\.scenePhase, .active)` を付けて、今の場面の新しい窓に載せる（付けないと、最初の1回で裏へ回る片付けが走る。測って確かめた）。
+/// `category` は、窓の文字の大きさ（窓の trait）。実機の設定と同じ道で、シートにも届く（`.environment` は、シートには届かない。測って確かめた）。
 /// 返った窓の rootViewController が、載せた画面。
-@MainActor func mountForTest<V: View>(_ view: V) throws -> UIWindow {
+@MainActor func mountForTest<V: View>(_ view: V, category: UIContentSizeCategory? = nil) throws -> UIWindow {
     let scene = try testWindowScene()
     let window = UIWindow(windowScene: scene)
+    if let category { window.traitOverrides.preferredContentSizeCategory = category }
     window.rootViewController = UIHostingController(rootView: view.environment(\.scenePhase, .active))
     window.isHidden = false
     return window
@@ -36,6 +38,31 @@ enum MountError: Error {
     return nil
 }
 
+/// その id の目印を、窓の中から全部探す（数と場所を見るため）。同じ探し方（subviews をたどる）で、1つ目で止めない
+@MainActor func findMarks(_ id: String, in window: UIWindow) -> [UIView] {
+    var found: [UIView] = []
+    var stack: [UIView] = window.subviews
+    while let view = stack.popLast() {
+        if view.accessibilityIdentifier == id { found.append(view) }
+        stack.append(contentsOf: view.subviews)
+    }
+    return found
+}
+
+/// 窓の中の、型の部品を深さ優先で1つ探す（実際に付いている部品の枠で比べるため）
+@MainActor func firstSubview<T: UIView>(_ type: T.Type, in view: UIView) -> T? {
+    if let found = view as? T { return found }
+    for sub in view.subviews {
+        if let found = firstSubview(type, in: sub) { return found }
+    }
+    return nil
+}
+
+/// 部品の枠を、窓の座標で返す
+@MainActor func frameIn(_ view: UIView, _ window: UIWindow) -> CGRect {
+    view.convert(view.bounds, to: window)
+}
+
 /// 目印が出るまで、最大1秒待つ（状態を見て待つ。決まった時間だけの sleep ではない）。出たら、見つけた UIView を返す。1秒出なければ nil
 @MainActor func testMarkAppears(_ id: String, in window: UIWindow) async -> UIView? {
     let deadline = ContinuousClock.now + .seconds(1)
@@ -44,6 +71,26 @@ enum MountError: Error {
         if ContinuousClock.now >= deadline { return nil }
         try? await Task.sleep(for: .milliseconds(20))
     }
+}
+
+/// 目印の文（表示の文）が、指定の文に替わるまで、最大1秒待つ（状態を見て待つ）。替わったら true
+@MainActor func testTextAppears(_ id: String, equal text: String, in window: UIWindow) async -> Bool {
+    let deadline = ContinuousClock.now + .seconds(1)
+    while true {
+        if shownText(id, in: window) == text { return true }
+        if ContinuousClock.now >= deadline { return false }
+        try? await Task.sleep(for: .milliseconds(20))
+    }
+}
+
+/// 目印の表示の文（TestMark の text）。無ければ nil
+@MainActor func shownText(_ id: String, in window: UIWindow) -> String? {
+    var stack: [UIView] = window.subviews
+    while let view = stack.popLast() {
+        if view.accessibilityIdentifier == id { return view.accessibilityLabel }
+        stack.append(contentsOf: view.subviews)
+    }
+    return nil
 }
 
 /// 目印が消えるまで、最大1秒待つ。消えたら true、1秒たっても残っていれば false

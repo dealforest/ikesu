@@ -112,6 +112,56 @@ final class S03DecisionsTests: E2ECase {
         XCTAssertEqual(answered.optionID, "ok", "PC に届いた選択肢が違う: \(answered)")
     }
 
+    // 長い判断: 本文が長くても、回答・あとでは、スクロールせずに押せる（固定したバー）。あとでの後、もう一度開いて、選んで回答まで行く
+    // 30秒を超える理由: 本物の PC を通して、長い判断を2回開き、回答まで流す。上限は slow-tests.d/e2e-pairing-decisions.txt
+    func testLongDecisionButtonsStayReachable() throws {
+        try fixtures.resetHost()
+        try fixtures.setBiometry(.approve)
+        let app = fixtures.launchFresh()
+        try fixtures.registerA(app: app)
+        try fixtures.ask("d-long")
+        let ask = Fixtures.asks["d-long"]!
+        XCTAssertTrue(try fixtures.waitForPending(title: ask.title, pc: "A", within: 30), "判断待ち（d-long）が list A に出ない")
+
+        let bell = element(app, "screen.bell")
+        XCTAssertTrue(element(app, "mark.screen.accepts").waitForExistence(timeout: 30), "画面が次の入力を受けられる状態にならない")
+        XCTAssertTrue(element(app, "screen.bell.count").waitForExistence(timeout: 20), "件数（screen.bell.count）が出ない")
+        bell.tap()
+        XCTAssertTrue(element(app, "decisions.count").waitForExistence(timeout: 20), "ベルを押しても判断待ちの一覧が開かない")
+        let row = decisionRow(app, title: ask.title)
+        XCTAssertTrue(scrollIntoView(row, in: app), "判断待ちの行（decisions.row）が押せない")
+        row.tap()
+        XCTAssertTrue(waitHittable(bodyMarker(ask.marker, in: app), timeout: 30),
+                      "行を開いた後に、本文の決まった文字（\(ask.marker)）が出ない")
+
+        // 1. スクロールせずに、回答もあとでも押せる（固定したバーの上に、両方が出ている）。あとでを押すと一覧へ戻る
+        XCTAssertTrue(waitHittable(element(app, "decisions.answer")), "スクロールせずに回答する（decisions.answer）が押せない")
+        XCTAssertTrue(waitHittable(element(app, "decisions.later")), "スクロールせずにあとで（decisions.later）が押せない")
+        let laterID = try pendingID(title: ask.title, pc: "A")
+        element(app, "decisions.later").tap()
+        XCTAssertTrue(element(app, "decisions.count").waitForExistence(timeout: 20), "あとでの後、一覧に戻らない")
+        XCTAssertTrue(scrollIntoView(decisionRow(app, title: ask.title), in: app), "あとでの後、判断待ちの行が一覧に残っていない")
+        XCTAssertEqual(try pendingID(title: ask.title, pc: "A"), laterID, "あとでの後、PC に判断待ちが残っていない")
+
+        // 2. もう一度開く → 承認を、上へ送って選ぶ（選び方は S4 と同じ）→ そのまま回答する
+        decisionRow(app, title: ask.title).tap()
+        XCTAssertTrue(waitHittable(bodyMarker(ask.marker, in: app), timeout: 30), "もう一度開いても、本文が出ない")
+        let option = element(app, "decisions.option.ok")
+        // 送るのは詳細の ScrollView（画面全体をなぞると、iPad では端末の側の操作になる）。本文は200行あり、届く回数まで送る
+        let detailScroll = app.scrollViews.containing(.any, identifier: "decisions.option.ok").firstMatch
+        XCTAssertTrue(scrollIntoView(option, in: detailScroll, maxSwipes: 30), "選択肢（decisions.option.ok）が押せない")
+        option.tap()
+        let answer = element(app, "decisions.answer")
+        XCTAssertTrue(waitHittable(answer), "回答する（decisions.answer）が押せない")
+        answer.tap()
+
+        // 3. 知らせが出て、パネルが閉じる（S4 と同じ確かめ）
+        XCTAssertTrue(waitToast(app, contains: "回答しました"), "回答の知らせ（screen.toast）が出ない、または文が違う")
+        let answered = try waitAnswer(name: "d-long")
+        XCTAssertEqual(answered.status, "answered", "回答が返らない: \(answered)")
+        XCTAssertEqual(answered.optionID, "ok", "PC に届いた選択肢が違う: \(answered)")
+    }
+
     // S5: 1件目（複数選択・コメント）、2件目（同じ組・開いた選択肢）、3件目（あとで）、4件目（同じ組・開かずに回答）
     // 30秒を超える理由: 複数選択・コメント・組の選択肢・あとでを4件分、本物の PC を通して流す。上限は slow-tests.d/e2e-pairing-decisions.txt
     func testS5MultiCommentGroupLater() throws {

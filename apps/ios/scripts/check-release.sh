@@ -114,13 +114,21 @@ shipped_files() {
   find App IkesuKit/Sources -type f -name '*.swift' -not -path 'App/TestHooks/*' | LC_ALL=C sort
 }
 
+# 音の検査で使う: App/ と IkesuKit/Sources のすべての Swift（App/TestHooks を含む）
+all_swift_files() {
+  find App IkesuKit/Sources -type f -name '*.swift' | LC_ALL=C sort
+}
+
 # 配布するソースの中で、正規表現に当たる行を「ファイル:行:中身」で出す（一致が無ければ何も出さない）。
 # $2 は除くファイルの glob（__none__ で除かない）、$3 は調べるファイルの glob（* で全部）。
 # 読めない時は非 0 で終わる（grep の 2）。
-scan() {
-  local pat="$1" skip="$2" only="$3" files f rc=0
+scan() { scan_from shipped_files "$@"; }
+scan_audio() { scan_from all_swift_files "$@"; }
+
+scan_from() {
+  local src="$1" pat="$2" skip="$3" only="$4" files f rc=0
   local list=()
-  files="$(shipped_files)"
+  files="$($src)"
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     case "$f" in $skip) continue ;; esac
@@ -153,6 +161,60 @@ check_1_sources() {
 
   out="$(scan 'ProcessInfo|(^|[^A-Za-z0-9_.])getenv\(|#if[[:space:]]+DEBUG' '__none__' 'IkesuKit/Sources/*')"
   if [ -n "$out" ]; then fail 1d "IkesuKit/Sources が、環境変数・DEBUG の条件を読んでいる"; show_hits "$out"; fi
+
+  # 音声を Apple のサーバーへ送りうる古い認識器（SFSpeech の認識の要求・URL の認識）と、非推奨の tap・中断の古い知らせを残さない
+  out="$(scan_audio 'SFSpeechRecognizer|SFSpeechAudioBufferRecognitionRequest|SFSpeechURLRecognitionRequest|installTap\(onBus|AVAudioSession\.interruptionNotification' '__none__' '*')"
+  if [ -n "$out" ]; then fail 1e "音声を Apple のサーバーへ送りうる古い認識器・非推奨の tap が残っている"; show_hits "$out"; fi
+
+  # 音（TapFrame・AVReadOnlyAudioPCMBuffer）の行き先を増やさない（決まった4つのファイルの外に出てきたら失敗）
+  out="$(scan_audio 'TapFrame|AVReadOnlyAudioPCMBuffer|\bAudioTap\b|AVAudioPCMBuffer' '__none__' '*')"
+  if [ -n "$out" ]; then
+    out="$(printf '%s\n' "$out" | grep -v -E '^App/(Adapters/(SFSpeechAdapter|SpeechAnalyzerAdapter|TranscriptionRun)\.swift|TestHooks/HookSpeech\.swift):' || true)"
+  fi
+  if [ -n "$out" ]; then fail 1f "音（TapFrame・AVReadOnlyAudioPCMBuffer）を渡す所が、決まった4つのファイルの外にある"; show_hits "$out"; fi
+
+  # 1e の別の見方: 空白と改行を除いてから見る（installTap(の後に改行が入っても、同じ呼び出しとして見つける）。自分の口（installTap(_ tap:）と installAudioTap は当てない
+  local re_old='(SFSpeechRecognizer|SFSpeechAudioBufferRecognitionRequest|SFSpeechURLRecognitionRequest|installTap\(onBus|AVAudioSession\.interruptionNotification)'
+  out=""
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    stripped="$(tr -d ' \t\r\n' < "$f")"
+    if [[ "$stripped" =~ $re_old ]]; then out="$out$f"$'\n'; fi
+  done <<< "$(all_swift_files)"
+  if [ -n "$out" ]; then fail 1e "音声を Apple のサーバーへ送りうる古い認識器・非推奨の tap が残っている（空白を除いて見た）"; show_hits "$out"; fi
+
+  # 1h: installAudioTap を呼べるのは、SFSpeechAdapter.swift だけ（音の入口を1か所に保つ）
+  out="$(scan_audio 'installAudioTap\(' '__none__' '*')"
+  if [ -n "$out" ]; then out="$(printf '%s\n' "$out" | grep -v -E '^App/Adapters/SFSpeechAdapter\.swift:' || true)"; fi
+  if [ -n "$out" ]; then fail 1h "installAudioTap を、SFSpeechAdapter.swift の外で呼んでいる"; show_hits "$out"; fi
+
+  # 1g: App/TestHooks の中身は、条件コンパイル（IKESU_TEST_HOOKS かつ シミュレータ）の中だけにある。最初の実の行はその #if（先頭の #error の塊は許す）、最後の実の行は #endif、途中で外へ出ない
+  out="$(python3 - <<'PY'
+import glob
+MAIN = "#if IKESU_TEST_HOOKS && targetEnvironment(simulator)"
+GUARD = "#if IKESU_TEST_HOOKS && !targetEnvironment(simulator)"
+for f in sorted(glob.glob("App/TestHooks/**/*.swift", recursive=True)):
+    lines = [l.strip() for l in open(f, encoding="utf-8") if l.strip() and not l.strip().startswith("//")]
+    i = 0
+    if lines[:1] == [GUARD] and len(lines) > 2 and lines[1].startswith("#error") and lines[2] == "#endif":
+        i = 3
+    ok = i < len(lines) and lines[i] == MAIN and lines[-1] == "#endif"
+    depth = 0
+    for k in range(i, len(lines)):
+        if lines[k].startswith("#if"):
+            depth += 1
+        elif lines[k].startswith("#endif"):
+            depth -= 1
+            if depth == 0 and k != len(lines) - 1:
+                ok = False
+        elif lines[k].startswith("#else"):   # #else と #elseif。外側の #if に付いていたら違反（内側の #if の #else は通す）
+            if depth == 1:
+                ok = False
+    if not ok:
+        print(f)
+PY
+)"
+  if [ -n "$out" ]; then fail 1g "App/TestHooks の中に、条件コンパイルの外へ出るコードがある（配布に入りうる）"; show_hits "$out"; fi
 }
 
 # ---------------------------------------------------------------- 2 記録

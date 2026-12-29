@@ -347,15 +347,17 @@ final class FakesTests: XCTestCase {
         XCTAssertEqual(w.qr.starts, 2)
     }
 
-    func testFakeSpeechFailedStartLeavesNotRunning() throws {
+    func testFakeSpeechFailedStartLeavesNotRunning() async throws {
         let w = World()
         w.speech.startFailure = .noAudio
-        XCTAssertThrowsError(try w.speech.start()) { error in
+        guard case .ready(let failing) = await w.speech.prepare() else { return XCTFail("券が出るはず") }
+        XCTAssertThrowsError(try failing.start(onEvent: { _ in })) { error in
             XCTAssertEqual(error as? SpeechFailure, .noAudio)
         }
         XCTAssertFalse(w.speech.running)
         w.speech.startFailure = nil
-        try w.speech.start()
+        guard case .ready(let ticket) = await w.speech.prepare() else { return XCTFail("券が出るはず") }
+        _ = try ticket.start(onEvent: { _ in })
         XCTAssertTrue(w.speech.running)
         XCTAssertEqual(w.rec.log, ["speech.start"], "投げた start は記録しない")
     }

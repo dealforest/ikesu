@@ -477,4 +477,47 @@ final class DecisionPresentationTests: XCTestCase {
         let parts = DecisionPresentation.parts(item: item, locked: true, readOnly: false, connected: false)
         XCTAssertEqual(parts, [.location("PC｜p1"), .lockedHeading("報告1"), .lockedNote], "見出しだけの時は、今と同じで何も出さない")
     }
+
+    // MARK: 読み上げの開始位置と、部品の名前（VoiceOver が見出しから読む）
+
+    /// 鍵がかかっていない時は、読み上げを見出し（.heading）から始める
+    func testSpokenStartIsTheHeadingWhenUnlocked() throws {
+        let item = try json(#"{"location":"PC｜p1","raw_title":"報告1"}"#)
+        let parts = DecisionPresentation.parts(item: item, locked: false, readOnly: false, connected: true)
+        let start = try XCTUnwrap(DecisionPresentation.spokenStart(parts))
+        guard case .heading = parts[start] else { return XCTFail("読み上げの開始は見出しのはず: \(parts)") }
+    }
+
+    /// 鍵がかかっている時は、読み上げを鍵の見出し（.lockedHeading）から始める
+    func testSpokenStartIsTheLockedHeadingWhenLocked() throws {
+        let item = try json(#"{"location":"PC｜p1","raw_title":"報告1"}"#)
+        let parts = DecisionPresentation.parts(item: item, locked: true, readOnly: false, connected: false)
+        let start = try XCTUnwrap(DecisionPresentation.spokenStart(parts))
+        guard case .lockedHeading = parts[start] else { return XCTFail("読み上げの開始は鍵の見出しのはず: \(parts)") }
+    }
+
+    /// 部品が無ければ、読み上げの開始も無い
+    func testSpokenStartIsNilForEmptyParts() {
+        XCTAssertNil(DecisionPresentation.spokenStart([]))
+    }
+
+    /// 閲覧のみの帯や質問のラベルが足されても、見出しの名前は "heading" のまま。足す前の部品の名前も変わらない
+    func testPartKeysKeepHeadingStableWhenBannerOrQuestionLabelIsAdded() {
+        let base: [DecisionPart] = [.location("p"), .heading("題"), .detail("a")]
+        let withBanner: [DecisionPart] = [.readOnlyBanner(connected: false)] + base
+        let withLabel: [DecisionPart] = [.location("p"), .questionLabel("質問"), .heading("題"), .detail("a")]
+        let baseKeys = DecisionPresentation.partKeys(base)
+        XCTAssertEqual(baseKeys, ["location#0", "heading", "detail#0"])
+        XCTAssertEqual(DecisionPresentation.partKeys(withBanner), ["readOnlyBanner#0", "location#0", "heading", "detail#0"])
+        XCTAssertEqual(DecisionPresentation.partKeys(withLabel), ["location#0", "questionLabel#0", "heading", "detail#0"])
+        XCTAssertTrue(Set(baseKeys).isSubset(of: Set(DecisionPresentation.partKeys(withBanner))), "足す前の名前が、足した後も全部ある")
+        XCTAssertTrue(Set(baseKeys).isSubset(of: Set(DecisionPresentation.partKeys(withLabel))), "足す前の名前が、足した後も全部ある")
+    }
+
+    /// 同じ種類の部品が3つあっても、名前は重ならない（ForEach の id になるため）
+    func testPartKeysAreUnique() {
+        let keys = DecisionPresentation.partKeys([.detail("a"), .detail("b"), .detail("c")])
+        XCTAssertEqual(keys, ["detail#0", "detail#1", "detail#2"])
+        XCTAssertEqual(Set(keys).count, keys.count)
+    }
 }

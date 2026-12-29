@@ -75,8 +75,38 @@ import IkesuLink
 
     /// 横向きの iPhone で、キーの段とキーボードが両方出ている時: 上の帯（≡・ベル）・取っ手・「キーボードを閉じる」・入力欄が全部、残りの広さの中にあり、端末も2行ぶんより高く残る。最大の文字でも、パネルを並べて幅が狭い時（435）も同じ
     func testShortHeightKeepsTheBarAndTheTerminal() async throws {
+        try await checkShortHeight(partial: false)
+    }
+
+    /// 同じ5つの組（高さ 178）で、途中の文字を出したまま、同じ確かめを全部通す。送り先は、出す前と同じ
+    func testShortHeightKeepsTheTerminalWhilePartialIsShown() async throws {
+        // 画面を載せ終えてから、送り先を取る（途中の文字は、まだ出していない）。載せ直すと開く印が替わるので、比べ終えるまで載せ直さない
+        _ = try await mountShortArea(width: 750, size: .large)
+        let target = try XCTUnwrap(app.screen.currentTarget(), "前提: 送り先がある")
+        models.voice.startForScreen(restoreToInputLine: { _ in })
+        let recording = await settle { models.voice.state == .recording }
+        XCTAssertTrue(recording, "前提: 録音が始まった")
+        world.speech.partial("途中の文")
+        let shown = await testMarkAppears("mark.screen.voice.partial", in: window)
+        XCTAssertNotNil(shown, "前提: 途中の文字が出ている（比べる前に確かめる）")
+        // 送り先の全体（PC・世代・画面の番号・開く印）が、出す前と同じで、今も有効
+        XCTAssertEqual(app.screen.currentTarget(), target, "途中の文字を出した後に、送り先が替わった")
+        XCTAssertTrue(app.screen.isCurrent(target), "送り先が、今の画面として有効でない")
+        // 載せ直して、短い高さの枠の確かめ（送り先は、ここまでで比べ終えた）
+        try await checkShortHeight(partial: true)
+        models.voice.cancel()
+    }
+
+    /// 知らせは、🎤 を押した本物の道で出す（取得の最初で門を閉じ、「取得中」を見てから進める）。5つの組・高さ 178 で、取得中・取得できた・取得できなかったの3つの文と、端末・入力欄の枠が替わらない事を見る
+    func testModelToastsDoNotShrinkTheTerminal() async throws {
         let m = models!
+        let gate = InstallGate()
+        world.speech.installGate = { await gate.wait() }
+        world.speech.readiness = .modelMissing
         m.keys.open = true
+        let installing = "日本語の音声認識を準備しています。終わったら、もう一度 🎤 を押してください"
+        let done = "日本語の音声認識の準備ができました。🎤 を押すと録音できます"
+        let failed = "日本語の音声認識を準備できませんでした。通信できる所で、もう一度 🎤 を押してください"
         for (width, size) in [(750.0, DynamicTypeSize.large), (750, .accessibility5), (451, .large), (451, .accessibility5), (395, .accessibility5)] {
             let screen = ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
                                     files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
@@ -84,14 +114,77 @@ import IkesuLink
             window?.isHidden = true
             window = try mountForTest(VStack(spacing: 0) {
                 screen
+                    .modifier(OverlayPresenter(app: app, viewer: m.viewer, host: .root))   // 知らせ（screen.toast）は、この重ねの中に出る
                     .background(TestMark(id: "test.area"))
-                    .frame(width: width, height: 178)   // 750 = 横向きの iPhone 18 Pro、451・395 = 大きい iPhone と iPhone Air でパネルを並べた時に、キーボードの上に残る広さ
+                    .frame(width: width, height: 178)
                     .environment(\.verticalSizeClass, .compact)
                     .environment(\.dynamicTypeSize, size)
                 Color.clear
             }.ignoresSafeArea())
-            let shown = await testMarkAppears("test.area", in: window)
-            let areaView = try XCTUnwrap(shown, "置いた場所の目印が出る")
+            let area = await testMarkAppears("test.area", in: window)
+            XCTAssertNotNil(area, "置いた場所の目印が出る")
+            try await waitFor { self.findTextField(self.window) != nil }
+            let field = try XCTUnwrap(findTextField(window))
+            let terminal = try XCTUnwrap(firstSubview(TerminalHostView.self, in: window), "前提: 実際の端末の部品がある")
+            let baseTerminal = frameIn(terminal, window)
+            let baseField = frameIn(field, window)
+            // 成功の道: 取得中 → 取得できた
+            world.speech.installFailure = nil
+            gate.close()
+            m.voice.startForScreen(restoreToInputLine: { _ in })
+            await expectToast(installing, "\(size)・取得中", terminal, field, baseTerminal, baseField)
+            gate.release()
+            await expectToast(done, "\(size)・取得できた", terminal, field, baseTerminal, baseField)
+            // 失敗の道: 取得中 → 取得できなかった
+            world.speech.installFailure = CocoaError(.fileReadUnknown)
+            gate.close()
+            m.voice.startForScreen(restoreToInputLine: { _ in })
+            await expectToast(installing, "\(size)・取得中（失敗の道）", terminal, field, baseTerminal, baseField)
+            gate.release()
+            await expectToast(failed, "\(size)・取得できなかった", terminal, field, baseTerminal, baseField)
+        }
+    }
+
+    /// 知らせが出ている事を先に見て（目印と、本物の文）、端末と入力欄の枠が、知らせの前と同じである事を見る。そのあと、知らせを消す
+    private func expectToast(_ text: String, _ label: String, _ terminal: UIView, _ field: UIView, _ baseTerminal: CGRect, _ baseField: CGRect) async {
+        let shown = await testMarkAppears("mark.screen.toast", in: window)
+        XCTAssertNotNil(shown, "\(label): 知らせの目印が出ている（比べる前に確かめる）")
+        XCTAssertEqual(app.ui.toast, text, "\(label): 本物の文が出ている")
+        XCTAssertEqual(frameIn(terminal, window), baseTerminal, "\(label): 端末の枠が替わらない")
+        XCTAssertEqual(frameIn(field, window), baseField, "\(label): 入力欄の枠が替わらない")
+        world.clock.advance(by: .seconds(4))
+        let gone = await testMarkDisappears("mark.screen.toast", in: window)
+        XCTAssertTrue(gone, "\(label): 知らせが消える")
+    }
+
+    /// 短い高さの画面を、1つの組（幅・文字の大きさ）で高さ 178 の場所に載せ、置いた場所の目印を返す（送り先を取る前の準備にも使う）
+    private func mountShortArea(width: CGFloat, size: DynamicTypeSize) async throws -> UIView {
+        let m = models!
+        m.keys.open = true
+        let screen = ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
+                                files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
+                                touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
+        window?.isHidden = true
+        window = try mountForTest(VStack(spacing: 0) {
+            screen
+                .background(TestMark(id: "test.area"))
+                .frame(width: width, height: 178)   // 750 = 横向きの iPhone 18 Pro、451・395 = 大きい iPhone と iPhone Air でパネルを並べた時に、キーボードの上に残る広さ
+                .environment(\.verticalSizeClass, .compact)
+                .environment(\.dynamicTypeSize, size)
+            Color.clear
+        }.ignoresSafeArea())
+        let shown = await testMarkAppears("test.area", in: window)
+        return try XCTUnwrap(shown, "置いた場所の目印が出る")
+    }
+
+    /// 同じ5つの組の確かめ。partial が true なら、途中の文字の目印が出ていることを、比べる前に見る
+    private func checkShortHeight(partial: Bool) async throws {
+        for (width, size) in [(750.0, DynamicTypeSize.large), (750, .accessibility5), (451, .large), (451, .accessibility5), (395, .accessibility5)] {
+            let areaView = try await mountShortArea(width: width, size: size)
+            if partial {
+                let p = await testMarkAppears("mark.screen.voice.partial", in: window)
+                XCTAssertNotNil(p, "\(size): 前提: 途中の文字の目印が出ている（比べる前に確かめる）")
+            }
             let area = areaView.convert(areaView.bounds, to: window)
             try await waitFor { self.findTextField(self.window) != nil }
             let field = try XCTUnwrap(findTextField(window))
@@ -139,5 +232,21 @@ import IkesuLink
         try await waitFor { (self.window.rootViewController?.presentedViewController?.view.bounds.width ?? 0) > 0 }
         XCTAssertGreaterThan(window.rootViewController?.presentedViewController?.view.bounds.width ?? 0, enough, "📎 のシートが小さい")
         window.rootViewController?.dismiss(animated: false)
+    }
+}
+
+/// 取得の最初で止める門（試験が「取得中」の知らせを見てから、取得を進める）
+@MainActor private final class InstallGate {
+    private var open = false
+    private var waiting: CheckedContinuation<Void, Never>?
+    func wait() async {
+        if open { return }
+        await withCheckedContinuation { waiting = $0 }
+    }
+    func close() { open = false }
+    func release() {
+        open = true
+        waiting?.resume()
+        waiting = nil
     }
 }

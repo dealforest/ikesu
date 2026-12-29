@@ -30,43 +30,100 @@ struct DecisionDetailView: View {
         return result
     }
 
-    var body: some View {
-        let parts = detail.parts
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                ForEach(indexedParts(parts)) { keyed in
-                    partView(keyed.part)
-                }
-                OptionRows(detail: detail, rows: detail.optionRows)
-                if let guide = detail.multiSelectGuide {
-                    Text(guide)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                if detail.allowText && !detail.locked {
-                    commentSection
-                    AttachmentSection(app: app, detail: detail)
-                }
-                if !detail.locked {   // 鍵がかかっている間は、見出しと「解除」だけ（PC の失敗の文も出さない）
-                    if case .failed(let message) = detail.status {
-                        Text(message)
-                            .font(.body)
-                            .foregroundStyle(.red)
-                            .textSelection(.enabled)
-                            .background(TestMark(id: "mark.decisions.failure"))
-                    }
-                    answerControls
-                }
-            }
-            .padding()
-        }
-        .scrollDismissesKeyboard(.interactively)
-        .onChange(of: commentFocused) { _, on in app.setCommentFocused(on) }
-        .onDisappear { app.setCommentFocused(false) }
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @AccessibilityFocusState(for: .voiceOver) private var spokenHeading: Bool   // 読み上げを、質問の見出し（鍵の時は鍵の見出し）から始める
+    @Environment(\.noticeHeight) private var noticeHeight   // 重ねている物（取得の表示・知らせ）の高さ。固定しない時、末尾をその上まで上げる
+    @State private var visibleHeight = 0.0     // キーボードを除いた、見えている高さ（バーの外側で測る）
+    @State private var barHeight = 0.0         // 固定した回答のバーの高さ（重なりを避けるために、重ねる側へ知らせる）
+    /// 読み上げの焦点を見出しへ入れる、ただ1つの道。入れた回数を詳細モデルに数える（試験から見える）
+    private func enterSpokenHeading() {
+        spokenHeading = true
+        detail.noteHeadingFocusEntered()
+    }
+    /// 余白に数える知らせの高さ。高さを測り終えていて（visibleHeight > 0）、固定していない時だけ。ほかは 0
+    private var marginNotice: Double { visibleHeight > 0 && !barPinned ? noticeHeight : 0 }
+    private var barPinned: Bool {
+        AnswerBar.pinned(visibleHeight: visibleHeight, accessibilitySize: typeSize.isAccessibilitySize)
     }
 
-    private func indexedParts(_ parts: [DecisionPart]) -> [IndexedPart] {
-        parts.enumerated().map { IndexedPart(index: $0.offset, part: $0.element) }
+    var body: some View {
+        let parts = detail.parts
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(Self.indexedParts(parts)) { keyed in
+                        if keyed.spokenStart {
+                            partView(keyed.part)
+                                .accessibilityAddTraits(.isHeader)
+                                .accessibilityFocused($spokenHeading)
+                        } else {
+                            partView(keyed.part)
+                        }
+                    }
+                    OptionRows(detail: detail, rows: detail.optionRows)
+                    if let guide = detail.multiSelectGuide {
+                        Text(guide)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    if detail.allowText && !detail.locked {
+                        commentSection
+                        AttachmentSection(app: app, detail: detail)
+                    }
+                    if !detail.locked {   // 鍵がかかっている間は、見出しと「解除」だけ（PC の失敗の文も出さない）
+                        if case .failed(let message) = detail.status {
+                            Text(message)
+                                .font(.body)
+                                .foregroundStyle(.red)
+                                .textSelection(.enabled)
+                                .background(TestMark(id: "mark.decisions.failure"))
+                                .id("decisions.failure")
+                        }
+                        if !barPinned { answerButtons }   // 固定しない時だけ、本文の末尾に出す
+                    }
+                    // 固定しない時は、取得の表示・知らせの高さの分だけ、末尾を上へ上げる（末尾まで動かしても、ボタンが重ねる物の下に隠れないように）
+                    if !barPinned && detail.reservedMargin > 0 {
+                        Color.clear.frame(height: detail.reservedMargin + 16)
+                    }
+                }
+                .padding()
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: detail.status) { _, new in     // 失敗の文が出たら、そこまで動かす
+                if case .failed = new { withAnimation { proxy.scrollTo("decisions.failure", anchor: .bottom) } }
+            }
+        }
+        // safeAreaBar は使わない: 自動で付く「端をぼかす効果」が、キーボードの動きと重なると、終わりの合図を1つ落とす（UI テストが待ち続けて止まる）
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !detail.locked && barPinned {
+                answerBar
+                    .background(alignment: .top) { Divider() }
+                    .background(.background, ignoresSafeAreaEdges: .bottom)   // 不透明（本文が透けない）。色はパネルの地と同じ
+                    .onGeometryChange(for: Double.self) { $0.size.height } action: { barHeight = $0 }
+            }
+        }
+        // 下のバーの外側で測る。内側で測ると、バーの高さの分だけ縮んで、固定と解除を行き来する
+        .onGeometryChange(for: Double.self) { proxy in
+            Double(proxy.size.height - proxy.safeAreaInsets.top - proxy.safeAreaInsets.bottom)
+        } action: { visibleHeight = $0 }
+        .onChange(of: commentFocused) { _, on in app.setCommentFocused(on) }
+        // 読み上げの焦点は、この2か所だけで動かす（開いた時に1回。鍵がかかった・開いた時）。並びや幅の変化では動かさない
+        .task { if detail.headingFocusRequest(locked: detail.locked, compactWidth: app.ui.compactWidth) { enterSpokenHeading() } }
+        .onChange(of: detail.locked) { _, now in
+            if detail.headingFocusRequest(locked: now, compactWidth: app.ui.compactWidth) { enterSpokenHeading() }
+        }
+        // 余白に数えるのは、高さを測り終えていて固定していない時の知らせの高さだけ（固定中に出て消えた知らせは数えない）
+        .onChange(of: marginNotice, initial: true) { _, now in detail.reserveMargin(now) }
+        .onDisappear { app.setCommentFocused(false) }
+        // 固定している間だけ、バーの高さを重ねる側（OverlayPresenter）へ知らせる。固定しない・鍵・閉じた時は 0
+        .preference(key: AnswerBarHeight.self, value: !detail.locked && barPinned ? barHeight : 0)
+    }
+
+    /// 試験から見えるように static（internal）。並びの名前と、読み上げを始める部品をここで決める
+    static func indexedParts(_ parts: [DecisionPart]) -> [IndexedPart] {
+        let keys = DecisionPresentation.partKeys(parts)
+        let start = DecisionPresentation.spokenStart(parts)
+        return parts.enumerated().map { IndexedPart(key: keys[$0.offset], part: $0.element, spokenStart: $0.offset == start) }
     }
 
     @ViewBuilder
@@ -79,11 +136,12 @@ struct DecisionDetailView: View {
         case .lockedNote:
             LockedNoteView(app: app).background(TestMark(id: "mark.decisions.locked"))
         case .readOnlyBanner(let connected):
-            ReadOnlyBannerView(app: app, connected: connected)
+            ReadOnlyBannerView(app: app, connected: connected).background(TestMark(id: "mark.decisions.readonly"))
         case .questionLabel(let text):
-            Text(text).font(.subheadline).foregroundStyle(.secondary)
+            Text(text).font(.subheadline).foregroundStyle(.secondary).background(TestMark(id: "mark.decisions.question"))
         case .heading(let text):
             Text(Self.linkified(text)).font(.headline).textSelection(.enabled)
+                .background(TestMark(id: "mark.decisions.heading"))
         case .unitsHeading(let text):
             Text(text).font(.subheadline.bold())
         case .unit(let unit):
@@ -94,6 +152,7 @@ struct DecisionDetailView: View {
                     .font(.system(.body, design: .monospaced))
                     .foregroundStyle(.red)
                     .textSelection(.enabled)
+                    .speechAlwaysIncludesPunctuation()
             } else {
                 Text(Self.linkified(text)).textSelection(.enabled)
             }
@@ -102,6 +161,7 @@ struct DecisionDetailView: View {
                 .font(.system(.body, design: .monospaced))
                 .foregroundStyle(.green)
                 .textSelection(.enabled)
+                .speechAlwaysIncludesPunctuation()
         case .detail(let text):
             Text(Self.linkified(text)).textSelection(.enabled)
         case .warning(let text):
@@ -123,11 +183,13 @@ struct DecisionDetailView: View {
                 .foregroundStyle(unit.flagged ? Color.red : Color.primary)
                 .lineLimit(unit.flagged ? nil : 2)
                 .textSelection(.enabled)
+                .speechAlwaysIncludesPunctuation()
             ForEach(Array(unit.variables.enumerated()), id: \.offset) { _, variable in
                 Text(variable)
                     .font(.system(.body, design: .monospaced))
                     .foregroundStyle(.green)
                     .textSelection(.enabled)
+                    .speechAlwaysIncludesPunctuation()
             }
             ForEach(Array(unit.notes.enumerated()), id: \.offset) { _, note in
                 Text(note).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
@@ -190,6 +252,16 @@ struct DecisionDetailView: View {
                 .allowsHitTesting(detail.canEdit)
                 .focused($commentFocused)
                 .accessibilityIdentifier("decisions.comment")
+            // 途中の文字は、欄の下（🎤 の行の上）に出す。下書き（TextEditor の文字）には入れない
+            if let partial = VoiceButton.shownPartial(voice, owner: .comment(decisionId: detail.decisionId)) {
+                Text(verbatim: partial)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+                    .truncationMode(.head)
+                    .accessibilityIdentifier("decisions.voice.partial")
+                    .background(TestMark(id: "mark.decisions.voice.partial", text: partial))
+            }
             HStack {
                 Spacer()
                 VoiceButton(voice: voice,
@@ -200,33 +272,61 @@ struct DecisionDetailView: View {
         }
     }
 
-    private var answerControls: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Button {
-                detail.answer(voiceBusy: voice.owner == .comment(decisionId: detail.decisionId))
-            } label: {
-                Text(detail.answerLabel)
-                    .font(.headline)
-                    .foregroundStyle(detail.canAnswer ? Color.black : Color.secondary)   // 明るい緑の上の白は読めない
-                    .frame(maxWidth: .infinity)
+    /// 選んだ内容の1行 + 2つのボタン（下に固定する時だけ出す）
+    private var answerBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let summary = detail.answerSummary {
+                Text(verbatim: summary)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .accessibilityIdentifier("decisions.summary")
+                    .background(TestMark(id: "mark.decisions.summary"))
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(!detail.canAnswer)
-            .accessibilityIdentifier("decisions.answer")
-            .background(TestMark(id: "mark.decisions.answer"))
-            Button("あとで") { detail.later() }
-                .buttonStyle(.bordered)
-                .disabled(!detail.canLater)
-                .accessibilityIdentifier("decisions.later")
+            answerButtons
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    /// 2つのボタン。入る幅なら横に並べ、入らなければ縦に並べる（バーと本文の末尾が、同じこの部品を使う）
+    private var answerButtons: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { answerButton; laterButton }
+            VStack(alignment: .leading, spacing: 10) { answerButton; laterButton }
+        }
+    }
+
+    private var answerButton: some View {
+        Button {
+            detail.answer(voiceBusy: voice.owner == .comment(decisionId: detail.decisionId))
+        } label: {
+            Text(detail.answerLabel)
+                .font(.headline)
+                .foregroundStyle(detail.canAnswer ? Color.black : Color.secondary)   // 明るい緑の上の白は読めない
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(!detail.canAnswer)
+        .accessibilityIdentifier("decisions.answer")
+        .background(TestMark(id: "mark.decisions.answer"))
+    }
+
+    private var laterButton: some View {
+        Button("あとで") { detail.later() }
+            .buttonStyle(.bordered)
+            .disabled(!detail.canLater)
+            .accessibilityIdentifier("decisions.later")
+            .background(TestMark(id: "mark.decisions.later"))
     }
 }
 
-/// ForEach 用。中身に id が無いので、並びの番号で見分ける
+/// ForEach 用。部品の名前（DecisionPresentation.partKeys）で見分ける。並びが変わっても、同じ部品は同じ id
 struct IndexedPart: Identifiable {
-    let index: Int
+    let key: String                 // 並びが変わっても変わらない名前（DecisionPresentation.partKeys）
     let part: DecisionPart
-    var id: Int { index }
+    let spokenStart: Bool           // 読み上げを始める部品か
+    var id: String { key }
 }
 
 /// ForEach 用。並びの番号と id を組にして見分ける
@@ -234,4 +334,15 @@ struct IndexedMedia: Identifiable {
     let index: Int
     let row: MediaRow
     var id: String { "\(index)\u{0}\(row.id)" }
+}
+
+extension EnvironmentValues {
+    /// 重ねている物（取得の表示・一時の知らせ）の高さ（pt）。0 = 重ねていない。OverlayPresenter が渡す
+    @Entry var noticeHeight: Double = 0
+}
+
+/// 固定した回答のバーの高さ。取得の表示・知らせを、バーの上へ持ち上げるために使う（0 = バーなし）
+struct AnswerBarHeight: PreferenceKey {
+    static let defaultValue = 0.0
+    static func reduce(value: inout Double, nextValue: () -> Double) { value = max(value, nextValue()) }
 }

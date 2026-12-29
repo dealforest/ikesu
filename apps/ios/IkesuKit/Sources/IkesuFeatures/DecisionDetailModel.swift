@@ -10,6 +10,22 @@ import IkesuLink
     @ObservationIgnored weak var panel: DecisionsPanelModel?
     /// 読み込み中の添付の数（受け付けた addAttachment のうち、Attachment.prepare から戻っていないもの）
     private var loadingCount = 0
+    /// 最後に扱った鍵の状態（まだ扱っていなければ nil）。読み上げの焦点を入れるかは、これとの違いで決める
+    @ObservationIgnored private var lastLocked: Bool?
+    /// 読み上げの焦点を見出しへ入れた回数（試験から見る。入れるのは画面の enterSpokenHeading だけ）
+    @ObservationIgnored public private(set) var headingFocusEntries = 0
+    /// 固定しない時に本文の末尾へ足す余白（知らせの高さの最大）。詳細を閉じるまで減らさない。画面が作り直されても残る（幅の切り替え）
+    public private(set) var reservedMargin = 0.0
+
+    /// 読み上げの焦点を見出しへ移すか。初めて呼ばれた時は true。2回目からは、前に扱った鍵の状態と違い、かつ狭い幅（手前の1枚のシート）の時だけ true。
+    /// 広い幅（PC の画面と横に並ぶ）で変わった分は、扱ったものとして覚える（後で幅を替えても、読み直さない）
+    public func headingFocusRequest(locked: Bool, compactWidth: Bool) -> Bool {
+        defer { lastLocked = locked }
+        guard let before = lastLocked else { return true }
+        return before != locked && compactWidth
+    }
+    public func noteHeadingFocusEntered() { headingFocusEntries += 1 }
+    public func reserveMargin(_ height: Double) { if height > reservedMargin { reservedMargin = height } }
 
     init(app: AppModel, panel: DecisionsPanelModel, decisionId: String) {   // 作るのは DecisionsPanelModel だけ
         self.app = app
@@ -100,6 +116,25 @@ import IkesuLink
             let multi = currentDecision?.raw.bool("multi_select") ?? false
             return DecisionPresentation.answerLabel(multiSelect: multi, selected: draft.options.count)
         }
+    }
+    /// 回答のバーに出す、選んだ内容の1行。鍵がかかっている間と、下書きから送る時でない間（送信中・再接続待ち・確認待ち・回答済み）は nil
+    public var answerSummary: String? {
+        guard !locked, let d = currentDecision else { return nil }
+        switch status {
+        case .idle, .failed: break
+        case .sending, .awaitingReconnect, .unknown, .answered: return nil
+        }
+        let payload = AnswerTracker.payload(draft: draft, decision: d)
+        let listed = d.raw.array("options")
+        var labelOf: [[UInt16]: String] = [:]                       // id の UTF-16 の並び → ラベル（表は1回だけ作る）
+        for option in listed { labelOf[Self.key(option.string("id"))] = option.string("label") }
+        var labels: [String] = []
+        var unlisted = 0
+        for id in payload.options {
+            if let label = labelOf[Self.key(id)] { labels.append(label) } else { unlisted += 1 }
+        }
+        return AnswerBar.summary(labels: labels, unlisted: unlisted, hasOptions: !listed.isEmpty,
+                                 hasComment: !payload.text.isEmpty, images: payload.images.count)
     }
     /// 単一選択は、選んでいるものをもう一度押しても外れない。複数選択は足し引き。group の行を押したときは、今出ている選択肢の id を渡す（既定のままでも選べる。K/MainActivity.kt:614）
     public func toggle(option: String) {

@@ -23,6 +23,7 @@ struct AdaptiveLayout<Panel: View>: ViewModifier {
                 panel
                     .frame(width: 380)
                     .background(Color(uiColor: .secondarySystemBackground))
+                    .backgroundStyle(Color(uiColor: .secondarySystemBackground))   // 中の部品の「地の色」（回答のバー）を、列の地とそろえる
             }
         }
         .onChange(of: app.ui.showDecisions, initial: true) { _, shown in

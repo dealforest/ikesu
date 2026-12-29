@@ -40,6 +40,7 @@ struct Fixtures {
         "s17a-2": AskSpec(name: "s17a-2", pc: "A", title: "S17a 判断 2", marker: "ikesu-s17a-2"),
         "s17b": AskSpec(name: "s17b", pc: "A", title: "S17b 判断", marker: "ikesu-s17b"),
         "s19": AskSpec(name: "s19", pc: "A", title: "S19 判断", marker: "ikesu-s19"),
+        "d-long": AskSpec(name: "d-long", pc: "A", title: "長い判断", marker: "ikesu-d-long"),
     ]
 
     let bridge: HostBridge
