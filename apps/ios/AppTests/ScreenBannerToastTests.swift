@@ -460,24 +460,58 @@ import IkesuLink
         XCTAssertTrue(hidden, "一時の知らせが出ている間は、押せる知らせを出さない")
     }
 
-    /// 覆いの間に来た押せる知らせは、描かず、読み上げもしない。覆いが外れたら、出て1回だけ読む
-    func testArrivalWaitsForTheCoverAndIsReadOnceAfterIt() async throws {
+    /// 覆いの外で出た押せる知らせは、覆われると引っ込み、時計も止まる（覆いの裏で5秒が進まない）。覆いが外れたら残りの時間で戻る。読むのは最初の1回だけ
+    func testArrivalHidesUnderTheCoverAndItsClockStops() async throws {
         var spoken: [String] = []
         let saved = NoticeAnnounce.send
         NoticeAnnounce.send = { spoken.append($0) }
         defer { NoticeAnnounce.send = saved }
         try mountScreen(withToast: false)
         _ = await testMarkAppears("mark.screen.menu", in: window)
-        XCTAssertTrue(app.covered, "前提: 覆いの中")
+        await uncover()
         app.showArrival(source: "a", id: "a~x1", count: 1, heading: "題A")
         let line = try XCTUnwrap(app.ui.arrival).line(readable: app.connections.canReadBody(source: "a"))
+        _ = await testMarkAppears("mark.screen.arrival", in: window)
         window.layoutIfNeeded()
-        XCTAssertTrue(findMarks("mark.screen.arrival", in: window).isEmpty, "覆いの間は描かない")
-        XCTAssertEqual(spoken.filter { $0 == line }.count, 0, "覆いの間は読まない")
-        app.sceneAttached(capture: .inactive)
-        await app.scenePhaseChanged(.active)
-        let shown = await testMarkAppears("mark.screen.arrival", in: window)
-        XCTAssertNotNil(shown, "覆いが外れたら、行が出る")
+        XCTAssertEqual(spoken.filter { $0 == line }.count, 1, "（前提）覆いの外で1回読んだ")
+        app.captureStateChanged(.active)   // 収録が始まる: 覆う
+        let hidden = await testMarkDisappears("mark.screen.arrival", in: window)
+        XCTAssertTrue(hidden, "覆いの間は、行が引っ込む")
+        world.clock.advance(by: .seconds(10))   // 覆いの間は、5秒が過ぎても知らせは残る（時計が止まっている）
+        app.captureStateChanged(.inactive)   // 収録が終わる: 覆いが外れる
+        let back = await testMarkAppears("mark.screen.arrival", in: window)
+        XCTAssertNotNil(back, "覆いが外れたら、知らせは残っていて行が戻る")
+        window.layoutIfNeeded()
+        XCTAssertEqual(spoken.filter { $0 == line }.count, 1, "戻っても読み直さない")
+        world.clock.advance(by: .seconds(5))   // 外れてから5秒
+        let gone = await testMarkDisappears("mark.screen.arrival", in: window)
+        XCTAssertTrue(gone, "外れてから5秒で消える")
+    }
+
+    /// 一時の知らせの間に来た押せる知らせは、PC 一覧（短いシート）を開いて閉じた後に、行が出て1回だけ読まれる（本物のシートで確かめる）
+    func testArrivalComesBackAfterTheMachineListClosesAndIsReadOnce() async throws {
+        var spoken: [String] = []
+        let saved = NoticeAnnounce.send
+        NoticeAnnounce.send = { spoken.append($0) }
+        defer { NoticeAnnounce.send = saved }
+        let cover = PrivacyCoverWindow()   // 本物の配線（frontBusy は、短いシートの表示を見る）
+        cover.attach(to: try testWindowScene())
+        IkesuApp.wireFront(app, models: models, cover: cover)
+        try mountScreen(withToast: false)
+        _ = await testMarkAppears("mark.screen.menu", in: window)
+        await uncover()
+        app.showToast("知らせの試験")
+        app.showArrival(source: "a", id: "a~x1", count: 1, heading: "題A")
+        let line = try XCTUnwrap(app.ui.arrival).line(readable: app.connections.canReadBody(source: "a"))
+        _ = await testMarkAppears("mark.screen.toast", in: window)
+        app.setMachineListShown(true)   // PC 名の一覧（短いシート）を開く
+        try await Task.sleep(nanoseconds: 600_000_000)   // 出し終える
+        world.clock.advance(by: .seconds(4))   // 一時の知らせが消える（一覧の間）
+        let toastGone = await testMarkDisappears("mark.screen.toast", in: window)
+        XCTAssertTrue(toastGone, "（前提）一時の知らせが消えた")
+        app.setMachineListShown(false)   // 一覧を閉じる
+        let back = await testMarkAppears("mark.screen.arrival", in: window)
+        XCTAssertNotNil(back, "一覧を閉じたら、行が出る（描き直しが起きる）")
         window.layoutIfNeeded()
         XCTAssertEqual(spoken.filter { $0 == line }.count, 1, "出た時に1回だけ読む")
     }
@@ -497,7 +531,8 @@ import IkesuLink
         window.layoutIfNeeded()
         XCTAssertEqual(spoken.filter { $0 == line }.count, 1, "（前提）1回読んだ")
         app.showToast("知らせの試験")   // 行が引っ込む
-        _ = await testMarkDisappears("mark.screen.arrival", in: window)
+        let hiddenByToast = await testMarkDisappears("mark.screen.arrival", in: window)
+        XCTAssertTrue(hiddenByToast, "（前提）一時の知らせで、行が引っ込んだ")
         world.clock.advance(by: .seconds(4))   // 一時の知らせが消える
         let back = await testMarkAppears("mark.screen.arrival", in: window)
         XCTAssertNotNil(back, "（前提）行が戻る")

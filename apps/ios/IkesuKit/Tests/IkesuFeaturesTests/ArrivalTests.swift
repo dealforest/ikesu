@@ -170,13 +170,17 @@ final class ArrivalTests: XCTestCase {
     }
 
     @MainActor func testLockedMachineFirstListOnlySetsTheBaseline() async throws {
-        let (app, _, a) = try await baselineA()
-        app.coordinator.sweep(.machine(source: "A", reason: .revoked))   // ②: つながったまま鍵がかかった
-        try await deliver(a, app, [(id: "x1", notify: nil), (id: "x2", notify: nil)])
-        XCTAssertNil(app.ui.arrival, "② の後の最初の一覧（鍵の間に増えた分）は、知らせない")
+        let (app, w, a) = try await baselineA()
+        a.emit(.message(jmsg("operate_expired")))   // 本物の鍵: PC が認証を切らす（施錠）
+        try await waitFor { app.connections.sources["A"]?.auth == .headingsOnly }
+        let signed = w.key.signing.calls
+        app.unlockTapped()   // 認証し直す: 署名が1回増え、operate_ok を待つ
+        try await waitFor { w.key.signing.calls == signed + 1 && app.connections.sources["A"]?.auth == .awaitingOperateOK }
+        a.emit(.message(jmsg("operate_ok")))
+        try await waitFor { app.connections.sources["A"]?.auth == .operable }
+        try await deliver(a, app, [(id: "x1", notify: nil), (id: "x2", notify: nil)])   // 再認証の後の最初の一覧は基準だけ
+        XCTAssertNil(app.ui.arrival, "再認証の後の最初の一覧（鍵の間に増えた分）は、知らせない")
     }
-
-    // MARK: 押す（つづき）
 
     @MainActor func testPressWithThePanelAlreadyOpenDoesNothing() async throws {
         let (app, _, a) = try await baselineA()
@@ -204,16 +208,27 @@ final class ArrivalTests: XCTestCase {
 
     // MARK: 番号
 
-    /// 回答を送った質問は、鍵の片付けの後に同じ id が戻っても、新着にしない（送信待ちの有無で数えない）
+    /// 回答を送った質問（送信待ち・返事は待ち）は、切れて、つなぎ直した後に同じ id が戻っても、新着にしない。
+    /// 前提: 基準の一覧（x1 だけ）の後も、送信待ちの状態（idle・failed ではない）が残っている
     @MainActor func testSentAnswerComingBackAfterTheLockIsNotNew() async throws {
         let (app, _, a) = try await baselineA()
-        try await deliver(a, app, [(id: "x1", notify: nil), (id: "x2", notify: nil)])
+        try await deliver(a, app, [(id: "x1", notify: nil), (id: "x2", notify: nil)])   // x2 が知らせに
         app.answers.setDraft(Draft(options: ["o1"]), for: "A~x2")
         _ = app.answers.submit(decision: try XCTUnwrap(app.store.items.first { $0.id == "A~x2" }))
-        app.coordinator.sweep(.machine(source: "A", reason: .operateExpired))   // ②: 送信待ちは残る
-        try await deliver(a, app, [(id: "x1", notify: nil)])   // 鍵の間の一覧（基準）
-        try await deliver(a, app, [(id: "x1", notify: nil), (id: "x2", notify: nil)])   // x2 が戻る
-        XCTAssertNil(app.ui.arrival, "送った質問は、戻っても新着にしない")
+        app.dropArrival()   // x2 の知らせは、ここでは押して開いた事にする（この試験は、戻った時の新着だけを見る）
+        app.coordinator.sweep(.machine(source: "A", reason: .operateExpired))   // ②: 基準と、送った質問の中身は消える。送信待ちは残る
+        try await deliver(a, app, [(id: "x1", notify: nil)])   // 鍵の後の最初の一覧は x1 だけ（基準）
+        let pending: Bool = {
+            switch app.answers.status(for: "A~x2") {
+            case .idle, .failed: return false
+            default: return true
+            }
+        }()
+        XCTAssertTrue(pending, "（前提）送った質問は、まだ送信待ち（idle・failed ではない）")
+        // 同じ x2 が戻り、本当に新しい x9 も来る。知らせは x9 だけ（x2 は数えない）。x9 が出た事で、一覧が処理された事も分かる
+        try await deliver(a, app, [(id: "x1", notify: nil), (id: "x2", notify: nil), (id: "x9", notify: nil)])
+        try await waitFor { app.ui.arrival?.id == "A~x9" }
+        XCTAssertEqual(app.ui.arrival?.count, 1, "送った質問（x2）は、戻っても新着に数えない")
     }
 
     /// 読めた PC が切れて、つなぎ直した後に、鍵のかかった新しい質問が来ても、見出しは出さず件数の文にする
@@ -232,13 +247,70 @@ final class ArrivalTests: XCTestCase {
         let (app, _, a) = try await baselineA()
         try await deliver(a, app, [(id: "x1", notify: nil), (id: "x2", notify: nil)])
         let first = try XCTUnwrap(app.ui.arrival?.serial)
-        app.coordinator.sweep(.all)   // ③: 基準からやり直す（この次の一覧は基準だけ）
-        try await deliver(a, app, [(id: "x1", notify: nil), (id: "x2", notify: nil)])
-        try await deliver(a, app, [(id: "x1", notify: nil), (id: "x2", notify: nil), (id: "x3", notify: nil)])
+        app.coordinator.sweep(.all)   // ③: 基準からやり直す
+        try await deliver(a, app, [(id: "x1", notify: nil), (id: "x2", notify: nil), (id: "x3", notify: nil)])   // ③直後の基準（新しい x3 を含む）
+        XCTAssertNil(app.ui.arrival, "③の後の最初の一覧は基準。新しい x3 も知らせない")
+        try await deliver(a, app, [(id: "x1", notify: nil), (id: "x2", notify: nil), (id: "x3", notify: nil), (id: "x4", notify: nil)])
         XCTAssertGreaterThan(try XCTUnwrap(app.ui.arrival?.serial), first, "消した後も番号は戻さない")
     }
 
-    // MARK: 押せる行の文
+    /// 一時の知らせが待っている間に、同じ質問に鍵がかかった → 一時の知らせが消えた後、見出しは出さず件数の文（番号はそのまま）
+    @MainActor func testLockDuringAToastHidesTheHeadingWhenTheRowAppears() async throws {
+        let (app, w, a) = try await baselineA()
+        app.showToast("一時の知らせ")
+        try await deliver(a, app, [(id: "x1", notify: nil), (id: "x2", notify: nil)])   // 一時の知らせの間に x2 が来る
+        XCTAssertEqual(app.ui.arrival?.id, "A~x2", "（前提）x2 の知らせが待っている")
+        XCTAssertFalse(app.ui.arrival?.heading.isEmpty ?? true, "（前提）見出しがある")
+        try await deliverLocked(a, app, [("x1", false), ("x2", true)])   // 同じ x2 に鍵がかかる
+        w.clock.advance(by: .seconds(3))   // 一時の知らせが消える
+        try await waitFor { app.ui.toast == nil }
+        XCTAssertEqual(app.ui.arrival?.id, "A~x2", "番号と質問は、そのまま")
+        XCTAssertEqual(app.ui.arrival?.heading, "", "鍵がかかった後は、見出しを出さない")
+        XCTAssertEqual(app.ui.arrival?.line(readable: true), "判断待ち 1件")
+    }
+
+    /// 知らせが出ている最中に鍵がかかっても、見出しは消える
+    @MainActor func testLockWhileTheArrivalIsShownHidesTheHeading() async throws {
+        let (app, _, a) = try await baselineA()
+        try await deliver(a, app, [(id: "x1", notify: nil), (id: "x2", notify: nil)])
+        XCTAssertFalse(app.ui.arrival?.heading.isEmpty ?? true, "（前提）見出しがある")
+        try await deliverLocked(a, app, [("x1", false), ("x2", true)])
+        try await waitFor { app.ui.arrival?.heading == "" }   // 一覧が処理されて、見出しが消えるまで待つ
+        XCTAssertEqual(app.ui.arrival?.id, "A~x2")
+        XCTAssertEqual(app.ui.arrival?.line(readable: true), "判断待ち 1件", "鍵がかかったら、見出しを消して件数の文")
+    }
+
+    /// 覆いの間は、押せる知らせの5秒を数えない（覆いの裏で消えない）。外れたら、そこから5秒
+    @MainActor func testArrivalClockPausesUnderTheCover() async throws {
+        let (app, w, a) = try await baselineA()
+        try await deliver(a, app, [(id: "x1", notify: nil), (id: "x2", notify: nil)])
+        app.captureStateChanged(.active)   // 収録が始まる: 覆う
+        XCTAssertTrue(app.covered, "（前提）覆っている")
+        w.clock.advance(by: .seconds(10))
+        await w.clock.settle()
+        XCTAssertNotNil(app.ui.arrival, "覆いの間は、5秒が過ぎても残る")
+        app.captureStateChanged(.inactive)   // 収録が終わる: 覆いが外れる
+        XCTAssertFalse(app.covered, "（前提）覆いが外れた")
+        w.clock.advance(by: .seconds(4))
+        await w.clock.settle()
+        XCTAssertNotNil(app.ui.arrival, "外れてから4秒では、まだ残る")
+        w.clock.advance(by: .seconds(1))
+        try await waitFor { app.ui.arrival == nil }
+    }
+
+    /// 描く・読む・押すの共通の値（一時の知らせ・覆い・取得の準備で出さない）と、読み上げの番号は1回だけ
+    @MainActor func testVisibleArrivalAndAnnouncementAreOncePerSerial() async throws {
+        let (app, _, _) = try await baselineA()
+        app.showArrival(source: "A", id: "A~x9", count: 1, heading: "題")
+        XCTAssertNil(app.visibleArrival(blocked: true), "覆い・選ぶ画面の間は出さない")
+        app.showToast("一時")
+        XCTAssertNil(app.visibleArrival(blocked: false), "一時の知らせの間は出さない")
+        app.dropToast()
+        XCTAssertNotNil(app.visibleArrival(blocked: false), "知らせが消えたら出す")
+        let serial = try XCTUnwrap(app.ui.arrival?.serial)
+        XCTAssertTrue(app.takeAnnouncement(serial), "初めての番号は、読んでよい")
+        XCTAssertFalse(app.takeAnnouncement(serial), "同じ番号は、もう読まない")
+    }
 
     func testLineShowsTheHeadingOnlyForOneReadableQuestion() {
         let one = Arrival(serial: 1, source: "A", id: "A~x2", count: 1, heading: "許可を求めています")

@@ -165,8 +165,7 @@ import IkesuProtocol
         app.showArrival(source: "a", id: "a~x1", count: 1, heading: "題A")
         let row = await testMarkAppears("mark.screen.arrival", in: window)
         XCTAssertNotNil(row, "（前提）押せる知らせの行が出ている")
-        try await waitFor { self.firstResponder() is HardwareKeyController }
-        let target = pressQ()
+        let target = pressQ()   // 行が出た直後に、そのまま打つ（待たない）
         XCTAssertTrue(target is HardwareKeyController, "行が出ている間も、キーは外付けキーの部品へ渡る")
         await settle()
         XCTAssertEqual(qCount(pcA), 1, "A に 0x71 が1つ届く")
@@ -183,12 +182,27 @@ import IkesuProtocol
         app.showToast("知らせの試験")   // 一時の知らせが出て、行は引っ込む
         let gone = await testMarkDisappears("mark.screen.arrival", in: window)
         XCTAssertTrue(gone, "（前提）行が引っ込んだ")
-        try await waitFor { self.firstResponder() is HardwareKeyController }
-        let target = pressQ()
+        let target = pressQ()   // 行が消えた直後に、そのまま打つ（待たない）
         XCTAssertTrue(target is HardwareKeyController, "行が消えた直後も、キーは外付けキーの部品へ渡る")
         await settle()
         XCTAssertEqual(qCount(pcA), 1, "A に 0x71 が1つ届く")
         XCTAssertEqual(qCount(pcB), 0, "B には届かない")
+    }
+
+    /// 入力欄を編集中の q は欄に入る。PC へは行かず、押せる知らせの行も消えない
+    func testQWhileEditingTheInputFieldKeepsTheArrivalAndSendsNothing() async throws {
+        app.sceneAttached(capture: .inactive)
+        await app.scenePhaseChanged(.active)
+        app.showArrival(source: "a", id: "a~x1", count: 1, heading: "題A")
+        let row = await testMarkAppears("mark.screen.arrival", in: window)
+        XCTAssertNotNil(row, "（前提）押せる知らせの行が出ている")
+        let field = try await beginEditingInputField()
+        let before = qCount(pcA)
+        let target = pressQ()
+        XCTAssertTrue(target === field, "編集中の q は入力欄へ渡る")
+        await settle()
+        XCTAssertEqual(qCount(pcA), before, "PC へ q は行かない")
+        XCTAssertNotNil(app.ui.arrival, "押せる知らせは消えない")
     }
 
     // MARK: L1 何も出ていない（道の確かめ。最初に通す）
