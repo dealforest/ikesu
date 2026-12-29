@@ -76,6 +76,22 @@ final class AppSourceRulesTests: XCTestCase {
         XCTAssertTrue(places.first?.hasPrefix("Adapters/DarkChrome.swift:") ?? false, "固定の場所が DarkChrome ではない: \(places)")
     }
 
+    /// 配色を環境で上書きするのは、画像の後ろを黒にする1か所だけ（理由は ViewerHost に書く）。ほかで上書きすると、シートの見え方が固定される
+    func testColorSchemeIsOverriddenOnlyForTheImageViewer() throws {
+        var places: [String] = []
+        for source in try appSources() {
+            for (index, line) in source.lines.enumerated() {
+                let code = line.trimmingCharacters(in: .whitespaces)
+                if code.hasPrefix("//") { continue }
+                if code.contains(".environment(\\.colorScheme") {
+                    places.append("\(source.path):\(index + 1)")
+                }
+            }
+        }
+        XCTAssertEqual(places.count, 1, "配色を環境で上書きしている所: \(places)")
+        XCTAssertTrue(places.first?.hasPrefix("Views/Viewers/ViewerHost.swift:") ?? false, "上書きの場所が画像の見る画面ではない: \(places)")
+    }
+
     /// isPresented: は、どれも .presented( を通す（閉じたことを、モデルが必ず知る）
     func testEveryIsPresentedGoesThroughPresented() throws {
         var used = 0
