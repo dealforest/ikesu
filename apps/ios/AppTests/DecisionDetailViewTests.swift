@@ -2913,6 +2913,12 @@ import IkesuFeatures
         }
     }
 
+    /// 「視差効果を減らす」の時は、動きを付けない（nil）。そうでなければ、動かして移る（nil でない）
+    func testJumpAnimationIsNilOnlyWhenReduceMotionIsOn() {
+        XCTAssertNil(DecisionDetailView.jumpAnimation(reduceMotion: true), "視差効果を減らす: 動かさない")
+        XCTAssertNotNil(DecisionDetailView.jumpAnimation(reduceMotion: false), "通常: 動かして移る")
+    }
+
     /// 5つ出る質問（注意・コマンド・資料・選択肢・コメント）: 標準の文字では2段以内に折り返し、どれも幅の中にある
     func testFiveOutlineButtonsWrapIntoAtMostTwoRowsAtStandardSize() async throws {
         let (app, _, _, panel, voice) = try await fixture([longItem("d0", media: true)])

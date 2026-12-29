@@ -175,13 +175,13 @@ struct DecisionDetailView: View {
         return ("\(name) \(count)", "\(name)、\(count)件。その場所へ移動")
     }
 
-    /// 動きの決まり: 「視差効果を減らす」の時は、動かさずに位置だけ替える。そうでなければ、動かして移る
+    /// 動きの決まり: 「視差効果を減らす」の時は、動かさずに位置だけ替える（アニメーションなし = nil）。そうでなければ、動かして移る。試験から見えるように static
+    static func jumpAnimation(reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : .default
+    }
+
     private func scroll(_ proxy: ScrollViewProxy, to id: String, anchor: UnitPoint) {
-        if reduceMotion {
-            proxy.scrollTo(id, anchor: anchor)
-        } else {
-            withAnimation { proxy.scrollTo(id, anchor: anchor) }
-        }
+        withAnimation(Self.jumpAnimation(reduceMotion: reduceMotion)) { proxy.scrollTo(id, anchor: anchor) }
     }
 
     /// 目次の行。左から詰め、入らなければ次の行へ折り返す（OutlineFlowLayout）。押すと、その見出しへ飛んで、読み上げの焦点も移す
