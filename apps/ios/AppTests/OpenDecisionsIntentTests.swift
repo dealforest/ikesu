@@ -64,6 +64,20 @@ import IkesuLink
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertFalse(app.ui.showDecisions, "設定の上に、一覧は出ない")
         XCTAssertTrue(app.ui.showSettings, "設定はそのまま")
+        // 添付の全画面（写真）の画面の上でも、開かない。本物の全画面は作らず、全画面で出した窓の画面で代える（I2e と同じ判定の道）
+        app.ui.showSettings = false
+        let cover = try mountForTest(Color.clear)
+        let other = try mountForTest(Color.clear)
+        windows += [cover, other]
+        app.frontBusy = { FrontSurface.presenting(besides: cover) }
+        let fullScreen = UIViewController()
+        fullScreen.modalPresentationStyle = .fullScreen
+        let root = try XCTUnwrap(other.rootViewController)
+        root.present(fullScreen, animated: false)
+        try await waitFor { root.presentedViewController != nil }
+        _ = try await OpenDecisionsIntent().perform()
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertFalse(app.ui.showDecisions, "全画面の画面の上に、一覧は出ない")
     }
 
     /// I2c: 口が外された後（起動に失敗した・終わりに戻した）は、近道は投げず、一覧も出さない
