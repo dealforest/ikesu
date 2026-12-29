@@ -41,16 +41,52 @@ extension ScreenView {
     /// 途中の文字と送っている間の文（候補は残りの高さで選ぶ。入らない候補は下へ行くほど先に落とす。最後は何も出さない候補）
     @ViewBuilder private var lowerLines: some View {
         if files.progress == nil {
-            // 送っている間の文が無い時は、途中の文字だけを出す（入らなくても、落とさない）
-            VStack(spacing: 0) { partialLine }
+            // 送っている間の文が無い時: 低い場所は2行まで、ほかは3行まで。残りの高さが足りなければ1行へ下がる（途中の文字は、1行の候補で落とさない）
+            ViewThatFits(in: .vertical) {
+                VStack(spacing: 0) { upperLine(lines: lowArea ? 2 : 3) }
+                VStack(spacing: 0) { upperLine(lines: 1) }
+            }
         } else {
             ViewThatFits(in: .vertical) {
-                VStack(spacing: 0) { partialLine; progressLine(lines: 2) }
-                VStack(spacing: 0) { partialLine; progressLine(lines: 1) }   // ファイル名を短くする方が、話している途中の文字を消すより害が小さい
+                VStack(spacing: 0) { upperLine(lines: 1); progressLine(lines: 2) }
+                VStack(spacing: 0) { upperLine(lines: 1); progressLine(lines: 1) }   // ファイル名を短くする方が、話している途中の文字を消すより害が小さい
                 VStack(spacing: 0) { progressLine(lines: 1) }                // 途中の文字は、録音を止めれば入力欄に入る
                 Color.clear.frame(height: 0)                                 // 進みの1行も入らなければ、何も出さない（知らせが消えるまで）
             }
         }
+    }
+
+    /// 上の段: 途中の文字（録音中の文）。無ければ、声で足した全文が欄に入り切らない時だけ、その全文（3行まで・末尾が見える）
+    @ViewBuilder private func upperLine(lines: Int) -> some View {
+        if VoiceButton.shownPartial(voice, owner: voiceOwner) != nil {
+            partialLine
+        } else if voice.owner != voiceOwner || voice.state == .idle {   // 録音中（この PC の持ち主）は、前に足した文を出さない（途中の文字が来るまで・空に戻った時も）
+            spokenLine(lines: lines)
+        }
+    }
+
+    /// 声で足した全文。欄に全部見えている時は出さない（欄の幅が、まだ分からない時も出さない）
+    @ViewBuilder private func spokenLine(lines: Int) -> some View {
+        if let spoken = input.lastSpoken, inputWidth > 0, !spokenFits() {
+            Text(verbatim: spoken)
+                .font(.footnote)
+                .lineLimit(lines)
+                .truncationMode(.head)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .noteSurface()
+                .allowsHitTesting(false)   // 触れは端末へ通す
+                .accessibilityHidden(true)   // 欄が同じ文を読む（足した時の知らせもある）。ここでは、もう一度読まない
+                .accessibilityIdentifier("screen.voice.spoken")
+                .background(TestMark(id: "mark.screen.voice.spoken", text: spoken))
+        }
+    }
+
+    /// 欄と同じ大きさの段階で、欄の文字全部（書きかけ＋声の文）が1行で入るか（欄の clamp は bottomArea と同じ）。足した文だけでは測らない（書きかけが長いと、足した文が欄の外に隠れるため）
+    private func spokenFits() -> Bool {
+        let limit = lowArea ? DynamicTypeSize.accessibility1 : .accessibility5
+        return SpokenLineFit.fits(input.text, fieldWidth: inputWidth, category: SpokenLineFit.category(min(fieldTypeSize, limit)))
     }
 
     /// 途中の文字（録音中の文）。下の端の重ねの一番上
