@@ -10,9 +10,6 @@ import IkesuFeatures
 
     init() {
         PlainTyping.shared.start()
-        #if IKESU_TEST_HOOKS && targetEnvironment(simulator)
-        AnimStartGuard.install()   // 試験用: UIKit の二重の始まりを捨てる（製品の動きは変えない）
-        #endif
         LocalNotifications.shared.install()   // 通知の委譲先は、保存先の準備より前に入れる（通知の操作を、ここで受けられるように）
         let cover = PrivacyCoverWindow()
         self.cover = cover
