@@ -205,7 +205,7 @@ struct SettingsView: View {
             } header: {
                 Text("声の入力")
             } footer: {
-                Text("入にすると、話した文字を端末へ打たずに、入力欄に入れます。")
+                Text("入にすると、話した文字を入力欄の末尾に足します。確かめてから「送信」で送ります。")
             }
             Section("鍵の管理") {
                 Button("鍵を作り直す", role: .destructive) { settings.askRegenerate() }
