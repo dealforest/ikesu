@@ -32,6 +32,35 @@ func lsofJSONLFiles(t *testing.T, pid int) []string {
 	return paths
 }
 
+// lsofRegularFiles is how OpenRegularFiles found regular files before it asked the kernel.
+func lsofRegularFiles(t *testing.T, pid int) []string {
+	t.Helper()
+	output, err := exec.Command("/usr/sbin/lsof", "-a", "-p", strconv.Itoa(pid), "-Fftn").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	numeric, regular := false, false
+	for _, line := range strings.Split(string(output), "\n") {
+		if len(line) == 0 {
+			continue
+		}
+		switch line[0] {
+		case 'f':
+			_, err := strconv.Atoi(line[1:])
+			numeric = err == nil && line[1:] != ""
+			regular = false
+		case 't':
+			regular = line[1:] == "REG"
+		case 'n':
+			if numeric && regular {
+				paths = append(paths, line[1:])
+			}
+		}
+	}
+	return paths
+}
+
 // holdOpen starts a process that has files open until the test ends.
 func holdOpen(t *testing.T, files ...*os.File) *exec.Cmd {
 	t.Helper()
@@ -81,40 +110,53 @@ func TestOpenJSONLFilesMatchesLsof(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sameAsLsof(t, cmd.Process.Pid, 3)
-}
-
-func sameAsLsof(t *testing.T, pid, atLeast int) {
-	t.Helper()
-	got, ok := OpenJSONLFiles(pid)
-	want := lsofJSONLFiles(t, pid)
+	got, ok := OpenJSONLFiles(cmd.Process.Pid)
+	want := lsofJSONLFiles(t, cmd.Process.Pid)
 	slices.Sort(got)
 	slices.Sort(want)
 	want = slices.Compact(want)
-	if !ok || len(want) < atLeast || !slices.Equal(got, want) {
+	if !ok || len(want) < 3 || !slices.Equal(got, want) {
 		t.Fatalf("got %q %v, lsof %q", got, ok, want)
 	}
 }
 
-// A file stays mapped after its descriptor is closed.
-func TestMappedJSONLFilesMatchLsof(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "mapped.jsonl")
-	if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	file, err := os.Open(path)
+func TestOpenRegularFilesMatchesLsof(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	dirHandle, err := os.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := unix.Mmap(int(file.Fd()), 0, 3, unix.PROT_READ, unix.MAP_SHARED)
+	defer dirHandle.Close()
+	reader, writer, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = unix.Munmap(data) }()
-	if err := file.Close(); err != nil {
+	defer reader.Close()
+	defer writer.Close()
+	files := []*os.File{
+		createFile(t, filepath.Join(dir, "a.lock")),
+		createFile(t, filepath.Join(dir, "with space.jsonl")),
+		dirHandle,
+		reader,
+	}
+	cmd := holdOpen(t, files...)
+
+	got, err := OpenRegularFiles(cmd.Process.Pid)
+	if err != nil {
 		t.Fatal(err)
 	}
-	sameAsLsof(t, os.Getpid(), 1)
+	want := lsofRegularFiles(t, cmd.Process.Pid)
+	slices.Sort(got)
+	slices.Sort(want)
+	if len(want) < 2 || !slices.Equal(got, want) {
+		t.Fatalf("got %q, lsof %q", got, want)
+	}
+	if os.Geteuid() != 0 {
+		if _, err := OpenRegularFiles(1); err == nil {
+			t.Fatal("expected error reading PID 1")
+		}
+	}
 }
 
 func TestOpenJSONLFilesOfAnEndedProcess(t *testing.T) {
@@ -136,12 +178,9 @@ func TestOpenJSONLFilesOfAnEndedProcess(t *testing.T) {
 		t.Fatalf("got %q %v", got, ok)
 	}
 	for _, fd := range fds { // it ended after they were listed
-		if path, err := vnodeFDPath(pid, fd); !errors.Is(err, unix.ESRCH) {
+		if path, _, err := vnodeFDPath(pid, fd); !errors.Is(err, unix.ESRCH) {
 			t.Fatalf("%q %v", path, err)
 		}
-	}
-	if paths, err := mappedFiles(pid); !errors.Is(err, unix.ESRCH) {
-		t.Fatalf("%q %v", paths, err)
 	}
 }
 
@@ -165,30 +204,16 @@ func TestJSONLFilesAreCertainOrUnknown(t *testing.T) {
 		return openFiles{
 			identity: func(int) (string, bool) { return "first", true },
 			fds:      func(int) ([]int32, error) { return []int32{3, 4, 5}, nil },
-			path:     func(_ int, fd int32) (string, error) { return fmt.Sprintf("/%d.jsonl", fd), nil },
-			mapped:   func(int) ([]string, error) { return []string{"/lib", "/5.jsonl"}, nil },
+			path:     func(_ int, fd int32) (string, bool, error) { return fmt.Sprintf("/%d.jsonl", fd), true, nil },
 		}
 	}
 	failing := func(err error) func(*openFiles) {
 		return func(ask *openFiles) {
-			ask.path = func(_ int, fd int32) (string, error) {
+			ask.path = func(_ int, fd int32) (string, bool, error) {
 				if fd == 4 {
-					return "", err
+					return "", false, err
 				}
-				return fmt.Sprintf("/%d.jsonl", fd), nil
-			}
-		}
-	}
-	// In each of the first n looks one of the files is another one.
-	changing := func(n int) func(*openFiles) {
-		return func(ask *openFiles) {
-			look, fds := 0, ask.fds
-			ask.fds = func(pid int) ([]int32, error) { look++; return fds(pid) }
-			ask.path = func(_ int, fd int32) (string, error) {
-				if fd == 4 && look <= n {
-					return fmt.Sprintf("/4-%d.jsonl", look), nil
-				}
-				return fmt.Sprintf("/%d.jsonl", fd), nil
+				return fmt.Sprintf("/%d.jsonl", fd), true, nil
 			}
 		}
 	}
@@ -199,23 +224,14 @@ func TestJSONLFilesAreCertainOrUnknown(t *testing.T) {
 		known  bool
 	}{
 		{"steady", func(*openFiles) {}, 3, true},
-		{"another one is mapped", func(ask *openFiles) {
-			ask.mapped = func(int) ([]string, error) { return []string{"/closed.jsonl"}, nil }
-		}, 4, true},
 		{"one was closed", failing(unix.EBADF), 2, true},
 		{"one was removed", failing(unix.ENOENT), 2, true},
 		{"one may not be read", failing(unix.EPERM), 2, false},
 		{"one cannot be read", failing(unix.EIO), 2, false},
+		{"it ended while listing", func(ask *openFiles) { ask.fds = func(int) ([]int32, error) { return nil, unix.ESRCH } }, 0, true},
 		{"it ended", failing(unix.ESRCH), 0, true},
-		{"the list may not be read", func(ask *openFiles) { ask.fds = func(int) ([]int32, error) { return nil, unix.EPERM } }, 1, false},
-		{"its memory may not be read", func(ask *openFiles) { ask.mapped = func(int) ([]string, error) { return nil, unix.EPERM } }, 3, false},
-		{"the files change for a while", changing(3), 3, true},
-		{"the files change all the time", changing(1 << 30), 3, false},
-		{"the pid is another process at every look", func(ask *openFiles) {
-			n := 0
-			ask.identity = func(int) (string, bool) { n++; return fmt.Sprint(n), true }
-		}, 3, false},
-		{"the pid becomes another process once", func(ask *openFiles) {
+		{"the list may not be read", func(ask *openFiles) { ask.fds = func(int) ([]int32, error) { return nil, unix.EPERM } }, 0, false},
+		{"the pid becomes another process", func(ask *openFiles) {
 			n := 0
 			ask.identity = func(int) (string, bool) {
 				if n++; n == 1 {

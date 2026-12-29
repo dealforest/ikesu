@@ -1617,13 +1617,6 @@
     {
       "kind": "unsafe-use",
       "path": "internal/platform/open_files_darwin.go",
-      "decl": "mappedFiles",
-      "ordinal": 1,
-      "text": "unsafe.Pointer SAFETY: proc_info の同期呼び出しに固定長配列の先頭と、その長さを渡す。\nn, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, procCallPIDInfo, uintptr(pid), regionPathInfo, uintptr(address), uintptr(unsafe.Pointer(\u0026info[0])), infoSize)"
-    },
-    {
-      "kind": "unsafe-use",
-      "path": "internal/platform/open_files_darwin.go",
       "decl": "vnodeFDPath",
       "ordinal": 1,
       "text": "unsafe.Pointer SAFETY: proc_info の同期呼び出しに固定長配列の先頭と、その長さを渡す。\nn, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, procCallPIDFDInfo, uintptr(pid), vnodePathInfo, uintptr(fd), uintptr(unsafe.Pointer(\u0026info[0])), infoSize)"
@@ -3962,13 +3955,6 @@
         "decl": "TestRestoreAdvancesCounters",
         "ordinal": 1,
         "text": "r.Apply(CmdNewWorkspace{Cwd: \"/y\"})"
-      },
-      {
-        "kind": "discarded-error",
-        "path": "internal/platform/open_files_darwin_test.go",
-        "decl": "TestMappedJSONLFilesMatchLsof",
-        "ordinal": 1,
-        "text": "unix.Munmap(data)"
       },
       {
         "kind": "discarded-error",
