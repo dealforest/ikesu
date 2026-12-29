@@ -42,23 +42,18 @@ import IkesuFeatures
         }
     }
 
-    /// 入力欄の案内文を画素で測り、地に対する最も濃い文字の対比を返す
-    private func placeholderContrast(enabled: Bool) async throws -> Double {
-        let input = InputLineModel(app: app, keys: keys)
-        let window = try mountForTest(Host(input: input, keys: keys, enabled: enabled, text: text).frame(width: 390, height: 120))
-        defer { window.isHidden = true }
+    private struct Sample {
+        let field: UITextField
+        let pixels: [UInt32]
+    }
+
+    /// 入力欄の案内文の画素を、窓から取る。欄が有効・空・最初の応答者でない時だけ採る（違えば nil）
+    private func sample(_ window: UIWindow, enabled: Bool) throws -> Sample? {
         var field: UITextField?
-        let ready = await settle {
-            field = nil
-            var stack: [UIView] = [window]
-            while let v = stack.popLast() { if let f = v as? UITextField { field = f }; stack.append(contentsOf: v.subviews) }
-            return field != nil
-        }
-        let f = try XCTUnwrap(field, "入力欄が見つかる")
-        XCTAssertTrue(ready)
-        XCTAssertEqual(f.placeholder, text, "色を付けても、UITextField.placeholder の文字は同じ（変換の見分けに使う）")
+        var stack: [UIView] = [window]
+        while let v = stack.popLast() { if let f = v as? UITextField { field = f }; stack.append(contentsOf: v.subviews) }
+        guard let f = field, f.isEnabled == enabled, f.text?.isEmpty ?? true, !f.isFirstResponder else { return nil }
         window.layoutIfNeeded()
-        try await Task.sleep(nanoseconds: 300_000_000)
         let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
             window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
         }
@@ -73,22 +68,42 @@ import IkesuFeatures
                                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
             ctx.draw(crop, in: CGRect(x: 0, y: 0, width: w, height: h))
         }
-        var counts: [UInt32: Int] = [:]
+        var pixels: [UInt32] = []
+        pixels.reserveCapacity(w * h)
         for i in stride(from: 0, to: px.count, by: 4) {
-            counts[UInt32(px[i]) << 16 | UInt32(px[i + 1]) << 8 | UInt32(px[i + 2]), default: 0] += 1
+            pixels.append(UInt32(px[i]) << 16 | UInt32(px[i + 1]) << 8 | UInt32(px[i + 2]))
         }
-        let background = try XCTUnwrap(counts.max { $0.value < $1.value }?.key)
+        return Sample(field: f, pixels: pixels)
+    }
+
+    private func luminance(_ k: UInt32) -> Double {
         func lin(_ c: Double) -> Double { c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
-        func lum(_ k: UInt32) -> Double {
-            0.2126 * lin(Double(k >> 16) / 255) + 0.7152 * lin(Double((k >> 8) & 255) / 255) + 0.0722 * lin(Double(k & 255) / 255)
+        return 0.2126 * lin(Double(k >> 16) / 255) + 0.7152 * lin(Double((k >> 8) & 255) / 255) + 0.0722 * lin(Double(k & 255) / 255)
+    }
+
+    /// 案内文の対比。地（最も多い色）に対して、画素ごとの対比を並べ、上位1%の境の値を返す（1つの飛び抜けた画素で決めない）
+    private func placeholderContrast(enabled: Bool) async throws -> Double {
+        let input = InputLineModel(app: app, keys: keys)
+        let window = try mountForTest(Host(input: input, keys: keys, enabled: enabled, text: text).frame(width: 390, height: 120))
+        defer { window.isHidden = true }
+        var found: Sample?
+        let drawn = await settle {
+            found = try? self.sample(window, enabled: enabled)
+            guard let s = found else { return false }
+            return Set(s.pixels).count > 1   // 欄の地と違う色の画素（案内文）が出た
         }
-        let bl = lum(background)
-        var best = 1.0
-        for key in counts.keys {
-            let l = lum(key)
-            best = max(best, (max(l, bl) + 0.05) / (min(l, bl) + 0.05))
-        }
-        return best
+        XCTAssertTrue(drawn, "有効=\(enabled): 欄が空・有効で、案内文の画素が出る")
+        let s = try XCTUnwrap(found)
+        XCTAssertEqual(s.field.placeholder, text, "色を付けても、UITextField.placeholder の文字は同じ（変換の見分けに使う）")
+        var counts: [UInt32: Int] = [:]
+        for p in s.pixels { counts[p, default: 0] += 1 }
+        let background = try XCTUnwrap(counts.max { $0.value < $1.value }?.key)
+        let bl = luminance(background)
+        let contrasts = s.pixels.map { p -> Double in
+            let l = luminance(p)
+            return (max(l, bl) + 0.05) / (min(l, bl) + 0.05)
+        }.sorted(by: >)
+        return contrasts[min(contrasts.count - 1, contrasts.count / 100)]
     }
 
     func testPlaceholderReadsAtContrastWhenEnabledAndDisabled() async throws {
