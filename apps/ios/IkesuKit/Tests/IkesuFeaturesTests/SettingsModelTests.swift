@@ -138,7 +138,7 @@ fileprivate final class ManyMachines: MachinePersisting {
     let app: AppModel
     let settings: SettingsModel
     let pairing: PairingModel
-    init(start: Bool = false, machines: (any MachinePersisting)? = nil, secrets: (any SecretStoring)? = nil) {
+    init(start: Bool = false, machines: (any MachinePersisting)? = nil, secrets: (any SecretStoring)? = nil, prefs: (any PreferencesStoring)? = nil) {
         w = World()
         key = ScriptedKey(signer: w.key.signing)
         qr = ScriptedQR()
@@ -147,6 +147,7 @@ fileprivate final class ManyMachines: MachinePersisting {
         d.qr = qr
         if let machines { d.machines = machines }
         if let secrets { d.secrets = secrets }
+        if let prefs { d.preferences = prefs }
         app = AppModel(d)
         settings = SettingsModel(app: app)
         pairing = PairingModel(app: app)
@@ -1375,6 +1376,21 @@ final class SettingsModelTests: XCTestCase {
         r.app.machinesUnread = true
         r.app.reloadMachinesIfUnread()
         XCTAssertEqual(r.settings.rows.map { $0.fingerprint }, ["指紋を読めません"])
+    }
+
+    /// 「確かめてから送る」は既定で切。入れると保存され（1）、切れば 0 に戻って保存される（読む側も同じ値で見る）
+    @MainActor func testVoiceConfirmDefaultsOffAndIsSaved() {
+        let prefs = MemoryPrefs()
+        let r = Rig(prefs: prefs)
+        XCTAssertFalse(r.settings.voiceConfirmFirst)
+        XCTAssertFalse(SettingsModel.savedVoiceConfirmFirst(prefs))
+        r.settings.setVoiceConfirmFirst(true)
+        XCTAssertTrue(r.settings.voiceConfirmFirst)
+        XCTAssertEqual(prefs.double(SettingsModel.voiceConfirmFirstKey), 1)
+        XCTAssertTrue(SettingsModel.savedVoiceConfirmFirst(prefs))
+        r.settings.setVoiceConfirmFirst(false)
+        XCTAssertEqual(prefs.double(SettingsModel.voiceConfirmFirstKey), 0)
+        XCTAssertFalse(SettingsModel.savedVoiceConfirmFirst(prefs))
     }
 
 }
