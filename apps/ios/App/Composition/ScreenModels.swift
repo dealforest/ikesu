@@ -1,3 +1,4 @@
+import SwiftUI
 import IkesuCore
 import IkesuLink
 import IkesuFeatures
@@ -54,6 +55,9 @@ import IkesuFeatures
 
     /// 🎤 を押した時の入口（入力欄の横のボタンと、追加のキーの 🎤 が使う）。戻る文字は入力欄へ入れる
     func startVoice() {
-        voice.startForScreen(restoreToInputLine: { [input] text in input.restore(text) })
+        voice.startForScreen(restoreToInputLine: { [input] text in
+            input.restore(text)
+            AccessibilityNotification.Announcement("音声を入力欄の末尾に追加しました").post()   // 話した中身は読まない（追記された事だけ知らせる）
+        })
     }
 }

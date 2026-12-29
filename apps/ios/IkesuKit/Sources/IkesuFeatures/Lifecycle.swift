@@ -35,9 +35,11 @@ import IkesuLink
                 coverShownMessage = .some(message)
             }
         } else {
+            let wasCovered = app.covered
             app.applyCovered(false)
             if app.deps.cover.isShown { app.deps.cover.hide() }
             coverShownMessage = nil
+            if wasCovered { app.coordinator.announceDroppedDrafts() }   // 覆いが外れた: 裏で操作できていた PC の知らせは、ここで出す
         }
     }
 

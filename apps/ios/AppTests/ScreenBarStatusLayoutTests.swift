@@ -412,6 +412,32 @@ import IkesuProtocol
         try await assertCentreFits(window, expectButton: false)
     }
 
+    /// 縦の iPhone で、中央の状態のボタンが出ている時、知らせは端末の枠の中に出て、ボタンと重ならない
+    func testToastAvoidsTheCentreButtonOnAPortraitPhone() async throws {
+        let (a, w) = startedApp()
+        app = a
+        world = w
+        models = ScreenModels(app: a)
+        let m = models!
+        let screen = ScreenView(app: a, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
+                                files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
+                                touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
+        let window = try mountForTest(screen, category: .large)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)   // 縦の iPhone
+        window.layoutIfNeeded()
+        try await waitFor { self.models.screen.status?.place == .center && self.models.screen.status?.button == .openSettings }
+        app.showToast("知らせの試験")
+        let toast = await frame("mark.screen.toast", in: window)
+        let button = await frame("mark.screen.centerButton", in: window)
+        let term = try XCTUnwrap(findTerminal(window), "端末が見つからない")
+        let termRect = term.convert(term.bounds, to: window)
+        let toastRect = try XCTUnwrap(toast, "知らせの目印が出ている")
+        _ = try XCTUnwrap(button, "中央のボタンの目印が出ている（比べる前に確かめる）")
+        XCTAssertTrue(termRect.contains(toastRect), "縦の iPhone: 知らせが端末の枠の外へ出ている（知らせ \(toastRect)、端末 \(termRect)）")
+        XCTAssertFalse(toastRect.intersects(button!), "縦の iPhone: 知らせが中央のボタンと重なる（知らせ \(toastRect)、ボタン \(button!)）")
+        window.isHidden = true
+    }
+
     func testCentreNoPCStaysInsideAShortWindow() async throws {
         let (a, w) = startedApp()
         app = a

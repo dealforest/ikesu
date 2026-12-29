@@ -374,4 +374,105 @@ import IkesuFeatures
         f.line.hardwareKeyOnce(usage: 43, characters: "\t", charactersIgnoringModifiers: "\t", mods: .ctrl)
         XCTAssertEqual(sent(f.link), [Data("\u{1b}[9;5u".utf8)], "PC へは Ctrl+Tab の1通だけ")
     }
+
+    /// 変換の途中に届いた声の結果は、変換が終わるまで欄へ入らず、終わった後に末尾へ1回だけ足す
+    func testVoiceResultHeldWhileComposingIsAddedOnceAfterwards() async throws {
+        let f = try await operable()
+        f.line.text = "か"
+        f.line.compositionChanged(true)
+        f.line.restore("後")
+        XCTAssertEqual(f.line.text, "か", "変換の途中は、欄へ入らない")
+        f.line.compositionChanged(false)
+        XCTAssertEqual(f.line.text, "か後")
+        f.line.compositionChanged(false)
+        XCTAssertEqual(f.line.text, "か後", "1回だけ足す")
+        XCTAssertEqual(sent(f.link), [])
+    }
+
+    /// 待っていた声の結果は、PC を替えたら捨てる（変換が終わっても、足さない）
+    func testHeldVoiceResultIsDroppedWhenMachineChanges() async throws {
+        let f = try await operable()
+        f.line.compositionChanged(true)
+        f.line.restore("後")
+        f.line.selectedMachineChanged(to: nil)
+        f.line.compositionChanged(false)
+        XCTAssertEqual(f.line.text, "")
+    }
+
+    /// 変換の途中に PC を替えたら、変換は終わり（欄は空）。新しい PC で話した文字は、すぐ欄へ入る
+    func testChangingMachineWhileComposingEndsCompositionAndLaterSpeechGoesIntoField() async throws {
+        let f = try await operable()
+        f.line.text = "か"
+        f.line.compositionChanged(true)
+        f.line.selectedMachineChanged(to: nil)
+        XCTAssertFalse(f.line.composing, "PC を替えたら、変換は終わっている")
+        XCTAssertEqual(f.line.text, "")
+        f.line.restore("後")
+        XCTAssertEqual(f.line.text, "後", "新しい PC では、すぐ欄へ入る")
+    }
+
+    /// 変換の途中で CTRL を待たせて1字送った（モデルが欄を戻す）: 変換は終わり、待っていた話した文字は戻した欄の末尾に1回だけ入る
+    func testModifierSendWhileComposingEndsCompositionAndAddsSpokenTextOnce() async throws {
+        let f = try await operable()
+        f.keys.touchDown(ctrl, y: 0); f.keys.touchUp()
+        f.line.compositionChanged(true)
+        f.line.restore("後")
+        f.line.changed("c")
+        XCTAssertEqual(sent(f.link), [KeyBytes.text("c", mods: .ctrl)], "待っている CTRL で c を送る")
+        XCTAssertFalse(f.line.composing, "モデルが欄を戻したら、変換は終わっている")
+        XCTAssertEqual(f.line.text, "後", "待っていた話した文字は、欄の末尾に1回だけ入る")
+        f.line.compositionChanged(false)
+        XCTAssertEqual(f.line.text, "後", "2回目の知らせでは増えない")
+    }
+
+    /// 変換の途中で送った（⏎ の道）: PC へ出るのは変換中の文字だけ。話した文字は、空の欄に残る
+    func testSendWhileComposingSendsOnlyTheComposedTextAndKeepsSpokenText() async throws {
+        let f = try await operable()
+        f.line.text = "か"
+        f.line.compositionChanged(true)
+        f.line.restore("後")
+        f.line.submit()
+        XCTAssertEqual(sent(f.link), [Data("か".utf8)], "PC へは変換中の文字だけ")
+        XCTAssertEqual(f.line.text, "後", "話した文字は、空の欄に残る")
+        XCTAssertFalse(f.line.composing)
+    }
+
+    /// 声の結果が入った後の改行は、「前後」を1通送る（結果は、改行を押す前に欄へ入っている）
+    func testSubmitAfterResultSendsTheWholeLineOnce() async throws {
+        let f = try await operable()
+        f.line.text = "前"
+        f.line.restore("後")
+        f.line.submit()
+        XCTAssertEqual(sent(f.link), [Data("前後".utf8)])
+        assertInputsGoToOpenedScreen(f.link)
+    }
+
+    // MARK: 声の結果が、押している最中に入る（確かめていない文字を送らない）
+
+    /// ⏎ を押している間に声の結果が欄へ入っても、離した時は送らない。欄は「前後」のまま。押し直すと1通で「前後」
+    func testSubmitHeldWhileVoiceResultLandsSendsNothingOnRelease() async throws {
+        let f = try await operable()
+        f.keys.onAction = { [line = f.line] action in if action == .submit { line.submit() } }
+        f.line.text = "前"
+        f.keys.touchDown(ExtraKey(label: "⏎", main: .action(.submit)), y: 0)
+        f.line.restore("後")
+        f.keys.touchUp()
+        XCTAssertEqual(sent(f.link), [], "押している間に入った文字は、離しても送らない")
+        XCTAssertEqual(f.line.text, "前後", "欄には結果が残る")
+        f.keys.touchDown(ExtraKey(label: "⏎", main: .action(.submit)), y: 0)
+        f.keys.touchUp()
+        XCTAssertEqual(sent(f.link), [Data("前後".utf8)], "押し直すと1通で「前後」")
+        assertInputsGoToOpenedScreen(f.link)
+    }
+
+    /// ⏎ 以外（矢印）を押している間に声の結果が入っても、矢印は止まらず、離した時に1通送られる
+    func testArrowHeldWhileVoiceResultLandsStillSendsOnce() async throws {
+        let f = try await operable()
+        f.keys.onAction = { [line = f.line] action in if action == .submit { line.submit() } }
+        let up = Data([0x1b, 0x5b, 0x41])
+        f.keys.touchDown(ExtraKey(label: "↑", main: .bytes(up)), y: 0)
+        f.line.restore("後")
+        f.keys.touchUp()
+        XCTAssertEqual(sent(f.link), [up], "矢印は止まらず、離した時に1通")
+    }
 }

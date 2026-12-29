@@ -269,6 +269,13 @@ final class FakeMachines: MachinePersisting {
 }
 
 struct FakePrefs: PreferencesStoring { func double(_ key: String) -> Double? { nil }; func set(_ value: Double, _ key: String) {} }
+/// 値を覚える保存の偽物（試験が読み戻す。確かめてから送る・文字の大きさ などの設定の試験が使う）
+final class MemoryPrefs: PreferencesStoring, Sendable {
+    private let values = OSAllocatedUnfairLock<[String: Double]>(initialState: [:])
+    init(_ initial: [String: Double] = [:]) { values.withLock { $0 = initial } }
+    func double(_ key: String) -> Double? { values.withLock { $0[key] } }
+    func set(_ value: Double, _ key: String) { values.withLock { $0[key] = value } }
+}
 /// 偽の回線。emit(true/false) で、onChange に知らせを渡す（前に受けた値と比べるのは AppModel）
 @MainActor final class FakePath: PathMonitoring {
     var onChange: ((Bool) -> Void)?

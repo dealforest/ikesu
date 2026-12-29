@@ -12,6 +12,12 @@ extension View {
     func noteSurface() -> some View {
         background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: GlassShape.note))
     }
+
+    /// 端末の上・下に重ねる知らせと取得中の地。地と同じ角の、細い区切りの線を足す（下の文字の上でも縁が見える）
+    func noticeSurface() -> some View {
+        noteSurface()
+            .overlay(RoundedRectangle(cornerRadius: GlassShape.note, style: .continuous).strokeBorder(Color(uiColor: .separator), lineWidth: 1))
+    }
 }
 
 extension Color {

@@ -29,6 +29,11 @@ private func mediaItem(_ key: String, name: String = "a.png", kind: String = "im
 
 /// 送られた answer（種類 answer）の通。送った順
 @MainActor private func answers(_ link: FakeLink) -> [JSONValue] { link.sent.filter { $0.string("type") == "answer" } }
+/// 覆いを外す（前面にいて、収録していない）。覆いの裏の知らせを試すとき以外は、見える状態で始める（CoordinatorTests も使う）
+@MainActor func uncovered(_ app: AppModel) async {
+    app.lifecycle.sceneAttached(capture: .inactive)
+    await app.lifecycle.phaseChanged(.active)
+}
 @MainActor private func count(_ link: FakeLink, _ type: String) -> Int { link.sent.filter { $0.string("type") == type }.count }
 @MainActor private func lastSequence(_ link: FakeLink) -> String { answers(link).last?.string("sequence") ?? "" }
 
@@ -1875,6 +1880,200 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         let d = try openDetail(panel, "A~d1")
         XCTAssertTrue(d.parts.contains(.readOnlyBanner(connected: false)), "つなぎ中は、つながっていないと見る")
         XCTAssertFalse(d.parts.contains(.readOnlyBanner(connected: true)))
+    }
+
+    /// U4: 閲覧のみ（①の後）で、送らずに残した下書きがあれば、閲覧のみの文の下に1行を出す（同じ文を、1回の表示で1つだけ）
+    /// 壊し方: draftKeptNote の readOnly の条件を外すと、つながっている間の詳細にも出て落ちる
+    @MainActor func testReadOnlyWithUnsentDraftShowsKeptNote() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        var written = Draft()
+        written.text = "書きかけ"
+        d.draft = written
+        link.finish(LinkClose(kind: .timeout))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
+        XCTAssertEqual(d.draftKeptNote, "書きかけの回答は残っています。つながって認証すると、続きから答えられます", "切れていて、下書きが残っている")
+        XCTAssertNil(d.answerStateNote, "回答の状態の文は出ていない（同時に1つ）")
+    }
+
+    /// U4: 切れている → つながった（認証待ち）で、文が替わる（上の「再接続しました」「回線が切れています」と同じ分け方）
+    @MainActor func testKeptNoteChangesWhenTheMachineIsConnectedAgain() async throws {
+        let (app, w, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        var written = Draft()
+        written.text = "書きかけ"
+        d.draft = written
+        link.finish(LinkClose(kind: .timeout))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
+        XCTAssertEqual(d.draftKeptNote, "書きかけの回答は残っています。つながって認証すると、続きから答えられます", "切れている")
+        app.connections.connectDisconnected()
+        try await waitLine(#line) { w.links.made.count == 2 }
+        w.links.made[1].emit(.ready(handshakeHash: Data(repeating: 1, count: 64)))
+        try await waitLine(#line) { [.headingsOnly, .awaitingOperateOK].contains(app.connections.sources["A"]?.auth) }
+        XCTAssertEqual(d.draftKeptNote, "書きかけの回答は残っています。顔・指紋で操作を再開すると、続きから答えられます", "つながった（認証待ち）")
+        XCTAssertTrue(d.parts.contains(.readOnlyBanner(connected: true)), "（前提）上の帯は「再接続しました」")
+    }
+
+    /// U4: 送信中の回答が鍵で止まり、認証すると、同じ回答が1回だけ送り直される。書きかけを捨てた質問が無いので、知らせは出ない
+    @MainActor func testLockedSendingAnswerResentOnceAfterAuthWithoutNotice() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1")])
+        await uncovered(app)   // 知らせが見える状態で試す（覆いの中では、誤った知らせも抑えられて通ってしまう）
+        let d = try openDetail(panel, "A~d1")
+        answerWithDefault(d)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("operate_expired")))   // 鍵がかかる（本物の道）
+        try await waitLine(#line) { app.answers.status(for: "A~d1") == .awaitingReconnect }
+        XCTAssertTrue(app.coordinator.draftsDropped.isEmpty, "書きかけを捨てた質問が無いので、印は付かない")
+        let operatesBefore = link.sent.filter { $0.string("type") == "operate" }.count
+        app.unlockTapped()
+        try await waitLine(#line) { link.sent.filter { $0.string("type") == "operate" }.count > operatesBefore }
+        link.emit(.message(jmsg("operate_ok")))   // 認証の後
+        try await waitLine(#line) { count(link, "answer") == 2 }
+        XCTAssertFalse(app.ui.toast?.contains("安全のため、書きかけの回答と添付を消しました") ?? false, "書きかけを捨てた質問が無いので、知らせは出ない")
+        XCTAssertEqual(count(link, "answer"), 2, "送り直しは1回（元の1通と合わせて2通）")
+        XCTAssertEqual(answers(link).first, answers(link).last, "送り直したのは、同じ回答の中身")
+    }
+
+    /// U4: 送信中の回答が鍵で止まり、同じ PC に書きかけの別の質問もある → 認証で、知らせは1回出て、送り直しも1回
+    @MainActor func testLockedSendingAnswerWithAnotherDraftResendsOnceAndNotifies() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1"), decision("d2")])
+        await uncovered(app)
+        let d = try openDetail(panel, "A~d1")
+        answerWithDefault(d)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        var written = Draft()
+        written.text = "別の書きかけ"
+        app.answers.setDraft(written, for: "A~d2")
+        link.emit(.message(jmsg("operate_expired")))
+        try await waitLine(#line) { app.answers.status(for: "A~d1") == .awaitingReconnect }
+        let operatesBefore = link.sent.filter { $0.string("type") == "operate" }.count
+        app.unlockTapped()
+        try await waitLine(#line) { link.sent.filter { $0.string("type") == "operate" }.count > operatesBefore }
+        link.emit(.message(jmsg("operate_ok")))
+        try await waitLine(#line) { app.ui.toast?.contains("安全のため、書きかけの回答と添付を消しました") == true }   // 直前の知らせと並ぶことがある
+        try await waitLine(#line) { count(link, "answer") == 2 }
+        XCTAssertEqual(count(link, "answer"), 2, "送り直しは1回")
+    }
+
+    /// U4: ③（裏へ回る）で書きかけを捨てた PC は、前面へ戻った時点では知らせず、認証の後に1回出る
+    @MainActor func testBackgroundSweepNotifiesOnlyAfterAuthOnForeground() async throws {
+        let (app, w, _, panel) = try await panelFixture([decision("d1")])
+        await uncovered(app)
+        let d = try openDetail(panel, "A~d1")
+        var written = Draft()
+        written.text = "書きかけ"
+        d.draft = written
+        await app.lifecycle.phaseChanged(.background)   // ③（全部の片付け）
+        XCTAssertEqual(app.coordinator.draftsDropped, ["A"], "裏へ回って、書きかけを捨てた PC に印が付く")
+        await app.lifecycle.phaseChanged(.active)   // 前面へ戻る（まだ認証していない）
+        XCTAssertNil(app.ui.toast, "認証の前は出ない")
+        try await waitLine(#line) { w.links.made.count == 2 }
+        let link2 = w.links.made[1]
+        link2.emit(.ready(handshakeHash: Data(repeating: 1, count: 64)))
+        try await waitLine(#line) { [.headingsOnly, .awaitingOperateOK].contains(app.connections.sources["A"]?.auth) }
+        app.unlockTapped()
+        try await waitLine(#line) { link2.sent.contains { $0.string("type") == "operate" } }
+        link2.emit(.message(jmsg("operate_ok")))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .operable }
+        XCTAssertEqual(app.ui.toast, "安全のため、書きかけの回答と添付を消しました", "認証の後に1回")
+        XCTAssertTrue(app.coordinator.draftsDropped.isEmpty)
+    }
+
+    /// U4: 前面へ戻ったが、認証をやめた（操作できない）時は、知らせは出ないまま印が残る
+    @MainActor func testBackgroundSweepKeepsMarkWhenNotAuthenticated() async throws {
+        let (app, w, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        var written = Draft()
+        written.text = "書きかけ"
+        d.draft = written
+        await app.lifecycle.phaseChanged(.background)
+        w.key.signing.setOutcome(.cancelled)   // 認証を、利用者がやめた
+        app.lifecycle.sceneAttached(capture: .inactive)
+        await app.lifecycle.phaseChanged(.active)
+        try await waitLine(#line) { w.links.made.count == 2 }
+        let signed = w.key.signing.calls
+        w.links.made[1].emit(.ready(handshakeHash: Data(repeating: 1, count: 64)))
+        try await waitLine(#line) {   // 認証の署名が呼ばれ、取り消しの処理まで終わった
+            w.key.signing.calls == signed + 1 && !app.unlock.signing
+        }
+        XCTAssertNotEqual(app.connections.sources["A"]?.auth, .operable, "認証をやめたので、操作できない")
+        XCTAssertNil(app.ui.toast, "認証しなかったので、知らせは出ない")
+        XCTAssertEqual(app.coordinator.draftsDropped, ["A"], "印は残る")
+    }
+
+    /// U4（Astra 1回目 1）: 認証が通った後・snapshot の前は、閲覧のみでも「もう一度認証して」の文を出さない（何も出さない）
+    /// 壊し方: draftKeptNote の !operable を外すと、この試験が落ちる
+    @MainActor func testKeptNoteIsNilOnceOperableBeforeSnapshot() async throws {
+        let (app, w, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        var written = Draft()
+        written.text = "書きかけ"
+        d.draft = written
+        link.finish(LinkClose(kind: .timeout))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
+        XCTAssertNotNil(d.draftKeptNote, "（前提）切れている間は文が出る")
+        XCTAssertFalse(d.showsResumeButton, "切れている間は、再開のボタンを出さない（今までどおり）")
+        app.connections.connectDisconnected()
+        try await waitLine(#line) { w.links.made.count == 2 }
+        let link2 = w.links.made[1]
+        link2.emit(.ready(handshakeHash: Data(repeating: 1, count: 64)))
+        try await waitLine(#line) { [.headingsOnly, .awaitingOperateOK].contains(app.connections.sources["A"]?.auth) }
+        XCTAssertTrue(d.showsResumeButton, "つながって認証が要る時は、再開のボタン")
+        app.unlockTapped()
+        try await waitLine(#line) { link2.sent.contains { $0.string("type") == "operate" } }
+        link2.emit(.message(jmsg("operate_ok")))   // 認証が通った。snapshot はまだ
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .operable }
+        XCTAssertNil(d.draftKeptNote, "認証済みなら、何も出さない（もう一度認証する文を出さない）")
+        XCTAssertFalse(d.showsResumeButton, "認証が通った後は、押しても認証は始まらないので、再開のボタンを出さない")
+    }
+
+    /// U4（Astra 1回目 2）: 覆いの裏で操作できた時は知らせを出さず印を残し、覆いが外れた時に1回出して印を外す
+    /// 壊し方: Lifecycle.applyCover の announceDroppedDrafts() の呼び出しを外すと、この試験が落ちる
+    @MainActor func testDroppedNoticeWaitsBehindCoverUntilItLifts() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        var written = Draft()
+        written.text = "書きかけ"
+        d.draft = written
+        // 鍵がかかる（②）で、書きかけを捨てる。知らせは、まだ覆いの中
+        link.emit(.message(jmsg("operate_expired")))
+        try await waitLine(#line) { app.coordinator.draftsDropped == ["A"] }
+        app.lifecycle.sceneAttached(capture: .inactive)
+        await app.lifecycle.phaseChanged(.inactive)   // 操作を覆う（前面のまま）
+        let operatesBefore = link.sent.filter { $0.string("type") == "operate" }.count
+        app.unlockTapped()
+        try await waitLine(#line) { link.sent.filter { $0.string("type") == "operate" }.count > operatesBefore }
+        link.emit(.message(jmsg("operate_ok")))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .operable }
+        XCTAssertFalse(app.ui.toast?.contains("安全のため、書きかけの回答と添付を消しました") ?? false, "覆いの裏では出さない")
+        XCTAssertEqual(app.coordinator.draftsDropped, ["A"], "印は残る")
+        await app.lifecycle.phaseChanged(.active)   // 覆いが外れた
+        XCTAssertEqual(app.ui.toast?.components(separatedBy: "安全のため、書きかけの回答と添付を消しました").count, 2, "見えたら1回出る")
+        XCTAssertTrue(app.coordinator.draftsDropped.isEmpty, "出したら印は外れる")
+    }
+
+    /// U4: 失敗の後の下書き（回答の状態の文「書いた内容は残っています」が出ている）は、閲覧のみでも新しい文を出さない
+    @MainActor func testFailedWithDraftReadOnlyKeepsOnlyTheStateNote() async throws {
+        let (app, _, link, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        answerWithDefault(d)
+        try await waitLine(#line) { count(link, "answer") == 1 }
+        link.emit(.message(jmsg("answer_result", ["sequence": .string(lastSequence(link)), "status": .string("failed"), "message": .string("回答が空です")])))
+        try await waitLine(#line) { app.ui.toast == "回答が空です" }
+        link.finish(LinkClose(kind: .timeout))
+        try await waitLine(#line) { app.connections.sources["A"]?.auth == .disconnected }
+        XCTAssertNil(d.draftKeptNote, "失敗の文が出ている時は、新しい文は出さない")
+        XCTAssertEqual(d.answerStateNote, "書いた内容は残っています", "今の文はある")
+    }
+
+    /// U4: 閲覧のみでない（つながっていて、操作できる）詳細には、残した下書きの文を出さない
+    @MainActor func testOperableDetailWithDraftShowsNoKeptNote() async throws {
+        let (_, _, _, panel) = try await panelFixture([decision("d1")])
+        let d = try openDetail(panel, "A~d1")
+        var written = Draft()
+        written.text = "書きかけ"
+        d.draft = written
+        XCTAssertNil(d.draftKeptNote, "閲覧のみでなければ出さない")
     }
 
     @MainActor func testReadOnlyItemIsNotEditableEvenWhenOperableBeforeSnapshot() async throws {

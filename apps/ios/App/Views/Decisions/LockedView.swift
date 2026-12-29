@@ -22,6 +22,9 @@ struct LockedNoteView: View {
 struct ReadOnlyBannerView: View {
     let app: AppModel
     let connected: Bool
+    let showsResumeButton: Bool
+    /// 送らずに残した下書きの1行（閲覧のみの文の下）。無ければ出さない
+    var draftKeptNote: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -29,7 +32,13 @@ struct ReadOnlyBannerView: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("decisions.readonly")
-            if connected {
+            if let draftKeptNote {
+                Text(draftKeptNote)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("decisions.draftKept")
+            }
+            if showsResumeButton {
                 Button("顔・指紋で操作再開") { app.unlockTapped() }
                     .buttonStyle(.bordered)
             }
