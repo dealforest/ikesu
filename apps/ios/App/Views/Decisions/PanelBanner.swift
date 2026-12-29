@@ -18,9 +18,12 @@ struct PanelBanner: View {
                 // 長い文（送る）は最初の行を上にそろえる。短い文は、文の1行目と「閉じる」の文字の下の線をそろえる
                 HStack(alignment: limit > 0 && textHeight > limit ? .top : .firstTextBaseline) {
                     message(banner.text)
-                    Button("閉じる") { app.dismissBanner() }
-                        .buttonStyle(.bordered)
-                        .accessibilityIdentifier("decisions.banner.close")
+                    Button { app.dismissBanner() } label: {
+                        Text("閉じる").borderedTouchLabel()   // 当たりを 44 以上に（枠を含めて。標準の当たりは文字の周りだけ）
+                    }
+                    .buttonStyle(.bordered)
+                    .contentShape(.rect)
+                    .accessibilityIdentifier("decisions.banner.close")
                         .background(TestMark(id: "mark.decisions.banner.close"))
                 }
                 .padding(.horizontal)
