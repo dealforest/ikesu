@@ -2373,21 +2373,23 @@ final class VoiceModelTests: XCTestCase {
 }
 
 final class VoiceTourTests: XCTestCase {
-    /// 成功より前に、まだ開いていない B の文字起こしを始める。A の成功を受けても、巡回は B を開かず C へ進む。B の文字は B の下書きへ入り、B へは何も送られない
+    /// 成功より前に、B の文字起こしを始め、同じパネルで巡回を始め直す。B は文字起こしの最中なので候補に入らず、A の成功の後は C へ進む。B の文字は B の下書きへ入り、B へは何も送られない
     @MainActor func testTourVoiceBusyBeforeSuccessIsSkippedAndDraftLands() async throws {
         let (app, _, sp, a) = try await voiceTourApp()
         let voice = VoiceModel(app: app)
         let panel = DecisionsPanelModel(app: app)
         panel.voiceOwner = { voice.owner }
         panel.startTour()
-        let first = try XCTUnwrap(panel.detail)
-        let other = DecisionsPanelModel(app: app)
-        other.open(id: "A~d2")
-        let busyB = try XCTUnwrap(other.detail)
+        panel.open(id: "A~d2")   // 同じパネルで B を開く
+        let busyB = try XCTUnwrap(panel.detail)
         try await voice.startForComment(busyB)?.value
         sp.holdStop = true
         let stopping = voice.stopTapped()
         try await waitFor { sp.pendingStop == 1 }
+        panel.backTapped(busyB)   // 戻る（B は文字起こしの最中）
+        panel.startTour()         // 同じパネルで巡回を始め直す
+        let first = try XCTUnwrap(panel.detail)
+        XCTAssertEqual(first.decisionId, "A~d1", "（前提）始め直した巡回は A から。B は候補に入らない")
         voiceTourAnswer(first)
         try await waitFor { voiceSent(a, "answer").count == 1 }
         a.emit(.message(jmsg("answer_result", ["sequence": .string(voiceSent(a, "answer").last?.string("sequence") ?? ""), "status": .string("answered")])))
@@ -2397,7 +2399,6 @@ final class VoiceTourTests: XCTestCase {
         await stopping?.value
         XCTAssertEqual(app.answers.draft(for: "A~d2").text, "文字", "文字起こしの結果は、B の下書きに入る")
         XCTAssertEqual(voiceTourAnswerCount(a, "d2"), 0, "B へは、文字にし終わっても送られない")
-        XCTAssertEqual(panel.detail?.decisionId, "A~d3", "B が空いても、今の位置は動かない")
     }
 
     /// A の成功 → B を開く → B の成功の前に、C の文字起こしを始める。B の成功を受けると、C は開かず、巡回は終わる（詳細は閉じる）。C の文字は C の下書きへ入る

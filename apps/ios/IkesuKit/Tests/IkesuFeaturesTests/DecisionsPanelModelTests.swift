@@ -2955,7 +2955,7 @@ private extension JSONValue {
 
     /// ended を空にする道（② ③・設定・パネルを閉じる）: 先に A~d1 を ended に入れてから片付けると、次の巡回の候補に A~d1 が戻る（片付けで空になった証拠）
     @MainActor private func endedClearedBy(_ cleanup: (DecisionsPanelModel) -> Void) async throws {
-        let (_, _, link, panel) = try await fixture(3)
+        let (app, _, link, panel) = try await fixture(3)
         panel.startTour()
         answerWithDefault(try XCTUnwrap(panel.detail))
         try await waitLine(#line) { count(link, "answer") == 1 }
@@ -2964,6 +2964,9 @@ private extension JSONValue {
         XCTAssertTrue(panel.ended.contains("A~d1"), "（前提）A~d1 が ended に入っている")
         cleanup(panel)
         XCTAssertTrue(panel.ended.isEmpty, "片付けで ended が空になる")
+        link.emit(.message(snapshot([decision("d1"), decision("d2"), decision("d3")])))   // 一覧を受け直す（認証し直しの後と同じ知らせ）
+        try await waitLine(#line) { app.store.items.count == 3 }
+        XCTAssertTrue(panel.ended.isEmpty, "一覧を受け直した後も、ended は空のまま")
         panel.startTour()
         XCTAssertEqual(panel.detail?.decisionId, "A~d1", "空になったので、A~d1 は次の巡回の最初の候補に戻る")
     }
@@ -3339,6 +3342,7 @@ private extension JSONValue {
         linkB.emit(.message(snapshot([decision("d1"), decision("d2")])))
         try await waitLine(#line) { app.store.items.count == 4 }
         panel.startTour()
+        XCTAssertEqual(Set((1...8).map { pngData($0) }).count, 8, "（前提）8枚の画像は、どれも違う絵")
         var expected: [String: (opt: String, text: String, seed: Int)] = [:]
         var n = 0
         while let d = panel.detail, n < 8 {
@@ -3346,7 +3350,7 @@ private extension JSONValue {
             let key = d.decisionId
             let link = key.hasPrefix("A~") ? linkA : linkB
             expected[key] = (opt: "o\(n)", text: "文\(n)", seed: n)
-            d.draft = Draft(options: ["o\(n)"], text: "文\(n)", images: [pngData(n), pngData(n + 100)])
+            d.draft = Draft(options: ["o\(n)"], text: "文\(n)", images: [pngData(n), pngData(n + 4)])
             let sentBefore = count(link, "answer")
             d.answer(voiceBusy: false)
             try await waitLine(#line) { count(link, "answer") == sentBefore + 1 }
@@ -3364,7 +3368,7 @@ private extension JSONValue {
                 XCTAssertEqual(m["options"]?.arrayValue?.compactMap(\.stringValue), [e.opt], "\(key) の選択")
                 XCTAssertEqual(m.string("text"), e.text, "\(key) のコメント")
                 let images = m["images"]?.arrayValue?.compactMap(\.stringValue) ?? []
-                XCTAssertEqual(images, [pngData(e.seed).base64EncodedString(), pngData(e.seed + 100).base64EncodedString()], "\(key) の画像のバイト列（2枚とも、その質問の物）")
+                XCTAssertEqual(images, [pngData(e.seed).base64EncodedString(), pngData(e.seed + 4).base64EncodedString()], "\(key) の画像のバイト列（2枚とも、その質問の物）")
             }
         }
     }
