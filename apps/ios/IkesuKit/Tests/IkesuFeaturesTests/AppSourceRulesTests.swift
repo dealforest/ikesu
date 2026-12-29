@@ -131,4 +131,102 @@ final class AppSourceRulesTests: XCTestCase {
             }
         }
     }
+    // MARK: 「10分後に知らせる」の決まり（S1〜S3）。ファイルの全文で見る（注釈の中も数える）
+
+    /// App/ と IkesuKit/Sources/ の Swift のファイルの全文（// の後ろも除かない）
+    private func fullSources() throws -> [(path: String, text: String)] {
+        let ios = URL(fileURLWithPath: #filePath)   // apps/ios/IkesuKit/Tests/IkesuFeaturesTests/この試験
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        var result: [(path: String, text: String)] = []
+        for dir in ["App", "IkesuKit/Sources"] {
+            let root = ios.appendingPathComponent(dir)
+            let files = try XCTUnwrap(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil))
+            for case let url as URL in files where url.pathExtension == "swift" {
+                result.append((String(url.path.dropFirst(ios.path.count + 1)), try String(contentsOf: url, encoding: .utf8)))
+            }
+        }
+        XCTAssertGreaterThan(result.count, 40, "（前提）App/ と IkesuKit/Sources/ を読めている")
+        return result
+    }
+
+    private let localNotifications = "App/Adapters/LocalNotifications.swift"
+
+    /// S1: UserNotifications と UNUserNotificationCenter という語は、LocalNotifications.swift の外に1つも無い
+    func testS1UserNotificationsOnlyInTheLocalNotificationsFile() throws {
+        for source in try fullSources() where source.path != localNotifications {
+            for word in ["UserNotifications", "UNUserNotificationCenter"] where source.text.contains(word) {
+                XCTFail("\(source.path): \(word) が、LocalNotifications.swift の外にある（計画 4.6）")
+            }
+        }
+        XCTAssertTrue(try fullSources().contains { $0.path == localNotifications && $0.text.contains("UNUserNotificationCenter") }, "（前提）LocalNotifications.swift は読めている")
+    }
+
+    /// S2: LocalNotifications.swift の宣言は、ちょうど ReminderNotice・Route・LocalNotifications の3つ。通知の呼び口は1つずつ。使わない項目が無い
+    func testS2LocalNotificationsDeclaresOnlyThreeTypesAndUsesOneCall() throws {
+        let text = try XCTUnwrap(try fullSources().first { $0.path == localNotifications }?.text, "（前提）LocalNotifications.swift がある")
+        let names = declaredTypeNames(text)
+        XCTAssertEqual(names, ["LocalNotifications", "ReminderNotice", "Route"], "宣言はちょうど3つ（今: \(names)）")
+        for call in ["UNUserNotificationCenter.current()", "UNNotificationRequest(", ".add("] {
+            XCTAssertEqual(occurrences(of: call, in: text), 1, "\(call) は1つ")
+        }
+        for word in forbiddenNotificationWords where text.contains(word) {
+            XCTFail("LocalNotifications.swift に \(word) がある（計画 4.6: 通知に、見出し・PC 名・件数・コマンド・回答の入口を持たせない）")
+        }
+    }
+
+    /// S3: 通知・入口・前に出ている物・予約の決まりのファイルに、ログを書く道具が無い
+    func testS3NoLoggingInTheReminderFiles() throws {
+        let watched: Set<String> = [localNotifications, "App/Composition/OutsideEntry.swift", "App/Adapters/FrontSurface.swift",
+                                    "IkesuKit/Sources/IkesuFeatures/ReminderModel.swift", "App/Intents/OpenDecisionsIntent.swift"]
+        var checked = 0
+        for source in try fullSources() where watched.contains(source.path) {
+            checked += 1
+            for word in ["Logger", "os_log", "print(", "NSLog"] where containsWord(word, in: source.text) {
+                XCTFail("\(source.path): \(word) がある（計画 0.4: 新しいファイルにログを書かない）")
+            }
+        }
+        XCTAssertGreaterThanOrEqual(checked, 4, "（前提）見る4つのファイルを読めている（今ある分）")
+    }
+
+    /// 見つけ方そのものの確かめ: 宣言の名前・語の数え方・ログの語が、見逃されず、止めすぎない
+    func testS2AndS3CatchWhatTheyShould() {
+        XCTAssertEqual(declaredTypeNames("enum ReminderNotice {\n    enum Route { case open }\n}\n@MainActor final class LocalNotifications: NSObject {}"),
+                       ["LocalNotifications", "ReminderNotice", "Route"])
+        XCTAssertEqual(declaredTypeNames("struct Extra {}\nextension Foo {}"), ["Extra", "Foo"], "余計な宣言を見逃さない")
+        XCTAssertEqual(occurrences(of: ".add(", in: "try await center.add(x)\nlet y = list.add(1)"), 2)
+        XCTAssertTrue(containsWord("print(", in: "debug print(x)"), "見逃している: print(")
+        XCTAssertFalse(containsWord("print(", in: "let sprint(1) = 0"), "止めすぎ: sprint(")
+        XCTAssertTrue(containsWord("Logger", in: "let log = Logger(subsystem: \"a\", category: \"b\")"), "見逃している: Logger")
+        XCTAssertTrue(forbiddenNotificationWords.contains { "content.title = \"x\"".contains($0) }, "見逃している: .title")
+    }
+
+    /// 宣言（struct・class・enum・actor・extension・protocol・typealias）の名前の並び（重複を除き、並べ替える）
+    private func declaredTypeNames(_ text: String) -> [String] {
+        let pattern = #"\b(struct|class|enum|actor|extension|protocol|typealias)\s+([A-Za-z_][A-Za-z0-9_]*)"#
+        let regex = try! NSRegularExpression(pattern: pattern)
+        let range = NSRange(text.startIndex..., in: text)
+        let names = regex.matches(in: text, range: range).compactMap { match -> String? in
+            guard let r = Range(match.range(at: 2), in: text) else { return nil }
+            return String(text[r])
+        }
+        return Array(Set(names)).sorted()
+    }
+
+    /// 語が出てくる数（そのまま数える）
+    private func occurrences(of word: String, in text: String) -> Int {
+        text.components(separatedBy: word).count - 1
+    }
+
+    /// 語が、単語として含まれるか（print( の前に英数字が付く sprint( は数えない）
+    private func containsWord(_ word: String, in text: String) -> Bool {
+        let escaped = NSRegularExpression.escapedPattern(for: word)
+        let pattern = word.first.map { $0.isLetter || $0 == "_" } == true ? #"(?<![A-Za-z0-9_])"# + escaped : escaped
+        return text.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    /// 通知の中身に入れない語（S2）
+    private var forbiddenNotificationWords: [String] {
+        ["userInfo", "targetContentIdentifier", "filterCriteria", "threadIdentifier", "attachments",
+         ".title", ".subtitle", ".badge", "UNTextInputNotificationAction", "timeSensitive", "critical", "registerForRemoteNotifications"]
+    }
 }
