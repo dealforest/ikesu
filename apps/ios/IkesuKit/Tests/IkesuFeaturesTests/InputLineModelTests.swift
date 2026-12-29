@@ -465,6 +465,24 @@ import IkesuFeatures
         assertInputsGoToOpenedScreen(f.link)
     }
 
+    /// ⏎ を押している間に、変換が決まって声の文が足されても（変換中の結果の後の確定）、離した時は送らない。押し直すと1通で「前後」
+    func testSubmitHeldWhileComposingEndsSendsNothingOnRelease() async throws {
+        let f = try await operable()
+        f.keys.onAction = { [line = f.line] action in if action == .submit { line.submit() } }
+        f.line.text = "前"
+        f.line.compositionChanged(true)
+        f.line.restore("後")
+        f.keys.touchDown(ExtraKey(label: "⏎", main: .action(.submit)), y: 0)
+        f.line.compositionChanged(false)
+        f.keys.touchUp()
+        XCTAssertEqual(sent(f.link), [], "押している間に変換が決まって足された文は、離しても送らない")
+        XCTAssertEqual(f.line.text, "前後", "欄には全文が残る")
+        f.keys.touchDown(ExtraKey(label: "⏎", main: .action(.submit)), y: 0)
+        f.keys.touchUp()
+        XCTAssertEqual(sent(f.link), [Data("前後".utf8)], "押し直すと1通で「前後」")
+        assertInputsGoToOpenedScreen(f.link)
+    }
+
     /// ⏎ 以外（矢印）を押している間に声の結果が入っても、矢印は止まらず、離した時に1通送られる
     func testArrowHeldWhileVoiceResultLandsStillSendsOnce() async throws {
         let f = try await operable()
