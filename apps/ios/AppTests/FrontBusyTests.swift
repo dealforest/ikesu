@@ -1,6 +1,7 @@
 import XCTest
 import SwiftUI
 import UIKit
+import PhotosUI
 @testable import Ikesu
 import IkesuFeatures
 
@@ -82,10 +83,80 @@ import IkesuFeatures
         XCTAssertTrue(app.ui.showDecisions, "前面になったら、一覧が出る")
     }
 
+    /// 条件が成り立つまで、最大3秒、20ms ごとに状態を見る（画面の出し入れは、時間がかかる。決まった時間の sleep は使わない）
+    private func untilTrue(_ cond: () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !cond() {
+            if ContinuousClock.now >= deadline { return false }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return true
+    }
+
     private func screenView(_ app: AppModel, _ m: ScreenModels) -> ScreenView {
         ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
                    files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
                    touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
+    }
+
+    /// E14（続き）: 写真を選ぶ画面（長押しのメニューの「写真を送る」と同じ入口）は、出ている間・前に出ている物として数える。閉じると数えない
+    func testE14_pickerPresentedCountsUntilItIsDismissed() async throws {
+        let (kit, w) = startedApp()
+        _ = try await addOperableWithScreen(kit, w, "a", terminal: FakeTerminal(w.rec))
+        let m = ScreenModels(app: kit)
+        let window = try mountForTest(screenView(kit, m))
+        windows.append(window)
+        let coverWindow = try mountForTest(Color.clear)
+        windows.append(coverWindow)
+        let mark = await testMarkAppears("mark.screen.menu", in: window)   // 画面の入口が済むまで待つ
+        XCTAssertNotNil(mark)
+        XCTAssertFalse(m.frontBusy, "何も出ていない時は、false")
+        m.touch.onPickPhoto?()   // 写真を送る
+        let shown = await untilTrue { m.frontBusy }
+        XCTAssertTrue(shown, "写真を送る入口から、前に出ている物になる")
+        let presented = await untilTrue { self.presentedPicker(in: window) != nil }   // 写真の画面が実際に出るまで待つ
+        XCTAssertTrue(presented, "写真の選ぶ画面が出る")
+        XCTAssertTrue(FrontSurface.presenting(besides: coverWindow), "選ぶ画面が出ている間は、前に出ている物")
+        // 取り消す: 写真の画面の「キャンセル」は、選んだ物が空で、デリゲートに返る（ふつうの取り消し）
+        let picker = try XCTUnwrap(presentedPicker(in: window))
+        picker.delegate?.picker(picker, didFinishPicking: [])
+        let gone = await untilTrue { !m.frontBusy }
+        XCTAssertTrue(gone, "取り消したら、数えない")
+        let surfaceGone = await untilTrue { !FrontSurface.presenting(besides: coverWindow) }   // 閉じ終わるまで待つ
+        XCTAssertTrue(surfaceGone, "閉じ終わったら、窓に出ている物も無い")
+    }
+
+    /// 場面の窓ごとの出ている物の鎖（presentedViewController と子）から、写真の選ぶ画面を探す
+    private func presentedPicker(in window: UIWindow) -> PHPickerViewController? {
+        for w in window.windowScene?.windows ?? [] {
+            var current = w.rootViewController
+            while let vc = current {
+                if let picker = vc as? PHPickerViewController { return picker }
+                for child in vc.children { if let picker = child as? PHPickerViewController { return picker } }
+                current = vc.presentedViewController
+            }
+        }
+        return nil
+    }
+
+    /// E14（続き）: ペインの文字の画面は、出ている間は前に出ている物。閉じると数えない
+    func testE14_paneTextCountsUntilClosed() async throws {
+        let (kit, w) = startedApp()
+        let terminal = FakeTerminal(w.rec)
+        terminal.text = "ペインの文字"
+        _ = try await addOperableWithScreen(kit, w, "a", terminal: terminal)
+        let m = ScreenModels(app: kit)
+        let window = try mountForTest(screenView(kit, m))
+        windows.append(window)
+        let mark = await testMarkAppears("mark.screen.menu", in: window)   // 画面の入口が済むまで待つ
+        XCTAssertNotNil(mark)
+        m.touch.longPress(col: 0, row: 0)   // 長押しのメニューを出し、「ペインの文字をコピー」を選ぶ
+        XCTAssertTrue(m.frontBusy, "（メニューが出ている）")
+        m.touch.choose(.paneText)
+        XCTAssertNotNil(m.touch.paneText, "ペインの文字の画面が出る")
+        XCTAssertTrue(m.frontBusy, "ペインの文字が出ている間は、前に出ている物")
+        m.touch.closePaneText()
+        XCTAssertFalse(m.frontBusy, "閉じたら、数えない")
     }
 
     /// E14（続き）: PC のメニュー・長押しのメニューは、前に出ている物として数える。閉じると数えない

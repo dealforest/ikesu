@@ -399,7 +399,8 @@ struct FakePrefs: PreferencesStoring { func double(_ key: String) -> Double? { n
     var outputOverflowed = false
     var gridSize = (cols: 80, rows: 24)
     func reset() { rec.add("reset") }
-    func snapshot() -> TerminalScreenData { TerminalScreenData.fromText("", cols: 80, rows: 24) }
+    var text = ""   // 画面の文字（既定は空。ペインの文字の試験が入れる）
+    func snapshot() -> TerminalScreenData { TerminalScreenData.fromText(text, cols: 80, rows: 24) }
     var fontSize: Double = 12
     var cellSize: (width: Double, height: Double) { (8, 16) }
     var cursorKeysApplicationMode = false
