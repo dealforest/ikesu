@@ -31,6 +31,7 @@ import IkesuLink
         let target: SendTarget?   // PC の画面の分だけ。始めた時の送り先（無ければ nil）
         let restore: ((String) -> Void)?   // PC の画面の分だけ。打てなかった文字を入力欄へ戻す
         var recording: (any SpeechRecording)? = nil   // 自分が始めた録音の取っ手（準備中は nil）
+        var confirmFirst = false   // 止めるのを受け付けた時の「確かめてから送る」の値（PC の画面の分だけ使う。始めた時は切のまま）
     }
 
     public init(app: AppModel) {
@@ -88,7 +89,8 @@ import IkesuLink
         number += 1
         let n = number
         state = .transcribing
-        session = Session(number: n, owner: current.owner, source: current.source, target: current.target, restore: current.restore, recording: rec)
+        session = Session(number: n, owner: current.owner, source: current.source, target: current.target, restore: current.restore, recording: rec,
+                          confirmFirst: SettingsModel.savedVoiceConfirmFirst(app.deps.preferences))   // 止めた時の設定を、この録音に固定する（結果を待つ間に設定を変えても効かない）
         let elapsed = elapsedTime(clock)   // 止めた時刻からの経過。結果が返った時、時計の Task が先に動いたかに頼らず、この値で見る
         let wait = deadlineSleep(clock, after: .seconds(5))   // 期限は、Task を作る前に決める（張った時から数える）
         let timer = Task { [weak self] in   // 5秒の時計。返らなければ、取り消して終わる
@@ -274,6 +276,10 @@ import IkesuLink
             let spoken = VoiceText.forTyping(text)
             guard !Self.isBlank(spoken) else {   // 空白と制御文字だけの結果は、聞き取れなかった扱い（空白 1 つを PC へ打たない）
                 app.showToast("声を聞き取れませんでした")
+                return
+            }
+            if finished.confirmFirst {   // 確かめてから送る（止めた時の設定が入）: PC へは打たず、入力欄の末尾へ足す。知らせは出さない（認証も出さない。PC へ打っていないので）
+                finished.restore?(spoken)
                 return
             }
             if let target = finished.target, app.screen.input(Data(spoken.utf8), target: target) == .sent { return }   // 打てた（入力欄は変えない。Enter は押さない）

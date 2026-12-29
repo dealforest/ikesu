@@ -151,6 +151,16 @@ public enum AttachmentSlot: Equatable, Sendable {
         case .failed: return draft.isBlank ? nil : "書いた内容は残っています"
         }
     }
+    /// 閲覧のみの詳細（①の後）で、送らずに残した下書きがある時の1行（閲覧のみの文の下）。回答の状態の文（answerStateNote）が出ている時は出さない（同時に1つ）
+    public var draftKeptNote: String? {
+        // 認証済み（操作できている）なら、何も出さない。snapshot の前の一瞬に、別の文がちらつくのを避ける
+        guard readOnly, !operable, answerStateNote == nil, app.answers.hasUnsentDraft(for: decisionId) else { return nil }
+        // 上の「再接続しました」（つながっている）と「回線が切れています」（つながっていない）と、同じ分け方
+        if connected { return "書きかけの回答は残っています。顔・指紋で操作を再開すると、続きから答えられます" }
+        return "書きかけの回答は残っています。つながって認証すると、続きから答えられます"
+    }
+    /// 閲覧のみの文の下の「顔・指紋で操作再開」を出すか。つながっていて、まだ認証が通っていない時だけ（認証が通った後は、押しても認証は始まらないので出さない）
+    public var showsResumeButton: Bool { connected && !operable }
     /// 回答のバーに出す、選んだ内容の1行。鍵がかかっている間と、下書きから送る時でない間（送信中・再接続待ち・確認待ち・回答済み）は nil
     public var answerSummary: String? {
         guard !locked, let d = currentDecision else { return nil }

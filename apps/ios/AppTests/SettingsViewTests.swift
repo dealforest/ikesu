@@ -130,6 +130,30 @@ private struct ManualLinkForm: View {
     }
 
     /// 文字の大きさの行: 「−」で1つ小さく、「標準に戻す」で13 pt に戻る（読み上げと同じ道で押す）。見本も同じ大きさ
+    /// 「確かめてから送る」は、既定で切。スイッチを入れると、設定の保存に入る（次の録音から効く）。切れば 0 に戻る
+    func testVoiceConfirmSwitchSavesItsValue() async throws {
+        let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
+        let (app, settings, pairing) = makeScreen(key)
+        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
+        defer { window.isHidden = true }
+        _ = await scrollToMark("mark.settings.voiceConfirm", in: window)
+        XCTAssertFalse(settings.voiceConfirmFirst, "前提: 既定は切")
+        let found = await testMarkAppears("mark.settings.voiceConfirm", in: window)
+        let mark = try XCTUnwrap(found, "前提: 「確かめてから送る」の目印が木にある")
+        guard let sw = switchNear(mark) else { return XCTFail("目印の行に「確かめてから送る」のスイッチが無い") }
+        XCTAssertFalse(sw.isOn)
+        sw.setOn(true, animated: false)
+        sw.sendActions(for: .valueChanged)
+        let on = await settle { settings.voiceConfirmFirst }
+        XCTAssertTrue(on, "入れると、設定の値が入る")
+        XCTAssertEqual(app.deps.preferences.double(SettingsModel.voiceConfirmFirstKey), 1, "入れた値は保存される")
+        sw.setOn(false, animated: false)
+        sw.sendActions(for: .valueChanged)
+        let off = await settle { !settings.voiceConfirmFirst }
+        XCTAssertTrue(off, "切れば、設定の値も切")
+        XCTAssertEqual(app.deps.preferences.double(SettingsModel.voiceConfirmFirstKey), 0, "切った値も保存される")
+    }
+
     func testFontRowStepsAndResets() async throws {
         let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
         let (_, settings, pairing) = makeScreen(key)
@@ -725,6 +749,25 @@ private struct ManualLinkForm: View {
         }
         return found
     }
+}
+
+/// 目印の行（目印を囲むセル）のスイッチ。窓の先頭や別の行のスイッチは拾わない
+@MainActor fileprivate func switchNear(_ mark: UIView) -> UISwitch? {
+    var view: UIView? = mark
+    while let current = view {
+        if current is UICollectionViewCell { return switchIn(current) }   // 行（セル）で止める。窓の先頭や別の行へは広げない
+        view = current.superview
+    }
+    return nil
+}
+
+/// 画面の中で最初に見つかった UISwitch（「確かめてから送る」の行の中身）
+@MainActor fileprivate func switchIn(_ view: UIView) -> UISwitch? {
+    if let sw = view as? UISwitch { return sw }
+    for sub in view.subviews {
+        if let sw = switchIn(sub) { return sw }
+    }
+    return nil
 }
 
 /// 押せる部品の「押せない」の印が、want と同じになるまで待つ（SwiftUI は、モデルを変えた後に少し遅れて印を変える）。なれば true

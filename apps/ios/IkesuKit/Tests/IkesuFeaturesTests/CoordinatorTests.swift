@@ -215,4 +215,137 @@ final class CoordinatorTests: XCTestCase {
         try await waitFor { !sweeper.scopes.isEmpty }
         XCTAssertEqual(sweeper.scopes, [.transportLost(source: "A")])
     }
+
+    /// U4: 書きかけを鍵の片付けで捨てた PC は、また操作できた時に、知らせを1回だけ出す（まだ操作できない間は出さない）
+    /// 壊し方: 印を入れない（draftsDropped.formUnion を外す）と、知らせが出ずに落ちる
+    @MainActor func testDroppedDraftNotifiesOnceWhenThatPCIsOperableAgain() async throws {
+        let (app, w) = startedApp()
+        await uncovered(app)
+        _ = try await addOperable(app, w, machineOf("A"))
+        var written = Draft()
+        written.text = "書きかけ"
+        app.answers.setDraft(written, for: "A~d1")
+        app.coordinator.sweep(.machine(source: "A", reason: .operateExpired))
+        XCTAssertNil(app.ui.toast, "片付けの時点では出さない（操作できるまで待つ）")
+        XCTAssertEqual(app.coordinator.draftsDropped, ["A"], "書きかけを捨てた PC の印が付く")
+        app.coordinator.handle(.becameOperable(source: "A"))
+        XCTAssertEqual(app.ui.toast, "安全のため、書きかけの回答と添付を消しました", "操作できた時に知らせる")
+        XCTAssertTrue(app.coordinator.draftsDropped.isEmpty, "知らせて、印は外れる")
+        app.ui.toast = nil
+        app.coordinator.handle(.becameOperable(source: "A"))
+        XCTAssertNil(app.ui.toast, "2回目は出さない")
+    }
+
+    /// U4: 印は PC ごと。A の印が残っている間に B が先に操作できても、B では出さず、A が操作できた時に出す
+    @MainActor func testDroppedDraftMarkStaysForItsOwnPCOnly() async throws {
+        let (app, w) = startedApp()
+        await uncovered(app)
+        let linkA = try await addOperable(app, w, machineOf("A"))
+        var written = Draft()
+        written.text = "書きかけ"
+        app.answers.setDraft(written, for: "A~d1")
+        linkA.emit(.message(jmsg("operate_expired")))   // 本物の道: A が鍵で止まり、書きかけを捨てて印が付く
+        try await waitFor { app.connections.sources["A"]?.auth == .headingsOnly }
+        try await waitFor { app.coordinator.draftsDropped == ["A"] }
+        _ = try await addOperable(app, w, machineOf("B"))   // B が先に操作できる
+        XCTAssertFalse(app.ui.toast?.contains("安全のため、書きかけの回答と添付を消しました") ?? false, "B が先に操作できても、A の印では出さない")
+        XCTAssertEqual(app.coordinator.draftsDropped, ["A"], "A の印は残る")
+        // B の認証（unlockTapped）は、鍵がかかっている A にも認証を送る。A の operate への答え
+        try await waitFor { linkA.sent.contains { $0.string("type") == "operate" } }
+        linkA.emit(.message(jmsg("operate_ok")))
+        try await waitFor { app.connections.sources["A"]?.auth == .operable }
+        XCTAssertEqual(app.ui.toast?.components(separatedBy: "安全のため、書きかけの回答と添付を消しました").count, 2, "A が操作できた時に1回出る")
+        XCTAssertTrue(app.coordinator.draftsDropped.isEmpty)
+    }
+
+    /// U4（Astra 2回目 1）: 登録が残る理由（作り直しの失敗）の後も、印は残り、復旧して操作できた時に1回知らせる
+    /// 壊し方: .prepareFailed を登録を外す側へ戻すと、印が消えて落ちる
+    @MainActor func testPrepareFailedKeepsTheMarkAndNotifiesAfterRecovery() async throws {
+        let (app, w) = startedApp()
+        await uncovered(app)
+        _ = try await addOperable(app, w, machineOf("A"))
+        var written = Draft()
+        written.text = "書きかけ"
+        app.answers.setDraft(written, for: "A~d1")
+        app.coordinator.sweep(.machine(source: "A", reason: .operateExpired))
+        XCTAssertEqual(app.coordinator.draftsDropped, ["A"], "（前提）印が付いている")
+        app.coordinator.sweep(.machine(source: "A", reason: .prepareFailed))   // 登録は残る（接続を作れなかった）
+        XCTAssertEqual(app.coordinator.draftsDropped, ["A"], "登録が残るので、印は残る")
+        app.coordinator.handle(.becameOperable(source: "A"))   // 復旧して、操作できた
+        XCTAssertEqual(app.ui.toast?.components(separatedBy: "安全のため、書きかけの回答と添付を消しました").count, 2, "知らせは1回")
+        XCTAssertTrue(app.coordinator.draftsDropped.isEmpty, "知らせたら印は外れる")
+    }
+
+    /// U4（Astra 2回目 1）: 断られた認証（.operateRejected）で捨てた書きかけも、次に操作できた時に1回知らせる。lastCount は今までどおり（送信待ちの数）
+    /// 壊し方: .operateRejected を登録を外す側へ戻すと、印が付かず落ちる
+    @MainActor func testOperateRejectedNotifiesOnNextOperable() async throws {
+        let (app, w) = startedApp()
+        await uncovered(app)
+        _ = try await addOperable(app, w, machineOf("A"))
+        var written = Draft()
+        written.text = "書きかけ"
+        app.answers.setDraft(written, for: "A~d1")
+        app.coordinator.sweep(.machine(source: "A", reason: .operateRejected))
+        XCTAssertEqual(app.coordinator.draftsDropped, ["A"], "断られたら、印を付ける")
+        XCTAssertEqual(app.coordinator.lastCount, 0, "送信待ちの回答の数は今までどおり（書きかけの下書きだけでは増えない）")
+        XCTAssertNil(app.ui.toast, "（前提）まだ知らせない")
+        app.coordinator.handle(.becameOperable(source: "A"))
+        XCTAssertEqual(app.ui.toast?.components(separatedBy: "安全のため、書きかけの回答と添付を消しました").count, 2, "次に操作できた時に1回")
+        XCTAssertTrue(app.coordinator.draftsDropped.isEmpty)
+    }
+
+    /// U4（Astra 2回目 1）: 登録を外された（.revoked・.machineRemoved）時は、印を消し、後で操作できても知らせない
+    @MainActor func testRevokedAndMachineRemovedClearWithoutNotice() async throws {
+        for reason in [LockReason.revoked, .machineRemoved] {
+            let (app, w) = startedApp()
+            await uncovered(app)
+            _ = try await addOperable(app, w, machineOf("A"))
+            var written = Draft()
+            written.text = "書きかけ"
+            app.answers.setDraft(written, for: "A~d1")
+            app.coordinator.sweep(.machine(source: "A", reason: .operateExpired))
+            app.coordinator.sweep(.machine(source: "A", reason: reason))
+            XCTAssertTrue(app.coordinator.draftsDropped.isEmpty, "\(reason): 印は消える")
+            app.coordinator.handle(.becameOperable(source: "A"))
+            XCTAssertFalse(app.ui.toast?.contains("安全のため、書きかけの回答と添付を消しました") ?? false, "\(reason): 知らせない")
+        }
+    }
+
+    /// U4: 空の下書きだけを捨てた PC には、印を付けない（書きかけではないので知らせない）
+    @MainActor func testBlankDraftLeavesNoMark() async throws {
+        let (app, w) = startedApp()
+        _ = try await addOperable(app, w, machineOf("A"))
+        app.answers.setDraft(Draft(), for: "A~d1")
+        app.coordinator.sweep(.machine(source: "A", reason: .operateExpired))
+        XCTAssertTrue(app.coordinator.draftsDropped.isEmpty, "空の下書きでは印が付かない")
+    }
+
+    /// U4: 登録を外した PC の印は捨てる（後から同じ PC が来ても、知らせない）
+    @MainActor func testMachineRemovedClearsTheMark() async throws {
+        let (app, w) = startedApp()
+        _ = try await addOperable(app, w, machineOf("A"))
+        var written = Draft()
+        written.text = "書きかけ"
+        app.answers.setDraft(written, for: "A~d1")
+        app.coordinator.sweep(.machine(source: "A", reason: .operateExpired))
+        XCTAssertEqual(app.coordinator.draftsDropped, ["A"], "（前提）印が付いている")
+        app.coordinator.sweep(.machine(source: "A", reason: .machineRemoved))
+        XCTAssertTrue(app.coordinator.draftsDropped.isEmpty, "登録を外したら印は消える")
+        app.coordinator.handle(.becameOperable(source: "A"))
+        XCTAssertNil(app.ui.toast, "消えた PC の印では出さない")
+    }
+
+    /// U4: ③（全部の PC の片付け）でも、書きかけを捨てた PC に印が付き、その PC が操作できた時に知らせる
+    @MainActor func testAllSweepMarksDroppedDraftsForLaterNotice() async throws {
+        let (app, w) = startedApp()
+        await uncovered(app)
+        _ = try await addOperable(app, w, machineOf("A"))
+        var written = Draft()
+        written.text = "書きかけ"
+        app.answers.setDraft(written, for: "A~d1")
+        app.coordinator.sweep(.all)
+        XCTAssertEqual(app.coordinator.draftsDropped, ["A"], "③でも印が付く")
+        app.coordinator.handle(.becameOperable(source: "A"))
+        XCTAssertEqual(app.ui.toast, "安全のため、書きかけの回答と添付を消しました")
+    }
 }
