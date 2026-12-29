@@ -24,6 +24,7 @@ SHARD_K=1; SHARD_N=1; SHARD_I=0
 if [ -n "${IKESU_RELEASE_TEST_SHARD:-}" ]; then SHARD_K="${IKESU_RELEASE_TEST_SHARD%%/*}"; SHARD_N="${IKESU_RELEASE_TEST_SHARD##*/}"; fi
 mine() { # 今の場合を、この組で流すなら 0（場合の順は、どの組でも同じ）
   SHARD_I=$((SHARD_I + 1))
+  [ -z "${IKESU_RELEASE_TEST_LIST:-}" ] || return 1   # 数えるだけの時は、流さない
   [ $(( (SHARD_I - 1) % SHARD_N )) -eq $(( SHARD_K - 1 )) ]
 }
 
@@ -458,7 +459,7 @@ expect_violation 7c v_7c_unreadable m_7c_unreadable "読めない・知らない
 restore_meta
 expect_violation 7c v_7c_extra_action m_7c_extra_action "actions の鍵が"
 restore_meta
-expect_violation 7c v_7c_entities m_7c_entities "entities が空ではない"
+expect_violation 7c v_7c_entities m_7c_entities "entities が空の辞書ではない"
 restore_meta
 expect_violation 7c v_7c_params m_7c_params "parameters が"
 restore_meta
@@ -466,7 +467,7 @@ expect_violation 7c v_7c_output m_7c_output "outputType がある"
 restore_meta
 expect_violation 7c v_7c_enums m_7c_enums "enums が空の配列ではない"
 restore_meta
-expect_violation 7c v_7c_queries m_7c_queries "queries が空ではない"
+expect_violation 7c v_7c_queries m_7c_queries "queries が空の辞書ではない"
 restore_meta
 expect_violation 7c v_7c_auth m_7c_auth "authenticationPolicy が 0"
 restore_meta
@@ -484,6 +485,168 @@ expect_violation 7e v_7e_print m_7e_print "ログを書く道具"
 expect_error e_missing_app_source m_missing_app_source
 expect_error e_unreadable_swift m_unreadable_swift
 expect_error e_missing_settings_file m_missing_settings_file
+
+# ---------------------------------------------------------------- 7 の速い試験（check-release.sh の 7 の関数を、写しで読み込んで流す）
+# 本物の行を取り出して流すので、check-release.sh は変えない。全部の検査（ビルドの写しを含む）は流さない。1件は1秒前後。
+# 組の数え方・流し方は、上の全部の試験と同じ（mine）。
+extract7() { python3 - "$ROOT/scripts/check-release.sh" "$1" <<'PY'
+import sys
+src = open(sys.argv[1], encoding="utf-8").read().split("\n")
+want = ["fail", "show_hits", "shipped_files", "all_swift_files", "scan_from", "scan", "setting_line", "plist_keys_present", "check_7_outside_entries"]
+out = ["set -euo pipefail"]
+for name in want:
+    i = next(k for k, l in enumerate(src) if l.startswith(name + "() {"))
+    if src[i].rstrip().endswith("}"):
+        out.append(src[i]); continue
+    j = next(k for k in range(i + 1, len(src)) if src[k] == "}")
+    out += src[i:j + 1]
+i = next(k for k, l in enumerate(src) if l.startswith("SHORTCUT_METADATA_CHECK='"))
+j = next(k for k in range(i + 1, len(src)) if src[k] == "'")
+out += src[i:j + 1]
+out += ["FAILS=0", "check_7_outside_entries", "[ \"$FAILS\" -eq 0 ] || exit 1"]
+open(sys.argv[2], "w", encoding="utf-8").write("\n".join(out) + "\n")
+PY
+}
+extract7 "$TOP/fast7.sh"
+
+# 写しを1つ作り、変形（関数か、写しの中で eval する文字列）を行い、7 だけを流す。結果は RC と OUTTXT に入る。
+# 見本は built/ に置く（macOS は大文字・小文字を区別しないので、App/ と同じ名前にしない）
+fast_case() {
+  local name="$1" mut="$2" dir="$TOP/cases/$1"
+  make_case "$name"
+  cp -R "$FIX/app" "$dir/built"
+  cp "$FIX/settings-ok.txt" "$dir/settings.txt"
+  RC=0
+  OUTTXT="$(cd "$dir" && eval "$mut" && mkdir -p out && OUT="$PWD/out" APPDIR="$PWD/built" PLIST="$PWD/built/Info.plist" SETTINGS="$PWD/settings.txt" bash "$ROOT/$TOP/fast7.sh" 2>&1)" || RC=$?
+}
+expect7() { # 番号 名前 変形 証拠の文（番号の失敗が出て、非 0 で終わり、証拠の文が出る）
+  local id="$1" name="$2" mut="$3" ev="$4"
+  mine || return 0
+  fast_case "$name" "$mut"
+  if [ "$RC" -ne 0 ] && has_id "$id" && has_text "$ev"; then record ok "$name → [${id}]"
+  else record ng "$name" "[${id}]「${ev}」の失敗が出ない、または通ってしまった（終了 ${RC}）"; fi
+}
+expect7_absent() { # 名前 変形 番号（その番号では落ちない＝止めすぎない）
+  local name="$1" mut="$2" id="$3"
+  mine || return 0
+  fast_case "$name" "$mut"
+  if has_id "$id"; then record ng "$name" "[${id}] で落ちた（落ちてはいけない）"; else record ok "${name}（[${id}] は出ない）"; fi
+}
+expect7_clean() { # 名前 変形（7 の全部が通る）
+  local name="$1" mut="$2"
+  mine || return 0
+  fast_case "$name" "$mut"
+  if [ "$RC" -eq 0 ]; then record ok "$name → 7 が通る"; else record ng "$name" "7 の違反の無い写しで落ちた: $(printf '%s' "$OUTTXT" | grep '失敗' | tr '\n' ' ')"; fi
+}
+
+# 変形の道具（写しの中で使う）
+mj() { python3 -c "import json; p='built/Metadata.appintents/extract.actionsdata'; d=json.load(open(p, encoding='utf-8')); $1; json.dump(d, open(p, 'w', encoding='utf-8'), ensure_ascii=False)"; }
+plistd() { python3 -c "import plistlib,sys; plistlib.dump(eval(sys.argv[2]), open(sys.argv[1], 'wb'))" "$1" "$2"; }
+plistbin() { python3 -c "import plistlib,sys; plistlib.dump(eval(sys.argv[2]), open(sys.argv[1], 'wb'), fmt=plistlib.FMT_BINARY)" "$1" "$2"; }
+set_ent() { python3 -c "import sys; p='settings.txt'; L=open(p, encoding='utf-8').read().split('\n'); L=[('    CODE_SIGN_ENTITLEMENTS = ' + sys.argv[1]) if l.lstrip().startswith('CODE_SIGN_ENTITLEMENTS = ') else l for l in L]; open(p, 'w', encoding='utf-8').write('\n'.join(L))" "$1"; }
+del_ent() { python3 -c "import sys; p='settings.txt'; L=open(p, encoding='utf-8').read().split('\n'); L=[l for l in L if not l.lstrip().startswith('CODE_SIGN_ENTITLEMENTS = ')]; open(p, 'w', encoding='utf-8').write('\n'.join(L))"; }
+addlog() { printf '\nfunc _p() { %s }\n' "$1" >> IkesuKit/Sources/IkesuFeatures/ReminderModel.swift; }
+
+# 7a: AppIntents の語は、近道のファイルだけ（修飾名・型別 import・語ごと）
+for w in AppIntents AppIntent AppShortcut AppShortcutsProvider; do
+  expect7 7a "v_7a_word_$w" "mkdir -p App/Views; printf '// %s\\n' $w > App/Views/Mut.swift" "AppIntents の語が"
+done
+expect7 7a v_7a_import_type "mkdir -p App/Views; printf 'import struct AppIntents.AppIntent\\n' > App/Views/Mut.swift" "AppIntents の語が"
+expect7 7a v_7a_qualified "mkdir -p App/Views; printf 'let x: AppIntents.AppIntent? = nil\\n' > App/Views/Mut.swift" "AppIntents の語が"
+
+# 7b: 近道のファイルの宣言は、種類と名前の組で、ちょうど2つ（日本語の名前・続けて書いた名前も）
+for kw in struct class enum actor extension protocol typealias; do
+  expect7 7b "v_7b_decl_$kw" "printf '\\n$kw Extra {}\\n' >> App/Intents/OpenDecisionsIntent.swift" "宣言が、ちょうど"
+done
+expect7 7b v_7b_decl_jp "printf '\\nstruct 追加 {}\\n' >> App/Intents/OpenDecisionsIntent.swift" "宣言が、ちょうど"
+expect7 7b v_7b_decl_nospace "printf '\\nstruct Extra{\\n' >> App/Intents/OpenDecisionsIntent.swift" "宣言が、ちょうど"
+expect7 7b v_7b_decl_dup "printf '\\nextension OpenDecisionsIntent {}\\n' >> App/Intents/OpenDecisionsIntent.swift" "宣言が、ちょうど"
+expect7 7b v_7b_shortcut_two_lines "printf '\\n// AppShortcut(\\n' >> App/Intents/OpenDecisionsIntent.swift" "1つではない"
+expect7 7b v_7b_shortcut_same_line "printf '\\nlet a = AppShortcut(x) AppShortcut(y)\\n' >> App/Intents/OpenDecisionsIntent.swift" "1つではない"
+for w in Parameter Entity Query AppEnum Dialog ReturnsValue Snippet donate Dependency extension dialog IntentParameter IntentDialog ProvidesDialog AppDependency; do
+  expect7 7b "v_7b_word_$w" "printf '\\n// %s\\n' $w >> App/Intents/OpenDecisionsIntent.swift" "引数・戻り値"
+done
+
+# 7c: 配布の見本の形（型まで・固定の文は全体・重複した鍵・NaN・Infinity は拒む）
+m7_title_alt() { mj 'd["actions"]["OpenDecisionsIntent"]["title"]["alternatives"]=["x"]'; }
+m7_title_key() { mj 'd["actions"]["OpenDecisionsIntent"]["title"]["key"]="x"'; }
+m7_desc_alt() { mj 'd["actions"]["OpenDecisionsIntent"]["descriptionMetadata"]["descriptionText"]["alternatives"]=["x"]'; }
+m7_short_alt() { mj 'd["autoShortcuts"][0]["shortTitle"]["alternatives"]=["x"]'; }
+m7_phrase_alt() { mj 'd["autoShortcuts"][0]["phraseTemplates"][1]["alternatives"]=["x"]'; }
+m7_phrase_key() { mj 'd["autoShortcuts"][0]["phraseTemplates"][0]["key"]="x"'; }
+m7_targets_bool() { mj 'd["actions"]["OpenDecisionsIntent"]["allowedTargets"]=[{"type": True}]'; }
+m7_params() { mj 'd["actions"]["OpenDecisionsIntent"]["parameters"]=[{"name": "x"}]'; }
+m7_nan() { sed -i '' 's/"openAppWhenRun":true/"openAppWhenRun":NaN/' built/Metadata.appintents/extract.actionsdata; }
+m7_infinity() { sed -i '' 's/"outputFlags":0/"outputFlags":Infinity/' built/Metadata.appintents/extract.actionsdata; }
+m7_dup_key() { sed -i '' 's/"entities":{}/"entities":{},"entities":{}/' built/Metadata.appintents/extract.actionsdata; }
+m7_version_json() { printf '{"version":"2.0"}\n' > built/Metadata.appintents/version.json; }
+m7_missing_dir() { rm -rf built/Metadata.appintents; }
+m7_unreadable() { printf 'not json\n' > built/Metadata.appintents/extract.actionsdata; }
+expect7 7c v_7c_title_alt m7_title_alt "題が想定と違う"
+expect7 7c v_7c_title_key m7_title_key "題が想定と違う"
+expect7 7c v_7c_desc_alt m7_desc_alt "説明が想定と違う"
+expect7 7c v_7c_short_alt m7_short_alt "短い題が想定と違う"
+expect7 7c v_7c_phrase_alt m7_phrase_alt "言い方が想定と違う"
+expect7 7c v_7c_phrase_key m7_phrase_key "言い方が想定と違う"
+expect7 7c v_7c_targets_bool m7_targets_bool "allowedTargets が"
+expect7 7c v_7c_params m7_params "parameters が"
+expect7 7c v_7c_nan m7_nan "読めない"
+expect7 7c v_7c_infinity m7_infinity "読めない"
+expect7 7c v_7c_dup_key m7_dup_key "重複した鍵"
+expect7 7c v_7c_version_json m7_version_json "version.json"
+expect7 7c v_7c_missing_dir m7_missing_dir "フォルダが無い"
+expect7 7c v_7c_unreadable m7_unreadable "読めない・知らない形"
+m7_none() { :; }
+expect7_clean p_7c_fixture_ok m7_none
+
+# 7d: 両方の Info.plist の禁止鍵（xml・バイナリ）・権利（プッシュ・空・壊れた・無い・設定の行が無い）
+for k in UIBackgroundModes NSUserActivityTypes NSExtension; do
+  expect7 7d "v_7d_repo_$k" "plistd App/Info.plist \"{'$k': $( [ "$k" = NSExtension ] && echo '{}' || echo '[]' )}\"" "近道と関係ない鍵"
+  expect7 7d "v_7d_fixture_$k" "plistd built/Info.plist \"{'$k': $( [ "$k" = NSExtension ] && echo '{}' || echo '[]' )}\"" "近道と関係ない鍵"
+done
+m7d_binary_bg() { plistbin App/Info.plist "{'UIBackgroundModes': ['fetch']}"; }
+expect7 7d v_7d_binary_bg m7d_binary_bg "近道と関係ない鍵"
+m7d_ent_push() { plistd ent.plist "{'aps-environment': 'development'}"; set_ent "$PWD/ent.plist"; }
+m7d_ent_push_binary() { plistbin ent.plist "{'aps-environment': 'development'}"; set_ent "$PWD/ent.plist"; }
+m7d_ent_empty() { plistd ent.plist "{}"; set_ent "$PWD/ent.plist"; }
+m7d_ent_broken() { printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>' > ent.plist; set_ent "$PWD/ent.plist"; }   # 途中で切れた XML（plutil が読めない）
+m7d_ent_missing() { set_ent "$PWD/none.plist"; }
+m7d_setting_missing() { del_ent; }
+m7d_info_missing() { rm -f App/Info.plist; }
+expect7 7d v_7d_ent_push m7d_ent_push "aps-environment"
+expect7 7d v_7d_ent_push_binary m7d_ent_push_binary "aps-environment"
+expect7 7d v_7d_ent_broken m7d_ent_broken "権利のファイルを plist として読めない"
+expect7 7d v_7d_ent_missing m7d_ent_missing "権利のファイルが読めない"
+expect7 7d v_7d_setting_missing m7d_setting_missing "設定の権利の行が読めない"
+expect7 7d v_7d_info_missing m7d_info_missing "Info.plist が読めない"
+m7d_ent_empty_ok() { m7d_ent_empty; }
+expect7_clean p_7d_ent_empty_ok m7d_ent_empty_ok
+
+# 7e: 通知の中身の語（語ごと）・宣言・.add( の個数・UserNotifications の外・ログの語（print・debugPrint など）。fingerprint( と sprint( は落とさない
+for w in userInfo targetContentIdentifier filterCriteria threadIdentifier attachments '.title' '.subtitle' '.badge' UNTextInputNotificationAction timeSensitive critical registerForRemoteNotifications; do
+  expect7 7e "v_7e_word_$(printf '%s' "$w" | tr -d '.')" "printf '\\n// %s\\n' '$w' >> App/Adapters/LocalNotifications.swift" "通知の中身に入れない語"
+done
+expect7 7e v_7e_decl_jp "printf '\\nstruct 追加 {}\\n' >> App/Adapters/LocalNotifications.swift" "宣言が、ちょうど3つ"
+expect7 7e v_7e_decl_ext "printf '\\nextension LocalNotifications {}\\n' >> App/Adapters/LocalNotifications.swift" "宣言が、ちょうど3つ"
+expect7 7e v_7e_add_two "printf '\\nlet _ = center.add(x)\\n' >> App/Adapters/LocalNotifications.swift" "が1つではない"
+expect7 7e v_7e_usernotif "mkdir -p App/Views; printf 'import UserNotifications\\n' > App/Views/Mut.swift" "UserNotifications の語が"
+expect7 7e v_7e_unc "mkdir -p App/Views; printf 'let c = UNUserNotificationCenter.current()\\n' > App/Views/Mut.swift" "UserNotifications の語が"
+m7e_print() { addlog 'print("x")'; }
+m7e_debugprint() { addlog 'debugPrint("x")'; }
+m7e_oslog() { addlog 'os_log("x")'; }
+m7e_nslog() { addlog 'NSLog("x")'; }
+m7e_logger() { addlog 'Logger(subsystem: "a", category: "b")'; }
+m7e_fingerprint() { addlog 'fingerprint("x")'; }
+m7e_sprint() { addlog 'sprint("x")'; }
+expect7 7e v_7e_print m7e_print "ログを書く道具"
+expect7 7e v_7e_debugprint m7e_debugprint "ログを書く道具"
+expect7 7e v_7e_oslog m7e_oslog "ログを書く道具"
+expect7 7e v_7e_nslog m7e_nslog "ログを書く道具"
+expect7 7e v_7e_logger m7e_logger "ログを書く道具"
+expect7_absent p_7e_fingerprint m7e_fingerprint 7e
+expect7_absent p_7e_sprint m7e_sprint 7e
+
+if [ -n "${IKESU_RELEASE_TEST_LIST:-}" ]; then echo "場合の数: $SHARD_I"; exit 0; fi
 
 echo "試験: ok $PASSED 件・ng $FAILED 件"
 if [ "$FAILED" -gt 0 ]; then exit 1; fi
