@@ -18,12 +18,23 @@ public enum DeviceKey: Equatable, Sendable { case line(String), failed(String) }
 
     /// 文字の大きさ（見える値）。端末へは入れない。閉じた時に TerminalInteractionModel.applySavedTextSize が当てる（U13 の a）
     public private(set) var terminalFontSize: Double = 13
+    /// 「確かめてから送る」（声の入力）。入の時は、認識した文字を PC へ打たず、入力欄の末尾に足す。既定は切（U9）
+    public private(set) var voiceConfirmFirst = false
+    /// 保存の鍵（1 = 入、無い・0 = 切）。声の止めた時に、VoiceModel がここから読んで、その録音に固定する
+    public static let voiceConfirmFirstKey = "voiceConfirmFirst"
+    public static func savedVoiceConfirmFirst(_ prefs: any PreferencesStoring) -> Bool { prefs.double(voiceConfirmFirstKey) == 1 }
 
     public init(app: AppModel) {
         self.app = app
         // 全部の保存されるプロパティが入ってから、自分を登録する（作る側・試験は呼ばない）
         app.register(self)
         reloadTerminalFontSize()
+        voiceConfirmFirst = Self.savedVoiceConfirmFirst(app.deps.preferences)
+    }
+    /// 「確かめてから送る」を切り替えて、保存する（次に止めた録音から効く。今の録音は、止めた時の値のまま）
+    public func setVoiceConfirmFirst(_ on: Bool) {
+        voiceConfirmFirst = on
+        app.deps.preferences.set(on ? 1 : 0, Self.voiceConfirmFirstKey)
     }
 
     /// 保存値を読み直す（設定を開いた時）
