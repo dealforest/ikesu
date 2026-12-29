@@ -160,12 +160,32 @@ import IkesuProtocol
 
     /// 押せる知らせの行が出ている間も、端末を選んだまま打った q は、今と同じく PC A へ1つ届く（行はフォーカスを取らない）
     func testArrivalRowShownStillSendsOneQToPcAOnly() async throws {
+        app.sceneAttached(capture: .inactive)
+        await app.scenePhaseChanged(.active)   // 覆いを外す（押せる知らせの行は、覆いの外でだけ出る）
         app.showArrival(source: "a", id: "a~x1", count: 1, heading: "題A")
         let row = await testMarkAppears("mark.screen.arrival", in: window)
         XCTAssertNotNil(row, "（前提）押せる知らせの行が出ている")
         try await waitFor { self.firstResponder() is HardwareKeyController }
         let target = pressQ()
         XCTAssertTrue(target is HardwareKeyController, "行が出ている間も、キーは外付けキーの部品へ渡る")
+        await settle()
+        XCTAssertEqual(qCount(pcA), 1, "A に 0x71 が1つ届く")
+        XCTAssertEqual(qCount(pcB), 0, "B には届かない")
+    }
+
+    /// 押せる知らせの行が引っ込んだ直後（一時の知らせが出て、行が消えた）も、q は PC A へ1つ届く（フォーカスを取らない）
+    func testArrivalRowGoneStillSendsOneQToPcAOnly() async throws {
+        app.sceneAttached(capture: .inactive)
+        await app.scenePhaseChanged(.active)   // 覆いを外す（押せる知らせの行は、覆いの外でだけ出る）
+        app.showArrival(source: "a", id: "a~x1", count: 1, heading: "題A")
+        let row = await testMarkAppears("mark.screen.arrival", in: window)
+        XCTAssertNotNil(row, "（前提）押せる知らせの行が出ている")
+        app.showToast("知らせの試験")   // 一時の知らせが出て、行は引っ込む
+        let gone = await testMarkDisappears("mark.screen.arrival", in: window)
+        XCTAssertTrue(gone, "（前提）行が引っ込んだ")
+        try await waitFor { self.firstResponder() is HardwareKeyController }
+        let target = pressQ()
+        XCTAssertTrue(target is HardwareKeyController, "行が消えた直後も、キーは外付けキーの部品へ渡る")
         await settle()
         XCTAssertEqual(qCount(pcA), 1, "A に 0x71 が1つ届く")
         XCTAssertEqual(qCount(pcB), 0, "B には届かない")
