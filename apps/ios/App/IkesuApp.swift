@@ -40,6 +40,7 @@ import IkesuFeatures
                 RootView(app: model, cover: cover, models: models)
             } else {
                 StartupErrorView(message: startupError ?? Self.startupFailureSentence)
+                    .background(DarkChrome())
             }
         }
     }
