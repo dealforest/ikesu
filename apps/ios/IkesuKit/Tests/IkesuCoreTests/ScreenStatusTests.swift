@@ -11,6 +11,59 @@ final class ScreenStatusTests: XCTestCase {
                            canInput: canInput, hasLastScreen: lastScreen, displayable: displayable, manualReopenRequired: manual)
     }
 
+    // MARK: 入力欄の案内（登録を外された・切れている・登録し直した後）
+
+    func testRevokedShowsReRegisterHint() {
+        let i = input(auth: .disconnected, lost: .revoked)
+        XCTAssertEqual(ScreenStatus.resolve(i)?.inputEnabled, false, "前提: 行 3 は入力欄を無効にする")
+        XCTAssertEqual(ScreenStatus.inputPlaceholder(i), "登録し直すと使えます")
+    }
+
+    func testDisconnectOnlyKeepsReconnectingHint() {
+        let i = input(auth: .disconnected, lastScreen: true)
+        XCTAssertEqual(ScreenStatus.resolve(i)?.inputEnabled, true, "切れているだけは入力欄を無効にしない")
+        XCTAssertEqual(ScreenStatus.inputPlaceholder(i), "再接続中（送信できません）")
+    }
+
+    func testAfterReRegisterGoesBackToTheNormalHint() {
+        let i = input(auth: .operable, canInput: true)
+        XCTAssertEqual(ScreenStatus.inputPlaceholder(i), "ここに打って Enter で送る（空で Enter は改行を送る）")
+    }
+
+    /// 全部の組み合わせで、欄が無効なら案内は「PC を登録すると使えます」か「登録し直すと使えます」のどちらか。
+    /// 「登録し直すと使えます」は、無効の時だけ出る（有効の時に出ない）
+    func testDisabledFieldOnlyHasARegistrationHint() {
+        let auths: [ScreenStatus.Auth] = [.disconnected, .connecting, .headingsOnly, .awaitingOperateOK, .operable]
+        let losts: [ScreenStatus.Lost] = [.none, .unauthorized, .revoked, .setupFailed, .other]
+        var checked = 0
+        for machine in [nil, "PC A"] as [String?] {
+            for keyError in [false, true] {
+                for auth in auths {
+                    for lost in losts {
+                        for canInput in [false, true] {
+                            for lastScreen in [false, true] {
+                                for opening in [false, true] {
+                                    let i = ScreenStatus.Input(machineName: machine, keyError: keyError, auth: auth, lost: lost, isOpening: opening,
+                                                               canInput: canInput, hasLastScreen: lastScreen, displayable: true, manualReopenRequired: false)
+                                    let hint = ScreenStatus.inputPlaceholder(i)
+                                    let disabled = ScreenStatus.resolve(i)?.inputEnabled == false
+                                    if disabled {
+                                        XCTAssertTrue(hint == "PC を登録すると使えます" || hint == "登録し直すと使えます",
+                                                      "無効の欄に、つながる前提の案内が出ている: \(hint) / \(i)")
+                                    } else {
+                                        XCTAssertNotEqual(hint, "登録し直すと使えます", "有効の欄に、登録し直す案内が出ている: \(i)")
+                                    }
+                                    checked += 1
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(checked, 2 * 2 * 5 * 5 * 2 * 2 * 2, "全部の組み合わせを見た")
+    }
+
     // MARK: 表の行（1行につき1つ）
 
     func testRow01_noMachineShowsCenterWithSettingsButton() {
