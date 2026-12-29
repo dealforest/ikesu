@@ -17,7 +17,6 @@ import (
 	"github.com/kazuph/ikesu/internal/model"
 	"github.com/kazuph/ikesu/internal/session"
 	"github.com/kazuph/ikesu/internal/teststate"
-	"github.com/kazuph/ikesu/internal/tui"
 )
 
 // startWithClosedDatabase starts a server with its pane 1 from before. The
@@ -98,9 +97,28 @@ func reportSession(t *testing.T, dir, pane, id string) {
 	apiOK(t, dir, api.MethodPaneReportAgent, api.PaneReportAgentParams{PaneID: pane, Source: "test", Agent: "codex", State: "idle", AgentSessionID: &id}, nil)
 }
 
-// The server started while the database did not open. Once it opens again, jobs,
-// sessions and mail work without a restart, and nothing is there twice. It takes
-// over a second: the server does not try again earlier.
+func readSessionsSummary(t *testing.T, path string) string {
+	t.Helper()
+	store, err := dispatch.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	rows, err := store.PaneSessions("test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, row := range rows {
+		out = append(out, fmt.Sprintf("p%d=%s", row.PaneID, row.SessionID))
+	}
+	return strings.Join(out, " ")
+}
+
+// The server started while the database did not open. Panes created meanwhile
+// take numbers far above the current maximum, increasing by 1 each time; once
+// the database opens again, jobs, sessions and mail work without closing any
+// pane, older rows stay untouched, and later panes reuse free low numbers.
 func TestDatabaseWorksAgainWithoutARestart(t *testing.T) {
 	teststate.Lock(t)
 	dir, done, path, repair := startWithClosedDatabase(t)
@@ -112,9 +130,10 @@ func TestDatabaseWorksAgainWithoutARestart(t *testing.T) {
 		apiOK(t, dir, api.MethodTabCreate, api.TabCreateParams{WorkspaceID: &workspace}, &created)
 		return created.RootPane.PaneID
 	}
-	// Nobody can know now that p4 is taken by a saved session.
-	if first, second, third := newPane(), newPane(), newPane(); first != "p2" || second != "p3" || third != "p4" {
-		t.Fatalf("new panes %s %s %s", first, second, third)
+	// While the DB is closed, panes start from (max + 1,000,000) + 1 and advance by 1.
+	first, second, third := newPane(), newPane(), newPane()
+	if first != "p1000002" || second != "p1000003" || third != "p1000004" {
+		t.Fatalf("new panes while DB closed: %s %s %s", first, second, third)
 	}
 	screen := dialClient(t, dir)
 	defer screen.conn.Close()
@@ -134,72 +153,154 @@ func TestDatabaseWorksAgainWithoutARestart(t *testing.T) {
 		t.Fatal("a message was accepted that nobody gets")
 	}
 	repair()
-	// The new p4 must not get what is kept for the old one: not until it is gone.
-	missing := filepath.Join(t.TempDir(), "missing")
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		res := startJob(t, dir)
-		if res.Err == nil {
-			t.Fatal("two panes share the records of p4")
-		}
-		if strings.Contains(res.Err.Message, "close the new p4") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("not told what to do: %+v", res.Err)
-		}
-	}
-	reportSession(t, dir, "p4", "other")
-	if res := apiReq(t, dir, api.MethodServerLiveHandoff, api.ServerLiveHandoffParams{ImportExe: &missing}); res.Err == nil || !strings.Contains(res.Err.Message, "close the new p4") {
-		t.Fatalf("handed over: %+v", res.Err)
-	}
-	// Closing it may open the database at once, and must not delete the old row.
-	time.Sleep(1100 * time.Millisecond) // the server does not try again earlier
-	apiOK(t, dir, api.MethodPaneClose, api.PaneTarget{PaneID: "p4"}, nil)
+	// After repair, DB opens cleanly without closing any fallback pane.
 	if job := startJobOnceOpen(t, dir); job != "j0008" {
 		t.Fatalf("the job after j0007 is %s", job)
+	}
+	if got := readSessionsSummary(t, path); got != "p1=old-session p4=old-session" {
+		t.Fatalf("the sessions from before are now %s", got)
+	}
+	// Fallback panes write under their separated IDs without touching older p4.
+	reportSession(t, dir, first, "closed")
+	apiOK(t, dir, api.MethodPaneClose, api.PaneTarget{PaneID: first}, nil)
+	reportSession(t, dir, second, "fresh")
+	reportSession(t, dir, pane, "after-repair")
+	waitPromptCondition(t, func() bool { return strings.Contains(readSessionsSummary(t, path), "p1=after-repair") })
+	if got := readSessionsSummary(t, path); got != "p1=after-repair p4=old-session p1000003=fresh" {
+		t.Fatalf("the sessions are %s", got)
+	}
+	if res := sendMail(t, dir, pane, "hello"); res.Err != nil {
+		t.Fatalf("%+v", res.Err)
 	}
 	store, err := dispatch.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	sessions := func() string {
-		rows, err := store.PaneSessions("test")
-		if err != nil {
-			t.Fatal(err)
-		}
-		var out []string
-		for _, row := range rows {
-			out = append(out, fmt.Sprintf("p%d=%s", row.PaneID, row.SessionID))
-		}
-		slices.Sort(out)
-		return strings.Join(out, " ")
-	}
-	if got := sessions(); got != "p1=old-session p4=old-session" {
-		t.Fatalf("the sessions from before are now %s", got)
-	}
-	// The panes made meanwhile keep their own sessions, beside the older ones.
-	// The writes are done in order: the last one shows that the others are done.
-	reportSession(t, dir, "p2", "closed")
-	apiOK(t, dir, api.MethodPaneClose, api.PaneTarget{PaneID: "p2"}, nil)
-	reportSession(t, dir, "p3", "fresh")
-	reportSession(t, dir, pane, "after-repair")
-	waitPromptCondition(t, func() bool { return strings.Contains(sessions(), "p1=after-repair") })
-	if got := sessions(); got != "p1=after-repair p3=fresh p4=old-session" {
-		t.Fatalf("the sessions are %s", got)
-	}
-	if res := sendMail(t, dir, pane, "hello"); res.Err != nil {
-		t.Fatalf("%+v", res.Err)
-	}
 	if messages, err := store.MessagesForInboxRecipients("room", []string{pane}, nil, nil); err != nil || len(messages) != 1 || messages[0].Body != "hello" {
 		t.Fatalf("mail %+v, %v", messages, err)
 	}
-	if first, second := newPane(), newPane(); first != "p2" || second != "p5" {
-		t.Fatalf("the next panes are %s %s", first, second)
+	// Once reopened, new panes reuse free low numbers while skipping DB-reserved p4.
+	if a, b, c := newPane(), newPane(), newPane(); a != "p2" || b != "p3" || c != "p5" {
+		t.Fatalf("the next panes after reopen are %s %s %s", a, b, c)
 	}
 	jobs, err := store.CommandRows(0)
 	if err != nil || len(jobs) != 2 {
 		t.Fatalf("jobs %+v, %v", jobs, err)
+	}
+}
+
+// Without session.json and with an unreadable DB at startup, the initial pane
+// receives a separated number and never inherits an older p1 conversation after
+// the database becomes readable again.
+func TestFallbackPaneWithoutSessionDoesNotInheritOldConversation(t *testing.T) {
+	teststate.Lock(t)
+	var path string
+	dir, done := startTestEndpointWithSetup(t, endpoint.Current(), wallReceiptClock{}, func() {
+		path = dispatch.DBPath("test")
+		store, err := dispatch.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.PutPaneSession(dispatch.PaneSession{Session: "test", PaneID: 1, Agent: "codex", SessionKind: "id", SessionID: "old-p1"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(path, path+".good"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	})
+	defer stopServer(t, dir, done)
+	initial := firstPaneID(t, dir)
+	if initial != "p1000001" {
+		t.Fatalf("initial pane without session/DB = %s, want p1000001", initial)
+	}
+	// A second pane made while still closed advances by 1 only.
+	workspace := "s1"
+	var created api.TabCreatedResult
+	apiOK(t, dir, api.MethodTabCreate, api.TabCreateParams{WorkspaceID: &workspace}, &created)
+	if created.RootPane.PaneID != "p1000002" {
+		t.Fatalf("second pane while DB closed = %s, want p1000002", created.RootPane.PaneID)
+	}
+	// Repair the DB and report on the initial pane: old p1 stays intact.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path+".good", path); err != nil {
+		t.Fatal(err)
+	}
+	startJobOnceOpen(t, dir)
+	reportSession(t, dir, initial, "new-session")
+	waitPromptCondition(t, func() bool { return strings.Contains(readSessionsSummary(t, path), "p1000001=new-session") })
+	if got := readSessionsSummary(t, path); got != "p1=old-p1 p1000001=new-session" {
+		t.Fatalf("sessions after repair = %s", got)
+	}
+}
+
+// Fallback pane numbers survive live-handoff without colliding with existing,
+// DB-reserved, or newly allocated panes after handoff.
+func TestFallbackPaneNumbersDoNotCollideAfterLiveHandoff(t *testing.T) {
+	if runIsolatedParallel(t) {
+		return
+	}
+	teststate.Lock(t)
+	useTestShellPrompt(t)
+	dir, done, path, repair := startWithClosedDatabase(t)
+	transferred := false
+	defer func() {
+		if transferred {
+			apiOK(t, dir, api.MethodServerStop, api.EmptyParams{}, nil)
+			waitAPISocketGone(t, dir)
+		} else {
+			stopServer(t, dir, done)
+		}
+	}()
+	workspace := "s1"
+	newPane := func() string {
+		var created api.TabCreatedResult
+		apiOK(t, dir, api.MethodTabCreate, api.TabCreateParams{WorkspaceID: &workspace}, &created)
+		return created.RootPane.PaneID
+	}
+	fb := newPane()
+	if fb != "p1000002" {
+		t.Fatalf("fallback pane = %s, want p1000002", fb)
+	}
+	repair()
+	startJobOnceOpen(t, dir)
+	reportSession(t, dir, fb, "before-handoff")
+	waitPromptCondition(t, func() bool { return strings.Contains(readSessionsSummary(t, path), "p1000002=before-handoff") })
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp := apiReq(t, dir, api.MethodServerLiveHandoff, api.ServerLiveHandoffParams{ImportExe: &exe}); resp.Err != nil {
+		t.Fatalf("live handoff failed: %+v", resp.Err)
+	}
+	transferred = true
+	waitServerExit(t, done)
+
+	// After handoff, panes allocate free low numbers (skipping p1 and DB-reserved p4)
+	// and never collide with existing p1000002.
+	if a, b, c := newPane(), newPane(), newPane(); a != "p2" || b != "p3" || c != "p5" {
+		t.Fatalf("panes after handoff = %s %s %s", a, b, c)
+	}
+	var panes api.PaneListResult
+	apiOK(t, dir, api.MethodPaneList, api.EmptyParams{}, &panes)
+	seen := map[string]bool{}
+	for _, p := range panes.Panes {
+		if seen[p.PaneID] {
+			t.Fatalf("duplicate pane id %s", p.PaneID)
+		}
+		seen[p.PaneID] = true
+	}
+	if !seen["p1000002"] || !seen["p1"] || !seen["p2"] || !seen["p3"] || !seen["p5"] {
+		t.Fatalf("unexpected pane set after handoff: %v", seen)
 	}
 }
 
@@ -289,151 +390,5 @@ func TestJobDoesNotStartWhileTheJobFilesCannotBeListed(t *testing.T) {
 	}
 	if job := startJobOnceOpen(t, dir); job != "j0002" {
 		t.Fatalf("the job after j0001 is %s", job)
-	}
-}
-
-// Also the panes of a reopened space and of an import are numbered without it.
-func TestPanesAddedWithoutTheDatabaseAreMarked(t *testing.T) {
-	teststate.Lock(t)
-	s := newTestServer(t, "unchecked")
-	if err := os.MkdirAll(dispatch.DBPath(s.session), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	go s.app.Run()
-	defer func() {
-		s.app.Stop()
-		<-s.app.Done()
-	}()
-	s.app.Do(func() {
-		if _, err := s.reservedPaneIDs(); err == nil || s.uncheckedFrom.Load() != 2 {
-			t.Errorf("the panes from p%d on are marked, %v", s.uncheckedFrom.Load(), err)
-		}
-	})
-}
-
-// Another use may open the database after a pane got its number and before it runs.
-func TestDatabaseStaysClosedWhileANumberedPaneStarts(t *testing.T) {
-	teststate.Lock(t)
-	s := newTestServer(t, "starting")
-	path := dispatch.DBPath(s.session)
-	if err := os.MkdirAll(path, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	go s.app.Run()
-	defer func() {
-		s.app.Stop()
-		<-s.app.Done()
-	}()
-	s.app.Do(func() {
-		if _, err := s.reservedPaneIDs(); err == nil {
-			t.Error("numbered with a folder for a database")
-		}
-		// p2 now has its number, which an older pane had too, and is not in s.sup.
-		if err := os.Remove(path); err != nil {
-			t.Error(err)
-			return
-		}
-		store, err := dispatch.Open(path)
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		defer store.Close()
-		if err := store.PutPaneSession(dispatch.PaneSession{Session: s.session, PaneID: 2, SessionID: "old"}); err != nil {
-			t.Error(err)
-		}
-		time.Sleep(1100 * time.Millisecond) // the server does not try again earlier
-		other := make(chan error)
-		go func() {
-			_, err := s.db()
-			other <- err
-		}()
-		if err := <-other; err == nil || !strings.Contains(err.Error(), "being started") {
-			t.Errorf("opened while p2 starts: %v", err)
-		}
-	})
-	waitPromptCondition(t, func() bool { _, err := s.db(); return err == nil }) // p2 did not start
-	if err := s.store.Close(); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// The shell of a pane that is kept for its session is replaced under the same number.
-func TestDatabaseStaysClosedWhileAShellIsReplaced(t *testing.T) {
-	teststate.Lock(t)
-	t.Setenv("SHELL", "/bin/sh")
-	s := newTestServer(t, "replaced")
-	store, err := dispatch.Open(dispatch.DBPath(s.session))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	if err := store.PutPaneSession(dispatch.PaneSession{Session: s.session, PaneID: 1, SessionID: "old"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.app.StartInitialPane(); err != nil {
-		t.Fatal(err)
-	}
-	defer s.sup.KillAll()
-	s.uncheckedFrom.Store(1) // p1 got its number while the database did not open
-	s.app.SetExitedHook(s.onPaneExited)
-	s.app.RecordSession(1, tui.AgentRecord{Agent: "codex", Kind: "id", Value: "new"})
-	s.app.SetReported(1, "codex", "idle")
-	opened := make(chan error, 1)
-	s.sup.Env = func(int) []string { // the old shell is gone, the new one is not there yet
-		other := make(chan error)
-		go func() {
-			_, err := s.db()
-			other <- err
-		}()
-		opened <- <-other
-		return nil
-	}
-	go s.app.Run()
-	defer func() {
-		s.app.Stop()
-		<-s.app.Done()
-	}()
-	s.sup.Input(1, []byte("exit\n"))
-	select {
-	case err := <-opened:
-		if err == nil || !strings.Contains(err.Error(), "being started") {
-			t.Fatalf("opened while the shell of p1 is replaced: %v", err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the shell was not replaced")
-	}
-	// Refused for a moment only: the next use looks at once, and finds the old p1.
-	waitPromptCondition(t, func() bool { return !s.isPaneStarting() })
-	if _, err := s.db(); err == nil || !strings.Contains(err.Error(), "close the new p1") {
-		t.Fatalf("the use after the start: %v", err)
-	}
-}
-
-// Another use may open the database between the end of a pane and its deletion.
-func TestPaneClosedAsTheDatabaseOpensKeepsTheOlderSession(t *testing.T) {
-	teststate.Lock(t)
-	s := newTestServer(t, "closing")
-	path := dispatch.DBPath(s.session)
-	store, err := dispatch.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	if err := store.PutPaneSession(dispatch.PaneSession{Session: s.session, PaneID: 4, SessionID: "old"}); err != nil {
-		t.Fatal(err)
-	}
-	s.uncheckedFrom.Store(2)
-	if _, err := s.db(); err != nil { // p4 has ended: nothing is in the way
-		t.Fatal(err)
-	}
-	s.ledgerDel(4)
-	s.ledgerDel(3)
-	s.ledgerWG.Wait()
-	if rows, err := store.PaneSessions(s.session); err != nil || len(rows) != 1 {
-		t.Fatalf("rows %+v, %v", rows, err)
-	}
-	if err := s.store.Close(); err != nil {
-		t.Fatal(err)
 	}
 }

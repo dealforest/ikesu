@@ -28,8 +28,12 @@ func TestPaneAllocationUsesLedgerAndFailsClosed(t *testing.T) {
 	}
 	db.Close()
 	s.Apply(CmdSplitFocused{Dir: layout.Vertical})
-	if id := s.FocusedPane(); id != 4 {
-		t.Fatalf("unreadable database: got %d, want high water + 1", id)
+	if id := s.FocusedPane(); id != 3+FallbackPaneOffset+1 {
+		t.Fatalf("unreadable database: got %d, want %d", id, 3+FallbackPaneOffset+1)
+	}
+	s.Apply(CmdSplitFocused{Dir: layout.Vertical})
+	if id := s.FocusedPane(); id != 3+FallbackPaneOffset+2 {
+		t.Fatalf("second pane while unreadable: got %d, want %d", id, 3+FallbackPaneOffset+2)
 	}
 }
 

@@ -8,6 +8,44 @@ import (
 
 // --- internals ---
 
+// FallbackPaneOffset separates pane numbers assigned while the database cannot
+// open from any earlier pane number stored in the database.
+const FallbackPaneOffset PaneID = 1_000_000
+
+// EnsureFallbackPaneBase fixes the fallback base once per server lifetime
+// (current maximum pane ID + FallbackPaneOffset) when the database is unavailable.
+func (s *AppState) EnsureFallbackPaneBase(reserved map[PaneID]bool) PaneID {
+	if s.fallbackPaneBase == 0 {
+		base := max(s.nextPaneID, s.nextRuntimePaneID)
+		for id := range reserved {
+			base = max(base, id)
+		}
+		for _, ws := range s.Workspaces {
+			for _, tab := range ws.Tabs {
+				for _, id := range tab.Layout.PaneIDs() {
+					base = max(base, id)
+				}
+			}
+		}
+		for _, popup := range s.Popups {
+			if popup != nil {
+				base = max(base, popup.PaneID)
+			}
+		}
+		if s.Popup != nil {
+			base = max(base, s.Popup.PaneID)
+		}
+		if s.Overlay != nil {
+			base = max(base, s.Overlay.PaneID)
+		}
+		for id := range s.allocatingPanes {
+			base = max(base, id)
+		}
+		s.fallbackPaneBase = base + FallbackPaneOffset
+	}
+	return s.fallbackPaneBase
+}
+
 func (s *AppState) allocPane() PaneID {
 	return s.allocatePane(false)
 }
@@ -17,11 +55,7 @@ func (s *AppState) allocatePane(transient bool) PaneID {
 	if s.reservedPanes != nil {
 		reserved, err := s.reservedPanes()
 		if err != nil {
-			id := max(s.nextPaneID, s.nextRuntimePaneID)
-			for known := range reserved {
-				id = max(id, known)
-			}
-			id++
+			id := max(s.EnsureFallbackPaneBase(reserved), s.nextPaneID, s.nextRuntimePaneID) + 1
 			if !transient {
 				s.nextPaneID = id
 			}
