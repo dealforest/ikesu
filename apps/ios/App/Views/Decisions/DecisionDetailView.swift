@@ -160,7 +160,7 @@ struct DecisionDetailView: View {
             if label == "コマンド" {
                 VStack(alignment: .leading, spacing: 4) {
                     commandHeading("確認するコマンド").background(TestMark(id: "mark.decisions.heading.command", text: "確認するコマンド"))
-                    Text(text)
+                    Text(Self.languageTagged(text))
                         .font(.system(.body, design: .monospaced))
                         .foregroundStyle(.red)
                         .textSelection(.enabled)
@@ -210,11 +210,18 @@ struct DecisionDetailView: View {
         Label("注意", systemImage: "exclamationmark.triangle").font(.footnote.bold()).foregroundStyle(.red)
     }
 
+    /// 折り返しの言語を、コマンドの原文に付ける。日本語の言語にすると、単語の途中で折っても原文に無い「-」を足さない（写真で確かめた）
+    static func languageTagged(_ text: String) -> AttributedString {
+        var attributed = AttributedString(text)
+        attributed.languageIdentifier = "ja"
+        return attributed
+    }
+
     @ViewBuilder
     private func unitView(_ unit: CommandUnit) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             if unit.flagged { warningHeading().background(TestMark(id: "mark.decisions.heading.caution", text: "注意")) }
-            Text(unit.line)
+            Text(Self.languageTagged(unit.line))
                 .font(.body)
                 .foregroundStyle(unit.flagged ? Color.red : Color.primary)
                 .textSelection(.enabled)
