@@ -1289,14 +1289,14 @@ type hookSlack struct {
 	recentErr error
 	onPost    func(text string, blocks []map[string]any)
 	onReplies func(threadTS string)
-	onMessage func(ts string) (*SlackMessage, error, bool)
+	onMessage func(ts string, next func() (*SlackMessage, error)) (*SlackMessage, error)
 }
 
 func (h *hookSlack) Message(ctx context.Context, ts string) (*SlackMessage, error) {
 	if h.onMessage != nil {
-		if msg, err, handled := h.onMessage(ts); handled {
-			return msg, err
-		}
+		return h.onMessage(ts, func() (*SlackMessage, error) {
+			return h.mockSlack.Message(ctx, ts)
+		})
 	}
 	return h.mockSlack.Message(ctx, ts)
 }
@@ -1985,14 +1985,14 @@ func TestExternalPostCheckFailoverOnMachineDown(t *testing.T) {
 		tombstoneTS := ""
 		hs := &hookSlack{
 			mockSlack: ms,
-			onMessage: func(ts string) (*SlackMessage, error, bool) {
+			onMessage: func(ts string, next func() (*SlackMessage, error)) (*SlackMessage, error) {
 				mu.Lock()
 				match := tombstoneTS != "" && ts == tombstoneTS
 				mu.Unlock()
 				if match {
-					return &SlackMessage{TS: ts, Subtype: "tombstone"}, nil, true
+					return &SlackMessage{TS: ts, Subtype: "tombstone"}, nil
 				}
-				return nil, nil, false
+				return next()
 			},
 		}
 		notifyCfg := &config.NotifyJSON{
@@ -2064,15 +2064,15 @@ func TestExternalPostCheckAPIErrorDoesNotDuplicate(t *testing.T) {
 	msgCalls := 0
 	hs := &hookSlack{
 		mockSlack: ms,
-		onMessage: func(ts string) (*SlackMessage, error, bool) {
+		onMessage: func(_ string, next func() (*SlackMessage, error)) (*SlackMessage, error) {
 			mu.Lock()
 			msgCalls++
 			err := msgErr
 			mu.Unlock()
 			if err != nil {
-				return nil, err, true
+				return nil, err
 			}
-			return nil, nil, false
+			return next()
 		},
 	}
 	notifyCfg := &config.NotifyJSON{
@@ -2390,11 +2390,11 @@ func TestExternalPostCheckSkipsRepostWhenDecisionResolved(t *testing.T) {
 	msgCalls := 0
 	hs := &hookSlack{
 		mockSlack: ms,
-		onMessage: func(string) (*SlackMessage, error, bool) {
+		onMessage: func(_ string, next func() (*SlackMessage, error)) (*SlackMessage, error) {
 			mu.Lock()
 			msgCalls++
 			mu.Unlock()
-			return nil, nil, false
+			return next()
 		},
 	}
 	notifyCfg := &config.NotifyJSON{
@@ -2661,11 +2661,11 @@ func TestExternalPostCheckStopsOnResolved(t *testing.T) {
 			msgCalls := 0
 			hs := &hookSlack{
 				mockSlack: ms,
-				onMessage: func(string) (*SlackMessage, error, bool) {
+				onMessage: func(_ string, next func() (*SlackMessage, error)) (*SlackMessage, error) {
 					mu.Lock()
 					msgCalls++
 					mu.Unlock()
-					return nil, nil, false
+					return next()
 				},
 			}
 			notifyCfg := &config.NotifyJSON{
