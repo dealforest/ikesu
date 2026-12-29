@@ -326,7 +326,9 @@ final class S15SettingsTests: E2ECase {
         XCTAssertFalse(app.staticTexts["PC の一覧を保存できませんでした。もう一度試してください"].exists, "保存の失敗の文が出た")
     }
 
-    /// PC の一覧で、行を長押しして入れ替える。今見ている PC はそのまま。開き直しても、順番は同じ（端末に残る）
+    /// PC の一覧で、行を長押しして入れ替える。保存を見る: 入れ替えた順番は、アプリを開き直しても残る（一番上の PC が、起動の時に選ばれる）。
+    /// 順番: (1) B を A の上へ → 一覧は開いたまま、今見ている PC は A のまま。(2) 閉じて、開き直す → 上は B、一覧は B・A。
+    /// (3) 上の B を A の下へ → 一覧は開いたまま、A・B。(4) 歯車の端（中心から 18pt 外）を押しても設定が開く。
     func testS15ListReorderKeepsTheCurrentPC() throws {
         let f = fixtures
         try f.resetHost()
@@ -334,7 +336,6 @@ final class S15SettingsTests: E2ECase {
         let first = f.launchFresh()
         try f.registerAandB(app: first)
         waitForScreenReady(first)
-        // 今見ている PC は A（最初に登録した PC）。入れ替えの後も、A のままであること
         let machine = first.descendants(matching: .any)["screen.machine"]
         XCTAssertTrue(waitHittable(machine, timeout: 10), "PC 名（screen.machine）が押せない")
         machine.tap()
@@ -342,20 +343,16 @@ final class S15SettingsTests: E2ECase {
         let rowB = first.descendants(matching: .any)["screen.machine.B"]
         XCTAssertTrue(waitHittable(rowB, timeout: 10), "切り替えの一覧に B が出ない")
         XCTAssertLessThan(rowA.frame.minY, rowB.frame.minY, "前提: 最初は A が上")
-        // B を長押しして、A の上まで動かす（長押しして、そのまま動かす）
+
+        // (1) B を長押しして A の上へ。一覧は開いたまま、今見ている PC は A のまま
         rowB.press(forDuration: 1.0, thenDragTo: rowA)
-        let moved = waitUntil(within: 10) { rowB.frame.minY < rowA.frame.minY }
-        XCTAssertTrue(moved, "長押しして動かすと、B が A より上に替わらない")
+        XCTAssertTrue(waitUntil(within: 10) { rowB.frame.minY < rowA.frame.minY }, "長押しして動かすと、B が A より上に替わらない")
         XCTAssertTrue(first.descendants(matching: .any)["screen.machines.close"].isHittable, "動かした後に、一覧が閉じた")
-        // 上の行（B）を下へ動かす（A の位置へ）。短いシートのまま、一覧は閉じない
-        let rowTop = first.descendants(matching: .any)["screen.machine.B"]
-        rowTop.press(forDuration: 1.0, thenDragTo: rowA)
-        XCTAssertTrue(waitUntil(within: 10) { rowA.frame.minY < rowB.frame.minY }, "上の行を下へ動かすと、A が上へ戻らない")
-        XCTAssertTrue(first.descendants(matching: .any)["screen.machines.close"].isHittable, "下へ動かした後に、一覧が閉じた")
+        XCTAssertEqual(machine.label.filter { $0 != " " }, "A▾", "並べ替えで、今見ている PC が替わった: \(machine.label)")
+
+        // (2) 閉じて、アプリを開き直す。一番上の B が最初に選ばれ、一覧も保存のとおり B・A
         first.buttons["screen.machines.close"].tap()
         XCTAssertTrue(waitHittable(machine, timeout: 10), "一覧を閉じた後に、PC 名が出ない")
-        XCTAssertEqual(machine.label.filter { $0 != " " }, "A▾", "並べ替えで、今見ている PC が替わった: \(machine.label)")
-        // 開き直しても、順番は同じ（保存されている）。一番上の A が、起動の時に選ばれる
         first.terminate()
         let app = XCUIApplication()
         app.launchEnvironment["IKESU_HOOK_DIR"] = f.hooksDirectory.path
@@ -363,13 +360,19 @@ final class S15SettingsTests: E2ECase {
         waitForScreenReady(app)
         let machine2 = app.descendants(matching: .any)["screen.machine"]
         XCTAssertTrue(waitHittable(machine2, timeout: 10), "開き直した後に、PC 名が押せない")
-        XCTAssertEqual(machine2.label.filter { $0 != " " }, "A▾", "起動し直すと、一番上の A が選ばれる: \(machine2.label)")
+        XCTAssertEqual(machine2.label.filter { $0 != " " }, "B▾", "起動し直すと、一番上の B が選ばれない（保存が残っていない）: \(machine2.label)")
         machine2.tap()
         let rowA2 = app.descendants(matching: .any)["screen.machine.A"]
         let rowB2 = app.descendants(matching: .any)["screen.machine.B"]
         XCTAssertTrue(waitHittable(rowB2, timeout: 10), "開き直した後の一覧に B が出ない")
-        XCTAssertLessThan(rowA2.frame.minY, rowB2.frame.minY, "開き直すと、順番が保存のとおり（A が上）")
-        // 歯車は、丸の端の方（中心から 18pt 外）を押しても開く
+        XCTAssertLessThan(rowB2.frame.minY, rowA2.frame.minY, "開き直すと、保存のとおり B が上")
+
+        // (3) 上の行 B を A の下へ。一覧は開いたまま、A・B
+        rowB2.press(forDuration: 1.0, thenDragTo: rowA2)
+        XCTAssertTrue(waitUntil(within: 10) { rowA2.frame.minY < rowB2.frame.minY }, "上の行を下へ動かすと、A が上へ戻らない")
+        XCTAssertTrue(app.descendants(matching: .any)["screen.machines.close"].isHittable, "下へ動かした後に、一覧が閉じた")
+
+        // (4) 歯車は、丸の端の方（中心から 18pt 外）を押しても開く
         let gear = app.descendants(matching: .any)["screen.settings"]
         XCTAssertTrue(waitHittable(gear, timeout: 10), "歯車が押せない")
         let w = gear.frame.width
