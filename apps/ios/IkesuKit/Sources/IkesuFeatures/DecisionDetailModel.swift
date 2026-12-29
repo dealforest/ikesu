@@ -138,7 +138,9 @@ public enum AttachmentSlot: Equatable, Sendable {
         switch status {
         case .idle: return nil
         case .sending: return "PC の返事を待っています"
-        case .awaitingReconnect: return operable ? "送信を待っています" : "つながると、同じ回答を自動で送ります"
+        case .awaitingReconnect:   // 送るのは、認証（操作できる）の後。つながっていても、認証をやめていれば送らない
+            if operable { return "送信を待っています" }
+            return connected ? "顔・指紋で操作を再開すると、同じ回答を自動で送ります" : "つながって認証すると、同じ回答を自動で送ります"
         case .unknown: return "PC に保存されたか確認できません"
         case .answered: return "PC が受け取りました"
         case .failed: return draft.isBlank ? nil : "書いた内容は残っています"

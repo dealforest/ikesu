@@ -29,7 +29,7 @@ import IkesuLink
             handleMessage(json, source: source, generation: generation)
         case .transportLost(let source):
             sweep(.transportLost(source: source))
-            if lastCount > 0 { app.showToast("接続が切れました。つながったら、回答を送り直します") }
+            if lastCount > 0 { app.showToast("接続が切れました。つながって認証すると、回答を送り直します") }
         case .locked(let source, let reason):
             sweep(.machine(source: source, reason: reason))
             if lastCount > 0, [.revoked, .machineRemoved, .prepareFailed].contains(reason) {
