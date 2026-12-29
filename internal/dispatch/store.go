@@ -734,12 +734,38 @@ func (s *Store) MessagesForInboxRecipients(room string, recipients []string, inF
 	return msgs, nil
 }
 
+// pendingForAgentJoin and pendingForAgentWhere force SQLite to seek
+// idx_dispatch_pending(to_actor, status) instead of scanning all historical
+// messages via idx_dispatch_kind_id, idx_dispatch_room_time, or full table scan.
+const (
+	pendingForAgentJoin = `dispatches d INDEXED BY idx_dispatch_pending
+JOIN actors fa ON fa.id = d.from_actor
+JOIN actors ta ON ta.id = d.to_actor`
+	pendingForAgentWhere = `+d.kind='message' AND d.status='queued' AND d.to_actor IN (SELECT id FROM actors WHERE name=?)`
+)
+
+func pendingMessagesForAgentSQL() string {
+	return `SELECT ` + msgCols + ` FROM ` + pendingForAgentJoin + ` WHERE ` + pendingForAgentWhere + ` AND d.room=? ORDER BY d.id`
+}
+
+func pendingForAgentCreationOrderSQL() string {
+	return `SELECT ` + msgCols + ` FROM ` + pendingForAgentJoin + ` WHERE ` + pendingForAgentWhere + ` AND d.room<>? ORDER BY d.created_at, d.id`
+}
+
+func pendingNudgesForAgentSQL() string {
+	return `SELECT d.room, COUNT(*), MIN(d.id) FROM ` + pendingForAgentJoin + ` WHERE ` + pendingForAgentWhere + ` GROUP BY d.room ORDER BY MIN(d.id)`
+}
+
+func pendingNudgeForRoomSQL() string {
+	return `SELECT COUNT(*), fa.name FROM ` + pendingForAgentJoin + ` WHERE ` + pendingForAgentWhere + ` AND d.room=? GROUP BY d.id ORDER BY d.id DESC`
+}
+
 // PendingMessagesForAgent returns queued messages to the recipient in one
 // room, oldest first.
 func (s *Store) PendingMessagesForAgent(room, to string) ([]Message, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.pendingLocked(`d.room=? AND ta.name=?`, room, to)
+	return s.scanMessagesLocked(pendingMessagesForAgentSQL(), to, room)
 }
 
 // PendingForAgentCreationOrder returns queued messages to the recipient
@@ -747,7 +773,7 @@ func (s *Store) PendingMessagesForAgent(room, to string) ([]Message, error) {
 func (s *Store) PendingForAgentCreationOrder(to string) ([]Message, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.pendingLocked(`ta.name=? AND d.room<>? ORDER BY d.created_at, d.id`, to, JobsRoom)
+	return s.scanMessagesLocked(pendingForAgentCreationOrderSQL(), to, JobsRoom)
 }
 
 // pendingLocked is the shared queued-message scan; cond is the WHERE
@@ -758,6 +784,10 @@ func (s *Store) pendingLocked(cond string, args ...any) ([]Message, error) {
 	if !strings.Contains(strings.ToUpper(cond), "ORDER BY") {
 		q += ` ORDER BY d.id`
 	}
+	return s.scanMessagesLocked(q, args...)
+}
+
+func (s *Store) scanMessagesLocked(q string, args ...any) ([]Message, error) {
 	st, err := s.queryLocked(q, args...)
 	if err != nil {
 		return nil, err
@@ -775,10 +805,7 @@ func (s *Store) pendingLocked(cond string, args ...any) ([]Message, error) {
 func (s *Store) PendingNudgesForAgent(to string) ([]PendingNudge, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st, err := s.queryLocked(
-		`SELECT d.room, COUNT(*), MIN(d.id) FROM `+msgJoin+
-			` WHERE d.kind='message' AND d.status='queued' AND ta.name=?
-		 GROUP BY d.room ORDER BY MIN(d.id)`, to)
+	st, err := s.queryLocked(pendingNudgesForAgentSQL(), to)
 	if err != nil {
 		return nil, err
 	}
@@ -818,10 +845,7 @@ func (s *Store) PendingNudgeFor(room, to string) (PendingNudge, error) {
 }
 
 func (s *Store) pendingNudgeLocked(room, to string) (PendingNudge, error) {
-	st, err := s.queryLocked(
-		`SELECT COUNT(*), fa.name FROM `+msgJoin+
-			` WHERE d.kind='message' AND d.status='queued' AND d.room=? AND ta.name=?
-		 GROUP BY d.id ORDER BY d.id DESC`, room, to)
+	st, err := s.queryLocked(pendingNudgeForRoomSQL(), to, room)
 	if err != nil {
 		return PendingNudge{}, err
 	}

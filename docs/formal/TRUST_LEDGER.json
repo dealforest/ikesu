@@ -3538,6 +3538,20 @@
       },
       {
         "kind": "discarded-error",
+        "path": "internal/dispatch/pending_index_test.go",
+        "decl": "TestPendingForAgentMultipleActorsWithSameNameKeepOrderAndResults",
+        "ordinal": 1,
+        "text": "insertMsg(DefaultRoom, fromA, toAgent, \"already-delivered\", \"2026-01-01T00:00:00Z\", \"delivered\")"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/dispatch/pending_index_test.go",
+        "decl": "TestPendingForAgentMultipleActorsWithSameNameKeepOrderAndResults",
+        "ordinal": 2,
+        "text": "insertMsg(DefaultRoom, fromA, toOther, \"other-recipient\", \"2026-01-01T00:00:00Z\", \"queued\")"
+      },
+      {
+        "kind": "discarded-error",
         "path": "internal/dispatch/store.go",
         "decl": "Store.EnsureOpen",
         "ordinal": 1,
@@ -5626,6 +5640,13 @@
         "kind": "discarded-error",
         "path": "internal/server/mail_agent_gate_test.go",
         "decl": "newMailGateServer",
+        "ordinal": 1,
+        "text": "store.Close()"
+      },
+      {
+        "kind": "discarded-error",
+        "path": "internal/server/mail_agy_ask_guard_test.go",
+        "decl": "TestAgyMailHoldsDuringAskAndDeliversAfterInputBoxReturns",
         "ordinal": 1,
         "text": "store.Close()"
       },
@@ -12298,6 +12319,13 @@
       {
         "kind": "discarded-result",
         "path": "internal/server/mail.go",
+        "decl": "Server.deliverMailWrite",
+        "ordinal": 2,
+        "text": "result 2 of p.ReadLines(\"visible\", true)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/mail.go",
         "decl": "Server.readMailSweep",
         "ordinal": 1,
         "text": "result 2 of store.PendingMessages()"
@@ -12308,6 +12336,34 @@
         "decl": "TestShutdownAcknowledgesWrittenMailBeforeClosingStore",
         "ordinal": 1,
         "text": "result 2 of reopened.PendingForAgentCreationOrder(\"p1\")"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/mail_agy_ask_guard_test.go",
+        "decl": "TestAgyMailHoldsDuringAskAndDeliversAfterInputBoxReturns",
+        "ordinal": 1,
+        "text": "result 2 of os.ReadFile(capPath)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/mail_agy_ask_guard_test.go",
+        "decl": "TestAgyMailHoldsDuringAskAndDeliversAfterInputBoxReturns",
+        "ordinal": 2,
+        "text": "result 2 of os.ReadFile(capPath)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/mail_agy_ask_guard_test.go",
+        "decl": "TestAgyMailHoldsDuringAskAndDeliversAfterInputBoxReturns",
+        "ordinal": 3,
+        "text": "result 2 of os.ReadFile(capPath)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/mail_agy_ask_guard_test.go",
+        "decl": "TestAgyTopClippedNoDecisionAndQueuedQuestionAnswers",
+        "ordinal": 2,
+        "text": "result 2 of os.ReadFile(keysPath)"
       },
       {
         "kind": "discarded-result",
@@ -19265,6 +19321,13 @@
       {
         "kind": "discarded-result",
         "path": "internal/server/mail.go",
+        "decl": "Server.deliverMailWrite",
+        "ordinal": 2,
+        "text": "result 2 of p.ReadLines(\"visible\", true)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/mail.go",
         "decl": "Server.readMailSweep",
         "ordinal": 1,
         "text": "result 2 of store.PendingMessages()"
@@ -19275,6 +19338,34 @@
         "decl": "TestShutdownAcknowledgesWrittenMailBeforeClosingStore",
         "ordinal": 1,
         "text": "result 2 of reopened.PendingForAgentCreationOrder(\"p1\")"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/mail_agy_ask_guard_test.go",
+        "decl": "TestAgyMailHoldsDuringAskAndDeliversAfterInputBoxReturns",
+        "ordinal": 1,
+        "text": "result 2 of os.ReadFile(capPath)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/mail_agy_ask_guard_test.go",
+        "decl": "TestAgyMailHoldsDuringAskAndDeliversAfterInputBoxReturns",
+        "ordinal": 2,
+        "text": "result 2 of os.ReadFile(capPath)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/mail_agy_ask_guard_test.go",
+        "decl": "TestAgyMailHoldsDuringAskAndDeliversAfterInputBoxReturns",
+        "ordinal": 3,
+        "text": "result 2 of os.ReadFile(capPath)"
+      },
+      {
+        "kind": "discarded-result",
+        "path": "internal/server/mail_agy_ask_guard_test.go",
+        "decl": "TestAgyTopClippedNoDecisionAndQueuedQuestionAnswers",
+        "ordinal": 2,
+        "text": "result 2 of os.ReadFile(keysPath)"
       },
       {
         "kind": "discarded-result",
@@ -28051,6 +28142,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "HasInputBox",
+        "fingerprint": "7566efe4940379b8",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `ReadLines()` lacking guarding; passed as arg `lines` to `HasInputBox()` via the assignment(s): - `p.ReadLines(...)` to `visible` at \u003c位置\u003e - \u003c位置\u003e: function parameter `lines` sliced into",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
         "function": "InputOperation.Release",
         "fingerprint": "7ac3943c6dce4b6d",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `op` passed as arg `op` to `submitAgentPrompt()` - \u003c位置\u003e: function parameter `op` used as receiver to call `Release()` - \u003c位置\u003e: read by method receiver `op` accessed field `active`",
@@ -35381,6 +35480,14 @@
       {
         "analyzer": "nilaway",
         "package": "github.com/kazuph/ikesu/internal/server",
+        "function": "HasInputBox",
+        "fingerprint": "7566efe4940379b8",
+        "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: result 0 of `ReadLines()` lacking guarding; passed as arg `lines` to `HasInputBox()` via the assignment(s): - `p.ReadLines(...)` to `visible` at \u003c位置\u003e - \u003c位置\u003e: function parameter `lines` sliced into",
+        "count": 1
+      },
+      {
+        "analyzer": "nilaway",
+        "package": "github.com/kazuph/ikesu/internal/server",
         "function": "InputOperation.Release",
         "fingerprint": "7ac3943c6dce4b6d",
         "message": "Potential nil panic detected. Observed nil flow from source to dereference point: - \u003c位置\u003e: unassigned variable `op` passed as arg `op` to `submitAgentPrompt()` - \u003c位置\u003e: function parameter `op` used as receiver to call `Release()` - \u003c位置\u003e: read by method receiver `op` accessed field `active`",
@@ -37009,6 +37116,7 @@
         "internal/dispatch/open_concurrent_test.go",
         "internal/dispatch/pane_reservations.go",
         "internal/dispatch/pane_reservations_test.go",
+        "internal/dispatch/pending_index_test.go",
         "internal/dispatch/screen_question_identity_test.go",
         "internal/dispatch/session_paths_test.go",
         "internal/dispatch/store.go",
@@ -38014,6 +38122,7 @@
         "internal/server/mail.go",
         "internal/server/mail_ack_shutdown_test.go",
         "internal/server/mail_agent_gate_test.go",
+        "internal/server/mail_agy_ask_guard_test.go",
         "internal/server/mail_closed_pane_test.go",
         "internal/server/mail_delta_test.go",
         "internal/server/mail_idle_test.go",
@@ -39139,6 +39248,7 @@
         "internal/dispatch/open_concurrent_test.go",
         "internal/dispatch/pane_reservations.go",
         "internal/dispatch/pane_reservations_test.go",
+        "internal/dispatch/pending_index_test.go",
         "internal/dispatch/screen_question_identity_test.go",
         "internal/dispatch/session_paths_test.go",
         "internal/dispatch/store.go",
@@ -40138,6 +40248,7 @@
         "internal/server/mail.go",
         "internal/server/mail_ack_shutdown_test.go",
         "internal/server/mail_agent_gate_test.go",
+        "internal/server/mail_agy_ask_guard_test.go",
         "internal/server/mail_closed_pane_test.go",
         "internal/server/mail_delta_test.go",
         "internal/server/mail_idle_test.go",
