@@ -210,12 +210,14 @@ final class S01PairingTests: E2ECase {
 
         let before = try observeCount("relay-requests")
         let input = element(app, "settings.linkInput")
+        // 押せる範囲は、画面の端ではなく、設定の面（シート）の中で見る（iPad のシートは画面の下の端より上で終わる）
+        let sheet = settingsScroll(app, containing: addLink)
         for (name, text, expected) in linkCases {
             // 前の文の「追加」で、欄は上へ送られて隠れている。先に上へ送ると、無駄な往復が減る
             XCTAssertTrue(scrollIntoView(input, in: app, upFirst: true), "\(name): 接続情報の欄（settings.linkInput）が前に出ない")
             replaceText(in: input, with: text)
             // 貼ると欄が伸び、「追加」がシートの下へ出る事がある（iPad）。押す前に、押せる所まで送る
-            XCTAssertTrue(scrollIntoView(addLink, in: app), "\(name): 接続情報で追加（settings.addLink）が押せる所に出ない")
+            XCTAssertTrue(scrollIntoView(addLink, in: sheet, maxSwipes: 8), "\(name): 接続情報で追加（settings.addLink）が押せる所に出ない")
             addLink.tap()
             let error = element(app, "settings.linkError")
             XCTAssertTrue(error.waitForExistence(timeout: 10), "\(name): 理由の文（settings.linkError）が出ない")
@@ -350,4 +352,12 @@ final class S01PairingTests: E2ECase {
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
     }
+}
+
+/// 設定の面の中で、ある部品を含むスクロールの入れ物（シートの中の見える範囲）。見つからなければ画面全体
+func settingsScroll(_ app: XCUIApplication, containing element: XCUIElement) -> XCUIElement {
+    let forms = app.collectionViews.containing(.any, identifier: element.identifier).firstMatch
+    if forms.exists { return forms }
+    let scroll = app.scrollViews.containing(.any, identifier: element.identifier).firstMatch
+    return scroll.exists ? scroll : app
 }
