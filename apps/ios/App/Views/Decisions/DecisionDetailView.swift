@@ -8,8 +8,6 @@ struct DecisionDetailView: View {
     let app: AppModel
     let detail: DecisionDetailModel
     let voice: VoiceModel
-    /// 巡回中の「今の位置 / 数」（例: 2 / 5）。巡回の外・一覧では nil（出さない）
-    var tourPosition: String? = nil
     @FocusState private var commentFocused: Bool
 
     /// 文中の URL をリンクにした文字（UrlFinder.find の範囲に .link を付ける。リンクになるのは http・https だけ）
@@ -59,13 +57,6 @@ struct DecisionDetailView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    if let tourPosition {
-                        Text(tourPosition)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .accessibilityIdentifier("decisions.tour.position")
-                            .background(TestMark(id: "mark.decisions.tour.position", text: tourPosition))
-                    }
                     ForEach(Self.indexedParts(parts)) { keyed in
                         if keyed.spokenStart {
                             partView(keyed.part, firstVariable: keyed.firstVariable)

@@ -2581,6 +2581,17 @@ private extension JSONValue {
 // MARK: U2: N件を順に見る（巡回）。計画 2.7 の「変えた後の、表の全部の順」を、1行1つの試験にする
 
 @MainActor final class DecisionsTourTests: XCTestCase {
+    /// 位置は、開いている詳細が巡回の今の質問（ids[index]）の時だけ出す。巡回の外の質問が開いたら、違う数は出さない（読み上げの文も同じ）
+    /// 壊し方: tourPosition の id の条件を外すと、「1 / 3」が出たまま落ちる
+    @MainActor func testTourPositionOnlyWhenOpenIsCurrentTourItem() async throws {
+        let (app, _, _, panel) = try await fixture(3)
+        panel.startTour()
+        XCTAssertEqual(panel.tourPositionText, "1 / 3", "（前提）今の質問の位置が出る")
+        XCTAssertEqual(panel.tourPositionSpoken, "3件中 1件目", "読み上げは「N件中 M件目」")
+        panel.open(id: app.store.items[2].id)   // 巡回の外の質問を、別の道で開く
+        XCTAssertNil(panel.tourPositionText, "巡回の今の質問でない詳細には、位置を出さない")
+        XCTAssertNil(panel.tourPositionSpoken, "読み上げの文も出さない")
+    }
     /// n 件（A~d1…）を一覧に入れ、パネルを出す
     private func fixture(_ n: Int) async throws -> (AppModel, World, FakeLink, DecisionsPanelModel) {
         let (app, w, link, panel) = try await panelFixture((1...n).map { decision("d\($0)") })

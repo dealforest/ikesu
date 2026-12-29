@@ -30,7 +30,7 @@ struct DecisionsPanel: View {
             topBar
             PanelBanner(app: app, place: panel.detail == nil ? "list" : "detail", limit: panelHeight / 3)
             if let detail = panel.detail {
-                DecisionDetailView(app: app, detail: detail, voice: voice, tourPosition: panel.tourPositionText)
+                DecisionDetailView(app: app, detail: detail, voice: voice)
                     .id(ObjectIdentifier(detail))
             } else {
                 DecisionListView(panel: panel, wide: true)
@@ -65,6 +65,12 @@ struct DecisionsPanel: View {
                 Text("判断待ち \(panel.count) 件")
                     .font(.headline)
                     .accessibilityIdentifier("decisions.count")
+            } else if let position = panel.tourPositionText {   // 巡回中の詳細: 「2 / 5」（一覧の件数と同じ場所・同じ字の大きさ）
+                Text(position)
+                    .font(.headline)
+                    .accessibilityLabel(panel.tourPositionSpoken ?? position)
+                    .accessibilityIdentifier("decisions.tour.position")
+                    .background(TestMark(id: "mark.decisions.tour.position", text: position))
             }
         }
         .padding()

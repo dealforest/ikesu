@@ -33,9 +33,20 @@ struct DecisionsNarrowPanel: View {
                 .navigationDestination(isPresented: .presented({ narrowDetailShown(app: app, panel: panel) },
                                                                closed: { narrowDetailClosed(panel: panel, shown: shown) })) {
                     if let detail = panel.detail {
-                        DecisionDetailView(app: app, detail: detail, voice: voice, tourPosition: panel.tourPositionText)
+                        DecisionDetailView(app: app, detail: detail, voice: voice)
                             .id(ObjectIdentifier(detail))
                             .safeAreaInset(edge: .top, spacing: 0) { PanelBanner(app: app, place: "detail", limit: bannerLimit) }
+                            .toolbar {   // 巡回中の詳細の題: 「2 / 5」（一覧の「判断待ち N 件」と同じ作り）
+                                ToolbarItem(placement: .principal) {
+                                    if let position = panel.tourPositionText {
+                                        Text(position)
+                                            .font(.headline)
+                                            .accessibilityLabel(panel.tourPositionSpoken ?? position)
+                                            .accessibilityIdentifier("decisions.tour.position")
+                                            .background(TestMark(id: "mark.decisions.tour.position", text: position))
+                                    }
+                                }
+                            }
                     }
                 }
         }
