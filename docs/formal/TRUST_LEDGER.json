@@ -22138,6 +22138,14 @@
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/bridge/slack",
         "function": "Daemon",
+        "fingerprint": "43588734523660f9",
+        "message": "may require checklocks annotation for mu, used with lock held 91% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/bridge/slack",
+        "function": "Daemon",
         "fingerprint": "5c9aef095a261dcf",
         "message": "may require checklocks annotation for mu, used with lock held 92% of the time",
         "count": 1
@@ -22148,7 +22156,7 @@
         "function": "Daemon",
         "fingerprint": "86375b3a6d62e567",
         "message": "may require checklocks annotation for mu, used with lock held 95% of the time",
-        "count": 2
+        "count": 3
       },
       {
         "analyzer": "checklocks",
@@ -22156,15 +22164,7 @@
         "function": "Daemon",
         "fingerprint": "b88616d350b8460f",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
-        "count": 9
-      },
-      {
-        "analyzer": "checklocks",
-        "package": "github.com/kazuph/ikesu/internal/bridge/slack",
-        "function": "Daemon",
-        "fingerprint": "ef273b7b4c5ebc18",
-        "message": "may require checklocks annotation for mu, used with lock held 90% of the time",
-        "count": 1
+        "count": 10
       },
       {
         "analyzer": "checklocks",
@@ -29460,6 +29460,14 @@
         "analyzer": "checklocks",
         "package": "github.com/kazuph/ikesu/internal/bridge/slack",
         "function": "Daemon",
+        "fingerprint": "43588734523660f9",
+        "message": "may require checklocks annotation for mu, used with lock held 91% of the time",
+        "count": 1
+      },
+      {
+        "analyzer": "checklocks",
+        "package": "github.com/kazuph/ikesu/internal/bridge/slack",
+        "function": "Daemon",
         "fingerprint": "5c9aef095a261dcf",
         "message": "may require checklocks annotation for mu, used with lock held 92% of the time",
         "count": 1
@@ -29470,7 +29478,7 @@
         "function": "Daemon",
         "fingerprint": "86375b3a6d62e567",
         "message": "may require checklocks annotation for mu, used with lock held 95% of the time",
-        "count": 2
+        "count": 3
       },
       {
         "analyzer": "checklocks",
@@ -29478,15 +29486,7 @@
         "function": "Daemon",
         "fingerprint": "b88616d350b8460f",
         "message": "may require checklocks annotation for mu, used with lock held 100% of the time",
-        "count": 9
-      },
-      {
-        "analyzer": "checklocks",
-        "package": "github.com/kazuph/ikesu/internal/bridge/slack",
-        "function": "Daemon",
-        "fingerprint": "ef273b7b4c5ebc18",
-        "message": "may require checklocks annotation for mu, used with lock held 90% of the time",
-        "count": 1
+        "count": 10
       },
       {
         "analyzer": "checklocks",

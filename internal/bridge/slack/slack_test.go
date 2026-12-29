@@ -1484,7 +1484,6 @@ func TestInFlightPostMessageRaceWithMachineDownAndReconnect(t *testing.T) {
 func TestInFlightPostMessageRaceWithResolved(t *testing.T) {
 	t.Parallel()
 	for _, status := range []string{"answered", "cancelled"} {
-		status := status
 		t.Run(status, func(t *testing.T) {
 			t.Parallel()
 			fc := newFakeClock(time.Unix(1_700_000_000, 0))
