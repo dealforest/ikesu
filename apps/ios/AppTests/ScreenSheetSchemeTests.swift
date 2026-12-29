@@ -56,17 +56,28 @@ import IkesuLink
         return last
     }
 
+    /// 印が消えるまで待つ（最大3秒）。消えたら true
+    private func gone(_ id: String) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while mark(id, in: window) != nil, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return mark(id, in: window) == nil
+    }
+
     func testRootStaysDarkAndTheSettingsSheetFollowsTheWindow() async throws {
         try mountScreen()
         window.overrideUserInterfaceStyle = .light
         app.openSettings()
         let sheetLight = await value(of: "mark.sheet.scheme", expecting: "light")
         XCTAssertEqual(sheetLight, "light", "窓が明るい時、設定シートは明るい")
+        XCTAssertEqual(window.traitCollection.userInterfaceStyle, .light, "窓の実効値も明るい")
         XCTAssertEqual(mark("mark.screen.column.scheme", in: window), "dark", "窓が明るくても、PC の画面の列は暗い")
 
         window.overrideUserInterfaceStyle = .dark
         let sheetDark = await value(of: "mark.sheet.scheme", expecting: "dark")
         XCTAssertEqual(sheetDark, "dark", "開いたまま窓の見え方が替わると、設定シートも替わる")
+        XCTAssertEqual(window.traitCollection.userInterfaceStyle, .dark, "窓の実効値も暗い")
         XCTAssertEqual(mark("mark.screen.column.scheme", in: window), "dark", "シートが替わっても、PC の画面の列は暗いまま")
 
         window.overrideUserInterfaceStyle = .light
@@ -75,6 +86,8 @@ import IkesuLink
         XCTAssertEqual(mark("mark.screen.column.scheme", in: window), "dark", "明へ戻した後も、列は暗い")
 
         app.closeSettings()
+        let closed = await gone("mark.sheet.scheme")
+        XCTAssertTrue(closed, "設定シートの印が消えた（閉じた）")
         let columnAfterClose = await value(of: "mark.screen.column.scheme", expecting: "dark")
         XCTAssertEqual(columnAfterClose, "dark", "設定を閉じた後も、列は暗い")
     }
