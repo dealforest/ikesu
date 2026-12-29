@@ -176,6 +176,9 @@ struct ExtraKeyButton: View {
     var inset: CGFloat = 0
     @State private var press: HeldKey
     @GestureState private var touching = false
+    /// 押せない時（.disabled の外側に置かれた時）は、文字を薄くする。薄さは無効の🎤（VoiceButton）と同じ 0.35。塗りは変えない
+    @Environment(\.isEnabled) private var isEnabled
+    static let disabledTextOpacity = 0.35
     /// 名前を、キーの幅に入れるために縮めてよい割合（「CT…」のように欠けると、どのキーか分からない）
     static let smallestScale = 0.5
     /// 細い組（narrowStrip）だけ、もっと縮めてよい割合。この組は、低い・細い・文字が大きい・修飾の組が全部重なった時にだけ出る。
@@ -205,7 +208,7 @@ struct ExtraKeyButton: View {
             .minimumScaleFactor(minScale)   // 狭い列の CTRL・BKSP を、2行にしない・途中で切らない
             .background(TestMark(id: "mark.keylabel.\(key.label)", text: "\(minScale)"))   // 文字の描いた幅（試験で、待っている時と同じ広さかを見る）と、縮める割合（試験で照合）
             .frame(maxWidth: .infinity, minHeight: (low ? 40 : 44) - 2 * inset)   // 塗りの高さ。当たりは下の padding で 44 になる
-            .foregroundStyle(pending ? Color.onAccent : Color.primary)
+            .foregroundStyle(Self.textColor(pending: pending, enabled: isEnabled))
             .background(RoundedRectangle(cornerRadius: GlassShape.key).fill(fill(pending: pending, key: key)))
             .overlay(alignment: .bottom) {
                 if pending {   // 待っている修飾キーの印（色だけに頼らない）。文字の下の短い線。文字の幅を取らない（iOS の Caps Lock と同じ考え）
@@ -252,6 +255,12 @@ struct ExtraKeyButton: View {
             }
             .modifier(OptionalIdentifier(identifier: identifier))
             .dynamicTypeSize(...Self.largestType)
+    }
+
+    /// 文字の色: 待っている修飾キーは onAccent、ほかは primary。押せない時は、どちらも同じ割合で薄くする（地は変えない）
+    static func textColor(pending: Bool, enabled: Bool) -> Color {
+        let base = pending ? Color.onAccent : Color.primary
+        return enabled ? base : base.opacity(disabledTextOpacity)
     }
 
     /// キーの地の色: 待っている修飾キーは強調色、押している間は少し濃く、ほかは薄く
