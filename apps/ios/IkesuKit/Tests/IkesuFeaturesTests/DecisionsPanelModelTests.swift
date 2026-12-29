@@ -720,7 +720,7 @@ private func heicOpaque() -> Data { Data(base64Encoded: heicOpaqueBase64)! }
         XCTAssertEqual(app.answers.awaitReconnect(source: "A"), 1)
         XCTAssertEqual(d.status, .awaitingReconnect)
         XCTAssertFalse(d.canEdit)
-        XCTAssertEqual(d.answerLabel, "送信中")
+        XCTAssertEqual(d.answerLabel, "送信待ち")   // U3: 再接続待ちは「送信待ち」（結果待ちの「送信中」とは別）
         XCTAssertFalse(d.canAnswer)
         XCTAssertFalse(d.canStartVoice)
         XCTAssertTrue(d.canLater)

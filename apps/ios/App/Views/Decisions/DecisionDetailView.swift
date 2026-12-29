@@ -334,13 +334,30 @@ struct DecisionDetailView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
+        .background(TestMark(id: "mark.decisions.answerBar"))
     }
 
     /// 2つのボタン。入る幅なら横に並べ、入らなければ縦に並べる（バーと本文の末尾が、同じこの部品を使う）。glass は固定している時
     private func answerButtons(glass: Bool) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) { answerButton(glass: glass); laterButton(glass: glass) }
-            VStack(alignment: .leading, spacing: 10) { answerButton(glass: glass); laterButton(glass: glass) }
+        VStack(alignment: .leading, spacing: 8) {
+            answerStatusLine   // 回答の状態の1行（ボタンのすぐ上。固定のバーと末尾が、同じこの部品を使う）
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { answerButton(glass: glass); laterButton(glass: glass) }
+                VStack(alignment: .leading, spacing: 10) { answerButton(glass: glass); laterButton(glass: glass) }
+            }
+        }
+    }
+
+    /// 回答の状態の1行（送信中・送信待ち・確認待ち・回答しました・失敗の後の下書き）。出す文は DecisionDetailModel.answerStateNote の1か所
+    @ViewBuilder
+    private var answerStatusLine: some View {
+        if let note = detail.answerStateNote {
+            Text(note)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("decisions.answerState")
+                .background(TestMark(id: "mark.decisions.answerState", text: note))
         }
     }
 
