@@ -90,10 +90,10 @@ struct MachineListSheet: View {
                 }
             }
             .contentMargins(.top, 8, for: .scrollContent)
-            // 確かめが始まったら、その PC の行へ送る（PC が多くても、確かめの3行が窓の外に出ないように）
+            // 確かめが始まったら、その PC の行を上へ送る（確かめの3行は行の下に続くので、中央だと下の「やめる」が窓の外に出る）
             .onChange(of: pending?.to) { _, to in
                 guard let to else { return }
-                proxy.scrollTo(to, anchor: .center)
+                proxy.scrollTo(to, anchor: .top)
             }
         }
     }
