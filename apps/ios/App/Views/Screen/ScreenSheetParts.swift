@@ -15,14 +15,25 @@ struct ShortSheetHeight: ViewModifier {
     let compactWidth: Bool
     let shortHeight: Bool
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorScheme) private var colorScheme
 
-    /// 枝は1つだけにする（枝が替わると、SwiftUI は中身を作り直し、@State が消える）。替わるのは高さとつまみだけ
+    /// 枝は1つだけにする（枝が替わると、SwiftUI は中身を作り直し、@State が消える）。替わるのは高さとつまみ、地の色だけ。
+    /// 半分の高さの明るい設定では、OS が後ろの画面を透かす（黒い端末が透けて、文字との対比が足りなくなる）。そこだけ、中身の後ろに不透明な地を敷く。
+    /// 暗い設定と全部の高さは、今のままの見た目（敷かない）。
     func body(content: Content) -> some View {
         let half = ShortSheetRule.startsHalf(compactWidth: compactWidth, shortHeight: shortHeight,
                                              accessibilitySize: dynamicTypeSize.isAccessibilitySize)
+        let opaque = half && colorScheme == .light
         content
             .presentationDetents(half ? [.medium, .large] : [.large])
             .presentationDragIndicator(half ? .visible : .automatic)
+            .background {
+                if opaque {
+                    Color(.systemGroupedBackground)
+                        .ignoresSafeArea()
+                        .background(TestMark(id: "mark.shortSheet.opaqueBackground"))
+                }
+            }
     }
 }
 
