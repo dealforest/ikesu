@@ -18,7 +18,7 @@ Go 1.27.5、スキーマ 2
 | existing lint, pure-package race, fuzz, TLC, vulnerability scan | CI |
 | full tests and full race | mini only |
 
-基盤全体の SHA-256 は `b8b39a0fea96b6cfe06d62b85f4e661b6051cdf930b52b4c8456a83bba604796`。仮定の SHA-256 は `e8c1730a15acbd3ab179ad9d90bad858d2d87563bfb03f52e3593f45878bc140`。
+基盤全体の SHA-256 は `7b971e36cad8ba2dcc6daba6bc9f952b5a85c4ef9f2762ef020a8e30646defa7`。仮定の SHA-256 は `e8c1730a15acbd3ab179ad9d90bad858d2d87563bfb03f52e3593f45878bc140`。
 
 - .github/workflows/ci.yml `8c1f486217390843240c77a5fe749767cf6d4f8917394fdcd3d31ea4f68ad74a`
 - .golangci.yml `8b9fce3436cd6b4f3bb07f035e184c998430722819f4102854b8829fa8de97c0`
@@ -500,7 +500,7 @@ Go 1.27.5、スキーマ 2
 
 </details>
 
-## 例外と監査対象 (182 件)
+## 例外と監査対象 (181 件)
 
 | 種類 | ファイル | 宣言 | 通番 | 内容 |
 | --- | --- | --- | ---: | --- |
@@ -664,7 +664,6 @@ Go 1.27.5、スキーマ 2
 | unsafe-use | internal/machinestat/stat_darwin.go | hostStatistics | 1 | unsafe.Pointer SAFETY: a non-empty array whose length in 32-bit words is passed as count.<br>status, _, _ := syscall_syscall6(hostStatistics64Addr, hostPort(), flavor, uintptr(unsafe.Pointer(&amp;words[0])), uintptr(unsafe.Pointer(&amp;count)), 0, 0) |
 | unsafe-use | internal/machinestat/stat_darwin.go | hostStatistics | 2 | unsafe.Pointer SAFETY: a live uint32 the synchronous call reads and updates.<br>status, _, _ := syscall_syscall6(hostStatistics64Addr, hostPort(), flavor, uintptr(unsafe.Pointer(&amp;words[0])), uintptr(unsafe.Pointer(&amp;count)), 0, 0) |
 | unsafe-use | internal/monitor/process_darwin.go | executablePath | 1 | unsafe.Pointer SAFETY: proc_pidpath の同期呼び出しに固定長の出力領域を渡し、カーネルにそのバイト数を渡す。<br>_, _, err := unix.Syscall6(unix.SYS_PROC_INFO, procInfoCallPIDInfo, uintptr(pid), procPIDPathInfo, 0, uintptr(unsafe.Pointer(&amp;path[0])), uintptr(len(path))) |
-| unsafe-use | internal/platform/open_files_darwin.go | mappedFiles | 1 | unsafe.Pointer SAFETY: proc_info の同期呼び出しに固定長配列の先頭と、その長さを渡す。<br>n, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, procCallPIDInfo, uintptr(pid), regionPathInfo, uintptr(address), uintptr(unsafe.Pointer(&amp;info[0])), infoSize) |
 | unsafe-use | internal/platform/open_files_darwin.go | vnodeFDPath | 1 | unsafe.Pointer SAFETY: proc_info の同期呼び出しに固定長配列の先頭と、その長さを渡す。<br>n, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, procCallPIDFDInfo, uintptr(pid), vnodePathInfo, uintptr(fd), uintptr(unsafe.Pointer(&amp;info[0])), infoSize) |
 | unsafe-use | internal/platform/open_files_darwin.go | vnodeFDs | 1 | unsafe.Pointer SAFETY: proc_info の同期呼び出しに空でない fdInfo 配列の先頭と、その全体のバイト数を渡す。<br>n, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, procCallPIDInfo, uintptr(pid), listFDs, 0, uintptr(unsafe.Pointer(&amp;buf[0])), uintptr(len(buf)*fdInfoSize)) |
 | unsafe-use | internal/platform/platform_darwin.go | groupPids | 1 | unsafe.Pointer SAFETY: proc_info の同期呼び出しに空でない int32 配列と、要素数を 4 倍したバイト長を渡す。<br>n, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, callListPids, typePgrpOnly, uintptr(pgid), 0, uintptr(unsafe.Pointer(&amp;buf[0])), uintptr(len(buf)*4)) |
@@ -732,7 +731,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/internal/machinestat | 0 | 0 | 0 | 0 | 2 | 2 | 3 |
 | github.com/kazuph/ikesu/internal/model | 1 | 9 | 13 | 17 | 9 | 13 | 17 |
 | github.com/kazuph/ikesu/internal/notify | 0 | 2 | 1 | 1 | 2 | 1 | 1 |
-| github.com/kazuph/ikesu/internal/platform | 12 | 2 | 0 | 0 | 2 | 0 | 0 |
+| github.com/kazuph/ikesu/internal/platform | 11 | 2 | 0 | 0 | 2 | 0 | 0 |
 | github.com/kazuph/ikesu/internal/plugin | 5 | 5 | 2 | 3 | 5 | 2 | 3 |
 | github.com/kazuph/ikesu/internal/render | 4 | 32 | 85 | 119 | 32 | 85 | 119 |
 | github.com/kazuph/ikesu/internal/runtime | 38 | 41 | 48 | 80 | 42 | 48 | 80 |
@@ -753,7 +752,7 @@ Go 1.27.5、スキーマ 2
 | github.com/kazuph/ikesu/tests/perf | 4 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyonly | 1 | 1 | 0 | 0 | 1 | 0 | 0 |
 | github.com/kazuph/ikesu/tools/bench/ptyrun | 8 | 0 | 0 | 0 | 0 | 0 | 0 |
-| 合計 | 882 | 986 | 917 | 1287 | 1005 | 919 | 1292 |
+| 合計 | 881 | 986 | 917 | 1287 | 1005 | 919 | 1292 |
 
 ## 有界全数検査 (1 件)
 

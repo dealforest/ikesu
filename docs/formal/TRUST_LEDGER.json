@@ -5,7 +5,7 @@
   "tcb": {
     "go": "1.27.5",
     "tool_inputs": {
-      "sha256": "b8b39a0fea96b6cfe06d62b85f4e661b6051cdf930b52b4c8456a83bba604796",
+      "sha256": "7b971e36cad8ba2dcc6daba6bc9f952b5a85c4ef9f2762ef020a8e30646defa7",
       "files": [
         ".github/workflows/assure-delta.yml",
         ".github/workflows/ci.yml",
@@ -1613,13 +1613,6 @@
       "decl": "executablePath",
       "ordinal": 1,
       "text": "unsafe.Pointer SAFETY: proc_pidpath の同期呼び出しに固定長の出力領域を渡し、カーネルにそのバイト数を渡す。\n_, _, err := unix.Syscall6(unix.SYS_PROC_INFO, procInfoCallPIDInfo, uintptr(pid), procPIDPathInfo, 0, uintptr(unsafe.Pointer(\u0026path[0])), uintptr(len(path)))"
-    },
-    {
-      "kind": "unsafe-use",
-      "path": "internal/platform/open_files_darwin.go",
-      "decl": "mappedFiles",
-      "ordinal": 1,
-      "text": "unsafe.Pointer SAFETY: proc_info の同期呼び出しに固定長配列の先頭と、その長さを渡す。\nn, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, procCallPIDInfo, uintptr(pid), regionPathInfo, uintptr(address), uintptr(unsafe.Pointer(\u0026info[0])), infoSize)"
     },
     {
       "kind": "unsafe-use",
@@ -3962,13 +3955,6 @@
         "decl": "TestRestoreAdvancesCounters",
         "ordinal": 1,
         "text": "r.Apply(CmdNewWorkspace{Cwd: \"/y\"})"
-      },
-      {
-        "kind": "discarded-error",
-        "path": "internal/platform/open_files_darwin_test.go",
-        "decl": "TestMappedJSONLFilesMatchLsof",
-        "ordinal": 1,
-        "text": "unix.Munmap(data)"
       },
       {
         "kind": "discarded-error",
