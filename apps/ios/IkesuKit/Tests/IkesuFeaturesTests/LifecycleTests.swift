@@ -169,4 +169,41 @@ final class LifecycleTests: XCTestCase {
         XCTAssertEqual(w.links.made.count, 1)
         XCTAssertEqual(w.key.signing.calls, 1)
     }
+
+    /// 裏で起こされた（通知の「もう10分後」など）時は、場面が付いて起動しても、つながない・署名しない。次の .active で、接続が1回・署名が1回
+    @MainActor func testC1_launchedInBackgroundConnectsOnlyAtTheNextActive() async throws {
+        let w = World()
+        try w.machines.save([machineOf("A")])
+        let app = AppModel(w.deps())
+        try? w.key.reset()
+        w.key.signing.setOutcome(.signed(Data([1])))
+        app.launchedInBackground()
+        app.sceneAttached(capture: .unknown)
+        app.start()
+        XCTAssertEqual(w.links.made.count, 0, "裏で起こされた: 作った接続は0")
+        XCTAssertEqual(w.key.signing.calls, 0, "裏で起こされた: 署名は0")
+        await app.scenePhaseChanged(.active)
+        try await waitFor { w.links.made.count == 1 }
+        w.links.made[0].emit(.ready(handshakeHash: Data(repeating: 1, count: 64)))
+        try await waitFor { w.key.signing.calls == 1 }
+        XCTAssertEqual(w.links.made.count, 1, "次の .active で接続は1回")
+        XCTAssertEqual(w.key.signing.calls, 1, "認証は1回")
+    }
+
+    /// 起動した後に「裏で起こされた」を受けても、何もしない（一度つないだ後は、.inactive と .active の出入りで、つなぎ直さない・認証を出し直さない）
+    @MainActor func testC2_launchedInBackgroundAfterStartDoesNothing() async throws {
+        let (app, w) = startedApp()
+        let link = try await addHandshaken(app, w, machineOf("A"))   // 握手だけ（鍵がかかったまま。.active で認証の印が立つと、署名する）
+        link.emit(.ready(handshakeHash: Data(repeating: 1, count: 64)))
+        for _ in 0..<200 { await Task.yield() }   // 起動の時の認証（非同期）を済ませてから、数える
+        let made = w.links.made.count
+        let signs = w.key.signing.calls
+        app.launchedInBackground()
+        XCTAssertFalse(app.inBackground, "起動した後に呼んでも、裏の印は立たない（次の .active で前面へ戻る処理を、走らせない）")
+        await app.scenePhaseChanged(.inactive)
+        await app.scenePhaseChanged(.active)
+        for _ in 0..<200 { await Task.yield() }   // 起きないことを見る（待つ時間は決めず、順番を譲る）
+        XCTAssertEqual(w.links.made.count, made, "起動した後は、接続を作らない")
+        XCTAssertEqual(w.key.signing.calls, signs, "起動した後は、認証の印を立てず、署名しない")
+    }
 }

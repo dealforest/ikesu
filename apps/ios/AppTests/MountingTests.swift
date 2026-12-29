@@ -140,6 +140,30 @@ import IkesuFeatures
         let unknown = try XCTUnwrap(UISceneCaptureState(rawValue: 7), "SDK に無い値を作れる（確かめる）")
         XCTAssertEqual(SceneProbe.captureState(unknown), .unknown, "知らない値は不明")
     }
+
+    /// C3: 裏の状態で付いた（通知で起こされた）時は、つながない（前面の印を立てない）。前面で付いた時は、今の起動と同じ（前面になる）
+    func testC3AttachInBackgroundLeavesConnectionsAlone() async throws {
+        let folder = try makeTempFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for (background, foreground) in [(true, false), (false, true)] {
+            let cover = PrivacyCoverWindow()
+            let app = AppModel(makeTestDependencies(cover: cover, secrets: MemorySecrets(),
+                                                    operateKey: SecureEnclaveOperateKey(secrets: MemorySecrets()),
+                                                    machinesFile: folder.appendingPathComponent("c3-\(background).json"),
+                                                    mediaRoot: folder))
+            RootView.attach(background: background, capture: .unknown, to: app)
+            XCTAssertEqual(app.connections.canConnect, foreground, "background: \(background)")
+            cover.hide()
+        }
+    }
+
+    /// C4: 場面の状態の値。裏と、まだ付いていない時は裏として扱い、前面の2つは前面として扱う
+    func testC4IsBackgroundReadsTheActivationState() {
+        XCTAssertTrue(RootView.isBackground(.background))
+        XCTAssertTrue(RootView.isBackground(.unattached))
+        XCTAssertFalse(RootView.isBackground(.foregroundActive))
+        XCTAssertFalse(RootView.isBackground(.foregroundInactive))
+    }
 }
 
 /// 目印を出すかどうかの持ち主（試験の中だけで使う）

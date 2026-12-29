@@ -65,6 +65,13 @@ import IkesuLink
         screen.onProgressTimedOut = { [weak self] in self?.showToast("PC の返事が無いので、画面を開き直します。映っている所を確かめてください") }
     }
 
+    /// 場面が、裏の状態で付いた（通知の「もう10分後」などで、裏で起こされた）。**呼ぶのは RootView.attach だけ。start() より前**。
+    /// start() は「裏にいる」のを見て、つながない・認証の印を立てない。起動した後に呼ばれても、何もしない
+    public func launchedInBackground() {
+        guard !started else { return }
+        inBackground = true
+    }
+
     /// 起動。sceneAttached の後に、RootView が呼ぶ。**2回目からは何もしない**（場面が作り直されると、もう一度呼ばれる）。一覧を読めなかった（load が投げた）ら、空の一覧で進み、帯（.machineList）に「PC の一覧を読めませんでした。…」。
     /// **読めていない間（まだ1回も保存していない間）は、前面に戻る（.active）たびに読み直す**。読めたら、その一覧で setMachines・今見ている PC を選び、帯を消す。保存できた後は読み直さない
     public func start() {
