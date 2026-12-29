@@ -76,7 +76,12 @@ public enum DeviceKey: Equatable, Sendable { case line(String), failed(String) }
         error = nil
         do { try app.removeMachine(id: r.id) } catch { self.error = Self.saveFailedText }
     }
-    /// 保存できなかったときの文（削除・貼り付けでの追加）。次の操作で消す
+    /// PC の並び順を替える（一覧の長押し・「上へ／下へ」）。失敗は、外す時と同じ文を error に出す
+    public func moveMachines(fromOffsets: IndexSet, toOffset: Int) {
+        error = nil
+        do { try app.moveMachines(fromOffsets: fromOffsets, toOffset: toOffset) } catch { self.error = Self.saveFailedText }
+    }
+    /// 保存できなかったときの文（削除・貼り付けでの追加・並べ替え）。次の操作で消す
     public private(set) var error: String?
     /// PC の一覧（PC の画面の一覧）を開いた時に、前に出ていた保存の文を消す（開いてからの失敗だけを、その一覧に出す）
     public func clearError() { error = nil }
