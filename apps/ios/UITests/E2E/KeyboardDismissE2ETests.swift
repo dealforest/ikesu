@@ -75,7 +75,7 @@ final class KeyboardDismissE2ETests: E2ECase {
         XCTAssertTrue(waitGone(app.keyboards.firstMatch, timeout: 10), "なぞっても、キーボードが閉じない")
         XCTAssertEqual(input.value as? String, "keep", "閉じた後、打った文字が残っていない")
         XCTAssertTrue(waitUntil(within: 15) { terminal.frame.height > shownHeight },
-                      "閉じた後も、端末が広がらない（大きさの止めが解けていない）: \(shownHeight) → \(terminal.frame.height)")
+                      "閉じた後も、端末の枠が広がらない: \(shownHeight) → \(terminal.frame.height)")
         photo("kb-a-3-after-resize")
 
         tapEnter(app)   // 文字だけを送る（改行は付かない）
@@ -169,6 +169,12 @@ final class KeyboardDismissE2ETests: E2ECase {
         middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: -distance / 2)), withVelocity: .slow, thenHoldForDuration: 0.3)
     }
 
+    /// 下のペインの PC 側の行数（stty size の1つ目。読めなければ nil）
+    private func lowRows() -> Int? {
+        guard let text = pcText("A", "size-low.txt") else { return nil }
+        return text.split(whereSeparator: { $0.isWhitespace }).first.flatMap { Int($0) }
+    }
+
     /// (e) 上下に分けたペイン: キーボードが出ている時に、下のペインをなぞると、ホイールは下のペインだけに届く。閉じて大きさが変わった後の、2回目のなぞりも同じ
     func testSplitPaneWheelGoesToTheLowerPaneOnly() throws {
         let app = try startRegistered()
@@ -182,7 +188,8 @@ final class KeyboardDismissE2ETests: E2ECase {
         let lower = try XCTUnwrap(parts["lower"], "下のペインの番号が無い: \(split.out)")
         // ホイールを受けて、ファイルに書く（マウスの報告を開いて、cat が生の入力を受ける）
         try paneRun(upper, "stty -icanon -echo; printf '\\033[?1000h\\033[?1006h'; cat > ~/kb-up.txt")
-        try paneRun(lower, "stty -icanon -echo; printf '\\033[?1000h\\033[?1006h'; cat > ~/kb-low.txt")
+        // 下のペインは、PC の行数（stty size）を0.2秒ごとに ~/size-low.txt へ書く（cat の前に背景で動かす。cat の後では打てない）
+        try paneRun(lower, "stty -icanon -echo; printf '\\033[?1000h\\033[?1006h'; (while true; do stty size </dev/tty > ~/size-low.txt; sleep 0.2; done) & cat > ~/kb-low.txt")
         XCTAssertTrue(waitUntil(within: 20) { self.pcText("A", "kb-low.txt") != nil && self.pcText("A", "kb-up.txt") != nil },
                       "下と上のペインで cat が始まらない")
 
@@ -192,12 +199,18 @@ final class KeyboardDismissE2ETests: E2ECase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "キーボードが出ない")
         let terminal = element(app, "screen.terminal")
         let shownHeight = terminal.frame.height
+        // キーボードが出た後の、PC の下のペインの行数（大きさの送りが済むまで待ってから読む）
+        XCTAssertTrue(waitUntil(within: 20) { self.lowRows() != nil }, "PC の下のペインの行数が読めない")
+        Thread.sleep(forTimeInterval: 1.5)
+        let rowsShown = lowRows() ?? -1
 
         dragLowerPane(app, fromY: 0.8, distance: 200)
         XCTAssertTrue(waitUntil(within: 20) { self.wheelCount("kb-low.txt") > 0 }, "下のペインに、ホイールが届かない")
         XCTAssertEqual(wheelCount("kb-up.txt"), 0, "上のペインに、下をなぞった分のホイールが入った")
         XCTAssertTrue(waitGone(app.keyboards.firstMatch, timeout: 10), "なぞっても、キーボードが閉じない")
         XCTAssertTrue(waitUntil(within: 15) { terminal.frame.height > shownHeight }, "閉じた後も、端末が広がらない")
+        // 枠だけでなく、PC の下のペインの行数も増える（大きさの送りが届いた）。解けない止めは、ここで落ちる
+        XCTAssertTrue(waitUntil(within: 20) { (self.lowRows() ?? 0) > rowsShown }, "閉じて広がった後も、PC の下のペインの行数が増えない（大きさが届いていない）")
         photo("kb-e-1-after-first-drag")
 
         let lowAfterFirst = wheelCount("kb-low.txt")
