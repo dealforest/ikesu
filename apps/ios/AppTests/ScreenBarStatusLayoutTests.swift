@@ -716,24 +716,32 @@ import IkesuProtocol
         let term = try XCTUnwrap(findTerminal(window), "前提: 端末がある")
         let before = await settledTerminal(window, term)
         let layoutBefore = term.lastLayout
-        models.voice.startForScreen(restoreToInputLine: { _ in })
-        let recording = await settle { self.models.voice.state == .recording }
-        XCTAssertTrue(recording, "前提: 録音が始まった")
-        world.speech.partial("途中の文")
-        let shown = await frame("mark.screen.voice.partial", in: window)
-        XCTAssertNotNil(shown, "前提: 途中の文字が出ている")
-        let during = await settledTerminal(window, term)
-        let layoutDuring = term.lastLayout
-        models.voice.cancel()
-        let gone = await settle { self.frameNow("mark.screen.voice.partial", in: window) == nil }
-        XCTAssertTrue(gone, "前提: 途中の文字が消えた")
-        let after = await settledTerminal(window, term)
-        let layoutAfter = term.lastLayout
+        try await Task.sleep(for: .milliseconds(250))   // 端末の大きさの確定（200ms）を越えてから、数える
+        let resizesBefore = resizeCount()
+        var during: [CGRect] = [], layoutDuring: [TerminalHostView.LayoutSnapshot?] = []
+        var after: [CGRect] = [], layoutAfter: [TerminalHostView.LayoutSnapshot?] = []
+        // 出す → 消す → 出す（同じ録音の道で、二度）
+        for _ in 0..<2 {
+            models.voice.startForScreen(restoreToInputLine: { _ in })
+            let recording = await settle { self.models.voice.state == .recording }
+            XCTAssertTrue(recording, "前提: 録音が始まった")
+            world.speech.partial("途中の文")
+            let shown = await frame("mark.screen.voice.partial", in: window)
+            XCTAssertNotNil(shown, "前提: 途中の文字が出ている")
+            during.append(await settledTerminal(window, term))
+            layoutDuring.append(term.lastLayout)
+            models.voice.cancel()
+            let gone = await settle { self.frameNow("mark.screen.voice.partial", in: window) == nil }
+            XCTAssertTrue(gone, "前提: 途中の文字が消えた")
+            after.append(await settledTerminal(window, term))
+            layoutAfter.append(term.lastLayout)
+        }
+        try await Task.sleep(for: .milliseconds(250))
+        let resizesAfter = resizeCount()
         window.isHidden = true
-        XCTAssertEqual(during, before, "途中の文字を出したら、端末の枠が変わった")
-        XCTAssertEqual(after, before, "途中の文字を消したら、端末の枠が変わった")
-        XCTAssertEqual(layoutDuring, layoutBefore, "途中の文字を出したら、列と行の数が変わった")
-        XCTAssertEqual(layoutAfter, layoutBefore, "途中の文字を消したら、列と行の数が変わった")
+        for f in during + after { XCTAssertEqual(f, before, "途中の文字を出し入れしたら、端末の枠が変わった") }
+        for l in layoutDuring + layoutAfter { XCTAssertEqual(l, layoutBefore, "途中の文字を出し入れしたら、列と行の数が変わった") }
+        XCTAssertEqual(resizesAfter, resizesBefore, "途中の文字を出し入れしたら、PC へ screen_resize が増えた")
     }
 
     /// 途中の文字だけが出ている時、端末の下の半分の空いた所は、端末が受け取る（下の文の重ねが当たりを取らない）

@@ -245,6 +245,19 @@ import IkesuLink
         XCTAssertEqual(models.files.savedBanner?.contains("/Users/a/Downloads/a.jpg"), true, "帯は、PC の名前とパスを運ぶ")
         XCTAssertEqual(frameInWindow(field), before, "保存の帯が出ても、入力欄は動かない")
     }
+
+    /// エラーの帯の × は、当たりが 44×44 以上（見た目の大きさは変えない）
+    func testErrorBannerCloseHasA44HitArea() async throws {
+        try mountScreen()
+        try await waitFor { self.findTextField(self.window) != nil }
+        app.ui.banner = UIState.Banner(text: "帯の試験", source: nil, kind: .key)
+        let found = await testMarkAppears("mark.close.screen.banner", in: window)
+        let view = try XCTUnwrap(found, "前提: 帯の × がある")
+        let frame = view.convert(view.bounds, to: window)
+        XCTAssertGreaterThanOrEqual(frame.width, 44, "× の当たりの幅が 44 より狭い")
+        XCTAssertGreaterThanOrEqual(frame.height, 44, "× の当たりの高さが 44 より狭い")
+    }
+
 }
 
 /// 読み込みを、試験が解くまで止める（送っている間の文を、途中で見るため）

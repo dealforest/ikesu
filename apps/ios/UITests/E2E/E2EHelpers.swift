@@ -27,6 +27,14 @@ func waitHittable(_ element: XCUIElement, timeout: TimeInterval = 15) -> Bool {
                             timeout: timeout) == .completed
 }
 
+/// 照合の肯定が、見えていて押せる（指紋を見せ終えた）状態になるまで、状態を見て待つ。照合の肯定を押す前は必ずこれを使う
+func waitConfirmReady(_ app: XCUIApplication, timeout: TimeInterval = 20) -> Bool {
+    let confirm = app.buttons["pairing.confirm"].firstMatch
+    let predicate = NSPredicate(format: "exists == true AND isHittable == true AND isEnabled == true")
+    return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: confirm)],
+                            timeout: timeout) == .completed
+}
+
 /// 画面から消えるまで、状態を見て待つ
 func waitGone(_ element: XCUIElement, timeout: TimeInterval = 15) -> Bool {
     let predicate = NSPredicate(format: "exists == false")
@@ -108,4 +116,24 @@ func answeredOptionID(_ out: String) -> String? {
         return optionID
     }
     return nil
+}
+
+/// 照合の面の「PC の名前」と「鍵の指紋」を、項目名と値の組で確かめる。合わない所を文にして返す（空なら合っている）
+@MainActor func pairingCheckProblems(_ app: XCUIApplication, name: String, fingerprint: String) -> [String] {
+    var problems: [String] = []
+    let nameItem = element(app, "pairing.check.name")
+    if !nameItem.exists {
+        problems.append("PC の名前の要素（pairing.check.name）が無い")
+    } else if !(nameItem.label.contains("PC の名前") && nameItem.label.contains(name)) {
+        problems.append("PC の名前の要素が「PC の名前」と「\(name)」の組でない: \(nameItem.label)")
+    }
+    let fingerprintItem = element(app, "pairing.check.fingerprint")
+    if !fingerprintItem.exists {
+        problems.append("鍵の指紋の要素（pairing.check.fingerprint）が無い")
+    } else if fingerprintItem.label != fingerprint {
+        problems.append("鍵の指紋が違う: \(fingerprintItem.label)（期待: \(fingerprint)）")
+    }
+    if !app.staticTexts["鍵の指紋"].exists { problems.append("項目名「鍵の指紋」が無い") }
+    if !app.staticTexts["PC の名前"].exists { problems.append("項目名「PC の名前」が無い") }
+    return problems
 }

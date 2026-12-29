@@ -38,6 +38,9 @@ public enum AttachmentSlot: Equatable, Sendable {
         return before != locked && compactWidth
     }
     public func noteHeadingFocusEntered() { headingFocusEntries += 1 }
+    /// 目次のボタンで飛んだ回数（試験から見える。飛んだ時に1回だけ増える）
+    @ObservationIgnored public private(set) var outlineJumps = 0
+    public func noteOutlineJump() { outlineJumps += 1 }
     public func reserveMargin(_ height: Double) { if height > reservedMargin { reservedMargin = height } }
 
     init(app: AppModel, panel: DecisionsPanelModel, decisionId: String) {   // 作るのは DecisionsPanelModel だけ

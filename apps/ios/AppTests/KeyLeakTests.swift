@@ -181,6 +181,15 @@ import IkesuProtocol
         }
     }
 
+    /// L2b（貼り付けの照合）: 照合の面が出ている → 0 通。6桁の面は、同じ根の中身が替わるだけなので、足さない
+    func testL2bPasteConfirmGetsNoQ() async throws {
+        app.openSettings()
+        models.settings.pasted("{\"v\":1,\"kind\":\"ikesu-link\",\"relay\":\"wss://relay.example\",\"room\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE\",\"bridge\":\"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI\",\"device\":\"AwMDAwMDAwMDAwMDAwMDAw\",\"tag\":\"\(String(repeating: "a", count: 64))\",\"name\":\"PC A\"}")
+        try await assertNoQWhileShown("L2b 貼り付けの照合") {
+            self.hasMark("mark.pairing.check.confirm")
+        }
+    }
+
     /// L4（長押しのメニュー）: 短いシートの中身が出ている → 0 通
     func testL4LongPressMenuGetsNoQ() async throws {
         models.touch.longPress(col: 1, row: 1)
@@ -1354,6 +1363,82 @@ import IkesuProtocol
         if hasMark("mark.native.kind.menu") { return "menu" }
         if hasMark("mark.native.kind.dialog") { return "dialog" }
         return nil
+    }
+
+
+    /// 目次が出る判断待ち（注意・選択肢・コメント。部品は8つ以上）。PC A から届く
+    private func outlineDecision(_ id: String) -> JSONValue {
+        .object([
+            "id": .string(id), "title": .string("目次の質問 \(id)"), "notify": .bool(true),
+            "options": .array([.object(["id": .string("o1"), "label": .string("L1")]),
+                               .object(["id": .string("o2"), "label": .string("L2")])]),
+            "allow_text": .bool(true), "multi_select": .bool(false), "media_items": .array([]),
+            "location": .string("場所 \(id)"), "kind": .string("agent_prompt"),
+            "locked": .bool(false), "offline_readonly": .bool(false),
+            "permission_warning": .string("この操作は元に戻せません"),
+            "details": .array((1...6).map { .object(["label": .string("項目 \($0)"), "value": .string("短い説明")]) }),
+        ])
+    }
+
+    /// 目次の「コメント」のボタン（3つの状態）。押すと、目次の移動が1回だけ起きる（飛んだ数の差が1）。
+    /// その後も、押しただけでは PC A・PC B のどちらへも入力の通は出ない。あわせて、その状態での「q」の行き先を見る
+    private func checkOutlineButton(_ state: KeyState, _ label: String) async throws {
+        pcA.emit(.message(jmsg("snapshot", ["decisions": .array([outlineDecision("k1")])])))
+        try await waitFor { self.app.store.items.count == 1 }
+        let field = try await prepare(state)
+        app.setDecisionsShown(true)
+        models.panel.open(id: app.store.items[0].id)
+        let shown = await testElementAppears("decisions.outline.comment", in: window)
+        XCTAssertNotNil(shown, "\(label): （前提）目次の「コメント」が出ている")
+        let detail = try XCTUnwrap(models.panel.detail)
+        let jumps0 = detail.outlineJumps
+        let a0 = inputCount(pcA), b0 = inputCount(pcB)
+        let pressed = await testPress("decisions.outline.comment", in: window)
+        XCTAssertTrue(pressed, "\(label): 目次の「コメント」を押せる")
+        let reached = await settle { detail.outlineJumps == jumps0 + 1 }   // 1回になったのを見て待つ
+        XCTAssertTrue(reached, "\(label): 押したら、目次の移動が起きる")
+        await settle()   // 遅れて起きる2回目の移動や、遅れて出る入力を見逃さないため、もう一度落ち着くまで待つ
+        XCTAssertEqual(detail.outlineJumps - jumps0, 1, "\(label): 押した1回だけ、目次の移動が起きる")
+        XCTAssertEqual(inputCount(pcA), a0, "\(label): 押した後も、PC A へ入力の通は増えない")
+        XCTAssertEqual(inputCount(pcB), b0, "\(label): 押した後も、PC B へ入力の通は増えない")
+
+        // その状態で「q」を1打: 端末を選んでいる → A へ1・B へ0／欄を編集中 → 欄に1文字・PC へ0／編集を終えた直後 → 両方0
+        let qA = qCount(pcA), qB = qCount(pcB)
+        switch state {
+        case .terminalChosen:
+            let target = pressQ()
+            XCTAssertNotNil(target, "\(label): q を打つ相手がいる")
+            await settle()
+            XCTAssertEqual(qCount(pcA) - qA, 1, "\(label): 端末を選んだ後の q は、A へ1打")
+            XCTAssertEqual(qCount(pcB) - qB, 0, "\(label): 端末を選んだ後の q は、B へは届かない")
+        case .editing:
+            let before = try XCTUnwrap(field).text ?? ""
+            let target = pressQ()
+            XCTAssertNotNil(target, "\(label): q を打つ相手がいる")
+            await settle()
+            XCTAssertEqual(try XCTUnwrap(field).text ?? "", before + "q", "\(label): 編集中の q は、欄に1文字入る")
+            XCTAssertEqual(qCount(pcA) + qCount(pcB) - qA - qB, 0, "\(label): 編集中の q は、PC へ届かない")
+        case .editingEnded:
+            let target = pressQ()
+            XCTAssertNotNil(target, "\(label): q を打つ相手がいる")
+            await settle()
+            XCTAssertEqual(qCount(pcA) + qCount(pcB) - qA - qB, 0, "\(label): 編集を終えた直後の q は、両方とも届かない")
+        }
+    }
+
+    /// 目次のボタン: 端末を選んでいる
+    func testOutlineButtonSendsNoInputWhileTerminalIsChosen() async throws {
+        try await checkOutlineButton(.terminalChosen, "端末を選んだ")
+    }
+
+    /// 目次のボタン: 欄を編集中
+    func testOutlineButtonSendsNoInputWhileEditing() async throws {
+        try await checkOutlineButton(.editing, "欄を編集中")
+    }
+
+    /// 目次のボタン: 欄の編集を終えた直後
+    func testOutlineButtonSendsNoInputRightAfterEditingEnded() async throws {
+        try await checkOutlineButton(.editingEnded, "編集を終えた直後")
     }
 
 }
