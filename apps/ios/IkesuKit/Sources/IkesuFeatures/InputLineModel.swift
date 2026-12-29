@@ -78,6 +78,23 @@ import IkesuLink
     /// 声から戻した文字を、今の文字の末尾に足す（送らない）。前に見た文字も、足した後の text にする
     public func restore(_ spoken: String) {
         keys.cancelPendingSubmit()   // ⏎ を押している間に結果が入っても、離した時に確かめていない文字を送らない
+        if composing {   // 変換の途中（未確定の文字がある）: 確定させない。確定した後に、1回だけ足す
+            held = (held ?? "") + spoken
+            return
+        }
+        text += spoken
+        previous = text
+    }
+
+    /// 欄で変換中か（未確定の文字がある）。欄の側が、変換の始まり・終わりで知らせる
+    public var composing = false
+    /// 変換の途中に届いた声の結果（変換が終わったら、末尾に1回だけ足す）
+    private var held: String?
+
+    /// 欄の変換が終わった（確定・取り消し）。待っていた声の結果を、末尾に1回だけ足す
+    public func compositionEnded() {
+        guard !composing, let spoken = held else { return }
+        held = nil
         text += spoken
         previous = text
     }
@@ -105,9 +122,10 @@ import IkesuLink
     public func fieldEditingBegan() { terminalChosen = false }   // どの欄でも、編集が始まった（HardwareKeyController が、始まりの知らせで呼ぶ）。terminalChosen = false
     public func terminalChosenByUser() { terminalChosen = true }   // 端末を選ぶ操作（HardwareKeyController.takeKeys が呼ぶ）。terminalChosen = true
     public func hardwareKeysStopped() { keys.hardwareStopped() }   // 部品が「送らない」に変わった（何か出た・操作できない・欄に書き始めた）。keys.hardwareStopped()
-    public func selectedMachineChanged(to source: String?) {   // text を空にし、前に見た文字も空にする
+    public func selectedMachineChanged(to source: String?) {   // text を空にし、前に見た文字も空にする。待っていた声の結果も捨てる
         text = ""
         previous = ""
+        held = nil
     }
 
     // MARK: 内部

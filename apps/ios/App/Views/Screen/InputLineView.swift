@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import IkesuCore
 import IkesuFeatures
 /// 下の1行（ESC・入力欄・🎤・⏎）。文字が大きい時（stacked）は、入力欄だけの段と、ESC・🎤・⏎ の段に分ける（1行のままだと、ESC が「E…」になり、入力欄がほとんど残らない）。
@@ -66,6 +67,14 @@ struct InputLineView<Voice: View>: View {
                 input.changed(newText)
             }
             .onChange(of: stopped) { _, now in input.stopped = now }
+            // 変換の始まり・終わりを、この欄の UITextField から知る（未確定の文字がある間は、声の結果を確定させず待つ）
+            .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidChangeNotification)) { note in
+                guard let field = note.object as? UITextField, field.placeholder == placeholder else { return }
+                let now = field.markedTextRange != nil
+                guard now != input.composing else { return }
+                input.composing = now
+                if !now { input.compositionEnded() }
+            }
             .onAppear { input.stopped = stopped }
             .onSubmit {
                 if input.stopped { return }   // 上に物が出ている間は、送らず、フォーカスも入れ直さない
