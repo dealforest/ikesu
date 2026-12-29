@@ -7,6 +7,8 @@ import IkesuLink
     unowned let app: AppModel
     /// 直前の片付け（sweep）で、回答の送信待ちを捨てた数・再接続待ちに変わった数（E12 の文・E19 の知らせが読む）
     private(set) var lastCount = 0
+    /// 書きかけを鍵の片付けで捨てた PC（登録の id の集まり。中身・質問の id・数は持たない）。その PC が操作できるようになった時に、知らせて外す
+    private(set) var draftsDropped = Set<String>()
 
     init(app: AppModel) { self.app = app }
 
@@ -25,6 +27,9 @@ import IkesuLink
             app.clearBanner(source: source, kind: .auth)
             app.answers.operable(source: source)
             if source == app.screen.source { app.screen.reopen() }
+            if draftsDropped.remove(source) != nil {   // 書きかけを捨てた PC が、また操作できた: 1回だけ知らせる
+                app.showToast("安全のため、書きかけの回答と添付を消しました")
+            }
         case .message(let source, let generation, let json):
             handleMessage(json, source: source, generation: generation)
         case .transportLost(let source):
@@ -53,8 +58,9 @@ import IkesuLink
             switch reason {
             case .revoked, .machineRemoved, .operateRejected, .prepareFailed:
                 lastCount = app.answers.discardAll(source: source)
+                draftsDropped.remove(source)   // 登録を外した・取り消された PC の印は捨てる（知らせない）
             default:
-                app.answers.discardDrafts(source: source)
+                draftsDropped.formUnion(app.answers.discardDrafts(source: source))
                 app.answers.awaitReconnect(source: source)
                 lastCount = 0
             }
@@ -62,7 +68,7 @@ import IkesuLink
             app.screen.sweep(scope)
             for s in app.sweepers { s.sweep(scope) }
         case .all:   // ③（Lifecycle の手順 6 と 7 の片付け）
-            app.answers.discardDrafts(source: nil)
+            draftsDropped.formUnion(app.answers.discardDrafts(source: nil))
             app.answers.awaitReconnect(source: nil)
             app.media.cancel(source: nil)
             app.screen.sweep(.all)
