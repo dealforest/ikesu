@@ -128,6 +128,28 @@ private struct ManualLinkForm: View {
     }
 
     /// 文字の大きさの行: 「−」で1つ小さく、「標準に戻す」で13 pt に戻る（読み上げと同じ道で押す）。見本も同じ大きさ
+    /// 「確かめてから送る」は、既定で切。スイッチを入れると、設定の保存に入る（次の録音から効く）。切れば 0 に戻る
+    func testVoiceConfirmSwitchSavesItsValue() async throws {
+        let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
+        let (app, settings, pairing) = makeScreen(key)
+        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
+        defer { window.isHidden = true }
+        _ = await scrollToMark("mark.settings.voiceConfirm", in: window)
+        XCTAssertFalse(settings.voiceConfirmFirst, "前提: 既定は切")
+        guard let sw = switchIn(window) else { return XCTFail("「確かめてから送る」のスイッチが出ていない") }
+        XCTAssertFalse(sw.isOn)
+        sw.setOn(true, animated: false)
+        sw.sendActions(for: .valueChanged)
+        let on = await settle { settings.voiceConfirmFirst }
+        XCTAssertTrue(on, "入れると、設定の値が入る")
+        XCTAssertEqual(app.deps.preferences.double(SettingsModel.voiceConfirmFirstKey), 1, "入れた値は保存される")
+        sw.setOn(false, animated: false)
+        sw.sendActions(for: .valueChanged)
+        let off = await settle { !settings.voiceConfirmFirst }
+        XCTAssertTrue(off, "切れば、設定の値も切")
+        XCTAssertEqual(app.deps.preferences.double(SettingsModel.voiceConfirmFirstKey), 0, "切った値も保存される")
+    }
+
     func testFontRowStepsAndResets() async throws {
         let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
         let (_, settings, pairing) = makeScreen(key)
@@ -466,3 +488,12 @@ private struct ManualLinkForm: View {
     }
 }
 #endif
+
+/// 画面の中で最初に見つかった UISwitch（「確かめてから送る」の行の中身）
+@MainActor fileprivate func switchIn(_ view: UIView) -> UISwitch? {
+    if let sw = view as? UISwitch { return sw }
+    for sub in view.subviews {
+        if let sw = switchIn(sub) { return sw }
+    }
+    return nil
+}
