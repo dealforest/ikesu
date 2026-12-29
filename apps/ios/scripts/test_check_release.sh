@@ -9,6 +9,40 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 cd "$ROOT"
 
+# 流し方（外側だけ）: 指定が無ければ、場合を NGROUPS 組に分けて同時に流し、結果を1つにまとめる。場合は1件も減らさない。
+# 組ごとに .build/test-release/g<k>/ の下に写しと材料を持つ（ぶつからない）。IKESU_RELEASE_TEST_ONE=1 で、1組で全部を流す。
+if [ -z "${IKESU_RELEASE_TEST_SHARD:-}" ] && [ -z "${IKESU_RELEASE_TEST_LIST:-}" ] && [ -z "${IKESU_RELEASE_TEST_ONE:-}" ]; then
+  NGROUPS="${IKESU_RELEASE_TEST_GROUPS:-4}"
+  PT=.build/test-release
+  SELF="$HERE/$(basename "$0")"
+  start=$(date +%s)
+  total="$(IKESU_RELEASE_TEST_LIST=1 IKESU_RELEASE_TEST_TOP="$PT/list" bash "$SELF" | sed -n 's/^場合の数: //p')"
+  case "$total" in ''|*[!0-9]*) echo "失敗: 場合の数が取れない（試験の並びを数えられない）" >&2; exit 1 ;; esac
+  for k in $(seq 1 "$NGROUPS"); do rm -rf "$PT/g$k"; rm -f "$PT/g$k.log" "$PT/g$k.rc"; done   # 前の組の写しと記録を消す（組ごとのフォルダだけ）
+  for k in $(seq 1 "$NGROUPS"); do
+    ( rc=0; IKESU_RELEASE_TEST_TOP="$PT/g$k" IKESU_RELEASE_TEST_SHARD="$k/$NGROUPS" bash "$SELF" > "$PT/g$k.log" 2>&1 || rc=$?; echo "$rc" > "$PT/g$k.rc" ) &
+  done
+  wait
+  okall=0; ngall=0; bad=0
+  for k in $(seq 1 "$NGROUPS"); do
+    rc="$(cat "$PT/g$k.rc" 2>/dev/null || echo missing)"
+    okc="$(grep -c '^ok:' "$PT/g$k.log" || true)"; ngc="$(grep -c '^ng:' "$PT/g$k.log" || true)"
+    if [ "$total" -ge "$k" ]; then exp=$(( (total - k) / NGROUPS + 1 )); else exp=0; fi
+    okall=$((okall + okc)); ngall=$((ngall + ngc))
+    if [ $((okc + ngc)) -ne "$exp" ]; then
+      echo "失敗: 組 $k が途中で止まった（$exp 件のうち $((okc + ngc)) 件しか流れていない）。記録: $PT/g$k.log" >&2; bad=1
+    fi
+    if [ "$rc" != 0 ] || [ "$ngc" -gt 0 ]; then
+      echo "失敗: 組 ${k}（終了 ${rc}）。記録: $PT/g$k.log" >&2
+      grep '^ng:' "$PT/g$k.log" >&2 || true; bad=1
+    fi
+  done
+  echo "試験（$NGROUPS 組・同時）: ok $okall 件・ng $ngall 件（場合の数 ${total}。組に分ける前と同じ数）"
+  echo "経過: $(( $(date +%s) - start )) 秒"
+  [ "$bad" -eq 0 ] || exit 1
+  exit 0
+fi
+
 TOP=.build/test-release
 TOP="${IKESU_RELEASE_TEST_TOP:-$TOP}"   # 組ごとに別のフォルダ（同時に流すため）
 rm -rf "$TOP"
