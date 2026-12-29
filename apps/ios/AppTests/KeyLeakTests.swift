@@ -1361,8 +1361,10 @@ import IkesuProtocol
         let a0 = inputCount(pcA), b0 = inputCount(pcB)
         let pressed = await testPress("decisions.outline.comment", in: window)
         XCTAssertTrue(pressed, "\(label): 目次の「コメント」を押せる")
-        let jumped = await settle { detail.outlineJumps == jumps0 + 1 }   // 移動が起きたのを、状態を見て待つ
-        XCTAssertTrue(jumped, "\(label): 押したら、目次の移動が1回だけ起きる（飛んだ数 \(detail.outlineJumps - jumps0)）")
+        let reached = await settle { detail.outlineJumps == jumps0 + 1 }   // 1回になったのを見て待つ
+        XCTAssertTrue(reached, "\(label): 押したら、目次の移動が起きる")
+        await settle()   // 遅れて起きる2回目の移動や、遅れて出る入力を見逃さないため、もう一度落ち着くまで待つ
+        XCTAssertEqual(detail.outlineJumps - jumps0, 1, "\(label): 押した1回だけ、目次の移動が起きる")
         XCTAssertEqual(inputCount(pcA), a0, "\(label): 押した後も、PC A へ入力の通は増えない")
         XCTAssertEqual(inputCount(pcB), b0, "\(label): 押した後も、PC B へ入力の通は増えない")
 
@@ -1370,16 +1372,22 @@ import IkesuProtocol
         let qA = qCount(pcA), qB = qCount(pcB)
         switch state {
         case .terminalChosen:
-            pressQ()
+            let target = pressQ()
+            XCTAssertNotNil(target, "\(label): q を打つ相手がいる")
+            await settle()
             XCTAssertEqual(qCount(pcA) - qA, 1, "\(label): 端末を選んだ後の q は、A へ1打")
             XCTAssertEqual(qCount(pcB) - qB, 0, "\(label): 端末を選んだ後の q は、B へは届かない")
         case .editing:
             let before = try XCTUnwrap(field).text ?? ""
-            pressQ()
+            let target = pressQ()
+            XCTAssertNotNil(target, "\(label): q を打つ相手がいる")
+            await settle()
             XCTAssertEqual(try XCTUnwrap(field).text ?? "", before + "q", "\(label): 編集中の q は、欄に1文字入る")
             XCTAssertEqual(qCount(pcA) + qCount(pcB) - qA - qB, 0, "\(label): 編集中の q は、PC へ届かない")
         case .editingEnded:
-            pressQ()
+            let target = pressQ()
+            XCTAssertNotNil(target, "\(label): q を打つ相手がいる")
+            await settle()
             XCTAssertEqual(qCount(pcA) + qCount(pcB) - qA - qB, 0, "\(label): 編集を終えた直後の q は、両方とも届かない")
         }
     }
