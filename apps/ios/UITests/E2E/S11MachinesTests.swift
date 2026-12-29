@@ -84,6 +84,70 @@ final class S11MachinesTests: E2ECase {
                       "B へ送った内容が違う（B の s11.txt は b だけのはず）: \(readText(f, "B", "s11.txt") ?? "（読めない）")")
     }
 
+    /// 帯の PC 名を長押しすると、その場に小さな一覧（PC の画面の上）。外を押すと閉じる（下の一覧は出ない）。
+    /// 押すと替わる（B に替わり、閉じる）。今の PC（A）を押すと閉じるだけ。短く押すと、今まで通り下から一覧が出る。
+    /// 長押しの試験は、登録した2台の上で流す（初めの状態は testS11SwitchMachine と同じ）。
+    func testS11LongPressPopupSwitchesMachine() throws {
+        let f = fixtures
+        try f.resetHost()
+        try f.setBiometry(.approve)
+        let app = f.launchFresh()
+        try f.registerAandB(app: app)
+        try f.ask("s11-a")
+        try f.ask("s11-b1")
+
+        let input = app.descendants(matching: .any)["screen.input"]
+        XCTAssertTrue(waitUntil(within: 15) { input.exists && input.isHittable && placeholder(input) == sendablePlaceholder },
+                      "A の入力欄の案内が、送れるときの文にならない: \(placeholder(input))")
+        let machine = app.descendants(matching: .any)["screen.machine"]
+        XCTAssertTrue(waitHittable(machine, timeout: 10), "PC 名（screen.machine）が押せない")
+        let rowA = app.descendants(matching: .any)["screen.popup.machine.A"]
+        let rowB = app.descendants(matching: .any)["screen.popup.machine.B"]
+        let listClose = app.descendants(matching: .any)["screen.machines.close"]
+
+        // 1: 長押し → その場の小さな一覧が出る。下からの一覧は出ない
+        machine.press(forDuration: 1.0)
+        XCTAssertTrue(waitHittable(rowB, timeout: 10), "長押しで小さな一覧（B の行）が出ない")
+        XCTAssertTrue(rowA.isSelected, "今見ている A に、印が無い")
+        XCTAssertFalse(listClose.exists, "長押しで、下からの一覧まで出ている")
+
+        // 2: 外を押す → 閉じる（端末の中を押しても、下の一覧は出ない）
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(waitUntil(within: 10) { !rowB.exists }, "外を押しても、小さな一覧が閉じない")
+        XCTAssertFalse(listClose.exists, "外を押して、下からの一覧が出た")
+
+        // 3: 長押し → 今の PC（A）を押す → 閉じるだけ（替わらない・一覧は出ない）
+        machine.press(forDuration: 1.0)
+        XCTAssertTrue(waitHittable(rowA, timeout: 10), "長押しで小さな一覧が出ない（2回目）")
+        rowA.tap()
+        XCTAssertTrue(waitUntil(within: 10) { !rowA.exists }, "今の PC を押しても、小さな一覧が閉じない")
+        XCTAssertFalse(listClose.exists, "今の PC を押して、一覧が出た")
+        XCTAssertEqual(machine.label, "A ▾", "今の PC を押して、帯の名前が替わった: \(machine.label)")
+
+        // 4: 長押し → B を押す → B に替わり、閉じる
+        machine.press(forDuration: 1.0)
+        XCTAssertTrue(waitHittable(rowB, timeout: 10), "長押しで小さな一覧が出ない（3回目）")
+        rowB.tap()
+        XCTAssertTrue(waitUntil(within: 10) { !rowB.exists }, "B を押しても、小さな一覧が閉じない")
+        XCTAssertTrue(waitUntil(within: 10) { machine.exists && ["B ▾", "B（閲覧のみ） ▾"].contains(machine.label) },
+                      "帯の PC 名が B に替わらない: \(machine.label)")
+        let statusAction = app.descendants(matching: .any)["screen.statusAction"]
+        if waitHittable(statusAction, timeout: 5) {
+            XCTAssertEqual(statusAction.label, "顔・指紋で開く", "B の画面の押すボタンが「顔・指紋で開く」でない")
+            statusAction.tap()
+        }
+        XCTAssertTrue(waitUntil(within: 30) { input.exists && input.isHittable && self.placeholder(input) == sendablePlaceholder },
+                      "B の画面が開かない: \(placeholder(input))")
+
+        // 5: 短く押す → 今まで通り、下から一覧が出る（B に印）。小さな一覧は出ない
+        machine.tap()
+        XCTAssertTrue(waitHittable(listClose, timeout: 10), "短く押した時の一覧が出ない")
+        XCTAssertFalse(rowB.exists, "短く押した時に、小さな一覧まで出ている")
+        XCTAssertTrue(app.descendants(matching: .any)["screen.machine.B"].isSelected, "B に選んでいる印が無い")
+        listClose.tap()
+        XCTAssertTrue(waitUntil(within: 10) { !listClose.exists }, "一覧が閉じない")
+    }
+
     // MARK: 試験の中だけの道具
 
     /// 文字を打って、Enter を2回（1回目は文字を送り、2回目は空の改行で実行する）

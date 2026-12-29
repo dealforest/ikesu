@@ -13,6 +13,7 @@ final class KeyGateTests: XCTestCase {
         var sheet = false          // PC の画面の短いシート（4つ）・📎 の選択
         var viewer = false
         var pickPending = false    // 選ぶ依頼を預かってから、選ぶ画面を出すまで
+        var popup = false          // PC の帯の長押しで出す、小さな一覧
         var operable = true
         var chosen = true
     }
@@ -21,12 +22,18 @@ final class KeyGateTests: XCTestCase {
     private func sends(_ s: Shown) -> Bool {
         let host = OverlayHost.resolve(showSettings: s.settings, pickerShown: s.picker, showDecisions: s.decisions,
                                        compactWidth: s.compact, screenSheet: s.sheet)
-        let stops = KeyGate.stops(overlayHost: host, viewerHasContent: s.viewer, pickPending: s.pickPending)
+        let stops = KeyGate.stops(overlayHost: host, viewerHasContent: s.viewer, pickPending: s.pickPending, popupShown: s.popup)
         return KeyGate.sends(screenOperable: s.operable, stops: stops, terminalChosen: s.chosen)
     }
 
     /// L1: 何も出ていない・端末を選んでいる → 送る
     func testL1NothingShownAndTerminalChosenSends() {
+        XCTAssertTrue(sends(Shown()))
+    }
+
+    /// L16: PC の小さな一覧が出ている → 止める（外付けキーの文字を、裏の PC へ送らない）。閉じれば送る
+    func testL16PopupStopsAndClosingSendsAgain() {
+        XCTAssertFalse(sends(Shown(popup: true)))
         XCTAssertTrue(sends(Shown()))
     }
 

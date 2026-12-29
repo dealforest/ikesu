@@ -1,0 +1,140 @@
+import XCTest
+import IkesuCore
+@testable import IkesuFeatures
+
+/// PC の帯を長押しした時の小さな一覧（設計 6.1）の、モデルの試験: 開く条件・閉じる条件・選んだ時・外付けキーを止める値。
+/// 入口は AppModel の4つだけ（openMachinePopup・closeMachinePopup・choosePopupMachine・takeMachineConfirm）。
+@MainActor final class MachinePopupTests: XCTestCase {
+    /// PC を2台（a は操作できる・b も操作できる）つないで、a を見ている状態にする
+    private func twoPCs() async throws -> (AppModel, World, FakeLink, FakeLink) {
+        let (app, w) = startedApp()
+        let a = try await addOperable(app, w, machineOf("a"))
+        let b = try await addOperable(app, w, machineOf("b"))
+        app.selectPC("a")
+        return (app, w, a, b)
+    }
+
+    /// 長押しで出す（2台以上なら、小さな一覧が出て、一覧は出ない）
+    func testLongPressWithTwoPCsShowsThePopupNotTheList() async throws {
+        let (app, _, _, _) = try await twoPCs()
+        app.openMachinePopup()
+        XCTAssertTrue(app.ui.machinePopupShown, "小さな一覧が出る")
+        XCTAssertFalse(app.ui.showMachines, "下から出る一覧は出ない")
+    }
+
+    /// 1台・0台の時の長押しは、短く押した時と同じ（一覧を開く）
+    func testLongPressWithOnePCOpensTheListLikeAShortPress() async throws {
+        let (app, w) = startedApp()
+        _ = try await addOperable(app, w, machineOf("a"))
+        app.openMachinePopup()
+        XCTAssertTrue(app.ui.showMachines, "1台なら一覧を開く")
+        XCTAssertFalse(app.ui.machinePopupShown)
+    }
+
+    /// 0台も、同じく一覧を開く（開けない理由はない）
+    func testLongPressWithNoPCsOpensTheListLikeAShortPress() {
+        let (app, _) = startedApp()
+        app.openMachinePopup()
+        XCTAssertTrue(app.ui.showMachines)
+        XCTAssertFalse(app.ui.machinePopupShown)
+    }
+
+    /// 別の物（一覧・パネル・設定・選ぶ画面）が出ている時は、小さな一覧を出さない
+    func testPopupDoesNotOpenOverAnotherFront() async throws {
+        let (app, _, _, _) = try await twoPCs()
+        app.setDecisionsShown(true, byUser: false)
+        app.openMachinePopup()
+        XCTAssertFalse(app.ui.machinePopupShown, "パネルが出ている間は出さない")
+        app.setDecisionsShown(false)
+        app.setMachineListShown(true)
+        app.openMachinePopup()
+        XCTAssertFalse(app.ui.machinePopupShown, "一覧が出ている間は出さない")
+    }
+
+    /// 出している間は、新しい質問の知らせを出さない（外からの入口も閉じる）。出す時は、今の知らせも消す
+    func testPopupBlocksArrivalsAndDropsTheShownOne() async throws {
+        let (app, _, _, _) = try await twoPCs()
+        app.showArrival(source: "b", id: "b~x", count: 1, heading: "題")
+        XCTAssertNotNil(app.ui.arrival)
+        app.openMachinePopup()
+        XCTAssertNil(app.ui.arrival, "小さな一覧を出した時は、知らせも消す")
+        XCTAssertFalse(app.canOpenDecisionsFromOutside, "出している間は、外からのパネルも開けない")
+        app.closeMachinePopup()
+        XCTAssertTrue(app.canOpenDecisionsFromOutside, "閉じれば、また開ける")
+    }
+
+    /// 今見ている PC を選んだ: 閉じるだけ。替わらない・一覧も出ない
+    func testChoosingTheCurrentPCOnlyCloses() async throws {
+        let (app, _, _, _) = try await twoPCs()
+        app.openMachinePopup()
+        app.choosePopupMachine(id: "a", needsConfirm: false)
+        XCTAssertFalse(app.ui.machinePopupShown)
+        XCTAssertFalse(app.ui.showMachines)
+        XCTAssertEqual(app.screen.source, "a")
+    }
+
+    /// 違う PC を選んだ（確かめが要らない）: その PC に替わり、閉じる。一覧は出ない
+    func testChoosingAnotherPCSwitchesAndCloses() async throws {
+        let (app, _, _, _) = try await twoPCs()
+        app.openMachinePopup()
+        app.choosePopupMachine(id: "b", needsConfirm: false)
+        XCTAssertEqual(app.screen.source, "b", "替わる")
+        XCTAssertFalse(app.ui.machinePopupShown, "閉じる")
+        XCTAssertFalse(app.ui.showMachines, "一覧は出ない")
+        XCTAssertNil(app.takeMachineConfirm(), "確かめは作らない")
+    }
+
+    /// 打ちかけの文字・声が残っている時に違う PC を選んだ: 替えずに、一覧を、その PC の確かめから開く（確かめは1つ）
+    func testChoosingAnotherPCWithPendingTypingOpensTheListWithConfirm() async throws {
+        let (app, _, _, _) = try await twoPCs()
+        app.openMachinePopup()
+        app.choosePopupMachine(id: "b", needsConfirm: true)
+        XCTAssertEqual(app.screen.source, "a", "替えない")
+        XCTAssertFalse(app.ui.machinePopupShown)
+        XCTAssertTrue(app.ui.showMachines, "一覧を開く")
+        XCTAssertEqual(app.takeMachineConfirm(), "b", "確かめは押した PC")
+        XCTAssertNil(app.takeMachineConfirm(), "1度読んだら消す")
+    }
+
+    /// 閉じる条件の入口は、どれも小さな一覧を閉じる（選ぶ画面・パネル・設定・一覧・裏へ回る・片付け）
+    func testEveryFrontClosesThePopup() async throws {
+        let openers: [(String, (AppModel) async -> Void)] = [
+            ("パネル", { $0.setDecisionsShown(true, byUser: false) }),
+            ("設定", { $0.openSettings() }),
+            ("選ぶ画面", { $0.setPickerShown(true) }),
+            ("一覧", { $0.setMachineListShown(true) }),
+            ("裏へ回る", { await $0.scenePhaseChanged(.background) }),
+        ]
+        for (name, act) in openers {
+            let (app, _, _, _) = try await twoPCs()
+            app.openMachinePopup()
+            XCTAssertTrue(app.ui.machinePopupShown, "（前提）\(name)の前に出ている")
+            await act(app)
+            XCTAssertFalse(app.ui.machinePopupShown, "\(name)が出ると閉じる")
+        }
+    }
+
+    /// 閉じる（外を押す・Esc・PC が2台を切った・回転）の入口は closeMachinePopup の1つ。閉じると、また開ける
+    func testCloseEntryClosesAndCanBeOpenedAgain() async throws {
+        let (app, _, _, _) = try await twoPCs()
+        app.openMachinePopup()
+        app.closeMachinePopup()
+        XCTAssertFalse(app.ui.machinePopupShown)
+        app.openMachinePopup()
+        XCTAssertTrue(app.ui.machinePopupShown, "閉じた後、もう一度開ける")
+    }
+
+    /// 出している間は、外付けキーを PC へ送らない（KeyGate の止める値）。閉じれば送る
+    func testPopupStopsTheHardwareKeysToThePC() async throws {
+        let (app, _, _, _) = try await twoPCs()
+        app.openMachinePopup()
+        let stops = KeyGate.stops(overlayHost: app.overlayHost, viewerHasContent: false, pickPending: false,
+                                  popupShown: app.ui.machinePopupShown)
+        XCTAssertTrue(stops, "出している間は止める")
+        XCTAssertFalse(KeyGate.sends(screenOperable: true, stops: stops, terminalChosen: true), "外付けキーの文字を、裏の PC へ送らない")
+        app.closeMachinePopup()
+        let after = KeyGate.stops(overlayHost: app.overlayHost, viewerHasContent: false, pickPending: false,
+                                  popupShown: app.ui.machinePopupShown)
+        XCTAssertTrue(KeyGate.sends(screenOperable: true, stops: after, terminalChosen: true), "閉じたら送る")
+    }
+}
