@@ -11,6 +11,8 @@ import IkesuLink
     public private(set) var covered: Bool = true   // 覆いを出すか。**初めは true**。外すのは「前面にいる・収録中でないと分かっている」ときだけ（判定は Lifecycle.shouldCover の1つ）
     public var ui = UIState()   // 開いている判断待ち・ビューア・登録の途中は、ここに持たない（それぞれのモデル（詳細・ビューア・登録）が持ち、自分の sweep で片付ける）
     public let store: DecisionStore
+    /// 「10分後に知らせる」の状態（作るのは、ここだけ）
+    @ObservationIgnored public private(set) lazy var reminders = ReminderModel(app: self)
     public let connections: ConnectionManager
     public let answers: AnswerTracker
     public let media: MediaFetcher
@@ -63,6 +65,13 @@ import IkesuLink
         screen.onHeldFileDropped = { [weak self] in self?.showBanner(ScreenSendBlock.fileFailureText, source: nil, kind: .fileSend) }
         screen.onFilesUnconfirmed = { [weak self] in self?.showToast("ファイルを PC に保存できたか分かりません。PC で確かめてください") }
         screen.onProgressTimedOut = { [weak self] in self?.showToast("PC の返事が無いので、画面を開き直します。映っている所を確かめてください") }
+    }
+
+    /// 場面が、裏の状態で付いた（通知の「もう10分後」などで、裏で起こされた）。**呼ぶのは RootView.attach だけ。start() より前**。
+    /// start() は「裏にいる」のを見て、つながない・認証の印を立てない。起動した後に呼ばれても、何もしない
+    public func launchedInBackground() {
+        guard !started else { return }
+        inBackground = true
     }
 
     /// 起動。sceneAttached の後に、RootView が呼ぶ。**2回目からは何もしない**（場面が作り直されると、もう一度呼ばれる）。一覧を読めなかった（load が投げた）ら、空の一覧で進み、帯（.machineList）に「PC の一覧を読めませんでした。…」。
@@ -149,6 +158,8 @@ import IkesuLink
         machines = list
         connections.setMachines(list)   // (4)
         for id in removed { store.remove(source: id) }   // (5)
+        // PC ごとの知らせは、上の connections.lock(.machineRemoved) が出す .locked を Coordinator が消す（ここでは呼ばない）
+        if list.isEmpty { reminders.allMachinesGone() }   // 0台になったら、対象の無い予約も消す
         if let current = screen.source, !list.contains(where: { $0.id == current }) {   // (6) 今の PC が消えた
             let sameKeyAdded = adding.flatMap { a in base.first { $0.id == current && $0.pcKey == a.pcKey } != nil ? a.id : nil }
             selectPC(sameKeyAdded ?? chooseSelection(in: list))
@@ -248,12 +259,39 @@ import IkesuLink
     }
     /// 設定を閉じる、ただ1つの入口（設定のシートが閉じた知らせ・登録が終わった時 = PairingModel から呼ぶ）
     public func closeSettings() { ui.showSettings = false }
-    /// ui.showDecisions を変える、ただ1つの入口。値が変わったときだけ panelShownChanged を呼ぶ。true に変わったら、続けて unlockTapped() と同じ認証を1回始める（(a)）
-    public func setDecisionsShown(_ on: Bool) {
+    /// ui.showDecisions を変える、ただ1つの入口。値が変わったときだけ panelShownChanged を呼ぶ。byUser = アプリの中で利用者が押した（ベル・知らせ）時だけ、unlockTapped() と同じ認証を1回始める（(a)）。**外から（通知・近道）は byUser: false。認証のきっかけを作らない**
+    public func setDecisionsShown(_ on: Bool, byUser: Bool = true) {
         guard ui.showDecisions != on else { return }
         ui.showDecisions = on
         for o in decisionsObservers { o.panelShownChanged(on) }
-        if on { unlock.userTapped() }
+        if on && byUser { unlock.userTapped() }
+    }
+
+    /// 外から開く要求が受けられてからの経過（時計の値を閉じ込めたもの）。**持つのは1つだけ**（新しい要求が、前の要求を置き換える）
+    @ObservationIgnored private var outsideRequestAge: (@Sendable () -> Duration)?
+    /// 端末の前に、何かが出ている・出しかけ・閉じかけか。IkesuApp.init の1回だけで入れる。nil は「何も出ていない」
+    @ObservationIgnored public var frontBusy: (@MainActor () -> Bool)?
+
+    /// 外から「判断待ちを開く」と言われた。呼ぶのは OutsideEntry.openDecisions だけ
+    public func requestDecisionsFromOutside() {
+        outsideRequestAge = elapsedTime(deps.clock)
+        consumeOutsideRequest()
+    }
+
+    /// 要求を消費する、ただ1つの関数。呼ぶ所は3つ: requestDecisionsFromOutside の中・Lifecycle が .active を受けた処理の終わり・captureStateChanged の終わり
+    func consumeOutsideRequest() {
+        guard let age = outsideRequestAge else { return }
+        guard age() <= .seconds(30) else { outsideRequestAge = nil; return }   // 古い: 捨てる
+        guard started, lifecycle.isActive, !covered else { return }            // まだ: 持ったまま
+        outsideRequestAge = nil                                                // そろった。判定は1回だけ。開いても開かなくても終わり
+        guard canOpenDecisionsFromOutside else { return }                      // だめ: 捨てる。後から開かない
+        setDecisionsShown(true, byUser: false)
+    }
+
+    /// 「だめ」でない。外からの入口と、知らせが、同じこれを使う
+    public var canOpenDecisionsFromOutside: Bool {
+        !ui.showDecisions && overlayHost == .root && !ui.showMachines
+            && !machines.isEmpty && !(frontBusy?() ?? false)
     }
     public var overlayHost: OverlayHost {
         OverlayHost.resolve(showSettings: ui.showSettings, pickerShown: ui.pickerShown, showDecisions: ui.showDecisions,

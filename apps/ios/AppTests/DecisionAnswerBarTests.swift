@@ -38,8 +38,8 @@ import IkesuFeatures
 
     /// 詳細の本文を、枠（見えている高さ）と文字の大きさで窓に載せる
     private func mountBody(_ app: AppModel, _ detail: DecisionDetailModel, _ voice: VoiceModel,
-                           height: CGFloat, size: DynamicTypeSize = .large) throws -> UIWindow {
-        try mountForTest(DetailHost(box: HeightBox(height: height), width: 375,
+                           height: CGFloat, size: DynamicTypeSize = .large, width: CGFloat = 375) throws -> UIWindow {
+        try mountForTest(DetailHost(box: HeightBox(height: height), width: width,
             content: DecisionDetailView(app: app, detail: detail, voice: voice))
             .environment(\.dynamicTypeSize, size))
     }
@@ -87,6 +87,7 @@ import IkesuFeatures
             _ = await testMarkAppears("mark.decisions.answer", in: window)
             XCTAssertEqual(countOf("mark.decisions.answer", in: window), 1, "\(shape.name): 回答するは1つ")
             XCTAssertEqual(countOf("mark.decisions.later", in: window), 1, "\(shape.name): あとでは1つ")
+            XCTAssertEqual(countOf("mark.decisions.remind", in: window), 1, "\(shape.name): 10分後は1つ")
             XCTAssertEqual(isPinned(window), shape.pinned, "\(shape.name): 固定かどうかは、枠の高さ（AnswerBar.pinHeight）で決まる")
             if shape.pinned {
                 let answer = try XCTUnwrap(frameNow("mark.decisions.answer", in: window))
@@ -193,6 +194,84 @@ import IkesuFeatures
             XCTAssertTrue(emphasized, "\(shape.name): 終わったら目立つ")
             let after = try XCTUnwrap(findMarks("mark.decisions.answer.label", in: window).first)
             XCTAssertTrue(after === before, "\(shape.name): 読み込みが終わっても、同じ文字の部品のまま")
+        }
+    }
+
+    // MARK: 10分後（番号 7）。3つのボタンの置き方（V3）
+
+    /// 「10分後」の予約を、本物の道（remindTapped → 準備 → 足す）で入れる。FakeReminders が答える
+    private func setReminder(_ app: AppModel, _ w: World, _ detail: DecisionDetailModel) async throws {
+        detail.remindTapped()
+        let prepared = await settle { w.reminders.calls.contains("prepare") }
+        XCTAssertTrue(prepared, "（前提）予約の準備を呼んだ")
+        w.reminders.replyPrepare(0, .allowed(summaryOn: false))
+        let added = await settle { w.reminders.calls.contains("add") }
+        XCTAssertTrue(added, "（前提）予約を足した")
+        w.reminders.replyAdd(0, true)
+        let set = await settle { app.reminders.isSet(for: detail.decisionId) }
+        XCTAssertTrue(set, "（前提）予約がある（時刻が出る）")
+    }
+
+    /// 目印の上にある UIScrollView を、末尾まで送る（本文の末尾のボタンを、窓の中へ出す）
+    private func scrollToEnd(_ id: String, in window: UIWindow) async {
+        guard let mark = await testMarkAppears(id, in: window) else { return }
+        var view: UIView? = mark.superview
+        while let v = view, !(v is UIScrollView) { view = v.superview }
+        guard let scroll = view as? UIScrollView else { return }
+        scroll.layoutIfNeeded()
+        let bottom = max(0, scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height)
+        scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: bottom), animated: false)
+        scroll.layoutIfNeeded()
+    }
+
+    /// 3つのボタン（回答する・あとで・10分後）の枠（窓の座標）と、縦の位置の種類の数
+    private func threeButtons(_ window: UIWindow) -> (frames: [CGRect], rows: Int)? {
+        let ids = ["mark.decisions.answer", "mark.decisions.later", "mark.decisions.remind"]
+        let frames = ids.compactMap { id in findMarks(id, in: window).first.map { $0.convert($0.bounds, to: window) } }
+        guard frames.count == 3 else { return nil }
+        var tops: [CGFloat] = []
+        for f in frames where !tops.contains(where: { abs($0 - f.minY) < 2 }) { tops.append(f.minY) }
+        return (frames, tops.count)
+    }
+
+    /// V3: 高さ（固定と末尾の境目の両側）× 幅（375・380）× 文字（.xxxLarge と .accessibility5）× 予約（無し・時刻がある）× 長い回答の文。
+    /// 3つとも画面の中に入り、重ならない。縦の位置は、通常の文字で2種類まで（1行か、「回答する」の下に2つ）。最大の文字だけ、縦に3つ積んでもよい。
+    func testV3ThreeButtonsFitAndDoNotOverlap() async throws {
+        let sizes: [DynamicTypeSize] = [.xxxLarge, .accessibility5]
+        for reserved in [false, true] {
+            for size in sizes {
+                for width in [CGFloat(375), CGFloat(380)] {
+                    for shape in shapes {
+                        let (app, w, _, detail, voice) = try await openedDetail()
+                        detail.draft = Draft(options: ["o1", "o2"], text: String(repeating: "長い回答の文です。", count: 12), images: [])
+                        if reserved { try await setReminder(app, w, detail) }
+                        let window = try mountBody(app, detail, voice, height: shape.height, size: size, width: width)
+                        defer { window.isHidden = true }
+                        let label = "\(shape.name)・幅\(Int(width))・\(size)・予約\(reserved ? "あり" : "なし")"
+                        let settled = await settle { self.threeButtons(window) != nil }
+                        XCTAssertTrue(settled, "\(label): 3つのボタンが出ている")
+                        // 固定しない時は、ボタンは本文の末尾にある。末尾まで送って、窓の中へ出す（人が見る形）
+                        let pinnedNow = shape.pinned && size != .accessibility5   // 文字が大きいと固定しない（AnswerBar.pinned）
+                        if !pinnedNow {
+                            await scrollToEnd("mark.decisions.remind", in: window)
+                            _ = await settle { self.threeButtons(window).map { $0.frames.allSatisfy { window.bounds.insetBy(dx: -0.5, dy: -0.5).contains($0) } } ?? false }
+                        }
+                        guard let result = threeButtons(window) else { continue }
+                        let (frames, rows) = result
+                        let area = window.bounds
+                        for (i, f) in frames.enumerated() {
+                            XCTAssertTrue(area.insetBy(dx: -0.5, dy: -0.5).contains(f), "\(label): ボタン\(i)が画面の中に入る（\(f) / 窓 \(area)）")
+                        }
+                        for i in 0..<frames.count {
+                            for j in (i + 1)..<frames.count {
+                                XCTAssertFalse(frames[i].intersects(frames[j]), "\(label): ボタン\(i)とボタン\(j)が重ならない（\(frames[i]) と \(frames[j])）")
+                            }
+                        }
+                        XCTAssertLessThanOrEqual(rows, size == .xxxLarge ? 2 : 3, "\(label): 縦の位置は、通常の文字で2種類まで（最大の文字だけ3段）")
+                        XCTAssertEqual(isPinned(window), pinnedNow, "\(label): 固定かどうかは、今の判定のまま（大きい文字は固定しない）")
+                    }
+                }
+            }
         }
     }
 

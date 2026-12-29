@@ -9,6 +9,9 @@ import IkesuLink
 
     init(app: AppModel) { self.app = app }
 
+    /// 前面にいるか（外から開く要求の判定で使う）
+    var isActive: Bool { phase == .active }
+
     /// 覆いを出すかの、ただ1つの判定: !(前面にいる && 収録の状態が .inactive)。.unknown と .active は覆う（初めは .unknown）
     var shouldCover: Bool { !(phase == .active && capture == .inactive) }
 
@@ -48,6 +51,7 @@ import IkesuLink
     func captureStateChanged(_ state: CaptureState) {
         capture = state
         applyCover()
+        app.consumeOutsideRequest()   // 外から開く要求の判定（収録の状態が決まった時）
     }
 
     func phaseChanged(_ newPhase: ScenePhase3) async {
@@ -65,12 +69,14 @@ import IkesuLink
             phase = .active
             applyCover()
             // 裏から戻った時だけ（設計 7.6「前面へ戻った」）。コントロールセンターや認証の表示を閉じただけでは、何も始めない。起動の時の分は start() が行う
-            guard wasBackground else { return }
-            app.reloadMachinesIfUnread()   // 読めていない間は、前面へ戻るたびに読み直す
-            app.connections.setForeground(true)   // 前面へ戻る（つなぐ）
-            app.unlock.raise(.foreground)   // (b) 裏から戻った
-            app.leaveBackground()   // 覚えた知らせを、ここで1つにまとめて出す
-            app.pruneMedia()
+            if wasBackground {
+                app.reloadMachinesIfUnread()   // 読めていない間は、前面へ戻るたびに読み直す
+                app.connections.setForeground(true)   // 前面へ戻る（つなぐ）
+                app.unlock.raise(.foreground)   // (b) 裏から戻った
+                app.leaveBackground()   // 覚えた知らせを、ここで1つにまとめて出す
+                app.pruneMedia()
+            }
+            app.consumeOutsideRequest()   // 外から開く要求の判定（前面へ戻った終わり）
         }
     }
 

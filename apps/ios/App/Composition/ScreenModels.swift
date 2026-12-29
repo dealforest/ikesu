@@ -18,6 +18,12 @@ import IkesuFeatures
     let pairing: PairingModel
     /// 📎 の選択（追加のキーの .pickFile）を出す入口。選ぶ画面の状態は ScreenView の @State にあるので、画面が入れる
     var onAttachment: (() -> Void)?
+    /// 📎・選ぶ画面の状態は ScreenView の @State にあるので、画面が入れる（onAttachment と同じ入れ方。新しい画面が入れ直す。外さない）
+    var pickBusy: (() -> Bool)?
+    /// モデルが「出す」と決めたが、iOS がまだ出していない物（画面の出し方の隙間を埋める）
+    var frontBusy: Bool {
+        viewer.hasContent || native.shownID != nil || touch.menu != nil || touch.paneText != nil || (pickBusy?() ?? false)
+    }
 
     init(app: AppModel) {
         screen = ScreenModel(app: app)

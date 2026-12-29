@@ -1420,7 +1420,7 @@ import IkesuFeatures
         link.emit(.message(jmsg("snapshot", ["decisions": .array([longDecisionItem(locked: true)])])))
         let locked = await testMarkAppears("mark.decisions.locked", in: window)
         XCTAssertNotNil(locked, "鍵の知らせが出ている")
-        for id in ["mark.decisions.answer", "mark.decisions.later", "mark.decisions.summary"] {
+        for id in ["mark.decisions.answer", "mark.decisions.later", "mark.decisions.remind", "mark.decisions.summary"] {
             let gone = await testMarkDisappears(id, in: window)
             XCTAssertTrue(gone, "鍵の後は \(id) が出ない")
         }
@@ -1534,6 +1534,7 @@ import IkesuFeatures
             XCTAssertTrue(placed, "幅 \(width): 要約が出ている [\(debugFrames(window))]")
             XCTAssertEqual(framesOf("mark.decisions.answer", in: window).count, 1, "幅 \(width): 回答のボタンは1つ")
             XCTAssertEqual(framesOf("mark.decisions.later", in: window).count, 1, "幅 \(width): あとで は1つ")
+            XCTAssertEqual(framesOf("mark.decisions.remind", in: window).count, 1, "幅 \(width): 10分後は1つ")
             guard let f = barFrames(in: window), let summary = f.summary else { return XCTFail("幅 \(width): 目印が無い") }
             XCTAssertTrue(f.area.contains(f.answer), "幅 \(width): 回答が見える [\(debugFrames(window))]")
             XCTAssertTrue(f.area.contains(f.later), "幅 \(width): あとで が見える [\(debugFrames(window))]")
@@ -1557,6 +1558,7 @@ import IkesuFeatures
             XCTAssertTrue(placed, "幅 \(width): 要約が出ている [\(debugFrames(window))]")
             XCTAssertEqual(framesOf("mark.decisions.answer", in: window).count, 1, "幅 \(width): 回答のボタンは1つ")
             XCTAssertEqual(framesOf("mark.decisions.later", in: window).count, 1, "幅 \(width): あとで は1つ")
+            XCTAssertEqual(framesOf("mark.decisions.remind", in: window).count, 1, "幅 \(width): 10分後は1つ")
             guard let f = barFrames(in: window) else { return XCTFail("幅 \(width): 目印が無い") }
             XCTAssertTrue(f.area.contains(f.answer), "幅 \(width): 回答が見える [\(debugFrames(window))]")
             XCTAssertTrue(f.area.contains(f.later), "幅 \(width): あとで が見える [\(debugFrames(window))]")
@@ -1584,6 +1586,7 @@ import IkesuFeatures
             XCTAssertTrue(placed, "幅 \(width): 目印が出ている")
             XCTAssertEqual(framesOf("mark.decisions.answer", in: window).count, 1, "幅 \(width): 回答のボタンは1つ")
             XCTAssertEqual(framesOf("mark.decisions.later", in: window).count, 1, "幅 \(width): あとで は1つ")
+            XCTAssertEqual(framesOf("mark.decisions.remind", in: window).count, 1, "幅 \(width): 10分後は1つ")
             XCTAssertTrue(framesOf("mark.decisions.summary", in: window).isEmpty, "幅 \(width): 要約は出ない")
             guard let f = barFrames(in: window) else { return XCTFail("幅 \(width): 目印が無い") }
             XCTAssertTrue(f.area.contains(f.answer), "幅 \(width): 保存状態を確認が見える [\(debugFrames(window))]")
@@ -1605,6 +1608,7 @@ import IkesuFeatures
         XCTAssertTrue(noSummary, "要約は出ない")
         XCTAssertEqual(framesOf("mark.decisions.answer", in: window).count, 1, "回答のボタンは本文の側に1つ")
         XCTAssertEqual(framesOf("mark.decisions.later", in: window).count, 1, "あとで は本文の側に1つ")
+        XCTAssertEqual(framesOf("mark.decisions.remind", in: window).count, 1, "10分後 は本文の側に1つは1つ")
         await scrollDetailToEnd("mark.decisions.answer", in: window)
         let inside = await settle {
             guard let f = barFrames(in: window) else { return false }
@@ -1629,6 +1633,7 @@ import IkesuFeatures
         _ = await testMarkAppears("mark.decisions.later", in: window)
         XCTAssertEqual(framesOf("mark.decisions.answer", in: window).count, 1, "回答のボタンは1つ")
         XCTAssertEqual(framesOf("mark.decisions.later", in: window).count, 1, "あとで は1つ")
+        XCTAssertEqual(framesOf("mark.decisions.remind", in: window).count, 1, "10分後は1つ")
     }
 
     /// 重なりの試験の共通の組み立て: 判断待ち1件（本文は長い）・詳細を開いて o1 を選んだ・偽の通信つきの窓の材料
@@ -1962,6 +1967,7 @@ import IkesuFeatures
                 try? await Task.sleep(for: .milliseconds(20))
                 XCTAssertEqual(framesOf("mark.decisions.answer", in: window).count, 1, "高さ \(height): 回答のボタンは1つのまま")
                 XCTAssertEqual(framesOf("mark.decisions.later", in: window).count, 1, "高さ \(height): あとで は1つのまま")
+                XCTAssertEqual(framesOf("mark.decisions.remind", in: window).count, 1, "高さ \(height): 10分後 は1つのままは1つ")
                 let now = barFrames(in: window)
                 XCTAssertEqual(now?.answer, steady.answer, "高さ \(height): 回答の場所が動かない [\(debugFrames(window))]")
                 XCTAssertEqual(now?.later, steady.later, "高さ \(height): あとで の場所が動かない [\(debugFrames(window))]")
@@ -1988,7 +1994,7 @@ import IkesuFeatures
             link.emit(.message(jmsg("snapshot", ["decisions": .array([longDecisionItem(locked: true)])])))
             let locked = await testMarkAppears("mark.decisions.locked", in: window)
             XCTAssertNotNil(locked, "高さ \(height)・\(size): 鍵の知らせが出ている")
-            for id in ["mark.decisions.answer", "mark.decisions.later", "mark.decisions.summary", "mark.decisions.failure"] {
+            for id in ["mark.decisions.answer", "mark.decisions.later", "mark.decisions.remind", "mark.decisions.summary", "mark.decisions.failure"] {
                 let gone = await testMarkDisappears(id, in: window)
                 XCTAssertTrue(gone, "高さ \(height)・\(size): 鍵の後は \(id) が出ない")
             }
@@ -2297,6 +2303,7 @@ import IkesuFeatures
             XCTAssertTrue(clear, "\(width): 末尾まで動かすと、両方のボタンが知らせ・取得の表示と重ならない [\(debugFrames(window))]")
             XCTAssertEqual(framesOf("mark.decisions.answer", in: window).count, 1, "\(width): 回答するは窓の全体で1つ")
             XCTAssertEqual(framesOf("mark.decisions.later", in: window).count, 1, "\(width): あとでは窓の全体で1つ")
+            XCTAssertEqual(framesOf("mark.decisions.remind", in: window).count, 1, "\(width): 10分後は窓の全体で1つは1つ")
             // 両方のボタンが、見えている範囲（スクロールの枠から adjustedContentInset を除いた範囲）に入っている
             if let a = framesOf("mark.decisions.answer", in: window).first, let l = framesOf("mark.decisions.later", in: window).first, let body {
                 XCTAssertTrue(body.contains(a) && body.contains(l), "\(width): 両方のボタンが見えている範囲に入る [\(debugFrames(window))]")
@@ -2470,6 +2477,23 @@ import IkesuFeatures
         XCTAssertEqual(label(0), "shown:\(idB):\(tagB)", "行には、ずっと B の縮小")
     }
 
+    /// 縮小を作れない写真（壊れた画像など）は、場所に記号を出し、「外す」は今までどおり押せる
+    func testUnreadablePhotoShowsPlaceholderAndRemoveStillWorks() async throws {
+        let (app, _, _, panel, voice) = try await fixture([decisionItem("d0")])
+        let id = app.store.items[0].id
+        app.answers.setDraft(Draft(images: [Data([9, 9, 9])]), for: id)
+        panel.open(id: id)
+        let detail = try XCTUnwrap(panel.detail)
+        let window = try mountDetail(app, panel, voice, height: 900, thumbnails: UnreadableThumbnails())
+        defer { window.isHidden = true }
+        let placeholder = await settle { findMarks("mark.attach.thumb.0", in: window).first?.accessibilityLabel == "failed" }
+        XCTAssertTrue(placeholder, "縮小を作れない写真は、場所に記号（failed）を出す")
+        let removeShown = await settle { !findMarks("mark.attach.remove.0", in: window).isEmpty }
+        XCTAssertTrue(removeShown, "記号の行にも「外す」が出ている")
+        detail.removeAttachment(id: try XCTUnwrap(detail.attachments.first).id)   // 「外す」が呼ぶ道（画面の押下は、このテストでは押せない作りのため見ない）
+        XCTAssertTrue(detail.attachments.isEmpty, "記号の写真も、外せる")
+    }
+
     /// 受け取った結果が描き直されるまで、main の走行を回す。「入らない」を見る試験は、出てこない物を待てないので、描き直しの機会を作ってから見る（約 0.2 秒。main を空けるための待ちで、結果の判定には使わない）
     private func pumpMainActor() async {
         for _ in 0..<10 { try? await Task.sleep(for: .milliseconds(20)) }
@@ -2503,17 +2527,20 @@ import IkesuFeatures
         app.answers.setDraft(Draft(images: [realPNG(1)]), for: id)
         panel.open(id: id)
         let detail = try XCTUnwrap(panel.detail)
-        let photo = try XCTUnwrap(detail.attachments.first).id
-        XCTAssertTrue(AttachmentSection.acceptsThumbnail(photo, detail: detail, cancelled: false), "前提: 今の詳細で、鍵が無く、写真がある")
-        XCTAssertFalse(AttachmentSection.acceptsThumbnail(photo, detail: detail, cancelled: true), "取り消されたら載せない")
-        XCTAssertFalse(AttachmentSection.acceptsThumbnail(UUID(), detail: detail, cancelled: false), "写真が無い（別の id）なら載せない")
+        let first = try XCTUnwrap(detail.attachments.first)
+        let photo = first.id, photoData = first.data
+        XCTAssertTrue(AttachmentSection.acceptsThumbnail(photo, data: photoData, detail: detail, cancelled: false), "前提: 今の詳細で、鍵が無く、写真がある")
+        XCTAssertFalse(AttachmentSection.acceptsThumbnail(photo, data: photoData, detail: detail, cancelled: true), "取り消されたら載せない")
+        XCTAssertFalse(AttachmentSection.acceptsThumbnail(UUID(), data: photoData, detail: detail, cancelled: false), "写真が無い（別の id）なら載せない")
+        XCTAssertFalse(AttachmentSection.acceptsThumbnail(photo, data: Data([0, 1, 2]), detail: detail, cancelled: false), "同じ id でも中身が違えば載せない")
         detail.removeAttachment(id: photo)
-        XCTAssertFalse(AttachmentSection.acceptsThumbnail(photo, detail: detail, cancelled: false), "外した写真は載せない")
+        XCTAssertFalse(AttachmentSection.acceptsThumbnail(photo, data: photoData, detail: detail, cancelled: false), "外した写真は載せない")
         app.answers.setDraft(Draft(images: [realPNG(2)]), for: id)
-        let kept = try XCTUnwrap(detail.attachments.first).id
+        let keptFirst = try XCTUnwrap(detail.attachments.first)
+        let kept = keptFirst.id
         panel.open(id: app.store.items[1].id)
         XCTAssertFalse(detail.isCurrent, "前提: 別の判断待ちを開いた")
-        XCTAssertFalse(AttachmentSection.acceptsThumbnail(kept, detail: detail, cancelled: false), "今の詳細でなければ載せない")
+        XCTAssertFalse(AttachmentSection.acceptsThumbnail(kept, data: keptFirst.data, detail: detail, cancelled: false), "今の詳細でなければ載せない")
     }
 
     func testAThumbnailIsNotAcceptedWhileTheQuestionIsLocked() async throws {
@@ -2522,12 +2549,13 @@ import IkesuFeatures
         app.answers.setDraft(Draft(images: [realPNG(1)]), for: id)
         panel.open(id: id)
         let detail = try XCTUnwrap(panel.detail)
-        let photo = try XCTUnwrap(detail.attachments.first).id
-        XCTAssertTrue(AttachmentSection.acceptsThumbnail(photo, detail: detail, cancelled: false), "前提: 鍵が無い時は載せる")
+        let first = try XCTUnwrap(detail.attachments.first)
+        let photo = first.id
+        XCTAssertTrue(AttachmentSection.acceptsThumbnail(photo, data: first.data, detail: detail, cancelled: false), "前提: 鍵が無い時は載せる")
         link.emit(.message(jmsg("snapshot", ["decisions": .array([decisionItem("d0", locked: true)])])))
         let lockedNow = await settle { detail.locked }
         XCTAssertTrue(lockedNow, "前提: 鍵が掛かった")
-        XCTAssertFalse(AttachmentSection.acceptsThumbnail(photo, detail: detail, cancelled: false), "鍵が掛かったら載せない")
+        XCTAssertFalse(AttachmentSection.acceptsThumbnail(photo, data: first.data, detail: detail, cancelled: false), "鍵が掛かったら載せない")
     }
 
     /// 6秒ほど: 幅2つ × 大きさ3つの組ごとに、変えた後で行の位置が落ち着くまで待つ（待つ処理は状態を見て抜ける。決まった時間は待たない）
@@ -3110,14 +3138,65 @@ import IkesuFeatures
         XCTAssertGreaterThanOrEqual(narrow.width, 100, "一番広い部品（100）より狭い幅を、親へ報告しない（返った幅 \(narrow.width)）")
     }
 
+    // MARK: 10分後（番号 7）。長い知らせは、3つのボタンと重ならない（V5）
+
+    /// V5: 予約できた・断られた、の長い知らせを、狭い幅と広い幅で出しても、3つのボタンと重ならない（固定している時も、末尾まで送った時も）
+    func testV5LongReminderToastDoesNotCoverTheThreeButtons() async throws {
+        let texts = ["10分後（14:32）に、この端末で知らせます。時刻を押すと取り消せます\n通知の要約がオンなので、遅れる事があります",
+                     "通知が許可されていません。設定アプリの「通知」→「ikesu」で許可してください"]
+        for (width, compact) in [(CGFloat(375), true), (CGFloat(700), false)] {
+            // 広い幅は、画面がその幅のある端末（iPad）でだけ作れる。iPhone では狭い幅だけを見る（E16 と同じ決まり）
+            try XCTSkipUnless(width <= UIScreen.main.bounds.width, "この端末は、広い幅（\(Int(width))）を作れない")
+            for text in texts {
+                let (rig, panel, voice) = try await overlapFixture()
+                let app = rig.app
+                app.setDecisionsShown(true)
+                ScreenModel(app: app).panelLayoutChanged(shown: true, compactWidth: compact)
+                app.showToast(text)
+                let box = HeightBox(height: 800)
+                let window = try mountForTest(HeightHost(box: box, width: width,
+                    content: DecisionsPanel(app: app, panel: panel, voice: voice)
+                        .modifier(OverlayPresenter(app: app, viewer: rig.viewer, host: compact ? .panel : .root))))
+                defer { window.isHidden = true }
+                _ = await testMarkAppears("mark.screen.toast", in: window)
+                /// 3つのボタンの枠と、知らせの枠（窓の座標）
+                func buttons() -> [CGRect] {
+                    ["mark.decisions.answer", "mark.decisions.later", "mark.decisions.remind"].compactMap { id in
+                        findMarks(id, in: window).first.map { $0.convert($0.bounds, to: window) }
+                    }
+                }
+                func toast() -> CGRect? { findMarks("mark.screen.toast", in: window).first.map { $0.convert($0.bounds, to: window) } }
+                func overlaps() -> Bool {
+                    guard let t = toast() else { return true }
+                    return buttons().contains { t.intersects($0) }
+                }
+                let label = "幅\(Int(width))・\(text.prefix(6))"
+                let pinnedReady = await settle { buttons().count == 3 && toast() != nil }
+                XCTAssertTrue(pinnedReady, "\(label): 固定している時: ボタン3つと知らせが出ている")
+                XCTAssertFalse(overlaps(), "\(label): 固定: 知らせがボタンと重ならない（知らせ \(String(describing: toast()))・ボタン \(buttons())）")
+                // 固定しない（高さを下げ、末尾まで送る）: ボタンは本文の中にあり、知らせと重ならない
+                box.height = 300
+                let unpinnedReady = await settle { buttons().count == 3 && toast() != nil && framesOf("mark.decisions.summary", in: window).isEmpty }
+                XCTAssertTrue(unpinnedReady, "\(label): 固定しない時: ボタン3つと知らせが出ている")
+                await scrollDetailToEnd("mark.decisions.remind", in: window)
+                let clear = await settle { !overlaps() }
+                XCTAssertTrue(clear, "\(label): 固定しない・末尾: 知らせがボタンと重ならない（知らせ \(String(describing: toast()))・ボタン \(buttons())）")
+            }
+        }
+    }
 }
 
 /// 縮小の作り物: 試験が、終わる時を決める（hold で止め、release で進める）。作った画像の印を、データごとに覚える。作った画像は試験の間ずっと持つ（印の番号が、解放の後に再利用されないように）
+/// 縮小を作れない（壊れた画像と同じ）作り物
+struct UnreadableThumbnails: ThumbnailMaking {
+    func make(_ data: Data) async -> CGImage? { nil }
+}
+
 actor ThumbnailGate: ThumbnailMaking {
     private var held: Set<Data> = []
     private var waiting: [Data: [CheckedContinuation<Void, Never>]] = [:]
     private var tags: [Data: String] = [:]
-    private var made: [UIImage] = []
+    private var made: [CGImage] = []
 
     func hold(_ data: Data) { held.insert(data) }
 
@@ -3132,12 +3211,12 @@ actor ThumbnailGate: ThumbnailMaking {
     }
 
     /// 縮小を返す（ThumbnailMaking）。待つ物なら、解放されるまで止まる。返す画像は、呼ぶたびに新しい物
-    func make(_ data: Data) async -> UIImage? {
+    func make(_ data: Data) async -> CGImage? {
         await wait(data)
         let image = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { ctx in
             UIColor.systemTeal.setFill()
             ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
-        }
+        }.cgImage!
         made.append(image)
         tags[data] = "\(ObjectIdentifier(image))"
         return image
@@ -3163,6 +3242,7 @@ actor ThumbnailGate: ThumbnailMaking {
         }
         return nil
     }
+
 }
 
 /// 高さを試験の側から変えられる箱（固定の境界の試験で、高さを替える）
