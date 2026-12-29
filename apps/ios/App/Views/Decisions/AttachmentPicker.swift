@@ -142,6 +142,8 @@ struct AttachmentSection: View {
         guard thumbnails[item.id] == nil else { return }
         guard let image = await thumbnailMaker.make(item.data) else { return }
         guard Self.acceptsThumbnail(item.id, detail: detail, cancelled: Task.isCancelled) else { return }
+        // 同じ id の今の中身が、縮小に使ったデータと同じ時だけ（id は画像を替えると変わるので、普通は同じ。念のため中身も見る）
+        guard detail.attachments.first(where: { $0.id == item.id })?.data == item.data else { return }
         thumbnails[item.id] = image
     }
 
