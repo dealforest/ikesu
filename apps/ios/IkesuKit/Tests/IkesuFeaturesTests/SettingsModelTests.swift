@@ -374,6 +374,20 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertNil(r.settings.removal)
     }
 
+    /// PC の一覧を開いた時に、前の保存の文を消す（開いてからの失敗だけを出す）。一覧は変えない
+    @MainActor func testClearErrorDropsTheSaveMessageAndKeepsRows() {
+        let r = Rig()
+        r.settings.pasted(linkJSON())
+        r.settings.confirmPasted()
+        r.w.machines.setFails(save: true)
+        r.settings.askRemove(id: r.settings.rows[0].id)
+        r.settings.confirmRemove()
+        XCTAssertNotNil(r.settings.error, "前提: 保存の文が出ている")
+        r.settings.clearError()
+        XCTAssertNil(r.settings.error, "文が消える")
+        XCTAssertEqual(r.settings.rows.count, 1, "一覧は変わらない")
+    }
+
     /// 片付け（③ = .all）: 貼った文字・確認・外すの確認を消す。①②では、どれも残る
     @MainActor func testSweepAllClearsPasteButScopedSweepsKeepIt() {
         let r = Rig()

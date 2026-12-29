@@ -27,16 +27,21 @@ final class S15SettingsTests: E2ECase {
         openDecision(app, title: "S15 A の見出し", marker: "ikesu-s15-a")
         closePanel(app)
 
-        // 2: 設定を開き、B の「外す」→「やめる」（何も変わらない）→「外す」→「外す」（一覧から消える）
+        // 2: 設定を開き、B を左へはじいて「外す」→「やめる」（何も変わらない）→もう一度はじいて「外す」→「外す」（一覧から消える）
         openSettings(app)
-        let deleteB = app.descendants(matching: .any)["settings.delete.B"]
-        scrollInto(deleteB, app)
-        deleteB.tap()
+        let rowB = app.descendants(matching: .any)["settings.machine.B"]
+        scrollInto(rowB, app)
+        let swipeB = revealSwipeDelete(app, row: settingsRowCell(app, "B"), swipeID: "settings.swipeDelete.B")
+        XCTAssertTrue(swipeB.isHittable, "はじきで「外す」（settings.swipeDelete.B）が出ない")
+        swipeB.tap()
         XCTAssertTrue(app.alerts.staticTexts["B を外しますか？"].firstMatch.waitForExistence(timeout: 10), "「B を外しますか？」の確認が出ない")
         app.alerts.buttons["やめる"].firstMatch.tap()
         XCTAssertTrue(waitUntil(within: 10) { !app.alerts.firstMatch.exists }, "「やめる」で確認が閉じない")
         XCTAssertTrue(app.descendants(matching: .any)["settings.machine.B"].exists, "「やめる」で B が消えた")
-        deleteB.tap()
+        closeSwipe(app)   // はじきを閉じてから、もう一度はじく
+        let swipeB2 = revealSwipeDelete(app, row: settingsRowCell(app, "B"), swipeID: "settings.swipeDelete.B")
+        XCTAssertTrue(swipeB2.isHittable, "もう一度のはじきで「外す」が出ない")
+        swipeB2.tap()
         XCTAssertTrue(app.alerts.staticTexts["B を外しますか？"].firstMatch.waitForExistence(timeout: 10), "2回目の確認が出ない")
         app.alerts.buttons["外す"].firstMatch.tap()
         let rowA = app.descendants(matching: .any)["settings.machine.A"]
@@ -226,13 +231,8 @@ final class S15SettingsTests: E2ECase {
         XCTAssertEqual(app.descendants(matching: .any)["settings.close"].label, "閉じる", "閉じるの読み上げの名前が「閉じる」でない")
         let rowA = app.descendants(matching: .any)["settings.machine.A"]
         scrollInto(rowA, app)
-        // 普通の大きさ: 「外す」は指紋の右にあり、押せる大きさが 44pt 以上
-        let fingerprintA = app.descendants(matching: .any)["settings.machine.fingerprint.A"]
-        let deleteA = app.descendants(matching: .any)["settings.delete.A"]
-        XCTAssertTrue(deleteA.waitForExistence(timeout: 10), "行の「外す」（settings.delete.A）が無い")
-        XCTAssertGreaterThan(deleteA.frame.minX, fingerprintA.frame.maxX, "「外す」が指紋の右に無い")
-        XCTAssertGreaterThanOrEqual(deleteA.frame.width, 44, "「外す」の幅が 44pt より小さい")
-        XCTAssertGreaterThanOrEqual(deleteA.frame.height, 44, "「外す」の高さが 44pt より小さい")
+        // 普通の大きさ: 行に「外す」のボタンは無い（外すのは、はじいた時に出る「外す」だけ）
+        XCTAssertFalse(app.descendants(matching: .any)["settings.delete.A"].exists, "行に「外す」のボタン（settings.delete.A）が残っている")
         // 行の文を触っても、確認は出ない
         rowA.tap()
         XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 3), "PC の名前を触っただけで、外すの確認が出た")
@@ -249,6 +249,8 @@ final class S15SettingsTests: E2ECase {
         // はじきで出た「外す」→ 確認 →「やめる」で、A は残る
         let swipeA = app.descendants(matching: .any)["settings.swipeDelete.A"]
         XCTAssertTrue(waitHittable(swipeA, timeout: 10), "はじきで「外す」（settings.swipeDelete.A）が出ない")
+        XCTAssertGreaterThanOrEqual(swipeA.frame.width, 44, "はじきの「外す」の幅が 44pt より小さい")
+        XCTAssertGreaterThanOrEqual(swipeA.frame.height, 44, "はじきの「外す」の高さが 44pt より小さい")
         swipeA.tap()
         XCTAssertTrue(app.alerts.staticTexts["A を外しますか？"].firstMatch.waitForExistence(timeout: 10), "はじきの「外す」で確認が出ない")
         app.alerts.buttons["やめる"].firstMatch.tap()
@@ -281,10 +283,189 @@ final class S15SettingsTests: E2ECase {
         let rowA = app.descendants(matching: .any)["settings.machine.A"]
         scrollInto(rowA, app)
         let fingerprintA = app.descendants(matching: .any)["settings.machine.fingerprint.A"]
-        let deleteA = app.descendants(matching: .any)["settings.delete.A"]
-        XCTAssertTrue(deleteA.waitForExistence(timeout: 10), "行の「外す」（settings.delete.A）が無い")
-        XCTAssertGreaterThanOrEqual(deleteA.frame.minY, fingerprintA.frame.maxY, "大きい文字で「外す」が指紋の下に無い")
         XCTAssertEqual(fingerprintA.label.filter { $0 == ":" }.count, 7, "指紋が全部出ていない: \(fingerprintA.label)")
+        // 大きい文字でも、はじきの「外す」から確認まで行ける（行に「外す」のボタンは無い）
+        let swipeA = revealSwipeDelete(app, row: settingsRowCell(app, "A"), swipeID: "settings.swipeDelete.A")
+        XCTAssertTrue(swipeA.isHittable, "大きい文字で、はじきの「外す」（settings.swipeDelete.A）が出ない")
+        swipeA.tap()
+        XCTAssertTrue(app.alerts.staticTexts["A を外しますか？"].firstMatch.waitForExistence(timeout: 10), "大きい文字で、はじきの「外す」から確認が出ない")
+        app.alerts.buttons["やめる"].firstMatch.tap()
+    }
+
+    /// PC の画面の一覧（切り替えの一覧）で、B を左へはじいて外す。確認の「やめる」では残り、確認の「外す」で一覧から消え、一覧は開いたまま（保存の文は出ない）
+    func testS15ListSwipeRemoveKeepsTheListOpen() throws {
+        let f = fixtures
+        try f.resetHost()
+        try f.setBiometry(.approve)
+        let app = f.launchFresh()
+        try f.registerAandB(app: app)
+        waitForScreenReady(app)
+        let machine = app.descendants(matching: .any)["screen.machine"]
+        XCTAssertTrue(waitHittable(machine, timeout: 10), "PC 名（screen.machine）が押せない")
+        machine.tap()
+        let rowB = app.descendants(matching: .any)["screen.machine.B"]
+        XCTAssertTrue(waitHittable(rowB, timeout: 10), "切り替えの一覧に B が出ない")
+        let swipeB = revealSwipeDelete(app, row: rowB, swipeID: "screen.machine.swipeDelete.B")
+        XCTAssertTrue(swipeB.isHittable, "一覧のはじきで「外す」（screen.machine.swipeDelete.B）が出ない")
+        swipeB.tap()
+        XCTAssertTrue(app.alerts.staticTexts["B を外しますか？"].firstMatch.waitForExistence(timeout: 10), "一覧のはじきの「外す」で確認が出ない")
+        app.alerts.buttons["やめる"].firstMatch.tap()
+        XCTAssertTrue(waitUntil(within: 10) { !app.alerts.firstMatch.exists }, "「やめる」で確認が閉じない")
+        XCTAssertTrue(rowB.exists, "「やめる」で B が一覧から消えた")
+        closeSwipe(app)   // はじきを閉じてから、もう一度はじく（一覧の行は、タップすると PC を替えるので閉じるのにタップしない）
+        let swipeB2 = revealSwipeDelete(app, row: rowB, swipeID: "screen.machine.swipeDelete.B")
+        XCTAssertTrue(swipeB2.isHittable, "もう一度のはじきで「外す」が出ない")
+        swipeB2.tap()
+        XCTAssertTrue(app.alerts.staticTexts["B を外しますか？"].firstMatch.waitForExistence(timeout: 10), "2回目の確認が出ない")
+        app.alerts.buttons["外す"].firstMatch.tap()
+        XCTAssertTrue(waitUntil(within: 10) { !app.descendants(matching: .any)["screen.machine.B"].exists },
+                      "確認の「外す」で、B が一覧から消えない")
+        // 一覧は開いたまま（閉じる・A の行が残る）。保存の失敗の文は出ない
+        XCTAssertTrue(app.descendants(matching: .any)["screen.machines.close"].isHittable, "外した後に、一覧が閉じた")
+        XCTAssertTrue(app.descendants(matching: .any)["screen.machine.A"].exists, "外した後に、A の行が無い")
+        XCTAssertFalse(app.staticTexts["PC の一覧を保存できませんでした。もう一度試してください"].exists, "保存の失敗の文が出た")
+    }
+
+    /// PC の一覧で、行を長押しして入れ替える。保存を見る: 入れ替えた順番は、アプリを開き直しても残る（一番上の PC が、起動の時に選ばれる）。
+    /// 順番: (1) B を A の上へ → 一覧は開いたまま、今見ている PC は A のまま。(2) 閉じて、開き直す → 上は B、一覧は B・A。
+    /// (3) 上の B を A の下へ → 一覧は開いたまま、A・B。(4) 歯車の端（中心から 18pt 外）を押しても設定が開く。
+    func testS15ListReorderKeepsTheCurrentPC() throws {
+        let f = fixtures
+        try f.resetHost()
+        try f.setBiometry(.approve)
+        let first = f.launchFresh()
+        try f.registerAandB(app: first)
+        waitForScreenReady(first)
+        let machine = first.descendants(matching: .any)["screen.machine"]
+        XCTAssertTrue(waitHittable(machine, timeout: 10), "PC 名（screen.machine）が押せない")
+        machine.tap()
+        let rowA = first.descendants(matching: .any)["screen.machine.A"]
+        let rowB = first.descendants(matching: .any)["screen.machine.B"]
+        XCTAssertTrue(waitHittable(rowB, timeout: 10), "切り替えの一覧に B が出ない")
+        XCTAssertLessThan(rowA.frame.minY, rowB.frame.minY, "前提: 最初は A が上")
+
+        // (1) B を長押しして A の上へ。一覧は開いたまま、今見ている PC は A のまま
+        rowB.press(forDuration: 1.0, thenDragTo: rowA)
+        XCTAssertTrue(waitUntil(within: 10) { rowB.frame.minY < rowA.frame.minY }, "長押しして動かすと、B が A より上に替わらない")
+        XCTAssertTrue(first.descendants(matching: .any)["screen.machines.close"].isHittable, "動かした後に、一覧が閉じた")
+        XCTAssertEqual(machine.label.filter { $0 != " " }, "A▾", "並べ替えで、今見ている PC が替わった: \(machine.label)")
+
+        // (2) 閉じて、アプリを開き直す。一番上の B が最初に選ばれ、一覧も保存のとおり B・A
+        first.buttons["screen.machines.close"].tap()
+        XCTAssertTrue(waitHittable(machine, timeout: 10), "一覧を閉じた後に、PC 名が出ない")
+        first.terminate()
+        let app = XCUIApplication()
+        app.launchEnvironment["IKESU_HOOK_DIR"] = f.hooksDirectory.path
+        app.launch()
+        waitForScreenReady(app)
+        let machine2 = app.descendants(matching: .any)["screen.machine"]
+        XCTAssertTrue(waitHittable(machine2, timeout: 10), "開き直した後に、PC 名が押せない")
+        XCTAssertEqual(machine2.label.filter { $0 != " " }, "B▾", "起動し直すと、一番上の B が選ばれない（保存が残っていない）: \(machine2.label)")
+        machine2.tap()
+        let rowA2 = app.descendants(matching: .any)["screen.machine.A"]
+        let rowB2 = app.descendants(matching: .any)["screen.machine.B"]
+        XCTAssertTrue(waitHittable(rowB2, timeout: 10), "開き直した後の一覧に B が出ない")
+        XCTAssertLessThan(rowB2.frame.minY, rowA2.frame.minY, "開き直すと、保存のとおり B が上")
+
+        // (3) 上の行 B を A の下へ。一覧は開いたまま、A・B
+        rowB2.press(forDuration: 1.0, thenDragTo: rowA2)
+        XCTAssertTrue(waitUntil(within: 10) { rowA2.frame.minY < rowB2.frame.minY }, "上の行を下へ動かすと、A が上へ戻らない")
+        XCTAssertTrue(app.descendants(matching: .any)["screen.machines.close"].isHittable, "下へ動かした後に、一覧が閉じた")
+
+        // (4) 歯車は、丸の端の方（中心から 18pt 外）を押しても開く
+        let gear = app.descendants(matching: .any)["screen.settings"]
+        XCTAssertTrue(waitHittable(gear, timeout: 10), "歯車が押せない")
+        let w = gear.frame.width
+        gear.coordinate(withNormalizedOffset: CGVector(dx: (w / 2 + 18) / w, dy: 0.5)).tap()
+        XCTAssertTrue(waitHittable(app.descendants(matching: .any)["settings.close"], timeout: 10), "中心から18pt外を押しても、設定が開かない")
+    }
+
+    /// 並べ替えの保存に失敗したら、行は元の上下に戻り、失敗の文が出る。起動し直しても、保存された順番（A が上）のまま
+    func testS15ListReorderSaveFailureRestoresTheRows() throws {
+        let f = fixtures
+        try f.resetHost()
+        try f.setBiometry(.approve)
+        let first = f.launchFresh()
+        try f.registerAandB(app: first)
+        waitForScreenReady(first)
+        let machine = first.descendants(matching: .any)["screen.machine"]
+        XCTAssertTrue(waitHittable(machine, timeout: 10), "PC 名（screen.machine）が押せない")
+        machine.tap()
+        let rowA = first.descendants(matching: .any)["screen.machine.A"]
+        let rowB = first.descendants(matching: .any)["screen.machine.B"]
+        XCTAssertTrue(waitHittable(rowB, timeout: 10), "切り替えの一覧に B が出ない")
+        XCTAssertLessThan(rowA.frame.minY, rowB.frame.minY, "前提: 最初は A が上")
+
+        // 保存を失敗させる（受け渡しのフォルダに印を置く。試験用ビルドだけの入口）
+        let flag = f.hooksDirectory.appendingPathComponent("machines.save.fail")
+        try "1".write(to: flag, atomically: true, encoding: .utf8)
+        rowB.press(forDuration: 1.0, thenDragTo: rowA)
+        let failure = first.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "一覧を保存できませんでした")).firstMatch
+        XCTAssertTrue(waitUntil(within: 15) { failure.exists }, "保存に失敗しても、失敗の文が出ない")
+        Thread.sleep(forTimeInterval: 1.5)   // 並べ替えの動きが落ち着くのを待つ（見た目が元に戻るまで）
+        XCTAssertLessThan(rowA.frame.minY, rowB.frame.minY, "保存に失敗したのに、行の上下が動いたまま（元に戻らない）")
+        XCTAssertTrue(first.descendants(matching: .any)["screen.machines.close"].isHittable, "失敗の後も、一覧が開いたまま")
+
+        // 印を外して閉じ、起動し直す。保存された順番（A が上）のまま
+        try FileManager.default.removeItem(at: flag)
+        first.buttons["screen.machines.close"].tap()
+        XCTAssertTrue(waitHittable(machine, timeout: 10), "一覧を閉じた後に、PC 名が出ない")
+        first.terminate()
+        let app = XCUIApplication()
+        app.launchEnvironment["IKESU_HOOK_DIR"] = f.hooksDirectory.path
+        app.launch()
+        waitForScreenReady(app)
+        let machine2 = app.descendants(matching: .any)["screen.machine"]
+        XCTAssertTrue(waitHittable(machine2, timeout: 10), "開き直した後に、PC 名が押せない")
+        XCTAssertEqual(machine2.label.filter { $0 != " " }, "A▾", "保存は変わっていない（一番上の A が選ばれる）: \(machine2.label)")
+    }
+
+    /// 切り替えの確かめが出ている間: A をはじくと、外すの確認の題は「A を外しますか？」（やめる で残る）。行を長押しして動かしても、順番は変わらない
+    /// 順番: 並べ替えで B・A（見ているのは A）→ 閉じて下書きを打つ → B を押して確かめを出す → その下の A をはじく → やめる → 長押しで A を B の上へ動かしても、B・A のまま
+    func testS15SwitchConfirmKeepsSwipeAskingAndBlocksReorder() throws {
+        let f = fixtures
+        try f.resetHost()
+        try f.setBiometry(.approve)
+        let app = f.launchFresh()
+        try f.registerAandB(app: app)
+        waitForScreenReady(app)
+        let machine = app.descendants(matching: .any)["screen.machine"]
+        XCTAssertTrue(waitHittable(machine, timeout: 10), "PC 名（screen.machine）が押せない")
+        machine.tap()
+        XCTAssertTrue(waitHittable(app.descendants(matching: .any)["screen.machine.B"], timeout: 10), "一覧に B が出ない")
+        // 並べ替えで B を A の上へ（見ているのは A のまま）
+        app.descendants(matching: .any)["screen.machine.B"].press(forDuration: 1.0, thenDragTo: app.descendants(matching: .any)["screen.machine.A"])
+        XCTAssertTrue(waitUntil(within: 10) { app.descendants(matching: .any)["screen.machine.B"].frame.minY < app.descendants(matching: .any)["screen.machine.A"].frame.minY }, "前提: B を A の上へ動かせない")
+        app.descendants(matching: .any)["screen.machines.close"].tap()
+        XCTAssertTrue(waitHittable(machine, timeout: 10), "一覧を閉じた後に、PC 名が出ない")
+        // 下書きを打つ（送っていない文字がある時に、別の PC へ替えようとすると確かめが出る）
+        let input = app.descendants(matching: .any)["screen.input"]
+        XCTAssertTrue(waitHittable(input, timeout: 10), "入力欄が押せない")
+        input.tap()
+        input.typeText("x")
+        machine.tap()
+        let rowB = app.descendants(matching: .any)["screen.machine.B"]
+        let rowA = app.descendants(matching: .any)["screen.machine.A"]
+        XCTAssertTrue(waitHittable(rowB, timeout: 10), "一覧に B が出ない（2回目）")
+        // B を押す → 確かめが出る（B の下に、文・切り替える・やめる）
+        rowB.tap()
+        let confirm = app.descendants(matching: .any)["screen.machines.confirm"]
+        XCTAssertTrue(waitHittable(confirm, timeout: 10), "下書きがあるのに、確かめが出ない")
+        // その下の A をはじく → 外すの確認の題は「A を外しますか？」
+        let swipeA = revealSwipeDelete(app, row: rowA, swipeID: "screen.machine.swipeDelete.A")
+        XCTAssertTrue(waitHittable(swipeA, timeout: 10), "確かめの下の A を、はじいても「外す」が出ない")
+        swipeA.tap()
+        XCTAssertTrue(app.alerts.staticTexts["A を外しますか？"].firstMatch.waitForExistence(timeout: 10), "確かめの間にはじくと、「A を外しますか？」が出ない")
+        app.alerts.buttons["やめる"].firstMatch.tap()
+        XCTAssertTrue(waitUntil(within: 10) { !app.alerts.firstMatch.exists }, "「やめる」で確認が閉じない")
+        XCTAssertTrue(app.descendants(matching: .any)["screen.machine.A"].exists, "「やめる」で A が消えた")
+        XCTAssertTrue(confirm.exists, "はじいた後も、確かめが残っていない")
+        // 確かめの間は、行を長押しして動かしても順番は変わらない（A を B の上へ）
+        let a = app.descendants(matching: .any)["screen.machine.A"]
+        let b = app.descendants(matching: .any)["screen.machine.B"]
+        a.press(forDuration: 1.0, thenDragTo: b)
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertLessThan(b.frame.minY, a.frame.minY, "確かめの間に動いて、順番が変わった（B・A のまま）")
     }
 
     /// 一覧の中の物を見えるまで送る（UITests/Shared の関数だけを使う）

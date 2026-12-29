@@ -76,10 +76,11 @@ final class S01PairingTests: E2ECase {
         settings.tap()
         XCTAssertTrue(waitSettingsOpen(app), "設定が開かない")
         let row = element(app, "settings.machine.A")
-        let delete = element(app, "settings.delete.A")
         XCTAssertTrue(scrollIntoView(row, in: app, upFirst: true), "設定の一覧に、登録した A（settings.machine.A）が出ない")
         XCTAssertTrue(row.label.contains("A"), "行の名前が A でない: \(row.label)")
-        XCTAssertTrue(scrollIntoView(delete, in: app), "A の削除の入口（settings.delete.A）が押せない")
+        // 外す入口は、行を左へはじいて出る「外す」（押さない。押すと確認が出る）
+        let swipe = revealSwipeDelete(app, row: settingsRowCell(app, "A"), swipeID: "settings.swipeDelete.A")
+        XCTAssertTrue(swipe.isHittable, "A の削除の入口（はじきで出る settings.swipeDelete.A）が押せない")
 
         // bridge の側: 登録した端末が、ちょうど1件だけ、登録の結果の ID で出ている（0件の「登録済みの端末はありません」は通さない）
         let devices = try fixtures.bridge.run(["devices", "A"])

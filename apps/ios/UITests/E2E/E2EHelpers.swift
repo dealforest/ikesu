@@ -20,6 +20,27 @@ func anyOption(_ app: XCUIApplication) -> XCUIElement {
     app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "decisions.option.")).firstMatch
 }
 
+/// 行を左へはじいて、出た「外す」（swipeID の要素）を出す。行の中の、右の端から左へ引く（全幅のはじき）。押せるかは、呼ぶ側が見る
+/// 要素の出る・押せるを待つのは waitHittable（上限は秒数で止める）。はじく前に、行が開いていれば、呼ぶ側が一度タップして閉じる
+func revealSwipeDelete(_ app: XCUIApplication, row: XCUIElement, swipeID: String) -> XCUIElement {
+    row.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
+        .press(forDuration: 0.1, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)))
+    let swipe = element(app, swipeID)
+    _ = waitHittable(swipe, timeout: 10)
+    return swipe
+}
+
+/// 設定の PC の行（セル）。はじくのは、セルの全幅で（名前の文字だけの幅では、横へ引けない）
+func settingsRowCell(_ app: XCUIApplication, _ name: String) -> XCUIElement {
+    app.cells.containing(.any, identifier: "settings.machine.\(name)").firstMatch
+}
+
+/// はじいて出ている「外す」を閉じる。開いた行の外（ナビゲーションの帯の中央）を押すと、表が開いた行を閉じる。
+/// 行そのものを引き戻すと、開いた行は画面の外へずれていて、引く所が無いことがあるので使わない。一覧の行は、押すと PC を替えるので、閉じるのに行は押さない
+func closeSwipe(_ app: XCUIApplication) {
+    app.navigationBars.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+}
+
 /// 押せる（前に出ていて isHittable）まで、状態を見て待つ
 func waitHittable(_ element: XCUIElement, timeout: TimeInterval = 15) -> Bool {
     let predicate = NSPredicate(format: "exists == true AND isHittable == true")

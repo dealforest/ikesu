@@ -91,12 +91,7 @@ struct SettingsView: View {
         // 登録の途中（PC の確認・6桁・貼り付けの照合）は、払っても閉じない
         .interactiveDismissDisabled(pairing.inProgress || isConfirmingPaste)
         .onDisappear { settings.cancelRegenerate() }   // 閉じた後に、確認の印を残さない（次に開いた時に出てしまう）
-        .alert(settings.removal?.title ?? "", isPresented: .presented({ settings.removal != nil }, closed: { settings.cancelRemove() })) {
-            Button("外す", role: .destructive) { settings.confirmRemove() }
-            Button("やめる", role: .cancel) { settings.cancelRemove() }
-        } message: {
-            Text(settings.removal?.message ?? "")
-        }
+        .removalAlert(settings)
         .alert("この端末の鍵を作り直しますか？", isPresented: .presented({ settings.confirmsRegenerate }, closed: { settings.cancelRegenerate() })) {
             Button("作り直す", role: .destructive) { settings.confirmRegenerate() }
             Button("やめる", role: .cancel) { settings.cancelRegenerate() }
@@ -113,8 +108,16 @@ struct SettingsView: View {
             if let error = settings.error {
                 Section { Text(error).foregroundStyle(Color.danger) }
             }
-            Section("PC") {
+            Section {
                 MachineListView(settings: settings)
+            } header: {
+                Text("PC")
+            } footer: {
+                // 外し方は、はじきだけ（「外す」のボタンは無い）。PC が無い時は出さない
+                if !settings.rows.isEmpty {
+                    Text("PC の行を左へはじくと外せます。")
+                        .background(TestMark(id: "mark.settings.machines.hint"))
+                }
             }
             Section("PC を追加") {
                 Text("中継の設定が済んだ PC のターミナルで次を実行し、出た QR を読んでください。")

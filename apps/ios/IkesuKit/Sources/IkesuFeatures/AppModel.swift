@@ -134,7 +134,25 @@ import IkesuLink
     public func addMachine(_ m: Machine) throws { try forget(machineIds: [], adding: m) }
     public func removeMachine(id: String) throws { try forget(machineIds: [id], adding: nil) }
 
-    /// internal。**登録の一覧を変える、ただ1つの道**（設計 7.6「PC を消す・置き換える」）。(1) 置き換え後の一覧を作る。(2) 保存する（1回だけ。投げたら、ここで投げて何も変えない）。
+    /// PC の並び順だけを替える（一覧の長押しでの移動・支援機能の「上へ／下へ」）。登録の中身は変えない（足す・消す・置き換えは forget だけ）。
+    /// 一覧をまだ読めていない間は何もしない。順番が変わらない時は保存しない。保存できたら一覧と接続の一覧を替える。今見ている PC・つながり・下書き・送信待ち・判断待ちは変えない。
+    /// 保存に失敗したら投げる（何も変えない）。
+    public func moveMachines(fromOffsets: IndexSet, toOffset: Int) throws {
+        guard !machinesUnread else { return }
+        let n = machines.count
+        guard !fromOffsets.isEmpty, fromOffsets.allSatisfy({ $0 >= 0 && $0 < n }), (0...n).contains(toOffset) else { return }
+        // 並べ替え（SwiftUI の move と同じ決まり: 動かす行を取り出し、挿入の位置より前の行・後の行の順に並べ直す）
+        let moving = fromOffsets.map { machines[$0] }
+        let before = machines.indices.filter { $0 < toOffset && !fromOffsets.contains($0) }.map { machines[$0] }
+        let after = machines.indices.filter { $0 >= toOffset && !fromOffsets.contains($0) }.map { machines[$0] }
+        let list = before + moving + after
+        guard list.map(\.id) != machines.map(\.id) else { return }
+        try deps.machines.save(list)   // 投げたら、ここで終わり（何も変えていない）
+        machines = list
+        connections.setMachines(list)
+    }
+
+    /// internal。**登録の一覧の中身（足す・消す・置き換え）を変える、ただ1つの道**（設計 7.6「PC を消す・置き換える」）。並べ替えは moveMachines（中身は変えない）。(1) 置き換え後の一覧を作る。(2) 保存する（1回だけ。投げたら、ここで投げて何も変えない）。
     /// 一覧をまだ読めていない間: 先に load() をやり直す。読めたら、その一覧を一時の値として持ち、(1) をその一覧から作り直す。読めなければ preserveUnreadable()（投げたら失敗）の後で保存する。
     /// 保存に成功して初めて、一覧・接続・「読めていない」の印・帯を変える。(3) 消える登録ごとに connections.lock(source:reason: .machineRemoved)。(4) machines を入れ替えて connections.setMachines。(5) 消えた登録の store.remove。(6) 今見ている PC を選び直す
     func forget(machineIds: [String], adding: Machine?) throws {

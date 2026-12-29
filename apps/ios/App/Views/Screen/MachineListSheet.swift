@@ -5,11 +5,13 @@ import IkesuFeatures
 /// screen.machineChoices を、上から順に並べる。行の文字（「（未接続）」を付けるか）と、今見ている PC かは、モデルが決める。押すと app.selectMachine(id:)。
 /// 判断待ちの件数は、行の右に小さく出す（読み上げには値として入れる。0件・未接続は出さない）。
 /// 打ちかけの文字か、端末への声が残っている時に別の PC を押すと、替えずに、その行の下に確かめを出す（U10）。
-/// 確かめの状態は、このシートの中だけ（閉じれば消える）。その下に、別の組で「設定」（台数に関係なく。0台でも。app.openSettings()）。閉じるは題の帯の閉じるボタン（app.setMachineListShown(false)）。
-/// 識別子: screen.machine.<name>・screen.settings・screen.machines.close（題の帯）・screen.machines.confirm・screen.machines.cancel
+/// 確かめの状態は、このシートの中だけ（閉じれば消える）。題の帯の右上に「設定」（歯車。台数に関係なく。0台でも。app.openSettings()）、左上に閉じる（app.setMachineListShown(false)）。
+/// PC の行は、左へはじくと「外す」が出る（確認は removalAlert。設定と同じモデルの removal）。開いている間の保存の失敗だけ、一覧の上に出す。
+/// 識別子: screen.machine.<name>・screen.machine.swipeDelete.<name>・screen.settings（題の帯の歯車）・screen.machines.close（題の帯）・screen.machines.confirm・screen.machines.cancel
 struct MachineListSheet: View {
     let app: AppModel
     let screen: ScreenModel
+    let settings: SettingsModel
     let input: InputLineModel
     let voice: VoiceModel
     @State private var pending: Pending?
@@ -45,10 +47,25 @@ struct MachineListSheet: View {
                         Button(role: .close) { app.setMachineListShown(false) }
                             .accessibilityIdentifier("screen.machines.close")
                     }
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            app.openSettings()
+                        } label: {
+                            Label("設定", systemImage: "gearshape")
+                        }
+                        .accessibilityIdentifier("screen.settings")
+                        .background(TestMark(id: "mark.screen.machines.settings"))
+                    }
                 }
         }
         .background(TestMark(id: "mark.screen.machines"))
-        .onAppear { startConfirmIfRequested() }
+        .removalAlert(settings)
+        // この一覧を開いてからの保存の失敗だけを出す（開く前に設定で出た文は、見せない）。閉じた時は、確認の印も残さない
+        .onAppear {
+            settings.clearError()
+            startConfirmIfRequested()   // 小さな一覧から、確かめの要る PC を選んで来た時
+        }
+        .onDisappear { settings.cancelRemove() }
         // 確かめの材料が替わった時は、確かめを今の材料に合わせる（成り立たなければ消す。文だけ替わったら、見せている文を新しい物にする）
         .onChange(of: input.text) { _, _ in refreshConfirm() }
         .onChange(of: voiceOnScreen) { _, _ in refreshConfirm() }
@@ -71,27 +88,41 @@ struct MachineListSheet: View {
     private var content: some View {
         ScrollViewReader { proxy in
             List {
-                if !screen.machineChoices.isEmpty {
+                if let error = settings.error {
+                    Section {
+                        Text(error)
+                            .foregroundStyle(Color.danger)
+                            .background(TestMark(id: "mark.screen.machines.error", text: error))
+                    }
+                }
+                if screen.machineChoices.isEmpty {
+                    Section {
+                        Text("まだ登録した PC はありません。")
+                            .foregroundStyle(.secondary)
+                            .background(TestMark(id: "mark.screen.machines.empty"))
+                    }
+                } else {
                     Section {
                         ForEach(screen.machineChoices) { machine in
                             row(machine)
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                    Button("外す") { settings.askRemove(id: machine.id) }
+                                        .tint(.red)
+                                        .accessibilityIdentifier("screen.machine.swipeDelete.\(machine.name)")
+                                }
+                                .moveDisabled(moveLocked)
                             if let p = pending, p.to == machine.id, confirmIsLive {
                                 confirmRows(p, proxy: proxy)
+                                    .moveDisabled(moveLocked)
                             }
                         }
+                        .onMove { from, to in settings.moveMachines(fromOffsets: from, toOffset: to) }
                     }
-                }
-                Section {
-                    Button {
-                        app.openSettings()
-                    } label: {
-                        Label("設定", systemImage: "gearshape")
-                    }
-                    .accessibilityIdentifier("screen.settings")
-                    .background(TestMark(id: "mark.screen.machines.row.settings"))
                 }
             }
             .contentMargins(.top, 8, for: .scrollContent)
+            // 最後の行の下にも余白を置く。設定の行が無くなったので、最後の PC の確かめの3行を窓の中へ送れるように（送る分が要る）
+            .contentMargins(.bottom, 72, for: .scrollContent)
             // 小さな一覧からの受け渡しの時だけ、その PC の行を上へ送る（行が窓の外で作られていなくても、送ると確かめの行が作られ、
             // 「やめる」の onAppear が最後に効く）。普通に押した時は送らない（「やめる」の行の onAppear の送りを、打ち消さないため）
             .onChange(of: handoffTo) { _, to in
@@ -103,6 +134,18 @@ struct MachineListSheet: View {
     }
 
     static let cancelID = "machines.cancel"
+
+    /// 並べ替えを止める時: PC が1台だけ、または切り替えの確かめが出ている間（確かめの3行も含めて、動かさない）
+    private var moveLocked: Bool {
+        screen.machineChoices.count < 2 || confirmIsLive
+    }
+
+    /// 支援機能の「上へ移動」「下へ移動」。端の行には出さない。動かした後は、読み上げの焦点をその行に残す
+    private func moveByAccessibility(_ machine: ScreenModel.MachineChoice, to offset: Int) {
+        guard let from = screen.machineChoices.firstIndex(where: { $0.id == machine.id }) else { return }
+        settings.moveMachines(fromOffsets: IndexSet(integer: from), toOffset: offset)
+        focus = .rowTarget(machine.id)
+    }
 
     /// 確かめが今も成り立つか: 見ている PC が押した時のまま・行き先が一覧にある・消える物がまだある
     private var confirmIsLive: Bool {
@@ -133,10 +176,20 @@ struct MachineListSheet: View {
             .contentShape(Rectangle())
         }
         .accessibilityLabel(machine.label)
-        .accessibilityValue(countText(machine) ?? "")
+        .accessibilityValue([countText(machine), machine.fingerprint.map { "指紋 \($0)" }].compactMap { $0 }.joined(separator: "、"))
         .accessibilityAddTraits(machine.isCurrent ? .isSelected : [])
         .accessibilityIdentifier("screen.machine.\(machine.name)")
         .accessibilityFocused($focus, equals: .rowTarget(machine.id))
+        .accessibilityActions {
+            if !moveLocked, let index = screen.machineChoices.firstIndex(where: { $0.id == machine.id }) {
+                if index > 0 {
+                    Button("上へ移動") { moveByAccessibility(machine, to: index - 1) }
+                }
+                if index < screen.machineChoices.count - 1 {
+                    Button("下へ移動") { moveByAccessibility(machine, to: index + 2) }
+                }
+            }
+        }
         .background(TestMark(id: "mark.screen.machines.row.\(machine.name)"))
         .id(machine.id)
     }
@@ -146,15 +199,25 @@ struct MachineListSheet: View {
         let layout = dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
-        layout {
-            Text(machine.label).foregroundStyle(Color.primary)
-                .background(TestMark(id: "mark.screen.machine.name", text: machine.name))
-            if let text = countText(machine) {
-                Text(text)
-                    .font(.footnote)
-                    .foregroundStyle(Color.secondary)   // ボタンの中では、.secondary は強調色を薄めた色になり、読めなくなるため（確かめの文と同じ灰色）
-                    .accessibilityHidden(true)   // 読み上げは、行の値（accessibilityValue）で言う
-                    .background(TestMark(id: "mark.screen.machine.count"))
+        VStack(alignment: .leading, spacing: 2) {
+            layout {
+                Text(machine.label).foregroundStyle(Color.primary)
+                    .background(TestMark(id: "mark.screen.machine.name", text: machine.name))
+                if let text = countText(machine) {
+                    Text(text)
+                        .font(.footnote)
+                        .foregroundStyle(Color.secondary)   // ボタンの中では、.secondary は強調色を薄めた色になり、読めなくなるため（確かめの文と同じ灰色）
+                        .accessibilityHidden(true)   // 読み上げは、行の値（accessibilityValue）で言う
+                        .background(TestMark(id: "mark.screen.machine.count"))
+                }
+            }
+            // 同じ名前の PC がほかにある時だけ、指紋を名前の下に出す（見分けるため）。読み上げは行の値で言う
+            if let fingerprint = machine.fingerprint {
+                Text(fingerprint)
+                    .font(.footnote.monospaced())
+                    .foregroundStyle(Color.secondary)
+                    .accessibilityHidden(true)
+                    .background(TestMark(id: "mark.screen.machine.fingerprint"))
             }
         }
     }

@@ -3,7 +3,11 @@ IkesuE2ETests.S11MachinesTests/testS11SwitchMachine	90	2台の登録（各約20�
 IkesuE2ETests.S15SettingsTests/testS15aDecisionsAndDeletion	180	2台の登録・外す・PC 一覧・期限まで見る窓（20秒）。実測 113〜125 秒（3回目は上限の3分を超えた）。
 IkesuE2ETests.S15SettingsTests/testS15bKeyRegenerationAndRefusal	180	1台の登録・鍵の作り直し・つなぎ直し・ベル・断られた鍵・閉じる。実測 98〜110 秒。
 IkesuE2ETests.S15SettingsTests/testS15SwipeRemoveAsksFirst	80	PC を1台登録し、全幅のはじき・はじきの「外す」・確認の「やめる」・もう一度の「外す」で消す。実測 53〜56 秒。
-IkesuE2ETests.S15SettingsTests/testS15RowLayoutAtLargeText	60	文字を大きくした時の行（「外す」を指紋の下に置き、指紋を全部出す）。実測 39 秒。
+IkesuE2ETests.S15SettingsTests/testS15RowLayoutAtLargeText	60	文字を大きくした時の行（指紋を全部出し、はじいて出る「外す」から確認まで行ける）。実測 39 秒。
+IkesuE2ETests.S15SettingsTests/testS15ListSwipeRemoveKeepsTheListOpen	120	PC を2台登録し、PC 名の一覧で B を左へはじいて外す（「やめる」→もう一度はじいて「外す」）。登録が2台分かかるため。実測 iPhone 75 秒、iPad 64 秒。
+IkesuE2ETests.S15SettingsTests/testS15ListReorderKeepsTheCurrentPC	150	PC を2台登録し、一覧で B を長押しして A の上へ動かし、閉じて、開き直して順番を見る（登録が2台分かかるため）。実測 iPhone 74 秒、iPad 71 秒。保存の順番を起動し直して見る手順を含む。
+IkesuE2ETests.S15SettingsTests/testS15ListReorderSaveFailureRestoresTheRows	120	保存を失敗させて並べ替え、失敗の文・行が元の上下に戻る・起動し直しても A が上を見る。実測 iPhone 67 秒。
+IkesuE2ETests.S15SettingsTests/testS15SwitchConfirmKeepsSwipeAskingAndBlocksReorder	150	下書きがある時に B を押して確かめを出し、その下の A をはじいて「やめる」、確かめの間は長押しで順番が変わらない事を見る。実測 iPhone 77 秒。
 IkesuE2ETests.S16FailureTests/testS16AnswerThenCut	95	登録と、回答の後の中継を止める・つなぎ直す（状態の知らせを待つ）。実測 39〜63 秒。
 IkesuE2ETests.S16FailureTests/testS17aAnsweredElsewhereBeforeSend	70	登録と、ほかの窓口での回答・一覧に戻る件数を待つ。実測 34〜45 秒。
 IkesuE2ETests.S16FailureTests/testS17bAnsweredElsewhereRacingSend	60	登録と、送信中の回答・ほかの窓口の回答・件数が 0 になるのを待つ。実測 35〜39 秒。
