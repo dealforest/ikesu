@@ -37,11 +37,9 @@ struct PairingCheck: View {
                 .accessibilityIdentifier("pairing.check.name")
                 VStack(alignment: .leading, spacing: 4) {
                     Text("鍵の指紋").font(.footnote).foregroundStyle(.secondary)
-                    Text(fingerprint)
-                        .font(.body.monospaced())
-                        .foregroundStyle(.primary)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
+                    FingerprintText(fingerprint: fingerprint)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(fingerprint)   // 読み上げは全文を一つの要素で
                         .accessibilityIdentifier("pairing.check.fingerprint")
                 }
                 Text(note).font(.footnote).foregroundStyle(.secondary)
@@ -67,5 +65,37 @@ struct PairingCheck: View {
             readyFor = fingerprint
         }
         .onAppear { titleFocused = true }
+    }
+}
+
+/// 指紋の文字。1行に入ればそのまま1行。入らない時（最大の文字）は、組の半分ずつの2行にする（指紋は目で比べる物なので、最後の組だけ次の行に落とさない）
+private struct FingerprintText: View {
+    let fingerprint: String
+
+    var body: some View {
+        let groups = fingerprint.split(separator: ":").map(String.init)
+        let half = groups.count / 2
+        let first = groups.prefix(half).joined(separator: ":") + ":"
+        let second = groups.dropFirst(half).joined(separator: ":")
+        ViewThatFits(in: .horizontal) {
+            Text(fingerprint)
+                .font(.body.monospaced())
+                .lineLimit(1)
+                .textSelection(.enabled)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(first)
+                    .font(.body.monospaced())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .textSelection(.enabled)
+                Text(second)
+                    .font(.body.monospaced())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .textSelection(.enabled)
+            }
+        }
+        .foregroundStyle(.primary)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
