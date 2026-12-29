@@ -160,13 +160,11 @@ final class KeyboardDismissE2ETests: E2ECase {
         (pcText("A", file) ?? "").components(separatedBy: "\u{1B}[<").count - 1
     }
 
-    /// 下のペインの中をなぞる。途中で一度止まり（指は離さない）、長めに上へなぞる。二回に分けると、閉じた後の続きも見られる
+    /// 下のペインの中を、指を1本で1回なぞって離す（離す操作は、この1回だけ）
     private func dragLowerPane(_ app: XCUIApplication, fromY: CGFloat, distance: CGFloat) {
         let terminal = element(app, "screen.terminal")
         let start = terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: fromY))
-        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -distance / 2)), withVelocity: .slow, thenHoldForDuration: 0.6)
-        let middle = terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: fromY - distance / 2 / max(terminal.frame.height, 1)))
-        middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: -distance / 2)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -distance)), withVelocity: .slow, thenHoldForDuration: 0.6)
     }
 
     /// 下のペインの PC 側の行数（stty size の1つ目。読めなければ nil）
@@ -216,19 +214,25 @@ final class KeyboardDismissE2ETests: E2ECase {
         let rowsShown = try XCTUnwrap(waitLowRows { $0 < rowsBeforeKeyboard }, "キーボードが出た後も、PC の下のペインの行数が減らない")
         photo("kb-e-0-before-drag")
 
+        // 1回目: 1回だけなぞって離す。その後は何もせず、PC の下のペインの行数が増えるのを待つ（離した後の大きさの送りが、操作を重ねずに届くこと）
         dragLowerPane(app, fromY: 0.8, distance: 200)
         XCTAssertTrue(waitUntil(within: 20) { self.wheelCount("kb-low.txt") > 0 }, "下のペインに、ホイールが届かない")
         XCTAssertEqual(wheelCount("kb-up.txt"), 0, "上のペインに、下をなぞった分のホイールが入った")
         XCTAssertTrue(waitGone(app.keyboards.firstMatch, timeout: 10), "なぞっても、キーボードが閉じない")
         XCTAssertTrue(waitUntil(within: 15) { terminal.frame.height > shownHeight }, "閉じた後も、端末が広がらない")
-        // 枠だけでなく、PC の下のペインの行数も増える（大きさの送りが届いた）。解けない止めは、ここで落ちる
-        XCTAssertTrue(waitUntil(within: 20) { (self.lowRows() ?? 0) > rowsShown }, "閉じて広がった後も、PC の下のペインの行数が増えない（大きさが届いていない）")
+        let rowsGrown = try XCTUnwrap(waitLowRows { $0 > rowsShown }, "閉じて広がった後も、PC の下のペインの行数が増えない（大きさが届いていない。指を離した後の止めが解けていない）")
         photo("kb-e-1-after-first-drag")
 
-        let lowAfterFirst = wheelCount("kb-low.txt")
+        // 2回目: キーボードを出し直し（行数が縮むまで待つ）、2回続けて素早くなぞる。途中で PC の並びが変わらず、最後に行数が増える
+        input.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "2回目のキーボードが出ない")
+        let rowsShownAgain = try XCTUnwrap(waitLowRows { $0 < rowsGrown }, "2回目のキーボードの後も、PC の下のペインの行数が縮まない")
+        let lowBeforeSecond = wheelCount("kb-low.txt")
         dragLowerPane(app, fromY: 0.8, distance: 200)
-        XCTAssertTrue(waitUntil(within: 20) { self.wheelCount("kb-low.txt") > lowAfterFirst }, "大きさが変わった後の、2回目のなぞりが下のペインに届かない")
-        XCTAssertEqual(wheelCount("kb-up.txt"), 0, "2回目のなぞりが上のペインに入った")
+        dragLowerPane(app, fromY: 0.8, distance: 200)
+        XCTAssertTrue(waitUntil(within: 20) { self.wheelCount("kb-low.txt") > lowBeforeSecond }, "2回続けたなぞりが、下のペインに届かない")
+        XCTAssertEqual(wheelCount("kb-up.txt"), 0, "2回続けたなぞりが、上のペインに入った")
+        XCTAssertTrue(waitUntil(within: 20) { (self.lowRows() ?? 0) > rowsShownAgain }, "2回続けたなぞりの後、PC の下のペインの行数が増えない（止めが解けていない）")
         photo("kb-e-2-after-second-drag")
     }
 }
