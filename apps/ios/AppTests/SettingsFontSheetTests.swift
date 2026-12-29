@@ -132,18 +132,57 @@ import IkesuProtocol
         XCTAssertEqual(resizes.count, before, "設定を出したまま大きくしても、PC へ screen_resize が出ない")
     }
 
-    /// 設定を出したまま端末を付け直しても、保存の大きさは当てず、PC へ screen_resize も出ない
+    /// 設定を出したまま端末を別のものに付け替えても、新しい端末へは当てた 13 pt を入れる（保存の 14 は使わない）。PC へ screen_resize も出ない
     func testReattachWhileSettingsShownSendsNoResize() async throws {
         try await prepare()
         let before = resizes.count
         app.openSettings()
         let content = await testMarkAppears("mark.settings.deviceLine", in: window!)
         XCTAssertNotNil(content, "設定の中身が出ている")
-        models.settings.stepFont(by: 1)
-        models.touch.terminalAttached()   // 端末が付け直された（TerminalContainer が呼ぶ道と同じ）
+        models.settings.stepFont(by: 1)   // 保存は 14。端末へはまだ当てない
+        let other = FakeTerminal(world.rec)
+        app.attachTerminal(other)         // 端末が別のものに付け替わった（TerminalContainer が新しい端末を付ける道）
+        models.touch.terminalAttached()
         await flushSends()
-        XCTAssertEqual(shownSize, 13, "設定の間は、当てた 13 pt を使う")
-        XCTAssertEqual(resizes.count, before, "付け直しても、PC へ screen_resize が出ない")
+        XCTAssertEqual(other.fontSize, 13, "設定の間は、当てた 13 pt を新しい端末にも使う")
+        XCTAssertEqual(resizes.count, before, "付け替えても、PC へ screen_resize が出ない")
+    }
+
+    /// ピンチで 26 pt にして、同じ画面のまま設定を開くと、設定は 26 を出し、「＋」で 27 になり、閉じると端末が 27 になる（モデルを作り直さない）
+    func testPinchedSizeIsShownInSettingsAndGrowsFromIt() async throws {
+        try await prepare()
+        models.touch.pinchChanged(scale: 2)
+        models.touch.pinchEnded()
+        try await waitFor { self.shownSize == 26 }
+        app.openSettings()
+        let content = await testMarkAppears("mark.settings.deviceLine", in: window!)
+        XCTAssertNotNil(content, "設定の中身が出ている")
+        let value = await scrollToMark("mark.settings.fontValue", in: window!)
+        XCTAssertEqual(value?.accessibilityLabel, "26 pt", "設定は、ピンチで変えた 26 を出す")
+        let pressed = await testPress("settings.fontLarger", in: window!)
+        XCTAssertTrue(pressed, "「＋」を押せる")
+        let grown = await settle { self.models.settings.terminalFontSize == 27 }
+        XCTAssertTrue(grown, "「＋」で 27")
+        app.closeSettings()
+        try await waitFor { self.shownSize == 27 }
+        XCTAssertEqual(shownSize, 27, "閉じると、保存の 27 を端末へ当てる")
+    }
+
+    /// 設定の「×」で閉じても、保存の大きさが当たり、PC へ screen_resize が1回出る（閉じ方の1つ）
+    func testCloseButtonAppliesSavedSizeAndSendsOneResize() async throws {
+        try await prepare()
+        let before = resizes.count
+        try await openSettingsAndGrow()
+        let started = world.clock.started
+        let pressed = pressClose(in: window!)   // 読み上げの名前「閉じる」で、一番奥の画面（設定のシート）の中から押す
+        XCTAssertTrue(pressed, "「×」を押せる")
+        try await waitFor { self.shownSize == 14 }
+        XCTAssertEqual(shownSize, 14, "「×」で閉じた時も、保存された 14 pt を端末へ当てる")
+        XCTAssertFalse(app.ui.showSettings, "閉じた後は、設定は出ていない")
+        try await flushScheduledSend(after: started)
+        XCTAssertEqual(resizes.count, before + 1, "「×」で閉じた時も、PC へ screen_resize が1回出る")
+        XCTAssertEqual(resizes.last?.cols, shownGrid?.cols, "送った列は、端末の今の列")
+        XCTAssertEqual(resizes.last?.rows, shownGrid?.rows, "送った行は、端末の今の行")
     }
 
     /// 設定で「＋」して 14 pt にし、アプリが閉じると、端末が 14 pt になり、PC へ screen_resize が1回出て、端末の行・列と同じ
@@ -224,3 +263,18 @@ import IkesuProtocol
     }
 }
 #endif
+
+/// 設定の「×」（閉じる）を、識別子で探して押す。読み上げと同じ道（accessibilityActivate）で押せなければ、その部品の主な操作を送る
+@MainActor private func pressClose(in window: UIWindow) -> Bool {
+    var stack: [UIView] = [window]
+    var buttons: [UIView] = []
+    while let view = stack.popLast() {
+        if view.accessibilityIdentifier == "settings.close" { buttons.append(view) }
+        stack.append(contentsOf: view.subviews)
+    }
+    guard let button = buttons.first(where: { !$0.isHidden }) ?? buttons.first else { return false }
+    if button.accessibilityActivate() { return true }
+    guard let control = button as? UIControl else { return false }
+    control.sendActions(for: .primaryActionTriggered)
+    return true
+}
