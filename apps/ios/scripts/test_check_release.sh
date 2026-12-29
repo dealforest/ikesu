@@ -401,6 +401,14 @@ restore_meta() {
   cp "$FIX/settings-ok.orig" "$FIX/settings-ok.txt"
 }
 m_7a_intents_outside() { mkdir -p App/Views; printf 'import AppIntents\n' > App/Views/Mut.swift; }
+meta_edit() { python3 -c "import json,sys; p=sys.argv[1]; d=json.load(open(p, encoding='utf-8')); $1; json.dump(d, open(p, 'w', encoding='utf-8'), ensure_ascii=False)" "$FIX/app/Metadata.appintents/extract.actionsdata"; }
+m_7c_params() { meta_edit 'd["actions"]["OpenDecisionsIntent"]["parameters"]=[{"name":"x"}]'; }
+m_7c_output() { meta_edit 'x=d["actions"]["OpenDecisionsIntent"]; x["outputType"]={"type":"x"}; x["outputFlags"]=1'; }
+m_7c_enums() { meta_edit 'd["enums"]=[{"name":"E"}]'; }
+m_7c_queries() { meta_edit 'd["queries"]={"Q":{}}'; }
+m_7c_auth() { meta_edit 'x=d["actions"]["OpenDecisionsIntent"]; x["authenticationPolicy"]=0; x["isAuthPolExplicit"]=False'; }
+m_7c_modes() { meta_edit 'x=d["actions"]["OpenDecisionsIntent"]; x["supportedModes"]=1; x["openAppWhenRun"]=False'; }
+m_7c_targets() { meta_edit 'del d["actions"]["OpenDecisionsIntent"]["allowedTargets"]'; }
 m_7b_extra_decl() { printf '\nstruct Extra {}\n' >> App/Intents/OpenDecisionsIntent.swift; }
 m_7b_param() { printf '\n@Parameter var m: String\n' >> App/Intents/OpenDecisionsIntent.swift; }
 m_7c_missing() { rm -rf "$FIX/app/Metadata.appintents"; }
@@ -439,6 +447,20 @@ restore_meta
 expect_violation 7c v_7c_extra_action m_7c_extra_action "actions の鍵が"
 restore_meta
 expect_violation 7c v_7c_entities m_7c_entities "entities が空ではない"
+restore_meta
+expect_violation 7c v_7c_params m_7c_params "parameters が"
+restore_meta
+expect_violation 7c v_7c_output m_7c_output "outputType がある"
+restore_meta
+expect_violation 7c v_7c_enums m_7c_enums "enums が空の配列ではない"
+restore_meta
+expect_violation 7c v_7c_queries m_7c_queries "queries が空ではない"
+restore_meta
+expect_violation 7c v_7c_auth m_7c_auth "authenticationPolicy が 0"
+restore_meta
+expect_violation 7c v_7c_modes m_7c_modes "supportedModes が 1"
+restore_meta
+expect_violation 7c v_7c_targets m_7c_targets "allowedTargets が"
 restore_meta
 expect_violation 7d v_7d_background m_7d_background "近道と関係ない鍵"
 expect_violation 7d v_7d_push m_7d_push "aps-environment"
