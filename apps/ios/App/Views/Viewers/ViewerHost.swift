@@ -20,6 +20,7 @@ struct ViewerHost: View {
                     // 一時の知らせは、中身の下の流れの中に出す（動画の「音を出す」と重ならない）
                     if let notice = viewer.notice {
                         Text(notice)
+                            .foregroundStyle(Color.primary)   // 地は明るい（noteSurface）。画像の時の白の文字を引き継がない
                             .padding(8)
                             .noteSurface()
                             .accessibilityIdentifier("viewer.notice")
