@@ -178,7 +178,7 @@ struct DecisionDetailView: View {
         case .variable(let text):
             VStack(alignment: .leading, spacing: 4) {
                 if firstVariable { commandHeading("変数").background(TestMark(id: "mark.decisions.heading.variable", text: "変数")) }
-                Text(text)
+                Text(Self.languageTagged(text))
                     .font(.system(.body, design: .monospaced))
                     .foregroundStyle(Color.accentColor)
                     .textSelection(.enabled)
@@ -229,7 +229,7 @@ struct DecisionDetailView: View {
                 .background(TestMark(id: "mark.decisions.unit.line"))
             if !unit.variables.isEmpty { commandHeading("変数").background(TestMark(id: "mark.decisions.heading.variable", text: "変数")) }
             ForEach(Array(unit.variables.enumerated()), id: \.offset) { _, variable in
-                Text(variable)
+                Text(Self.languageTagged(variable))
                     .font(.system(.body, design: .monospaced))
                     .foregroundStyle(Color.accentColor)
                     .textSelection(.enabled)
