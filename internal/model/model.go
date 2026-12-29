@@ -116,6 +116,7 @@ type AppState struct {
 
 	nextPaneID        PaneID
 	nextRuntimePaneID PaneID
+	fallbackPaneBase  PaneID
 	nextWorkspaceID   WorkspaceID
 	nextTabID         int
 	reservedPanes     func() (map[PaneID]bool, error)

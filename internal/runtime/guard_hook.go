@@ -16,6 +16,7 @@ type PaneGuard interface {
 	Checkpoint() (*guard.RuntimeCheckpoint, error)
 	RestoreCheckpoint(*guard.RuntimeCheckpoint) error
 	RebindSocket(socket string) error
+	RebindSocketWithCheckpoint(socket string) (*guard.RuntimeCheckpoint, error)
 	Transfer() guard.Transfer
 	Close() error
 }

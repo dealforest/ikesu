@@ -68,8 +68,7 @@ check(abs(plain.richScroll.frame.width - Look.width * 0.32) < 1, "no video keeps
 plain.panel.orderOut(nil)
 
 let body = "5カット目の差し替えです。\n動画: \(video)\n参考 https://example.com/reference\n\n気になる点はコメントに書いてください。"
-let shown = "5カット目の差し替えです。\n参考 https://example.com/reference\n\n気になる点はコメントに書いてください。"
-let controller = DialogController(spec: spec(["body": body, "display_body": shown, "media_sources": ["https://example.com/reference", video]]), specPath: root + "/video.json")
+let controller = DialogController(spec: spec(["body": body, "media_sources": ["https://example.com/reference", video]]), specPath: root + "/video.json")
 controller.build()
 controller.show()
 let panel = controller.panel!, content = panel.contentView!
@@ -92,8 +91,8 @@ check(inside(view, controller.richScroll.contentView) && inside(view, content), 
 for card in controller.cards { check(inside(card, content), "choice \(card.option.id) inside the window") }
 check(inside(controller.submitButton, content) && inside(controller.textView!, content), "comment and submit inside the window")
 let all = texts(content)
-check(!all.contains { $0.contains(video) }, "local path is not shown")
-check(all.contains { $0.contains("https://example.com/reference") } && all.contains(shown), "http link and the rest of the body stay")
+check(all.contains { $0.contains(video) }, "local path stays in body")
+check(all.contains { $0.contains("https://example.com/reference") } && all.contains(body), "http link and full body stay")
 check(all.contains((video as NSString).lastPathComponent), "media list names the file")
 
 func space(repeated: Bool = false) -> NSEvent {

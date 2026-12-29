@@ -10421,6 +10421,63 @@
       ]
     },
     {
+      "id": "SIDEBAR-LIST",
+      "area": "プラグイン",
+      "packages": [
+        "internal/sidebarplugin",
+        "internal/tui",
+        "internal/server",
+        "internal/cli"
+      ],
+      "entry": [
+        "internal/server.(*Server).sidebarListOffLoop",
+        "internal/tui.(*App).SidebarPluginReader",
+        "internal/cli.(*runner).sidebarCLI"
+      ],
+      "api": [
+        "sidebar.list"
+      ],
+      "state_change": "サイドバープラグインの最新キャッシュ結果（左右・折りたたみ含む）を app loop 外から読み取って返す（状態は変えずスクリプトを再実行しない）",
+      "properties": [
+        "コマンド実行でスクリプトを再実行せず、公開済み不変スナップショットをロックフリーで返す",
+        "初回スキャン完了前はオフ・ループで待機し、未完了タイムアウト時はエラーを返す",
+        "成功時のみ updated_at を更新し、失敗・時間切れ時は前回出力と元の updated_at を保持して非ゼロ終了する",
+        "ANSI 色コード・制御文字を除去し、左右両方・折りたたんだ欄も表示する",
+        "題名・ファイル名・stem の一致と重複候補エラー・無効・未実行・名前なしを区別する"
+      ],
+      "class": "tested",
+      "evidence": [
+        {
+          "kind": "go-test",
+          "ref": "internal/sidebarplugin.TestRunnerUpdatedAtAndTimeoutPreservesPreviousOutput"
+        },
+        {
+          "kind": "go-test",
+          "ref": "internal/cli.TestSidebarCLIFormattingSanitizeAndExitCodes"
+        },
+        {
+          "kind": "go-test",
+          "ref": "internal/server.TestSidebarCLIDisabled"
+        },
+        {
+          "kind": "go-test",
+          "ref": "internal/server.TestSidebarCLIStatesAndLookup"
+        },
+        {
+          "kind": "go-test",
+          "ref": "internal/server.TestSidebarCLIRetainsPreviousOutputOnFailure"
+        }
+      ],
+      "limits": [
+        "初回スキャン待ちのタイムアウト時の応答は実ファイルシステム停滞での再現は無い"
+      ],
+      "residual_risk": "配置先の I/O 停滞が5秒を超えると sidebar_plugins_loading エラーになる（app loop 自体は止めない）",
+      "configs": [
+        "linux/amd64",
+        "darwin/arm64-mini"
+      ]
+    },
+    {
       "id": "BROWSER-API",
       "area": "ブラウザ",
       "packages": [
@@ -10437,6 +10494,7 @@
         "browser.reload",
         "browser.side",
         "browser.status",
+        "browser.sync",
         "browser.url"
       ],
       "state_change": "スペースごとの内蔵ブラウザの状態（URL・開閉・左右）を変え、イベントを出す",

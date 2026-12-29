@@ -73,6 +73,25 @@ func (s *Supervisor) PauseHandoff() ([]PaneTransfer, []*os.File, error) {
 }
 
 func (s *Supervisor) PauseHandoffContext(ctx context.Context) ([]PaneTransfer, []*os.File, error) {
+	ids, files, err := s.PauseAndDupHandoffContext(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	states, err := s.PackHandoffContext(ctx, ids, false)
+	if err != nil {
+		for _, f := range files {
+			f.Close()
+		}
+		s.ResumeHandoff()
+		return nil, nil, err
+	}
+	return states, files, nil
+}
+
+// PauseAndDupHandoffContext pauses all pane pumps and PTY writers and
+// duplicates each pane's PTY descriptor, allowing the caller to spawn the
+// importer and negotiate handoff capabilities before serializing terminal data.
+func (s *Supervisor) PauseAndDupHandoffContext(ctx context.Context) ([]int, []*os.File, error) {
 	if err := s.flushGuardSync(ctx); err != nil {
 		return nil, nil, err
 	}
@@ -84,7 +103,7 @@ func (s *Supervisor) PauseHandoffContext(ctx context.Context) ([]PaneTransfer, [
 	s.mu.Unlock()
 	sort.Ints(ids)
 	var files []*os.File
-	fail := func(err error) ([]PaneTransfer, []*os.File, error) {
+	fail := func(err error) ([]int, []*os.File, error) {
 		for _, f := range files {
 			f.Close()
 		}
@@ -135,29 +154,43 @@ func (s *Supervisor) PauseHandoffContext(ctx context.Context) ([]PaneTransfer, [
 			}
 		}
 	}
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return fail(err)
+		}
+		p := s.Get(id)
+		if err := p.pauseWriterForHandoff(); err != nil {
+			return fail(err)
+		}
+		fd, err := unix.FcntlInt(uintptr(p.ptyFD), unix.F_DUPFD_CLOEXEC, 0)
+		if err != nil {
+			return fail(err)
+		}
+		files = append(files, os.NewFile(uintptr(fd), "handoff-pty"))
+	}
 	s.handoffStage("pause panes")
+	return ids, files, nil
+}
+
+// PackHandoffContext serializes the paused panes identified by ids. When
+// compactHistory is true, scrollback rows are encoded in compact binary form.
+func (s *Supervisor) PackHandoffContext(ctx context.Context, ids []int, compactHistory bool) ([]PaneTransfer, error) {
 	states := make([]PaneTransfer, len(ids))
-	packed := make([]*os.File, len(ids))
 	err := eachPaneAtOnce(len(ids), func(i int) (err error) {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		states[i], packed[i], err = s.Get(ids[i]).packForHandoff()
+		states[i], err = s.Get(ids[i]).packStateForHandoff(compactHistory)
 		return err
 	})
 	if err == nil {
 		err = ctx.Err() // canceled while the last panes were packed
 	}
-	for _, f := range packed {
-		if f != nil {
-			files = append(files, f)
-		}
-	}
 	if err != nil {
-		return fail(err)
+		return nil, err
 	}
 	s.handoffStage("pack panes")
-	return states, files, nil
+	return states, nil
 }
 
 // handoffPanesAtOnce bounds how many panes are packed or restored together.
@@ -194,16 +227,20 @@ func eachPaneAtOnce(n int, do func(i int) error) error {
 	return nil
 }
 
-// packForHandoff copies one paused pane and duplicates its PTY.
-func (p *Pane) packForHandoff() (PaneTransfer, *os.File, error) {
-	if err := p.pauseWriterForHandoff(); err != nil {
-		return PaneTransfer{}, nil, err
-	}
+// packStateForHandoff copies one paused pane's state. The caller has already
+// paused the pane's PTY writer and duplicated its PTY descriptor.
+func (p *Pane) packStateForHandoff(compactHistory bool) (PaneTransfer, error) {
 	p.mu.Lock()
-	terminal, err := p.emu.MarshalHandoff()
+	var terminal []byte
+	var err error
+	if compactHistory {
+		terminal, err = p.emu.MarshalHandoffCompact()
+	} else {
+		terminal, err = p.emu.MarshalHandoff()
+	}
 	if err != nil {
 		p.mu.Unlock()
-		return PaneTransfer{}, nil, err
+		return PaneTransfer{}, err
 	}
 	v := PaneTransfer{ID: p.ID, PID: p.ShellPID(), Cwd: p.cwd, Argv: p.spawnArgv, Terminal: terminal, AgentOverride: p.agentOverride, GuardStarted: p.guardStarted, Modes: p.modes, Read: p.read.transfer()}
 	v.ShellStart = p.shellStart
@@ -217,11 +254,7 @@ func (p *Pane) packForHandoff() (PaneTransfer, *os.File, error) {
 	v.LastMailExternalInput = p.lastMailExternalInput.Load()
 	v.IdleActivityAt, v.IdleActivitySeq = p.IdleActivity()
 	v.Snapshot = p.Snapshot()
-	fd, err := unix.FcntlInt(uintptr(p.ptyFD), unix.F_DUPFD_CLOEXEC, 0)
-	if err != nil {
-		return PaneTransfer{}, nil, err
-	}
-	return v, os.NewFile(uintptr(fd), "handoff-pty"), nil
+	return v, nil
 }
 
 // OnHandoffStage, when set, is told the name of each finished stage.

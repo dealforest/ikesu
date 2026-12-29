@@ -180,7 +180,7 @@ func TestScreenClaudeAskTabsReviewWithoutFlowIsADecision(t *testing.T) {
 	if resp := answerScreen(s, d, "1", nil); resp.Err != nil {
 		t.Fatal(resp.Err)
 	}
-	waitPromptCondition(t, func() bool { keys, _ := os.ReadFile(input); return string(keys) == "1" })
+	waitPromptCondition(t, func() bool { keys, _ := os.ReadFile(input); return string(keys) == "\r" })
 }
 
 // The user moved to the second tab with → before answering the first, so the

@@ -239,6 +239,15 @@ func (s *Server) browserRequestOnLoop(req *api.Request) api.Response {
 		action = "close"
 		s.browser.setOpen(wsID, false)
 
+	// A layout report updates the right sidebar and status. Watchers use
+	// it to track the server state, never as a command to their own window.
+	case api.MethodBrowserSync:
+		if p.Open == nil || p.URL != "" || p.Side != "" || strings.TrimSpace(p.WorkspaceID) == "" {
+			return api.Failure(req.ID, api.ErrInvalidRequest, "browser.sync requires workspace_id and open only")
+		}
+		action = "sync"
+		s.browser.setOpen(wsID, *p.Open)
+
 	case api.MethodBrowserSide:
 		if strings.TrimSpace(p.Side) == "" {
 			return api.Failure(req.ID, api.ErrInvalidRequest, "side is required (left, right, or swap)")

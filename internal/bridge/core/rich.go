@@ -78,63 +78,6 @@ func IsLocalPagePath(value string) bool {
 	return strings.HasPrefix(value, "/") && pageExtRe.MatchString(value)
 }
 
-var (
-	displayBodyLabel    = `(?:[-*・•]\s+)?(?:[^\/:：` + "`" + `\n。、]{1,12}[:：]|【[^】\n]{1,12}】)?\s*`
-	displayBodyPlainRe  = regexp.MustCompile(`^\s*` + displayBodyLabel + `(?:` + "`" + `(/[^` + "`" + `]+)` + "`" + `|"(/[^"]+)"|「(/[^」]+)」|<(/[^>]+)>|(/.*?))\s*$`)
-	displayBodyMDRe     = regexp.MustCompile(`^\s*` + displayBodyLabel + `!?\[[^\]]*\]\(\s*(?:<(/[^>]+)>|(/[^\s)]+))(?:\s+["'][^"']*["'])?\s*\)\s*$`)
-	displayBodyBlanksRe = regexp.MustCompile(`\n{3,}`)
-)
-
-// DisplayBody returns body with standalone lines naming a listed local media file omitted.
-// The original decision body is unchanged; inline paths and http(s) links stay as written.
-func DisplayBody(body string, sources []string) string {
-	local := make(map[string]bool, len(sources))
-	for _, s := range sources {
-		if strings.HasPrefix(s, "/") {
-			local[s] = true
-		}
-	}
-	if len(local) == 0 {
-		return body
-	}
-	lines := strings.Split(body, "\n")
-	kept := make([]string, 0, len(lines))
-	removed := false
-	for _, line := range lines {
-		source := ""
-		if m := displayBodyPlainRe.FindStringSubmatch(line); m != nil {
-			for _, sub := range m[1:] {
-				if sub != "" {
-					source = sub
-					break
-				}
-			}
-		}
-		if source == "" {
-			if m := displayBodyMDRe.FindStringSubmatch(line); m != nil {
-				raw := m[1]
-				if raw == "" {
-					raw = m[2]
-				}
-				if decoded, err := url.PathUnescape(raw); err == nil {
-					source = decoded
-				}
-			}
-		}
-		if source != "" && local[source] {
-			removed = true
-			continue
-		}
-		kept = append(kept, line)
-	}
-	if !removed {
-		return body
-	}
-	out := strings.Join(kept, "\n")
-	out = displayBodyBlanksRe.ReplaceAllString(out, "\n\n")
-	return strings.Trim(out, "\n")
-}
-
 func isMediaPath(value string) bool {
 	return IsImagePath(value) || IsVideoPath(value) || IsAudioPath(value) || IsLocalPagePath(value)
 }

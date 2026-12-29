@@ -44,16 +44,91 @@ type ForegroundProcess struct {
 }
 
 // ForegroundJob is the set of processes in the terminal's foreground
-// process group.
+// process group. Incomplete is true when the group could not be enumerated
+// in full or a live member could not be inspected by name, so Processes may
+// omit a running process.
 type ForegroundJob struct {
 	ProcessGroupID int
 	Sudo           bool
+	Incomplete     bool
 	Processes      []ForegroundProcess
 }
 
 // ForegroundJobOf returns the foreground process group of the terminal
 // behind fd (a PTY master), or an empty job on failure.
 func ForegroundJobOf(fd int) ForegroundJob { return foregroundJob(fd) }
+
+type foregroundProbe struct {
+	list func(pgid int) ([]int, bool)
+	pgrp func(pid int) (pgid int, gone bool, err error)
+	name func(pid int) (string, error)
+	args func(pid int) []string
+	sudo func(pgid int) bool
+}
+
+func foregroundJobWith(pgid int, probe foregroundProbe) ForegroundJob {
+	if pgid <= 0 {
+		return ForegroundJob{}
+	}
+	job := ForegroundJob{ProcessGroupID: pgid, Sudo: probe.sudo(pgid)}
+	pids, ok := probe.list(pgid)
+	if !ok {
+		job.Incomplete = true
+	}
+	checked := 0
+	for _, pid := range pids {
+		if pid <= 0 {
+			continue
+		}
+		checked++
+		// Re-validate membership; the pid may have been reused or moved
+		// between the listing and this check.
+		g, gone, err := probe.pgrp(pid)
+		if err != nil {
+			if !gone {
+				job.Incomplete = true
+			}
+			continue
+		}
+		if g != pgid {
+			continue
+		}
+		name, err := probe.name(pid)
+		if err != nil || name == "" {
+			// Confirm whether the process ended or left the group meanwhile.
+			// If it is still in pgid (or membership cannot be confirmed as gone),
+			// a live member was omitted from Processes.
+			if g2, gone2, err2 := probe.pgrp(pid); err2 != nil && !gone2 || err2 == nil && g2 == pgid {
+				job.Incomplete = true
+			}
+			continue
+		}
+		argv := probe.args(pid)
+		// Re-confirm membership after reading name/argv so a process that
+		// exited or moved to another group mid-read is not included.
+		if g2, gone2, err2 := probe.pgrp(pid); err2 != nil {
+			if !gone2 {
+				job.Incomplete = true
+			}
+			continue
+		} else if g2 != pgid {
+			continue
+		}
+		job.Sudo = job.Sudo || name == "sudo"
+		job.Processes = append(job.Processes, ForegroundProcess{
+			PID:     pid,
+			Name:    name,
+			Argv:    argv,
+			Cmdline: strings.Join(argv, " "),
+		})
+	}
+	if checked == 0 {
+		if g, gone, err := probe.pgrp(pgid); err != nil && !gone || err == nil && g == pgid {
+			job.Incomplete = true
+		}
+	}
+	return job
+}
 
 // PPID returns the parent pid of pid, or 0 when unknown. Implemented via
 // `ps` so it works on both darwin and linux without extra plumbing; this is

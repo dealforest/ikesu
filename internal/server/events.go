@@ -464,9 +464,6 @@ func tabIDList(wsID int, ws *model.Workspace) []string {
 
 // onPaneExited emits pane.exited for a dead process.
 func (s *Server) onPaneExited(pid int) {
-	if s.uncheckedFrom.Load() != 0 { // a new shell may start now with the same number
-		s.keepDatabaseClosedInThisStep()
-	}
 	s.clearRunawayPane(pid)
 	wi, _ := s.app.State().FindPane(pid)
 	if wi < 0 {
@@ -596,7 +593,7 @@ func (s *Server) serveEvents(conn net.Conn, req *api.Request) {
 		if !types[env.Event] {
 			continue
 		}
-		if !writeEvent(conn, s.guardEventForPeer(env, req.PeerPID)) {
+		if !writeEvent(conn, s.guardEventForPeerStart(env, req.PeerPID, req.PeerStart)) {
 			return
 		}
 	}
@@ -613,7 +610,7 @@ func (s *Server) serveEvents(conn net.Conn, req *api.Request) {
 		case <-s.sup.Done():
 			return
 		case env := <-sub.ch:
-			if !writeEvent(conn, s.guardEventForPeer(env, req.PeerPID)) {
+			if !writeEvent(conn, s.guardEventForPeerStart(env, req.PeerPID, req.PeerStart)) {
 				return
 			}
 		}

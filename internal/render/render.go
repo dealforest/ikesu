@@ -170,13 +170,15 @@ type Input struct {
 	SidebarHover      bool
 	RightSidebarHover bool
 	// JobDots maps workspace index → job dots drawn on its sidebar row.
-	JobDots        map[int][]JobDot
-	Jobs           []JobRow
-	JobsPanel      bool
-	JobScroll      int
-	Git            map[int]GitStatus
-	WorkspaceNames map[int]string
-	BrowserPlaying map[int]bool `json:"-"` // Window-local, keyed by workspace ID.
+	JobDots         map[int][]JobDot
+	Jobs            []JobRow
+	JobsPanel       bool
+	JobScroll       int
+	Git             map[int]GitStatus
+	WorkspaceNames  map[int]string
+	BrowserOpen     map[int]bool    `json:"-"` // Window-local workspace IDs.
+	BrowserOpenTabs map[string]bool `json:"-"` // Canonical sN:tN IDs, only in tab mode.
+	BrowserPlaying  map[int]bool    `json:"-"` // Window-local, keyed by workspace ID.
 	// WorkspacePreviews maps workspace ID → one line from its first tab's
 	// first pane, shown as the full density card's third line.
 	WorkspacePreviews map[int]string
