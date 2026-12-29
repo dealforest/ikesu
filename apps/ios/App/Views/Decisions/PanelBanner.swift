@@ -39,7 +39,7 @@ struct PanelBanner: View {
     @ViewBuilder private func message(_ text: String) -> some View {
         let line = Text(text)
             .font(.footnote)
-            .foregroundStyle(.red)
+            .foregroundStyle(Color.danger)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)

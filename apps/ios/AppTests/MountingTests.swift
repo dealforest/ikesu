@@ -130,6 +130,11 @@ import IkesuFeatures
             second.isHidden = true
         }
         let mark7 = await testMarkAppears("mark.root.content", in: second); XCTAssertNotNil(mark7, "新しい場面でも、取り付けが済んで中身が出る")
+        // 窓が明るくても、作り直した根は暗く、列の印は dark（DarkChrome を RootView から外すと、ここで落ちる）
+        second.overrideUserInterfaceStyle = .light
+        let dark = await testTextAppears("mark.screen.column.scheme", equal: "dark", in: second)
+        XCTAssertTrue(dark, "窓が明るくても、作り直した根の列は暗い")
+        XCTAssertEqual(second.rootViewController?.overrideUserInterfaceStyle, .dark, "作り直した根は dark")
     }
 
     /// 場面の状態の変換（OS の値を3つに変える、ただ1つの所）
