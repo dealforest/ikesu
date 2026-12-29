@@ -40,6 +40,11 @@ import IkesuLink
     /// QR の登録を始められるか = 登録の途中でない（inProgress が false）、かつ app.ui.keyError が nil。画面は、これを見て QR のボタンを押せなくする（理由は、同じ画面の鍵の所に出ている）。**ui.keyError の文を、step に写さない**（作り直しに成功した後に、古い文が残る所を作らない）
     public var canBegin: Bool { !inProgress && app.ui.keyError == nil }
 
+    /// 0台の面の「QR を読み取る」。設定を開き、始められる時だけ読み取りを始める（QR の面は設定の中。理由は、設定の鍵の所に出ている）
+    public func beginFromFirstScreen() {
+        app.openSettings()
+        begin()   // canBegin でなければ、begin が何もしない
+    }
     /// 読み取りを始める。canBegin が false なら、何もしない。始めに鍵（operateKey.publicSPKI）を確かめ、作れなければ始めない（.unavailable に OperateKeyFailure の文）。**ここでは、作れるかを見るだけで、値は持たない**（登録に使う公開鍵は、confirmPC() が取る）。次に番号を進めて qr.prepare() を待ち、unsupported → .unavailable(「この端末では読み取れません。貼り付けで登録してください」)、denied → .cameraDenied。
     /// ready → 先に step = .scanning にしてから qr.start(...)（start の中から同期で届いた文字・失敗も受ける）。失敗（onFailure）は、読み取りを1回止めて .unavailable（「QR の読み取りを始められませんでした。貼り付けで登録してください」）。
     /// 始められるのは、step が .idle・.unavailable・.cameraDenied・.failed・.done のときだけ（準備を待っている間・.scanning・.confirmPC・.connecting・.confirmSAS では、何もしない）
