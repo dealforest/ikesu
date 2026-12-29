@@ -1174,4 +1174,67 @@ import IkesuProtocol
         return nil
     }
 
+    // MARK: 前に出ている物（外から開く入口の「前に出ている物」・番号 3 の残り）。本物の道で出す
+
+    /// 条件が成り立つまで、最大3秒、20ms ごとに状態を見る（画面の出し入れは時間がかかる。決まった時間の sleep は使わない）
+    private func untilTrue(_ cond: () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !cond() {
+            if ContinuousClock.now >= deadline { return false }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return true
+    }
+
+    /// 窓に出ている写真の選ぶ画面（どの窓の鎖にあっても）
+    private func presentedPickerViewController() -> PHPickerViewController? {
+        everyResponder().first { $0 is PHPickerViewController } as? PHPickerViewController
+    }
+
+    /// E14（選ぶ画面）: 長押しから「写真を送る」を選んだ直後（メニューが閉じ切るまでの待ち）も、選ぶ画面が出ている間も、前に出ている物。
+    /// 取り消す（写真の画面のキャンセル = 空の選び・デリゲートに返る）と、数えない
+    func testE14_pickWaitAndPickerCountAsFrontBusyUntilCancelled() async throws {
+        let cover = try mountForTest(Color.clear)
+        defer { cover.isHidden = true }
+        XCTAssertFalse(models.frontBusy, "（前提）何も出ていない時は、false")
+        await startLongPressPhoto()
+        XCTAssertTrue(models.frontBusy, "写真を送るを選んだ直後（待ち・メニューが閉じ切る前）は、前に出ている物")
+        let shown = await untilTrue { self.pickerIsPresented() }
+        XCTAssertTrue(shown, "（前提）写真の選ぶ画面が出た")
+        XCTAssertTrue(models.frontBusy, "選ぶ画面が出ている間は、前に出ている物")
+        XCTAssertTrue(FrontSurface.presenting(besides: cover), "窓にも出ている（FrontSurface が見つける）")
+        let picker = try XCTUnwrap(presentedPickerViewController())
+        picker.delegate?.picker(picker, didFinishPicking: [])   // 取り消す
+        let gone = await untilTrue { !self.models.frontBusy }
+        XCTAssertTrue(gone, "取り消したら、数えない")
+        let surfaceGone = await untilTrue { !FrontSurface.presenting(besides: cover) }
+        XCTAssertTrue(surfaceGone, "閉じ終わったら、窓にも出ていない")
+    }
+
+    /// E15（全画面のビューア）: 本物の取得の道で壊れた画像を開くと、ビューアが全画面で出る（前に出ている物）。閉じ終わったら、出ていない
+    func testE15_fullScreenViewerCountsUntilItIsClosed() async throws {
+        let cover = try mountForTest(Color.clear)
+        defer { cover.isHidden = true }
+        try await openBrokenViewer()
+        XCTAssertTrue(models.frontBusy, "全画面のビューアが出ている間は、前に出ている物")
+        let shown = await untilTrue { FrontSurface.presenting(besides: cover) }
+        XCTAssertTrue(shown, "窓に全画面のビューアが出ている（FrontSurface が見つける）")
+        models.viewer.close()   // 閉じる（ビューアの閉じるボタンと同じ入口）
+        XCTAssertFalse(models.viewer.hasContent, "閉じたら、ビューアの内容は無い")
+        let gone = await untilTrue { !FrontSurface.presenting(besides: cover) && !self.models.frontBusy }
+        XCTAssertTrue(gone, "閉じ終わったら、出ている物も前に出ている物も無い")
+    }
+
+    /// E14（ペインの文字）: 長押し → 「ペインの文字をコピー」で、ペインの文字の画面が出ている間は前に出ている物。閉じると数えない
+    func testE14_paneTextCountsUntilClosed() async throws {
+        models.touch.longPress(col: 1, row: 1)
+        _ = await testMarkAppears("mark.screen.shortSheet", in: window)
+        models.touch.choose(.paneText)
+        let paneUp = await testMarkAppears("mark.screen.paneText", in: window)
+        XCTAssertNotNil(paneUp, "（前提）ペインの文字の中身が出ている")
+        XCTAssertTrue(models.frontBusy, "ペインの文字が出ている間は、前に出ている物")
+        models.touch.closePaneText()   // 閉じる（シートの閉じるボタンと同じ入口）
+        let gone = await untilTrue { !self.models.frontBusy }
+        XCTAssertTrue(gone, "閉じたら、数えない")
+    }
 }
