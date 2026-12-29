@@ -599,6 +599,11 @@ final class SettingsModelTests: XCTestCase {
 
     // MARK: QR の登録（PairingModel）
 
+    /// U5: 登録の命令は1つの値（設定の画面と0台の面が同じ文を使う）
+    @MainActor func testPairingCommandIsOneValue() {
+        XCTAssertEqual(PairingCopy.command, "ikesu bridge android pair --name 自宅Mac", "命令の文")
+    }
+
     /// U5: 0台の面の「QR を読み取る」: 設定を開き、読み取りの準備を1回始める（準備の間は step が変わらないので、準備の呼び出しを待つ）
     /// 壊し方: beginFromFirstScreen の begin() を外すと、準備が始まらず落ちる
     @MainActor func testFirstScreenButtonOpensSettingsAndStartsPreparationOnce() async throws {
