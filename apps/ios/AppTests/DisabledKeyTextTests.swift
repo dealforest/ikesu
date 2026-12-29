@@ -39,34 +39,23 @@ import IkesuFeatures
         }
     }
 
-    /// ⏎ の「改行」の文字の、一番明るい画素の明るさ（0〜255）
+    /// 目印（識別子）の view を、窓の中から探す（同期。描けるまでは nil）
+    private func findView(_ id: String, in window: UIWindow) -> UIView? {
+        var stack: [UIView] = [window]
+        while let v = stack.popLast() {
+            if v.accessibilityIdentifier == id { return v }
+            stack.append(contentsOf: v.subviews)
+        }
+        return nil
+    }
+
+    /// ⏎ の「改行」の文字の、一番明るい画素の明るさ（0〜255）。描けてから（文字の画素が出てから）測る
     private func brightestLabelPixel(enabled: Bool) async throws -> Double {
         let input = InputLineModel(app: app, keys: keys)
         let window = try mountForTest(Host(input: input, keys: keys, enabled: enabled).frame(width: 390, height: 120))
         defer { window.isHidden = true }
-        let found = await testMarkAppears("mark.screen.enter", in: window)
-        let mark = try XCTUnwrap(found, "⏎ の目印が出る")
-        window.layoutIfNeeded()
-        try await Task.sleep(nanoseconds: 300_000_000)
-        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
-            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
-        }
-        let rect = mark.convert(mark.bounds, to: window)
-        let cgImage = try XCTUnwrap(image.cgImage)
-        let crop = try XCTUnwrap(cgImage.cropping(to: CGRect(x: rect.minX * image.scale, y: rect.minY * image.scale,
-                                                             width: rect.width * image.scale, height: rect.height * image.scale)))
-        let w = crop.width, h = crop.height
-        var px = [UInt8](repeating: 0, count: w * h * 4)
-        px.withUnsafeMutableBytes { raw in
-            let ctx = CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-            ctx.draw(crop, in: CGRect(x: 0, y: 0, width: w, height: h))
-        }
-        var best = 0.0
-        for i in stride(from: 0, to: px.count, by: 4) {
-            best = max(best, 0.299 * Double(px[i]) + 0.587 * Double(px[i + 1]) + 0.114 * Double(px[i + 2]))
-        }
-        return best
+        let pixels = try await pixelsWhenReady({ self.findView("mark.screen.enter", in: window) }, in: window, ready: { Set($0).count > 1 })
+        return brightestLuma(try XCTUnwrap(pixels, "⏎ の文字の画素が出る"))
     }
 
     func testDisabledEnterTextIsFainterThanEnabled() async throws {
