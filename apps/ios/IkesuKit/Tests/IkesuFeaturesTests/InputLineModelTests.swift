@@ -399,6 +399,32 @@ import IkesuFeatures
         XCTAssertEqual(f.line.text, "")
     }
 
+    /// 変換の途中に PC を替えたら、変換は終わり（欄は空）。新しい PC で話した文字は、すぐ欄へ入る
+    func testChangingMachineWhileComposingEndsCompositionAndLaterSpeechGoesIntoField() async throws {
+        let f = try await operable()
+        f.line.text = "か"
+        f.line.compositionChanged(true)
+        f.line.selectedMachineChanged(to: nil)
+        XCTAssertFalse(f.line.composing, "PC を替えたら、変換は終わっている")
+        XCTAssertEqual(f.line.text, "")
+        f.line.restore("後")
+        XCTAssertEqual(f.line.text, "後", "新しい PC では、すぐ欄へ入る")
+    }
+
+    /// 変換の途中で CTRL を待たせて1字送った（モデルが欄を戻す）: 変換は終わり、待っていた話した文字は戻した欄の末尾に1回だけ入る
+    func testModifierSendWhileComposingEndsCompositionAndAddsSpokenTextOnce() async throws {
+        let f = try await operable()
+        f.keys.touchDown(ctrl, y: 0); f.keys.touchUp()
+        f.line.compositionChanged(true)
+        f.line.restore("後")
+        f.line.changed("c")
+        XCTAssertEqual(sent(f.link), [KeyBytes.text("c", mods: .ctrl)], "待っている CTRL で c を送る")
+        XCTAssertFalse(f.line.composing, "モデルが欄を戻したら、変換は終わっている")
+        XCTAssertEqual(f.line.text, "後", "待っていた話した文字は、欄の末尾に1回だけ入る")
+        f.line.compositionChanged(false)
+        XCTAssertEqual(f.line.text, "後", "2回目の知らせでは増えない")
+    }
+
     /// 変換の途中で送った（⏎ の道）: PC へ出るのは変換中の文字だけ。話した文字は、空の欄に残る
     func testSendWhileComposingSendsOnlyTheComposedTextAndKeepsSpokenText() async throws {
         let f = try await operable()
