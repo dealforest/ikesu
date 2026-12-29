@@ -181,7 +181,7 @@ final class AppSourceRulesTests: XCTestCase {
     func testS2LocalNotificationsDeclaresOnlyThreeTypesAndUsesOneCall() throws {
         let text = try XCTUnwrap(try fullSources().first { $0.path == localNotifications }?.text, "（前提）LocalNotifications.swift がある")
         let names = declaredTypeNames(text)
-        XCTAssertEqual(names, ["LocalNotifications", "ReminderNotice", "Route"], "宣言はちょうど3つ（今: \(names)）")
+        XCTAssertEqual(names, ["class LocalNotifications", "enum ReminderNotice", "enum Route"], "宣言はちょうど3つ（今: \(names)）")
         for call in ["UNUserNotificationCenter.current()", "UNNotificationRequest(", ".add("] {
             XCTAssertEqual(occurrences(of: call, in: text), 1, "\(call) は1つ")
         }
@@ -197,7 +197,7 @@ final class AppSourceRulesTests: XCTestCase {
         var checked = 0
         for source in try fullSources() where watched.contains(source.path) {
             checked += 1
-            for word in ["Logger", "os_log", "print(", "NSLog"] where containsWord(word, in: source.text) {
+            for word in ["Logger", "os_log", "print(", "debugPrint(", "NSLog"] where containsWord(word, in: source.text) {
                 XCTFail("\(source.path): \(word) がある（計画 0.4: 新しいファイルにログを書かない）")
             }
         }
@@ -207,8 +207,12 @@ final class AppSourceRulesTests: XCTestCase {
     /// 見つけ方そのものの確かめ: 宣言の名前・語の数え方・ログの語が、見逃されず、止めすぎない
     func testS2AndS3CatchWhatTheyShould() {
         XCTAssertEqual(declaredTypeNames("enum ReminderNotice {\n    enum Route { case open }\n}\n@MainActor final class LocalNotifications: NSObject {}"),
-                       ["LocalNotifications", "ReminderNotice", "Route"])
-        XCTAssertEqual(declaredTypeNames("struct Extra {}\nextension Foo {}"), ["Extra", "Foo"], "余計な宣言を見逃さない")
+                       ["class LocalNotifications", "enum ReminderNotice", "enum Route"])
+        XCTAssertEqual(declaredTypeNames("struct Extra {}\nextension Foo {}"), ["extension Foo", "struct Extra"], "余計な宣言を見逃さない")
+        XCTAssertEqual(declaredTypeNames("struct 追加{}\nstruct Extra{"), ["struct Extra", "struct 追加"], "日本語の名前・続けて書いた名前も拾う")
+        XCTAssertEqual(declaredTypeNames("typealias Alias = Int\nactor Worker {}\nprotocol P {}"), ["actor Worker", "protocol P", "typealias Alias"], "typealias・actor・protocol も拾う")
+        XCTAssertTrue(containsWord("debugPrint(", in: "debugPrint(x)"), "見逃している: debugPrint(")
+        XCTAssertFalse(containsWord("debugPrint(", in: "let xdebugPrint(1) = 0"), "止めすぎ: 英数字の続き")
         XCTAssertEqual(occurrences(of: ".add(", in: "try await center.add(x)\nlet y = list.add(1)"), 2)
         XCTAssertTrue(containsWord("print(", in: "debug print(x)"), "見逃している: print(")
         XCTAssertFalse(containsWord("print(", in: "let sprint(1) = 0"), "止めすぎ: sprint(")
@@ -216,16 +220,35 @@ final class AppSourceRulesTests: XCTestCase {
         XCTAssertTrue(forbiddenNotificationWords.contains { "content.title = \"x\"".contains($0) }, "見逃している: .title")
     }
 
+    /// I1（近道）: AppIntents を使うのは App/Intents/OpenDecisionsIntent.swift だけ。そのファイルの宣言は、ちょうど2つ（近道の本体と、割り当て）。
+    /// 引数・戻り値・問い合わせ・エンティティ・ダイアログ・寄付・依存を持たない。AppShortcut は1つ
+    func testI1OpenDecisionsIntentIsTheOnlyAppIntentsFile() throws {
+        let intentFile = "App/Intents/OpenDecisionsIntent.swift"
+        let sources = try fullSources()
+        for source in sources where source.path != intentFile {
+            for word in ["AppIntents", "AppIntent", "AppShortcutsProvider", "AppShortcut"] where containsWord(word, in: source.text) {
+                XCTFail("\(source.path): 近道の語 \(word) がある（計画 5.2: AppIntents を使うのは OpenDecisionsIntent.swift だけ）")
+            }
+        }
+        let text = try XCTUnwrap(sources.first { $0.path == intentFile }?.text, "（前提）近道のファイルがある")
+        XCTAssertEqual(declaredTypeNames(text), ["struct IkesuShortcuts", "struct OpenDecisionsIntent"], "宣言はちょうど2つ（種類と名前）")
+        XCTAssertEqual(occurrences(of: "AppShortcut(", in: text), 1, "AppShortcut は1つ")
+        for word in ["Parameter", "Entity", "Query", "AppEnum", "Dialog", "ReturnsValue", "Snippet", "donate", "Dependency",
+                     "extension", "IntentParameter", "IntentDialog", "ProvidesDialog", "AppDependency", "dialog"] where containsWord(word, in: text) {
+            XCTFail("\(intentFile): \(word) がある（計画 5.2・5.3 7b: 引数・戻り値・エンティティ・寄付を持たない）")
+        }
+    }
+
     /// 宣言（struct・class・enum・actor・extension・protocol・typealias）の名前の並び（重複を除き、並べ替える）
     private func declaredTypeNames(_ text: String) -> [String] {
-        let pattern = #"\b(struct|class|enum|actor|extension|protocol|typealias)\s+([A-Za-z_][A-Za-z0-9_]*)"#
+        let pattern = #"\b(struct|class|enum|actor|extension|protocol|typealias)\s+([^\s:{<(]+)"#
         let regex = try! NSRegularExpression(pattern: pattern)
         let range = NSRange(text.startIndex..., in: text)
         let names = regex.matches(in: text, range: range).compactMap { match -> String? in
-            guard let r = Range(match.range(at: 2), in: text) else { return nil }
-            return String(text[r])
+            guard let kind = Range(match.range(at: 1), in: text), let name = Range(match.range(at: 2), in: text) else { return nil }
+            return "\(text[kind]) \(text[name])"   // 種類と名前の組（同じ名前の別の種類も、重複のまま残す）
         }
-        return Array(Set(names)).sorted()
+        return names.sorted()
     }
 
     /// 語が出てくる数（そのまま数える）
