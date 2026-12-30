@@ -503,6 +503,23 @@ final class NativeUiTests: XCTestCase {
         XCTAssertNil(TerminalPaneLayout.decode(json(#"{"kind":"panes","cols":40,"rows":20,"panes":[],"space":3}"#)).space)
     }
 
+    /// PC のスマホ用の配置（上の2行の下を、ペインが下の端まで埋める）だけを、その形と言う。範囲は、PC の配置の決まり（internal/model/geometry.go の PanesArea・PaneContentRect）から作った物
+    func testPhoneShapeIsOnlyTheLayoutUnderTheTwoHeaderLines() {
+        func shaped(_ panes: String, cols: Int = 50, rows: Int = 24) -> Bool {
+            TerminalPaneLayout.decode(json(#"{"kind":"panes","cols":\#(cols),"rows":\#(rows),"panes":[\#(panes)]}"#)).isPhoneShaped
+        }
+        XCTAssertTrue(shaped(#"{"id":1,"x":1,"y":3,"w":48,"h":20}"#), "枠のある1つのペイン")
+        XCTAssertTrue(shaped(#"{"id":1,"x":0,"y":2,"w":50,"h":22}"#), "枠の無い1つのペイン")
+        XCTAssertTrue(shaped(#"{"id":1,"x":1,"y":3,"w":48,"h":9},{"id":2,"x":1,"y":14,"w":48,"h":9}"#), "上下に分けた2つ")
+        XCTAssertFalse(shaped(""), "範囲が無ければ、分からない")
+        XCTAssertFalse(shaped(#"{"id":1,"x":1,"y":2,"w":48,"h":20}"#), "広い画面用: タブの1行と、下の操作の1行")
+        XCTAssertFalse(shaped(#"{"id":1,"x":1,"y":3,"w":48,"h":19}"#), "広い画面用: タブの2行と、下の操作の1行")
+        XCTAssertFalse(shaped(#"{"id":1,"x":0,"y":2,"w":50,"h":21}"#), "広い画面用: 枠なし・タブの2行と、下の操作の1行")
+        XCTAssertFalse(shaped(#"{"id":1,"x":21,"y":3,"w":28,"h":20}"#), "左に一覧が並ぶ")
+        XCTAssertFalse(shaped(#"{"id":1,"x":1,"y":3,"w":48,"h":15},{"id":2,"x":0,"y":21,"w":50,"h":2}"#), "広い画面用: 低くて枠の付かないペインが下にある")
+        XCTAssertFalse(shaped(#"{"id":1,"x":1,"y":3,"w":48,"h":20}"#, cols: 55), "幅だけ替わった直後の、前の範囲のままの知らせ")
+    }
+
     // MARK: - 選んだ行へ送る矢印（MenuKeys.step）
 
     func testStepMovesOneRowAtATimeOverSeparatorsAndDisabledRows() {

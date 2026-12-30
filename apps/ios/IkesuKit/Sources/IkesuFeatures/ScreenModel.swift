@@ -44,7 +44,7 @@ import IkesuLink
     }
     /// 上の帯に出すスペース名。幅の狭い画面では、PC がすぐ下の行に同じ名前を描くので、出さない（読み上げは ≡ の値で言う）
     public var barSpaceName: String {
-        guard let app, app.ui.compactWidth, let cols = app.screen.panes?.size.cols, cols > 0, cols <= TerminalPaneLayout.phoneCols else { return spaceName }
+        guard let app, app.ui.compactWidth, app.screen.isPhoneLayout else { return spaceName }
         return ""
     }
     /// PC のスペースの一覧が開いていて、下の入力欄の代わりに「PC」「設定」を出すか（幅の狭い時だけ）。

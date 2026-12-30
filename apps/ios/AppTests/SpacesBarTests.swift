@@ -22,7 +22,7 @@ import IkesuProtocol
         app = nil
     }
 
-    /// 狭い幅の画面を載せて、PC の画面が開いた所まで進める
+    /// 狭い幅の画面を載せて、PC の画面が開き、ふだんの配置（スマホ用の形）が届いた所まで進める
     private func mountOpened() async throws -> UIWindow {
         let (a, w) = startedApp()
         app = a
@@ -37,12 +37,14 @@ import IkesuProtocol
         try await waitFor { self.link.sent.filter { $0["type"]?.stringValue == "screen_open" }.count >= 2 }
         link.emit(.message(jmsg("screen_opened", ["screen": .int(2)])))
         try await waitFor { self.app.screen.screenId == 2 && self.app.ui.compactWidth }
+        try await emitLayout(spaces: false)
+        try await waitFor { self.app.screen.isPhoneLayout }
         return window
     }
 
     /// PC の配置の合図。spaces = 一覧が開いている（ペインは空になる）
     private func emitLayout(spaces: Bool) async throws {
-        let panes = spaces ? "[]" : #"[{"id":1,"x":0,"y":1,"w":50,"h":20}]"#
+        let panes = spaces ? "[]" : #"[{"id":1,"x":1,"y":3,"w":48,"h":20}]"#
         let json = #"{"kind":"panes","cols":50,"rows":24,"panes":\#(panes),"spaces":\#(spaces),"space":"work"}"#
         let bytes = Data([0x1B]) + Data("]7767;ikesu-ui;".utf8) + Data(Data(json.utf8).base64EncodedString().utf8) + Data([0x07])
         link.emit(.message(jmsg("screen_data", ["screen": .int(2), "data": .string(bytes.base64EncodedString())])))
@@ -57,7 +59,6 @@ import IkesuProtocol
     func testBarAndTrayChangeWhileTheListIsOpen() async throws {
         let window = try await mountOpened()
         defer { window.isHidden = true }
-        try await emitLayout(spaces: false)
         models.input.text = "打ちかけ"
         let terminal = try XCTUnwrap(firstSubview(TerminalHostView.self, in: window), "前提: 実際の端末の部品がある")
         let field = await testElementAppears("screen.input", in: window)
@@ -118,7 +119,6 @@ import IkesuProtocol
     func testTheInputStaysWhileTheVoiceIsRunning() async throws {
         let window = try await mountOpened()
         defer { window.isHidden = true }
-        try await emitLayout(spaces: false)
         models.voice.startForScreen(restoreToInputLine: { _ in })
         let recording = await settle { self.models.voice.state == .recording }
         XCTAssertTrue(recording, "前提: 録音が始まった")

@@ -117,8 +117,14 @@ public struct TerminalPaneLayout: Equatable, Sendable {
     private let spaceName: String?
     /// PC が、スペースの一覧を見せているか。幅の狭い画面では、全面に出る一覧が開いている時。広い画面では、左に並ぶ一覧がある時も true
     public let spacesVisible: Bool
-    /// PC が、幅の狭い画面（スマホ）として描く列数の上限（ikesu の mobile_width_threshold の既定）
-    public static let phoneCols = 64
+    /// PC が、スマホ用の形で描いた配置か。スマホ用は、上の2行（スペース名の見出し）の下を、ペインが下の端まで埋める（枠があれば、左右と下に同じ1ずつ、上は 2+1）。
+    /// 広い画面用は、下に操作の1行がある・左に一覧が並ぶ、のどちらかで、余白がこの形にならない。範囲の無い配置は false（分からない）
+    public var isPhoneShaped: Bool {
+        guard let left = panes.map(\.rect.left).min(), let top = panes.map(\.rect.top).min(),
+              let right = panes.map(\.rect.right).max(), let bottom = panes.map(\.rect.bottom).max() else { return false }
+        let edge = rows - bottom
+        return left == edge && cols - right == edge && top == edge + 2
+    }
 
     /// PC から届く大きさと、ペインの範囲。cols・rows が Int32 の範囲の外、0 以下、ペインの数が cols×rows を超える、のどれかなら、空の配置。
     /// 範囲の外のペインは1つずつ捨てる（ほかは残す）。
