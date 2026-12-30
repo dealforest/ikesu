@@ -6,11 +6,13 @@ import IkesuFeatures
 extension ScreenView {
     /// 📎 の選択（写真・ファイル・やめる）。押したら、先に選ぶ依頼を作ってから閉じる（閉じる知らせで、待たせていた依頼を出す）
     var attachSheet: some View {
-        attachContent.background(TestMark(id: "mark.screen.attach"))
+        attachContent.background(TestMark(id: "mark.screen.attach")).modifier(DarkSheet())
     }
 
     /// 短いシート（ただ1つ）の中身。ikesu のメニュー・ダイアログ、長押しのメニュー、ペインの文字、PC 名の一覧
-    @ViewBuilder var shortSheetBody: some View {
+    var shortSheetBody: some View { shortSheetContent.modifier(DarkSheet()) }
+
+    @ViewBuilder private var shortSheetContent: some View {
         switch shortSheet {
         case .native?:
             NativeSheet(native: native)

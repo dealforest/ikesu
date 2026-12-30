@@ -60,10 +60,11 @@ final class AppSourceRulesTests: XCTestCase {
         }
     }
 
-    /// 暗い配色を固定するのは、窓の根の画面（DarkChrome）の1か所だけ。ほかで固定すると、シートが OS に従わなくなる
-    func testDarkStyleIsSetOnlyAtTheRootChrome() throws {
+    /// 暗い配色を固定するのは、DarkChrome.swift の2つだけ（窓の根の画面 = DarkChrome、PC の画面から出すシート = DarkSheet）。ほかで固定すると、判断待ちのシートとビューアが OS に従わなくなる
+    func testDarkStyleIsSetOnlyInDarkChrome() throws {
         let counts = try countsPerFile(["overrideUserInterfaceStyle", "preferredColorScheme", "UIUserInterfaceStyle"])
-        XCTAssertEqual(counts, ["Adapters/DarkChrome.swift": 1], "暗い配色を固定している所（ファイルごとの数）")
+        XCTAssertEqual(counts, ["Adapters/DarkChrome.swift": 2], "暗い配色を固定している所（ファイルごとの数）")
+        XCTAssertEqual(Set(try countsPerFile(["DarkSheet()"]).keys), ["Views/Screen/ScreenView.swift", "Views/Screen/ScreenView+Sheets.swift"], "暗くするシートは、ScreenView が出す物だけ")
     }
 
     /// スクロールでキーボードを閉じる決まりは、共通の修飾（KeyboardWatch.swift）が1か所で決める。直書きは、コメントの欄（TextEditor）だけ（送った時に閉じない）

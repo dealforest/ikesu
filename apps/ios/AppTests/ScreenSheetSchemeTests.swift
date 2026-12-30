@@ -6,7 +6,7 @@ import IkesuCore
 import IkesuFeatures
 import IkesuLink
 
-/// 窓の根の画面は、OS の見え方に関係なく暗い。その上の設定シートは窓の見え方（OS の代わり）に従い、途中で替えると替わる。本物の ScreenView で見る。
+/// 窓の根の画面も、PC の画面から出すシートも、OS の見え方に関係なく暗い。窓そのものの見え方は変えない（判断待ちのパネルのシートとビューアは OS に従うため）。本物の ScreenView で見る。
 @MainActor final class ScreenSheetSchemeTests: XCTestCase {
     private var app: AppModel!
     private var world: World!
@@ -65,30 +65,41 @@ import IkesuLink
         return mark(id, in: window) == nil
     }
 
-    func testRootStaysDarkAndTheSettingsSheetFollowsTheWindow() async throws {
+    /// 窓（OS の代わり）が明るくても、PC の画面から出すシートは暗い。窓と、PC の画面の列には影響しない
+    func testSheetsStayDarkWhateverTheWindowIs() async throws {
         try mountScreen()
         window.overrideUserInterfaceStyle = .light
-        app.openSettings()
-        let sheetLight = await value(of: "mark.sheet.scheme", expecting: "light")
-        XCTAssertEqual(sheetLight, "light", "窓が明るい時、設定シートは明るい")
-        XCTAssertEqual(window.traitCollection.userInterfaceStyle, .light, "窓の実効値も明るい")
-        XCTAssertEqual(mark("mark.screen.column.scheme", in: window), "dark", "窓が明るくても、PC の画面の列は暗い")
+        let sheets: [(String, () -> Void, () -> Void)] = [
+            ("設定", { self.app.openSettings() }, { self.app.closeSettings() }),
+            ("PC の一覧", { self.app.setMachineListShown(true) }, { self.app.setMachineListShown(false) }),
+            ("PC を追加", { self.app.openAddMachine() }, { self.app.setMachineListShown(false) }),
+        ]
+        for (name, open, close) in sheets {
+            open()
+            let shown = await value(of: "mark.sheet.scheme", expecting: "dark")
+            XCTAssertEqual(shown, "dark", "\(name): 窓が明るくても暗い")
+            XCTAssertEqual(window.traitCollection.userInterfaceStyle, .light, "\(name): 窓の見え方は変えない")
+            XCTAssertEqual(mark("mark.screen.column.scheme", in: window), "dark", "\(name): PC の画面の列は暗いまま")
+            close()
+            let closed = await gone("mark.sheet.scheme")
+            XCTAssertTrue(closed, "\(name): 閉じた")
+            XCTAssertEqual(window.traitCollection.userInterfaceStyle, .light, "\(name): 閉じた後も、窓の見え方は変わらない")
+            let column = await value(of: "mark.screen.column.scheme", expecting: "dark")
+            XCTAssertEqual(column, "dark", "\(name): 閉じた後も、列は暗い")
+        }
+    }
 
+    /// 開いたまま OS の明暗が替わっても、シートは暗いまま
+    func testOpenSheetIgnoresTheWindowChange() async throws {
+        try mountScreen()
         window.overrideUserInterfaceStyle = .dark
-        let sheetDark = await value(of: "mark.sheet.scheme", expecting: "dark")
-        XCTAssertEqual(sheetDark, "dark", "開いたまま窓の見え方が替わると、設定シートも替わる")
-        XCTAssertEqual(window.traitCollection.userInterfaceStyle, .dark, "窓の実効値も暗い")
-        XCTAssertEqual(mark("mark.screen.column.scheme", in: window), "dark", "シートが替わっても、PC の画面の列は暗いまま")
-
+        app.openSettings()
+        let first = await value(of: "mark.sheet.scheme", expecting: "dark")
+        XCTAssertEqual(first, "dark")
         window.overrideUserInterfaceStyle = .light
-        let sheetLightAgain = await value(of: "mark.sheet.scheme", expecting: "light")
-        XCTAssertEqual(sheetLightAgain, "light", "明るい方へ戻しても、シートが追従する")
-        XCTAssertEqual(mark("mark.screen.column.scheme", in: window), "dark", "明へ戻した後も、列は暗い")
-
-        app.closeSettings()
-        let closed = await gone("mark.sheet.scheme")
-        XCTAssertTrue(closed, "設定シートの印が消えた（閉じた）")
-        let columnAfterClose = await value(of: "mark.screen.column.scheme", expecting: "dark")
-        XCTAssertEqual(columnAfterClose, "dark", "設定を閉じた後も、列は暗い")
+        await settle()
+        try await Task.sleep(for: .milliseconds(300))   // 替わるなら、この間に替わる
+        XCTAssertEqual(mark("mark.sheet.scheme", in: window), "dark", "開いたまま窓が明るくなっても、シートは暗い")
+        XCTAssertEqual(window.traitCollection.userInterfaceStyle, .light)
     }
 }
