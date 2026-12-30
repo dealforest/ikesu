@@ -5,22 +5,24 @@ import IkesuFeatures
 
 /// 端末の入力欄を編集している間の、追加のキーの文字（/ など と「/clear」）。すぐ送らず、欄のカーソルの所へ入れる（ExtraKeysModel の頭の決まりの (3')）
 @MainActor final class ExtraKeysIntoFieldTests: XCTestCase {
-    /// 欄の作り物。本物と同じく、書き換えるとその場で line.text が変わる
+    /// 欄の作り物。本物と同じく、打つとその場で line.text が変わり、line.text を変えただけでは欄（shown）は変わらない
     private final class FakeField: InputField {
         weak var line: InputLineModel?
         var editing = true
         var cursor: Int?   // nil = 末尾
         var inserted: [String] = []
+        var shown = ""
+        func show(_ text: String) { shown = text }
         /// 入れる前に、変換を確定する（本物は、確定した知らせが、入れるより先に届く）
         var endsComposition = false
         func insertAtCursor(_ s: String) {
             inserted.append(s)
             guard let line else { return }
-            let before = line.text
+            var chars = Array(shown)
             if endsComposition { line.compositionChanged(false) }
-            var chars = Array(before)
             chars.insert(contentsOf: Array(s), at: cursor ?? chars.count)
-            line.text = String(chars)
+            shown = String(chars)
+            line.text = shown
         }
     }
     private struct Fixture {
@@ -53,6 +55,7 @@ import IkesuFeatures
     private func key(_ label: String) throws -> ExtraKey {
         try XCTUnwrap((ExtraKeys.rows.joined() + ExtraKeys.fixedRow).first { $0.label == label }, "キー \(label) がある")
     }
+    private func key(_ label: String, in row: [ExtraKey]) throws -> ExtraKey { try XCTUnwrap(row.first { $0.label == label }) }
     private func tap(_ keys: ExtraKeysModel, _ key: ExtraKey) { keys.touchDown(key, y: 0); keys.touchUp() }
     private func flick(_ keys: ExtraKeysModel, _ key: ExtraKey) { keys.touchDown(key, y: 0); keys.touchMoved(y: -40); keys.touchUp() }
 
@@ -81,7 +84,7 @@ import IkesuFeatures
 
     func testKeyIsInsertedAtTheCursor() async throws {
         let f = try await typing()
-        f.line.text = "ab"; f.line.changed("ab")
+        f.field.shown = "ab"; f.line.text = "ab"; f.line.changed("ab")
         f.field.cursor = 1
         tap(f.keys, try key("|"))
         XCTAssertEqual(f.line.text, "a|b")
@@ -93,11 +96,55 @@ import IkesuFeatures
         XCTAssertEqual(f.line.text, "#", "押した時に1つ")
         try await waitFor { f.w.clock.advance(by: .milliseconds(50)); return f.field.inserted.count >= 3 }
         f.field.editing = false   // 押している間に、キーボードが閉じた
-        for _ in 0..<10 { f.w.clock.advance(by: .milliseconds(100)); for _ in 0..<50 { await Task.yield() } }
-        let count = f.field.inserted.count
-        XCTAssertEqual(f.line.text, String(repeating: "#", count: count))
+        let text = f.line.text
+        XCTAssertEqual(text, String(repeating: "#", count: f.field.inserted.count), "前提: 入れた数だけ並ぶ")
+        await runClock(f)
+        XCTAssertEqual(f.line.text, text, "閉じた後は、欄に増えない")
         XCTAssertEqual(sent(f.link), [], "閉じた後のくり返しが、PC へ流れない")
+        f.field.editing = true   // 押したまま、また開いた
+        await runClock(f)
+        XCTAssertEqual(f.line.text, text, "古い押し続けは、再開しない")
         f.keys.touchUp()
+    }
+
+    /// 1秒ぶん時計を進める（くり返しが動いていれば、何回も打つ長さ）
+    private func runClock(_ f: Fixture) async {
+        for _ in 0..<10 { f.w.clock.advance(by: .milliseconds(100)); for _ in 0..<50 { await Task.yield() } }
+    }
+
+    func testHeldTextKeyStopsWhenSomethingCoversTheFieldAndWhenTheMachineChanges() async throws {
+        for cover in [true, false] {
+            let f = try await typing()
+            f.keys.touchDown(try key("#"), y: 0)
+            try await waitFor { f.w.clock.advance(by: .milliseconds(50)); return f.field.inserted.count >= 2 }
+            if cover { f.line.stopped = true } else { f.keys.selectedMachineChanged(to: "b") }
+            let count = f.field.inserted.count
+            await runClock(f)
+            XCTAssertEqual(f.field.inserted.count, count, "欄への追加が止まる（覆い \(cover)）")
+            XCTAssertEqual(sent(f.link), [], "PC へも流れない（覆い \(cover)）")
+            f.keys.touchUp()
+        }
+    }
+
+    /// 送信の指を離す前に、別の指で記号を押す: 前の行だけが送られ、欄には記号だけが残る（送った文字は戻らない）
+    func testSymbolPressedOverTheHeldSubmitKeyDoesNotBringTheSentTextBack() async throws {
+        let f = try await typing()
+        f.keys.onAction = { if $0 == .submit { f.line.submit() } }
+        f.field.shown = "abc"; f.line.text = "abc"; f.line.changed("abc")
+        f.keys.touchDown(try key("⏎", in: ExtraKeys.fixedRow), y: 0)
+        f.keys.touchDown(try key("#"), y: 0)
+        f.keys.touchUp()
+        XCTAssertEqual(sent(f.link), [Data("abc".utf8)])
+        XCTAssertEqual(f.line.text, "#")
+        XCTAssertEqual(f.field.shown, "#")
+    }
+
+    func testSymbolRightAfterSpokenTextKeepsBoth() async throws {
+        let f = try await typing()
+        f.line.restore("こえ")
+        tap(f.keys, try key("/"))
+        XCTAssertEqual(f.line.text, "こえ/")
+        XCTAssertEqual(f.field.shown, "こえ/")
     }
 
     /// つながっていない・鍵がかかっている間も、欄には打てる（キーボードで打つのと同じ）。送れない知らせは出さない
@@ -157,6 +204,17 @@ import IkesuFeatures
         XCTAssertEqual(f.line.text, "")
     }
 
+    /// 1打目は CTRL が付いて PC へ行く。押し続けても、2打目から欄へ流れない
+    func testHeldShortcutDoesNotSpillIntoTheField() async throws {
+        let f = try await typing()
+        tap(f.keys, try key("CTRL"))
+        f.keys.touchDown(try key("\\"), y: 0)
+        await runClock(f)
+        f.keys.touchUp()
+        XCTAssertEqual(sent(f.link), [Data([0x1C])])
+        XCTAssertEqual(f.field.inserted, [])
+    }
+
     func testWaitingModifierStaysWhenClearGoesIntoTheField() async throws {
         let f = try await typing()
         tap(f.keys, try key("CTRL"))
@@ -208,6 +266,7 @@ import IkesuFeatures
         f.field.endsComposition = true
         tap(f.keys, try key("/"))
         XCTAssertEqual(f.line.text, "へんかん/こえ", "声の文字は、消えずに末尾へ足される")
+        XCTAssertEqual(f.field.shown, "へんかん/こえ", "欄にも見える")
         f.line.compositionChanged(false)
         XCTAssertEqual(f.line.text, "へんかん/こえ", "2回は足さない")
     }

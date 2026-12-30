@@ -139,9 +139,43 @@ import IkesuProtocol
         try await waitFor { self.models.input.text == "/compact" }
         XCTAssertEqual(sentInputs(), before, "Return まで、PC へは送らない")
         XCTAssertTrue(field.isFirstResponder, "キーを押しても、キーボードは閉じない")
+        try await drawn()
         models.input.submit()
         XCTAssertEqual(sentInputs(), before + 1, "続きと一緒に、1回で送る")
         try await waitFor { (field.text ?? "").isEmpty }
+    }
+
+    /// 画面が描き直されるまで待つ（打った文字が、SwiftUI の側にも入る）
+    private func drawn() async throws { try await Task.sleep(for: .milliseconds(60)) }
+
+    /// 送信の指を離す前に、別の指で記号を押す（間に描き直しが入らない）: 送った文字は、欄に戻らない
+    func testSymbolPressedOverTheHeldSubmitKeyDoesNotBringTheSentTextBack() async throws {
+        let field = try await focusField()
+        field.insertText("abc")
+        try await drawn()
+        let before = sentInputs()
+        let submit = try XCTUnwrap(ExtraKeys.fixedRow.first { $0.main == .action(.submit) })
+        let symbol = try XCTUnwrap(ExtraKeys.rows.joined().first { $0.label == "#" })
+        models.keys.touchDown(submit, y: 0)
+        models.keys.touchDown(symbol, y: 0)
+        models.keys.touchUp()
+        XCTAssertEqual(sentInputs(), before + 1, "送るのは、前の行の1回だけ")
+        try await drawn()
+        XCTAssertEqual(field.text, "#")
+        XCTAssertEqual(models.input.text, "#")
+    }
+
+    /// 変換を確定した時に足した声の文字が、欄にも見える（見えないまま Return で送らない）
+    func testSpokenTextAddedWhenTheCompositionIsConfirmedIsVisible() async throws {
+        let field = try await focusField()
+        field.setMarkedText("へんかん", selectedRange: NSRange(location: 4, length: 0))
+        try await drawn()
+        models.input.restore("こえ")
+        field.insertText("変換")   // 候補を選んだ時と同じ（変換の文字が、選んだ文字に替わる）
+        XCTAssertEqual(models.input.text, "変換こえ")
+        try await drawn()
+        XCTAssertEqual(field.text, "変換こえ")
+        XCTAssertEqual(models.input.text, "変換こえ")
     }
 
     func testSymbolKeyIsSentAtOnceAfterTheKeyboardCloses() async throws {
@@ -183,11 +217,13 @@ import IkesuProtocol
             try tapExtraKey("/")
             let want = "へんかん/" + (spoken ?? "")
             try await waitFor { self.models.input.text == want && field.text == want }
-            for _ in 0..<200 { await Task.yield() }
+            try await drawn()
             XCTAssertEqual(models.input.text, want)
+            XCTAssertEqual(field.text, want)
             XCTAssertNil(field.markedTextRange, "変換は終わっている")
             XCTAssertFalse(models.input.composing)
             XCTAssertEqual(sentInputs(), before)
+            try await drawn()
             models.input.submit()
             try await waitFor { (field.text ?? "").isEmpty }
         }

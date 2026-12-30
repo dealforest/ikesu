@@ -8,6 +8,8 @@ import IkesuLink
     var editing: Bool { get }
     /// カーソルの所に入れる（選んでいる文字があれば、置き換える。変換の途中なら、変換を確定してから入れる）
     func insertAtCursor(_ s: String)
+    /// 欄の文字を、モデルの文字にその場でそろえる（同じなら、カーソルにも触らない）。欄が書いた値を、同じ回のうちにモデルが書き換えると、SwiftUI は欄へ写さない（測った）
+    func show(_ text: String)
 }
 @MainActor @Observable public final class InputLineModel: SelectionObserving {   // 片付け（sweep）で消す物を持たないので、LockSweeping ではない
     @ObservationIgnored private weak var app: AppModel?
@@ -29,6 +31,7 @@ import IkesuLink
         guard fieldInUse, let field else { return false }
         let spoken = held   // 変換がここで決まると、待っていた声の文字が末尾に足される。欄がその後に書き直して消さないよう、入れ終えてから足す
         held = nil
+        field.show(text)   // 送って空にした・声を足した、のすぐ後（画面が描き直される前。2本の指で続けて押した時）: 古い文字の残った欄へ入れると、送った文字が戻る
         field.insertAtCursor(s)
         previous = text
         lastSpoken = nil
@@ -139,6 +142,7 @@ import IkesuLink
         if text != previous { lastSpoken = nil }   // 欄が直接書き換えられていた（changed が来る前）: 前の声の全文は、もう欄の続きではない
         text += spoken
         previous = text
+        field?.show(text)   // 変換が決まった知らせの中で足すと、SwiftUI は欄へ写さない。見えていない文字を Return で送らないよう、ここで写す
         lastSpoken = (lastSpoken ?? "") + spoken
     }
 

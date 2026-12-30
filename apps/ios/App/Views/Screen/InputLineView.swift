@@ -125,6 +125,10 @@ struct InputLineView<Voice: View>: View {
         if field.markedTextRange != nil { field.unmarkText() }   // 変換の途中: 見えている文字で確定してから入れる（確定しないと、未確定の文字が置き換わって消える）
         field.insertText(s)
     }
+    func show(_ text: String) {
+        guard let field, field.text != text else { return }
+        field.text = text
+    }
 }
 
 /// 入力欄の横のキーの幅。文字の大きさに合わせて広げる（決まった幅のままだと、大きな文字で名前が欠ける）
