@@ -18,7 +18,8 @@ extension ScreenView {
             NativeSheet(native: native)
                 .id(native.shownID)
                 .interactiveDismissDisabled(native.dismissDisabled)
-                .presentationDetents([.large])   // 長押しのメニュー（半分）から替わっても、半分のまま残さない
+                // メニューは PC の一覧と同じ高さ。ダイアログは全部の高さ（長押しのメニュー（半分）から替わっても、半分のまま残さない）
+                .modifier(ShortSheetHeight(compactWidth: app.ui.compactWidth, shortHeight: shortHeight, full: native.menu == nil))
         case .longPress?:
             LongPressMenuSheet(model: touch)
                 .modifier(ShortSheetHeight(compactWidth: app.ui.compactWidth, shortHeight: shortHeight))

@@ -451,16 +451,26 @@ final class S06ScreenTests: E2ECase {
         try assertBackToTerminal(app, opensBefore: opens0)
         XCTAssertTrue(waitUntil(within: 20) { (try? self.paneList())?.contains("s7-ok") == true }, "決定した名前が、PC のペインの一覧に出ない")
 
-        // 行 5: メニューを開き、区切りの行を押してから、選ばずに閉じ、echo closed を打つ
+        // 行 4 の後: メニューを開き、題の帯の「閉じる」で閉じる（払って閉じるのは行 5）
         openPaneMenu(app)
-        let separator = element(app, "nativeMenu.item.2")
-        XCTAssertTrue(waitHittable(separator, timeout: 10), "区切りの行（nativeMenu.item.2）が押せない")
+        let menuClose = element(app, "nativeMenu.close")
+        XCTAssertTrue(waitHittable(menuClose), "メニューの「閉じる」（nativeMenu.close）が押せない")
+        photoOfKeys("menu-table")
+        menuClose.tap()
+        try assertBackToTerminal(app, opensBefore: opens0)
+
+        // 行 5: メニューを開き、区切りの空きを押してから、選ばずに閉じ、echo closed を打つ
+        openPaneMenu(app)
+        // 区切り（2番目）は行にならず、組の間の空きになる。空きを押しても、選ばれず、閉じない
+        XCTAssertFalse(element(app, "nativeMenu.item.2").exists, "区切りが、押せる行（nativeMenu.item.2）として出ている")
+        let above = element(app, "nativeMenu.item.1"), below = element(app, "nativeMenu.item.3")
+        XCTAssertTrue(waitHittable(above, timeout: 10) && waitHittable(below, timeout: 10), "前提: 区切りの前後の行が見えている")
         let before = try paneList()
         XCTAssertTrue(before.contains("s7-ok"), "前提: 一覧に、見ているペインがある")
-        separator.tap()
-        XCTAssertTrue(waitHittable(element(app, "nativeMenu.item.0"), timeout: 10),
-                      "区切りの行を押したら、メニューが閉じた（nativeMenu.item.2 の存在: \(separator.exists)、画面の部品: \(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'nativeMenu.'")).count)）")
-        XCTAssertEqual(try paneList(), before, "区切りの行を押して、PC のペインの一覧が変わった")
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: above.frame.midX, dy: (above.frame.maxY + below.frame.minY) / 2)).tap()
+        XCTAssertTrue(waitHittable(element(app, "nativeMenu.item.0"), timeout: 10), "区切りの空きを押したら、メニューが閉じた")
+        XCTAssertEqual(try paneList(), before, "区切りの空きを押して、PC のペインの一覧が変わった")
         swipeSheetDown(in: app, until: element(app, "nativeMenu.item.0"))
         try assertBackToTerminal(app, opensBefore: opens0)
         let input = element(app, "screen.input")

@@ -115,6 +115,30 @@ import IkesuProtocol
         XCTAssertEqual(sentReplies(), 0, "問いを替えただけでは、何も送らない")
     }
 
+    /// メニューの形: PC の一覧と同じ、題の帯と閉じる。区切りは行にせず、節を分ける。押した行の番号は、区切りも数えた PC の一覧のまま
+    func testMenuIsGroupedAtSeparatorsAndClosesFromTheTitleBar() async throws {
+        let window = try mountForTest(SheetHost(native: native))
+        func item(_ label: String, separator: Bool = false) -> [String: Any] {
+            ["label": label, "detail": "", "separator": separator, "disabled": false, "status": ""]
+        }
+        let rows = [item("新しいタブ"), item("", separator: true), item("分割する"), item("閉じる項目"), item("", separator: true)]
+        let object: [String: Any] = ["kind": "menu", "title": "PC のメニュー", "sel": 0, "filterable": false, "items": rows]
+        emitSignal(String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self))
+        try await waitFor { self.native.shownID != nil }
+        let id = try XCTUnwrap(native.shownID)
+        let shown = await testMarkAppears("mark.native.\(id)", in: window)
+        XCTAssertEqual(shown?.accessibilityLabel, "PC のメニュー")
+        let source = await testMarkAppears("mark.native.source", in: window)
+        XCTAssertNotNil(source, "どの PC のメニューかが、最初の節の上に出る")
+        let list = try XCTUnwrap(firstSubview(UICollectionView.self, in: window), "中身は表（List）")
+        let laidOut = await settle { list.numberOfSections == 2 }
+        XCTAssertTrue(laidOut, "区切りで2つの節に分かれる（行の無い節は作らない）: \(list.numberOfSections)")
+        XCTAssertEqual((0..<list.numberOfSections).map(list.numberOfItems(inSection:)).reduce(0, +), 3, "区切りは行にならない")
+        // 題の帯の項目は、ここの押し方（accessibilityActivate）では動かない。ある事だけを見て、押すのは通し試験（S7）で見る
+        let close = await testElementAppears("nativeMenu.close", in: window)
+        XCTAssertEqual(close?.accessibilityLabel, "閉じる", "題の帯に「閉じる」がある")
+    }
+
     /// (1b) 問いが替わった後に、前の問い（問A）の番号で決定・取消を押しても、何も送らず、問B が出たまま: 番号の確かめ（shown）が、遅れて届いた操作を止める
     func testOldDialogButtonsDoNotAnswerNewQuestion() async throws {
         let window = try mountForTest(SheetHost(native: native))
@@ -203,36 +227,26 @@ import IkesuProtocol
         XCTAssertTrue(names, "前提: 名前が2つ（a・b）出る")
     }
 
-    /// 件数は、普通の文字では名前と同じ行の右（名前と同じ高さ）、最大の文字では名前の下へ回る（名前を切らない）
-    func testCountSitsBesideTheNameNormallyAndBelowItAtLargestText() async throws {
+    /// 2段目（つながり方と件数）は、どの文字の大きさでも名前の下に置く。文は「つながり方・判断待ち n件」
+    func testStateAndCountSitBelowTheName() async throws {
         try await connectB()
         link.emit(.message(jmsg("snapshot", ["decisions": .array([
             .object(["id": .string("x1"), "title": .string("題"), "notify": .bool(true)]),
         ])])))
         let counted = await waitUntil { app.store.items.count == 1 }
         XCTAssertTrue(counted, "前提: a に判断待ちが1件")
-        for (category, below) in [(UIContentSizeCategory.large, false), (UIContentSizeCategory.accessibilityExtraExtraExtraLarge, true)] {
+        for category in [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge] {
             let window = try mountForTest(MachineListSheet(app: app, screen: ScreenModel(app: app), settings: SettingsModel(app: app), input: InputLineModel(app: app, keys: ExtraKeysModel(app: app)), voice: VoiceModel(app: app)), category: category)
             defer { window.isHidden = true }
-            let appeared = await waitUntil { findMarks("mark.screen.machine.count", in: window).count == 1 }
-            XCTAssertTrue(appeared, "\(category): 件数が出る")
-            let namesOut = await waitUntil { findMarks("mark.screen.machine.name", in: window).count == 2 }
-            XCTAssertTrue(namesOut, "\(category): 名前が2つ出る")
-            guard let count = findMarks("mark.screen.machine.count", in: window).first else {
-                XCTFail("\(category): 件数が測れる"); continue
+            let out = await waitUntil { findMarks("mark.screen.machine.state", in: window).count == 2 && findMarks("mark.screen.machine.name", in: window).count == 2 }
+            XCTAssertTrue(out, "\(category): 名前と2段目が2つずつ出る")
+            let states = findMarks("mark.screen.machine.state", in: window)
+            XCTAssertEqual(Set(states.map { $0.accessibilityLabel ?? "" }), ["操作できる・判断待ち 1件", "操作できる"], "\(category): 0件の PC には件数を付けない")
+            guard let name = findMarks("mark.screen.machine.name", in: window).first(where: { $0.accessibilityLabel == "PC a" }),
+                  let state = states.first(where: { $0.accessibilityLabel == "操作できる・判断待ち 1件" }) else {
+                XCTFail("\(category): PC a の行が測れる"); continue
             }
-            // 件数は判断待ちのある PC a の名前の行に付く（目印の文字は、PC の名前そのもの）
-            let c = frameIn(count, window)
-            guard let name = findMarks("mark.screen.machine.name", in: window).first(where: { $0.accessibilityLabel == "PC a" }) else {
-                XCTFail("\(category): PC a の名前が測れる"); continue
-            }
-            let n = frameIn(name, window)
-            if below {
-                XCTAssertGreaterThanOrEqual(c.minY, n.maxY - 1, "\(category): 件数は PC a の名前の下へ回る（名前を切らない）")
-            } else {
-                XCTAssertGreaterThanOrEqual(c.minX, n.maxX - 1, "\(category): 件数は PC a の名前の右（同じ行）")
-                XCTAssertLessThan(abs(c.midY - n.midY), n.height, "\(category): 件数は名前と同じ高さ（縦の中心が近い）")
-            }
+            XCTAssertGreaterThanOrEqual(frameIn(state, window).minY, frameIn(name, window).maxY - 1, "\(category): 2段目は名前の下")
         }
     }
 
@@ -565,8 +579,8 @@ import IkesuProtocol
         return nil
     }
 
-    /// 件数は、読み上げの値（判断待ち n件）。0件と未接続の PC には、値を付けない
-    func testCountIsReadOutAsValueOnlyWhenThereAreDecisions() async throws {
+    /// 読み上げの値は、つながり方と件数。0件の PC には、件数を付けない
+    func testStateAndCountAreReadOutAsTheRowValue() async throws {
         try await connectB()
         let (input, voice) = makeInputAndVoice()
         link.emit(.message(jmsg("snapshot", ["decisions": .array([
@@ -580,9 +594,9 @@ import IkesuProtocol
         let rowBAppears = await testElementAppears("screen.machine.PC b", in: window)
         XCTAssertNotNil(rowBAppears, "一覧の PC b の行が出る")
         let rowA = await testElementAppears("screen.machine.PC a", in: window)
-        XCTAssertEqual(rowA?.accessibilityValue, "判断待ち 2件")
+        XCTAssertEqual(rowA?.accessibilityValue, "操作できる、判断待ち 2件")
         let rowB = await testElementAppears("screen.machine.PC b", in: window)
-        XCTAssertEqual(rowB?.accessibilityValue ?? "", "", "0件には値を付けない")
+        XCTAssertEqual(rowB?.accessibilityValue ?? "", "操作できる", "0件の PC は、つながり方だけ")
     }
 
     /// 確かめを出した後に、見ている PC が替わったら（片付けなど）、確かめは消える
