@@ -127,7 +127,14 @@ struct InputLineView<Voice: View>: View {
     }
     func show(_ text: String) {
         guard let field, field.text != text else { return }
+        var keep: Int?   // 末尾に足しただけで、カーソルが途中にある時の、カーソルの位置（代入すると、末尾へ飛ぶ）
+        if text.hasPrefix(field.text ?? ""), let cursor = field.selectedTextRange?.end, field.compare(cursor, to: field.endOfDocument) == .orderedAscending {
+            keep = field.offset(from: field.beginningOfDocument, to: cursor)
+        }
         field.text = text
+        if let keep, let cursor = field.position(from: field.beginningOfDocument, offset: keep) {
+            field.selectedTextRange = field.textRange(from: cursor, to: cursor)
+        }
     }
 }
 

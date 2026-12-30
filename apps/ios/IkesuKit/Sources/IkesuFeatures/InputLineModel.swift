@@ -8,7 +8,7 @@ import IkesuLink
     var editing: Bool { get }
     /// カーソルの所に入れる（選んでいる文字があれば、置き換える。変換の途中なら、変換を確定してから入れる）
     func insertAtCursor(_ s: String)
-    /// 欄の文字を、モデルの文字にその場でそろえる（同じなら、カーソルにも触らない）。欄が書いた値を、同じ回のうちにモデルが書き換えると、SwiftUI は欄へ写さない（測った）
+    /// 欄の文字を、モデルの文字にその場でそろえる（同じなら、カーソルにも触らない）。末尾に足しただけで、カーソルが途中にあれば、カーソルは動かさない
     func show(_ text: String)
 }
 @MainActor @Observable public final class InputLineModel: SelectionObserving {   // 片付け（sweep）で消す物を持たないので、LockSweeping ではない
@@ -29,11 +29,11 @@ import IkesuLink
     /// 追加のキーの文字を、欄のカーソルの所へ入れる（送らない）。true = 入れた。**入れた文字は、利用者が打った1文字として扱わない**（前に見た文字を、入れた後の text にそろえる = すぐ後に CTRL を押しても、Ctrl+/ を送らない）
     func insertAtCursor(_ s: String) -> Bool {
         guard fieldInUse, let field else { return false }
+        if text != previous { changed(text) }   // 欄に打った文字の知らせ（onChange）がまだ: 先に済ませる（待っている CTRL を、その文字に付ける。次の文字へ残さない）
         let spoken = held   // 変換がここで決まると、待っていた声の文字が末尾に足される。欄がその後に書き直して消さないよう、入れ終えてから足す
         held = nil
-        field.show(text)   // 送って空にした・声を足した、のすぐ後（画面が描き直される前。2本の指で続けて押した時）: 古い文字の残った欄へ入れると、送った文字が戻る
         field.insertAtCursor(s)
-        previous = text
+        previous = text   // 欄が書いた text を、そのまま受ける（ここでは写さない）
         lastSpoken = nil
         if let spoken {
             if composing { held = spoken + (held ?? "") } else { addSpoken(spoken) }
@@ -63,12 +63,12 @@ import IkesuLink
         switch app.screen.input(KeyBytes.text(typed, mods: mods)) {
         case .sent:
             _ = keys.takeMods()
-            text = previous
+            write(previous)
             sent = true
         case .held, .failed:
             text = newText
+            previous = newText
         }
-        previous = text
         if sent { compositionChanged(false) }   // 欄の変換は、モデルが text を戻した時に消えた。待っていた話した文字を、戻した欄の末尾へ入れる
     }
 
@@ -97,8 +97,7 @@ import IkesuLink
         }
         switch app.screen.input(data) {
         case .sent:
-            text = ""
-            previous = ""
+            write("")
             lastSpoken = nil   // 送った: 欄は空になった
             compositionChanged(false)   // 送った後は、変換の文字も空の欄へ消えている。待っていた話した文字を、空の欄へ入れる
             if usesMods { _ = keys.takeMods() }
@@ -140,9 +139,7 @@ import IkesuLink
     private func addSpoken(_ spoken: String) {
         keys.cancelPendingSubmit()   // ⏎ を押している最中に、変換が決まって文が足されても、離した時に確かめていない文字を送らない
         if text != previous { lastSpoken = nil }   // 欄が直接書き換えられていた（changed が来る前）: 前の声の全文は、もう欄の続きではない
-        text += spoken
-        previous = text
-        field?.show(text)   // 変換が決まった知らせの中で足すと、SwiftUI は欄へ写さない。見えていない文字を Return で送らないよう、ここで写す
+        write(text + spoken)
         lastSpoken = (lastSpoken ?? "") + spoken
     }
 
@@ -170,14 +167,21 @@ import IkesuLink
     public func terminalChosenByUser() { terminalChosen = true }   // 端末を選ぶ操作（HardwareKeyController.takeKeys が呼ぶ）。terminalChosen = true
     public func hardwareKeysStopped() { keys.hardwareStopped() }   // 部品が「送らない」に変わった（何か出た・操作できない・欄に書き始めた）。keys.hardwareStopped()
     public func selectedMachineChanged(to source: String?) {   // text を空にし、前に見た文字も空にする。待っていた声の結果も捨てる（変換の途中の文字も消える）
-        text = ""
-        previous = ""
+        write("")
         held = nil
         lastSpoken = nil   // 前の PC で足した文字は、新しい PC の欄には続かない
         compositionChanged(false)   // 前の PC の文字は足さない（held を先に消してから）
     }
 
     // MARK: 内部
+
+    /// **モデルの側から欄の文字を変える、ただ1つの口**（送って空にする・声の文字を足す・CTRL を付けて送った文字を取り除く・PC を替えた）。前に見た文字もそろえ、欄にもその場で写す。
+    /// text を変えるだけだと、欄が書いた値を、画面が描き直される前に書き換えた時に、SwiftUI は欄へ写さない（測った）: 送った文字が欄に残って、もう一度送られる・足した声の文字が見えないまま送られる
+    private func write(_ newText: String) {
+        text = newText
+        previous = newText
+        field?.show(newText)
+    }
 
     /// newText が previous に1つのスカラーを挿入した物なら、その挿入された文字（そうでなければ nil）
     static func singleInsertion(of previous: String, in newText: String) -> Unicode.Scalar? {

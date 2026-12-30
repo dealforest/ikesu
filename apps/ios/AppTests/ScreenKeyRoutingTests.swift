@@ -165,6 +165,51 @@ import IkesuProtocol
         XCTAssertEqual(models.input.text, "#")
     }
 
+    /// 逆の順（記号を入れたすぐ後に送信。間に描き直しが入らない）: 送った文字は、欄に残らない
+    func testSubmitRightAfterTheSymbolClearsTheField() async throws {
+        let field = try await focusField()
+        let before = sentInputs()
+        try tapExtraKey("/")
+        models.input.submit()
+        XCTAssertEqual(sentInputs(), before + 1)
+        try await drawn()
+        XCTAssertEqual(field.text, "")
+        field.insertText("abc")
+        XCTAssertEqual(models.input.text, "abc", "次に打った文字に、送った / が付かない")
+    }
+
+    /// 途中で変換して記号を入れた時: 声の文字は末尾に足し、カーソルは記号の後ろのまま（続けて打つ文字が、末尾へ飛ばない）
+    func testCursorStaysAfterTheSymbolWhenSpokenTextIsAppended() async throws {
+        let field = try await focusField()
+        field.insertText("ab")
+        try await drawn()
+        let middle = try XCTUnwrap(field.position(from: field.beginningOfDocument, offset: 1))
+        field.selectedTextRange = field.textRange(from: middle, to: middle)
+        field.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0))
+        try await drawn()
+        models.input.restore("こえ")
+        try tapExtraKey("#")
+        XCTAssertEqual(field.text, "aか#bこえ")
+        try await drawn()
+        try tapExtraKey("#")
+        try await drawn()
+        XCTAssertEqual(field.text, "aか##bこえ")
+        XCTAssertEqual(models.input.text, "aか##bこえ")
+    }
+
+    /// カーソルが末尾にある時は、声の文字の後ろへ進む（続きを打てる）
+    func testCursorFollowsSpokenTextWhenItWasAtTheEnd() async throws {
+        let field = try await focusField()
+        field.insertText("ab")
+        try await drawn()
+        models.input.restore("こえ")
+        try await drawn()
+        field.insertText("c")
+        try await drawn()
+        XCTAssertEqual(field.text, "abこえc")
+        XCTAssertEqual(models.input.text, "abこえc")
+    }
+
     /// 変換を確定した時に足した声の文字が、欄にも見える（見えないまま Return で送らない）
     func testSpokenTextAddedWhenTheCompositionIsConfirmedIsVisible() async throws {
         let field = try await focusField()

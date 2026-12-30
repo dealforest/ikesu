@@ -235,6 +235,35 @@ import IkesuFeatures
         XCTAssertEqual(f.keys.pendingMods, .ctrl)
     }
 
+    /// CTRL の後に打った1文字の知らせ（onChange）が届く前に「/clear」を入れても、その1文字は Ctrl 付きで送られ、CTRL は次の文字へ残らない
+    func testCharacterTypedAfterCtrlIsSettledBeforeClearGoesIn() async throws {
+        let f = try await typing()
+        tap(f.keys, try key("CTRL"))
+        f.keys.touchDown(try key("/"), y: 0)
+        f.field.shown = "c"; f.line.text = "c"   // 外付けキーで c。画面の onChange はまだ
+        f.keys.touchMoved(y: -40)
+        f.keys.touchUp()
+        f.line.changed(f.line.text)
+        XCTAssertEqual(sent(f.link), [Data([3])])
+        XCTAssertEqual(f.keys.pendingMods, [])
+        XCTAssertEqual(f.line.text, "/clear")
+        XCTAssertEqual(f.field.shown, "/clear")
+    }
+
+    /// モデルが欄の文字を変えた時は、いつも、その場で欄に写す（送った・CTRL を付けて送った・PC を替えた）
+    func testTheFieldFollowsTheModelAtOnce() async throws {
+        let f = try await typing()
+        tap(f.keys, try key("/"))
+        f.line.submit()
+        XCTAssertEqual(f.field.shown, "", "送った")
+        tap(f.keys, try key("CTRL"))
+        f.field.shown = "c"; f.line.text = "c"; f.line.changed("c")
+        XCTAssertEqual(f.field.shown, "", "CTRL を付けて送った")
+        tap(f.keys, try key("/"))
+        f.line.selectedMachineChanged(to: "b")
+        XCTAssertEqual(f.field.shown, "", "PC を替えた")
+    }
+
     // MARK: 押している間に、行き先が替わる
 
     func testKeyboardClosingWhilePressedDropsTheKey() async throws {
@@ -260,7 +289,7 @@ import IkesuFeatures
 
     func testSpokenTextWaitingForTheCompositionIsKept() async throws {
         let f = try await typing()
-        f.line.text = "へんかん"; f.line.changed("へんかん")
+        f.field.shown = "へんかん"; f.line.text = "へんかん"; f.line.changed("へんかん")
         f.line.compositionChanged(true)
         f.line.restore("こえ")
         f.field.endsComposition = true
