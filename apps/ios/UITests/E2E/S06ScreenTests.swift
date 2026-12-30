@@ -169,6 +169,50 @@ final class S06ScreenTests: E2ECase {
         XCTAssertEqual(got, ["one", "two", "--'", "after", "kept", "voice"], "s6.txt の行が違う")
     }
 
+    // MARK: - 追加のキーの文字を、入力欄へ入れる
+
+    /// キーボードが出ている間、`/`・`|` のキーは入力欄のカーソルの所へ入り、続きと一緒に1回で PC へ届く。閉じた後は、すぐ PC へ届く
+    func testSymbolKeysGoIntoTheFieldWhileTyping() throws {
+        let app = try startRegisteredApp()
+        let file = "keys.txt"
+        startCat(app, file)
+        let handle = element(app, "screen.keys.handle")
+        XCTAssertTrue(waitHittable(handle), "追加のキーの取っ手（screen.keys.handle）が押せない")
+        if handle.label == "キーを開く" { handle.tap() }
+        let input = element(app, "screen.input")
+        input.tap()
+        XCTAssertTrue(waitHittable(element(app, "screen.keyboard.hide"), timeout: 10), "キーボードが出ていない")
+        let slash = element(app, "screen.key./")
+        XCTAssertTrue(waitHittable(slash), "/ のキーが押せない")
+        slash.tap()
+        XCTAssertTrue(waitUntil(within: 5) { (input.value as? String) == "/" }, "/ が入力欄に入らない: \((input.value as? String) ?? "nil")")
+        input.typeText("compact ")
+        element(app, "screen.key.|").tap()
+        XCTAssertTrue(waitUntil(within: 5) { (input.value as? String)?.hasPrefix("/compact |") == true }, "続きの後の | が入力欄に入らない: \((input.value as? String) ?? "nil")")
+        photoOfKeys("keys-in-field")
+        tapEnter(app)
+        tapEnter(app)
+        XCTAssertTrue(waitUntil(within: 20) { self.lines(self.pcText("A", file)).contains("/compact |") }, "続きまでの1行が PC に届かない: \(pcText("A", file) ?? "無い")")
+
+        // キーボードを閉じた後は、すぐ PC へ届く（欄には残らない）
+        element(app, "screen.keyboard.hide").tap()
+        XCTAssertTrue(waitGone(element(app, "screen.keyboard.hide"), timeout: 10), "キーボードが閉じない")
+        XCTAssertTrue(waitHittable(slash), "閉じた後、/ のキーが押せない")
+        slash.tap()
+        element(app, "screen.key.#").tap()
+        assertInputEmpty(app, "キーボードを閉じた後のキー")
+        tapEnter(app)
+        XCTAssertTrue(waitUntil(within: 20) { self.lines(self.pcText("A", file)) == ["/compact |", "/#"] }, "閉じた後のキーが、すぐ PC に届かない: \(pcText("A", file) ?? "無い")")
+    }
+
+    /// 画面全体の静止画を、試験の結果に残す
+    private func photoOfKeys(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     // MARK: - 音声の入力（本物の中継と bridge を相手に、PC が受けた入力をファイルで見る）
 
     /// 音声の差し込み口の文を消す。差し込み口のフォルダは試験をまたいで残るので、始めと終わりに消す
