@@ -70,6 +70,11 @@ struct InputLineView<Voice: View>: View {
                 input.changed(newText)
             }
             .onChange(of: stopped) { _, now in input.stopped = now }
+            // この欄が編集を始めた: 追加のキーの文字（/ など）を、カーソルの所へ入れる口を渡す
+            .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { note in
+                guard let field = note.object as? UITextField, field.placeholder == placeholder else { return }
+                input.field = TextFieldInput(field)
+            }
             // 変換の始まり・終わり（この欄の UITextField から知る）。替えるのは compositionChanged だけ
             .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidChangeNotification)) { note in
                 guard let field = note.object as? UITextField, field.placeholder == placeholder else { return }
@@ -107,6 +112,18 @@ struct InputLineView<Voice: View>: View {
     private static var submitKey: ExtraKey {
         ExtraKeys.fixedRow.first { if case .action(.submit) = $0.main { return true } else { return false } }
             ?? ExtraKey(label: "⏎", main: .action(.submit))
+    }
+}
+
+/// 入力欄の UITextField へ、追加のキーの文字を入れる口。iOS のキーボードで打った時と同じ道（insertText）を通すので、カーソル・選んだ範囲・取り消し（シェイク）は iOS が扱う
+@MainActor final class TextFieldInput: InputField {
+    private weak var field: UITextField?
+    init(_ field: UITextField) { self.field = field }
+    var editing: Bool { field?.isFirstResponder == true && field?.isEnabled == true }
+    func insertAtCursor(_ s: String) {
+        guard let field else { return }
+        if field.markedTextRange != nil { field.unmarkText() }   // 変換の途中: 見えている文字で確定してから入れる（確定しないと、未確定の文字が置き換わって消える）
+        field.insertText(s)
     }
 }
 

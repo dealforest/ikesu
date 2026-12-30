@@ -6,6 +6,8 @@ import IkesuLink
 /// (1) **打つキーは、main か popup かが決まった後の ScreenKey で見る**（CTRL の短押しは手元、上へはじいた ^C は PC へ送る）。
 /// (2) **手元のキー（修飾キー・🎤・📎）は、送り先を見ずに、いつもどおり**。
 /// (3) （待っている修飾キーの使い方は、これとは別の決まり = takeMods の上の表）**PC へ送るキー（貼付・⏎ も）は、「押した時と打つ時で、送り先が同じか」だけを見る**。同じ = 押した時も打つ時も nil、または、押した時の送り先が ScreenSession.isCurrent で true。**同じなら、今押したのと同じ普通の処理**（screen.input の戻り値に従う。知らせと認証は、設計 6.7 の「送れなかった時の知らせと認証」の表。**くり返しの、時計が起こした打鍵だけは別** = touchDown のコメント）。**違えば、何もしない**（後から開いた画面・開き直した別の画面へは送らない）。**fixedRow の ⏎（.action(.submit)）は、送り先の確認だけを、ここで行う**: .submit に渡した後は、InputLineModel.submit の決まり（設計 6.7 の「送れなかった時の知らせと認証」の表の、入力欄の行）。
+/// (3') **文字のキー（ScreenKey.text = `/`・`|` など と「/clear」）は、端末の入力欄を編集している間は、PC へ送らず、欄のカーソルの所へ入れる**（続きを欄で打てるように。Android と違う = 設計 3.3 の C26）。PC の送り先は見ない（つながっていなくても、欄には打てるのと同じ）。
+///      例外: 修飾キーが待っている時の1文字は、欄に打った1文字と同じで、付けてすぐ送る（takeMods の上の表）。**「欄か PC か」も送り先の1つ**: 押した時と打つ時で違えば、何もしない（押している間にキーボードが閉じても、PC へは送らない）。
 /// (4) 貼付の普通の処理（K と同じ順）: 先にクリップボードを読み、空なら toast「クリップボードが空です」だけ（input を呼ばない）。空でなければ input。
 @MainActor @Observable public final class ExtraKeysModel: LockSweeping, SelectionObserving {
     public struct Bubble: Equatable, Sendable { public let key: ExtraKey; public let up: Bool }   // 押して 350ms で出る吹き出し（popupLabel があるキーだけ）。up = 指がしきい値より上
@@ -18,6 +20,9 @@ import IkesuLink
     @ObservationIgnored private weak var app: AppModel?
     private var pressed: ExtraKey?          // いま押している追加のキー（離す・上へはじく・取り消すまで）。見た目（押している色）も、これを見る
     @ObservationIgnored private var pressTarget: SendTarget?    // 押した時に覚えた送り先
+    @ObservationIgnored private var pressedInField = false      // 押した時に、文字の行き先が入力欄だったか（決まりの (3')）
+    /// 文字を入れる入力欄（InputLineModel が、作られた時に自分を入れる）
+    @ObservationIgnored weak var inputLine: InputLineModel?
     @ObservationIgnored private var pressNumber = 0             // 押しの番号（押すたびに進む）
     @ObservationIgnored private var swipe: KeySwipe?
     @ObservationIgnored private var hold: Hold = .none
@@ -50,6 +55,7 @@ import IkesuLink
         let number = pressNumber
         pressed = key
         pressTarget = app?.screen.currentTarget()
+        pressedInField = fieldInUse
         swipe = KeySwipe(hasAlternative: key.popup != nil, threshold: Self.swipeThreshold, waitsForRelease: key.popupOnRelease)
         swipe?.down(y: y)
         if KeyRepeat.repeats(key) {
@@ -168,7 +174,8 @@ import IkesuLink
     /// **「1文字」は、1つのコードポイント（Unicode スカラー）で、0x20 以上**（K/ScreenActivity.kt:792-800, 847-853。Character では数えない: e の後に結合アクセントが付いた物・コードポイント2つ以上の絵文字は、1文字ではない）。下の表も、InputLineModel.changed の挿入の判定も、この意味。
     /// | PC へ送る操作 | 待っている修飾キー |
     /// |---|---|
-    /// | 追加のキーの文字・コード（ScreenKey.text・.code。ExtraKeys.rows の ⏎ も、ここ） | 付けて送り、.sent なら外す |
+    /// | 追加のキーの文字・コード（ScreenKey.text・.code。ExtraKeys.rows の ⏎ も、ここ） | 付けて送り、.sent なら外す（入力欄を編集している間も、1文字なら同じ） |
+    /// | 追加のキーの「/clear」（1文字でない .text）を、編集している入力欄へ入れる時 | 付けない。残す |
     /// | 追加のキーの決まった列（^C など） | 付けずに送り、.sent なら外す |
     /// | 入力欄に打った1文字（InputLineModel.changed） | 付けて送り、.sent なら外す |
     /// | 入力欄の Return・fixedRow の ⏎ で、欄が空 | Enter に付けて送り、.sent なら外す |
@@ -212,6 +219,11 @@ import IkesuLink
         if case .action(let action) = key, action == .pickFile || action == .voice {
             onAction?(action)
             return false
+        }
+        // 文字は、入力欄を編集している間は、欄へ入れる（決まりの (3')）
+        if case .text(let s) = key, pendingMods.isEmpty || s.unicodeScalars.count != 1 {
+            guard pressedInField == fieldInUse else { return false }   // 行き先が、欄と PC の間で替わった
+            if pressedInField { return inputLine?.insertAtCursor(s) ?? false }
         }
         // 送り先が替わった: 何もしない（決まりの (3)。⏎ も、ここで止まる）
         guard sameTarget(press) else { return false }
@@ -268,6 +280,9 @@ import IkesuLink
         if let press { return app.screen.isCurrent(press) }
         return app.screen.currentTarget() == nil
     }
+
+    /// 端末の入力欄を編集しているか（文字のキーの行き先が、欄になる間）
+    private var fieldInUse: Bool { inputLine?.fieldInUse ?? false }
 
     private var cursorApplication: Bool { app?.terminal?.cursorKeysApplicationMode ?? false }
 

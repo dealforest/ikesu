@@ -2,6 +2,13 @@ import Foundation
 import Observation
 import IkesuCore
 import IkesuLink
+/// 画面に出ている入力欄の部品（App の側が、編集の始まりで InputLineModel に渡す）
+@MainActor public protocol InputField: AnyObject {
+    /// 今、この欄を編集しているか（カーソルが入っているか）
+    var editing: Bool { get }
+    /// カーソルの所に入れる（選んでいる文字があれば、置き換える。変換の途中なら、変換を確定してから入れる）
+    func insertAtCursor(_ s: String)
+}
 @MainActor @Observable public final class InputLineModel: SelectionObserving {   // 片付け（sweep）で消す物を持たないので、LockSweeping ではない
     @ObservationIgnored private weak var app: AppModel?
     @ObservationIgnored private let keys: ExtraKeysModel
@@ -11,6 +18,24 @@ import IkesuLink
         self.app = app
         self.keys = keys
         app.register(selection: self)
+        keys.inputLine = self
+    }
+    /// 端末の入力欄の部品。欄が編集を始めた時に、InputLineView が入れる（終わりは editing で見るので、外す知らせは要らない）
+    @ObservationIgnored public var field: (any InputField)?
+    /// 端末の入力欄を編集しているか。上に物が出ている間は、使っていないものとする
+    var fieldInUse: Bool { !stopped && field?.editing == true }
+    /// 追加のキーの文字を、欄のカーソルの所へ入れる（送らない）。true = 入れた。**入れた文字は、利用者が打った1文字として扱わない**（前に見た文字を、入れた後の text にそろえる = すぐ後に CTRL を押しても、Ctrl+/ を送らない）
+    func insertAtCursor(_ s: String) -> Bool {
+        guard fieldInUse, let field else { return false }
+        let spoken = held   // 変換がここで決まると、待っていた声の文字が末尾に足される。欄がその後に書き直して消さないよう、入れ終えてから足す
+        held = nil
+        field.insertAtCursor(s)
+        previous = text
+        lastSpoken = nil
+        if let spoken {
+            if composing { held = spoken + (held ?? "") } else { addSpoken(spoken) }
+        }
+        return true
     }
     /// 上に物が出ている間（InputLineView が stopped の値を合わせる）。3つの道（Return・Ctrl+Tab・1字）は、すべてここを読む（SwiftUI の onSubmit の中の値は古いことがある）
     public var stopped = false
