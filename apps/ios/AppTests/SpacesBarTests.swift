@@ -172,6 +172,36 @@ import IkesuProtocol
         XCTAssertTrue(focused, "閉じた後は、キーボードを出せる")
     }
 
+    /// 日本語の変換の途中（未確定の文字がある）で一覧が開いた時: 未確定の文字は確定して残り、欄とモデルの文字がそろう。PC へは送らない
+    func testOpeningTheListWhileComposingKeepsTheText() async throws {
+        let window = try await mountOpened()
+        defer { window.isHidden = true }
+        window.makeKey()
+        let found = await testElementAppears("screen.input", in: window)
+        XCTAssertNotNil(found, "前提: 入力欄が出ている")
+        let field = try XCTUnwrap(textField(window))
+        XCTAssertTrue(field.becomeFirstResponder(), "前提: カーソルが入る")
+        field.insertText("前")
+        field.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0))
+        XCTAssertNotNil(field.markedTextRange, "前提: 変換中")
+        try await waitFor { self.models.input.text == "前か" && self.models.input.composing }
+        let sentBefore = inputs()
+
+        try await emitLayout(spaces: true)
+        let ended = await settle { !field.isEnabled && field.markedTextRange == nil && !self.models.input.composing }
+        XCTAssertTrue(ended, "変換が終わり、欄は無効になる")
+        try await emitLayout(spaces: false)
+        let enabled = await settle { field.isEnabled }
+        XCTAssertTrue(enabled, "閉じると、入力欄を使える")
+        XCTAssertEqual(field.text, "前か", "打ちかけの文字が残る")
+        XCTAssertEqual(models.input.text, "前か", "欄とモデルの文字がそろう")
+        XCTAssertTrue(field.becomeFirstResponder(), "もう一度カーソルが入る")
+        field.insertText("後")
+        let joined = await settle { self.models.input.text == "前か後" }
+        XCTAssertTrue(joined, "続きは末尾に足され、前の文字を置き換えない: \(models.input.text)")
+        XCTAssertEqual(inputs(), sentBefore, "何も PC へ送らない")
+    }
+
     private func inputs() -> Int { link.sent.filter { $0["type"]?.stringValue == "screen_input" }.count }
 
     private func textField(_ view: UIView) -> UITextField? {
