@@ -220,6 +220,32 @@ import IkesuFeatures
         }
     }
 
+    /// スペースの一覧が全面に開いている間（声の入力の間は、欄が出ている）: PC は文字も Enter も捨てるので、送らず、下書きと修飾キーを残して知らせる。閉じれば送れる
+    func testSubmitKeepsTheDraftWhileTheSpacesListIsOpen() async throws {
+        let f = try await operable()
+        func emit(_ panes: String, spaces: Bool) async throws {
+            let before = f.app.screen.panes
+            let json = #"{"kind":"panes","cols":80,"rows":24,"panes":[\#(panes)],"spaces":\#(spaces)}"#
+            let bytes = Data([0x1B]) + Data("]7767;ikesu-ui;".utf8) + Data(Data(json.utf8).base64EncodedString().utf8) + Data([0x07])
+            f.link.emit(.message(jmsg("screen_data", ["screen": .int(5), "data": .string(bytes.base64EncodedString())])))
+            try await waitFor { f.app.screen.panes != before }
+        }
+        try await emit(#"{"id":1,"x":1,"y":3,"w":78,"h":20}"#, spaces: false)
+        try await emit("", spaces: true)
+        XCTAssertTrue(f.app.screen.spacesOpen, "前提: 一覧が開いている")
+        f.line.changed("下書き")
+        pressCtrl(f)
+        f.line.submit()
+        XCTAssertTrue(sent(f.link).isEmpty, "PC へ送らない")
+        XCTAssertEqual(f.line.text, "下書き")
+        XCTAssertEqual(f.keys.pendingMods, .ctrl)
+        XCTAssertEqual(f.app.ui.toast, "スペースの一覧を閉じてから送ってください")
+        try await emit(#"{"id":1,"x":1,"y":3,"w":78,"h":20}"#, spaces: false)
+        f.line.submit()
+        XCTAssertEqual(sent(f.link), [Data("下書き".utf8)])
+        XCTAssertEqual(f.line.text, "")
+    }
+
     func testSubmitFailureShowsToastAndKeepsText() async throws {
         let (app, w) = startedApp()
         let keys = ExtraKeysModel(app: app)
