@@ -117,11 +117,11 @@ screen_file を送る列に積めて、まだ保存の返事が来ていない�
 
 0 にする = fileReplyUnclear が true を返した時（知らせは Coordinator）、画面の番号が消えた時（0 でなければ onFilesUnconfirmed を1回）。
 
-## TerminalInteractionModel.gestureScrollBegan — なぞり・ピンチでキーボードを閉じる・大きさを止める
+## TerminalInteractionModel.gestureScrollBegan — なぞり・ピンチでキーボードを閉じる
 
 `IkesuKit/Sources/IkesuFeatures/TerminalInteractionModel.swift`
 
-入口は、パンの `.began` とピンチの `.began` だけ（`TerminalTouchView`）。キーボードが画面に出ている時だけ、`onCloseKeyboard`（`hideKeyboard()` と同じ道）で閉じて、`layoutHeld` で端末の大きさを止める。止めは、指の操作の終わり（指を離して慣性が無い・慣性が減り切った・`.cancelled`・`.failed`・押した所が無い・次の操作の始まり・PC の切り替え・片付け・端末の付け直し）のどれかで解け、解けた時に1度だけ配置し直す。大きさは、なぞり・ピンチの間はキーボードの有無に関係なく送らず（`ScreenSession.setSizeHeld`。なぞり・ピンチの始まりで止め、終わり（慣性の終わりまで）で解き、解けた時に送りを判定し直す）。作り直しの時は `terminalReset` で、なぞりを終わらせる、表示できない変化は止めを無視して通し、解けた時に文字の大きさも当てる（`TerminalHostView.holdEnded`）。短い押し・2回押し・長押しは閉じない・止めない。入力欄とコメントの欄の両方を閉じる（`KeyboardWatch` の1つの値で決める）。
+入口は、パンの `.began` とピンチの `.began` だけ（`TerminalTouchView`）。キーボードが画面に出ている時だけ、`onCloseKeyboard`（`hideKeyboard()` と同じ道）で閉じる。端末の大きさは、指の操作が終わるのを待たずに変わり、PC へも送る。引きずりと慣性のホイールは `roll` の1か所を通り、始めた時に PC が使っていた大きさ（`dragSize`）と今の大きさ（`ScreenSession.sentSize`）が違えば、マスを比で読み替える（`TerminalGeometry.moveCell`）。大きさを送った直後（`resizeSettling`）の分は `waitingNotches` に溜め、次の動きか、慣性の1こまで送る（指を離していても、送り終えるまで1こまずつ続く）。短い押し・2回押し・長押しは閉じない。入力欄とコメントの欄の両方を閉じる（`KeyboardWatch` の1つの値で決める）。
 
 ## ExtraKeysModel.touchDown — 追加のキーの押し続け
 
