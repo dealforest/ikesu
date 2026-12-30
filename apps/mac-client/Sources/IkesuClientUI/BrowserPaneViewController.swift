@@ -2782,6 +2782,7 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
            let tmpViewer = videoViewerTempFiles[wvID],
            webView.url?.standardizedFileURL == tmpViewer.standardizedFileURL {
             effectiveURLString = originalVideo.absoluteString
+            populateBrowserVideoPoster(videoURL: originalVideo, into: webView)
             populateBrowserVideoScenes(videoURL: originalVideo, into: webView)
         } else if let originalAudio = audioViewerOriginalURLByWebView[wvID],
                   let tmpAudio = audioViewerTempFiles[wvID],
@@ -2877,6 +2878,24 @@ final class BrowserPaneViewController: NSViewController, WKNavigationDelegate, W
           else document.documentElement.style.overflowX = '';
         })(\(Double(tab.webView.pageZoom)), \(pane.width), \(pane.height))
         """, completionHandler: nil)
+    }
+
+    private func populateBrowserVideoPoster(videoURL: URL, into targetWebView: WKWebView) {
+        let expectedID = ObjectIdentifier(targetWebView)
+        let navigation = tab(for: targetWebView)?.navigationID
+        let isCurrent = { [weak self, weak targetWebView] in
+            guard let self, let targetWebView else { return false }
+            return self.tab(for: targetWebView)?.navigationID == navigation
+                && self.videoViewerOriginalURLByWebView[expectedID] == videoURL
+        }
+        DispatchQueue.global(qos: .userInitiated).async { [weak targetWebView] in
+            guard DispatchQueue.main.sync(execute: isCurrent),
+                  let dataURL = BrowserVideoScenes.posterDataURL(for: videoURL) else { return }
+            DispatchQueue.main.async {
+                guard isCurrent(), let targetWebView else { return }
+                targetWebView.evaluateJavaScript("window.__ikesuSetVideoPoster && window.__ikesuSetVideoPoster('\(dataURL)')", completionHandler: nil)
+            }
+        }
     }
 
     private func populateBrowserVideoScenes(videoURL: URL, into targetWebView: WKWebView) {
