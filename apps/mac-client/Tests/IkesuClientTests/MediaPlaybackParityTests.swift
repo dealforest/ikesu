@@ -220,6 +220,7 @@ final class MediaPlaybackParityTests: XCTestCase {
 
     func testWebVideoPageReportsPlaybackPosition() throws {
         let html = webVideoDocument(URL(fileURLWithPath: "/tmp/a.webm"))
+        XCTAssertTrue(html.contains("preload=\"auto\""))
         XCTAssertTrue(html.contains("script-src 'unsafe-inline'"))
         XCTAssertTrue(html.contains("messageHandlers.\(WebVideoTimeHandler.name).postMessage"))
         XCTAssertTrue(html.contains("'timeupdate','seeked','ratechange'"))

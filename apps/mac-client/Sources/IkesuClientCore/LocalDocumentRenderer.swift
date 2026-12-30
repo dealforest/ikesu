@@ -342,7 +342,7 @@ public enum LocalDocumentRenderer {
               </div>
             </div>
             <div class="video-wrap">
-              <video id="ikesu-video" controls playsinline preload="metadata" src="\(escapedSrc)"></video>
+              <video id="ikesu-video" controls playsinline preload="auto" src="\(escapedSrc)"></video>
             </div>
             <div class="timeline-box">
               <div class="timeline-status" id="timeline-status">
