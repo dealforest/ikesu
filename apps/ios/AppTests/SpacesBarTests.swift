@@ -42,10 +42,12 @@ import IkesuProtocol
         return window
     }
 
-    /// PC の配置の合図。spaces = 一覧が開いている（ペインは空になる）
+    /// PC の配置の合図。spaces = 一覧が開いている（ペインは空になる）。大きさは、本物の PC と同じく、アプリが最後に知らせた物
     private func emitLayout(spaces: Bool) async throws {
-        let panes = spaces ? "[]" : #"[{"id":1,"x":1,"y":3,"w":48,"h":20}]"#
-        let json = #"{"kind":"panes","cols":50,"rows":24,"panes":\#(panes),"spaces":\#(spaces),"space":"work"}"#
+        let size = try XCTUnwrap(link.sent.last { ["screen_open", "screen_resize"].contains($0["type"]?.stringValue) }, "前提: 大きさを知らせてある")
+        let cols = try XCTUnwrap(size["cols"]?.intValue), rows = try XCTUnwrap(size["rows"]?.intValue)
+        let panes = spaces ? "[]" : #"[{"id":1,"x":1,"y":3,"w":\#(cols - 2),"h":\#(rows - 4)}]"#
+        let json = #"{"kind":"panes","cols":\#(cols),"rows":\#(rows),"panes":\#(panes),"spaces":\#(spaces),"space":"work"}"#
         let bytes = Data([0x1B]) + Data("]7767;ikesu-ui;".utf8) + Data(Data(json.utf8).base64EncodedString().utf8) + Data([0x07])
         link.emit(.message(jmsg("screen_data", ["screen": .int(2), "data": .string(bytes.base64EncodedString())])))
         try await waitFor { self.models.screen.spacesShown == spaces }

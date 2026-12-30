@@ -336,8 +336,9 @@ import IkesuLink
 
     /// 幅の狭い画面で、ペインが空で spaces が立った時だけ、一覧の間とみなす。閉じると戻る
     func testSpacesShownOnlyWhileTheListCoversANarrowScreen() async throws {
-        let (app, _, link, s) = try await openedScreenModel()
+        let (app, w, link, s) = try await openedScreenModel()
         app.ui.compactWidth = true
+        try await resize(app, w, link, cols: 50)
         try await emitPanes(link, app, #"{"kind":"panes","cols":50,"rows":24,"panes":[{"id":1,"x":1,"y":3,"w":48,"h":20}],"spaces":false,"space":"work"}"#)
         XCTAssertFalse(s.spacesShown, "ペインが出ている間")
         XCTAssertEqual(s.barSpaceName, "", "PC がすぐ下の行に描くので、帯には出さない")
@@ -356,41 +357,76 @@ import IkesuLink
         XCTAssertFalse(s.spacesShown, "操作できない間は、入力欄と状態の文を隠さない")
     }
 
+    /// 端末の大きさが替わり、PC へ知らせた所まで進める
+    private func resize(_ app: AppModel, _ w: World, _ link: FakeLink, cols: Int, rows: Int = 24) async throws {
+        app.screen.viewSize(cols: cols, rows: rows)
+        try await waitFor {
+            w.clock.advance(by: .milliseconds(200))
+            return link.sent.last { $0["type"]?.stringValue == "screen_resize" }?["cols"]?.intValue == Int64(cols)
+        }
+    }
+    private func phoneLayout(_ cols: Int) -> String {
+        #"{"kind":"panes","cols":\#(cols),"rows":24,"panes":[{"id":1,"x":1,"y":3,"w":\#(cols - 2),"h":20}],"spaces":false,"space":"work"}"#
+    }
+    /// 広い画面用（下に操作の1行）。list = 左に一覧が並ぶ
+    private func wideLayout(_ cols: Int, list: Bool = false) -> String {
+        let x = list ? 21 : 1
+        return #"{"kind":"panes","cols":\#(cols),"rows":24,"panes":[{"id":1,"x":\#(x),"y":3,"w":\#(cols - 1 - x),"h":19}],"spaces":\#(list),"space":"work"}"#
+    }
+    private func covered(_ cols: Int, list: Bool) -> String {
+        #"{"kind":"panes","cols":\#(cols),"rows":24,"panes":[],"spaces":\#(list),"space":"work"}"#
+    }
+
     /// 左に一覧が並ぶ画面では、小窓や通知が重なってペインが空になっても、一覧の間とみなさない。
     /// 幅の境目は PC の設定で替わる（0 = いつも広い画面用）ので、60列でも「左に並ぶ一覧」の事がある。先に一覧が閉じていて、小窓の間に開いた時も同じ
     func testSpacesShownIgnoresTheSidebarOfAWideScreen() async throws {
-        let (app, _, link, s) = try await openedScreenModel()
+        let (app, w, link, s) = try await openedScreenModel()
         app.ui.compactWidth = true
-        try await emitPanes(link, app, #"{"kind":"panes","cols":60,"rows":24,"panes":[],"spaces":true,"space":"work"}"#)
+        try await resize(app, w, link, cols: 60)
+        try await emitPanes(link, app, covered(60, list: true))
         XCTAssertFalse(s.spacesShown, "まだ形が分からない間は、入力欄を隠さない")
         XCTAssertEqual(s.barSpaceName, "work", "形が分からない間は、帯に名前を出す")
-        try await emitPanes(link, app, #"{"kind":"panes","cols":60,"rows":24,"panes":[{"id":1,"x":1,"y":3,"w":58,"h":19}],"spaces":false,"space":"work"}"#)
-        try await emitPanes(link, app, #"{"kind":"panes","cols":60,"rows":24,"panes":[],"spaces":false,"space":"work"}"#)
-        try await emitPanes(link, app, #"{"kind":"panes","cols":60,"rows":24,"panes":[],"spaces":true,"space":"work"}"#)
+        try await emitPanes(link, app, wideLayout(60))
+        try await emitPanes(link, app, covered(60, list: false))
+        try await emitPanes(link, app, covered(60, list: true))
         XCTAssertFalse(s.spacesShown, "小窓が出ている間に、左の一覧を開いた")
         XCTAssertEqual(s.barSpaceName, "work", "広い画面用では、PC が名前を上に描かないので、帯に出す")
-        try await emitPanes(link, app, #"{"kind":"panes","cols":60,"rows":24,"panes":[{"id":1,"x":21,"y":3,"w":38,"h":19}],"spaces":true,"space":"work"}"#)
-        try await emitPanes(link, app, #"{"kind":"panes","cols":60,"rows":24,"panes":[],"spaces":true,"space":"work"}"#)
+        try await emitPanes(link, app, wideLayout(60, list: true))
+        try await emitPanes(link, app, covered(60, list: true))
         XCTAssertFalse(s.spacesShown, "左に並んでいる一覧に、通知が重なった")
     }
 
-    /// 境目の幅を PC の設定で広げてある時（80列）も、スマホ用の形で届いていれば、一覧の間とみなす。大きさが替わる途中の、前の範囲のままの知らせでは決め直さない
+    /// 境目の幅を PC の設定で広げてある時（70列）も、スマホ用の形で届いていれば、一覧の間とみなす。大きさが替わる途中の、前の範囲のままの知らせでは決め直さない
     func testSpacesShownFollowsTheShapeNotAFixedWidth() async throws {
-        let (app, _, link, s) = try await openedScreenModel()
+        let (app, w, link, s) = try await openedScreenModel()
         app.ui.compactWidth = true
-        try await emitPanes(link, app, #"{"kind":"panes","cols":70,"rows":24,"panes":[{"id":1,"x":1,"y":3,"w":68,"h":20}],"spaces":false,"space":"work"}"#)
+        try await resize(app, w, link, cols: 70)
+        try await emitPanes(link, app, phoneLayout(70))
         XCTAssertEqual(s.barSpaceName, "")
-        try await emitPanes(link, app, #"{"kind":"panes","cols":70,"rows":30,"panes":[{"id":1,"x":1,"y":3,"w":68,"h":20}],"spaces":false,"space":"work"}"#)
-        try await emitPanes(link, app, #"{"kind":"panes","cols":70,"rows":30,"panes":[],"spaces":true,"space":"work"}"#)
+        try await emitPanes(link, app, phoneLayout(70).replacingOccurrences(of: #""rows":24"#, with: #""rows":30"#))
+        try await emitPanes(link, app, covered(70, list: true))
         XCTAssertTrue(s.spacesShown, "70列でも、スマホ用の形で描いている")
-        try await emitPanes(link, app, #"{"kind":"panes","cols":75,"rows":32,"panes":[],"spaces":true,"space":"work"}"#)
-        XCTAssertTrue(s.spacesShown, "一覧の間に、設定で文字を小さくして幅が広がった")
-        try await emitPanes(link, app, #"{"kind":"panes","cols":75,"rows":32,"panes":[{"id":1,"x":1,"y":3,"w":73,"h":27}],"spaces":false,"space":"work"}"#)
-        try await emitPanes(link, app, #"{"kind":"panes","cols":75,"rows":32,"panes":[],"spaces":true,"space":"work"}"#)
-        XCTAssertFalse(s.spacesShown, "閉じたら広い画面用の形だった: 次からは数えない")
-        try await emitPanes(link, app, #"{"kind":"panes","cols":70,"rows":24,"panes":[{"id":1,"x":1,"y":3,"w":68,"h":19}],"spaces":false,"space":"work"}"#)
-        try await emitPanes(link, app, #"{"kind":"panes","cols":70,"rows":24,"panes":[],"spaces":true,"space":"work"}"#)
+        try await emitPanes(link, app, wideLayout(70))
+        try await emitPanes(link, app, covered(70, list: true))
         XCTAssertFalse(s.spacesShown, "PC の設定が替わり、同じ幅が広い画面用になった")
+    }
+
+    /// 一覧の間に、設定で文字を小さくして幅が広がった時。PC は、範囲の無い間は知らせを省くことがあるので、送った大きさで見る。
+    /// 既定の境目（64列）までは一覧の間のまま。広い画面用で描く幅まで広がったら、小窓が重なっていて何も届かなくても、入力欄を戻す
+    func testSpacesShownFollowsTheSizeSentToThePC() async throws {
+        let (app, w, link, s) = try await openedScreenModel()   // 80列で開いている
+        app.ui.compactWidth = true
+        try await emitPanes(link, app, wideLayout(80, list: true))
+        try await resize(app, w, link, cols: 50)
+        try await emitPanes(link, app, phoneLayout(50))
+        try await emitPanes(link, app, covered(50, list: true))
+        XCTAssertTrue(s.spacesShown)
+        try await resize(app, w, link, cols: 58)
+        XCTAssertTrue(s.spacesShown, "文字を1段小さくした: PC は何も知らせないが、一覧は開いたまま")
+        try await resize(app, w, link, cols: 72)
+        XCTAssertFalse(s.spacesShown, "境目を越えて広がった: 知らせが無くても、入力欄を戻す")
+        try await resize(app, w, link, cols: 50)
+        XCTAssertTrue(s.spacesShown, "元の幅に戻した")
     }
 
     /// 0台の画面のボタンは、「PC を追加」を開く

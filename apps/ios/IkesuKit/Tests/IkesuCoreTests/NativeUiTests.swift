@@ -503,21 +503,78 @@ final class NativeUiTests: XCTestCase {
         XCTAssertNil(TerminalPaneLayout.decode(json(#"{"kind":"panes","cols":40,"rows":20,"panes":[],"space":3}"#)).space)
     }
 
-    /// PC のスマホ用の配置（上の2行の下を、ペインが下の端まで埋める）だけを、その形と言う。範囲は、PC の配置の決まり（internal/model/geometry.go の PanesArea・PaneContentRect）から作った物
-    func testPhoneShapeIsOnlyTheLayoutUnderTheTwoHeaderLines() {
-        func shaped(_ panes: String, cols: Int = 50, rows: Int = 24) -> Bool {
-            TerminalPaneLayout.decode(json(#"{"kind":"panes","cols":\#(cols),"rows":\#(rows),"panes":[\#(panes)]}"#)).isPhoneShaped
+    /// PC の配置の決まり（internal/model/geometry.go の PanesArea・PaneContentRect）で、外枠の並びから、届く範囲を作る
+    private func layout(cols: Int, rows: Int, borders: Bool = true, _ outer: [(x: Int, y: Int, w: Int, h: Int)]) -> TerminalPaneLayout {
+        let panes = outer.enumerated().map { index, r -> String in
+            let framed = borders && r.w > 2 && r.h > 2
+            return #"{"id":\#(index),"x":\#(r.x + (framed ? 1 : 0)),"y":\#(r.y + (framed ? 1 : 0)),"w":\#(r.w - (framed ? 2 : 0)),"h":\#(r.h - (framed ? 2 : 0))}"#
+        }.joined(separator: ",")
+        return TerminalPaneLayout.decode(json(#"{"kind":"panes","cols":\#(cols),"rows":\#(rows),"panes":[\#(panes)]}"#))
+    }
+
+    /// 同じ分け方を、スマホ用（上の2行の下・いちばん下の行まで）と、広い画面用（タブの 0〜2 行の下・操作の1行の上・左の一覧の右）に置いて、必ず見分ける。
+    /// 縦の列の幅と、その中の行の高さを、枠の付かない小さなペイン（1・2）も混ぜて、総当たりで作る
+    func testPhoneShapeIsToldApartForEverySplit() {
+        func splits(_ total: Int, _ small: [Int]) -> [[Int]] {
+            var all: [[Int]] = [[total]]
+            for a in small + [total / 2] { all += [[a, total - a], [total - a, a]] }
+            for a in small { for b in small { all += [[a, b, total - a - b], [a, total - a - b, b], [total - a - b, a, b]] } }
+            return all.filter { $0.allSatisfy { $0 > 0 } }
         }
-        XCTAssertTrue(shaped(#"{"id":1,"x":1,"y":3,"w":48,"h":20}"#), "枠のある1つのペイン")
-        XCTAssertTrue(shaped(#"{"id":1,"x":0,"y":2,"w":50,"h":22}"#), "枠の無い1つのペイン")
-        XCTAssertTrue(shaped(#"{"id":1,"x":1,"y":3,"w":48,"h":9},{"id":2,"x":1,"y":14,"w":48,"h":9}"#), "上下に分けた2つ")
-        XCTAssertFalse(shaped(""), "範囲が無ければ、分からない")
-        XCTAssertFalse(shaped(#"{"id":1,"x":1,"y":2,"w":48,"h":20}"#), "広い画面用: タブの1行と、下の操作の1行")
-        XCTAssertFalse(shaped(#"{"id":1,"x":1,"y":3,"w":48,"h":19}"#), "広い画面用: タブの2行と、下の操作の1行")
-        XCTAssertFalse(shaped(#"{"id":1,"x":0,"y":2,"w":50,"h":21}"#), "広い画面用: 枠なし・タブの2行と、下の操作の1行")
-        XCTAssertFalse(shaped(#"{"id":1,"x":21,"y":3,"w":28,"h":20}"#), "左に一覧が並ぶ")
-        XCTAssertFalse(shaped(#"{"id":1,"x":1,"y":3,"w":48,"h":15},{"id":2,"x":0,"y":21,"w":50,"h":2}"#), "広い画面用: 低くて枠の付かないペインが下にある")
-        XCTAssertFalse(shaped(#"{"id":1,"x":1,"y":3,"w":48,"h":20}"#, cols: 55), "幅だけ替わった直後の、前の範囲のままの知らせ")
+        var checked = 0
+        let cols = 50, rows = 24
+        for borders in [true, false] {
+            for (left, right, top, bottom, phone) in [(0, 0, 2, 0, true), (0, 0, 0, 1, false), (0, 0, 1, 1, false), (0, 0, 2, 1, false),
+                                                      (2, 0, 2, 1, false), (20, 0, 2, 1, false), (0, 20, 2, 1, false)] {
+                let width = cols - left - right, height = rows - top - bottom
+                for columns in splits(width, [1, 2, 3]) {
+                    let heights = splits(height, [1, 2, 3, 4])
+                    for pick in 0..<heights.count {
+                        var outer: [(x: Int, y: Int, w: Int, h: Int)] = []
+                        var x = left
+                        for (n, w) in columns.enumerated() {   // 列ごとに、違う分け方を当てる
+                            var y = top
+                            for h in heights[(pick + n * 7) % heights.count] { outer.append((x, y, w, h)); y += h }
+                            x += w
+                        }
+                        let drawn = layout(cols: cols, rows: rows, borders: borders, outer)
+                        if drawn.isPhoneShaped != phone { return XCTFail("見分け違い: 枠 \(borders) 左 \(left) 右 \(right) 上 \(top) 下 \(bottom) \(outer)") }
+                        checked += 1
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan(checked, 10_000)
+    }
+
+    /// 形が分からない・途中の配置は、スマホ用と言わない
+    func testPhoneShapeIsFalseWhenUnknown() {
+        XCTAssertFalse(layout(cols: 50, rows: 24, []).isPhoneShaped, "範囲が無ければ、分からない")
+        let stale = TerminalPaneLayout.decode(json(#"{"kind":"panes","cols":55,"rows":24,"panes":[{"id":1,"x":1,"y":3,"w":48,"h":20}]}"#))
+        XCTAssertFalse(stale.isPhoneShaped, "幅だけ替わった直後の、前の範囲のままの知らせ")
+        XCTAssertFalse(layout(cols: 50, rows: 3, borders: false, [(0, 0, 50, 3)]).isPhoneShaped, "3行以下は、広い画面用でも操作の行が無い")
+    }
+
+    /// 幅は、届いた配置で覚える。見ていない幅は、既定の境目（64）までだけ続いているとみなす
+    func testPhoneLayoutWidthIsLearnedFromTheLayouts() {
+        func phone(_ cols: Int) -> TerminalPaneLayout { layout(cols: cols, rows: 24, [(0, 2, cols, 22)]) }
+        func wide(_ cols: Int) -> TerminalPaneLayout { layout(cols: cols, rows: 24, [(0, 2, cols, 21)]) }
+        var width = PhoneLayoutWidth()
+        XCTAssertFalse(width.covers(50), "何も見ていない")
+        width.learn(layout(cols: 50, rows: 24, []))
+        XCTAssertFalse(width.covers(50), "範囲の無い配置では、何も分からない")
+        width.learn(phone(50))
+        XCTAssertTrue(width.covers(40) && width.covers(50) && width.covers(64))
+        XCTAssertFalse(width.covers(65), "既定の境目より広い幅は、見るまで言わない")
+        XCTAssertFalse(width.covers(0))
+        width.learn(wide(60))
+        XCTAssertTrue(width.covers(59))
+        XCTAssertFalse(width.covers(60), "境目を狭くしてある PC")
+        width.learn(phone(80))
+        XCTAssertTrue(width.covers(80), "境目を広くしてある PC")
+        XCTAssertFalse(width.covers(81))
+        width.learn(wide(50))
+        XCTAssertFalse(width.covers(40), "スマホ用を見ていた幅より狭い所で広い形が来た: 設定が替わったので、見直す")
     }
 
     // MARK: - 選んだ行へ送る矢印（MenuKeys.step）

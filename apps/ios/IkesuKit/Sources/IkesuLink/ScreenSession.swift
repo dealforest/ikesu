@@ -35,14 +35,14 @@ import IkesuCore
     /// PC の画面の全面に、スペースの一覧が開いている（スマホ用の形の画面だけ。左に並ぶ一覧は数えない）。
     /// 一覧の間はペインの範囲が空で届くが、左に一覧が並ぶ画面でも、小窓や通知が重なると同じ形で届く。そこで、スマホ用の形だと分かっている幅の時だけ数える。
     /// **分からない時は false**（数え違えると、打てるのに入力欄が隠れる）
-    public private(set) var spacesOpen: Bool = false
-    /// PC がスマホ用の形で描いた幅（列）の、いちばん広い物。境目の幅は PC の設定（mobile_width_threshold）で替わるので、決め打ちせず、届いた配置で覚える
-    private var phoneCols: Int?
-    /// 今の画面を、PC がスマホ用の形で描いているか（一覧が重なっている間も、前に見た配置で分かる）
-    public var isPhoneLayout: Bool {
-        guard let cols = panes?.size.cols, cols > 0, let phoneCols else { return false }
-        return cols <= phoneCols
+    public var spacesOpen: Bool {
+        guard let panes, panes.isEmpty, panes.spacesVisible else { return false }
+        return isPhoneLayout
     }
+    private var phoneWidth = PhoneLayoutWidth()
+    /// 今の画面を、PC がスマホ用の形で描いているか（一覧が重なっている間も、前に見た配置で分かる）。
+    /// 幅は、届いた配置と、PC へ最後に送った大きさの、広い方で見る（PC は、範囲の無い間は、幅が替わっても知らせを省くことがある）
+    public var isPhoneLayout: Bool { phoneWidth.covers(max(panes?.size.cols ?? 0, lastSent?.cols ?? 0)) }
     @ObservationIgnored public var onScreenBytes: ((Data) -> Void)?   // 合図を除き、守りを通した後。端末へ feed する
     /// 今の端末の列・行と、1マスの大きさ（点）。守りが、画像の大きさの上限と、元の大きさのまま置く画像のマスの数に使う。**PC に知らせる大きさ（viewSize）とは別**: 狭すぎて知らせない間（E24）も、届いた物は端末に出る
     @ObservationIgnored public var terminalGrid: (() -> (cols: Int, rows: Int, cell: (width: Double, height: Double)))?
@@ -92,7 +92,7 @@ import IkesuCore
     @ObservationIgnored private var openToken = 0   // 送り先の番号
     @ObservationIgnored private var visible = true
     @ObservationIgnored private var current: (cols: Int, rows: Int)?   // 今の大きさ（分からない時は nil）
-    @ObservationIgnored private var lastSent: (cols: Int, rows: Int)?
+    private var lastSent: (cols: Int, rows: Int)?   // 画面が見る（isPhoneLayout）
     @ObservationIgnored private var sizeWait: Task<Void, Never>?
     /// 大きさを替える知らせを送ってからの時間。PC が並べ直したのを確かめたら nil
     @ObservationIgnored private var sinceResize: (@Sendable () -> Duration)?
@@ -506,12 +506,8 @@ import IkesuCore
             receiveDialog(d)
         case "panes":
             let drawn = TerminalPaneLayout.decode(s)
-            if drawn.moved(from: panes) {   // 並べ直す前の、新しい大きさと古い範囲の知らせでは、形を決めない
-                if drawn.isPhoneShaped { phoneCols = max(phoneCols ?? 0, drawn.size.cols) }
-                else if let known = phoneCols, drawn.size.cols <= known { phoneCols = nil }
-            }
+            if drawn.moved(from: panes) { phoneWidth.learn(drawn) }   // 並べ直す前の、新しい大きさと古い範囲の知らせでは、形を決めない
             panes = drawn
-            spacesOpen = drawn.isEmpty && drawn.spacesVisible && (isPhoneLayout || spacesOpen)   // 一覧の間に幅が広がった時（設定で文字を小さくした）は、続いているとみなす
             if let sent = lastSent, drawn.size == sent, drawn.moved(from: panesBeforeResize) { sinceResize = nil }
         default:
             return
@@ -774,8 +770,7 @@ import IkesuCore
     private func forgetTerminal() {
         hasLastScreen = false
         panes = nil
-        spacesOpen = false
-        phoneCols = nil
+        phoneWidth = PhoneLayoutWidth()
         scanner = NativeUiScanner()
         filter.reset()
     }

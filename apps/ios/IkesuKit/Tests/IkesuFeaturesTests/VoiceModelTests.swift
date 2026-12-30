@@ -892,10 +892,10 @@ final class VoiceModelTests: XCTestCase {
     /// スペースの一覧が全面に開いている間: PC は文字を受け取らずに捨てるので、打たずに入力欄へ入れ、そう知らせる。閉じていれば、今までどおり PC へ打つ
     @MainActor func testScreenResultGoesToTheInputLineWhileTheSpacesListIsOpen() async throws {
         func layout(_ panes: String, spaces: Bool) -> JSONValue {
-            let json = #"{"kind":"panes","cols":50,"rows":24,"panes":[\#(panes)],"spaces":\#(spaces),"space":"work"}"#
+            let json = #"{"kind":"panes","cols":80,"rows":24,"panes":[\#(panes)],"spaces":\#(spaces),"space":"work"}"#
             return jmsg("screen_data", ["screen": .int(5), "data": .string(voiceSignal(json).base64EncodedString())])
         }
-        let pane = #"{"id":1,"x":1,"y":3,"w":48,"h":20}"#
+        let pane = #"{"id":1,"x":1,"y":3,"w":78,"h":20}"#
         let rig = try await voiceRig(screen: true)
         rig.a.emit(.message(layout(pane, spaces: false)))
         await rig.voice.startForScreen(restoreToInputLine: rig.restores.closure())?.value
