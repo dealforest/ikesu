@@ -7,7 +7,7 @@ import IkesuLink
 /// (2) **手元のキー（修飾キー・🎤・📎）は、送り先を見ずに、いつもどおり**。
 /// (3) （待っている修飾キーの使い方は、これとは別の決まり = takeMods の上の表）**PC へ送るキー（貼付・⏎ も）は、「押した時と打つ時で、送り先が同じか」だけを見る**。同じ = 押した時も打つ時も nil、または、押した時の送り先が ScreenSession.isCurrent で true。**同じなら、今押したのと同じ普通の処理**（screen.input の戻り値に従う。知らせと認証は、設計 6.7 の「送れなかった時の知らせと認証」の表。**くり返しの、時計が起こした打鍵だけは別** = touchDown のコメント）。**違えば、何もしない**（後から開いた画面・開き直した別の画面へは送らない）。**fixedRow の ⏎（.action(.submit)）は、送り先の確認だけを、ここで行う**: .submit に渡した後は、InputLineModel.submit の決まり（設計 6.7 の「送れなかった時の知らせと認証」の表の、入力欄の行）。
 /// (3') **文字のキー（ScreenKey.text = `/`・`|` など と「/clear」）は、端末の入力欄を編集している間は、PC へ送らず、欄のカーソルの所へ入れる**（続きを欄で打てるように。Android と違う = 設計 3.3 の C26）。PC の送り先は見ない（つながっていなくても、欄には打てるのと同じ）。
-///      例外: 修飾キーが待っている時の1文字は、欄に打った1文字と同じで、付けてすぐ送る（takeMods の上の表）。**「欄か PC か」も送り先の1つ**: 押した時と打つ時で違えば、何もしない（押している間にキーボードが閉じても、PC へは送らない）。
+///      例外: 修飾キーが待っている時の1文字は、欄に打った1文字と同じで、付けてすぐ送る（takeMods の上の表）。**「欄か PC か」も送り先の1つ**: 押した時と打つ時で違えば、何もしない（押している間にキーボードが閉じても、PC へは送らない。修飾キーを付けて PC へ送った押しのくり返しは、欄へも入れない）。
 /// (4) 貼付の普通の処理（K と同じ順）: 先にクリップボードを読み、空なら toast「クリップボードが空です」だけ（input を呼ばない）。空でなければ input。
 @MainActor @Observable public final class ExtraKeysModel: LockSweeping, SelectionObserving {
     public struct Bubble: Equatable, Sendable { public let key: ExtraKey; public let up: Bool }   // 押して 350ms で出る吹き出し（popupLabel があるキーだけ）。up = 指がしきい値より上
@@ -59,7 +59,7 @@ import IkesuLink
         swipe = KeySwipe(hasAlternative: key.popup != nil, threshold: Self.swipeThreshold, waitsForRelease: key.popupOnRelease)
         swipe?.down(y: y)
         if KeyRepeat.repeats(key) {
-            // くり返すキーは、押した時に1打。最初の1打が .sent の時だけ、くり返しの時計を始める
+            // くり返すキーは、押した時に1打。最初の1打が .sent の時（文字を入力欄へ入れた時も）だけ、くり返しの時計を始める
             guard fire(key.main, press: pressTarget, silent: false) else { return number }
             hold = .repeatKey(key)
             arm(.seconds(KeyRepeat.delay)) { [weak self] in self?.repeatTick() }
@@ -221,9 +221,13 @@ import IkesuLink
             return false
         }
         // 文字は、入力欄を編集している間は、欄へ入れる（決まりの (3')）
-        if case .text(let s) = key, pendingMods.isEmpty || s.unicodeScalars.count != 1 {
-            guard pressedInField == fieldInUse else { return false }   // 行き先が、欄と PC の間で替わった
-            if pressedInField { return inputLine?.insertAtCursor(s) ?? false }
+        if case .text(let s) = key {
+            if pendingMods.isEmpty || s.unicodeScalars.count != 1 {
+                guard pressedInField == fieldInUse else { return false }   // 行き先が、欄と PC の間で替わった
+                if pressedInField { return inputLine?.insertAtCursor(s) ?? false }
+            } else {
+                pressedInField = false   // 修飾キーを付けて PC へ送る: この押しの行き先は PC（くり返しの2打目から、欄へ流さない）
+            }
         }
         // 送り先が替わった: 何もしない（決まりの (3)。⏎ も、ここで止まる）
         guard sameTarget(press) else { return false }
