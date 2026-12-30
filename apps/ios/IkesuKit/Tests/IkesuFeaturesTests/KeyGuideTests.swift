@@ -12,7 +12,7 @@ final class KeyGuideTests: XCTestCase {
     func testTheGuideHasTheDocumentedRows() {
         XCTAssertEqual(KeyGuide.rows, [
             KeyGuide.Row(keys: "入力欄の Return", action: "文字を送る（空なら Enter）"),
-            KeyGuide.Row(keys: "入力欄を編集している間の / などの記号と /clear", action: "入力欄に入る（ほかの時は、すぐ PC へ）"),
+            KeyGuide.Row(keys: "入力欄を編集している間の / などの記号と /clear", action: "入力欄に入る（CTRL などの後の記号は、すぐ PC へ）"),
             KeyGuide.Row(keys: "CTRL を上へはじく", action: "Ctrl+C"),
             KeyGuide.Row(keys: "TAB を上へはじく", action: "Shift+Tab"),
             KeyGuide.Row(keys: "ESC を上へはじいて離す", action: "exit と Enter"),

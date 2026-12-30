@@ -12,7 +12,7 @@ public enum KeyGuide {
     }
     public static let rows: [Row] = [
         Row(keys: "入力欄の Return", action: "文字を送る（空なら Enter）"),
-        Row(keys: "入力欄を編集している間の / などの記号と /clear", action: "入力欄に入る（ほかの時は、すぐ PC へ）"),
+        Row(keys: "入力欄を編集している間の / などの記号と /clear", action: "入力欄に入る（CTRL などの後の記号は、すぐ PC へ）"),
         Row(keys: "CTRL を上へはじく", action: "Ctrl+C"),
         Row(keys: "TAB を上へはじく", action: "Shift+Tab"),
         Row(keys: "ESC を上へはじいて離す", action: "exit と Enter"),
