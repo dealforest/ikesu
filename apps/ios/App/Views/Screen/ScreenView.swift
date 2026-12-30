@@ -135,6 +135,12 @@ struct ScreenView: View {
             .onChange(of: presenting) { _, now in
                 if now { keys.touchCancelled() }   // 押している途中で上に何か出たら、押し続けを止める（隠れたキーには、指を離した知らせが来ないことがある）
             }
+            .onChange(of: spacesShown) { _, now in
+                // スペースの一覧が開いた: 入力欄が隠れるので、キーボードと、押しているキーを終える
+                guard now else { return }
+                keys.touchCancelled()
+                if inputFocused { hideKeyboard() }
+            }
             .onChange(of: phase) { _, now in
                 waits.phaseChanged(to: now)
             }
@@ -159,7 +165,7 @@ struct ScreenView: View {
     /// 上の帯・端末・追加のキー・入力欄の縦の列。端末の広さは、キーボードで縮めるかの1つの値で決まる
     private var column: some View {
         VStack(spacing: 0) {
-            ScreenToolbar(app: app, screen: screen, statusInBar: statusInBar, narrow: toolbarWidth > 0 && toolbarWidth < 375, onBell: { panel.bellTapped() },
+            ScreenToolbar(app: app, screen: screen, statusInBar: statusInBar, narrow: toolbarWidth > 0 && toolbarWidth < 375, spacesShown: spacesShown, onBell: { panel.bellTapped() },
                           onMachineFrame: { machineFrame = $0 }, barFocus: $barFocus)
                 .dynamicTypeSize(barTypeLimit)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { toolbarWidth = $0 }

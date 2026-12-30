@@ -32,6 +32,10 @@ import IkesuCore
     public private(set) var progressing: Bool = false
     @ObservationIgnored public var onProgressTimedOut: (() -> Void)?
     public private(set) var panes: TerminalPaneLayout?   // ペインの範囲。最後の画面と一緒に残し、端末を作り直すとき（onReset）に捨てる
+    /// PC の画面の全面に、スペースの一覧が開いている（幅の狭い画面だけ。左に並ぶ一覧は数えない）。
+    /// 一覧の間はペインの範囲が空で届く。左に並ぶ画面でも、通知などが重なると空になるので、同じ幅で「ペインと一緒に並んでいた」事があれば数えない
+    public private(set) var spacesOpen: Bool = false
+    @ObservationIgnored private var sidebarCols: Int?   // スペースの一覧が、ペインの左に並んでいた幅（列）
     @ObservationIgnored public var onScreenBytes: ((Data) -> Void)?   // 合図を除き、守りを通した後。端末へ feed する
     /// 今の端末の列・行と、1マスの大きさ（点）。守りが、画像の大きさの上限と、元の大きさのまま置く画像のマスの数に使う。**PC に知らせる大きさ（viewSize）とは別**: 狭すぎて知らせない間（E24）も、届いた物は端末に出る
     @ObservationIgnored public var terminalGrid: (() -> (cols: Int, rows: Int, cell: (width: Double, height: Double)))?
@@ -496,6 +500,9 @@ import IkesuCore
         case "panes":
             let drawn = TerminalPaneLayout.decode(s)
             panes = drawn
+            if !drawn.isEmpty { sidebarCols = drawn.spacesVisible ? drawn.size.cols : nil }
+            spacesOpen = drawn.isEmpty && drawn.spacesVisible && drawn.size.cols > 0
+                && drawn.size.cols <= TerminalPaneLayout.phoneCols && sidebarCols != drawn.size.cols
             if let sent = lastSent, drawn.size == sent, drawn.moved(from: panesBeforeResize) { sinceResize = nil }
         default:
             return
@@ -758,6 +765,8 @@ import IkesuCore
     private func forgetTerminal() {
         hasLastScreen = false
         panes = nil
+        spacesOpen = false
+        sidebarCols = nil
         scanner = NativeUiScanner()
         filter.reset()
     }

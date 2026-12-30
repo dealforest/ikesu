@@ -115,6 +115,10 @@ public struct TerminalPaneLayout: Equatable, Sendable {
     private let rows: Int
     private let panes: [Pane]
     private let spaceName: String?
+    /// PC が、スペースの一覧を見せているか。幅の狭い画面では、全面に出る一覧が開いている時。広い画面では、左に並ぶ一覧がある時も true
+    public let spacesVisible: Bool
+    /// PC が、幅の狭い画面（スマホ）として描く列数の上限（ikesu の mobile_width_threshold の既定）
+    public static let phoneCols = 64
 
     /// PC から届く大きさと、ペインの範囲。cols・rows が Int32 の範囲の外、0 以下、ペインの数が cols×rows を超える、のどれかなら、空の配置。
     /// 範囲の外のペインは1つずつ捨てる（ほかは残す）。
@@ -135,7 +139,8 @@ public struct TerminalPaneLayout: Equatable, Sendable {
             }
         }
         let space = signal["space"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return TerminalPaneLayout(cols: cols, rows: rows, panes: panes, spaceName: space?.isEmpty == false ? space : nil)
+        return TerminalPaneLayout(cols: cols, rows: rows, panes: panes, spaceName: space?.isEmpty == false ? space : nil,
+                                  spacesVisible: signal["spaces"]?.boolValue ?? false)
     }
 
     /// Int32 の範囲に入る数だけ通す。外や無い物は -1（その配置は空になる）。

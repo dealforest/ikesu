@@ -325,6 +325,51 @@ import IkesuLink
         XCTAssertEqual(s.spaceName, "", "画面の番号が無い間は、スペース名を出さない")
     }
 
+    // MARK: スペースの一覧の間（帯は × と「<PC> のスペース」、下の段は「PC」「設定」）
+
+    /// panes の合図を届けて、読み終わるまで待つ
+    private func emitPanes(_ link: FakeLink, _ app: AppModel, _ json: String) async throws {
+        let before = app.screen.panes
+        link.emit(.message(uiSignal(json)))
+        try await waitFor { app.screen.panes != before }
+    }
+
+    /// 幅の狭い画面で、ペインが空で spaces が立った時だけ、一覧の間とみなす。閉じると戻る
+    func testSpacesShownOnlyWhileTheListCoversANarrowScreen() async throws {
+        let (app, _, link, s) = try await openedScreenModel()
+        app.ui.compactWidth = true
+        try await emitPanes(link, app, #"{"kind":"panes","cols":50,"rows":24,"panes":[{"id":1,"x":0,"y":1,"w":50,"h":20}],"spaces":false,"space":"work"}"#)
+        XCTAssertFalse(s.spacesShown, "ペインが出ている間")
+        XCTAssertEqual(s.barSpaceName, "", "PC がすぐ下の行に描くので、帯には出さない")
+        XCTAssertEqual(s.spaceName, "work", "読み上げの用の名前は残る")
+        try await emitPanes(link, app, #"{"kind":"panes","cols":50,"rows":24,"panes":[],"spaces":true,"space":"work"}"#)
+        XCTAssertTrue(s.spacesShown, "一覧が開いた")
+        XCTAssertEqual(s.plainMachineName, "PC a")
+        app.ui.compactWidth = false
+        XCTAssertFalse(s.spacesShown, "広い幅では替えない")
+        app.ui.compactWidth = true
+        try await emitPanes(link, app, #"{"kind":"panes","cols":50,"rows":24,"panes":[],"spaces":false,"space":"work"}"#)
+        XCTAssertFalse(s.spacesShown, "メニュー・検索が重なっている間は、spaces が立たない")
+        try await emitPanes(link, app, #"{"kind":"panes","cols":50,"rows":24,"panes":[],"spaces":true,"space":"work"}"#)
+        link.finish(LinkClose(kind: .timeout))
+        try await waitFor { !s.screenOperable }
+        XCTAssertFalse(s.spacesShown, "操作できない間は、入力欄と状態の文を隠さない")
+    }
+
+    /// 左に一覧が並ぶ画面（列が多い・または並んでいた幅のまま）では、通知が重なってペインが空になっても、一覧の間とみなさない
+    func testSpacesShownIgnoresTheSidebarOfAWideScreen() async throws {
+        let (app, _, link, s) = try await openedScreenModel()
+        app.ui.compactWidth = true
+        try await emitPanes(link, app, #"{"kind":"panes","cols":80,"rows":24,"panes":[],"spaces":true,"space":"work"}"#)
+        XCTAssertFalse(s.spacesShown, "列が多い画面は、左に並ぶ一覧")
+        XCTAssertEqual(s.barSpaceName, "work", "列が多い画面では、帯に名前を出す")
+        try await emitPanes(link, app, #"{"kind":"panes","cols":60,"rows":24,"panes":[{"id":1,"x":20,"y":1,"w":40,"h":20}],"spaces":true,"space":"work"}"#)
+        try await emitPanes(link, app, #"{"kind":"panes","cols":60,"rows":24,"panes":[],"spaces":true,"space":"work"}"#)
+        XCTAssertFalse(s.spacesShown, "同じ幅で、ペインと並んでいた一覧")
+        try await emitPanes(link, app, #"{"kind":"panes","cols":50,"rows":24,"panes":[],"spaces":true,"space":"work"}"#)
+        XCTAssertTrue(s.spacesShown, "幅が替わったら、あらためて見る")
+    }
+
     /// 0台の画面のボタンは、「PC を追加」を開く
     func testAddMachineButtonOpensTheAddMachinePage() {
         let app = AppModel(World().deps())

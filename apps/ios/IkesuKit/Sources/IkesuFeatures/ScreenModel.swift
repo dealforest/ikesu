@@ -42,6 +42,19 @@ import IkesuLink
         case .operable?: return "操作できる"
         }
     }
+    /// 上の帯に出すスペース名。幅の狭い画面では、PC がすぐ下の行に同じ名前を描くので、出さない（読み上げは ≡ の値で言う）
+    public var barSpaceName: String {
+        guard let app, app.ui.compactWidth, let cols = app.screen.panes?.size.cols, cols > 0, cols <= TerminalPaneLayout.phoneCols else { return spaceName }
+        return ""
+    }
+    /// PC のスペースの一覧が開いていて、下の入力欄の代わりに「PC」「設定」を出すか（幅の狭い時だけ）。
+    /// 状態の文が出ている間・送れない間は出さない（文とボタンと、送り直しの口を隠さない）
+    public var spacesShown: Bool {
+        guard let app, app.ui.compactWidth, app.screen.spacesOpen else { return false }
+        return screenOperable && status == nil
+    }
+    /// PC の名前だけ（「（閲覧のみ）」を付けない）
+    public var plainMachineName: String { app?.screen.source.flatMap { app?.connections.sources[$0]?.machine.name } ?? "" }
     public var decisionCount: Int { app?.store.items.count ?? 0 }   // 全部の PC の合計（鍵がかかっていて見出しだけのものも数える）
     public var screenOperable: Bool { // 操作できて、表示できる大きさで、画面の番号がある（KeyFocusPolicy の screenOperable に渡す）。画面が開いていない間は false
         // 入力を受けられる（メニュー・ダイアログ・応答待ちの間は受けない）。受けない間は、送り先の文も「オフ」になる

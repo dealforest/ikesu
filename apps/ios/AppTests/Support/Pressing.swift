@@ -44,6 +44,11 @@ enum AccessibilityTree {
     return nil
 }
 
+/// 今、読み上げの木に出ている部品（待たない）。無ければ nil
+@MainActor func testElementNow(_ id: String, in window: UIWindow) -> NSObject? {
+    AccessibilityTree.enable() ? accessibilityElement(id, under: window) : nil
+}
+
 /// 押せる部品が出るまで待って返す（最長 `seconds` 秒）。出なければ nil
 @MainActor func testElementAppears(_ id: String, in window: UIWindow, seconds: Double = 5) async -> NSObject? {
     guard AccessibilityTree.enable() else { return nil }

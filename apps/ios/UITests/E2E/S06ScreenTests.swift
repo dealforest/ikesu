@@ -415,6 +415,56 @@ final class S06ScreenTests: E2ECase {
         XCTAssertEqual(try screenOpens(), opensBefore, "3秒の開き直しで先へ進んだ（画面を開いた記録が増えた）")
     }
 
+    /// ≡ でスペースの一覧を開くと（狭い幅）、題が「<PC> のスペース」、下の段が「PC」「設定」に替わる。× と、スペースを選んだ時に戻り、打ちかけの文字は残る
+    // 標準の上限（30秒）を超える理由（slow-tests.d/e2e-screen.txt と同じ）: 登録して PC の画面を開き、一覧を2回開閉する。そのたびに、本物の PC から届く配置を待つ
+    func testSpacesListReplacesTheInputLine() throws {
+        let app = try startRegisteredApp()
+        let input = element(app, "screen.input")
+        typeIntoInput(app, "kept")
+        element(app, "screen.keyboard.hide").tap()
+        XCTAssertTrue(waitGone(app.keyboards.firstMatch, timeout: 10), "前提: キーボードが閉じる")
+        let terminal = element(app, "screen.terminal")
+        let size = terminal.frame
+
+        element(app, "screen.menu").tap()
+        let title = element(app, "screen.spaces.title")
+        XCTAssertTrue(title.waitForExistence(timeout: 20), "≡ を押しても、題が替わらない")
+        XCTAssertEqual(title.label, "A のスペース")
+        XCTAssertEqual(element(app, "screen.menu").label, "スペース一覧を閉じる")
+        XCTAssertFalse(input.exists && input.isHittable, "一覧の間も、入力欄が押せる")
+        XCTAssertEqual(terminal.frame, size, "一覧を開くと、端末の広さが変わる")
+        photoOfKeys("spaces-open")
+
+        // 「PC」は PC の一覧、「設定」は設定。閉じると、一覧の間のまま
+        XCTAssertTrue(waitHittable(element(app, "screen.spaces.machines")), "「PC」が押せない")
+        element(app, "screen.spaces.machines").tap()
+        XCTAssertTrue(waitHittable(element(app, "screen.machine.A")), "PC の一覧が開かない")
+        photoOfKeys("spaces-machines")
+        closeMachineSheet(app)
+        XCTAssertTrue(waitHittable(element(app, "screen.spaces.settings")), "「設定」が押せない")
+        element(app, "screen.spaces.settings").tap()
+        let close = element(app, "settings.close")
+        XCTAssertTrue(waitHittable(close), "設定が開かない")
+        photoOfKeys("spaces-settings")
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 10), "設定が閉じない")
+
+        // × で戻る
+        element(app, "screen.menu").tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 20), "× を押しても、一覧が閉じない")
+        XCTAssertTrue(waitHittable(input), "閉じた後、入力欄が押せない")
+        XCTAssertEqual(input.value as? String, "kept", "打ちかけの文字が消えた")
+        photoOfKeys("spaces-closed")
+
+        // スペースを選んでも戻る。1つ目のスペースの名前は、一覧の7行目（1行は約16pt。標準の文字の大きさ 13pt の時）
+        element(app, "screen.menu").tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 20), "もう一度 ≡ を押しても、一覧が開かない")
+        terminal.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: size.width / 4, dy: 16 * 6.5)).tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 20), "スペースを選んでも、一覧が閉じない")
+        XCTAssertTrue(waitHittable(input), "スペースを選んだ後、入力欄が押せない")
+        XCTAssertEqual(input.value as? String, "kept", "スペースを選ぶと、打ちかけの文字が消えた")
+    }
+
     /// S7 の1行目〜5行目（iPhone・iPad）。ペインは1つで、名前が付いていない
     // 標準の上限（30秒）を超える理由（slow-tests.d/e2e-screen.txt と同じ）: ペインのメニューとダイアログを4回開閉する。取り消しと決定のあと、PC の合図と画面の開き直しの数を待つ
     func testS7MenuAndDialog() throws {

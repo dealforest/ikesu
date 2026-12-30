@@ -1,6 +1,6 @@
 # 画面のシナリオの試験（S6・S7・S8・S9・S10・S12）のうち、標準の30秒を超える物。上限は実測の最長の1.5倍前後（180秒まで）。
 IkesuE2ETests.S06ScreenTests/testS6TypingAndKeys	150	1行ごとに入力欄へ打って送り、PC 側のファイルができるのを待つ。記号の面のキーを1字ずつ押す。録音の開始と停止を待つ。実測 97 秒（iPhone）
-IkesuE2ETests.S06ScreenTests/testS7MenuAndDialog	120	ペインのメニューとダイアログを4回開閉し、取り消し・決定のたびに PC の合図と画面の開き直しの数を待つ。実測 66〜76 秒
+IkesuE2ETests.S06ScreenTests/testS7MenuAndDialog	120	ペインのメニューとダイアログを5回開閉し、取り消し・決定のたびに PC の合図と画面の開き直しの数を待つ。実測 66〜83 秒
 IkesuE2ETests.S06ScreenTests/testS7LandscapeDialog	120	横向きにしてキーの段を開き、シートの欄のキーボードで端末の高さが変わらないことを見る。実測 41〜86 秒
 IkesuE2ETests.S06ScreenTests/testS7IPadTabMenu	90	PC の stty size を読んでから、端末の1字の位置を長押しし、無効な行を3つ押す。実測 49〜53 秒（iPad）
 IkesuE2ETests.S08LifecycleTests/testS8LockAfterBackground	120	ホームへ出て戻るため、前面化と判断待ちの出し入れ、認証の2回を待つ。実測 60〜82 秒
@@ -16,3 +16,4 @@ IkesuE2ETests.S06ScreenTests/testVoiceModelMissingNeverRecordsUntilPressedAgain	
 IkesuE2ETests.S06ScreenTests/testVoiceModelFailureToastsAndRetries	60	取得の失敗の知らせを待ち、取り直して録音が始まるまで見る。実測 iPhone 34 秒。
 IkesuE2ETests.S06ScreenTests/testVoiceHeldStopPressDoesNotStartAfterInterrupt	60	押している間に割り込みを置き、指を離した後に録音が始まらないことを見る。押す長さは4秒で、割り込みは2秒後。実測 iPhone・iPad とも 41 秒
 IkesuE2ETests.S06ScreenTests/testSymbolKeysGoIntoTheFieldWhileTyping	80	登録して PC の画面を開き、cat を始めてから、記号のキーと文字を打って送る。キーボードを閉じた後のキーも、PC 側のファイルに届くまで待つ。実測 46〜54 秒（iPad・iPhone）
+IkesuE2ETests.S06ScreenTests/testSpacesListReplacesTheInputLine	90	登録して PC の画面を開き、スペースの一覧を2回開閉して、PC の一覧と設定も開く。そのたびに、本物の PC から届く配置を待つ。実測 52 秒（iPhone。スペースを選んで閉じる段を足す前）
