@@ -44,7 +44,7 @@ final class AppModelTests: XCTestCase {
         app.start()
         XCTAssertTrue(app.machines.isEmpty)
         XCTAssertEqual(app.ui.banner?.kind, .machineList)
-        XCTAssertEqual(app.ui.banner?.text, "PC の一覧を読めませんでした。設定で、PC を登録し直してください。")
+        XCTAssertEqual(app.ui.banner?.text, "PC の一覧を読めませんでした。PC を登録し直してください。")
         XCTAssertEqual(w.links.made.count, 0)
     }
 

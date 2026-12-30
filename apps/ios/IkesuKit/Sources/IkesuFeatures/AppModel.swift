@@ -295,6 +295,7 @@ import IkesuLink
         var next = ui
         next.showDecisions = false
         next.showMachines = false
+        next.addingMachine = false
         next.machinePopupShown = false
         next.machineConfirmFor = nil
         next.showSettings = true
@@ -415,10 +416,31 @@ import IkesuLink
         selectPC(id)
     }
     public func setMachineListShown(_ on: Bool) {
-        if on { ui.machinePopupShown = false }   // 一覧を開いたら、小さな一覧は閉じる（同時に2つは出さない）
-        if !on { ui.machineConfirmFor = nil }    // 一覧を閉じたら、残っている確かめの受け渡しも消す（次に開いた一覧へ持ち越さない）
-        ui.showMachines = on
+        var next = ui
+        if on { next.machinePopupShown = false }   // 一覧を開いたら、小さな一覧は閉じる（同時に2つは出さない）
+        if !on {
+            next.machineConfirmFor = nil    // 一覧を閉じたら、残っている確かめの受け渡しも消す（次に開いた一覧へ持ち越さない）
+            next.addingMachine = false
+        }
+        next.showMachines = on
+        ui = next
     }
+    /// 「PC を追加」のページを開く、ただ1つの入口（PC の一覧の行・状態の文のボタン・0台の「QR を読み取る」）。PC の一覧のシートの、次の段として出す
+    public func openAddMachine() {
+        let closesPanel = ui.showDecisions && ui.compactWidth   // 狭い幅のパネルはシートなので、同時に出せない。横に並ぶパネルは残す
+        var next = ui
+        if closesPanel { next.showDecisions = false }
+        next.showSettings = false
+        next.machinePopupShown = false
+        next.machineConfirmFor = nil
+        next.showMachines = true
+        next.addingMachine = true
+        ui = next
+        dropArrival()   // 設定を開いた時と同じく、新しい質問の知らせも消す
+        if closesPanel { for o in decisionsObservers { o.panelShownChanged(false) } }
+    }
+    /// 「PC を追加」から一覧へ戻る（戻るボタン・接続情報での追加が済んだ時）。一覧は開いたまま
+    public func closeAddMachine() { ui.addingMachine = false }
 
     /// 帯の PC 名の長押し（と、支援機能の「PC を切り替える」）。PC が2台以上で、ほかに何も出ていない時だけ小さな一覧を出す。1台・0台の時は、短く押した時と同じ（一覧を開く）
     public func openMachinePopup() {
@@ -485,7 +507,7 @@ import IkesuLink
         } catch {
             machinesUnread = true
             adoptMachines([])
-            showBanner("PC の一覧を読めませんでした。設定で、PC を登録し直してください。", source: nil, kind: .machineList)
+            showBanner("PC の一覧を読めませんでした。PC を登録し直してください。", source: nil, kind: .machineList)
             return false
         }
     }

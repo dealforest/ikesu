@@ -14,24 +14,33 @@ import IkesuLink
         guard let app, let src = app.screen.source, let source = app.connections.sources[src] else { return "" }
         return source.machine.name + (source.auth != .operable && status?.place == .banner ? "（閲覧のみ）" : "")
     }
-    public struct MachineChoice: Equatable, Identifiable, Sendable { public let id: String; public let name: String; public let label: String; public let isCurrent: Bool; public let count: Int?; public let fingerprint: String? }   // isCurrent = 今見ている PC（一覧で印を付ける）。count = その PC の判断待ちの数（つながっていない PC は nil）。fingerprint = 同じ名前の PC がほかにある時だけ、その PC の指紋（見分けるため）。ほかは nil
+    public struct MachineChoice: Equatable, Identifiable, Sendable { public let id: String; public let name: String; public let label: String; public let isCurrent: Bool; public let state: String; public let count: Int?; public let fingerprint: String? }   // isCurrent = 今見ている PC（一覧で印を付ける）。count = その PC の判断待ちの数（つながっていない PC は nil）。fingerprint = 同じ名前の PC がほかにある時だけ、その PC の指紋（見分けるため）。ほかは nil
     public var machineChoices: [MachineChoice] { // 上の帯の一覧。つながっていない PC は「<名前>（未接続）」。「設定」は一覧（PC の一覧のシート）の題の帯の右上に出し、台数に関係なく出る（この配列には入れない。0台・1台でも名前を押すと一覧が出る。K/ScreenActivity.kt:346-360）
         guard let app else { return [] }
         let sameNames = Dictionary(grouping: app.machines, by: \.name).filter { $0.value.count > 1 }.keys
         return app.machines.map { m in
+            let auth = app.connections.sources[m.id]?.auth
             let connected: Bool
-            switch app.connections.sources[m.id]?.auth {
+            switch auth {
             case .headingsOnly?, .awaitingOperateOK?, .operable?: connected = true
             case .disconnected?, .connecting?, nil: connected = false
             }
             let count = connected ? app.store.items.filter { $0.source == m.id }.count : nil
             let fingerprint = sameNames.contains(m.name) ? (pcFingerprint(bridge: m.bridge) ?? "指紋を読めません") : nil
-            return MachineChoice(id: m.id, name: m.name, label: connected ? m.name : "\(m.name)（未接続）", isCurrent: m.id == app.screen.source, count: count, fingerprint: fingerprint)
+            return MachineChoice(id: m.id, name: m.name, label: connected ? m.name : "\(m.name)（未接続）", isCurrent: m.id == app.screen.source, state: Self.stateText(auth), count: count, fingerprint: fingerprint)
         }
     }
     public var spaceName: String { // スペース名。最後の画面（panes）は残しても、画面の番号が無い間は空（表示だけを空にする）
         guard let app, app.screen.screenId != nil else { return "" }
         return app.screen.panes?.space ?? ""
+    }
+    /// 一覧の行の2段目に出す、つながり方の文（設計 6.7「PC の行の状態」）。切れている・つなぎ中は「未接続」
+    static func stateText(_ auth: AuthState?) -> String {
+        switch auth {
+        case nil, .disconnected?, .connecting?: return "未接続"
+        case .headingsOnly?, .awaitingOperateOK?: return "顔と指紋で開く前"
+        case .operable?: return "操作できる"
+        }
     }
     public var decisionCount: Int { app?.store.items.count ?? 0 }   // 全部の PC の合計（鍵がかかっていて見出しだけのものも数える）
     public var screenOperable: Bool { // 操作できて、表示できる大きさで、画面の番号がある（KeyFocusPolicy の screenOperable に渡す）。画面が開いていない間は false
@@ -43,6 +52,7 @@ import IkesuLink
     public func statusTapped(_ button: ScreenStatus.Button) {
         switch button {
         case .openSettings: app?.openSettings()
+        case .addMachine: app?.openAddMachine()
         case .unlock, .resume: app?.unlockTapped()
         case .reopen: reopenTapped()
         case .none: break

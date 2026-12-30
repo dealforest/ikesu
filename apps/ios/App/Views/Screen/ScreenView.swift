@@ -59,7 +59,7 @@ struct ScreenView: View {
     /// PC の画面から出す短いシートの、今の1つ（出していなければ nil）。前に設定・狭い幅のパネル・📎 の選択・選ぶ画面があれば出さない（ScreenSheetGate）
     var shortSheet: ShortSheet? {
         ScreenSheetGate.visible(ShortSheet.resolve(native: native.shownID != nil, longPress: touch.menu != nil,
-                                                   paneText: touch.paneText != nil, machines: app.ui.showMachines),
+                                                   paneText: touch.paneText != nil, machines: app.ui.showMachines, adding: app.ui.addingMachine),
                                 settings: app.ui.showSettings,
                                 narrowPanel: app.ui.showDecisions && app.ui.compactWidth,
                                 attach: waits.attachShown, picker: app.ui.pickerShown)

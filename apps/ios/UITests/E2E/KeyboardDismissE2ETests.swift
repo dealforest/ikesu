@@ -131,10 +131,10 @@ final class KeyboardDismissE2ETests: E2ECase {
         XCTAssertTrue(((comment.value as? String) ?? "").contains("kept"), "閉じた後、コメントの文字が残っていない: \(comment.value as? String ?? "nil")")
     }
 
-    /// (c) 設定の接続情報の欄。一覧をなぞると閉じ、欄の文字が残る
+    /// (c) 「接続情報で追加」のページの欄。なぞると閉じ、欄の文字が残る
     func testSettingsLinkFieldScrollClosesKeyboardKeepsText() throws {
         let app = try startRegistered()
-        fixtures.openSettings(app)
+        openManualAdd(app)
         let link = element(app, "settings.linkInput")
         XCTAssertTrue(scrollIntoView(link, in: app), "接続情報の欄（settings.linkInput）が出ない")
         link.tap()
@@ -147,7 +147,7 @@ final class KeyboardDismissE2ETests: E2ECase {
         from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -160)), withVelocity: .slow, thenHoldForDuration: 0.3)
         photo("kb-c-2-after-scroll")
 
-        XCTAssertTrue(waitGone(app.keyboards.firstMatch, timeout: 10), "設定の一覧をなぞっても、キーボードが閉じない")
+        XCTAssertTrue(waitGone(app.keyboards.firstMatch, timeout: 10), "ページをなぞっても、キーボードが閉じない")
         XCTAssertTrue(((link.value as? String) ?? "").contains("abc"), "閉じた後、欄の文字が残っていない")
     }
 

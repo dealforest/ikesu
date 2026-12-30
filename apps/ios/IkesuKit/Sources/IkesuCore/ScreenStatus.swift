@@ -1,7 +1,7 @@
 /// 設計 6.7「見せられないときの文言」の表。上の行から順に当てはめる
 public enum ScreenStatus {
     public enum Place: Equatable, Sendable { case center, banner, placeholder }
-    public enum Button: Equatable, Sendable { case none, openSettings, unlock, resume, reopen }
+    public enum Button: Equatable, Sendable { case none, openSettings, addMachine, unlock, resume, reopen }
     public enum Auth: Equatable, Sendable { case disconnected, connecting, headingsOnly, awaitingOperateOK, operable }
     public enum Lost: Equatable, Sendable { case none, unauthorized, revoked, setupFailed, other }
     public struct Input: Equatable, Sendable {
@@ -47,7 +47,7 @@ public enum ScreenStatus {
         // 1: PC が1台も無い
         if input.machineName == nil {
             // 入力欄は無効（押すとキーボードが出て、手順が隠れる。PC を登録すると、有効に戻る）
-            return Result(place: .center, text: "PC が登録されていません。設定で、PC を登録してください。", button: .openSettings, inputEnabled: false, extra: .pairingSteps)
+            return Result(place: .center, text: "PC が登録されていません。PC を登録してください。", button: .addMachine, inputEnabled: false, extra: .pairingSteps)
         }
         // 2: 鍵の作り直しに失敗したまま
         if input.keyError {
@@ -55,7 +55,7 @@ public enum ScreenStatus {
         }
         // 3: 登録を外された（取り消しの印が先）。この行の間だけ入力欄を無効にする
         if input.lost == .revoked {
-            return Result(place: .center, text: revokedText, button: .openSettings, inputEnabled: false)
+            return Result(place: .center, text: revokedText, button: .addMachine, inputEnabled: false)
         }
         // 4: 中継に入れなかった
         if input.lost == .unauthorized {
@@ -63,7 +63,7 @@ public enum ScreenStatus {
         }
         // 4a: 接続を準備できなかった
         if input.lost == .setupFailed {
-            return Result(place: .center, text: "接続を準備できませんでした。設定で、PC を登録し直してください。", button: .openSettings, inputEnabled: true)
+            return Result(place: .center, text: "接続を準備できませんでした。PC を登録し直してください。", button: .addMachine, inputEnabled: true)
         }
         // 5: 表示できる大きさでない
         if !input.displayable {

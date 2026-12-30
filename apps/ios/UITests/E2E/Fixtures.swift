@@ -113,31 +113,12 @@ struct Fixtures {
         return try pendingTitles(pc).contains(title)
     }
 
-    // MARK: 登録（貼り付けでの登録。S2 と同じ道）。設定の画面の識別子だけを使う
-
-    /// 端末の画面から設定を開く（登録済みなら PC 名の一覧から、未登録なら中央の「設定を開く」から）。
-    /// 設定の画面の入口はここだけ（登録の手順は、どちらの入口でも同じ）
-    func openSettings(_ app: XCUIApplication) {
-        let machine = app.descendants(matching: .any)["screen.machine"]
-        if machine.waitForExistence(timeout: 2), machine.isHittable {
-            machine.tap()
-            let settings = app.descendants(matching: .any)["screen.settings"]
-            XCTAssertTrue(settings.waitForExistence(timeout: 10), "PC 名の一覧が開かない")
-            settings.tap()
-        } else {
-            let action = app.descendants(matching: .any)["screen.statusAction"]
-            XCTAssertTrue(action.waitForExistence(timeout: 10), "設定への入口（screen.statusAction）が無い")
-            action.tap()
-        }
-        XCTAssertTrue(waitSettingsOpen(app), "設定が開かない")
-    }
+    // MARK: 登録（貼り付けでの登録。S2 と同じ道）。PC の一覧のシートの「PC を追加」→「接続情報を貼って追加」
 
     /// PC 1台に、この端末を貼り付けで登録する。端末の鍵の1行を PC に渡し、PC が返した接続情報の1行を貼る
     func registerMachine(_ pc: String, app: XCUIApplication) throws {
-        openSettings(app)
+        openManualAdd(app)
         let deviceLine = app.descendants(matching: .any)["settings.deviceLine"]
-        XCTAssertTrue(deviceLine.waitForExistence(timeout: 10))
-        // 鍵の1行は「QR を読めない時」の節で、PC の節の下にある。見える所まで送ってから取る
         XCTAssertTrue(scrollIntoView(deviceLine, in: app), "鍵の1行（settings.deviceLine）が前に出ない")
         let line = deviceLine.label
         let r = try bridge.run(["devices-add", pc, line])
@@ -145,9 +126,9 @@ struct Fixtures {
         let link = try Fixtures.linkText(fromCLIOutput: r.out)
 
         let input = app.descendants(matching: .any)["settings.linkInput"]
-        // 欄と「追加」は設定の下のほうにある。iPad では画面の外で、見えるまで木に無い
+        // 欄と「追加」はページの下のほうにある。画面の外では、見えるまで木に無い
         XCTAssertTrue(scrollIntoView(input, in: app), "貼り付けの欄（settings.linkInput）が見えない")
-        // 押してもキーボードが付かないことがある（設定の出し入れの途中）。付いたのを見てから打つ
+        // 押してもキーボードが付かないことがある（ページの出し入れの途中）。付いたのを見てから打つ
         var focused = false
         for _ in 0..<3 where !focused {
             input.tap()
@@ -163,23 +144,18 @@ struct Fixtures {
         XCTAssertTrue(waitConfirmReady(app), "登録の確認（指紋）が押せるようにならない（指紋を見せ終える前）")
         XCTAssertEqual(app.buttons.matching(identifier: "pairing.confirm").count, 1, "登録の確認の肯定が1つでない")
         confirm.tap()
-        // 登録した PC が一覧に出るまで待つ（確認を押しただけでは、登録できたことにならない）
-        let row = app.descendants(matching: .any)["settings.machine.\(pc)"]
-        XCTAssertTrue(scrollIntoView(row, in: app, upFirst: true), "登録した PC \(pc) が、設定の一覧に出ない")
-
-        let close = app.descendants(matching: .any)["settings.close"]
-        XCTAssertTrue(close.waitForExistence(timeout: 10))
-        close.tap()
-        // 閉じ終わるまで待つ（閉じている途中は、後ろの画面を押しても iOS が受けない）
-        XCTAssertTrue(close.waitForNonExistence(timeout: 10), "設定が閉じない")
+        // 追加できると PC の一覧へ戻る。登録した PC が一覧に出るまで待つ（確認を押しただけでは、登録できたことにならない）
+        let row = app.descendants(matching: .any)["screen.machine.\(pc)"]
+        XCTAssertTrue(waitHittable(row, timeout: 20), "登録した PC \(pc) が、PC の一覧に出ない")
+        closeMachineSheet(app)
     }
 
-    /// A に登録する（A の登録が無い状態から始める）。設定を閉じて終わる
+    /// A に登録する（A の登録が無い状態から始める）。PC の一覧を閉じて終わる
     func registerA(app: XCUIApplication) throws {
         try registerMachine("A", app: app)
     }
 
-    /// A と B に登録する。設定を閉じて終わる
+    /// A と B に登録する。PC の一覧を閉じて終わる
     func registerAandB(app: XCUIApplication) throws {
         try registerMachine("A", app: app)
         try registerMachine("B", app: app)

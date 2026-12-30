@@ -93,7 +93,7 @@ import IkesuProtocol
     private func openSettingsAndGrow() async throws {
         app.openSettings()
         try await waitFor { self.app.ui.showSettings }
-        let content = await testMarkAppears("mark.settings.deviceLine", in: window!)
+        let content = await testMarkAppears("mark.settings.fontValue", in: window!)
         XCTAssertNotNil(content, "設定の中身が出ている")
         models.settings.stepFont(by: 1)
         XCTAssertEqual(shownSize, 13, "閉じるまでは、端末は前のまま")
@@ -126,7 +126,7 @@ import IkesuProtocol
         try await prepare()
         let before = resizes.count
         app.openSettings()
-        let content = await testMarkAppears("mark.settings.deviceLine", in: window!)
+        let content = await testMarkAppears("mark.settings.fontValue", in: window!)
         XCTAssertNotNil(content, "設定の中身が出ている")
         models.settings.stepFont(by: 1)
         models.settings.stepFont(by: 1)
@@ -141,7 +141,7 @@ import IkesuProtocol
         try await prepare()
         let before = resizes.count
         app.openSettings()
-        let content = await testMarkAppears("mark.settings.deviceLine", in: window!)
+        let content = await testMarkAppears("mark.settings.fontValue", in: window!)
         XCTAssertNotNil(content, "設定の中身が出ている")
         models.settings.stepFont(by: 1)   // 保存は 14。端末へはまだ当てない
         let other = FakeTerminal(world.rec)
@@ -159,7 +159,7 @@ import IkesuProtocol
         models.touch.pinchEnded()
         try await waitFor { self.shownSize == 26 }
         app.openSettings()
-        let content = await testMarkAppears("mark.settings.deviceLine", in: window!)
+        let content = await testMarkAppears("mark.settings.fontValue", in: window!)
         XCTAssertNotNil(content, "設定の中身が出ている")
         let value = await scrollToMark("mark.settings.fontValue", in: window!)
         XCTAssertEqual(value?.accessibilityLabel, "26 pt", "設定は、ピンチで変えた 26 を出す")
@@ -225,7 +225,7 @@ import IkesuProtocol
     func testReopenedSettingsStartAtRootAfterClosingOnKeyGuide() async throws {
         try await prepare()
         app.openSettings()
-        let root = await testMarkAppears("mark.settings.deviceLine", in: window!)
+        let root = await testMarkAppears("mark.settings.fontValue", in: window!)
         XCTAssertNotNil(root, "設定の一覧が出ている")
         _ = await scrollToMark("mark.settings.keyGuideLink", in: window!)
         let pressed = await testPress("settings.keyGuideLink", in: window!)
@@ -236,31 +236,32 @@ import IkesuProtocol
         let gone = await testMarkDisappears("mark.settings.keyGuide.0", in: window!)
         XCTAssertTrue(gone, "閉じたら、次の段も消える")
         app.openSettings()
-        let again = await testMarkAppears("mark.settings.deviceLine", in: window!)
+        let again = await testMarkAppears("mark.settings.fontValue", in: window!)
         XCTAssertNotNil(again, "もう一度開いた設定の一覧が出ている")
         let staysAtRoot = await testMarkStaysAbsent("mark.settings.keyGuide.0", for: .milliseconds(300), in: window!)
         XCTAssertTrue(staysAtRoot, "もう一度開いた時は、次の段から始まらない（根から始まる）")
     }
 
-    /// 次の段（キーの使い方）を出している間に、登録が始まったら、次の段は消え、登録の画面（やめるの行）が根に見える。やめると、一覧へ戻る
-    func testRegistrationStartedWhileOnKeyGuideShowsItAtRoot() async throws {
+    /// 「接続情報を貼って追加」を出している間に、QR の登録が始まったら、次の段は消え、登録の画面（やめる）が見える。やめると「PC を追加」へ戻る
+    func testRegistrationStartedWhileOnManualPageShowsItInAddMachine() async throws {
         try await prepare()
-        app.openSettings()
-        let root = await testMarkAppears("mark.settings.deviceLine", in: window!)
-        XCTAssertNotNil(root, "設定の一覧が出ている")
-        _ = await scrollToMark("mark.settings.keyGuideLink", in: window!)
-        let pressed = await testPress("settings.keyGuideLink", in: window!)
-        XCTAssertTrue(pressed, "「キーの使い方」の行を押して、次の段へ進める")
-        let page = await testMarkAppears("mark.settings.keyGuide.0", in: window!)
+        app.openAddMachine()
+        let root = await testMarkAppears("mark.settings.scanQR", in: window!)
+        XCTAssertNotNil(root, "「PC を追加」が出ている")
+        _ = await scrollToMark("mark.settings.manualLink", in: window!)
+        let pressed = await testPress("settings.manualLink", in: window!)
+        XCTAssertTrue(pressed, "「接続情報を貼って追加」の行を押して、次の段へ進める")
+        let page = await testMarkAppears("mark.settings.deviceLine", in: window!)
         XCTAssertNotNil(page, "次の段が出ている")
         models.pairing.begin()
         let cancel = await testElementAppears("pairing.cancel", in: window!)
-        XCTAssertNotNil(cancel, "登録の画面（やめるの行）が出ている")
-        let gone = await testMarkDisappears("mark.settings.keyGuide.0", in: window!)
-        XCTAssertTrue(gone, "登録が始まったら、次の段は消えて根が見える")
+        XCTAssertNotNil(cancel, "登録の画面（やめる）が出ている")
+        let gone = await testMarkDisappears("mark.settings.deviceLine", in: window!)
+        XCTAssertTrue(gone, "登録が始まったら、次の段は消える")
         models.pairing.cancel()
-        let back = await testMarkAppears("mark.settings.deviceLine", in: window!)
-        XCTAssertNotNil(back, "やめると、設定の一覧へ戻る")
+        let back = await testMarkAppears("mark.settings.scanQR", in: window!)
+        XCTAssertNotNil(back, "やめると、「PC を追加」へ戻る")
+        XCTAssertTrue(app.ui.addingMachine, "シートは開いたまま")
     }
 }
 

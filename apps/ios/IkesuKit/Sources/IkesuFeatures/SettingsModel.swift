@@ -7,7 +7,7 @@ import IkesuLink
 public enum DeviceKey: Equatable, Sendable { case line(String), failed(String) }   // 設定の「この端末の鍵」の所に出す物。line = 鍵の1行、failed = 作れなかった理由の文
 /// 設定の画面の状態（PC の一覧・削除の確認・この端末の鍵の1行・貼り付けでの追加）。設計 6.7・7.4・7.6
 @MainActor @Observable public final class SettingsModel: LockSweeping {
-    public struct Row: Equatable, Identifiable, Sendable { public let id: String; public let name: String; public let fingerprint: String; public let status: String }
+    public struct Row: Equatable, Identifiable, Sendable { public let id: String; public let name: String; public let fingerprint: String }
     public enum PasteResult: Equatable, Sendable { case none, invalid(String), confirm(Machine, fingerprint: String) }
     public struct RemovalPrompt: Equatable, Sendable { public let id: String; public let title: String; public let message: String }   // 「<名前> を外しますか？」と「この端末から <名前> の登録を消します。PC 側の登録も外すには、PC で devices と revoke を実行してください。」。ボタンは「外す」「やめる」
 
@@ -54,11 +54,10 @@ public enum DeviceKey: Equatable, Sendable { case line(String), failed(String) }
         app.deps.preferences.set(size, TerminalInteractionModel.fontKey)
     }
 
-    /// PC の一覧（今の登録の順）。状態の文は、接続の状態から毎回出す（保存しない）
+    /// 登録した PC の名前と指紋（今の登録の順）
     public var rows: [Row] {
         app.machines.map { m in
-            Row(id: m.id, name: m.name, fingerprint: pcFingerprint(bridge: m.bridge) ?? "指紋を読めません",
-                status: Self.statusText(app.connections.sources[m.id]?.auth))
+            Row(id: m.id, name: m.name, fingerprint: pcFingerprint(bridge: m.bridge) ?? "指紋を読めません")
         }
     }
     /// 外す前の確認。まだ消さない。ほかの確認が出ていれば、その中身は今の id で置き換える
@@ -110,6 +109,8 @@ public enum DeviceKey: Equatable, Sendable { case line(String), failed(String) }
             return .failed(keyFailedText)
         }
     }
+    /// 鍵の作り直しに失敗したままの時の文（設定の「鍵の管理」に出す）。鍵は読みに行かない
+    public var keyError: String? { app.ui.keyError }
     /// 「もう一度」。**app.ui.keyError があれば regenerateKey() と同じ。無ければ、鍵は変えずに、鍵の1行を読み直させるだけ**（読み直させるための番号を1つ進める = 画面が deviceKey を読み直す）。文の比較で選ばない
     public func retryKey() {
         if app.ui.keyError != nil {
@@ -125,6 +126,8 @@ public enum DeviceKey: Equatable, Sendable { case line(String), failed(String) }
     /// 空にするのは: 追加できた時（confirmPasted が成功）・sweep(.all)。**残すのは: 断られた時（.invalid）・取り消した時・保存に失敗した時**（直して、もう一度「追加」を押せる）
     public var linkText: String = ""
     public private(set) var paste: PasteResult = .none
+    /// 貼り付けの照合を出している間（画面は、シートを払えなくする）
+    public var confirmsPaste: Bool { if case .confirm = paste { true } else { false } }
     public func pasted(_ text: String) {   // 「追加」が呼ぶ（画面は linkText を渡す）。ManualLink.parse が投げたら .invalid(ParseRejection.message)
         error = nil
         do {
@@ -146,6 +149,7 @@ public enum DeviceKey: Equatable, Sendable { case line(String), failed(String) }
         do {
             try app.addMachine(m)
             linkText = ""
+            app.closeAddMachine()   // 一覧へ戻り、足した PC の行を見せる
         } catch {
             self.error = Self.saveFailedText
         }
@@ -184,15 +188,6 @@ public enum DeviceKey: Equatable, Sendable { case line(String), failed(String) }
     // MARK: internal
 
     private static let saveFailedText = "PC の一覧を保存できませんでした。もう一度試してください"
-
-    /// 状態の文（設計 6.7「PC の行の状態」）。切れている・つなぎ中は「未接続」
-    static func statusText(_ auth: AuthState?) -> String {
-        switch auth {
-        case nil, .disconnected?, .connecting?: return "未接続"
-        case .headingsOnly?, .awaitingOperateOK?: return "接続中・顔と指紋で開く前"
-        case .operable?: return "接続中・操作できる"
-        }
-    }
 }
 
 /// 鍵を作れなかった理由の文（設計 6.7「鍵を作れない」の2行）

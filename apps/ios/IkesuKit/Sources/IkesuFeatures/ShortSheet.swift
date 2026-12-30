@@ -6,8 +6,10 @@ public enum ShortSheet: Equatable, Sendable {
     case longPress    // 長押しのメニュー（TerminalInteractionModel.menu がある）
     case paneText     // ペインの文字（TerminalInteractionModel.paneText がある）
     case machines     // PC 名の一覧（app.ui.showMachines）。**標準のプルダウンは使わない**（開いているかが分からず、開いている間も外付けキーが PC へ行く。設計 6.1）
+    /// adding = PC の一覧で「PC を追加」を出している: 登録の途中を、PC のメニューで壊さないように、一覧が先（メニューは、一覧を閉じた後に出る）。
     /// 純粋な関数。上から順に: native → .native、longPress → .longPress、paneText → .paneText、machines → .machines、どれも無い → nil
-    public static func resolve(native: Bool, longPress: Bool, paneText: Bool, machines: Bool) -> ShortSheet? {
+    public static func resolve(native: Bool, longPress: Bool, paneText: Bool, machines: Bool, adding: Bool = false) -> ShortSheet? {
+        if machines && adding { return .machines }
         if native { return .native }
         if longPress { return .longPress }
         if paneText { return .paneText }

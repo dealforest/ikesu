@@ -17,7 +17,7 @@ import IkesuLink
         await voice.startForScreen(restoreToInputLine: { i.restore($0) })?.value
         s.reopenTapped(); s.screenSheetChanged(shown: false); s.panelLayoutChanged(shown: true, compactWidth: true)
         k.touchDown(ExtraKeys.fixedRow[0], y: 0); k.touchUp(); _ = k.handleLabel(visible: [])
-        XCTAssertEqual(s.status?.button, .openSettings)
+        XCTAssertEqual(s.status?.button, .addMachine)
         _ = ScreenStatus.resolve(.init(machineName: nil, keyError: false, auth: .disconnected, lost: .none, isOpening: false, canInput: false, hasLastScreen: false, displayable: true, manualReopenRequired: false))
         _ = KeyFocusPolicy.forwardsCtrlTab(focus: .terminalInput)
     }
@@ -44,12 +44,12 @@ import IkesuLink
         return (app, w, link, ScreenModel(app: app))
     }
 
-    func testNoPCShowsRow01SettingsButtonAndInputEnabled() {
+    func testNoPCShowsRow01AddButtonAndDisablesTheInput() {
         let app = AppModel(World().deps())
         kept = app
         let s = ScreenModel(app: app)
-        XCTAssertEqual(s.status?.button, .openSettings, "PC が無い: 表の 1 の行")
-        XCTAssertEqual(s.status?.text, "PC が登録されていません。設定で、PC を登録してください。")
+        XCTAssertEqual(s.status?.button, .addMachine, "PC が無い: 表の 1 の行")
+        XCTAssertEqual(s.status?.text, "PC が登録されていません。PC を登録してください。")
         XCTAssertEqual(s.inputFieldEnabled, false, "PC が無い間は、入力欄を無効（手順が隠れないように）")
         XCTAssertEqual(s.machineName, "")
     }
@@ -325,12 +325,21 @@ import IkesuLink
         XCTAssertEqual(s.spaceName, "", "画面の番号が無い間は、スペース名を出さない")
     }
 
+    /// 0台の画面のボタンは、「PC を追加」を開く
+    func testAddMachineButtonOpensTheAddMachinePage() {
+        let app = AppModel(World().deps())
+        kept = app
+        ScreenModel(app: app).statusTapped(.addMachine)
+        XCTAssertTrue(app.ui.showMachines && app.ui.addingMachine)
+        XCTAssertFalse(app.ui.showSettings)
+    }
+
     func testMachinesWithoutSelectionIsNotRow01() throws {
         let (app, _) = startedApp()
         try app.addMachine(machineOf("b"))
         kept = app
         let s = ScreenModel(app: app)
-        XCTAssertNotEqual(s.status?.button, .openSettings, "PC が登録されていれば、行 1 ではない")
+        XCTAssertNotEqual(s.status?.button, .addMachine, "PC が登録されていれば、行 1 ではない")
     }
 
     func testKeyErrorShowsRow02WhenMachinesExist() throws {

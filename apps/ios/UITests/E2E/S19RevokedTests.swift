@@ -52,7 +52,7 @@ final class S19RevokedTests: E2ECase {
             XCTAssertTrue(swipeSheetDown(in: app, until: element(app, "decisions.count")), "パネルが閉じない")
         }
 
-        // 5. PC の画面: 取り消しの文が出て、入力と送信は画面にあるが無効。iPhone は設定を開くボタンも出る
+        // 5. PC の画面: 取り消しの文が出て、入力と送信は画面にあるが無効。iPhone は「PC を追加」のボタンも出る
         let status = element(app, "screen.status")
         XCTAssertTrue(waitLabel(status, contains: "この端末は PC の登録から外されています"),
                       "取り消しの文が出ない: \(status.label)")
@@ -63,7 +63,7 @@ final class S19RevokedTests: E2ECase {
         XCTAssertTrue(enter.exists, "送信（screen.enter）が画面に無い")
         XCTAssertFalse(enter.isEnabled, "取り消した後も送信が使える")
         if !isPad {
-            XCTAssertTrue(waitHittable(element(app, "screen.statusAction")), "設定を開く（screen.statusAction）が押せない")
+            XCTAssertTrue(waitLabel(element(app, "screen.statusAction"), equals: "PC を追加"), "「PC を追加」（screen.statusAction）が押せない")
         }
     }
 }

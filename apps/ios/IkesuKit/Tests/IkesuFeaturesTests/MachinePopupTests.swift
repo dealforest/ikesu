@@ -162,4 +162,56 @@ import IkesuCore
         app.setMachineListShown(true)
         XCTAssertNil(app.takeMachineConfirm(), "次に開いた一覧へ持ち越さない")
     }
+
+    // MARK: 「PC を追加」（一覧のシートの次の段）
+
+    /// 開く入口は、ほかに出ている物を同じ更新で閉じ、一覧ごと閉じると印も消える
+    func testAddMachineOpensInsideTheListAndClearsWithIt() async throws {
+        let (app, _, _, _) = try await twoPCs()
+        app.openSettings()
+        app.openAddMachine()
+        XCTAssertTrue(app.ui.showMachines && app.ui.addingMachine)
+        XCTAssertFalse(app.ui.showSettings, "設定は閉じる（シートは1つ）")
+        app.closeAddMachine()
+        XCTAssertTrue(app.ui.showMachines, "戻ると、一覧は開いたまま")
+        app.openAddMachine()
+        app.setMachineListShown(false)
+        XCTAssertFalse(app.ui.addingMachine, "一覧を閉じたら、次に開いた時へ持ち越さない")
+        app.openAddMachine()
+        app.openSettings()
+        XCTAssertFalse(app.ui.showMachines || app.ui.addingMachine, "設定を開いたら、どちらも閉じる")
+    }
+
+    /// 狭い幅の判断待ちのパネル（シート）を開いていても、「PC を追加」が前に出る（シートは1つだけ）
+    func testAddMachineClosesTheNarrowPanel() async throws {
+        let (app, _, _, _) = try await twoPCs()
+        app.ui.compactWidth = true
+        app.setDecisionsShown(true, byUser: true)
+        app.openAddMachine()
+        XCTAssertFalse(app.ui.showDecisions)
+        XCTAssertTrue(app.ui.addingMachine)
+        app.setMachineListShown(false)
+        app.ui.compactWidth = false
+        app.setDecisionsShown(true, byUser: true)
+        app.openAddMachine()
+        XCTAssertTrue(app.ui.showDecisions, "横に並ぶパネルは残す")
+    }
+
+    /// 裏へ回っても、「PC を追加」の間は残す（接続情報やカメラの許可を取りに、別のアプリへ行って戻る）。一覧だけの時は、今までどおり閉じる
+    func testAddMachineSurvivesTheBackground() async throws {
+        let (app, _, _, _) = try await twoPCs()
+        app.openAddMachine()
+        app.coordinator.sweep(.all)
+        XCTAssertTrue(app.ui.showMachines && app.ui.addingMachine)
+        app.closeAddMachine()
+        app.coordinator.sweep(.all)
+        XCTAssertFalse(app.ui.showMachines)
+    }
+
+    /// 登録の途中を、PC から届いたメニューで壊さない。一覧だけの時は、メニューが先
+    func testShortSheetKeepsAddMachineInFrontOfTheMenu() {
+        XCTAssertEqual(ShortSheet.resolve(native: true, longPress: false, paneText: false, machines: true, adding: true), .machines)
+        XCTAssertEqual(ShortSheet.resolve(native: true, longPress: false, paneText: false, machines: true, adding: false), .native)
+        XCTAssertEqual(ShortSheet.resolve(native: true, longPress: false, paneText: false, machines: false, adding: true), .native, "一覧が閉じていれば、印は効かない")
+    }
 }

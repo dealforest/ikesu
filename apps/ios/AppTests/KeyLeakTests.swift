@@ -228,13 +228,25 @@ import IkesuProtocol
     func testL2SettingsGetsNoQ() async throws {
         app.openSettings()
         try await assertNoQWhileShown("L2 設定") {
-            self.hasMark("mark.settings.deviceLine")
+            self.hasMark("mark.settings.fontValue")
+        }
+    }
+
+    /// L2a（PC を追加）: PC の一覧の、次の段が出ている → 0 通
+    func testL2aAddMachineGetsNoQ() async throws {
+        app.openAddMachine()
+        try await assertNoQWhileShown("L2a PC を追加") {
+            self.hasMark("mark.settings.manualLink")
         }
     }
 
     /// L2b（貼り付けの照合）: 照合の面が出ている → 0 通。6桁の面は、同じ根の中身が替わるだけなので、足さない
     func testL2bPasteConfirmGetsNoQ() async throws {
-        app.openSettings()
+        app.openAddMachine()
+        _ = await scrollToMark("mark.settings.manualLink", in: window)
+        let pressed = await testPress("settings.manualLink", in: window)
+        XCTAssertTrue(pressed, "（前提）「接続情報を貼って追加」へ進める")
+        try await waitFor { self.hasMark("mark.settings.deviceLine") }
         models.settings.pasted("{\"v\":1,\"kind\":\"ikesu-link\",\"relay\":\"wss://relay.example\",\"room\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE\",\"bridge\":\"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI\",\"device\":\"AwMDAwMDAwMDAwMDAwMDAw\",\"tag\":\"\(String(repeating: "a", count: 64))\",\"name\":\"PC A\"}")
         try await assertNoQWhileShown("L2b 貼り付けの照合") {
             self.hasMark("mark.pairing.check.confirm")
@@ -825,13 +837,13 @@ import IkesuProtocol
         XCTAssertEqual(t.arrivedWhileVisible + t.arrivedAfter, 0, "L9 (b): 替える途中に 0x71 が PC A へ届いた")
     }
 
-    /// L9（交代）(c): 狭い幅のパネル → 設定に替わる（設定の中身の目印（settings.deviceLine）が窓に出るまで渡す）
+    /// L9（交代）(c): 狭い幅のパネル → 設定に替わる（設定の中身の目印（settings.fontValue）が窓に出るまで渡す）
     func testL9NarrowPanelToSettingsKeepsStopping() async throws {
         widthBox.width = .compact
         app.setDecisionsShown(true)
         try await waitFor { self.window.rootViewController?.presentedViewController != nil }
         app.openSettings()
-        let t = try await pressThrough { self.hasMark("mark.settings.deviceLine") }
+        let t = try await pressThrough { self.hasMark("mark.settings.fontValue") }
         await settle()
         XCTAssertGreaterThan(t.presses, 0, "L9 (c): 替える途中に1打も渡せなかった")
         XCTAssertEqual(t.arrivedWhileVisible + t.arrivedAfter, 0, "L9 (c): 替える途中に 0x71 が PC A へ届いた")
@@ -1240,10 +1252,10 @@ import IkesuProtocol
         await deliver("何も出ていない", false)
         // 設定
         app.openSettings()
-        try await waitFor { self.hasMark("mark.settings.deviceLine") }
+        try await waitFor { self.hasMark("mark.settings.fontValue") }
         await deliver("設定", true)
         app.closeSettings()
-        try await waitFor { !self.hasMark("mark.settings.deviceLine") }
+        try await waitFor { !self.hasMark("mark.settings.fontValue") }
         // PC 名の一覧
         app.setMachineListShown(true)
         try await waitFor { self.hasMark("mark.screen.machines") }

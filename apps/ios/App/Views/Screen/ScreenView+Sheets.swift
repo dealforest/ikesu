@@ -24,8 +24,12 @@ extension ScreenView {
             PaneTextSheet(model: touch)
                 .presentationDetents([.large])   // 読む物なので、いつも全部の高さ
         case .machines?:
-            MachineListSheet(app: app, screen: screen, settings: settings, input: input, voice: voice)
-                .modifier(ShortSheetHeight(compactWidth: app.ui.compactWidth, shortHeight: shortHeight))
+            withBanner(app.ui.addingMachine, id: "machines.banner") {
+                MachineListSheet(app: app, screen: screen, settings: settings, input: input, voice: voice, pairing: pairing,
+                                 qrPreview: app.deps.qr as? (any QRPreviewProviding), clock: app.deps.clock)
+            }
+            .interactiveDismissDisabled(pairing.inProgress || settings.confirmsPaste)   // 登録の途中（PC の確認・6桁・貼り付けの照合）は、払っても閉じない
+            .modifier(ShortSheetHeight(compactWidth: app.ui.compactWidth, shortHeight: shortHeight, full: app.ui.addingMachine))
         case nil:
             EmptyView()
         }
@@ -33,16 +37,24 @@ extension ScreenView {
 
     /// 設定。エラーの帯は、設定の中身の上に積む（重ねない = 「閉じる」を隠さない）
     var settingsSheet: some View {
-        VStack(spacing: 0) {
-            if let banner = app.ui.banner {
-                ErrorBanner(text: banner.text, identifier: "settings.banner") { app.dismissBanner() }
-                    .padding(8)
-            }
-            SettingsView(settings: settings, pairing: pairing,
-                         qrPreview: app.deps.qr as? (any QRPreviewProviding),
-                         clock: app.deps.clock)
+        withBanner(true, id: "settings.banner") {
+            SettingsView(settings: settings)
                 .onAppear { settings.reloadTerminalFontSize() }   // 設定を出すたびに、保存値（ピンチで変わったもの）を読み直す（モデルは使い回すため）
                 .modifier(OverlayPresenter(app: app, viewer: viewer, host: .settings))
+        }
+    }
+
+    /// エラーの帯を、今はシートの中に出しているか（設定・「PC を追加」）。その間、PC の画面には出さない（同じ帯が2つ出ない）
+    var bannerInSheet: Bool { app.ui.showSettings || app.ui.addingMachine }
+
+    /// シートの中身の上に、エラーの帯を積む（on の時だけ）
+    private func withBanner(_ on: Bool, id: String, @ViewBuilder content: () -> some View) -> some View {
+        VStack(spacing: 0) {
+            if on, let banner = app.ui.banner {
+                ErrorBanner(text: banner.text, identifier: id) { app.dismissBanner() }
+                    .padding(8)
+            }
+            content()
         }
     }
 

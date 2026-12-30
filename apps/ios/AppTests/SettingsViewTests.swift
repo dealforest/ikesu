@@ -13,13 +13,12 @@ import IkesuFeatures
 private struct RemovableSettings: View {
     let shown: SettingsShown
     let settings: SettingsModel
-    let pairing: PairingModel
     var body: some View {
-        if shown.value { SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()) }
+        if shown.value { SettingsView(settings: settings) }
     }
 }
 
-/// 接続情報の欄を窓に載せる形。欄の @FocusState は、ここが持つ（SettingsView と同じ置き方）
+/// 接続情報の欄を窓に載せる形。欄の @FocusState は、ここが持つ（ManualAddView と同じ置き方）
 private struct ManualLinkForm: View {
     let settings: SettingsModel
     let pairing: PairingModel
@@ -27,7 +26,7 @@ private struct ManualLinkForm: View {
     var body: some View { Form { ManualLinkView(settings: settings, pairing: pairing, focus: $focused) } }
 }
 
-/// 設定の画面（SettingsView と、その部品）を窓に載せて見る試験。画面の文字は AppTests からは読めないので、
+/// 設定の画面（SettingsView）と、「PC を追加」「接続情報で追加」のページを窓に載せて見る試験。画面の文字は AppTests からは読めないので、
 /// 目印（mark.settings.deviceLine）と、モデルが出す鍵の1行で見る。ボタンを押す試験は UI テストが受け持つ
 @MainActor final class SettingsViewTests: XCTestCase {
     private var folder: URL!
@@ -64,6 +63,7 @@ private struct ManualLinkForm: View {
                                         mediaRoot: folder)
         if let qr { deps.qr = qr }
         let app = AppModel(deps)
+        app.openAddMachine()   // 「PC を追加」のページを載せる試験の用（設定だけを載せる試験には影響しない）
         return (app, SettingsModel(app: app), PairingModel(app: app))
     }
 
@@ -71,9 +71,9 @@ private struct ManualLinkForm: View {
     func testClosingSettingsDropsTheRegenerateConfirmation() async throws {
         let (_, settings, pairing) = makeScreen(HookOperateKey(secrets: MemorySecrets(), directory: folder))
         let shown = SettingsShown()
-        let window = try mountForTest(RemovableSettings(shown: shown, settings: settings, pairing: pairing))
+        let window = try mountForTest(RemovableSettings(shown: shown, settings: settings))
         defer { window.isHidden = true }
-        let mark = await testMarkAppears("mark.settings.deviceLine", in: window)
+        let mark = await testMarkAppears("mark.settings.fontValue", in: window)
         XCTAssertNotNil(mark)
         settings.askRegenerate()
         shown.value = false
@@ -84,7 +84,7 @@ private struct ManualLinkForm: View {
     func testShowsDeviceLineWhenKeyIsAvailable() async throws {
         let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
         let (_, settings, pairing) = makeScreen(key)
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
+        let window = try mountForTest(ManualAddPage(settings: settings, pairing: pairing))
         defer { window.isHidden = true }
         let mark = await testMarkAppears("mark.settings.deviceLine", in: window)
         XCTAssertNotNil(mark, "鍵の1行の目印が出る")
@@ -134,7 +134,7 @@ private struct ManualLinkForm: View {
     func testVoiceConfirmSwitchSavesItsValue() async throws {
         let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
         let (app, settings, pairing) = makeScreen(key)
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
+        let window = try mountForTest(SettingsView(settings: settings))
         defer { window.isHidden = true }
         _ = await scrollToMark("mark.settings.voiceConfirm", in: window)
         XCTAssertFalse(settings.voiceConfirmFirst, "前提: 既定は切")
@@ -157,7 +157,7 @@ private struct ManualLinkForm: View {
     func testFontRowStepsAndResets() async throws {
         let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
         let (_, settings, pairing) = makeScreen(key)
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
+        let window = try mountForTest(SettingsView(settings: settings))
         defer { window.isHidden = true }
         let shown = await scrollToMark("mark.settings.fontValue", in: window)
         XCTAssertEqual(shown?.accessibilityLabel, "13 pt", "前提: 保存が無ければ 13 pt")
@@ -215,7 +215,7 @@ private struct ManualLinkForm: View {
     func testShowsKeyGuideRowsFromTheTable() async throws {
         let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
         let (_, settings, pairing) = makeScreen(key)
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
+        let window = try mountForTest(SettingsView(settings: settings))
         defer { window.isHidden = true }
         _ = await scrollToMark("mark.settings.keyGuideLink", in: window)
         let pressed = await testPress("settings.keyGuideLink", in: window)
@@ -242,7 +242,7 @@ private struct ManualLinkForm: View {
         let key = SwitchableKey(inner: HookOperateKey(secrets: MemorySecrets(), directory: folder))
         key.failing = true
         let (_, settings, pairing) = makeScreen(key)
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
+        let window = try mountForTest(ManualAddPage(settings: settings, pairing: pairing))
         defer { window.isHidden = true }
         let hidden = await testMarkStaysAbsent("mark.settings.deviceLine", in: window)
         XCTAssertTrue(hidden, "鍵が作れないときは1行を出さない")
@@ -257,7 +257,7 @@ private struct ManualLinkForm: View {
         let key = SwitchableKey(inner: HookOperateKey(secrets: MemorySecrets(), directory: folder))
         key.failing = true
         let (_, settings, pairing) = makeScreen(key)
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
+        let window = try mountForTest(ManualAddPage(settings: settings, pairing: pairing))
         defer { window.isHidden = true }
         let before = await testMarkStaysAbsent("mark.settings.deviceLine", in: window)
         XCTAssertTrue(before)
@@ -272,7 +272,7 @@ private struct ManualLinkForm: View {
         let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
         let (app, settings, pairing) = makeScreen(key)
         app.ui.keyError = "鍵を作り直せませんでした"
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
+        let window = try mountForTest(ManualAddPage(settings: settings, pairing: pairing))
         defer { window.isHidden = true }
         let hidden = await testMarkStaysAbsent("mark.settings.deviceLine", in: window)
         XCTAssertTrue(hidden)
@@ -286,7 +286,7 @@ private struct ManualLinkForm: View {
     func testRegenerateKeepsTheLineOnScreen() async throws {
         let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
         let (_, settings, pairing) = makeScreen(key)
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
+        let window = try mountForTest(ManualAddPage(settings: settings, pairing: pairing))
         defer { window.isHidden = true }
         let first = await testMarkAppears("mark.settings.deviceLine", in: window)
         XCTAssertNotNil(first)
@@ -298,38 +298,63 @@ private struct ManualLinkForm: View {
         XCTAssertNotEqual(before, after, "作り直すと、操作用の公開鍵が変わる")
     }
 
-    /// PC が1台登録されていても、画面は載る（一覧の行と、外すの確認が出せる形）。目印は出る
-    func testMountsWithAMachineInTheList() async throws {
-        let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
-        let (app, settings, pairing) = makeScreen(key)
-        try app.addMachine(Machine(id: "machine-one", name: "試験の PC", relay: "https://relay.example",
-                                   room: "", bridge: "", device: "", tag: "", permissions: []))
-        XCTAssertEqual(settings.rows.count, 1, "一覧に1台")
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
+    /// 「登録した PC の指紋」の行を押すと、次の段に、PC の名前と鍵の指紋が並ぶ。0台では1行だけ
+    func testFingerprintsPageListsEveryMachine() async throws {
+        let (app, settings, _) = makeScreen(HookOperateKey(secrets: MemorySecrets(), directory: folder))
+        let window = try mountForTest(SettingsView(settings: settings))
         defer { window.isHidden = true }
-        let mark = await testMarkAppears("mark.settings.deviceLine", in: window)
-        XCTAssertNotNil(mark, "PC が1台あっても、鍵の1行は出る")
+        _ = await scrollToMark("mark.settings.fingerprintsLink", in: window)
+        let pressed = await testPress("settings.fingerprintsLink", in: window)
+        XCTAssertTrue(pressed, "「登録した PC の指紋」を押せる")
+        let empty = await testMarkAppears("mark.settings.machines.empty", in: window)
+        XCTAssertNotNil(empty, "0台の時は、登録した PC はありませんの1行")
+        for index in 1...2 { try app.addMachine(testMachine(index)) }
+        let listed = await settle { findMarks("mark.settings.machine.fingerprint", in: window).count == 2 }
+        XCTAssertTrue(listed, "2台の指紋が並ぶ")
+        XCTAssertEqual(Set(findMarks("mark.settings.machine.fingerprint", in: window).map(\.accessibilityLabel)), Set(settings.rows.map(\.fingerprint)))
+        let gone = await settle { !shownMark("mark.settings.machines.empty", in: window) }
+        XCTAssertTrue(gone, "PC があれば、無い時の1行は出ない")
     }
 
-    /// PC の節の下の説明（行を左へはじくと外せる）は、PC が1台以上ある時だけ出る
-    func testRemovalHintShowsOnlyWhenAMachineIsListed() async throws {
-        let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
-        let (app, settings, pairing) = makeScreen(key)
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
+    /// 鍵の作り直しに失敗したままの時は、設定の「鍵の管理」に理由が出る（PC の画面の文が、ここへ案内する）。ふだんは出ない
+    func testKeyErrorIsShownInTheKeySection() async throws {
+        let (app, settings, _) = makeScreen(HookOperateKey(secrets: MemorySecrets(), directory: folder))
+        let window = try mountForTest(SettingsView(settings: settings))
         defer { window.isHidden = true }
-        let none = await testMarkStaysAbsent("mark.settings.machines.hint", in: window)
+        let link = await scrollToMark("mark.settings.fingerprintsLink", in: window)
+        XCTAssertNotNil(link, "前提: 「鍵の管理」が出ている")
+        let none = await testMarkStaysAbsent("mark.settings.keyError", for: .milliseconds(200), in: window)
+        XCTAssertTrue(none, "ふだんは理由を出さない")
+        app.ui.keyError = "鍵を作り直せませんでした"
+        let shown = await scrollToMark("mark.settings.keyError", in: window)
+        XCTAssertEqual(shown?.accessibilityLabel, "鍵を作り直せませんでした")
+    }
+
+    /// PC の一覧の下の説明: 外せる PC が無い時は出さず、並べ替えは2台以上の時だけ言う
+    func testMachineListHintFollowsTheNumberOfMachines() async throws {
+        XCTAssertNil(MachineListSheet.hint(machines: 0))
+        XCTAssertEqual(MachineListSheet.hint(machines: 1), "行を左へはじくと外せます。")
+        XCTAssertEqual(MachineListSheet.hint(machines: 2), "行を左へはじくと外せます。長押しで並べ替えます。")
+        let (app, settings, _) = makeScreen(HookOperateKey(secrets: MemorySecrets(), directory: folder))
+        app.closeAddMachine()   // makeScreen は「PC を追加」を開いて始める。ここで見るのは、手前の一覧
+        let keys = ExtraKeysModel(app: app)
+        let window = try mountForTest(MachineListSheet(app: app, screen: ScreenModel(app: app), settings: settings,
+                                                       input: InputLineModel(app: app, keys: keys), voice: VoiceModel(app: app)))
+        defer { window.isHidden = true }
+        let add = await testMarkAppears("mark.screen.machines.add", in: window)
+        XCTAssertNotNil(add, "0台でも、「PC を追加」の行はある")
+        let none = await testMarkStaysAbsent("mark.screen.machines.hint", for: .milliseconds(200), in: window)
         XCTAssertTrue(none, "PC が0台の時は、はじいて外せる説明を出さない")
-        try app.addMachine(Machine(id: "machine-one", name: "試験の PC", relay: "https://relay.example",
-                                   room: "", bridge: "", device: "", tag: "", permissions: []))
-        let shown = await testMarkAppears("mark.settings.machines.hint", in: window)
-        XCTAssertNotNil(shown, "PC が1台あると、はじいて外せる説明が出る")
+        try app.addMachine(testMachine(1))
+        let shown = await testMarkAppears("mark.screen.machines.hint", in: window)
+        XCTAssertEqual(shown?.accessibilityLabel, "行を左へはじくと外せます。", "PC が1台あると、はじいて外せる説明が出る")
     }
 
     /// 案内の文は、PC のターミナルで打つ本物のコマンドを示す（「Android pairing QR」のメニューは、標準メニューの設定では出ないので書かない）
     func testPairingGuideNamesTheRealCommand() async throws {
         let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
-        let (_, settings, pairing) = makeScreen(key)
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
+        let (app, settings, pairing) = makeScreen(key)
+        let window = try mountForTest(AddMachinePage(app: app, settings: settings, pairing: pairing))
         defer { window.isHidden = true }
         let found = await testMarkAppears("mark.settings.pairCommand", in: window)
         let mark = try XCTUnwrap(found, "前提: 案内のコマンドが出ている")
@@ -339,11 +364,11 @@ private struct ManualLinkForm: View {
     /// 差し込み口の画面（カメラの画面を持つ読み取り）を渡しても、載る。画面の無い時は nil を渡す
     func testMountsWithQRPreviewProvider() async throws {
         let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
-        let (_, settings, pairing) = makeScreen(key)
+        let (app, settings, pairing) = makeScreen(key)
         let adapter = DataScannerAdapter(scan: { _ in })
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: adapter, clock: ContinuousClock()))
+        let window = try mountForTest(AddMachinePage(app: app, settings: settings, pairing: pairing, qrPreview: adapter))
         defer { window.isHidden = true }
-        let mark = await testMarkAppears("mark.settings.deviceLine", in: window)
+        let mark = await testMarkAppears("mark.settings.scanQR", in: window)
         XCTAssertNotNil(mark)
         XCTAssertNil(adapter.previewController, "読み取りを始めていないので、画面は無い")
     }
@@ -357,12 +382,12 @@ private struct ManualLinkForm: View {
         XCTAssertNotNil(window.rootViewController, "6桁の部品が載る")
     }
 
-    /// 一覧の部品（PC の行・外す）と、貼り付けの欄は、空の状態でも、断られた後でも載る
+    /// 指紋の一覧と、貼り付けの欄は、空の状態でも、断られた後でも載る
     func testMachineAndManualViewsMount() throws {
         let key = HookOperateKey(secrets: MemorySecrets(), directory: folder)
         let (_, settings, pairing) = makeScreen(key)
         settings.pasted("断られる文字")
-        let list = try mountForTest(Form { MachineListView(settings: settings) })
+        let list = try mountForTest(MachineFingerprintsView(settings: settings))
         defer { list.isHidden = true }
         let manual = try mountForTest(ManualLinkForm(settings: settings, pairing: pairing))
         defer { manual.isHidden = true }
@@ -385,7 +410,7 @@ private struct ManualLinkForm: View {
             ("iPhone 縦・最大", CGSize(width: 390, height: 800), .accessibilityExtraExtraExtraLarge, false),
         ]
         for (label, size, category, landscape) in sizes {
-            let view = SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock())
+            let view = ManualAddPage(settings: settings, pairing: pairing)
             let window = try mountForTest(landscape ? AnyView(view.environment(\.verticalSizeClass, .compact)) : AnyView(view), category: category)
             defer { window.isHidden = true }
             window.frame = CGRect(origin: .zero, size: size)
@@ -414,7 +439,7 @@ private struct ManualLinkForm: View {
     /// 「−」は 7、「＋」は 28 で押せなくなり（読み上げでも無効と分かる）、「標準に戻す」は 13 のときは押せない
     func testFontButtonsAreDisabledAtLimitsAndAtTheDefault() async throws {
         let (_, settings, pairing) = makeScreen(HookOperateKey(secrets: MemorySecrets(), directory: folder))
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
+        let window = try mountForTest(SettingsView(settings: settings))
         defer { window.isHidden = true }
         _ = await scrollToMark("mark.settings.fontSample", in: window)
         let atDefault = await settlesDisabled("settings.fontReset", true, in: window)
@@ -438,22 +463,22 @@ private struct ManualLinkForm: View {
         XCTAssertTrue(resetBack, "標準に戻したら、「標準に戻す」は押せない")
     }
 
-    /// 登録の準備中（カメラの準備を待っている間。一覧のまま）は、「キーの使い方」を押せない。次の段は出ない。準備が済むと、登録の画面が出る
-    func testKeyGuideRowIsDisabledWhileRegistrationPreparing() async throws {
+    /// 登録の準備中（カメラの準備を待っている間）は、「接続情報を貼って追加」を押せない。次の段は出ない。準備が済むと、登録の画面が出る
+    func testManualRowIsDisabledWhileRegistrationPreparing() async throws {
         let qr = HeldQR()
-        let (_, settings, pairing) = makeScreen(HookOperateKey(secrets: MemorySecrets(), directory: folder), qr: qr)
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
+        let (app, settings, pairing) = makeScreen(HookOperateKey(secrets: MemorySecrets(), directory: folder), qr: qr)
+        let window = try mountForTest(AddMachinePage(app: app, settings: settings, pairing: pairing))
         defer { window.isHidden = true }
-        let root = await testMarkAppears("mark.settings.deviceLine", in: window)
-        XCTAssertNotNil(root, "設定の一覧が出ている")
+        let root = await testMarkAppears("mark.settings.scanQR", in: window)
+        XCTAssertNotNil(root, "「PC を追加」が出ている")
         pairing.begin()
         try await waitFor { pairing.inProgress }
-        _ = await scrollToMark("mark.settings.keyGuideLink", in: window)
-        let disabled = await settlesDisabled("settings.keyGuideLink", true, in: window)
-        XCTAssertTrue(disabled, "準備中は「キーの使い方」の行が押せない印になる")
-        let pressed = await testPress("settings.keyGuideLink", in: window)
-        XCTAssertFalse(pressed, "準備中は「キーの使い方」を押せない")
-        let page = await testMarkStaysAbsent("mark.settings.keyGuide.0", for: .milliseconds(300), in: window)
+        _ = await scrollToMark("mark.settings.manualLink", in: window)
+        let disabled = await settlesDisabled("settings.manualLink", true, in: window)
+        XCTAssertTrue(disabled, "準備中は「接続情報を貼って追加」の行が押せない印になる")
+        let pressed = await testPress("settings.manualLink", in: window)
+        XCTAssertFalse(pressed, "準備中は「接続情報を貼って追加」を押せない")
+        let page = await testMarkStaysAbsent("mark.settings.deviceLine", for: .milliseconds(300), in: window)
         XCTAssertTrue(page, "押せないので、次の段は出ない")
         qr.release()
         let cancel = await testElementAppears("pairing.cancel", in: window)
@@ -461,34 +486,33 @@ private struct ManualLinkForm: View {
         pairing.cancel()
     }
 
-    /// 失敗の理由は、出た時に窓の中へ送られる。その後「操作」まで下げて、表を開いて戻っても、一覧の位置は動かない（理由へ送り直さない）
-    func testReturningFromKeyGuideKeepsTheScrollPosition() async throws {
+    /// 失敗の理由は、出た時に窓の中へ送られる。その後、下の「接続情報を貼って追加」へ進んで戻っても、送った位置は動かない（理由へ送り直さない）
+    func testReturningFromTheManualPageKeepsTheScrollPosition() async throws {
         let qr = HeldQR()
-        let (_, settings, pairing) = makeScreen(HookOperateKey(secrets: MemorySecrets(), directory: folder), qr: qr)
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()))
+        let (app, settings, pairing) = makeScreen(HookOperateKey(secrets: MemorySecrets(), directory: folder), qr: qr)
+        let window = try mountLongList(app, settings, pairing)
         defer { window.isHidden = true }
-        _ = await testMarkAppears("mark.settings.deviceLine", in: window)
+        _ = await testMarkAppears("mark.settings.addMachine", in: window)
         pairing.begin()
         qr.release()
         try await waitFor { pairing.step == .scanning }
         pairing.scanned("これは QR ではありません")
         let reason = await testMarkAppears("mark.pairing.error", in: window)
         XCTAssertNotNil(reason, "前提: 失敗の理由が出ていて、見える所へ送られている")
-        _ = await scrollToMark("mark.settings.keyGuideLink", in: window)
+        _ = await scrollToMark("mark.settings.manualLink", in: window)
         guard let form = formScrollView(window) else { return XCTFail("一覧の箱が見つからない") }
-        let pressed = await testPress("settings.keyGuideLink", in: window)
-        XCTAssertTrue(pressed, "「キーの使い方」を押せる")
-        let page = await testMarkAppears("mark.settings.keyGuide.0", in: window)
+        let pressed = await testPress("settings.manualLink", in: window)
+        XCTAssertTrue(pressed, "「接続情報を貼って追加」を押せる")
+        let page = await testMarkAppears("mark.settings.deviceLine", in: window)
         XCTAssertNotNil(page, "次の段が出ている")
         let before = form.contentOffset.y
         guard let nav = navigationController(in: window.rootViewController) else { return XCTFail("ナビゲーションが見つからない") }
-        XCTAssertNotNil(nav.popViewController(animated: false), "表から戻せる")
-        let gone = await testMarkDisappears("mark.settings.keyGuide.0", in: window)
-        XCTAssertTrue(gone, "表が消えた（戻れた）")
-        let link = await testMarkAppears("mark.settings.keyGuideLink", in: window)
-        XCTAssertNotNil(link, "一覧へ戻った")
-        let current = try XCTUnwrap(formScrollView(window), "戻った一覧の箱が見つからない")
-        XCTAssertEqual(current.contentOffset.y, before, accuracy: 1, "表から戻っても、一覧の位置は動かない")
+        XCTAssertNotNil(nav.popViewController(animated: false), "次の段から戻せる")
+        let gone = await testMarkDisappears("mark.settings.deviceLine", in: window)
+        XCTAssertTrue(gone, "次の段が消えた（戻れた）")
+        let link = await testMarkAppears("mark.settings.manualLink", in: window)
+        XCTAssertNotNil(link, "「PC を追加」へ戻った")
+        XCTAssertEqual(form.contentOffset.y, before, accuracy: 1, "次の段から戻っても、位置は動かない")
     }
 
     /// 試験の PC（部屋と橋を1台ごとに変える。同じ部屋の PC は、登録のたびに1台へ置き換わる）
@@ -523,9 +547,9 @@ private struct ManualLinkForm: View {
         return nil
     }
 
-    /// PC が6台の、最大の文字の設定（窓の大きさは決めてある）
-    private func mountLongList(_ settings: SettingsModel, _ pairing: PairingModel) throws -> UIWindow {
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()), category: .accessibilityExtraExtraExtraLarge)
+    /// 最大の文字の「PC を追加」（窓の大きさは決めてある）
+    private func mountLongList(_ app: AppModel, _ settings: SettingsModel, _ pairing: PairingModel) throws -> UIWindow {
+        let window = try mountForTest(AddMachinePage(app: app, settings: settings, pairing: pairing), category: .accessibilityExtraExtraExtraLarge)
         window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
         window.layoutIfNeeded()
         return window
@@ -535,7 +559,7 @@ private struct ManualLinkForm: View {
     func testCameraDeniedFromListRevealsReasonInView() async throws {
         let (app, settings, pairing) = makeScreen(HookOperateKey(secrets: MemorySecrets(), directory: folder), qr: DeniedQR())
         for index in 1...6 { try app.addMachine(testMachine(index)) }
-        let window = try mountLongList(settings, pairing)
+        let window = try mountLongList(app, settings, pairing)
         defer { window.isHidden = true }
         XCTAssertEqual(settings.rows.count, 6, "前提: PC は6台")
         _ = await scrollToElement("settings.scanQR", in: window)   // QR のボタンは PC の一覧の下。窓に出るまで動かす
@@ -547,8 +571,8 @@ private struct ManualLinkForm: View {
         XCTAssertTrue(visible, "理由の行が、窓の中へ送られた")
     }
 
-    /// U5: 0台の面の「QR を読み取る」→ カメラが許されない → 本当に開いた設定シート（同じ窓）の中で理由の行が見える。
-    /// 同じ窓で、設定の「QR で PC を追加」をもう一度押し、「やめる」で戻り、もう一度読み取れる（読み取りの画面が出る）
+    /// U5: 0台の面の「QR を読み取る」→ カメラが許されない → 本当に開いた「PC を追加」（同じ窓のシート）の中で理由の行が見える。
+    /// 同じ窓で、「QR で PC を追加」をもう一度押し、「やめる」で戻り、もう一度読み取れる（読み取りの画面が出る）
     func testFirstScreenQRWithDeniedCameraRevealsReasonInTheOpenedSheet() async throws {
         let (app, _, _) = makeScreen(HookOperateKey(secrets: MemorySecrets(), directory: folder), qr: DeniedThenReadyQR())
         let models = ScreenModels(app: app)
@@ -567,19 +591,19 @@ private struct ManualLinkForm: View {
         XCTAssertTrue(pressed, "0台の面の「QR を読み取る」を押せる")
         let denied = await settle { models.pairing.step == .cameraDenied }
         XCTAssertTrue(denied, "前提: カメラが許されず、理由が出ている")
-        let sheetOpen = await settle { app.ui.showSettings }
-        XCTAssertTrue(sheetOpen, "前提: 設定のシートが開いている")
+        let sheetOpen = await settle { app.ui.showMachines && app.ui.addingMachine }
+        XCTAssertTrue(sheetOpen, "前提: PC の一覧のシートで「PC を追加」が開いている")
         let visible = await reasonVisible(window)
-        XCTAssertTrue(visible, "開いた設定シートの中で、拒否の理由の行が見える")
+        XCTAssertTrue(visible, "開いたシートの中で、拒否の理由の行が見える")
         // 同じ窓で、もう一度読み取る → やめる → もう一度読み取る（今度は読み取りの画面が出る）
         let again = await testPress("settings.scanQR", in: window)
-        XCTAssertTrue(again, "同じ窓で、設定の「QR で PC を追加」を押せる")
+        XCTAssertTrue(again, "同じ窓で、「QR で PC を追加」を押せる")
         let scanning = await testElementAppears("pairing.cancel", in: window)
         XCTAssertNotNil(scanning, "もう一度の読み取りで、読み取りの画面（やめる）が出る")
         let cancelled = await testPress("pairing.cancel", in: window)
         XCTAssertTrue(cancelled, "「やめる」を押せる")
         let back = await testElementAppears("settings.scanQR", in: window)
-        XCTAssertNotNil(back, "やめた後、設定の一覧に戻る")
+        XCTAssertNotNil(back, "やめた後、「PC を追加」に戻る")
         let third = await testPress("settings.scanQR", in: window)
         XCTAssertTrue(third, "やめた後、もう一度読み取れる")
         let scanningAgain = await testElementAppears("pairing.cancel", in: window)
@@ -590,7 +614,7 @@ private struct ManualLinkForm: View {
     func testRepeatedCameraDenialRevealsReasonAgain() async throws {
         let (app, settings, pairing) = makeScreen(HookOperateKey(secrets: MemorySecrets(), directory: folder), qr: DeniedQR())
         for index in 1...6 { try app.addMachine(testMachine(index)) }
-        let window = try mountLongList(settings, pairing)
+        let window = try mountLongList(app, settings, pairing)
         defer { window.isHidden = true }
         _ = await scrollToElement("settings.scanQR", in: window)
         _ = await testPress("settings.scanQR", in: window)
@@ -608,16 +632,16 @@ private struct ManualLinkForm: View {
         XCTAssertTrue(second, "もう1回失敗したら、理由へ送られた")
     }
 
-    /// 設定を閉じて開き直す（新しい一覧）: モデルに残っている理由へ送る
-    func testReopenedSettingsRevealsTheKeptReason() async throws {
+    /// シートを閉じて開き直す（新しいページ）: モデルに残っている理由へ送る
+    func testReopenedPageRevealsTheKeptReason() async throws {
         let (app, settings, pairing) = makeScreen(HookOperateKey(secrets: MemorySecrets(), directory: folder), qr: DeniedQR())
         for index in 1...6 { try app.addMachine(testMachine(index)) }
         pairing.begin()
         let denied = await settle { pairing.step == .cameraDenied }
         XCTAssertTrue(denied, "前提: 理由がモデルに残っている")
-        let first = try mountLongList(settings, pairing)
+        let first = try mountLongList(app, settings, pairing)
         first.isHidden = true
-        let window = try mountLongList(settings, pairing)
+        let window = try mountLongList(app, settings, pairing)
         defer { window.isHidden = true }
         let visible = await reasonVisible(window)
         XCTAssertTrue(visible, "開き直した一覧は、残っている理由へ送る")
@@ -653,7 +677,7 @@ private struct ManualLinkForm: View {
         key.failing = true
         pairing.begin()
         guard case .unavailable = pairing.step else { return XCTFail("前提: 鍵が読めず、理由が出ている") }
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()), category: .accessibilityExtraExtraExtraLarge)
+        let window = try mountForTest(AddMachinePage(app: app, settings: settings, pairing: pairing), category: .accessibilityExtraExtraExtraLarge)
         defer { window.isHidden = true }
         window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
         window.layoutIfNeeded()
@@ -664,44 +688,45 @@ private struct ManualLinkForm: View {
         let frame = mark.convert(mark.bounds, to: window)
         XCTAssertTrue(frame.midY > 0 && frame.midY < window.bounds.maxY, "理由が窓の外にある（\(frame)、窓 \(window.bounds)）")
     }
-    /// 貼り付けの照合から一覧へ戻った時は、前の QR の失敗の理由へ送らない（送るのは、一覧へ戻った時の理由だけ）
+    /// 貼り付けの照合を「いいえ」で戻った時は、次の段の中に戻るだけ。その後「PC を追加」へ戻っても、前の QR の失敗の理由へは送り直さない
     func testPasteReturnDoesNotRevealTheOldReason() async throws {
-        let key = SwitchableKey(inner: HookOperateKey(secrets: MemorySecrets(), directory: folder))
-        let (app, settings, pairing) = makeScreen(key)
-        for index in 1...6 {
-            try app.addMachine(testMachine(index))
-        }
-        XCTAssertEqual(settings.rows.count, 6, "前提: PC は6台")
-        key.failing = true
-        pairing.begin()
-        guard case .unavailable = pairing.step else { return XCTFail("前提: 鍵が読めず、理由が出ている") }
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()), category: .accessibilityExtraExtraExtraLarge)
+        let (app, settings, pairing) = makeScreen(HookOperateKey(secrets: MemorySecrets(), directory: folder), qr: DeniedQR())
+        let window = try mountLongList(app, settings, pairing)
         defer { window.isHidden = true }
-        window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
-        window.layoutIfNeeded()
-        // 貼り付けの照合へ進み、いいえで一覧へ戻る（一覧は先頭から作り直される）
-        settings.pasted("{\"v\":1,\"kind\":\"ikesu-link\",\"relay\":\"wss://relay.example\",\"room\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE\",\"bridge\":\"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI\",\"device\":\"AwMDAwMDAwMDAwMDAwMDAw\",\"tag\":\"\(String(repeating: "a", count: 64))\",\"name\":\"PC A\"}")
+        pairing.begin()
+        let first = await reasonVisible(window)
+        XCTAssertTrue(first, "前提: 理由が出ていて、送られている")
+        _ = await scrollToMark("mark.settings.manualLink", in: window)
+        let pressed = await testPress("settings.manualLink", in: window)
+        XCTAssertTrue(pressed, "「接続情報を貼って追加」を押せる")
+        let page = await testMarkAppears("mark.settings.deviceLine", in: window)
+        XCTAssertNotNil(page, "前提: 次の段が出ている")
+        settings.pasted(Self.pastedLink)
         guard case .confirm = settings.paste else { return XCTFail("前提: 貼り付けの照合の面が出ている") }
-        window.layoutIfNeeded()
+        let check = await testMarkAppears("mark.pairing.check.confirm", in: window)
+        XCTAssertNotNil(check, "照合の面に替わった")
         settings.cancelPasted()
-        try await Task.sleep(for: .milliseconds(800))   // 一覧が出て、動きが済むまで
-        window.layoutIfNeeded()
-        // 一覧が出来ている（前提）。一覧は遅く作られるので、送り先の部品（QR で追加）が木に出るまで待つ
-        let list = await settle { (formScrollView(window)?.contentSize.height ?? 0) > window.bounds.height }
-        XCTAssertTrue(list, "前提: 一覧が出た（作り直された一覧の高さが窓より高い）")
-        // 理由は、送られていなければ、窓の中に無い（一覧は遅く作るので、窓の外の部品は木に出ない）。出ていれば、窓の外でなければならない
-        if let mark = await testMarkAppears("mark.pairing.error", in: window) {
-            let frame = mark.convert(mark.bounds, to: window)
-            XCTAssertFalse(frame.midY > 0 && frame.midY < window.bounds.maxY, "貼り付けから戻った時に、前の QR の理由へ送られた（\(frame)）")
-        }
+        let form = await testMarkAppears("mark.settings.deviceLine", in: window)
+        XCTAssertNotNil(form, "「いいえ」で、次の段の中身に戻る")
+        guard let nav = navigationController(in: window.rootViewController) else { return XCTFail("ナビゲーションが見つからない") }
+        XCTAssertNotNil(nav.popViewController(animated: false), "次の段から戻せる")
+        let link = await testMarkAppears("mark.settings.manualLink", in: window)
+        XCTAssertNotNil(link, "「PC を追加」へ戻った（下の行が見える位置のまま）")
+        try await Task.sleep(for: .milliseconds(400))   // 送り直すなら、この間に動く
+        let stays = findMarks("mark.settings.manualLink", in: window).first.map { $0.convert($0.bounds, to: window) }
+        XCTAssertTrue(stays.map { $0.midY > 0 && $0.midY < window.bounds.maxY } ?? false, "前の QR の理由へ送り直された（\(String(describing: stays))）")
     }
+
+    /// 正しい接続情報（作り物。鍵は 0x01・0x02・0x03 のバイトを base64url にした値）
+    private static let pastedLink = "{\"v\":1,\"kind\":\"ikesu-link\",\"relay\":\"wss://relay.example\",\"room\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE\",\"bridge\":\"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI\",\"device\":\"AwMDAwMDAwMDAwMDAwMDAw\",\"tag\":\"\(String(repeating: "a", count: 64))\",\"name\":\"PC A\"}"
+
     /// 貼り付けの照合を最大の文字で下まで送ると、帯の下へ潜った中身は描かれない（帯の取り消しのボタンの右側に、文字の明るい画素が無い）
     func testPasteConfirmScrolledToBottomDoesNotPaintUnderTheBar() async throws {
         let key = SwitchableKey(inner: HookOperateKey(secrets: MemorySecrets(), directory: folder))
         let (_, settings, pairing) = makeScreen(key)
         settings.pasted("{\"v\":1,\"kind\":\"ikesu-link\",\"relay\":\"wss://relay.example\",\"room\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE\",\"bridge\":\"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI\",\"device\":\"AwMDAwMDAwMDAwMDAwMDAw\",\"tag\":\"\(String(repeating: "a", count: 64))\",\"name\":\"PC A\"}")
         guard case .confirm = settings.paste else { return XCTFail("前提: 貼り付けの照合の面が出ている") }
-        let window = try mountForTest(SettingsView(settings: settings, pairing: pairing, qrPreview: nil, clock: ContinuousClock()), category: .accessibilityExtraExtraExtraLarge)
+        let window = try mountForTest(ManualAddPage(settings: settings, pairing: pairing), category: .accessibilityExtraExtraExtraLarge)
         defer { window.isHidden = true }
         window.frame = CGRect(x: 0, y: 0, width: 390, height: 600)   // シートの高さ（文字が見せきれず、下まで送れる高さ）
         window.layoutIfNeeded()
