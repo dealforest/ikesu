@@ -889,6 +889,41 @@ final class VoiceModelTests: XCTestCase {
         XCTAssertEqual(voiceTyped(rig.a), [], "一覧が出ている間は、入力を送らない")
     }
 
+    /// スペースの一覧が全面に開いている間: PC は文字を受け取らずに捨てるので、打たずに入力欄へ入れ、そう知らせる。閉じていれば、今までどおり PC へ打つ
+    @MainActor func testScreenResultGoesToTheInputLineWhileTheSpacesListIsOpen() async throws {
+        func layout(_ panes: String, spaces: Bool) -> JSONValue {
+            let json = #"{"kind":"panes","cols":50,"rows":24,"panes":[\#(panes)],"spaces":\#(spaces),"space":"work"}"#
+            return jmsg("screen_data", ["screen": .int(5), "data": .string(voiceSignal(json).base64EncodedString())])
+        }
+        let pane = #"{"id":1,"x":1,"y":3,"w":48,"h":20}"#
+        let rig = try await voiceRig(screen: true)
+        rig.a.emit(.message(layout(pane, spaces: false)))
+        await rig.voice.startForScreen(restoreToInputLine: rig.restores.closure())?.value
+        rig.a.emit(.message(layout("", spaces: true)))
+        try await waitFor { rig.app.screen.spacesOpen }
+        XCTAssertTrue(rig.app.screen.acceptsUserInput, "前提: 送り先はある（送れば送れてしまう）")
+        rig.sp.stopText = "こんにちは"
+        await rig.voice.stop()
+        XCTAssertEqual(rig.restores.texts, ["こんにちは"])
+        XCTAssertEqual(voiceTyped(rig.a), [], "一覧の間は、PC へ打たない")
+        XCTAssertEqual(rig.app.ui.toast, "スペースの一覧が開いているので、声の文字を入力欄に入れました")
+        rig.a.emit(.message(layout(pane, spaces: false)))
+        try await waitFor { !rig.app.screen.spacesOpen }
+        await rig.voice.startForScreen(restoreToInputLine: rig.restores.closure())?.value
+        await rig.voice.stop()
+        XCTAssertEqual(voiceTyped(rig.a), ["こんにちは"], "閉じた後は、PC へ打つ")
+        XCTAssertEqual(rig.restores.texts.count, 1)
+        // 一覧が開いたまま切れた時は、切れている事を知らせる
+        await rig.voice.startForScreen(restoreToInputLine: rig.restores.closure())?.value
+        rig.a.emit(.message(layout("", spaces: true)))
+        try await waitFor { rig.app.screen.spacesOpen }
+        rig.a.finish(LinkClose(kind: .timeout))
+        try await waitFor { rig.app.connections.sources["A"]?.auth == .disconnected }
+        await rig.voice.stop()
+        XCTAssertEqual(rig.restores.texts.count, 2)
+        XCTAssertEqual(rig.app.ui.toast?.split(separator: "\n").last.map(String.init), voiceDisconnectedText)   // 前の知らせから1秒以内なので、行が足される
+    }
+
     /// 送れない理由が鍵でない時は、認証を求めない（ほかの PC に鍵がかかっていても）
     @MainActor func testScreenResultBlockedWithoutLockNeverAsksForUnlock() async throws {
         let rig = try await voiceRig(screen: true)

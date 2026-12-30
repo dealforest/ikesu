@@ -282,6 +282,11 @@ import IkesuLink
                 finished.restore?(spoken)
                 return
             }
+            if app.screen.spacesOpen, currentBlock(source: source) == .none {   // スペースの一覧の間は、PC が文字を受け取らずに捨てる: 打たずに入力欄へ入れ、知らせる（送れない時は、下のいつもの知らせ）
+                finished.restore?(spoken)
+                app.showToast("スペースの一覧が開いているので、声の文字を入力欄に入れました")
+                return
+            }
             if let target = finished.target, app.screen.input(Data(spoken.utf8), target: target) == .sent { return }   // 打てた（入力欄は変えない。Enter は押さない）
             finished.restore?(spoken)
             let block = currentBlock(source: source)
