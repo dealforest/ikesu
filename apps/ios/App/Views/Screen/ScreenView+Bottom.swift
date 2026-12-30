@@ -13,11 +13,11 @@ extension ScreenView {
                 .overlay(alignment: .topLeading) { if showsKeyTarget { keyTarget } }   // 取っ手の行の左の空き（高さは増やさない）
             voiceMessage
             InputLineView(input: input, keys: keys, placeholder: screen.inputPlaceholder,
-                          enabled: screen.inputFieldEnabled, stacked: keyLayout == .grid, low: lowArea, stopped: presenting, focus: $inputFocused, width: $inputWidth) {
+                          enabled: screen.inputFieldEnabled && !spacesShown, stacked: keyLayout == .grid, low: lowArea, stopped: presenting || spacesShown, focus: $inputFocused, width: $inputWidth) {
                 voiceButton
             }
         }
-        // スペースの一覧の間は、見えなくして押せなくするだけ（外すと、打ちかけの文字の位置と盆の高さが失われる）
+        // スペースの一覧の間は、見えなくして押せなくするだけ（外すと、打ちかけの文字の位置と盆の高さが失われる）。入力欄は無効にもする（見えない欄にカーソルが戻り、見えないまま送る事が無いように）
         .opacity(spacesShown ? 0 : 1)
         .allowsHitTesting(!spacesShown)
         .accessibilityHidden(spacesShown)

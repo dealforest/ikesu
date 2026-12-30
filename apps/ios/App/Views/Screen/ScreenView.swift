@@ -136,10 +136,11 @@ struct ScreenView: View {
                 if now { keys.touchCancelled() }   // 押している途中で上に何か出たら、押し続けを止める（隠れたキーには、指を離した知らせが来ないことがある）
             }
             .onChange(of: spacesShown) { _, now in
-                // スペースの一覧が開いた: 入力欄が隠れるので、キーボードと、押しているキーを終える
+                // スペースの一覧が開いた: 入力欄が隠れるので、キーボードと、押しているキーを終える。
+                // hideKeyboard() は使わない: 端末を選んだ扱いになり、一覧を閉じた後に外付けキーで打つ下書きの続きが、直に PC へ届く。onChange の中から takeKeys() を呼ぶと落ちる事もある（HardwareKeyController）
                 guard now else { return }
                 keys.touchCancelled()
-                if inputFocused { hideKeyboard() }
+                inputFocused = false
             }
             .onChange(of: phase) { _, now in
                 waits.phaseChanged(to: now)

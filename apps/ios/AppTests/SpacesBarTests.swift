@@ -131,5 +131,51 @@ import IkesuProtocol
         XCTAssertNotNil(bar, "声が終わると、2つのボタンに替わる")
     }
 
+    /// キーボードを出したまま一覧が開いた時: キーボードは閉じ、押しているキーは終わる。隠れた入力欄には、どの道からもカーソルが戻らない。
+    /// 外付けキーの行き先は、入力欄のまま（端末を選んだ扱いにすると、一覧を閉じた後に打つ下書きの続きが、直に PC へ届く）
+    func testOpeningTheListEndsTheKeyboardAndTheHeldKey() async throws {
+        let window = try await mountOpened()
+        defer { window.isHidden = true }
+        window.makeKey()
+        let found = await testElementAppears("screen.input", in: window)
+        XCTAssertNotNil(found, "前提: 入力欄が出ている")
+        let field = try XCTUnwrap(textField(window))
+        XCTAssertTrue(field.becomeFirstResponder(), "前提: カーソルが入る")
+        try await waitFor { !self.models.input.terminalChosen }
+        models.input.text = "打ちかけ"
+        let esc = try XCTUnwrap((ExtraKeys.rows.flatMap { $0 } + ExtraKeys.fixedRow).first { $0.label == "ESC" }, "前提: ESC がある")
+        let press = models.keys.touchDown(esc, y: 0)
+        models.keys.touchMoved(y: -40, press: press)
+        XCTAssertNotNil(models.keys.bubble, "前提: ESC を押し上げて、吹き出しが出ている")
+        let sentBefore = inputs()
+
+        try await emitLayout(spaces: true)
+        let closed = await settle { !field.isFirstResponder && !field.isEnabled }
+        XCTAssertTrue(closed, "キーボードが閉じ、隠れた入力欄は無効になる")
+        XCTAssertNil(models.keys.bubble, "押しているキーは終わる")
+        models.keys.touchUp(press: press)
+        XCTAssertFalse(models.input.terminalChosen, "外付けキーの行き先は、端末に替わらない")
+        models.touch.onShowKeyboard?()
+        try await Task.sleep(for: .milliseconds(300))   // 入るなら、この間に入る
+        XCTAssertFalse(field.isFirstResponder, "一覧の間は、隠れた入力欄にカーソルが入らない")
+        XCTAssertEqual(inputs(), sentBefore, "何も PC へ送らない")
+
+        try await emitLayout(spaces: false)
+        let enabled = await settle { field.isEnabled }
+        XCTAssertTrue(enabled, "閉じると、入力欄を使える")
+        XCTAssertEqual(models.input.text, "打ちかけ")
+        XCTAssertFalse(models.input.terminalChosen, "閉じた後の外付けキーは、下書きの続きになる")
+        models.touch.onShowKeyboard?()
+        let focused = await settle { field.isFirstResponder }
+        XCTAssertTrue(focused, "閉じた後は、キーボードを出せる")
+    }
+
+    private func inputs() -> Int { link.sent.filter { $0["type"]?.stringValue == "screen_input" }.count }
+
+    private func textField(_ view: UIView) -> UITextField? {
+        if let field = view as? UITextField { return field }
+        return view.subviews.lazy.compactMap { self.textField($0) }.first
+    }
+
     private func firstPresented(_ window: UIWindow) -> UIViewController? { window.rootViewController?.presentedViewController }
 }
