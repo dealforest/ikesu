@@ -569,8 +569,8 @@ import SwiftTerm
         XCTAssertEqual(calls, 0)
     }
 
-    /// 作り直し（reset）は、なぞりを終わらせる（包みの reset → モデルの terminalReset が配線されている）。作り直した後の続きは送らず、大きさの止めも解く
-    func testResetInsideAGestureEndsItAndReleasesTheHold() async throws {
+    /// 作り直し（reset）は、なぞりを終わらせる（包みの reset → モデルの terminalReset が配線されている）。作り直した後の続きは送らない
+    func testResetInsideAGestureEndsIt() async throws {
         let (app, w) = startedApp()
         let view = TerminalHostView(feedBudget: .seconds(60))
         view.frame = CGRect(x: 0, y: 0, width: 400, height: 300)
@@ -581,15 +581,13 @@ import SwiftTerm
         view.touch.model = m
         m.keyboardShown = { true }
         m.dragBegan()
-        m.gestureScrollBegan()   // なぞりの始まり（キーボードが出ていたので、配置も止める）
+        m.gestureScrollBegan()   // なぞりの始まり
         m.dragged(rows: 4, col: 2, row: 2)
         let before = link.sent.filter { $0["type"]?.stringValue == "screen_input" }.count
         XCTAssertGreaterThan(before, 0, "作り直す前は、なぞりが送られている")
-        XCTAssertTrue(m.layoutHeld)
 
         view.reset()   // 画面を開き直して、端末を作り直した
 
-        XCTAssertFalse(m.layoutHeld, "作り直しで配置の止めも解く")
         m.dragged(rows: 6, col: 2, row: 2)
         let after = link.sent.filter { $0["type"]?.stringValue == "screen_input" }.count
         XCTAssertEqual(after, before, "作り直した後は、前のなぞりを続けない")

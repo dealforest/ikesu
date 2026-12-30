@@ -56,6 +56,10 @@ import IkesuLink
     }
     @ObservationIgnored private var drag: Drag = .idle
     @ObservationIgnored private var scroll = TerminalGestures.Scroll()
+    /// 操作を始めた時に、PC が使っていた画面の大きさ（押したマスは、この大きさの上の場所）
+    @ObservationIgnored private var dragSize: (cols: Int, rows: Int)?
+    /// まだ送っていないホイール（画面の大きさを替えた直後の分。落ち着いたら、まとめて送る）
+    @ObservationIgnored private var waitingNotches = 0
     @ObservationIgnored private var inertiaTask: Task<Void, Never>?
 
     /// 最後に端末へ当てた大きさ（まだ1度も当てていなければ nil）。設定を出している間の端末の付け直しは、これを使う（設定で変えた値は、閉じた後に当てる）
@@ -68,10 +72,6 @@ import IkesuLink
     @ObservationIgnored public var keyboardShown: (() -> Bool)?
     /// キーボードを閉じる（画面の側が入れる。欄の文字は残す。閉じ方は「キーボードを閉じる」ボタンと同じ。端末を選ぶ道を通るので、どの欄が編集中でも編集をやめる）
     @ObservationIgnored public var onCloseKeyboard: (() -> Void)?
-    /// 端末の大きさを変えるのを止めている（閉じた後に端末が広がるのを、指の操作が終わるまで待つ）。ホストが読み、解けた時に再配置する
-    @ObservationIgnored public private(set) var layoutHeld = false
-    /// 大きさを止めるのを解いた（ホストが入れる。ここで再配置させる）
-    @ObservationIgnored public var onLayoutHoldEnded: (() -> Void)?
     /// 保存の鍵（文字の大きさ）。設定の節とこのモデルが、この1か所を使う
     public static let fontKey = "terminalFontSize"
     /// 保存された文字の大きさ（7〜28 に丸める。無ければ 13）
@@ -105,29 +105,27 @@ import IkesuLink
     public func dragBegan() {
         stopInertia()
         scroll = TerminalGestures.Scroll()
+        waitingNotches = 0
+        dragSize = app.screen.sentSize
         drag = .idle
-        releaseHolds()
     }
 
-    /// なぞり・ピンチが始まった（パンの .began と、ピンチの .began）。大きさの送りは、キーボードの有無に関係なく、操作が終わるまで止める（操作の途中で PC の並びを変えない）。キーボードが画面に出ている時だけ、閉じて、端末の配置も止める
+    /// なぞり・ピンチが始まった（パンの .began と、ピンチの .began）。キーボードが画面に出ている時だけ、閉じる。
+    /// 端末は、「キーボードを閉じる」ボタンと同じく、その場で広がる（指の操作や余韻が終わるのを待たない。待つと、読み進める間ずっと、キーボードのあった所が空く）。続きのホイールの送り先は wheelCell が合わせる
     public func gestureScrollBegan() {
-        app.screen.setSizeHeld(true)
         guard keyboardShown?() == true else { return }
-        layoutHeld = true
         onCloseKeyboard?()
     }
 
-    /// 画面を開き直して、端末を作り直した（ホストの reset が呼ぶ）。前の画面へのなぞりは続けない: 慣性を止め、操作を終え、止めを両方解く。覚えたタップとメニューには触らない
+    /// 画面を開き直して、端末を作り直した（ホストの reset が呼ぶ）。前の画面へのなぞりは続けない: 慣性を止め、操作を終える。覚えたタップとメニューには触らない
     public func terminalReset() {
         stopInertia()
         drag = .ended
-        releaseHolds()
     }
 
-    /// なぞりが途中で取り消された（認識器の .cancelled・.failed、押した所が無かった）。送りは終わりにして、大きさの止めを解く
+    /// なぞりが途中で取り消された（認識器の .cancelled・.failed）。送りは終わり
     public func dragCancelled() {
         drag = .ended
-        releaseHolds()
     }
 
     /// 引きずった。送り先とマスは、dragBegan の後の最初の dragged で固める。送り先が取れない・input が .sent でない（.held を含む）なら、その操作は終わり
@@ -145,24 +143,18 @@ import IkesuLink
             break
         }
         guard case .live(let target, let c, let r) = drag else { return }
-        let notches = TerminalGestures.wheelSteps(dragRows: rows, state: &scroll)
-        guard notches != 0 else { return }
-        _ = sendWheel(notches, target: target, col: c, row: r)
+        _ = roll(rows: rows, target: target, col: c, row: r)
     }
 
     /// 離した。速さが残っていれば、固めた送り先とマスで慣性を始める（送り先が無い・終わった操作なら何もしない）
     public func dragEnded(velocityRows: Double, col: Int, row: Int) {
-        guard case .live(let target, let c, let r) = drag else {
-            releaseHolds()   // 送っていない操作（送り先が無い等）は、慣性が無いので、ここで解く
-            return
-        }
+        guard case .live(let target, let c, let r) = drag else { return }
         startInertia(velocity: velocityRows, target: target, col: c, row: r)
     }
 
     public func pinchChanged(scale: Double) { pinchScale = scale }
-    /// 離したら、倍率を文字の大きさに確定する（差が 0.25 未満なら変えない）。確定した値は端末へ入れ、PreferencesStoring に保存する。大きさの止めも、ここで解く
+    /// 離したら、倍率を文字の大きさに確定する（差が 0.25 未満なら変えない）。確定した値は端末へ入れ、PreferencesStoring に保存する
     public func pinchEnded() {
-        releaseHolds()
         let next = TerminalGestures.fontSize(base: textSize, scale: pinchScale)
         pinchScale = 1
         guard !app.ui.showSettings else { return }   // 設定を出している間は、設定で選んだ大きさを上書きしない
@@ -173,7 +165,6 @@ import IkesuLink
 
     /// 端末が付いた（TerminalContainer の configure が呼ぶ）。設定を出している間は、最後に当てた大きさを入れる。そうでなければ保存値（7〜28・無ければ 13）
     public func terminalAttached() {
-        releaseHolds()
         let size = (app.ui.showSettings ? appliedTextSize : nil) ?? Self.savedTextSize(app.deps.preferences)
         apply(size)
     }
@@ -245,7 +236,6 @@ import IkesuLink
         tapped = nil
         stopInertia()
         drag = .ended
-        releaseHolds()
     }
 
     /// 設計 7.6 の片付けの表の、このクラスの行。今見ている PC のものだけを対象にする（③ は全部）。
@@ -258,7 +248,6 @@ import IkesuLink
             tapped = nil
             stopInertia()
             drag = .ended
-            releaseHolds()
         case .machine(let source, _):
             guard source == current else { return }
             closeAll()
@@ -275,7 +264,6 @@ import IkesuLink
         tapped = nil
         stopInertia()
         drag = .ended
-        releaseHolds()
     }
 
     /// メニューを出す。送り先が無ければ PC へ送る項目を外す。出した時点の送り先と PC を覚える
@@ -314,6 +302,23 @@ import IkesuLink
         if !opened { app.showToast("顔・指紋で開いて接続中にすると取得できます") }
     }
 
+    /// 動いた行の分のホイールを送る（引きずりと慣性の、ただ1つの道）。false = 送れなくて、操作を終えた。
+    /// 画面の大きさを替えた直後の分は溜めて、落ち着いてから送る（PC が、前の並びのまま受けると、別のペインへ行くため）
+    private func roll(rows: Double, target: SendTarget, col: Int, row: Int) -> Bool {
+        waitingNotches += TerminalGestures.wheelSteps(dragRows: rows, state: &scroll)
+        guard waitingNotches != 0, !app.screen.resizeSettling else { return true }
+        let notches = waitingNotches
+        waitingNotches = 0
+        let at = wheelCell(col: col, row: row)
+        return sendWheel(notches, target: target, col: at.col, row: at.row)
+    }
+
+    /// ホイールの相手のマス。操作の途中で画面の大きさが変わっていれば、今の大きさの上の、同じ場所に読み替える
+    private func wheelCell(col: Int, row: Int) -> (col: Int, row: Int) {
+        guard let old = dragSize, let new = app.screen.sentSize else { return (col, row) }
+        return TerminalGeometry.moveCell((col, row), from: old, to: new)
+    }
+
     /// ホイールを数ぶん、1通にまとめて送る。送れなければ、操作を終えて慣性も止める
     private func sendWheel(_ notches: Int, target: SendTarget, col: Int, row: Int) -> Bool {
         var data = Data()
@@ -340,15 +345,8 @@ import IkesuLink
                 let total = TerminalGestures.inertia(velocity: velocity, elapsed: Self.seconds(elapsed()))
                 let delta = total - sent
                 sent = total
-                if abs(delta) < 1e-9 {   // 減り切った
-                    self.releaseHolds()
-                    return
-                }
-                let notches = TerminalGestures.wheelSteps(dragRows: delta, state: &self.scroll)
-                if notches != 0, !self.sendWheel(notches, target: target, col: col, row: row) {
-                    self.releaseHolds()
-                    return
-                }
+                if abs(delta) < 1e-9, self.waitingNotches == 0 { return }   // 減り切って、溜めた分も無い
+                guard self.roll(rows: delta, target: target, col: col, row: row) else { return }
             }
         }
     }
@@ -356,19 +354,6 @@ import IkesuLink
     private func stopInertia() {
         inertiaTask?.cancel()
         inertiaTask = nil
-    }
-
-    /// なぞり・ピンチの止め（大きさの送り・配置）を両方解く。大きさの送りは、止めていなくても解く（解いた時に、今の大きさで判定し直す）。配置は、止めていた時だけ解き、ホストに配り直させる
-    private func releaseHolds() {
-        app.screen.setSizeHeld(false)
-        guard layoutHeld else { return }
-        layoutHeld = false
-        onLayoutHoldEnded?()
-    }
-
-    /// 端末が外された（片付け）。していることは、止めを解くだけ（キーボードは閉じない・呼び出しも切らない）
-    public func terminalDetached() {
-        releaseHolds()
     }
 
     private static func seconds(_ d: Duration) -> Double {

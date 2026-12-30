@@ -83,8 +83,12 @@ import IkesuCore
     @ObservationIgnored private var current: (cols: Int, rows: Int)?   // 今の大きさ（分からない時は nil）
     @ObservationIgnored private var lastSent: (cols: Int, rows: Int)?
     @ObservationIgnored private var sizeWait: Task<Void, Never>?
-    /// 大きさを送るのを止めている（指の操作の途中。端末の大きさは、止めの間は変わらないので、その間は送る理由も無い）。解いた時に settleSizeWait を呼び直す
-    @ObservationIgnored private var sizeHeld = false
+    /// 大きさを替える知らせを送ってからの時間（まだ送っていなければ nil）
+    @ObservationIgnored private var sinceResize: (@Sendable () -> Duration)?
+    /// PC が今の画面に使っている大きさ（最後に送れた値。引きずりの続きを送る場所を、これに合わせる）
+    public var sentSize: (cols: Int, rows: Int)? { lastSent }
+    /// 大きさを替える知らせを送った直後（0.1秒）。PC の画面は、大きさと入力を別の道で受けるので、この間は、場所の決まった入力（ホイール）を待たせる
+    public var resizeSettling: Bool { sinceResize.map { $0() < .milliseconds(100) } ?? false }
     @ObservationIgnored private var progressTimer: Task<Void, Never>?
     @ObservationIgnored private var scanner = NativeUiScanner()
     @ObservationIgnored private var filter = TerminalInputFilter()
@@ -197,13 +201,6 @@ import IkesuCore
         guard visible != on else { return }
         visible = on
         if on { openIfNeeded() }
-        settleSizeWait()
-    }
-
-    /// 大きさの送りを止める・解く（端末の止めと同じ知らせ。モデルの layoutHeld が変わる所の1か所から入る）。止めると、待ちを取り消す。解くと、今の大きさで判定し直す（止めの間に変わった大きさは、ここで送られる）
-    public func setSizeHeld(_ on: Bool) {
-        guard sizeHeld != on else { return }
-        sizeHeld = on
         settleSizeWait()
     }
 
@@ -661,7 +658,7 @@ import IkesuCore
     }
 
     private func settleSizeWait() {
-        let want = !sizeHeld && ScreenSizing.shouldSend(hasScreen: screenId != nil, displayable: displayable, visible: visible, current: current, lastSent: lastSent)
+        let want = ScreenSizing.shouldSend(hasScreen: screenId != nil, displayable: displayable, visible: visible, current: current, lastSent: lastSent)
         if !want {
             cancelSizeWait()
         } else if sizeWait == nil {
@@ -671,7 +668,7 @@ import IkesuCore
                 guard !Task.isCancelled, let self else { return }
                 self.sizeWait = nil
                 // 待ちの後で、もう一度同じ関数で決める
-                if !self.sizeHeld, ScreenSizing.shouldSend(hasScreen: self.screenId != nil, displayable: self.displayable, visible: self.visible, current: self.current, lastSent: self.lastSent) {
+                if ScreenSizing.shouldSend(hasScreen: self.screenId != nil, displayable: self.displayable, visible: self.visible, current: self.current, lastSent: self.lastSent) {
                     self.sendSizeNow()
                 }
             }
@@ -680,7 +677,9 @@ import IkesuCore
 
     private func sendSizeNow() {
         guard let src = source, let sid = screenId, let cur = current else { return }
-        if send(Outgoing.screenResize(screen: sid, cols: cur.cols, rows: cur.rows), to: src) { lastSent = cur }
+        guard send(Outgoing.screenResize(screen: sid, cols: cur.cols, rows: cur.rows), to: src) else { return }
+        lastSent = cur
+        sinceResize = elapsedTime(clock)
     }
 
     private func cancelSizeWait() {

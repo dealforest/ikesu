@@ -1034,238 +1034,150 @@ final class TerminalGesturesTests: XCTestCase {
     }
 }
 
-/// キーボードが画面に出ている時の、なぞり・ピンチの始まりで閉じる操作と、端末の大きさの止め（指の操作が終わるまで）の試験
-@MainActor final class TerminalKeyboardHoldTests: XCTestCase {
-    /// 閉じた回数と、止めを解いた回数（画面の側と同じ入口を、試験の中で入れる）
-    private final class Counts { var closes = 0; var released = 0 }
+/// キーボードが画面に出ている時の、なぞり・ピンチの始まりで閉じる操作と、その途中で画面の大きさが変わった時の試験
+@MainActor final class TerminalKeyboardScrollTests: XCTestCase {
+    /// 閉じた回数（画面の側と同じ入口を、試験の中で入れる）
+    private final class Counts { var closes = 0 }
 
-    private func holdRig(keyboardShown: Bool = true) async throws -> (Rig, Counts) {
+    private func scrollRig(keyboardShown: Bool = true) async throws -> (Rig, Counts) {
         let r = try await rig()
         let counts = Counts()
         r.m.keyboardShown = { keyboardShown }
         r.m.onCloseKeyboard = { counts.closes += 1 }
-        r.m.onLayoutHoldEnded = { counts.released += 1 }
         return (r, counts)
     }
 
-    func testScrollBeganClosesTheKeyboardAndHoldsTheLayout() async throws {
-        let (r, c) = try await holdRig()
+    /// PC へ送った大きさ（送った順）
+    private func resizes(_ r: Rig) -> [JSONValue] { r.link.sent.filter { $0["type"]?.stringValue == "screen_resize" } }
+
+    /// 時計を少しずつ進める（慣性の1こまと、大きさの待ちを、本当の順に起こす）
+    private func pass(_ r: Rig, _ milliseconds: Int) async {
+        var left = milliseconds
+        while left > 0 {
+            r.w.clock.advance(by: .milliseconds(min(left, 16)))
+            left -= 16
+            await settle()
+        }
+    }
+
+    func testScrollBeganClosesTheKeyboard() async throws {
+        let (r, c) = try await scrollRig()
         r.m.gestureScrollBegan()
         XCTAssertEqual(c.closes, 1, "キーボードが出ていれば、閉じる")
-        XCTAssertTrue(r.m.layoutHeld, "閉じた後、指の操作が終わるまで大きさを止める")
-        XCTAssertEqual(c.released, 0)
     }
 
     func testScrollBeganWithoutTheKeyboardDoesNothing() async throws {
-        let (r, c) = try await holdRig(keyboardShown: false)
+        let (r, c) = try await scrollRig(keyboardShown: false)
         r.m.gestureScrollBegan()
         XCTAssertEqual(c.closes, 0, "キーボードが出ていなければ、閉じる操作（takeKeys の入口）を呼ばない")
-        XCTAssertFalse(r.m.layoutHeld, "止めない")
     }
 
-    func testDragEndedWithoutALiveDragReleases() async throws {
-        let (r, c) = try await holdRig()
-        r.m.gestureScrollBegan()
-        r.m.dragEnded(velocityRows: 0, col: 1, row: 1)   // 送っていない操作（送り先の無い・動かなかった）
-        XCTAssertFalse(r.m.layoutHeld)
-        XCTAssertEqual(c.released, 1)
-    }
-
-    func testInertiaFinishingReleasesOnce() async throws {
-        let (r, c) = try await holdRig()
-        r.m.dragBegan()   // パンの .began と同じ順（始まり → 閉じて止める）
-        r.m.gestureScrollBegan()
-        r.m.dragged(rows: 1, col: 2, row: 2)
-        r.m.dragEnded(velocityRows: 0, col: 2, row: 2)   // 速さが無い → 慣性は1こまで（0）で減り切る
-        XCTAssertTrue(r.m.layoutHeld, "慣性が終わるまでは止めたまま")
-        await settle()   // 慣性の仕事が、1こまの待ちに入るまで進める
-        r.w.clock.advance(by: .milliseconds(16))
-        await settle()
-        XCTAssertFalse(r.m.layoutHeld, "減り切ったら解く")
-        XCTAssertEqual(c.released, 1, "解くのは1回")
-    }
-
-    func testCancelledDragReleases() async throws {
-        let (r, c) = try await holdRig()
-        r.m.gestureScrollBegan()
-        r.m.dragCancelled()
-        XCTAssertFalse(r.m.layoutHeld)
-        XCTAssertEqual(c.released, 1)
-    }
-
-    func testNextDragBeginReleases() async throws {
-        let (r, c) = try await holdRig()
-        r.m.gestureScrollBegan()
-        r.m.dragBegan()
-        XCTAssertFalse(r.m.layoutHeld, "次の操作の始まりで解く")
-        XCTAssertEqual(c.released, 1)
-    }
-
-    func testPinchBeganHoldsAndPinchEndedReleases() async throws {
-        let (r, c) = try await holdRig()
-        r.m.gestureScrollBegan()   // ピンチの .began と同じ入口
-        XCTAssertEqual(c.closes, 1)
-        r.m.pinchChanged(scale: 1.5)
-        r.m.pinchEnded()
-        XCTAssertFalse(r.m.layoutHeld)
-        XCTAssertEqual(c.released, 1)
-    }
-
-    func testSelectedMachineChangeReleases() async throws {
-        let (r, c) = try await holdRig()
-        r.m.gestureScrollBegan()
-        r.m.selectedMachineChanged(to: "B")
-        XCTAssertFalse(r.m.layoutHeld)
-        XCTAssertEqual(c.released, 1)
-    }
-
-    func testSweepAllReleases() async throws {
-        let (r, c) = try await holdRig()
-        r.m.gestureScrollBegan()
-        r.m.sweep(.all)
-        XCTAssertFalse(r.m.layoutHeld)
-        XCTAssertEqual(c.released, 1)
-    }
-
-    func testTerminalAttachAndDetachRelease() async throws {
-        let (r, c) = try await holdRig()
-        r.m.gestureScrollBegan()
-        r.m.terminalAttached()
-        XCTAssertFalse(r.m.layoutHeld, "端末が付いた時")
-        r.m.gestureScrollBegan()
-        r.m.terminalDetached()
-        XCTAssertFalse(r.m.layoutHeld, "外された時（片付け）")
-        XCTAssertEqual(c.released, 2)
-    }
-
-    func testReleaseWithoutAHoldDoesNotNotify() async throws {
-        let (r, c) = try await holdRig()
-        r.m.dragCancelled()
-        r.m.terminalDetached()
-        XCTAssertEqual(c.released, 0, "止めていない時は、ホストに知らせない（余分な再配置をしない）")
-    }
-
-    /// 止めている間は、画面の大きさを送らない（モデルの止めが、画面の送りの止めと同じ値になる）。解けた時に、その時の大きさを1通送る
-    func testHoldKeepsTheScreenSizeFromBeingSentUntilRelease() async throws {
-        let (r, _) = try await holdRig()
-        let resizes = { r.link.sent.filter { $0["type"]?.stringValue == "screen_resize" }.count }
+    /// 指を置いたままでも、広がった大きさを PC へ送る（指を離すのを待たない）。続きのホイールは、広がった画面の上の、同じ場所へ送る
+    func testResizeIsSentWhileTheFingerIsDownAndTheWheelFollows() async throws {
+        let (r, _) = try await scrollRig()
         r.m.dragBegan()
         r.m.gestureScrollBegan()
-        r.app.screen.viewSize(cols: 100, rows: 30)
-        r.w.clock.advance(by: .milliseconds(300))
-        await r.w.clock.settle()
-        XCTAssertEqual(resizes(), 0, "止めている間は、大きさを送らない")
+        r.m.dragged(rows: 3, col: 20, row: 20)   // 80×24 の画面の、下から4行目
+        XCTAssertEqual(inputs(r.link).last, wheelUp(1, 20, 20))
+        r.app.screen.viewSize(cols: 80, rows: 48)   // キーボードが閉じて、端末が広がった
+        await pass(r, 208)
+        XCTAssertEqual(resizes(r).count, 1, "指を置いたままでも送る")
+        XCTAssertEqual(resizes(r).last?["rows"]?.intValue, 48)
+        await pass(r, 112)
+        r.m.dragged(rows: 3, col: 20, row: 20)
+        XCTAssertEqual(inputs(r.link).last, wheelUp(1, 20, 40), "倍の高さになったので、20行目は40行目に当たる")
+    }
+
+    /// 大きさを送った直後のホイールは溜めて、落ち着いてからまとめて送る（数は減らない）
+    func testWheelsRightAfterTheResizeWaitAndAreNotLost() async throws {
+        let (r, _) = try await scrollRig()
+        r.m.dragBegan()
+        r.m.dragged(rows: 1, col: 20, row: 20)
+        r.app.screen.viewSize(cols: 80, rows: 48)
+        await pass(r, 208)
+        XCTAssertEqual(resizes(r).count, 1)
+        r.m.dragged(rows: 6, col: 20, row: 20)
+        XCTAssertEqual(inputs(r.link), [], "送った直後は、PC がまだ前の並びかもしれないので送らない")
+        await pass(r, 112)
+        r.m.dragged(rows: 2, col: 20, row: 20)
+        XCTAssertEqual(inputs(r.link), [wheelUp(3, 20, 40)], "溜めた分も合わせて、9行 = 3つ")
+    }
+
+    /// 溜めたまま指を離しても、落ち着いた後に送り、待ちを残さない（速さが無くても）
+    func testWaitingWheelsAreSentAfterTheFingerIsLifted() async throws {
+        let (r, _) = try await scrollRig()
         let base = r.w.clock.waiting
-        r.m.dragCancelled()
-        try await r.w.clock.untilWaiting(base + 1)
-        r.w.clock.advance(by: .milliseconds(200))
-        try await waitFor { resizes() == 1 }
-        XCTAssertEqual(resizes(), 1, "解けた時に、その時の大きさを1通")
+        r.m.dragBegan()
+        r.m.dragged(rows: 1, col: 20, row: 20)
+        r.app.screen.viewSize(cols: 80, rows: 48)
+        await pass(r, 208)
+        r.m.dragged(rows: 6, col: 20, row: 20)
+        r.m.dragEnded(velocityRows: 0, col: 20, row: 20)
+        await settle()
+        XCTAssertEqual(inputs(r.link), [])
+        await pass(r, 160)
+        XCTAssertEqual(inputs(r.link), [wheelUp(2, 20, 40)])
+        XCTAssertEqual(r.w.clock.waiting, base, "送り終えたら、待ちは残らない")
     }
 
-    /// (重大2) 慣性の途中（止めあり）で、表示できない大きさになる: ホイールはそれ以上増えず、止めは解け（解けた知らせは1回）、表示できる大きさに戻して知らせると、その大きさが1通だけ送られる
-    func testTooSmallDuringInertiaStopsWheelsReleasesHoldAndResizesOnceWhenShownAgain() async throws {
-        let (r, c) = try await holdRig()
-        func resizeCount() -> Int { r.link.sent.filter { $0["type"]?.stringValue == "screen_resize" }.count }
+    /// 休まずにはじき続けても、大きさは最初の待ち（0.2秒）の後に送る（はじくたびに先へ延びると、読み進める間ずっと、キーボードのあった所が空く）
+    func testFlickingWithoutAPauseDoesNotPostponeTheResize() async throws {
+        let (r, _) = try await scrollRig()
+        r.m.dragBegan()
+        r.m.gestureScrollBegan()
+        r.app.screen.viewSize(cols: 80, rows: 48)
+        for n in 0..<4 {
+            if n > 0 {
+                r.m.dragBegan()   // 余韻の途中で、次の指
+                r.m.gestureScrollBegan()
+            }
+            r.m.dragged(rows: 4, col: 20, row: 10)
+            r.m.dragEnded(velocityRows: 300, col: 20, row: 10)
+            await settle()
+            await pass(r, 64)
+        }
+        XCTAssertEqual(resizes(r).count, 1, "4回はじく間（約0.26秒）に、1通だけ送る")
+        XCTAssertEqual(resizes(r).last?["rows"]?.intValue, 48)
+    }
+
+    /// 大きさが変わった後に始めた操作は、押したマスのまま送る（読み替えない）
+    func testTheNextDragUsesItsOwnCell() async throws {
+        let (r, _) = try await scrollRig()
+        r.m.dragBegan()
+        r.app.screen.viewSize(cols: 80, rows: 48)
+        await pass(r, 320)
+        r.m.dragBegan()
+        r.m.dragged(rows: 3, col: 20, row: 20)
+        XCTAssertEqual(inputs(r.link).last, wheelUp(1, 20, 20))
+    }
+
+    /// (重大2) 慣性の途中で、表示できない大きさになる: ホイールはそれ以上増えない。表示できる大きさに戻して知らせると、その大きさが1通だけ送られる
+    func testTooSmallDuringInertiaStopsWheelsAndResizesOnceWhenShownAgain() async throws {
+        let (r, _) = try await scrollRig()
         let base = r.w.clock.waiting
         r.m.dragBegan()
         r.m.gestureScrollBegan()
         r.m.dragged(rows: 0.5, col: 2, row: 2)
         r.m.dragEnded(velocityRows: 300, col: 2, row: 2)
         try await stepInertia(r.w, 2, base: base)
-        XCTAssertTrue(r.m.layoutHeld, "慣性の途中は、まだ止めている")
         let wheelsBefore = inputs(r.link).count
         XCTAssertGreaterThan(wheelsBefore, 0, "慣性で、ホイールが送られている")
 
         r.app.screen.setDisplayable(false)   // 20列に足りない（端末の側の知らせ）
-        for _ in 0..<5 {
-            r.w.clock.advance(by: .milliseconds(16))
-            await settle()
-        }
+        await pass(r, 80)
         XCTAssertEqual(inputs(r.link).count, wheelsBefore, "表示できなくなった後は、慣性がホイールを増やさない")
-        XCTAssertFalse(r.m.layoutHeld, "止めは解ける")
-        XCTAssertEqual(c.released, 1, "解けた知らせは1回")
 
-        let resizesBefore = resizeCount()
-        let waitsBefore = r.w.clock.waiting
         r.app.screen.setDisplayable(true)
         r.app.screen.viewSize(cols: 100, rows: 30)
-        try await r.w.clock.untilWaiting(waitsBefore + 1)
-        r.w.clock.advance(by: .milliseconds(200))
-        try await waitFor { resizeCount() == resizesBefore + 1 }
-        let last = r.link.sent.last { $0["type"]?.stringValue == "screen_resize" }
-        XCTAssertEqual(last?["cols"]?.intValue, 100)
-        XCTAssertEqual(last?["rows"]?.intValue, 30)
-        XCTAssertEqual(resizeCount(), resizesBefore + 1, "その大きさは1通だけ")
-    }
-
-    /// 大きさの送り（PC へ送った screen_resize の数）
-    private func resizeCount(_ r: Rig) -> Int { r.link.sent.filter { $0["type"]?.stringValue == "screen_resize" }.count }
-
-    /// (重大1) 慣性の途中に、もう一度なぞる（キーボードは出ていない）: 2回目の間は、大きさを送らない。2回目が終わったら、最新の大きさを1通送る
-    func testSecondDragDuringInertiaHoldsTheSizeUntilItEnds() async throws {
-        let (r, _) = try await holdRig()
-        let base = r.w.clock.waiting
-        r.m.dragBegan()
-        r.m.gestureScrollBegan()
-        r.m.dragged(rows: 0.5, col: 2, row: 2)
-        r.m.dragEnded(velocityRows: 300, col: 2, row: 2)
-        try await stepInertia(r.w, 1, base: base)
-        r.m.keyboardShown = { false }   // 2回目は、キーボードの無い普通のなぞり
-        r.m.dragBegan()
-        r.m.gestureScrollBegan()
-        r.app.screen.viewSize(cols: 100, rows: 30)   // 2回目の途中で、PC の並びに合わせて手元の大きさが変わった
-        r.w.clock.advance(by: .milliseconds(300))
-        await settle()
-        XCTAssertEqual(resizeCount(r), 0, "2回目のなぞりの間は、大きさを送らない")
-        r.m.dragEnded(velocityRows: 0, col: 2, row: 2)   // 2回目が終わる
-        r.w.clock.advance(by: .milliseconds(200))
-        await settle()
-        try await waitFor { self.resizeCount(r) == 1 }
-        let last = r.link.sent.last { $0["type"]?.stringValue == "screen_resize" }
-        XCTAssertEqual(last?["cols"]?.intValue, 100)
-        XCTAssertEqual(last?["rows"]?.intValue, 30)
-        XCTAssertEqual(resizeCount(r), 1, "最新の大きさは1通だけ")
-    }
-
-    /// (重大1) どの終わり方でも、大きさの送りは解ける（残ると、端末の大きさが二度と送られない）。キーボードの有無で、両方を見る
-    func testEveryGestureEndReleasesTheSizeHold() async throws {
-        enum End: CaseIterable { case dragEndedSlow, dragCancelled, inertiaFinished, pinchEnded, detached, reset }
-        for keyboard in [true, false] {
-            for end in End.allCases {
-                let (r, _) = try await holdRig(keyboardShown: keyboard)
-                let label = "\(end) keyboard=\(keyboard)"
-                r.m.dragBegan()
-                r.m.gestureScrollBegan()
-                if end != .pinchEnded { r.m.dragged(rows: 0.5, col: 2, row: 2) }
-                if end == .inertiaFinished { r.m.dragEnded(velocityRows: 300, col: 2, row: 2) }
-                r.app.screen.viewSize(cols: 100, rows: 30)
-                r.w.clock.advance(by: .milliseconds(300))
-                await settle()
-                XCTAssertEqual(resizeCount(r), 0, "\(label): 操作の途中は送らない")
-                switch end {
-                case .dragEndedSlow: r.m.dragEnded(velocityRows: 0, col: 2, row: 2)
-                case .dragCancelled: r.m.dragCancelled()
-                case .inertiaFinished: break   // 下の、時計を進める所で慣性が減り切る
-                case .pinchEnded: r.m.pinchEnded()
-                case .detached: r.m.terminalDetached()
-                case .reset: r.m.terminalReset()
-                }
-                await settle()   // 終わりの処理（慣性を始める・止めを解く）が、時計に乗るまで待つ
-                for _ in 0..<120 {   // 慣性の1こまずつ進める（慣性が無ければ何もしない）
-                    r.w.clock.advance(by: .milliseconds(16))
-                    await settle()
-                }
-                r.w.clock.advance(by: .milliseconds(200))
-                await settle()
-                XCTAssertEqual(resizeCount(r), 1, "\(label): 終わった後に、最新の大きさが1通送られる（止めが解けている）")
-            }
-        }
+        await pass(r, 208)
+        XCTAssertEqual(resizes(r).count, 1, "その大きさは1通だけ")
+        XCTAssertEqual(resizes(r).last?["cols"]?.intValue, 100)
+        XCTAssertEqual(resizes(r).last?["rows"]?.intValue, 30)
     }
 
     /// (中1) なぞりの途中で端末を作り直した（画面を開き直した）: 作り直した後は、前のなぞりを続けない（前の画面のマスへ、ホイールを送らない）。作り直す前は、なぞりが続いていた事も見る
     func testDragInProgressDoesNotContinueAfterReset() async throws {
-        let (r, _) = try await holdRig(keyboardShown: false)
+        let (r, _) = try await scrollRig(keyboardShown: false)
         r.m.dragBegan()
         r.m.dragged(rows: 2, col: 2, row: 2)   // 3行未満。まだ送らず、送り先とマスを固める
         r.m.dragged(rows: 4, col: 2, row: 2)   // 続く（ここで送る）

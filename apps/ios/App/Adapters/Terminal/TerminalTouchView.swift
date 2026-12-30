@@ -15,7 +15,7 @@ final class TerminalTouchView: UIView {
     }
 
     /// 指が置かれた。新しい操作は、最初の指（画面に指が無かった時）だけで始める。2本目以降は、進んでいる引きずりを止めない
-    /// （止めると、大きさが変わった後に、古い押した所へ続きが行くため）
+    /// （止めると、押した所と画面の大きさの組が替わり、続きが別の所へ行くため）
     func beganFingers(newCount: Int, allCount: Int) {
         guard allCount <= newCount else { return }   // 2本目以降（ほかの指がもう置かれている）
         model?.dragBegan()   // 指を置いた時点で慣性を止める（パンの始まりは、動いてからしか届かない）
@@ -23,7 +23,6 @@ final class TerminalTouchView: UIView {
 
     /// 外された: model を nil にし、付けた認識器を外す（このビュー自身の分だけ）
     func detach() {
-        model?.terminalDetached()   // 大きさの止めを解いてから外す
         model = nil
         for r in recognizers { removeGestureRecognizer(r) }
         recognizers = []
@@ -87,10 +86,7 @@ final class TerminalTouchView: UIView {
             guard let c = panCell else { return }
             model?.dragged(rows: dy / rowHeight, col: c.col, row: c.row)
         case .ended:
-            guard let c = panCell else {
-                model?.dragCancelled()   // 押した所が無い（余白の外）でも、大きさの止めを解く
-                return
-            }
+            guard let c = panCell else { return }
             let v = Double(g.velocity(in: self).y)
             model?.dragEnded(velocityRows: v / rowHeight, col: c.col, row: c.row)
         case .cancelled, .failed:
