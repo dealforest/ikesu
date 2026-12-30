@@ -18,6 +18,7 @@ final class VideoFirstFrameTests: XCTestCase {
         }
 
         var isRed: Bool { r > 0.45 && r > g * 2.0 && r > b * 2.0 }
+        var isGreen: Bool { g > 0.45 && g > r * 1.8 && g > b * 1.8 }
         var isBlue: Bool { b > 0.45 && b > r * 2.0 }
         var isBlack: Bool { r < 0.12 && g < 0.12 && b < 0.12 }
     }
@@ -196,7 +197,7 @@ final class VideoFirstFrameTests: XCTestCase {
         in webView: WKWebView,
         selector: String = "video",
         saveShotName: String? = nil
-    ) async throws -> (color: RGB, readyState: Int, paused: Bool, currentTime: Double, videoWidth: Int, videoHeight: Int) {
+    ) async throws -> (color: RGB, readyState: Int, paused: Bool, currentTime: Double, videoWidth: Int, videoHeight: Int, hasPoster: Bool) {
         let rawInfo = try await webView.evaluateJavaScript("""
             (() => {
               const v = document.querySelector('\(selector)');
@@ -206,7 +207,8 @@ final class VideoFirstFrameTests: XCTestCase {
                 left: r.left, top: r.top, width: r.width, height: r.height,
                 vw: window.innerWidth, vh: window.innerHeight,
                 videoWidth: v.videoWidth, videoHeight: v.videoHeight,
-                readyState: v.readyState, paused: v.paused, currentTime: v.currentTime
+                readyState: v.readyState, paused: v.paused, currentTime: v.currentTime,
+                hasPoster: v.hasAttribute('poster')
               };
             })()
             """)
@@ -222,6 +224,7 @@ final class VideoFirstFrameTests: XCTestCase {
         let readyState = try XCTUnwrap(info["readyState"] as? Int)
         let paused = try XCTUnwrap(info["paused"] as? Bool)
         let currentTime = try XCTUnwrap(info["currentTime"] as? Double)
+        let hasPoster = try XCTUnwrap(info["hasPoster"] as? Bool)
 
         let image = try await webView.takeSnapshot(configuration: nil)
         if let saveShotName, let shotDir {
@@ -265,26 +268,28 @@ final class VideoFirstFrameTests: XCTestCase {
             sumB += Double(color.blueComponent)
         }
         let n = Double(points.count)
-        return (RGB(r: sumR / n, g: sumG / n, b: sumB / n), readyState, paused, currentTime, videoWidth, videoHeight)
+        return (RGB(r: sumR / n, g: sumG / n, b: sumB / n), readyState, paused, currentTime, videoWidth, videoHeight, hasPoster)
     }
 
-    private func waitForVideoPainted(
+    private func waitForVideoFirstFrame(
         in webView: WKWebView,
-        selector: String = "video",
-        settleNanoseconds: UInt64 = 1_500_000_000
+        selector: String = "#ikesu-video",
+        timeout: TimeInterval = 5.0
     ) async throws {
-        try await waitUntil("video metadata") {
+        try await waitUntil("video metadata", timeout: timeout) {
             (try? await webView.evaluateJavaScript("(document.querySelector('\(selector)') || {}).readyState || 0") as? Int) ?? 0 >= 1
         }
-        let deadline = Date().addingTimeInterval(Double(settleNanoseconds) / 1_000_000_000.0)
-        while Date() < deadline {
-            let rs = (try? await webView.evaluateJavaScript("(document.querySelector('\(selector)') || {}).readyState || 0") as? Int) ?? 0
-            if rs >= 2 {
-                try await Task.sleep(nanoseconds: 250_000_000)
-                return
-            }
-            try await Task.sleep(nanoseconds: 25_000_000)
+        try await waitUntil("poster attribute or decoded frame", timeout: timeout) {
+            let ok = try? await webView.evaluateJavaScript("""
+                (() => {
+                  const v = document.querySelector('\(selector)');
+                  return !!v && (v.hasAttribute('poster') || v.readyState >= 2);
+                })()
+                """) as? Bool
+            return ok == true
         }
+        // Let WebKit decode and composite the poster image / video frame.
+        try await Task.sleep(nanoseconds: 250_000_000)
     }
 
     private func waitForSampleColor(
@@ -304,6 +309,13 @@ final class VideoFirstFrameTests: XCTestCase {
         return last
     }
 
+    private func decodePosterDataURL(_ dataURL: String) throws -> NSBitmapImageRep {
+        let prefix = "data:image/jpeg;base64,"
+        XCTAssertTrue(dataURL.hasPrefix(prefix))
+        let data = try XCTUnwrap(Data(base64Encoded: String(dataURL.dropFirst(prefix.count))))
+        return try XCTUnwrap(NSBitmapImageRep(data: data))
+    }
+
     // MARK: - Core first-frame rendering tests
 
     func testVideoViewerShowsFirstFrameOnOpenWithoutAutoplay() async throws {
@@ -313,14 +325,14 @@ final class VideoFirstFrameTests: XCTestCase {
             firstColor: (230, 35, 35), laterColor: (30, 90, 230), splitAtSeconds: 0.8
         )
         let (browser, _) = openOffscreen(video.absoluteString)
-        try await waitForVideoPainted(in: browser.webView, selector: "#ikesu-video")
+        try await waitForVideoFirstFrame(in: browser.webView, selector: "#ikesu-video")
 
         let sample = try await sampleVideoRegionColor(
             in: browser.webView,
             selector: "#ikesu-video",
             saveShotName: "browser-video-landscape-mp4"
         )
-        XCTAssertGreaterThanOrEqual(sample.readyState, 2)
+        XCTAssertTrue(sample.hasPoster, "poster attribute should supply the first frame under preload=metadata")
         XCTAssertTrue(sample.paused, "opening a video must not autoplay")
         XCTAssertEqual(sample.currentTime, 0, accuracy: 0.01, "opening a video must stay at t=0")
         XCTAssertTrue(sample.color.isRed, "expected red first frame, got \(sample.color.description)")
@@ -342,15 +354,19 @@ final class VideoFirstFrameTests: XCTestCase {
                 fileType: .mp4, codec: .h264, withAudio: true, turned: turned,
                 firstColor: (230, 35, 35), laterColor: (30, 90, 230), splitAtSeconds: 0.5
             )
+            let dataURL = try XCTUnwrap(BrowserVideoScenes.posterDataURL(for: video), name)
+            let rep = try decodePosterDataURL(dataURL)
+            XCTAssertLessThan(rep.pixelsWide, rep.pixelsHigh, "\(name): poster must respect portrait orientation")
+
             let (browser, window) = openOffscreen(video.absoluteString)
             defer { window.close() }
-            try await waitForVideoPainted(in: browser.webView, selector: "#ikesu-video")
+            try await waitForVideoFirstFrame(in: browser.webView, selector: "#ikesu-video")
             let sample = try await sampleVideoRegionColor(
                 in: browser.webView,
                 selector: "#ikesu-video",
                 saveShotName: name == "portrait-mp4" ? "browser-video-portrait-mp4" : nil
             )
-            XCTAssertGreaterThanOrEqual(sample.readyState, 2, name)
+            XCTAssertTrue(sample.hasPoster, name)
             XCTAssertTrue(sample.paused, name)
             XCTAssertEqual(sample.currentTime, 0, accuracy: 0.01, name)
             XCTAssertLessThan(sample.videoWidth, sample.videoHeight, name)
@@ -372,9 +388,9 @@ final class VideoFirstFrameTests: XCTestCase {
             )
             let (browser, window) = openOffscreen(video.absoluteString)
             defer { window.close() }
-            try await waitForVideoPainted(in: browser.webView, selector: "#ikesu-video")
+            try await waitForVideoFirstFrame(in: browser.webView, selector: "#ikesu-video")
             let sample = try await sampleVideoRegionColor(in: browser.webView, selector: "#ikesu-video")
-            XCTAssertGreaterThanOrEqual(sample.readyState, 2, name)
+            XCTAssertTrue(sample.hasPoster, name)
             XCTAssertTrue(sample.paused, name)
             XCTAssertEqual(sample.currentTime, 0, accuracy: 0.01, name)
             XCTAssertGreaterThan(sample.videoWidth, sample.videoHeight, name)
@@ -389,12 +405,153 @@ final class VideoFirstFrameTests: XCTestCase {
             firstColor: (0, 0, 0), laterColor: (30, 220, 40), splitAtSeconds: 0.7
         )
         let (browser, _) = openOffscreen(video.absoluteString)
-        try await waitForVideoPainted(in: browser.webView, selector: "#ikesu-video")
+        try await waitForVideoFirstFrame(in: browser.webView, selector: "#ikesu-video")
         let sample = try await sampleVideoRegionColor(in: browser.webView, selector: "#ikesu-video")
-        XCTAssertGreaterThanOrEqual(sample.readyState, 2)
+        XCTAssertTrue(sample.hasPoster)
         XCTAssertTrue(sample.paused)
         XCTAssertEqual(sample.currentTime, 0, accuracy: 0.01)
         XCTAssertTrue(sample.color.isBlack, "black first frame must stay black, got \(sample.color.description)")
+    }
+
+    func testImmediateSeekShowsTargetFrameWithoutKeepingPoster() async throws {
+        let video = try await makeColorVideo(
+            width: 320, height: 180, seconds: 2.0,
+            fileType: .mp4, codec: .h264, withAudio: true,
+            firstColor: (230, 35, 35), laterColor: (30, 90, 230), splitAtSeconds: 1.0
+        )
+        let (browser, _) = openOffscreen(video.absoluteString)
+        try await waitUntil("video metadata") {
+            (try? await browser.webView.evaluateJavaScript("(document.getElementById('ikesu-video') || {}).readyState || 0") as? Int) ?? 0 >= 1
+        }
+        // Move immediately on open, before or right as the poster arrives.
+        _ = try await browser.webView.evaluateJavaScript("document.getElementById('ikesu-video').currentTime = 1.5; true")
+        try await waitUntil("immediate seek finishes") {
+            let ok = try? await browser.webView.evaluateJavaScript("(() => { const v = document.getElementById('ikesu-video'); return !v.seeking && Math.abs(v.currentTime - 1.5) < 0.2; })()") as? Bool
+            return ok == true
+        }
+        // Even if a late poster arrives, the page must ignore it.
+        _ = try await browser.webView.evaluateJavaScript("window.__ikesuSetVideoPoster('data:image/jpeg;base64,/9j/4AAQ'); true")
+        try await Task.sleep(nanoseconds: 250_000_000)
+
+        let color = try await waitForSampleColor(in: browser.webView, matching: \.isBlue)
+        let hasPoster = try await browser.webView.evaluateJavaScript("document.getElementById('ikesu-video').hasAttribute('poster')") as? Bool
+        XCTAssertEqual(hasPoster, false, "poster must be cleared and not re-applied after seeking")
+        XCTAssertTrue(color.isBlue, "seek target frame must be blue, not the red poster, got \(color.description)")
+    }
+
+    func testThreeTimesSpeedSwapAtMidpointNeverShowsFirstFramePoster() async throws {
+        // 10s video: first 1s red, remaining 9s blue.
+        let video = try await makeColorVideo(
+            width: 320, height: 180, seconds: 10.0,
+            fileType: .mp4, codec: .h264, withAudio: true,
+            firstColor: (230, 35, 35), laterColor: (30, 90, 230), splitAtSeconds: 1.0
+        )
+        let (browser, _) = openOffscreen(video.absoluteString)
+        try await waitForVideoFirstFrame(in: browser.webView, selector: "#ikesu-video")
+
+        let initial = try await sampleVideoRegionColor(in: browser.webView, selector: "#ikesu-video")
+        XCTAssertTrue(initial.hasPoster)
+        XCTAssertTrue(initial.color.isRed, "initial poster should be red, got \(initial.color.description)")
+
+        // Move to 1.5s, confirm poster is cleared, and observe that poster is
+        // never re-added across 3x (MediaSource swap) -> 1x (file src swap).
+        _ = try await browser.webView.evaluateJavaScript("""
+            (() => {
+              const v = document.getElementById('ikesu-video');
+              v.muted = true;
+              window.__posterReadded = 0;
+              new MutationObserver(() => { if (v.hasAttribute('poster')) window.__posterReadded++; })
+                .observe(v, { attributes: true, attributeFilter: ['poster'] });
+              v.currentTime = 1.5;
+              return true;
+            })()
+            """)
+        try await waitUntil("seek to 1.5s completes") {
+            let ok = try? await browser.webView.evaluateJavaScript("(() => { const v = document.getElementById('ikesu-video'); return !v.seeking && Math.abs(v.currentTime - 1.5) < 0.2; })()") as? Bool
+            return ok == true
+        }
+        let beforeSwapColor = try await waitForSampleColor(in: browser.webView, matching: \.isBlue)
+        XCTAssertTrue(beforeSwapColor.isBlue, "at 1.5s before 3x swap, got \(beforeSwapColor.description)")
+
+        // Switch to 3x (MediaSource) and verify no poster and frame stays blue.
+        _ = try await browser.webView.evaluateJavaScript("document.querySelector('.speed-btn[data-rate=\"3\"]').click(); true")
+        try await waitUntil("fast 3x MediaSource active") {
+            let ok = try? await browser.webView.evaluateJavaScript("(() => { const v = document.getElementById('ikesu-video'); return !!v.srcObject && v.readyState >= 2 && !v.seeking; })()") as? Bool
+            return ok == true
+        }
+        let at3xColor = try await waitForSampleColor(in: browser.webView, matching: \.isBlue)
+        XCTAssertTrue(at3xColor.isBlue, "at 1.5s after switching to 3x, got \(at3xColor.description)")
+        let hasPosterAt3x = try await browser.webView.evaluateJavaScript("document.getElementById('ikesu-video').hasAttribute('poster')") as? Bool
+        XCTAssertEqual(hasPosterAt3x, false)
+
+        // Switch back to 1x (file src swap) and verify no poster and frame stays blue.
+        _ = try await browser.webView.evaluateJavaScript("document.querySelector('.speed-btn[data-rate=\"1\"]').click(); true")
+        try await waitUntil("ordinary 1x file src active") {
+            let ok = try? await browser.webView.evaluateJavaScript("(() => { const v = document.getElementById('ikesu-video'); return !v.srcObject && v.readyState >= 2 && !v.seeking; })()") as? Bool
+            return ok == true
+        }
+        let backAt1xColor = try await waitForSampleColor(in: browser.webView, matching: \.isBlue)
+        XCTAssertTrue(backAt1xColor.isBlue, "at 1.5s after returning to 1x, got \(backAt1xColor.description)")
+        let hasPosterAt1x = try await browser.webView.evaluateJavaScript("document.getElementById('ikesu-video').hasAttribute('poster')") as? Bool
+        let readded = try await browser.webView.evaluateJavaScript("window.__posterReadded") as? Int
+        XCTAssertEqual(hasPosterAt1x, false)
+        XCTAssertEqual(readded, 0, "poster must never be re-attached during speed swaps")
+    }
+
+    func testRapidSwitchBetweenTwoVideosNeverShowsPreviousPoster() async throws {
+        let videoA = try await makeColorVideo(
+            width: 320, height: 180, seconds: 1.0,
+            firstColor: (30, 220, 40), laterColor: nil
+        )
+        let videoB = try await makeColorVideo(
+            width: 320, height: 180, seconds: 1.0,
+            firstColor: (30, 90, 230), laterColor: nil
+        )
+        let (browser, _) = openOffscreen(videoA.absoluteString)
+        // Immediately switch to video B before video A finishes extracting its poster.
+        browser.loadURLString(videoB.absoluteString, persistToWorkspace: false)
+
+        try await waitUntil("video B loaded with poster", timeout: 6.0) {
+            let ok = try? await browser.webView.evaluateJavaScript("""
+                (() => {
+                  const v = document.getElementById('ikesu-video');
+                  return !!v && v.getAttribute('src') === '\(videoB.absoluteString)' && v.hasAttribute('poster');
+                })()
+                """) as? Bool
+            return ok == true
+        }
+        // Wait briefly to make sure any delayed background task for video A does not overwrite video B.
+        try await Task.sleep(nanoseconds: 500_000_000)
+        let color = try await waitForSampleColor(in: browser.webView, matching: \.isBlue)
+        XCTAssertTrue(color.isBlue, "second video must show its own blue poster, not the previous green one, got \(color.description)")
+        XCTAssertFalse(color.isGreen)
+    }
+
+    func testPosterSizingAndUnreadableVideoFallback() async throws {
+        // 2000x1000 video must be scaled down so its longer edge is at most 1600px.
+        let big = try await makeColorVideo(
+            width: 2000, height: 1000, seconds: 0.2,
+            withAudio: false, firstColor: (230, 35, 35), laterColor: nil
+        )
+        let dataURL = try XCTUnwrap(BrowserVideoScenes.posterDataURL(for: big))
+        let rep = try decodePosterDataURL(dataURL)
+        XCTAssertLessThanOrEqual(max(rep.pixelsWide, rep.pixelsHigh), 1600)
+        XCTAssertGreaterThan(rep.pixelsWide, rep.pixelsHigh)
+
+        // An unreadable/corrupt video returns nil without throwing or breaking viewer load.
+        let broken = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ikesu-vff-broken-\(UUID().uuidString).mp4")
+        try Data("not a valid video".utf8).write(to: broken)
+        addTeardownBlock { try? FileManager.default.removeItem(at: broken) }
+        XCTAssertNil(BrowserVideoScenes.posterDataURL(for: broken))
+
+        let (browser, _) = openOffscreen(broken.absoluteString)
+        try await waitUntil("viewer page loads for unreadable video") {
+            (try? await browser.webView.evaluateJavaScript("!!document.getElementById('ikesu-video')") as? Bool) == true
+        }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let hasPoster = try await browser.webView.evaluateJavaScript("document.getElementById('ikesu-video').hasAttribute('poster')") as? Bool
+        XCTAssertEqual(hasPoster, false)
     }
 
     // Plays, pauses, seeks across scenes, uses thumbnails, and replays from end.
@@ -405,12 +562,13 @@ final class VideoFirstFrameTests: XCTestCase {
             firstColor: (230, 35, 35), laterColor: (30, 90, 230), splitAtSeconds: 1.0
         )
         let (browser, _) = openOffscreen(video.absoluteString)
-        try await waitForVideoPainted(in: browser.webView, selector: "#ikesu-video")
+        try await waitForVideoFirstFrame(in: browser.webView, selector: "#ikesu-video")
 
         let initial = try await sampleVideoRegionColor(in: browser.webView, selector: "#ikesu-video")
+        XCTAssertTrue(initial.hasPoster)
         XCTAssertTrue(initial.color.isRed, "initial frame should be red, got \(initial.color.description)")
 
-        // Play and verify time advances, then pause and verify it stops.
+        // Play and verify time advances, poster clears on playing, then pause stops it.
         _ = try await browser.webView.evaluateJavaScript("""
             (() => { const v = document.getElementById('ikesu-video'); v.muted = true; v.play(); return true; })()
             """)
@@ -418,6 +576,9 @@ final class VideoFirstFrameTests: XCTestCase {
             let t = (try? await browser.webView.evaluateJavaScript("document.getElementById('ikesu-video').currentTime") as? Double) ?? 0
             return t > 0.2
         }
+        let hasPosterWhilePlaying = try await browser.webView.evaluateJavaScript("document.getElementById('ikesu-video').hasAttribute('poster')") as? Bool
+        XCTAssertEqual(hasPosterWhilePlaying, false, "poster must clear once playback starts")
+
         _ = try await browser.webView.evaluateJavaScript("document.getElementById('ikesu-video').pause(); true")
         let rawPausedAt = try await browser.webView.evaluateJavaScript("document.getElementById('ikesu-video').currentTime")
         let pausedAt = try XCTUnwrap(rawPausedAt as? Double)
@@ -435,8 +596,9 @@ final class VideoFirstFrameTests: XCTestCase {
         let seekedColor = try await waitForSampleColor(in: browser.webView, matching: \.isBlue)
         XCTAssertTrue(seekedColor.isBlue, "after seeking to blue half, got \(seekedColor.description)")
 
-        // Scene thumbnails load and clicking them moves playback and active highlight.
-        try await waitUntil("scene thumbnails populated", timeout: 10.0) {
+        // Scene thumbnails load on a .utility queue via ffmpeg, which can take
+        // longer under heavy host load; still require all thumbnails and clicks.
+        try await waitUntil("scene thumbnails populated", timeout: 30.0) {
             let n = (try? await browser.webView.evaluateJavaScript("document.querySelectorAll('.thumb-btn').length") as? Int) ?? 0
             return n >= 2
         }
@@ -478,7 +640,7 @@ final class VideoFirstFrameTests: XCTestCase {
         _ = try await browser.webView.evaluateJavaScript("document.getElementById('ikesu-video').pause(); true")
     }
 
-    func testDialogWebVideoShowsFirstFrameOnOpen() async throws {
+    func testDialogWebVideoShowsFirstFrameAndSeeks() async throws {
         let dummyURL = URL(fileURLWithPath: "/tmp/demo.webm")
         let html = webVideoDocument(dummyURL)
         XCTAssertTrue(html.contains("preload=\"auto\""), "webVideoDocument must preload first frame")
@@ -494,6 +656,8 @@ final class VideoFirstFrameTests: XCTestCase {
         proc.arguments = [
             "-y", "-hide_banner", "-loglevel", "error",
             "-f", "lavfi", "-i", "color=c=#e62323:s=320x180:d=1:r=30",
+            "-f", "lavfi", "-i", "color=c=#1e5ae6:s=320x180:d=1:r=30",
+            "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0[v]", "-map", "[v]",
             "-c:v", "libvpx", "-b:v", "400k", webmURL.path
         ]
         try proc.run()
@@ -514,11 +678,23 @@ final class VideoFirstFrameTests: XCTestCase {
         win.layoutIfNeeded()
         addTeardownBlock { @MainActor in win.close() }
         wv.loadFileURL(tmpHTML, allowingReadAccessTo: URL(fileURLWithPath: "/"))
-        try await waitForVideoPainted(in: wv, selector: "video")
+        try await waitForVideoFirstFrame(in: wv, selector: "video")
         let s = try await sampleVideoRegionColor(in: wv, selector: "video", saveShotName: "dialog-webm")
         XCTAssertGreaterThanOrEqual(s.readyState, 2)
         XCTAssertTrue(s.paused)
         XCTAssertEqual(s.currentTime, 0, accuracy: 0.01)
         XCTAssertTrue(s.color.isRed, "dialog webm first frame should be red, got \(s.color.description)")
+
+        // Confirm play, pause, and repeated seeks complete with seeked events.
+        _ = try await wv.evaluateJavaScript("(() => { const v = document.querySelector('video'); v.muted = true; v.play(); return true; })()")
+        try await waitUntil("webm plays past 0.2s") {
+            ((try? await wv.evaluateJavaScript("document.querySelector('video').currentTime") as? Double) ?? 0) > 0.2
+        }
+        _ = try await wv.evaluateJavaScript("document.querySelector('video').pause(); true")
+        for target in [1.5, 0.3, 1.2] {
+            let js = "const v = document.querySelector('video'); return await new Promise(resolve => { const timer = setTimeout(() => resolve('timeout'), 3000); v.addEventListener('seeked', () => { clearTimeout(timer); resolve('ok'); }, { once: true }); v.currentTime = target; });"
+            let ok = try await wv.callAsyncJavaScript(js, arguments: ["target": target], contentWorld: .page) as? String
+            XCTAssertEqual(ok, "ok", "webm seek to \(target) must finish with seeked")
+        }
     }
 }

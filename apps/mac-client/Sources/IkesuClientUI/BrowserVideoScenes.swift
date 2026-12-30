@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 
 /// The browser consumes JPEGs directly. Keep the original per-frame scene metric,
@@ -13,6 +14,78 @@ enum BrowserVideoScenes {
         cache.totalCostLimit = 16 * 1024 * 1024
         return cache
     }()
+
+    private static let posterCache: NSCache<NSString, NSString> = {
+        let cache = NSCache<NSString, NSString>()
+        cache.totalCostLimit = 16 * 1024 * 1024
+        return cache
+    }()
+
+    /// Returns a JPEG data URL of the first frame (at t=0, orientation-applied,
+    /// max 1600px on the longer side), or nil if the video cannot be decoded.
+    static func posterDataURL(for url: URL) -> String? {
+        let key = cacheKey(url)
+        if let key, let cached = posterCache.object(forKey: key) {
+            return cached as String
+        }
+        guard let jpeg = extractFirstFrameJPEG(url) else { return nil }
+        let dataURL = "data:image/jpeg;base64," + jpeg.base64EncodedString()
+        if let key, key == cacheKey(url) {
+            posterCache.setObject(dataURL as NSString, forKey: key, cost: dataURL.utf8.count)
+        }
+        return dataURL
+    }
+
+    private static func extractFirstFrameJPEG(_ url: URL) -> Data? {
+        let asset = AVURLAsset(url: url)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 1600, height: 1600)
+        generator.requestedTimeToleranceBefore = .zero
+        // Prefer the exact frame at t=0; fall back to the first available frame
+        // within 0.5s only when t=0 itself fails (not on timeout).
+        let exact = generateImage(with: generator, toleranceAfter: .zero)
+        let cg: CGImage?
+        switch exact {
+        case .image(let image):
+            cg = image
+        case .timedOut:
+            cg = nil
+        case .failed:
+            if case .image(let fallback) = generateImage(with: generator, toleranceAfter: CMTime(seconds: 0.5, preferredTimescale: 600)) {
+                cg = fallback
+            } else {
+                cg = nil
+            }
+        }
+        guard let cg else { return nil }
+        return NSBitmapImageRep(cgImage: cg).representation(using: .jpeg, properties: [.compressionFactor: 0.85])
+    }
+
+    private enum PosterGenerationResult {
+        case image(CGImage)
+        case failed
+        case timedOut
+    }
+
+    private static func generateImage(with generator: AVAssetImageGenerator, toleranceAfter: CMTime) -> PosterGenerationResult {
+        final class ImageBox: @unchecked Sendable {
+            var image: CGImage?
+        }
+        generator.requestedTimeToleranceAfter = toleranceAfter
+        let box = ImageBox()
+        let done = DispatchSemaphore(value: 0)
+        generator.generateCGImageAsynchronously(for: .zero) { image, _, _ in
+            box.image = image
+            done.signal()
+        }
+        if done.wait(timeout: .now() + 5) != .success {
+            generator.cancelAllCGImageGeneration()
+            return .timedOut
+        }
+        if let image = box.image { return .image(image) }
+        return .failed
+    }
 
     static func payload(for url: URL) -> String {
         let key = cacheKey(url)
