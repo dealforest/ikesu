@@ -182,6 +182,32 @@ import IkesuCore
         XCTAssertFalse(app.ui.showMachines || app.ui.addingMachine, "設定を開いたら、どちらも閉じる")
     }
 
+    /// 「接続情報で追加」の段は、「PC を追加」の中だけにある。「PC を追加」が閉じる道のどれでも一緒に消え、次に開いた時へ持ち越さない
+    func testManualPageLivesOnlyInsideAddMachine() async throws {
+        let (app, _, _, _) = try await twoPCs()
+        app.setManualAddShown(true)
+        XCTAssertFalse(app.ui.addingManually, "「PC を追加」を出していない時は、出さない")
+        let closes: [(String, () -> Void)] = [
+            ("戻る", { app.closeAddMachine() }),
+            ("一覧ごと閉じる", { app.setMachineListShown(false) }),
+            ("設定を開く", { app.openSettings() }),
+        ]
+        for (label, close) in closes {
+            app.openAddMachine()
+            XCTAssertFalse(app.ui.addingManually, "\(label): 開いた時は1つ目の段")
+            app.setManualAddShown(true)
+            XCTAssertTrue(app.ui.addingManually, label)
+            close()
+            XCTAssertFalse(app.ui.addingManually, label)
+        }
+        app.openAddMachine()
+        app.setManualAddShown(true)
+        app.coordinator.sweep(.all)
+        XCTAssertTrue(app.ui.addingManually, "裏へ回っても残す（接続情報を取りに、別のアプリへ行く）")
+        app.setManualAddShown(false)
+        XCTAssertTrue(app.ui.addingMachine, "1段だけ戻る")
+    }
+
     /// 狭い幅の判断待ちのパネル（シート）を開いていても、「PC を追加」が前に出る（シートは1つだけ）
     func testAddMachineClosesTheNarrowPanel() async throws {
         let (app, _, _, _) = try await twoPCs()

@@ -441,6 +441,8 @@ import IkesuLink
     }
     /// 「PC を追加」から一覧へ戻る（戻るボタン・接続情報での追加が済んだ時）。一覧は開いたまま
     public func closeAddMachine() { ui.addingMachine = false }
+    /// 「PC を追加」の次の段（接続情報で追加）の出し入れ。「PC を追加」を出していない時は、出さない
+    public func setManualAddShown(_ on: Bool) { ui.addingManually = on && ui.addingMachine }
 
     /// 帯の PC 名の長押し（と、支援機能の「PC を切り替える」）。PC が2台以上で、ほかに何も出ていない時だけ小さな一覧を出す。1台・0台の時は、短く押した時と同じ（一覧を開く）
     public func openMachinePopup() {
