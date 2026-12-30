@@ -10,6 +10,7 @@ import IkesuLink
 @MainActor final class ScreenSheetSchemeTests: XCTestCase {
     private var app: AppModel!
     private var world: World!
+    private var link: FakeLink!
     private var models: ScreenModels!
     private var window: UIWindow!
 
@@ -17,7 +18,7 @@ import IkesuLink
         let (a, w) = startedApp()
         app = a
         world = w
-        _ = try await addOperableWithScreen(app, w, "a", terminal: FakeTerminal(w.rec))
+        link = try await addOperableWithScreen(app, w, "a", terminal: FakeTerminal(w.rec))
         models = ScreenModels(app: app)
     }
 
@@ -25,16 +26,18 @@ import IkesuLink
         window?.isHidden = true
         window = nil
         models = nil
+        link = nil
         world = nil
         app = nil
     }
 
-    private func mountScreen() throws {
+    private func mountScreen(compact: Bool = false) throws {
         let m = models!
         let screen = ScreenView(app: app, screen: m.screen, keys: m.keys, input: m.input, native: m.native,
                                 files: m.files, panel: m.panel, viewer: m.viewer, voice: m.voice,
                                 touch: m.touch, settings: m.settings, pairing: m.pairing, models: m)
-        window = try mountForTest(screen.background(DarkChrome()))
+        window = compact ? try mountForTest(screen.environment(\.horizontalSizeClass, .compact).background(DarkChrome()))
+            : try mountForTest(screen.background(DarkChrome()))
     }
 
     private func mark(_ id: String, in view: UIView) -> String? {
@@ -87,6 +90,61 @@ import IkesuLink
             let column = await value(of: "mark.screen.column.scheme", expecting: "dark")
             XCTAssertEqual(column, "dark", "\(name): 閉じた後も、列は暗い")
         }
+    }
+
+    /// PC から届いたメニュー・長押しのメニュー・📎 も、同じく暗い
+    func testMenusAndAttachStayDark() async throws {
+        try mountScreen()
+        window.overrideUserInterfaceStyle = .light
+        try await waitFor { self.link.sent.filter { $0["type"]?.stringValue == "screen_open" }.count >= 2 }
+        link.emit(.message(jmsg("screen_opened", ["screen": .int(2)])))
+        try await waitFor { self.app.screen.screenId == 2 }
+        let row = #"{"label":"閉じる項目","detail":"","separator":false,"disabled":false,"status":""}"#
+        let sheets: [(String, () -> Void, () -> Void)] = [
+            ("メニュー", { self.signal(#"{"kind":"menu","title":"spaces","sel":0,"filterable":false,"items":[\#(row)]}"#) },
+             { self.signal(#"{"kind":"none"}"#) }),
+            ("長押し", { self.models.touch.longPress(col: 1, row: 1) }, { self.models.touch.dismissMenu() }),
+            ("写真・ファイル", { self.models.onAttachment?() }, {}),
+        ]
+        for (name, open, close) in sheets {
+            open()
+            let shown = await value(of: "mark.sheet.scheme", expecting: "dark")
+            XCTAssertEqual(shown, "dark", "\(name): 窓が明るくても暗い")
+            close()
+            guard name != "写真・ファイル" else { break }   // 閉じる口は画面の中のボタンだけ。最後に見て、窓ごと片付ける
+            let closed = await gone("mark.sheet.scheme")
+            XCTAssertTrue(closed, "\(name): 閉じた")
+        }
+    }
+
+    /// 判断待ちのパネルのシート（狭い幅）は、OS に従う。前に暗いシートを出した後でも同じ
+    func testDecisionsSheetFollowsTheWindow() async throws {
+        try mountScreen(compact: true)
+        window.overrideUserInterfaceStyle = .light
+        try await waitFor { self.app.ui.compactWidth }
+        app.setMachineListShown(true)
+        let list = await value(of: "mark.sheet.scheme", expecting: "dark")
+        XCTAssertEqual(list, "dark", "前提: PC の一覧は暗い")
+        app.setMachineListShown(false)
+        let closed = await gone("mark.sheet.scheme")
+        XCTAssertTrue(closed)
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            window.overrideUserInterfaceStyle = style
+            app.setDecisionsShown(true, byUser: true)
+            let found = await testMarkAppears("mark.decisions.panel", in: window)
+            let panel = try XCTUnwrap(found, "前提: パネルのシートが出る")
+            try await waitFor { panel.traitCollection.userInterfaceStyle == style }
+            XCTAssertEqual(panel.traitCollection.userInterfaceStyle, style, "パネルの見え方が OS（窓）に従わない")
+            app.setDecisionsShown(false)
+            let gonePanel = await gone("mark.decisions.panel")
+            XCTAssertTrue(gonePanel, "閉じた")
+        }
+    }
+
+    /// PC の合図（画面の番号 2 の、ikesu-ui の OSC）
+    private func signal(_ json: String) {
+        let bytes = Data([0x1B]) + Data("]7767;ikesu-ui;".utf8) + Data(Data(json.utf8).base64EncodedString().utf8) + Data([0x07])
+        link.emit(.message(jmsg("screen_data", ["screen": .int(2), "data": .string(bytes.base64EncodedString())])))
     }
 
     /// 開いたまま OS の明暗が替わっても、シートは暗いまま

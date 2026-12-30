@@ -64,7 +64,8 @@ final class AppSourceRulesTests: XCTestCase {
     func testDarkStyleIsSetOnlyInDarkChrome() throws {
         let counts = try countsPerFile(["overrideUserInterfaceStyle", "preferredColorScheme", "UIUserInterfaceStyle"])
         XCTAssertEqual(counts, ["Adapters/DarkChrome.swift": 2], "暗い配色を固定している所（ファイルごとの数）")
-        XCTAssertEqual(Set(try countsPerFile(["DarkSheet()"]).keys), ["Views/Screen/ScreenView.swift", "Views/Screen/ScreenView+Sheets.swift"], "暗くするシートは、ScreenView が出す物だけ")
+        XCTAssertEqual(try countsPerFile(["DarkSheet()"]), ["Views/Screen/ScreenView.swift": 1, "Views/Screen/ScreenView+Sheets.swift": 2],
+                       "暗くするシートは、設定・📎・短いシートの3つだけ（判断待ちのパネルとビューアには付けない）")
     }
 
     /// スクロールでキーボードを閉じる決まりは、共通の修飾（KeyboardWatch.swift）が1か所で決める。直書きは、コメントの欄（TextEditor）だけ（送った時に閉じない）
