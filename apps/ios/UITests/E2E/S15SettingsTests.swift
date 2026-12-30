@@ -27,37 +27,33 @@ final class S15SettingsTests: E2ECase {
         openDecision(app, title: "S15 A の見出し", marker: "ikesu-s15-a")
         closePanel(app)
 
-        // 2: 設定を開き、B を左へはじいて「外す」→「やめる」（何も変わらない）→もう一度はじいて「外す」→「外す」（一覧から消える）
-        openSettings(app)
-        let rowB = app.descendants(matching: .any)["settings.machine.B"]
-        scrollInto(rowB, app)
-        let swipeB = revealSwipeDelete(app, row: settingsRowCell(app, "B"), swipeID: "settings.swipeDelete.B")
-        XCTAssertTrue(swipeB.isHittable, "はじきで「外す」（settings.swipeDelete.B）が出ない")
+        // 2: PC の一覧で、B を左へはじいて「外す」→「やめる」（何も変わらない）→もう一度はじいて「外す」→「外す」（一覧から消える）
+        openMachineList(app)
+        let rowB = app.descendants(matching: .any)["screen.machine.B"]
+        let swipeB = revealSwipeDelete(app, row: machineRowCell(app, "B"), swipeID: "screen.machine.swipeDelete.B")
+        XCTAssertTrue(swipeB.isHittable, "はじきで「外す」（screen.machine.swipeDelete.B）が出ない")
         swipeB.tap()
         XCTAssertTrue(app.alerts.staticTexts["B を外しますか？"].firstMatch.waitForExistence(timeout: 10), "「B を外しますか？」の確認が出ない")
         app.alerts.buttons["やめる"].firstMatch.tap()
         XCTAssertTrue(waitUntil(within: 10) { !app.alerts.firstMatch.exists }, "「やめる」で確認が閉じない")
-        XCTAssertTrue(app.descendants(matching: .any)["settings.machine.B"].exists, "「やめる」で B が消えた")
+        XCTAssertTrue(rowB.exists, "「やめる」で B が消えた")
         closeSwipe(app)   // はじきを閉じてから、もう一度はじく
-        let swipeB2 = revealSwipeDelete(app, row: settingsRowCell(app, "B"), swipeID: "settings.swipeDelete.B")
+        let swipeB2 = revealSwipeDelete(app, row: machineRowCell(app, "B"), swipeID: "screen.machine.swipeDelete.B")
         XCTAssertTrue(swipeB2.isHittable, "もう一度のはじきで「外す」が出ない")
         swipeB2.tap()
         XCTAssertTrue(app.alerts.staticTexts["B を外しますか？"].firstMatch.waitForExistence(timeout: 10), "2回目の確認が出ない")
         app.alerts.buttons["外す"].firstMatch.tap()
-        let rowA = app.descendants(matching: .any)["settings.machine.A"]
-        XCTAssertTrue(waitUntil(within: 10) { rowA.exists && !app.descendants(matching: .any)["settings.machine.B"].exists },
-                      "「外す」で B が設定の一覧から消えない")
-
-        // 3: 設定を閉じて、切り替えの一覧を見る（A がある・B が無い）→ 閉じる
-        closeSettings(app)
-        let machine = app.descendants(matching: .any)["screen.machine"]
-        XCTAssertTrue(waitUntil(within: 10) { machine.exists && machine.isHittable }, "PC 名（screen.machine）が押せない")
-        machine.tap()
         let machineA = app.descendants(matching: .any)["screen.machine.A"]
-        XCTAssertTrue(waitHittable(machineA, timeout: 10), "切り替えの一覧に A が無い")
-        XCTAssertFalse(app.descendants(matching: .any)["screen.machine.B"].exists, "設定から外した B が、切り替えの一覧に残っている")
-        app.descendants(matching: .any)["screen.machines.close"].tap()
-        XCTAssertTrue(waitUntil(within: 10) { machine.isHittable }, "切り替えの一覧が閉じない")
+        XCTAssertTrue(waitUntil(within: 10) { machineA.exists && !rowB.exists }, "「外す」で B が PC の一覧から消えない")
+        closeMachineSheet(app)
+
+        // 3: 設定の「登録した PC の指紋」にも、A だけが残る
+        openSettings(app)
+        openFingerprints(app)
+        XCTAssertTrue(app.descendants(matching: .any)["settings.machine.A"].waitForExistence(timeout: 10), "指紋の一覧に A が無い")
+        XCTAssertFalse(app.descendants(matching: .any)["settings.machine.B"].exists, "外した B が、指紋の一覧に残っている")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        closeSettings(app)
 
         // 5: パネルを開き、A の見出しを見る（1台を外した時に、残った PC の見出しは消えない）
         openDecision(app, title: "S15 A の見出し", marker: "ikesu-s15-a")
@@ -97,35 +93,20 @@ final class S15SettingsTests: E2ECase {
         // 7: 認証を wait に替え、パネルを閉じ、設定で鍵を作り直す（鍵の1行が変わる）
         try f.setBiometry(.wait)
         closePanel(app)
-        openSettings(app)
-        let deviceLine = app.descendants(matching: .any)["settings.deviceLine"]
-        XCTAssertTrue(waitHittable(deviceLine, timeout: 10), "鍵の1行（settings.deviceLine）が無い")
-        let keyBefore = deviceLine.label
-        let regen = app.descendants(matching: .any)["settings.regenerateKey"]
+        let keyBefore = deviceKeyLine(app)
         let logBefore = biometryLineCount(f)   // 押す前に数える（押した直後の自動の認証を見逃さないため）
-        XCTAssertTrue(scrollIntoView(regen, in: app), "「鍵を作り直す」が見えない")
-        regen.tap()
-        let question = app.alerts.staticTexts["この端末の鍵を作り直しますか？"].firstMatch
-        XCTAssertTrue(question.waitForExistence(timeout: 10), "「この端末の鍵を作り直しますか？」の確認が出ない")
-        app.alerts.buttons["やめる"].firstMatch.tap()
-        XCTAssertTrue(waitUntil(within: 10) { !app.alerts.firstMatch.exists }, "「やめる」で確認が閉じない")
-        XCTAssertTrue(scrollIntoView(deviceLine, in: app, upFirst: true), "鍵の1行が見えない")
-        XCTAssertEqual(deviceLine.label, keyBefore, "「やめる」で、鍵の1行が変わった")
-        XCTAssertTrue(scrollIntoView(regen, in: app), "「鍵を作り直す」が見えない")
-        regen.tap()
-        XCTAssertTrue(question.waitForExistence(timeout: 10), "2回目の確認が出ない")
-        app.alerts.buttons["作り直す"].firstMatch.tap()
-        XCTAssertTrue(waitUntil(within: 10) { !app.alerts.firstMatch.exists }, "「作り直す」で確認が閉じない")
-        XCTAssertTrue(scrollIntoView(deviceLine, in: app, upFirst: true), "鍵の1行が見えない")
-        XCTAssertTrue(waitUntil(within: 15) { deviceLine.exists && deviceLine.label != keyBefore }, "鍵を作り直しても、鍵の1行が変わらない")
+        askRegenerate(app, answer: "やめる")
+        XCTAssertEqual(deviceKeyLine(app), keyBefore, "「やめる」で、鍵の1行が変わった")
+        askRegenerate(app, answer: "作り直す")
 
-        // 8: 設定を閉じ、つなぎ直すのを待つ（つなぎ直した印 = 鍵がかかった文とボタン）。自動では認証が出ない
-        closeSettings(app)
+        // 8: 設定を閉じた後、つなぎ直すのを待つ（つなぎ直した印 = 鍵がかかった文とボタン）。自動では認証が出ない
         let statusAction = app.descendants(matching: .any)["screen.statusAction"]
         let keyText = app.descendants(matching: .any)["screen.status"]
         XCTAssertTrue(waitLabel(keyText, contains: "顔・指紋で開くと出ます", timeout: 30), "つなぎ直した印の文（鍵がかかった文）が出ない: \(keyText.exists ? keyText.label : "（無い）")")
         XCTAssertTrue(waitLabel(statusAction, equals: "顔・指紋で開く", timeout: 10), "つなぎ直した後のボタンの題が「顔・指紋で開く」でない: \(statusAction.exists ? statusAction.label : "（無い）")")
         XCTAssertEqual(biometryLineCount(f), logBefore, "鍵を作り直した後、つなぎ直した時に自動で認証が出た")
+
+        XCTAssertNotEqual(deviceKeyLine(app), keyBefore, "鍵を作り直しても、鍵の1行が変わらない")
 
         // 9: ベルを押す（ここで1回だけ認証が始まり、wait で止まる）
         openDecisionsListOnly(app)
@@ -212,6 +193,33 @@ final class S15SettingsTests: E2ECase {
         XCTAssertTrue(waitHittable(app.descendants(matching: .any)["settings.close"], timeout: 10), "設定が開かない")
     }
 
+    /// 設定の「鍵を作り直す」を押して、確認に answer で答え、設定を閉じる
+    private func askRegenerate(_ app: XCUIApplication, answer: String) {
+        openSettings(app)
+        let regen = app.descendants(matching: .any)["settings.regenerateKey"]
+        XCTAssertTrue(scrollIntoView(regen, in: app), "「鍵を作り直す」が見えない")
+        regen.tap()
+        XCTAssertTrue(app.alerts.staticTexts["この端末の鍵を作り直しますか？"].firstMatch.waitForExistence(timeout: 10), "「この端末の鍵を作り直しますか？」の確認が出ない")
+        app.alerts.buttons[answer].firstMatch.tap()
+        XCTAssertTrue(waitUntil(within: 10) { !app.alerts.firstMatch.exists }, "「\(answer)」で確認が閉じない")
+        closeSettings(app)
+    }
+
+    /// 「接続情報で追加」のページで、この端末の鍵の1行を読んで、一覧ごと閉じる
+    private func deviceKeyLine(_ app: XCUIApplication) -> String {
+        openManualAdd(app)
+        let line = app.descendants(matching: .any)["settings.deviceLine"].label
+        closeMachineSheet(app)
+        return line
+    }
+
+    /// 設定の「登録した PC の指紋」の段へ進む
+    private func openFingerprints(_ app: XCUIApplication) {
+        let link = app.descendants(matching: .any)["settings.fingerprintsLink"]
+        XCTAssertTrue(scrollIntoView(link, in: app), "「登録した PC の指紋」（settings.fingerprintsLink）が押せない")
+        link.tap()
+    }
+
     /// 設定を閉じる（閉じ終わるまで待つ）
     private func closeSettings(_ app: XCUIApplication) {
         let close = app.descendants(matching: .any)["settings.close"]
@@ -220,7 +228,7 @@ final class S15SettingsTests: E2ECase {
         XCTAssertTrue(close.waitForNonExistence(timeout: 10), "設定が閉じない")
     }
 
-    /// PC を1台だけ登録して、はじき（行の文・全幅・はじきの「外す」）の確かめ。全幅では消えず、確認を通って初めて消える
+    /// PC を1台だけ登録して、PC の一覧のはじきの確かめ。全幅では消えず、確認を通って初めて消える。設定の「閉じる」の読み上げの名前も見る
     func testS15SwipeRemoveAsksFirst() throws {
         let f = fixtures
         try f.resetHost()
@@ -229,15 +237,12 @@ final class S15SettingsTests: E2ECase {
         try f.registerA(app: app)
         openSettings(app)
         XCTAssertEqual(app.descendants(matching: .any)["settings.close"].label, "閉じる", "閉じるの読み上げの名前が「閉じる」でない")
-        let rowA = app.descendants(matching: .any)["settings.machine.A"]
-        scrollInto(rowA, app)
-        // 普通の大きさ: 行に「外す」のボタンは無い（外すのは、はじいた時に出る「外す」だけ）
-        XCTAssertFalse(app.descendants(matching: .any)["settings.delete.A"].exists, "行に「外す」のボタン（settings.delete.A）が残っている")
-        // 行の文を触っても、確認は出ない
-        rowA.tap()
-        XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 3), "PC の名前を触っただけで、外すの確認が出た")
-        // 全幅のはじき（行の右端から左端まで。画面の端は使わない: iPad では、設定が真ん中に小さく出て、画面の端は行の外）。確認は出ず、行も残る
-        let cell = app.cells.containing(.any, identifier: "settings.machine.A").firstMatch
+        closeSettings(app)
+        openMachineList(app)
+        let rowA = app.descendants(matching: .any)["screen.machine.A"]
+        XCTAssertTrue(waitHittable(rowA, timeout: 10), "PC の一覧に A が出ない")
+        // 全幅のはじき（行の右端から左端まで。画面の端は使わない: iPad では、一覧が真ん中に小さく出て、画面の端は行の外）。確認は出ず、行も残る
+        let cell = machineRowCell(app, "A")
         func swipeWholeRow() {
             cell.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
                 .press(forDuration: 0.1, thenDragTo: cell.coordinate(withNormalizedOffset: CGVector(dx: 0.0, dy: 0.5)))
@@ -247,8 +252,8 @@ final class S15SettingsTests: E2ECase {
         XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 3), "全幅のはじきで、外すの確認が出た")
         XCTAssertTrue(rowA.exists, "全幅のはじきで、A が一覧から消えた")
         // はじきで出た「外す」→ 確認 →「やめる」で、A は残る
-        let swipeA = app.descendants(matching: .any)["settings.swipeDelete.A"]
-        XCTAssertTrue(waitHittable(swipeA, timeout: 10), "はじきで「外す」（settings.swipeDelete.A）が出ない")
+        let swipeA = app.descendants(matching: .any)["screen.machine.swipeDelete.A"]
+        XCTAssertTrue(waitHittable(swipeA, timeout: 10), "はじきで「外す」（screen.machine.swipeDelete.A）が出ない")
         XCTAssertGreaterThanOrEqual(swipeA.frame.width, 44, "はじきの「外す」の幅が 44pt より小さい")
         XCTAssertGreaterThanOrEqual(swipeA.frame.height, 44, "はじきの「外す」の高さが 44pt より小さい")
         swipeA.tap()
@@ -256,18 +261,19 @@ final class S15SettingsTests: E2ECase {
         app.alerts.buttons["やめる"].firstMatch.tap()
         XCTAssertTrue(waitUntil(within: 10) { !app.alerts.firstMatch.exists }, "「やめる」で確認が閉じない")
         XCTAssertTrue(rowA.exists, "「やめる」で A が消えた")
-        // もう一度はじき → 「外す」→ 確認の「外す」で、A が一覧から消える
-        rowA.tap()
+        // もう一度はじき → 「外す」→ 確認の「外す」で、A が一覧から消え、「PC を追加」の行は残る
+        closeSwipe(app)   // 一覧の行は、押すと一覧を閉じるので、はじきを閉じるのに行は押さない
         swipeWholeRow()
         XCTAssertTrue(waitHittable(swipeA, timeout: 10), "もう一度のはじきで「外す」が出ない")
         swipeA.tap()
         XCTAssertTrue(app.alerts.staticTexts["A を外しますか？"].firstMatch.waitForExistence(timeout: 10), "2回目の確認が出ない")
         app.alerts.buttons["外す"].firstMatch.tap()
-        XCTAssertTrue(waitUntil(within: 10) { !app.descendants(matching: .any)["settings.machine.A"].exists },
-                      "確認の「外す」で、A が設定の一覧から消えない")
+        XCTAssertTrue(waitUntil(within: 10) { !rowA.exists }, "確認の「外す」で、A が PC の一覧から消えない")
+        XCTAssertTrue(app.staticTexts["まだ登録した PC はありません。"].waitForExistence(timeout: 10), "0台の1行が出ない")
+        XCTAssertTrue(waitHittable(app.descendants(matching: .any)["screen.machines.add"], timeout: 10), "0台の一覧に「PC を追加」が無い")
     }
 
-    /// 文字が大きい時は、「外す」は指紋の下に置き、指紋は全部読める（前の行の文を狭めない）
+    /// 文字が大きい時も、指紋は全部読め（設定の「登録した PC の指紋」）、PC の一覧のはじきの「外す」から確認まで行ける
     func testS15RowLayoutAtLargeText() throws {
         let f = fixtures
         try f.resetHost()
@@ -280,13 +286,15 @@ final class S15SettingsTests: E2ECase {
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
         app.launch()
         openSettings(app)
-        let rowA = app.descendants(matching: .any)["settings.machine.A"]
-        scrollInto(rowA, app)
+        openFingerprints(app)
         let fingerprintA = app.descendants(matching: .any)["settings.machine.fingerprint.A"]
+        XCTAssertTrue(waitHittable(fingerprintA, timeout: 10), "指紋の一覧に A の指紋が出ない")
         XCTAssertEqual(fingerprintA.label.filter { $0 == ":" }.count, 7, "指紋が全部出ていない: \(fingerprintA.label)")
-        // 大きい文字でも、はじきの「外す」から確認まで行ける（行に「外す」のボタンは無い）
-        let swipeA = revealSwipeDelete(app, row: settingsRowCell(app, "A"), swipeID: "settings.swipeDelete.A")
-        XCTAssertTrue(swipeA.isHittable, "大きい文字で、はじきの「外す」（settings.swipeDelete.A）が出ない")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        closeSettings(app)
+        openMachineList(app)
+        let swipeA = revealSwipeDelete(app, row: machineRowCell(app, "A"), swipeID: "screen.machine.swipeDelete.A")
+        XCTAssertTrue(swipeA.isHittable, "大きい文字で、はじきの「外す」（screen.machine.swipeDelete.A）が出ない")
         swipeA.tap()
         XCTAssertTrue(app.alerts.staticTexts["A を外しますか？"].firstMatch.waitForExistence(timeout: 10), "大きい文字で、はじきの「外す」から確認が出ない")
         app.alerts.buttons["やめる"].firstMatch.tap()
@@ -466,16 +474,6 @@ final class S15SettingsTests: E2ECase {
         dragRow(a, to: b)
         Thread.sleep(forTimeInterval: 1.5)
         XCTAssertLessThan(b.frame.minY, a.frame.minY, "確かめの間に動いて、順番が変わった（B・A のまま）")
-    }
-
-    /// 一覧の中の物を見えるまで送る（UITests/Shared の関数だけを使う）
-    private func scrollInto(_ element: XCUIElement, _ app: XCUIApplication) {
-        let limit = Date().addingTimeInterval(60)
-        var found = false
-        while !found && Date() < limit {
-            found = scrollIntoView(element, in: app, maxSwipes: 1)
-        }
-        XCTAssertTrue(found, "一覧の中に \(element.identifier) が見えない")
     }
 
     /// 認証の記録（HookOperateKey が署名を求められるたびに1行足す）の行数

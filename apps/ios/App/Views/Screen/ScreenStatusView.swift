@@ -26,6 +26,7 @@ struct ScreenStatusView: View {
         switch button {
         case .none: return nil
         case .openSettings: return "設定を開く"
+        case .addMachine: return "PC を追加"
         case .unlock: return "顔・指紋で開く"
         case .resume: return "顔・指紋で操作再開"
         case .reopen: return "開き直す"

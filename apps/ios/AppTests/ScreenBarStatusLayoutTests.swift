@@ -426,7 +426,7 @@ import IkesuProtocol
         let window = try mountForTest(screen, category: .large)
         window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)   // 縦の iPhone
         window.layoutIfNeeded()
-        try await waitFor { self.models.screen.status?.place == .center && self.models.screen.status?.button == .openSettings }
+        try await waitFor { self.models.screen.status?.place == .center && self.models.screen.status?.button == .addMachine }
         app.showToast("知らせの試験")
         let toast = await frame("mark.screen.toast", in: window)
         let button = await frame("mark.screen.centerButton", in: window)
@@ -446,7 +446,7 @@ import IkesuProtocol
         models = ScreenModels(app: a)
         let window = try mountCentreWindow()
         defer { window.isHidden = true }
-        try await waitFor { self.models.screen.status?.place == .center && self.models.screen.status?.button == .openSettings }
+        try await waitFor { self.models.screen.status?.place == .center && self.models.screen.status?.button == .addMachine }
         try await assertCentreFits(window, expectButton: true)
     }
 
@@ -566,7 +566,7 @@ import IkesuProtocol
             let window = try mountForTest(root, category: .large)
             window.frame = CGRect(origin: .zero, size: size)
             window.layoutIfNeeded()
-            try await waitFor { self.models.screen.status?.place == .center && self.models.screen.status?.button == .openSettings }
+            try await waitFor { self.models.screen.status?.place == .center && self.models.screen.status?.button == .addMachine }
             app.ui.banner = UIState.Banner(text: String(repeating: "長い知らせ。", count: 200), source: nil, kind: .key)
             window.layoutIfNeeded()
             let before = await reachFailures(window, label: label + "・エラーあり")

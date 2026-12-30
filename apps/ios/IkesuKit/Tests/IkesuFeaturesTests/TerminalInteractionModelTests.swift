@@ -1089,6 +1089,21 @@ final class TerminalGesturesTests: XCTestCase {
         }
         try await signal(r, #"{"kind":"panes","cols":80,"rows":\#(rows),"panes":[\#(panes)]}"#)
     }
+    /// スペースの一覧が全面に開いている間は、入力欄を隠しているので、「キーボードを出す」を並べない。閉じれば戻る
+    func testLongPressOffersNoKeyboardWhileTheSpacesListIsOpen() async throws {
+        let r = try await rig("plain")
+        try await signal(r, #"{"kind":"panes","cols":80,"rows":24,"panes":[{"id":1,"x":1,"y":3,"w":78,"h":20}],"spaces":false}"#)
+        try await signal(r, #"{"kind":"panes","cols":80,"rows":24,"panes":[],"spaces":true}"#)
+        XCTAssertTrue(r.app.screen.spacesOpen, "前提: 一覧が開いている")
+        r.m.longPress(col: 2, row: 1)
+        let items = try XCTUnwrap(r.m.menu?.items)
+        XCTAssertFalse(items.contains(.showKeyboard))
+        XCTAssertTrue(items.contains(.click), "一覧の行を押す項目は残る")
+        try await signal(r, #"{"kind":"panes","cols":80,"rows":24,"panes":[{"id":1,"x":1,"y":3,"w":78,"h":20}],"spaces":false}"#)
+        r.m.longPress(col: 2, row: 1)
+        XCTAssertEqual(r.m.menu?.items.contains(.showKeyboard), true)
+    }
+
     /// ikesu の合図を1つ届け、受け終わるまで待つ
     private func signal(_ r: Rig, _ json: String) async throws {
         let bytes = Data([0x1B]) + Data("]7767;ikesu-ui;\(Data(json.utf8).base64EncodedString())".utf8) + Data([0x07])

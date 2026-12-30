@@ -280,6 +280,7 @@ import IkesuLink
         let target = app.screen.currentTarget()
         var items = LongPressMenu.items(for: content)
         if target == nil { items = items.filter { !Self.sendsToPC($0) } }
+        if app.screen.spacesOpen { items.removeAll { $0 == .showKeyboard } }   // スペースの一覧の間は、打つ所（入力欄）を出していない
         menu = Menu(col: col, row: row, items: items, content: content)
         menuTarget = target
         menuSource = app.screen.source

@@ -13,8 +13,17 @@ extension ScreenView {
                 .overlay(alignment: .topLeading) { if showsKeyTarget { keyTarget } }   // 取っ手の行の左の空き（高さは増やさない）
             voiceMessage
             InputLineView(input: input, keys: keys, placeholder: screen.inputPlaceholder,
-                          enabled: screen.inputFieldEnabled, stacked: keyLayout == .grid, low: lowArea, stopped: presenting, focus: $inputFocused, width: $inputWidth) {
+                          enabled: screen.inputFieldEnabled && !spacesShown, stacked: keyLayout == .grid, low: lowArea, stopped: presenting || spacesShown, focus: $inputFocused, width: $inputWidth) {
                 voiceButton
+            }
+        }
+        // スペースの一覧の間は、見えなくして押せなくするだけ（外すと、打ちかけの文字の位置と盆の高さが失われる）。入力欄は無効にもする（見えない欄にカーソルが戻り、見えないまま送る事が無いように）
+        .opacity(spacesShown ? 0 : 1)
+        .allowsHitTesting(!spacesShown)
+        .accessibilityHidden(spacesShown)
+        .overlay {
+            if spacesShown {
+                SpacesBar(machineName: screen.plainMachineName, onMachines: { app.setMachineListShown(true) }, onSettings: { app.openSettings() })
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
@@ -28,6 +37,9 @@ extension ScreenView {
         // 低い場所の1段は、文字の上限が accessibility1 までを前提に幅を決める（ExtraKeys の1段の幅）。上の帯は今の上限のまま
         .dynamicTypeSize(lowArea ? ...DynamicTypeSize.accessibility1 : ...DynamicTypeSize.accessibility5)
     }
+
+    /// スペースの一覧の間の帯と下の段にするか（帯と下の段は、この1つの値で替わる）。端末への声が動いている間は、🎤 で止められるように入力欄のまま
+    var spacesShown: Bool { screen.spacesShown && !MachineListSheet.voiceIsOnScreen(voice) }
 
     /// 盆の外側の下の空き。低くない時は、盆の内側の下 4 を引く（合計は前と同じ 4。0 未満にしない）。低い場所は今のまま
     var bottomOuterGap: Double {

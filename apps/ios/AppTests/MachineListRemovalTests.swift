@@ -68,17 +68,6 @@ import IkesuProtocol
         await waitState(seconds) { !shownMark(id, in: window) }
     }
 
-    private func shownMark(_ id: String, in window: UIWindow) -> Bool {
-        findMarks(id, in: window).contains { view in
-            var cur: UIView? = view
-            while let c = cur, c !== window {
-                if c.isHidden || c.alpha < 0.01 { return false }
-                cur = c.superview
-            }
-            return true
-        }
-    }
-
     /// 条件が成り立つまで、状態を見て待つ（時間で待つのは上限だけ）
     private func waitState(_ seconds: Int, _ condition: () -> Bool) async -> Bool {
         let deadline = ContinuousClock.now + .seconds(seconds)

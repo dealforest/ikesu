@@ -76,7 +76,7 @@ import IkesuFeatures
     }
 
     /// 地は、ビューア自身が敷く。半分の高さのシート（長押しのメニュー）が閉じきる前に開くと、OS は全画面の重ねの地を透明にするため、敷かないと後ろの端末の文字が透ける。
-    /// 赤い画面の上で、その順に開いて、帯の中・左右の端・下の端に、赤が出ないことを見る
+    /// 赤い画面の上で、その順に開いて、帯の中・左右の端・下の端に、赤が出ないことを見る。メニューは OS が明るくても暗いが、ビューアは OS に従う（明るい時は白い地）
     func testHTMLOpenedRightAfterAMenuHidesTheScreenBehind() async throws { try await checkGroundAfterMenu(.light, openHTMLOnly) }
     func testMessageOpenedRightAfterAMenuHidesTheScreenBehind() async throws { try await checkGroundAfterMenu(.dark, openMessageOnly) }
 
@@ -102,7 +102,7 @@ import IkesuFeatures
         let closing = await eventually { menu.isBeingDismissed }
         XCTAssertTrue(closing, "前提: メニューのシートが閉じ始めない")
         shown.viewer = true
-        // OS は、メニューの入れ物をビューアに使い回すことがあるので、入れ物が替わったかでなく、閉じるのボタンが出たかで見る
+        // OS は、メニューの入れ物をビューアに使い回すことがあるので（暗い指定も残る。FollowsOSScheme が外す）、入れ物が替わったかでなく、閉じるのボタンが出たかで見る
         let viewerShown = await eventually { settled() && self.leadingBarButtonFrame(in: window) != nil }
         XCTAssertTrue(viewerShown, "前提: ビューアが出ない")
         let size = window.bounds.size, barY = window.safeAreaInsets.top + 22
@@ -345,7 +345,7 @@ private struct MenuThenViewer: View {
     let viewer: ViewerModel
     var body: some View {
         Color.red.ignoresSafeArea()
-            .sheet(isPresented: $shown.menu) { Text("メニュー").presentationDetents([.medium, .large]) }
+            .sheet(isPresented: $shown.menu) { Text("メニュー").presentationDetents([.medium, .large]).modifier(DarkSheet()) }   // 本物の長押しのメニューと同じく、いつも暗い
             .fullScreenCover(isPresented: $shown.viewer) { ViewerHost(viewer: viewer) }
     }
 }

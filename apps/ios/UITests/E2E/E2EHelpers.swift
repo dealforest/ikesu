@@ -30,9 +30,64 @@ func revealSwipeDelete(_ app: XCUIApplication, row: XCUIElement, swipeID: String
     return swipe
 }
 
-/// 設定の PC の行（セル）。はじくのは、セルの全幅で（名前の文字だけの幅では、横へ引けない）
-func settingsRowCell(_ app: XCUIApplication, _ name: String) -> XCUIElement {
-    app.cells.containing(.any, identifier: "settings.machine.\(name)").firstMatch
+/// PC の一覧の行（セル）。はじくのは、セルの全幅で（名前の文字だけの幅では、横へ引けない）
+func machineRowCell(_ app: XCUIApplication, _ name: String) -> XCUIElement {
+    app.cells.containing(.any, identifier: "screen.machine.\(name)").firstMatch
+}
+
+/// 帯の PC 名を押して、PC の一覧を開く
+@MainActor
+func openMachineList(_ app: XCUIApplication) {
+    let machine = element(app, "screen.machine")
+    XCTAssertTrue(waitHittable(machine), "PC 名（screen.machine）が押せない")
+    machine.tap()
+    XCTAssertTrue(waitHittable(element(app, "screen.machines.close")), "PC の一覧が開かない")
+}
+
+/// 「PC を追加」のページを開く。未登録なら中央の「PC を追加」（一覧の次の段が、初めから出る）、登録済みなら PC の一覧の「PC を追加」の行から
+@MainActor
+func openAddMachine(_ app: XCUIApplication) {
+    let machine = element(app, "screen.machine"), action = element(app, "screen.statusAction")
+    // どちらの入口かが決まるまで見る（片方だけを決まった秒数で待つと、未登録の時に毎回その分遅くなる）
+    _ = waitUntil(within: 15) { (machine.exists && machine.isHittable) || (action.exists && action.label == "PC を追加" && action.isHittable) }
+    if machine.exists, machine.isHittable {
+        openMachineList(app)
+        let add = element(app, "screen.machines.add")
+        XCTAssertTrue(scrollIntoView(add, in: app), "「PC を追加」の行（screen.machines.add）が押せない")
+        add.tap()
+    } else {
+        XCTAssertTrue(waitHittable(action), "「PC を追加」への入口（screen.statusAction）が押せない")
+        XCTAssertEqual(action.label, "PC を追加", "未登録の画面のボタンの題が違う")
+        action.tap()
+    }
+    XCTAssertTrue(waitHittable(element(app, "settings.scanQR")), "「PC を追加」のページ（settings.scanQR）が出ない")
+}
+
+/// 「接続情報を貼って追加」のページまで開く
+@MainActor
+func openManualAdd(_ app: XCUIApplication) {
+    openAddMachine(app)
+    let link = element(app, "settings.manualLink")
+    XCTAssertTrue(scrollIntoView(link, in: app), "「接続情報を貼って追加」の行（settings.manualLink）が押せない")
+    link.tap()
+    XCTAssertTrue(waitHittable(element(app, "settings.deviceLine")), "この端末の鍵の1行（settings.deviceLine）が出ない")
+}
+
+/// PC の一覧のシートを閉じる。次の段（PC を追加・接続情報）にいる時は、帯の左の「戻る」で一覧まで戻ってから閉じる
+@MainActor
+func closeMachineSheet(_ app: XCUIApplication) {
+    let close = element(app, "screen.machines.close")
+    // 「閉じる」があるのは一覧の段だけ。どの段かが決まるまで見てから、次の段の時だけ戻る（決まる前に押すと、「閉じる」を「戻る」と取り違える）
+    let manual = element(app, "settings.deviceLine"), add = element(app, "settings.scanQR")
+    for _ in 0..<2 {
+        _ = waitUntil(within: 5) { close.exists || manual.exists || add.exists }
+        if close.exists { break }
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+    }
+    XCTAssertTrue(waitHittable(close, timeout: 5), "PC の一覧の「閉じる」（screen.machines.close）が押せない")
+    close.tap()
+    // 閉じ終わるまで待つ（閉じている途中は、後ろの画面を押しても iOS が受けない）
+    XCTAssertTrue(close.waitForNonExistence(timeout: 10), "PC の一覧が閉じない")
 }
 
 /// はじいて出ている「外す」を閉じる。開いた行の外（ナビゲーションの帯の中央）を押すと、表が開いた行を閉じる。
@@ -69,12 +124,6 @@ func waitLabel(_ element: XCUIElement, equals text: String, timeout: TimeInterva
     let predicate = NSPredicate(format: "exists == true AND isHittable == true AND label == %@", text)
     return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)],
                             timeout: timeout) == .completed
-}
-
-/// 設定が開ききるまで待つ（いちばん上の「閉じる」が押せる）。開く途中で中の物を探すと、「無い」と見て、要らないスクロールを始める
-@MainActor
-func waitSettingsOpen(_ app: XCUIApplication, timeout: TimeInterval = 15) -> Bool {
-    waitHittable(element(app, "settings.close"), timeout: timeout)
 }
 
 /// 前に出ていて（isHittable）、文に、ある言葉を含むまで待つ

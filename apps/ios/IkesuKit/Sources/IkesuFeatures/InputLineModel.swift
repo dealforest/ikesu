@@ -76,6 +76,10 @@ import IkesuLink
     /// 欄が空なら Enter。**待っている修飾キーの扱い（欄が空・ちょうど1文字・2文字以上）は、ExtraKeysModel.takeMods の上の表**（⇧ → ⏎ は ⇧⏎。K/ScreenActivity.kt:763-772）
     public func submit() {
         guard let app else { return }
+        if app.screen.spacesOpen, app.screen.currentTarget() != nil {   // PC は、スペースの一覧の間の文字と Enter を受け取らずに捨てる（声の入力の間は、一覧が開いていても、この欄が出ている）。送ると、下書きだけが消える
+            app.showToast("スペースの一覧を閉じてから送ってください")
+            return
+        }
         let line = text
         let mods = keys.pendingMods
         let cursorApp = app.terminal?.cursorKeysApplicationMode ?? false

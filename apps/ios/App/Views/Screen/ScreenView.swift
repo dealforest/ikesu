@@ -59,7 +59,7 @@ struct ScreenView: View {
     /// PC の画面から出す短いシートの、今の1つ（出していなければ nil）。前に設定・狭い幅のパネル・📎 の選択・選ぶ画面があれば出さない（ScreenSheetGate）
     var shortSheet: ShortSheet? {
         ScreenSheetGate.visible(ShortSheet.resolve(native: native.shownID != nil, longPress: touch.menu != nil,
-                                                   paneText: touch.paneText != nil, machines: app.ui.showMachines),
+                                                   paneText: touch.paneText != nil, machines: app.ui.showMachines, adding: app.ui.addingMachine),
                                 settings: app.ui.showSettings,
                                 narrowPanel: app.ui.showDecisions && app.ui.compactWidth,
                                 attach: waits.attachShown, picker: app.ui.pickerShown)
@@ -118,7 +118,7 @@ struct ScreenView: View {
             }
             .sheet(isPresented: .presented({ app.ui.showSettings }, closed: { app.closeSettings() }),
                    onDismiss: { touch.applySavedTextSize() }) {   // 閉じた時に、保存値を端末へ当てる（利用者が閉じても、プログラムが閉じても）
-                settingsSheet.background(SchemeMark(id: "mark.sheet.scheme"))
+                settingsSheet.modifier(DarkSheet())
             }
             .sheet(isPresented: .presented({ waits.attachShown }, closed: { waits.attachShown = false }),
                    onDismiss: { sheetDismissed() }) {
@@ -134,6 +134,13 @@ struct ScreenView: View {
             }
             .onChange(of: presenting) { _, now in
                 if now { keys.touchCancelled() }   // 押している途中で上に何か出たら、押し続けを止める（隠れたキーには、指を離した知らせが来ないことがある）
+            }
+            .onChange(of: spacesShown) { _, now in
+                // スペースの一覧が開いた: 入力欄が隠れるので、キーボードと、押しているキーを終える。
+                // hideKeyboard() は使わない: 端末を選んだ扱いになり、一覧を閉じた後に外付けキーで打つ下書きの続きが、直に PC へ届く。onChange の中から takeKeys() を呼ぶと落ちる事もある（HardwareKeyController）
+                guard now else { return }
+                keys.touchCancelled()
+                inputFocused = false
             }
             .onChange(of: phase) { _, now in
                 waits.phaseChanged(to: now)
@@ -159,7 +166,7 @@ struct ScreenView: View {
     /// 上の帯・端末・追加のキー・入力欄の縦の列。端末の広さは、キーボードで縮めるかの1つの値で決まる
     private var column: some View {
         VStack(spacing: 0) {
-            ScreenToolbar(app: app, screen: screen, statusInBar: statusInBar, narrow: toolbarWidth > 0 && toolbarWidth < 375, onBell: { panel.bellTapped() },
+            ScreenToolbar(app: app, screen: screen, statusInBar: statusInBar, narrow: toolbarWidth > 0 && toolbarWidth < 375, spacesShown: spacesShown, onBell: { panel.bellTapped() },
                           onMachineFrame: { machineFrame = $0 }, barFocus: $barFocus)
                 .dynamicTypeSize(barTypeLimit)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { toolbarWidth = $0 }

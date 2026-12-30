@@ -14,17 +14,14 @@ final class S01PairingTests: E2ECase {
         try fixtures.setBiometry(.approve)
         let app = fixtures.launchFresh()
 
-        // 1. 中央の「設定を開く」（未登録の案内と入口が出ている）
+        // 1. 中央の「PC を追加」（未登録の案内と入口が出ている）
         let status = element(app, "screen.status")
         XCTAssertTrue(status.waitForExistence(timeout: 15), "未登録の案内（screen.status）が出ない")
         XCTAssertTrue(waitLabel(status, contains: "PC が登録されていません"),
                       "未登録の案内の文が違う: \(status.label)")
-        let statusAction = element(app, "screen.statusAction")
-        XCTAssertTrue(waitHittable(statusAction), "設定への入口（screen.statusAction）が押せない")
-        statusAction.tap()
-        XCTAssertTrue(waitSettingsOpen(app), "設定が開かない")
+        openAddMachine(app)
 
-        // 2. QR で追加。差し込み口が pairhelper の QR の文字列を渡す（読み取りは、設定を開いてから始まる）
+        // 2. QR で追加。差し込み口が pairhelper の QR の文字列を渡す（読み取りは、ボタンを押してから始まる）
         let started = try fixtures.bridge.run(["pair-start", "A"])
         XCTAssertEqual(started.rc, 0, "pair-start A が失敗（中身は出さない）")
         let pairing = try pairingFromPairHelper(started.out)
@@ -45,12 +42,11 @@ final class S01PairingTests: E2ECase {
         XCTAssertTrue(waitHittable(sas, timeout: 20), "6桁（pairing.sas）が出ない")
         let digits = sas.label.filter { $0.isASCII && $0.isNumber }
         XCTAssertEqual(digits.count, 6, "6桁ではない（中身は出さない）")
-        // 前に出ていて押せるボタンだけを見る（後ろの設定の画面のボタンは押せないので、数えない）
+        // 前に出ていて押せるボタンだけを見る（後ろの画面のボタンは押せないので、数えない）
         let pressable = app.buttons.allElementsBoundByIndex.filter { $0.isHittable }.map { $0.label }
         XCTAssertEqual(pressable, ["やめる"], "6桁の画面で押せるボタンが「やめる」だけでない: \(pressable)")
-        // 後ろの設定の「閉じる」は、登録の途中は押せない（シートの下でも、押せない状態のまま）
-        // 登録の途中は、設定の「閉じる」を出さない（取り消しは帯の左の「やめる」1つ）
-        XCTAssertFalse(app.descendants(matching: .any)["settings.close"].exists, "登録の途中に、設定の「閉じる」が見える")
+        // 登録の途中は、一覧の「閉じる」も「戻る」も出さない（取り消しは帯の左の「やめる」1つ）
+        XCTAssertFalse(element(app, "screen.machines.close").exists, "登録の途中に、PC の一覧の「閉じる」が見える")
         XCTAssertEqual(app.buttons.matching(identifier: "pairing.cancel").count, 1, "取り消しが帯の左の1つでない")
         let confirmed = try fixtures.bridge.run(["pair-confirm", "A", digits])
         XCTAssertEqual(confirmed.rc, 0, "pair-confirm A が失敗（中身は出さない）")
@@ -58,29 +54,20 @@ final class S01PairingTests: E2ECase {
         XCTAssertEqual(result["ok"] as? Bool, true, "登録が確定していない（中身は出さない）")
         let registeredDevice = try XCTUnwrap(result["device"] as? String, "登録した端末の ID が無い（中身は出さない）")
 
-        // 5. 登録の知らせ。設定は自分で閉じ、PC 名の一覧の入口が押せる
+        // 5. 登録の知らせ。シートは自分で閉じ、PC 名の一覧の入口が押せる
         XCTAssertTrue(waitToast(app, contains: "A を登録しました", timeout: 20), "登録の知らせ（screen.toast）が出ない、または文が違う")
         let machine = element(app, "screen.machine")
-        XCTAssertTrue(waitHittable(machine), "登録の後に PC 名の一覧（screen.machine）が押せない（設定が閉じていない）")
+        XCTAssertTrue(waitHittable(machine), "登録の後に PC 名の一覧（screen.machine）が押せない（シートが閉じていない）")
         XCTAssertTrue(element(app, "mark.screen.accepts").waitForExistence(timeout: 30), "画面が次の入力を受けられる状態にならない")
 
-        // 6. 設定を開き直し、一覧に A。名前の行と削除の入口の両方が押せる
-        machine.tap()
-        let settings = element(app, "screen.settings")
-        if !waitHittable(settings) {
-            let tree = XCTAttachment(string: app.debugDescription)
-            tree.name = "after-machine-tap"
-            add(tree)
-        }
-        XCTAssertTrue(waitHittable(settings), "設定の入口（screen.settings）が押せない")
-        settings.tap()
-        XCTAssertTrue(waitSettingsOpen(app), "設定が開かない")
-        let row = element(app, "settings.machine.A")
-        XCTAssertTrue(scrollIntoView(row, in: app, upFirst: true), "設定の一覧に、登録した A（settings.machine.A）が出ない")
-        XCTAssertTrue(row.label.contains("A"), "行の名前が A でない: \(row.label)")
+        // 6. PC の一覧に A。行と、外す入口の両方が押せる
+        openMachineList(app)
+        let row = element(app, "screen.machine.A")
+        XCTAssertTrue(waitHittable(row), "PC の一覧に、登録した A（screen.machine.A）が出ない")
+        XCTAssertEqual(row.label, "A", "行の名前が A でない")
         // 外す入口は、行を左へはじいて出る「外す」（押さない。押すと確認が出る）
-        let swipe = revealSwipeDelete(app, row: settingsRowCell(app, "A"), swipeID: "settings.swipeDelete.A")
-        XCTAssertTrue(swipe.isHittable, "A の削除の入口（はじきで出る settings.swipeDelete.A）が押せない")
+        let swipe = revealSwipeDelete(app, row: machineRowCell(app, "A"), swipeID: "screen.machine.swipeDelete.A")
+        XCTAssertTrue(swipe.isHittable, "A の削除の入口（はじきで出る screen.machine.swipeDelete.A）が押せない")
 
         // bridge の側: 登録した端末が、ちょうど1件だけ、登録の結果の ID で出ている（0件の「登録済みの端末はありません」は通さない）
         let devices = try fixtures.bridge.run(["devices", "A"])
@@ -95,22 +82,11 @@ final class S01PairingTests: E2ECase {
         try fixtures.resetHost()
         try fixtures.setBiometry(.approve)
         let app = fixtures.launchFresh()
-        try fixtures.registerA(app: app)  // 設定を閉じて終わる
+        try fixtures.registerA(app: app)  // PC の一覧を閉じて終わる
 
-        // 1. 設定を開く（端末 → PC 名の一覧 → 設定）
-        let machine = element(app, "screen.machine")
-        XCTAssertTrue(waitHittable(machine), "PC 名の一覧（screen.machine）が押せない")
+        // 1. PC の一覧 → PC を追加 → 接続情報を貼って追加
         XCTAssertTrue(element(app, "mark.screen.accepts").waitForExistence(timeout: 30), "画面が次の入力を受けられる状態にならない")
-        machine.tap()
-        let settings = element(app, "screen.settings")
-        if !waitHittable(settings) {
-            let tree = XCTAttachment(string: app.debugDescription)
-            tree.name = "s2-after-machine-tap"
-            add(tree)
-        }
-        XCTAssertTrue(waitHittable(settings), "設定の入口（screen.settings）が押せない")
-        settings.tap()
-        XCTAssertTrue(waitSettingsOpen(app), "設定が開かない")
+        openManualAdd(app)
 
         // 2. 鍵の1行を JSON として読む（v が 1、kind が ikesu-device）。指紋は、この端末の鍵の物
         let deviceLine = element(app, "settings.deviceLine")
@@ -129,10 +105,10 @@ final class S01PairingTests: E2ECase {
         XCTAssertEqual(added.rc, 0, "devices-add B が失敗（中身は出さない）")
         let link = try Fixtures.linkText(fromCLIOutput: added.out)
         // devices add の標準エラーは「登録したスマホの鍵の指紋」と「この PC の鍵の指紋」の2行。行の名前ごとに指紋を取り、
-        // 端末の指紋は設定の鍵の指紋と、PC の指紋は B の bridge の QR の指紋と、それぞれ同じであること（欄の取り違えを通さない）
+        // 端末の指紋はこのページの鍵の指紋と、PC の指紋は B の bridge の QR の指紋と、それぞれ同じであること（欄の取り違えを通さない）
         let phoneFingerprint = try XCTUnwrap(labeledFingerprint(added.err, label: "登録したスマホの鍵の指紋:"),
                                              "devices-add の標準エラーに、端末の鍵の指紋の行が無い（中身は出さない）")
-        XCTAssertEqual(phoneFingerprint, deviceFingerprint, "devices-add の端末の指紋が、設定の鍵の指紋と同じでない")
+        XCTAssertEqual(phoneFingerprint, deviceFingerprint, "devices-add の端末の指紋が、この端末の鍵の指紋と同じでない")
         let listed = try fixtures.bridge.run(["devices", "B"])
         XCTAssertEqual(listed.rc, 0, "devices B が失敗（中身は出さない）")
         let linkDevice = try XCTUnwrap(lastJSONObject(link)?["device"] as? String, "接続情報に端末の ID が無い（中身は出さない）")
@@ -146,7 +122,7 @@ final class S01PairingTests: E2ECase {
                                           "devices-add の標準エラーに、PC の鍵の指紋の行が無い（中身は出さない）")
         XCTAssertEqual(pcFingerprint, bridgeFingerprint, "devices-add の PC の指紋が、B の bridge の指紋と同じでない")
 
-        // 欄と「追加」は設定の下のほうにある。iPad では画面の外で、見えるまで木に無い
+        // 欄と「追加」はページの下のほうにある。画面の外では、見えるまで木に無い
         let input = element(app, "settings.linkInput")
         XCTAssertTrue(scrollIntoView(input, in: app), "接続情報の欄（settings.linkInput）が見えない")
         input.tap()
@@ -163,16 +139,13 @@ final class S01PairingTests: E2ECase {
         XCTAssertEqual(app.buttons.matching(identifier: "pairing.confirm").count, 1, "貼り付けの照合の肯定が1つでない")
         confirm.tap()
 
-        // 5. 設定を閉じ、両方の PC が一覧に出て、どちらもつながっている（「（未接続）」が無い）
-        element(app, "settings.close").tap()
-        XCTAssertTrue(waitHittable(element(app, "screen.machine")), "設定の後に PC 名の一覧が押せない")
-        element(app, "screen.machine").tap()
+        // 5. PC の一覧へ戻り、両方の PC が出て、どちらもつながっている（2段目が「未接続」でない）
         for name in ["A", "B"] {
             let row = element(app, "screen.machine.\(name)")
-            XCTAssertTrue(row.waitForExistence(timeout: 20), "PC \(name) の行（screen.machine.\(name)）が出ない")
-            XCTAssertTrue(row.label.contains(name), "行の名前が \(name) でない: \(row.label)")
-            XCTAssertTrue(waitLabel(row, notContaining: "（未接続）", timeout: 30),
-                          "PC \(name) が、つながるのを待っても「（未接続）」のまま: \(row.label)")
+            XCTAssertTrue(waitHittable(row, timeout: 20), "PC \(name) の行（screen.machine.\(name)）が出ない")
+            XCTAssertEqual(row.label, name, "行の名前が \(name) でない")
+            XCTAssertTrue(waitUntil(within: 30) { ["操作できる", "顔と指紋で開く前"].contains { (row.value as? String ?? "").hasPrefix($0) } },
+                          "PC \(name) が、つながるのを待っても「未接続」のまま: \(row.value as? String ?? "（値なし）")")
         }
     }
 
@@ -183,11 +156,8 @@ final class S01PairingTests: E2ECase {
         try fixtures.setBiometry(.approve)
         let app = fixtures.launchFresh()
 
-        // 1. 中央の「設定を開く」→ 貼り付けの欄
-        let action = element(app, "screen.statusAction")
-        XCTAssertTrue(waitHittable(action), "設定への入口（screen.statusAction）が押せない")
-        action.tap()
-        XCTAssertTrue(waitSettingsOpen(app), "設定が開かない")
+        // 1. 中央の「PC を追加」→ 接続情報を貼って追加
+        openManualAdd(app)
         let addLink = element(app, "settings.addLink")
         XCTAssertTrue(scrollIntoView(addLink, in: app), "接続情報で追加（settings.addLink）が出ない")
 
@@ -226,8 +196,8 @@ final class S01PairingTests: E2ECase {
             XCTAssertFalse(app.buttons["pairing.confirm"].exists, "\(name): 確認へ進んでしまった")
         }
 
-        // 4. 設定を閉じ、登録が増えていない（「PC が登録されていません」が出る）。中継に登録の要求も届いていない
-        element(app, "settings.close").tap()
+        // 4. PC の一覧を閉じ、登録が増えていない（「PC が登録されていません」が出る）。中継に登録の要求も届いていない
+        closeMachineSheet(app)
         let status = element(app, "screen.status")
         XCTAssertTrue(status.waitForExistence(timeout: 15), "登録が無いままの案内（screen.status）が出ない")
         XCTAssertTrue(waitLabel(status, contains: "PC が登録されていません"), "登録が増えた: \(status.label)")
@@ -241,11 +211,8 @@ final class S01PairingTests: E2ECase {
         try fixtures.setBiometry(.approve)
         let app = fixtures.launchFresh()
 
-        // 1. 中央の「設定を開く」→ 貼り付けの欄
-        let action = element(app, "screen.statusAction")
-        XCTAssertTrue(waitHittable(action), "設定への入口（screen.statusAction）が押せない")
-        action.tap()
-        XCTAssertTrue(waitSettingsOpen(app), "設定が開かない")
+        // 1. 中央の「PC を追加」→ 接続情報を貼って追加
+        openManualAdd(app)
         let addLink = element(app, "settings.addLink")
         XCTAssertTrue(scrollIntoView(addLink, in: app), "接続情報で追加（settings.addLink）が出ない")
 
@@ -269,18 +236,20 @@ final class S01PairingTests: E2ECase {
             ("tag が大文字", try changedQR(qr, ["tag": "A" + String(qrTag(qr).dropFirst())]), "QR のタグが不正です"),
             ("room が31バイト", try changedQR(qr, ["room": base64url(count: 31)]), "QR の中身の長さが合いません"),
         ]
+        app.navigationBars.buttons.element(boundBy: 0).tap()   // 接続情報のページから「PC を追加」へ戻る
         let scan = element(app, "settings.scanQR")
+        XCTAssertTrue(waitHittable(scan), "「PC を追加」へ戻らない")
         for (name, text, expected) in qrCases {
             try fixtures.setHookFile("qr", text)
-            XCTAssertTrue(scrollIntoView(scan, in: app, upFirst: true), "\(name): QR で追加（settings.scanQR）が出ない")   // 貼り付けの欄より上にある
+            XCTAssertTrue(scrollIntoView(scan, in: app, upFirst: true), "\(name): QR で追加（settings.scanQR）が出ない")
             scan.tap()
             let error = element(app, "pairing.error")
             XCTAssertTrue(error.waitForExistence(timeout: 20), "\(name): 理由の文（pairing.error）が出ない")
             XCTAssertTrue(waitLabel(error, equals: expected), "\(name): 理由の文が違う: \(error.label)")
         }
 
-        // 4. 設定を閉じ、登録が増えていない（「PC が登録されていません」が出る）。中継に登録の要求も届いていない
-        element(app, "settings.close").tap()
+        // 4. PC の一覧を閉じ、登録が増えていない（「PC が登録されていません」が出る）。中継に登録の要求も届いていない
+        closeMachineSheet(app)
         let status = element(app, "screen.status")
         XCTAssertTrue(status.waitForExistence(timeout: 15), "登録が無いままの案内（screen.status）が出ない")
         XCTAssertTrue(waitLabel(status, contains: "PC が登録されていません"), "登録が増えた: \(status.label)")
@@ -389,7 +358,7 @@ final class S01PairingTests: E2ECase {
     }
 }
 
-/// 設定の面の中で、ある部品を含むスクロールの入れ物（シートの中の見える範囲）。見つからなければ画面全体
+/// ページの中で、ある部品を含むスクロールの入れ物（シートの中の見える範囲）。見つからなければ画面全体
 func settingsScroll(_ app: XCUIApplication, containing element: XCUIElement) -> XCUIElement {
     let forms = app.collectionViews.containing(.any, identifier: element.identifier).firstMatch
     if forms.exists { return forms }

@@ -207,6 +207,39 @@ import IkesuLink
         XCTAssertTrue(narrow, "選ぶ画面を閉じた後、パネルがシートで出る")
     }
 
+    /// 広い幅でパネルを横に出したまま、貼り付けた接続情報を照合している途中で、幅が狭くなって戻る（iPad の窓の大きさを変えた時）。
+    /// パネルのシートが先に出て、「PC を追加」のシートは一度作り直されるが、照合の段は失われない（失われると、確認が見えないまま残り、一覧を払って閉じる事もできない）
+    func testPastedCheckSurvivesTheWidthChange() async throws {
+        let box = WidthBox()
+        let window = try mountForTest(WidthHost(box: box, content: screenView()))
+        defer { window.isHidden = true }
+        _ = await testMarkAppears("mark.screen.menu", in: window)
+        app.setDecisionsShown(true)
+        let wide = await until(seconds: 3) { !app.ui.compactWidth && app.ui.showDecisions }
+        XCTAssertTrue(wide, "（前提）広い幅で、パネルを横に出している")
+        app.openAddMachine()
+        _ = await scrollToMark("mark.settings.manualLink", in: window)
+        let pressed = await testPress("settings.manualLink", in: window)
+        XCTAssertTrue(pressed, "（前提）「接続情報を貼って追加」へ進める")
+        _ = await testMarkAppears("mark.settings.deviceLine", in: window)
+        models.settings.pasted("{\"v\":1,\"kind\":\"ikesu-link\",\"relay\":\"wss://relay.example\",\"room\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE\",\"bridge\":\"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI\",\"device\":\"AwMDAwMDAwMDAwMDAwMDAw\",\"tag\":\"\(String(repeating: "a", count: 64))\",\"name\":\"PC B\"}")
+        let checking = await testMarkAppears("mark.pairing.check.confirm", in: window)
+        XCTAssertNotNil(checking, "（前提）照合の画面が出ている")
+
+        box.width = .compact
+        let swapped = await until(seconds: 5) {
+            !findMarks("mark.decisions.panel", in: window).isEmpty && findMarks("mark.screen.shortSheet", in: window).isEmpty
+        }
+        XCTAssertTrue(swapped, "（前提）パネルのシートが先に出て、「PC を追加」のシートは引っ込んだ")
+        box.width = .regular
+        let back = await testMarkAppears("mark.pairing.check.confirm", in: window)
+        XCTAssertNotNil(back, "幅が戻った後も、照合の画面が出ている")
+        XCTAssertTrue(models.settings.confirmsPaste)
+        models.settings.cancelPasted()
+        let page = await testMarkAppears("mark.settings.deviceLine", in: window)
+        XCTAssertNotNil(page, "やめると、「接続情報で追加」に戻る")
+    }
+
     /// メニューが閉じ切るのを待つ間に設定を開いたら、設定だけが出る。設定を閉じた後に、選ぶ画面が急に出ることもない
     func testOpeningSettingsWhileThePickWaitsDropsThePick() async throws {
         let window = try mountScreen()

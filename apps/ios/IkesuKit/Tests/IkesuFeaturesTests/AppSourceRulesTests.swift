@@ -21,7 +21,7 @@ final class AppSourceRulesTests: XCTestCase {
     private func usesForbiddenPart(_ line: String, path: String) -> Bool {
         var patterns = [#"\bMenu\s*[({]"#, #"\.contextMenu\b"#, #"\bPicker\s*[({]"#, #"\.pickerStyle\b"#]
         let toolbarAllowed = path.hasPrefix("Views/Settings/") || path == "Views/Viewers/ViewerHost.swift"
-            || ["Views/Screen/MachineListSheet.swift", "Views/Screen/LongPressMenuSheet.swift", "Views/Screen/PaneTextSheet.swift", "Views/Screen/AttachSheet.swift", "Views/Decisions/DecisionsNarrowPanel.swift"].contains(path)   // 短いシートの題の帯（計画 2.5）
+            || ["Views/Screen/MachineListSheet.swift", "Views/Screen/LongPressMenuSheet.swift", "Views/Screen/PaneTextSheet.swift", "Views/Screen/AttachSheet.swift", "Views/Screen/NativeSheet.swift", "Views/Decisions/DecisionsNarrowPanel.swift"].contains(path)   // 短いシートの題の帯（計画 2.5）
         if !toolbarAllowed { patterns.append(#"\.toolbar\s*(\{|\((?!\.hidden\b))"#) }
         return patterns.contains { line.range(of: $0, options: .regularExpression) != nil }
     }
@@ -60,10 +60,12 @@ final class AppSourceRulesTests: XCTestCase {
         }
     }
 
-    /// 暗い配色を固定するのは、窓の根の画面（DarkChrome）の1か所だけ。ほかで固定すると、シートが OS に従わなくなる
-    func testDarkStyleIsSetOnlyAtTheRootChrome() throws {
+    /// 配色の指定に触るのは、DarkChrome.swift だけ（暗くする: 窓の根の画面 = DarkChrome、PC の画面から出すシート = DarkSheet。残った指定を外す: FollowsOSScheme の2か所 = 見る・外す）。ほかで固定すると、判断待ちのシートとビューアが OS に従わなくなる
+    func testDarkStyleIsSetOnlyInDarkChrome() throws {
         let counts = try countsPerFile(["overrideUserInterfaceStyle", "preferredColorScheme", "UIUserInterfaceStyle"])
-        XCTAssertEqual(counts, ["Adapters/DarkChrome.swift": 1], "暗い配色を固定している所（ファイルごとの数）")
+        XCTAssertEqual(counts, ["Adapters/DarkChrome.swift": 4], "配色の指定に触っている所（ファイルごとの数）")
+        XCTAssertEqual(try countsPerFile(["DarkSheet()"]), ["Views/Screen/ScreenView.swift": 1, "Views/Screen/ScreenView+Sheets.swift": 2],
+                       "暗くするシートは、設定・📎・短いシートの3つだけ（判断待ちのパネルとビューアには付けない）")
     }
 
     /// スクロールでキーボードを閉じる決まりは、共通の修飾（KeyboardWatch.swift）が1か所で決める。直書きは、コメントの欄（TextEditor）だけ（送った時に閉じない）

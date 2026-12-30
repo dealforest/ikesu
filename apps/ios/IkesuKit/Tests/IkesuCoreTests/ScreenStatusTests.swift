@@ -69,15 +69,15 @@ final class ScreenStatusTests: XCTestCase {
     func testRow01_noMachineShowsCenterWithSettingsButton() {
         let r = ScreenStatus.resolve(input(machine: nil, auth: .disconnected))
         // 入力欄は無効（手順が隠れないように。行 3 と同じ扱い）
-        XCTAssertEqual(r, ScreenStatus.Result(place: .center, text: "PC が登録されていません。設定で、PC を登録してください。", button: .openSettings, inputEnabled: false, extra: .pairingSteps))
+        XCTAssertEqual(r, ScreenStatus.Result(place: .center, text: "PC が登録されていません。PC を登録してください。", button: .addMachine, inputEnabled: false, extra: .pairingSteps))
     }
 
     /// U5: 0台の行だけが手順を足す。文とボタンは今のまま
     func testRow01_noMachineAddsPairingStepsOnly() {
         let r = ScreenStatus.resolve(input(machine: nil, auth: .disconnected))
         XCTAssertEqual(r?.extra, .pairingSteps)
-        XCTAssertEqual(r?.text, "PC が登録されていません。設定で、PC を登録してください。")
-        XCTAssertEqual(r?.button, .openSettings)
+        XCTAssertEqual(r?.text, "PC が登録されていません。PC を登録してください。")
+        XCTAssertEqual(r?.button, .addMachine)
     }
 
     /// U5: 0台でない11の分かれ道の全部で、手順は入らない（鍵の失敗の行も入らない）
@@ -106,7 +106,7 @@ final class ScreenStatusTests: XCTestCase {
     func testNoMachineWinsOverKeyErrorAndStillAddsSteps() {
         let r = ScreenStatus.resolve(input(machine: nil, keyError: true))
         XCTAssertEqual(r?.extra, .pairingSteps)
-        XCTAssertEqual(r?.text, "PC が登録されていません。設定で、PC を登録してください。")
+        XCTAssertEqual(r?.text, "PC が登録されていません。PC を登録してください。")
     }
 
     func testRow02_keyErrorShowsCenterWithSettingsButton() {
@@ -116,7 +116,7 @@ final class ScreenStatusTests: XCTestCase {
 
     func testRow03_revokedShowsCenterAndDisablesInput() {
         let r = ScreenStatus.resolve(input(auth: .disconnected, lost: .revoked))
-        XCTAssertEqual(r, ScreenStatus.Result(place: .center, text: "この端末は PC の登録から外されています。もう一度登録してください", button: .openSettings, inputEnabled: false))
+        XCTAssertEqual(r, ScreenStatus.Result(place: .center, text: "この端末は PC の登録から外されています。もう一度登録してください", button: .addMachine, inputEnabled: false))
     }
 
     func testRow04_unauthorizedShowsCenterWithoutButton() {
@@ -126,7 +126,7 @@ final class ScreenStatusTests: XCTestCase {
 
     func testRow04a_setupFailedShowsCenterNotBanner() {
         let r = ScreenStatus.resolve(input(auth: .disconnected, lost: .setupFailed, lastScreen: true))
-        XCTAssertEqual(r, ScreenStatus.Result(place: .center, text: "接続を準備できませんでした。設定で、PC を登録し直してください。", button: .openSettings, inputEnabled: true))
+        XCTAssertEqual(r, ScreenStatus.Result(place: .center, text: "接続を準備できませんでした。PC を登録し直してください。", button: .addMachine, inputEnabled: true))
     }
 
     func testRow05_tooSmallShowsCenterWithoutButton() {
@@ -199,7 +199,7 @@ final class ScreenStatusTests: XCTestCase {
             for auth in [ScreenStatus.Auth.disconnected, .connecting, .headingsOnly, .awaitingOperateOK, .operable] {
                 let r = ScreenStatus.resolve(input(auth: auth, lost: lost, displayable: false))
                 XCTAssertEqual(r?.inputEnabled, false, "auth=\(auth)")
-                XCTAssertEqual(r?.button, .openSettings)
+                XCTAssertEqual(r?.button, .addMachine)
                 XCTAssertEqual(r?.place, .center)
             }
         }

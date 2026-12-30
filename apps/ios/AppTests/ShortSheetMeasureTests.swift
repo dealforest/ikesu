@@ -53,14 +53,17 @@ import IkesuLink
     }
 
     private func rowFrames(in sheet: UIView) async throws -> (visible: Int, total: Int) {
+        let choices = models.screen.machineChoices.map(\.name)
+        XCTAssertEqual(choices.count, names.count, "前提: 6台とも一覧の材料にある")
+        let first = await testMarkAppears("mark.screen.machines.row.\(choices[0])", in: window)
+        XCTAssertNotNil(first, "一番上の行の目印が出ない")
+        await settle()
+        // 一覧は、窓の外の行をまだ作らない事がある。作られていない行は、見えていない行として数える
         let sheetRect = sheet.convert(sheet.bounds, to: nil)
-        var visible = 0
-        for name in models.screen.machineChoices.map({ $0.name }) {
-            let row = await testMarkAppears("mark.screen.machines.row.\(name)", in: window)
-            let frame = try XCTUnwrap(row, "行 \(name) の目印が出ない").convert(row!.bounds, to: nil)
-            if sheetRect.contains(frame) { visible += 1 }
+        let visible = choices.filter { name in
+            findMarks("mark.screen.machines.row.\(name)", in: window).contains { sheetRect.contains($0.convert($0.bounds, to: nil)) }
         }
-        return (visible, names.count)
+        return (visible.count, choices.count)
     }
 
     /// 文字が普通の大きさ・特大（xxxLarge）では、一覧は半分の高さから始まり、閉じるが見え、PC の行が3つ以上まるごと見える

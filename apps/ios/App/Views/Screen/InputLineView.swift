@@ -82,6 +82,7 @@ struct InputLineView<Voice: View>: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidEndEditingNotification)) { note in
                 guard let field = note.object as? UITextField, field.placeholder == placeholder else { return }
+                if field.markedTextRange != nil { field.unmarkText() }   // 未確定の印が残っていると、次に打つ文字が、見えている文字を置き換えて消す
                 input.compositionChanged(false)   // フォーカスが外れた（キーボードを閉じた・別の画面へ出た）: 変換は確定される
             }
             .onDisappear { input.compositionChanged(false) }   // 画面から消えた

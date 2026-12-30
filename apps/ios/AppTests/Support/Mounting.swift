@@ -49,6 +49,18 @@ enum MountError: Error {
     return found
 }
 
+/// 目印が窓に見えているか。List は、消えた行の部品を隠して使い回すので、行が消えた事はこちらで見る（隠れた物は、無い物と数える）
+@MainActor func shownMark(_ id: String, in window: UIWindow) -> Bool {
+    findMarks(id, in: window).contains { view in
+        var cur: UIView? = view
+        while let c = cur, c !== window {
+            if c.isHidden || c.alpha < 0.01 { return false }
+            cur = c.superview
+        }
+        return true
+    }
+}
+
 /// 窓の中の、型の部品を深さ優先で1つ探す（実際に付いている部品の枠で比べるため）
 @MainActor func firstSubview<T: UIView>(_ type: T.Type, in view: UIView) -> T? {
     if let found = view as? T { return found }

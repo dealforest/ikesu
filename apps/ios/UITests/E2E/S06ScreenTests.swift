@@ -415,6 +415,66 @@ final class S06ScreenTests: E2ECase {
         XCTAssertEqual(try screenOpens(), opensBefore, "3秒の開き直しで先へ進んだ（画面を開いた記録が増えた）")
     }
 
+    /// ≡ でスペースの一覧を開くと（狭い幅）、題が「<PC> のスペース」、下の段が「PC」「設定」に替わる。× と、PC の側から一覧が閉じた時に戻り、打ちかけの文字は残る
+    // 標準の上限（30秒）を超える理由（slow-tests.d/e2e-screen.txt と同じ）: 登録して PC の画面を開き、一覧を2回開閉する。そのたびに、本物の PC から届く配置を待つ
+    func testSpacesListReplacesTheInputLine() throws {
+        let app = try startRegisteredApp()
+        let input = element(app, "screen.input")
+        typeIntoInput(app, "kept")
+        element(app, "screen.keyboard.hide").tap()
+        XCTAssertTrue(waitGone(app.keyboards.firstMatch, timeout: 10), "前提: キーボードが閉じる")
+        let terminal = element(app, "screen.terminal")
+        let size = terminal.frame
+
+        element(app, "screen.menu").tap()
+        let title = element(app, "screen.spaces.title")
+        XCTAssertTrue(title.waitForExistence(timeout: 20), "≡ を押しても、題が替わらない")
+        XCTAssertEqual(title.label, "A のスペース")
+        XCTAssertEqual(element(app, "screen.menu").label, "スペース一覧を閉じる")
+        XCTAssertFalse(input.exists && input.isHittable, "一覧の間も、入力欄が押せる")
+        XCTAssertEqual(terminal.frame, size, "一覧を開くと、端末の広さが変わる")
+        photoOfKeys("spaces-open")
+
+        // 「PC」は PC の一覧、「設定」は設定。閉じると、一覧の間のまま
+        XCTAssertTrue(waitHittable(element(app, "screen.spaces.machines")), "「PC」が押せない")
+        element(app, "screen.spaces.machines").tap()
+        XCTAssertTrue(waitHittable(element(app, "screen.machine.A")), "PC の一覧が開かない")
+        photoOfKeys("spaces-machines")
+        closeMachineSheet(app)
+        XCTAssertTrue(waitHittable(element(app, "screen.spaces.settings")), "「設定」が押せない")
+        element(app, "screen.spaces.settings").tap()
+        let close = element(app, "settings.close")
+        XCTAssertTrue(waitHittable(close), "設定が開かない")
+        photoOfKeys("spaces-settings")
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 10), "設定が閉じない")
+
+        // × で戻る
+        element(app, "screen.menu").tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 20), "× を押しても、一覧が閉じない")
+        XCTAssertTrue(waitHittable(input), "閉じた後、入力欄が押せない")
+        XCTAssertEqual(input.value as? String, "kept", "打ちかけの文字が消えた")
+        photoOfKeys("spaces-closed")
+
+        // キーボードを出したまま ≡ を押すと、キーボードは閉じる
+        input.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "前提: キーボードが出る")
+        element(app, "screen.menu").tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 20), "もう一度 ≡ を押しても、一覧が開かない")
+        XCTAssertTrue(waitGone(app.keyboards.firstMatch, timeout: 10), "一覧が開いても、キーボードが残っている")
+
+        // PC の側から一覧が閉じた時も戻る。今いるスペースの行を押すと、PC は一覧を閉じて、そのスペースのメニューを開く。
+        // 1つ目のスペースの名前は、一覧の7行目（1行は約16pt。標準の文字の大きさ 13pt の時）
+        terminal.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: size.width / 4, dy: 16 * 6.5)).tap()
+        let menuClose = element(app, "nativeMenu.close")
+        XCTAssertTrue(waitHittable(menuClose, timeout: 20), "今いるスペースを押しても、メニューが出ない")
+        photoOfKeys("spaces-menu")
+        menuClose.tap()
+        XCTAssertTrue(waitHittable(input, timeout: 20), "メニューを閉じた後、入力欄が押せない")
+        XCTAssertFalse(title.exists, "メニューを閉じた後、一覧の題が残っている")
+        XCTAssertEqual(input.value as? String, "kept", "打ちかけの文字が消えた")
+    }
+
     /// S7 の1行目〜5行目（iPhone・iPad）。ペインは1つで、名前が付いていない
     // 標準の上限（30秒）を超える理由（slow-tests.d/e2e-screen.txt と同じ）: ペインのメニューとダイアログを4回開閉する。取り消しと決定のあと、PC の合図と画面の開き直しの数を待つ
     func testS7MenuAndDialog() throws {
@@ -451,16 +511,26 @@ final class S06ScreenTests: E2ECase {
         try assertBackToTerminal(app, opensBefore: opens0)
         XCTAssertTrue(waitUntil(within: 20) { (try? self.paneList())?.contains("s7-ok") == true }, "決定した名前が、PC のペインの一覧に出ない")
 
-        // 行 5: メニューを開き、区切りの行を押してから、選ばずに閉じ、echo closed を打つ
+        // 行 4 の後: メニューを開き、題の帯の「閉じる」で閉じる（払って閉じるのは行 5）
         openPaneMenu(app)
-        let separator = element(app, "nativeMenu.item.2")
-        XCTAssertTrue(waitHittable(separator, timeout: 10), "区切りの行（nativeMenu.item.2）が押せない")
+        let menuClose = element(app, "nativeMenu.close")
+        XCTAssertTrue(waitHittable(menuClose), "メニューの「閉じる」（nativeMenu.close）が押せない")
+        photoOfKeys("menu-table")
+        menuClose.tap()
+        try assertBackToTerminal(app, opensBefore: opens0)
+
+        // 行 5: メニューを開き、区切りの空きを押してから、選ばずに閉じ、echo closed を打つ
+        openPaneMenu(app)
+        // 区切り（2番目）は行にならず、組の間の空きになる。空きを押しても、選ばれず、閉じない
+        XCTAssertFalse(element(app, "nativeMenu.item.2").exists, "区切りが、押せる行（nativeMenu.item.2）として出ている")
+        let above = element(app, "nativeMenu.item.1"), below = element(app, "nativeMenu.item.3")
+        XCTAssertTrue(waitHittable(above, timeout: 10) && waitHittable(below, timeout: 10), "前提: 区切りの前後の行が見えている")
         let before = try paneList()
         XCTAssertTrue(before.contains("s7-ok"), "前提: 一覧に、見ているペインがある")
-        separator.tap()
-        XCTAssertTrue(waitHittable(element(app, "nativeMenu.item.0"), timeout: 10),
-                      "区切りの行を押したら、メニューが閉じた（nativeMenu.item.2 の存在: \(separator.exists)、画面の部品: \(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'nativeMenu.'")).count)）")
-        XCTAssertEqual(try paneList(), before, "区切りの行を押して、PC のペインの一覧が変わった")
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: above.frame.midX, dy: (above.frame.maxY + below.frame.minY) / 2)).tap()
+        XCTAssertTrue(waitHittable(element(app, "nativeMenu.item.0"), timeout: 10), "区切りの空きを押したら、メニューが閉じた")
+        XCTAssertEqual(try paneList(), before, "区切りの空きを押して、PC のペインの一覧が変わった")
         swipeSheetDown(in: app, until: element(app, "nativeMenu.item.0"))
         try assertBackToTerminal(app, opensBefore: opens0)
         let input = element(app, "screen.input")

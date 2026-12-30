@@ -2,7 +2,8 @@ import SwiftUI
 import IkesuCore
 import IkesuFeatures
 
-/// PC の画面の上の帯（1行。高さは 48。特に大きい文字では、中身に合わせて伸びる）: ≡（F12）・PC 名（押すと PC 名の一覧）・スペース名（または、帯に出す状態）・ベル（判断待ちのパネル）。
+/// PC の画面の上の帯。スペースの一覧が開いている間は、≡ が × に替わり、PC 名とスペース名の代わりに「<PC の名前> のスペース」を出す（PC は下の段の「PC」から）。
+/// ふだんは次の形（1行。高さは 48。特に大きい文字では、中身に合わせて伸びる）: ≡（F12）・PC 名（押すと PC 名の一覧）・スペース名（または、帯に出す状態）・ベル（判断待ちのパネル）。
 /// 3つのボタンは、ガラスの丸の上に文字を置く。当たりは 44 の枠まで広げる（目印 mark.screen.hit.* で見る）。
 /// 識別子が先、目印が後（TestMark の決まり）。
 struct ScreenToolbar: View {
@@ -12,6 +13,8 @@ struct ScreenToolbar: View {
     let statusInBar: Bool
     /// 帯の幅が 375 より狭いか（iPad の細い窓など）
     let narrow: Bool
+    /// PC のスペースの一覧が開いているか
+    let spacesShown: Bool
     /// ベルを押した時（判断待ちのパネルの入口は DecisionsPanelModel.bellTapped() の1つ）
     let onBell: () -> Void
     /// PC 名のボタンの枠（PC の画面の列の座標）。小さな一覧は、この下に出す
@@ -32,9 +35,13 @@ struct ScreenToolbar: View {
         GlassEffectContainer(spacing: 4) {
             HStack(spacing: 8) {
                 menuButton
-                machineButton
-                    .layoutPriority(typeSize.isAccessibilitySize ? 1 : 0)   // 特に大きい文字では、PC 名を先に広げる（スペース名と半分ずつだと「…」だけになる）
-                middle
+                if spacesShown {
+                    spacesTitle
+                } else {
+                    machineButton
+                        .layoutPriority(typeSize.isAccessibilitySize ? 1 : 0)   // 特に大きい文字では、PC 名を先に広げる（スペース名と半分ずつだと「…」だけになる）
+                    middle
+                }
                 bellButton
             }
         }
@@ -54,7 +61,7 @@ struct ScreenToolbar: View {
         Button {
             screen.menuTapped()
         } label: {
-            Image(systemName: "line.3.horizontal")
+            Image(systemName: spacesShown ? "xmark" : "line.3.horizontal")
                 .font(.title3)
                 .padding(.horizontal, iconMargin)
                 .frame(minWidth: 36, minHeight: 36)
@@ -66,18 +73,31 @@ struct ScreenToolbar: View {
         .buttonStyle(.plain)
         .fixedSize()   // PC 名が広がっても縮まない（縮むと、絵が丸い地からはみ出す）
         .dynamicTypeSize(...Self.iconLimit)
-        .accessibilityLabel("スペース一覧")
-        // 特に大きい文字の狭い幅では、スペース名が見えなくなる事がある。読み上げでは、ここで言う
-        .accessibilityValue(typeSize.isAccessibilitySize && !screen.spaceName.isEmpty ? "スペース \(screen.spaceName)" : "")
+        .accessibilityLabel(spacesShown ? "スペース一覧を閉じる" : "スペース一覧")
+        // 幅の狭い画面では帯にスペース名を出さず、特に大きい文字では見えなくなる事がある。読み上げでは、ここで言う
+        .accessibilityValue((typeSize.isAccessibilitySize || screen.barSpaceName.isEmpty) && !screen.spaceName.isEmpty ? "スペース \(screen.spaceName)" : "")
         .accessibilityIdentifier("screen.menu")
         .background(TestMark(id: "mark.screen.hit.menu"))
+    }
+
+    /// 一覧の間の題。帯の高さが変わらないように、PC 名のボタンと同じ文字の大きさ・同じ高さにする
+    private var spacesTitle: some View {
+        Text("\(screen.plainMachineName) のスペース")
+            .fontWeight(.semibold)
+            .lineLimit(1)
+            .minimumScaleFactor(typeSize.isAccessibilitySize ? Self.nameScale : 1)
+            .truncationMode(.middle)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("screen.spaces.title")
+            .background(TestMark(id: "mark.screen.spaces.title", text: screen.plainMachineName))
     }
 
     /// PC 名は、ふつうのボタン。文字は headerLabel の1つの文（▾ は2台以上の時だけ）。
     /// 状態を帯に出している間は、見える文字は名前だけにする（読み上げは今のまま、PC 名）
     @ViewBuilder private var machineButton: some View {
         let label = ScreenRouting.headerLabel(base: screen.machineName, sourceCount: app.machines.count)
-        // PC が無い間は出さない（中央の文の「設定を開く」だけにする）
+        // PC が無い間は出さない（中央の案内のボタンだけにする）
         if !label.isEmpty {
             let shown = statusShown ? (screen.machineChoices.first(where: \.isCurrent)?.name ?? screen.machineName) : label
             let face = ZStack {
@@ -155,14 +175,14 @@ struct ScreenToolbar: View {
     }
 
     private var spaceLabel: some View {
-        Text(screen.spaceName)
+        Text(screen.barSpaceName)
             .lineLimit(1)
             .truncationMode(.middle)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityLabel(screen.spaceName.isEmpty ? "" : "スペース \(screen.spaceName)")
+            .accessibilityLabel(screen.barSpaceName.isEmpty ? "" : "スペース \(screen.barSpaceName)")
             .accessibilityIdentifier("screen.space")
-            .background(TestMark(id: "mark.screen.space", text: screen.spaceName))
+            .background(TestMark(id: "mark.screen.space", text: screen.barSpaceName))
     }
 
     /// ベル。件数は全部の PC の判断待ちの合計（0 のときは数字を出さない）

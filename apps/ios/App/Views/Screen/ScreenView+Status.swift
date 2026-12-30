@@ -118,7 +118,7 @@ extension ScreenView {
 
     /// 上の帯に出す物が1つでもあるか（bannerStack と同じ3条件。帯の枠を、出す物が無い時は置かない）
     var hasBanners: Bool {
-        if app.ui.banner != nil && !app.ui.showSettings { return true }
+        if app.ui.banner != nil && !bannerInSheet { return true }
         if files.savedBanner != nil { return true }
         if let result = screen.status, !statusInBar, result.place == .banner { return true }
         return false
@@ -154,7 +154,7 @@ extension ScreenView {
     private var bannerStack: some View {
         VStack(spacing: 6) {
             // 設定を開いている間は、帯を設定の中（settings.banner）だけに出す
-            if let banner = app.ui.banner, !app.ui.showSettings {
+            if let banner = app.ui.banner, !bannerInSheet {
                 ErrorBanner(text: banner.text, identifier: "screen.banner") { app.dismissBanner() }
             }
             if let saved = files.savedBanner {
@@ -243,7 +243,7 @@ extension ScreenView {
         .frame(maxWidth: 640, maxHeight: .infinity)
     }
 
-    /// 縦の並び（文 → 手順 → QR → 設定）。読み上げの順も、この並び
+    /// 縦の並び（文 → 手順 → QR → PC を追加）。読み上げの順も、この並び
     private func pairingTall(_ result: ScreenStatus.Result) -> some View {
         VStack(spacing: 12) {
             statusText(result, align: .center)
@@ -265,7 +265,7 @@ extension ScreenView {
             .background(TestMark(id: "mark.screen.centerText"))
     }
 
-    /// 主のボタン「QR を読み取る」。「設定を開く」は次の手（設定で登録する）として一段弱く置く
+    /// 主のボタン「QR を読み取る」。「PC を追加」は次の手（QR を読めない時）として一段弱く置く
     private var scanButton: some View {
         Button {
             pairing.beginFromFirstScreen()
@@ -278,7 +278,7 @@ extension ScreenView {
             .background(TestMark(id: "mark.screen.scanQR"))
     }
 
-    /// 状態の文の下のボタン（識別子は「設定を開く」「開き直す」などで同じ）。0台の面では、主の「QR を読み取る」の次に、一段弱く置く
+    /// 状態の文の下のボタン（識別子は「PC を追加」「開き直す」などで同じ）。0台の面では、主の「QR を読み取る」の次に、一段弱く置く
     @ViewBuilder private func statusButton(_ title: String, _ result: ScreenStatus.Result) -> some View {
         let action = { screen.statusTapped(result.button) }
         if result.extra == .pairingSteps {

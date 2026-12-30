@@ -125,7 +125,7 @@ import IkesuLink
             app.media.cancel(source: nil)
             app.screen.sweep(.all)
             for s in app.sweepers { s.sweep(.all) }
-            app.setMachineListShown(false)
+            if !app.ui.addingMachine { app.setMachineListShown(false) }   // 「PC を追加」の間は残す（別のアプリで接続情報を写す・カメラを許可して、戻ってくる）
             app.closeMachinePopup()
             app.dropToast()
             app.dropArrival()

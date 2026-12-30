@@ -129,6 +129,7 @@ import IkesuLink
     func testStatusButtonTitlesFollowTheDesignTable() {
         XCTAssertNil(ScreenStatusView.title(for: .none), "ボタンの無い行")
         XCTAssertEqual(ScreenStatusView.title(for: .openSettings), "設定を開く")
+        XCTAssertEqual(ScreenStatusView.title(for: .addMachine), "PC を追加")
         XCTAssertEqual(ScreenStatusView.title(for: .unlock), "顔・指紋で開く")
         XCTAssertEqual(ScreenStatusView.title(for: .resume), "顔・指紋で操作再開")
         XCTAssertEqual(ScreenStatusView.title(for: .reopen), "開き直す")
@@ -172,6 +173,21 @@ import IkesuLink
         XCTAssertNotNil(backOnScreen, "設定を閉じたら、帯は PC の画面へ戻る")
         let gone = await testMarkDisappears("mark.settings.banner", in: window)
         XCTAssertTrue(gone, "設定を閉じたら、設定の中の帯は消える")
+    }
+
+    /// 「PC を追加」のページの間は、帯はそのページの上（machines.banner）だけに出る。登録の失敗などの理由を、シートの後ろに隠さない
+    func testBannerMovesIntoTheAddMachinePage() async throws {
+        try mountScreen()
+        app.ui.banner = UIState.Banner(text: "帯の試験", source: nil, kind: .key)
+        _ = await testMarkAppears("mark.screen.banner", in: window)
+        app.openAddMachine()
+        let inPage = await testMarkAppears("mark.machines.banner", in: window)
+        XCTAssertNotNil(inPage, "「PC を追加」の間は、そのページの上に帯が出る")
+        let hiddenUnder = await testMarkDisappears("mark.screen.banner", in: window)
+        XCTAssertTrue(hiddenUnder, "PC の画面の帯は出ない（二つ出ない）")
+        app.setMachineListShown(false)
+        let back = await testMarkAppears("mark.screen.banner", in: window)
+        XCTAssertNotNil(back, "閉じたら、帯は PC の画面へ戻る")
     }
 
     /// 知らせが出ていても、下の段の ESC・改行は押せて、PC へ送る数は知らせが無い時と同じ。🎤 も押せる
