@@ -415,7 +415,7 @@ final class S06ScreenTests: E2ECase {
         XCTAssertEqual(try screenOpens(), opensBefore, "3秒の開き直しで先へ進んだ（画面を開いた記録が増えた）")
     }
 
-    /// ≡ でスペースの一覧を開くと（狭い幅）、題が「<PC> のスペース」、下の段が「PC」「設定」に替わる。× と、スペースを選んだ時に戻り、打ちかけの文字は残る
+    /// ≡ でスペースの一覧を開くと（狭い幅）、題が「<PC> のスペース」、下の段が「PC」「設定」に替わる。× と、PC の側から一覧が閉じた時に戻り、打ちかけの文字は残る
     // 標準の上限（30秒）を超える理由（slow-tests.d/e2e-screen.txt と同じ）: 登録して PC の画面を開き、一覧を2回開閉する。そのたびに、本物の PC から届く配置を待つ
     func testSpacesListReplacesTheInputLine() throws {
         let app = try startRegisteredApp()
@@ -456,13 +456,23 @@ final class S06ScreenTests: E2ECase {
         XCTAssertEqual(input.value as? String, "kept", "打ちかけの文字が消えた")
         photoOfKeys("spaces-closed")
 
-        // スペースを選んでも戻る。1つ目のスペースの名前は、一覧の7行目（1行は約16pt。標準の文字の大きさ 13pt の時）
+        // キーボードを出したまま ≡ を押すと、キーボードは閉じる
+        input.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "前提: キーボードが出る")
         element(app, "screen.menu").tap()
         XCTAssertTrue(title.waitForExistence(timeout: 20), "もう一度 ≡ を押しても、一覧が開かない")
+        XCTAssertTrue(waitGone(app.keyboards.firstMatch, timeout: 10), "一覧が開いても、キーボードが残っている")
+
+        // PC の側から一覧が閉じた時も戻る。今いるスペースの行を押すと、PC は一覧を閉じて、そのスペースのメニューを開く。
+        // 1つ目のスペースの名前は、一覧の7行目（1行は約16pt。標準の文字の大きさ 13pt の時）
         terminal.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: size.width / 4, dy: 16 * 6.5)).tap()
-        XCTAssertTrue(title.waitForNonExistence(timeout: 20), "スペースを選んでも、一覧が閉じない")
-        XCTAssertTrue(waitHittable(input), "スペースを選んだ後、入力欄が押せない")
-        XCTAssertEqual(input.value as? String, "kept", "スペースを選ぶと、打ちかけの文字が消えた")
+        let menuClose = element(app, "nativeMenu.close")
+        XCTAssertTrue(waitHittable(menuClose, timeout: 20), "今いるスペースを押しても、メニューが出ない")
+        photoOfKeys("spaces-menu")
+        menuClose.tap()
+        XCTAssertTrue(waitHittable(input, timeout: 20), "メニューを閉じた後、入力欄が押せない")
+        XCTAssertFalse(title.exists, "メニューを閉じた後、一覧の題が残っている")
+        XCTAssertEqual(input.value as? String, "kept", "打ちかけの文字が消えた")
     }
 
     /// S7 の1行目〜5行目（iPhone・iPad）。ペインは1つで、名前が付いていない
