@@ -83,12 +83,19 @@ import IkesuCore
     @ObservationIgnored private var current: (cols: Int, rows: Int)?   // 今の大きさ（分からない時は nil）
     @ObservationIgnored private var lastSent: (cols: Int, rows: Int)?
     @ObservationIgnored private var sizeWait: Task<Void, Never>?
-    /// 大きさを替える知らせを送ってからの時間（まだ送っていなければ nil）
+    /// 大きさを替える知らせを送ってからの時間。PC が並べ直したのを確かめたら nil
     @ObservationIgnored private var sinceResize: (@Sendable () -> Duration)?
-    /// PC が今の画面に使っている大きさ（最後に送れた値。引きずりの続きを送る場所を、これに合わせる）
-    public var sentSize: (cols: Int, rows: Int)? { lastSent }
-    /// 大きさを替える知らせを送った直後（0.1秒）。PC の画面は、大きさと入力を別の道で受けるので、この間は、場所の決まった入力（ホイール）を待たせる
-    public var resizeSettling: Bool { sinceResize.map { $0() < .milliseconds(100) } ?? false }
+    /// 大きさを替える知らせを送った時の、ペインの範囲
+    @ObservationIgnored private var panesBeforeResize: TerminalPaneLayout?
+    /// 大きさを替える知らせを送った回数（操作の途中で変わったかを見る）
+    @ObservationIgnored public private(set) var resizeCount = 0
+    /// PC が、送った大きさでペインを並べ直したか。pending = 知らせ（panes）を待っている。
+    /// unknown = 1秒待っても来ない（PC の画面に何か重なっている間は来ない）・範囲を知らせない PC
+    public enum Redraw: Equatable, Sendable { case done, pending, unknown }
+    public var redraw: Redraw {
+        guard let sinceResize else { return .done }
+        return panes != nil && sinceResize() < .seconds(1) ? .pending : .unknown
+    }
     @ObservationIgnored private var progressTimer: Task<Void, Never>?
     @ObservationIgnored private var scanner = NativeUiScanner()
     @ObservationIgnored private var filter = TerminalInputFilter()
@@ -487,7 +494,9 @@ import IkesuCore
             guard let d = NativeDialog.decode(s) else { return }
             receiveDialog(d)
         case "panes":
-            panes = TerminalPaneLayout.decode(s)
+            let drawn = TerminalPaneLayout.decode(s)
+            panes = drawn
+            if let sent = lastSent, drawn.size == sent, drawn.moved(from: panesBeforeResize) { sinceResize = nil }
         default:
             return
         }
@@ -680,6 +689,8 @@ import IkesuCore
         guard send(Outgoing.screenResize(screen: sid, cols: cur.cols, rows: cur.rows), to: src) else { return }
         lastSent = cur
         sinceResize = elapsedTime(clock)
+        panesBeforeResize = panes
+        resizeCount += 1
     }
 
     private func cancelSizeWait() {
@@ -734,6 +745,7 @@ import IkesuCore
         endProgress()
         clearNative()
         cancelSizeWait()
+        sinceResize = nil
         openToken += 1
         fileRepliesUnclear = false
         let unconfirmed = unconfirmedFiles > 0

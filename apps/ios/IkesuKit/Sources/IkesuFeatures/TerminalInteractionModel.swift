@@ -50,16 +50,32 @@ import IkesuLink
 
     /// 引きずりの操作の状態。dragBegan で idle に戻る。最初の dragged で送り先を固めて live になる。送れなかった・送らなかった（.held を含む）で ended
     private enum Drag {
-        case idle
-        case live(target: SendTarget, col: Int, row: Int)
+        case idle(Seen)
+        case live(Grip)
         case ended
     }
-    @ObservationIgnored private var drag: Drag = .idle
+    /// 操作を始めた時に、見えていた画面
+    private struct Seen {
+        let panes: TerminalPaneLayout?
+        let resizes: Int
+        /// PC が並べ直すのを待っている途中だったか（見えているマスのまま送ると、別のペインへ行くかもしれない）
+        let pending: Bool
+    }
+    /// 固めた送り先と、ホイールを送るマス
+    private struct Grip {
+        let target: SendTarget
+        /// 見えていたペインの中の場所（ペインの外・範囲を知らせない PC・何か重なっていた時は nil）
+        let place: TerminalPanePlace?
+        /// 送るマスと、それを確かめた時の、大きさを送った回数。ペインを追えた時に新しくする
+        let at: (col: Int, row: Int)
+        let resizes: Int
+        /// at を、そのまま送ってよいか
+        let sure: Bool
+    }
+    @ObservationIgnored private var drag: Drag = .ended
     @ObservationIgnored private var scroll = TerminalGestures.Scroll()
-    /// 操作を始めた時に、PC が使っていた画面の大きさ（押したマスは、この大きさの上の場所）
-    @ObservationIgnored private var dragSize: (cols: Int, rows: Int)?
-    /// まだ送っていないホイール（画面の大きさを替えた直後の分。落ち着いたら、まとめて送る）
-    @ObservationIgnored private var waitingNotches = 0
+    /// まだ送っていないホイール（PC が新しい大きさで並べ直すのを待っている分。向きが変わるごとに分け、動かした順のまま送る）
+    @ObservationIgnored private var waiting: [Int] = []
     @ObservationIgnored private var inertiaTask: Task<Void, Never>?
 
     /// 最後に端末へ当てた大きさ（まだ1度も当てていなければ nil）。設定を出している間の端末の付け直しは、これを使う（設定で変えた値は、閉じた後に当てる）
@@ -101,55 +117,47 @@ import IkesuLink
     /// 副ボタン: 長押しのメニューと同じメニューを出すだけ。PC へは何も送らない
     public func secondaryTap(col: Int, row: Int) { openMenu(col: col, row: row) }
 
-    /// 新しいスクロールの操作の始まり（ただ1つの入口）。慣性を止め、端数・マス・固めた送り先を捨てる。指の touchesBegan と、パンの .began の両方から呼ばれる
+    /// 新しいスクロールの操作の始まり（ただ1つの入口）。慣性を止め、端数・マス・固めた送り先・まだ送っていないホイールを捨てる（指を置いたら止まる）。指の touchesBegan と、パンの .began の両方から呼ばれる
     public func dragBegan() {
-        stopInertia()
+        endDrag()
         scroll = TerminalGestures.Scroll()
-        waitingNotches = 0
-        dragSize = app.screen.sentSize
-        drag = .idle
+        drag = .idle(Seen(panes: app.screen.panes, resizes: app.screen.resizeCount, pending: app.screen.redraw == .pending))
     }
 
     /// なぞり・ピンチが始まった（パンの .began と、ピンチの .began）。キーボードが画面に出ている時だけ、閉じる。
-    /// 端末は、「キーボードを閉じる」ボタンと同じく、その場で広がる（指の操作や余韻が終わるのを待たない。待つと、読み進める間ずっと、キーボードのあった所が空く）。続きのホイールの送り先は wheelCell が合わせる
+    /// 端末は、「キーボードを閉じる」ボタンと同じく、その場で広がる（指の操作や余韻が終わるのを待たない。待つと、読み進める間ずっと、キーボードのあった所が空く）。続きのホイールは roll が、同じペインへ送る
     public func gestureScrollBegan() {
         guard keyboardShown?() == true else { return }
         onCloseKeyboard?()
     }
 
     /// 画面を開き直して、端末を作り直した（ホストの reset が呼ぶ）。前の画面へのなぞりは続けない: 慣性を止め、操作を終える。覚えたタップとメニューには触らない
-    public func terminalReset() {
-        stopInertia()
-        drag = .ended
-    }
+    public func terminalReset() { endDrag() }
 
     /// なぞりが途中で取り消された（認識器の .cancelled・.failed）。送りは終わり
-    public func dragCancelled() {
-        drag = .ended
-    }
+    public func dragCancelled() { endDrag() }
 
-    /// 引きずった。送り先とマスは、dragBegan の後の最初の dragged で固める。送り先が取れない・input が .sent でない（.held を含む）なら、その操作は終わり
+    /// 引きずった。送り先とマスは、dragBegan の後の最初の dragged で固める（マスがどのペインの物かは、dragBegan の時に見えていた画面で決める）。送り先が取れない・input が .sent でない（.held を含む）なら、その操作は終わり
     public func dragged(rows: Double, col: Int, row: Int) {
         switch drag {
         case .ended:
             return
-        case .idle:
+        case .idle(let seen):
             guard let t = app.screen.currentTarget() else {
                 drag = .ended
                 return
             }
-            drag = .live(target: t, col: col, row: row)
+            drag = .live(Grip(target: t, place: seen.panes?.place(col: col, row: row), at: (col, row), resizes: seen.resizes, sure: !seen.pending))
         case .live:
             break
         }
-        guard case .live(let target, let c, let r) = drag else { return }
-        _ = roll(rows: rows, target: target, col: c, row: r)
+        _ = roll(rows: rows)
     }
 
     /// 離した。速さが残っていれば、固めた送り先とマスで慣性を始める（送り先が無い・終わった操作なら何もしない）
     public func dragEnded(velocityRows: Double, col: Int, row: Int) {
-        guard case .live(let target, let c, let r) = drag else { return }
-        startInertia(velocity: velocityRows, target: target, col: c, row: r)
+        guard case .live = drag else { return }
+        startInertia(velocity: velocityRows)
     }
 
     public func pinchChanged(scale: Double) { pinchScale = scale }
@@ -234,8 +242,7 @@ import IkesuLink
         menu = nil
         paneText = nil
         tapped = nil
-        stopInertia()
-        drag = .ended
+        endDrag()
     }
 
     /// 設計 7.6 の片付けの表の、このクラスの行。今見ている PC のものだけを対象にする（③ は全部）。
@@ -246,8 +253,7 @@ import IkesuLink
         case .transportLost(let source):
             guard source == current else { return }
             tapped = nil
-            stopInertia()
-            drag = .ended
+            endDrag()
         case .machine(let source, _):
             guard source == current else { return }
             closeAll()
@@ -262,8 +268,7 @@ import IkesuLink
         menu = nil
         paneText = nil
         tapped = nil
-        stopInertia()
-        drag = .ended
+        endDrag()
     }
 
     /// メニューを出す。送り先が無ければ PC へ送る項目を外す。出した時点の送り先と PC を覚える
@@ -302,37 +307,55 @@ import IkesuLink
         if !opened { app.showToast("顔・指紋で開いて接続中にすると取得できます") }
     }
 
-    /// 動いた行の分のホイールを送る（引きずりと慣性の、ただ1つの道）。false = 送れなくて、操作を終えた。
-    /// 画面の大きさを替えた直後の分は溜めて、落ち着いてから送る（PC が、前の並びのまま受けると、別のペインへ行くため）
-    private func roll(rows: Double, target: SendTarget, col: Int, row: Int) -> Bool {
-        waitingNotches += TerminalGestures.wheelSteps(dragRows: rows, state: &scroll)
-        guard waitingNotches != 0, !app.screen.resizeSettling else { return true }
-        let notches = waitingNotches
-        waitingNotches = 0
-        let at = wheelCell(col: col, row: row)
-        return sendWheel(notches, target: target, col: at.col, row: at.row)
-    }
-
-    /// ホイールの相手のマス。操作の途中で画面の大きさが変わっていれば、今の大きさの上の、同じ場所に読み替える
-    private func wheelCell(col: Int, row: Int) -> (col: Int, row: Int) {
-        guard let old = dragSize, let new = app.screen.sentSize else { return (col, row) }
-        return TerminalGeometry.moveCell((col, row), from: old, to: new)
-    }
-
-    /// ホイールを数ぶん、1通にまとめて送る。送れなければ、操作を終えて慣性も止める
-    private func sendWheel(_ notches: Int, target: SendTarget, col: Int, row: Int) -> Bool {
+    /// 動いた行の分のホイールを送る（引きずりと慣性の、ただ1つの道）。false = 送れない・送る所が分からないので、操作を終えた。
+    /// PC が新しい大きさで並べ直すのを待っている間は、溜める（前の並びのマスのまま送ると、別のペインへ行くため）
+    private func roll(rows: Double) -> Bool {
+        guard case .live(let grip) = drag else { return false }
+        let notches = TerminalGestures.wheelSteps(dragRows: rows, state: &scroll)
+        if notches != 0 {
+            if let last = waiting.last, (last > 0) == (notches > 0) {
+                waiting[waiting.count - 1] += notches
+            } else {
+                waiting.append(notches)
+            }
+        }
+        guard !waiting.isEmpty else { return true }
+        if app.screen.redraw == .pending, app.screen.acceptsUserInput, app.screen.isCurrent(grip.target) { return true }
+        guard let at = wheelCell(grip) else {
+            endDrag()
+            return false
+        }
         var data = Data()
-        let up = notches > 0
-        for _ in 0..<abs(notches) { data.append(KeyBytes.wheel(up: up, col: col, row: row)) }
-        guard app.screen.input(data, target: target) == .sent else {
-            drag = .ended
-            stopInertia()
+        for n in waiting {
+            for _ in 0..<abs(n) { data.append(KeyBytes.wheel(up: n > 0, col: at.col, row: at.row)) }
+        }
+        waiting = []
+        guard app.screen.input(data, target: grip.target) == .sent else {
+            endDrag()
             return false
         }
         return true
     }
 
-    private func startInertia(velocity: Double, target: SendTarget, col: Int, row: Int) {
+    /// ホイールを送るマス: 見えていたペインの、今の場所。何か重なっていて範囲が無い間は、最後に確かめたマス。
+    /// ペインが消えた（閉じた・タブが替わった）・確かめた後に大きさが変わった、なら nil（別の所へ送らない）
+    private func wheelCell(_ grip: Grip) -> (col: Int, row: Int)? {
+        if let place = grip.place, app.screen.redraw == .done, let panes = app.screen.panes, !panes.isEmpty {
+            guard let at = panes.cell(of: place) else { return nil }
+            drag = .live(Grip(target: grip.target, place: place, at: at, resizes: app.screen.resizeCount, sure: true))
+            return at
+        }
+        return grip.sure && grip.resizes == app.screen.resizeCount ? grip.at : nil
+    }
+
+    /// 引きずりと慣性を終える（まだ送っていないホイールも捨てる）
+    private func endDrag() {
+        stopInertia()
+        drag = .ended
+        waiting = []
+    }
+
+    private func startInertia(velocity: Double) {
         stopInertia()
         let elapsed = elapsedTime(clock)
         let clock = self.clock
@@ -345,8 +368,8 @@ import IkesuLink
                 let total = TerminalGestures.inertia(velocity: velocity, elapsed: Self.seconds(elapsed()))
                 let delta = total - sent
                 sent = total
-                if abs(delta) < 1e-9, self.waitingNotches == 0 { return }   // 減り切って、溜めた分も無い
-                guard self.roll(rows: delta, target: target, col: col, row: row) else { return }
+                if abs(delta) < 1e-9, self.waiting.isEmpty { return }   // 減り切って、溜めた分も無い
+                guard self.roll(rows: delta) else { return }
             }
         }
     }

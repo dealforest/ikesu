@@ -33,16 +33,6 @@ public enum TerminalGeometry {
         return (col: c + 1, row: r + 1)
     }
 
-    /// 画面の列・行の数が変わった後の、同じ場所のマス（割合で写す）。引きずりの途中で画面の大きさが変わっても、続きのホイールを、初めに指を置いたペインへ送るため。
-    /// PC は分けたペインを割合で配り直すので、割合で写せば、同じペインの中に残る（上下の端の決まった行の分だけ、1〜2行ずれる事がある）
-    public static func moveCell(_ cell: (col: Int, row: Int), from old: (cols: Int, rows: Int), to new: (cols: Int, rows: Int)) -> (col: Int, row: Int) {
-        func move(_ at: Int, _ old: Int, _ new: Int) -> Int {
-            guard old > 0, new > 0, at <= old else { return min(at, max(new, 1)) }   // 前の大きさの外（先に広がった所）を押していたら、その場所のまま
-            return min(max(Int((Double(at) - 0.5) / Double(old) * Double(new)) + 1, 1), new)
-        }
-        return (move(cell.col, old.cols, new.cols), move(cell.row, old.rows, new.rows))
-    }
-
     /// セルの大きさ（ピクセル）が変わったか
     public static func cellSizeChanged(old: Size, new: Size) -> Bool {
         old != new

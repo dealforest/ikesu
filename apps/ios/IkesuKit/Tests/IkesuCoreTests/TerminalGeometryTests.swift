@@ -83,36 +83,6 @@ final class TerminalGeometryTests: XCTestCase {
         XCTAssertNil(G.cellAt(x: 0, y: -0.5, cell: cell, cols: 106, rows: 10))
     }
 
-    func testMoveCellKeepsThePlaceWhenTheScreenGrows() {
-        let moved = G.moveCell((col: 20, row: 20), from: (cols: 80, rows: 24), to: (cols: 80, rows: 48))
-        XCTAssertEqual(moved.col, 20, "列の数が同じなら、列は変わらない")
-        XCTAssertEqual(moved.row, 40)
-        let back = G.moveCell(moved, from: (cols: 80, rows: 48), to: (cols: 80, rows: 24))
-        XCTAssertEqual(back.row, 20, "戻せば、元の行")
-    }
-
-    /// 上下・左右に分けたペインのどちらを押していても、大きさが変わった後も同じペインの中（境目から2マス離れていれば）
-    func testMoveCellStaysInTheSamePane() {
-        for (old, new) in [(12, 40), (20, 44), (24, 24), (44, 20)] {
-            for share in [0.3, 0.5, 0.7] {
-                // 端の決まった行（上 2・下 1）を除いた所を、share の割合で分けた境目
-                func edge(_ rows: Int) -> Double { 2 + Double(rows - 3) * share }
-                for at in 1...old where abs(Double(at) - edge(old)) >= 2 {
-                    let now = G.moveCell((col: at, row: at), from: (cols: old, rows: old), to: (cols: new, rows: new))
-                    XCTAssertEqual(Double(now.row) > edge(new), Double(at) > edge(old), "\(at)行目 \(old)→\(new) 境目 \(share)")
-                    XCTAssertEqual(now.col, now.row, "列も同じ決まり")
-                }
-            }
-        }
-    }
-
-    func testMoveCellStaysInsideTheScreen() {
-        XCTAssertEqual(G.moveCell((col: 1, row: 1), from: (cols: 80, rows: 48), to: (cols: 20, rows: 10)).row, 1)
-        XCTAssertEqual(G.moveCell((col: 80, row: 48), from: (cols: 80, rows: 48), to: (cols: 20, rows: 10)).col, 20)
-        XCTAssertEqual(G.moveCell((col: 5, row: 40), from: (cols: 80, rows: 24), to: (cols: 80, rows: 48)).row, 40, "先に広がった所を押していたら、そのまま")
-        XCTAssertEqual(G.moveCell((col: 5, row: 40), from: (cols: 80, rows: 24), to: (cols: 80, rows: 30)).row, 30, "外へは出さない")
-    }
-
     func testCellSizeChangedOnlyWhenDifferent() {
         XCTAssertFalse(G.cellSizeChanged(old: cell, new: cell))
         XCTAssertTrue(G.cellSizeChanged(old: cell, new: G.Size(width: 8, height: 17)))

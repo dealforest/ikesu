@@ -101,10 +101,19 @@ public struct TerminalPaneRect: Equatable, Sendable {
         x >= left && x < right && y >= top && y < bottom
     }
 }
+/// ペインの中の1点（PC の付けた番号と、その中のどの辺りか）。画面の大きさが変わっても、同じペインの同じ辺りを指す
+public struct TerminalPanePlace: Equatable, Sendable {
+    fileprivate let id: Int64
+    fileprivate let x, y: Double   // 0 より大きく 1 より小さい割合（マスの真ん中）
+}
 public struct TerminalPaneLayout: Equatable, Sendable {
+    private struct Pane: Equatable {
+        let id: Int64   // PC が付けた番号。無ければ -1（位置だけは使える）
+        let rect: TerminalPaneRect
+    }
     private let cols: Int
     private let rows: Int
-    private let panes: [TerminalPaneRect]
+    private let panes: [Pane]
     private let spaceName: String?
 
     /// PC から届く大きさと、ペインの範囲。cols・rows が Int32 の範囲の外、0 以下、ペインの数が cols×rows を超える、のどれかなら、空の配置。
@@ -112,7 +121,7 @@ public struct TerminalPaneLayout: Equatable, Sendable {
     public static func decode(_ signal: JSONValue) -> TerminalPaneLayout {
         let cols = dimension(signal, "cols")
         let rows = dimension(signal, "rows")
-        var panes: [TerminalPaneRect] = []
+        var panes: [Pane] = []
         if cols > 0, rows > 0, let raw = signal["panes"]?.arrayValue, raw.count <= cols * rows {
             for item in raw {
                 guard case .object = item else { continue }
@@ -122,7 +131,7 @@ public struct TerminalPaneLayout: Equatable, Sendable {
                 let h = item.int("h", 0)
                 guard x >= 0, x < Int64(cols), y >= 0, y < Int64(rows),
                       w >= 1, w <= Int64(cols) - x, h >= 1, h <= Int64(rows) - y else { continue }
-                panes.append(TerminalPaneRect(left: Int(x), top: Int(y), right: Int(x + w), bottom: Int(y + h)))
+                panes.append(Pane(id: item.int("id", -1), rect: TerminalPaneRect(left: Int(x), top: Int(y), right: Int(x + w), bottom: Int(y + h))))
             }
         }
         let space = signal["space"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -139,7 +148,38 @@ public struct TerminalPaneLayout: Equatable, Sendable {
     /// 端末の大きさが合うときだけ、その位置のペインを返す（1つに決まるときだけ）。
     public func paneAt(cols: Int, rows: Int, x: Int, y: Int) -> TerminalPaneRect? {
         guard self.cols == cols, self.rows == rows else { return nil }
-        let hits = panes.filter { $0.contains(x: x, y: y) }
+        return paneAt(x: x, y: y)?.rect
+    }
+
+    /// PC がこの配置で描いた画面の大きさ
+    public var size: (cols: Int, rows: Int) { (cols, rows) }
+    /// ペインの範囲が無い（PC の画面に、通知やメニューなどが重なっている）
+    public var isEmpty: Bool { panes.isEmpty }
+
+    /// 前の配置から、並べ直した物か。PC は大きさが変わると、並べ直す前に1度、新しい大きさと前の範囲（はみ出す物は除く）を知らせる。その知らせと、範囲の無い知らせは false
+    public func moved(from old: TerminalPaneLayout?) -> Bool {
+        !panes.allSatisfy { old?.panes.contains($0) == true }
+    }
+
+    /// そのマス（1 から数える）が、どのペインのどの辺りか。ペインの外・番号の無いペインは nil
+    public func place(col: Int, row: Int) -> TerminalPanePlace? {
+        guard let p = paneAt(x: col - 1, y: row - 1), p.id >= 0 else { return nil }
+        return TerminalPanePlace(id: p.id,
+                                 x: (Double(col - 1 - p.rect.left) + 0.5) / Double(p.rect.right - p.rect.left),
+                                 y: (Double(row - 1 - p.rect.top) + 0.5) / Double(p.rect.bottom - p.rect.top))
+    }
+
+    /// 同じ番号のペインの、同じ辺りのマス（1 から数える）。そのペインが無ければ nil
+    public func cell(of place: TerminalPanePlace) -> (col: Int, row: Int)? {
+        let same = panes.filter { $0.id == place.id }
+        guard same.count == 1 else { return nil }
+        let r = same[0].rect
+        return (r.left + Int(place.x * Double(r.right - r.left)) + 1, r.top + Int(place.y * Double(r.bottom - r.top)) + 1)
+    }
+
+    /// その位置のペイン（1つに決まるときだけ）
+    private func paneAt(x: Int, y: Int) -> Pane? {
+        let hits = panes.filter { $0.rect.contains(x: x, y: y) }
         return hits.count == 1 ? hits[0] : nil
     }
 

@@ -216,6 +216,23 @@ private final class FakePress: UILongPressGestureRecognizer {
         XCTAssertEqual(sizes.count, 1, "離しても、大きさは変わらない")
     }
 
+    /// 指を置いたまま文字の大きさが変わっても、その場で列・行を決め直して知らせる
+    func testTheFontChangesWhileTheFingerIsDown() async throws {
+        let (_, view, _, _) = try await keyboardWired()
+        var sizes: [(Int, Int)] = []
+        view.onSize = { sizes.append(($0, $1)) }
+        let before = view.gridSize
+        let pan = FakePan()
+        pan.at = point(col: 2, row: 2, in: view)
+        pan.faked = .began
+        view.touch.panned(pan)
+        view.fontSize = 24
+        view.layoutIfNeeded()
+        XCTAssertLessThan(view.gridSize.rows, before.rows)
+        XCTAssertEqual(sizes.last?.0, view.gridSize.cols)
+        XCTAssertEqual(sizes.last?.1, view.gridSize.rows)
+    }
+
     /// 閉じた回数（キーボードを閉じる入口の呼び出し）
     private final class CloseCount { var closes = 0 }
 

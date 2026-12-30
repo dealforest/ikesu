@@ -393,6 +393,54 @@ final class NativeUiTests: XCTestCase {
         XCTAssertFalse(r.contains(x: -1, y: 0))
     }
 
+    /// 上下に分けた画面（上のペインの高さを決める。1行目は見出し、間に枠の1行）
+    private func split(rows: Int, upper: Int) -> TerminalPaneLayout {
+        TerminalPaneLayout.decode(json(#"{"cols":40,"rows":\#(rows),"panes":[{"id":1,"x":0,"y":1,"w":40,"h":\#(upper)},{"id":2,"x":0,"y":\#(upper + 2),"w":40,"h":\#(rows - upper - 2)}]}"#))
+    }
+
+    /// 画面の大きさが変わっても、指を置いたペインの中を指し続ける（分け方が偏っていても、どのマスでも）
+    func testPanePlaceStaysInTheSamePane() throws {
+        for (old, new) in [(split(rows: 12, upper: 3), split(rows: 32, upper: 9)), (split(rows: 32, upper: 9), split(rows: 12, upper: 3)),
+                           (split(rows: 20, upper: 14), split(rows: 44, upper: 30))] {
+            for row in 1...old.size.rows {
+                let was = old.paneAt(cols: 40, rows: old.size.rows, x: 6, y: row - 1)
+                guard let place = old.place(col: 7, row: row) else {
+                    XCTAssertNil(was, "ペインの中なら、場所が分かる")
+                    continue
+                }
+                XCTAssertEqual(old.cell(of: place)?.row, row, "変わっていなければ、同じマス")
+                let now = try XCTUnwrap(new.cell(of: place))
+                XCTAssertEqual(now.col, 7)
+                let rect = try XCTUnwrap(new.paneAt(cols: 40, rows: new.size.rows, x: now.col - 1, y: now.row - 1))
+                XCTAssertEqual(rect.top == 1, was?.top == 1, "\(row)行目: 上は上、下は下")
+            }
+        }
+    }
+
+    /// 並べ直した知らせかを見分ける（大きさが変わると、PC は並べ直す前に1度、新しい大きさと前の範囲を知らせる）
+    func testMovedTellsARealRedrawFromTheOldPanes() {
+        let old = split(rows: 24, upper: 7)
+        let stale = TerminalPaneLayout.decode(json(#"{"cols":40,"rows":48,"panes":[{"id":1,"x":0,"y":1,"w":40,"h":7},{"id":2,"x":0,"y":9,"w":40,"h":15}]}"#))
+        XCTAssertFalse(stale.moved(from: old), "大きさだけ新しい")
+        XCTAssertFalse(TerminalPaneLayout.decode(json(#"{"cols":40,"rows":12,"panes":[{"id":1,"x":0,"y":1,"w":40,"h":7}]}"#)).moved(from: old), "はみ出すペインを除いただけ")
+        XCTAssertFalse(TerminalPaneLayout.decode(json(#"{"cols":40,"rows":48,"panes":[]}"#)).moved(from: old), "何か重なっている")
+        XCTAssertTrue(split(rows: 48, upper: 14).moved(from: old))
+        XCTAssertTrue(split(rows: 25, upper: 7).moved(from: old), "下のペインだけが1行伸びた")
+        XCTAssertTrue(old.moved(from: nil))
+    }
+
+    /// ペインの外・番号の無いペイン・なくなったペイン・同じ番号が2つ、では、場所を決めない
+    func testPanePlaceIsNilWhenThePaneIsUnknown() throws {
+        let layout = split(rows: 12, upper: 3)
+        XCTAssertNil(layout.place(col: 1, row: 1), "見出しの行")
+        XCTAssertNil(layout.place(col: 1, row: 5), "枠の行")
+        XCTAssertNil(layout.place(col: 1, row: 40), "画面の外")
+        XCTAssertNil(TerminalPaneLayout.decode(json(#"{"cols":40,"rows":20,"panes":[{"x":0,"y":0,"w":10,"h":5}]}"#)).place(col: 1, row: 1), "番号が無い")
+        let place = try XCTUnwrap(layout.place(col: 1, row: 2))
+        XCTAssertNil(TerminalPaneLayout.decode(json(#"{"cols":40,"rows":12,"panes":[{"id":2,"x":0,"y":0,"w":40,"h":12}]}"#)).cell(of: place), "閉じられた")
+        XCTAssertNil(TerminalPaneLayout.decode(json(#"{"cols":40,"rows":12,"panes":[{"id":1,"x":0,"y":0,"w":9,"h":9},{"id":1,"x":9,"y":0,"w":9,"h":9}]}"#)).cell(of: place), "番号が重なる")
+    }
+
     func testPaneAtFindsThePaneOnlyForTheSameSize() {
         let layout = TerminalPaneLayout.decode(json(#"{"kind":"panes","cols":40,"rows":20,"panes":[{"x":0,"y":0,"w":10,"h":5},{"x":10,"y":0,"w":30,"h":20}]}"#))
         XCTAssertEqual(layout.paneAt(cols: 40, rows: 20, x: 9, y: 4), TerminalPaneRect(left: 0, top: 0, right: 10, bottom: 5))
