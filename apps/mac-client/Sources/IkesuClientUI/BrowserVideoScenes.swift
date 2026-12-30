@@ -15,28 +15,16 @@ enum BrowserVideoScenes {
         return cache
     }()
 
-    private static let posterCache: NSCache<NSString, NSString> = {
-        let cache = NSCache<NSString, NSString>()
-        cache.totalCostLimit = 16 * 1024 * 1024
-        return cache
-    }()
+    static var posterExtractor: @Sendable (URL) -> Data? = { extractFirstFrameJPEG($0) }
 
     /// Returns a JPEG data URL of the first frame (at t=0, orientation-applied,
     /// max 1600px on the longer side), or nil if the video cannot be decoded.
     static func posterDataURL(for url: URL) -> String? {
-        let key = cacheKey(url)
-        if let key, let cached = posterCache.object(forKey: key) {
-            return cached as String
-        }
-        guard let jpeg = extractFirstFrameJPEG(url) else { return nil }
-        let dataURL = "data:image/jpeg;base64," + jpeg.base64EncodedString()
-        if let key, key == cacheKey(url) {
-            posterCache.setObject(dataURL as NSString, forKey: key, cost: dataURL.utf8.count)
-        }
-        return dataURL
+        guard let jpeg = posterExtractor(url) else { return nil }
+        return "data:image/jpeg;base64," + jpeg.base64EncodedString()
     }
 
-    private static func extractFirstFrameJPEG(_ url: URL) -> Data? {
+    static func extractFirstFrameJPEG(_ url: URL) -> Data? {
         let asset = AVURLAsset(url: url)
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
@@ -105,10 +93,11 @@ enum BrowserVideoScenes {
     }
 
     private static func cacheKey(_ url: URL) -> NSString? {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+        let resolved = url.resolvingSymlinksInPath()
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: resolved.path),
               let modified = attrs[.modificationDate] as? Date, let size = attrs[.size],
               let inode = attrs[.systemFileNumber] else { return nil }
-        return "\(url.path):\(inode):\(size):\(modified.timeIntervalSinceReferenceDate)" as NSString
+        return "\(resolved.path):\(inode):\(size):\(modified.timeIntervalSinceReferenceDate)" as NSString
     }
 
     static func extract(_ url: URL) -> [Frame] {

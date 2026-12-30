@@ -316,6 +316,17 @@ final class VideoFirstFrameTests: XCTestCase {
         return try XCTUnwrap(NSBitmapImageRep(data: data))
     }
 
+    private func centerColor(of rep: NSBitmapImageRep) throws -> RGB {
+        let c = try XCTUnwrap(rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2)?.usingColorSpace(.sRGB))
+        return RGB(r: c.redComponent, g: c.greenComponent, b: c.blueComponent)
+    }
+
+    private func firstSceneColor(from payloadJSON: String) throws -> RGB {
+        let items = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(payloadJSON.utf8)) as? [[String: Any]])
+        let firstDataURL = try XCTUnwrap(items.first?["dataUrl"] as? String)
+        return try centerColor(of: decodePosterDataURL(firstDataURL))
+    }
+
     // MARK: - Core first-frame rendering tests
 
     func testVideoViewerShowsFirstFrameOnOpenWithoutAutoplay() async throws {
@@ -507,8 +518,35 @@ final class VideoFirstFrameTests: XCTestCase {
             width: 320, height: 180, seconds: 1.0,
             firstColor: (30, 90, 230), laterColor: nil
         )
+        final class SwitchState: @unchecked Sendable {
+            let lock = NSLock()
+            var startedA = false
+            var finishedA = false
+            let releaseA = DispatchSemaphore(value: 0)
+        }
+        let state = SwitchState()
+        let originalExtractor = BrowserVideoScenes.posterExtractor
+        BrowserVideoScenes.posterExtractor = { url in
+            if url == videoA {
+                state.lock.withLock { state.startedA = true }
+                _ = state.releaseA.wait(timeout: .now() + 5)
+                let data = originalExtractor(url)
+                state.lock.withLock { state.finishedA = true }
+                return data
+            }
+            return originalExtractor(url)
+        }
+        addTeardownBlock {
+            state.releaseA.signal()
+            BrowserVideoScenes.posterExtractor = originalExtractor
+        }
+
         let (browser, _) = openOffscreen(videoA.absoluteString)
-        // Immediately switch to video B before video A finishes extracting its poster.
+        // Wait until video A's page finished loading and poster extraction has actually started.
+        try await waitUntil("video A poster extraction started", timeout: 6.0) {
+            state.lock.withLock { state.startedA }
+        }
+        // Switch to video B while video A's extraction is still in flight.
         browser.loadURLString(videoB.absoluteString, persistToWorkspace: false)
 
         try await waitUntil("video B loaded with poster", timeout: 6.0) {
@@ -520,11 +558,60 @@ final class VideoFirstFrameTests: XCTestCase {
                 """) as? Bool
             return ok == true
         }
-        // Wait briefly to make sure any delayed background task for video A does not overwrite video B.
-        try await Task.sleep(nanoseconds: 500_000_000)
-        let color = try await waitForSampleColor(in: browser.webView, matching: \.isBlue)
-        XCTAssertTrue(color.isBlue, "second video must show its own blue poster, not the previous green one, got \(color.description)")
-        XCTAssertFalse(color.isGreen)
+        let colorBeforeRelease = try await waitForSampleColor(in: browser.webView, matching: \.isBlue)
+        XCTAssertTrue(colorBeforeRelease.isBlue, "video B should show blue poster, got \(colorBeforeRelease.description)")
+
+        // Let video A's green poster finish AFTER video B is already displayed.
+        state.releaseA.signal()
+        try await waitUntil("video A poster extraction finished", timeout: 6.0) {
+            state.lock.withLock { state.finishedA }
+        }
+        try await Task.sleep(nanoseconds: 250_000_000)
+        let colorAfterRelease = try await sampleVideoRegionColor(in: browser.webView, selector: "#ikesu-video")
+        XCTAssertTrue(colorAfterRelease.color.isBlue, "late green poster from video A must not overwrite video B, got \(colorAfterRelease.color.description)")
+        XCTAssertFalse(colorAfterRelease.color.isGreen)
+    }
+
+    func testSymlinkTargetReplacementRefreshesPosterAndSceneThumbnails() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ikesu-vff-symlink-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+
+        let target = dir.appendingPathComponent("output.mp4")
+        let link = dir.appendingPathComponent("preview.mp4")
+
+        let videoA = try await makeColorVideo(
+            width: 320, height: 180, seconds: 1.5,
+            withAudio: false, firstColor: (230, 35, 35), laterColor: (30, 220, 40), splitAtSeconds: 0.8
+        )
+        try FileManager.default.copyItem(at: videoA, to: target)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+
+        // Open symlink once to warm any caches and confirm initial red poster + scene thumbnail.
+        let (browser1, _) = openOffscreen(link.absoluteString)
+        try await waitForVideoFirstFrame(in: browser1.webView, selector: "#ikesu-video")
+        let colorA = try await waitForSampleColor(in: browser1.webView, matching: \.isRed)
+        XCTAssertTrue(colorA.isRed, "initial symlink poster should be red, got \(colorA.description)")
+        let sceneColorA = try firstSceneColor(from: BrowserVideoScenes.payload(for: link))
+        XCTAssertTrue(sceneColorA.isRed, "initial symlink scene thumbnail should be red, got \(sceneColorA.description)")
+
+        // Replace target content WITHOUT recreating the symlink itself.
+        let videoB = try await makeColorVideo(
+            width: 320, height: 180, seconds: 1.5,
+            withAudio: false, firstColor: (30, 90, 230), laterColor: (230, 210, 30), splitAtSeconds: 0.8
+        )
+        _ = try FileManager.default.replaceItemAt(target, withItemAt: videoB)
+
+        // Open the exact same untouched symlink in a new browser view: both poster and scenes must be blue.
+        let (browser2, _) = openOffscreen(link.absoluteString)
+        try await waitForVideoFirstFrame(in: browser2.webView, selector: "#ikesu-video")
+        let colorB = try await waitForSampleColor(in: browser2.webView, matching: \.isBlue)
+        XCTAssertTrue(colorB.isBlue, "replaced symlink target poster should be blue, got \(colorB.description)")
+        XCTAssertFalse(colorB.isRed, "must not show stale cached red poster")
+        let sceneColorB = try firstSceneColor(from: BrowserVideoScenes.payload(for: link))
+        XCTAssertTrue(sceneColorB.isBlue, "replaced symlink target scene thumbnail should be blue, got \(sceneColorB.description)")
+        XCTAssertFalse(sceneColorB.isRed, "must not show stale cached red scene thumbnail")
     }
 
     func testPosterSizingAndUnreadableVideoFallback() async throws {
@@ -647,7 +734,9 @@ final class VideoFirstFrameTests: XCTestCase {
         XCTAssertFalse(html.contains("autoplay"))
         XCTAssertFalse(html.contains("muted"))
 
-        guard let ffmpeg = VideoSceneExtractor.findFFmpegPath() else { return }
+        guard let ffmpeg = VideoSceneExtractor.findFFmpegPath() else {
+            throw XCTSkip("ffmpeg is not available to generate a WebM fixture")
+        }
         let webmURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("ikesu-vff-\(UUID().uuidString).webm")
         addTeardownBlock { try? FileManager.default.removeItem(at: webmURL) }
@@ -662,15 +751,18 @@ final class VideoFirstFrameTests: XCTestCase {
         ]
         try proc.run()
         proc.waitUntilExit()
-        guard proc.terminationStatus == 0 else { return }
+        guard proc.terminationStatus == 0 else {
+            throw XCTSkip("ffmpeg could not encode WebM fixture (status \(proc.terminationStatus))")
+        }
 
         let tmpHTML = FileManager.default.temporaryDirectory
             .appendingPathComponent("ikesu-vff-dialog-webm-\(UUID().uuidString).html")
         try webVideoDocument(webmURL).write(to: tmpHTML, atomically: true, encoding: .utf8)
         addTeardownBlock { try? FileManager.default.removeItem(at: tmpHTML) }
 
+        // Match production dialog.swift configuration (mediaTypesRequiringUserActionForPlayback = []).
         let cfg = WKWebViewConfiguration()
-        cfg.mediaTypesRequiringUserActionForPlayback = .all
+        cfg.mediaTypesRequiringUserActionForPlayback = []
         let wv = WKWebView(frame: NSRect(x: 0, y: 0, width: 640, height: 360), configuration: cfg)
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 360), styleMask: [.titled], backing: .buffered, defer: false)
         win.isReleasedWhenClosed = false
@@ -685,15 +777,21 @@ final class VideoFirstFrameTests: XCTestCase {
         XCTAssertEqual(s.currentTime, 0, accuracy: 0.01)
         XCTAssertTrue(s.color.isRed, "dialog webm first frame should be red, got \(s.color.description)")
 
+        // First seek BEFORE playing must fire seeked and render the blue frame.
+        let seekJS = "const v = document.querySelector('video'); return await new Promise(resolve => { const timer = setTimeout(() => resolve('timeout'), 3000); v.addEventListener('seeked', () => { clearTimeout(timer); resolve('ok'); }, { once: true }); v.currentTime = target; });"
+        let prePlaySeek = try await wv.callAsyncJavaScript(seekJS, arguments: ["target": 1.5], contentWorld: .page) as? String
+        XCTAssertEqual(prePlaySeek, "ok", "pre-play initial seek on dialog webm must finish with seeked")
+        let prePlayColor = try await waitForSampleColor(in: wv, selector: "video", matching: \.isBlue)
+        XCTAssertTrue(prePlayColor.isBlue, "pre-play seek to 1.5s should show blue, got \(prePlayColor.description)")
+
         // Confirm play, pause, and repeated seeks complete with seeked events.
-        _ = try await wv.evaluateJavaScript("(() => { const v = document.querySelector('video'); v.muted = true; v.play(); return true; })()")
+        _ = try await wv.evaluateJavaScript("(() => { const v = document.querySelector('video'); v.currentTime = 0; v.muted = true; v.play(); return true; })()")
         try await waitUntil("webm plays past 0.2s") {
             ((try? await wv.evaluateJavaScript("document.querySelector('video').currentTime") as? Double) ?? 0) > 0.2
         }
         _ = try await wv.evaluateJavaScript("document.querySelector('video').pause(); true")
         for target in [1.5, 0.3, 1.2] {
-            let js = "const v = document.querySelector('video'); return await new Promise(resolve => { const timer = setTimeout(() => resolve('timeout'), 3000); v.addEventListener('seeked', () => { clearTimeout(timer); resolve('ok'); }, { once: true }); v.currentTime = target; });"
-            let ok = try await wv.callAsyncJavaScript(js, arguments: ["target": target], contentWorld: .page) as? String
+            let ok = try await wv.callAsyncJavaScript(seekJS, arguments: ["target": target], contentWorld: .page) as? String
             XCTAssertEqual(ok, "ok", "webm seek to \(target) must finish with seeked")
         }
     }
