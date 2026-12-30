@@ -121,7 +121,7 @@ screen_file を送る列に積めて、まだ保存の返事が来ていない�
 
 `IkesuKit/Sources/IkesuFeatures/TerminalInteractionModel.swift`
 
-入口は、パンの `.began` とピンチの `.began` だけ（`TerminalTouchView`）。キーボードが画面に出ている時だけ、`onCloseKeyboard`（`hideKeyboard()` と同じ道）で閉じる。端末の大きさは、指の操作が終わるのを待たずに変わり、PC へも送る。引きずりと慣性のホイールは `roll` の1か所を通り、始めた時に PC が使っていた大きさ（`dragSize`）と今の大きさ（`ScreenSession.sentSize`）が違えば、マスを比で読み替える（`TerminalGeometry.moveCell`）。大きさを送った直後（`resizeSettling`）の分は `waitingNotches` に溜め、次の動きか、慣性の1こまで送る（指を離していても、送り終えるまで1こまずつ続く）。短い押し・2回押し・長押しは閉じない。入力欄とコメントの欄の両方を閉じる（`KeyboardWatch` の1つの値で決める）。
+入口は、パンの `.began` とピンチの `.began` だけ（`TerminalTouchView`）。キーボードが画面に出ている時だけ、`onCloseKeyboard`（`hideKeyboard()` と同じ道）で閉じる。端末の大きさは、指の操作が終わるのを待たずに変わり、PC へも送る。引きずりと慣性のホイールは `roll` の1か所を通る。`dragBegan` で見えていた画面（ペインの範囲・大きさを送った回数・並べ直しを待っているか）を覚え（`Seen`）、最初の `dragged` で、送り先と、マスがどのペインの物かを固める（`Grip`）。送る時に `wheelCell` が、同じ番号のペインの今の場所に直す。大きさを送って並べ直しを待つ間（`ScreenSession.redraw` が `.pending`）の分は `waiting` に溜め、次の動きか、慣性の1こまで送る（指を離していても、送り終えるまで1こまずつ続く）。ペインが消えた・分からないまま大きさが変わった時は、操作を終える。短い押し・2回押し・長押しは閉じない。入力欄とコメントの欄の両方を閉じる（`KeyboardWatch` の1つの値で決める）。
 
 ## ExtraKeysModel.touchDown — 追加のキーの押し続け
 
