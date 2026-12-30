@@ -592,7 +592,7 @@ let expiredText = "ファイルの期限が切れました。もう一度開い�
         await viewer.mediaStateChanged(try await fetch(rig, kind: "image", mime: "image/png", name: "a.png", bytes: pngBytes))
         XCTAssertNotNil(viewer.presented, "前提: 画像が出ている")
         XCTAssertEqual(valueWhenNotified({ viewer.presented != nil }, change: { viewer.close() }), false, "画像を閉じる")
-        await viewer.mediaStateChanged(try await fetch(rig, kind: "image", mime: "image/png", name: "bad.png", bytes: Data("not an image".utf8)))
+        await viewer.mediaStateChanged(try await fetch(rig, kind: "image", mime: "image/png", name: "bad.png", bytes: Data("not an image".utf8), locator: .path("/bad")))   // 同じ場所だと、取ってある1枚目が出る
         XCTAssertNotNil(viewer.message, "前提: 開けなかった文が出ている")
         XCTAssertEqual(valueWhenNotified({ viewer.message != nil }, change: { viewer.close() }), false, "文を閉じる")
     }
