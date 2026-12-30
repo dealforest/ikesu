@@ -5,6 +5,8 @@ import XCTest
 /// (b) 判断の詳細のコメントの欄で、本文をなぞると閉じ、コメントの文字が残る。
 /// (c) 設定の接続情報の欄で、一覧をなぞると閉じ、欄の文字が残る。
 /// (d) 短く押しただけでは、閉じない。
+/// (e) 上下に分けたペインで、下をなぞったホイールは下だけに届き、PC の行数も増える。
+/// (f) はじき続けて読んでいる途中でも、画面がキーボードの分まで広がる。
 /// 写真は、試験の途中で XCTAttachment（画面全体の静止画）として残る。試験の後、.build の結果から取り出す。
 @MainActor
 final class KeyboardDismissE2ETests: E2ECase {
@@ -184,9 +186,8 @@ final class KeyboardDismissE2ETests: E2ECase {
         return found
     }
 
-    /// (e) 上下に分けたペイン: キーボードが出ている時に、下のペインをなぞると、ホイールは下のペインだけに届く。閉じて大きさが変わった後の、2回目のなぞりも同じ
-    func testSplitPaneWheelGoesToTheLowerPaneOnly() throws {
-        let app = try startRegistered()
+    /// 上下に分け、両方のペインでホイールを数え、下のペインの行数を書き続ける
+    private func startSplitCounters() throws {
         let split = try bridge.run(["pane-split", "A"])
         XCTAssertEqual(split.rc, 0, "pane-split が失敗: \(split.err)")
         let parts = split.out.split(separator: "\n").reduce(into: [String: String]()) { dict, row in
@@ -201,6 +202,51 @@ final class KeyboardDismissE2ETests: E2ECase {
         try paneRun(lower, "stty -icanon -echo; printf '\\033[?1000h\\033[?1006h'; (i=0; while [ $i -lt 600 ]; do stty size </dev/tty > ~/size-low.tmp && mv ~/size-low.tmp ~/size-low.txt; sleep 0.2; i=$((i+1)); done) & cat > ~/kb-low.txt")
         XCTAssertTrue(waitUntil(within: 20) { self.pcText("A", "kb-low.txt") != nil && self.pcText("A", "kb-up.txt") != nil },
                       "下と上のペインで cat が始まらない")
+    }
+
+    /// はじく（離した時に速さが残る。止めてから離す操作では、余韻が出ない）
+    private func flickLowerPane(_ app: XCUIApplication) {
+        let start = element(app, "screen.terminal").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+        start.press(forDuration: 0.02, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -200)), withVelocity: XCUIGestureVelocity(3000), thenHoldForDuration: 0)
+    }
+
+    /// (f) はじいて閉じ、そのまま続けてはじいて読み進める: 読んでいる途中で、PC の行数が、キーボードを出す前に戻る（指が止まるのを待たない）。ホイールは、広がった後も下のペインだけに届く
+    func testFlickingOnFillsTheKeyboardAreaWhileStillScrolling() throws {
+        let app = try startRegistered()
+        try startSplitCounters()
+        let before = try XCTUnwrap(waitLowRows { _ in true }, "PC の下のペインの行数が読めない")
+        let input = element(app, "screen.input")
+        input.tap()
+        input.typeText("keep")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "キーボードが出ない")
+        let shown = try XCTUnwrap(waitLowRows { $0 < before }, "キーボードが出た後も、PC の下のペインの行数が減らない")
+        photo("kb-f-0-before-flick")
+
+        var trace: [String] = []
+        var grownAt: Int?
+        var wheelsWhenGrown = 0
+        let began = Date()
+        for n in 1...8 {
+            flickLowerPane(app)
+            let rows = lowRows() ?? 0
+            trace.append(String(format: "%d回目 %.1f秒 %d行", n, Date().timeIntervalSince(began), rows))
+            if n <= 3 { photo("kb-f-\(n)-flicking") }
+            if rows == before, grownAt == nil {
+                grownAt = n
+                wheelsWhenGrown = wheelCount("kb-low.txt")
+            }
+        }
+        print("KBFLICK before=\(before) shown=\(shown) " + trace.joined(separator: " / "))
+        XCTAssertLessThanOrEqual(grownAt ?? 99, 3, "はじき続けている間、画面がキーボードの分だけ空いたまま: \(trace)")
+        photo("kb-f-9-after")
+        XCTAssertTrue(waitUntil(within: 20) { self.wheelCount("kb-low.txt") > wheelsWhenGrown }, "広がった後のホイールが、下のペインに届かない")
+        XCTAssertEqual(wheelCount("kb-up.txt"), 0, "上のペインに、下をなぞった分のホイールが入った")
+    }
+
+    /// (e) 上下に分けたペイン: キーボードが出ている時に、下のペインをなぞると、ホイールは下のペインだけに届く。閉じて大きさが変わった後の、2回目のなぞりも同じ
+    func testSplitPaneWheelGoesToTheLowerPaneOnly() throws {
+        let app = try startRegistered()
+        try startSplitCounters()
 
         // キーボードを出す前の、PC の下のペインの行数
         let rowsBeforeKeyboard = try XCTUnwrap(waitLowRows { _ in true }, "PC の下のペインの行数が読めない")
@@ -220,10 +266,10 @@ final class KeyboardDismissE2ETests: E2ECase {
         XCTAssertEqual(wheelCount("kb-up.txt"), 0, "上のペインに、下をなぞった分のホイールが入った")
         XCTAssertTrue(waitGone(app.keyboards.firstMatch, timeout: 10), "なぞっても、キーボードが閉じない")
         XCTAssertTrue(waitUntil(within: 15) { terminal.frame.height > shownHeight }, "閉じた後も、端末が広がらない")
-        let rowsGrown = try XCTUnwrap(waitLowRows { $0 > rowsShown }, "閉じて広がった後も、PC の下のペインの行数が増えない（大きさが届いていない。指を離した後の止めが解けていない）")
+        let rowsGrown = try XCTUnwrap(waitLowRows { $0 > rowsShown }, "閉じて広がった後も、PC の下のペインの行数が増えない（大きさが届いていない）")
         photo("kb-e-1-after-first-drag")
 
-        // 2回目: キーボードを出し直し（行数が縮むまで待つ）、2回続けて素早くなぞる。途中で PC の並びが変わらず、最後に行数が増える
+        // 2回目: キーボードを出し直し（行数が縮むまで待つ）、2回続けてなぞる。途中で PC の並びが変わっても、ホイールは下のペインだけに届き、行数が増える
         input.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "2回目のキーボードが出ない")
         let rowsShownAgain = try XCTUnwrap(waitLowRows { $0 < rowsGrown }, "2回目のキーボードの後も、PC の下のペインの行数が縮まない")
@@ -232,7 +278,7 @@ final class KeyboardDismissE2ETests: E2ECase {
         dragLowerPane(app, fromY: 0.8, distance: 200)
         XCTAssertTrue(waitUntil(within: 20) { self.wheelCount("kb-low.txt") > lowBeforeSecond }, "2回続けたなぞりが、下のペインに届かない")
         XCTAssertEqual(wheelCount("kb-up.txt"), 0, "2回続けたなぞりが、上のペインに入った")
-        XCTAssertTrue(waitUntil(within: 20) { (self.lowRows() ?? 0) > rowsShownAgain }, "2回続けたなぞりの後、PC の下のペインの行数が増えない（止めが解けていない）")
+        XCTAssertTrue(waitUntil(within: 20) { (self.lowRows() ?? 0) > rowsShownAgain }, "2回続けたなぞりの後、PC の下のペインの行数が増えない")
         photo("kb-e-2-after-second-drag")
     }
 }
