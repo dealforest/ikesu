@@ -789,6 +789,21 @@ public enum LocalDocumentRenderer {
             document.addEventListener('webkitfullscreenchange', syncFullState);
             if (video) video.addEventListener('dblclick', function(ev) { ev.preventDefault(); toggleFull(); });
 
+            var posterCleared = false;
+            function clearPoster() {
+              posterCleared = true;
+              if (video && video.hasAttribute('poster')) video.removeAttribute('poster');
+            }
+            if (video) {
+              video.addEventListener('playing', clearPoster);
+              video.addEventListener('seeking', clearPoster);
+            }
+            window.__ikesuSetVideoPoster = function(dataUrl) {
+              if (!video || posterCleared || typeof dataUrl !== 'string' || !dataUrl) return;
+              if (!video.paused || video.seeking || video.currentTime > 0 || (fast && fast.shown)) return;
+              video.setAttribute('poster', dataUrl);
+            };
+
             window.__ikesuSetVideoScenes = function(scenes) {
               if (spinner) spinner.style.display = 'none';
               items = Array.isArray(scenes) ? scenes : [];

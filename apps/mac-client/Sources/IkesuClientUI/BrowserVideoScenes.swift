@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 
 /// The browser consumes JPEGs directly. Keep the original per-frame scene metric,
@@ -13,6 +14,66 @@ enum BrowserVideoScenes {
         cache.totalCostLimit = 16 * 1024 * 1024
         return cache
     }()
+
+    static var posterExtractor: @Sendable (URL) -> Data? = { extractFirstFrameJPEG($0) }
+
+    /// Returns a JPEG data URL of the first frame (at t=0, orientation-applied,
+    /// max 1600px on the longer side), or nil if the video cannot be decoded.
+    static func posterDataURL(for url: URL) -> String? {
+        guard let jpeg = posterExtractor(url) else { return nil }
+        return "data:image/jpeg;base64," + jpeg.base64EncodedString()
+    }
+
+    static func extractFirstFrameJPEG(_ url: URL) -> Data? {
+        let asset = AVURLAsset(url: url)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 1600, height: 1600)
+        generator.requestedTimeToleranceBefore = .zero
+        // Prefer the exact frame at t=0; fall back to the first available frame
+        // within 0.5s only when t=0 itself fails (not on timeout).
+        let exact = generateImage(with: generator, toleranceAfter: .zero)
+        let cg: CGImage?
+        switch exact {
+        case .image(let image):
+            cg = image
+        case .timedOut:
+            cg = nil
+        case .failed:
+            if case .image(let fallback) = generateImage(with: generator, toleranceAfter: CMTime(seconds: 0.5, preferredTimescale: 600)) {
+                cg = fallback
+            } else {
+                cg = nil
+            }
+        }
+        guard let cg else { return nil }
+        return NSBitmapImageRep(cgImage: cg).representation(using: .jpeg, properties: [.compressionFactor: 0.85])
+    }
+
+    private enum PosterGenerationResult {
+        case image(CGImage)
+        case failed
+        case timedOut
+    }
+
+    private static func generateImage(with generator: AVAssetImageGenerator, toleranceAfter: CMTime) -> PosterGenerationResult {
+        final class ImageBox: @unchecked Sendable {
+            var image: CGImage?
+        }
+        generator.requestedTimeToleranceAfter = toleranceAfter
+        let box = ImageBox()
+        let done = DispatchSemaphore(value: 0)
+        generator.generateCGImageAsynchronously(for: .zero) { image, _, _ in
+            box.image = image
+            done.signal()
+        }
+        if done.wait(timeout: .now() + 5) != .success {
+            generator.cancelAllCGImageGeneration()
+            return .timedOut
+        }
+        if let image = box.image { return .image(image) }
+        return .failed
+    }
 
     static func payload(for url: URL) -> String {
         let key = cacheKey(url)
@@ -32,10 +93,11 @@ enum BrowserVideoScenes {
     }
 
     private static func cacheKey(_ url: URL) -> NSString? {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+        let resolved = url.resolvingSymlinksInPath()
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: resolved.path),
               let modified = attrs[.modificationDate] as? Date, let size = attrs[.size],
               let inode = attrs[.systemFileNumber] else { return nil }
-        return "\(url.path):\(inode):\(size):\(modified.timeIntervalSinceReferenceDate)" as NSString
+        return "\(resolved.path):\(inode):\(size):\(modified.timeIntervalSinceReferenceDate)" as NSString
     }
 
     static func extract(_ url: URL) -> [Frame] {

@@ -280,7 +280,7 @@ func videoWindowWidth(video: CGFloat) -> CGFloat { max(Look.width, VideoLook.tex
 // WebM/OGG play in WebKit. Sound is on; nothing plays until asked. The page
 // reports where playback is and its speed, so the scene strip can follow.
 func webVideoDocument(_ url: URL) -> String {
-  "<html><head><meta name=\"viewport\" content=\"width=device-width\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src file:;\"></head><body style=\"margin:0;background:black\"><video controls playsinline preload=\"metadata\" style=\"width:100%;height:100%\" src=\"" + url.absoluteString + "\"></video>"
+  "<html><head><meta name=\"viewport\" content=\"width=device-width\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src file:;\"></head><body style=\"margin:0;background:black\"><video controls playsinline preload=\"auto\" style=\"width:100%;height:100%\" src=\"" + url.absoluteString + "\"></video>"
     + "<script>(function(){var v=document.querySelector('video');if(!v)return;function send(){try{window.webkit.messageHandlers.\(WebVideoTimeHandler.name).postMessage({t:v.currentTime||0,rate:v.playbackRate})}catch(e){}}"
     + "['timeupdate','seeked','ratechange'].forEach(function(n){v.addEventListener(n,send)});})();</script></body></html>"
 }
