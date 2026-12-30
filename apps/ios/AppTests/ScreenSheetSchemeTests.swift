@@ -141,6 +141,25 @@ import IkesuLink
         }
     }
 
+    /// 暗いシートが閉じきる前に判断待ちのパネルを出しても、OS に従う（SwiftUI は、入れ物の画面を使い回す）
+    func testDecisionsSheetOpenedWhileADarkSheetIsClosingFollowsTheWindow() async throws {
+        try mountScreen(compact: true)
+        window.overrideUserInterfaceStyle = .light
+        try await waitFor { self.app.ui.compactWidth }
+        app.setMachineListShown(true)
+        let list = await value(of: "mark.sheet.scheme", expecting: "dark")
+        XCTAssertEqual(list, "dark", "前提: PC の一覧は暗い")
+        let sheet = try XCTUnwrap(window.rootViewController?.presentedViewController)
+        try await waitFor { !sheet.isBeingPresented }
+        app.setMachineListShown(false)
+        try await waitFor { sheet.isBeingDismissed }
+        app.setDecisionsShown(true, byUser: true)
+        let found = await testMarkAppears("mark.decisions.panel", in: window)
+        let panel = try XCTUnwrap(found, "前提: パネルのシートが出る")
+        let light = await settle { panel.traitCollection.userInterfaceStyle == .light }
+        XCTAssertTrue(light, "パネルに、前のシートの暗い指定が残っている")
+    }
+
     /// PC の合図（画面の番号 2 の、ikesu-ui の OSC）
     private func signal(_ json: String) {
         let bytes = Data([0x1B]) + Data("]7767;ikesu-ui;".utf8) + Data(Data(json.utf8).base64EncodedString().utf8) + Data([0x07])

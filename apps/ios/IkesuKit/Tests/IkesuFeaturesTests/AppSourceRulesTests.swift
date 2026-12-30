@@ -60,10 +60,10 @@ final class AppSourceRulesTests: XCTestCase {
         }
     }
 
-    /// 暗い配色を固定するのは、DarkChrome.swift の2つだけ（窓の根の画面 = DarkChrome、PC の画面から出すシート = DarkSheet）。ほかで固定すると、判断待ちのシートとビューアが OS に従わなくなる
+    /// 配色の指定に触るのは、DarkChrome.swift だけ（暗くする: 窓の根の画面 = DarkChrome、PC の画面から出すシート = DarkSheet。残った指定を外す: FollowsOSScheme の2か所 = 見る・外す）。ほかで固定すると、判断待ちのシートとビューアが OS に従わなくなる
     func testDarkStyleIsSetOnlyInDarkChrome() throws {
         let counts = try countsPerFile(["overrideUserInterfaceStyle", "preferredColorScheme", "UIUserInterfaceStyle"])
-        XCTAssertEqual(counts, ["Adapters/DarkChrome.swift": 2], "暗い配色を固定している所（ファイルごとの数）")
+        XCTAssertEqual(counts, ["Adapters/DarkChrome.swift": 4], "配色の指定に触っている所（ファイルごとの数）")
         XCTAssertEqual(try countsPerFile(["DarkSheet()"]), ["Views/Screen/ScreenView.swift": 1, "Views/Screen/ScreenView+Sheets.swift": 2],
                        "暗くするシートは、設定・📎・短いシートの3つだけ（判断待ちのパネルとビューアには付けない）")
     }

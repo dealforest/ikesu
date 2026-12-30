@@ -65,6 +65,7 @@ struct ViewerHost: View {
                 }
             }
         }
+        .background(FollowsOSScheme())
     }
 
     /// 画像・動画を出している間だけ true（黒い地と白い文字は、この時だけ使う）
