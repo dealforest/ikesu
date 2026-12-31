@@ -2,6 +2,19 @@
 
 `DESIGN.md` から名指しされる決まりのうち、長くてソースのコメントに全文を置いていないもの。ソースには要点だけを書いてある。短いものは、ソースのその宣言のコメントが正。
 
+## App/ の決まり（試験が見る）
+
+`IkesuKit/Tests/IkesuFeaturesTests/AppSourceRulesTests.swift` が、`App/` の全ファイルを行ごとに見る。違反すると、試験が落ちる。
+
+- `.toolbar { }`・`.toolbar(content:)` は、`Views/Settings/`・`Views/Viewers/ViewerHost.swift` と、短いシートの題の帯（PC の一覧・ikesu のメニュー・長押しのメニュー・ペインの文字・添付の選択・狭い幅の判断待ち）だけ。端末と並ぶ所には置かない。隠す指定（`.toolbar(.hidden, …)`）は項目ではないので対象外。
+- `isPresented:` に渡す値は `.presented(` で始める。閉じたことを、モデルが必ず知るため（`App/Adapters/Presented.swift`。設計 6.1）。
+- 開いているかを読めない部品は使わない: `Menu`・`.contextMenu`・`Picker`・`.pickerStyle(.menu)`（設計 6.1）。PC 名の長押しの一覧（小さな一覧）も、`.popover`・新しいシートを使わず、ScreenView の中に重ねる（設計 6.1）。`UIAlertController` も使わない（設計 6.1。試験の対象ではない）。
+- `safeAreaBar`・`scrollEdgeEffect*` は使わない（`DecisionDetailView` の注釈。キーボードの動きと重なると、終わりの合図を1つ落とす）。
+- スクロールでキーボードを閉じる決まりは、`dismissesKeyboardOnScroll()`（`App/Adapters/KeyboardWatch.swift`）の1か所で決める。直書きの `.scrollDismissesKeyboard(` は、その修飾と、コメントの欄（`DecisionDetailView` の `TextEditor`。送っても閉じない）の2か所だけ（ファイルごとの数で見る）。
+- 知らせの地に材質（`.regularMaterial`・`.thinMaterial` など）を使わない。
+- 登録の案内は、どの Mac でも動くコマンド（`ikesu bridge android pair --name …`）で書く。`Android pairing QR` のメニューは、Mac の標準メニュー（`NativeMenus`）を使う設定では出ないので、メニュー名を案内に書かない。
+- （試験の対象ではない。README の「構成」の決まり）`App/` は画面と、OS の機能を包んだ部品だけ。判断は `IkesuKit/` に置く。
+
 `ScreenActivity.kt` などの Kotlin のファイルは `apps/android/app/src/main/java/kazuph/ikesu/decisions/` にある。①②③ は、`DESIGN.md` 7.6節の片付け（① 通信断、② 1台の鍵、③ 全体の鍵）、`E` で始まる番号は、同じ節の出来事の番号。
 
 ## ScreenSession.progressing — PC のメニュー・ダイアログを進めている間の印
@@ -104,11 +117,17 @@ screen_file を送る列に積めて、まだ保存の返事が来ていない�
 
 0 にする = fileReplyUnclear が true を返した時（知らせは Coordinator）、画面の番号が消えた時（0 でなければ onFilesUnconfirmed を1回）。
 
+## TerminalInteractionModel.gestureScrollBegan — なぞり・ピンチでキーボードを閉じる
+
+`IkesuKit/Sources/IkesuFeatures/TerminalInteractionModel.swift`
+
+入口は、パンの `.began` とピンチの `.began` だけ（`TerminalTouchView`）。キーボードが画面に出ている時だけ、`onCloseKeyboard`（`hideKeyboard()` と同じ道）で閉じる。端末の大きさは、指の操作が終わるのを待たずに変わり、PC へも送る。引きずりと慣性のホイールは `roll` の1か所を通る。`dragBegan` で見えていた画面（ペインの範囲・大きさを送った回数・並べ直しを待っているか）を覚え（`Seen`）、最初の `dragged` で、送り先と、マスがどのペインの物かを固める（`Grip`）。送る時に `wheelCell` が、同じ番号のペインの今の場所に直す。大きさを送って並べ直しを待つ間（`ScreenSession.redraw` が `.pending`）の分は `waiting` に溜め、次の動きか、慣性の1こまで送る（指を離していても、送り終えるまで1こまずつ続く）。ペインが消えた・分からないまま大きさが変わった時は、操作を終える。短い押し・2回押し・長押しは閉じない。入力欄とコメントの欄の両方を閉じる（`KeyboardWatch` の1つの値で決める）。
+
 ## ExtraKeysModel.touchDown — 追加のキーの押し続け
 
 `IkesuKit/Sources/IkesuFeatures/ExtraKeysModel.swift`
 
-KeyRepeat.repeats のキーはすぐ1回打ち、押し続けをくり返す。**くり返しの時計を始めるのは、最初の1打が .sent で、くり返すキーの時だけ**（.held・.failed なら、時計を始めない = 後で送れるようになっても、始まらない。外付けキーも同じ。正は、ここ。**Android と違う**: Android は、最初の1打の結果を見ずに、次の打鍵を予約する = ScreenActivity.kt:729）。**くり返しの1回ごとに、今そのキーを押したのと同じ普通の処理をする**（固定するのは、キーと送り先だけ。送る列は固定しない = 待っている修飾キーは、最初の1打が .sent になった時に外れるので、2打目からは付かない。ScreenActivity.kt:725-730）。**「普通の処理」と同じなのは、送り先の確認・送る列・修飾キーの扱いまで。時計が起こした打鍵（2打目から）は、screen.input が .sent でなければ、くり返しを止める**（知らせと認証は、設計 6.7 の「送れなかった時の知らせと認証」の表の、くり返しの行）。ほかは KeySwipe を始め、350ms 後に吹き出し（ScreenActivity.kt:704-757）。**離した時だけ打つキー（ESC の exit）だけは別**: 上がったら 350ms を待たずに吹き出しを出し、打つのは離した時だけ。離した所の高さで決め直し、吹き出しを出さないまま上で離した時は、何も打たない。上げている間に別の指で次のキーを押したら、打たずに取り消す（Android は、はじいたその場で打つ）。**送り先は、上の決まり**（開き直した別の画面へは送らない = 設計 7.6）
+KeyRepeat.repeats のキーはすぐ1回打ち、押し続けをくり返す。**くり返しの時計を始めるのは、最初の1打が .sent（文字を入力欄へ入れた時は、入れられた）で、くり返すキーの時だけ**（.held・.failed なら、時計を始めない = 後で送れるようになっても、始まらない。外付けキーも同じ。正は、ここ。**Android と違う**: Android は、最初の1打の結果を見ずに、次の打鍵を予約する = ScreenActivity.kt:729）。**くり返しの1回ごとに、今そのキーを押したのと同じ普通の処理をする**（固定するのは、キーと送り先だけ。送る列は固定しない = 待っている修飾キーは、最初の1打が .sent になった時に外れるので、2打目からは付かない。ScreenActivity.kt:725-730）。**「普通の処理」と同じなのは、送り先の確認・送る列・修飾キーの扱いまで。時計が起こした打鍵（2打目から）は、screen.input が .sent でなければ、くり返しを止める**（知らせと認証は、設計 6.7 の「送れなかった時の知らせと認証」の表の、くり返しの行）。ほかは KeySwipe を始め、350ms 後に吹き出し（ScreenActivity.kt:704-757）。**離した時だけ打つキー（ESC の exit）だけは別**: 上がったら 350ms を待たずに吹き出しを出し、打つのは離した時だけ。離した所の高さで決め直し、吹き出しを出さないまま上で離した時は、何も打たない。上げている間に別の指で次のキーを押したら、打たずに取り消す（Android は、はじいたその場で打つ）。**送り先は、上の決まり**（開き直した別の画面へは送らない = 設計 7.6）
 
 ## ConnectionManager.setMachines — 登録の一覧の入れ替え
 

@@ -32,12 +32,14 @@ struct RootView: View {
                 Color.black.ignoresSafeArea()
             }
         }
+        // 回答の結果の触感。受け入れた結果の後の1回だけ（送った時・確認待ちでは鳴らさない。Coordinator.answerResult が serial を進める）
+        .sensoryFeedback(trigger: app.ui.answerFeedback) { _, new in new.map { $0.success ? SensoryFeedback.success : SensoryFeedback.error } }
+        .background(DarkChrome())
         .background(
             SceneProbe(
                 onScene: { scene, capture in
                     cover.attach(to: scene)
-                    app.sceneAttached(capture: capture)
-                    app.start()
+                    Self.attach(background: Self.isBackground(scene.activationState), capture: capture, to: app)
                     attached = true
                 },
                 onCaptureChange: { capture in
@@ -46,6 +48,16 @@ struct RootView: View {
         // 打った文字を iOS に書き換えさせない（設計 6.3。シートの中の欄にも効く）
         .autocorrectionDisabled()
         .textInputAutocapitalization(.never)
+    }
+
+    /// 裏の状態で付いたか（通知の「もう10分後」などで、裏で起こされた時は true）
+    static func isBackground(_ state: UIScene.ActivationState) -> Bool { state == .background || state == .unattached }
+
+    /// 場面を付ける（値で呼べる形）。裏で起こされたなら、起動の前に知らせる（起動は裏を見て、つながない）
+    static func attach(background: Bool, capture: CaptureState, to app: AppModel) {
+        if background { app.launchedInBackground() }
+        app.sceneAttached(capture: capture)
+        app.start()
     }
 
     /// 場面の状態を渡す。**戻った時には、覆いを出し終えている**（Task.immediate は、最初の待ちまでを、この場で行う。ふつうの Task だと、覆いが次の順番まで遅れ、切り替え画面の画像に中身が写りうる）

@@ -138,7 +138,7 @@ fileprivate final class ManyMachines: MachinePersisting {
     let app: AppModel
     let settings: SettingsModel
     let pairing: PairingModel
-    init(start: Bool = false, machines: (any MachinePersisting)? = nil, secrets: (any SecretStoring)? = nil) {
+    init(start: Bool = false, machines: (any MachinePersisting)? = nil, secrets: (any SecretStoring)? = nil, prefs: (any PreferencesStoring)? = nil) {
         w = World()
         key = ScriptedKey(signer: w.key.signing)
         qr = ScriptedQR()
@@ -147,10 +147,11 @@ fileprivate final class ManyMachines: MachinePersisting {
         d.qr = qr
         if let machines { d.machines = machines }
         if let secrets { d.secrets = secrets }
+        if let prefs { d.preferences = prefs }
         app = AppModel(d)
         settings = SettingsModel(app: app)
         pairing = PairingModel(app: app)
-        app.openSettings()
+        app.openAddMachine()   // 登録は、PC の一覧のシートの「PC を追加」の中で行う
         if start { app.start() }
     }
 }
@@ -238,13 +239,17 @@ final class SettingsModelTests: XCTestCase {
         guard case .confirm(let m, let fingerprint) = r.settings.paste else { return XCTFail("確認が出るはず: \(r.settings.paste)") }
         XCTAssertEqual(fingerprint, pcFingerprint(bridge: b64(32, 2)))
         XCTAssertEqual(r.settings.rows.count, 0, "確認の前は、一覧に入らない")
+        XCTAssertTrue(r.settings.confirmsPaste, "照合の間は、シートを払えない")
+        XCTAssertTrue(r.app.ui.addingMachine, "照合の間は、「PC を追加」のまま")
         r.settings.confirmPasted()
+        XCTAssertFalse(r.settings.confirmsPaste)
+        XCTAssertFalse(r.app.ui.addingMachine, "追加できたら、PC の一覧へ戻る")
+        XCTAssertTrue(r.app.ui.showMachines, "一覧は開いたまま（足した PC の行を見せる）")
         XCTAssertEqual(r.settings.paste, .none)
         XCTAssertEqual(r.settings.linkText, "", "追加できたら欄を空にする")
         XCTAssertEqual(r.settings.rows.map(\.id), [m.id])
         XCTAssertEqual(r.settings.rows.map(\.name), ["PC A"])
         XCTAssertEqual(r.settings.rows.map(\.fingerprint), [fingerprint])
-        XCTAssertEqual(r.settings.rows.map(\.status), ["未接続"], "つないでいないので未接続")
         XCTAssertEqual(r.w.machines.stored.map(\.id), [m.id])
     }
 
@@ -373,6 +378,20 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertNil(r.settings.removal)
     }
 
+    /// PC の一覧を開いた時に、前の保存の文を消す（開いてからの失敗だけを出す）。一覧は変えない
+    @MainActor func testClearErrorDropsTheSaveMessageAndKeepsRows() {
+        let r = Rig()
+        r.settings.pasted(linkJSON())
+        r.settings.confirmPasted()
+        r.w.machines.setFails(save: true)
+        r.settings.askRemove(id: r.settings.rows[0].id)
+        r.settings.confirmRemove()
+        XCTAssertNotNil(r.settings.error, "前提: 保存の文が出ている")
+        r.settings.clearError()
+        XCTAssertNil(r.settings.error, "文が消える")
+        XCTAssertEqual(r.settings.rows.count, 1, "一覧は変わらない")
+    }
+
     /// 片付け（③ = .all）: 貼った文字・確認・外すの確認を消す。①②では、どれも残る
     @MainActor func testSweepAllClearsPasteButScopedSweepsKeepIt() {
         let r = Rig()
@@ -410,9 +429,10 @@ final class SettingsModelTests: XCTestCase {
         try r.app.addMachine(machineOf("C"))   // つなぎ中（握手は無い）
         let rows = r.settings.rows
         XCTAssertEqual(rows.count, 3)
-        XCTAssertEqual(rows.first { $0.id == "A" }?.status, "接続中・顔と指紋で開く前")
-        XCTAssertEqual(rows.first { $0.id == "B" }?.status, "接続中・操作できる")
-        XCTAssertEqual(rows.first { $0.id == "C" }?.status, "未接続")
+        let choices = ScreenModel(app: r.app).machineChoices
+        XCTAssertEqual(choices.first { $0.id == "A" }?.state, "顔と指紋で開く前")
+        XCTAssertEqual(choices.first { $0.id == "B" }?.state, "操作できる")
+        XCTAssertEqual(choices.first { $0.id == "C" }?.state, "未接続")
         XCTAssertEqual(rows.first { $0.id == "A" }?.fingerprint, pcFingerprint(bridge: machineOf("A").bridge))
     }
 
@@ -599,6 +619,46 @@ final class SettingsModelTests: XCTestCase {
 
     // MARK: QR の登録（PairingModel）
 
+    /// U5: 0台の面から押して、カメラが許可されない → 「PC を追加」を開き、理由の番号が1つ進む（画面は、中身が描かれた後に、この番号を見て理由へ送る）
+    @MainActor func testFirstScreenButtonWithDeniedCameraOpensAddMachineAndCountsReason() async throws {
+        let r = Rig()
+        r.app.setMachineListShown(false)
+        r.qr.readiness = .denied
+        r.pairing.beginFromFirstScreen()
+        XCTAssertTrue(r.app.ui.showMachines && r.app.ui.addingMachine, "「PC を追加」を開く")
+        try await waitUntil { r.pairing.reasonNumber == 1 }
+        XCTAssertEqual(r.pairing.step, .cameraDenied, "理由は、カメラの許可の案内")
+    }
+
+    /// U5: 登録の命令は1つの値（「PC を追加」の画面と0台の面が同じ文を使う）
+    @MainActor func testPairingCommandIsOneValue() {
+        XCTAssertEqual(PairingCopy.command, "ikesu bridge android pair --name 自宅Mac", "命令の文")
+    }
+
+    /// U5: 0台の面の「QR を読み取る」: 「PC を追加」を開き、読み取りの準備を1回始める（準備の間は step が変わらないので、準備の呼び出しを待つ）
+    /// 壊し方: beginFromFirstScreen の begin() を外すと、準備が始まらず落ちる
+    @MainActor func testFirstScreenButtonOpensAddMachineAndStartsPreparationOnce() async throws {
+        let r = Rig()
+        r.app.setMachineListShown(false)
+        r.pairing.beginFromFirstScreen()
+        XCTAssertTrue(r.app.ui.showMachines && r.app.ui.addingMachine, "「PC を追加」を開く")
+        XCTAssertTrue(r.pairing.inProgress, "読み取りの途中に入る")
+        try await waitUntil { r.qr.prepareCalls == 1 }
+        XCTAssertEqual(r.qr.prepareCalls, 1, "準備は1回だけ")
+    }
+
+    /// U5: 作り直しに失敗している間は、「PC を追加」を開くだけ。読み取りは始めない（理由は、そこの一番上に出ている）
+    @MainActor func testFirstScreenButtonOnlyOpensAddMachineWhenKeyFailed() throws {
+        let r = Rig()
+        r.key.setResetFailure(.failed)
+        r.settings.regenerateKey()
+        r.app.setMachineListShown(false)
+        r.pairing.beginFromFirstScreen()
+        XCTAssertTrue(r.app.ui.showMachines && r.app.ui.addingMachine, "「PC を追加」を開く")
+        XCTAssertEqual(r.pairing.step, .idle, "読み取りは始めない")
+        XCTAssertEqual(r.qr.prepareCalls, 0)
+    }
+
     /// 読み取りの準備 → 読めた → 名前と指紋の確認。確認の前には、接続を作らない。読み取りは、読めた時に止まる
     @MainActor func testScanThenConfirmShowsNameAndFingerprintWithoutConnection() async throws {
         let r = Rig()
@@ -613,8 +673,8 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertFalse(r.pairing.canBegin)
     }
 
-    /// 正しい QR → 確認 → 登録。偽の接続で6桁が出て、paired で一覧に入る（保存は1回、接続は1つ）。設定は閉じ、「<名前> を登録しました」
-    @MainActor func testPairingWithFakeLinkSavesOnceAndClosesSettings() async throws {
+    /// 正しい QR → 確認 → 登録。偽の接続で6桁が出て、paired で一覧に入る（保存は1回、接続は1つ）。PC の一覧のシートは閉じ、「<名前> を登録しました」
+    @MainActor func testPairingWithFakeLinkSavesOnceAndClosesTheMachineSheet() async throws {
         let r = Rig()
         let link = try await driveToSixDigits(r)
         XCTAssertTrue(link.sent.contains { $0["type"]?.stringValue == "pair" }, "6桁の前に pair を送る")
@@ -625,7 +685,7 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(r.w.machines.stored.count, 1, "保存は1回")
         XCTAssertEqual(r.w.links.made.count, 1, "接続は1つ")
         XCTAssertEqual(r.app.ui.toast, "PC A を登録しました")
-        XCTAssertFalse(r.app.ui.showSettings, "登録が終わると、設定を閉じる")
+        XCTAssertFalse(r.app.ui.showMachines || r.app.ui.addingMachine, "登録が終わると、PC の一覧のシートを閉じる")
         XCTAssertFalse(r.pairing.inProgress)
         // 送った pair の操作用の公開鍵は、確認の時に取った鍵
         let pairMessage = link.sent.first { $0["type"]?.stringValue == "pair" }
@@ -646,6 +706,20 @@ final class SettingsModelTests: XCTestCase {
     }
 
     /// 6桁の画面で「やめる」: 接続が閉じ、6桁を持たない。やめた後の paired は何も変えない
+    /// 6桁の途中で裏へ回る（sweep(.all)）: 接続を閉じ、6桁を忘れ、一覧（待機）へ戻る。その後に届いた完了の知らせで PC を増やさない
+    @MainActor func testSweepWhileSixDigitsReturnsToTheListAndAddsNoPC() async throws {
+        let r = Rig()
+        let link = try await driveToSixDigits(r)
+        r.pairing.sweep(.all)
+        XCTAssertEqual(r.pairing.step, .idle, "裏へ回った後は、6桁を持たず一覧へ戻る")
+        XCTAssertFalse(r.pairing.inProgress)
+        XCTAssertTrue(link.log.contains("close"), "接続を閉じる")
+        link.emit(.message(pairedMessage()))
+        await r.w.clock.settle()
+        XCTAssertEqual(r.w.machines.stored.count, 0, "裏へ回った後に届いた完了で、PC を増やさない")
+        XCTAssertEqual(r.pairing.step, .idle)
+    }
+
     @MainActor func testSixDigitCancelClosesLinkAndForgetsDigits() async throws {
         let r = Rig()
         let link = try await driveToSixDigits(r)
@@ -947,25 +1021,25 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(r.w.machines.stored.count, 0)
     }
 
-    /// 接続が閉じた（PC が登録を終わらせた）: 理由の文。設定は開いたまま
-    @MainActor func testClosedByBridgeGivesFailureAndKeepsSettings() async throws {
+    /// 接続が閉じた（PC が登録を終わらせた）: 理由の文。「PC を追加」は開いたまま
+    @MainActor func testClosedByBridgeGivesFailureAndKeepsAddMachine() async throws {
         let r = Rig()
         let link = try await driveToSixDigits(r)
         link.finish(LinkClose(kind: .closedByBridge))
         try await waitUntil { if case .failed = r.pairing.step { return true }; return false }
         XCTAssertEqual(r.pairing.step, .failed("登録できませんでした: PC が登録を終わらせました。QR をもう一度出してください"))
-        XCTAssertTrue(r.app.ui.showSettings, "失敗のとき、設定は閉じない")
+        XCTAssertTrue(r.app.ui.addingMachine, "失敗のとき、「PC を追加」は閉じない")
     }
 
-    /// 保存に失敗した（paired の後）: 文を出す。設定は開いたまま。一覧は変わらない
-    @MainActor func testSaveFailureAfterPairedGivesFailureAndKeepsSettings() async throws {
+    /// 保存に失敗した（paired の後）: 文を出す。「PC を追加」は開いたまま。一覧は変わらない
+    @MainActor func testSaveFailureAfterPairedGivesFailureAndKeepsAddMachine() async throws {
         let r = Rig()
         let link = try await driveToSixDigits(r)
         r.w.machines.setFails(save: true)
         link.emit(.message(pairedMessage()))
         try await waitUntil { if case .failed = r.pairing.step { return true }; return false }
         XCTAssertEqual(r.pairing.step, .failed("PC の登録を保存できませんでした。PC 側でこの端末の登録を消してから、もう一度登録してください"))
-        XCTAssertTrue(r.app.ui.showSettings)
+        XCTAssertTrue(r.app.ui.addingMachine)
         XCTAssertNil(r.app.ui.toast)
         XCTAssertEqual(r.w.machines.stored.count, 0)
     }
@@ -1012,7 +1086,7 @@ final class SettingsModelTests: XCTestCase {
         try await settleLong()
         XCTAssertEqual(r.pairing.step, .connecting, "A の知らせで、B の状態は変わらない")
         XCTAssertEqual(r.w.machines.stored.count, 0)
-        XCTAssertTrue(r.app.ui.showSettings)
+        XCTAssertTrue(r.app.ui.addingMachine)
 
         let linkB = r.w.links.made[1]
         linkB.emit(.ready(handshakeHash: Data(repeating: 1, count: 64)))
@@ -1036,7 +1110,7 @@ final class SettingsModelTests: XCTestCase {
         try await settleLong()
         XCTAssertEqual(r.w.machines.stored.count, 0, "取り消した回の結果は、一覧に入らない")
         XCTAssertEqual(r.pairing.step, .connecting)
-        XCTAssertTrue(r.app.ui.showSettings)
+        XCTAssertTrue(r.app.ui.addingMachine)
     }
 
     /// 保存の直前に、鍵を作り直した: 登録に使った鍵と違うので、保存せずに閉じる
@@ -1227,6 +1301,27 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(r.pairing.step, .idle, "鍵の文は、登録の側の文に写さない")
     }
 
+    /// 理由の数（画面が理由へ送る合図）: 理由（許可されない・失敗）に入るたびに進む。同じ理由で続けて失敗しても進む。読み取りの途中・成功・やめるでは進まない
+    @MainActor func testReasonNumberCountsReasonsOnly() async throws {
+        let r = Rig()
+        XCTAssertEqual(r.pairing.reasonNumber, 0)
+        r.qr.readiness = .denied
+        r.pairing.begin()
+        try await waitUntil { r.pairing.step == .cameraDenied }
+        XCTAssertEqual(r.pairing.reasonNumber, 1, "許可されない → 1")
+        r.pairing.begin()
+        try await waitUntil { r.pairing.reasonNumber == 2 }
+        XCTAssertEqual(r.pairing.reasonNumber, 2, "同じ理由で、もう1回失敗しても進む")
+        r.qr.readiness = .ready
+        r.pairing.begin()
+        try await waitUntil { r.pairing.step.isScanning }
+        XCTAssertEqual(r.pairing.reasonNumber, 2, "読み取りの途中では進まない")
+        r.qr.deliver(qrJSON())
+        XCTAssertEqual(r.pairing.reasonNumber, 2, "読み取りの成功では進まない")
+        r.pairing.cancel()
+        XCTAssertEqual(r.pairing.reasonNumber, 2, "やめるでは進まない")
+    }
+
     /// 1度ずつのシナリオ: 同じ PC を2回登録しても、2回目のものだけが残る（一覧の置き換え）
     @MainActor func testSecondPairingReplacesSamePC() async throws {
         let r = Rig()
@@ -1235,7 +1330,7 @@ final class SettingsModelTests: XCTestCase {
         try await waitUntil { r.pairing.step == .done }
         let firstId = r.w.machines.stored.first?.id
         XCTAssertNotNil(firstId)
-        r.app.openSettings()
+        r.app.openAddMachine()
         let second = try await driveToSixDigits(r)
         second.emit(.message(pairedMessage()))
         try await waitUntil { r.pairing.step == .done && r.w.machines.stored.first?.id != firstId }
@@ -1325,12 +1420,12 @@ final class SettingsModelTests: XCTestCase {
 
     /// 一覧の「つなぎ中」の状態の文の表（awaitingOperateOK は、顔と指紋で開く前の文）
     @MainActor func testStatusTextTableForAllStates() {
-        XCTAssertEqual(SettingsModel.statusText(nil), "未接続")
-        XCTAssertEqual(SettingsModel.statusText(.disconnected), "未接続")
-        XCTAssertEqual(SettingsModel.statusText(.connecting), "未接続")
-        XCTAssertEqual(SettingsModel.statusText(.headingsOnly), "接続中・顔と指紋で開く前")
-        XCTAssertEqual(SettingsModel.statusText(.awaitingOperateOK), "接続中・顔と指紋で開く前")
-        XCTAssertEqual(SettingsModel.statusText(.operable), "接続中・操作できる")
+        XCTAssertEqual(ScreenModel.stateText(nil), "未接続")
+        XCTAssertEqual(ScreenModel.stateText(.disconnected), "未接続")
+        XCTAssertEqual(ScreenModel.stateText(.connecting), "未接続")
+        XCTAssertEqual(ScreenModel.stateText(.headingsOnly), "顔と指紋で開く前")
+        XCTAssertEqual(ScreenModel.stateText(.awaitingOperateOK), "顔と指紋で開く前")
+        XCTAssertEqual(ScreenModel.stateText(.operable), "操作できる")
     }
 
     /// 完了の後に、同じ paired がもう一度届いても、保存は1回（登録の実体は放してある）
@@ -1361,6 +1456,21 @@ final class SettingsModelTests: XCTestCase {
         r.app.machinesUnread = true
         r.app.reloadMachinesIfUnread()
         XCTAssertEqual(r.settings.rows.map { $0.fingerprint }, ["指紋を読めません"])
+    }
+
+    /// 「確かめてから送る」は既定で切。入れると保存され（1）、切れば 0 に戻って保存される（読む側も同じ値で見る）
+    @MainActor func testVoiceConfirmDefaultsOffAndIsSaved() {
+        let prefs = MemoryPrefs()
+        let r = Rig(prefs: prefs)
+        XCTAssertFalse(r.settings.voiceConfirmFirst)
+        XCTAssertFalse(SettingsModel.savedVoiceConfirmFirst(prefs))
+        r.settings.setVoiceConfirmFirst(true)
+        XCTAssertTrue(r.settings.voiceConfirmFirst)
+        XCTAssertEqual(prefs.double(SettingsModel.voiceConfirmFirstKey), 1)
+        XCTAssertTrue(SettingsModel.savedVoiceConfirmFirst(prefs))
+        r.settings.setVoiceConfirmFirst(false)
+        XCTAssertEqual(prefs.double(SettingsModel.voiceConfirmFirstKey), 0)
+        XCTAssertFalse(SettingsModel.savedVoiceConfirmFirst(prefs))
     }
 
 }

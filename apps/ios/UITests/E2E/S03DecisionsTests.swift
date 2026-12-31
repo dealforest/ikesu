@@ -24,7 +24,7 @@ final class S03DecisionsTests: E2ECase {
         // 1. ベル → 一覧の件数が2
         let bell = element(app, "screen.bell")
         XCTAssertTrue(waitHittable(bell), "ベル（screen.bell）が押せない")
-        bell.tap()
+        XCTAssertTrue(openDecisionList(app), "判断待ちの一覧が開かない")
         let count = element(app, "decisions.count")
         XCTAssertTrue(count.waitForExistence(timeout: 20), "判断待ちの件数（decisions.count）が出ない")
         XCTAssertTrue(waitLabel(count, equals: "判断待ち 2 件"), "件数が 2 件でない: \(count.label)")
@@ -57,7 +57,7 @@ final class S03DecisionsTests: E2ECase {
                       "認証の後に、本文の決まった文字（\(first.marker)）が画面に出ない")
         XCTAssertTrue(waitHittable(element(app, "decisions.option.ok"), timeout: 30), "認証の後に選択肢（decisions.option.ok）が出ない")
         XCTAssertFalse(element(app, "decisions.unlock").exists, "認証の後も鍵の表示が残っている")
-        XCTAssertTrue(element(app, "decisions.back").isHittable, "認証の後に詳細の「戻る」が見えない")
+        XCTAssertTrue(panelBackButton(app)?.isHittable ?? false, "認証の後に詳細の「戻る」が押せない")
     }
 
     // S4: 認証は approve。開く → 選ぶ → 回答 → 知らせと、パネルが閉じたのを見る
@@ -78,11 +78,7 @@ final class S03DecisionsTests: E2ECase {
         XCTAssertTrue(countBadge.waitForExistence(timeout: 20), "件数（screen.bell.count）が出ない")
         XCTAssertEqual(countBadge.label, "1", "件数が 1 でない: \(countBadge.label)")
         // 押す。押せる判定（isHittable）は、画面が描き終わる前は false のことがあるので使わず、押した後に一覧が開いたのを見る
-        bell.tap()
-        XCTAssertTrue(element(app, "decisions.count").waitForExistence(timeout: 20), "ベルを押しても判断待ちの一覧が開かない")
-        let row = decisionRow(app, title: ask.title)
-        XCTAssertTrue(scrollIntoView(row, in: app), "判断待ちの行（decisions.row）が押せない")
-        row.tap()
+        XCTAssertTrue(openDecisionDetail(app, title: ask.title), "判断待ちの詳細が出ない")
         XCTAssertTrue(waitHittable(bodyMarker(ask.marker, in: app), timeout: 30),
                       "行を開いた後に、本文の決まった文字（\(ask.marker)）が出ない")
 
@@ -99,7 +95,7 @@ final class S03DecisionsTests: E2ECase {
         //    （PC 側の結果を待つ前に、画面の確かめを終える。知らせは3秒で消えるため）
         XCTAssertTrue(waitToast(app, contains: "回答しました"), "回答の知らせ（screen.toast）が出ない、または文が違う")
         // パネルが閉じたのを見てから、知らせがまだ出ているのを見る（閉じた瞬間に知らせが消える実装を通さない）
-        let panelClosed = waitUntil(within: 10) { bell.isHittable && !element(app, "decisions.back").exists }
+        let panelClosed = waitPanelGone(app)
         let closeSeconds = Date().timeIntervalSince(answeredAt)
         XCTAssertTrue(panelClosed, "パネルが閉じていない（ベルが押せない、または戻るが残っている）")
         XCTAssertTrue(waitToast(app, contains: "回答しました", timeout: 0),
@@ -126,11 +122,7 @@ final class S03DecisionsTests: E2ECase {
         let bell = element(app, "screen.bell")
         XCTAssertTrue(element(app, "mark.screen.accepts").waitForExistence(timeout: 30), "画面が次の入力を受けられる状態にならない")
         XCTAssertTrue(element(app, "screen.bell.count").waitForExistence(timeout: 20), "件数（screen.bell.count）が出ない")
-        bell.tap()
-        XCTAssertTrue(element(app, "decisions.count").waitForExistence(timeout: 20), "ベルを押しても判断待ちの一覧が開かない")
-        let row = decisionRow(app, title: ask.title)
-        XCTAssertTrue(scrollIntoView(row, in: app), "判断待ちの行（decisions.row）が押せない")
-        row.tap()
+        XCTAssertTrue(openDecisionDetail(app, title: ask.title), "判断待ちの詳細が出ない")
         XCTAssertTrue(waitHittable(bodyMarker(ask.marker, in: app), timeout: 30),
                       "行を開いた後に、本文の決まった文字（\(ask.marker)）が出ない")
 
@@ -149,7 +141,7 @@ final class S03DecisionsTests: E2ECase {
         let option = element(app, "decisions.option.ok")
         // 送るのは詳細の ScrollView（画面全体をなぞると、iPad では端末の側の操作になる）。本文は200行あり、届く回数まで送る
         let detailScroll = app.scrollViews.containing(.any, identifier: "decisions.option.ok").firstMatch
-        XCTAssertTrue(scrollIntoView(option, in: detailScroll, maxSwipes: 30), "選択肢（decisions.option.ok）が押せない")
+        XCTAssertTrue(scrollIntoView(option, in: detailScroll, maxSwipes: 30, above: element(app, "mark.decisions.answerBar")), "選択肢（decisions.option.ok）が押せない")
         option.tap()
         let answer = element(app, "decisions.answer")
         XCTAssertTrue(waitHittable(answer), "回答する（decisions.answer）が押せない")
@@ -181,10 +173,7 @@ final class S03DecisionsTests: E2ECase {
         let bell = element(app, "screen.bell")
         XCTAssertTrue(element(app, "mark.screen.accepts").waitForExistence(timeout: 30), "画面が次の入力を受けられる状態にならない")
         XCTAssertTrue(waitHittable(bell), "ベル（screen.bell）が押せない")
-        bell.tap()
-        let row1 = decisionRow(app, title: Fixtures.asks["s5-1"]!.title)
-        XCTAssertTrue(scrollIntoView(row1, in: app), "1件目の行（decisions.row）が押せない")
-        row1.tap()
+        XCTAssertTrue(openDecisionDetail(app, title: Fixtures.asks["s5-1"]!.title), "1件目の詳細が出ない")
         XCTAssertTrue(waitHittable(bodyMarker(Fixtures.asks["s5-1"]!.marker, in: app), timeout: 30), "1件目の本文が出ない")
         XCTAssertTrue(waitHittable(element(app, "decisions.comment")), "コメントの欄（decisions.comment）が出ない")
 
@@ -260,6 +249,110 @@ final class S03DecisionsTests: E2ECase {
         let fourth = try waitAnswer(name: "s5-4")
         XCTAssertEqual(fourth.status, "answered", "4件目の回答が返らない: \(fourth)")
         XCTAssertEqual(fourth.optionID, "space_1h", "4件目の既定の選択肢が違う: \(fourth)")
+    }
+
+    /// 順に見る: 3件を「3件を順に見る」で続けて答える。1件答えるたびに次の質問へ進み（位置「3件中 N件目」）、3件目の後はパネルが閉じる。
+    /// 3件とも同じ選択肢（a・b・c）で、コメントを許す質問（S6）。答えは質問ごとに違う（a と「文1」、b と「文2」、c と「文3」）。
+    /// 取り違えると、PC が選択肢かコメントで比べて合わないので、試験は違う理由で落ちない。質問は、出た本文の目印で見分ける（表示の順には頼らない）。
+    /// PC 側は、質問の名ごとに、選んだ選択肢とコメントを確かめる
+    /// 3件を答えるのに60秒を超える理由: 本物の PC 役（2台目の答え・画面の戻る・払う）を通すため（上限は実測から決めた。check の slow-tests 参照）
+    func testS6TourAnswersThreeQuestionsInOrder() throws {
+        try fixtures.resetHost()
+        try fixtures.setBiometry(.approve)
+        let app = fixtures.launchFresh()
+        try fixtures.registerA(app: app)
+        let names = ["s6-1", "s6-2", "s6-3"]
+        let choices = ["a", "b", "c"]
+        let comments = ["文1", "文2", "文3"]
+        for name in names {
+            try fixtures.ask(name)
+        }
+        for name in names {
+            let ask = Fixtures.asks[name]!
+            XCTAssertTrue(try fixtures.waitForPending(title: ask.title, pc: "A", within: 30), "判断待ち（\(name)）が list A に出ない")
+        }
+
+        XCTAssertTrue(tapBell(app), "ベル（screen.bell）が押せない")
+        let start = element(app, "decisions.tour.start")
+        XCTAssertTrue(waitHittable(start, timeout: 30), "一覧の「3件を順に見る」（decisions.tour.start）が押せない")
+        XCTAssertTrue(waitLabel(start, equals: "3件を順に見る"), "一覧のボタンの文が「3件を順に見る」でない")
+        start.tap()
+
+        var answered: [String] = []
+        for step in 1...names.count {
+            XCTAssertTrue(waitLabel(element(app, "decisions.tour.position"), equals: "\(names.count)件中 \(step)件目"), "\(step)件目の位置が出ない")
+            let name = try waitForShownAsk(app, among: names, excluding: answered)
+            let i = names.firstIndex(of: name)!
+            let option = element(app, "decisions.option.\(choices[i])")
+            XCTAssertTrue(waitHittable(option), "選択肢 \(choices[i]) が押せない（\(name)）")
+            option.tap()
+            typeComment(app, comments[i])
+            let answer = element(app, "decisions.answer")
+            XCTAssertTrue(scrollIntoView(answer, in: app), "回答する（decisions.answer）が押せない（\(name)）")
+            answer.tap()
+            answered.append(name)
+            if step == 1 {
+                // 1件目の後は2件目の詳細が出ている。押せる状態（押す所の描画が済んだ）まで待ってから一覧へ戻る（狭い幅は本物の「戻る」）。
+                // 戻るの後は、一覧の件数が出て、詳細が消えるまで待つ。「続きを見る」で同じ位置から続ける
+                _ = try waitForShownAsk(app, among: names, excluding: answered)
+                let back = panelBackButton(app)
+                XCTAssertNotNil(back, "1件目の後、詳細の「戻る」が見えない")
+                XCTAssertTrue(back.map { waitHittable($0, timeout: 10) } ?? false, "1件目の後、詳細の「戻る」が押せない")
+                back!.tap()
+                let count = element(app, "decisions.count")
+                XCTAssertTrue(waitUntil(within: 10) { count.exists && count.isHittable && !panelDetailIsShown(app) }, "1件目の後、戻っても一覧へ戻らない")
+                let resume = element(app, "decisions.tour.start")
+                XCTAssertTrue(waitHittable(resume, timeout: 10), "一覧の「続きを見る」（decisions.tour.start）が押せない")
+                XCTAssertTrue(waitLabel(resume, equals: "続きを見る（残り 2件）"), "一覧のボタンの文が「続きを見る（残り 2件）」でない")
+                resume.tap()
+            }
+            if step == 2, app.windows.firstMatch.frame.width < 600 {
+                // 狭い幅（iPhone）は、左端から払っても一覧へ戻れる（系の払う動き）。戻ると「続きを見る（残り 1件）」
+                _ = try waitForShownAsk(app, among: names, excluding: answered)
+                let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+                let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+                from.press(forDuration: 0.05, thenDragTo: to)
+                let count = element(app, "decisions.count")
+                XCTAssertTrue(waitUntil(within: 10) { count.exists && count.isHittable && !panelDetailIsShown(app) }, "左端から払っても一覧へ戻らない")
+                let resume = element(app, "decisions.tour.start")
+                XCTAssertTrue(waitHittable(resume, timeout: 10), "払って戻った後、「続きを見る」が押せない")
+                XCTAssertTrue(waitLabel(resume, equals: "続きを見る（残り 1件）"), "払って戻った後のボタンの文が違う")
+                resume.tap()
+            }
+        }
+        XCTAssertTrue(waitPanelGone(app, within: 30), "3件目の後、パネルが閉じない")
+
+        // PC 側の確かめ（質問の名で見分ける。選んだ選択肢とコメントが、その質問の物と合う）
+        for (i, name) in names.enumerated() {
+            let got = try waitAnswer(name: name)
+            XCTAssertEqual(got.status, "answered", "\(name) の回答が返らない: \(got)")
+            XCTAssertEqual(got.optionID, choices[i], "\(name) で選んだ選択肢が違う: \(got)")
+            XCTAssertEqual(got.text, comments[i], "\(name) のコメントが違う（取り違えの疑い）: \(got)")
+        }
+    }
+
+    /// 出ている詳細が、どの質問か（本文の目印と、その質問の題が、どちらも押せる見え方で出ているかで見分ける）。答えた物は除く。見つかるまで待つ
+    private func waitForShownAsk(_ app: XCUIApplication, among names: [String], excluding answered: [String], timeout: TimeInterval = 30) throws -> String {
+        let limit = Date().addingTimeInterval(timeout)
+        while Date() < limit {
+            for name in names where !answered.contains(name) {
+                let ask = Fixtures.asks[name]!
+                let marker = bodyMarker(ask.marker, in: app)
+                let title = app.staticTexts[ask.title]
+                if marker.exists, marker.isHittable, title.exists, title.isHittable { return name }
+            }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        XCTFail("出ている質問が、まだ答えていない物の中に無い")
+        throw NSError(domain: "S6", code: 1)
+    }
+
+    /// コメントの欄に字を入れる（欄を押してから書く）
+    private func typeComment(_ app: XCUIApplication, _ text: String) {
+        let comment = element(app, "decisions.comment")
+        XCTAssertTrue(scrollIntoView(comment, in: app, above: element(app, "mark.decisions.answerBar")), "コメントの欄（decisions.comment）が出ない")
+        comment.tap()
+        comment.typeText(text)
     }
 
     /// PC A の判断待ちの見出しから、その ID（decision_id）を取る（list の1行 = 見出し TAB ID）

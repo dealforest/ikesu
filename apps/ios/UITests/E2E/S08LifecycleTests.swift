@@ -26,10 +26,12 @@ final class S08LifecycleTests: E2ECase {
         input.typeText("echo kept >> ~/s8.txt")  // 送らない
         try fixtures.ask("s8")
         XCTAssertTrue(try fixtures.waitForPending(title: specS8.title, pc: "A", within: 30), "判断待ち（s8）が一覧に出ない")
+        // 1件なので、ベルで詳細が直に出る（行は押さない。詳細の中身が出る）。押す前に、アプリが1件を受けた事を見る（PC の側の待ちだけでは足りない）
+        XCTAssertTrue(waitLabel(element(app, "screen.bell.count"), equals: "1"), "ベルの件数が1になっていない（アプリがまだ受けていない）")
         element(app, "screen.bell").tap()
-        let row = decisionRow(app, title: specS8.title)
-        XCTAssertTrue(waitHittable(row, timeout: 20), "判断待ちの行が押せない")
-        row.tap()
+        XCTAssertTrue(waitUntil(within: 20) { panelDetailIsShown(app) }, "1件のベルで、詳細が直に出ない")
+        let heading = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", specS8.title)).firstMatch
+        XCTAssertTrue(waitHittable(heading, timeout: 20), "直に開いた詳細に、題（\(specS8.title)）が出ていない")
         XCTAssertTrue(waitHittable(bodyMarker(specS8.marker, in: app), timeout: 20), "認証の後に、本文の決まった文字が前に出ない")
 
         // 行 2: 認証を wait にして、ホームへ出て、PC 側で1件足して、戻る
@@ -120,19 +122,11 @@ final class S08LifecycleTests: E2ECase {
         let n = biometryCount()
 
         // 追加: 登録のときに読んだ鍵の1行（前の値）を控える
-        func settingsPath() {
-            element(app, "screen.machine").tap()
-            let settings = element(app, "screen.settings")
-            XCTAssertTrue(waitHittable(settings, timeout: 10), "設定への入口（screen.settings）が押せない")
-            settings.tap()
-        }
-        settingsPath()
+        openManualAdd(app)
         let deviceLine = element(app, "settings.deviceLine")
-        XCTAssertTrue(waitHittable(deviceLine, timeout: 10), "鍵の1行（settings.deviceLine）が前に出ない")
+        XCTAssertTrue(scrollIntoView(deviceLine, in: app), "鍵の1行（settings.deviceLine）が前に出ない")
         let keyBefore = deviceLine.label
-        let close = element(app, "settings.close")
-        close.tap()
-        XCTAssertTrue(waitUntil(within: 10) { !close.exists }, "設定を閉じた後も、設定の閉じるボタン（settings.close）が残っている")
+        closeMachineSheet(app)
 
         // 行 2: 「顔・指紋で開く」を押す（cancel）。記録がちょうど1行増えるのを待つ（押す前から押せるので、押せる・無いでは待たない）
         action.tap()
@@ -149,11 +143,11 @@ final class S08LifecycleTests: E2ECase {
         XCTAssertTrue(waitHittable(banner, timeout: 20), "鍵を作り直した後の案内（screen.banner）が前に出ない")
         XCTAssertTrue(banner.label.contains("鍵を作り直しました。各 PC に登録し直してください"), "案内の文が違う: \(banner.label)")
 
-        // 行 4: 設定で、鍵の1行が変わったのを見る
-        settingsPath()
+        // 行 4: 「接続情報で追加」のページで、鍵の1行が変わったのを見る
+        openManualAdd(app)
         let deviceLineAfter = element(app, "settings.deviceLine")
-        XCTAssertTrue(waitHittable(deviceLineAfter, timeout: 10), "鍵の1行（settings.deviceLine）が前に出ない")
+        XCTAssertTrue(scrollIntoView(deviceLineAfter, in: app), "鍵の1行（settings.deviceLine）が前に出ない")
         XCTAssertNotEqual(deviceLineAfter.label, keyBefore, "鍵を作り直したのに、鍵の1行が変わっていない")
-        XCTAssertEqual(biometryCount(), n + 2, "設定を開いた後に、認証の記録が増えた（自動でもう一度聞いている）")
+        XCTAssertEqual(biometryCount(), n + 2, "ページを開いた後に、認証の記録が増えた（自動でもう一度聞いている）")
     }
 }

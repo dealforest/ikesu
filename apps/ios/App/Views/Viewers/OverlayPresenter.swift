@@ -21,14 +21,12 @@ struct OverlayPresenter: ViewModifier {
             }
             // 固定した回答のバーの高さの分だけ、上へ上げる（バーに隠れないように）。バーが無ければ 0
             .overlayPreferenceValue(AnswerBarHeight.self, alignment: .bottom) { bar in
-                if showing {
-                    VStack(spacing: 8) {
-                        MediaProgressView(app: app)
-                        ToastView(app: app)
-                    }
-                    .onGeometryChange(for: Double.self) { $0.size.height } action: { stackedHeight = $0 }
-                    .padding()
-                    .padding(.bottom, bar)
+                // .root の知らせは、端末の下の端（ScreenView+Status）に出す。ここで重ねるのは .panel と .settings だけ
+                if showing && host != .root {
+                    NoticeLayer(app: app, host: host)
+                        .onGeometryChange(for: Double.self) { $0.size.height } action: { stackedHeight = $0 }
+                        .padding()
+                        .padding(.bottom, bar)
                 }
             }
             .onChange(of: showing) { _, now in if !now { stackedHeight = 0 } }

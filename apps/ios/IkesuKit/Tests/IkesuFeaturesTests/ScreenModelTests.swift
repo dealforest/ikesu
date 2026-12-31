@@ -17,7 +17,7 @@ import IkesuLink
         await voice.startForScreen(restoreToInputLine: { i.restore($0) })?.value
         s.reopenTapped(); s.screenSheetChanged(shown: false); s.panelLayoutChanged(shown: true, compactWidth: true)
         k.touchDown(ExtraKeys.fixedRow[0], y: 0); k.touchUp(); _ = k.handleLabel(visible: [])
-        XCTAssertEqual(s.status?.button, .openSettings)
+        XCTAssertEqual(s.status?.button, .addMachine)
         _ = ScreenStatus.resolve(.init(machineName: nil, keyError: false, auth: .disconnected, lost: .none, isOpening: false, canInput: false, hasLastScreen: false, displayable: true, manualReopenRequired: false))
         _ = KeyFocusPolicy.forwardsCtrlTab(focus: .terminalInput)
     }
@@ -44,13 +44,13 @@ import IkesuLink
         return (app, w, link, ScreenModel(app: app))
     }
 
-    func testNoPCShowsRow01SettingsButtonAndInputEnabled() {
+    func testNoPCShowsRow01AddButtonAndDisablesTheInput() {
         let app = AppModel(World().deps())
         kept = app
         let s = ScreenModel(app: app)
-        XCTAssertEqual(s.status?.button, .openSettings, "PC が無い: 表の 1 の行")
-        XCTAssertEqual(s.status?.text, "PC が登録されていません。設定で、PC を登録してください。")
-        XCTAssertEqual(s.inputFieldEnabled, true)
+        XCTAssertEqual(s.status?.button, .addMachine, "PC が無い: 表の 1 の行")
+        XCTAssertEqual(s.status?.text, "PC が登録されていません。PC を登録してください。")
+        XCTAssertEqual(s.inputFieldEnabled, false, "PC が無い間は、入力欄を無効（手順が隠れないように）")
         XCTAssertEqual(s.machineName, "")
     }
 
@@ -155,6 +155,45 @@ import IkesuLink
         try await waitFor { app.connections.sources["a"]?.auth == .disconnected }
         let s = ScreenModel(app: app)
         XCTAssertEqual(s.machineChoices.map { $0.label }, ["PC a（未接続）"], "切れた PC は未接続と出す")
+    }
+
+    /// 件数の合計は、ベルの数字と同じ（全部の PC がつながっている時）
+    func testCountsOfAllConnectedMachinesSumToTheBellCount() async throws {
+        let (app, w) = startedApp()
+        let a = try await addOperable(app, w, machineOf("a"))
+        let c = try await addOperable(app, w, machineOf("c"))
+        a.emit(.message(jmsg("snapshot", ["decisions": .array([
+            .object(["id": .string("x1"), "title": .string("題"), "notify": .bool(true)]),
+            .object(["id": .string("x2"), "title": .string("題"), "notify": .bool(true)]),
+        ])])))
+        c.emit(.message(jmsg("snapshot", ["decisions": .array([
+            .object(["id": .string("y1"), "title": .string("題"), "notify": .bool(true)]),
+        ])])))
+        try await waitFor { app.store.items.count == 3 }
+        let s = ScreenModel(app: app)
+        kept = app
+        let counts = s.machineChoices.compactMap { $0.count }
+        XCTAssertEqual(counts.reduce(0, +), s.decisionCount, "PC ごとの数の合計 = ベルの数字")
+        XCTAssertEqual(s.decisionCount, 3)
+    }
+
+    /// 件数（U10）: つながっている PC は、その PC の判断待ちの数。つながっていない PC は nil
+    func testMachineChoicesCountDecisionsOfConnectedMachinesOnly() async throws {
+        let (app, w) = startedApp()
+        let a = try await addOperable(app, w, machineOf("a"))
+        let c = try await addOperable(app, w, machineOf("c"))   // つながっている別の PC（件数が PC ごとに分かれることを見る）
+        try app.addMachine(machineOf("b"))
+        a.emit(.message(jmsg("snapshot", ["decisions": .array([
+            .object(["id": .string("x1"), "title": .string("題"), "notify": .bool(true)]),
+            .object(["id": .string("x2"), "title": .string("題"), "notify": .bool(true)]),
+        ])])))
+        c.emit(.message(jmsg("snapshot", ["decisions": .array([
+            .object(["id": .string("y1"), "title": .string("題"), "notify": .bool(true)]),
+        ])])))
+        try await waitFor { app.store.items.count == 3 }
+        let s = ScreenModel(app: app)
+        kept = app
+        XCTAssertEqual(s.machineChoices.map { $0.count }, [2, 1, nil], "a は2件、c は1件、未接続の b は nil")
     }
 
     func testMachineChoicesMarkDisconnectedMachines() async throws {
@@ -286,12 +325,125 @@ import IkesuLink
         XCTAssertEqual(s.spaceName, "", "画面の番号が無い間は、スペース名を出さない")
     }
 
+    // MARK: スペースの一覧の間（帯は × と「<PC> のスペース」、下の段は「PC」「設定」）
+
+    /// panes の合図を届けて、読み終わるまで待つ
+    private func emitPanes(_ link: FakeLink, _ app: AppModel, _ json: String) async throws {
+        let before = app.screen.panes
+        link.emit(.message(uiSignal(json)))
+        try await waitFor { app.screen.panes != before }
+    }
+
+    /// 幅の狭い画面で、ペインが空で spaces が立った時だけ、一覧の間とみなす。閉じると戻る
+    func testSpacesShownOnlyWhileTheListCoversANarrowScreen() async throws {
+        let (app, w, link, s) = try await openedScreenModel()
+        app.ui.compactWidth = true
+        try await resize(app, w, link, cols: 50)
+        try await emitPanes(link, app, #"{"kind":"panes","cols":50,"rows":24,"panes":[{"id":1,"x":1,"y":3,"w":48,"h":20}],"spaces":false,"space":"work"}"#)
+        XCTAssertFalse(s.spacesShown, "ペインが出ている間")
+        XCTAssertEqual(s.barSpaceName, "", "PC がすぐ下の行に描くので、帯には出さない")
+        XCTAssertEqual(s.spaceName, "work", "読み上げの用の名前は残る")
+        try await emitPanes(link, app, #"{"kind":"panes","cols":50,"rows":24,"panes":[],"spaces":true,"space":"work"}"#)
+        XCTAssertTrue(s.spacesShown, "一覧が開いた")
+        XCTAssertEqual(s.plainMachineName, "PC a")
+        app.ui.compactWidth = false
+        XCTAssertFalse(s.spacesShown, "広い幅では替えない")
+        app.ui.compactWidth = true
+        try await emitPanes(link, app, #"{"kind":"panes","cols":50,"rows":24,"panes":[],"spaces":false,"space":"work"}"#)
+        XCTAssertFalse(s.spacesShown, "メニュー・検索が重なっている間は、spaces が立たない")
+        try await emitPanes(link, app, #"{"kind":"panes","cols":50,"rows":24,"panes":[],"spaces":true,"space":"work"}"#)
+        link.finish(LinkClose(kind: .timeout))
+        try await waitFor { !s.screenOperable }
+        XCTAssertFalse(s.spacesShown, "操作できない間は、入力欄と状態の文を隠さない")
+    }
+
+    /// 端末の大きさが替わり、PC へ知らせた所まで進める
+    private func resize(_ app: AppModel, _ w: World, _ link: FakeLink, cols: Int, rows: Int = 24) async throws {
+        app.screen.viewSize(cols: cols, rows: rows)
+        try await waitFor {
+            w.clock.advance(by: .milliseconds(200))
+            return link.sent.last { $0["type"]?.stringValue == "screen_resize" }?["cols"]?.intValue == Int64(cols)
+        }
+    }
+    private func phoneLayout(_ cols: Int) -> String {
+        #"{"kind":"panes","cols":\#(cols),"rows":24,"panes":[{"id":1,"x":1,"y":3,"w":\#(cols - 2),"h":20}],"spaces":false,"space":"work"}"#
+    }
+    /// 広い画面用（下に操作の1行）。list = 左に一覧が並ぶ
+    private func wideLayout(_ cols: Int, list: Bool = false) -> String {
+        let x = list ? 21 : 1
+        return #"{"kind":"panes","cols":\#(cols),"rows":24,"panes":[{"id":1,"x":\#(x),"y":3,"w":\#(cols - 1 - x),"h":19}],"spaces":\#(list),"space":"work"}"#
+    }
+    private func covered(_ cols: Int, list: Bool) -> String {
+        #"{"kind":"panes","cols":\#(cols),"rows":24,"panes":[],"spaces":\#(list),"space":"work"}"#
+    }
+
+    /// 左に一覧が並ぶ画面では、小窓や通知が重なってペインが空になっても、一覧の間とみなさない。
+    /// 幅の境目は PC の設定で替わる（0 = いつも広い画面用）ので、60列でも「左に並ぶ一覧」の事がある。先に一覧が閉じていて、小窓の間に開いた時も同じ
+    func testSpacesShownIgnoresTheSidebarOfAWideScreen() async throws {
+        let (app, w, link, s) = try await openedScreenModel()
+        app.ui.compactWidth = true
+        try await resize(app, w, link, cols: 60)
+        try await emitPanes(link, app, covered(60, list: true))
+        XCTAssertFalse(s.spacesShown, "まだ形が分からない間は、入力欄を隠さない")
+        XCTAssertEqual(s.barSpaceName, "work", "形が分からない間は、帯に名前を出す")
+        try await emitPanes(link, app, wideLayout(60))
+        try await emitPanes(link, app, covered(60, list: false))
+        try await emitPanes(link, app, covered(60, list: true))
+        XCTAssertFalse(s.spacesShown, "小窓が出ている間に、左の一覧を開いた")
+        XCTAssertEqual(s.barSpaceName, "work", "広い画面用では、PC が名前を上に描かないので、帯に出す")
+        try await emitPanes(link, app, wideLayout(60, list: true))
+        try await emitPanes(link, app, covered(60, list: true))
+        XCTAssertFalse(s.spacesShown, "左に並んでいる一覧に、通知が重なった")
+    }
+
+    /// 境目の幅を PC の設定で広げてある時（70列）も、スマホ用の形で届いていれば、一覧の間とみなす。大きさが替わる途中の、前の範囲のままの知らせでは決め直さない
+    func testSpacesShownFollowsTheShapeNotAFixedWidth() async throws {
+        let (app, w, link, s) = try await openedScreenModel()
+        app.ui.compactWidth = true
+        try await resize(app, w, link, cols: 70)
+        try await emitPanes(link, app, phoneLayout(70))
+        XCTAssertEqual(s.barSpaceName, "")
+        try await emitPanes(link, app, phoneLayout(70).replacingOccurrences(of: #""rows":24"#, with: #""rows":30"#))
+        try await emitPanes(link, app, covered(70, list: true))
+        XCTAssertTrue(s.spacesShown, "70列でも、スマホ用の形で描いている")
+        try await emitPanes(link, app, wideLayout(70))
+        try await emitPanes(link, app, covered(70, list: true))
+        XCTAssertFalse(s.spacesShown, "PC の設定が替わり、同じ幅が広い画面用になった")
+    }
+
+    /// 一覧の間に、設定で文字を小さくして幅が広がった時。PC は、範囲の無い間は知らせを省くことがあるので、送った大きさで見る。
+    /// 既定の境目（64列）までは一覧の間のまま。広い画面用で描く幅まで広がったら、小窓が重なっていて何も届かなくても、入力欄を戻す
+    func testSpacesShownFollowsTheSizeSentToThePC() async throws {
+        let (app, w, link, s) = try await openedScreenModel()   // 80列で開いている
+        app.ui.compactWidth = true
+        try await emitPanes(link, app, wideLayout(80, list: true))
+        try await resize(app, w, link, cols: 50)
+        try await emitPanes(link, app, phoneLayout(50))
+        try await emitPanes(link, app, covered(50, list: true))
+        XCTAssertTrue(s.spacesShown)
+        try await resize(app, w, link, cols: 58)
+        XCTAssertTrue(s.spacesShown, "文字を1段小さくした: PC は何も知らせないが、一覧は開いたまま")
+        try await resize(app, w, link, cols: 72)
+        XCTAssertFalse(s.spacesShown, "境目を越えて広がった: 知らせが無くても、入力欄を戻す")
+        try await resize(app, w, link, cols: 50)
+        XCTAssertTrue(s.spacesShown, "元の幅に戻した")
+    }
+
+    /// 0台の画面のボタンは、「PC を追加」を開く
+    func testAddMachineButtonOpensTheAddMachinePage() {
+        let app = AppModel(World().deps())
+        kept = app
+        ScreenModel(app: app).statusTapped(.addMachine)
+        XCTAssertTrue(app.ui.showMachines && app.ui.addingMachine)
+        XCTAssertFalse(app.ui.showSettings)
+    }
+
     func testMachinesWithoutSelectionIsNotRow01() throws {
         let (app, _) = startedApp()
         try app.addMachine(machineOf("b"))
         kept = app
         let s = ScreenModel(app: app)
-        XCTAssertNotEqual(s.status?.button, .openSettings, "PC が登録されていれば、行 1 ではない")
+        XCTAssertNotEqual(s.status?.button, .addMachine, "PC が登録されていれば、行 1 ではない")
     }
 
     func testKeyErrorShowsRow02WhenMachinesExist() throws {

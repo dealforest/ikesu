@@ -393,6 +393,54 @@ final class NativeUiTests: XCTestCase {
         XCTAssertFalse(r.contains(x: -1, y: 0))
     }
 
+    /// 上下に分けた画面（上のペインの高さを決める。1行目は見出し、間に枠の1行）
+    private func split(rows: Int, upper: Int) -> TerminalPaneLayout {
+        TerminalPaneLayout.decode(json(#"{"cols":40,"rows":\#(rows),"panes":[{"id":1,"x":0,"y":1,"w":40,"h":\#(upper)},{"id":2,"x":0,"y":\#(upper + 2),"w":40,"h":\#(rows - upper - 2)}]}"#))
+    }
+
+    /// 画面の大きさが変わっても、指を置いたペインの中を指し続ける（分け方が偏っていても、どのマスでも）
+    func testPanePlaceStaysInTheSamePane() throws {
+        for (old, new) in [(split(rows: 12, upper: 3), split(rows: 32, upper: 9)), (split(rows: 32, upper: 9), split(rows: 12, upper: 3)),
+                           (split(rows: 20, upper: 14), split(rows: 44, upper: 30))] {
+            for row in 1...old.size.rows {
+                let was = old.paneAt(cols: 40, rows: old.size.rows, x: 6, y: row - 1)
+                guard let place = old.place(col: 7, row: row) else {
+                    XCTAssertNil(was, "ペインの中なら、場所が分かる")
+                    continue
+                }
+                XCTAssertEqual(old.cell(of: place)?.row, row, "変わっていなければ、同じマス")
+                let now = try XCTUnwrap(new.cell(of: place))
+                XCTAssertEqual(now.col, 7)
+                let rect = try XCTUnwrap(new.paneAt(cols: 40, rows: new.size.rows, x: now.col - 1, y: now.row - 1))
+                XCTAssertEqual(rect.top == 1, was?.top == 1, "\(row)行目: 上は上、下は下")
+            }
+        }
+    }
+
+    /// 並べ直した知らせかを見分ける（大きさが変わると、PC は並べ直す前に1度、新しい大きさと前の範囲を知らせる）
+    func testMovedTellsARealRedrawFromTheOldPanes() {
+        let old = split(rows: 24, upper: 7)
+        let stale = TerminalPaneLayout.decode(json(#"{"cols":40,"rows":48,"panes":[{"id":1,"x":0,"y":1,"w":40,"h":7},{"id":2,"x":0,"y":9,"w":40,"h":15}]}"#))
+        XCTAssertFalse(stale.moved(from: old), "大きさだけ新しい")
+        XCTAssertFalse(TerminalPaneLayout.decode(json(#"{"cols":40,"rows":12,"panes":[{"id":1,"x":0,"y":1,"w":40,"h":7}]}"#)).moved(from: old), "はみ出すペインを除いただけ")
+        XCTAssertFalse(TerminalPaneLayout.decode(json(#"{"cols":40,"rows":48,"panes":[]}"#)).moved(from: old), "何か重なっている")
+        XCTAssertTrue(split(rows: 48, upper: 14).moved(from: old))
+        XCTAssertTrue(split(rows: 25, upper: 7).moved(from: old), "下のペインだけが1行伸びた")
+        XCTAssertTrue(old.moved(from: nil))
+    }
+
+    /// ペインの外・番号の無いペイン・なくなったペイン・同じ番号が2つ、では、場所を決めない
+    func testPanePlaceIsNilWhenThePaneIsUnknown() throws {
+        let layout = split(rows: 12, upper: 3)
+        XCTAssertNil(layout.place(col: 1, row: 1), "見出しの行")
+        XCTAssertNil(layout.place(col: 1, row: 5), "枠の行")
+        XCTAssertNil(layout.place(col: 1, row: 40), "画面の外")
+        XCTAssertNil(TerminalPaneLayout.decode(json(#"{"cols":40,"rows":20,"panes":[{"x":0,"y":0,"w":10,"h":5}]}"#)).place(col: 1, row: 1), "番号が無い")
+        let place = try XCTUnwrap(layout.place(col: 1, row: 2))
+        XCTAssertNil(TerminalPaneLayout.decode(json(#"{"cols":40,"rows":12,"panes":[{"id":2,"x":0,"y":0,"w":40,"h":12}]}"#)).cell(of: place), "閉じられた")
+        XCTAssertNil(TerminalPaneLayout.decode(json(#"{"cols":40,"rows":12,"panes":[{"id":1,"x":0,"y":0,"w":9,"h":9},{"id":1,"x":9,"y":0,"w":9,"h":9}]}"#)).cell(of: place), "番号が重なる")
+    }
+
     func testPaneAtFindsThePaneOnlyForTheSameSize() {
         let layout = TerminalPaneLayout.decode(json(#"{"kind":"panes","cols":40,"rows":20,"panes":[{"x":0,"y":0,"w":10,"h":5},{"x":10,"y":0,"w":30,"h":20}]}"#))
         XCTAssertEqual(layout.paneAt(cols: 40, rows: 20, x: 9, y: 4), TerminalPaneRect(left: 0, top: 0, right: 10, bottom: 5))
@@ -453,6 +501,80 @@ final class NativeUiTests: XCTestCase {
         XCTAssertNil(TerminalPaneLayout.decode(json(#"{"kind":"panes","cols":40,"rows":20,"panes":[]}"#)).space)
         XCTAssertNil(TerminalPaneLayout.decode(json(#"{"kind":"panes","cols":40,"rows":20,"panes":[],"space":"  "}"#)).space)
         XCTAssertNil(TerminalPaneLayout.decode(json(#"{"kind":"panes","cols":40,"rows":20,"panes":[],"space":3}"#)).space)
+    }
+
+    /// PC の配置の決まり（internal/model/geometry.go の PanesArea・PaneContentRect）で、外枠の並びから、届く範囲を作る
+    private func layout(cols: Int, rows: Int, borders: Bool = true, _ outer: [(x: Int, y: Int, w: Int, h: Int)]) -> TerminalPaneLayout {
+        let panes = outer.enumerated().map { index, r -> String in
+            let framed = borders && r.w > 2 && r.h > 2
+            return #"{"id":\#(index),"x":\#(r.x + (framed ? 1 : 0)),"y":\#(r.y + (framed ? 1 : 0)),"w":\#(r.w - (framed ? 2 : 0)),"h":\#(r.h - (framed ? 2 : 0))}"#
+        }.joined(separator: ",")
+        return TerminalPaneLayout.decode(json(#"{"kind":"panes","cols":\#(cols),"rows":\#(rows),"panes":[\#(panes)]}"#))
+    }
+
+    /// 同じ分け方を、スマホ用（上の2行の下・いちばん下の行まで）と、広い画面用（タブの 0〜2 行の下・操作の1行の上・左の一覧の右）に置いて、必ず見分ける。
+    /// 縦の列の幅と、その中の行の高さを、枠の付かない小さなペイン（1・2）も混ぜて、総当たりで作る
+    func testPhoneShapeIsToldApartForEverySplit() {
+        func splits(_ total: Int, _ small: [Int]) -> [[Int]] {
+            var all: [[Int]] = [[total]]
+            for a in small + [total / 2] { all += [[a, total - a], [total - a, a]] }
+            for a in small { for b in small { all += [[a, b, total - a - b], [a, total - a - b, b], [total - a - b, a, b]] } }
+            return all.filter { $0.allSatisfy { $0 > 0 } }
+        }
+        var checked = 0
+        let cols = 50, rows = 24
+        for borders in [true, false] {
+            for (left, right, top, bottom, phone) in [(0, 0, 2, 0, true), (0, 0, 0, 1, false), (0, 0, 1, 1, false), (0, 0, 2, 1, false),
+                                                      (2, 0, 2, 1, false), (20, 0, 2, 1, false), (0, 20, 2, 1, false)] {
+                let width = cols - left - right, height = rows - top - bottom
+                for columns in splits(width, [1, 2, 3]) {
+                    let heights = splits(height, [1, 2, 3, 4])
+                    for pick in 0..<heights.count {
+                        var outer: [(x: Int, y: Int, w: Int, h: Int)] = []
+                        var x = left
+                        for (n, w) in columns.enumerated() {   // 列ごとに、違う分け方を当てる
+                            var y = top
+                            for h in heights[(pick + n * 7) % heights.count] { outer.append((x, y, w, h)); y += h }
+                            x += w
+                        }
+                        let drawn = layout(cols: cols, rows: rows, borders: borders, outer)
+                        if drawn.isPhoneShaped != phone { return XCTFail("見分け違い: 枠 \(borders) 左 \(left) 右 \(right) 上 \(top) 下 \(bottom) \(outer)") }
+                        checked += 1
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan(checked, 10_000)
+    }
+
+    /// 形が分からない・途中の配置は、スマホ用と言わない
+    func testPhoneShapeIsFalseWhenUnknown() {
+        XCTAssertFalse(layout(cols: 50, rows: 24, []).isPhoneShaped, "範囲が無ければ、分からない")
+        let stale = TerminalPaneLayout.decode(json(#"{"kind":"panes","cols":55,"rows":24,"panes":[{"id":1,"x":1,"y":3,"w":48,"h":20}]}"#))
+        XCTAssertFalse(stale.isPhoneShaped, "幅だけ替わった直後の、前の範囲のままの知らせ")
+        XCTAssertFalse(layout(cols: 50, rows: 3, borders: false, [(0, 0, 50, 3)]).isPhoneShaped, "3行以下は、広い画面用でも操作の行が無い")
+    }
+
+    /// 幅は、届いた配置で覚える。見ていない幅は、既定の境目（64）までだけ続いているとみなす
+    func testPhoneLayoutWidthIsLearnedFromTheLayouts() {
+        func phone(_ cols: Int) -> TerminalPaneLayout { layout(cols: cols, rows: 24, [(0, 2, cols, 22)]) }
+        func wide(_ cols: Int) -> TerminalPaneLayout { layout(cols: cols, rows: 24, [(0, 2, cols, 21)]) }
+        var width = PhoneLayoutWidth()
+        XCTAssertFalse(width.covers(50), "何も見ていない")
+        width.learn(layout(cols: 50, rows: 24, []))
+        XCTAssertFalse(width.covers(50), "範囲の無い配置では、何も分からない")
+        width.learn(phone(50))
+        XCTAssertTrue(width.covers(40) && width.covers(50) && width.covers(64))
+        XCTAssertFalse(width.covers(65), "既定の境目より広い幅は、見るまで言わない")
+        XCTAssertFalse(width.covers(0))
+        width.learn(wide(60))
+        XCTAssertTrue(width.covers(59))
+        XCTAssertFalse(width.covers(60), "境目を狭くしてある PC")
+        width.learn(phone(80))
+        XCTAssertTrue(width.covers(80), "境目を広くしてある PC")
+        XCTAssertFalse(width.covers(81))
+        width.learn(wide(50))
+        XCTAssertFalse(width.covers(40), "スマホ用を見ていた幅より狭い所で広い形が来た: 設定が替わったので、見直す")
     }
 
     // MARK: - 選んだ行へ送る矢印（MenuKeys.step）

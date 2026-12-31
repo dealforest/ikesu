@@ -6,7 +6,8 @@ public enum TerminalGeometry {
     public struct Layout: Equatable, Sendable { public let terminalSize: Size; public let cols: Int; public let rows: Int; public let tooSmall: Bool }
 
     private static let minCols = 20, maxCols = 300, minRows = 10, maxRows = 200
-    private static let minFont = 7.0, maxFont = 28.0
+    /// 文字の大きさの下限・上限（設定の「−」「＋」の止まる所も、この値を使う）
+    public static let minFont = 7.0, maxFont = 28.0
 
     /// 使える広さ（bounds）と、1 セルの大きさから、端末の列・行と部品の大きさを決める。
     /// cell が 0 以下のときは、大きさを決められないので tooSmall にする。

@@ -128,6 +128,7 @@ final class TerminalHostView: UIView, TerminalRendering {
 
     /// 端末を作り直す。同期に行い、戻った時点で次の feed を受けられる。まだ食べさせていない物は捨てる（前の画面の中身なので、新しい端末に出さない）
     func reset() {
+        touch.model?.terminalReset()   // 前の画面へのなぞりは、ここで終わらせる（画面を開き直した後に、続きを送らない）
         dropWaitingOutput()
         outputOverflowed = false
         let fresh = makeTerminal()

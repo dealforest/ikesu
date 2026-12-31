@@ -28,7 +28,9 @@ final class HardwareKeyController: UIViewController {
     /// shouldCaptureHardwareKeys（最後の update の値）
     private var capture: Bool { KeyFocusPolicy.shouldCaptureHardwareKeys(screenOperable: screenOperable, presenting: presenting) }
     /// 式: capture かつ、利用者が端末を選んでいる
-    private var sendsToTerminal: Bool { capture && (input?.terminalChosen ?? false) }
+    private var sendsToTerminal: Bool {
+        KeyGate.sends(screenOperable: screenOperable, stops: presenting, terminalChosen: input?.terminalChosen ?? false)
+    }
 
     override var canBecomeFirstResponder: Bool { sendsToTerminal }
 
@@ -60,8 +62,9 @@ final class HardwareKeyController: UIViewController {
 
     /// **利用者が端末を選んだ**。**何もしない道は無い**: input.terminalChosenByUser() を呼び、shouldCaptureHardwareKeys が true なら、**すぐ** becomeFirstResponder()（ほかの欄が編集中でも取る。その欄は編集をやめる）。
     /// false なら（切れている・鍵がかかっている・何か出ている）、**窓の編集を終わらせる**（view.window?.endEditing(true)。欄にカーソルを残さない = つながった瞬間に、書いている途中の欄からキーを取ることが無い）。
-    /// **呼ぶ道は1つ**: ScreenView の中の1つの関数（HardwareKeyBox.controller?.takeKeys()）。それを呼ぶのは2つだけ: 端末を短く押した（touch.onTerminalTapped。操作できない間も呼ぶ。**端末の入力欄が編集中なら呼ばない**）、
+    /// **呼ぶ道は1つ**: ScreenView の中の1つの関数（HardwareKeyBox.controller?.takeKeys()）。それを呼ぶのは3つ: 端末を短く押した（touch.onTerminalTapped。操作できない間も呼ぶ。**端末の入力欄が編集中なら呼ばない**）、
     /// 「キーボードを閉じる」を押した（入力欄のフォーカスを外した後）。**メニュー・ダイアログ・設定・コメント・パネルを閉じた時は呼ばない**。
+    /// 端末のなぞり・ピンチが始まった（キーボードが画面に出ている時だけ。閉じる操作と同じ道で、閉じてから呼ぶ。TerminalInteractionModel.gestureScrollBegan）。
     /// **SwiftUI が状態を書き換えている途中から呼ばない**（Binding の set、シートが閉じた知らせ = Binding.presented の closed、onChange の中など。**落ちる**: 欄に書いている途中でシートを払うと、endEditing がその場で画面を並べ直し、
     /// SwiftUI が書き換え途中の同じ状態をもう一度触って、Swift の実行時の検査（同時に触ることの禁止）がアプリを止める。両方の機種で測った。次の回に回す形も使わない = 前の欄へ戻ったカーソルを外してしまう）
     func takeKeys() {

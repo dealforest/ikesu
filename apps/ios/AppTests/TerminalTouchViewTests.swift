@@ -97,6 +97,145 @@ private final class FakePress: UILongPressGestureRecognizer {
         return (w, link, view, m)
     }
 
+    /// キーボードが画面に出ている時の配線。閉じた回数を数える
+    private func keyboardWired() async throws -> (FakeLink, TerminalHostView, TerminalInteractionModel, CloseCount) {
+        let (_, link, view, m) = try await wired()
+        let count = CloseCount()
+        m.keyboardShown = { true }
+        m.onCloseKeyboard = { count.closes += 1 }
+        return (link, view, m, count)
+    }
+
+    /// パンが始まった時だけ閉じる（動いている間・取り消しでは、もう閉じない）
+    func testPanBeganClosesTheKeyboardOnce() async throws {
+        let (_, view, _, count) = try await keyboardWired()
+        let pan = FakePan()
+        pan.at = point(col: 2, row: 2, in: view)
+        pan.faked = .began
+        view.touch.panned(pan)
+        XCTAssertEqual(count.closes, 1, "なぞりの始まりで閉じる")
+        pan.faked = .changed
+        view.touch.panned(pan)
+        pan.faked = .cancelled
+        view.touch.panned(pan)
+        XCTAssertEqual(count.closes, 1, "動いている間・取り消しでは、もう閉じない")
+    }
+
+    /// パンの途中で2本目の指が付いても、操作は始め直さない（送り先のマスは、始めた所のまま）
+    func testSecondFingerDuringAPanDoesNotRestartTheDrag() async throws {
+        let (link, view, _, count) = try await keyboardWired()
+        let pan = FakePan()
+        pan.at = point(col: 2, row: 2, in: view)
+        pan.faked = .began
+        view.touch.panned(pan)
+        pan.faked = .changed
+        pan.moved = CGPoint(x: 0, y: view.cellSize.height * 2)   // 3行に届かない分が残る
+        view.touch.panned(pan)
+        XCTAssertEqual(inputs(link), [])
+        view.touch.beganFingers(newCount: 1, allCount: 2)   // 2本目の指（いま1本増えた）
+        pan.moved = CGPoint(x: 0, y: view.cellSize.height * 1.5)
+        view.touch.panned(pan)
+        XCTAssertEqual(inputs(link), [KeyBytes.wheel(up: true, col: 2, row: 2)], "残りと合わせて1つ（始め直していれば、残りは消えて送らない）")
+        XCTAssertEqual(count.closes, 1, "閉じ直さない")
+    }
+
+    /// 押した所が無い（余白の外）で始めたパンは、終わっても何も送らない
+    func testPanOutsideTheGridSendsNothing() async throws {
+        let (link, view, _, count) = try await keyboardWired()
+        let pan = FakePan()
+        pan.at = CGPoint(x: -50, y: -50)   // 端末の外
+        pan.faked = .began
+        view.touch.panned(pan)
+        XCTAssertEqual(count.closes, 1, "閉じるのは、どこから始めても同じ")
+        pan.faked = .changed
+        pan.moved = CGPoint(x: 0, y: 200)
+        view.touch.panned(pan)
+        pan.faked = .ended
+        pan.speed = CGPoint(x: 0, y: 3000)
+        view.touch.panned(pan)
+        XCTAssertEqual(inputs(link), [])
+    }
+
+    /// 押しただけ・2回押し・長押しでは、キーボードを閉じない（パンとピンチの始まりだけ）
+    func testShortPressesDoNotCloseTheKeyboard() async throws {
+        let (_, view, _, count) = try await keyboardWired()
+        let tap = FakeTap()
+        tap.at = point(col: 3, row: 3, in: view)
+        tap.faked = .ended
+        view.touch.tapped(tap)
+        view.touch.doubleTapped(tap)
+        let press = FakePress()
+        press.at = point(col: 3, row: 3, in: view)
+        press.faked = .began
+        view.touch.longPressed(press)
+        XCTAssertEqual(count.closes, 0)
+    }
+
+    /// ピンチの始まりで閉じる（離した時は、もう閉じない）
+    func testPinchBeganClosesTheKeyboardOnce() async throws {
+        let (_, view, _, count) = try await keyboardWired()
+        let pinch = FakePinch()
+        pinch.zoom = 1.2
+        pinch.faked = .began
+        view.touch.pinched(pinch)
+        XCTAssertEqual(count.closes, 1)
+        pinch.faked = .ended
+        view.touch.pinched(pinch)
+        XCTAssertEqual(count.closes, 1)
+    }
+
+    /// キーボードが出ていなければ、なぞりでも閉じない
+    func testPanWithoutTheKeyboardDoesNotClose() async throws {
+        let (_, view, m, count) = try await keyboardWired()
+        m.keyboardShown = { false }
+        let pan = FakePan()
+        pan.at = point(col: 2, row: 2, in: view)
+        pan.faked = .began
+        view.touch.panned(pan)
+        XCTAssertEqual(count.closes, 0)
+    }
+
+    /// 指を置いたまま端末が広がったら、その場で行を増やして知らせる（指を離すのも、余韻が終わるのも待たない）
+    func testTheGridGrowsWhileTheFingerIsDown() async throws {
+        let (_, view, _, _) = try await keyboardWired()
+        var sizes: [(Int, Int)] = []
+        view.onSize = { sizes.append(($0, $1)) }
+        let before = view.gridSize
+        let pan = FakePan()
+        pan.at = point(col: 2, row: 2, in: view)
+        pan.faked = .began
+        view.touch.panned(pan)
+        view.frame = CGRect(x: 0, y: 0, width: 400, height: 600)   // キーボードが閉じて、高さが広がった
+        view.layoutIfNeeded()
+        XCTAssertGreaterThan(view.gridSize.rows, before.rows, "指を置いたままでも、広がった高さで行数を決める")
+        XCTAssertEqual(sizes.count, 1, "1度だけ知らせる")
+        XCTAssertEqual(sizes.first?.1, view.gridSize.rows)
+        pan.faked = .ended
+        view.touch.panned(pan)
+        view.layoutIfNeeded()
+        XCTAssertEqual(sizes.count, 1, "離しても、大きさは変わらない")
+    }
+
+    /// 指を置いたまま文字の大きさが変わっても、その場で列・行を決め直して知らせる
+    func testTheFontChangesWhileTheFingerIsDown() async throws {
+        let (_, view, _, _) = try await keyboardWired()
+        var sizes: [(Int, Int)] = []
+        view.onSize = { sizes.append(($0, $1)) }
+        let before = view.gridSize
+        let pan = FakePan()
+        pan.at = point(col: 2, row: 2, in: view)
+        pan.faked = .began
+        view.touch.panned(pan)
+        view.fontSize = 24
+        view.layoutIfNeeded()
+        XCTAssertLessThan(view.gridSize.rows, before.rows)
+        XCTAssertEqual(sizes.last?.0, view.gridSize.cols)
+        XCTAssertEqual(sizes.last?.1, view.gridSize.rows)
+    }
+
+    /// 閉じた回数（キーボードを閉じる入口の呼び出し）
+    private final class CloseCount { var closes = 0 }
+
     /// 窓に載せず、読み込みもしない包み（解放の試験用）。端末の大きさは決まらないが、解放は見られる
     private func wiredWithoutWindow() async throws -> TerminalHostView {
         let (app, w) = startedApp()

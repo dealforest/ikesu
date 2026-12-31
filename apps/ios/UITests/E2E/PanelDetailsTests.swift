@@ -28,7 +28,7 @@ final class PanelDetailsTests: E2ECase {
         // 1: 一覧の2件目の行を押すと、2件目の本文（決まった文字）が出る。1件目の本文は出ない
         let bell = element(app, "screen.bell")
         XCTAssertTrue(waitHittable(bell), "ベル（screen.bell）が押せない")
-        bell.tap()
+        XCTAssertTrue(openDecisionList(app), "判断待ちの一覧が開かない")
         let rows = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH %@", "decisions.row."))
         XCTAssertTrue(rows.element(boundBy: 1).waitForExistence(timeout: 20), "2件目の行（decisions.row）が出ない")
@@ -84,10 +84,7 @@ final class PanelDetailsTests: E2ECase {
         waitForScreenReady(app)
         let bell = element(app, "screen.bell")
         XCTAssertTrue(bell.waitForExistence(timeout: 15), "ベル（screen.bell）が無い")
-        bell.tap()
-        let row = decisionRow(app, title: multi.title)
-        XCTAssertTrue(scrollIntoView(row, in: app), "判断待ちの行（decisions.row）が押せない")
-        row.tap()
+        XCTAssertTrue(openDecisionDetail(app, title: multi.title), "判断待ちの詳細が出ない")
         XCTAssertTrue(bodyMarker(multi.marker, in: app).waitForExistence(timeout: 30), "本文が出ない")
 
         let a = element(app, "decisions.option.a"), c = element(app, "decisions.option.c")
@@ -121,10 +118,7 @@ final class PanelDetailsTests: E2ECase {
         waitForScreenReady(app)
         let bell = element(app, "screen.bell")
         XCTAssertTrue(bell.waitForExistence(timeout: 15), "ベル（screen.bell）が無い")
-        bell.tap()
-        let row = decisionRow(app, title: ask.title)
-        XCTAssertTrue(scrollIntoView(row, in: app), "判断待ちの行（decisions.row）が押せない")
-        row.tap()
+        XCTAssertTrue(openDecisionDetail(app, title: ask.title), "判断待ちの詳細が出ない")
         XCTAssertTrue(bodyMarker(ask.marker, in: app).waitForExistence(timeout: 30), "本文が出ない")
 
         // 4: 🎤 →「録音中」→ もう一度で「待機」。差し込み口の文字が、コメントの欄に入る。PC の入力欄には入らない
@@ -135,13 +129,19 @@ final class PanelDetailsTests: E2ECase {
         // 途中の文字（ZZPARTIAL）は欄の下に出るだけで、コメントには入らない。確定は2行の区間を、つないだ文字になる
         let spoken = "panel-voice-text"
         defer { for name in ["speech.partials", "speech.segments"] { try? FileManager.default.removeItem(at: f.hooksDirectory.appendingPathComponent(name)) } }
-        try f.setHookFile("speech.partials", "ZZPARTIAL\nZZPARTIAL2")
+        try f.setHookFile("speech.partials", "ZZPARTIAL")
         try f.setHookFile("speech.segments", "panel-voice-\ntext\n")
         let commentBefore = (element(app, "decisions.comment").value as? String) ?? ""
         start.tap()
-        // 途中の文字は、録音が始まった直後から出る（1つ目を見逃さないように、押してすぐ見る）
+        // 途中の文字は、録音が始まった直後から出る。1つ目を画面で見てから、2つ目を書き足す（1つ目を見逃さないように、押してすぐ見る）
         let partial = element(app, "decisions.voice.partial")
         var seen: [String] = []
+        XCTAssertTrue(waitUntil(within: 15) {
+            let text = partial.exists ? partial.label : ""
+            if seen.last != text { seen.append(text) }
+            return text == "ZZPARTIAL"
+        }, "途中の文字の1つ目（ZZPARTIAL）が、判断待ちのコメントの欄の下に出ない: \(seen)")
+        try f.setHookFile("speech.partials", "ZZPARTIAL\nZZPARTIAL2")
         XCTAssertTrue(waitUntil(within: 15) {
             let text = partial.exists ? partial.label : ""
             if seen.last != text { seen.append(text) }
@@ -176,11 +176,7 @@ final class PanelDetailsTests: E2ECase {
         XCTAssertFalse(waitUntil(within: 3) { app.keyboards.firstMatch.exists }, "閲覧のみの間にキーボードが出た")
     }
 
-    /// 詳細の「戻る」で一覧へ戻る。一覧の件数（decisions.count）が押せるまで待つ
     private func backToList(_ app: XCUIApplication) -> Bool {
-        let back = element(app, "decisions.back")
-        guard waitHittable(back, timeout: 10) else { return false }
-        back.tap()
-        return waitHittable(element(app, "decisions.count"), timeout: 10)
+        panelBackToList(app)
     }
 }

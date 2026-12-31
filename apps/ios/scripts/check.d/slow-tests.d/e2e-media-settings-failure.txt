@@ -1,6 +1,13 @@
 # シナリオの試験（S11・S13〜S17・パネルの細部）のうち、標準の30秒を超える物。上限は実測の最長の1.5倍前後。
 IkesuE2ETests.S11MachinesTests/testS11SwitchMachine	90	2台の登録（各約20秒）と、PC の切り替え・2つの送信・ファイルの読み直し。実測 61 秒。
-IkesuE2ETests.S15SettingsTests/testS15Settings	180	2台の登録と、鍵の作り直し・認証の待ち・期限まで見る窓（20秒）。実測 120〜129 秒。
+IkesuE2ETests.S15SettingsTests/testS15aDecisionsAndDeletion	180	2台の登録・PC の一覧で外す・指紋の一覧・期限まで見る窓（20秒）。実測 113〜125 秒（3回目は上限の3分を超えた）。
+IkesuE2ETests.S15SettingsTests/testS15bKeyRegenerationAndRefusal	180	1台の登録・鍵の作り直し・つなぎ直し・ベル・断られた鍵・閉じる。実測 98〜110 秒。
+IkesuE2ETests.S15SettingsTests/testS15SwipeRemoveAsksFirst	80	PC を1台登録し、全幅のはじき・はじきの「外す」・確認の「やめる」・もう一度の「外す」で消す。実測 53〜56 秒。
+IkesuE2ETests.S15SettingsTests/testS15RowLayoutAtLargeText	60	文字を大きくした時に、設定の指紋の一覧が全部読め、PC の一覧ではじいて出る「外す」から確認まで行ける。実測 39 秒。
+IkesuE2ETests.S15SettingsTests/testS15ListSwipeRemoveKeepsTheListOpen	120	PC を2台登録し、PC 名の一覧で B を左へはじいて外す（「やめる」→もう一度はじいて「外す」）。登録が2台分かかるため。実測 iPhone 75 秒、iPad 64 秒。
+IkesuE2ETests.S15SettingsTests/testS15ListReorderKeepsTheCurrentPC	150	PC を2台登録し、一覧で B を長押しして A の上へ動かし、閉じて、開き直して順番を見る（登録が2台分かかるため）。実測 iPhone 74 秒、iPad 71 秒。保存の順番を起動し直して見る手順を含む。
+IkesuE2ETests.S15SettingsTests/testS15ListReorderSaveFailureRestoresTheRows	120	保存を失敗させて並べ替え、失敗の文・行が元の上下に戻る・起動し直しても A が上を見る。実測 iPhone 67 秒。
+IkesuE2ETests.S15SettingsTests/testS15SwitchConfirmKeepsSwipeAskingAndBlocksReorder	150	下書きがある時に B を押して確かめを出し、その下の A をはじいて「やめる」、確かめの間は長押しで順番が変わらない事を見る。実測 iPhone 77 秒。
 IkesuE2ETests.S16FailureTests/testS16AnswerThenCut	95	登録と、回答の後の中継を止める・つなぎ直す（状態の知らせを待つ）。実測 39〜63 秒。
 IkesuE2ETests.S16FailureTests/testS17aAnsweredElsewhereBeforeSend	70	登録と、ほかの窓口での回答・一覧に戻る件数を待つ。実測 34〜45 秒。
 IkesuE2ETests.S16FailureTests/testS17bAnsweredElsewhereRacingSend	60	登録と、送信中の回答・ほかの窓口の回答・件数が 0 になるのを待つ。実測 35〜39 秒。
@@ -9,3 +16,7 @@ IkesuE2ETests.PanelDetailsTests/testPanelCommentVoiceAndReadOnly	70	登録（約
 IkesuE2ETests.PanelDetailsTests/testPanelMultiDeselect	55	登録（約20秒）と、複数選択の選択肢を2つ選んで2つ外す。実測 35 秒。
 IkesuE2ETests.S13MediaTests/testS13FilesAndMedia	110	ファイルと写真の送り（テキストは全バイトと sha256、写真は拡張子・大きさ・先頭の字を確かめる）。実測 iPhone 75 秒、iPad 87 秒。
 IkesuE2ETests.S13MediaTests/testS14HtmlDoesNotCallOut	75	HTML を開いて、外への通信が出ないこと（設計 7.2 の窓）を確かめる。実測 iPhone 45 秒、iPad 54 秒。
+IkesuE2ETests.NarrowDetailE2ETests/testNarrowDetailBackSwipeAndNextRow	120	登録（約20秒）と、狭い幅の詳細を本物の操作で行き来する（戻る2回・払う2回・幅の1/4で離す・戻ってすぐ別の行2回）。実測 69〜77 秒。
+IkesuE2ETests.S11MachinesTests/testS11LongPressPopupSwitchesMachine	135	2台の登録（各約20秒）と、帯の PC 名の長押し・外を押す・替える・短く押す。実測 78 秒（iPhone）・90 秒（iPad）。
+IkesuE2ETests.S11MachinesTests/testS11PopupConfirmCancelKeepsTypedTextAndSendsToA	135	打ちかけ → 長押し → B → 確かめ → やめる → 送る。実測 75 秒（iPhone）。iPad は2本で 127 秒
+IkesuE2ETests.S11MachinesTests/testS11PopupBesideWidePanelClosesOnlyOnTap	135	iPad のみ。パネルを出す → 長押し → パネルの行を押す。iPad は2本で 127 秒（個別は未計測）

@@ -85,10 +85,12 @@ import IkesuProtocol
     /// 追加のキーを押し続けたまま PC 名の一覧が出たら、押し続けを止める（隠れたキーには、指を離した知らせが来ないことがある）。
     /// 入力欄にカーソルがある間も同じ（外付けキーの部品は、その間はキーを送っていないので、止める知らせを出さない）
     func testSheetStopsTheHeldExtraKey() async throws {
-        let key = try XCTUnwrap(ExtraKeys.rows.joined().first { KeyRepeat.repeats($0) })
+        // 入力欄にカーソルがある間、文字のキー（# など）は欄へ入る（PC へ送らない）。PC へ送り続けるキーとして、BKSP も見る
+        let labels = [(false, "#"), (false, "BKSP"), (true, "BKSP")]
         let field = try XCTUnwrap(findTextField(window))
         window.makeKey()
-        for focused in [false, true] {
+        for (focused, label) in labels {
+            let key = try XCTUnwrap(ExtraKeys.rows.joined().first { $0.label == label && KeyRepeat.repeats($0) })
             if focused {
                 XCTAssertTrue(field.becomeFirstResponder(), "前提: 入力欄にカーソルが入る")
                 try await waitFor { !self.models.input.terminalChosen }
@@ -109,6 +111,166 @@ import IkesuProtocol
             XCTAssertEqual(sentInputs(), stopped, "一覧が出た後も、押し続けが送られた（入力欄 \(focused)）")
             app.setMachineListShown(false)
             try await waitFor { self.window.rootViewController?.presentedViewController == nil }
+        }
+    }
+
+    // MARK: 追加のキーの文字を、編集している入力欄へ入れる（本物の欄で見る）
+
+    /// 入力欄にカーソルを入れて、その欄を返す
+    private func focusField() async throws -> UITextField {
+        let field = try XCTUnwrap(findTextField(window))
+        window.makeKey()
+        XCTAssertTrue(field.becomeFirstResponder(), "前提: 入力欄にカーソルが入る")
+        try await waitFor { !self.models.input.terminalChosen }
+        return field
+    }
+    private func tapExtraKey(_ label: String) throws {
+        let key = try XCTUnwrap(ExtraKeys.rows.joined().first { $0.label == label })
+        models.keys.touchDown(key, y: 0)
+        models.keys.touchUp()
+    }
+
+    func testSymbolKeyGoesIntoTheFocusedFieldAndTheRestCanBeTyped() async throws {
+        let field = try await focusField()
+        let before = sentInputs()
+        try tapExtraKey("/")
+        XCTAssertEqual(field.text, "/")
+        field.insertText("compact")
+        try await waitFor { self.models.input.text == "/compact" }
+        XCTAssertEqual(sentInputs(), before, "Return まで、PC へは送らない")
+        XCTAssertTrue(field.isFirstResponder, "キーを押しても、キーボードは閉じない")
+        try await drawn()
+        models.input.submit()
+        XCTAssertEqual(sentInputs(), before + 1, "続きと一緒に、1回で送る")
+        try await waitFor { (field.text ?? "").isEmpty }
+    }
+
+    /// 画面が描き直されるまで待つ（打った文字が、SwiftUI の側にも入る）
+    private func drawn() async throws { try await Task.sleep(for: .milliseconds(60)) }
+
+    /// 送信の指を離す前に、別の指で記号を押す（間に描き直しが入らない）: 送った文字は、欄に戻らない
+    func testSymbolPressedOverTheHeldSubmitKeyDoesNotBringTheSentTextBack() async throws {
+        let field = try await focusField()
+        field.insertText("abc")
+        try await drawn()
+        let before = sentInputs()
+        let submit = try XCTUnwrap(ExtraKeys.fixedRow.first { $0.main == .action(.submit) })
+        let symbol = try XCTUnwrap(ExtraKeys.rows.joined().first { $0.label == "#" })
+        models.keys.touchDown(submit, y: 0)
+        models.keys.touchDown(symbol, y: 0)
+        models.keys.touchUp()
+        XCTAssertEqual(sentInputs(), before + 1, "送るのは、前の行の1回だけ")
+        try await drawn()
+        XCTAssertEqual(field.text, "#")
+        XCTAssertEqual(models.input.text, "#")
+    }
+
+    /// 逆の順（記号を入れたすぐ後に送信。間に描き直しが入らない）: 送った文字は、欄に残らない
+    func testSubmitRightAfterTheSymbolClearsTheField() async throws {
+        let field = try await focusField()
+        let before = sentInputs()
+        try tapExtraKey("/")
+        models.input.submit()
+        XCTAssertEqual(sentInputs(), before + 1)
+        try await drawn()
+        XCTAssertEqual(field.text, "")
+        field.insertText("abc")
+        XCTAssertEqual(models.input.text, "abc", "次に打った文字に、送った / が付かない")
+    }
+
+    /// 途中で変換して記号を入れた時: 声の文字は末尾に足し、カーソルは記号の後ろのまま（続けて打つ文字が、末尾へ飛ばない）
+    func testCursorStaysAfterTheSymbolWhenSpokenTextIsAppended() async throws {
+        let field = try await focusField()
+        field.insertText("ab")
+        try await drawn()
+        let middle = try XCTUnwrap(field.position(from: field.beginningOfDocument, offset: 1))
+        field.selectedTextRange = field.textRange(from: middle, to: middle)
+        field.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0))
+        try await drawn()
+        models.input.restore("こえ")
+        try tapExtraKey("#")
+        XCTAssertEqual(field.text, "aか#bこえ")
+        try await drawn()
+        try tapExtraKey("#")
+        try await drawn()
+        XCTAssertEqual(field.text, "aか##bこえ")
+        XCTAssertEqual(models.input.text, "aか##bこえ")
+    }
+
+    /// カーソルが末尾にある時は、声の文字の後ろへ進む（続きを打てる）
+    func testCursorFollowsSpokenTextWhenItWasAtTheEnd() async throws {
+        let field = try await focusField()
+        field.insertText("ab")
+        try await drawn()
+        models.input.restore("こえ")
+        try await drawn()
+        field.insertText("c")
+        try await drawn()
+        XCTAssertEqual(field.text, "abこえc")
+        XCTAssertEqual(models.input.text, "abこえc")
+    }
+
+    /// 変換を確定した時に足した声の文字が、欄にも見える（見えないまま Return で送らない）
+    func testSpokenTextAddedWhenTheCompositionIsConfirmedIsVisible() async throws {
+        let field = try await focusField()
+        field.setMarkedText("へんかん", selectedRange: NSRange(location: 4, length: 0))
+        try await drawn()
+        models.input.restore("こえ")
+        field.insertText("変換")   // 候補を選んだ時と同じ（変換の文字が、選んだ文字に替わる）
+        XCTAssertEqual(models.input.text, "変換こえ")
+        try await drawn()
+        XCTAssertEqual(field.text, "変換こえ")
+        XCTAssertEqual(models.input.text, "変換こえ")
+    }
+
+    func testSymbolKeyIsSentAtOnceAfterTheKeyboardCloses() async throws {
+        let field = try await focusField()
+        try tapExtraKey("/")
+        controller.takeKeys()   // キーボードを閉じる・端末を押す、と同じ道
+        try await waitFor { !field.isFirstResponder }
+        let before = sentInputs()
+        try tapExtraKey("/")
+        XCTAssertEqual(sentInputs(), before + 1, "閉じた後は、今までどおり、すぐ PC へ送る")
+        XCTAssertEqual(models.input.text, "/", "欄に残した文字は、そのまま")
+    }
+
+    func testSymbolKeyGoesToTheCursorAndReplacesTheSelection() async throws {
+        let field = try await focusField()
+        field.insertText("ab")
+        try await waitFor { self.models.input.text == "ab" }
+        let middle = try XCTUnwrap(field.position(from: field.beginningOfDocument, offset: 1))
+        field.selectedTextRange = field.textRange(from: middle, to: middle)
+        try tapExtraKey("|")
+        try await waitFor { self.models.input.text == "a|b" }
+        for _ in 0..<50 { await Task.yield() }
+        window.layoutIfNeeded()
+        let cursor = try XCTUnwrap(field.selectedTextRange)
+        XCTAssertEqual(field.offset(from: field.beginningOfDocument, to: cursor.start), 2, "カーソルは、入れた文字の後ろ（末尾へ飛ばない）")
+        field.selectedTextRange = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument)
+        try tapExtraKey("$")
+        try await waitFor { self.models.input.text == "$" }
+    }
+
+    /// 日本語の変換の途中: 見えている文字で確定してから入る。待っていた声の文字も消えない
+    func testSymbolKeyDuringCompositionKeepsTheComposedAndSpokenText() async throws {
+        let field = try await focusField()
+        for spoken in [nil, "こえ"] as [String?] {
+            field.setMarkedText("へんかん", selectedRange: NSRange(location: 4, length: 0))
+            try await waitFor { self.models.input.composing && self.models.input.text == "へんかん" }
+            if let spoken { models.input.restore(spoken) }
+            let before = sentInputs()
+            try tapExtraKey("/")
+            let want = "へんかん/" + (spoken ?? "")
+            try await waitFor { self.models.input.text == want && field.text == want }
+            try await drawn()
+            XCTAssertEqual(models.input.text, want)
+            XCTAssertEqual(field.text, want)
+            XCTAssertNil(field.markedTextRange, "変換は終わっている")
+            XCTAssertFalse(models.input.composing)
+            XCTAssertEqual(sentInputs(), before)
+            try await drawn()
+            models.input.submit()
+            try await waitFor { (field.text ?? "").isEmpty }
         }
     }
 
@@ -219,6 +381,10 @@ import IkesuProtocol
         XCTAssertEqual(sentInputs(), editing, "コメントの編集の間は、PC へ届かない")
         XCTAssertTrue(view.resignFirstResponder())
         try await waitFor { !self.app.ui.commentFocused }
+        // 欄から出た直後（端末をまだ選んでいない）は、PC へ届かない
+        let leftEdit = sentInputs()
+        try press()
+        XCTAssertEqual(sentInputs(), leftEdit, "コメントの欄から出た直後は、端末を選ぶまで PC へ届かない")
         // 欄から出ただけでは、キーの口は開かない（端末を押す・キーボードを閉じる、で開く）。対照として、端末を押してから見る
         controller.takeKeys()
         try await waitFor { self.controller.canBecomeFirstResponder }

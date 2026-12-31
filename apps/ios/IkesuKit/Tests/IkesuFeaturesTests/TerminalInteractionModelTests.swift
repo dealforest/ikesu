@@ -326,6 +326,17 @@ final class TerminalGesturesTests: XCTestCase {
         try await waitFor { r.w.key.signing.calls == signs + 1 }   // 対照: 頼めば認証が始まる状態だった
     }
 
+    /// メニューとペインの文字は、変わった知らせが届いた時には、もう新しい値（閉じたメニューが画面に残らない。valueWhenNotified の説明）
+    func testMenuAndPaneTextAreNewWhenNotified() async throws {
+        let r = try await rig()
+        let m = r.m
+        XCTAssertEqual(valueWhenNotified({ m.menu != nil }, change: { m.longPress(col: 2, row: 1) }), true, "メニューを出す")
+        XCTAssertEqual(valueWhenNotified({ m.menu != nil }, change: { m.dismissMenu() }), false, "メニューを閉じる")
+        m.longPress(col: 2, row: 1)
+        XCTAssertEqual(valueWhenNotified({ m.paneText != nil }, change: { m.choose(.paneText) }), true, "ペインの文字を出す")
+        XCTAssertEqual(valueWhenNotified({ m.paneText != nil }, change: { m.closePaneText() }), false, "ペインの文字を閉じる")
+    }
+
     func testRefusedPCItemsSendNothingShowNoToastAndCloseTheMenu() async throws {
         // 偽の接続は、送ろうとした通を sent に記録し、setAccepts(false) の間は false を返す（届いていない）。届いた通は、数えない
         let r = try await rig()
@@ -787,6 +798,40 @@ final class TerminalGesturesTests: XCTestCase {
         XCTAssertEqual(r.term.fontSize, 7, "下限 7")
     }
 
+    /// 指2本の途中で設定が開いて、設定で大きさを変えた後に、離した知らせ（取り消しでも来る）が来ても、設定で選んだ大きさを上書きしない
+    func testPinchEndedWhileSettingsShownKeepsTheChosenSize() async throws {
+        let prefs = MemPrefs()
+        let r = try await rig(prefs: prefs)
+        r.m.terminalAttached()          // 13 を当てた
+        r.m.pinchChanged(scale: 2)      // 指2本の途中
+        r.app.ui.showSettings = true
+        let settings = SettingsModel(app: r.app)
+        settings.stepFont(by: 5)        // 設定で 18 にする（保存 18）
+        r.m.pinchEnded()                // 離した（取り消しでも来る）
+        XCTAssertEqual(r.term.fontSize, 13, "設定の間は端末を変えない")
+        XCTAssertEqual(settings.terminalFontSize, 18, "見えている値は、設定で選んだ 18")
+        XCTAssertEqual(prefs.double("terminalFontSize"), 18, "保存も 18")
+        r.app.ui.showSettings = false
+        r.m.applySavedTextSize()
+        XCTAssertEqual(r.term.fontSize, 18, "閉じた後は、設定で選んだ 18")
+    }
+
+    /// ピンチで確定した後に設定を開き直しても、見えている値を読み直し、そこから続けて変えられる
+    func testPinchThenReopenSettingsStepsFromTheSavedSize() async throws {
+        let prefs = MemPrefs()
+        let r = try await rig(prefs: prefs)
+        r.m.terminalAttached()
+        r.m.pinchChanged(scale: 2)
+        r.m.pinchEnded()                // 26 に確定して保存
+        XCTAssertEqual(prefs.double("terminalFontSize"), 26)
+        let settings = SettingsModel(app: r.app)
+        settings.reloadTerminalFontSize()
+        XCTAssertEqual(settings.terminalFontSize, 26, "開き直すと、保存の 26 を読む")
+        settings.stepFont(by: 1)
+        XCTAssertEqual(settings.terminalFontSize, 27)
+        XCTAssertEqual(prefs.double("terminalFontSize"), 27, "続けて変えた値を保存する")
+    }
+
     func testPinchEndedAgainDoesNotScaleTwice() async throws {
         let prefs = MemPrefs()
         let r = try await rig(prefs: prefs)
@@ -918,4 +963,354 @@ final class TerminalGesturesTests: XCTestCase {
         r.m.choose(open)
         XCTAssertEqual(r.app.ui.toast, "顔・指紋で開いて接続中にすると取得できます", "通信が切れてから選んでも、何もしないにはならない")
     }
+
+    // 文字の大きさ（U13 の a）。設定では、見本と保存だけ。端末へは、設定を閉じた時に当てる
+
+    func testStepFontClampsToSevenAndTwentyEightAndSaves() async throws {
+        let prefs = MemPrefs()
+        let r = try await rig(prefs: prefs)
+        let settings = SettingsModel(app: r.app)
+        XCTAssertEqual(settings.terminalFontSize, 13, "保存値が無ければ 13")
+        settings.stepFont(by: 100)
+        XCTAssertEqual(settings.terminalFontSize, 28, "上限 28")
+        XCTAssertEqual(prefs.double("terminalFontSize"), 28, "変えた値を保存する")
+        settings.stepFont(by: -100)
+        XCTAssertEqual(settings.terminalFontSize, 7, "下限 7")
+        XCTAssertEqual(prefs.double("terminalFontSize"), 7)
+    }
+
+    func testStepFontDoesNotTouchTheTerminal() async throws {
+        let r = try await rig()
+        r.m.terminalAttached()
+        let before = r.term.fontSizeSets
+        let settings = SettingsModel(app: r.app)
+        settings.stepFont(by: 5)
+        XCTAssertEqual(settings.terminalFontSize, 18)
+        XCTAssertEqual(r.term.fontSize, 13, "設定で変えても、端末の文字は変わらない")
+        XCTAssertEqual(r.term.fontSizeSets, before, "端末へ、一度も入れていない")
+    }
+
+    func testResetFontGoesToThirteenAndSaves() async throws {
+        let prefs = MemPrefs(["terminalFontSize": 20])
+        let r = try await rig(prefs: prefs)
+        let settings = SettingsModel(app: r.app)
+        XCTAssertEqual(settings.terminalFontSize, 20, "開いた時に保存値を読む")
+        settings.resetFont()
+        XCTAssertEqual(settings.terminalFontSize, 13)
+        XCTAssertEqual(prefs.double("terminalFontSize"), 13)
+    }
+
+    func testApplySavedTextSizeAppliesOnlyWhenCalled() async throws {
+        let r = try await rig()
+        r.m.terminalAttached()
+        let settings = SettingsModel(app: r.app)
+        settings.stepFont(by: 5)
+        XCTAssertEqual(r.term.fontSize, 13, "閉じるまでは、端末は前のまま")
+        r.m.applySavedTextSize()
+        XCTAssertEqual(r.term.fontSize, 18, "閉じた時に、保存値を端末へ当てる")
+    }
+
+    func testTerminalAttachedWhileSettingsShownKeepsTheAppliedSize() async throws {
+        let r = try await rig()
+        r.m.terminalAttached()   // 13 を当てた
+        r.app.ui.showSettings = true
+        let settings = SettingsModel(app: r.app)
+        settings.stepFont(by: 5)   // 保存は 18
+        r.m.terminalAttached()   // 設定を出したまま、端末が付け直された
+        XCTAssertEqual(r.term.fontSize, 13, "設定の間は、当てた大きさを使う（変えた値は閉じた後）")
+        r.app.ui.showSettings = false
+        r.m.applySavedTextSize()
+        XCTAssertEqual(r.term.fontSize, 18)
+    }
+
+    func testTerminalAttachedAfterSettingsClosedUsesTheSavedSize() async throws {
+        let r = try await rig()
+        r.m.terminalAttached()
+        r.app.ui.showSettings = true
+        SettingsModel(app: r.app).stepFont(by: 5)
+        r.app.ui.showSettings = false
+        r.m.terminalAttached()
+        XCTAssertEqual(r.term.fontSize, 18, "閉じた後に付いたら、保存値を使う")
+    }
+}
+
+/// キーボードが画面に出ている時の、なぞり・ピンチの始まりで閉じる操作と、その途中で画面の大きさが変わった時の試験
+@MainActor final class TerminalKeyboardScrollTests: XCTestCase {
+    /// 閉じた回数（画面の側と同じ入口を、試験の中で入れる）
+    private final class Counts { var closes = 0 }
+
+    private func scrollRig(keyboardShown: Bool = true) async throws -> (Rig, Counts) {
+        let r = try await rig()
+        let counts = Counts()
+        r.m.keyboardShown = { keyboardShown }
+        r.m.onCloseKeyboard = { counts.closes += 1 }
+        return (r, counts)
+    }
+
+    /// PC へ送った大きさ（送った順）
+    private func resizes(_ r: Rig) -> [JSONValue] { r.link.sent.filter { $0["type"]?.stringValue == "screen_resize" } }
+
+    /// 時計を少しずつ進める（慣性の1こまと、大きさの待ちを、本当の順に起こす）
+    private func pass(_ r: Rig, _ milliseconds: Int) async {
+        var left = milliseconds
+        while left > 0 {
+            r.w.clock.advance(by: .milliseconds(min(left, 16)))
+            left -= 16
+            await settle()
+        }
+    }
+
+    func testScrollBeganClosesTheKeyboard() async throws {
+        let (r, c) = try await scrollRig()
+        r.m.gestureScrollBegan()
+        XCTAssertEqual(c.closes, 1, "キーボードが出ていれば、閉じる")
+    }
+
+    func testScrollBeganWithoutTheKeyboardDoesNothing() async throws {
+        let (r, c) = try await scrollRig(keyboardShown: false)
+        r.m.gestureScrollBegan()
+        XCTAssertEqual(c.closes, 0, "キーボードが出ていなければ、閉じる操作（takeKeys の入口）を呼ばない")
+    }
+
+    /// PC の画面の、ペインの範囲の知らせ。上3割・下7割に分けてある（1行目は見出し、間に枠の1行。上は 1、下は 2 番）。
+    /// 24 行: 上 2〜8行目・下 10〜24行目。48 行: 上 2〜15行目・下 17〜48行目
+    private enum Drawn {
+        case split
+        case stale       // 大きさだけ新しく、範囲は 24 行のまま（PC が、並べ直す前に1度知らせる）
+        case covered     // 通知などが重なっていて、範囲が無い
+        case upperOnly   // 下のペインが閉じた
+    }
+    private func drew(_ r: Rig, rows: Int, _ drawn: Drawn = .split) async throws {
+        let laid = drawn == .stale ? 24 : rows, upper = laid == 24 ? 7 : 14
+        let panes = switch drawn {
+        case .split, .stale: #"{"id":1,"x":0,"y":1,"w":80,"h":\#(upper)},{"id":2,"x":0,"y":\#(upper + 2),"w":80,"h":\#(laid - upper - 2)}"#
+        case .covered: ""
+        case .upperOnly: #"{"id":1,"x":0,"y":1,"w":80,"h":\#(rows - 1)}"#
+        }
+        try await signal(r, #"{"kind":"panes","cols":80,"rows":\#(rows),"panes":[\#(panes)]}"#)
+    }
+    /// スペースの一覧が全面に開いている間は、入力欄を隠しているので、「キーボードを出す」を並べない。閉じれば戻る
+    func testLongPressOffersNoKeyboardWhileTheSpacesListIsOpen() async throws {
+        let r = try await rig("plain")
+        try await signal(r, #"{"kind":"panes","cols":80,"rows":24,"panes":[{"id":1,"x":1,"y":3,"w":78,"h":20}],"spaces":false}"#)
+        try await signal(r, #"{"kind":"panes","cols":80,"rows":24,"panes":[],"spaces":true}"#)
+        XCTAssertTrue(r.app.screen.spacesOpen, "前提: 一覧が開いている")
+        r.m.longPress(col: 2, row: 1)
+        let items = try XCTUnwrap(r.m.menu?.items)
+        XCTAssertFalse(items.contains(.showKeyboard))
+        XCTAssertTrue(items.contains(.click), "一覧の行を押す項目は残る")
+        try await signal(r, #"{"kind":"panes","cols":80,"rows":24,"panes":[{"id":1,"x":1,"y":3,"w":78,"h":20}],"spaces":false}"#)
+        r.m.longPress(col: 2, row: 1)
+        XCTAssertEqual(r.m.menu?.items.contains(.showKeyboard), true)
+    }
+
+    /// ikesu の合図を1つ届け、受け終わるまで待つ
+    private func signal(_ r: Rig, _ json: String) async throws {
+        let bytes = Data([0x1B]) + Data("]7767;ikesu-ui;\(Data(json.utf8).base64EncodedString())".utf8) + Data([0x07])
+        r.link.emit(.message(jmsg("screen_data", ["screen": .int(1), "data": .string(bytes.base64EncodedString())])))
+        await settle()
+    }
+
+    /// 24 行の画面で操作を始め、48 行に広げて、PC が並べ直すのを待つ所まで進める
+    private func waitingForRedraw() async throws -> Rig {
+        let (r, _) = try await scrollRig()
+        try await drew(r, rows: 24)
+        r.m.dragBegan()
+        r.app.screen.viewSize(cols: 80, rows: 48)
+        await pass(r, 208)
+        XCTAssertEqual(resizes(r).count, 1)
+        XCTAssertEqual(r.app.screen.redraw, .pending)
+        return r
+    }
+
+    /// 指を置いたままでも、広がった大きさを PC へ送る（指を離すのを待たない）。続きのホイールは、同じペインの新しい場所へ送る
+    func testResizeIsSentWhileTheFingerIsDownAndTheWheelFollowsThePane() async throws {
+        let (r, _) = try await scrollRig()
+        try await drew(r, rows: 24)
+        r.m.dragBegan()
+        r.m.gestureScrollBegan()
+        r.m.dragged(rows: 3, col: 20, row: 8)   // 上のペインの、いちばん下
+        XCTAssertEqual(inputs(r.link), [wheelUp(1, 20, 8)])
+        r.app.screen.viewSize(cols: 80, rows: 48)   // キーボードが閉じて、端末が広がった
+        r.m.dragged(rows: 3, col: 20, row: 8)
+        XCTAssertEqual(inputs(r.link).last, wheelUp(1, 20, 8), "大きさを送る前は、PC は前の並び")
+        await pass(r, 208)
+        XCTAssertEqual(resizes(r).count, 1, "指を置いたままでも送る")
+        XCTAssertEqual(resizes(r).last?["rows"]?.intValue, 48)
+        try await drew(r, rows: 48)
+        r.m.dragged(rows: 3, col: 20, row: 8)
+        XCTAssertEqual(inputs(r.link).last, wheelUp(1, 20, 15), "上のペインの中（画面全体の比で写すと 16行目 = 枠になる）")
+    }
+
+    /// 並べ直すのを待つ間のホイールは溜めて、動かした順のまま、まとめて送る（往復した分を打ち消さない）。大きさだけ新しい知らせでは、まだ送らない
+    func testWheelsWaitForTheRedrawAndKeepTheirOrder() async throws {
+        let r = try await waitingForRedraw()
+        for rows in [3.0, 3, -3] { r.m.dragged(rows: rows, col: 20, row: 10) }   // 下のペインの、いちばん上
+        XCTAssertEqual(inputs(r.link), [], "PC がまだ前の並びかもしれないので送らない")
+        try await drew(r, rows: 48, .stale)
+        r.m.dragged(rows: 3, col: 20, row: 10)
+        XCTAssertEqual(inputs(r.link), [], "大きさだけ新しく、ペインはまだ前の場所")
+        try await drew(r, rows: 48)
+        r.m.dragged(rows: 3, col: 20, row: 10)
+        XCTAssertEqual(inputs(r.link), [wheelUp(2, 20, 18) + KeyBytes.wheel(up: false, col: 20, row: 18) + wheelUp(2, 20, 18)])
+    }
+
+    /// 溜めたまま指を離しても、並べ直した後に送り、待ちを残さない（速さが無くても）
+    func testWaitingWheelsAreSentAfterTheFingerIsLifted() async throws {
+        let r = try await waitingForRedraw()
+        let base = r.w.clock.waiting
+        r.m.dragged(rows: 6, col: 20, row: 10)
+        r.m.dragEnded(velocityRows: 0, col: 20, row: 10)
+        await settle()
+        await pass(r, 160)
+        XCTAssertEqual(inputs(r.link), [])
+        try await drew(r, rows: 48)
+        await pass(r, 32)
+        XCTAssertEqual(inputs(r.link), [wheelUp(2, 20, 18)])
+        XCTAssertEqual(r.w.clock.waiting, base, "送り終えたら、待ちは残らない")
+    }
+
+    /// 並べ直すのを待つ間に始めた次の操作も、見えていたペインへ送る（前の操作の、溜めた分は捨てる = 指を置いたら止まる）
+    func testADragStartedBeforeTheRedrawFollowsThePaneItSaw() async throws {
+        let r = try await waitingForRedraw()
+        r.m.dragged(rows: 6, col: 20, row: 3)
+        r.m.dragBegan()
+        try await drew(r, rows: 48)   // 最初に動く前に、並びが替わった
+        r.m.dragged(rows: 3, col: 20, row: 10)   // 前の画面の下のペイン（新しい画面では、上のペインの場所）
+        XCTAssertEqual(inputs(r.link), [wheelUp(1, 20, 18)])
+        r.m.dragBegan()
+        r.m.dragged(rows: 3, col: 20, row: 10)
+        XCTAssertEqual(inputs(r.link).last, wheelUp(1, 20, 10), "並べ直した後に始めた操作は、押したマスのまま")
+    }
+
+    /// 待つ間に始めた操作は、知らせが来ないまま時間が切れたら、送らずに終える（PC がもう並べ直していれば、別のペインへ行くため）。その後に始めた操作は送る
+    func testADragStartedBeforeTheRedrawIsDroppedWhenTheNoticeNeverComes() async throws {
+        let r = try await waitingForRedraw()
+        r.m.dragBegan()
+        r.m.dragged(rows: 3, col: 20, row: 10)
+        await pass(r, 1008)
+        r.m.dragged(rows: 3, col: 20, row: 10)
+        XCTAssertEqual(inputs(r.link), [])
+        r.m.dragBegan()
+        r.m.dragged(rows: 3, col: 20, row: 10)
+        XCTAssertEqual(inputs(r.link), [wheelUp(1, 20, 10)])
+    }
+
+    /// 待つ間に PC のメニューが出たら、操作を終える（メニューが消えた後に、溜めた分を送らない）
+    func testAMenuDuringTheWaitEndsTheDrag() async throws {
+        let r = try await waitingForRedraw()
+        r.m.dragged(rows: 3, col: 20, row: 10)
+        try showPCMenu(r)
+        try await waitFor { r.app.screen.menu != nil }
+        r.m.dragged(rows: 3, col: 20, row: 10)
+        try await signal(r, #"{"kind":"none"}"#)
+        XCTAssertTrue(r.app.screen.acceptsUserInput)
+        try await drew(r, rows: 48)
+        r.m.dragged(rows: 3, col: 20, row: 10)
+        XCTAssertEqual(inputs(r.link), [])
+    }
+
+    /// 送っている途中で通知が重なっても（範囲が無くなる）、大きさが変わらなければ、最後に確かめたマスへ送り続ける。大きさを変えた後でも同じ
+    func testANoticeOverTheScreenDoesNotStopTheDrag() async throws {
+        let r = try await waitingForRedraw()
+        try await drew(r, rows: 48)
+        r.m.dragged(rows: 3, col: 20, row: 10)
+        try await drew(r, rows: 48, .covered)
+        r.m.dragged(rows: 3, col: 20, row: 10)
+        try await drew(r, rows: 48)
+        r.m.dragged(rows: 3, col: 20, row: 10)
+        XCTAssertEqual(inputs(r.link), Array(repeating: wheelUp(1, 20, 18), count: 3))
+    }
+
+    /// なぞっているペインが消えたら、大きさが同じでも、操作を終える（同じマスにある別のペインへ送らない）
+    func testTheDragEndsWhenItsPaneIsClosed() async throws {
+        let (r, _) = try await scrollRig()
+        try await drew(r, rows: 24)
+        r.m.dragBegan()
+        r.m.dragged(rows: 3, col: 20, row: 10)
+        try await drew(r, rows: 24, .upperOnly)
+        r.m.dragged(rows: 3, col: 20, row: 10)
+        XCTAssertEqual(inputs(r.link).count, 1)
+        r.m.dragBegan()
+        r.m.dragged(rows: 3, col: 20, row: 10)
+        XCTAssertEqual(inputs(r.link).count, 2, "次の操作は、見えているペインへ送る")
+    }
+
+    /// ペインの範囲が分からないまま大きさが変わったら、送らずに操作を終える（何か重なっている・範囲を知らせない PC）。次の操作は送れる
+    func testTheDragEndsWhenThePaneIsUnknownAfterAResize() async throws {
+        for knows in [true, false] {
+            let (r, _) = try await scrollRig()
+            if knows { try await drew(r, rows: 24, .covered) }
+            r.m.dragBegan()
+            r.m.dragged(rows: 3, col: 20, row: 10)
+            XCTAssertEqual(inputs(r.link).count, 1, "大きさが同じなら送る（範囲が来る PC: \(knows)）")
+            r.app.screen.viewSize(cols: 80, rows: 48)
+            await pass(r, 208)
+            r.m.dragged(rows: 3, col: 20, row: 10)
+            await pass(r, 1008)
+            r.m.dragged(rows: 3, col: 20, row: 10)
+            XCTAssertEqual(inputs(r.link).count, 1, "分からない所へは送らない")
+            r.m.dragBegan()
+            r.m.dragged(rows: 3, col: 20, row: 10)
+            XCTAssertEqual(inputs(r.link).count, 2, "次の操作は送れる")
+        }
+    }
+
+    /// 休まずにはじき続けても、大きさは最初の待ち（0.2秒）の後に送る（はじくたびに先へ延びると、読み進める間ずっと、キーボードのあった所が空く）
+    func testFlickingWithoutAPauseDoesNotPostponeTheResize() async throws {
+        let (r, _) = try await scrollRig()
+        r.m.dragBegan()
+        r.m.gestureScrollBegan()
+        r.app.screen.viewSize(cols: 80, rows: 48)
+        for n in 0..<4 {
+            if n > 0 {
+                r.m.dragBegan()   // 余韻の途中で、次の指
+                r.m.gestureScrollBegan()
+            }
+            r.m.dragged(rows: 4, col: 20, row: 10)
+            r.m.dragEnded(velocityRows: 300, col: 20, row: 10)
+            await settle()
+            await pass(r, 64)
+        }
+        XCTAssertEqual(resizes(r).count, 1, "4回はじく間（約0.26秒）に、1通だけ送る")
+        XCTAssertEqual(resizes(r).last?["rows"]?.intValue, 48)
+    }
+
+    /// (重大2) 慣性の途中で、表示できない大きさになる: ホイールはそれ以上増えない。表示できる大きさに戻して知らせると、その大きさが1通だけ送られる
+    func testTooSmallDuringInertiaStopsWheelsAndResizesOnceWhenShownAgain() async throws {
+        let (r, _) = try await scrollRig()
+        let base = r.w.clock.waiting
+        r.m.dragBegan()
+        r.m.gestureScrollBegan()
+        r.m.dragged(rows: 0.5, col: 2, row: 2)
+        r.m.dragEnded(velocityRows: 300, col: 2, row: 2)
+        try await stepInertia(r.w, 2, base: base)
+        let wheelsBefore = inputs(r.link).count
+        XCTAssertGreaterThan(wheelsBefore, 0, "慣性で、ホイールが送られている")
+
+        r.app.screen.setDisplayable(false)   // 20列に足りない（端末の側の知らせ）
+        await pass(r, 80)
+        XCTAssertEqual(inputs(r.link).count, wheelsBefore, "表示できなくなった後は、慣性がホイールを増やさない")
+
+        r.app.screen.setDisplayable(true)
+        r.app.screen.viewSize(cols: 100, rows: 30)
+        await pass(r, 208)
+        XCTAssertEqual(resizes(r).count, 1, "その大きさは1通だけ")
+        XCTAssertEqual(resizes(r).last?["cols"]?.intValue, 100)
+        XCTAssertEqual(resizes(r).last?["rows"]?.intValue, 30)
+    }
+
+    /// (中1) なぞりの途中で端末を作り直した（画面を開き直した）: 作り直した後は、前のなぞりを続けない（前の画面のマスへ、ホイールを送らない）。作り直す前は、なぞりが続いていた事も見る
+    func testDragInProgressDoesNotContinueAfterReset() async throws {
+        let (r, _) = try await scrollRig(keyboardShown: false)
+        r.m.dragBegan()
+        r.m.dragged(rows: 2, col: 2, row: 2)   // 3行未満。まだ送らず、送り先とマスを固める
+        r.m.dragged(rows: 4, col: 2, row: 2)   // 続く（ここで送る）
+        let beforeReset = inputs(r.link).count
+        XCTAssertGreaterThan(beforeReset, 0, "作り直す前は、なぞりが送り先へ続いている")
+        r.m.terminalReset()                    // 画面を開き直して、端末を作り直した
+        r.m.dragged(rows: 6, col: 2, row: 2)
+        XCTAssertEqual(inputs(r.link).count, beforeReset, "作り直した後は、前のなぞりを続けない（ホイールを送らない）")
+    }
+
 }

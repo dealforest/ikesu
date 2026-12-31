@@ -531,4 +531,63 @@ final class ScreenSizeTests: ScreenSessionTestCase {
         try await rig.until { self.resizes(link).count == 1 }
         XCTAssertEqual(resizes(link).count, 1)
     }
+
+    // MARK: (キ) PC が並べ直すのを待つ
+
+    /// PC の、ペインの範囲の知らせを届ける。rows は画面の行数、height はペインの高さ（0 なら、何か重なっていて範囲が無い）
+    private func drew(_ rig: Rig, _ link: FakeLink, _ s: ScreenSession, cols: Int, rows: Int, height: Int) async throws {
+        let panes = height == 0 ? "" : #"{"id":1,"x":0,"y":0,"w":\#(cols),"h":\#(height)}"#
+        let id = try XCTUnwrap(s.screenId)
+        try await deliver(rig, link, screenData(Int64(id), signal(#"{"kind":"panes","cols":\#(cols),"rows":\#(rows),"panes":[\#(panes)]}"#)))
+    }
+
+    /// (キ) 新しい大きさを送ってから、PC がその大きさで並べ直した知らせが来るまで、pending。並べ直す前の知らせ（大きさだけ新しい・大きさが前のまま・範囲が無い）では終わらない
+    func testRedrawIsPendingUntilThePCMovesThePanes() async throws {
+        let (rig, s) = try await fixture()
+        let link = rig.links.made[0]
+        try await openScreen(rig, s, link)
+        s.viewSize(cols: 100, rows: 20)
+        try await advance200(rig)
+        try await rig.until { self.resizes(link).count == 1 }
+        XCTAssertEqual(s.redraw, .unknown, "範囲を1度も知らせない PC は、待たない")
+        try await drew(rig, link, s, cols: 100, rows: 20, height: 20)
+        XCTAssertEqual(s.redraw, .done)
+        let count = s.resizeCount
+        s.viewSize(cols: 100, rows: 30)
+        XCTAssertEqual(s.redraw, .done, "まだ送っていない間は、PC は前の並びのまま")
+        XCTAssertEqual(s.resizeCount, count)
+        try await advance200(rig)
+        try await rig.until { self.resizes(link).count == 2 }
+        XCTAssertEqual(s.redraw, .pending)
+        XCTAssertEqual(s.resizeCount, count + 1)
+        for (rows, height) in [(20, 19), (30, 20), (30, 0)] {
+            try await drew(rig, link, s, cols: 100, rows: rows, height: height)
+            XCTAssertEqual(s.redraw, .pending, "\(rows)行・高さ \(height)")
+        }
+        try await drew(rig, link, s, cols: 100, rows: 30, height: 30)
+        XCTAssertEqual(s.redraw, .done, "並べ直した")
+    }
+
+    /// (キ) 並べ直した知らせが来なければ、1秒で待つのをやめる。後から来れば、分かる。画面を閉じたら、忘れる
+    func testRedrawGivesUpAfterASecond() async throws {
+        let (rig, s) = try await fixture()
+        let link = rig.links.made[0]
+        try await openScreen(rig, s, link)
+        try await drew(rig, link, s, cols: 80, rows: 20, height: 20)
+        s.viewSize(cols: 80, rows: 30)
+        try await advance200(rig)
+        try await rig.until { self.resizes(link).count == 1 }
+        rig.clock.advance(by: .milliseconds(999))
+        XCTAssertEqual(s.redraw, .pending)
+        rig.clock.advance(by: .milliseconds(1))
+        XCTAssertEqual(s.redraw, .unknown)
+        try await drew(rig, link, s, cols: 80, rows: 30, height: 30)
+        XCTAssertEqual(s.redraw, .done)
+        s.viewSize(cols: 80, rows: 20)
+        try await advance200(rig)
+        try await rig.until { self.resizes(link).count == 2 }
+        XCTAssertEqual(s.redraw, .pending)
+        try await deliver(rig, link, screenClosed(Int64(try XCTUnwrap(s.screenId))))
+        XCTAssertEqual(s.redraw, .done)
+    }
 }

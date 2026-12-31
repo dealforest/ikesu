@@ -1,4 +1,5 @@
 import Foundation
+import IkesuCore
 import Observation
 import IkesuProtocol
 import IkesuLink
@@ -6,7 +7,7 @@ import IkesuLink
 public enum DeviceKey: Equatable, Sendable { case line(String), failed(String) }   // 設定の「この端末の鍵」の所に出す物。line = 鍵の1行、failed = 作れなかった理由の文
 /// 設定の画面の状態（PC の一覧・削除の確認・この端末の鍵の1行・貼り付けでの追加）。設計 6.7・7.4・7.6
 @MainActor @Observable public final class SettingsModel: LockSweeping {
-    public struct Row: Equatable, Identifiable, Sendable { public let id: String; public let name: String; public let fingerprint: String; public let status: String }
+    public struct Row: Equatable, Identifiable, Sendable { public let id: String; public let name: String; public let fingerprint: String }
     public enum PasteResult: Equatable, Sendable { case none, invalid(String), confirm(Machine, fingerprint: String) }
     public struct RemovalPrompt: Equatable, Sendable { public let id: String; public let title: String; public let message: String }   // 「<名前> を外しますか？」と「この端末から <名前> の登録を消します。PC 側の登録も外すには、PC で devices と revoke を実行してください。」。ボタンは「外す」「やめる」
 
@@ -15,17 +16,48 @@ public enum DeviceKey: Equatable, Sendable { case line(String), failed(String) }
     /// 「もう一度」の番号。進めると、画面が鍵の1行を読み直す（鍵そのものは変えない）
     private var keyRevision = 0
 
+    /// 文字の大きさ（見える値）。端末へは入れない。閉じた時に TerminalInteractionModel.applySavedTextSize が当てる（U13 の a）
+    public private(set) var terminalFontSize: Double = 13
+    /// 「確かめてから送る」（声の入力）。入の時は、認識した文字を PC へ打たず、入力欄の末尾に足す。既定は切（U9）
+    public private(set) var voiceConfirmFirst = false
+    /// 保存の鍵（1 = 入、無い・0 = 切）。声の止めた時に、VoiceModel がここから読んで、その録音に固定する
+    public static let voiceConfirmFirstKey = "voiceConfirmFirst"
+    public static func savedVoiceConfirmFirst(_ prefs: any PreferencesStoring) -> Bool { prefs.double(voiceConfirmFirstKey) == 1 }
+
     public init(app: AppModel) {
         self.app = app
         // 全部の保存されるプロパティが入ってから、自分を登録する（作る側・試験は呼ばない）
         app.register(self)
+        reloadTerminalFontSize()
+        voiceConfirmFirst = Self.savedVoiceConfirmFirst(app.deps.preferences)
+    }
+    /// 「確かめてから送る」を切り替えて、保存する（次に止めた録音から効く。今の録音は、止めた時の値のまま）
+    public func setVoiceConfirmFirst(_ on: Bool) {
+        voiceConfirmFirst = on
+        app.deps.preferences.set(on ? 1 : 0, Self.voiceConfirmFirstKey)
     }
 
-    /// PC の一覧（今の登録の順）。状態の文は、接続の状態から毎回出す（保存しない）
+    /// 保存値を読み直す（設定を開いた時）
+    public func reloadTerminalFontSize() {
+        terminalFontSize = TerminalInteractionModel.savedTextSize(app.deps.preferences)
+    }
+    /// 「−」「＋」: 7〜28 に丸めて、保存する。端末へは入れない
+    public func stepFont(by delta: Double) {
+        setTerminalFontSize(TerminalGeometry.clampFont(terminalFontSize + delta))
+    }
+    /// 「標準に戻す」: 13 に戻して、保存する。端末へは入れない
+    public func resetFont() {
+        setTerminalFontSize(13)
+    }
+    private func setTerminalFontSize(_ size: Double) {
+        terminalFontSize = size
+        app.deps.preferences.set(size, TerminalInteractionModel.fontKey)
+    }
+
+    /// 登録した PC の名前と指紋（今の登録の順）
     public var rows: [Row] {
         app.machines.map { m in
-            Row(id: m.id, name: m.name, fingerprint: pcFingerprint(bridge: m.bridge) ?? "指紋を読めません",
-                status: Self.statusText(app.connections.sources[m.id]?.auth))
+            Row(id: m.id, name: m.name, fingerprint: pcFingerprint(bridge: m.bridge) ?? "指紋を読めません")
         }
     }
     /// 外す前の確認。まだ消さない。ほかの確認が出ていれば、その中身は今の id で置き換える
@@ -34,7 +66,12 @@ public enum DeviceKey: Equatable, Sendable { case line(String), failed(String) }
         guard let m = app.machines.first(where: { $0.id == id }) else { return }
         error = nil
         removal = RemovalPrompt(id: id, title: "\(m.name) を外しますか？",
-                                message: "この端末から \(m.name) の登録を消します。PC 側の登録も外すには、PC で devices と revoke を実行してください。")
+                                message: "この端末から \(m.name) の登録を消します。PC 側の登録も外すには、PC で devices と revoke を実行してください。" + sameNameLine(m))
+    }
+    /// 同じ名前の PC がほかにある時だけ、外す PC の指紋を1行足す（見分けて、正しい方を外すため）
+    private func sameNameLine(_ m: Machine) -> String {
+        guard app.machines.filter({ $0.name == m.name }).count > 1 else { return "" }
+        return "\n鍵の指紋: \(pcFingerprint(bridge: m.bridge) ?? "指紋を読めません")"
     }
     public func cancelRemove() { removal = nil }                     // 「やめる」。何も変わらない
     public func confirmRemove() {                                    // 「外す」。app.removeMachine。投げたら error に「PC の一覧を保存できませんでした。もう一度試してください」
@@ -43,8 +80,15 @@ public enum DeviceKey: Equatable, Sendable { case line(String), failed(String) }
         error = nil
         do { try app.removeMachine(id: r.id) } catch { self.error = Self.saveFailedText }
     }
-    /// 保存できなかったときの文（削除・貼り付けでの追加）。次の操作で消す
+    /// PC の並び順を替える（一覧の長押し・「上へ／下へ」）。失敗は、外す時と同じ文を error に出す
+    public func moveMachines(fromOffsets: IndexSet, toOffset: Int) {
+        error = nil
+        do { try app.moveMachines(fromOffsets: fromOffsets, toOffset: toOffset) } catch { self.error = Self.saveFailedText }
+    }
+    /// 保存できなかったときの文（削除・貼り付けでの追加・並べ替え）。次の操作で消す
     public private(set) var error: String?
+    /// PC の一覧（PC の画面の一覧）を開いた時に、前に出ていた保存の文を消す（開いてからの失敗だけを、その一覧に出す）
+    public func clearError() { error = nil }
 
     /// 鍵の1行（設計 7.4「操作用の鍵の状態と出来事」の表の「設定で鍵の1行を出す」の行が正）。**1回の取得で、行か、失敗の文かの、どちらかになる**。**覚えずに、読まれた時に決める**（画面の描画の中で、状態を書かない。画面は ui を直接読まない）。
     /// app.ui.keyError があれば、取りに行かずに .failed(その文)。無ければ、1回だけ取りに行き（操作用の公開鍵と Noise の鍵）、どちらが投げても .failed（OperateKeyFailure.notEnrolled は「設定アプリで Face ID / Touch ID を登録してください」、ほかは「鍵を作れませんでした。もう一度」）
@@ -65,6 +109,8 @@ public enum DeviceKey: Equatable, Sendable { case line(String), failed(String) }
             return .failed(keyFailedText)
         }
     }
+    /// 鍵の作り直しに失敗したままの時の文（設定の「鍵の管理」に出す）。鍵は読みに行かない
+    public var keyError: String? { app.ui.keyError }
     /// 「もう一度」。**app.ui.keyError があれば regenerateKey() と同じ。無ければ、鍵は変えずに、鍵の1行を読み直させるだけ**（読み直させるための番号を1つ進める = 画面が deviceKey を読み直す）。文の比較で選ばない
     public func retryKey() {
         if app.ui.keyError != nil {
@@ -80,6 +126,8 @@ public enum DeviceKey: Equatable, Sendable { case line(String), failed(String) }
     /// 空にするのは: 追加できた時（confirmPasted が成功）・sweep(.all)。**残すのは: 断られた時（.invalid）・取り消した時・保存に失敗した時**（直して、もう一度「追加」を押せる）
     public var linkText: String = ""
     public private(set) var paste: PasteResult = .none
+    /// 貼り付けの照合を出している間（画面は、シートを払えなくする）
+    public var confirmsPaste: Bool { if case .confirm = paste { true } else { false } }
     public func pasted(_ text: String) {   // 「追加」が呼ぶ（画面は linkText を渡す）。ManualLink.parse が投げたら .invalid(ParseRejection.message)
         error = nil
         do {
@@ -101,6 +149,7 @@ public enum DeviceKey: Equatable, Sendable { case line(String), failed(String) }
         do {
             try app.addMachine(m)
             linkText = ""
+            app.closeAddMachine()   // 一覧へ戻り、足した PC の行を見せる
         } catch {
             self.error = Self.saveFailedText
         }
@@ -139,15 +188,6 @@ public enum DeviceKey: Equatable, Sendable { case line(String), failed(String) }
     // MARK: internal
 
     private static let saveFailedText = "PC の一覧を保存できませんでした。もう一度試してください"
-
-    /// 状態の文（設計 6.7「PC の行の状態」）。切れている・つなぎ中は「未接続」
-    static func statusText(_ auth: AuthState?) -> String {
-        switch auth {
-        case nil, .disconnected?, .connecting?: return "未接続"
-        case .headingsOnly?, .awaitingOperateOK?: return "接続中・顔と指紋で開く前"
-        case .operable?: return "接続中・操作できる"
-        }
-    }
 }
 
 /// 鍵を作れなかった理由の文（設計 6.7「鍵を作れない」の2行）

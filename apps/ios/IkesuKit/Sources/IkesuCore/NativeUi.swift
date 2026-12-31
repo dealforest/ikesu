@@ -101,18 +101,39 @@ public struct TerminalPaneRect: Equatable, Sendable {
         x >= left && x < right && y >= top && y < bottom
     }
 }
+/// ペインの中の1点（PC の付けた番号と、その中のどの辺りか）。画面の大きさが変わっても、同じペインの同じ辺りを指す
+public struct TerminalPanePlace: Equatable, Sendable {
+    fileprivate let id: Int64
+    fileprivate let x, y: Double   // 0 より大きく 1 より小さい割合（マスの真ん中）
+}
 public struct TerminalPaneLayout: Equatable, Sendable {
+    private struct Pane: Equatable {
+        let id: Int64   // PC が付けた番号。無ければ -1（位置だけは使える）
+        let rect: TerminalPaneRect
+    }
     private let cols: Int
     private let rows: Int
-    private let panes: [TerminalPaneRect]
+    private let panes: [Pane]
     private let spaceName: String?
-
+    /// PC が、スペースの一覧を見せているか。幅の狭い画面では、全面に出る一覧が開いている時。広い画面では、左に並ぶ一覧がある時も true
+    public let spacesVisible: Bool
+    /// PC が、スマホ用の形で描いた配置か。左下と右下の角のペインが、画面の下の端まで届いているかで見分ける（枠のあるペインは、端から1つ内側）。
+    /// 広い画面用は、いちばん下の1行が操作の行なので、どんな分け方でも届かない（余白の合計では見分けられない: 小さなペインには枠が付かず、同じ余白になる分け方がある）。範囲の無い配置は false（分からない）
+    public var isPhoneShaped: Bool {
+        guard rows > 3 else { return false }   // 広い画面用でも、3行以下なら操作の行が無い
+        func reaches(_ side: (TerminalPaneRect) -> Int) -> Bool {
+            func has(_ inset: Int, _ bottom: Int) -> Bool { panes.contains { side($0.rect) == inset && $0.rect.bottom == bottom } }
+            // 枠のあるペインは (1, 下から1)。広い画面用で、幅1の枠の無いペインの隣が同じ位置に来る時は、(0, 下から1) も一緒にある
+            return has(0, rows) || (has(1, rows - 1) && !has(0, rows - 1))
+        }
+        return reaches { $0.left } && reaches { cols - $0.right }
+    }
     /// PC から届く大きさと、ペインの範囲。cols・rows が Int32 の範囲の外、0 以下、ペインの数が cols×rows を超える、のどれかなら、空の配置。
     /// 範囲の外のペインは1つずつ捨てる（ほかは残す）。
     public static func decode(_ signal: JSONValue) -> TerminalPaneLayout {
         let cols = dimension(signal, "cols")
         let rows = dimension(signal, "rows")
-        var panes: [TerminalPaneRect] = []
+        var panes: [Pane] = []
         if cols > 0, rows > 0, let raw = signal["panes"]?.arrayValue, raw.count <= cols * rows {
             for item in raw {
                 guard case .object = item else { continue }
@@ -122,11 +143,12 @@ public struct TerminalPaneLayout: Equatable, Sendable {
                 let h = item.int("h", 0)
                 guard x >= 0, x < Int64(cols), y >= 0, y < Int64(rows),
                       w >= 1, w <= Int64(cols) - x, h >= 1, h <= Int64(rows) - y else { continue }
-                panes.append(TerminalPaneRect(left: Int(x), top: Int(y), right: Int(x + w), bottom: Int(y + h)))
+                panes.append(Pane(id: item.int("id", -1), rect: TerminalPaneRect(left: Int(x), top: Int(y), right: Int(x + w), bottom: Int(y + h))))
             }
         }
         let space = signal["space"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return TerminalPaneLayout(cols: cols, rows: rows, panes: panes, spaceName: space?.isEmpty == false ? space : nil)
+        return TerminalPaneLayout(cols: cols, rows: rows, panes: panes, spaceName: space?.isEmpty == false ? space : nil,
+                                  spacesVisible: signal["spaces"]?.boolValue ?? false)
     }
 
     /// Int32 の範囲に入る数だけ通す。外や無い物は -1（その配置は空になる）。
@@ -139,12 +161,72 @@ public struct TerminalPaneLayout: Equatable, Sendable {
     /// 端末の大きさが合うときだけ、その位置のペインを返す（1つに決まるときだけ）。
     public func paneAt(cols: Int, rows: Int, x: Int, y: Int) -> TerminalPaneRect? {
         guard self.cols == cols, self.rows == rows else { return nil }
-        let hits = panes.filter { $0.contains(x: x, y: y) }
+        return paneAt(x: x, y: y)?.rect
+    }
+
+    /// PC がこの配置で描いた画面の大きさ
+    public var size: (cols: Int, rows: Int) { (cols, rows) }
+    /// ペインの範囲が無い（PC の画面に、通知やメニューなどが重なっている）
+    public var isEmpty: Bool { panes.isEmpty }
+
+    /// 前の配置から、並べ直した物か。PC は大きさが変わると、並べ直す前に1度、新しい大きさと前の範囲（はみ出す物は除く）を知らせる。その知らせと、範囲の無い知らせは false
+    public func moved(from old: TerminalPaneLayout?) -> Bool {
+        !panes.allSatisfy { old?.panes.contains($0) == true }
+    }
+
+    /// そのマス（1 から数える）が、どのペインのどの辺りか。ペインの外・番号の無いペインは nil
+    public func place(col: Int, row: Int) -> TerminalPanePlace? {
+        guard let p = paneAt(x: col - 1, y: row - 1), p.id >= 0 else { return nil }
+        return TerminalPanePlace(id: p.id,
+                                 x: (Double(col - 1 - p.rect.left) + 0.5) / Double(p.rect.right - p.rect.left),
+                                 y: (Double(row - 1 - p.rect.top) + 0.5) / Double(p.rect.bottom - p.rect.top))
+    }
+
+    /// 同じ番号のペインの、同じ辺りのマス（1 から数える）。そのペインが無ければ nil
+    public func cell(of place: TerminalPanePlace) -> (col: Int, row: Int)? {
+        let same = panes.filter { $0.id == place.id }
+        guard same.count == 1 else { return nil }
+        let r = same[0].rect
+        return (r.left + Int(place.x * Double(r.right - r.left)) + 1, r.top + Int(place.y * Double(r.bottom - r.top)) + 1)
+    }
+
+    /// その位置のペイン（1つに決まるときだけ）
+    private func paneAt(x: Int, y: Int) -> Pane? {
+        let hits = panes.filter { $0.rect.contains(x: x, y: y) }
         return hits.count == 1 ? hits[0] : nil
     }
 
     /// スペース名（PC が送らなければ nil）。
     public var space: String? { spaceName }
+}
+
+/// PC が、どの幅（列）までスマホ用の形で描くか。境目は PC の設定（mobile_width_threshold）で替わるので、決め打ちせず、届いた配置で覚える
+public struct PhoneLayoutWidth: Equatable, Sendable {
+    /// PC の設定の、既定の境目
+    public static let usual = 64
+    private var phone: Int?   // スマホ用で描いた、いちばん広い幅
+    private var wide: Int?    // 広い画面用で描いた、いちばん狭い幅
+    public init() {}
+
+    /// 並べ直した後の配置で覚える（範囲の無い配置では、何も分からない）。食い違ったら（PC の設定が替わった）、新しい方を取る
+    public mutating func learn(_ drawn: TerminalPaneLayout) {
+        guard !drawn.isEmpty else { return }
+        let cols = drawn.size.cols
+        if drawn.isPhoneShaped {
+            phone = max(phone ?? 0, cols)
+            if let known = wide, known <= cols { wide = nil }
+        } else {
+            wide = min(wide ?? .max, cols)
+            if let known = phone, known >= cols { phone = nil }
+        }
+    }
+
+    /// この幅を、PC がスマホ用の形で描くと言えるか。スマホ用を1度も見ていなければ false。
+    /// 見た幅より広くても、既定の境目までは、広い形を見ていない限り true（一覧を開いたまま文字を小さくすると、範囲の無いまま幅だけが広がる）
+    public func covers(_ cols: Int) -> Bool {
+        guard cols > 0, let phone else { return false }
+        return cols <= phone || (cols <= Self.usual && cols < wide ?? .max)
+    }
 }
 public struct NativeMenuItem: Equatable, Sendable {
     /// **title は、合図の一覧の `title`（メニューの題。行の JSON には無いので、decode が全部の行に同じ値を入れる）**。題だけが違う別の一覧の行には、row(for:from:) が当たらない（K/ScreenActivity.kt:862, 909）。status は2行目に、detail の後ろへ空白2つで続けて出す（K/ScreenActivity.kt:902）。行の照合（NativeMenu.row）には使わない

@@ -7,10 +7,30 @@ import IkesuLink
 /// 画面の全部の状態の持ち主（設計 7.6 の「状態の持ち主」）。出来事は Coordinator、場面の移り変わりは Lifecycle、認証の印は UnlockCoordinator が配る
 @MainActor @Observable public final class AppModel {
     @ObservationIgnored public let deps: Dependencies   // 後のモデルが、境界（pasteboard・urls・speech・qr・preferences・clock など）をここから取る
-    public private(set) var machines: [Machine] = []   // sources と decisions の写しは持たない。画面は connections.sources と store.items を直接読む
-    public private(set) var covered: Bool = true   // 覆いを出すか。**初めは true**。外すのは「前面にいる・収録中でないと分かっている」ときだけ（判定は Lifecycle.shouldCover の1つ）
-    public var ui = UIState()   // 開いている判断待ち・ビューア・登録の途中は、ここに持たない（それぞれのモデル（詳細・ビューア・登録）が持ち、自分の sweep で片付ける）
+    /// sources と decisions の写しは持たない。画面は connections.sources と store.items を直接読む
+    public private(set) var machines: [Machine] {   // 書き換えてから知らせる（理由は ui。0台かどうかで、出す画面が替わる）
+        get { access(keyPath: \.machines); return machinesNow }
+        set { machinesNow = newValue; withMutation(keyPath: \.machines) {} }
+    }
+    @ObservationIgnored private var machinesNow: [Machine] = []
+    /// 覆いを出すか。**初めは true**。外すのは「前面にいる・収録中でないと分かっている」ときだけ（判定は Lifecycle.shouldCover の1つ）
+    public private(set) var covered: Bool {   // 書き換えてから知らせる（理由は ui）
+        get { access(keyPath: \.covered); return coveredNow }
+        set { coveredNow = newValue; withMutation(keyPath: \.covered) {} }
+    }
+    @ObservationIgnored private var coveredNow: Bool = true
+    /// 開いている判断待ち・ビューア・登録の途中は、ここに持たない（それぞれのモデル（詳細・ビューア・登録）が持ち、自分の sweep で片付ける）。
+    /// **値を先に書き換えてから、変わった事を知らせる**（@Observable の素の形は、知らせが先）。SwiftUI は、知らせを受けたその場で、
+    /// たまっていた描き直しを片付ける事がある（iPadOS 27 で実測）。知らせが先だと、書き換える前の値で描いて知らせを使い切り、閉じたパネルが
+    /// 画面に残って「閉じる」も効かなくなる。画面を出し入れする値（詳細・ビューア・端末のメニュー・登録の段階・覆い）は、どれもこの形で持つ
+    public var ui: UIState {
+        get { access(keyPath: \.ui); return uiNow }
+        set { uiNow = newValue; withMutation(keyPath: \.ui) {} }
+    }
+    @ObservationIgnored private var uiNow = UIState()
     public let store: DecisionStore
+    /// 「10分後に知らせる」の状態（作るのは、ここだけ）
+    @ObservationIgnored public private(set) lazy var reminders = ReminderModel(app: self)
     public let connections: ConnectionManager
     public let answers: AnswerTracker
     public let media: MediaFetcher
@@ -35,12 +55,15 @@ import IkesuLink
     @ObservationIgnored private var toastLines: [String] = []   // 今出している知らせの行（同じ文かは、この配列で比べる）
     @ObservationIgnored private var pendingToasts: [String] = []   // 裏にいる間に出そうとした知らせ（前面へ戻った時に、1つにまとめて出す）
     @ObservationIgnored private var toastTask: Task<Void, Never>?
+    @ObservationIgnored private var arrivalTask: Task<Void, Never>?   // 新しい質問の知らせの5秒
+    @ObservationIgnored private var arrivalCount = 0                  // 出した数（消した後も戻さない）
     @ObservationIgnored private var sinceToast: (@Sendable () -> Duration)?   // 前の知らせからの経過（1秒以内なら、次の知らせは改行で足す。消した後は、足す相手の行が無いので、置き換えと同じになる）
     @ObservationIgnored private var hourlyPrune: Task<Void, Never>?
 
     public init(_ deps: Dependencies) {
         self.deps = deps
-        store = DecisionStore()
+        let now = deps.now
+        store = DecisionStore(nowMs: { Int64(now().timeIntervalSince1970 * 1000) })
         connections = ConnectionManager(links: deps.links, store: store, clock: deps.clock)
         answers = AnswerTracker(connections: connections)
         mediaStore = SecureMediaStore(root: deps.mediaRoot, now: deps.now)
@@ -62,6 +85,13 @@ import IkesuLink
         screen.onHeldFileDropped = { [weak self] in self?.showBanner(ScreenSendBlock.fileFailureText, source: nil, kind: .fileSend) }
         screen.onFilesUnconfirmed = { [weak self] in self?.showToast("ファイルを PC に保存できたか分かりません。PC で確かめてください") }
         screen.onProgressTimedOut = { [weak self] in self?.showToast("PC の返事が無いので、画面を開き直します。映っている所を確かめてください") }
+    }
+
+    /// 場面が、裏の状態で付いた（通知の「もう10分後」などで、裏で起こされた）。**呼ぶのは RootView.attach だけ。start() より前**。
+    /// start() は「裏にいる」のを見て、つながない・認証の印を立てない。起動した後に呼ばれても、何もしない
+    public func launchedInBackground() {
+        guard !started else { return }
+        inBackground = true
     }
 
     /// 起動。sceneAttached の後に、RootView が呼ぶ。**2回目からは何もしない**（場面が作り直されると、もう一度呼ばれる）。一覧を読めなかった（load が投げた）ら、空の一覧で進み、帯（.machineList）に「PC の一覧を読めませんでした。…」。
@@ -122,7 +152,25 @@ import IkesuLink
     public func addMachine(_ m: Machine) throws { try forget(machineIds: [], adding: m) }
     public func removeMachine(id: String) throws { try forget(machineIds: [id], adding: nil) }
 
-    /// internal。**登録の一覧を変える、ただ1つの道**（設計 7.6「PC を消す・置き換える」）。(1) 置き換え後の一覧を作る。(2) 保存する（1回だけ。投げたら、ここで投げて何も変えない）。
+    /// PC の並び順だけを替える（一覧の長押しでの移動・支援機能の「上へ／下へ」）。登録の中身は変えない（足す・消す・置き換えは forget だけ）。
+    /// 一覧をまだ読めていない間は何もしない。順番が変わらない時は保存しない。保存できたら一覧と接続の一覧を替える。今見ている PC・つながり・下書き・送信待ち・判断待ちは変えない。
+    /// 保存に失敗したら投げる（何も変えない）。
+    public func moveMachines(fromOffsets: IndexSet, toOffset: Int) throws {
+        guard !machinesUnread else { return }
+        let n = machines.count
+        guard !fromOffsets.isEmpty, fromOffsets.allSatisfy({ $0 >= 0 && $0 < n }), (0...n).contains(toOffset) else { return }
+        // 並べ替え（SwiftUI の move と同じ決まり: 動かす行を取り出し、挿入の位置より前の行・後の行の順に並べ直す）
+        let moving = fromOffsets.map { machines[$0] }
+        let before = machines.indices.filter { $0 < toOffset && !fromOffsets.contains($0) }.map { machines[$0] }
+        let after = machines.indices.filter { $0 >= toOffset && !fromOffsets.contains($0) }.map { machines[$0] }
+        let list = before + moving + after
+        guard list.map(\.id) != machines.map(\.id) else { return }
+        try deps.machines.save(list)   // 投げたら、ここで終わり（何も変えていない）
+        machines = list
+        connections.setMachines(list)
+    }
+
+    /// internal。**登録の一覧の中身（足す・消す・置き換え）を変える、ただ1つの道**（設計 7.6「PC を消す・置き換える」）。並べ替えは moveMachines（中身は変えない）。(1) 置き換え後の一覧を作る。(2) 保存する（1回だけ。投げたら、ここで投げて何も変えない）。
     /// 一覧をまだ読めていない間: 先に load() をやり直す。読めたら、その一覧を一時の値として持ち、(1) をその一覧から作り直す。読めなければ preserveUnreadable()（投げたら失敗）の後で保存する。
     /// 保存に成功して初めて、一覧・接続・「読めていない」の印・帯を変える。(3) 消える登録ごとに connections.lock(source:reason: .machineRemoved)。(4) machines を入れ替えて connections.setMachines。(5) 消えた登録の store.remove。(6) 今見ている PC を選び直す
     func forget(machineIds: [String], adding: Machine?) throws {
@@ -148,6 +196,8 @@ import IkesuLink
         machines = list
         connections.setMachines(list)   // (4)
         for id in removed { store.remove(source: id) }   // (5)
+        // PC ごとの知らせは、上の connections.lock(.machineRemoved) が出す .locked を Coordinator が消す（ここでは呼ばない）
+        if list.isEmpty { reminders.allMachinesGone() }   // 0台になったら、対象の無い予約も消す
         if let current = screen.source, !list.contains(where: { $0.id == current }) {   // (6) 今の PC が消えた
             let sameKeyAdded = adding.flatMap { a in base.first { $0.id == current && $0.pcKey == a.pcKey } != nil ? a.id : nil }
             selectPC(sameKeyAdded ?? chooseSelection(in: list))
@@ -193,11 +243,13 @@ import IkesuLink
         toastTask?.cancel()
         sinceToast = elapsedTime(deps.clock)
         let end = deadlineSleep(deps.clock, after: .seconds(3))   // 期限は、Task を作る前に決める（Task が走り出すまでの遅れを足さない）
+        pauseArrivalClock()   // 一時の知らせが出ている間は、押せる知らせの5秒を数えない（知らせが消えてから5秒）
         toastTask = Task { [weak self] in
             do { try await end() } catch { return }   // 取り消された（次の知らせ・裏へ回った）
             guard !Task.isCancelled else { return }   // 待ちが明けた後、走る前に取り消された（後の知らせを消さない）
             self?.ui.toast = nil
             self?.toastLines = []
+            self?.armArrivalClock()
         }
     }
 
@@ -207,12 +259,14 @@ import IkesuLink
         toastTask = nil
         toastLines = []
         ui.toast = nil
+        armArrivalClock()
     }
 
     /// 裏へ回った（Lifecycle が、いちばん始めに呼ぶ）: 知らせを消し、これからの知らせは覚える
     func enterBackground() {
         inBackground = true
         dropToast()
+        dropArrival()   // 新しい質問の知らせは覚えない（戻っても出さない）
     }
 
     /// 前面へ戻った（認証の印・つなぐ の後に、Lifecycle が呼ぶ）: 覚えた知らせを1件ずつ並べて、まとめて出す。並べた後の1秒以内に同じ文が来ても、足さない
@@ -241,31 +295,181 @@ import IkesuLink
         var next = ui
         next.showDecisions = false
         next.showMachines = false
+        next.addingMachine = false
+        next.machinePopupShown = false
+        next.machineConfirmFor = nil
         next.showSettings = true
         ui = next
+        dropArrival()   // 設定を開いた時は、新しい質問の知らせも消す
         if wasShown { for o in decisionsObservers { o.panelShownChanged(false) } }
     }
     /// 設定を閉じる、ただ1つの入口（設定のシートが閉じた知らせ・登録が終わった時 = PairingModel から呼ぶ）
     public func closeSettings() { ui.showSettings = false }
-    /// ui.showDecisions を変える、ただ1つの入口。値が変わったときだけ panelShownChanged を呼ぶ。true に変わったら、続けて unlockTapped() と同じ認証を1回始める（(a)）
-    public func setDecisionsShown(_ on: Bool) {
+    /// ui.showDecisions を変える、ただ1つの入口。値が変わったときだけ panelShownChanged を呼ぶ。byUser = アプリの中で利用者が押した（ベル・知らせ）時だけ、unlockTapped() と同じ認証を1回始める（(a)）。**外から（通知・近道）は byUser: false。認証のきっかけを作らない**
+    public func setDecisionsShown(_ on: Bool, byUser: Bool = true) {
         guard ui.showDecisions != on else { return }
         ui.showDecisions = on
+        if on { ui.machinePopupShown = false }
         for o in decisionsObservers { o.panelShownChanged(on) }
-        if on { unlock.userTapped() }
+        if on { dropArrival() }   // パネルを開いた時は、新しい質問の知らせも消す
+        if on && byUser { unlock.userTapped() }   // 外からは認証のきっかけを作らない（byUser）
+    }
+
+    // MARK: 新しい質問の知らせ（設計 6.7。出す・押す条件は arrivalAllowed と DecisionsPanelModel.openFromArrival）
+
+    /// 新しい質問の知らせを出す（5秒。showToast と同じ時計の作り）。出してよいかは、呼ぶ前に arrivalAllowed で見る
+    public func showArrival(source: String, id: String?, count: Int, heading: String) {
+        arrivalCount += 1   // 消した後も戻さない（古い番号を使い回さない）
+        ui.arrival = Arrival(serial: arrivalCount, source: source, id: id, count: count, heading: heading)
+        armArrivalClock()
+    }
+
+    /// 押せる知らせの5秒を、今の状態で作り直す（前の時計は取り消す）。一時の知らせが出ている間は、作らない（知らせが消えてから5秒）
+    private func armArrivalClock() {
+        arrivalTask?.cancel()
+        arrivalTask = nil
+        guard ui.arrival != nil, ui.toast == nil, !covered else { return }   // 覆いの間は数えない（外れたら、applyCovered が始め直す）
+        let end = deadlineSleep(deps.clock, after: .seconds(5))
+        arrivalTask = Task { [weak self] in
+            do { try await end() } catch { return }   // 取り消された（次の知らせ・消した・一時の知らせが出た）
+            guard !Task.isCancelled else { return }
+            self?.dropArrival()
+        }
+    }
+
+    /// 一時の知らせが出ている間の、押せる知らせの時計を止める（知らせが消えた時に armArrivalClock で作り直す）
+    private func pauseArrivalClock() {
+        arrivalTask?.cancel()
+        arrivalTask = nil
+    }
+
+    /// 新しい質問の知らせを消す（時計も取り消す）。裏へ回った時・片付け ②（その PC の分）・③・パネル・設定を開いた時・押した時に使う
+    func dropArrival() {
+        arrivalTask?.cancel()
+        arrivalTask = nil
+        ui.arrival = nil
+    }
+
+    /// 新しい質問の知らせを出してよい状況か。出す時と、押した時の両方で見る（「だめ」は canOpenDecisionsFromOutside と同じ1つの条件。裏へ回った時だけ足す。覚えない）
+    var arrivalAllowed: Bool { canOpenDecisionsFromOutside && !inBackground && !covered }
+
+    /// 押せる知らせを、今、描く・読む・押せるか。描く・読む・押すは、この1つの値で決める（View は blocked だけを持つ）。覆い・選ぶ画面の間は blocked
+    public func visibleArrival(blocked: Bool) -> Arrival? {
+        guard arrivalAllowed, !blocked, ui.toast == nil else { return nil }
+        if case .fetching = media.state { return nil }
+        return ui.arrival
+    }
+
+    /// 読み上げる押せる知らせの番号。同じ番号は一度だけ（画面を作り直しても、読み直さない）
+    @ObservationIgnored private var announcedSerial: Int?
+    public func takeAnnouncement(_ serial: Int) -> Bool {
+        guard ui.arrival?.serial == serial, announcedSerial != serial else { return false }
+        announcedSerial = serial
+        return true
+    }
+
+    /// 待っている押せる知らせの質問に、後から鍵がかかった: 保存していた見出しを消す（番号と時計はそのまま）
+    func hideArrivalHeading() {
+        guard let a = ui.arrival else { return }
+        ui.arrival = Arrival(serial: a.serial, source: a.source, id: a.id, count: a.count, heading: "")
+    }
+
+
+    /// 外から開く要求が受けられてからの経過（時計の値を閉じ込めたもの）。**持つのは1つだけ**（新しい要求が、前の要求を置き換える）
+    @ObservationIgnored private var outsideRequestAge: (@Sendable () -> Duration)?
+    /// 端末の前に、何かが出ている・出しかけ・閉じかけか。IkesuApp.init の1回だけで入れる。nil は「何も出ていない」
+    @ObservationIgnored public var frontBusy: (@MainActor () -> Bool)?
+
+    /// 外から「判断待ちを開く」と言われた。呼ぶのは OutsideEntry.openDecisions だけ
+    public func requestDecisionsFromOutside() {
+        outsideRequestAge = elapsedTime(deps.clock)
+        consumeOutsideRequest()
+    }
+
+    /// 要求を消費する、ただ1つの関数。呼ぶ所は3つ: requestDecisionsFromOutside の中・Lifecycle が .active を受けた処理の終わり・captureStateChanged の終わり
+    func consumeOutsideRequest() {
+        guard let age = outsideRequestAge else { return }
+        guard age() <= .seconds(30) else { outsideRequestAge = nil; return }   // 古い: 捨てる
+        guard started, lifecycle.isActive, !covered else { return }            // まだ: 持ったまま
+        outsideRequestAge = nil                                                // そろった。判定は1回だけ。開いても開かなくても終わり
+        guard canOpenDecisionsFromOutside else { return }                      // だめ: 捨てる。後から開かない
+        setDecisionsShown(true, byUser: false)
+    }
+
+    /// 「だめ」でない。外からの入口と、知らせが、同じこれを使う
+    public var canOpenDecisionsFromOutside: Bool {
+        !ui.showDecisions && overlayHost == .root && !ui.showMachines && !ui.machinePopupShown
+            && !machines.isEmpty && !(frontBusy?() ?? false)
     }
     public var overlayHost: OverlayHost {
         OverlayHost.resolve(showSettings: ui.showSettings, pickerShown: ui.pickerShown, showDecisions: ui.showDecisions,
                             compactWidth: ui.compactWidth, screenSheet: ui.screenSheet)
     }
-    public func setPickerShown(_ on: Bool) { ui.pickerShown = on }
+    public func setPickerShown(_ on: Bool) {
+        ui.pickerShown = on
+        if on { ui.machinePopupShown = false }
+    }
     public func setCommentFocused(_ on: Bool) { ui.commentFocused = on }
     /// PC 名の一覧で PC を選んだ。最初に一覧を閉じる（今と同じ PC を選んでも閉じる）
     public func selectMachine(id: String) {
         setMachineListShown(false)
         selectPC(id)
     }
-    public func setMachineListShown(_ on: Bool) { ui.showMachines = on }
+    public func setMachineListShown(_ on: Bool) {
+        var next = ui
+        if on { next.machinePopupShown = false }   // 一覧を開いたら、小さな一覧は閉じる（同時に2つは出さない）
+        if !on {
+            next.machineConfirmFor = nil    // 一覧を閉じたら、残っている確かめの受け渡しも消す（次に開いた一覧へ持ち越さない）
+            next.addingMachine = false
+        }
+        next.showMachines = on
+        ui = next
+    }
+    /// 「PC を追加」のページを開く、ただ1つの入口（PC の一覧の行・状態の文のボタン・0台の「QR を読み取る」）。PC の一覧のシートの、次の段として出す
+    public func openAddMachine() {
+        let closesPanel = ui.showDecisions && ui.compactWidth   // 狭い幅のパネルはシートなので、同時に出せない。横に並ぶパネルは残す
+        var next = ui
+        if closesPanel { next.showDecisions = false }
+        next.showSettings = false
+        next.machinePopupShown = false
+        next.machineConfirmFor = nil
+        next.showMachines = true
+        next.addingMachine = true
+        ui = next
+        dropArrival()   // 設定を開いた時と同じく、新しい質問の知らせも消す
+        if closesPanel { for o in decisionsObservers { o.panelShownChanged(false) } }
+    }
+    /// 「PC を追加」から一覧へ戻る（戻るボタン・接続情報での追加が済んだ時）。一覧は開いたまま
+    public func closeAddMachine() { ui.addingMachine = false }
+    /// 「PC を追加」の次の段（接続情報で追加）の出し入れ。「PC を追加」を出していない時は、出さない
+    public func setManualAddShown(_ on: Bool) { ui.addingManually = on && ui.addingMachine }
+
+    /// 帯の PC 名の長押し（と、支援機能の「PC を切り替える」）。PC が2台以上で、ほかに何も出ていない時だけ小さな一覧を出す。1台・0台の時は、短く押した時と同じ（一覧を開く）
+    public func openMachinePopup() {
+        guard machines.count >= 2 else { return setMachineListShown(true) }
+        // 横に並ぶパネルは PC の画面を隠さないので、出している時も開く。狭い幅のシートは overlayHost が .root でないので開かない
+        guard overlayHost == .root, !ui.showMachines, !(frontBusy?() ?? false) else { return }
+        ui.machinePopupShown = true
+        dropArrival()   // 小さな一覧を出した時は、新しい質問の知らせも消す（出している間は、知らせを出さない）
+    }
+    /// 小さな一覧を閉じる。閉じる条件の入口（外を押した・Esc・選んだ・一覧や設定やパネルや画像などが開いた・PC が2台を切った・回転・裏へ回った）
+    public func closeMachinePopup() { if ui.machinePopupShown { ui.machinePopupShown = false } }
+    /// 小さな一覧で行を押した。今見ている PC なら閉じるだけ。打ちかけの文字か声が残っていれば（needsConfirm）替えずに、一覧を、その PC の確かめから開く。残っていなければそのまま替える
+    public func choosePopupMachine(id: String, needsConfirm: Bool) {
+        ui.machinePopupShown = false
+        if id == self.screen.source { return }
+        if needsConfirm {
+            ui.machineConfirmFor = id
+            setMachineListShown(true)
+        } else {
+            selectPC(id)
+        }
+    }
+    /// 一覧が、確かめから始める PC を1度だけ受け取る（読んだら消す）
+    public func takeMachineConfirm() -> String? {
+        defer { ui.machineConfirmFor = nil }
+        return ui.machineConfirmFor
+    }
 
     /// 鍵を作り直す（設計 7.6 E23）。失敗は ui.keyError に入れる（投げない）。いちばん始めに、種類が .key の帯を消す。次に、一覧をまだ読めていなければ読み直す（読めなければ、鍵を変えずに終わり、帯を出す）
     public func regenerateOperateKey() {
@@ -286,7 +490,12 @@ import IkesuLink
 
     // MARK: internal（この中の部品だけが使う）
 
-    func applyCovered(_ on: Bool) { covered = on }
+    /// 覆いの変わり目。覆いの間は押せる知らせの5秒を止め、外れたら始め直す（覆いの裏で時計が進まない）
+    func applyCovered(_ on: Bool) {
+        guard covered != on else { return }
+        covered = on
+        if on { pauseArrivalClock() } else { armArrivalClock() }
+    }
 
     /// 一覧を、まだ読めていなければ読み直す。読めたら一覧を採用し帯を消す。読めなければ帯を出す（false）
     @discardableResult func reloadMachinesIfUnread() -> Bool {
@@ -300,7 +509,7 @@ import IkesuLink
         } catch {
             machinesUnread = true
             adoptMachines([])
-            showBanner("PC の一覧を読めませんでした。設定で、PC を登録し直してください。", source: nil, kind: .machineList)
+            showBanner("PC の一覧を読めませんでした。PC を登録し直してください。", source: nil, kind: .machineList)
             return false
         }
     }

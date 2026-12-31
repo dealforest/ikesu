@@ -10,17 +10,26 @@ import IkesuFeatures
 
     init() {
         PlainTyping.shared.start()
+        LocalNotifications.shared.install()   // 通知の委譲先は、保存先の準備より前に入れる（通知の操作を、ここで受けられるように）
         let cover = PrivacyCoverWindow()
         self.cover = cover
         do {
             let deps = try Live.dependencies(cover: cover)
             let app = AppModel(deps)
+            let models = ScreenModels(app: app)
+            Self.wireFront(app, models: models, cover: cover)
             _model = State(initialValue: app)
-            _models = State(initialValue: ScreenModels(app: app))
+            _models = State(initialValue: models)
         } catch {
             // 設計 6.7 の文を先頭に置き、その後に短いエラーの文を続ける（設計は「エラーの短い文を出す」と書く）
             _startupError = State(initialValue: "\(Self.startupFailureSentence)\n\(String(describing: error))")
         }
+    }
+
+    /// 外から開く入口（通知・近道）と、端末の前に何か出ているかの見方を、起動の配線で1回だけつなぐ（外さない）。試験も同じ関数を呼ぶ
+    @MainActor static func wireFront(_ app: AppModel, models: ScreenModels, cover: PrivacyCoverWindow) {
+        app.frontBusy = { [cover, models] in FrontSurface.presenting(besides: cover.window) || models.frontBusy }
+        OutsideEntry.wire(app)
     }
 
     private static let startupFailureSentence = "保存先を用意できませんでした。端末の空き容量を確かめて、アプリを起動し直してください"
@@ -31,6 +40,7 @@ import IkesuFeatures
                 RootView(app: model, cover: cover, models: models)
             } else {
                 StartupErrorView(message: startupError ?? Self.startupFailureSentence)
+                    .background(DarkChrome())
             }
         }
     }

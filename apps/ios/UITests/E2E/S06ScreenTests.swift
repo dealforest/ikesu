@@ -169,6 +169,50 @@ final class S06ScreenTests: E2ECase {
         XCTAssertEqual(got, ["one", "two", "--'", "after", "kept", "voice"], "s6.txt の行が違う")
     }
 
+    // MARK: - 追加のキーの文字を、入力欄へ入れる
+
+    /// キーボードが出ている間、`/`・`|` のキーは入力欄のカーソルの所へ入り、続きと一緒に1回で PC へ届く。閉じた後は、すぐ PC へ届く
+    func testSymbolKeysGoIntoTheFieldWhileTyping() throws {
+        let app = try startRegisteredApp()
+        let file = "keys.txt"
+        startCat(app, file)
+        let handle = element(app, "screen.keys.handle")
+        XCTAssertTrue(waitHittable(handle), "追加のキーの取っ手（screen.keys.handle）が押せない")
+        if handle.label == "キーを開く" { handle.tap() }
+        let input = element(app, "screen.input")
+        input.tap()
+        XCTAssertTrue(waitHittable(element(app, "screen.keyboard.hide"), timeout: 10), "キーボードが出ていない")
+        let slash = element(app, "screen.key./")
+        XCTAssertTrue(waitHittable(slash), "/ のキーが押せない")
+        slash.tap()
+        XCTAssertTrue(waitUntil(within: 5) { (input.value as? String) == "/" }, "/ が入力欄に入らない: \((input.value as? String) ?? "nil")")
+        input.typeText("compact ")
+        element(app, "screen.key.|").tap()
+        XCTAssertTrue(waitUntil(within: 5) { (input.value as? String)?.hasPrefix("/compact |") == true }, "続きの後の | が入力欄に入らない: \((input.value as? String) ?? "nil")")
+        photoOfKeys("keys-in-field")
+        tapEnter(app)
+        tapEnter(app)
+        XCTAssertTrue(waitUntil(within: 20) { self.lines(self.pcText("A", file)).contains("/compact |") }, "続きまでの1行が PC に届かない: \(pcText("A", file) ?? "無い")")
+
+        // キーボードを閉じた後は、すぐ PC へ届く（欄には残らない）
+        element(app, "screen.keyboard.hide").tap()
+        XCTAssertTrue(waitGone(element(app, "screen.keyboard.hide"), timeout: 10), "キーボードが閉じない")
+        XCTAssertTrue(waitHittable(slash), "閉じた後、/ のキーが押せない")
+        slash.tap()
+        element(app, "screen.key.#").tap()
+        assertInputEmpty(app, "キーボードを閉じた後のキー")
+        tapEnter(app)
+        XCTAssertTrue(waitUntil(within: 20) { self.lines(self.pcText("A", file)) == ["/compact |", "/#"] }, "閉じた後のキーが、すぐ PC に届かない: \(pcText("A", file) ?? "無い")")
+    }
+
+    /// 画面全体の静止画を、試験の結果に残す
+    private func photoOfKeys(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     // MARK: - 音声の入力（本物の中継と bridge を相手に、PC が受けた入力をファイルで見る）
 
     /// 音声の差し込み口の文を消す。差し込み口のフォルダは試験をまたいで残るので、始めと終わりに消す
@@ -193,14 +237,22 @@ final class S06ScreenTests: E2ECase {
         XCTAssertTrue(waitUntil(within: 20) { self.pcText("A", file) != nil }, "PC 側で cat が始まらない（\(file)）")
     }
 
-    /// 🎤 を押して録音中にし、途中の文字が欄の下に出るまで待つ。途中の文字は、1つ目（ZZPARTIAL）から2つ目（ZZPARTIAL2）に、表示の文が替わる（画面の文字の label で見る）
-    private func startVoiceWithPartial(_ app: XCUIApplication) {
+    /// 🎤 を押して録音中にし、途中の文字が欄の下に出るまで待つ。途中の文字は、1つ目（ZZPARTIAL）から2つ目（ZZPARTIAL2）に、表示の文が替わる（画面の文字の label で見る）。
+    /// 1つ目だけを書いて録音を始め、画面に1つ目が出たのを見てから、2つ目を書き足す（混んでいても、1つ目を見逃さないように）
+    private func startVoiceWithPartial(_ app: XCUIApplication) throws {
+        try fixtures.setHookFile("speech.partials", "ZZPARTIAL")
         let mic = element(app, "screen.voice")
         XCTAssertTrue(waitHittable(mic), "🎤 が押せない")
         mic.tap()
         XCTAssertTrue(waitUntil(within: 10) { self.micValue(app) == "録音中" }, "🎤 が録音中にならない: \(micValue(app))")
         let partial = element(app, "screen.voice.partial")
         var seen: [String] = []
+        XCTAssertTrue(waitUntil(within: 15) {
+            let text = partial.exists ? partial.label : ""
+            if seen.last != text { seen.append(text) }
+            return text == "ZZPARTIAL"
+        }, "途中の文字の1つ目（ZZPARTIAL）が出ない: \(seen)")
+        try fixtures.setHookFile("speech.partials", "ZZPARTIAL\nZZPARTIAL2")
         XCTAssertTrue(waitUntil(within: 15) {
             let text = partial.exists ? partial.label : ""
             if seen.last != text { seen.append(text) }
@@ -214,11 +266,10 @@ final class S06ScreenTests: E2ECase {
         clearVoiceHooks()
         defer { clearVoiceHooks() }
         let app = try startRegisteredApp()
-        try fixtures.setHookFile("speech.partials", "ZZPARTIAL\nZZPARTIAL2")
         try fixtures.setHookFile("speech", "kakutei")
         startCat(app, "v.txt")
 
-        startVoiceWithPartial(app)
+        try startVoiceWithPartial(app)
         assertInputEmpty(app, "途中の文字が出ている間")
         tapEnter(app)
         XCTAssertTrue(waitUntil(within: 20) { self.pcText("A", "v.txt") == "\n" },
@@ -239,11 +290,10 @@ final class S06ScreenTests: E2ECase {
         clearVoiceHooks()
         defer { clearVoiceHooks() }
         let app = try startRegisteredApp()
-        try fixtures.setHookFile("speech.partials", "ZZPARTIAL\nZZPARTIAL2")
         try fixtures.setHookFile("speech", "kakutei")
         startCat(app, "vi.txt")
 
-        startVoiceWithPartial(app)
+        try startVoiceWithPartial(app)
         try fixtures.setHookFile("speech.interrupt", "1")
         XCTAssertTrue(waitUntil(within: 15) { self.micValue(app) == "待機" }, "割り込みの後に待機に戻らない: \(micValue(app))")
         XCTAssertTrue(waitToast(app, contains: "電話などで音声が止められた"), "割り込みの知らせが出ない")
@@ -253,7 +303,7 @@ final class S06ScreenTests: E2ECase {
                       "割り込みの文字が PC に届いた: \(pcText("A", "vi.txt") ?? "無い")")
         XCTAssertFalse(waitUntil(within: 3) { self.micValue(app) == "録音中" }, "押していないのに録音が始まった")
 
-        startVoiceWithPartial(app)
+        try startVoiceWithPartial(app)
         element(app, "screen.voice").tap()
         XCTAssertTrue(waitUntil(within: 20) { self.micValue(app) == "待機" }, "押し直した録音が止まらない")
         tapEnter(app)
@@ -266,10 +316,9 @@ final class S06ScreenTests: E2ECase {
         clearVoiceHooks()
         defer { clearVoiceHooks() }
         let app = try startRegisteredApp()
-        try fixtures.setHookFile("speech.partials", "ZZPARTIAL\nZZPARTIAL2")
         try fixtures.setHookFile("speech", "kakutei")
         startCat(app, "hold.txt")
-        startVoiceWithPartial(app)
+        try startVoiceWithPartial(app)
         let mic = element(app, "screen.voice")
         let hooks = fixtures.hooksDirectory
         // 押している間（2 秒後）に、割り込みの合図を別の列から置く（XCUI の押下は、この列で待つ）。端末が混んで押し始めが遅れても、押している間に入るように、押す長さは 4 秒
@@ -366,6 +415,66 @@ final class S06ScreenTests: E2ECase {
         XCTAssertEqual(try screenOpens(), opensBefore, "3秒の開き直しで先へ進んだ（画面を開いた記録が増えた）")
     }
 
+    /// ≡ でスペースの一覧を開くと（狭い幅）、題が「<PC> のスペース」、下の段が「PC」「設定」に替わる。× と、PC の側から一覧が閉じた時に戻り、打ちかけの文字は残る
+    // 標準の上限（30秒）を超える理由（slow-tests.d/e2e-screen.txt と同じ）: 登録して PC の画面を開き、一覧を2回開閉する。そのたびに、本物の PC から届く配置を待つ
+    func testSpacesListReplacesTheInputLine() throws {
+        let app = try startRegisteredApp()
+        let input = element(app, "screen.input")
+        typeIntoInput(app, "kept")
+        element(app, "screen.keyboard.hide").tap()
+        XCTAssertTrue(waitGone(app.keyboards.firstMatch, timeout: 10), "前提: キーボードが閉じる")
+        let terminal = element(app, "screen.terminal")
+        let size = terminal.frame
+
+        element(app, "screen.menu").tap()
+        let title = element(app, "screen.spaces.title")
+        XCTAssertTrue(title.waitForExistence(timeout: 20), "≡ を押しても、題が替わらない")
+        XCTAssertEqual(title.label, "A のスペース")
+        XCTAssertEqual(element(app, "screen.menu").label, "スペース一覧を閉じる")
+        XCTAssertFalse(input.exists && input.isHittable, "一覧の間も、入力欄が押せる")
+        XCTAssertEqual(terminal.frame, size, "一覧を開くと、端末の広さが変わる")
+        photoOfKeys("spaces-open")
+
+        // 「PC」は PC の一覧、「設定」は設定。閉じると、一覧の間のまま
+        XCTAssertTrue(waitHittable(element(app, "screen.spaces.machines")), "「PC」が押せない")
+        element(app, "screen.spaces.machines").tap()
+        XCTAssertTrue(waitHittable(element(app, "screen.machine.A")), "PC の一覧が開かない")
+        photoOfKeys("spaces-machines")
+        closeMachineSheet(app)
+        XCTAssertTrue(waitHittable(element(app, "screen.spaces.settings")), "「設定」が押せない")
+        element(app, "screen.spaces.settings").tap()
+        let close = element(app, "settings.close")
+        XCTAssertTrue(waitHittable(close), "設定が開かない")
+        photoOfKeys("spaces-settings")
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 10), "設定が閉じない")
+
+        // × で戻る
+        element(app, "screen.menu").tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 20), "× を押しても、一覧が閉じない")
+        XCTAssertTrue(waitHittable(input), "閉じた後、入力欄が押せない")
+        XCTAssertEqual(input.value as? String, "kept", "打ちかけの文字が消えた")
+        photoOfKeys("spaces-closed")
+
+        // キーボードを出したまま ≡ を押すと、キーボードは閉じる
+        input.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "前提: キーボードが出る")
+        element(app, "screen.menu").tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 20), "もう一度 ≡ を押しても、一覧が開かない")
+        XCTAssertTrue(waitGone(app.keyboards.firstMatch, timeout: 10), "一覧が開いても、キーボードが残っている")
+
+        // PC の側から一覧が閉じた時も戻る。今いるスペースの行を押すと、PC は一覧を閉じて、そのスペースのメニューを開く。
+        // 1つ目のスペースの名前は、一覧の7行目（1行は約16pt。標準の文字の大きさ 13pt の時）
+        terminal.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: size.width / 4, dy: 16 * 6.5)).tap()
+        let menuClose = element(app, "nativeMenu.close")
+        XCTAssertTrue(waitHittable(menuClose, timeout: 20), "今いるスペースを押しても、メニューが出ない")
+        photoOfKeys("spaces-menu")
+        menuClose.tap()
+        XCTAssertTrue(waitHittable(input, timeout: 20), "メニューを閉じた後、入力欄が押せない")
+        XCTAssertFalse(title.exists, "メニューを閉じた後、一覧の題が残っている")
+        XCTAssertEqual(input.value as? String, "kept", "打ちかけの文字が消えた")
+    }
+
     /// S7 の1行目〜5行目（iPhone・iPad）。ペインは1つで、名前が付いていない
     // 標準の上限（30秒）を超える理由（slow-tests.d/e2e-screen.txt と同じ）: ペインのメニューとダイアログを4回開閉する。取り消しと決定のあと、PC の合図と画面の開き直しの数を待つ
     func testS7MenuAndDialog() throws {
@@ -402,16 +511,26 @@ final class S06ScreenTests: E2ECase {
         try assertBackToTerminal(app, opensBefore: opens0)
         XCTAssertTrue(waitUntil(within: 20) { (try? self.paneList())?.contains("s7-ok") == true }, "決定した名前が、PC のペインの一覧に出ない")
 
-        // 行 5: メニューを開き、区切りの行を押してから、選ばずに閉じ、echo closed を打つ
+        // 行 4 の後: メニューを開き、題の帯の「閉じる」で閉じる（払って閉じるのは行 5）
         openPaneMenu(app)
-        let separator = element(app, "nativeMenu.item.2")
-        XCTAssertTrue(waitHittable(separator, timeout: 10), "区切りの行（nativeMenu.item.2）が押せない")
+        let menuClose = element(app, "nativeMenu.close")
+        XCTAssertTrue(waitHittable(menuClose), "メニューの「閉じる」（nativeMenu.close）が押せない")
+        photoOfKeys("menu-table")
+        menuClose.tap()
+        try assertBackToTerminal(app, opensBefore: opens0)
+
+        // 行 5: メニューを開き、区切りの空きを押してから、選ばずに閉じ、echo closed を打つ
+        openPaneMenu(app)
+        // 区切り（2番目）は行にならず、組の間の空きになる。空きを押しても、選ばれず、閉じない
+        XCTAssertFalse(element(app, "nativeMenu.item.2").exists, "区切りが、押せる行（nativeMenu.item.2）として出ている")
+        let above = element(app, "nativeMenu.item.1"), below = element(app, "nativeMenu.item.3")
+        XCTAssertTrue(waitHittable(above, timeout: 10) && waitHittable(below, timeout: 10), "前提: 区切りの前後の行が見えている")
         let before = try paneList()
         XCTAssertTrue(before.contains("s7-ok"), "前提: 一覧に、見ているペインがある")
-        separator.tap()
-        XCTAssertTrue(waitHittable(element(app, "nativeMenu.item.0"), timeout: 10),
-                      "区切りの行を押したら、メニューが閉じた（nativeMenu.item.2 の存在: \(separator.exists)、画面の部品: \(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'nativeMenu.'")).count)）")
-        XCTAssertEqual(try paneList(), before, "区切りの行を押して、PC のペインの一覧が変わった")
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: above.frame.midX, dy: (above.frame.maxY + below.frame.minY) / 2)).tap()
+        XCTAssertTrue(waitHittable(element(app, "nativeMenu.item.0"), timeout: 10), "区切りの空きを押したら、メニューが閉じた")
+        XCTAssertEqual(try paneList(), before, "区切りの空きを押して、PC のペインの一覧が変わった")
         swipeSheetDown(in: app, until: element(app, "nativeMenu.item.0"))
         try assertBackToTerminal(app, opensBefore: opens0)
         let input = element(app, "screen.input")
@@ -490,6 +609,15 @@ final class S06ScreenTests: E2ECase {
         element(app, "screen.keys.page").tap()
         XCTAssertTrue(waitHittable(element(app, "screen.key.CTRL")), "矢印の組に戻しても、CTRL が押せない")
         element(app, "screen.key.CTRL").tap()
+        // 「閉じる」の外（上 1pt・左 2pt）を押しても閉じない（端末か取っ手）。真ん中を押すと閉じる
+        let hideBox = element(app, "screen.keyboard.hide").frame
+        func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x - app.frame.minX, dy: y - app.frame.minY))
+        }
+        point(hideBox.midX, hideBox.minY - 1).tap()
+        XCTAssertTrue(element(app, "screen.keyboard.hide").exists, "「閉じる」の上 1pt を押したら、閉じた")
+        point(hideBox.minX - 2, hideBox.midY).tap()
+        XCTAssertTrue(element(app, "screen.keyboard.hide").exists, "「閉じる」の左 2pt の外を押したら、閉じた")
         element(app, "screen.keyboard.hide").tap()
         XCTAssertTrue(waitGone(app.keyboards.firstMatch, timeout: 10), "「キーボードを閉じる」で、キーボードが閉じない")
 

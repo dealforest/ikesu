@@ -160,10 +160,13 @@ final class SecureMediaStoreProtectionTests: XCTestCase {
         let fm = FileManager.default
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
         let expires = t0.addingTimeInterval(24 * 3600).timeIntervalSince1970
-        for i in 0..<5_000 {
-            let json = #"{"name":"f.png","mime":"image/png","kind":"image","storedAt":\#(t0.timeIntervalSince1970),"expiresAt":\#(expires)}"#
-            try Data(json.utf8).write(to: root.appendingPathComponent("p\(i).json"))
-            try Data([0x41]).write(to: root.appendingPathComponent("p\(i).png"))
+        let storedAt = t0.timeIntervalSince1970
+        let dir = root!
+        // 準備は同時に書く（1つずつ書くと、混んだ Mac で5秒を超えた）。失敗は、下の件数の確かめで見つかる
+        DispatchQueue.concurrentPerform(iterations: 5_000) { i in
+            let json = #"{"name":"f.png","mime":"image/png","kind":"image","storedAt":\#(storedAt),"expiresAt":\#(expires)}"#
+            try? Data(json.utf8).write(to: dir.appendingPathComponent("p\(i).json"))
+            try? Data([0x41]).write(to: dir.appendingPathComponent("p\(i).png"))
         }
         XCTAssertEqual(files().count, 10_000)
         makeStore(now: t0.addingTimeInterval(24 * 3600 + 1))   // 期限切れの後の時刻

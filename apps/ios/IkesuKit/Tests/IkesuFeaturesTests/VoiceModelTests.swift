@@ -145,11 +145,12 @@ import IkesuLink
 }
 
 /// 偽の音声を入れた AppModel（鍵あり・起動済み・PC は無い）
-@MainActor private func voiceApp() -> (AppModel, World, VoiceSpeech) {
+@MainActor private func voiceApp(prefs: any PreferencesStoring = FakePrefs()) -> (AppModel, World, VoiceSpeech) {
     let w = World()
     var deps = w.deps()
     let speech = VoiceSpeech()
     deps.speech = speech
+    deps.preferences = prefs
     let app = AppModel(deps)
     try? w.key.reset()
     w.key.signing.setOutcome(.signed(Data([1])))
@@ -159,13 +160,13 @@ import IkesuLink
 
 /// 判断待ち d1・d2 を入れた一覧（コメントの試験が使う。どちらも文字を書ける）
 private func voiceSnapshot() -> JSONValue {
-    jmsg("snapshot", ["decisions": .array(["d1", "d2"].map { .object(["id": .string($0), "title": .string("題"), "notify": .bool(true), "allow_text": .bool(true)]) })])
+    jmsg("snapshot", ["decisions": .array(["d1", "d2"].map { .object(["id": .string($0), "title": .string("題"), "notify": .bool(true), "allow_text": .bool(true), "options": .array([.object(["id": .string("o1"), "label": .string("L1")])])]) })])
 }
 
 /// PC の1台に、判断待ち x を1つ入れる（ほかの PC の判断待ちの録音を始める試験が使う）
 @MainActor private func voiceAddDecision(_ app: AppModel, _ link: FakeLink, id: String) async throws {
     let remote = String(id.drop(while: { $0 != "~" }).dropFirst())
-    link.emit(.message(jmsg("snapshot", ["decisions": .array([.object(["id": .string(remote), "title": .string("題"), "notify": .bool(true), "allow_text": .bool(true)])])])))
+    link.emit(.message(jmsg("snapshot", ["decisions": .array([.object(["id": .string(remote), "title": .string("題"), "notify": .bool(true), "allow_text": .bool(true), "options": .array([.object(["id": .string("o1"), "label": .string("L1")])])])])])))
     try await waitFor { app.store.items.contains { $0.id == id } }
 }
 
@@ -240,8 +241,8 @@ private func voiceMenu() -> JSONValue {
     let terminal: FakeTerminal?   // 弱く持たれる端末を、試験の中で生かしておく
 }
 
-@MainActor private func voiceRig(screen: Bool, decisions: Bool = false, opened: Bool = true) async throws -> VoiceRig {
-    let (app, w, sp) = voiceApp()
+@MainActor private func voiceRig(screen: Bool, decisions: Bool = false, opened: Bool = true, prefs: any PreferencesStoring = FakePrefs()) async throws -> VoiceRig {
+    let (app, w, sp) = voiceApp(prefs: prefs)
     var terminal: FakeTerminal?
     if screen {
         let t = FakeTerminal(w.rec)
@@ -495,6 +496,7 @@ final class VoiceModelTests: XCTestCase {
                 XCTAssertTrue(panel.detail === detail, "前提: 詳細は開いたまま")
             case "locked": app.connections.lock(source: "A", reason: .operateRequired)
             case "sending":
+                detail.draft = Draft(options: ["o1"])   // 送る中身のある回答（空の回答は止まる）
                 detail.answer(voiceBusy: false)
                 XCTAssertEqual(detail.status, .sending, "前提: 送信中")
             default: break
@@ -628,6 +630,177 @@ final class VoiceModelTests: XCTestCase {
 
     // MARK: PC の画面へ打つ
 
+    // MARK: 確かめてから送る（設定の入）
+
+    /// 入: 認識した文字は PC へ打たず、入力欄の末尾へ足す（知らせは出さない）
+    @MainActor func testConfirmFirstAddsTextToInputLineAndTypesNothing() async throws {
+        let rig = try await voiceRig(screen: true, prefs: MemoryPrefs([SettingsModel.voiceConfirmFirstKey: 1]))
+        rig.sp.stopText = "こんにちは"
+        await rig.voice.startForScreen(restoreToInputLine: rig.restores.closure())?.value
+        await rig.voice.stop()
+        XCTAssertEqual(voiceTyped(rig.a), [])
+        XCTAssertEqual(rig.restores.texts, ["こんにちは"])
+        XCTAssertNil(rig.app.ui.toast)
+        XCTAssertEqual(rig.voice.state, .idle)
+    }
+
+    /// 止めた時の設定が入（結果を待つ間に、切に変えても効かない）: 欄へ足す。PC へは打たない
+    @MainActor func testConfirmSettingIsReadWhenStopIsAccepted() async throws {
+        let prefs = MemoryPrefs([SettingsModel.voiceConfirmFirstKey: 1])
+        let rig = try await voiceRig(screen: true, prefs: prefs)
+        rig.sp.holdStop = true
+        await rig.voice.startForScreen(restoreToInputLine: rig.restores.closure())?.value
+        let stopping = Task { await rig.voice.stop() }
+        try await waitFor { rig.sp.pendingStop == 1 }
+        prefs.set(0, SettingsModel.voiceConfirmFirstKey)
+        rig.sp.releaseStop("こんにちは")
+        await stopping.value
+        XCTAssertEqual(voiceTyped(rig.a), [])
+        XCTAssertEqual(rig.restores.texts, ["こんにちは"])
+        XCTAssertNil(rig.app.ui.toast)
+    }
+
+    /// 止めた時の設定が切（結果を待つ間に、入に変えても効かない）: 今と同じく PC へ打つ。欄へは入れない
+    @MainActor func testSettingChangedAfterStopDoesNotChangeThatRecording() async throws {
+        let prefs = MemoryPrefs()
+        let rig = try await voiceRig(screen: true, prefs: prefs)
+        rig.sp.holdStop = true
+        await rig.voice.startForScreen(restoreToInputLine: rig.restores.closure())?.value
+        let stopping = Task { await rig.voice.stop() }
+        try await waitFor { rig.sp.pendingStop == 1 }
+        prefs.set(1, SettingsModel.voiceConfirmFirstKey)
+        rig.sp.releaseStop("こんにちは")
+        await stopping.value
+        XCTAssertEqual(voiceTyped(rig.a), ["こんにちは"])
+        XCTAssertEqual(rig.restores.texts, [])
+        XCTAssertNil(rig.app.ui.toast)
+    }
+
+    /// 本物の入力欄へ入れる: 切で始め → 録音中に入にする → 入で止める → 切に戻す → 結果は欄へ入る（「前」+「後」=「前後」）。PC へは両方とも0通
+    @MainActor func testSettingChangedWhileRecordingIsReadAtStopIntoRealInputLine() async throws {
+        let prefs = MemoryPrefs()
+        let rig = try await voiceRig(screen: true, prefs: prefs)
+        let keys = ExtraKeysModel(app: rig.app)
+        let line = InputLineModel(app: rig.app, keys: keys)
+        line.text = "前"
+        rig.sp.holdStop = true
+        await rig.voice.startForScreen(restoreToInputLine: { line.restore($0) })?.value
+        prefs.set(1, SettingsModel.voiceConfirmFirstKey)
+        let stopping = Task { await rig.voice.stop() }
+        try await waitFor { rig.sp.pendingStop == 1 }
+        prefs.set(0, SettingsModel.voiceConfirmFirstKey)
+        rig.sp.releaseStop("後")
+        await stopping.value
+        XCTAssertEqual(line.text, "前後", "結果は欄の末尾へ入る")
+        XCTAssertEqual(voiceTyped(rig.a), [], "PC の A へ0通")
+        XCTAssertEqual(voiceTyped(rig.b), [], "PC の B へ0通")
+    }
+
+    /// 本物の入力欄へ入れる（逆）: 入で始め → 録音中に切にする → 切で止める → 入に戻す → 結果は PC へ打つ。欄は変わらない
+    @MainActor func testSettingChangedWhileRecordingTypesIntoPCWhenStoppedOff() async throws {
+        let prefs = MemoryPrefs([SettingsModel.voiceConfirmFirstKey: 1])
+        let rig = try await voiceRig(screen: true, prefs: prefs)
+        let keys = ExtraKeysModel(app: rig.app)
+        let line = InputLineModel(app: rig.app, keys: keys)
+        line.text = "前"
+        rig.sp.holdStop = true
+        await rig.voice.startForScreen(restoreToInputLine: { line.restore($0) })?.value
+        prefs.set(0, SettingsModel.voiceConfirmFirstKey)
+        let stopping = Task { await rig.voice.stop() }
+        try await waitFor { rig.sp.pendingStop == 1 }
+        prefs.set(1, SettingsModel.voiceConfirmFirstKey)
+        rig.sp.releaseStop("後")
+        await stopping.value
+        XCTAssertEqual(voiceTyped(rig.a), ["後"], "止めた時の設定（切）どおり、PC へ打つ")
+        XCTAssertEqual(line.text, "前", "欄は変わらない")
+    }
+
+    /// 止めた時の設定は、止める受け付けの直後に変えても効く（入で止めた → 欄へ入る）
+    @MainActor func testSettingChangedRightAfterStopTappedDoesNotChangeIt() async throws {
+        let prefs = MemoryPrefs([SettingsModel.voiceConfirmFirstKey: 1])
+        let rig = try await voiceRig(screen: true, prefs: prefs)
+        rig.sp.holdStop = true
+        await rig.voice.startForScreen(restoreToInputLine: rig.restores.closure())?.value
+        let stopping = try XCTUnwrap(rig.voice.stopTapped())
+        prefs.set(0, SettingsModel.voiceConfirmFirstKey)
+        try await waitFor { rig.sp.pendingStop == 1 }
+        rig.sp.releaseStop("こんにちは")
+        await stopping.value
+        XCTAssertEqual(rig.restores.texts, ["こんにちは"], "止めた時の設定（入）どおり、欄へ入る")
+        XCTAssertEqual(voiceTyped(rig.a), [], "PC へは打たない")
+    }
+
+    /// 逆向き: 切で止めた → 直後に入へ変えても、PC へ打つ（欄へは入らない）
+    @MainActor func testOffSettingRightAfterStopTappedStillTypesIntoPC() async throws {
+        let prefs = MemoryPrefs()
+        let rig = try await voiceRig(screen: true, prefs: prefs)
+        rig.sp.holdStop = true
+        await rig.voice.startForScreen(restoreToInputLine: rig.restores.closure())?.value
+        let stopping = try XCTUnwrap(rig.voice.stopTapped())
+        prefs.set(1, SettingsModel.voiceConfirmFirstKey)
+        try await waitFor { rig.sp.pendingStop == 1 }
+        rig.sp.releaseStop("こんにちは")
+        await stopping.value
+        XCTAssertEqual(voiceTyped(rig.a), ["こんにちは"], "止めた時の設定（切）どおり、PC へ打つ")
+        XCTAssertEqual(rig.restores.texts, [])
+    }
+
+    /// 入でも、コメントへの声は今までどおりコメントへ足す（欄へは入らず、PC へも打たない）
+    @MainActor func testCommentVoiceStaysInCommentWhenConfirmFirstIsOn() async throws {
+        let rig = try await voiceRig(screen: false, decisions: true, prefs: MemoryPrefs([SettingsModel.voiceConfirmFirstKey: 1]))
+        let v = rig.voice
+        try await v.startForComment(detailOf(rig.app, "A~d1"))?.value
+        rig.sp.stopText = "こんにちは"
+        await v.stop()
+        XCTAssertEqual(rig.app.answers.draft(for: "A~d1").text, "こんにちは", "コメントへ足す")
+        XCTAssertEqual(rig.restores.texts, [], "入力欄へは入らない")
+    }
+
+    /// 入 + 見ている PC を替えた: 欄にも入らず、PC へも打たない（知らせもない）
+    @MainActor func testConfirmFirstWithPCSwitchedDropsResult() async throws {
+        let rig = try await voiceRig(screen: true, prefs: MemoryPrefs([SettingsModel.voiceConfirmFirstKey: 1]))
+        rig.sp.holdStop = true
+        await rig.voice.startForScreen(restoreToInputLine: rig.restores.closure())?.value
+        let stopping = Task { await rig.voice.stop() }
+        try await waitFor { rig.sp.pendingStop == 1 }
+        rig.app.selectMachine(id: "B")
+        rig.sp.releaseStop("こんにちは")
+        await stopping.value
+        XCTAssertEqual(voiceTyped(rig.a), [])
+        XCTAssertEqual(voiceTyped(rig.b), [])
+        XCTAssertEqual(rig.restores.texts, [])
+        XCTAssertNil(rig.app.ui.toast)
+    }
+
+    /// 入 + 聞き取れなかった: 今と同じ知らせ。欄へは入れない
+    @MainActor func testConfirmFirstBlankResultShowsSameToastAndAddsNothing() async throws {
+        let rig = try await voiceRig(screen: true, prefs: MemoryPrefs([SettingsModel.voiceConfirmFirstKey: 1]))
+        rig.sp.stopText = "  "
+        await rig.voice.startForScreen(restoreToInputLine: rig.restores.closure())?.value
+        await rig.voice.stop()
+        XCTAssertEqual(rig.app.ui.toast, "声を聞き取れませんでした")
+        XCTAssertEqual(rig.restores.texts, [])
+        XCTAssertEqual(voiceTyped(rig.a), [])
+    }
+
+    /// 入 + 5秒を超えた: 今と同じ失敗の知らせ。欄へも入れず、後から返った結果も採らない
+    @MainActor func testConfirmFirstTimeoutShowsSameFailureAndAddsNothing() async throws {
+        let rig = try await voiceRig(screen: true, prefs: MemoryPrefs([SettingsModel.voiceConfirmFirstKey: 1]))
+        rig.sp.holdStop = true
+        await rig.voice.startForScreen(restoreToInputLine: rig.restores.closure())?.value
+        let base = rig.w.clock.waiting
+        let stopping = Task { await rig.voice.stop() }
+        try await waitFor { rig.sp.pendingStop == 1 }
+        try await rig.w.clock.untilWaiting(base + 1)
+        rig.w.clock.advance(by: .seconds(5))
+        try await waitFor { rig.voice.state == .idle }
+        XCTAssertEqual(rig.app.ui.toast, voiceFailedText)
+        rig.sp.releaseStop("こんにちは")
+        await stopping.value
+        XCTAssertEqual(rig.restores.texts, [])
+        XCTAssertEqual(voiceTyped(rig.a), [])
+    }
+
     /// 打てた: 文字は PC の画面へ1通で打たれ、入力欄は変わらず、知らせも出ない（Enter は押さない）
     @MainActor func testScreenResultIsTypedWithoutRestoreOrToast() async throws {
         let rig = try await voiceRig(screen: true)
@@ -714,6 +887,41 @@ final class VoiceModelTests: XCTestCase {
         XCTAssertEqual(rig.restores.texts, ["こんにちは"])
         XCTAssertEqual(rig.app.ui.toast, voiceNoneText)
         XCTAssertEqual(voiceTyped(rig.a), [], "一覧が出ている間は、入力を送らない")
+    }
+
+    /// スペースの一覧が全面に開いている間: PC は文字を受け取らずに捨てるので、打たずに入力欄へ入れ、そう知らせる。閉じていれば、今までどおり PC へ打つ
+    @MainActor func testScreenResultGoesToTheInputLineWhileTheSpacesListIsOpen() async throws {
+        func layout(_ panes: String, spaces: Bool) -> JSONValue {
+            let json = #"{"kind":"panes","cols":80,"rows":24,"panes":[\#(panes)],"spaces":\#(spaces),"space":"work"}"#
+            return jmsg("screen_data", ["screen": .int(5), "data": .string(voiceSignal(json).base64EncodedString())])
+        }
+        let pane = #"{"id":1,"x":1,"y":3,"w":78,"h":20}"#
+        let rig = try await voiceRig(screen: true)
+        rig.a.emit(.message(layout(pane, spaces: false)))
+        await rig.voice.startForScreen(restoreToInputLine: rig.restores.closure())?.value
+        rig.a.emit(.message(layout("", spaces: true)))
+        try await waitFor { rig.app.screen.spacesOpen }
+        XCTAssertTrue(rig.app.screen.acceptsUserInput, "前提: 送り先はある（送れば送れてしまう）")
+        rig.sp.stopText = "こんにちは"
+        await rig.voice.stop()
+        XCTAssertEqual(rig.restores.texts, ["こんにちは"])
+        XCTAssertEqual(voiceTyped(rig.a), [], "一覧の間は、PC へ打たない")
+        XCTAssertEqual(rig.app.ui.toast, "スペースの一覧が開いているので、声の文字を入力欄に入れました")
+        rig.a.emit(.message(layout(pane, spaces: false)))
+        try await waitFor { !rig.app.screen.spacesOpen }
+        await rig.voice.startForScreen(restoreToInputLine: rig.restores.closure())?.value
+        await rig.voice.stop()
+        XCTAssertEqual(voiceTyped(rig.a), ["こんにちは"], "閉じた後は、PC へ打つ")
+        XCTAssertEqual(rig.restores.texts.count, 1)
+        // 一覧が開いたまま切れた時は、切れている事を知らせる
+        await rig.voice.startForScreen(restoreToInputLine: rig.restores.closure())?.value
+        rig.a.emit(.message(layout("", spaces: true)))
+        try await waitFor { rig.app.screen.spacesOpen }
+        rig.a.finish(LinkClose(kind: .timeout))
+        try await waitFor { rig.app.connections.sources["A"]?.auth == .disconnected }
+        await rig.voice.stop()
+        XCTAssertEqual(rig.restores.texts.count, 2)
+        XCTAssertEqual(rig.app.ui.toast?.split(separator: "\n").last.map(String.init), voiceDisconnectedText)   // 前の知らせから1秒以内なので、行が足される
     }
 
     /// 送れない理由が鍵でない時は、認証を求めない（ほかの PC に鍵がかかっていても）
@@ -1000,6 +1208,7 @@ final class VoiceModelTests: XCTestCase {
         let stopping = Task { await rig.voice.stop() }
         try await waitFor { rig.sp.pendingStop == 1 }
         let decision = try XCTUnwrap(rig.app.store.items.first { $0.id == "A~d1" })
+        rig.app.answers.setDraft(Draft(options: ["o1"]), for: "A~d1")   // 送る中身のある回答（空の回答は止まる）
         XCTAssertNotNil(rig.app.answers.submit(decision: decision))
         XCTAssertEqual(rig.app.answers.status(for: "A~d1"), .sending)
         rig.sp.releaseStop("こんにちは")
@@ -1158,6 +1367,7 @@ final class VoiceModelTests: XCTestCase {
         let v = rig.voice
         await v.startForScreen(restoreToInputLine: rig.restores.closure())?.value
         XCTAssertEqual(v.owner, .screen(source: "A"))
+        detail.draft = Draft(options: ["o1"])   // 送る中身のある回答（空の回答は止まる）
         detail.answer(voiceBusy: v.owner == .comment(decisionId: "A~d1"))
         try await waitFor { voiceSent(rig.a, "answer").count == 1 }
         XCTAssertNil(rig.app.ui.toast)
@@ -1947,6 +2157,7 @@ final class VoiceModelTests: XCTestCase {
         try await rig.voice.startForComment(detailOf(rig.app, "A~d1"))?.value
         try await waitFor { rig.sp.pendingInstall == 1 }
         let decision = try XCTUnwrap(rig.app.store.items.first { $0.id == "A~d1" })
+        rig.app.answers.setDraft(Draft(options: ["o1"]), for: "A~d1")   // 送る中身のある回答（空の回答は止まる）
         XCTAssertNotNil(rig.app.answers.submit(decision: decision), "取得の最中でも、回答を送れる")
         try await waitFor { voiceSent(rig.a, "answer").count == 1 }
         let sent = try XCTUnwrap(voiceSent(rig.a, "answer").first)
@@ -2338,5 +2549,117 @@ final class VoiceModelTests: XCTestCase {
         XCTAssertEqual(rig.app.answers.draft(for: "A~d1").text, "前の下書き")
         XCTAssertNil(rig.voice.partial)
         XCTAssertTrue(rig.app.ui.toast?.hasSuffix("電話などで音声が止められたので、録音を止めました") == true)
+    }
+}
+
+// MARK: 順に見る（巡回）と文字起こし: 本物の VoiceModel で、文字にしている質問を巡回が自動で開かない
+
+@MainActor private func voiceTourItem(_ id: String) -> JSONValue {
+    .object(["id": .string(id), "title": .string("題 \(id)"), "notify": .bool(true), "allow_text": .bool(true),
+             "options": .array([.object(["id": .string("o1"), "label": .string("L1")])])])
+}
+
+/// 判断待ちを3件（d1・d2・d3）入れた PC A。巡回の試験が使う
+@MainActor private func voiceTourApp() async throws -> (AppModel, World, VoiceSpeech, FakeLink) {
+    let (app, w, sp) = voiceApp()
+    let a = try await addOperable(app, w, machineOf("A"))
+    a.emit(.message(jmsg("snapshot", ["decisions": .array(["d1", "d2", "d3"].map { voiceTourItem($0) })])))
+    try await waitFor { app.store.items.count == 3 }
+    return (app, w, sp, a)
+}
+
+/// 既定の選択（o1）で答える（DecisionsPanelModelTests の answerWithDefault と同じ）
+@MainActor private func voiceTourAnswer(_ d: DecisionDetailModel) {
+    if d.draft.isBlank { d.draft = Draft(options: ["o1"]) }
+    d.answer(voiceBusy: false)
+}
+
+/// 送られた回答のうち、その id の物の数
+@MainActor private func voiceTourAnswerCount(_ link: FakeLink, _ remoteId: String) -> Int {
+    voiceSent(link, "answer").filter { $0["id"]?.stringValue == remoteId }.count
+}
+
+final class VoiceTourTests: XCTestCase {
+    /// 成功より前に、B の文字起こしを始め、同じパネルで巡回を始め直す。B は文字起こしの最中なので候補に入らず、A の成功の後は C へ進む。B の文字は B の下書きへ入り、B へは何も送られない
+    @MainActor func testTourVoiceBusyBeforeSuccessIsSkippedAndDraftLands() async throws {
+        let (app, _, sp, a) = try await voiceTourApp()
+        let voice = VoiceModel(app: app)
+        let panel = DecisionsPanelModel(app: app)
+        panel.voiceOwner = { voice.owner }
+        panel.startTour()
+        panel.open(id: "A~d2")   // 同じパネルで B を開く
+        let busyB = try XCTUnwrap(panel.detail)
+        try await voice.startForComment(busyB)?.value
+        sp.holdStop = true
+        let stopping = voice.stopTapped()
+        try await waitFor { sp.pendingStop == 1 }
+        panel.backTapped(busyB)   // 戻る（B は文字起こしの最中）
+        panel.startTour()         // 同じパネルで巡回を始め直す
+        let first = try XCTUnwrap(panel.detail)
+        XCTAssertEqual(first.decisionId, "A~d1", "（前提）始め直した巡回は A から。B は候補に入らない")
+        voiceTourAnswer(first)
+        try await waitFor { voiceSent(a, "answer").count == 1 }
+        a.emit(.message(jmsg("answer_result", ["sequence": .string(voiceSent(a, "answer").last?.string("sequence") ?? ""), "status": .string("answered")])))
+        try await waitFor { panel.detail?.decisionId == "A~d3" }
+        XCTAssertEqual(voiceTourAnswerCount(a, "d2"), 0, "（前提）B へは、まだ何も送られていない")
+        sp.releaseStop("文字")
+        await stopping?.value
+        XCTAssertEqual(app.answers.draft(for: "A~d2").text, "文字", "文字起こしの結果は、B の下書きに入る")
+        XCTAssertEqual(voiceTourAnswerCount(a, "d2"), 0, "B へは、文字にし終わっても送られない")
+    }
+
+    /// A の成功 → B を開く → B の成功の前に、C の文字起こしを始める。B の成功を受けると、C は開かず、巡回は終わる（詳細は閉じる）。C の文字は C の下書きへ入る
+    @MainActor func testTourVoiceBusyAfterSuccessIsSkippedAndTourEnds() async throws {
+        let (app, _, sp, a) = try await voiceTourApp()
+        let voice = VoiceModel(app: app)
+        let panel = DecisionsPanelModel(app: app)
+        panel.voiceOwner = { voice.owner }
+        panel.startTour()
+        voiceTourAnswer(try XCTUnwrap(panel.detail))
+        try await waitFor { voiceSent(a, "answer").count == 1 }
+        a.emit(.message(jmsg("answer_result", ["sequence": .string(voiceSent(a, "answer").last?.string("sequence") ?? ""), "status": .string("answered")])))
+        try await waitFor { panel.detail?.decisionId == "A~d2" }
+        let other = DecisionsPanelModel(app: app)
+        other.open(id: "A~d3")
+        let busyC = try XCTUnwrap(other.detail)
+        try await voice.startForComment(busyC)?.value
+        sp.holdStop = true
+        let stopping = voice.stopTapped()
+        try await waitFor { sp.pendingStop == 1 }
+        voiceTourAnswer(try XCTUnwrap(panel.detail))
+        try await waitFor { voiceSent(a, "answer").count == 2 }
+        a.emit(.message(jmsg("answer_result", ["sequence": .string(voiceSent(a, "answer").last?.string("sequence") ?? ""), "status": .string("answered")])))
+        try await waitFor { panel.detail == nil }
+        XCTAssertEqual(voiceTourAnswerCount(a, "d3"), 0, "C へは、何も送られていない")
+        sp.releaseStop("文字")
+        await stopping?.value
+        XCTAssertEqual(app.answers.draft(for: "A~d3").text, "文字", "C の文字起こしの結果は、C の下書きに入る")
+        XCTAssertNil(panel.tourPositionText, "巡回は終わっていて、位置は出ない")
+    }
+
+    /// A の「あとで」→ B を開く → C の文字起こしを始めてから、B の「あとで」。C は開かず、C は最後の候補なので巡回は終わる（詳細は閉じる）。B の文字は B の下書きへ入る
+    @MainActor func testTourVoiceBusyBeforeLaterIsSkippedAndDraftLands() async throws {
+        let (app, _, sp, a) = try await voiceTourApp()
+        let voice = VoiceModel(app: app)
+        let panel = DecisionsPanelModel(app: app)
+        panel.voiceOwner = { voice.owner }
+        panel.startTour()
+        let first = try XCTUnwrap(panel.detail)
+        first.later()
+        try await waitFor { panel.detail?.decisionId == "A~d2" }
+        let second = try XCTUnwrap(panel.detail)
+        let other = DecisionsPanelModel(app: app)
+        other.open(id: "A~d3")
+        let busyC = try XCTUnwrap(other.detail)
+        try await voice.startForComment(busyC)?.value
+        sp.holdStop = true
+        let stopping = voice.stopTapped()
+        try await waitFor { sp.pendingStop == 1 }
+        second.later()
+        try await waitFor { panel.detail == nil }
+        XCTAssertEqual(voiceTourAnswerCount(a, "d3"), 0, "C へは、何も送られていない")
+        sp.releaseStop("文字")
+        await stopping?.value
+        XCTAssertEqual(app.answers.draft(for: "A~d3").text, "文字", "C の文字起こしの結果は、C の下書きに入る")
     }
 }

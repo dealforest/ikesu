@@ -199,7 +199,7 @@ final class MachineFlowTests: XCTestCase {
         app.start()
         XCTAssertTrue(app.machines.isEmpty)
         XCTAssertEqual(app.ui.banner?.kind, .machineList)
-        XCTAssertEqual(app.ui.banner?.text, "PC の一覧を読めませんでした。設定で、PC を登録し直してください。")
+        XCTAssertEqual(app.ui.banner?.text, "PC の一覧を読めませんでした。PC を登録し直してください。")
         XCTAssertEqual(w.links.made.count, 0)
         await app.scenePhaseChanged(.inactive)
         await app.scenePhaseChanged(.active)   // .inactive → .active では読まない（ほかは何も始めない）
@@ -256,7 +256,7 @@ final class MachineFlowTests: XCTestCase {
         app.regenerateOperateKey()
         XCTAssertEqual(w.key.resets - resets0, 0, "読めない間は、鍵を作り直さない")
         XCTAssertEqual(app.ui.banner?.kind, .machineList)
-        XCTAssertEqual(app.ui.banner?.text, "PC の一覧を読めませんでした。設定で、PC を登録し直してください。")
+        XCTAssertEqual(app.ui.banner?.text, "PC の一覧を読めませんでした。PC を登録し直してください。")
         XCTAssertNil(app.ui.keyError)
         w.machines.setFails(load: false)
         app.regenerateOperateKey()

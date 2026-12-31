@@ -9,6 +9,14 @@ public struct Decision: Identifiable, Equatable, Sendable {
     public var remoteId: String   // PC 側の id（送るときに使う）
     public var headingOnly: Bool
     public var readOnly: Bool   // 切れた後に残した表示
+    /// PC が「知らせる」と付けた物か（一覧の1件の値。無ければ true。真偽値・"true"/"false" を読む）
+    public var notify: Bool {
+        switch raw["notify"] {
+        case .bool(let value)?: return value
+        case .string(let text)?: return text.caseInsensitiveCompare("false") != .orderedSame
+        default: return true
+        }
+    }
     public init(source: String, raw: JSONValue, id: String, remoteId: String, headingOnly: Bool, readOnly: Bool) {
         self.source = source
         self.raw = raw
@@ -19,7 +27,16 @@ public struct Decision: Identifiable, Equatable, Sendable {
     }
 }
 @MainActor @Observable public final class DecisionStore {
-    public init() {}
+    /// 受けた時刻（ms）。作成時刻が「今より1分を超えて未来」かを見るのに使う（本番はアプリの時計。試験は固定）
+    @ObservationIgnored private let nowMs: () -> Int64
+    public init(nowMs: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }) {
+        self.nowMs = nowMs
+    }
+    /// PC の登録 → 判断待ちの id（"<source>~<元の id>"。Decision.id と同じ）→ 作成時刻（ms）。PC が notice で送った値だけ。届いた時刻は入れない。
+    /// PC ごとに分けて持つ（id の文字で前方一致を見ない。結合文字で始まる id でも、外した PC の分は消える）。画面が読むので、変わったら知らせる
+    private var createdBySource: [String: [String: Int64]] = [:]
+    /// この判断待ちの作成時刻（ms）。無い・無効なら nil（U6）
+    public func createdMs(for decision: Decision) -> Int64? { createdBySource[decision.source]?[decision.id] }
     public private(set) var items: [Decision] = []
     /// 今の一覧の id（全部の PC）。items を作り直す時にだけ作る（回答の結果ごとに一覧を数え直さない）。画面は読まない（変化は知らせない）
     @ObservationIgnored public private(set) var ids: Set<String> = []
@@ -31,7 +48,18 @@ public struct Decision: Identifiable, Equatable, Sendable {
     public func applyNotice(source: String, machineName: String, message: JSONValue) {
         let incoming = Self.normalize(message, source: source, machineName: machineName, notice: true)
         let current = rawBySource[source] ?? []
-        store(source, ReadRetentionPolicy.mergeNoticePreservingReadOnly(current: current, incomingNoticeItems: incoming))
+        let merged = ReadRetentionPolicy.mergeNoticePreservingReadOnly(current: current, incomingNoticeItems: incoming)
+        // 作成時刻は、この notice の値で置く（無い・無効なら、その id の値は消す）。一覧に無い id は入れない。並べ直しは1回だけ（時刻を入れた後の並びを出す）
+        let live = Set(merged.map { $0.string("id") })
+        var times: [(id: String, ms: Int64?)] = []
+        var seen = Set<String>()
+        for original in message.array("decisions") {
+            let remote = original.string("id")
+            let id = source + "~" + remote
+            guard !remote.isEmpty, seen.insert(remote).inserted, live.contains(id) else { continue }
+            times.append((id, Self.validCreated(original["created_unix_ms"], nowMs: nowMs())))
+        }
+        store(source, merged, times: times)
     }
     /// 全部（snapshot）。この PC の一覧を入れ替える。
     public func applySnapshot(source: String, machineName: String, message: JSONValue) {
@@ -62,18 +90,31 @@ public struct Decision: Identifiable, Equatable, Sendable {
     public func remove(source: String) {
         rawBySource[source] = nil
         sourceOrder.removeAll { $0 == source }
+        createdBySource[source] = nil
         rebuild()
     }
 
-    private func store(_ source: String, _ raws: [JSONValue]) {
+    private func store(_ source: String, _ raws: [JSONValue], times: [(id: String, ms: Int64?)] = []) {
         if rawBySource[source] == nil { sourceOrder.append(source) }
         rawBySource[source] = raws
+        // notice の時刻を入れ（nil は消す）、一覧に無くなった id の時刻は消す（同じ id がまた来ても、時刻が無ければ nil）。そのあと1回だけ並べ直す
+        let live = Set(raws.map { $0.string("id") })
+        var table = createdBySource[source] ?? [:]
+        for time in times { table[time.id] = time.ms }
+        createdBySource[source] = table.filter { live.contains($0.key) }
         rebuild()
     }
 
+    /// 作成時刻として使える値（数で、0 より大きく、今より1分を超えて未来でない）。それ以外は nil
+    private static func validCreated(_ value: JSONValue?, nowMs: Int64) -> Int64? {
+        guard let ms = value?.intValue, ms > 0, ms <= nowMs + 60_000 else { return nil }
+        return ms
+    }
+
+    /// 並び: PC ごとのまとまりは初めて入れた順。その中は、作成時刻がある物を古い順、無い物は後ろに、同じ時刻どうし・無い物どうしは id の順（届いた順に頼らない）
     private func rebuild() {
         items = sourceOrder.flatMap { source in
-            (rawBySource[source] ?? []).map { raw -> Decision in
+            Self.ordered(rawBySource[source] ?? [], times: createdBySource[source] ?? [:]).map { raw -> Decision in
                 let id = raw.string("id")
                 return Decision(
                     source: source, raw: raw, id: id,
@@ -82,6 +123,18 @@ public struct Decision: Identifiable, Equatable, Sendable {
             }
         }
         ids = Set(items.map(\.id))
+    }
+
+    private static func ordered(_ raws: [JSONValue], times: [String: Int64]) -> [JSONValue] {
+        raws.sorted { a, b in
+            let ia = a.string("id"), ib = b.string("id")
+            switch (times[ia], times[ib]) {
+            case let (x?, y?): return x != y ? x < y : ia < ib
+            case (_?, nil): return true
+            case (nil, _?): return false
+            case (nil, nil): return ia < ib
+            }
+        }
     }
 
     /// PC から届いた一覧を、表示用の項目に直す（Kotlin の updateDecisions と同じ）。

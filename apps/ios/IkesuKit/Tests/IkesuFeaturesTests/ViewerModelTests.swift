@@ -585,6 +585,18 @@ let expiredText = "ファイルの期限が切れました。もう一度開い�
         return ViewerRig(w: w, app: app, now: now, link: FakeLink(), probe: FakeVideoProbe(), viewer: ViewerModel(app: app, probe: FakeVideoProbe()))
     }
 
+    /// 閉じた知らせが届いた時には、もう出す物が無い（閉じたビューアが画面に残らない。valueWhenNotified の説明）
+    func testViewerIsGoneWhenNotified() async throws {
+        let rig = try await makeRig()
+        let viewer = rig.viewer
+        await viewer.mediaStateChanged(try await fetch(rig, kind: "image", mime: "image/png", name: "a.png", bytes: pngBytes))
+        XCTAssertNotNil(viewer.presented, "前提: 画像が出ている")
+        XCTAssertEqual(valueWhenNotified({ viewer.presented != nil }, change: { viewer.close() }), false, "画像を閉じる")
+        await viewer.mediaStateChanged(try await fetch(rig, kind: "image", mime: "image/png", name: "bad.png", bytes: Data("not an image".utf8), locator: .path("/bad")))   // 同じ場所だと、取ってある1枚目が出る
+        XCTAssertNotNil(viewer.message, "前提: 開けなかった文が出ている")
+        XCTAssertEqual(valueWhenNotified({ viewer.message != nil }, change: { viewer.close() }), false, "文を閉じる")
+    }
+
     func testCloseRemovesCopyAndInvalidatesOrigin() async throws {
         let rig = try await makeRig()
         let state = try await fetch(rig, kind: "image", mime: "image/png", name: "a.png", bytes: pngBytes)

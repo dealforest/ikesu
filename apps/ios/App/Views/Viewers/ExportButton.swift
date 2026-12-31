@@ -8,6 +8,7 @@ struct ExportButton: UIViewRepresentable {
     func makeUIView(context: Context) -> UIButton {
         let button = UIButton(configuration: .plain())
         button.setImage(UIImage(systemName: "square.and.arrow.up"), for: .normal)
+        button.accessibilityIdentifier = "viewer.share"   // UIKit の側に付ける（SwiftUI 側の識別子は帯の中で UIKit の木に届かない）
         button.addAction(UIAction { [weak button] _ in
             guard let button, let url = viewer.shareURL() else { return }
             guard let top = Self.topViewController(from: button) else { return }

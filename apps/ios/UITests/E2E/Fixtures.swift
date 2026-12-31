@@ -26,6 +26,9 @@ struct Fixtures {
         "s5-2": AskSpec(name: "s5-2", pc: "A", title: "S5 時間を選ぶ", marker: "ikesu-s5-time"),
         "s5-3": AskSpec(name: "s5-3", pc: "A", title: "S5 あとで", marker: "ikesu-s5-later"),
         "s5-4": AskSpec(name: "s5-4", pc: "A", title: "S5 同じ組", marker: "ikesu-s5-group"),
+        "s6-1": AskSpec(name: "s6-1", pc: "A", title: "S6 質問 1", marker: "ikesu-s6-1"),
+        "s6-2": AskSpec(name: "s6-2", pc: "A", title: "S6 質問 2", marker: "ikesu-s6-2"),
+        "s6-3": AskSpec(name: "s6-3", pc: "A", title: "S6 質問 3", marker: "ikesu-s6-3"),
         "s8": AskSpec(name: "s8", pc: "A", title: "S8 判断", marker: "ikesu-s8"),
         "s9": AskSpec(name: "s9", pc: "A", title: "S9 判断", marker: "ikesu-s9"),
         "s10": AskSpec(name: "s10", pc: "A", title: "S10 判断", marker: "ikesu-s10"),
@@ -71,10 +74,12 @@ struct Fixtures {
     }
 
     // (3) アプリを起こす。保存の領域を空にして（IKESU_HOOK_RESET=1）、差し込み口のフォルダを渡す。未登録で始まる
-    func launchFresh() -> XCUIApplication {
+    /// 起動する。columnWidth を渡すと、画面の列の幅をその pt にする（試験用の差し込み口。文字の大きさは毎回の起動で元に戻る）
+    func launchFresh(columnWidth: CGFloat? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["IKESU_HOOK_DIR"] = hooksDirectory.path
         app.launchEnvironment["IKESU_HOOK_RESET"] = "1"
+        if let columnWidth { app.launchEnvironment["IKESU_HOOK_COLUMN_WIDTH"] = String(Int(columnWidth)) }
         app.launch()
         return app
     }
@@ -108,39 +113,22 @@ struct Fixtures {
         return try pendingTitles(pc).contains(title)
     }
 
-    // MARK: 登録（貼り付けでの登録。S2 と同じ道）。設定の画面の識別子だけを使う
-
-    /// 端末の画面から設定を開く（登録済みなら PC 名の一覧から、未登録なら中央の「設定を開く」から）。
-    /// 設定の画面の入口はここだけ（登録の手順は、どちらの入口でも同じ）
-    func openSettings(_ app: XCUIApplication) {
-        let machine = app.descendants(matching: .any)["screen.machine"]
-        if machine.waitForExistence(timeout: 2), machine.isHittable {
-            machine.tap()
-            let settings = app.descendants(matching: .any)["screen.settings"]
-            XCTAssertTrue(settings.waitForExistence(timeout: 10), "PC 名の一覧が開かない")
-            settings.tap()
-        } else {
-            let action = app.descendants(matching: .any)["screen.statusAction"]
-            XCTAssertTrue(action.waitForExistence(timeout: 10), "設定への入口（screen.statusAction）が無い")
-            action.tap()
-        }
-        XCTAssertTrue(waitSettingsOpen(app), "設定が開かない")
-    }
+    // MARK: 登録（貼り付けでの登録。S2 と同じ道）。PC の一覧のシートの「PC を追加」→「接続情報を貼って追加」
 
     /// PC 1台に、この端末を貼り付けで登録する。端末の鍵の1行を PC に渡し、PC が返した接続情報の1行を貼る
     func registerMachine(_ pc: String, app: XCUIApplication) throws {
-        openSettings(app)
+        openManualAdd(app)
         let deviceLine = app.descendants(matching: .any)["settings.deviceLine"]
-        XCTAssertTrue(deviceLine.waitForExistence(timeout: 10))
+        XCTAssertTrue(scrollIntoView(deviceLine, in: app), "鍵の1行（settings.deviceLine）が前に出ない")
         let line = deviceLine.label
         let r = try bridge.run(["devices-add", pc, line])
         XCTAssertEqual(r.rc, 0, "devices-add \(pc) が失敗: \(r.err)")
         let link = try Fixtures.linkText(fromCLIOutput: r.out)
 
         let input = app.descendants(matching: .any)["settings.linkInput"]
-        // 欄と「追加」は設定の下のほうにある。iPad では画面の外で、見えるまで木に無い
+        // 欄と「追加」はページの下のほうにある。画面の外では、見えるまで木に無い
         XCTAssertTrue(scrollIntoView(input, in: app), "貼り付けの欄（settings.linkInput）が見えない")
-        // 押してもキーボードが付かないことがある（設定の出し入れの途中）。付いたのを見てから打つ
+        // 押してもキーボードが付かないことがある（ページの出し入れの途中）。付いたのを見てから打つ
         var focused = false
         for _ in 0..<3 where !focused {
             input.tap()
@@ -152,26 +140,22 @@ struct Fixtures {
         XCTAssertTrue(scrollIntoView(addLink, in: app), "貼り付けの「追加」（settings.addLink）が見えない")
         addLink.tap()
 
-        let confirm = app.alerts.buttons["pairing.confirm"].firstMatch  // 確認のボタンは、同じ名前の部品が入れ子で2つある
-        XCTAssertTrue(confirm.waitForExistence(timeout: 10), "登録の確認（指紋）が出ない")
+        let confirm = app.buttons["pairing.confirm"].firstMatch  // 照合の面の肯定（同じ名前の部品は、この面に1つだけ）
+        XCTAssertTrue(waitConfirmReady(app), "登録の確認（指紋）が押せるようにならない（指紋を見せ終える前）")
+        XCTAssertEqual(app.buttons.matching(identifier: "pairing.confirm").count, 1, "登録の確認の肯定が1つでない")
         confirm.tap()
-        // 登録した PC が一覧に出るまで待つ（確認を押しただけでは、登録できたことにならない）
-        let row = app.descendants(matching: .any)["settings.machine.\(pc)"]
-        XCTAssertTrue(scrollIntoView(row, in: app, upFirst: true), "登録した PC \(pc) が、設定の一覧に出ない")
-
-        let close = app.descendants(matching: .any)["settings.close"]
-        XCTAssertTrue(close.waitForExistence(timeout: 10))
-        close.tap()
-        // 閉じ終わるまで待つ（閉じている途中は、後ろの画面を押しても iOS が受けない）
-        XCTAssertTrue(close.waitForNonExistence(timeout: 10), "設定が閉じない")
+        // 追加できると PC の一覧へ戻る。登録した PC が一覧に出るまで待つ（確認を押しただけでは、登録できたことにならない）
+        let row = app.descendants(matching: .any)["screen.machine.\(pc)"]
+        XCTAssertTrue(waitHittable(row, timeout: 20), "登録した PC \(pc) が、PC の一覧に出ない")
+        closeMachineSheet(app)
     }
 
-    /// A に登録する（A の登録が無い状態から始める）。設定を閉じて終わる
+    /// A に登録する（A の登録が無い状態から始める）。PC の一覧を閉じて終わる
     func registerA(app: XCUIApplication) throws {
         try registerMachine("A", app: app)
     }
 
-    /// A と B に登録する。設定を閉じて終わる
+    /// A と B に登録する。PC の一覧を閉じて終わる
     func registerAandB(app: XCUIApplication) throws {
         try registerMachine("A", app: app)
         try registerMachine("B", app: app)

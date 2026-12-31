@@ -44,11 +44,15 @@ final class S12SizeTests: E2ECase {
         let spec = try XCTUnwrap(Fixtures.asks["s5-1"])
         try fixtures.ask("s5-1")
         XCTAssertTrue(try fixtures.waitForPending(title: spec.title, pc: "A", within: 30), "判断待ち（s5-1）が一覧に出ない")
-        element(app, "screen.bell").tap()
-        let row = decisionRow(app, title: spec.title)
-        XCTAssertTrue(waitHittable(row, timeout: 20), "判断待ちの行が押せない")
-        row.tap()
+        XCTAssertTrue(openDecisionDetail(app, title: spec.title), "判断待ちの詳細が出ない")
+        // 横向きでは、コメントの欄は画面の下へ送られている。送る前に、判断に要る物（題と、選択肢の1つ目）は見えている事を先に見る
+        let heading = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", spec.title)).firstMatch
+        XCTAssertTrue(waitHittable(heading, timeout: 10), "送る前に、題（判断の見出し）が見えていない")
+        let firstOption = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "decisions.option.")).firstMatch
+        XCTAssertTrue(waitHittable(firstOption, timeout: 10), "送る前に、選択肢の1つ目が見えていない")
+        // 送ってから押す（送らずに押すと、下の物に当たる。scrollIntoView は、下のバーの上にある物だけを押せると認める）
         let comment = element(app, "decisions.comment")
+        XCTAssertTrue(scrollIntoView(comment, in: app, above: element(app, "mark.decisions.answerBar")), "コメントの欄（decisions.comment）が、送っても前に出ない")
         XCTAssertTrue(waitHittable(comment, timeout: 20), "コメントの欄（decisions.comment）が押せない")
         comment.tap()
         comment.typeText("abc")
@@ -113,13 +117,24 @@ final class S12SizeTests: E2ECase {
         try fixtures.registerA(app: app)
         waitForScreenReady(app)
 
+        // 送り先の1行の上を押すと、取っ手（キー）が開く（当たりは取っ手のまま）。確かめたら閉じて、続きは閉じたまま行う
+        // 注: 1行の `.allowsHitTesting(false)` を外しても、この確認は落ちなかった（文字は押しを取らず、下の取っ手に届く）。その modifier は念のため残す
+        let target = element(app, "screen.keyTarget")
+        XCTAssertTrue(waitHittable(target, timeout: 10), "送り先の1行が出ない（iPad の広い幅で出る）")
+        let handle = element(app, "screen.keys.handle")
+        XCTAssertTrue(waitHittable(handle), "追加のキーの取っ手（screen.keys.handle）が押せない")
+        XCTAssertEqual(handle.label, "キーを開く", "（前提）段は閉じている")
+        target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()   // 送り先の文字の真ん中
+        XCTAssertTrue(waitLabel(handle, equals: "キーを閉じる"), "文字の上を押しても、段が開かない: \(handle.label)")
+        handle.tap()
+        XCTAssertTrue(waitLabel(handle, equals: "キーを開く"), "（後始末）段を閉じられない")
+
         // (1) 縦で a を控え、キーボードを閉じる。横にして b
         let (a, b) = startSizeLoopAndRotate(app)
         XCTAssertNotEqual(a, b, "向きを変えても、大きさを送らない")
 
         // (2) 横のままパネルを開き、値が変わるのを待つ（c）。パネルが並ぶと、端末は狭くなる
-        element(app, "screen.bell").tap()
-        XCTAssertTrue(waitHittable(element(app, "decisions.count"), timeout: 20), "パネルが前に出ない")
+        XCTAssertTrue(openDecisionList(app), "パネルが前に出ない")
         guard let c = waitForChangedSize(from: b, within: 30) else {
             XCTFail("パネルが並んだ後、ペインの大きさが変わらない（b: \(b)）")
             return
@@ -169,5 +184,72 @@ final class S12SizeTests: E2ECase {
         XCTAssertTrue(waitUntil(within: 20) { self.pcText("A", "s12") != nil },
                       "PC 側の HOME に s12 ができない")
         XCTAssertEqual((comment.value as? String) ?? "", "abc", "端末を押した後、コメントの欄が変わった")
+    }
+
+    // MARK: - 文字の大きさ（本物のつまむ動き。小さすぎる状態から、案内の上でつまんで戻す）
+
+    // 列の幅を 300pt にして起動する（文字は 13pt から始まり、広げると 17 列を切る。iPhone の実幅では 28pt でも出ないため）。標準の上限（30秒）を超える理由: 広げて案内が出るのを待つ・縮めて案内が消えるのを待つ、の2段
+    func testS12PinchRecoversFromTooSmall() throws {
+        try fixtures.resetHost()
+        try fixtures.setBiometry(.approve)
+        let app = fixtures.launchFresh(columnWidth: 300)
+        try fixtures.registerA(app: app)
+        waitForScreenReady(app)
+
+        let terminal = element(app, "screen.terminal")
+        XCTAssertTrue(waitHittable(terminal, timeout: 15), "端末（screen.terminal）が押せない")
+        let status = element(app, "screen.status")
+        var shown = false
+        for _ in 0..<4 {
+            terminal.pinch(withScale: 3, velocity: 3)
+            if waitUntil(within: 3, { status.exists && status.label.contains("小さすぎ") }) { shown = true; break }
+        }
+        XCTAssertTrue(shown, "つまんで広げても「表示するには画面が小さすぎます」が出ない")
+
+        // 案内の文の上で、つまんで縮める。案内が消えて、端末が押せる
+        status.pinch(withScale: 0.3, velocity: -3)
+        XCTAssertTrue(waitUntil(within: 15) { !status.exists || !status.label.contains("小さすぎ") },
+                      "案内の上でつまんでも、「小さすぎます」が消えない（つまむ動きが届いていない）")
+        XCTAssertTrue(waitHittable(terminal, timeout: 10), "縮めた後、端末（screen.terminal）が押せない")
+    }
+
+    // MARK: - つまむと、PC 側の列が変わる（本物のつまむ動きが、端末の大きさまで届くこと）
+
+    // 標準の上限（30秒）を超える理由: つまんだ後に PC 側の列が変わるのを、それぞれ待つ（広げる・縮める）
+    func testS12PinchChangesThePCColumns() throws {
+        try fixtures.resetHost()
+        try fixtures.setBiometry(.approve)
+        let app = fixtures.launchFresh()
+        try fixtures.registerA(app: app)
+        waitForScreenReady(app)
+
+        // 縦で stty を書き続け、キーボードを閉じて、今の大きさ a を控える
+        let input = element(app, "screen.input")
+        input.tap()
+        input.typeText("while :; do stty size > ~/s12.now; sleep 1; done")
+        let enter = element(app, "screen.enter")
+        enter.tap()
+        enter.tap()
+        XCTAssertTrue(waitUntil(within: 20) { self.sizeNow() != nil }, "PC 側の ~/s12.now ができない")
+        let before = sizeNow() ?? ""
+        let hide = element(app, "screen.keyboard.hide")
+        if hide.waitForExistence(timeout: 5) { hide.tap() }
+        let a = waitForChangedSize(from: before, within: 30) ?? before
+
+        // つまんで広げる（文字が大きくなり、列が減る）
+        let terminal = element(app, "screen.terminal")
+        XCTAssertTrue(waitHittable(terminal, timeout: 15), "端末（screen.terminal）が押せない")
+        terminal.pinch(withScale: 3, velocity: 3)
+        guard let big = waitForChangedSize(from: a, within: 30) else {
+            return XCTFail("つまんで広げても、PC 側の大きさが変わらない（a: \(a)）")
+        }
+        XCTAssertLessThan(columns(big) ?? Int.max, columns(a) ?? 0, "広げたのに、列が減っていない（a: \(a), 広げた後: \(big)）")
+
+        // つまんで縮める（文字が小さくなり、列が増える）
+        terminal.pinch(withScale: 0.4, velocity: -3)
+        guard let back = waitForChangedSize(from: big, within: 30) else {
+            return XCTFail("つまんで縮めても、PC 側の大きさが変わらない（広げた後: \(big)）")
+        }
+        XCTAssertGreaterThan(columns(back) ?? 0, columns(big) ?? Int.max, "縮めたのに、列が増えていない（広げた後: \(big), 縮めた後: \(back)）")
     }
 }

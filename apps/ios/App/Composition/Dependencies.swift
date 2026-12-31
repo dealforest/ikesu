@@ -91,10 +91,17 @@ enum Live {
         let policy = RelayURLPolicy()
         #endif
 
+        let reminders: any ReminderScheduling = LocalNotifications.shared
+        var machinesStore: any MachinePersisting = MachineFileStore(url: files.machinesFile)
+        #if IKESU_TEST_HOOKS && targetEnvironment(simulator)
+        if let dir = TestHooks.directory {
+            machinesStore = HookMachineStore(inner: machinesStore, flag: dir.appendingPathComponent("machines.save.fail"))
+        }
+        #endif
         return Dependencies(
             secrets: secrets,
             operateKey: operate,
-            machines: MachineFileStore(url: files.machinesFile),
+            machines: machinesStore,
             preferences: UserDefaultsAdapter(),
             path: NWPathMonitorAdapter(),
             background: UIApplicationBackgroundTask(),
@@ -103,6 +110,7 @@ enum Live {
             cover: cover,
             qr: qr,
             speech: speech,
+            reminders: reminders,
             links: LiveLinks(identity: identity, policy: policy),
             clock: ContinuousClock(),
             mediaRoot: files.mediaRoot,
@@ -126,3 +134,11 @@ enum Live {
         }
     }
 }
+
+// 試験用の差し込み口が無い組み立てでは、画面の列の幅の呼び出しを何もしない（呼び出し側の形は変えない）
+#if !(IKESU_TEST_HOOKS && targetEnvironment(simulator))
+import SwiftUI
+extension View {
+    func testHookWidth() -> some View { self }
+}
+#endif
